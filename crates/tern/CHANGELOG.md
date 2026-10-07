@@ -12,6 +12,12 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.6.1
+
+### Breaking Changes
+
+- Plugins: the `app-btop`, `app-bun`, `app-claude`, `app-codex`, `app-deno`, `app-helix`, `app-htop`, `app-java`, `app-ruby`, `app-rust` and `app-vim` icons are gone (the SDKs drop their names); those names now draw an empty box
+
 ### Added
 
 - Parked panes: drag a card out of the pile onto a pane, tab or session to place it yourself, as you would a dragged pane; dropping it on a pane's center swaps the two and parks that pane
@@ -24,10 +30,6 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp: a session's title icon (the 🧪 in 🧪 FLAKY: Fix flaky tests) moves onto its tile in place of omp's icon, in tabs, the palette, Mission Control and parked panes
 - Parked panes: the pile grows with the window on large displays
 - Programs that print a lot of text finish sooner: plain text comes in about 1.5× faster, CJK and other wide text about 1.3× faster, and accented text about 1.2× faster
-
-### Breaking Changes
-
-- Plugins: the `app-btop`, `app-bun`, `app-claude`, `app-codex`, `app-deno`, `app-helix`, `app-htop`, `app-java`, `app-ruby`, `app-rust` and `app-vim` icons are gone (the SDKs drop their names); those names now draw an empty box
 
 ## 0.6.0
 
