@@ -20,6 +20,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Changed
 
 - Parked panes: the pile grows with the window on large displays
+- Programs that print a lot of text finish sooner: plain text comes in about 1.5× faster, CJK and other wide text about 1.3× faster, and accented text about 1.2× faster
 
 ## 0.6.0
 

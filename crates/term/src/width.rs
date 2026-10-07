@@ -189,8 +189,7 @@ impl Segmenter {
 	}
 
 	/// Whether `c` would continue the cell being built, without adding it.
-	#[cfg(test)]
-	fn peek(&mut self, c: char) -> bool {
+	pub(crate) fn peek(&mut self, c: char) -> bool {
 		let (cluster, prev, ri) = (self.cluster, self.prev, self.ri);
 		let continues = self.step(c);
 		self.cluster = cluster;

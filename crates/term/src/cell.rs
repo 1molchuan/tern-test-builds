@@ -779,7 +779,17 @@ fn fill_text(
 				at += 1;
 				continue;
 			}
-			let (c, len) = decode_word(word);
+			// Three bytes (most of the BMP: CJK, kana, Hangul) take a branch
+			// the predictor runs ahead with, so the next character's load
+			// need not wait for this one's length to be computed.
+			let (c, len) = if word[0] >> 4 == 0xe {
+				let cp = u32::from(word[0] & 0x0f) << 12
+					| u32::from(word[1] & 0x3f) << 6
+					| u32::from(word[2] & 0x3f);
+				(char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER), 3)
+			} else {
+				decode_word(word)
+			};
 			let width = simple_width(c);
 			if width == 0 {
 				break;
@@ -1046,6 +1056,11 @@ pub struct Line {
 	/// ([`Line::cells_mut`]), so [`Line::content_len`] need not read a row's
 	/// blank end.
 	blank_from:  usize,
+	/// Every cell before this index is [`Cell::BLANK`]: the lower bound the
+	/// same writes keep, 0 once any other mutable access gives it up, so
+	/// [`Line::reset`] need not rewrite a row's blank start (text a linefeed
+	/// left mid-row).
+	blank_to:    u16,
 	/// Continuation text of the row's clusters, indexed by [`Cell`]s (1-based).
 	/// Overwritten cells leave their entry behind; [`Line::set_extra`]
 	/// compacts once those outnumber the row's cells.
@@ -1087,6 +1102,7 @@ impl Default for Line {
 			cells:      Vec::new(),
 			len:        usize::MAX,
 			blank_from: 0,
+			blank_to:   u16::MAX,
 			extras:     None,
 			wrapped:    false,
 			prompt:     Prompt::None,
@@ -1104,12 +1120,12 @@ impl Line {
 			// All zeros: one zeroed allocation, not a store per cell.
 			return Self { cells: bytemuck::zeroed_vec(cols), ..Self::default() };
 		}
-		Self { cells: vec![cell; cols], blank_from: cols, ..Self::default() }
+		Self { cells: vec![cell; cols], blank_from: cols, blank_to: 0, ..Self::default() }
 	}
 
 	/// A row of `cells` (holding no continuation text).
 	pub(crate) fn from_cells(cells: Vec<Cell>) -> Self {
-		Self { blank_from: cells.len(), cells, ..Self::default() }
+		Self { blank_from: cells.len(), blank_to: 0, cells, ..Self::default() }
 	}
 
 	/// A row of `cells` whose first `dirty` may not be [`Cell::BLANK`]
@@ -1145,7 +1161,14 @@ impl Line {
 	pub(crate) fn cells_mut(&mut self) -> &mut Vec<Cell> {
 		self.own_len();
 		self.blank_from = usize::MAX;
+		self.blank_to = 0;
 		&mut self.cells
+	}
+
+	/// Notes cells from `col` on may have been written.
+	fn touched(&mut self, col: usize) {
+		// Columns fit 16 bits; a larger one only lowers the bound to 0.
+		self.blank_to = self.blank_to.min(u16::try_from(col).unwrap_or(0));
 	}
 
 	/// Drops the cells past the row's length, for changes to it.
@@ -1172,6 +1195,7 @@ impl Line {
 			if self.blank_from != usize::MAX {
 				self.blank_from = self.blank_from.max(to);
 			}
+			self.touched(from);
 			return;
 		}
 		let dirty = self.blank_from.min(self.cells.len());
@@ -1186,8 +1210,11 @@ impl Line {
 
 	/// Notes `cell` was written at `col`.
 	fn written(&mut self, col: usize, cell: Cell) {
-		if cell != Cell::BLANK && self.blank_from != usize::MAX {
-			self.blank_from = self.blank_from.max(col + 1);
+		if cell != Cell::BLANK {
+			if self.blank_from != usize::MAX {
+				self.blank_from = self.blank_from.max(col + 1);
+			}
+			self.touched(col);
 		}
 	}
 
@@ -1197,6 +1224,7 @@ impl Line {
 		if self.blank_from != usize::MAX {
 			self.blank_from = self.blank_from.max(col + bytes.len());
 		}
+		self.touched(col);
 	}
 
 	/// What a tab does to the cells it moves over, `from..to`: when every
@@ -1216,6 +1244,7 @@ impl Line {
 		if self.blank_from != usize::MAX {
 			self.blank_from = self.blank_from.max(to);
 		}
+		self.touched(from);
 	}
 
 	/// [`fill_text`] at `col`, the row being `cols` cells.
@@ -1232,6 +1261,7 @@ impl Line {
 		if self.blank_from != usize::MAX {
 			self.blank_from = self.blank_from.max(filled.end);
 		}
+		self.touched(col);
 		filled
 	}
 
@@ -1241,16 +1271,19 @@ impl Line {
 		if self.blank_from != usize::MAX {
 			self.blank_from = self.blank_from.max(col + written);
 		}
+		self.touched(col);
 		written
 	}
 
-	/// Whether every cell from the row's blank end on is [`Cell::BLANK`].
+	/// Whether every cell before the row's blank start and from its blank end
+	/// on is [`Cell::BLANK`].
 	#[cfg(test)]
-	pub(crate) fn blank_end_holds(&self) -> bool {
-		self
-			.cells()
+	pub(crate) fn blank_bounds_hold(&self) -> bool {
+		let cells = self.cells();
+		let start = usize::from(self.blank_to).min(cells.len());
+		cells[..start]
 			.iter()
-			.skip(self.blank_from)
+			.chain(cells.iter().skip(self.blank_from))
 			.all(|cell| *cell == Cell::BLANK)
 	}
 
@@ -1376,16 +1409,22 @@ impl Line {
 		}
 	}
 
-	/// Makes the row a default-background [`Line::blank`] of the same width
-	/// in place, rewriting only the cells up to the last one that is not
-	/// blank already: a row scrolling off a screen with no scrollback.
-	pub(crate) fn reset(&mut self) {
+	/// Makes the row a default-background [`Line::blank`] of `cols` cells in
+	/// place, rewriting only the cells up to the last one that is not blank
+	/// already: a row scrolling off a screen with no scrollback.
+	pub(crate) fn reset(&mut self, cols: usize) {
 		let used = self.cells[..self.blank_from.min(self.cells.len())]
 			.iter()
 			.rposition(|cell| *cell != Cell::BLANK)
 			.map_or(0, |i| i + 1);
-		self.cells[..used].fill(Cell::BLANK);
+		let start = usize::from(self.blank_to).min(used);
+		// `Cell::BLANK` is all zeros: one memset, not a store loop.
+		bytemuck::fill_zeroes(&mut self.cells[start..used]);
+		// Every cell of the buffer is blank now, those past the length too.
+		self.len = usize::MAX;
+		self.cells.resize(cols, Cell::BLANK);
 		self.blank_from = 0;
+		self.blank_to = u16::MAX;
 		if let Some(extras) = &mut self.extras {
 			extras.clear();
 		}

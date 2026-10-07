@@ -1471,9 +1471,7 @@ impl Screen {
 				let old = std::mem::replace(&mut self.grid[row], blank);
 				self.push_history(old);
 			} else {
-				let line = &mut self.grid[row];
-				line.reset();
-				line.fit(self.cols);
+				self.grid[row].reset(self.cols);
 			}
 		}
 	}

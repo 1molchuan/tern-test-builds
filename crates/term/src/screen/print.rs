@@ -70,14 +70,22 @@ impl Screen {
 				i += written;
 				continue;
 			}
-			if self.can_batch_simple(&state) {
+			let (c, len) = next_char(&bytes[i..]);
+			// Only a simple character can start a batch: a combining mark
+			// goes straight to the scalar path.
+			if simple_width(c) != 0 && self.can_batch_simple(&mut state, c) {
 				let written = self.batch_simple(&bytes[i..], &mut state);
 				if written > 0 {
 					i += written;
 					continue;
 				}
+			} else if !self.blocks && is_plain_mark(c) {
+				let taken = self.attach_marks(&bytes[i..], &mut state);
+				if taken > 0 {
+					i += taken;
+					continue;
+				}
 			}
-			let (c, len) = next_char(&bytes[i..]);
 			i += len;
 			self.print_char(c, &mut state);
 		}
@@ -263,14 +271,16 @@ impl Screen {
 		written
 	}
 
-	/// Whether [`Self::batch_simple`] may write at the cursor: a simple
-	/// character would start a cell of its own there, and nothing it writes
-	/// over needs more than kitty's narrow and wide character rules.
-	fn can_batch_simple(&self, state: &TextLoop) -> bool {
+	/// Whether [`Self::batch_simple`] may write the simple character `first`
+	/// at the cursor: it starts a cell of its own there (after a simple
+	/// character always, after anything else when the segmenter breaks
+	/// before it, as after a base and its combining marks), and nothing it
+	/// writes over needs more than kitty's narrow and wide character rules.
+	fn can_batch_simple(&self, state: &mut TextLoop, first: char) -> bool {
 		self.charsets[self.shift] == Charset::Ascii
 			&& !self.modes.insert
 			&& !self.blocks
-			&& (!state.anchor_ok || state.breaks_before_simple())
+			&& (!state.anchor_ok || state.breaks_before_simple() || !state.segmenter(self).peek(first))
 	}
 
 	/// Writes the leading simple characters ([`simple_width`]) of `bytes`,
@@ -328,6 +338,55 @@ impl Screen {
 			self.last_char = Some(c);
 			state.start_cell(c);
 			state.ascii = is_printable_ascii(c as u8) && c as u32 <= 0x7f;
+		}
+		at
+	}
+
+	/// Appends the [plain marks](is_plain_mark) leading `bytes` to the
+	/// cluster of the cell before the cursor and returns how many bytes they
+	/// took: what [`Self::print_char`] does with each (a zero-width character
+	/// joins that cell whether or not the segmenter breaks before it),
+	/// without its setup per character. Leaves a block's cell, an empty
+	/// cell and a cluster near kitty's length cap to the scalar path, and
+	/// like the other batches is not used once OSC 66 was seen.
+	fn attach_marks(&mut self, bytes: &[u8], state: &mut TextLoop) -> usize {
+		let Some((row, col)) = state.prev else {
+			return 0;
+		};
+		let line = &self.grid[row];
+		let cell = line.cells()[col];
+		if cell.multicell().is_some() {
+			return 0;
+		}
+		let origin = if cell.width() == Width::Spacer {
+			col.saturating_sub(1)
+		} else {
+			col
+		};
+		if line.cells()[origin].ch() == '\0' {
+			return 0;
+		}
+		// Each character takes at least a byte, so a continuation this short
+		// is under the cap without counting its characters.
+		let mut text = line.extra(origin).map_or(0, str::len);
+		let mut at = 0;
+		while let Some(&lead) = bytes.get(at)
+			&& lead >= 0x80
+			&& text + 1 < MAX_CLUSTER_CHARS
+		{
+			let (c, len) = next_char(&bytes[at..]);
+			if !is_plain_mark(c) {
+				break;
+			}
+			if !state.segmenter(self).step(c) {
+				state.start_cell(c);
+			}
+			self.grid[row].push_extra(origin, c);
+			text += len;
+			at += len;
+		}
+		if at > 0 {
+			state.ascii = false;
 		}
 		at
 	}
@@ -478,23 +537,22 @@ impl Screen {
 			return; // an empty cell cannot take a mark, as in kitty
 		}
 		let extra = line.extra_of(cell).unwrap_or("");
-		let count = 1 + extra.chars().count();
-		if count >= MAX_CLUSTER_CHARS {
-			return; // kitty's cap, a DoS guard
+		// kitty's cap, a DoS guard; a character takes at least a byte, so
+		// only a long continuation needs counting.
+		if extra.len() + 1 >= MAX_CLUSTER_CHARS && 1 + extra.chars().count() >= MAX_CLUSTER_CHARS {
+			return;
 		}
 		let (width, block) = (cell.width(), cell.multicell());
-		// The last two characters decide whether a variation selector changes
-		// the cell's width.
-		let base = extra.chars().next_back().unwrap_or_else(|| cell.ch());
-		let selector = Some(c);
-		let emoji = is_emoji_presentation_base(base);
 		// VS15 narrows a two-column character: a plain wide one (also a
 		// VS16-widened emoji) or an OSC 66 block whose `w` key was 2. VS16 only
-		// widens a one-column cell that is not a block, as in kitty.
-		let narrows = selector == Some(VS15)
-			&& emoji
-			&& (width == Width::Wide || block.is_some_and(|block| block.width() == 2));
-		let widens = selector == Some(VS16) && width == Width::Narrow && block.is_none() && emoji;
+		// widens a one-column cell that is not a block, as in kitty. The
+		// character before the selector decides whether it is an emoji.
+		let emoji =
+			|| is_emoji_presentation_base(extra.chars().next_back().unwrap_or_else(|| cell.ch()));
+		let narrows = c == VS15
+			&& (width == Width::Wide || block.is_some_and(|block| block.width() == 2))
+			&& emoji();
+		let widens = c == VS16 && width == Width::Narrow && block.is_none() && emoji();
 		self.grid[row].push_extra(origin, c);
 		if widens {
 			self.widen(row, origin, state);
@@ -1111,6 +1169,14 @@ impl SizeCommand {
 		}
 		Some(command)
 	}
+}
+
+/// Whether `c` is a zero-width character no character set maps and that
+/// changes no cell's width (a combining mark, a joiner; not a variation
+/// selector): [`Screen::print_char`] only ever appends it to the cell before
+/// the cursor.
+fn is_plain_mark(c: char) -> bool {
+	c as u32 >= 256 && c != VS15 && c != VS16 && char_width(c) == 0
 }
 
 /// Whether `byte` is a printable ASCII character (which the batched path may
@@ -2165,7 +2231,7 @@ mod tests {
 			slow.feed(chunk);
 			let what = String::from_utf8_lossy(chunk);
 			for row in 0..usize::from(rows) {
-				assert!(fast.grid[row].blank_end_holds(), "row {row} after {what:?}");
+				assert!(fast.grid[row].blank_bounds_hold(), "row {row} after {what:?}");
 				assert_eq!(fast.grid[row], slow.grid[row], "row {row} after {what:?}");
 			}
 			assert_eq!(
@@ -2193,6 +2259,21 @@ mod tests {
 		                               u{200d}👧q🇩🇪🇫r\u{1100}\u{1161}\u{11a8}가\u{600}a"
 			.as_bytes()]);
 		assert_same_as_scalar(4, 3, &["abc\u{301}d\u{301}中\u{301}".as_bytes()]);
+		// Simple characters after a base and its marks start cells of their
+		// own, except a consonant a virama joins to the cluster before it
+		// (UAX #29 GB9c), with marks between them or not.
+		assert_same_as_scalar(5, 3, &["a\u{300}\u{301}\u{302}b\u{303}\u{304}中\u{305}c".as_bytes()]);
+		assert_same_as_scalar(6, 3, &["क्षa\u{915}\u{301}\u{94d}\u{937}b\u{94d}\u{915}".as_bytes()]);
+		// Runs of marks: with nothing before them, after a wide character, at
+		// a pending wrap, across a joiner and past kitty's cluster cap.
+		let capped = format!("a{}b", "\u{301}".repeat(30));
+		assert_same_as_scalar(4, 3, &[
+			"\u{301}\u{302}x".as_bytes(),
+			"中\u{300}\u{301}y\u{302}".as_bytes(),
+			"\u{303}".as_bytes(),
+			"👩\u{200d}\u{301}👩q".as_bytes(),
+			capped.as_bytes(),
+		]);
 		// Overwriting wide characters with narrow ones and the reverse, off
 		// the cell boundaries.
 		assert_same_as_scalar(8, 3, &[
