@@ -2638,6 +2638,7 @@ pub fn focus_grid(app: &mut Tern) {
 		|| find::has_focus(app)
 		|| super::inbox::is_open(app)
 		|| super::peek::is_open(app)
+		|| super::park::raised(app)
 		|| super::quicklook::is_open(app)
 		|| super::lightbox::is_open(app)
 		|| super::glass::is_open(app)

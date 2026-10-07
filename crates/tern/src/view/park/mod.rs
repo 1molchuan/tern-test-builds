@@ -478,6 +478,13 @@ fn refresh_later(app: &mut Tern) {
 	app.park.refresh = Some(timer);
 }
 
+/// Whether the hand is up (not on its way down): it keeps the keys, so the
+/// focused pane's grid or composer doesn't take them back
+/// ([`stage::focus_grid`]).
+pub const fn raised(app: &Tern) -> bool {
+	app.park.open
+}
+
 /// Closes the hand; keyboard focus goes back to the focused pane at once.
 pub fn close(app: &mut Tern) {
 	if !app.park.open {
@@ -1030,6 +1037,29 @@ mod tests {
 		assert_eq!(leaves(&app), [left, right]);
 		assert_eq!(app.session.focus_id(), Some(right));
 		assert!(app.session.park().is_empty());
+	}
+
+	/// The raised hand keeps the keys through renders: the focused pane
+	/// doesn't take them back until it goes down.
+	#[test]
+	fn the_raised_hand_keeps_the_keys() {
+		use crate::view::commands::Command;
+
+		let (mut app, left, _) = split_app();
+		Command::ParkPane.run(&mut app);
+		Command::ParkedPanes.run(&mut app);
+		let hand = app.park.root();
+		assert_eq!(app.ui.focused(), Some(hand));
+		app.render();
+		stage::focus_grid(&mut app);
+		assert_eq!(app.ui.focused(), Some(hand), "the hand keeps the keys");
+		close(&mut app);
+		let grid = app.stage.grid(left).map(stencil_termview::Grid::root);
+		let focused = app.ui.focused().expect("focus");
+		assert!(
+			grid.is_some_and(|g| app.ui.closest(focused, ".tv").is_some_and(|tv| tv == g)),
+			"closing gives the keys back to the pane"
+		);
 	}
 
 	/// A pane dragged onto the pile is parked; the pile takes it even with
