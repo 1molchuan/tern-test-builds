@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.6.0
+
 ### Added
 
 - **Canvas blocks**: New canvas block (⌥⌘E; Ctrl+Alt+Shift+E on PCs) opens a whiteboard for shapes, ink, arrows, text and images that saves with the session; rough strokes snap into clean shapes, Freeform content pastes in, and it can look hand-drawn and export PNG or SVG
