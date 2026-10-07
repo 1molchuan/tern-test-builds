@@ -22,7 +22,13 @@
 //! Keys: while a web view is first responder, plain keys go to the page;
 //! ⌘, ⌃ and function-key chords still pass through the `StencilView`'s
 //! `performKeyEquivalent:` first (the app's shortcuts), and the ones the app
-//! leaves reach the page and the menu bar as usual.
+//! leaves reach the page and the menu bar as usual. What the page sends up
+//! the responder chain passes the app's view untouched: the key-binding
+//! commands it left (`noop:` for an unbound ⌘ key, which tells `WebKit` to
+//! re-send the key to the menu bar: ⌘C, ⌘V), the Edit actions it lacks
+//! (`undo:` reaches the window's undo manager, where `WebKit` keeps the
+//! page's edits) and the keys it left unhandled, which reach the app but
+//! never its text input.
 //!
 //! A page becomes driven with its first [`WebCall`](crate::WebCall): a
 //! [`Driver`] takes over as its navigation and UI delegate

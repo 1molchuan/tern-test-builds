@@ -614,7 +614,9 @@ define_class!(
 			if !self.passed_equivalent(event) && self.dispatch_ns(event, key_event(event, true)) {
 				return;
 			}
-			if self.ivars().caret.get().is_some() {
+			// A key a web view left unhandled comes up the responder chain
+			// here: the document's text input is not its to type into.
+			if self.ivars().caret.get().is_some() && self.is_first_responder() {
 				let events = NSArray::from_slice(&[event]);
 				self.with_event(event, || self.interpretKeyEvents(&events));
 			} else {
@@ -657,33 +659,33 @@ define_class!(
 		}
 
 		#[unsafe(method(undo:))]
-		fn menu_undo(&self, _sender: Option<&AnyObject>) {
-			self.dispatch(Event::Command(EditCommand::Undo));
+		fn menu_undo(&self, sender: Option<&AnyObject>) {
+			self.edit_action(sel!(undo:), sender, EditCommand::Undo);
 		}
 
 		#[unsafe(method(redo:))]
-		fn menu_redo(&self, _sender: Option<&AnyObject>) {
-			self.dispatch(Event::Command(EditCommand::Redo));
+		fn menu_redo(&self, sender: Option<&AnyObject>) {
+			self.edit_action(sel!(redo:), sender, EditCommand::Redo);
 		}
 
 		#[unsafe(method(cut:))]
-		fn menu_cut(&self, _sender: Option<&AnyObject>) {
-			self.dispatch(Event::Command(EditCommand::Cut));
+		fn menu_cut(&self, sender: Option<&AnyObject>) {
+			self.edit_action(sel!(cut:), sender, EditCommand::Cut);
 		}
 
 		#[unsafe(method(copy:))]
-		fn menu_copy(&self, _sender: Option<&AnyObject>) {
-			self.dispatch(Event::Command(EditCommand::Copy));
+		fn menu_copy(&self, sender: Option<&AnyObject>) {
+			self.edit_action(sel!(copy:), sender, EditCommand::Copy);
 		}
 
 		#[unsafe(method(paste:))]
-		fn menu_paste(&self, _sender: Option<&AnyObject>) {
-			self.dispatch(Event::Command(EditCommand::Paste));
+		fn menu_paste(&self, sender: Option<&AnyObject>) {
+			self.edit_action(sel!(paste:), sender, EditCommand::Paste);
 		}
 
 		#[unsafe(method(selectAll:))]
-		fn menu_select_all(&self, _sender: Option<&AnyObject>) {
-			self.dispatch(Event::Command(EditCommand::SelectAll));
+		fn menu_select_all(&self, sender: Option<&AnyObject>) {
+			self.edit_action(sel!(selectAll:), sender, EditCommand::SelectAll);
 		}
 
 		#[unsafe(method(stencilMenuItem:))]
@@ -860,6 +862,21 @@ define_class!(
 
 		#[unsafe(method(doCommandBySelector:))]
 		fn do_command_by_selector(&self, selector: Sel) {
+			// A web view with the keyboard passes up the commands its page
+			// left (`WebKit` runs them through the responder chain, `noop:`
+			// for every ⌘ key the page did not take): they go on, so
+			// `WebKit` learns nobody took them and hands the key to the
+			// menu bar (⌘C copies, ⌘V pastes).
+			if !self.is_first_responder() {
+				// SAFETY: AppKit keeps a live view's next responder alive; it
+				// is retained for the call.
+				if let Some(next) = unsafe { self.nextResponder() } {
+					// SAFETY: every NSResponder takes `doCommandBySelector:`;
+					// `selector` is the command AppKit handed this view.
+					let () = unsafe { msg_send![&next, doCommandBySelector: selector] };
+				}
+				return;
+			}
 			if let Some(command) = selector.name().to_str().ok().and_then(edit_command) {
 				self.dispatch(Event::Command(command));
 			}
@@ -1570,6 +1587,35 @@ impl StencilView {
 		unsafe {
 			button.setTarget(built.is_none().then_some(target));
 			button.setAction(built.is_none().then_some(sel!(stencilTrayClick:)));
+		}
+	}
+
+	/// Whether the view is its window's first responder: the document has
+	/// the keyboard, not a subview (a web view) that does.
+	fn is_first_responder(&self) -> bool {
+		self
+			.window()
+			.and_then(|window| window.firstResponder())
+			.is_some_and(|responder| {
+				std::ptr::eq(Retained::as_ptr(&responder).cast::<Self>(), std::ptr::from_ref(self))
+			})
+	}
+
+	/// The Edit menu's `action` (sent by `sender`) as `command` for the
+	/// document while it has the keyboard. A subview that has it passes up
+	/// the actions it lacks (a web view has no `undo:`: its edits are on the
+	/// window's undo manager); they go on up the responder chain.
+	fn edit_action(&self, action: Sel, sender: Option<&AnyObject>, command: EditCommand) {
+		if self.is_first_responder() {
+			self.dispatch(Event::Command(command));
+			return;
+		}
+		// SAFETY: AppKit keeps a live view's next responder alive; it is
+		// retained for the call.
+		if let Some(next) = unsafe { self.nextResponder() } {
+			// SAFETY: `action` is a standard `action:` method taking the
+			// sender it came with.
+			let _ = unsafe { next.tryToPerform_with(action, sender) };
 		}
 	}
 

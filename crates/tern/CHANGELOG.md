@@ -14,43 +14,30 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
-- **Notification banners**: an agent that needs you or finishes, or a long command that ends out of sight, shows a glass banner at the top right; click it to go there, swipe it right to dismiss it, or let it fly into the bell
-- Carly parks panes and brings parked ones back, beside your focused pane or into any tab; she sees what's parked in every session
-- Plugins: `cx.layout:park` and `cx.layout:unpark` park a pane and bring it back; `cx.session:panes()` lists parked panes (`parked`) and layout snapshots restore them
-- Plugins: the `app-btop`, `app-bun`, `app-claude`, `app-codex`, `app-deno`, `app-helix`, `app-htop`, `app-java`, `app-ruby`, `app-rust` and `app-vim` icons are back, redrawn to match the new app icons
+- **Notification banners**: when an agent needs you or finishes, or a long command ends out of sight, a banner shows at the top right; click it to go there, swipe it right to dismiss it, or let it fly into the bell
+- Carly parks panes and brings them back, beside your focused pane or into any tab; plugins can too, with `cx.layout:park` and `cx.layout:unpark`, and `cx.session:panes()` lists parked panes
 
 ### Changed
 
-- Parked panes: with the cards raised, ↑ brings the picked one back, as ⏎ does, and ↓ puts them away, as Esc does, instead of moving between cards
-- Parked panes: ⌃⇧↑ (Ctrl+Shift+↑ on PCs) fans the cards out large over the dimmed terminal, which no longer slides up out of view; the cards grow with the window, up to a set size
-- Parked panes: the pile rests in the middle of the bottom edge, and dragging a card sideways slides it where you like; it turns see-through while the line you're typing runs under it instead of jumping to the other corner
-- Parked panes: a card turned over to its title keeps its icon and code (such as 🧪 FLAKY) at the top, as on its face
-- A tab's tooltip names its other panes by their titles, one per line, instead of by their programs
-- Float and Tiles layouts: a tab with several panes shows the other panes' icons before the focused pane's icon and title
-- Programs that show images with the kitty graphics protocol (`kitten icat` and the like) finish sooner and use less CPU: windows get each image once, already decoded, instead of decoding it again
+- Parked panes: the pile sits in the middle of the bottom edge, slides sideways when you drag a card along it, and turns see-through under the line you're typing instead of jumping to the other corner
+- Parked panes: ⌃⇧↑ (Ctrl+Shift+↑ on PCs) fans the cards out large over the dimmed terminal instead of pushing it up; ↑ brings the picked card back, ↓ puts them away, and a turned card keeps its icon and code (such as 🧪 FLAKY)
+- Tabs with several panes show the other panes' icons before the focused one's in the Float and Tiles layouts, and their tooltips list those panes by title instead of by program
+- Programs that show images with the kitty graphics protocol, such as `kitten icat`, finish sooner and use less CPU
 - Panes whose programs sit quiet use less memory (macOS and Linux)
 
 ### Fixed
 
-- Tern no longer fails to open panes past about 40 on macOS (`dup of fd 253 failed`)
-- Parked panes: a card whose program is working no longer lights up orange as if it needed you; its dot breathes in gray
-- Parked panes: the title on a card you point at in the pile or pick in the hand is no longer blurry
-- Parked panes: an omp pane's card shows its chat instead of an empty preview, also after Tern restarts, for a wide pane, and with messages that came while it was parked
-- Parked panes: pointing between two cards in the pile no longer flips them back and forth
-- Focusing a picture in picture no longer renames its tab after it; the tab keeps the name and icon of the pane it floats over
-- omp's browser no longer takes your focus or switches you to its tab when the page it drives focuses a field: only a click into a page focuses it (macOS)
-- omp's browser loads the pages it opens while you're in another tab, instead of staying blank until you come back to the tab it floats over
-- Nushell as your login shell: Tern picks up its `PATH` again, so it finds omp and links `tern` into your `PATH`, instead of falling back to the system's
-- Settings › General › Shell takes a path starting with `~/`, such as `~/.local/bin/nu`
-- Linux: Tern no longer ignores every key behind Sommelier (as in a Googlebook's Linux VM), or when the system lacks libxkbcommon or a keyboard layout from the compositor: it then types with the system's default layout, else US
-- A command that resets the terminal, such as `reset` or `kitten __benchmark__`, no longer counts as still running after it ends, so closing its tab no longer asks to end it
-- Remote hosts: looking for Tern hosts on your tailnet, or turning one down whose host key is new or changed, no longer leaves a "handshake failed: timed out" line in the host's log or ties up one of its connection slots for seconds
-- Remote windows: Tern on a Mac and a window attached to that Mac from another one show the same tabs again, whichever opens first, instead of each showing only its own
-- Browser blocks: the page zooms with ⌘+ and ⌘− (Ctrl+Shift+= and Ctrl+Shift+− on PCs) and Settings › Appearance › Font size like the rest of Tern, instead of keeping its size
-
-### Breaking Changes
-
-- Plugins: the SDKs no longer name the `app-*` icons (Go's `ui.IconAppPython`, Rust's `Icon::AppPython`, …); pass the name as a string, such as `"app-python"`
+- Tern no longer fails to open more than about 40 panes on macOS (`dup of fd 253 failed`)
+- Parked panes: an omp pane's card shows its chat instead of an empty preview, a busy program's card no longer glows orange as if it needed you, and pointing at cards no longer blurs their titles or flips them back and forth
+- Focusing a picture in picture no longer renames its tab; the tab keeps the name and icon of the pane it floats over
+- omp's browser no longer takes your focus or switches tabs when a page focuses a field (macOS), and loads pages it opens while you're in another tab instead of staying blank
+- Browser blocks: pages zoom with ⌘+ and ⌘− (Ctrl+Shift+= and Ctrl+Shift+− on PCs) and Settings › Appearance › Font size, and on macOS ⌘C, ⌘V, ⌘X, ⌘A, ⌘Z and Edit › Undo work in pages
+- Nushell as your login shell: Tern picks up its `PATH` again and finds omp; Settings › General › Shell also takes paths starting with `~/`, such as `~/.local/bin/nu`
+- Linux: Tern no longer ignores every key behind Sommelier (Googlebook and ChromeOS Linux VMs) or on systems without libxkbcommon or a keyboard layout from the compositor
+- Closing a tab after `reset` or another command that resets the terminal no longer asks to end a command that already finished
+- Remote hosts: scanning your tailnet for Tern hosts, or declining a new or changed host key, no longer ties up one of the host's connections for seconds
+- Remote windows: Tern on a Mac and a window attached to it from another Mac show the same tabs again, whichever opens first
+- New Window (Ctrl+Shift+N) opens a second window on Windows instead of refusing with a session daemon error
 
 ## 0.6.1
 
