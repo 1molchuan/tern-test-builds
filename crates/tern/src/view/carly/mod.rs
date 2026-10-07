@@ -1000,9 +1000,9 @@ fn apply_voice(app: &mut Tern, voice: Voice) {
 		Voice::Levels(input, output) => {
 			// Speech's RMS sits around 0.01–0.2: a square root spreads it over
 			// the orb's range.
-			app.carly.voice.level = (input.max(output) * 4.0).sqrt().min(1.0);
-			let root = app.carly.nodes.root;
-			app.ui.style(root).var("--cy-level", app.carly.voice.level);
+			let level = (input.max(output) * 4.0).sqrt().min(1.0);
+			app.carly.voice.level = level;
+			show_level(app, level);
 		},
 		Voice::Heard(text, last) => {
 			if !app
@@ -1038,6 +1038,7 @@ fn apply_voice(app: &mut Tern, voice: Voice) {
 		},
 		Voice::Ended(error) => {
 			app.carly.voice = VoiceView::default();
+			show_level(app, 0.0);
 			app.carly.notice = error;
 			for turn in &mut app.carly.turns {
 				if turn.kind == Kind::Spoken && !turn.done {
@@ -1047,6 +1048,13 @@ fn apply_voice(app: &mut Tern, voice: Voice) {
 			}
 		},
 	}
+}
+
+/// Shows the voice's loudness `level` (0–1): the pill's orb and glow
+/// (`--cy-level` on `#carly`) and Carly blocks' waveforms breathe with it.
+fn show_level(app: &mut Tern, level: f32) {
+	app.ui.style(app.carly.nodes.root).var("--cy-level", level);
+	block::show_level(app, level);
 }
 
 /// Settles a task in its own turn even when a user's question is queued.

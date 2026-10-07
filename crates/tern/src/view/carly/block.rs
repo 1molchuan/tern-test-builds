@@ -16,19 +16,20 @@
 //!
 //! Its field asks her as the pill's does (↵, `/new`, pasted attachments,
 //! [`super::attach`]), about the window rather than one block. Its button is
-//! the microphone while the field is empty and she is idle (her voice,
-//! which she answers here too), send once it holds text, stop while she
-//! works.
+//! the waveform while the field is empty and she is idle (her voice, which
+//! she answers here too; while it is on, its bars follow the sound), send
+//! once it holds text, stop while she works. Her contact card and the field
+//! float on glass over the transcript, which scrolls under them.
 //!
 //! ```text
 //! div.tn-cy-block
 //!   div.cb-log[role=log]   scrolls; follows its end while it shows the end
-//!     div.cb-who           Carly, as a conversation's contact card
 //!     div.cb-past          earlier messages loading, or why they didn't
 //!     div.cb-list          one div.cb-turn per turn: time, quiet line,
 //!                          question side, answer side (steps, bubble,
 //!                          typing, error)
-//!   div.cb-notice          a problem (omp missing, the voice failed)
+//!     div.cb-notice        a problem (omp missing, the voice failed)
+//!   div.cb-who             Carly, as a conversation's contact card
 //!   div.cb-bar             the field and its button
 //! ```
 
@@ -47,6 +48,10 @@ pub const INPUT: &str = "cb-input";
 
 /// Exchanges further apart than this get a time between them.
 const GAP: SignedDuration = SignedDuration::from_mins(15);
+
+/// Messages' tail under a bubble's right corner, in an 18×12 box whose top
+/// 6px overlap the bubble ([`mount_tail`]; her side mirrors it).
+const TAIL: &str = "M1.5 0H10.2V7.4C10.2 9.2 11 10.4 12.2 11.2 9.2 10.9 5 6.8 1.5 6Z";
 
 /// One Carly block's view (a stage pane body).
 pub struct CarlyView {
@@ -113,9 +118,11 @@ struct TurnView {
 	/// A quiet turn's centered line, and its label.
 	quiet:   NodeId,
 	label:   NodeId,
-	/// The question's side, its bubble and the ⓘ beside it.
+	/// The question's side, its bubble, the bubble's text and the ⓘ beside
+	/// it.
 	out:     NodeId,
 	ask:     NodeId,
+	text:    NodeId,
 	info:    NodeId,
 	/// Its attachments.
 	chips:   NodeId,
@@ -184,20 +191,22 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
 	let r = ui!(ui, body =>
 		<div class="tn-cy-block">
 			<div ref=log class="cb-log" role="log" aria-live="polite" aria-label="Conversation with Carly">
-				<div class="cb-who">
-					<span class="cb-avatar" aria-hidden="true">
-						<span class="cy-blob a"/><span class="cy-blob b"/><span class="cy-blob c"/>
-					</span>
-					<div class="cb-name">"Carly"</div>
-					<div class="cb-sub">"Your assistant in Tern"</div>
-				</div>
 				<div ref=past class="cb-past" hidden/>
 				<div ref=empty class="cb-empty" hidden>
 					"Ask about what's on screen, or have her open, read and type into your blocks."
 				</div>
 				<div ref=list class="cb-list"/>
+				<div ref=notice class="cb-notice" hidden/>
 			</div>
-			<div ref=notice class="cb-notice" hidden/>
+			<div class="cb-who">
+				<span class="cb-avatar" aria-hidden="true">
+					<span class="cy-blob a"/><span class="cy-blob b"/><span class="cy-blob c"/>
+				</span>
+				<div class="cb-tag">
+					<div class="cb-name">"Carly"</div>
+					<div class="cb-sub">"Your assistant in Tern"</div>
+				</div>
+			</div>
 			<div class="cb-bar">
 				<div class="cb-field">
 					<input ref=input class="cb-input" autocomplete="off" spellcheck="true"
@@ -206,7 +215,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
 						on:input={move |app: &mut Tern, _| refresh(app, id)}/>
 					<button ref=mic class="cb-btn cb-mic" title="Talk to Carly" aria-label="Talk to Carly"
 						aria-pressed="false" on:click={|app: &mut Tern, _| super::toggle_voice(app)}>
-						<i:mic/>
+						<span class="cb-wave" aria-hidden="true"><span/><span/><span/><span/><span/></span>
 					</button>
 					<button ref=send class="cb-btn cb-send" title="Send  ↵" aria-label="Send" hidden
 						on:click={move |app: &mut Tern, _| submit(app, id)}>
@@ -214,7 +223,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
 					</button>
 					<button ref=stop class="cb-btn cb-stop" title="Stop Carly" aria-label="Stop Carly" hidden
 						on:click={|app: &mut Tern, _| super::stop(app)}>
-						<i:stop/>
+						<span class="cb-square" aria-hidden="true"/>
 					</button>
 				</div>
 			</div>
@@ -297,6 +306,15 @@ fn working(app: &Tern) -> bool {
 	super::working(app) || app.carly.turns.iter().any(|t| t.started && !t.done)
 }
 
+/// Shows the voice's loudness `level` (0–1) on every Carly block's waveform
+/// ([`super::show_level`]); only the button restyles, not the transcript.
+pub fn show_level(app: &mut Tern, level: f32) {
+	let Tern { ui, stage, .. } = app;
+	for view in stage.carly_views() {
+		ui.style(view.mic).var("--cy-level", level);
+	}
+}
+
 /// Keeps every following transcript at its end once the frame is laid out.
 pub fn fit(app: &mut Tern) {
 	let Tern { ui, stage, .. } = app;
@@ -354,8 +372,13 @@ fn sync_view(ui: &mut Ui<Tern>, view: &mut CarlyView, carly: &Carly, working: bo
 				ui.remove(gone.root);
 			}
 		}
+		// Turns that arrive while the view shows come in (a question rises
+		// from the field, her bubbles pop); the ones it opens on are there.
+		let shown = view.chrome.is_some();
 		for turn in &turns[view.turns.len()..] {
-			view.turns.push(mount_turn(ui, view.list, turn.id));
+			let drawn = mount_turn(ui, view.list, turn.id);
+			ui.toggle_class(drawn.root, "arrive", shown && !turn.past);
+			view.turns.push(drawn);
 		}
 	}
 	for (drawn, turn) in view.turns.iter_mut().zip(turns) {
@@ -438,7 +461,7 @@ fn mount_turn(ui: &mut Ui<Tern>, list: NodeId, id: u64) -> TurnView {
 						on:click={move |app: &mut Tern, _| toggle(app, id, Fold::Context)}>
 						<i:info/>
 					</button>
-					<div ref=ask class="cb-bubble"/>
+					<div ref=ask class="cb-bubble"><span ref=text/></div>
 				</div>
 				<div ref=chips class="cb-chips" hidden/>
 				<pre ref=context class="cb-context" hidden/>
@@ -454,7 +477,9 @@ fn mount_turn(ui: &mut Ui<Tern>, list: NodeId, id: u64) -> TurnView {
 	);
 	let steps = StepsDom::mount(ui, r.inc);
 	ui.on(steps.head, EventKind::Click, move |app: &mut Tern, _| toggle(app, id, Fold::Steps));
-	let answer = ui!(ui, r.inc => <div class="cb-bubble" hidden/>).root;
+	mount_tail(ui, r.ask);
+	let answer = ui!(ui, r.inc => <div class="cb-bubble cb-reply" hidden/>).root;
+	mount_tail(ui, answer);
 	let typing = ui!(ui, r.inc =>
 		<div class="cb-bubble cb-typing" role="status" aria-label="Carly is typing" hidden>
 			<span/><span/><span/>
@@ -474,6 +499,7 @@ fn mount_turn(ui: &mut Ui<Tern>, list: NodeId, id: u64) -> TurnView {
 		label: r.label,
 		out: r.out,
 		ask: r.ask,
+		text: r.text,
 		info: r.info,
 		chips: r.chips,
 		context: r.context,
@@ -491,6 +517,16 @@ fn mount_turn(ui: &mut Ui<Tern>, list: NodeId, id: u64) -> TurnView {
 	}
 }
 
+/// Mounts Messages' tail into `bubble`; it shows while the bubble ends a run
+/// from its side (`.tail`).
+fn mount_tail(ui: &mut Ui<Tern>, bubble: NodeId) {
+	ui!(ui, bubble =>
+		<svg class="cb-tail" viewBox="0 0 18 12" aria-hidden="true">
+			<path fill="currentColor" d={TAIL}/>
+		</svg>
+	);
+}
+
 /// Draws `turn`'s own content into `drawn` (its place among the others is
 /// [`place`]'s).
 fn draw_turn(ui: &mut Ui<Tern>, drawn: &mut TurnView, turn: &Turn) {
@@ -505,7 +541,7 @@ fn draw_turn(ui: &mut Ui<Tern>, drawn: &mut TurnView, turn: &Turn) {
 	let asks = asks(turn);
 	ui.set_attr(drawn.out, "hidden", !asks);
 	if asks {
-		ui.set_text(drawn.ask, &turn.asked);
+		ui.set_text(drawn.text, &turn.asked);
 		ui.toggle_class(drawn.ask, "live", turn.kind == Kind::Spoken && !turn.heard);
 		let context = !turn.context.is_empty();
 		ui.set_attr(drawn.info, "hidden", !context);
@@ -603,7 +639,6 @@ fn place(ui: &mut Ui<Tern>, drawn: &mut TurnView, turn: &Turn, laid: Laid) {
 	}
 	ui.toggle_class(drawn.ask, "tail", laid.out_tail);
 	ui.toggle_class(drawn.answer, "tail", laid.in_tail);
-	ui.toggle_class(drawn.typing, "tail", laid.in_tail);
 	drawn.laid = Some(laid);
 }
 

@@ -378,13 +378,11 @@ impl Script {
 			Self::Voice(phase, level) => {
 				let level = level.unwrap_or(0.0);
 				app.carly.voice = VoiceView { on: true, phase: phase.to_string(), level };
-				let root = app.carly.nodes.root;
-				app.ui.style(root).var("--cy-level", level.min(1.0));
+				super::show_level(app, level.min(1.0));
 			},
 			Self::VoiceOff => {
 				app.carly.voice = VoiceView::default();
-				let root = app.carly.nodes.root;
-				app.ui.style(root).var("--cy-level", 0.0);
+				super::show_level(app, 0.0);
 			},
 			Self::Heard(text) => super::apply_voice(app, Voice::Heard(text.clone(), true)),
 			Self::Said(text) => super::apply_voice(app, Voice::Said(text.clone(), true)),
