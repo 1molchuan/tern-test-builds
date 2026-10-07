@@ -112,6 +112,7 @@ use crate::{
 		self, Children, chips,
 		editing::{Motion, Op as EditOp},
 		editor::{Edited, Misspelling},
+		run::{Ran, RunId, Shell},
 	},
 	palette,
 	props::{Extent, Props},
@@ -279,6 +280,10 @@ pub struct Env<'a> {
 	/// markdown `a[href]`, an `href` span) opens it ([`State::link_click`]);
 	/// off, only ⌘-click.
 	pub plain_links:       bool,
+	/// The host runs shell code where the program works: the `sh`, `bash`
+	/// and `zsh` fences of `main`'s markdown offer Run ([`kinds::run`],
+	/// [`Output::Run`]). Off for a program on another machine.
+	pub run_code:          bool,
 }
 
 impl Env<'_> {
@@ -414,6 +419,23 @@ pub enum Output {
 	/// Show this mermaid diagram large, to pan and zoom (its figure's
 	/// Open).
 	Diagram(String),
+	/// Run `code` with `shell` where the program works (a shell code
+	/// block's Run, [`Env::run_code`]) and report what becomes of it under
+	/// `id` ([`View::ran`]).
+	Run {
+		/// The run.
+		id:    RunId,
+		/// What runs it (`<program> -c <code>`).
+		shell: Shell,
+		/// The code block's code.
+		code:  String,
+	},
+	/// Interrupt run `id` (its Stop): what it started gets SIGINT, and is
+	/// killed if it does not end soon.
+	Stop(RunId),
+	/// Run `id`'s code block left the document while it runs: end it; the
+	/// view takes no more reports of it.
+	Forget(RunId),
 }
 
 /// One image of an [`Output::Zoom`].
@@ -715,6 +737,8 @@ pub struct State {
 	/// The chunk extents of `md` nodes a window unmounted, by node id: a
 	/// remount starts from what they measured, not from estimates.
 	pub(crate) kept:    FxHashMap<String, kinds::md::Extents>,
+	/// The runs of `md` nodes' shell code blocks, whether drawn or not.
+	pub(crate) runs:    kinds::run::Runs,
 	/// The toasts shown, by node id, whether a window has their node
 	/// mounted or not: what each showed (a remount shows it again only when
 	/// it changed meanwhile) and its notice still up, kept over the dock
@@ -813,6 +837,8 @@ pub struct State {
 	features:           ProgramFeatures,
 	/// [`Env::plain_links`] at the last sync.
 	plain_links:        bool,
+	/// [`Env::run_code`] the DOM was drawn with.
+	run_code:           bool,
 	/// The host find's current match ([`View::set_hit`]).
 	pub(crate) hit:     Option<find::Found>,
 	/// Font and cell (1/100 px) the DOM was drawn with.
@@ -1020,6 +1046,14 @@ impl State {
 		px / self.zoom
 	}
 
+	/// The terminal's font size and cell (px) the DOM was drawn with.
+	pub(crate) fn grid(&self) -> (f32, (f32, f32)) {
+		let (font, w, h) = self.look;
+		#[expect(clippy::cast_precision_loss, reason = "px in 1/100, far below 2^24")]
+		let px = |v: u32| v as f32 / 100.0;
+		(px(font), (px(w), px(h)))
+	}
+
 	/// The extent of `main`'s block `id` (px, its gap included): measured,
 	/// else estimated from its content rows, at least [`ESTIMATE_LINES`].
 	fn extent(&self, id: &str) -> Child {
@@ -1134,6 +1168,7 @@ impl State {
 			&& self.fold_work == env.fold_work
 			&& self.markdown == env.markdown_composer
 			&& self.chat == env.chat
+			&& self.run_code == env.run_code
 			&& self.sf == surface.id()
 			&& self.role.as_deref() == surface.role()
 			&& self.app.as_deref() == env.surfaces.app()
@@ -1467,6 +1502,7 @@ impl View {
 			pass: 0,
 			images: kinds::media::ImageCache::default(),
 			kept: FxHashMap::default(),
+			runs: kinds::run::Runs::default(),
 			toasts: FxHashMap::default(),
 			copy: false,
 			out: Vec::new(),
@@ -1506,6 +1542,7 @@ impl View {
 			native_edit: false,
 			features: ProgramFeatures::default(),
 			plain_links: false,
+			run_code: false,
 			hit: None,
 			look: (0, 0, 0),
 			palette: None,
@@ -1658,6 +1695,12 @@ impl View {
 			st.force = true;
 			changed = true;
 		}
+		// Code blocks offer Run while rendering: a new answer redraws them.
+		if st.run_code != env.run_code {
+			st.run_code = env.run_code;
+			st.force = true;
+			changed = true;
+		}
 		let output = is_output(surface);
 		for &el in &st.regions {
 			ui.toggle_class(el, "sf-still", env.reduce_motion);
@@ -1736,6 +1779,7 @@ impl View {
 		changed |= refocus(&mut cx);
 		sweep_orphans(&mut cx);
 		kinds::chrome::prune(cx.ui, cx.st, doc);
+		kinds::run::prune(cx.st, doc);
 		Drawn::record(&mut cx.st.drawn, surface, env);
 		changed
 	}
@@ -1849,7 +1893,17 @@ impl View {
 				due(now + 16.0);
 			}
 		}
+		if let Some(t) = st.runs.tick(ui, now) {
+			due(t);
+		}
 		next
+	}
+
+	/// Shows what became of run `id` ([`Output::Run`]) under its code block,
+	/// now or once the block is drawn; nothing for a run it no longer
+	/// keeps (cleared, run again, its block gone).
+	pub fn ran<A: 'static>(&mut self, ui: &mut Ui<A>, id: RunId, ran: Ran<'_>) {
+		kinds::run::ran(&mut self.st.borrow_mut(), ui, id, ran);
 	}
 
 	/// Where `main`'s blocks sit, as the last sync or fit laid them out
@@ -4449,7 +4503,7 @@ fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, mut due: Vec<String>) {
 					n.kind(),
 					Kind::Ansi | Kind::Rows | Kind::Editor | Kind::Input | Kind::Code | Kind::List
 				)
-			});
+			}) || cx.st.runs.shows(cx.ui, id);
 			with_mounted(cx, id, kinds::fit);
 		}
 		// Output windows and carets read the geometry their fits just wrote.

@@ -3,7 +3,9 @@
 
 use serde_json::{Value, json};
 use stencil_icons::Icon;
-use stencil_surface::{Chat, EditOp, Env, Hosts, Output, Place, View, Viewport, view::DESIGN_FONT};
+use stencil_surface::{
+	Chat, EditOp, Env, Hosts, Output, Place, Ran, RunId, Shell, View, Viewport, view::DESIGN_FONT,
+};
 use stencil_term::{Config, Screen};
 use stencil_ui::{
 	EditCommand, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag,
@@ -47,6 +49,8 @@ struct Pane {
 	markdown: bool,
 	/// A plain click opens links.
 	plain:    bool,
+	/// The host runs shell code.
+	run:      bool,
 }
 
 impl Pane {
@@ -89,6 +93,7 @@ impl Pane {
 			place: (String::new(), String::new()),
 			markdown: false,
 			plain: false,
+			run: false,
 		}
 	}
 
@@ -134,6 +139,7 @@ impl Pane {
 			native_editing:    true,
 			markdown_composer: self.markdown,
 			plain_links:       self.plain,
+			run_code:          self.run,
 		};
 		let synced = self.view.sync(&mut self.app.ui, surface, &env);
 		self.app.ui.update(self.now);
@@ -2569,6 +2575,7 @@ fn sync_data_cold(pane: &mut Pane, viewport: Viewport) {
 		native_editing: true,
 		markdown_composer: false,
 		plain_links: false,
+		run_code: false,
 	};
 	pane.view.sync(&mut pane.app.ui, surface, &env);
 	pane.app.ui.flush();
@@ -4891,4 +4898,177 @@ fn topline_scrolls_to_the_named_line_and_ignores_the_caret() {
 	let scroll = ui.children(ed)[0];
 	let max = ui.scroll_size(scroll)[1] - ui.client_size(scroll)[1];
 	assert!((scroll_top(&pane, "top") - max).abs() < 0.5, "topline clamps at the end");
+}
+
+/// The elements matching `selector`.
+fn all(pane: &Pane, selector: &str) -> Vec<NodeId> {
+	pane.app.ui.query_all(selector).expect("selector")
+}
+
+/// The text of the one element matching `selector`.
+fn only_text(pane: &Pane, selector: &str) -> String {
+	let [el] = all(pane, selector)[..] else {
+		panic!("one {selector}: {:?}", all(pane, selector))
+	};
+	pane.app.ui.text_content(el)
+}
+
+/// Presses the one Run button and returns the run it asked the host for.
+fn press_run(pane: &mut Pane) -> (RunId, Shell, String) {
+	let [run] = all(pane, ".code-run")[..] else {
+		panic!("one Run button: {:?}", all(pane, ".code-run"))
+	};
+	pane.click(run);
+	pane.sync(None);
+	let outs = pane.view.take();
+	let [Output::Run { id, shell, code }] = &outs[..] else {
+		panic!("a run asked for: {outs:?}")
+	};
+	(*id, *shell, code.clone())
+}
+
+/// A transcript whose `md` node `m` in `main` holds `text`.
+fn markdown(pane: &mut Pane, text: &str) {
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "m", "k": "md", "p": {"text": text}},
+	]}]]));
+	pane.sync(None);
+}
+
+#[test]
+fn run_is_offered_on_settled_shell_code_in_main_while_the_host_runs_code() {
+	let text = "Stop it:\n\n```sh\npkill -P 99151\n```\n\n```rust\nfn main() {}\n```\n";
+	let mut off = Pane::new();
+	markdown(&mut off, text);
+	assert!(all(&off, ".code-run").is_empty(), "a host that runs nothing offers no Run");
+	let mut pane = Pane::new();
+	pane.run = true;
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "m", "k": "md", "p": {"text": "Stop it:\n\n```sh\npkill -P 99151\n```\n\n", "stream": true}},
+		]}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "d", "k": "md", "p": {"text": "```bash\nls\n```\n"}},
+		]}],
+	]));
+	pane.sync(None);
+	assert!(all(&pane, ".code-run").is_empty(), "the tail of a stream may still change");
+	// The stream moves past the fence: it is complete while the rest streams.
+	pane.frame(json!([["set", "m", {"text": text}]]));
+	pane.sync(None);
+	let [run] = all(&pane, ".code-run")[..] else {
+		panic!("Run on the sh fence alone: {:?}", all(&pane, ".code-run"))
+	};
+	let ui = &pane.app.ui;
+	let card = ui.closest(run, ".code").expect("in its code block");
+	assert!(ui.text_content(card).contains("pkill -P 99151"));
+	let (_, shell, code) = press_run(&mut pane);
+	assert_eq!((shell, code.as_str()), (Shell::Sh, "pkill -P 99151"));
+}
+
+#[test]
+fn a_run_streams_its_output_under_the_code_and_says_how_it_ended() {
+	let mut pane = Pane::new();
+	pane.run = true;
+	markdown(&mut pane, "```bash\nmake test\n```\n");
+	let (id, shell, _) = press_run(&mut pane);
+	assert_eq!(shell, Shell::Bash);
+	assert_eq!(only_text(&pane, ".code-run"), "Stop");
+	assert_eq!(only_text(&pane, ".code-out-state"), "Running");
+	let lines: Vec<String> = (1..=20).map(|i| format!("line {i}")).collect();
+	let (head, tail) = lines.split_at(10);
+	pane
+		.view
+		.ran(&mut pane.app.ui, id, Ran::Output(format!("{}\n", head.join("\n")).as_bytes()));
+	pane
+		.view
+		.ran(&mut pane.app.ui, id, Ran::Output(tail.join("\n").as_bytes()));
+	pane.sync(None);
+	assert!(
+		only_text(&pane, ".code-out .sf-ansi-more").starts_with("4 more lines"),
+		"the tail shows; the rest waits behind the note"
+	);
+	pane
+		.view
+		.ran(&mut pane.app.ui, id, Ran::Exited { code: Some(2), ms: 1500.0 });
+	pane.sync(None);
+	assert_eq!(only_text(&pane, ".code-out-state"), "exit 2");
+	assert_eq!(only_text(&pane, ".code-out-time"), "1.5s");
+	assert_eq!(only_text(&pane, ".code-run"), "Run");
+	let card = all(&pane, ".code")[0];
+	assert!(pane.app.ui.has_class(card, "failed"));
+	assert!(!pane.app.ui.has_class(card, "running"));
+	// Late reports of an ended run change nothing.
+	pane
+		.view
+		.ran(&mut pane.app.ui, id, Ran::Exited { code: Some(0), ms: 10.0 });
+	pane.sync(None);
+	assert_eq!(only_text(&pane, ".code-out-state"), "exit 2");
+}
+
+#[test]
+fn stop_interrupts_a_run_and_clear_takes_its_output_away() {
+	let mut pane = Pane::new();
+	pane.run = true;
+	markdown(&mut pane, "```sh\nsleep 30\n```\n");
+	let (id, ..) = press_run(&mut pane);
+	let stop = all(&pane, ".code-run")[0];
+	pane.click(stop);
+	pane.sync(None);
+	assert_eq!(pane.view.take(), [Output::Stop(id)]);
+	assert_eq!(only_text(&pane, ".code-run"), "Stopping…");
+	pane.click(stop);
+	pane.sync(None);
+	assert_eq!(pane.view.take(), [], "pressing Stop again while it stops asks nothing more");
+	pane
+		.view
+		.ran(&mut pane.app.ui, id, Ran::Exited { code: None, ms: 300.0 });
+	pane.sync(None);
+	assert_eq!(only_text(&pane, ".code-out-state"), "Stopped");
+	assert!(!pane.app.ui.has_class(all(&pane, ".code")[0], "failed"), "a stop is no failure");
+	let clear = all(&pane, ".code-out-clear")[0];
+	pane.click(clear);
+	pane.sync(None);
+	assert!(all(&pane, ".code-out").is_empty(), "Clear takes the output away");
+	assert_eq!(only_text(&pane, ".code-run"), "Run");
+	pane.view.ran(&mut pane.app.ui, id, Ran::Output(b"late"));
+	pane.sync(None);
+	assert!(all(&pane, ".code-out").is_empty(), "a cleared run takes no more output");
+}
+
+#[test]
+fn a_run_follows_its_code_block_and_ends_when_the_code_does() {
+	let mut pane = Pane::new();
+	pane.run = true;
+	markdown(&mut pane, "Stop it:\n\n```sh\npkill -P 99151\n```\n");
+	let (id, ..) = press_run(&mut pane);
+	pane
+		.view
+		.ran(&mut pane.app.ui, id, Ran::Output(b"no process found"));
+	pane.sync(None);
+	// Text before the block grows: the block's chunk moves, its run with it.
+	pane.frame(
+		json!([["set", "m", {"text": "Stop the old server first:\n\n```sh\npkill -P 99151\n```\n"}]]),
+	);
+	pane.sync(None);
+	assert_eq!(only_text(&pane, ".code-out-state"), "Running");
+	// The block is drawn anew at another width: the output shows again.
+	pane.app.ui.set_viewport(500.0, 600.0, 1.0);
+	pane.sync(None);
+	assert_eq!(only_text(&pane, ".code-run"), "Stop");
+	assert_eq!(all(&pane, ".code-out").len(), 1);
+	assert_eq!(pane.view.take(), []);
+	// Other code in the block: the run that ran the old code ends.
+	pane.frame(
+		json!([["set", "m", {"text": "Stop the old server first:\n\n```sh\npkill -9 -P 99151\n```\n"}]]),
+	);
+	pane.sync(None);
+	assert_eq!(pane.view.take(), [Output::Forget(id)]);
+	assert!(all(&pane, ".code-out").is_empty());
+	assert_eq!(only_text(&pane, ".code-run"), "Run");
+	// A block whose node leaves the document ends its run too.
+	let (id, ..) = press_run(&mut pane);
+	pane.frame(json!([["del", "m"]]));
+	pane.sync(None);
+	assert_eq!(pane.view.take(), [Output::Forget(id)]);
 }

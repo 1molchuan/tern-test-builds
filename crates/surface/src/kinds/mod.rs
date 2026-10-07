@@ -42,6 +42,7 @@ pub mod motion;
 pub mod overlay;
 pub mod picker;
 pub mod prefs;
+pub mod run;
 pub mod term;
 pub mod text;
 pub mod tool;
@@ -178,6 +179,7 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Editor | Kind::Input => editor::settle(cx, node, m),
 		Kind::Code => code::fit(cx, node, m),
 		Kind::List => list::fit(cx, node, m),
+		Kind::Md => run::settle(cx, node.id()),
 		_ => {},
 	}
 }

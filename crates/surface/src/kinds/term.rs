@@ -17,6 +17,8 @@
 //! Either way the block is as tall as its output, but only the lines inside
 //! the host viewport (plus an overscan) are extracted and painted; [`fit`]
 //! re-picks the window when the viewport, the width or the output moves.
+//! The clip, its mini terminal and the note are a [`Panel`], which a code
+//! block's run output ([`super::run`]) draws too.
 //!
 //! DOM: `div.sf-ansi|sf-rows > [span.sf-rows-mark (rows)] +
 //! div.sf-term-clip(.clamped.fade-top|fade-bottom) > div.tv-mini (the mini
@@ -43,35 +45,184 @@ const OVERSCAN: usize = 24;
 /// How close (px) to the bottom a scrolled block still counts as following.
 const PIN_SLACK: f32 = 2.0;
 
+/// A mini terminal in a clip, clamped to a preview of its lines with an
+/// "N more lines" note: an `ansi` block's output, and a code block's run
+/// output ([`super::run`]).
+///
+/// DOM, appended to its parent: `div.sf-term-clip(.clamped.fade-top|
+/// fade-bottom) > div.tv-mini`, then `button.sf-ansi-more` when it offers
+/// one. Its owner hooks the note's clicks ([`Panel::more`]) and has it fit
+/// ([`Panel::fit`]) and paint ([`Panel::settle`]) after layout.
+pub(crate) struct Panel {
+	/// The mini terminal.
+	pub mini:     Mini,
+	/// `.sf-term-clip`: clamps the mini terminal to the preview.
+	pub clip:     NodeId,
+	/// "N more lines", when offered.
+	pub more:     Option<NodeId>,
+	/// Lines a clamped preview shows; `None`: every line.
+	pub preview:  Option<usize>,
+	/// The preview shows the last lines (the output's tail), else the first.
+	pub follow:   bool,
+	/// The most columns it wraps at; `None`: the clip's width.
+	pub cap:      Option<u16>,
+	/// Wraps at the clip's width (else its columns are set exactly, `rows`).
+	pub wraps:    bool,
+	/// The user expanded a clamped preview.
+	pub expanded: bool,
+	/// The user scrolled a following block that scrolls away from its tail.
+	pub unpinned: bool,
+	/// The note drawn (hidden lines, or 0 for "Show less").
+	more_at:      Option<usize>,
+	/// Clip height, full height and tail offset last written by the fit.
+	geometry:     Option<[f32; 3]>,
+}
+
+impl Panel {
+	/// Mounts an empty panel into `parent`, with an "N more lines" note
+	/// when `more`.
+	pub fn mount<A: 'static>(ui: &mut Ui<A>, parent: NodeId, more: bool) -> Self {
+		let clip = ui.create(Tag::Div);
+		ui.add_class(clip, "sf-term-clip");
+		ui.append(parent, clip);
+		let mini = Mini::mount(ui, clip);
+		let more = more.then(|| {
+			let more = ui.create(Tag::Button);
+			ui.add_class(more, "sf-ansi-more");
+			ui.add_class(more, "sf-hidden");
+			ui.append(parent, more);
+			more
+		});
+		Self {
+			mini,
+			clip,
+			more,
+			preview: None,
+			follow: false,
+			cap: None,
+			wraps: true,
+			expanded: false,
+			unpinned: false,
+			more_at: None,
+			geometry: None,
+		}
+	}
+
+	/// Draws the output in the terminal's `font` and `cell` (px), undoing
+	/// the region's `zoom`: the grid is the terminal's, in window px.
+	pub fn look<A: 'static>(&mut self, ui: &mut Ui<A>, font: f32, cell: (f32, f32), zoom: f32) {
+		self.mini.set_cell(ui, font_px(font), cell.0, cell.1);
+		ui.style(self.mini.root()).set(P::Zoom, zoom.recip());
+	}
+
+	/// Parses more output; `onlcr` turns bare `\n` into `\r\n`.
+	pub fn feed(&mut self, bytes: &[u8], onlcr: bool) {
+		if onlcr {
+			self.mini.feed(&crlf(bytes));
+		} else {
+			self.mini.feed(bytes);
+		}
+	}
+
+	/// Fits the columns to the clip's width and the clamp to the preview
+	/// (`zoom`: the region's, [`State::css`]). Inside a disclosure the user
+	/// `opened` the preview gives way: a preview applies while folded.
+	/// Returns whether its geometry moved.
+	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, opened: bool, zoom: f32) -> bool {
+		if self.wraps {
+			let width = ui.box_size(self.clip)[0];
+			if let Some(fits) = self.mini.cols_for(width) {
+				self
+					.mini
+					.set_cols(self.cap.map_or(fits, |cap| fits.min(cap)));
+			}
+		}
+		let (lines, h) = (self.mini.lines(), self.mini.line_height());
+		if h <= 0.0 {
+			return false;
+		}
+		// The preview: which lines show and whether the note offers more.
+		let clamp = self.preview.filter(|&n| lines > n && !opened);
+		let (offset, shown) = match clamp {
+			Some(n) if !self.expanded => (if self.follow { lines - n } else { 0 }, n),
+			_ => (0, lines),
+		};
+		let clamped = shown < lines;
+		let (root, clip) = (self.mini.root(), self.clip);
+		ui.toggle_class(clip, "clamped", clamped);
+		ui.toggle_class(clip, "fade-top", clamped && self.follow);
+		ui.toggle_class(clip, "fade-bottom", clamped && !self.follow);
+		#[expect(clippy::cast_precision_loss, reason = "line counts far below 2^24")]
+		let (total_h, shown_h, offset_h) = (lines as f32 * h, shown as f32 * h, offset as f32 * h);
+		let geometry = [shown_h / zoom, total_h, 0.0 - offset_h];
+		// Scrolling still repicks the painted window, but does not rewrite
+		// the same geometry (or parse three inline declarations) on every fit.
+		let moved = self.geometry != Some(geometry);
+		if moved {
+			ui.style(clip).var("--sf-clip", Length::Px(geometry[0]));
+			ui.style(root)
+				.set(P::Height, geometry[1])
+				.set(P::MarginTop, geometry[2]);
+			self.geometry = Some(geometry);
+		}
+		if let Some(more) = self.more {
+			let note = clamp.map(|n| if self.expanded { 0 } else { lines - n });
+			if note != self.more_at {
+				self.more_at = note;
+				more_note(ui, more, note);
+			}
+		}
+		moved
+	}
+
+	/// Paints the lines of block `el` (which holds the panel) inside
+	/// `visible` (px from `el`'s top; `None`: all of it), once the fits'
+	/// geometry is laid out. A block that `scrolls` and follows its output
+	/// stays at its tail unless the user scrolled away from it.
+	pub fn settle<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		el: NodeId,
+		visible: Option<(f32, f32)>,
+		scrolls: bool,
+	) {
+		let (lines, h) = (self.mini.lines(), self.mini.line_height());
+		if h <= 0.0 {
+			return;
+		}
+		let (root, clip) = (self.mini.root(), self.clip);
+		if scrolls && self.follow && !self.unpinned {
+			let (client, total) = (ui.client_size(el)[1], ui.scroll_size(el)[1]);
+			ui.set_scroll(el, 0.0, (total - client).max(0.0));
+		}
+		// Intersect in the block's untransformed border-box space: ancestor
+		// scale must not change which terminal rows are mounted.
+		let root_y = ui.scrolled_offset_in(root, el)[1];
+		let clip_y = ui.scrolled_offset_in(clip, el)[1];
+		let mut lo = root_y.max(clip_y).max(0.0);
+		let mut hi = (root_y + ui.box_size(root)[1])
+			.min(clip_y + ui.box_size(clip)[1])
+			.min(ui.box_size(el)[1]);
+		if let Some((top, bottom)) = visible {
+			lo = lo.max(top);
+			hi = hi.min(bottom);
+		}
+		let (first, count) = window(lo - root_y, hi - root_y, h, lines, OVERSCAN);
+		self.mini.show(ui, first, count, lines);
+	}
+}
+
 /// A drawn `ansi` or `rows` block.
 #[derive(Default)]
 struct Term {
-	/// The mini terminal.
-	mini:     Option<Mini>,
-	/// `.sf-term-clip`: clamps the mini terminal to the preview.
-	clip:     Option<NodeId>,
-	/// "N more lines" (ansi).
-	more:     Option<NodeId>,
+	/// The output.
+	panel:  Option<Panel>,
 	/// The `fallback` marker (rows).
-	mark:     Option<NodeId>,
+	mark:   Option<NodeId>,
 	/// The text fed so far (ansi text, or rows lines joined).
-	fed:      String,
-	/// `preview` lines.
-	preview:  Option<usize>,
-	/// `follow`: keep the tail in view.
-	follow:   bool,
-	/// Columns: the most (`ansi` `cols` hint) or exactly (`rows`).
-	cols:     Option<u16>,
-	/// Whether the user expanded a clamped preview.
-	expanded: bool,
-	/// Whether the user scrolled away from the tail of a following block.
-	unpinned: bool,
-	/// The "N more lines" label drawn (hidden lines, or 0 for "Show less").
-	more_at:  Option<usize>,
+	fed:    String,
 	/// The line count the `rows` marker names.
-	marked:   usize,
-	/// Clip height, full height and tail offset last written by the fit.
-	geometry: Option<[f32; 3]>,
+	marked: usize,
 }
 
 /// Builds or patches an `ansi` or `rows` node.
@@ -84,21 +235,19 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		return;
 	}
 	let p = Props(node.props());
-	let (font, (w, h)) = (font_px(cx.env.font), cx.env.cell);
 	let el = m.el;
 	let t = m.state::<Term>();
-	let Some(mini) = t.mini.as_mut() else { return };
-	mini.set_cell(cx.ui, font, w, h);
-	// The grid is the terminal's, in window px: it undoes the region's zoom.
-	cx.ui.style(mini.root()).set(P::Zoom, cx.st.zoom.recip());
+	let Some(panel) = t.panel.as_mut() else {
+		return;
+	};
+	panel.look(cx.ui, cx.env.font, cx.env.cell, cx.st.zoom);
 	if rows {
 		let lines: Vec<&str> = p.arr("lines").iter().filter_map(|v| v.as_str()).collect();
 		let cols = p
 			.count("cols")
 			.map_or(80, |c| u16::try_from(c.max(1)).unwrap_or(u16::MAX));
-		mini.set_cols(cols);
-		t.cols = Some(cols);
-		refeed(mini, &mut t.fed, &lines.join("\r\n"), false);
+		panel.mini.set_cols(cols);
+		refeed(panel, &mut t.fed, &lines.join("\r\n"), false);
 		if let Some(mark) = t.mark
 			&& t.marked != lines.len()
 		{
@@ -109,18 +258,18 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				.set_attr(mark, "aria-label", format!("Fallback rows ({})", lines.len()));
 		}
 	} else {
-		refeed(mini, &mut t.fed, node.text(), true);
-		t.cols = p
+		refeed(panel, &mut t.fed, node.text(), true);
+		panel.cap = p
 			.count("cols")
 			.map(|c| u16::try_from(c.max(1)).unwrap_or(u16::MAX));
-		t.follow = p.flag("follow");
+		panel.follow = p.flag("follow");
 		let preview = p
 			.obj("preview")
 			.and_then(|v| v.count("lines"))
 			.filter(|&n| n > 0);
-		if preview != t.preview {
-			t.preview = preview;
-			t.expanded = false;
+		if preview != panel.preview {
+			panel.preview = preview;
+			panel.expanded = false;
 		}
 		let scrolls = p.obj("max").is_some_and(|max| max.get("h").is_some());
 		cx.ui.toggle_class(el, "scroll", scrolls);
@@ -140,25 +289,19 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, rows: bool) {
 		ui.append(el, mark);
 		t.mark = Some(mark);
 	}
-	let clip = ui.create(Tag::Div);
-	ui.add_class(clip, "sf-term-clip");
-	ui.append(el, clip);
-	t.mini = Some(Mini::mount(ui, clip));
-	t.clip = Some(clip);
-	if !rows {
-		let more = ui.create(Tag::Button);
-		ui.add_class(more, "sf-ansi-more");
-		ui.add_class(more, "sf-hidden");
-		ui.append(el, more);
-		t.more = Some(more);
+	let mut panel = Panel::mount(ui, el, !rows);
+	panel.wraps = !rows;
+	if let Some(more) = panel.more {
 		let key = id.to_owned();
 		cx.on(more, EventKind::Click, move |st: &mut State, _ui, ev| {
 			ev.stop();
 			let Some(m) = st.nodes.get_mut(&key) else {
 				return;
 			};
-			let t = m.state::<Term>();
-			t.expanded = !t.expanded;
+			let Some(panel) = m.state::<Term>().panel.as_mut() else {
+				return;
+			};
+			panel.expanded = !panel.expanded;
 			st.refit.push(key.clone());
 			st.dirty = true;
 		});
@@ -170,10 +313,12 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, rows: bool) {
 			let Some(m) = st.nodes.get_mut(&key) else {
 				return;
 			};
-			let t = m.state::<Term>();
+			let Some(panel) = m.state::<Term>().panel.as_mut() else {
+				return;
+			};
 			let (top, [_, client], [_, total]) =
 				(ui.node(el).scroll[1], ui.client_size(el), ui.scroll_size(el));
-			t.unpinned = top + client < total - PIN_SLACK;
+			panel.unpinned = top + client < total - PIN_SLACK;
 			st.refit.push(key.clone());
 			st.dirty = true;
 		});
@@ -186,49 +331,43 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, rows: bool) {
 		let Some(m) = st.nodes.get_mut(&key) else {
 			return;
 		};
-		let Some(mini) = m.state::<Term>().mini.as_mut() else {
+		let Some(panel) = m.state::<Term>().panel.as_mut() else {
 			return;
 		};
-		let r = ui.rect(mini.root());
-		if let Some(url) = mini.link_at(ev.x - r.x, ev.y - r.y) {
+		let r = ui.rect(panel.mini.root());
+		if let Some(url) = panel.mini.link_at(ev.x - r.x, ev.y - r.y) {
 			ev.stop();
 			st.out.push(Output::Open { target: url, mods: ev.mods });
 		}
 	});
+	t.panel = Some(panel);
 	m.state = Some(Box::new(t));
 	m.fit = Some(FitWhen { resize: true, scroll: true, ..FitWhen::default() });
 }
 
-/// Brings `mini` from the text in `fed` to `text`: only the tail when the
+/// Brings `panel` from the text in `fed` to `text`: only the tail when the
 /// text grew, else from scratch. `onlcr` turns bare `\n` into `\r\n`.
-fn refeed(mini: &mut Mini, fed: &mut String, text: &str, onlcr: bool) {
-	fn convert(s: &str, onlcr: bool) -> Cow<'_, [u8]> {
-		if onlcr {
-			crlf(s)
-		} else {
-			Cow::Borrowed(s.as_bytes())
-		}
-	}
+fn refeed(panel: &mut Panel, fed: &mut String, text: &str, onlcr: bool) {
 	if let Some(tail) = text.strip_prefix(fed.as_str()) {
 		if !tail.is_empty() {
-			mini.feed(&convert(tail, onlcr));
+			panel.feed(tail.as_bytes(), onlcr);
 			fed.push_str(tail);
 		}
 		return;
 	}
-	mini.clear();
-	mini.feed(&convert(text, onlcr));
+	panel.mini.clear();
+	panel.feed(text.as_bytes(), onlcr);
 	text.clone_into(fed);
 }
 
-/// `text` with every `\n` preceded by `\r` (a pty's `onlcr`), borrowed when
-/// it has none. A `\r\n` becomes `\r\r\n`, which draws the same.
-pub fn crlf(text: &str) -> Cow<'_, [u8]> {
-	if !text.contains('\n') {
-		return Cow::Borrowed(text.as_bytes());
+/// `bytes` with every `\n` preceded by `\r` (a pty's `onlcr`), borrowed when
+/// they have none. A `\r\n` becomes `\r\r\n`, which draws the same.
+pub fn crlf(bytes: &[u8]) -> Cow<'_, [u8]> {
+	if !bytes.contains(&b'\n') {
+		return Cow::Borrowed(bytes);
 	}
-	let mut out = Vec::with_capacity(text.len() + text.len() / 16);
-	for &b in text.as_bytes() {
+	let mut out = Vec::with_capacity(bytes.len() + bytes.len() / 16);
+	for &b in bytes {
 		if b == b'\n' {
 			out.push(b'\r');
 		}
@@ -250,88 +389,21 @@ const fn font_px(font: f32) -> u16 {
 
 /// Fits columns and preview height; [`settle`] paints the resulting viewport.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
-	let rows = m.kind == Kind::Rows;
 	let opened = cx.opened(node);
-	let t = m.state::<Term>();
-	let (Some(mini), Some(clip)) = (t.mini.as_mut(), t.clip) else {
-		return;
-	};
-	if !rows {
-		let width = cx.ui.box_size(clip)[0];
-		if let Some(fits) = mini.cols_for(width) {
-			mini.set_cols(t.cols.map_or(fits, |cap| fits.min(cap)));
-		}
-	}
-	let (lines, h) = (mini.lines(), mini.line_height());
-	if h <= 0.0 {
-		return;
-	}
-	// The preview: which lines show and whether the note offers more.
-	// Inside a disclosure the user opened, the preview gives way: a preview
-	// applies while folded.
-	let clamp = t.preview.filter(|&n| lines > n && !opened);
-	let (offset, shown) = match clamp {
-		Some(n) if !t.expanded => (if t.follow { lines - n } else { 0 }, n),
-		_ => (0, lines),
-	};
-	let clamped = shown < lines;
-	let root = mini.root();
-	cx.ui.toggle_class(clip, "clamped", clamped);
-	cx.ui.toggle_class(clip, "fade-top", clamped && t.follow);
-	cx.ui
-		.toggle_class(clip, "fade-bottom", clamped && !t.follow);
-	#[expect(clippy::cast_precision_loss, reason = "line counts far below 2^24")]
-	let (total_h, shown_h, offset_h) = (lines as f32 * h, shown as f32 * h, offset as f32 * h);
-	let geometry = [cx.st.css(shown_h), total_h, 0.0 - offset_h];
-	// Scrolling still repicks the painted window below, but does not rewrite
-	// the same geometry (or parse three inline declarations) on every fit.
-	if t.geometry != Some(geometry) {
-		cx.ui.style(clip).var("--sf-clip", Length::Px(geometry[0]));
-		cx.ui
-			.style(root)
-			.set(P::Height, geometry[1])
-			.set(P::MarginTop, geometry[2]);
-		t.geometry = Some(geometry);
-	}
-	if let Some(more) = t.more {
-		let note = clamp.map(|n| if t.expanded { 0 } else { lines - n });
-		if note != t.more_at {
-			t.more_at = note;
-			more_note(cx.ui, more, note);
-		}
+	let zoom = cx.st.zoom;
+	if let Some(panel) = m.state::<Term>().panel.as_mut() {
+		panel.fit(cx.ui, opened, zoom);
 	}
 }
 
 /// Paints the output window after all sibling blocks applied their geometry.
 pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 	let el = m.el;
-	let t = m.state::<Term>();
-	let (Some(mini), Some(clip)) = (t.mini.as_mut(), t.clip) else {
-		return;
-	};
-	let (lines, h) = (mini.lines(), mini.line_height());
-	if h <= 0.0 {
-		return;
+	let visible = cx.visible_part(el);
+	let scrolls = cx.ui.has_class(el, "scroll");
+	if let Some(panel) = m.state::<Term>().panel.as_mut() {
+		panel.settle(cx.ui, el, visible, scrolls);
 	}
-	let root = mini.root();
-	if t.follow && !t.unpinned && cx.ui.has_class(el, "scroll") {
-		let (client, total) = (cx.ui.client_size(el)[1], cx.ui.scroll_size(el)[1]);
-		cx.ui.set_scroll(el, 0.0, (total - client).max(0.0));
-	}
-	// Intersect in the block's untransformed border-box space: ancestor
-	// scale must not change which terminal rows are mounted.
-	let root_y = cx.ui.scrolled_offset_in(root, el)[1];
-	let clip_y = cx.ui.scrolled_offset_in(clip, el)[1];
-	let mut lo = root_y.max(clip_y).max(0.0);
-	let mut hi = (root_y + cx.ui.box_size(root)[1])
-		.min(clip_y + cx.ui.box_size(clip)[1])
-		.min(cx.ui.box_size(el)[1]);
-	if let Some((top, bottom)) = cx.visible_part(el) {
-		lo = lo.max(top);
-		hi = hi.min(bottom);
-	}
-	let (first, count) = window(lo - root_y, hi - root_y, h, lines, OVERSCAN);
-	mini.show(cx.ui, first, count, lines);
 }
 
 /// Draws the "N more lines" button: `Some(0)` offers to collapse again,
@@ -383,8 +455,8 @@ mod tests {
 
 	#[test]
 	fn crlf_adds_a_carriage_return_before_every_line_feed() {
-		assert_eq!(&*crlf("a\nb\r\nc"), b"a\r\nb\r\r\nc");
-		assert!(matches!(crlf("no newline"), Cow::Borrowed(_)));
+		assert_eq!(&*crlf(b"a\nb\r\nc"), b"a\r\nb\r\r\nc");
+		assert!(matches!(crlf(b"no newline"), Cow::Borrowed(_)));
 	}
 
 	#[test]

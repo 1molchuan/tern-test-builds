@@ -707,6 +707,44 @@
 .sf-chat-console .sf-md .md .code-copy:focus-visible {
 	opacity: 1;
 }
+.sf-chat-console .sf-md .md .code-head .code-run {
+	margin-left: auto;
+	height: var(--sf-lh);
+	padding: 0 6px;
+	border-radius: 4px;
+	font: 11.5px/1 var(--tv-font, var(--mono));
+	opacity: 0;
+	transition: opacity 0.15s var(--ease);
+}
+.sf-chat-console .sf-md .md .code-head .code-run + .code-copy {
+	margin-left: 0;
+}
+.sf-chat-console .sf-md .md .code:hover .code-run,
+.sf-chat-console .sf-md .md .code-run:focus-visible,
+.sf-chat-console .sf-md .md .code.running .code-run {
+	opacity: 1;
+}
+/* a run's output follows the closing fence, as a command's output follows its prompt line */
+.sf-chat-console .sf-md .md .code.ran::after {
+	content: none;
+	display: none;
+}
+.sf-chat-console .sf-md .md .code-out {
+	padding: 0;
+	box-shadow: none;
+}
+.sf-chat-console .sf-md .md .code-out::before {
+	content: '```';
+	display: block;
+	height: var(--sf-lh);
+	color: var(--t4);
+	user-select: none;
+	-webkit-user-select: none;
+}
+.sf-chat-console .sf-md .md .code-out-foot {
+	height: var(--sf-lh);
+	font: 11.5px/1 var(--tv-font, var(--mono));
+}
 .sf-chat-console .sf-md .md .code pre {
 	margin-left: calc(0.5 * var(--sf-cw));
 	padding: 0 0 0 calc(1.5 * var(--sf-cw));
@@ -754,6 +792,17 @@
 	color: var(--t4);
 	user-select: none;
 	-webkit-user-select: none;
+}
+/* model figures: ```obj, a space, what arrived; the reset button keeps its icon, a line tall */
+.sf-chat-console .sf-md .md .m3d-facts {
+	margin-left: var(--sf-cw);
+	font: inherit;
+}
+.sf-chat-console .sf-md .md .mfig-head .m3d-reset {
+	height: var(--sf-lh);
+}
+.sf-chat-console .sf-md .md .mfig-head .m3d-reset .ico {
+	display: block;
 }
 .sf-chat-console .sf-md .md.streaming > :is(p, h1, h2, h3, h4):last-child::after,
 .sf-chat-console .sf-md .md.streaming > :is(ul, ol):last-child > li:last-child > .li-t::after {

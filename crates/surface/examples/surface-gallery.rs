@@ -117,6 +117,7 @@ fn main() {
 				native_editing: true,
 				markdown_composer: false,
 				plain_links: false,
+				run_code: false,
 			};
 			// Drawn, laid out, then fit to that layout.
 			view.sync(&mut app.ui, surface, &env);

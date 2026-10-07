@@ -35,7 +35,9 @@
 //! DOM: `div.sf-md > div.md[.streaming]…` (kit's markdown DOM per chunk).
 //! A code block's Copy button puts its code on the clipboard through the
 //! host ([`Output::Copy`]); a mermaid figure's Open shows it large
-//! ([`Output::Diagram`]).
+//! ([`Output::Diagram`]). Shell code blocks offer Run ([`super::run`]):
+//! each chunk render hands its code blocks to it ([`run::decorate`]),
+//! which keeps their runs by chunk as chunks change and move.
 
 use std::{
 	borrow::Cow,
@@ -54,6 +56,7 @@ use stencil_termview::pathlink::{self, Found};
 use stencil_ui::{Component, HasUi, NodeId, Tag, Ui, css::Property};
 
 use crate::{
+	kinds::run,
 	props::Props,
 	text::{self, Span},
 	view::{CopiedTable, Cx, FitWhen, MarkdownAt, Mounted, Output, Pass, State, text_rows},
@@ -76,6 +79,8 @@ struct Chunk<A: 'static> {
 	/// Its extent in the window was taken off its view drawn as tall as its
 	/// content ([`MarkdownHandle::exact`]), not off estimates.
 	exact: bool,
+	/// Its view was last rendered as the provisional tail of a stream.
+	live:  bool,
 }
 
 /// A drawn `md` node.
@@ -86,6 +91,8 @@ struct MdState<A: 'static> {
 	source:      String,
 	/// `stream` drawn.
 	stream:      bool,
+	/// [`crate::Env::run_code`] drawn.
+	run_code:    bool,
 	/// `marks` drawn.
 	marks:       Marks,
 	/// The source's link reference definitions, shared by the chunks.
@@ -123,6 +130,7 @@ impl<A: 'static> Default for MdState<A> {
 			chunks:      Vec::new(),
 			source:      String::new(),
 			stream:      false,
+			run_code:    false,
 			marks:       Marks::default(),
 			defs:        Rc::default(),
 			window:      Window::default(),
@@ -168,6 +176,7 @@ pub(crate) fn mount_view<A: HasUi>(
 		.source(source)
 		.streaming(streaming)
 		.definitions(definitions)
+		.fences(true)
 		.on_prose(move |ui, el, prose| {
 			let spans = marked(prose, &marks.borrow());
 			if ui.closest(el, "a,.ilink").is_some() {
@@ -253,13 +262,24 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if changed || pass.first {
 		let parts = stencil_markdown::chunks(source);
 		s.window.resize(parts.len());
+		// Runs follow their chunks: forgotten with the code they ran, moved
+		// with chunks the text before them moved (all at once, from the old
+		// starts, so no run moves twice).
+		let mut moves = Vec::new();
 		for (index, range) in parts.iter().enumerate() {
 			let part = &source[range.clone()];
 			match s.chunks.get_mut(index) {
 				Some(chunk) if chunk.src == part => {
+					if chunk.start != range.start {
+						moves.push((chunk.start, range.start));
+					}
 					chunk.start = range.start;
 				},
 				Some(chunk) => {
+					run::lose(cx.st, node.id(), chunk.start, |code| part.contains(code));
+					if chunk.start != range.start {
+						moves.push((chunk.start, range.start));
+					}
 					part.clone_into(&mut chunk.src);
 					chunk.start = range.start;
 					chunk.dirty = true;
@@ -273,19 +293,25 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 						view:  None,
 						dirty: true,
 						exact: false,
+						live:  false,
 					});
 					s.window.set(index, estimate(part, cx.st.line, cols));
 				},
 			}
 		}
 		for gone in s.chunks.drain(parts.len()..) {
+			run::lose(cx.st, node.id(), gone.start, |_| false);
 			if let Some(view) = gone.view {
 				cx.ui.remove(view.root);
 			}
 		}
+		if !moves.is_empty() {
+			cx.st.runs.relocate(node.id(), &moves);
+		}
 		source.clone_into(&mut s.source);
 	}
-	if remark || redefined || reflow || s.stream != stream {
+	let run_code = cx.env.run_code;
+	if remark || redefined || reflow || s.stream != stream || s.run_code != run_code {
 		for (index, chunk) in s.chunks.iter_mut().enumerate() {
 			chunk.dirty = true;
 			if reflow {
@@ -304,7 +330,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		}
 	}
 	s.stream = stream;
-	let pending = draw(cx, el, s, bounds);
+	s.run_code = run_code;
+	let pending = draw(cx, node.id(), el, s, bounds);
 	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending, ..FitWhen::default() });
 	if pending {
 		let now = cx.ui.now;
@@ -331,6 +358,7 @@ fn estimate(source: &str, line: f32, cols: usize) -> f32 {
 /// view at its real height, which moved the tail back, every frame.
 fn draw<A: HasUi>(
 	cx: &mut Cx<'_, A>,
+	id: &str,
 	el: NodeId,
 	s: &mut MdState<A>,
 	bounds: Option<(f32, f32)>,
@@ -382,6 +410,7 @@ fn draw<A: HasUi>(
 			&& let Some(view) = chunk.view.take()
 		{
 			cx.ui.remove(view.root);
+			cx.st.runs.hide(id, Some(chunk.start));
 		}
 	}
 	s.mounted = range.clone();
@@ -390,6 +419,11 @@ fn draw<A: HasUi>(
 		let local = requested.map(|(lo, hi)| (lo - over - top).max(0.0)..(hi + over - top).max(0.0));
 		let chunk = &mut s.chunks[index];
 		let live = s.stream && index == tail;
+		// A fence the stream has moved on from is complete: drawn again, its
+		// shell code offers Run ([`run::decorate`]).
+		if chunk.live != live && (chunk.src.contains("```") || chunk.src.contains("~~~")) {
+			chunk.dirty = true;
+		}
 		if chunk.view.is_none() {
 			chunk.view = Some(mount_view(cx.ui, el, Content {
 				source:      &chunk.src,
@@ -400,6 +434,7 @@ fn draw<A: HasUi>(
 				window:      local.clone(),
 			}));
 			chunk.dirty = false;
+			chunk.live = live;
 		}
 		let view = chunk.view.as_mut().expect("a selected chunk is mounted");
 		if chunk.dirty {
@@ -407,6 +442,7 @@ fn draw<A: HasUi>(
 			view.set_definitions(Rc::clone(&s.defs));
 			view.set_source(cx.ui, &chunk.src);
 			chunk.dirty = false;
+			chunk.live = live;
 		}
 		if let Some(byte) = s
 			.hit
@@ -420,6 +456,10 @@ fn draw<A: HasUi>(
 		cx.ui.toggle_class(view.root, "streaming", live);
 		pending |= view.window_pending();
 		order.push(view.root);
+		let fences = view.take_fences();
+		if !fences.is_empty() {
+			run::decorate(cx, id, chunk.start, live, fences);
+		}
 	}
 	if let Some(slice) = &selected {
 		if slice.below > 0.0 {
@@ -434,7 +474,14 @@ fn draw<A: HasUi>(
 }
 
 /// Measures mounted chunk extents and refills the finite window after layout.
+///
+/// Run output panels fit first: one that moved has the node (and `main`)
+/// measure again once that is laid out.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	if run::fit(cx, node.id()) {
+		cx.st.refit.push(node.id().to_owned());
+		cx.st.refit.push(String::from("main"));
+	}
 	if let Some(s) = m
 		.state
 		.as_mut()
@@ -515,6 +562,7 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: 
 		}
 	}
 	if let Some(id) = id {
+		st.runs.hide(id, None);
 		let chunks = s
 			.chunks
 			.iter()

@@ -1,0 +1,658 @@
+//! Shell code blocks run from a transcript (`docs/src/elements/text.md`).
+//!
+//! Every `sh`, `shell`, `bash` and `zsh` fence of an `md` node in `main` has
+//! a Run button in its head while the host runs code where the program works
+//! ([`Env::run_code`]), and what the run writes streams in under the code.
+//!
+//! A click asks the host to run the code ([`Output::Run`]); the host reports
+//! what it wrote and how it ended ([`View::ran`]). While it runs the button
+//! is Stop, which asks the host to interrupt it ([`Output::Stop`]). Under the
+//! code a mini terminal ([`Panel`]) shows the tail of the output (the last
+//! [`PREVIEW`] lines, "N more lines" shows all of it) over a foot line:
+//! running and for how long, then how it ended (Done, `exit 1`, Stopped) and
+//! its duration, with a Clear button once it is over. Running it again
+//! replaces the output. Not offered while the fence's message still streams
+//! in, nor in a copy of the view (a thumbnail).
+//!
+//! Runs live in the view's state ([`Runs`]), not in the DOM: a code block a
+//! window or a re-render draws anew shows its run again, found by its place
+//! in the document ([`Spot`]) while it holds the code that ran. A run whose
+//! block leaves the document is forgotten, and the host told to end it if it
+//! still runs ([`Output::Forget`]).
+//!
+//! DOM: `button.btn.sm.quiet.code-run` before Copy in `div.code-head`;
+//! `div.code-out` after the `pre`: the panel, then `div.code-out-foot >
+//! span.code-out-state[data-tone] + span.code-out-time +
+//! button.code-out-clear`. The card is `.runnable` with a Run button, `.ran`
+//! with output under it, `.running` while it runs and `.failed` after a
+//! non-zero exit or a failed start.
+//!
+//! [`Env::run_code`]: crate::Env::run_code
+//! [`View::ran`]: crate::View::ran
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use stencil_icons::Icon;
+use stencil_kit::markdown::Fence;
+use stencil_term::{Document, Node};
+use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
+
+use crate::{
+	clock::{self, Format, Timer},
+	kinds::{chips, term::Panel},
+	view::{Cx, Output, State},
+};
+
+/// Lines of the output's tail the panel shows before "N more lines".
+const PREVIEW: usize = 16;
+/// Output a run keeps (bytes); older output gives way a line at a time.
+const KEPT: usize = 4 << 20;
+
+/// The next [`RunId`], process-wide.
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+/// The shell a code block's Run runs its code with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Shell {
+	/// `sh`: fences in `sh` or `shell`.
+	Sh,
+	/// `bash`.
+	Bash,
+	/// `zsh`.
+	Zsh,
+}
+
+impl Shell {
+	/// The shell code in fence language `lang` (lowercased, as
+	/// [`Fence::lang`]) runs with; `None` for any other language.
+	pub fn of(lang: &str) -> Option<Self> {
+		match lang {
+			"sh" | "shell" => Some(Self::Sh),
+			"bash" => Some(Self::Bash),
+			"zsh" => Some(Self::Zsh),
+			_ => None,
+		}
+	}
+
+	/// The program the host starts as `<program> -c <code>`.
+	pub const fn program(self) -> &'static str {
+		match self {
+			Self::Sh => "sh",
+			Self::Bash => "bash",
+			Self::Zsh => "zsh",
+		}
+	}
+}
+
+/// One run of a code block: what [`Output::Run`] starts and
+/// [`crate::View::ran`] reports on. Unique in the process, so a view
+/// mounted again never takes another's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RunId(u64);
+
+impl RunId {
+	/// A new id.
+	fn next() -> Self {
+		Self(NEXT.fetch_add(1, Ordering::Relaxed))
+	}
+}
+
+/// What became of a run, as its host reports it ([`crate::View::ran`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ran<'a> {
+	/// It wrote this: stdout and stderr together, as written.
+	Output(&'a [u8]),
+	/// It ended after `ms` milliseconds with exit code `code` (`None`: a
+	/// signal ended it).
+	Exited {
+		/// The exit code.
+		code: Option<i32>,
+		/// How long it ran (ms).
+		ms:   f64,
+	},
+	/// It could not start: why.
+	Failed(&'a str),
+}
+
+/// Where a run's code block is: its `md` node, the byte its chunk starts at
+/// in the node's text, and the block's ordinal there ([`Fence::index`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Spot {
+	node:  String,
+	chunk: usize,
+	fence: u32,
+}
+
+/// How a run stands.
+#[derive(Clone, Debug, PartialEq)]
+enum Phase {
+	/// Running since `since` (document ms); `stopping` once Stop was pressed.
+	Running { since: f64, stopping: bool },
+	/// Over after `ms`, with exit code `code` (`None`: a signal ended it);
+	/// `stopped`: after Stop.
+	Ended { code: Option<i32>, ms: f64, stopped: bool },
+	/// It could not start: why.
+	Failed(String),
+}
+
+/// The latest run of a code block.
+struct Run {
+	id:       RunId,
+	spot:     Spot,
+	shell:    Shell,
+	/// The code that ran: a block holding other code no longer shows it.
+	code:     String,
+	/// What it wrote, its last [`KEPT`] bytes.
+	out:      Vec<u8>,
+	phase:    Phase,
+	/// The user expanded the clamped output.
+	expanded: bool,
+	/// Its DOM, while its code block is drawn.
+	shown:    Option<Shown>,
+}
+
+/// A run's DOM in its drawn code block.
+struct Shown {
+	/// `div.code`.
+	card:   NodeId,
+	/// The Run button (none where the block offers no Run).
+	button: Option<NodeId>,
+	/// `div.code-out`.
+	el:     NodeId,
+	/// The output.
+	panel:  Panel,
+	/// `span.code-out-state`.
+	state:  NodeId,
+	/// `span.code-out-time`.
+	time:   NodeId,
+	/// `button.code-out-clear`.
+	clear:  NodeId,
+}
+
+/// The runs of a view, whether their code blocks are drawn or not
+/// (`State::runs`).
+#[derive(Default)]
+pub(crate) struct Runs {
+	/// One per code block that ran.
+	list: Vec<Run>,
+}
+
+impl Runs {
+	/// Whether `md` node `node` draws the output of a run: its settle paints
+	/// it ([`settle`]).
+	pub(crate) fn shows<A: 'static>(&self, ui: &Ui<A>, node: &str) -> bool {
+		self
+			.list
+			.iter()
+			.any(|run| run.spot.node == node && run.live(ui).is_some())
+	}
+
+	/// Lets go of the DOM of node `node`'s runs (of its chunk at `chunk`
+	/// only, when given), which went with their elements.
+	pub(crate) fn hide(&mut self, node: &str, chunk: Option<usize>) {
+		for run in &mut self.list {
+			if run.spot.node == node && chunk.is_none_or(|at| run.spot.chunk == at) {
+				run.shown = None;
+			}
+		}
+	}
+
+	/// Node `node`'s chunks moved (text before them changed), each `(from,
+	/// to)` the byte it started at and starts at now: their runs move with
+	/// them, each once.
+	pub(crate) fn relocate(&mut self, node: &str, moves: &[(usize, usize)]) {
+		for run in self.list.iter_mut().filter(|run| run.spot.node == node) {
+			if let Some(&(_, to)) = moves.iter().find(|&&(from, _)| from == run.spot.chunk) {
+				run.spot.chunk = to;
+			}
+		}
+	}
+
+	/// When the next tick changes a running run's clock (document ms).
+	pub(crate) fn tick<A: 'static>(&self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
+		let mut next: Option<f64> = None;
+		for run in &self.list {
+			let Phase::Running { since, .. } = run.phase else {
+				continue;
+			};
+			let Some(shown) = run.live(ui) else {
+				continue;
+			};
+			let timer = clock_of(since);
+			let text = timer.text(now);
+			if ui.text_content(shown.time) != text {
+				ui.set_text(shown.time, &text);
+			}
+			if let Some(due) = timer.due(now) {
+				next = Some(next.map_or(due, |n| n.min(due)));
+			}
+		}
+		next
+	}
+}
+
+impl Run {
+	/// Its DOM, when its elements are still in the document.
+	fn live<A: 'static>(&self, ui: &Ui<A>) -> Option<&Shown> {
+		self.shown.as_ref().filter(|s| ui.contains(s.el))
+	}
+
+	/// [`Run::live`], mutably.
+	fn live_mut<A: 'static>(&mut self, ui: &Ui<A>) -> Option<&mut Shown> {
+		self.shown.as_mut().filter(|s| ui.contains(s.el))
+	}
+
+	/// Whether it still runs.
+	const fn running(&self) -> bool {
+		matches!(self.phase, Phase::Running { .. })
+	}
+
+	/// Draws it in code block `card`, its Run button `button`, in the
+	/// terminal's `font` and `cell` (px) under the region's `zoom`.
+	fn show<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		(font, cell, zoom): (f32, (f32, f32), f32),
+		card: NodeId,
+		button: Option<NodeId>,
+	) {
+		let el = ui.create(Tag::Div);
+		ui.add_class(el, "code-out");
+		ui.append(card, el);
+		let mut panel = Panel::mount(ui, el, true);
+		panel.look(ui, font, cell, zoom);
+		panel.preview = Some(PREVIEW);
+		panel.follow = true;
+		panel.expanded = self.expanded;
+		panel.feed(&self.out, true);
+		let foot = ui.create(Tag::Div);
+		ui.add_class(foot, "code-out-foot");
+		ui.append(el, foot);
+		let state = ui.create(Tag::Span);
+		ui.add_class(state, "code-out-state");
+		ui.append(foot, state);
+		let time = ui.create(Tag::Span);
+		ui.add_class(time, "code-out-time");
+		ui.append(foot, time);
+		let clear = ui.create(Tag::Button);
+		for class in ["btn", "sm", "quiet", "code-out-clear"] {
+			ui.add_class(clear, class);
+		}
+		ui.set_attr(clear, "title", "Clear output");
+		ui.set_attr(clear, "aria-label", "Clear output");
+		chips::append_icon(ui, clear, Icon::X);
+		ui.append(foot, clear);
+		ui.add_class(card, "ran");
+		self.shown = Some(Shown { card, button, el, panel, state, time, clear });
+		self.draw(ui);
+	}
+
+	/// Takes its DOM out of its code block, which offers Run again.
+	fn unshow<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		let Some(shown) = self.shown.take().filter(|s| ui.contains(s.el)) else {
+			return;
+		};
+		ui.remove(shown.el);
+		for class in ["ran", "running", "failed"] {
+			ui.remove_class(shown.card, class);
+		}
+		if let Some(button) = shown.button {
+			label(ui, button, self.shell, None);
+		}
+	}
+
+	/// Keeps more output and feeds it to the panel shown.
+	fn write<A: 'static>(&mut self, ui: &Ui<A>, bytes: &[u8]) {
+		self.out.extend_from_slice(bytes);
+		if self.out.len() > KEPT {
+			let over = self.out.len() - KEPT;
+			let cut = self.out[over..]
+				.iter()
+				.position(|&b| b == b'\n')
+				.map_or(over, |nl| over + nl + 1);
+			self.out.drain(..cut);
+		}
+		if let Some(shown) = self.live_mut(ui) {
+			shown.panel.feed(bytes, true);
+		}
+	}
+
+	/// Shows how it stands on its DOM: the foot line, the button and the
+	/// card's classes.
+	fn draw<A: 'static>(&self, ui: &mut Ui<A>) {
+		let Some(shown) = self.live(ui) else {
+			return;
+		};
+		let (state, tone, time) = match &self.phase {
+			Phase::Running { since, stopping } => {
+				let state = if *stopping { "Stopping…" } else { "Running" };
+				(state.to_owned(), "live", clock_of(*since).text(ui.now))
+			},
+			Phase::Ended { code: Some(0), ms, .. } => {
+				(String::from("Done"), "ok", clock::format(*ms, Format::Short))
+			},
+			Phase::Ended { code: Some(code), ms, stopped: false } => {
+				(format!("exit {code}"), "bad", clock::format(*ms, Format::Short))
+			},
+			Phase::Ended { ms, stopped, .. } => (
+				String::from(if *stopped { "Stopped" } else { "Killed" }),
+				"muted",
+				clock::format(*ms, Format::Short),
+			),
+			Phase::Failed(why) => (format!("Couldn't start: {why}"), "bad", String::new()),
+		};
+		let (el, clock_el) = (shown.state, shown.time);
+		if ui.text_content(el) != state {
+			ui.set_text(el, &state);
+		}
+		ui.set_attr(el, "data-tone", tone);
+		if ui.text_content(clock_el) != time {
+			ui.set_text(clock_el, &time);
+		}
+		let running = match self.phase {
+			Phase::Running { stopping, .. } => Some(stopping),
+			_ => None,
+		};
+		ui.toggle_class(shown.clear, "sf-hidden", running.is_some());
+		ui.toggle_class(shown.card, "running", running.is_some());
+		let failed = match self.phase {
+			Phase::Failed(_) => true,
+			Phase::Ended { code: Some(code), stopped: false, .. } => code != 0,
+			_ => false,
+		};
+		ui.toggle_class(shown.card, "failed", failed);
+		if let Some(button) = shown.button {
+			label(ui, button, self.shell, running);
+		}
+	}
+}
+
+/// The clock of a run started at `since` (document ms).
+const fn clock_of(since: f64) -> Timer {
+	Timer { anchor: since, countdown: false, stopped: None, format: Format::Short }
+}
+
+/// Draws Run button `button`: Run, Stop while its run runs (`Some(false)`),
+/// Stopping… once Stop was pressed (`Some(true)`).
+fn label<A: 'static>(ui: &mut Ui<A>, button: NodeId, shell: Shell, running: Option<bool>) {
+	let (icon, text) = match running {
+		None => (Icon::Play, "Run"),
+		Some(false) => (Icon::Stop, "Stop"),
+		Some(true) => (Icon::Stop, "Stopping…"),
+	};
+	if ui.text_content(button) == text {
+		return;
+	}
+	ui.clear_children(button);
+	chips::append_icon(ui, button, icon);
+	ui.append_text(button, text);
+	let title = match running {
+		None => format!("Run with {}", shell.program()),
+		Some(false) => String::from("Stop: interrupt the command"),
+		Some(true) => String::from("Stopping the command"),
+	};
+	ui.set_attr(button, "title", title);
+	if running == Some(true) {
+		ui.set_attr(button, "aria-disabled", "true");
+	} else {
+		ui.remove_attr(button, "aria-disabled");
+	}
+}
+
+/// Offers Run on the shell code blocks of `md` node `node`'s chunk starting
+/// at byte `chunk`, which a render just drew as `fences`, and shows the
+/// output of those that ran. `streaming`: the chunk is still arriving.
+pub(crate) fn decorate<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	node: &str,
+	chunk: usize,
+	streaming: bool,
+	fences: Vec<Fence>,
+) {
+	let offer = cx.env.run_code && !cx.st.copy && !streaming && in_main(cx.doc(), node);
+	let grid = cx.st.grid();
+	let look = (grid.0, grid.1, cx.st.zoom);
+	let mut shown = false;
+	for fence in fences {
+		let Some(shell) = Shell::of(&fence.lang) else {
+			continue;
+		};
+		let spot = Spot { node: node.to_owned(), chunk, fence: fence.index };
+		let ran = cx
+			.st
+			.runs
+			.list
+			.iter()
+			.position(|run| run.spot == spot && run.code == fence.code());
+		if !offer && ran.is_none() {
+			continue;
+		}
+		let button = offer.then(|| {
+			let button = cx.ui.create(Tag::Button);
+			for class in ["btn", "sm", "quiet", "code-run"] {
+				cx.ui.add_class(button, class);
+			}
+			cx.ui.insert_before(fence.head, button, Some(fence.copy));
+			cx.ui.add_class(fence.card, "runnable");
+			label(cx.ui, button, shell, None);
+			button
+		});
+		// One handler on the card takes its controls' clicks: the panel's
+		// come and go without a handler of their own.
+		let card = fence.card;
+		let code = fence.code().to_owned();
+		cx.on(card, EventKind::Click, move |st: &mut State, ui, ev| {
+			if let Some(button) = hit(ui, ev.target, card, "code-run") {
+				ev.stop();
+				press(st, ui, &spot, shell, &code, card, button);
+			} else if hit(ui, ev.target, card, "code-out-clear").is_some() {
+				ev.stop();
+				clear(st, ui, &spot);
+			} else if hit(ui, ev.target, card, "sf-ansi-more").is_some() {
+				ev.stop();
+				expand(st, ui, &spot);
+			}
+		});
+		if let Some(i) = ran {
+			cx.st.runs.list[i].show(cx.ui, look, card, button);
+			shown = true;
+		}
+	}
+	if shown {
+		refit(cx.st, node.to_owned());
+	}
+}
+
+/// The element with `class` that `target` is in, below `card`.
+fn hit<A: 'static>(ui: &Ui<A>, target: NodeId, card: NodeId, class: &str) -> Option<NodeId> {
+	ui.inclusive_ancestors(target)
+		.take_while(|&n| n != card)
+		.find(|&n| ui.has_class(n, class))
+}
+
+/// Whether node `id` is in `main`.
+fn in_main(doc: &Document, id: &str) -> bool {
+	let mut at = Some(id);
+	while let Some(id) = at {
+		if id == "main" {
+			return true;
+		}
+		at = doc.get(id).and_then(Node::parent);
+	}
+	false
+}
+
+/// The Run button `button` of the code block at `spot` (`code`, in `card`)
+/// was pressed: Stop while its run runs, else a new run.
+fn press<A: 'static>(
+	st: &mut State,
+	ui: &mut Ui<A>,
+	spot: &Spot,
+	shell: Shell,
+	code: &str,
+	card: NodeId,
+	button: NodeId,
+) {
+	if let Some(i) = st.runs.list.iter().position(|run| run.spot == *spot) {
+		let run = &mut st.runs.list[i];
+		match run.phase {
+			Phase::Running { since, stopping: false } if run.code == code => {
+				run.phase = Phase::Running { since, stopping: true };
+				st.out.push(Output::Stop(run.id));
+				run.draw(ui);
+				st.dirty = true;
+				return;
+			},
+			Phase::Running { stopping: true, .. } if run.code == code => return,
+			_ => {
+				let mut old = st.runs.list.remove(i);
+				if old.running() {
+					st.out.push(Output::Forget(old.id));
+				}
+				old.unshow(ui);
+			},
+		}
+	}
+	let mut run = Run {
+		id: RunId::next(),
+		spot: spot.clone(),
+		shell,
+		code: code.to_owned(),
+		out: Vec::new(),
+		phase: Phase::Running { since: ui.now, stopping: false },
+		expanded: false,
+		shown: None,
+	};
+	st.out
+		.push(Output::Run { id: run.id, shell, code: code.to_owned() });
+	let grid = st.grid();
+	run.show(ui, (grid.0, grid.1, st.zoom), card, Some(button));
+	st.runs.list.push(run);
+	refit(st, spot.node.clone());
+}
+
+/// Clears the output of the code block at `spot`, once its run is over.
+fn clear<A: 'static>(st: &mut State, ui: &mut Ui<A>, spot: &Spot) {
+	let Some(i) = st
+		.runs
+		.list
+		.iter()
+		.position(|run| run.spot == *spot && !run.running())
+	else {
+		return;
+	};
+	let mut run = st.runs.list.remove(i);
+	run.unshow(ui);
+	refit(st, spot.node.clone());
+}
+
+/// Shows all of the output of the code block at `spot`, or its tail again.
+fn expand<A: 'static>(st: &mut State, ui: &Ui<A>, spot: &Spot) {
+	let Some(run) = st.runs.list.iter_mut().find(|run| run.spot == *spot) else {
+		return;
+	};
+	run.expanded = !run.expanded;
+	let expanded = run.expanded;
+	if let Some(shown) = run.live_mut(ui) {
+		shown.panel.expanded = expanded;
+	}
+	refit(st, spot.node.clone());
+}
+
+/// Shows what became of run `id` ([`crate::View::ran`]).
+pub(crate) fn ran<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: RunId, ran: Ran<'_>) {
+	let Some(run) = st.runs.list.iter_mut().find(|run| run.id == id) else {
+		return;
+	};
+	let stopping = match run.phase {
+		Phase::Running { stopping, .. } => Some(stopping),
+		_ => None,
+	};
+	match (ran, stopping) {
+		(Ran::Output(bytes), _) => run.write(ui, bytes),
+		(Ran::Exited { code, ms }, Some(stopped)) => {
+			run.phase = Phase::Ended { code, ms, stopped };
+			run.draw(ui);
+		},
+		(Ran::Failed(why), Some(_)) => {
+			run.phase = Phase::Failed(why.to_owned());
+			run.draw(ui);
+		},
+		_ => return,
+	}
+	let node = run.spot.node.clone();
+	refit(st, node);
+}
+
+/// Fits the output panels drawn in `md` node `node` to their width and
+/// clamp; true when their geometry moved (the node measures again).
+pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &str) -> bool {
+	let zoom = cx.st.zoom;
+	let mut moved = false;
+	for run in cx
+		.st
+		.runs
+		.list
+		.iter_mut()
+		.filter(|run| run.spot.node == node)
+	{
+		if let Some(shown) = run.live_mut(cx.ui) {
+			moved |= shown.panel.fit(cx.ui, false, zoom);
+		}
+	}
+	moved
+}
+
+/// Paints the visible lines of the output panels drawn in `md` node
+/// `node`, once their fits are laid out.
+pub(crate) fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &str) {
+	let drawn: Vec<(usize, NodeId)> = cx
+		.st
+		.runs
+		.list
+		.iter()
+		.enumerate()
+		.filter(|(_, run)| run.spot.node == node)
+		.filter_map(|(i, run)| Some((i, run.live(cx.ui)?.el)))
+		.collect();
+	for (i, el) in drawn {
+		let visible = cx.visible_part(el);
+		if let Some(shown) = cx.st.runs.list[i].shown.as_mut() {
+			shown.panel.settle(cx.ui, el, visible, false);
+		}
+	}
+}
+
+/// Forgets the runs of node `node`'s chunk at byte `chunk` whose code it no
+/// longer `holds` (its text changed or it went), telling the host to end
+/// those still running.
+pub(crate) fn lose(st: &mut State, node: &str, chunk: usize, holds: impl Fn(&str) -> bool) {
+	let State { runs, out, .. } = st;
+	runs.list.retain(|run| {
+		let kept = run.spot.node != node || run.spot.chunk != chunk || holds(&run.code);
+		if !kept && run.running() {
+			out.push(Output::Forget(run.id));
+		}
+		kept
+	});
+}
+
+/// Forgets the runs of nodes gone from `doc` (their DOM went with them),
+/// telling the host to end those still running.
+pub(crate) fn prune(st: &mut State, doc: &Document) {
+	let State { runs, out, .. } = st;
+	runs.list.retain(|run| {
+		let kept = doc.get(&run.spot.node).is_some();
+		if !kept && run.running() {
+			out.push(Output::Forget(run.id));
+		}
+		kept
+	});
+}
+
+/// Has `md` node `node` and `main` measure again: a panel changed size.
+fn refit(st: &mut State, node: String) {
+	st.refit.push(node);
+	st.refit.push(String::from("main"));
+	st.dirty = true;
+}

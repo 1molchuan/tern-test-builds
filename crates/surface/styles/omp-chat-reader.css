@@ -217,6 +217,28 @@
 .sf-chat-reader .sf-md .md .code-head > .code-copy:hover {
 	color: var(--t1);
 }
+/* Run before Copy at the right; the output a section of the card under a hairline */
+.sf-chat-reader .sf-md .md .code-head > .code-run {
+	margin-left: auto;
+	height: 22px;
+	padding: 0 8px;
+	font: 12px/1 var(--sans);
+	color: var(--t3);
+}
+.sf-chat-reader .sf-md .md .code-head > .code-run:hover,
+.sf-chat-reader .sf-md .md .code.running > .code-head > .code-run {
+	color: var(--t1);
+}
+.sf-chat-reader .sf-md .md .code-head > .code-run + .code-copy {
+	margin-left: 0;
+}
+.sf-chat-reader .sf-md .md .code-out {
+	padding: 10px 14px 4px;
+}
+.sf-chat-reader .sf-md .md .code-out-foot {
+	height: 28px;
+	font: 12px/1 var(--sans);
+}
 .sf-chat-reader .sf-md .md .code pre {
 	padding: 12px 14px;
 	font: 13px/1.65 var(--tv-font, var(--mono));

@@ -20,7 +20,7 @@
 //!     font: 13.0, cell: (7.8, 17.0), now: ui.now, viewport: Some((top, bottom)), visible: true,
 //!     sized_headings: false, split_diffs: false, fold_work: false, chat: Chat::Reader,
 //!     focused: true, caption: "", place: Place::default(), native_editing: true,
-//!     markdown_composer: false, plain_links: false };
+//!     markdown_composer: false, plain_links: false, run_code: true };
 //! let synced = view.sync(ui, surface, &env);
 //! ui.update(now); // the frame's style and layout
 //! if view.fit(ui, surface, &env) || synced {
@@ -31,6 +31,9 @@
 //!         Output::Event(ev) => screen.surface_event(&ev),
 //!         Output::Copy { text, .. } => clipboard.write(text),
 //!         Output::Open { target, .. } => system.open(target),
+//!         Output::Run { id, shell, code } => runs.start(id, shell, code), // then view.ran(…)
+//!         Output::Stop(id) => runs.interrupt(id),
+//!         Output::Forget(id) => runs.end(id),
 //!         Output::Menu { .. }
 //!         | Output::Reveal { .. }
 //!         | Output::Zoom { .. }
@@ -74,6 +77,7 @@ pub use self::{
 	kinds::{
 		editing::Op as EditOp,
 		editor::{Edited, Misspelling},
+		run::{Ran, RunId, Shell},
 	},
 	view::{
 		Chat, CopiedTable, Env, Hosts, MarkdownAt, MenuItem, Output, Place, View, Viewport, Zoomed,
