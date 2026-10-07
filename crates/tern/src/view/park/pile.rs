@@ -9,8 +9,8 @@
 //! only color.
 //! A card arrives from below; one that comes to need you hops across to the
 //! end of stack 2 (its face is taken again). The pointer on a card lifts it
-//! out of the fan and turns it over to its back, its full title
-//! ([`super::turn`]); a click deals it.
+//! upright out of the fan and turns it over to its back, its full title
+//! ([`super::turn`]), which an upright card draws sharp; a click deals it.
 //!
 //! **Size.** Drawn at its own size on stages up to [`BASE`], the pile
 //! grows with a larger stage ([`zoom`], inline `zoom`) up to [`MAX_ZOOM`].
@@ -120,6 +120,8 @@ struct Card {
 	look:    Option<Look>,
 	/// It stands in stack 2.
 	calling: bool,
+	/// Its place in the fan (degrees).
+	angle:   f32,
 	/// Its turn: the card under the pointer turns over.
 	turn:    Turn,
 }
@@ -230,7 +232,7 @@ pub fn sync(app: &mut Tern) {
 	let turns = fan(quiet, calling);
 	let n = order.len();
 	let mut cards = Vec::with_capacity(n);
-	for (i, (&(pane, calling), &turn)) in order.iter().zip(&turns).enumerate() {
+	for (i, (&(pane, calling), &angle)) in order.iter().zip(&turns).enumerate() {
 		let mut card = match kept.iter().position(|c| c.pane == pane) {
 			Some(at) => kept.swap_remove(at),
 			None => mount_card(app, pane, calling),
@@ -239,14 +241,13 @@ pub fn sync(app: &mut Tern) {
 			cards.push(card);
 			continue;
 		};
-		let ui = &mut app.ui;
-		let lift = if calling { -LIFT } else { 0.0 };
-		ui.style(card.node)
-			.set(P::Transform, vec![TransformFn::rotate(turn), TransformFn::translate_y(lift)])
-			.set(P::ZIndex, z(i, n, card.turn));
-		ui.toggle_class(card.node, "calling", calling);
 		let hop = calling && !card.calling;
 		card.calling = calling;
+		card.angle = angle;
+		let ui = &mut app.ui;
+		stand(ui, &card);
+		ui.style(card.node).set(P::ZIndex, z(i, n, card.turn));
+		ui.toggle_class(card.node, "calling", calling);
 		if hop {
 			hop_card(app, card.node);
 		}
@@ -301,7 +302,16 @@ fn mount_card(app: &mut Tern, pane: u64, calling: bool) -> Card {
 			}
 		});
 	}
-	Card { pane, node, parts, look: None, calling, turn: Turn::default() }
+	Card { pane, node, parts, look: None, calling, angle: 0.0, turn: Turn::default() }
+}
+
+/// Stands `card` in its place in the fan, stack 2's taller; turned over
+/// under the pointer, it stands upright.
+fn stand(ui: &mut Ui<Tern>, card: &Card) {
+	let angle = if card.turn.over() { 0.0 } else { card.angle };
+	let lift = if card.calling { -LIFT } else { 0.0 };
+	ui.style(card.node)
+		.set(P::Transform, vec![TransformFn::rotate(angle), TransformFn::translate_y(lift)]);
 }
 
 /// Card `i` of `n`'s stacking order: in deck order, the one turned over
@@ -327,6 +337,7 @@ fn hover(app: &mut Tern, pane: u64, on: bool) {
 		return;
 	};
 	park.turning |= card.turn.set(on, now, jump);
+	stand(ui, card);
 	ui.style(card.node).set(P::ZIndex, z(i, n, card.turn));
 }
 

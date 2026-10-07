@@ -26,8 +26,10 @@
    A card (.pk-c) has a face (.pk-fr: index, the pane's image, state) and a
    back (.pk-bk: the full title set large, and the state). The view turns
    it over with an inline `rotate` about its upright axis (view/park/turn.rs)
-   and swaps the two as it passes edge-on (.over); the back is mirrored so
-   it reads the right way round on the turned card.
+   and swaps the two as it passes edge-on (.over); on the way (.turning)
+   the back is mirrored so it reads the right way round on the turned card.
+   At rest the card lies flat, back up and unmirrored, keeping its text
+   sharp.
 
    Card faces are window px and never zoom; the hand's labels do. */
 
@@ -419,8 +421,10 @@
 	padding: 10px 8px;
 	border-radius: 6px;
 	border: 1px dashed var(--l3);
-	transform: scaleX(-1);
 	text-align: center;
+	.pk-c.turning & {
+		transform: scaleX(-1);
+	}
 	.pk-c.over & {
 		display: flex;
 	}

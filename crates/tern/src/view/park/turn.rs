@@ -2,7 +2,10 @@
 //! title is set large ([`super::fill`]), as a playing card turns over in the
 //! hand. The hand's selected card and the pile's hovered one turn over; the
 //! others show their faces. A turn reverses from wherever it is, and the
-//! face and back swap as the card passes edge-on (`.over`).
+//! face and back swap as the card passes edge-on (`.over`). At rest a card
+//! lies flat, with no turn left on it and its back unmirrored (`.turning`
+//! mirrors it only on the way), so its back's text is not resampled
+//! through a turn and a mirror.
 
 use stencil_ui::{
 	NodeId, Ui,
@@ -47,6 +50,9 @@ impl Turn {
 		}
 		#[expect(clippy::cast_possible_truncation, reason = "a fraction")]
 		let t = ((now - self.start) / span).clamp(0.0, 1.0) as f32;
+		if t >= 1.0 {
+			return to;
+		}
 		self.from + (to - self.from) * t
 	}
 
@@ -70,14 +76,14 @@ impl Turn {
 
 /// Draws card `card` (`.pk-c`) as `turn` has it at `now`: turned about its
 /// upright axis, a little larger mid-turn, its back showing (`.over`) once
-/// past edge-on. Returns whether it is still turning.
+/// past edge-on, and flat again once it rests. Returns whether it is still
+/// turning.
 pub(super) fn show(ui: &mut Ui<Tern>, card: NodeId, turn: Turn, now: f64) -> bool {
 	let at = turn.at(now);
+	let turning = at != turn.to();
 	let eased = TimingFunction::EASE_IN_OUT.evaluate(at);
 	let mut style = ui.style(card);
-	if eased <= 0.0 {
-		style.clear(P::Rotate).clear(P::Scale);
-	} else {
+	if turning {
 		let rise = 1.0 + RISE * (eased * std::f32::consts::PI).sin();
 		style
 			.set(P::Rotate, vec![TransformFn::Rotate {
@@ -87,9 +93,12 @@ pub(super) fn show(ui: &mut Ui<Tern>, card: NodeId, turn: Turn, now: f64) -> boo
 				angle: 180.0 * eased,
 			}])
 			.set(P::Scale, vec![TransformFn::Scale(rise, rise, 1.0)]);
+	} else {
+		style.clear(P::Rotate).clear(P::Scale);
 	}
 	ui.toggle_class(card, "over", eased > 0.5);
-	at != turn.to()
+	ui.toggle_class(card, "turning", turning);
+	turning
 }
 
 #[cfg(test)]
