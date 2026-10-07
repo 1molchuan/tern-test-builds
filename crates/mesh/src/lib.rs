@@ -1,20 +1,22 @@
-//! 3D models without a UI: OBJ (with MTL materials), PLY and VRML97 parsing
-//! into triangles, lines and points over shared vertex arrays, and the
-//! [`Orbit`] camera that frames them.
+//! 3D models without a UI: OBJ (with MTL materials), PLY, VRML97/X3D
+//! Classic, STL, glTF 2.0 (`.gltf`, `.glb`), FBX, USD (`.usda`, `.usdc`,
+//! `.usdz`) and 3DS parsing into triangles, lines and points over shared
+//! vertex arrays, and the [`Orbit`] camera that frames them.
 //!
-//! Tern's file viewer and the markdown ```` ```obj ````/```` ```ply ````/
-//! ```` ```wrl ```` fences parse with [`parse`]; a fence still streaming passes
-//! [`Input::Partial`] so the unfinished last line or record is ignored and the
-//! model grows as the reply arrives. Parsing is lenient: unknown statements,
-//! malformed lines and faces naming missing vertices are skipped and counted
-//! in [`Stats::skipped`]; an [`Error`] means nothing could be read at all.
-//! The file viewer unwraps gzip-compressed files (`.wrl.gz`, `.wrz`,
-//! `.ply.gz`) with [`inflate`] first.
+//! Tern's file viewer and the markdown model fences parse with [`parse`]; a
+//! fence still streaming passes [`Input::Partial`] so the unfinished last
+//! line or record is ignored and the model grows as the reply arrives.
+//! Parsing is lenient: unknown statements, malformed lines and faces naming
+//! missing vertices are skipped and counted in [`Stats::skipped`]; an
+//! [`Error`] means nothing could be read at all. The file viewer unwraps
+//! gzip-compressed files (`.wrl.gz`, `.wrz`, `.ply.gz`) with [`inflate`]
+//! first, and hands the files a model names beside itself (glTF buffers, USD
+//! layers) in [`Files`], parsing again when [`Mesh::requires`] lists more.
 //! ```
-//! use stencil_mesh::{Format, Input, Orbit, Primitive, parse};
+//! use stencil_mesh::{Files, Format, Input, Orbit, Primitive, parse};
 //!
 //! let obj = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n";
-//! let mesh = parse(Format::Obj, obj, Input::Complete).unwrap();
+//! let mesh = parse(Format::Obj, obj, Input::Complete, &Files::default()).unwrap();
 //! assert_eq!(mesh.stats.triangles, 2);
 //! assert_eq!(mesh.parts[0].primitive, Primitive::Triangles);
 //!
@@ -24,18 +26,25 @@
 //! assert!(matrices.clip.is_finite());
 //! ```
 
+mod fbx;
+mod gltf;
 mod gzip;
 mod mesh;
 mod obj;
 pub mod orbit;
 mod ply;
 mod polygon;
+mod stl;
+mod tds;
+mod usd;
+mod usdz;
 mod vrml;
+mod zip;
 
 pub use gzip::{MAX_INFLATED, inflate};
 pub use mesh::{
-	Blend, Bounds, Inline, Map, MapSource, Material, Mesh, Part, Pixels, Primitive, Stats,
-	Viewpoint, Wrap,
+	AlphaMode, Blend, Bounds, Channel, Files, Inline, Lookup, Map, MapSource, Material, Mesh,
+	Part, Pbr, Pixels, Primitive, Slot, Stats, Viewpoint, Wrap, resolve,
 };
 pub use orbit::{Matrices, Orbit};
 
@@ -51,25 +60,46 @@ pub enum Format {
 	/// same nodes: a scene graph of shapes, primitives and indexed sets under
 	/// transforms.
 	Vrml,
+	/// STL (stereolithography), ASCII or binary.
+	Stl,
+	/// glTF 2.0: `.gltf` JSON or the `.glb` binary container.
+	Gltf,
+	/// Autodesk FBX, binary or ASCII.
+	Fbx,
+	/// Pixar USD layers: `.usda` text or `.usdc` crate binary (`.usd` either).
+	Usd,
+	/// A USDZ package: an uncompressed ZIP of USD layers and textures.
+	Usdz,
+	/// Autodesk 3D Studio `.3ds` chunks.
+	ThreeDs,
 }
 
 impl Format {
 	/// The format a fence language or file extension names ("obj", "ply",
-	/// "wrl", "vrml", "x3dv"; ASCII case-insensitive); markdown fences and the
-	/// file viewer pick the parser with it.
-	pub const fn from_name(name: &str) -> Option<Self> {
-		if name.eq_ignore_ascii_case("obj") {
-			Some(Self::Obj)
-		} else if name.eq_ignore_ascii_case("ply") {
-			Some(Self::Ply)
-		} else if name.eq_ignore_ascii_case("wrl")
-			|| name.eq_ignore_ascii_case("vrml")
-			|| name.eq_ignore_ascii_case("x3dv")
-		{
-			Some(Self::Vrml)
-		} else {
-			None
-		}
+	/// "wrl", "vrml", "x3dv", "stl", "gltf", "glb", "fbx", "usd", "usda",
+	/// "usdc", "usdz", "3ds"; ASCII case-insensitive); markdown fences and
+	/// the file viewer pick the parser with it.
+	pub fn from_name(name: &str) -> Option<Self> {
+		const NAMES: [(&str, Format); 14] = [
+			("obj", Format::Obj),
+			("ply", Format::Ply),
+			("wrl", Format::Vrml),
+			("vrml", Format::Vrml),
+			("x3dv", Format::Vrml),
+			("stl", Format::Stl),
+			("gltf", Format::Gltf),
+			("glb", Format::Gltf),
+			("fbx", Format::Fbx),
+			("usd", Format::Usd),
+			("usda", Format::Usd),
+			("usdc", Format::Usd),
+			("usdz", Format::Usdz),
+			("3ds", Format::ThreeDs),
+		];
+		NAMES
+			.iter()
+			.find(|(n, _)| n.eq_ignore_ascii_case(name))
+			.map(|&(_, format)| format)
 	}
 
 	/// The format first bytes prove: `ply` then `\n` or `\r\n` → Ply; a
@@ -77,24 +107,71 @@ impl Format {
 	/// (`#VRML V1.0` too, which [`parse`] then rejects as
 	/// [`Error::Unsupported`]). OBJ has no signature:
 	/// None. The file viewer uses it for files whose extension says nothing.
+	///
+	/// The newer formats: `glTF` + version 2 (GLB) or a JSON object whose
+	/// head names `"asset"` → Gltf; `Kaydara FBX Binary` or a `; FBX` comment
+	/// line → Fbx; `PXR-USDC` or `#usda` → Usd; a ZIP whose first entry is a
+	/// `.usd`/`.usda`/`.usdc` layer → Usdz; a `0x4D4D` main chunk opening
+	/// with a version or editor chunk → ThreeDs; `solid` followed by a
+	/// `facet` → Stl (binary STL has no signature).
 	pub fn sniff(head: &[u8]) -> Option<Self> {
+		let text = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+		let within = |needle: &[u8]| text.windows(needle.len()).any(|w| w == needle);
 		if head.starts_with(b"ply\n") || head.starts_with(b"ply\r\n") {
 			Some(Self::Ply)
 		} else if vrml::header(head).is_some() {
 			Some(Self::Vrml)
+		} else if head.starts_with(b"glTF") && head.get(4..8) == Some(&2u32.to_le_bytes()[..]) {
+			Some(Self::Gltf)
+		} else if text.trim_ascii_start().starts_with(b"{") && within(b"\"asset\"") {
+			Some(Self::Gltf)
+		} else if head.starts_with(b"Kaydara FBX Binary  \0") || text.starts_with(b"; FBX ") {
+			Some(Self::Fbx)
+		} else if head.starts_with(b"PXR-USDC") || text.starts_with(b"#usda ") {
+			Some(Self::Usd)
+		} else if head.starts_with(b"PK\x03\x04") && usdz_first_entry_is_layer(head) {
+			Some(Self::Usdz)
+		} else if head.starts_with(&[0x4d, 0x4d])
+			&& matches!(head.get(6..8), Some([0x02, 0x00] | [0x3d, 0x3d]))
+		{
+			Some(Self::ThreeDs)
+		} else if text.trim_ascii_start().starts_with(b"solid") && within(b"facet") {
+			Some(Self::Stl)
 		} else {
 			None
 		}
 	}
 
-	/// "OBJ" / "PLY" / "VRML": the name the viewer shows for the format.
+	/// "OBJ" / "PLY" / "VRML" / "STL" / "glTF" / "FBX" / "USD" / "USDZ" /
+	/// "3DS": the name the viewer shows for the format.
 	pub const fn label(self) -> &'static str {
 		match self {
 			Self::Obj => "OBJ",
 			Self::Ply => "PLY",
 			Self::Vrml => "VRML",
+			Self::Stl => "STL",
+			Self::Gltf => "glTF",
+			Self::Fbx => "FBX",
+			Self::Usd => "USD",
+			Self::Usdz => "USDZ",
+			Self::ThreeDs => "3DS",
 		}
 	}
+}
+
+/// Whether a ZIP's first local file header (at the start of `head`) names a
+/// USD layer, as USDZ requires.
+fn usdz_first_entry_is_layer(head: &[u8]) -> bool {
+	let Some(len) = head.get(26..28).map(|b| usize::from(u16::from_le_bytes([b[0], b[1]]))) else {
+		return false;
+	};
+	let Some(name) = head.get(30..30 + len) else {
+		return false;
+	};
+	let name = name.to_ascii_lowercase();
+	[&b".usd"[..], b".usda", b".usdc"]
+		.iter()
+		.any(|ext| name.ends_with(ext))
 }
 
 /// Whether the bytes are the whole file or a prefix still growing (a streamed
@@ -119,9 +196,9 @@ pub enum Error {
 	/// The PLY header is malformed or unsupported.
 	#[error("invalid ply header: {0}")]
 	Header(String),
-	/// A complete binary PLY ends before any of its declared records could be
-	/// read.
-	#[error("the ply data ends early")]
+	/// A complete binary file (PLY, STL, FBX, 3DS, glTF) ends before any of
+	/// its geometry could be read.
+	#[error("the file ends early")]
 	Truncated,
 	/// A format version this crate does not read (`"VRML 1.0"`).
 	#[error("{0} is not supported")]
@@ -130,6 +207,10 @@ pub enum Error {
 	/// inflate past [`MAX_INFLATED`]: why.
 	#[error("cannot decompress the model: {0}")]
 	Gzip(&'static str),
+	/// A binary or structured file (glTF, FBX, USD, USDZ, 3DS, STL) whose
+	/// structure is broken before any geometry could be read: why.
+	#[error("the file is malformed: {0}")]
+	Malformed(String),
 }
 
 /// Parses `bytes` as `format`; the file viewer and markdown fences call it,
@@ -141,16 +222,29 @@ pub enum Error {
 /// `stats.skipped`). Errors only when nothing can be read: [`Error::Empty`]
 /// (Complete input without any primitive or VRML `Inline`), [`Error::NotPly`],
 /// [`Error::Header`], [`Error::Truncated`] (Complete binary PLY ends before
-/// its counts), [`Error::Unsupported`] (VRML 1.0).
-pub fn parse(format: Format, bytes: &[u8], input: Input) -> Result<Mesh, Error> {
+/// its counts), [`Error::Unsupported`] (VRML 1.0, format versions not
+/// read), [`Error::Malformed`]. `files` holds the files the model names
+/// beside itself that the viewer has read so far; those it lacks are listed
+/// in [`Mesh::requires`] (a mesh that only waits on them is Ok, not Empty).
+pub fn parse(format: Format, bytes: &[u8], input: Input, files: &Files) -> Result<Mesh, Error> {
 	let _parse =
 		tracing::debug_span!("mesh_parse", format = format.label(), bytes = bytes.len()).entered();
 	let mesh = match format {
 		Format::Obj => obj::parse(bytes, input),
 		Format::Ply => ply::parse(bytes, input)?,
 		Format::Vrml => vrml::parse(bytes, input)?,
+		Format::Stl => stl::parse(bytes, input)?,
+		Format::Gltf => gltf::parse(bytes, input, files)?,
+		Format::Fbx => fbx::parse(bytes, input, files)?,
+		Format::Usd => usd::parse(bytes, input, files)?,
+		Format::Usdz => usdz::parse(bytes, input, files)?,
+		Format::ThreeDs => tds::parse(bytes, input, files)?,
 	};
-	if input == Input::Complete && mesh.is_empty() && mesh.inlines.is_empty() {
+	if input == Input::Complete
+		&& mesh.is_empty()
+		&& mesh.inlines.is_empty()
+		&& mesh.requires.is_empty()
+	{
 		return Err(Error::Empty);
 	}
 	if mesh.stats.skipped > 0 {
@@ -204,9 +298,9 @@ mod tests {
 
 	#[test]
 	fn complete_obj_with_only_comments_is_empty() {
-		let err = parse(Format::Obj, b"# nothing\n# here\n", Input::Complete).unwrap_err();
+		let err = parse(Format::Obj, b"# nothing\n# here\n", Input::Complete, &Files::default()).unwrap_err();
 		assert!(matches!(err, Error::Empty));
-		let mesh = parse(Format::Obj, b"# nothing\n# here\n", Input::Partial).unwrap();
+		let mesh = parse(Format::Obj, b"# nothing\n# here\n", Input::Partial, &Files::default()).unwrap();
 		assert!(mesh.is_empty());
 	}
 }

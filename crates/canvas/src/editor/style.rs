@@ -164,7 +164,11 @@ pub fn inspect(core: &Core, tool: Tool) -> Inspect {
 		},
 	};
 	Inspect {
-		color: Some(if tool == Tool::Highlight { s.marker } else { s.color }),
+		color: Some(if tool == Tool::Highlight {
+			s.marker
+		} else {
+			s.color
+		}),
 		fill: Some(s.fill),
 		width: Some(s.width),
 		dash: Some(s.dash),

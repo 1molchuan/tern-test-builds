@@ -255,8 +255,10 @@ mod tests {
 	#[test]
 	fn dark_fills_keep_their_hue_family_and_stay_distinct() {
 		let theme = Theme::new(true);
-		let slots: Vec<Swatch> =
-			Swatch::ALL.into_iter().filter(|&s| s != Swatch::INK && s != Swatch::PAPER).collect();
+		let slots: Vec<Swatch> = Swatch::ALL
+			.into_iter()
+			.filter(|&s| s != Swatch::INK && s != Swatch::PAPER)
+			.collect();
 		for &s in &slots {
 			let [_, pc, ph] = oklch(theme.ink(Color::Swatch(s)));
 			let [_, fc, fh] = oklch(theme.fill(Color::Swatch(s)));

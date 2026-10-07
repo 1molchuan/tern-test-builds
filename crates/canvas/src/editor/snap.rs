@@ -371,26 +371,20 @@ mod tests {
 		let target = Rect::new(0.0, 0.0, 100.0, 100.0);
 		// Dragging the right edge: 203 → the target's right edge 200 is out
 		// of reach, but the box's right edge at 103 snaps to 100.
-		let right = snap_edges(Rect::new(40.0, 2.0, 63.0, 30.0), &[target], 8.0, [
-			Some((0.0, 1.0)),
-			None,
-		]);
+		let right =
+			snap_edges(Rect::new(40.0, 2.0, 63.0, 30.0), &[target], 8.0, [Some((0.0, 1.0)), None]);
 		assert_eq!(right.delta, DVec2::new(-3.0, 0.0), "y is not moving, so not snapped");
 		assert_eq!(right.guides.len(), 1);
 		assert!(matches!(right.guides[0], Guide::Line(a, b) if a.x == 100.0 && b.x == 100.0));
 		// The fixed left edge at 52 is near the center 50 but never snaps.
-		let fixed = snap_edges(Rect::new(52.0, 0.0, 120.0, 30.0), &[target], 8.0, [
-			Some((0.0, 1.0)),
-			None,
-		]);
+		let fixed =
+			snap_edges(Rect::new(52.0, 0.0, 120.0, 30.0), &[target], 8.0, [Some((0.0, 1.0)), None]);
 		assert_eq!(fixed.delta, DVec2::ZERO);
 		assert!(fixed.guides.is_empty());
 		// About the center: the start edge at -4 snaps to 0, the handle on
 		// the end edge moves the other way.
-		let centered = snap_edges(Rect::new(-4.0, 0.0, 150.0, 30.0), &[target], 8.0, [
-			Some((-1.0, 1.0)),
-			None,
-		]);
+		let centered =
+			snap_edges(Rect::new(-4.0, 0.0, 150.0, 30.0), &[target], 8.0, [Some((-1.0, 1.0)), None]);
 		assert_eq!(centered.delta.x, -4.0);
 	}
 }

@@ -55,8 +55,8 @@
 //!    custom properties on `.cv` (`--canvas-accent`, …, see
 //!    [`crate::theme::Overrides`]).
 //! 7. Size: call [`CanvasView::fit`] every frame after layout so the chrome
-//!    takes its narrow layouts as the view narrows (the view's own input
-//!    refits it too).
+//!    takes its narrow layouts as the view narrows (the view's own input refits
+//!    it too).
 //!
 //! Everything happens on the UI thread: hosts never borrow the editor
 //! across a call into the view.

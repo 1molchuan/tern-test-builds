@@ -589,6 +589,41 @@ fn obj_and_ply_fences_are_models_by_their_first_info_word() {
 }
 
 #[test]
+fn text_model_formats_are_model_fences() {
+	let model = |src: &str| match &blocks(src)[..] {
+		[Block::Model { lang, source, closed }] => {
+			Some((lang.to_string(), source.to_string(), *closed))
+		},
+		[Block::Code { .. }] => None,
+		other => panic!("{other:?}"),
+	};
+	let stl = "solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nendloop\nendfacet\nendsolid";
+	assert_eq!(
+		model(&format!("```stl\n{stl}\n```")),
+		Some(("stl".to_owned(), stl.to_owned(), true))
+	);
+	let gltf = "{\"asset\":{\"version\":\"2.0\"}}";
+	assert_eq!(
+		model(&format!("```glTF\n{gltf}")),
+		Some(("glTF".to_owned(), gltf.to_owned(), false)),
+		"any case, still open"
+	);
+	let usda = "#usda 1.0\ndef Cube \"box\" {}";
+	for lang in ["usda", "USD"] {
+		assert_eq!(
+			model(&format!("```{lang}\n{usda}\n```")),
+			Some((lang.to_owned(), usda.to_owned(), true)),
+			"{lang}"
+		);
+	}
+	assert_eq!(model("~~~x3dv\nGroup {}\n~~~"), Some(("x3dv".to_owned(), "Group {}".to_owned(), true)));
+	// Binary formats are not written in fences; near names are code.
+	for lang in ["glb", "usdc", "usdz", "fbx", "3ds", "stlx", "gltf2", "usdaa"] {
+		assert_eq!(model(&format!("```{lang}\nx\n```")), None, "{lang}");
+	}
+}
+
+#[test]
 fn skip_title_drops_only_a_leading_h1() {
 	let opts = Options { skip_title: true, ..Options::default() };
 	assert!(matches!(&parse("# T\n\nx", &opts).blocks[..], [Block::Paragraph(_)]));

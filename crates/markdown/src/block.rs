@@ -1464,7 +1464,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 					}
 					if lang.eq_ignore_ascii_case("svg") {
 						Block::Svg { source: text, closed: self.eof_fence != Some(id) }
-					} else if ["obj", "ply", "wrl", "vrml", "x3dv"]
+					} else if ["obj", "ply", "wrl", "vrml", "x3dv", "stl", "gltf", "usda", "usd"]
 						.iter()
 						.any(|model| lang.eq_ignore_ascii_case(model))
 					{

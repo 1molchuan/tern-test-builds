@@ -525,7 +525,8 @@ fn undo_and_redo_carry_arrows_bound_since_along() {
 	// Another window binds an arrow to the rectangle where it is now.
 	let mut bound_end = bound(1, DVec2::splat(0.5), false);
 	bound_end.point = DVec2::new(300.0, 350.0);
-	m.ed.receive(&Change::from(Op::Put(arrow(2, free(0.0, 350.0), bound_end))));
+	m.ed
+		.receive(&Change::from(Op::Put(arrow(2, free(0.0, 350.0), bound_end))));
 	let end_y = |m: &Mouse| match &m.shape(2).kind {
 		Kind::Arrow(a) => a.end.point.y,
 		_ => unreachable!(),
@@ -535,7 +536,9 @@ fn undo_and_redo_carry_arrows_bound_since_along() {
 	assert!(end_y(&m) < 200.0, "the arrow followed the undo: {}", end_y(&m));
 	let out = m.ed.take_changes();
 	assert!(
-		out.iter().flat_map(|c| &c.ops).any(|op| matches!(op, Op::Put(s) if s.id == Id(2))),
+		out.iter()
+			.flat_map(|c| &c.ops)
+			.any(|op| matches!(op, Op::Put(s) if s.id == Id(2))),
 		"the arrow's write goes out with the undo"
 	);
 	assert!(!m.ed.can(Command::Undo), "the upkeep is not a step of its own");
@@ -876,7 +879,8 @@ fn style_inspects_agreement_and_applies_where_it_fits() {
 	let i = m.ed.inspect();
 	assert_eq!(i.color, Some(Color::Swatch(Swatch::INK)));
 	assert!(i.has.fill && i.has.ink && i.has.text && !i.has.heads);
-	m.ed.set_style(StyleEdit::Color(Color::Swatch(Swatch::RED)), &mut Mono);
+	m.ed
+		.set_style(StyleEdit::Color(Color::Swatch(Swatch::RED)), &mut Mono);
 	assert_eq!(m.ed.inspect().color, Some(Color::Swatch(Swatch::RED)));
 	assert_eq!(m.ed.style().color, Color::Swatch(Swatch::RED));
 	m.ed.set_style(StyleEdit::Fill(None), &mut Mono);
@@ -910,17 +914,15 @@ fn the_highlighter_keeps_its_own_color() {
 	let mut m = Mouse::new(vec![]);
 	m.ed.run(Command::Tool(Tool::Highlight));
 	assert_eq!(m.ed.inspect().color, Some(Color::Swatch(Swatch::YELLOW)), "yellow by default");
-	m.ed.set_style(StyleEdit::Color(Color::Swatch(Swatch::PINK)), &mut Mono);
+	m.ed
+		.set_style(StyleEdit::Color(Color::Swatch(Swatch::PINK)), &mut Mono);
 	m.drag((100.0, 100.0), (300.0, 120.0), NONE);
 	let ink = m.ed.doc().records().shapes().find_map(|s| match &s.kind {
 		Kind::Ink(i) => Some(i.clone()),
 		_ => None,
 	});
 	let ink = ink.expect("a highlighter stroke");
-	assert_eq!(
-		(ink.pen, ink.color),
-		(crate::model::Pen::Highlighter, Color::Swatch(Swatch::PINK))
-	);
+	assert_eq!((ink.pen, ink.color), (crate::model::Pen::Highlighter, Color::Swatch(Swatch::PINK)));
 	assert_eq!(m.ed.style().color, Color::Swatch(Swatch::INK), "the pen's color is untouched");
 	m.ed.run(Command::Tool(Tool::Draw));
 	assert_eq!(m.ed.inspect().color, Some(Color::Swatch(Swatch::INK)));
@@ -1270,24 +1272,40 @@ fn autosized_text_refits_on_font_and_look_changes() {
 	m.ed.select(&[Id(1)]);
 	m.ed.set_style(StyleEdit::FontSize(20.0), &mut Mono);
 	let s = m.shape(1).clone();
-	let Kind::Text(t) = &s.kind else { unreachable!() };
+	let Kind::Text(t) = &s.kind else {
+		unreachable!()
+	};
 	assert!(close(t.w, 48.0) && close(t.h, 24.0), "{} × {}", t.w, t.h);
 	assert!(close(s.x, -12.0), "centered text keeps its center: x {}", s.x);
 
 	/// Mono, half again as wide in the Mono look.
 	struct ByLook;
 	impl Measure for ByLook {
-		fn measure(&mut self, text: &str, style: &TextStyle, look: Look, width: Option<f64>) -> DVec2 {
+		fn measure(
+			&mut self,
+			text: &str,
+			style: &TextStyle,
+			look: Look,
+			width: Option<f64>,
+		) -> DVec2 {
 			let size = Mono.measure(text, style, look, width);
-			if look == Look::Mono { DVec2::new(size.x * 1.5, size.y) } else { size }
+			if look == Look::Mono {
+				DVec2::new(size.x * 1.5, size.y)
+			} else {
+				size
+			}
 		}
 	}
 	assert!(m.ed.run_measured(Command::Look(Look::Mono), &mut ByLook));
-	let Kind::Text(t) = &m.shape(1).kind else { unreachable!() };
+	let Kind::Text(t) = &m.shape(1).kind else {
+		unreachable!()
+	};
 	assert!(close(t.w, 72.0), "the look change refits: {}", t.w);
 	m.ed.run(Command::Undo);
 	assert_eq!(m.ed.doc().meta().look, Look::Clean);
-	let Kind::Text(t) = &m.shape(1).kind else { unreachable!() };
+	let Kind::Text(t) = &m.shape(1).kind else {
+		unreachable!()
+	};
 	assert!(close(t.w, 48.0), "look and refit undo as one step: {}", t.w);
 }
 

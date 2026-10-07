@@ -1,8 +1,12 @@
-//! Model fences: the OBJ, PLY and VRML models an assistant writes in
-//! ```` ```obj ````, ```` ```ply ```` and ```` ```wrl ```` fences, drawn as 3D
-//! figures in place of their source (kit markdown's `figure.m3d`). Images the
-//! source embeds (VRML `PixelTexture`) texture the model; a fence loads no
-//! files, so maps naming image files leave their materials untextured.
+//! Model fences: the text models an assistant writes in ```` ```obj ````,
+//! ```` ```ply ````, ```` ```wrl ````/```` ```x3dv ```` (VRML), ```` ```stl ````
+//! (ASCII STL), ```` ```gltf ```` (glTF JSON) and ```` ```usda ````/```` ```usd ````
+//! (USD text) fences, drawn as 3D figures in place of their source (kit
+//! markdown's `figure.m3d`). Images the source embeds (VRML `PixelTexture`,
+//! glTF `data:` URI images) texture the model, decoded on the worker; a fence
+//! loads no files, so maps naming image files leave their materials
+//! untextured and the files a model names beside itself (glTF buffers, USD
+//! layers) stay missing.
 //!
 //! A fence's state outlives the DOM rebuilt on each append: it is kept per
 //! markdown view root and fence position, like an SVG figure's
@@ -16,7 +20,10 @@
 //!   next lands, and a partial that yields nothing keeps it.
 //! - Finished: a fence is decided once per source (cached by hash): one that
 //!   does not parse, or holds no geometry, is code; one that does shows the
-//!   model parsed for that decision, never parsed again.
+//!   model parsed for that decision, never parsed again — except that a model
+//!   carrying encoded images is decided without them and then parsed once
+//!   more on the worker to decode them, its textured model replacing the
+//!   decided one.
 //! - Results land in the fence's state; a UI timer polling while a job is in
 //!   flight shows them on the stage and in the header's facts.
 //!   [`settle_models`] waits for pending jobs (offscreen captures): run the
@@ -33,10 +40,10 @@ use std::{
 };
 
 use rustc_hash::FxHashMap;
-use stencil_mesh::{Format, Input, Stats, Viewpoint};
+use stencil_mesh::{Files, Format, Input, MapSource, Mesh, Stats, Viewpoint};
 use stencil_ui::{HasUi, NodeId, Ui, gfx};
 
-use super::{ModelStage, Wheel, build};
+use super::{ModelStage, Texture, Textures, Wheel, build};
 use crate::figure::{STREAM_MS, hash};
 
 /// Height of a model fence's stage, CSS px: `.md .m3d-stage` in
@@ -47,6 +54,9 @@ pub const HEIGHT: f32 = 320.0;
 /// scrolled back into its window, a transcript rebuilt).
 const KEEP: usize = 48;
 
+/// Widest texture kept (px): larger images are halved down to it.
+const TEXTURE_MAX_PX: u32 = 2048;
+
 /// A model ready to show: its GPU model and what it holds.
 #[derive(Clone)]
 struct Shape {
@@ -56,21 +66,68 @@ struct Shape {
 	stats:     Stats,
 	/// The author's camera, when the source names one.
 	viewpoint: Option<Viewpoint>,
+	/// It was built without the encoded images its materials carry.
+	undecoded: bool,
 }
 
 /// The model of `text` parsed as `format`, textured by the images it
-/// embeds; `None` when it does not parse or holds no geometry.
-fn shape(format: Format, text: &str, input: Input) -> Option<Shape> {
-	let mesh = stencil_mesh::parse(format, text.as_bytes(), input)
+/// embeds — encoded ones (glTF `data:` URIs) only with `decode`; `None` when
+/// it does not parse or holds no geometry.
+fn shape(format: Format, text: &str, input: Input, decode: bool) -> Option<Shape> {
+	let mesh = stencil_mesh::parse(format, text.as_bytes(), input, &Files::default())
 		.inspect_err(
 			|e| tracing::debug!(error = %e, bytes = text.len(), "a model fence does not parse"),
 		)
 		.ok()?;
-	(!mesh.is_empty()).then(|| Shape {
-		model:     Arc::new(build(&mesh, Vec::new())),
-		stats:     mesh.stats,
+	if mesh.is_empty() {
+		return None;
+	}
+	let (textures, undecoded) = if decode {
+		(decoded(&mesh), false)
+	} else {
+		let encoded = mesh.materials.iter().any(|m| {
+			m.maps()
+				.any(|(_, map)| matches!(map.source, MapSource::Encoded { .. }))
+		});
+		(Textures::default(), encoded)
+	};
+	Some(Shape {
+		model: Arc::new(build(&mesh, &textures)),
+		stats: mesh.stats,
 		viewpoint: mesh.viewpoint,
+		undecoded,
 	})
+}
+
+/// The encoded images `mesh`'s materials carry, decoded once per image
+/// (several slots and materials share one); images that do not decode leave
+/// their slots untextured.
+fn decoded(mesh: &Mesh) -> Textures {
+	let mut textures = Textures::default();
+	let mut seen: Vec<(&Arc<[u8]>, Option<Texture>)> = Vec::new();
+	for (at, material) in mesh.materials.iter().enumerate() {
+		for (slot, map) in material.maps() {
+			let MapSource::Encoded { name, bytes } = &map.source else {
+				continue;
+			};
+			let known = seen
+				.iter()
+				.find(|(b, _)| Arc::ptr_eq(b, bytes) || b[..] == bytes[..]);
+			let texture = if let Some((_, texture)) = known {
+				texture.clone()
+			} else {
+				let texture = Texture::decode(bytes, name, TEXTURE_MAX_PX)
+					.inspect_err(|e| tracing::debug!(error = %e, "a model fence image does not decode"))
+					.ok();
+				seen.push((bytes, texture.clone()));
+				texture
+			};
+			if let Some(texture) = texture {
+				textures.insert(at, slot, texture);
+			}
+		}
+	}
+	textures
 }
 
 /// One fence's state, kept across rebuilds.
@@ -83,6 +140,9 @@ pub struct State {
 	format:  Format,
 	/// The fence is still being written.
 	partial: bool,
+	/// The finished model shown lacks the encoded images it carries: the
+	/// worker decodes them.
+	undecoded: bool,
 	/// The stage drawing it.
 	stage:   ModelStage,
 	/// The header's `span.m3d-facts`.
@@ -111,6 +171,7 @@ impl State {
 			key: 0,
 			format,
 			partial: false,
+			undecoded: false,
 			stage: ModelStage::new(Wheel::Pass),
 			facts: None,
 			shown: None,
@@ -128,6 +189,7 @@ impl State {
 	fn show<A: 'static>(&mut self, ui: &mut Ui<A>, key: u64, shape: Shape) {
 		self.stage.show(ui, Some(shape.model), shape.viewpoint);
 		self.stats = shape.stats;
+		self.undecoded = shape.undecoded;
 		self.shown = Some(key);
 		if let Some(facts) = self.facts.filter(|&f| ui.contains(f)) {
 			ui.set_text(facts, &facts_text(&self.stats));
@@ -145,21 +207,27 @@ struct Job {
 	format: Format,
 	/// The fence text so far.
 	source: Arc<str>,
+	/// Partial while the fence is being written; Complete to decode a
+	/// finished model's images.
+	input:  Input,
 }
 
 /// A finished job.
 struct Done {
 	/// The job's id.
-	id:    u64,
+	id:       u64,
 	/// Its source's key and model; `None` when it yielded nothing.
-	shape: Option<(u64, Shape)>,
+	shape:    Option<(u64, Shape)>,
+	/// It textured a finished source: its model replaces the decided one.
+	complete: bool,
 }
 
-/// Runs a job: parses the partial source and builds its model.
+/// Runs a job: parses the source, decodes the images it carries and builds
+/// its model.
 fn run(job: Job) -> Done {
 	let _span = tracing::trace_span!("model_fence", bytes = job.source.len()).entered();
-	let shape = shape(job.format, &job.source, Input::Partial).map(|s| (job.key, s));
-	Done { id: job.id, shape }
+	let shape = shape(job.format, &job.source, job.input, true).map(|s| (job.key, s));
+	Done { id: job.id, shape, complete: job.input == Input::Complete }
 }
 
 /// The worker thread's channels.
@@ -275,6 +343,12 @@ impl Models {
 				return any;
 			};
 			self.pending = self.pending.saturating_sub(1);
+			if done.complete
+				&& let Some((key, shape)) = &done.shape
+				&& let Some(decided) = self.checked.get_mut(key)
+			{
+				*decided = Some(shape.clone());
+			}
 			if let Some(state) = self
 				.states
 				.values()
@@ -291,12 +365,12 @@ impl Models {
 		}
 	}
 
-	/// Asks the worker for the model of `source`; its job id, `None` when
-	/// the worker is gone.
-	fn send(&mut self, key: u64, format: Format, source: Arc<str>) -> Option<u64> {
+	/// Asks the worker for the model of `source` (`input`: whether it is
+	/// finished); its job id, `None` when the worker is gone.
+	fn send(&mut self, key: u64, format: Format, source: Arc<str>, input: Input) -> Option<u64> {
 		let id = self.next;
 		self.next += 1;
-		if !self.worker.send(Job { id, key, format, source }) {
+		if !self.worker.send(Job { id, key, format, source, input }) {
 			return None;
 		}
 		self.pending += 1;
@@ -308,7 +382,7 @@ impl Models {
 		if let Some(shape) = self.checked.get(&key) {
 			return shape.clone();
 		}
-		let shape = shape(format, text, Input::Complete);
+		let shape = shape(format, text, Input::Complete, false);
 		self.checked.insert(key, shape.clone());
 		self.order.push_back(key);
 		while self.order.len() > KEEP {
@@ -394,7 +468,8 @@ pub fn fence<A: HasUi>(
 			st.show(ui, key, shape);
 		}
 	}
-	if partial {
+	let working = partial || state.borrow().undecoded;
+	if working {
 		step(ui, &state);
 	}
 	Fence::Model(state)
@@ -414,20 +489,26 @@ pub fn stage(state: &RefCell<State>) -> ModelStage {
 }
 
 /// Shows what landed for `state` and sends its newest partial source when
-/// due; polls again while a job is in flight or a send waits for its time.
+/// due, or its finished source to decode the images it carries; polls again
+/// while a job is in flight or a send waits for its time.
 fn step<A: HasUi>(ui: &mut Ui<A>, state: &Rc<RefCell<State>>) {
 	MODELS.with_borrow_mut(|m| m.receive(false));
 	let mut st = state.borrow_mut();
-	// Only a fence still being written shows what landed: a finished one
-	// shows the model it was decided with.
+	// A fence still being written shows what landed; a finished one shows
+	// the model it was decided with, or that model textured.
 	if let Some((key, shape)) = st.landed.take()
-		&& st.partial
+		&& (st.partial || key == st.key)
 	{
 		st.show(ui, key, shape);
 	}
-	if st.partial && st.flying.is_none() && st.tried != Some(st.key) && st.shown != Some(st.key) {
+	let wanted = if st.partial {
+		st.shown != Some(st.key)
+	} else {
+		st.undecoded
+	};
+	if wanted && st.flying.is_none() && st.tried != Some(st.key) {
 		let now = ui.now;
-		let due = if st.shown.is_some() {
+		let due = if st.partial && st.shown.is_some() {
 			st.sent + STREAM_MS
 		} else {
 			now
@@ -438,7 +519,12 @@ fn step<A: HasUi>(ui: &mut Ui<A>, state: &Rc<RefCell<State>>) {
 			return;
 		}
 		let (key, format, source) = (st.key, st.format, Arc::from(st.text.as_str()));
-		if let Some(id) = MODELS.with_borrow_mut(|m| m.send(key, format, source)) {
+		let input = if st.partial {
+			Input::Partial
+		} else {
+			Input::Complete
+		};
+		if let Some(id) = MODELS.with_borrow_mut(|m| m.send(key, format, source, input)) {
 			st.flying = Some(id);
 			st.tried = Some(key);
 			st.sent = now;

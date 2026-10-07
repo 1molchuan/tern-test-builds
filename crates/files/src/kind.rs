@@ -16,7 +16,8 @@ pub enum FileKind {
 	Lock,
 	/// An image (`png`, `jpg`, `gif`, `webp`, `svg`, `ico`, …).
 	Image,
-	/// A 3D model (`obj`, `ply`, `wrl`, `vrml`).
+	/// A 3D model (`obj`, `ply`, `wrl`, `vrml`, `x3dv`, `stl`, `gltf`, `glb`,
+	/// `fbx`, `usd`, `usda`, `usdc`, `usdz`, `3ds`).
 	Model,
 	/// An archive (`zip`, `tar`, `gz`, `xz`, `zst`, …).
 	Archive,
@@ -129,7 +130,8 @@ fn by_ext(ext: &str) -> Option<FileKind> {
 		"lock" | "lockb" => FileKind::Lock,
 		"png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" | "icns" | "bmp" | "tif" | "tiff"
 		| "avif" | "heic" | "psd" => FileKind::Image,
-		"obj" | "ply" | "wrl" | "vrml" => FileKind::Model,
+		"obj" | "ply" | "wrl" | "vrml" | "wrz" | "x3dv" | "x3dvz" | "stl" | "gltf" | "glb"
+		| "fbx" | "usd" | "usda" | "usdc" | "usdz" | "3ds" => FileKind::Model,
 		"zip" | "tar" | "gz" | "tgz" | "xz" | "zst" | "bz2" | "7z" | "rar" | "jar" | "dmg"
 		| "iso" | "whl" | "crate" => FileKind::Archive,
 		"sh" | "bash" | "zsh" | "fish" | "ps1" | "bat" | "cmd" | "command" => FileKind::Script,
@@ -156,6 +158,20 @@ mod tests {
 		assert_eq!(FileKind::of(b"house.OBJ", false, false), FileKind::Model);
 		assert_eq!(FileKind::of(b"scan.ply", false, false), FileKind::Model);
 		assert_eq!(FileKind::of(b"scene.wrl", false, false), FileKind::Model);
+		for name in [
+			"part.STL",
+			"duck.gltf",
+			"duck.glb",
+			"rig.FBX",
+			"stage.usd",
+			"stage.usda",
+			"stage.usdc",
+			"toy.usdz",
+			"ship.3ds",
+			"world.x3dv",
+		] {
+			assert_eq!(FileKind::of(name.as_bytes(), false, false), FileKind::Model, "{name}");
+		}
 		assert_eq!(FileKind::of(b"house.mtl", false, false), FileKind::Data);
 		assert_eq!(
 			FileKind::of(

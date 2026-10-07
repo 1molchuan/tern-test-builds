@@ -730,7 +730,9 @@ impl Editor {
 	pub fn set_camera(&mut self, camera: Camera) {
 		self.core.motion.stop();
 		self.core.camera = Camera {
-			zoom: camera.zoom.clamp(crate::camera::MIN_ZOOM, crate::camera::MAX_ZOOM),
+			zoom: camera
+				.zoom
+				.clamp(crate::camera::MIN_ZOOM, crate::camera::MAX_ZOOM),
 			..camera
 		};
 		self.tools.replay(&mut self.core);

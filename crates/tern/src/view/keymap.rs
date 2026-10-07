@@ -99,9 +99,9 @@
 //!   focused notebook block;
 //! - `board.ID`: a board block action ([`BoardChord::id`]: `board.toggle`,
 //!   `board.move_left`, …), in the focused board block outside its text fields;
-//! - `canvas.ID`: a canvas block action ([`CanvasChord::id`]: `canvas.tool_rect`,
-//!   `canvas.undo`, `canvas.copy`, …), while a canvas block's canvas holds the
-//!   keys outside its text editor;
+//! - `canvas.ID`: a canvas block action ([`CanvasChord::id`]:
+//!   `canvas.tool_rect`, `canvas.undo`, `canvas.copy`, …), while a canvas
+//!   block's canvas holds the keys outside its text editor;
 //! - `unbind` (or `[]`): nothing, so the keys reach the view or program.
 //!
 //! The Keyboard preferences page writes these entries through [`bind`],

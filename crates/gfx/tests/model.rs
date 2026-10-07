@@ -5,8 +5,9 @@ use std::sync::Arc;
 use glam::{Mat4, Vec3};
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
-	GlyphImage, GlyphKey, GlyphSource, Gpu, Image, ImageData, ImageFormat, Model, ModelMaterial,
-	ModelPart, ModelVertex, ModelView, ModelWrap, Radii, Rect, Renderer, Scene, Topology,
+	GlyphImage, GlyphKey, GlyphSource, Gpu, Image, ImageData, ImageFormat, Model, ModelAlpha,
+	ModelChannel, ModelMap, ModelMaterial, ModelPart, ModelPbr, ModelSlot, ModelVertex, ModelView,
+	ModelWrap, Radii, Rect, Renderer, Scene, Topology,
 };
 
 struct NoGlyphs;
@@ -27,23 +28,18 @@ fn view() -> ModelView {
 	ModelView { clip, view, base: Rgba::new(0.5, 0.5, 0.5, 1.0), point_size: 1.0 }
 }
 
-const fn vertex(position: [f32; 3], normal: [f32; 3]) -> ModelVertex {
-	ModelVertex { position, normal, uv: [0.0; 2], color: Rgba8::new(255, 255, 255, 255) }
+fn vertex(position: [f32; 3], normal: [f32; 3]) -> ModelVertex {
+	ModelVertex { position, normal, color: Rgba8::new(255, 255, 255, 255), ..Default::default() }
 }
 
-const fn material(diffuse: Rgba, opacity: f32) -> ModelMaterial {
-	ModelMaterial {
-		diffuse: Some(diffuse),
-		specular: Rgba::TRANSPARENT,
-		shininess: 32.0,
-		opacity,
-		texture: None,
-		wrap: [ModelWrap::Repeat; 2],
-		vertex_colors: true,
-		one_sided: false,
-		emissive: Rgba::TRANSPARENT,
-		unlit: false,
-	}
+fn material(diffuse: Rgba, opacity: f32) -> ModelMaterial {
+	ModelMaterial { diffuse: Some(diffuse), shininess: 32.0, opacity, ..ModelMaterial::default() }
+}
+
+/// `m` with `map` in `slot`.
+fn mapped(mut m: ModelMaterial, slot: ModelSlot, map: ModelMap) -> ModelMaterial {
+	*m.map_mut(slot) = Some(map);
+	m
 }
 
 /// One part per `(topology, vertices, material)`, indexing its own vertices.
@@ -71,7 +67,7 @@ fn textured(
 		});
 		materials.push(material.clone());
 	}
-	Arc::new(Model::new(vertices, indices, out, materials, textures))
+	Arc::new(Model::new(vertices, indices, out, materials, textures.into_iter().map(Arc::new).collect()))
 }
 
 /// Premultiplied texels in a row.
@@ -263,22 +259,25 @@ fn maps_repeat_clamp_or_show_once_outside_their_coordinates() {
 	// Left texel red, right blue; u runs −1..=2 across the render, v stays
 	// inside. Column 16 is at u ≈ −0.23, column 48 at u ≈ 1.27.
 	let map = row(&[[255, 0, 0, 255], [0, 0, 255, 255]]);
+	// Column 4 is at u ≈ −0.79.
 	let at = |wrap: ModelWrap| {
 		let mut m = material(Rgba::WHITE, 1.0);
 		m.unlit = true;
-		m.texture = Some(0);
-		m.wrap = [wrap, ModelWrap::Repeat];
+		let addressed = ModelMap { wrap: [wrap, ModelWrap::Repeat], ..ModelMap::new(0) };
+		let m = mapped(m, ModelSlot::Diffuse, addressed);
 		let verts = quad(0.0, |x, _| [1.5 * x + 0.5, 0.5]);
 		let image = render(&textured(&[(Topology::Triangles, verts, m)], vec![map.clone()]), &view());
-		(image.pixel(16, SIZE / 2), image.pixel(48, SIZE / 2))
+		(image.pixel(16, SIZE / 2), image.pixel(48, SIZE / 2), image.pixel(4, SIZE / 2))
 	};
 	let red = |p: Rgba8| p.0[0] > 200 && p.0[2] < 60;
 	let blue = |p: Rgba8| p.0[2] > 200 && p.0[0] < 60;
-	let (left, right) = at(ModelWrap::Repeat);
-	assert!(blue(left) && red(right), "tiles: {left:?} {right:?}");
-	let (left, right) = at(ModelWrap::Clamp);
-	assert!(red(left) && blue(right), "edges stretch: {left:?} {right:?}");
-	let (left, right) = at(ModelWrap::Once);
+	let (left, right, far) = at(ModelWrap::Repeat);
+	assert!(blue(left) && red(right) && red(far), "tiles: {left:?} {right:?} {far:?}");
+	let (left, right, far) = at(ModelWrap::Clamp);
+	assert!(red(left) && blue(right) && red(far), "edges stretch: {left:?} {right:?} {far:?}");
+	let (left, right, far) = at(ModelWrap::Mirror);
+	assert!(red(left) && blue(right) && blue(far), "every other copy flips: {left:?} {right:?} {far:?}");
+	let (left, right, _) = at(ModelWrap::Once);
 	let white = Rgba8::new(255, 255, 255, 255);
 	assert!(close(left, white, 1) && close(right, white, 1), "no map: {left:?} {right:?}");
 }
@@ -287,8 +286,7 @@ fn maps_repeat_clamp_or_show_once_outside_their_coordinates() {
 fn texture_and_vertex_alpha_blend_the_part_over_what_is_behind() {
 	let far = (Topology::Triangles, triangle(0.0, [0.0, 0.0, 1.0]), material(RED, 1.0));
 	// A cutout map: a transparent texel everywhere this quad samples.
-	let mut cutout = material(GREEN, 1.0);
-	cutout.texture = Some(0);
+	let cutout = mapped(material(GREEN, 1.0), ModelSlot::Diffuse, ModelMap::new(0));
 	let near = (Topology::Triangles, quad(0.5, |_, _| [0.25, 0.5]), cutout);
 	let map = row(&[[0, 0, 0, 0], [0, 255, 0, 255]]);
 	for parts in [[near.clone(), far.clone()], [far.clone(), near.clone()]] {
@@ -526,4 +524,348 @@ fn renders_clip_to_their_radii_inside_offset_rects() {
 	assert_eq!(image.pixel(32, 32).0[3], 255, "the rect is filled");
 	assert_eq!(image.pixel(17, 17).0[3], 0, "rounded corner clipped");
 	assert_eq!(image.pixel(8, 32).0[3], 0, "nothing outside the rect");
+}
+
+/// The key light's direction (eye space; the test view only translates).
+const KEY: [f32; 3] = [-0.4558, 0.6838, 0.5698];
+
+/// Halfway between the key light and the eye at the center: a normal there
+/// shows the key's highlight.
+fn highlight_normal() -> [f32; 3] {
+	(Vec3::from(KEY) + Vec3::Z).normalize().to_array()
+}
+
+fn pbr(base: Rgba, pbr: ModelPbr) -> ModelMaterial {
+	ModelMaterial { pbr: Some(pbr), ..material(base, 1.0) }
+}
+
+fn unlit(diffuse: Rgba) -> ModelMaterial {
+	ModelMaterial { unlit: true, ..material(diffuse, 1.0) }
+}
+
+/// A map of texture 0 clamped at its edges.
+fn clamped() -> ModelMap {
+	ModelMap { wrap: [ModelWrap::Clamp; 2], ..ModelMap::new(0) }
+}
+
+/// A quad over the render at depth `z` whose first texture coordinates run
+/// with the image: u right, v down (identity map transforms).
+fn image_quad(z: f32) -> Vec<ModelVertex> {
+	quad(z, |x, y| [(x + 1.0) / 2.0, (1.0 - y) / 2.0])
+}
+
+/// Sum of a pixel's color channels.
+fn brightness(p: Rgba8) -> u32 {
+	p.0[..3].iter().map(|&c| u32::from(c)).sum()
+}
+
+fn tri(verts: Vec<ModelVertex>, m: ModelMaterial) -> (Topology, Vec<ModelVertex>, ModelMaterial) {
+	(Topology::Triangles, verts, m)
+}
+
+#[test]
+fn normal_maps_turn_the_shading_normal_in_the_surface_frame() {
+	let shade = |texel: [u8; 4], tangent: [f32; 4]| {
+		let m = mapped(material(Rgba::WHITE, 1.0), ModelSlot::Normal, ModelMap::new(0));
+		let verts = image_quad(0.0)
+			.into_iter()
+			.map(|v| ModelVertex { tangent, ..v })
+			.collect();
+		center(&render(&textured(&[tri(verts, m)], vec![row(&[texel])]), &view()))
+	};
+	let derived = [0.0; 4];
+	let flat = shade([128, 128, 255, 255], derived);
+	let plain = center(&render(&model(&[tri(image_quad(0.0), material(Rgba::WHITE, 1.0))]), &view()));
+	assert!(close(flat, plain, 2), "a flat normal map changes nothing: {flat:?} vs {plain:?}");
+	// Up and left in the image: toward the key light. Down and right: away.
+	let toward = shade([64, 192, 200, 255], derived);
+	let away = shade([192, 64, 200, 255], derived);
+	assert!(brightness(toward) > brightness(flat) + 20, "{toward:?} vs flat {flat:?}");
+	assert!(brightness(away) + 60 < brightness(toward), "{away:?} vs {toward:?}");
+	// The same frame from vertex tangents: +u along +x; v runs down the
+	// image, so the bitangent (w · n × t = w · +y) points down: w = −1.
+	let given = shade([64, 192, 200, 255], [1.0, 0.0, 0.0, -1.0]);
+	assert!(close(given, toward, 3), "given {given:?} vs derived {toward:?}");
+}
+
+#[test]
+fn a_negative_normal_scale_axis_flips_that_axis_of_the_map() {
+	let shade = |texel: [u8; 4], normal_scale: [f32; 2]| {
+		let mut m = mapped(material(Rgba::WHITE, 1.0), ModelSlot::Normal, ModelMap::new(0));
+		m.normal_scale = normal_scale;
+		center(&render(&textured(&[tri(image_quad(0.0), m)], vec![row(&[texel])]), &view()))
+	};
+	// Tilted left and up: toward the key light. The same tilt with y down
+	// (a DirectX-style map) read through a y scale of −1 lights alike.
+	let toward = shade([64, 192, 200, 255], [1.0, 1.0]);
+	let flipped_map = shade([64, 64, 200, 255], [1.0, 1.0]);
+	let flipped_back = shade([64, 64, 200, 255], [1.0, -1.0]);
+	assert!(brightness(flipped_map) + 20 < brightness(toward), "{flipped_map:?} vs {toward:?}");
+	assert!(close(flipped_back, toward, 2), "{flipped_back:?} vs {toward:?}");
+	// Flipping y of the original map lights it like the y-flipped map.
+	let flipped_scale = shade([64, 192, 200, 255], [1.0, -1.0]);
+	assert!(close(flipped_scale, flipped_map, 2), "{flipped_scale:?} vs {flipped_map:?}");
+}
+
+#[test]
+fn mirrored_texture_coordinates_mirror_the_normal_map() {
+	// Left half u 0 → 1 along x, right half 1 → 0: a mirror seam at x = 0.
+	let half = |x0: f32, mirrored: bool, tangent: [f32; 4]| -> Vec<ModelVertex> {
+		[[0.0, -1.0], [1.0, -1.0], [1.0, 1.0], [0.0, -1.0], [1.0, 1.0], [0.0, 1.0]]
+			.into_iter()
+			.map(|[t, y]| {
+				let u = if mirrored { 1.0 - t } else { t };
+				let position = [x0 + t, y, 0.0];
+				ModelVertex { uv: [u, (1.0 - y) / 2.0], tangent, ..vertex(position, [0.0, 0.0, 1.0]) }
+			})
+			.collect()
+	};
+	// A normal map tilting toward the image's right.
+	let shade = |left: [f32; 4], right: [f32; 4]| {
+		let m = mapped(material(Rgba::WHITE, 1.0), ModelSlot::Normal, ModelMap::new(0));
+		let parts = [tri(half(-1.0, false, left), m.clone()), tri(half(0.0, true, right), m)];
+		let image = render(&textured(&parts, vec![row(&[[192, 128, 200, 255]])]), &view());
+		(image.pixel(16, SIZE / 2), image.pixel(48, SIZE / 2))
+	};
+	let (left, right) = shade([0.0; 4], [0.0; 4]);
+	// Left tilts toward +x (the fill), right toward −x (the key).
+	assert!(brightness(right) > brightness(left) + 40, "mirrored: {left:?} {right:?}");
+	// Generated-style tangents: +u is +x on the left (w −1, v runs down)
+	// and −x on the right, where the frame's handedness flips (w +1).
+	let (given_left, given_right) = shade([1.0, 0.0, 0.0, -1.0], [-1.0, 0.0, 0.0, 1.0]);
+	assert!(close(given_left, left, 3) && close(given_right, right, 3), "{given_left:?} {given_right:?}");
+}
+
+#[test]
+fn bump_maps_tilt_the_normal_down_their_slope() {
+	let shade = |texels: &[[u8; 4]]| {
+		let map = ModelMap { channel: Some(ModelChannel::R), ..clamped() };
+		let mut m = mapped(material(Rgba::WHITE, 1.0), ModelSlot::Bump, map);
+		// The ramp rises the full range over half the quad (1 world unit
+		// here, 2 per texture coordinate unit): a slope of 2.
+		m.bump_scale = 1.0;
+		center(&render(&textured(&[tri(image_quad(0.0), m)], vec![row(texels)]), &view()))
+	};
+	let plain = center(&render(&model(&[tri(image_quad(0.0), material(Rgba::WHITE, 1.0))]), &view()));
+	let level = shade(&[[128, 128, 128, 255], [128, 128, 128, 255]]);
+	assert!(close(level, plain, 2), "no slope, no change: {level:?} vs {plain:?}");
+	// Rising toward +x tilts the normal toward −x (the key light).
+	let rising = shade(&[[0, 0, 0, 255], [255, 255, 255, 255]]);
+	let falling = shade(&[[255, 255, 255, 255], [0, 0, 0, 255]]);
+	assert!(brightness(rising) > brightness(falling) + 60, "{rising:?} vs {falling:?}");
+	assert!(brightness(level).abs_diff(brightness(rising)) > 20, "{rising:?} vs {level:?}");
+	assert!(brightness(level).abs_diff(brightness(falling)) > 20, "{falling:?} vs {level:?}");
+}
+
+#[test]
+fn occlusion_maps_darken_ambient_light_only() {
+	let black = row(&[[0, 0, 0, 255]]);
+	let with = |normal: [f32; 3], strength: Option<f32>| {
+		let mut m = material(Rgba::WHITE, 1.0);
+		if let Some(strength) = strength {
+			m = mapped(m, ModelSlot::Occlusion, ModelMap::new(0));
+			m.occlusion_strength = strength;
+		}
+		center(&render(&textured(&[tri(triangle(0.0, normal), m)], vec![black.clone()]), &view()))
+	};
+	let shade = Vec3::from(AWAY).normalize().to_array();
+	let open = with(shade, None);
+	let occluded = with(shade, Some(1.0));
+	let half = with(shade, Some(0.5));
+	assert!(open.0[0] > 60, "ambient light reaches the shade: {open:?}");
+	assert!(occluded.0[0] < 10, "fully occluded, the shade goes black: {occluded:?}");
+	assert!(occluded.0[0] < half.0[0] && half.0[0] < open.0[0], "{occluded:?} {half:?} {open:?}");
+	assert!(close(with(shade, Some(0.0)), open, 1), "strength 0 applies none of it");
+	let lit = with([0.0, 0.0, 1.0], Some(1.0));
+	assert!(lit.0[0] > 190, "direct light is not occluded: {lit:?}");
+}
+
+#[test]
+fn metals_tint_their_highlights_and_dielectrics_keep_them_white() {
+	let with = |metallic: f32| {
+		let m = pbr(RED, ModelPbr { metallic, roughness: 0.3, ..ModelPbr::default() });
+		center(&render(&model(&[tri(triangle(0.0, highlight_normal()), m)]), &view()))
+	};
+	let metal = with(1.0);
+	let dielectric = with(0.0);
+	assert!(metal.0[0] > 200 && metal.0[1] < 100 && metal.0[2] < 100, "red metal: {metal:?}");
+	assert!(dielectric.0[1] > 200 && dielectric.0[2] > 200, "white on red plastic: {dielectric:?}");
+	// A metal facing away from the lights still reflects the studio.
+	let reflecting = pbr(Rgba::WHITE, ModelPbr { metallic: 1.0, roughness: 0.2, ..ModelPbr::default() });
+	let shade = Vec3::from(AWAY).normalize().to_array();
+	let mirror = center(&render(&model(&[tri(triangle(0.0, shade), reflecting)]), &view()));
+	assert!(mirror.0[0] > 40, "metals are never black: {mirror:?}");
+}
+
+#[test]
+fn rougher_surfaces_spread_dimmer_highlights() {
+	let h = Vec3::from(highlight_normal());
+	// Normals sweep about the highlight's across the quad.
+	let verts: Vec<ModelVertex> = quad(0.0, |_, _| [0.0; 2])
+		.into_iter()
+		.map(|v| {
+			let [x, y, _] = v.position;
+			ModelVertex { normal: (h + Vec3::new(x, y, 0.0)).normalize().to_array(), ..v }
+		})
+		.collect();
+	let spread = |roughness: f32| {
+		let black = Rgba::new(0.0, 0.0, 0.0, 1.0);
+		let m = pbr(black, ModelPbr { metallic: 0.0, roughness, ..ModelPbr::default() });
+		let image = render(&model(&[tri(verts.clone(), m)]), &view());
+		let line: Vec<u32> = (0..SIZE)
+			.map(|x| brightness(image.pixel(x, SIZE / 2)))
+			.collect();
+		// The highlight's width: the run around the peak brighter than half
+		// way up from the darkest pixel (grazing reflections brighten the
+		// line's ends, outside the run).
+		let (peak, hi) = line
+			.iter()
+			.copied()
+			.enumerate()
+			.max_by_key(|&(_, b)| b)
+			.unwrap_or_default();
+		let half = (line.iter().copied().min().unwrap_or(0) + hi) / 2;
+		let left = line[..peak].iter().rev().take_while(|&&b| b > half).count();
+		let right = line[peak..].iter().take_while(|&&b| b > half).count();
+		(left + right, hi)
+	};
+	let (sharp, sharp_peak) = spread(0.15);
+	let (broad, broad_peak) = spread(0.6);
+	assert!(broad > sharp + 4, "rough {broad} px wide vs smooth {sharp} px");
+	assert!(sharp_peak > broad_peak, "smooth peak {sharp_peak} vs rough {broad_peak}");
+}
+
+#[test]
+fn clear_coats_add_a_sharp_highlight_over_a_rough_base() {
+	let with = |clearcoat: f32| {
+		let m = pbr(Rgba::new(0.2, 0.2, 0.2, 1.0), ModelPbr {
+			metallic: 0.0,
+			roughness: 1.0,
+			clearcoat,
+			clearcoat_roughness: 0.1,
+			..ModelPbr::default()
+		});
+		center(&render(&model(&[tri(triangle(0.0, highlight_normal()), m)]), &view()))
+	};
+	let (bare, coated) = (with(0.0), with(1.0));
+	assert!(brightness(coated) > brightness(bare) + 150, "{bare:?} → {coated:?}");
+}
+
+#[test]
+fn emissive_maps_color_the_glow_per_texel() {
+	let mut m = material(Rgba::new(0.0, 0.0, 0.0, 1.0), 1.0);
+	m.emissive = Rgba::WHITE;
+	let m = mapped(m, ModelSlot::Emissive, clamped());
+	let map = row(&[[255, 0, 0, 255], [0, 0, 255, 255]]);
+	let image = render(&textured(&[tri(image_quad(0.0), m)], vec![map]), &view());
+	let (left, right) = (image.pixel(12, SIZE / 2), image.pixel(52, SIZE / 2));
+	assert!(left.0[0] > 230 && left.0[2] < 30, "red glow: {left:?}");
+	assert!(right.0[2] > 230 && right.0[0] < 30, "blue glow: {right:?}");
+}
+
+#[test]
+fn masked_parts_cut_at_the_cutoff_and_hide_what_is_behind() {
+	// Left texel alpha 0.3, right 0.7 (premultiplied green).
+	let map = row(&[[0, 77, 0, 77], [0, 179, 0, 179]]);
+	let mut cut = mapped(unlit(Rgba::WHITE), ModelSlot::Diffuse, clamped());
+	cut.alpha = ModelAlpha::Mask(0.5);
+	// Listed first: the far part drawn after it loses the depth test where
+	// the mask shows.
+	let model = textured(&[tri(image_quad(0.5), cut), tri(image_quad(0.0), unlit(RED))], vec![map]);
+	assert!(!model.translucent(0), "masked parts draw with the opaque ones");
+	let image = render(&model, &view());
+	let (left, right) = (image.pixel(8, SIZE / 2), image.pixel(56, SIZE / 2));
+	assert!(close(left, Rgba8::new(255, 0, 0, 255), 2), "below the cutoff: discarded, {left:?}");
+	assert!(close(right, Rgba8::new(0, 255, 0, 255), 2), "above: opaque, unblended, {right:?}");
+}
+
+#[test]
+fn opaque_parts_ignore_every_alpha() {
+	let mut clear = triangle(0.5, [0.0, 0.0, 1.0]);
+	for v in &mut clear {
+		v.color = Rgba8::new(0, 255, 0, 0);
+	}
+	let mut m = unlit(Rgba::new(0.0, 1.0, 0.0, 0.0));
+	m.opacity = 0.2;
+	m.alpha = ModelAlpha::Opaque;
+	let model = model(&[tri(triangle(0.0, [0.0, 0.0, 1.0]), unlit(RED)), tri(clear, m)]);
+	assert!(!model.translucent(1));
+	let c = center(&render(&model, &view()));
+	assert!(close(c, Rgba8::new(0, 255, 0, 255), 2), "opaque green over red, got {c:?}");
+}
+
+#[test]
+fn opacity_maps_multiply_alpha_by_their_channel() {
+	// Red: opaque on the left, clear on the right; green clear throughout.
+	let map = row(&[[255, 0, 0, 255], [0, 0, 0, 255]]);
+	let at = |channel: Option<ModelChannel>| {
+		let m = mapped(unlit(GREEN), ModelSlot::Opacity, ModelMap { channel, ..clamped() });
+		let parts = [tri(image_quad(0.5), m), tri(image_quad(0.0), unlit(RED))];
+		let model = textured(&parts, vec![map.clone()]);
+		assert!(model.translucent(0));
+		let image = render(&model, &view());
+		(image.pixel(8, SIZE / 2), image.pixel(56, SIZE / 2))
+	};
+	let green = Rgba8::new(0, 255, 0, 255);
+	let red = Rgba8::new(255, 0, 0, 255);
+	for channel in [Some(ModelChannel::R), None] {
+		let (left, right) = at(channel);
+		assert!(close(left, green, 2) && close(right, red, 2), "{channel:?}: {left:?} {right:?}");
+	}
+	let (left, right) = at(Some(ModelChannel::G));
+	assert!(close(left, red, 2) && close(right, red, 2), "green reads clear: {left:?} {right:?}");
+}
+
+#[test]
+fn maps_read_the_coordinate_set_they_name() {
+	let map = row(&[[255, 0, 0, 255], [0, 0, 255, 255]]);
+	let verts: Vec<ModelVertex> = quad(0.0, |_, _| [0.1, 0.5])
+		.into_iter()
+		.map(|v| ModelVertex { uv1: [0.9, 0.5], ..v })
+		.collect();
+	let at = |uv_set: u8| {
+		let m = mapped(unlit(Rgba::WHITE), ModelSlot::Diffuse, ModelMap { uv_set, ..clamped() });
+		center(&render(&textured(&[tri(verts.clone(), m)], vec![map.clone()]), &view()))
+	};
+	assert!(close(at(0), Rgba8::new(255, 0, 0, 255), 2), "first set: red, {:?}", at(0));
+	assert!(close(at(1), Rgba8::new(0, 0, 255, 255), 2), "second set: blue, {:?}", at(1));
+}
+
+#[test]
+fn each_map_applies_its_own_transform() {
+	let colors = row(&[[255, 0, 0, 255], [0, 0, 255, 255]]);
+	// Opaque on the left, clear on the right.
+	let cover = row(&[[255; 4], [0; 4]]);
+	let flipped = ModelMap { transform: [[-1.0, 0.0, 1.0], [0.0, 1.0, 0.0]], ..clamped() };
+	let m = mapped(unlit(Rgba::WHITE), ModelSlot::Diffuse, flipped);
+	let opacity = ModelMap { texture: 1, channel: Some(ModelChannel::A), ..clamped() };
+	let m = mapped(m, ModelSlot::Opacity, opacity);
+	let image = render(&textured(&[tri(image_quad(0.0), m)], vec![colors, cover]), &view());
+	let (left, right) = (image.pixel(8, SIZE / 2), image.pixel(56, SIZE / 2));
+	assert!(close(left, Rgba8::new(0, 0, 255, 255), 2), "colors flipped: blue on the left, {left:?}");
+	assert_eq!(right.0[3], 0, "the opacity map is not flipped: clear on the right");
+}
+
+#[test]
+fn mirroring_views_keep_one_sided_fronts_and_their_lighting() {
+	let mirror = Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0));
+	let mut mirrored = view();
+	mirrored.view *= mirror;
+	mirrored.clip *= mirror;
+	let facing = triangle(0.0, [0.0, 0.0, 1.0]);
+	let mut away = facing.clone();
+	away.swap(1, 2);
+	let with = |verts: Vec<ModelVertex>| {
+		let m = ModelMaterial { one_sided: true, ..material(RED, 1.0) };
+		center(&render(&model(&[tri(verts, m)]), &mirrored))
+	};
+	let front = with(facing.clone());
+	assert_eq!(front.0[3], 255, "the front still shows");
+	assert_eq!(with(away).0[3], 0, "the back is still culled");
+	let flat: Vec<ModelVertex> = facing
+		.iter()
+		.map(|v| ModelVertex { normal: [0.0; 3], ..*v })
+		.collect();
+	let lit = with(flat);
+	assert!(close(lit, front, 3), "a flat front is lit from its side: {lit:?} vs {front:?}");
 }

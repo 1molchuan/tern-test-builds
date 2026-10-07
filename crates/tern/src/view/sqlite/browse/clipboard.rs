@@ -251,18 +251,10 @@ pub fn copy(picked: &Picked, source: &dyn Source, mode: Copy, table: Option<&Obj
 					// nothing (DB4S).
 					let bytes = v.bytes();
 					if let Some(format) = stencil_image::Format::sniff(&bytes) {
-						let mime = match format {
-							stencil_image::Format::Png => "png",
-							stencil_image::Format::Jpeg => "jpeg",
-							stencil_image::Format::Gif => "gif",
-							stencil_image::Format::Webp => "webp",
-							stencil_image::Format::Bmp => "bmp",
-							stencil_image::Format::Ico => "x-icon",
-							stencil_image::Format::Tiff => "tiff",
-						};
+						let mime = format.mime();
 						let _ = write!(
 							html,
-							"<img src=\"data:image/{mime};base64,{}\" alt=\"Image\">",
+							"<img src=\"data:{mime};base64,{}\" alt=\"Image\">",
 							base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes)
 						);
 					}

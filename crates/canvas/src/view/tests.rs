@@ -89,7 +89,9 @@ impl App {
 	/// Makes the canvas `width` px wide and lets the host fit it.
 	fn resize(&mut self, width: f32) {
 		let body = self.ui.body();
-		self.ui.set_style(body, format!("margin:0;width:{width}px;height:600px;position:relative"));
+		self
+			.ui
+			.set_style(body, format!("margin:0;width:{width}px;height:600px;position:relative"));
 		self.frame();
 		self.view.as_ref().expect("mounted").fit(&mut self.ui);
 		self.frame();

@@ -163,8 +163,8 @@ const CRC_TABLE: [u32; 256] = {
 	table
 };
 
-/// The CRC-32 of `bytes`, as a gzip trailer stores it.
-fn crc32(bytes: &[u8]) -> u32 {
+/// The CRC-32 of `bytes`, as a gzip trailer (and a ZIP entry) stores it.
+pub fn crc32(bytes: &[u8]) -> u32 {
 	!bytes
 		.iter()
 		.fold(!0, |c: u32, &b| CRC_TABLE[((c ^ u32::from(b)) & 0xff) as usize] ^ (c >> 8))

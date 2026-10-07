@@ -1,8 +1,10 @@
-//! 3D models (OBJ, PLY, VRML97/X3D Classic) as elements.
+//! 3D models (OBJ, PLY, VRML97/X3D Classic, STL, glTF, FBX, USD, 3DS) as
+//! elements.
 //!
 //! [`ModelStage`] draws a model with orbit controls, and [`build`] turns a
-//! parsed [`stencil_mesh::Mesh`] (and the [`Texture`]s its materials' maps
-//! decoded to) into the GPU [`stencil_ui::gfx::Model`] a stage shows.
+//! parsed [`stencil_mesh::Mesh`] (and the [`Textures`] its materials' maps
+//! decoded to, by material and slot) into the GPU
+//! [`stencil_ui::gfx::Model`] a stage shows.
 //!
 //! The file viewer (`stencil-editor`) and assistant markdown's model fences
 //! share both: a mesh parses on a worker, [`build`] runs there too, and the
@@ -12,8 +14,9 @@
 //! ```ignore
 //! let stage = ModelStage::new(Wheel::Capture);
 //! stage.mount(ui, node);
-//! let mesh = stencil_mesh::parse(Format::Obj, bytes, Input::Complete)?;
-//! stage.show(ui, Some(Arc::new(build(&mesh, Vec::new()))), mesh.viewpoint);
+//! let mesh = stencil_mesh::parse(Format::Obj, bytes, Input::Complete, &Files::default())?;
+//! let model = build(&mesh, &Textures::default());
+//! stage.show(ui, Some(Arc::new(model)), mesh.viewpoint);
 //! ```
 
 mod build;
@@ -21,7 +24,7 @@ pub(crate) mod fence;
 mod stage;
 
 pub use self::{
-	build::{Texture, build},
+	build::{Texture, Textures, build},
 	fence::settle_models,
 	stage::{ModelStage, Wheel},
 };

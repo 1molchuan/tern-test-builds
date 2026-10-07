@@ -1,14 +1,14 @@
 use std::fmt::Write;
 
 use super::*;
-use crate::{Bounds, Format, MapSource, Part, parse as parse_any};
+use crate::{Bounds, Files, Format, MapSource, Part, parse as parse_any};
 
 fn wrl(text: &str) -> Mesh {
-	parse_any(Format::Vrml, text.as_bytes(), Input::Complete).unwrap()
+	parse_any(Format::Vrml, text.as_bytes(), Input::Complete, &Files::default()).unwrap()
 }
 
 fn partial(text: &str) -> Mesh {
-	parse_any(Format::Vrml, text.as_bytes(), Input::Partial).unwrap()
+	parse_any(Format::Vrml, text.as_bytes(), Input::Partial, &Files::default()).unwrap()
 }
 
 #[track_caller]
@@ -419,17 +419,22 @@ fn partial_drops_a_cut_number() {
 
 #[test]
 fn versions_and_headers() {
-	let err = parse_any(Format::Vrml, b"#VRML V1.0 ascii\nSeparator { Cube {} }", Input::Complete)
+	let err = parse_any(Format::Vrml, b"#VRML V1.0 ascii\nSeparator { Cube {} }", Input::Complete, &Files::default())
 		.unwrap_err();
 	assert!(matches!(&err, Error::Unsupported(v) if v == "VRML 1.0"));
 	assert_eq!(err.to_string(), "VRML 1.0 is not supported");
 	assert!(matches!(
-		parse_any(Format::Vrml, b"#VRML V1.0 ascii\n", Input::Partial),
+		parse_any(Format::Vrml, b"#VRML V1.0 ascii\n", Input::Partial, &Files::default()),
 		Err(Error::Unsupported(_))
 	));
 	assert_eq!(wrl("Shape { geometry Box {} }").stats.triangles, 12, "no header needed");
 	assert!(matches!(
-		parse_any(Format::Vrml, b"#VRML V2.0 utf8\nWorldInfo { title \"x\" }\n", Input::Complete),
+		parse_any(
+			Format::Vrml,
+			b"#VRML V2.0 utf8\nWorldInfo { title \"x\" }\n",
+			Input::Complete,
+			&Files::default(),
+		),
 		Err(Error::Empty)
 	));
 	assert!(partial("#VRML V2.0 utf8\n").is_empty());
@@ -1034,7 +1039,8 @@ fn numbers_beyond_f32_are_rejected_where_they_land() {
 		parse_any(
 			Format::Vrml,
 			b"Transform { scale 1e100 1 1 children Shape { geometry Box { } } }",
-			Input::Complete
+			Input::Complete,
+			&Files::default(),
 		),
 		Err(Error::Empty)
 	));
@@ -1079,7 +1085,7 @@ fn x3d_classic_vrml() {
 	let text = "#X3D V3.3 utf8\nPROFILE Interchange\nCOMPONENT Rendering:3\nMETA \"title\" \
 	            \"x\"\nUNIT angle degree 0.0174532925\nShape { geometry Box { } }\nTriangleSet2D { \
 	            }\n";
-	let mesh = parse_any(Format::Vrml, text.as_bytes(), Input::Complete).unwrap();
+	let mesh = parse_any(Format::Vrml, text.as_bytes(), Input::Complete, &Files::default()).unwrap();
 	assert_eq!(mesh.stats.triangles, 12);
 	assert_eq!(mesh.stats.skipped, 1, "the X3D-only node");
 	assert_eq!(header(b"#X3D V4.0 utf8\n"), Some(Version::X3d));

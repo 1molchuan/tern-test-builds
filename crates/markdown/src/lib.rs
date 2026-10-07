@@ -155,11 +155,13 @@ pub enum Block<'a> {
 		/// drawing.
 		closed: bool,
 	},
-	/// ```` ```obj ````, ```` ```ply ````, ```` ```wrl ```` or ```` ```vrml ````
-	/// fence: a 3D model drawn as a figure.
+	/// ```` ```obj ````, ```` ```ply ````, ```` ```wrl ````, ```` ```vrml ````,
+	/// ```` ```x3dv ````, ```` ```stl ```` (ASCII), ```` ```gltf ```` (JSON),
+	/// ```` ```usda ```` or ```` ```usd ```` (USD text) fence: a 3D model
+	/// drawn as a figure.
 	Model {
-		/// The fence's language as written (`obj`, `ply`, `wrl` or `vrml`, any
-		/// case).
+		/// The fence's language as written (`obj`, `ply`, `wrl`, `vrml`,
+		/// `x3dv`, `stl`, `gltf`, `usda` or `usd`, any case).
 		lang:   &'a str,
 		/// Model source.
 		source: Cow<'a, str>,

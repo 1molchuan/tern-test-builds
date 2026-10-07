@@ -1549,7 +1549,7 @@ fn record(
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::{Format, Part, parse as parse_any};
+	use crate::{Files, Format, Part, parse as parse_any};
 
 	const ASCII: &str = "ply\nformat ascii 1.0\ncomment made by hand\nelement vertex 4\nproperty \
 	                     float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty \
@@ -1627,7 +1627,7 @@ mod tests {
 
 	#[test]
 	fn ascii_colors_and_faces() {
-		let mesh = parse_any(Format::Ply, ASCII.as_bytes(), Input::Complete).unwrap();
+		let mesh = parse_any(Format::Ply, ASCII.as_bytes(), Input::Complete, &Files::default()).unwrap();
 		assert_eq!(mesh.indices, [0, 1, 2, 0, 2, 3]);
 		assert_eq!(mesh.stats.faces, 1);
 		assert_eq!(mesh.stats.triangles, 2);
@@ -1647,7 +1647,7 @@ mod tests {
 		            double y\r\nproperty double z\r\nproperty float r\r\nproperty float \
 		            g\r\nproperty float b\r\nproperty float s\r\nproperty float \
 		            t\r\nend_header\r\n0 0 0 1 0.5 0 0.25 0.75\r\n1 1 1 0 0 0 1 1\r\n";
-		let mesh = parse_any(Format::Ply, text.as_bytes(), Input::Complete).unwrap();
+		let mesh = parse_any(Format::Ply, text.as_bytes(), Input::Complete, &Files::default()).unwrap();
 		assert_eq!(mesh.colors.as_ref().unwrap()[0], Rgba8::new(255, 128, 0, 255));
 		assert_eq!(mesh.uvs.as_ref().unwrap()[0], [0.25, 0.75]);
 		assert_eq!(mesh.stats.points, 2, "no faces: a point cloud");
@@ -1694,7 +1694,7 @@ mod tests {
 	fn binary_both_endians() {
 		for big in [false, true] {
 			let bytes = binary(big);
-			let mesh = parse_any(Format::Ply, &bytes, Input::Complete).unwrap();
+			let mesh = parse_any(Format::Ply, &bytes, Input::Complete, &Files::default()).unwrap();
 			assert_eq!(mesh.positions, [[0.0; 3], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]], "big {big}");
 			assert_eq!(mesh.indices, [0, 1, 2]);
 			assert_eq!(mesh.stats.skipped, 0);
@@ -2147,7 +2147,7 @@ mod tests {
 		let text = "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float \
 		            y\nproperty float z\nproperty float nx\nproperty float ny\nproperty float \
 		            nz\nend_header\n0 0 0 0 0 2\n1 0 0 0 1 0\n0 1 0 1 0 0\n";
-		let mesh = parse_any(Format::Ply, text.as_bytes(), Input::Complete).unwrap();
+		let mesh = parse_any(Format::Ply, text.as_bytes(), Input::Complete, &Files::default()).unwrap();
 		assert_eq!(mesh.parts, [Part {
 			primitive: Primitive::Points,
 			range:     0..3,
@@ -2183,7 +2183,8 @@ mod tests {
 			parse_any(
 				Format::Ply,
 				b"ply\nformat ascii 1.0\nelement vertex 0\nend_header\n",
-				Input::Complete
+				Input::Complete,
+				&Files::default(),
 			),
 			Err(Error::Empty)
 		));

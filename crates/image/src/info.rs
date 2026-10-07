@@ -20,7 +20,7 @@ pub struct Info {
 	pub width:       u32,
 	/// Displayed height in px, like [`Self::width`].
 	pub height:      u32,
-	/// Bits per sample as stored (1–16).
+	/// Bits per sample as stored (1–32; 32 for float samples).
 	pub depth:       u8,
 	/// The stored color model.
 	pub color:       ColorType,
@@ -83,11 +83,10 @@ impl ColorType {
 
 /// Reads `bytes`' metadata from its headers without decoding pixels.
 ///
-/// Fails with [`Error::Malformed`] for data that is not a PNG, JPEG, GIF,
-/// WebP, BMP, ICO or TIFF, or whose headers are broken.
+/// Fails with [`Error::Malformed`] for data that is not an image
+/// [`Format::sniff`] recognizes, or whose headers are broken.
 pub fn info(bytes: &[u8]) -> Result<Info, Error> {
-	let format = Format::sniff(bytes)
-		.ok_or_else(|| malformed("not a PNG, JPEG, GIF, WebP, BMP, ICO or TIFF image"))?;
+	let format = Format::sniff(bytes).ok_or_else(|| malformed("not a recognized image format"))?;
 	read(format, bytes)
 }
 
@@ -101,6 +100,14 @@ pub fn read(format: Format, bytes: &[u8]) -> Result<Info, Error> {
 		Format::Bmp => crate::bmp::info(bytes),
 		Format::Ico => crate::ico::info(bytes),
 		Format::Tiff => crate::tiff::info(bytes),
+		Format::Tga => crate::tga::info(bytes),
+		Format::Dds => crate::dds::info(bytes),
+		Format::Ktx => crate::ktx::info_ktx(bytes),
+		Format::Ktx2 => crate::ktx::info_ktx2(bytes),
+		Format::Basis => crate::basis::info(bytes),
+		Format::Avif => crate::avif::info(bytes),
+		Format::Psd => crate::psd::info(bytes),
+		Format::Hdr => crate::hdr::info(bytes),
 	}?;
 	if info.width == 0 || info.height == 0 {
 		return Err(malformed("the image has no pixels"));

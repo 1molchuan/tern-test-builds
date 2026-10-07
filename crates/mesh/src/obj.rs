@@ -961,17 +961,17 @@ fn texture(rest: &[u8]) -> Option<Map> {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::{Format, MapSource, Part, parse as parse_any};
+	use crate::{Files, Format, MapSource, Part, parse as parse_any};
 
 	fn obj(text: &str) -> Mesh {
-		parse_any(Format::Obj, text.as_bytes(), Input::Complete).unwrap()
+		parse_any(Format::Obj, text.as_bytes(), Input::Complete, &Files::default()).unwrap()
 	}
 
 	/// The image file `m`'s diffuse map names.
 	fn map_path(m: &Material) -> Option<&str> {
 		match &m.diffuse_map.as_ref()?.source {
 			MapSource::Files(paths) => paths.first().map(String::as_str),
-			MapSource::Pixels(_) => None,
+			MapSource::Pixels(_) | MapSource::Encoded { .. } => None,
 		}
 	}
 
@@ -1216,7 +1216,7 @@ mod tests {
 	fn map_path_of(map: &Map) -> &str {
 		match &map.source {
 			MapSource::Files(paths) => &paths[0],
-			MapSource::Pixels(_) => "",
+			MapSource::Pixels(_) | MapSource::Encoded { .. } => "",
 		}
 	}
 

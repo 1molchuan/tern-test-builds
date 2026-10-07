@@ -130,9 +130,20 @@ pub fn decode_frames<B: AsRef<[u8]>>(
 		Format::Webp if header.frames > 1 => {
 			Source::Webp(Box::new(Webp::new(bytes, canvas, limits)?))
 		},
-		Format::Png | Format::Webp | Format::Jpeg | Format::Bmp | Format::Ico | Format::Tiff => {
-			Source::Still { format, bytes, limits }
-		},
+		Format::Png
+		| Format::Webp
+		| Format::Jpeg
+		| Format::Bmp
+		| Format::Ico
+		| Format::Tiff
+		| Format::Tga
+		| Format::Dds
+		| Format::Ktx
+		| Format::Ktx2
+		| Format::Basis
+		| Format::Avif
+		| Format::Psd
+		| Format::Hdr => Source::Still { format, bytes, limits },
 	};
 	Ok(Frames {
 		source,

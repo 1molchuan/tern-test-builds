@@ -193,6 +193,22 @@ pub enum ImageFormat {
 	Ico,
 	/// TIFF.
 	Tiff,
+	/// Truevision TGA (recognized by its TGA 2.0 footer).
+	Tga,
+	/// DirectDraw Surface texture.
+	Dds,
+	/// Khronos texture, version 1.
+	Ktx,
+	/// Khronos texture, version 2.
+	Ktx2,
+	/// Basis Universal texture.
+	Basis,
+	/// AVIF.
+	Avif,
+	/// Photoshop document.
+	Psd,
+	/// Radiance HDR.
+	Hdr,
 }
 
 impl ImageFormat {
@@ -206,6 +222,14 @@ impl ImageFormat {
 			Self::Bmp => "BMP",
 			Self::Ico => "ICO",
 			Self::Tiff => "TIFF",
+			Self::Tga => "TGA",
+			Self::Dds => "DDS",
+			Self::Ktx => "KTX",
+			Self::Ktx2 => "KTX2",
+			Self::Basis => "BASIS",
+			Self::Avif => "AVIF",
+			Self::Psd => "PSD",
+			Self::Hdr => "HDR",
 		}
 	}
 
@@ -219,6 +243,14 @@ impl ImageFormat {
 			Self::Bmp => "bmp",
 			Self::Ico => "ico",
 			Self::Tiff => "tiff",
+			Self::Tga => "tga",
+			Self::Dds => "dds",
+			Self::Ktx => "ktx",
+			Self::Ktx2 => "ktx2",
+			Self::Basis => "basis",
+			Self::Avif => "avif",
+			Self::Psd => "psd",
+			Self::Hdr => "hdr",
 		}
 	}
 }
@@ -310,6 +342,14 @@ pub fn image(bytes: &[u8]) -> Option<Image> {
 		stencil_image::Format::Bmp => ImageFormat::Bmp,
 		stencil_image::Format::Ico => ImageFormat::Ico,
 		stencil_image::Format::Tiff => ImageFormat::Tiff,
+		stencil_image::Format::Tga => ImageFormat::Tga,
+		stencil_image::Format::Dds => ImageFormat::Dds,
+		stencil_image::Format::Ktx => ImageFormat::Ktx,
+		stencil_image::Format::Ktx2 => ImageFormat::Ktx2,
+		stencil_image::Format::Basis => ImageFormat::Basis,
+		stencil_image::Format::Avif => ImageFormat::Avif,
+		stencil_image::Format::Psd => ImageFormat::Psd,
+		stencil_image::Format::Hdr => ImageFormat::Hdr,
 	};
 	Some(Image { format, width: info.width, height: info.height })
 }

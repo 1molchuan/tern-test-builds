@@ -102,7 +102,8 @@ pub fn set_look(core: &mut Core, look: Look, measure: &mut dyn Measure) {
 
 /// Every text box refitted under `look` (after a look change), as ops.
 pub fn refit_all(core: &Core, look: Look, measure: &mut dyn Measure) -> Vec<Op> {
-	core.doc
+	core
+		.doc
 		.paint_order()
 		.iter()
 		.filter_map(|&id| core.doc.shape(id))

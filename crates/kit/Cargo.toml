@@ -7,6 +7,7 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+bevy_mikktspace.workspace = true
 kanal.workspace = true
 bytemuck.workspace = true
 resvg.workspace = true
@@ -15,6 +16,7 @@ serde.workspace = true
 stencil-color.workspace = true
 stencil-diagram.workspace = true
 stencil-icons.workspace = true
+stencil-image.workspace = true
 stencil-markdown.workspace = true
 stencil-math.workspace = true
 stencil-mesh.workspace = true

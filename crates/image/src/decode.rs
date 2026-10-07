@@ -37,6 +37,20 @@ pub fn decode(format: Format, bytes: &[u8], limits: Limits) -> Result<Bitmap, Er
 		Format::Bmp => crate::bmp::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
 		Format::Ico => crate::ico::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
 		Format::Tiff => crate::tiff::decode(bytes, limits),
+		Format::Tga => crate::tga::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
+		Format::Dds => crate::dds::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
+		Format::Ktx => {
+			crate::ktx::decode_ktx(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal))
+		},
+		Format::Ktx2 => {
+			crate::ktx::decode_ktx2(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal))
+		},
+		Format::Basis => {
+			crate::basis::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal))
+		},
+		Format::Avif => crate::avif::decode(bytes, limits),
+		Format::Psd => crate::psd::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
+		Format::Hdr => crate::hdr::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
 	}?;
 	let len = u64::from(bitmap.width) * u64::from(bitmap.height);
 	if bitmap.pixels.len() as u64 != len {

@@ -114,19 +114,19 @@ pub(super) enum Target {
 #[derive(Debug, Default)]
 pub(super) struct Local {
 	/// What the chrome shows now; `None` forces a refresh.
-	pub shown: Option<Shown>,
+	pub shown:  Option<Shown>,
 	/// What the swatches set.
-	target:    Target,
+	target:     Target,
 	/// The shape tool the shapes button shows (the last one used).
-	shape:     Option<Tool>,
+	shape:      Option<Tool>,
 	/// The open pen palette.
-	palette:   Option<Palette>,
+	palette:    Option<Palette>,
 	/// The layout.
 	pub layout: Layout,
 	/// The view's width the layout was picked for (layout px).
-	width:     f32,
+	width:      f32,
 	/// The style popover is open (narrow layouts).
-	styling:   bool,
+	styling:    bool,
 }
 
 /// The facts the chrome shows.
@@ -165,23 +165,23 @@ pub(super) struct Shown {
 /// The chrome's nodes.
 pub(super) struct Chrome {
 	/// Tool buttons.
-	pub(super) tools: Vec<(Tool, NodeId)>,
+	pub(super) tools:  Vec<(Tool, NodeId)>,
 	/// The shapes button and its icon.
-	shapes:           (NodeId, IconHandle),
+	shapes:            (NodeId, IconHandle),
 	/// The tool lock button and its icon.
-	lock:             (NodeId, IconHandle),
+	lock:              (NodeId, IconHandle),
 	/// Undo.
-	pub(super) undo:  NodeId,
+	pub(super) undo:   NodeId,
 	/// Redo.
-	redo:             NodeId,
+	redo:              NodeId,
 	/// The zoom readout (resets to 100%).
-	zoom:             NodeId,
+	zoom:              NodeId,
 	/// The "…" button.
-	more:             NodeId,
+	more:              NodeId,
 	/// The Style button (narrow layouts).
 	pub(super) styler: NodeId,
 	/// The style panel.
-	pub(super) style: StylePanel,
+	pub(super) style:  StylePanel,
 }
 
 /// The style panel's nodes.
@@ -388,19 +388,24 @@ pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Ch
 		run(key, Command::Redo)
 	});
 	ui!(ui, r.nav => <span class="cv-sep" aria-hidden="true"/>);
-	let out = icon_button(ui, r.nav, Icon::Minus, "Zoom out", &title("Zoom out", Command::ZoomOut), {
-		run(key, Command::ZoomOut)
-	});
+	let out =
+		icon_button(ui, r.nav, Icon::Minus, "Zoom out", &title("Zoom out", Command::ZoomOut), {
+			run(key, Command::ZoomOut)
+		});
 	let zoom = text_button(ui, r.nav, "100%", "Zoom to 100%", run(key, Command::ZoomReset));
 	ui.add_class(zoom, "cv-zoom");
 	ui.set_attr(zoom, "title", title("Zoom to 100%", Command::ZoomReset));
 	let zin = icon_button(ui, r.nav, Icon::Plus, "Zoom in", &title("Zoom in", Command::ZoomIn), {
 		run(key, Command::ZoomIn)
 	});
-	let fit =
-		icon_button(ui, r.nav, Icon::Fit, "Zoom to fit", &title("Zoom to fit", Command::ZoomToFit), {
-			run(key, Command::ZoomToFit)
-		});
+	let fit = icon_button(
+		ui,
+		r.nav,
+		Icon::Fit,
+		"Zoom to fit",
+		&title("Zoom to fit", Command::ZoomToFit),
+		{ run(key, Command::ZoomToFit) },
+	);
 	for node in [out, zin, fit] {
 		ui.add_class(node, "cv-drop-tiny");
 	}
@@ -767,7 +772,11 @@ fn more_menu<A: CanvasHost>(app: &mut A, key: u64) {
 		item
 	};
 	if layout == Layout::Tiny {
-		items.push(item("Hand", Command::Tool(Tool::Hand)).lead(Icon::Hand).radio(tool == Tool::Hand));
+		items.push(
+			item("Hand", Command::Tool(Tool::Hand))
+				.lead(Icon::Hand)
+				.radio(tool == Tool::Hand),
+		);
 	}
 	if layout.narrow() {
 		items.push(item("Insert image", Command::InsertImage).lead(Icon::Image));

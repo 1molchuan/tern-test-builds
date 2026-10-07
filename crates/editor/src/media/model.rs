@@ -1,5 +1,6 @@
 //! [`ModelView`]: the 3D model block's viewer (OBJ, PLY, VRML97 and X3D
-//! Classic, plain or gzip-compressed).
+//! Classic, STL, glTF and GLB, FBX, USD and USDZ, 3DS; plain or
+//! gzip-compressed).
 //!
 //! DOM: `.ed-mdl` holds the stage `.ed-mdl-stage` (a
 //! [`ModelStage`] capturing the wheel: `role=img`, focusable), the loading
@@ -10,19 +11,30 @@
 //! Loading: the file inflates (gzip) and parses on a worker
 //! ([`stencil_mesh::inflate`], then [`stencil_mesh::parse`] in the format its
 //! first bytes prove, else its extension says, else OBJ; then [`build`]) and
-//! shows at once in the stage's base color, with any images it embeds. Then
+//! shows at once in the stage's base color, with any pixels it embeds. Then
 //! what it names loads through the host's assets ([`EditorHost::asset`],
 //! paths relative to the file's folder, `\` read as `/`):
 //!
+//! - each file the parse needs beside the model ([`Mesh::requires`]: glTF
+//!   buffers, USD layers), read into its [`Files`] (or marked absent) and the
+//!   model parsed again on a worker with them once every one asked is
+//!   answered, until a parse needs nothing new: at most [`MAX_FILES`] files,
+//!   [`MAX_FILE_BYTES`] together, [`MAX_ROUNDS`] parses; reloading the same
+//!   file keeps those read;
 //! - each MTL library, applied in the order the file names them whatever order
 //!   they arrive in ([`Mesh::apply_library`]: the first definition of a
 //!   material wins; a library that cannot be read is passed over);
 //! - each VRML `Inline` scene, parsed on a worker and merged under its
 //!   transform ([`Mesh::merge`]), then its own inlines: at most [`MAX_INLINES`]
 //!   files, [`MAX_DEPTH`] deep, never a file inside itself;
-//! - each diffuse map a material names (relative to the library that defined
-//!   it), its candidate files tried in order until one loads and decodes
-//!   (premultiplied, on a worker); `http:` and other URLs are not fetched.
+//! - each map a material names, in every slot (relative to the library that
+//!   defined it), its candidate files tried in order until one loads and
+//!   decodes (premultiplied, on a worker; formats without a signature, like
+//!   TGA, by extension), then the file name alone in the model's folder,
+//!   lowercased and in a `textures` folder there (tools write paths of the
+//!   author's disk); `http:` and other URLs are not fetched. Images the
+//!   model carries encoded (GLB, `data:` URIs, USDZ entries) decode on a
+//!   worker too; one image serves every slot and material naming it.
 //!
 //! Every arrival rebuilds the model on a worker and the stage shows it;
 //! files that cannot be read are facts in the popover, never errors — those
@@ -37,14 +49,9 @@ use std::{fmt::Write as _, path::Path, sync::Arc};
 
 use rustc_hash::FxHashSet;
 use stencil_color::Rgba;
-use stencil_kit::model::{ModelStage, Texture, Wheel, build};
-use stencil_mesh::{Format, Input, Map, MapSource, Mesh};
-use stencil_ui::{
-	Event, InlineStyle, Key, NodeId, Ui,
-	css::Property as P,
-	gfx::{self, ImageData, ImageFormat},
-	ui,
-};
+use stencil_kit::model::{ModelStage, Texture, Textures, Wheel, build};
+use stencil_mesh::{Files, Format, Input, Map, MapSource, Mesh, Slot};
+use stencil_ui::{Event, InlineStyle, Key, NodeId, Ui, css::Property as P, gfx, ui};
 
 use crate::{
 	EditorHost, EditorMut, Waker, human_size,
@@ -59,14 +66,25 @@ const TEXTURE_MAX_PX: u32 = 4096;
 const MAX_INLINES: usize = 64;
 /// Deepest `Inline` nesting followed (the file's own inlines: 1).
 const MAX_DEPTH: usize = 8;
-/// The error line of a scene that shows nothing because its inlines did
-/// not load.
-const HOLLOW: &str = "Nothing to show: the files this scene inlines did not load";
+/// Most files one model's parses ask for beside it (glTF buffers, USD
+/// layers).
+const MAX_FILES: usize = 512;
+/// Most bytes of those files together.
+const MAX_FILE_BYTES: u64 = 2 << 30;
+/// Most parses of one model as the files it needs arrive (the first
+/// included): USD layers naming layers naming layers.
+const MAX_ROUNDS: usize = 16;
+/// Map slots per material.
+const SLOTS: usize = Slot::ALL.len();
+/// The error line of a model that shows nothing because the files it pulls
+/// in (inlined scenes, buffers, layers) did not load.
+const HOLLOW: &str = "Nothing to show: the files this model pulls in did not load";
 
 /// What the status facts show for a model.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModelFacts {
-	/// `OBJ`, `PLY` or `VRML`: the format it parsed as, told by its content
+	/// `OBJ`, `PLY`, `VRML`, `STL`, `glTF`, `FBX`, `USD`, `USDZ` or `3DS`
+	/// ([`Format::label`]): the format it parsed as, told by its content
 	/// before its name (empty before it parsed).
 	pub format:    &'static str,
 	/// Vertices in the file.
@@ -125,6 +143,8 @@ struct Parse {
 	name:  String,
 	/// The file.
 	bytes: Arc<[u8]>,
+	/// The files it names beside itself read so far.
+	files: Arc<Files>,
 }
 
 impl Task for Parse {
@@ -132,8 +152,8 @@ impl Task for Parse {
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Parsed>) -> bool {
 		let _span = tracing::debug_span!("model_parse", bytes = self.bytes.len()).entered();
-		out.push(read(&self.name, &self.bytes, Format::Obj).map(|(format, mesh)| {
-			let model = build(&mesh, Vec::new());
+		out.push(read(&self.name, &self.bytes, Format::Obj, &self.files).map(|(format, mesh)| {
+			let model = build(&mesh, &Textures::default());
 			(format, mesh, model)
 		}));
 		true
@@ -153,25 +173,33 @@ impl Task for ParseInline {
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
 		let _span = tracing::debug_span!("model_inline", bytes = self.bytes.len()).entered();
-		out.push(read(&self.path, &self.bytes, Format::Vrml).map(|(_, mesh)| mesh));
+		let files = Files::default();
+		out.push(read(&self.path, &self.bytes, Format::Vrml, &files).map(|(_, mesh)| mesh));
 		true
 	}
 }
 
-/// Model file `name`'s `bytes` inflated (when gzip) and parsed whole, in the
-/// format [`format_of`] tells, else `fallback`.
-fn read(name: &str, bytes: &[u8], fallback: Format) -> Result<(Format, Mesh), String> {
+/// Model file `name`'s `bytes` inflated (when gzip) and parsed whole with
+/// the `files` beside it, in the format [`format_of`] tells, else
+/// `fallback`.
+fn read(
+	name: &str,
+	bytes: &[u8],
+	fallback: Format,
+	files: &Files,
+) -> Result<(Format, Mesh), String> {
 	let bytes = stencil_mesh::inflate(bytes).map_err(|e| e.to_string())?;
 	let format = format_of(name, &bytes).unwrap_or(fallback);
-	let mesh = stencil_mesh::parse(format, &bytes, Input::Complete).map_err(|e| e.to_string())?;
+	let mesh =
+		stencil_mesh::parse(format, &bytes, Input::Complete, files).map_err(|e| e.to_string())?;
 	Ok((format, mesh))
 }
 
 /// The format of model file `name` holding `bytes` (inflated): the one its
-/// signature proves (PLY, VRML and X3D headers) — a PLY named `.obj` is a
-/// PLY — else the one its extension names, a trailing `.gz` set aside
-/// (`wrz`, `x3dvz`: compressed VRML). None when neither tells (OBJ has no
-/// signature).
+/// signature proves (PLY, VRML and X3D headers, GLB, FBX, USD, USDZ …) — a
+/// PLY named `.obj` is a PLY — else the one its extension names, a trailing
+/// `.gz` set aside (`wrz`, `x3dvz`: compressed VRML). None when neither
+/// tells (OBJ has no signature, nor binary STL).
 fn format_of(name: &str, bytes: &[u8]) -> Option<Format> {
 	Format::sniff(bytes).or_else(|| {
 		let file = name
@@ -191,51 +219,36 @@ fn format_of(name: &str, bytes: &[u8]) -> Option<Format> {
 struct Rebuild {
 	/// The mesh, its libraries applied and inlines merged.
 	mesh:     Arc<Mesh>,
-	/// Decoded diffuse maps, indexed like the mesh's materials.
-	textures: Vec<Option<Texture>>,
+	/// The decoded maps, by material and slot.
+	textures: Textures,
 }
 
 impl Task for Rebuild {
 	type Out = gfx::Model;
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<gfx::Model>) -> bool {
-		out.push(build(&self.mesh, std::mem::take(&mut self.textures)));
+		out.push(build(&self.mesh, &self.textures));
 		true
 	}
 }
 
-/// Decodes a diffuse map premultiplied on a worker.
+/// Decodes a map's image premultiplied on a worker.
 struct Decode {
 	/// The image file.
 	bytes: Arc<[u8]>,
+	/// Its path or name: the extension (or `data:` MIME type) tells formats
+	/// without a signature (TGA).
+	name:  String,
 }
 
 impl Task for Decode {
 	type Out = Result<Texture, String>;
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
-		out.push(decode(&self.bytes).map(Texture::new));
+		let _span = tracing::debug_span!("model_texture", bytes = self.bytes.len()).entered();
+		out.push(Texture::decode(&self.bytes, &self.name, TEXTURE_MAX_PX));
 		true
 	}
-}
-
-/// `bytes` as a premultiplied texture at most [`TEXTURE_MAX_PX`] wide or
-/// high.
-fn decode(bytes: &[u8]) -> Result<ImageData, String> {
-	let _span = tracing::debug_span!("model_texture", bytes = bytes.len()).entered();
-	let format = stencil_image::Format::sniff(bytes).ok_or("not an image this reads")?;
-	let limits = stencil_image::Limits { side: 32_768, pixels: 100_000_000 };
-	let bitmap = stencil_image::decode(format, bytes, limits).map_err(|e| e.to_string())?;
-	let mut bitmap = bitmap.premultiply();
-	while bitmap.width.max(bitmap.height) > TEXTURE_MAX_PX {
-		bitmap = stencil_image::halve(&bitmap);
-	}
-	Ok(ImageData {
-		width:  bitmap.width,
-		height: bitmap.height,
-		format: ImageFormat::Rgba8Premul,
-		bytes:  bytemuck::allocation::cast_vec(bitmap.pixels),
-	})
 }
 
 /// Asset requests: paths asked of the host and not answered yet (one
@@ -288,7 +301,25 @@ struct Library {
 	state: LibraryState,
 }
 
-/// Where a diffuse map stands.
+/// Where a file the parse needs stands.
+enum FileState {
+	/// Asked, not answered yet.
+	Waiting,
+	/// In the model's [`Files`].
+	Read,
+	/// Not read: why.
+	Missing(String),
+}
+
+/// A file the parse needs beside the model ([`Mesh::requires`]).
+struct Required {
+	/// Its path, relative to the model's folder.
+	path:  String,
+	/// Its state.
+	state: FileState,
+}
+
+/// Where a map stands.
 enum TextureState {
 	/// Its current candidate is asked, not answered yet.
 	Waiting,
@@ -300,29 +331,60 @@ enum TextureState {
 	Missing,
 }
 
-/// A diffuse map some materials name.
+/// Where a map's image comes from.
+#[derive(PartialEq)]
+enum Source {
+	/// Files asked of the host, in preference order.
+	Files {
+		/// The files it may come from (relative to the model's folder):
+		/// those the model names, then [`fallbacks`].
+		candidates: Vec<String>,
+		/// How many of `candidates` the model names.
+		given:      usize,
+	},
+	/// An image the model carries.
+	Encoded {
+		/// Its name, as the model gives it.
+		name:  String,
+		/// The image file.
+		bytes: Arc<[u8]>,
+	},
+}
+
+/// An image some materials' maps name.
 struct TextureFile {
-	/// The files it may come from (relative to the model's folder), in
-	/// preference order.
-	candidates: Vec<String>,
+	/// Where it comes from.
+	source: Source,
 	/// The candidate asked, or loaded.
-	at:         usize,
+	at:     usize,
 	/// Its state.
-	state:      TextureState,
-	/// Candidates that could not be read or decoded, and why.
-	failed:     Vec<(String, String)>,
+	state:  TextureState,
+	/// The model's candidates (or its encoded image) that could not be read
+	/// or decoded, and why.
+	failed: Vec<(String, String)>,
 }
 
 impl TextureFile {
-	/// The file it shows as: the candidate asked or loaded, else the last
-	/// one tried.
+	/// The file it shows as: the candidate asked or loaded (the image's
+	/// name), else the first the model names.
 	fn path(&self) -> &str {
-		self
-			.candidates
-			.get(self.at)
-			.or_else(|| self.candidates.last())
-			.or_else(|| self.failed.first().map(|(path, _)| path))
-			.map_or("", String::as_str)
+		match &self.source {
+			Source::Files { candidates, given } => candidates
+				.get(self.at)
+				.filter(|_| !matches!(self.state, TextureState::Missing))
+				.or_else(|| candidates.first().filter(|_| *given > 0))
+				.or_else(|| self.failed.first().map(|(path, _)| path))
+				.map_or("", String::as_str),
+			Source::Encoded { name, .. } => name,
+		}
+	}
+
+	/// The candidate asked or loaded.
+	fn candidate(&self) -> Option<&str> {
+		match &self.source {
+			Source::Files { candidates, .. } => candidates.get(self.at).map(String::as_str),
+			Source::Encoded { .. } => None,
+		}
 	}
 
 	/// Whether it is still on its way.
@@ -396,8 +458,20 @@ pub struct ModelView {
 	bytes:        u64,
 	/// The format it parsed as (None before its first parse landed).
 	format:       Option<Format>,
+	/// The file's bytes, for parsing again as the files it needs arrive.
+	source:       Option<Arc<[u8]>>,
 	/// The parse running.
 	parse:        Option<Handle<Parsed>>,
+	/// The files read beside it that its parses need.
+	files:        Arc<Files>,
+	/// Their bytes together.
+	file_bytes:   u64,
+	/// The files its parses needed, in the order asked.
+	required:     Vec<Required>,
+	/// Parses started for this load.
+	rounds:       usize,
+	/// A needed file was read since the last parse started.
+	grown:        bool,
 	/// The rebuild running.
 	build:        Option<Handle<gfx::Model>>,
 	/// Materials, textures or inlines changed since the last build started.
@@ -409,10 +483,11 @@ pub struct ModelView {
 	/// How many of `libraries` are settled (applied or passed over), in
 	/// order.
 	applied:      usize,
-	/// The diffuse maps its materials name.
+	/// The images its materials' maps name.
 	textures:     Vec<TextureFile>,
-	/// Per material: its entry in `textures`.
-	texture_of:   Vec<Option<usize>>,
+	/// Per material, per slot ([`Slot::ALL`] order): its entry in
+	/// `textures`.
+	texture_of:   Vec<[Option<usize>; SLOTS]>,
 	/// Per material: the folder its map paths are relative to (that of the
 	/// library defining it; empty: the model's).
 	bases:        Vec<String>,
@@ -496,7 +571,13 @@ impl ModelView {
 			name: String::new(),
 			bytes: 0,
 			format: None,
+			source: None,
 			parse: None,
+			files: Arc::default(),
+			file_bytes: 0,
+			required: Vec::new(),
+			rounds: 0,
+			grown: false,
 			build: None,
 			stale: false,
 			mesh: None,
@@ -539,10 +620,23 @@ impl ModelView {
 	/// Shows `bytes`, the file `name` (its path): inflated when gzip and
 	/// parsed on a worker (its content tells the format, else its name),
 	/// then what it names asked of the host. `waker` wakes the window as
-	/// results land. The camera stays where it is unless the bounds change.
+	/// results land. The camera stays where it is unless the bounds change;
+	/// files a parse of the same file read beside it are kept, those that
+	/// could not be read are asked again.
 	pub fn load<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Arc<[u8]>, name: &str, waker: &Waker) {
 		let _span = tracing::debug_span!("model_load", name, bytes = bytes.len()).entered();
 		self.wake = Some(Arc::clone(waker));
+		let mut kept = Files::default();
+		if self.name == name {
+			for (path, bytes) in self.files.iter() {
+				kept.insert(path, Arc::clone(bytes));
+			}
+		}
+		self.file_bytes = kept.iter().map(|(_, bytes)| bytes.len() as u64).sum();
+		self.files = Arc::new(kept);
+		self.required.clear();
+		self.rounds = 1;
+		self.grown = false;
 		name.clone_into(&mut self.name);
 		self.bytes = bytes.len() as u64;
 		self.failure = None;
@@ -558,7 +652,8 @@ impl ModelView {
 		self.inline_count = 0;
 		self.requests.clear();
 		self.opened = Some(ui.now);
-		let task = Parse { name: name.to_owned(), bytes };
+		self.source = Some(Arc::clone(&bytes));
+		let task = Parse { name: name.to_owned(), bytes, files: Arc::clone(&self.files) };
 		self.parse = Some(work::spawn(task, Arc::clone(waker)));
 		ui.set_text(self.err, "");
 		ui.remove_class(self.err, "on");
@@ -566,9 +661,11 @@ impl ModelView {
 	}
 
 	/// An asset the view asked for arrived (`Err`: why it could not be
-	/// read): a library applies to the materials in its turn, a texture
-	/// decodes, an inlined scene parses; a failure moves on to the next
-	/// candidate file. Answers to anything not asked are ignored.
+	/// read): a file the parse needs joins its [`Files`] (the model parses
+	/// again once every one asked is answered), a library applies to the
+	/// materials in its turn, a texture decodes, an inlined scene parses; a
+	/// failure moves on to the next candidate file. Answers to anything not
+	/// asked are ignored.
 	pub fn asset<A: EditorHost>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -577,6 +674,31 @@ impl ModelView {
 	) {
 		if !self.requests.answered(path) {
 			return;
+		}
+		let mut needed = false;
+		for file in &mut self.required {
+			if file.path != path || !matches!(file.state, FileState::Waiting) {
+				continue;
+			}
+			needed = true;
+			file.state = match &bytes {
+				Ok(bytes) if self.file_bytes + bytes.len() as u64 > MAX_FILE_BYTES => {
+					Arc::make_mut(&mut self.files).mark_absent(path);
+					FileState::Missing(format!("more than {} of files", human_size(MAX_FILE_BYTES)))
+				},
+				Ok(bytes) => {
+					tracing::debug!(name = %self.name, file = path, bytes = bytes.len(), "model file read");
+					Arc::make_mut(&mut self.files).insert(path, Arc::clone(bytes));
+					self.file_bytes += bytes.len() as u64;
+					self.grown = true;
+					FileState::Read
+				},
+				Err(why) => {
+					tracing::debug!(name = %self.name, file = path, why, "model file missing");
+					Arc::make_mut(&mut self.files).mark_absent(path);
+					FileState::Missing(why.clone())
+				},
+			};
 		}
 		let mut libraries = false;
 		for lib in &mut self.libraries {
@@ -597,14 +719,12 @@ impl ModelView {
 		}
 		let mut texture_failures = Vec::new();
 		for (at, tex) in self.textures.iter_mut().enumerate() {
-			if !matches!(tex.state, TextureState::Waiting)
-				|| tex.candidates.get(tex.at).is_none_or(|c| c != path)
-			{
+			if !matches!(tex.state, TextureState::Waiting) || tex.candidate() != Some(path) {
 				continue;
 			}
 			match (&bytes, &self.wake) {
 				(Ok(bytes), Some(wake)) => {
-					let task = Decode { bytes: Arc::clone(bytes) };
+					let task = Decode { bytes: Arc::clone(bytes), name: path.to_owned() };
 					tex.state = TextureState::Decoding(work::spawn(task, Arc::clone(wake)));
 				},
 				(Ok(_), None) => texture_failures.push((at, String::from("no worker"))),
@@ -636,10 +756,65 @@ impl ModelView {
 		for (at, why) in inline_failures {
 			self.inline_failed(at, why);
 		}
+		if needed {
+			self.reparse();
+		}
 		self.flush(ui);
 		if let Some(wake) = &self.wake {
 			wake();
 		}
+	}
+
+	/// Asks for the files a parse needs (`requires`, relative to the model's
+	/// folder) that no parse asked for yet, unless the limits say no (a
+	/// fact then, and absent to the parses).
+	fn ask_files(&mut self, requires: &[String]) {
+		for path in requires {
+			if self.required.iter().any(|r| r.path == *path) {
+				continue;
+			}
+			let refused = if is_url(path) {
+				Some(String::from("remote files are not loaded"))
+			} else if self.required.len() >= MAX_FILES {
+				Some(format!("more than {MAX_FILES} files"))
+			} else if self.rounds >= MAX_ROUNDS {
+				Some(format!("nested more than {MAX_ROUNDS} files deep"))
+			} else {
+				None
+			};
+			let state = if let Some(why) = refused {
+				tracing::debug!(name = %self.name, file = %path, why, "model file not loaded");
+				Arc::make_mut(&mut self.files).mark_absent(path);
+				FileState::Missing(why)
+			} else {
+				self.requests.ask(path);
+				FileState::Waiting
+			};
+			self.required.push(Required { path: path.clone(), state });
+		}
+	}
+
+	/// Parses the model again with the files read since the last parse
+	/// started, once every file asked is answered.
+	fn reparse(&mut self) {
+		if !self.grown
+			|| self.parse.is_some()
+			|| self
+				.required
+				.iter()
+				.any(|r| matches!(r.state, FileState::Waiting))
+		{
+			return;
+		}
+		let (Some(bytes), Some(wake)) = (&self.source, &self.wake) else {
+			return;
+		};
+		self.grown = false;
+		self.rounds += 1;
+		tracing::debug!(name = %self.name, round = self.rounds, "model parsed again with its files");
+		let task =
+			Parse { name: self.name.clone(), bytes: Arc::clone(bytes), files: Arc::clone(&self.files) };
+		self.parse = Some(work::spawn(task, Arc::clone(wake)));
 	}
 
 	/// Asks for the libraries the mesh names that are not asked yet (the
@@ -697,69 +872,98 @@ impl ModelView {
 		self.ask_textures();
 	}
 
-	/// Asks for the diffuse maps of materials not asked yet: each map's
-	/// first local candidate, relative to the folder of the library that
-	/// defined the material. Materials naming the same files share one
-	/// texture.
+	/// Starts loading the maps of materials, in every slot, not started yet:
+	/// a map naming files asks for its first local candidate (relative to
+	/// the folder of the library that defined the material), an encoded
+	/// image decodes. Maps naming the same files or image share one texture;
+	/// embedded pixels need nothing ([`build`] draws them).
 	fn ask_textures(&mut self) {
 		let Some(mesh) = &self.mesh else {
 			return;
 		};
 		if self.texture_of.len() < mesh.materials.len() {
-			self.texture_of.resize(mesh.materials.len(), None);
+			self.texture_of.resize(mesh.materials.len(), [None; SLOTS]);
 		}
 		for (at, m) in mesh.materials.iter().enumerate() {
-			if self.texture_of[at].is_some() {
-				continue;
-			}
-			let Some(Map { source: MapSource::Files(paths), .. }) = &m.diffuse_map else {
-				continue;
-			};
-			let Some(first) = paths.first() else {
-				continue;
-			};
-			let base = self.bases.get(at).map_or("", String::as_str);
-			let mut candidates: Vec<String> = Vec::with_capacity(paths.len());
-			for path in paths.iter().filter(|p| !is_url(p)) {
-				let path = resolve(base, path);
-				if !candidates.contains(&path) {
-					candidates.push(path);
+			for (slot, map) in m.maps() {
+				if self.texture_of[at][slot as usize].is_some() {
+					continue;
 				}
+				let (source, remote) = match &map.source {
+					MapSource::Files(paths) => {
+						let base = self.bases.get(at).map_or("", String::as_str);
+						let mut candidates: Vec<String> = Vec::with_capacity(paths.len());
+						for path in paths.iter().filter(|p| !is_url(p)) {
+							let path = resolve(base, path);
+							if !candidates.contains(&path) {
+								candidates.push(path);
+							}
+						}
+						let given = candidates.len();
+						fallbacks(&mut candidates);
+						(Source::Files { candidates, given }, paths.first())
+					},
+					MapSource::Encoded { name, bytes } => {
+						let source = Source::Encoded { name: name.clone(), bytes: Arc::clone(bytes) };
+						(source, None)
+					},
+					MapSource::Pixels(_) => continue,
+				};
+				if let Some(shared) = self.textures.iter().position(|t| t.source == source) {
+					self.texture_of[at][slot as usize] = Some(shared);
+					continue;
+				}
+				let mut tex =
+					TextureFile { source, at: 0, state: TextureState::Waiting, failed: Vec::new() };
+				match (&tex.source, &self.wake) {
+					(Source::Files { candidates, .. }, _) => {
+						if let Some(path) = candidates.first() {
+							self.requests.ask(path);
+						} else {
+							let why = String::from("remote images are not loaded");
+							tex.failed.push((remote.cloned().unwrap_or_default(), why));
+							tex.state = TextureState::Missing;
+						}
+					},
+					(Source::Encoded { name, bytes }, Some(wake)) => {
+						let task = Decode { bytes: Arc::clone(bytes), name: name.clone() };
+						tex.state = TextureState::Decoding(work::spawn(task, Arc::clone(wake)));
+					},
+					(Source::Encoded { name, .. }, None) => {
+						tex.failed.push((name.clone(), String::from("no worker")));
+						tex.state = TextureState::Missing;
+					},
+				}
+				self.texture_of[at][slot as usize] = Some(self.textures.len());
+				self.textures.push(tex);
 			}
-			if let Some(shared) = self
-				.textures
-				.iter()
-				.position(|t| !candidates.is_empty() && t.candidates == candidates)
-			{
-				self.texture_of[at] = Some(shared);
-				continue;
-			}
-			let mut tex =
-				TextureFile { candidates, at: 0, state: TextureState::Waiting, failed: Vec::new() };
-			if let Some(path) = tex.candidates.first() {
-				self.requests.ask(path);
-			} else {
-				tex.failed
-					.push((first.clone(), String::from("remote images are not loaded")));
-				tex.state = TextureState::Missing;
-			}
-			self.texture_of[at] = Some(self.textures.len());
-			self.textures.push(tex);
 		}
 	}
 
 	/// Texture `at`'s current candidate could not be read or decoded
-	/// (`why`): the next is asked, or the texture is missing.
+	/// (`why`): the next is asked, or the texture is missing. Only the
+	/// failures of the files the model names (not of [`fallbacks`]) and of
+	/// encoded images are kept, for the popover.
 	fn texture_failed(&mut self, at: usize, why: String) {
 		let Some(tex) = self.textures.get_mut(at) else {
 			return;
 		};
-		if let Some(path) = tex.candidates.get(tex.at) {
+		let Source::Files { candidates, given } = &tex.source else {
+			if let Source::Encoded { name, .. } = &tex.source {
+				tracing::debug!(name = %self.name, texture = %name, why, "model image not decoded");
+				tex.failed.push((name.clone(), why));
+			}
+			tex.state = TextureState::Missing;
+			return;
+		};
+		if let Some(path) = candidates.get(tex.at) {
 			tracing::debug!(name = %self.name, texture = %path, why, "model texture not loaded");
-			tex.failed.push((path.clone(), why));
+			if tex.at < *given {
+				tex.failed.push((path.clone(), why));
+			}
 		}
 		tex.at += 1;
-		match tex.candidates.get(tex.at) {
+		match candidates.get(tex.at) {
 			Some(next) => {
 				tex.state = TextureState::Waiting;
 				self.requests.ask(next);
@@ -913,6 +1117,10 @@ impl ModelView {
 				|| (self.build.is_none()
 					&& !self.stale
 					&& self.requests.queue.is_empty()
+					&& !self
+						.required
+						.iter()
+						.any(|r| matches!(r.state, FileState::Waiting))
 					&& self
 						.libraries
 						.iter()
@@ -958,7 +1166,7 @@ impl ModelView {
 			&& let (Some(mesh), Some(wake)) = (&self.mesh, &self.wake)
 		{
 			self.stale = false;
-			let textures = self.texture_list(mesh.materials.len());
+			let textures = self.decoded();
 			let task = Rebuild { mesh: Arc::clone(mesh), textures };
 			self.build = Some(work::spawn(task, Arc::clone(wake)));
 		}
@@ -982,17 +1190,19 @@ impl ModelView {
 		false
 	}
 
-	/// The decoded textures, indexed like the mesh's `n` materials.
-	fn texture_list(&self, n: usize) -> Vec<Option<Texture>> {
-		(0..n)
-			.map(|at| {
-				let tex = self.texture_of.get(at).copied().flatten()?;
-				match &self.textures.get(tex)?.state {
-					TextureState::Ready(texture) => Some(texture.clone()),
-					_ => None,
+	/// The maps decoded so far, by material and slot.
+	fn decoded(&self) -> Textures {
+		let mut textures = Textures::default();
+		for (at, slots) in self.texture_of.iter().enumerate() {
+			for (slot, tex) in Slot::ALL.into_iter().zip(slots) {
+				if let Some(TextureState::Ready(texture)) =
+					tex.and_then(|t| self.textures.get(t)).map(|t| &t.state)
+				{
+					textures.insert(at, slot, texture.clone());
 				}
-			})
-			.collect()
+			}
+		}
+		textures
 	}
 
 	/// Lands worker results: the parse, inlined scenes, decoded textures,
@@ -1014,15 +1224,37 @@ impl ModelView {
 					points = mesh.stats.points,
 					libraries = mesh.libraries.len(),
 					inlines = mesh.inlines.len(),
+					requires = mesh.requires.len(),
+					round = self.rounds,
 					"model parsed"
 				);
 				self.format = Some(format);
 				let viewpoint = mesh.viewpoint;
 				let inlines = mesh.inlines.len();
+				// A parse again (with more files) replaces the mesh: what its
+				// materials and inlines named starts over, the images loaded
+				// stay for the maps naming them still.
+				self.libraries.clear();
+				self.applied = 0;
+				self.bases.clear();
+				self.texture_of.clear();
+				self.inlines.clear();
+				self.inline_count = 0;
+				self.build = None;
+				self.ask_files(&mesh.requires);
 				self.mesh = Some(Arc::new(mesh));
 				self.ask_libraries();
-				// Inline `newmtl` blocks, VRML and PLY name maps already.
+				// Inline `newmtl` blocks, VRML, PLY and the newer formats name
+				// maps already.
 				self.ask_textures();
+				// Images loaded for an earlier parse texture this one too.
+				self.stale = self
+					.texture_of
+					.iter()
+					.flatten()
+					.flatten()
+					.filter_map(|&t| self.textures.get(t))
+					.any(|t| matches!(t.state, TextureState::Ready(_)));
 				let top = vec![resolve("", &file_name(&self.name))];
 				for index in 0..inlines {
 					self.queue_inline(index, 1, top.clone());
@@ -1082,10 +1314,15 @@ impl ModelView {
 			let viewpoint = self.mesh.as_ref().and_then(|m| m.viewpoint);
 			self.stage.show(ui, Some(Arc::new(model)), viewpoint);
 		}
-		// A scene of inlines only, none of which loaded, shows nothing.
+		// A scene of inlines only, or a model whose geometry is in files
+		// beside it, none of which loaded, shows nothing.
 		let hollow = self.mesh.as_ref().is_some_and(|m| m.is_empty())
 			&& self.parse.is_none()
-			&& !self.inlines.iter().any(InlineFile::pending);
+			&& !self.inlines.iter().any(InlineFile::pending)
+			&& !self
+				.required
+				.iter()
+				.any(|r| matches!(r.state, FileState::Waiting));
 		if hollow != self.hollow {
 			self.hollow = hollow;
 			let text = if hollow { HOLLOW } else { "" };
@@ -1138,17 +1375,16 @@ impl ModelView {
 				let tex = self
 					.texture_of
 					.get(at)
-					.copied()
-					.flatten()
+					.and_then(|slots| slots[Slot::Diffuse as usize])
 					.and_then(|t| self.textures.get(t));
 				let embedded =
 					matches!(&mat.diffuse_map, Some(Map { source: MapSource::Pixels(_), .. }));
 				let note = match (mat.defined, tex) {
 					(false, _) => String::from("not defined"),
 					(true, Some(t)) if matches!(t.state, TextureState::Missing) => {
-						format!("{} missing", file_name(t.path()))
+						format!("{} missing", image_name(t.path()))
 					},
-					(true, Some(t)) => file_name(t.path()),
+					(true, Some(t)) => image_name(t.path()),
 					(true, None) if embedded => String::from("embedded image"),
 					(true, None) => mat.diffuse.map_or_default(|[r, g, b]| {
 						let [r, g, b, _] = Rgba::new(r, g, b, 1.0).to_rgba8().0;
@@ -1179,13 +1415,19 @@ impl ModelView {
 				}
 			}
 		}
+		// What did not load: files the parse needed, libraries, inlined
+		// scenes, and maps none of whose candidates loaded.
 		let missing: Vec<(&str, &str)> = self
-			.libraries
+			.required
 			.iter()
-			.filter_map(|l| match &l.state {
-				LibraryState::Missing(why) => Some((l.path.as_str(), why.as_str())),
+			.filter_map(|r| match &r.state {
+				FileState::Missing(why) => Some((r.path.as_str(), why.as_str())),
 				_ => None,
 			})
+			.chain(self.libraries.iter().filter_map(|l| match &l.state {
+				LibraryState::Missing(why) => Some((l.path.as_str(), why.as_str())),
+				_ => None,
+			}))
 			.chain(
 				self
 					.inlines
@@ -1197,8 +1439,9 @@ impl ModelView {
 				self
 					.textures
 					.iter()
+					.filter(|t| matches!(t.state, TextureState::Missing))
 					.flat_map(|t| &t.failed)
-					.map(|(p, w)| (p.as_str(), w.as_str())),
+					.map(|(p, w)| (display(p), w.as_str())),
 			)
 			.collect();
 		if !missing.is_empty() {
@@ -1238,6 +1481,59 @@ fn file_name(path: &str) -> String {
 	Path::new(path)
 		.file_name()
 		.map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
+}
+
+/// `path` as the popover lists it: a `data:` URI by its MIME type alone
+/// (`data:image/png`), not its payload.
+fn display(path: &str) -> &str {
+	if path.starts_with("data:") {
+		path.split([';', ',']).next().unwrap_or(path)
+	} else {
+		path
+	}
+}
+
+/// The image at `path` (a file, a `data:` URI or a name like
+/// `image/png`) as a material's note names it: a file by its name.
+fn image_name(path: &str) -> String {
+	if path.starts_with("data:") || path.starts_with("image/") {
+		display(path).to_owned()
+	} else {
+		file_name(path)
+	}
+}
+
+/// Appends where an image `candidates` name may be besides: tools write
+/// paths of the author's disk (`C:\Users\x\wood.TGA`), and file systems
+/// that tell case apart miss a name written in another case. So each
+/// relative candidate lowercased, then each one's file name in the model's
+/// folder, lowercased, and in a `textures` folder there: `wood.TGA`,
+/// `wood.tga`, `textures/wood.TGA`, `textures/wood.tga`.
+fn fallbacks(candidates: &mut Vec<String>) {
+	let mut more = Vec::new();
+	for path in candidates.iter() {
+		let absolute =
+			path.starts_with('/') || path.starts_with('~') || path.as_bytes().get(1) == Some(&b':');
+		if !absolute {
+			more.push(path.to_lowercase());
+		}
+	}
+	for path in candidates.iter() {
+		let name = file_name(path);
+		if name.is_empty() || name == ".." {
+			continue;
+		}
+		let lower = name.to_lowercase();
+		let filed = [format!("textures/{name}"), format!("textures/{lower}")];
+		more.push(name);
+		more.push(lower);
+		more.extend(filed);
+	}
+	for path in more {
+		if !candidates.contains(&path) {
+			candidates.push(path);
+		}
+	}
 }
 
 /// The popover's rows: label and value.
@@ -1414,7 +1710,9 @@ mod tests {
 	#[test]
 	fn rows_describe_the_mesh() {
 		let obj = b"v 0 0 0\nv 2 0 0\nv 2 1 0\nv 0 1 3\nf 1 2 3 4\nbogus\n";
-		let mesh = stencil_mesh::parse(Format::Obj, obj, Input::Complete).unwrap();
+		let mesh =
+			stencil_mesh::parse(Format::Obj, obj, Input::Complete, &stencil_mesh::Files::default())
+				.unwrap();
 		let rows = rows(Format::Obj, &mesh, 2_400);
 		let get = |l: &str| rows.iter().find(|(k, _)| *k == l).map(|(_, v)| v.as_str());
 		assert_eq!(get("Format"), Some("OBJ"));
@@ -1438,6 +1736,13 @@ mod tests {
 		assert_eq!(format_of("world.wrz", b"Group {}"), Some(Format::Vrml));
 		assert_eq!(format_of("world.x3dvz", b"Group {}"), Some(Format::Vrml));
 		assert_eq!(format_of("world.x3dv", b"Group {}"), Some(Format::Vrml));
+		// Binary STL has no signature: its name tells.
+		assert_eq!(format_of("PART.STL", &[0; 84]), Some(Format::Stl));
+		assert_eq!(format_of("duck.glb.gz", b"garbage"), Some(Format::Gltf));
+		assert_eq!(format_of("toy.usdz", b"garbage"), Some(Format::Usdz));
+		assert_eq!(format_of("ship.3ds", b"garbage"), Some(Format::ThreeDs));
+		assert_eq!(format_of("stage.usd", b"#usda 1.0\n"), Some(Format::Usd));
+		assert_eq!(format_of("rig.txt", b"Kaydara FBX Binary  \0"), Some(Format::Fbx));
 		assert_eq!(format_of("notes.txt", b"v 0 0 0\n"), None);
 		assert_eq!(format_of("Makefile", b"v 0 0 0\n"), None);
 	}
@@ -1697,7 +2002,7 @@ mod tests {
 		assert_eq!(app.failed(), ["bad.png", "missing.png"]);
 		let model = app.shown();
 		assert_eq!(model.textures().len(), 1);
-		assert!(model.materials().iter().any(|m| m.texture.is_some()));
+		assert!(model.materials().iter().any(|m| m.maps.iter().any(Option::is_some)));
 	}
 
 	#[test]
@@ -1747,5 +2052,205 @@ mod tests {
 		app.settle();
 		assert!(app.model.hollow);
 		assert!(app.model.failure.is_none(), "not an error: the popover still lists why");
+	}
+
+	/// A glTF whose one triangle is in the buffer `tri.bin` beside it.
+	const GLTF: &[u8] = br#"{"asset":{"version":"2.0"},
+		"buffers":[{"uri":"tri.bin","byteLength":36}],
+		"bufferViews":[{"buffer":0,"byteLength":36}],
+		"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",
+			"min":[0,0,0],"max":[1,1,0]}],
+		"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+		"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0}"#;
+
+	/// `tri.bin`: the triangle's three positions.
+	fn tri_bin() -> Vec<u8> {
+		[0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+			.iter()
+			.flat_map(|v| v.to_le_bytes())
+			.collect()
+	}
+
+	/// The states of the files the parses needed, by path.
+	fn needed(app: &App) -> Vec<(&str, &str)> {
+		app.model
+			.required
+			.iter()
+			.map(|r| {
+				let state = match &r.state {
+					FileState::Waiting => "waiting",
+					FileState::Read => "read",
+					FileState::Missing(_) => "missing",
+				};
+				(r.path.as_str(), state)
+			})
+			.collect()
+	}
+
+	#[test]
+	fn the_files_a_model_needs_load_and_it_parses_again_with_them() {
+		let mut app = App::open(GLTF, "models/duck.gltf");
+		assert_eq!(app.model.facts().format, "glTF");
+		assert!(app.mesh().is_empty(), "the geometry waits for its buffer");
+		assert!(!app.model.hollow, "not hollow while the buffer is on its way");
+		assert_eq!(app.asks(), ["tri.bin"], "relative to the model's folder");
+		assert!(!app.model.settled());
+		app.answer("tri.bin", Ok(&tri_bin()));
+		app.until("the parse again", |app| {
+			app.model.parse.is_none() && app.mesh().stats.triangles == 1
+		});
+		app.settle();
+		assert_eq!(needed(&app), [("tri.bin", "read")]);
+		assert_eq!(app.model.rounds, 2);
+		assert!(app.asks().is_empty(), "nothing more is needed");
+		assert!(!app.model.hollow);
+		assert_eq!(app.shown().parts().len(), app.mesh().parts.len());
+
+		// Loading the same file again keeps the files read for it.
+		let waker: Waker = Arc::new(|| {});
+		let App { ui, model, .. } = &mut app;
+		model.load(ui, Arc::from(GLTF), "models/duck.gltf", &waker);
+		app.until("the parse", |app| app.model.parse.is_none());
+		assert!(app.asks().is_empty());
+		assert_eq!(app.mesh().stats.triangles, 1);
+		assert_eq!(app.model.rounds, 1);
+	}
+
+	#[test]
+	fn a_file_a_model_needs_that_cannot_be_read_is_a_fact_and_asked_once() {
+		let mut app = App::open(GLTF, "duck.gltf");
+		assert_eq!(app.asks(), ["tri.bin"]);
+		app.answer("tri.bin", Err("no such file"));
+		app.settle();
+		// Nothing new was read: no parse again, no request again.
+		assert_eq!(app.model.rounds, 1);
+		assert!(app.asks().is_empty());
+		assert_eq!(needed(&app), [("tri.bin", "missing")]);
+		assert_eq!(app.model.files.get("tri.bin"), stencil_mesh::Lookup::Absent);
+		assert!(app.model.hollow, "its geometry is in the missing file");
+		assert!(app.model.failure.is_none(), "not an error: the popover lists why");
+		// A late or repeated answer changes nothing.
+		app.answer("tri.bin", Ok(&tri_bin()));
+		app.settle();
+		assert_eq!(app.model.rounds, 1);
+	}
+
+	#[test]
+	fn needed_files_past_the_limits_are_facts_not_requests() {
+		let mut app = App::open(b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", "a.obj");
+		let model = &mut app.model;
+		model.ask_files(&[String::from("http://example.com/b.bin"), String::from("a.bin")]);
+		assert_eq!(model.requests.queue, ["a.bin"], "a URL is not fetched");
+		assert_eq!(model.files.get("http://example.com/b.bin"), stencil_mesh::Lookup::Absent);
+		// Asked already: not again.
+		model.ask_files(&[String::from("a.bin")]);
+		assert_eq!(model.required.len(), 2);
+		let many: Vec<String> = (0..MAX_FILES).map(|i| format!("part{i}.bin")).collect();
+		model.ask_files(&many);
+		assert_eq!(model.required.len(), MAX_FILES + 2);
+		let over = model.required.last().expect("asked");
+		assert!(matches!(&over.state, FileState::Missing(why) if why.contains("512 files")));
+		// The refused URL counts among them.
+		assert_eq!(model.requests.queue.len(), MAX_FILES - 1);
+		model.required.clear();
+		model.rounds = MAX_ROUNDS;
+		model.ask_files(&[String::from("deep.usda")]);
+		assert!(matches!(&model.required[0].state, FileState::Missing(why) if why.contains("deep")));
+	}
+
+	#[test]
+	fn texture_candidates_fall_back_to_the_bare_name_in_either_case() {
+		let mut paths = vec![String::from("C:/Users/x/wood.TGA")];
+		fallbacks(&mut paths);
+		assert_eq!(paths, [
+			"C:/Users/x/wood.TGA",
+			"wood.TGA",
+			"wood.tga",
+			"textures/wood.TGA",
+			"textures/wood.tga"
+		]);
+		let mut paths = vec![String::from("Maps/Brick.PNG"), String::from("brick.png")];
+		fallbacks(&mut paths);
+		assert_eq!(paths, [
+			"Maps/Brick.PNG",
+			"brick.png",
+			"maps/brick.png",
+			"Brick.PNG",
+			"textures/Brick.PNG",
+			"textures/brick.png"
+		]);
+
+		// A Windows path from the author's disk: the TGA beside the model,
+		// lowercased in a textures folder, loads (by its extension: TGA has
+		// no signature).
+		let obj = b"newmtl wood\nmap_Kd C:\\Users\\x\\wood.TGA\nv 0 0 0\nv 1 0 0\nv 0 1 0\n\
+			vt 0 0\nvt 1 0\nvt 0 1\nusemtl wood\nf 1/1 2/2 3/3\n";
+		let mut app = App::open(obj, "chair.obj");
+		for path in ["C:/Users/x/wood.TGA", "wood.TGA", "wood.tga", "textures/wood.TGA"] {
+			assert_eq!(app.asks(), [path]);
+			app.answer(path, Err("no such file"));
+		}
+		assert_eq!(app.asks(), ["textures/wood.tga"]);
+		// An uncompressed true-color 1 × 1 TGA: a blue pixel (BGR).
+		let mut tga = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 24, 0];
+		tga.extend([255, 0, 0]);
+		app.answer("textures/wood.tga", Ok(&tga));
+		app.settle();
+		assert!(matches!(app.model.textures[0].state, TextureState::Ready(_)));
+		assert_eq!(app.failed(), ["C:/Users/x/wood.TGA"], "only the path the model names");
+		assert_eq!(app.shown().textures().len(), 1);
+	}
+
+	#[test]
+	fn maps_in_every_slot_load_and_one_image_serves_every_map_naming_it() {
+		let obj = b"newmtl a\nKd 1 0 0\nnewmtl b\nKd 0 1 0\nv 0 0 0\nv 1 0 0\nv 0 1 0\n\
+			vt 0 0\nvt 1 0\nvt 0 1\nusemtl a\nf 1/1 2/2 3/3\nusemtl b\nf 1/1 3/3 2/2\n";
+		let mut app = App::open(obj, "kit.obj");
+		assert!(app.asks().is_empty());
+		let image: Arc<[u8]> = Arc::from(png(&[Rgba8::new(10, 20, 30, 255)]));
+		let encoded = |name: &str, bytes: Arc<[u8]>| {
+			Some(Map::new(MapSource::Encoded { name: name.to_owned(), bytes }))
+		};
+		{
+			let mesh = Arc::make_mut(app.model.mesh.as_mut().expect("parsed"));
+			let [a, b] = &mut mesh.materials[..] else {
+				panic!("two materials");
+			};
+			a.diffuse_map = Some(Map::file(String::from("wood.png")));
+			a.normal_map = Some(Map::file(String::from("n.png")));
+			b.diffuse_map = Some(Map::file(String::from("wood.png")));
+			b.metallic_map = encoded("image/png", Arc::clone(&image));
+			// The same image in another allocation: still decoded once.
+			b.roughness_map = encoded("image/png", Arc::from(&image[..]));
+			b.emissive_map = encoded("data:image/png;base64,AAAA", Arc::from(&b"not an image"[..]));
+			b.occlusion_map = Some(Map::new(MapSource::Pixels(Arc::new(stencil_mesh::Pixels {
+				width:      1,
+				height:     1,
+				rgba:       vec![Rgba8::new(255, 255, 255, 255)],
+				components: 1,
+			}))));
+		}
+		app.model.ask_textures();
+		app.model.stale = true;
+		assert_eq!(app.asks(), ["wood.png", "n.png"], "encoded images ask for nothing");
+		let of = |app: &App, material: usize, slot: Slot| app.model.texture_of[material][slot as usize];
+		assert_eq!(of(&app, 0, Slot::Diffuse), of(&app, 1, Slot::Diffuse));
+		assert_eq!(of(&app, 1, Slot::Metallic), of(&app, 1, Slot::Roughness));
+		assert_eq!(of(&app, 1, Slot::Occlusion), None, "the build draws embedded pixels");
+		assert_eq!(app.model.textures.len(), 4);
+		app.answer("wood.png", Ok(&png(&[Rgba8::new(200, 100, 50, 255)])));
+		app.answer("n.png", Ok(&png(&[Rgba8::new(128, 128, 255, 255)])));
+		app.settle();
+		let ready = app
+			.model
+			.textures
+			.iter()
+			.filter(|t| matches!(t.state, TextureState::Ready(_)))
+			.count();
+		assert_eq!(ready, 3);
+		assert_eq!(app.failed(), ["data:image/png;base64,AAAA"]);
+		assert_eq!(display(app.failed()[0]), "data:image/png", "the popover hides the payload");
+		assert_eq!(image_name("image/png"), "image/png");
+		assert_eq!(image_name("tex/wood.png"), "wood.png");
 	}
 }

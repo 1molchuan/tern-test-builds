@@ -5,7 +5,7 @@
 use std::{ops::Range, sync::Arc};
 
 use glam::{Mat3, Mat4, Vec3};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_color::Rgba8;
 
 use crate::obj;
@@ -27,8 +27,17 @@ pub struct Mesh {
 	/// one are opaque white.
 	pub colors:    Option<Vec<Rgba8>>,
 	/// One per vertex when the file has any (OBJ `vt`, PLY s/t, u/v,
-	/// `texture_u`/`texture_v`); as written (origin bottom-left).
+	/// `texture_u`/`texture_v`, glTF `TEXCOORD_0`, USD `st`); origin
+	/// bottom-left (formats whose origin is top-left, like glTF, flip v).
 	pub uvs:       Option<Vec<[f32; 2]>>,
+	/// A second texture coordinate set (glTF `TEXCOORD_1`, FBX and USD
+	/// second UV sets), origin bottom-left: maps with [`Map::uv_set`] 1 read
+	/// it.
+	pub uvs1:      Option<Vec<[f32; 2]>>,
+	/// One per vertex when the file has them (glTF `TANGENT`): unit xyz along
+	/// +u, w ±1 the bitangent's handedness. None: the build derives them
+	/// where a normal or bump map needs them.
+	pub tangents:  Option<Vec<[f32; 4]>>,
 	/// Indices into the vertex arrays, grouped into `parts`.
 	pub indices:   Vec<u32>,
 	/// Runs of `indices`, merged per (primitive, material) — few draw calls
@@ -52,8 +61,126 @@ pub struct Mesh {
 	/// Scene files VRML `Inline` nodes pull in, for the viewer to load and
 	/// [`Mesh::merge`]; empty for OBJ and PLY.
 	pub inlines:   Vec<Inline>,
+	/// Files the parse needed that its [`Files`] did not answer for (glTF
+	/// buffers, USD sublayers, references and payloads), as [`resolve`]d
+	/// paths relative to the model's folder, deduplicated: the viewer fetches
+	/// them and parses again with them. What they hold is missing until then.
+	pub requires:  Vec<String>,
 	/// What was read and skipped.
 	pub stats:     Stats,
+}
+
+/// Files a model names beside itself (glTF buffers, USD layers, a package's
+/// entries), by [`resolve`]d path relative to the model's folder: what the
+/// viewer found, and what it looked for and could not read.
+///
+/// Parsers look a file up with [`Files::get`]: [`Lookup::Unknown`] lists it
+/// in [`Mesh::requires`], so the viewer fetches it and parses again.
+#[derive(Clone, Debug, Default)]
+pub struct Files {
+	/// Files read, by path.
+	found:  FxHashMap<String, Arc<[u8]>>,
+	/// Files looked for that could not be read.
+	absent: FxHashSet<String>,
+}
+
+/// What [`Files::get`] knows of a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lookup<'a> {
+	/// The file's bytes.
+	Found(&'a [u8]),
+	/// The viewer looked and could not read it: draw without it.
+	Absent,
+	/// Not looked for yet: list it in [`Mesh::requires`].
+	Unknown,
+}
+
+impl Files {
+	/// Adds the bytes of `path` (relative to the model's folder).
+	pub fn insert(&mut self, path: &str, bytes: Arc<[u8]>) {
+		let key = resolve("", path);
+		self.absent.remove(&key);
+		self.found.insert(key, bytes);
+	}
+
+	/// Records that `path` could not be read.
+	pub fn mark_absent(&mut self, path: &str) {
+		let key = resolve("", path);
+		if !self.found.contains_key(&key) {
+			self.absent.insert(key);
+		}
+	}
+
+	/// What is known of `path` (relative to the model's folder).
+	pub fn get(&self, path: &str) -> Lookup<'_> {
+		let key = resolve("", path);
+		if let Some(bytes) = self.found.get(&key) {
+			Lookup::Found(bytes)
+		} else if self.absent.contains(&key) {
+			Lookup::Absent
+		} else {
+			Lookup::Unknown
+		}
+	}
+
+	/// The paths read, with their bytes (USDZ packages hand their entries
+	/// to the layers inside).
+	pub fn iter(&self) -> impl Iterator<Item = (&str, &Arc<[u8]>)> {
+		self.found.iter().map(|(path, bytes)| (path.as_str(), bytes))
+	}
+}
+
+/// `path` as a file in folder `dir` names it (`dir` relative to the model's
+/// folder, empty: the model's own), relative to the model's folder:
+/// backslashes become `/`, `.` and `..` fold, a leading `./` and `file:`
+/// scheme drop. Absolute paths (`/x`, `C:/x`, `//host/x`) and URLs with
+/// another scheme (`http:`, `data:`) are only normalized, not joined.
+///
+/// ```
+/// use stencil_mesh::resolve;
+/// assert_eq!(resolve("parts", "../tex\\wood.png"), "tex/wood.png");
+/// assert_eq!(resolve("a/b", "./c.bin"), "a/b/c.bin");
+/// assert_eq!(resolve("a", "C:\\models\\x.png"), "C:/models/x.png");
+/// assert_eq!(resolve("a", "data:image/png;base64,AA"), "data:image/png;base64,AA");
+/// ```
+pub fn resolve(dir: &str, path: &str) -> String {
+	let path = path.trim();
+	let path = path.strip_prefix("file://").or_else(|| path.strip_prefix("file:")).unwrap_or(path);
+	let scheme = path
+		.split_once(':')
+		.is_some_and(|(s, _)| s.len() > 1 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+'));
+	if scheme {
+		return path.to_owned();
+	}
+	let path = path.replace('\\', "/");
+	let drive = path.as_bytes().get(1) == Some(&b':');
+	let absolute = path.starts_with('/') || drive;
+	let joined = if absolute || dir.is_empty() {
+		path
+	} else {
+		format!("{}/{path}", dir.replace('\\', "/").trim_end_matches('/'))
+	};
+	let (root, rest) = if joined.starts_with("//") {
+		("//", &joined[2..])
+	} else if joined.starts_with('/') {
+		("/", &joined[1..])
+	} else if drive {
+		(&joined[..3.min(joined.len())], joined.get(3..).unwrap_or(""))
+	} else {
+		("", joined.as_str())
+	};
+	let mut parts: Vec<&str> = Vec::new();
+	for part in rest.split('/') {
+		match part {
+			"" | "." => {},
+			".." if parts.last().is_some_and(|p| *p != "..") => {
+				parts.pop();
+			},
+			".." if !root.is_empty() => {},
+			_ => parts.push(part),
+		}
+	}
+	format!("{root}{}", parts.join("/"))
 }
 
 /// A scene file a VRML `Inline` pulls in; the viewer loads it and
@@ -67,8 +194,8 @@ pub struct Inline {
 	pub transform: Mat4,
 }
 
-/// A camera the file defines (VRML `Viewpoint`), in model space; the
-/// [`crate::Orbit`] home pose reproduces it.
+/// A camera the file defines (VRML `Viewpoint`, glTF/FBX/USD/3DS cameras),
+/// in model space; the [`crate::Orbit`] home pose reproduces it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewpoint {
 	/// Where the eye is.
@@ -77,8 +204,13 @@ pub struct Viewpoint {
 	pub direction: [f32; 3],
 	/// Unit up vector (the orientation applied to +Y).
 	pub up:        [f32; 3],
-	/// Field of view in radians across the viewport's smaller dimension.
+	/// Field of view in radians across the viewport's smaller dimension
+	/// (perspective cameras).
 	pub fov:       f32,
+	/// An orthographic camera: half the extent of the viewport's smaller
+	/// dimension, in model units (glTF `ymag`/`xmag`, USD aperture, FBX
+	/// `OrthoZoom`); `fov` is unused then.
+	pub ortho:     Option<f32>,
 }
 
 /// A run of [`Mesh::indices`] drawn with one primitive and material.
@@ -108,7 +240,11 @@ pub enum Primitive {
 }
 
 /// A surface description: named by OBJ `usemtl` and defined by an MTL
-/// `newmtl` block, or read from a VRML `Shape`'s `Appearance`.
+/// `newmtl` block, or read from a VRML `Shape`'s `Appearance`, a glTF or
+/// FBX material, a USD `UsdPreviewSurface` or a 3DS material block.
+///
+/// Blinn-Phong (`specular`, `shininess`) unless `pbr` is set; every map is
+/// optional and the build draws without the ones that do not load.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Material {
 	/// The name `usemtl` and `newmtl` use.
@@ -124,8 +260,9 @@ pub struct Material {
 	pub shininess:   Option<f32>,
 	/// `d`, or 1 − `Tr`; default 1.
 	pub opacity:     f32,
-	/// Light the surface gives off (MTL `Ke`, VRML `emissiveColor`), sRGB
-	/// 0..=1; None when black.
+	/// Light the surface gives off (MTL `Ke`, VRML `emissiveColor`, glTF
+	/// `emissiveFactor`), sRGB; channels may exceed 1
+	/// (`KHR_materials_emissive_strength`); None when black.
 	pub emissive:    Option<[f32; 3]>,
 	/// Drawn in its colors as written, without lighting: MTL `illum 0`, and
 	/// VRML shapes without a `Material` (lighting off per VRML97) as well as
@@ -135,37 +272,365 @@ pub struct Material {
 	/// Back faces are not drawn (VRML `solid TRUE`); false draws both sides
 	/// (OBJ, PLY).
 	pub one_sided:   bool,
-	/// The diffuse texture (MTL `map_Kd`, PLY `TextureFile`, VRML
-	/// `ImageTexture`/`PixelTexture`).
+	/// The diffuse (base color) texture (MTL `map_Kd`, PLY `TextureFile`,
+	/// VRML `ImageTexture`/`PixelTexture`, glTF `baseColorTexture`).
 	pub diffuse_map: Option<Map>,
+	/// How alpha (opacity, maps, vertex colors) decides what shows.
+	pub alpha_mode:  AlphaMode,
+	/// Metallic-roughness shading (glTF, USD `UsdPreviewSurface`, FBX PBR
+	/// materials); None shades Blinn-Phong.
+	pub pbr:         Option<Pbr>,
+	/// Tangent-space normal map (RGB, +y up in tangent space as glTF).
+	pub normal_map:  Option<Map>,
+	/// Scales the normal map's tangent-space x and y after decoding (glTF
+	/// `normalTexture.scale` on both); a negative axis flips it (USD
+	/// `UsdUVTexture` scale/bias authoring a DirectX-style −y map).
+	pub normal_scale: [f32; 2],
+	/// Height map perturbing the normal (MTL `bump`, FBX `Bump`, 3DS bump
+	/// map); [`Map::channel`] or luminance.
+	pub bump_map:    Option<Map>,
+	/// Height of the bump map's full range, in texture-space units.
+	pub bump_scale:  f32,
+	/// Emission texture multiplied by `emissive` (white when `emissive` is
+	/// None).
+	pub emissive_map: Option<Map>,
+	/// Ambient occlusion (glTF `occlusionTexture`: red channel unless
+	/// [`Map::channel`] says otherwise).
+	pub occlusion_map: Option<Map>,
+	/// How much of the occlusion map applies, 0..=1.
+	pub occlusion_strength: f32,
+	/// Metalness (glTF: blue channel of `metallicRoughnessTexture`) times
+	/// `pbr.metallic`.
+	pub metallic_map: Option<Map>,
+	/// Roughness (glTF: green channel of `metallicRoughnessTexture`) times
+	/// `pbr.roughness`.
+	pub roughness_map: Option<Map>,
+	/// Specular color (MTL `map_Ks`, FBX `SpecularColor`, 3DS specular map,
+	/// glTF `specularColorTexture`): multiplies `specular` (Blinn-Phong) or
+	/// `pbr.specular_color`.
+	pub specular_map: Option<Map>,
+	/// Opacity multiplied into the alpha (MTL `map_d`, FBX
+	/// `TransparentColor`, 3DS opacity map, USD `opacity` texture);
+	/// [`Map::channel`], else alpha when the image has it, else luminance.
+	pub opacity_map: Option<Map>,
+	/// Dielectric specular strength times `pbr.specular` (glTF
+	/// `specularTexture`: alpha channel by default).
+	pub specular_strength_map: Option<Map>,
+	/// Clear coat strength times `pbr.clearcoat` (glTF `clearcoatTexture`:
+	/// red by default).
+	pub clearcoat_map: Option<Map>,
+	/// Clear coat roughness times `pbr.clearcoat_roughness` (glTF
+	/// `clearcoatRoughnessTexture`: green by default).
+	pub clearcoat_roughness_map: Option<Map>,
+	/// Tangent-space normal of the clear coat layer (glTF
+	/// `clearcoatNormalTexture`); the base normal when None.
+	pub clearcoat_normal_map: Option<Map>,
+	/// Scales the clear coat normal map's x and y, like `normal_scale`.
+	pub clearcoat_normal_scale: [f32; 2],
+	/// Sheen color times `pbr.sheen_color` (glTF `sheenColorTexture`: RGB).
+	pub sheen_color_map: Option<Map>,
+	/// Sheen roughness times `pbr.sheen_roughness` (glTF
+	/// `sheenRoughnessTexture`: alpha by default).
+	pub sheen_roughness_map: Option<Map>,
+	/// Transmission times `pbr.transmission` (glTF `transmissionTexture`:
+	/// red by default).
+	pub transmission_map: Option<Map>,
+	/// Volume thickness times `pbr.thickness` (glTF `thicknessTexture`:
+	/// green by default).
+	pub thickness_map: Option<Map>,
+	/// Anisotropy direction (RG, −1..=1 encoded 0..=1) and strength (B)
+	/// (glTF `anisotropyTexture`), combined with `pbr.anisotropy_*`.
+	pub anisotropy_map: Option<Map>,
+	/// Iridescence strength times `pbr.iridescence` (glTF
+	/// `iridescenceTexture`: red by default).
+	pub iridescence_map: Option<Map>,
+	/// Iridescence film thickness between `pbr.iridescence_thickness[0]`
+	/// and `[1]` (glTF `iridescenceThicknessTexture`: green by default).
+	pub iridescence_thickness_map: Option<Map>,
+	/// Diffuse transmission times `pbr.diffuse_transmission` (glTF
+	/// `diffuseTransmissionTexture`: alpha by default).
+	pub diffuse_transmission_map: Option<Map>,
+	/// Diffuse transmission color times `pbr.diffuse_transmission_color`
+	/// (glTF `diffuseTransmissionColorTexture`: RGB).
+	pub diffuse_transmission_color_map: Option<Map>,
 }
 
-/// A material's diffuse texture: where its image comes from and how it maps
+/// Which texture of a [`Material`] a [`Map`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Slot {
+	/// [`Material::diffuse_map`].
+	Diffuse,
+	/// [`Material::normal_map`].
+	Normal,
+	/// [`Material::bump_map`].
+	Bump,
+	/// [`Material::emissive_map`].
+	Emissive,
+	/// [`Material::occlusion_map`].
+	Occlusion,
+	/// [`Material::metallic_map`].
+	Metallic,
+	/// [`Material::roughness_map`].
+	Roughness,
+	/// [`Material::specular_map`].
+	Specular,
+	/// [`Material::opacity_map`].
+	Opacity,
+	/// [`Material::specular_strength_map`].
+	SpecularStrength,
+	/// [`Material::clearcoat_map`].
+	Clearcoat,
+	/// [`Material::clearcoat_roughness_map`].
+	ClearcoatRoughness,
+	/// [`Material::clearcoat_normal_map`].
+	ClearcoatNormal,
+	/// [`Material::sheen_color_map`].
+	SheenColor,
+	/// [`Material::sheen_roughness_map`].
+	SheenRoughness,
+	/// [`Material::transmission_map`].
+	Transmission,
+	/// [`Material::thickness_map`].
+	Thickness,
+	/// [`Material::anisotropy_map`].
+	Anisotropy,
+	/// [`Material::iridescence_map`].
+	Iridescence,
+	/// [`Material::iridescence_thickness_map`].
+	IridescenceThickness,
+	/// [`Material::diffuse_transmission_map`].
+	DiffuseTransmission,
+	/// [`Material::diffuse_transmission_color_map`].
+	DiffuseTransmissionColor,
+}
+
+impl Slot {
+	/// Every slot, in the order [`Material::maps`] lists them.
+	pub const ALL: [Self; 22] = [
+		Self::Diffuse,
+		Self::Normal,
+		Self::Bump,
+		Self::Emissive,
+		Self::Occlusion,
+		Self::Metallic,
+		Self::Roughness,
+		Self::Specular,
+		Self::Opacity,
+		Self::SpecularStrength,
+		Self::Clearcoat,
+		Self::ClearcoatRoughness,
+		Self::ClearcoatNormal,
+		Self::SheenColor,
+		Self::SheenRoughness,
+		Self::Transmission,
+		Self::Thickness,
+		Self::Anisotropy,
+		Self::Iridescence,
+		Self::IridescenceThickness,
+		Self::DiffuseTransmission,
+		Self::DiffuseTransmissionColor,
+	];
+}
+
+/// How alpha decides what of a surface shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum AlphaMode {
+	/// Opacity below 1, or alpha below 1 in a map or the vertex colors,
+	/// blends over what is behind (OBJ, PLY, VRML, 3DS).
+	#[default]
+	Auto,
+	/// Alpha is ignored: fully opaque (glTF `OPAQUE`).
+	Opaque,
+	/// Fragments with alpha below the cutoff are discarded, the rest are
+	/// opaque (glTF `MASK` with `alphaCutoff`, USD `opacityThreshold`).
+	Mask(f32),
+	/// Alpha blends (glTF `BLEND`).
+	Blend,
+}
+
+/// Metallic-roughness parameters of a physically based [`Material`]; the
+/// diffuse color is the base color.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pbr {
+	/// 0 dielectric … 1 metal.
+	pub metallic:            f32,
+	/// 0 mirror … 1 fully rough (perceptual roughness).
+	pub roughness:           f32,
+	/// Index of refraction of the dielectric (`KHR_materials_ior`, USD
+	/// `ior`): 1.5 reflects 4% head-on.
+	pub ior:                 f32,
+	/// Strength of the dielectric specular reflection
+	/// (`KHR_materials_specular`), 1 by default.
+	pub specular:            f32,
+	/// Tint of the dielectric specular reflection, sRGB 0..=1
+	/// (`KHR_materials_specular`, USD `specularColor` in the specular
+	/// workflow), white by default.
+	pub specular_color:      [f32; 3],
+	/// Clear coat layer strength (`KHR_materials_clearcoat`, USD
+	/// `clearcoat`), 0 none.
+	pub clearcoat:           f32,
+	/// Clear coat roughness.
+	pub clearcoat_roughness: f32,
+	/// Light passing through (`KHR_materials_transmission`), 0 opaque … 1
+	/// clear glass; drawn as blending tinted by the base color.
+	pub transmission:        f32,
+	/// Sheen color (`KHR_materials_sheen`), black: none.
+	pub sheen_color:         [f32; 3],
+	/// Sheen roughness.
+	pub sheen_roughness:     f32,
+	/// Volume thickness in model units at which `attenuation_color` is
+	/// reached (`KHR_materials_volume` `thicknessFactor`), 0: thin-walled.
+	pub thickness:           f32,
+	/// Color white light turns after `attenuation_distance` inside the
+	/// volume, sRGB 0..=1.
+	pub attenuation_color:   [f32; 3],
+	/// Distance for `attenuation_color`; infinite: no absorption.
+	pub attenuation_distance: f32,
+	/// Anisotropic highlight stretch, 0 none … 1
+	/// (`KHR_materials_anisotropy`, USD/MaterialX `specular_anisotropy`).
+	pub anisotropy_strength: f32,
+	/// Radians the anisotropy direction turns counterclockwise from the
+	/// tangent (+u).
+	pub anisotropy_rotation: f32,
+	/// Thin-film iridescence strength (`KHR_materials_iridescence`), 0 none.
+	pub iridescence:         f32,
+	/// Index of refraction of the iridescent film.
+	pub iridescence_ior:     f32,
+	/// Film thickness range in nanometers: the iridescence thickness map
+	/// interpolates between them (only the maximum without a map).
+	pub iridescence_thickness: [f32; 2],
+	/// Light scattered diffusely through the surface
+	/// (`KHR_materials_diffuse_transmission`), 0 none.
+	pub diffuse_transmission: f32,
+	/// Tint of the diffusely transmitted light, sRGB 0..=1.
+	pub diffuse_transmission_color: [f32; 3],
+}
+
+impl Default for Pbr {
+	fn default() -> Self {
+		Self {
+			metallic:            1.0,
+			roughness:           1.0,
+			ior:                 1.5,
+			specular:            1.0,
+			specular_color:      [1.0; 3],
+			clearcoat:           0.0,
+			clearcoat_roughness: 0.0,
+			transmission:        0.0,
+			sheen_color:         [0.0; 3],
+			sheen_roughness:     0.0,
+			thickness:           0.0,
+			attenuation_color:   [1.0; 3],
+			attenuation_distance: f32::INFINITY,
+			anisotropy_strength: 0.0,
+			anisotropy_rotation: 0.0,
+			iridescence:         0.0,
+			iridescence_ior:     1.3,
+			iridescence_thickness: [100.0, 400.0],
+			diffuse_transmission: 0.0,
+			diffuse_transmission_color: [1.0; 3],
+		}
+	}
+}
+
+/// One of a material's textures: where its image comes from and how it maps
 /// onto the surface. The kit's model build applies it.
+///
+/// Texture coordinates (origin bottom-left) are transformed before
+/// sampling: `uv' = R(rotation) · (uv ∘ scale) + offset`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Map {
 	/// Where the image comes from.
-	pub source: MapSource,
-	/// Texture coordinates are scaled by it, then moved by `offset`, before
-	/// sampling (MTL `-s`): `uv · scale + offset`.
-	pub scale:  [f32; 2],
-	/// Added to the scaled texture coordinates (MTL `-o`).
-	pub offset: [f32; 2],
+	pub source:   MapSource,
+	/// Multiplies the texture coordinates first (MTL `-s`, glTF
+	/// `KHR_texture_transform` scale, 3DS tiling).
+	pub scale:    [f32; 2],
+	/// Radians counterclockwise, applied after `scale`, about the origin.
+	pub rotation: f32,
+	/// Added last (MTL `-o`, `KHR_texture_transform` offset).
+	pub offset:   [f32; 2],
 	/// Addressing outside 0..=1 along u and v.
-	pub wrap:   [Wrap; 2],
+	pub wrap:     [Wrap; 2],
 	/// How the texels combine with the diffuse and vertex colors.
-	pub blend:  Blend,
+	pub blend:    Blend,
+	/// Which texture coordinates it reads: 0 [`Mesh::uvs`], 1
+	/// [`Mesh::uvs1`].
+	pub uv_set:   u8,
+	/// The channel a single-value map (occlusion, metallic, roughness,
+	/// opacity, bump) reads; None: the slot's default.
+	pub channel:  Option<Channel>,
+	/// A single-value map reads 1 − the channel (glossiness maps feeding
+	/// roughness: FBX `ShininessExponent`, glTF spec-gloss, USD/MaterialX
+	/// `specular_roughness` from gloss).
+	pub invert:   bool,
+	/// How texels are filtered (glTF sampler `magFilter`/`minFilter`).
+	pub filter:   Filter,
+}
+
+/// Texture filtering of a [`Map`]: magnification, minification and
+/// between mip levels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Filter {
+	/// Up close (glTF `magFilter`).
+	pub mag: Sampling,
+	/// Far away within a mip level (glTF `minFilter`'s first part).
+	pub min: Sampling,
+	/// Between mip levels; None: no mipmaps, the full-size image only (glTF
+	/// `NEAREST`/`LINEAR` `minFilter`).
+	pub mip: Option<Sampling>,
+}
+
+impl Filter {
+	/// Trilinear: what every format but glTF implies.
+	pub const LINEAR: Self =
+		Self { mag: Sampling::Linear, min: Sampling::Linear, mip: Some(Sampling::Linear) };
+}
+
+impl Default for Filter {
+	fn default() -> Self {
+		Self::LINEAR
+	}
+}
+
+/// Nearest texel or linear interpolation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Sampling {
+	/// The nearest texel (or mip level): crisp pixel art.
+	Nearest,
+	/// Interpolated.
+	Linear,
+}
+
+/// One channel of a texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Channel {
+	/// Red.
+	R,
+	/// Green.
+	G,
+	/// Blue.
+	B,
+	/// Alpha.
+	A,
+	/// Luminance of the color.
+	Luminance,
 }
 
 impl Map {
-	/// A map of `source`: untransformed, repeating, modulating.
+	/// A map of `source`: untransformed, repeating, modulating, first
+	/// texture coordinates, default channel.
 	pub const fn new(source: MapSource) -> Self {
 		Self {
 			source,
 			scale: [1.0; 2],
+			rotation: 0.0,
 			offset: [0.0; 2],
 			wrap: [Wrap::Repeat; 2],
 			blend: Blend::Modulate,
+			uv_set: 0,
+			channel: None,
+			invert: false,
+			filter: Filter::LINEAR,
 		}
 	}
 
@@ -180,10 +645,22 @@ impl Map {
 pub enum MapSource {
 	/// Paths or URLs as written, relative to the file naming them (OBJ: its
 	/// MTL library), in preference order: the viewer uses the first that
-	/// loads. VRML `url` lists alternatives; OBJ and PLY name one.
+	/// loads. VRML `url` lists alternatives; OBJ and PLY name one. Formats
+	/// with nested files (glTF, FBX, USD, 3DS) give [`resolve`]d paths
+	/// relative to the model's folder.
 	Files(Vec<String>),
 	/// An image the file embeds (VRML `PixelTexture`).
 	Pixels(Arc<Pixels>),
+	/// An image file's bytes the model carries (GLB and data-URI images,
+	/// FBX embedded `Video` content, USDZ entries), decoded by the viewer
+	/// like a file.
+	Encoded {
+		/// Its name (path or URI as written, or the MIME type), for the
+		/// viewer's facts.
+		name:  String,
+		/// The encoded image (PNG, JPEG, TGA, DDS, KTX2, WebP …).
+		bytes: Arc<[u8]>,
+	},
 }
 
 /// An image a model file embeds: straight sRGB, rows top to bottom.
@@ -210,6 +687,9 @@ pub enum Wrap {
 	Clamp,
 	/// One copy; outside it the surface shows untextured (MTL `-clamp on`).
 	Once,
+	/// The image tiles, every other copy mirrored (glTF `MIRRORED_REPEAT`,
+	/// 3DS mirror tiling).
+	Mirror,
 }
 
 /// How a [`Map`]'s texels combine with the material's diffuse and the
@@ -240,34 +720,194 @@ impl Material {
 			unlit: false,
 			one_sided: false,
 			diffuse_map: None,
+			alpha_mode: AlphaMode::Auto,
+			pbr: None,
+			normal_map: None,
+			normal_scale: [1.0; 2],
+			bump_map: None,
+			bump_scale: 1.0,
+			emissive_map: None,
+			occlusion_map: None,
+			occlusion_strength: 1.0,
+			metallic_map: None,
+			roughness_map: None,
+			specular_map: None,
+			opacity_map: None,
+			specular_strength_map: None,
+			clearcoat_map: None,
+			clearcoat_roughness_map: None,
+			clearcoat_normal_map: None,
+			clearcoat_normal_scale: [1.0; 2],
+			sheen_color_map: None,
+			sheen_roughness_map: None,
+			transmission_map: None,
+			thickness_map: None,
+			anisotropy_map: None,
+			iridescence_map: None,
+			iridescence_thickness_map: None,
+			diffuse_transmission_map: None,
+			diffuse_transmission_color_map: None,
 		}
+	}
+
+	/// A defined material named `name` with every default (no diffuse: the
+	/// viewer's base color); the formats that define materials in full start
+	/// from it.
+	pub fn defined(name: String) -> Self {
+		let mut m = Self::named(name);
+		m.defined = true;
+		m
 	}
 
 	/// Takes `def`'s properties (keeping the name) and marks it defined.
 	pub(crate) fn define_from(&mut self, def: &Self) {
+		let name = std::mem::take(&mut self.name);
+		self.clone_from(def);
+		self.name = name;
 		self.defined = true;
-		self.diffuse = def.diffuse;
-		self.specular = def.specular;
-		self.shininess = def.shininess;
-		self.opacity = def.opacity;
-		self.emissive = def.emissive;
-		self.unlit = def.unlit;
-		self.one_sided = def.one_sided;
-		self.diffuse_map.clone_from(&def.diffuse_map);
 	}
 
 	/// Whether `other` looks the same (every property but the name): VRML
 	/// shapes sharing a look share one material, so their parts merge.
 	pub(crate) fn same_look(&self, other: &Self) -> bool {
-		self.defined == other.defined
-			&& self.diffuse == other.diffuse
-			&& self.specular == other.specular
-			&& self.shininess == other.shininess
-			&& self.opacity == other.opacity
-			&& self.emissive == other.emissive
-			&& self.unlit == other.unlit
-			&& self.one_sided == other.one_sided
-			&& self.diffuse_map == other.diffuse_map
+		let Self {
+			name: _,
+			defined,
+			diffuse,
+			specular,
+			shininess,
+			opacity,
+			emissive,
+			unlit,
+			one_sided,
+			diffuse_map,
+			alpha_mode,
+			pbr,
+			normal_map,
+			normal_scale,
+			bump_map,
+			bump_scale,
+			emissive_map,
+			occlusion_map,
+			occlusion_strength,
+			metallic_map,
+			roughness_map,
+			specular_map,
+			opacity_map,
+			specular_strength_map,
+			clearcoat_map,
+			clearcoat_roughness_map,
+			clearcoat_normal_map,
+			clearcoat_normal_scale,
+			sheen_color_map,
+			sheen_roughness_map,
+			transmission_map,
+			thickness_map,
+			anisotropy_map,
+			iridescence_map,
+			iridescence_thickness_map,
+			diffuse_transmission_map,
+			diffuse_transmission_color_map,
+		} = self;
+		*defined == other.defined
+			&& *diffuse == other.diffuse
+			&& *specular == other.specular
+			&& *shininess == other.shininess
+			&& *opacity == other.opacity
+			&& *emissive == other.emissive
+			&& *unlit == other.unlit
+			&& *one_sided == other.one_sided
+			&& *diffuse_map == other.diffuse_map
+			&& *alpha_mode == other.alpha_mode
+			&& *pbr == other.pbr
+			&& *normal_map == other.normal_map
+			&& *normal_scale == other.normal_scale
+			&& *bump_map == other.bump_map
+			&& *bump_scale == other.bump_scale
+			&& *emissive_map == other.emissive_map
+			&& *occlusion_map == other.occlusion_map
+			&& *occlusion_strength == other.occlusion_strength
+			&& *metallic_map == other.metallic_map
+			&& *roughness_map == other.roughness_map
+			&& *specular_map == other.specular_map
+			&& *opacity_map == other.opacity_map
+			&& *specular_strength_map == other.specular_strength_map
+			&& *clearcoat_map == other.clearcoat_map
+			&& *clearcoat_roughness_map == other.clearcoat_roughness_map
+			&& *clearcoat_normal_map == other.clearcoat_normal_map
+			&& *clearcoat_normal_scale == other.clearcoat_normal_scale
+			&& *sheen_color_map == other.sheen_color_map
+			&& *sheen_roughness_map == other.sheen_roughness_map
+			&& *transmission_map == other.transmission_map
+			&& *thickness_map == other.thickness_map
+			&& *anisotropy_map == other.anisotropy_map
+			&& *iridescence_map == other.iridescence_map
+			&& *iridescence_thickness_map == other.iridescence_thickness_map
+			&& *diffuse_transmission_map == other.diffuse_transmission_map
+			&& *diffuse_transmission_color_map == other.diffuse_transmission_color_map
+	}
+
+	/// The map in `slot`.
+	pub const fn map(&self, slot: Slot) -> Option<&Map> {
+		match slot {
+			Slot::Diffuse => self.diffuse_map.as_ref(),
+			Slot::Normal => self.normal_map.as_ref(),
+			Slot::Bump => self.bump_map.as_ref(),
+			Slot::Emissive => self.emissive_map.as_ref(),
+			Slot::Occlusion => self.occlusion_map.as_ref(),
+			Slot::Metallic => self.metallic_map.as_ref(),
+			Slot::Roughness => self.roughness_map.as_ref(),
+			Slot::Specular => self.specular_map.as_ref(),
+			Slot::Opacity => self.opacity_map.as_ref(),
+			Slot::SpecularStrength => self.specular_strength_map.as_ref(),
+			Slot::Clearcoat => self.clearcoat_map.as_ref(),
+			Slot::ClearcoatRoughness => self.clearcoat_roughness_map.as_ref(),
+			Slot::ClearcoatNormal => self.clearcoat_normal_map.as_ref(),
+			Slot::SheenColor => self.sheen_color_map.as_ref(),
+			Slot::SheenRoughness => self.sheen_roughness_map.as_ref(),
+			Slot::Transmission => self.transmission_map.as_ref(),
+			Slot::Thickness => self.thickness_map.as_ref(),
+			Slot::Anisotropy => self.anisotropy_map.as_ref(),
+			Slot::Iridescence => self.iridescence_map.as_ref(),
+			Slot::IridescenceThickness => self.iridescence_thickness_map.as_ref(),
+			Slot::DiffuseTransmission => self.diffuse_transmission_map.as_ref(),
+			Slot::DiffuseTransmissionColor => self.diffuse_transmission_color_map.as_ref(),
+		}
+	}
+
+	/// The map in `slot`, to set or change.
+	pub const fn map_mut(&mut self, slot: Slot) -> &mut Option<Map> {
+		match slot {
+			Slot::Diffuse => &mut self.diffuse_map,
+			Slot::Normal => &mut self.normal_map,
+			Slot::Bump => &mut self.bump_map,
+			Slot::Emissive => &mut self.emissive_map,
+			Slot::Occlusion => &mut self.occlusion_map,
+			Slot::Metallic => &mut self.metallic_map,
+			Slot::Roughness => &mut self.roughness_map,
+			Slot::Specular => &mut self.specular_map,
+			Slot::Opacity => &mut self.opacity_map,
+			Slot::SpecularStrength => &mut self.specular_strength_map,
+			Slot::Clearcoat => &mut self.clearcoat_map,
+			Slot::ClearcoatRoughness => &mut self.clearcoat_roughness_map,
+			Slot::ClearcoatNormal => &mut self.clearcoat_normal_map,
+			Slot::SheenColor => &mut self.sheen_color_map,
+			Slot::SheenRoughness => &mut self.sheen_roughness_map,
+			Slot::Transmission => &mut self.transmission_map,
+			Slot::Thickness => &mut self.thickness_map,
+			Slot::Anisotropy => &mut self.anisotropy_map,
+			Slot::Iridescence => &mut self.iridescence_map,
+			Slot::IridescenceThickness => &mut self.iridescence_thickness_map,
+			Slot::DiffuseTransmission => &mut self.diffuse_transmission_map,
+			Slot::DiffuseTransmissionColor => &mut self.diffuse_transmission_color_map,
+		}
+	}
+
+	/// Every map it has, by slot: the viewer loads each image once.
+	pub fn maps(&self) -> impl Iterator<Item = (Slot, &Map)> {
+		Slot::ALL
+			.into_iter()
+			.filter_map(|slot| self.map(slot).map(|map| (slot, map)))
 	}
 }
 
@@ -395,7 +1035,19 @@ impl Mesh {
 		let (old, added) = (first as usize, other.positions.len());
 		merge_attribute(&mut self.colors, other.colors.as_deref(), old, added, Rgba8([255; 4]));
 		merge_attribute(&mut self.uvs, other.uvs.as_deref(), old, added, [0.0; 2]);
+		merge_attribute(&mut self.uvs1, other.uvs1.as_deref(), old, added, [0.0; 2]);
 		let mirrored = linear.determinant() < 0.0;
+		let tangents = other.tangents.as_ref().map(|tangents| {
+			tangents
+				.iter()
+				.map(|t| {
+					let along = (linear * Vec3::new(t[0], t[1], t[2])).normalize_or_zero();
+					let w = if mirrored { -t[3] } else { t[3] };
+					[along.x, along.y, along.z, w]
+				})
+				.collect::<Vec<_>>()
+		});
+		merge_attribute(&mut self.tangents, tangents.as_deref(), old, added, [1.0, 0.0, 0.0, 1.0]);
 		let start = u32::try_from(self.indices.len()).unwrap_or(u32::MAX);
 		for part in &other.parts {
 			let run = &other.indices[part.range.start as usize..part.range.end as usize];
@@ -417,13 +1069,21 @@ impl Mesh {
 		}));
 		self.materials.extend(other.materials.iter().map(|m| {
 			let mut m = m.clone();
-			if let Some(Map { source: MapSource::Files(paths), .. }) = &mut m.diffuse_map {
-				for path in paths {
-					*path = rebase(base, path);
+			for slot in Slot::ALL {
+				if let Some(Map { source: MapSource::Files(paths), .. }) = m.map_mut(slot) {
+					for path in paths {
+						*path = rebase(base, path);
+					}
 				}
 			}
 			m
 		}));
+		for path in &other.requires {
+			let path = rebase(base, path);
+			if !self.requires.contains(&path) {
+				self.requires.push(path);
+			}
+		}
 		for library in &other.libraries {
 			let library = rebase(base, library);
 			if !self.libraries.contains(&library) {

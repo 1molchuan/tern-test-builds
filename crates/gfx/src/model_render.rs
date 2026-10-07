@@ -1,8 +1,9 @@
 //! GPU side of [`Scene::model`](crate::Scene::model): per-model vertex,
-//! index and material resources uploaded once, per-draw offscreen renders
-//! (depth-tested, multisampled, resolved into an image the draw composites
-//! like [`Scene::image`](crate::Scene::image)) reused while their view and
-//! size hold, and the pipelines drawing them.
+//! index, material and texture resources uploaded once (every texture with
+//! its mip chain), per-draw offscreen renders (depth-tested, multisampled,
+//! resolved into an image the draw composites like
+//! [`Scene::image`](crate::Scene::image)) reused while their view and size
+//! hold, and the one set of pipelines drawing them.
 //!
 //! Planning ([`Renderer::render_model`]) records the renders a frame needs;
 //! [`Renderer::encode_models`] encodes them ahead of every planned op, so all
@@ -20,8 +21,10 @@ use wgpu::util::DeviceExt;
 use crate::{
 	Gpu,
 	damage::Feed,
-	image::{ImageData, ImageFormat},
-	model::{Model, ModelVertex, ModelView, ModelWrap, Topology},
+	model::{
+		Model, ModelAlpha, ModelChannel, ModelMaterial, ModelSlot, ModelVertex, ModelView,
+		ModelWrap, Topology,
+	},
 	renderer::{Renderer, TARGET_FORMAT},
 };
 
@@ -30,8 +33,8 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// MSAA samples of model renders where the GPU supports them.
 const SAMPLES: u32 = 4;
 /// Stride of one material's uniform in a model's material buffer (every
-/// adapter's uniform offset alignment divides it).
-const MATERIAL_SLOT: u64 = 256;
+/// adapter's uniform offset alignment divides 256).
+const MATERIAL_SLOT: u64 = (size_of::<MaterialUniform>() as u64).next_multiple_of(256);
 /// Frames a model's GPU data survives without being drawn while its `Arc`
 /// lives (a model scrolled away, a layer reusing its raster).
 const IDLE_FRAMES: u64 = 600;
@@ -42,39 +45,69 @@ const ATTACHMENT_FRAMES: u64 = 120;
 const RENDER_FRAMES: u64 = 120;
 /// Most renders kept per model; the least recently drawn go first.
 const MAX_RENDERS: usize = 3;
+/// Most anisotropic filtering taps of material textures.
+const ANISOTROPY: u16 = 16;
 
 /// Per-render uniform: [`ModelView`] at a device size.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct ViewUniform {
-	clip:  [f32; 16],
-	view:  [f32; 16],
-	base:  [f32; 4],
-	size:  [f32; 2],
-	point: f32,
-	pad:   f32,
+	clip:   [f32; 16],
+	view:   [f32; 16],
+	base:   [f32; 4],
+	size:   [f32; 2],
+	point:  f32,
+	/// −1 when the view mirrors, else 1.
+	mirror: f32,
+}
+
+/// One map of [`MaterialUniform`] (`MapInfo` in `model.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct MapUniform {
+	/// First transform row; w: uv set.
+	row0:  [f32; 4],
+	/// Second transform row; w: [`channel_code`].
+	row1:  [f32; 4],
+	/// Has a map, once-only along u, along v.
+	flags: [f32; 4],
 }
 
 /// Per-material uniform (`Material` in `model.wgsl`).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct MaterialUniform {
-	diffuse:  [f32; 4],
-	specular: [f32; 4],
+	diffuse:   [f32; 4],
+	specular:  [f32; 4],
 	/// Straight sRGB emissive; alpha scales it.
-	emissive: [f32; 4],
+	emissive:  [f32; 4],
 	/// Shininess, opacity, unlit, has diffuse.
-	params:   [f32; 4],
-	/// Wrap along u and v ([`wrap_code`]), vertex colors on, one-sided.
-	options:  [f32; 4],
+	params:    [f32; 4],
+	/// Vertex colors on, one-sided, alpha mode, mask cutoff.
+	options:   [f32; 4],
+	/// Metallic, roughness, ior, specular strength.
+	pbr:       [f32; 4],
+	/// Specular color, metallic-roughness on.
+	pbr_color: [f32; 4],
+	/// Clear coat, its roughness, transmission, sheen roughness.
+	layers:    [f32; 4],
+	/// Sheen color, normal scale along x.
+	sheen:     [f32; 4],
+	/// Bump scale, occlusion strength, normal scale along y.
+	scales:    [f32; 4],
+	/// By [`ModelSlot::index`].
+	maps:      [MapUniform; 9],
 }
 
-/// A [`ModelWrap`] as `model.wgsl` reads it.
-const fn wrap_code(wrap: ModelWrap) -> f32 {
-	match wrap {
-		ModelWrap::Repeat => 0.0,
-		ModelWrap::Clamp => 1.0,
-		ModelWrap::Once => 2.0,
+/// A map's channel as `model.wgsl` reads it (−1: its color).
+const fn channel_code(channel: Option<ModelChannel>) -> f32 {
+	match channel {
+		None => -1.0,
+		Some(ModelChannel::R) => 0.0,
+		Some(ModelChannel::G) => 1.0,
+		Some(ModelChannel::B) => 2.0,
+		Some(ModelChannel::A) => 3.0,
+		Some(ModelChannel::Luminance) => 4.0,
 	}
 }
 
@@ -83,13 +116,110 @@ const fn flag(on: bool) -> f32 {
 	if on { 1.0 } else { 0.0 }
 }
 
+/// [`MaterialUniform`] of `m`.
+fn material_uniform(m: &ModelMaterial) -> MaterialUniform {
+	let pbr = m.pbr.unwrap_or_default();
+	let (mode, cutoff) = match m.alpha {
+		ModelAlpha::Auto => (0.0, 0.0),
+		ModelAlpha::Opaque => (1.0, 0.0),
+		ModelAlpha::Mask(cutoff) => (2.0, cutoff),
+		ModelAlpha::Blend => (3.0, 0.0),
+	};
+	let [sr, sg, sb] = pbr.specular_color;
+	let [hr, hg, hb] = pbr.sheen_color;
+	MaterialUniform {
+		diffuse:   m.diffuse.unwrap_or(stencil_color::Rgba::WHITE).0,
+		specular:  m.specular.0,
+		emissive:  m.emissive.0,
+		params:    [m.shininess, m.opacity.clamp(0.0, 1.0), flag(m.unlit), flag(m.diffuse.is_some())],
+		options:   [flag(m.vertex_colors), flag(m.one_sided), mode, cutoff],
+		pbr:       [pbr.metallic, pbr.roughness, pbr.ior, pbr.specular],
+		pbr_color: [sr, sg, sb, flag(m.pbr.is_some())],
+		layers:    [
+			pbr.clearcoat,
+			pbr.clearcoat_roughness,
+			pbr.transmission,
+			pbr.sheen_roughness,
+		],
+		sheen:     [hr, hg, hb, m.normal_scale[0]],
+		scales:    [
+			m.bump_scale,
+			m.occlusion_strength.clamp(0.0, 1.0),
+			m.normal_scale[1],
+			0.0,
+		],
+		maps:      ModelSlot::ALL.map(|slot| {
+			let Some(map) = m.map(slot) else {
+				return bytemuck::Zeroable::zeroed();
+			};
+			let [r0, r1] = map.transform;
+			let once = |wrap: ModelWrap| flag(wrap == ModelWrap::Once);
+			MapUniform {
+				row0:  [r0[0], r0[1], r0[2], flag(map.uv_set > 0)],
+				row1:  [r1[0], r1[1], r1[2], channel_code(m.channel(slot))],
+				flags: [1.0, once(map.wrap[0]), once(map.wrap[1]), 0.0],
+			}
+		}),
+	}
+}
+
 /// Vertex attributes of [`ModelVertex`], per vertex or per point instance.
-const ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
 	0 => Float32x3,
 	1 => Float32x3,
 	2 => Float32x2,
-	3 => Unorm8x4,
+	3 => Float32x2,
+	4 => Float32x4,
+	5 => Unorm8x4,
 ];
+
+/// How a part's fragments meet what is drawn before them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pass {
+	/// Opaque (and hard-cut masked) parts: depth writes, drawn first.
+	Opaque,
+	/// Masked parts under MSAA: depth writes, alpha to coverage.
+	Coverage,
+	/// Translucent parts: no depth writes, drawn last.
+	Blend,
+}
+
+/// Which triangle faces a pipeline culls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cull {
+	None,
+	Back,
+	/// Back faces of a mirroring view (counterclockwise on screen).
+	Front,
+}
+
+/// Every pipeline, in [`ModelPipes::index`] order: triangles per pass and
+/// cull, then lines and points opaque and blending.
+const PIPELINES: [(Topology, Pass, Cull); 13] = [
+	(Topology::Triangles, Pass::Opaque, Cull::None),
+	(Topology::Triangles, Pass::Opaque, Cull::Back),
+	(Topology::Triangles, Pass::Opaque, Cull::Front),
+	(Topology::Triangles, Pass::Coverage, Cull::None),
+	(Topology::Triangles, Pass::Coverage, Cull::Back),
+	(Topology::Triangles, Pass::Coverage, Cull::Front),
+	(Topology::Triangles, Pass::Blend, Cull::None),
+	(Topology::Triangles, Pass::Blend, Cull::Back),
+	(Topology::Triangles, Pass::Blend, Cull::Front),
+	(Topology::Lines, Pass::Opaque, Cull::None),
+	(Topology::Lines, Pass::Blend, Cull::None),
+	(Topology::Points, Pass::Opaque, Cull::None),
+	(Topology::Points, Pass::Blend, Cull::None),
+];
+
+/// The sampler index of a map's wrap along one axis.
+const fn address(wrap: ModelWrap) -> usize {
+	match wrap {
+		ModelWrap::Repeat => 0,
+		// Once samples clamped; the shader drops the map outside 0..=1.
+		ModelWrap::Clamp | ModelWrap::Once => 1,
+		ModelWrap::Mirror => 2,
+	}
+}
 
 /// Model pipelines, layouts and fixed resources, built on first use.
 #[derive(Debug)]
@@ -98,14 +228,12 @@ pub struct ModelPipes {
 	samples:         u32,
 	view_layout:     wgpu::BindGroupLayout,
 	material_layout: wgpu::BindGroupLayout,
-	/// Repeating linear sampler of diffuse maps (the shader clamps the
-	/// coordinates of clamped and once-only maps).
-	sampler:         wgpu::Sampler,
-	/// 1×1 opaque white: the diffuse map of materials without one.
+	/// Trilinear, anisotropic samplers by `3 · address(u) + address(v)`.
+	samplers:        [wgpu::Sampler; 9],
+	/// 1×1 opaque white: the texture of slots without a map.
 	white:           wgpu::TextureView,
-	/// By [`Self::index`]: (triangles, lines, points, back-culled
-	/// triangles) × translucent.
-	pipelines:       [wgpu::RenderPipeline; 8],
+	/// In [`PIPELINES`] order.
+	pipelines:       Vec<wgpu::RenderPipeline>,
 }
 
 /// The MSAA sample count of model renders on `gpu`: [`SAMPLES`] when both
@@ -149,27 +277,30 @@ impl ModelPipes {
 			label:   Some("stencil model view"),
 			entries: &[uniform(0, size_of::<ViewUniform>(), wgpu::ShaderStages::VERTEX_FRAGMENT)],
 		});
+		let mut entries = vec![uniform(0, size_of::<MaterialUniform>(), wgpu::ShaderStages::FRAGMENT)];
+		for slot in 0..ModelSlot::ALL.len() as u32 {
+			entries.push(wgpu::BindGroupLayoutEntry {
+				binding:    1 + slot,
+				visibility: wgpu::ShaderStages::FRAGMENT,
+				ty:         wgpu::BindingType::Texture {
+					sample_type:    wgpu::TextureSampleType::Float { filterable: true },
+					view_dimension: wgpu::TextureViewDimension::D2,
+					multisampled:   false,
+				},
+				count:      None,
+			});
+		}
+		for slot in 0..ModelSlot::ALL.len() as u32 {
+			entries.push(wgpu::BindGroupLayoutEntry {
+				binding:    10 + slot,
+				visibility: wgpu::ShaderStages::FRAGMENT,
+				ty:         wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+				count:      None,
+			});
+		}
 		let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
 			label:   Some("stencil model material"),
-			entries: &[
-				uniform(0, size_of::<MaterialUniform>(), wgpu::ShaderStages::FRAGMENT),
-				wgpu::BindGroupLayoutEntry {
-					binding:    1,
-					visibility: wgpu::ShaderStages::FRAGMENT,
-					ty:         wgpu::BindingType::Texture {
-						sample_type:    wgpu::TextureSampleType::Float { filterable: true },
-						view_dimension: wgpu::TextureViewDimension::D2,
-						multisampled:   false,
-					},
-					count:      None,
-				},
-				wgpu::BindGroupLayoutEntry {
-					binding:    2,
-					visibility: wgpu::ShaderStages::FRAGMENT,
-					ty:         wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-					count:      None,
-				},
-			],
+			entries: &entries,
 		});
 		let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
 			label:              Some("stencil model"),
@@ -180,13 +311,14 @@ impl ModelPipes {
 			label:  Some("stencil model"),
 			source: wgpu::ShaderSource::Wgsl(include_str!("shaders/model.wgsl").into()),
 		});
-		let pipeline = |topology: Topology, translucent: bool, culled: bool| {
+		let pipeline = |&(topology, pass, cull): &(Topology, Pass, Cull)| {
+			let coverage = pass == Pass::Coverage && samples > 1;
 			let (primitive, step_mode, vs, fs) = match topology {
 				Topology::Triangles => (
 					wgpu::PrimitiveTopology::TriangleList,
 					wgpu::VertexStepMode::Vertex,
 					"vs_mesh",
-					"fs_lit",
+					if coverage { "fs_lit_coverage" } else { "fs_lit" },
 				),
 				Topology::Lines => (
 					wgpu::PrimitiveTopology::LineList,
@@ -215,21 +347,30 @@ impl ModelPipes {
 					})],
 				},
 				// Meshes wind their fronts counterclockwise; the clip matrix
-				// keeps that on screen (no mirroring projection).
+				// keeps that on screen unless the view mirrors (then the
+				// pipelines culling front faces draw one-sided parts).
 				primitive:      wgpu::PrimitiveState {
 					topology: primitive,
 					front_face: wgpu::FrontFace::Ccw,
-					cull_mode: culled.then_some(wgpu::Face::Back),
+					cull_mode: match cull {
+						Cull::None => None,
+						Cull::Back => Some(wgpu::Face::Back),
+						Cull::Front => Some(wgpu::Face::Front),
+					},
 					..Default::default()
 				},
 				depth_stencil:  Some(wgpu::DepthStencilState {
 					format:              DEPTH_FORMAT,
-					depth_write_enabled: Some(!translucent),
+					depth_write_enabled: Some(pass != Pass::Blend),
 					depth_compare:       Some(wgpu::CompareFunction::Less),
 					stencil:             wgpu::StencilState::default(),
 					bias:                wgpu::DepthBiasState::default(),
 				}),
-				multisample:    wgpu::MultisampleState { count: samples, ..Default::default() },
+				multisample:    wgpu::MultisampleState {
+					count: samples,
+					alpha_to_coverage_enabled: coverage,
+					..Default::default()
+				},
 				fragment:       Some(wgpu::FragmentState {
 					module:              &module,
 					entry_point:         Some(fs),
@@ -244,97 +385,120 @@ impl ModelPipes {
 				cache:          None,
 			})
 		};
-		let pipelines = [
-			pipeline(Topology::Triangles, false, false),
-			pipeline(Topology::Lines, false, false),
-			pipeline(Topology::Points, false, false),
-			pipeline(Topology::Triangles, false, true),
-			pipeline(Topology::Triangles, true, false),
-			pipeline(Topology::Lines, true, false),
-			pipeline(Topology::Points, true, false),
-			pipeline(Topology::Triangles, true, true),
-		];
-		let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-			label: Some("stencil model map"),
-			address_mode_u: wgpu::AddressMode::Repeat,
-			address_mode_v: wgpu::AddressMode::Repeat,
-			mag_filter: wgpu::FilterMode::Linear,
-			min_filter: wgpu::FilterMode::Linear,
-			..Default::default()
+		let pipelines = PIPELINES.iter().map(pipeline).collect();
+		let samplers = std::array::from_fn(|at| {
+			let mode = |address: usize| match address {
+				0 => wgpu::AddressMode::Repeat,
+				1 => wgpu::AddressMode::ClampToEdge,
+				_ => wgpu::AddressMode::MirrorRepeat,
+			};
+			device.create_sampler(&wgpu::SamplerDescriptor {
+				label: Some("stencil model map"),
+				address_mode_u: mode(at / 3),
+				address_mode_v: mode(at % 3),
+				mag_filter: wgpu::FilterMode::Linear,
+				min_filter: wgpu::FilterMode::Linear,
+				mipmap_filter: wgpu::MipmapFilterMode::Linear,
+				anisotropy_clamp: ANISOTROPY,
+				..Default::default()
+			})
 		});
-		let white = texture(gpu, &ImageData {
-			width:  1,
-			height: 1,
-			format: ImageFormat::Rgba8Premul,
-			bytes:  vec![255; 4],
-		})
-		.create_view(&wgpu::TextureViewDescriptor::default());
-		Self { samples, view_layout, material_layout, sampler, white, pipelines }
+		let white = device
+			.create_texture_with_data(
+				&gpu.queue,
+				&wgpu::TextureDescriptor {
+					label:           Some("stencil model white"),
+					size:            wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+					mip_level_count: 1,
+					sample_count:    1,
+					dimension:       wgpu::TextureDimension::D2,
+					format:          TARGET_FORMAT,
+					usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+					view_formats:    &[],
+				},
+				wgpu::util::TextureDataOrder::LayerMajor,
+				&[255; 4],
+			)
+			.create_view(&wgpu::TextureViewDescriptor::default());
+		Self { samples, view_layout, material_layout, samplers, white, pipelines }
 	}
 
-	/// Index into [`Self::pipelines`]; `culled` (back faces) only applies
-	/// to triangles.
-	const fn index(topology: Topology, translucent: bool, culled: bool) -> usize {
-		let t = match topology {
-			Topology::Triangles if culled => 3,
-			Topology::Triangles => 0,
-			Topology::Lines => 1,
-			Topology::Points => 2,
-		};
-		if translucent { t + 4 } else { t }
+	/// Index into [`Self::pipelines`] (and [`PIPELINES`]); passes and culls
+	/// other than opaque and blending without culling apply to triangles
+	/// only.
+	const fn index(topology: Topology, pass: Pass, cull: Cull) -> usize {
+		let blend = matches!(pass, Pass::Blend) as usize;
+		match topology {
+			Topology::Triangles => {
+				let pass = match pass {
+					Pass::Opaque => 0,
+					Pass::Coverage => 1,
+					Pass::Blend => 2,
+				};
+				let cull = match cull {
+					Cull::None => 0,
+					Cull::Back => 1,
+					Cull::Front => 2,
+				};
+				pass * 3 + cull
+			},
+			Topology::Lines => 9 + blend,
+			Topology::Points => 11 + blend,
+		}
 	}
 }
 
-/// A sampled texture of `image` (premultiplied RGBA; A8 coverage becomes
-/// white at that coverage), cropped to the device's size limit.
-fn texture(gpu: &Gpu, image: &ImageData) -> wgpu::Texture {
+/// A sampled texture of the model's texture `at` with its mip chain, from
+/// the first level within the device's size limit.
+fn texture(gpu: &Gpu, model: &Model, at: usize) -> wgpu::Texture {
 	let max = gpu.device.limits().max_texture_dimension_2d;
-	let (w, h) = (image.width.clamp(1, max), image.height.clamp(1, max));
-	let rgba: Vec<u8> = match image.format {
-		ImageFormat::Rgba8Premul => image.bytes.clone(),
-		ImageFormat::A8 => image.bytes.iter().flat_map(|&a| [a; 4]).collect(),
-	};
-	let src_row = image.width as usize * 4;
-	let row = w as usize * 4;
-	let mut bytes = vec![0; row * h as usize];
-	for (y, dst) in bytes.chunks_exact_mut(row).enumerate() {
-		let from = (y * src_row).min(rgba.len());
-		let src = &rgba[from..(from + row).min(rgba.len())];
-		dst[..src.len()].copy_from_slice(src);
-	}
-	gpu.device.create_texture_with_data(
-		&gpu.queue,
-		&wgpu::TextureDescriptor {
-			label:           Some("stencil model map"),
-			size:            wgpu::Extent3d {
-				width:                 w,
-				height:                h,
-				depth_or_array_layers: 1,
+	let levels: Vec<([u32; 2], &[u8])> = model
+		.levels(at)
+		.skip_while(|([w, h], _)| *w > max || *h > max)
+		.collect();
+	let [width, height] = levels.first().map_or([1, 1], |l| l.0);
+	let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+		label:           Some("stencil model map"),
+		size:            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+		mip_level_count: (levels.len() as u32).max(1),
+		sample_count:    1,
+		dimension:       wgpu::TextureDimension::D2,
+		format:          TARGET_FORMAT,
+		usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+		view_formats:    &[],
+	});
+	for (level, &([w, h], bytes)) in levels.iter().enumerate() {
+		gpu.queue.write_texture(
+			wgpu::TexelCopyTextureInfo {
+				texture:   &texture,
+				mip_level: level as u32,
+				origin:    wgpu::Origin3d::ZERO,
+				aspect:    wgpu::TextureAspect::All,
 			},
-			mip_level_count: 1,
-			sample_count:    1,
-			dimension:       wgpu::TextureDimension::D2,
-			format:          TARGET_FORMAT,
-			usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-			view_formats:    &[],
-		},
-		wgpu::util::TextureDataOrder::LayerMajor,
-		&bytes,
-	)
+			bytes,
+			wgpu::TexelCopyBufferLayout {
+				offset:         0,
+				bytes_per_row:  Some(w * 4),
+				rows_per_image: Some(h),
+			},
+			wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+		);
+	}
+	texture
 }
 
 /// One part of an uploaded model, ready to draw.
 #[derive(Debug)]
 struct PartDraw {
-	topology:    Topology,
+	topology: Topology,
 	/// Index range (triangles, lines) or instance range into the gathered
 	/// point vertices (points).
-	range:       Range<u32>,
+	range:    Range<u32>,
 	/// Index into [`ModelGpu::materials`].
-	material:    usize,
-	translucent: bool,
+	material: usize,
+	pass:     Pass,
 	/// Back faces are culled (a one-sided material's triangles).
-	culled:      bool,
+	culled:   bool,
 }
 
 /// A model's GPU data in one renderer, cached by [`Model::id`].
@@ -347,7 +511,7 @@ pub struct ModelGpu {
 	points:      Option<wgpu::Buffer>,
 	/// Opaque parts first, then translucent ones, each in model order.
 	draws:       Vec<PartDraw>,
-	/// Per material: its uniform, diffuse map and sampler.
+	/// Per material: its uniform, maps and samplers.
 	materials:   Vec<wgpu::BindGroup>,
 	/// Renders at sizes and views drawn lately.
 	pub renders: Vec<ModelRender>,
@@ -360,7 +524,8 @@ impl ModelGpu {
 		let _span = tracing::debug_span!(
 			"upload_model",
 			vertices = model.vertices().len(),
-			indices = model.indices().len()
+			indices = model.indices().len(),
+			textures = model.textures().len()
 		)
 		.entered();
 		let device = &gpu.device;
@@ -389,15 +554,23 @@ impl ModelGpu {
 			} else {
 				part.range.clone()
 			};
+			let masked = matches!(material.alpha, ModelAlpha::Mask(_));
+			let pass = if model.translucent(at) {
+				Pass::Blend
+			} else if masked && part.topology == Topology::Triangles && pipes.samples > 1 {
+				Pass::Coverage
+			} else {
+				Pass::Opaque
+			};
 			draws.push(PartDraw {
 				topology: part.topology,
 				range,
 				material: part.material as usize,
-				translucent: model.translucent(at),
+				pass,
 				culled: material.one_sided,
 			});
 		}
-		draws.sort_by_key(|d| d.translucent);
+		draws.sort_by_key(|d| d.pass == Pass::Blend);
 		let points = (!gathered.is_empty()).then(|| {
 			device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
 				label:    Some("stencil model points"),
@@ -411,23 +584,7 @@ impl ModelGpu {
 			.iter()
 			.zip(uniforms.as_chunks_mut::<{ MATERIAL_SLOT as usize }>().0)
 		{
-			let u = MaterialUniform {
-				diffuse:  m.diffuse.unwrap_or(stencil_color::Rgba::WHITE).0,
-				specular: m.specular.0,
-				emissive: m.emissive.0,
-				params:   [
-					m.shininess,
-					m.opacity.clamp(0.0, 1.0),
-					flag(m.unlit),
-					flag(m.diffuse.is_some()),
-				],
-				options:  [
-					wrap_code(m.wrap[0]),
-					wrap_code(m.wrap[1]),
-					flag(m.vertex_colors),
-					flag(m.one_sided),
-				],
-			};
+			let u = material_uniform(m);
 			slot[..size_of::<MaterialUniform>()].copy_from_slice(bytemuck::bytes_of(&u));
 		}
 		let material_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -435,41 +592,42 @@ impl ModelGpu {
 			contents: &uniforms,
 			usage:    wgpu::BufferUsages::UNIFORM,
 		});
-		let maps: Vec<wgpu::TextureView> = model
-			.textures()
-			.iter()
-			.map(|t| texture(gpu, t).create_view(&wgpu::TextureViewDescriptor::default()))
+		let maps: Vec<wgpu::TextureView> = (0..model.textures().len())
+			.map(|at| texture(gpu, model, at).create_view(&wgpu::TextureViewDescriptor::default()))
 			.collect();
 		let materials = model
 			.materials()
 			.iter()
 			.enumerate()
 			.map(|(i, m)| {
-				let map = m
-					.texture
-					.and_then(|t| maps.get(t as usize))
-					.unwrap_or(&pipes.white);
+				let mut entries = Vec::with_capacity(1 + 2 * ModelSlot::ALL.len());
+				entries.push(wgpu::BindGroupEntry {
+					binding:  0,
+					resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+						buffer: &material_buf,
+						offset: i as u64 * MATERIAL_SLOT,
+						size:   wgpu::BufferSize::new(size_of::<MaterialUniform>() as u64),
+					}),
+				});
+				for (at, slot) in ModelSlot::ALL.into_iter().enumerate() {
+					let map = m.map(slot);
+					let view = map
+						.and_then(|map| maps.get(map.texture as usize))
+						.unwrap_or(&pipes.white);
+					let sampler = map.map_or(0, |map| 3 * address(map.wrap[0]) + address(map.wrap[1]));
+					entries.push(wgpu::BindGroupEntry {
+						binding:  1 + at as u32,
+						resource: wgpu::BindingResource::TextureView(view),
+					});
+					entries.push(wgpu::BindGroupEntry {
+						binding:  10 + at as u32,
+						resource: wgpu::BindingResource::Sampler(&pipes.samplers[sampler]),
+					});
+				}
 				device.create_bind_group(&wgpu::BindGroupDescriptor {
 					label:   Some("stencil model material"),
 					layout:  &pipes.material_layout,
-					entries: &[
-						wgpu::BindGroupEntry {
-							binding:  0,
-							resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-								buffer: &material_buf,
-								offset: i as u64 * MATERIAL_SLOT,
-								size:   wgpu::BufferSize::new(size_of::<MaterialUniform>() as u64),
-							}),
-						},
-						wgpu::BindGroupEntry {
-							binding:  1,
-							resource: wgpu::BindingResource::TextureView(map),
-						},
-						wgpu::BindGroupEntry {
-							binding:  2,
-							resource: wgpu::BindingResource::Sampler(&pipes.sampler),
-						},
-					],
+					entries: &entries,
 				})
 			})
 			.collect();
@@ -497,6 +655,8 @@ pub struct ModelRender {
 	pub image: u64,
 	uniform:   wgpu::Buffer,
 	bind:      wgpu::BindGroup,
+	/// Its view mirrors: one-sided parts cull the other face.
+	mirrored:  bool,
 	/// Last frame that drew it.
 	pub used:  u64,
 }
@@ -529,14 +689,19 @@ fn view_key(view: &ModelView, scale: f32) -> u64 {
 	h.finish()
 }
 
+/// Whether `view` mirrors (swaps the screen winding of front faces).
+fn mirrors(view: &ModelView) -> bool {
+	glam::Mat3::from_mat4(view.view).determinant() < 0.0
+}
+
 fn view_uniform(view: &ModelView, size: [u32; 2], scale: f32) -> ViewUniform {
 	ViewUniform {
-		clip:  view.clip.to_cols_array(),
-		view:  view.view.to_cols_array(),
-		base:  view.base.0,
-		size:  [size[0] as f32, size[1] as f32],
-		point: (view.point_size * scale).max(0.0),
-		pad:   0.0,
+		clip:   view.clip.to_cols_array(),
+		view:   view.view.to_cols_array(),
+		base:   view.base.0,
+		size:   [size[0] as f32, size[1] as f32],
+		point:  (view.point_size * scale).max(0.0),
+		mirror: if mirrors(view) { -1.0 } else { 1.0 },
 	}
 }
 
@@ -574,6 +739,7 @@ impl Renderer {
 			return Some(render.image);
 		}
 		let uniform = view_uniform(view, size, scale);
+		let mirrored = mirrors(view);
 		let reusable = data
 			.renders
 			.iter_mut()
@@ -583,6 +749,7 @@ impl Renderer {
 				.write_buffer(&render.uniform, 0, bytemuck::bytes_of(&uniform));
 			render.key = key;
 			render.used = frame;
+			render.mirrored = mirrored;
 			let image = render.image;
 			if let Some(entry) = self.images.get_mut(&image) {
 				entry.version += 1;
@@ -604,9 +771,15 @@ impl Renderer {
 			let image = self.insert_render_image(&gpu.device, size);
 			self.timings.created += 1;
 			if let Some(data) = self.models.get_mut(&model.id()) {
-				data
-					.renders
-					.push(ModelRender { size, key, image, uniform: buffer, bind, used: frame });
+				data.renders.push(ModelRender {
+					size,
+					key,
+					image,
+					uniform: buffer,
+					bind,
+					mirrored,
+					used: frame,
+				});
 			}
 			image
 		};
@@ -748,8 +921,14 @@ impl Renderer {
 			rpass.set_bind_group(0, &render.bind, &[]);
 			rpass.set_index_buffer(data.indices.slice(..), wgpu::IndexFormat::Uint32);
 			let mut mesh_bound = false;
+			let culled = if render.mirrored { Cull::Front } else { Cull::Back };
 			for d in &data.draws {
-				let pipeline = ModelPipes::index(d.topology, d.translucent, d.culled);
+				let cull = if d.culled && d.topology == Topology::Triangles {
+					culled
+				} else {
+					Cull::None
+				};
+				let pipeline = ModelPipes::index(d.topology, d.pass, cull);
 				rpass.set_pipeline(&pipes.pipelines[pipeline]);
 				rpass.set_bind_group(1, &data.materials[d.material], &[]);
 				if d.topology == Topology::Points {
@@ -801,20 +980,18 @@ mod tests {
 			vec![v(-0.5, -0.5), v(0.5, -0.5), v(0.0, 0.5)],
 			vec![0, 1, 2],
 			vec![ModelPart { topology: Topology::Triangles, range: 0..3, material: 0 }],
-			vec![ModelMaterial {
-				diffuse:       None,
-				specular:      Rgba::TRANSPARENT,
-				shininess:     8.0,
-				opacity:       1.0,
-				texture:       None,
-				wrap:          [crate::ModelWrap::Repeat; 2],
-				vertex_colors: true,
-				one_sided:     false,
-				emissive:      Rgba::TRANSPARENT,
-				unlit:         false,
-			}],
+			vec![ModelMaterial { shininess: 8.0, ..ModelMaterial::default() }],
 			Vec::new(),
 		))
+	}
+
+	#[test]
+	fn pipeline_indices_follow_the_pipeline_list() {
+		for (at, &(topology, pass, cull)) in PIPELINES.iter().enumerate() {
+			assert_eq!(ModelPipes::index(topology, pass, cull), at, "{topology:?} {pass:?} {cull:?}");
+		}
+		assert_eq!(ModelPipes::index(Topology::Lines, Pass::Coverage, Cull::Back), 9);
+		assert!(MATERIAL_SLOT.is_multiple_of(256) && MATERIAL_SLOT >= size_of::<MaterialUniform>() as u64);
 	}
 
 	fn view(spin: f32) -> ModelView {

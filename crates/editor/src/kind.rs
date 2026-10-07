@@ -23,8 +23,8 @@ pub enum Kind {
 	Image,
 	/// An SVG drawing.
 	Vector,
-	/// A 3D model: OBJ, PLY, VRML97 or X3D Classic, plain or
-	/// gzip-compressed.
+	/// A 3D model: OBJ, PLY, VRML97, X3D Classic, STL, glTF, FBX, USD,
+	/// USDZ or 3DS, plain or gzip-compressed.
 	Model,
 	/// Binary content: the read-only hex view.
 	Hex,
@@ -103,12 +103,19 @@ const MARKDOWN: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn", "mdwn"];
 const IMAGE: &[&str] = &["png", "apng", "jpg", "jpeg", "jpe", "jfif", "gif", "webp"];
 /// 3D model formats the model viewer reads (`wrz`, `x3dvz`: gzip-compressed
 /// VRML and X3D Classic).
-const MODEL: &[&str] = &["obj", "ply", "wrl", "vrml", "wrz", "x3dv", "x3dvz"];
+const MODEL: &[&str] = &[
+	"obj", "ply", "wrl", "vrml", "wrz", "x3dv", "x3dvz", "stl", "gltf", "glb", "fbx", "usd", "usda",
+	"usdc", "usdz", "3ds",
+];
 /// Model formats the viewer also reads gzip-compressed, named with a
 /// trailing `.gz` (`scan.ply.gz`).
-const MODEL_GZ: &[&str] = &["obj", "ply", "wrl", "vrml", "x3dv"];
+const MODEL_GZ: &[&str] = &[
+	"obj", "ply", "wrl", "vrml", "x3dv", "stl", "gltf", "glb", "fbx", "usd", "usda", "usdc", "3ds",
+];
 /// The gzip signature.
 const GZIP: &[u8] = b"\x1f\x8b";
+/// The ZIP local file header signature (USDZ packages).
+const ZIP: &[u8] = b"PK\x03\x04";
 /// Formats the platform web view reads or plays.
 const EXTERNAL: &[&str] =
 	&["pdf", "mp4", "m4v", "mov", "webm", "mp3", "m4a", "wav", "aac", "flac", "ogg", "oga", "opus"];
@@ -169,6 +176,9 @@ impl Kind {
 		if let Some(kind) = magic(head) {
 			return kind;
 		}
+		if model_content(path, head) {
+			return Self::Model;
+		}
 		// A compressed model (`scene.wrl.gz`, `.wrz`): the viewer inflates
 		// it and tells what is inside. Other gzip files stay binary.
 		if head.starts_with(GZIP) && model_name(path) {
@@ -186,8 +196,9 @@ impl Kind {
 			Self::Image if !binary => Self::Code,
 			Self::Image => Self::Hex,
 			// An `.obj` with NULs (and no gzip signature, above) is a
-			// compiler's object file (COFF); a PLY or VRML file without its
-			// header (the magic above) is not a model. OBJ has no header.
+			// compiler's object file (COFF); a PLY, VRML, USD … file
+			// without its header ([`model_content`]) is not a model. OBJ
+			// has no header.
 			Self::Model if binary => Self::Hex,
 			Self::Model if extension(path).as_deref() != Some("obj") => Self::Code,
 			Self::Model => guess,
@@ -267,10 +278,6 @@ fn magic(head: &[u8]) -> Option<Kind> {
 			return Some(*kind);
 		}
 	}
-	// PLY and VRML headers (OBJ has none).
-	if stencil_mesh::Format::sniff(head).is_some() {
-		return Some(Kind::Model);
-	}
 	if head.len() >= 12 && &head[..4] == b"RIFF" {
 		return match &head[8..12] {
 			b"WEBP" => Some(Kind::Image),
@@ -286,6 +293,40 @@ fn magic(head: &[u8]) -> Option<Kind> {
 		};
 	}
 	None
+}
+
+/// Whether the file at `path` starting with `head` is a model by its content.
+///
+/// Signatures that prove a model whatever the name: PLY, VRML and X3D
+/// headers, GLB, binary and ASCII FBX, USD (`#usda`, `PXR-USDC`) and USDZ
+/// packages. Weaker ones count only under a model's name: a JSON object
+/// naming `"asset"` (glTF), `solid … facet` (ASCII STL) and a 3DS main
+/// chunk. Then formats whose signature may not be in the head: binary STL
+/// has none, a glTF's `"asset"` may follow kilobytes of other members, a
+/// USDZ's first entry may not be its layer, an ASCII FBX may lack its
+/// comment line. OBJ has no signature.
+fn model_content(path: &Path, head: &[u8]) -> bool {
+	use stencil_mesh::Format;
+	let named = model_name(path);
+	let signed = match Format::sniff(head) {
+		Some(Format::Gltf) => head.starts_with(b"glTF") || named,
+		Some(Format::Stl | Format::ThreeDs) => named,
+		Some(_) => true,
+		None => false,
+	};
+	if signed {
+		return true;
+	}
+	let binary = memchr_nul(&head[..head.len().min(SNIFF_LEN)]);
+	let text = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+	match extension(path).as_deref() {
+		Some("stl") => binary,
+		Some("gltf") => !binary && text.trim_ascii_start().starts_with(b"{"),
+		Some("usdz") => head.starts_with(ZIP),
+		Some("3ds") => head.starts_with(b"MM"),
+		Some("fbx") => !binary && text.windows(18).any(|w| w == b"FBXHeaderExtension"),
+		_ => false,
+	}
 }
 
 /// Whether `bytes` holds a NUL.
@@ -348,6 +389,77 @@ mod tests {
 		// A `.wrz` holding plain VRML is still one.
 		let wrl = b"#VRML V2.0 utf8\nGroup {}\n";
 		assert_eq!(Kind::sniff(Path::new("scene.wrz"), wrl), Kind::Model);
+	}
+
+	#[test]
+	fn every_new_model_format_routes_by_name_and_content() {
+		let sniff = |name: &str, head: &[u8]| Kind::sniff(Path::new(name), head);
+		for name in [
+			"part.stl", "PART.STL", "duck.gltf", "duck.glb", "rig.fbx", "Rig.FBX", "stage.usd",
+			"stage.usda", "stage.usdc", "toy.usdz", "ship.3ds", "part.stl.gz", "duck.GLTF.GZ",
+			"stage.usdc.gz", "ship.3ds.gz",
+		] {
+			assert_eq!(Kind::guess(Path::new(name)), Kind::Model, "{name}");
+		}
+		// Binary encodings, with and without a signature.
+		let mut stl = vec![b' '; 80];
+		stl.extend(1u32.to_le_bytes());
+		stl.extend([0; 50]);
+		assert_eq!(sniff("part.stl", &stl), Kind::Model, "binary STL has no signature");
+		assert_eq!(sniff("part.bin", &stl), Kind::Hex);
+		let glb = b"glTF\x02\0\0\0\x40\0\0\0";
+		assert_eq!(sniff("duck.glb", glb), Kind::Model);
+		assert_eq!(sniff("duck.bin", glb), Kind::Model, "GLB proves itself");
+		let fbx = b"Kaydara FBX Binary  \0\x1a\0\xe8\x1c\0\0";
+		assert_eq!(sniff("rig.fbx", fbx), Kind::Model);
+		assert_eq!(sniff("rig.dat", fbx), Kind::Model);
+		let usdc = b"PXR-USDC\0\x08\0\0\0\0\0\0";
+		assert_eq!(sniff("stage.usd", usdc), Kind::Model);
+		assert_eq!(sniff("stage.usdc", usdc), Kind::Model);
+		// A local file header: signature, 22 bytes of version … sizes
+		// (stored, so NULs), then the name's length.
+		let mut usdz = b"PK\x03\x04".to_vec();
+		usdz.extend([0; 22]);
+		usdz.extend(8u16.to_le_bytes());
+		usdz.extend([0, 0]);
+		usdz.extend(b"toy.usdc");
+		assert_eq!(sniff("toy.usdz", &usdz), Kind::Model);
+		let mut zip = usdz[..26].to_vec();
+		zip.extend(9u16.to_le_bytes());
+		zip.extend([0, 0]);
+		zip.extend(b"image.png");
+		assert_eq!(sniff("toy.usdz", &zip), Kind::Model, "a USDZ named so");
+		assert_eq!(sniff("photos.zip", &zip), Kind::Hex);
+		let tds = b"MM\x20\0\0\0\x02\0\x0a\0\0\0\x03\0\0\0";
+		assert_eq!(sniff("ship.3ds", tds), Kind::Model);
+		assert_eq!(sniff("ship.bin", tds), Kind::Hex, "a 3DS chunk is too weak alone");
+		// Text encodings.
+		let ascii = b"solid cube\n facet normal 0 0 1\n  outer loop\n";
+		assert_eq!(sniff("part.stl", ascii), Kind::Model);
+		assert_eq!(sniff("notes.txt", ascii), Kind::Code, "too weak alone");
+		let gltf = b"{\"asset\":{\"version\":\"2.0\"},\"meshes\":[]}";
+		assert_eq!(sniff("duck.gltf", gltf), Kind::Model);
+		assert_eq!(sniff("config.json", gltf), Kind::Code, "JSON naming an asset is not glTF");
+		let late = b"{\n  \"accessors\": [\n";
+		assert_eq!(sniff("duck.gltf", late), Kind::Model, "the asset may come later");
+		let usda = b"#usda 1.0\n(\n    upAxis = \"Y\"\n)\n";
+		assert_eq!(sniff("stage.usda", usda), Kind::Model);
+		assert_eq!(sniff("stage.usd", usda), Kind::Model);
+		assert_eq!(sniff("stage.txt", usda), Kind::Model);
+		let fbx = b"; FBX 7.4.0 project file\nFBXHeaderExtension:  {\n";
+		assert_eq!(sniff("rig.fbx", fbx), Kind::Model);
+		assert_eq!(sniff("rig.fbx", b"FBXHeaderExtension:  {\n"), Kind::Model);
+		// Named so, holding something else.
+		assert_eq!(sniff("stage.usd", b"not a stage at all\n"), Kind::Code);
+		assert_eq!(sniff("stage.usd", b"\x01\x02\0garbage"), Kind::Hex);
+		assert_eq!(sniff("duck.glb", b"\x01\x02\0garbage"), Kind::Hex);
+		assert_eq!(sniff("part.stl", b"hello\n"), Kind::Code);
+		assert_eq!(sniff("duck.gltf", b"# not json\n"), Kind::Code);
+		assert_eq!(sniff("rig.fbx", b"just text\n"), Kind::Code);
+		// Compressed.
+		let gz = b"\x1f\x8b\x08\0\0\0\0\0\0\x03";
+		assert_eq!(sniff("part.stl.gz", gz), Kind::Model);
+		assert_eq!(sniff("stage.usda.gz", gz), Kind::Model);
 	}
 
 	#[test]

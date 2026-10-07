@@ -683,24 +683,28 @@ mod tests {
 				direction: [0.0; 3],
 				up:        [0.0; 3],
 				fov:       0.0,
+				ortho:     None,
 			},
 			Viewpoint {
 				position:  [f32::NAN; 3],
 				direction: [0.0, 0.0, -1.0],
 				up:        [0.0; 3],
 				fov:       1.0,
+				ortho:     None,
 			},
 			Viewpoint {
 				position:  [1.0, 2.0, 3.0],
 				direction: [0.0, 1.0, 0.0],
 				up:        [0.0; 3],
 				fov:       9.0,
+				ortho:     None,
 			},
 			Viewpoint {
 				position:  [1.0, 2.0, 3.0],
 				direction: [0.0, 0.0, -1.0],
 				up:        [0.0; 3],
 				fov:       1.0,
+				ortho:     None,
 			},
 		] {
 			for b in [bounds(), Bounds { min: [1.0, 2.0, 3.0], max: [1.0, 2.0, 3.0] }] {
@@ -723,6 +727,7 @@ mod tests {
 			direction: direction.to_array(),
 			up:        right.cross(direction).to_array(),
 			fov:       0.6,
+			ortho:     None,
 		}
 	}
 
@@ -803,12 +808,14 @@ mod tests {
 			direction: [0.0, 0.0, -1.0],
 			up:        [-1.0, 0.0, 0.0],
 			fov:       0.7,
+			ortho:     None,
 		};
 		let down = Viewpoint {
 			position:  [0.5, 10.0, 0.0],
 			direction: [0.0, -1.0, 0.0],
 			up:        [0.0, 0.0, -1.0],
 			fov:       0.9,
+			ortho:     None,
 		};
 		for v in [rolled, down] {
 			let mut orbit = Orbit::new();
@@ -837,6 +844,7 @@ mod tests {
 			direction: [0.0, 0.0, 1.0],
 			up:        [0.0, 1.0, 0.0],
 			fov:       0.8,
+			ortho:     None,
 		};
 		let b = Bounds { min: [-1.0, -1.0, -11.0], max: [1.0, 1.0, -9.0] };
 		let mut orbit = Orbit::new();

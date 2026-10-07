@@ -7,9 +7,17 @@
 //!   on its logical screen), WebP (lossy or lossless), BMP (palettes, 16- to
 //!   32-bit masks, RLE), ICO (its largest image, PNG or DIB with its mask) and
 //!   TIFF (the first image: strips or tiles, uncompressed, `PackBits`, LZW or
-//!   Deflate; gray, palette, RGB or CMYK, with alpha). Each produces a
-//!   [`Bitmap`] of straight-alpha sRGB [`Rgba8`] pixels, turned upright by the
-//!   file's EXIF orientation ([`Orientation`]) the way browsers show it.
+//!   Deflate; gray, palette, RGB or CMYK, with alpha), AVIF (AV1 stills with
+//!   their alpha image, 8 to 12 bits) and PSD (the flattened composite). Each
+//!   produces a [`Bitmap`] of straight-alpha sRGB [`Rgba8`] pixels, turned
+//!   upright by the file's EXIF orientation ([`Orientation`]) the way browsers
+//!   show it.
+//! - **Textures** ([`decode`]) as 3D models reference them: TGA, Radiance HDR,
+//!   DDS, KTX, KTX2 and Basis Universal, with every block compression GPUs
+//!   sample (BC1–BC7, ETC1/ETC2/EAC, ASTC, Basis ETC1S and UASTC) and KTX2
+//!   supercompression (Zstandard, zlib, `BasisLZ`). High-dynamic-range texels
+//!   (BC6H, float formats, HDR) are tone-mapped to 8-bit sRGB; the first mip
+//!   level of the first layer or cube face is the image.
 //! - **Previews** ([`thumbnail`], [`decode_reduced`]): a JPEG's embedded EXIF
 //!   thumbnail, and a JPEG decoded at ½, ¼ or ⅛ size by DCT scaling, far faster
 //!   than the full decode, for showing a fitted picture while the full
@@ -53,18 +61,29 @@
 
 #[cfg(target_vendor = "apple")]
 mod apple;
+mod astc;
+mod avif;
+mod basis;
+mod bcn;
 mod bmp;
+mod dds;
 mod decode;
 mod encode;
+mod etc;
 mod exif;
 mod frames;
+mod hdr;
 mod icc;
 mod ico;
 mod info;
 mod jpeg;
+mod ktx;
 mod mips;
 mod orient;
+mod psd;
 pub mod svg;
+mod texture;
+mod tga;
 mod tiff;
 mod tile;
 
@@ -196,6 +215,24 @@ pub enum Format {
 	Ico,
 	/// TIFF: its first image.
 	Tiff,
+	/// TGA (Truevision Targa).
+	Tga,
+	/// DDS (Microsoft's `DirectDraw` Surface): the first mip level of its first
+	/// layer.
+	Dds,
+	/// KTX (Khronos texture, version 1): the first mip level of its first
+	/// layer.
+	Ktx,
+	/// KTX2: the first mip level of its first layer.
+	Ktx2,
+	/// Basis Universal (`.basis`): its first image.
+	Basis,
+	/// AVIF: the primary image.
+	Avif,
+	/// PSD or PSB (Photoshop): the flattened composite.
+	Psd,
+	/// Radiance HDR (RGBE), tone-mapped.
+	Hdr,
 }
 
 impl Format {
@@ -215,12 +252,60 @@ impl Format {
 			Some(Self::Ico)
 		} else if tiff::sniff(bytes) {
 			Some(Self::Tiff)
+		} else if dds::sniff(bytes) {
+			Some(Self::Dds)
+		} else if ktx::sniff_ktx(bytes) {
+			Some(Self::Ktx)
+		} else if ktx::sniff_ktx2(bytes) {
+			Some(Self::Ktx2)
+		} else if basis::sniff(bytes) {
+			Some(Self::Basis)
+		} else if avif::sniff(bytes) {
+			Some(Self::Avif)
+		} else if psd::sniff(bytes) {
+			Some(Self::Psd)
+		} else if hdr::sniff(bytes) {
+			Some(Self::Hdr)
+		} else if tga::sniff(bytes) {
+			Some(Self::Tga)
 		} else {
 			None
 		}
 	}
 
-	/// The format's media type (`image/png`, …; ICO is `image/x-icon`).
+	/// The format a file name extension (without the dot, any case) names:
+	/// the fallback when [`sniff`](Self::sniff) finds no magic number, as for
+	/// TGA files, which have none unless they carry a TGA 2.0 footer.
+	pub fn from_extension(ext: &str) -> Option<Self> {
+		const NAMES: [(&str, Format); 19] = [
+			("png", Format::Png),
+			("jpg", Format::Jpeg),
+			("jpeg", Format::Jpeg),
+			("gif", Format::Gif),
+			("webp", Format::Webp),
+			("bmp", Format::Bmp),
+			("ico", Format::Ico),
+			("tif", Format::Tiff),
+			("tiff", Format::Tiff),
+			("tga", Format::Tga),
+			("targa", Format::Tga),
+			("dds", Format::Dds),
+			("ktx", Format::Ktx),
+			("ktx2", Format::Ktx2),
+			("basis", Format::Basis),
+			("avif", Format::Avif),
+			("psd", Format::Psd),
+			("psb", Format::Psd),
+			("hdr", Format::Hdr),
+		];
+		NAMES
+			.iter()
+			.find(|(name, _)| name.eq_ignore_ascii_case(ext))
+			.map(|&(_, format)| format)
+	}
+
+	/// The format's media type (`image/png`, …; ICO is `image/x-icon`, the
+	/// texture formats their registered or customary names).
 	pub const fn mime(self) -> &'static str {
 		match self {
 			Self::Png => "image/png",
@@ -230,11 +315,19 @@ impl Format {
 			Self::Bmp => "image/bmp",
 			Self::Ico => "image/x-icon",
 			Self::Tiff => "image/tiff",
+			Self::Tga => "image/x-tga",
+			Self::Dds => "image/vnd-ms.dds",
+			Self::Ktx => "image/ktx",
+			Self::Ktx2 => "image/ktx2",
+			Self::Basis => "image/x-basis",
+			Self::Avif => "image/avif",
+			Self::Psd => "image/vnd.adobe.photoshop",
+			Self::Hdr => "image/vnd.radiance",
 		}
 	}
 
 	/// The format's display name (`PNG`, `JPEG`, `GIF`, `WebP`, `BMP`, `ICO`,
-	/// `TIFF`).
+	/// `TIFF`, `TGA`, `DDS`, `KTX`, `KTX2`, `Basis`, `AVIF`, `PSD`, `HDR`).
 	pub const fn label(self) -> &'static str {
 		match self {
 			Self::Png => "PNG",
@@ -244,6 +337,14 @@ impl Format {
 			Self::Bmp => "BMP",
 			Self::Ico => "ICO",
 			Self::Tiff => "TIFF",
+			Self::Tga => "TGA",
+			Self::Dds => "DDS",
+			Self::Ktx => "KTX",
+			Self::Ktx2 => "KTX2",
+			Self::Basis => "Basis",
+			Self::Avif => "AVIF",
+			Self::Psd => "PSD",
+			Self::Hdr => "HDR",
 		}
 	}
 }
@@ -314,5 +415,46 @@ mod tests {
 		};
 		let premul = bitmap.premultiply();
 		assert_eq!(premul.pixels, [PremulRgba8([100, 50, 0, 128]), PremulRgba8([0, 0, 0, 0])]);
+	}
+
+	#[test]
+	fn extensions_name_formats_in_any_case() {
+		let cases = [
+			("png", Format::Png),
+			("JPG", Format::Jpeg),
+			("jpeg", Format::Jpeg),
+			("tif", Format::Tiff),
+			("TGA", Format::Tga),
+			("targa", Format::Tga),
+			("Dds", Format::Dds),
+			("ktx", Format::Ktx),
+			("KTX2", Format::Ktx2),
+			("basis", Format::Basis),
+			("avif", Format::Avif),
+			("psd", Format::Psd),
+			("psb", Format::Psd),
+			("hdr", Format::Hdr),
+		];
+		for (ext, format) in cases {
+			assert_eq!(Format::from_extension(ext), Some(format), "{ext}");
+		}
+		for ext in ["", ".png", "exr", "pngx", "jp"] {
+			assert_eq!(Format::from_extension(ext), None, "{ext}");
+		}
+	}
+
+	#[test]
+	fn texture_formats_sniff_by_magic() {
+		let ktx = |version: &[u8; 2]| {
+			[&[0xab, b'K', b'T', b'X', b' '][..], version, &[0xbb, b'\r', b'\n', 0x1a, b'\n']].concat()
+		};
+		assert_eq!(Format::sniff(&ktx(b"11")), Some(Format::Ktx));
+		assert_eq!(Format::sniff(&ktx(b"20")), Some(Format::Ktx2));
+		assert_eq!(Format::sniff(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n"), Some(Format::Hdr));
+		assert_eq!(
+			Format::sniff(b"8BPS\0\x01\0\0\0\0\0\0\0\x03\0\0\0\x01\0\0\0\x01\0\x08\0\x03"),
+			Some(Format::Psd)
+		);
+		assert_eq!(Format::sniff(b"\0\0\x02\0\0\0\0\0\0\0\0\0\x01\0\x01\0\x18\0"), None);
 	}
 }

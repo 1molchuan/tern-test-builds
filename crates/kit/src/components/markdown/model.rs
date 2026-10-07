@@ -1,5 +1,7 @@
-//! ```` ```obj ```` / ```` ```ply ```` / ```` ```wrl ```` (VRML) fences as 3D
-//! figures ([`crate::model`]): `figure.mfig.m3d` with the mermaid figure's
+//! ```` ```obj ```` / ```` ```ply ```` / ```` ```wrl ```` / ```` ```x3dv ````
+//! (VRML) / ```` ```stl ```` / ```` ```gltf ```` / ```` ```usda ```` /
+//! ```` ```usd ```` fences as 3D figures ([`crate::model`]): `figure.mfig.m3d`
+//! with the mermaid figure's
 //! header (a cube icon, the language, `span.m3d-facts` counting what has
 //! arrived and a Reset view button) over `div.mfig-body.m3d-body[role=img]`
 //! holding the model's stage, the same size from the first byte to the end.

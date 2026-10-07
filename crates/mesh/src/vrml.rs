@@ -236,6 +236,7 @@ impl Scene {
 				direction: direction.to_array(),
 				up: up.to_array(),
 				fov,
+				ortho: None,
 			});
 		}
 	}
@@ -653,6 +654,7 @@ fn look_hash(m: &Material) -> u64 {
 		match &map.source {
 			MapSource::Files(paths) => paths.hash(&mut h),
 			MapSource::Pixels(image) => (image.width, image.height, image.components).hash(&mut h),
+			MapSource::Encoded { name, .. } => name.hash(&mut h),
 		}
 		map.scale.map(bits).hash(&mut h);
 		map.offset.map(bits).hash(&mut h);

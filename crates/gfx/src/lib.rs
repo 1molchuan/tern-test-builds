@@ -35,7 +35,10 @@ mod timing;
 
 pub use atlas::AtlasGeometry;
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
-pub use model::{Model, ModelMaterial, ModelPart, ModelVertex, ModelView, ModelWrap, Topology};
+pub use model::{
+	Model, ModelAlpha, ModelChannel, ModelMap, ModelMaterial, ModelPart, ModelPbr, ModelSlot,
+	ModelVertex, ModelView, ModelWrap, Topology,
+};
 pub use options::RenderOptions;
 pub use path::Path;
 pub use plan::filter_margin;
