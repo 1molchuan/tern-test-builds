@@ -16,6 +16,8 @@ pub enum FileKind {
 	Lock,
 	/// An image (`png`, `jpg`, `gif`, `webp`, `svg`, `ico`, …).
 	Image,
+	/// A 3D model (`obj`, `ply`, `wrl`, `vrml`).
+	Model,
 	/// An archive (`zip`, `tar`, `gz`, `xz`, `zst`, …).
 	Archive,
 	/// A shell script or an executable.
@@ -121,10 +123,13 @@ fn by_ext(ext: &str) -> Option<FileKind> {
 		| "asm" | "s" | "d" | "nim" | "cr" | "gleam" | "odin" | "pl" | "pm" => FileKind::Code,
 		"md" | "mdx" | "markdown" => FileKind::Markdown,
 		"json" | "jsonc" | "json5" | "yaml" | "yml" | "toml" | "ini" | "cfg" | "conf" | "env"
-		| "properties" | "plist" | "csv" | "tsv" | "ron" | "kdl" | "editorconfig" => FileKind::Data,
+		| "properties" | "plist" | "csv" | "tsv" | "ron" | "kdl" | "editorconfig" | "mtl" => {
+			FileKind::Data
+		},
 		"lock" | "lockb" => FileKind::Lock,
 		"png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" | "icns" | "bmp" | "tif" | "tiff"
 		| "avif" | "heic" | "psd" => FileKind::Image,
+		"obj" | "ply" | "wrl" | "vrml" => FileKind::Model,
 		"zip" | "tar" | "gz" | "tgz" | "xz" | "zst" | "bz2" | "7z" | "rar" | "jar" | "dmg"
 		| "iso" | "whl" | "crate" => FileKind::Archive,
 		"sh" | "bash" | "zsh" | "fish" | "ps1" | "bat" | "cmd" | "command" => FileKind::Script,
@@ -148,6 +153,10 @@ mod tests {
 		assert_eq!(FileKind::of(b"build", false, false), FileKind::Other);
 		assert_eq!(FileKind::of(b".bashrc", false, false), FileKind::Other);
 		assert_eq!(FileKind::of(b"src", true, false), FileKind::Folder);
+		assert_eq!(FileKind::of(b"house.OBJ", false, false), FileKind::Model);
+		assert_eq!(FileKind::of(b"scan.ply", false, false), FileKind::Model);
+		assert_eq!(FileKind::of(b"scene.wrl", false, false), FileKind::Model);
+		assert_eq!(FileKind::of(b"house.mtl", false, false), FileKind::Data);
 		assert_eq!(
 			FileKind::of(
 				"a-very-long-name-with-ünïcode-that-goes-on-and-on.rs".as_bytes(),
