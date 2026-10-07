@@ -837,8 +837,8 @@ pub fn css_json(doc: &mut stencil_ui::Document, cmd: &CssCmd) -> Result<Value, S
 			let rules = doc
 				.sheets()
 				.into_iter()
-				.filter(|(n, _)| *n == name)
-				.map(|(_, rules)| rules)
+				.filter(|s| s.name == name)
+				.map(|s| s.rules)
 				.sum::<usize>();
 			let errors: Vec<Value> = errors
 				.iter()
@@ -858,7 +858,7 @@ pub fn css_json(doc: &mut stencil_ui::Document, cmd: &CssCmd) -> Result<Value, S
 			"sheets": doc
 				.sheets()
 				.into_iter()
-				.map(|(name, rules)| json!({ "name": name, "rules": rules }))
+				.map(|s| json!({ "name": s.name, "rules": s.rules }))
 				.collect::<Vec<_>>(),
 		})),
 	}

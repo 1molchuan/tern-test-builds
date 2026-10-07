@@ -1676,6 +1676,25 @@ impl<A: 'static> Ui<A> {
 		self.capturing.contains_key(&kind)
 	}
 
+	/// Every handler on `id` in registration order: its event kind and
+	/// whether it runs in the capture phase ([`Ui::on_capture`]), bubbling
+	/// ones first. Devtools' Event Listeners pane lists them.
+	pub fn listeners(&self, id: NodeId) -> Vec<(EventKind, bool)> {
+		self.handlers
+			.get(&id)
+			.into_iter()
+			.flatten()
+			.map(|(kind, _)| (*kind, false))
+			.chain(
+				self.captures
+					.get(&id)
+					.into_iter()
+					.flatten()
+					.map(|(kind, _)| (*kind, true)),
+			)
+			.collect()
+	}
+
 	/// Whether `id` has any handler of `kind`.
 	pub fn has_handler(&self, id: NodeId, kind: EventKind) -> bool {
 		self

@@ -38,6 +38,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - The Tiles layout's tab bar is slimmer, giving the panes a little more room
 - Plugins: functions plugins export to Carly can answer with up to 1 MiB instead of 16 KiB, and a longer text answer is cut short instead of failing
 
+### Fixed
+
+- A file already open in a block opens the same way in another one, whether from the palette, the Files pane or a split: a compiler's `.obj` object file shows as hex everywhere instead of an empty 3D view in the second block
+
 ## 0.5.3
 
 ### Added

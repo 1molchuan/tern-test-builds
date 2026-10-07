@@ -532,6 +532,11 @@ impl Perf {
 		}
 	}
 
+	/// Input events and wakes counted for the next frame's [`Why`] so far.
+	pub const fn pending(&self) -> (u32, u32) {
+		self.pending
+	}
+
 	/// Counts an input event for the next frame's [`Why`].
 	pub const fn event(&mut self) {
 		self.pending.0 = self.pending.0.saturating_add(1);

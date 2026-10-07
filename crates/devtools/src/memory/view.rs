@@ -1,0 +1,419 @@
+//! The Memory panel: a snapshot's totals as cards (with the change since
+//! the previous snapshot), the per-tag table (sortable by any column) and
+//! the detached subtrees.
+
+use stencil_ui::{EventKind, NodeId, Tag, Ui, ui};
+
+use super::{Request, Snapshot};
+use crate::{
+	link::{Request as Top, Tab},
+	perf::{
+		count,
+		view::{bytes, el, set_hidden, text},
+	},
+	view::{Devtools, Hosts},
+};
+
+/// A per-tag table column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Col {
+	/// The tag's name.
+	Tag,
+	/// Elements with it.
+	Count,
+	/// The change since the previous snapshot.
+	Delta,
+	/// Detached elements with it.
+	Detached,
+}
+
+impl Col {
+	/// Every column, in table order.
+	const ALL: [Self; 4] = [Self::Tag, Self::Count, Self::Delta, Self::Detached];
+
+	/// The header's label.
+	const fn label(self) -> &'static str {
+		match self {
+			Self::Tag => "Tag",
+			Self::Count => "Count",
+			Self::Delta => "Δ",
+			Self::Detached => "Detached",
+		}
+	}
+
+	/// The header's accessible name.
+	const fn name(self) -> &'static str {
+		match self {
+			Self::Tag => "Tag",
+			Self::Count => "Count",
+			Self::Delta => "Change since the previous snapshot",
+			Self::Detached => "Detached",
+		}
+	}
+}
+
+/// A summary card: the label, the value and its change.
+struct Card {
+	/// The value.
+	value: NodeId,
+	/// The change.
+	delta: NodeId,
+}
+
+/// One per-tag row's cells.
+struct TagRow {
+	/// The row.
+	row:   NodeId,
+	/// Tag name, count bar, count, change, detached.
+	cells: [NodeId; 5],
+}
+
+/// One detached subtree's row.
+struct RootRow {
+	/// The row.
+	row:   NodeId,
+	/// Description, text, size.
+	cells: [NodeId; 3],
+}
+
+/// The mounted Memory panel.
+pub struct Panel {
+	/// Its root element.
+	pub root:   NodeId,
+	/// The toolbar's status.
+	status:     NodeId,
+	/// The empty state.
+	empty:      NodeId,
+	/// The snapshot's body.
+	body:       NodeId,
+	/// Summary cards, in [`totals`] order.
+	cards:      Vec<Card>,
+	/// The per-tag table's headers.
+	heads:      Vec<NodeId>,
+	/// The per-tag table's row container.
+	tag_list:   NodeId,
+	/// Pooled per-tag rows.
+	tag_rows:   Vec<TagRow>,
+	/// The detached list's heading count.
+	roots_head: NodeId,
+	/// The detached list.
+	root_list:  NodeId,
+	/// Pooled detached rows.
+	root_rows:  Vec<RootRow>,
+	/// The column the table sorts by, and whether descending.
+	sort:       (Col, bool),
+	/// The model version last rendered.
+	seen:       u64,
+}
+
+impl Panel {
+	/// Mounts the panel into its host.
+	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+		let host = hosts.panel(Tab::Memory);
+		let r = ui!(ui, host =>
+			<div class="dt-memory">
+				<div class="dt-toolbar mem-bar" role="toolbar" aria-label="Memory">
+					<button class="dt-tool" title="Take snapshot  ⌘S" aria-label="Take snapshot"
+						on:click={|dt: &mut Devtools, _| dt.send(Top::Memory(Request::Snapshot))}><i:database/></button>
+					<button class="dt-tool" title="Clear snapshots" aria-label="Clear snapshots"
+						on:click={|dt: &mut Devtools, _| dt.send(Top::Memory(Request::Clear))}><i:trash/></button>
+					<span class="dt-sep" aria-hidden="true"/>
+					<span ref=status class="mem-status" role="status"/>
+				</div>
+				<div ref=empty class="dt-empty mem-empty">
+					<div class="mem-empty-in">
+						<p class="mem-empty-t">"No snapshot yet"</p>
+						<p class="mem-empty-d">"A snapshot counts the document's nodes, listeners, images and stylesheets, and finds detached subtrees still held in memory."</p>
+						<button class="mem-take" title="Take snapshot  ⌘S"
+							on:click={|dt: &mut Devtools, _| dt.send(Top::Memory(Request::Snapshot))}>"Take snapshot"</button>
+					</div>
+				</div>
+				<div ref=body class="mem-body" hidden="true">
+					<section ref=cards class="mem-cards" aria-label="Totals"/>
+					<div class="mem-cols">
+						<section class="mem-tags" aria-label="Elements by tag">
+							<div ref=head class="mem-row head" role="row"/>
+							<div ref=tag_list class="mem-list" role="grid" aria-label="Elements by tag"/>
+						</section>
+						<section class="mem-roots" aria-label="Detached subtrees">
+							<h3 ref=roots_head class="mem-h">"Detached subtrees"</h3>
+							<div ref=root_list class="mem-list" role="list"/>
+						</section>
+					</div>
+				</div>
+			</div>
+		);
+		ui.on(r.root, EventKind::KeyDown, |dt: &mut Devtools, ev| {
+			let cmd = if cfg!(target_os = "macos") {
+				ev.mods.meta
+			} else {
+				ev.mods.ctrl
+			};
+			if cmd && matches!(ev.key, Some(stencil_ui::Key::Char('s' | 'S'))) {
+				dt.send(Top::Memory(Request::Snapshot));
+				ev.prevent();
+				ev.stop();
+			}
+		});
+		let cards = totals(&Snapshot::default())
+			.iter()
+			.map(|(label, ..)| {
+				let card = el(ui, r.cards, Tag::Div, "mem-card");
+				text(ui, card, "mem-cl", label);
+				let line = el(ui, card, Tag::Div, "mem-cv");
+				let value = text(ui, line, "mem-v", "0");
+				let delta = text(ui, line, "mem-d", "");
+				Card { value, delta }
+			})
+			.collect();
+		let heads = Col::ALL
+			.iter()
+			.map(|&col| {
+				let head = el(ui, r.head, Tag::Button, "mem-c");
+				ui.set_attr(head, "role", "columnheader");
+				ui.set_attr(head, "aria-label", col.name());
+				ui.set_attr(head, "title", format!("Sort by {}", col.name().to_lowercase()));
+				ui.set_attr(head, "data-col", col.label());
+				ui.append_text(head, col.label());
+				ui.on(head, EventKind::Click, move |dt: &mut Devtools, _| sort_by(dt, col));
+				head
+			})
+			.collect();
+		Self {
+			root: r.root,
+			status: r.status,
+			empty: r.empty,
+			body: r.body,
+			cards,
+			heads,
+			tag_list: r.tag_list,
+			tag_rows: Vec::new(),
+			roots_head: r.roots_head,
+			root_list: r.root_list,
+			root_rows: Vec::new(),
+			sort: (Col::Count, true),
+			seen: u64::MAX,
+		}
+	}
+
+	/// Renders what the agent published.
+	pub fn render(dt: &mut Devtools) {
+		if dt.view().tab != Tab::Memory {
+			return;
+		}
+		let version = dt.model().memory.version;
+		if dt.panels.memory.seen == version {
+			return;
+		}
+		dt.panels.memory.seen = version;
+		let Devtools { ui, panels, link, .. } = dt;
+		let link = link.borrow();
+		let model = &link.model.memory;
+		panels
+			.memory
+			.show(ui, model.current.as_ref(), model.previous.as_ref());
+	}
+
+	/// Shows `now` compared with `before`.
+	fn show(&mut self, ui: &mut Ui<Devtools>, now: Option<&Snapshot>, before: Option<&Snapshot>) {
+		set_hidden(ui, self.empty, now.is_some());
+		set_hidden(ui, self.body, now.is_none());
+		let Some(now) = now else {
+			ui.set_text(self.status, "");
+			return;
+		};
+		let status = match before {
+			Some(before) => format!("Snapshot {} · compared with snapshot {}", now.id, before.id),
+			None => format!("Snapshot {}", now.id),
+		};
+		ui.set_text(self.status, &status);
+		let previous = before.map(totals);
+		for (i, (card, (_, value, shown))) in self.cards.iter().zip(totals(now)).enumerate() {
+			ui.set_text(card.value, &shown);
+			let delta = previous
+				.as_ref()
+				.map(|p| i128::from(value) - i128::from(p[i].1));
+			ui.set_text(card.delta, &delta.map_or_else(String::new, signed));
+			ui.toggle_class(card.delta, "up", delta.is_some_and(|d| d > 0));
+			ui.toggle_class(card.delta, "down", delta.is_some_and(|d| d < 0));
+		}
+		ui.toggle_class(self.cards[5].value, "warn", now.detached > 0);
+		self.tags(ui, now, before);
+		self.roots(ui, now);
+	}
+
+	/// The per-tag table, sorted.
+	fn tags(&mut self, ui: &mut Ui<Devtools>, now: &Snapshot, before: Option<&Snapshot>) {
+		let delta = |tag: &str| {
+			before.map(|b| {
+				let n = i128::try_from(now.tag(tag)).unwrap_or(0);
+				n - i128::try_from(b.tag(tag)).unwrap_or(0)
+			})
+		};
+		let mut rows: Vec<(&str, usize, Option<i128>, usize)> = now
+			.tags
+			.iter()
+			.map(|t| (t.tag, t.count, delta(t.tag), t.detached))
+			.collect();
+		// Tags the previous snapshot had and this one has not.
+		if let Some(before) = before {
+			for t in &before.tags {
+				if now.tag(t.tag) == 0 {
+					let gone = -i128::try_from(t.count).unwrap_or(0);
+					rows.push((t.tag, 0, Some(gone), 0));
+				}
+			}
+		}
+		let (col, desc) = self.sort;
+		rows.sort_by(|a, b| {
+			let order = match col {
+				Col::Tag => a.0.cmp(b.0),
+				Col::Count => a.1.cmp(&b.1),
+				Col::Delta => a.2.unwrap_or(0).cmp(&b.2.unwrap_or(0)),
+				Col::Detached => a.3.cmp(&b.3),
+			};
+			let order = if desc { order.reverse() } else { order };
+			order.then(a.0.cmp(b.0))
+		});
+		for (head, c) in self.heads.iter().zip(Col::ALL) {
+			let sort = match (c == col, desc) {
+				(false, _) => "none",
+				(true, true) => "descending",
+				(true, false) => "ascending",
+			};
+			ui.set_attr(*head, "aria-sort", sort);
+			ui.toggle_class(*head, "on", c == col);
+		}
+		let most = rows.iter().map(|r| r.1).max().unwrap_or(1).max(1);
+		while self.tag_rows.len() < rows.len() {
+			let row = el(ui, self.tag_list, Tag::Div, "mem-row");
+			ui.set_attr(row, "role", "row");
+			let cells = std::array::from_fn(|i| {
+				let cell = el(ui, row, Tag::Span, if i == 1 { "mem-meter" } else { "mem-c" });
+				if i == 1 {
+					ui.set_attr(cell, "aria-hidden", "true");
+				} else {
+					ui.set_attr(cell, "role", "gridcell");
+				}
+				cell
+			});
+			self.tag_rows.push(TagRow { row, cells });
+		}
+		for (i, slot) in self.tag_rows.iter().enumerate() {
+			let Some(&(tag, n, d, detached)) = rows.get(i) else {
+				set_hidden(ui, slot.row, true);
+				continue;
+			};
+			set_hidden(ui, slot.row, false);
+			ui.set_text(slot.cells[0], tag);
+			let width = n * 100 / most;
+			ui.set_style(slot.cells[1], format!("--w:{width}%").as_str());
+			ui.set_text(slot.cells[2], &count(n));
+			ui.set_text(slot.cells[3], &d.map_or_else(String::new, signed));
+			ui.toggle_class(slot.cells[3], "up", d.is_some_and(|d| d > 0));
+			ui.toggle_class(slot.cells[3], "down", d.is_some_and(|d| d < 0));
+			ui.set_text(
+				slot.cells[4],
+				&if detached > 0 {
+					count(detached)
+				} else {
+					String::new()
+				},
+			);
+		}
+	}
+
+	/// The detached subtrees' list.
+	fn roots(&mut self, ui: &mut Ui<Devtools>, now: &Snapshot) {
+		let head = if now.root_count > now.roots.len() {
+			format!(
+				"Detached subtrees · {} (largest {} shown)",
+				count(now.root_count),
+				now.roots.len()
+			)
+		} else {
+			format!("Detached subtrees · {}", count(now.root_count))
+		};
+		ui.set_text(self.roots_head, &head);
+		while self.root_rows.len() < now.roots.len().max(1) {
+			let row = el(ui, self.root_list, Tag::Div, "mem-root");
+			ui.set_attr(row, "role", "listitem");
+			let cells = [
+				el(ui, row, Tag::Span, "mem-rd"),
+				el(ui, row, Tag::Span, "mem-rt"),
+				el(ui, row, Tag::Span, "mem-rs"),
+			];
+			self.root_rows.push(RootRow { row, cells });
+		}
+		for (i, slot) in self.root_rows.iter().enumerate() {
+			if now.roots.is_empty() && i == 0 {
+				set_hidden(ui, slot.row, false);
+				ui.add_class(slot.row, "none");
+				ui.set_text(slot.cells[0], "None: every node is attached to the document");
+				ui.set_text(slot.cells[1], "");
+				ui.set_text(slot.cells[2], "");
+				continue;
+			}
+			ui.remove_class(slot.row, "none");
+			let Some(root) = now.roots.get(i) else {
+				set_hidden(ui, slot.row, true);
+				continue;
+			};
+			set_hidden(ui, slot.row, false);
+			ui.set_text(slot.cells[0], &root.description);
+			ui.set_text(slot.cells[1], &root.text);
+			let size = if root.size == 1 {
+				"1 node".to_owned()
+			} else {
+				format!("{} nodes", count(root.size))
+			};
+			ui.set_text(slot.cells[2], &size);
+			let label = format!("{}, {size}", root.description);
+			ui.set_attr(slot.row, "aria-label", label);
+		}
+	}
+}
+
+/// Sorts the per-tag table by `col` (again: flips the direction).
+fn sort_by(dt: &mut Devtools, col: Col) {
+	let p = &mut dt.panels.memory;
+	p.sort = if p.sort.0 == col {
+		(col, !p.sort.1)
+	} else {
+		(col, col != Col::Tag)
+	};
+	p.seen = u64::MAX;
+	Panel::render(dt);
+}
+
+/// The summary cards: label, value (for the change) and how it shows.
+fn totals(s: &Snapshot) -> [(&'static str, u64, String); 13] {
+	let n = |v: usize| u64::try_from(v).unwrap_or(u64::MAX);
+	let c = |v: usize| (n(v), count(v));
+	let b = |v: u64| (v, bytes(v));
+	let rows = [
+		("Nodes", c(s.nodes)),
+		("Elements", c(s.elements)),
+		("Text nodes", c(s.texts)),
+		("Pseudo-elements", c(s.pseudo)),
+		("Attached", c(s.attached)),
+		("Detached", c(s.detached)),
+		("Listeners", (n(s.listeners), format!("{} on {}", count(s.listeners), count(s.listening)))),
+		("Images", c(s.images)),
+		("Image memory", b(s.image_bytes)),
+		("Stylesheets", c(s.sheets)),
+		("Rules", c(s.rules)),
+		("CSS source", b(n(s.source_bytes))),
+		("Keyframes", c(s.keyframes)),
+	];
+	rows.map(|(label, (value, shown))| (label, value, shown))
+}
+
+/// A change with its sign (`+12`, `−3`, `0`).
+fn signed(d: i128) -> String {
+	match d {
+		0 => "±0".to_owned(),
+		d if d > 0 => format!("+{}", count(u64::try_from(d).unwrap_or(u64::MAX))),
+		d => format!("−{}", count(u64::try_from(-d).unwrap_or(u64::MAX))),
+	}
+}

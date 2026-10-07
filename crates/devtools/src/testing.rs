@@ -1,0 +1,164 @@
+//! Test harness: an inspected app without a window ([`Fake`]) and a
+//! devtools pair over it ([`Pair`]), for domain tests that drive requests
+//! through the real agent and front-end.
+
+use serde_json::{Value as Json, json};
+use stencil_ui::{Document, EventKind, HasUi, InputEvent, NodeId, Ui};
+
+use crate::{Clock, Devtools, Inspector, Media, Request, Target};
+
+/// An inspected app: a bare document with handlers of its own.
+pub struct App {
+	/// Its document.
+	pub ui: Ui<Self>,
+}
+
+impl HasUi for App {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
+}
+
+/// A [`Target`] over an [`App`], recording what the agent asked of the
+/// driver.
+pub struct Fake {
+	/// The inspected app.
+	pub app:      App,
+	/// The viewport (`[width, height, scale]`).
+	pub viewport: [f32; 3],
+	/// The media last emulated.
+	pub media:    Media,
+	/// The clock last set.
+	pub clock:    Option<Clock>,
+	/// Commands [`Target::run`] received.
+	pub ran:      Vec<String>,
+	/// The clipboard.
+	pub copied:   Option<String>,
+	/// What [`Target::state`] answers.
+	pub state:    Json,
+}
+
+impl Default for Fake {
+	fn default() -> Self {
+		let mut ui = Ui::new();
+		ui.set_viewport(1024.0, 768.0, 1.0);
+		Self {
+			app:      App { ui },
+			viewport: [1024.0, 768.0, 1.0],
+			media:    Media::default(),
+			clock:    None,
+			ran:      Vec::new(),
+			copied:   None,
+			state:    json!({ "open": true }),
+		}
+	}
+}
+
+impl Fake {
+	/// The document, laid out at time `now_ms`.
+	pub fn update(&mut self, now_ms: f64) -> &mut Document {
+		self.app.ui.update(now_ms);
+		&mut self.app.ui
+	}
+}
+
+impl Target for Fake {
+	fn document(&mut self) -> &mut Document {
+		&mut self.app.ui
+	}
+
+	fn title(&self) -> String {
+		String::from("Fake")
+	}
+
+	fn listeners(&mut self, node: NodeId) -> Vec<(EventKind, bool)> {
+		self.app.ui.listeners(node)
+	}
+
+	fn remove_listeners(&mut self, node: NodeId, kind: EventKind) {
+		self.app.ui.off(node, kind);
+	}
+
+	fn input(&mut self, event: InputEvent) -> bool {
+		Ui::handle_input(&mut self.app, App::ui, event)
+	}
+
+	fn click(&mut self, node: NodeId) -> bool {
+		Ui::click(&mut self.app, App::ui, node)
+	}
+
+	fn state(&mut self) -> Json {
+		self.state.clone()
+	}
+
+	fn menus(&mut self) -> Json {
+		Json::Null
+	}
+
+	fn system(&mut self) -> Json {
+		Json::Null
+	}
+
+	fn emulate(&mut self, media: &Media) {
+		self.media = *media;
+	}
+
+	fn viewport(&self) -> [f32; 3] {
+		self.viewport
+	}
+
+	fn set_viewport(&mut self, width: f32, height: f32, scale: Option<f32>) {
+		self.viewport = [width, height, scale.unwrap_or(self.viewport[2])];
+		self.app.ui.set_viewport(width, height, self.viewport[2]);
+	}
+
+	fn clock(&mut self, clock: Clock) {
+		self.clock = Some(clock);
+	}
+
+	fn run(&mut self, command: &str) -> Result<Json, String> {
+		self.ran.push(command.to_owned());
+		Ok(Json::Null)
+	}
+
+	fn copy(&mut self, text: &str) {
+		self.copied = Some(text.to_owned());
+	}
+}
+
+/// An inspected [`Fake`] with its devtools open.
+pub struct Pair {
+	/// The inspected side.
+	pub target:    Fake,
+	/// The agent.
+	pub inspector: Inspector,
+	/// The devtools document.
+	pub front:     Devtools,
+	/// Document time of the next update (ms).
+	now:           f64,
+}
+
+impl Default for Pair {
+	fn default() -> Self {
+		let (inspector, front) = Inspector::open("Fake");
+		Self { target: Fake::default(), inspector, front, now: 0.0 }
+	}
+}
+
+impl Pair {
+	/// Sends `request` as the front-end would.
+	pub fn send(&mut self, request: Request) {
+		self.front.send(request);
+	}
+
+	/// One round trip: the inspected document updates a frame later, the
+	/// agent serves, the front-end refreshes and lays out.
+	pub fn settle(&mut self) {
+		self.now += 1000.0 / 60.0;
+		self.target.update(self.now);
+		self.inspector.serve(&mut self.target);
+		self.target.update(self.now);
+		self.front.refresh();
+		self.front.ui.update(self.now);
+	}
+}

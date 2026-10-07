@@ -1,7 +1,8 @@
 //! [`Fixture`]: a file a world command reads (`feed "<file>"`, `surface-play
-//! "<file.jsonl>"`, `file open …`), as given when it exists from the current
-//! directory, else under the crate: goldens run from the repository or the
-//! crate.
+//! "<file.jsonl>"`, `file open …`).
+//!
+//! The path is taken as given when it exists from the current directory, else
+//! under the crate: goldens run from the repository or the crate.
 //!
 //! The crate is `STENCIL_FIXTURE_ROOT` (see the [`super::world`] docs); the
 //! web client runs no world commands and takes paths as given.
@@ -14,26 +15,39 @@ use std::{
 
 use stencil_window::grammar::Arg;
 
-/// A fixture file's path, resolved when read ([`FromStr`]).
+/// A fixture file's path, resolved when read ([`FromStr`]) and spelled as
+/// written, so a command reads the same on every machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Fixture(pub PathBuf);
+pub struct Fixture {
+	/// The path as written.
+	given: String,
+	/// Where it resolved to.
+	path:  PathBuf,
+}
 
 impl Fixture {
 	/// The resolved path.
 	pub fn path(&self) -> &Path {
-		&self.0
+		&self.path
+	}
+
+	/// `path`, spelled as `given`.
+	pub const fn resolved(given: String, path: PathBuf) -> Self {
+		Self { given, path }
 	}
 }
 
 impl FromStr for Fixture {
 	type Err = String;
 
-	fn from_str(path: &str) -> Result<Self, String> {
-		let given = PathBuf::from(path.trim());
-		if given.is_absolute() || given.exists() {
-			return Ok(Self(given));
-		}
-		under_crate(given).map(Self)
+	fn from_str(given: &str) -> Result<Self, String> {
+		let path = PathBuf::from(given.trim());
+		let path = if path.is_absolute() || path.exists() {
+			path
+		} else {
+			under_crate(path)?
+		};
+		Ok(Self { given: given.to_owned(), path })
 	}
 }
 
@@ -53,7 +67,7 @@ fn under_crate(path: PathBuf) -> Result<PathBuf, String> {
 
 impl fmt::Display for Fixture {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		write!(f, "{}", self.0.display())
+		f.write_str(&self.given)
 	}
 }
 

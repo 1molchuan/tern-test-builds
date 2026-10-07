@@ -69,6 +69,9 @@
 //!   ([`Doc::menus`](crate::Doc::menus)): from its open context menu (which
 //!   then closes), else its menu bar, Dock or tray menu. `menu-close` dismisses
 //!   the open context menu.
+//! - `devtools [open|close]`: opens the devtools window
+//!   ([`stencil_devtools`]) on the main document as the document `devtools`
+//!   (so `target devtools` drives it and `shot` captures it), or closes it.
 //! - `a11y ACTION SELECTOR [VALUE]`: an assistive-technology action (AccessKit
 //!   [`Action`], [`A11Y_ACTIONS`]) on the first element matching `SELECTOR`
 //!   (one token: quote selectors with spaces), as a screen reader requests it:
@@ -430,6 +433,9 @@ pub enum Op {
 	Menu(String),
 	/// `menu-close`: dismiss the target document's context menu.
 	MenuClose,
+	/// `devtools [open|close]`: open the devtools on the main document (the
+	/// document `devtools`), or close them.
+	Devtools(bool),
 	/// `a11y ACTION SELECTOR [VALUE]`: an assistive-technology action on the
 	/// first element matching a CSS selector.
 	A11y {
@@ -586,6 +592,7 @@ impl Op {
 			Self::Target(_) => "target",
 			Self::Menu(_) => "menu",
 			Self::MenuClose => "menu-close",
+			Self::Devtools(_) => "devtools",
 			Self::A11y { .. } => "a11y",
 			Self::Drop { .. } => "drop",
 			Self::DragEnd(_) => "drag-end",
@@ -777,6 +784,15 @@ impl Op {
 				a.arity(0)?;
 				Self::MenuClose
 			},
+			"devtools" => match a.len() {
+				0 => Self::Devtools(true),
+				1 => match a.args[0].text.as_str() {
+					"open" => Self::Devtools(true),
+					"close" => Self::Devtools(false),
+					v => return Err(format!("devtools: expected open|close, got {v:?}")),
+				},
+				n => return Err(format!("devtools: expected at most 1 argument, got {n}")),
+			},
 			"a11y" => a11y(a)?,
 			"drop" => parse_drop(a)?,
 			"drag-end" => match a.len() {
@@ -869,7 +885,8 @@ impl fmt::Display for Op {
 				}
 				Ok(())
 			},
-			Self::FreezeAnims | Self::Thaw | Self::MenuClose => Ok(()),
+			Self::FreezeAnims | Self::Thaw | Self::MenuClose | Self::Devtools(true) => Ok(()),
+			Self::Devtools(false) => f.write_str(" close"),
 			Self::Wait(ms) | Self::MotionAt(ms) => write!(f, " {ms}"),
 			Self::WindowFocus(on)
 			| Self::ReduceMotion(on)

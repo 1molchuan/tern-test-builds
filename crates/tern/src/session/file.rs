@@ -267,7 +267,8 @@ pub struct ViewState {
 pub struct FileBlock {
 	/// The file shown.
 	pub file:       FileRef,
-	/// What it is, from its extension until its first bytes say.
+	/// What it is: its name's guess until its document settles it from the
+	/// content ([`Session::set_file_kind`]).
 	pub kind:       Kind,
 	/// How it is shown.
 	pub mode:       Mode,
@@ -886,15 +887,18 @@ impl Session {
 		}
 	}
 
-	/// Settles file block `id`'s kind from its content ([`Kind::sniff`]);
-	/// a changed kind switches to its default mode.
+	/// Shows file block `id` as `kind`: its document's settled kind
+	/// (`crate::view::file` keeps every block on it), or "Open as Text
+	/// Anyway". A changed kind keeps the block's mode when it still
+	/// applies, else takes the kind's default; content found binary always
+	/// shows its bytes (there is no text for the Text mode its name chose).
 	pub fn set_file_kind(&mut self, id: u64, kind: Kind) {
 		let rendered = self.settings.files.markdown_rendered;
 		if let Some(block) = self.pane_mut(id).and_then(Pane::file_mut)
 			&& block.kind != kind
 		{
 			block.kind = kind;
-			if !kind.modes(rendered).contains(&block.mode) {
+			if kind == Kind::Hex || !kind.modes(rendered).contains(&block.mode) {
 				block.mode = kind.default_mode(rendered);
 			}
 			self.touch();

@@ -3,7 +3,10 @@
 
 use std::rc::Rc;
 
-use super::timing::{Direction, Fill, Timing};
+use super::{
+	AnimPlayState,
+	timing::{Direction, Fill, Timing},
+};
 use crate::{
 	ComputedStyle,
 	css::{self, Property, TimingFunction, Value},
@@ -68,24 +71,32 @@ pub enum Kind {
 #[derive(Clone, Debug)]
 pub struct Effect {
 	/// Unique id (WAAPI [`super::AnimId`] value; creation order otherwise).
-	pub id:       u64,
+	pub id:         u64,
 	/// Owner.
-	pub kind:     Kind,
+	pub kind:       Kind,
 	/// Timing.
-	pub timing:   Timing,
+	pub timing:     Timing,
 	/// Property tracks sorted by property.
-	pub tracks:   Vec<Track>,
+	pub tracks:     Vec<Track>,
 	/// Timeline time at which local time is 0.
-	pub start:    f64,
+	pub start:      f64,
 	/// Frozen local time (paused or finished).
-	pub hold:     Option<f64>,
+	pub hold:       Option<f64>,
 	/// Paused (`pause()` / `animation-play-state: paused`).
-	pub paused:   bool,
+	pub paused:     bool,
 	/// The finish was processed (event sent, time frozen at the end).
-	pub finished: bool,
+	pub finished:   bool,
 	/// Animation ticks left before the clock starts from `hold`
 	/// ([`crate::Document::anim_defer_start`]); 0 once started.
-	pub pending:  u8,
+	pub pending:    u8,
+	/// Played or paused through the API ([`crate::Document::anim_pause`]
+	/// and friends): `animation-play-state` no longer applies (CSS
+	/// Animations 2 §"The `CSSAnimation` interface").
+	pub controlled: bool,
+	/// A CSS animation canceled through the API: it stays idle (neither
+	/// sampled nor advancing) until its `animation-name` goes, or the API
+	/// plays, pauses or seeks it again.
+	pub canceled:   bool,
 }
 
 impl Effect {
@@ -101,6 +112,8 @@ impl Effect {
 			paused: false,
 			finished: false,
 			pending: 0,
+			controlled: false,
+			canceled: false,
 		}
 	}
 
@@ -145,6 +158,28 @@ impl Effect {
 		self.hold.unwrap_or(now - self.start)
 	}
 
+	/// The play state at `now`.
+	pub fn play_state(&self, now: f64) -> AnimPlayState {
+		if self.paused {
+			AnimPlayState::Paused
+		} else if self.finished || self.local(now) >= self.timing.end_time() {
+			AnimPlayState::Finished
+		} else {
+			AnimPlayState::Running
+		}
+	}
+
+	/// Current time at `now` (delay included): frozen while paused, clamped
+	/// to the end once finished.
+	pub fn current_time(&self, now: f64) -> f64 {
+		let t = self.local(now);
+		if self.paused {
+			t
+		} else {
+			t.min(self.timing.end_time())
+		}
+	}
+
 	/// Eased iteration progress at `now`, `None` when not in effect.
 	pub fn progress(&self, now: f64) -> Option<f64> {
 		self.timing.progress(self.local(now))
@@ -152,7 +187,7 @@ impl Effect {
 
 	/// Whether time still advances the effect (needs frames).
 	pub const fn running(&self) -> bool {
-		!self.paused && !self.finished
+		!self.paused && !self.finished && !self.canceled
 	}
 
 	/// Timeline time of the effect's next value change after `now`: until
@@ -425,7 +460,7 @@ fn sample_with(
 	progress: impl Fn(&Effect) -> Option<f64>,
 ) {
 	let zoom = base.zoom();
-	for effect in effects {
+	for effect in effects.iter().filter(|e| !e.canceled) {
 		let Some(p) = progress(effect) else {
 			continue;
 		};

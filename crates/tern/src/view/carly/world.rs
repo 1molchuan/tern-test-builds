@@ -214,7 +214,7 @@ pub enum Phase {
 
 /// A JSON value at the end of a line: the words as written, even unquoted
 /// (`carly tool arrange {"rest":"keep"}`); none read as `{}`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Json(pub Value);
 
 impl FromStr for Json {

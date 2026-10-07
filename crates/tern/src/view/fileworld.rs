@@ -293,7 +293,7 @@ impl ViewMode {
 /// The file `file open` opens: absolute as is, else a committed fixture in
 /// [`FIXTURES`] when one has that name, else a [`Fixture`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OpenPath(pub PathBuf);
+pub struct OpenPath(pub Fixture);
 
 impl FromStr for OpenPath {
 	type Err = String;
@@ -304,16 +304,16 @@ impl FromStr for OpenPath {
 		{
 			let committed = root.join(FIXTURES).join(spec);
 			if committed.exists() {
-				return Ok(Self(committed));
+				return Ok(Self(Fixture::resolved(spec.to_owned(), committed)));
 			}
 		}
-		spec.parse::<Fixture>().map(|fixture| Self(fixture.0))
+		spec.parse().map(Self)
 	}
 }
 
 impl fmt::Display for OpenPath {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		write!(f, "{}", self.0.display())
+		self.0.fmt(f)
 	}
 }
 
@@ -522,7 +522,7 @@ impl File {
 		let loaded = Settle::Until { done: settled, then: SETTLED_MS };
 		match self {
 			Self::Open { path, how, at, nowait } => {
-				open(app, &path.0, *how, *at)?;
+				open(app, path.0.path(), *how, *at)?;
 				return Ok(if *nowait { Settle::NONE } else { loaded });
 			},
 			Self::Scratch { name, how, nowait } => {

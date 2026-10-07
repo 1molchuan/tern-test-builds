@@ -132,10 +132,13 @@ pub fn update<'k>(
 					effect.hold = None;
 				}
 			}
-			if paused {
-				effect.pause(now);
-			} else {
-				effect.resume(now);
+			// The API's play state wins over `animation-play-state`.
+			if !effect.controlled {
+				if paused {
+					effect.pause(now);
+				} else {
+					effect.resume(now);
+				}
 			}
 			anim.effects.push(effect);
 		} else if let Some(kf) = keyframes(name) {

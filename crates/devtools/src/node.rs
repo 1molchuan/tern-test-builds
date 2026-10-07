@@ -1,0 +1,50 @@
+//! How the devtools name inspected nodes: `div#root.panel.on` in labels,
+//! breadcrumbs, console links and the highlight's tag.
+
+use stencil_ui::{Document, NodeId, NodeKind, css::PseudoElement};
+
+/// Classes [`describe`] lists before it elides the rest with `…`.
+const CLASSES: usize = 4;
+
+/// `tag#id.class…` for an element (at most [`CLASSES`] classes), `#text`
+/// for a text node, `::before`-style names for pseudo-element boxes, and
+/// `(gone)` for a removed node.
+pub fn describe(doc: &Document, node: NodeId) -> String {
+	if !doc.contains(node) {
+		return "(gone)".to_owned();
+	}
+	let n = doc.node(node);
+	if let Some(pseudo) = n.pseudo {
+		return pseudo_name(pseudo).to_owned();
+	}
+	let tag = match &n.kind {
+		NodeKind::Text(_) => return "#text".to_owned(),
+		NodeKind::Element(tag) => tag.name(),
+	};
+	let mut out = String::from(tag);
+	if let Some(id) = doc.attr(node, "id").and_then(|v| v.text()) {
+		out.push('#');
+		out.push_str(&id);
+	}
+	for (i, class) in n.classes.iter().enumerate() {
+		if i == CLASSES {
+			out.push('…');
+			break;
+		}
+		out.push('.');
+		out.push_str(&class.text());
+	}
+	out
+}
+
+/// `::before`, `::after`, … as CSS spells the pseudo-element.
+pub const fn pseudo_name(pseudo: PseudoElement) -> &'static str {
+	match pseudo {
+		PseudoElement::Before => "::before",
+		PseudoElement::After => "::after",
+		PseudoElement::Placeholder => "::placeholder",
+		PseudoElement::Selection => "::selection",
+		PseudoElement::Marker => "::marker",
+		PseudoElement::WebkitScrollbar => "::-webkit-scrollbar",
+	}
+}

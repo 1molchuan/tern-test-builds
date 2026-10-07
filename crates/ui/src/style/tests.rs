@@ -106,7 +106,7 @@ fn sheets_replace_and_drop() {
 	assert!(
 		doc.sheets()
 			.iter()
-			.any(|(name, rules)| *name == "patch.css" && *rules == 1),
+			.any(|s| s.name == "patch.css" && s.rules == 1 && s.source == ".a{color:rgb(2,0,0)}"),
 		"the patch is listed with its rule"
 	);
 
@@ -144,7 +144,7 @@ fn later_sheets_win_ties_wherever_their_rules_sit() {
 	// Restyling a sheet keeps its place: the first sheet still loses.
 	doc.replace_sheet("first.css", ".a{color:rgb(3,0,0)}");
 	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 2);
-	let names: Vec<_> = doc.sheets().into_iter().map(|(name, _)| name).collect();
+	let names: Vec<_> = doc.sheets().into_iter().map(|s| s.name).collect();
 	assert_eq!(names, ["ua.css", "first.css", "second.css", "third.css"]);
 
 	// A new name goes after every sheet, and specificity still comes first.

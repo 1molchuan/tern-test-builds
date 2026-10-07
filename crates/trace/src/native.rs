@@ -8,7 +8,7 @@ use tracing::level_filters::LevelFilter;
 use tracing_log::AsLog;
 use tracing_subscriber::{Layer, filter::Targets, fmt, layer::SubscriberExt};
 
-use crate::{Config, LOG_DEFAULT, STDERR_DEFAULT, custom, dependency_level, file, profile};
+use crate::{Config, LOG_DEFAULT, STDERR_DEFAULT, custom, dependency_level, file, profile, ring};
 
 /// Where this process writes its log and profiles, and the name its files
 /// take ([`Config`]'s role); set once [`install`] ran.
@@ -49,6 +49,7 @@ pub fn install(config: Config<'_>) {
 		.clone()
 		.unwrap_or_else(|| LOG_DEFAULT.parse().expect("the default directives parse"));
 	let stderr_filter = directives.unwrap_or_else(|| Targets::new().with_default(STDERR_DEFAULT));
+	let ring_filter = log_filter.clone();
 	let dir = std::env::var_os("STENCIL_LOG_DIR")
 		.filter(|dir| !dir.is_empty())
 		.map(PathBuf::from)
@@ -83,7 +84,8 @@ pub fn install(config: Config<'_>) {
 	let subscriber = tracing_subscriber::registry()
 		.with(log_layer)
 		.with(stderr_layer)
-		.with(profile::layer());
+		.with(profile::layer())
+		.with(ring::layer().with_filter(ring_filter));
 	if tracing::subscriber::set_global_default(subscriber).is_err() {
 		return;
 	}

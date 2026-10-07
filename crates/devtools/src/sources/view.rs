@@ -1,0 +1,852 @@
+//! The Sources panel.
+//!
+//! A navigator (Page ▸ user agent / Kit / App / `DevTools` sheets,
+//! Snippets) sits beside tabbed editors. Sheet edits apply to
+//! the inspected document 300 ms after typing stops and on ⌘S, which also
+//! writes the sheet's source file when one was found on disk; snippets run
+//! in the console (⌘⏎).
+//!
+//! ```text
+//! ┌ tree pane ──────┬ tabs: theme.css ● × │ Snippet #1 × ──────────────┐
+//! │ ▾ Page          ├ path · status ───────── Run Rename Delete ⌖ Save ┤
+//! │   ▸ user agent  │ 1  :root {                                       │
+//! │   ▾ Kit         │ 2  	--accent: …                                │
+//! │ ▾ Snippets      │                                                  │
+//! │ [+ New snippet] │                                                  │
+//! └─────────────────┴──────────────────────────────────────────────────┘
+//! ```
+//!
+//! Keys: ⌘S apply and save, ⌘W close the tab, ⌘⏎ run the snippet.
+
+use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
+
+use parking_lot::Mutex;
+use stencil_editor::{CodeView, Diagnostic, Document, FileMeta, Kind, Layout, Waker};
+use stencil_icons::Icon;
+use stencil_kit::{Split, Tree, TreeItem, TreePane, TreePaneHandle};
+use stencil_textbuf::{Rope, encoding};
+use stencil_ui::{Component, EditContext, Event, EventKind, Key as UiKey, NodeId, Tag, TimerId, Ui, ui};
+
+use super::{
+	Group, Request, changes,
+	disk::Finder,
+	editor::{File, Key, command},
+};
+use crate::{
+	Wake, console,
+	link::{DrawerTab, Request as LinkRequest, Tab},
+	view::{Devtools, Effect, Hosts},
+};
+
+/// Typing pause before an edit applies to the inspected document.
+const APPLY_MS: f64 = 300.0;
+
+/// A Luau snippet, kept in memory for the session.
+#[derive(Clone, Debug)]
+pub(super) struct Snippet {
+	/// Its number (stable id).
+	pub n:    u32,
+	/// Its name.
+	pub name: String,
+	/// Its text as last saved or closed.
+	pub text: String,
+}
+
+/// Where a sheet's source file stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Lookup {
+	/// Being looked for.
+	Searching,
+	/// Found (unique file with the original text).
+	Found(PathBuf),
+	/// None or several matched.
+	Missing,
+}
+
+/// The mounted Sources panel.
+pub struct Panel {
+	/// Its root element.
+	pub root:            NodeId,
+	/// The navigator.
+	tree:                TreePaneHandle,
+	/// The tab strip.
+	tabs:                NodeId,
+	/// The header above the editor.
+	head:                NodeId,
+	/// The header's path.
+	path:                NodeId,
+	/// The header's status note.
+	status:              NodeId,
+	/// The snippet name field (while renaming).
+	rename:              NodeId,
+	/// Holds one pane per open file.
+	body:                NodeId,
+	/// Shown with no file open.
+	empty:               NodeId,
+	/// Open tabs.
+	pub(super) files:    Vec<File>,
+	/// The active tab.
+	active:              Option<usize>,
+	/// The next editor id.
+	next_id:             u64,
+	/// Snippets.
+	pub(super) snippets: Vec<Snippet>,
+	/// The next snippet number.
+	next_snippet:        u32,
+	/// The model version last rendered.
+	seen:                u64,
+	/// The model version the navigator shows.
+	tree_seen:           Option<u64>,
+	/// The snippets changed since the navigator last showed them.
+	snippets_dirty:      bool,
+	/// Source files by sheet.
+	paths:               HashMap<String, Lookup>,
+	/// The source-file worker.
+	finder:              Finder,
+	/// The code views' waker (forwards to the window's once it is known).
+	pub(super) waker:    Waker,
+	/// The window's wake, once set.
+	wake:                Arc<Mutex<Option<Wake>>>,
+	/// The pending live apply.
+	timer:               Option<TimerId>,
+	/// A reveal waiting for its sheet to be published.
+	pending:             Option<(String, u32, u32)>,
+	/// The Changes drawer.
+	pub(super) changes:  changes::Drawer,
+}
+
+impl Panel {
+	/// Mounts the panel into its host and the Changes drawer into its pane.
+	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+		if !ui.sheets().iter().any(|s| s.name == "editor.css") {
+			let editor: Vec<_> = stencil_editor::SHEETS
+				.iter()
+				.copied()
+				.filter(|&(name, _)| name == "editor.css")
+				.collect();
+			stencil_kit::add_sheets(ui, &editor);
+		}
+		let root = ui.create(Tag::Div);
+		ui.add_class(root, "dt-sources");
+		ui.append(hosts.panel(Tab::Sources), root);
+		let split = Component::mount(
+			Split::<Devtools>::default()
+				.fraction(0.22)
+				.min(160.0, 320.0)
+				.label("Resize navigator"),
+			ui,
+			root,
+		);
+		let tree = Component::mount(
+			TreePane::<Devtools>::default().placeholder("Filter sources").tree(
+				Tree::default()
+					.label("Sources")
+					.on_select(|dt: &mut Devtools, id: &str| select(dt, id))
+					.on_activate(|dt: &mut Devtools, id: &str| {
+						select(dt, id);
+						focus_active(dt);
+					}),
+			),
+			ui,
+			split.first,
+		);
+		ui!(ui, tree.foot =>
+			<button class="dt-src-new" title="New snippet" aria-label="New snippet"
+				on:click={|dt: &mut Devtools, _| new_snippet(dt)}><i:plus/><span>"New snippet"</span></button>
+		);
+		let r = ui!(ui, split.second =>
+			<div class="dt-src-main">
+				<div ref=tabs class="dt-src-tabs" role="tablist" aria-label="Open files"/>
+				<div ref=head class="dt-src-head">
+					<span ref=path class="dt-src-path"/>
+					<input ref=rename class="dt-src-rename" aria-label="Snippet name" spellcheck="false"/>
+					<span ref=status class="dt-src-status" role="status"/>
+					<span class="dt-fill"/>
+					<button class="dt-tool sm dt-src-run" title="Run snippet  ⌘⏎" aria-label="Run snippet"
+						on:click={|dt: &mut Devtools, _| run(dt)}><i:play/></button>
+					<button class="dt-tool sm dt-src-ren" title="Rename snippet" aria-label="Rename snippet"
+						on:click={|dt: &mut Devtools, _| start_rename(dt)}><i:type/></button>
+					<button class="dt-tool sm dt-src-del" title="Delete snippet" aria-label="Delete snippet"
+						on:click={|dt: &mut Devtools, _| delete_snippet(dt)}><i:trash/></button>
+					<button class="dt-tool sm dt-src-reveal" title="Reveal in Finder" aria-label="Reveal in Finder"
+						on:click={|dt: &mut Devtools, _| reveal_in_finder(dt)}><i:folder-open/></button>
+					<button class="dt-tool sm dt-src-save" title="Save  ⌘S" aria-label="Save"
+						on:click={|dt: &mut Devtools, _| save(dt)}><i:save/></button>
+				</div>
+				<div ref=body class="dt-src-body"/>
+				<div ref=empty class="dt-src-empty">
+					<p class="dt-src-empty-title">"No file open"</p>
+					<p>"Pick a stylesheet or a snippet in the navigator. Edits apply to the page as you type; ⌘S saves them to the source file."</p>
+				</div>
+			</div>
+		);
+		ui.on(r.rename, EventKind::KeyDown, |dt: &mut Devtools, ev| rename_key(dt, ev));
+		ui.on(r.rename, EventKind::Blur, |dt: &mut Devtools, _| finish_rename(dt, true));
+		ui.on(root, EventKind::KeyDown, |dt: &mut Devtools, ev| key(dt, ev));
+		let changes = changes::Drawer::mount(ui, hosts.drawer(DrawerTab::Changes));
+		let wake: Arc<Mutex<Option<Wake>>> = Arc::new(Mutex::new(None));
+		let slot = Arc::clone(&wake);
+		let waker: Waker = Arc::new(move || {
+			if let Some(wake) = slot.lock().as_ref() {
+				wake();
+			}
+		});
+		Self {
+			root,
+			tree,
+			tabs: r.tabs,
+			head: r.head,
+			path: r.path,
+			status: r.status,
+			rename: r.rename,
+			body: r.body,
+			empty: r.empty,
+			files: Vec::new(),
+			active: None,
+			next_id: 1,
+			snippets: Vec::new(),
+			next_snippet: 1,
+			seen: u64::MAX,
+			tree_seen: None,
+			snippets_dirty: true,
+			paths: HashMap::new(),
+			finder: Finder::default(),
+			waker,
+			wake,
+			timer: None,
+			pending: None,
+			changes,
+		}
+	}
+
+	/// Renders what the agent published: open editors follow their sheets,
+	/// the navigator (while shown), source-file answers, the Changes drawer.
+	pub fn render(dt: &mut Devtools) {
+		if dt.panels.sources.wake.lock().is_none() {
+			let wake = dt.link.borrow().wake_front.clone();
+			*dt.panels.sources.wake.lock() = wake;
+		}
+		let found = dt.panels.sources.finder.drain();
+		let any_found = !found.is_empty();
+		for (name, path) in found {
+			let lookup = path.map_or(Lookup::Missing, Lookup::Found);
+			dt.panels.sources.paths.insert(name, lookup);
+		}
+		let version = dt.model().sources.version;
+		if dt.panels.sources.seen != version {
+			dt.panels.sources.seen = version;
+			sync_files(dt);
+			if let Some((sheet, line, column)) = dt.panels.sources.pending.take() {
+				reveal(dt, &sheet, line, column);
+			}
+		}
+		let view = dt.view();
+		if view.tab == Tab::Sources
+			&& (dt.panels.sources.tree_seen != Some(version) || dt.panels.sources.snippets_dirty)
+		{
+			render_tree(dt);
+		}
+		if any_found {
+			render_head(dt);
+		}
+		changes::render(dt);
+	}
+}
+
+/// Advances the active editor (caret blink, highlighting, layout, a pending
+/// go-to). Returns whether it needs a frame on every refresh.
+pub(crate) fn tick(dt: &mut Devtools, now: f64) -> bool {
+	if dt.view().tab != Tab::Sources {
+		return false;
+	}
+	let Devtools { ui, panels, .. } = dt;
+	let p = &mut panels.sources;
+	let Some(file) = p.active.and_then(|i| p.files.get_mut(i)) else {
+		return false;
+	};
+	let busy = file.view.tick(ui, &mut file.doc, now, true);
+	if file.view.laid_out()
+		&& let Some((line, column)) = file.goto.take()
+	{
+		file.view.goto(ui, &file.doc, line as usize, Some(column));
+	}
+	busy
+}
+
+/// Opens sheet `sheet` at `line` and `column` (1-based) with a brief line
+/// flash; waits for the sheet when the agent has not published it yet.
+pub fn reveal(dt: &mut Devtools, sheet: &str, line: u32, column: u32) {
+	let Some(i) = open(dt, Key::Sheet(sheet.to_owned())) else {
+		dt.panels.sources.pending = Some((sheet.to_owned(), line, column));
+		return;
+	};
+	let Devtools { ui, panels, .. } = dt;
+	let file = &mut panels.sources.files[i];
+	if file.view.laid_out() {
+		file.view.goto(ui, &file.doc, line as usize, Some(column));
+	} else {
+		file.goto = Some((line, column));
+	}
+	file.view.focus(ui);
+}
+
+/// The navigator selected item `id`: opens a sheet or snippet.
+fn select(dt: &mut Devtools, id: &str) {
+	if let Some(key) = Key::from_item(id) {
+		open(dt, key);
+	}
+}
+
+/// Opens (or switches to) `key`'s tab; returns its index, `None` when the
+/// sheet or snippet does not exist.
+fn open(dt: &mut Devtools, key: Key) -> Option<usize> {
+	if let Some(i) = dt.panels.sources.files.iter().position(|f| f.key == key) {
+		activate(dt, i);
+		return Some(i);
+	}
+	let (text, read_only, label, language) = match &key {
+		Key::Sheet(name) => {
+			let model = dt.model();
+			let sheet = model.sources.sheet(name)?;
+			(Rc::clone(&sheet.source), sheet.read_only(), name.clone(), "css")
+		},
+		Key::Snippet(n) => {
+			let snippet = dt.panels.sources.snippets.iter().find(|s| s.n == *n)?;
+			(Rc::from(snippet.text.as_str()), false, snippet.name.clone(), "lua")
+		},
+	};
+	let Devtools { ui, panels, .. } = dt;
+	let p = &mut panels.sources;
+	let size = u64::try_from(text.len()).unwrap_or(u64::MAX);
+	let mut meta = FileMeta::new(label.clone(), Kind::Code, size, encoding::Meta::default(), false);
+	meta.language = Some(language.to_owned());
+	if read_only {
+		meta.read_only = Some(String::from("The user-agent stylesheet is read-only"));
+	}
+	let doc = Document::new(Rope::from(&*text), meta, &p.waker);
+	let id = p.next_id;
+	p.next_id += 1;
+	let pane = ui.create(Tag::Div);
+	ui.add_class(pane, "dt-src-pane");
+	ui.append(p.body, pane);
+	let mut view = CodeView::mount(ui, pane, id, 0, Layout::Block);
+	let editor = view.root();
+	ui.set_edit_context(editor, Some(EditContext { multiline: true, read_only }));
+	let name = if read_only { format!("{label} (read-only)") } else { label.clone() };
+	ui.set_attr(editor, "aria-label", name);
+	view.set_line_numbers(ui, true);
+	view.set_range(ui, &doc, 0..doc.text.len());
+	let item = key.item_id();
+	let r = ui!(ui, p.tabs =>
+		<div class="dt-src-tab" role="tab" tabindex="0" aria-selected="false" data-id={item}>
+			<span ref=label class="dt-src-tab-label">{label.as_str()}</span>
+			<button ref=close class="dt-src-tab-x" title="Close  ⌘W"><i:x/></button>
+		</div>
+	);
+	ui.set_attr(r.root, "aria-label", label.clone());
+	ui.set_attr(r.close, "aria-label", format!("Close {label}"));
+	ui.on(r.root, EventKind::Click, move |dt: &mut Devtools, _| {
+		if let Some(i) = dt.panels.sources.files.iter().position(|f| f.id == id) {
+			activate(dt, i);
+		}
+	});
+	ui.on(r.close, EventKind::Click, move |dt: &mut Devtools, ev| {
+		ev.stop();
+		if let Some(i) = dt.panels.sources.files.iter().position(|f| f.id == id) {
+			close(dt, i);
+		}
+	});
+	let version = doc.version;
+	let shown = matches!(key, Key::Sheet(_)).then_some(text);
+	p.files.push(File {
+		key,
+		id,
+		view,
+		doc,
+		tab: r.root,
+		label: r.label,
+		close: r.close,
+		pane,
+		applied: version,
+		saved: version,
+		shown,
+		errors: Vec::new(),
+		goto: None,
+	});
+	let i = p.files.len() - 1;
+	sync_errors(dt, i);
+	activate(dt, i);
+	Some(i)
+}
+
+/// Makes tab `i` the active one.
+fn activate(dt: &mut Devtools, i: usize) {
+	let Devtools { ui, panels, .. } = dt;
+	let p = &mut panels.sources;
+	p.active = Some(i);
+	for (j, f) in p.files.iter().enumerate() {
+		let on = i == j;
+		ui.toggle_class(f.pane, "on", on);
+		ui.toggle_class(f.tab, "on", on);
+		ui.set_attr(f.tab, "aria-selected", if on { "true" } else { "false" });
+	}
+	ui.toggle_class(p.empty, "hidden", true);
+	let item = p.files[i].key.item_id();
+	if p.tree.tree.selected(ui).as_deref() != Some(item.as_str()) {
+		p.tree.tree.select(ui, Some(&item));
+	}
+	if let Key::Sheet(name) = p.files[i].key.clone()
+		&& !p.paths.contains_key(&name)
+	{
+		let text = {
+			let model = dt.link.borrow();
+			model
+				.model
+				.sources
+				.sheet(&name)
+				.filter(|s| !s.read_only())
+				.map(|s| Rc::clone(s.original.as_ref().unwrap_or(&s.source)))
+		};
+		let p = &mut dt.panels.sources;
+		if let Some(text) = text {
+			p.paths.insert(name.clone(), Lookup::Searching);
+			let wake = p.wake.lock().clone();
+			p.finder.find(name, text, wake);
+		} else {
+			p.paths.insert(name, Lookup::Missing);
+		}
+	}
+	render_head(dt);
+}
+
+/// Focuses the active editor.
+fn focus_active(dt: &mut Devtools) {
+	let Devtools { ui, panels, .. } = dt;
+	let p = &mut panels.sources;
+	if let Some(file) = p.active.and_then(|i| p.files.get_mut(i)) {
+		file.view.focus(ui);
+	}
+}
+
+/// Closes tab `i`, applying its pending edit (a snippet keeps its text).
+fn close(dt: &mut Devtools, i: usize) {
+	apply_pending(dt);
+	let Devtools { ui, panels, .. } = dt;
+	let p = &mut panels.sources;
+	let file = p.files.remove(i);
+	if let Key::Snippet(n) = file.key
+		&& let Some(snippet) = p.snippets.iter_mut().find(|s| s.n == n)
+	{
+		snippet.text = file.doc.text.to_string();
+	}
+	ui.remove(file.pane);
+	ui.remove(file.tab);
+	p.active = match p.active {
+		_ if p.files.is_empty() => None,
+		Some(a) if a > i => Some(a - 1),
+		Some(a) if a == i => Some(i.min(p.files.len() - 1)),
+		other => other,
+	};
+	if let Some(a) = p.active {
+		activate(dt, a);
+	} else {
+		let p = &mut dt.panels.sources;
+		dt.ui.toggle_class(p.empty, "hidden", false);
+		p.tree.tree.select(&mut dt.ui, None);
+		render_head(dt);
+	}
+}
+
+/// Closes the active tab (⌘W).
+pub(super) fn close_active(dt: &mut Devtools) {
+	if let Some(i) = dt.panels.sources.active {
+		close(dt, i);
+	}
+}
+
+/// A view's document changed: schedule the live apply, mark the tab.
+pub(super) fn edited(dt: &mut Devtools, id: u64) {
+	let Some(i) = dt.panels.sources.files.iter().position(|f| f.id == id) else {
+		return;
+	};
+	if matches!(dt.panels.sources.files[i].key, Key::Sheet(_)) {
+		if let Some(timer) = dt.panels.sources.timer.take() {
+			dt.ui.cancel_timer(timer);
+		}
+		let timer = dt.ui.after(APPLY_MS, |dt: &mut Devtools| {
+			dt.panels.sources.timer = None;
+			apply_pending(dt);
+		});
+		dt.panels.sources.timer = Some(timer);
+	}
+	mark_tab(dt, i);
+}
+
+/// Sends every sheet edit not yet applied to the agent.
+pub(super) fn apply_pending(dt: &mut Devtools) {
+	if let Some(timer) = dt.panels.sources.timer.take() {
+		dt.ui.cancel_timer(timer);
+	}
+	let mut sends = Vec::new();
+	for file in &mut dt.panels.sources.files {
+		if let Key::Sheet(name) = &file.key
+			&& file.doc.version != file.applied
+			&& !file.doc.read_only()
+		{
+			file.applied = file.doc.version;
+			sends.push(Request::Apply { sheet: name.clone(), source: file.doc.text.to_string() });
+		}
+	}
+	for request in sends {
+		dt.send(LinkRequest::Sources(request));
+	}
+}
+
+/// Follows the published sheets: an open sheet without local edits takes
+/// the agent's text (a revert, a Styles edit); parse errors become
+/// diagnostics.
+fn sync_files(dt: &mut Devtools) {
+	for i in 0..dt.panels.sources.files.len() {
+		let Key::Sheet(name) = dt.panels.sources.files[i].key.clone() else {
+			continue;
+		};
+		let sheet = dt
+			.model()
+			.sources
+			.sheet(&name)
+			.map(|s| (Rc::clone(&s.source), s.original.is_none()));
+		let Some((source, unedited)) = sheet else {
+			continue;
+		};
+		let Devtools { ui, panels, .. } = dt;
+		let file = &mut panels.sources.files[i];
+		if file.shown.as_ref().is_none_or(|s| !Rc::ptr_eq(s, &source)) {
+			let idle = file.doc.version == file.applied;
+			if idle && file.doc.text != *source {
+				file.doc.reset(Rope::from(&*source));
+				file.applied = file.doc.version;
+				if unedited {
+					file.saved = file.doc.version;
+				}
+				file.view.show(ui, &file.doc);
+			}
+			file.shown = Some(source);
+		}
+		sync_errors(dt, i);
+		mark_tab(dt, i);
+	}
+}
+
+/// Shows the published parse errors of tab `i`'s sheet as diagnostics.
+fn sync_errors(dt: &mut Devtools, i: usize) {
+	let Key::Sheet(name) = &dt.panels.sources.files[i].key else {
+		return;
+	};
+	let errors: Vec<_> = dt
+		.model()
+		.sources
+		.errors
+		.iter()
+		.filter(|e| &e.sheet == name)
+		.cloned()
+		.collect();
+	let Devtools { ui, panels, .. } = dt;
+	let file = &mut panels.sources.files[i];
+	if file.errors == errors {
+		return;
+	}
+	let text = &file.doc.text;
+	let list = errors
+		.iter()
+		.map(|e| {
+			let line = usize::try_from(e.line.saturating_sub(1))
+				.unwrap_or(0)
+				.min(text.len_lines().saturating_sub(1));
+			let range = text.line_range(line);
+			let column = usize::try_from(e.column.saturating_sub(1)).unwrap_or(0);
+			let at = (range.start + column).min(range.end);
+			Diagnostic::error(at..range.end.max(at), e.message.clone())
+		})
+		.collect();
+	file.view.set_diagnostics(ui, &file.doc, list);
+	file.errors = errors;
+}
+
+/// Updates tab `i`'s unsaved marker.
+fn mark_tab(dt: &mut Devtools, i: usize) {
+	let Devtools { ui, panels, .. } = dt;
+	let file = &panels.sources.files[i];
+	let dirty = file.dirty();
+	ui.toggle_class(file.tab, "dirty", dirty);
+	let label = ui.text_content(file.label);
+	let name = if dirty { format!("{label}, unsaved changes") } else { label };
+	ui.set_attr(file.tab, "aria-label", name);
+}
+
+/// Applies the active sheet now and writes it to its source file; a
+/// snippet keeps its text for the session (⌘S).
+pub(super) fn save(dt: &mut Devtools) {
+	apply_pending(dt);
+	let Some(i) = dt.panels.sources.active else {
+		return;
+	};
+	let p = &mut dt.panels.sources;
+	let file = &mut p.files[i];
+	let note = match &file.key {
+		Key::Snippet(n) => {
+			if let Some(snippet) = p.snippets.iter_mut().find(|s| s.n == *n) {
+				snippet.text = file.doc.text.to_string();
+			}
+			file.saved = file.doc.version;
+			String::from("Kept for this session")
+		},
+		Key::Sheet(_) if file.doc.read_only() => String::from("Read-only"),
+		Key::Sheet(name) => match p.paths.get(name) {
+			Some(Lookup::Found(path)) => match std::fs::write(path, file.doc.text.to_string()) {
+				Ok(()) => {
+					file.saved = file.doc.version;
+					String::from("Saved")
+				},
+				Err(err) => {
+					tracing::warn!(path = %path.display(), %err, "devtools could not save a sheet");
+					format!("Could not save: {err}")
+				},
+			},
+			Some(Lookup::Searching) => String::from("Applied · still looking for the source file"),
+			_ => String::from("Applied to the page · no source file on disk"),
+		},
+	};
+	let status = p.status;
+	dt.ui.set_text(status, &note);
+	mark_tab(dt, i);
+}
+
+/// Shows the active sheet's source file in Finder.
+pub(super) fn reveal_in_finder(dt: &mut Devtools) {
+	let p = &dt.panels.sources;
+	let Some(Key::Sheet(name)) = p.active.map(|i| &p.files[i].key) else {
+		return;
+	};
+	if let Some(Lookup::Found(path)) = p.paths.get(name) {
+		let path = path.clone();
+		dt.effect(Effect::Reveal(path));
+	}
+}
+
+/// Header: what the active tab is, where it lives, which actions apply.
+fn render_head(dt: &mut Devtools) {
+	let Devtools { ui, panels, .. } = dt;
+	let p = &panels.sources;
+	let key = p.active.map(|i| p.files[i].key.clone());
+	let read_only = p.active.is_some_and(|i| p.files[i].doc.read_only());
+	let (path, found) = match &key {
+		None => (String::new(), false),
+		Some(Key::Snippet(_)) => (String::from("Snippet · Luau, kept in memory for this session"), false),
+		Some(Key::Sheet(name)) if read_only => {
+			(format!("{name} · user-agent stylesheet, read-only"), false)
+		},
+		Some(Key::Sheet(name)) => match p.paths.get(name) {
+			Some(Lookup::Found(path)) => (path.display().to_string(), true),
+			Some(Lookup::Searching) => (format!("{name} · looking for the source file…"), false),
+			_ => (format!("{name} · no source file on disk"), false),
+		},
+	};
+	ui.set_text(p.path, &path);
+	ui.set_attr(p.path, "title", path);
+	ui.set_text(p.status, "");
+	let head = p.head;
+	ui.toggle_class(head, "hidden", key.is_none());
+	ui.toggle_class(head, "snippet", matches!(key, Some(Key::Snippet(_))));
+	ui.toggle_class(head, "sheet", matches!(key, Some(Key::Sheet(_))) && !read_only);
+	ui.toggle_class(head, "found", found);
+}
+
+/// The navigator's items: Page ▸ groups ▸ sheets, Snippets ▸ snippets.
+fn render_tree(dt: &mut Devtools) {
+	let version = dt.model().sources.version;
+	let items = {
+		let model = dt.model();
+		let groups = Group::ALL
+			.iter()
+			.filter_map(|&group| {
+				let leaves: Vec<_> = model
+					.sources
+					.sheets
+					.iter()
+					.filter(|s| s.group == group)
+					.map(|s| {
+						let item = TreeItem::new(Key::Sheet(s.name.clone()).item_id(), s.name.clone())
+							.icon(Icon::FileCode);
+						if s.original.is_some() { item.meta("●") } else { item }
+					})
+					.collect();
+				let open = group != Group::UserAgent;
+				(!leaves.is_empty()).then(|| {
+					TreeItem::new(format!("group:{}", group_key(group)), group.label())
+						.icon(Icon::Folder)
+						.open(open)
+						.children(leaves)
+				})
+			})
+			.collect();
+		let snippets = dt
+			.panels
+			.sources
+			.snippets
+			.iter()
+			.map(|s| TreeItem::new(Key::Snippet(s.n).item_id(), s.name.clone()).icon(Icon::Code))
+			.collect();
+		vec![
+			TreeItem::section("page", "Page").children(groups),
+			TreeItem::section("snippets", "Snippets").spaced().children(snippets),
+		]
+	};
+	let p = &mut dt.panels.sources;
+	p.tree.tree.set_items(&mut dt.ui, &items);
+	p.tree_seen = Some(version);
+	p.snippets_dirty = false;
+}
+
+/// The navigator id part of `group`.
+const fn group_key(group: Group) -> &'static str {
+	match group {
+		Group::UserAgent => "ua",
+		Group::Kit => "kit",
+		Group::App => "app",
+		Group::Devtools => "devtools",
+	}
+}
+
+/// Creates a snippet and opens it.
+pub(super) fn new_snippet(dt: &mut Devtools) {
+	let p = &mut dt.panels.sources;
+	let n = p.next_snippet;
+	p.next_snippet += 1;
+	p.snippets.push(Snippet {
+		n,
+		name: format!("Snippet #{n}"),
+		text: String::from("-- Luau, run against the inspected document (⌘⏎)\n"),
+	});
+	p.snippets_dirty = true;
+	render_tree(dt);
+	if open(dt, Key::Snippet(n)).is_some() {
+		focus_active(dt);
+	}
+}
+
+/// The active snippet's number.
+fn active_snippet(dt: &Devtools) -> Option<(usize, u32)> {
+	let p = &dt.panels.sources;
+	let i = p.active?;
+	match p.files[i].key {
+		Key::Snippet(n) => Some((i, n)),
+		Key::Sheet(_) => None,
+	}
+}
+
+/// Runs the active snippet in the console and opens the console drawer
+/// (⌘⏎).
+pub(super) fn run(dt: &mut Devtools) {
+	let Some((i, _)) = active_snippet(dt) else {
+		return;
+	};
+	let code = dt.panels.sources.files[i].doc.text.to_string();
+	dt.send(LinkRequest::Console(console::Request::Eval(code)));
+	dt.show_drawer(Some(DrawerTab::Console));
+}
+
+/// Shows the name field over the active snippet's path.
+fn start_rename(dt: &mut Devtools) {
+	let Some((_, n)) = active_snippet(dt) else {
+		return;
+	};
+	let p = &dt.panels.sources;
+	let Some(name) = p.snippets.iter().find(|s| s.n == n).map(|s| s.name.clone()) else {
+		return;
+	};
+	let (head, rename) = (p.head, p.rename);
+	dt.ui.set_input_value(rename, &name);
+	dt.ui.add_class(head, "renaming");
+	dt.ui.focus(rename);
+}
+
+/// ⏎ commits the name, Esc cancels.
+fn rename_key(dt: &mut Devtools, ev: &mut Event) {
+	let commit = match ev.key {
+		Some(UiKey::Enter) => true,
+		Some(UiKey::Escape) => false,
+		_ => return,
+	};
+	ev.prevent();
+	ev.stop();
+	finish_rename(dt, commit);
+	focus_active(dt);
+}
+
+/// Hides the name field, renaming the active snippet when `commit`.
+fn finish_rename(dt: &mut Devtools, commit: bool) {
+	let (head, rename) = (dt.panels.sources.head, dt.panels.sources.rename);
+	if !dt.ui.has_class(head, "renaming") {
+		return;
+	}
+	dt.ui.remove_class(head, "renaming");
+	let name = dt.ui.input_value(rename).trim().to_owned();
+	if !commit || name.is_empty() {
+		return;
+	}
+	rename_snippet(dt, &name);
+}
+
+/// Renames the active snippet to `name`.
+pub(super) fn rename_snippet(dt: &mut Devtools, name: &str) {
+	let Some((i, n)) = active_snippet(dt) else {
+		return;
+	};
+	let Devtools { ui, panels, .. } = dt;
+	let p = &mut panels.sources;
+	if let Some(snippet) = p.snippets.iter_mut().find(|s| s.n == n) {
+		name.clone_into(&mut snippet.name);
+	}
+	let file = &p.files[i];
+	ui.set_text(file.label, name);
+	ui.set_attr(file.close, "aria-label", format!("Close {name}"));
+	ui.set_attr(file.view.root(), "aria-label", name.to_owned());
+	p.snippets_dirty = true;
+	mark_tab(dt, i);
+	render_tree(dt);
+}
+
+/// Deletes the active snippet.
+pub(super) fn delete_snippet(dt: &mut Devtools) {
+	let Some((i, n)) = active_snippet(dt) else {
+		return;
+	};
+	close(dt, i);
+	let p = &mut dt.panels.sources;
+	p.snippets.retain(|s| s.n != n);
+	p.snippets_dirty = true;
+	render_tree(dt);
+}
+
+/// The panel's keys: ⌘S save, ⌘W close, ⌘⏎ run.
+fn key(dt: &mut Devtools, ev: &mut Event) {
+	let Some(press) = ev.key_press() else {
+		return;
+	};
+	let handled = if command(&press, &UiKey::Char('s')) {
+		save(dt);
+		true
+	} else if command(&press, &UiKey::Char('w')) {
+		close_active(dt);
+		true
+	} else if command(&press, &UiKey::Enter) && active_snippet(dt).is_some() {
+		run(dt);
+		true
+	} else {
+		false
+	};
+	if handled {
+		ev.prevent();
+		ev.stop();
+	}
+}

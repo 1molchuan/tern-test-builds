@@ -1,0 +1,1856 @@
+//! The Styles and Computed panes of the Elements sidebar.
+//!
+//! Styles: a toolbar (filter, `:hov` forced states, `.cls` classes, `+` new
+//! rule), then `element.style`, the values animations override, the matched
+//! rules highest priority first and the inherited sections. A section is
+//! rebuilt only when its data changed (the animated values update at
+//! 20 Hz). Names, values and selectors edit in place:
+//!
+//! | key | in an editor |
+//! |---|---|
+//! | ⏎ | commit (a new declaration's name: on to its value) |
+//! | Esc | cancel (undoes a live preview) |
+//! | Tab / ⇧Tab | commit, next / previous field |
+//! | ↑ ↓ | value: the number at the caret ±1 (⇧ ±10, ⌥ ±0.1), previewed live; name: pick a completion |
+//!
+//! A click on a rule's empty space (or its `}`) adds a declaration; a color
+//! swatch opens the color picker, ⇧-click cycles hex / rgb / hsl.
+//!
+//! Computed: the box model (position, margin, border, padding, content),
+//! a filter, Show all, and every longhand with a ▸ trace of the
+//! declarations that set it and a live marker on animated ones.
+
+use std::{ops::Range, sync::LazyLock};
+
+use rustc_hash::FxHashSet;
+use stencil_kit::{Checkbox, CheckboxHandle, ColorPicker};
+use stencil_ui::{
+	Component, ElementState, Event, EventKind, Key, NodeId, Tag, Ui,
+	color::{Hsl, Rgba},
+	css::{self, CssColor, Property, PseudoElement, Value},
+	ui,
+};
+
+use super::{
+	BlockRef, BoxModel, Computed, Decl, Longhand, Request, Section, SectionKind, Status,
+	source::{declaration, strip_important},
+};
+use crate::{
+	elements,
+	link::{Highlight, Request as Top, SideTab},
+	node::pseudo_name,
+	view::{Devtools, Hosts},
+};
+
+/// The forced states `:hov` offers.
+const STATES: [(ElementState, &str); 5] = [
+	(ElementState::ACTIVE, ":active"),
+	(ElementState::HOVER, ":hover"),
+	(ElementState::FOCUS, ":focus"),
+	(ElementState::FOCUS_VISIBLE, ":focus-visible"),
+	(ElementState::FOCUS_WITHIN, ":focus-within"),
+];
+
+/// Completions a name editor lists at most.
+const SUGGESTIONS: usize = 8;
+
+/// The field an editor edits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Field {
+	/// A declaration's name.
+	Name,
+	/// A declaration's value.
+	Value,
+	/// A rule's selector.
+	Selector,
+}
+
+/// Where an editor goes when it commits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Move {
+	/// Nowhere: it closes.
+	Close,
+	/// The next field (Tab).
+	Next,
+	/// The previous field (⇧Tab).
+	Prev,
+}
+
+/// Name completions under a name editor.
+struct Suggest {
+	/// The list.
+	root:  NodeId,
+	/// Its names.
+	items: Vec<String>,
+	/// The highlighted one.
+	pick:  usize,
+}
+
+/// An open in-place editor.
+struct Editing {
+	/// Section index in the model.
+	sec:       usize,
+	/// Declaration index (the count for a new one).
+	index:     usize,
+	/// What it edits.
+	field:     Field,
+	/// Where edits go.
+	block:     BlockRef,
+	/// The text field.
+	input:     NodeId,
+	/// The text it hides while open.
+	hidden:    Option<NodeId>,
+	/// A new declaration's row (removed on close).
+	row:       Option<NodeId>,
+	/// The declaration's name and value when it opened.
+	name:      String,
+	/// Value when it opened.
+	value:     String,
+	/// `!important`.
+	important: bool,
+	/// The text it opened with.
+	original:  String,
+	/// A live preview changed the declaration.
+	previewed: bool,
+	/// Completions (name fields).
+	suggest:   Option<Suggest>,
+}
+
+/// A rendered entry of the Styles list.
+#[derive(Clone, Debug, PartialEq)]
+enum Entry {
+	/// A section.
+	Section {
+		/// Index in the model's sections.
+		sec:     usize,
+		/// The data.
+		section: Box<Section>,
+		/// The header shown above it.
+		header:  Header,
+		/// Lowercase filter text.
+		filter:  String,
+		/// Per declaration: longhands expanded.
+		open:    Vec<bool>,
+	},
+	/// The values animations override.
+	Animating(Vec<Longhand>),
+}
+
+/// A line above a section.
+#[derive(Clone, Debug, PartialEq)]
+enum Header {
+	/// None.
+	None,
+	/// "Inherited from `div.card`".
+	Inherited(NodeId, String),
+	/// "Pseudo `::before` element".
+	Pseudo(PseudoElement),
+}
+
+/// The elements of a rendered declaration.
+#[derive(Clone, Copy, Debug)]
+struct RowEls {
+	/// Its name.
+	name:  NodeId,
+	/// Its value.
+	value: NodeId,
+}
+
+/// A rendered entry.
+struct Shown {
+	/// What it shows.
+	entry:    Entry,
+	/// Its element.
+	el:       NodeId,
+	/// Its declaration rows by index (`None`: filtered out).
+	rows:     Vec<Option<RowEls>>,
+	/// The selector text.
+	selector: Option<NodeId>,
+	/// The declarations' container.
+	decls:    Option<NodeId>,
+}
+
+/// A rendered Computed row.
+struct ComputedRow {
+	/// What it shows, and whether its trace is open.
+	data: (Computed, bool),
+	/// Its element.
+	el:   NodeId,
+}
+
+/// The mounted Styles and Computed panes.
+pub struct Panel {
+	/// The Styles pane.
+	pub root:      NodeId,
+	/// The Computed pane.
+	pub computed:  NodeId,
+	/// The filter field.
+	filter:        NodeId,
+	/// `:hov`.
+	hov_button:    NodeId,
+	/// `.cls`.
+	cls_button:    NodeId,
+	/// The forced states panel.
+	hov:           NodeId,
+	/// The classes panel.
+	cls:           NodeId,
+	/// Add-class field.
+	class_input:   NodeId,
+	/// Class checkboxes.
+	class_list:    NodeId,
+	/// Forced state checkboxes.
+	states:        Vec<(ElementState, CheckboxHandle)>,
+	/// "Select an element".
+	empty:         NodeId,
+	/// The sections.
+	list:          NodeId,
+	/// Rendered entries.
+	shown:         Vec<Shown>,
+	/// Classes rendered.
+	classes:       Vec<(String, bool)>,
+	/// Versions last rendered (styles, elements).
+	seen:          Option<(u64, u64)>,
+	/// Lowercase filter.
+	filter_text:   String,
+	/// The open editor.
+	editing:       Option<Editing>,
+	/// A render waited for the editor to close.
+	deferred:      bool,
+	/// The new rule last opened ([`super::Model::fresh`]).
+	fresh:         u64,
+	/// Expanded shorthands, by block and index.
+	expanded:      FxHashSet<(BlockRef, usize)>,
+	/// The Computed box model.
+	c_box:         NodeId,
+	/// The Computed filter.
+	c_filter:      NodeId,
+	/// Show all.
+	c_all:         CheckboxHandle,
+	/// "Select an element".
+	c_empty:       NodeId,
+	/// The Computed rows' container.
+	c_list:        NodeId,
+	/// Rendered rows.
+	c_rows:        Vec<ComputedRow>,
+	/// Rows with their trace open.
+	c_open:        FxHashSet<Property>,
+	/// Version last rendered.
+	c_seen:        Option<u64>,
+	/// The box model rendered.
+	c_box_shown:   Option<BoxModel>,
+	/// Something was rendered into the box model.
+	c_box_drawn:   bool,
+	/// Lowercase filter.
+	c_filter_text: String,
+	/// Show all.
+	show_all:      bool,
+}
+
+impl Panel {
+	/// Mounts the Styles and Computed panes into their hosts.
+	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+		let host = hosts.side(SideTab::Styles);
+		let r = ui!(ui, host =>
+			<div class="dt-st dt-styles">
+				<div class="dt-toolbar dt-st-bar" role="toolbar" aria-label="Styles">
+					<div class="dt-st-search">
+						<i:search/>
+						<input ref=filter class="dt-st-filter" placeholder="Filter" aria-label="Filter styles"
+							spellcheck="false" autocomplete="off"
+							on:input={|dt: &mut Devtools, _| filter_changed(dt)}/>
+					</div>
+					<button ref=hov class="dt-st-btn" title="Toggle element state" aria-label="Toggle element state"
+						aria-pressed="false" on:click={|dt: &mut Devtools, _| toggle_pane(dt, true)}>":hov"</button>
+					<button ref=cls class="dt-st-btn" title="Element classes" aria-label="Element classes"
+						aria-pressed="false" on:click={|dt: &mut Devtools, _| toggle_pane(dt, false)}>".cls"</button>
+					<button class="dt-tool sm" title="New style rule" aria-label="New style rule"
+						on:click={|dt: &mut Devtools, _| dt.send(Top::Styles(Request::NewRule))}><i:plus/></button>
+				</div>
+				<div ref=hov_pane class="dt-st-pane" hidden>
+					<div class="dt-st-pane-title">"Force element state"</div>
+					<div ref=states class="dt-st-states"/>
+				</div>
+				<div ref=cls_pane class="dt-st-pane" hidden>
+					<input ref=class_input class="dt-st-addcls" placeholder="Add new class" aria-label="Add new class"
+						spellcheck="false" autocomplete="off"
+						on:keydown={|dt: &mut Devtools, ev| add_class_key(dt, ev)}/>
+					<div ref=class_list class="dt-st-classes"/>
+				</div>
+				<div class="dt-st-body">
+					<div ref=empty class="dt-empty">"Select an element to see its styles"</div>
+					<div ref=list class="dt-st-list dt-code" role="list" aria-label="Matched rules"/>
+				</div>
+			</div>
+		);
+		let mut states = Vec::new();
+		for (flag, label) in STATES {
+			let handle = Component::mount(
+				Checkbox::<Devtools>::default()
+					.label(label)
+					.on_change(move |dt, on| {
+						let node = dt.model().styles.node;
+						if let Some(node) = node {
+							dt.send(Top::Elements(elements::Request::ForceState { node, flag, on }));
+						}
+					}),
+				ui,
+				r.states,
+			);
+			states.push((flag, handle));
+		}
+		let chost = hosts.side(SideTab::Computed);
+		let c = ui!(ui, chost =>
+			<div class="dt-st dt-computed">
+				<div class="dt-cp-body">
+					<div ref=cbox class="dt-cp-box" role="group" aria-label="Box model"/>
+					<div ref=bar class="dt-toolbar dt-cp-bar" role="toolbar" aria-label="Computed">
+						<div class="dt-st-search">
+							<i:search/>
+							<input ref=cfilter class="dt-st-filter" placeholder="Filter" aria-label="Filter computed properties"
+								spellcheck="false" autocomplete="off"
+								on:input={|dt: &mut Devtools, _| computed_filter_changed(dt)}/>
+						</div>
+					</div>
+					<div ref=cempty class="dt-empty">"Select an element to see its computed styles"</div>
+					<div ref=clist class="dt-cp-list dt-code" role="list" aria-label="Computed properties"/>
+				</div>
+			</div>
+		);
+		let c_all = Component::mount(
+			Checkbox::<Devtools>::default()
+				.label("Show all")
+				.title("Show every property, set or not")
+				.on_change(|dt, on| {
+					dt.panels.styles.show_all = on;
+					dt.panels.styles.c_seen = None;
+					render_computed(dt);
+				}),
+			ui,
+			c.bar,
+		);
+		Self {
+			root: r.root,
+			computed: c.root,
+			filter: r.filter,
+			hov_button: r.hov,
+			cls_button: r.cls,
+			hov: r.hov_pane,
+			cls: r.cls_pane,
+			class_input: r.class_input,
+			class_list: r.class_list,
+			states,
+			empty: r.empty,
+			list: r.list,
+			shown: Vec::new(),
+			classes: Vec::new(),
+			seen: None,
+			filter_text: String::new(),
+			editing: None,
+			deferred: false,
+			fresh: 0,
+			expanded: FxHashSet::default(),
+			c_box: c.cbox,
+			c_filter: c.cfilter,
+			c_all,
+			c_empty: c.cempty,
+			c_list: c.clist,
+			c_rows: Vec::new(),
+			c_open: FxHashSet::default(),
+			c_seen: None,
+			c_box_shown: None,
+			c_box_drawn: false,
+			c_filter_text: String::new(),
+			show_all: false,
+		}
+	}
+
+	/// Renders what the agent published into the pane that shows.
+	pub fn render(dt: &mut Devtools) {
+		let view = dt.view();
+		if view.side_shows(SideTab::Styles) {
+			render_styles(dt);
+		}
+		if view.side_shows(SideTab::Computed) {
+			render_computed(dt);
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Styles
+// ---------------------------------------------------------------------------
+
+/// Renders the Styles pane (deferred while an editor is open).
+fn render_styles(dt: &mut Devtools) {
+	let key = {
+		let model = dt.model();
+		(model.styles.version, model.elements.version)
+	};
+	let panel = &mut dt.panels.styles;
+	if panel.seen == Some(key) {
+		return;
+	}
+	if panel.editing.is_some() {
+		panel.deferred = true;
+		return;
+	}
+	panel.seen = Some(key);
+	panel.deferred = false;
+	let (node, classes, sections, animating, forced, fresh, fresh_block) = {
+		let model = dt.model();
+		let s = &model.styles;
+		let forced = s
+			.node
+			.and_then(|n| model.elements.forced.iter().find(|(f, _)| *f == n))
+			.map_or_else(ElementState::default, |(_, flags)| *flags);
+		(
+			s.node,
+			s.classes.clone(),
+			s.sections.clone(),
+			s.animating.clone(),
+			forced,
+			s.fresh,
+			s.fresh_block.clone(),
+		)
+	};
+	let Devtools { ui, panels, .. } = dt;
+	let panel = &mut panels.styles;
+	ui.toggle_class(panel.empty, "hid", node.is_some());
+	for (flag, handle) in &panel.states {
+		handle.set_state(ui, forced.contains(*flag));
+	}
+	if panel.classes != classes {
+		ui.clear_children(panel.class_list);
+		for (class, on) in &classes {
+			let name = class.clone();
+			Component::mount(
+				Checkbox::<Devtools>::default()
+					.label(class.as_str())
+					.checked(*on)
+					.on_change(move |dt, on| {
+						let node = dt.model().styles.node;
+						if let Some(node) = node {
+							let class = name.clone();
+							dt.send(Top::Elements(elements::Request::ToggleClass { node, class, on }));
+						}
+					}),
+				ui,
+				panel.class_list,
+			);
+		}
+		panel.classes = classes;
+	}
+	let entries = entries(panel, &sections, &animating);
+	for (i, entry) in entries.into_iter().enumerate() {
+		if panel.shown.get(i).is_some_and(|s| s.entry == entry) {
+			continue;
+		}
+		let host = if let Some(shown) = panel.shown.get(i) {
+			ui.clear_children(shown.el);
+			shown.el
+		} else {
+			let host = ui.create(Tag::Div);
+			ui.append(panel.list, host);
+			host
+		};
+		let shown = build_entry(ui, host, entry);
+		if i < panel.shown.len() {
+			panel.shown[i] = shown;
+		} else {
+			panel.shown.push(shown);
+		}
+	}
+	let count = panel
+		.shown
+		.len()
+		.min(entry_count(&sections, &animating, &panel.filter_text));
+	for gone in panel.shown.drain(count..) {
+		ui.remove(gone.el);
+	}
+	if fresh != panel.fresh {
+		panel.fresh = fresh;
+		let sec = fresh_block.and_then(|block| {
+			panel.shown.iter().find_map(|s| match &s.entry {
+				Entry::Section { sec, section, .. } if section.block.as_ref() == Some(&block) => {
+					Some(*sec)
+				},
+				_ => None,
+			})
+		});
+		if let Some(sec) = sec {
+			begin_add(dt, sec);
+		}
+	}
+}
+
+/// What the Styles list shows: the sections the filter keeps, the
+/// animated values after `element.style`.
+fn entries(panel: &Panel, sections: &[Section], animating: &[Longhand]) -> Vec<Entry> {
+	let filter = panel.filter_text.clone();
+	let mut out = Vec::with_capacity(sections.len() + 1);
+	let mut prev: Option<&Section> = None;
+	for (sec, section) in sections.iter().enumerate() {
+		let header = match (&section.inherited, prev) {
+			(Some((node, label)), p)
+				if p.is_none_or(|p| p.inherited.as_ref().map(|i| i.0) != Some(*node)) =>
+			{
+				Header::Inherited(*node, label.clone())
+			},
+			(None, p) if section.pseudo.is_some() && p.is_none_or(|p| p.pseudo != section.pseudo) => {
+				section.pseudo.map_or(Header::None, Header::Pseudo)
+			},
+			_ => Header::None,
+		};
+		prev = Some(section);
+		let keep = filter.is_empty()
+			|| section.kind == SectionKind::Inline && section.inherited.is_none()
+			|| section.decls.iter().any(|d| matches_filter(d, &filter));
+		if keep {
+			let open = (0..section.decls.len())
+				.map(|i| {
+					section
+						.block
+						.as_ref()
+						.is_some_and(|b| panel.expanded.contains(&(b.clone(), i)))
+				})
+				.collect();
+			out.push(Entry::Section {
+				sec,
+				section: Box::new(section.clone()),
+				header,
+				filter: filter.clone(),
+				open,
+			});
+		}
+		if sec == 0 && !animating.is_empty() {
+			out.push(Entry::Animating(animating.to_vec()));
+		}
+	}
+	out
+}
+
+/// How many entries [`entries`] makes.
+fn entry_count(sections: &[Section], animating: &[Longhand], filter: &str) -> usize {
+	let kept = sections
+		.iter()
+		.filter(|s| {
+			filter.is_empty()
+				|| s.kind == SectionKind::Inline && s.inherited.is_none()
+				|| s.decls.iter().any(|d| matches_filter(d, filter))
+		})
+		.count();
+	kept + usize::from(!sections.is_empty() && !animating.is_empty())
+}
+
+/// Whether a declaration matches the (lowercase) filter.
+fn matches_filter(d: &Decl, filter: &str) -> bool {
+	filter.is_empty()
+		|| d.name.to_ascii_lowercase().contains(filter)
+		|| d.value.to_ascii_lowercase().contains(filter)
+}
+
+/// Creates `tag.class` under `parent`.
+fn el(ui: &mut Ui<Devtools>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+	let node = ui.create(tag);
+	for c in class.split_whitespace() {
+		ui.add_class(node, c);
+	}
+	ui.append(parent, node);
+	node
+}
+
+/// Creates `tag.class` holding `text` under `parent`.
+fn text_el(ui: &mut Ui<Devtools>, parent: NodeId, tag: Tag, class: &str, text: &str) -> NodeId {
+	let node = el(ui, parent, tag, class);
+	ui.append_text(node, text);
+	node
+}
+
+/// Builds entry `entry` into the empty `host`.
+fn build_entry(ui: &mut Ui<Devtools>, host: NodeId, entry: Entry) -> Shown {
+	let Entry::Section { sec, section, header, filter, open } = &entry else {
+		let Entry::Animating(values) = &entry else {
+			unreachable!("two kinds")
+		};
+		ui.set_attr(host, "class", "dt-st-sec anim");
+		ui.set_attr(host, "role", "listitem");
+		let head = el_head(ui, host);
+		text_el(ui, head, Tag::Span, "dt-st-live", "");
+		text_el(ui, head, Tag::Span, "dt-st-sel anim", "Animating");
+		text_el(ui, head, Tag::Span, "dt-st-brace", " {");
+		let decls = el(ui, host, Tag::Div, "dt-st-decls");
+		for v in values {
+			let row = el(ui, decls, Tag::Div, "dt-st-decl");
+			el(ui, row, Tag::Span, "dt-st-gap");
+			text_el(ui, row, Tag::Span, "dt-st-name", &v.name);
+			text_el(ui, row, Tag::Span, "dt-st-p", ": ");
+			let value = el(ui, row, Tag::Span, "dt-st-val");
+			fill_value(ui, value, &v.value, None);
+			text_el(ui, row, Tag::Span, "dt-st-p", ";");
+		}
+		text_el(ui, host, Tag::Div, "dt-st-close", "}");
+		return Shown { entry, el: host, rows: Vec::new(), selector: None, decls: None };
+	};
+	let sec = *sec;
+	let editable = section.block.is_some();
+	let class = match (section.kind, section.user_agent, section.inherited.is_some()) {
+		(_, true, _) => "dt-st-sec ua",
+		(_, _, true) => "dt-st-sec inh",
+		_ => "dt-st-sec",
+	};
+	ui.set_attr(host, "class", class);
+	ui.set_attr(host, "role", "listitem");
+	match header {
+		Header::None => {},
+		Header::Inherited(node, label) => {
+			let line = text_el(ui, host, Tag::Div, "dt-st-inhead", "Inherited from ");
+			let node = *node;
+			let link = text_el(ui, line, Tag::Button, "dt-link dt-st-node", label);
+			ui.set_attr(link, "title", format!("Reveal {label} in Elements"));
+			ui.on(link, EventKind::Click, move |dt: &mut Devtools, _| dt.reveal_node(node));
+			ui.on(link, EventKind::PointerEnter, move |dt: &mut Devtools, _| {
+				dt.send(Top::Highlight(Some(Highlight::Node(node))));
+			});
+			ui.on(link, EventKind::PointerLeave, |dt: &mut Devtools, _| dt.send(Top::Highlight(None)));
+		},
+		Header::Pseudo(pseudo) => {
+			text_el(
+				ui,
+				host,
+				Tag::Div,
+				"dt-st-inhead",
+				&format!("Pseudo {} element", pseudo_name(*pseudo)),
+			);
+		},
+	}
+	let head = el_head(ui, host);
+	match section.kind {
+		SectionKind::Rule if section.user_agent => {
+			text_el(ui, head, Tag::Span, "dt-st-src ua", "user agent stylesheet");
+		},
+		SectionKind::Rule => {
+			let file = section.sheet.rsplit('/').next().unwrap_or(&section.sheet);
+			let link = text_el(
+				ui,
+				head,
+				Tag::Button,
+				"dt-st-src dt-link",
+				&format!("{file}:{}", section.line),
+			);
+			ui.set_attr(
+				link,
+				"title",
+				format!("Open {}:{}:{} in Sources", section.sheet, section.line, section.column),
+			);
+			let (sheet, line, column) = (section.sheet.clone(), section.line, section.column);
+			ui.on(link, EventKind::Click, move |dt: &mut Devtools, _| {
+				dt.reveal_source(&sheet, line, column);
+			});
+		},
+		SectionKind::Inline | SectionKind::Hints => {},
+	}
+	if let Some(media) = &section.media {
+		text_el(ui, head, Tag::Div, "dt-st-media", &format!("@media {media}"));
+	}
+	let line = el(ui, head, Tag::Div, "dt-st-selline");
+	let selector = match section.kind {
+		SectionKind::Inline => text_el(ui, line, Tag::Span, "dt-st-sel", "element.style"),
+		SectionKind::Hints => text_el(ui, line, Tag::Span, "dt-st-sel", "presentation attributes"),
+		SectionKind::Rule => {
+			let sel = el(ui, line, Tag::Span, "dt-st-sel");
+			let (a, b, c) = section.specificity;
+			ui.set_attr(sel, "title", format!("Specificity: ({a}, {b}, {c})"));
+			for (i, (text, matched)) in section.selectors.iter().enumerate() {
+				if i > 0 {
+					text_el(ui, sel, Tag::Span, "dt-st-u", ", ");
+				}
+				text_el(ui, sel, Tag::Span, if *matched { "dt-st-m" } else { "dt-st-u" }, text);
+			}
+			if editable {
+				ui.add_class(sel, "edit");
+				ui.on(sel, EventKind::Click, move |dt: &mut Devtools, ev| {
+					ev.stop();
+					begin(dt, sec, 0, Field::Selector);
+				});
+			}
+			sel
+		},
+	};
+	text_el(ui, line, Tag::Span, "dt-st-brace", " {");
+	let decls = el(ui, host, Tag::Div, "dt-st-decls");
+	let mut rows = Vec::with_capacity(section.decls.len());
+	for (index, d) in section.decls.iter().enumerate() {
+		if !matches_filter(d, filter) {
+			rows.push(None);
+			continue;
+		}
+		rows.push(Some(build_row(ui, decls, sec, index, d, section.block.as_ref(), open[index])));
+	}
+	let close = text_el(ui, host, Tag::Div, "dt-st-close", "}");
+	if editable {
+		ui.add_class(host, "edit");
+		for target in [decls, close, line] {
+			ui.on(target, EventKind::Click, move |dt: &mut Devtools, ev| {
+				if ev.target == ev.current || ev.target == close {
+					begin_add(dt, sec);
+				}
+			});
+		}
+	}
+	Shown { entry, el: host, rows, selector: Some(selector), decls: Some(decls) }
+}
+
+/// A section's head line container.
+fn el_head(ui: &mut Ui<Devtools>, parent: NodeId) -> NodeId {
+	el(ui, parent, Tag::Div, "dt-st-head")
+}
+
+/// The class of a declaration row in `status`.
+const fn status_class(status: Status) -> &'static str {
+	match status {
+		Status::Applied => "dt-st-decl",
+		Status::Overridden => "dt-st-decl over",
+		Status::NotInherited => "dt-st-decl noinh",
+		Status::Invalid => "dt-st-decl bad",
+		Status::Disabled => "dt-st-decl off",
+	}
+}
+
+/// A declaration row (and its longhands when `open`).
+fn build_row(
+	ui: &mut Ui<Devtools>,
+	parent: NodeId,
+	sec: usize,
+	index: usize,
+	d: &Decl,
+	block: Option<&BlockRef>,
+	open: bool,
+) -> RowEls {
+	let row = el(ui, parent, Tag::Div, status_class(d.status));
+	match d.status {
+		Status::Overridden => ui.set_attr(row, "title", "Overridden"),
+		Status::NotInherited => ui.set_attr(row, "title", "Not inherited"),
+		Status::Invalid => ui.set_attr(row, "title", "Invalid property or value"),
+		Status::Applied | Status::Disabled => {},
+	}
+	if let Some(block) = block {
+		let chk = el(ui, row, Tag::Span, "dt-st-chk");
+		ui.set_attr(chk, "role", "checkbox");
+		ui.set_attr(chk, "tabindex", "0");
+		ui.set_attr(chk, "aria-checked", if d.enabled { "true" } else { "false" });
+		let verb = if d.enabled { "Disable" } else { "Enable" };
+		ui.set_attr(chk, "aria-label", format!("{verb} {}", d.name));
+		ui.set_attr(chk, "title", format!("{verb} {}", d.name));
+		let (block, on) = (block.clone(), !d.enabled);
+		ui.on(chk, EventKind::Click, move |dt: &mut Devtools, ev| {
+			ev.stop();
+			dt.send(Top::Styles(Request::Toggle { block: block.clone(), index, on }));
+		});
+	} else {
+		el(ui, row, Tag::Span, "dt-st-gap");
+	}
+	if d.longhands.is_empty() {
+		el(ui, row, Tag::Span, "dt-st-tw none");
+	} else {
+		let tw = el(ui, row, Tag::Span, if open { "dt-st-tw on" } else { "dt-st-tw" });
+		ui.set_attr(tw, "role", "button");
+		ui.set_attr(tw, "aria-expanded", if open { "true" } else { "false" });
+		ui.set_attr(tw, "aria-label", format!("Longhands of {}", d.name));
+		ui.set_attr(tw, "title", format!("Longhands of {}", d.name));
+		ui!(ui, tw => <i:chev-r/>);
+		if let Some(block) = block {
+			let key = (block.clone(), index);
+			ui.on(tw, EventKind::Click, move |dt: &mut Devtools, ev| {
+				ev.stop();
+				let panel = &mut dt.panels.styles;
+				if !panel.expanded.remove(&key) {
+					panel.expanded.insert(key.clone());
+				}
+				panel.seen = None;
+				render_styles(dt);
+			});
+		}
+	}
+	let name = text_el(ui, row, Tag::Span, "dt-st-name", &d.name);
+	text_el(ui, row, Tag::Span, "dt-st-p", ": ");
+	let value = el(ui, row, Tag::Span, "dt-st-val");
+	fill_value(ui, value, &d.value, block.map(|_| (sec, index)));
+	if d.important {
+		text_el(ui, row, Tag::Span, "dt-st-imp", " !important");
+	}
+	text_el(ui, row, Tag::Span, "dt-st-p", ";");
+	if d.status == Status::Invalid {
+		let warn = el(ui, row, Tag::Span, "dt-st-warn");
+		ui.set_attr(warn, "aria-label", "Invalid property or value");
+		ui!(ui, warn => <i:warn/>);
+	}
+	if block.is_some() {
+		ui.add_class(name, "edit");
+		ui.add_class(value, "edit");
+		ui.on(name, EventKind::Click, move |dt: &mut Devtools, ev| {
+			ev.stop();
+			begin(dt, sec, index, Field::Name);
+		});
+		ui.on(value, EventKind::Click, move |dt: &mut Devtools, ev| {
+			ev.stop();
+			begin(dt, sec, index, Field::Value);
+		});
+	}
+	if open {
+		let long = el(ui, parent, Tag::Div, "dt-st-long");
+		for l in &d.longhands {
+			let r = el(ui, long, Tag::Div, status_class(l.status));
+			text_el(ui, r, Tag::Span, "dt-st-name", &l.name);
+			text_el(ui, r, Tag::Span, "dt-st-p", ": ");
+			let v = el(ui, r, Tag::Span, "dt-st-val");
+			fill_value(ui, v, &l.value, None);
+			text_el(ui, r, Tag::Span, "dt-st-p", ";");
+		}
+	}
+	RowEls { name, value }
+}
+
+/// Fills a value element: its text, with a swatch before each color (that
+/// edits declaration `edit` when given).
+fn fill_value(ui: &mut Ui<Devtools>, node: NodeId, value: &str, edit: Option<(usize, usize)>) {
+	let mut at = 0;
+	for (range, color) in colors(value) {
+		if range.start > at {
+			ui.append_text(node, &value[at..range.start]);
+		}
+		let sw = el(ui, node, Tag::Span, "dt-st-sw");
+		let text = &value[range.clone()];
+		ui.set_style(sw, format!("background-color:{}", CssColor(color)).as_str());
+		ui.set_attr(sw, "aria-label", format!("Color {text}"));
+		if let Some((sec, index)) = edit {
+			ui.add_class(sw, "edit");
+			ui.set_attr(sw, "role", "button");
+			ui.set_attr(sw, "title", "Open color picker  ·  ⇧-click to change format");
+			let range = range.clone();
+			ui.on(sw, EventKind::Click, move |dt: &mut Devtools, ev| {
+				ev.stop();
+				swatch(dt, sec, index, range.clone(), color, ev.mods.shift, ev.current);
+			});
+		}
+		ui.append_text(node, text);
+		at = range.end;
+	}
+	if at < value.len() {
+		ui.append_text(node, &value[at..]);
+	}
+}
+
+/// Function names whose call is a color.
+const COLOR_FNS: [&str; 10] =
+	["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color-mix"];
+
+/// The colors written in `value`: hex, color functions and named colors.
+fn colors(value: &str) -> Vec<(Range<usize>, Rgba)> {
+	let b = value.as_bytes();
+	let mut out = Vec::new();
+	let mut i = 0;
+	let parse = |text: &str| match css::parse_value(Property::Color, text) {
+		Ok(Value::Color(c)) => Some(c),
+		_ => None,
+	};
+	while i < b.len() {
+		let c = b[i];
+		let boundary = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'-');
+		if c == b'#' && boundary {
+			let end = (i + 1..b.len())
+				.find(|&j| !b[j].is_ascii_hexdigit())
+				.unwrap_or(b.len());
+			if let Some(color) = parse(&value[i..end]) {
+				out.push((i..end, color));
+			}
+			i = end.max(i + 1);
+		} else if c.is_ascii_alphabetic() && boundary {
+			let end = (i..b.len())
+				.find(|&j| !(b[j].is_ascii_alphanumeric() || b[j] == b'-'))
+				.unwrap_or(b.len());
+			let word = &value[i..end];
+			if b.get(end) == Some(&b'(') {
+				let close = close_paren(b, end);
+				if COLOR_FNS.contains(&word.to_ascii_lowercase().as_str())
+					&& let Some(color) = parse(&value[i..close])
+				{
+					out.push((i..close, color));
+					i = close;
+					continue;
+				}
+				i = end + 1;
+				continue;
+			}
+			if let Some(color) = parse(word) {
+				out.push((i..end, color));
+			}
+			i = end;
+		} else {
+			i += 1;
+		}
+	}
+	out
+}
+
+/// The byte after the `)` closing the `(` at `open`.
+fn close_paren(b: &[u8], open: usize) -> usize {
+	let mut depth = 0;
+	for (j, &c) in b.iter().enumerate().skip(open) {
+		match c {
+			b'(' => depth += 1,
+			b')' => {
+				depth -= 1;
+				if depth == 0 {
+					return j + 1;
+				}
+			},
+			_ => {},
+		}
+	}
+	b.len()
+}
+
+/// `#rrggbb` (`#rrggbbaa` when translucent).
+fn hex(c: Rgba) -> String {
+	let text = c.to_rgba8().to_string();
+	if text.ends_with("ff") {
+		text[..7].to_owned()
+	} else {
+		text
+	}
+}
+
+/// The next format of a color written as `text`: hex → rgb → hsl → hex.
+fn next_format(text: &str, c: Rgba) -> String {
+	let [r, g, b, a] = c.to_rgba8().0;
+	let alpha = if a == 255 {
+		String::new()
+	} else {
+		format!(" / {}", trim(c.a(), 2))
+	};
+	let lower = text.to_ascii_lowercase();
+	if lower.starts_with('#') {
+		format!("rgb({r} {g} {b}{alpha})")
+	} else if lower.starts_with("rgb") {
+		let Hsl([h, s, l]) = Hsl::from(c.srgb());
+		format!(
+			"hsl({}deg {}% {}%{alpha})",
+			trim_f64(h, 1),
+			trim_f64(s * 100.0, 1),
+			trim_f64(l * 100.0, 1)
+		)
+	} else {
+		hex(c)
+	}
+}
+
+/// `v` with at most `places` decimals, trailing zeros trimmed.
+fn trim(v: f32, places: usize) -> String {
+	trim_f64(f64::from(v), places)
+}
+
+/// [`trim`] for `f64`.
+fn trim_f64(v: f64, places: usize) -> String {
+	let text = format!("{v:.places$}");
+	let text = if text.contains('.') {
+		text.trim_end_matches('0').trim_end_matches('.').to_owned()
+	} else {
+		text
+	};
+	if text == "-0" { "0".to_owned() } else { text }
+}
+
+/// A swatch press: ⇧ cycles the color's format, else the color picker
+/// opens under the swatch.
+fn swatch(
+	dt: &mut Devtools,
+	sec: usize,
+	index: usize,
+	range: Range<usize>,
+	color: Rgba,
+	shift: bool,
+	anchor: NodeId,
+) {
+	let Some((block, d)) = decl(dt, sec, index) else {
+		return;
+	};
+	let Some(text) = d.value.get(range.clone()) else {
+		return;
+	};
+	if shift {
+		let value = format!(
+			"{}{}{}",
+			&d.value[..range.start],
+			next_format(text, color),
+			&d.value[range.end..]
+		);
+		let text = declaration(&d.name, &value, d.important);
+		dt.send(Top::Styles(Request::Set { block, index, text }));
+		return;
+	}
+	ColorPicker::<Devtools>::default()
+		.value(Some(hex(color)))
+		.on_pick(move |dt, picked| {
+			let Some(picked) = picked else { return };
+			let Some((block, d)) = decl(dt, sec, index) else {
+				return;
+			};
+			if d.value.get(range.clone()).is_none() {
+				return;
+			}
+			let value = format!("{}{picked}{}", &d.value[..range.start], &d.value[range.end..]);
+			let text = declaration(&d.name, &value, d.important);
+			dt.send(Top::Styles(Request::Set { block, index, text }));
+		})
+		.open_below(&mut dt.ui, anchor);
+}
+
+/// Section `sec`'s block and declaration `index`, as rendered.
+fn decl(dt: &Devtools, sec: usize, index: usize) -> Option<(BlockRef, Decl)> {
+	let section = section(&dt.panels.styles, sec)?;
+	Some((section.block.clone()?, section.decls.get(index)?.clone()))
+}
+
+/// Section `sec` as rendered.
+fn section(panel: &Panel, sec: usize) -> Option<&Section> {
+	panel.shown.iter().find_map(|s| match &s.entry {
+		Entry::Section { sec: i, section, .. } if *i == sec => Some(&**section),
+		_ => None,
+	})
+}
+
+/// The rendered entry of section `sec`.
+fn shown(panel: &Panel, sec: usize) -> Option<&Shown> {
+	panel
+		.shown
+		.iter()
+		.find(|s| matches!(&s.entry, Entry::Section { sec: i, .. } if *i == sec))
+}
+
+/// The filter changed.
+fn filter_changed(dt: &mut Devtools) {
+	let text = dt
+		.ui
+		.input_value(dt.panels.styles.filter)
+		.trim()
+		.to_ascii_lowercase();
+	dt.panels.styles.filter_text = text;
+	dt.panels.styles.seen = None;
+	render_styles(dt);
+}
+
+/// Opens or closes the `:hov` (`hov`) or `.cls` panel (one at a time).
+fn toggle_pane(dt: &mut Devtools, hov: bool) {
+	let panel = &dt.panels.styles;
+	let (pane, other, button, other_button) = if hov {
+		(panel.hov, panel.cls, panel.hov_button, panel.cls_button)
+	} else {
+		(panel.cls, panel.hov, panel.cls_button, panel.hov_button)
+	};
+	let class_input = panel.class_input;
+	let ui = &mut dt.ui;
+	let open = ui.attr(pane, "hidden").is_some();
+	if open {
+		ui.remove_attr(pane, "hidden");
+	} else {
+		ui.set_attr(pane, "hidden", true);
+	}
+	ui.set_attr(other, "hidden", true);
+	ui.toggle_class(button, "on", open);
+	ui.set_attr(button, "aria-pressed", if open { "true" } else { "false" });
+	ui.toggle_class(other_button, "on", false);
+	ui.set_attr(other_button, "aria-pressed", "false");
+	if open && !hov {
+		ui.focus(class_input);
+	}
+}
+
+/// ⏎ in the add-class field adds its classes to the element.
+fn add_class_key(dt: &mut Devtools, ev: &mut Event) {
+	if ev.key != Some(Key::Enter) {
+		return;
+	}
+	ev.prevent();
+	let input = dt.panels.styles.class_input;
+	let text = dt.ui.input_value(input).to_owned();
+	let Some(node) = dt.model().styles.node else {
+		return;
+	};
+	for class in text.split_whitespace().map(|c| c.trim_start_matches('.')) {
+		if !class.is_empty() {
+			let class = class.to_owned();
+			dt.send(Top::Elements(elements::Request::ToggleClass { node, class, on: true }));
+		}
+	}
+	dt.ui.set_input_value(input, "");
+}
+
+// ---------------------------------------------------------------------------
+// Editing
+// ---------------------------------------------------------------------------
+
+/// Every property name, sorted, for completion.
+static PROPERTY_NAMES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+	let mut names: Vec<&'static str> = Property::LONGHANDS
+		.iter()
+		.chain(Property::SHORTHANDS)
+		.map(|p| p.name())
+		.filter(|n| !n.starts_with("--") && !n.is_empty())
+		.collect();
+	names.sort_unstable();
+	names.dedup();
+	names
+});
+
+/// Opens an editor on `field` of declaration `index` of section `sec`
+/// (the selector: any index), committing an open one first.
+fn begin(dt: &mut Devtools, sec: usize, index: usize, field: Field) {
+	if dt.panels.styles.editing.is_some() {
+		finish(dt, Move::Close);
+	}
+	let panel = &dt.panels.styles;
+	let Some(section) = section(panel, sec) else {
+		return;
+	};
+	let Some(block) = section.block.clone() else {
+		return;
+	};
+	let Some(shown) = shown(panel, sec) else {
+		return;
+	};
+	let (span, name, value, important, original) = match field {
+		Field::Selector => {
+			let Some(sel) = shown.selector else { return };
+			let text = section
+				.selectors
+				.iter()
+				.map(|(s, _)| s.as_str())
+				.collect::<Vec<_>>()
+				.join(", ");
+			(sel, String::new(), String::new(), false, text)
+		},
+		Field::Name | Field::Value => {
+			let (Some(d), Some(Some(row))) = (section.decls.get(index), shown.rows.get(index)) else {
+				return;
+			};
+			let span = if field == Field::Name {
+				row.name
+			} else {
+				row.value
+			};
+			let text = if field == Field::Name {
+				d.name.clone()
+			} else {
+				d.value.clone()
+			};
+			(span, d.name.clone(), d.value.clone(), d.important, text)
+		},
+	};
+	let input = open_input(&mut dt.ui, span, &original, field);
+	dt.panels.styles.editing = Some(Editing {
+		sec,
+		index,
+		field,
+		block,
+		input,
+		hidden: Some(span),
+		row: None,
+		name,
+		value,
+		important,
+		original,
+		previewed: false,
+		suggest: None,
+	});
+}
+
+/// Opens an editor for a new declaration at the end of section `sec`.
+fn begin_add(dt: &mut Devtools, sec: usize) {
+	if dt.panels.styles.editing.is_some() {
+		finish(dt, Move::Close);
+	}
+	let panel = &dt.panels.styles;
+	let Some(section) = section(panel, sec) else {
+		return;
+	};
+	let Some(block) = section.block.clone() else {
+		return;
+	};
+	let index = section.decls.len();
+	let Some(decls) = shown(panel, sec).and_then(|s| s.decls) else {
+		return;
+	};
+	let ui = &mut dt.ui;
+	let row = el(ui, decls, Tag::Div, "dt-st-decl new");
+	el(ui, row, Tag::Span, "dt-st-gap");
+	el(ui, row, Tag::Span, "dt-st-tw none");
+	let slot = el(ui, row, Tag::Span, "dt-st-name hid");
+	let input = open_input(ui, slot, "", Field::Name);
+	dt.panels.styles.editing = Some(Editing {
+		sec,
+		index,
+		field: Field::Name,
+		block,
+		input,
+		hidden: None,
+		row: Some(row),
+		name: String::new(),
+		value: String::new(),
+		important: false,
+		original: String::new(),
+		previewed: false,
+		suggest: None,
+	});
+}
+
+/// A text field over `span` (hidden meanwhile) holding `text`, focused and
+/// selected.
+fn open_input(ui: &mut Ui<Devtools>, span: NodeId, text: &str, field: Field) -> NodeId {
+	let input = ui.create(Tag::Input);
+	let class = match field {
+		Field::Name => "dt-st-in name",
+		Field::Value => "dt-st-in value",
+		Field::Selector => "dt-st-in sel",
+	};
+	ui.set_attr(input, "class", class);
+	ui.set_attr(input, "spellcheck", "false");
+	ui.set_attr(input, "autocomplete", "off");
+	let label = match field {
+		Field::Name => "Property name",
+		Field::Value => "Property value",
+		Field::Selector => "Selector",
+	};
+	ui.set_attr(input, "aria-label", label);
+	ui.set_attr(input, "size", (text.chars().count().max(1) + 1).to_string());
+	if let Some(parent) = ui.parent(span) {
+		ui.insert_before(parent, input, Some(span));
+	}
+	ui.add_class(span, "hid");
+	ui.set_input_value(input, text);
+	ui.on(input, EventKind::KeyDown, |dt: &mut Devtools, ev| editor_key(dt, ev));
+	ui.on(input, EventKind::Input, |dt: &mut Devtools, ev| editor_input(dt, ev.target));
+	ui.on(input, EventKind::Blur, |dt: &mut Devtools, ev| {
+		if dt
+			.panels
+			.styles
+			.editing
+			.as_ref()
+			.is_some_and(|e| e.input == ev.target)
+		{
+			finish(dt, Move::Close);
+		}
+	});
+	ui.focus(input);
+	ui.select_input(input);
+	input
+}
+
+/// Keys in an editor.
+fn editor_key(dt: &mut Devtools, ev: &mut Event) {
+	let Some(e) = &dt.panels.styles.editing else {
+		return;
+	};
+	if e.input != ev.target {
+		return;
+	}
+	let suggesting = e.suggest.as_ref().is_some_and(|s| !s.items.is_empty());
+	let field = e.field;
+	let mods = ev.mods;
+	match ev.key.clone() {
+		Some(Key::Enter) => {
+			accept_suggestion(dt);
+			let new_name = dt
+				.panels
+				.styles
+				.editing
+				.as_ref()
+				.is_some_and(|e| e.row.is_some() && e.field == Field::Name);
+			finish(dt, if new_name { Move::Next } else { Move::Close });
+		},
+		Some(Key::Escape) => cancel(dt),
+		Some(Key::Tab) => {
+			if !mods.shift {
+				accept_suggestion(dt);
+			}
+			finish(dt, if mods.shift { Move::Prev } else { Move::Next });
+		},
+		Some(Key::Up | Key::Down) if suggesting => {
+			let down = ev.key == Some(Key::Down);
+			move_suggestion(dt, down);
+		},
+		Some(Key::Up | Key::Down) if field == Field::Value => {
+			let step = if mods.shift {
+				10.0
+			} else if mods.alt {
+				0.1
+			} else {
+				1.0
+			};
+			let up = ev.key == Some(Key::Up);
+			step_number(dt, if up { step } else { -step });
+		},
+		_ => return,
+	}
+	ev.prevent();
+	ev.stop();
+}
+
+/// Text typed into an editor: name fields complete.
+fn editor_input(dt: &mut Devtools, input: NodeId) {
+	let Some(e) = &dt.panels.styles.editing else {
+		return;
+	};
+	if e.input != input {
+		return;
+	}
+	let text = dt.ui.input_value(input).to_owned();
+	let len = text.chars().count().max(1) + 1;
+	dt.ui.set_attr(input, "size", len.to_string());
+	if e.field != Field::Name {
+		return;
+	}
+	let query = text.trim().to_ascii_lowercase();
+	let vars = dt.model().styles.vars.clone();
+	let items: Vec<String> = if query.is_empty() {
+		Vec::new()
+	} else {
+		let all = vars
+			.iter()
+			.map(String::as_str)
+			.chain(PROPERTY_NAMES.iter().copied());
+		let (prefix, rest): (Vec<&str>, Vec<&str>) = all
+			.filter(|n| n.contains(query.as_str()) && *n != query)
+			.partition(|n| n.starts_with(query.as_str()));
+		prefix
+			.into_iter()
+			.chain(rest)
+			.take(SUGGESTIONS)
+			.map(str::to_owned)
+			.collect()
+	};
+	let ui = &mut dt.ui;
+	let Some(e) = &mut dt.panels.styles.editing else {
+		return;
+	};
+	if let Some(old) = e.suggest.take() {
+		ui.remove(old.root);
+	}
+	if items.is_empty() {
+		return;
+	}
+	let Some(row) = ui.parent(e.input) else {
+		return;
+	};
+	let root = el(ui, row, Tag::Div, "dt-st-sug pop");
+	ui.set_attr(root, "role", "listbox");
+	ui.set_attr(root, "aria-label", "Property names");
+	for (i, item) in items.iter().enumerate() {
+		let opt =
+			text_el(ui, root, Tag::Div, if i == 0 { "dt-st-opt on" } else { "dt-st-opt" }, item);
+		ui.set_attr(opt, "role", "option");
+		ui.set_attr(opt, "aria-selected", if i == 0 { "true" } else { "false" });
+		ui.on(opt, EventKind::PointerDown, move |dt: &mut Devtools, ev| {
+			ev.prevent();
+			if let Some(s) = dt
+				.panels
+				.styles
+				.editing
+				.as_mut()
+				.and_then(|e| e.suggest.as_mut())
+			{
+				s.pick = i;
+			}
+			accept_suggestion(dt);
+			finish(dt, Move::Next);
+		});
+	}
+	e.suggest = Some(Suggest { root, items, pick: 0 });
+}
+
+/// Moves the highlighted completion.
+fn move_suggestion(dt: &mut Devtools, down: bool) {
+	let ui = &mut dt.ui;
+	let Some(s) = dt
+		.panels
+		.styles
+		.editing
+		.as_mut()
+		.and_then(|e| e.suggest.as_mut())
+	else {
+		return;
+	};
+	let n = s.items.len();
+	s.pick = if down {
+		(s.pick + 1) % n
+	} else {
+		(s.pick + n - 1) % n
+	};
+	for (i, &opt) in ui.children(s.root).to_vec().iter().enumerate() {
+		ui.toggle_class(opt, "on", i == s.pick);
+		ui.set_attr(opt, "aria-selected", if i == s.pick { "true" } else { "false" });
+	}
+}
+
+/// Puts the highlighted completion into the name field.
+fn accept_suggestion(dt: &mut Devtools) {
+	let ui = &mut dt.ui;
+	let Some(e) = dt.panels.styles.editing.as_mut() else {
+		return;
+	};
+	let Some(s) = e.suggest.take() else { return };
+	ui.remove(s.root);
+	if let Some(item) = s.items.get(s.pick) {
+		ui.set_input_value(e.input, item);
+	}
+}
+
+/// ↑↓ in a value: steps the number at the caret (else the first) and
+/// previews the declaration live.
+fn step_number(dt: &mut Devtools, by: f64) {
+	let Some(e) = &dt.panels.styles.editing else {
+		return;
+	};
+	let input = e.input;
+	let text = dt.ui.input_value(input).to_owned();
+	let caret = dt.ui.node(input).input.caret;
+	let Some((range, number)) = number_at(&text, caret) else {
+		return;
+	};
+	let decimals = text[range.clone()]
+		.split_once('.')
+		.map_or(0, |(_, d)| d.len());
+	let places = if by.fract() == 0.0 {
+		decimals
+	} else {
+		decimals.max(1)
+	};
+	let stepped = trim_f64(number + by, places);
+	let value = format!("{}{stepped}{}", &text[..range.start], &text[range.end..]);
+	dt.ui.set_input_value(input, &value);
+	dt.ui
+		.select_input_range(input, range.start, range.start + stepped.len());
+	let Some(e) = &mut dt.panels.styles.editing else {
+		return;
+	};
+	if e.row.is_some() {
+		return;
+	}
+	e.previewed = true;
+	let (v, important) = strip_important(&value);
+	let text = declaration(&e.name, v, important || e.important);
+	let (block, index) = (e.block.clone(), e.index);
+	dt.send(Top::Styles(Request::Set { block, index, text }));
+}
+
+/// The number at byte `caret` of `text` (else the first one), with its
+/// range.
+fn number_at(text: &str, caret: usize) -> Option<(Range<usize>, f64)> {
+	let b = text.as_bytes();
+	let mut found = Vec::new();
+	let mut i = 0;
+	while i < b.len() {
+		let start = i;
+		let signed = (b[i] == b'-' || b[i] == b'+')
+			&& b
+				.get(i + 1)
+				.is_some_and(|c| c.is_ascii_digit() || *c == b'.')
+			&& (i == 0 || !b[i - 1].is_ascii_alphanumeric());
+		if b[i].is_ascii_digit()
+			|| signed
+			|| (b[i] == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit))
+		{
+			// Digits inside a word (`#a1b2`, `h1`) are not numbers.
+			if start > 0 && (b[start - 1].is_ascii_alphabetic() || b[start - 1] == b'#') {
+				while i < b.len() && b[i].is_ascii_alphanumeric() {
+					i += 1;
+				}
+				continue;
+			}
+			i += 1;
+			while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
+				i += 1;
+			}
+			if let Ok(n) = text[start..i].parse::<f64>() {
+				found.push((start..i, n));
+			}
+		} else {
+			i += 1;
+		}
+	}
+	found
+		.iter()
+		.find(|(r, _)| r.start <= caret && caret <= r.end)
+		.or_else(|| found.first())
+		.cloned()
+}
+
+/// Commits the open editor and moves as `mv` says.
+fn finish(dt: &mut Devtools, mv: Move) {
+	let Some(e) = dt.panels.styles.editing.take() else {
+		return;
+	};
+	let text = dt.ui.input_value(e.input).trim().to_owned();
+	close_input(dt, &e);
+	match e.field {
+		Field::Selector => {
+			if !text.is_empty() && text != e.original {
+				dt.send(Top::Styles(Request::Selector { block: e.block.clone(), text }));
+			}
+			match mv {
+				Move::Next => begin(dt, e.sec, 0, Field::Name),
+				Move::Prev | Move::Close => {},
+			}
+		},
+		Field::Name | Field::Value if e.row.is_some() => finish_new(dt, e, text, mv),
+		Field::Name | Field::Value => {
+			let (mut name, mut value, mut important) = (e.name.clone(), e.value.clone(), e.important);
+			if e.field == Field::Name {
+				match text.split_once(':') {
+					Some((n, v)) => {
+						n.trim().clone_into(&mut name);
+						let (v, imp) = strip_important(v.trim().trim_end_matches(';').trim_end());
+						v.clone_into(&mut value);
+						important = imp;
+					},
+					None => name.clone_from(&text),
+				}
+			} else {
+				let (v, imp) = strip_important(text.trim_end_matches(';').trim_end());
+				v.clone_into(&mut value);
+				important |= imp;
+			}
+			if name != e.name || value != e.value || important != e.important || e.previewed {
+				let text = if name.is_empty() || value.is_empty() {
+					String::new()
+				} else {
+					declaration(&name, &value, important)
+				};
+				if let Some(span) = e.hidden {
+					dt.ui.set_text(
+						span,
+						if e.field == Field::Name {
+							&name
+						} else {
+							&value
+						},
+					);
+				}
+				dt.send(Top::Styles(Request::Set { block: e.block.clone(), index: e.index, text }));
+			}
+			let count = section(&dt.panels.styles, e.sec).map_or(0, |s| s.decls.len());
+			match (mv, e.field) {
+				(Move::Close, _) => {},
+				(Move::Next, Field::Name) => begin(dt, e.sec, e.index, Field::Value),
+				(Move::Next, _) if e.index + 1 < count => begin(dt, e.sec, e.index + 1, Field::Name),
+				(Move::Next, _) => begin_add(dt, e.sec),
+				(Move::Prev, Field::Value) => begin(dt, e.sec, e.index, Field::Name),
+				(Move::Prev, _) if e.index > 0 => begin(dt, e.sec, e.index - 1, Field::Value),
+				(Move::Prev, _) => begin(dt, e.sec, 0, Field::Selector),
+			}
+		},
+	}
+	if dt.panels.styles.editing.is_none() && dt.panels.styles.deferred {
+		render_styles(dt);
+	}
+}
+
+/// Commits a new declaration's editor: its name moves on to its value, its
+/// value adds the declaration.
+fn finish_new(dt: &mut Devtools, e: Editing, text: String, mv: Move) {
+	let row = e.row.expect("a new declaration's row");
+	if e.field == Field::Name {
+		if let Some((name, value)) = text.split_once(':') {
+			let (value, important) = strip_important(value.trim().trim_end_matches(';').trim_end());
+			dt.ui.remove(row);
+			if !name.trim().is_empty() && !value.is_empty() {
+				let text = declaration(name.trim(), value, important);
+				dt.send(Top::Styles(Request::Add { block: e.block.clone(), index: e.index, text }));
+			}
+			return;
+		}
+		if text.is_empty() || mv == Move::Prev || mv == Move::Close && text.is_empty() {
+			dt.ui.remove(row);
+			return;
+		}
+		// The name stays as text; the value gets the editor.
+		let ui = &mut dt.ui;
+		let shown_name = row_child(ui, row, "dt-st-name");
+		if let Some(name) = shown_name {
+			ui.remove_class(name, "hid");
+			ui.append_text(name, &text);
+		}
+		text_el(ui, row, Tag::Span, "dt-st-p", ": ");
+		let slot = el(ui, row, Tag::Span, "dt-st-val hid");
+		let input = open_input(ui, slot, "", Field::Value);
+		dt.panels.styles.editing = Some(Editing { field: Field::Value, input, name: text, ..e });
+		return;
+	}
+	dt.ui.remove(row);
+	let (value, important) = strip_important(text.trim_end_matches(';').trim_end());
+	if !value.is_empty() && !e.name.is_empty() {
+		let text = declaration(&e.name, value, important);
+		dt.send(Top::Styles(Request::Add { block: e.block.clone(), index: e.index, text }));
+		if mv == Move::Next {
+			// Chrome goes on to another new declaration.
+			begin_add(dt, e.sec);
+		}
+	}
+}
+
+/// The first child of `row` with `class`.
+fn row_child(ui: &Ui<Devtools>, row: NodeId, class: &str) -> Option<NodeId> {
+	ui.children(row)
+		.iter()
+		.copied()
+		.find(|&c| ui.has_class(c, class))
+}
+
+/// Removes an editor's field (and completions), showing what it hid.
+fn close_input(dt: &mut Devtools, e: &Editing) {
+	let ui = &mut dt.ui;
+	if let Some(s) = &e.suggest {
+		ui.remove(s.root);
+	}
+	ui.remove(e.input);
+	if let Some(span) = e.hidden {
+		ui.remove_class(span, "hid");
+	}
+}
+
+/// Esc: closes the editor without committing, undoing a live preview.
+fn cancel(dt: &mut Devtools) {
+	let Some(e) = dt.panels.styles.editing.take() else {
+		return;
+	};
+	close_input(dt, &e);
+	if let Some(row) = e.row {
+		dt.ui.remove(row);
+	}
+	if e.previewed {
+		let text = declaration(&e.name, &e.value, e.important);
+		dt.send(Top::Styles(Request::Set { block: e.block, index: e.index, text }));
+	}
+	if dt.panels.styles.deferred {
+		render_styles(dt);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Computed
+// ---------------------------------------------------------------------------
+
+/// The Computed filter changed.
+fn computed_filter_changed(dt: &mut Devtools) {
+	let text = dt
+		.ui
+		.input_value(dt.panels.styles.c_filter)
+		.trim()
+		.to_ascii_lowercase();
+	dt.panels.styles.c_filter_text = text;
+	dt.panels.styles.c_seen = None;
+	render_computed(dt);
+}
+
+/// Renders the Computed pane.
+fn render_computed(dt: &mut Devtools) {
+	let version = dt.model().styles.version;
+	if dt.panels.styles.c_seen == Some(version) {
+		return;
+	}
+	dt.panels.styles.c_seen = Some(version);
+	let (node, computed, boxes) = {
+		let model = dt.model();
+		(model.styles.node, model.styles.computed.clone(), model.styles.boxes.clone())
+	};
+	let Devtools { ui, panels, .. } = dt;
+	let panel = &mut panels.styles;
+	ui.toggle_class(panel.c_empty, "hid", node.is_some());
+	panel.c_all.set_state(ui, panel.show_all);
+	if !panel.c_box_drawn || panel.c_box_shown != boxes {
+		ui.clear_children(panel.c_box);
+		if let Some(b) = &boxes {
+			build_box(ui, panel.c_box, b);
+		}
+		ui.toggle_class(panel.c_box, "hid", boxes.is_none());
+		panel.c_box_shown = boxes;
+		panel.c_box_drawn = true;
+	}
+	let filter = panel.c_filter_text.clone();
+	let rows: Vec<(Computed, bool)> = computed
+		.into_iter()
+		.filter(|c| panel.show_all || c.declared)
+		.filter(|c| {
+			filter.is_empty()
+				|| c.property.name().contains(filter.as_str())
+				|| c.value.to_ascii_lowercase().contains(filter.as_str())
+		})
+		.map(|c| {
+			let open = panel.c_open.contains(&c.property);
+			(c, open)
+		})
+		.collect();
+	let count = rows.len();
+	for (i, data) in rows.into_iter().enumerate() {
+		if panel.c_rows.get(i).is_some_and(|r| r.data == data) {
+			continue;
+		}
+		let row = if let Some(r) = panel.c_rows.get(i) {
+			ui.clear_children(r.el);
+			r.el
+		} else {
+			let row = ui.create(Tag::Div);
+			ui.append(panel.c_list, row);
+			row
+		};
+		build_computed_row(ui, row, &data.0, data.1);
+		if i < panel.c_rows.len() {
+			panel.c_rows[i] = ComputedRow { data, el: row };
+		} else {
+			panel.c_rows.push(ComputedRow { data, el: row });
+		}
+	}
+	for gone in panel.c_rows.drain(count..) {
+		ui.remove(gone.el);
+	}
+}
+
+/// Fills a Computed row.
+fn build_computed_row(ui: &mut Ui<Devtools>, row: NodeId, c: &Computed, open: bool) {
+	let class = match (c.declared, open) {
+		(true, true) => "dt-cp-row open",
+		(true, false) => "dt-cp-row",
+		(false, _) => "dt-cp-row dim",
+	};
+	ui.set_attr(row, "class", class);
+	ui.set_attr(row, "role", "listitem");
+	let line = el(ui, row, Tag::Div, "dt-cp-line");
+	let tw = el(
+		ui,
+		line,
+		Tag::Span,
+		if c.trace.is_empty() {
+			"dt-st-tw none"
+		} else {
+			"dt-st-tw"
+		},
+	);
+	let name = c.property.name();
+	if !c.trace.is_empty() {
+		ui.toggle_class(tw, "on", open);
+		ui.set_attr(tw, "role", "button");
+		ui.set_attr(tw, "aria-expanded", if open { "true" } else { "false" });
+		ui.set_attr(tw, "aria-label", format!("Declarations setting {name}"));
+		ui.set_attr(tw, "title", format!("Declarations setting {name}"));
+		ui!(ui, tw => <i:chev-r/>);
+		let property = c.property;
+		ui.on(line, EventKind::Click, move |dt: &mut Devtools, _| {
+			let panel = &mut dt.panels.styles;
+			if !panel.c_open.remove(&property) {
+				panel.c_open.insert(property);
+			}
+			panel.c_seen = None;
+			render_computed(dt);
+		});
+	}
+	text_el(ui, line, Tag::Span, "dt-st-name", name);
+	let value = el(ui, line, Tag::Span, "dt-st-val");
+	fill_value(ui, value, &c.value, None);
+	if c.animated {
+		let live = el(ui, line, Tag::Span, "dt-st-live");
+		ui.set_attr(live, "title", "Animating");
+		ui.set_attr(live, "aria-label", "Animating");
+	}
+	if !open {
+		return;
+	}
+	let trace = el(ui, row, Tag::Div, "dt-cp-trace");
+	for t in &c.trace {
+		let line = el(
+			ui,
+			trace,
+			Tag::Div,
+			if t.applied {
+				"dt-cp-tr"
+			} else {
+				"dt-cp-tr over"
+			},
+		);
+		let v = el(ui, line, Tag::Span, "dt-st-val");
+		fill_value(ui, v, &t.value, None);
+		text_el(ui, line, Tag::Span, "dt-cp-sel", &t.label);
+		if let Some(from) = &t.from {
+			text_el(ui, line, Tag::Span, "dt-cp-from", &format!("inherited from {from}"));
+		}
+		if !t.sheet.is_empty() {
+			let file = t.sheet.rsplit('/').next().unwrap_or(&t.sheet);
+			let link =
+				text_el(ui, line, Tag::Button, "dt-st-src dt-link", &format!("{file}:{}", t.line));
+			ui.set_attr(link, "title", format!("Open {}:{} in Sources", t.sheet, t.line));
+			let (sheet, l, col) = (t.sheet.clone(), t.line, t.column);
+			ui.on(link, EventKind::Click, move |dt: &mut Devtools, ev| {
+				ev.stop();
+				dt.reveal_source(&sheet, l, col);
+			});
+		}
+	}
+}
+
+/// A box-model number: `-` for zero.
+fn side(v: f32) -> String {
+	if v.abs() < 0.005 {
+		"-".to_owned()
+	} else {
+		trim(v, 2)
+	}
+}
+
+/// Builds Chrome's box-model diagram into `host`.
+fn build_box(ui: &mut Ui<Devtools>, host: NodeId, b: &BoxModel) {
+	let mut slot = host;
+	if let Some((position, offsets)) = &b.position {
+		let text = offsets
+			.clone()
+			.map(|v| if v == "auto" { "-".to_owned() } else { v });
+		slot = ring(ui, slot, "position", position, &text);
+	}
+	slot = ring(ui, slot, "margin", "margin", &b.margin.map(side));
+	slot = ring(ui, slot, "border", "border", &b.border.map(side));
+	slot = ring(ui, slot, "padding", "padding", &b.padding.map(side));
+	let content = text_el(
+		ui,
+		slot,
+		Tag::Div,
+		"dt-cp-content",
+		&format!("{} × {}", trim(b.content[0], 2), trim(b.content[1], 2)),
+	);
+	ui.set_attr(
+		content,
+		"aria-label",
+		format!("content {} by {}", trim(b.content[0], 2), trim(b.content[1], 2)),
+	);
+}
+
+/// One ring of the box-model diagram (`[top, right, bottom, left]`);
+/// returns its middle slot.
+fn ring(
+	ui: &mut Ui<Devtools>,
+	parent: NodeId,
+	class: &str,
+	label: &str,
+	sides: &[String; 4],
+) -> NodeId {
+	let ring = el(ui, parent, Tag::Div, &format!("dt-cp-ring {class}"));
+	ui.set_attr(
+		ring,
+		"aria-label",
+		format!("{label} {} {} {} {}", sides[0], sides[1], sides[2], sides[3]),
+	);
+	text_el(ui, ring, Tag::Span, "dt-cp-lbl", label);
+	text_el(ui, ring, Tag::Div, "dt-cp-n", &sides[0]);
+	let mid = el(ui, ring, Tag::Div, "dt-cp-mid");
+	text_el(ui, mid, Tag::Span, "dt-cp-n", &sides[3]);
+	let slot = el(ui, mid, Tag::Div, "dt-cp-slot");
+	text_el(ui, mid, Tag::Span, "dt-cp-n", &sides[1]);
+	text_el(ui, ring, Tag::Div, "dt-cp-n", &sides[2]);
+	slot
+}

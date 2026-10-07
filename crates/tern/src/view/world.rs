@@ -516,7 +516,8 @@ impl scenario::World for World {
 				app.render();
 				return play.run(app);
 			},
-			Self::Feed(Fixture(path)) => {
+			Self::Feed(file) => {
+				let path = file.path();
 				let text = std::fs::read_to_string(path)
 					.map_err(|e| CommandError::Failed(format!("{}: {e}", path.display())))?;
 				app.render();
@@ -1271,51 +1272,6 @@ mod tests {
 		for line in extra {
 			assert!(parsed(line).is_err(), "{line} is a syntax error");
 		}
-	}
-
-	#[test]
-	fn zz_dump_golden_world_commands() {
-		let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("goldens");
-		let mut files = Vec::new();
-		let mut stack = vec![root.clone()];
-		while let Some(dir) = stack.pop() {
-			for entry in std::fs::read_dir(&dir).expect("dir") {
-				let path = entry.expect("entry").path();
-				if path.is_dir() {
-					if path.file_name().is_some_and(|n| n != "fixtures") {
-						stack.push(path);
-					}
-				} else if path.extension().is_some_and(|e| e == "txt") {
-					files.push(path);
-				}
-			}
-		}
-		files.sort();
-		let mut out = String::new();
-		for file in files {
-			let name = file
-				.strip_prefix(&root)
-				.expect("prefix")
-				.display()
-				.to_string();
-			let text = std::fs::read_to_string(&file).expect("read");
-			for (i, raw) in text.lines().enumerate() {
-				let line = match scenario::parse_line::<World>(raw) {
-					Ok(Some(scenario::Command::World(w))) => {
-						let spelled = w.to_string();
-						let back = match scenario::parse_line::<World>(&spelled) {
-							Ok(Some(scenario::Command::World(b))) if b == w => "",
-							_ => " ROUNDTRIP-FAIL",
-						};
-						format!("{spelled}{back}")
-					},
-					Ok(_) => continue,
-					Err(e) => format!("ERR {e}"),
-				};
-				out.push_str(&format!("{name}:{}: {line}\n", i + 1));
-			}
-		}
-		std::fs::write(std::env::var("WORLD_DUMP").expect("WORLD_DUMP"), out).expect("write");
 	}
 
 	#[cfg(unix)]

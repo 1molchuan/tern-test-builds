@@ -1,0 +1,356 @@
+//! Memory: what the inspected document holds.
+//!
+//! A snapshot taken on request ([`Request::Snapshot`]) counts its nodes
+//! (elements, text, pseudo-element boxes; attached to the root or not),
+//! per-tag counts, event listeners,
+//! images, stylesheets and `@keyframes`, and the roots of detached subtrees
+//! (nodes still in the arena but cut off from the document: leaks when they
+//! pile up). The devtools' own overlay is left out. Each snapshot is
+//! compared with the one before it.
+
+pub mod view;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_ui::{Document, NodeId, NodeKind};
+
+use crate::{agent::Cx, node};
+
+/// Detached roots a snapshot lists (largest first).
+const ROOTS: usize = 200;
+
+/// One tag's count in a [`Snapshot`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TagCount {
+	/// The tag's name (`div`).
+	pub tag:      &'static str,
+	/// Elements with it.
+	pub count:    usize,
+	/// Of those, how many are detached.
+	pub detached: usize,
+}
+
+/// The root of a detached subtree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Detached {
+	/// The root node.
+	pub node:        NodeId,
+	/// Nodes in its subtree (itself included).
+	pub size:        usize,
+	/// `div.card` (see [`node::describe`]).
+	pub description: String,
+	/// Its text content, shortened.
+	pub text:        String,
+}
+
+/// What the inspected document held at one moment.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Snapshot {
+	/// Which snapshot this is (1 for the first).
+	pub id:           u32,
+	/// Live nodes, overlay excluded.
+	pub nodes:        usize,
+	/// Elements (pseudo-element boxes excluded).
+	pub elements:     usize,
+	/// Text nodes.
+	pub texts:        usize,
+	/// Boxes the style stage generates for `::before`, `::after`, `::marker`,
+	/// and the text inside them.
+	pub pseudo:       usize,
+	/// Nodes connected to the document root.
+	pub attached:     usize,
+	/// Nodes cut off from it.
+	pub detached:     usize,
+	/// Elements per tag, most frequent first.
+	pub tags:         Vec<TagCount>,
+	/// Event handlers on attached elements.
+	pub listeners:    usize,
+	/// Attached elements with at least one handler.
+	pub listening:    usize,
+	/// Registered images.
+	pub images:       usize,
+	/// Their pixel bytes.
+	pub image_bytes:  u64,
+	/// Stylesheets (the user-agent sheet included).
+	pub sheets:       usize,
+	/// Rules they filed.
+	pub rules:        usize,
+	/// Their source text, in bytes.
+	pub source_bytes: usize,
+	/// Registered `@keyframes` names.
+	pub keyframes:    usize,
+	/// Roots of detached subtrees, largest first (at most 200).
+	pub roots:        Vec<Detached>,
+	/// Detached roots in all (the list may be shortened).
+	pub root_count:   usize,
+}
+
+impl Snapshot {
+	/// The count of `tag`, 0 when it has none.
+	pub fn tag(&self, tag: &str) -> usize {
+		self
+			.tags
+			.iter()
+			.find(|t| t.tag == tag)
+			.map_or(0, |t| t.count)
+	}
+}
+
+/// What the Memory panel shows.
+#[derive(Debug, Default)]
+pub struct Model {
+	/// Bumped on every republish.
+	pub version:  u64,
+	/// The latest snapshot.
+	pub current:  Option<Snapshot>,
+	/// The one before it, for the deltas.
+	pub previous: Option<Snapshot>,
+}
+
+/// What the Memory panel asks of the agent.
+#[derive(Debug)]
+pub enum Request {
+	/// Takes a snapshot.
+	Snapshot,
+	/// Forgets the snapshots.
+	Clear,
+}
+
+/// The agent's Memory state for one inspected document.
+#[derive(Debug, Default)]
+pub struct State {
+	/// Snapshots taken so far.
+	taken: u32,
+}
+
+/// Applies `request`.
+pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, model: &mut Model, request: Request) {
+	match request {
+		Request::Snapshot => {
+			state.taken += 1;
+			let mut snapshot = take(cx);
+			snapshot.id = state.taken;
+			model.previous = model.current.replace(snapshot);
+		},
+		Request::Clear => {
+			model.current = None;
+			model.previous = None;
+		},
+	}
+	cx.bump(&mut model.version);
+}
+
+/// Snapshots are taken on request only.
+pub(crate) const fn publish(_state: &mut State, _cx: &mut Cx<'_>, _model: &mut Model) {}
+
+/// Walks the inspected document into a [`Snapshot`].
+fn take(cx: &mut Cx<'_>) -> Snapshot {
+	let overlay = cx.core.overlay.root();
+	let doc = cx.target.document();
+	let skip: FxHashSet<NodeId> = overlay
+		.map_or_default(|root| subtree(doc, root))
+		.into_iter()
+		.collect();
+	let attached: FxHashSet<NodeId> = subtree(doc, doc.root())
+		.into_iter()
+		.filter(|n| !skip.contains(n))
+		.collect();
+	let mut out = Snapshot::default();
+	let mut tags: FxHashMap<&'static str, (usize, usize)> = FxHashMap::default();
+	let mut roots = Vec::new();
+	let mut listening = Vec::new();
+	for (id, n) in doc.nodes.iter() {
+		if skip.contains(&id) {
+			continue;
+		}
+		out.nodes += 1;
+		let on = attached.contains(&id);
+		if on {
+			out.attached += 1;
+		} else {
+			out.detached += 1;
+			if n.parent.is_none() {
+				roots.push(id);
+			}
+		}
+		match &n.kind {
+			NodeKind::Text(_) if n.parent.is_some_and(|p| doc.node(p).pseudo.is_some()) => {
+				out.pseudo += 1;
+			},
+			NodeKind::Text(_) => out.texts += 1,
+			NodeKind::Element(_) if n.pseudo.is_some() => out.pseudo += 1,
+			NodeKind::Element(tag) => {
+				out.elements += 1;
+				let entry = tags.entry(tag.name()).or_default();
+				entry.0 += 1;
+				if !on {
+					entry.1 += 1;
+				}
+				if on {
+					listening.push(id);
+				}
+			},
+		}
+	}
+	out.tags = tags
+		.into_iter()
+		.map(|(tag, (count, detached))| TagCount { tag, count, detached })
+		.collect();
+	out.tags
+		.sort_by(|a, b| b.count.cmp(&a.count).then(a.tag.cmp(b.tag)));
+	out.images = doc.images.len();
+	out.image_bytes = doc
+		.images
+		.values()
+		.map(|image| {
+			let pixels = u64::from(image.size[0]) * u64::from(image.size[1]);
+			pixels * u64::try_from(image.format.bytes_per_pixel()).unwrap_or(4)
+		})
+		.sum();
+	for sheet in doc.sheets() {
+		out.sheets += 1;
+		out.rules += sheet.rules;
+		out.source_bytes += sheet.source.len();
+	}
+	out.keyframes = doc.styles.keyframes_len();
+	let mut sized: Vec<(NodeId, usize)> = roots
+		.into_iter()
+		.map(|root| (root, subtree(doc, root).len()))
+		.collect();
+	sized.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+	out.root_count = sized.len();
+	out.roots = sized
+		.into_iter()
+		.take(ROOTS)
+		.map(|(root, size)| Detached {
+			node: root,
+			size,
+			description: node::describe(doc, root),
+			text: short(&doc.text_content(root)),
+		})
+		.collect();
+	for element in listening {
+		let n = cx.target.listeners(element).len();
+		if n > 0 {
+			out.listeners += n;
+			out.listening += 1;
+		}
+	}
+	out
+}
+
+/// `root` and every node under it.
+fn subtree(doc: &Document, root: NodeId) -> Vec<NodeId> {
+	let mut out = Vec::new();
+	if !doc.contains(root) {
+		return out;
+	}
+	let mut stack = vec![root];
+	while let Some(node) = stack.pop() {
+		out.push(node);
+		stack.extend(doc.children(node).iter().rev());
+	}
+	out
+}
+
+/// `text` with runs of whitespace collapsed, cut at 60 characters.
+fn short(text: &str) -> String {
+	let mut out = String::new();
+	for word in text.split_whitespace() {
+		if !out.is_empty() {
+			out.push(' ');
+		}
+		out.push_str(word);
+		if out.chars().count() > 60 {
+			let cut: String = out.chars().take(60).collect();
+			return format!("{cut}…");
+		}
+	}
+	out
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::{EventKind, Tag};
+
+	use super::Request;
+	use crate::{Request as Top, Target, link::Highlight, testing::Pair};
+
+	#[test]
+	fn a_snapshot_counts_nodes_tags_and_listeners_without_the_overlay() {
+		let mut p = Pair::default();
+		let doc = p.target.document();
+		let body = doc.body();
+		let list = doc.create(Tag::Ul);
+		doc.append(body, list);
+		for i in 0..3 {
+			let item = doc.create(Tag::Li);
+			doc.append_text(item, &format!("item {i}"));
+			doc.append(list, item);
+		}
+		p.target.app.ui.on(list, EventKind::Click, |_, _| {});
+		// The highlight draws the overlay, which no count may include.
+		p.send(Top::Highlight(Some(Highlight::Rect {
+			rect:  [0.0, 0.0, 10.0, 10.0],
+			label: "x".into(),
+		})));
+		p.settle();
+		let overlay = p
+			.target
+			.document()
+			.query_all("[data-devtools=overlay] *")
+			.unwrap();
+		assert!(!overlay.is_empty(), "the overlay is drawn");
+		p.send(Top::Memory(Request::Snapshot));
+		p.settle();
+		let model = p.front.model();
+		let s = model.memory.current.as_ref().expect("a snapshot");
+		assert_eq!(s.tag("li"), 3);
+		assert_eq!(s.tag("ul"), 1);
+		assert_eq!(s.texts, 3);
+		assert_eq!(s.tag("div"), 0, "the overlay's divs are left out");
+		assert_eq!((s.detached, s.root_count), (0, 0));
+		assert_eq!(s.attached, s.nodes);
+		assert_eq!(s.listeners, 1);
+		assert_eq!(s.listening, 1);
+		assert!(s.sheets >= 1, "the user-agent sheet");
+	}
+
+	#[test]
+	fn detached_subtrees_are_found_and_compared_with_the_last_snapshot() {
+		let mut p = Pair::default();
+		p.send(Top::Memory(Request::Snapshot));
+		p.settle();
+		let doc = p.target.document();
+		let card = doc.create(Tag::Section);
+		doc.add_class(card, "card");
+		let child = doc.create(Tag::P);
+		doc.append_text(child, "kept alive");
+		doc.append(card, child);
+		let body = doc.body();
+		let attached = doc.create(Tag::Div);
+		doc.append(body, attached);
+		p.send(Top::Memory(Request::Snapshot));
+		p.settle();
+		let model = p.front.model();
+		let (now, before) =
+			(model.memory.current.as_ref().unwrap(), model.memory.previous.as_ref().unwrap());
+		assert_eq!((before.id, now.id), (1, 2));
+		assert_eq!(now.detached, 3, "the section, its paragraph and its text");
+		assert_eq!(now.root_count, 1);
+		let root = &now.roots[0];
+		assert_eq!(root.node, card);
+		assert_eq!(root.size, 3);
+		assert_eq!(root.description, "section.card");
+		assert_eq!(root.text, "kept alive");
+		assert_eq!(
+			now.tags
+				.iter()
+				.find(|t| t.tag == "section")
+				.unwrap()
+				.detached,
+			1
+		);
+		assert_eq!(now.tag("div") - before.tag("div"), 1);
+		assert_eq!(now.nodes - before.nodes, 4);
+	}
+}

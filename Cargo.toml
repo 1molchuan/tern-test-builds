@@ -25,6 +25,7 @@ stencil-canvas = { path = "crates/canvas" }
 stencil-carly = { path = "crates/carly" }
 stencil-color = { path = "crates/color" }
 stencil-css = { path = "crates/css" }
+stencil-devtools = { path = "crates/devtools" }
 stencil-diagram = { path = "crates/diagram" }
 stencil-diff = { path = "crates/diff" }
 stencil-editor = { path = "crates/editor" }

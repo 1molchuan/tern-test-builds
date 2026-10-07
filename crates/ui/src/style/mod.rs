@@ -43,6 +43,7 @@ mod resolve;
 mod sheet;
 #[cfg(test)]
 mod tests;
+mod trace;
 
 use std::{
 	borrow::Cow,
@@ -65,7 +66,8 @@ use self::{
 };
 pub use self::{
 	inline::{InlineStyle, Style, VarValue},
-	sheet::SCOPE_ATTR,
+	sheet::{SCOPE_ATTR, SheetInfo},
+	trace::{Cascade, DeclStatus, InheritedTrace, TracedBlock, TracedDeclaration, TracedRule},
 };
 use crate::{
 	Atom, AttrValue, Dirty, Document, ElementState, Node, NodeId, NodeKind, Nodes, Tag, anim,
@@ -563,6 +565,11 @@ impl Styles {
 	/// The `@keyframes` block named `name` (the last registered one wins).
 	pub fn keyframes(&self, name: &str) -> Option<&css::Keyframes> {
 		self.keyframes.get(name)
+	}
+
+	/// How many `@keyframes` names are registered (devtools' Memory panel).
+	pub fn keyframes_len(&self) -> usize {
+		self.keyframes.len()
 	}
 
 	/// Whether some selector tests class `class`: toggling another one

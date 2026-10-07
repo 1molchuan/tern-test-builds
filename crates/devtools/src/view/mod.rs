@@ -1,0 +1,670 @@
+//! [`Devtools`]: the devtools window's document. The shell (toolbar with
+//! the picker, the device toggle, the panel tabs, issue counts and
+//! settings; the panels; the Elements sidebar; the Esc drawer) and the
+//! [`Hosts`] each domain's panel mounts into.
+//!
+//! ```text
+//! ┌ .dt-bar ─ [⌖] [▭] │ Elements Console Sources … ─────── ⚠3 ✖1  ⚙ ┐
+//! ├ .dt-device (device toolbar, when shown) ───────────────────────────┤
+//! │ .dt-panels: one section per Tab; Elements is a split:              │
+//! │   tree host │ .dt-side: Styles Computed Layout … + a host each     │
+//! ├ .dt-drawer (Esc): Console Animations Rendering Changes ─────── ✕ ──┤
+//! └────────────────────────────────────────────────────────────────────┘
+//! ```
+//!
+//! Keys: ⇧⌘C picks an element, ⇧⌘M toggles the device toolbar, ⌘] / ⌘[
+//! move between panels, Esc opens and closes the drawer, ⌥⌘I closes the
+//! window (Ctrl on other platforms).
+
+use std::{cell::Ref, path::PathBuf};
+
+use stencil_kit::{Axis, Menu, MenuItem, Split, SplitHandle, Theme};
+use stencil_ui::{Component, Event, EventKind, HasUi, Key, NodeId, ScrollBlock, Tag, Ui, ui};
+
+use crate::{
+	a11y, animations, application, audits, console, device, elements, layers,
+	link::{DrawerTab, Model, Request, Shared, SideTab, Tab, View},
+	memory, perf, recorder, rendering, sources, styles,
+};
+
+/// The shell's stylesheet.
+const SHELL_CSS: &str = include_str!("../../styles/devtools.css");
+
+/// Every devtools stylesheet, in cascade order after kit's.
+const SHEETS: &[(&str, &str)] = &[
+	("devtools.css", SHELL_CSS),
+	("elements.css", include_str!("../../styles/elements.css")),
+	("styles.css", include_str!("../../styles/styles.css")),
+	("console.css", include_str!("../../styles/console.css")),
+	("sources.css", include_str!("../../styles/sources.css")),
+	("perf.css", include_str!("../../styles/perf.css")),
+	("application.css", include_str!("../../styles/application.css")),
+	("recorder.css", include_str!("../../styles/recorder.css")),
+	("animations.css", include_str!("../../styles/animations.css")),
+];
+
+/// Something the devtools window asks of its host (applied by the window
+/// driver after each event, through `Devtools::take_effects`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+	/// Writes text to the clipboard.
+	Copy(String),
+	/// Shows a file in Finder / Explorer.
+	Reveal(PathBuf),
+	/// Opens a URL in the default browser.
+	Open(String),
+}
+
+/// The elements each panel mounts into.
+#[derive(Clone, Debug)]
+pub struct Hosts {
+	/// One per [`Tab`] (Elements: its tree pane).
+	panels:     Vec<NodeId>,
+	/// One per [`SideTab`].
+	side:       Vec<NodeId>,
+	/// One per [`DrawerTab`].
+	drawer:     Vec<NodeId>,
+	/// The device toolbar strip under the toolbar.
+	pub device: NodeId,
+	/// The toolbar's issue counters.
+	pub issues: NodeId,
+}
+
+impl Hosts {
+	/// `tab`'s panel (the Elements panel's tree pane).
+	pub fn panel(&self, tab: Tab) -> NodeId {
+		self.panels[tab.index()]
+	}
+
+	/// The Elements sidebar's `side` pane.
+	pub fn side(&self, side: SideTab) -> NodeId {
+		self.side[side.index()]
+	}
+
+	/// The drawer's `tab` pane.
+	pub fn drawer(&self, tab: DrawerTab) -> NodeId {
+		self.drawer[tab.index()]
+	}
+}
+
+/// Every domain's mounted panel.
+pub struct Panels {
+	/// [`elements`].
+	pub elements:    elements::view::Panel,
+	/// [`styles`].
+	pub styles:      styles::view::Panel,
+	/// [`console`].
+	pub console:     console::view::Panel,
+	/// [`sources`].
+	pub sources:     sources::view::Panel,
+	/// [`perf`].
+	pub perf:        perf::view::Panel,
+	/// [`memory`].
+	pub memory:      memory::view::Panel,
+	/// [`application`].
+	pub application: application::view::Panel,
+	/// [`layers`].
+	pub layers:      layers::view::Panel,
+	/// [`a11y`].
+	pub a11y:        a11y::view::Panel,
+	/// [`audits`].
+	pub audits:      audits::view::Panel,
+	/// [`recorder`].
+	pub recorder:    recorder::view::Panel,
+	/// [`animations`].
+	pub animations:  animations::view::Panel,
+	/// [`rendering`].
+	pub rendering:   rendering::view::Panel,
+	/// [`device`].
+	pub device:      device::view::Panel,
+}
+
+/// The shell's elements.
+struct Shell {
+	/// `#dt`.
+	root:     NodeId,
+	/// The picker button.
+	pick:     NodeId,
+	/// The device toolbar toggle.
+	device:   NodeId,
+	/// One tab per [`Tab`].
+	tabs:     Vec<NodeId>,
+	/// One section per [`Tab`].
+	sections: Vec<NodeId>,
+	/// One tab per [`SideTab`].
+	side:     Vec<NodeId>,
+	/// One tab per [`DrawerTab`].
+	drawer:   Vec<NodeId>,
+	/// Panels │ drawer.
+	body:     SplitHandle,
+	/// The settings button.
+	gear:     NodeId,
+	/// The More panels button.
+	more:     NodeId,
+	/// The view last rendered.
+	shown:    Option<View>,
+	/// The drawer tab Esc reopens.
+	last:     DrawerTab,
+}
+
+/// The devtools window's document and front-end state.
+pub struct Devtools {
+	/// The document.
+	pub ui:           Ui<Self>,
+	/// Shared with the inspected window's [`crate::Inspector`].
+	pub(crate) link:  Shared,
+	/// The panels.
+	pub panels:       Panels,
+	/// The shell.
+	shell:            Shell,
+	/// Host requests not yet taken.
+	effects:          Vec<Effect>,
+	/// The system appearance is dark.
+	system_dark:      bool,
+	/// The theme setting: `None` follows the system.
+	theme:            Option<bool>,
+	/// The core model version last rendered.
+	seen:             u64,
+}
+
+impl HasUi for Devtools {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
+}
+
+impl Devtools {
+	/// Mounts the devtools document over `link`.
+	pub(crate) fn new(link: Shared) -> Self {
+		let mut ui = Ui::<Self>::new();
+		stencil_kit::install(&mut ui);
+		stencil_kit::add_sheets(&mut ui, SHEETS);
+		let (shell, hosts) = mount_shell(&mut ui);
+		let panels = Panels {
+			elements:    elements::view::Panel::mount(&mut ui, &hosts),
+			styles:      styles::view::Panel::mount(&mut ui, &hosts),
+			console:     console::view::Panel::mount(&mut ui, &hosts),
+			sources:     sources::view::Panel::mount(&mut ui, &hosts),
+			perf:        perf::view::Panel::mount(&mut ui, &hosts),
+			memory:      memory::view::Panel::mount(&mut ui, &hosts),
+			application: application::view::Panel::mount(&mut ui, &hosts),
+			layers:      layers::view::Panel::mount(&mut ui, &hosts),
+			a11y:        a11y::view::Panel::mount(&mut ui, &hosts),
+			audits:      audits::view::Panel::mount(&mut ui, &hosts),
+			recorder:    recorder::view::Panel::mount(&mut ui, &hosts),
+			animations:  animations::view::Panel::mount(&mut ui, &hosts),
+			rendering:   rendering::view::Panel::mount(&mut ui, &hosts),
+			device:      device::view::Panel::mount(&mut ui, &hosts),
+		};
+		let mut dt = Self {
+			ui,
+			link,
+			panels,
+			shell,
+			effects: Vec::new(),
+			system_dark: false,
+			theme: None,
+			seen: u64::MAX,
+		};
+		dt.refresh();
+		dt
+	}
+
+	/// The window title: `DevTools — <inspected window>`.
+	pub fn title(&self) -> String {
+		format!("DevTools — {}", self.link.borrow().model.title)
+	}
+
+	/// Sets how the agent wakes this window.
+	pub fn set_waker(&mut self, wake: crate::Wake) {
+		self.link.borrow_mut().wake_front = Some(wake);
+	}
+
+	/// The system appearance is (now) dark or light.
+	pub fn appearance(&mut self, dark: bool) {
+		self.system_dark = dark;
+		self.apply_theme();
+	}
+
+	/// Renders what the agent published since the last refresh (on every
+	/// wake).
+	pub fn refresh(&mut self) {
+		let version = self.link.borrow().model.version;
+		if self.seen != version {
+			self.seen = version;
+			let (picking, title) = {
+				let model = self.model();
+				(model.picking, model.title.clone())
+			};
+			self.ui.toggle_class(self.shell.pick, "on", picking);
+			let pressed = if picking { "true" } else { "false" };
+			self.ui.set_attr(self.shell.pick, "aria-pressed", pressed);
+			self.ui.set_attr(self.shell.root, "aria-label", format!("DevTools — {title}"));
+		}
+		self.render_view();
+		elements::view::Panel::render(self);
+		styles::view::Panel::render(self);
+		console::view::Panel::render(self);
+		sources::view::Panel::render(self);
+		perf::view::Panel::render(self);
+		memory::view::Panel::render(self);
+		application::view::Panel::render(self);
+		layers::view::Panel::render(self);
+		a11y::view::Panel::render(self);
+		audits::view::Panel::render(self);
+		recorder::view::Panel::render(self);
+		animations::view::Panel::render(self);
+		rendering::view::Panel::render(self);
+		device::view::Panel::render(self);
+	}
+
+	/// Advances frame-driven front-end work to `now_ms` (the Sources
+	/// editor's caret, highlighting and layout). Returns whether a frame is
+	/// needed on every refresh.
+	pub fn tick(&mut self, now_ms: f64) -> bool {
+		sources::view::tick(self, now_ms)
+	}
+
+	/// Host requests queued since the last call.
+	pub fn take_effects(&mut self) -> Vec<Effect> {
+		std::mem::take(&mut self.effects)
+	}
+
+	/// Whether the window should close (its close button, ⌥⌘I, or the
+	/// inspected window going away).
+	pub fn closed(&self) -> bool {
+		self.link.borrow().closed
+	}
+
+	/// Closes the devtools: the inspected window detaches the agent.
+	pub fn close(&mut self) {
+		let mut link = self.link.borrow_mut();
+		link.closed = true;
+		link.wake_target();
+	}
+
+	/// What the agent published.
+	pub fn model(&self) -> Ref<'_, Model> {
+		Ref::map(self.link.borrow(), |link| &link.model)
+	}
+
+	/// What the window shows.
+	pub fn view(&self) -> View {
+		self.link.borrow().view
+	}
+
+	/// Queues `request` for the agent.
+	pub fn send(&mut self, request: Request) {
+		self.link.borrow_mut().send(request);
+	}
+
+	/// Queues a host request.
+	pub fn effect(&mut self, effect: Effect) {
+		self.effects.push(effect);
+	}
+
+	/// Shows panel `tab`.
+	pub fn show(&mut self, tab: Tab) {
+		self.set_view(|v| v.tab = tab);
+	}
+
+	/// Shows the Elements panel with sidebar pane `side`.
+	pub fn show_side(&mut self, side: SideTab) {
+		self.set_view(|v| {
+			v.tab = Tab::Elements;
+			v.side = side;
+		});
+	}
+
+	/// Opens the drawer at `tab`, or closes it.
+	pub fn show_drawer(&mut self, tab: Option<DrawerTab>) {
+		if let Some(tab) = tab {
+			self.shell.last = tab;
+		}
+		self.set_view(|v| v.drawer = tab);
+	}
+
+	/// Shows or hides the device toolbar.
+	pub fn show_device(&mut self, on: bool) {
+		self.set_view(|v| v.device = on);
+	}
+
+	/// Selects `node` and shows it in the Elements panel (a console link,
+	/// an audit issue, a layer).
+	pub fn reveal_node(&mut self, node: NodeId) {
+		self.send(Request::Select(Some(node)));
+		self.show(Tab::Elements);
+	}
+
+	/// Opens stylesheet `sheet` in the Sources panel at `line` and `column`
+	/// (1-based; a Styles rule's source link).
+	pub fn reveal_source(&mut self, sheet: &str, line: u32, column: u32) {
+		self.show(Tab::Sources);
+		sources::view::reveal(self, sheet, line, column);
+	}
+
+	/// Changes the view, tells the agent (it computes what shows) and
+	/// renders the shell.
+	fn set_view(&mut self, change: impl FnOnce(&mut View)) {
+		let view = {
+			let mut link = self.link.borrow_mut();
+			change(&mut link.view);
+			link.wake_target();
+			link.view
+		};
+		if self.shell.shown != Some(view) {
+			self.refresh();
+		}
+	}
+
+	/// Brings tabs, sections, sidebar, drawer and device strip in line with
+	/// the view.
+	fn render_view(&mut self) {
+		let view = self.view();
+		if self.shell.shown == Some(view) {
+			return;
+		}
+		self.shell.shown = Some(view);
+		let ui = &mut self.ui;
+		for (i, tab) in Tab::ALL.iter().enumerate() {
+			let on = *tab == view.tab;
+			ui.toggle_class(self.shell.tabs[i], "on", on);
+			ui.set_attr(self.shell.tabs[i], "aria-selected", if on { "true" } else { "false" });
+			ui.toggle_class(self.shell.sections[i], "on", on);
+		}
+		// A narrow window scrolls the strip: keep the shown panel's tab in it.
+		ui.scroll_into_view(self.shell.tabs[view.tab.index()], ScrollBlock::Nearest);
+		for (i, side) in SideTab::ALL.iter().enumerate() {
+			let on = *side == view.side;
+			ui.toggle_class(self.shell.side[i], "on", on);
+			ui.set_attr(self.shell.side[i], "aria-selected", if on { "true" } else { "false" });
+		}
+		let root = self.shell.root;
+		ui.set_attr(root, "data-side", side_key(view.side));
+		for (i, tab) in DrawerTab::ALL.iter().enumerate() {
+			let on = view.drawer == Some(*tab);
+			ui.toggle_class(self.shell.drawer[i], "on", on);
+			ui.set_attr(self.shell.drawer[i], "aria-selected", if on { "true" } else { "false" });
+		}
+		ui.set_attr(root, "data-drawer", view.drawer.map_or("", drawer_key));
+		self.shell.body.set_second_shown(ui, view.drawer.is_some());
+		ui.toggle_class(root, "device", view.device);
+		ui.toggle_class(self.shell.device, "on", view.device);
+	}
+
+	/// Applies the theme setting over the system appearance.
+	fn apply_theme(&mut self) {
+		let dark = self.theme.unwrap_or(self.system_dark);
+		if dark { Theme::Dark } else { Theme::Light }.apply(&mut self.ui);
+	}
+
+	/// The settings menu under the gear.
+	fn settings(&mut self) {
+		let theme = self.theme;
+		let pick = |label: &str, value: Option<bool>| {
+			MenuItem::new(label)
+				.radio(theme == value)
+				.on_click(move |dt: &mut Self| {
+					dt.theme = value;
+					dt.apply_theme();
+				})
+		};
+		let menu = Menu::<Self>::default()
+			.item(MenuItem::section("Theme"))
+			.item(pick("System", None))
+			.item(pick("Light", Some(false)))
+			.item(pick("Dark", Some(true)))
+			.item(MenuItem::separator())
+			.item(MenuItem::new("Close DevTools").sub("⌥⌘I").on_click(Self::close));
+		menu.open_below(&mut self.ui, self.shell.gear);
+	}
+
+	/// The More panels menu: every panel and drawer tab, wherever the strip
+	/// cut them off.
+	fn more(&mut self) {
+		let view = self.view();
+		let mut menu = Menu::<Self>::default().item(MenuItem::section("Panels"));
+		for &tab in Tab::ALL {
+			menu = menu.item(
+				MenuItem::new(tab.label())
+					.radio(view.tab == tab)
+					.on_click(move |dt: &mut Self| dt.show(tab)),
+			);
+		}
+		menu = menu.item(MenuItem::separator()).item(MenuItem::section("Drawer"));
+		for &tab in DrawerTab::ALL {
+			menu = menu.item(
+				MenuItem::new(tab.label())
+					.checked(view.drawer == Some(tab))
+					.on_click(move |dt: &mut Self| dt.show_drawer(Some(tab))),
+			);
+		}
+		menu.open_below(&mut self.ui, self.shell.more);
+	}
+
+	/// The shell's keys (panels see theirs first).
+	fn key(&mut self, event: &mut Event) {
+		let Some(key) = event.key.clone() else {
+			return;
+		};
+		let mods = event.mods;
+		let cmd = if cfg!(target_os = "macos") { mods.meta } else { mods.ctrl };
+		let target = event.target;
+		let typing = self.ui.closest(target, "input,textarea,[contenteditable]").is_some();
+		let handled = match key {
+			Key::Char(c) if cmd && mods.shift && c.eq_ignore_ascii_case(&'c') => {
+				let picking = self.model().picking;
+				self.send(Request::Pick(!picking));
+				true
+			},
+			Key::Char(c) if cmd && mods.shift && c.eq_ignore_ascii_case(&'m') => {
+				let on = !self.view().device;
+				self.show_device(on);
+				true
+			},
+			Key::Char(c) if cmd && mods.alt && c.eq_ignore_ascii_case(&'i') => {
+				self.close();
+				true
+			},
+			Key::Char(']') if cmd => {
+				self.step_tab(1);
+				true
+			},
+			Key::Char('[') if cmd => {
+				self.step_tab(Tab::ALL.len() - 1);
+				true
+			},
+			Key::Escape if !typing => {
+				let drawer = self.view().drawer;
+				let last = self.shell.last;
+				self.show_drawer(if drawer.is_some() { None } else { Some(last) });
+				true
+			},
+			_ => false,
+		};
+		if handled {
+			event.prevent();
+			event.stop();
+		}
+	}
+
+	/// Moves `by` panels along the tab strip, wrapping.
+	fn step_tab(&mut self, by: usize) {
+		let at = self.view().tab.index();
+		self.show(Tab::ALL[(at + by) % Tab::ALL.len()]);
+	}
+}
+
+/// `data-side` value for `side`.
+const fn side_key(side: SideTab) -> &'static str {
+	match side {
+		SideTab::Styles => "styles",
+		SideTab::Computed => "computed",
+		SideTab::Layout => "layout",
+		SideTab::Listeners => "listeners",
+		SideTab::Properties => "properties",
+		SideTab::Accessibility => "accessibility",
+	}
+}
+
+/// `data-drawer` value for `tab`.
+const fn drawer_key(tab: DrawerTab) -> &'static str {
+	match tab {
+		DrawerTab::Console => "console",
+		DrawerTab::Animations => "animations",
+		DrawerTab::Rendering => "rendering",
+		DrawerTab::Changes => "changes",
+	}
+}
+
+/// A `role=tab` button labeled `label` in `strip`, running `select` on click.
+fn tab_button(
+	ui: &mut Ui<Devtools>,
+	strip: NodeId,
+	class: &str,
+	label: &str,
+	select: impl Fn(&mut Devtools) + 'static,
+) -> NodeId {
+	let tab = ui.create(Tag::Button);
+	ui.add_class(tab, class);
+	ui.set_attr(tab, "role", "tab");
+	ui.set_attr(tab, "aria-selected", "false");
+	ui.append_text(tab, label);
+	ui.append(strip, tab);
+	ui.on(tab, EventKind::Click, move |dt: &mut Devtools, _| select(dt));
+	tab
+}
+
+/// A section (`div.<class>`) under `parent`.
+fn section(ui: &mut Ui<Devtools>, parent: NodeId, class: &str) -> NodeId {
+	let node = ui.create(Tag::Div);
+	ui.add_class(node, class);
+	ui.append(parent, node);
+	node
+}
+
+/// Mounts the shell; returns it and the panels' hosts.
+fn mount_shell(ui: &mut Ui<Devtools>) -> (Shell, Hosts) {
+	let body = ui.body();
+	let r = ui!(ui, body =>
+		<div id="dt" class="dt" role="application">
+			<header class="dt-bar" role="toolbar" aria-label="DevTools">
+				<button ref=pick class="dt-tool" title="Select an element to inspect  ⇧⌘C"
+					aria-label="Select an element to inspect" aria-pressed="false"
+					on:click={|dt: &mut Devtools, _| {
+						let picking = dt.model().picking;
+						dt.send(Request::Pick(!picking));
+					}}><i:cursor/></button>
+				<button ref=device class="dt-tool" title="Toggle device toolbar  ⇧⌘M"
+					aria-label="Toggle device toolbar"
+					on:click={|dt: &mut Devtools, _| {
+						let on = !dt.view().device;
+						dt.show_device(on);
+					}}><i:monitor/></button>
+				<span class="dt-sep" aria-hidden="true"/>
+				<nav ref=tabs class="dt-tabs" role="tablist" aria-label="Panels"/>
+				<button ref=more class="dt-tool" title="More panels" aria-label="More panels"
+					on:click={|dt: &mut Devtools, _| dt.more()}><i:more/></button>
+				<span class="dt-fill"/>
+				<span ref=issues class="dt-issues"/>
+				<button ref=gear class="dt-tool" title="Settings" aria-label="Settings"
+					on:click={|dt: &mut Devtools, _| dt.settings()}><i:gear/></button>
+			</header>
+			<div ref=device_bar class="dt-device"/>
+			<div ref=main class="dt-main"/>
+		</div>
+	);
+	let split = Component::mount(
+		Split::<Devtools>::default()
+			.axis(Axis::Column)
+			.fraction(0.64)
+			.min(120.0, 96.0)
+			.label("Resize drawer"),
+		ui,
+		r.main,
+	);
+	let panels_root = section(ui, split.first, "dt-panels");
+	let mut tabs = Vec::new();
+	let mut sections = Vec::new();
+	let mut panels = Vec::new();
+	let mut side_tabs = Vec::new();
+	let mut side = Vec::new();
+	for &tab in Tab::ALL {
+		tabs.push(tab_button(ui, r.tabs, "dt-tab", tab.label(), move |dt| dt.show(tab)));
+		let sec = section(ui, panels_root, "dt-panel");
+		ui.set_attr(sec, "data-tab", tab.label());
+		sections.push(sec);
+		if tab == Tab::Elements {
+			let split = Component::mount(
+				Split::<Devtools>::default()
+					.fraction(0.6)
+					.min(240.0, 220.0)
+					.label("Resize sidebar"),
+				ui,
+				sec,
+			);
+			panels.push(section(ui, split.first, "dt-el-main"));
+			let aside = section(ui, split.second, "dt-side");
+			let strip = section(ui, aside, "dt-subtabs");
+			ui.set_attr(strip, "role", "tablist");
+			ui.set_attr(strip, "aria-label", "Element details");
+			let panes = section(ui, aside, "dt-side-body");
+			for &pane in SideTab::ALL {
+				side_tabs.push(tab_button(ui, strip, "dt-subtab", pane.label(), move |dt| {
+					dt.show_side(pane);
+				}));
+				let host = section(ui, panes, "dt-side-pane");
+				ui.set_attr(host, "data-side", side_key(pane));
+				side.push(host);
+			}
+		} else {
+			panels.push(sec);
+		}
+	}
+	let drawer_root = section(ui, split.second, "dt-drawer");
+	let strip = section(ui, drawer_root, "dt-subtabs");
+	ui.set_attr(strip, "role", "tablist");
+	ui.set_attr(strip, "aria-label", "Drawer");
+	let mut drawer_tabs = Vec::new();
+	let mut drawer = Vec::new();
+	let panes = section(ui, drawer_root, "dt-drawer-body");
+	for &tab in DrawerTab::ALL {
+		drawer_tabs.push(tab_button(ui, strip, "dt-subtab", tab.label(), move |dt| {
+			dt.show_drawer(Some(tab));
+		}));
+		let host = section(ui, panes, "dt-drawer-pane");
+		ui.set_attr(host, "data-drawer", drawer_key(tab));
+		drawer.push(host);
+	}
+	section(ui, strip, "dt-fill");
+	ui!(ui, strip =>
+		<button class="dt-tool sm" title="Close drawer  Esc" aria-label="Close drawer"
+			on:click={|dt: &mut Devtools, _| dt.show_drawer(None)}><i:x/></button>
+	);
+	// On the document root: with nothing focused (a fresh window) keys
+	// target the body, outside the shell.
+	let root = ui.root();
+	ui.on(root, EventKind::KeyDown, |dt: &mut Devtools, ev| dt.key(ev));
+	let shell = Shell {
+		root: r.root,
+		pick: r.pick,
+		device: r.device,
+		tabs,
+		sections,
+		side: side_tabs,
+		drawer: drawer_tabs,
+		body: split,
+		gear: r.gear,
+		more: r.more,
+		shown: None,
+		last: DrawerTab::Console,
+	};
+	let hosts = Hosts {
+		panels,
+		side,
+		drawer,
+		device: r.device_bar,
+		issues: r.issues,
+	};
+	(shell, hosts)
+}

@@ -105,6 +105,7 @@
 //! from, `Increment` / `Decrement` send `ArrowUp` / `ArrowDown` to the
 //! element.
 
+pub mod audit;
 mod build;
 mod names;
 pub(crate) mod roles;

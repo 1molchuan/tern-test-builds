@@ -3993,7 +3993,7 @@ fn a_program_sheet_styles_its_surface_alone_until_removed() {
 	let tsp = |ui: &Ui<App>| {
 		ui.sheets()
 			.iter()
-			.filter(|(n, _)| n.starts_with("tsp:"))
+			.filter(|s| s.name.starts_with("tsp:"))
 			.count()
 	};
 	assert_eq!(tsp(&pane.app.ui), 1);
@@ -4949,6 +4949,36 @@ fn markdown(pane: &mut Pane, text: &str) {
 		{"id": "m", "k": "md", "p": {"text": text}},
 	]}]]));
 	pane.sync(None);
+}
+
+#[test]
+fn svg_transcripts_keep_their_height_when_remounted_and_resized() {
+	let mut pane = Pane::new();
+	pane.still = true;
+	pane.app.ui.set_viewport(1000.0, 1200.0, 1.0);
+	let source = format!(
+		"```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 900\"><rect \
+		 width=\"400\" height=\"900\"/></svg>\n```\n\n{}",
+		"After the figure.\n\n".repeat(100),
+	);
+	markdown(&mut pane, &source);
+	let [svg] = all(&pane, ".sfig-body > svg")[..] else {
+		panic!("the complete transcript draws the figure");
+	};
+	let md = pane.el("m").expect("Markdown mounted");
+	let top = pane.app.ui.offset_in(svg, md)[1] + pane.app.ui.box_size(svg)[1] - 80.0;
+	let height = pane.view.height(&mut pane.app.ui);
+	sync_data_cold(&mut pane, Viewport::Hidden);
+	assert!(pane.el("m").is_none(), "the hidden transcript releases its DOM");
+	for width in [1000.0, 960.0] {
+		pane.app.ui.set_viewport(width, 1200.0, 1.0);
+		for _ in 0..3 {
+			pane.sync(Some((top, top + 40.0)));
+			assert_eq!(all(&pane, ".sfig-body > svg").len(), 1, "the figure remains visible");
+			let now = pane.view.height(&mut pane.app.ui);
+			assert!((now - height).abs() < 1.0, "transcript height changed from {height} to {now}");
+		}
+	}
 }
 
 #[test]

@@ -270,11 +270,12 @@ impl fmt::Display for Length {
 /// The inside of a `calc()`: `100% - 20px`, `(1em + 2px) * 3`, `min(10px, 5%)`.
 impl fmt::Display for Calc {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		/// A product/quotient operand, parenthesized when it is a sum or
-		/// difference.
-		fn operand(c: &Calc, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		/// An operand, parenthesized when parsing it unwrapped would regroup
+		/// it (`wrap_products` for right operands of `*` and `/`).
+		fn operand(c: &Calc, wrap_products: bool, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 			match c {
 				Calc::Sum(..) | Calc::Difference(..) => write!(f, "({c})"),
+				Calc::Product(..) | Calc::Quotient(..) if wrap_products => write!(f, "({c})"),
 				_ => write!(f, "{c}"),
 			}
 		}
@@ -293,16 +294,23 @@ impl fmt::Display for Calc {
 		match self {
 			Self::Leaf(l) => write!(f, "{l}"),
 			Self::Number(n) => write!(f, "{n}"),
-			Self::Sum(a, b) => write!(f, "{a} + {b}"),
-			Self::Difference(a, b) => write!(f, "{a} - {b}"),
+			Self::Sum(a, b) | Self::Difference(a, b) => {
+				write!(f, "{a}")?;
+				f.write_str(if matches!(self, Self::Sum(..)) {
+					" + "
+				} else {
+					" - "
+				})?;
+				operand(b, false, f)
+			},
 			Self::Product(a, b) | Self::Quotient(a, b) => {
-				operand(a, f)?;
+				operand(a, false, f)?;
 				f.write_str(if matches!(self, Self::Product(..)) {
 					" * "
 				} else {
 					" / "
 				})?;
-				operand(b, f)
+				operand(b, true, f)
 			},
 			Self::Min(items) => list("min", items, f),
 			Self::Max(items) => list("max", items, f),

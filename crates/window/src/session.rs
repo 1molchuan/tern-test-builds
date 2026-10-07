@@ -37,6 +37,15 @@
 //! With frame timing on ([`Session::set_perf`]), every frame the window would
 //! draw is also painted and rendered offscreen exactly like a window frame,
 //! and its phases are recorded ([`crate::perf`]).
+//!
+//! `devtools` opens the devtools ([`stencil_devtools`]) on the main document
+//! as the companion `devtools`: the session serves their agent after every
+//! frame's update of the main document and lets it see input to the main
+//! document first (picking swallows what it takes). Their clock runs,
+//! pauses and seeks the main document's timeline alone, and their media
+//! emulation overrides the settings `appearance`, `reduce-motion`, … and
+//! `window-focus` give the main document until released, when the latest
+//! of those apply again.
 
 use std::{
 	fs,
@@ -46,10 +55,11 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use stencil_devtools::{Clock, Inspector, Media, Target};
 use stencil_kit::TooltipLayer;
 use stencil_platform as platform;
 use stencil_ui::{
-	InputEvent, Modifiers, Pointer, PointerButton,
+	Document, EventKind, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Ui,
 	a11y::accesskit::ActionRequest,
 	gfx::{self, Gpu, Renderer},
 };
@@ -58,7 +68,7 @@ use crate::{
 	App, ClipboardData, CommandError, MAIN, Menus, Mode, Pane, Settle, SystemEvent, WebCalls,
 	WebReport,
 	control::{self, Control, PerfCmd},
-	dump,
+	devtools, dump,
 	menus::{no_menus_json, swallowed_release},
 	pane::{capture, release_images},
 	perf::{self, Perf},
@@ -66,6 +76,7 @@ use crate::{
 	secrets::Secrets,
 	synth::{self, Script},
 	system::{self, no_system_json},
+	window::{SystemMedia, Timeline},
 };
 
 /// One display frame at 120 Hz, in ms.
@@ -151,6 +162,12 @@ pub struct Session<A: App> {
 	app:        A,
 	/// Its companion documents.
 	companions: Vec<Box<dyn Pane>>,
+	/// The agent of the devtools open on the main document (their document
+	/// is the companion named [`devtools::NAME`]).
+	devtools:   Option<Inspector>,
+	/// Virtual app time (ms) the devtools opened at: their frame timings
+	/// run on the session's clock, not the wall clock frames race past.
+	devtools_at: f64,
 	/// Driver state per document, main first.
 	slots:      Vec<Slot>,
 	/// Index of the document input commands go to.
@@ -159,8 +176,13 @@ pub struct Session<A: App> {
 	wakes:      kanal::Receiver<()>,
 	/// The sender behind [`Session::wakes`].
 	wake:       kanal::Sender<()>,
-	/// The system appearance.
-	dark:       bool,
+	/// The system's appearance and accessibility settings (`appearance`,
+	/// `reduce-motion`, …, `window-focus` of the main document).
+	media:      SystemMedia,
+	/// What the main document was last told of them.
+	applied:    Option<SystemMedia>,
+	/// The devtools' overrides of [`Session::media`] for the main document.
+	emulated:   Media,
 	/// Scenario name (layout dump header).
 	scenario:   String,
 	/// Where shots go.
@@ -173,6 +195,9 @@ pub struct Session<A: App> {
 	doc_now:    f64,
 	/// `freeze-anims` is in effect.
 	frozen:     bool,
+	/// The main document's timeline over [`Session::doc_now`]: the
+	/// devtools' playback rate and pause.
+	main_clock: Timeline,
 	/// What the app copied, every flavor (the headless clipboard), or what
 	/// the scenario's `clipboard` command put there.
 	clipboard:  ClipboardData,
@@ -307,17 +332,22 @@ impl<A: App> Session<A> {
 			secrets,
 			app,
 			companions: Vec::new(),
+			devtools: None,
+			devtools_at: 0.0,
 			slots: vec![slot],
 			target: 0,
 			wakes,
 			wake,
-			dark: false,
+			media: SystemMedia::default(),
+			applied: None,
+			emulated: Media::default(),
 			scenario: String::new(),
 			out_dir: PathBuf::new(),
 			suffix: "",
 			now: 0.0,
 			doc_now: 0.0,
 			frozen: false,
+			main_clock: Timeline::default(),
 			clipboard: ClipboardData::default(),
 			frames: 0,
 			timings: Timings::default(),
@@ -343,6 +373,8 @@ impl<A: App> Session<A> {
 		Pane::waker(&mut self.app, Arc::clone(&wake));
 		self.companions.clear();
 		self.slots.truncate(1);
+		// The devtools inspected the old document.
+		self.devtools = None;
 		// A rebooted app has a new document.
 		self.slots[0].tooltip = TooltipLayer::default();
 		for c in self.app.companions() {
@@ -468,10 +500,14 @@ impl<A: App> Session<A> {
 		self.now = 0.0;
 		self.doc_now = 0.0;
 		self.frozen = false;
+		self.main_clock = Timeline::default();
 		self.clipboard = ClipboardData::default();
 		self.frames = 0;
 		self.target = 0;
-		self.dark = dark;
+		self.media = SystemMedia { dark, ..SystemMedia::default() };
+		self.emulated = Media::default();
+		self.applied = None;
+		self.push_media();
 		let scale = viewport.scale;
 		self.set_viewport(0, viewport);
 		for i in 0..self.slots.len() {
@@ -479,7 +515,9 @@ impl<A: App> Session<A> {
 			self.set_viewport(i, Viewport { scale, ..v });
 			self.slots[i].pointer = [v.width / 2.0, v.height / 2.0];
 			self.slots[i].touches = synth::Touches::default();
-			self.pane(i).appearance(dark);
+			if i > 0 {
+				self.pane(i).appearance(dark);
+			}
 		}
 		for open in self.opens.clone() {
 			self.system_event(0, &open);
@@ -654,44 +692,49 @@ impl<A: App> Session<A> {
 				self.frame();
 			},
 			Op::WindowFocus(on) => {
-				self.platform(platform::Event::WindowFocus(*on));
+				if self.target == 0 {
+					self.media.focused = *on;
+				}
+				// The devtools hold the main document's focus where they set it.
+				if self.target != 0 || self.emulated.focused.is_none() {
+					self.platform(platform::Event::WindowFocus(*on));
+				}
 				self.frame();
 			},
 			Op::Appearance(dark) => {
-				self.dark = *dark;
-				for i in 0..self.slots.len() {
+				self.media.dark = *dark;
+				for i in 1..self.slots.len() {
 					self.pane(i).appearance(*dark);
 				}
-				self.wants = true;
-				self.frame();
+				self.push_media();
 			},
 			Op::ReduceMotion(on) => {
-				for i in 0..self.slots.len() {
+				self.media.reduce_motion = *on;
+				for i in 1..self.slots.len() {
 					self.pane(i).reduce_motion(*on);
 				}
-				self.wants = true;
-				self.frame();
+				self.push_media();
 			},
 			Op::ReduceTransparency(on) => {
-				for i in 0..self.slots.len() {
+				self.media.reduce_transparency = *on;
+				for i in 1..self.slots.len() {
 					self.pane(i).reduce_transparency(*on);
 				}
-				self.wants = true;
-				self.frame();
+				self.push_media();
 			},
 			Op::IncreaseContrast(on) => {
-				for i in 0..self.slots.len() {
+				self.media.increase_contrast = *on;
+				for i in 1..self.slots.len() {
 					self.pane(i).increase_contrast(*on);
 				}
-				self.wants = true;
-				self.frame();
+				self.push_media();
 			},
 			Op::DifferentiateWithoutColor(on) => {
-				for i in 0..self.slots.len() {
+				self.media.differentiate_without_color = *on;
+				for i in 1..self.slots.len() {
 					self.pane(i).differentiate_without_color(*on);
 				}
-				self.wants = true;
-				self.frame();
+				self.push_media();
 			},
 			Op::FreezeAnims => self.frozen = true,
 			Op::Thaw => self.thaw(),
@@ -704,6 +747,8 @@ impl<A: App> Session<A> {
 				self.wants = true;
 				self.frame();
 			},
+			Op::Devtools(true) => self.open_devtools(),
+			Op::Devtools(false) => self.close_devtools(),
 			Op::Shot(name) => return self.shot(name).map(Some),
 			Op::Target(name) => {
 				self.target = self
@@ -951,6 +996,126 @@ impl<A: App> Session<A> {
 		}
 	}
 
+	/// Opens the devtools on the main document as the companion
+	/// [`devtools::NAME`] (once).
+	fn open_devtools(&mut self) {
+		if self.devtools.is_some() {
+			return;
+		}
+		let (mut inspector, front) = Inspector::open(&self.slots[0].title);
+		let wake = self.wake.clone();
+		let wake: crate::Wake = Arc::new(move || {
+			let _ = wake.send(());
+		});
+		inspector.set_waker(Arc::clone(&wake));
+		let options = devtools::options(front.title());
+		let viewport = Viewport::of(&options, self.slots[0].viewport.scale);
+		let mut doc: Box<dyn Pane> = Box::new(front);
+		doc.gpu(&self.gpu.info);
+		doc.waker(wake);
+		doc.appearance(self.media.dark);
+		doc.reduce_motion(self.media.reduce_motion);
+		doc.reduce_transparency(self.media.reduce_transparency);
+		doc.increase_contrast(self.media.increase_contrast);
+		doc.differentiate_without_color(self.media.differentiate_without_color);
+		crate::spelling::command(doc.doc(), Some(&[]));
+		self.slots.push(Slot {
+			name: devtools::NAME,
+			title: options.title,
+			renderer: Renderer::new(&self.gpu),
+			viewport,
+			transparent: false,
+			pointer: [viewport.width / 2.0, viewport.height / 2.0],
+			touches: synth::Touches::default(),
+			tooltip: TooltipLayer::default(),
+		});
+		self.companions.push(doc);
+		self.devtools = Some(inspector);
+		self.devtools_at = self.now;
+		self.wants = true;
+		self.frame();
+		self.frame();
+	}
+
+	/// Closes the devtools: their agent leaves the main document as it was.
+	fn close_devtools(&mut self) {
+		let Some(mut inspector) = self.devtools.take() else {
+			return;
+		};
+		inspector.detach(&mut SessionTarget { session: self });
+		if let Some(i) = self.slots.iter().position(|s| s.name == devtools::NAME) {
+			let (pane, slot, _) = self.parts(i);
+			release_images(pane.doc(), &mut slot.renderer);
+			self.slots.remove(i);
+			self.companions.remove(i - 1);
+			if self.target >= i {
+				self.target = 0;
+			}
+		}
+		self.wants = true;
+		self.frame();
+	}
+
+	/// Lets the devtools' agent apply its requests to the main document and
+	/// publish (after the main document's update), or closes them when
+	/// their window asked to. Returns whether the main document changed
+	/// meanwhile (the frame then updates it again).
+	fn serve_devtools(&mut self) -> bool {
+		let Some(mut inspector) = self.devtools.take() else {
+			return false;
+		};
+		if inspector.closed() {
+			self.devtools = Some(inspector);
+			self.close_devtools();
+			return true;
+		}
+		// The agent holds the link while it serves, and commands it runs
+		// advance the session: the devtools' document sits out meanwhile.
+		let target = self.target;
+		let parked = self.slots.iter().position(|s| s.name == devtools::NAME).map(|i| {
+			let front = self.companions.remove(i - 1);
+			(i, self.slots.remove(i), front)
+		});
+		let generation = self.app.doc().generation();
+		inspector.serve(&mut SessionTarget { session: self });
+		if let Some((i, slot, front)) = parked {
+			self.slots.insert(i, slot);
+			self.companions.insert(i - 1, front);
+		}
+		self.target = target;
+		self.devtools = Some(inspector);
+		self.app.doc().generation() != generation
+	}
+
+	/// Tells the main document the system settings, with the devtools'
+	/// overrides, that changed since it last heard, and draws a frame.
+	fn push_media(&mut self) {
+		let media = self.media.emulated(self.emulated);
+		media.apply(&mut self.app, &mut self.applied);
+		self.wants = true;
+		self.frame();
+	}
+
+	/// Document `i`'s timeline time (ms): the main document's runs on the
+	/// devtools' clock.
+	fn time_of(&self, i: usize) -> f64 {
+		if i == 0 {
+			self.main_clock.at(self.doc_now)
+		} else {
+			self.doc_now
+		}
+	}
+
+	/// Hands the frame `sample` to the devtools' agent (Performance).
+	fn devtools_frame(&mut self, sample: &perf::Sample, gpu: Option<f64>) {
+		if let Some(inspector) = &mut self.devtools {
+			let pending = self.perf.as_ref().map_or((0, 0), Perf::pending);
+			let at = self.now - self.devtools_at;
+			let stats = devtools::frame_stats(sample, gpu, pending, at);
+			inspector.frame(&stats);
+		}
+	}
+
 	/// The documents' names, comma-separated.
 	fn names(&self) -> String {
 		self
@@ -1034,7 +1199,7 @@ impl<A: App> Session<A> {
 		let due = self
 			.app
 			.next_timer_due()
-			.is_some_and(|due| due <= self.doc_now + elapsed);
+			.is_some_and(|due| due <= self.main_clock.at(self.doc_now + elapsed));
 		if !woke && !due && !self.idle_more {
 			return;
 		}
@@ -1105,12 +1270,23 @@ impl<A: App> Session<A> {
 			} else {
 				let mut ticking = false;
 				for i in 0..self.slots.len() {
-					let (now, doc_now) = (self.now, self.doc_now);
+					let (now, doc_now) = (self.now, self.time_of(i));
 					let pane = self.pane(i);
 					pane.doc().set_time(doc_now);
 					ticking |= pane.tick(now);
 				}
-				self.frame() || ticking
+				let start = Instant::now();
+				let more = self.frame() || ticking;
+				// Untimed: the devtools see each frame's update alone.
+				if self.devtools.is_some() {
+					let sample = perf::Sample {
+						update: ms_since(start),
+						why: perf::Why::of(self.app.doc(), ticking, more),
+						..perf::Sample::default()
+					};
+					self.devtools_frame(&sample, None);
+				}
+				more
 			};
 			if self.now >= target {
 				return more;
@@ -1126,9 +1302,16 @@ impl<A: App> Session<A> {
 		self.settle_menus();
 		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
 		let mut more = false;
-		for i in 0..self.slots.len() {
-			let now = self.doc_now;
+		// Serving may close the devtools, and their document with them.
+		let mut i = 0;
+		while i < self.slots.len() {
+			let now = self.time_of(i);
 			more |= self.update_pane(i, now);
+			// The agent's requests and overlay apply before the frame shows.
+			if i == 0 && self.serve_devtools() {
+				more |= self.update_pane(0, now);
+			}
+			i += 1;
 		}
 		self.timings.update = ms_since(start);
 		self.frames += 1;
@@ -1147,16 +1330,17 @@ impl<A: App> Session<A> {
 		let _frame = tracing::trace_span!("frame").entered();
 		self.settle_menus();
 		for i in 1..self.slots.len() {
-			let (now, doc_now) = (self.now, self.doc_now);
+			let (now, doc_now) = (self.now, self.time_of(i));
 			let pane = self.pane(i);
 			pane.doc().set_time(doc_now);
 			pane.tick(now);
 			self.update_pane(i, doc_now);
 		}
+		let main_now = self.time_of(0);
 		let timer_due = self
 			.app
 			.next_timer_due()
-			.is_some_and(|due| due <= self.doc_now);
+			.is_some_and(|due| due <= main_now);
 		let draw = self.wants || timer_due;
 		// Thread CPU clock minus the input's share, so the difference at the
 		// end includes it.
@@ -1166,7 +1350,7 @@ impl<A: App> Session<A> {
 		// Style and layout forced by input since the last frame stay in
 		// `flush_times` and count toward this frame, as in the window.
 		// The ticks read the frame's document time, as the window's do.
-		self.app.doc().set_time(self.doc_now);
+		self.app.doc().set_time(main_now);
 		let start = Instant::now();
 		// A tick asking for frames draws them, as in the window.
 		let span = tracing::trace_span!("tick").entered();
@@ -1175,7 +1359,8 @@ impl<A: App> Session<A> {
 		sample.tick = ms_since(start);
 		let start = Instant::now();
 		let span = tracing::trace_span!("update").entered();
-		let more = self.update_pane(0, self.doc_now) || ticking;
+		let more = self.update_pane(0, main_now) || ticking;
+		let more = (self.serve_devtools() && self.update_pane(0, main_now)) || more;
 		drop(span);
 		self.frames += 1;
 		sample.update = ms_since(start);
@@ -1225,6 +1410,7 @@ impl<A: App> Session<A> {
 		self.gpu.wait_idle();
 		slot.renderer.poll_gpu_timing(&self.gpu);
 		let gpu = slot.renderer.take_gpu_times();
+		self.devtools_frame(&sample, gpu.last().copied());
 		if let Some(perf) = &mut self.perf {
 			if let Some(trace) = trace {
 				perf.nodes(self.app.doc(), trace);
@@ -1244,6 +1430,16 @@ impl<A: App> Session<A> {
 		self.poll_wakes();
 		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
 		let _input = tracing::trace_span!("input").entered();
+		if self.target == 0
+			&& let Some(mut inspector) = self.devtools.take()
+		{
+			let swallowed = inspector.intercept(&mut SessionTarget { session: self }, &event);
+			self.devtools = Some(inspector);
+			if swallowed {
+				self.wants = true;
+				return true;
+			}
+		}
 		let target = self.target();
 		let handled = target.input(event);
 		let input = &mut target.doc().input;
@@ -1498,8 +1694,9 @@ impl<A: App> Session<A> {
 	fn stats(&mut self) -> Value {
 		let slot = &self.slots[self.target];
 		let (name, viewport, pointer) = (slot.name, slot.viewport, slot.pointer);
-		let (now, doc_now, frozen, frames, timings) =
-			(self.now, self.doc_now, self.frozen, self.frames, self.timings);
+		let frozen = self.frozen || (self.target == 0 && self.main_clock.frozen());
+		let (now, doc_now, frames, timings) =
+			(self.now, self.time_of(self.target), self.frames, self.timings);
 		let target = self.target();
 		let next = target.next_timer_due();
 		let doc = target.doc();
@@ -1519,6 +1716,110 @@ impl<A: App> Session<A> {
 			"webviews": dump::webviews_json(doc),
 			"ms": { "update": timings.update, "render": timings.render },
 		})
+	}
+}
+
+/// The main document as the devtools' agent reaches it.
+struct SessionTarget<'a, A: App> {
+	/// The session (its devtools taken out while this lives).
+	session: &'a mut Session<A>,
+}
+
+impl<A: App> Target for SessionTarget<'_, A> {
+	fn document(&mut self) -> &mut Document {
+		Pane::doc(&mut self.session.app)
+	}
+
+	fn title(&self) -> String {
+		self.session.slots[0].title.clone()
+	}
+
+	fn listeners(&mut self, node: NodeId) -> Vec<(EventKind, bool)> {
+		HasUi::ui(&mut self.session.app).listeners(node)
+	}
+
+	fn remove_listeners(&mut self, node: NodeId, kind: EventKind) {
+		HasUi::ui(&mut self.session.app).off(node, kind);
+	}
+
+	fn input(&mut self, event: InputEvent) -> bool {
+		self.session.wants = true;
+		Pane::input(&mut self.session.app, event)
+	}
+
+	fn click(&mut self, node: NodeId) -> bool {
+		self.session.wants = true;
+		Ui::click(&mut self.session.app, <A as HasUi>::ui, node)
+	}
+
+	fn state(&mut self) -> Value {
+		self.session.app.state()
+	}
+
+	fn menus(&mut self) -> Value {
+		Pane::menus(&mut self.session.app).map_or_else(no_menus_json, |m| m.json())
+	}
+
+	fn system(&mut self) -> Value {
+		Pane::system(&mut self.session.app).map_or_else(no_system_json, |s| s.json())
+	}
+
+	fn emulate(&mut self, media: &Media) {
+		let session = &mut *self.session;
+		let was = std::mem::replace(&mut session.emulated, *media);
+		session
+			.media
+			.emulated(*media)
+			.apply(&mut session.app, &mut session.applied);
+		if was.focused != media.focused {
+			let focused = media.focused.unwrap_or(session.media.focused);
+			Pane::input(&mut session.app, InputEvent::WindowFocus(focused));
+		}
+		session.wants = true;
+	}
+
+	fn viewport(&self) -> [f32; 3] {
+		let Viewport { width, height, scale } = self.session.slots[0].viewport;
+		[width, height, scale]
+	}
+
+	fn set_viewport(&mut self, width: f32, height: f32, scale: Option<f32>) {
+		let scale = scale.unwrap_or(self.session.slots[0].viewport.scale);
+		self.session.set_viewport(0, Viewport { width, height, scale });
+		self.session.wants = true;
+	}
+
+	fn clock(&mut self, clock: Clock) {
+		let session = &mut *self.session;
+		let now = session.doc_now;
+		match clock {
+			Clock::Run { rate } => {
+				session.thaw();
+				session.main_clock.thaw(now);
+				session.main_clock.set_rate(now, rate);
+			},
+			Clock::Freeze => session.main_clock.freeze(now),
+			Clock::MotionAt(ms) => {
+				session.main_clock.freeze(now);
+				Pane::doc(&mut session.app).seek_animations(ms);
+			},
+		}
+		session.wants = true;
+	}
+
+	fn run(&mut self, command: &str) -> Result<Value, String> {
+		if let Ok(Some(op @ (Op::Devtools(_) | Op::Target(_)))) = scenario::parse_op(command) {
+			return Err(format!("{}: not from the devtools", op.name()));
+		}
+		let target = std::mem::replace(&mut self.session.target, 0);
+		let (result, _) = self.session.control(command);
+		self.session.target = target.min(self.session.slots.len() - 1);
+		result.map(Option::unwrap_or_default)
+	}
+
+	fn copy(&mut self, text: &str) {
+		self.session.clipboard =
+			ClipboardData { text: Some(text.to_owned()), ..ClipboardData::default() };
 	}
 }
 
@@ -2815,5 +3116,157 @@ mod tests {
 			r#"["com.apple.drawing"] com.apple.drawing=pk text=hi"#,
 			"[]  text=",
 		]);
+	}
+
+	/// A button counting its clicks and a box whose opacity transitions
+	/// over a second once the button is clicked.
+	struct Lab {
+		/// The UI.
+		ui:     Ui<Self>,
+		/// Clicks the button heard.
+		clicks: u32,
+		/// The button.
+		go:     NodeId,
+		/// The fading box.
+		fade:   NodeId,
+	}
+
+	impl HasUi for Lab {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl Doc for Lab {}
+
+	impl App for Lab {
+		type World = NoWorld<Self>;
+
+		const NAME: &'static str = "lab";
+
+		fn window() -> platform::WindowOptions {
+			platform::WindowOptions::default()
+		}
+
+		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
+			let mut ui = Ui::new();
+			ui.add_sheet(
+				"lab.css",
+				".go{position:absolute;left:10px;top:10px;width:100px;height:40px}\
+				 .fade{position:absolute;left:10px;top:80px;width:100px;height:40px;opacity:0;\
+				 transition:opacity 1000ms linear}.fade.on{opacity:1}",
+			);
+			let body = ui.body();
+			let go = ui.create(stencil_ui::Tag::Div);
+			ui.add_class(go, "go");
+			ui.append(body, go);
+			let fade = ui.create(stencil_ui::Tag::Div);
+			ui.add_class(fade, "fade");
+			ui.append(body, fade);
+			ui.on(go, EventKind::Click, |lab: &mut Self, _| {
+				lab.clicks += 1;
+				let fade = lab.fade;
+				lab.ui.add_class(fade, "on");
+			});
+			Ok(Self { ui, clicks: 0, go, fade })
+		}
+	}
+
+	/// A session of [`Lab`] writing shots to `out`.
+	fn lab(out: &Path) -> Session<Lab> {
+		let mut session = Session::<Lab>::new(Vec::new()).expect("a GPU");
+		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+		session
+			.open("lab", out.to_owned(), viewport, false, "")
+			.expect("boots");
+		session
+	}
+
+	/// Presses the devtools' picker button.
+	const PICK: &str = "click \"[aria-label='Select an element to inspect']\"";
+
+	/// Elements of the devtools' overlay in the main document.
+	fn overlay(session: &mut Session<Lab>) -> usize {
+		let doc = session.app.doc();
+		doc.query_all("[data-devtools]").expect("selector").len()
+	}
+
+	#[test]
+	fn devtools_open_as_a_document_and_close_leaving_the_app_as_it_was() {
+		let out = tempfile::tempdir().expect("a temp dir");
+		let mut session = lab(out.path());
+		let run = |session: &mut Session<Lab>, line: &str| session.control(line).0.expect(line);
+
+		run(&mut session, "devtools");
+		assert_eq!(session.names(), "main, devtools");
+		run(&mut session, "target devtools");
+		let shot = run(&mut session, "shot devtools").expect("shot json");
+		let png = PathBuf::from(shot["png"].as_str().expect("png path"));
+		assert!(png.is_file(), "the devtools document renders");
+		// Picking highlights the element under the pointer in the app.
+		run(&mut session, PICK);
+		run(&mut session, "target main");
+		run(&mut session, "hover .go");
+		run(&mut session, "wait 50");
+		assert!(overlay(&mut session) > 0, "the hovered element is highlighted");
+
+		run(&mut session, "devtools close");
+		assert_eq!(session.names(), "main");
+		assert_eq!(overlay(&mut session), 0, "the overlay left with the devtools");
+		assert!(session.control("target devtools").0.is_err());
+	}
+
+	#[test]
+	fn a_click_while_picking_selects_the_element_instead_of_reaching_the_app() {
+		let out = tempfile::tempdir().expect("a temp dir");
+		let mut session = lab(out.path());
+		let run = |session: &mut Session<Lab>, line: &str| session.control(line).0.expect(line);
+
+		run(&mut session, "devtools");
+		run(&mut session, "target devtools");
+		run(&mut session, PICK);
+		run(&mut session, "target main");
+		run(&mut session, "click .go");
+		let go = session.app.go;
+		assert_eq!(session.app.clicks, 0, "the app never saw the picking click");
+		let selected = session.devtools.as_ref().and_then(Inspector::selected);
+		assert_eq!(selected, Some(go));
+
+		run(&mut session, "click .go");
+		assert_eq!(session.app.clicks, 1, "picking ended with the pick");
+	}
+
+	#[test]
+	fn the_devtools_clock_rate_slows_transitions() {
+		let opacity_after = |rate: f64| {
+			let out = tempfile::tempdir().expect("a temp dir");
+			let mut session = lab(out.path());
+			SessionTarget { session: &mut session }.clock(Clock::Run { rate });
+			let run = |session: &mut Session<Lab>, line: &str| session.control(line).0.expect(line);
+			run(&mut session, "click .go");
+			run(&mut session, "wait 400");
+			let fade = session.app.fade;
+			let opacity = session.app.doc().node(fade).style.computed.number(P::Opacity);
+			opacity.expect("an opacity")
+		};
+		let (normal, slow) = (opacity_after(1.0), opacity_after(0.25));
+		assert!((0.3..0.5).contains(&normal), "400 of 1000 ms at full speed: {normal}");
+		assert!((0.05..0.15).contains(&slow), "100 of 1000 ms at a quarter: {slow}");
+	}
+
+	#[test]
+	fn emulated_media_override_the_system_until_released() {
+		let out = tempfile::tempdir().expect("a temp dir");
+		let mut session = lab(out.path());
+		let reduced = |session: &mut Session<Lab>| session.app.doc().reduced_motion;
+		session.control("reduce-motion on").0.expect("reduce-motion");
+		assert!(reduced(&mut session));
+		let off = Media { reduce_motion: Some(false), ..Media::default() };
+		SessionTarget { session: &mut session }.emulate(&off);
+		assert!(!reduced(&mut session), "the override wins");
+		session.control("reduce-motion on").0.expect("reduce-motion");
+		assert!(!reduced(&mut session), "and outlives system changes");
+		SessionTarget { session: &mut session }.emulate(&Media::default());
+		assert!(reduced(&mut session), "the system's setting is back");
 	}
 }

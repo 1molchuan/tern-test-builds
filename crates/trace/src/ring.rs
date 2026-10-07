@@ -1,0 +1,221 @@
+//! The recent log in memory, for viewers inside the process (the devtools
+//! Console).
+//!
+//! A bounded ring of the last [`CAPACITY`] events the log file lets through.
+//! [`init`](crate::init) installs its layer beside the log file's;
+//! [`recent`] reads what arrived after a sequence number, so a viewer that
+//! polls drains every record once, in order.
+
+use std::{
+	collections::VecDeque,
+	fmt::Write as _,
+	sync::atomic::{AtomicU64, Ordering},
+};
+
+use parking_lot::Mutex;
+use tracing::{
+	Event, Level, Subscriber,
+	field::{Field, Visit},
+};
+use tracing_subscriber::{Layer, layer::Context};
+
+/// Records the ring keeps; older ones fall off.
+pub const CAPACITY: usize = 2048;
+
+/// One logged event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Record {
+	/// Its place in the process's log: 1 for the first event, one more for
+	/// each after it.
+	pub seq:     u64,
+	/// When it was logged.
+	pub at:      jiff::Timestamp,
+	/// Its level.
+	pub level:   Level,
+	/// Its target (`stencil_ui::paint`).
+	pub target:  String,
+	/// The message.
+	pub message: String,
+	/// The other fields, as `name` and the value's text, in order.
+	pub fields:  Vec<(&'static str, String)>,
+}
+
+/// The ring itself.
+struct Ring {
+	/// The newest [`CAPACITY`] records, oldest first.
+	records: VecDeque<Record>,
+	/// The sequence number of the newest record (0 before any).
+	last:    u64,
+}
+
+impl Ring {
+	/// An empty ring.
+	const fn new() -> Self {
+		Self { records: VecDeque::new(), last: 0 }
+	}
+
+	/// Appends `record` under the next sequence number, dropping the oldest
+	/// past `capacity`.
+	fn push(&mut self, mut record: Record, capacity: usize) -> u64 {
+		self.last += 1;
+		record.seq = self.last;
+		if self.records.len() == capacity {
+			self.records.pop_front();
+		}
+		self.records.push_back(record);
+		self.last
+	}
+
+	/// The records after sequence number `after`, oldest first.
+	fn since(&self, after: u64) -> Vec<Record> {
+		let start = self.records.partition_point(|r| r.seq <= after);
+		self.records.range(start..).cloned().collect()
+	}
+}
+
+/// The process's ring.
+static RING: Mutex<Ring> = Mutex::new(Ring::new());
+
+/// [`Ring::last`] without the lock: what [`last`] reads.
+static LAST: AtomicU64 = AtomicU64::new(0);
+
+/// The records logged after sequence number `after` that are still in the
+/// ring, oldest first: `recent(0)` is all of it; passing the last returned
+/// record's [`Record::seq`] next time gets only newer ones.
+pub fn recent(after: u64) -> Vec<Record> {
+	if last() <= after {
+		return Vec::new();
+	}
+	RING.lock().since(after)
+}
+
+/// The sequence number of the newest record (0 before any): when it equals
+/// what a viewer saw last, [`recent`] has nothing new.
+pub fn last() -> u64 {
+	LAST.load(Ordering::Acquire)
+}
+
+/// The layer that fills the ring; [`init`](crate::init) adds it with the log
+/// file's filter.
+pub(crate) const fn layer() -> RingLayer {
+	RingLayer
+}
+
+/// Puts every event it sees into the ring.
+pub(crate) struct RingLayer;
+
+impl<S: Subscriber> Layer<S> for RingLayer {
+	fn on_event(&self, event: &Event<'_>, _cx: Context<'_, S>) {
+		let meta = event.metadata();
+		let mut fields = Fields::default();
+		event.record(&mut fields);
+		let record = Record {
+			seq:     0,
+			at:      jiff::Timestamp::now(),
+			level:   *meta.level(),
+			target:  meta.target().to_owned(),
+			message: fields.message,
+			fields:  fields.rest,
+		};
+		let seq = RING.lock().push(record, CAPACITY);
+		LAST.fetch_max(seq, Ordering::Release);
+	}
+}
+
+/// An event's fields as text.
+#[derive(Default)]
+struct Fields {
+	/// The `message` field.
+	message: String,
+	/// The others.
+	rest:    Vec<(&'static str, String)>,
+}
+
+impl Visit for Fields {
+	fn record_str(&mut self, field: &Field, value: &str) {
+		if field.name() == "message" {
+			value.clone_into(&mut self.message);
+		} else {
+			self.rest.push((field.name(), value.to_owned()));
+		}
+	}
+
+	fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+		if field.name() == "message" {
+			let _ = write!(self.message, "{value:?}");
+		} else {
+			self.rest.push((field.name(), format!("{value:?}")));
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use tracing_subscriber::layer::SubscriberExt;
+
+	use super::*;
+
+	/// A record with `message` (sequence numbers are the ring's to give).
+	fn record(message: &str) -> Record {
+		Record {
+			seq:     0,
+			at:      jiff::Timestamp::UNIX_EPOCH,
+			level:   Level::INFO,
+			target:  "test".to_owned(),
+			message: message.to_owned(),
+			fields:  Vec::new(),
+		}
+	}
+
+	/// The messages of `records`.
+	fn messages(records: &[Record]) -> Vec<&str> {
+		records.iter().map(|r| r.message.as_str()).collect()
+	}
+
+	#[test]
+	fn draining_after_the_last_seen_record_returns_each_once_in_order() {
+		let mut ring = Ring::new();
+		for m in ["a", "b", "c"] {
+			ring.push(record(m), 8);
+		}
+		let first = ring.since(0);
+		assert_eq!(messages(&first), ["a", "b", "c"]);
+		let seen = first.last().map_or(0, |r| r.seq);
+		assert!(ring.since(seen).is_empty(), "nothing new, nothing again");
+		ring.push(record("d"), 8);
+		ring.push(record("e"), 8);
+		let next = ring.since(seen);
+		assert_eq!(messages(&next), ["d", "e"]);
+		assert!(next.windows(2).all(|w| w[0].seq + 1 == w[1].seq));
+	}
+
+	#[test]
+	fn the_ring_keeps_the_newest_records_and_a_slow_reader_skips_the_lost_ones() {
+		let mut ring = Ring::new();
+		for i in 0..10 {
+			ring.push(record(&i.to_string()), 4);
+		}
+		assert_eq!(messages(&ring.since(0)), ["6", "7", "8", "9"]);
+		assert_eq!(messages(&ring.since(2)), ["6", "7", "8", "9"], "fell-off records are gone");
+		assert_eq!(messages(&ring.since(8)), ["8", "9"]);
+	}
+
+	#[test]
+	fn the_layer_records_level_target_message_and_fields() {
+		let subscriber = tracing_subscriber::registry().with(layer());
+		let before = last();
+		tracing::subscriber::with_default(subscriber, || {
+			tracing::warn!(target: "ring_test", path = "a.css", count = 3, "sheet {} failed", "x");
+		});
+		let mine: Vec<_> = recent(before)
+			.into_iter()
+			.filter(|r| r.target == "ring_test")
+			.collect();
+		assert_eq!(mine.len(), 1);
+		let r = &mine[0];
+		assert_eq!(r.level, Level::WARN);
+		assert_eq!(r.message, "sheet x failed");
+		assert_eq!(r.fields, [("path", "a.css".to_owned()), ("count", "3".to_owned())]);
+		assert!(r.seq > before);
+	}
+}

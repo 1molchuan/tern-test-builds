@@ -35,6 +35,9 @@ pub(super) enum Origin {
 pub(super) struct Rule {
 	/// Compiled selector list.
 	pub selectors:    Box<[CompiledSelector]>,
+	/// The selector list as parsed (nested rules' `&` resolved), parallel to
+	/// `selectors`: what [`Document::cascade`] shows.
+	pub source:       Vec<css::Selector>,
 	/// Declarations in source order.
 	pub declarations: Box<[Declaration]>,
 	/// Enclosing `@media` condition.
@@ -107,10 +110,29 @@ pub(super) struct SheetRecord {
 	pub name:      Box<str>,
 	/// Cascade slot: registration order, kept by [`Document::replace_sheet`].
 	pub slot:      u32,
+	/// Origin of its rules.
+	pub origin:    Origin,
+	/// The text it was parsed from (before a scoped sheet's confinement).
+	pub source:    Rc<str>,
 	/// The rules it registered.
 	pub rules:     Vec<Rc<Rule>>,
 	/// `@keyframes` it introduced (absent before it was added).
 	pub keyframes: Vec<String>,
+}
+
+/// A registered stylesheet as [`Document::sheets`] lists it: what the
+/// `css` control command reports and devtools' Sources and Styles show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SheetInfo<'a> {
+	/// File name, as passed to [`Document::add_sheet`] (`ua.css` for the
+	/// user-agent sheet).
+	pub name:       &'a str,
+	/// Rules it filed.
+	pub rules:      usize,
+	/// The text it was parsed from: rule lines and columns point into it.
+	pub source:     &'a str,
+	/// The built-in user-agent sheet.
+	pub user_agent: bool,
 }
 
 /// Entries filed by the features of one element ([`BucketKey`]).
@@ -254,14 +276,15 @@ impl RuleIndex {
 pub(super) fn load_user_agent(styles: &mut Styles) {
 	let (sheet, errors) = css::parse_stylesheet(UA_CSS, "ua.css");
 	debug_assert!(errors.is_empty(), "UA stylesheet errors: {errors:?}");
-	add_parsed(styles, "ua.css", sheet, Origin::UserAgent, None);
+	add_parsed(styles, "ua.css", UA_CSS, sheet, Origin::UserAgent, None);
 }
 
-/// Registers a parsed sheet's rules and keyframes as the record `name` in
-/// cascade slot `slot` (`None`: after every sheet so far).
+/// Registers a sheet parsed from `source` (its rules and keyframes) as the
+/// record `name` in cascade slot `slot` (`None`: after every sheet so far).
 fn add_parsed(
 	styles: &mut Styles,
 	name: &str,
+	source: &str,
 	sheet: css::Stylesheet,
 	origin: Origin,
 	slot: Option<u32>,
@@ -270,8 +293,14 @@ fn add_parsed(
 		styles.sheet_count += 1;
 		styles.sheet_count - 1
 	});
-	let mut record =
-		SheetRecord { name: name.into(), slot, rules: Vec::new(), keyframes: Vec::new() };
+	let mut record = SheetRecord {
+		name: name.into(),
+		slot,
+		origin,
+		source: source.into(),
+		rules: Vec::new(),
+		keyframes: Vec::new(),
+	};
 	for rule in sheet.rules {
 		let selectors: Box<[CompiledSelector]> = rule
 			.selectors
@@ -296,6 +325,7 @@ fn add_parsed(
 			.any(|d| matches!(d.property, Property::Content | Property::All));
 		let compiled = Rc::new(Rule {
 			selectors,
+			source: rule.selectors,
 			declarations: rule.declarations.into_boxed_slice(),
 			media: rule.media,
 			origin,
@@ -450,7 +480,7 @@ impl Document {
 	/// (invalid rules and declarations are dropped, the rest applies).
 	pub fn add_sheet(&mut self, name: &str, src: &str) -> Vec<css::ParseError> {
 		let (sheet, errors) = css::parse_stylesheet(src, name);
-		add_parsed(&mut self.styles, name, sheet, Origin::Author, None);
+		add_parsed(&mut self.styles, name, src, sheet, Origin::Author, None);
 		self.style_dirty();
 		errors
 	}
@@ -462,7 +492,7 @@ impl Document {
 	/// added last, as [`Document::add_sheet`] does. Returns the parse errors.
 	pub fn replace_sheet(&mut self, name: &str, src: &str) -> Vec<css::ParseError> {
 		let (sheet, errors) = css::parse_stylesheet(src, name);
-		self.replace_parsed(name, sheet);
+		self.replace_parsed(name, src, sheet);
 		errors
 	}
 
@@ -481,12 +511,13 @@ impl Document {
 	) -> Vec<css::ParseError> {
 		let (mut sheet, mut errors) = css::parse_stylesheet(src, name);
 		confine(&mut sheet, name, scope, &mut errors);
-		self.replace_parsed(name, sheet);
+		self.replace_parsed(name, src, sheet);
 		errors
 	}
 
-	/// Swaps the sheets named `name` for `sheet`, in the first one's slot.
-	fn replace_parsed(&mut self, name: &str, sheet: css::Stylesheet) {
+	/// Swaps the sheets named `name` for `sheet` (parsed from `source`), in
+	/// the first one's slot.
+	fn replace_parsed(&mut self, name: &str, source: &str, sheet: css::Stylesheet) {
 		let slot = self
 			.styles
 			.sheets
@@ -494,7 +525,7 @@ impl Document {
 			.find(|s| &*s.name == name)
 			.map(|s| s.slot);
 		self.styles.remove_sheets(name);
-		add_parsed(&mut self.styles, name, sheet, Origin::Author, slot);
+		add_parsed(&mut self.styles, name, source, sheet, Origin::Author, slot);
 		self.style_dirty();
 	}
 
@@ -508,14 +539,18 @@ impl Document {
 		removed
 	}
 
-	/// The registered sheets in cascade order (the user-agent sheet first):
-	/// each name and how many rules it filed.
-	pub fn sheets(&self) -> Vec<(&str, usize)> {
+	/// The registered sheets in cascade order (the user-agent sheet first).
+	pub fn sheets(&self) -> Vec<SheetInfo<'_>> {
 		self
 			.styles
 			.sheets
 			.iter()
-			.map(|s| (&*s.name, s.rules.len()))
+			.map(|s| SheetInfo {
+				name:       &s.name,
+				rules:      s.rules.len(),
+				source:     &s.source,
+				user_agent: s.origin == Origin::UserAgent,
+			})
 			.collect()
 	}
 

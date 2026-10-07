@@ -168,6 +168,16 @@ pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
 
 		impl #impl_generics #g::Arg for #name #ty_generics #where_clause {
 			const CHOICES: &'static [#g::Form] = <Self as #g::Grammar>::FORMS;
+
+			fn from_word(token: &#g::Token) -> ::core::result::Result<Self, ::std::string::String> {
+				<Self as #g::Arg>::from_rest(::core::slice::from_ref(token))
+			}
+
+			fn from_rest(tokens: &[#g::Token]) -> ::core::result::Result<Self, ::std::string::String> {
+				<Self as #g::Grammar>::from_tokens(tokens).unwrap_or_else(|| {
+					::core::result::Result::Err(#g::expected(<Self as #g::Grammar>::FORMS, tokens))
+				})
+			}
 		}
 	})
 }

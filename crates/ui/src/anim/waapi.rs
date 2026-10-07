@@ -1,7 +1,7 @@
 //! `Element.animate()`-style animations with playback control.
 
 use super::{
-	AnimId, AnimPlayState, KeyframeSpec,
+	AnimControl, AnimId, AnimPlayState, KeyframeSpec,
 	effect::{Effect, Frame, Kind, Track, close_track, keyframe_property, push_frame, resolve},
 	next_id, refresh,
 	timing::Timing,
@@ -55,31 +55,29 @@ impl Document {
 		self.anim_control(id, |e, now| e.defer(now, DEFER_TICKS));
 	}
 
-	/// Pauses an animation at its current time.
+	/// Pauses an effect (a WAAPI or CSS animation, a CSS transition) at its
+	/// current time. A CSS animation then ignores `animation-play-state`.
 	pub fn anim_pause(&mut self, id: AnimId) {
-		self.anim_control(id, |e, now| e.pause(now));
+		self.anim_control_all(&[(id, AnimControl::Pause)]);
 	}
 
-	/// Resumes a paused animation; a finished one (with fill) restarts from 0.
+	/// Resumes a paused effect; a finished one (with fill) restarts from 0.
+	/// A CSS animation then ignores `animation-play-state`.
 	pub fn anim_play(&mut self, id: AnimId) {
-		self.anim_control(id, Effect::play);
+		self.anim_control_all(&[(id, AnimControl::Play)]);
 	}
 
-	/// Sets an animation's current time in ms (delay included), keeping its
+	/// Sets an effect's current time in ms (delay included), keeping its
 	/// paused state. Seeking to or past the end finishes it.
 	pub fn anim_seek(&mut self, id: AnimId, ms: f64) {
-		self.anim_control(id, |e, now| e.seek(now, ms));
+		self.anim_control_all(&[(id, AnimControl::Seek(ms))]);
 	}
 
-	/// Removes an animation without finishing it (no finish notification).
+	/// Removes an effect without finishing it (no finish notification). A
+	/// canceled transition shows its end value at once; a canceled CSS
+	/// animation stays idle until its `animation-name` changes.
 	pub fn anim_cancel(&mut self, id: AnimId) {
-		let Some(node) = self.anim.waapi.remove(&id) else {
-			return;
-		};
-		if let Some(n) = self.nodes.get_mut(node) {
-			n.anim.effects.retain(|e| e.id != id.0);
-			self.anim_refresh(node);
-		}
+		self.anim_control_all(&[(id, AnimControl::Cancel)]);
 	}
 
 	/// Jumps an animation to its end and finishes it (reported by
@@ -102,26 +100,13 @@ impl Document {
 	/// finished without fill, replaced by a later filling animation on the same
 	/// properties, or its node was removed).
 	pub fn anim_state(&self, id: AnimId) -> Option<AnimPlayState> {
-		let e = self.anim_effect(id)?;
-		Some(if e.paused {
-			AnimPlayState::Paused
-		} else if e.finished || e.local(self.now) >= e.timing.end_time() {
-			AnimPlayState::Finished
-		} else {
-			AnimPlayState::Running
-		})
+		Some(self.anim_effect(id)?.play_state(self.now))
 	}
 
 	/// Current time in ms since the animation's start (delay included), frozen
 	/// while paused and clamped to the end once finished.
 	pub fn anim_current_time(&self, id: AnimId) -> Option<f64> {
-		let e = self.anim_effect(id)?;
-		let t = e.local(self.now);
-		Some(if e.paused {
-			t
-		} else {
-			t.min(e.timing.end_time())
-		})
+		Some(self.anim_effect(id)?.current_time(self.now))
 	}
 
 	/// End time in ms: delay plus duration × iterations (infinite for infinite
@@ -136,21 +121,21 @@ impl Document {
 		std::mem::take(&mut self.anim.finished)
 	}
 
-	/// The live WAAPI effect for `id`.
+	/// The live effect for `id` (not canceled).
 	fn anim_effect(&self, id: AnimId) -> Option<&Effect> {
-		let node = *self.anim.waapi.get(&id)?;
+		let node = self.anim_node(id)?;
 		self
 			.nodes
 			.get(node)?
 			.anim
 			.effects
 			.iter()
-			.find(|e| e.id == id.0 && matches!(e.kind, Kind::Waapi))
+			.find(|e| e.id == id.0 && !e.canceled)
 	}
 
 	/// Applies `f` to the live effect `id`, then re-samples its node.
 	fn anim_control(&mut self, id: AnimId, f: impl FnOnce(&mut Effect, f64)) {
-		let Some(&node) = self.anim.waapi.get(&id) else {
+		let Some(node) = self.anim_node(id) else {
 			return;
 		};
 		let now = self.now;
@@ -158,7 +143,12 @@ impl Document {
 			self.anim.waapi.remove(&id);
 			return;
 		};
-		let Some(effect) = n.anim.effects.iter_mut().find(|e| e.id == id.0) else {
+		let Some(effect) = n
+			.anim
+			.effects
+			.iter_mut()
+			.find(|e| e.id == id.0 && !e.canceled)
+		else {
 			self.anim.waapi.remove(&id);
 			return;
 		};
@@ -168,7 +158,7 @@ impl Document {
 
 	/// Re-samples `node` at the current time and marks it when its overlay
 	/// changed.
-	fn anim_refresh(&mut self, node: NodeId) {
+	pub(super) fn anim_refresh(&mut self, node: NodeId) {
 		let changed = refresh(&mut self.nodes, &mut self.anim, self.now, node, None).changed;
 		if changed {
 			self.mark_animated(node);

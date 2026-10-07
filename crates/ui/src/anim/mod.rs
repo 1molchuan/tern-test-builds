@@ -12,8 +12,14 @@
 //! effects keep one track per longhand, so sampling a track is a binary search
 //! over its keyframes, which keeps long pre-sampled spring keyframe lists
 //! cheap.
+//!
+//! Every effect, whatever started it, has an [`AnimId`]:
+//! [`Document::animations`] lists them and the `anim_*` controls
+//! ([`Document::anim_pause`], [`Document::anim_control_all`]…) take any of
+//! them.
 
 mod effect;
+mod inspect;
 mod keyframes;
 #[cfg(test)]
 mod tests;
@@ -26,17 +32,21 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use self::effect::{Effect, Kind};
-pub use self::timing::{Direction, Fill, Timing};
+pub use self::{
+	inspect::{AnimControl, AnimInfo, AnimKind},
+	timing::{Direction, Fill, Timing},
+};
 use crate::{
 	ComputedStyle, Document, NodeId, Nodes,
 	css::{self, Keyframes, Keyword, Property, Value},
 };
 
-/// Handle to an animation started with [`Document::animate`].
+/// Handle to an effect: an animation started with [`Document::animate`], or
+/// a CSS transition or animation ([`Document::animations`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AnimId(u64);
 
-/// Play state of a WAAPI animation.
+/// Play state of an effect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AnimPlayState {
 	/// Advancing with the timeline (including its delay).
@@ -174,6 +184,9 @@ pub struct AnimState {
 	hiding:       Vec<NodeId>,
 	/// Reused ancestor path of that walk.
 	path:         Vec<NodeId>,
+	/// Finished CSS transitions kept for inspection, oldest first, while
+	/// [`Document::anim_retain_finished`] is on (`None` otherwise).
+	retired:      Option<std::collections::VecDeque<(NodeId, Effect)>>,
 }
 
 impl AnimState {
@@ -190,9 +203,28 @@ impl AnimState {
 		self.next.filter(|_| !self.running.is_empty())
 	}
 
+	/// How many effects were ever started (CSS transitions and animations,
+	/// `animate()` ones): a change means a new effect started since.
+	pub const fn issued(&self) -> u64 {
+		self.next_id
+	}
+
 	/// Folds a running effect's next change into [`Self::next_change`].
 	fn changes_at(&mut self, at: f64) {
 		self.next = Some(self.next.map_or(at, |next| next.min(at)));
+	}
+
+	/// A transition on `node` finished: kept while retaining, dropped
+	/// otherwise.
+	fn retire(&mut self, node: NodeId, effect: Effect) {
+		/// Finished transitions kept at most.
+		const RETIRED: usize = 512;
+		if let Some(retired) = &mut self.retired {
+			if retired.len() == RETIRED {
+				retired.pop_front();
+			}
+			retired.push_back((node, effect));
+		}
 	}
 }
 
@@ -649,7 +681,8 @@ fn refresh(
 		effect.hold = Some(end);
 		match effect.kind {
 			Kind::Transition { .. } => {
-				anim.effects.remove(i);
+				let done = anim.effects.remove(i);
+				state.retire(node, done);
 				continue;
 			},
 			Kind::Css { .. } => {},

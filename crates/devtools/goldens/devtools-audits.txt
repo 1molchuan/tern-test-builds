@@ -1,0 +1,14 @@
+# devtools-audits: DevTools Audits panel after Run on the workspace app: category scores and issues with element and stylesheet links.
+size 1440 900
+reset
+run "audit the auth module and add rate limiting"
+ff 20000
+wait 300
+devtools
+target devtools
+wait 300
+click .dt-tabs > .dt-tab:nth-child(9)
+wait 200
+click .dt-au-run
+wait 500
+shot devtools-audits

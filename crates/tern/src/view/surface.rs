@@ -1350,7 +1350,7 @@ impl Arg for Mark {}
 impl Play {
 	/// The pace: this many times faster than recorded; `None`: at once.
 	#[cfg(not(target_arch = "wasm32"))]
-	fn pace(&self) -> Option<f64> {
+	const fn pace(&self) -> Option<f64> {
 		match self {
 			Self::Recording { paced: true, .. } => Some(1.0),
 			Self::Recording { paced: false, .. } => None,

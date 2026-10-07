@@ -27,6 +27,8 @@
 //!   <https://ui.perfetto.dev> or `chrome://tracing`; from launch with
 //!   `STENCIL_TRACE`, or between the control protocol's `trace start` and
 //!   `trace stop`.
+//! - **Recent log** ([`ring`]): the last few thousand events the log file lets
+//!   through, in memory, for viewers inside the process (the devtools Console).
 //! - **Panics** log their message, thread, location, [`image_base`] and full
 //!   backtrace (each frame's address, for the symbols of a stripped build) as
 //!   an error, then run the previous hook.
@@ -108,6 +110,8 @@ mod file;
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod profile;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ring;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::image_base;

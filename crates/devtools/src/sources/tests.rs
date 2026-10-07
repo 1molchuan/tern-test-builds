@@ -1,0 +1,168 @@
+use std::fs;
+
+use stencil_editor::{CodeMut, EditorHost};
+use stencil_textbuf::{ChangeSet, EditKind, Selections, Transaction};
+
+use super::{Group, Request, disk, view};
+use crate::{
+	Target, console,
+	link::{DrawerTab, Request as LinkRequest, Tab},
+	testing::Pair,
+};
+
+/// The app sheet the tests edit.
+const APP: &str = ".card {\n\tcolor: red;\n\tpadding: 4px;\n}\n";
+
+/// A pair whose inspected document has a kit sheet, an app sheet and the
+/// devtools' own, with the Sources panel shown.
+fn pair() -> Pair {
+	let mut p = Pair::default();
+	let (kit, kit_css) = stencil_kit::SHEETS[0];
+	let doc = p.target.document();
+	doc.add_sheet(kit, kit_css);
+	doc.add_sheet("app.css", APP);
+	doc.add_sheet("inspector.css", ".x { color: blue; }");
+	p.front.show(Tab::Sources);
+	p.settle();
+	p
+}
+
+/// The text of every element matching `selector` in the devtools document.
+fn texts(p: &Pair, selector: &str) -> Vec<String> {
+	let ui = &p.front.ui;
+	ui.query_all(selector)
+		.unwrap()
+		.into_iter()
+		.map(|n| ui.text_content(n))
+		.collect()
+}
+
+#[test]
+fn navigator_groups_sheets_by_origin() {
+	let p = pair();
+	let kit = stencil_kit::SHEETS[0].0;
+	let model = p.front.model();
+	let group = |name: &str| model.sources.sheet(name).map(|s| s.group);
+	assert_eq!(group(kit), Some(Group::Kit));
+	assert_eq!(group("app.css"), Some(Group::App));
+	assert_eq!(group("inspector.css"), Some(Group::Devtools));
+	assert!(model.sources.sheets.iter().any(|s| s.group == Group::UserAgent && s.read_only()));
+	drop(model);
+	let under = |group: &str, sheet: &str| {
+		format!(".tree-node[data-id=\"group:{group}\"] .tree-node[data-id=\"sheet:{sheet}\"]")
+	};
+	assert_eq!(p.front.ui.query_all(&under("kit", kit)).unwrap().len(), 1);
+	assert_eq!(p.front.ui.query_all(&under("app", "app.css")).unwrap().len(), 1);
+	assert_eq!(p.front.ui.query_all(&under("devtools", "inspector.css")).unwrap().len(), 1);
+	assert!(p.front.ui.query_all(&under("app", kit)).unwrap().is_empty());
+}
+
+#[test]
+fn an_edit_typed_in_the_editor_applies_and_shows_in_changes() {
+	let mut p = pair();
+	p.front.show_drawer(Some(DrawerTab::Changes));
+	view::reveal(&mut p.front, "app.css", 2, 2);
+	let id = p.front.panels.sources.files[0].id;
+	let at = APP.find("red").unwrap();
+	let changes = ChangeSet::replace(APP.len(), at..at + 3, "green");
+	let tx = Transaction {
+		changes,
+		before: Selections::caret(at),
+		after: Selections::caret(at + 5),
+		kind: EditKind::Replace,
+		at_ms: 0.0,
+	};
+	{
+		let CodeMut { ui, view, mut doc } = p.front.code(id, 0).unwrap();
+		view.apply(ui, &mut doc, &tx);
+	}
+	p.front.edited(id, &tx);
+	assert!(p.front.panels.sources.files[0].dirty(), "the tab shows unsaved changes");
+	view::apply_pending(&mut p.front);
+	p.settle();
+
+	let model = p.front.model();
+	let sheet = model.sources.sheet("app.css").unwrap();
+	assert_eq!(sheet.original.as_deref(), Some(APP));
+	assert!(sheet.source.contains("color: green"));
+	drop(model);
+	let html = p.target.document();
+	assert!(html.sheets().iter().any(|s| s.name == "app.css" && s.source.contains("green")));
+	assert_eq!(texts(&p, ".dt-chg-line.add .dt-chg-text"), ["\tcolor: green;"]);
+	assert_eq!(texts(&p, ".dt-chg-line.del .dt-chg-text"), ["\tcolor: red;"]);
+	assert!(texts(&p, ".dt-chg-count")[0].starts_with("1 stylesheet changed"));
+}
+
+#[test]
+fn revert_restores_the_original_and_empties_changes() {
+	let mut p = pair();
+	p.front.show_drawer(Some(DrawerTab::Changes));
+	view::reveal(&mut p.front, "app.css", 1, 1);
+	let source = APP.replace("4px", "8px");
+	p.send(LinkRequest::Sources(Request::Apply { sheet: "app.css".into(), source }));
+	p.settle();
+	assert_eq!(texts(&p, ".dt-chg-file").len(), 1);
+
+	p.send(LinkRequest::Sources(Request::Revert("app.css".into())));
+	p.settle();
+	let model = p.front.model();
+	let sheet = model.sources.sheet("app.css").unwrap();
+	assert_eq!(&*sheet.source, APP);
+	assert!(sheet.original.is_none());
+	drop(model);
+	assert!(texts(&p, ".dt-chg-file").is_empty());
+	let empty = p.front.ui.query_all(".dt-chg-empty.hidden").unwrap();
+	assert!(empty.is_empty(), "the empty state shows");
+	let file = &p.front.panels.sources.files[0];
+	assert!(file.doc.text == *APP, "the open editor follows the revert");
+}
+
+#[test]
+fn parse_errors_are_published_for_the_sheet() {
+	let mut p = pair();
+	let source = String::from(".card { color: ; }\n");
+	p.send(LinkRequest::Sources(Request::Apply { sheet: "app.css".into(), source }));
+	p.settle();
+	let model = p.front.model();
+	assert!(model.sources.errors.iter().any(|e| e.sheet == "app.css" && e.line == 1));
+}
+
+#[test]
+fn disk_lookup_picks_the_unique_identical_file() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	fs::create_dir(root.join(".git")).unwrap();
+	for sub in ["a/styles", "b", "start/deep", "target"] {
+		fs::create_dir_all(root.join(sub)).unwrap();
+	}
+	fs::write(root.join("a/styles/app.css"), APP).unwrap();
+	fs::write(root.join("b/app.css"), ".card { color: blue; }\n").unwrap();
+	fs::write(root.join("target/app.css"), APP).unwrap();
+	let start = root.join("start/deep");
+	assert_eq!(disk::find(&start, "app.css", APP), Some(root.join("a/styles/app.css")));
+
+	fs::write(root.join("start/app.css"), APP).unwrap();
+	assert_eq!(disk::find(&start, "app.css", APP), None, "two identical files: ambiguous");
+	assert_eq!(disk::find(&start, "other.css", APP), None);
+}
+
+#[test]
+fn running_a_snippet_sends_its_code_to_the_console() {
+	let mut p = pair();
+	view::new_snippet(&mut p.front);
+	view::rename_snippet(&mut p.front, "probe");
+	assert_eq!(texts(&p, ".tree-node[data-id=\"snip:1\"] .lbl"), ["probe"]);
+	let code = p.front.panels.sources.files[0].doc.text.to_string();
+	p.front.link.borrow_mut().requests.clear();
+	view::run(&mut p.front);
+	let link = p.front.link.borrow();
+	assert!(matches!(
+		link.requests.as_slice(),
+		[LinkRequest::Console(console::Request::Eval(sent))] if *sent == code
+	));
+	assert_eq!(link.view.drawer, Some(DrawerTab::Console));
+	drop(link);
+	view::delete_snippet(&mut p.front);
+	assert!(p.front.panels.sources.snippets.is_empty());
+	assert!(p.front.panels.sources.files.is_empty());
+}

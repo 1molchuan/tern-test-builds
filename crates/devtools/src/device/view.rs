@@ -1,0 +1,225 @@
+//! The device toolbar under the devtools toolbar (⇧⌘M).
+//!
+//! It holds the dimensions menu (Responsive and the presets), width × height,
+//! the device pixel ratio, rotate and reset, and what the window itself is
+//! while another size is emulated.
+//!
+//! ```text
+//! ┌──── [iPhone 15 ▾]  393 × 852  │ DPR 3 │ [⟲] [↺] ───── window 1440 × 900 @2 ┐
+//! ```
+
+use stencil_kit::{Menu, MenuItem};
+use stencil_ui::{Event, EventKind, Key, NodeId, Ui, ui};
+
+use super::{PRESETS, Request as R};
+use crate::{
+	link::Request,
+	view::{Devtools, Hosts},
+};
+
+/// The mounted Device toolbar panel.
+pub struct Panel {
+	/// Its root element.
+	pub root:    NodeId,
+	/// The dimensions menu's button.
+	preset:      NodeId,
+	/// Its label.
+	preset_text: NodeId,
+	/// Width field.
+	width:       NodeId,
+	/// Height field.
+	height:      NodeId,
+	/// Device pixel ratio field.
+	scale:       NodeId,
+	/// The window's own size while another is emulated.
+	note:        NodeId,
+	/// The model version last rendered.
+	seen:        u64,
+}
+
+impl Panel {
+	/// Mounts the panel into its host.
+	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+		let r = ui!(ui, hosts.device =>
+			<div class="dt-dev" role="toolbar" aria-label="Device toolbar">
+				<span class="dt-fill"/>
+				<button ref=preset class="dt-dev-preset" title="Dimensions" aria-label="Dimensions"
+					aria-haspopup="menu" on:click={|dt: &mut Devtools, _| presets(dt)}>
+					<span ref=preset_text>"Responsive"</span><i:chev/>
+				</button>
+				<input ref=width class="dt-dev-num" title="Width  ↑↓" aria-label="Width"
+					spellcheck="false" autocomplete="off"/>
+				<span class="dt-dev-x" aria-hidden="true">"×"</span>
+				<input ref=height class="dt-dev-num" title="Height  ↑↓" aria-label="Height"
+					spellcheck="false" autocomplete="off"/>
+				<span class="dt-sep" aria-hidden="true"/>
+				<label ref=dpr class="dt-dev-dpr">"DPR"
+					<input ref=scale class="dt-dev-num sm" aria-label="Device pixel ratio"
+						spellcheck="false" autocomplete="off"/>
+				</label>
+				<span class="dt-sep" aria-hidden="true"/>
+				<button class="dt-tool" title="Rotate" aria-label="Rotate"
+					on:click={|dt: &mut Devtools, _| dt.send(Request::Device(R::Rotate))}><i:swap/></button>
+				<button class="dt-tool" title="Reset to the window's size" aria-label="Reset to the window's size"
+					on:click={|dt: &mut Devtools, _| dt.send(Request::Device(R::Reset))}><i:revert/></button>
+				<span class="dt-fill"/>
+				<span ref=note class="dt-dev-note"/>
+			</div>
+		);
+		for field in [r.width, r.height, r.scale] {
+			ui.on(field, EventKind::KeyDown, move |dt: &mut Devtools, ev: &mut Event| {
+				key(dt, ev, field);
+			});
+			ui.on(field, EventKind::Blur, |dt: &mut Devtools, _| apply(dt));
+		}
+		ui.set_attr(r.dpr, "title", dpr_title(1.0));
+		Self {
+			root:        r.root,
+			preset:      r.preset,
+			preset_text: r.preset_text,
+			width:       r.width,
+			height:      r.height,
+			scale:       r.scale,
+			note:        r.note,
+			seen:        u64::MAX,
+		}
+	}
+
+	/// Renders what the agent published, while the toolbar shows.
+	pub fn render(dt: &mut Devtools) {
+		if !dt.view().device {
+			return;
+		}
+		let (version, [width, height, scale], original, preset) = {
+			let model = &dt.model().device;
+			(model.version, model.viewport, model.original, model.preset)
+		};
+		let panel = &mut dt.panels.device;
+		if panel.seen == version {
+			return;
+		}
+		panel.seen = version;
+		let ui = &mut dt.ui;
+		let focused = ui.focused();
+		for (field, value) in [(panel.width, width), (panel.height, height), (panel.scale, scale)] {
+			if focused != Some(field) {
+				ui.set_input_value(field, &number(value));
+			}
+		}
+		let name = preset
+			.and_then(|i| PRESETS.get(i))
+			.map_or("Responsive", |p| p.name);
+		ui.set_text(panel.preset_text, name);
+		if let Some(dpr) = ui.parent(panel.scale) {
+			ui.set_attr(dpr, "title", dpr_title(scale));
+		}
+		let note = original
+			.filter(|o| *o != [width, height, scale])
+			.map_or_else(String::new, |[w, h, s]| {
+				format!("window {} × {} @{}", number(w), number(h), number(s))
+			});
+		ui.set_text(panel.note, &note);
+	}
+}
+
+/// The DPR field's title: what it does where.
+fn dpr_title(scale: f32) -> String {
+	format!(
+		"Device pixel ratio: {} · applies to headless sessions; windows keep the display's",
+		number(scale)
+	)
+}
+
+/// A side or ratio as the fields show it (`393`, `2.6`).
+fn number(v: f32) -> String {
+	let r = (v * 100.0).round() / 100.0;
+	format!("{r}")
+}
+
+/// Sends the fields' size and ratio, when they differ from the viewport.
+fn apply(dt: &mut Devtools) {
+	let panel = &dt.panels.device;
+	let read = |node| dt.ui.input_value(node).trim().parse::<f32>().ok();
+	let (width, height, scale) = (read(panel.width), read(panel.height), read(panel.scale));
+	let [w, h, s] = dt.model().device.viewport;
+	let width = width.unwrap_or(w);
+	let height = height.unwrap_or(h);
+	let scale = scale.filter(|v| (v - s).abs() > f32::EPSILON);
+	if width.round() != w || height.round() != h || scale.is_some() {
+		dt.send(Request::Device(R::Set { width, height, scale }));
+	}
+	// Bad input goes back to the viewport's values.
+	dt.panels.device.seen = u64::MAX;
+	Panel::render(dt);
+}
+
+/// A field's keys: ⏎ applies, Esc reverts, ↑↓ step by 1 (⇧ 10; the
+/// ratio by .1).
+fn key(dt: &mut Devtools, ev: &mut Event, field: NodeId) {
+	let step = if field == dt.panels.device.scale {
+		0.1
+	} else {
+		1.0
+	};
+	let by = match ev.key {
+		Some(Key::Enter) => {
+			ev.prevent();
+			ev.stop();
+			apply(dt);
+			return;
+		},
+		Some(Key::Escape) => {
+			ev.prevent();
+			ev.stop();
+			let [w, h, s] = dt.model().device.viewport;
+			let panel = &dt.panels.device;
+			for (field, value) in [(panel.width, w), (panel.height, h), (panel.scale, s)] {
+				dt.ui.set_input_value(field, &number(value));
+			}
+			dt.ui.blur();
+			return;
+		},
+		Some(Key::Up) => step,
+		Some(Key::Down) => -step,
+		_ => return,
+	};
+	ev.prevent();
+	let by = if ev.mods.shift { by * 10.0 } else { by };
+	let value = dt
+		.ui
+		.input_value(field)
+		.trim()
+		.parse::<f32>()
+		.unwrap_or(0.0);
+	dt.ui.set_input_value(field, &number(value + by));
+	apply(dt);
+}
+
+/// The dimensions menu: Responsive (the window's own size), then the
+/// presets.
+fn presets(dt: &mut Devtools) {
+	let current = dt.model().device.preset;
+	let mut menu = Menu::<Devtools>::default()
+		.label("Dimensions")
+		.item(
+			MenuItem::new("Responsive")
+				.radio(current.is_none())
+				.sub("window")
+				.on_click(|dt: &mut Devtools| dt.send(Request::Device(R::Reset))),
+		)
+		.item(MenuItem::separator());
+	for (i, p) in PRESETS.iter().enumerate() {
+		let size = match p.scale {
+			Some(s) => format!("{}×{} @{}", number(p.width), number(p.height), number(s)),
+			None => format!("{}×{}", number(p.width), number(p.height)),
+		};
+		menu = menu.item(
+			MenuItem::new(p.name)
+				.radio(current == Some(i))
+				.sub(size)
+				.on_click(move |dt: &mut Devtools| dt.send(Request::Device(R::Preset(i)))),
+		);
+	}
+	let anchor = dt.panels.device.preset;
+	menu.open_below(&mut dt.ui, anchor);
+}

@@ -181,6 +181,9 @@ struct Shown {
 	/// The view was put back where the block stood
 	/// ([`crate::session::FileBlock::view`]) once its text arrived.
 	placed: bool,
+	/// The document kind the block last took ([`follow_kinds`]; `None`:
+	/// none yet).
+	kind:   Option<Kind>,
 }
 
 /// A question a dialog asks about a block.
@@ -200,7 +203,8 @@ struct Doc {
 	id:          u64,
 	/// The file.
 	file:        FileRef,
-	/// What it is (from the extension until its bytes say).
+	/// What it is (from the extension until its bytes say): the one
+	/// decision every block showing it follows ([`follow_kinds`]).
 	kind:        Kind,
 	/// Its text, for text kinds once the hub sent its metadata.
 	text:        Option<Rc<RefCell<Document>>>,
@@ -544,6 +548,7 @@ pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("file_sync").entered();
 	link_hosts(app);
 	bind_blocks(app);
+	follow_kinds(app);
 	name_notes(app);
 	let now = app.ui.now;
 	let Tern { ui, stage, files, session, system, .. } = app;
@@ -825,10 +830,9 @@ pub fn poll(app: &mut Tern) {
 	if events.is_empty() {
 		return;
 	}
-	let rendered = app.session.settings.files.markdown_rendered;
 	let mut render = false;
 	for event in events {
-		render |= apply(app, event, now, rendered);
+		render |= apply(app, event, now);
 	}
 	if render {
 		app.render();
@@ -836,7 +840,7 @@ pub fn poll(app: &mut Tern) {
 }
 
 /// Applies one file service event; whether the blocks need a render.
-fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
+fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 	let waker = app.files.waker.clone();
 	match event {
 		FileEvent::Meta { doc, meta, size, first, .. } => {
@@ -875,8 +879,6 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 				text.meta.read_only.clone_from(&d.read_only);
 				text.meta.size = size;
 			}
-			let (file, kind) = (d.file.clone(), d.kind);
-			set_kind(app, &file, kind, rendered);
 			true
 		},
 		FileEvent::Chunk { doc, offset, text, done, total } => {
@@ -905,7 +907,6 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 				.iter()
 				.position(|(file, _)| *file == d.file)
 				.map(|at| seeds.swap_remove(at).1);
-			let mut settled = None;
 			if let Some(text) = &d.text {
 				let mut text = text.borrow_mut();
 				// The seed is not the user's edit: undo never takes it out.
@@ -929,12 +930,8 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 					if matches!(kind, Kind::Code | Kind::Model) && kind != d.kind {
 						d.kind = kind;
 						text.meta.kind = kind;
-						settled = Some((d.file.clone(), kind));
 					}
 				}
-			}
-			if let Some((file, kind)) = settled {
-				set_kind(app, &file, kind, rendered);
 			}
 			true
 		},
@@ -1004,8 +1001,6 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 				d.kind = if kind.is_text() { Kind::Hex } else { kind };
 				d.bytes = Some(Arc::from(buffer));
 				d.load = Load::Ready;
-				let (file, kind) = (d.file.clone(), d.kind);
-				set_kind(app, &file, kind, rendered);
 			} else {
 				d.load = Load::Loading { done: offset + bytes.len() as u64, total: size };
 			}
@@ -1244,8 +1239,6 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 								d.kind = if kind.is_text() { Kind::Hex } else { kind };
 								d.pages = Some(pages);
 								d.load = Load::Ready;
-								let kind = d.kind;
-								set_kind(app, &file, kind, rendered);
 							}
 						},
 						Err(error) => {
@@ -1268,7 +1261,6 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 								.reason()
 								.map(str::to_owned);
 							d.load = Load::Ready;
-							set_kind(app, &file, Kind::Hex, rendered);
 						},
 						Err(error) => {
 							tracing::warn!(
@@ -1339,19 +1331,6 @@ pub(super) fn failure(error: &wire::Error) -> Failure {
 		| wire::Error::Io(_) => FailureKind::Other,
 	};
 	Failure { kind, detail: error.to_string() }
-}
-
-/// The blocks showing `file` learn its settled kind.
-fn set_kind(app: &mut Tern, file: &FileRef, kind: Kind, rendered: bool) {
-	let _ = rendered;
-	for id in app.session.blocks_showing(file) {
-		app.session.set_file_kind(id, kind);
-		// Content found binary: the bytes, not the Text mode the extension
-		// suggested (there is no text to show).
-		if kind == Kind::Hex {
-			app.session.set_file_mode(id, Mode::Hex);
-		}
-	}
 }
 
 /// Marks every block showing document `doc` dirty or clean.
@@ -1643,9 +1622,10 @@ fn bind_blocks(app: &mut Tern) {
 				view.set_git_bases(ui, text.as_deref(), d.git.clone());
 			}
 		}
+		let shown = Shown { id, epoch, doc, placed: false, kind: None };
 		match files.blocks.iter_mut().find(|s| s.id == id) {
-			Some(s) => *s = Shown { id, epoch, doc, placed: false },
-			None => files.blocks.push(Shown { id, epoch, doc, placed: false }),
+			Some(s) => *s = shown,
+			None => files.blocks.push(shown),
 		}
 	}
 	let client = &mut files.client;
@@ -1657,6 +1637,26 @@ fn bind_blocks(app: &mut Tern) {
 		}
 		used
 	});
+}
+
+/// Shows every bound block as its document's kind ([`Doc::kind`]): the one
+/// decision of what a file is, so every way of opening it (the palette, the
+/// Files pane, a split, a restore) lands in the same view, a block bound to
+/// a document another block opened included. A block takes the kind once
+/// per change; between changes its own choice ("Open as Text Anyway")
+/// stands.
+fn follow_kinds(app: &mut Tern) {
+	let Tern { session, files, .. } = app;
+	let Files { blocks, docs, .. } = files;
+	for shown in blocks {
+		let Some(kind) = docs.iter().find(|d| d.id == shown.doc).map(|d| d.kind) else {
+			continue;
+		};
+		if shown.kind != Some(kind) {
+			shown.kind = Some(kind);
+			session.set_file_kind(shown.id, kind);
+		}
+	}
 }
 
 impl Files {
@@ -3779,6 +3779,41 @@ mod tests {
 			}
 			thread::sleep(Duration::from_millis(10));
 		}
+	}
+
+	/// Every block on a file shows it the one way its content settled: a
+	/// second block on a binary `.obj` (a compiler's object file) shows
+	/// hex as the first does, not the 3D view the name suggests.
+	#[test]
+	fn a_block_opened_on_an_open_file_shows_its_settled_kind() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let path = dir.path().join("main.obj");
+		std::fs::write(&path, b"\x64\x86\x01\0\0\0\0\0\0\0\0\0\0\0\0\0.text\0\0\0").expect("file");
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.session.set_wake(Arc::new(|| {}));
+		app.render();
+		let shown = |app: &Tern, id: u64| {
+			app.session
+				.pane(id)
+				.and_then(Pane::file)
+				.map(|b| (b.kind, b.mode))
+		};
+		let file = FileRef::local(&path);
+		let first = open(&mut app, Open::new(file.clone(), Where::Default)).expect("the block");
+		let deadline = Instant::now() + Duration::from_secs(10);
+		while shown(&app, first) != Some((Kind::Hex, Mode::Hex)) {
+			assert!(Instant::now() < deadline, "never settled: {:?}", shown(&app, first));
+			poll(&mut app);
+			app.render();
+			thread::sleep(Duration::from_millis(10));
+		}
+
+		let second = open(&mut app, Open::new(file, Where::Beside)).expect("a second block");
+		app.render();
+		assert_ne!(second, first);
+		assert_eq!(shown(&app, second), Some((Kind::Hex, Mode::Hex)));
 	}
 
 	/// A Linux host's path a Windows client folded keeps `/`, so the host

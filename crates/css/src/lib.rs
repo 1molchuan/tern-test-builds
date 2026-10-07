@@ -12,6 +12,10 @@
 //! [`resolve_unresolved`]). Colors take CSS Color 4 syntax plus Color 5's
 //! `color-mix()` and relative colors (`rgb(from var(--accent) r g b / 10%)`).
 //!
+//! Values, selectors, media queries and declarations print back to CSS text
+//! through `Display`; [`Value::css`] serializes exactly as a given property's
+//! parser reads it, so parsing its output yields an equal value.
+//!
 //! Stylesheet parsing emits a trace-level `parse_sheet` span with its byte
 //! count. Invalid rules remain caller-reported errors, not log events.
 
@@ -24,6 +28,7 @@ mod parse;
 pub mod physics;
 mod properties;
 mod selectors;
+mod serialize;
 mod timing;
 mod urls;
 mod values;
@@ -47,6 +52,7 @@ pub use crate::{
 		AttrOp, AttrSelector, Combinator, Compound, Nth, PseudoClass, PseudoElement, Selector,
 		pack_specificity, parse_selectors,
 	},
+	serialize::CssColor,
 	timing::{StepPosition, TimingFunction},
 	urls::rewrite_urls,
 	values::{

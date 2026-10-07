@@ -194,6 +194,8 @@ pub mod cli;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod control;
 mod convert;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod devtools;
 #[cfg(target_os = "linux")]
 mod drawn_menu;
 pub mod dump;

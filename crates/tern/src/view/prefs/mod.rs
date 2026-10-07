@@ -824,8 +824,8 @@ impl Script {
 					.ok_or_else(|| CommandError::Failed(format!("no theme called {name:?}")))?;
 				appearance::preview(app, Some(index));
 			},
-			Self::KnownHosts(Fixture(path)) => {
-				app.prefs.known = Some(path.clone());
+			Self::KnownHosts(file) => {
+				app.prefs.known = Some(file.path().to_owned());
 				kit::refresh(app);
 				app.render();
 			},

@@ -58,6 +58,12 @@ use crate::{
 /// the host after the event that requested them, and their end reaches the
 /// source element as `DragEnd`.
 ///
+/// ⌥⌘I (Ctrl+Shift+I off macOS) and F12 open and close the devtools on the
+/// window ([`crate::devtools`]): a second window whose agent the window
+/// serves after every update and wake, shows input first and feeds frame
+/// timing, and which may override the document's media features and drive
+/// its timeline.
+///
 /// The document's web views
 /// ([`Document::embed_web`](stencil_ui::Document::embed_web)) are native
 /// ones kept in step with their elements after every event, wake and frame
@@ -114,10 +120,20 @@ pub struct DocWindow<D: Doc> {
 	start:                  f64,
 	/// App time (ms) of the last frame, kept monotonic.
 	pub(crate) now:         f64,
-	/// `freeze-anims`: app time (ms) the document timeline stopped at.
-	pub(crate) frozen:      Option<f64>,
-	/// How far the document timeline trails app time (ms) after freezes.
-	pub(crate) lag:         f64,
+	/// The document timeline over app time (`freeze-anims`, the devtools'
+	/// playback rate).
+	pub(crate) timeline:    Timeline,
+	/// The system's appearance and accessibility settings as the host last
+	/// reported them.
+	pub(crate) settings:    SystemMedia,
+	/// What the document was last told of them.
+	applied:                Option<SystemMedia>,
+	/// The devtools' overrides of [`DocWindow::settings`].
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) emulated:    stencil_devtools::Media,
+	/// The devtools open on this window.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) devtools:    crate::devtools::State,
 	/// Host state last pushed.
 	synced:                 HostSync,
 	/// The document's native web views.
@@ -174,6 +190,151 @@ pub fn open<D: Doc>(
 		.with_borrow(std::rc::Weak::upgrade)
 		.expect("a window exists");
 	host.open_window(options.clone(), DocWindow::new(gpu, doc, options).named(name))
+}
+
+/// The document timeline over app time (ms): `freeze-anims` stops it, the
+/// devtools' Animations drawer runs it slower or faster
+/// ([`stencil_devtools::Clock`]); it stays continuous across both.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Timeline {
+	/// App time (ms) the current rate runs from.
+	from:   f64,
+	/// Document time (ms) at `from`.
+	at:     f64,
+	/// Document ms per app ms.
+	rate:   f64,
+	/// Stopped at `at`.
+	frozen: bool,
+}
+
+impl Default for Timeline {
+	fn default() -> Self {
+		Self { from: 0.0, at: 0.0, rate: 1.0, frozen: false }
+	}
+}
+
+impl Timeline {
+	/// Document time at app time `now` (not before the last change).
+	pub(crate) fn at(&self, now: f64) -> f64 {
+		if self.frozen {
+			self.at
+		} else {
+			self.at + (now - self.from) * self.rate
+		}
+	}
+
+	/// Whether it stands still (`freeze-anims`).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) const fn frozen(&self) -> bool {
+		self.frozen
+	}
+
+	/// Restarts the timeline's span at app time `now`.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn rebase(&mut self, now: f64) {
+		self.at = self.at(now);
+		self.from = now;
+	}
+
+	/// Stops it at app time `now`.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn freeze(&mut self, now: f64) {
+		self.rebase(now);
+		self.frozen = true;
+	}
+
+	/// Runs it again from app time `now`.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn thaw(&mut self, now: f64) {
+		self.rebase(now);
+		self.frozen = false;
+	}
+
+	/// Runs it at `rate` × app time from app time `now` (negative: 0).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn set_rate(&mut self, now: f64, rate: f64) {
+		self.rebase(now);
+		self.rate = rate.max(0.0);
+	}
+
+	/// App ms until document time advances by `ms`: `None` while it stands
+	/// still.
+	pub(crate) fn app_ms(&self, ms: f64) -> Option<f64> {
+		(!self.frozen && self.rate > 0.0).then(|| ms / self.rate)
+	}
+}
+
+/// The system's appearance and accessibility settings as a driver last
+/// heard of them: the document follows them, except where the devtools'
+/// Rendering drawer overrides one ([`SystemMedia::emulated`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SystemMedia {
+	/// Dark appearance.
+	pub(crate) dark:                        bool,
+	/// Reduce Motion.
+	pub(crate) reduce_motion:               bool,
+	/// Reduce Transparency.
+	pub(crate) reduce_transparency:         bool,
+	/// Increase Contrast.
+	pub(crate) increase_contrast:           bool,
+	/// Differentiate Without Color.
+	pub(crate) differentiate_without_color: bool,
+	/// The window has key focus (input, never [`SystemMedia::apply`]'d).
+	pub(crate) focused:                     bool,
+}
+
+impl Default for SystemMedia {
+	fn default() -> Self {
+		Self {
+			dark:                        false,
+			reduce_motion:               false,
+			reduce_transparency:         false,
+			increase_contrast:           false,
+			differentiate_without_color: false,
+			focused:                     true,
+		}
+	}
+}
+
+impl SystemMedia {
+	/// Tells `doc` the settings that differ from `applied` (every one when
+	/// `None`), then remembers them there.
+	pub(crate) fn apply<D: Doc>(self, doc: &mut D, applied: &mut Option<Self>) {
+		let old = applied.replace(self);
+		let changed = |get: fn(&Self) -> bool| old.is_none_or(|old| get(&old) != get(&self));
+		if changed(|m| m.dark) {
+			Doc::appearance(doc, self.dark);
+		}
+		if changed(|m| m.reduce_motion) {
+			Doc::reduce_motion(doc, self.reduce_motion);
+		}
+		if changed(|m| m.reduce_transparency) {
+			Doc::reduce_transparency(doc, self.reduce_transparency);
+		}
+		if changed(|m| m.increase_contrast) {
+			Doc::increase_contrast(doc, self.increase_contrast);
+		}
+		if changed(|m| m.differentiate_without_color) {
+			Doc::differentiate_without_color(doc, self.differentiate_without_color);
+		}
+	}
+
+	/// These settings with the devtools' overrides `media`.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn emulated(self, media: stencil_devtools::Media) -> Self {
+		Self {
+			dark:                        media.dark.unwrap_or(self.dark),
+			reduce_motion:               media.reduce_motion.unwrap_or(self.reduce_motion),
+			reduce_transparency:         media
+				.reduce_transparency
+				.unwrap_or(self.reduce_transparency),
+			increase_contrast:           media.increase_contrast.unwrap_or(self.increase_contrast),
+			differentiate_without_color: media
+				.differentiate_without_color
+				.unwrap_or(self.differentiate_without_color),
+			focused:                     media.focused.unwrap_or(self.focused),
+		}
+	}
 }
 
 /// A [`Wake`](crate::Wake) over the page's proxy: workers, sockets and
@@ -234,8 +395,13 @@ impl<D: Doc> DocWindow<D> {
 			rounded: 0.0,
 			start: 0.0,
 			now: 0.0,
-			frozen: None,
-			lag: 0.0,
+			timeline: Timeline::default(),
+			settings: SystemMedia::default(),
+			applied: None,
+			#[cfg(not(target_arch = "wasm32"))]
+			emulated: stencil_devtools::Media::default(),
+			#[cfg(not(target_arch = "wasm32"))]
+			devtools: crate::devtools::State::Closed,
 			synced: HostSync::default(),
 			webviews: WebViews::default(),
 			tooltip: TooltipLayer::default(),
@@ -272,9 +438,19 @@ impl<D: Doc> DocWindow<D> {
 		self
 	}
 
-	/// Document timeline time (ms): app time minus frozen spans.
+	/// Document timeline time (ms) at the current app time.
 	pub(crate) fn doc_now(&self) -> f64 {
-		self.frozen.unwrap_or(self.now) - self.lag
+		self.timeline.at(self.now)
+	}
+
+	/// Tells the document the system settings, with the devtools'
+	/// overrides, that changed since it last heard.
+	pub(crate) fn sync_media(&mut self) {
+		#[cfg(not(target_arch = "wasm32"))]
+		let media = self.settings.emulated(self.emulated);
+		#[cfg(target_arch = "wasm32")]
+		let media = self.settings;
+		media.apply(&mut self.doc, &mut self.applied);
 	}
 
 	/// [`Doc::update`] to `now`, then the tooltip overlay. Returns whether
@@ -365,7 +541,7 @@ impl<D: Doc> DocWindow<D> {
 	}
 
 	/// Feeds one input event to the document.
-	fn dispatch(&mut self, event: InputEvent) -> bool {
+	pub(crate) fn dispatch(&mut self, event: InputEvent) -> bool {
 		Ui::handle_input(&mut self.doc, D::ui, event)
 	}
 
@@ -677,6 +853,10 @@ impl<D: Doc> DocWindow<D> {
 			..
 		});
 		let handled = translate(event).is_some_and(|input| {
+			#[cfg(not(target_arch = "wasm32"))]
+			if self.intercept_devtools(host, &input) {
+				return true;
+			}
 			if let Some(secs) = time {
 				let at = self.doc_time(secs);
 				self.doc.ui().set_input_time(at);
@@ -708,11 +888,7 @@ impl<D: Doc> DocWindow<D> {
 	/// Host time `secs` (the host clock, like [`Host::now`]) on the document
 	/// timeline, in ms: frozen time while the timeline is frozen.
 	fn doc_time(&self, secs: f64) -> f64 {
-		if self.frozen.is_some() {
-			self.doc_now()
-		} else {
-			(secs - self.start) * 1000.0 - self.lag
-		}
+		self.timeline.at((secs - self.start) * 1000.0)
 	}
 
 	/// Dispatches the pointer move held back by [`PlatformApp::event`], if
@@ -769,27 +945,47 @@ impl<D: Doc> DocWindow<D> {
 			Ok(system) => return self.system_event(host, system),
 			Err(event) => event,
 		};
+		#[cfg(not(target_arch = "wasm32"))]
+		if self.name != crate::devtools::NAME
+			&& let Some(toggle) = crate::devtools::toggle_key(&event)
+		{
+			if toggle {
+				self.toggle_devtools(host);
+			}
+			return true;
+		}
+		if let Event::WindowFocus(on) = event {
+			self.settings.focused = on;
+		}
 		match event {
 			Event::ReduceMotion(on) => {
-				self.doc.reduce_motion(on);
+				self.settings.reduce_motion = on;
+				self.sync_media();
 				true
 			},
 			Event::ReduceTransparency(on) => {
-				self.doc.reduce_transparency(on);
+				self.settings.reduce_transparency = on;
+				self.sync_media();
 				true
 			},
 			Event::IncreaseContrast(on) => {
-				self.doc.increase_contrast(on);
+				self.settings.increase_contrast = on;
+				self.sync_media();
 				true
 			},
 			Event::DifferentiateWithoutColor(on) => {
-				self.doc.differentiate_without_color(on);
+				self.settings.differentiate_without_color = on;
+				self.sync_media();
 				true
 			},
 			Event::Appearance { dark } => {
-				self.doc.appearance(dark);
+				self.settings.dark = dark;
+				self.sync_media();
 				true
 			},
+			// The devtools hold the document's focus where they set it.
+			#[cfg(not(target_arch = "wasm32"))]
+			Event::WindowFocus(_) if self.emulated.focused.is_some() => true,
 			Event::Fullscreen(_) => {
 				self.sync_inset(host);
 				self.doc.host_event(host, &event)
@@ -875,12 +1071,14 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			Err(err) => panic!("stencil-window: cannot create the window surface: {err}"),
 		}
 		self.start = host.now();
-		self.doc.reduce_motion(host.reduce_motion());
-		self.doc.reduce_transparency(host.reduce_transparency());
-		self.doc.increase_contrast(host.increase_contrast());
-		self
-			.doc
-			.differentiate_without_color(host.differentiate_without_color());
+		self.settings = SystemMedia {
+			dark: host.dark_appearance(),
+			reduce_motion: host.reduce_motion(),
+			reduce_transparency: host.reduce_transparency(),
+			increase_contrast: host.increase_contrast(),
+			differentiate_without_color: host.differentiate_without_color(),
+			focused: self.doc.ui().window_focused(),
+		};
 		// Wayland ends touchpad scrolls at `axis_stop` without momentum: the
 		// document coasts them on.
 		self.doc.ui().kinetic_wheel = cfg!(target_os = "linux");
@@ -896,7 +1094,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		}
 		#[cfg(target_arch = "wasm32")]
 		self.doc.waker(page_wake(host.proxy()));
-		self.doc.appearance(host.dark_appearance());
+		self.sync_media();
 		if let Some(system) = self.doc.system() {
 			system.attach(host);
 		}
@@ -960,6 +1158,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let start = Instant::now();
 		let span = tracing::trace_span!("update").entered();
 		let more = self.update_doc(now) || ticking;
+		// The agent's requests and overlay apply before this frame paints.
+		#[cfg(not(target_arch = "wasm32"))]
+		let more = (self.serve_devtools(host) && self.update_doc(now)) || more;
 		self.spelling.pump(self.doc.ui());
 		drop(span);
 		sample.update = ms(start);
@@ -1073,6 +1274,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		}
 		if drawn {
 			let gpu = self.renderer.take_gpu_times();
+			#[cfg(not(target_arch = "wasm32"))]
+			self.devtools_frame(&sample, gpu.last().copied());
 			self.perf.record(sample, &gpu, Some(time.now), more);
 		} else {
 			self.perf.idle(more, Some(time.now));
@@ -1084,8 +1287,10 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		}
 		if more {
 			host.request_frame();
-		} else if let Some(due) = self.doc.ui().next_timer_due() {
-			host.request_frame_after(((due - self.doc_now()) / 1000.0).max(0.0));
+		} else if let Some(due) = self.doc.ui().next_timer_due()
+			&& let Some(ms) = self.timeline.app_ms(due - self.doc_now())
+		{
+			host.request_frame_after((ms / 1000.0).max(0.0));
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		self.pump(host);
@@ -1118,6 +1323,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.perf.woke();
 		self.catch_up(host);
 		self.doc.refresh();
+		#[cfg(not(target_arch = "wasm32"))]
+		self.serve_devtools(host);
 		self.spelling.pump(self.doc.ui());
 		#[cfg(not(target_arch = "wasm32"))]
 		self.pump(host);

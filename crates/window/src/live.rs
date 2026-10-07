@@ -43,7 +43,10 @@
 //! ([`DRIVER_CALLS`] up), replying with the answer once it arrives (or after
 //! the channel's timeout); `webreports SELECTOR` lists what the element's
 //! driven page reported lately (the window keeps [`WEB_REPORTS`] of its
-//! pages' reports).
+//! pages' reports). `devtools [open|close]` opens the devtools on the main
+//! window (whichever window is targeted) as the window `devtools`, which
+//! `target devtools` then drives, or closes them ([`crate::devtools`]; not
+//! on hosts without second windows).
 
 use std::{
 	cell::RefCell,
@@ -143,6 +146,20 @@ pub fn register(name: &'static str, proxy: Proxy) {
 	});
 }
 
+/// Forgets the window `name` (it closed): requests for it fail, and the
+/// `target` falls back to the main window when it was the one.
+pub fn unregister(name: &'static str) {
+	HUB.with_borrow_mut(|hub| {
+		let Some(hub) = hub else {
+			return;
+		};
+		hub.windows.retain(|(n, _)| *n != name);
+		if hub.target == name {
+			MAIN.clone_into(&mut hub.target);
+		}
+	});
+}
+
 /// Which window runs `line`: `None` for the hub itself (`target`).
 fn route(line: &str, target: &str) -> Option<String> {
 	match Control::parse(line) {
@@ -152,6 +169,8 @@ fn route(line: &str, target: &str) -> Option<String> {
 	}
 	match scenario::parse_op(line) {
 		Ok(Some(Op::Target(_))) => None,
+		// The devtools inspect the main window, whichever one is targeted.
+		Ok(Some(Op::Devtools(_))) => Some(MAIN.to_owned()),
 		Ok(Some(_)) | Err(_) => Some(target.to_owned()),
 		Ok(None) => Some(MAIN.to_owned()),
 	}
@@ -346,6 +365,40 @@ impl<A: App> DocWindow<A> {
 	}
 }
 
+impl<D: crate::Doc> DocWindow<D> {
+	/// The app's state as the `state` command reports it (`null` for a
+	/// window other than the app's main one).
+	pub(crate) fn app_state(&mut self) -> Value {
+		self
+			.live
+			.state
+			.map_or(Value::Null, |state| state(&mut self.doc))
+	}
+
+	/// Runs `line` for the devtools' agent ([`stencil_devtools::Target::run`])
+	/// as the control channel would, replying at once: what the command
+	/// waits for (a gesture's later events, a settle) still runs, holding
+	/// the channel's queue meanwhile as a client's command would.
+	///
+	/// # Errors
+	/// The line does not parse or fails, or it would open, close or retarget
+	/// windows (the agent drives its own window only).
+	pub(crate) fn run_for_devtools(&mut self, host: &mut Host, line: &str) -> Result<Value, String> {
+		if let Ok(Some(op @ (Op::Devtools(_) | Op::Target(_)))) = scenario::parse_op(line) {
+			return Err(format!("{}: not from the devtools", op.name()));
+		}
+		let (result, wait) = self.run(host, line);
+		if let Some(wait) = wait
+			&& self.live.busy.is_none()
+		{
+			// Nobody reads this reply.
+			let (reply, _) = kanal::unbounded();
+			self.reply(host, reply, result.clone(), Some(wait));
+		}
+		result.map(Option::unwrap_or_default)
+	}
+}
+
 /// A view point from CSS px.
 fn point([x, y]: [f32; 2]) -> Point {
 	Point { x: f64::from(x), y: f64::from(y) }
@@ -533,12 +586,7 @@ impl<D: crate::Doc> DocWindow<D> {
 				now(dump::tree_json(self.doc.ui(), selector.as_deref()).map(Some))
 			},
 			Control::Pick(x, y) => now(Ok(Some(dump::pick_json(self.doc.ui(), x, y)))),
-			Control::State => now(Ok(Some(
-				self
-					.live
-					.state
-					.map_or(Value::Null, |state| state(&mut self.doc)),
-			))),
+			Control::State => now(Ok(Some(self.app_state()))),
 			Control::Stats => now(Ok(Some(self.stats()))),
 			Control::Layers => now(Ok(Some(control::layers_json(self.doc.ui())))),
 			Control::A11y => {
@@ -796,18 +844,16 @@ impl<D: crate::Doc> DocWindow<D> {
 				done(Ok(None))
 			},
 			Op::FreezeAnims => {
-				self.frozen.get_or_insert(self.now);
+				self.timeline.freeze(self.now);
 				done(Ok(None))
 			},
 			Op::Thaw => {
-				if let Some(at) = self.frozen.take() {
-					self.lag += self.now - at;
-				}
+				self.timeline.thaw(self.now);
 				host.request_frame();
 				done(Ok(None))
 			},
 			Op::MotionAt(ms) => {
-				self.frozen.get_or_insert(self.now);
+				self.timeline.freeze(self.now);
 				self.doc.ui().seek_animations(*ms);
 				host.request_frame();
 				done(Ok(None))
@@ -894,6 +940,11 @@ impl<D: crate::Doc> DocWindow<D> {
 				host.set_clipboard(&data);
 				None
 			})),
+			Op::Devtools(true) => done(self.open_devtools(host).map(|()| None)),
+			Op::Devtools(false) => {
+				self.close_devtools(host);
+				done(Ok(None))
+			},
 			Op::Shot(name) => done(self.shot(name)),
 			// Routed to the hub, never here.
 			Op::Target(_) => done(Ok(None)),
@@ -1090,7 +1141,7 @@ impl<D: crate::Doc> DocWindow<D> {
 	/// views.
 	fn stats(&mut self) -> Value {
 		let (now, doc_now, frozen, frames) =
-			(self.now, self.doc_now(), self.frozen.is_some(), self.perf.frames());
+			(self.now, self.doc_now(), self.timeline.frozen(), self.perf.frames());
 		let (name, pointer) = (self.name, self.live.pointer);
 		let next = self.doc.ui().next_timer_due();
 		let e = self.webviews.evidence();

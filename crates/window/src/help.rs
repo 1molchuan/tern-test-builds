@@ -170,6 +170,13 @@ pub fn dev<A: App>(color: bool) -> String {
 		 the harness's own (size, wait, click, key, type, shot, swipe, drop, dialog, … documented \
 		 in crates/window/src/scenario.rs) plus its world commands.",
 	);
+	w.out.push('\n');
+	w.paragraph(
+		"`devtools [open|close]` opens the devtools on the main window or document (Chrome's: \
+		 elements, styles, console, sources, performance, …) as the window or document `devtools`, \
+		 which `target devtools` then drives, or closes them. In a window, ⌥⌘I (Ctrl+Shift+I off \
+		 macOS) or F12 opens and closes them.",
+	);
 	let world: Vec<(String, &str)> = A::World::usage()
 		.map(|form| (form.to_string(), form.help()))
 		.collect();

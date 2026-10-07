@@ -1,0 +1,275 @@
+//! [`Link`]: the state an inspected window and its devtools window share on
+//! the UI thread. The front-end queues [`Request`]s and describes what it
+//! shows ([`View`]); the agent publishes the [`Model`].
+
+use std::{cell::RefCell, rc::Rc};
+
+use stencil_ui::NodeId;
+
+use crate::{
+	a11y, animations, application, audits, console, device, elements, layers, memory, perf,
+	recorder, rendering, sources, styles, target::Wake,
+};
+
+/// A [`Link`] as both sides hold it.
+pub type Shared = Rc<RefCell<Link>>;
+
+/// The channel between [`crate::Inspector`] and [`crate::Devtools`].
+#[derive(Default)]
+pub struct Link {
+	/// Requests the front-end queued, applied at the inspected driver's
+	/// next [`crate::Inspector::serve`].
+	pub requests:    Vec<Request>,
+	/// What the agent published.
+	pub model:       Model,
+	/// What the front-end shows: the agent computes only what it needs.
+	pub view:        View,
+	/// Wakes the inspected window's driver.
+	pub wake_target: Option<Wake>,
+	/// Wakes the devtools window.
+	pub wake_front:  Option<Wake>,
+	/// The devtools window closed: the inspected driver detaches the agent
+	/// and drops it.
+	pub closed:      bool,
+}
+
+impl Link {
+	/// Queues `request` for the agent and wakes the inspected driver.
+	pub fn send(&mut self, request: Request) {
+		self.requests.push(request);
+		self.wake_target();
+	}
+
+	/// Wakes the inspected driver (the front-end changed [`Link::view`]).
+	pub fn wake_target(&self) {
+		if let Some(wake) = &self.wake_target {
+			wake();
+		}
+	}
+
+	/// Wakes the devtools window (the agent published).
+	pub fn wake_front(&self) {
+		if let Some(wake) = &self.wake_front {
+			wake();
+		}
+	}
+}
+
+/// What the front-end asks of the agent.
+#[derive(Debug)]
+pub enum Request {
+	/// Selects an element (`$0`), or nothing.
+	Select(Option<NodeId>),
+	/// Highlights an element or a viewport rect in the inspected window
+	/// while the pointer rests on its row, link or layer; `None` hides it.
+	Highlight(Option<Highlight>),
+	/// Starts or stops picking an element in the inspected window (⇧⌘C).
+	Pick(bool),
+	/// [`elements`].
+	Elements(elements::Request),
+	/// [`styles`].
+	Styles(styles::Request),
+	/// [`console`].
+	Console(console::Request),
+	/// [`sources`].
+	Sources(sources::Request),
+	/// [`perf`].
+	Perf(perf::Request),
+	/// [`memory`].
+	Memory(memory::Request),
+	/// [`application`].
+	Application(application::Request),
+	/// [`layers`].
+	Layers(layers::Request),
+	/// [`a11y`].
+	A11y(a11y::Request),
+	/// [`audits`].
+	Audits(audits::Request),
+	/// [`recorder`].
+	Recorder(recorder::Request),
+	/// [`animations`].
+	Animations(animations::Request),
+	/// [`rendering`].
+	Rendering(rendering::Request),
+	/// [`device`].
+	Device(device::Request),
+}
+
+/// What [`Request::Highlight`] shows in the inspected window.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Highlight {
+	/// An element's box model (margin, border, padding, content) and its
+	/// label.
+	Node(NodeId),
+	/// A rect in viewport CSS px (a compositing layer), with a label.
+	Rect {
+		/// `[x, y, width, height]`.
+		rect:  [f32; 4],
+		/// Shown beside it.
+		label: String,
+	},
+}
+
+/// What the agent published.
+#[derive(Debug, Default)]
+pub struct Model {
+	/// Bumped whenever the fields below change.
+	pub version:     u64,
+	/// The inspected window's title.
+	pub title:       String,
+	/// The selected element (`$0`).
+	pub selected:    Option<NodeId>,
+	/// Picking is on.
+	pub picking:     bool,
+	/// [`elements`].
+	pub elements:    elements::Model,
+	/// [`styles`].
+	pub styles:      styles::Model,
+	/// [`console`].
+	pub console:     console::Model,
+	/// [`sources`].
+	pub sources:     sources::Model,
+	/// [`perf`].
+	pub perf:        perf::Model,
+	/// [`memory`].
+	pub memory:      memory::Model,
+	/// [`application`].
+	pub application: application::Model,
+	/// [`layers`].
+	pub layers:      layers::Model,
+	/// [`a11y`].
+	pub a11y:        a11y::Model,
+	/// [`audits`].
+	pub audits:      audits::Model,
+	/// [`recorder`].
+	pub recorder:    recorder::Model,
+	/// [`animations`].
+	pub animations:  animations::Model,
+	/// [`rendering`].
+	pub rendering:   rendering::Model,
+	/// [`device`].
+	pub device:      device::Model,
+}
+
+/// What the front-end shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct View {
+	/// The main panel.
+	pub tab:    Tab,
+	/// The Elements panel's sidebar pane.
+	pub side:   SideTab,
+	/// The drawer's tab, while the drawer is open.
+	pub drawer: Option<DrawerTab>,
+	/// The device toolbar is shown.
+	pub device: bool,
+}
+
+impl Default for View {
+	fn default() -> Self {
+		Self { tab: Tab::Elements, side: SideTab::Styles, drawer: None, device: false }
+	}
+}
+
+impl View {
+	/// Whether `drawer` is the drawer's open tab.
+	pub fn drawer_shows(self, drawer: DrawerTab) -> bool {
+		self.drawer == Some(drawer)
+	}
+
+	/// Whether the Elements sidebar shows `side`.
+	pub fn side_shows(self, side: SideTab) -> bool {
+		self.tab == Tab::Elements && self.side == side
+	}
+
+	/// Whether the console shows anywhere: its panel, or the drawer's tab
+	/// under another panel.
+	pub fn console_shows(self) -> bool {
+		self.tab == Tab::Console || self.drawer_shows(DrawerTab::Console)
+	}
+}
+
+/// Defines a tab enum with its labels and `ALL`.
+macro_rules! tabs {
+	($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident => $label:literal),+ $(,)? }) => {
+		$(#[$meta])*
+		#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+		pub enum $name {
+			$($(#[$vmeta])* $variant),+
+		}
+
+		impl $name {
+			/// Every tab, in strip order.
+			pub const ALL: &[Self] = &[$(Self::$variant),+];
+
+			/// The tab's label.
+			pub const fn label(self) -> &'static str {
+				match self {
+					$(Self::$variant => $label),+
+				}
+			}
+
+			/// The tab's position in [`Self::ALL`].
+			pub const fn index(self) -> usize {
+				self as usize
+			}
+		}
+	};
+}
+
+tabs! {
+	/// A main panel.
+	Tab {
+		/// The DOM tree and its sidebar.
+		Elements => "Elements",
+		/// The log and the Luau REPL.
+		Console => "Console",
+		/// Stylesheets and snippets.
+		Sources => "Sources",
+		/// Frame timing.
+		Performance => "Performance",
+		/// Document memory.
+		Memory => "Memory",
+		/// The app's state, menus and system integration.
+		Application => "Application",
+		/// Compositing layers.
+		Layers => "Layers",
+		/// The accessibility tree.
+		Accessibility => "Accessibility",
+		/// Issues found by the audits.
+		Audits => "Audits",
+		/// Recorded interactions.
+		Recorder => "Recorder",
+	}
+}
+
+tabs! {
+	/// A pane of the Elements panel's sidebar.
+	SideTab {
+		/// Matched rules.
+		Styles => "Styles",
+		/// Computed values and the box model.
+		Computed => "Computed",
+		/// Flex and grid containers.
+		Layout => "Layout",
+		/// Handlers on the element and its ancestors.
+		Listeners => "Event Listeners",
+		/// The node's raw state.
+		Properties => "Properties",
+		/// The element's accessibility node.
+		Accessibility => "Accessibility",
+	}
+}
+
+tabs! {
+	/// A tab of the drawer under the main panel (Esc).
+	DrawerTab {
+		/// The console, under another panel.
+		Console => "Console",
+		/// Running animations.
+		Animations => "Animations",
+		/// Paint flashing, layer borders, emulated media.
+		Rendering => "Rendering",
+		/// Stylesheet edits as diffs.
+		Changes => "Changes",
+	}
+}

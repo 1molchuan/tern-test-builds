@@ -130,10 +130,10 @@ pub fn quoted(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
 	f.write_str("\"")
 }
 
-/// Writes a single-token argument: bare when it tokenizes back to itself,
-/// quoted otherwise.
+/// Writes a single-token argument: bare when it tokenizes back to itself
+/// (a `#` starts a comment only at a word's start), quoted otherwise.
 pub fn word(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
-	let bare = !s.is_empty() && !s.starts_with('"') && !s.contains(['#', ' ', '\t', '\n', '\r']);
+	let bare = !s.is_empty() && !s.starts_with(['"', '#']) && !s.contains([' ', '\t', '\n', '\r']);
 	if bare { f.write_str(s) } else { quoted(f, s) }
 }
 
@@ -181,6 +181,15 @@ pub trait Arg: FromStr<Err: fmt::Display> + fmt::Display {
 	/// The spellings it takes, which help shows in place of `<name>`
 	/// (`right|down`): a derived grammar's forms; empty for any text.
 	const CHOICES: &'static [Form] = &[];
+
+	/// Reads one token (`{name}`): its text, with `FromStr`. A derived
+	/// grammar reads the token itself, so a quoted word stays one word.
+	///
+	/// # Errors
+	/// What `FromStr` says of it.
+	fn from_word(token: &Token) -> Result<Self, String> {
+		token.text.parse().map_err(|e: Self::Err| e.to_string())
+	}
 
 	/// Reads the rest of a line (`{name...}`): the tokens spelled back as a
 	/// line, for a grammar that reads them; [`String`] takes their text.
@@ -622,15 +631,17 @@ pub struct Captures<'c, 't> {
 }
 
 impl Captures<'_, '_> {
-	/// Argument `slot`, one token, named `name` in errors.
+	/// Argument `slot`, one token ([`Arg::from_word`]), named `name` in
+	/// errors.
 	pub fn arg<T: Arg>(&self, slot: usize, name: &str) -> Result<T, String> {
-		self.read(self.token(slot).unwrap_or_default(), name)
+		let token = self.token(slot).ok_or_else(|| self.error(name, "missing", ""))?;
+		self.read(token, name)
 	}
 
 	/// Argument `slot` in an optional group: `None` when the line went
 	/// without it.
 	pub fn opt<T: Arg>(&self, slot: usize, name: &str) -> Result<Option<T>, String> {
-		self.token(slot).map(|text| self.read(text, name)).transpose()
+		self.token(slot).map(|token| self.read(token, name)).transpose()
 	}
 
 	/// Argument `slot`, every remaining token ([`Arg::from_rest`]).
@@ -644,15 +655,14 @@ impl Captures<'_, '_> {
 		self.slots.get(slot).copied().flatten().is_some()
 	}
 
-	/// The text of argument `slot`'s token.
-	fn token(&self, slot: usize) -> Option<&str> {
-		let tokens = self.slots.get(slot).copied().flatten()?;
-		tokens.first().map(|t| t.text.as_str())
+	/// Argument `slot`'s token.
+	fn token(&self, slot: usize) -> Option<&Token> {
+		self.slots.get(slot).copied().flatten()?.first()
 	}
 
-	/// `text` read as argument `name`.
-	fn read<T: Arg>(&self, text: &str, name: &str) -> Result<T, String> {
-		text.parse().map_err(|e: T::Err| self.error(name, &e.to_string(), text))
+	/// `token` read as argument `name`.
+	fn read<T: Arg>(&self, token: &Token, name: &str) -> Result<T, String> {
+		T::from_word(token).map_err(|e| self.error(name, &e, &token.text))
 	}
 
 	/// Argument `name` failed to read `text`, as `e` says.

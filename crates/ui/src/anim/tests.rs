@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
-use super::{AnimPlayState, Fill, KeyframeSpec, Timing, restyled, tick};
+use super::{
+	AnimControl, AnimKind, AnimPlayState, Direction, Fill, KeyframeSpec, Timing, restyled, tick,
+};
 use crate::{
 	ComputedStyle, Document, NodeId, Tag,
 	css::{self, Length, Property as P, TimingFunction, Value},
@@ -618,4 +620,168 @@ fn flat_keyframe_stretches_wake_at_their_next_change_instead_of_ticking() {
 	doc.add_class(node, "fade");
 	assert!(doc.update(1700.0), "a continuous animation ticks every frame");
 	assert!(doc.update(1708.0));
+}
+
+/// A document with `sheet` and one `div.<class>` per class, appended to the
+/// body in order.
+fn doc_with(sheet: &str, classes: &[&str]) -> (Document, Vec<NodeId>) {
+	let mut doc = Document::new();
+	let errors = doc.add_sheet("test.css", sheet);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = doc.body();
+	let nodes = classes
+		.iter()
+		.map(|class| {
+			let node = doc.create(Tag::Div);
+			doc.add_class(node, class);
+			doc.append(body, node);
+			node
+		})
+		.collect();
+	(doc, nodes)
+}
+
+fn computed_opacity(doc: &Document, node: NodeId) -> Option<f32> {
+	doc.node(node).style.computed.number(P::Opacity)
+}
+
+#[test]
+fn animations_lists_transitions_keyframes_and_waapi_effects_of_attached_elements() {
+	let (mut doc, nodes) = doc_with(
+		"@keyframes spin{to{transform:rotate(1turn)}}
+		 .t{opacity:0;transition:opacity 200ms linear 50ms}.t.on{opacity:1}
+		 .k{animation:spin 1s ease-in 100ms 3 alternate both}",
+		&["t", "k", "gone"],
+	);
+	let [t, k, gone] = nodes[..] else {
+		unreachable!()
+	};
+	doc.update(0.0);
+	doc.add_class(t, "on");
+	doc.update(10.0);
+	let frames = || vec![opacity_frame(None, "0"), opacity_frame(None, "1")];
+	let waapi = doc.animate(t, frames(), Timing { duration: 500.0, ..Timing::default() });
+	doc.animate(gone, frames(), Timing { duration: 500.0, ..Timing::default() });
+	doc.detach(gone);
+	doc.update(20.0);
+
+	let list = doc.animations();
+	let kinds: Vec<_> = list.iter().map(|a| (a.node, a.kind.clone())).collect();
+	assert_eq!(
+		kinds,
+		[
+			(k, AnimKind::Css { name: "spin".into() }),
+			(t, AnimKind::Transition { property: P::Opacity }),
+			(t, AnimKind::Waapi),
+		],
+		"by start time; the detached element's animation is left out"
+	);
+	let css = &list[0];
+	assert_eq!((css.start, css.current, css.end()), (0.0, 20.0, 3100.0));
+	assert_eq!((css.timing.delay, css.timing.duration, css.timing.iterations), (100.0, 1000.0, 3.0));
+	assert_eq!((css.timing.direction, css.timing.fill), (Direction::Alternate, Fill::Both));
+	assert_eq!(css.easing, TimingFunction::EASE_IN);
+	assert_eq!(css.properties, [P::Transform]);
+	assert_eq!(css.state, AnimPlayState::Running);
+	assert_eq!(css.progress, Some(0.0), "filling backwards during the delay");
+	let transition = &list[1];
+	assert_eq!((transition.start, transition.current), (10.0, 10.0));
+	assert_eq!((transition.timing.delay, transition.timing.duration), (50.0, 200.0));
+	assert_eq!(transition.easing, TimingFunction::Linear);
+	assert_eq!(list[2].id, waapi);
+	assert_eq!(list[2].properties, [P::Opacity]);
+}
+
+#[test]
+fn pausing_and_seeking_a_css_transition_changes_its_value() {
+	let (mut doc, nodes) =
+		doc_with(".a{opacity:0;transition:opacity 100ms linear}.a.on{opacity:1}", &["a"]);
+	let node = nodes[0];
+	doc.update(0.0);
+	doc.add_class(node, "on");
+	doc.update(100.0);
+	doc.update(150.0);
+	assert_close(computed_opacity(&doc, node), 0.5);
+	let id = doc.animations()[0].id;
+
+	doc.anim_pause(id);
+	assert!(!doc.update(190.0), "a paused transition needs no frames");
+	assert_close(computed_opacity(&doc, node), 0.5);
+	assert_eq!(doc.anim_state(id), Some(AnimPlayState::Paused));
+	assert_eq!(doc.anim_current_time(id), Some(50.0));
+
+	doc.anim_seek(id, 25.0);
+	doc.update(200.0);
+	assert_close(computed_opacity(&doc, node), 0.25);
+
+	doc.anim_play(id);
+	doc.update(250.0);
+	assert_close(computed_opacity(&doc, node), 0.75);
+	doc.update(300.0);
+	assert_eq!(computed_opacity(&doc, node), Some(1.0));
+	assert!(doc.animations().is_empty(), "a finished transition goes");
+}
+
+#[test]
+fn a_css_animation_paused_through_the_api_ignores_its_play_state_and_cancels_to_idle() {
+	let (mut doc, nodes) = doc_with(
+		"@keyframes f{from{opacity:0}to{opacity:1}}
+		 .k{opacity:1;animation:f 100ms linear}.k.hold{animation-play-state:paused}
+		 .k.x{color:red}",
+		&["k"],
+	);
+	let node = nodes[0];
+	doc.update(0.0);
+	doc.update(50.0);
+	let id = doc.animations()[0].id;
+	doc.anim_control_all(&[(id, AnimControl::Pause)]);
+	doc.update(80.0);
+	assert_close(computed_opacity(&doc, node), 0.5);
+	doc.add_class(node, "hold");
+	doc.update(85.0);
+	doc.remove_class(node, "hold");
+	doc.update(90.0);
+	assert_close(computed_opacity(&doc, node), 0.5);
+	assert_eq!(doc.anim_state(id), Some(AnimPlayState::Paused), "the API's pause wins");
+
+	doc.anim_cancel(id);
+	doc.update(95.0);
+	assert_eq!(computed_opacity(&doc, node), Some(1.0));
+	doc.add_class(node, "x");
+	doc.update(100.0);
+	assert!(doc.animations().is_empty(), "a restyle does not restart it");
+	assert_eq!(doc.anim_state(id), None);
+
+	doc.anim_seek(id, 30.0);
+	doc.update(100.0);
+	assert_close(computed_opacity(&doc, node), 0.3);
+	assert_eq!(doc.anim_state(id), Some(AnimPlayState::Running), "seeking brings it back");
+}
+
+#[test]
+fn a_kept_finished_transition_is_listed_and_replays() {
+	let (mut doc, nodes) =
+		doc_with(".a{opacity:0;transition:opacity 100ms linear}.a.on{opacity:1}", &["a"]);
+	let node = nodes[0];
+	doc.anim_retain_finished(true);
+	doc.update(0.0);
+	doc.add_class(node, "on");
+	doc.update(100.0);
+	doc.update(250.0);
+	let list = doc.animations();
+	assert_eq!(list.len(), 1, "kept after its finish");
+	assert_eq!((list[0].state, list[0].current), (AnimPlayState::Finished, 100.0));
+	assert_eq!(computed_opacity(&doc, node), Some(1.0));
+
+	doc.anim_control_all(&[(list[0].id, AnimControl::Play)]);
+	doc.update(250.0);
+	assert_eq!(computed_opacity(&doc, node), Some(0.0), "replays from the start");
+	doc.update(275.0);
+	assert_close(computed_opacity(&doc, node), 0.25);
+	doc.update(400.0);
+	assert_eq!(computed_opacity(&doc, node), Some(1.0));
+	assert_eq!(doc.animations().len(), 1, "kept again");
+
+	doc.anim_retain_finished(false);
+	assert!(doc.animations().is_empty());
 }

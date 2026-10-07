@@ -35,7 +35,7 @@ serde_json.workspace = true
 
 # build.rs precompiles the grammar set (defaults + vendored syntaxes).
 [build-dependencies]
-syntect = { workspace = true, features = ["dump-create", "yaml-load"] }
+syntect.workspace = true
 
 [lints]
 workspace = true

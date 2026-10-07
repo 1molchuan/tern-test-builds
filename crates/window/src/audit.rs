@@ -25,30 +25,15 @@
 //! }
 //! ```
 
-use std::{collections::HashMap, fmt, fs, path::PathBuf};
+use std::{fmt, fs, path::PathBuf};
 
-use stencil_ui::{
-	Document,
-	a11y::{
-		self,
-		accesskit::{Node, NodeId, Role},
-	},
-};
+pub use stencil_ui::a11y::audit::Problem;
+use stencil_ui::{Document, a11y};
 
 use crate::{
 	App, Session, dump,
 	session::{SizeOverride, run_file_observed},
 };
-
-/// What is missing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Problem {
-	/// An interactive element with no accessible name.
-	Unnamed,
-	/// A button, tab or link with no visible text and no `title` (no
-	/// tooltip says what it does).
-	Untitled,
-}
 
 /// One control the audit flagged.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -63,80 +48,21 @@ pub struct Finding {
 
 impl fmt::Display for Finding {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		let what = match self.problem {
-			Problem::Unnamed => "no accessible name",
-			Problem::Untitled => "icon-only, no title",
-		};
-		write!(f, "{} {}: {what}", self.role, self.path)
+		write!(f, "{} {}: {}", self.role, self.path, self.problem.describe())
 	}
 }
 
-/// Whether `role` is an interactive control that needs a name.
-const fn interactive(role: Role) -> bool {
-	matches!(
-		role,
-		Role::Button
-			| Role::DefaultButton
-			| Role::Link
-			| Role::TextInput
-			| Role::MultilineTextInput
-			| Role::SearchInput
-			| Role::PasswordInput
-			| Role::EmailInput
-			| Role::NumberInput
-			| Role::PhoneNumberInput
-			| Role::UrlInput
-			| Role::ComboBox
-			| Role::CheckBox
-			| Role::RadioButton
-			| Role::Switch
-			| Role::Tab
-			| Role::MenuItem
-			| Role::MenuItemCheckBox
-			| Role::MenuItemRadio
-			| Role::Slider
-			| Role::SpinButton
-	)
-}
-
-/// Whether `role` is a control that shows only an icon when it has no text,
-/// and so needs a `title` tooltip.
-const fn titled(role: Role) -> bool {
-	matches!(role, Role::Button | Role::DefaultButton | Role::Link | Role::Tab)
-}
-
-/// The findings of `doc`'s current accessibility tree, in document order.
+/// The findings of `doc`'s current accessibility tree, in document order
+/// ([`stencil_ui::a11y::audit::audit`] with each element's class path).
 pub fn audit(doc: &mut Document) -> Vec<Finding> {
-	doc.flush();
-	let tree = doc.accessibility_tree(None);
-	let root = tree.tree.as_ref().map_or(a11y::WINDOW, |info| info.root);
-	let nodes: HashMap<NodeId, &Node> = tree.nodes.iter().map(|(id, node)| (*id, node)).collect();
-	let mut out = Vec::new();
-	let mut stack = vec![root];
-	while let Some(id) = stack.pop() {
-		let Some(node) = nodes.get(&id) else { continue };
-		stack.extend(node.children().iter().rev());
-		let role = node.role();
-		if !interactive(role) {
-			continue;
-		}
-		let Some(el) = a11y::element(doc, id) else {
-			continue;
-		};
-		let finding =
-			|problem| Finding { problem, role: format!("{role:?}"), path: dump::paths(doc, el).0 };
-		if node.label().is_none_or(|l| l.trim().is_empty()) {
-			out.push(finding(Problem::Unnamed));
-		}
-		let untitled = doc
-			.attr(el, "title")
-			.and_then(|t| t.text())
-			.is_none_or(|t| t.trim().is_empty());
-		if titled(role) && untitled && doc.text_content(el).trim().is_empty() {
-			out.push(finding(Problem::Untitled));
-		}
-	}
-	out
+	a11y::audit::audit(doc)
+		.into_iter()
+		.map(|f| Finding {
+			problem: f.problem,
+			role:    format!("{:?}", f.role),
+			path:    dump::paths(doc, f.node).0,
+		})
+		.collect()
 }
 
 /// A slice of an app's goldens: every `count`th scenario in name order,
@@ -238,4 +164,31 @@ pub fn check_goldens<A: App>(shard: Shard, args: &[String]) {
 		findings.len(),
 		findings.join("\n")
 	);
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::{Document, Tag};
+
+	use super::audit;
+
+	#[test]
+	fn audit_reports_unnamed_and_untitled_controls_by_class_path() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let bar = doc.create(Tag::Div);
+		doc.set_attr(bar, "id", "topbar");
+		doc.append(body, bar);
+		let bare = doc.create(Tag::Button);
+		doc.add_class(bare, "tb-btn");
+		doc.append(bar, bare);
+		let named = doc.create(Tag::Button);
+		doc.append_text(named, "Save");
+		doc.append(bar, named);
+		let lines: Vec<String> = audit(&mut doc).iter().map(ToString::to_string).collect();
+		assert_eq!(lines, [
+			"Button div#topbar>button.tb-btn: no accessible name",
+			"Button div#topbar>button.tb-btn: icon-only, no title",
+		]);
+	}
 }
