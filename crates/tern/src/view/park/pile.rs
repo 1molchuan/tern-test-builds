@@ -12,6 +12,9 @@
 //! out of the fan and turns it over to its back, its full title
 //! ([`super::turn`]); a click deals it.
 //!
+//! **Size.** Drawn at its own size on stages up to [`BASE`], the pile
+//! grows with a larger stage ([`zoom`], inline `zoom`) up to [`MAX_ZOOM`].
+//!
 //! **Out of the caret's way.** The pile rests at the bottom right. When the
 //! focused grid's caret comes within [`FLEE`] px of the pocket, the pile
 //! wraps to the other corner the way it was going, as Mario Bros wraps the
@@ -22,9 +25,14 @@
 //! hides the line being typed; the pointer over it raises it, so the mouse
 //! reaches it any time.
 //!
+//! **Drag.** A card pressed and moved past the pane drag's threshold leaves
+//! as a dragged pane does ([`panedrag`]): it lands on a pane, a tab or a
+//! session the same way, and its slot in the fan dims (`.lifted`) until the
+//! drag ends.
+//!
 //! **Drop.** While a pane is dragged (`html.tn-dragging`) the pocket shows,
 //! even with nothing parked; a drag over it opens it wide and dropping
-//! parks the pane.
+//! parks the pane. A card dragged out of the pile is refused there.
 
 use stencil_ui::{
 	DropOp, Event, EventKind, NodeId, PointerButton, TimerId, Ui,
@@ -67,6 +75,10 @@ const ENTER_MS: f64 = 360.0;
 const ARRIVE_MS: f64 = 420.0;
 /// A card hopping over to stack 2 (ms, `pkHop`).
 const HOP_MS: f64 = 600.0;
+/// The largest stage (px) the pile is drawn at its own size on.
+const BASE: [f32; 2] = [1280.0, 800.0];
+/// The most a large stage scales the pile up.
+const MAX_ZOOM: f32 = 2.0;
 
 /// A bottom corner of the stage.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -131,6 +143,8 @@ pub struct Pile {
 	low:      bool,
 	/// Panes just parked: their cards rise in.
 	arriving: Vec<u64>,
+	/// The zoom it wears ([`zoom`]; 0 before the first [`fit`]).
+	zoom:     f32,
 }
 
 /// Mounts the pile into the stage, its drop target and the pointer
@@ -266,6 +280,7 @@ fn mount_card(app: &mut Tern, pane: u64, calling: bool) -> Card {
 	let ui = &mut app.ui;
 	let node = ui!(ui, fan =>
 		<button class="pk-card"
+			on:pointerdown={move |app: &mut Tern, ev| panedrag::arm(app, pane, ev)}
 			on:click={move |app: &mut Tern, ev: &mut Event| {
 				if ev.button == PointerButton::Primary {
 					ev.stop();
@@ -325,6 +340,25 @@ pub(super) fn show_turns(ui: &mut Ui<Tern>, pile: &Pile, now: f64) -> bool {
 	turning
 }
 
+/// Pane `pane`'s card leaves the fan on a drag (`on`), or comes back to it:
+/// its slot dims and it turns back to its face.
+pub fn lift(app: &mut Tern, pane: u64, on: bool) {
+	let Some(node) = app
+		.park
+		.pile
+		.cards
+		.iter()
+		.find(|c| c.pane == pane)
+		.map(|c| c.node)
+	else {
+		return;
+	};
+	app.ui.toggle_class(node, "lifted", on);
+	if on {
+		hover(app, pane, false);
+	}
+}
+
 /// Card `node` hops over to stack 2.
 fn hop_card(app: &mut Tern, node: NodeId) {
 	app.ui.add_class(node, "hop");
@@ -354,6 +388,30 @@ pub(super) fn parts(app: &Tern, pane: u64) -> Option<Parts> {
 pub(super) fn away(app: &mut Tern, on: bool) {
 	let root = app.park.pile.root;
 	app.ui.toggle_class(root, "away", on);
+}
+
+/// How much a `stage` px stage scales the pile: by the stage's lesser
+/// proportion past [`BASE`], up to [`MAX_ZOOM`], in twentieths so a live
+/// resize lays it out again only now and then.
+fn zoom(stage: [f32; 2]) -> f32 {
+	let z = (stage[0] / BASE[0]).min(stage[1] / BASE[1]);
+	(z.clamp(1.0, MAX_ZOOM) * 20.0).round() / 20.0
+}
+
+/// Post-layout pass: zooms the pile for the stage's size (on an ordinary
+/// stage, none).
+pub(super) fn fit(app: &mut Tern) {
+	let z = zoom(app.ui.box_size(app.stage.root()));
+	if app.park.pile.zoom != z {
+		app.park.pile.zoom = z;
+		let root = app.park.pile.root;
+		let mut style = app.ui.style(root);
+		if z > 1.0 {
+			style.set(P::Zoom, z);
+		} else {
+			style.clear(P::Zoom);
+		}
+	}
 }
 
 // ------------------------------------------------------------ the caret
@@ -390,13 +448,15 @@ fn caret(app: &mut Tern) -> Option<gfx::Rect> {
 }
 
 /// Where the caret sends the pile away from corner `side` of a `stage` box
-/// (viewport px): the pocket and [`FLEE`] px around it.
+/// (viewport px): the pocket, at the pile's [`zoom`], and [`FLEE`] px
+/// around it.
 fn zone(stage: gfx::Rect, side: Side) -> gfx::Rect {
+	let z = zoom([stage.w, stage.h]);
 	let cx = match side {
-		Side::Right => stage.x + stage.w - MARGIN - WIDTH / 2.0,
-		Side::Left => stage.x + MARGIN + WIDTH / 2.0,
+		Side::Right => stage.x + stage.w - (MARGIN + WIDTH / 2.0) * z,
+		Side::Left => stage.x + (MARGIN + WIDTH / 2.0) * z,
 	};
-	let r = POCKET + FLEE;
+	let r = POCKET * z + FLEE;
 	gfx::Rect::new(cx - r, stage.y + stage.h - r, 2.0 * r, r)
 }
 
@@ -406,9 +466,9 @@ fn meets(a: gfx::Rect, b: gfx::Rect) -> bool {
 }
 
 /// Whether a `caret` cell runs through the band the risen cards cover at
-/// the bottom of a `stage` box (viewport px).
+/// the bottom of a `stage` box (viewport px), at the pile's [`zoom`].
 fn in_band(stage: gfx::Rect, caret: gfx::Rect) -> bool {
-	caret.y + caret.h > stage.y + stage.h - BAND
+	caret.y + caret.h > stage.y + stage.h - BAND * zoom([stage.w, stage.h])
 }
 
 /// The caret moved (typing, output): the pile wraps to the other corner
@@ -493,16 +553,18 @@ pub fn put(app: &mut Tern, side: Side) {
 
 // ------------------------------------------------------------ drop
 
-/// A pane dragged over the pile: the pocket opens wide to take it.
+/// A pane dragged over the pile: the pocket opens wide to take it. A card
+/// dragged out of it is already parked: refused, it goes back when let go.
 fn over(app: &mut Tern, ev: &mut Event) {
-	if panedrag::accepts(app, ev).is_none() {
+	let Some(pane) = panedrag::accepts(app, ev) else {
 		return;
-	}
-	ev.set_drop_operation(Some(DropOp::Move));
+	};
+	let takes = !app.session.parked(pane);
+	ev.set_drop_operation(takes.then_some(DropOp::Move));
 	ev.stop();
 	panedrag::set_hover(app, None);
 	let root = app.park.pile.root;
-	app.ui.add_class(root, "drop");
+	app.ui.toggle_class(root, "drop", takes);
 }
 
 /// A pane dropped on the pile: parks it.
@@ -561,6 +623,22 @@ mod tests {
 		assert!(!meets(zone(stage, Side::Left), bottom_right));
 		assert!(meets(zone(stage, Side::Left), bottom_left));
 		assert!(!meets(zone(stage, Side::Right), top));
+	}
+
+	#[test]
+	fn a_larger_stage_grows_the_pile_up_to_its_cap() {
+		assert_eq!(zoom([800.0, 500.0]), 1.0, "small windows keep its own size");
+		assert_eq!(zoom(BASE), 1.0);
+		// The lesser proportion rules: a wide, short stage barely grows it.
+		assert_eq!(zoom([2560.0, 880.0]), 1.1);
+		assert_eq!(zoom([1920.0, 1200.0]), 1.5);
+		assert_eq!(zoom([6000.0, 4000.0]), MAX_ZOOM);
+		// The caret flees a grown pile from farther away.
+		let big = gfx::Rect::new(0.0, 0.0, 2560.0, 1600.0);
+		let near = gfx::Rect::new(2560.0 - 300.0, 1580.0, 8.0, 16.0);
+		assert!(meets(zone(big, Side::Right), near));
+		let small = gfx::Rect::new(0.0, 0.0, 1280.0, 800.0);
+		assert!(!meets(zone(small, Side::Right), gfx::Rect { x: 1280.0 - 300.0, y: 780.0, ..near }));
 	}
 
 	#[test]

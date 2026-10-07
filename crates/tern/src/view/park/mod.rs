@@ -8,7 +8,9 @@
 //! pane that comes to need you moves to the end of stack 2 and stays there.
 //!
 //! **At rest** the cards wait in a pile on the stage's bottom edge
-//! ([`pile`]): only their tops show, like a hand of cards held low.
+//! ([`pile`]): only their tops show, like a hand of cards held low. A card
+//! dragged out of the pile lands where a dragged pane would
+//! ([`super::panedrag`]); a swap parks the pane it lands on.
 //!
 //! **The hand.** ⌃⇧↑ (Parked panes) is the tab peek from the other edge: the
 //! stage slides up by the hand's height on `transform` alone (nothing
@@ -39,16 +41,16 @@ use stencil_ui::{
 };
 use stencil_window::grammar::Grammar;
 
-pub use self::{
-	face::fit,
-	pile::{dodge, typed},
-};
+pub use self::pile::{dodge, lift, typed};
 use self::{
 	face::{Face, Taking, want_changed},
 	turn::Turn,
 };
 use super::{Tern, deck, guard, peek, stage};
-use crate::session::{Alert, Pane};
+use crate::{
+	layout::Place,
+	session::{Alert, Pane},
+};
 
 /// The hand's arrival (ms), on `--out`.
 const ARRIVE_MS: f64 = 420.0;
@@ -456,6 +458,23 @@ pub fn deal(app: &mut Tern, pane: u64) {
 	}
 	app.render();
 	stage::focus_grid(app);
+}
+
+/// Deals parked pane `pane` to `place` on pane `target`, where its card
+/// was dropped ([`super::panedrag`]): a swap parks `target`, its face taken
+/// as it leaves the stage. False when the session refuses.
+pub fn deal_onto(app: &mut Tern, pane: u64, target: u64, place: Place) -> bool {
+	let swap = place == Place::Swap;
+	if swap {
+		face::take(app, target);
+	}
+	if !app.session.move_pane(pane, target, place) {
+		return false;
+	}
+	if swap {
+		pile::arriving(app, target);
+	}
+	true
 }
 
 /// ⌃⇧↑: opens the hand on the deck's first card; open, deals the selected
@@ -874,6 +893,13 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
+/// Post-layout pass: sizes the pile to the stage, then starts the next
+/// waiting face capture.
+pub fn fit(app: &mut Tern) {
+	pile::fit(app);
+	face::fit(app);
+}
+
 /// Scenario readiness: no face capture is under way or waiting, and the
 /// hand and its cards are still.
 pub const fn ready(app: &Tern) -> bool {
@@ -1135,5 +1161,51 @@ mod tests {
 		app.render();
 		assert_eq!(leaves(&app), [right]);
 		assert_eq!(app.session.park().cards().collect::<Vec<_>>(), [left]);
+	}
+
+	/// A card pressed and dragged out of the pile lands where the pane drag
+	/// shows (here: left of the pane it is dropped on), and the press deals
+	/// nothing by itself; the pile refuses its own card.
+	#[test]
+	fn a_card_dragged_out_of_the_pile_lands_where_it_is_dropped() {
+		use stencil_ui::{
+			DragData, DragOps, DropOp, InputEvent, Modifiers, Pointer, input::DragKinds,
+		};
+
+		use crate::view::panedrag::PAYLOAD;
+
+		let (mut app, left, right) = split_app();
+		park(&mut app, right);
+		app.ui.update(2000.0);
+		let card = app.ui.query_all(".pk-card").expect("parses")[0];
+		let r = app.ui.rect(card);
+		let (x, y) = (r.x + r.w / 2.0, r.y + 12.0);
+		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		let button = PointerButton::Primary;
+		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerMove { x, y: y - 40.0, pointer, mods });
+		assert_eq!(app.pane_drag.dragging(), Some(right), "the card left as a pane drag");
+		assert!(app.ui.has_class(card, "lifted"));
+		assert_eq!(leaves(&app), [left], "the press dealt nothing");
+
+		let kinds = DragKinds { text: true, ..DragKinds::default() };
+		let allowed = DragOps::MOVE;
+		input(&mut app, InputEvent::DragEnter { x, y: y - 40.0, kinds, allowed, mods });
+		assert_eq!(app.ui.input.drop_operation(), None, "the pile refuses its own card");
+
+		let pane = app
+			.ui
+			.rect(app.stage.pane_root(left).expect("the pane's view"));
+		let (x, y) = (pane.x + pane.w * 0.1, pane.y + pane.h / 2.0);
+		input(&mut app, InputEvent::DragOver { x, y, allowed, mods });
+		assert_eq!(app.ui.input.drop_operation(), Some(DropOp::Move), "the pane takes it");
+		let data = DragData { text: Some(format!("{PAYLOAD}{right}")), ..DragData::default() };
+		input(&mut app, InputEvent::Drop { x, y, data, op: DropOp::Move });
+		app.render();
+		assert_eq!(leaves(&app), [right, left]);
+		assert!(app.session.park().is_empty());
+		assert_eq!(app.session.focus_id(), Some(right));
+		assert!(app.pane_drag.dragging().is_none());
 	}
 }

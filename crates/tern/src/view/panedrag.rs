@@ -19,7 +19,9 @@
 //! it too ([`attach_tab`]): the pane moves into that tab, in any session.
 //! The session button and the vertical list's session heads take it into a
 //! new tab of that session ([`attach_space`]); the parked panes' pile on the
-//! stage's bottom edge parks it (`park`). A pane dropped on itself or
+//! stage's bottom edge parks it (`park`). A card dragged out of the pile is
+//! a parked pane on the same drag: it lands as a pane does, a swap parking
+//! the pane it lands on. A pane dropped on itself or
 //! its own tab changes nothing; one dropped on another host's session or
 //! tab stays put and a toast says why; Esc or dropping elsewhere cancels.
 //! Files dragged over a pane show where they land on the same overlay
@@ -180,11 +182,12 @@ pub fn attach_space(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, space: Option<u
 		let s = &app.session;
 		let space = space.unwrap_or(s.space);
 		// A tab's only pane is already a tab of its own session.
-		let own = s
-			.tabs
-			.iter()
-			.find(|t| t.holds(pane))
-			.is_none_or(|t| t.space == space && t.root.leaves() == [pane]);
+		let own = !s.parked(pane)
+			&& s
+				.tabs
+				.iter()
+				.find(|t| t.holds(pane))
+				.is_none_or(|t| t.space == space && t.root.leaves() == [pane]);
 		ev.set_drop_operation((!own).then_some(DropOp::Move));
 		ev.stop();
 		let fits = !own && host_of(pane) == host_of(space);
@@ -245,12 +248,15 @@ fn pointermove(app: &mut Tern, ev: &mut Event) {
 	app.ui.start_drag(data, None, DragOps::MOVE);
 }
 
-/// Marks pane `pane` as dragged (the drag started, or a scenario says so).
+/// Marks pane `pane` as dragged (the drag started, or a scenario says so):
+/// its view, or a parked pane's card, is lifted.
 pub fn begin(app: &mut Tern, pane: u64) {
 	app.pane_drag.dragging = Some(pane);
 	let html = app.ui.root();
 	app.ui.add_class(html, "tn-dragging");
-	if let Some(view) = app.stage.pane_root(pane) {
+	if app.session.parked(pane) {
+		super::park::lift(app, pane, true);
+	} else if let Some(view) = app.stage.pane_root(pane) {
 		app.ui.add_class(view, "lifted");
 	}
 }
@@ -333,9 +339,15 @@ fn drop_on_pane(app: &mut Tern, pane: u64, ev: &mut Event) {
 			.map(|r| place_at((ev.x - r.x) / r.w, (ev.y - r.y) / r.h))
 	});
 	clear(app);
-	if let Some(place) = place
-		&& app.session.move_pane(moved, pane, place)
-	{
+	let Some(place) = place else {
+		return;
+	};
+	let landed = if app.session.parked(moved) {
+		super::park::deal_onto(app, moved, pane, place)
+	} else {
+		app.session.move_pane(moved, pane, place)
+	};
+	if landed {
 		app.session.focus(if matches!(place, Place::Float(_)) {
 			pane
 		} else {
@@ -481,13 +493,14 @@ fn zone(r: Rect, place: Place, stage: [f32; 2], size: (f32, f32)) -> Rect {
 	}
 }
 
-/// Clears the drag: overlay, lifted pane, highlighted tabs.
+/// Clears the drag: overlay, lifted pane or card, highlighted tabs.
 pub fn clear(app: &mut Tern) {
 	set_hover(app, None);
-	if let Some(pane) = app.pane_drag.dragging.take()
-		&& let Some(view) = app.stage.pane_root(pane)
-	{
-		app.ui.remove_class(view, "lifted");
+	if let Some(pane) = app.pane_drag.dragging.take() {
+		if let Some(view) = app.stage.pane_root(pane) {
+			app.ui.remove_class(view, "lifted");
+		}
+		super::park::lift(app, pane, false);
 	}
 	app.pane_drag.press = None;
 	let html = app.ui.root();

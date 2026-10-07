@@ -11,7 +11,10 @@
    the bottom corners away from the caret (pkOut*, pkIn*: out through the
    near edge, in through the far one, the same way), sinks while the user
    types, steps aside while the hand is open and opens wide under a dragged
-   pane (html.tn-dragging, .drop).
+   pane (html.tn-dragging, .drop). A card dragged out of it to place it
+   (.lifted) leaves its slot dimmed. The view zooms the whole pile with a
+   large stage (inline `zoom`, view/park/pile.rs), so its px here are its
+   size on an ordinary window.
 
    The hand (.pk-hand) is the peek from the bottom: the view moves the stage
    up by --pk-push and the row (.pk-hand-row) up from below; each card
@@ -192,6 +195,10 @@
 	}
 	&.hop .pk-c {
 		animation: pkHop 0.6s var(--out);
+	}
+	&.lifted .pk-c {
+		transform: none;
+		opacity: 0.35;
 	}
 	/* the pile is small: the index is the tile, or a card-form title's emoji
 	   and code, and the dot (the full title is on the back) */

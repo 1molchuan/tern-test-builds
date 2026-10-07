@@ -2583,7 +2583,11 @@ impl Session {
 	/// instead (see [`Self::float`]); a `PiP` moved beside a pane docks there.
 	/// False, nothing changed, for a drop onto itself or onto a `PiP`, unknown
 	/// panes or a pane on another host (its program cannot move machines).
+	/// A parked pane is dealt there ([`Self::deal_onto`]).
 	pub fn move_pane(&mut self, pane: u64, target: u64, place: Place) -> bool {
+		if self.parked(pane) {
+			return self.deal_onto(pane, target, place);
+		}
 		let (Some(from), Some(to)) = (self.tab_of(pane), self.tab_of(target)) else {
 			return false;
 		};
@@ -2700,9 +2704,9 @@ impl Session {
 		true
 	}
 
-	/// Moves pane `pane` into tab `index` (of any session), beside that
-	/// tab's focused pane on its right. False when it is already there, or
-	/// the tab is on another host (which toasts why).
+	/// Moves pane `pane` (a block or a parked pane) into tab `index` (of any
+	/// session), beside that tab's focused pane on its right. False when it
+	/// is already there, or the tab is on another host (which toasts why).
 	pub fn move_pane_to_tab(&mut self, pane: u64, index: usize) -> bool {
 		let Some((target, space)) = self
 			.tabs
@@ -2712,7 +2716,7 @@ impl Session {
 		else {
 			return false;
 		};
-		self.tab_of(pane).is_some()
+		(self.tab_of(pane).is_some() || self.parked(pane))
 			&& !self.off_host(pane, space)
 			&& self.move_pane(pane, target, Place::Edge(Dir::Right))
 	}
@@ -2726,22 +2730,30 @@ impl Session {
 		self.move_pane_to_space(pane, space)
 	}
 
-	/// Moves pane `pane` (with its `PiPs`) into a new last tab of space
-	/// `space` without revealing it; a pane alone in its tab takes the tab
-	/// along (its name and color). False, nothing changed, for unknown panes
-	/// or spaces, a tab's only pane into its own space, or a space on another
-	/// host (which toasts why: its program cannot move machines).
+	/// Moves pane `pane` (with its `PiPs`; or a parked pane) into a new last
+	/// tab of space `space` without revealing it; a pane alone in its tab
+	/// takes the tab along (its name and color). False, nothing changed, for
+	/// unknown panes or spaces, a tab's only pane into its own space, or a
+	/// space on another host (which toasts why: its program cannot move
+	/// machines).
 	pub fn move_pane_to_space(&mut self, pane: u64, space: u64) -> bool {
-		let Some(at) = self.tab_of(pane) else {
+		let at = self.tab_of(pane);
+		if (at.is_none() && !self.parked(pane))
+			|| self.space_of(space).is_none()
+			|| self.off_host(pane, space)
+		{
 			return false;
+		}
+		let pips = match at {
+			Some(at) if self.tabs[at].root == Node::Leaf(pane) => {
+				return self.move_tab_to_space(self.tabs[at].id, space);
+			},
+			Some(_) => self.detach(pane),
+			None => {
+				self.unpark(pane);
+				Vec::new()
+			},
 		};
-		if self.space_of(space).is_none() || self.off_host(pane, space) {
-			return false;
-		}
-		if self.tabs[at].root == Node::Leaf(pane) {
-			return self.move_tab_to_space(self.tabs[at].id, space);
-		}
-		let pips = self.detach(pane);
 		let id = self.id_on(hosts::host_of(pane));
 		self
 			.plugin_events

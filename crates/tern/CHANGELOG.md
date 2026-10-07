@@ -12,6 +12,14 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Parked panes: drag a card out of the pile onto a pane, tab or session to place it yourself, as you would a dragged pane; dropping it on a pane's center swaps the two and parks that pane
+
+### Changed
+
+- Parked panes: the pile grows with the window on large displays
+
 ## 0.6.0
 
 ### Added

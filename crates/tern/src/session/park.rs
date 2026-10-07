@@ -10,14 +10,16 @@
 //! stay there once seen. Dealing a card ([`Session::deal`]) splits it into
 //! the current tab beside the focused block and focuses it, whichever
 //! session's deck held it; parked panes do not remember where they came
-//! from. Closing a parked pane, or its session, ends it like any other.
+//! from. A card dragged onto a pane ([`Session::deal_onto`]) lands as a
+//! dragged pane does, a swap parking the pane it lands on. Closing a parked
+//! pane, or its session, ends it like any other.
 
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
 use super::{Alert, Session, Tab, hosts, pip};
-use crate::layout::Node;
+use crate::layout::{self, Dir, Node, Place};
 
 /// A session's parked panes (the deck): panes out of every tab whose
 /// programs keep running, quiet ones first, then those calling for
@@ -140,6 +142,26 @@ impl Session {
 			.map(|s| &mut s.park)
 	}
 
+	/// Takes parked pane `pane` out of its deck; false when no deck holds it.
+	pub(super) fn unpark(&mut self, pane: u64) -> bool {
+		let Some(space) = self.parked_in(pane) else {
+			return false;
+		};
+		if let Some(park) = self.park_mut(space) {
+			park.remove(pane);
+		}
+		true
+	}
+
+	/// Whether pane `pane` needs attention (any alert but a bell): it parks
+	/// into stack 2.
+	fn calling(&self, pane: u64) -> bool {
+		self
+			.pane(pane)
+			.and_then(|p| p.alert)
+			.is_some_and(Alert::is_calling)
+	}
+
 	/// Parks pane `pane` (a tab's leaf or a `PiP`) at the tail of its
 	/// session's stack 1 — or stack 2 when it already needs attention (its
 	/// alert is anything but a bell). Its split collapses, or its tab closes
@@ -168,10 +190,7 @@ impl Session {
 			}
 			self.detach(pane);
 		}
-		let calling = self
-			.pane(pane)
-			.and_then(|p| p.alert)
-			.is_some_and(Alert::is_calling);
+		let calling = self.calling(pane);
 		if let Some(park) = self.park_mut(space) {
 			park.push(pane, calling);
 		}
@@ -229,6 +248,54 @@ impl Session {
 			});
 		}
 		self.focus(pane);
+		true
+	}
+
+	/// Deals parked pane `pane` to `place` on leaf `target` (of any tab on
+	/// its host), where a pane dragged there lands ([`Self::move_pane`]): an
+	/// edge splits `target` on that side, `Swap` gives it `target`'s slot and
+	/// `PiPs` and parks `target` in its place, a corner floats it over
+	/// `target`. It takes the tab's focus (`target` keeps it under a float).
+	/// False, nothing changed, when `pane` isn't parked or `target` is no
+	/// leaf on its host.
+	pub(super) fn deal_onto(&mut self, pane: u64, target: u64, place: Place) -> bool {
+		let host = hosts::host_of(pane);
+		let Some(to) = self
+			.tab_of(target)
+			.filter(|&at| self.tabs[at].root.contains(target))
+		else {
+			return false;
+		};
+		if hosts::host_of(target) != host || !self.unpark(pane) {
+			return false;
+		}
+		tracing::debug!(id = pane, target, ?place, "parked pane dealt onto a pane");
+		let split = self.id_on(host);
+		let calling = self.calling(target);
+		let tab = &mut self.tabs[to];
+		tab.zoomed = false;
+		tab.focus = pane;
+		match place {
+			Place::Edge(dir) => {
+				tab.root.insert(target, pane, split, dir);
+			},
+			Place::Float(_) => {
+				tab.root.insert(target, pane, split, Dir::Right);
+			},
+			Place::Swap => {
+				tab.root.replace(target, pane);
+				layout::rebind(&mut tab.pips, target, pane);
+				let space = tab.space;
+				if let Some(park) = self.park_mut(space) {
+					park.push(target, calling);
+				}
+			},
+		}
+		// Dealt beside `target`, it floats out over it.
+		if let Place::Float(corner) = place {
+			self.float(pane, Some(target), Some(corner));
+		}
+		self.touch();
 		true
 	}
 
@@ -429,6 +496,56 @@ mod tests {
 		assert!(s.park_of(home).is_some_and(Park::is_empty));
 		assert!(s.deal(d));
 		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![b, d]));
+	}
+
+	#[test]
+	fn a_card_dragged_onto_a_pane_lands_where_a_dragged_pane_would() {
+		let (mut s, a, b) = two();
+		s.split(Axis::Row);
+		let c = s.focus_id().expect("third");
+		s.split(Axis::Row);
+		let d = s.focus_id().expect("fourth");
+		assert!(s.float(d, Some(b), Some(Corner::TopLeft)));
+		assert!(s.park_pane(c));
+		assert!(s.move_pane(c, a, Place::Edge(Dir::Left)));
+		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![c, a, b]));
+		assert_eq!(s.focus_id(), Some(c));
+		assert!(!s.parked(c));
+
+		// A swap takes the target's slot and PiPs and parks the target.
+		assert!(s.park_pane(c));
+		assert!(s.move_pane(c, b, Place::Swap));
+		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![a, c]));
+		assert_eq!(s.pip(d).map(|p| p.owner), Some(c));
+		assert_eq!(s.park().cards().collect::<Vec<_>>(), [b]);
+		assert_eq!(s.focus_id(), Some(c));
+
+		// A corner floats it over the target, which keeps the focus.
+		assert!(s.move_pane(b, a, Place::Float(Corner::TopRight)));
+		let pip = s.pip(b).expect("floats");
+		assert_eq!((pip.owner, pip.corner), (a, Corner::TopRight));
+		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![a, c]));
+		assert_eq!(s.focus_id(), Some(a));
+		assert!(s.park().is_empty());
+
+		// Onto a tab or a session, as a dragged pane goes there.
+		assert!(s.park_pane(b));
+		let first = s.active;
+		s.new_tab();
+		assert!(s.move_pane_to_tab(b, first));
+		assert_eq!(s.tabs[first].root.leaves(), [a, b, c]);
+		assert!(s.park_pane(b));
+		let space = s.space;
+		let tabs = s.tabs.len();
+		assert!(s.move_pane_to_space(b, space));
+		assert_eq!(s.tabs.len(), tabs + 1);
+		assert_eq!(s.tabs.last().map(|t| t.root.leaves()), Some(vec![b]));
+		assert!(s.park().is_empty());
+
+		// Nothing lands on a PiP.
+		assert!(s.park_pane(b));
+		assert!(!s.move_pane(b, d, Place::Swap));
+		assert!(s.parked(b));
 	}
 
 	#[test]
