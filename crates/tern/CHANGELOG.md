@@ -21,8 +21,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
-- Parked panes: ↓ puts the raised cards away, as Esc does, instead of moving to the next card
-- Parked panes: ⌃⇧↑ (Ctrl+Shift+↑ on PCs) fans the cards out large over the dimmed terminal, which no longer slides up out of view; the cards grow with the window
+- Parked panes: with the cards raised, ↑ brings the picked one back, as ⏎ does, and ↓ puts them away, as Esc does, instead of moving between cards
+- Parked panes: ⌃⇧↑ (Ctrl+Shift+↑ on PCs) fans the cards out large over the dimmed terminal, which no longer slides up out of view; the cards grow with the window, up to a set size
 - Parked panes: the pile rests in the middle of the bottom edge, and dragging a card sideways slides it where you like; it turns see-through while the line you're typing runs under it instead of jumping to the other corner
 - Parked panes: a card turned over to its title keeps its icon and code (such as 🧪 FLAKY) at the top, as on its face
 - A tab's tooltip names its other panes by their titles, one per line, instead of by their programs
@@ -33,7 +33,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Parked panes: a card whose program is working no longer lights up orange as if it needed you; its dot breathes in gray
 - Parked panes: the title on a card you point at in the pile or pick in the hand is no longer blurry
-- Parked panes: the card of a wide omp pane shows its chat instead of an empty preview
+- Parked panes: an omp pane's card shows its chat instead of an empty preview, also after Tern restarts, for a wide pane, and with messages that came while it was parked
+- Parked panes: pointing between two cards in the pile no longer flips them back and forth
 - Focusing a picture in picture no longer renames its tab after it; the tab keeps the name and icon of the pane it floats over
 - omp's browser no longer takes your focus or switches you to its tab when the page it drives focuses a field: only a click into a page focuses it (macOS)
 - omp's browser loads the pages it opens while you're in another tab, instead of staying blank until you come back to the tab it floats over

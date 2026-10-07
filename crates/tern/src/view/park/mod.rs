@@ -18,10 +18,11 @@
 //! card flies from its place in the pile to its place on an arc centered
 //! on the stage, turning and growing on the way ([`Flight`]), stack 1 then
 //! stack 2 (standing taller), the first card lifted; putting the hand away
-//! flies them back. Cards take a share of the stage's height
-//! ([`card_size`]). ←→ pick a card; ⏎ or ⌃⇧↑ again deals it into the current
-//! tab beside its focused block (so does a click on a card, here or on the
-//! pile); ⌫ closes its pane (guarded); Esc, ↓ or ⌃⇧↓ goes back. Arrivals ease
+//! flies them back. Cards take a share of the stage's height, up to
+//! [`MAX_CARD_W`] wide ([`card_size`]). ←→ pick a card; ↑, ⏎ or ⌃⇧↑ again
+//! deals it into the current tab beside its focused block (so does a click
+//! on a card, here or on the pile); ⌫ closes its pane (guarded); Esc, ↓ or
+//! ⌃⇧↓ goes back. Arrivals ease
 //! on `--out`, exits take half as long; reduced motion jumps.
 //!
 //! **Faces.** A card shows its pane as it last looked ([`face`]): captured
@@ -67,6 +68,8 @@ const REFRESH_MS: f64 = 1000.0;
 const CARD_H: f32 = 0.36;
 /// The hand's narrowest card (px).
 const MIN_CARD_W: f32 = 112.0;
+/// The hand's widest card (px): a tall stage keeps it at this size.
+const MAX_CARD_W: f32 = 240.0;
 /// A card's height over its width (a playing card's 7:5).
 const ASPECT: f32 = 1.4;
 /// Least room between the hand's outer cards and the stage's sides (px).
@@ -95,12 +98,12 @@ struct Geometry {
 }
 
 /// The size of the hand's cards on a `stage` px stage: [`CARD_H`] of its
-/// height, no narrower than [`MIN_CARD_W`], and narrow enough that three
-/// fit across.
+/// height, narrow enough that three fit across, and from [`MIN_CARD_W`] to
+/// [`MAX_CARD_W`] wide.
 fn card_size(stage: [f32; 2]) -> [f32; 2] {
 	let w = (stage[1] * CARD_H / ASPECT)
 		.min(stage[0] / 3.0)
-		.max(MIN_CARD_W);
+		.clamp(MIN_CARD_W, MAX_CARD_W);
 	[w, w * ASPECT]
 }
 
@@ -866,9 +869,9 @@ fn step(app: &mut Tern, by: isize) {
 	mark_selected(app);
 }
 
-/// Keys while the hand has focus: ←→ pick, Home/End the ends, ⏎ (Space)
-/// deals, ⌫ closes the pane, Esc or ↓ goes back; chords go on to the app's
-/// shortcuts (⌃⇧↑ deals, ⌃⇧↓ goes back).
+/// Keys while the hand has focus: ←→ pick, Home/End the ends, ↑ or ⏎
+/// (Space) deals, ⌫ closes the pane, Esc or ↓ goes back; chords go on to
+/// the app's shortcuts (⌃⇧↑ deals, ⌃⇧↓ goes back).
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	let Some(key) = ev.key.clone() else {
 		return;
@@ -877,11 +880,11 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	match key {
-		Key::Left | Key::Up => step(app, -1),
+		Key::Left => step(app, -1),
 		Key::Right => step(app, 1),
 		Key::Home => step(app, isize::MIN),
 		Key::End => step(app, isize::MAX),
-		Key::Enter | Key::Space => {
+		Key::Up | Key::Enter | Key::Space => {
 			if let Some(pane) = app.park.selected {
 				deal(app, pane);
 			}
@@ -1230,6 +1233,57 @@ mod tests {
 		assert!(app.session.park().is_empty());
 		assert_eq!(app.session.focus_id(), Some(right));
 		assert!(app.pane_drag.dragging().is_none());
+	}
+
+	/// The pointer resting near a pile card's outer edge keeps that card
+	/// lifted while it rises, straightens and turns over: lifting it never
+	/// takes the card out from under the pointer, which would drop it, lift
+	/// it again and leave it flipping back and forth.
+	#[test]
+	fn a_pointed_pile_card_stays_lifted() {
+		use stencil_ui::{InputEvent, Modifiers, Pointer};
+
+		use crate::view::commands::Command;
+
+		let (mut app, ..) = split_app();
+		for _ in 0..2 {
+			Command::SplitRight.run(&mut app);
+			app.render();
+		}
+		for _ in 0..3 {
+			Command::ParkPane.run(&mut app);
+		}
+		fit(&mut app);
+		// The fan opens as cards join it.
+		app.ui.update(2000.0);
+		app.ui.update(3000.0);
+		let first = app.session.park().first().expect("parked");
+		let (bottom, angle, _) = pile::spot(&mut app, first).expect("in the pile");
+		assert!(angle < 0.0, "the first card leans left");
+		// Into the card's top, past where it stands once lifted.
+		let (sin, cos) = angle.to_radians().sin_cos();
+		let (up, out) = (75.0, -25.0);
+		let (x, y) = (bottom[0] + up * sin + out * cos, bottom[1] - up * cos + out * sin);
+		let pointer = Pointer::MOUSE;
+		let mods = Modifiers::default();
+		Ui::handle_input(&mut app, |app: &mut Tern| &mut app.ui, InputEvent::PointerMove {
+			x,
+			y,
+			pointer,
+			mods,
+		});
+		let card = app.ui.query_all(".pk-card").expect("parses")[0];
+		// A second and a half of frames: the lift, the turn and their ease.
+		for frame in 1..=90_u32 {
+			let now = 3000.0 + 16.0 * f64::from(frame);
+			app.ui.update(now);
+			tick(&mut app, now);
+			Ui::update_hover(&mut app, |app: &mut Tern| &mut app.ui);
+			let hovered = app.ui.query_all(".pk-card:hover").expect("parses");
+			assert_eq!(hovered, [card], "the pointed card at {now} ms");
+		}
+		let face = app.ui.query_all(".pk-card .pk-c").expect("parses")[0];
+		assert!(app.ui.has_class(face, "over"), "turned over to its title");
 	}
 
 	/// A card pressed and moved sideways slides the pile along the edge,

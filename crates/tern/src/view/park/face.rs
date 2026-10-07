@@ -4,10 +4,15 @@
 //! more out of sight (`.still`, as tab stills do in `thumbs`) and the next
 //! paint captures it. Later captures lay a parked pane out out of sight at
 //! the size of its last capture, draw its grid there without resizing its
-//! program ([`surface::refresh_hidden`]) and capture that. Captures run one
-//! at a time from a queue ([`want`]) in the post-layout pass ([`fit`]),
-//! never while the hand moves; a failed one keeps the old face. Browser
-//! pages are native views no capture sees: their cards show their tile.
+//! program ([`surface::refresh_hidden`]) and capture that; while its views
+//! are still settling (a pane this window never showed, such as one parked
+//! before a restart: their windows measure what they show only after a
+//! painted frame), the capture's frame lets them and it is taken again, up
+//! to [`SETTLE_TRIES`] times. What a still mounts shows as arrived
+//! (`stage.css`). Captures run one at a time from a queue ([`want`]) in the
+//! post-layout pass ([`fit`]), never while the hand moves; a failed one
+//! keeps the old face. Browser pages are native views no capture sees:
+//! their cards show their tile.
 //!
 //! A face shows its pane from where its content starts ([`content_left`]):
 //! a terminal's rows at its left edge, omp's chat on the measure it
@@ -57,6 +62,9 @@ impl Face {
 	}
 }
 
+/// How many captures a hidden pane's face takes at most to settle
+/// ([`take`]).
+const SETTLE_TRIES: u8 = 4;
 /// Room left under the caret's row in a face (px of the pane).
 const BELOW_CARET: f32 = 10.0;
 /// The smallest a face draws its pane, so its text stays legible: a face
@@ -151,6 +159,10 @@ pub(super) struct Taking {
 	/// The pane was laid out out of sight for it: its inline style and
 	/// whether it was paused before, to restore.
 	hidden:   Option<(Option<Box<InlineStyle>>, bool)>,
+	/// Its views had settled when it was asked for.
+	settled:  bool,
+	/// Which capture of the pane in a row this is (from 1).
+	tries:    u8,
 }
 
 /// Pane `pane`'s screen version (none: no grid).
@@ -194,8 +206,13 @@ fn first_size(app: &mut Tern, pane: u64) -> Option<[f32; 2]> {
 
 /// Captures pane `pane`'s face now: from the stage while it shows, else
 /// laid out out of sight at the size it was last captured at (the first
-/// time, [`first_size`]).
+/// time, [`first_size`]), again while its views settle ([`SETTLE_TRIES`]).
 pub(super) fn take(app: &mut Tern, pane: u64) {
+	shoot(app, pane, 1);
+}
+
+/// [`take`]'s capture number `tries` of pane `pane`.
+fn shoot(app: &mut Tern, pane: u64, tries: u8) {
 	if app.park.taking.iter().any(|t| t.pane == pane) {
 		return;
 	}
@@ -232,9 +249,7 @@ pub(super) fn take(app: &mut Tern, pane: u64) {
 		None
 	};
 	app.ui.add_class(root, "still");
-	if off {
-		draw_hidden(app, pane);
-	}
+	let settled = !off || draw_hidden(app, pane);
 	let size = app.ui.box_size(root);
 	if size[0] <= 0.0 || size[1] <= 0.0 {
 		restore(app, root, hidden);
@@ -252,19 +267,29 @@ pub(super) fn take(app: &mut Tern, pane: u64) {
 		.capture_subtree_local_then(root, zoom, move |app: &mut Tern, shot| {
 			develop(app, token, &shot);
 		});
-	app.park
-		.taking
-		.push(Taking { pane, token, root, size, left, caret, version, hidden });
+	app.park.taking.push(Taking {
+		pane,
+		token,
+		root,
+		size,
+		left,
+		caret,
+		version,
+		hidden,
+		settled,
+		tries,
+	});
 }
 
 /// Draws hidden pane `pane`'s grid at the box it was just laid out at,
-/// without resizing its program.
-fn draw_hidden(app: &mut Tern, pane: u64) {
+/// without resizing its program; returns whether its views have settled
+/// there.
+fn draw_hidden(app: &mut Tern, pane: u64) -> bool {
 	let cx = surface::Cx::of(app, false);
 	let Tern { ui, stage, session, .. } = app;
 	let (Some((grid, views)), Some(p)) = (stage.surfaces_mut(pane), session.pane_mut(pane)) else {
 		ui.flush();
-		return;
+		return true;
 	};
 	let caption = p.label();
 	let me = surface::PaneCx {
@@ -275,9 +300,10 @@ fn draw_hidden(app: &mut Tern, pane: u64) {
 		run_code: false,
 	};
 	if let Some(term) = p.term.as_mut().or(p.ended.as_mut()) {
-		surface::refresh_hidden(ui, grid, views, term, &me, &cx);
+		surface::refresh_hidden(ui, grid, views, term, &me, &cx)
 	} else {
 		ui.flush();
+		true
 	}
 }
 
@@ -300,15 +326,19 @@ fn restore(app: &mut Tern, root: NodeId, hidden: Option<(Option<Box<InlineStyle>
 	}
 }
 
-/// Keeps capture `token`'s image as its pane's face when it succeeded, and
-/// wakes the next capture waiting.
+/// Keeps capture `token`'s image as its pane's face when it succeeded (one
+/// taken before its views settled is taken again first), and wakes the
+/// next capture waiting.
 fn develop(app: &mut Tern, token: u64, shot: &Snapshot) {
 	let Some(at) = app.park.taking.iter().position(|t| t.token == token) else {
 		return;
 	};
 	let t = app.park.taking.swap_remove(at);
 	restore(app, t.root, t.hidden);
-	if shot.status() == SnapshotStatus::Ready && app.session.parked(t.pane) {
+	let ready = shot.status() == SnapshotStatus::Ready && app.session.parked(t.pane);
+	if ready && !t.settled && t.tries < SETTLE_TRIES {
+		shoot(app, t.pane, t.tries + 1);
+	} else if ready {
 		let face = Face {
 			pane:    t.pane,
 			size:    t.size,

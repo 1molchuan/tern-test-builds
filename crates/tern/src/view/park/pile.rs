@@ -9,8 +9,12 @@
 //! only color.
 //! A card arrives from below; one that comes to need you hops across to the
 //! end of stack 2 (its face is taken again). The pointer on a card lifts it
-//! out of the fan and turns it over to its back, its index over its full
-//! title ([`super::turn`]); a click deals it. The hand rises from the
+//! out of the fan, upright and larger, and turns it over to its back, its
+//! index over its full title ([`super::turn`]); a click deals it. Only the
+//! risen picture moves (`.pk-rise`, which the pointer passes through): the
+//! card's slot stays where the fan put it, reaching up over the risen card
+//! while the pointer is on it, so the card under the pointer stays the one
+//! lifted however it moves ([`stand`]). The hand rises from the
 //! pile's cards and goes back into them ([`spot`]).
 //!
 //! **Size.** Drawn at its own size on stages up to [`BASE`], the pile
@@ -63,6 +67,10 @@ const MARGIN: f32 = 10.0;
 const WIDTH: f32 = 260.0;
 /// A card's width in the pile (px, `park.css`).
 const CARD_W: f32 = 70.0;
+/// How far the card under the pointer rises out of its slot (px).
+const RAISE: f32 = 48.0;
+/// How much larger the card under the pointer stands.
+const GROW: f32 = 1.15;
 /// How far under the edge the cards turn about (px, `park.css`).
 const PIVOT: f32 = 90.0;
 /// How far a card's box reaches under its face, toward the pivot (px,
@@ -84,8 +92,11 @@ const MAX_ZOOM: f32 = 2.0;
 struct Card {
 	/// The pane.
 	pane:    u64,
-	/// `.pk-card`, turned about the pivot.
+	/// `.pk-card`, turned about the pivot: its slot, which the pointer hits.
 	node:    NodeId,
+	/// `.pk-rise`, what the card shows, risen out of the slot under the
+	/// pointer.
+	rise:    NodeId,
 	/// Its parts.
 	parts:   Parts,
 	/// What it shows.
@@ -258,7 +269,7 @@ pub fn sync(app: &mut Tern) {
 fn mount_card(app: &mut Tern, pane: u64, calling: bool) -> Card {
 	let fan = app.park.pile.fan;
 	let ui = &mut app.ui;
-	let node = ui!(ui, fan =>
+	let r = ui!(ui, fan =>
 		<button class="pk-card"
 			on:pointerdown={move |app: &mut Tern, ev| press(app, pane, ev)}
 			on:pointermove={slide}
@@ -270,10 +281,12 @@ fn mount_card(app: &mut Tern, pane: u64, calling: bool) -> Card {
 				}
 			}}
 			on:pointerenter={move |app: &mut Tern, _| hover(app, pane, true)}
-			on:pointerleave={move |app: &mut Tern, _| hover(app, pane, false)}/>
-	)
-	.root;
-	let parts = mount_parts(ui, node);
+			on:pointerleave={move |app: &mut Tern, _| hover(app, pane, false)}>
+			<div ref=rise class="pk-rise"/>
+		</button>
+	);
+	let (node, rise) = (r.root, r.rise);
+	let parts = mount_parts(ui, rise);
 	if let Some(at) = app.park.pile.arriving.iter().position(|&p| p == pane) {
 		app.park.pile.arriving.swap_remove(at);
 		app.ui.add_class(node, "arrive");
@@ -283,16 +296,26 @@ fn mount_card(app: &mut Tern, pane: u64, calling: bool) -> Card {
 			}
 		});
 	}
-	Card { pane, node, parts, look: None, calling, angle: 0.0, turn: Turn::default() }
+	Card { pane, node, parts, rise, look: None, calling, angle: 0.0, turn: Turn::default() }
 }
 
 /// Stands `card` in its place in the fan, stack 2's taller; turned over
-/// under the pointer, it stands upright.
+/// under the pointer, what it shows rises out of the slot, upright and
+/// larger. The slot itself never moves, so the pointer stays on it.
 fn stand(ui: &mut Ui<Tern>, card: &Card) {
-	let angle = if card.turn.over() { 0.0 } else { card.angle };
 	let lift = if card.calling { -LIFT } else { 0.0 };
 	ui.style(card.node)
-		.set(P::Transform, vec![TransformFn::rotate(angle), TransformFn::translate_y(lift)]);
+		.set(P::Transform, vec![TransformFn::rotate(card.angle), TransformFn::translate_y(lift)]);
+	let (raise, turn, grow) = if card.turn.over() {
+		(-RAISE, -card.angle, GROW)
+	} else {
+		(0.0, 0.0, 1.0)
+	};
+	ui.style(card.rise).set(P::Transform, vec![
+		TransformFn::translate_y(raise),
+		TransformFn::rotate(turn),
+		TransformFn::scale(grow),
+	]);
 }
 
 /// Card `i` of `n`'s stacking order: in deck order, the one turned over

@@ -5,8 +5,11 @@
    cards fanned out of it about a pivot under the edge (each .pk-card turns
    about its bottom center, which sits below the edge), so only their tops
    show: the index (Deck tile, or a card-form title's icon and code) and the
-   state dot; the card under the pointer rises out of the fan and turns over
-   to its back. Stack 2 (.calling) stands taller; the dots and the rims of
+   state dot; the card under the pointer rises out of the fan, upright, and
+   turns over to its back. Only its picture (.pk-rise, inline transform,
+   which the pointer passes through) moves: the .pk-card slot stays put and
+   reaches up over it while hovered, so the pointer never loses the card it
+   lifted. Stack 2 (.calling) stands taller; the dots and the rims of
    cards that need you are the pile's only color: a working card's dot
    breathes in gray, since the theme's live orange would read as one that
    needs you next to --ink-pen. The view sets the pile's `left` inline
@@ -131,7 +134,8 @@
 /* ---------- the fan: each card's box reaches 40px under its face, so it
    turns about a pivot 90px under the edge and the tops spread wide, 48px
    of each showing; 70px wide, the index fits an emoji, a 6-letter code and
-   the dot */
+   the dot. The box is the card's slot, what the pointer hits; its picture
+   (.pk-rise) rises 48px out of it under the pointer (view/park/pile.rs) */
 .pk-fan {
 	position: absolute;
 	left: 50%;
@@ -150,19 +154,29 @@
 	background: none;
 	transform-origin: 50% 100%;
 	transition: transform 0.42s var(--out);
-	perspective: 520px;
-	perspective-origin: 50% 35%;
 	pointer-events: auto;
 	cursor: default;
-	.pk-c {
-		bottom: auto;
+	/* the slot reaches over its lifted picture, so the pointer can follow it */
+	&:hover::before {
+		content: '';
+		position: absolute;
+		left: -6px;
+		right: -6px;
+		bottom: 100%;
+		height: 64px;
+	}
+	.pk-rise {
+		position: absolute;
+		left: 0;
+		right: 0;
+		top: 0;
 		height: 98px;
-		border-radius: 8px;
+		perspective: 520px;
+		pointer-events: none;
 		transition: transform 0.18s var(--ease);
 	}
-	/* out of the fan and nearer, far enough to read its back */
-	&:hover .pk-c {
-		transform: translateY(-48px) scale(1.15);
+	.pk-c {
+		border-radius: 8px;
 	}
 	&.arrive .pk-c {
 		animation: pkArrive 0.42s var(--out);
@@ -171,7 +185,6 @@
 		animation: pkHop 0.6s var(--out);
 	}
 	&.lifted .pk-c {
-		transform: none;
 		opacity: 0.35;
 	}
 	/* the pile is small: the index is the tile, a card-form title's code

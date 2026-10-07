@@ -1,9 +1,11 @@
 //! Parked panes' cards show what their panes show. A parked pane the window
 //! never showed being parked (a window reopened over a session's parked
 //! panes) still gets its card's face: the pile lays it out out of sight at
-//! its terminal's size and captures it. A wide omp pane, whose chat reads on
-//! a measure centered in the pane, shows that chat, not the empty margin
-//! left of it.
+//! its terminal's size and captures it; the omp messages a parked pane
+//! mounts there (ones that came while it was parked, or a reopened
+//! window's) show as arrived, not at the first, invisible frame of their
+//! arrival. A wide omp pane, whose chat reads on a measure centered in the
+//! pane, shows that chat, not the empty margin left of it.
 
 use stencil_image::{Format, Limits};
 use stencil_tern::view::{Tern, park};
@@ -86,6 +88,32 @@ fn a_pane_parked_out_of_view_gets_a_face() {
 	}
 	let state = park::state(session.app());
 	assert_eq!(state["cards"][0]["face"], serde_json::json!(true), "{state:#}");
+}
+
+#[test]
+fn omp_messages_that_came_while_parked_show() {
+	let mut session = boot("park-faces-omp-parked", 1200.0, 800.0);
+	for line in
+		["ready", "split down", "surface-play \"goldens/fixtures/omp-chat.jsonl\" until 3 paced"]
+	{
+		run(&mut session, line);
+	}
+	let app = session.app();
+	let pane = app.session.focus_id().expect("a pane");
+	// Parked before the chat comes in: it is never shown here.
+	assert!(app.session.park_pane(pane));
+	app.render();
+	// The omp card shows its face; the other one turns over.
+	for line in ["split right", "park", "wait 300", "park hand", "park pick 2"] {
+		run(&mut session, line);
+	}
+	for _ in 0..5 {
+		run(&mut session, "wait 200");
+	}
+	let state = park::state(session.app());
+	assert_eq!(state["cards"][0]["label"], serde_json::json!("omp"), "{state:#}");
+	let share = ink(&mut session, 0, "park-faces-omp-parked");
+	assert!(share > 0.02, "the omp card's face is empty ({share:.4} of it drawn)");
 }
 
 #[test]

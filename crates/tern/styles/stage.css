@@ -53,6 +53,13 @@
 		pointer-events: none;
 	}
 }
+/* A still shows what arrived as arrived, as a block scrolled back does
+   (`.sf-back`): a parked pane laid out out of sight for its card's face
+   (view/park/face.rs) holds its animations (`.sf-paused`), so messages it
+   mounts then would otherwise stay at their first, invisible frame. */
+.tn-pane.off.still * {
+	animation-delay: -60s !important;
+}
 .tn-head {
 	position: relative;
 	display: none;
