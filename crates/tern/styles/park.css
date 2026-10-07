@@ -13,7 +13,7 @@
    pane (html.tn-dragging, .drop).
 
    The hand (.pk-hand) is the peek from the bottom: the view moves the stage
-   up by --pk-push and the row (.pk-row) up from below; each card (.pk-hc) is
+   up by --pk-push and the row (.pk-hand-row) up from below; each card (.pk-hc) is
    placed and turned on the arc inline.
 
    Card faces are window px and never zoom; the hand's labels do. */
@@ -390,7 +390,7 @@
 	&.open {
 		display: block;
 	}
-	&.open .pk-row,
+	&.open .pk-hand-row,
 	&.open .pk-away {
 		pointer-events: auto;
 	}
@@ -403,7 +403,7 @@
 	bottom: var(--pk-push);
 	cursor: default;
 }
-.pk-row {
+.pk-hand-row {
 	position: absolute;
 	left: 0;
 	right: 0;

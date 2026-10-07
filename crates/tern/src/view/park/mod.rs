@@ -313,7 +313,7 @@ pub struct View {
 	pile:     pile::Pile,
 	/// `.pk-hand`.
 	root:     NodeId,
-	/// `.pk-row`, the strip the cards rise in.
+	/// `.pk-hand-row`, the strip the cards rise in.
 	row:      NodeId,
 	/// The stacks' labels and their counts: parked, then needing you.
 	labels:   [(NodeId, NodeId); 2],
@@ -379,7 +379,7 @@ pub fn mount(app: &mut Tern) {
 		<div class="pk-hand" tabindex="-1" aria-label="Parked panes" on:keydown={keydown}>
 			<div class="pk-away" title="Back to the terminal  Esc"
 				on:click={|app: &mut Tern, _| close(app)}/>
-			<div ref=row class="pk-row" role="listbox" aria-label="Parked panes">
+			<div ref=row class="pk-hand-row" role="listbox" aria-label="Parked panes">
 				<span ref=quiet class="pk-gh">"Parked"<span ref=quiet_n class="pk-gk"/></span>
 				<span ref=calling class="pk-gh calling">"Needs you"<span ref=calling_n class="pk-gk"/></span>
 			</div>
