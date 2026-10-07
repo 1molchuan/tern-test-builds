@@ -1,10 +1,12 @@
 //! Stencil's icon set, shared by every app.
 //!
-//! Each icon is a standalone SVG file in `svg/` (16×16 stroke icons drawn
-//! with `stroke="currentColor"`, plus a few filled marks); `build.rs`
-//! generates [`Icon`] from the directory, embedding every file. Mounted as a
-//! `stencil-ui` component, an icon is an `<svg>` element whose painter draws
-//! retained geometry at the element's size with its computed `stroke` and
+//! Each icon is a standalone SVG file in `svg/`: 16×16 stroke icons drawn
+//! with `stroke="currentColor"`, a few filled marks, and the `mi-*` file and
+//! folder glyphs, filled, one per language, tool and well-known name
+//! ([`Icon::for_entry`] picks one for a name). `build.rs` generates [`Icon`]
+//! from the directory, embedding every file. Mounted as a `stencil-ui`
+//! component, an icon is an `<svg>` element whose painter draws retained
+//! geometry at the element's size with its computed `stroke` and
 //! `stroke-width` (kit's `.ico` rule) or `color`. [`Icon::mask`] rasterizes
 //! one outside a document (native menu and tray icons).
 //!
@@ -17,8 +19,10 @@
 //! Adding an icon: drop `svg/<kebab-name>.svg` in (root `viewBox`; a root
 //! `stroke` attribute for stroke icons) and rebuild.
 
+mod files;
 mod paint;
 
+pub use files::Entry;
 pub use paint::IconHandle;
 
 /// How an icon paints: CSS stroke (`.ico`) or fill (`currentColor`).

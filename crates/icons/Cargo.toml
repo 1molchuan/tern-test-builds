@@ -1,6 +1,6 @@
 [package]
 name = "stencil-icons"
-description = "Stencil's icon set for every app: 16px stroke icons (and a few fill marks) as data, and as a stencil-ui component painted from the element's computed stroke or color."
+description = "Stencil's icon set for every app: 16px stroke icons, a few fill marks and Material Icon Theme's file and folder glyphs (picked by name) as data, and as a stencil-ui component painted from the element's computed stroke or color."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

@@ -30,7 +30,6 @@ stencil-diff = { path = "crates/diff" }
 stencil-editor = { path = "crates/editor" }
 stencil-engine = { path = "crates/engine" }
 stencil-files = { path = "crates/files" }
-stencil-fileicons = { path = "crates/fileicons" }
 stencil-gfx = { path = "crates/gfx" }
 stencil-git = { path = "crates/git" }
 stencil-icons = { path = "crates/icons" }

@@ -425,6 +425,7 @@
 	flex: none;
 	width: 14px;
 	height: 14px;
+	color: var(--t3);
 	background-repeat: no-repeat;
 	background-position: center;
 	background-size: contain;
@@ -581,6 +582,9 @@
 		color: var(--t4);
 		.ft-ic {
 			opacity: 0.6;
+			> .ico {
+				color: var(--t4);
+			}
 		}
 	}
 	&.cut {
@@ -620,8 +624,8 @@
 		color: var(--t3);
 	}
 	/* selection: accent while the tree has focus, gray otherwise (macOS source lists). A selection change restyles the
-     row and its label (inherits the row's color), nothing else: every other part of the row sets its own color, and
-     no other rule tests .on (the engine restyles only what a changed class can reach). */
+     row, its label (inherits the row's color) and its icon, nothing else: every other part of the row sets its own
+     color, and no other rule tests .on (the engine restyles only what a changed class can reach). */
 	.ft &.on {
 		background-color: var(--l2);
 		box-shadow: none;
@@ -629,10 +633,16 @@
 	}
 }
 .ft {
+	.ft-row.on .ft-ic > .ico {
+		color: var(--t2);
+	}
 	&.focus .ft-row {
 		&.on {
 			background-color: rgb(from var(--accent) r g b/10%);
 			box-shadow: inset 2px 0 0 var(--accent);
+			.ft-ic > .ico {
+				color: var(--accent);
+			}
 		}
 		&.cursor:focus-visible {
 			box-shadow:

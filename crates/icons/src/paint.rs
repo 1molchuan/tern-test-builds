@@ -52,25 +52,23 @@ impl<A: 'static> Component<A> for Icon {
 }
 
 impl IconHandle {
-	/// Shows `icon` in the mounted `<svg>`: between icons of one style a
-	/// repaint only, no element replaced (pooled rows swap icons as they
-	/// scroll).
+	/// Shows `icon` in the mounted `<svg>`: a repaint, no element replaced
+	/// (pooled rows swap icons as they scroll). Icons on the 16-unit grid
+	/// carry kit's `.ico` (16 px unless their context sizes it); other marks
+	/// (the logo) take their viewBox size.
 	pub fn show<A: 'static>(self, ui: &mut Ui<A>, icon: Icon) {
 		let root = self.root;
-		match icon.style() {
-			IconStyle::Stroke => {
-				ui.add_class(root, "ico");
-				ui.style(root)
-					.clear(Property::Width)
-					.clear(Property::Height);
-			},
-			IconStyle::Fill => {
-				ui.remove_class(root, "ico");
-				let [w, h] = icon.size();
-				ui.style(root)
-					.set(Property::Width, w)
-					.set(Property::Height, h);
-			},
+		let [w, h] = icon.size();
+		if icon.style() == IconStyle::Stroke || [w, h] == [16.0, 16.0] {
+			ui.add_class(root, "ico");
+			ui.style(root)
+				.clear(Property::Width)
+				.clear(Property::Height);
+		} else {
+			ui.remove_class(root, "ico");
+			ui.style(root)
+				.set(Property::Width, w)
+				.set(Property::Height, h);
 		}
 		ui.set_painter(root, Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(icon, cx))));
 	}

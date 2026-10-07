@@ -230,7 +230,7 @@ rows use it.
 The Files pane's rows name their entry so a sheet can give each one its own
 icon, the way VS Code icon themes do. Each row, `.ft-row`, and its icon box,
 `.ft-ic` (14×14 px, holding the stock `svg.ico`: Tern's own icon for the
-entry, from the Material Icon Theme as VS Code shows it), carry:
+entry, Material Icon Theme's glyph in the row's text color), carry:
 
 | Attribute | Value |
 | --- | --- |

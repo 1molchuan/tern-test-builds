@@ -565,6 +565,9 @@ Tern ships these 207 icons:
 <figcaption>Every icon, as <code>icon</code> nodes in the current text color.</figcaption>
 </figure>
 
+Plus a thousand file and folder glyphs, filled, the ones the Files pane picks by name: Material Icon Theme's,
+named `mi-` and its icon id (`mi-rust`, `mi-typescript`, `mi-docker`, `mi-folder-src`, `mi-folder-src-open`).
+
 Aliases (omp's symbol names and common words) resolve to an icon when no icon has that name; an icon name always
 wins over an alias:
 

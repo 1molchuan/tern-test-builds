@@ -8,7 +8,7 @@
 //! div.tree-row.ft-row[role=treeitem][aria-level][aria-selected][aria-expanded]
 //!                     [data-name][data-ext][data-kind][data-open]
 //!   svg.ico.tw          chevron (hidden for files)
-//!   span.ft-ic > svg.ico  the entry's icon ([`FileIcon`]; + .ln symlink badge); the row's data-*
+//!   span.ft-ic > svg.ico  the entry's icon ([`Icon::for_entry`]; + .ln symlink badge); the row's data-*
 //!   span.lbl            name (compact chains: span.seg / span.sep; filter hits: mark);
 //!                       a file's with an extension is .split: span.stem + span.ext,
 //!                       the stem cut short with an ellipsis so the extension shows
@@ -27,14 +27,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use stencil_fileicons::{Entry, FileIcon, FileIconHandle};
 use stencil_files::{
-	listing::{Flags, Kind},
+	listing::Flags,
 	matcher::PathMatcher,
 	model::{Flat, Load, NodeIx, Row, Splice, Tree, View},
 	status::Status,
 };
-use stencil_icons::Icon;
+use stencil_icons::{Entry, Icon, IconHandle};
 use stencil_kit::{
 	RowView, Selection,
 	motion::{self, Frame},
@@ -256,10 +255,10 @@ pub struct Slot {
 	/// The tree generation it was filled at.
 	generation: u64,
 	/// The icon shown.
-	icon:       Option<FileIcon>,
+	icon:       Option<Icon>,
 	/// Its `<svg>` (mounted with the slot, so a first fill lays out no new
 	/// box), repainted when the icon changes.
-	svg:        FileIconHandle,
+	svg:        IconHandle,
 	/// The label's text (or a signature of a rich label).
 	label:      String,
 	/// State bits.
@@ -332,7 +331,7 @@ impl RowView<Tern> for Fill<'_> {
 		};
 		let ic = span(ui, "ft-ic");
 		ui.set_attr(ic, "aria-hidden", "true");
-		let svg = Component::<Tern>::mount(FileIcon::default(), ui, ic);
+		let svg = Component::<Tern>::mount(Icon::File, ui, ic);
 		let lbl = span(ui, "lbl");
 		let meta = span(ui, "ft-meta");
 		let here = span(ui, "ft-here");
@@ -483,14 +482,13 @@ impl Fill<'_> {
 				ui.remove_attr(slot.ic, "data-open");
 			}
 		}
-		// Icon: the file icon theme's for the name `ident` lowercased, swapped
-		// only when it changes.
+		// Icon: by the name `ident` lowercased, swapped only when it changes.
 		let entry = if dir {
 			Entry::Folder { open: bits & Bit::OPEN != 0 }
 		} else {
 			Entry::File { exec: tree.flags(tail).has(Flags::EXEC) }
 		};
-		let icon = FileIcon::of(&slot.name_lc, entry);
+		let icon = Icon::for_entry(&slot.name_lc, entry);
 		if slot.icon != Some(icon) {
 			slot.icon = Some(icon);
 			slot.svg.show(ui, icon);
