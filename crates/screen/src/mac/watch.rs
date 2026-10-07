@@ -14,7 +14,7 @@ use std::{
 	time::Duration,
 };
 
-use kanal::ReceiveErrorTimeout;
+use crossbeam_channel::RecvTimeoutError;
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSCursor;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
@@ -40,7 +40,7 @@ const LAYOUT_TICKS: u32 = 30;
 /// unregisters its callback and stops its thread before it returns.
 pub struct Watch {
 	/// Stops the thread (by sending or by being dropped).
-	stop:   Option<kanal::Sender<()>>,
+	stop:   Option<crossbeam_channel::Sender<()>>,
 	/// The thread.
 	thread: Option<JoinHandle<()>>,
 	/// Its registration with the reconfiguration callback.
@@ -83,7 +83,7 @@ impl Watch {
 		if error != CGError::Success {
 			tracing::debug!(error = error.0, "no display reconfiguration callback");
 		}
-		let (stop, stopped) = kanal::bounded(1);
+		let (stop, stopped) = crossbeam_channel::bounded(1);
 		// Unregisters again if the thread cannot start.
 		let mut watch = Self { stop: Some(stop), thread: None, token };
 		let thread = std::thread::Builder::new()
@@ -144,7 +144,7 @@ fn run(
 	geometry: Geometry,
 	shapes: bool,
 	sink: &Sink,
-	stop: &kanal::Receiver<()>,
+	stop: &crossbeam_channel::Receiver<()>,
 	poke: &AtomicBool,
 ) {
 	let mut at = None;
@@ -156,7 +156,7 @@ fn run(
 	}
 	loop {
 		match stop.recv_timeout(TICK) {
-			Err(ReceiveErrorTimeout::Timeout) => {},
+			Err(RecvTimeoutError::Timeout) => {},
 			_ => return,
 		}
 		let _span = tracing::trace_span!("screen_watch").entered();

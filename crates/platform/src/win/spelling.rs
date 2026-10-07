@@ -34,7 +34,7 @@ type Job = Box<dyn FnOnce(&mut Service) + Send>;
 
 /// The spelling thread's queue; `None` when the factory cannot be created
 /// (no spelling service, or the thread failed to start).
-static WORKER: LazyLock<Option<kanal::Sender<Job>>> = LazyLock::new(start);
+static WORKER: LazyLock<Option<crossbeam_channel::Sender<Job>>> = LazyLock::new(start);
 
 /// Whether the platform has a spelling service.
 pub fn available() -> bool {
@@ -142,9 +142,9 @@ pub fn ignore(word: &str) {
 }
 
 /// Starts the spelling thread; its queue once the factory exists.
-fn start() -> Option<kanal::Sender<Job>> {
-	let (jobs, queue) = kanal::unbounded::<Job>();
-	let (ready, started) = kanal::bounded(1);
+fn start() -> Option<crossbeam_channel::Sender<Job>> {
+	let (jobs, queue) = crossbeam_channel::unbounded::<Job>();
+	let (ready, started) = crossbeam_channel::bounded(1);
 	thread::Builder::new()
 		.name(String::from("stencil-spelling"))
 		.spawn(move || {
@@ -180,7 +180,7 @@ fn start() -> Option<kanal::Sender<Job>> {
 /// without a service.
 fn run<T: Send + 'static>(job: impl FnOnce(&mut Service) -> T + Send + 'static) -> Option<T> {
 	let worker = WORKER.as_ref()?;
-	let (reply, answer) = kanal::bounded(1);
+	let (reply, answer) = crossbeam_channel::bounded(1);
 	worker
 		.send(Box::new(move |service| {
 			let _ = reply.send(job(service));

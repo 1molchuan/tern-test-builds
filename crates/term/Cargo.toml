@@ -15,7 +15,7 @@ name = "bench"
 required-features = ["bench"]
 
 [dependencies]
-kanal.workspace = true
+crossbeam-channel.workspace = true
 bytemuck.workspace = true
 lz4_flex.workspace = true
 # The parser's scan for the end of OSC/DCS/APC strings.

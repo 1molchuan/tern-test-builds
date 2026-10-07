@@ -25,7 +25,7 @@
 use std::{sync::Arc, time::Duration};
 
 #[cfg(not(target_arch = "wasm32"))]
-use kanal::{Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender};
 use stencil_plugins::{
 	catalog::Catalog,
 	lens::{Lenses, Rules},
@@ -382,7 +382,7 @@ pub(super) struct Attempts {
 #[cfg(not(target_arch = "wasm32"))]
 impl Default for Attempts {
 	fn default() -> Self {
-		let (tx, rx) = kanal::unbounded();
+		let (tx, rx) = crossbeam_channel::unbounded();
 		Self { tx, rx }
 	}
 }
@@ -1106,7 +1106,7 @@ impl Session {
 	/// Applies finished connection attempts; true when any finished.
 	pub(super) fn poll_attempts(&mut self) -> bool {
 		let mut attempts: Vec<Attempt> = Vec::new();
-		while let Ok(Some(attempt)) = self.attempts.rx.try_recv() {
+		while let Ok(attempt) = self.attempts.rx.try_recv() {
 			attempts.push(attempt);
 		}
 		let changed = !attempts.is_empty();

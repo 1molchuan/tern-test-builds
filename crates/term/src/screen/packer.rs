@@ -33,7 +33,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use kanal::Receiver;
+use crossbeam_channel::Receiver;
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::{Condvar, Mutex};
 
@@ -146,7 +146,13 @@ impl Packed {
 			.pending
 			.as_ref()
 			.expect("scrollback packer disconnected");
-		let (bytes, spares) = answer.try_recv().expect("scrollback packer disconnected")?;
+		let (bytes, spares) = match answer.try_recv() {
+			Ok(packed) => packed,
+			Err(crossbeam_channel::TryRecvError::Empty) => return None,
+			Err(crossbeam_channel::TryRecvError::Disconnected) => {
+				panic!("scrollback packer disconnected")
+			},
+		};
 		self.pending = None;
 		let _ = self.bytes.set(bytes);
 		Some(spares)
@@ -317,7 +323,7 @@ impl Drop for Completion {
 #[cfg(not(target_arch = "wasm32"))]
 struct Job {
 	lines:      Vec<Line>,
-	answer:     kanal::Sender<Done>,
+	answer:     crossbeam_channel::Sender<Done>,
 	completion: Completion,
 }
 
@@ -385,7 +391,7 @@ fn send(lines: Vec<Line>) -> Result<Receiver<Done>, Vec<Line>> {
 	let Some(packer) = PACKER.as_ref() else {
 		return Err(lines);
 	};
-	let (answer, receiver) = kanal::bounded(1);
+	let (answer, receiver) = crossbeam_channel::bounded(1);
 	let completion = packer.progress.begin();
 	match packer.queue.try_push(Job { lines, answer, completion }) {
 		Ok(()) => Ok(receiver),
@@ -411,7 +417,7 @@ mod tests {
 	#[test]
 	fn workers_take_jobs_while_another_job_is_running() {
 		let queue = Arc::new(Queue::<Receiver<()>>::new(4));
-		let (started, running) = kanal::unbounded();
+		let (started, running) = crossbeam_channel::unbounded();
 		let workers: Vec<_> = (0..2)
 			.map(|_| {
 				let queue = Arc::clone(&queue);
@@ -424,8 +430,8 @@ mod tests {
 				})
 			})
 			.collect();
-		let (release_a, job_a) = kanal::unbounded();
-		let (release_b, job_b) = kanal::unbounded();
+		let (release_a, job_a) = crossbeam_channel::unbounded();
+		let (release_b, job_b) = crossbeam_channel::unbounded();
 		// Apart, so the second job finds one packer busy and the other one
 		// spinning or asleep, and together.
 		assert!(queue.try_push(job_a).is_ok());
@@ -435,8 +441,8 @@ mod tests {
 		let second = running.recv_timeout(Duration::from_secs(5));
 		let _ = release_a.send(());
 		let _ = release_b.send(());
-		let (release_c, job_c) = kanal::unbounded();
-		let (release_d, job_d) = kanal::unbounded();
+		let (release_c, job_c) = crossbeam_channel::unbounded();
+		let (release_d, job_d) = crossbeam_channel::unbounded();
 		assert!(queue.try_push(job_c).is_ok());
 		assert!(queue.try_push(job_d).is_ok());
 		let third = running.recv_timeout(Duration::from_secs(5));
@@ -453,7 +459,7 @@ mod tests {
 
 	#[test]
 	fn live_results_distinguish_pending_cached_and_disconnected() {
-		let (answer, receiver) = kanal::bounded(1);
+		let (answer, receiver) = crossbeam_channel::bounded(1);
 		let mut packed = Packed {
 			bytes:   OnceCell::new(),
 			codec:   Codec::Lz4,
@@ -475,7 +481,7 @@ mod tests {
 		assert_eq!(pack::unpack_lines(&packed.deflated()).expect("valid"), lines);
 
 		for read_bytes in [true, false] {
-			let (answer, receiver) = kanal::bounded(1);
+			let (answer, receiver) = crossbeam_channel::bounded(1);
 			let mut packed = Packed {
 				bytes:   OnceCell::new(),
 				codec:   Codec::Lz4,
@@ -505,7 +511,7 @@ mod tests {
 		let progress = Arc::new(Progress::default());
 		let queue = Arc::new(Queue::new(1));
 		let pool = Pool { queue: Arc::clone(&queue), progress: Arc::clone(&progress) };
-		let (answer, result) = kanal::bounded(1);
+		let (answer, result) = crossbeam_channel::bounded(1);
 		drop(result);
 		assert!(
 			pool
@@ -514,8 +520,8 @@ mod tests {
 				.is_ok(),
 			"queue open"
 		);
-		let (started, running) = kanal::unbounded();
-		let (release, released) = kanal::unbounded();
+		let (started, running) = crossbeam_channel::unbounded();
+		let (release, released) = crossbeam_channel::unbounded();
 		let worker = thread::spawn(move || {
 			let Job { lines, answer, completion } = queue.pop().expect("queued");
 			started.send(()).expect("test waiting");
@@ -526,7 +532,7 @@ mod tests {
 			drop(completion);
 		});
 		running.recv().expect("worker started");
-		let (settled, result) = kanal::unbounded();
+		let (settled, result) = crossbeam_channel::unbounded();
 		let waiting = Arc::clone(&progress);
 		let waiter = thread::spawn(move || {
 			waiting.settle();
@@ -542,7 +548,7 @@ mod tests {
 
 		// A full queue gives the job back, and dropping it completes it.
 		let fill = |progress: &Arc<Progress>| {
-			let (answer, _receiver) = kanal::bounded(1);
+			let (answer, _receiver) = crossbeam_channel::bounded(1);
 			pool
 				.queue
 				.try_push(Job { lines: Vec::new(), answer, completion: progress.begin() })

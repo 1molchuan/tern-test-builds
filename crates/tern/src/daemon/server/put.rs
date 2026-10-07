@@ -13,7 +13,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use kanal::Sender;
+use crossbeam_channel::Sender;
 
 use super::{Daemon, Reply, expand_home};
 
@@ -51,7 +51,7 @@ impl Daemon {
 		let tx = client.tx.clone();
 		let job = PutJob { tx, id, target: expand_home(path), offset, bytes, done };
 		if self.puts.is_none() {
-			let (jobs, rx) = kanal::unbounded::<PutJob>();
+			let (jobs, rx) = crossbeam_channel::unbounded::<PutJob>();
 			match thread::Builder::new()
 				.name("tern-daemon-put".into())
 				.spawn(move || {

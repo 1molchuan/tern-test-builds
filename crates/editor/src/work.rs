@@ -25,7 +25,7 @@ use std::{
 	},
 };
 
-use kanal::{Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender};
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::{Condvar, Mutex};
 use stencil_ui::{HasUi, Ui};
@@ -93,7 +93,7 @@ impl<O> Handle<O> {
 		// Results are sent before `done` is set: reading it first means a
 		// true value guarantees the drain below sees everything.
 		let done = self.done.load(Ordering::Acquire);
-		while let Ok(Some(out)) = self.rx.try_recv() {
+		while let Ok(out) = self.rx.try_recv() {
 			f(out);
 		}
 		done
@@ -156,7 +156,7 @@ impl<T: Task> Job for Queued<T> {
 /// Queues `task`; `wake` is called whenever results land.
 pub fn spawn<T: Task>(task: T, wake: Waker) -> Handle<T::Out> {
 	tracing::trace!(task = std::any::type_name::<T>(), "task queued");
-	let (tx, rx) = kanal::unbounded();
+	let (tx, rx) = crossbeam_channel::unbounded();
 	let cancel = Arc::new(AtomicBool::new(false));
 	let done = Arc::new(AtomicBool::new(false));
 	let job = Queued {

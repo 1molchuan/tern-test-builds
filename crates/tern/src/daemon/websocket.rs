@@ -18,8 +18,8 @@ use std::{
 };
 
 use bytes::Bytes;
+use crossbeam_channel::Receiver;
 use js_sys::{ArrayBuffer, Function, Promise, Uint8Array};
-use kanal::Receiver;
 use stencil_window::Wake;
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
@@ -299,7 +299,7 @@ fn listen(conn: &Rc<Conn>) {
 /// start one: the server fronting it does). The client and welcome arrive on
 /// the receiver, with `wake`.
 pub(crate) fn redial(wake: Option<Wake>) -> Receiver<(Client, Welcome)> {
-	let (tx, rx) = kanal::unbounded();
+	let (tx, rx) = crossbeam_channel::unbounded();
 	let Some(url) = ADDRESS.with_borrow(Clone::clone) else {
 		return rx;
 	};
@@ -309,18 +309,13 @@ pub(crate) fn redial(wake: Option<Wake>) -> Receiver<(Client, Welcome)> {
 			loop {
 				sleep(delay).await;
 				if let Ok(attached) = connect(&url).await {
-					let mut attached = Some(attached);
-					match tx.try_send_option(&mut attached) {
-						Ok(_) => {
+					match tx.send(attached) {
+						Ok(()) => {
 							if let Some(wake) = &wake {
 								wake();
 							}
 						},
-						Err(_) => {
-							if let Some((client, _)) = attached {
-								client.detach();
-							}
-						},
+						Err(crossbeam_channel::SendError((client, _))) => client.detach(),
 					}
 					return;
 				}

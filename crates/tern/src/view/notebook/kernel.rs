@@ -88,7 +88,7 @@ pub struct Runner {
 	/// The kernel, once started.
 	kernel:          Option<Kernel>,
 	/// A start in progress.
-	starting:        Option<kanal::Receiver<Started>>,
+	starting:        Option<crossbeam_channel::Receiver<Started>>,
 	/// The interpreter the kernel runs (or is starting).
 	pub python:      Option<PathBuf>,
 	/// What the kernel reported about itself.
@@ -282,7 +282,7 @@ pub fn start(app: &mut Tern, id: u64) {
 		.path
 		.parent()
 		.map_or_else(crate::session::home_dir, Path::to_path_buf);
-	let (tx, rx) = kanal::bounded(1);
+	let (tx, rx) = crossbeam_channel::bounded(1);
 	view.kernel.starting = Some(rx);
 	view.kernel.dead = None;
 	view.kernel.python.clone_from(&chosen);
@@ -420,7 +420,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			return false;
 		};
 		if let Some(rx) = &view.kernel.starting
-			&& let Ok(Some(result)) = rx.try_recv()
+			&& let Ok(result) = rx.try_recv()
 		{
 			view.kernel.starting = None;
 			landed = true;

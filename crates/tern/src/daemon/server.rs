@@ -55,8 +55,8 @@ use std::{
 
 use bytes::Bytes;
 #[cfg(windows)]
-use kanal::ReceiveErrorTimeout;
-use kanal::{Receiver, Sender};
+use crossbeam_channel::RecvTimeoutError;
+use crossbeam_channel::{Receiver, Sender};
 use stencil_files::{proto as fs, worker::Worker};
 use stencil_screen::{Failure, FailureKind, proto as screen};
 use stencil_term::{
@@ -299,7 +299,7 @@ struct Wakeup {
 /// The loop's side of the note channel and the other threads'.
 #[cfg_attr(windows, allow(clippy::unnecessary_wraps, reason = "the Unix wake socket may not open"))]
 fn channel() -> io::Result<(Wakeup, Notes)> {
-	let (tx, rx) = kanal::unbounded();
+	let (tx, rx) = crossbeam_channel::unbounded();
 	#[cfg(unix)]
 	{
 		let (poke, wake) = UnixStream::pair()?;
@@ -798,7 +798,7 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 						continue;
 					},
 				};
-				let (frames, queue) = kanal::unbounded::<Arc<[u8]>>();
+				let (frames, queue) = crossbeam_channel::unbounded::<Arc<[u8]>>();
 				// The loop is done: the daemon is saving and letting go. The
 				// socket keeps answering (each connection hung up at once)
 				// until it does, so nothing takes this daemon for gone early.
@@ -1285,7 +1285,7 @@ impl Daemon {
 		}
 		if fd.revents != 0 {
 			drain(&wakeup.poke);
-			while let Ok(Some(note)) = wakeup.rx.try_recv() {
+			while let Ok(note) = wakeup.rx.try_recv() {
 				self.note(note);
 			}
 		}
@@ -1300,10 +1300,10 @@ impl Daemon {
 		let timeout = Duration::from_millis(u64::try_from(timeout).unwrap_or(0));
 		match wakeup.rx.recv_timeout(timeout) {
 			Ok(note) => self.note(note),
-			Err(ReceiveErrorTimeout::Timeout) => return true,
+			Err(RecvTimeoutError::Timeout) => return true,
 			Err(_) => return false,
 		}
-		while let Ok(Some(note)) = wakeup.rx.try_recv() {
+		while let Ok(note) = wakeup.rx.try_recv() {
 			self.note(note);
 		}
 		true
@@ -3378,7 +3378,7 @@ mod tests {
 	/// Connection `id` joining `daemon` without a transport; its frames
 	/// arrive on the receiver.
 	fn join(daemon: &mut Daemon, id: u64) -> Receiver<Arc<[u8]>> {
-		let (tx, rx) = kanal::unbounded();
+		let (tx, rx) = crossbeam_channel::unbounded();
 		daemon.note(Note::Joined(id, tx));
 		rx
 	}
@@ -3386,7 +3386,7 @@ mod tests {
 	/// The replies waiting on `rx`.
 	fn heard(rx: &Receiver<Arc<[u8]>>) -> Vec<Reply> {
 		let mut replies = Vec::new();
-		while let Ok(Some(frame)) = rx.try_recv() {
+		while let Ok(frame) = rx.try_recv() {
 			replies.push(Reply::decode(Bytes::copy_from_slice(&frame)).expect("decodes"));
 		}
 		replies

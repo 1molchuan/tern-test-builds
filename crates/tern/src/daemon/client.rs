@@ -29,7 +29,7 @@ use std::{
 use std::{path::Path, thread, time::Instant};
 
 use bytes::Bytes;
-use kanal::{ReceiveErrorTimeout, Receiver, Sender};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use parking_lot::Mutex;
 use stencil_files::proto as fs;
 #[cfg(target_os = "macos")]
@@ -1889,7 +1889,7 @@ impl Client {
 	/// the returned [`RelayedOpen`].
 	pub fn relay_open(&self, request: String) -> RelayedOpen {
 		let id = self.shared.next_query.fetch_add(1, Ordering::Relaxed);
-		let (tx, rx) = kanal::unbounded();
+		let (tx, rx) = crossbeam_channel::unbounded();
 		self.shared.answers.lock().insert(id, tx);
 		self.shared.send(&Request::Open { id, request });
 		RelayedOpen { id, rx, shared: Arc::clone(&self.shared) }
@@ -1903,7 +1903,7 @@ impl Client {
 	/// Subscribes to `events` (replacing an earlier subscription); they
 	/// arrive on the feed, which ends the subscription when dropped.
 	pub fn subscribe(&self, events: Events) -> EventFeed {
-		let (tx, rx) = kanal::unbounded();
+		let (tx, rx) = crossbeam_channel::unbounded();
 		*self.shared.feed.lock() = Some((events, tx));
 		self.shared.send(&Request::Subscribe { events });
 		EventFeed(rx)
@@ -1922,18 +1922,18 @@ impl Client {
 	) -> io::Result<Reply> {
 		let _span = tracing::debug_span!("daemon_round_trip").entered();
 		let id = self.shared.next_query.fetch_add(1, Ordering::Relaxed);
-		let (tx, rx) = kanal::unbounded();
+		let (tx, rx) = crossbeam_channel::unbounded();
 		self.shared.answers.lock().insert(id, tx);
 		self.shared.send(&request(id));
 		let answer = match timeout {
 			Some(timeout) => rx.recv_timeout(timeout),
-			None => rx.recv().map_err(|_| ReceiveErrorTimeout::Closed),
+			None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
 		};
 		self.shared.answers.lock().remove(&id);
 		match answer {
 			Ok(Reply::Error { error, .. }) => Err(io::Error::other(error)),
 			Ok(reply) => Ok(reply),
-			Err(ReceiveErrorTimeout::Timeout) => {
+			Err(RecvTimeoutError::Timeout) => {
 				tracing::warn!("daemon request timed out");
 				Err(io::Error::new(io::ErrorKind::TimedOut, "the session daemon did not answer"))
 			},
@@ -2166,7 +2166,7 @@ impl EventFeed {
 	/// The events that arrived, without waiting.
 	pub fn drain(&self) -> Vec<Event> {
 		let mut events = Vec::new();
-		while let Ok(Some(event)) = self.0.try_recv() {
+		while let Ok(event) = self.0.try_recv() {
 			events.push(event);
 		}
 		events

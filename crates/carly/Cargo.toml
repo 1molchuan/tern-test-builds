@@ -8,7 +8,7 @@ authors.workspace = true
 
 [dependencies]
 jiff = { workspace = true, features = ["serde"] }
-kanal.workspace = true
+crossbeam-channel.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true

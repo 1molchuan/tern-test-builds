@@ -16,7 +16,7 @@
 
 use std::{io, process::ExitCode, sync::Arc, thread};
 
-use kanal::Receiver;
+use crossbeam_channel::Receiver;
 
 use super::{
 	HostSpec, SavedHost,
@@ -71,7 +71,7 @@ impl HostUpdate {
 		access: Access,
 		wake: Box<dyn Fn() + Send + Sync>,
 	) -> io::Result<Self> {
-		let (tx, events) = kanal::unbounded();
+		let (tx, events) = crossbeam_channel::unbounded();
 		thread::Builder::new()
 			.name(String::from("tern-remote-update"))
 			.spawn(move || {
@@ -89,7 +89,7 @@ impl HostUpdate {
 	/// The events reported since the last poll, in order.
 	pub fn poll(&self) -> Vec<UpdateEvent> {
 		let mut events = Vec::new();
-		while let Ok(Some(event)) = self.events.try_recv() {
+		while let Ok(event) = self.events.try_recv() {
 			events.push(event);
 		}
 		events

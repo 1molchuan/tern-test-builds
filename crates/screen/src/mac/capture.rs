@@ -112,7 +112,7 @@ impl Capture {
 			stream
 		};
 		let capture = Self { stream, output, queue };
-		let (tx, rx) = kanal::bounded::<Handoff<Option<Retained<NSError>>>>(1);
+		let (tx, rx) = crossbeam_channel::bounded::<Handoff<Option<Retained<NSError>>>>(1);
 		let handler = RcBlock::new(move |error: *mut NSError| {
 			// SAFETY: the error is a valid object or null for the handler's
 			// duration; retaining keeps it past it.
@@ -137,7 +137,7 @@ impl Drop for Capture {
 	fn drop(&mut self) {
 		let _span = tracing::debug_span!("screen_capture_stop").entered();
 		self.output.ivars().stopping.store(true, Ordering::Relaxed);
-		let (tx, rx) = kanal::bounded::<()>(1);
+		let (tx, rx) = crossbeam_channel::bounded::<()>(1);
 		let handler = RcBlock::new(move |_: *mut NSError| {
 			let _ = tx.try_send(());
 		});

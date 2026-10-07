@@ -8,7 +8,7 @@ authors.workspace = true
 
 [dependencies]
 jiff.workspace = true
-kanal.workspace = true
+crossbeam-channel.workspace = true
 parking_lot.workspace = true
 # Cloud segments: azureProfile.json, Google credentials.
 serde_json.workspace = true

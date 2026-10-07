@@ -612,7 +612,7 @@ struct Job {
 /// submission order.
 pub struct Ai {
 	/// Requests for the worker; dropping it ends the thread.
-	jobs:   kanal::Sender<Job>,
+	jobs:   crossbeam_channel::Sender<Job>,
 	/// Finished requests.
 	inbox:  Inbox,
 	/// Runs after each queued event.
@@ -630,7 +630,7 @@ impl Ai {
 	/// # Panics
 	/// When the operating system cannot start a thread.
 	pub fn spawn(config: AiConfig, wake: impl Fn() + Send + Sync + 'static) -> Self {
-		let (jobs, receiver) = kanal::unbounded::<Job>();
+		let (jobs, receiver) = crossbeam_channel::unbounded::<Job>();
 		let inbox = Inbox::default();
 		let wake: Wake = Arc::new(wake);
 		let (thread_inbox, thread_wake) = (Arc::clone(&inbox), Arc::clone(&wake));
@@ -824,7 +824,7 @@ mod tests {
 	#[test]
 	#[cfg(unix)]
 	fn worker_answers_off_thread_and_wakes() {
-		let (sender, woken) = kanal::unbounded();
+		let (sender, woken) = crossbeam_channel::unbounded();
 		let ai = Ai::spawn(fake("@smol"), move || {
 			let _ = sender.send(());
 		});

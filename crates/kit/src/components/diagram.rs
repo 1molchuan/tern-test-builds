@@ -338,17 +338,17 @@ impl Jobs {
 #[cfg(not(target_arch = "wasm32"))]
 struct Worker {
 	/// Requests to the worker.
-	jobs: kanal::Sender<Job>,
+	jobs: crossbeam_channel::Sender<Job>,
 	/// Finished jobs from the worker.
-	done: kanal::Receiver<Done>,
+	done: crossbeam_channel::Receiver<Done>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Worker {
 	/// Starts the worker thread.
 	fn spawn() -> Self {
-		let (jobs, requests) = kanal::unbounded::<Job>();
-		let (finished, done) = kanal::unbounded();
+		let (jobs, requests) = crossbeam_channel::unbounded::<Job>();
+		let (finished, done) = crossbeam_channel::unbounded();
 		thread::Builder::new()
 			.name("stencil-diagram-svg".to_owned())
 			.spawn(move || work(&requests, &finished))
@@ -369,7 +369,7 @@ impl Worker {
 		if block {
 			self.done.recv().ok()
 		} else {
-			self.done.try_recv().ok().flatten()
+			self.done.try_recv().ok()
 		}
 	}
 }
@@ -407,19 +407,19 @@ impl Worker {
 /// The worker loop: runs jobs until the UI thread hangs up, requested
 /// geometry first and theme prefetches when none is queued.
 #[cfg(not(target_arch = "wasm32"))]
-fn work(requests: &kanal::Receiver<Job>, finished: &kanal::Sender<Done>) {
+fn work(requests: &crossbeam_channel::Receiver<Job>, finished: &crossbeam_channel::Sender<Done>) {
 	let mut jobs = Jobs::new();
 	let mut renders = VecDeque::new();
 	loop {
 		let job = match requests.try_recv() {
-			Ok(Some(job @ Job::Render { .. })) => {
+			Ok(job @ Job::Render { .. }) => {
 				renders.push_back(job);
 				continue;
 			},
-			Ok(Some(job)) => job,
-			Err(_) => return,
+			Ok(job) => job,
+			Err(crossbeam_channel::TryRecvError::Disconnected) => return,
 			// Nothing queued: a deferred render, else wait.
-			Ok(None) => match renders.pop_front() {
+			Err(crossbeam_channel::TryRecvError::Empty) => match renders.pop_front() {
 				Some(job) => job,
 				None => match requests.recv() {
 					Ok(job) => job,

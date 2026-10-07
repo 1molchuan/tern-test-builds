@@ -39,7 +39,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use kanal::ReceiveErrorTimeout;
+use crossbeam_channel::RecvTimeoutError;
 use parking_lot::{Condvar, Mutex};
 use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_vcs::{FileStatus, Repo, git::GitRepo};
@@ -110,9 +110,9 @@ impl Default for Config {
 /// The engine for one front end; dropping it stops every thread.
 pub struct Worker {
 	/// Into `files-main`.
-	tx:   kanal::Sender<Msg>,
+	tx:   crossbeam_channel::Sender<Msg>,
 	/// Out of `files-main`.
-	rx:   kanal::Receiver<Event>,
+	rx:   crossbeam_channel::Receiver<Event>,
 	/// `files-main`, joined on drop.
 	main: Option<JoinHandle<()>>,
 }
@@ -130,8 +130,8 @@ impl Worker {
 	/// # Errors
 	/// A thread couldn't be spawned.
 	pub fn start(config: Config, wake: Wake) -> std::io::Result<Self> {
-		let (tx, inbox) = kanal::unbounded();
-		let (out, rx) = kanal::unbounded();
+		let (tx, inbox) = crossbeam_channel::unbounded();
+		let (out, rx) = crossbeam_channel::unbounded();
 		let loop_tx = tx.clone();
 		let main = std::thread::Builder::new()
 			.name(String::from("files-main"))
@@ -146,7 +146,7 @@ impl Worker {
 
 	/// The next event, if one is ready.
 	pub fn try_recv(&self) -> Option<Event> {
-		self.rx.try_recv().ok().flatten()
+		self.rx.try_recv().ok()
 	}
 }
 
@@ -338,7 +338,7 @@ impl Queue {
 }
 
 /// A lister thread: reads folders with its own exclude matcher.
-fn lister(queue: &Queue, tx: &kanal::Sender<Msg>) {
+fn lister(queue: &Queue, tx: &crossbeam_channel::Sender<Msg>) {
 	tracing::debug!("lister thread started");
 	let mut excludes: Option<(PathBuf, u64, stencil_vcs::git::Excludes)> = None;
 	let mut path_buf = Vec::new();
@@ -505,9 +505,9 @@ struct Main {
 	/// Configuration.
 	config:     Config,
 	/// Messages to itself (from listers, the watcher, git, ops).
-	tx:         kanal::Sender<Msg>,
+	tx:         crossbeam_channel::Sender<Msg>,
 	/// Events out.
-	out:        kanal::Sender<Event>,
+	out:        crossbeam_channel::Sender<Event>,
 	/// Wakes the front end.
 	wake:       Wake,
 	/// Wake pending.
@@ -535,9 +535,9 @@ struct Main {
 	/// Resolved projects.
 	projects:   FxHashMap<PathBuf, PathBuf>,
 	/// Into `files-git`.
-	git:        Option<kanal::Sender<GitJob>>,
+	git:        Option<crossbeam_channel::Sender<GitJob>>,
 	/// Into `files-op`.
-	ops:        Option<kanal::Sender<Job>>,
+	ops:        Option<crossbeam_channel::Sender<Job>>,
 	/// Shared exclude generation.
 	generation: Arc<AtomicU64>,
 	/// Polling instead of watching ([`Request::Watch`]).
@@ -545,7 +545,12 @@ struct Main {
 }
 
 impl Main {
-	fn new(config: Config, tx: kanal::Sender<Msg>, out: kanal::Sender<Event>, wake: Wake) -> Self {
+	fn new(
+		config: Config,
+		tx: crossbeam_channel::Sender<Msg>,
+		out: crossbeam_channel::Sender<Event>,
+		wake: Wake,
+	) -> Self {
 		Self {
 			config,
 			tx,
@@ -575,22 +580,22 @@ impl Main {
 	}
 
 	/// The loop: messages, then due timers, then one wake.
-	fn run(mut self, inbox: &kanal::Receiver<Msg>) {
+	fn run(mut self, inbox: &crossbeam_channel::Receiver<Msg>) {
 		loop {
 			let timeout = self
 				.next_deadline()
 				.map(|at| at.saturating_duration_since(Instant::now()));
 			let msg = match timeout {
 				Some(t) => inbox.recv_timeout(t),
-				None => inbox.recv().map_err(|_| ReceiveErrorTimeout::Closed),
+				None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
 			};
 			match msg {
-				Ok(Msg::Quit) | Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => {
+				Ok(Msg::Quit) | Err(RecvTimeoutError::Disconnected) => {
 					break;
 				},
 				Ok(msg) => {
 					self.handle(msg);
-					while let Ok(Some(msg)) = inbox.try_recv() {
+					while let Ok(msg) = inbox.try_recv() {
 						if matches!(msg, Msg::Quit) {
 							self.stop();
 							return;
@@ -598,7 +603,7 @@ impl Main {
 						self.handle(msg);
 					}
 				},
-				Err(ReceiveErrorTimeout::Timeout) => {},
+				Err(RecvTimeoutError::Timeout) => {},
 			}
 			self.timers();
 			if std::mem::take(&mut self.dirty) {
@@ -1183,7 +1188,7 @@ impl Main {
 		root.status_first = None;
 		root.status_run = true;
 		if self.git.is_none() {
-			let (tx, rx) = kanal::unbounded::<(u64, Arc<GitRepo>, Vec<u8>)>();
+			let (tx, rx) = crossbeam_channel::unbounded::<(u64, Arc<GitRepo>, Vec<u8>)>();
 			let back = self.tx.clone();
 			let spawned = std::thread::Builder::new()
 				.name(String::from("files-git"))
@@ -1216,7 +1221,7 @@ impl Main {
 	/// Runs an operation on `files-op`.
 	fn op(&mut self, job: Job) {
 		if self.ops.is_none() {
-			let (tx, rx) = kanal::unbounded::<Job>();
+			let (tx, rx) = crossbeam_channel::unbounded::<Job>();
 			let (back, trash) = (self.tx.clone(), self.config.trash.clone());
 			let spawned = std::thread::Builder::new()
 				.name(String::from("files-op"))
@@ -1550,9 +1555,9 @@ mod tests {
 
 	use super::*;
 
-	fn state() -> (Main, kanal::Receiver<Event>) {
-		let (tx, _) = kanal::unbounded();
-		let (out, rx) = kanal::unbounded();
+	fn state() -> (Main, crossbeam_channel::Receiver<Event>) {
+		let (tx, _) = crossbeam_channel::unbounded();
+		let (out, rx) = crossbeam_channel::unbounded();
 		(Main::new(Config::default(), tx, out, Arc::new(|| {})), rx)
 	}
 
@@ -1590,7 +1595,7 @@ mod tests {
 			.last_read
 			.insert(Vec::new(), Instant::now() - POLL * 2);
 		main.open(b_path.clone(), Opts::default());
-		while events.try_recv().unwrap().is_some() {}
+		while events.try_recv().is_ok() {}
 		main.open(a_path.clone(), Opts::default());
 		let root = main.root.as_ref().unwrap();
 		assert_eq!(root.session, session, "a warm root must not reopen");
@@ -1604,7 +1609,7 @@ mod tests {
 			main.root.as_ref().unwrap().status_due.is_none(),
 			"a live watcher stays fresh while hidden"
 		);
-		let heard: Vec<_> = std::iter::from_fn(|| events.try_recv().unwrap()).collect();
+		let heard: Vec<_> = events.try_iter().collect();
 		assert!(
 			heard
 				.iter()
@@ -1627,12 +1632,15 @@ mod tests {
 		main.status_done(session, Ok((StatusMap::default(), summary)), Duration::ZERO);
 
 		main.open(b_path, Opts::default());
-		while events.try_recv().unwrap().is_some() {}
+		while events.try_recv().is_ok() {}
 		main.handle(Msg::Watch { session, events: vec![watch::Event::Dir(a_path.clone())] });
 		main.timers();
 		assert!(main.queue.jobs.lock().is_empty(), "inactive roots must not list");
 		assert!(main.git.is_none(), "inactive roots must not run git status");
-		assert!(events.try_recv().unwrap().is_none(), "inactive roots must not publish data");
+		assert!(
+			matches!(events.try_recv(), Err(crossbeam_channel::TryRecvError::Empty)),
+			"inactive roots must not publish data"
+		);
 		main.open(a_path, Opts::default());
 		let root = main.root.as_ref().unwrap();
 		assert_eq!(root.session, session);
@@ -1715,7 +1723,7 @@ mod tests {
 	/// Waits up to 5 s for an event `want` accepts.
 	fn wait_for(
 		w: &Worker,
-		woke: &kanal::Receiver<()>,
+		woke: &crossbeam_channel::Receiver<()>,
 		mut want: impl FnMut(&Event) -> bool,
 	) -> Event {
 		let end = Instant::now() + Duration::from_secs(5);
@@ -1750,7 +1758,7 @@ mod tests {
 		std::fs::write(root.join("src/a.rs"), "a").unwrap();
 		std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
 		std::fs::create_dir(root.join("target")).unwrap();
-		let (tx, woke) = kanal::unbounded();
+		let (tx, woke) = crossbeam_channel::unbounded();
 		let config = Config { trash: Trash::Sandbox(root.clone()), ..Config::default() };
 		let w = Worker::start(
 			config,
@@ -1823,7 +1831,7 @@ mod tests {
 		for i in 0..50_000 {
 			std::fs::write(root.join(format!("f{i}")), "").unwrap();
 		}
-		let (tx, woke) = kanal::unbounded();
+		let (tx, woke) = crossbeam_channel::unbounded();
 		let config = Config { latency: Duration::from_millis(5), ..Config::default() };
 		let w = Worker::start(
 			config,
@@ -1877,7 +1885,7 @@ mod tests {
 			.unwrap();
 		assert!(init.status.success());
 		std::fs::create_dir(root.join("logs")).unwrap();
-		let (tx, woke) = kanal::unbounded();
+		let (tx, woke) = crossbeam_channel::unbounded();
 		// Spelled as given (`/var/…` on macOS, not the root's `/private/var/…`);
 		// the root itself and its parent are quiet too, which silences nothing.
 		let config = Config {

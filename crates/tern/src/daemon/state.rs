@@ -47,7 +47,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use kanal::{Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender};
 use stencil_platform::user::Env;
 use stencil_term::{Config, Prompt, Screen};
 
@@ -450,7 +450,7 @@ impl Store {
 			return;
 		};
 		if self.tx.is_none() {
-			let (tx, rx) = kanal::unbounded();
+			let (tx, rx) = crossbeam_channel::unbounded();
 			let path = path.clone();
 			let thread = match thread::Builder::new()
 				.name("tern-daemon-state".into())
@@ -495,7 +495,7 @@ impl Store {
 /// to the newest when several queued up.
 fn write_all(path: &Path, rx: &Receiver<State>) {
 	while let Ok(mut state) = rx.recv() {
-		while let Ok(Some(newer)) = rx.try_recv() {
+		while let Ok(newer) = rx.try_recv() {
 			state = newer;
 		}
 		let _span = tracing::debug_span!("daemon_state_save", count = state.panes.len()).entered();

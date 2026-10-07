@@ -18,7 +18,7 @@ use std::{
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-use kanal::{Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::Wake;
 
@@ -122,8 +122,8 @@ impl Exists {
 		if self.tx.is_some() {
 			return;
 		}
-		let (tx, asks) = kanal::unbounded();
-		let (answers, rx) = kanal::unbounded();
+		let (tx, asks) = crossbeam_channel::unbounded();
+		let (answers, rx) = crossbeam_channel::unbounded();
 		let spawned = std::thread::Builder::new()
 			.name(String::from("tern-links"))
 			.spawn(move || work(&asks, &answers, &wake));
@@ -214,7 +214,7 @@ impl Exists {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn poll(&mut self) -> bool {
 		let mut any = false;
-		while let Some(Ok(Some((path, kind)))) = self.rx.as_ref().map(Receiver::try_recv) {
+		while let Some(Ok((path, kind))) = self.rx.as_ref().map(Receiver::try_recv) {
 			self.learn(hosts::LOCAL, path, kind);
 			any = true;
 		}
@@ -234,7 +234,7 @@ impl Exists {
 fn work(asks: &Receiver<PathBuf>, answers: &Sender<(PathBuf, Kind)>, wake: &Wake) {
 	while let Ok(first) = asks.recv() {
 		let mut batch = vec![first];
-		while let Ok(Some(path)) = asks.try_recv() {
+		while let Ok(path) = asks.try_recv() {
 			batch.push(path);
 		}
 		let _span = tracing::trace_span!("path_link_batch", count = batch.len()).entered();

@@ -89,7 +89,7 @@ struct Hub {
 	/// App name (layout dump `page`).
 	page:    &'static str,
 	/// Requests from client threads.
-	rx:      kanal::Receiver<Request>,
+	rx:      crossbeam_channel::Receiver<Request>,
 	/// Requests not yet run, in arrival order.
 	queue:   VecDeque<Request>,
 	/// Registered windows.
@@ -183,7 +183,7 @@ fn next(me: &'static str) -> Option<Request> {
 	HUB.with_borrow_mut(|hub| {
 		let hub = hub.as_mut()?;
 		loop {
-			while let Ok(Some(request)) = hub.rx.try_recv() {
+			while let Ok(request) = hub.rx.try_recv() {
 				hub.queue.push_back(request);
 			}
 			if hub.held.is_some_and(|h| h != me) {
@@ -268,7 +268,7 @@ enum Wait<D> {
 /// A request whose reply waits.
 struct Busy<D> {
 	/// The client's reply channel.
-	reply:    kanal::Sender<String>,
+	reply:    crossbeam_channel::Sender<String>,
 	/// The reply.
 	result:   Result<Option<Value>, String>,
 	/// What it waits for.
@@ -392,7 +392,7 @@ impl<D: crate::Doc> DocWindow<D> {
 			&& self.live.busy.is_none()
 		{
 			// Nobody reads this reply.
-			let (reply, _) = kanal::unbounded();
+			let (reply, _) = crossbeam_channel::unbounded();
 			self.reply(host, reply, result.clone(), Some(wait));
 		}
 		result.map(Option::unwrap_or_default)
@@ -444,7 +444,7 @@ impl<D: crate::Doc> DocWindow<D> {
 	fn reply(
 		&mut self,
 		host: &Host,
-		reply: kanal::Sender<String>,
+		reply: crossbeam_channel::Sender<String>,
 		result: Result<Option<Value>, String>,
 		wait: Option<Wait<D>>,
 	) {

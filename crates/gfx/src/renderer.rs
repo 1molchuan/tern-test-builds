@@ -1768,7 +1768,7 @@ impl Renderer {
 		gpu.queue.submit([encoder.finish()]);
 		self.end_frame();
 		let slice = readback.slice(..);
-		let (tx, rx) = kanal::unbounded();
+		let (tx, rx) = crossbeam_channel::unbounded();
 		slice.map_async(wgpu::MapMode::Read, move |r| {
 			let _ = tx.send(r.is_ok());
 		});

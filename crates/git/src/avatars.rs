@@ -774,7 +774,7 @@ mod tests {
 		// A miss marker makes a second email resolve to nothing, also offline.
 		std::fs::write(dir.join(format!("{}.none", sha256_hex("missing@example.com"))), b"").unwrap();
 
-		let (sender, woken) = kanal::unbounded();
+		let (sender, woken) = crossbeam_channel::unbounded();
 		let mut avatars = Avatars::new(Some(temp.0.clone()), move || {
 			let _ = sender.send(());
 		});

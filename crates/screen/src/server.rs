@@ -49,9 +49,9 @@ pub type Opener = Box<dyn FnMut(&Display, Sink) -> Result<Box<dyn Source>, Failu
 /// session: capture stops and every key and button it pressed is released.
 pub struct Server {
 	/// The session thread's inbox.
-	inbox:  kanal::Sender<Msg>,
+	inbox:  crossbeam_channel::Sender<Msg>,
 	/// What the session says.
-	events: kanal::Receiver<Event>,
+	events: crossbeam_channel::Receiver<Event>,
 	/// The session thread, joined on drop.
 	thread: Option<JoinHandle<()>>,
 }
@@ -65,7 +65,7 @@ pub struct Shared {
 	/// A [`Msg::Nudge`] is on its way.
 	nudged:  AtomicBool,
 	/// The session thread's inbox.
-	inbox:   kanal::Sender<Msg>,
+	inbox:   crossbeam_channel::Sender<Msg>,
 }
 
 /// The capture buffer.
@@ -123,8 +123,8 @@ impl Server {
 
 	/// [`Server::start`] with `open` opening the displays.
 	pub(crate) fn start_with(wake: Wake, open: Opener) -> std::io::Result<Self> {
-		let (inbox, messages) = kanal::unbounded();
-		let (events_tx, events) = kanal::unbounded();
+		let (inbox, messages) = crossbeam_channel::unbounded();
+		let (events_tx, events) = crossbeam_channel::unbounded();
 		let session = Session {
 			messages,
 			inbox: inbox.clone(),
@@ -152,7 +152,7 @@ impl Server {
 
 	/// The next event waiting, if any.
 	pub fn try_recv(&self) -> Option<Event> {
-		self.events.try_recv().ok().flatten()
+		self.events.try_recv().ok()
 	}
 }
 
@@ -169,7 +169,7 @@ impl Drop for Server {
 
 impl Shared {
 	/// Shares for a source about to open.
-	fn new(inbox: kanal::Sender<Msg>) -> Self {
+	fn new(inbox: crossbeam_channel::Sender<Msg>) -> Self {
 		Self {
 			capture: Mutex::new(Capture::default()),
 			notes: Mutex::new(Notes::default()),
@@ -303,9 +303,9 @@ fn copy(pixels: &mut [u8], frame: &Frame<'_>, r: Rect) {
 /// The session thread's state.
 struct Session {
 	/// Its inbox.
-	messages:   kanal::Receiver<Msg>,
+	messages:   crossbeam_channel::Receiver<Msg>,
 	/// Its inbox again, for the sinks of sources it opens.
-	inbox:      kanal::Sender<Msg>,
+	inbox:      crossbeam_channel::Sender<Msg>,
 	/// Where events go.
 	out:        Out,
 	/// Opens displays.
@@ -353,7 +353,7 @@ struct Live {
 /// Where a session's events go.
 struct Out {
 	/// The [`Server`]'s queue.
-	events:  kanal::Sender<Event>,
+	events:  crossbeam_channel::Sender<Event>,
 	/// Says events wait.
 	wake:    Wake,
 	/// Events went out since the last wake.
@@ -405,7 +405,7 @@ impl Session {
 						.recv_timeout(at.saturating_duration_since(Instant::now()))
 					{
 						Ok(msg) => Some(msg),
-						Err(kanal::ReceiveErrorTimeout::Timeout) => None,
+						Err(crossbeam_channel::RecvTimeoutError::Timeout) => None,
 						Err(_) => break,
 					}
 				},
@@ -420,8 +420,8 @@ impl Session {
 					break;
 				}
 				match self.messages.try_recv() {
-					Ok(Some(msg)) => stop = self.handle(msg),
-					_ => break,
+					Ok(msg) => stop = self.handle(msg),
+					Err(_) => break,
 				}
 			}
 			if stop {
@@ -898,7 +898,7 @@ mod tests {
 	/// A session over the logged synthetic source.
 	struct Harness {
 		server: Option<Server>,
-		woke:   kanal::Receiver<()>,
+		woke:   crossbeam_channel::Receiver<()>,
 		log:    Log,
 		sink:   Arc<Mutex<Option<Sink>>>,
 		mirror: Mirror,
@@ -908,7 +908,7 @@ mod tests {
 	impl Harness {
 		fn new() -> Self {
 			source::force_synthetic();
-			let (wake, woke) = kanal::unbounded();
+			let (wake, woke) = crossbeam_channel::unbounded();
 			let log = Log::default();
 			let sink = Arc::new(Mutex::new(None));
 			let (log2, sink2) = (log.clone(), sink.clone());

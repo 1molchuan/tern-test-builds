@@ -44,7 +44,7 @@ use std::{
 	time::{Duration, Instant, SystemTime},
 };
 
-use kanal::Receiver;
+use crossbeam_channel::Receiver;
 use serde::{Deserialize, Serialize};
 use stencil_window::Wake;
 
@@ -370,7 +370,7 @@ impl Listener {
 		};
 		let (claim, listener) = transport::bind(&socket)?
 			.ok_or_else(|| io::Error::new(io::ErrorKind::AddrInUse, "the window's socket is taken"))?;
-		let (tx, incoming) = kanal::unbounded();
+		let (tx, incoming) = crossbeam_channel::unbounded();
 		thread::Builder::new()
 			.name(String::from("tern-open"))
 			.spawn(move || {
@@ -424,7 +424,7 @@ impl Listener {
 	/// The requests that arrived since the last call.
 	pub fn take(&self) -> Vec<Incoming> {
 		let mut taken = Vec::new();
-		while let Ok(Some(incoming)) = self.incoming.try_recv() {
+		while let Ok(incoming) = self.incoming.try_recv() {
 			taken.push(incoming);
 		}
 		taken

@@ -44,7 +44,7 @@ struct Shared {
 /// interrupts what runs and lets the thread finish on its own.
 pub struct Db {
 	/// Where jobs go.
-	jobs:   kanal::Sender<Job>,
+	jobs:   crossbeam_channel::Sender<Job>,
 	/// The interrupt handle and the queue depth.
 	shared: Arc<Shared>,
 	/// The connection's statement log.
@@ -57,7 +57,7 @@ impl Db {
 	/// Starts a worker with no database open; open one with
 	/// [`Conn::open`] through [`Db::call`].
 	pub fn spawn(wake: Wake) -> Self {
-		let (jobs, inbox) = kanal::unbounded::<Job>();
+		let (jobs, inbox) = crossbeam_channel::unbounded::<Job>();
 		let shared = Arc::new(Shared { interrupt: Mutex::new(None), queued: AtomicUsize::new(0) });
 		let conn = Conn::new();
 		let log = conn.log().clone();
@@ -92,7 +92,7 @@ impl Db {
 		&self,
 		job: impl FnOnce(&mut Conn) -> T + Send + 'static,
 	) -> Pending<T> {
-		let (tx, rx) = kanal::bounded(1);
+		let (tx, rx) = crossbeam_channel::bounded(1);
 		self.shared.queued.fetch_add(1, Ordering::AcqRel);
 		let sent = self.jobs.send(Box::new(move |conn: &mut Conn| {
 			// The UI may have dropped its `Pending`: nobody wants the result.
@@ -137,13 +137,13 @@ impl Drop for Db {
 /// A job's result on its way from the worker.
 pub struct Pending<T> {
 	/// `None` once taken.
-	rx: Option<kanal::Receiver<T>>,
+	rx: Option<crossbeam_channel::Receiver<T>>,
 }
 
 impl<T> Pending<T> {
 	/// The result once the job finished (once; `None` before and after).
 	pub fn take(&mut self) -> Option<T> {
-		let value = self.rx.as_ref()?.try_recv().ok().flatten()?;
+		let value = self.rx.as_ref()?.try_recv().ok()?;
 		self.rx = None;
 		Some(value)
 	}

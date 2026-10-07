@@ -75,7 +75,7 @@ pub fn output(
 	// Its head kept, the rest drained (a child blocked on a full pipe
 	// would only run late); it ends as standard output does.
 	let errors = child.stderr.take().map(|mut stderr| {
-		let (tx, rx) = kanal::bounded(1);
+		let (tx, rx) = crossbeam_channel::bounded(1);
 		std::thread::Builder::new()
 			.name("tern-bounded-errors".into())
 			.spawn(move || {
@@ -86,7 +86,7 @@ pub fn output(
 			})
 			.map(|_| rx)
 	});
-	let (tx, rx) = kanal::unbounded();
+	let (tx, rx) = crossbeam_channel::unbounded();
 	// The reader ends at end of output: at exit, or when the child is
 	// killed below.
 	let reader = std::thread::Builder::new()

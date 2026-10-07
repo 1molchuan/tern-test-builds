@@ -170,9 +170,9 @@ pub struct Session<A: App> {
 	/// Index of the document input commands go to.
 	target:     usize,
 	/// Wakes from worker threads.
-	wakes:      kanal::Receiver<()>,
+	wakes:      crossbeam_channel::Receiver<()>,
 	/// The sender behind [`Session::wakes`].
-	wake:       kanal::Sender<()>,
+	wake:       crossbeam_channel::Sender<()>,
 	/// The system's appearance and accessibility settings (`appearance`,
 	/// `reduce-motion`, …, `window-focus` of the main document).
 	media:      SystemMedia,
@@ -309,7 +309,7 @@ impl<A: App> Session<A> {
 		let args = launch.args;
 		let secrets = crate::secrets::headless();
 		let app = A::boot(&args, Mode::Headless)?;
-		let (wake, wakes) = kanal::unbounded();
+		let (wake, wakes) = crossbeam_channel::unbounded();
 		let window = A::window();
 		let viewport = Viewport::of(&window, 2.0);
 		let slot = Slot {
@@ -1180,7 +1180,7 @@ impl<A: App> Session<A> {
 
 	/// Applies pending wakes to every document.
 	fn poll_wakes(&mut self) {
-		if matches!(self.wakes.try_recv(), Ok(Some(()))) {
+		if self.wakes.try_recv().is_ok() {
 			self.refresh();
 		}
 	}
@@ -1196,7 +1196,7 @@ impl<A: App> Session<A> {
 		let at = *self.idle_at.get_or_insert(now);
 		let elapsed = (now - at).as_secs_f64() * 1000.0;
 		let mut woke = false;
-		while self.wakes.try_recv() == Ok(Some(())) {
+		while self.wakes.try_recv().is_ok() {
 			woke = true;
 		}
 		let due = self
@@ -1222,7 +1222,7 @@ impl<A: App> Session<A> {
 
 	/// Refreshes every document.
 	fn refresh(&mut self) {
-		while self.wakes.try_recv() == Ok(Some(())) {}
+		while self.wakes.try_recv().is_ok() {}
 		if let Some(perf) = &mut self.perf {
 			perf.woke();
 		}

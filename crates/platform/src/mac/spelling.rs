@@ -25,8 +25,8 @@ use objc2_foundation::{NSArray, NSInteger, NSRange, NSString, NSTextCheckingType
 type Job = Box<dyn FnOnce(Option<&Speller>) + Send>;
 
 /// The spelling thread's queue (`None` if the thread could not be spawned).
-static SPELLING_THREAD: LazyLock<Option<kanal::Sender<Job>>> = LazyLock::new(|| {
-	let (sender, receiver) = kanal::unbounded::<Job>();
+static SPELLING_THREAD: LazyLock<Option<crossbeam_channel::Sender<Job>>> = LazyLock::new(|| {
+	let (sender, receiver) = crossbeam_channel::unbounded::<Job>();
 	std::thread::Builder::new()
 		.name("stencil-spelling".into())
 		.spawn(move || {
@@ -173,7 +173,7 @@ impl Speller {
 /// when `AppKit` or the thread is unavailable, or `work` panicked.
 fn run<T: Send + 'static>(work: impl FnOnce(&Speller) -> T + Send + 'static) -> Option<T> {
 	let sender = SPELLING_THREAD.as_ref()?;
-	let (reply, answer) = kanal::bounded(1);
+	let (reply, answer) = crossbeam_channel::bounded(1);
 	sender
 		.send(Box::new(move |speller| {
 			let _ = reply.send(speller.map(work));

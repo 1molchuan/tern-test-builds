@@ -63,7 +63,7 @@ impl UserData for BoardCx<'_> {
 					dirs.insert(pane.cwd.clone());
 				}
 			}
-			let (send, recv) = kanal::bounded(1);
+			let (send, recv) = crossbeam_channel::bounded(1);
 			std::thread::spawn(move || {
 				let mut seen: std::collections::HashSet<PathBuf> = opened
 					.iter()
@@ -253,7 +253,7 @@ fn call(
 	}
 	let files = Arc::clone(&app.boards.files);
 	let op = op.to_string();
-	let (send, recv) = kanal::bounded(1);
+	let (send, recv) = crossbeam_channel::bounded(1);
 	std::thread::spawn(move || {
 		let result = api::closed(&mut files.lock(), &path, &op, &args);
 		let _ = send.send(result);
@@ -265,7 +265,7 @@ fn call(
 fn hold(
 	lua: &Lua,
 	app: &mut Tern,
-	recv: kanal::Receiver<Result<serde_json::Value, String>>,
+	recv: crossbeam_channel::Receiver<Result<serde_json::Value, String>>,
 ) -> mlua::Result<AnyUserData> {
 	crate::plugins::pending::hold(
 		lua,
@@ -273,7 +273,8 @@ fn hold(
 		"board",
 		Some(Instant::now() + Duration::from_secs(30)),
 		Box::new(move |_, _| match recv.try_recv() {
-			Ok(value) => value,
+			Ok(value) => Some(value),
+			Err(crossbeam_channel::TryRecvError::Empty) => None,
 			Err(e) => Some(Err(e.to_string())),
 		}),
 	)

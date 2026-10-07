@@ -98,7 +98,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use kanal::{ReceiveErrorTimeout, Receiver, Sender};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use stencil_textbuf::{
 	Builder, ChangeSet, Rope,
 	encoding::{self, Decoder, Encoding, Meta as TextMeta},
@@ -380,7 +380,7 @@ impl Hub {
 	/// # Errors
 	/// When its threads cannot start.
 	pub fn start(journals: Option<PathBuf>) -> io::Result<Self> {
-		let (tx, rx) = kanal::unbounded();
+		let (tx, rx) = crossbeam_channel::unbounded();
 		let pool = Pool::start(WORKERS)?;
 		let watch = watcher(&tx);
 		let back = tx.clone();
@@ -401,7 +401,7 @@ impl Hub {
 	/// journaled) and returns once written, or after a few seconds: a
 	/// process quitting calls it so the last second of typing survives.
 	pub fn flush(&self) {
-		let (done, wait) = kanal::unbounded();
+		let (done, wait) = crossbeam_channel::unbounded();
 		if self.tx.send(Msg::Flush(done)).is_ok()
 			&& let Err(error) = wait.recv_timeout(FLUSH_WAIT)
 		{
@@ -514,7 +514,7 @@ struct Pool {
 impl Pool {
 	/// Starts `n` workers.
 	fn start(n: usize) -> io::Result<Self> {
-		let (tx, rx) = kanal::unbounded::<Job>();
+		let (tx, rx) = crossbeam_channel::unbounded::<Job>();
 		let threads = (0..n)
 			.map(|_| {
 				let rx = rx.clone();
@@ -1036,11 +1036,11 @@ impl State {
 				.next_deadline()
 				.map_or(Duration::from_secs(3600), |at| at.saturating_duration_since(Instant::now()));
 			match rx.recv_timeout(timeout) {
-				Ok(Msg::Stop) | Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => {
+				Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => {
 					break;
 				},
 				Ok(msg) => self.handle(msg),
-				Err(ReceiveErrorTimeout::Timeout) => {},
+				Err(RecvTimeoutError::Timeout) => {},
 			}
 			self.timers();
 		}
@@ -2207,7 +2207,7 @@ impl State {
 	fn stop(&mut self, rx: &Receiver<Msg>) {
 		self.watch = None;
 		self.pool.finish();
-		while let Ok(Some(msg)) = rx.try_recv() {
+		while let Ok(msg) = rx.try_recv() {
 			match msg {
 				Msg::Saved { .. } | Msg::Journaled { .. } | Msg::Loaded { .. } => self.handle(msg),
 				_ => {},

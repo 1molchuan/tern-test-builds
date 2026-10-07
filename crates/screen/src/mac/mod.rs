@@ -256,7 +256,7 @@ fn shareable() -> Result<Shareable, Failure> {
 	// Connects the process to the window server before ScreenCaptureKit
 	// asks it anything (command-line processes have no `NSApplication`).
 	let _ = CGMainDisplayID();
-	let (tx, rx) = kanal::bounded::<Handoff<Result<Shareable, Failure>>>(1);
+	let (tx, rx) = crossbeam_channel::bounded::<Handoff<Result<Shareable, Failure>>>(1);
 	let handler = RcBlock::new(move |content: *mut SCShareableContent, error: *mut NSError| {
 		// SAFETY: the handler's arguments are valid objects or null for its
 		// duration; retaining keeps them past it.

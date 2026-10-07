@@ -268,7 +268,7 @@ enum Backend {
 		/// Input to the program, written in order by its writer thread so a
 		/// program that stops reading never blocks the caller. Dropping it
 		/// ends the thread.
-		input:  kanal::Sender<Vec<u8>>,
+		input:  crossbeam_channel::Sender<Vec<u8>>,
 		/// The program.
 		child:  Box<dyn Child + Send + Sync>,
 		/// The thread reading its output into the queue.
@@ -1538,8 +1538,10 @@ impl Write for Waiting {
 /// Starts the thread writing a terminal's input to `writer`
 /// ([`write_loop`]); the sender queues it.
 #[cfg(not(target_arch = "wasm32"))]
-fn start_writer(writer: Box<dyn Write + Send>) -> Result<kanal::Sender<Vec<u8>>, TermError> {
-	let (input, queued) = kanal::unbounded();
+fn start_writer(
+	writer: Box<dyn Write + Send>,
+) -> Result<crossbeam_channel::Sender<Vec<u8>>, TermError> {
+	let (input, queued) = crossbeam_channel::unbounded();
 	thread::Builder::new()
 		.name("stencil-pty-writer".into())
 		.spawn(move || write_loop(writer, &queued))
@@ -1553,7 +1555,7 @@ fn start_writer(writer: Box<dyn Write + Send>) -> Result<kanal::Sender<Vec<u8>>,
 /// Writes each queued input to `writer` in order until the terminal drops its
 /// sender or a write fails (the program is gone; the bytes are dropped).
 #[cfg(not(target_arch = "wasm32"))]
-fn write_loop(mut writer: Box<dyn Write + Send>, queued: &kanal::Receiver<Vec<u8>>) {
+fn write_loop(mut writer: Box<dyn Write + Send>, queued: &crossbeam_channel::Receiver<Vec<u8>>) {
 	tracing::debug!("pty writer started");
 	while let Ok(bytes) = queued.recv() {
 		let _span = tracing::trace_span!("pty_write", bytes = bytes.len()).entered();

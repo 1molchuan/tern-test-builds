@@ -14,7 +14,10 @@ use std::{
 	io::{BufRead as _, BufReader, Write as _},
 	path::PathBuf,
 	process::{Child, Command, Stdio},
-	sync::Arc,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
 	thread,
 	time::{Duration, Instant},
 };
@@ -39,7 +42,7 @@ const STDERR_LINES: usize = 20;
 /// A running (or starting) `omp --mode rpc`.
 pub struct Process {
 	/// Lines for its stdin, written by the starter thread.
-	out:    kanal::Sender<String>,
+	out:    crossbeam_channel::Sender<String>,
 	/// What the reader and starter threads hand over.
 	shared: Arc<Shared>,
 }
@@ -47,11 +50,14 @@ pub struct Process {
 /// Shared with the threads.
 struct Shared {
 	/// Frames and the end.
-	inbox: Mutex<Inbox>,
+	inbox:   Mutex<Inbox>,
 	/// The child, once spawned (taken on drop).
-	child: Mutex<Option<Child>>,
+	child:   Mutex<Option<Child>>,
 	/// Pokes the window.
-	wake:  Wake,
+	wake:    Wake,
+	/// Set when the handle drops: the writer stops, leaving queued lines
+	/// unsent.
+	dropped: AtomicBool,
 }
 
 /// What the child said since the last [`Process::take`].
@@ -76,9 +82,13 @@ impl Process {
 	/// Starts `omp` (from `launcher`) with `args` in `cwd`; `wake` is called
 	/// whenever frames arrive or the child ends.
 	pub fn start(launcher: Launcher, args: Vec<String>, cwd: PathBuf, wake: Wake) -> Self {
-		let (out, lines) = kanal::unbounded::<String>();
-		let shared =
-			Arc::new(Shared { inbox: Mutex::new(Inbox::default()), child: Mutex::new(None), wake });
+		let (out, lines) = crossbeam_channel::unbounded::<String>();
+		let shared = Arc::new(Shared {
+			inbox: Mutex::new(Inbox::default()),
+			child: Mutex::new(None),
+			wake,
+			dropped: AtomicBool::new(false),
+		});
 		let starter = Arc::clone(&shared);
 		let started = thread::Builder::new()
 			.name(String::from("carly-omp"))
@@ -111,9 +121,10 @@ impl Process {
 
 impl Drop for Process {
 	fn drop(&mut self) {
-		// Closing the queue ends the writer, which closes stdin; a writer
-		// stuck on a full pipe is unstuck by the kill.
-		let _ = self.out.close();
+		// The writer ends at its next line, or once `out` goes with the
+		// handle, and closes stdin; a writer stuck on a full pipe is unstuck
+		// by the kill.
+		self.shared.dropped.store(true, Ordering::Release);
 		let child = self.shared.child.lock().take();
 		if let Some(child) = child {
 			let _ = thread::Builder::new()
@@ -145,13 +156,13 @@ impl Shared {
 }
 
 /// The starter thread: spawns omp, starts its readers, then writes `lines`
-/// to its stdin until the queue closes or the pipe breaks.
+/// to its stdin until the handle drops or the pipe breaks.
 fn run(
 	shared: &Arc<Shared>,
 	launcher: &Launcher,
 	args: &[String],
 	cwd: &PathBuf,
-	lines: &kanal::Receiver<String>,
+	lines: &crossbeam_channel::Receiver<String>,
 ) -> Result<(), String> {
 	let mut command = launcher()?;
 	command
@@ -204,6 +215,9 @@ fn run(
 		})
 		.map_err(|e| format!("cannot start omp: {e}"))?;
 	while let Ok(line) = lines.recv() {
+		if shared.dropped.load(Ordering::Acquire) {
+			break;
+		}
 		if stdin
 			.write_all(line.as_bytes())
 			.and_then(|()| stdin.flush())

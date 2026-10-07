@@ -235,7 +235,7 @@ mod tests {
 		let dir = tempfile::tempdir().expect("tmp");
 		let host = tls::HostKey::load_or_create(dir.path()).expect("host key");
 		let config = tls::server_config(&host, Duration::from_secs(5)).expect("server config");
-		let (tx, rx) = kanal::unbounded();
+		let (tx, rx) = crossbeam_channel::unbounded();
 		let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
 		// The service's listener: its TLS and ALPN on a loopback port.
 		let server = std::thread::spawn(move || {

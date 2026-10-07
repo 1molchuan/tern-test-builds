@@ -195,7 +195,7 @@ fn background(
 	let mut app = borrow(&cx.app)?;
 	let dir = directory(&app, target)?;
 	let config = app.session.repos.settings().git_config();
-	let (sender, receiver) = kanal::unbounded();
+	let (sender, receiver) = crossbeam_channel::unbounded();
 	std::thread::Builder::new()
 		.name(String::from("git-api-read"))
 		.spawn(move || {
@@ -209,7 +209,8 @@ fn background(
 		"git read",
 		deadline(),
 		Box::new(move |_, _| match receiver.try_recv() {
-			Ok(answer) => answer,
+			Ok(answer) => Some(answer),
+			Err(crossbeam_channel::TryRecvError::Empty) => None,
 			Err(error) => Some(Err(error.to_string())),
 		}),
 	)
@@ -399,8 +400,9 @@ mod tests {
 			let start = Instant::now();
 			loop {
 				session.poll(notes, Quiet::default());
-				if let Some(result) = result.try_recv().unwrap() {
-					return result;
+				match result.try_recv() {
+					Ok(result) => return result,
+					Err(error) => assert!(error.is_empty(), "{error}"),
 				}
 				assert!(start.elapsed() < Duration::from_secs(15));
 				std::thread::sleep(Duration::from_millis(5));
@@ -500,8 +502,8 @@ fn mutate(lua: &Lua, cx: &GitCx<'_>, target: Value, op: Op) -> mlua::Result<AnyU
 				app.render();
 			}
 			match receiver.as_ref()?.try_recv() {
-				Ok(Some(answer)) => Some(answer.map(Json::String)),
-				Ok(None) => None,
+				Ok(answer) => Some(answer.map(Json::String)),
+				Err(crossbeam_channel::TryRecvError::Empty) => None,
 				Err(error) => Some(Err(error.to_string())),
 			}
 		}),

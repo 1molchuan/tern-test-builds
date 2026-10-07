@@ -216,7 +216,7 @@ impl Capture {
 				return Ok(());
 			}
 			self.shared.waker.drain();
-			while let Ok(Some(request)) = self.shared.inbox.try_recv() {
+			while let Ok(request) = self.shared.inbox.try_recv() {
 				self.clipboard.set(&self.conn, request)?;
 			}
 			while let Some(event) = self.conn.poll_for_event().map_err(gone)? {

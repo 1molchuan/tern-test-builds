@@ -160,7 +160,7 @@ pub struct Portal {
 	/// The connection's unique name as request paths spell it.
 	sender:    String,
 	/// Answers to requests, from the signal thread.
-	responses: kanal::Receiver<Response>,
+	responses: crossbeam_channel::Receiver<Response>,
 	/// The session, once created (the signal thread watches for its end).
 	session:   Arc<OnceLock<OwnedObjectPath>>,
 	/// The signal thread, until [`Portal::shutdown`].
@@ -170,7 +170,10 @@ pub struct Portal {
 impl Portal {
 	/// Connects to the session bus and starts routing the portal's signals:
 	/// the session's end to `status`, clipboard signals to `chores`.
-	pub fn connect(status: Arc<Status>, chores: kanal::Sender<Chore>) -> Result<Self, Failure> {
+	pub fn connect(
+		status: Arc<Status>,
+		chores: crossbeam_channel::Sender<Chore>,
+	) -> Result<Self, Failure> {
 		let address = session_bus();
 		let conn = Builder::address(address.as_str())
 			.and_then(|builder| builder.method_timeout(METHOD_TIMEOUT).build())
@@ -191,7 +194,7 @@ impl Portal {
 			.map(|rule| rule.build())
 			.and_then(|rule| MessageIterator::for_match_rule(rule, &conn, Some(1024)))
 			.map_err(|e| portal_error("cannot watch the desktop portal", &e))?;
-		let (responses_tx, responses) = kanal::unbounded();
+		let (responses_tx, responses) = crossbeam_channel::unbounded();
 		let session = Arc::new(OnceLock::new());
 		let watched = session.clone();
 		let signals = std::thread::Builder::new()
@@ -436,7 +439,7 @@ impl Portal {
 					return answer(method, response.code, response.results);
 				},
 				Ok(_) => {},
-				Err(kanal::ReceiveErrorTimeout::Timeout) => {
+				Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
 					let _ = send(&self.conn, handle.as_str(), REQUEST, "Close", &());
 					return Err(Failure::new(
 						FailureKind::CapturePermission,
@@ -514,10 +517,10 @@ where
 /// closes.
 fn route(
 	mut iter: MessageIterator,
-	responses: &kanal::Sender<Response>,
+	responses: &crossbeam_channel::Sender<Response>,
 	session: &OnceLock<OwnedObjectPath>,
 	status: &Status,
-	chores: &kanal::Sender<Chore>,
+	chores: &crossbeam_channel::Sender<Chore>,
 ) {
 	let ours = |path: &str| {
 		session

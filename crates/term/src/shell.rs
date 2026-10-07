@@ -559,7 +559,7 @@ mod tests {
 		writer.write_all(input.as_bytes()).expect("write input");
 		drop(writer);
 
-		let (send, receive) = kanal::unbounded();
+		let (send, receive) = crossbeam_channel::unbounded();
 		thread::spawn(move || {
 			let mut out = Vec::new();
 			let _ = reader.read_to_end(&mut out);
@@ -621,7 +621,7 @@ mod tests {
 	) -> String {
 		let (mut child, mut reader, mut writer) =
 			spawn_integrated(shell, initial, home, cwd, integration, "enabled");
-		let (send, receive) = kanal::unbounded::<Vec<u8>>();
+		let (send, receive) = crossbeam_channel::unbounded::<Vec<u8>>();
 		thread::spawn(move || {
 			let mut buf = [0u8; 4096];
 			while let Ok(n) = reader.read(&mut buf)

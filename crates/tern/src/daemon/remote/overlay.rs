@@ -615,7 +615,7 @@ pub(super) fn client() -> Result<Client, String> {
 		.lock()
 		.as_ref()
 		.map_or_else(|| (Infra::stencil(), None), |o| (o.infra.clone(), Some(o.lookup.clone())));
-	let (tx, rx) = kanal::bounded(1);
+	let (tx, rx) = crossbeam_channel::bounded(1);
 	std::thread::Builder::new()
 		.name(String::from("tern-iroh"))
 		.spawn(move || {

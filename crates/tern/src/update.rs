@@ -65,7 +65,7 @@ use std::{
 	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use kanal::{ReceiveErrorTimeout, Receiver, Sender};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use stencil_platform::user::Env;
@@ -961,8 +961,8 @@ impl Updater {
 	/// # Errors
 	/// The thread could not start.
 	pub fn start(access: Access, auto: bool, wake: Wake) -> io::Result<Self> {
-		let (jobs, rx) = kanal::unbounded();
-		let (tx, events) = kanal::unbounded();
+		let (jobs, rx) = crossbeam_channel::unbounded();
+		let (tx, events) = crossbeam_channel::unbounded();
 		std::thread::Builder::new()
 			.name(String::from("tern-update"))
 			.spawn(move || run(&access, auto, &rx, &tx, &wake))?;
@@ -982,7 +982,7 @@ impl Updater {
 	/// The latest status reported since the last poll.
 	pub fn poll(&self) -> Option<Status> {
 		let mut latest = None;
-		while let Ok(Some(status)) = self.events.try_recv() {
+		while let Ok(status) = self.events.try_recv() {
 			latest = Some(status);
 		}
 		latest
@@ -1027,8 +1027,8 @@ fn run(
 				auto = on;
 				false
 			},
-			Err(ReceiveErrorTimeout::Timeout) => false,
-			Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => return,
+			Err(RecvTimeoutError::Timeout) => false,
+			Err(RecvTimeoutError::Disconnected) => return,
 		};
 		let shared = store.load();
 		let stale = now().abs_diff(shared.checked) >= CHECK_EVERY.as_secs();

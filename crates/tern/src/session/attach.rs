@@ -32,7 +32,7 @@
 use std::{cmp::Ordering, sync::Arc, time::Duration};
 use std::{collections::HashMap, thread};
 
-use kanal::Receiver;
+use crossbeam_channel::Receiver;
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -826,7 +826,7 @@ impl Session {
 		if let Some(redial) = self.attached.redial.take() {
 			*redial.closed.lock() = true;
 			// Reached before the close: the window says it itself.
-			if let Ok(Some((client, _))) = redial.rx.try_recv() {
+			if let Ok((client, _)) = redial.rx.try_recv() {
 				client.close_window();
 				client.detach();
 			}
@@ -1463,7 +1463,7 @@ impl Session {
 		let Some(redial) = &self.attached.redial else {
 			return false;
 		};
-		let Ok(Some((client, welcome))) = redial.rx.try_recv() else {
+		let Ok((client, welcome)) = redial.rx.try_recv() else {
 			return false;
 		};
 		self.attached.redial = None;
@@ -1505,7 +1505,7 @@ impl Session {
 	/// Asks host `host`'s daemon (`client`) what it holds, on a worker:
 	/// the answer arrives on the receiver, which closes when there is none.
 	fn inspect_later(&self, host: HostId, client: Client) -> Option<Receiver<Inspect>> {
-		let (tx, rx) = kanal::unbounded();
+		let (tx, rx) = crossbeam_channel::unbounded();
 		let wake = self.wake.clone();
 		let spawned = thread::Builder::new()
 			.name(String::from("tern-presence"))
@@ -1797,12 +1797,12 @@ const fn fits((width, height): (u32, u32)) -> bool {
 fn answer(rx: &mut Option<Receiver<Inspect>>) -> Option<Inspect> {
 	let answered = rx.as_ref()?.try_recv();
 	match answered {
-		Ok(None) => None,
-		Ok(Some(inspect)) => {
+		Err(crossbeam_channel::TryRecvError::Empty) => None,
+		Ok(inspect) => {
 			*rx = None;
 			Some(inspect)
 		},
-		Err(_) => {
+		Err(crossbeam_channel::TryRecvError::Disconnected) => {
 			*rx = None;
 			None
 		},
@@ -1851,7 +1851,7 @@ fn redial_with(
 	mut dial: impl FnMut() -> Result<(Client, Welcome), ConnectError> + Send + 'static,
 	launch: impl FnOnce() + Send + 'static,
 ) -> Redial {
-	let (tx, rx) = kanal::unbounded();
+	let (tx, rx) = crossbeam_channel::unbounded();
 	let closed = Arc::new(Mutex::new(false));
 	let closing = Arc::clone(&closed);
 	let spawned = thread::Builder::new()
@@ -1873,9 +1873,8 @@ fn redial_with(
 							client.detach();
 							return;
 						}
-						let mut unsent = Some((client, welcome));
-						match tx.try_send_option(&mut unsent) {
-							Ok(_) => {
+						match tx.send((client, welcome)) {
+							Ok(()) => {
 								drop(window_closed);
 								if let Some(wake) = wake {
 									wake();
@@ -1883,11 +1882,7 @@ fn redial_with(
 							},
 							// The window is gone (it quit, keeping its
 							// sessions).
-							Err(_) => {
-								if let Some((client, _)) = unsent {
-									client.detach();
-								}
-							},
+							Err(crossbeam_channel::SendError((client, _))) => client.detach(),
 						}
 						return;
 					},
@@ -1957,7 +1952,7 @@ mod tests {
 		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
 		let id = s.focus_id().expect("the first tab has a pane");
 		let (host, pane) = (hosts::host_of(id), hosts::native(id));
-		let (first, listed) = kanal::unbounded();
+		let (first, listed) = crossbeam_channel::unbounded();
 		s.attached
 			.presence
 			.insert(host, Presence { listed: Some(listed), ..Presence::default() });
@@ -1984,7 +1979,7 @@ mod tests {
 		let cwd = |s: &Session| s.pane(id).expect("the pane").cwd.clone();
 
 		// Moved to /a before the outage, unread; to /b during it.
-		let (second, relisted) = kanal::unbounded();
+		let (second, relisted) = crossbeam_channel::unbounded();
 		s.ask_again(host, vec![moved("/a")], |_| Some(relisted));
 		assert_eq!(cwd(&s), PathBuf::from("/a"));
 		second.send(inspect("/b")).expect("send");
@@ -1992,7 +1987,7 @@ mod tests {
 		assert_eq!(cwd(&s), PathBuf::from("/b"), "the inspection after the outage stands");
 
 		// Asked again, then moved to /c: the feed's move beats the answer.
-		let (third, relisted) = kanal::unbounded();
+		let (third, relisted) = crossbeam_channel::unbounded();
 		s.ask_again(host, Vec::new(), |_| Some(relisted));
 		assert!(s.hear_events(host, vec![moved("/c")]));
 		third.send(inspect("/b")).expect("send");

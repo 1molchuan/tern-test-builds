@@ -110,7 +110,7 @@ pub fn open(display: &Display, sink: Sink) -> Result<Box<dyn Source>, Failure> {
 	}
 	let lib = pipewire::Lib::get()?;
 	let status = Arc::new(Status::new(sink));
-	let (chores_tx, chores_rx) = kanal::unbounded();
+	let (chores_tx, chores_rx) = crossbeam_channel::unbounded();
 	let portal = Arc::new(portal::Portal::connect(status.clone(), chores_tx.clone())?);
 	let plan = portal.plan()?;
 	let clipboard = plan
@@ -157,7 +157,7 @@ struct Handshake {
 	/// The clipboard, when the portal shares it.
 	clipboard: Option<Arc<chores::Clipboard>>,
 	/// The chores thread's queue (the signal thread feeds it too).
-	chores:    (kanal::Sender<chores::Chore>, kanal::Receiver<chores::Chore>),
+	chores: (crossbeam_channel::Sender<chores::Chore>, crossbeam_channel::Receiver<chores::Chore>),
 }
 
 impl Handshake {

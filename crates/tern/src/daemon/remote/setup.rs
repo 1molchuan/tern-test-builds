@@ -59,7 +59,7 @@ use std::{
 	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use kanal::{ReceiveErrorTimeout, Receiver};
+use crossbeam_channel::{Receiver, RecvTimeoutError};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
@@ -468,7 +468,7 @@ impl Setup {
 		wake: Box<dyn Fn() + Send + Sync>,
 	) -> io::Result<Self> {
 		let shared = Arc::new(Shared::default());
-		let (tx, events) = kanal::unbounded();
+		let (tx, events) = crossbeam_channel::unbounded();
 		let (destination, worker) = (destination.trim().to_owned(), Arc::clone(&shared));
 		thread::Builder::new()
 			.name(String::from("tern-remote-setup"))
@@ -485,7 +485,7 @@ impl Setup {
 	/// The events reported since the last poll, in order.
 	pub fn poll(&self) -> Vec<SetupEvent> {
 		let mut events = Vec::new();
-		while let Ok(Some(event)) = self.events.try_recv() {
+		while let Ok(event) = self.events.try_recv() {
 			events.push(event);
 		}
 		events
@@ -1569,7 +1569,7 @@ impl<'a> Ssh<'a> {
 			..Options::default()
 		};
 		let stop = Arc::new(AtomicBool::new(false));
-		let (tx, rx) = kanal::unbounded();
+		let (tx, rx) = crossbeam_channel::unbounded();
 		for (at, spec) in candidates.iter().enumerate() {
 			let (spec, options, flag, tx) =
 				(spec.clone(), options.clone(), Arc::clone(&stop), tx.clone());
@@ -1595,8 +1595,8 @@ impl<'a> Ssh<'a> {
 					answers[at] = Some(answer);
 					false
 				},
-				Err(ReceiveErrorTimeout::Timeout) => continue,
-				Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => true,
+				Err(RecvTimeoutError::Timeout) => continue,
+				Err(RecvTimeoutError::Disconnected) => true,
 			};
 			// The best answer so far counts once every better candidate has
 			// answered otherwise or not at all.
@@ -1789,7 +1789,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		interactive,
 		known_hosts,
 	};
-	let (tx, woken) = kanal::unbounded();
+	let (tx, woken) = crossbeam_channel::unbounded();
 	let setup = match Setup::start(
 		destination,
 		options,

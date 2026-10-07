@@ -22,7 +22,7 @@ use std::{
 	time::Instant,
 };
 
-use kanal::{ReceiveErrorTimeout, Receiver, Sender};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use mlua::{
 	AnyUserData, FromLuaMulti, Function, IntoLuaMulti, Lua, LuaSerdeExt, LuaString, MultiValue,
 	Table, UserData, UserDataFields, UserDataMethods, Value,
@@ -76,8 +76,8 @@ pub(super) struct Spawned {
 /// # Errors
 /// When the thread cannot start.
 pub(super) fn spawn(package: Package, data: PathBuf, shared: Shared) -> Result<Spawned, String> {
-	let (tx, rx) = kanal::unbounded();
-	let (report, loaded) = kanal::bounded(1);
+	let (tx, rx) = crossbeam_channel::unbounded();
+	let (report, loaded) = crossbeam_channel::bounded(1);
 	let spawn = Arc::new(AtomicBool::new(false));
 	let poke = tx.clone();
 	let flag = Arc::clone(&spawn);
@@ -541,10 +541,10 @@ impl Worker {
 				.min();
 			let msg = match deadline {
 				Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
-				None => rx.recv().map_err(|_| ReceiveErrorTimeout::SendClosed),
+				None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
 			};
 			match msg {
-				Ok(Msg::Stop) | Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => {
+				Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => {
 					break;
 				},
 				Ok(Msg::Retire(ack)) => {
@@ -555,7 +555,7 @@ impl Worker {
 					let _ = ack.send(());
 				},
 				Ok(Msg::In(input)) => self.handle(input),
-				Ok(Msg::Poke) | Err(ReceiveErrorTimeout::Timeout) => {},
+				Ok(Msg::Poke) | Err(RecvTimeoutError::Timeout) => {},
 			}
 			for ready in self.vm.ready() {
 				let args = MultiValue::from_vec(ready.args);

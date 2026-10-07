@@ -57,6 +57,10 @@ const WATCH_LATENCY: Duration = Duration::from_millis(50);
 /// Drives the segments for every pane.
 pub struct Engine {
 	shared: Arc<Shared>,
+	/// Never sent on: dropping it with the engine disconnects the threads'
+	/// stop receivers, so the workers and the timer thread end (leaving queued
+	/// jobs and timers) and the rest goes with them.
+	_stop:  crossbeam_channel::Sender<()>,
 }
 
 /// What the engine's threads share.
@@ -71,9 +75,9 @@ struct Shared {
 	caches:   Caches,
 	state:    Mutex<State>,
 	/// Jobs to run, by key (the job itself is in [`State::jobs`]).
-	jobs:     kanal::Sender<Key>,
+	jobs:     crossbeam_channel::Sender<Key>,
 	/// Timers to arm.
-	timers:   kanal::Sender<(Instant, Timer)>,
+	timers:   crossbeam_channel::Sender<(Instant, Timer)>,
 	wake:     Box<dyn Fn() + Send + Sync>,
 	settle:   Duration,
 	throttle: Duration,
@@ -222,8 +226,9 @@ impl Engine {
 			.enumerate()
 			.map(|(i, s)| (s.name(), i))
 			.collect();
-		let (jobs, job_rx) = kanal::unbounded();
-		let (timers, timer_rx) = kanal::unbounded();
+		let (jobs, job_rx) = crossbeam_channel::unbounded();
+		let (timers, timer_rx) = crossbeam_channel::unbounded();
+		let (stop, stopped) = crossbeam_channel::bounded::<()>(0);
 		#[cfg_attr(
 			not(any(target_os = "macos", target_os = "linux", windows)),
 			expect(unused_variables, reason = "no file watch here")
@@ -252,12 +257,18 @@ impl Engine {
 			},
 		});
 		for i in 0..WORKERS {
-			let (shared, rx) = (Arc::clone(&shared), job_rx.clone());
+			let (shared, rx, stopped) = (Arc::clone(&shared), job_rx.clone(), stopped.clone());
 			let spawned = thread::Builder::new()
 				.name(format!("prompt-worker-{i}"))
 				.spawn(move || {
-					while let Ok(key) = rx.recv() {
-						shared.work(key);
+					loop {
+						crossbeam_channel::select_biased! {
+							recv(stopped) -> _ => break,
+							recv(rx) -> key => match key {
+								Ok(key) => shared.work(key),
+								Err(_) => break,
+							},
+						}
 					}
 				});
 			if let Err(error) = spawned {
@@ -267,11 +278,11 @@ impl Engine {
 		let timer_shared = Arc::clone(&shared);
 		let spawned = thread::Builder::new()
 			.name("prompt-timers".into())
-			.spawn(move || timer_shared.run_timers(&timer_rx));
+			.spawn(move || timer_shared.run_timers(&timer_rx, &stopped));
 		if let Err(error) = spawned {
 			tracing::error!(error = %error, "prompt segments: cannot start the timers");
 		}
-		Self { shared }
+		Self { shared, _stop: stop }
 	}
 
 	/// The environment variable names shells must report (`TERN_PROMPT_ENV`,
@@ -492,14 +503,6 @@ impl Engine {
 	}
 }
 
-impl Drop for Engine {
-	fn drop(&mut self) {
-		// The workers and the timer thread end; the rest goes with them.
-		let _ = self.shared.jobs.close();
-		let _ = self.shared.timers.close();
-	}
-}
-
 /// [`Engine::env_keys`] of segments watching `watches`.
 fn env_keys_of(watches: &[Watch]) -> Vec<&'static str> {
 	let mut keys: Vec<&'static str> = watches
@@ -702,8 +705,13 @@ impl Shared {
 		}
 	}
 
-	/// The timer thread: fires timers at their deadlines.
-	fn run_timers(&self, rx: &kanal::Receiver<(Instant, Timer)>) {
+	/// The timer thread: fires timers at their deadlines until `stopped`
+	/// disconnects.
+	fn run_timers(
+		&self,
+		rx: &crossbeam_channel::Receiver<(Instant, Timer)>,
+		stopped: &crossbeam_channel::Receiver<()>,
+	) {
 		let mut heap: BinaryHeap<std::cmp::Reverse<(Instant, Timer)>> = BinaryHeap::new();
 		loop {
 			let now = Instant::now();
@@ -712,14 +720,16 @@ impl Shared {
 					self.fire(timer);
 				}
 			}
-			let next = match heap.peek() {
-				Some(t) => rx.recv_timeout(t.0.0.saturating_duration_since(now)),
-				None => rx.recv().map_err(|_| kanal::ReceiveErrorTimeout::Closed),
-			};
-			match next {
-				Ok(timer) => heap.push(std::cmp::Reverse(timer)),
-				Err(kanal::ReceiveErrorTimeout::Timeout) => {},
-				Err(_) => return,
+			let due = heap
+				.peek()
+				.map_or_else(crossbeam_channel::never, |t| crossbeam_channel::at(t.0.0));
+			crossbeam_channel::select_biased! {
+				recv(stopped) -> _ => return,
+				recv(rx) -> timer => match timer {
+					Ok(timer) => heap.push(std::cmp::Reverse(timer)),
+					Err(_) => return,
+				},
+				recv(due) -> _ => {},
 			}
 		}
 	}

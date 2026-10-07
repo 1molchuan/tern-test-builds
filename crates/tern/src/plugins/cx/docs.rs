@@ -169,7 +169,7 @@ fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<A
 	let mut target = FileRef::local(path);
 	target.path = file::resolve(app, &target);
 	let mut pane = file::document_pane(app, &target);
-	let mut receiver: Option<kanal::Receiver<Result<Prepared, String>>> = None;
+	let mut receiver: Option<crossbeam_channel::Receiver<Result<Prepared, String>>> = None;
 	let mut version = None;
 	let mut saving = false;
 	crate::plugins::pending::hold(
@@ -187,10 +187,10 @@ fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<A
 			}
 			if let Some(rx) = &receiver {
 				match rx.try_recv() {
-					Ok(None) => return None,
+					Err(crossbeam_channel::TryRecvError::Empty) => return None,
 					Err(e) => return Some(Err(e.to_string())),
-					Ok(Some(Err(e))) => return Some(Err(e)),
-					Ok(Some(Ok(mut prepared))) => {
+					Ok(Err(e)) => return Some(Err(e)),
+					Ok(Ok(mut prepared)) => {
 						if let Some((text, meta, expected)) = prepared.disk.take() {
 							// Recheck after disk preparation: a newly opened file
 							// belongs to its buffer, not the disk worker.
@@ -200,7 +200,7 @@ fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<A
 								return None;
 							}
 							let path = target.path.clone();
-							let (tx, rx) = kanal::bounded(1);
+							let (tx, rx) = crossbeam_channel::bounded(1);
 							receiver = Some(rx);
 							std::thread::spawn(move || {
 								let _serial = DISK.lock();
@@ -254,7 +254,7 @@ fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<A
 				}
 				version = Some(snapshot.1);
 				let operation = op.clone();
-				let (tx, rx) = kanal::bounded(1);
+				let (tx, rx) = crossbeam_channel::bounded(1);
 				receiver = Some(rx);
 				std::thread::spawn(move || {
 					let _ = tx.send(prepare(&snapshot.0, &operation));
@@ -262,7 +262,7 @@ fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<A
 			} else {
 				let path = target.path.clone();
 				let operation = op.clone();
-				let (tx, rx) = kanal::bounded(1);
+				let (tx, rx) = crossbeam_channel::bounded(1);
 				receiver = Some(rx);
 				std::thread::spawn(move || {
 					let _ = tx.send(on_disk(&path, &operation));

@@ -16,7 +16,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use kanal::Receiver;
+use crossbeam_channel::Receiver;
 use serde_json::{Value, json};
 use stencil_term::Config;
 use stencil_tern::{
@@ -170,7 +170,7 @@ impl Feed {
 			.spawn()
 			.expect("tern events runs");
 		let stdout = child.stdout.take().expect("its output");
-		let (tx, lines) = kanal::unbounded();
+		let (tx, lines) = crossbeam_channel::unbounded();
 		thread::spawn(move || {
 			for line in BufReader::new(stdout).lines().map_while(Result::ok) {
 				let event = serde_json::from_str(&line).expect("each line is a JSON event");
@@ -599,7 +599,7 @@ fn a_view_answers_waiting_opens_with_a_daemon_attached_before_or_after_it() {
 			})
 			.to_string(),
 		);
-		let (send, replies) = kanal::unbounded();
+		let (send, replies) = crossbeam_channel::unbounded();
 		let reader = thread::spawn(move || {
 			while let Some(reply) = call.recv() {
 				let reply: Value = serde_json::from_str(&reply).expect("an open reply is JSON");
@@ -649,15 +649,16 @@ fn a_view_answers_waiting_opens_with_a_daemon_attached_before_or_after_it() {
 			thread::sleep(Duration::from_millis(20));
 		}
 		assert!(
-			replies
-				.try_recv()
-				.expect("the relay is listening")
-				.is_none(),
-			"one file is open"
+			matches!(replies.try_recv(), Err(crossbeam_channel::TryRecvError::Empty)),
+			"one file is open while the relay listens"
 		);
 		app.session.close_pane(first);
-		let closed = view_until(&mut app, "the closed reply", |_| {
-			replies.try_recv().expect("the relay answers")
+		let closed = view_until(&mut app, "the closed reply", |_| match replies.try_recv() {
+			Ok(reply) => Some(reply),
+			Err(error) => {
+				assert!(error.is_empty(), "the relay answers: {error}");
+				None
+			},
 		});
 		assert_eq!(closed, json!({"reply": "closed", "discarded": false}));
 		reader.join().expect("the relay reader finished");

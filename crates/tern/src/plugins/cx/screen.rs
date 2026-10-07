@@ -40,7 +40,7 @@ impl UserData for ScreenCx<'_> {
 		methods.add_method("displays", |lua, cx, (): ()| {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			{
-				let (tx, rx) = kanal::unbounded();
+				let (tx, rx) = crossbeam_channel::unbounded();
 				std::thread::Builder::new()
 					.name(String::from("screen-displays"))
 					.spawn(move || {
@@ -69,8 +69,8 @@ impl UserData for ScreenCx<'_> {
 					"screen displays",
 					Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
 					Box::new(move |_, _| match rx.try_recv() {
-						Ok(Some(result)) => Some(result),
-						Ok(None) => None,
+						Ok(result) => Some(result),
+						Err(crossbeam_channel::TryRecvError::Empty) => None,
 						Err(error) => Some(Err(error.to_string())),
 					}),
 				)

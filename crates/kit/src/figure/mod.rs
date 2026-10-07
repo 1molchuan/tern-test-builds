@@ -170,17 +170,17 @@ fn run(job: Job, db: &Arc<fontdb::Database>) -> Done {
 #[cfg(not(target_arch = "wasm32"))]
 struct Worker {
 	/// Requests to the worker.
-	jobs: kanal::Sender<Job>,
+	jobs: crossbeam_channel::Sender<Job>,
 	/// Finished jobs from the worker.
-	done: kanal::Receiver<Done>,
+	done: crossbeam_channel::Receiver<Done>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Worker {
 	/// Starts the worker thread.
 	fn spawn() -> Self {
-		let (jobs, requests) = kanal::unbounded::<Job>();
-		let (finished, done) = kanal::unbounded();
+		let (jobs, requests) = crossbeam_channel::unbounded::<Job>();
+		let (finished, done) = crossbeam_channel::unbounded();
 		thread::Builder::new()
 			.name("stencil-figures".to_owned())
 			.spawn(move || {
@@ -207,7 +207,7 @@ impl Worker {
 		if block {
 			self.done.recv().ok()
 		} else {
-			self.done.try_recv().ok().flatten()
+			self.done.try_recv().ok()
 		}
 	}
 }

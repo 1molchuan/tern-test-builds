@@ -366,7 +366,7 @@ enum Kind {
 /// A running kernel process.
 pub struct Kernel {
 	shared:   Arc<Shared>,
-	requests: Option<kanal::Sender<Vec<u8>>>,
+	requests: Option<crossbeam_channel::Sender<Vec<u8>>>,
 	pid:      u32,
 	next:     RequestId,
 	status:   Status,
@@ -414,8 +414,8 @@ impl Kernel {
 			closing: AtomicBool::new(false),
 			wake,
 		});
-		let (requests, outbox) = kanal::unbounded::<Vec<u8>>();
-		let (stderr_done, stderr_closed) = kanal::bounded::<()>(1);
+		let (requests, outbox) = crossbeam_channel::unbounded::<Vec<u8>>();
+		let (stderr_done, stderr_closed) = crossbeam_channel::bounded::<()>(1);
 		let spawned = spawn("notebook-kernel-writer", move || {
 			let mut stdin = stdin;
 			while let Ok(bytes) = outbox.recv() {
@@ -764,7 +764,11 @@ fn keep_tail(mut stderr: ChildStderr, shared: &Shared) {
 
 /// Turns the kernel's stdout into events until it closes, then reports the
 /// exit unless it was asked for.
-fn read_events(stdout: ChildStdout, shared: &Shared, stderr_closed: &kanal::Receiver<()>) {
+fn read_events(
+	stdout: ChildStdout,
+	shared: &Shared,
+	stderr_closed: &crossbeam_channel::Receiver<()>,
+) {
 	let mut reader = BufReader::new(stdout);
 	let mut line = Vec::new();
 	loop {

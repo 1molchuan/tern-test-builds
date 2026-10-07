@@ -7,7 +7,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use kanal::Receiver;
+use crossbeam_channel::{Receiver, TryRecvError};
 
 use super::{Event, Kind, Pump, files, tree};
 
@@ -41,7 +41,7 @@ impl Drop for Scratch {
 
 /// A sink feeding a channel, with its receiving end.
 fn channel() -> (super::Sink, Receiver<(Instant, Vec<Event>)>) {
-	let (send, receive) = kanal::unbounded();
+	let (send, receive) = crossbeam_channel::unbounded();
 	(Box::new(move |events| drop(send.send((Instant::now(), events)))), receive)
 }
 
@@ -67,7 +67,7 @@ fn expect(events: &Receiver<(Instant, Vec<Event>)>, wanted: &Event) {
 /// Drops pending batches (setup noise).
 fn settle(events: &Receiver<(Instant, Vec<Event>)>) {
 	thread::sleep(LATENCY * 4);
-	while let Ok(Some(_)) = events.try_recv() {}
+	while events.try_recv().is_ok() {}
 }
 
 #[test]
@@ -133,7 +133,7 @@ fn file_watch_follows_writes_atomic_saves_and_removal() {
 	settle(&events);
 	fs::write(&path, "unwatched").unwrap();
 	thread::sleep(LATENCY * 6);
-	assert!(matches!(events.try_recv(), Ok(None)), "an unwatched file reported");
+	assert!(matches!(events.try_recv(), Err(TryRecvError::Empty)), "an unwatched file reported");
 }
 
 #[test]
@@ -155,8 +155,8 @@ fn dropped_watches_never_call_the_sink() {
 	fs::write(scratch.0.join("new.txt"), "x").unwrap();
 	thread::sleep(LATENCY * 6);
 	// Nothing arrived, and the sinks are gone (their senders dropped).
-	assert!(tree_events.try_recv().is_err());
-	assert!(file_events.try_recv().is_err());
+	assert!(matches!(tree_events.try_recv(), Err(TryRecvError::Disconnected)));
+	assert!(matches!(file_events.try_recv(), Err(TryRecvError::Disconnected)));
 }
 
 #[test]
@@ -193,7 +193,7 @@ fn pump_delivers_at_most_once_per_latency() {
 	}
 	drop(pump);
 	let mut times: Vec<Instant> = Vec::new();
-	while let Ok(Some((at, _))) = events.try_recv() {
+	while let Ok((at, _)) = events.try_recv() {
 		times.push(at);
 	}
 	assert!(times.len() >= 2, "{} batches", times.len());

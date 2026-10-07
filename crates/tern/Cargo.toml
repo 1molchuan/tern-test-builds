@@ -11,7 +11,7 @@ name = "tern"
 path = "src/main.rs"
 
 [dependencies]
-kanal.workspace = true
+crossbeam-channel.workspace = true
 # The daemon protocol: its messages (`src/pb.rs`, generated from
 # `proto/*.proto`) and their payloads as slices of the frame they came in.
 bytes.workspace = true

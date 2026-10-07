@@ -2,7 +2,7 @@
 //! installs Tern on it, connects, uploads the job and runs
 //! `tern kickoff apply` there, reporting each [`Step`] and ending in
 //! [`Event::Ready`], [`Event::Failed`] or [`Event::Canceled`] (the
-//! [`crate::update::Updater`] pattern: a kanal channel of events and a
+//! [`crate::update::Updater`] pattern: a crossbeam channel of events and a
 //! wake).
 //!
 //! The job owns the machine it created until the window takes it over at
@@ -24,7 +24,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use kanal::{Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender};
 use stencil_term::CaptureFormat;
 use stencil_window::Wake;
 
@@ -172,7 +172,7 @@ impl Job {
 	pub fn start(order: Order, access: Access, wake: Wake) -> io::Result<Self> {
 		let name = project_name(&order.root);
 		let cancel = Arc::new(AtomicBool::new(false));
-		let (tx, events) = kanal::unbounded();
+		let (tx, events) = crossbeam_channel::unbounded();
 		let (flag, project) = (Arc::clone(&cancel), name.clone());
 		thread::Builder::new()
 			.name(String::from("tern-kickoff"))
@@ -194,7 +194,7 @@ impl Job {
 	/// The events reported since the last poll.
 	pub fn poll(&self) -> Vec<Event> {
 		let mut events = Vec::new();
-		while let Ok(Some(event)) = self.events.try_recv() {
+		while let Ok(event) = self.events.try_recv() {
 			events.push(event);
 		}
 		events

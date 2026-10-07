@@ -168,9 +168,9 @@ pub struct Save {
 /// The worker pool.
 struct Pool {
 	/// Jobs out.
-	jobs:    kanal::Sender<Job>,
+	jobs:    crossbeam_channel::Sender<Job>,
 	/// Results in.
-	results: kanal::Receiver<Done>,
+	results: crossbeam_channel::Receiver<Done>,
 }
 
 /// The cache's state.
@@ -207,7 +207,7 @@ impl Images {
 			return false;
 		};
 		let mut done = Vec::new();
-		while let Ok(Some(d)) = pool.results.try_recv() {
+		while let Ok(d) = pool.results.try_recv() {
 			done.push(d);
 		}
 		if done.is_empty() {
@@ -449,8 +449,8 @@ fn upload(ui: &mut Ui<Tern>, entry: &mut Entry) {
 
 /// Starts the worker threads: they take jobs until the cache is dropped.
 fn spawn(wake: Option<Wake>) -> Pool {
-	let (jobs, inbox) = kanal::unbounded::<Job>();
-	let (outbox, results) = kanal::unbounded::<Done>();
+	let (jobs, inbox) = crossbeam_channel::unbounded::<Job>();
+	let (outbox, results) = crossbeam_channel::unbounded::<Done>();
 	let workers = std::thread::available_parallelism()
 		.map_or(1, |n| n.get().saturating_sub(1))
 		.clamp(1, MAX_WORKERS);

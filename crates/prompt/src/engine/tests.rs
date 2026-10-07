@@ -85,8 +85,8 @@ impl Gate {
 }
 
 /// An engine over `catalog` whose wakes arrive on the returned receiver.
-fn engine(catalog: Vec<&'static dyn Segment>) -> (Engine, kanal::Receiver<()>) {
-	let (tx, rx) = kanal::unbounded();
+fn engine(catalog: Vec<&'static dyn Segment>) -> (Engine, crossbeam_channel::Receiver<()>) {
+	let (tx, rx) = crossbeam_channel::unbounded();
 	let engine = Engine::with_catalog(
 		catalog,
 		move || {
@@ -102,7 +102,7 @@ fn engine(catalog: Vec<&'static dyn Segment>) -> (Engine, kanal::Receiver<()>) {
 /// value of `pane` is appended to `seen`.
 fn wait_for(
 	engine: &Engine,
-	wakes: &kanal::Receiver<()>,
+	wakes: &crossbeam_channel::Receiver<()>,
 	pane: u64,
 	seen: &mut Vec<Arc<Values>>,
 	pred: impl Fn(&Values) -> bool,

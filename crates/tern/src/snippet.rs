@@ -24,7 +24,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use kanal::{Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use stencil_surface::Shell;
 use stencil_window::Wake;
@@ -118,7 +118,7 @@ impl Snippet {
 	/// [`start`](Self::start) with its environment from `resolve`.
 	fn start_with(shell: Shell, code: String, cwd: PathBuf, wake: Wake, resolve: Resolve) -> Self {
 		let group = Arc::new(Mutex::new(Group::default()));
-		let (tx, reports) = kanal::bounded(QUEUE);
+		let (tx, reports) = crossbeam_channel::bounded(QUEUE);
 		let (shared, failed, woken) = (Arc::clone(&group), tx.clone(), Arc::clone(&wake));
 		let worker = thread::Builder::new()
 			.name(String::from("tern-snippet"))
@@ -162,7 +162,7 @@ impl Snippet {
 	/// without waiting.
 	pub fn drain(&self) -> Drained {
 		let mut drained = Drained::default();
-		while let Ok(Some(report)) = self.reports.try_recv() {
+		while let Ok(report) = self.reports.try_recv() {
 			match report {
 				Report::Output(bytes) => drained.output.extend_from_slice(&bytes),
 				Report::End(end) => drained.end = Some(end),

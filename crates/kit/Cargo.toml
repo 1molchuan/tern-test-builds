@@ -8,7 +8,7 @@ authors.workspace = true
 
 [dependencies]
 bevy_mikktspace.workspace = true
-kanal.workspace = true
+crossbeam-channel.workspace = true
 bytemuck.workspace = true
 resvg.workspace = true
 rustc-hash.workspace = true

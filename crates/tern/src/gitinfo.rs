@@ -27,7 +27,7 @@ use std::{
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-use kanal::{ReceiveErrorTimeout, Receiver, Sender};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 pub use stencil_vcs::WorktreeSummary as Summary;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::Wake;
@@ -212,8 +212,8 @@ impl GitInfo {
 		if self.tx.is_some() {
 			return;
 		}
-		let (tx, asks) = kanal::unbounded();
-		let (results, rx) = kanal::unbounded();
+		let (tx, asks) = crossbeam_channel::unbounded();
+		let (results, rx) = crossbeam_channel::unbounded();
 		let spawned = std::thread::Builder::new()
 			.name(String::from("tern-git"))
 			.spawn(move || work(&asks, &results, &wake));
@@ -317,7 +317,7 @@ impl GitInfo {
 			return false;
 		};
 		let mut changed = false;
-		while let Ok(Some((dir, checkout))) = rx.try_recv() {
+		while let Ok((dir, checkout)) = rx.try_recv() {
 			changed |= self.known.get(&dir).map(|entry| &entry.checkout) != Some(&checkout);
 			self
 				.known
@@ -337,8 +337,8 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake) {
 		let mut due: Vec<PathBuf> = Vec::new();
 		let first = match asks.recv_timeout(next.saturating_duration_since(Instant::now())) {
 			Ok(ask) => Some(ask),
-			Err(ReceiveErrorTimeout::Timeout) => None,
-			Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => return,
+			Err(RecvTimeoutError::Timeout) => None,
+			Err(RecvTimeoutError::Disconnected) => return,
 		};
 		if first.is_none() {
 			due.clone_from(&reads.watched);
@@ -346,7 +346,7 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake) {
 		}
 		// Whatever queued up meanwhile joins this round.
 		let mut queued: Vec<Ask> = first.into_iter().collect();
-		while let Ok(Some(ask)) = asks.try_recv() {
+		while let Ok(ask) = asks.try_recv() {
 			queued.push(ask);
 		}
 		let mut sent = false;

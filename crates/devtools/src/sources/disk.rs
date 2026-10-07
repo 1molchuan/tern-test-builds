@@ -22,14 +22,14 @@ pub type Found = (String, Option<PathBuf>);
 /// Looks sheets up on worker threads.
 pub struct Finder {
 	/// Where workers answer.
-	tx: kanal::Sender<Found>,
+	tx: crossbeam_channel::Sender<Found>,
 	/// Answers not yet taken.
-	rx: kanal::Receiver<Found>,
+	rx: crossbeam_channel::Receiver<Found>,
 }
 
 impl Default for Finder {
 	fn default() -> Self {
-		let (tx, rx) = kanal::unbounded();
+		let (tx, rx) = crossbeam_channel::unbounded();
 		Self { tx, rx }
 	}
 }
@@ -60,7 +60,7 @@ impl Finder {
 	/// Answers that arrived.
 	pub fn drain(&self) -> Vec<Found> {
 		let mut out = Vec::new();
-		while let Ok(Some(found)) = self.rx.try_recv() {
+		while let Ok(found) = self.rx.try_recv() {
 			out.push(found);
 		}
 		out

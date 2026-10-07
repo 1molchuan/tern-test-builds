@@ -15,7 +15,7 @@ use std::{io::Read as _, path::Path};
 use std::{path::PathBuf, rc::Rc};
 
 #[cfg(not(target_arch = "wasm32"))]
-use kanal::Receiver;
+use crossbeam_channel::Receiver;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_image::{Format, Limits, PixelRect, PremulBitmap};
 #[cfg(not(target_arch = "wasm32"))]
@@ -124,7 +124,7 @@ pub fn sync(app: &mut Tern) {
 	#[cfg(not(target_arch = "wasm32"))]
 	{
 		app.picture.loading = wanted.clone().map(|source| {
-			let (tx, rx) = kanal::unbounded();
+			let (tx, rx) = crossbeam_channel::unbounded();
 			let wake = app.picture.wake.clone();
 			std::thread::Builder::new()
 				.name(String::from("stencil-account-picture"))
@@ -160,8 +160,8 @@ pub fn poll(app: &mut Tern) {
 		return;
 	};
 	let levels = match rx.try_recv() {
-		Ok(Some(levels)) => levels,
-		Ok(None) => return,
+		Ok(levels) => levels,
+		Err(crossbeam_channel::TryRecvError::Empty) => return,
 		Err(error) => {
 			tracing::warn!(error = %error, "account picture worker disconnected");
 			None

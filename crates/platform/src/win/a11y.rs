@@ -14,7 +14,7 @@ use accesskit::{
 	ActionHandler, ActionRequest, ActivationHandler, Affine, Node, NodeId, TreeId, TreeUpdate,
 };
 use accesskit_windows::Adapter;
-use kanal::{Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender};
 use windows_sys::Win32::{
 	Foundation::{HWND, LPARAM, LRESULT, WPARAM},
 	UI::WindowsAndMessaging::PostMessageW,
@@ -64,7 +64,7 @@ impl Accessibility {
 	/// Must run outside `WM_GETOBJECT`: the adapter initializes UI
 	/// Automation first.
 	pub fn attach(&self, hwnd: HWND, focused: bool) {
-		let (sender, receiver) = kanal::unbounded();
+		let (sender, receiver) = crossbeam_channel::unbounded();
 		let _ = self.actions.set(receiver);
 		let forward = Forward { hwnd: hwnd as isize, sender };
 		let adapter = Adapter::new(accesskit_windows::HWND(hwnd), focused, forward);
@@ -110,7 +110,7 @@ impl Accessibility {
 
 	/// The next action request forwarded from UI Automation, if any.
 	pub fn next_action(&self) -> Option<ActionRequest> {
-		self.actions.get()?.try_recv().ok().flatten()
+		self.actions.get()?.try_recv().ok()
 	}
 
 	/// Applies the app's `update` (bounds in view points) at `scale` device

@@ -17,7 +17,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use kanal::Sender;
+use crossbeam_channel::Sender;
 use noq::{RecvStream, SendStream};
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
@@ -385,7 +385,7 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 	let (pinned, seen) = (link.pinned.clone(), Arc::clone(&link.seen));
 	let (tx, rx) = mpsc::unbounded_channel();
 	let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt: Arc::clone(&link.rtt) })));
-	let (first_tx, first_rx) = kanal::bounded(1);
+	let (first_tx, first_rx) = crossbeam_channel::bounded(1);
 	let weak = Arc::downgrade(&shared);
 	std::thread::Builder::new()
 		.name(format!("tern-remote-{}", spec.name()))

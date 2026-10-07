@@ -459,7 +459,7 @@ pub struct RepoSession {
 	/// Operations in flight.
 	pub running:         Vec<Pending>,
 	/// Completion listeners for operations requested by automation.
-	observers:           Vec<(u64, kanal::Sender<Result<String, String>>)>,
+	observers:           Vec<(u64, crossbeam_channel::Sender<Result<String, String>>)>,
 	/// LFS / sparse / gitflow state (Preferences › Repository).
 	pub prefs:           Option<RepoPrefs>,
 	/// The AI answer shown in the inspector.
@@ -1880,11 +1880,11 @@ impl RepoSession {
 	pub fn run_observed(
 		&mut self,
 		op: Op,
-	) -> Result<kanal::Receiver<Result<String, String>>, String> {
+	) -> Result<crossbeam_channel::Receiver<Result<String, String>>, String> {
 		if !self.ready {
 			return Err(String::from("the repository is still loading"));
 		}
-		let (sender, receiver) = kanal::unbounded();
+		let (sender, receiver) = crossbeam_channel::unbounded();
 		let ticket = self.submit(op);
 		self.observers.push((ticket, sender));
 		Ok(receiver)
@@ -2307,7 +2307,7 @@ mod tests {
 				assert!(start.elapsed() < Duration::from_secs(15), "no snapshot was read");
 				std::thread::sleep(Duration::from_millis(5));
 			}
-			let (wake, wakes) = kanal::unbounded();
+			let (wake, wakes) = crossbeam_channel::unbounded();
 			waker.set(move || {
 				let _ = wake.send(());
 			});

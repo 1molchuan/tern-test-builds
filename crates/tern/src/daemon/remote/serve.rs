@@ -2717,7 +2717,7 @@ mod tests {
 			install: Some(install.clone()),
 			restart: Restart::default(),
 		});
-		let (bound, addr) = kanal::bounded(1);
+		let (bound, addr) = crossbeam_channel::bounded(1);
 		let served = Arc::clone(&server);
 		let config = tls::server_config(&host, IDLE).expect("config");
 		std::thread::spawn(move || {

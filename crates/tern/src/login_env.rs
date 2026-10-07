@@ -439,7 +439,7 @@ fn login_vars(
 			tracing::warn!(error = %error, "cannot start login environment capture");
 		})
 		.ok()?;
-	let (tx, rx) = kanal::bounded(1);
+	let (tx, rx) = crossbeam_channel::bounded(1);
 	let reader = child.stdout.take().map(|mut stdout| {
 		thread::Builder::new()
 			.name("tern-login-path".into())

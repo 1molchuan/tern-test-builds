@@ -7,7 +7,7 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
-kanal.workspace = true
+crossbeam-channel.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 # Exact float parsing: metadata floats are written back in Python's shortest

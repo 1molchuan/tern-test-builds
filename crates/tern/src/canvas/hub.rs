@@ -72,7 +72,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use kanal::{ReceiveErrorTimeout, Receiver, Sender};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use parking_lot::Mutex;
 use stencil_canvas::model::{AssetId, Change, Records};
 
@@ -303,7 +303,7 @@ impl Hub {
 	/// # Errors
 	/// When its threads cannot start.
 	pub fn start_with(journals: Option<PathBuf>, tuning: Tuning) -> io::Result<Self> {
-		let (tx, rx) = kanal::unbounded();
+		let (tx, rx) = crossbeam_channel::unbounded();
 		let worker = Worker::start()?;
 		let back = tx.clone();
 		let root = Root::new(journals.as_deref());
@@ -341,17 +341,15 @@ impl Hub {
 	/// When a change made before the call may not be on disk: a save failed,
 	/// the saves took too long, or the hub is not running.
 	pub fn flush(&self) -> Result<(), FlushError> {
-		let (done, wait) = kanal::bounded(1);
+		let (done, wait) = crossbeam_channel::bounded(1);
 		self
 			.tx
 			.send(Msg::Flush(done))
 			.map_err(|_| FlushError::Stopped)?;
 		let result = match wait.recv_timeout(self.flush_wait) {
 			Ok(result) => result,
-			Err(ReceiveErrorTimeout::Timeout) => Err(FlushError::Timeout(self.flush_wait)),
-			Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => {
-				Err(FlushError::Stopped)
-			},
+			Err(RecvTimeoutError::Timeout) => Err(FlushError::Timeout(self.flush_wait)),
+			Err(RecvTimeoutError::Disconnected) => Err(FlushError::Stopped),
 		};
 		if let Err(error) = &result {
 			tracing::error!(error = %error, "canvas hub flush did not save everything");
@@ -363,8 +361,8 @@ impl Hub {
 	/// the returned sender drops; the receiver hears when it holds.
 	#[cfg(test)]
 	pub(super) fn hold_disk(&self) -> (Sender<()>, Receiver<()>) {
-		let (release, held) = kanal::bounded(0);
-		let (holding, started) = kanal::unbounded();
+		let (release, held) = crossbeam_channel::bounded(0);
+		let (holding, started) = crossbeam_channel::unbounded();
 		let _ = self.tx.send(Msg::Hold(held, holding));
 		(release, started)
 	}
@@ -424,7 +422,7 @@ struct Worker {
 impl Worker {
 	/// Starts the thread.
 	fn start() -> io::Result<Self> {
-		let (tx, rx) = kanal::unbounded::<Job>();
+		let (tx, rx) = crossbeam_channel::unbounded::<Job>();
 		let thread = thread::Builder::new()
 			.name("tern-canvas-disk".into())
 			.spawn(move || {
@@ -589,11 +587,11 @@ impl State {
 				.next_deadline()
 				.map_or(Duration::from_secs(3600), |at| at.saturating_duration_since(Instant::now()));
 			match rx.recv_timeout(timeout) {
-				Ok(Msg::Stop) | Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => {
+				Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => {
 					break;
 				},
 				Ok(msg) => self.handle(msg),
-				Err(ReceiveErrorTimeout::Timeout) => {},
+				Err(RecvTimeoutError::Timeout) => {},
 			}
 			self.timers();
 		}

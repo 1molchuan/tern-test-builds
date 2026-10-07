@@ -87,25 +87,28 @@ impl Clipboard {
 /// The chores thread.
 pub struct Chores {
 	/// Its queue.
-	tx:     kanal::Sender<Chore>,
+	tx:     crossbeam_channel::Sender<Chore>,
+	/// Stops the thread, queued chores left undone.
+	stop:   crossbeam_channel::Sender<()>,
 	/// The thread.
 	thread: Option<JoinHandle<()>>,
 }
 
 impl Chores {
 	/// Starts the thread for `session`: it reads `rx` (fed through `tx` and
-	/// by the signal thread) until the queue closes.
+	/// by the signal thread) until the chores drop.
 	pub fn start(
 		conn: Connection,
 		session: OwnedObjectPath,
 		clipboard: Option<Arc<Clipboard>>,
-		tx: kanal::Sender<Chore>,
-		rx: kanal::Receiver<Chore>,
+		tx: crossbeam_channel::Sender<Chore>,
+		rx: crossbeam_channel::Receiver<Chore>,
 	) -> io::Result<Self> {
+		let (stop, stopped) = crossbeam_channel::bounded(1);
 		let thread = std::thread::Builder::new()
 			.name("stencil-screen-chores".to_owned())
-			.spawn(move || run(&conn, &session, clipboard.as_deref(), &rx))?;
-		Ok(Self { tx, thread: Some(thread) })
+			.spawn(move || run(&conn, &session, clipboard.as_deref(), &rx, &stopped))?;
+		Ok(Self { tx, stop, thread: Some(thread) })
 	}
 
 	/// A pixel scroll went out: the scroll ends after a pause.
@@ -116,36 +119,37 @@ impl Chores {
 
 impl Drop for Chores {
 	fn drop(&mut self) {
-		let _ = self.tx.close();
+		let _ = self.stop.send(());
 		if let Some(thread) = self.thread.take() {
 			let _ = thread.join();
 		}
 	}
 }
 
-/// The thread's loop.
+/// The thread's loop, until `stopped` says so.
 fn run(
 	conn: &Connection,
 	session: &OwnedObjectPath,
 	clipboard: Option<&Clipboard>,
-	rx: &kanal::Receiver<Chore>,
+	rx: &crossbeam_channel::Receiver<Chore>,
+	stopped: &crossbeam_channel::Receiver<()>,
 ) {
 	let started = Instant::now();
 	let mut scroll_end: Option<Instant> = None;
 	loop {
-		let chore = match scroll_end {
-			None => rx.recv().ok(),
-			Some(due) => match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
-				Ok(chore) => Some(chore),
-				Err(kanal::ReceiveErrorTimeout::Timeout) => {
-					scroll_end = None;
-					end_scroll(conn, session);
-					continue;
-				},
-				Err(_) => None,
+		let scroll_due = scroll_end.map_or_else(crossbeam_channel::never, crossbeam_channel::at);
+		let chore = crossbeam_channel::select_biased! {
+			recv(stopped) -> _ => break,
+			recv(rx) -> chore => match chore {
+				Ok(chore) => chore,
+				Err(_) => break,
+			},
+			recv(scroll_due) -> _ => {
+				scroll_end = None;
+				end_scroll(conn, session);
+				continue;
 			},
 		};
-		let Some(chore) = chore else { break };
 		match chore {
 			Chore::Scrolled => scroll_end = Some(Instant::now() + SCROLL_END),
 			Chore::Owner { types, own } => {

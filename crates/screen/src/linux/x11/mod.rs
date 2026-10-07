@@ -101,7 +101,7 @@ pub fn open(display: &Display, sink: Sink) -> Result<Box<dyn Source>, Failure> {
 			format!("The display {} is no longer connected", display.id),
 		));
 	};
-	let (requests, inbox) = kanal::unbounded();
+	let (requests, inbox) = crossbeam_channel::unbounded();
 	let shared = Arc::new(Shared {
 		stop: AtomicBool::new(false),
 		waker: Waker::new()?,
@@ -370,7 +370,7 @@ struct Shared {
 	/// Clipboard text that changed since the session last asked.
 	clipboard: Mutex<Option<String>>,
 	/// Clipboard text to own, from [`Source::set_clipboard`].
-	inbox:     kanal::Receiver<SetClipboard>,
+	inbox:     crossbeam_channel::Receiver<SetClipboard>,
 }
 
 /// A request to own the clipboard with `text`.
@@ -378,7 +378,7 @@ struct SetClipboard {
 	/// The text.
 	text: String,
 	/// Where the event thread answers.
-	done: kanal::Sender<Result<(), Failure>>,
+	done: crossbeam_channel::Sender<Result<(), Failure>>,
 }
 
 /// An eventfd that wakes the event thread out of `poll`.
@@ -424,7 +424,7 @@ struct X11Source {
 	/// What the event thread shares.
 	shared:   Arc<Shared>,
 	/// Clipboard text for the event thread to own.
-	requests: kanal::Sender<SetClipboard>,
+	requests: crossbeam_channel::Sender<SetClipboard>,
 }
 
 impl Source for X11Source {
@@ -453,7 +453,7 @@ impl Source for X11Source {
 	}
 
 	fn set_clipboard(&mut self, text: &str) -> Result<(), Failure> {
-		let (done, answer) = kanal::bounded(1);
+		let (done, answer) = crossbeam_channel::bounded(1);
 		let stopped = || Failure::new(FailureKind::Other, "Screen capture stopped");
 		self
 			.requests

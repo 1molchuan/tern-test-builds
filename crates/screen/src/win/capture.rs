@@ -231,7 +231,7 @@ pub fn subscribe(id: &str, sink: Sink) -> Result<Subscription, Failure> {
 		area:     Mutex::new(area),
 		thread:   Mutex::new(None),
 	});
-	let (ready, started) = kanal::bounded(1);
+	let (ready, started) = crossbeam_channel::bounded(1);
 	let thread = thread::Builder::new()
 		.name("stencil-screen-dxgi".into())
 		.spawn({
@@ -364,7 +364,7 @@ struct Loop {
 	/// What it captures for.
 	capture:    Arc<Capture>,
 	/// Answers [`subscribe`] once the first duplication worked or failed.
-	ready:      Option<kanal::Sender<Result<(), Failure>>>,
+	ready:      Option<crossbeam_channel::Sender<Result<(), Failure>>>,
 	/// The input desktop the thread is attached to.
 	desktop:    InputDesktop,
 	/// The output's duplication, while it works.
@@ -387,7 +387,7 @@ struct Loop {
 
 impl Loop {
 	/// The state of a new thread for `capture`.
-	fn new(capture: Arc<Capture>, ready: kanal::Sender<Result<(), Failure>>) -> Self {
+	fn new(capture: Arc<Capture>, ready: crossbeam_channel::Sender<Result<(), Failure>>) -> Self {
 		Self {
 			capture,
 			ready: Some(ready),

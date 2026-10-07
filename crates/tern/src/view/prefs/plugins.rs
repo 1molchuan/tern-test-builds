@@ -16,7 +16,7 @@ pub struct Install {
 	/// What the Install… field holds.
 	source:  String,
 	/// The running install's outcome, once it ends.
-	running: Option<kanal::Receiver<Result<crate::plugins::cli::Added, String>>>,
+	running: Option<crossbeam_channel::Receiver<Result<crate::plugins::cli::Added, String>>>,
 }
 
 /// How bad `status` is: Ready < Disabled < Failed.
@@ -234,7 +234,7 @@ fn install(app: &mut Tern) {
 	if source.is_empty() || app.prefs.install.running.is_some() {
 		return;
 	}
-	let (tx, rx) = kanal::bounded(1);
+	let (tx, rx) = crossbeam_channel::bounded(1);
 	let wake = app.session.waker();
 	std::thread::spawn(move || {
 		let result = crate::plugins::cli::install(&source, false).map_err(|e| e.to_string());
@@ -256,8 +256,8 @@ pub fn poll(app: &mut Tern) {
 		return;
 	};
 	let result = match rx.try_recv() {
-		Ok(Some(result)) => result,
-		Ok(None) => return,
+		Ok(result) => result,
+		Err(crossbeam_channel::TryRecvError::Empty) => return,
 		Err(_) => Err(String::from("the install stopped")),
 	};
 	app.prefs.install.running = None;

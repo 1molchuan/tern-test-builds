@@ -8,7 +8,7 @@
 
 use std::{io, time::Duration};
 
-use kanal::{ReceiveErrorTimeout, Receiver, Sender};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use stencil_window::Wake;
 
 use super::cloud::{Client, Machine};
@@ -44,8 +44,8 @@ impl Keeper {
 	/// # Errors
 	/// The thread could not start.
 	pub fn start(access: Access, wake: Wake) -> io::Result<Self> {
-		let (jobs, rx) = kanal::unbounded();
-		let (tx, lists) = kanal::unbounded();
+		let (jobs, rx) = crossbeam_channel::unbounded();
+		let (tx, lists) = crossbeam_channel::unbounded();
 		std::thread::Builder::new()
 			.name(String::from("tern-cloud-keeper"))
 			.spawn(move || run(&Client::new(access), &rx, &tx, &wake))?;
@@ -71,7 +71,7 @@ impl Keeper {
 	/// The newest list reported since the last poll.
 	pub fn poll(&self) -> Option<Vec<Machine>> {
 		let mut latest = None;
-		while let Ok(Some(list)) = self.lists.try_recv() {
+		while let Ok(list) = self.lists.try_recv() {
 			latest = Some(list);
 		}
 		latest
@@ -103,8 +103,8 @@ fn run(cloud: &Client, jobs: &Receiver<Job>, lists: &Sender<Vec<Machine>>, wake:
 					tracing::debug!(machine = %id, error = %e, "cloud release failed");
 				}
 			},
-			Ok(Job::Refresh) | Err(ReceiveErrorTimeout::Timeout) => {},
-			Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => return,
+			Ok(Job::Refresh) | Err(RecvTimeoutError::Timeout) => {},
+			Err(RecvTimeoutError::Disconnected) => return,
 		}
 	}
 }

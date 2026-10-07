@@ -99,7 +99,7 @@ struct Process {
 /// A child's requests in flight and how it stands.
 struct Inbox {
 	/// Requests awaiting their answer, by id.
-	waiting: HashMap<u64, kanal::Sender<Answer>>,
+	waiting: HashMap<u64, crossbeam_channel::Sender<Answer>>,
 	/// Why the child's output ended; `Some` once it has.
 	ended:   Option<String>,
 	/// Whether it printed its ready line.
@@ -127,7 +127,7 @@ impl Omp {
 		let id = self.0.next.fetch_add(1, Ordering::Relaxed);
 		let mut line = json!({ "id": id, "path": path, "body": body }).to_string();
 		line.push('\n');
-		let (sender, answer) = kanal::bounded(1);
+		let (sender, answer) = crossbeam_channel::bounded(1);
 		let inbox = {
 			let mut slot = self.0.process.lock();
 			if slot

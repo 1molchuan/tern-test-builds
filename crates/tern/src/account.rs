@@ -51,7 +51,7 @@ use std::{
 	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use kanal::{Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -1000,7 +1000,7 @@ impl Access {
 	/// or no answer within `timeout` (a sign-in holds the worker while the
 	/// browser is out).
 	pub fn token(&self, timeout: Duration) -> Result<String, String> {
-		let (tx, rx) = kanal::unbounded();
+		let (tx, rx) = crossbeam_channel::unbounded();
 		self
 			.0
 			.send(Job::Token(tx))
@@ -1012,7 +1012,7 @@ impl Access {
 	/// An `Access` whose worker answers every request with `token`.
 	#[cfg(test)]
 	pub(crate) fn fixed(token: &str) -> Self {
-		let (jobs, rx) = kanal::unbounded();
+		let (jobs, rx) = crossbeam_channel::unbounded();
 		let token = token.to_owned();
 		std::thread::spawn(move || {
 			while let Ok(job) = rx.recv() {
@@ -1042,8 +1042,8 @@ impl Worker {
 	/// # Errors
 	/// The thread could not start.
 	pub fn start(secrets: Secrets, wake: Wake) -> io::Result<Self> {
-		let (jobs, rx) = kanal::unbounded();
-		let (tx, events) = kanal::unbounded();
+		let (jobs, rx) = crossbeam_channel::unbounded();
+		let (tx, events) = crossbeam_channel::unbounded();
 		std::thread::Builder::new()
 			.name(String::from("tern-account"))
 			.spawn(move || work(&rx, &tx, &secrets, &wake))?;
@@ -1074,7 +1074,7 @@ impl Worker {
 	/// The events since the last poll.
 	pub fn poll(&self) -> Vec<Event> {
 		let mut events = Vec::new();
-		while let Ok(Some(event)) = self.events.try_recv() {
+		while let Ok(event) = self.events.try_recv() {
 			events.push(event);
 		}
 		events
