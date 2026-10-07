@@ -78,11 +78,16 @@ impl Screen {
 	/// When the bytes are not a screen snapshot.
 	pub fn restore(bytes: &[u8], config: Config) -> Result<Self, Corrupt> {
 		let _span = tracing::debug_span!("screen_restore", bytes = bytes.len()).entered();
-		if bytes.starts_with(snapshot_legacy::SCREEN_MAGIC) {
-			return snapshot_legacy::screen_v5(bytes, config);
+		let mut screen = if bytes.starts_with(snapshot_legacy::SCREEN_MAGIC) {
+			snapshot_legacy::screen_v5(bytes, config)?
+		} else {
+			Self::from_message(pb::Screen::decode(bytes).map_err(|_| Corrupt)?, config)?
+		};
+		// Saved inside a synchronized update: the update holds what was saved.
+		if screen.synchronized() {
+			screen.freeze();
 		}
-		let message = pb::Screen::decode(bytes).map_err(|_| Corrupt)?;
-		Self::from_message(message, config)
+		Ok(screen)
 	}
 
 	/// The scrollback as bytes [`Screen::restore_history`] reads back.

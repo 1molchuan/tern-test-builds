@@ -1,0 +1,229 @@
+//! Synchronized updates (?2026, or DCS BSU/ESU): while a program holds one,
+//! inside an update are answered at once, and a frame the program completes
+//! shows however its output was split into reads: an update that ends and
+//! the next that begins in one read leave the frame between them frozen.
+
+use std::sync::atomic::Ordering;
+
+use super::{CursorShape, NEXT_VERSION, Run, Screen, Selection};
+use crate::cell::Line;
+
+/// The live screen as a synchronized update began: the grid's rows and what
+/// draws over them.
+#[derive(Debug)]
+pub(super) struct Frozen {
+	/// The frame's [`Shown::version`], one no screen state had before.
+	version:     u64,
+	/// The grid's rows.
+	lines:       Vec<Line>,
+	/// The absolute line number of the first row.
+	first:       u64,
+	/// The selection.
+	selection:   Option<Selection>,
+	/// The cursor's (row, column), shown or hidden ([`Screen::cursor_cell`]).
+	cursor:      Option<(u16, u16)>,
+	/// Whether the cursor was shown (DECTCEM).
+	show_cursor: bool,
+	/// [`Screen::cursor_shape`].
+	shape:       CursorShape,
+	/// [`Screen::cursor_shape_set`].
+	shape_set:   bool,
+	/// [`Screen::cursor_blink`].
+	blink:       bool,
+}
+
+impl Screen {
+	/// Whether a synchronized update is in progress (?2026 / BSU): renderers
+	/// draw [`Screen::shown`], the screen as the update began.
+	#[must_use]
+	pub const fn synchronized(&self) -> bool {
+		self.modes.synchronized
+	}
+
+	/// What renderers draw: the live screen or, while a synchronized update
+	/// holds, the screen as the update began. A viewport scrolled back shows
+	/// the live screen (kitty ends the update on a scroll).
+	#[must_use]
+	pub fn shown(&self) -> Shown<'_> {
+		Shown { screen: self, frozen: self.frozen.as_ref().filter(|_| self.offset == 0) }
+	}
+
+	/// The held synchronized update's [`Shown::version`], new for every
+	/// update, or `None` when none holds: how [`crate::Terminal::pump`] tells
+	/// an update that just began from the one it is timing.
+	pub(crate) fn held_frame(&self) -> Option<u64> {
+		self.frozen.as_ref().map(|frozen| frozen.version)
+	}
+
+	/// Begins (BSU) or ends (ESU) a synchronized update. Beginning one
+	/// freezes what renderers draw; beginning one while one holds changes
+	/// nothing, as in kitty.
+	pub(super) fn set_synchronized(&mut self, on: bool) {
+		self.modes.synchronized = on;
+		if !on {
+			self.frozen = None;
+		} else if self.frozen.is_none() {
+			self.freeze();
+		}
+	}
+
+	/// Ends a held synchronized update, e.g. when the embedder's timeout
+	/// expires.
+	pub(crate) fn clear_synchronized(&mut self) {
+		self.set_synchronized(false);
+	}
+
+	/// Freezes what renderers draw as the live screen is now.
+	pub(super) fn freeze(&mut self) {
+		self.frozen = Some(Frozen {
+			version:     NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
+			lines:       self.grid.iter().cloned().collect(),
+			first:       self.pushed,
+			selection:   self.selection,
+			cursor:      self.cursor_cell_at(0),
+			show_cursor: self.modes.show_cursor,
+			shape:       self.cursor_shape,
+			shape_set:   self.cursor_shape_set,
+			blink:       self.modes.cursor_blink,
+		});
+	}
+}
+
+/// What renderers draw of a [`Screen`] ([`Screen::shown`]): the live screen,
+/// or the frame a held synchronized update froze. What reads the screen's
+/// text (search, copying, links) reads the live screen instead.
+#[derive(Clone, Copy, Debug)]
+pub struct Shown<'a> {
+	screen: &'a Screen,
+	frozen: Option<&'a Frozen>,
+}
+
+impl Shown<'_> {
+	/// [`Screen::version`] of what shows: equal values read equal runs.
+	#[must_use]
+	pub const fn version(&self) -> u64 {
+		match self.frozen {
+			Some(frozen) => frozen.version,
+			None => self.screen.version(),
+		}
+	}
+
+	/// [`Screen::runs`] of what shows.
+	#[must_use]
+	pub fn runs(&self, row: u16) -> Vec<Run> {
+		let Some(frozen) = self.frozen else {
+			return self.screen.runs(row);
+		};
+		frozen
+			.lines
+			.get(usize::from(row))
+			.map_or_else(Vec::new, |line| {
+				Screen::line_runs(line, frozen.selection, frozen.first + u64::from(row))
+			})
+	}
+
+	/// [`Screen::cursor`] of what shows.
+	#[must_use]
+	pub fn cursor(&self) -> Option<(u16, u16)> {
+		match self.frozen {
+			Some(frozen) => frozen.cursor.filter(|_| frozen.show_cursor),
+			None => self.screen.cursor(),
+		}
+	}
+
+	/// [`Screen::cursor_cell`] of what shows.
+	#[must_use]
+	pub fn cursor_cell(&self) -> Option<(u16, u16)> {
+		match self.frozen {
+			Some(frozen) => frozen.cursor,
+			None => self.screen.cursor_cell(),
+		}
+	}
+
+	/// [`Screen::cursor_shape`] of what shows.
+	#[must_use]
+	pub const fn cursor_shape(&self) -> CursorShape {
+		match self.frozen {
+			Some(frozen) => frozen.shape,
+			None => self.screen.cursor_shape(),
+		}
+	}
+
+	/// [`Screen::cursor_shape_set`] of what shows.
+	#[must_use]
+	pub const fn cursor_shape_set(&self) -> bool {
+		match self.frozen {
+			Some(frozen) => frozen.shape_set,
+			None => self.screen.cursor_shape_set(),
+		}
+	}
+
+	/// [`Screen::cursor_blink`] of what shows.
+	#[must_use]
+	pub const fn cursor_blink(&self) -> bool {
+		match self.frozen {
+			Some(frozen) => frozen.blink,
+			None => self.screen.cursor_blink(),
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{Inbox, Terminal, pty::Silent};
+
+	/// Row `row` of `shown` as text.
+	fn text(shown: Shown<'_>, row: u16) -> String {
+		shown.runs(row).into_iter().map(|run| run.text).collect()
+	}
+
+	#[test]
+	fn a_held_update_shows_the_frame_it_began_on() {
+		let mut s = Screen::new(10, 3);
+		// One update ends and the next begins before it is drawn.
+		s.feed(b"\x1b[?2026hone\x1b[?2026l\x1b[?2026h\r\x1b[K\x1b[?25ltw");
+		assert_eq!(text(s.shown(), 0), "one");
+		assert_eq!(s.shown().cursor(), Some((0, 3)));
+		assert_eq!(s.runs(0)[0].text, "tw", "the live screen goes on parsing");
+		s.feed(b"o\x1b[?2026l");
+		assert_eq!(text(s.shown(), 0), "two");
+		assert_eq!(s.shown().cursor(), None);
+		// The DCS form; a BSU while an update holds keeps its frame.
+		s.feed(b"\x1bP=1s\x1b\\\rsix\x1b[?2026h\rten");
+		assert_eq!(text(s.shown(), 0), "two");
+		s.feed(b"\x1bP=2s\x1b\\");
+		assert_eq!(text(s.shown(), 0), "ten");
+	}
+
+	#[test]
+	fn a_scroll_or_a_resize_shows_the_live_screen() {
+		let mut s = Screen::with_config(4, 2, crate::Config {
+			scrollback_lines: 10,
+			..crate::Config::default()
+		});
+		s.feed(b"a\r\nb\r\nc\x1b[?2026h\r\nd");
+		assert_eq!([text(s.shown(), 0), text(s.shown(), 1)], ["b", "c"]);
+		s.scroll_display(2);
+		assert_eq!([text(s.shown(), 0), text(s.shown(), 1)], ["a", "b"], "live, scrolled back");
+		s.scroll_display(-2);
+		assert_eq!(text(s.shown(), 1), "c", "held again at the live screen");
+		s.resize(5, 2);
+		assert!(!s.synchronized(), "the resize ended the update");
+		assert_eq!(text(s.shown(), 1), "d");
+	}
+
+	#[test]
+	fn the_terminal_draws_each_frame_back_to_back_updates_complete() {
+		let inbox = Inbox::new();
+		let mut term = Terminal::remote(Screen::new(10, 2), Box::new(Silent), &inbox);
+		let frame = |n: u32| format!("\x1b[H\x1b[2Jframe {n}\x1b[?2026l\x1b[?2026hjunk");
+		inbox.push(format!("\x1b[?2026h{}", frame(1)).as_bytes());
+		assert!(term.pump(), "the update began on a finished frame");
+		assert_eq!(text(term.screen().shown(), 0), "frame 1");
+		assert!(!term.pump(), "the same update holds");
+		inbox.push(frame(2).as_bytes());
+		assert!(term.pump(), "another update began on another finished frame");
+		assert_eq!(text(term.screen().shown(), 0), "frame 2");
+	}
+}

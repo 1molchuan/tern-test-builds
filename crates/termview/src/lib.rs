@@ -1581,6 +1581,8 @@ impl Grid {
 		self.preedit = preedit;
 		let screen = term.screen();
 		self.predict.cull(screen, ui.now);
+		// A held synchronized update draws the frame it began on.
+		let drawn = screen.shown();
 		let offset = i64::try_from(screen.display_offset()).unwrap_or(0);
 		let mut frame = self.frame.borrow_mut();
 		// A fractional first row exposes part of one more row at the bottom.
@@ -1588,7 +1590,7 @@ impl Grid {
 			&& offset > 0
 			&& self.layout.top(i64::from(screen.rows()) - offset) < self.scroll + self.view_h;
 		let n = usize::from(screen.rows()) + usize::from(extra);
-		let version = screen.version();
+		let version = drawn.version();
 		// Rows read from an unchanged screen at the range rows they show
 		// are kept (moved along as the view scrolls), not read again; echo
 		// guesses drawn over the live screen are no part of its state.
@@ -1613,9 +1615,9 @@ impl Grid {
 			let bar = screen.prompt_bar(v);
 			let runs = || {
 				let runs = if offset == 0 {
-					self.predict.overlay(v, screen.runs(v))
+					self.predict.overlay(v, drawn.runs(v))
 				} else {
-					screen.runs(v)
+					drawn.runs(v)
 				};
 				match &bar {
 					Some(bar) => prompt::with_prompt(bar, runs, screen.cols()),
@@ -1677,12 +1679,12 @@ impl Grid {
 			.as_ref()
 			.filter(|_| self.caret_at.is_none())
 			.and_then(|p| {
-				let (r, c) = guessed.or_else(|| screen.cursor_cell())?;
+				let (r, c) = guessed.or_else(|| drawn.cursor_cell())?;
 				Composition::lay_out(p, (r, c), screen.cols())
 			})
 			.filter(|c| on_view(&tops, c.row));
 		let cursor = guessed
-			.or_else(|| screen.cursor())
+			.or_else(|| drawn.cursor())
 			.filter(|&(r, _)| on_view(&tops, r));
 		frame.composed = None;
 		let composed = composition.map(|c| {
@@ -1708,6 +1710,7 @@ impl Grid {
 			changed = true;
 		}
 		let screen = term.screen();
+		let drawn = screen.shown();
 		if changed {
 			self.repaint(ui);
 		}
@@ -1717,11 +1720,11 @@ impl Grid {
 			.filter_map(|row| row.runs.as_deref())
 			.flatten()
 			.any(|run| run.pen.attrs.contains(stencil_term::Attrs::BLINK));
-		self.blinks = screen.cursor_blink() && self.options.cursor.blink;
+		self.blinks = drawn.cursor_blink() && self.options.cursor.blink;
 		// While composing the cursor sits at the IME's caret in the
 		// composition (after it, as typing would leave it).
 		let at = match composed {
-			Some((r, _, caret)) => screen.cursor().map(|_| (r, caret)),
+			Some((r, _, caret)) => drawn.cursor().map(|_| (r, caret)),
 			None => cursor,
 		};
 		let (ch, cols) = at
@@ -1736,7 +1739,7 @@ impl Grid {
 			.unwrap_or_default();
 		let field = composed
 			.map(|(r, _, caret)| (r, caret))
-			.or_else(|| guessed.or_else(|| screen.cursor_cell()));
+			.or_else(|| guessed.or_else(|| drawn.cursor_cell()));
 		let y = at
 			.and_then(|(r, _)| frame.tops.get(usize::from(r)).copied())
 			.unwrap_or(0.0);
@@ -1747,9 +1750,9 @@ impl Grid {
 			.sync(ui, &bars, f32::from(screen.cols()) * m.w, m.w);
 		// What the program asks for (shells' integration: a bar at every
 		// prompt) against the host's pick.
-		let program = screen
+		let program = drawn
 			.cursor_shape_set()
-			.then(|| match screen.cursor_shape() {
+			.then(|| match drawn.cursor_shape() {
 				CursorShape::Block => CaretShape::Block,
 				CursorShape::Beam => CaretShape::Bar,
 				CursorShape::Underline => CaretShape::Underline,

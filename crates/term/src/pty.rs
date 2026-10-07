@@ -185,6 +185,26 @@ pub trait Link: Send {
 	}
 }
 
+/// A program served nowhere: a test hands its [`Terminal::remote`] the
+/// output.
+#[cfg(test)]
+pub(crate) struct Silent;
+
+#[cfg(test)]
+impl Link for Silent {
+	fn write(&mut self, _bytes: &[u8]) {}
+
+	fn resize(&mut self, _cols: u16, _rows: u16, _width: u16, _height: u16) {}
+
+	fn paste(&mut self, _text: &str) {}
+
+	fn exit_status(&mut self) -> Option<i32> {
+		None
+	}
+
+	fn clear(&mut self) {}
+}
+
 /// What [`Terminal::clear`] queues as program output: home, ED 2, ED 3.
 #[cfg(not(target_arch = "wasm32"))]
 const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
@@ -249,8 +269,9 @@ pub struct Terminal {
 	/// The last focus state reported by the embedder; focus events are only
 	/// sent on a real transition.
 	focus:           Option<bool>,
-	/// When the current synchronized-update block began, for [`SYNC_TIMEOUT`].
-	sync_started:    Option<Instant>,
+	/// The held synchronized update ([`Screen::held_frame`]) and when the
+	/// pump first saw it, for [`SYNC_TIMEOUT`].
+	held_update:     Option<(u64, Instant)>,
 	/// When the screen predicted the next prompt's bar (an Enter on an empty
 	/// prompt) and still waits for that prompt.
 	predicted_at:    Option<Instant>,
@@ -509,7 +530,7 @@ impl Terminal {
 			last_mouse_cell: None,
 			held_button: None,
 			focus: None,
-			sync_started: None,
+			held_update: None,
 			predicted_at: None,
 			untold: false,
 			backlog: Vec::new(),
@@ -560,7 +581,7 @@ impl Terminal {
 			last_mouse_cell: None,
 			held_button: None,
 			focus: None,
-			sync_started: None,
+			held_update: None,
 			predicted_at: None,
 			untold: false,
 			backlog: Vec::new(),
@@ -585,7 +606,7 @@ impl Terminal {
 			last_mouse_cell: None,
 			held_button: None,
 			focus: None,
-			sync_started: None,
+			held_update: None,
 			predicted_at: None,
 			untold: false,
 			backlog: Vec::new(),
@@ -610,10 +631,13 @@ impl Terminal {
 	/// Parses queued output into the screen and writes the screen's answers
 	/// back to the program; true when the UI has something new to draw.
 	///
-	/// While the program holds a synchronized update (kitty mode 2026) nothing
-	/// is drawn: the function returns false until the block ends or
-	/// timer does) and true is returned. Call it on every wake; the timeout is
-	/// checked on each call.
+	/// While the program holds a synchronized update (kitty mode 2026) the
+	/// UI draws the screen as the update began ([`Screen::shown`]): the
+	/// function returns true when an update began, whose frame is new, and
+	/// false while that update holds, until it ends or [`SYNC_TIMEOUT`]
+	/// passes, after which the mode is cleared (as kitty's timer does) and
+	/// true is returned. Call it on every wake; the timeout is checked on each
+	/// call.
 	pub fn pump(&mut self) -> bool {
 		self.pump_inner(None)
 	}
@@ -630,16 +654,16 @@ impl Terminal {
 	/// call [`Terminal::pump`] then; None when nothing waits.
 	#[must_use]
 	pub fn sync_deadline(&self) -> Option<Instant> {
-		let sync = self.sync_started.map(|start| start + SYNC_TIMEOUT);
+		let sync = self.held_update.map(|(_, start)| start + SYNC_TIMEOUT);
 		let predicted = self.predicted_at.map(|at| at + PREDICTION_TIMEOUT);
 		sync.into_iter().chain(predicted).min()
 	}
 
 	/// [`Terminal::pump`], copying the parsed output to `tee` when given.
 	///
-	/// A batch that ends one block and begins another (ESU then BSU) keeps the
-	/// old start: the completed frame is no longer on the screen to draw, and
-	/// restarting the timer would let back-to-back blocks starve drawing.
+	/// Every update is timed on its own: one that ends and the next that
+	/// begins in the same batch leave the frame between them frozen to draw,
+	/// so back-to-back updates still show the frames they complete.
 	fn pump_inner(&mut self, mut tee: Option<&mut Vec<u8>>) -> bool {
 		let mut changed = match &self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
@@ -705,22 +729,23 @@ impl Terminal {
 		} else {
 			self.predicted_at = None;
 		}
-		if self.screen.synchronized() {
-			let now = Instant::now();
-			match self.sync_started {
-				Some(start) if now.duration_since(start) >= SYNC_TIMEOUT => {
-					self.screen.clear_synchronized();
-					self.sync_started = None;
-					changed = true;
-				},
-				Some(_) => return false,
-				None => {
-					self.sync_started = Some(now);
-					return false;
-				},
-			}
-		} else {
-			self.sync_started = None;
+		match self.screen.held_frame() {
+			Some(frame) => {
+				let now = Instant::now();
+				match self.held_update {
+					Some((seen, start)) if seen == frame => {
+						if now.duration_since(start) < SYNC_TIMEOUT {
+							return false;
+						}
+						self.screen.clear_synchronized();
+						self.held_update = None;
+						changed = true;
+					},
+					// An update began: the frame it froze is new.
+					_ => self.held_update = Some((frame, now)),
+				}
+			},
+			None => self.held_update = None,
 		}
 		changed
 	}

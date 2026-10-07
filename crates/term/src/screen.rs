@@ -31,6 +31,7 @@ mod sgr;
 mod snapshot;
 mod snapshot_legacy;
 mod surface;
+mod sync;
 mod url;
 
 use std::{
@@ -48,6 +49,7 @@ pub use self::{
 	pack::Corrupt,
 	reports::ExtraCursor,
 	selection::SelectionMode,
+	sync::Shown,
 	url::CellUrl,
 };
 use self::{
@@ -154,8 +156,8 @@ struct Modes {
 	mouse_encoding:  MouseEncoding,
 	/// ?1004: focus in/out is reported.
 	focus_events:    bool,
-	/// ?2026: synchronized update in progress (the renderer should hold the
-	/// last frame).
+	/// ?2026: synchronized update in progress (renderers draw the screen as
+	/// it began, [`Screen::shown`]).
 	synchronized:    bool,
 	/// ?2031: color scheme (dark/light) changes are reported.
 	color_scheme:    bool,
@@ -433,6 +435,9 @@ pub struct Screen {
 	bottom:              usize,
 	/// Terminal modes.
 	modes:               Modes,
+	/// What renderers show while a synchronized update holds
+	/// ([`Screen::shown`]): `Some` exactly while ?2026 is set.
+	frozen:              Option<sync::Frozen>,
 	/// Tab stops per column.
 	tabs:                Vec<bool>,
 	/// Designated G0/G1 sets.
@@ -602,6 +607,7 @@ impl Screen {
 			top: 0,
 			bottom: rows - 1,
 			modes: Modes::default(),
+			frozen: None,
 			tabs: default_tabs(cols),
 			charsets: [Charset::Ascii; 2],
 			shift: 0,
@@ -749,10 +755,15 @@ impl Screen {
 	/// viewport.
 	#[must_use]
 	pub fn cursor_cell(&self) -> Option<(u16, u16)> {
+		self.cursor_cell_at(self.offset)
+	}
+
+	/// [`Screen::cursor_cell`] in a viewport scrolled back `offset` lines.
+	fn cursor_cell_at(&self, offset: usize) -> Option<(u16, u16)> {
 		let (row, col) = self
 			.predicted_cursor()
 			.unwrap_or((self.cursor.row, self.cursor.col));
-		let row = row + self.offset;
+		let row = row + offset;
 		(row < self.rows).then_some((row as u16, col as u16))
 	}
 
@@ -782,12 +793,15 @@ impl Screen {
 	#[must_use]
 	pub fn runs(&self, row: u16) -> Vec<Run> {
 		let row = usize::from(row);
-		let Some(line) = self.visible_line(row) else {
-			return Vec::new();
-		};
-		let span = self
-			.selection
-			.and_then(|s| s.span(self.abs_row(row), line.cells().len()));
+		self
+			.visible_line(row)
+			.map_or_else(Vec::new, |line| Self::line_runs(line, self.selection, self.abs_row(row)))
+	}
+
+	/// The runs of `line`, absolute line `abs`, with `selection` highlighted
+	/// ([`Screen::runs`]).
+	fn line_runs(line: &Line, selection: Option<Selection>, abs: u64) -> Vec<Run> {
+		let span = selection.and_then(|s| s.span(abs, line.cells().len()));
 		let selected =
 			|col: usize| span.is_some_and(|span| selection::covers(span, line.cells(), col));
 		let end = line
@@ -887,6 +901,8 @@ impl Screen {
 			return;
 		}
 		self.touch();
+		// The frame a held synchronized update froze has the old size: the
+		self.set_synchronized(false);
 		let old_cols = self.cols;
 		let main_active = !self.alt_screen();
 		// kitty measures the lines below the cursor before the resize for
@@ -1791,6 +1807,8 @@ impl Screen {
 			self.graphics_reset(true);
 		}
 		self.modes = Modes::default();
+		// The mode's reset ends a held synchronized update.
+		self.frozen = None;
 		self.saved_modes = SavedModes::default();
 		self.active_link = 0;
 		self.palette.reset();

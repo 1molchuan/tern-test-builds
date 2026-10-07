@@ -1254,27 +1254,11 @@ mod tests {
 		rows == all(s).len()
 	}
 
-	/// A program served nowhere: the test hands the terminal its output.
-	struct Silent;
-
-	impl crate::Link for Silent {
-		fn write(&mut self, _bytes: &[u8]) {}
-
-		fn resize(&mut self, _cols: u16, _rows: u16, _width: u16, _height: u16) {}
-
-		fn paste(&mut self, _text: &str) {}
-
-		fn exit_status(&mut self) -> Option<i32> {
-			None
-		}
-
-		fn clear(&mut self) {}
-	}
-
 	#[test]
 	fn a_terminals_enter_predicts_and_its_clock_gives_up_on_a_prompt_that_doesnt_come() {
 		let inbox = crate::Inbox::new();
-		let mut term = crate::Terminal::remote(Screen::new(20, 6), Box::new(Silent), &inbox);
+		let mut term =
+			crate::Terminal::remote(Screen::new(20, 6), Box::new(crate::pty::Silent), &inbox);
 		inbox.push(prompt(&next("~/a")).as_bytes());
 		term.pump();
 		term.write(b"\r");

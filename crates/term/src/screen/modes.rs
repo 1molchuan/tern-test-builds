@@ -37,13 +37,6 @@ impl Screen {
 		self.key_flags[usize::from(self.alt_screen())].current()
 	}
 
-	/// Whether a synchronized update is in progress (?2026 / BSU): the
-	/// renderer should keep showing the previous frame.
-	#[must_use]
-	pub const fn synchronized(&self) -> bool {
-		self.modes.synchronized
-	}
-
 	/// Whether pastes are announced as MIME lists (?5522).
 	#[must_use]
 	pub const fn paste_events(&self) -> bool {
@@ -153,12 +146,6 @@ impl Screen {
 		self.replies.extend_from_slice(&report);
 	}
 
-	/// Ends a synchronized update, e.g. when the embedder's timeout expires
-	/// (?2026 / BSU).
-	pub(crate) const fn clear_synchronized(&mut self) {
-		self.modes.synchronized = false;
-	}
-
 	pub(super) fn set_private_mode(&mut self, mode: u32, on: bool) {
 		match mode {
 			1 => self.modes.app_cursor = on,
@@ -243,7 +230,7 @@ impl Screen {
 				};
 			},
 			2004 => self.modes.bracketed_paste = on,
-			2026 => self.modes.synchronized = on,
+			2026 => self.set_synchronized(on),
 			2031 => self.modes.color_scheme = on,
 			2033 => {
 				self.modes.visibility = on;

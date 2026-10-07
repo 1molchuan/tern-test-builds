@@ -658,8 +658,9 @@ fn expected(app: &Tern) -> bool {
 		.and_then(|p| p.term.as_ref())
 		.is_some_and(|t| {
 			let screen = t.screen();
+			let shown = screen.shown();
 			(0..screen.rows()).any(|row| {
-				screen
+				shown
 					.runs(row)
 					.into_iter()
 					.map(|r| r.text)

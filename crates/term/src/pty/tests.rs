@@ -556,8 +556,15 @@ fn synchronized_updates_hold_the_draw_and_time_out() {
 	)
 	.unwrap();
 	assert!(wait_until(&mut term, Duration::from_secs(10), |term| term.screen().synchronized()));
-	// Parsed but not drawn: the renderer is told there is nothing to show.
+	// Parsed but not drawn: renderers get the frame before it, and nothing new.
 	assert!(screen_text(&term).contains("hidden"));
+	let shown = term.screen().shown();
+	assert!((0..5).all(|row| {
+		shown
+			.runs(row)
+			.iter()
+			.all(|run| !run.text.contains("hidden"))
+	}));
 	assert!(!term.pump(), "a synchronized update must hold the draw");
 	let deadline = term.sync_deadline().expect("a held update has a deadline");
 	assert!(

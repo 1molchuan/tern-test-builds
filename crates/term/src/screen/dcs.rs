@@ -20,7 +20,7 @@ impl Screen {
 			},
 			// BSU / ESU: mode 2026 as a DCS string.
 			(b'=', b'1' | b'2') if data.len() > 2 && data[2] == b's' => {
-				self.modes.synchronized = data[1] == b'1';
+				self.set_synchronized(data[1] == b'1');
 			},
 			_ => {
 				if let Some(request) = crate::kitten::Request::parse(data) {
