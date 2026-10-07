@@ -122,13 +122,7 @@ pub fn gather(core: &Core, ids: &[Id]) -> Option<ClipData> {
 fn plain(shapes: &[Shape]) -> Option<String> {
 	let texts: Vec<&str> = shapes
 		.iter()
-		.filter_map(|s| match &s.kind {
-			Kind::Text(t) => Some(t.text.as_str()),
-			Kind::Geo(g) => Some(g.label.text.as_str()),
-			Kind::Polygon(p) => Some(p.label.text.as_str()),
-			Kind::Arrow(a) => Some(a.label.as_str()),
-			_ => None,
-		})
+		.filter_map(|s| s.kind.text())
 		.map(str::trim)
 		.filter(|t| !t.is_empty())
 		.collect();

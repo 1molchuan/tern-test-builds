@@ -12,7 +12,8 @@
 //! She runs on the user's omp ([`stencil_carly`]: `omp --mode rpc` on the
 //! model Settings › Carly picks, `@smol` by default) with Tern's tools
 //! ([`tools`]): she looks around, reads blocks, types into terminals,
-//! switches tabs and blocks, opens things and runs Tern's commands. Each
+//! switches tabs and blocks, opens things, runs Tern's commands and draws
+//! on canvas blocks ([`canvas`]). Each
 //! request carries the block the user was looking at when they opened her
 //! ([`tools::context`]); the pill's placeholder names it. The microphone
 //! starts omp's realtime voice, which talks and hands the work to the same
@@ -36,6 +37,7 @@
 //! states ([`world`]).
 
 pub mod attach;
+pub mod canvas;
 pub mod lua;
 pub mod tasks;
 pub mod tools;

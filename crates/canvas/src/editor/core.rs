@@ -57,6 +57,8 @@ pub struct Core {
 	pub now:            f64,
 	/// A gesture hides the selection's handles (while translating).
 	pub handles_hidden: bool,
+	/// A [`super::Batch`] is open: every commit joins its one undo step.
+	pub batching:       bool,
 }
 
 impl Core {
@@ -80,6 +82,7 @@ impl Core {
 			outbox:         Vec::new(),
 			now:            0.0,
 			handles_hidden: false,
+			batching:       false,
 		}
 	}
 
@@ -185,9 +188,9 @@ impl Core {
 	///
 	/// Does nothing while a freshly created text box is being edited, so
 	/// its creation and its text land in one step (and an empty or
-	/// cancelled one bails cleanly).
+	/// cancelled one bails cleanly), nor while a batch is open.
 	pub fn mark(&mut self) {
-		if self.editing.as_ref().is_some_and(|e| e.fresh) {
+		if self.batching || self.editing.as_ref().is_some_and(|e| e.fresh) {
 			return;
 		}
 		self.history.mark();

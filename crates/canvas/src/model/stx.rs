@@ -23,7 +23,6 @@ use glam::DVec2;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Map, Value};
 use stencil_color::Rgba8;
-use stencil_image::Format;
 
 use super::{
 	Align, Arrow, Asset, AssetId, Bind, Color, Crop, Curve, Dash, Easing, FORMAT, Form, Geo, Head,
@@ -616,26 +615,11 @@ fn decode_data_url(url: &str) -> Option<Asset> {
 	let bytes = base64::engine::general_purpose::STANDARD
 		.decode(data.trim())
 		.ok()?;
-	let info = stencil_image::info(&bytes).ok()?;
-	let mime = match info.format {
-		Format::Png => "image/png",
-		Format::Jpeg => "image/jpeg",
-		Format::Gif => "image/gif",
-		Format::Webp => "image/webp",
-		Format::Bmp => "image/bmp",
-		Format::Ico => "image/x-icon",
-		Format::Tiff => "image/tiff",
-	};
-	if !declared.is_empty() && declared != mime {
-		tracing::debug!(declared, mime, "image data URL declares another type");
+	let asset = Asset::image(bytes)?;
+	if !declared.is_empty() && declared != asset.mime {
+		tracing::debug!(declared, mime = asset.mime, "image data URL declares another type");
 	}
-	Some(Asset {
-		id:     AssetId::of(&bytes),
-		mime:   mime.to_owned(),
-		width:  info.width,
-		height: info.height,
-		bytes:  Arc::from(bytes),
-	})
+	Some(asset)
 }
 
 /// Assigns keys to shapes whose old index was missing or malformed (after

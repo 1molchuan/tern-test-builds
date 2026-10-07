@@ -516,7 +516,7 @@ impl Cx<'_> {
 			.unwrap_or_else(|| {
 				self.assets.push(Asset {
 					id,
-					mime: mime(info.format).into(),
+					mime: info.format.mime().into(),
 					width: info.width,
 					height: info.height,
 					bytes: Arc::from(bytes),
@@ -684,19 +684,6 @@ fn path_points(path: Option<&FreeformPath>) -> Vec<DVec2> {
 /// Whether a manifest routing hint is `true`.
 fn hint(item: &FreeformBoardItem, key: &str) -> bool {
 	matches!(item.hints.get(key), Some(TsuValue::Bool(true)))
-}
-
-/// The media type of an image format.
-const fn mime(format: Format) -> &'static str {
-	match format {
-		Format::Png => "image/png",
-		Format::Jpeg => "image/jpeg",
-		Format::Gif => "image/gif",
-		Format::Webp => "image/webp",
-		Format::Bmp => "image/bmp",
-		Format::Ico => "image/x-icon",
-		Format::Tiff => "image/tiff",
-	}
 }
 
 #[cfg(test)]

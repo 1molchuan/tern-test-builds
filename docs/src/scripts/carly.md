@@ -90,6 +90,10 @@ The available tool names are:
 | `read_block` | Reads a block's visible contents, including unsaved file text and native block data. |
 | `send_input` | Sends keys, text and optionally Enter to a terminal, optionally waiting for output. |
 | `run_command` | Runs a Tern command by id through its normal handler. |
+| `canvas_read` | Lists a canvas block's shapes (ids, page boxes, text, style), its view, selection and step counts. |
+| `canvas_shot` | Renders a canvas area (default: what the block shows) as a PNG the model sees. |
+| `canvas_edit` | Adds, moves, resizes, rotates, restyles, retypes, groups, arranges or deletes shapes by id as one undo step; nothing lands if an edit fails. |
+| `canvas_history` | Lists, undoes or redoes the canvas block's steps. |
 | `lua` | Runs Lua against Carly's Tern APIs and registered plugin exports. |
 
 These are real operations, not simulated tool steps. Closing sessions ends

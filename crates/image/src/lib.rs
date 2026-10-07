@@ -220,6 +220,19 @@ impl Format {
 		}
 	}
 
+	/// The format's media type (`image/png`, …; ICO is `image/x-icon`).
+	pub const fn mime(self) -> &'static str {
+		match self {
+			Self::Png => "image/png",
+			Self::Jpeg => "image/jpeg",
+			Self::Gif => "image/gif",
+			Self::Webp => "image/webp",
+			Self::Bmp => "image/bmp",
+			Self::Ico => "image/x-icon",
+			Self::Tiff => "image/tiff",
+		}
+	}
+
 	/// The format's display name (`PNG`, `JPEG`, `GIF`, `WebP`, `BMP`, `ICO`,
 	/// `TIFF`).
 	pub const fn label(self) -> &'static str {

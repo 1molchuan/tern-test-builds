@@ -17,6 +17,16 @@ impl fmt::Display for Id {
 	}
 }
 
+impl std::str::FromStr for Id {
+	type Err = String;
+
+	fn from_str(text: &str) -> Result<Self, Self::Err> {
+		u64::from_str_radix(text, 16)
+			.map(Self)
+			.map_err(|_| format!("bad shape id {text:?}"))
+	}
+}
+
 impl Serialize for Id {
 	fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
 		s.collect_str(self)
@@ -26,9 +36,7 @@ impl Serialize for Id {
 impl<'de> Deserialize<'de> for Id {
 	fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
 		let text = <std::borrow::Cow<'de, str>>::deserialize(d)?;
-		u64::from_str_radix(&text, 16)
-			.map(Self)
-			.map_err(|_| D::Error::custom(format!("bad shape id {text:?}")))
+		text.parse().map_err(D::Error::custom)
 	}
 }
 

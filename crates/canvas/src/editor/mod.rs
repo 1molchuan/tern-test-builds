@@ -9,7 +9,9 @@
 //! it while it animates ([`Editor::tick`]), drains the local edits it made
 //! ([`Editor::take_changes`]) to persist or sync them, and feeds back edits
 //! from elsewhere ([`Editor::receive`]). The renderer reads
-//! [`Editor::doc`], [`Editor::camera`] and [`Editor::overlay`].
+//! [`Editor::doc`], [`Editor::camera`] and [`Editor::overlay`]. A host that
+//! scripts the canvas (an assistant) edits shapes by id through a [`Batch`]
+//! ([`Editor::batch`]), one undo step at a time.
 //!
 //! # Structure
 //!
@@ -25,6 +27,7 @@ mod clipboard;
 mod commands;
 mod core;
 mod edit;
+mod script;
 mod snap;
 mod style;
 #[cfg(test)]
@@ -35,14 +38,17 @@ mod transform;
 use glam::DVec2;
 use stencil_ui::{Cursor, Key, Modifiers, PointerType};
 
-pub use self::core::Core;
+pub use self::{
+	core::Core,
+	script::{Batch, End, Make, ScriptError},
+};
 use crate::{
 	camera::Camera,
-	doc::Doc,
+	doc::{Doc, History},
 	freeform::Import,
 	geom::Rect,
 	model::{
-		Align, Change, Color, Dash, Form, Head, Heads, Id, Kind, Look, Meta, Op, Paper, Route, Snapshot,
+		Align, Change, Color, Dash, Form, Head, Heads, Id, Kind, Look, Op, Paper, Route, Snapshot,
 		TextStyle, VAlign,
 	},
 	overlay::{self, Overlay},
@@ -512,6 +518,30 @@ impl Editor {
 		self.core.camera
 	}
 
+	/// The page area the view shows.
+	#[must_use]
+	pub fn visible(&self) -> Rect {
+		self.core.camera.visible(self.core.view)
+	}
+
+	/// Flies the camera to show page area `area` whole, at 100% at most.
+	pub fn show(&mut self, area: Rect) {
+		commands::frame(&mut self.core, area, 1.0);
+	}
+
+	/// The undo history of this editor's own edits.
+	#[must_use]
+	pub const fn history(&self) -> &History {
+		&self.core.history
+	}
+
+	/// The page box of shape `id`'s frame (a group's: its leaves'); `None`
+	/// when it is absent or an empty group.
+	#[must_use]
+	pub fn frame(&self, id: Id) -> Option<Rect> {
+		self.core.page_frame(id)
+	}
+
 	/// Whether the camera is animating (a glide, inertia, a pinch): the
 	/// renderer holds its raster zoom meanwhile.
 	#[must_use]
@@ -846,12 +876,9 @@ impl Editor {
 			return false;
 		}
 		self.settle();
-		let core = &mut self.core;
-		core.mark();
-		core.commit(Change::from(Op::Meta(Meta { look, ..*core.doc.meta() })));
-		let ops = edit::refit_all(core, look, measure);
-		core.commit(Change { ops });
-		core.mark();
+		self.core.mark();
+		edit::set_look(&mut self.core, look, measure);
+		self.core.mark();
 		self.sync();
 		true
 	}

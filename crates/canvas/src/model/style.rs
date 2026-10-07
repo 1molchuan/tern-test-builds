@@ -69,6 +69,31 @@ impl Swatch {
 	pub const fn index(self) -> u8 {
 		self.0
 	}
+
+	/// The slot's name as the palette shows it (`Ink`, `Red`, …, `Light
+	/// slate`, `Paper`).
+	#[must_use]
+	pub const fn name(self) -> &'static str {
+		const NAMES: [&str; 16] = [
+			"Ink",
+			"Red",
+			"Orange",
+			"Yellow",
+			"Green",
+			"Emerald",
+			"Cyan",
+			"Sky",
+			"Blue",
+			"Violet",
+			"Pink",
+			"Indigo",
+			"Slate",
+			"Light slate",
+			"Pale slate",
+			"Paper",
+		];
+		NAMES[self.0 as usize]
+	}
 }
 
 /// A shape's color: a palette slot that follows the theme, or a fixed color

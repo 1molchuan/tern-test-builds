@@ -36,6 +36,7 @@ use stencil_text::FontSystem;
 pub use self::file::{EXTENSION, FORMAT, file, open};
 use crate::{
 	doc::Doc,
+	geom::Rect,
 	model::{CodecError, Id, stx::StxError},
 };
 
@@ -49,16 +50,20 @@ pub const MAX_PNG_SIDE: u32 = 16_384;
 /// How an export frames the shapes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {
-	/// Room around the shapes' bounds, page units.
+	/// Room around the shapes' bounds, page units (ignored with a `frame`).
 	pub padding:    f64,
 	/// Whether to paint the page color under the shapes (else the background
 	/// is transparent).
 	pub background: bool,
+	/// The page area to show instead of the shapes' bounds: what reaches
+	/// outside it is cut off, and an area with no shapes still exports (its
+	/// page color). Without `ids`, only the shapes meeting it are written.
+	pub frame:      Option<Rect>,
 }
 
 impl Default for Options {
 	fn default() -> Self {
-		Self { padding: PADDING, background: true }
+		Self { padding: PADDING, background: true, frame: None }
 	}
 }
 
@@ -107,7 +112,7 @@ pub enum ExportError {
 ///
 /// # Errors
 /// [`ExportError::Empty`] when the shapes paint nothing (an empty
-/// selection or document).
+/// selection or document) and no [`Options::frame`] is given.
 pub fn svg(
 	doc: &Doc,
 	ids: Option<&[Id]>,
@@ -128,7 +133,8 @@ pub fn svg(
 /// whatever fonts the system has.
 ///
 /// # Errors
-/// [`ExportError::Empty`] when the shapes paint nothing,
+/// [`ExportError::Empty`] when the shapes paint nothing and no
+/// [`Options::frame`] is given,
 /// [`ExportError::Raster`] when the pixels cannot be allocated,
 /// [`ExportError::Encode`] when encoding fails ([`ExportError::Svg`] would be
 /// a bug in the SVG writer).

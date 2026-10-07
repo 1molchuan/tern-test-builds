@@ -34,6 +34,7 @@ use super::{
 };
 use crate::{
 	camera::{self, Camera},
+	geom::Rect,
 	model::{Change, Form, Kind, Look, Meta, Op, Paper},
 };
 
@@ -449,6 +450,13 @@ const fn fly(core: &mut Core, target: Camera) {
 	core.motion.fly(&core.camera, target, false, core.now);
 }
 
+/// Flies the camera to fit page area `bounds` with [`FIT_PAD`] around it,
+/// zooming in no further than `max_zoom`.
+pub fn frame(core: &mut Core, bounds: Rect, max_zoom: f64) {
+	let target = camera::fit(bounds, core.view, FIT_PAD, max_zoom);
+	fly(core, target);
+}
+
 /// Runs `command`; whether it applied.
 pub fn run(cx: &mut Cx<'_>, command: Command) -> bool {
 	let Cx { core, tools, copied } = cx;
@@ -572,8 +580,7 @@ pub fn run(cx: &mut Cx<'_>, command: Command) -> bool {
 				.reduce(|a, b| a.union(&b));
 			match bounds {
 				Some(bounds) => {
-					let target = camera::fit(bounds, core.view, FIT_PAD, 1.0);
-					fly(core, target);
+					frame(core, bounds, 1.0);
 					true
 				},
 				None => false,
@@ -587,8 +594,7 @@ pub fn run(cx: &mut Cx<'_>, command: Command) -> bool {
 				.reduce(|a, b| a.union(&b));
 			match bounds {
 				Some(bounds) => {
-					let target = camera::fit(bounds, core.view, FIT_PAD, 4.0);
-					fly(core, target);
+					frame(core, bounds, 4.0);
 					true
 				},
 				None => false,

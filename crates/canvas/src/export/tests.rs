@@ -241,7 +241,7 @@ fn view_box_is_bounds_plus_padding() {
 	b.add(5000.0, 5000.0, rect(10.0, 10.0, ""));
 	let doc = b.doc(Look::Clean);
 	let bounds = doc.bounds(a).union(&doc.bounds(c));
-	let options = Options { padding: 10.0, background: false };
+	let options = Options { padding: 10.0, background: false, frame: None };
 	let svg = svg(&doc, Some(&[a, c]), false, &options, &mut fonts()).unwrap();
 	let expected = bounds.inflate(10.0);
 	let got = view_box(&svg);
@@ -252,6 +252,22 @@ fn view_box_is_bounds_plus_padding() {
 		assert!((g - e).abs() < 1e-3, "{got:?} vs {expected:?}");
 	}
 	assert!(!svg.contains("<rect"), "no background asked for");
+}
+
+#[test]
+fn a_frame_shows_what_meets_it_and_exports_even_when_empty() {
+	let mut b = Builder::new();
+	b.add(0.0, 0.0, rect(100.0, 60.0, "inside"));
+	b.add(5000.0, 5000.0, rect(10.0, 10.0, "far"));
+	let doc = b.doc(Look::Clean);
+	let frame = Rect::new(-20.0, -20.0, 300.0, 200.0);
+	let options = Options { frame: Some(frame), ..Options::default() };
+	let svg = svg(&doc, None, false, &options, &mut fonts()).unwrap();
+	assert_eq!(view_box(&svg), [-20.0, -20.0, 300.0, 200.0]);
+	assert!(svg.contains("inside") && !svg.contains("far"), "{svg}");
+	let empty = Options { frame: Some(Rect::new(-900.0, -900.0, 50.0, 50.0)), ..options };
+	let blank = png(&doc, None, false, &empty, &mut fonts(), 1.0).unwrap();
+	assert!(blank.starts_with(b"\x89PNG"), "an empty area still exports its page");
 }
 
 #[test]

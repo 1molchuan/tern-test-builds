@@ -4,7 +4,7 @@
 use glam::DVec2;
 
 use super::{Core, Measure};
-use crate::model::{Align, Change, Kind, Look, Op, Shape};
+use crate::model::{Align, Change, Kind, Look, Meta, Op, Shape};
 
 /// Ends the edit with `text`: a text box takes it (autosized boxes grow to
 /// the text without wrapping, keeping their alignment edge; fixed-width
@@ -19,31 +19,39 @@ pub fn commit(core: &mut Core, text: &str, measure: &mut dyn Measure) {
 		core.mark();
 		return;
 	};
-	let look = core.doc.meta().look;
-	let mut next: Shape = shape.clone();
+	if matches!(shape.kind, Kind::Text(_)) && text.trim().is_empty() {
+		if editing.fresh {
+			core.bail();
+		} else {
+			core.delete(&[shape.id]);
+		}
+		core.mark();
+		return;
+	}
+	if let Some(next) = retexted(&shape, text, core.doc.meta().look, measure)
+		&& next != shape
+	{
+		core.commit(Change::from(Op::Put(next)));
+	}
+	core.mark();
+}
+
+/// `shape` showing `text`: a text box takes it and refits ([`fit`]), a
+/// labelled shape keeps its box, an arrow's label is trimmed; `None` for
+/// kinds without text.
+pub fn retexted(shape: &Shape, text: &str, look: Look, measure: &mut dyn Measure) -> Option<Shape> {
+	let mut next = shape.clone();
 	match &mut next.kind {
 		Kind::Text(t) => {
-			if text.trim().is_empty() {
-				if editing.fresh {
-					core.bail();
-				} else {
-					core.delete(&[shape.id]);
-				}
-				core.mark();
-				return;
-			}
 			text.clone_into(&mut t.text);
 			fit(&mut next, look, measure);
 		},
 		Kind::Geo(g) => text.clone_into(&mut g.label.text),
 		Kind::Polygon(p) => text.clone_into(&mut p.label.text),
 		Kind::Arrow(a) => text.trim().clone_into(&mut a.label),
-		_ => {},
+		Kind::Line(_) | Kind::Curve(_) | Kind::Ink(_) | Kind::Image(_) | Kind::Group => return None,
 	}
-	if next != shape {
-		core.commit(Change::from(Op::Put(next)));
-	}
-	core.mark();
+	Some(next)
 }
 
 /// Ends the edit without changing the text; a fresh text box made for it
@@ -82,6 +90,14 @@ pub fn fit(shape: &mut Shape, look: Look, measure: &mut dyn Measure) {
 		let size = measure.measure(&t.text, &t.style, look, Some(t.w));
 		t.h = size.y.max(1.0);
 	}
+}
+
+/// Sets the document look with every text box refitted to it, in the open
+/// undo step.
+pub fn set_look(core: &mut Core, look: Look, measure: &mut dyn Measure) {
+	core.commit(Change::from(Op::Meta(Meta { look, ..*core.doc.meta() })));
+	let ops = refit_all(core, look, measure);
+	core.commit(Change { ops });
 }
 
 /// Every text box refitted under `look` (after a look change), as ops.

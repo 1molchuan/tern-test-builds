@@ -20,6 +20,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Added native support for importing content from Apple Freeform
 - Added atomic persistence and synchronization hub for cross-session canvas state
 - **Canvas blocks**: New canvas block (⌥⌘E; Ctrl+Alt+Shift+E on PCs) opens a whiteboard for shapes, ink, arrows, text and images that saves with the session, with Freeform paste, a hand-drawn look and PNG or SVG export
+- **Carly on canvases**: Carly reads and looks at a canvas block, adds shapes, text, arrows, ink and pictures, moves, resizes, recolors, groups, aligns or deletes them, and undoes steps; each of her edits undoes with one ⌘Z (Ctrl+Z on PCs)
 - **omp: run code blocks**: Run on a shell code block (sh, bash, zsh) in omp's replies runs it in the pane's folder and streams its output under the block; Stop interrupts it (macOS and Linux, programs on this machine)
 - **3D models**: `.obj` (with its `.mtl` colors and textures), `.ply`, VRML 97 `.wrl` (with the files it inlines) and X3D `.x3dv` files open and preview as models you turn by dragging or scrolling, compressed ones too (`.wrl.gz`, `.wrz`, `.ply.gz`); ⇧-drag pans, pinch or the mouse wheel zooms, double-click or 0 goes back to the start view, and ⓘ lists materials and sizes
 - **omp: 3D models in answers**: OBJ, PLY, VRML (`wrl`) and X3D (`x3dv`) models in omp's replies show as 3D figures you can turn, building up as the reply streams

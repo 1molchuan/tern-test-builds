@@ -46,8 +46,9 @@ pub(super) struct Used {
 	pub family: Option<&'static str>,
 }
 
-/// Writes the shapes `ids` and their descendants (everything when `None`),
-/// collecting the faces their text uses when `faces` is set.
+/// Writes the shapes `ids` and their descendants (everything when `None`,
+/// or what meets [`Options::frame`]), collecting the faces their text uses
+/// when `faces` is set.
 pub(super) fn write(
 	doc: &Doc,
 	ids: Option<&[Id]>,
@@ -67,16 +68,25 @@ pub(super) fn write(
 		clips: 0,
 		faces: faces.then(Faces::default),
 	};
+	let mut met = Vec::new();
+	let ids = match (ids, options.frame) {
+		(None, Some(frame)) => {
+			doc.query(frame, &mut met);
+			Some(met.as_slice())
+		},
+		_ => ids,
+	};
 	for root in roots(doc, ids) {
 		let Some(shape) = doc.shape(root) else {
 			continue;
 		};
 		w.tree(shape, doc.transform(root), opacity(doc, shape));
 	}
-	let Some(bounds) = w.bounds else {
-		return Err(ExportError::Empty);
+	let view = match (options.frame, w.bounds) {
+		(Some(frame), _) => frame,
+		(None, Some(bounds)) => bounds.inflate(options.padding.max(0.0)),
+		(None, None) => return Err(ExportError::Empty),
 	};
-	let view = bounds.inflate(options.padding.max(0.0));
 	let mut svg = String::with_capacity(512);
 	let (x, y, vw, vh) = (num(view.x), num(view.y), num(view.w), num(view.h));
 	let _ = write!(

@@ -28,12 +28,15 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub mod world;
 
+use std::cell::Ref;
+
 use glam::DVec2;
 use serde_json::{Value, json};
 use stencil_canvas::{
 	camera::Camera,
 	editor::{CLIP_TYPE, Clip, Command, Editor, Paste},
 	export, freeform,
+	geom::Rect,
 	model::{Change, Ids, Op, Snapshot},
 	view::{CanvasEvent, CanvasHost, CanvasView, Export, MenuCommand, MenuEntry, Options},
 };
@@ -644,6 +647,34 @@ pub fn palette_chords(app: &Tern) -> Vec<CanvasChord> {
 	} else {
 		Vec::new()
 	}
+}
+
+/// Canvas block `id`'s editor once its canvas shows; why not otherwise
+/// (no canvas block, still opening, failed).
+pub fn editor(app: &Tern, id: u64) -> Result<Ref<'_, Editor>, String> {
+	let view = app
+		.stage
+		.canvas(id)
+		.ok_or_else(|| format!("block {id} is no canvas block"))?;
+	match &view.phase {
+		Phase::Ready => Ok(view.view.editor()),
+		Phase::Loading => Err(format!("canvas block {id} is still opening")),
+		Phase::Failed(reason) => Err(format!("canvas block {id} can't open: {reason}")),
+	}
+}
+
+/// Page area `area` of block `id` as PNG bytes in the window's theme, at
+/// `scale` px per page unit: the shapes on the page's color.
+pub fn shot(app: &mut Tern, id: u64, area: Rect, scale: f32) -> Result<Vec<u8>, String> {
+	let dark = app.theme == Theme::Dark;
+	let Tern { stage, ui, .. } = app;
+	let editor = stage
+		.canvas(id)
+		.ok_or_else(|| format!("block {id} is no canvas block"))?
+		.view
+		.editor();
+	let options = export::Options { frame: Some(area), ..export::Options::default() };
+	export::png(editor.doc(), None, dark, &options, &mut ui.fonts, scale).map_err(|e| e.to_string())
 }
 
 /// The selection (`None`: nothing selected) of block `id` as PNG bytes in

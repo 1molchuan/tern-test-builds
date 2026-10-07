@@ -81,7 +81,7 @@ fn build_registry() -> Vec<Builtin> {
 		"type": "string",
 		"description": "A block id, @focused (the block the user is on), a title or a program name (zsh, cargo, omp). Default @focused."
 	});
-	vec![
+	let mut builtins = vec![
 		Builtin {
 			run:  |app, call| {
 				if arg(call, "object") == "processes" {
@@ -319,7 +319,9 @@ fn build_registry() -> Vec<Builtin> {
 			},
 		},
 		Builtin { tool: super::lua::definition(), run: super::lua::run },
-	]
+	];
+	builtins.extend(super::canvas::builtins());
+	builtins
 }
 
 /// A terminal tool call waiting for command output.

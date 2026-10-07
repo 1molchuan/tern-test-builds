@@ -588,16 +588,8 @@ fn popover_item<A: CanvasHost>(key: u64, entry: MenuEntry) -> Vec<MenuItem<A>> {
 /// An image file's bytes as a paste, its size read from its header.
 fn image_paste(bytes: Vec<u8>) -> Option<Paste> {
 	let info = stencil_image::info(&bytes).ok()?;
-	let mime = match info.format {
-		stencil_image::Format::Png => "image/png",
-		stencil_image::Format::Jpeg => "image/jpeg",
-		stencil_image::Format::Gif => "image/gif",
-		stencil_image::Format::Webp => "image/webp",
-		stencil_image::Format::Bmp => "image/bmp",
-		stencil_image::Format::Ico => "image/x-icon",
-		stencil_image::Format::Tiff => "image/tiff",
-	};
-	Some(Paste::Image { bytes, mime: mime.to_owned(), width: info.width, height: info.height })
+	let mime = info.format.mime().to_owned();
+	Some(Paste::Image { bytes, mime, width: info.width, height: info.height })
 }
 
 /// After the editor ran: drains its changes and requests into events,

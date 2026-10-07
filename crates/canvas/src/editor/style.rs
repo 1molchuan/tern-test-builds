@@ -25,75 +25,78 @@ impl Default for Style {
 	}
 }
 
-/// The style fields one shape has, as an [`Inspect`] of it alone.
-#[must_use]
-pub fn of(shape: &Shape) -> Inspect {
-	let mut out = Inspect { opacity: Some(shape.opacity), ..Inspect::default() };
-	let text = |out: &mut Inspect, t: &TextStyle| {
-		out.size = Some(t.size);
-		out.align = Some(t.align);
-		out.valign = Some(t.valign);
-		out.has.text = true;
-	};
-	match &shape.kind {
-		Kind::Geo(g) => {
-			out.color = Some(g.stroke.color);
-			out.fill = Some(g.fill);
-			out.width = Some(g.stroke.width);
-			out.dash = Some(g.stroke.dash);
-			out.has.stroke = true;
-			out.has.fill = true;
-			text(&mut out, &g.label.style);
-		},
-		Kind::Polygon(p) => {
-			out.color = Some(p.stroke.color);
-			out.fill = Some(p.fill);
-			out.width = Some(p.stroke.width);
-			out.dash = Some(p.stroke.dash);
-			out.has.stroke = true;
-			out.has.fill = true;
-			text(&mut out, &p.label.style);
-		},
-		Kind::Curve(c) => {
-			out.color = Some(c.stroke.color);
-			out.width = Some(c.stroke.width);
-			out.dash = Some(c.stroke.dash);
-			out.has.stroke = true;
-			if c.closed {
-				out.fill = Some(c.fill);
+impl Inspect {
+	/// The style fields one shape has, as the inspector shows it selected
+	/// alone.
+	#[must_use]
+	pub fn of(shape: &Shape) -> Self {
+		let mut out = Self { opacity: Some(shape.opacity), ..Self::default() };
+		let text = |out: &mut Self, t: &TextStyle| {
+			out.size = Some(t.size);
+			out.align = Some(t.align);
+			out.valign = Some(t.valign);
+			out.has.text = true;
+		};
+		match &shape.kind {
+			Kind::Geo(g) => {
+				out.color = Some(g.stroke.color);
+				out.fill = Some(g.fill);
+				out.width = Some(g.stroke.width);
+				out.dash = Some(g.stroke.dash);
+				out.has.stroke = true;
 				out.has.fill = true;
-			}
-		},
-		Kind::Line(l) => {
-			out.color = Some(l.stroke.color);
-			out.width = Some(l.stroke.width);
-			out.dash = Some(l.stroke.dash);
-			out.heads = Some(l.heads);
-			out.has.stroke = true;
-			out.has.heads = true;
-		},
-		Kind::Arrow(a) => {
-			out.color = Some(a.stroke.color);
-			out.width = Some(a.stroke.width);
-			out.dash = Some(a.stroke.dash);
-			out.heads = Some(a.heads);
-			out.route = Some(a.route);
-			out.has.stroke = true;
-			out.has.heads = true;
-			out.has.route = true;
-		},
-		Kind::Ink(i) => {
-			out.color = Some(i.color);
-			out.ink = Some(i.size);
-			out.has.ink = true;
-		},
-		Kind::Text(t) => {
-			out.color = Some(t.style.color);
-			text(&mut out, &t.style);
-		},
-		Kind::Image(_) | Kind::Group => {},
+				text(&mut out, &g.label.style);
+			},
+			Kind::Polygon(p) => {
+				out.color = Some(p.stroke.color);
+				out.fill = Some(p.fill);
+				out.width = Some(p.stroke.width);
+				out.dash = Some(p.stroke.dash);
+				out.has.stroke = true;
+				out.has.fill = true;
+				text(&mut out, &p.label.style);
+			},
+			Kind::Curve(c) => {
+				out.color = Some(c.stroke.color);
+				out.width = Some(c.stroke.width);
+				out.dash = Some(c.stroke.dash);
+				out.has.stroke = true;
+				if c.closed {
+					out.fill = Some(c.fill);
+					out.has.fill = true;
+				}
+			},
+			Kind::Line(l) => {
+				out.color = Some(l.stroke.color);
+				out.width = Some(l.stroke.width);
+				out.dash = Some(l.stroke.dash);
+				out.heads = Some(l.heads);
+				out.has.stroke = true;
+				out.has.heads = true;
+			},
+			Kind::Arrow(a) => {
+				out.color = Some(a.stroke.color);
+				out.width = Some(a.stroke.width);
+				out.dash = Some(a.stroke.dash);
+				out.heads = Some(a.heads);
+				out.route = Some(a.route);
+				out.has.stroke = true;
+				out.has.heads = true;
+				out.has.route = true;
+			},
+			Kind::Ink(i) => {
+				out.color = Some(i.color);
+				out.ink = Some(i.size);
+				out.has.ink = true;
+			},
+			Kind::Text(t) => {
+				out.color = Some(t.style.color);
+				text(&mut out, &t.style);
+			},
+			Kind::Image(_) | Kind::Group => {},
+		}
+		out
 	}
-	out
 }
 
 /// Folds `b` into `a`: fields agree or become `None`; capabilities add up.
@@ -138,9 +141,13 @@ pub fn inspect(core: &Core, tool: Tool) -> Inspect {
 			.iter()
 			.skip(1)
 			.filter_map(|&id| core.doc.shape(id))
-			.fold(core.doc.shape(*first).map_or_else(Inspect::default, of), |acc, s| {
-				merge(acc, of(s))
-			});
+			.fold(
+				core
+					.doc
+					.shape(*first)
+					.map_or_else(Inspect::default, Inspect::of),
+				|acc, s| merge(acc, Inspect::of(s)),
+			);
 	}
 	let s = &core.style;
 	let has = match tool {
@@ -282,6 +289,11 @@ pub fn apply(shape: &Shape, edit: StyleEdit) -> Option<Shape> {
 	(s != *shape).then_some(s)
 }
 
+/// Whether `edit` changes how text measures, so text boxes refit to it.
+pub const fn refits(edit: StyleEdit) -> bool {
+	matches!(edit, StyleEdit::FontSize(_) | StyleEdit::Bold(_) | StyleEdit::Italic(_))
+}
+
 /// Applies `edit` to every selected shape that has the field (one undo
 /// step) and remembers it for new shapes.
 pub fn set(core: &mut Core, tool: Tool, edit: StyleEdit, measure: &mut dyn Measure) {
@@ -304,7 +316,7 @@ pub fn set(core: &mut Core, tool: Tool, edit: StyleEdit, measure: &mut dyn Measu
 		.filter(|&&id| !core.locked(id))
 		.filter_map(|&id| apply(core.doc.shape(id)?, edit))
 		.map(|mut s| {
-			if matches!(edit, StyleEdit::FontSize(_) | StyleEdit::Bold(_) | StyleEdit::Italic(_)) {
+			if refits(edit) {
 				edit::fit(&mut s, look, measure);
 			}
 			Op::Put(s)
@@ -321,7 +333,7 @@ pub fn set(core: &mut Core, tool: Tool, edit: StyleEdit, measure: &mut dyn Measu
 /// The edits that reproduce `shape`'s style on others (paste style).
 #[must_use]
 pub fn edits(shape: &Shape) -> Vec<StyleEdit> {
-	let i = of(shape);
+	let i = Inspect::of(shape);
 	let mut out = Vec::new();
 	out.extend(i.color.map(StyleEdit::Color));
 	out.extend(i.fill.map(StyleEdit::Fill));

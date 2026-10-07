@@ -22,25 +22,6 @@ use crate::{
 	model::{Align, Color, Dash, Form, Head, Look, Paper, Route, Swatch, TextStyle},
 };
 
-/// The palette slots' names, in slot order.
-const SWATCHES: [&str; 16] = [
-	"Ink",
-	"Red",
-	"Orange",
-	"Yellow",
-	"Green",
-	"Emerald",
-	"Cyan",
-	"Sky",
-	"Blue",
-	"Violet",
-	"Pink",
-	"Indigo",
-	"Slate",
-	"Light slate",
-	"Pale slate",
-	"Paper",
-];
 /// Outline width presets.
 const WIDTHS: [f32; 4] = [1.0, 2.0, 4.0, 8.0];
 /// Opacity presets.
@@ -466,9 +447,8 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 	);
 	let swatches = Swatch::ALL
 		.iter()
-		.zip(SWATCHES)
-		.map(|(&s, name)| {
-			swatch_button(ui, c.root, name, Color::Swatch(s), move |app: &mut A| {
+		.map(|&s| {
+			swatch_button(ui, c.root, s.name(), Color::Swatch(s), move |app: &mut A| {
 				pick_color(app, key, Color::Swatch(s));
 			})
 		})
@@ -1116,9 +1096,8 @@ pub(super) fn open_palette<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVe
 	});
 	let swatches = Swatch::ALL
 		.iter()
-		.zip(SWATCHES)
-		.map(|(&s, name)| {
-			swatch_button(ui, r.colors, name, Color::Swatch(s), move |app: &mut A| {
+		.map(|&s| {
+			swatch_button(ui, r.colors, s.name(), Color::Swatch(s), move |app: &mut A| {
 				CanvasView::set_style(app, key, StyleEdit::Color(Color::Swatch(s)));
 			})
 		})

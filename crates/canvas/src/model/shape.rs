@@ -98,6 +98,22 @@ pub enum Kind {
 	Group,
 }
 
+impl Kind {
+	/// The text the shape shows: a text box's, a box or polygon's label, an
+	/// arrow's label (empty when it has none); `None` for kinds without
+	/// text.
+	#[must_use]
+	pub fn text(&self) -> Option<&str> {
+		match self {
+			Self::Text(t) => Some(&t.text),
+			Self::Geo(g) => Some(&g.label.text),
+			Self::Polygon(p) => Some(&p.label.text),
+			Self::Arrow(a) => Some(&a.label),
+			Self::Line(_) | Self::Curve(_) | Self::Ink(_) | Self::Image(_) | Self::Group => None,
+		}
+	}
+}
+
 /// The outline a [`Geo`] shape takes inside its box.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -385,6 +401,23 @@ pub struct Asset {
 	/// The encoded file, base64 in JSON.
 	#[serde(with = "bytes")]
 	pub bytes:  Arc<[u8]>,
+}
+
+impl Asset {
+	/// The encoded image `bytes` as an asset, its type and pixel size read
+	/// from its header; `None` when they are no image `stencil_image` reads
+	/// or the header is broken.
+	#[must_use]
+	pub fn image(bytes: Vec<u8>) -> Option<Self> {
+		let info = stencil_image::info(&bytes).ok()?;
+		Some(Self {
+			id:     AssetId::of(&bytes),
+			mime:   info.format.mime().to_owned(),
+			width:  info.width,
+			height: info.height,
+			bytes:  Arc::from(bytes),
+		})
+	}
 }
 
 /// Document-wide settings: one record per document.

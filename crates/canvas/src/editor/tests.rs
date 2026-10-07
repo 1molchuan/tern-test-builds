@@ -8,6 +8,7 @@ use stencil_ui::{Key, Modifiers, PointerType};
 
 use super::*;
 use crate::{
+	doc::Write,
 	geom,
 	model::{
 		Arrow, Asset, AssetId, Bind, FORMAT, Geo, Image, InkPoint, Label, Shape, Stroke, Swatch,
@@ -1312,4 +1313,117 @@ fn resizing_snaps_the_moving_edges_to_neighbours() {
 	// ⌘ holds snapping off.
 	resize(&mut m, 5, (404.0, 150.0), CMD);
 	assert!(rect_close(m.frame(1), Rect::new(100.0, 100.0, 304.0, 100.0)), "{:?}", m.frame(1));
+}
+
+/// A box `form` filling `x, y, w, h`, unlabelled.
+fn make_box(form: Form, x: f64, y: f64, w: f64, h: f64) -> Make {
+	Make::Geo { form, rect: Rect::new(x, y, w, h), label: String::new() }
+}
+
+#[test]
+fn a_batch_is_one_undo_step_and_its_arrows_attach_to_what_it_added() {
+	let (mut ed, mut mono) = (editor(vec![]), Mono);
+	let red = StyleEdit::Color(Color::Swatch(Swatch::RED));
+	let arrow = {
+		let mut batch = ed.batch(&mut mono);
+		let a = batch
+			.add(make_box(Form::Rect, 0.0, 0.0, 100.0, 100.0), &[])
+			.unwrap();
+		let b = batch
+			.add(make_box(Form::Ellipse, 300.0, 0.0, 100.0, 100.0), &[red])
+			.unwrap();
+		let label = String::new();
+		batch
+			.add(Make::Arrow { from: End::Shape(a), to: End::Shape(b), label }, &[])
+			.unwrap()
+	};
+	let ends = |ed: &Editor| {
+		let Kind::Arrow(a) = &ed.doc().shape(arrow).unwrap().kind else {
+			unreachable!()
+		};
+		let m = ed.doc().transform(arrow);
+		(m.transform_point2(a.start.point), m.transform_point2(a.end.point))
+	};
+	let (tail, tip) = ends(&ed);
+	assert!(tail.distance(DVec2::new(100.0, 50.0)) < 0.5, "on the rectangle's edge: {tail}");
+	assert!(tip.distance(DVec2::new(300.0, 50.0)) < 0.5, "on the ellipse's edge: {tip}");
+	assert_eq!(ed.style().color, Color::Swatch(Swatch::INK), "new shapes keep their style");
+	assert!(ed.run(Command::Undo));
+	assert_eq!(ed.doc().records().shapes().len(), 0, "one undo takes the batch back");
+	assert!(!ed.can(Command::Undo));
+	assert!(ed.run(Command::Redo));
+	assert_eq!(ed.doc().records().shapes().len(), 3);
+	let entries: Vec<_> = ed.history().undoable().collect();
+	assert_eq!(entries.len(), 1);
+	let added = entries[0]
+		.writes()
+		.iter()
+		.filter(|w| matches!(w, Write::Shape(None, Some(_))))
+		.count();
+	assert_eq!(added, 3, "the step lists what it added");
+}
+
+#[test]
+fn an_abandoned_batch_leaves_nothing_behind() {
+	let (mut ed, mut mono) = (editor(vec![geo(1, 0, 0, 100, 100, true)]), Mono);
+	let mut batch = ed.batch(&mut mono);
+	batch
+		.add(make_box(Form::Rect, 200.0, 0.0, 50.0, 50.0), &[])
+		.unwrap();
+	batch.translate(&[Id(1)], DVec2::new(40.0, 0.0)).unwrap();
+	assert_eq!(batch.translate(&[Id(9)], DVec2::X), Err(ScriptError::Missing(Id(9))));
+	batch.abandon();
+	assert_eq!(ed.doc().records().shapes().len(), 1);
+	assert!(close(ed.doc().shape(Id(1)).unwrap().x, 0.0));
+	assert!(!ed.can(Command::Undo), "no step is left to undo");
+}
+
+#[test]
+fn batches_move_resize_and_arrange_by_id_and_leave_the_selection_alone() {
+	let mut ed = editor(vec![geo(1, 0, 0, 100, 50, true), geo(2, 200, 0, 100, 50, true)]);
+	let mut mono = Mono;
+	ed.select(&[Id(2)]);
+	let group = {
+		let mut batch = ed.batch(&mut mono);
+		batch
+			.reframe(&[Id(1)], Rect::new(10.0, 20.0, 200.0, 150.0))
+			.unwrap();
+		batch.translate(&[Id(2)], DVec2::new(0.0, 300.0)).unwrap();
+		let made = batch.run(&[Id(1), Id(2)], Command::Group).unwrap();
+		assert_eq!(batch.run(&[], Command::Undo), Err(ScriptError::Inapplicable(Command::Undo)));
+		made
+	};
+	let frame = |id| ed.frame(id).unwrap();
+	assert!(rect_close(frame(Id(1)), Rect::new(10.0, 20.0, 200.0, 150.0)), "{:?}", frame(Id(1)));
+	assert!(rect_close(frame(Id(2)), Rect::new(200.0, 300.0, 100.0, 50.0)), "{:?}", frame(Id(2)));
+	let &[group] = group.as_slice() else {
+		panic!("one group: {group:?}")
+	};
+	assert_eq!(ed.doc().parent(Id(1)), Some(group));
+	assert_eq!(ed.selection(), [Id(2)], "the user's selection stays");
+	// Locked shapes refuse edits until unlocked.
+	let mut batch = ed.batch(&mut mono);
+	batch.lock(&[group], true).unwrap();
+	assert_eq!(batch.translate(&[Id(1)], DVec2::X), Err(ScriptError::Locked(Id(1))));
+	batch.lock(&[group], false).unwrap();
+	batch.delete(&[group]).unwrap();
+	drop(batch);
+	assert_eq!(ed.doc().records().shapes().len(), 0, "the group took its shapes along");
+	assert!(ed.selection().is_empty());
+}
+
+#[test]
+fn moving_an_arrow_by_id_lets_go_of_shapes_that_stay() {
+	let start = bound(1, DVec2::splat(0.5), false);
+	let mut ed = editor(vec![geo(1, 0, 0, 100, 100, true), arrow(2, start, free(300.0, 50.0))]);
+	let mut mono = Mono;
+	let mut batch = ed.batch(&mut mono);
+	batch.translate(&[Id(2)], DVec2::new(0.0, 200.0)).unwrap();
+	drop(batch);
+	let Kind::Arrow(a) = &ed.doc().shape(Id(2)).unwrap().kind else {
+		unreachable!()
+	};
+	assert!(a.start.bind.is_none(), "the tail let go of the rectangle");
+	let tail = ed.doc().transform(Id(2)).transform_point2(a.start.point);
+	assert!(tail.y > 150.0, "and moved with the arrow: {tail}");
 }

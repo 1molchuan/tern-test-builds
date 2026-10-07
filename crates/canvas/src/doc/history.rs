@@ -1,10 +1,10 @@
 //! Undo and redo of a window's own edits.
 
-use std::collections::{VecDeque, hash_map::Entry};
+use std::collections::{VecDeque, hash_map};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::model::{AssetId, Change, Id, Op};
+use crate::model::{Asset, AssetId, Change, Id, Meta, Op, Shape};
 
 /// The most undo steps kept; older ones fall off.
 const DEPTH: usize = 256;
@@ -54,8 +54,8 @@ impl Step {
 	fn push(&mut self, forward: Change, inverse: Change) {
 		for op in forward.ops {
 			match self.written.entry(Record::of(&op)) {
-				Entry::Occupied(at) => self.forward[*at.get()] = op,
-				Entry::Vacant(at) => {
+				hash_map::Entry::Occupied(at) => self.forward[*at.get()] = op,
+				hash_map::Entry::Vacant(at) => {
 					at.insert(self.forward.len());
 					self.forward.push(op);
 				},
@@ -77,6 +77,71 @@ impl Step {
 
 	fn inverse(&self) -> Change {
 		Change { ops: self.inverse.iter().rev().cloned().collect() }
+	}
+}
+
+/// One undo step as [`History::undoable`] and [`History::redoable`] list
+/// it.
+#[derive(Clone, Copy, Debug)]
+pub struct Entry<'a>(&'a Step);
+
+impl<'a> Entry<'a> {
+	/// Each record the step wrote, in first-write order.
+	#[must_use]
+	pub fn writes(self) -> Vec<Write<'a>> {
+		let before: FxHashMap<Record, &Op> = self
+			.0
+			.inverse
+			.iter()
+			.map(|op| (Record::of(op), op))
+			.collect();
+		self
+			.0
+			.forward
+			.iter()
+			.filter_map(|after| Write::of(before.get(&Record::of(after))?, after))
+			.collect()
+	}
+}
+
+/// A record an undo step wrote, as it was before the step and after it
+/// (`None`: absent).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Write<'a> {
+	/// A shape.
+	Shape(Option<&'a Shape>, Option<&'a Shape>),
+	/// An image asset.
+	Asset(Option<&'a Asset>, Option<&'a Asset>),
+	/// The document settings.
+	Meta(&'a Meta, &'a Meta),
+}
+
+impl<'a> Write<'a> {
+	/// The write from the ops that put a record `before` and `after` the
+	/// step; `None` when they are about different kinds of record.
+	const fn of(before: &'a Op, after: &'a Op) -> Option<Self> {
+		const fn shape(op: &Op) -> Option<&Shape> {
+			match op {
+				Op::Put(shape) => Some(shape),
+				_ => None,
+			}
+		}
+		const fn asset(op: &Op) -> Option<&Asset> {
+			match op {
+				Op::PutAsset(asset) => Some(asset),
+				_ => None,
+			}
+		}
+		Some(match (before, after) {
+			(Op::Put(_) | Op::Remove(_), Op::Put(_) | Op::Remove(_)) => {
+				Self::Shape(shape(before), shape(after))
+			},
+			(Op::PutAsset(_) | Op::RemoveAsset(_), Op::PutAsset(_) | Op::RemoveAsset(_)) => {
+				Self::Asset(asset(before), asset(after))
+			},
+			(Op::Meta(before), Op::Meta(after)) => Self::Meta(before, after),
+			_ => return None,
+		})
 	}
 }
 
@@ -155,6 +220,17 @@ impl History {
 	/// that takes it back; `None` when no step is open.
 	pub fn bail(&mut self) -> Option<Change> {
 		self.open.take().map(|step| step.inverse())
+	}
+
+	/// The steps [`History::undo`] takes back, newest first (the open one
+	/// first of all).
+	pub fn undoable(&self) -> impl Iterator<Item = Entry<'_>> {
+		self.open.iter().chain(self.done.iter().rev()).map(Entry)
+	}
+
+	/// The steps [`History::redo`] repeats, the next one first.
+	pub fn redoable(&self) -> impl Iterator<Item = Entry<'_>> {
+		self.undone.iter().rev().map(Entry)
 	}
 
 	/// Whether [`History::undo`] has something to take back.

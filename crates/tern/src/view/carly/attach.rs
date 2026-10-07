@@ -106,13 +106,11 @@ fn file(path: PathBuf) -> Attachment {
 fn image_file(path: &Path) -> Option<Image> {
 	let mut head = [0; 12];
 	std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
-	let mime = match Format::sniff(&head)? {
-		Format::Png => "image/png",
-		Format::Jpeg => "image/jpeg",
-		Format::Gif => "image/gif",
-		Format::Webp => "image/webp",
-		Format::Bmp | Format::Ico | Format::Tiff => return None,
-	};
+	let format = Format::sniff(&head)?;
+	if !matches!(format, Format::Png | Format::Jpeg | Format::Gif | Format::Webp) {
+		return None;
+	}
+	let mime = format.mime();
 	let bytes = std::fs::read(path).ok()?;
 	Some(Image { mime: mime.to_owned(), data: BASE64.encode(bytes) })
 }

@@ -21,6 +21,11 @@ Carly can inspect and operate on the active Tern window without a plugin:
 - `run_command`, `send_input` and `lua` open or operate blocks; the Lua
   context also exposes the full window-plugin API, including files, documents,
   boards, agents, screens, browsers, databases, hosts and processes.
+- `canvas_read`, `canvas_shot`, `canvas_edit` and `canvas_history` work canvas
+  blocks: list shapes by id with their page boxes, text and style; see an area
+  as a picture; add, move, resize, rotate, restyle, retype, group, align, order
+  or delete shapes (one undo step per call); and list, undo or redo the block's
+  steps.
 
 ## Synchronous and asynchronous results
 

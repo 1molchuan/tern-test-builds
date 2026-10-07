@@ -140,20 +140,29 @@ pub struct Call {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
 	/// What the model reads.
-	pub text:  String,
+	pub text:   String,
+	/// Pictures the model sees after the text (a canvas region).
+	pub images: Vec<Image>,
 	/// The call failed (`text` says why).
-	pub error: bool,
+	pub error:  bool,
 }
 
 impl Answer {
 	/// A successful answer.
 	pub fn ok(text: impl Into<String>) -> Self {
-		Self { text: text.into(), error: false }
+		Self { text: text.into(), images: Vec::new(), error: false }
 	}
 
 	/// A failure.
 	pub fn err(text: impl Into<String>) -> Self {
-		Self { text: text.into(), error: true }
+		Self { text: text.into(), images: Vec::new(), error: true }
+	}
+
+	/// The answer with `image` shown after its text.
+	#[must_use]
+	pub fn with_image(mut self, image: Image) -> Self {
+		self.images.push(image);
+		self
 	}
 }
 
@@ -176,6 +185,14 @@ pub struct Image {
 	pub mime: String,
 	/// Its bytes, base64.
 	pub data: String,
+}
+
+impl Image {
+	/// The image as an omp content block (a prompt's `images`, a tool
+	/// result's `content`).
+	fn content(self) -> Value {
+		json!({ "type": "image", "data": self.data, "mimeType": self.mime })
+	}
 }
 
 /// The realtime voice's state.
@@ -539,10 +556,13 @@ impl Agent {
 			.retain(|event| !matches!(event, Event::Call(call) if call.id == id));
 		self.active = Instant::now();
 		if let Some(child) = &self.child {
+			let content: Vec<Value> = std::iter::once(json!({ "type": "text", "text": answer.text }))
+				.chain(answer.images.into_iter().map(Image::content))
+				.collect();
 			child.process.send(&json!({
 				"type": "host_tool_result",
 				"id": id,
-				"result": { "content": [{ "type": "text", "text": answer.text }], "details": {} },
+				"result": { "content": content, "details": {} },
 				"isError": answer.error,
 			}));
 		}
@@ -712,9 +732,7 @@ impl Agent {
 				// The settling job keeps its text, not the images' bytes.
 				let images: Vec<Value> = std::mem::take(&mut message.images)
 					.into_iter()
-					.map(
-						|Image { mime, data }| json!({ "type": "image", "data": data, "mimeType": mime }),
-					)
+					.map(Image::content)
 					.collect();
 				if !images.is_empty() {
 					frame["images"] = Value::Array(images);
@@ -1712,13 +1730,14 @@ done
 				origin: Origin::User,
 			})
 		);
+		let shot = Image { mime: String::from("image/png"), data: String::from("iVBO") };
 		fake
 			.carly
-			.answer("h-read_block", Answer::ok("Read block 3"));
+			.answer("h-read_block", Answer::ok("Read block 3").with_image(shot));
 		let events = fake.settled();
 		assert_eq!(events.last(), Some(&Event::Done(Origin::User, String::from("Read"), None)));
 		let log = fake.log();
-		let answered = r#""result":{"content":[{"type":"text","text":"Read block 3"}],"details":{}},"isError":false"#;
+		let answered = r#""result":{"content":[{"type":"text","text":"Read block 3"},{"type":"image","data":"iVBO","mimeType":"image/png"}],"details":{}},"isError":false"#;
 		assert!(log.contains(answered), "{log}");
 
 		fake.carly.ask("remember", Vec::new(), "");

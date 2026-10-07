@@ -19,7 +19,7 @@ use glam::{DAffine2, DVec2};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
-pub use self::history::History;
+pub use self::history::{Entry, History, Write};
 use self::spatial::Grid;
 use crate::{
 	geom::{self, Rect},
