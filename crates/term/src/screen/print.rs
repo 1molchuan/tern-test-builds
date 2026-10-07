@@ -158,15 +158,35 @@ impl Screen {
 	}
 
 	/// REP: repeats the last printed character `n` times (`n == 0` means once,
-	/// as in kitty, and kitty's cap of 65535 repetitions applies).
+	/// `screen_repeat_character`, the repetitions are drawn as text a buffer at
+	/// a time, so runs take the batched paths.
 	pub(super) fn repeat(&mut self, n: usize) {
+		/// Bytes of repetitions per [`Self::print_text`] call.
+		const BUF: usize = 256;
 		let Some(c) = self.last_char else {
 			return;
 		};
-		let n = if n == 0 { 1 } else { n }.min(REP_MAX);
-		let mut state = TextLoop::new(self);
-		for _ in 0..n {
-			self.print_char(c, &mut state);
+		let mut n = if n == 0 { 1 } else { n }.min(REP_MAX);
+		let mut unit = [0; 4];
+		let unit = c.encode_utf8(&mut unit).as_bytes();
+		let per_call = BUF / unit.len();
+		let mut buf = [unit[0]; BUF];
+		if unit.len() > 1 {
+			// Doubled into place: a few copies, not one per character.
+			let len = n.min(per_call) * unit.len();
+			buf[..unit.len()].copy_from_slice(unit);
+			let mut filled = unit.len();
+			while filled < len {
+				let copy = filled.min(len - filled);
+				buf.copy_within(..copy, filled);
+				filled += copy;
+			}
+		}
+		let ascii = is_printable_ascii(unit[0]) && unit.len() == 1;
+		while n > 0 {
+			let count = n.min(per_call);
+			self.print_text(&buf[..count * unit.len()], ascii);
+			n -= count;
 		}
 	}
 }
@@ -1556,6 +1576,20 @@ mod tests {
 	}
 
 	#[test]
+	fn rep_counts_hold_past_one_buffer() {
+		// 299 repetitions take more than one buffer for every UTF-8 length.
+		for c in ['a', 'é', '中', '🙂'] {
+			let mut s = screen(10, 80);
+			s.feed(c.to_string().as_bytes());
+			s.feed(b"\x1b[299b");
+			let drawn: usize = (0..80)
+				.map(|row| line(&s, row).chars().filter(|&x| x == c).count())
+				.sum();
+			assert_eq!(drawn, 300, "{c:?}");
+		}
+	}
+
+	#[test]
 	fn rep_needs_a_printed_character() {
 		let mut s = screen(5, 5);
 		s.feed(b"\x1b[5b");
@@ -2189,9 +2223,9 @@ mod tests {
 	#[test]
 	fn simple_runs_survive_any_chunking() {
 		// Random text over every kind of character the text path tells apart,
-		// with controls, invalid UTF-8 and cursor moves, cut into chunks at
-		// random bytes so UTF-8 sequences straddle them.
-		const PIECES: [&str; 28] = [
+		// with controls, invalid UTF-8, cursor moves, erases and REP, cut into
+		// chunks at random bytes so UTF-8 sequences straddle them.
+		const PIECES: [&str; 32] = [
 			"a",
 			"Q ",
 			"é",
@@ -2220,6 +2254,10 @@ mod tests {
 			"\x1b[2;5H",
 			"\x1b[3@",
 			"\x1b[2K",
+			"\x1b[K",
+			"\x1b[2X",
+			"\x1b[3b",
+			"\x1b[300b",
 		];
 		let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
 		let mut next = |bound: usize| {

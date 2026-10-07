@@ -1162,6 +1162,28 @@ impl Line {
 		self.written(col, cell);
 	}
 
+	/// Overwrites cells `from..to` with the erased cell `blank`. A default
+	/// blank rewrites only the cells before the row's blank end, and moves the
+	/// blank end back to `from` when the erase reaches it, so erasing a row
+	/// that was erased since its last write rewrites nothing.
+	pub(crate) fn erase(&mut self, from: usize, to: usize, blank: Cell) {
+		if blank != Cell::BLANK {
+			self.cells[from..to].fill(blank);
+			if self.blank_from != usize::MAX {
+				self.blank_from = self.blank_from.max(to);
+			}
+			return;
+		}
+		let dirty = self.blank_from.min(self.cells.len());
+		if from < to.min(dirty) {
+			// `Cell::BLANK` is all zeros.
+			bytemuck::fill_zeroes(&mut self.cells[from..to.min(dirty)]);
+		}
+		if to >= dirty {
+			self.blank_from = dirty.min(from);
+		}
+	}
+
 	/// Notes `cell` was written at `col`.
 	fn written(&mut self, col: usize, cell: Cell) {
 		if cell != Cell::BLANK && self.blank_from != usize::MAX {

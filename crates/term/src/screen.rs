@@ -1582,16 +1582,20 @@ impl Screen {
 	/// Blanks the other half of a wide character overlapping (`row`, `col`)
 	/// before that cell is overwritten.
 	fn split_wide(&mut self, row: usize, col: usize) {
-		let cells = self.grid[row].cells_mut();
-		let partner = match cells[col].width() {
+		// Through `Line::set`, which keeps the row's blank end.
+		let line = &mut self.grid[row];
+		let mut cell = line.cells()[col];
+		let partner = match cell.width() {
 			Width::Narrow => return,
 			Width::Wide => col + 1,
 			Width::Spacer => col.wrapping_sub(1),
 		};
-		if let Some(cell) = cells.get_mut(partner) {
-			cell.clear_char();
+		if let Some(&(mut other)) = line.cells().get(partner) {
+			other.clear_char();
+			line.set(partner, other);
 		}
-		cells[col].set_width(Width::Narrow);
+		cell.set_width(Width::Narrow);
+		line.set(col, cell);
 	}
 
 	/// Erases the left half of a wide character that lost its spacer, as
@@ -1621,7 +1625,7 @@ impl Screen {
 			}
 		} else {
 			let blank = self.blank();
-			self.grid[row].cells_mut()[from..to].fill(blank);
+			self.grid[row].erase(from, to, blank);
 		}
 		if to >= self.cols {
 			self.grid[row].wrapped = false;

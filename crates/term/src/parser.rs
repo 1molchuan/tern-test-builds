@@ -516,6 +516,20 @@ impl Parser {
 	/// Plain text, C0 controls and the ESC that starts everything else.
 	fn consume_normal<H: Handler>(&mut self, handler: &mut H, bytes: &[u8], mut at: usize) -> usize {
 		while at < bytes.len() {
+			if bytes[at] == 0x1b {
+				// An incomplete sequence is replaced before the escape starts.
+				self.flush_pending_utf8();
+				at += 1;
+				if bytes.get(at) == Some(&b'[')
+					&& let Some(end) = self.csi_whole(handler, bytes, at + 1)
+				{
+					at = end;
+					continue;
+				}
+				self.state = State::Esc;
+				self.n_esc_intermediates = 0;
+				return at;
+			}
 			if !self.utf8.is_pending() {
 				// Printable ASCII is the bulk of terminal traffic; take it in
 				// one slice. A run that is all the text there is (it ends at a
@@ -554,13 +568,6 @@ impl Parser {
 			}
 			let byte = bytes[at];
 			at += 1;
-			if byte == 0x1b {
-				// An incomplete sequence is replaced before the escape starts.
-				self.flush_pending_utf8();
-				self.state = State::Esc;
-				self.n_esc_intermediates = 0;
-				return at;
-			}
 			loop {
 				let was_pending = self.utf8.is_pending();
 				match self.utf8.step(byte) {
@@ -746,6 +753,68 @@ impl Parser {
 			}
 		}
 		at
+	}
+
+	/// A CSI sequence that lies whole in `bytes` from `at` (just past
+	/// `ESC [`) and holds nothing but a leader, parameters, intermediates and
+	/// its final byte, the common shape: collected in one pass without
+	/// [`Self::consume_csi`]'s per-byte bookkeeping, and dispatched. Returns
+	/// the index past the final byte, or `None` when the sequence holds
+	/// anything else (a control, an ESC, a misplaced byte, too many values)
+	/// or the chunk ends first; nothing is dispatched then, and the state
+	/// machine parses the sequence from its `[`, settling it exactly as if this
+	/// had never run.
+	fn csi_whole<H: Handler>(
+		&mut self,
+		handler: &mut H,
+		bytes: &[u8],
+		mut at: usize,
+	) -> Option<usize> {
+		let csi = &mut self.csi;
+		csi.reset();
+		match *bytes.get(at)? {
+			leader @ (b'?' | b'>' | b'<' | b'=') => {
+				csi.leader = Some(leader);
+				at += 1;
+			},
+			// A leading `:` aborts the sequence, which the state machine does.
+			b':' => return None,
+			_ => {},
+		}
+		let mut byte = loop {
+			let byte = *bytes.get(at)?;
+			at += 1;
+			match byte {
+				b'0'..=b'9' => csi.add_digit(byte),
+				b';' => {
+					if !csi.commit_with_zero() {
+						return None;
+					}
+					csi.params.close_group();
+				},
+				b':' => {
+					if !csi.commit_with_zero() {
+						return None;
+					}
+				},
+				_ => {
+					if !csi.commit_digits() {
+						return None;
+					}
+					break byte;
+				},
+			}
+		};
+		while matches!(byte, 0x20..=0x2f) {
+			csi.push_intermediate(byte);
+			byte = *bytes.get(at)?;
+			at += 1;
+		}
+		if !is_csi_trailer(byte) {
+			return None;
+		}
+		self.dispatch_csi(handler, byte);
+		Some(at)
 	}
 
 	/// An OSC, DCS, APC, PM or SOS payload, up to BEL or ST.
@@ -1814,8 +1883,13 @@ mod tests {
 			let len = rng.below(64);
 			let mut input = Vec::with_capacity(len);
 			for _ in 0..len {
-				let at = rng.below(ALPHABET.len());
-				input.push(ALPHABET[at]);
+				// Frequent CSI introducers, so `csi_whole` meets every byte
+				// right after one.
+				if rng.below(6) == 0 {
+					input.extend_from_slice(b"\x1b[");
+				} else {
+					input.push(ALPHABET[rng.below(ALPHABET.len())]);
+				}
 			}
 			let whole = parse_one(&input);
 			// The same bytes in random chunks.
@@ -1828,6 +1902,10 @@ mod tests {
 			}
 			let split = parse(&chunks);
 			assert_eq!(whole, split, "case {case} input {input:02x?} chunks {chunks:?}");
+			// One byte at a time, no sequence is whole in a chunk: the state
+			// machine alone parses what `csi_whole` took above.
+			let bytewise: Vec<&[u8]> = input.chunks(1).collect();
+			assert_eq!(whole, parse(&bytewise), "case {case} input {input:02x?} byte by byte");
 		}
 	}
 
