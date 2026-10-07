@@ -38,8 +38,11 @@ impl<'a> Mark<'a> {
 			&& code
 				.bytes()
 				.all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
-		(icon_ok && code_ok && !title.is_empty())
-			.then(|| Self { icon: Glyph::new(icon), code, title })
+		(icon_ok && code_ok && !title.is_empty()).then(|| Self {
+			icon: Glyph::new(icon),
+			code,
+			title,
+		})
 	}
 }
 
