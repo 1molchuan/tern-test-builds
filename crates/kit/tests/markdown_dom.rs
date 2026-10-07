@@ -604,6 +604,60 @@ fn svg_fences_draw_as_they_stream_and_show_a_broken_finish_as_code() {
 	assert!(w < 800.0 && (w / h - 10.0).abs() < 0.01, "{w}×{h}");
 }
 
+/// Clicks the middle of laid-out element `el`.
+fn click(app: &mut App, el: NodeId) {
+	let rect = app.ui.rect(el);
+	let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+	let ui_of: fn(&mut App) -> &mut Ui<App> = |app| &mut app.ui;
+	let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
+	Ui::handle_input(app, ui_of, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	Ui::handle_input(app, ui_of, InputEvent::PointerUp { x, y, button, pointer, mods });
+	app.ui.update(0.0);
+}
+
+/// With sources on, a complete figure's Source toggle swaps its drawing for
+/// its fence's code and back; a figure still streaming offers none.
+#[test]
+fn figure_source_toggles_between_the_drawing_and_its_code() {
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	app.ui.set_viewport(800.0, 600.0, 1.0);
+	let body = app.ui.body();
+	let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 100\">\n<rect \
+	           width=\"30\" height=\"40\"/>\n</svg>";
+	let open = format!("```svg\n{svg}");
+	let view = MarkdownView::default()
+		.source(open.as_str())
+		.streaming(true)
+		.sources(true);
+	let mut handle = Component::mount(view, &mut app.ui, body);
+	assert!(with_class(&app.ui, handle.root, "mfig-source").is_empty(), "none while streaming");
+
+	handle.set_streaming(false);
+	handle.set_source(&mut app.ui, &format!("{open}\n```"));
+	app.ui.update(0.0);
+	let [fig] = with_class(&app.ui, handle.root, "sfig")[..] else {
+		panic!("one figure")
+	};
+	let [drawing] = with_class(&app.ui, fig, "sfig-body")[..] else {
+		panic!("one drawing")
+	};
+	let [toggle] = with_class(&app.ui, fig, "mfig-source")[..] else {
+		panic!("one Source toggle")
+	};
+	click(&mut app, toggle);
+	assert_eq!(attr(&app.ui, toggle, "aria-pressed").as_deref(), Some("true"));
+	let [code] = with_class(&app.ui, fig, "mfig-src")[..] else {
+		panic!("the source view")
+	};
+	assert_eq!(app.ui.text_content(code), svg);
+	assert!(app.ui.rect(code).h > 0.0 && app.ui.rect(drawing).h == 0.0, "the code stands in");
+
+	click(&mut app, toggle);
+	assert_eq!(attr(&app.ui, toggle, "aria-pressed").as_deref(), Some("false"));
+	assert!(app.ui.rect(code).h == 0.0 && app.ui.rect(drawing).h > 0.0, "the drawing is back");
+}
+
 #[test]
 fn model_fences_draw_as_they_stream_and_show_an_empty_finish_as_code() {
 	let mut app = App { ui: Ui::new() };

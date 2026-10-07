@@ -261,6 +261,10 @@
 .sf-chat-reader .sf-md .md .mfig-body .mmd-fallback {
 	font: 13px/1.65 var(--tv-font, var(--mono));
 }
+.sf-chat-reader .sf-md .md .mfig-src {
+	padding: 14px;
+	font: 13px/1.65 var(--tv-font, var(--mono));
+}
 
 /* ---------- thinking: a quiet italic "Thought for Ns ›" row; the thought italic */
 .sf-chat-reader .sf-section[data-role^='omp.thinking'] > .sf-section-head {

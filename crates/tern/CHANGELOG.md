@@ -25,6 +25,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **3D models**: `.obj` (with its `.mtl` colors and textures), `.ply`, VRML 97 `.wrl` (with the files it inlines) and X3D `.x3dv` files open and preview as models you turn by dragging or scrolling, compressed ones too (`.wrl.gz`, `.wrz`, `.ply.gz`); ⇧-drag pans, pinch or the mouse wheel zooms, double-click or 0 goes back to the start view, and ⓘ lists materials and sizes
 - **omp: 3D models in answers**: OBJ, PLY, VRML (`wrl`) and X3D (`x3dv`) models in omp's replies show as 3D figures you can turn, building up as the reply streams
 - **omp: `/fork` splits the pane**: `/fork` opens the fork in a new pane beside omp and focuses it, while the original session keeps running where it was
+- omp: Source on an SVG, 3D or mermaid figure shows the code it was drawn from in its place; press it again for the drawing
 
 ## 0.5.3
 

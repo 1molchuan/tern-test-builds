@@ -236,6 +236,9 @@ pub struct Hooks<A: 'static> {
 	/// Records the code blocks kit draws itself, for a host adding its own
 	/// controls to them ([`MarkdownHandle::take_fences`]).
 	pub fences:       bool,
+	/// Complete figures get a Source toggle showing their fence's code in
+	/// place of the drawing ([`Builder::source_toggle`]).
+	pub sources:      bool,
 }
 
 impl<A: 'static> Default for Hooks<A> {
@@ -249,6 +252,7 @@ impl<A: 'static> Default for Hooks<A> {
 			on_task:      None,
 			on_code:      None,
 			fences:       false,
+			sources:      false,
 		}
 	}
 }
@@ -264,6 +268,7 @@ impl<A: 'static> Clone for Hooks<A> {
 			on_task:      self.on_task.clone(),
 			on_code:      self.on_code.clone(),
 			fences:       self.fences,
+			sources:      self.sources,
 		}
 	}
 }
@@ -549,6 +554,14 @@ impl<A: 'static> MarkdownView<A> {
 	#[must_use]
 	pub const fn fences(mut self, fences: bool) -> Self {
 		self.hooks.fences = fences;
+		self
+	}
+
+	/// Gives complete SVG, 3D and mermaid figures a Source toggle
+	/// ([`Hooks::sources`]).
+	#[must_use]
+	pub const fn sources(mut self, sources: bool) -> Self {
+		self.hooks.sources = sources;
 		self
 	}
 }
@@ -1554,9 +1567,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		wrap
 	}
 
-	/// `figure.mfig[data-m]`: header (icon, kind, Open when handled) and a
-	/// natural-size diagram body (`div.mfig-body.mmd`, an image named by the
-	/// kind).
+	/// `figure.mfig[data-m]`: header (icon, kind, the Source toggle, Open when
+	/// handled) and a natural-size diagram body (`div.mfig-body.mmd`, an
+	/// image named by the kind).
 	fn mermaid(&mut self, parent: NodeId, index: usize, source: &str) -> NodeId {
 		let fig = self.el(parent, Tag::Figure, &["mfig"]);
 		self.ui.set_attr(fig, "data-m", index.to_string());
@@ -1566,6 +1579,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let kind_name = mermaid_kind(source);
 		self.text(kind, &format!("mermaid · {kind_name}"));
 		self.el(head, Tag::Span, &["grow"]);
+		self.source_toggle(fig, head, "mermaid", source);
 		let source: Rc<str> = Rc::from(source);
 		if let Some(f) = self.hooks.on_open.clone() {
 			let open = Component::<A>::mount(
@@ -1591,6 +1605,73 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			.attach(self.ui, body);
 		self.out.figures.push(Figure { el: fig, diagram, source });
 		fig
+	}
+
+	/// Appends figure `fig`'s Source toggle (`button.mfig-source`) to `head`
+	/// when the host asks for them ([`Hooks::sources`]): pressed, the fence's
+	/// `source` stands in for the drawing (`figure.mfig.source`) as
+	/// `pre.mfig-src`, highlighted as `lang` and built on the first press.
+	/// The state lives in the DOM, so a figure drawn again (a new window
+	/// mounting it, a restyle) shows its drawing.
+	fn source_toggle(&mut self, fig: NodeId, head: NodeId, lang: &str, source: &str) {
+		if !self.hooks.sources {
+			return;
+		}
+		let toggle = Component::<A>::mount(
+			Button::default()
+				.label("Source")
+				.icon(Some(Icon::Code))
+				.sm(true)
+				.quiet(true)
+				.on(false)
+				.title("Show the source"),
+			self.ui,
+			head,
+		);
+		self.ui.add_class(toggle.root, "mfig-source");
+		let lang = lang.to_ascii_lowercase();
+		let source: Rc<str> = Rc::from(source.strip_suffix('\n').unwrap_or(source));
+		self
+			.ui
+			.on(toggle.root, EventKind::Click, move |app: &mut A, _| {
+				let ui = app.ui();
+				let on = !ui.has_class(fig, "source");
+				if on
+					&& !ui
+						.children(fig)
+						.iter()
+						.any(|&child| ui.has_class(child, "mfig-src"))
+				{
+					let pre = ui.create(Tag::Pre);
+					ui.add_class(pre, "mfig-src");
+					ui.append(fig, pre);
+					let code = ui.create(Tag::Code);
+					ui.append(pre, code);
+					let mut lines = Vec::new();
+					for (row, line) in source.split('\n').enumerate() {
+						if row > 0 {
+							ui.append_text(code, "\n");
+						}
+						let span = ui.create(Tag::Span);
+						ui.append(code, span);
+						ui.append_text(span, line);
+						lines.push((span, line.to_owned()));
+					}
+					highlight::fill(ui, Grammar::Name(lang.clone()), lines);
+				}
+				ui.toggle_class(fig, "source", on);
+				ui.toggle_class(toggle.root, "on", on);
+				ui.set_attr(toggle.root, "aria-pressed", if on { "true" } else { "false" });
+				ui.set_attr(
+					toggle.root,
+					"title",
+					if on {
+						"Show the drawing"
+					} else {
+						"Show the source"
+					},
+				);
+			});
 	}
 
 	/// `span.md-img[role=img]` for an image, filled as the host has it (see

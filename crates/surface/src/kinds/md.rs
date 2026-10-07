@@ -177,6 +177,7 @@ pub(crate) fn mount_view<A: HasUi>(
 		.streaming(streaming)
 		.definitions(definitions)
 		.fences(true)
+		.sources(true)
 		.on_prose(move |ui, el, prose| {
 			let spans = marked(prose, &marks.borrow());
 			if ui.closest(el, "a,.ilink").is_some() {

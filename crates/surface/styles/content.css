@@ -384,6 +384,14 @@
 	line-height: var(--sf-lh);
 	color: var(--sf-p-mdCodeBlock, var(--t2));
 }
+/* a figure's source (its Source toggle) set like the fences around it, in the figure's body room */
+.sf-md .md .mfig-src {
+	padding: 4px 12px 12px;
+	font: inherit;
+	line-height: var(--sf-lh);
+	color: var(--sf-p-mdCodeBlock, var(--t2));
+	scrollbar-width: thin;
+}
 /* the tail of a streaming document is provisional */
 .sf-md .md.streaming > *:last-child {
 	opacity: 0.86;

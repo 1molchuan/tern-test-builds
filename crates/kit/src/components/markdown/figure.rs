@@ -1,8 +1,9 @@
 //! ```` ```svg ```` fences as figures ([`crate::figure`]):
-//! `figure.mfig.sfig` with the mermaid figure's header (an image icon and
-//! `svg`) over `div.mfig-body.sfig-body[role=img]` holding the drawing's
-//! `svg`, sized by the figure's intrinsic size (CSS shrinks it to the
-//! column and the viewport, keeping its aspect).
+//! `figure.mfig.sfig` with the mermaid figure's header (an image icon,
+//! `svg` and, once the fence is complete, the Source toggle
+//! ([`Builder::source_toggle`])) over `div.mfig-body.sfig-body[role=img]`
+//! holding the drawing's `svg`, sized by the figure's intrinsic size (CSS
+//! shrinks it to the column and the viewport, keeping its aspect).
 //!
 //! A fence still being written draws what has arrived; a finished one whose
 //! SVG does not parse shows as an `svg` code block. A mapped render (an
@@ -43,6 +44,10 @@ impl<A: HasUi> Builder<'_, A> {
 		self.icon(head, Icon::Image, &[]);
 		let kind = self.el(head, Tag::Span, &[]);
 		self.text(kind, "svg");
+		if !partial && self.hooks.sources {
+			self.el(head, Tag::Span, &["grow"]);
+			self.source_toggle(fig, head, "svg", source);
+		}
 		let body = self.el(fig, Tag::Div, &["mfig-body", "sfig-body"]);
 		self.ui.set_attr(body, "role", "img");
 		self.ui.set_attr(body, "aria-label", "SVG figure");

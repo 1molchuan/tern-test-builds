@@ -364,7 +364,8 @@
 	border-radius: 10px;
 	box-shadow: inset 0 0 0 1px var(--l1);
 }
-.sf-chat-spine.sf-main .sf-md .md .mfig-body .mmd-fallback {
+.sf-chat-spine.sf-main .sf-md .md .mfig-body .mmd-fallback,
+.sf-chat-spine.sf-main .sf-md .md .mfig-src {
 	font:
 		12.5px/1.6 var(--tv-font, var(--mono)),
 		monospace;
