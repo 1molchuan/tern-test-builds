@@ -14,44 +14,35 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
-- Added native infinite canvas engine with spatial indexing and robust history management
-- Added hand-drawn "sketchy" render mode and pressure-sensitive ink support
-- Added geometry and scribble recognition with auto-snapping
-- Added native support for importing content from Apple Freeform
-- Added atomic persistence and synchronization hub for cross-session canvas state
-- **Parked panes**: ⌃⇧↓ (Ctrl+Shift+↓ on PCs, which no longer scrolls a line), or dropping a pane on the pile at the window's bottom edge, parks it while its program keeps running; ⌃⇧↑ (Ctrl+Shift+↑) fans the session's parked panes out as cards, those that need you in a stack of their own, and pressing it again brings the first one back beside your pane. The pile moves to the other corner when the text cursor comes near
-- **Canvas blocks**: New canvas block (⌥⌘E; Ctrl+Alt+Shift+E on PCs) opens a whiteboard for shapes, ink, arrows, text and images that saves with the session, with Freeform paste, a hand-drawn look and PNG or SVG export
-- **Carly on canvases**: Carly reads and looks at a canvas block, adds shapes, text, arrows, ink and pictures, moves, resizes, recolors, groups, aligns or deletes them, and undoes steps; each of her edits undoes with one ⌘Z (Ctrl+Z on PCs)
-- **Carly blocks**: New Carly block opens your conversation with Carly as a Messages-style chat in a block, earlier messages included; she answers there and her alerts arrive there, with her steps and what Tern sent along tucked behind a click (macOS, Windows and Linux)
-- **omp: run code blocks**: Run on a shell code block (sh, bash, zsh) in omp's replies runs it in the pane's folder and streams its output under the block; Stop interrupts it (macOS and Linux, programs on this machine)
-- **3D models**: `.obj` (with its `.mtl` colors and textures), `.ply`, VRML 97 `.wrl` (with the files it inlines), X3D `.x3dv`, `.stl`, glTF (`.gltf`, `.glb`), `.fbx`, USD (`.usd`, `.usda`, `.usdc`, `.usdz`) and `.3ds` files open and preview as models you turn by dragging or scrolling, with their textures and the files they load beside them, compressed ones too (`.wrl.gz`, `.wrz`, `.ply.gz`, `.stl.gz`); ⇧-drag pans, pinch or the mouse wheel zooms, double-click or 0 goes back to the start view, and ⓘ lists the format, materials, sizes and any files that didn't load
-- **omp: 3D models in answers**: OBJ, PLY, VRML (`wrl`), X3D (`x3dv`), STL, glTF and USD (`usda`) models in omp's replies show as 3D figures you can turn, building up as the reply streams
-- **omp: `/fork` splits the pane**: `/fork` opens the fork in a new pane beside omp and focuses it, while the original session keeps running where it was
-- **File icons for every language**: the Files pane and Tab completion show VS Code's Material icons, in the text color, for languages, tools and well-known files and folders (Rust, TypeScript, `Cargo.toml`, `src`, `node_modules`, …)
-- **Developer tools**: ⌥⌘I or F12 (F12 on Linux) opens Chrome-style developer tools for Tern's own interface: elements, styles, a Luau console, stylesheets, performance, animations and more; rebind or unbind them in Settings › Keyboard (macOS and Linux)
-- omp: Source on an SVG, 3D or mermaid figure shows the code it was drawn from in its place; press it again for the drawing
-- Plugins: `tern.secrets` keeps a window plugin's API keys and tokens in the system keychain, where other plugins and Carly's Lua can't read them
-- Plugins: `tern.base64` encodes and decodes base64, URL-safe included, in plugins and Carly's Lua
-- Plugins: editor and input placeholders take styled spans, such as `em` for italics (Go SDK: `ui.Field.Placeholder` is now `ui.Rich`, so a plain string becomes `ui.T("…")`)
-- Surface protocol: programs on the same machine can hand Tern images through its blob cache (`TERN_BLOB_DIR`) instead of the terminal, and the `blobs` query finds images Tern kept on disk
-- Settings › Keyboard › Input method turns Japanese, Chinese, Korean and other input methods off in terminals, in file editors, or both, so keys there type the keyboard layout's characters (on macOS a Roman layout such as ABC takes over meanwhile)
+- **Canvas blocks**: New canvas block (⌥⌘E; Ctrl+Alt+Shift+E on PCs) opens a whiteboard for shapes, ink, arrows, text and images that saves with the session; rough strokes snap into clean shapes, Freeform content pastes in, and it can look hand-drawn and export PNG or SVG
+- **Carly on canvases**: Carly reads and draws on canvas blocks, adding, arranging, restyling and deleting what's there; ⌘Z (Ctrl+Z on PCs) undoes each of her edits in one step
+- **Parked panes**: ⌃⇧↓ (Ctrl+Shift+↓ on PCs, which no longer scrolls a line) or dropping a pane on the pile at the window's bottom edge parks it with its program still running; ⌃⇧↑ (Ctrl+Shift+↑) fans parked panes out to bring one back
+- **Carly blocks**: New Carly block opens your conversation with Carly as a chat, earlier messages included; her answers and alerts arrive there
+- **omp: run code blocks**: Run on a shell code block in omp's replies runs it in the pane's folder and shows its output below; Stop interrupts it (macOS and Linux, not on remote hosts)
+- **3D models**: OBJ, PLY, VRML, X3D, STL, glTF, FBX, USD and 3DS files open as models with their textures that you turn, pan and zoom; omp's replies show models too, building up as the reply streams
+- **omp: `/fork` splits the pane**: the fork opens in a new pane beside omp while the original session keeps running
+- **File icons**: the Files pane and Tab completion show VS Code's Material icons for languages, tools and well-known files and folders
+- **Developer tools**: ⌥⌘I or F12 (F12 on Linux) opens Chrome-style developer tools to inspect Tern's own interface, its elements and styles, and run Luau (macOS and Linux)
+- omp: Source on an SVG, 3D or Mermaid figure shows the code it was drawn from; press it again for the drawing
+- Settings › Keyboard › Input method turns off Japanese, Chinese, Korean and other input methods in terminals, file editors or both
+- Plugins: `tern.secrets` keeps API keys and tokens in the system keychain, out of reach of other plugins and Carly, and `tern.base64` encodes and decodes base64
+- Plugins: editor and input placeholders take styled text such as italics (Go SDK: `ui.Field.Placeholder` is now `ui.Rich`, so wrap a plain string in `ui.T("…")`)
+- Surface protocol: programs on the same machine can hand Tern images through its blob cache (`TERN_BLOB_DIR`) instead of the terminal
 
 ### Changed
 
-- Migrated command parsing to a declarative grammar system, improving validation and requiring explicit syntax for multi-word and numeric arguments
-- The Tiles layout's tab bar is slimmer, giving the panes a little more room
-- omp: the transcript in the default chat style runs wider when the pane has room, so diffs and search results wrap and cut off less; the composer keeps its width
-- Plugins: functions plugins export to Carly can answer with up to 1 MiB instead of 16 KiB, and a longer text answer is cut short instead of failing
-- Surface protocol: a blob (`b`) no longer needs an `id`; Tern names it by the SHA-256 of its bytes and ignores an `id` a program still sends
-- Programs that send large images or long native frames take less CPU to read, and a window no longer decodes their images a second time
-- Output dense with escape codes, as full-screen apps send, takes less CPU, and characters repeated with REP print several times faster (`kitten __benchmark__`'s CSI test)
+- The Tiles layout's tab bar is slimmer, giving panes a little more room
+- omp: the transcript runs wider in wide panes, so diffs and search results wrap less; the composer keeps its width
+- Full-screen apps, and programs that send large images or native blocks, take less CPU
+- Plugins: functions exported to Carly can return up to 1 MiB instead of 16 KiB, and longer text is cut short instead of failing
+- Surface protocol: a blob (`b`) no longer needs an `id`
 
 ### Fixed
 
-- omp: scrolled up in a chat, you stay on what you were reading while replies stream, figures and images settle or the pane resizes, instead of being pulled to the bottom; SVG figures no longer disappear when you scroll back to them
-- A file already open in a block opens the same way in another one, whether from the palette, the Files pane or a split: a compiler's `.obj` object file shows as hex everywhere instead of an empty 3D view in the second block
-- Programs that redraw nonstop, like `kitten __benchmark__`, no longer flash half-drawn screens every two seconds
-- Nerd Font icons in tab titles, popups and other interface text show as the icons instead of unrelated letters or placeholder boxes
+- omp: a chat you scrolled up in stays on what you were reading while replies stream or the pane resizes, and SVG figures no longer vanish when you scroll back to them
+- A file already open in one block opens the same way in another, from the palette, the Files pane or a split
+- Programs that redraw nonstop no longer flash half-drawn screens every two seconds
+- Nerd Font icons in tab titles, popups and other interface text show as icons instead of stray letters or boxes
 - Tern started from a shell no longer drops frames while other programs keep the CPU busy (macOS)
 
 ## 0.5.3
