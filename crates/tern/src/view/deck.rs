@@ -16,7 +16,8 @@
 //! adds the shadow it sits on and its state badges (`styles/deck.css`).
 //!
 //! **Composition.** One pane: a single centered tile. Two or more: the
-//! focused pane's tile in front and up to two more behind it, stepping
+//! focused leaf's tile ([`Tab::focused_leaf`]) in front and up to two more
+//! behind it, stepping
 //! away and shrinking ([`MAX_CARDS`] show). The stack follows the tab's
 //! top split: side-by-side panes peek out to the right (`.row`), stacked
 //! panes peek out above (`.col`).
@@ -98,11 +99,12 @@ pub struct Deck {
 }
 
 impl Deck {
-	/// Tab `tab`'s deck: its focused pane, then the others in reading
-	/// order.
+	/// Tab `tab`'s deck: its [focused leaf](Tab::focused_leaf), then the
+	/// other leaves in reading order (its `PiPs` are the corner mark).
 	pub fn of(s: &Session, tab: &Tab) -> Self {
-		let rest = tab.root.leaves().into_iter().filter(|&id| id != tab.focus);
-		let cards = std::iter::once(tab.focus)
+		let lead = tab.focused_leaf();
+		let rest = tab.root.leaves().into_iter().filter(|&id| id != lead);
+		let cards = std::iter::once(lead)
 			.chain(rest)
 			.filter_map(|id| s.pane(id))
 			.map(Card::of)

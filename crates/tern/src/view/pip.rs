@@ -774,7 +774,7 @@ fn lerp_rect(a: gfx::Rect, b: gfx::Rect, x: f64) -> gfx::Rect {
 /// The tree panes shown in the active tab, as stage fractions.
 pub(super) fn laid_rects(tab: &crate::session::Tab) -> Vec<(u64, Rect)> {
 	if tab.zoomed {
-		vec![(tab.zoom_target(), Rect::FULL)]
+		vec![(tab.focused_leaf(), Rect::FULL)]
 	} else {
 		tab.root.layout(Rect::FULL).0
 	}

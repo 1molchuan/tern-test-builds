@@ -373,7 +373,7 @@ pub fn sync(app: &mut Tern) {
 	let mut cancel_job = false;
 	for tab in &app.session.tabs {
 		let mut panes = if tab.zoomed {
-			vec![(tab.zoom_target(), Rect::FULL)]
+			vec![(tab.focused_leaf(), Rect::FULL)]
 		} else {
 			tab.root.layout(Rect::FULL).0
 		};

@@ -25,6 +25,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Focusing a picture in picture no longer renames its tab after it; the tab keeps the name and icon of the pane it floats over
 - omp's browser no longer takes your focus or switches you to its tab when the page it drives focuses a field: only a click into a page focuses it (macOS)
 
 ### Breaking Changes

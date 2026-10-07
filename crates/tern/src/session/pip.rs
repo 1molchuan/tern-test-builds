@@ -46,15 +46,16 @@ impl Tab {
 	/// one.
 	pub fn laid(&self) -> Vec<u64> {
 		if self.zoomed {
-			vec![self.zoom_target()]
+			vec![self.focused_leaf()]
 		} else {
 			self.root.leaves()
 		}
 	}
 
-	/// The pane zoom fills: the focused pane, or a focused `PiP`'s owner (a
-	/// `PiP` focused over the zoomed pane keeps the zoom).
-	pub fn zoom_target(&self) -> u64 {
+	/// The focused leaf: the focused pane, or a focused `PiP`'s owner. Zoom
+	/// fills it (a `PiP` focused over the zoomed pane keeps the zoom) and it
+	/// names the tab ([`Session::tab_title`]).
+	pub fn focused_leaf(&self) -> u64 {
 		self.pip(self.focus).map_or(self.focus, |p| p.owner)
 	}
 
@@ -336,7 +337,7 @@ impl Session {
 			p.stashed = hide.then(|| p.corner.side());
 		}
 		if hide && tab.pip(tab.focus).is_some() {
-			tab.focus = tab.zoom_target();
+			tab.focus = tab.focused_leaf();
 		}
 		self.touch();
 	}
@@ -453,7 +454,7 @@ impl Session {
 		let Some(at) = at else {
 			return;
 		};
-		let owner = self.tabs[at].zoom_target();
+		let owner = self.tabs[at].focused_leaf();
 		for &pane in &orphans {
 			let size = self.pane(pane).map_or(TERMINAL_SIZE, default_size);
 			let raised = self.raise_stamp(pane);
@@ -628,6 +629,20 @@ mod tests {
 		assert_eq!(tab.laid(), [b]);
 		s.focus(a);
 		assert!(!s.tab().expect("tab").zoomed);
+	}
+
+	#[test]
+	fn a_focused_pip_names_its_tab_after_its_owner() {
+		let (mut s, a, b) = two();
+		for (id, title) in [(a, "vim notes.md"), (b, "Example Domain")] {
+			s.pane_mut(id).expect("pane").title = title.to_owned();
+		}
+		assert!(s.float(b, Some(a), None));
+		s.focus(b);
+		let tab = s.tab().expect("tab");
+		assert_eq!(s.focus_id(), Some(b));
+		assert_eq!(s.tab_title(tab), "vim notes.md");
+		assert_eq!(s.tab_caption(tab), "vim notes.md");
 	}
 
 	#[test]

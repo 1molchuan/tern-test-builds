@@ -1271,32 +1271,33 @@ impl Session {
 		}
 	}
 
-	/// What to call tab `tab`: its name, else its focused pane's label.
+	/// What to call tab `tab`: its name, else its [focused
+	/// leaf](Tab::focused_leaf)'s label (a focused `PiP` never names it).
 	pub fn tab_title(&self, tab: &Tab) -> String {
 		tab.name
 			.clone()
-			.or_else(|| self.pane(tab.focus).map(Pane::label))
+			.or_else(|| self.pane(tab.focused_leaf()).map(Pane::label))
 			.unwrap_or_default()
 	}
 
 	/// [`Self::tab_title`] as a window title puts it: its name, else its
-	/// focused pane's [`Pane::caption`] (the studio layout).
+	/// focused leaf's [`Pane::caption`] (the studio layout).
 	pub fn tab_caption(&self, tab: &Tab) -> String {
 		tab.name
 			.clone()
 			.or_else(|| {
 				self
-					.pane(tab.focus)
+					.pane(tab.focused_leaf())
 					.map(|p| p.caption(&self.place(p).label))
 			})
 			.unwrap_or_default()
 	}
 
 	/// The labels of tab `tab`'s blocks its [title](Self::tab_title) leaves
-	/// out, in reading order ([`Tab::blocks`]): all but its focused one, or
+	/// out, in reading order ([`Tab::blocks`]): all but its focused leaf, or
 	/// all of them once it has a name. Its tooltip lists them under the title.
 	pub fn tab_rest(&self, tab: &Tab) -> Vec<String> {
-		let lead = tab.name.is_none().then_some(tab.focus);
+		let lead = tab.name.is_none().then(|| tab.focused_leaf());
 		tab.blocks()
 			.into_iter()
 			.filter(|&id| Some(id) != lead)
@@ -1630,7 +1631,7 @@ impl Session {
 	/// Places a newly added, untiled block in a PiP over the focused leaf.
 	/// Returns `None` without changing layout when there is no owner.
 	pub(super) fn open_pip(&mut self, id: u64) -> Option<u64> {
-		let owner = self.tab()?.zoom_target();
+		let owner = self.tab()?.focused_leaf();
 		if hosts::host_of(owner) != hosts::host_of(id) {
 			return None;
 		}
@@ -1753,7 +1754,7 @@ impl Session {
 	/// (no tab open: opens one there).
 	pub fn split_in(&mut self, axis: Axis, cwd: PathBuf) {
 		// A focused PiP splits the leaf it floats over (PiPs are no splits).
-		let Some(focus) = self.tab().map(Tab::zoom_target) else {
+		let Some(focus) = self.tab().map(Tab::focused_leaf) else {
 			self.new_tab_in(cwd);
 			return;
 		};
@@ -2075,10 +2076,10 @@ impl Session {
 		};
 		self.activate(at);
 		let tab = &mut self.tabs[at];
-		let target = tab.zoom_target();
+		let target = tab.focused_leaf();
 		tab.focus = id;
 		// Zoom holds while its pane (or a PiP over it) has focus.
-		if tab.zoom_target() != target {
+		if tab.focused_leaf() != target {
 			tab.zoomed = false;
 		}
 		// A stashed PiP comes back to be used.
@@ -2734,7 +2735,7 @@ impl Session {
 			.tabs
 			.get(index)
 			.filter(|t| !t.holds(pane))
-			.map(|t| (t.zoom_target(), t.space))
+			.map(|t| (t.focused_leaf(), t.space))
 		else {
 			return false;
 		};

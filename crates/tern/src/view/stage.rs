@@ -1495,7 +1495,7 @@ pub fn sync(app: &mut Tern) {
 	let alive: Vec<u64> = app.session.panes.iter().map(|p| p.id).collect();
 	let tab = shown(app).cloned();
 	let (rects, dividers) = match &tab {
-		Some(t) if t.zoomed => (vec![(t.zoom_target(), Rect::FULL)], Vec::new()),
+		Some(t) if t.zoomed => (vec![(t.focused_leaf(), Rect::FULL)], Vec::new()),
 		Some(t) => t.root.layout(Rect::FULL),
 		None => (Vec::new(), Vec::new()),
 	};

@@ -3,7 +3,7 @@
 //!
 //! [`tab_rows`] is what a tab shows anywhere (the sidebar's rows too):
 //! its Deck icon (`deck`), color label ([`color`]), title, the focused
-//! pane's directory, pane
+//! leaf's directory, pane
 //! count, an unseen alert or a live dot, else the tab's shortcut
 //! ([`meta`]); while ⌥ alone is held, its number instead, the digit ⌥N
 //! picks it by ([`number`], [`show_numbers`]); its tooltip lists the blocks
@@ -111,7 +111,7 @@ pub struct TabRow {
 	pub title: String,
 	/// Its color label.
 	pub color: Option<TabColor>,
-	/// The focused pane's directory, and the pane count when split.
+	/// The focused leaf's directory, and the pane count when split.
 	pub sub:   String,
 	/// Pane count.
 	pub panes: usize,
@@ -240,7 +240,7 @@ pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
 			let t = &s.tabs[i];
 			let panes = t.root.leaves().len();
 			let cwd = s
-				.pane(t.focus)
+				.pane(t.focused_leaf())
 				.map(|p| s.place(p).label)
 				.unwrap_or_default();
 			let title = retitle

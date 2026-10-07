@@ -108,7 +108,7 @@ impl Session {
 	/// focused pane (a focused `PiP`'s owner) in the bottom-right corner, in
 	/// its directory; it takes focus. Its id, or `None` without a tab.
 	pub fn new_browser_pip(&mut self, url: &str) -> Option<u64> {
-		let owner = self.tab()?.zoom_target();
+		let owner = self.tab()?.focused_leaf();
 		let cwd = self
 			.pane(owner)
 			.map_or_else(|| self.start_dir(), |p| p.cwd.clone());

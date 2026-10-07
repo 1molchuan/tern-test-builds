@@ -731,7 +731,7 @@ fn open_block(app: &mut Tern, at: usize) {
 /// Where pane `pane` shows on a `stage` px stage while tab `tab` is shown
 /// (fractions).
 fn place_of(tab: &Tab, pane: u64, stage: [f32; 2]) -> Option<Rect> {
-	if tab.zoomed && tab.zoom_target() == pane {
+	if tab.zoomed && tab.focused_leaf() == pane {
 		return Some(Rect::FULL);
 	}
 	let mut panes = tab.root.layout(Rect::FULL).0;
@@ -1550,7 +1550,7 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 		return;
 	};
 	let mut panes = if tab.zoomed {
-		vec![(tab.zoom_target(), Rect::FULL)]
+		vec![(tab.focused_leaf(), Rect::FULL)]
 	} else {
 		tab.root.layout(Rect::FULL).0
 	};

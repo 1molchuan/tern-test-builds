@@ -215,8 +215,8 @@ impl Session {
 		let host = hosts::host_of(pane);
 		let placement = self
 			.tab()
-			.filter(|tab| hosts::host_of(tab.zoom_target()) == host)
-			.map(|tab| tab.root.split_target(self.stage_size, tab.zoom_target()));
+			.filter(|tab| hosts::host_of(tab.focused_leaf()) == host)
+			.map(|tab| tab.root.split_target(self.stage_size, tab.focused_leaf()));
 		tracing::debug!(id = pane, ?placement, "parked pane dealt");
 		let placed = placement.is_some_and(|(target, axis)| {
 			let split = self.id_on(host);
