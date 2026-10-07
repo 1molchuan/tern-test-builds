@@ -1,10 +1,12 @@
 //! The resting pile: the parked panes' cards on the stage's bottom edge.
 //!
-//! A half-disc pocket (`.pk-pocket`) sits on the edge, and the cards fan out
-//! of it from a pivot below the edge ([`fan`]), so only their tops show:
-//! each card's index (its program's Deck tile and name) and its state dot,
-//! the suit. Stack 1 fans to the left, stack 2 (needs you) to the right,
-//! apart and standing taller ([`LIFT`]); its dots are the pile's only color.
+//! A half-disc pocket (`.pk-pocket`, shown while the pointer is on the pile
+//! or a pane is dragged) sits on the edge, and the cards fan out of it from
+//! a pivot below the edge ([`fan`]), so only their tops show: each card's
+//! index (its program's Deck tile, or a card-form title's icon and code) and
+//! its state dot, the suit. Stack 1 fans to the left, stack 2 (needs you) to
+//! the right, apart and standing taller ([`LIFT`]); its dots are the pile's
+//! only color.
 //! A card arrives from below; one that comes to need you hops across to the
 //! end of stack 2 (its face is taken again). A click on a card deals it.
 //!
@@ -42,14 +44,14 @@ const LIFT: f32 = 8.0;
 /// The pile's inset from the stage's side edges (px, `park.css`).
 const MARGIN: f32 = 10.0;
 /// The pile's width (px, `park.css`).
-const WIDTH: f32 = 232.0;
+const WIDTH: f32 = 260.0;
 /// The pocket's radius (px, `park.css`).
-const POCKET: f32 = 84.0;
+const POCKET: f32 = 100.0;
 /// How near the caret may come to the pocket before the pile wraps (px).
 const FLEE: f32 = 28.0;
 /// How far up from the stage's bottom the risen cards reach (px,
 /// `park.css`): a caret row there sinks the pile under the text.
-const BAND: f32 = 56.0;
+const BAND: f32 = 64.0;
 /// The way out through the near edge (ms, `pkOut*`).
 const EXIT_MS: f64 = 180.0;
 /// The way in through the far edge (ms, `pkIn*`).
@@ -235,7 +237,12 @@ pub fn sync(app: &mut Tern) {
 			fill(ui, card.parts, &look, card.look.as_ref());
 			card.look = Some(look);
 		}
-		if hop || changed {
+		// A card parked before this window opened has no face yet.
+		let faceless = app.park.face(pane).is_none() && !app.park.tried.contains(&pane);
+		if faceless {
+			app.park.tried.push(pane);
+		}
+		if hop || changed || faceless {
 			want(app, pane);
 		}
 		paint(app, card.parts, pane);

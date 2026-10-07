@@ -11,6 +11,7 @@
 
 use std::rc::Rc;
 
+use stencil_termview::Grid;
 use stencil_ui::{
 	InlineStyle, NodeId, PaintCx, Painter,
 	css::Property as P,
@@ -126,8 +127,40 @@ fn version(app: &Tern, pane: u64) -> Option<u64> {
 		.map(|t| t.screen().version())
 }
 
+/// The box a parked pane without a face is laid out at (a window reopened
+/// over panes parked before, whose faces were never taken here): its
+/// terminal's columns and rows at its grid's cell, which a grid that never
+/// laid out adopts from the focused one, as `thumbs` does; else the stage.
+fn first_size(app: &mut Tern, pane: u64) -> Option<[f32; 2]> {
+	let shared = app
+		.session
+		.focus_id()
+		.and_then(|id| app.stage.grid(id))
+		.and_then(Grid::cell);
+	let Tern { ui, session, stage, .. } = app;
+	let stage_size = ui.box_size(stage.root());
+	let screen = session
+		.pane(pane)
+		.and_then(|p| p.term.as_ref().or(p.ended.as_ref()))
+		.map(|t| (t.screen().cols(), t.screen().rows()));
+	if let (Some(grid), Some((cols, rows))) = (stage.grid_mut(pane), screen) {
+		if grid.cell().is_none()
+			&& let Some(cell) = shared
+		{
+			grid.adopt_cell(ui, cell);
+		}
+		if let Some(cell) = grid.cell() {
+			let (w, h) = cell.size();
+			let (px, py) = crate::profile::GRID.padding;
+			return Some([f32::from(cols) * w + 2.0 * px, f32::from(rows) * h + 2.0 * py]);
+		}
+	}
+	(stage_size[0] > 0.0 && stage_size[1] > 0.0).then_some(stage_size)
+}
+
 /// Captures pane `pane`'s face now: from the stage while it shows, else
-/// laid out out of sight at the size it was last captured at.
+/// laid out out of sight at the size it was last captured at (the first
+/// time, [`first_size`]).
 pub(super) fn take(app: &mut Tern, pane: u64) {
 	if app.park.taking.iter().any(|t| t.pane == pane) {
 		return;
@@ -141,12 +174,12 @@ pub(super) fn take(app: &mut Tern, pane: u64) {
 	}
 	let off = app.ui.has_class(root, "off");
 	let hidden = if off {
-		let Some(size) = app
+		let known = app
 			.park
 			.face(pane)
 			.map(|f| f.size)
-			.filter(|s| s[0] > 0.0 && s[1] > 0.0)
-		else {
+			.filter(|s| s[0] > 0.0 && s[1] > 0.0);
+		let Some(size) = known.or_else(|| first_size(app, pane)) else {
 			return;
 		};
 		let inline = app.ui.node(root).inline.clone();

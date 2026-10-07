@@ -337,6 +337,9 @@ pub struct View {
 	taking:   Vec<Taking>,
 	/// Panes whose faces wait for a capture, in order.
 	due:      Vec<u64>,
+	/// Parked panes without a face whose first capture was asked for (once:
+	/// opening the hand asks again).
+	tried:    Vec<u64>,
 	/// The last capture's token.
 	token:    u64,
 	/// The open hand's next look for changed faces.
@@ -803,6 +806,7 @@ pub fn sync(app: &mut Tern) {
 		.collect();
 	app.park.faces.retain(|f| parked.contains(&f.pane));
 	app.park.due.retain(|p| parked.contains(p));
+	app.park.tried.retain(|p| parked.contains(p));
 	pile::sync(app);
 	if app.park.open {
 		if app.session.park().is_empty() {

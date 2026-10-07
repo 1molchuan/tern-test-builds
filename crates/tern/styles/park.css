@@ -1,9 +1,10 @@
 /* Parked panes (view/park): the session's deck.
 
    At rest, the pile (.pk-pile) on the stage's bottom edge: a half-disc
-   pocket of faint glass, and the cards fanned out of it about a pivot under
-   the edge (each .pk-card turns about its bottom center, which sits below
-   the edge), so only their tops show: the index (Deck tile, name) and the
+   pocket of faint glass (only under the pointer or a dragged pane), and the
+   cards fanned out of it about a pivot under the edge (each .pk-card turns
+   about its bottom center, which sits below the edge), so only their tops
+   show: the index (Deck tile, or a card-form title's icon and code) and the
    state dot. Stack 2 (.calling) stands taller; the dots and the rims of
    cards that need you are the pile's only color. The pile wraps between
    the bottom corners away from the caret (pkOut*, pkIn*: out through the
@@ -23,8 +24,8 @@
 	right: 10px;
 	z-index: 22;
 	display: none;
-	width: 232px;
-	height: 120px;
+	width: 260px;
+	height: 140px;
 	pointer-events: none;
 	transition: opacity 0.2s var(--ease);
 	&.has {
@@ -59,35 +60,37 @@
 }
 @keyframes pkOutR {
 	to {
-		transform: translateX(264px);
+		transform: translateX(292px);
 	}
 }
 @keyframes pkOutL {
 	to {
-		transform: translateX(-264px);
+		transform: translateX(-292px);
 	}
 }
 @keyframes pkInR {
 	from {
-		transform: translateX(264px);
+		transform: translateX(292px);
 	}
 }
 @keyframes pkInL {
 	from {
-		transform: translateX(-264px);
+		transform: translateX(-292px);
 	}
 }
 
 /* ---------- the pocket: a disc centered on the edge, whose lower half the
-   panel clips */
+   panel clips; it shows while the pointer is on the pile or a pane is
+   dragged, the cards alone otherwise */
 .pk-pocket {
 	position: absolute;
 	left: 50%;
-	bottom: -84px;
-	width: 168px;
-	height: 168px;
-	margin-left: -84px;
+	bottom: -100px;
+	width: 200px;
+	height: 200px;
+	margin-left: -100px;
 	border-radius: 50%;
+	opacity: 0;
 	background: light-dark(rgb(from var(--ink) r g b/2.5%), rgba(255, 255, 255, 0.03));
 	box-shadow:
 		inset 0 1px 0 var(--glass-hi),
@@ -97,10 +100,8 @@
 		opacity 0.2s var(--ease),
 		background 0.15s var(--ease),
 		box-shadow 0.15s var(--ease);
-	.pk-pile.sunk & {
-		opacity: 0;
-	}
-	.pk-pile.sunk:hover & {
+	.pk-pile:hover &,
+	html.tn-dragging & {
 		opacity: 1;
 	}
 	.pk-pile.drop & {
@@ -115,7 +116,7 @@
 .pk-drop-l {
 	position: absolute;
 	left: 50%;
-	bottom: 96px;
+	bottom: 116px;
 	display: none;
 	height: 24px;
 	min-width: 56px;
@@ -136,8 +137,9 @@
 }
 
 /* ---------- the fan: each card's box reaches 40px under its face, so it
-   turns about a pivot 84px under the edge and the tops spread wide; 60px
-   wide, the index fits an emoji, a 6-letter code and the dot */
+   turns about a pivot 90px under the edge and the tops spread wide, 48px
+   of each showing; 70px wide, the index fits an emoji, a 6-letter code and
+   the dot */
 .pk-fan {
 	position: absolute;
 	left: 50%;
@@ -146,7 +148,7 @@
 	height: 0;
 	transition: transform 0.3s var(--ease);
 	.pk-pile.sunk & {
-		transform: translateY(30px);
+		transform: translateY(36px);
 	}
 	.pk-pile.sunk:hover & {
 		transform: none;
@@ -154,10 +156,10 @@
 }
 .pk-card {
 	position: absolute;
-	left: -30px;
-	bottom: -84px;
-	width: 60px;
-	height: 124px;
+	left: -35px;
+	bottom: -90px;
+	width: 70px;
+	height: 138px;
 	padding: 0;
 	border: 0;
 	background: none;
@@ -167,7 +169,8 @@
 	cursor: default;
 	.pk-c {
 		bottom: auto;
-		height: 84px;
+		height: 98px;
+		border-radius: 8px;
 		transition: transform 0.18s var(--ease);
 	}
 	&:hover .pk-c {
@@ -182,38 +185,39 @@
 	/* the pile is small: the index is the tile, or a card-form title's emoji
 	   and code, and the dot (the full title is the card's tooltip) */
 	.pk-ix {
-		height: 18px;
+		height: 21px;
 		gap: 3px;
-		padding: 0 4px;
+		padding: 0 4px 0 5px;
 	}
 	.pk-dk .tn-dk {
-		--dk: 11px;
+		--dk: 13px;
 	}
 	.pk-emoji {
-		font-size: 10px;
+		font-size: 12px;
 	}
 	.pk-n {
 		display: none;
 	}
 	.pk-code {
 		display: inline;
+		font-size: 9.5px;
 		&.off {
 			display: none;
 		}
 	}
 	.pk-suit {
-		width: 6px;
-		height: 6px;
+		width: 7px;
+		height: 7px;
 	}
 	.pk-face {
 		left: 3px;
 		right: 3px;
-		top: 18px;
+		top: 21px;
 		bottom: 3px;
-		border-radius: 3px;
+		border-radius: 4px;
 	}
 	.pk-tile .tn-dk {
-		--dk: 18px;
+		--dk: 22px;
 	}
 	.pk-st,
 	.pk-back {
