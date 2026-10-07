@@ -38,6 +38,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Migrated command parsing to a declarative grammar system, improving validation and requiring explicit syntax for multi-word and numeric arguments
 - The Tiles layout's tab bar is slimmer, giving the panes a little more room
+- omp: the transcript in the default chat style runs wider when the pane has room, so diffs and search results wrap and cut off less; the composer keeps its width
 - Plugins: functions plugins export to Carly can answer with up to 1 MiB instead of 16 KiB, and a longer text answer is cut short instead of failing
 
 ### Fixed
