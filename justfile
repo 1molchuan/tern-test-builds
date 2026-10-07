@@ -301,6 +301,13 @@ tern-sdk-site out="target/tern-sdk-site":
 tern-omp-themes:
     bun tools/tern/omp-themes.ts
 
+# Re-vendor the file icons (crates/fileicons: Files and path completions) from a VS Code icon
+# theme extension (default: the newest Celestial Icons in ~/.vscode/extensions) and the language
+# associations of VS Code's built-in extensions (default: the macOS app's).
+[group('tern')]
+tern-file-icons *args:
+    bun tools/tern/file-icons.ts {{ args }}
+
 # Re-record omp's TSP fixtures (crates/tern/goldens/fixtures/<name>.jsonl: omp-tools, omp-picker-tree,
 # omp-app-git, omp-chat; default all) from the omp on PATH, driven in a headless Tern against a
 # scripted local model. omp-chat resumes the session file in `OMP_CHAT_SESSION`, e.g.

@@ -25,6 +25,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **3D models**: `.obj` (with its `.mtl` colors and textures), `.ply`, VRML 97 `.wrl` (with the files it inlines), X3D `.x3dv`, `.stl`, glTF (`.gltf`, `.glb`), `.fbx`, USD (`.usd`, `.usda`, `.usdc`, `.usdz`) and `.3ds` files open and preview as models you turn by dragging or scrolling, with their textures and the files they load beside them, compressed ones too (`.wrl.gz`, `.wrz`, `.ply.gz`, `.stl.gz`); ⇧-drag pans, pinch or the mouse wheel zooms, double-click or 0 goes back to the start view, and ⓘ lists the format, materials, sizes and any files that didn't load
 - **omp: 3D models in answers**: OBJ, PLY, VRML (`wrl`), X3D (`x3dv`), STL, glTF and USD (`usda`) models in omp's replies show as 3D figures you can turn, building up as the reply streams
 - **omp: `/fork` splits the pane**: `/fork` opens the fork in a new pane beside omp and focuses it, while the original session keeps running where it was
+- **File icons for every language**: the Files pane and Tab completion show VS Code's colored Material icons for languages, tools and well-known files and folders (Rust, TypeScript, `Cargo.toml`, `src`, `node_modules`, …)
 - omp: Source on an SVG, 3D or mermaid figure shows the code it was drawn from in its place; press it again for the drawing
 - Plugins: `tern.secrets` keeps a window plugin's API keys and tokens in the system keychain, where other plugins and Carly's Lua can't read them
 - Plugins: `tern.base64` encodes and decodes base64, URL-safe included, in plugins and Carly's Lua

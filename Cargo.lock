@@ -7388,6 +7388,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-fileicons"
+version = "0.1.0"
+dependencies = [
+ "stencil-ui",
+ "usvg",
+]
+
+[[package]]
 name = "stencil-files"
 version = "0.1.0"
 dependencies = [
@@ -7885,6 +7893,7 @@ dependencies = [
  "stencil-color",
  "stencil-diff",
  "stencil-editor",
+ "stencil-fileicons",
  "stencil-files",
  "stencil-git",
  "stencil-icons",

@@ -8,7 +8,7 @@
 //! div.tree-row.ft-row[role=treeitem][aria-level][aria-selected][aria-expanded]
 //!                     [data-name][data-ext][data-kind][data-open]
 //!   svg.ico.tw          chevron (hidden for files)
-//!   span.ft-ic > svg    the entry's icon (+ .ln symlink badge); the row's data-*
+//!   span.ft-ic > svg.ico  the entry's icon ([`FileIcon`]; + .ln symlink badge); the row's data-*
 //!   span.lbl            name (compact chains: span.seg / span.sep; filter hits: mark);
 //!                       a file's with an extension is .split: span.stem + span.ext,
 //!                       the stem cut short with an ellipsis so the extension shows
@@ -27,14 +27,14 @@
 
 use std::collections::{HashMap, HashSet};
 
+use stencil_fileicons::{Entry, FileIcon, FileIconHandle};
 use stencil_files::{
-	kind::FileKind,
 	listing::{Flags, Kind},
 	matcher::PathMatcher,
 	model::{Flat, Load, NodeIx, Row, Splice, Tree, View},
 	status::Status,
 };
-use stencil_icons::{Icon, IconHandle};
+use stencil_icons::Icon;
 use stencil_kit::{
 	RowView, Selection,
 	motion::{self, Frame},
@@ -256,10 +256,10 @@ pub struct Slot {
 	/// The tree generation it was filled at.
 	generation: u64,
 	/// The icon shown.
-	icon:       Option<Icon>,
+	icon:       Option<FileIcon>,
 	/// Its `<svg>` (mounted with the slot, so a first fill lays out no new
 	/// box), repainted when the icon changes.
-	svg:        IconHandle,
+	svg:        FileIconHandle,
 	/// The label's text (or a signature of a rich label).
 	label:      String,
 	/// State bits.
@@ -332,7 +332,7 @@ impl RowView<Tern> for Fill<'_> {
 		};
 		let ic = span(ui, "ft-ic");
 		ui.set_attr(ic, "aria-hidden", "true");
-		let svg = Component::<Tern>::mount(Icon::File, ui, ic);
+		let svg = Component::<Tern>::mount(FileIcon::default(), ui, ic);
 		let lbl = span(ui, "lbl");
 		let meta = span(ui, "ft-meta");
 		let here = span(ui, "ft-here");
@@ -483,8 +483,14 @@ impl Fill<'_> {
 				ui.remove_attr(slot.ic, "data-open");
 			}
 		}
-		// Icon: swapped only when its kind changes.
-		let icon = icon_of(tree, tail, kind, bits & Bit::OPEN != 0);
+		// Icon: the file icon theme's for the name `ident` lowercased, swapped
+		// only when it changes.
+		let entry = if dir {
+			Entry::Folder { open: bits & Bit::OPEN != 0 }
+		} else {
+			Entry::File { exec: tree.flags(tail).has(Flags::EXEC) }
+		};
+		let icon = FileIcon::of(&slot.name_lc, entry);
 		if slot.icon != Some(icon) {
 			slot.icon = Some(icon);
 			slot.svg.show(ui, icon);
@@ -826,31 +832,6 @@ fn group(n: usize) -> String {
 		out.push(c);
 	}
 	out
-}
-
-/// The icon for an entry.
-fn icon_of(tree: &Tree, ix: NodeIx, kind: Kind, open: bool) -> Icon {
-	if kind.is_dir() {
-		return if open { Icon::FolderOpen } else { Icon::Folder };
-	}
-	let exec = tree.flags(ix).has(Flags::EXEC);
-	match FileKind::of(tree.name(ix), false, exec) {
-		FileKind::Folder => Icon::Folder,
-		FileKind::Code => Icon::FileCode,
-		FileKind::Markdown => Icon::Markdown,
-		FileKind::Data => Icon::Braces,
-		FileKind::Lock => Icon::Lock,
-		FileKind::Image => Icon::Image,
-		FileKind::Model => Icon::Cube,
-		FileKind::Archive => Icon::Box,
-		FileKind::Script => Icon::Terminal,
-		FileKind::Docker => Icon::AppDocker,
-		FileKind::Build => Icon::AppHammer,
-		FileKind::Node => Icon::AppNode,
-		FileKind::Git => Icon::Branch,
-		FileKind::Text => Icon::Doc,
-		FileKind::Other => Icon::File,
-	}
 }
 
 /// What [`run`] does with the pool.

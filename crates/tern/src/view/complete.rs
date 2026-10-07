@@ -46,7 +46,8 @@
 
 use std::cmp::Ordering;
 
-use stencil_files::{kind::FileKind, sort::natural_cmp};
+use stencil_fileicons::{Entry, FileIcon};
+use stencil_files::sort::natural_cmp;
 use stencil_icons::Icon;
 use stencil_kit::fuzzy::fuzzy;
 use stencil_term::completion::{self, Item, ItemKind, Request};
@@ -431,7 +432,7 @@ fn mount_row(ui: &mut Ui<Tern>, list: NodeId, item: &Item, hit: &Hit, on: bool) 
 			<span ref=word class="tn-cmp-w"/>
 		</div>
 	);
-	Component::<Tern>::mount(icon(item), ui, r.ic);
+	mount_icon(ui, r.ic, item);
 	let split = if is_path(item.kind) {
 		parent_len(&item.word)
 	} else {
@@ -820,30 +821,26 @@ const fn is_path(kind: ItemKind) -> bool {
 	matches!(kind, ItemKind::File | ItemKind::Dir | ItemKind::Link | ItemKind::Exec)
 }
 
-/// A candidate's icon: a file's by its name (the Files pane's icons), else
-/// its kind's.
-fn icon(item: &Item) -> Icon {
-	match item.kind {
-		ItemKind::File | ItemKind::Exec => {
-			let name = last_part(&item.word);
-			match FileKind::of(name.as_bytes(), false, item.kind == ItemKind::Exec) {
-				FileKind::Folder => Icon::Folder,
-				FileKind::Code => Icon::FileCode,
-				FileKind::Markdown => Icon::Markdown,
-				FileKind::Data => Icon::Braces,
-				FileKind::Lock => Icon::Lock,
-				FileKind::Image => Icon::Image,
-				FileKind::Model => Icon::Cube,
-				FileKind::Archive => Icon::Box,
-				FileKind::Script => Icon::Terminal,
-				FileKind::Docker => Icon::AppDocker,
-				FileKind::Build => Icon::AppHammer,
-				FileKind::Node => Icon::AppNode,
-				FileKind::Git => Icon::Branch,
-				FileKind::Text => Icon::Doc,
-				FileKind::Other => Icon::File,
-			}
+/// Mounts a candidate's icon into `parent`: a file's or folder's by its
+/// name (the Files pane's icons), else its kind's.
+fn mount_icon(ui: &mut Ui<Tern>, parent: NodeId, item: &Item) {
+	let entry = match item.kind {
+		ItemKind::File => Entry::File { exec: false },
+		ItemKind::Exec => Entry::File { exec: true },
+		ItemKind::Dir => Entry::Folder { open: false },
+		kind => {
+			Component::<Tern>::mount(kind_icon(kind), ui, parent);
+			return;
 		},
+	};
+	let name = last_part(&item.word).trim_end_matches('/');
+	Component::<Tern>::mount(FileIcon::of(name, entry), ui, parent);
+}
+
+/// The icon of a candidate of `kind` (files and folders: [`mount_icon`]).
+const fn kind_icon(kind: ItemKind) -> Icon {
+	match kind {
+		ItemKind::File | ItemKind::Exec => Icon::File,
 		ItemKind::Dir => Icon::Folder,
 		ItemKind::Link => Icon::Link,
 		ItemKind::Command => Icon::Terminal,

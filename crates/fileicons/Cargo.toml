@@ -1,0 +1,14 @@
+[package]
+name = "stencil-fileicons"
+description = "Tern's file icons: VS Code's Material Icon Theme as Celestial Icons sets it up, resolved by file and folder name as VS Code does and painted in the icons' own colors by a stencil-ui component."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+stencil-ui.workspace = true
+usvg.workspace = true
+
+[lints]
+workspace = true

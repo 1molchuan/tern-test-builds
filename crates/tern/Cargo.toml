@@ -33,6 +33,8 @@ stencil-color.workspace = true
 stencil-diff.workspace = true
 stencil-editor.workspace = true
 stencil-files.workspace = true
+# Files and path completions: an icon per language, tool and well-known name.
+stencil-fileicons.workspace = true
 stencil-icons.workspace = true
 stencil-image.workspace = true
 stencil-kit.workspace = true
