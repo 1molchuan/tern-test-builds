@@ -21,6 +21,7 @@ authors = ["Stencil Labs, Inc."]
 # Workspace crates.
 stencil-app = { path = "crates/app" }
 stencil-board = { path = "crates/board" }
+stencil-canvas = { path = "crates/canvas" }
 stencil-carly = { path = "crates/carly" }
 stencil-color = { path = "crates/color" }
 stencil-css = { path = "crates/css" }
@@ -38,6 +39,7 @@ stencil-lens = { path = "crates/lens" }
 stencil-macros = { path = "crates/macros" }
 stencil-markdown = { path = "crates/markdown" }
 stencil-math = { path = "crates/math" }
+stencil-mesh = { path = "crates/mesh" }
 stencil-notebook = { path = "crates/notebook" }
 stencil-platform = { path = "crates/platform" }
 stencil-plugins = { path = "crates/plugins" }
@@ -117,7 +119,8 @@ gix = { version = "0.85", default-features = false, features = [
 # Tern remoting: nonces and host-key material from the OS; stencil-platform
 # (Linux): the `safeStorage` key and nonces.
 getrandom = "0.4.3"
-glam = "0.33.11"
+# `serde`: stencil-canvas stores points and vectors in its documents.
+glam = { version = "0.33.11", features = ["serde"] }
 harfrust = "0.13.3"
 # stencil-image: WebP decoding (already in the tree through resvg).
 image-webp = "0.2.4"
@@ -138,6 +141,8 @@ jiff = { version = "0.2.37", features = ["js"] }
 js-sys = "0.3"
 # stencil-term: POSIX shared memory for kitty graphics (`t=s`).
 libc = "0.2.189"
+# stencil-canvas: Apple Freeform pasteboard flavors decoded for paste.
+libfreeform = "1.0.0"
 # stencil-screen (Linux): libpipewire for Wayland screen capture, loaded at
 # run time so hosts without PipeWire still start (already in the tree).
 libloading = "0.8.9"

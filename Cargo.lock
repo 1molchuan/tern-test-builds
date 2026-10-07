@@ -2826,6 +2826,9 @@ name = "glam"
 version = "0.33.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35b4e837a1d133645d1dcf283e146a4b9901e390a1c13545f959cfed3a72f24f"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "gloo-timers"
@@ -3823,6 +3826,12 @@ name = "libc"
 version = "0.2.189"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
+
+[[package]]
+name = "libfreeform"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d978dfbf63b1ac3ffd05411fb8334c49f2a719c19d9b11b43e247898cd168c13"
 
 [[package]]
 name = "libloading"
@@ -7124,6 +7133,34 @@ name = "stencil-board"
 version = "0.1.0"
 
 [[package]]
+name = "stencil-canvas"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "glam",
+ "libfreeform",
+ "resvg",
+ "rustc-hash 2.1.3",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "smallvec",
+ "stencil-color",
+ "stencil-gfx",
+ "stencil-icons",
+ "stencil-image",
+ "stencil-kit",
+ "stencil-platform",
+ "stencil-text",
+ "stencil-ui",
+ "stencil-window",
+ "thiserror 2.0.21",
+ "tiny-skia",
+ "tracing",
+ "usvg",
+]
+
+[[package]]
 name = "stencil-carly"
 version = "0.1.0"
 dependencies = [
@@ -7201,6 +7238,7 @@ dependencies = [
  "stencil-kit",
  "stencil-markdown",
  "stencil-math",
+ "stencil-mesh",
  "stencil-text",
  "stencil-textbuf",
  "stencil-ui",
@@ -7335,6 +7373,7 @@ dependencies = [
  "stencil-icons",
  "stencil-markdown",
  "stencil-math",
+ "stencil-mesh",
  "stencil-ui",
  "syntect",
  "tiny-skia",
@@ -7383,6 +7422,18 @@ dependencies = [
  "stencil-color",
  "tracing",
  "xutf",
+]
+
+[[package]]
+name = "stencil-mesh"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "miniz_oxide 0.9.1",
+ "rustc-hash 2.1.3",
+ "stencil-color",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -7663,6 +7714,7 @@ dependencies = [
  "embed-resource",
  "encoding_rs",
  "getrandom 0.4.3",
+ "glam",
  "iroh",
  "iroh-relay",
  "jiff",
@@ -7688,6 +7740,7 @@ dependencies = [
  "sha2 0.10.9",
  "ssh-key",
  "stencil-board",
+ "stencil-canvas",
  "stencil-carly",
  "stencil-color",
  "stencil-diff",
