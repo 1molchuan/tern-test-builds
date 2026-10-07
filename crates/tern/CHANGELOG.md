@@ -18,7 +18,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - **Canvas blocks**: New canvas block (⌥⌘E; Ctrl+Alt+Shift+E on PCs) opens a whiteboard for shapes, ink, arrows, text and images that saves with the session; rough strokes snap into clean shapes, Freeform content pastes in, and it can look hand-drawn and export PNG or SVG
 - **Carly on canvases**: Carly reads and draws on canvas blocks, adding, arranging, restyling and deleting what's there; ⌘Z (Ctrl+Z on PCs) undoes each of her edits in one step
-- **Parked panes**: ⌃⇧↓ (Ctrl+Shift+↓ on PCs, which no longer scrolls a line) or dropping a pane on the pile at the window's bottom edge parks it with its program still running; ⌃⇧↑ (Ctrl+Shift+↑) fans parked panes out to bring one back
+- **Parked panes**: ⌃⇧↓ (Ctrl+Shift+↓ on PCs, which no longer scrolls a line) or dropping a pane on the pile at the window's bottom edge parks it with its program still running; ⌃⇧↑ (Ctrl+Shift+↑) fans parked panes out to bring one back. Each card shows the pane, and the card you pick turns over to its full title
 - **Carly blocks**: New Carly block opens your conversation with Carly as a chat, earlier messages included; her answers and alerts arrive there
 - **omp: run code blocks**: Run on a shell code block in omp's replies runs it in the pane's folder and shows its output below; Stop interrupts it (macOS and Linux, not on remote hosts)
 - **3D models**: OBJ, PLY, VRML, X3D, STL, glTF, FBX, USD and 3DS files open as models with their textures that you turn, pan and zoom; omp's replies show models too, building up as the reply streams

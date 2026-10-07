@@ -39,13 +39,13 @@ use stencil_ui::{
 };
 use stencil_window::grammar::Grammar;
 
-use self::{
-	face::{Face, Taking, want_changed},
-	turn::Turn,
-};
 pub use self::{
 	face::fit,
 	pile::{dodge, typed},
+};
+use self::{
+	face::{Face, Taking, want_changed},
+	turn::Turn,
 };
 use super::{Tern, deck, guard, peek, stage};
 use crate::session::{Alert, Pane};
@@ -298,7 +298,10 @@ fn fill(ui: &mut Ui<Tern>, parts: Parts, look: &Look, before: Option<&Look>) {
 		}
 		ui.toggle_class(parts.card, "marked", look.mark.is_some());
 	}
-	let name = look.mark.as_ref().map_or(look.title.as_str(), |m| m.code.as_str());
+	let name = look
+		.mark
+		.as_ref()
+		.map_or(look.title.as_str(), |m| m.code.as_str());
 	ui.set_text(parts.name, name);
 	ui.set_text(parts.title, &look.title);
 	ui.set_text(parts.state, &look.status);
@@ -874,10 +877,7 @@ pub fn sync(app: &mut Tern) {
 /// Scenario readiness: no face capture is under way or waiting, and the
 /// hand and its cards are still.
 pub const fn ready(app: &Tern) -> bool {
-	app.park.taking.is_empty()
-		&& app.park.due.is_empty()
-		&& !app.park.moving()
-		&& !app.park.turning
+	app.park.taking.is_empty() && app.park.due.is_empty() && !app.park.moving() && !app.park.turning
 }
 
 // ------------------------------------------------------------ scenarios

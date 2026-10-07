@@ -2,7 +2,8 @@
 # bottom right corner sends it out through the right edge and in at the
 # bottom left; clearing the line brings the caret back left, and the pile
 # wraps back right. With the caret on the last row it rests sunk to a
-# sliver over the text; the pointer over it raises it.
+# sliver over the text; the pointer over a card raises it out of the fan,
+# turned over to its title.
 size 1280 800
 ready
 split right

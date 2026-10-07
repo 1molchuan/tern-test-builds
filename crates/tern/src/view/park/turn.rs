@@ -80,7 +80,12 @@ pub(super) fn show(ui: &mut Ui<Tern>, card: NodeId, turn: Turn, now: f64) -> boo
 	} else {
 		let rise = 1.0 + RISE * (eased * std::f32::consts::PI).sin();
 		style
-			.set(P::Rotate, vec![TransformFn::Rotate { x: 0.0, y: 1.0, z: 0.0, angle: 180.0 * eased }])
+			.set(P::Rotate, vec![TransformFn::Rotate {
+				x:     0.0,
+				y:     1.0,
+				z:     0.0,
+				angle: 180.0 * eased,
+			}])
 			.set(P::Scale, vec![TransformFn::Scale(rise, rise, 1.0)]);
 	}
 	ui.toggle_class(card, "over", eased > 0.5);

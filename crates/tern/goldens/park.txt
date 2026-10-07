@@ -1,8 +1,10 @@
 # Parked panes: the pile on the stage's bottom edge (stack 2, the card that
 # needs you, standing taller in the attention color; card-form titles put an
 # emoji or a Nerd Fonts glyph and a code in each index), the pile in the
-# other corner, the hand risen from the bottom with its first card lifted,
-# the second card picked, and that card dealt back beside the focused pane.
+# other corner, the hand risen from the bottom with its first card lifted
+# and turned over to its title, the second card picked (turned over in its
+# place, the first back on its face), and that card dealt back beside the
+# focused pane.
 size 1280 800
 ready
 run "ls -G"
