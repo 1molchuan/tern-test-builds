@@ -129,6 +129,12 @@ protox.workspace = true
 # once ("One build", workspace manifest).
 data-encoding.workspace = true
 
+[features]
+# Luau's native code generator for plugins: release builds turn it on
+# (tools/build/package-tern.sh, the justfile's `tern_release`); dev builds
+# interpret plugins and skip compiling it.
+luau-jit = ["stencil-plugins/luau-jit"]
+
 [dev-dependencies]
 tempfile.workspace = true
 

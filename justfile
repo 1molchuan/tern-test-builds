@@ -189,11 +189,15 @@ reel-oracle:
 # Tern
 # ---------------------------------------------------------------------------
 
+# What a release build of Tern adds to a dev one: Luau's native code generator for plugins
+# (`luau-jit`), as tools/build/package-tern.sh ships it.
+tern_release := "--release --locked --features luau-jit"
+
 # Extra flags pass through, e.g. `just tern . --control 0` for the automation endpoint.
 # Open Tern, the multiplexing terminal, with one tab in `dir` (default: the cwd).
 [group('tern')]
 tern dir=invocation_directory() *flags:
-    cargo run -p stencil-tern --release --locked -- {{ dir }} {{ flags }}
+    cargo run -p stencil-tern {{ tern_release }} -- {{ dir }} {{ flags }}
 
 # Build Tern (release) as a dev bundle and install it as /Applications/Tern.app, replacing the one
 # there; a running Tern keeps its build until it restarts. Signed as `MACOS_SIGN_IDENTITY`, default
@@ -207,7 +211,7 @@ tern dir=invocation_directory() *flags:
 tern-install:
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo build -p stencil-tern --release --locked
+    cargo build -p stencil-tern {{ tern_release }}
     stage=$(mktemp -d)
     trap 'rm -rf "$stage"' EXIT
     "${CARGO_TARGET_DIR:-target}/release/tern" bundle --out "$stage"
@@ -238,14 +242,14 @@ tern-vt-bench *args:
 # tools/tern/window-bench.ts, e.g. `just tern-window-bench stream --corpus ascii,gitlog`.
 [group('tern')]
 tern-window-bench scenario *args:
-    cargo build --release --locked -p stencil-tern
+    cargo build -p stencil-tern {{ tern_release }}
     bun tools/tern/window-bench.ts {{ scenario }} {{ args }}
 
 # Film Tern and Ghostty side by side running `time cat` on the same `mixed` corpus at once, on the
 # second display (tools/tern/race-video.ts), e.g. `just tern-race-video --size 64`.
 [group('tern')]
 tern-race-video *args:
-    cargo build --release --locked -p stencil-tern
+    cargo build -p stencil-tern {{ tern_release }}
     bun tools/tern/race-video.ts {{ args }}
 
 # Film a time-lapse of real omp sessions answering side by side in Tern: record each session file's
@@ -254,7 +258,7 @@ tern-race-video *args:
 # `just tern-timelapse-video film --seconds 16`.
 [group('tern')]
 tern-timelapse-video *args:
-    cargo build --release --locked -p stencil-tern
+    cargo build -p stencil-tern {{ tern_release }}
     bun tools/tern/timelapse-video.ts {{ args }}
 
 # Serve the Tern plugin SDK docs (docs, an mdBook) with live reload.
@@ -322,7 +326,7 @@ tern-omp-fixtures *names:
 # tools/tern/omp-bench.ts records and regenerates it). Headless by default; `--live` in a window.
 [group('tern')]
 tern-omp-bench *args:
-    cargo build --release --locked -p stencil-tern
+    cargo build -p stencil-tern {{ tern_release }}
     bun tools/tern/omp-bench.ts run {{ args }}
 
 # Re-render Tern's app icon (crates/tern/assets/icon) from its art (tern.svg, tern-small.svg for

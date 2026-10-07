@@ -275,7 +275,10 @@ windows-*)
 	build=(cargo build)
 	;;
 esac
-${cross[@]+"${cross[@]}"} "${build[@]}" "${packages[@]}" --profile ci --locked --target "$triple" >&2
+# Release builds carry Luau's native code generator for plugins; dev builds
+# leave it out (`luau-jit`, crates/tern/Cargo.toml).
+${cross[@]+"${cross[@]}"} "${build[@]}" "${packages[@]}" --features stencil-tern/luau-jit \
+	--profile ci --locked --target "$triple" >&2
 bin=$target_dir/$triple/ci/tern
 
 # Signs with rcodesign, as the Developer ID identity when one is set (else

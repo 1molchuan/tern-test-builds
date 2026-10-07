@@ -34,7 +34,7 @@ export type PluginInfo = {
 export type RuntimeInfo = {
 	--- Operating system: `"macos"`, `"linux"`, `"windows"` or `"ios"`.
 	os: string,
-	--- True when Luau native codegen is active (false on iOS and where unsupported).
+	--- True when Luau native codegen is active (false on iOS, in development builds and where unsupported).
 	jit: boolean,
 }
 

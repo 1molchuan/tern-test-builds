@@ -35,14 +35,17 @@ winnow.workspace = true
 # `tern.fetch`: blocking HTTP/1.1, one thread per request.
 ureq.workspace = true
 
-# Native codegen where executable memory is allowed: the workspace's one
-# member-selected dependency feature (iOS forbids JIT, so it runs the
-# interpreter).
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
-mlua = { workspace = true, features = ["luau-jit"] }
 kanal.workspace = true
 # Plugin blocks' TSP blobs are named by their SHA-256.
 sha2.workspace = true
+
+[features]
+# Luau's native code generator, the workspace's one member-selected dependency
+# feature: release builds of Tern turn it on (`stencil-tern/luau-jit`); dev
+# builds interpret and skip compiling its C++. Desktop targets only: iOS
+# forbids executable memory and runs the interpreter.
+luau-jit = ["mlua/luau-jit"]
 
 [dev-dependencies]
 tempfile.workspace = true

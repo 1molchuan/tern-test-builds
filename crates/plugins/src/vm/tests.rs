@@ -727,8 +727,10 @@ fn runtime_reports_jit() {
 	let f = fixture(&[]);
 	assert_eq!(eval::<bool>(&f.vm, "return tern.runtime.jit").unwrap(), f.vm.jit());
 	assert_eq!(eval::<String>(&f.vm, "return tern.runtime.os").unwrap(), std::env::consts::OS);
-	#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+	#[cfg(all(feature = "luau-jit", target_os = "macos", target_arch = "aarch64"))]
 	assert!(f.vm.jit());
+	#[cfg(not(feature = "luau-jit"))]
+	assert!(!f.vm.jit(), "a build without the code generator interprets");
 	assert!(eval::<f64>(&f.vm, "return tern.now()").unwrap() >= 0.0);
 	assert_eq!(
 		eval::<Option<String>>(&f.vm, "return tern.getenv('PATH')").unwrap(),

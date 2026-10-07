@@ -476,7 +476,7 @@ impl Vm {
 				.map_err(lua_error)?;
 			globals.set("print", info).map_err(lua_error)?;
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(all(feature = "luau-jit", not(target_os = "ios")))]
 		lua.enable_jit(true);
 		Ok(Self { api, state, jit, lua })
 	}
@@ -739,16 +739,18 @@ fn message(error: &mlua::Error) -> String {
 	}
 }
 
-/// Whether Luau generates native code here: the target allows executable
-/// memory and the CPU is one Luau's code generator supports.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+/// Whether Luau generates native code here: the build has the code generator
+/// (`luau-jit`), the target allows executable memory and the CPU is one
+/// Luau's code generator supports.
+#[cfg(all(feature = "luau-jit", not(target_os = "ios")))]
 fn codegen() -> bool {
 	// SAFETY: a pure query of the host CPU; it touches no Lua state.
 	unsafe { mlua::ffi::luau_codegen_supported() != 0 }
 }
 
-/// iOS forbids executable memory: the interpreter runs.
-#[cfg(target_os = "ios")]
+/// Builds without the code generator (dev builds) and iOS, which forbids
+/// executable memory: the interpreter runs.
+#[cfg(not(all(feature = "luau-jit", not(target_os = "ios"))))]
 const fn codegen() -> bool {
 	false
 }

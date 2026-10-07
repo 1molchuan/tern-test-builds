@@ -15,8 +15,8 @@ authors = ["Stencil Labs, Inc."]
 
 # All dependency versions and feature unions live here; member crates use
 # `dep.workspace = true` and never select dependency features locally. The
-# one exception: stencil-plugins adds mlua's `luau-jit` on desktop targets
-# (see `mlua` below).
+# one exception: stencil-plugins' `luau-jit` feature adds mlua's (see `mlua`
+# below).
 #
 # Cargo resolves the features of build scripts' and proc-macros' dependencies
 # apart from runtime ones, and compiles a crate twice when the two sets differ
@@ -199,8 +199,9 @@ lz4_flex = { version = "0.11.6", default-features = false, features = ["std", "c
 # (already in the tree).
 memchr = "2.8.3"
 merman = { version = "0.8.0-alpha.6", default-features = false, features = ["svg"] }
-# stencil-plugins: the Luau VM Tern plugins run in. stencil-plugins adds
-# `luau-jit` on desktop targets only (iOS forbids JIT; no VM on wasm32).
+# stencil-plugins: the Luau VM Tern plugins run in. Its `luau-jit` feature
+# adds the native code generator in release builds of desktop Tern (iOS
+# forbids JIT; no VM on wasm32); dev builds interpret.
 mlua = { version = "0.12", default-features = false, features = ["luau", "serde"] }
 # stencil-term: zlib payloads of the kitty graphics and file transfer
 # protocols; stencil-image: Deflate-compressed TIFF strips.

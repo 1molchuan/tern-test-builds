@@ -33,9 +33,9 @@ keeps shells running, is Unix-only; on every platform plugin blocks come
 back from their saved state after a daemon restart
 ([Lifecycle and Reload](lifecycle.md#daemon-restart-and-upgrade)).
 
-**JIT.** Desktop builds include Luau's native code generator and use it when
-the CPU is supported; otherwise they interpret. The macOS app is signed with
-`com.apple.security.cs.allow-jit` so the hardened runtime allows the
+**JIT.** Desktop release builds include Luau's native code generator and use
+it when the CPU is supported; otherwise they interpret. The macOS app is signed
+with `com.apple.security.cs.allow-jit` so the hardened runtime allows the
 executable memory it needs. `tern.runtime.jit` and the `jit` field of
 `tern plugin list --json` report it. Plugin code behaves the same either
 way. See [Runtime, Budgets, and JIT](runtime.md#jit).
