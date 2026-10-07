@@ -75,7 +75,11 @@ impl<'a> Reader<'a> {
 			};
 			let field = |i: usize| -> u64 {
 				let b = &h[i * size..(i + 1) * size];
-				if size == 8 { long(b, self.big) } else { u64::from(word(b, self.big)) }
+				if size == 8 {
+					long(b, self.big)
+				} else {
+					u64::from(word(b, self.big))
+				}
 			};
 			let (end_offset, count, length) = (field(0), field(1), field(2));
 			let name_len = usize::from(h[head - 1]);
@@ -100,8 +104,9 @@ impl<'a> Reader<'a> {
 			}
 			let node = self.tree.open(parent, name);
 			let props = body + name_len;
-			let props_end =
-				props.saturating_add(usize::try_from(length).unwrap_or(usize::MAX)).min(record_end);
+			let props_end = props
+				.saturating_add(usize::try_from(length).unwrap_or(usize::MAX))
+				.min(record_end);
 			self.properties(props, props_end, count);
 			if props_end < record_end {
 				self.list(props_end, record_end, node, depth + 1)?;
@@ -135,7 +140,14 @@ impl<'a> Reader<'a> {
 			let value = match code {
 				b'Y' => take(&mut pos, 2).map(|b| {
 					let b = [b[0], b[1]];
-					Value::Int(if big { i16::from_be_bytes(b) } else { i16::from_le_bytes(b) }.into())
+					Value::Int(
+						if big {
+							i16::from_be_bytes(b)
+						} else {
+							i16::from_le_bytes(b)
+						}
+						.into(),
+					)
 				}),
 				// `Z`: an unsigned byte (Maya's `UByte` properties).
 				b'C' | b'B' | b'Z' => take(&mut pos, 1).map(|b| Value::Int(b[0].into())),
@@ -146,7 +158,11 @@ impl<'a> Reader<'a> {
 				b'S' | b'R' => take(&mut pos, 4).and_then(|b| {
 					let n = word(b, big) as usize;
 					let data = take(&mut pos, n)?;
-					Some(if code == b'S' { Value::Str(data) } else { Value::Raw(data) })
+					Some(if code == b'S' {
+						Value::Str(data)
+					} else {
+						Value::Raw(data)
+					})
 				}),
 				b'f' | b'd' | b'l' | b'i' | b'b' | b'c' => take(&mut pos, 12).and_then(|b| {
 					let count = word(&b[0..4], big) as usize;
@@ -176,11 +192,19 @@ impl<'a> Reader<'a> {
 /// The `u32` in the first four bytes of `b`.
 const fn word(b: &[u8], big: bool) -> u32 {
 	let b = [b[0], b[1], b[2], b[3]];
-	if big { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) }
+	if big {
+		u32::from_be_bytes(b)
+	} else {
+		u32::from_le_bytes(b)
+	}
 }
 
 /// The `u64` in the first eight bytes of `b`.
 const fn long(b: &[u8], big: bool) -> u64 {
 	let b = [b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]];
-	if big { u64::from_be_bytes(b) } else { u64::from_le_bytes(b) }
+	if big {
+		u64::from_be_bytes(b)
+	} else {
+		u64::from_le_bytes(b)
+	}
 }

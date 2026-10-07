@@ -70,9 +70,9 @@ const KNOWN: [&str; 30] = [
 /// `glTF` little-endian: the GLB magic.
 const MAGIC: &[u8; 4] = b"glTF";
 /// The JSON chunk type.
-const JSON: u32 = 0x4E4F_534A;
+const JSON: u32 = 0x4e4f_534a;
 /// The binary chunk type.
-const BIN: u32 = 0x004E_4942;
+const BIN: u32 = 0x004e_4942;
 
 /// Parses glTF `bytes` (JSON or GLB), reading external buffers and
 /// images from `files`.

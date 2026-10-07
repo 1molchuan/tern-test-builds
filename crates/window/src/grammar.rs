@@ -36,13 +36,13 @@
 //!
 //! A form is words, arguments and optional groups:
 //! - `word`: that word.
-//! - `{name}`: one token, read with `FromStr` and spelled with `Display` into
-//!   a field that is an [`Arg`]; help spells it `<name>`, or the choices of a
+//! - `{name}`: one token, read with `FromStr` and spelled with `Display` into a
+//!   field that is an [`Arg`]; help spells it `<name>`, or the choices of a
 //!   derived grammar (`right|down`).
-//! - `{name...}`: every remaining token (none or more) read as one line, for
-//!   a field whose own grammar reads them; last in the form.
-//! - `[…]`: optional, tried with its pieces first; its arguments are
-//!   `Option` fields, spelled back when they are `Some`.
+//! - `{name...}`: every remaining token (none or more) read as one line, for a
+//!   field whose own grammar reads them; last in the form.
+//! - `[…]`: optional, tried with its pieces first; its arguments are `Option`
+//!   fields, spelled back when they are `Some`.
 //!
 //! Named fields bind the arguments of their names; tuple fields bind them in
 //! order (the names are what help calls them). `#[op(flatten)]` hands the
@@ -197,7 +197,10 @@ pub trait Arg: FromStr<Err: fmt::Display> + fmt::Display {
 	/// # Errors
 	/// What `FromStr` says of them.
 	fn from_rest(tokens: &[Token]) -> Result<Self, String> {
-		Spelled(tokens).to_string().parse().map_err(|e: Self::Err| e.to_string())
+		Spelled(tokens)
+			.to_string()
+			.parse()
+			.map_err(|e: Self::Err| e.to_string())
 	}
 
 	/// Writes the value in a `{name...}` place, so [`Arg::from_rest`] reads it
@@ -216,7 +219,11 @@ impl Arg for String {
 	}
 
 	fn spell_rest(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		if self.is_empty() { Ok(()) } else { word(f, self) }
+		if self.is_empty() {
+			Ok(())
+		} else {
+			word(f, self)
+		}
 	}
 }
 
@@ -634,14 +641,19 @@ impl Captures<'_, '_> {
 	/// Argument `slot`, one token ([`Arg::from_word`]), named `name` in
 	/// errors.
 	pub fn arg<T: Arg>(&self, slot: usize, name: &str) -> Result<T, String> {
-		let token = self.token(slot).ok_or_else(|| self.error(name, "missing", ""))?;
+		let token = self
+			.token(slot)
+			.ok_or_else(|| self.error(name, "missing", ""))?;
 		self.read(token, name)
 	}
 
 	/// Argument `slot` in an optional group: `None` when the line went
 	/// without it.
 	pub fn opt<T: Arg>(&self, slot: usize, name: &str) -> Result<Option<T>, String> {
-		self.token(slot).map(|token| self.read(token, name)).transpose()
+		self
+			.token(slot)
+			.map(|token| self.read(token, name))
+			.transpose()
 	}
 
 	/// Argument `slot`, every remaining token ([`Arg::from_rest`]).
@@ -903,12 +915,18 @@ mod tests {
 		assert_eq!(read("play f until 7"), play(None, Some(7)));
 		assert_eq!(read("play f from 1"), play(Some(1), None));
 		// `until` is a word only where the form has it.
-		assert_eq!(read("play f until"), Err("expected play <file> [from <from>] [until <until>]".into()));
+		assert_eq!(
+			read("play f until"),
+			Err("expected play <file> [from <from>] [until <until>]".into())
+		);
 	}
 
 	#[test]
 	fn errors_name_the_argument_a_named_form_failed_on_else_list_the_forms() {
-		assert_eq!(read("glass x"), Err("glass <opacity>: invalid digit found in string (got \"x\")".into()));
+		assert_eq!(
+			read("glass x"),
+			Err("glass <opacity>: invalid digit found in string (got \"x\")".into())
+		);
 		assert_eq!(read("split up"), Err("split <side>: expected right or down (got \"up\")".into()));
 		assert_eq!(read("tab 0"), Err("tab <to>: expected new or <n> (got \"0\")".into()));
 		assert_eq!(read("go"), Err("go <tab>: expected new or <n> (got \"\")".into()));
@@ -953,7 +971,10 @@ mod tests {
 	#[test]
 	fn usage_lists_every_form_with_choices_spelled_out_and_flattened_grammars_inline() {
 		let rows: Vec<(String, &str)> = Cmd::usage().map(|f| (f.to_string(), f.help())).collect();
-		let rows: Vec<(&str, &str)> = rows.iter().map(|(form, help)| (form.as_str(), *help)).collect();
+		let rows: Vec<(&str, &str)> = rows
+			.iter()
+			.map(|(form, help)| (form.as_str(), *help))
+			.collect();
 		assert_eq!(rows, [
 			("split right|down", "Splits the pane."),
 			("tab new|<n>", "Goes to a tab."),

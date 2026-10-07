@@ -997,7 +997,12 @@ impl FromStr for Words {
 	type Err = String;
 
 	fn from_str(line: &str) -> Result<Self, String> {
-		Ok(Self(grammar::tokenize(line)?.into_iter().map(|t| t.text).collect()))
+		Ok(Self(
+			grammar::tokenize(line)?
+				.into_iter()
+				.map(|t| t.text)
+				.collect(),
+		))
 	}
 }
 
@@ -1063,7 +1068,10 @@ impl Script {
 				add_record::open(app, id, &t);
 			},
 			Self::ImportCsv { path, more } => {
-				let paths = std::iter::once(path).chain(&more.0).map(PathBuf::from).collect();
+				let paths = std::iter::once(path)
+					.chain(&more.0)
+					.map(PathBuf::from)
+					.collect();
 				import_csv::open_files(app, id, paths);
 			},
 			Self::ImportCsvText(text) => import_csv::open_text(app, id, text.clone()),
@@ -1198,7 +1206,9 @@ mod tests {
 			Ok(String::from("sqlite dialogs edit-table albums"))
 		);
 		// Text with a line break reads back the same.
-		let text: Script = "sqlite dialogs import-csv-text \"a,b\\n1,2\"".parse().expect("text");
+		let text: Script = "sqlite dialogs import-csv-text \"a,b\\n1,2\""
+			.parse()
+			.expect("text");
 		assert_eq!(text, Script::ImportCsvText(String::from("a,b\n1,2")));
 		assert_eq!(text.to_string().parse(), Ok(text));
 		// Words no form takes go to the open dialog.

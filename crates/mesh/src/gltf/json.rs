@@ -357,25 +357,25 @@ impl Default for TextureTransform {
 #[serde(default, rename_all = "camelCase")]
 pub struct Material {
 	/// Its name.
-	pub name:                 Option<String>,
+	pub name:                   Option<String>,
 	/// Metallic-roughness parameters.
 	pub pbr_metallic_roughness: PbrMetallicRoughness,
 	/// Tangent-space normal map.
-	pub normal_texture:       Option<TextureInfo>,
+	pub normal_texture:         Option<TextureInfo>,
 	/// Ambient occlusion (R).
-	pub occlusion_texture:    Option<TextureInfo>,
+	pub occlusion_texture:      Option<TextureInfo>,
 	/// Emission map.
-	pub emissive_texture:     Option<TextureInfo>,
+	pub emissive_texture:       Option<TextureInfo>,
 	/// Linear emission color.
-	pub emissive_factor:      [f32; 3],
+	pub emissive_factor:        [f32; 3],
 	/// `OPAQUE`, `MASK` or `BLEND`.
-	pub alpha_mode:           String,
+	pub alpha_mode:             String,
 	/// The `MASK` threshold.
-	pub alpha_cutoff:         f32,
+	pub alpha_cutoff:           f32,
 	/// Back faces drawn too.
-	pub double_sided:         bool,
+	pub double_sided:           bool,
 	/// The material extensions.
-	pub extensions:           MaterialExtensions,
+	pub extensions:             MaterialExtensions,
 }
 
 impl Default for Material {
@@ -429,28 +429,28 @@ impl Default for PbrMetallicRoughness {
 pub struct MaterialExtensions {
 	/// `KHR_materials_unlit`.
 	#[serde(rename = "KHR_materials_unlit")]
-	pub unlit:              Option<serde::de::IgnoredAny>,
+	pub unlit:               Option<serde::de::IgnoredAny>,
 	/// `KHR_materials_emissive_strength`.
 	#[serde(rename = "KHR_materials_emissive_strength")]
-	pub emissive_strength:  Option<EmissiveStrength>,
+	pub emissive_strength:   Option<EmissiveStrength>,
 	/// `KHR_materials_ior`.
 	#[serde(rename = "KHR_materials_ior")]
-	pub ior:                Option<Ior>,
+	pub ior:                 Option<Ior>,
 	/// `KHR_materials_specular`.
 	#[serde(rename = "KHR_materials_specular")]
-	pub specular:           Option<Specular>,
+	pub specular:            Option<Specular>,
 	/// `KHR_materials_clearcoat`.
 	#[serde(rename = "KHR_materials_clearcoat")]
-	pub clearcoat:          Option<Clearcoat>,
+	pub clearcoat:           Option<Clearcoat>,
 	/// `KHR_materials_transmission`.
 	#[serde(rename = "KHR_materials_transmission")]
-	pub transmission:       Option<Transmission>,
+	pub transmission:        Option<Transmission>,
 	/// `KHR_materials_volume`.
 	#[serde(rename = "KHR_materials_volume")]
-	pub volume:             Option<Volume>,
+	pub volume:              Option<Volume>,
 	/// `KHR_materials_sheen`.
 	#[serde(rename = "KHR_materials_sheen")]
-	pub sheen:              Option<Sheen>,
+	pub sheen:               Option<Sheen>,
 	/// `KHR_materials_pbrSpecularGlossiness` (archived, still in older
 	/// files).
 	#[serde(rename = "KHR_materials_pbrSpecularGlossiness")]

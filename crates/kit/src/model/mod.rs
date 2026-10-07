@@ -14,8 +14,8 @@
 //! ```ignore
 //! let stage = ModelStage::new(Wheel::Capture);
 //! stage.mount(ui, node);
-//! let mesh = stencil_mesh::parse(Format::Obj, bytes, Input::Complete, &Files::default())?;
-//! let model = build(&mesh, &Textures::default());
+//! let mesh = stencil_mesh::parse(Format::Obj, bytes, Input::Complete,
+//! &Files::default())?; let model = build(&mesh, &Textures::default());
 //! stage.show(ui, Some(Arc::new(model)), mesh.viewpoint);
 //! ```
 

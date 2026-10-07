@@ -23,7 +23,13 @@ pub struct Blend {
 
 impl Default for Blend {
 	fn default() -> Self {
-		Self { linear: DMat4::ZERO, weight: 0.0, real: DVec4::ZERO, dual: DVec4::ZERO, scale: DVec3::ZERO }
+		Self {
+			linear: DMat4::ZERO,
+			weight: 0.0,
+			real:   DVec4::ZERO,
+			dual:   DVec4::ZERO,
+			scale:  DVec3::ZERO,
+		}
 	}
 }
 
@@ -35,7 +41,8 @@ impl Blend {
 		self.weight += w;
 		let real = DVec4::from(rotation);
 		let sign = if self.real.dot(real) < 0.0 { -1.0 } else { 1.0 };
-		let dual = DQuat::from_xyzw(translation.x, translation.y, translation.z, 0.0) * rotation * 0.5;
+		let dual =
+			DQuat::from_xyzw(translation.x, translation.y, translation.z, 0.0) * rotation * 0.5;
 		self.real += real * (w * sign);
 		self.dual += DVec4::from(dual) * (w * sign);
 		self.scale += scale * w;
@@ -59,8 +66,13 @@ impl Blend {
 		let d = DQuat::from_vec4(self.dual / length);
 		let t = d * real.conjugate() * 2.0;
 		let scale = self.scale * self.weight.recip();
-		let quaternion = DMat4::from_scale_rotation_translation(scale, real, DVec3::new(t.x, t.y, t.z));
-		Some(if dual >= 1.0 { quaternion } else { linear * (1.0 - dual) + quaternion * dual })
+		let quaternion =
+			DMat4::from_scale_rotation_translation(scale, real, DVec3::new(t.x, t.y, t.z));
+		Some(if dual >= 1.0 {
+			quaternion
+		} else {
+			linear * (1.0 - dual) + quaternion * dual
+		})
 	}
 }
 
@@ -68,7 +80,11 @@ impl Blend {
 /// bound with cluster matrices `transform` (`TransformLink⁻¹ · mesh bind`,
 /// as the SDK writes it) and `link` (the bone's bind global), in the
 /// mesh's bind space, with its decomposition; None when singular.
-pub fn displacement(bone: DMat4, transform: DMat4, link: DMat4) -> Option<(DMat4, (DVec3, DQuat, DVec3))> {
+pub fn displacement(
+	bone: DMat4,
+	transform: DMat4,
+	link: DMat4,
+) -> Option<(DMat4, (DVec3, DQuat, DVec3))> {
 	if transform.determinant() == 0.0 || link.determinant() == 0.0 {
 		return None;
 	}

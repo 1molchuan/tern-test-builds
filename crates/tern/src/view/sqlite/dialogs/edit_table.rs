@@ -941,7 +941,15 @@ fn build(
 		.icon(Icon::Grid)
 		.size(DialogSize::Lg)
 		.tabs(tabs, "fields", move |app: &mut Tern, tab: &str| {
-			set_tab(app, id, if tab == "constraints" { Tab::Constraints } else { Tab::Fields });
+			set_tab(
+				app,
+				id,
+				if tab == "constraints" {
+					Tab::Constraints
+				} else {
+					Tab::Fields
+				},
+			);
 		})
 		.primary(if new { "Create" } else { "Save" }, move |app: &mut Tern| accept(app, id));
 	let Some(handle) = super::open_dialog(app, id, dialog) else {
@@ -2239,7 +2247,13 @@ impl FromStr for Columns {
 	type Err = Infallible;
 
 	fn from_str(word: &str) -> Result<Self, Infallible> {
-		Ok(Self(word.split(',').filter(|c| !c.is_empty()).map(str::to_owned).collect()))
+		Ok(Self(
+			word
+				.split(',')
+				.filter(|c| !c.is_empty())
+				.map(str::to_owned)
+				.collect(),
+		))
 	}
 }
 
@@ -2561,8 +2575,8 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 		},
 		Verb::PopoverFieldFk(n) => {
 			let i = field(n)?;
-			let anchor = find_key(&app.ui, rows_node, &format!("f{i}.fk"))
-				.ok_or("that row isn't shown")?;
+			let anchor =
+				find_key(&app.ui, rows_node, &format!("f{i}.fk")).ok_or("that row isn't shown")?;
 			open_field_fk(app, id, i, anchor);
 		},
 		Verb::Columns(columns) => {
@@ -2618,14 +2632,8 @@ mod tests {
 			let verb: Verb = line.parse().unwrap_or_else(|e| panic!("{line}: {e}"));
 			assert_eq!(verb.to_string().parse(), Ok(verb), "{line}");
 		}
-		assert!(matches!(
-			"field 2 nn on".parse::<Verb>(),
-			Ok(Verb::FieldFlag(_, Flag::NotNull, _))
-		));
-		assert!(matches!(
-			"field 2 name x".parse::<Verb>(),
-			Ok(Verb::FieldText(_, Text::Name, _))
-		));
+		assert!(matches!("field 2 nn on".parse::<Verb>(), Ok(Verb::FieldFlag(_, Flag::NotNull, _))));
+		assert!(matches!("field 2 name x".parse::<Verb>(), Ok(Verb::FieldText(_, Text::Name, _))));
 		assert!("field 0 nn on".parse::<Verb>().is_err());
 	}
 

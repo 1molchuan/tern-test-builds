@@ -17,8 +17,8 @@
 //!
 //! - each file the parse needs beside the model ([`Mesh::requires`]: glTF
 //!   buffers, USD layers), read into its [`Files`] (or marked absent) and the
-//!   model parsed again on a worker with them once every one asked is
-//!   answered, until a parse needs nothing new: at most [`MAX_FILES`] files,
+//!   model parsed again on a worker with them once every one asked is answered,
+//!   until a parse needs nothing new: at most [`MAX_FILES`] files,
 //!   [`MAX_FILE_BYTES`] together, [`MAX_ROUNDS`] parses; reloading the same
 //!   file keeps those read;
 //! - each MTL library, applied in the order the file names them whatever order
@@ -32,9 +32,9 @@
 //!   decodes (premultiplied, on a worker; formats without a signature, like
 //!   TGA, by extension), then the file name alone in the model's folder,
 //!   lowercased and in a `textures` folder there (tools write paths of the
-//!   author's disk); `http:` and other URLs are not fetched. Images the
-//!   model carries encoded (GLB, `data:` URIs, USDZ entries) decode on a
-//!   worker too; one image serves every slot and material naming it.
+//!   author's disk); `http:` and other URLs are not fetched. Images the model
+//!   carries encoded (GLB, `data:` URIs, USDZ entries) decode on a worker too;
+//!   one image serves every slot and material naming it.
 //!
 //! Every arrival rebuilds the model on a worker and the stage shows it;
 //! files that cannot be read are facts in the popover, never errors — those
@@ -812,8 +812,11 @@ impl ModelView {
 		self.grown = false;
 		self.rounds += 1;
 		tracing::debug!(name = %self.name, round = self.rounds, "model parsed again with its files");
-		let task =
-			Parse { name: self.name.clone(), bytes: Arc::clone(bytes), files: Arc::clone(&self.files) };
+		let task = Parse {
+			name:  self.name.clone(),
+			bytes: Arc::clone(bytes),
+			files: Arc::clone(&self.files),
+		};
 		self.parse = Some(work::spawn(task, Arc::clone(wake)));
 	}
 
@@ -2002,7 +2005,12 @@ mod tests {
 		assert_eq!(app.failed(), ["bad.png", "missing.png"]);
 		let model = app.shown();
 		assert_eq!(model.textures().len(), 1);
-		assert!(model.materials().iter().any(|m| m.maps.iter().any(Option::is_some)));
+		assert!(
+			model
+				.materials()
+				.iter()
+				.any(|m| m.maps.iter().any(Option::is_some))
+		);
 	}
 
 	#[test]
@@ -2233,7 +2241,8 @@ mod tests {
 		app.model.ask_textures();
 		app.model.stale = true;
 		assert_eq!(app.asks(), ["wood.png", "n.png"], "encoded images ask for nothing");
-		let of = |app: &App, material: usize, slot: Slot| app.model.texture_of[material][slot as usize];
+		let of =
+			|app: &App, material: usize, slot: Slot| app.model.texture_of[material][slot as usize];
 		assert_eq!(of(&app, 0, Slot::Diffuse), of(&app, 1, Slot::Diffuse));
 		assert_eq!(of(&app, 1, Slot::Metallic), of(&app, 1, Slot::Roughness));
 		assert_eq!(of(&app, 1, Slot::Occlusion), None, "the build draws embedded pixels");

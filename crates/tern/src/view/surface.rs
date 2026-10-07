@@ -1839,8 +1839,11 @@ mod tests {
 
 	#[test]
 	fn parses_bounds_and_pace() {
-		// An absolute path reads as given (a relative one resolves under the crate).
-		let play: Play = "surface-play /a.jsonl from 3 until s:2#9".parse().expect("parses");
+		// An absolute path reads as given (a relative one resolves under the
+		// crate).
+		let play: Play = "surface-play /a.jsonl from 3 until s:2#9"
+			.parse()
+			.expect("parses");
 		let Play::Recording { from, until, paced, .. } = &play else {
 			panic!("a recording played at once: {play:?}");
 		};
@@ -1857,7 +1860,9 @@ mod tests {
 		assert_eq!(pace("surface-play /a.jsonl until 3 paced 0.5"), Ok(Some(0.5)));
 		assert!(pace("surface-play /a.jsonl paced 0").is_err());
 		assert!(pace("surface-play /a.jsonl paced -2").is_err());
-		let play: Play = "surface-play /a.jsonl until s:1#4 paced 2".parse().expect("parses");
+		let play: Play = "surface-play /a.jsonl until s:1#4 paced 2"
+			.parse()
+			.expect("parses");
 		assert_eq!(play.to_string(), "surface-play /a.jsonl until s:1#4 paced 2");
 	}
 }

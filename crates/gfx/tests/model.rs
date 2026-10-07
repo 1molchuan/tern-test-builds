@@ -67,7 +67,13 @@ fn textured(
 		});
 		materials.push(material.clone());
 	}
-	Arc::new(Model::new(vertices, indices, out, materials, textures.into_iter().map(Arc::new).collect()))
+	Arc::new(Model::new(
+		vertices,
+		indices,
+		out,
+		materials,
+		textures.into_iter().map(Arc::new).collect(),
+	))
 }
 
 /// Premultiplied texels in a row.
@@ -276,7 +282,10 @@ fn maps_repeat_clamp_or_show_once_outside_their_coordinates() {
 	let (left, right, far) = at(ModelWrap::Clamp);
 	assert!(red(left) && blue(right) && red(far), "edges stretch: {left:?} {right:?} {far:?}");
 	let (left, right, far) = at(ModelWrap::Mirror);
-	assert!(red(left) && blue(right) && blue(far), "every other copy flips: {left:?} {right:?} {far:?}");
+	assert!(
+		red(left) && blue(right) && blue(far),
+		"every other copy flips: {left:?} {right:?} {far:?}"
+	);
 	let (left, right, _) = at(ModelWrap::Once);
 	let white = Rgba8::new(255, 255, 255, 255);
 	assert!(close(left, white, 1) && close(right, white, 1), "no map: {left:?} {right:?}");
@@ -575,7 +584,8 @@ fn normal_maps_turn_the_shading_normal_in_the_surface_frame() {
 	};
 	let derived = [0.0; 4];
 	let flat = shade([128, 128, 255, 255], derived);
-	let plain = center(&render(&model(&[tri(image_quad(0.0), material(Rgba::WHITE, 1.0))]), &view()));
+	let plain =
+		center(&render(&model(&[tri(image_quad(0.0), material(Rgba::WHITE, 1.0))]), &view()));
 	assert!(close(flat, plain, 2), "a flat normal map changes nothing: {flat:?} vs {plain:?}");
 	// Up and left in the image: toward the key light. Down and right: away.
 	let toward = shade([64, 192, 200, 255], derived);
@@ -633,7 +643,10 @@ fn mirrored_texture_coordinates_mirror_the_normal_map() {
 	// Generated-style tangents: +u is +x on the left (w −1, v runs down)
 	// and −x on the right, where the frame's handedness flips (w +1).
 	let (given_left, given_right) = shade([1.0, 0.0, 0.0, -1.0], [-1.0, 0.0, 0.0, 1.0]);
-	assert!(close(given_left, left, 3) && close(given_right, right, 3), "{given_left:?} {given_right:?}");
+	assert!(
+		close(given_left, left, 3) && close(given_right, right, 3),
+		"{given_left:?} {given_right:?}"
+	);
 }
 
 #[test]
@@ -646,7 +659,8 @@ fn bump_maps_tilt_the_normal_down_their_slope() {
 		m.bump_scale = 1.0;
 		center(&render(&textured(&[tri(image_quad(0.0), m)], vec![row(texels)]), &view()))
 	};
-	let plain = center(&render(&model(&[tri(image_quad(0.0), material(Rgba::WHITE, 1.0))]), &view()));
+	let plain =
+		center(&render(&model(&[tri(image_quad(0.0), material(Rgba::WHITE, 1.0))]), &view()));
 	let level = shade(&[[128, 128, 128, 255], [128, 128, 128, 255]]);
 	assert!(close(level, plain, 2), "no slope, no change: {level:?} vs {plain:?}");
 	// Rising toward +x tilts the normal toward −x (the key light).
@@ -691,7 +705,8 @@ fn metals_tint_their_highlights_and_dielectrics_keep_them_white() {
 	assert!(metal.0[0] > 200 && metal.0[1] < 100 && metal.0[2] < 100, "red metal: {metal:?}");
 	assert!(dielectric.0[1] > 200 && dielectric.0[2] > 200, "white on red plastic: {dielectric:?}");
 	// A metal facing away from the lights still reflects the studio.
-	let reflecting = pbr(Rgba::WHITE, ModelPbr { metallic: 1.0, roughness: 0.2, ..ModelPbr::default() });
+	let reflecting =
+		pbr(Rgba::WHITE, ModelPbr { metallic: 1.0, roughness: 0.2, ..ModelPbr::default() });
 	let shade = Vec3::from(AWAY).normalize().to_array();
 	let mirror = center(&render(&model(&[tri(triangle(0.0, shade), reflecting)]), &view()));
 	assert!(mirror.0[0] > 40, "metals are never black: {mirror:?}");
@@ -842,7 +857,10 @@ fn each_map_applies_its_own_transform() {
 	let m = mapped(m, ModelSlot::Opacity, opacity);
 	let image = render(&textured(&[tri(image_quad(0.0), m)], vec![colors, cover]), &view());
 	let (left, right) = (image.pixel(8, SIZE / 2), image.pixel(56, SIZE / 2));
-	assert!(close(left, Rgba8::new(0, 0, 255, 255), 2), "colors flipped: blue on the left, {left:?}");
+	assert!(
+		close(left, Rgba8::new(0, 0, 255, 255), 2),
+		"colors flipped: blue on the left, {left:?}"
+	);
 	assert_eq!(right.0[3], 0, "the opacity map is not flipped: clear on the right");
 }
 

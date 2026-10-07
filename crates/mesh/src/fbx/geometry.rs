@@ -47,7 +47,7 @@ pub struct Piece {
 	pub points: Vec<u32>,
 	/// Per part material slot: (index into the model's materials, FBX 6
 	/// texture index into the model's textures).
-	pub slots: Vec<(Option<u32>, Option<u32>)>,
+	pub slots:  Vec<(Option<u32>, Option<u32>)>,
 }
 
 impl Piece {
@@ -110,7 +110,10 @@ impl<'a> Element<'a> {
 	/// `index` present when referenced by index; `direct` elements, whose
 	/// values are indices themselves, ignore it).
 	fn read(node: Node<'_, 'a>, values: &[u8], index: &[&[u8]], stride: usize) -> Option<Self> {
-		let mapping = match node.child(b"MappingInformationType").and_then(|n| n.string(0))? {
+		let mapping = match node
+			.child(b"MappingInformationType")
+			.and_then(|n| n.string(0))?
+		{
 			b"ByPolygonVertex" => Mapping::Corner,
 			b"ByVertice" | b"ByVertex" | b"ByControlPoint" => Mapping::Vertex,
 			b"ByPolygon" => Mapping::Polygon,
@@ -118,7 +121,9 @@ impl<'a> Element<'a> {
 			b"AllSame" => Mapping::Same,
 			_ => return None,
 		};
-		let reference = node.child(b"ReferenceInformationType").and_then(|n| n.string(0));
+		let reference = node
+			.child(b"ReferenceInformationType")
+			.and_then(|n| n.string(0));
 		let indexed = matches!(reference, Some(b"IndexToDirect" | b"Index"));
 		let index = if indexed && !index.is_empty() {
 			node.child_any(index).and_then(Node::ints)
@@ -130,7 +135,10 @@ impl<'a> Element<'a> {
 			values: node.child_floats(values)?,
 			index,
 			stride,
-			name: node.child(b"Name").and_then(|n| n.string(0)).unwrap_or_default(),
+			name: node
+				.child(b"Name")
+				.and_then(|n| n.string(0))
+				.unwrap_or_default(),
 			layer: node.int(0).unwrap_or(0),
 		})
 	}
@@ -166,7 +174,8 @@ fn first_element<'a>(
 	index: &[&[u8]],
 	stride: usize,
 ) -> Option<Element<'a>> {
-	node.children()
+	node
+		.children()
 		.filter(|c| c.name() == kind)
 		.filter_map(|c| Element::read(c, values, index, stride))
 		.min_by_key(|e| e.layer)
@@ -206,7 +215,11 @@ fn legacy_uvs<'a>(node: Node<'_, 'a>, counts: [usize; 3]) -> Option<Element<'a>>
 fn legacy_materials<'a>(node: Node<'_, 'a>) -> Option<Element<'a>> {
 	let values = node.child_floats(b"Materials")?;
 	let assignation = node.child(b"MaterialAssignation").and_then(|n| n.string(0));
-	let mapping = if assignation == Some(b"ByPolygon".as_slice()) { Mapping::Polygon } else { Mapping::Same };
+	let mapping = if assignation == Some(b"ByPolygon".as_slice()) {
+		Mapping::Polygon
+	} else {
+		Mapping::Same
+	};
 	Some(Element { mapping, values, index: None, stride: 1, name: b"", layer: 0 })
 }
 
@@ -216,7 +229,14 @@ pub fn uv_names<'a>(node: Node<'_, 'a>) -> Vec<&'a [u8]> {
 	let mut sets: Vec<(i64, &[u8])> = node
 		.children()
 		.filter(|c| c.name() == b"LayerElementUV")
-		.map(|c| (c.int(0).unwrap_or(0), c.child(b"Name").and_then(|n| n.string(0)).unwrap_or_default()))
+		.map(|c| {
+			(
+				c.int(0).unwrap_or(0),
+				c.child(b"Name")
+					.and_then(|n| n.string(0))
+					.unwrap_or_default(),
+			)
+		})
 		.collect();
 	sets.sort_by_key(|s| s.0);
 	sets.into_iter().map(|s| s.1).collect()
@@ -239,7 +259,11 @@ impl Polygons {
 	/// The corner after `c` around its polygon.
 	fn next(&self, c: usize) -> usize {
 		let p = self.poly[c] as usize;
-		if c + 1 < self.start[p + 1] { c + 1 } else { self.start[p] }
+		if c + 1 < self.start[p + 1] {
+			c + 1
+		} else {
+			self.start[p]
+		}
 	}
 
 	/// Number of polygons.
@@ -255,8 +279,12 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 	let Some(flat) = node.child_floats(b"Vertices") else {
 		return piece;
 	};
-	let mut cps: Vec<DVec3> =
-		flat.as_chunks::<3>().0.iter().map(|&[x, y, z]| DVec3::new(x, y, z)).collect();
+	let mut cps: Vec<DVec3> = flat
+		.as_chunks::<3>()
+		.0
+		.iter()
+		.map(|&[x, y, z]| DVec3::new(x, y, z))
+		.collect();
 	drop(flat);
 	let mut deformed = false;
 	for shape in shapes.iter().filter(|s| s.weight != 0.0) {
@@ -270,7 +298,11 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 			}
 		}
 	}
-	let Some(pvi) = node.child(b"PolygonVertexIndex").and_then(Node::ints).filter(|p| !p.is_empty()) else {
+	let Some(pvi) = node
+		.child(b"PolygonVertexIndex")
+		.and_then(Node::ints)
+		.filter(|p| !p.is_empty())
+	else {
 		points(&mut piece, node, &cps);
 		return piece;
 	};
@@ -278,12 +310,23 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 	drop(pvi);
 
 	let counts = [polygons.cp.len(), cps.len(), polygons.len()];
-	let normals = first_element(node, b"LayerElementNormal", b"Normals", &[b"NormalsIndex", b"NormalIndex"], 3)
-		.or_else(|| legacy_normals(node, counts));
-	let tangents =
-		first_element(node, b"LayerElementTangent", b"Tangents", &[b"TangentsIndex", b"TangentIndex"], 3);
-	let binormals =
-		first_element(node, b"LayerElementBinormal", b"Binormals", &[b"BinormalsIndex", b"BinormalIndex"], 3);
+	let normals =
+		first_element(node, b"LayerElementNormal", b"Normals", &[b"NormalsIndex", b"NormalIndex"], 3)
+			.or_else(|| legacy_normals(node, counts));
+	let tangents = first_element(
+		node,
+		b"LayerElementTangent",
+		b"Tangents",
+		&[b"TangentsIndex", b"TangentIndex"],
+		3,
+	);
+	let binormals = first_element(
+		node,
+		b"LayerElementBinormal",
+		b"Binormals",
+		&[b"BinormalsIndex", b"BinormalIndex"],
+		3,
+	);
 	let colors = first_element(node, b"LayerElementColor", b"Colors", &[b"ColorIndex"], 4);
 	let materials = first_element(node, b"LayerElementMaterial", b"Materials", &[], 1)
 		.or_else(|| legacy_materials(node));
@@ -306,7 +349,9 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 	let uv1 = second.or_else(|| uvs.get(1));
 
 	let all = [&normals, &tangents, &binormals, &colors, &materials, &textures, &smoothing, &holes];
-	let by_edge = all.iter().any(|e| e.as_ref().is_some_and(|e| e.mapping == Mapping::Edge))
+	let by_edge = all
+		.iter()
+		.any(|e| e.as_ref().is_some_and(|e| e.mapping == Mapping::Edge))
 		|| uvs.iter().any(|e| e.mapping == Mapping::Edge);
 	let edges = if by_edge {
 		corner_edges(&polygons, node.child(b"Edges").and_then(Node::ints).as_deref())
@@ -337,8 +382,11 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 			(0..polygons.cp.len())
 				.map(|c| {
 					let a = at(c);
-					let n = el.get(a).map(|v| unit([v[0] as f32, v[1] as f32, v[2] as f32]));
-					n.filter(|n| *n != [0.0; 3]).unwrap_or_else(|| unit3(faces[a.polygon]))
+					let n = el
+						.get(a)
+						.map(|v| unit([v[0] as f32, v[1] as f32, v[2] as f32]));
+					n.filter(|n| *n != [0.0; 3])
+						.unwrap_or_else(|| unit3(faces[a.polygon]))
 				})
 				.collect()
 		},
@@ -364,7 +412,11 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 			continue;
 		}
 		let first = at(range.start);
-		if holes.as_ref().and_then(|h| h.int(first)).is_some_and(|h| h != 0) {
+		if holes
+			.as_ref()
+			.and_then(|h| h.int(first))
+			.is_some_and(|h| h != 0)
+		{
 			continue;
 		}
 		let n = range.len();
@@ -374,7 +426,9 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 			let normal = if n >= 3 { corner_normals[c] } else { [0.0; 3] };
 			let uv = uv0.map(|e| e.get(a).map_or([0.0; 2], |v| [v[0] as f32, v[1] as f32]));
 			let uv1v = uv1.map(|e| e.get(a).map_or([0.0; 2], |v| [v[0] as f32, v[1] as f32]));
-			let color = colors.as_ref().map(|e| e.get(a).map_or(Rgba8([255; 4]), color8));
+			let color = colors
+				.as_ref()
+				.map(|e| e.get(a).map_or(Rgba8([255; 4]), color8));
 			let tangent = if with_tangents && n >= 3 {
 				tangents.as_ref().and_then(|t| t.get(a)).map(|t| {
 					let t = unit([t[0] as f32, t[1] as f32, t[2] as f32]);
@@ -422,7 +476,10 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 			Some(e) => e.int(first).and_then(|i| u32::try_from(i).ok()),
 			None => Some(0),
 		};
-		let texture = textures.as_ref().and_then(|e| e.int(first)).and_then(|i| u32::try_from(i).ok());
+		let texture = textures
+			.as_ref()
+			.and_then(|e| e.int(first))
+			.and_then(|i| u32::try_from(i).ok());
 		let key = (material, texture);
 		let slot = slot_of(&mut slots, key);
 		let primitive = match n {
@@ -495,18 +552,26 @@ fn points(piece: &mut Piece, node: Node, cps: &[DVec3]) {
 	m.normals = vec![[0.0; 3]; cps.len()];
 	m.colors = colors.map(|e| {
 		(0..cps.len())
-			.map(|i| e.get(At { corner: 0, polygon: 0, cp: i, edge: 0 }).map_or(Rgba8([255; 4]), color8))
+			.map(|i| {
+				e.get(At { corner: 0, polygon: 0, cp: i, edge: 0 })
+					.map_or(Rgba8([255; 4]), color8)
+			})
 			.collect()
 	});
 	m.stats.points = cps.len();
 	let mut groups = Groups::default();
 	let slot = slot_of(&mut piece.slots, (Some(0), None));
-	groups.target_unmapped(Primitive::Points, Some(slot)).extend(0..cps.len() as u32);
+	groups
+		.target_unmapped(Primitive::Points, Some(slot))
+		.extend(0..cps.len() as u32);
 	piece.finish(groups);
 }
 
 /// The local slot for (material, texture) in `slots`, added on first use.
-pub fn slot_of(slots: &mut Vec<(Option<u32>, Option<u32>)>, key: (Option<u32>, Option<u32>)) -> usize {
+pub fn slot_of(
+	slots: &mut Vec<(Option<u32>, Option<u32>)>,
+	key: (Option<u32>, Option<u32>),
+) -> usize {
 	if let Some(i) = slots.iter().rposition(|&s| s == key) {
 		return i;
 	}
@@ -617,7 +682,8 @@ fn computed_normals(
 			Mapping::Polygon | Mapping::Same => {
 				let masks: Vec<i64> = (0..polygons.len())
 					.map(|p| {
-						let a = At { corner: polygons.start[p], polygon: p, cp: 0, edge: usize::MAX };
+						let a =
+							At { corner: polygons.start[p], polygon: p, cp: 0, edge: usize::MAX };
 						smoothing.int(a).unwrap_or(0)
 					})
 					.collect();
@@ -635,7 +701,9 @@ fn computed_normals(
 			let mut ids: FxHashMap<(u32, [u32; 3]), u32> = FxHashMap::default();
 			(0..corners)
 				.map(|c| {
-					let n = stale.get(at(c)).map_or([0; 3], |v| [v[0], v[1], v[2]].map(|f| (f as f32).to_bits()));
+					let n = stale
+						.get(at(c))
+						.map_or([0; 3], |v| [v[0], v[1], v[2]].map(|f| (f as f32).to_bits()));
 					let next = ids.len() as u32;
 					*ids.entry((polygons.cp[c], n)).or_insert(next)
 				})
@@ -648,7 +716,12 @@ fn computed_normals(
 }
 
 /// Normals summing the face normals of the corners sharing a class.
-fn class_normals(classes: &[u32], count: usize, polygons: &Polygons, faces: &[DVec3]) -> Vec<[f32; 3]> {
+fn class_normals(
+	classes: &[u32],
+	count: usize,
+	polygons: &Polygons,
+	faces: &[DVec3],
+) -> Vec<[f32; 3]> {
 	let mut acc = vec![DVec3::ZERO; count];
 	for (c, &k) in classes.iter().enumerate() {
 		if k != FLAT {
@@ -694,7 +767,11 @@ fn edge_classes(polygons: &Polygons, smooth: impl Fn(usize) -> bool) -> Vec<u32>
 			std::collections::hash_map::Entry::Occupied(o) => {
 				let c0 = *o.get();
 				let d0 = polygons.next(c0);
-				let pairs = if polygons.cp[c0] == a { [(c0, c), (d0, d)] } else { [(c0, d), (d0, c)] };
+				let pairs = if polygons.cp[c0] == a {
+					[(c0, c), (d0, d)]
+				} else {
+					[(c0, d), (d0, c)]
+				};
 				for (x, y) in pairs {
 					let (rx, ry) = (find(&mut parent, x as u32), find(&mut parent, y as u32));
 					parent[rx as usize] = ry;
@@ -708,7 +785,12 @@ fn edge_classes(polygons: &Polygons, smooth: impl Fn(usize) -> bool) -> Vec<u32>
 /// Normals by smoothing group masks (3ds Max): a corner sums the faces
 /// around its control point whose mask shares a bit with its polygon's;
 /// mask 0 shades flat.
-fn group_normals(points: usize, polygons: &Polygons, faces: &[DVec3], masks: &[i64]) -> Vec<[f32; 3]> {
+fn group_normals(
+	points: usize,
+	polygons: &Polygons,
+	faces: &[DVec3],
+	masks: &[i64],
+) -> Vec<[f32; 3]> {
 	let mut start = vec![0usize; points + 1];
 	for &cp in &polygons.cp {
 		if let Some(s) = start.get_mut(cp as usize + 1) {

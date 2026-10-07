@@ -172,8 +172,9 @@ impl FromStr for RowSpan {
 	type Err = String;
 
 	fn from_str(text: &str) -> Result<Self, String> {
-		let (first, last) =
-			text.split_once("..").ok_or_else(|| String::from("expected <a>..<b>"))?;
+		let (first, last) = text
+			.split_once("..")
+			.ok_or_else(|| String::from("expected <a>..<b>"))?;
 		let row = |n: &str| n.parse::<usize>().map_err(|e| e.to_string());
 		Ok(Self { first: row(first)?, last: row(last)? })
 	}

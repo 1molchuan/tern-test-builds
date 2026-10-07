@@ -29,12 +29,12 @@ struct Local {
 /// index (other objects: identity, visible).
 pub struct Placement {
 	/// Global transforms.
-	pub global:  Vec<DMat4>,
+	pub global: Vec<DMat4>,
 	/// `Lcl Scaling` of each model, for children inheriting `Rrs`.
-	scaling:     Vec<DVec3>,
+	scaling:    Vec<DVec3>,
 	/// Hidden: `Visibility` 0 or `Show` false, on the model or (with
 	/// `Visibility Inheritance`) an ancestor.
-	pub hidden:  Vec<bool>,
+	pub hidden: Vec<bool>,
 }
 
 /// The rotation for Euler angles in degrees applied in FBX `order`
@@ -42,7 +42,8 @@ pub struct Placement {
 /// about X first, so its matrix is `Rz · Ry · Rx`.
 pub fn euler(degrees: [f64; 3], order: i64) -> DMat3 {
 	let [x, y, z] = degrees.map(f64::to_radians);
-	let (rx, ry, rz) = (DMat3::from_rotation_x(x), DMat3::from_rotation_y(y), DMat3::from_rotation_z(z));
+	let (rx, ry, rz) =
+		(DMat3::from_rotation_x(x), DMat3::from_rotation_y(y), DMat3::from_rotation_z(z));
 	match order {
 		1 => ry * rz * rx,
 		2 => rx * rz * ry,
@@ -61,7 +62,10 @@ fn local(scene: &Scene, i: u32) -> Local {
 	let active = scene.number(i, b"RotationActive", 1.0) != 0.0
 		&& scene.number(i, b"RotationSpaceForLimitOnly", 0.0) == 0.0;
 	let (pre, post, order) = if active {
-		let order = scene.prop(i, b"RotationOrder").and_then(|p| p.int()).unwrap_or(0);
+		let order = scene
+			.prop(i, b"RotationOrder")
+			.and_then(|p| p.int())
+			.unwrap_or(0);
 		(v(b"PreRotation", [0.0; 3]), v(b"PostRotation", [0.0; 3]), order)
 	} else {
 		(DVec3::ZERO, DVec3::ZERO, 0)
@@ -81,7 +85,10 @@ fn local(scene: &Scene, i: u32) -> Local {
 		* DMat4::from_translation(scaling_pivot)
 		* DMat4::from_scale(scaling)
 		* DMat4::from_translation(-scaling_pivot);
-	let inherit = scene.prop(i, b"InheritType").and_then(|p| p.int()).unwrap_or(0);
+	let inherit = scene
+		.prop(i, b"InheritType")
+		.and_then(|p| p.int())
+		.unwrap_or(0);
 	Local { matrix, rotation, scaling, inherit }
 }
 
@@ -91,9 +98,7 @@ pub fn geometric(scene: &Scene, i: u32) -> DMat4 {
 	let t = scene.vec3(i, b"GeometricTranslation", [0.0; 3]);
 	let r = scene.vec3(i, b"GeometricRotation", [0.0; 3]);
 	let s = scene.vec3(i, b"GeometricScaling", [1.0; 3]);
-	DMat4::from_translation(t.into())
-		* DMat4::from_mat3(euler(r, 0))
-		* DMat4::from_scale(s.into())
+	DMat4::from_translation(t.into()) * DMat4::from_mat3(euler(r, 0)) * DMat4::from_scale(s.into())
 }
 
 /// `local` under a parent whose global transform is `parent` and local
@@ -106,13 +111,20 @@ fn compose(parent: DMat4, parent_scaling: DVec3, local: &Local) -> DMat4 {
 	let rs = match local.inherit {
 		0 => grm * local.rotation * gsm * s,
 		2 => {
-			let inv = parent_scaling.to_array().map(|c| if c == 0.0 { 0.0 } else { c.recip() });
+			let inv = parent_scaling
+				.to_array()
+				.map(|c| if c == 0.0 { 0.0 } else { c.recip() });
 			grm * local.rotation * gsm * DMat3::from_diagonal(inv.into()) * s
 		},
 		_ => m * local.rotation * s,
 	};
 	let t = parent.transform_point3(local.matrix.w_axis.truncate());
-	DMat4::from_cols(rs.x_axis.extend(0.0), rs.y_axis.extend(0.0), rs.z_axis.extend(0.0), t.extend(1.0))
+	DMat4::from_cols(
+		rs.x_axis.extend(0.0),
+		rs.y_axis.extend(0.0),
+		rs.z_axis.extend(0.0),
+		t.extend(1.0),
+	)
 }
 
 /// The rotation part of `m` (Gram–Schmidt on its columns); identity when
@@ -138,7 +150,10 @@ pub fn parent(scene: &Scene, i: u32) -> Option<u32> {
 /// Whether model `i` hides itself.
 fn hides(scene: &Scene, i: u32) -> bool {
 	scene.number(i, b"Visibility", 1.0) == 0.0
-		|| scene.prop(i, b"Show").and_then(|p| p.number()).is_some_and(|v| v == 0.0)
+		|| scene
+			.prop(i, b"Show")
+			.and_then(|p| p.number())
+			.is_some_and(|v| v == 0.0)
 }
 
 /// Every model's global transform and visibility.
@@ -170,7 +185,10 @@ pub fn place(scene: &Scene) -> Placement {
 				Some(p) => {
 					let p = p as usize;
 					let inherit = scene.number(i, b"Visibility Inheritance", 1.0) != 0.0;
-					(compose(placement.global[p], placement.scaling[p], &local), inherit && placement.hidden[p])
+					(
+						compose(placement.global[p], placement.scaling[p], &local),
+						inherit && placement.hidden[p],
+					)
 				},
 				None => (compose(DMat4::IDENTITY, DVec3::ONE, &local), false),
 			};

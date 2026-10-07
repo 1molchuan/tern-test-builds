@@ -4429,9 +4429,7 @@ mod tests {
 		fn style(&mut self, h: impl Fn(usize) -> f32) {
 			self.heights = (0..self.children.len()).map(h).collect();
 			for (&el, px) in self.children.iter().zip(&self.heights) {
-				self
-					.ui
-					.set_style(el, format!("height:{px}px;flex:none"));
+				self.ui.set_style(el, format!("height:{px}px;flex:none"));
 			}
 		}
 
@@ -4530,7 +4528,8 @@ mod tests {
 		// The view remounts child 10 and publishes the ruler: draws place
 		// the view by the ruler, the hold as taken.
 		let remounted = r.ui.create(stencil_ui::Tag::Div);
-		r.ui.insert_before(r.column, remounted, Some(r.children[11]));
+		r.ui
+			.insert_before(r.column, remounted, Some(r.children[11]));
 		r.ui.remove(read);
 		r.children[10] = remounted;
 		r.style(|i| if i == 5 { 300.0 } else { 100.0 });

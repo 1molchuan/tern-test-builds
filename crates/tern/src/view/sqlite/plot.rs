@@ -48,9 +48,9 @@ use stencil_sqlite::{
 	rows::RowCache,
 };
 use stencil_ui::{Component, Event, InlineStyle, NodeId, Tag, Ui, css::Property as P, ui};
+use stencil_window::grammar::{Arg, Grammar, OnOff};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, DialogResult, FileFilter, SaveDialog, Settle};
-use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use self::chart::{ColumnType, Data, Options, Scene, Series, YAxis, Zoom};
 use super::{AreaAsk, SqliteView};

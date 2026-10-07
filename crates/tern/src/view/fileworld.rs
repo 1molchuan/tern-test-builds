@@ -531,8 +531,7 @@ impl File {
 				return Ok(if *nowait { Settle::NONE } else { loaded });
 			},
 			Self::Fixture { fixture, how, nowait } => {
-				let path =
-					generate(*fixture).map_err(|e| fail(format!("fixture {fixture}: {e}")))?;
+				let path = generate(*fixture).map_err(|e| fail(format!("fixture {fixture}: {e}")))?;
 				open(app, &path, *how, None)?;
 				return Ok(if *nowait { Settle::NONE } else { loaded });
 			},

@@ -184,7 +184,6 @@
 // `#[derive(Grammar)]` names this crate `::stencil_window`, here too.
 extern crate self as stencil_window;
 
-
 #[cfg(not(target_arch = "wasm32"))]
 mod app;
 #[cfg(not(target_arch = "wasm32"))]

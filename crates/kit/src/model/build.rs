@@ -104,7 +104,8 @@ impl Texture {
 		let format = stencil_image::Format::sniff(bytes)
 			.or_else(|| hint(name).and_then(|ext| stencil_image::Format::from_extension(&ext)))
 			.ok_or("not an image this reads")?;
-		let bitmap = stencil_image::decode(format, bytes, DECODE_LIMITS).map_err(|e| e.to_string())?;
+		let bitmap =
+			stencil_image::decode(format, bytes, DECODE_LIMITS).map_err(|e| e.to_string())?;
 		let mut bitmap = bitmap.premultiply();
 		while bitmap.width.max(bitmap.height) > max_px.max(1) {
 			bitmap = stencil_image::halve(&bitmap);
@@ -270,12 +271,11 @@ pub fn build(mesh: &Mesh, textures: &Textures) -> Model {
 	for part in &mesh.parts {
 		let source = part.material.filter(|&m| m < mesh.materials.len());
 		let gpu = match source {
-			Some(m) if !part.mapped && materials[m].maps.iter().any(Option::is_some) => {
-				*unmapped[m].get_or_insert_with(|| {
+			Some(m) if !part.mapped && materials[m].maps.iter().any(Option::is_some) => *unmapped[m]
+				.get_or_insert_with(|| {
 					materials.push(material(&mesh.materials[m], &[None; 9], fallbacks[m]));
 					u32::try_from(materials.len() - 1).unwrap_or(u32::MAX)
-				})
-			},
+				}),
 			Some(m) => u32::try_from(m).unwrap_or(u32::MAX),
 			None => plain,
 		};
@@ -342,7 +342,11 @@ impl Geometry<StdOps> for Faces<'_> {
 		let (e, f) = ([0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| c[i] - a[i]));
 		let n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
 		let length = n.iter().map(|v| v * v).sum::<f32>().sqrt();
-		if length > 0.0 && length.is_finite() { n.map(|v| v / length) } else { [0.0; 3] }
+		if length > 0.0 && length.is_finite() {
+			n.map(|v| v / length)
+		} else {
+			[0.0; 3]
+		}
 	}
 
 	fn tex_coord(&self, face: usize, vert: usize) -> [f32; 2] {
@@ -413,8 +417,9 @@ fn tangents(
 				let Ok(next) = u32::try_from(vertices.len()) else {
 					continue;
 				};
-				indices[start + corner] =
-					*copies.entry((at, tangent.map(f32::to_bits))).or_insert_with(|| {
+				indices[start + corner] = *copies
+					.entry((at, tangent.map(f32::to_bits)))
+					.or_insert_with(|| {
 						let mut copy = vertices[v];
 						copy.tangent = tangent;
 						vertices.push(copy);
@@ -643,9 +648,11 @@ mod tests {
 
 	#[test]
 	fn defined_materials_keep_their_color_and_a_map_shows_untinted() {
-		let mesh = obj(b"newmtl paint\nKd 0.2 0.4 0.6\nnewmtl decal\nmap_Kd decal.png\n\
+		let mesh = obj(
+			b"newmtl paint\nKd 0.2 0.4 0.6\nnewmtl decal\nmap_Kd decal.png\n\
 			v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\n\
-			usemtl paint\nf 1/1 2/2 3/3\nusemtl decal\nf 3/3 2/2 1/1\n");
+			usemtl paint\nf 1/1 2/2 3/3\nusemtl decal\nf 3/3 2/2 1/1\n",
+		);
 		let model = build(&mesh, &diffuse_maps([None, Some(texel([255; 4]))]));
 		let colors = diffuse(&model);
 		assert_eq!(colors[0].1, Some(Rgba::new(0.2, 0.4, 0.6, 1.0)));
@@ -783,9 +790,11 @@ mod tests {
 
 	#[test]
 	fn parts_without_texture_coordinates_draw_their_material_without_its_maps() {
-		let mesh = obj(b"newmtl decal\nKd 0.5 0.5 0.5\nmap_Kd decal.png\n\
+		let mesh = obj(
+			b"newmtl decal\nKd 0.5 0.5 0.5\nmap_Kd decal.png\n\
 			v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\n\
-			usemtl decal\nf 1/1 2/2 3/3\nf 3 2 1\n");
+			usemtl decal\nf 1/1 2/2 3/3\nf 3 2 1\n",
+		);
 		assert_eq!(mesh.parts.len(), 2, "mapped and unmapped faces part ways");
 		let model = build(&mesh, &diffuse_maps([Some(texel([255; 4]))]));
 		let mapped = mesh
@@ -910,9 +919,14 @@ mod tests {
 			.iter()
 			.map(|&i| model.vertices()[i as usize].tangent)
 			.collect();
-		let near = |t: [f32; 4], want: [f32; 4]| t.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4);
+		let near =
+			|t: [f32; 4], want: [f32; 4]| t.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4);
 		for (k, &t) in corners.iter().enumerate() {
-			let want = if k < 6 { [1.0, 0.0, 0.0, 1.0] } else { [-1.0, 0.0, 0.0, -1.0] };
+			let want = if k < 6 {
+				[1.0, 0.0, 0.0, 1.0]
+			} else {
+				[-1.0, 0.0, 0.0, -1.0]
+			};
 			assert!(near(t, want), "corner {k}: {t:?}, want {want:?}");
 		}
 		// Without a normal map nothing is generated.
@@ -922,6 +936,11 @@ mod tests {
 		let given = vec![[0.0, 1.0, 0.0, 1.0]; 6];
 		let model = build(&mirrored_strip(Some(given)), &textures);
 		assert_eq!(model.vertices().len(), 6);
-		assert!(model.vertices().iter().all(|v| v.tangent == [0.0, 1.0, 0.0, 1.0]));
+		assert!(
+			model
+				.vertices()
+				.iter()
+				.all(|v| v.tangent == [0.0, 1.0, 0.0, 1.0])
+		);
 	}
 }

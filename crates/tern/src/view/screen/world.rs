@@ -77,9 +77,9 @@ impl FromStr for HidKey {
 	type Err = &'static str;
 
 	fn from_str(name: &str) -> Result<Self, Self::Err> {
-		hid(name).map(|usage| Self { name: name.to_owned(), usage }).ok_or(
-			"expected a-z, 0-9, enter, escape, backspace, tab, space, left, right, up or down",
-		)
+		hid(name)
+			.map(|usage| Self { name: name.to_owned(), usage })
+			.ok_or("expected a-z, 0-9, enter, escape, backspace, tab, space, left, right, up or down")
 	}
 }
 

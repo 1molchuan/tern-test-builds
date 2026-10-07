@@ -53,15 +53,25 @@ fn control_points(values: &[f64], count: usize) -> Option<Vec<[f64; 4]>> {
 
 /// B-spline samples along one direction of `points` control points:
 /// `order`, the knot vector, whether the form wraps, and samples per span.
-fn spline(order: i64, knots: &[f64], points: usize, periodic: bool, step: usize) -> Option<Vec<Sample>> {
-	let order = usize::try_from(order).ok().filter(|o| (1..=MAX_ORDER).contains(o))?;
+fn spline(
+	order: i64,
+	knots: &[f64],
+	points: usize,
+	periodic: bool,
+	step: usize,
+) -> Option<Vec<Sample>> {
+	let order = usize::try_from(order)
+		.ok()
+		.filter(|o| (1..=MAX_ORDER).contains(o))?;
 	let p = order - 1;
 	let m = knots.len();
 	// Closed and periodic forms list up to `order − 1` more knots than the
 	// open form: as many control points wrap around (Maya writes all of
 	// them for periodic curves, one for closed ones).
 	let count = match m.checked_sub(order) {
-		Some(count) if count == points || (periodic && count > points && count - points <= p) => count,
+		Some(count) if count == points || (periodic && count > points && count - points <= p) => {
+			count
+		},
 		_ => {
 			tracing::debug!(knots = m, points, order, "fbx nurbs knot vector does not fit");
 			return None;
@@ -74,7 +84,10 @@ fn spline(order: i64, knots: &[f64], points: usize, periodic: bool, step: usize)
 	if hi <= lo {
 		return None;
 	}
-	let spans = (p..count).filter(|&k| knots[k + 1] > knots[k]).count().max(1);
+	let spans = (p..count)
+		.filter(|&k| knots[k + 1] > knots[k])
+		.count()
+		.max(1);
 	let step = step.clamp(1, (MAX_SAMPLES / spans).max(1));
 	let mut params = Vec::with_capacity(spans * step + 1);
 	for k in (p..count).filter(|&k| knots[k + 1] > knots[k]) {
@@ -120,13 +133,45 @@ fn patch_axis(kind: i64, points: usize, closed: bool, steps: usize) -> Option<Ve
 	let steps = steps.clamp(1, 64);
 	let at = |i: isize| -> usize {
 		let n = points as isize;
-		if closed { i.rem_euclid(n) as usize } else { i.clamp(0, n - 1) as usize }
+		if closed {
+			i.rem_euclid(n) as usize
+		} else {
+			i.clamp(0, n - 1) as usize
+		}
 	};
 	let (segments, stride) = match kind {
-		0 => (if closed { points / 3 } else { points.saturating_sub(1) / 3 }, 3),
-		1 => (if closed { points / 2 } else { points.saturating_sub(1) / 2 }, 2),
-		2 | 4 => (if closed { points } else { points.saturating_sub(1) }, 1),
-		3 => (if closed { points } else { points.saturating_sub(3) }, 1),
+		0 => (
+			if closed {
+				points / 3
+			} else {
+				points.saturating_sub(1) / 3
+			},
+			3,
+		),
+		1 => (
+			if closed {
+				points / 2
+			} else {
+				points.saturating_sub(1) / 2
+			},
+			2,
+		),
+		2 | 4 => (
+			if closed {
+				points
+			} else {
+				points.saturating_sub(1)
+			},
+			1,
+		),
+		3 => (
+			if closed {
+				points
+			} else {
+				points.saturating_sub(3)
+			},
+			1,
+		),
 		_ => return None,
 	};
 	if segments == 0 || segments.checked_mul(steps).is_none_or(|n| n > MAX_SAMPLES) {
@@ -191,14 +236,21 @@ pub fn curve(node: Node, piece: &mut Piece) {
 	let knots = node.child_floats(b"KnotVector").unwrap_or_default();
 	let values = node.child_floats(b"Points").unwrap_or_default();
 	let periodic = wraps(node.child(b"Form").and_then(|n| n.string(0)));
-	let count = if values.len().is_multiple_of(4) { values.len() / 4 } else { values.len() / 3 };
+	let count = if values.len().is_multiple_of(4) {
+		values.len() / 4
+	} else {
+		values.len() / 3
+	};
 	let samples = control_points(&values, count)
 		.and_then(|cps| spline(order, &knots, cps.len(), periodic, 8).map(|s| (cps, s)));
 	let Some((cps, samples)) = samples else {
 		piece.mesh.stats.skipped += 1;
 		return;
 	};
-	let positions: Vec<[f32; 3]> = samples.iter().map(|s| blend(&cps, s.terms.iter().copied())).collect();
+	let positions: Vec<[f32; 3]> = samples
+		.iter()
+		.map(|s| blend(&cps, s.terms.iter().copied()))
+		.collect();
 	let mut lines = Vec::new();
 	strip(piece, positions, &mut lines);
 	finish_lines(piece, lines);
@@ -212,7 +264,8 @@ fn strip(piece: &mut Piece, positions: Vec<[f32; 3]>, lines: &mut Vec<u32>) {
 		return;
 	}
 	let m = &mut piece.mesh;
-	m.normals.extend(std::iter::repeat_n([0.0; 3], positions.len()));
+	m.normals
+		.extend(std::iter::repeat_n([0.0; 3], positions.len()));
 	m.positions.extend(positions);
 	m.stats.lines += (n - 1) as usize;
 	m.stats.faces += 1;
@@ -225,7 +278,9 @@ fn strip(piece: &mut Piece, positions: Vec<[f32; 3]>, lines: &mut Vec<u32>) {
 fn finish_lines(piece: &mut Piece, lines: Vec<u32>) {
 	let slot = slot_of(&mut piece.slots, (Some(0), None));
 	let mut groups = Groups::default();
-	groups.target_unmapped(Primitive::Lines, Some(slot)).extend(lines);
+	groups
+		.target_unmapped(Primitive::Lines, Some(slot))
+		.extend(lines);
 	piece.finish(groups);
 }
 
@@ -239,21 +294,39 @@ fn blend(cps: &[[f64; 4]], terms: impl Iterator<Item = (usize, f64)>) -> [f32; 3
 			weight += b * c[3];
 		}
 	}
-	if weight == 0.0 { [0.0; 3] } else { (sum / weight).as_vec3().to_array() }
+	if weight == 0.0 {
+		[0.0; 3]
+	} else {
+		(sum / weight).as_vec3().to_array()
+	}
 }
 
 /// Tessellates `Line` geometry `node`: `PointsIndex` runs, each ending at
 /// the `EndPointsIndex` positions, as line strips.
 pub fn line(node: Node, piece: &mut Piece) {
 	let values = node.child_floats(b"Points").unwrap_or_default();
-	let stride =
-		if !values.len().is_multiple_of(3) && values.len().is_multiple_of(4) { 4 } else { 3 };
-	let points: Vec<[f32; 3]> =
-		values.chunks_exact(stride).map(|c| DVec3::new(c[0], c[1], c[2]).as_vec3().to_array()).collect();
-	let index = node.child(b"PointsIndex").and_then(Node::ints).unwrap_or_default();
-	let ends = node.child(b"EndPointsIndex").and_then(Node::ints).unwrap_or_default();
+	let stride = if !values.len().is_multiple_of(3) && values.len().is_multiple_of(4) {
+		4
+	} else {
+		3
+	};
+	let points: Vec<[f32; 3]> = values
+		.chunks_exact(stride)
+		.map(|c| DVec3::new(c[0], c[1], c[2]).as_vec3().to_array())
+		.collect();
+	let index = node
+		.child(b"PointsIndex")
+		.and_then(Node::ints)
+		.unwrap_or_default();
+	let ends = node
+		.child(b"EndPointsIndex")
+		.and_then(Node::ints)
+		.unwrap_or_default();
 	let mut start = 0usize;
-	let ends = ends.iter().filter_map(|&e| usize::try_from(e).ok()).chain([index.len().saturating_sub(1)]);
+	let ends = ends
+		.iter()
+		.filter_map(|&e| usize::try_from(e).ok())
+		.chain([index.len().saturating_sub(1)]);
 	let mut lines = Vec::new();
 	for end in ends {
 		if end < start || end >= index.len() {
@@ -323,7 +396,10 @@ pub fn surface(node: Node, piece: &mut Piece) {
 		piece.mesh.stats.skipped += 1;
 		return;
 	};
-	let flip = node.child(b"FlipNormals").and_then(|n| n.int(0)).is_some_and(|f| f != 0);
+	let flip = node
+		.child(b"FlipNormals")
+		.and_then(|n| n.int(0))
+		.is_some_and(|f| f != 0);
 	grid(piece, &cps, nu, &u, &v, flip);
 }
 
@@ -379,6 +455,8 @@ fn grid(piece: &mut Piece, cps: &[[f64; 4]], nu: usize, u: &[Sample], v: &[Sampl
 	m.uvs = Some(uvs);
 	let slot = slot_of(&mut piece.slots, (Some(0), None));
 	let mut groups = Groups::default();
-	groups.target(Primitive::Triangles, Some(slot)).extend(indices);
+	groups
+		.target(Primitive::Triangles, Some(slot))
+		.extend(indices);
 	piece.finish(groups);
 }

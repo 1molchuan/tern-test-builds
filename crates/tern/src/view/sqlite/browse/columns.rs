@@ -33,9 +33,9 @@ use stencil_sqlite::{
 	query::{self, Additive, Direction, Query},
 };
 use stencil_ui::{Component, Event, EventKind, Key, Modifiers, NodeId, Ui, ui};
+use stencil_window::grammar::{Arg, Grammar, OnOff};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use super::{
 	super::{Reload, SqliteView, dialogs},

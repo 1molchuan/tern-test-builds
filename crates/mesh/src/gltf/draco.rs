@@ -23,7 +23,9 @@ impl Decoded {
 		let decoded = std::panic::catch_unwind(|| {
 			let mut mesh = draco_core::Mesh::new();
 			let mut buffer = DecoderBuffer::new(bytes);
-			MeshDecoder::new().decode(&mut buffer, &mut mesh).map(|()| mesh)
+			MeshDecoder::new()
+				.decode(&mut buffer, &mut mesh)
+				.map(|()| mesh)
 		});
 		let mesh = match decoded {
 			Ok(Ok(mesh)) => mesh,
@@ -36,7 +38,11 @@ impl Decoded {
 				return None;
 			},
 		};
-		let triangles = mesh.faces().iter().flat_map(|face| face.map(|p| p.0)).collect();
+		let triangles = mesh
+			.faces()
+			.iter()
+			.flat_map(|face| face.map(|p| p.0))
+			.collect();
 		Some(Self { mesh, triangles })
 	}
 

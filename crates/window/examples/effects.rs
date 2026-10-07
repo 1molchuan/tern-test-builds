@@ -843,7 +843,8 @@ impl std::str::FromStr for Ms {
 	type Err = &'static str;
 
 	fn from_str(text: &str) -> Result<Self, Self::Err> {
-		text.parse()
+		text
+			.parse()
 			.ok()
 			.filter(|ms: &f64| ms.is_finite() && *ms >= 0.0)
 			.map(Self)

@@ -40,7 +40,13 @@ const fn classic_slot(prop: &[u8]) -> Option<Slot> {
 /// underscores, so `camelCase` and `snake_case` spellings meet.
 fn normalized(name: &[u8]) -> Option<Vec<u8>> {
 	let at = name.iter().rposition(|&b| b == b'|')?;
-	Some(name[at + 1..].iter().filter(|&&b| b != b'_').map(u8::to_ascii_lowercase).collect())
+	Some(
+		name[at + 1..]
+			.iter()
+			.filter(|&&b| b != b'_')
+			.map(u8::to_ascii_lowercase)
+			.collect(),
+	)
 }
 
 /// The slot a PBR property's texture fills (normalized name).
@@ -91,13 +97,23 @@ pub fn material(
 	};
 	let mut m = Material::defined(String::from_utf8_lossy(object.name).into_owned());
 	m.diffuse_map = diffuse;
-	let shading =
-		object.node.child(b"ShadingModel").and_then(|n| n.string(0)).unwrap_or_default().to_ascii_lowercase();
-	let pbr_props: Vec<(Vec<u8>, Prop)> =
-		scene.own_props(i).filter_map(|p| normalized(p.name()).map(|k| (k, p))).collect();
+	let shading = object
+		.node
+		.child(b"ShadingModel")
+		.and_then(|n| n.string(0))
+		.unwrap_or_default()
+		.to_ascii_lowercase();
+	let pbr_props: Vec<(Vec<u8>, Prop)> = scene
+		.own_props(i)
+		.filter_map(|p| normalized(p.name()).map(|k| (k, p)))
+		.collect();
 	let find = |key: &[u8]| pbr_props.iter().find(|(k, _)| k == key).map(|&(_, p)| p);
 	let num = |key: &[u8]| find(key).and_then(Prop::number);
-	let col = |key: &[u8]| find(key).filter(|p| p.values().len() >= 3).and_then(Prop::vec3);
+	let col = |key: &[u8]| {
+		find(key)
+			.filter(|p| p.values().len() >= 3)
+			.and_then(Prop::vec3)
+	};
 
 	for link in scene.sources(i) {
 		let Some(prop) = link.prop else {
@@ -144,7 +160,9 @@ pub fn material(
 	let diffuse = if m.diffuse_map.is_some() {
 		Some([diffuse_factor; 3])
 	} else {
-		color(b"DiffuseColor").map(|c| c.map(|c| c * diffuse_factor)).or_else(|| color(b"Diffuse"))
+		color(b"DiffuseColor")
+			.map(|c| c.map(|c| c * diffuse_factor))
+			.or_else(|| color(b"Diffuse"))
 	};
 	m.diffuse = diffuse.map(|c| c.map(|c| c as f32));
 	let specular_factor = number(b"SpecularFactor").unwrap_or(1.0);
@@ -158,18 +176,29 @@ pub fn material(
 			.or_else(|| color(b"Specular"))
 			.map(|c| c.map(|c| c as f32))
 	};
-	m.shininess = number(b"ShininessExponent").or_else(|| number(b"Shininess")).map(|s| s as f32);
+	m.shininess = number(b"ShininessExponent")
+		.or_else(|| number(b"Shininess"))
+		.map(|s| s as f32);
 	let emissive_factor = number(b"EmissiveFactor").unwrap_or(1.0);
-	let emissive = color(b"EmissiveColor").or_else(|| color(b"Emissive")).unwrap_or([0.0; 3]);
-	let emissive = if m.emissive_map.is_some() && emissive == [0.0; 3] { [1.0; 3] } else { emissive };
+	let emissive = color(b"EmissiveColor")
+		.or_else(|| color(b"Emissive"))
+		.unwrap_or([0.0; 3]);
+	let emissive = if m.emissive_map.is_some() && emissive == [0.0; 3] {
+		[1.0; 3]
+	} else {
+		emissive
+	};
 	m.emissive = Some(scale_srgb(emissive, emissive_factor)).filter(|e| e.iter().any(|&c| c > 0.0));
 	// FBX SDK: the legacy `Opacity` the exporters write, else
 	// 1 − TransparencyFactor × mean(TransparentColor) (Maya writes the
 	// factor 1 and the color, Blender the factor as 1 − alpha).
-	let opacity = scene.own_prop(i, b"Opacity").and_then(Prop::number).unwrap_or_else(|| {
-		let t = color(b"TransparentColor").unwrap_or([0.0; 3]);
-		1.0 - number(b"TransparencyFactor").unwrap_or(0.0) * (t[0] + t[1] + t[2]) / 3.0
-	});
+	let opacity = scene
+		.own_prop(i, b"Opacity")
+		.and_then(Prop::number)
+		.unwrap_or_else(|| {
+			let t = color(b"TransparentColor").unwrap_or([0.0; 3]);
+			1.0 - number(b"TransparencyFactor").unwrap_or(0.0) * (t[0] + t[1] + t[2]) / 3.0
+		});
 	m.opacity = opacity.clamp(0.0, 1.0) as f32;
 	m.unlit = matches!(shading.as_slice(), b"constant" | b"unlit");
 	m.bump_scale = number(b"BumpFactor").unwrap_or(1.0) as f32 / 256.0;
@@ -184,25 +213,37 @@ pub fn material(
 		} else if let Some(base) = col(b"basecolor") {
 			m.diffuse = Some(base.map(|c| (c * weight) as f32));
 		}
-		let mut roughness = num(b"specularroughness").or_else(|| num(b"roughness")).unwrap_or(0.5);
+		let mut roughness = num(b"specularroughness")
+			.or_else(|| num(b"roughness"))
+			.unwrap_or(0.5);
 		if num(b"roughnessinv").is_some_and(|v| v != 0.0) {
 			roughness = 1.0 - roughness;
 		}
 		// 3ds Max PBR (Spec/Gloss): `useGlossiness` 1 reads glossiness, 2
 		// roughness.
-		if let Some(gloss) = num(b"glossiness").filter(|_| num(b"useglossiness").is_none_or(|u| u == 1.0)) {
+		if let Some(gloss) =
+			num(b"glossiness").filter(|_| num(b"useglossiness").is_none_or(|u| u == 1.0))
+		{
 			roughness = 1.0 - gloss;
 		}
 		let sheen = num(b"sheen").unwrap_or(0.0);
 		// `specular` is a strength (Arnold) or, with three channels, the
 		// specular color of a Spec/Gloss material (3ds Max PBR).
 		let specular = find(b"specular");
-		let specular_color = specular.filter(|p| p.values().len() >= 3).and_then(Prop::vec3);
-		let strength = specular.filter(|p| p.values().len() < 3).and_then(Prop::number);
+		let specular_color = specular
+			.filter(|p| p.values().len() >= 3)
+			.and_then(Prop::vec3);
+		let strength = specular
+			.filter(|p| p.values().len() < 3)
+			.and_then(Prop::number);
 		m.pbr = Some(Pbr {
-			metallic: num(b"metalness").or_else(|| num(b"metallic")).unwrap_or(0.0) as f32,
+			metallic: num(b"metalness")
+				.or_else(|| num(b"metallic"))
+				.unwrap_or(0.0) as f32,
 			roughness: roughness.clamp(0.0, 1.0) as f32,
-			ior: num(b"specularior").or_else(|| num(b"transior")).unwrap_or(1.5) as f32,
+			ior: num(b"specularior")
+				.or_else(|| num(b"transior"))
+				.unwrap_or(1.5) as f32,
 			specular: strength.or_else(|| num(b"reflectivity")).unwrap_or(1.0) as f32,
 			specular_color: col(b"specularcolor")
 				.or(specular_color)
@@ -211,8 +252,12 @@ pub fn material(
 				.map(|c| c as f32),
 			clearcoat: num(b"coat").or_else(|| num(b"coating")).unwrap_or(0.0) as f32,
 			clearcoat_roughness: num(b"coatroughness").unwrap_or(0.0) as f32,
-			transmission: num(b"transmission").or_else(|| num(b"transparency")).unwrap_or(0.0) as f32,
-			sheen_color: col(b"sheencolor").unwrap_or([1.0; 3]).map(|c| (c * sheen) as f32),
+			transmission: num(b"transmission")
+				.or_else(|| num(b"transparency"))
+				.unwrap_or(0.0) as f32,
+			sheen_color: col(b"sheencolor")
+				.unwrap_or([1.0; 3])
+				.map(|c| (c * sheen) as f32),
 			sheen_roughness: num(b"sheenroughness").unwrap_or(0.3) as f32,
 			..Pbr::default()
 		});
@@ -228,7 +273,11 @@ pub fn material(
 		} else {
 			(col(b"emissioncolor"), num(b"emission").unwrap_or(0.0))
 		};
-		let color = if m.emissive_map.is_some() { Some([1.0; 3]) } else { color };
+		let color = if m.emissive_map.is_some() {
+			Some([1.0; 3])
+		} else {
+			color
+		};
 		if let Some(c) = color {
 			m.emissive = Some(scale_srgb(c, weight)).filter(|e| e.iter().any(|&c| c > 0.0));
 		}
@@ -240,7 +289,10 @@ pub fn material(
 			m.bump_scale = amount as f32 / 256.0;
 		}
 		// 3ds Max PBR: normal maps authored with red or green flipped.
-		for (k, key) in [b"normalflipred".as_slice(), b"normalflipgreen"].into_iter().enumerate() {
+		for (k, key) in [b"normalflipred".as_slice(), b"normalflipgreen"]
+			.into_iter()
+			.enumerate()
+		{
 			if num(key).is_some_and(|f| f != 0.0) {
 				m.normal_scale[k] = -m.normal_scale[k];
 			}
@@ -257,7 +309,11 @@ pub fn material(
 			}
 		}
 	}
-	m.alpha_mode = if m.opacity < 1.0 || m.opacity_map.is_some() { AlphaMode::Auto } else { AlphaMode::Opaque };
+	m.alpha_mode = if m.opacity < 1.0 || m.opacity_map.is_some() {
+		AlphaMode::Auto
+	} else {
+		AlphaMode::Opaque
+	};
 	m
 }
 
@@ -275,10 +331,16 @@ fn looks_like_normal_map(scene: &Scene, t: u32) -> bool {
 	let Some(object) = scene.object(t) else {
 		return false;
 	};
-	let file = object.node.child_any(&[b"RelativeFilename", b"FileName", b"Filename"]).and_then(|n| n.string(0));
+	let file = object
+		.node
+		.child_any(&[b"RelativeFilename", b"FileName", b"Filename"])
+		.and_then(|n| n.string(0));
 	[Some(object.name), file].into_iter().flatten().any(|name| {
 		let name = name.to_ascii_lowercase();
-		let bare = name.rsplit(|&b| b == b'/' || b == b'\\').next().unwrap_or(&name);
+		let bare = name
+			.rsplit(|&b| b == b'/' || b == b'\\')
+			.next()
+			.unwrap_or(&name);
 		let has = |needle: &[u8]| bare.windows(needle.len()).any(|w| w == needle);
 		has(b"normal") || has(b"nrm") || has(b"_nor") || has(b"_n.") || has(b"_nm.")
 	})
@@ -305,7 +367,9 @@ pub fn texture_map(scene: &Scene, t: u32, uv_names: &[&[u8]], videos: &mut Video
 	let video_node = video.and_then(|v| scene.object(v)).map(|o| o.node);
 	let relative = [b"RelativeFilename".as_slice()];
 	let absolute = [b"FileName".as_slice(), b"Filename"];
-	let path = video.and_then(|v| scene.prop(v, b"Path")).and_then(Prop::string);
+	let path = video
+		.and_then(|v| scene.prop(v, b"Path"))
+		.and_then(Prop::string);
 	let written: Vec<String> = [
 		string(Some(object.node), &relative),
 		string(video_node, &relative),
@@ -320,7 +384,11 @@ pub fn texture_map(scene: &Scene, t: u32, uv_names: &[&[u8]], videos: &mut Video
 	let content = video.and_then(|v| {
 		videos
 			.entry(v)
-			.or_insert_with(|| video_node.and_then(|n| n.child(b"Content")).and_then(video_bytes))
+			.or_insert_with(|| {
+				video_node
+					.and_then(|n| n.child(b"Content"))
+					.and_then(video_bytes)
+			})
 			.clone()
 	});
 	let source = if let Some(bytes) = content {
@@ -349,7 +417,11 @@ pub fn texture_map(scene: &Scene, t: u32, uv_names: &[&[u8]], videos: &mut Video
 	};
 	let mut map = Map::new(source);
 	let pair = |name: &[u8]| {
-		object.node.child_floats(name).filter(|v| v.len() >= 2).map(|v| [v[0], v[1]])
+		object
+			.node
+			.child_floats(name)
+			.filter(|v| v.len() >= 2)
+			.map(|v| [v[0], v[1]])
 	};
 	let model_scale = pair(b"ModelUVScaling").unwrap_or([1.0; 2]);
 	let model_offset = pair(b"ModelUVTranslation").unwrap_or([0.0; 2]);
@@ -361,7 +433,10 @@ pub fn texture_map(scene: &Scene, t: u32, uv_names: &[&[u8]], videos: &mut Video
 	let s = [s3[0] * model_scale[0], s3[1] * model_scale[1]];
 	let (sin, cos) = rotation.sin_cos();
 	// uv' = R(uv∘s + sp − sp∘s − p) + p + t.
-	let d = [scale_pivot[0] - scale_pivot[0] * s[0] - pivot[0], scale_pivot[1] - scale_pivot[1] * s[1] - pivot[1]];
+	let d = [
+		scale_pivot[0] - scale_pivot[0] * s[0] - pivot[0],
+		scale_pivot[1] - scale_pivot[1] * s[1] - pivot[1],
+	];
 	let shift = [t3[0] + model_offset[0], t3[1] + model_offset[1]];
 	map.scale = s.map(|v| v as f32);
 	map.rotation = rotation as f32;
@@ -374,7 +449,10 @@ pub fn texture_map(scene: &Scene, t: u32, uv_names: &[&[u8]], videos: &mut Video
 		_ => Wrap::Repeat,
 	};
 	map.wrap = [wrap(b"WrapModeU"), wrap(b"WrapModeV")];
-	let set = scene.prop(t, b"UVSet").and_then(Prop::string).unwrap_or_default();
+	let set = scene
+		.prop(t, b"UVSet")
+		.and_then(Prop::string)
+		.unwrap_or_default();
 	map.uv_set = match uv_names.iter().position(|n| *n == set) {
 		Some(i) if i > 0 && !set.is_empty() && set != b"default" => 1,
 		_ => 0,
@@ -384,7 +462,10 @@ pub fn texture_map(scene: &Scene, t: u32, uv_names: &[&[u8]], videos: &mut Video
 
 /// The non-empty string of the first of `names` among `node`'s children.
 fn string<'a>(node: Option<Node<'_, 'a>>, names: &[&[u8]]) -> Option<&'a [u8]> {
-	node.and_then(|n| n.child_any(names)).and_then(|n| n.string(0)).filter(|s| !s.is_empty())
+	node
+		.and_then(|n| n.child_any(names))
+		.and_then(|n| n.string(0))
+		.filter(|s| !s.is_empty())
 }
 
 /// The bytes of a `Video`'s `Content`: raw (binary) or base64 strings

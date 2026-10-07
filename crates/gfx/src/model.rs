@@ -572,7 +572,10 @@ fn material_blends(material: &ModelMaterial, mips: &[Mips]) -> bool {
 		ModelAlpha::Auto => {
 			let diffuse = min(ModelSlot::Diffuse).is_some_and(|m| m[3] < 255);
 			let opacity = min(ModelSlot::Opacity).is_some_and(|m| {
-				match material.channel(ModelSlot::Opacity).unwrap_or(ModelChannel::R) {
+				match material
+					.channel(ModelSlot::Opacity)
+					.unwrap_or(ModelChannel::R)
+				{
 					ModelChannel::R => m[0] < 255,
 					ModelChannel::G => m[1] < 255,
 					ModelChannel::B => m[2] < 255,
@@ -591,7 +594,11 @@ fn material_blends(material: &ModelMaterial, mips: &[Mips]) -> bool {
 fn rgba(image: Arc<ImageData>) -> Arc<ImageData> {
 	let bpp = image.format.bytes_per_pixel();
 	let row = image.width as usize * bpp;
-	let rows = if row == 0 { 0 } else { (image.bytes.len() / row).min(image.height as usize) };
+	let rows = if row == 0 {
+		0
+	} else {
+		(image.bytes.len() / row).min(image.height as usize)
+	};
 	if rows == 0 {
 		return Arc::new(ImageData {
 			width:  1,
@@ -602,7 +609,9 @@ fn rgba(image: Arc<ImageData>) -> Arc<ImageData> {
 	}
 	let height = u32::try_from(rows).unwrap_or(image.height);
 	match image.format {
-		ImageFormat::Rgba8Premul if rows == image.height as usize && image.bytes.len() == row * rows => {
+		ImageFormat::Rgba8Premul
+			if rows == image.height as usize && image.bytes.len() == row * rows =>
+		{
 			image
 		},
 		ImageFormat::Rgba8Premul => Arc::new(ImageData {
@@ -615,7 +624,10 @@ fn rgba(image: Arc<ImageData>) -> Arc<ImageData> {
 			width: image.width,
 			height,
 			format: ImageFormat::Rgba8Premul,
-			bytes: image.bytes[..row * rows].iter().flat_map(|&a| [a; 4]).collect(),
+			bytes: image.bytes[..row * rows]
+				.iter()
+				.flat_map(|&a| [a; 4])
+				.collect(),
 		}),
 	}
 }
@@ -634,7 +646,11 @@ fn lowest(image: &ImageData) -> [u8; 4] {
 static DECODE: LazyLock<[f32; 256]> = LazyLock::new(|| {
 	std::array::from_fn(|i| {
 		let c = i as f32 / 255.0;
-		if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+		if c <= 0.04045 {
+			c / 12.92
+		} else {
+			((c + 0.055) / 1.055).powf(2.4)
+		}
 	})
 });
 
@@ -645,7 +661,12 @@ const ENCODE_STEPS: usize = 4096;
 static ENCODE: LazyLock<[f32; ENCODE_STEPS + 1]> = LazyLock::new(|| {
 	std::array::from_fn(|i| {
 		let l = i as f32 / ENCODE_STEPS as f32;
-		255.0 * if l <= 0.003_130_8 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 }
+		255.0
+			* if l <= 0.003_130_8 {
+				l * 12.92
+			} else {
+				1.055 * l.powf(1.0 / 2.4) - 0.055
+			}
 	})
 });
 
@@ -850,8 +871,7 @@ mod tests {
 			.map(|p| model.translucent(p))
 			.collect();
 		assert_eq!(blends, [
-			false, true, false, true, false, false, false, true, false, true, true, true, false,
-			false
+			false, true, false, true, false, false, false, true, false, true, true, true, false, false
 		]);
 		assert!(!model.translucent(99));
 	}
@@ -874,7 +894,8 @@ mod tests {
 			Model::new(v, vec![0, 1, 2], vec![tri], vec![m], vec![Arc::clone(&image)])
 		};
 		let color = as_slot(ModelSlot::Diffuse);
-		let levels: Vec<([u32; 2], Vec<u8>)> = color.levels(0).map(|(s, b)| (s, b.to_vec())).collect();
+		let levels: Vec<([u32; 2], Vec<u8>)> =
+			color.levels(0).map(|(s, b)| (s, b.to_vec())).collect();
 		assert_eq!(levels.iter().map(|l| l.0).collect::<Vec<_>>(), [[4, 2], [2, 1], [1, 1]]);
 		// Half white in linear light is sRGB 188, not 128.
 		assert_eq!(levels[1].1, [188, 188, 188, 255, 188, 188, 188, 255]);

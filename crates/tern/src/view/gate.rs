@@ -740,7 +740,9 @@ impl Script {
 			Self::SignedIn { name, picture } => {
 				gate.signed_in = true;
 				gate.handle = handle(name).or_else(|| Some(String::from("@ada")));
-				gate.picture = picture.as_ref().map(|file| Source::File(file.path().to_owned()));
+				gate.picture = picture
+					.as_ref()
+					.map(|file| Source::File(file.path().to_owned()));
 				gate.phase = Phase::Off;
 			},
 		}

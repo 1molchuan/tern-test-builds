@@ -59,7 +59,10 @@ impl<'r> Materials<'r> {
 		let Some(m) = self.root.materials.get(index) else {
 			return Self::fallback();
 		};
-		let name = m.name.clone().unwrap_or_else(|| format!("material {index}"));
+		let name = m
+			.name
+			.clone()
+			.unwrap_or_else(|| format!("material {index}"));
 		let mut out = Material::defined(name);
 		let e = &m.extensions;
 		let map = |info: &Option<TextureInfo>| info.as_ref().and_then(|i| self.map(i, data));
@@ -123,11 +126,15 @@ impl<'r> Materials<'r> {
 			out.normal_scale = [info.scale; 2];
 		}
 		if let Some(info) = &m.occlusion_texture {
-			out.occlusion_map =
-				self.map(info, data).map(|m| Map { channel: Some(Channel::R), ..m });
+			out.occlusion_map = self
+				.map(info, data)
+				.map(|m| Map { channel: Some(Channel::R), ..m });
 			out.occlusion_strength = info.strength.clamp(0.0, 1.0);
 		}
-		let strength = e.emissive_strength.as_ref().map_or(1.0, |s| s.emissive_strength);
+		let strength = e
+			.emissive_strength
+			.as_ref()
+			.map_or(1.0, |s| s.emissive_strength);
 		let emissive = m.emissive_factor.map(|c| c.max(0.0) * strength);
 		if emissive.iter().any(|&c| c > 0.0) {
 			out.emissive = Some(emissive.map(linear_to_srgb));
@@ -159,7 +166,8 @@ impl<'r> Materials<'r> {
 			};
 			if source.is_none() {
 				source = Some(found.clone());
-			} else if let (Some(MapSource::Files(paths)), MapSource::Files(more)) = (&mut source, found)
+			} else if let (Some(MapSource::Files(paths)), MapSource::Files(more)) =
+				(&mut source, found)
 			{
 				// Later file candidates are fallbacks for the first.
 				for path in more {
@@ -191,7 +199,11 @@ impl<'r> Materials<'r> {
 
 	/// Image `index`'s source.
 	fn image(&self, index: usize, data: &Data) -> Option<&MapSource> {
-		self.images.get(index)?.get_or_init(|| image_source(&self.root.images[index], index, data)).as_ref()
+		self
+			.images
+			.get(index)?
+			.get_or_init(|| image_source(&self.root.images[index], index, data))
+			.as_ref()
 	}
 }
 

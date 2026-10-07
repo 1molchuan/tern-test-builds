@@ -16,7 +16,9 @@ use super::{Axis, Dir, Floor, Node, Rect, Split};
 
 /// A corner of a `PiP`'s frame, spelled by its short name in world commands
 /// (`pip corner br`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Grammar)]
+#[derive(
+	Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Grammar,
+)]
 pub enum Corner {
 	/// Top left.
 	#[op("tl")]
@@ -109,7 +111,9 @@ impl Corner {
 }
 
 /// A side of a `PiP`'s frame a `PiP` stashes against.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Grammar)]
+#[derive(
+	Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Grammar,
+)]
 pub enum Side {
 	/// The left edge.
 	#[op("left")]

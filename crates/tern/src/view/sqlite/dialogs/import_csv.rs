@@ -39,8 +39,10 @@ use stencil_window::{
 	grammar::{Grammar, OnOff},
 };
 
-use super::Words;
-use super::super::grid::{GridArea, key as grid_key};
+use super::{
+	super::grid::{GridArea, key as grid_key},
+	Words,
+};
 use crate::{settings::sqlite::DialogMemory, view::Tern};
 
 /// The table name DB4S proposes for clipboard text: the base name of the
@@ -2080,9 +2082,8 @@ mod tests {
 	use stencil_sqlite::import::{NumberLocale, OnConflict, Source};
 
 	use super::{
-		CharPick, CharSetting, DialogMemory, QUOTES, SEPARATORS, Verb, conflict_of,
-		conflict_word, encoding_of, encoding_pick, locale_for, locale_of, options_from, remember,
-		table_for,
+		CharPick, CharSetting, DialogMemory, QUOTES, SEPARATORS, Verb, conflict_of, conflict_word,
+		encoding_of, encoding_pick, locale_for, locale_of, options_from, remember, table_for,
 	};
 
 	#[test]

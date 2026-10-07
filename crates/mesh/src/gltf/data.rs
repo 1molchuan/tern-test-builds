@@ -114,7 +114,11 @@ impl<'a> Data<'a> {
 
 	/// Buffer `index`'s bytes.
 	fn buffer(&self, index: usize) -> Option<&[u8]> {
-		self.buffers.get(index)?.get_or_init(|| self.load_buffer(index)).as_deref()
+		self
+			.buffers
+			.get(index)?
+			.get_or_init(|| self.load_buffer(index))
+			.as_deref()
 	}
 
 	/// Loads buffer `index`: the GLB chunk, a data URI or a file.
@@ -123,7 +127,10 @@ impl<'a> Data<'a> {
 		match &buffer.uri {
 			// No URI: the GLB chunk for the first buffer; otherwise a
 			// placeholder (meshopt fallback) with nothing in it.
-			None => (index == 0).then_some(self.bin).flatten().map(Cow::Borrowed),
+			None => (index == 0)
+				.then_some(self.bin)
+				.flatten()
+				.map(Cow::Borrowed),
 			Some(uri) => match Uri::new(uri) {
 				Uri::Data { bytes, .. } => Some(Cow::Owned(bytes)),
 				Uri::Broken => {
@@ -138,7 +145,11 @@ impl<'a> Data<'a> {
 	/// Buffer view `index`'s bytes (decoded when meshopt-compressed).
 	pub fn view(&self, index: usize) -> Option<&[u8]> {
 		let view = self.root.buffer_views.get(index)?;
-		let compressed = view.extensions.khr_meshopt.as_ref().or(view.extensions.ext_meshopt.as_ref());
+		let compressed = view
+			.extensions
+			.khr_meshopt
+			.as_ref()
+			.or(view.extensions.ext_meshopt.as_ref());
 		if let Some(meshopt) = compressed {
 			let decoded = self.decoded[index].get_or_init(|| {
 				let source = self.buffer(meshopt.buffer)?;
@@ -179,7 +190,11 @@ impl<'a> Data<'a> {
 			}),
 			5122 => self.read(accessor, |b| {
 				let v = f32::from(i16::from_le_bytes([b[0], b[1]]));
-				if normalized { (v / 32767.0).max(-1.0) } else { v }
+				if normalized {
+					(v / 32767.0).max(-1.0)
+				} else {
+					v
+				}
 			}),
 			5123 => self.read(accessor, |b| {
 				let v = f32::from(u16::from_le_bytes([b[0], b[1]]));
@@ -187,7 +202,11 @@ impl<'a> Data<'a> {
 			}),
 			5125 => self.read(accessor, |b| {
 				let v = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-				if normalized { (f64::from(v) / f64::from(u32::MAX)) as f32 } else { v as f32 }
+				if normalized {
+					(f64::from(v) / f64::from(u32::MAX)) as f32
+				} else {
+					v as f32
+				}
 			}),
 			5126 => self.read(accessor, |b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
 			_ => None,
@@ -228,8 +247,11 @@ impl<'a> Data<'a> {
 					.filter(|&s| s >= layout.size)
 					.unwrap_or(layout.size);
 				let bytes = bytes.get(accessor.byte_offset..).unwrap_or_default();
-				let fits =
-					if bytes.len() < layout.size { 0 } else { (bytes.len() - layout.size) / stride + 1 };
+				let fits = if bytes.len() < layout.size {
+					0
+				} else {
+					(bytes.len() - layout.size) / stride + 1
+				};
 				if fits < accessor.count {
 					tracing::debug!(fits, count = accessor.count, "glTF accessor runs past its view");
 					self.skip();
@@ -346,7 +368,11 @@ impl Layout {
 			_ => return None,
 		};
 		// Matrix columns start on 4-byte boundaries.
-		let column = if columns > 1 { (rows * component).next_multiple_of(4) } else { rows * component };
+		let column = if columns > 1 {
+			(rows * component).next_multiple_of(4)
+		} else {
+			rows * component
+		};
 		let mut offsets = [0; 16];
 		for c in 0..columns {
 			for r in 0..rows {
@@ -380,7 +406,12 @@ fn decode_meshopt(data: &[u8], meshopt: &super::json::Meshopt) -> Option<Vec<u8>
 				meshopt::indices(data, count)?
 			};
 			match stride {
-				2 => Some(indices.iter().flat_map(|&i| (i as u16).to_le_bytes()).collect()),
+				2 => Some(
+					indices
+						.iter()
+						.flat_map(|&i| (i as u16).to_le_bytes())
+						.collect(),
+				),
 				4 => Some(indices.iter().flat_map(|&i| i.to_le_bytes()).collect()),
 				_ => None,
 			}
@@ -445,7 +476,11 @@ fn percent_decode(text: &str) -> Vec<u8> {
 	let mut i = 0;
 	while i < bytes.len() {
 		let hex = |b: u8| char::from(b).to_digit(16);
-		match (bytes[i], bytes.get(i + 1).copied().and_then(hex), bytes.get(i + 2).copied().and_then(hex)) {
+		match (
+			bytes[i],
+			bytes.get(i + 1).copied().and_then(hex),
+			bytes.get(i + 2).copied().and_then(hex),
+		) {
 			(b'%', Some(hi), Some(lo)) => {
 				out.push((hi * 16 + lo) as u8);
 				i += 3;

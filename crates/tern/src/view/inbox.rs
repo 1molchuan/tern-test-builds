@@ -671,10 +671,9 @@ impl Seed {
 					.filter(|d| !d.is_empty())
 					.unwrap_or_else(|| pane.label()),
 			),
-			Self::Done { status, command, seconds } => (
-				Alert::Done(*status),
-				done_detail(command, *status, seconds.map(Duration::from_secs)),
-			),
+			Self::Done { status, command, seconds } => {
+				(Alert::Done(*status), done_detail(command, *status, seconds.map(Duration::from_secs)))
+			},
 			Self::Exited(status) => {
 				(Alert::Exited(*status), exited_detail(*status, &s.place(pane).label))
 			},

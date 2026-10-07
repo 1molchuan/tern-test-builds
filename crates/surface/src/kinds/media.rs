@@ -5,29 +5,30 @@
 //!   in `currentColor`): `display:true` as a centered display block, else
 //!   inline. A formula that does not typeset shows its source, titled with the
 //!   error. DOM: `div.sf-math[.display] > div.md > …`.
-//! - `image`: the blob `blob` (the sha256 of a `b` verb's bytes) decoded natively (PNG,
-//!   JPEG, GIF, WebP; at most [`MAX_SIDE`] px a side), uploaded premultiplied
-//!   and painted into a frame with the image's aspect ratio: `w`/`h` (source
-//!   px) give the natural size and ratio (else the decoded size), the frame
-//!   fills the width but never grows past it, and `max` bounds it (its width
-//!   through the common props, its height here). Raster pixels are placed in
-//!   the frame by its `object-fit` (`contain` unless a sheet says otherwise)
-//!   and sampled by `image-rendering`. Animated GIF, APNG and WebP blobs upload
-//!   every frame (see `anim`) and play on the document clock. SVG frames use
-//!   the same intrinsic sizing as rasters. `alt` names it. Children are drawn
-//!   over the picture in `div.sf-img-over` (the slot). A blob that is missing
-//!   (not sent, or evicted) or does not decode shows a calm placeholder card
-//!   instead: `div.sf-image.missing > div.sf-img-card > (image icon + alt)`.
-//!   DOM when shown: `div.sf-image > img.sf-img-frame + div.sf-img-over`. The
-//!   upload is shared by blob id within the view; [`unmount`] returns it to a
-//!   bounded idle cache so scrolling an image away and back does not decode it
-//!   again. Raster misses decode on a bounded native worker pool, showing a
-//!   loading card until a weak-view callback installs the pixels. wasm defers
-//!   decoding to a `ui.after(0)` callback. A blob arriving after its image drew
-//!   shows on the node's next change. `builtin` names an image Tern ships
-//!   ([`BUILTIN_IMAGES`]), drawn instead of any blob. A click on a drawn blob
-//!   image (`.sf-zoom`, a zoom-in cursor) zooms it (the `zoom` action:
-//!   [`crate::Output::Zoom`]) unless the node has a click action of its own.
+//! - `image`: the blob `blob` (the sha256 of a `b` verb's bytes) decoded
+//!   natively (PNG, JPEG, GIF, WebP; at most [`MAX_SIDE`] px a side), uploaded
+//!   premultiplied and painted into a frame with the image's aspect ratio:
+//!   `w`/`h` (source px) give the natural size and ratio (else the decoded
+//!   size), the frame fills the width but never grows past it, and `max` bounds
+//!   it (its width through the common props, its height here). Raster pixels
+//!   are placed in the frame by its `object-fit` (`contain` unless a sheet says
+//!   otherwise) and sampled by `image-rendering`. Animated GIF, APNG and WebP
+//!   blobs upload every frame (see `anim`) and play on the document clock. SVG
+//!   frames use the same intrinsic sizing as rasters. `alt` names it. Children
+//!   are drawn over the picture in `div.sf-img-over` (the slot). A blob that is
+//!   missing (not sent, or evicted) or does not decode shows a calm placeholder
+//!   card instead: `div.sf-image.missing > div.sf-img-card > (image icon +
+//!   alt)`. DOM when shown: `div.sf-image > img.sf-img-frame +
+//!   div.sf-img-over`. The upload is shared by blob id within the view;
+//!   [`unmount`] returns it to a bounded idle cache so scrolling an image away
+//!   and back does not decode it again. Raster misses decode on a bounded
+//!   native worker pool, showing a loading card until a weak-view callback
+//!   installs the pixels. wasm defers decoding to a `ui.after(0)` callback. A
+//!   blob arriving after its image drew shows on the node's next change.
+//!   `builtin` names an image Tern ships ([`BUILTIN_IMAGES`]), drawn instead of
+//!   any blob. A click on a drawn blob image (`.sf-zoom`, a zoom-in cursor)
+//!   zooms it (the `zoom` action: [`crate::Output::Zoom`]) unless the node has
+//!   a click action of its own.
 
 use std::{
 	cell::{Cell, RefCell},

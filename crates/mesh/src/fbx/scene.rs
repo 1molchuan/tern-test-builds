@@ -138,25 +138,25 @@ impl<'t, 'a> Prop<'t, 'a> {
 /// The object graph of a file.
 pub struct Scene<'t, 'a> {
 	/// Every object in file order.
-	pub objects:   Vec<Object<'t, 'a>>,
+	pub objects:  Vec<Object<'t, 'a>>,
 	/// Links into each object (its sources).
-	sources:       Adjacency<'a>,
+	sources:      Adjacency<'a>,
 	/// Links out of each object (its targets).
-	targets:       Adjacency<'a>,
+	targets:      Adjacency<'a>,
 	/// `Definitions` property templates by object kind.
-	templates:     FxHashMap<&'a [u8], Node<'t, 'a>>,
+	templates:    FxHashMap<&'a [u8], Node<'t, 'a>>,
 	/// File axes to right-handed Y-up (rows: right, up, front).
-	pub axes:      DMat3,
+	pub axes:     DMat3,
 	/// The `GlobalSettings` properties, if any.
-	pub settings:  Option<Node<'t, 'a>>,
+	pub settings: Option<Node<'t, 'a>>,
 	/// A file before FBX 6.
-	legacy:        bool,
+	legacy:       bool,
 	/// Legacy files: each object's `Channel: "Transform"` node.
-	channels:      Vec<Option<Node<'t, 'a>>>,
+	channels:     Vec<Option<Node<'t, 'a>>>,
 	/// Bind pose matrices (`Pose: "BindPose"`) by object.
-	poses:         FxHashMap<u32, DMat4>,
+	poses:        FxHashMap<u32, DMat4>,
 	/// The application that wrote the file (`Original|ApplicationName`).
-	application:   Option<&'a [u8]>,
+	application:  Option<&'a [u8]>,
 }
 
 /// Legacy (FBX 5) properties kept as child nodes: property name, child
@@ -222,13 +222,21 @@ impl<'t, 'a> Scene<'t, 'a> {
 			let (Some(&src), Some(&dst)) = (keys.get(&src), keys.get(&dst)) else {
 				continue;
 			};
-			let prop = if kind.eq_ignore_ascii_case(b"OP") { c.string(3) } else { None };
+			let prop = if kind.eq_ignore_ascii_case(b"OP") {
+				c.string(3)
+			} else {
+				None
+			};
 			pairs_in.push((dst, Link { object: src, prop }));
 			pairs_out.push((src, Link { object: dst, prop }));
 		}
 		let mut templates = FxHashMap::default();
 		let definitions = root.child(b"Definitions");
-		for ty in definitions.iter().flat_map(|d| d.children()).filter(|n| n.name() == b"ObjectType") {
+		for ty in definitions
+			.iter()
+			.flat_map(|d| d.children())
+			.filter(|n| n.name() == b"ObjectType")
+		{
 			let Some(kind) = ty.string(0) else {
 				continue;
 			};
@@ -245,7 +253,10 @@ impl<'t, 'a> Scene<'t, 'a> {
 			.or_else(|| objects_node.and_then(|o| o.child(b"GlobalSettings")))
 			.and_then(|g| g.child_any(&[b"Properties70", b"Properties60"]));
 		let mut poses = FxHashMap::default();
-		for pose in objects.iter().filter(|o| o.kind == b"Pose" && o.class == b"BindPose") {
+		for pose in objects
+			.iter()
+			.filter(|o| o.kind == b"Pose" && o.class == b"BindPose")
+		{
 			for entry in pose.node.children().filter(|n| n.name() == b"PoseNode") {
 				let key = match entry.child(b"Node").and_then(|n| n.values().first()) {
 					Some(&Value::Int(id)) => Key::Id(id),
@@ -254,7 +265,9 @@ impl<'t, 'a> Scene<'t, 'a> {
 				};
 				let matrix = entry.child_floats(b"Matrix").filter(|m| m.len() >= 16);
 				if let (Some(&object), Some(m)) = (keys.get(&key), matrix) {
-					poses.entry(object).or_insert_with(|| DMat4::from_cols_array(&std::array::from_fn(|k| m[k])));
+					poses
+						.entry(object)
+						.or_insert_with(|| DMat4::from_cols_array(&std::array::from_fn(|k| m[k])));
 				}
 			}
 		}
@@ -263,7 +276,10 @@ impl<'t, 'a> Scene<'t, 'a> {
 			.and_then(|h| h.child(b"SceneInfo"))
 			.or_else(|| objects_node.and_then(|o| o.child(b"SceneInfo")))
 			.and_then(|s| s.child_any(&[b"Properties70", b"Properties60"]))
-			.and_then(|p| find_prop(p, b"Original|ApplicationName").or_else(|| find_prop(p, b"LastSaved|ApplicationName")))
+			.and_then(|p| {
+				find_prop(p, b"Original|ApplicationName")
+					.or_else(|| find_prop(p, b"LastSaved|ApplicationName"))
+			})
 			.and_then(Prop::string);
 		let count = objects.len();
 		let mut scene = Self {
@@ -295,8 +311,17 @@ impl<'t, 'a> Scene<'t, 'a> {
 			};
 			let model = u32::try_from(objects.len()).unwrap_or(u32::MAX);
 			keys.entry(full).or_insert(model);
-			let class = node.child(b"Type").and_then(|t| t.string(0)).unwrap_or_default();
-			objects.push(Object { node, kind: b"Model", class, name: display_name(full), props: None });
+			let class = node
+				.child(b"Type")
+				.and_then(|t| t.string(0))
+				.unwrap_or_default();
+			objects.push(Object {
+				node,
+				kind: b"Model",
+				class,
+				name: display_name(full),
+				props: None,
+			});
 			for material in node.children().filter(|n| n.name() == b"Material") {
 				let name = material.string(0).unwrap_or_default();
 				let index = u32::try_from(objects.len()).unwrap_or(u32::MAX);
@@ -312,7 +337,10 @@ impl<'t, 'a> Scene<'t, 'a> {
 		}
 		let mut links = Vec::new();
 		for (index, object) in objects.iter().enumerate() {
-			let children = object.node.child(b"Children").filter(|_| object.kind == b"Model");
+			let children = object
+				.node
+				.child(b"Children")
+				.filter(|_| object.kind == b"Model");
 			for child in children.iter().flat_map(|c| c.values()) {
 				if let Value::Str(name) = child
 					&& let Some(&c) = keys.get(name)
@@ -322,14 +350,28 @@ impl<'t, 'a> Scene<'t, 'a> {
 			}
 		}
 		pairs.extend(links);
-		let mut channels: Vec<Option<Node<'t, 'a>>> =
-			objects.iter().map(|o| named_channel(o.node, b"Transform")).collect();
+		let mut channels: Vec<Option<Node<'t, 'a>>> = objects
+			.iter()
+			.map(|o| named_channel(o.node, b"Transform"))
+			.collect();
 		let takes = root.child(b"Takes");
-		let current = takes.and_then(|t| t.child(b"Current")).and_then(|c| c.string(0));
-		let takes: Vec<Node<'t, 'a>> =
-			takes.iter().flat_map(|t| t.children()).filter(|c| c.name() == b"Take").collect();
-		let take = takes.iter().find(|t| t.string(0) == current).or_else(|| takes.first());
-		for model in take.iter().flat_map(|t| t.children()).filter(|c| c.name() == b"Model") {
+		let current = takes
+			.and_then(|t| t.child(b"Current"))
+			.and_then(|c| c.string(0));
+		let takes: Vec<Node<'t, 'a>> = takes
+			.iter()
+			.flat_map(|t| t.children())
+			.filter(|c| c.name() == b"Take")
+			.collect();
+		let take = takes
+			.iter()
+			.find(|t| t.string(0) == current)
+			.or_else(|| takes.first());
+		for model in take
+			.iter()
+			.flat_map(|t| t.children())
+			.filter(|c| c.name() == b"Model")
+		{
 			let found = model.string(0).and_then(|name| keys.get(name));
 			if let Some(slot) = found.and_then(|&i| channels.get_mut(i as usize))
 				&& slot.is_none()
@@ -338,8 +380,14 @@ impl<'t, 'a> Scene<'t, 'a> {
 			}
 		}
 		let count = objects.len();
-		let sources: Vec<(u32, Link)> = pairs.iter().map(|&(s, d)| (d, Link { object: s, prop: None })).collect();
-		let targets: Vec<(u32, Link)> = pairs.iter().map(|&(s, d)| (s, Link { object: d, prop: None })).collect();
+		let sources: Vec<(u32, Link)> = pairs
+			.iter()
+			.map(|&(s, d)| (d, Link { object: s, prop: None }))
+			.collect();
+		let targets: Vec<(u32, Link)> = pairs
+			.iter()
+			.map(|&(s, d)| (s, Link { object: d, prop: None }))
+			.collect();
 		Self {
 			objects,
 			sources: Adjacency::new(count, &sources),
@@ -383,8 +431,12 @@ impl<'t, 'a> Scene<'t, 'a> {
 	/// Property `name` of object `i`: its own, else its kind's template.
 	pub fn prop(&self, i: u32, name: &[u8]) -> Option<Prop<'t, 'a>> {
 		let object = self.object(i)?;
-		self.own_prop(i, name)
-			.or_else(|| self.templates.get(object.kind).and_then(|&t| find_prop(t, name)))
+		self.own_prop(i, name).or_else(|| {
+			self
+				.templates
+				.get(object.kind)
+				.and_then(|&t| find_prop(t, name))
+		})
 	}
 
 	/// Property `name` of object `i` itself (not its template's).
@@ -423,14 +475,17 @@ impl<'t, 'a> Scene<'t, 'a> {
 		let channel = named_channel(transform, letter)?;
 		let axis = |axis: &[u8]| {
 			let c = named_channel(channel, axis)?;
-			c.child(b"Default").and_then(|d| d.values().first()).and_then(float)
+			c.child(b"Default")
+				.and_then(|d| d.values().first())
+				.and_then(float)
 		};
 		Some([axis(b"X")?, axis(b"Y")?, axis(b"Z")?])
 	}
 
 	/// The object's own properties (not its template's).
 	pub fn own_props(&self, i: u32) -> impl Iterator<Item = Prop<'t, 'a>> {
-		self.object(i)
+		self
+			.object(i)
 			.and_then(|o| o.props)
 			.into_iter()
 			.flat_map(|p| p.children())
@@ -439,7 +494,10 @@ impl<'t, 'a> Scene<'t, 'a> {
 
 	/// `GlobalSettings` property `name` as an integer.
 	fn setting(&self, name: &[u8]) -> Option<i64> {
-		self.settings.and_then(|s| find_prop(s, name)).and_then(Prop::int)
+		self
+			.settings
+			.and_then(|s| find_prop(s, name))
+			.and_then(Prop::int)
 	}
 
 	/// The rotation (or reflection, for a left-handed file) taking the file's
@@ -447,11 +505,21 @@ impl<'t, 'a> Scene<'t, 'a> {
 	/// (`UpAxis`) to +Y and front (`FrontAxis`, toward the viewer) to +Z.
 	fn axis_system(&self) -> DMat3 {
 		let axis = |name: &[u8], default: i64| {
-			self.setting(name).filter(|a| (0..3).contains(a)).unwrap_or(default) as usize
+			self
+				.setting(name)
+				.filter(|a| (0..3).contains(a))
+				.unwrap_or(default) as usize
 		};
-		let sign = |name: &[u8]| if self.setting(name).unwrap_or(1) < 0 { -1.0 } else { 1.0 };
+		let sign = |name: &[u8]| {
+			if self.setting(name).unwrap_or(1) < 0 {
+				-1.0
+			} else {
+				1.0
+			}
+		};
 		let (up, front, coord) = (axis(b"UpAxis", 1), axis(b"FrontAxis", 2), axis(b"CoordAxis", 0));
-		let (up_s, front_s, coord_s) = (sign(b"UpAxisSign"), sign(b"FrontAxisSign"), sign(b"CoordAxisSign"));
+		let (up_s, front_s, coord_s) =
+			(sign(b"UpAxisSign"), sign(b"FrontAxisSign"), sign(b"CoordAxisSign"));
 		if up == front || up == coord || front == coord {
 			tracing::debug!(up, front, coord, "fbx axis system repeats an axis");
 			return match up {
@@ -467,7 +535,9 @@ impl<'t, 'a> Scene<'t, 'a> {
 
 /// The `Channel` child of `node` named `name`.
 fn named_channel<'t, 'a>(node: Node<'t, 'a>, name: &[u8]) -> Option<Node<'t, 'a>> {
-	node.children().find(|c| c.name() == b"Channel" && c.string(0) == Some(name))
+	node
+		.children()
+		.find(|c| c.name() == b"Channel" && c.string(0) == Some(name))
 }
 
 /// The matrix whose row `r` picks file axis `axes[r]` times `signs[r]`.
@@ -482,7 +552,10 @@ fn rows(axes: [usize; 3], signs: [f64; 3]) -> DMat3 {
 
 /// The `P`/`Property` child of `props` named `name`.
 fn find_prop<'t, 'a>(props: Node<'t, 'a>, name: &[u8]) -> Option<Prop<'t, 'a>> {
-	props.children().filter_map(prop_of).find(|p| p.name() == name)
+	props
+		.children()
+		.filter_map(prop_of)
+		.find(|p| p.name() == name)
 }
 
 /// `node` as a property: `P` (FBX 7: name, type, label, flags, values) or

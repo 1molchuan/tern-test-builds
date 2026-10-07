@@ -55,9 +55,9 @@ use stencil_sqlite::{
 	schema::{Relation, Schema},
 };
 use stencil_ui::{Component as _, EventKind, NodeId, Ui, css::Length, ui};
+use stencil_window::grammar::{Arg, Grammar};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_window::grammar::{Arg, Grammar};
 
 use self::model::{Display, QueryModel, RowCount, Source};
 use super::{
@@ -2342,8 +2342,8 @@ impl Script {
 				.sqlite(id)
 				.and_then(tab)
 				.ok_or_else(|| fail(String::from("no table shows")))?;
-			let col = column_index(tab, &at.col)
-				.ok_or_else(|| fail(format!("no column {:?}", at.col)))?;
+			let col =
+				column_index(tab, &at.col).ok_or_else(|| fail(format!("no column {:?}", at.col)))?;
 			Ok(Pos::new(at.row, col))
 		};
 		match self {

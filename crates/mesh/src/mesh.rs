@@ -126,7 +126,10 @@ impl Files {
 	/// The paths read, with their bytes (USDZ packages hand their entries
 	/// to the layers inside).
 	pub fn iter(&self) -> impl Iterator<Item = (&str, &Arc<[u8]>)> {
-		self.found.iter().map(|(path, bytes)| (path.as_str(), bytes))
+		self
+			.found
+			.iter()
+			.map(|(path, bytes)| (path.as_str(), bytes))
 	}
 }
 
@@ -145,10 +148,13 @@ impl Files {
 /// ```
 pub fn resolve(dir: &str, path: &str) -> String {
 	let path = path.trim();
-	let path = path.strip_prefix("file://").or_else(|| path.strip_prefix("file:")).unwrap_or(path);
-	let scheme = path
-		.split_once(':')
-		.is_some_and(|(s, _)| s.len() > 1 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+'));
+	let path = path
+		.strip_prefix("file://")
+		.or_else(|| path.strip_prefix("file:"))
+		.unwrap_or(path);
+	let scheme = path.split_once(':').is_some_and(|(s, _)| {
+		s.len() > 1 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+')
+	});
 	if scheme {
 		return path.to_owned();
 	}
@@ -248,49 +254,49 @@ pub enum Primitive {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Material {
 	/// The name `usemtl` and `newmtl` use.
-	pub name:        String,
+	pub name: String,
 	/// A definition was read (MTL file or inline `newmtl`); `usemtl` alone
 	/// only names it.
-	pub defined:     bool,
+	pub defined: bool,
 	/// `Kd`, sRGB 0..=1.
-	pub diffuse:     Option<[f32; 3]>,
+	pub diffuse: Option<[f32; 3]>,
 	/// `Ks`, sRGB 0..=1.
-	pub specular:    Option<[f32; 3]>,
+	pub specular: Option<[f32; 3]>,
 	/// `Ns`, the specular exponent.
-	pub shininess:   Option<f32>,
+	pub shininess: Option<f32>,
 	/// `d`, or 1 − `Tr`; default 1.
-	pub opacity:     f32,
+	pub opacity: f32,
 	/// Light the surface gives off (MTL `Ke`, VRML `emissiveColor`, glTF
 	/// `emissiveFactor`), sRGB; channels may exceed 1
 	/// (`KHR_materials_emissive_strength`); None when black.
-	pub emissive:    Option<[f32; 3]>,
+	pub emissive: Option<[f32; 3]>,
 	/// Drawn in its colors as written, without lighting: MTL `illum 0`, and
 	/// VRML shapes without a `Material` (lighting off per VRML97) as well as
 	/// VRML lines and points. Baked lighting and flat palettes show as
 	/// authored.
-	pub unlit:       bool,
+	pub unlit: bool,
 	/// Back faces are not drawn (VRML `solid TRUE`); false draws both sides
 	/// (OBJ, PLY).
-	pub one_sided:   bool,
+	pub one_sided: bool,
 	/// The diffuse (base color) texture (MTL `map_Kd`, PLY `TextureFile`,
 	/// VRML `ImageTexture`/`PixelTexture`, glTF `baseColorTexture`).
 	pub diffuse_map: Option<Map>,
 	/// How alpha (opacity, maps, vertex colors) decides what shows.
-	pub alpha_mode:  AlphaMode,
+	pub alpha_mode: AlphaMode,
 	/// Metallic-roughness shading (glTF, USD `UsdPreviewSurface`, FBX PBR
 	/// materials); None shades Blinn-Phong.
-	pub pbr:         Option<Pbr>,
+	pub pbr: Option<Pbr>,
 	/// Tangent-space normal map (RGB, +y up in tangent space as glTF).
-	pub normal_map:  Option<Map>,
+	pub normal_map: Option<Map>,
 	/// Scales the normal map's tangent-space x and y after decoding (glTF
 	/// `normalTexture.scale` on both); a negative axis flips it (USD
 	/// `UsdUVTexture` scale/bias authoring a DirectX-style −y map).
 	pub normal_scale: [f32; 2],
 	/// Height map perturbing the normal (MTL `bump`, FBX `Bump`, 3DS bump
 	/// map); [`Map::channel`] or luminance.
-	pub bump_map:    Option<Map>,
+	pub bump_map: Option<Map>,
 	/// Height of the bump map's full range, in texture-space units.
-	pub bump_scale:  f32,
+	pub bump_scale: f32,
 	/// Emission texture multiplied by `emissive` (white when `emissive` is
 	/// None).
 	pub emissive_map: Option<Map>,
@@ -453,37 +459,37 @@ pub enum AlphaMode {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pbr {
 	/// 0 dielectric … 1 metal.
-	pub metallic:            f32,
+	pub metallic: f32,
 	/// 0 mirror … 1 fully rough (perceptual roughness).
-	pub roughness:           f32,
+	pub roughness: f32,
 	/// Index of refraction of the dielectric (`KHR_materials_ior`, USD
 	/// `ior`): 1.5 reflects 4% head-on.
-	pub ior:                 f32,
+	pub ior: f32,
 	/// Strength of the dielectric specular reflection
 	/// (`KHR_materials_specular`), 1 by default.
-	pub specular:            f32,
+	pub specular: f32,
 	/// Tint of the dielectric specular reflection, sRGB 0..=1
 	/// (`KHR_materials_specular`, USD `specularColor` in the specular
 	/// workflow), white by default.
-	pub specular_color:      [f32; 3],
+	pub specular_color: [f32; 3],
 	/// Clear coat layer strength (`KHR_materials_clearcoat`, USD
 	/// `clearcoat`), 0 none.
-	pub clearcoat:           f32,
+	pub clearcoat: f32,
 	/// Clear coat roughness.
 	pub clearcoat_roughness: f32,
 	/// Light passing through (`KHR_materials_transmission`), 0 opaque … 1
 	/// clear glass; drawn as blending tinted by the base color.
-	pub transmission:        f32,
+	pub transmission: f32,
 	/// Sheen color (`KHR_materials_sheen`), black: none.
-	pub sheen_color:         [f32; 3],
+	pub sheen_color: [f32; 3],
 	/// Sheen roughness.
-	pub sheen_roughness:     f32,
+	pub sheen_roughness: f32,
 	/// Volume thickness in model units at which `attenuation_color` is
 	/// reached (`KHR_materials_volume` `thicknessFactor`), 0: thin-walled.
-	pub thickness:           f32,
+	pub thickness: f32,
 	/// Color white light turns after `attenuation_distance` inside the
 	/// volume, sRGB 0..=1.
-	pub attenuation_color:   [f32; 3],
+	pub attenuation_color: [f32; 3],
 	/// Distance for `attenuation_color`; infinite: no absorption.
 	pub attenuation_distance: f32,
 	/// Anisotropic highlight stretch, 0 none … 1
@@ -493,9 +499,9 @@ pub struct Pbr {
 	/// tangent (+u).
 	pub anisotropy_rotation: f32,
 	/// Thin-film iridescence strength (`KHR_materials_iridescence`), 0 none.
-	pub iridescence:         f32,
+	pub iridescence: f32,
 	/// Index of refraction of the iridescent film.
-	pub iridescence_ior:     f32,
+	pub iridescence_ior: f32,
 	/// Film thickness range in nanometers: the iridescence thickness map
 	/// interpolates between them (only the maximum without a map).
 	pub iridescence_thickness: [f32; 2],
@@ -509,23 +515,23 @@ pub struct Pbr {
 impl Default for Pbr {
 	fn default() -> Self {
 		Self {
-			metallic:            1.0,
-			roughness:           1.0,
-			ior:                 1.5,
-			specular:            1.0,
-			specular_color:      [1.0; 3],
-			clearcoat:           0.0,
+			metallic: 1.0,
+			roughness: 1.0,
+			ior: 1.5,
+			specular: 1.0,
+			specular_color: [1.0; 3],
+			clearcoat: 0.0,
 			clearcoat_roughness: 0.0,
-			transmission:        0.0,
-			sheen_color:         [0.0; 3],
-			sheen_roughness:     0.0,
-			thickness:           0.0,
-			attenuation_color:   [1.0; 3],
+			transmission: 0.0,
+			sheen_color: [0.0; 3],
+			sheen_roughness: 0.0,
+			thickness: 0.0,
+			attenuation_color: [1.0; 3],
 			attenuation_distance: f32::INFINITY,
 			anisotropy_strength: 0.0,
 			anisotropy_rotation: 0.0,
-			iridescence:         0.0,
-			iridescence_ior:     1.3,
+			iridescence: 0.0,
+			iridescence_ior: 1.3,
 			iridescence_thickness: [100.0, 400.0],
 			diffuse_transmission: 0.0,
 			diffuse_transmission_color: [1.0; 3],

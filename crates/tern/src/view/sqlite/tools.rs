@@ -1060,10 +1060,7 @@ impl Script {
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let failed = |what: &str| CommandError::Failed(what.to_owned());
 		let run_ready = |app: &mut Tern, chord: Chord| {
-			let ready = app
-				.stage
-				.sqlite(id)
-				.is_some_and(|v| applies(app, v, chord));
+			let ready = app.stage.sqlite(id).is_some_and(|v| applies(app, v, chord));
 			if !ready {
 				return Err(failed(&format!("{} can't run now", chord.label())));
 			}

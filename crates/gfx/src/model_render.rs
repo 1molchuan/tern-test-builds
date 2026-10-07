@@ -22,8 +22,8 @@ use crate::{
 	Gpu,
 	damage::Feed,
 	model::{
-		Model, ModelAlpha, ModelChannel, ModelMaterial, ModelSlot, ModelVertex, ModelView,
-		ModelWrap, Topology,
+		Model, ModelAlpha, ModelChannel, ModelMaterial, ModelSlot, ModelVertex, ModelView, ModelWrap,
+		Topology,
 	},
 	renderer::{Renderer, TARGET_FORMAT},
 };
@@ -135,19 +135,9 @@ fn material_uniform(m: &ModelMaterial) -> MaterialUniform {
 		options:   [flag(m.vertex_colors), flag(m.one_sided), mode, cutoff],
 		pbr:       [pbr.metallic, pbr.roughness, pbr.ior, pbr.specular],
 		pbr_color: [sr, sg, sb, flag(m.pbr.is_some())],
-		layers:    [
-			pbr.clearcoat,
-			pbr.clearcoat_roughness,
-			pbr.transmission,
-			pbr.sheen_roughness,
-		],
+		layers:    [pbr.clearcoat, pbr.clearcoat_roughness, pbr.transmission, pbr.sheen_roughness],
 		sheen:     [hr, hg, hb, m.normal_scale[0]],
-		scales:    [
-			m.bump_scale,
-			m.occlusion_strength.clamp(0.0, 1.0),
-			m.normal_scale[1],
-			0.0,
-		],
+		scales:    [m.bump_scale, m.occlusion_strength.clamp(0.0, 1.0), m.normal_scale[1], 0.0],
 		maps:      ModelSlot::ALL.map(|slot| {
 			let Some(map) = m.map(slot) else {
 				return bytemuck::Zeroable::zeroed();
@@ -277,7 +267,8 @@ impl ModelPipes {
 			label:   Some("stencil model view"),
 			entries: &[uniform(0, size_of::<ViewUniform>(), wgpu::ShaderStages::VERTEX_FRAGMENT)],
 		});
-		let mut entries = vec![uniform(0, size_of::<MaterialUniform>(), wgpu::ShaderStages::FRAGMENT)];
+		let mut entries =
+			vec![uniform(0, size_of::<MaterialUniform>(), wgpu::ShaderStages::FRAGMENT)];
 		for slot in 0..ModelSlot::ALL.len() as u32 {
 			entries.push(wgpu::BindGroupLayoutEntry {
 				binding:    1 + slot,
@@ -318,7 +309,11 @@ impl ModelPipes {
 					wgpu::PrimitiveTopology::TriangleList,
 					wgpu::VertexStepMode::Vertex,
 					"vs_mesh",
-					if coverage { "fs_lit_coverage" } else { "fs_lit" },
+					if coverage {
+						"fs_lit_coverage"
+					} else {
+						"fs_lit"
+					},
 				),
 				Topology::Lines => (
 					wgpu::PrimitiveTopology::LineList,
@@ -408,12 +403,17 @@ impl ModelPipes {
 				&gpu.queue,
 				&wgpu::TextureDescriptor {
 					label:           Some("stencil model white"),
-					size:            wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+					size:            wgpu::Extent3d {
+						width:                 1,
+						height:                1,
+						depth_or_array_layers: 1,
+					},
 					mip_level_count: 1,
 					sample_count:    1,
 					dimension:       wgpu::TextureDimension::D2,
 					format:          TARGET_FORMAT,
-					usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+					usage:           wgpu::TextureUsages::TEXTURE_BINDING
+						| wgpu::TextureUsages::COPY_DST,
 					view_formats:    &[],
 				},
 				wgpu::util::TextureDataOrder::LayerMajor,
@@ -481,7 +481,11 @@ fn texture(gpu: &Gpu, model: &Model, at: usize) -> wgpu::Texture {
 				bytes_per_row:  Some(w * 4),
 				rows_per_image: Some(h),
 			},
-			wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+			wgpu::Extent3d {
+				width:                 w,
+				height:                h,
+				depth_or_array_layers: 1,
+			},
 		);
 	}
 	texture
@@ -921,7 +925,11 @@ impl Renderer {
 			rpass.set_bind_group(0, &render.bind, &[]);
 			rpass.set_index_buffer(data.indices.slice(..), wgpu::IndexFormat::Uint32);
 			let mut mesh_bound = false;
-			let culled = if render.mirrored { Cull::Front } else { Cull::Back };
+			let culled = if render.mirrored {
+				Cull::Front
+			} else {
+				Cull::Back
+			};
 			for d in &data.draws {
 				let cull = if d.culled && d.topology == Topology::Triangles {
 					culled
@@ -991,7 +999,9 @@ mod tests {
 			assert_eq!(ModelPipes::index(topology, pass, cull), at, "{topology:?} {pass:?} {cull:?}");
 		}
 		assert_eq!(ModelPipes::index(Topology::Lines, Pass::Coverage, Cull::Back), 9);
-		assert!(MATERIAL_SLOT.is_multiple_of(256) && MATERIAL_SLOT >= size_of::<MaterialUniform>() as u64);
+		assert!(
+			MATERIAL_SLOT.is_multiple_of(256) && MATERIAL_SLOT >= size_of::<MaterialUniform>() as u64
+		);
 	}
 
 	fn view(spin: f32) -> ModelView {

@@ -6,9 +6,9 @@
 use std::{convert::Infallible, fmt, str::FromStr};
 
 use stencil_sqlite::{conn::Source, run::Scope};
+use stencil_window::grammar::{self, Arg, Grammar, OnOff, Token};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_window::grammar::{self, Arg, Grammar, OnOff, Token};
 
 use super::{Chord, complete, log, results, run, tabs};
 use crate::view::Tern;
@@ -208,8 +208,14 @@ impl Arg for Text {
 			return Ok(());
 		}
 		let bare = !line.contains(['\t', '#'])
-			&& line.split(' ').all(|w| !w.is_empty() && !w.starts_with('"'));
-		if bare { f.write_str(&line) } else { grammar::quoted(f, &line) }
+			&& line
+				.split(' ')
+				.all(|w| !w.is_empty() && !w.starts_with('"'));
+		if bare {
+			f.write_str(&line)
+		} else {
+			grammar::quoted(f, &line)
+		}
 	}
 }
 

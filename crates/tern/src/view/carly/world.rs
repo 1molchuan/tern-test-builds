@@ -260,8 +260,8 @@ impl Script {
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		match self {
 			Self::TaskAdd(spec) => {
-				let id = super::tasks::add(app, spec.0.clone(), By::User)
-					.map_err(CommandError::Failed)?;
+				let id =
+					super::tasks::add(app, spec.0.clone(), By::User).map_err(CommandError::Failed)?;
 				app.carly.last = Some(Answer::ok(id.0.to_string()));
 			},
 			Self::TaskFire(id) => super::tasks::run_now(app, TaskId(*id)),
@@ -425,8 +425,7 @@ impl Script {
 				app.carly.last = Some(Answer::ok(tools::context(app, target)));
 			},
 			Self::History(file) => {
-				let failed =
-					|why: String| CommandError::Failed(format!("carly history {file}: {why}"));
+				let failed = |why: String| CommandError::Failed(format!("carly history {file}: {why}"));
 				let text = std::fs::read_to_string(file.path()).map_err(|e| failed(e.to_string()))?;
 				let messages: Vec<Value> =
 					serde_json::from_str(&text).map_err(|e| failed(e.to_string()))?;

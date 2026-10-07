@@ -19,9 +19,9 @@
 use stencil_kit::browser::target;
 use stencil_kit::browser::{BrowserHost, BrowserMut, BrowserView, Page, address};
 use stencil_ui::{NodeId, Ui, WebEvent};
+use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_window::grammar::Grammar;
 
 use super::{Tern, commands::Command};
 use crate::settings::LinkTarget;
@@ -266,10 +266,7 @@ impl Script {
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		match self {
 			Self::Open(input) => {
-				let url = input
-					.as_deref()
-					.and_then(target)
-					.unwrap_or_default();
+				let url = input.as_deref().and_then(target).unwrap_or_default();
 				open(app, &url);
 			},
 			Self::Address => {

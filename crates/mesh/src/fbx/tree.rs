@@ -60,17 +60,17 @@ pub struct Tree<'a> {
 #[derive(Debug)]
 struct Entry<'a> {
 	/// Its name.
-	name:   &'a [u8],
+	name:  &'a [u8],
 	/// Its values in [`Tree::values`].
-	start:  usize,
+	start: usize,
 	/// End of its values.
-	end:    usize,
+	end:   usize,
 	/// First child (0: none).
-	first:  u32,
+	first: u32,
 	/// Last child, for appending (0: none).
-	last:   u32,
+	last:  u32,
 	/// Next sibling (0: none).
-	next:   u32,
+	next:  u32,
 }
 
 impl Default for Tree<'_> {
@@ -87,7 +87,9 @@ impl<'a> Tree<'a> {
 	pub fn open(&mut self, parent: u32, name: &'a [u8]) -> u32 {
 		let id = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
 		let at = self.values.len();
-		self.nodes.push(Entry { name, start: at, end: at, first: 0, last: 0, next: 0 });
+		self
+			.nodes
+			.push(Entry { name, start: at, end: at, first: 0, last: 0, next: 0 });
 		if let Some(p) = self.nodes.get_mut(parent as usize) {
 			let last = p.last;
 			p.last = id;
@@ -268,13 +270,45 @@ impl Array<'_> {
 		}
 		let big = self.big();
 		let (kind, bytes) = self.bytes()?;
-		let w = |c: &[u8; 4]| if big { u32::from_be_bytes(*c) } else { u32::from_le_bytes(*c) };
-		let l = |c: &[u8; 8]| if big { u64::from_be_bytes(*c) } else { u64::from_le_bytes(*c) };
+		let w = |c: &[u8; 4]| {
+			if big {
+				u32::from_be_bytes(*c)
+			} else {
+				u32::from_le_bytes(*c)
+			}
+		};
+		let l = |c: &[u8; 8]| {
+			if big {
+				u64::from_be_bytes(*c)
+			} else {
+				u64::from_le_bytes(*c)
+			}
+		};
 		Some(match kind {
-			b'f' => bytes.as_chunks::<4>().0.iter().map(|c| f32::from_bits(w(c)) as f64).collect(),
-			b'd' => bytes.as_chunks::<8>().0.iter().map(|c| f64::from_bits(l(c))).collect(),
-			b'i' => bytes.as_chunks::<4>().0.iter().map(|c| w(c) as i32 as f64).collect(),
-			b'l' => bytes.as_chunks::<8>().0.iter().map(|c| l(c) as i64 as f64).collect(),
+			b'f' => bytes
+				.as_chunks::<4>()
+				.0
+				.iter()
+				.map(|c| f32::from_bits(w(c)) as f64)
+				.collect(),
+			b'd' => bytes
+				.as_chunks::<8>()
+				.0
+				.iter()
+				.map(|c| f64::from_bits(l(c)))
+				.collect(),
+			b'i' => bytes
+				.as_chunks::<4>()
+				.0
+				.iter()
+				.map(|c| w(c) as i32 as f64)
+				.collect(),
+			b'l' => bytes
+				.as_chunks::<8>()
+				.0
+				.iter()
+				.map(|c| l(c) as i64 as f64)
+				.collect(),
 			_ => bytes.iter().map(|&b| f64::from(b)).collect(),
 		})
 	}
@@ -289,19 +323,57 @@ impl Array<'_> {
 		if let Self::Numbers(n) = self {
 			return Some(
 				n.iter()
-					.map(|&f| if f.is_finite() { narrow(f as i64) } else { i32::MIN })
+					.map(|&f| {
+						if f.is_finite() {
+							narrow(f as i64)
+						} else {
+							i32::MIN
+						}
+					})
 					.collect(),
 			);
 		}
 		let big = self.big();
 		let (kind, bytes) = self.bytes()?;
-		let w = |c: &[u8; 4]| if big { u32::from_be_bytes(*c) } else { u32::from_le_bytes(*c) };
-		let l = |c: &[u8; 8]| if big { u64::from_be_bytes(*c) } else { u64::from_le_bytes(*c) };
+		let w = |c: &[u8; 4]| {
+			if big {
+				u32::from_be_bytes(*c)
+			} else {
+				u32::from_le_bytes(*c)
+			}
+		};
+		let l = |c: &[u8; 8]| {
+			if big {
+				u64::from_be_bytes(*c)
+			} else {
+				u64::from_le_bytes(*c)
+			}
+		};
 		Some(match kind {
-			b'i' => bytes.as_chunks::<4>().0.iter().map(|c| w(c) as i32).collect(),
-			b'l' => bytes.as_chunks::<8>().0.iter().map(|c| narrow(l(c) as i64)).collect(),
-			b'f' => bytes.as_chunks::<4>().0.iter().map(|c| narrow(f32::from_bits(w(c)) as i64)).collect(),
-			b'd' => bytes.as_chunks::<8>().0.iter().map(|c| narrow(f64::from_bits(l(c)) as i64)).collect(),
+			b'i' => bytes
+				.as_chunks::<4>()
+				.0
+				.iter()
+				.map(|c| w(c) as i32)
+				.collect(),
+			b'l' => bytes
+				.as_chunks::<8>()
+				.0
+				.iter()
+				.map(|c| narrow(l(c) as i64))
+				.collect(),
+			b'f' => bytes
+				.as_chunks::<4>()
+				.0
+				.iter()
+				.map(|c| narrow(f32::from_bits(w(c)) as i64))
+				.collect(),
+			b'd' => bytes
+				.as_chunks::<8>()
+				.0
+				.iter()
+				.map(|c| narrow(f64::from_bits(l(c)) as i64))
+				.collect(),
 			_ => bytes.iter().map(|&b| i32::from(b)).collect(),
 		})
 	}

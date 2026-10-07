@@ -177,7 +177,10 @@ impl<'a> Lexer<'a> {
 	/// Whether a `Name:` (a node) starts at the read position.
 	fn node_ahead(&self) -> bool {
 		let rest = &self.s[self.pos..];
-		let len = rest.iter().position(|&b| delimiter(b)).unwrap_or(rest.len());
+		let len = rest
+			.iter()
+			.position(|&b| delimiter(b))
+			.unwrap_or(rest.len());
 		len > 0 && rest.get(len) == Some(&b':')
 	}
 
@@ -195,7 +198,9 @@ impl<'a> Lexer<'a> {
 	/// (the `N`) reserves room, capped by what the text could hold.
 	fn array(&mut self, count: &[u8]) -> Vec<f64> {
 		let room = self.s.len().saturating_sub(self.pos) / 2;
-		let declared = std::str::from_utf8(count).ok().and_then(|c| c.parse::<usize>().ok());
+		let declared = std::str::from_utf8(count)
+			.ok()
+			.and_then(|c| c.parse::<usize>().ok());
 		let mut numbers = Vec::with_capacity(declared.unwrap_or(0).min(room));
 		loop {
 			self.skip_space();
@@ -246,7 +251,11 @@ fn real(token: &[u8]) -> Option<f64> {
 	}
 	let negative = text.starts_with('-');
 	if text.contains("#INF") {
-		Some(if negative { f64::NEG_INFINITY } else { f64::INFINITY })
+		Some(if negative {
+			f64::NEG_INFINITY
+		} else {
+			f64::INFINITY
+		})
 	} else if text.contains("#IND") || text.contains("#QNAN") || text.contains("#SNAN") {
 		Some(f64::NAN)
 	} else {

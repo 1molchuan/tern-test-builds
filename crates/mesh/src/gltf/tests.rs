@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 use stencil_color::{Rgba8, linear_to_srgb};
 
 use super::*;
-use crate::{AlphaMode, Channel, Error, Format, Map, MapSource, Primitive, Wrap, parse as parse_any};
+use crate::{
+	AlphaMode, Channel, Error, Format, Map, MapSource, Primitive, Wrap, parse as parse_any,
+};
 
 /// Builds a document's binary buffer, views and accessors.
 #[derive(Default)]
@@ -20,7 +22,8 @@ impl Doc {
 		while !self.bin.len().is_multiple_of(4) {
 			self.bin.push(0);
 		}
-		let mut view = json!({ "buffer": 0, "byteOffset": self.bin.len(), "byteLength": bytes.len() });
+		let mut view =
+			json!({ "buffer": 0, "byteOffset": self.bin.len(), "byteLength": bytes.len() });
 		if let Some(stride) = stride {
 			view["byteStride"] = json!(stride);
 		}
@@ -125,7 +128,10 @@ const TRIANGLE: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
 
 #[track_caller]
 fn near(a: &[f32], b: &[f32]) {
-	assert!(a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4), "{a:?} vs {b:?}");
+	assert!(
+		a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4),
+		"{a:?} vs {b:?}"
+	);
 }
 
 fn flat(points: &[[f32; 3]]) -> Vec<f32> {
@@ -202,8 +208,8 @@ fn interleaved_view_with_stride() {
 		}
 	}
 	let view = doc.view(&bytes, Some(24));
-	let position =
-		doc.accessor(json!({ "bufferView": view, "componentType": 5126, "count": 3, "type": "VEC3" }));
+	let position = doc
+		.accessor(json!({ "bufferView": view, "componentType": 5126, "count": 3, "type": "VEC3" }));
 	let normal = doc.accessor(json!({
 		"bufferView": view, "byteOffset": 12, "componentType": 5126, "count": 3, "type": "VEC3"
 	}));
@@ -219,7 +225,13 @@ fn sparse_accessors_substitute_elements() {
 	let mut doc = Doc::default();
 	let dense = doc.floats("VEC3", &TRIANGLE);
 	let indices = doc.view(&[1], None);
-	let values = doc.view(&[5f32, 5.0, 5.0].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>(), None);
+	let values = doc.view(
+		&[5f32, 5.0, 5.0]
+			.iter()
+			.flat_map(|v| v.to_le_bytes())
+			.collect::<Vec<_>>(),
+		None,
+	);
 	let sparse = json!({
 		"count": 1,
 		"indices": { "bufferView": indices, "componentType": 5121 },
@@ -227,7 +239,8 @@ fn sparse_accessors_substitute_elements() {
 	});
 	doc.accessors[dense]["sparse"] = sparse.clone();
 	// Without a view: zeros, then the sparse values.
-	let zeros = doc.accessor(json!({ "componentType": 5126, "count": 3, "type": "VEC3", "sparse": sparse }));
+	let zeros =
+		doc.accessor(json!({ "componentType": 5126, "count": 3, "type": "VEC3", "sparse": sparse }));
 	let mesh = load(&doc.glb(scene(json!([
 		{ "attributes": { "POSITION": dense } },
 		{ "attributes": { "POSITION": zeros }, "mode": 0 },
@@ -295,8 +308,8 @@ fn skins_apply_at_the_stored_pose() {
 	let mut doc = Doc::default();
 	let position = doc.floats("VEC3", &TRIANGLE);
 	let joints = doc.view(&[0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0], None);
-	let joints =
-		doc.accessor(json!({ "bufferView": joints, "componentType": 5121, "count": 3, "type": "VEC4" }));
+	let joints = doc
+		.accessor(json!({ "bufferView": joints, "componentType": 5121, "count": 3, "type": "VEC4" }));
 	let weights = doc.floats("VEC4", &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0]);
 	let mut inverse = glam::Mat4::IDENTITY.to_cols_array().to_vec();
 	inverse.extend(glam::Mat4::from_translation(glam::Vec3::new(0.0, -2.0, 0.0)).to_cols_array());
@@ -378,7 +391,10 @@ fn first_camera_is_the_viewpoint() {
 		json!({ "type": "perspective", "perspective": { "yfov": 0.8, "aspectRatio": 1.5 } }),
 	)));
 	let v = mesh.viewpoint.unwrap();
-	assert_eq!((v.position, v.direction, v.up), ([0.0, 0.0, 10.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]));
+	assert_eq!(
+		(v.position, v.direction, v.up),
+		([0.0, 0.0, 10.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0])
+	);
 	assert_eq!(v.fov, 0.8);
 	// Portrait: the narrower axis is the horizontal one.
 	let mesh = load(&doc.glb(document(
@@ -404,7 +420,8 @@ fn materials_map_onto_the_contract() {
 	let position = doc.floats("VEC3", &TRIANGLE);
 	let uv = doc.floats("VEC2", &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
 	let tangent = doc.floats("VEC4", &[1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0]);
-	let attributes = json!({ "POSITION": position, "TEXCOORD_0": uv, "TEXCOORD_1": uv, "TANGENT": tangent });
+	let attributes =
+		json!({ "POSITION": position, "TEXCOORD_0": uv, "TEXCOORD_1": uv, "TANGENT": tangent });
 	let mesh = load(&doc.glb(json!({
 		"scenes": [{ "nodes": [0] }],
 		"nodes": [{ "mesh": 0 }],
@@ -543,7 +560,8 @@ fn images_from_glb_views_data_uris_and_extensions() {
 		{ "attributes": { "POSITION": position }, "material": 1 },
 		{ "attributes": { "POSITION": position }, "material": 2 },
 	]));
-	let textured = |index: usize| json!({ "pbrMetallicRoughness": { "baseColorTexture": { "index": index } } });
+	let textured =
+		|index: usize| json!({ "pbrMetallicRoughness": { "baseColorTexture": { "index": index } } });
 	root["materials"] = json!([textured(0), textured(1), textured(2)]);
 	root["textures"] = json!([
 		{ "source": 0 },
@@ -557,7 +575,14 @@ fn images_from_glb_views_data_uris_and_extensions() {
 		{ "uri": "textures/best.ktx2" },
 	]);
 	let mesh = load(&doc.glb(root));
-	let source = |m: usize| mesh.materials[m].diffuse_map.as_ref().unwrap().source.clone();
+	let source = |m: usize| {
+		mesh.materials[m]
+			.diffuse_map
+			.as_ref()
+			.unwrap()
+			.source
+			.clone()
+	};
 	assert_eq!(source(0), MapSource::Encoded {
 		name:  "image/png".into(),
 		bytes: Arc::from(&b"\x89PNG fake"[..]),
@@ -568,7 +593,11 @@ fn images_from_glb_views_data_uris_and_extensions() {
 	});
 	assert_eq!(
 		source(2),
-		MapSource::Files(vec!["textures/best.ktx2".into(), "best.ktx2".into(), "fallback.png".into()])
+		MapSource::Files(vec![
+			"textures/best.ktx2".into(),
+			"best.ktx2".into(),
+			"fallback.png".into()
+		])
 	);
 }
 
@@ -650,13 +679,15 @@ fn draco_primitives_decode() {
 	// A broken stream drops the primitive.
 	let mut broken = DRACO_BOX;
 	broken[0] = b'X';
-	assert!(parse(
-		&glb(&serde_json::to_vec(&root).unwrap(), Some(&broken)),
-		Input::Complete,
-		&Files::default()
-	)
-	.unwrap()
-	.is_empty());
+	assert!(
+		parse(
+			&glb(&serde_json::to_vec(&root).unwrap(), Some(&broken)),
+			Input::Complete,
+			&Files::default()
+		)
+		.unwrap()
+		.is_empty()
+	);
 }
 
 #[test]
@@ -664,42 +695,43 @@ fn meshopt_views_decode() {
 	// meshoptimizer's reference vertex streams (v0 and v1) of four
 	// 12-byte vertices: u16 position, two normal bytes, u16 UV.
 	let v0: &[u8] = &[
-		0xa0, 0x01, 0x3f, 0x00, 0x00, 0x00, 0x58, 0x57, 0x58, 0x01, 0x26, 0x00, 0x00, 0x00, 0x01, 0x0c,
-		0x00, 0x00, 0x00, 0x58, 0x01, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x3f, 0x00,
-		0x00, 0x00, 0x17, 0x18, 0x17, 0x01, 0x26, 0x00, 0x00, 0x00, 0x01, 0x0c, 0x00, 0x00, 0x00, 0x17,
-		0x01, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00,
+		0xa0, 0x01, 0x3f, 0x00, 0x00, 0x00, 0x58, 0x57, 0x58, 0x01, 0x26, 0x00, 0x00, 0x00, 0x01,
+		0x0c, 0x00, 0x00, 0x00, 0x58, 0x01, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+		0x3f, 0x00, 0x00, 0x00, 0x17, 0x18, 0x17, 0x01, 0x26, 0x00, 0x00, 0x00, 0x01, 0x0c, 0x00,
+		0x00, 0x00, 0x17, 0x01, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 	];
 	let v1: &[u8] = &[
-		0xa1, 0xee, 0xaa, 0xee, 0x00, 0x4b, 0x4b, 0x4b, 0x00, 0x00, 0x4b, 0x00, 0x00, 0x7d, 0x7d, 0x7d,
-		0x00, 0x00, 0x7d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x62, 0x00, 0x62,
+		0xa1, 0xee, 0xaa, 0xee, 0x00, 0x4b, 0x4b, 0x4b, 0x00, 0x00, 0x4b, 0x00, 0x00, 0x7d, 0x7d,
+		0x7d, 0x00, 0x00, 0x7d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x62, 0x00, 0x62,
 	];
 	// Indices 0 1 2 2 1 3 as an index sequence: zigzag deltas from one
 	// baseline.
 	let sequence: &[u8] = &[0xd1, 0x00, 0x04, 0x04, 0x00, 0x02, 0x08, 0x00, 0x00, 0x00, 0x00];
 	let mut doc = Doc::default();
-	let compressed = |doc: &mut Doc, bytes: &[u8], ext: &str, mode: &str, count: usize, stride: usize| {
-		let at = doc.view(bytes, None);
-		let offset = doc.views[at]["byteOffset"].clone();
-		let mut extensions = serde_json::Map::new();
-		extensions.insert(
-			ext.to_owned(),
-			json!({
-				"buffer": 0, "byteOffset": offset, "byteLength": bytes.len(),
-				"byteStride": stride, "count": count, "mode": mode,
-			}),
-		);
-		let mut view = json!({
-			"buffer": 1, "byteOffset": 0, "byteLength": count * stride, "extensions": extensions,
-		});
-		if mode == "ATTRIBUTES" {
-			view["byteStride"] = json!(stride);
-		}
-		doc.views[at] = view;
-		at
-	};
+	let compressed =
+		|doc: &mut Doc, bytes: &[u8], ext: &str, mode: &str, count: usize, stride: usize| {
+			let at = doc.view(bytes, None);
+			let offset = doc.views[at]["byteOffset"].clone();
+			let mut extensions = serde_json::Map::new();
+			extensions.insert(
+				ext.to_owned(),
+				json!({
+					"buffer": 0, "byteOffset": offset, "byteLength": bytes.len(),
+					"byteStride": stride, "count": count, "mode": mode,
+				}),
+			);
+			let mut view = json!({
+				"buffer": 1, "byteOffset": 0, "byteLength": count * stride, "extensions": extensions,
+			});
+			if mode == "ATTRIBUTES" {
+				view["byteStride"] = json!(stride);
+			}
+			doc.views[at] = view;
+			at
+		};
 	let vertices0 = compressed(&mut doc, v0, "EXT_meshopt_compression", "ATTRIBUTES", 4, 12);
 	let vertices1 = compressed(&mut doc, v1, "KHR_meshopt_compression", "ATTRIBUTES", 4, 12);
 	let indices = compressed(&mut doc, sequence, "EXT_meshopt_compression", "INDICES", 6, 2);
@@ -723,7 +755,8 @@ fn meshopt_views_decode() {
 	]);
 	root["extensionsRequired"] = json!(["EXT_meshopt_compression", "KHR_meshopt_compression"]);
 	let mesh = load(&doc.glb(root));
-	let quad: [[f32; 3]; 4] = [[0.0, 0.0, 0.0], [300.0, 0.0, 0.0], [0.0, 300.0, 0.0], [300.0, 300.0, 0.0]];
+	let quad: [[f32; 3]; 4] =
+		[[0.0, 0.0, 0.0], [300.0, 0.0, 0.0], [0.0, 300.0, 0.0], [300.0, 300.0, 0.0]];
 	assert_eq!(mesh.positions, [quad, quad].concat());
 	assert_eq!(mesh.indices, [0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7]);
 	assert_eq!(mesh.uvs.as_ref().unwrap()[1], [500.0, 1.0]);

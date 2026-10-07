@@ -2,13 +2,13 @@
 //! fixture), record the focused task-manager block's selected process, and
 //! drive the focused profile block's graph for goldens and tests.
 
+use stencil_window::grammar::{Grammar, OnOff};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_window::grammar::{Grammar, OnOff};
 
-use super::{Sort, Tern};
 #[cfg(not(target_arch = "wasm32"))]
 use super::{Show, input};
+use super::{Sort, Tern};
 use crate::view::fixture::Fixture;
 
 /// Where the committed profile fixtures live, under the crate.

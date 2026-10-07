@@ -419,8 +419,13 @@ fn partial_drops_a_cut_number() {
 
 #[test]
 fn versions_and_headers() {
-	let err = parse_any(Format::Vrml, b"#VRML V1.0 ascii\nSeparator { Cube {} }", Input::Complete, &Files::default())
-		.unwrap_err();
+	let err = parse_any(
+		Format::Vrml,
+		b"#VRML V1.0 ascii\nSeparator { Cube {} }",
+		Input::Complete,
+		&Files::default(),
+	)
+	.unwrap_err();
 	assert!(matches!(&err, Error::Unsupported(v) if v == "VRML 1.0"));
 	assert_eq!(err.to_string(), "VRML 1.0 is not supported");
 	assert!(matches!(

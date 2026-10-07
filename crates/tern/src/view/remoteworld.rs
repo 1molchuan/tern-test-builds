@@ -179,15 +179,18 @@ impl Link {
 	/// The state it shows.
 	fn state(&self) -> HostState {
 		let or = |error: &str, none: &str| {
-			if error.is_empty() { none.to_owned() } else { error.to_owned() }
+			if error.is_empty() {
+				none.to_owned()
+			} else {
+				error.to_owned()
+			}
 		};
 		match self {
 			Self::Connected => HostState::Connected,
 			Self::Connecting => HostState::Connecting,
 			Self::Stalled => HostState::Stalled,
-			Self::Reconnecting(error) => HostState::Reconnecting {
-				attempt: 2,
-				error:   or(error, "the network went away"),
+			Self::Reconnecting(error) => {
+				HostState::Reconnecting { attempt: 2, error: or(error, "the network went away") }
 			},
 			Self::Failed(error) => HostState::Failed(or(error, "the connection timed out")),
 			Self::Verify(print) => HostState::Verify(print.clone()),

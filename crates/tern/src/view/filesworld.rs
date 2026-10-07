@@ -3,8 +3,7 @@
 //! shown root, and changes on disk the watcher reports.
 
 use std::{
-	fmt,
-	io,
+	fmt, io,
 	path::{Path, PathBuf},
 	str::FromStr,
 };

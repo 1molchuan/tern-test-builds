@@ -454,7 +454,8 @@ mod tests {
 	}
 
 	fn run(app: &mut Tern, line: &str) {
-		line.parse::<Script>()
+		line
+			.parse::<Script>()
 			.expect(line)
 			.run(app)
 			.unwrap_or_else(|e| panic!("{line}: {e:?}"));

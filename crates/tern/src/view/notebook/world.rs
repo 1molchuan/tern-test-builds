@@ -254,8 +254,14 @@ impl Arg for Text {
 	fn spell_rest(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		let line = self.to_string();
 		let bare = !line.contains(['\t', '#'])
-			&& line.split(' ').all(|w| !w.is_empty() && !w.starts_with('"'));
-		if bare { f.write_str(&line) } else { grammar::quoted(f, &line) }
+			&& line
+				.split(' ')
+				.all(|w| !w.is_empty() && !w.starts_with('"'));
+		if bare {
+			f.write_str(&line)
+		} else {
+			grammar::quoted(f, &line)
+		}
 	}
 }
 

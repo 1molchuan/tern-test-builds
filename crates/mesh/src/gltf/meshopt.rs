@@ -88,10 +88,7 @@ pub fn attributes(data: &[u8], count: usize, stride: usize) -> Option<Vec<u8>> {
 						let o = half * 2;
 						let mut v = u16::from_le_bytes([previous[o], previous[o + 1]]);
 						for i in 0..n {
-							let d = u16::from_le_bytes([
-								deltas[o * n + i],
-								deltas[(o + 1) * n + i],
-							]);
+							let d = u16::from_le_bytes([deltas[o * n + i], deltas[(o + 1) * n + i]]);
 							v = v.wrapping_add((d >> 1) ^ (d & 1).wrapping_neg());
 							block[i * stride + k + o..i * stride + k + o + 2]
 								.copy_from_slice(&v.to_le_bytes());
@@ -129,7 +126,13 @@ pub fn attributes(data: &[u8], count: usize, stride: usize) -> Option<Vec<u8>> {
 /// `target` (its first `target.len()` of them): header bits, then a group
 /// per 16 elements in the bit widths `bits` the header picks. Returns the
 /// position after.
-fn bytes(data: &[u8], mut at: usize, target: &mut [u8], aligned: usize, bits: [u8; 4]) -> Option<usize> {
+fn bytes(
+	data: &[u8],
+	mut at: usize,
+	target: &mut [u8],
+	aligned: usize,
+	bits: [u8; 4],
+) -> Option<usize> {
 	let groups = aligned / GROUP;
 	let header = data.get(at..at + groups.div_ceil(4))?;
 	at += header.len();
@@ -266,11 +269,19 @@ pub fn triangles(data: &[u8], count: usize) -> Option<Vec<u32>> {
 			let (feb, fec) = (usize::from(aux >> 4), usize::from(aux & 15));
 			let a = next;
 			next = next.wrapping_add(1);
-			let b = if feb == 0 { next } else { verts[vert_at.wrapping_sub(feb) & 15] };
+			let b = if feb == 0 {
+				next
+			} else {
+				verts[vert_at.wrapping_sub(feb) & 15]
+			};
 			if feb == 0 {
 				next = next.wrapping_add(1);
 			}
-			let c = if fec == 0 { next } else { verts[vert_at.wrapping_sub(fec) & 15] };
+			let c = if fec == 0 {
+				next
+			} else {
+				verts[vert_at.wrapping_sub(fec) & 15]
+			};
 			if fec == 0 {
 				next = next.wrapping_add(1);
 			}
@@ -297,8 +308,16 @@ pub fn triangles(data: &[u8], count: usize) -> Option<Vec<u32>> {
 				v
 			};
 			let mut a = if code == 0xfe { take_next() } else { 0 };
-			let mut b = if feb == 0 { take_next() } else { verts[vert_at.wrapping_sub(feb) & 15] };
-			let mut c = if fec == 0 { take_next() } else { verts[vert_at.wrapping_sub(fec) & 15] };
+			let mut b = if feb == 0 {
+				take_next()
+			} else {
+				verts[vert_at.wrapping_sub(feb) & 15]
+			};
+			let mut c = if fec == 0 {
+				take_next()
+			} else {
+				verts[vert_at.wrapping_sub(fec) & 15]
+			};
 			let stream = &data[..data_end];
 			if code == 0xff {
 				a = last.wrapping_add(unzigzag(vbyte(stream, &mut at)?));
@@ -383,7 +402,8 @@ impl Filter {
 			},
 			(Self::Octahedral, 8) => {
 				for e in data.as_chunks_mut::<8>().0 {
-					let input = [0, 1, 2].map(|i| f32::from(i16::from_le_bytes([e[2 * i], e[2 * i + 1]])));
+					let input =
+						[0, 1, 2].map(|i| f32::from(i16::from_le_bytes([e[2 * i], e[2 * i + 1]])));
 					let v = octahedral(input, 32767.0);
 					for (i, c) in v.into_iter().enumerate() {
 						e[2 * i..2 * i + 2].copy_from_slice(&(c as i16).to_le_bytes());
@@ -392,7 +412,8 @@ impl Filter {
 			},
 			(Self::Quaternion, 8) => {
 				for e in data.as_chunks_mut::<8>().0 {
-					let q: [i16; 4] = std::array::from_fn(|i| i16::from_le_bytes([e[2 * i], e[2 * i + 1]]));
+					let q: [i16; 4] =
+						std::array::from_fn(|i| i16::from_le_bytes([e[2 * i], e[2 * i + 1]]));
 					for (i, c) in quaternion(q).into_iter().enumerate() {
 						e[2 * i..2 * i + 2].copy_from_slice(&c.to_le_bytes());
 					}
@@ -415,7 +436,8 @@ impl Filter {
 			},
 			(Self::Color, 8) => {
 				for e in data.as_chunks_mut::<8>().0 {
-					let input = std::array::from_fn(|i| u32::from(u16::from_le_bytes([e[2 * i], e[2 * i + 1]])));
+					let input =
+						std::array::from_fn(|i| u32::from(u16::from_le_bytes([e[2 * i], e[2 * i + 1]])));
 					for (i, c) in color(input, 16).into_iter().enumerate() {
 						e[2 * i..2 * i + 2].copy_from_slice(&(c as u16).to_le_bytes());
 					}
@@ -469,7 +491,11 @@ fn quaternion(q: [i16; 4]) -> [i16; 4] {
 fn color(c: [u32; 4], bits: u32) -> [u32; 4] {
 	let max = ((1u64 << bits) - 1) as f32;
 	let sign = |v: u32| -> i32 {
-		if bits == 8 { i32::from(v as u8 as i8) } else { i32::from(v as u16 as i16) }
+		if bits == 8 {
+			i32::from(v as u8 as i8)
+		} else {
+			i32::from(v as u16 as i16)
+		}
 	};
 	let mut scale = c[3];
 	scale |= scale >> 1;
@@ -593,12 +619,14 @@ mod tests {
 
 	#[test]
 	fn filters_match_the_reference() {
-		let mut oct8: Vec<u8> = [0, 1, 127, 0, 0, 187, 127, 1, 255, 1, 127, 0, 14, 130, 127, 1].to_vec();
+		let mut oct8: Vec<u8> =
+			[0, 1, 127, 0, 0, 187, 127, 1, 255, 1, 127, 0, 14, 130, 127, 1].to_vec();
 		assert!(Filter::Octahedral.apply(&mut oct8, 4));
 		assert_eq!(oct8, [0, 1, 127, 0, 0, 159, 82, 1, 255, 1, 127, 0, 1, 130, 241, 1]);
 
 		let words = |w: &[u16]| w.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
-		let mut oct12 = words(&[0, 1, 2047, 0, 0, 1870, 2047, 1, 2017, 1, 2047, 0, 14, 1300, 2047, 1]);
+		let mut oct12 =
+			words(&[0, 1, 2047, 0, 0, 1870, 2047, 1, 2017, 1, 2047, 0, 14, 1300, 2047, 1]);
 		assert!(Filter::Octahedral.apply(&mut oct12, 8));
 		assert_eq!(
 			oct12,

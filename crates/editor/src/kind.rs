@@ -395,9 +395,21 @@ mod tests {
 	fn every_new_model_format_routes_by_name_and_content() {
 		let sniff = |name: &str, head: &[u8]| Kind::sniff(Path::new(name), head);
 		for name in [
-			"part.stl", "PART.STL", "duck.gltf", "duck.glb", "rig.fbx", "Rig.FBX", "stage.usd",
-			"stage.usda", "stage.usdc", "toy.usdz", "ship.3ds", "part.stl.gz", "duck.GLTF.GZ",
-			"stage.usdc.gz", "ship.3ds.gz",
+			"part.stl",
+			"PART.STL",
+			"duck.gltf",
+			"duck.glb",
+			"rig.fbx",
+			"Rig.FBX",
+			"stage.usd",
+			"stage.usda",
+			"stage.usdc",
+			"toy.usdz",
+			"ship.3ds",
+			"part.stl.gz",
+			"duck.GLTF.GZ",
+			"stage.usdc.gz",
+			"ship.3ds.gz",
 		] {
 			assert_eq!(Kind::guess(Path::new(name)), Kind::Model, "{name}");
 		}

@@ -12,15 +12,15 @@
 //! - `Mesh` geometry (FBX 7 `Geometry` objects or FBX 5/6 models holding it
 //!   inline) with every layer element mapping, smoothing groups, holes, a
 //!   second UV set, tangents, per-polygon materials and (FBX 6) textures;
-//! - blend shapes at their `DeformPercent` (in-between targets
-//!   interpolated) and skins at the pose the bones' stored transforms give
-//!   (linear, dual quaternion or blended per `SkinningType`);
-//! - `NurbsCurve` and `Line` geometry as lines, `NurbsSurface` (FBX 6
-//!   `Nurb`), untrimmed `TrimNurbsSurface` and `Patch` geometry tessellated,
-//!   meshes without polygons as points;
+//! - blend shapes at their `DeformPercent` (in-between targets interpolated)
+//!   and skins at the pose the bones' stored transforms give (linear, dual
+//!   quaternion or blended per `SkinningType`);
+//! - `NurbsCurve` and `Line` geometry as lines, `NurbsSurface` (FBX 6 `Nurb`),
+//!   untrimmed `TrimNurbsSurface` and `Patch` geometry tessellated, meshes
+//!   without polygons as points;
 //! - Lambert/Phong and PBR (3ds Max Physical, Stingray PBS, Arnold and Maya
-//!   Standard Surface) materials with their textures, embedded `Video`
-//!   content as encoded images;
+//!   Standard Surface) materials with their textures, embedded `Video` content
+//!   as encoded images;
 //! - the first authored camera as the viewpoint.
 //!
 //! Instanced geometry (one `Geometry` under several models) is decoded once.
@@ -97,9 +97,9 @@ pub fn parse(bytes: &[u8], input: Input, files: &Files) -> Result<Mesh, Error> {
 /// Whether an ASCII tree has any of the top-level sections FBX files
 /// start with.
 fn looks_like_fbx(tree: &Tree) -> bool {
-	tree.root()
-		.children()
-		.any(|n| matches!(n.name(), b"FBXHeaderExtension" | b"Objects" | b"Connections" | b"Definitions"))
+	tree.root().children().any(|n| {
+		matches!(n.name(), b"FBXHeaderExtension" | b"Objects" | b"Connections" | b"Definitions")
+	})
 }
 
 /// A material of the output: (FBX material, FBX 6 texture override, back
@@ -143,7 +143,9 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 			videos: Videos::default(),
 			cache: FxHashMap::default(),
 			tri: Triangulator::default(),
-			maya: scene.application().is_some_and(|a| a.eq_ignore_ascii_case(b"Maya")),
+			maya: scene
+				.application()
+				.is_some_and(|a| a.eq_ignore_ascii_case(b"Maya")),
 		}
 	}
 
@@ -176,10 +178,13 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 
 	/// Objects of `kind` connected into object `i` (not to a property).
 	fn sources_of(&self, i: u32, kind: &[u8]) -> Vec<u32> {
-		self.scene
+		self
+			.scene
 			.sources(i)
 			.iter()
-			.filter(|l| l.prop.is_none() && self.scene.object(l.object).is_some_and(|o| o.kind == kind))
+			.filter(|l| {
+				l.prop.is_none() && self.scene.object(l.object).is_some_and(|o| o.kind == kind)
+			})
 			.map(|l| l.object)
 			.collect()
 	}
@@ -199,7 +204,11 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 		}
 		let materials = self.sources_of(i, b"Material");
 		let textures = self.sources_of(i, b"Texture");
-		let culling = object.node.child(b"Culling").and_then(|n| n.string(0)).unwrap_or_default();
+		let culling = object
+			.node
+			.child(b"Culling")
+			.and_then(|n| n.string(0))
+			.unwrap_or_default();
 		let one_sided = culling.starts_with(b"CullingOn");
 		let geometric = transform::geometric(scene, i);
 		let matrix = self.axes * self.placement.global[i as usize] * geometric;
@@ -217,7 +226,8 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 				.targets(g)
 				.iter()
 				.filter(|l| scene.object(l.object).is_some_and(|o| o.kind == b"Model"))
-				.count() > 1;
+				.count()
+				> 1;
 			let piece = if let Some(piece) = self.cache.get(&g) {
 				Rc::clone(piece)
 			} else {
@@ -238,7 +248,14 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 	/// pose — or `unskinned` for vertices no cluster weighs. None without a
 	/// skin. Files Maya wrote also move the result by how far the mesh's own
 	/// transform moved from its bind pose, as Maya shows it.
-	fn skin(&self, g: u32, model: u32, piece: &Piece, geometric: DMat4, unskinned: DMat4) -> Option<Vec<DMat4>> {
+	fn skin(
+		&self,
+		g: u32,
+		model: u32,
+		piece: &Piece,
+		geometric: DMat4,
+		unskinned: DMat4,
+	) -> Option<Vec<DMat4>> {
 		let scene = self.scene;
 		let skin = self
 			.sources_of(g, b"Deformer")
@@ -249,7 +266,9 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 		let mut any = false;
 		let mut bind = None;
 		let clusters = scene.sources(skin).iter().map(|l| l.object).filter(|&c| {
-			scene.object(c).is_some_and(|o| o.kind == b"Deformer" && o.class == b"Cluster")
+			scene
+				.object(c)
+				.is_some_and(|o| o.kind == b"Deformer" && o.class == b"Cluster")
 		});
 		for cluster in clusters {
 			let node = scene.objects[cluster as usize].node;
@@ -260,7 +279,8 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 				let m = node.child_floats(name).filter(|m| m.len() >= 16)?;
 				Some(DMat4::from_cols_array(&std::array::from_fn(|k| m[k])))
 			};
-			let (Some(transform), Some(link)) = (matrix(b"Transform"), matrix(b"TransformLink")) else {
+			let (Some(transform), Some(link)) = (matrix(b"Transform"), matrix(b"TransformLink"))
+			else {
 				continue;
 			};
 			let bone = self.placement.global[bone as usize];
@@ -268,7 +288,10 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 				continue;
 			};
 			bind.get_or_insert(link * transform);
-			let indexes = node.child(b"Indexes").and_then(tree::Node::ints).unwrap_or_default();
+			let indexes = node
+				.child(b"Indexes")
+				.and_then(tree::Node::ints)
+				.unwrap_or_default();
 			let weights = node.child_floats(b"Weights").unwrap_or_default();
 			for (&i, &w) in indexes.iter().zip(&weights) {
 				if let Some(sum) = usize::try_from(i).ok().and_then(|i| sums.get_mut(i))
@@ -285,10 +308,16 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 		}
 		// Weights are normalized (the clusters' default `Normalize` mode).
 		let node = scene.objects[skin as usize].node;
-		let kind = node.child(b"SkinningType").and_then(|n| n.string(0)).unwrap_or_default();
+		let kind = node
+			.child(b"SkinningType")
+			.and_then(|n| n.string(0))
+			.unwrap_or_default();
 		let mut dual = vec![if kind == b"DualQuaternion" { 1.0 } else { 0.0 }; count];
 		if kind == b"Blend" {
-			let indexes = node.child(b"BlendIndexes").and_then(tree::Node::ints).unwrap_or_default();
+			let indexes = node
+				.child(b"BlendIndexes")
+				.and_then(tree::Node::ints)
+				.unwrap_or_default();
 			let weights = node.child_floats(b"BlendWeights").unwrap_or_default();
 			for (&i, &w) in indexes.iter().zip(&weights) {
 				if let Some(d) = usize::try_from(i).ok().and_then(|i| dual.get_mut(i)) {
@@ -299,7 +328,10 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 		// An instance without a bind pose of its own shares another's.
 		let pose = scene.bind_pose(model).or_else(|| {
 			scene.targets(g).iter().find_map(|l| {
-				scene.object(l.object).filter(|o| o.kind == b"Model").and_then(|_| scene.bind_pose(l.object))
+				scene
+					.object(l.object)
+					.filter(|o| o.kind == b"Model")
+					.and_then(|_| scene.bind_pose(l.object))
 			})
 		});
 		let moved = pose
@@ -309,7 +341,10 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 		let points = sums
 			.iter()
 			.zip(&dual)
-			.map(|(sum, &dual)| sum.finish(dual).map_or(unskinned, |m| placed * m * geometric))
+			.map(|(sum, &dual)| {
+				sum.finish(dual)
+					.map_or(unskinned, |m| placed * m * geometric)
+			})
 			.collect::<Vec<_>>();
 		Some(piece.points.iter().map(|&p| points[p as usize]).collect())
 	}
@@ -329,9 +364,10 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 			b"NurbsSurface" | b"Nurb" | b"Nurbs" => nurbs::surface(object.node, &mut piece),
 			b"TrimNurbsSurface" => {
 				// Drawn untrimmed: its surface without the boundary curves.
-				let surface = self.sources_of(g, b"Geometry").into_iter().find(|&s| {
-					scene.object(s).is_some_and(|o| o.class == b"NurbsSurface")
-				});
+				let surface = self
+					.sources_of(g, b"Geometry")
+					.into_iter()
+					.find(|&s| scene.object(s).is_some_and(|o| o.class == b"NurbsSurface"));
 				match surface {
 					Some(s) => nurbs::surface(scene.objects[s as usize].node, &mut piece),
 					None => piece.mesh.stats.skipped += 1,
@@ -351,7 +387,10 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 	fn shapes(&self, g: u32) -> Vec<Shape> {
 		let scene = self.scene;
 		let read = |node: tree::Node<'_, '_>, weight: f64| Shape {
-			indexes: node.child(b"Indexes").and_then(tree::Node::ints).unwrap_or_default(),
+			indexes: node
+				.child(b"Indexes")
+				.and_then(tree::Node::ints)
+				.unwrap_or_default(),
 			vertices: node.child_floats(b"Vertices").unwrap_or_default(),
 			weight,
 		};
@@ -366,9 +405,16 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 					continue;
 				}
 				// Blender writes the weight as a child node, not a property.
-				let percent = scene.prop(channel, b"DeformPercent").and_then(|p| p.number()).or_else(|| {
-					object.node.child(b"DeformPercent").and_then(|n| n.values().first()).and_then(tree::float)
-				});
+				let percent = scene
+					.prop(channel, b"DeformPercent")
+					.and_then(|p| p.number())
+					.or_else(|| {
+						object
+							.node
+							.child(b"DeformPercent")
+							.and_then(|n| n.values().first())
+							.and_then(tree::float)
+					});
 				let percent = percent.unwrap_or(0.0);
 				let targets: Vec<u32> = self
 					.sources_of(channel, b"Geometry")
@@ -380,7 +426,15 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 				let mut weighted: Vec<(f64, u32)> = targets
 					.iter()
 					.enumerate()
-					.map(|(k, &t)| (full.get(k).copied().unwrap_or(100.0 * (k + 1) as f64 / n as f64), t))
+					.map(|(k, &t)| {
+						(
+							full
+								.get(k)
+								.copied()
+								.unwrap_or(100.0 * (k + 1) as f64 / n as f64),
+							t,
+						)
+					})
 					.collect();
 				weighted.sort_by(|a, b| a.0.total_cmp(&b.0));
 				for (target, weight) in in_between(&weighted, percent) {
@@ -403,15 +457,18 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 	/// texture of the model's materials names that is not the mesh's first.
 	fn second_uv_set(&self, materials: &[u32], uv_names: &[&'a [u8]]) -> Option<&'a [u8]> {
 		let scene = self.scene;
-		materials.iter().flat_map(|&m| scene.sources(m)).find_map(|link| {
-			link.prop?;
-			let mut t = link.object;
-			if scene.object(t)?.kind == b"LayeredTexture" {
-				t = self.sources_of(t, b"Texture").first().copied()?;
-			}
-			let set = scene.prop(t, b"UVSet")?.string()?;
-			uv_names.iter().skip(1).find(|n| **n == set).copied()
-		})
+		materials
+			.iter()
+			.flat_map(|&m| scene.sources(m))
+			.find_map(|link| {
+				link.prop?;
+				let mut t = link.object;
+				if scene.object(t)?.kind == b"LayeredTexture" {
+					t = self.sources_of(t, b"Texture").first().copied()?;
+				}
+				let set = scene.prop(t, b"UVSet")?.string()?;
+				uv_names.iter().skip(1).find(|n| **n == set).copied()
+			})
 	}
 
 	/// The output material of `key`, built on first use.
@@ -453,20 +510,35 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 		}
 		let matrix = |k: usize| skin.and_then(|s| s.get(k)).copied().unwrap_or(model.matrix);
 		let rigid = Frame::new(model.matrix);
-		let frame = |k: usize| if skin.is_some() { Frame::new(matrix(k)) } else { rigid };
+		let frame = |k: usize| {
+			if skin.is_some() {
+				Frame::new(matrix(k))
+			} else {
+				rigid
+			}
+		};
 		let out = &mut self.mesh;
 		let old = out.positions.len();
 		let first = old as u32;
-		out.positions.extend(p.positions.iter().enumerate().map(|(k, &v)| {
-			matrix(k).transform_point3(DVec3::from(v.map(f64::from))).as_vec3().to_array()
-		}));
-		out.normals.extend(p.normals.iter().enumerate().map(|(k, &n)| {
-			if n == [0.0; 3] {
-				n
-			} else {
-				unit((frame(k).normal * DVec3::from(n.map(f64::from))).as_vec3().to_array())
-			}
-		}));
+		out.positions
+			.extend(p.positions.iter().enumerate().map(|(k, &v)| {
+				matrix(k)
+					.transform_point3(DVec3::from(v.map(f64::from)))
+					.as_vec3()
+					.to_array()
+			}));
+		out.normals
+			.extend(p.normals.iter().enumerate().map(|(k, &n)| {
+				if n == [0.0; 3] {
+					n
+				} else {
+					unit(
+						(frame(k).normal * DVec3::from(n.map(f64::from)))
+							.as_vec3()
+							.to_array(),
+					)
+				}
+			}));
 		let added = p.positions.len();
 		attribute(&mut out.uvs, p.uvs.as_deref(), old, added, [0.0; 2]);
 		attribute(&mut out.uvs1, p.uvs1.as_deref(), old, added, [0.0; 2]);
@@ -505,7 +577,11 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 			let run = &p.indices[part.range.start as usize..part.range.end as usize];
 			if part.primitive == Primitive::Triangles {
 				for t in run.as_chunks::<3>().0 {
-					let t = if frame(t[0] as usize).mirrored { [t[0], t[2], t[1]] } else { *t };
+					let t = if frame(t[0] as usize).mirrored {
+						[t[0], t[2], t[1]]
+					} else {
+						*t
+					};
 					target.extend(t.map(|i| first + i));
 				}
 			} else {
@@ -538,7 +614,8 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 				&& scene.object(l.object).is_some_and(|o| o.kind == b"Model")
 		});
 		if let Some(target) = target {
-			let at = (self.axes * self.placement.global[target.object as usize]).transform_point3(DVec3::ZERO);
+			let at = (self.axes * self.placement.global[target.object as usize])
+				.transform_point3(DVec3::ZERO);
 			direction = (at - position).normalize_or_zero();
 		}
 		if direction == DVec3::ZERO {
@@ -568,7 +645,12 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 	fn field_of_view(&self, a: u32) -> f64 {
 		let scene = self.scene;
 		let own = |name: &[u8]| scene.own_prop(a, name).and_then(|p| p.number());
-		let number = |name: &[u8]| scene.prop(a, name).and_then(|p| p.number()).filter(|v| *v > 0.0);
+		let number = |name: &[u8]| {
+			scene
+				.prop(a, name)
+				.and_then(|p| p.number())
+				.filter(|v| *v > 0.0)
+		};
 		let film_w = number(b"FilmWidth").unwrap_or(0.816);
 		let film_h = number(b"FilmHeight").unwrap_or(0.612);
 		let aspect = match (number(b"AspectWidth"), number(b"AspectHeight")) {
@@ -582,8 +664,15 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 				(2.0 * half.atan(), from_tan(half, 1.0 / aspect))
 			},
 			(None, fov) => {
-				let fov = fov.or_else(|| number(b"FieldOfView")).unwrap_or(40.0).to_radians();
-				match scene.prop(a, b"ApertureMode").and_then(|p| p.int()).unwrap_or(2) {
+				let fov = fov
+					.or_else(|| number(b"FieldOfView"))
+					.unwrap_or(40.0)
+					.to_radians();
+				match scene
+					.prop(a, b"ApertureMode")
+					.and_then(|p| p.int())
+					.unwrap_or(2)
+				{
 					0 => (
 						number(b"FieldOfViewX").map_or(fov, f64::to_radians),
 						number(b"FieldOfViewY").map_or(fov, f64::to_radians),
@@ -599,7 +688,11 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 			},
 		};
 		let fov = if aspect >= 1.0 { v } else { h };
-		if fov.is_finite() && fov > 0.0 { fov } else { 40f64.to_radians() }
+		if fov.is_finite() && fov > 0.0 {
+			fov
+		} else {
+			40f64.to_radians()
+		}
 	}
 }
 
@@ -619,7 +712,11 @@ impl Frame {
 	fn new(matrix: DMat4) -> Self {
 		let linear = DMat3::from_mat4(matrix);
 		let det = linear.determinant();
-		let normal = if det == 0.0 { DMat3::ZERO } else { linear.inverse().transpose() };
+		let normal = if det == 0.0 {
+			DMat3::ZERO
+		} else {
+			linear.inverse().transpose()
+		};
 		Self { linear, normal, mirrored: det < 0.0 }
 	}
 }
@@ -638,7 +735,13 @@ struct Model<'m> {
 
 /// Appends `added` values of a vertex attribute after `old` vertices,
 /// filling with `fill` where one side lacks it.
-fn attribute<T: Copy>(ours: &mut Option<Vec<T>>, other: Option<&[T]>, old: usize, added: usize, fill: T) {
+fn attribute<T: Copy>(
+	ours: &mut Option<Vec<T>>,
+	other: Option<&[T]>,
+	old: usize,
+	added: usize,
+	fill: T,
+) {
 	match (ours.as_mut(), other) {
 		(Some(ours), Some(other)) => ours.extend_from_slice(other),
 		(Some(ours), None) => ours.resize(old + added, fill),
@@ -663,9 +766,16 @@ fn in_between(targets: &[(f64, u32)], percent: f64) -> Vec<(u32, f64)> {
 		return Vec::new();
 	}
 	if percent <= w0 || targets.len() == 1 {
-		return if w0 == 0.0 { Vec::new() } else { vec![(t0, percent / w0)] };
+		return if w0 == 0.0 {
+			Vec::new()
+		} else {
+			vec![(t0, percent / w0)]
+		};
 	}
-	let k = targets.windows(2).position(|w| percent <= w[1].0).unwrap_or(targets.len() - 2);
+	let k = targets
+		.windows(2)
+		.position(|w| percent <= w[1].0)
+		.unwrap_or(targets.len() - 2);
 	let ((wa, a), (wb, b)) = (targets[k], targets[k + 1]);
 	if wb == wa {
 		return vec![(b, 1.0)];

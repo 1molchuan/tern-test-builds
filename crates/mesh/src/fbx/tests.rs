@@ -91,7 +91,10 @@ fn model(id: i64, name: &str, list: Vec<N>) -> N {
 }
 
 fn geometry(id: i64, vertices: Vec<f64>, pvi: Vec<i32>, extra: Vec<N>) -> N {
-	let mut kids = vec![n("Vertices", vec![P::Ad(vertices)], vec![]), n("PolygonVertexIndex", vec![P::Ai(pvi)], vec![])];
+	let mut kids = vec![
+		n("Vertices", vec![P::Ad(vertices)], vec![]),
+		n("PolygonVertexIndex", vec![P::Ai(pvi)], vec![]),
+	];
 	kids.extend(extra);
 	obj("Geometry", id, "geo", "Mesh", kids)
 }
@@ -125,7 +128,8 @@ fn op(src: i64, dst: i64, property: &str) -> N {
 
 /// A whole file: header, optional settings, objects and connections.
 fn file(settings: Vec<N>, objects: Vec<N>, connections: Vec<N>) -> Vec<N> {
-	let mut nodes = vec![n("FBXHeaderExtension", vec![], vec![n("FBXVersion", vec![P::I32(7400)], vec![])])];
+	let mut nodes =
+		vec![n("FBXHeaderExtension", vec![], vec![n("FBXVersion", vec![P::I32(7400)], vec![])])];
 	if !settings.is_empty() {
 		nodes.push(n("GlobalSettings", vec![], vec![props(settings)]));
 	}
@@ -211,7 +215,11 @@ impl Writer {
 		}
 		let fields = [out.len() as u64, node.props.len() as u64, props_len as u64];
 		for (k, &f) in fields.iter().enumerate() {
-			let bytes = if self.wide { self.num(f) } else { self.num(f as u32) };
+			let bytes = if self.wide {
+				self.num(f)
+			} else {
+				self.num(f as u32)
+			};
 			out[start + k * bytes.len()..start + (k + 1) * bytes.len()].copy_from_slice(&bytes);
 		}
 		out[start + head - 1] = node.name.len() as u8;
@@ -226,7 +234,11 @@ impl Writer {
 		let array = |out: &mut Vec<u8>, code: u8, count: usize, data: Vec<u8>| {
 			out.push(code);
 			out.extend(self.num(count as u32));
-			let data = if self.compress { miniz_oxide::deflate::compress_to_vec_zlib(&data, 6) } else { data };
+			let data = if self.compress {
+				miniz_oxide::deflate::compress_to_vec_zlib(&data, 6)
+			} else {
+				data
+			};
 			out.extend(self.num(u32::from(self.compress)));
 			out.extend(self.num(data.len() as u32));
 			out.extend(data);
@@ -327,7 +339,8 @@ fn parse_bytes(bytes: &[u8]) -> Result<Mesh, Error> {
 #[track_caller]
 fn load(nodes: &[N]) -> Mesh {
 	let big = Writer { wide: true, compress: true, big: true }.file(nodes, 7500);
-	let encodings = [binary(nodes, 7400, false), binary(nodes, 7700, true), big, ascii(nodes).into_bytes()];
+	let encodings =
+		[binary(nodes, 7400, false), binary(nodes, 7700, true), big, ascii(nodes).into_bytes()];
 	let meshes: Vec<Mesh> = encodings.iter().map(|b| parse_bytes(b).unwrap()).collect();
 	for other in &meshes[1..] {
 		let m = &meshes[0];
@@ -353,7 +366,12 @@ fn assert_near(a: [f32; 3], b: [f32; 3]) {
 /// The vertices at `p`.
 fn at(mesh: &Mesh, p: [f32; 3]) -> Vec<usize> {
 	(0..mesh.positions.len())
-		.filter(|&i| mesh.positions[i].iter().zip(&p).all(|(a, b)| (a - b).abs() < 1e-4))
+		.filter(|&i| {
+			mesh.positions[i]
+				.iter()
+				.zip(&p)
+				.all(|(a, b)| (a - b).abs() < 1e-4)
+		})
 		.collect()
 }
 
@@ -367,7 +385,8 @@ fn one(mesh: &Mesh, p: [f32; 3]) -> usize {
 
 /// The winding normal of triangle `t`.
 fn winding(mesh: &Mesh, t: usize) -> DVec3 {
-	let [a, b, c] = [0, 1, 2].map(|k| DVec3::from(mesh.positions[mesh.indices[t * 3 + k] as usize].map(f64::from)));
+	let [a, b, c] = [0, 1, 2]
+		.map(|k| DVec3::from(mesh.positions[mesh.indices[t * 3 + k] as usize].map(f64::from)));
 	(b - a).cross(c - a)
 }
 
@@ -398,7 +417,9 @@ fn quad_and_triangle() {
 
 #[test]
 fn concave_ngon_is_ear_clipped() {
-	let l = vec![0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 2.0, 0.0, 0.0, 2.0, 0.0];
+	let l = vec![
+		0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 2.0, 0.0, 0.0, 2.0, 0.0,
+	];
 	let mesh = load(&single(geometry(2, l, vec![0, 1, 2, 3, 4, -6], vec![])));
 	assert_eq!(mesh.stats.triangles, 4);
 	let area: f64 = (0..4).map(|t| winding(&mesh, t).z / 2.0).sum();
@@ -463,9 +484,12 @@ fn uv_mappings_and_references() {
 #[test]
 fn uv_by_edge_follows_the_edges_array() {
 	// Edges listed in reverse corner order: edge 0 starts at corner 2.
-	let mut element = layer("LayerElementUV", "ByEdge", "Direct", vec![floats("UV", &[0.1, 0.1, 0.2, 0.2, 0.3, 0.3])]);
+	let mut element = layer("LayerElementUV", "ByEdge", "Direct", vec![floats("UV", &[
+		0.1, 0.1, 0.2, 0.2, 0.3, 0.3,
+	])]);
 	element.kids.push(n("Name", vec![s("map1")], vec![]));
-	let geo = geometry(2, TRIANGLE.to_vec(), vec![1, 2, -1], vec![element, ints("Edges", &[2, 1, 0])]);
+	let geo =
+		geometry(2, TRIANGLE.to_vec(), vec![1, 2, -1], vec![element, ints("Edges", &[2, 1, 0])]);
 	let mesh = load(&single(geo));
 	let uvs = mesh.uvs.clone().unwrap();
 	// Corner 0 (control point 1) starts edge 2, corner 2 (point 0) edge 0.
@@ -486,10 +510,14 @@ fn normal_mappings_and_references() {
 	let x = [1.0, 0.0, 0.0];
 	let y = [0.0, 1.0, 0.0];
 	let z = [0.0, 0.0, 1.0];
-	assert_eq!(normals("ByPolygonVertex", "Direct", &[1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0], &[]), [
-		z, x, y
-	]);
-	assert_eq!(normals("ByVertice", "IndexToDirect", &[0.0, 0.0, 1.0, 1.0, 0.0, 0.0], &[1, 0, 0]), [x, z, z]);
+	assert_eq!(
+		normals("ByPolygonVertex", "Direct", &[1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0], &[]),
+		[z, x, y]
+	);
+	assert_eq!(
+		normals("ByVertice", "IndexToDirect", &[0.0, 0.0, 1.0, 1.0, 0.0, 0.0], &[1, 0, 0]),
+		[x, z, z]
+	);
 	assert_eq!(normals("ByPolygon", "Direct", &[0.0, 1.0, 0.0], &[]), [y; 3]);
 	assert_eq!(normals("AllSame", "Direct", &[0.0, 0.0, 3.0], &[]), [z; 3]);
 }
@@ -534,7 +562,12 @@ fn fold(extra: Vec<N>) -> Mesh {
 fn smoothing_groups_and_hard_edges_split_normals() {
 	// No smoothing information: smooth at every control point.
 	assert_eq!(fold(vec![]).positions.len(), 6);
-	let groups = |masks: &[i32]| fold(vec![layer("LayerElementSmoothing", "ByPolygon", "Direct", vec![ints("Smoothing", masks)])]);
+	let groups = |masks: &[i32]| {
+		fold(vec![layer("LayerElementSmoothing", "ByPolygon", "Direct", vec![ints(
+			"Smoothing",
+			masks,
+		)])])
+	};
 	assert_eq!(groups(&[1, 1]).positions.len(), 6);
 	assert_eq!(groups(&[3, 2]).positions.len(), 6);
 	let hard = groups(&[1, 2]);
@@ -546,7 +579,9 @@ fn smoothing_groups_and_hard_edges_split_normals() {
 	// By edge: the shared edge (from corner 1, edge 1) hard or soft.
 	let edges = |shared: i32| {
 		fold(vec![
-			layer("LayerElementSmoothing", "ByEdge", "Direct", vec![ints("Smoothing", &[1, shared, 1, 1, 1, 1, 1])]),
+			layer("LayerElementSmoothing", "ByEdge", "Direct", vec![ints("Smoothing", &[
+				1, shared, 1, 1, 1, 1, 1,
+			])]),
 			ints("Edges", &[0, 1, 2, 3, 4, 5, 6]),
 		])
 	};
@@ -564,7 +599,11 @@ fn smoothing_groups_and_hard_edges_split_normals() {
 
 #[test]
 fn holes_are_not_drawn() {
-	let hole = layer("LayerElementHole", "ByPolygon", "Direct", vec![n("Hole", vec![P::Ab(vec![false, true])], vec![])]);
+	let hole = layer("LayerElementHole", "ByPolygon", "Direct", vec![n(
+		"Hole",
+		vec![P::Ab(vec![false, true])],
+		vec![],
+	)]);
 	let mesh = fold(vec![hole]);
 	assert_eq!(mesh.stats.triangles, 2);
 }
@@ -586,10 +625,11 @@ fn every_property_type_reads() {
 /// where its corner at local `p` lands.
 fn placed(list: Vec<N>, p: [f64; 3]) -> [f32; 3] {
 	let vertices = vec![p[0], p[1], p[2], p[0] + 0.25, p[1], p[2], p[0], p[1] + 0.25, p[2]];
-	let nodes = file(vec![], vec![model(1, "m", list), geometry(2, vertices, vec![0, 1, -3], vec![])], vec![
-		oo(1, 0),
-		oo(2, 1),
-	]);
+	let nodes =
+		file(vec![], vec![model(1, "m", list), geometry(2, vertices, vec![0, 1, -3], vec![])], vec![
+			oo(1, 0),
+			oo(2, 1),
+		]);
 	let mesh = load(&nodes);
 	let first = mesh.indices[0] as usize;
 	mesh.positions[first]
@@ -598,7 +638,9 @@ fn placed(list: Vec<N>, p: [f64; 3]) -> [f32; 3] {
 #[test]
 fn rotation_orders_match_their_matrices() {
 	let x = DVec3::X;
-	assert!((transform::euler([90.0, 90.0, 0.0], 0) * x - DVec3::new(0.0, 0.0, -1.0)).length() < 1e-9);
+	assert!(
+		(transform::euler([90.0, 90.0, 0.0], 0) * x - DVec3::new(0.0, 0.0, -1.0)).length() < 1e-9
+	);
 	assert!((transform::euler([90.0, 90.0, 0.0], 5) * x - DVec3::Y).length() < 1e-9);
 	let r = [30.0, 45.0, 60.0];
 	let (rx, ry, rz) = (
@@ -618,7 +660,11 @@ fn rotation_orders_match_their_matrices() {
 		assert!(transform::euler(r, order).abs_diff_eq(expected, 1e-12), "order {order}");
 	}
 	// RotationOrder applies to the Lcl Rotation of a model.
-	let zyx = vec![vec3("Lcl Rotation", [90.0, 90.0, 0.0]), int("RotationOrder", 5), int("RotationActive", 1)];
+	let zyx = vec![
+		vec3("Lcl Rotation", [90.0, 90.0, 0.0]),
+		int("RotationOrder", 5),
+		int("RotationActive", 1),
+	];
 	assert_near(placed(zyx, [1.0, 0.0, 0.0]), [0.0, 1.0, 0.0]);
 }
 
@@ -640,7 +686,8 @@ fn pivots_offsets_and_pre_post_rotation() {
 	// both ignored when RotationActive is off or the rotation space is for
 	// limits only.
 	let pre = |extra: Vec<N>| {
-		let mut list = vec![vec3("PreRotation", [0.0, 0.0, 90.0]), vec3("Lcl Rotation", [90.0, 0.0, 0.0])];
+		let mut list =
+			vec![vec3("PreRotation", [0.0, 0.0, 90.0]), vec3("Lcl Rotation", [90.0, 0.0, 0.0])];
 		list.extend(extra);
 		list
 	};
@@ -661,8 +708,13 @@ fn inherit_types_compose_parent_scale() {
 		let nodes = file(
 			vec![],
 			vec![
-				obj("Model", 1, "parent", "Null", vec![props(vec![vec3("Lcl Scaling", [2.0, 1.0, 1.0])])]),
-				model(3, "child", vec![vec3("Lcl Rotation", [0.0, 0.0, 90.0]), int("InheritType", inherit)]),
+				obj("Model", 1, "parent", "Null", vec![props(vec![vec3("Lcl Scaling", [
+					2.0, 1.0, 1.0,
+				])])]),
+				model(3, "child", vec![
+					vec3("Lcl Rotation", [0.0, 0.0, 90.0]),
+					int("InheritType", inherit),
+				]),
 				geometry(2, vertices, vec![0, 1, -3], vec![]),
 			],
 			vec![oo(1, 0), oo(3, 1), oo(2, 3)],
@@ -685,7 +737,10 @@ fn geometric_transform_applies_to_the_models_geometry_only() {
 	let nodes = file(
 		vec![],
 		vec![
-			model(1, "parent", vec![vec3("GeometricTranslation", [0.0, 0.0, 5.0]), vec3("GeometricScaling", [2.0, 2.0, 2.0])]),
+			model(1, "parent", vec![
+				vec3("GeometricTranslation", [0.0, 0.0, 5.0]),
+				vec3("GeometricScaling", [2.0, 2.0, 2.0]),
+			]),
 			geometry(2, TRIANGLE.to_vec(), vec![0, 1, -3], vec![]),
 			model(3, "child", vec![vec3("Lcl Translation", [10.0, 0.0, 0.0])]),
 			geometry(4, TRIANGLE.to_vec(), vec![0, 1, -3], vec![]),
@@ -709,10 +764,11 @@ fn z_up_files_turn_y_up_and_mirrors_rewind() {
 		num("UnitScaleFactor", 2.54),
 	];
 	let tri = vec![0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0];
-	let nodes = file(max, vec![model(1, "m", vec![]), geometry(2, tri.clone(), vec![0, 1, -3], vec![])], vec![
-		oo(1, 0),
-		oo(2, 1),
-	]);
+	let nodes = file(
+		max,
+		vec![model(1, "m", vec![]), geometry(2, tri.clone(), vec![0, 1, -3], vec![])],
+		vec![oo(1, 0), oo(2, 1)],
+	);
 	let mesh = load(&nodes);
 	// File up (+Z) is +Y, file +Y (away from the viewer) is −Z; units kept.
 	one(&mesh, [0.0, 1.0, 0.0]);
@@ -723,10 +779,14 @@ fn z_up_files_turn_y_up_and_mirrors_rewind() {
 
 	// A mirroring scale rewinds the triangles so their front stays the
 	// side the normals face.
-	let nodes = file(vec![], vec![model(1, "m", vec![vec3("Lcl Scaling", [-1.0, 1.0, 1.0])]), geometry(2, tri, vec![0, 1, -3], vec![])], vec![
-		oo(1, 0),
-		oo(2, 1),
-	]);
+	let nodes = file(
+		vec![],
+		vec![
+			model(1, "m", vec![vec3("Lcl Scaling", [-1.0, 1.0, 1.0])]),
+			geometry(2, tri, vec![0, 1, -3], vec![]),
+		],
+		vec![oo(1, 0), oo(2, 1)],
+	);
 	let mesh = load(&nodes);
 	assert!(winding(&mesh, 0).z > 0.0);
 	assert_near(mesh.normals[0], [0.0, 0.0, 1.0]);
@@ -734,8 +794,11 @@ fn z_up_files_turn_y_up_and_mirrors_rewind() {
 
 #[test]
 fn per_polygon_materials_become_parts() {
-	let two = vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 5.0, 0.0, 0.0, 6.0, 0.0, 0.0, 5.0, 1.0, 0.0];
-	let element = layer("LayerElementMaterial", "ByPolygon", "IndexToDirect", vec![ints("Materials", &[1, 0])]);
+	let two = vec![
+		0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 5.0, 0.0, 0.0, 6.0, 0.0, 0.0, 5.0, 1.0, 0.0,
+	];
+	let element =
+		layer("LayerElementMaterial", "ByPolygon", "IndexToDirect", vec![ints("Materials", &[1, 0])]);
 	let nodes = file(
 		vec![],
 		vec![
@@ -750,7 +813,11 @@ fn per_polygon_materials_become_parts() {
 	assert_eq!(mesh.parts.len(), 2);
 	let name_at = |p: [f32; 3]| {
 		let v = one(&mesh, p) as u32;
-		let part = mesh.parts.iter().find(|part| mesh.indices[part.range.start as usize..part.range.end as usize].contains(&v)).unwrap();
+		let part = mesh
+			.parts
+			.iter()
+			.find(|part| mesh.indices[part.range.start as usize..part.range.end as usize].contains(&v))
+			.unwrap();
 		mesh.materials[part.material.unwrap()].name.clone()
 	};
 	assert_eq!(name_at([0.0, 0.0, 0.0]), "B");
@@ -797,7 +864,11 @@ fn materials_textures_and_embedded_video() {
 				string("RelativeFilename", "tex\\wood.png"),
 				string("FileName", "C:\\art\\tex\\wood.png"),
 				n("ModelUVScaling", vec![P::F(2.0), P::F(2.0)], vec![]),
-				props(vec![int("WrapModeU", 1), vec3("Translation", [0.5, 0.0, 0.0]), prop("UVSet", "KString", vec![s("map1")])]),
+				props(vec![
+					int("WrapModeU", 1),
+					vec3("Translation", [0.5, 0.0, 0.0]),
+					prop("UVSet", "KString", vec![s("map1")]),
+				]),
 			]),
 			texture(31, "glow", vec![]),
 			obj("Video", 40, "glow", "Clip", vec![
@@ -826,7 +897,11 @@ fn materials_textures_and_embedded_video() {
 	let map = m.diffuse_map.as_ref().unwrap();
 	assert_eq!(
 		map.source,
-		MapSource::Files(vec!["tex/wood.png".into(), "C:/art/tex/wood.png".into(), "wood.png".into()])
+		MapSource::Files(vec![
+			"tex/wood.png".into(),
+			"C:/art/tex/wood.png".into(),
+			"wood.png".into()
+		])
 	);
 	assert_eq!(map.scale, [2.0, 2.0]);
 	assert_eq!(map.offset, [0.5, 0.0]);
@@ -859,7 +934,11 @@ fn opaque_lambert_and_legacy_opacity() {
 			geometry(2, TRIANGLE.to_vec(), vec![0, 1, -3], vec![]),
 			obj("Material", 20, "L", "", vec![
 				string("ShadingModel", "Lambert"),
-				props(vec![color("TransparentColor", [1.0; 3]), num("TransparencyFactor", 1.0), num("Opacity", 1.0)]),
+				props(vec![
+					color("TransparentColor", [1.0; 3]),
+					num("TransparencyFactor", 1.0),
+					num("Opacity", 1.0),
+				]),
 			]),
 		],
 		vec![oo(1, 0), oo(2, 1), oo(20, 1)],
@@ -913,7 +992,11 @@ fn pbr_materials() {
 		],
 	);
 	let mesh = load(&nodes);
-	let stingray = mesh.materials.iter().find(|m| m.name == "Stingray").unwrap();
+	let stingray = mesh
+		.materials
+		.iter()
+		.find(|m| m.name == "Stingray")
+		.unwrap();
 	let pbr = stingray.pbr.unwrap();
 	assert_eq!((pbr.metallic, pbr.roughness), (1.0, 0.25));
 	assert!(stingray.diffuse_map.is_some());
@@ -944,7 +1027,10 @@ fn blended(percent: f64, targets: &[(f64, f64)]) -> Mesh {
 	let mut connections = vec![oo(1, 0), oo(2, 1), oo(10, 2), oo(11, 10)];
 	for (k, &(_, dz)) in targets.iter().enumerate() {
 		let id = 100 + k as i64;
-		objects.push(obj("Geometry", id, "shape", "Shape", vec![ints("Indexes", &[2]), floats("Vertices", &[0.0, 0.0, dz])]));
+		objects.push(obj("Geometry", id, "shape", "Shape", vec![
+			ints("Indexes", &[2]),
+			floats("Vertices", &[0.0, 0.0, dz]),
+		]));
 		connections.push(oo(id, 11));
 	}
 	load(&file(vec![], objects, connections))
@@ -1174,13 +1260,21 @@ fn fbx6_ascii_legacy_layout() {
 	assert!(mesh.positions.iter().all(|p| p[2] == 5.0));
 	assert!(mesh.viewpoint.is_none());
 	assert_eq!(mesh.parts.len(), 2);
-	let textured = mesh.materials.iter().find(|m| m.diffuse_map.is_some()).unwrap();
+	let textured = mesh
+		.materials
+		.iter()
+		.find(|m| m.diffuse_map.is_some())
+		.unwrap();
 	assert_eq!(textured.name, "Red");
 	assert_eq!(
 		textured.diffuse_map.as_ref().unwrap().source,
 		MapSource::Files(vec!["brick.jpg".into(), "C:/Maps/brick.jpg".into()])
 	);
-	let plain = mesh.materials.iter().find(|m| m.diffuse_map.is_none()).unwrap();
+	let plain = mesh
+		.materials
+		.iter()
+		.find(|m| m.diffuse_map.is_none())
+		.unwrap();
 	assert_eq!(plain.diffuse, Some([1.0, 0.0, 0.0]));
 	assert_eq!(plain.specular, Some([0.0; 3]));
 	assert!(mesh.uvs.is_some());
@@ -1218,7 +1312,8 @@ fn malformed_and_truncated_input() {
 	}
 	assert!(matches!(parse_bytes(&binary(&[deep], 7400, false)), Err(Error::Malformed(_))));
 	// A corrupt compressed array: the mesh has nothing to draw.
-	let mut corrupt = binary(&single(geometry(2, TRIANGLE.to_vec(), vec![0, 1, -3], vec![])), 7400, true);
+	let mut corrupt =
+		binary(&single(geometry(2, TRIANGLE.to_vec(), vec![0, 1, -3], vec![])), 7400, true);
 	let at = corrupt.windows(8).position(|w| w == b"Vertices").unwrap() + 8 + 13;
 	corrupt[at..at + 4].copy_from_slice(&[0xff; 4]);
 	assert!(matches!(parse_bytes(&corrupt), Err(Error::Empty)));
@@ -1226,7 +1321,15 @@ fn malformed_and_truncated_input() {
 
 #[test]
 fn unknown_property_types_are_skipped() {
-	let mut bytes = binary(&single(geometry(2, TRIANGLE.to_vec(), vec![0, 1, -3], vec![n("Misc", vec![P::I32(7)], vec![])])), 7400, false);
+	let mut bytes = binary(
+		&single(geometry(2, TRIANGLE.to_vec(), vec![0, 1, -3], vec![n(
+			"Misc",
+			vec![P::I32(7)],
+			vec![],
+		)])),
+		7400,
+		false,
+	);
 	let at = bytes.windows(4).position(|w| w == b"Misc").unwrap() + 4;
 	bytes[at] = b'Q';
 	let mesh = parse_bytes(&bytes).unwrap();
@@ -1256,7 +1359,10 @@ fn skinned(at: [f64; 3], bones: &[(f64, f64)], skin: Vec<N>, header: Vec<N>, pos
 	let mut connections = vec![oo(1, 0), oo(2, 1), oo(10, 2)];
 	for (k, &(angle, weight)) in bones.iter().enumerate() {
 		let (bone, cluster) = (50 + k as i64, 20 + k as i64);
-		objects.push(obj("Model", bone, "bone", "LimbNode", vec![props(vec![vec3("Lcl Rotation", [0.0, 0.0, angle])])]));
+		objects
+			.push(obj("Model", bone, "bone", "LimbNode", vec![props(vec![vec3("Lcl Rotation", [
+				0.0, 0.0, angle,
+			])])]));
 		objects.push(obj("Deformer", cluster, "cluster", "Cluster", vec![
 			ints("Indexes", &[1]),
 			floats("Weights", &[weight]),
@@ -1297,9 +1403,10 @@ fn skins_pose_the_mesh_by_their_bones() {
 	// files Maya wrote, where the move applies on top.
 	let moved = skinned([5.0, 0.0, 0.0], &[(90.0, 1.0)], vec![], vec![], true);
 	one(&moved, [0.0, 1.0, 0.0]);
-	let maya = n("SceneInfo", vec![P::Name("SceneInfo", "GlobalInfo".into()), s("UserData")], vec![props(vec![
-		prop("Original|ApplicationName", "KString", vec![s("Maya")]),
-	])]);
+	let maya =
+		n("SceneInfo", vec![P::Name("SceneInfo", "GlobalInfo".into()), s("UserData")], vec![props(
+			vec![prop("Original|ApplicationName", "KString", vec![s("Maya")])],
+		)]);
 	let moved = skinned([5.0, 0.0, 0.0], &[(90.0, 1.0)], vec![], vec![maya], true);
 	one(&moved, [5.0, 1.0, 0.0]);
 	one(&moved, [5.0, 2.0, 0.0]);
@@ -1309,7 +1416,10 @@ fn skins_pose_the_mesh_by_their_bones() {
 fn every_hidden_model_shows_when_nothing_else_would() {
 	let nodes = file(
 		vec![],
-		vec![model(1, "m", vec![num("Visibility", 0.0)]), geometry(2, TRIANGLE.to_vec(), vec![0, 1, -3], vec![])],
+		vec![
+			model(1, "m", vec![num("Visibility", 0.0)]),
+			geometry(2, TRIANGLE.to_vec(), vec![0, 1, -3], vec![]),
+		],
 		vec![oo(1, 0), oo(2, 1)],
 	);
 	assert_eq!(load(&nodes).stats.triangles, 1);
@@ -1327,7 +1437,10 @@ fn blender_blend_shape_weights_are_child_nodes() {
 				n("DeformPercent", vec![P::F(-40.0)], vec![]),
 				floats("FullWeights", &[100.0, 100.0]),
 			]),
-			obj("Geometry", 12, "shape", "Shape", vec![ints("Indexes", &[2]), floats("Vertices", &[0.0, 0.0, 5.0])]),
+			obj("Geometry", 12, "shape", "Shape", vec![
+				ints("Indexes", &[2]),
+				floats("Vertices", &[0.0, 0.0, 5.0]),
+			]),
 		],
 		vec![oo(1, 0), oo(2, 1), oo(10, 2), oo(11, 10), oo(12, 11)],
 	);
@@ -1359,7 +1472,11 @@ fn max_pbr_spec_gloss_material() {
 				prop("3dsMax|main|Specular", "ColorAndAlpha", [1.0, 1.0, 0.0, 1.0].map(P::F).to_vec()),
 				num("3dsMax|main|glossiness", 0.25),
 				int("3dsMax|main|useGlossiness", 1),
-				prop("3dsMax|main|emit_color", "ColorAndAlpha", [1.0, 0.0, 1.0, 1.0].map(P::F).to_vec()),
+				prop(
+					"3dsMax|main|emit_color",
+					"ColorAndAlpha",
+					[1.0, 0.0, 1.0, 1.0].map(P::F).to_vec(),
+				),
 				num("3dsMax|main|bump_map_amt", 0.5),
 				int("3dsMax|settings|normal_flip_green", 1),
 			])]),
@@ -1489,7 +1606,8 @@ fn fbx5_legacy_models_children_and_channels() {
 
 #[test]
 fn damaged_binary_header() {
-	let mut bytes = binary(&single(geometry(2, TRIANGLE.to_vec(), vec![0, 1, -3], vec![])), 7400, false);
+	let mut bytes =
+		binary(&single(geometry(2, TRIANGLE.to_vec(), vec![0, 1, -3], vec![])), 7400, false);
 	bytes[20] = b' ';
 	assert!(matches!(parse_bytes(&bytes), Err(Error::Malformed(_))));
 }

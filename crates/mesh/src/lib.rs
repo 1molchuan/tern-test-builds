@@ -43,8 +43,8 @@ mod zip;
 
 pub use gzip::{MAX_INFLATED, inflate};
 pub use mesh::{
-	AlphaMode, Blend, Bounds, Channel, Files, Inline, Lookup, Map, MapSource, Material, Mesh,
-	Part, Pbr, Pixels, Primitive, Slot, Stats, Viewpoint, Wrap, resolve,
+	AlphaMode, Blend, Bounds, Channel, Files, Inline, Lookup, Map, MapSource, Material, Mesh, Part,
+	Pbr, Pixels, Primitive, Slot, Stats, Viewpoint, Wrap, resolve,
 };
 pub use orbit::{Matrices, Orbit};
 
@@ -162,7 +162,10 @@ impl Format {
 /// Whether a ZIP's first local file header (at the start of `head`) names a
 /// USD layer, as USDZ requires.
 fn usdz_first_entry_is_layer(head: &[u8]) -> bool {
-	let Some(len) = head.get(26..28).map(|b| usize::from(u16::from_le_bytes([b[0], b[1]]))) else {
+	let Some(len) = head
+		.get(26..28)
+		.map(|b| usize::from(u16::from_le_bytes([b[0], b[1]])))
+	else {
 		return false;
 	};
 	let Some(name) = head.get(30..30 + len) else {
@@ -298,9 +301,11 @@ mod tests {
 
 	#[test]
 	fn complete_obj_with_only_comments_is_empty() {
-		let err = parse(Format::Obj, b"# nothing\n# here\n", Input::Complete, &Files::default()).unwrap_err();
+		let err = parse(Format::Obj, b"# nothing\n# here\n", Input::Complete, &Files::default())
+			.unwrap_err();
 		assert!(matches!(err, Error::Empty));
-		let mesh = parse(Format::Obj, b"# nothing\n# here\n", Input::Partial, &Files::default()).unwrap();
+		let mesh =
+			parse(Format::Obj, b"# nothing\n# here\n", Input::Partial, &Files::default()).unwrap();
 		assert!(mesh.is_empty());
 	}
 }

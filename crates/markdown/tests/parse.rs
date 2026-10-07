@@ -616,7 +616,10 @@ fn text_model_formats_are_model_fences() {
 			"{lang}"
 		);
 	}
-	assert_eq!(model("~~~x3dv\nGroup {}\n~~~"), Some(("x3dv".to_owned(), "Group {}".to_owned(), true)));
+	assert_eq!(
+		model("~~~x3dv\nGroup {}\n~~~"),
+		Some(("x3dv".to_owned(), "Group {}".to_owned(), true))
+	);
 	// Binary formats are not written in fences; near names are code.
 	for lang in ["glb", "usdc", "usdz", "fbx", "3ds", "stlx", "gltf2", "usdaa"] {
 		assert_eq!(model(&format!("```{lang}\nx\n```")), None, "{lang}");

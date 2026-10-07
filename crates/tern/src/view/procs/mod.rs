@@ -55,9 +55,9 @@ use stencil_ui::{
 	css::{Length, Property as P},
 	ui,
 };
+use stencil_window::grammar::{Grammar, OnOff};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_window::grammar::{Grammar, OnOff};
 
 use self::table::{Cells, Fill, Row};
 use super::{Tern, menus};

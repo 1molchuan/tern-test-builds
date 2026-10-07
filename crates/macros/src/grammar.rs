@@ -184,7 +184,11 @@ pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
 
 /// Reads a variant's `#[op]`s, forms and fields.
 fn variant(v: &syn::Variant) -> syn::Result<Variant<'_>> {
-	let cfgs = v.attrs.iter().filter(|a| a.path().is_ident("cfg")).collect();
+	let cfgs = v
+		.attrs
+		.iter()
+		.filter(|a| a.path().is_ident("cfg"))
+		.collect();
 	let ops = ops(v)?;
 	if let [Op::Flatten] = ops.as_slice() {
 		let ty = match &v.fields {
@@ -228,7 +232,10 @@ fn ops(v: &syn::Variant) -> syn::Result<Vec<Op>> {
 				if word == "flatten" {
 					Ok(Op::Flatten)
 				} else {
-					Err(syn::Error::new(word.span(), "expected a form (\"glass {opacity}\") or `flatten`"))
+					Err(syn::Error::new(
+						word.span(),
+						"expected a form (\"glass {opacity}\") or `flatten`",
+					))
 				}
 			})
 		})
@@ -315,7 +322,8 @@ fn pattern(lit: &LitStr) -> syn::Result<Vec<Piece>> {
 /// Checks where `{name...}` and `[…]` may go: rest arguments last and outside
 /// groups, groups (other than a one-word flag) with an argument of their own.
 fn check(pieces: &[Piece], lit: &LitStr, top: bool) -> syn::Result<()> {
-	let error = |what: &str| syn::Error::new(lit.span(), format!("{what} in form `{}`", lit.value()));
+	let error =
+		|what: &str| syn::Error::new(lit.span(), format!("{what} in form `{}`", lit.value()));
 	for (i, piece) in pieces.iter().enumerate() {
 		match piece {
 			Piece::Arg { name, rest: true } if !top || i + 1 < pieces.len() => {
@@ -353,7 +361,10 @@ fn bind(v: &syn::Variant, args: Vec<(String, How)>, lit: &LitStr) -> syn::Result
 	let error = |what: String| syn::Error::new(lit.span(), what);
 	let field_name = |name: &str| name.replace('-', "_");
 	for (i, (name, _)) in args.iter().enumerate() {
-		if args[..i].iter().any(|(other, _)| field_name(other) == field_name(name)) {
+		if args[..i]
+			.iter()
+			.any(|(other, _)| field_name(other) == field_name(name))
+		{
 			return Err(error(format!("`{name}` appears twice")));
 		}
 	}
@@ -388,7 +399,8 @@ fn bind(v: &syn::Variant, args: Vec<(String, How)>, lit: &LitStr) -> syn::Result
 			)));
 		},
 	};
-	args.into_iter()
+	args
+		.into_iter()
 		.zip(indices)
 		.map(|((name, how), field)| {
 			let ty = &fields[field].ty;
@@ -434,7 +446,11 @@ fn help(attrs: &[Attribute]) -> String {
 	let mut paragraph = Vec::new();
 	// `split`, not `lines`: a `///` line with nothing after it is an empty
 	// `doc`, which `lines` reads as no line at all.
-	let lines = docs.flat_map(|doc| doc.split('\n').map(|l| l.trim().to_owned()).collect::<Vec<_>>());
+	let lines = docs.flat_map(|doc| {
+		doc.split('\n')
+			.map(|l| l.trim().to_owned())
+			.collect::<Vec<_>>()
+	});
 	for line in lines {
 		if line.is_empty() {
 			if paragraph.is_empty() {
@@ -524,7 +540,11 @@ fn read(v: &Variant<'_>, g: &TokenStream) -> TokenStream {
 				quote!(Self::#ident { #(#values),* })
 			},
 		};
-		let captures = if count == 0 { quote!(_) } else { quote!(captures) };
+		let captures = if count == 0 {
+			quote!(_)
+		} else {
+			quote!(captures)
+		};
 		quote! {
 			if let ::core::option::Option::Some(command) = parse.line(
 				const { &[#pieces] },
@@ -565,7 +585,10 @@ fn spell(v: &Variant<'_>, g: &TokenStream) -> TokenStream {
 		},
 		Fields::Named(named) => {
 			let binds = named.named.iter().enumerate().map(|(field, f)| {
-				let slot = slots.iter().position(|s| s.field == field).unwrap_or_default();
+				let slot = slots
+					.iter()
+					.position(|s| s.field == field)
+					.unwrap_or_default();
 				let (name, var) = (&f.ident, var(slot));
 				quote!(#name: #var)
 			});

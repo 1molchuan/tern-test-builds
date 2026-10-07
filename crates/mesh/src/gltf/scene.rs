@@ -91,25 +91,25 @@ enum Place<'p> {
 /// Builds the mesh from the document.
 pub struct Builder<'a, 'd> {
 	/// The document.
-	root:      &'a Root,
+	root:            &'a Root,
 	/// Its binary data.
-	data:      &'d Data<'a>,
+	data:            &'d Data<'a>,
 	/// Its materials.
-	materials: Materials<'a>,
+	materials:       Materials<'a>,
 	/// Each node's world transform.
-	world:     Vec<DMat4>,
+	world:           Vec<DMat4>,
 	/// Decoded primitives by (mesh, primitive).
-	geometry:  FxHashMap<(usize, usize), Option<Rc<Geometry>>>,
+	geometry:        FxHashMap<(usize, usize), Option<Rc<Geometry>>>,
 	/// Joint matrices by skin.
-	skins:     FxHashMap<usize, Rc<Vec<DMat4>>>,
+	skins:           FxHashMap<usize, Rc<Vec<DMat4>>>,
 	/// Output material by glTF material (None: the default material).
-	slots:     FxHashMap<Option<usize>, usize>,
+	slots:           FxHashMap<Option<usize>, usize>,
 	/// Where model space's origin is in the file's world.
-	origin:    DVec3,
+	origin:          DVec3,
 	/// The mesh being built.
-	mesh:      Mesh,
+	mesh:            Mesh,
 	/// Its index runs.
-	groups:    Groups,
+	groups:          Groups,
 	/// A normal-mapped primitive came without tangents: the build derives
 	/// them all.
 	derive_tangents: bool,
@@ -204,7 +204,12 @@ impl<'a, 'd> Builder<'a, 'd> {
 			if camera.is_none() && node.camera.is_some_and(|c| c < self.root.cameras.len()) {
 				camera = Some(n);
 			}
-			let hidden = hidden || node.extensions.visibility.as_ref().is_some_and(|v| !v.visible);
+			let hidden = hidden
+				|| node
+					.extensions
+					.visibility
+					.as_ref()
+					.is_some_and(|v| !v.visible);
 			if let Some(mesh) = node.mesh.filter(|_| !hidden) {
 				draws.push((Some(n), mesh));
 			}
@@ -222,9 +227,13 @@ impl<'a, 'd> Builder<'a, 'd> {
 		};
 		let gltf_node = node.and_then(|n| root.nodes.get(n));
 		let world = node.map_or(DMat4::IDENTITY, |n| self.world[n]);
-		let weights = gltf_node.and_then(|n| n.weights.as_deref()).unwrap_or(&gltf_mesh.weights);
+		let weights = gltf_node
+			.and_then(|n| n.weights.as_deref())
+			.unwrap_or(&gltf_mesh.weights);
 		let instances = gltf_node.map_or_else(|| vec![DMat4::IDENTITY], |n| self.instances(n));
-		let joints = gltf_node.and_then(|n| n.skin).and_then(|skin| self.joints(skin));
+		let joints = gltf_node
+			.and_then(|n| n.skin)
+			.and_then(|skin| self.joints(skin));
 		for p in 0..gltf_mesh.primitives.len() {
 			let Some(geometry) = self.geometry(index, p) else {
 				continue;
@@ -246,16 +255,26 @@ impl<'a, 'd> Builder<'a, 'd> {
 		let Some(instancing) = &node.extensions.instancing else {
 			return vec![DMat4::IDENTITY];
 		};
-		let read = |name: &str| instancing.attributes.get(name).and_then(|&a| self.data.floats(a));
+		let read = |name: &str| {
+			instancing
+				.attributes
+				.get(name)
+				.and_then(|&a| self.data.floats(a))
+		};
 		let (t, r, s) = (read("TRANSLATION"), read("ROTATION"), read("SCALE"));
-		let count = [&t, &r, &s].iter().filter_map(|v| v.as_ref().map(Values::len)).min();
+		let count = [&t, &r, &s]
+			.iter()
+			.filter_map(|v| v.as_ref().map(Values::len))
+			.min();
 		let Some(count) = count.filter(|&c| c > 0) else {
 			return vec![DMat4::IDENTITY];
 		};
 		(0..count)
 			.map(|i| {
 				let translation = t.as_ref().map_or([0.0; 3], |v| v.get(i, [0.0; 3]));
-				let rotation = r.as_ref().map_or([0.0, 0.0, 0.0, 1.0], |v| v.get(i, [0.0, 0.0, 0.0, 1.0]));
+				let rotation = r
+					.as_ref()
+					.map_or([0.0, 0.0, 0.0, 1.0], |v| v.get(i, [0.0, 0.0, 0.0, 1.0]));
 				let scale = s.as_ref().map_or([1.0; 3], |v| v.get(i, [1.0; 3]));
 				trs(translation, rotation, scale)
 			})
@@ -448,7 +467,10 @@ impl<'a, 'd> Builder<'a, 'd> {
 				},
 				(None, Place::Rigid(_)) => continue,
 			};
-			let world = linear.matrix.transform_point3(DVec3::from(p.map(f64::from))) - origin;
+			let world = linear
+				.matrix
+				.transform_point3(DVec3::from(p.map(f64::from)))
+				- origin;
 			mesh.positions.push(world.as_vec3().to_array());
 			mesh.normals.push(n.map_or([0.0; 3], |n| linear.normal(n)));
 			if let Some(t) = t {
@@ -461,7 +483,11 @@ impl<'a, 'd> Builder<'a, 'd> {
 					for &(w, target) in &morphs {
 						add(&mut uv, target.uvs[set].as_ref(), i, w);
 					}
-					let uvs = if set == 0 { &mut mesh.uvs } else { &mut mesh.uvs1 };
+					let uvs = if set == 0 {
+						&mut mesh.uvs
+					} else {
+						&mut mesh.uvs1
+					};
 					slot(uvs, start + i, [0.0; 2]).push([uv[0], 1.0 - uv[1]]);
 				}
 			}
@@ -472,8 +498,12 @@ impl<'a, 'd> Builder<'a, 'd> {
 				}
 				let srgb = |v: f32| (linear_to_srgb(v.clamp(0.0, 1.0)) * 255.0).round() as u8;
 				let alpha = (c[3].clamp(0.0, 1.0) * 255.0).round() as u8;
-				slot(&mut mesh.colors, start + i, Rgba8([255; 4]))
-					.push(Rgba8([srgb(c[0]), srgb(c[1]), srgb(c[2]), alpha]));
+				slot(&mut mesh.colors, start + i, Rgba8([255; 4])).push(Rgba8([
+					srgb(c[0]),
+					srgb(c[1]),
+					srgb(c[2]),
+					alpha,
+				]));
 			}
 		}
 		let mapped = g.uvs.iter().any(Option::is_some);
@@ -490,7 +520,8 @@ impl<'a, 'd> Builder<'a, 'd> {
 				let mirrored = rigid.as_ref().map(|r| r.mirrored);
 				for tri in g.indices.as_chunks::<3>().0 {
 					let [a, b, c] = tri.map(|i| i + base);
-					let flip = mirrored.unwrap_or_else(|| flips.get(tri[0] as usize).copied().unwrap_or(false));
+					let flip =
+						mirrored.unwrap_or_else(|| flips.get(tri[0] as usize).copied().unwrap_or(false));
 					target.extend(if flip { [a, c, b] } else { [a, b, c] });
 				}
 				stats.triangles += g.indices.len() / 3;
@@ -515,18 +546,24 @@ impl<'a, 'd> Builder<'a, 'd> {
 		let direction = world.transform_vector3(DVec3::NEG_Z).normalize_or_zero();
 		let up = world.transform_vector3(DVec3::Y).normalize_or_zero();
 		let viewpoint = |position: DVec3, fov: f32| Viewpoint {
-			position:  position.as_vec3().to_array(),
+			position: position.as_vec3().to_array(),
 			direction: direction.as_vec3().to_array(),
-			up:        up.as_vec3().to_array(),
+			up: up.as_vec3().to_array(),
 			fov,
 			ortho: None,
 		};
-		if let Some(o) = camera.orthographic.as_ref().filter(|_| camera.kind != "perspective") {
+		if let Some(o) = camera
+			.orthographic
+			.as_ref()
+			.filter(|_| camera.kind != "perspective")
+		{
 			// No orthographic lens: a narrow perspective whose view, at the
 			// depth of the bounds' center, spans the camera's extent.
 			let half = f64::from(o.xmag.abs().min(o.ymag.abs()));
 			let depth = bounds.map_or(0.0, |b| {
-				(DVec3::from(b.center().map(f64::from)) - position).dot(direction).max(0.0)
+				(DVec3::from(b.center().map(f64::from)) - position)
+					.dot(direction)
+					.max(0.0)
 			});
 			let back = half / f64::from(ORTHOGRAPHIC_FOV * 0.5).tan();
 			let eye = position + direction * (depth - back);
@@ -535,7 +572,9 @@ impl<'a, 'd> Builder<'a, 'd> {
 		let p = camera.perspective.as_ref()?;
 		// The viewpoint's field of view spans the narrower axis.
 		let fov = match p.aspect_ratio {
-			Some(aspect) if aspect > 0.0 && aspect < 1.0 => 2.0 * ((p.yfov * 0.5).tan() * aspect).atan(),
+			Some(aspect) if aspect > 0.0 && aspect < 1.0 => {
+				2.0 * ((p.yfov * 0.5).tan() * aspect).atan()
+			},
 			_ => p.yfov,
 		};
 		Some(viewpoint(position, fov))
@@ -559,18 +598,26 @@ impl Linear {
 	fn new(matrix: DMat4) -> Self {
 		let basis = DMat3::from_mat4(matrix);
 		let det = basis.determinant();
-		let normal = if det == 0.0 { DMat3::ZERO } else { basis.inverse().transpose() };
+		let normal = if det == 0.0 {
+			DMat3::ZERO
+		} else {
+			basis.inverse().transpose()
+		};
 		Self { matrix, basis, normal, mirrored: det < 0.0 }
 	}
 
 	/// Normal `n` placed, unit length (zero stays zero: flat).
 	fn normal(&self, n: [f32; 3]) -> [f32; 3] {
-		(self.normal * DVec3::from(n.map(f64::from))).normalize_or_zero().as_vec3().to_array()
+		(self.normal * DVec3::from(n.map(f64::from)))
+			.normalize_or_zero()
+			.as_vec3()
+			.to_array()
 	}
 
 	/// Tangent `t` placed: direction unit, handedness flipped by mirrors.
 	fn tangent(&self, t: [f32; 4]) -> [f32; 4] {
-		let along = (self.basis * DVec3::new(t[0].into(), t[1].into(), t[2].into())).normalize_or_zero();
+		let along =
+			(self.basis * DVec3::new(t[0].into(), t[1].into(), t[2].into())).normalize_or_zero();
 		let w = if t[3] < 0.0 { -1.0 } else { 1.0 };
 		let w = if self.mirrored { -w } else { w };
 		[along.x as f32, along.y as f32, along.z as f32, w]
@@ -682,7 +729,14 @@ fn assemble(mode: u32, raw: &[u32], count: usize) -> Option<(Primitive, Vec<u32>
 			for (i, w) in raw.windows(3).enumerate() {
 				// Every other triangle swaps its last two corners to keep
 				// the winding.
-				triangle(&mut out, if i % 2 == 0 { [w[0], w[1], w[2]] } else { [w[0], w[2], w[1]] });
+				triangle(
+					&mut out,
+					if i % 2 == 0 {
+						[w[0], w[1], w[2]]
+					} else {
+						[w[0], w[2], w[1]]
+					},
+				);
 			}
 			Primitive::Triangles
 		},
@@ -733,7 +787,10 @@ fn world_matrices(nodes: &[json::Node]) -> Vec<DMat4> {
 			}
 		}
 	}
-	world.into_iter().map(|m| m.unwrap_or(DMat4::IDENTITY)).collect()
+	world
+		.into_iter()
+		.map(|m| m.unwrap_or(DMat4::IDENTITY))
+		.collect()
 }
 
 /// A node's local transform: `matrix`, else translation × rotation ×
@@ -753,7 +810,11 @@ fn local(node: &json::Node) -> DMat4 {
 /// Translation × rotation (quaternion x, y, z, w; normalized) × scale.
 fn trs(t: [f32; 3], r: [f32; 4], s: [f32; 3]) -> DMat4 {
 	let q = DVec4::from(r.map(f64::from));
-	let q = if q.length_squared() > 0.0 { DQuat::from_vec4(q).normalize() } else { DQuat::IDENTITY };
+	let q = if q.length_squared() > 0.0 {
+		DQuat::from_vec4(q).normalize()
+	} else {
+		DQuat::IDENTITY
+	};
 	DMat4::from_scale_rotation_translation(
 		DVec3::from(s.map(f64::from)),
 		q,

@@ -1,7 +1,8 @@
 //! Model fences: the text models an assistant writes in ```` ```obj ````,
-//! ```` ```ply ````, ```` ```wrl ````/```` ```x3dv ```` (VRML), ```` ```stl ````
-//! (ASCII STL), ```` ```gltf ```` (glTF JSON) and ```` ```usda ````/```` ```usd ````
-//! (USD text) fences, drawn as 3D figures in place of their source (kit
+//! ```` ```ply ````, ```` ```wrl ````/```` ```x3dv ```` (VRML), ```` ```stl
+//! ````
+//! (ASCII STL), ```` ```gltf ```` (glTF JSON) and ```` ```usda ````/```` ```usd
+//! ```` (USD text) fences, drawn as 3D figures in place of their source (kit
 //! markdown's `figure.m3d`). Images the source embeds (VRML `PixelTexture`,
 //! glTF `data:` URI images) texture the model, decoded on the worker; a fence
 //! loads no files, so maps naming image files leave their materials
@@ -21,9 +22,9 @@
 //! - Finished: a fence is decided once per source (cached by hash): one that
 //!   does not parse, or holds no geometry, is code; one that does shows the
 //!   model parsed for that decision, never parsed again — except that a model
-//!   carrying encoded images is decided without them and then parsed once
-//!   more on the worker to decode them, its textured model replacing the
-//!   decided one.
+//!   carrying encoded images is decided without them and then parsed once more
+//!   on the worker to decode them, its textured model replacing the decided
+//!   one.
 //! - Results land in the fence's state; a UI timer polling while a job is in
 //!   flight shows them on the stage and in the header's facts.
 //!   [`settle_models`] waits for pending jobs (offscreen captures): run the
@@ -133,34 +134,34 @@ fn decoded(mesh: &Mesh) -> Textures {
 /// One fence's state, kept across rebuilds.
 pub struct State {
 	/// The fence text it was last built from.
-	text:    String,
+	text:      String,
 	/// Its hash with the format: the key of what it shows.
-	key:     u64,
+	key:       u64,
 	/// The fence's format.
-	format:  Format,
+	format:    Format,
 	/// The fence is still being written.
-	partial: bool,
+	partial:   bool,
 	/// The finished model shown lacks the encoded images it carries: the
 	/// worker decodes them.
 	undecoded: bool,
 	/// The stage drawing it.
-	stage:   ModelStage,
+	stage:     ModelStage,
 	/// The header's `span.m3d-facts`.
-	facts:   Option<NodeId>,
+	facts:     Option<NodeId>,
 	/// Key of the source whose model is shown.
-	shown:   Option<u64>,
+	shown:     Option<u64>,
 	/// What the shown model holds.
-	stats:   Stats,
+	stats:     Stats,
 	/// Id of the job in flight.
-	flying:  Option<u64>,
+	flying:    Option<u64>,
 	/// The model a finished job built, not shown yet, and its source's key.
-	landed:  Option<(u64, Shape)>,
+	landed:    Option<(u64, Shape)>,
 	/// Key of the last source sent (not sent again).
-	tried:   Option<u64>,
+	tried:     Option<u64>,
 	/// When the last job was sent (document ms).
-	sent:    f64,
+	sent:      f64,
 	/// A poll timer is scheduled.
-	polling: bool,
+	polling:   bool,
 }
 
 impl State {
