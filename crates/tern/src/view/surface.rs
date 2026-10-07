@@ -9,10 +9,16 @@
 //! surface (overlays included) over the whole pane, hiding the inline one
 //! until it closes. Every frame the views diff the documents (cheap when
 //! nothing changed) with the frame's other writes ([`tick`], [`sync`]);
-//! once the frame is laid out the grid fits its element and lays the
-//! blocks out from their measured heights, and the views fit to the part
-//! of their blocks it then shows ([`fit`]: a frame with nothing moving
-//! lays out once). Every drawn frame is acknowledged to the program
+//! once the frame is laid out one coordinated pass settles the pane
+//! ([`fit`]): the views materialize what their blocks show, layout measures
+//! it, the grid places the view on the held reading position (the content
+//! the user scrolled to, clamped while the blocks are too short for it)
+//! and the views fit again, until nothing moves; only then does the grid
+//! commit the position it settled on as the reading position
+//! (`stencil_termview::Grid::commit`). A frame with nothing moving lays
+//! out once; one still settling after its rounds goes on next frame
+//! without committing, so geometry in passing never becomes what the user
+//! reads. Every drawn frame is acknowledged to the program
 //! (`ack`, flow control in `docs/src/protocol/operations.md`).
 //! What the pane does to the program's view of it is reported as events:
 //! `resize` when the columns or cell change, `visible` when the pane is
@@ -867,9 +873,13 @@ pub fn sync<A: stencil_ui::HasUi>(
 /// Fits its grid to its element (`live`: its program still runs; an
 /// exited one's transcript keeps its size), draws it again when that or
 /// its blocks' heights moved, fits the views to the part of their blocks
-/// it then shows (drawing again while their fits move what it lays out),
-/// puts the IME field at a surface caret and acknowledges what the pane
-/// shows; asks for the window go to `asks`.
+/// it then shows (drawing again while their fits move what it lays out:
+/// materialize, lay out and measure, place the view on its held anchor),
+/// and once nothing moves commits where the view settled as the reading
+/// position (`stencil_termview::Grid::commit`); a pass that ran out of
+/// rounds asks for the next frame instead and keeps the held position. It
+/// then puts the IME field at a surface caret and acknowledges what the
+/// pane shows; asks for the window go to `asks`.
 #[expect(clippy::too_many_arguments, reason = "a pane's parts, borrowed apart")]
 pub fn fit<A: stencil_ui::HasUi>(
 	ui: &mut Ui<A>,
@@ -896,18 +906,24 @@ pub fn fit<A: stencil_ui::HasUi>(
 	}
 	let mut draw = views.fit(ui, grid, term, cx, pane, false);
 	let mut rounds = 0;
+	let mut settled = true;
 	while !grid.laid_out(ui) || draw {
 		// Still settling after the rounds (a long transcript's windows
 		// measuring what they mounted): the next frame goes on from here
-		// rather than leaving the view drawn on heights already gone.
+		// rather than leaving the view drawn on heights already gone, and
+		// the reading position stays the one held.
 		if rounds == DRAW_ROUNDS {
 			let now = ui.now;
 			ui.wake_at(now);
+			settled = false;
 			break;
 		}
 		rounds += 1;
 		grid.draw(ui, term);
 		draw = views.fit(ui, grid, term, cx, pane, true);
+	}
+	if settled {
+		grid.commit(ui);
 	}
 	views.place_caret(ui, grid, term);
 	views.after_draw(ui, grid, term, pane.id, cx, asks);
@@ -916,7 +932,9 @@ pub fn fit<A: stencil_ui::HasUi>(
 
 /// Refreshes a hidden primary at its real, temporarily laid-out geometry.
 /// Unlike `fit`, this never resizes the terminal, moves its input field,
-/// consumes view outputs or sends visibility/viewport events.
+/// consumes view outputs, sends visibility/viewport events or commits the
+/// reading position (`Grid::commit`): the pane is shown again on the
+/// content it was held on.
 pub fn refresh_hidden<A: stencil_ui::HasUi>(
 	ui: &mut Ui<A>,
 	grid: &mut Grid,

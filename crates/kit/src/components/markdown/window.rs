@@ -305,6 +305,32 @@ impl Pick {
 	}
 }
 
+/// What a windowed Markdown view measured of its sections, by their text.
+///
+/// Taken from a view a host lets go of ([`super::MarkdownHandle::measures`]),
+/// it starts each section of the view mounted again from it
+/// ([`super::MarkdownView::measures`]) at the extents that section was laid
+/// out at, not at estimates.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Measures {
+	/// Each section's measurements, in order.
+	sections:  Vec<Taken>,
+	/// A code line's measured height (px).
+	code_line: Option<f32>,
+}
+
+/// One section's measurements in [`Measures`].
+#[derive(Clone, Debug, PartialEq)]
+struct Taken {
+	/// Its text's hash.
+	text:     u64,
+	measured: Option<(f32, f32)>,
+	seen:     Option<(f32, f32)>,
+	heights:  BTreeMap<usize, f32>,
+	unit:     f32,
+	width:    f32,
+}
+
 /// Prepared structure and only the mounted rows' measured corrections.
 #[derive(Default)]
 pub(super) struct Prepared {
@@ -415,6 +441,65 @@ impl Prepared {
 			probe:     None,
 			exact:     false,
 			reached:   None,
+		}
+	}
+
+	/// What the sections of `source` measured ([`Measures`]).
+	pub(super) fn measures(&self, source: &str) -> Measures {
+		use std::hash::BuildHasher as _;
+		let hasher = rustc_hash::FxBuildHasher;
+		Measures {
+			sections:  self
+				.sections
+				.iter()
+				.map(|s| Taken {
+					text:     hasher.hash_one(&source[s.source.clone()]),
+					measured: s.measured,
+					seen:     s.seen,
+					heights:  s.heights.clone(),
+					unit:     s.unit,
+					width:    s.width,
+				})
+				.collect(),
+			code_line: self.code_line,
+		}
+	}
+
+	/// Starts the sections of `source` from what an earlier view of it
+	/// measured: each section takes the measurements of the one with the
+	/// same text, at the same place first.
+	pub(super) fn restore(&mut self, source: &str, measures: &Measures) {
+		use std::hash::BuildHasher as _;
+		let hasher = rustc_hash::FxBuildHasher;
+		let mut taken = vec![false; measures.sections.len()];
+		for (index, section) in self.sections.iter_mut().enumerate() {
+			let text = hasher.hash_one(&source[section.source.clone()]);
+			let found = measures
+				.sections
+				.get(index)
+				.filter(|m| m.text == text && !taken[index])
+				.map(|_| index)
+				.or_else(|| {
+					(0..measures.sections.len())
+						.find(|&i| measures.sections[i].text == text && !taken[i])
+				});
+			let Some(at) = found else {
+				continue;
+			};
+			taken[at] = true;
+			let m = &measures.sections[at];
+			section.measured = m.measured;
+			section.seen = m.seen;
+			section.heights.clone_from(&m.heights);
+			section.unit = m.unit;
+			section.width = m.width;
+		}
+		if let Some(line) = measures.code_line {
+			self.code_line = Some(line);
+			for section in self.sections.iter_mut().filter(|s| s.code) {
+				section.line = line;
+				section.height = CODE_HEAD + section.rows.len() as f32 * line + 38.0;
+			}
 		}
 	}
 

@@ -171,6 +171,20 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 }
 
+/// Records the items `node`'s window has mounted as laid out; true when an
+/// extent moved, so its window is picked again ([`fit`]).
+///
+/// Covers a nested column's children, Markdown chunks and wrapped code
+/// lines, in every fit pass whatever else is due.
+pub fn measure<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) -> bool {
+	match node.kind() {
+		Kind::Col => crate::flow::measure(cx, m),
+		Kind::Md => md::measure(cx, m),
+		Kind::Code => code::measure(cx, m),
+		_ => false,
+	}
+}
+
 /// Updates output windows and caret scrolling after the level's fits are laid
 /// out.
 pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
@@ -192,11 +206,12 @@ pub fn unmount<A: 'static>(
 	ui: &mut Ui<A>,
 	st: &mut crate::view::State,
 	id: Option<&str>,
-	m: &Mounted,
+	m: &mut Mounted,
 ) {
 	match m.kind {
-		Kind::Col => crate::flow::unmount(ui, m),
+		Kind::Col => crate::flow::unmount(ui, st, id, m),
 		Kind::Md => md::unmount(ui, st, id, m),
+		Kind::Code => code::unmount(st, id, m),
 		Kind::Image => media::unmount(ui, st, m),
 		_ => {},
 	}

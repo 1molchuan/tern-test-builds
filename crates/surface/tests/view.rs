@@ -4999,6 +4999,70 @@ fn svg_transcripts_keep_their_height_when_remounted_and_resized() {
 }
 
 #[test]
+fn nested_windows_keep_their_geometry_through_remounts_and_resizes() {
+	// Children far taller than their one-line estimates: what a window
+	// mounted is laid out once and must stay where it was however often the
+	// column is unmounted, mounted again or rewrapped.
+	let mut pane = Pane::new();
+	pane.still = true;
+	pane
+		.app
+		.ui
+		.add_sheet("tall.css", "[data-role=tall]{height:300px;margin:0}");
+	let kids: Vec<Value> = (0..120)
+		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("child {i}"), "role": "tall"}}))
+		.collect();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "reply", "k": "col", "p": {"role": "omp.assistant"}, "c": kids},
+	]}]]));
+	let geometry = |pane: &mut Pane| {
+		pane.app.ui.flush();
+		let reply = pane.el("reply").expect("the column is mounted");
+		let t60 = pane.el("t60").expect("the read child is mounted");
+		(pane.app.ui.offset_in(t60, reply)[1], pane.app.ui.box_size(reply)[1])
+	};
+	// Read down to the middle the way a host scrolls: the window mounts and
+	// measures the children on the way.
+	let view = 400.0;
+	let mut top = 0.0;
+	for _ in 0..200 {
+		if pane.el("t60").is_some() {
+			break;
+		}
+		top += view;
+		pane.sync(Some((top, top + view)));
+	}
+	for _ in 0..3 {
+		let at = {
+			let (offset, _) = geometry(&mut pane);
+			offset
+		};
+		pane.sync(Some((at, at + view)));
+	}
+	let (offset, height) = geometry(&mut pane);
+	let same = |pane: &mut Pane, why: &str| {
+		let (o, h) = geometry(pane);
+		assert!(
+			(o - offset).abs() < 0.5 && (h - height).abs() < 0.5,
+			"{why}: t60 at {o} of {h}, was {offset} of {height}"
+		);
+	};
+	// Hidden (the tab out of sight) and shown again at the same place.
+	sync_data_cold(&mut pane, Viewport::Hidden);
+	assert!(pane.el("reply").is_none(), "hidden, the column is unmounted");
+	for _ in 0..3 {
+		pane.sync(Some((offset, offset + view)));
+	}
+	same(&mut pane, "a remount moves nothing");
+	// A narrower pane: the children's heights are fixed, so nothing moves.
+	pane.app.ui.set_viewport(700.0, 600.0, 1.0);
+	for _ in 0..3 {
+		pane.sync(Some((offset, offset + view)));
+	}
+	same(&mut pane, "a reflow moves nothing");
+}
+
+#[test]
 fn run_is_offered_on_settled_shell_code_in_main_while_the_host_runs_code() {
 	let text = "Stop it:\n\n```sh\npkill -P 99151\n```\n\n```rust\nfn main() {}\n```\n";
 	let mut off = Pane::new();

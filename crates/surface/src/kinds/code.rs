@@ -44,7 +44,7 @@ use stencil_icons::Icon;
 use stencil_kit::highlight::{Grammar, Job, Spans};
 use stencil_term::Node;
 use stencil_ui::{
-	HasUi, InlineStyle, NodeId, Tag, Ui,
+	Extents, HasUi, InlineStyle, NodeId, Tag, Ui,
 	css::{Length, Property as P},
 };
 
@@ -52,8 +52,7 @@ use crate::{
 	kinds::chips,
 	props::Props,
 	tokens::TONES,
-	view::{Cx, FitWhen, Mounted, Pass, State},
-	virtualize::Window,
+	view::{Cx, FitWhen, Mounted, Pass, Retained, State},
 };
 
 /// Lines past which a code block virtualizes.
@@ -364,9 +363,11 @@ struct CodeState {
 	first_paint: Option<u64>,
 	/// An explicit find target kept materialized until the match is cleared.
 	hit_line:    Option<usize>,
-	/// Wrapped source lines have variable heights, including unmounted
-	/// estimates.
-	heights:     Window,
+	/// Wrapped source lines' extents by index, stamped with each line's
+	/// revision: laid out whenever mounted ([`measure`]), else estimated
+	/// from its characters, and kept while the node is unmounted
+	/// ([`Retained::Code`]).
+	heights:     Extents<usize>,
 	/// Wrapping and geometry used by the estimates.
 	wrap:        bool,
 	geometry:    (f32, f32, f32),
@@ -452,25 +453,59 @@ impl CodeState {
 		true
 	}
 
-	/// Estimates wrapped line extents from shared source; fitting replaces
-	/// visible estimates.
+	/// Records the mounted lines as laid out; true when an extent moved.
+	fn measure<A: 'static>(&mut self, ui: &Ui<A>) -> bool {
+		let mut moved = false;
+		for row in &self.rows {
+			if ui.contains(row.el) && ui.node(row.el).layout.has_box {
+				moved |= self
+					.heights
+					.record_at(row.index, ui.box_size(row.el)[1], 0.0);
+			}
+		}
+		moved
+	}
+
+	/// Brings the wrapped lines' extents up to the text and `width`: a line
+	/// keeps its laid-out extent until laid out again; one never laid out is
+	/// estimated from its characters at the width.
 	fn reflow(&mut self, width: f32, cell: f32, line: f32, changed: bool) {
 		let geometry = (width, cell, line);
 		if !changed && self.geometry == geometry {
 			return;
 		}
+		let rewrapped = self.geometry != geometry;
 		self.geometry = geometry;
-		self.heights.resize(self.lines.len());
+		if rewrapped {
+			self.heights.invalidate();
+		}
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "columns")]
 		let cols = (width / cell.max(1.0)).floor().max(1.0) as usize;
-		for (index, range) in self.ranges.iter().enumerate() {
-			let rows = self.text[range.clone()]
+		let (text, ranges) = (&self.text, &self.ranges);
+		let estimate = |index: usize| {
+			let rows = text[ranges[index].clone()]
 				.chars()
 				.count()
 				.div_ceil(cols)
 				.max(1);
 			#[expect(clippy::cast_precision_loss, reason = "wrapped row counts")]
-			self.heights.set(index, rows as f32 * line);
+			let px = rows as f32 * line;
+			px
+		};
+		self.heights.sync(
+			self
+				.lines
+				.iter()
+				.enumerate()
+				.map(|(index, l)| (index, l.rev)),
+			|index, _| estimate(index),
+		);
+		if rewrapped {
+			for index in 0..self.lines.len() {
+				if !self.heights.measured(index) {
+					self.heights.set_estimate_at(index, estimate(index));
+				}
+			}
 		}
 	}
 
@@ -625,8 +660,20 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let p = Props(node.props());
 	let el = m.el;
 	let bounds = cx.visible_part(el);
+	let kept = match pass
+		.first
+		.then(|| cx.st.retained.remove(node.id()))
+		.flatten()
+	{
+		Some(Retained::Code(heights)) => Some(heights),
+		_ => None,
+	};
 	let ui = &mut *cx.ui;
 	let s = m.state::<CodeState>();
+	if let Some(heights) = kept {
+		// Mounted again: from what its lines measured before.
+		s.heights = heights;
+	}
 	let dom = *s.dom.get_or_insert_with(|| build(ui, el));
 	let path = p.str("path").filter(|x| !x.is_empty());
 	if s.path.as_deref() != path {
@@ -700,6 +747,28 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 }
 
+/// Records a wrapped block's mounted lines as laid out; true when an extent
+/// moved.
+pub fn measure<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) -> bool {
+	let s = m.state::<CodeState>();
+	s.virt && s.wrap && s.measure(cx.ui)
+}
+
+/// Keeps the wrapped lines' extents of node `id` (still in the document)
+/// for its next mount.
+pub fn unmount(st: &mut State, id: Option<&str>, m: &mut Mounted) {
+	if let Some(id) = id
+		&& let Some(s) = m
+			.state
+			.as_mut()
+			.and_then(|state| state.downcast_mut::<CodeState>())
+		&& s.wrap
+	{
+		let heights = std::mem::take(&mut s.heights);
+		st.retained.insert(id.to_owned(), Retained::Code(heights));
+	}
+}
+
 /// Moves a virtual block's window to the viewport (plus [`OVERSCAN`]).
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let el = m.el;
@@ -714,9 +783,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let bounds = cx.visible_part(el);
 	let window = if s.wrap {
 		s.reflow(cx.ui.client_size(dom.lines)[0], cx.env.cell.0, cx.st.line, false);
-		for row in &s.rows {
-			s.heights.set(row.index, cx.ui.box_size(row.el)[1]);
-		}
+		s.measure(cx.ui);
 		bounds.map_or(0..n, |(top, bottom)| {
 			s.heights
 				.slice((top - off, bottom - off), if prefetch { cx.st.line * 40.0 } else { 0.0 })

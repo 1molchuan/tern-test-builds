@@ -83,6 +83,7 @@ use stencil_ui::{
 	css::{Length, Property as P, Value},
 	gfx,
 };
+pub use window::Measures;
 
 use crate::{
 	Button, DiagramFit, DiagramHandle, DiagramView,
@@ -446,6 +447,8 @@ pub struct MarkdownView<A: 'static> {
 	defs:       Rc<Definitions>,
 	/// A finite interval in document-local CSS px; absent for full captures.
 	window:     Option<Range<f32>>,
+	/// What an earlier view of the same source measured.
+	measures:   Option<Measures>,
 }
 
 impl<A: 'static> Default for MarkdownView<A> {
@@ -457,6 +460,7 @@ impl<A: 'static> Default for MarkdownView<A> {
 			streaming:  false,
 			defs:       Rc::default(),
 			window:     None,
+			measures:   None,
 		}
 	}
 }
@@ -467,6 +471,16 @@ impl<A: 'static> MarkdownView<A> {
 	#[must_use]
 	pub fn window(mut self, window: Range<f32>) -> Self {
 		self.window = Some(window);
+		self
+	}
+
+	/// Starts a windowed view from what an earlier one measured
+	/// ([`MarkdownHandle::measures`]): its sections keep the extents they
+	/// were laid out at instead of standing in by estimates, so a view
+	/// mounted again is as tall, and its content where it was.
+	#[must_use]
+	pub fn measures(mut self, measures: Measures) -> Self {
+		self.measures = Some(measures);
 		self
 	}
 
@@ -604,6 +618,15 @@ pub struct MarkdownHandle<A: 'static> {
 impl<A: 'static> Handle for MarkdownHandle<A> {
 	fn root(&self) -> NodeId {
 		self.root
+	}
+}
+
+impl<A: 'static> MarkdownHandle<A> {
+	/// What the view has measured of its content, for the view that mounts
+	/// it again after a host lets this one go ([`MarkdownView::measures`]).
+	#[must_use]
+	pub fn measures(&self) -> Measures {
+		self.prepared.measures(&self.source)
 	}
 }
 
@@ -806,7 +829,11 @@ impl<A: HasUi> Component<A> for MarkdownView<A> {
 		ui.append(parent, root);
 		let source: Arc<str> = Arc::from(self.source);
 		let prepared = if self.window.is_some() {
-			window::Prepared::new(&source, self.streaming)
+			let mut prepared = window::Prepared::new(&source, self.streaming);
+			if let Some(measures) = &self.measures {
+				prepared.restore(&source, measures);
+			}
+			prepared
 		} else {
 			window::Prepared::default()
 		};

@@ -64,6 +64,7 @@ mod atom;
 pub mod callbacks;
 mod component;
 pub mod effect;
+mod extents;
 pub mod follow;
 mod frame;
 pub mod glyph_effect;
@@ -83,6 +84,7 @@ pub use atom::Atom;
 pub use callbacks::{HasUi, TimerId, run_callbacks};
 pub use component::{Child, Component, Fragment, Handle, IntoChild};
 pub use effect::Effect;
+pub use extents::{Extents, Slice};
 pub use frame::{FlushTimes, WorkTrace};
 pub use input::{
 	AccessibleText, BeforeInput, CaretAnimation, Cursor, DragData, DragOps, DropOp, EditCommand,

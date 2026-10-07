@@ -71,7 +71,6 @@ pub mod text;
 pub mod thoughts;
 pub mod tokens;
 pub mod view;
-mod virtualize;
 
 pub use self::{
 	kinds::{

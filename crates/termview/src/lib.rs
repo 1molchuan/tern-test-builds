@@ -103,7 +103,12 @@
 //! and how far into it ([`Spot`] on the [`Ruler`] the view publishes,
 //! [`Grid::set_ruler`]), so children settling to their heights, a reflow or
 //! the view remounting its window never move what it shows, and at the end
-//! the view stays tail-locked above the dock. A focused surface editor's caret
+//! the view stays tail-locked above the dock. That hold is the reading
+//! position: only the user's scrolling takes it, or [`Grid::commit`] once the
+//! host's frame converged; a draw places the view by it and never takes it
+//! again from geometry still settling, so a block shrinking for a moment (its
+//! children estimated, its view remounting) clamps the view without losing
+//! what it was showing. A focused surface editor's caret
 //! takes the IME field ([`Grid::set_caret`]); keys go to the program as
 //! always, and a plain Return in the dock's editor (sending, in a chat)
 //! tail-locks the view again. The scrollbar's track ends above the dock, or
@@ -630,8 +635,14 @@ pub struct Grid {
 	/// ([`Grid::set_bar_end`]).
 	bar_end:       BarEnd,
 	/// Where the viewport's top is held inside the block it falls in, which
-	/// places the viewport from layout to layout.
+	/// places the viewport from layout to layout: the reading position,
+	/// taken by the user's scrolling ([`Grid::place`]) or [`Grid::commit`],
+	/// never again by a layout.
 	spot:          Option<Hold>,
+	/// The last layout cut the position it wanted short at the content's
+	/// ends (the held content below what is laid out): the hold stays for
+	/// when the content is tall enough again.
+	clamped:       bool,
 	/// The focused surface editor's caret in the cells' own px (from
 	/// `.tv-rows`' origin, before transforms, whole): the IME field follows
 	/// it instead of the terminal cursor.
@@ -675,7 +686,9 @@ struct Hold {
 	/// The element at the spot as last laid out: places it to the pixel
 	/// while content inside the spot's child settles.
 	anchor: Option<Anchor>,
-	/// How far into the block the viewport's top was when taken (px).
+	/// How far into the block the last layout placed the held content at
+	/// the viewport's top (px; as taken until then, before any clamp): where
+	/// [`Grid::laid_out`] expects the anchor still.
 	at:     f64,
 }
 
@@ -1225,8 +1238,8 @@ impl Grid {
 	}
 
 	/// Whether the element the viewport's top is anchored on is where the
-	/// last draw left it: content settling above it inside its block can
-	/// move it without changing the block's height.
+	/// last draw placed it (clamped or not): content settling above it
+	/// inside its block can move it without changing the block's height.
 	fn anchor_held<A: 'static>(&self, ui: &Ui<A>) -> bool {
 		let Some(hold) = self.spot.filter(|_| !self.pos.follow) else {
 			return true;
@@ -1452,6 +1465,7 @@ impl Grid {
 		self.grab = None;
 		self.pos = Pos::default();
 		self.spot = None;
+		self.clamped = false;
 		self.frame.borrow_mut().tops.clear();
 		self.bars.hide(ui);
 		ui.add_class(self.cursor, "gone");
@@ -1863,10 +1877,12 @@ impl Grid {
 	/// how far into it, which children settling to new heights leave on the
 	/// same content).
 	///
-	/// Sizes are read as last laid out: with style or layout pending the
-	/// clamp to the content may cut the spot's place short, so it is taken
-	/// again only once [`Grid::laid_out`] has the grid drawn on the flushed
-	/// layout.
+	/// Sizes are read as last laid out, and may be passing (style or layout
+	/// pending, children estimated, a view remounting): the clamp to the
+	/// content may cut the spot's place short. The hold stays as it is,
+	/// only where it was placed recorded; the user's scrolling or
+	/// [`Grid::commit`] takes it again. A view without one takes it here
+	/// once it reads in a block on a current layout, unclamped.
 	fn lay_out<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, m: Metrics) {
 		let screen = term.screen();
 		let was_pixels = self.pixels;
@@ -2000,7 +2016,7 @@ impl Grid {
 		}
 		let mut top = self.pos.lead - back;
 		if !self.pos.follow
-			&& let Some(hold) = self.spot
+			&& let Some(hold) = &mut self.spot
 			&& let Some(&(row, _)) = self.anchors.iter().find(|&&(_, k)| k == hold.key)
 			&& let Some(block) = self.blocks.iter().find(|b| b.key == hold.key)
 		{
@@ -2016,12 +2032,17 @@ impl Grid {
 				.and_then(|a| a.top(ui, block.el));
 			if let Some(y) = anchored.or_else(|| block.ruler.y(hold.spot)) {
 				self.pos.px = y;
+				hold.at = y;
 			}
 		}
 		let s = if self.pos.follow {
+			self.clamped = false;
 			self.tail()
 		} else {
-			(self.layout.y(top) + self.pos.px).clamp(0.0, self.layout.max_scroll(self.view_h))
+			let want = self.layout.y(top) + self.pos.px;
+			let max = self.layout.max_scroll(self.view_h);
+			self.clamped = !(0.0..=max).contains(&want);
+			want.clamp(0.0, max)
 		};
 		let s = if was_pixels && !self.pixels {
 			self.layout.snap(s).0
@@ -2031,14 +2052,42 @@ impl Grid {
 		self.settle(term, s);
 		if self.pos.follow {
 			self.spot = None;
-		} else if !self.stale && ui.node(self.root).layout.has_box {
+		} else if self.spot.is_none()
+			&& !self.clamped
+			&& !self.stale
+			&& ui.node(self.root).layout.has_box
+		{
 			// A grid out of the render tree (a hidden tab's pane, drawn for
-			// its thumbnails) has nothing laid out to anchor on: it keeps
-			// the hold its last shown layout left, and shows the same content
-			// when it is shown again.
+			// its thumbnails) has nothing laid out to anchor on, and a
+			// clamped one would anchor on where the content ended for now.
 			self.spot = self.hold(ui);
 		}
 		self.layout_blocks(ui);
+	}
+
+	/// Takes the reading position again from where the view settled, once
+	/// the host's frame converged: the grid laid out ([`Grid::laid_out`])
+	/// and every view in its blocks fitted and its ruler set
+	/// ([`Grid::set_ruler`]). The spot and the element at it are found
+	/// afresh on the layout as it is now (a view that remounted its children
+	/// leaves the anchor on elements gone).
+	///
+	/// Keeps the hold while the view follows the end, style or layout is
+	/// pending, the grid is out of the render tree (a hidden pane), or the
+	/// last draw clamped the held content short at the content's ends: the
+	/// view goes back to that content once the content is tall enough again.
+	/// Hosts skip it on frames that ran out of rounds before settling.
+	/// Calling it again changes nothing.
+	pub fn commit<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if self.pos.follow
+			|| self.stale
+			|| self.clamped
+			|| ui.needs_flush()
+			|| !ui.node(self.root).layout.has_box
+		{
+			return;
+		}
+		self.spot = self.hold(ui);
 	}
 
 	/// How far the blocks run on under a dock `dock` px tall and the band
@@ -2189,9 +2238,10 @@ impl Grid {
 	fn place<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, s: f64) {
 		let tail = self.tail();
 		let s = s.clamp(0.0, tail);
+		// A clamped view's anchor holds content below the view, not at it.
 		let moved = self
 			.spot
-			.filter(|_| ui.needs_flush() || !self.anchor_held(ui))
+			.filter(|_| !self.clamped && (ui.needs_flush() || !self.anchor_held(ui)))
 			.and_then(|h| Some((h.key, h.anchor?.moved(s - self.scroll))));
 		self.pos.follow = s >= tail - 0.5;
 		self.settle(term, s);
@@ -4309,5 +4359,189 @@ mod tests {
 		assert_eq!(grid_size(10.0, 10.0, m, pad), Some((2, 1)));
 		// Less padding fits more.
 		assert_eq!(grid_size(w, h, m, (10.0, 4.0)), Some((81, 24)));
+	}
+
+	/// A pane read inside a flow surface's block: the block's view lays out
+	/// a column of children (`heights`, as styled) and publishes their ruler
+	/// as hosts do ([`Grid::set_ruler`]).
+	struct Reader {
+		ui:       Ui<BarApp>,
+		grid:     Grid,
+		term:     Terminal,
+		key:      SurfaceId,
+		column:   NodeId,
+		children: Vec<NodeId>,
+		heights:  Vec<f32>,
+	}
+
+	impl Reader {
+		/// Twenty 100 px children, read from 1000 px down the block: the
+		/// top of child 10, as the user scrolled there.
+		fn new() -> Self {
+			let mut ui = Ui::<BarApp>::new();
+			ui.add_sheet(SHEET.0, SHEET.1);
+			ui.set_viewport(800.0, 600.0, 1.0);
+			let body = ui.body();
+			let mut grid = Grid::mount(&mut ui, body, 1);
+			ui.set_style(grid.root(), "width:800px;height:600px");
+			grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0 }));
+			let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
+			let mut screen = stencil_term::Screen::with_config(80, 24, config);
+			screen.feed(b"$ tool\r\n\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"flow\"}\x1b\\");
+			let anchors = screen.anchors();
+			assert_eq!(anchors.len(), 1, "the surface's anchor row");
+			let key = anchors[0].1;
+			let term = Terminal::remote(screen, Box::new(Silent), &stencil_term::Inbox::new());
+			let block = grid.block(&mut ui, key);
+			let column = ui.create(stencil_ui::Tag::Div);
+			ui.set_style(column, "display:flex;flex-direction:column");
+			ui.append(block, column);
+			let children = (0..20)
+				.map(|_| {
+					let el = ui.create(stencil_ui::Tag::Div);
+					ui.append(column, el);
+					el
+				})
+				.collect();
+			let mut reader = Self { ui, grid, term, key, column, children, heights: Vec::new() };
+			reader.style(|_| 100.0);
+			reader.publish();
+			reader.settle();
+			assert!(reader.grid.pos.follow, "a surface first shown follows its end");
+			let to = reader.grid.block_y(key).expect("the block laid out") + 1000.0;
+			reader.grid.scroll_to(&mut reader.ui, &mut reader.term, to);
+			reader.settle();
+			assert!(!reader.grid.pos.follow);
+			assert_eq!(reader.read(), 1000.0);
+			assert_eq!(reader.held().spot.index, 10);
+			reader
+		}
+
+		/// Styles child `i` `h(i)` px tall; its ruler stays as published.
+		fn style(&mut self, h: impl Fn(usize) -> f32) {
+			self.heights = (0..self.children.len()).map(h).collect();
+			for (&el, px) in self.children.iter().zip(&self.heights) {
+				self
+					.ui
+					.set_style(el, format!("height:{px}px;flex:none"));
+			}
+		}
+
+		/// Publishes the ruler of the children as styled.
+		fn publish(&mut self) {
+			let children = self
+				.children
+				.iter()
+				.zip(&self.heights)
+				.enumerate()
+				.map(|(id, (&el, &px))| Child {
+					id: id as u64,
+					px,
+					after: 0.0,
+					measured: 1,
+					element: Some(el),
+				})
+				.collect();
+			self.grid.set_ruler(self.key, &Ruler { top: 0.0, children });
+		}
+
+		/// Draws until the grid is laid out on the layout as it is now, as a
+		/// host's frame pass does.
+		fn settle(&mut self) {
+			for _ in 0..4 {
+				self.grid.draw(&mut self.ui, &mut self.term);
+				if self.grid.laid_out(&mut self.ui) {
+					return;
+				}
+			}
+			panic!("the grid never laid out");
+		}
+
+		/// How far down the block the view's top is (px).
+		fn read(&self) -> f32 {
+			self.grid.block_view(self.key).expect("the block shown").0
+		}
+
+		/// The reading position.
+		fn held(&self) -> Hold {
+			self.grid.spot.expect("held in the block")
+		}
+
+		/// The block's element.
+		fn block(&self) -> NodeId {
+			self.grid.blocks[0].el
+		}
+	}
+
+	#[test]
+	fn a_block_shrinking_for_a_moment_clamps_the_view_and_gives_back_the_content_read() {
+		let mut r = Reader::new();
+		// The children below the one read collapse to estimates: the content
+		// ends above where the view was read.
+		r.style(|i| if i > 10 { 10.0 } else { 100.0 });
+		r.publish();
+		r.settle();
+		let max = r.grid.layout.max_scroll(r.grid.view_h);
+		assert_eq!(r.grid.scroll, max, "clamped to the content's end");
+		assert!(r.read() < 1000.0);
+		assert!(!r.grid.pos.follow, "a clamp is no reason to follow the end");
+		assert_eq!(r.held().spot.index, 10, "the hold stays on what was read");
+		// A converged frame commits nothing while clamped; nor do more draws.
+		r.grid.commit(&mut r.ui);
+		r.settle();
+		assert_eq!(r.held().spot.index, 10);
+		assert!(!r.grid.pos.follow);
+		// The children measured again: back on the content read, not at the
+		// end the view was clamped to.
+		r.style(|_| 100.0);
+		r.publish();
+		r.settle();
+		assert_eq!(r.read(), 1000.0);
+		assert!(!r.grid.pos.follow);
+		assert_eq!(r.held().spot.index, 10);
+		r.grid.commit(&mut r.ui);
+		assert_eq!(r.held().spot.index, 10);
+		assert_eq!(r.read(), 1000.0);
+	}
+
+	#[test]
+	fn draws_keep_the_reading_position_through_passing_geometry_and_commit_takes_it_again() {
+		let mut r = Reader::new();
+		let block = r.block();
+		let read = r.children[10];
+		// A child above settles taller in the DOM before its view published
+		// the ruler: the anchor keeps the view on child 10, where the stale
+		// ruler would put child 12.
+		r.style(|i| if i == 5 { 300.0 } else { 100.0 });
+		for _ in 0..3 {
+			r.settle();
+			assert_eq!(r.read(), 1200.0, "on child 10, moved down with it");
+			assert_eq!(r.held().spot.index, 10, "the spot stays on child 10");
+			assert_eq!(r.held().spot.element(), Some(read));
+		}
+		// The view remounts child 10 and publishes the ruler: draws place
+		// the view by the ruler, the hold as taken.
+		let remounted = r.ui.create(stencil_ui::Tag::Div);
+		r.ui.insert_before(r.column, remounted, Some(r.children[11]));
+		r.ui.remove(read);
+		r.children[10] = remounted;
+		r.style(|i| if i == 5 { 300.0 } else { 100.0 });
+		r.publish();
+		r.settle();
+		r.settle();
+		assert_eq!(r.read(), 1200.0);
+		assert_eq!(r.held().spot.element(), Some(read), "draws never take the hold again");
+		assert_eq!(r.held().anchor.and_then(|a| a.top(&r.ui, block)), None);
+		// The frame converged: commit takes it on the remounted child.
+		assert!(r.grid.laid_out(&mut r.ui));
+		r.grid.commit(&mut r.ui);
+		let hold = r.held();
+		assert_eq!(hold.spot.index, 10);
+		assert_eq!(hold.spot.element(), Some(remounted));
+		assert_eq!(hold.anchor.and_then(|a| a.top(&r.ui, block)), Some(1200.0));
+		assert_eq!(r.read(), 1200.0);
+		r.grid.commit(&mut r.ui);
+		let again = r.held();
+		assert_eq!((again.spot, again.anchor, again.at), (hold.spot, hold.anchor, hold.at));
 	}
 }

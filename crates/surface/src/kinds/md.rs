@@ -49,21 +49,27 @@ use std::{
 };
 
 use rustc_hash::FxBuildHasher;
-use stencil_kit::{MarkdownHandle, MarkdownView};
+use stencil_kit::{MarkdownHandle, MarkdownView, Measures};
 use stencil_markdown::{Block, Definitions, Options};
-use stencil_term::{Kind, Node};
+use stencil_term::Node;
 use stencil_termview::pathlink::{self, Found};
-use stencil_ui::{Component, HasUi, NodeId, Tag, Ui, css::Property};
+use stencil_ui::{Component, Extents, HasUi, NodeId, Tag, Ui, css::Property};
 
 use crate::{
 	kinds::run,
 	props::Props,
 	text::{self, Span},
 	view::{
-		CopiedTable, Cx, FitWhen, MarkdownAt, Mounted, Output, Pass, State, block_height, text_rows,
+		CopiedTable, Cx, FitWhen, MarkdownAt, Mounted, Output, Pass, Retained, State, text_rows,
 	},
-	virtualize::Window,
 };
+
+impl Kept {
+	/// The node's content extent as its chunks last laid out.
+	pub(crate) fn total(&self) -> f32 {
+		self.extents.total()
+	}
+}
 
 /// The `marks` spans a view's prose draws, shared with its chunks' views.
 pub type Marks = Rc<RefCell<Vec<Span>>>;
@@ -71,18 +77,18 @@ pub type Marks = Rc<RefCell<Vec<Span>>>;
 /// One mounted chunk.
 struct Chunk<A: 'static> {
 	/// Its source.
-	src:   String,
+	src:      String,
 	/// Byte position in the complete Markdown source.
-	start: usize,
+	start:    usize,
 	/// Its view, only while near the viewport.
-	view:  Option<MarkdownHandle<A>>,
+	view:     Option<MarkdownHandle<A>>,
 	/// Tokens or definitions changed while it was outside the window.
-	dirty: bool,
-	/// Its extent in the window was taken off its view drawn as tall as its
-	/// content ([`MarkdownHandle::exact`]), not off estimates.
-	exact: bool,
+	dirty:    bool,
 	/// Its view was last rendered as the provisional tail of a stream.
-	live:  bool,
+	live:     bool,
+	/// What its view measured inside, kept while it is unmounted: mounted
+	/// again, the view lays out from it, not from estimates.
+	measures: Option<Measures>,
 }
 
 /// A drawn `md` node.
@@ -99,43 +105,26 @@ struct MdState<A: 'static> {
 	marks:       Marks,
 	/// The source's link reference definitions, shared by the chunks.
 	defs:        Rc<Definitions>,
-	/// Chunk extents and their finite viewport.
-	window:      Window,
+	/// Each chunk's extent by index, stamped with its source's hash: laid
+	/// out whenever its view is drawn as tall as its content ([`measure`]),
+	/// else estimated, and kept while the node is unmounted ([`Kept`]).
+	extents:     Extents<usize>,
 	mounted:     Range<usize>,
 	pads:        Option<[NodeId; 2]>,
 	first_paint: Option<u64>,
 	/// An explicit source occurrence materialized for find.
 	hit:         Option<usize>,
-	/// Geometry used by unmounted estimates.
-	geometry:    (f32, f32),
 }
 
-/// The chunk extents an `md` node measured, kept while a window has it
-/// unmounted ([`State::kept`]): mounted again, its chunks start from
-/// them rather than from estimates, so its height does not depend on how
-/// often it was virtualized.
-pub(crate) struct Extents {
-	/// The source they are of (its hash).
-	source:   u64,
-	/// The node's full extent, including margins, when it was in layout.
-	height:   Option<f32>,
-	/// The node's width and line height they were laid out at.
-	geometry: (f32, f32),
-	/// Each chunk's extent, and whether its content was drawn whole.
-	chunks:   Vec<(f32, bool)>,
-}
-
-impl Extents {
-	/// The last laid-out extent of unchanged `node`, for its parent's window.
-	pub(crate) fn height(&self, node: &Node) -> Option<f32> {
-		if node.kind() != Kind::Md {
-			return None;
-		}
-		let source = Props(node.props()).str("text").unwrap_or_default();
-		(self.source == FxBuildHasher.hash_one(source))
-			.then_some(self.height)
-			.flatten()
-	}
+/// What an `md` node measured, kept while a window has it unmounted
+/// ([`Retained::Md`]): mounted again, its chunks and their views start
+/// from it rather than from estimates, so its height does not depend on
+/// how often it was virtualized.
+pub(crate) struct Kept {
+	/// Each chunk's extent ([`MdState::extents`]).
+	extents: Extents<usize>,
+	/// Each chunk's source, place and what its view measured inside.
+	chunks:  Vec<(String, usize, Option<Measures>)>,
 }
 
 impl<A: 'static> Default for MdState<A> {
@@ -147,12 +136,11 @@ impl<A: 'static> Default for MdState<A> {
 			run_code:    false,
 			marks:       Marks::default(),
 			defs:        Rc::default(),
-			window:      Window::default(),
+			extents:     Extents::default(),
 			mounted:     0..0,
 			pads:        None,
 			first_paint: None,
 			hit:         None,
-			geometry:    (0.0, 0.0),
 		}
 	}
 }
@@ -171,6 +159,8 @@ pub(crate) struct Content<'a> {
 	pub state:       Weak<RefCell<State>>,
 	/// Finite content bounds; `None` requests a full capture.
 	pub window:      Option<Range<f32>>,
+	/// What an earlier view of this chunk measured inside.
+	pub measures:    Option<Measures>,
 }
 
 /// Mounts a markdown view of `src` into `parent`.
@@ -184,7 +174,7 @@ pub(crate) fn mount_view<A: HasUi>(
 	parent: NodeId,
 	content: Content<'_>,
 ) -> MarkdownHandle<A> {
-	let Content { source, streaming, marks, definitions, state: st, window } = content;
+	let Content { source, streaming, marks, definitions, state: st, window, measures } = content;
 	let mut view = MarkdownView::<A>::default()
 		.source(source)
 		.streaming(streaming)
@@ -217,6 +207,9 @@ pub(crate) fn mount_view<A: HasUi>(
 	if let Some(window) = window {
 		view = view.window(window);
 	}
+	if let Some(measures) = measures {
+		view = view.measures(measures);
+	}
 	Component::<A>::mount(view, ui, parent)
 }
 
@@ -246,23 +239,30 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		*s.marks.borrow_mut() = marks.expect("changed marks were read");
 	}
 	let changed = pass.props && s.source != source;
-	let geometry = (cx.ui.box_size(el)[0], cx.st.line);
-	let reflow = geometry != s.geometry;
-	s.geometry = geometry;
+	if pass.first
+		&& let Some(Retained::Md(kept)) = cx.st.retained.remove(node.id())
+	{
+		// Mounted again: from what it measured before.
+		s.extents = kept.extents;
+		s.chunks.clear();
+		s.chunks
+			.extend(kept.chunks.into_iter().map(|(src, start, measures)| Chunk {
+				src,
+				start,
+				view: None,
+				dirty: true,
+				live: false,
+				measures,
+			}));
+	}
+	let width = cx.ui.box_size(el)[0];
+	// A new width or line keeps every extent until layout measures it.
+	let reflow = s.extents.constrain(width, cx.st.line);
 	// The chunks are flex items `gap` apart: a spacer standing in for some
 	// of them stands in for the gaps between them too.
-	s.window
-		.gap(cx.ui.node(el).style.computed.px(Property::RowGap, 0.0));
-	let cols = cx.cols(geometry.0);
-	let kept = if pass.first {
-		let hash = FxBuildHasher.hash_one(source);
-		cx.st
-			.kept
-			.remove(node.id())
-			.filter(|kept| kept.source == hash)
-	} else {
-		None
-	};
+	s.extents
+		.set_gap(cx.ui.node(el).style.computed.px(Property::RowGap, 0.0));
+	let (line, cols) = (cx.st.line, cx.cols(width));
 	let redefined = if changed {
 		let definitions = stencil_markdown::definitions(source);
 		if *s.defs != definitions {
@@ -276,7 +276,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	};
 	if changed || pass.first {
 		let parts = stencil_markdown::chunks(source);
-		s.window.resize(parts.len());
 		// Runs follow their chunks: forgotten with the code they ran, moved
 		// with chunks the text before them moved (all at once, from the old
 		// starts, so no run moves twice).
@@ -298,22 +297,28 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 					part.clone_into(&mut chunk.src);
 					chunk.start = range.start;
 					chunk.dirty = true;
-					chunk.exact = false;
-					s.window.set(index, estimate(part, cx.st.line, cols));
 				},
 				None => {
 					s.chunks.push(Chunk {
-						src:   part.to_owned(),
-						start: range.start,
-						view:  None,
-						dirty: true,
-						exact: false,
-						live:  false,
+						src:      part.to_owned(),
+						start:    range.start,
+						view:     None,
+						dirty:    true,
+						live:     false,
+						measures: None,
 					});
-					s.window.set(index, estimate(part, cx.st.line, cols));
 				},
 			}
 		}
+		// A chunk keeps its extent by place: rewritten, it keeps its last
+		// laid-out height until it is laid out again.
+		s.extents.sync(
+			parts
+				.iter()
+				.enumerate()
+				.map(|(index, range)| (index, FxBuildHasher.hash_one(&source[range.clone()]))),
+			|index, _| estimate(&source[parts[index].clone()], line, cols),
+		);
 		for gone in s.chunks.drain(parts.len()..) {
 			run::lose(cx.st, node.id(), gone.start, |_| false);
 			if let Some(view) = gone.view {
@@ -329,19 +334,15 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if remark || redefined || reflow || s.stream != stream || s.run_code != run_code {
 		for chunk in &mut s.chunks {
 			chunk.dirty = true;
-			if reflow {
-				// Keep the old extent until layout measures the new width.
-				chunk.exact = false;
-			}
 		}
 	}
-	// A remount has no width yet. Restore its extents before selecting the
-	// first window, as estimates until it is laid out at the same geometry.
-	if let Some(kept) = kept.filter(|kept| kept.chunks.len() == s.chunks.len()) {
-		let same = kept.geometry == geometry;
-		for (index, (height, exact)) in kept.chunks.into_iter().enumerate() {
-			s.window.set(index, height);
-			s.chunks[index].exact = exact && same;
+	if reflow {
+		// Rewrapped: what was never laid out is counted at the new width.
+		for (index, chunk) in s.chunks.iter().enumerate() {
+			if !s.extents.measured(index) {
+				s.extents
+					.set_estimate_at(index, estimate(&chunk.src, line, cols));
+			}
 		}
 	}
 	s.stream = stream;
@@ -387,14 +388,14 @@ fn draw<A: HasUi>(
 				.chunks
 				.partition_point(|chunk| chunk.start <= byte)
 				.saturating_sub(1);
-			let top = s.window.top(index);
+			let top = s.extents.top(index);
 			(top, top + cx.ui.viewport[1])
 		})
 		.or(bounds);
 	let over = requested
 		.filter(|_| prefetch)
 		.map_or(0.0, |(lo, hi)| (hi - lo).max(cx.st.line * 20.0));
-	let selected = requested.map(|bounds| s.window.slice_holding(bounds, over, s.mounted.clone()));
+	let selected = requested.map(|bounds| s.extents.slice_holding(bounds, over, s.mounted.clone()));
 	let range = selected
 		.as_ref()
 		.map_or(0..s.chunks.len(), |slice| slice.range.clone());
@@ -424,13 +425,14 @@ fn draw<A: HasUi>(
 		if let Some(chunk) = s.chunks.get_mut(index)
 			&& let Some(view) = chunk.view.take()
 		{
+			chunk.measures = Some(view.measures());
 			cx.ui.remove(view.root);
 			cx.st.runs.hide(id, Some(chunk.start));
 		}
 	}
 	s.mounted = range.clone();
 	for index in range {
-		let top = s.window.top(index);
+		let top = s.extents.top(index);
 		let local = requested.map(|(lo, hi)| (lo - over - top).max(0.0)..(hi + over - top).max(0.0));
 		let chunk = &mut s.chunks[index];
 		let live = s.stream && index == tail;
@@ -447,6 +449,7 @@ fn draw<A: HasUi>(
 				definitions: Rc::clone(&s.defs),
 				state:       Rc::downgrade(cx.rc),
 				window:      local.clone(),
+				measures:    chunk.measures.take(),
 			}));
 			chunk.dirty = false;
 			chunk.live = live;
@@ -488,6 +491,38 @@ fn draw<A: HasUi>(
 	pending
 }
 
+/// Records the mounted chunks as laid out; true when an extent moved.
+///
+/// A view standing in estimates for part of its content is not as tall as
+/// the content: its height is only an estimate for a chunk never laid out
+/// whole, or the chunk's extent would depend on which of its rows are
+/// mounted.
+pub fn measure<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) -> bool {
+	let Some(s) = m
+		.state
+		.as_mut()
+		.and_then(|state| state.downcast_mut::<MdState<A>>())
+	else {
+		return false;
+	};
+	let mut moved = false;
+	for index in s.mounted.clone() {
+		let Some(view) = s.chunks.get(index).and_then(|chunk| chunk.view.as_ref()) else {
+			continue;
+		};
+		if !cx.ui.contains(view.root) || !cx.ui.node(view.root).layout.has_box {
+			continue;
+		}
+		let px = cx.ui.box_size(view.root)[1];
+		if view.exact() {
+			moved |= s.extents.record_at(index, px, 0.0);
+		} else if !s.extents.measured(index) {
+			moved |= s.extents.set_estimate_at(index, px);
+		}
+	}
+	moved
+}
+
 /// Measures mounted chunk extents and refills the finite window after layout.
 ///
 /// Run output panels fit first: one that moved has the node (and `main`)
@@ -497,29 +532,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		cx.st.refit.push(node.id().to_owned());
 		cx.st.refit.push(String::from("main"));
 	}
-	if let Some(s) = m
-		.state
-		.as_mut()
-		.and_then(|state| state.downcast_mut::<MdState<A>>())
-	{
-		for index in s.mounted.clone() {
-			let Some(chunk) = s.chunks.get_mut(index) else {
-				continue;
-			};
-			let Some(view) = chunk.view.as_ref() else {
-				continue;
-			};
-			// A view standing in estimates for part of its content is not as
-			// tall as the content: its height replaces only an estimate, never
-			// one taken off the content, or the chunk's extent would depend on
-			// which of its rows are mounted.
-			let exact = view.exact();
-			if exact || !chunk.exact {
-				s.window.set(index, cx.ui.box_size(view.root)[1]);
-				chunk.exact = exact;
-			}
-		}
-	}
+	measure(cx, m);
 	render(cx, node, m, Pass { first: false, props: false });
 }
 
@@ -565,17 +578,16 @@ pub(crate) fn clear_hit<A: 'static>(m: &mut Mounted) {
 }
 
 /// Releases retained spacers that may not be attached to the Markdown node,
-/// and keeps the chunk extents of node `id` (still in the document) for its
-/// next mount.
-pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: &Mounted) {
-	let Some(s) = m.get::<MdState<A>>() else {
+/// and keeps what node `id` (still in the document) measured for its next
+/// mount ([`Kept`]).
+pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: &mut Mounted) {
+	let Some(s) = m
+		.state
+		.as_mut()
+		.and_then(|state| state.downcast_mut::<MdState<A>>())
+	else {
 		return;
 	};
-	let height = ui
-		.node(m.el)
-		.layout
-		.has_box
-		.then(|| block_height(ui, m.el, 0.0));
 	for pad in s.pads.into_iter().flatten() {
 		if ui.contains(pad) {
 			ui.remove(pad);
@@ -585,13 +597,19 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: 
 		st.runs.hide(id, None);
 		let chunks = s
 			.chunks
-			.iter()
-			.enumerate()
-			.map(|(index, chunk)| (s.window.height(index), chunk.exact))
+			.drain(..)
+			.map(|chunk| {
+				let measures = chunk
+					.view
+					.as_ref()
+					.map(MarkdownHandle::measures)
+					.or(chunk.measures);
+				(chunk.src, chunk.start, measures)
+			})
 			.collect();
-		let source = FxBuildHasher.hash_one(&s.source);
-		st.kept
-			.insert(id.to_owned(), Extents { source, height, geometry: s.geometry, chunks });
+		let extents = std::mem::take(&mut s.extents);
+		st.retained
+			.insert(id.to_owned(), Retained::Md(Kept { extents, chunks }));
 	}
 }
 

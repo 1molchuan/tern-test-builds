@@ -51,7 +51,7 @@ pub use self::{
 	field::*,
 	grid::{Grid, GridEvent, GridHost, GridModel},
 	kbd::*,
-	markdown::{MarkdownHandle, MarkdownView},
+	markdown::{MarkdownHandle, MarkdownView, Measures},
 	menu::*,
 	nav::*,
 	navigator::*,

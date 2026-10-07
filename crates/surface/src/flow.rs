@@ -1,29 +1,32 @@
 //! Visible-first windows for large vertical protocol containers inside a
 //! transcript.
+//!
+//! A column holding many children, or children tall enough together, mounts
+//! only those near the viewport between two spacers. Its children's extents
+//! are an [`Extents`] by child id: laid out whenever a child is mounted
+//! ([`measure`], every fit pass), else estimated from its content rows, and
+//! kept while the column itself is unmounted ([`Retained::Flow`]), so the
+//! column is as tall, and its children where they were, however often a
+//! window mounted it.
 
 use std::{ops::Range, sync::Arc};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use stencil_term::{Kind, Node};
-use stencil_ui::{HasUi, InlineStyle, NodeId, Tag, Ui, css::Property};
+use stencil_ui::{Extents, HasUi, InlineStyle, NodeId, Tag, Ui, css::Property};
 
 use crate::{
 	props::Props,
-	view::{self, Cx, FitWhen, Mounted, Viewport},
-	virtualize::Window,
+	view::{self, Cx, FitWhen, Mounted, Retained, State, Viewport},
 };
 
-/// A column's retained estimates and the rows it has already shown.
+/// A column's window: its children's extents and the rows it has shown.
 #[derive(Default)]
 struct Flow {
-	window:      Window,
-	ids:         Vec<Arc<str>>,
-	stamps:      Vec<u64>,
-	positions:   FxHashMap<Arc<str>, usize>,
-	subtree:     u64,
-	version:     u64,
-	width:       f32,
-	line:        f32,
+	/// Each child's extent by id (see the module docs).
+	extents:     Extents<Arc<str>>,
+	/// The column's `version` and `subtree` the extents were taken at.
+	taken:       Option<(u64, u64)>,
 	pads:        Option<[NodeId; 2]>,
 	seen:        FxHashSet<Arc<str>>,
 	active:      bool,
@@ -37,14 +40,31 @@ pub(crate) fn active(m: &Mounted) -> bool {
 	m.get::<Flow>().is_some_and(|flow| flow.active)
 }
 
-/// Releases spacers that may be detached during an explicit full capture.
-pub(crate) fn unmount<A: 'static>(ui: &mut Ui<A>, m: &Mounted) {
-	if let Some(pads) = m.get::<Flow>().and_then(|flow| flow.pads) {
-		for pad in pads {
-			if ui.contains(pad) {
-				ui.remove(pad);
-			}
+/// Releases the spacers and keeps the children's extents of column `id`
+/// (still in the document) for its next mount.
+pub(crate) fn unmount<A: 'static>(
+	ui: &mut Ui<A>,
+	st: &mut State,
+	id: Option<&str>,
+	m: &mut Mounted,
+) {
+	let Some(flow) = m
+		.state
+		.as_mut()
+		.and_then(|state| state.downcast_mut::<Flow>())
+	else {
+		return;
+	};
+	for pad in flow.pads.into_iter().flatten() {
+		if ui.contains(pad) {
+			ui.remove(pad);
 		}
+	}
+	if let Some(id) = id
+		&& !flow.extents.is_empty()
+	{
+		let extents = std::mem::take(&mut flow.extents);
+		st.retained.insert(id.to_owned(), Retained::Flow(extents));
 	}
 }
 
@@ -58,6 +78,45 @@ fn pads<A: HasUi>(cx: &mut Cx<'_, A>, flow: &mut Flow) -> [NodeId; 2] {
 			el
 		})
 	})
+}
+
+/// Brings the children's extents up to the column `node` as `width` px
+/// wide: kept by id, an unmeasured child estimated from its content rows
+/// (a hidden one takes no room).
+fn take<A: HasUi>(cx: &Cx<'_, A>, flow: &mut Flow, node: &Node, width: f32) {
+	let doc = cx.doc();
+	let line = cx.st.line;
+	let cols = cx.cols(width);
+	let estimate = |id: &str| {
+		doc.get(id).map_or(0.0, |child| {
+			if Props(child.props()).flag("hidden") {
+				0.0
+			} else {
+				cx.st
+					.laid_out(&*cx.ui, id)
+					.unwrap_or_else(|| view::content_rows(doc, child, cols).max(1.0) * line)
+			}
+		})
+	};
+	let rewrapped = flow.extents.constrain(width, line);
+	let stamps = (node.version(), node.subtree());
+	if flow.taken != Some(stamps) {
+		flow.taken = Some(stamps);
+		flow.extents.sync(
+			node
+				.children()
+				.iter()
+				.map(|id| (Arc::clone(id), doc.get(id).map_or(0, Node::subtree))),
+			|_, id| estimate(id),
+		);
+	}
+	if rewrapped {
+		for (index, id) in node.children().iter().enumerate() {
+			if !flow.extents.measured(index) {
+				flow.extents.set_estimate_at(index, estimate(id));
+			}
+		}
+	}
 }
 
 /// Reconciles only a large column's visible children; false leaves ordinary
@@ -76,18 +135,16 @@ pub(crate) fn reconcile<A: HasUi>(
 		cx.env.viewport != Viewport::All && !props.flag("wrap") && props.str("justify").is_none()
 	});
 	let Some(bounds) = bounds else {
-		if let Some(flow) = m.get::<Flow>() {
-			if let Some(pads) = flow.pads {
-				for pad in pads {
-					cx.ui.detach(pad);
-				}
-			}
-		}
 		if let Some(flow) = m
 			.state
 			.as_mut()
 			.and_then(|state| state.downcast_mut::<Flow>())
 		{
+			if let Some(pads) = flow.pads {
+				for pad in pads {
+					cx.ui.detach(pad);
+				}
+			}
 			flow.active = false;
 		}
 		m.fit = None;
@@ -97,66 +154,20 @@ pub(crate) fn reconcile<A: HasUi>(
 		.state
 		.take()
 		.and_then(|state| state.downcast::<Flow>().ok())
-		.unwrap_or_default();
+		.unwrap_or_else(|| {
+			// Mounted again: from what the column measured before.
+			let extents = match cx.st.retained.remove(node.id()) {
+				Some(Retained::Flow(extents)) => extents,
+				_ => Extents::default(),
+			};
+			Box::new(Flow { extents, ..Flow::default() })
+		});
 	let ids = node.children();
 	let width = cx.ui.box_size(slot)[0];
-	let cols = cx.cols(width);
-	let children_changed =
-		flow.ids.len() != ids.len() || (flow.version != node.version() && flow.ids.as_slice() != ids);
-	let reset = children_changed || flow.width != width || flow.line != cx.st.line;
-	if children_changed {
-		flow.ids.clear();
-		flow.ids.extend(ids.iter().cloned());
-		flow.stamps.clear();
-		flow.stamps.resize(ids.len(), 0);
-		flow.window.resize(ids.len());
-		flow.mounted = 0..0;
-		flow.positions.clear();
-		flow.positions.extend(
-			ids.iter()
-				.cloned()
-				.enumerate()
-				.map(|(index, id)| (id, index)),
-		);
-	}
-	flow.version = node.version();
-	flow.width = width;
-	flow.line = cx.st.line;
+	take(cx, &mut flow, node, width);
 	let gap = cx.ui.node(slot).style.computed.px(Property::RowGap, 0.0);
-	flow.window.gap(gap);
-	if reset || flow.subtree != node.subtree() {
-		for (index, id) in ids.iter().enumerate() {
-			let Some(child) = cx.doc().get(id) else {
-				continue;
-			};
-			if reset || flow.stamps[index] != child.subtree() {
-				let height = if Props(child.props()).flag("hidden") {
-					0.0
-				} else {
-					// A nested window starts from its child's last layout,
-					// including Markdown whose DOM was virtualized away.
-					cx.st
-						.nodes
-						.get(id.as_ref())
-						.filter(|m| cx.ui.node(m.el).layout.has_box)
-						.map(|m| view::block_height(cx.ui, m.el, 0.0))
-						.or_else(|| {
-							cx.st
-								.kept
-								.get(id.as_ref())
-								.and_then(|kept| kept.height(child))
-						})
-						.unwrap_or_else(|| {
-							view::content_rows(cx.doc(), child, cols).max(1.0) * cx.st.line
-						})
-				};
-				flow.window.set(index, height);
-				flow.stamps[index] = child.subtree();
-			}
-		}
-		flow.subtree = node.subtree();
-	}
-	let total = flow.window.total();
+	flow.extents.set_gap(gap);
+	let total = flow.extents.total();
 	let height = (bounds.1 - bounds.0).max(cx.st.line);
 	// By the viewport, not the part of the column in it: that changes at
 	// every scroll step, and a column switching between windowed and whole
@@ -188,8 +199,7 @@ pub(crate) fn reconcile<A: HasUi>(
 			let mut at = cx.doc().get(found.node());
 			while let Some(child) = at {
 				if child.parent() == Some(node.id()) {
-					let index = flow.positions.get(child.id())?;
-					let top = flow.window.top(*index);
+					let top = flow.extents.top(flow.extents.index(child.id())?);
 					return Some((top, top + height));
 				}
 				at = child.parent().and_then(|parent| cx.doc().get(parent));
@@ -198,7 +208,7 @@ pub(crate) fn reconcile<A: HasUi>(
 		})
 		.unwrap_or(bounds);
 	let selected = flow
-		.window
+		.extents
 		.slice_holding(bounds, over, flow.mounted.clone());
 	flow.mounted = selected.range.clone();
 	if !selected.range.is_empty() && flow.first_paint.is_none() {
@@ -222,10 +232,8 @@ pub(crate) fn reconcile<A: HasUi>(
 		cx.ui.scrolled_offset_in(m.el, main)[1] + cx.ui.node(main).scroll[1]
 	});
 	for (offset, id) in chosen.iter().enumerate() {
-		let origin = std::mem::replace(
-			&mut cx.origin,
-			Some(base + flow.window.top(selected.range.start + offset)),
-		);
+		let top = base + flow.extents.top(selected.range.start + offset);
+		let origin = cx.origin.replace(top);
 		let back = !cx.st.nodes.contains_key(&**id) && flow.seen.contains(id);
 		if let Some(el) = cx.child(id) {
 			flow.seen.insert(Arc::clone(id));
@@ -251,30 +259,36 @@ pub(crate) fn reconcile<A: HasUi>(
 	true
 }
 
-/// Measures mounted children together and repicks the column's bounded window.
-pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+/// Records the mounted children of a windowed column as laid out; true
+/// when an extent moved.
+pub(crate) fn measure<A: HasUi>(cx: &Cx<'_, A>, m: &mut Mounted) -> bool {
 	let Some(flow) = m
 		.state
 		.as_mut()
 		.and_then(|state| state.downcast_mut::<Flow>())
+		.filter(|flow| flow.active)
 	else {
-		return;
+		return false;
 	};
-	if !flow.active {
-		return;
-	}
+	let mut moved = false;
 	for id in &m.kids {
-		let Some(&index) = flow.positions.get(id.as_str()) else {
-			continue;
-		};
 		if let Some(child) = cx.st.nodes.get(id) {
-			flow
-				.window
-				.set(index, view::block_height(cx.ui, child.el, 0.0));
+			let px = view::block_height(cx.ui, child.el, 0.0);
+			moved |= flow.extents.record(id.as_str(), px, 0.0);
 		}
 	}
-	let pending = flow
-		.first_paint
+	moved
+}
+
+/// Measures mounted children and repicks the column's bounded window.
+pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	if !active(m) {
+		return;
+	}
+	measure(cx, m);
+	let pending = m
+		.get::<Flow>()
+		.and_then(|flow| flow.first_paint)
 		.is_some_and(|first| cx.ui.painted_frames() <= first);
 	let slot = m.slot.unwrap_or(m.el);
 	reconcile(cx, node, m, slot);
