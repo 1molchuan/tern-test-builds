@@ -16,6 +16,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Plugins: the `app-btop`, `app-bun`, `app-claude`, `app-codex`, `app-deno`, `app-helix`, `app-htop`, `app-java`, `app-ruby`, `app-rust` and `app-vim` icons are back, redrawn to match the new app icons
 
+### Changed
+
+- Parked panes: ↓ puts the raised cards away, as Esc does, instead of moving to the next card
+
 ### Breaking Changes
 
 - Plugins: the SDKs no longer name the `app-*` icons (Go's `ui.IconAppPython`, Rust's `Icon::AppPython`, …); pass the name as a string, such as `"app-python"`

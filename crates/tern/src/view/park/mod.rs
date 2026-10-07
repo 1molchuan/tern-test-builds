@@ -17,7 +17,7 @@
 //! reflows) and the cards rise on an arc, stack 1 then stack 2, the first
 //! card lifted. ←→ pick a card; ⏎ or ⌃⇧↑ again deals it into the current tab
 //! beside its focused block (so does a click on a card, here or on the
-//! pile); ⌫ closes its pane (guarded); Esc or ⌃⇧↓ goes back. Arrivals ease
+//! pile); ⌫ closes its pane (guarded); Esc, ↓ or ⌃⇧↓ goes back. Arrivals ease
 //! on `--out`, exits take half as long; reduced motion jumps.
 //!
 //! **Faces.** A card shows its pane as it last looked ([`face`]): captured
@@ -808,7 +808,7 @@ fn step(app: &mut Tern, by: isize) {
 }
 
 /// Keys while the hand has focus: ←→ pick, Home/End the ends, ⏎ (Space)
-/// deals, ⌫ closes the pane, Esc goes back; chords go on to the app's
+/// deals, ⌫ closes the pane, Esc or ↓ goes back; chords go on to the app's
 /// shortcuts (⌃⇧↑ deals, ⌃⇧↓ goes back).
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	let Some(key) = ev.key.clone() else {
@@ -819,7 +819,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	}
 	match key {
 		Key::Left | Key::Up => step(app, -1),
-		Key::Right | Key::Down => step(app, 1),
+		Key::Right => step(app, 1),
 		Key::Home => step(app, isize::MIN),
 		Key::End => step(app, isize::MAX),
 		Key::Enter | Key::Space => {
@@ -833,7 +833,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 				app.render();
 			}
 		},
-		Key::Escape => close(app),
+		Key::Escape | Key::Down => close(app),
 		_ => return,
 	}
 	ev.prevent();
@@ -1068,9 +1068,11 @@ mod tests {
 	}
 
 	/// The raised hand keeps the keys through renders: the focused pane
-	/// doesn't take them back until it goes down.
+	/// doesn't take them back until ↓ puts the hand away.
 	#[test]
 	fn the_raised_hand_keeps_the_keys() {
+		use stencil_ui::{InputEvent, Modifiers};
+
 		use crate::view::commands::Command;
 
 		let (mut app, left, _) = split_app();
@@ -1081,7 +1083,13 @@ mod tests {
 		app.render();
 		stage::focus_grid(&mut app);
 		assert_eq!(app.ui.focused(), Some(hand), "the hand keeps the keys");
-		close(&mut app);
+		Ui::handle_input(&mut app, |app: &mut Tern| &mut app.ui, InputEvent::KeyDown {
+			key:      Key::Down,
+			mods:     Modifiers::default(),
+			repeat:   false,
+			physical: Default::default(),
+		});
+		assert!(!app.park.open, "↓ puts the hand away");
 		let grid = app.stage.grid(left).map(stencil_termview::Grid::root);
 		let focused = app.ui.focused().expect("focus");
 		assert!(
