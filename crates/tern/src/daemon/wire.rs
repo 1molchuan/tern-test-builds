@@ -1255,6 +1255,11 @@ pub struct Handoff {
 	pub lock:       i32,
 	/// The lines of scrollback each pane keeps.
 	pub scrollback: u64,
+	/// The soft open-file limit programs get
+	/// (`stencil_platform::open_files::inherited`): the one the daemon found
+	/// before it raised its own, which the `exec` keeps. `None` when none
+	/// was recorded, or from a build before it.
+	pub open_files: Option<u64>,
 }
 
 /// A pane's program as it crosses the `exec` of a [`Handoff`].
@@ -1290,6 +1295,7 @@ impl Handoff {
 			listener:   self.listener,
 			lock:       self.lock,
 			scrollback: self.scrollback,
+			open_files: self.open_files,
 		}
 		.encode(&mut out)
 		.expect("a Vec has room for any message");
@@ -1320,6 +1326,7 @@ impl Handoff {
 			listener:   pb.listener,
 			lock:       pb.lock,
 			scrollback: pb.scrollback,
+			open_files: pb.open_files,
 		})
 	}
 }
@@ -3623,6 +3630,7 @@ mod tests {
 			listener:   5,
 			lock:       4,
 			scrollback: 200_000,
+			open_files: Some(256),
 		};
 		let bytes = handoff.encode();
 		assert_eq!(&bytes[..4], b"TDH1");

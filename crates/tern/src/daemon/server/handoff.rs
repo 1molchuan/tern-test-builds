@@ -97,6 +97,7 @@ impl Daemon {
 			listener,
 			lock,
 			scrollback: u64::try_from(self.scrollback).unwrap_or(u64::MAX),
+			open_files: stencil_platform::open_files::inherited(),
 		};
 		if let Err(error) = state::write(&path, &handoff.encode()) {
 			self.resume_reading();
@@ -245,6 +246,10 @@ impl Daemon {
 
 /// Reads and removes the handoff file at `path` an image before this one
 /// left ([`Daemon::hand_over`]); `None` (logged) when it does not read.
+///
+/// Programs this image starts get the open-file limit the image before
+/// found ([`Handoff::open_files`]), not the raised one the `exec` kept,
+/// whether or not it takes the socket over.
 pub(super) fn take(path: &Path) -> Option<Handoff> {
 	let bytes = std::fs::read(path)
 		.inspect_err(|error| {
@@ -252,11 +257,15 @@ pub(super) fn take(path: &Path) -> Option<Handoff> {
 		})
 		.ok()?;
 	let _ = std::fs::remove_file(path);
-	Handoff::decode(&bytes)
+	let handoff = Handoff::decode(&bytes)
 		.inspect_err(|error| {
 			tracing::error!(path = %path.display(), error = %error, "cannot decode the daemon handoff");
 		})
-		.ok()
+		.ok()?;
+	if let Some(limit) = handoff.open_files {
+		stencil_platform::open_files::inherit(limit);
+	}
+	Some(handoff)
 }
 
 /// Closes every descriptor `handoff` holds (its programs hang up): this

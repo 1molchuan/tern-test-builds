@@ -721,9 +721,13 @@ fn start_again(exe: &Path) -> ExitCode {
 	use std::os::unix::process::CommandExt as _;
 	tracing::info!(path = %exe.display(), "remote server starting again as the updated build");
 	eprintln!("tern remote serve: starting again as the updated build");
-	let error = std::process::Command::new(exe)
-		.args(std::env::args_os().skip(1))
-		.exec();
+	let mut command = std::process::Command::new(exe);
+	command.args(std::env::args_os().skip(1));
+	// SAFETY: `restore` is async-signal-safe. The new build finds (and
+	// passes on) the service's open-file limit, not the one this process
+	// raised to; should the exec fail, this process exits anyway.
+	unsafe { command.pre_exec(stencil_platform::open_files::restore) };
+	let error = command.exec();
 	tracing::error!(error = %error, "cannot start the updated build");
 	eprintln!("tern remote serve: cannot start the updated build: {error}");
 	ExitCode::FAILURE
@@ -1982,12 +1986,13 @@ async fn attach(
 /// Starts `tern remote login` for `user` and waits for its `ready SOCKET`.
 #[tracing::instrument(level = "debug", skip_all, name = "remote_login_helper")]
 fn login_helper(user: &str, from: &str, identity: &str, pam: Pam) -> io::Result<(PathBuf, Child)> {
-	use std::io::BufRead as _;
+	use std::{io::BufRead as _, os::unix::process::CommandExt as _};
 	let pam = match pam {
 		Pam::Required => "required",
 		Pam::Optional => "optional",
 	};
-	let mut child = std::process::Command::new(std::env::current_exe()?)
+	let mut command = std::process::Command::new(std::env::current_exe()?);
+	command
 		.args([
 			"remote",
 			"login",
@@ -2002,8 +2007,12 @@ fn login_helper(user: &str, from: &str, identity: &str, pam: Pam) -> io::Result<
 		])
 		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())
-		.stderr(Stdio::inherit())
-		.spawn()?;
+		.stderr(Stdio::inherit());
+	// SAFETY: `restore` is async-signal-safe. The helper finds (and gives
+	// the user's daemon) the service's open-file limit, not the one this
+	// process raised to.
+	unsafe { command.pre_exec(stencil_platform::open_files::restore) };
+	let mut child = command.spawn()?;
 	tracing::debug!(program = "tern", pid = child.id(), "login helper spawned");
 	let mut line = String::new();
 	if let Some(stdout) = child.stdout.take() {

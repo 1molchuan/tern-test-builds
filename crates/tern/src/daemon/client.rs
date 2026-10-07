@@ -2752,6 +2752,9 @@ pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 	{
 		use std::os::unix::process::CommandExt as _;
 		command.process_group(0);
+		// SAFETY: `restore` is async-signal-safe. The daemon's shells get
+		// the user's open-file limit, not the one this process raised to.
+		unsafe { command.pre_exec(stencil_platform::open_files::restore) };
 	}
 	#[cfg(windows)]
 	{

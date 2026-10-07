@@ -251,6 +251,8 @@ fn start_daemon_as(
 			if uid != 0 && libc::setuid(0) == 0 {
 				return Err(io::Error::other("could not drop root"));
 			}
+			// The service's own open-file limit, not the one it raised to.
+			stencil_platform::open_files::restore()?;
 			close_inherited();
 			Ok(())
 		});

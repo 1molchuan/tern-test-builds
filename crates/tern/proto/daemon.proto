@@ -1015,6 +1015,10 @@ message Handoff {
   int32 lock = 4;
   // The lines of scrollback each pane keeps.
   uint64 scrollback = 5;
+  // The soft open-file limit programs get: the one the daemon found before
+  // it raised its own, which the `exec` keeps. Unset: none recorded (or a
+  // build before it).
+  optional uint64 open_files = 6;
 }
 
 // A pane's program as it crosses an `exec`.

@@ -96,13 +96,29 @@ fn main() -> ExitCode {
 			 serve"
 		);
 	}
+	// The window, the session daemon and the servers hold descriptors for
+	// every pane and connection, past the 256 a launchd service may open:
+	// they raise their open-file limit (and give shells the one they found,
+	// `stencil_platform::open_files`). Commands that run and exit keep it.
 	let outcome = match command.as_deref() {
 		#[cfg(not(target_arch = "wasm32"))]
-		Some("daemon") => stencil_tern::daemon::main(),
+		Some("daemon") => {
+			#[cfg(unix)]
+			stencil_platform::open_files::raise();
+			stencil_tern::daemon::main()
+		},
 		#[cfg(not(target_arch = "wasm32"))]
-		Some("remote") => stencil_tern::daemon::remote::main(),
+		Some("remote") => {
+			#[cfg(unix)]
+			stencil_platform::open_files::raise();
+			stencil_tern::daemon::remote::main()
+		},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		Some("web") => stencil_tern::daemon::web::main(),
+		Some("web") => {
+			#[cfg(unix)]
+			stencil_platform::open_files::raise();
+			stencil_tern::daemon::web::main()
+		},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Some("--version" | "-V") => {
 			println!("tern {}", stencil_tern::view::update::this_build());
@@ -127,6 +143,8 @@ fn main() -> ExitCode {
 				}
 				stencil_tern::update::await_predecessor();
 			}
+			#[cfg(unix)]
+			stencil_platform::open_files::raise();
 			stencil_tern::view::world::main()
 		},
 	};

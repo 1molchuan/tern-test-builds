@@ -160,7 +160,8 @@
 //! in every callback. The exceptions need no [`Host`] and run on any
 //! thread: [`trash`] (and [`untrash`]), the file system [`watch`]es, which
 //! deliver on threads of their own, the [`user`]'s name, host and
-//! directories, and the Windows [`console`] of a GUI-subsystem program.
+//! directories, the Windows [`console`] of a GUI-subsystem program, and the
+//! process's open-file limit on Unix ([`open_files`]).
 // Unix-domain sockets for the single-instance handoff on Windows.
 #![cfg_attr(windows, feature(windows_unix_domain_sockets))]
 
@@ -214,6 +215,8 @@ mod locale;
 #[cfg(target_os = "macos")]
 mod mac;
 pub mod menu;
+#[cfg(unix)]
+pub mod open_files;
 mod plist;
 pub mod profile;
 pub mod secrets;

@@ -31,6 +31,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Tern no longer fails to open panes past about 40 on macOS (`dup of fd 253 failed`)
 - Parked panes: a card whose program is working no longer lights up orange as if it needed you; its dot breathes in gray
 - Parked panes: the title on a card you point at in the pile or pick in the hand is no longer blurry
 - Parked panes: an omp pane's card shows its chat instead of an empty preview, also after Tern restarts, for a wide pane, and with messages that came while it was parked
