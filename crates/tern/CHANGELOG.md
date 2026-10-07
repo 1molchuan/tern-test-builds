@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.6.2
+
 ### Added
 
 - **Notification banners**: when an agent needs you or finishes, or a long command ends out of sight, a banner shows at the top right; click it to go there, swipe it right to dismiss it, or let it fly into the bell
