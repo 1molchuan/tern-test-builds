@@ -1026,6 +1026,25 @@ mod tests {
 	}
 
 	#[test]
+	fn a_command_that_resets_the_terminal_still_finishes() {
+		// `reset` and `kitten __benchmark__` send RIS, a program may send
+		// DECSTR: the shell's command runs on and its D still ends it.
+		for reset in ["\x1b]\x1b\\\x1bc", "\x1b[!p"] {
+			let mut screen = Screen::new(10, 4);
+			osc(&mut screen, "\x1b]133;A\x07$ \x1b]133;C;cmdline=reset\x07");
+			screen.take_events();
+			osc(&mut screen, reset);
+			assert!(screen.command_running(), "{reset:?}");
+			osc(&mut screen, "\x1b]133;D;0\x07");
+			assert_eq!(
+				screen.take_events(),
+				vec![Event::CommandFinished { exit_status: 0 }],
+				"{reset:?}"
+			);
+		}
+	}
+
+	#[test]
 	fn redraws_prompt_only_at_a_prompt_the_shell_redraws() {
 		let mut screen = Screen::new(10, 4);
 		// No shell integration: no prompt known.

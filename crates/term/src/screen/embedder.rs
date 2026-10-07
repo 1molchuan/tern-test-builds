@@ -340,14 +340,15 @@ impl Screen {
 	/// the hyperlink pool, the clipboard requests and the desktop
 	/// notifications only go away with a hard one (their text is gone then
 	/// too). The pointer stacks and the active hyperlink are reset by the
-	/// reset code itself.
+	/// reset code itself. A command the shell started (`OSC 133;C`) runs on:
+	/// the program that reset the terminal (`reset`, `kitten __benchmark__`)
+	/// is that command, and only the shell's `D` or next prompt ends it.
 	pub(super) fn reset_extended_state(&mut self, hard: bool) {
 		self.cwd = None;
 		self.cwd_host = None;
 		self.prompt_settings = super::osc::PromptSettings::default();
 		self.prompt_input = None;
 		self.last_exit_status = 0;
-		self.command_running = false;
 		if hard {
 			self.links = super::links::HyperlinkPool::new();
 			self.clipboard.reset();
