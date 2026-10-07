@@ -1,0 +1,6 @@
+# A VRML97 scene opens as a 3D model: nested transforms, primitives, DEF/USE legs, an
+# Extrusion vase, per-face gem colors, an unlit rug with baked vertex colors, a glass cone
+# and a brick-textured block (ImageTexture beside the .wrl).
+ready
+file open models/scene.wrl split
+shot file-wrl

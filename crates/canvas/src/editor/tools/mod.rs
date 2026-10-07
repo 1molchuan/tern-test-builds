@@ -1,0 +1,514 @@
+//! Tool gestures and the routing between them.
+//!
+//! Each tool is a [`Gesture`]: a state machine over [`Core`] fed page-space
+//! pointer input. [`Tools`] owns the active one, swaps in transient ones
+//! (Space or the middle button pans, a pen's eraser end erases, from any
+//! tool) and restores the active tool when they end, and sends creation
+//! tools back to select after a shape unless the tool lock is on.
+
+mod arrow;
+mod curve;
+mod draw;
+mod eraser;
+mod geo;
+mod hand;
+mod polygon;
+pub(crate) mod route;
+mod select;
+mod text;
+
+use glam::DVec2;
+use stencil_ui::{Cursor, Key, Modifiers, PointerType};
+
+use self::route::{Route, Router};
+use super::{Button, Core, Pencil, Pointer, Request, Tool};
+
+/// One pointer event as gestures see it.
+#[derive(Clone, Copy, Debug)]
+pub struct Input<'a> {
+	/// The event (view px).
+	pub pointer: &'a Pointer,
+	/// Its page point.
+	pub page:    DVec2,
+}
+
+/// A tool's state machine.
+pub trait Gesture {
+	/// A press.
+	fn down(&mut self, core: &mut Core, input: Input<'_>);
+	/// A move while pressed, or a hover move when nothing is pressed.
+	fn moved(&mut self, core: &mut Core, input: Input<'_>);
+	/// A release.
+	fn up(&mut self, core: &mut Core, input: Input<'_>);
+	/// Abandon the gesture in progress, undoing what it committed
+	/// (Escape, a cancelled pointer, a tool switch mid-drag).
+	fn cancel(&mut self, core: &mut Core);
+	/// Complete the gesture in progress as if released where it is (before
+	/// a command runs mid-gesture: undo, delete, a tool key). Default:
+	/// [`Gesture::cancel`].
+	fn finish(&mut self, core: &mut Core) {
+		self.cancel(core);
+	}
+	/// Timers (hold-to-snap, edge scroll); whether another tick is wanted.
+	fn tick(&mut self, core: &mut Core) -> bool {
+		let _ = core;
+		false
+	}
+	/// A key while the tool is active (Enter closes a polygon, Shift
+	/// constrains); whether it was used.
+	fn key(&mut self, core: &mut Core, key: &Key, mods: Modifiers, down: bool) -> bool {
+		let _ = (core, key, mods, down);
+		false
+	}
+	/// Whether a gesture is in progress.
+	fn busy(&self) -> bool;
+	/// Whether the gesture made a shape and the tool would now hand back
+	/// to select (cleared by reading).
+	fn created(&mut self) -> bool {
+		false
+	}
+	/// The cursor over the view.
+	fn cursor(&self, core: &Core) -> Cursor;
+}
+
+/// The gesture for `tool`.
+#[must_use]
+pub fn gesture(tool: Tool) -> Box<dyn Gesture> {
+	match tool {
+		Tool::Select => Box::new(select::Select::default()),
+		Tool::Hand => Box::new(hand::Hand::default()),
+		Tool::Draw => Box::new(draw::Draw::new(crate::model::Pen::Ink)),
+		Tool::Highlight => Box::new(draw::Draw::new(crate::model::Pen::Highlighter)),
+		Tool::Eraser => Box::new(eraser::Eraser::default()),
+		Tool::Arrow => Box::new(arrow::Connector::new(false)),
+		Tool::Line => Box::new(arrow::Connector::new(true)),
+		Tool::Geo(form) => Box::new(geo::GeoTool::new(form)),
+		Tool::Polygon => Box::new(polygon::PolygonTool::default()),
+		Tool::Curve => Box::new(curve::CurveTool::default()),
+		Tool::Text => Box::new(text::TextTool::default()),
+	}
+}
+
+/// Why a transient tool stands in for the active one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Why {
+	/// Space is held (hand until Space and the pointer are both up).
+	Space,
+	/// The middle button pans (until it lifts).
+	Middle,
+	/// A pen's eraser end (until it lifts).
+	Eraser,
+}
+
+/// A tool standing in for the active one.
+struct Transient {
+	why:     Why,
+	gesture: Box<dyn Gesture>,
+}
+
+/// Whether a tool hands back to select after making a shape.
+const fn one_shot(tool: Tool) -> bool {
+	matches!(
+		tool,
+		Tool::Arrow | Tool::Line | Tool::Geo(_) | Tool::Polygon | Tool::Curve | Tool::Text
+	)
+}
+
+/// The active tool, transient tools and the tool lock.
+pub struct Tools {
+	tool:      Tool,
+	active:    Box<dyn Gesture>,
+	transient: Option<Transient>,
+	lock:      bool,
+	router:    Router,
+	/// Space is held.
+	space:     bool,
+	/// The contact the gesture in progress belongs to.
+	owner:     Option<u32>,
+	/// The contact panning the camera (pencil-only fingers).
+	panning:   Option<u32>,
+	/// The latest pointer event, replayed when the camera moves under a
+	/// gesture.
+	last:      Option<Pointer>,
+	/// The tool a Pencil double tap left for the eraser.
+	before:    Option<Tool>,
+	/// The pen's latest view position.
+	pen_at:    Option<DVec2>,
+}
+
+impl Default for Tools {
+	fn default() -> Self {
+		Self {
+			tool:      Tool::Select,
+			active:    gesture(Tool::Select),
+			transient: None,
+			lock:      false,
+			router:    Router::default(),
+			space:     false,
+			owner:     None,
+			panning:   None,
+			last:      None,
+			before:    None,
+			pen_at:    None,
+		}
+	}
+}
+
+impl Tools {
+	/// The chosen tool.
+	pub const fn tool(&self) -> Tool {
+		self.tool
+	}
+
+	/// Whether creation tools stay armed.
+	pub const fn locked(&self) -> bool {
+		self.lock
+	}
+
+	/// Flips the tool lock.
+	pub const fn toggle_lock(&mut self) {
+		self.lock = !self.lock;
+	}
+
+	/// The router (pencil-only drawing).
+	pub const fn router(&self) -> &Router {
+		&self.router
+	}
+
+	/// The router, to change.
+	pub const fn router_mut(&mut self) -> &mut Router {
+		&mut self.router
+	}
+
+	/// The gesture input goes to now: a transient tool, else the active one.
+	fn current(&mut self) -> &mut dyn Gesture {
+		match &mut self.transient {
+			Some(t) => t.gesture.as_mut(),
+			None => self.active.as_mut(),
+		}
+	}
+
+	/// Whether a gesture is in progress.
+	pub fn busy(&self) -> bool {
+		self.transient.as_ref().is_some_and(|t| t.gesture.busy()) || self.active.busy()
+	}
+
+	/// Switches the tool, finishing whatever is in progress.
+	pub fn set_tool(&mut self, core: &mut Core, tool: Tool) {
+		self.finish(core);
+		self.transient = None;
+		if tool != self.tool {
+			self.tool = tool;
+			self.active = gesture(tool);
+		}
+		core.overlay.target = None;
+		core.overlay.hover = None;
+	}
+
+	/// Completes the gesture in progress as if released (before a command).
+	pub fn finish(&mut self, core: &mut Core) {
+		if let Some(t) = &mut self.transient
+			&& t.gesture.busy()
+		{
+			t.gesture.finish(core);
+		}
+		if self.active.busy() {
+			self.active.finish(core);
+		}
+		self.owner = None;
+		core.mark();
+		self.settle_transient();
+		self.hop(core);
+	}
+
+	/// Abandons the gesture in progress, undoing what it committed.
+	pub fn cancel(&mut self, core: &mut Core) {
+		if let Some(t) = &mut self.transient
+			&& t.gesture.busy()
+		{
+			t.gesture.cancel(core);
+		}
+		if self.active.busy() {
+			self.active.cancel(core);
+		}
+		self.owner = None;
+		self.settle_transient();
+	}
+
+	/// Abandons the gesture without undoing (its shapes went elsewhere):
+	/// the open step is sealed first so nothing is bailed.
+	pub fn abandon(&mut self, core: &mut Core) {
+		core.history.mark();
+		self.cancel(core);
+	}
+
+	/// Drops a transient tool whose reason is gone and whose gesture ended.
+	fn settle_transient(&mut self) {
+		if let Some(t) = &self.transient
+			&& !t.gesture.busy()
+			&& (t.why != Why::Space || !self.space)
+		{
+			self.transient = None;
+		}
+	}
+
+	/// After a creation: back to select unless locked.
+	fn hop(&mut self, core: &mut Core) {
+		if self.active.created() && !self.lock && one_shot(self.tool) && !self.active.busy() {
+			self.tool = Tool::Select;
+			self.active = gesture(Tool::Select);
+			core.overlay.target = None;
+		}
+	}
+
+	/// A transient tool for this press, unless one is already up.
+	fn arm(&mut self, why: Why) {
+		let tool = match why {
+			Why::Space | Why::Middle => Tool::Hand,
+			Why::Eraser => Tool::Eraser,
+		};
+		match &self.transient {
+			Some(t) if t.why == why => {},
+			_ => self.transient = Some(Transient { why, gesture: gesture(tool) }),
+		}
+	}
+
+	/// A press.
+	pub fn down(&mut self, core: &mut Core, p: &Pointer) {
+		core.now = p.time;
+		if p.device == PointerType::Pen {
+			self.pen_at = Some(p.pos);
+		}
+		let route = self.router.down(p);
+		match route {
+			Route::Ignore => {},
+			Route::Tap(n) => self.tap(core, n),
+			Route::Pan => {
+				self.yield_contact(core, p.id);
+				core.motion.grab(&core.camera, p.pos, p.time);
+				self.panning = Some(p.id);
+			},
+			Route::Pinch { center, scale, end } => {
+				// A second finger: whatever the first one started stops.
+				self.cancel(core);
+				core.mark();
+				if self.panning.take().is_some() {
+					core.motion.stop();
+				}
+				core
+					.motion
+					.pinch(&mut core.camera, center, scale, end, p.time);
+			},
+			Route::Tool | Route::Erase => {
+				self.yield_contact(core, p.id);
+				if p.button == Button::Secondary {
+					self.context(core, p);
+					return;
+				}
+				core.mark();
+				if route == Route::Erase || p.button == Button::Eraser {
+					self.arm(Why::Eraser);
+				} else if p.button == Button::Middle {
+					self.arm(Why::Middle);
+				} else if self.space {
+					self.arm(Why::Space);
+				}
+				self.last = Some(p.clone());
+				self.owner = Some(p.id);
+				let page = core.page(p.pos);
+				self.current().down(core, Input { pointer: p, page });
+			},
+		}
+	}
+
+	/// A new contact took over: a gesture another contact owns stops.
+	fn yield_contact(&mut self, core: &mut Core, id: u32) {
+		if self.owner.is_some_and(|o| o != id) && self.busy() {
+			self.cancel(core);
+		}
+	}
+
+	/// A secondary press: commits a drag in progress, selects the shape
+	/// under it when unselected, and asks for the object menu.
+	fn context(&mut self, core: &mut Core, p: &Pointer) {
+		if self.busy() {
+			self.finish(core);
+		}
+		let page = core.page(p.pos);
+		if let Some(hit) = core.shape_at(page)
+			&& !core.selection.contains(&hit)
+		{
+			core.focus = core.parent(hit);
+			core.set_selection(vec![hit]);
+		}
+		core.request(Request::Menu { at: p.pos });
+	}
+
+	/// A finished multi-finger tap.
+	fn tap(&mut self, core: &mut Core, n: u8) {
+		self.finish(core);
+		match n {
+			2 => {
+				core.undo();
+			},
+			3 => {
+				core.redo();
+			},
+			_ => {},
+		}
+	}
+
+	/// A move.
+	pub fn moved(&mut self, core: &mut Core, p: &Pointer) {
+		core.now = p.time;
+		if p.device == PointerType::Pen {
+			self.pen_at = Some(p.pos);
+		}
+		match self.router.moved(p) {
+			Route::Pan => {
+				if self.panning == Some(p.id) {
+					core.motion.drag(&mut core.camera, p.pos, p.time);
+				}
+			},
+			Route::Pinch { center, scale, end } => {
+				core
+					.motion
+					.pinch(&mut core.camera, center, scale, end, p.time);
+			},
+			Route::Tap(_) | Route::Ignore => {},
+			Route::Tool | Route::Erase => {
+				if self.busy() && self.owner.is_some_and(|o| o != p.id) {
+					return;
+				}
+				self.last = Some(p.clone());
+				let page = core.page(p.pos);
+				self.current().moved(core, Input { pointer: p, page });
+			},
+		}
+	}
+
+	/// A release.
+	pub fn up(&mut self, core: &mut Core, p: &Pointer) {
+		core.now = p.time;
+		match self.router.up(p) {
+			Route::Pan => {
+				if self.panning.take() == Some(p.id) {
+					core.motion.release(&core.camera, p.pos, p.time);
+				}
+			},
+			Route::Pinch { center, scale, end } => {
+				core
+					.motion
+					.pinch(&mut core.camera, center, scale, end, p.time);
+			},
+			Route::Tap(n) => self.tap(core, n),
+			Route::Ignore => {},
+			Route::Tool | Route::Erase => {
+				if p.button == Button::Secondary || self.owner.is_some_and(|o| o != p.id) {
+					return;
+				}
+				self.last = Some(p.clone());
+				let page = core.page(p.pos);
+				self.current().up(core, Input { pointer: p, page });
+				if !self.busy() {
+					self.owner = None;
+					core.mark();
+				}
+				self.settle_transient();
+				self.hop(core);
+			},
+		}
+	}
+
+	/// The host took contact `id` away (or the window lost focus): its
+	/// gesture is abandoned and transient tools end.
+	pub fn pointer_cancel(&mut self, core: &mut Core, id: u32) {
+		if self.router.cancel(id) {
+			core.motion.cancel_pinch(&core.camera, core.now);
+		}
+		if self.panning == Some(id) {
+			self.panning = None;
+			core.motion.stop();
+		}
+		if self.owner.is_none_or(|o| o == id) {
+			self.cancel(core);
+		}
+		self.space = false;
+		if !self.busy() {
+			self.transient = None;
+		}
+		core.overlay.hover = None;
+	}
+
+	/// The pointer left the view.
+	pub fn leave(&mut self, core: &mut Core) {
+		if !self.busy() {
+			core.overlay.hover = None;
+		}
+	}
+
+	/// The camera moved under a gesture: the pointer now sits over another
+	/// page point, so the gesture sees a move there.
+	pub fn replay(&mut self, core: &mut Core) {
+		if !self.busy() {
+			return;
+		}
+		if let Some(p) = self.last.clone() {
+			let page = core.page(p.pos);
+			self.current().moved(core, Input { pointer: &p, page });
+		}
+	}
+
+	/// Space and the tool's own keys; whether the key was used.
+	pub fn key(&mut self, core: &mut Core, key: &Key, mods: Modifiers, down: bool) -> bool {
+		if *key == Key::Space {
+			self.space = down;
+			if down {
+				if !self.busy() {
+					self.arm(Why::Space);
+				}
+			} else {
+				self.settle_transient();
+			}
+			return true;
+		}
+		let used = self.current().key(core, key, mods, down);
+		if used && !self.busy() {
+			core.mark();
+			self.hop(core);
+		}
+		used
+	}
+
+	/// An Apple Pencil gesture.
+	pub fn pencil(&mut self, core: &mut Core, gesture: Pencil) {
+		match gesture {
+			Pencil::DoubleTap => {
+				if self.tool == Tool::Eraser {
+					let back = self.before.take().unwrap_or(Tool::Draw);
+					self.set_tool(core, back);
+				} else {
+					self.before = Some(self.tool);
+					self.set_tool(core, Tool::Eraser);
+				}
+			},
+			Pencil::Squeeze => {
+				let at = self.pen_at.unwrap_or(core.view * 0.5);
+				core.request(Request::Palette { at });
+			},
+		}
+	}
+
+	/// Timers; whether another tick is wanted.
+	pub fn tick(&mut self, core: &mut Core) -> bool {
+		self.current().tick(core)
+	}
+
+	/// The cursor over the view.
+	pub fn cursor(&self, core: &Core) -> Cursor {
+		match &self.transient {
+			Some(t) => t.gesture.cursor(core),
+			None => self.active.cursor(core),
+		}
+	}
+}

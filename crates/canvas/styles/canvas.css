@@ -1,0 +1,467 @@
+/* stencil-canvas: the canvas widget (`stencil_canvas::view`).
+   `.cv` fills its parent: the painter surface, the in-place text editor,
+   the empty state, and the house chrome floating on glass: the tool bar
+   (bottom center), the view pill (bottom left), the style panel (top
+   right) and the pen palette. The `--canvas-*` properties feed the
+   renderer's chrome colors (`theme::Overrides`). Narrow views
+   (`.cv-narrow`, `.cv-tiny`, picked from the view's width) move the pill
+   to the top left, drop secondary buttons into menus and open the style
+   panel as a popover over the tool bar from its Style button. */
+
+.cv {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	isolation: isolate;
+	--canvas-accent: var(--accent);
+	--cv-glass-shadow: 0 0 0 1px var(--l2), 0 16px 40px -18px rgba(0, 0, 0, 0.35),
+		inset 0 1px 0 var(--glass-hi);
+
+	/* The painter: raw pointers (no touch panning or long-press menus). */
+	.cv-surface {
+		position: absolute;
+		inset: 0;
+		touch-action: none;
+		outline: none;
+	}
+
+	/* Text edited in place: the renderer's metrics, nothing of its own. */
+	.cv-text {
+		position: absolute;
+		left: 0;
+		top: 0;
+		z-index: 2;
+		margin: 0;
+		padding: 0;
+		border: none;
+		border-radius: 0;
+		outline: none;
+		box-shadow: none;
+		background: transparent;
+		overflow: hidden;
+		white-space: pre-wrap;
+		overflow-wrap: break-word;
+		line-height: 1.2;
+		letter-spacing: 0;
+		caret-color: var(--accent);
+		transform-origin: 0 0;
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	/* The empty state. */
+	.cv-hint {
+		position: absolute;
+		left: 50%;
+		top: 50%;
+		transform: translate(-50%, -50%);
+		display: flex;
+		align-items: center;
+		white-space: pre;
+		padding: 6px 12px;
+		border-radius: 999px;
+		/* The page under it, so the paper's dots stay out of the words. */
+		background: light-dark(rgba(255, 255, 255, 0.92), rgba(28, 30, 33, 0.92));
+		font: 400 13px/16px var(--sans);
+		color: var(--t3);
+		pointer-events: none;
+		animation: cvFade 0.45s var(--out);
+		.kbd {
+			margin: 0 4px;
+		}
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	/* A system drag of images or text is over the canvas. */
+	&.drop::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: 5;
+		pointer-events: none;
+		box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b / 55%);
+		background: rgb(from var(--accent) r g b / 4%);
+	}
+
+	/* Floating glass bars. */
+	.cv-bar {
+		position: absolute;
+		z-index: 3;
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		border-radius: 14px;
+		background: var(--pop-bg);
+		-webkit-backdrop-filter: blur(24px) saturate(180%);
+		backdrop-filter: blur(24px) saturate(180%);
+		box-shadow: var(--cv-glass-shadow);
+	}
+
+	.cv-tools {
+		left: 50%;
+		bottom: 16px;
+		height: 48px;
+		padding: 0 8px;
+		transform: translateX(-50%);
+	}
+
+	.cv-nav {
+		left: 16px;
+		bottom: 16px;
+		height: 40px;
+		padding: 0 6px;
+		border-radius: 12px;
+	}
+
+	/* Bare icon buttons: no fill or ring until hovered; the active tool
+	   keeps the accent tint. */
+	.cv-btn {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 34px;
+		height: 34px;
+		border-radius: 10px;
+		color: var(--t2);
+		transition:
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease);
+		.ico {
+			width: 16px;
+			height: 16px;
+		}
+		&:hover {
+			background: var(--l1);
+			color: var(--t1);
+			transition: none;
+		}
+		&:active {
+			background: var(--l2);
+		}
+		&.on {
+			background: rgb(from var(--accent) r g b / 12%);
+			color: var(--accent-ink);
+		}
+		&.dis {
+			color: var(--t4);
+			&:hover {
+				background: transparent;
+			}
+		}
+		&:focus-visible {
+			box-shadow:
+				0 0 0 1px var(--accent),
+				0 0 0 4px rgb(from var(--accent) r g b / 18%);
+		}
+	}
+
+	/* The shapes button opens a flyout: a corner tick says so. */
+	.cv-flyout {
+		position: relative;
+		&::after {
+			content: '';
+			position: absolute;
+			right: 5px;
+			bottom: 5px;
+			width: 4px;
+			height: 4px;
+			border-right: 1.25px solid currentColor;
+			border-bottom: 1.25px solid currentColor;
+			opacity: 0.55;
+		}
+	}
+
+	.cv-nav .cv-btn {
+		width: 28px;
+		height: 28px;
+		border-radius: 8px;
+		.ico {
+			width: 15px;
+			height: 15px;
+		}
+	}
+
+	.cv-sep {
+		flex: none;
+		width: 1px;
+		height: 20px;
+		margin: 0 4px;
+		background: var(--l2);
+	}
+
+	.cv-zoom {
+		flex: none;
+		min-width: 46px;
+		height: 28px;
+		padding: 0 4px;
+		border-radius: 8px;
+		font: 500 12px/1 var(--mono);
+		font-variant-numeric: tabular-nums;
+		color: var(--t2);
+		&:hover {
+			background: var(--l1);
+			color: var(--t1);
+		}
+	}
+
+	/* The Style button opens the style popover in narrow views only. */
+	.cv-styler {
+		display: none;
+	}
+
+	/* The style panel: compact density. */
+	.cv-style {
+		position: absolute;
+		top: 16px;
+		right: 16px;
+		z-index: 3;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		width: 216px;
+		padding: 10px;
+		border-radius: 14px;
+		background: var(--pop-bg);
+		-webkit-backdrop-filter: blur(24px) saturate(180%);
+		backdrop-filter: blur(24px) saturate(180%);
+		box-shadow: var(--cv-glass-shadow);
+		animation: cvDrop 0.22s var(--out);
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	.cv-seg {
+		display: flex;
+		padding: 2px;
+		border-radius: 9px;
+		background: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	.cv-tab {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		justify-content: center;
+		height: 24px;
+		border-radius: 7px;
+		font: 500 12px/1 var(--sans);
+		color: var(--t3);
+		&:hover {
+			color: var(--t1);
+		}
+		&.on {
+			background: light-dark(var(--card), rgba(255, 255, 255, 0.1));
+			color: var(--t1);
+			box-shadow:
+				0 1px 2px rgba(0, 0, 0, 0.08),
+				0 0 0 1px var(--l1);
+		}
+	}
+
+	.cv-colors {
+		display: grid;
+		grid-template-columns: repeat(8, 24px);
+		justify-content: space-between;
+		row-gap: 2px;
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	.cv-sw {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 24px;
+		height: 24px;
+		border-radius: 999px;
+		color: var(--t3);
+		.cv-chip {
+			width: 16px;
+			height: 16px;
+			border-radius: 999px;
+			box-shadow: inset 0 0 0 1px var(--l3);
+		}
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+		&:hover {
+			background: var(--l1);
+		}
+		&.on {
+			box-shadow: inset 0 0 0 1.5px var(--accent);
+		}
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	.cv-row {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		&[hidden] {
+			display: none;
+		}
+		.cv-lbl {
+			flex: none;
+			width: 48px;
+			font: 400 11.5px/14px var(--sans);
+			color: var(--t3);
+		}
+		.cv-opts {
+			display: flex;
+			flex: 1;
+			gap: 2px;
+		}
+	}
+
+	.cv-opt {
+		display: inline-flex;
+		flex: 1;
+		align-items: center;
+		justify-content: center;
+		width: auto;
+		min-width: 22px;
+		height: 24px;
+		border-radius: 6px;
+		font: 500 11.5px/1 var(--mono);
+		font-variant-numeric: tabular-nums;
+		color: var(--t2);
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+		&:hover {
+			background: var(--l1);
+			color: var(--t1);
+		}
+		&.on {
+			background: rgb(from var(--accent) r g b / 12%);
+			color: var(--accent-ink);
+		}
+	}
+
+	.cv-head {
+		font: 400 13px/1 var(--sans);
+	}
+
+	.cv-line {
+		width: 16px;
+		min-height: 1px;
+		border-radius: 999px;
+		background: currentColor;
+	}
+
+	.cv-dash {
+		width: 18px;
+		height: 0;
+		border-top: 2px solid currentColor;
+		&.dashed {
+			border-top-style: dashed;
+		}
+		&.dotted {
+			border-top-style: dotted;
+		}
+	}
+
+	.cv-dot {
+		border-radius: 999px;
+		background: currentColor;
+	}
+
+	/* The pen palette: a glass popover above the pen. */
+	.cv-palette {
+		position: absolute;
+		z-index: 4;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		width: 216px;
+		padding: 8px 10px 10px;
+		border-radius: 14px;
+		background: var(--pop-bg);
+		-webkit-backdrop-filter: blur(24px) saturate(180%);
+		backdrop-filter: blur(24px) saturate(180%);
+		box-shadow: var(--cv-glass-shadow);
+		transform: translate(-50%, calc(-100% - 16px));
+		animation: cvFade 0.22s var(--out);
+		.cv-prow {
+			display: flex;
+			align-items: center;
+			gap: 2px;
+		}
+		.cv-btn {
+			width: 30px;
+			height: 30px;
+			border-radius: 8px;
+		}
+	}
+
+	/* Narrow: the pill top left, out of the tool bar's way; the style
+	   panel a popover over the tool bar, scrolling when the view is short. */
+	&.cv-narrow {
+		.cv-drop-narrow {
+			display: none;
+		}
+		.cv-styler {
+			display: inline-flex;
+		}
+		.cv-nav {
+			top: 16px;
+			bottom: auto;
+		}
+		.cv-style {
+			top: auto;
+			right: auto;
+			left: 50%;
+			bottom: 72px;
+			max-width: calc(100% - 24px);
+			max-height: calc(100% - 144px);
+			overflow-y: auto;
+			transform: translateX(-50%);
+			animation: cvRise 0.22s var(--out);
+		}
+	}
+	&.cv-tiny {
+		.cv-drop-tiny {
+			display: none;
+		}
+		.cv-tools {
+			padding: 0 6px;
+		}
+		.cv-tools .cv-btn {
+			width: 32px;
+		}
+	}
+}
+
+@keyframes cvFade {
+	from {
+		opacity: 0;
+	}
+}
+
+@keyframes cvRise {
+	from {
+		opacity: 0;
+		transform: translate(-50%, 4px);
+	}
+}
+
+@keyframes cvDrop {
+	from {
+		opacity: 0;
+		transform: translateY(-4px);
+	}
+}

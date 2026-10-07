@@ -1,0 +1,181 @@
+//! Renders a small board with every kind of shape and chrome to PNGs in
+//! both themes and the clean and sketch looks:
+//! `target/canvas-shot-{light,dark}-{clean,sketch}.png`, plus a zoomed-in
+//! frame held mid-gesture (`target/canvas-shot-held.png`).
+//!
+//! `cango run --release -p stencil-canvas --example canvas_shots`
+
+mod common;
+
+use std::{path::PathBuf, sync::Arc};
+
+use glam::{DAffine2, DVec2};
+use stencil_canvas::{
+	doc::Doc,
+	geom::Rect,
+	ink,
+	model::{
+		Asset, AssetId, Color, Form, Image, Kind, Look, Meta, Paper, Pen, Route, Snapshot, Swatch,
+	},
+	overlay::{Guide, Overlay, Pill, Preview, Selection, Wet},
+};
+use stencil_color::Rgba8;
+
+use crate::common::{Harness, Rng, arrow, geo, ink as ink_kind, place, scribble, text};
+
+fn main() {
+	let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target");
+	for (look, name) in [(Look::Clean, "clean"), (Look::Sketch, "sketch")] {
+		for dark in [false, true] {
+			let (doc, overlay) = board(look);
+			let Some(mut h) = Harness::new(doc, 900.0, 600.0, 2.0) else {
+				println!("no GPU");
+				return;
+			};
+			{
+				let s = &mut *h.state.borrow_mut();
+				s.dark = dark;
+				s.overlay = overlay;
+				s.camera.origin = DVec2::new(-40.0, -40.0);
+			}
+			let image = h.image();
+			let theme = if dark { "dark" } else { "light" };
+			let path = out.join(format!("canvas-shot-{theme}-{name}.png"));
+			image.save_png(&path).expect("png writes");
+			println!("{}", path.display());
+			if look == Look::Clean && !dark {
+				// Mid-gesture: zoomed 1.15× past the raster zoom.
+				{
+					let s = &mut *h.state.borrow_mut();
+					s.moving = true;
+					s.camera = s.camera.zoomed_about(DVec2::new(300.0, 200.0), 1.15);
+				}
+				let held = h.image();
+				let path = out.join("canvas-shot-held.png");
+				held.save_png(&path).expect("png writes");
+				println!("{}", path.display());
+			}
+		}
+	}
+}
+
+/// A picture asset: a soft gradient with a ring.
+fn picture() -> Asset {
+	let (w, h) = (160u32, 120u32);
+	let mut pixels = Vec::with_capacity((w * h) as usize);
+	for y in 0..h {
+		for x in 0..w {
+			let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
+			let d = ((fx - 0.5).powi(2) + (fy - 0.5).powi(2)).sqrt();
+			let ring = if (d - 0.3).abs() < 0.03 { 0xff } else { 0 };
+			pixels.push(Rgba8([
+				(255.0 * fx) as u8 | ring,
+				(180.0 * fy) as u8 | ring,
+				0xc8_u8 | ring,
+				255,
+			]));
+		}
+	}
+	let mut bytes = Vec::new();
+	stencil_image::encode_png(w, h, &pixels, &mut bytes).expect("png encodes");
+	Asset {
+		id:     AssetId::of(&bytes),
+		mime:   "image/png".to_owned(),
+		width:  w,
+		height: h,
+		bytes:  Arc::from(bytes),
+	}
+}
+
+/// The board and an overlay showing every kind of chrome.
+fn board(look: Look) -> (Doc, Overlay) {
+	let mut rng = Rng::new(3);
+	let pale = Some(Color::Swatch(Swatch::PALE));
+	let light = Some(Color::Swatch(Swatch::LIGHT));
+	let asset = picture();
+	let kinds = vec![
+		(DVec2::new(0.0, 0.0), 0.0, geo(Form::Rect, 180.0, 100.0, pale, "Pale fill label")),
+		(DVec2::new(220.0, 0.0), 0.0, geo(Form::Ellipse, 160.0, 100.0, light, "Ellipse")),
+		(
+			DVec2::new(420.0, 0.0),
+			0.0,
+			geo(Form::Diamond, 140.0, 110.0, Some(Color::Swatch(Swatch::BLUE)), "Blue"),
+		),
+		(DVec2::new(600.0, 20.0), 0.25, geo(Form::Rect, 150.0, 80.0, None, "Rotated label")),
+		(DVec2::new(40.0, 190.0), 0.0, arrow(DVec2::new(260.0, 30.0), "calls", Route::Straight)),
+		(DVec2::new(380.0, 170.0), 0.0, arrow(DVec2::new(200.0, 90.0), "", Route::Curve)),
+		(DVec2::new(20.0, 280.0), 0.0, text("A text box with a few words that wrap", 220.0, 18.0)),
+		(
+			DVec2::new(300.0, 280.0),
+			0.0,
+			ink_kind(scribble(&mut rng, 220, 140.0), Color::Swatch(Swatch::INK), 6.0, Pen::Ink),
+		),
+		(
+			DVec2::new(480.0, 290.0),
+			0.0,
+			ink_kind(scribble(&mut rng, 160, 140.0), Color::Swatch(Swatch::RED), 4.0, Pen::Ink),
+		),
+		(DVec2::new(10.0, 40.0), 0.0, {
+			let pts = (0..60)
+				.map(|i| stencil_canvas::model::InkPoint {
+					x:        i as f32 * 3.0,
+					y:        0.0,
+					pressure: 0.5,
+				})
+				.collect();
+			ink_kind(pts, Color::Swatch(Swatch::YELLOW), 24.0, Pen::Highlighter)
+		}),
+		(
+			DVec2::new(660.0, 260.0),
+			-0.1,
+			Kind::Image(Image { asset: asset.id, w: 160.0, h: 120.0, crop: None }),
+		),
+		(DVec2::new(20.0, 400.0), 0.0, text("tiny text greeks at low zoom", 200.0, 2.0)),
+	];
+	let shapes = place(kinds, 11);
+	let first = shapes[0].clone();
+	let faded = shapes[8].id;
+	let meta = Meta { look, paper: Paper::Dots };
+	let snapshot = Snapshot { meta, shapes, assets: vec![asset], ..Snapshot::default() };
+	let doc = Doc::new(snapshot);
+	let frame = Rect::new(first.x, first.y, 180.0, 100.0);
+	let Kind::Ink(wet_ink) =
+		ink_kind(scribble(&mut rng, 120, 120.0), Color::Swatch(Swatch::GREEN), 5.0, Pen::Ink)
+	else {
+		unreachable!("ink_kind makes ink")
+	};
+	let mut preview =
+		place(vec![(DVec2::new(300.0, 420.0), 0.0, geo(Form::Rect, 120.0, 60.0, pale, "ghost"))], 99)
+			.remove(0);
+	preview.opacity = 1.0;
+	let overlay = Overlay {
+		selection: Some(Selection {
+			corners: frame.corners(),
+			resize:  true,
+			rotate:  true,
+			ends:    None,
+			bend:    None,
+		}),
+		selected: vec![first.id],
+		hover: Some(doc.paint_order()[1]),
+		marquee: Some(Rect::new(560.0, 380.0, 120.0, 70.0)),
+		guides: vec![
+			Guide::Line(DVec2::new(0.0, 100.0), DVec2::new(600.0, 100.0)),
+			Guide::Gap(DVec2::new(180.0, 50.0), DVec2::new(220.0, 50.0)),
+		],
+		wet: Some(Wet {
+			transform: DAffine2::from_translation(DVec2::new(120.0, 440.0)),
+			color:     Color::Swatch(Swatch::GREEN),
+			pen:       Pen::Ink,
+			chunks:    vec![Arc::new(ink::outline(&wet_ink))],
+			tail:      stencil_canvas::geom::Path::default(),
+		}),
+		faded: vec![faded],
+		previews: vec![Preview { shape: preview, alpha: 0.4 }],
+		eraser: Some((DVec2::new(520.0, 360.0), 14.0)),
+		progress: Some((DVec2::new(760.0, 440.0), 0.6)),
+		pill: Some(Pill { text: "180 × 100".to_owned(), at: DVec2::new(130.0, 165.0) }),
+		..Overlay::default()
+	};
+	(doc, overlay)
+}

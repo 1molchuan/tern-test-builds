@@ -1,0 +1,146 @@
+//! Export of a canvas: shapes as a standalone SVG or a PNG, and the whole
+//! document as a portable file. All of it runs on the CPU.
+//!
+//! - [`svg`]: the shapes (a selection with its descendants, else everything)
+//!   cropped to their page bounds plus [`Options::padding`], drawn from the
+//!   same [`crate::geom::outline`]s, [`crate::text`] layouts and
+//!   [`crate::theme`] colors the renderer draws, text kept as `<text>` in the
+//!   look's face.
+//! - [`png`]: that SVG rasterized with `resvg`, its text in the faces the
+//!   canvas laid it out in ("Export PNG" and the image flavor of copied
+//!   shapes).
+//! - [`file`] and [`open`]: the portable single-file canvas.
+//!
+//! # The portable file
+//!
+//! A canvas lives in its host's store, not in a file; exporting writes a
+//! `.stx` ([`EXTENSION`]) file holding everything, pictures included:
+//!
+//! ```json
+//! {"stencil": 3, "snapshot": <model::Snapshot JSON, asset bytes in base64>}
+//! ```
+//!
+//! `.stx` is what the earlier engines wrote (format 2, see
+//! [`crate::model::stx`]), so old and new files share one extension and
+//! [`open`] reads both. Not `.canvas`: Obsidian's JSON Canvas files use it,
+//! and a file manager or Obsidian vault would claim ours.
+
+mod file;
+mod png;
+mod svg;
+#[cfg(test)]
+mod tests;
+
+use stencil_text::FontSystem;
+
+pub use self::file::{EXTENSION, FORMAT, file, open};
+use crate::{
+	doc::Doc,
+	model::{CodecError, Id, stx::StxError},
+};
+
+/// [`Options::padding`]'s default, page units.
+pub const PADDING: f64 = 32.0;
+/// The PNG scale (pixels per page unit) exports use unless asked otherwise.
+pub const SCALE: f32 = 2.0;
+/// The largest PNG side, in pixels: a larger export is scaled down to fit.
+pub const MAX_PNG_SIDE: u32 = 16_384;
+
+/// How an export frames the shapes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Options {
+	/// Room around the shapes' bounds, page units.
+	pub padding:    f64,
+	/// Whether to paint the page color under the shapes (else the background
+	/// is transparent).
+	pub background: bool,
+}
+
+impl Default for Options {
+	fn default() -> Self {
+		Self { padding: PADDING, background: true }
+	}
+}
+
+/// Why an export or an import failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ExportError {
+	/// The selection, or the document, paints nothing.
+	#[error("nothing to export")]
+	Empty,
+	/// The exported SVG did not parse for rasterizing.
+	#[error("cannot rasterize the canvas: {0}")]
+	Svg(#[from] usvg::Error),
+	/// The raster could not be allocated.
+	#[error("cannot rasterize the canvas at {width}×{height} px")]
+	Raster {
+		/// Width asked for.
+		width:  u32,
+		/// Height asked for.
+		height: u32,
+	},
+	/// PNG encoding failed.
+	#[error("cannot encode the PNG: {0}")]
+	Encode(#[from] std::io::Error),
+	/// A format 3 file whose snapshot does not decode.
+	#[error(transparent)]
+	Codec(#[from] CodecError),
+	/// An older canvas file that does not import.
+	#[error(transparent)]
+	Import(#[from] StxError),
+	/// A canvas file from a newer Stencil.
+	#[error("canvas file format {0} is newer than this version reads ({FORMAT})")]
+	Version(u64),
+}
+
+/// The shapes `ids` and their descendants (every shape when `None`) as a
+/// standalone SVG document in the light or `dark` theme.
+///
+/// The view box is the shapes' page bounds grown by
+/// [`Options::padding`], one SVG unit per page unit. Text is laid out with
+/// `fonts` exactly as the canvas lays it out ([`crate::text`]: the same
+/// wrapping and label fitting), so `fonts` must hold the faces the canvas
+/// draws with (Geist, Berkeley Mono, Excalifont, registered by the host as
+/// `stencil-kit` does); each line is written as a `<tspan>` in the look's
+/// family with generic fallbacks, so a viewer without those faces still
+/// shows the text, set in its own fonts.
+///
+/// # Errors
+/// [`ExportError::Empty`] when the shapes paint nothing (an empty
+/// selection or document).
+pub fn svg(
+	doc: &Doc,
+	ids: Option<&[Id]>,
+	dark: bool,
+	options: &Options,
+	fonts: &mut FontSystem,
+) -> Result<String, ExportError> {
+	let _span = tracing::debug_span!("export_svg", ids = ids.map_or(0, <[Id]>::len)).entered();
+	Ok(svg::write(doc, ids, dark, options, fonts, false)?.svg)
+}
+
+/// [`svg`] rasterized at `scale` pixels per page unit ([`SCALE`] is the
+/// usual one; anything not positive and finite uses it), as PNG bytes.
+///
+/// The scale shrinks so that neither side exceeds [`MAX_PNG_SIDE`]. Text
+/// draws in the faces `fonts` laid it out in (the look's family and any
+/// fallback faces its characters needed), so the raster matches the canvas
+/// whatever fonts the system has.
+///
+/// # Errors
+/// [`ExportError::Empty`] when the shapes paint nothing,
+/// [`ExportError::Raster`] when the pixels cannot be allocated,
+/// [`ExportError::Encode`] when encoding fails ([`ExportError::Svg`] would be
+/// a bug in the SVG writer).
+pub fn png(
+	doc: &Doc,
+	ids: Option<&[Id]>,
+	dark: bool,
+	options: &Options,
+	fonts: &mut FontSystem,
+	scale: f32,
+) -> Result<Vec<u8>, ExportError> {
+	let _span = tracing::debug_span!("export_png", scale).entered();
+	let written = svg::write(doc, ids, dark, options, fonts, true)?;
+	png::rasterize(&written, doc.meta().look, fonts, scale)
+}

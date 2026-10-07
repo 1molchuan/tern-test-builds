@@ -14,6 +14,11 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added native infinite canvas engine with spatial indexing and robust history management
+- Added hand-drawn "sketchy" render mode and pressure-sensitive ink support
+- Added geometry and scribble recognition with auto-snapping
+- Added native support for importing content from Apple Freeform
+- Added atomic persistence and synchronization hub for cross-session canvas state
 - **Canvas blocks**: New canvas block (⌥⌘E; Ctrl+Alt+Shift+E on PCs) opens a whiteboard for shapes, ink, arrows, text and images that saves with the session, with Freeform paste, a hand-drawn look and PNG or SVG export
 - **omp: run code blocks**: Run on a shell code block (sh, bash, zsh) in omp's replies runs it in the pane's folder and streams its output under the block; Stop interrupts it (macOS and Linux, programs on this machine)
 - **3D models**: `.obj` (with its `.mtl` colors and textures), `.ply`, VRML 97 `.wrl` (with the files it inlines) and X3D `.x3dv` files open and preview as models you turn by dragging or scrolling, compressed ones too (`.wrl.gz`, `.wrz`, `.ply.gz`); ⇧-drag pans, pinch or the mouse wheel zooms, double-click or 0 goes back to the start view, and ⓘ lists materials and sizes

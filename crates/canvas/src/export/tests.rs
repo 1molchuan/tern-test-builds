@@ -1,0 +1,487 @@
+use std::{path::Path, sync::Arc};
+
+use glam::DVec2;
+use serde_json::json;
+use stencil_color::Rgba8;
+use stencil_text::FontSystem;
+
+use super::*;
+use crate::{
+	geom,
+	model::{
+		Arrow, Asset, AssetId, Color, Crop, Curve, Easing, Form, Geo, Heads, Ids, Image, Ink,
+		InkPoint, Kind, Label, Line, Look, Meta, Pen, Polygon, Pressure, Route, Shape, Snapshot,
+		Stroke, Swatch, Terminal, Text, TextStyle, ZIndex, stx,
+	},
+	text,
+	theme::Theme,
+};
+
+/// A font system with the repository's Geist, Berkeley Mono and Excalifont.
+fn fonts() -> FontSystem {
+	let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+	let mut fonts = FontSystem::new();
+	for (family, file, weight) in [
+		("Geist", "GeistVariable.ttf", (100.0, 900.0)),
+		("Berkeley Mono", "BerkeleyMonoNerdFont-Regular.ttf", (400.0, 400.0)),
+		("Berkeley Mono", "BerkeleyMonoNerdFont-Medium.ttf", (500.0, 600.0)),
+		("Excalifont", "Excalifont-Regular.ttf", (400.0, 400.0)),
+	] {
+		fonts
+			.add_face(family, &dir.join(file), weight, false)
+			.expect("font parses");
+	}
+	fonts
+}
+
+/// Shapes get ids and indexes in creation order.
+struct Builder {
+	ids:    Ids,
+	index:  Option<ZIndex>,
+	shapes: Vec<Shape>,
+	assets: Vec<Asset>,
+}
+
+impl Builder {
+	fn new() -> Self {
+		Self { ids: Ids::new(5), index: None, shapes: Vec::new(), assets: Vec::new() }
+	}
+
+	fn add(&mut self, x: f64, y: f64, kind: Kind) -> Id {
+		let index = ZIndex::between(self.index.as_ref(), None);
+		self.index = Some(index.clone());
+		let mut shape = Shape::new(self.ids.mint(), index, kind);
+		shape.x = x;
+		shape.y = y;
+		let id = shape.id;
+		self.shapes.push(shape);
+		id
+	}
+
+	fn shape(&mut self, id: Id) -> &mut Shape {
+		self.shapes.iter_mut().find(|s| s.id == id).unwrap()
+	}
+
+	fn doc(&self, look: Look) -> Doc {
+		Doc::new(Snapshot {
+			format: crate::model::FORMAT,
+			meta:   Meta { look, ..Meta::default() },
+			shapes: self.shapes.clone(),
+			assets: self.assets.clone(),
+		})
+	}
+}
+
+fn rect(w: f64, h: f64, label: &str) -> Kind {
+	Kind::Geo(Geo {
+		form: Form::Rect,
+		w,
+		h,
+		stroke: Stroke::default(),
+		fill: None,
+		label: Label { text: label.into(), style: TextStyle::default() },
+	})
+}
+
+fn ink(pen: Pen) -> Kind {
+	Kind::Ink(Ink {
+		pen,
+		color: Color::Swatch(Swatch::YELLOW),
+		size: 8.0,
+		points: Arc::from([(0.0, 0.0), (40.0, 10.0), (80.0, 0.0)].map(|(x, y)| InkPoint {
+			x,
+			y,
+			pressure: 0.5,
+		})),
+		pressure: Pressure::Simulated,
+		thinning: 0.5,
+		smoothing: 0.5,
+		streamline: 0.4,
+		easing: Easing::Pen,
+	})
+}
+
+fn text_box(text: &str, w: f64) -> Kind {
+	Kind::Text(Text { text: text.into(), w, h: 40.0, style: TextStyle::default(), autosize: false })
+}
+
+fn png_asset(width: u32, height: u32) -> Asset {
+	let mut bytes = Vec::new();
+	let pixels = vec![Rgba8([200, 20, 20, 255]); (width * height) as usize];
+	stencil_image::encode_png(width, height, &pixels, &mut bytes).unwrap();
+	Asset {
+		id: AssetId::of(&bytes),
+		mime: "image/png".into(),
+		width,
+		height,
+		bytes: Arc::from(bytes),
+	}
+}
+
+/// One shape of every kind, a group holding one, a highlighter.
+fn every_kind() -> (Builder, Id) {
+	let mut b = Builder::new();
+	b.add(0.0, 0.0, rect(160.0, 90.0, "A label"));
+	b.add(
+		300.0,
+		0.0,
+		Kind::Line(Line {
+			start:  DVec2::ZERO,
+			end:    DVec2::new(100.0, 40.0),
+			stroke: Stroke { dash: crate::model::Dash::Dashed, ..Stroke::default() },
+			heads:  Heads::default(),
+		}),
+	);
+	b.add(
+		0.0,
+		200.0,
+		Kind::Arrow(Arrow {
+			start:     Terminal { point: DVec2::ZERO, bind: None },
+			end:       Terminal { point: DVec2::new(200.0, 0.0), bind: None },
+			route:     Route::Straight,
+			bend:      None,
+			waypoints: Vec::new(),
+			stroke:    Stroke::default(),
+			heads:     Heads::default(),
+			label:     "calls".into(),
+		}),
+	);
+	b.add(
+		300.0,
+		200.0,
+		Kind::Polygon(Polygon {
+			points: vec![DVec2::ZERO, DVec2::new(80.0, 0.0), DVec2::new(40.0, 60.0)],
+			stroke: Stroke::default(),
+			fill:   Some(Color::Swatch(Swatch::SKY)),
+			label:  Label::default(),
+		}),
+	);
+	b.add(
+		500.0,
+		200.0,
+		Kind::Curve(Curve {
+			points: vec![DVec2::ZERO, DVec2::new(40.0, 40.0), DVec2::new(80.0, 0.0)],
+			closed: false,
+			stroke: Stroke::default(),
+			fill:   None,
+		}),
+	);
+	b.add(0.0, 400.0, ink(Pen::Ink));
+	b.add(200.0, 400.0, ink(Pen::Highlighter));
+	b.add(400.0, 400.0, text_box("Some text", 200.0));
+	let asset = png_asset(4, 3);
+	b.add(
+		0.0,
+		600.0,
+		Kind::Image(Image {
+			asset: asset.id,
+			w:     80.0,
+			h:     60.0,
+			crop:  Some(Crop { x: 1.0, y: 0.0, w: 2.0, h: 3.0 }),
+		}),
+	);
+	b.assets.push(asset);
+	let group = b.add(400.0, 600.0, Kind::Group);
+	b.shape(group).opacity = 0.5;
+	let child = b.add(10.0, 10.0, rect(40.0, 40.0, ""));
+	b.shape(child).parent = Some(group);
+	(b, group)
+}
+
+/// The numbers of the `viewBox` attribute.
+fn view_box(svg: &str) -> [f64; 4] {
+	let start = svg.find("viewBox=\"").unwrap() + "viewBox=\"".len();
+	let end = start + svg[start..].find('"').unwrap();
+	let v: Vec<f64> = svg[start..end]
+		.split(' ')
+		.map(|n| n.parse().unwrap())
+		.collect();
+	[v[0], v[1], v[2], v[3]]
+}
+
+fn hex(color: stencil_color::Rgba) -> String {
+	let [r, g, b, _] = color.to_rgba8().0;
+	format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+#[test]
+fn svg_draws_every_kind() {
+	let (b, _) = every_kind();
+	let doc = b.doc(Look::Clean);
+	let svg = svg(&doc, None, false, &Options::default(), &mut fonts()).unwrap();
+	assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
+	assert!(svg.ends_with("</svg>"));
+	// Shapes, the ink outlines, the line's dash.
+	assert!(svg.matches("<path ").count() >= 9, "{svg}");
+	assert!(svg.contains("stroke-dasharray=\"8 4\""));
+	// The label, the text box and the arrow label on its paper pill.
+	for words in ["A label", "Some text", "calls"] {
+		assert!(svg.contains(&format!(">{words}</tspan>")), "{words}");
+	}
+	assert!(svg.contains("font-family=\"Geist, system-ui, sans-serif\""));
+	assert!(svg.contains("rx=\"6\""), "the arrow label's pill");
+	// The cropped picture: a viewport on its natural pixels.
+	assert!(svg.contains("viewBox=\"1 0 2 3\""));
+	assert!(svg.contains("<image width=\"4\" height=\"3\""));
+	assert!(svg.contains("xlink:href=\"data:image/png;base64,"));
+	// The group's opacity on its element, the page under everything.
+	assert!(svg.contains("opacity=\"0.5\">"));
+	let page = hex(Theme::new(false).chrome.page);
+	assert!(svg.contains(&format!("<rect x=\"{}\"", view_box(&svg)[0])));
+	assert!(svg.contains(&format!("fill=\"{page}\"")));
+	// Well-formed enough for usvg.
+	usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
+}
+
+#[test]
+fn view_box_is_bounds_plus_padding() {
+	let mut b = Builder::new();
+	let a = b.add(-50.0, 20.0, rect(100.0, 60.0, ""));
+	let c = b.add(400.0, 300.0, ink(Pen::Ink));
+	b.add(5000.0, 5000.0, rect(10.0, 10.0, ""));
+	let doc = b.doc(Look::Clean);
+	let bounds = doc.bounds(a).union(&doc.bounds(c));
+	let options = Options { padding: 10.0, background: false };
+	let svg = svg(&doc, Some(&[a, c]), false, &options, &mut fonts()).unwrap();
+	let expected = bounds.inflate(10.0);
+	let got = view_box(&svg);
+	for (g, e) in got
+		.into_iter()
+		.zip([expected.x, expected.y, expected.w, expected.h])
+	{
+		assert!((g - e).abs() < 1e-3, "{got:?} vs {expected:?}");
+	}
+	assert!(!svg.contains("<rect"), "no background asked for");
+}
+
+#[test]
+fn selection_takes_descendants_and_nothing_else() {
+	let (b, group) = every_kind();
+	let doc = b.doc(Look::Clean);
+	let svg = svg(&doc, Some(&[group]), false, &Options::default(), &mut fonts()).unwrap();
+	assert_eq!(svg.matches("<path ").count(), 1, "the group's one rectangle");
+	assert!(!svg.contains("<text"));
+	let view = view_box(&svg);
+	let bounds = doc.bounds(group).inflate(PADDING);
+	assert!((view[0] - bounds.x).abs() < 1e-3 && (view[2] - bounds.w).abs() < 1e-3);
+}
+
+#[test]
+fn nothing_to_export_is_an_error() {
+	let doc = Builder::new().doc(Look::Clean);
+	let mut fonts = fonts();
+	assert!(matches!(
+		svg(&doc, None, false, &Options::default(), &mut fonts),
+		Err(ExportError::Empty)
+	));
+	let (b, _) = every_kind();
+	let doc = b.doc(Look::Clean);
+	assert!(matches!(
+		png(&doc, Some(&[]), false, &Options::default(), &mut fonts, SCALE),
+		Err(ExportError::Empty)
+	));
+}
+
+#[test]
+fn sketch_look_draws_hand_drawn_strokes() {
+	let mut b = Builder::new();
+	b.add(0.0, 0.0, rect(160.0, 90.0, "hi"));
+	let mut fonts = fonts();
+	let clean = svg(&b.doc(Look::Clean), None, false, &Options::default(), &mut fonts).unwrap();
+	let sketch = svg(&b.doc(Look::Sketch), None, false, &Options::default(), &mut fonts).unwrap();
+	// The clean rectangle is one closed contour of four corners; the sketch
+	// one retraces each edge in wobbly passes of many points.
+	let contours = |svg: &str| svg.matches('M').count();
+	let segments = |svg: &str| svg.matches('L').count();
+	assert_eq!(contours(&clean), 1, "{clean}");
+	assert!(contours(&sketch) >= 4, "{sketch}");
+	assert!(segments(&sketch) > 4 * segments(&clean));
+	assert!(sketch.contains("font-family=\"Excalifont, cursive\""));
+}
+
+#[test]
+fn dark_and_light_colors_differ() {
+	let mut b = Builder::new();
+	b.add(0.0, 0.0, rect(100.0, 50.0, "ink"));
+	let doc = b.doc(Look::Clean);
+	let mut fonts = fonts();
+	let light = svg(&doc, None, false, &Options::default(), &mut fonts).unwrap();
+	let dark = svg(&doc, None, true, &Options::default(), &mut fonts).unwrap();
+	for (svg, theme) in [(&light, Theme::new(false)), (&dark, Theme::new(true))] {
+		let ink = hex(theme.ink(Color::default()));
+		assert!(svg.contains(&format!("stroke=\"{ink}\"")), "{svg}");
+		assert!(svg.contains(&format!("fill=\"{}\"", hex(theme.chrome.page))));
+	}
+	assert_ne!(
+		hex(Theme::new(false).ink(Color::default())),
+		hex(Theme::new(true).ink(Color::default()))
+	);
+}
+
+#[test]
+fn highlighter_multiplies_at_its_group_opacity() {
+	let mut b = Builder::new();
+	b.add(0.0, 0.0, ink(Pen::Highlighter));
+	let doc = b.doc(Look::Clean);
+	let svg = svg(&doc, None, false, &Options::default(), &mut fonts()).unwrap();
+	assert!(svg.contains(&format!(
+		"opacity=\"{}\" style=\"mix-blend-mode:multiply\"",
+		geom::HIGHLIGHTER_ALPHA
+	)));
+	// The ink pen composites normally.
+	let mut b = Builder::new();
+	b.add(0.0, 0.0, ink(Pen::Ink));
+	let svg =
+		super::svg(&b.doc(Look::Clean), None, false, &Options::default(), &mut fonts()).unwrap();
+	assert!(!svg.contains("mix-blend-mode"));
+}
+
+#[test]
+fn wrapped_text_writes_one_tspan_per_layout_line() {
+	let words = "the quick brown fox jumps over the lazy dog again and again";
+	let mut b = Builder::new();
+	let boxed = b.add(0.0, 0.0, text_box(words, 120.0));
+	let labelled = b.add(0.0, 300.0, rect(120.0, 200.0, words));
+	let doc = b.doc(Look::Clean);
+	let mut fonts = fonts();
+	let style = TextStyle::default();
+
+	let area = geom::text_box(doc.shape(boxed).unwrap()).unwrap();
+	let laid = text::layout(&mut fonts, words, &style, Look::Clean, Some(area.w));
+	assert!(laid.lines.len() > 1, "the text wraps");
+	let svg = svg(&doc, Some(&[boxed]), false, &Options::default(), &mut fonts).unwrap();
+	assert_eq!(svg.matches("<tspan ").count(), laid.lines.len());
+
+	let area = geom::text_box(doc.shape(labelled).unwrap()).unwrap();
+	let fit = text::fit(&mut fonts, words, &style, Look::Clean, area.w, area.h);
+	assert!(fit.lines.len() > 1);
+	let svg = super::svg(&doc, Some(&[labelled]), false, &Options::default(), &mut fonts).unwrap();
+	assert_eq!(svg.matches("<tspan ").count(), fit.lines.len());
+}
+
+#[test]
+fn text_after_a_tab_starts_at_the_layout_tab_stop() {
+	let mut b = Builder::new();
+	let style = TextStyle { align: crate::model::Align::Start, ..TextStyle::default() };
+	let boxed = b.add(0.0, 0.0, text_box("a\tb", 400.0));
+	if let Kind::Text(t) = &mut b.shape(boxed).kind {
+		t.style = style;
+	}
+	let doc = b.doc(Look::Clean);
+	let mut fonts = fonts();
+	let area = geom::text_box(doc.shape(boxed).unwrap()).unwrap();
+	let laid = text::layout(&mut fonts, "a\tb", &style, Look::Clean, Some(area.w));
+	let tab_stop = laid.pen_x(0, 2).expect("b is drawn");
+	let space = text::layout(&mut fonts, "a b", &style, Look::Clean, None)
+		.pen_x(0, 2)
+		.unwrap();
+	assert!(tab_stop > space * 2.0, "the tab advances to a stop: {tab_stop} vs {space}");
+
+	let svg = svg(&doc, Some(&[boxed]), false, &Options::default(), &mut fonts).unwrap();
+	let at = svg.find(">b</tspan>").expect("b is its own run");
+	let open = svg[..at].rfind("<tspan x=\"").unwrap() + "<tspan x=\"".len();
+	let x: f64 = svg[open..open + svg[open..].find('"').unwrap()]
+		.parse()
+		.unwrap();
+	assert!((x - (area.x + tab_stop)).abs() < 0.01, "b at {x}, the layout puts it at {tab_stop}");
+	assert!(svg.contains(">a</tspan>"));
+}
+
+#[test]
+fn deeply_nested_groups_export_on_a_small_stack() {
+	const DEPTH: usize = 5_000;
+	let svg = crate::testing::within_stack(60, 256 << 10, || {
+		let mut b = Builder::new();
+		let mut parent = None;
+		for _ in 0..DEPTH {
+			let group = b.add(1.0, 0.0, Kind::Group);
+			b.shape(group).parent = parent;
+			parent = Some(group);
+		}
+		let leaf = b.add(0.0, 0.0, rect(10.0, 10.0, ""));
+		b.shape(leaf).parent = parent;
+		let doc = b.doc(Look::Clean);
+		svg(&doc, None, false, &Options::default(), &mut FontSystem::new()).unwrap()
+	});
+	assert!(svg.contains("<path "), "the leaf is drawn");
+	assert!(svg.matches("<g").count() <= 66, "group elements nest boundedly");
+	// The groups' offsets still add up: the leaf sits DEPTH units right.
+	let [x, ..] = view_box(&svg);
+	let want = DEPTH as f64 - Options::default().padding;
+	// Less the outline's margin for strokes and sketching.
+	assert!((want - 16.0..=want).contains(&x), "{x} vs {want}");
+	usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
+}
+
+#[test]
+fn png_decodes_at_twice_the_view_size() {
+	let (b, _) = every_kind();
+	let doc = b.doc(Look::Clean);
+	let mut fonts = fonts();
+	let written = svg::write(&doc, None, false, &Options::default(), &mut fonts, true).unwrap();
+	assert!(!written.faces.is_empty(), "text faces are collected for the raster");
+	let bytes = png(&doc, None, false, &Options::default(), &mut fonts, SCALE).unwrap();
+	let info = stencil_image::info(&bytes).unwrap();
+	assert_eq!(info.width, (written.view.w * 2.0).ceil() as u32);
+	assert_eq!(info.height, (written.view.h * 2.0).ceil() as u32);
+}
+
+#[test]
+fn png_of_a_huge_document_is_clamped() {
+	let mut b = Builder::new();
+	b.add(0.0, 0.0, rect(100_000.0, 10.0, ""));
+	let doc = b.doc(Look::Clean);
+	let mut fonts = fonts();
+	let view = svg::write(&doc, None, false, &Options::default(), &mut fonts, false)
+		.unwrap()
+		.view;
+	let bytes = png(&doc, None, false, &Options::default(), &mut fonts, SCALE).unwrap();
+	let info = stencil_image::info(&bytes).unwrap();
+	assert_eq!(info.width, MAX_PNG_SIDE);
+	let scale = f64::from(MAX_PNG_SIDE) / view.w;
+	assert_eq!(info.height, (view.h * scale).ceil() as u32);
+}
+
+#[test]
+fn file_round_trips() {
+	let (b, _) = every_kind();
+	let doc = b.doc(Look::Sketch);
+	let bytes = file(&doc);
+	let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+	assert_eq!(value["stencil"], 3);
+	let opened = open(&bytes, &mut Ids::new(1)).unwrap();
+	assert_eq!(opened, doc.snapshot());
+	assert!(!opened.assets.is_empty());
+}
+
+#[test]
+fn opens_old_files_through_the_importer() {
+	let v2 = serde_json::to_vec(&json!({
+		"stencil": 2,
+		"snapshot": {"version": 1, "shapes": [
+			{"id": "000000000000000a", "parent": "page", "index": "a1", "x": 10.0, "y": 20.0,
+			 "rotation": 0.0, "opacity": 1.0, "locked": false, "type": "rect",
+			 "props": {"w": 100.0, "h": 50.0, "seed": 1, "color": "@fg", "fill": "transparent",
+				"strokeWidth": 2.0, "dash": "solid", "text": "old", "textColor": "@fg",
+				"fontSize": 18.0, "textAlign": "center", "textVerticalAlign": "middle",
+				"textBold": false, "textItalic": false, "textUnderline": false}}
+		], "bindings": []},
+		"assets": {}
+	}))
+	.unwrap();
+	let opened = open(&v2, &mut Ids::new(11)).unwrap();
+	assert_eq!(opened, stx::import(&v2, &mut Ids::new(11)).unwrap());
+	assert_eq!(opened.shapes.len(), 1);
+
+	let newer = br#"{"stencil": 4, "snapshot": {}}"#;
+	assert!(matches!(open(newer, &mut Ids::new(1)), Err(ExportError::Version(4))));
+	assert!(matches!(open(b"not json", &mut Ids::new(1)), Err(ExportError::Import(_))));
+}
+
+#[test]
+fn opens_a_bare_snapshot() {
+	let (b, _) = every_kind();
+	let doc = b.doc(Look::Mono);
+	let snapshot = doc.snapshot();
+	assert_eq!(open(&snapshot.to_json(), &mut Ids::new(1)).unwrap(), snapshot);
+}

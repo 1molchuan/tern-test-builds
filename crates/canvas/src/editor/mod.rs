@@ -1,0 +1,1021 @@
+//! The editor: the document and everything about editing it that is not
+//! persisted, and the input handling that turns into [`Change`]s.
+//!
+//! Besides the document it holds the selection, camera, tool, current
+//! style and undo history.
+//!
+//! A host (a stencil-ui view, a test) feeds it input in view px
+//! ([`Editor::pointer_down`], [`Editor::key_down`], [`Editor::run`]), ticks
+//! it while it animates ([`Editor::tick`]), drains the local edits it made
+//! ([`Editor::take_changes`]) to persist or sync them, and feeds back edits
+//! from elsewhere ([`Editor::receive`]). The renderer reads
+//! [`Editor::doc`], [`Editor::camera`] and [`Editor::overlay`].
+//!
+//! # Structure
+//!
+//! [`Core`] holds the state every gesture shares and the helpers that change
+//! it (commit with history and binding upkeep, hit testing, selection).
+//! Each [`Tool`] is a [`Gesture`] state machine over [`Core`]; the editor
+//! routes input to the active gesture, to a transient one (Space or the
+//! middle button pans, a pen's eraser end erases), or to the camera
+//! (trackpad, touch pinch).
+
+mod arrange;
+mod clipboard;
+mod commands;
+mod core;
+mod edit;
+mod snap;
+mod style;
+#[cfg(test)]
+mod tests;
+pub mod tools;
+mod transform;
+
+use glam::DVec2;
+use stencil_ui::{Cursor, Key, Modifiers, PointerType};
+
+pub use self::core::Core;
+use crate::{
+	camera::Camera,
+	doc::Doc,
+	freeform::Import,
+	geom::Rect,
+	model::{
+		Align, Change, Color, Dash, Form, Head, Heads, Id, Kind, Look, Meta, Op, Paper, Route, Snapshot,
+		TextStyle, VAlign,
+	},
+	overlay::{self, Overlay},
+};
+
+/// The pasteboard type of the canvas's own copied shapes (JSON of a
+/// [`crate::model::Snapshot`]-like clip: shapes, assets, their bounds).
+pub const CLIP_TYPE: &str = "so.stencil.canvas.clip";
+
+/// The tool the pointer draws with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Tool {
+	/// Select, move, resize, rotate; double-click edits text or enters groups.
+	#[default]
+	Select,
+	/// Pan the camera.
+	Hand,
+	/// Pressure ink.
+	Draw,
+	/// The highlighter.
+	Highlight,
+	/// Erase whole shapes the eraser passes over.
+	Eraser,
+	/// Arrows that attach to shapes.
+	Arrow,
+	/// Straight lines.
+	Line,
+	/// Box shapes.
+	Geo(Form),
+	/// Click vertices, close to finish.
+	Polygon,
+	/// Click anchors of a smooth curve.
+	Curve,
+	/// Click to type.
+	Text,
+}
+
+/// Which button a pointer event is about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Button {
+	/// Left click, pen tip, finger.
+	#[default]
+	Primary,
+	/// The middle button (pans).
+	Middle,
+	/// Right click or ⌃-click (context menu).
+	Secondary,
+	/// A pen's eraser end (erases from any tool).
+	Eraser,
+}
+
+/// A predicted future sample of a pen (view px), to draw ahead of latency.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Predicted {
+	/// View position.
+	pub pos:      DVec2,
+	/// Pressure, `0..=1`.
+	pub pressure: f32,
+}
+
+/// One pointer event, in view px (from the canvas surface's top-left).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pointer {
+	/// Which contact (touch and pen ids differ per contact).
+	pub id:        u32,
+	/// Mouse, pen or touch.
+	pub device:    PointerType,
+	/// The button this event is about (the held one, for moves).
+	pub button:    Button,
+	/// Where.
+	pub pos:       DVec2,
+	/// Pressure, `0..=1` (mouse: 0.5 while pressed).
+	pub pressure:  f32,
+	/// Pen tilt, degrees `[x, y]`.
+	pub tilt:      [f32; 2],
+	/// Modifiers held.
+	pub mods:      Modifiers,
+	/// The host's input timestamp, ms.
+	pub time:      f64,
+	/// Click count of a press (2 for a double click).
+	pub clicks:    u32,
+	/// The primary contact of its kind (the first finger).
+	pub primary:   bool,
+	/// Predicted samples after this one (pens that report them).
+	pub predicted: Vec<Predicted>,
+}
+
+/// A trackpad gesture phase.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Phase {
+	/// Fingers down.
+	Began,
+	/// Moving.
+	#[default]
+	Changed,
+	/// Lifted.
+	Ended,
+}
+
+/// An Apple Pencil gesture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pencil {
+	/// A double tap on the Pencil: toggles the eraser and back.
+	DoubleTap,
+	/// A squeeze: the pen palette at the Pencil's last position.
+	Squeeze,
+}
+
+/// Measures text the way the renderer lays it out ([`crate::text`]); the
+/// host implements it over its font system so the editor stays font-free.
+pub trait Measure {
+	/// The laid-out size of `text` in page units, wrapped at `width` when
+	/// given.
+	fn measure(&mut self, text: &str, style: &TextStyle, look: Look, width: Option<f64>) -> DVec2;
+}
+
+/// Text being edited in place: the host shows an editor over it and calls
+/// [`Editor::commit_edit`] or [`Editor::cancel_edit`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Editing {
+	/// The shape (a text box, a labelled shape or an arrow).
+	pub id:      Id,
+	/// The text when editing began.
+	pub text:    String,
+	/// Its style.
+	pub style:   TextStyle,
+	/// The document look (the face).
+	pub look:    Look,
+	/// The box the text lays out in, page corners clockwise from its own
+	/// top-left (rotated with the shape).
+	pub corners: [DVec2; 4],
+	/// The wrap width in page units; `None` grows with the text (autosize).
+	pub width:   Option<f64>,
+	/// A shape label: the text shrinks to fit its box ([`crate::text::fit`])
+	/// rather than laying out at the style size.
+	pub fit:     bool,
+	/// The shape was created for this edit (an empty commit deletes it).
+	pub fresh:   bool,
+}
+
+/// Something only the host can do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Request {
+	/// Show the object menu ([`Editor::menu`]) at a view point.
+	Menu {
+		/// View px.
+		at: DVec2,
+	},
+	/// Show the pen palette at a view point (a Pencil squeeze or a long
+	/// press with the pen).
+	Palette {
+		/// View px.
+		at: DVec2,
+	},
+	/// Pick an image to insert (the image tool's click).
+	PickImage {
+		/// Where to put it, page.
+		at: DVec2,
+	},
+}
+
+/// The style new shapes take and the inspector shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Style {
+	/// Stroke and ink color.
+	pub color:       Color,
+	/// Fill for box shapes, polygons and closed curves; `None` for hollow.
+	pub fill:        Option<Color>,
+	/// Outline width.
+	pub width:       f32,
+	/// Outline dash.
+	pub dash:        Dash,
+	/// Shape opacity.
+	pub opacity:     f32,
+	/// Text and label style.
+	pub text:        TextStyle,
+	/// Pen diameter.
+	pub ink:         f32,
+	/// Highlighter diameter.
+	pub highlighter: f32,
+	/// Highlighter color (its own, so marking up stays yellow while the
+	/// pen draws in ink).
+	pub marker:      Color,
+	/// Arrow and line heads.
+	pub heads:       Heads,
+	/// Arrow routing.
+	pub route:       Route,
+	/// Eraser diameter, view px.
+	pub eraser:      f32,
+}
+
+/// One edit to the current [`Style`]: applied to the selection (one undo
+/// step) and remembered for new shapes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StyleEdit {
+	/// Stroke, ink and text color.
+	Color(Color),
+	/// Fill.
+	Fill(Option<Color>),
+	/// Outline width.
+	Width(f32),
+	/// Outline dash.
+	Dash(Dash),
+	/// Opacity.
+	Opacity(f32),
+	/// Font size.
+	FontSize(f32),
+	/// Horizontal text alignment.
+	Align(Align),
+	/// Vertical text alignment.
+	VAlign(VAlign),
+	/// Bold.
+	Bold(bool),
+	/// Italic.
+	Italic(bool),
+	/// Underline.
+	Underline(bool),
+	/// Pen or highlighter diameter (whichever the tool or selection is).
+	InkSize(f32),
+	/// The start head.
+	StartHead(Head),
+	/// The end head.
+	EndHead(Head),
+	/// Arrow routing.
+	Route(Route),
+	/// Eraser diameter.
+	Eraser(f32),
+}
+
+/// What the inspector shows for the selection (or the tool when nothing is
+/// selected): each field `Some` when every selected shape that has it
+/// agrees, `None` when they differ or none has it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Inspect {
+	/// Stroke, ink or text color.
+	pub color:   Option<Color>,
+	/// Fill (`Some(None)`: hollow).
+	pub fill:    Option<Option<Color>>,
+	/// Outline width.
+	pub width:   Option<f32>,
+	/// Dash.
+	pub dash:    Option<Dash>,
+	/// Opacity.
+	pub opacity: Option<f32>,
+	/// Text style fields.
+	pub size:    Option<f32>,
+	/// Alignment.
+	pub align:   Option<Align>,
+	/// Vertical alignment.
+	pub valign:  Option<VAlign>,
+	/// Ink diameter.
+	pub ink:     Option<f32>,
+	/// Heads.
+	pub heads:   Option<Heads>,
+	/// Routing.
+	pub route:   Option<Route>,
+	/// Which controls apply: any shape with an outline, a fill, text, ink,
+	/// heads, a route.
+	pub has:     Has,
+}
+
+/// Which style controls apply to an [`Inspect`]ed selection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[expect(clippy::struct_excessive_bools, reason = "independent capability flags")]
+pub struct Has {
+	/// Outline width and dash.
+	pub stroke: bool,
+	/// Fill.
+	pub fill:   bool,
+	/// Text style.
+	pub text:   bool,
+	/// Ink diameter.
+	pub ink:    bool,
+	/// Heads.
+	pub heads:  bool,
+	/// Routing.
+	pub route:  bool,
+}
+
+/// Everything the editor does on request: tools, edits, arrangement, view.
+/// Hosts bind keys and menus to these ([`Command::id`] names them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Command {
+	/// Switch tool.
+	Tool(Tool),
+	/// Keep creation tools armed after a shape (else they return to select).
+	ToggleToolLock,
+	/// Undo.
+	Undo,
+	/// Redo.
+	Redo,
+	/// Delete the selection.
+	Delete,
+	/// Duplicate the selection (offset 16, 16).
+	Duplicate,
+	/// Select every shape at the current group level.
+	SelectAll,
+	/// Leave the entered group, else clear the selection.
+	Deselect,
+	/// Group the selection.
+	Group,
+	/// Ungroup the selected groups.
+	Ungroup,
+	/// Lock or unlock the selection.
+	ToggleLock,
+	/// Copy the first selected shape's style.
+	CopyStyle,
+	/// Apply the copied style to the selection.
+	PasteStyle,
+	/// To the front.
+	BringToFront,
+	/// One step forward.
+	BringForward,
+	/// One step back.
+	SendBackward,
+	/// To the back.
+	SendToBack,
+	/// Align the selection's left edges (two or more).
+	AlignLeft,
+	/// Align centers horizontally.
+	AlignCenter,
+	/// Align right edges.
+	AlignRight,
+	/// Align top edges.
+	AlignTop,
+	/// Align middles vertically.
+	AlignMiddle,
+	/// Align bottom edges.
+	AlignBottom,
+	/// Even horizontal spacing (three or more).
+	DistributeH,
+	/// Even vertical spacing (three or more).
+	DistributeV,
+	/// Mirror horizontally.
+	FlipH,
+	/// Mirror vertically.
+	FlipV,
+	/// Edit the selected shape's text.
+	EditText,
+	/// Ask the host for an image to insert at the view center.
+	InsertImage,
+	/// Zoom in a step about the view center.
+	ZoomIn,
+	/// Zoom out a step.
+	ZoomOut,
+	/// Fit everything.
+	ZoomToFit,
+	/// Fit the selection.
+	ZoomToSelection,
+	/// Back to 100%.
+	ZoomReset,
+	/// Set the document look.
+	Look(Look),
+	/// Set the paper.
+	Paper(Paper),
+}
+
+/// What [`Editor::paste`] gets.
+#[derive(Clone, Debug)]
+pub enum Paste {
+	/// The canvas's own clip ([`CLIP_TYPE`] bytes).
+	Clip(Vec<u8>),
+	/// Shapes decoded elsewhere (Apple Freeform).
+	Shapes(Import),
+	/// Plain text: a text box.
+	Text(String),
+	/// An encoded image.
+	Image {
+		/// The file's bytes.
+		bytes:  Vec<u8>,
+		/// Media type.
+		mime:   String,
+		/// Pixel width.
+		width:  u32,
+		/// Pixel height.
+		height: u32,
+	},
+}
+
+/// What [`Editor::copy`] gives the host for the pasteboard.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clip {
+	/// The [`CLIP_TYPE`] flavor.
+	pub data:   Vec<u8>,
+	/// The copied text boxes' and labels' text, for other apps.
+	pub text:   Option<String>,
+	/// The copied shapes' page bounds (for an image flavor the host renders).
+	pub bounds: Rect,
+	/// The copied shapes.
+	pub ids:    Vec<Id>,
+}
+
+/// An edit-free summary for menus: what the object menu offers here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[expect(clippy::struct_excessive_bools, reason = "independent menu facts")]
+pub struct MenuFacts {
+	/// Something is selected.
+	pub selected: bool,
+	/// Two or more selected (align).
+	pub several:  bool,
+	/// Three or more selected (distribute).
+	pub many:     bool,
+	/// A selected group (ungroup).
+	pub group:    bool,
+	/// Every selected shape is locked (unlock).
+	pub locked:   bool,
+	/// A style was copied.
+	pub style:    bool,
+}
+
+/// The editor of one canvas.
+pub struct Editor {
+	core:    Core,
+	tools:   tools::Tools,
+	/// The style [`Command::CopyStyle`] took.
+	copied:  Option<Vec<StyleEdit>>,
+	/// A run of arrow-key nudges is open in history.
+	nudging: bool,
+	/// The text box hidden while its editor shows.
+	hidden:  Option<Id>,
+}
+
+/// Wheel line deltas are this many px.
+const LINE: f64 = 16.0;
+
+/// Labelled shape `id` placed on the page with its label emptied (drawn
+/// while its label is edited); `None` for text boxes and other kinds.
+fn unlabelled(core: &Core, id: Id) -> Option<overlay::Preview> {
+	let mut shape = core.doc.shape(id)?.clone();
+	match &mut shape.kind {
+		Kind::Geo(g) => g.label.text.clear(),
+		Kind::Polygon(p) => p.label.text.clear(),
+		Kind::Arrow(a) => a.label.clear(),
+		_ => return None,
+	}
+	let m = core.doc.transform(id);
+	shape.parent = None;
+	shape.x = m.translation.x;
+	shape.y = m.translation.y;
+	shape.rotation = m.matrix2.x_axis.y.atan2(m.matrix2.x_axis.x);
+	Some(overlay::Preview { shape, alpha: 1.0 })
+}
+
+impl Editor {
+	/// An editor over `snapshot`, minting ids from `seed` (random in a
+	/// window, constant in headless runs).
+	#[must_use]
+	pub fn new(snapshot: Snapshot, seed: u64) -> Self {
+		Self {
+			core:    Core::new(snapshot, seed),
+			tools:   tools::Tools::default(),
+			copied:  None,
+			nudging: false,
+			hidden:  None,
+		}
+	}
+
+	/// The document.
+	#[must_use]
+	pub const fn doc(&self) -> &Doc {
+		&self.core.doc
+	}
+
+	/// The camera.
+	#[must_use]
+	pub const fn camera(&self) -> Camera {
+		self.core.camera
+	}
+
+	/// Whether the camera is animating (a glide, inertia, a pinch): the
+	/// renderer holds its raster zoom meanwhile.
+	#[must_use]
+	pub fn moving(&self) -> bool {
+		self.core.motion.moving()
+	}
+
+	/// Tells the editor the view's size (CSS px) and device scale.
+	pub const fn set_view(&mut self, size: DVec2) {
+		self.core.view = size;
+	}
+
+	/// The chrome to draw over the document.
+	#[must_use]
+	pub const fn overlay(&self) -> &Overlay {
+		&self.core.overlay
+	}
+
+	/// The selected shapes, in selection order.
+	#[must_use]
+	pub fn selection(&self) -> &[Id] {
+		&self.core.selection
+	}
+
+	/// Replaces the selection (ids not selectable at the current group level
+	/// select their selectable ancestor).
+	pub fn select(&mut self, ids: &[Id]) {
+		let ids = ids
+			.iter()
+			.filter(|&&id| self.core.doc.shape(id).is_some())
+			.map(|&id| self.core.selectable(id))
+			.collect();
+		self.core.set_selection(ids);
+		self.sync();
+	}
+
+	/// The active tool.
+	#[must_use]
+	pub const fn tool(&self) -> Tool {
+		self.tools.tool()
+	}
+
+	/// Whether creation tools stay armed.
+	#[must_use]
+	pub const fn tool_locked(&self) -> bool {
+		self.tools.locked()
+	}
+
+	/// Whether fingers pan instead of drawing (a pen was seen, or the user
+	/// chose it).
+	#[must_use]
+	pub fn pencil_only(&self) -> bool {
+		self.tools.router().pencil_only()
+	}
+
+	/// Chooses pencil-only drawing explicitly (`None`: automatic).
+	pub const fn set_pencil_only(&mut self, on: Option<bool>) {
+		self.tools.router_mut().set_pencil_only(on);
+	}
+
+	/// The style new shapes take.
+	#[must_use]
+	pub const fn style(&self) -> &Style {
+		&self.core.style
+	}
+
+	/// The selection's style for the inspector (the tool's when nothing is
+	/// selected).
+	#[must_use]
+	pub fn inspect(&self) -> Inspect {
+		style::inspect(&self.core, self.tools.tool())
+	}
+
+	/// Changes the style: the selection's shapes as one undo step, and the
+	/// style new shapes take. Text boxes whose font size or weight changes
+	/// are resized to their text with `measure`.
+	pub fn set_style(&mut self, edit: StyleEdit, measure: &mut dyn Measure) {
+		self.settle();
+		style::set(&mut self.core, self.tools.tool(), edit, measure);
+		self.sync();
+	}
+
+	/// Seals a run of nudges before anything else happens.
+	fn settle(&mut self) {
+		if self.nudging {
+			self.nudging = false;
+			self.core.mark();
+		}
+	}
+
+	/// Brings the chrome up to date with the selection and the edit.
+	fn sync(&mut self) {
+		let core = &mut self.core;
+		core.overlay.selection = core.selection_chrome();
+		core.overlay.selected.clear();
+		if core.selection.len() > 1 {
+			core.overlay.selected.extend_from_slice(&core.selection);
+		}
+		// The shape being edited: a text box is hidden (the host's editor
+		// shows its text); a labelled shape draws from a preview without
+		// its label.
+		let hidden = core
+			.editing
+			.as_ref()
+			.map(|e| e.id)
+			.filter(|&id| core.doc.shape(id).is_some());
+		if let Some(old) = self.hidden.take() {
+			core.overlay.hidden.retain(|&id| id != old);
+			core.overlay.previews.retain(|p| p.shape.id != old);
+		}
+		if let Some(id) = hidden {
+			core.overlay.hidden.push(id);
+			if let Some(preview) = unlabelled(core, id) {
+				core.overlay.previews.push(preview);
+			}
+			self.hidden = Some(id);
+		}
+	}
+
+	/// A press.
+	pub fn pointer_down(&mut self, p: &Pointer) {
+		self.settle();
+		self.tools.down(&mut self.core, p);
+		self.sync();
+	}
+
+	/// A move (pressed or hovering).
+	pub fn pointer_move(&mut self, p: &Pointer) {
+		self.tools.moved(&mut self.core, p);
+		self.sync();
+	}
+
+	/// A release.
+	pub fn pointer_up(&mut self, p: &Pointer) {
+		self.tools.up(&mut self.core, p);
+		self.sync();
+	}
+
+	/// The host took contact `id` away (a palm, a system gesture, blur):
+	/// abandon what it was doing.
+	pub fn pointer_cancel(&mut self, id: u32) {
+		self.tools.pointer_cancel(&mut self.core, id);
+		self.sync();
+	}
+
+	/// The pointer left the view (hover ends).
+	pub fn pointer_leave(&mut self) {
+		self.tools.leave(&mut self.core);
+	}
+
+	/// A wheel or trackpad scroll at view point `at`: pans; with ⌘ or ⌃
+	/// (or a pinch the host reports as a wheel) zooms about `at`.
+	pub fn wheel(&mut self, at: DVec2, delta: DVec2, precise: bool, mods: Modifiers, time: f64) {
+		self.core.now = time;
+		let delta = if precise { delta } else { delta * LINE };
+		let zoom = mods.meta || mods.ctrl;
+		self
+			.core
+			.motion
+			.wheel(&mut self.core.camera, at, delta, precise, zoom, time);
+		self.tools.replay(&mut self.core);
+		self.sync();
+	}
+
+	/// A trackpad pinch step about view point `at` (`scale` multiplies the
+	/// zoom).
+	pub fn magnify(&mut self, at: DVec2, scale: f64, phase: Phase, time: f64) {
+		self.core.now = time;
+		self
+			.core
+			.motion
+			.pinch(&mut self.core.camera, at, scale, phase == Phase::Ended, time);
+		self.tools.replay(&mut self.core);
+		self.sync();
+	}
+
+	/// An Apple Pencil gesture.
+	pub fn pencil(&mut self, gesture: Pencil) {
+		self.settle();
+		self.tools.pencil(&mut self.core, gesture);
+		self.sync();
+	}
+
+	/// Puts the camera at `camera` at once (zoom clamped), stopping any
+	/// glide (a host restoring a saved view).
+	pub fn set_camera(&mut self, camera: Camera) {
+		self.core.motion.stop();
+		self.core.camera = Camera {
+			zoom: camera.zoom.clamp(crate::camera::MIN_ZOOM, crate::camera::MAX_ZOOM),
+			..camera
+		};
+		self.tools.replay(&mut self.core);
+		self.sync();
+	}
+
+	/// A two-finger double tap: fit ↔ 100% about `at`.
+	pub fn smart_magnify(&mut self, at: DVec2, time: f64) {
+		self.core.now = time;
+		let target = commands::smart_target(&self.core, at);
+		self.core.motion.fly(&self.core.camera, target, false, time);
+	}
+
+	/// A key press the host did not bind to a [`Command`] (Space, Escape,
+	/// Enter, Delete, Backspace, arrows, Tab, modifier changes); whether
+	/// the editor used it.
+	pub fn key_down(&mut self, key: &Key, mods: Modifiers) -> bool {
+		let nudge = match key {
+			Key::Left => Some(DVec2::NEG_X),
+			Key::Right => Some(DVec2::X),
+			Key::Up => Some(DVec2::NEG_Y),
+			Key::Down => Some(DVec2::Y),
+			_ => None,
+		};
+		if nudge.is_none() {
+			self.settle();
+		}
+		let used = match key {
+			Key::Escape => self.escape(),
+			Key::Space => self.tools.key(&mut self.core, key, mods, true),
+			_ if self.tools.key(&mut self.core, key, mods, true) => true,
+			Key::Delete | Key::Backspace => commands::run(&mut self.cx(), Command::Delete),
+			Key::Enter => self.enter(),
+			_ => match nudge {
+				Some(dir) => self.nudge(dir, mods.shift),
+				None => false,
+			},
+		};
+		self.sync();
+		used
+	}
+
+	/// The [`commands::Cx`] over this editor.
+	const fn cx(&mut self) -> commands::Cx<'_> {
+		commands::Cx { core: &mut self.core, tools: &mut self.tools, copied: &mut self.copied }
+	}
+
+	/// Escape: cancels the gesture, else the edit, else leaves the entered
+	/// group, else clears the selection, else returns to select — one layer
+	/// per press.
+	fn escape(&mut self) -> bool {
+		let core = &mut self.core;
+		if self.tools.busy() {
+			self.tools.cancel(core);
+			core.mark();
+		} else if core.editing.is_some() {
+			edit::cancel(core);
+		} else if let Some(group) = core.focus {
+			core.focus = core.parent(group);
+			core.set_selection(vec![group]);
+		} else if !core.selection.is_empty() {
+			core.set_selection(Vec::new());
+		} else if self.tools.tool() != Tool::Select {
+			self.tools.set_tool(core, Tool::Select);
+		} else {
+			return false;
+		}
+		true
+	}
+
+	/// Enter: enters a selected group, or edits the selected shape's text.
+	fn enter(&mut self) -> bool {
+		let core = &mut self.core;
+		let [id] = core.selection.as_slice() else {
+			return false;
+		};
+		let id = *id;
+		if matches!(core.doc.shape(id).map(|s| &s.kind), Some(Kind::Group)) {
+			let kids: Vec<Id> = core.doc.children(Some(id)).to_vec();
+			core.focus = Some(id);
+			core.set_selection(kids);
+			return true;
+		}
+		commands::run(&mut self.cx(), Command::EditText)
+	}
+
+	/// Moves the selection a page unit (ten with Shift; more when zoomed
+	/// out); a run of nudges is one undo step.
+	fn nudge(&mut self, dir: DVec2, big: bool) -> bool {
+		let ids: Vec<Id> = {
+			let core = &self.core;
+			core
+				.roots(&core.selection)
+				.into_iter()
+				.filter(|&id| !core.locked(id))
+				.collect()
+		};
+		if ids.is_empty() {
+			return false;
+		}
+		if self.tools.busy() {
+			self.tools.finish(&mut self.core);
+		}
+		let core = &mut self.core;
+		if !self.nudging {
+			core.mark();
+			self.nudging = true;
+		}
+		let step = if big { 10.0 } else { 1.0 } / core.camera.zoom.min(1.0);
+		let ops = ids
+			.iter()
+			.filter_map(|&id| core.doc.shape(id))
+			.map(|s| Op::Put(transform::translate(core, s, dir * step)))
+			.collect();
+		core.commit(Change { ops });
+		true
+	}
+
+	/// A key release; whether the editor used it.
+	pub fn key_up(&mut self, key: &Key, mods: Modifiers) -> bool {
+		let used = self.tools.key(&mut self.core, key, mods, false);
+		self.sync();
+		used
+	}
+
+	/// Runs `command`; whether it applied (hosts fall through otherwise).
+	/// A gesture in progress finishes first.
+	pub fn run(&mut self, command: Command) -> bool {
+		self.settle();
+		let done = commands::run(&mut self.cx(), command);
+		self.sync();
+		done
+	}
+
+	/// [`Editor::run`], refitting text boxes to `measure` when the command
+	/// changes the document look (in the same undo step). Hosts with a
+	/// font system run commands through this.
+	pub fn run_measured(&mut self, command: Command, measure: &mut dyn Measure) -> bool {
+		let Command::Look(look) = command else {
+			return self.run(command);
+		};
+		if !self.can(command) {
+			return false;
+		}
+		self.settle();
+		let core = &mut self.core;
+		core.mark();
+		core.commit(Change::from(Op::Meta(Meta { look, ..*core.doc.meta() })));
+		let ops = edit::refit_all(core, look, measure);
+		core.commit(Change { ops });
+		core.mark();
+		self.sync();
+		true
+	}
+
+	/// Whether `command` would do something now.
+	#[must_use]
+	pub fn can(&self, command: Command) -> bool {
+		match command {
+			Command::Undo => self.core.history.can_undo() || self.core.editing.is_some(),
+			Command::Redo => self.core.history.can_redo(),
+			_ => commands::can(&self.core, self.copied.is_some(), command),
+		}
+	}
+
+	/// What the object menu offers.
+	#[must_use]
+	pub fn menu(&self) -> MenuFacts {
+		commands::menu(&self.core, self.copied.is_some())
+	}
+
+	/// Advances animations and timers to `now` (ms); whether another frame
+	/// is wanted.
+	pub fn tick(&mut self, now: f64) -> bool {
+		self.core.now = now;
+		let before = self.core.camera;
+		let moving = self.core.motion.tick(&mut self.core.camera, now);
+		if self.core.camera != before {
+			self.tools.replay(&mut self.core);
+		}
+		let timers = self.tools.tick(&mut self.core);
+		self.sync();
+		moving || timers
+	}
+
+	/// The local edits made since the last call, oldest first.
+	pub fn take_changes(&mut self) -> Vec<Change> {
+		std::mem::take(&mut self.core.outbox)
+	}
+
+	/// Applies an edit made elsewhere (another window): never recorded in
+	/// undo history; a gesture on a shape it removed is abandoned.
+	pub fn receive(&mut self, change: &Change) {
+		let removed: Vec<Id> = change
+			.ops
+			.iter()
+			.filter_map(|op| match op {
+				Op::Remove(id) => Some(*id),
+				_ => None,
+			})
+			.collect();
+		let core = &mut self.core;
+		let hit = removed.iter().any(|id| {
+			core.selection.contains(id)
+				|| core
+					.selection
+					.iter()
+					.any(|&s| core.ancestors(s).any(|a| a == *id))
+				|| core.editing.as_ref().is_some_and(|e| e.id == *id)
+		});
+		core.doc.apply(change);
+		if hit && self.tools.busy() {
+			self.tools.abandon(core);
+		}
+		core.prune();
+		self.sync();
+	}
+
+	/// Replaces the document (a resync), keeping the camera and the tool.
+	pub fn reset(&mut self, snapshot: Snapshot) {
+		let core = &mut self.core;
+		core.history.clear();
+		self.tools.abandon(core);
+		core.doc = Doc::new(snapshot);
+		core.history.clear();
+		core.outbox.clear();
+		self.nudging = false;
+		core.prune();
+		self.sync();
+	}
+
+	/// The text being edited in place.
+	#[must_use]
+	pub const fn editing(&self) -> Option<&Editing> {
+		self.core.editing.as_ref()
+	}
+
+	/// Ends the in-place edit with `text` (sizes autosized boxes through
+	/// `measure`; an empty fresh box is deleted).
+	pub fn commit_edit(&mut self, text: &str, measure: &mut dyn Measure) {
+		edit::commit(&mut self.core, text, measure);
+		self.sync();
+	}
+
+	/// Ends the in-place edit without changing the text.
+	pub fn cancel_edit(&mut self) {
+		edit::cancel(&mut self.core);
+		self.sync();
+	}
+
+	/// What the editor needs the host for, oldest first.
+	pub fn take_requests(&mut self) -> Vec<Request> {
+		std::mem::take(&mut self.core.requests)
+	}
+
+	/// The selection as a clip; `None` when nothing is selected.
+	#[must_use]
+	pub fn copy(&self) -> Option<Clip> {
+		clipboard::copy(&self.core)
+	}
+
+	/// Copies, then deletes the selection.
+	pub fn cut(&mut self) -> Option<Clip> {
+		let clip = self.copy()?;
+		self.run(Command::Delete);
+		Some(clip)
+	}
+
+	/// Pastes at view point `at` (the view center when `None`), selecting
+	/// what landed; whether anything did.
+	pub fn paste(&mut self, paste: Paste, at: Option<DVec2>, measure: &mut dyn Measure) -> bool {
+		self.settle();
+		self.tools.finish(&mut self.core);
+		let core = &mut self.core;
+		let point = core.page(at.unwrap_or(core.view * 0.5));
+		let at_page = at.map(|v| core.page(v));
+		let done = match paste {
+			Paste::Clip(bytes) => clipboard::paste_clip(core, &bytes, at_page),
+			Paste::Shapes(import) => {
+				clipboard::paste_shapes(core, import.shapes, &import.assets, point)
+			},
+			Paste::Text(text) => clipboard::paste_text(core, &text, point, measure),
+			Paste::Image { bytes, mime, width, height } => {
+				clipboard::paste_image(core, bytes, mime, (width, height), point)
+			},
+		};
+		self.sync();
+		done
+	}
+
+	/// The cursor for the view.
+	#[must_use]
+	pub fn cursor(&self) -> Cursor {
+		self.tools.cursor(&self.core)
+	}
+
+	/// The editor's state for tests and automation: tool, selection,
+	/// camera, counts, editing, history flags.
+	#[must_use]
+	pub fn state(&self) -> serde_json::Value {
+		let core = &self.core;
+		let ids = |ids: &[Id]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+		let meta = core.doc.meta();
+		serde_json::json!({
+			"tool": Command::Tool(self.tools.tool()).id().trim_start_matches("tool_"),
+			"toolLocked": self.tools.locked(),
+			"selection": ids(&core.selection),
+			"focus": core.focus.map(|f| f.to_string()),
+			"camera": { "x": core.camera.origin.x, "y": core.camera.origin.y, "zoom": core.camera.zoom },
+			"shapes": core.doc.records().shapes().len(),
+			"canUndo": core.history.can_undo(),
+			"canRedo": core.history.can_redo(),
+			"editing": core.editing.as_ref().map(|e| e.id.to_string()),
+			"look": serde_json::to_value(meta.look).unwrap_or_default(),
+			"paper": serde_json::to_value(meta.paper).unwrap_or_default(),
+		})
+	}
+}

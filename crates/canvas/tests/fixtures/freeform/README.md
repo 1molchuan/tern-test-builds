@@ -1,0 +1,1 @@
+Copied unchanged from libfreeform 1.0.0 `fixtures/` (license MIT OR Apache-2.0): `ink-pen.drawing` (a PKDrawing with two pen strokes), `native-mixed.*` (a synthetic CRL graph whose items decode as unknown), `real-board.*` (a real Freeform board copy: shapes, a connector, a sticky note, a table and an image).

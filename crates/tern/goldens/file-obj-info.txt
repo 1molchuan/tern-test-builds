@@ -1,0 +1,7 @@
+# The model's ⓘ popover: format, counts, size, its materials (swatch or texture) and the
+# status bar's model facts.
+ready
+file open models/house.obj split
+click ".tn-pane.on .ed-mdl-tools .ed-info-btn"
+wait 400
+shot file-obj-info

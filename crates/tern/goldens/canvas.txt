@@ -1,0 +1,22 @@
+# Canvas block (New canvas block), zoomed: first empty (the hint over the
+# dots), then pressure ink, a rectangle with an arrow bound to an ellipse,
+# a highlighter stroke and a text box, the rectangle and its arrow
+# selected (handles and the style panel top right). `canvas-split` shows
+# it beside the shell.
+ready
+canvas new
+zoom
+shot canvas-empty
+canvas tool draw
+canvas draw 50,300 80,270 120,292 160,262 200,286 240,268
+canvas rect 60 70 170 100
+canvas tool ellipse
+canvas draw 340,80 480,170
+canvas tool arrow
+canvas draw 232,120 338,125
+canvas tool highlight
+canvas draw 280,300 330,296 380,300 430,296
+canvas text 290 230 "Ship the canvas"
+canvas tool select
+canvas draw 40,50 250,190
+shot canvas

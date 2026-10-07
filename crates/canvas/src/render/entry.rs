@@ -1,0 +1,392 @@
+//! What the renderer keeps per shape: its outline as retained `gfx` paths
+//! with resolved paints, its text shaped, the inputs of its level of
+//! detail, all in the shape's local space so moving the shape keeps them.
+
+use glam::{DAffine2, DVec2};
+use stencil_color::Rgba;
+use stencil_gfx as gfx;
+use stencil_text::{FontSystem, GlyphMask};
+
+use crate::{
+	geom::{self, Blend, Cap, Rect},
+	ink,
+	model::{AssetId, Color, Crop, Dash, Geo, Kind, Look, Polygon, Shape, TextStyle, VAlign},
+	text::{self, TextLayout},
+	theme::Theme,
+};
+
+/// Arrow labels' font size (page units).
+pub const ARROW_LABEL_SIZE: f32 = 14.0;
+/// Padding around an arrow label inside its pill (page units).
+pub const ARROW_LABEL_PAD: DVec2 = DVec2::new(8.0, 4.0);
+/// The arrow label pill's corner radius (page units).
+pub const ARROW_LABEL_RADIUS: f64 = 6.0;
+
+/// How a part is drawn.
+#[derive(Clone, Debug)]
+pub(super) enum Draw {
+	/// Filled (nonzero).
+	Fill,
+	/// Stroked.
+	Stroke(tiny_skia::Stroke),
+}
+
+/// One painted piece of a shape, ready to emit.
+#[derive(Clone, Debug)]
+pub(super) struct Part {
+	/// The geometry, local.
+	pub path:  gfx::Path,
+	/// Fill or stroke.
+	pub draw:  Draw,
+	/// The color, resolved for the theme.
+	pub color: Rgba,
+}
+
+/// A stroke's inputs for drawing its center line at low zoom.
+#[derive(Clone, Debug)]
+pub(super) struct InkLod {
+	/// Nominal diameter, page units.
+	pub size:  f64,
+	/// Color.
+	pub color: Rgba,
+	/// The center line, once built (`None` too for fewer than two points).
+	pub line:  Option<gfx::Path>,
+	/// Whether `line` was built.
+	pub built: bool,
+	/// The ink, kept to build the center line.
+	pub ink:   crate::model::Ink,
+}
+
+impl InkLod {
+	/// The center line as a retained path, built on first use (`None` for
+	/// fewer than two points).
+	pub fn line(&mut self) -> Option<&gfx::Path> {
+		if !self.built {
+			self.built = true;
+			let points = ink::centerline(&self.ink);
+			self.line = (points.len() >= 2)
+				.then(|| to_gfx(&geom::Path::polyline(&points, false)))
+				.flatten();
+		}
+		self.line.as_ref()
+	}
+}
+
+/// Glyphs placed for one raster density, relative to a device-pixel
+/// aligned anchor near the text so they can be moved to any tile by whole
+/// device pixels.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Placed {
+	/// What they were placed for: target units per page unit, device px
+	/// per target unit, the text origin's offset from the anchor.
+	pub key:    Option<(u64, u32, [u64; 2])>,
+	/// The anchor, absolute target units.
+	pub anchor: DVec2,
+	/// The glyphs, relative to the anchor.
+	pub glyphs: Vec<gfx::GlyphInstance>,
+}
+
+/// Text a shape draws: a label, a text box or an arrow label.
+#[derive(Clone, Debug)]
+pub(super) struct TextBlock {
+	/// The layout, page units.
+	pub layout: TextLayout,
+	/// Where the layout's box sits, local: its top-left, with the box's
+	/// width (alignment) and height.
+	pub rect:   Rect,
+	/// Text color.
+	pub color:  Rgba,
+	/// Glyph coverage mask for that color.
+	pub mask:   GlyphMask,
+	/// Clip the text to this local box (it overflows its shape).
+	pub clip:   Option<Rect>,
+	/// An arrow label's pill (local rect, color) drawn under the text.
+	pub pill:   Option<(Rect, Rgba)>,
+	/// Glyphs placed for the last density they were drawn at.
+	pub placed: Placed,
+}
+
+impl TextBlock {
+	/// Glyphs for the layout placed with its origin at `origin` (absolute
+	/// target units) at `units` target units per page unit and `density`
+	/// device px per target unit, and the anchor they are relative to.
+	pub fn place(&mut self, fonts: &mut FontSystem, origin: DVec2, units: f64, density: f32) {
+		let d = f64::from(density);
+		let anchor = (origin * d).floor() / d;
+		let rel = origin - anchor;
+		let key = (units.to_bits(), density.to_bits(), [rel.x.to_bits(), rel.y.to_bits()]);
+		if self.placed.key == Some(key) {
+			self.placed.anchor = anchor;
+			return;
+		}
+		self.placed.glyphs.clear();
+		let w = self.rect.w;
+		self
+			.layout
+			.glyphs(fonts, rel, w, units, density, self.mask, &mut self.placed.glyphs);
+		self.placed =
+			Placed { key: Some(key), anchor, glyphs: std::mem::take(&mut self.placed.glyphs) };
+	}
+}
+
+/// A picture a shape shows.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Picture {
+	/// The pixels.
+	pub asset: AssetId,
+	/// Box size, local.
+	pub size:  DVec2,
+	/// The part of the pixels shown.
+	pub crop:  Option<Crop>,
+}
+
+/// Everything the renderer keeps for one shape.
+#[derive(Clone, Debug)]
+pub(super) struct Entry {
+	/// The [`crate::doc::Doc::version`] it was built from.
+	pub version: u64,
+	/// The theme revision it was built with.
+	pub rev:     u64,
+	/// The kind it was built from (previews key on it).
+	pub kind:    Option<Kind>,
+	/// Painted parts, back to front.
+	pub parts:   Vec<Part>,
+	/// Group opacity from the outline (the highlighter's).
+	pub alpha:   f32,
+	/// Group blend, resolved for the theme.
+	pub blend:   gfx::BlendMode,
+	/// The center line inputs of an ink stroke.
+	pub ink:     Option<InkLod>,
+	/// Text.
+	pub text:    Option<TextBlock>,
+	/// A picture.
+	pub picture: Option<Picture>,
+	/// Everything painted, local.
+	pub bounds:  Rect,
+}
+
+impl Entry {
+	/// Builds the entry of `shape` in `look` and `theme`.
+	pub fn build(
+		shape: &Shape,
+		look: Look,
+		theme: &Theme,
+		smoothing: stencil_text::FontSmoothing,
+		fonts: &mut FontSystem,
+	) -> Self {
+		let outline = geom::outline(shape, look);
+		let (fill, stroke) = match &shape.kind {
+			Kind::Geo(g) => (g.fill, Some(g.stroke.color)),
+			Kind::Polygon(p) => (p.fill, Some(p.stroke.color)),
+			Kind::Curve(c) => (c.fill, Some(c.stroke.color)),
+			_ => (None, None),
+		};
+		// A part painted in the shape's fill color is its fill (dark tints in
+		// the dark theme), unless the outline shares that color.
+		let resolve = |color: Color| {
+			if fill == Some(color) && stroke != Some(color) {
+				theme.fill(color)
+			} else {
+				theme.ink(color)
+			}
+		};
+		let mut bounds = geom::bounds(shape);
+		let parts = outline
+			.parts
+			.iter()
+			.filter_map(|part| {
+				let path = to_gfx(&part.path)?;
+				let (draw, color) = match part.paint {
+					geom::Paint::Fill(color) => (Draw::Fill, resolve(color)),
+					geom::Paint::Stroke { color, width, dash, cap } => {
+						(Draw::Stroke(stroke_style(width, dash, cap)), resolve(color))
+					},
+				};
+				Some(Part { path, draw, color })
+			})
+			.collect();
+		let blend = match (outline.blend, theme.dark) {
+			(Blend::Normal, _) => gfx::BlendMode::Normal,
+			(Blend::Multiply, false) => gfx::BlendMode::Multiply,
+			(Blend::Multiply, true) => gfx::BlendMode::Screen,
+		};
+		let ink = match &shape.kind {
+			Kind::Ink(i) => Some(InkLod {
+				size:  f64::from(i.size),
+				color: theme.ink(i.color),
+				line:  None,
+				built: false,
+				ink:   i.clone(),
+			}),
+			_ => None,
+		};
+		let text = text_block(shape, look, theme, smoothing, fonts);
+		if let Some(t) = &text {
+			bounds = bounds.union(&t.rect);
+			if let Some((pill, _)) = t.pill {
+				bounds = bounds.union(&pill);
+			}
+		}
+		let picture = match &shape.kind {
+			Kind::Image(i) => {
+				Some(Picture { asset: i.asset, size: DVec2::new(i.w, i.h), crop: i.crop })
+			},
+			_ => None,
+		};
+		Self {
+			version: 0,
+			rev: 0,
+			kind: None,
+			parts,
+			alpha: outline.alpha,
+			blend,
+			ink,
+			text,
+			picture,
+			bounds,
+		}
+	}
+
+	/// Whether the shape's opacity can go into its paint instead of a
+	/// group layer: one part and nothing else.
+	pub fn foldable(&self) -> bool {
+		self.parts.len() <= 1
+			&& self.text.is_none()
+			&& self.picture.is_none()
+			&& self.blend == gfx::BlendMode::Normal
+	}
+}
+
+/// The text block of `shape`, if it has text.
+fn text_block(
+	shape: &Shape,
+	look: Look,
+	theme: &Theme,
+	smoothing: stencil_text::FontSmoothing,
+	fonts: &mut FontSystem,
+) -> Option<TextBlock> {
+	let block = |layout: TextLayout, rect: Rect, color: Color, clip, pill| {
+		let color = theme.ink(color);
+		let mask = GlyphMask::new(smoothing, color.to_rgba8().rgb());
+		TextBlock { layout, rect, color, mask, clip, pill, placed: Placed::default() }
+	};
+	match &shape.kind {
+		Kind::Geo(Geo { label, .. }) | Kind::Polygon(Polygon { label, .. })
+			if !label.text.trim().is_empty() =>
+		{
+			let area = geom::text_box(shape)?;
+			let layout = text::fit(fonts, &label.text, &label.style, look, area.w, area.h);
+			let rect = placed(&layout, area, label.style.valign);
+			let clip = overflows(&layout, area).then_some(area);
+			Some(block(layout, rect, label.style.color, clip, None))
+		},
+		Kind::Text(t) if !t.text.is_empty() => {
+			let area = geom::text_box(shape).unwrap_or_else(|| Rect::new(0.0, 0.0, t.w, t.h));
+			let width = (!t.autosize).then_some(area.w);
+			let layout = text::layout(fonts, &t.text, &t.style, look, width);
+			let rect = placed(&layout, area, t.style.valign);
+			let rect = if t.autosize {
+				Rect { w: layout.width.max(area.w), ..rect }
+			} else {
+				rect
+			};
+			Some(block(layout, rect, t.style.color, None, None))
+		},
+		Kind::Arrow(a) if !a.label.trim().is_empty() => {
+			let style = TextStyle {
+				color: a.stroke.color,
+				size: ARROW_LABEL_SIZE,
+				bold: true,
+				..TextStyle::default()
+			};
+			let layout = text::layout(fonts, a.label.trim(), &style, look, None);
+			let center = geom::arrow_label_at(a);
+			let size = DVec2::new(layout.width, layout.height);
+			let rect = Rect::new(center.x - size.x * 0.5, center.y - size.y * 0.5, size.x, size.y);
+			let pill = Rect::new(
+				rect.x - ARROW_LABEL_PAD.x,
+				rect.y - ARROW_LABEL_PAD.y,
+				rect.w + 2.0 * ARROW_LABEL_PAD.x,
+				rect.h + 2.0 * ARROW_LABEL_PAD.y,
+			);
+			Some(block(layout, rect, style.color, None, Some((pill, theme.chrome.page))))
+		},
+		_ => None,
+	}
+}
+
+/// The layout's box inside `area`, by vertical alignment (never above the
+/// area's top).
+fn placed(layout: &TextLayout, area: Rect, valign: VAlign) -> Rect {
+	let slack = (area.h - layout.height).max(0.0);
+	let dy = match valign {
+		VAlign::Top => 0.0,
+		VAlign::Middle => slack * 0.5,
+		VAlign::Bottom => slack,
+	};
+	Rect::new(area.x, area.y + dy, area.w, layout.height)
+}
+
+/// Whether the layout spills out of `area` (a label at the smallest size).
+fn overflows(layout: &TextLayout, area: Rect) -> bool {
+	layout.height > area.h + 0.5 || layout.width > area.w + 0.5
+}
+
+/// `path` as a retained `gfx` path (`None` when it draws nothing).
+pub(super) fn to_gfx(path: &geom::Path) -> Option<gfx::Path> {
+	let mut b = tiny_skia::PathBuilder::with_capacity(path.els.len(), path.els.len() * 2);
+	let f = |p: DVec2| (p.x as f32, p.y as f32);
+	for el in &path.els {
+		match *el {
+			geom::El::Move(p) => {
+				let (x, y) = f(p);
+				b.move_to(x, y);
+			},
+			geom::El::Line(p) => {
+				let (x, y) = f(p);
+				b.line_to(x, y);
+			},
+			geom::El::Quad(c, p) => {
+				let ((cx, cy), (x, y)) = (f(c), f(p));
+				b.quad_to(cx, cy, x, y);
+			},
+			geom::El::Cubic(c1, c2, p) => {
+				let ((ax, ay), (bx, by), (x, y)) = (f(c1), f(c2), f(p));
+				b.cubic_to(ax, ay, bx, by, x, y);
+			},
+			geom::El::Close => b.close(),
+		}
+	}
+	b.finish().map(gfx::Path::new)
+}
+
+/// The `tiny-skia` stroke of a part: its width, caps and joins, and its
+/// dash scaled by the width (dashed `4w 2w`, dotted `w 2w`).
+pub(super) fn stroke_style(width: f32, dash: Dash, cap: Cap) -> tiny_skia::Stroke {
+	let (line_cap, line_join) = match cap {
+		Cap::Round => (tiny_skia::LineCap::Round, tiny_skia::LineJoin::Round),
+		Cap::Butt => (tiny_skia::LineCap::Butt, tiny_skia::LineJoin::Miter),
+	};
+	let pattern = match dash {
+		Dash::Solid => None,
+		Dash::Dashed => Some(vec![width * 4.0, width * 2.0]),
+		Dash::Dotted => Some(vec![width, width * 2.0]),
+	};
+	tiny_skia::Stroke {
+		width,
+		line_cap,
+		line_join,
+		dash: pattern.and_then(|p| tiny_skia::StrokeDash::new(p, 0.0)),
+		..tiny_skia::Stroke::default()
+	}
+}
+
+/// `m` in `f32` for `gfx`.
+pub(super) fn affine(m: &DAffine2) -> glam::Affine2 {
+	glam::Affine2::from_cols_array(&m.to_cols_array().map(|v| v as f32))
+}
+
+/// `r` as a `gfx` rect.
+pub(super) const fn gfx_rect(r: &Rect) -> gfx::Rect {
+	gfx::Rect::new(r.x as f32, r.y as f32, r.w as f32, r.h as f32)
+}

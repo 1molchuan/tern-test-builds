@@ -1,0 +1,357 @@
+//! The editor's chrome over the shapes, drawn in view space every frame
+//! (never cached): selection and handles, outlines, guides, marquee and
+//! lasso, the eraser, the hold arc and the readout pill. Widths and sizes
+//! are CSS px whatever the zoom.
+
+use std::f64::consts::{FRAC_PI_2, TAU};
+
+use glam::{DAffine2, DVec2};
+use stencil_color::Rgba;
+use stencil_gfx as gfx;
+use stencil_text::{FontSmoothing, FontSystem, GlyphMask};
+
+use super::entry::to_gfx;
+use crate::{
+	doc::Doc,
+	geom::{self, Rect},
+	model::{Id, Look, TextStyle},
+	overlay::{Guide, Overlay, Pill, Selection},
+	text::{self, TextLayout},
+	theme::Chrome,
+};
+
+/// Resize handles' edge (CSS px).
+pub const HANDLE: f64 = 9.0;
+/// The rotate handle's distance above the selection's top edge (CSS px).
+pub const ROTATE_OFFSET: f64 = 24.0;
+/// The rotate handle's radius (CSS px).
+pub const ROTATE_RADIUS: f64 = 5.0;
+/// Arrow and line end handles' radius (CSS px).
+pub const END_RADIUS: f64 = 6.0;
+/// The bend handle's radius (CSS px).
+pub const BEND_RADIUS: f64 = 5.0;
+/// Selection box stroke (CSS px).
+const BOX_WIDTH: f32 = 1.5;
+/// Marquee and lasso dash (CSS px on, off).
+const DASH: f32 = 4.0;
+/// Gap guide ticks' full length (CSS px).
+const TICK: f64 = 8.0;
+/// Hold-to-snap arc radius and width (CSS px).
+const ARC_RADIUS: f64 = 14.0;
+const ARC_WIDTH: f32 = 2.0;
+/// Readout pill: height, side padding and font size (CSS px).
+const PILL_H: f64 = 20.0;
+const PILL_PAD: f64 = 8.0;
+const PILL_SIZE: f32 = 12.0;
+
+/// The resize handles' centers of a selection box (corners, then edge
+/// midpoints), in the space its corners are in.
+#[must_use]
+pub fn resize_handles(corners: &[DVec2; 4]) -> [DVec2; 8] {
+	let mid = |a: DVec2, b: DVec2| (a + b) * 0.5;
+	let [a, b, c, d] = *corners;
+	[a, b, c, d, mid(a, b), mid(b, c), mid(c, d), mid(d, a)]
+}
+
+/// The rotate handle's center for a selection box with view-space
+/// `corners`: [`ROTATE_OFFSET`] CSS px out from the top edge's middle.
+#[must_use]
+pub fn rotate_handle(corners: &[DVec2; 4]) -> DVec2 {
+	let [a, b, c, d] = *corners;
+	let top = (a + b) * 0.5;
+	let center = (a + b + c + d) * 0.25;
+	let edge = b - a;
+	let mut out = DVec2::new(edge.y, -edge.x).normalize_or_zero();
+	if out.dot(top - center) < 0.0 {
+		out = -out;
+	}
+	if out == DVec2::ZERO {
+		out = DVec2::NEG_Y;
+	}
+	top + out * ROTATE_OFFSET
+}
+
+/// The pill's text, laid out once per string.
+#[derive(Debug, Default)]
+pub(super) struct PillCache {
+	laid: Option<(String, TextLayout)>,
+}
+
+/// What the chrome is drawn with.
+pub(super) struct Chromes<'a> {
+	pub scene:     &'a mut gfx::Scene,
+	pub fonts:     &'a mut FontSystem,
+	pub colors:    &'a Chrome,
+	/// Page → scene coordinates.
+	pub view:      DAffine2,
+	/// View → scene coordinates (the canvas surface's corner).
+	pub offset:    DVec2,
+	/// Device px per CSS px.
+	pub scale:     f32,
+	pub smoothing: FontSmoothing,
+}
+
+impl Chromes<'_> {
+	fn at(&self, p: DVec2) -> DVec2 {
+		self.view.transform_point2(p)
+	}
+
+	const fn solid(c: Rgba) -> gfx::Paint {
+		gfx::Paint::Solid(c)
+	}
+
+	/// A closed polygon outline (view points).
+	fn polygon(&mut self, points: &[DVec2], width: f32, color: Rgba) {
+		let Some(path) = to_gfx(&geom::Path::polyline(points, true)) else {
+			return;
+		};
+		let stroke = tiny_skia::Stroke {
+			width,
+			line_join: tiny_skia::LineJoin::Miter,
+			..tiny_skia::Stroke::default()
+		};
+		self
+			.scene
+			.stroke_path(&path, &stroke, glam::Affine2::IDENTITY, &Self::solid(color));
+	}
+
+	/// A polyline (view points), dashed when asked, closed when asked.
+	fn line(&mut self, points: &[DVec2], width: f32, color: Rgba, dash: bool, closed: bool) {
+		let mut pts: Vec<[f32; 2]> = points.iter().map(|p| [p.x as f32, p.y as f32]).collect();
+		if closed && let Some(&first) = pts.first() {
+			pts.push(first);
+		}
+		if pts.len() < 2 {
+			return;
+		}
+		let dash = dash.then(|| gfx::Dash { pattern: vec![DASH, DASH], offset: 0.0 });
+		self
+			.scene
+			.stroke(&pts, width, &Self::solid(color), dash, true);
+	}
+
+	/// A filled disc.
+	fn disc(&mut self, c: DVec2, r: f64, color: Rgba) {
+		let rect =
+			gfx::Rect::new((c.x - r) as f32, (c.y - r) as f32, (2.0 * r) as f32, (2.0 * r) as f32);
+		self
+			.scene
+			.fill(rect, gfx::Radii::all(r as f32), &Self::solid(color));
+	}
+
+	/// A circle outline of radius `r` (to the stroke's middle).
+	fn ring(&mut self, c: DVec2, r: f64, width: f32, color: Rgba) {
+		let o = r + f64::from(width) * 0.5;
+		let rect =
+			gfx::Rect::new((c.x - o) as f32, (c.y - o) as f32, (2.0 * o) as f32, (2.0 * o) as f32);
+		self
+			.scene
+			.ring(rect, gfx::Radii::all(o as f32), width, &Self::solid(color));
+	}
+
+	/// What outlines shape `id` when hovered or selected, in view space:
+	/// lines and arrows trace their route (their frame is a sliver along
+	/// it), everything else its frame. `None` when it is gone.
+	fn outline(&self, doc: &Doc, id: Id) -> Option<(Vec<DVec2>, bool)> {
+		let shape = doc.shape(id)?;
+		let m = self.view * doc.transform(id);
+		let route = match &shape.kind {
+			crate::model::Kind::Line(line) => vec![line.start, line.end],
+			crate::model::Kind::Arrow(arrow) => geom::flatten::flatten(&geom::route(arrow), 0.25)
+				.into_iter()
+				.flat_map(|contour| contour.points)
+				.collect(),
+			_ => return self.frame(doc, id).map(|f| (f.to_vec(), true)),
+		};
+		Some((route.into_iter().map(|p| m.transform_point2(p)).collect(), false))
+	}
+
+	/// A shape's frame corners in view space; `None` when it is gone.
+	fn frame(&self, doc: &Doc, id: Id) -> Option<[DVec2; 4]> {
+		let shape = doc.shape(id)?;
+		if matches!(shape.kind, crate::model::Kind::Group) {
+			return Some(doc.bounds(id).corners().map(|c| self.at(c)));
+		}
+		let m = self.view * doc.transform(id);
+		Some(geom::frame(shape).corners().map(|c| m.transform_point2(c)))
+	}
+}
+
+/// Draws the overlay's chrome (everything but previews and the wet stroke).
+pub(super) fn draw(
+	cx: &mut Chromes<'_>,
+	doc: &Doc,
+	overlay: &Overlay,
+	zoom: f64,
+	pills: &mut PillCache,
+) {
+	let c = *cx.colors;
+	if let Some(hover) = overlay.hover
+		&& !overlay.selected.contains(&hover)
+		&& let Some((points, closed)) = cx.outline(doc, hover)
+	{
+		cx.line(&points, 1.5, c.accent.fade(0.55), false, closed);
+	}
+	for &id in &overlay.selected {
+		if let Some((points, closed)) = cx.outline(doc, id) {
+			cx.line(&points, 1.0, c.accent.fade(0.7), false, closed);
+		}
+	}
+	if let Some(target) = overlay.target
+		&& let Some(frame) = cx.frame(doc, target)
+	{
+		if let Some(path) = to_gfx(&geom::Path::polyline(&frame, true)) {
+			cx.scene.fill_path(
+				&path,
+				tiny_skia::FillRule::Winding,
+				glam::Affine2::IDENTITY,
+				&gfx::Paint::Solid(c.accent.fade(0.08)),
+			);
+		}
+		cx.polygon(&frame, 2.0, c.accent);
+	}
+	if let Some(selection) = &overlay.selection {
+		selection_draw(cx, selection);
+	}
+	for guide in &overlay.guides {
+		let (Guide::Line(a, b) | Guide::Gap(a, b)) = *guide;
+		let (a, b) = (cx.at(a), cx.at(b));
+		cx.line(&[a, b], 3.0, c.halo, false, false);
+		cx.line(&[a, b], 1.0, c.guide, false, false);
+		if matches!(guide, Guide::Gap(..)) {
+			let n = (b - a).normalize_or_zero().perp() * (TICK * 0.5);
+			if n != DVec2::ZERO {
+				for p in [a, (a + b) * 0.5, b] {
+					cx.line(&[p - n, p + n], 1.5, c.guide, false, false);
+				}
+			}
+		}
+	}
+	if let Some(marquee) = overlay.marquee {
+		let corners = marquee.corners().map(|p| cx.at(p));
+		cx.line(&corners, 1.0, c.accent, true, true);
+	}
+	if overlay.lasso.len() > 1 {
+		let points: Vec<DVec2> = overlay.lasso.iter().map(|&p| cx.at(p)).collect();
+		let closed = points.len() > 2;
+		cx.line(&points, 1.0, c.accent, true, closed);
+	}
+	if let Some((center, radius)) = overlay.eraser {
+		let at = cx.at(center);
+		cx.disc(at, radius * zoom, c.accent.fade(0.08));
+		cx.ring(at, radius * zoom, 1.5, c.accent);
+	}
+	if let Some((center, progress)) = overlay.progress {
+		let at = cx.at(center);
+		cx.ring(at, ARC_RADIUS, ARC_WIDTH, c.accent.fade(0.18));
+		let sweep = f64::from(progress.clamp(0.0, 1.0)) * TAU;
+		if sweep > 0.0 {
+			let steps = ((sweep / TAU) * 48.0).ceil().max(2.0) as usize;
+			let points: Vec<DVec2> = (0..=steps)
+				.map(|i| {
+					let a = -FRAC_PI_2 + sweep * i as f64 / steps as f64;
+					at + DVec2::new(a.cos(), a.sin()) * ARC_RADIUS
+				})
+				.collect();
+			cx.line(&points, ARC_WIDTH, c.accent, false, false);
+		}
+	}
+	if let Some(pill) = &overlay.pill {
+		pill_draw(cx, pill, pills);
+	}
+}
+
+/// The selection box, its handles, ends and bend handle.
+fn selection_draw(cx: &mut Chromes<'_>, selection: &Selection) {
+	let c = *cx.colors;
+	let corners = selection.corners.map(|p| cx.at(p));
+	let degenerate = (corners[2] - corners[0]).length() < 1e-6;
+	if !degenerate {
+		cx.polygon(&corners, BOX_WIDTH, c.accent);
+	}
+	if selection.resize && !degenerate {
+		let h = HANDLE * 0.5;
+		for p in resize_handles(&corners) {
+			let rect =
+				gfx::Rect::new((p.x - h) as f32, (p.y - h) as f32, HANDLE as f32, HANDLE as f32);
+			cx.scene
+				.fill(rect, gfx::Radii::all(1.5), &gfx::Paint::Solid(c.handle));
+			cx.scene
+				.ring(rect, gfx::Radii::all(1.5), BOX_WIDTH, &gfx::Paint::Solid(c.accent));
+		}
+	}
+	if selection.rotate && !degenerate {
+		let at = rotate_handle(&corners);
+		cx.disc(at, ROTATE_RADIUS + 1.5, c.handle);
+		cx.disc(at, ROTATE_RADIUS, c.accent);
+	}
+	if let Some(ends) = selection.ends {
+		for end in ends {
+			let at = cx.at(end);
+			cx.disc(at, END_RADIUS, c.handle);
+			cx.disc(at, END_RADIUS - 1.5, c.accent);
+		}
+	}
+	if let Some(bend) = selection.bend {
+		let at = cx.at(bend);
+		cx.disc(at, BEND_RADIUS, c.handle);
+		cx.ring(at, BEND_RADIUS - 0.75, BOX_WIDTH, c.accent);
+	}
+}
+
+/// The readout pill: a rounded chip with its text centered at `pill.at`.
+fn pill_draw(cx: &mut Chromes<'_>, pill: &Pill, cache: &mut PillCache) {
+	if pill.text.is_empty() {
+		return;
+	}
+	if cache.laid.as_ref().is_none_or(|(t, _)| *t != pill.text) {
+		let style = TextStyle { size: PILL_SIZE, ..TextStyle::default() };
+		let laid = text::layout(cx.fonts, &pill.text, &style, Look::Clean, None);
+		cache.laid = Some((pill.text.clone(), laid));
+	}
+	let Some((_, laid)) = &cache.laid else {
+		return;
+	};
+	let c = *cx.colors;
+	let w = laid.width + PILL_PAD * 2.0;
+	let at = pill.at + cx.offset;
+	let rect = Rect::new(at.x - w * 0.5, at.y - PILL_H * 0.5, w, PILL_H);
+	let r = gfx::Rect::new(rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32);
+	cx.scene
+		.fill(r, gfx::Radii::all((PILL_H * 0.5) as f32), &gfx::Paint::Solid(c.pill));
+	let origin = DVec2::new(rect.x + PILL_PAD, at.y - laid.height * 0.5);
+	let mask = GlyphMask::new(cx.smoothing, c.pill_text.to_rgba8().rgb());
+	let mut glyphs = Vec::new();
+	laid.glyphs(cx.fonts, origin, laid.width, 1.0, cx.scale, mask, &mut glyphs);
+	cx.scene.glyphs(&glyphs, &gfx::Paint::Solid(c.pill_text));
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn handles_sit_on_corners_and_midpoints() {
+		let corners = Rect::new(0.0, 0.0, 100.0, 50.0).corners();
+		let h = resize_handles(&corners);
+		assert_eq!(h[0], DVec2::ZERO);
+		assert_eq!(h[2], DVec2::new(100.0, 50.0));
+		assert_eq!(h[4], DVec2::new(50.0, 0.0));
+		assert_eq!(h[7], DVec2::new(0.0, 25.0));
+	}
+
+	#[test]
+	fn the_rotate_handle_points_away_from_the_box() {
+		let upright = Rect::new(0.0, 0.0, 100.0, 50.0).corners();
+		assert_eq!(rotate_handle(&upright), DVec2::new(50.0, -ROTATE_OFFSET));
+		// Rotated a quarter turn clockwise: the top edge faces right.
+		let turned = [
+			DVec2::new(50.0, 0.0),
+			DVec2::new(50.0, 100.0),
+			DVec2::new(0.0, 100.0),
+			DVec2::new(0.0, 0.0),
+		];
+		let at = rotate_handle(&turned);
+		assert!((at - DVec2::new(50.0 + ROTATE_OFFSET, 50.0)).length() < 1e-9);
+	}
+}

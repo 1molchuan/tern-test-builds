@@ -1,0 +1,21 @@
+# Canvas block in the hand-drawn look: rough outlines, Excalifont text, a
+# diamond and two arrows between boxes; nothing selected.
+ready
+canvas new
+zoom
+canvas look sketch
+canvas rect 80 80 180 90
+canvas text 110 112 "Idea"
+canvas tool diamond
+canvas draw 360,60 500,190
+canvas rect 620 80 180 90
+canvas text 650 112 "Ship it"
+canvas tool arrow
+canvas draw 262,125 358,125
+canvas tool arrow
+canvas draw 502,125 618,125
+canvas tool draw
+canvas draw 120,280 170,250 230,300 290,260 350,290
+canvas tool select
+canvas key escape
+shot canvas-sketch

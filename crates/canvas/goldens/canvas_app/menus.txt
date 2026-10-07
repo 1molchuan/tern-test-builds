@@ -1,0 +1,11 @@
+# The object menu (house popover) over a selection, then the "…" menu.
+seed demo
+select 1
+object-menu 700 520
+wait 300
+shot object-menu
+key Escape
+wait 200
+click "[aria-label='More']"
+wait 300
+shot more-menu

@@ -1,0 +1,7 @@
+# A VRML scene's ⓘ popover: VRML format, its materials (the textured one names brick.png,
+# the rug's unlit shape says unlit).
+ready
+file open models/scene.wrl split
+click ".tn-pane.on .ed-mdl-tools .ed-info-btn"
+wait 400
+shot file-wrl-info

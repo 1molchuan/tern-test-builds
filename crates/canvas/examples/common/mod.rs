@@ -1,0 +1,333 @@
+//! A headless canvas: a `stencil-ui` document whose one node paints a
+//! canvas through [`Renderer`], rendered offscreen; and synthetic
+//! documents to draw.
+
+#![allow(dead_code, reason = "each example uses part of the harness")]
+
+use std::{cell::RefCell, f64::consts::TAU, path::Path, rc::Rc, sync::Arc};
+
+use glam::DVec2;
+use stencil_canvas::{
+	camera::Camera,
+	doc::Doc,
+	model::{
+		Arrow, Color, Easing, Form, Geo, Head, Heads, Ids, Ink, InkPoint, Kind, Label, Pen, Pressure,
+		Route, Shape, Snapshot, Stroke, Swatch, Terminal, Text, TextStyle, ZIndex,
+	},
+	overlay::Overlay,
+	render::{Frame, Renderer},
+};
+use stencil_color::Rgba;
+use stencil_ui::{Document, NodeId, Tag, gfx};
+
+/// What the painter draws.
+pub struct State {
+	/// The canvas renderer.
+	pub renderer: Renderer,
+	/// The document.
+	pub doc:      Doc,
+	/// The camera.
+	pub camera:   Camera,
+	/// The overlay.
+	pub overlay:  Overlay,
+	/// Dark theme.
+	pub dark:     bool,
+	/// A gesture is zooming.
+	pub moving:   bool,
+}
+
+/// CPU time of one frame, ms.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Timing {
+	/// `Document::update` + `Document::frame` (the painter's scene build).
+	pub build:  f64,
+	/// `gfx` planning.
+	pub plan:   f64,
+	/// `gfx` encoding and submit.
+	pub encode: f64,
+}
+
+impl Timing {
+	/// All CPU work of the frame.
+	pub fn total(&self) -> f64 {
+		self.build + self.plan + self.encode
+	}
+}
+
+/// A headless window onto one canvas.
+pub struct Harness {
+	pub gpu:      gfx::Gpu,
+	pub renderer: gfx::Renderer,
+	pub ui:       Document,
+	pub node:     NodeId,
+	pub state:    Rc<RefCell<State>>,
+	pub size:     [f32; 2],
+	pub scale:    f32,
+	pub now:      f64,
+}
+
+impl Harness {
+	/// A `width`×`height` CSS px canvas at `scale` showing `doc`; `None`
+	/// without a GPU.
+	pub fn new(doc: Doc, width: f32, height: f32, scale: f32) -> Option<Self> {
+		let gpu = gfx::Gpu::new().ok()?;
+		let renderer = gfx::Renderer::new(&gpu);
+		let mut ui = Document::new();
+		let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+		for (family, file, weight) in [
+			("Geist", "GeistVariable.ttf", (100.0, 900.0)),
+			("Berkeley Mono", "BerkeleyMonoNerdFont-Regular.ttf", (400.0, 400.0)),
+			("Berkeley Mono", "BerkeleyMonoNerdFont-Medium.ttf", (500.0, 600.0)),
+			("Excalifont", "Excalifont-Regular.ttf", (400.0, 400.0)),
+		] {
+			ui.fonts
+				.add_face(family, &fonts.join(file), weight, false)
+				.expect("fonts parse (git lfs pull)");
+		}
+		let errors = ui.add_sheet(
+			"canvas.css",
+			"body{margin:0} .canvas{position:absolute;left:0;top:0;right:0;bottom:0}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		ui.set_viewport(width, height, scale);
+		let node = ui.create(Tag::Div);
+		ui.add_class(node, "canvas");
+		let body = ui.body();
+		ui.append(body, node);
+		let state = Rc::new(RefCell::new(State {
+			renderer: Renderer::new(),
+			doc,
+			camera: Camera::default(),
+			overlay: Overlay::default(),
+			dark: false,
+			moving: false,
+		}));
+		let painted = Rc::clone(&state);
+		ui.set_painter(
+			node,
+			Some(Rc::new(move |cx| {
+				let s = &mut *painted.borrow_mut();
+				let frame = Frame {
+					doc:     &s.doc,
+					camera:  s.camera,
+					overlay: &s.overlay,
+					dark:    s.dark,
+					moving:  s.moving,
+				};
+				s.renderer.paint(cx, &frame);
+			})),
+		);
+		Some(Self { gpu, renderer, ui, node, state, size: [width, height], scale, now: 0.0 })
+	}
+
+	/// Device px of the frame.
+	fn px(&self) -> [u32; 2] {
+		self.size.map(|v| (v * self.scale) as u32)
+	}
+
+	/// The page color behind the canvas.
+	fn clear(&self) -> Rgba {
+		self.state.borrow().renderer.theme().chrome.page
+	}
+
+	/// Paints and renders one frame offscreen, `dt` ms after the last.
+	pub fn frame(&mut self, dt: f64) -> Timing {
+		self.now += dt;
+		self.ui.mark_paint(self.node);
+		let start = std::time::Instant::now();
+		self.ui.update(self.now);
+		let [w, h] = self.px();
+		let clear = self.clear();
+		let (scene, mut glyphs) = self.ui.frame(&self.gpu, &mut self.renderer);
+		let build = start.elapsed().as_secs_f64() * 1e3;
+		self
+			.renderer
+			.render_offscreen(&self.gpu, scene, &mut glyphs, w, h, self.scale, clear);
+		let t = self.renderer.frame_timings();
+		self.gpu.wait_idle();
+		Timing { build, plan: t.plan_ms, encode: t.encode_ms }
+	}
+
+	/// Paints one frame and reads it back.
+	pub fn image(&mut self) -> gfx::Image {
+		self.now += 16.0;
+		self.ui.mark_paint(self.node);
+		self.ui.update(self.now);
+		let [w, h] = self.px();
+		let clear = self.clear();
+		let (scene, mut glyphs) = self.ui.frame(&self.gpu, &mut self.renderer);
+		self
+			.renderer
+			.render_to_image(&self.gpu, scene, &mut glyphs, w, h, self.scale, clear)
+	}
+}
+
+/// A tiny deterministic random source (xorshift).
+pub struct Rng(u64);
+
+impl Rng {
+	/// Seeded.
+	pub const fn new(seed: u64) -> Self {
+		Self(seed | 1)
+	}
+
+	/// Uniform in `0..1`.
+	pub fn f(&mut self) -> f64 {
+		self.0 ^= self.0 << 13;
+		self.0 ^= self.0 >> 7;
+		self.0 ^= self.0 << 17;
+		(self.0 >> 11) as f64 / (1u64 << 53) as f64
+	}
+
+	/// Uniform in `lo..hi`.
+	pub fn range(&mut self, lo: f64, hi: f64) -> f64 {
+		lo + (hi - lo) * self.f()
+	}
+
+	/// Uniform integer in `lo..hi`.
+	pub fn int(&mut self, lo: usize, hi: usize) -> usize {
+		lo + (self.f() * (hi - lo) as f64) as usize
+	}
+}
+
+/// A pen scribble of `n` points starting at the local origin's
+/// neighborhood: a wandering, curling line with varying pressure.
+pub fn scribble(rng: &mut Rng, n: usize, extent: f64) -> Vec<InkPoint> {
+	let mut p = DVec2::ZERO;
+	let mut heading = rng.range(0.0, TAU);
+	let step = extent / n as f64 * 3.0;
+	let mut points = Vec::with_capacity(n);
+	for i in 0..n {
+		heading += rng.range(-0.35, 0.35);
+		p += DVec2::new(heading.cos(), heading.sin()) * step;
+		let t = i as f64 / n as f64;
+		let pressure = 0.35 + 0.5 * (t * std::f64::consts::PI).sin() + rng.range(-0.05, 0.05);
+		points.push(InkPoint {
+			x:        p.x as f32,
+			y:        p.y as f32,
+			pressure: pressure as f32,
+		});
+	}
+	let (mx, my) = points
+		.iter()
+		.fold((f32::MAX, f32::MAX), |(x, y), q| (x.min(q.x), y.min(q.y)));
+	for q in &mut points {
+		q.x -= mx;
+		q.y -= my;
+	}
+	points
+}
+
+/// An ink shape.
+pub fn ink(points: Vec<InkPoint>, color: Color, size: f32, pen: Pen) -> Kind {
+	Kind::Ink(Ink {
+		pen,
+		color,
+		size,
+		points: Arc::from(points),
+		pressure: if pen == Pen::Ink {
+			Pressure::Real
+		} else {
+			Pressure::Simulated
+		},
+		thinning: if pen == Pen::Ink { 0.62 } else { 0.0 },
+		smoothing: 0.62,
+		streamline: 0.28,
+		easing: Easing::Pen,
+	})
+}
+
+/// A labelled box.
+pub fn geo(form: Form, w: f64, h: f64, fill: Option<Color>, text: &str) -> Kind {
+	Kind::Geo(Geo {
+		form,
+		w,
+		h,
+		stroke: Stroke::default(),
+		fill,
+		label: Label { text: text.to_owned(), style: TextStyle::default() },
+	})
+}
+
+/// A free arrow from the local origin to `to`.
+pub fn arrow(to: DVec2, label: &str, route: Route) -> Kind {
+	Kind::Arrow(Arrow {
+		start: Terminal { point: DVec2::ZERO, bind: None },
+		end: Terminal { point: to, bind: None },
+		route,
+		bend: None,
+		waypoints: Vec::new(),
+		stroke: Stroke::default(),
+		heads: Heads { end: Head::Filled, ..Heads::default() },
+		label: label.to_owned(),
+	})
+}
+
+/// A text box.
+pub fn text(text: &str, w: f64, size: f32) -> Kind {
+	Kind::Text(Text {
+		text: text.to_owned(),
+		w,
+		h: f64::from(size) * 1.2,
+		style: TextStyle { size, align: stencil_canvas::model::Align::Start, ..TextStyle::default() },
+		autosize: true,
+	})
+}
+
+/// Shapes placed at `(x, y)` in order, back to front.
+pub fn place(kinds: Vec<(DVec2, f64, Kind)>, seed: u64) -> Vec<Shape> {
+	let mut ids = Ids::new(seed);
+	let keys = ZIndex::n_between(None, None, kinds.len());
+	kinds
+		.into_iter()
+		.zip(keys)
+		.map(|((at, rotation, kind), index)| {
+			let mut s = Shape::new(ids.mint(), index, kind);
+			s.x = at.x;
+			s.y = at.y;
+			s.rotation = rotation;
+			s
+		})
+		.collect()
+}
+
+/// A board of `cols`×`rows` cells of `cell` page units: per cell one
+/// shape, half of them pen strokes of 100–400 points, the rest labelled
+/// boxes, arrows and text.
+pub fn board(cols: usize, rows: usize, cell: f64) -> Snapshot {
+	let mut rng = Rng::new(0x5eed);
+	let colors = [Swatch::INK, Swatch::BLUE, Swatch::RED, Swatch::GREEN, Swatch::VIOLET];
+	let mut kinds = Vec::with_capacity(cols * rows);
+	for r in 0..rows {
+		for c in 0..cols {
+			let at = DVec2::new(c as f64 * cell, r as f64 * cell);
+			let jitter = DVec2::new(rng.range(0.0, cell * 0.2), rng.range(0.0, cell * 0.2));
+			let color = Color::Swatch(colors[rng.int(0, colors.len())]);
+			let kind = match (r * cols + c) % 10 {
+				0..=4 => {
+					let n = rng.int(100, 401);
+					ink(scribble(&mut rng, n, cell * 0.6), color, rng.range(3.0, 9.0) as f32, Pen::Ink)
+				},
+				5 | 6 => {
+					let form = [Form::Rect, Form::Ellipse, Form::Diamond][rng.int(0, 3)];
+					let fill = (rng.f() < 0.5).then_some(Color::Swatch(Swatch::PALE));
+					geo(
+						form,
+						rng.range(100.0, 170.0),
+						rng.range(60.0, 120.0),
+						fill,
+						&format!("Node {r}·{c}"),
+					)
+				},
+				7 | 8 => {
+					let to = DVec2::new(rng.range(60.0, cell * 0.8), rng.range(-40.0, cell * 0.6));
+					let label = if rng.f() < 0.3 { "calls" } else { "" };
+					arrow(to, label, Route::Straight)
+				},
+				_ => text(&format!("Note {r}-{c}: remember this"), 160.0, 16.0),
+			};
+			kinds.push((at + jitter, 0.0, kind));
+		}
+	}
+	Snapshot { shapes: place(kinds, 7), ..Snapshot::default() }
+}
