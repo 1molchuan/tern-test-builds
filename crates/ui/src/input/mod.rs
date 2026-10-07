@@ -25,7 +25,9 @@
 //! Pointer events carry the [`Pointer`] behind them (mouse, pen or touch;
 //! [`Event::pointer`]); a host that takes a pen or touch contact away sends
 //! [`InputEvent::PointerCancel`], delivered as [`EventKind::PointerCancel`]
-//! with no release or click. Gestures: trackpad and two-finger pinches
+//! with no release or click; a press whose release never came (a second
+//! press of the same pointer and button) is canceled the same way before
+//! the new press. Gestures: trackpad and two-finger pinches
 //! arrive as [`EventKind::Magnify`], rotations as [`EventKind::Rotate`]
 //! (a phased gesture stays with the element its `Began` hit), two-finger
 //! double taps as [`EventKind::SmartMagnify`] — none has a default action.
@@ -152,9 +154,10 @@ pub enum EventKind {
 	/// Pointer left the element (does not bubble).
 	PointerLeave,
 	/// The pointer's press ended without a release (DOM `pointercancel`):
-	/// the host took a pen or touch contact away, or the document started
-	/// panning a scroll container with a touch drag. Fired at the capture
-	/// target; no `PointerUp` or `Click` follows.
+	/// the host took a pen or touch contact away, the document started
+	/// panning a scroll container with a touch drag, or the pointer pressed
+	/// the same button again with no release in between. Fired at the
+	/// capture target; no `PointerUp` or `Click` follows.
 	PointerCancel,
 	/// The element holding the pointer (the press target, or the
 	/// [`Document::set_pointer_capture`] node) left the document while the
@@ -1647,7 +1650,7 @@ fn handle<A: 'static>(
 			if let Some(node) = doc.focused() {
 				doc.mark_paint(node);
 			}
-			false
+			!focused && swipe::blurred(app, ui_of)
 		},
 		InputEvent::DragEnter { x, y, kinds, allowed, mods } => {
 			let target = hit(app, x, y);

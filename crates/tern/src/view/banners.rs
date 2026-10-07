@@ -287,8 +287,9 @@ pub fn rearm(app: &mut Tern) {
 	}
 }
 
-/// The cards for `state`, top first: the pane, the entries announced and
-/// where the card is (`up`, `flying`, `gone`).
+/// The cards for `state`, top first: the pane, the entries announced, where
+/// the card is (`up`, `flying`, `gone`) and whether a hand holds it (a
+/// press or a swipe on it not yet let go).
 pub fn state(app: &Tern) -> serde_json::Value {
 	app.banners
 		.cards
@@ -299,7 +300,12 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				Phase::Flying => "flying",
 				Phase::Gone => "gone",
 			};
-			serde_json::json!({ "pane": b.pane, "entries": b.seqs, "phase": phase })
+			serde_json::json!({
+				"pane": b.pane,
+				"entries": b.seqs,
+				"phase": phase,
+				"held": b.grab.is_some(),
+			})
 		})
 		.collect()
 }

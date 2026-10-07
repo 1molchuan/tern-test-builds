@@ -131,6 +131,15 @@ pub(super) fn down<A: 'static>(
 		ui_of(app).input.pointer = Some(p.pos);
 		hover(app, ui_of, hit, &p)
 	};
+	// An earlier press of this button whose release never came (a native
+	// loop or another window took it) ends canceled before this one starts.
+	let lost = ui_of(app)
+		.input
+		.press
+		.is_some_and(|press| press.pointer.id == p.pointer.id && press.button == p.button);
+	if lost {
+		ran |= cancel(app, ui_of, p.pointer.id);
+	}
 	let doc: &mut Document = ui_of(app);
 	let target = hit.unwrap_or_else(|| doc.root());
 	doc.input.press = Some(Press {
@@ -344,7 +353,8 @@ pub(super) fn up<A: 'static>(
 }
 
 /// The press of pointer `id` ended without a release (the host took the
-/// contact away, or a touch drag started panning): `PointerCancel` at the
+/// contact away, a touch drag started panning, or the same button pressed
+/// again with no release in between): `PointerCancel` at the
 /// capture target (the root once it left the document), with the press,
 /// `:active` and any selection drag cleared and no `Click`. Returns whether
 /// a handler ran; false without such a press.

@@ -27,6 +27,12 @@
 //! Scroll-made swipes are [`SwipeKind::Scroll`], the others
 //! [`SwipeKind::Fingers`].
 //!
+//! A claimed swipe of either kind always ends at its claimant, `Ended` or
+//! `Canceled`, even when its end never arrives: momentum without the
+//! fingers' end ends a two-finger one as their lift would have; a new
+//! gesture of its kind, a mouse wheel (or any imprecise scroll) during a
+//! two-finger one, or the window losing key focus cancels it.
+//!
 //! A claimed swipe's later phases go to the element it was offered at; once a
 //! handler removed or detached that element mid-gesture they go to the
 //! element whose handler claimed it, so the claimant still sees every step
@@ -181,29 +187,64 @@ fn commits(now: f32, last: f32) -> bool {
 	last >= SWIPE_FLICK || (now >= SWIPE_COMMIT && last > -SWIPE_FLICK)
 }
 
+/// How lifting the fingers ends a claimed two-finger swipe in `direction`
+/// at progress `now` whose last horizontal step (delta convention) was
+/// `last`: `Ended` when it [`commits`], else `Canceled`.
+fn lift(direction: SwipeDirection, now: f32, last: f32) -> ScrollPhase {
+	// `last` in the swipe's direction.
+	let along = if direction == SwipeDirection::Right {
+		-last
+	} else {
+		last
+	};
+	if commits(now, along) {
+		ScrollPhase::Ended
+	} else {
+		ScrollPhase::Canceled
+	}
+}
+
+/// A claimed two-finger swipe ended: scrolling before the claim may await
+/// its end to snap, and the momentum that follows is swallowed.
+fn coast(doc: &mut Document) {
+	if let Some(latch) = doc.input.latch.filter(|&n| doc.contains(n)) {
+		snap::set_wait(doc, &[latch], Some(0.0), false);
+	}
+	doc.input.swipe = Track::Coasting;
+}
+
+/// Ends two-finger swipe state `state` with `Canceled` at `pos` when it is a
+/// claimed swipe (the gesture will not end it: a new one began, a mouse
+/// wheel turned, the window lost focus); whether a handler ran.
+fn cancel_scroll<A: 'static>(app: &mut A, ui_of: UiOf<A>, state: Track, pos: [f32; 2]) -> bool {
+	let Track::Claimed { target, claimant, direction, travel, .. } = state else {
+		return false;
+	};
+	let now = progress(direction, travel);
+	let end = event(SwipeKind::Scroll, target, pos, direction, ScrollPhase::Canceled, now);
+	deliver(app, ui_of, claimant, end)
+}
+
 /// Before `Wheel` dispatch: follows the gesture's phases, and routes the
 /// events of a claimed swipe (reporting its progress and end) and the
-/// momentum after one. Returns true when the event belongs to the swipe and
-/// is not a scroll.
+/// momentum after one. A claimed swipe always ends: momentum without the
+/// fingers' end ends it as their lift would have, and a new gesture or a
+/// mouse wheel before its end cancels it. Returns true when the event
+/// belongs to the swipe and is not a scroll.
 pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> bool {
 	let doc: &mut Document = ui_of(app);
 	let mouse = wheel.phase == ScrollPhase::None && wheel.momentum == ScrollPhase::None;
 	if mouse || !wheel.precise {
-		doc.input.swipe = Track::Idle;
+		let state = std::mem::replace(&mut doc.input.swipe, Track::Idle);
+		cancel_scroll(app, ui_of, state, wheel.pos);
 		return false;
 	}
 	if wheel.phase == ScrollPhase::Began {
-		// A new gesture; one that began without ending the claimed swipe
-		// cancels it.
-		if let Track::Claimed { target, claimant, direction, travel, .. } = doc.input.swipe {
-			let now = progress(direction, travel);
-			let end =
-				event(SwipeKind::Scroll, target, wheel.pos, direction, ScrollPhase::Canceled, now);
-			doc.input.swipe = Track::Watching { travel: [0.0; 2], taken: false };
-			deliver(app, ui_of, claimant, end);
-		} else {
-			doc.input.swipe = Track::Watching { travel: [0.0; 2], taken: false };
-		}
+		let state = std::mem::replace(&mut doc.input.swipe, Track::Watching {
+			travel: [0.0; 2],
+			taken:  false,
+		});
+		cancel_scroll(app, ui_of, state, wheel.pos);
 		return false;
 	}
 	match doc.input.swipe {
@@ -221,38 +262,33 @@ pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> b
 			let last = if dx == 0.0 { last } else { dx };
 			let now = progress(direction, travel);
 			let phase = match wheel.phase {
-				ScrollPhase::Ended => {
-					// `last` in the swipe's direction.
-					let along = if direction == SwipeDirection::Right {
-						-last
-					} else {
-						last
-					};
-					if commits(now, along) {
-						ScrollPhase::Ended
-					} else {
-						ScrollPhase::Canceled
-					}
-				},
+				ScrollPhase::Ended => lift(direction, now, last),
 				ScrollPhase::Canceled => ScrollPhase::Canceled,
 				_ => ScrollPhase::Changed,
 			};
-			doc.input.swipe = if phase == ScrollPhase::Changed {
-				Track::Claimed { target, claimant, direction, travel, last }
+			if phase == ScrollPhase::Changed {
+				doc.input.swipe = Track::Claimed { target, claimant, direction, travel, last };
 			} else {
-				// Scrolling before the claim may await its end to snap.
-				if let Some(latch) = doc.input.latch.filter(|&n| doc.contains(n)) {
-					snap::set_wait(doc, &[latch], Some(0.0), false);
-				}
-				Track::Coasting
-			};
+				coast(doc);
+			}
 			let step = event(SwipeKind::Scroll, target, wheel.pos, direction, phase, now);
 			deliver(app, ui_of, claimant, step);
 			true
 		},
-		Track::Coasting | Track::Claimed { .. } => {
-			// Momentum without a claimed end, or a gesture phase after the
-			// coast: the swipe is over.
+		Track::Claimed { target, claimant, direction, travel, last } => {
+			// Momentum, the fingers' end never seen: they lifted.
+			let now = progress(direction, travel);
+			coast(doc);
+			if matches!(wheel.momentum, ScrollPhase::Ended | ScrollPhase::Canceled) {
+				doc.input.swipe = Track::Idle;
+			}
+			let phase = lift(direction, now, last);
+			let end = event(SwipeKind::Scroll, target, wheel.pos, direction, phase, now);
+			deliver(app, ui_of, claimant, end);
+			true
+		},
+		Track::Coasting => {
+			// A gesture phase after the coast: the swipe is over.
 			doc.input.swipe = Track::Idle;
 			false
 		},
@@ -263,6 +299,35 @@ pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> b
 			false
 		},
 	}
+}
+
+/// Ends three-finger swipe state `state` with `Canceled` at `pos` when it is
+/// a claimed swipe; whether a handler ran.
+fn cancel_fingers<A: 'static>(app: &mut A, ui_of: UiOf<A>, state: Fingers, pos: [f32; 2]) -> bool {
+	let Fingers::Claimed { target, claimant, direction, travel, .. } = state else {
+		return false;
+	};
+	let progress = (travel / SWIPE_DISTANCE).clamp(0.0, 1.0);
+	let end = event(SwipeKind::Fingers, target, pos, direction, ScrollPhase::Canceled, progress);
+	deliver(app, ui_of, claimant, end)
+}
+
+/// The window lost key focus: the gestures under way may end elsewhere, so
+/// a claimed swipe of either kind ends `Canceled` now (a two-finger one's
+/// momentum is swallowed, as after any end). Returns whether a handler ran.
+pub(super) fn blurred<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
+	let doc: &mut Document = ui_of(app);
+	let pos = doc.input.pointer.unwrap_or_default();
+	let scroll = doc.input.swipe;
+	if matches!(scroll, Track::Claimed { .. }) {
+		coast(doc);
+	}
+	let fingers = doc.input.fingers;
+	if matches!(fingers, Fingers::Claimed { .. }) {
+		doc.input.fingers = Fingers::Idle;
+	}
+	let ran = cancel_scroll(app, ui_of, scroll, pos);
+	cancel_fingers(app, ui_of, fingers, pos) || ran
 }
 
 /// A `Wheel` handler prevented the event: the gesture stays with the app.
@@ -357,11 +422,7 @@ pub(super) fn fingers<A: 'static>(
 		(ScrollPhase::Began, _) => {
 			doc.input.fingers = Fingers::Watching { travel: [0.0; 2] };
 			// Fingers landing again cancel a swipe that never saw its end.
-			let Fingers::Claimed { target, claimant, direction, travel, .. } = state else {
-				return false;
-			};
-			let progress = (travel / SWIPE_DISTANCE).clamp(0.0, 1.0);
-			deliver(app, ui_of, claimant, swipe(target, direction, ScrollPhase::Canceled, progress))
+			cancel_fingers(app, ui_of, state, pos)
 		},
 		(ScrollPhase::Changed, Fingers::Watching { travel }) => {
 			let travel = [travel[0] + delta[0], travel[1] + delta[1]];

@@ -2574,6 +2574,41 @@ fn pointer_cancel_ends_the_press_without_release_or_click() {
 }
 
 #[test]
+fn a_press_whose_release_never_came_is_canceled_by_the_next_press() {
+	let mut app = app();
+	let body = app.ui.body();
+	let a = el(&mut app, body, Tag::Div);
+	let b = el(&mut app, body, Tag::Div);
+	for (node, labels) in [(a, ["a down", "a cancel", "a up"]), (b, ["b down", "b cancel", "b up"])]
+	{
+		let kinds = [EventKind::PointerDown, EventKind::PointerCancel, EventKind::PointerUp];
+		for (kind, label) in kinds.into_iter().zip(labels) {
+			log(&mut app, node, kind, label);
+		}
+	}
+	// A dragged card holds the pointer; its release goes to another window.
+	send(&mut app, down(1), Some(a));
+	app.ui.set_pointer_capture(a);
+	send(&mut app, down(1), Some(b));
+	send(&mut app, up(), Some(b));
+	assert_eq!(app.log, ["a down", "a cancel", "b down", "b up"]);
+
+	// Another button's press leaves the held one alone.
+	app.log.clear();
+	send(&mut app, down(1), Some(a));
+	let secondary = InputEvent::PointerDown {
+		x:       1.0,
+		y:       1.0,
+		button:  PointerButton::Secondary,
+		clicks:  1,
+		pointer: Pointer::MOUSE,
+		mods:    Modifiers::default(),
+	};
+	send(&mut app, secondary, Some(b));
+	assert_eq!(app.log, ["a down", "b down"]);
+}
+
+#[test]
 fn magnify_and_rotate_stay_with_the_element_their_gesture_began_on() {
 	let mut app = app();
 	let body = app.ui.body();
@@ -2834,6 +2869,71 @@ fn a_claimed_swipe_whose_element_is_removed_goes_on_to_its_claimant() {
 		"Scroll Right Began 0.00",
 		"Scroll Right Changed 0.15",
 		"Scroll Right Canceled 0.15",
+	]);
+}
+
+#[test]
+fn a_claimed_swipe_whose_end_never_comes_still_ends_at_its_claimant() {
+	use ScrollPhase::{Began, Changed, Ended};
+	let claim = |app: &mut App, item: NodeId, steps: &[(f32, ScrollPhase)]| {
+		for &(dx, phase) in steps {
+			send(app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
+		}
+	};
+	// The fingers lifted far (their `Ended` lost): momentum ends it as the
+	// lift would have, and is swallowed.
+	let (mut app, _, item) = swipe_app(true);
+	claim(&mut app, item, &[(-6.0, Began), (-30.0, Changed), (-100.0, Changed)]);
+	for (dx, momentum) in [(-20.0, Began), (-5.0, Changed), (0.0, Ended)] {
+		assert!(send(&mut app, pad(dx, 0.0, ScrollPhase::None, momentum), Some(item)));
+	}
+	assert_eq!(app.log[2..], [
+		"Scroll Right Began 0.00",
+		"Scroll Right Changed 0.53",
+		"Scroll Right Ended 0.53"
+	]);
+
+	// Short: springs back.
+	let (mut app, _, item) = swipe_app(true);
+	claim(&mut app, item, &[(-6.0, Began), (-30.0, Changed), (-2.0, Changed)]);
+	send(&mut app, pad(-1.0, 0.0, ScrollPhase::None, Began), Some(item));
+	assert_eq!(app.log.last().map(String::as_str), Some("Scroll Right Canceled 0.15"));
+
+	// A mouse wheel turning mid-swipe cancels it and scrolls.
+	let (mut app, _, item) = swipe_app(true);
+	claim(&mut app, item, &[(-6.0, Began), (-30.0, Changed)]);
+	let wheel = InputEvent::Wheel {
+		x:        1.0,
+		y:        1.0,
+		dx:       0.0,
+		dy:       40.0,
+		precise:  false,
+		phase:    ScrollPhase::None,
+		momentum: ScrollPhase::None,
+		mods:     Modifiers::default(),
+	};
+	send(&mut app, wheel, Some(item));
+	assert_eq!(app.log[2..], ["Scroll Right Began 0.00", "Scroll Right Canceled 0.14", "wheel"]);
+
+	// The window losing key focus mid-swipe cancels it; the rest coasts.
+	let (mut app, _, item) = swipe_app(true);
+	claim(&mut app, item, &[(-6.0, Began), (-30.0, Changed)]);
+	send(&mut app, InputEvent::WindowFocus(false), None);
+	assert!(send(&mut app, pad(-4.0, 0.0, ScrollPhase::None, Began), Some(item)));
+	assert_eq!(app.log[2..], ["Scroll Right Began 0.00", "Scroll Right Canceled 0.14"]);
+
+	// Three fingers too.
+	let fingers = |dx, dy, phase| InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx, dy, phase };
+	let (mut app, _, item) = swipe_app(true);
+	send(&mut app, fingers(0.0, 0.0, Began), Some(item));
+	send(&mut app, fingers(-40.0, 0.0, Changed), Some(item));
+	send(&mut app, InputEvent::WindowFocus(false), None);
+	send(&mut app, fingers(-40.0, 0.0, Changed), Some(item));
+	send(&mut app, fingers(0.0, 0.0, Ended), Some(item));
+	assert_eq!(app.log, [
+		"Fingers Left Began 0.00",
+		"Fingers Left Changed 0.16",
+		"Fingers Left Canceled 0.16"
 	]);
 }
 
