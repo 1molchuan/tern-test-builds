@@ -136,7 +136,7 @@ impl Deck {
 		}
 	}
 
-	/// The programs, front to back, for tooltips (`Vim, Shell`).
+	/// The programs, front to back (`Vim, Shell`): the `decks` state.
 	pub fn describe(&self) -> String {
 		let labels: Vec<&str> = self.cards.iter().map(|c| c.program.label()).collect();
 		labels.join(", ")

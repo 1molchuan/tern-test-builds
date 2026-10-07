@@ -63,7 +63,7 @@ use super::{
 	deck::{self, Deck},
 	palette::mark_hits,
 	panedrag,
-	tabbar::{self, hint, meta, number, tab_press},
+	tabbar::{self, hint, meta, number, tab_press, tooltip},
 	tabdrag::{self, List},
 };
 use crate::{
@@ -109,6 +109,9 @@ struct Row {
 	seq:   Option<u64>,
 	/// Its deck.
 	deck:  Deck,
+	/// The labels of the blocks its title leaves out
+	/// ([`Session::tab_rest`]): its tooltip's lines.
+	rest:  Vec<String>,
 	/// Its place among the current session's tabs (what its shortcut and
 	/// number pick); `None` in other sessions.
 	nth:   Option<usize>,
@@ -293,6 +296,7 @@ fn groups(s: &Session, query: &str) -> Vec<Group> {
 						alert: s.tab_alert(tab),
 						seq: s.tab_alert_seq(tab),
 						deck,
+						rest: s.tab_rest(tab),
 						nth: current.then_some(nth),
 					})
 				})
@@ -509,13 +513,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 			if let Some(nth) = row.nth {
 				number(ui, r.root, Some(r.meta), nth);
 			}
-			let programs = row.deck.describe();
-			let title = if keys.is_empty() {
-				format!("{} · {programs}", row.title)
-			} else {
-				format!("{} · {programs}  {keys}", row.title)
-			};
-			ui.set_attr(r.root, "title", title);
+			ui.set_attr(r.root, "title", tooltip(&row.title, &keys, &row.rest));
 			ui.set_attr(r.root, "aria-label", row.title.clone());
 			let (index, tab) = (row.index, row.tab);
 			ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {

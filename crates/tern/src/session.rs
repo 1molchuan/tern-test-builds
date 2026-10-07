@@ -1292,6 +1292,19 @@ impl Session {
 			.unwrap_or_default()
 	}
 
+	/// The labels of tab `tab`'s blocks its [title](Self::tab_title) leaves
+	/// out, in reading order ([`Tab::blocks`]): all but its focused one, or
+	/// all of them once it has a name. Its tooltip lists them under the title.
+	pub fn tab_rest(&self, tab: &Tab) -> Vec<String> {
+		let lead = tab.name.is_none().then_some(tab.focus);
+		tab.blocks()
+			.into_iter()
+			.filter(|&id| Some(id) != lead)
+			.filter_map(|id| self.pane(id))
+			.map(Pane::label)
+			.collect()
+	}
+
 	/// The first unseen alert among tab `tab`'s panes.
 	pub fn tab_alert(&self, tab: &Tab) -> Option<Alert> {
 		self.tab_alerting(tab).and_then(|p| p.alert)
@@ -4249,6 +4262,25 @@ mod tests {
 		assert_eq!(title(&s), "build");
 		s.rename_tab(Some(" "));
 		assert_eq!(title(&s), "vim notes.md");
+	}
+
+	#[test]
+	fn tab_rest_names_the_blocks_the_title_leaves_out() {
+		let mut s = session();
+		let first = s.focus_id().expect("a pane");
+		s.split(Axis::Row);
+		let second = s.focus_id().expect("a pane");
+		for (id, title) in [(first, "omp: review"), (second, "omp: fix")] {
+			s.pane_mut(id).expect("the pane").title = title.to_owned();
+		}
+		let rest = |s: &Session| s.tab().map(|t| s.tab_rest(t)).unwrap_or_default();
+		// The title names the focused pane; the other goes by its own title.
+		assert_eq!(rest(&s), ["omp: review"]);
+		s.focus(first);
+		assert_eq!(rest(&s), ["omp: fix"]);
+		// A name stands for no pane: every one is listed, in reading order.
+		s.rename_tab(Some("work"));
+		assert_eq!(rest(&s), ["omp: review", "omp: fix"]);
 	}
 
 	#[test]

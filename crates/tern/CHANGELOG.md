@@ -19,6 +19,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Changed
 
 - Parked panes: ↓ puts the raised cards away, as Esc does, instead of moving to the next card
+- A tab's tooltip names its other panes by their titles, one per line, instead of by their programs
 
 ### Breaking Changes
 

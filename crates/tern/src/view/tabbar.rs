@@ -6,11 +6,12 @@
 //! pane's directory, pane
 //! count, an unseen alert or a live dot, else the tab's shortcut
 //! ([`meta`]); while ⌥ alone is held, its number instead, the digit ⌥N
-//! picks it by ([`number`], [`show_numbers`]). One `#tabbar` serves every
-//! layout (`vtabs` has the orientation rule; rail with vertical tabs makes
-//! it the tab column's head): its tabs, a new-tab button and the pane tools,
-//! which `layouts.css` (studio: `studio.css`) places and styles per layout
-//! (`html.lay-*`) and hides where a layout leaves them out. Tabs take
+//! picks it by ([`number`], [`show_numbers`]); its tooltip lists the blocks
+//! the title leaves out by their labels ([`tooltip`]). One `#tabbar` serves
+//! every layout (`vtabs` has the orientation rule; rail with vertical tabs
+//! makes it the tab column's head): its tabs, a new-tab button and the pane
+//! tools, which `layouts.css` (studio: `studio.css`) places and styles per
+//! layout (`html.lay-*`) and hides where a layout leaves them out. Tabs take
 //! dropped panes
 //! (`panedrag::attach_tab`) and are dragged to new places
 //! ([`tabdrag`]). `#statusline` holds the focused pane's
@@ -125,6 +126,9 @@ pub struct TabRow {
 	pub seq:   Option<u64>,
 	/// Its Deck icon.
 	pub deck:  Deck,
+	/// The labels of the blocks its title leaves out
+	/// ([`Session::tab_rest`]): its tooltip's lines ([`tooltip`]).
+	pub rest:  Vec<String>,
 	/// How often another client changed it (each change flashes it).
 	pub peer:  u32,
 }
@@ -271,6 +275,7 @@ pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
 				alert: s.tab_alert(t),
 				seq: s.tab_alert_seq(t),
 				deck,
+				rest: s.tab_rest(t),
 				peer: s.peer_changes(t.id),
 			}
 		})
@@ -298,6 +303,22 @@ pub const fn tabs_host(app: &Tern) -> NodeId {
 /// `Ctrl+Shift+0` on PCs; none past that).
 pub fn hint(index: usize) -> String {
 	keymap::shown_label(&keymap::Action::Tab(index))
+}
+
+/// A tab's tooltip in the tab bar and the vertical list: its `title` and
+/// shortcut `keys` heading the labels of the blocks the title leaves out
+/// ([`TabRow::rest`]), one per line.
+pub fn tooltip(title: &str, keys: &str, rest: &[String]) -> String {
+	let mut out = String::from(title);
+	if !keys.is_empty() {
+		out.push_str("  ");
+		out.push_str(keys);
+	}
+	for label in rest {
+		out.push('\n');
+		out.push_str(label);
+	}
+	out
 }
 
 /// Mounts the number badge of the current session's `nth` tab into `tab` before
@@ -1009,13 +1030,7 @@ fn fill(
 	ui.set_attr(root, "aria-selected", if row.on { "true" } else { "false" });
 	ui.set_attr(root, "aria-label", row.title.clone());
 	color(ui, root, row.color);
-	let programs = row.deck.describe();
-	let title = if keys.is_empty() {
-		format!("{} · {programs}", row.title)
-	} else {
-		format!("{} · {programs}  {keys}", row.title)
-	};
-	ui.set_attr(root, "title", title);
+	ui.set_attr(root, "title", tooltip(&row.title, &keys, &row.rest));
 	ui.set_text(item.nm, &row.title);
 	ui.set_text(item.sub, &row.sub);
 	let was = old.map(|o| &o.deck);
