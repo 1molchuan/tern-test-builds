@@ -139,6 +139,13 @@ fn block(out: &mut String, b: &Block) {
 			esc(out, source);
 			out.push_str("</code></pre>");
 		},
+		Block::Model { lang, source, .. } => {
+			out.push_str("<pre><code class=\"language-");
+			esc(out, lang);
+			out.push_str("\">");
+			esc(out, source);
+			out.push_str("</code></pre>");
+		},
 		Block::Math { tex } => {
 			out.push_str("<pre><code class=\"language-math\">");
 			esc(out, tex);

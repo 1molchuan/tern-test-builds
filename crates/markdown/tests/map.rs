@@ -148,7 +148,9 @@ fn drawn(doc: &Document<'_>) -> Vec<(&'static str, Option<String>)> {
 					}
 					out.push(("table", Some(s)));
 				},
-				Block::Code { text, .. } | Block::Svg { source: text, .. } => {
+				Block::Code { text, .. }
+				| Block::Svg { source: text, .. }
+				| Block::Model { source: text, .. } => {
 					out.push(("code", Some(text.to_string())));
 				},
 				Block::Mermaid { .. } => out.push(("mermaid", Some(String::new()))),

@@ -552,6 +552,43 @@ fn svg_fences_are_figures_by_their_first_info_word() {
 }
 
 #[test]
+fn obj_and_ply_fences_are_models_by_their_first_info_word() {
+	let model = |src: &str| match &blocks(src)[..] {
+		[Block::Model { lang, source, closed }] => {
+			Some((lang.to_string(), source.to_string(), *closed))
+		},
+		[Block::Code { .. }] => None,
+		other => panic!("{other:?}"),
+	};
+	let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3";
+	assert_eq!(
+		model(&format!("```obj\n{obj}\n```")),
+		Some(("obj".to_owned(), obj.to_owned(), true))
+	);
+	assert_eq!(
+		model("~~~PLY binary\nply\nformat ascii 1.0\n~~~"),
+		Some(("PLY".to_owned(), "ply\nformat ascii 1.0".to_owned(), true)),
+		"the language as written"
+	);
+	assert_eq!(
+		model(&format!("```Obj\n{obj}")),
+		Some(("Obj".to_owned(), obj.to_owned(), false)),
+		"still open"
+	);
+	let wrl = "#VRML V2.0 utf8\nShape { geometry Box {} }";
+	assert_eq!(
+		model(&format!("```wrl\n{wrl}\n```")),
+		Some(("wrl".to_owned(), wrl.to_owned(), true))
+	);
+	assert_eq!(model(&format!("~~~VRML\n{wrl}")), Some(("VRML".to_owned(), wrl.to_owned(), false)));
+	assert_eq!(model(&format!("```vrml97\n{wrl}\n```")), None);
+	assert_eq!(model(&format!("```wrlx\n{wrl}\n```")), None);
+	assert_eq!(model(&format!("```objc\n{obj}\n```")), None);
+	assert_eq!(model("```plyfile\nply\n```"), None);
+	assert_eq!(model(&format!("```text obj\n{obj}\n```")), None);
+}
+
+#[test]
 fn skip_title_drops_only_a_leading_h1() {
 	let opts = Options { skip_title: true, ..Options::default() };
 	assert!(matches!(&parse("# T\n\nx", &opts).blocks[..], [Block::Paragraph(_)]));

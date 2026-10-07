@@ -127,7 +127,7 @@ pub enum Block<'a> {
 		/// Body rows, each padded/truncated to `head.len()` cells.
 		rows:  Vec<Vec<Cell<'a>>>,
 	},
-	/// Fenced or indented code block (neither mermaid nor SVG).
+	/// Fenced or indented code block (neither mermaid, SVG nor a 3D model).
 	Code {
 		/// First word of the fence's info string as written (views compare it
 		/// case-insensitively); empty when none and for indented code.
@@ -153,6 +153,19 @@ pub enum Block<'a> {
 		/// Whether the fence ended (at its closing fence or its container's
 		/// end); `false` while a streamed message is still writing the
 		/// drawing.
+		closed: bool,
+	},
+	/// ```` ```obj ````, ```` ```ply ````, ```` ```wrl ```` or ```` ```vrml ````
+	/// fence: a 3D model drawn as a figure.
+	Model {
+		/// The fence's language as written (`obj`, `ply`, `wrl` or `vrml`, any
+		/// case).
+		lang:   &'a str,
+		/// Model source.
+		source: Cow<'a, str>,
+		/// Whether the fence ended (at its closing fence or its container's
+		/// end); `false` while a streamed message is still writing the
+		/// model.
 		closed: bool,
 	},
 	/// Display math: an own-line `$$ … $$` / `\[ … \]` block, a bare

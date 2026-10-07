@@ -125,7 +125,7 @@ fn block(out: &mut String, b: &Block) {
 			esc(out, source);
 			out.push_str("</code></pre></div>");
 		},
-		Block::Code { lang, text } => {
+		Block::Code { lang, text } | Block::Model { lang, source: text, .. } => {
 			let lang = lang.to_lowercase();
 			out.push_str(r#"<div class="code"><div class="code-head"><span>"#);
 			esc(out, if lang.is_empty() { "text" } else { &lang });
