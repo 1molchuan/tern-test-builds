@@ -6,7 +6,8 @@
 //! [`ProcsBlock`]), a repository (a git block, [`GitBlock`]), a database (a
 //! SQLite block, [`SqliteBlock`]), a Jupyter notebook (a notebook block,
 //! [`NotebookBlock`]), a Markdown task file (a board block,
-//! [`BoardBlock`]), its host's display (a screen block, [`ScreenBlock`]),
+//! [`BoardBlock`]), a canvas of shapes and ink on its host (a canvas block,
+//! [`CanvasBlock`]), its host's display (a screen block, [`ScreenBlock`]),
 //! a process's sampled call stacks (a profile block, [`ProfileBlock`]) or
 //! a plugin's Lua block, which its host runs like a program
 //! ([`PluginPane`], [`plugin`]).
@@ -132,6 +133,9 @@ pub enum Body {
 	/// A board block ([`board`]); such a pane runs no program (the loaded
 	/// board and its file watch are each window's).
 	Board(Box<BoardBlock>),
+	/// A canvas block ([`canvas`]); such a pane runs no program (the
+	/// editor and its undo history are each window's).
+	Canvas(Box<CanvasBlock>),
 	/// A screen block ([`screen`]); such a pane runs no program (the
 	/// session with its host is each window's).
 	Screen(ScreenBlock),
@@ -158,6 +162,7 @@ impl Body {
 			Self::Sqlite(_) => stencil_icons::Icon::Database,
 			Self::Notebook(_) => stencil_icons::Icon::AppPython,
 			Self::Board(_) => stencil_icons::Icon::Kanban,
+			Self::Canvas(_) => stencil_icons::Icon::Sketch,
 			Self::Screen(_) => stencil_icons::Icon::Monitor,
 			Self::Profile(_) => stencil_icons::Icon::Flame,
 		}
@@ -406,6 +411,7 @@ impl Pane {
 			Body::Sqlite(block) => return Some(block.name()),
 			Body::Notebook(block) => return Some(block.name()),
 			Body::Board(block) => return Some(block.name()),
+			Body::Canvas(_) => return Some(canvas::TITLE),
 			Body::Screen(_) => return Some(screen::TITLE),
 			Body::Profile(block) => return Some(&block.process),
 			Body::Program => {},
@@ -3493,6 +3499,7 @@ pub use arrangement::{
 };
 pub(crate) mod attach;
 pub mod board;
+pub mod canvas;
 pub mod file;
 pub mod git;
 pub mod hosts;
@@ -3508,6 +3515,7 @@ pub mod sqlite;
 mod web;
 
 pub use board::BoardBlock;
+pub use canvas::CanvasBlock;
 pub use file::FileBlock;
 pub use git::GitBlock;
 pub use notebook::NotebookBlock;

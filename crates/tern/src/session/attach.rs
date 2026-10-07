@@ -265,6 +265,10 @@ pub struct SavedPane {
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) board:    Option<super::BoardBlock>,
+	/// A canvas block's canvas and camera (`None`: not a canvas block;
+	/// older structures have none).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) canvas:   Option<super::CanvasBlock>,
 	/// A screen block's display and modes (`None`: not a screen block;
 	/// older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -937,6 +941,7 @@ impl Session {
 					sqlite:   p.sqlite().cloned(),
 					notebook: p.notebook().cloned(),
 					board:    p.board().cloned(),
+					canvas:   p.canvas().cloned(),
 					screen:   p.screen().cloned(),
 					profiler: p.profile().cloned(),
 					restored: false,
@@ -1020,8 +1025,21 @@ impl Session {
 				saved.board,
 				saved.screen,
 				saved.profiler,
+				saved.canvas,
 			) {
-				(Some(at), browser, file, procs, git, sqlite, notebook, board, screen, profiler) => {
+				(
+					Some(at),
+					browser,
+					file,
+					procs,
+					git,
+					sqlite,
+					notebook,
+					board,
+					screen,
+					profiler,
+					canvas,
+				) => {
 					let mut pane = old.swap_remove(at);
 					// Another window's browser block went elsewhere: this one
 					// follows.
@@ -1068,6 +1086,11 @@ impl Session {
 					if let (Some(block), Some(profiler)) = (pane.profile_mut(), profiler) {
 						*block = profiler;
 					}
+					// Another window looked elsewhere: where this one's view
+					// looks stays its own until it moves.
+					if let (Some(block), Some(canvas)) = (pane.canvas_mut(), canvas) {
+						block.canvas = canvas.canvas;
+					}
 					pane
 				},
 				(None, Some(url), ..) => {
@@ -1087,13 +1110,16 @@ impl Session {
 				(None, None, None, None, None, None, None, Some(board), ..) => {
 					Pane::board_block(id, saved.cwd, board)
 				},
-				(None, None, None, None, None, None, None, None, Some(screen), _) => {
+				(None, None, None, None, None, None, None, None, Some(screen), ..) => {
 					Pane::screen_block(id, saved.cwd, screen)
 				},
-				(None, None, None, None, None, None, None, None, None, Some(profiler)) => {
+				(None, None, None, None, None, None, None, None, None, Some(profiler), _) => {
 					Pane::profile_block(id, saved.cwd, profiler)
 				},
-				(None, None, None, None, None, None, None, None, None, None) => {
+				(None, None, None, None, None, None, None, None, None, None, Some(canvas)) => {
+					Pane::canvas_block(id, saved.cwd, canvas)
+				},
+				(None, None, None, None, None, None, None, None, None, None, None) => {
 					Pane::new(id, saved.cwd, saved.command)
 				},
 			};
@@ -2041,6 +2067,34 @@ mod tests {
 				.filter(|p| p.id != native(id))
 				.all(|p| p.board.is_none())
 		);
+	}
+
+	#[test]
+	fn canvas_blocks_round_trip_through_the_structure_and_name_their_canvas() {
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let id = s
+			.new_canvas(super::super::file::Where::Beside)
+			.expect("this machine is attached");
+		s.set_canvas_camera(id, super::super::canvas::Camera { x: -40.0, y: 12.5, zoom: 0.5 });
+		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
+		let back: Structure = serde_json::from_str(&json).expect("structure parses");
+		let saved = back
+			.panes
+			.iter()
+			.find(|p| p.id == native(id))
+			.expect("the block is saved");
+		let block = s.pane(id).and_then(Pane::canvas).expect("a canvas block");
+		assert_eq!(saved.canvas.as_ref(), Some(block));
+		assert!(
+			back
+				.panes
+				.iter()
+				.filter(|p| p.id != native(id))
+				.all(|p| p.canvas.is_none())
+		);
+		// The host's orphan sweep keeps what the structure names.
+		let canvas_id = crate::canvas::canvas_id(&block.canvas).expect("a canvas name");
+		assert_eq!(crate::canvas::canvas_ids_in(&json), [canvas_id]);
 	}
 
 	#[test]

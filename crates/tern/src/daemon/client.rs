@@ -625,6 +625,8 @@ pub(super) struct Shared {
 	level:        AtomicU32,
 	/// Where file hub replies and link news go (`crate::files::client`).
 	files:        Mutex<Option<crate::files::client::LinkSink>>,
+	/// Where canvas hub replies and link news go (`crate::canvas::client`).
+	canvases:     Mutex<Option<crate::canvas::client::LinkSink>>,
 	/// The link said [`LinkState::Stalled`] last: its next
 	/// [`LinkState::Connected`] is the same connection answering again, not
 	/// one the file link must resume on.
@@ -688,6 +690,7 @@ impl Shared {
 			next_procs: AtomicU64::new(1),
 			level: AtomicU32::new(0),
 			files: Mutex::new(None),
+			canvases: Mutex::new(None),
 			stalled: AtomicBool::new(false),
 			surfaces: Mutex::new(stencil_term::SurfaceEnv::default()),
 			service: Mutex::new(None),
@@ -730,8 +733,12 @@ impl Shared {
 			},
 			Update::Link(LinkState::Connected) if !self.stalled.swap(false, Ordering::Relaxed) => {
 				self.file(crate::files::client::Inbound::Up);
+				self.canvas(crate::canvas::client::Inbound::Up);
 			},
-			Update::Lost => self.file(crate::files::client::Inbound::Lost),
+			Update::Lost => {
+				self.file(crate::files::client::Inbound::Lost);
+				self.canvas(crate::canvas::client::Inbound::Lost);
+			},
 			_ => {},
 		}
 		self.updates.lock().push(update);
@@ -740,6 +747,14 @@ impl Shared {
 	/// Hands `inbound` to the file link, if one listens.
 	fn file(&self, inbound: crate::files::client::Inbound) {
 		let sink = self.files.lock().clone();
+		if let Some(sink) = sink {
+			sink(inbound);
+		}
+	}
+
+	/// Hands `inbound` to the canvas link, if one listens.
+	fn canvas(&self, inbound: crate::canvas::client::Inbound) {
+		let sink = self.canvases.lock().clone();
 		if let Some(sink) = sink {
 			sink(inbound);
 		}
@@ -879,6 +894,7 @@ impl Shared {
 				}
 			},
 			Reply::File(reply) => self.file(crate::files::client::Inbound::Reply(reply)),
+			Reply::Canvas(reply) => self.canvas(crate::canvas::client::Inbound::Reply(reply)),
 			Reply::BrowserCall { call, json } => {
 				let conn = self.conn.load(Ordering::Relaxed);
 				self.push(Update::BrowserCall { call, json, conn });
@@ -904,6 +920,7 @@ impl Shared {
 		self.answers.lock().clear();
 		// Edits queue until the link is back.
 		self.file(crate::files::client::Inbound::Down);
+		self.canvas(crate::canvas::client::Inbound::Down);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.end_gits();
 	}
@@ -2056,6 +2073,24 @@ impl Client {
 	/// Sends the daemon's file hub `request`.
 	pub fn file(&self, request: crate::files::wire::Request) {
 		self.shared.send(&Request::File(request));
+	}
+
+	/// Whether the daemon (as its last welcome said) keeps canvases
+	/// ([`Client::canvas`]).
+	pub fn runs_canvases(&self) -> bool {
+		self.shared.level.load(Ordering::Relaxed) >= wire::CANVAS_LEVEL
+	}
+
+	/// Routes the daemon's canvas hub replies, and news of the link
+	/// dropping, coming back or going for good, to `sink` (`None`: nobody
+	/// listens).
+	pub fn set_canvases(&self, sink: Option<crate::canvas::client::LinkSink>) {
+		*self.shared.canvases.lock() = sink;
+	}
+
+	/// Sends the daemon's canvas hub `request`.
+	pub fn canvas(&self, request: crate::canvas::wire::Request) {
+		self.shared.send(&Request::Canvas(request));
 	}
 
 	/// Disconnects; the daemon keeps every program running (a window's

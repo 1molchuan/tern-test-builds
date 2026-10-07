@@ -92,6 +92,7 @@ pub fn kind(pane: &Pane) -> &'static str {
 		Body::Sqlite(_) => "database",
 		Body::Notebook(_) => "notebook",
 		Body::Board(_) => "board",
+		Body::Canvas(_) => "canvas",
 		Body::Procs(_) => "procs",
 		Body::Screen(_) => "screen",
 		Body::Profile(_) => "profile",
@@ -137,6 +138,7 @@ pub fn read(app: &Tern, id: u64, caps: &Caps) -> Option<Value> {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Body::Notebook(_) => super::notebook::read(app, id, caps),
 		Body::Board(_) => super::board::read(app, id, caps),
+		Body::Canvas(_) => super::canvas::read(app, id),
 		Body::Procs(_) => super::procs::read(app, id, caps),
 		Body::Screen(_) => super::screen::read(app, id, caps),
 		Body::Profile(_) => super::profiler::read(app, id, caps),

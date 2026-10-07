@@ -24,6 +24,8 @@ pub const SQLITE_SIZE: (f32, f32) = (480.0, 320.0);
 pub const NOTEBOOK_SIZE: (f32, f32) = (480.0, 320.0);
 /// A board `PiP`'s default outer size (a lane or two of a few cards).
 pub const BOARD_SIZE: (f32, f32) = (480.0, 340.0);
+/// A canvas `PiP`'s default outer size (a 4:3 sketch).
+pub const CANVAS_SIZE: (f32, f32) = (440.0, 330.0);
 /// A screen `PiP`'s default outer size (a 16:10 display under the toolbar).
 pub const SCREEN_SIZE: (f32, f32) = (480.0, 330.0);
 /// A profile `PiP`'s default outer size (the bar and a flame graph's top
@@ -93,6 +95,7 @@ pub const fn default_size(pane: &Pane) -> (f32, f32) {
 		Body::Sqlite(_) => SQLITE_SIZE,
 		Body::Notebook(_) => NOTEBOOK_SIZE,
 		Body::Board(_) => BOARD_SIZE,
+		Body::Canvas(_) => CANVAS_SIZE,
 		Body::Screen(_) => SCREEN_SIZE,
 		Body::Profile(_) => PROFILE_SIZE,
 	}

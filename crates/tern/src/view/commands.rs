@@ -101,6 +101,11 @@ pub enum Command {
 	/// Open the focused Markdown file block's file in a board block beside
 	/// it.
 	OpenAsBoard,
+	/// Open a new, empty canvas in a block beside the focused pane, on its
+	/// host ([`super::canvas`]).
+	NewCanvasBlock,
+	/// Open a canvas file (`.stx`) in a new canvas block.
+	OpenCanvas,
 	/// Open the focused pane's selected address (else a blank page) in a
 	/// browser block beside it.
 	OpenUrlInSplit,
@@ -391,7 +396,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 191] = [
+	pub const ALL: [Self; 193] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -428,6 +433,8 @@ impl Command {
 		Self::NewBoardBlock,
 		Self::OpenBoard,
 		Self::OpenAsBoard,
+		Self::NewCanvasBlock,
+		Self::OpenCanvas,
 		Self::FocusAddress,
 		Self::SplitRight,
 		Self::SplitDown,
@@ -615,6 +622,8 @@ impl Command {
 			Self::NewBoardBlock => "New board block",
 			Self::OpenBoard => "Open board…",
 			Self::OpenAsBoard => "Open as board",
+			Self::NewCanvasBlock => "New canvas block",
+			Self::OpenCanvas => "Open canvas file…",
 			Self::OpenUrlInSplit => "Open URL in split",
 			Self::FocusAddress => "Focus address field",
 			Self::SplitRight => "Split right",
@@ -821,6 +830,8 @@ impl Command {
 			Self::NewBoardBlock => "new_board_block",
 			Self::OpenBoard => "open_board",
 			Self::OpenAsBoard => "open_as_board",
+			Self::NewCanvasBlock => "new_canvas_block",
+			Self::OpenCanvas => "open_canvas",
 			Self::OpenUrlInSplit => "open_url_in_split",
 			Self::FocusAddress => "focus_address",
 			Self::SplitRight => "split_right",
@@ -1065,6 +1076,7 @@ impl Command {
 			| Self::OpenRecentDatabase => Icon::Database,
 			Self::NewNotebook | Self::OpenNotebook => Icon::AppPython,
 			Self::NewBoardBlock | Self::OpenBoard | Self::OpenAsBoard => Icon::Kanban,
+			Self::NewCanvasBlock | Self::OpenCanvas => Icon::Sketch,
 			Self::OpenUrlInSplit | Self::OpenUrlInPip => Icon::Link,
 			Self::Pip | Self::PipOver | Self::NewBrowserPip | Self::PipCorner(Corner::BottomRight) => {
 				Icon::Pip
@@ -1266,6 +1278,7 @@ impl Command {
 			Self::NewBoardBlock | Self::OpenBoard => crate::session::board::SUPPORTED,
 			// A Markdown file on this machine has focus.
 			Self::OpenAsBoard => super::board::markdown_file(app).is_some(),
+			Self::NewCanvasBlock | Self::OpenCanvas => crate::session::canvas::SUPPORTED,
 			Self::NewWindow => super::windows::can_open(app),
 			// A column to hide: tabs down the side.
 			Self::Sidebar => vtabs::vertical(app),
@@ -1454,6 +1467,16 @@ impl Command {
 			},
 			Self::OpenAsBoard => {
 				super::board::open_focused_file(app);
+				return;
+			},
+			Self::NewCanvasBlock => {
+				palette::close(app);
+				super::canvas::open(app);
+				return;
+			},
+			Self::OpenCanvas => {
+				palette::close(app);
+				super::canvas::open_dialog(app);
 				return;
 			},
 			Self::NewTaskManagerBlock => {
@@ -1879,7 +1902,9 @@ impl Command {
 			},
 			Self::ReopenNote => {
 				palette::close(app);
-				super::file::reopen_last_note(app);
+				if !super::canvas::reopen_last(app) {
+					super::file::reopen_last_note(app);
+				}
 				return;
 			},
 			Self::Save

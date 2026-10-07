@@ -211,8 +211,8 @@ pub struct Tabbar {
 	shown:  Option<Vec<TabRow>>,
 	/// Status last shown.
 	status: Option<Status>,
-	/// The focused image block's facts last shown instead.
-	facts:  Option<stencil_editor::ImageFacts>,
+	/// The focused image or model block's facts last shown instead.
+	facts:  Option<MediaFacts>,
 	/// `.tb-in.tn-typing` is set (float: the pill is hidden).
 	typing: bool,
 	/// The strip's motion under way.
@@ -662,16 +662,30 @@ pub fn sync(app: &mut Tern) {
 	sync_line(app);
 }
 
+/// What the status line shows in place of the terminal's for a focused
+/// file block's media.
+#[derive(Clone, Debug, PartialEq)]
+enum MediaFacts {
+	/// An image's.
+	Image(stencil_editor::ImageFacts),
+	/// A 3D model's.
+	Model(stencil_editor::ModelFacts),
+}
+
 /// Shows `#statusline` while the status bar is on (`html.tn-status`) and
-/// fills it: the focused pane's status, or the focused image block's facts.
+/// fills it: the focused pane's status, or the focused image or model
+/// block's facts.
 pub fn sync_line(app: &mut Tern) {
 	let _span = tracing::trace_span!("status_line").entered();
 	let html = app.ui.root();
 	app.ui
 		.toggle_class(html, "tn-status", app.session.status_bar());
-	if let Some(facts) = focused_image(app) {
+	if let Some(facts) = focused_media(app) {
 		if app.tabbar.facts.as_ref() != Some(&facts) {
-			sync_image(app, &facts);
+			match &facts {
+				MediaFacts::Image(image) => sync_image(app, image),
+				MediaFacts::Model(model) => sync_model(app, model),
+			}
 			app.tabbar.facts = Some(facts);
 			app.tabbar.status = None;
 		}
@@ -685,13 +699,45 @@ pub fn sync_line(app: &mut Tern) {
 	}
 }
 
-/// The focused block's image facts while it shows an image (the status line
-/// shows them in place of the terminal's).
-fn focused_image(app: &Tern) -> Option<stencil_editor::ImageFacts> {
-	app.session
-		.focus_id()
-		.and_then(|id| app.stage.file(id))
-		.and_then(stencil_editor::FileView::image_facts)
+/// The focused block's image or model facts while it shows one (the status
+/// line shows them in place of the terminal's).
+fn focused_media(app: &Tern) -> Option<MediaFacts> {
+	let view = app.session.focus_id().and_then(|id| app.stage.file(id))?;
+	view
+		.image_facts()
+		.map(MediaFacts::Image)
+		.or_else(|| view.model_facts().map(MediaFacts::Model))
+}
+
+/// Fills the status line with a model's facts: format and file size, its
+/// vertices and what it draws.
+fn sync_model(app: &mut Tern, facts: &stencil_editor::ModelFacts) {
+	let t = &app.tabbar;
+	let (cwd, git, run, dot, say) = (t.cwd, t.git, t.run, t.dot, t.say);
+	let (lines, size) = (t.lines, t.size);
+	let ui = &mut app.ui;
+	git.sync(ui, None);
+	let kind = if facts.format.is_empty() {
+		"3D model"
+	} else {
+		facts.format
+	};
+	ui.set_text(cwd, &format!("{kind} · {}", stencil_editor::human_size(facts.bytes)));
+	ui.set_attr(cwd, "title", "Format and file size");
+	ui.add_class(run, "idle");
+	ui.remove_class(run, "bad");
+	ui.remove_class(run, "ok");
+	ui.remove_class(dot, "live");
+	ui.set_attr(dot, "aria-hidden", "true");
+	ui.set_text(say, "");
+	ui.set_attr(run, "title", "");
+	if facts.format.is_empty() {
+		ui.set_text(lines, "");
+		ui.set_text(size, "");
+	} else {
+		ui.set_text(lines, &facts.vertex_count());
+		ui.set_text(size, &facts.primitives());
+	}
 }
 
 /// Fills the status line with an image's facts: the pixel under the

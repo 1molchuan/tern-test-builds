@@ -152,7 +152,7 @@ const fn file_finish(glyph: FileGlyph) -> &'static str {
 	match glyph {
 		FileGlyph::Note => "a-note",
 		FileGlyph::Markdown => "a-md",
-		FileGlyph::Image | FileGlyph::Vector => "a-image",
+		FileGlyph::Image | FileGlyph::Vector | FileGlyph::Model => "a-image",
 		FileGlyph::Pdf => "a-pdf",
 		FileGlyph::Video | FileGlyph::Audio => "a-media",
 		FileGlyph::Binary => "a-bin",

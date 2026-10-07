@@ -24,6 +24,7 @@ syntax = "proto3";
 
 package tern.daemon;
 
+import "canvas.proto";
 import "files.proto";
 
 // What connects to the daemon.
@@ -515,6 +516,8 @@ message Request {
     PromptPreview prompt_preview = 43;
     // Level 21.
     Procs procs = 44;
+    // Level 22.
+    tern.canvas.Request canvas = 45;
   }
   reserved 23, 29;
 }
@@ -904,6 +907,8 @@ message Reply {
     PromptConfig prompt_config = 33;
     // Level 21.
     Procs procs = 34;
+    // Level 22.
+    tern.canvas.Reply canvas = 35;
   }
   reserved 17, 21;
 }

@@ -42,6 +42,7 @@ pub mod ask;
 pub mod automation;
 pub mod board;
 pub mod browser;
+pub mod canvas;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod caret_list;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -102,6 +103,7 @@ pub mod read;
 pub mod relocate;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod remoteworld;
+pub mod runs;
 pub mod screen;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod screenshot;
@@ -181,6 +183,8 @@ const SHEETS: &[(&str, &str)] = &[
 	("notebook.css", include_str!("../../styles/notebook.css")),
 	("notebook-output.css", include_str!("../../styles/notebook-output.css")),
 	("board.css", include_str!("../../styles/board.css")),
+	("canvas.css", stencil_canvas::view::SHEET),
+	("canvas-block.css", include_str!("../../styles/canvas-block.css")),
 	("studio.css", include_str!("../../styles/studio.css")),
 	("pip.css", include_str!("../../styles/pip.css")),
 	("complete.css", include_str!("../../styles/complete.css")),
@@ -329,6 +333,9 @@ pub struct Tern {
 	pub notebooks:      notebook::Notebooks,
 	/// The board blocks' wake and Open board… dialog.
 	pub boards:         board::Boards,
+	/// The canvas blocks' links to their hosts' canvases, dialogs and
+	/// closed canvases.
+	pub canvases:       canvas::Canvases,
 	/// The profile blocks' recordings and file reads.
 	pub profiles:       profiler::Profiles,
 	/// The force-click peek over a file block.
@@ -338,6 +345,8 @@ pub struct Tern {
 	/// Recordings playing at their recorded pace (`surface-play … paced`).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub plays:          surface::Plays,
+	/// Shell code blocks' runs ([`runs`]).
+	pub runs:           runs::Runs,
 	/// Scripts driving browser blocks' pages ([`automation`]).
 	pub automation:     automation::Automation,
 	/// `tern open --wait` commands of the programs this window runs.
@@ -463,11 +472,13 @@ impl Tern {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			notebooks: notebook::Notebooks::default(),
 			boards: board::Boards::default(),
+			canvases: canvas::Canvases::default(),
 			profiles: profiler::Profiles::default(),
 			quicklook: quicklook::QuickLook::default(),
 			lightbox: lightbox::Lightbox::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			plays: surface::Plays::default(),
+			runs: runs::Runs::default(),
 			automation: automation::Automation::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			opens: open::Opens::default(),
@@ -666,6 +677,7 @@ impl Tern {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		notebook::poll(self);
 		board::poll(self);
+		canvas::poll(self);
 		profiler::poll(self);
 		termlinks::poll(self);
 		#[cfg(not(target_arch = "wasm32"))]
@@ -684,6 +696,9 @@ impl Tern {
 		crate::plugins::pending::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		carly::poll(self);
+		if runs::poll(self) {
+			screens(self);
+		}
 		match self.session.poll() {
 			Polled::State => self.render(),
 			Polled::Screens => screens(self),

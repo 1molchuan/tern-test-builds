@@ -209,6 +209,8 @@ enum Action {
 	Notebook(super::keymap::NotebookChord),
 	/// Run a board block action in the focused block.
 	Board(super::keymap::BoardChord),
+	/// Run a canvas block action in the focused block.
+	Canvas(super::keymap::CanvasChord),
 	/// Run plugin row `n` of [`Palette::plugin_rows`].
 	PluginCommand(usize),
 	/// Open a block of plugin type `n` of [`Palette::plugin_blocks`].
@@ -769,6 +771,19 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			),
 		});
 	}
+	// The focused canvas block's actions (tools, arrangement, the look).
+	for chord in super::canvas::palette_chords(app) {
+		let action = super::keymap::Action::Canvas(chord);
+		out.push(Item {
+			action: Action::Canvas(chord),
+			group:  "Canvas".into(),
+			icon:   stencil_icons::Icon::Sketch,
+			label:  chord.label().to_owned(),
+			sub:    String::new(),
+			keys:   super::keymap::shown_caps(&action),
+			danger: false,
+		});
+	}
 	// The plugins' commands, each under its plugin's group.
 	for (n, row) in app.palette.plugin_rows.iter().enumerate() {
 		let action = super::keymap::Action::Plugin(row.action.as_str().into());
@@ -1287,6 +1302,7 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		Action::Notebook(_) => {},
 		Action::Board(chord) => super::board::run_chord(app, chord),
+		Action::Canvas(chord) => super::canvas::run_chord(app, chord),
 		Action::PluginCommand(n) => {
 			if let Some(row) = app.palette.plugin_rows.get(n) {
 				let action = row.action.clone();

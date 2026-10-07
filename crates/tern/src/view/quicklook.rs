@@ -113,6 +113,15 @@ pub fn editor(app: &mut Tern) -> Option<EditorMut<'_, Tern>> {
 	Some(EditorMut { ui, view, doc: pop.doc.as_mut().map(DocMut::from) })
 }
 
+/// The file the open peek shows (its assets, a model's materials, resolve
+/// against its folder).
+pub fn file(app: &Tern) -> Option<FileRef> {
+	match &app.quicklook.pop.as_ref()?.target {
+		Target::File(file, ..) => Some(file.clone()),
+		Target::Url(_) => None,
+	}
+}
+
 /// The peek's web view, for [`stencil_kit::browser::BrowserHost`].
 pub fn browser(app: &mut Tern) -> Option<BrowserMut<'_, Tern>> {
 	let Tern { ui, quicklook, .. } = app;
@@ -296,7 +305,9 @@ fn load(app: &mut Tern, n: u64, file: &FileRef) {
 			}
 			status(app, Load::Ready, None);
 		},
-		Kind::Image | Kind::Unsupported => file::fetch_peek(app, n, file, 0..MEDIA_BYTES),
+		Kind::Image | Kind::Model | Kind::Unsupported => {
+			file::fetch_peek(app, n, file, 0..MEDIA_BYTES);
+		},
 		Kind::Hex => file::fetch_peek(app, n, file, 0..HEX_BYTES),
 		Kind::Code | Kind::Markdown | Kind::Vector => file::fetch_peek(app, n, file, 0..TEXT_BYTES),
 	}
@@ -333,7 +344,7 @@ pub fn fetched(app: &mut Tern, n: u64, bytes: Vec<u8>, size: u64) {
 			);
 			show_text(app, decoded.rope, meta, size, cut);
 		},
-		Kind::Image | Kind::Unsupported if cut => {
+		Kind::Image | Kind::Model | Kind::Unsupported if cut => {
 			let reason = format!("{} is too large to peek at", human(size));
 			status(app, Load::Ready, Some(reason));
 		},

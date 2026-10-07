@@ -499,6 +499,7 @@ impl FileBlock {
 			Kind::Markdown => FileGlyph::Markdown,
 			Kind::Image => FileGlyph::Image,
 			Kind::Vector => FileGlyph::Vector,
+			Kind::Model => FileGlyph::Model,
 			Kind::Hex => FileGlyph::Binary,
 			Kind::External => match ext {
 				"pdf" => FileGlyph::Pdf,
@@ -525,8 +526,11 @@ impl FileBlock {
 					FileKind::Node => FileGlyph::Node,
 					FileKind::Git => FileGlyph::Git,
 					FileKind::Text => FileGlyph::Text,
-					FileKind::Folder | FileKind::Other if self.kind == Kind::Code => FileGlyph::Text,
-					FileKind::Folder | FileKind::Other => FileGlyph::Other,
+					// A model's name on content that is not one.
+					FileKind::Folder | FileKind::Model | FileKind::Other if self.kind == Kind::Code => {
+						FileGlyph::Text
+					},
+					FileKind::Folder | FileKind::Model | FileKind::Other => FileGlyph::Other,
 				}
 			},
 		}
@@ -544,6 +548,8 @@ pub enum FileGlyph {
 	Image,
 	/// An SVG drawing.
 	Vector,
+	/// A 3D model.
+	Model,
 	/// Source code without a mark of its own.
 	Code,
 	/// Python.
@@ -589,6 +595,7 @@ impl FileGlyph {
 			Self::Markdown => Icon::Markdown,
 			Self::Image => Icon::Image,
 			Self::Vector => Icon::Vector,
+			Self::Model => Icon::Cube,
 			Self::Code | Self::Script => Icon::FileCode,
 			Self::Python => Icon::AppPython,
 			Self::Go => Icon::AppGo,
@@ -615,6 +622,7 @@ impl FileGlyph {
 			Self::Markdown => "Markdown",
 			Self::Image => "Image",
 			Self::Vector => "SVG",
+			Self::Model => "3D model",
 			Self::Code => "Code",
 			Self::Python => "Python",
 			Self::Go => "Go",
@@ -1223,9 +1231,9 @@ impl Session {
 			.map(|o| o.id)
 	}
 
-	/// A fresh note id: 128 random bits in hex (a fixed sequence in
-	/// ephemeral sessions, so headless runs repeat).
-	fn new_note_id(&mut self) -> String {
+	/// A fresh note (or canvas) id: 128 random bits in hex (a fixed
+	/// sequence in ephemeral sessions, so headless runs repeat).
+	pub(super) fn new_note_id(&mut self) -> String {
 		let mut bytes = [0u8; 16];
 		#[cfg(not(target_arch = "wasm32"))]
 		let random = !self.ephemeral

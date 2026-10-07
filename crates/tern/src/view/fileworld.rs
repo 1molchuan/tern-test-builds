@@ -21,7 +21,7 @@
 //!   changed paragraph and table row, a deleted list item and an added task;
 //!   `editorconfig`: a file under an `.editorconfig` asking for two-space
 //!   indents; `readonly`: a file without write permission.
-//! - `file mode rendered|source|hex|image|text`: [`EditorHost::mode`].
+//! - `file mode rendered|source|hex|image|model|text`: [`EditorHost::mode`].
 //! - `file goto <line>[:<col>]` (1-based).
 //! - `file offset <byte>` (decimal or `0x…`): the hex view's ⌃G.
 //! - `file select <a> <b> [<a> <b>…]`: byte-offset selections (the last is
@@ -355,8 +355,13 @@ impl File {
 				"source" => Mode::Source,
 				"hex" => Mode::Hex,
 				"image" => Mode::Image,
+				"model" => Mode::Model,
 				"text" => Mode::Text,
-				_ => return Err(String::from("file mode takes rendered, source, hex, image or text")),
+				_ => {
+					return Err(String::from(
+						"file mode takes rendered, source, hex, image, model or text",
+					));
+				},
 			}),
 			"goto" => {
 				let (line, col) =

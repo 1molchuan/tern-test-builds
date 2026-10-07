@@ -311,6 +311,8 @@ enum BodyView {
 	Notebook(NodeId),
 	/// A board block's lanes and cards.
 	Board(Box<super::board::BoardView>),
+	/// A canvas block's canvas.
+	Canvas(Box<super::canvas::CanvasBlockView>),
 	/// A profile block's flame graph.
 	Profile(Box<super::profiler::ProfilerView>),
 }
@@ -462,6 +464,22 @@ impl BodyView {
 	fn board_mut(&mut self) -> Option<&mut super::board::BoardView> {
 		match self {
 			Self::Board(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The canvas view.
+	fn canvas(&self) -> Option<&super::canvas::CanvasBlockView> {
+		match self {
+			Self::Canvas(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The canvas view, mutably.
+	fn canvas_mut(&mut self) -> Option<&mut super::canvas::CanvasBlockView> {
+		match self {
+			Self::Canvas(view) => Some(view),
 			_ => None,
 		}
 	}
@@ -796,6 +814,34 @@ impl Stage {
 		self.panes.iter().filter_map(|v| v.body.board())
 	}
 
+	/// Canvas block `id`'s view.
+	pub fn canvas(&self, id: u64) -> Option<&super::canvas::CanvasBlockView> {
+		self
+			.panes
+			.iter()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.canvas())
+	}
+
+	/// Canvas block `id`'s view, mutably.
+	pub fn canvas_mut(&mut self, id: u64) -> Option<&mut super::canvas::CanvasBlockView> {
+		self
+			.panes
+			.iter_mut()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.canvas_mut())
+	}
+
+	/// Every canvas block's view.
+	pub fn canvas_views(&mut self) -> impl Iterator<Item = &mut super::canvas::CanvasBlockView> {
+		self.panes.iter_mut().filter_map(|v| v.body.canvas_mut())
+	}
+
+	/// Every canvas block's view.
+	pub fn canvas_views_ref(&self) -> impl Iterator<Item = &super::canvas::CanvasBlockView> {
+		self.panes.iter().filter_map(|v| v.body.canvas())
+	}
+
 	/// Profile block `id`'s view.
 	pub fn profiler(&self, id: u64) -> Option<&super::profiler::ProfilerView> {
 		self
@@ -972,7 +1018,9 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	let sqlite = app.session.pane(id).and_then(|p| p.sqlite().cloned());
 	let notebook = app.session.pane(id).and_then(|p| p.notebook().cloned());
 	let board = app.session.pane(id).and_then(|p| p.board().cloned());
+	let canvas = app.session.pane(id).and_then(|p| p.canvas().cloned());
 	let profiled = app.session.pane(id).and_then(|p| p.profile().cloned());
+	let canvas_seed = super::canvas::seed(app, id);
 	let file = app
 		.session
 		.pane(id)
@@ -1091,6 +1139,11 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		Component::<Tern>::mount(stencil_icons::Icon::Kanban, ui, r.glyph);
 		ui.add_class(r.root, "board");
 		BodyView::Board(Box::new(super::board::mount(ui, r.body, id, &block)))
+	} else if let Some(block) = canvas {
+		ui.clear_children(r.glyph);
+		Component::<Tern>::mount(stencil_icons::Icon::Sketch, ui, r.glyph);
+		ui.add_class(r.root, "canvas");
+		BodyView::Canvas(Box::new(super::canvas::mount(ui, r.body, id, &block, canvas_seed)))
 	} else if let Some(block) = profiled {
 		ui.clear_children(r.glyph);
 		Component::<Tern>::mount(stencil_icons::Icon::Flame, ui, r.glyph);
@@ -1567,6 +1620,7 @@ pub fn sync(app: &mut Tern) {
 			.pane(view.id)
 			.map(|p| session.place(p))
 			.unwrap_or_default();
+		let run_code = super::runs::here(session, view.id);
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};
@@ -1582,10 +1636,11 @@ pub fn sync(app: &mut Tern) {
 			grid.set_font(ui, font);
 			let caption = pane.label();
 			let me = super::surface::PaneCx {
-				id:      view.id,
+				id: view.id,
 				focused: on && folded != Some(view.id),
 				caption: &caption,
-				place:   (!places).then_some(&place),
+				place: (!places).then_some(&place),
+				run_code,
 			};
 			if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
 				super::surface::sync(ui, grid, &mut view.surfaces, term, &me, &shown);
@@ -1633,6 +1688,7 @@ pub fn sync(app: &mut Tern) {
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	super::notebook::sync(app);
 	super::board::sync(app);
+	super::canvas::sync(app);
 	super::profiler::sync(app);
 	super::termlinks::sync(app);
 	for (root, id) in unfloated {
@@ -2602,6 +2658,14 @@ pub fn focus_grid(app: &mut Tern) {
 		}
 		return;
 	}
+	if let Some(view) = stage.canvas(id) {
+		// A canvas block: its canvas takes the keys unless something in the
+		// block (its text editor, its chrome) holds them.
+		if !view.holds_focus(ui) {
+			view.focus(ui);
+		}
+		return;
+	}
 	if let Some(view) = stage.profiler(id) {
 		// A profile block: its graph takes the keys unless something in
 		// the block (the search, the functions sheet) holds them.
@@ -2641,16 +2705,18 @@ pub fn fit(app: &mut Tern) {
 			continue;
 		};
 		let place = composer_place(session, view.id, places);
+		let run_code = super::runs::here(session, view.id);
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};
 		let live = pane.term.is_some();
 		let caption = pane.label();
 		let me = super::surface::PaneCx {
-			id:      view.id,
+			id: view.id,
 			focused: focus == Some(view.id) && folded != Some(view.id),
 			caption: &caption,
-			place:   place.as_ref(),
+			place: place.as_ref(),
+			run_code,
 		};
 		if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
 			resized |=
@@ -2723,13 +2789,15 @@ pub fn tick(app: &mut Tern) -> bool {
 			continue;
 		}
 		let place = composer_place(session, view.id, places);
+		let run_code = super::runs::here(session, view.id);
 		if let Some(pane) = session.pane_mut(view.id) {
 			let caption = pane.label();
 			let me = super::surface::PaneCx {
-				id:      view.id,
+				id: view.id,
 				focused: focus == Some(view.id) && folded != Some(view.id),
 				caption: &caption,
-				place:   place.as_ref(),
+				place: place.as_ref(),
+				run_code,
 			};
 			if let Some(term) = pane.term.as_mut() {
 				frames |= super::surface::tick(ui, grid, &mut view.surfaces, term, &me, &shown);
@@ -2739,6 +2807,7 @@ pub fn tick(app: &mut Tern) -> bool {
 	frames |= super::file::tick(app, &visible, window);
 	super::procs::fit(app);
 	super::board::fit(app);
+	super::canvas::fit(app);
 	super::profiler::fit(app);
 	frames |= super::screen::tick(app);
 	#[cfg(not(target_arch = "wasm32"))]

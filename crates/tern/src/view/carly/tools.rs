@@ -658,6 +658,7 @@ fn kind(pane: &Pane) -> &'static str {
 		Body::Sqlite(_) => "database",
 		Body::Notebook(_) => "notebook",
 		Body::Board(_) => "board",
+		Body::Canvas(_) => "canvas",
 		Body::Screen(_) => "screen",
 		Body::Profile(_) => "profile",
 	}

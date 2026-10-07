@@ -18,12 +18,17 @@ base64.workspace = true
 bytes.workspace = true
 prost.workspace = true
 dunce.workspace = true
+# Canvas blocks: the canvas editor's view and page points.
+glam.workspace = true
 jiff.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
 stencil-board.workspace = true
+# Canvas blocks: the document records the host's canvas hub sequences and
+# stores.
+stencil-canvas.workspace = true
 stencil-color.workspace = true
 stencil-diff.workspace = true
 stencil-editor.workspace = true

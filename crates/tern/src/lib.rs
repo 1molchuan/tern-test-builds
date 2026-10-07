@@ -38,6 +38,7 @@ pub mod account;
 #[cfg(not(target_arch = "wasm32"))]
 mod bounded;
 pub mod browse;
+pub mod canvas;
 pub mod changelog;
 #[cfg(windows)]
 pub mod crashlog;
@@ -67,6 +68,8 @@ pub mod profile;
 pub mod program;
 pub mod session;
 pub mod settings;
+#[cfg(all(unix, not(target_os = "ios")))]
+pub mod snippet;
 #[cfg(all(unix, not(target_os = "ios")))]
 pub mod ssh;
 pub mod themes;

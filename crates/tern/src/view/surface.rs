@@ -62,7 +62,7 @@ use std::{fmt, path::PathBuf};
 
 use serde_json::{Value, json};
 use stencil_surface::{
-	Chat, Env, Hosts, Output, View, Viewport,
+	Chat, Env, Hosts, Output, Ran, RunId, Shell, View, Viewport,
 	find::{Hit, Query},
 };
 use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal};
@@ -71,7 +71,7 @@ use stencil_ui::{Modifiers, NodeId, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
-use super::{Tern, lightbox, menus};
+use super::{Tern, lightbox, menus, runs};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::session::Pane;
 use crate::session::place::Place;
@@ -182,17 +182,20 @@ impl Cx {
 #[derive(Clone, Copy, Debug)]
 pub struct PaneCx<'a> {
 	/// The pane.
-	pub id:      u64,
+	pub id:       u64,
 	/// The pane is its tab's focus: the composer unfolds; elsewhere it
 	/// folds to its caption and usage ([`stencil_surface::Env::focused`]).
-	pub focused: bool,
+	pub focused:  bool,
 	/// What the pane is called ([`crate::session::Pane::label`]): the
 	/// folded composer's caption.
-	pub caption: &'a str,
+	pub caption:  &'a str,
 	/// The pane's directory for the composer bar
 	/// ([`stencil_surface::Env::place`]), none when the window shows it
 	/// already (the status bar, a pane header).
-	pub place:   Option<&'a Place>,
+	pub place:    Option<&'a Place>,
+	/// Shell code blocks offer Run ([`stencil_surface::Env::run_code`]):
+	/// the pane's program runs on this machine ([`runs::here`]).
+	pub run_code: bool,
 }
 
 /// What a view asked the window to do (menus, the clipboard, URLs, images).
@@ -250,6 +253,38 @@ pub enum Ask {
 		/// The event (`{"ev": …}`).
 		event: Value,
 	},
+	/// Run a code block of surface `key` of pane `pane` ([`runs::start`]).
+	Run {
+		/// The pane.
+		pane:  u64,
+		/// The surface.
+		key:   SurfaceId,
+		/// The run its view reports on.
+		id:    RunId,
+		/// What runs it.
+		shell: Shell,
+		/// The code.
+		code:  String,
+	},
+	/// Interrupt run `id` of surface `key` of pane `pane` ([`runs::stop`]).
+	Stop {
+		/// The pane.
+		pane: u64,
+		/// The surface.
+		key:  SurfaceId,
+		/// The run.
+		id:   RunId,
+	},
+	/// End run `id` of surface `key` of pane `pane`, whose code block is
+	/// gone ([`runs::forget`]).
+	Forget {
+		/// The pane.
+		pane: u64,
+		/// The surface.
+		key:  SurfaceId,
+		/// The run.
+		id:   RunId,
+	},
 }
 
 /// The measured cell of `grid`, else the pty's whole-pixel one of `screen`:
@@ -299,6 +334,7 @@ fn env<'a>(
 		native_editing: cx.native_editing,
 		markdown_composer: cx.markdown_composer,
 		plain_links: cx.plain_links,
+		run_code: pane.run_code,
 	}
 }
 
@@ -574,6 +610,11 @@ impl Views {
 							.collect();
 						asks.push(Ask::Zoom { shots, at });
 					},
+					Output::Run { id, shell, code } => {
+						asks.push(Ask::Run { pane, key: m.key, id, shell, code });
+					},
+					Output::Stop(id) => asks.push(Ask::Stop { pane, key: m.key, id }),
+					Output::Forget(id) => asks.push(Ask::Forget { pane, key: m.key, id }),
 					Output::Menu { node, x, y, items } => asks.push(Ask::Menu {
 						pane,
 						key: m.key,
@@ -705,6 +746,28 @@ impl Views {
 	/// Whether any surface is mounted.
 	pub const fn is_empty(&self) -> bool {
 		self.mounted.is_empty()
+	}
+
+	/// Whether surface `key` has a view.
+	pub fn mounts(&self, key: SurfaceId) -> bool {
+		self.mounted.iter().any(|m| m.key == key)
+	}
+
+	/// Shows surface `key`'s view what became of its run `id`
+	/// ([`View::ran`]); false when the surface has no view.
+	pub fn ran<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		key: SurfaceId,
+		id: RunId,
+		ran: Ran<'_>,
+	) -> bool {
+		let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
+			return false;
+		};
+		m.view.ran(ui, id, ran);
+		m.remark = true;
+		true
 	}
 
 	/// Shows `hit` in surface `key`'s view as the find's current match
@@ -980,6 +1043,9 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			Ask::Block { pane, key, event } => {
 				app.session.block_event(pane, key.get(), event.to_string())
 			},
+			Ask::Run { pane, key, id, shell, code } => runs::start(app, pane, key, id, shell, code),
+			Ask::Stop { pane, key, id } => runs::stop(app, pane, key, id),
+			Ask::Forget { pane, key, id } => runs::forget(app, pane, key, id),
 			Ask::Menu { pane, key, node, x, y, items } => {
 				let items = items
 					.into_iter()

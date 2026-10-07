@@ -281,6 +281,7 @@ fn double_tap(flag: Modifiers) -> Option<Accelerator> {
 /// downloaded build and relaunches when asked.
 pub(super) fn quit(app: &mut Tern, last: bool) {
 	super::file::quit(app);
+	super::canvas::quit(app);
 	crate::filetree::save_state(&mut app.session);
 	#[cfg(not(target_arch = "wasm32"))]
 	crate::settings::flush();
@@ -389,6 +390,8 @@ impl Doc for Tern {
 			Command::Help.run(self);
 		} else if id.starts_with("files.") {
 			super::files::menu::action(self, id);
+		} else if id.starts_with("canvas.") {
+			super::canvas::menu_action(self, id);
 		} else if cfg!(not(target_arch = "wasm32")) && id.starts_with("sqlite.") {
 			#[cfg(not(target_arch = "wasm32"))]
 			super::sqlite::menu_action(self, id);
@@ -425,7 +428,9 @@ impl Doc for Tern {
 		self.sqlite.set_wake(wake.clone());
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.notebooks.set_wake(wake.clone());
+		self.runs.set_wake(wake.clone());
 		self.boards.set_wake(wake.clone());
+		self.canvases.set_wake(wake.clone());
 		self.profiles.set_wake(wake.clone());
 		#[cfg(not(target_arch = "wasm32"))]
 		self.picture.set_wake(wake.clone());
@@ -475,6 +480,12 @@ impl Doc for Tern {
 			paste(self, super::Paste::Text, None);
 			return true;
 		}
+		// Edit › Copy and Cut while a canvas holds the keys: its selection.
+		if let Event::Command(command @ (EditCommand::Copy | EditCommand::Cut)) = event
+			&& super::canvas::edit_command(self, *command == EditCommand::Cut)
+		{
+			return true;
+		}
 		if matches!(event, Event::CloseRequested) {
 			return super::guard::window_requested(self);
 		}
@@ -506,6 +517,12 @@ impl Doc for Tern {
 			}
 		}
 		false
+	}
+
+	/// Edit › Paste while a canvas holds the keys: its own shapes, Apple
+	/// Freeform's, an image or text land on it.
+	fn paste(&mut self, clipboard: &dyn stencil_window::Clipboard) -> bool {
+		super::canvas::takes_paste(self) && super::canvas::paste(self, clipboard)
 	}
 
 	fn tick(&mut self, now_ms: f64) -> bool {
@@ -542,6 +559,7 @@ impl Doc for Tern {
 		palette::tick(self);
 		fps::tick(self);
 		tabbar::follow(self);
+		super::canvas::tick(self);
 		let stage = stage::tick(self);
 		let pip = super::pip::tick(self);
 		let peek = peek::tick(self, now_ms);
@@ -601,6 +619,12 @@ impl Doc for Tern {
 			self.paste = None;
 			super::carly::attach::paste(self, host.clipboard());
 			self.render();
+		}
+		// A canvas reads every flavor: its own shapes, Freeform's, an image,
+		// text.
+		if self.paste.is_some() && super::canvas::takes_paste(self) {
+			self.paste = None;
+			super::canvas::paste(self, &*host);
 		}
 		if let Some(to) = self.paste.take() {
 			#[cfg(not(target_arch = "wasm32"))]
@@ -688,6 +712,9 @@ impl Doc for Tern {
 					return;
 				}
 				if super::board::dialog(self, *id, result) {
+					return;
+				}
+				if super::canvas::dialog(self, *id, result) {
 					return;
 				}
 				#[cfg(target_os = "macos")]

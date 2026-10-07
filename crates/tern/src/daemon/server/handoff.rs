@@ -80,6 +80,16 @@ impl Daemon {
 		if let Some(saved) = self.state() {
 			self.store.save(saved);
 		}
+		// The new image loads canvases from disk: what changed in the last
+		// second goes there first, or this image stays (windows already
+		// dropped the changes the hub acknowledged).
+		if let Some(hub) = &self.canvases
+			&& let Err(error) = hub.flush()
+		{
+			self.resume_reading();
+			self.restart_plugins();
+			return format!("cannot save the canvases: {error}");
+		}
 		self.store.close(false);
 		let handoff = Handoff {
 			state: snapshot,

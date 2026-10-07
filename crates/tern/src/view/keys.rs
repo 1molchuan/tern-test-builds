@@ -428,6 +428,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 	let cell_editor = false;
 	let board = super::board::focused(app).is_some();
+	let canvas = super::canvas::focused(app).is_some();
 	let screen = super::screen::focused(app);
 	let grid = app
 		.ui
@@ -451,6 +452,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		Action::Notebook(_) => false,
 		Action::Board(chord) => super::board::applies(app, *chord),
+		Action::Canvas(chord) => super::canvas::applies(app, *chord),
 		Action::Edit(command) => {
 			(!browser
 				&& !grid
@@ -461,9 +463,11 @@ fn applies(app: &Tern, action: &Action) -> bool {
 					.is_some_and(|n| is_field(app, n) || app.ui.edit_context(n).is_some()))
 				|| super::composer::accepts(app, stencil_surface::EditOp::Command(*command))
 		},
-		// Only while a closed note's Undo toast is up; else ⌘Z stays the
-		// focused view's (the editor's undo).
-		Action::Run(Command::ReopenNote) => super::file::note_undo_pending(app),
+		// Only while a closed note's or canvas's Undo toast is up; else ⌘Z
+		// stays the focused view's (the editor's undo).
+		Action::Run(Command::ReopenNote) => {
+			super::file::note_undo_pending(app) || super::canvas::undo_pending(app)
+		},
 		Action::Run(Command::FocusAddress) => browser || file.is_some(),
 		// With tabs along the top ⌘B reaches the view or the program.
 		Action::Run(Command::Sidebar) => super::vtabs::vertical(app),
@@ -505,7 +509,17 @@ fn applies(app: &Tern, action: &Action) -> bool {
 			| Command::OpenScrollback
 			| Command::Clear
 			| Command::Restart,
-		) => !browser && file.is_none() && !procs && !git && !sqlite && !notebook && !board && !screen,
+		) => {
+			!browser
+				&& file.is_none()
+				&& !procs
+				&& !git
+				&& !sqlite
+				&& !notebook
+				&& !board
+				&& !canvas
+				&& !screen
+		},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Git(key) => git::applies(app, *key),
 		Action::FindStep(_) => file.is_none() && find::is_open(app),
@@ -838,6 +852,7 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		Action::Notebook(_) => {},
 		Action::Board(chord) => super::board::run_chord(app, chord),
+		Action::Canvas(chord) => super::canvas::run_chord(app, chord),
 		Action::Plugin(name) => {
 			if !crate::plugins::run_action(app, &name) {
 				stencil_kit::toast_level(
@@ -890,6 +905,7 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 	if super::procs::copy(app, id)
 		|| super::screen::copy(app, id)
 		|| super::board::copy(app, id)
+		|| super::canvas::copy(app, id)
 		|| super::profiler::copy(app, id)
 	{
 		return true;

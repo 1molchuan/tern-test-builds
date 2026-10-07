@@ -589,8 +589,9 @@ pub fn attach_pane_body(ui: &mut Ui<Tern>, body: NodeId, pane: u64) {
 /// when the drag is not one for it to answer (no files, an editor block).
 fn pane_verdict(app: &Tern, pane: u64, ev: &Event) -> Option<Result<(), String>> {
 	let p = app.session.pane(pane)?;
-	// The document inside answered (and takes the drop) itself.
-	if p.file().is_some() && ev.is_prevented() {
+	// The document inside answered (and takes the drop) itself; a canvas
+	// takes images, image files and text wherever they land on it.
+	if (p.file().is_some() && ev.is_prevented()) || p.canvas().is_some() {
 		return None;
 	}
 	let from = match (&app.tree.drag.session, ev.kinds.files) {

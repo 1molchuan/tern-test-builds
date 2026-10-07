@@ -46,6 +46,7 @@ const TOPICS: &[&str] = &[
 	"Notebooks",
 	#[cfg(not(target_arch = "wasm32"))]
 	"Boards",
+	"Canvases",
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	"Git",
 ];
@@ -339,6 +340,7 @@ fn rows(settings: &Settings) -> Vec<Rc<Row>> {
 				.map(Action::Notebook),
 		)
 		.chain(keymap::BoardChord::all().into_iter().map(Action::Board))
+		.chain(keymap::CanvasChord::all().into_iter().map(Action::Canvas))
 		.collect();
 	let bound = keymap.binds().iter().chain(defaults.binds());
 	for action in bound.flat_map(|(_, actions)| actions).chain(&commands) {
@@ -657,6 +659,7 @@ fn label(action: &Action) -> String {
 		Action::Sqlite(chord) => chord.label().trim_end_matches('…').to_owned(),
 		Action::Notebook(chord) => chord.label().trim_end_matches('…').to_owned(),
 		Action::Board(chord) => chord.label().trim_end_matches('…').to_owned(),
+		Action::Canvas(chord) => chord.label().trim_end_matches('…').to_owned(),
 		Action::Plugin(name) => name.to_string(),
 	}
 }
@@ -678,6 +681,7 @@ fn hint(action: &Action) -> String {
 		Action::Sqlite(_) => "In SQLite blocks.",
 		Action::Notebook(_) => "In notebook blocks.",
 		Action::Board(_) => "In board blocks.",
+		Action::Canvas(_) => "In canvas blocks.",
 		Action::Plugin(_) => "A plugin's action.",
 		_ => "",
 	};
@@ -709,8 +713,9 @@ fn place(action: &Action) -> (usize, usize) {
 		Action::Notebook(_) => (7, 0),
 		// After Notebooks where they open (not on iOS, where boards do).
 		Action::Board(_) => (TOPICS.iter().position(|&t| t == "Boards").unwrap_or(7), 0),
+		Action::Canvas(_) => (TOPICS.iter().position(|&t| t == "Canvases").unwrap_or(7), 0),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		Action::Git(_) => (9, 0),
+		Action::Git(_) => (TOPICS.iter().position(|&t| t == "Git").unwrap_or(9), 0),
 		Action::Run(command) => (topic(*command), at(*command)),
 	}
 }
@@ -754,6 +759,8 @@ const fn topic(command: Command) -> usize {
 		| Command::NewBoardBlock
 		| Command::OpenBoard
 		| Command::OpenAsBoard
+		| Command::NewCanvasBlock
+		| Command::OpenCanvas
 		| Command::NewGitBlock
 		| Command::NewDatabase
 		| Command::NewMemoryDatabase

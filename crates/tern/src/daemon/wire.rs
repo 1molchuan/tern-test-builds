@@ -56,14 +56,15 @@ use crate::{
 /// ([`HISTORY_LANE`]). 19: [`Reply::PasswordInput`]. 20: the prompt engine
 /// ([`Request::PromptConfig`], [`Request::PromptPreview`],
 /// [`Reply::PromptValues`], [`Reply::PromptConfig`]). 21: process
-/// sessions ([`Request::Procs`], [`Reply::Procs`]).
+/// sessions ([`Request::Procs`], [`Reply::Procs`]). 22: canvases
+/// ([`Request::Canvas`], [`Reply::Canvas`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 21;
+pub const VERSION: u32 = 22;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -80,6 +81,9 @@ pub const GIT_LEVEL: u32 = 17;
 /// The first level whose daemons sample their machine's processes for a
 /// window ([`Request::Procs`]).
 pub const PROCS_LEVEL: u32 = 21;
+
+/// The first level whose daemons keep canvases ([`Request::Canvas`]).
+pub const CANVAS_LEVEL: u32 = 22;
 
 /// The first level whose windows hold a pane's scrollback until its
 /// screen came.
@@ -365,6 +369,8 @@ pub enum Request {
 	PromptPreview(Option<PromptConfig>),
 	/// A file message for the daemon's file hub.
 	File(crate::files::wire::Request),
+	/// A canvas message for the daemon's canvas hub (level 22).
+	Canvas(crate::canvas::wire::Request),
 	/// A browser automation op for a window's browser block (from a
 	/// [`ClientKind::Cli`] client only): the daemon relays `json` to a local
 	/// window as [`Reply::BrowserCall`] and its answer back as
@@ -1108,6 +1114,8 @@ pub enum Reply {
 	},
 	/// A file message from the daemon's file hub.
 	File(crate::files::wire::Reply),
+	/// A canvas message from the daemon's canvas hub (level 22).
+	Canvas(crate::canvas::wire::Reply),
 	/// The answer to [`Request::Browser`] `id`.
 	Browser {
 		/// The request.
@@ -2027,6 +2035,7 @@ impl From<&Request> for pb::Request {
 				Kind::PromptPreview(request::PromptPreview { json: preview.as_ref().map(json_of) })
 			},
 			Request::File(request) => Kind::File(crate::pb::files::Request::from(request)),
+			Request::Canvas(request) => Kind::Canvas(crate::pb::canvas::Request::from(request)),
 			Request::Browser { id, json } => {
 				Kind::Browser(request::Browser { id: *id, json: json.clone() })
 			},
@@ -2167,6 +2176,7 @@ impl TryFrom<pb::Request> for Request {
 				None => None,
 			}),
 			Kind::File(m) => Self::File(m.try_into()?),
+			Kind::Canvas(m) => Self::Canvas(m.try_into()?),
 			Kind::Browser(m) => Self::Browser { id: m.id, json: m.json },
 			Kind::BrowserAnswer(m) => Self::BrowserAnswer { call: m.call, json: m.json },
 			Kind::Browsers(_) => Self::Browsers,
@@ -2293,6 +2303,7 @@ impl From<&Reply> for pb::Reply {
 			Reply::Git { id, json } => Kind::Git(reply::Git { id: *id, reply: json.clone() }),
 			Reply::Procs { id, json } => Kind::Procs(reply::Procs { id: *id, reply: json.clone() }),
 			Reply::File(reply) => Kind::File(crate::pb::files::Reply::from(reply)),
+			Reply::Canvas(reply) => Kind::Canvas(crate::pb::canvas::Reply::from(reply)),
 			Reply::Browser { id, json } => {
 				Kind::Browser(reply::Browser { id: *id, json: json.clone() })
 			},
@@ -2386,6 +2397,7 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::Git(m) => Self::Git { id: m.id, json: m.reply },
 			Kind::Procs(m) => Self::Procs { id: m.id, json: m.reply },
 			Kind::File(m) => Self::File(m.try_into()?),
+			Kind::Canvas(m) => Self::Canvas(m.try_into()?),
 			Kind::Browser(m) => Self::Browser { id: m.id, json: m.json },
 			Kind::BrowserCall(m) => Self::BrowserCall { call: m.call, json: m.json },
 			Kind::Screen(m) => Self::Screen {

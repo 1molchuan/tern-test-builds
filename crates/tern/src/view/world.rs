@@ -105,6 +105,9 @@
 //!   menu [lane]|drag LANE SLOT [hold] "<card>"|write "<markdown>"|wait`: board
 //!   blocks (see [`super::board::world::Script`]); `state.board_blocks`
 //!   describes them.
+//! - `canvas new|second|tool T|draw X,Y X,Y …|rect X Y W H|text X Y "<text>"|
+//!   key K|select-all|look clean|mono|sketch|wait`: canvas blocks (see
+//!   [`super::canvas::world::Script`]); `state.canvas_blocks` describes them.
 //! - `profile fixture NAME|open PATH|record|stop|zoom "<function>"|root|
 //!   select|hover|pick "<function>"|none|find "<text>"|invert on|off|idle
 //!   on|off|thread "<name>"|all|sort self|total`: profile blocks (see
@@ -256,6 +259,8 @@ pub enum World {
 	Notebook(super::notebook::world::Script),
 	/// Board blocks: `board …`.
 	Board(super::board::world::Script),
+	/// Canvas blocks: `canvas …`.
+	Canvas(super::canvas::world::Script),
 	/// Profile blocks: `profile …`.
 	Profile(super::profiler::Script),
 	/// The closed-beta gate: `account …`.
@@ -502,6 +507,7 @@ impl scenario::World for World {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			"notebook" => super::notebook::world::Script::parse(&words(a)).map(Self::Notebook),
 			"board" => super::board::world::Script::parse(&words(a)).map(Self::Board),
+			"canvas" => super::canvas::world::Script::parse(&words(a)).map(Self::Canvas),
 			"profile" => super::profiler::Script::parse(&words(a)).map(Self::Profile),
 			"account" => super::gate::Script::parse(&words(a), fixture).map(Self::Account),
 			#[cfg(not(target_os = "ios"))]
@@ -698,6 +704,10 @@ impl scenario::World for World {
 				app.render();
 				return script.run(app);
 			},
+			Self::Canvas(script) => {
+				app.render();
+				return script.run(app);
+			},
 			Self::Profile(script) => {
 				app.render();
 				return script.run(app);
@@ -827,6 +837,7 @@ impl fmt::Display for World {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Notebook(script) => write!(f, "{script}"),
 			Self::Board(script) => write!(f, "{script}"),
+			Self::Canvas(script) => write!(f, "{script}"),
 			Self::Profile(script) => write!(f, "{script}"),
 			Self::Prefs(script) => write!(f, "{script}"),
 			Self::SurfacePlay(play) => write!(f, "{play}"),
@@ -1157,6 +1168,10 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			 drag|write|wait ...",
 			"board blocks: open task files (fixtures from goldens/fixtures/board), select, edit, \
 			 move and drag cards",
+		),
+		(
+			"canvas new|second|tool|draw|rect|text|key|select-all|look|wait ...",
+			"canvas blocks: open a canvas, draw ink and shapes, write text, run canvas chords",
 		),
 		(
 			"profile fixture|open|record|stop|zoom|select|hover|pick|find|invert|idle|thread|sort \
@@ -1635,6 +1650,7 @@ impl Tern {
 			state["notebook_blocks"] = super::notebook::state(self);
 		}
 		state["board_blocks"] = super::board::state(self);
+		state["canvas_blocks"] = super::canvas::state(self);
 		state["profile_blocks"] = super::profiler::state(self);
 		state["font_family"] = json!(self.session.settings.font_family);
 		state["face"] = json!(face.used());

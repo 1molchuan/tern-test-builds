@@ -856,7 +856,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 				tier.reason().map(str::to_owned)
 			};
 			d.restored = meta.restored;
-			let kind = if d.kind == Kind::Markdown || d.kind == Kind::Vector {
+			let kind = if matches!(d.kind, Kind::Markdown | Kind::Vector | Kind::Model) {
 				d.kind
 			} else {
 				Kind::Code
@@ -905,6 +905,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 				.iter()
 				.position(|(file, _)| *file == d.file)
 				.map(|at| seeds.swap_remove(at).1);
+			let mut settled = None;
 			if let Some(text) = &d.text {
 				let mut text = text.borrow_mut();
 				// The seed is not the user's edit: undo never takes it out.
@@ -917,6 +918,23 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 				if let Some(indent) = detected {
 					text.meta.indent = indent;
 				}
+				// A text model is told by its content: a PLY header makes
+				// any file one, a `.ply` without it is text.
+				if matches!(d.kind, Kind::Code | Kind::Model) {
+					let len = text.text.len();
+					let head = text
+						.text
+						.text(0..text.text.floor_char(len.min(stencil_editor::SNIFF_LEN)));
+					let kind = Kind::sniff(&d.file.path, head.as_bytes());
+					if matches!(kind, Kind::Code | Kind::Model) && kind != d.kind {
+						d.kind = kind;
+						text.meta.kind = kind;
+						settled = Some((d.file.clone(), kind));
+					}
+				}
+			}
+			if let Some((file, kind)) = settled {
+				set_kind(app, &file, kind, rendered);
 			}
 			true
 		},
@@ -1171,10 +1189,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 				let fetch = app.files.fetches.remove(at);
 				match fetch.what {
 					Fetching::Asset(block, path) => {
-						let Tern { ui, stage, .. } = app;
-						if let Some(view) = stage.file_mut(block) {
-							view.asset(ui, &path, Err(error.to_string()));
-						}
+						answer_asset(app, block, &path, Err(error.to_string()));
 					},
 					Fetching::Copy(doc, ..) => {
 						if let Some(d) = app.files.doc_mut(doc) {
@@ -1216,13 +1231,14 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 				},
 				wire::Error::Binary(size) if crate::session::hosts::on_this_machine(d.file.host) => {
 					// A binary on this machine pages from disk into the hex
-					// view; only images are read whole (to decode).
+					// view; only images and models are read whole (to
+					// decode).
 					d.size = size;
 					let (id, file) = (d.id, d.file.clone());
 					match open_pages(&file) {
 						Ok((pages, head)) => {
 							let kind = Kind::sniff(&file.path, &head);
-							if matches!(kind, Kind::Image | Kind::Vector) {
+							if matches!(kind, Kind::Image | Kind::Vector | Kind::Model) {
 								fetch_whole(app, &file, size);
 							} else if let Some(d) = app.files.doc_mut(id) {
 								d.kind = if kind.is_text() { Kind::Hex } else { kind };
@@ -1465,26 +1481,18 @@ fn fetch_hex(app: &mut Tern, id: u64) {
 /// A byte fetch finished: hands an asset to its view, opens Compare, or
 /// shows a remote External file's local copy.
 fn fetched(app: &mut Tern, fetch: Fetch) {
-	if let Fetching::Peek(n) = fetch.what {
-		super::quicklook::fetched(app, n, fetch.bytes, fetch.size);
-		return;
-	}
-	let Tern { ui, stage, files, .. } = app;
 	match fetch.what {
-		Fetching::Peek(_) => {},
+		Fetching::Peek(n) => super::quicklook::fetched(app, n, fetch.bytes, fetch.size),
+		Fetching::Asset(block, path) => answer_asset(app, block, &path, Ok(Arc::from(fetch.bytes))),
 		Fetching::Copy(doc, out, copy) => {
 			drop(out);
-			if let Some(d) = files.doc_mut(doc) {
+			if let Some(d) = app.files.doc_mut(doc) {
 				d.local = Some(copy);
 				d.load = Load::Ready;
 			}
 		},
-		Fetching::Asset(block, path) => {
-			if let Some(view) = stage.file_mut(block) {
-				view.asset(ui, &path, Ok(Arc::from(fetch.bytes)));
-			}
-		},
 		Fetching::Disk(block) => {
+			let Tern { ui, stage, files, .. } = app;
 			let Some(text) = files.doc_of_block(block).and_then(|d| d.text.clone()) else {
 				return;
 			};
@@ -1495,6 +1503,14 @@ fn fetched(app: &mut Tern, fetch: Fetch) {
 			let disk = stencil_textbuf::encoding::decode_as(&fetch.bytes, text.meta.stored.encoding);
 			view.compare(ui, &text, &disk.rope);
 		},
+	}
+}
+
+/// Hands asset `path` of block `block` (a file block, or the peek's view)
+/// to its view.
+fn answer_asset(app: &mut Tern, block: u64, path: &str, bytes: Result<Arc<[u8]>, String>) {
+	if let Some(EditorMut { ui, view, .. }) = EditorHost::editor(app, block) {
+		view.asset(ui, path, bytes);
 	}
 }
 
@@ -1812,6 +1828,10 @@ fn reopen_note(app: &mut Tern, file: &FileRef) {
 /// Closes pane `id`, asking first when it is a file block with unsaved
 /// text (Save / Don't Save / Cancel); returns whether it closed now.
 pub fn close_pane(app: &mut Tern, id: u64) -> bool {
+	// A canvas goes as a note does: kept for the Undo, else deleted.
+	if super::canvas::close_block(app, id) {
+		return true;
+	}
 	if app
 		.session
 		.pane(id)
@@ -2121,6 +2141,12 @@ pub(super) fn read_content(app: &Tern, id: u64, caps: &super::read::Caps) -> ser
 	if let Some(image) = view.and_then(stencil_editor::FileView::image_facts) {
 		value["image"] = json!({
 			"width": image.width, "height": image.height, "format": image.format,
+		});
+	}
+	if let Some(model) = view.and_then(stencil_editor::FileView::model_facts) {
+		value["model"] = json!({
+			"format": model.format, "vertices": model.vertices, "faces": model.faces,
+			"triangles": model.triangles, "lines": model.lines, "points": model.points,
 		});
 	}
 	if block.is_none_or(|b| !b.mode.is_text()) {
@@ -3309,10 +3335,19 @@ impl EditorHost for Tern {
 	}
 
 	fn asset(&mut self, id: u64, path: &str) {
-		let Some(block) = self.session.pane(id).and_then(Pane::file) else {
+		let base = if id == super::quicklook::BLOCK {
+			super::quicklook::file(self)
+		} else {
+			self
+				.session
+				.pane(id)
+				.and_then(Pane::file)
+				.map(|b| b.file.clone())
+		};
+		let Some(base) = base else {
 			return;
 		};
-		let file = FileRef { host: block.file.host, path: normalize(&block.file.dir().join(path)) };
+		let file = FileRef { host: base.host, path: normalize(&base.dir().join(path)) };
 		let ticket = self.files.client.bytes(&file, 0..u64::MAX);
 		self.files.fetches.push(Fetch {
 			ticket,

@@ -78,6 +78,7 @@ use super::{
 };
 use crate::{
 	browse::{self, Batch, Walk},
+	canvas,
 	files::{
 		self,
 		hub::{Access, Hub, Sink, expand_home},
@@ -590,8 +591,11 @@ struct Daemon {
 	/// The file hub: open files' buffers, saves, watching, journals
 	/// (`None` when its threads could not start).
 	files:      Option<Hub>,
-	/// The hub was told which notes the structure names (once: orphaned
-	/// notes are looked for then).
+	/// The canvas hub: open canvases' records, autosaves (`None` when its
+	/// threads could not start).
+	canvases:   Option<canvas::hub::Hub>,
+	/// The hubs were told which notes and canvases the structure names
+	/// (once: orphaned ones are looked for then).
 	notes_told: bool,
 	/// Scripts' browser ops in flight to windows, and which window each
 	/// automated browser block lives in; CLIs' opens in flight.
@@ -874,6 +878,11 @@ impl Daemon {
 				tracing::error!(error = %error, "cannot start daemon file hub");
 			})
 			.ok();
+		let canvases = canvas::hub::Hub::start(store.journals())
+			.inspect_err(|error| {
+				tracing::error!(error = %error, "cannot start daemon canvas hub");
+			})
+			.ok();
 		Self {
 			panes: BTreeMap::new(),
 			clients: HashMap::new(),
@@ -901,6 +910,7 @@ impl Daemon {
 			held: None,
 			notes: Arc::new(notes),
 			files,
+			canvases,
 			notes_told: false,
 			relay: Relay::default(),
 			#[cfg(not(target_os = "ios"))]
@@ -919,25 +929,30 @@ impl Daemon {
 		String::from("a daemon on Windows cannot upgrade in place")
 	}
 
-	/// Hands the file hub the notes the structure names, the first time
-	/// there is one (restored or published): note files nothing names are
-	/// orphans ([`Hub::reconcile_notes`]).
+	/// Hands the file hub the notes and the canvas hub the canvases the
+	/// structure names, the first time there is one (restored or
+	/// published): note files and canvases nothing names are orphans
+	/// ([`Hub::reconcile_notes`], [`canvas::hub::Hub::reconcile`]).
 	fn tell_notes(&mut self) {
-		if self.notes_told {
+		if self.notes_told || self.layouts.is_empty() {
 			return;
 		}
-		let Some(hub) = &self.files else {
-			return;
-		};
-		if self.layouts.is_empty() {
-			return;
+		if let Some(hub) = &self.files {
+			let named = self
+				.layouts
+				.values()
+				.flat_map(|layout| files::hub::note_ids_in(layout))
+				.collect();
+			hub.reconcile_notes(named);
 		}
-		let named = self
-			.layouts
-			.values()
-			.flat_map(|layout| files::hub::note_ids_in(layout))
-			.collect();
-		hub.reconcile_notes(named);
+		if let Some(hub) = &self.canvases {
+			let named = self
+				.layouts
+				.values()
+				.flat_map(|layout| canvas::canvas_ids_in(layout))
+				.collect();
+			hub.reconcile(named);
+		}
 		self.notes_told = true;
 	}
 
@@ -1738,6 +1753,9 @@ impl Daemon {
 				if let Some(hub) = &self.files {
 					hub.leave(id);
 				}
+				if let Some(hub) = &self.canvases {
+					hub.leave(id);
+				}
 				if let Some(mut client) = self.clients.remove(&id) {
 					tracing::info!(id, kind = ?client.kind, "daemon client detached");
 					retire(client.fs.drain().map(|(_, worker)| worker).collect());
@@ -2056,6 +2074,7 @@ impl Daemon {
 			Request::PromptPreview(preview) => self.set_prompt_preview(preview),
 			Request::Screen { id, request } => self.screen_request(from, id, request),
 			Request::File(request) => self.file(from, request),
+			Request::Canvas(request) => self.canvas(from, request),
 			// Scripts drive browsers; windows and remote clients do not.
 			Request::Browser { id, json } => {
 				if self
@@ -2101,6 +2120,20 @@ impl Daemon {
 		};
 		let error = files::wire::Error::Io(String::from("the file hub is not running"));
 		self.send(from, &Reply::File(files::wire::Reply::Failed { id, error }));
+	}
+
+	/// Hands client `from`'s canvas request to the canvas hub; without
+	/// one, opens fail at once.
+	fn canvas(&self, from: u64, request: canvas::wire::Request) {
+		if let Some(hub) = &self.canvases {
+			hub.request(from, request);
+			return;
+		}
+		if let canvas::wire::Request::Open { id, canvas: name, .. } = request {
+			let error = canvas::wire::Error::Io(String::from("the canvas hub is not running"));
+			let reply = canvas::wire::Reply::Failed { id, canvas: name, error };
+			self.send(from, &Reply::Canvas(reply));
+		}
 	}
 
 	/// Sends `reply` to client `to`.
@@ -2514,17 +2547,20 @@ impl Daemon {
 		client.ready = true;
 		tracing::info!(id, kind = ?kind, "daemon client attached");
 		client.window = window;
-		// A JSON script asks for no files.
-		if !client.json
-			&& let Some(hub) = &self.files
-		{
+		// A JSON script asks for no files or canvases.
+		if !client.json {
 			// Scripts only look; windows edit as the daemon's user could.
 			let access = if client.kind == ClientKind::Cli {
 				Access::View
 			} else {
 				Access::Edit
 			};
-			hub.join(id, access, Sink::Frames(client.tx.clone()));
+			if let Some(hub) = &self.files {
+				hub.join(id, access, Sink::Frames(client.tx.clone()));
+			}
+			if let Some(hub) = &self.canvases {
+				hub.join(id, access, canvas::hub::Sink::Frames(client.tx.clone()));
+			}
 		}
 		client.since = SystemTime::now()
 			.duration_since(SystemTime::UNIX_EPOCH)
@@ -2764,6 +2800,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::PromptPreview(_) => "prompt_preview",
 		Request::Screen { .. } => "screen",
 		Request::File(_) => "file",
+		Request::Canvas(_) => "canvas",
 		Request::Browser { .. } => "browser",
 		Request::BrowserAnswer { .. } => "browser_answer",
 		Request::Browsers => "browsers",

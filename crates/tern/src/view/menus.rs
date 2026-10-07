@@ -198,6 +198,8 @@ fn open_pane_menu(app: &mut Tern, id: u64, press: Option<GridMenu>, x: f32, y: f
 	items.extend(super::notebook::pane_items(app, id));
 	// A board block: the selected card's actions and the views first.
 	items.extend(super::board::pane_items(app, id));
+	// A canvas block: its exports.
+	items.extend(super::canvas::pane_items(app, id));
 	// A screen block: fit or actual size, control or view only, reconnect.
 	items.extend(super::screen::pane_items(app, id));
 	let block = press.as_ref().and_then(|p| {

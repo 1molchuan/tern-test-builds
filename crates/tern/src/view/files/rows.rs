@@ -841,6 +841,7 @@ fn icon_of(tree: &Tree, ix: NodeIx, kind: Kind, open: bool) -> Icon {
 		FileKind::Data => Icon::Braces,
 		FileKind::Lock => Icon::Lock,
 		FileKind::Image => Icon::Image,
+		FileKind::Model => Icon::Cube,
 		FileKind::Archive => Icon::Box,
 		FileKind::Script => Icon::Terminal,
 		FileKind::Docker => Icon::AppDocker,

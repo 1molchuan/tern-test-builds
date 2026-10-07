@@ -99,6 +99,9 @@
 //!   focused notebook block;
 //! - `board.ID`: a board block action ([`BoardChord::id`]: `board.toggle`,
 //!   `board.move_left`, …), in the focused board block outside its text fields;
+//! - `canvas.ID`: a canvas block action ([`CanvasChord::id`]: `canvas.tool_rect`,
+//!   `canvas.undo`, `canvas.copy`, …), while a canvas block's canvas holds the
+//!   keys outside its text editor;
 //! - `unbind` (or `[]`): nothing, so the keys reach the view or program.
 //!
 //! The Keyboard preferences page writes these entries through [`bind`],
@@ -106,6 +109,7 @@
 //! defaults and the preset.
 
 pub mod board;
+pub mod canvas;
 pub mod notebook;
 mod presets;
 pub mod sqlite;
@@ -124,7 +128,8 @@ use stencil_termview::Keyboard;
 use stencil_ui::{EditCommand, Key, Modifiers, Shortcut, ShortcutError};
 
 pub use self::{
-	board::Chord as BoardChord, notebook::Chord as NotebookChord, sqlite::Chord as SqliteChord,
+	board::Chord as BoardChord, canvas::Chord as CanvasChord, notebook::Chord as NotebookChord,
+	sqlite::Chord as SqliteChord,
 };
 use super::commands::Command;
 use crate::{
@@ -168,6 +173,8 @@ pub enum Action {
 	Notebook(NotebookChord),
 	/// A board block action (the focused block runs it).
 	Board(BoardChord),
+	/// A canvas block action (the focused block runs it).
+	Canvas(CanvasChord),
 	/// A plugin's action: `plugin.<plugin>.<id>` (a `tern.command`) or
 	/// `plugin.<plugin>.bind.<n>` (a function bind; [`crate::plugins`]).
 	Plugin(Rc<str>),
@@ -396,6 +403,11 @@ impl FromStr for Action {
 		if let Some(id) = s.strip_prefix("board.") {
 			return BoardChord::from_id(id).map(Self::Board).ok_or_else(unknown);
 		}
+		if let Some(id) = s.strip_prefix("canvas.") {
+			return CanvasChord::from_id(id)
+				.map(Self::Canvas)
+				.ok_or_else(unknown);
+		}
 		if let Some(rest) = s.strip_prefix("plugin.") {
 			return rest
 				.split_once('.')
@@ -443,6 +455,7 @@ impl fmt::Display for Action {
 			Self::Sqlite(chord) => write!(f, "sqlite.{}", chord.id()),
 			Self::Notebook(chord) => write!(f, "notebook.{}", chord.id()),
 			Self::Board(chord) => write!(f, "board.{}", chord.id()),
+			Self::Canvas(chord) => write!(f, "canvas.{}", chord.id()),
 			Self::Plugin(name) => f.write_str(name),
 		}
 	}
@@ -532,6 +545,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("alt+cmd+g", "new_git_block"),
 	#[cfg(not(target_arch = "wasm32"))]
 	("alt+cmd+k", "new_board_block"),
+	("alt+cmd+e", "new_canvas_block"),
 	("pc:ctrl+f2", "editor.select_all_occurrences"),
 	("cmd+l", "focus_address"),
 	("pc:ctrl+shift+enter", "split_right"),
@@ -932,24 +946,33 @@ impl Keymap {
 		let board = board::defaults().filter_map(|(keys, chord)| {
 			Some((default_keys(keyboard, keys, &prefix, Scope::View)?, Action::Board(chord)))
 		});
+		let canvas = canvas::defaults().filter_map(|(keys, chord)| {
+			Some((default_keys(keyboard, keys, &prefix, Scope::View)?, Action::Canvas(chord)))
+		});
 		let mut map = Self { keyboard, ..Self::default() };
-		// A key's first action that applies runs: the board's chords apply
-		// only in a board block outside its fields, so they go first (⌘Z
-		// undoes a board change there before reopening a note); the
-		// notebook's apply only in notebook blocks (in their mode), so they go
-		// before the editor's on the keys both bind (⇥ completes, ⇧⇥
-		// inspects, ⌘⏎ runs in a cell's editor, as in Jupyter).
-		map.over(
-			layer(
-				board
-					.chain(defaults)
-					.chain(notebook)
-					.chain(editor)
-					.chain(markdown)
-					.chain(sqlite),
-			),
-			Under::Dropped,
+		// A key's first action that applies runs: the notebook's chords apply
+		// only in notebook blocks (in their mode), so they go before the
+		// editor's on the keys both bind (⇥ completes, ⇧⇥ inspects, ⌘⏎ runs
+		// in a cell's editor, as in Jupyter). The board's and the canvas's
+		// apply only in their blocks outside their fields, so they go first
+		// on every key they share (⌘Z undoes a board or canvas change there
+		// before reopening a note, ⌘D duplicates shapes before splitting),
+		// but their keys come last in display order: a block's chord never
+		// changes which keys show for an action elsewhere (Ctrl+G stays
+		// behind F3 for the editor's Find Next on PCs).
+		let mut rows = layer(
+			defaults
+				.chain(notebook)
+				.chain(editor)
+				.chain(markdown)
+				.chain(sqlite)
+				.chain(board)
+				.chain(canvas),
 		);
+		for (_, actions) in &mut rows {
+			actions.sort_by_key(|a| !matches!(a, Action::Board(_) | Action::Canvas(_)));
+		}
+		map.over(rows, Under::Dropped);
 		for table in presets::tables(settings.keymap) {
 			let rows = table.iter().flat_map(|&(keys, name)| {
 				let Some(keys) = default_keys(keyboard, keys, &prefix, Scope::Tern) else {
@@ -995,6 +1018,7 @@ impl Keymap {
 								| Action::Sqlite(_)
 								| Action::Notebook(_)
 								| Action::Board(_)
+								| Action::Canvas(_)
 						) && !actions.contains(a)
 					})
 					.cloned()
@@ -1687,7 +1711,12 @@ mod tests {
 		Shortcut::pressed(press).find_map(|chord| {
 			map.get(&[chord])
 				.iter()
-				.find(|a| !matches!(a, Action::Sqlite(_) | Action::Notebook(_) | Action::Board(_)))
+				.find(|a| {
+					!matches!(
+						a,
+						Action::Sqlite(_) | Action::Notebook(_) | Action::Board(_) | Action::Canvas(_)
+					)
+				})
 				.cloned()
 		})
 	}
@@ -1721,7 +1750,8 @@ mod tests {
 			| Action::Markdown(_)
 			| Action::Sqlite(_)
 			| Action::Notebook(_)
-			| Action::Board(_) => true,
+			| Action::Board(_)
+			| Action::Canvas(_) => true,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Action::Git(_) => true,
 			_ => false,
@@ -1926,6 +1956,7 @@ mod tests {
 	fn shared_keys_list_their_actions_in_priority_order() {
 		let (map, _) = Keymap::on(Keyboard::Apple, &Settings::default(), &[]);
 		assert_eq!(map.get(&keys("cmd+d")), [
+			Action::Canvas(CanvasChord::Run(stencil_canvas::editor::Command::Duplicate)),
 			Action::Code(CodeChord::AddNext),
 			Action::Markdown(MarkdownChord::Duplicate),
 			Action::Run(Command::SplitRight),
@@ -2042,11 +2073,12 @@ mod tests {
 		let down = Action::Run(Command::SplitDown);
 		let new_tab = Action::Run(Command::NewTab);
 		let mut settings = Settings::default();
-		// Off a shared key: the editor's chords keep it.
+		// Off a shared key: the canvas's and the editor's chords keep it.
 		unbind(&mut settings, &keys("cmd+d"), &split);
 		assert_eq!(
 			settings.keybinds.get("cmd+d"),
 			Some(&Binding::Many(vec![
+				"canvas.duplicate".to_owned(),
 				"editor.add_next_occurrence".to_owned(),
 				"markdown.duplicate_block".to_owned()
 			]))
@@ -2083,6 +2115,7 @@ mod tests {
 		Sqlite,
 		Notebook,
 		Board,
+		Canvas,
 	}
 
 	/// Where `action` applies, coarsely as `keys::applies` has it, and
@@ -2100,6 +2133,7 @@ mod tests {
 			Place::Sqlite,
 			Place::Notebook,
 			Place::Board,
+			Place::Canvas,
 		];
 		const TEXT: &[Place] = &[Place::Code, Place::Markdown];
 		let places: &[Place] = match action {
@@ -2110,6 +2144,7 @@ mod tests {
 			Action::Sqlite(_) => &[Place::Sqlite],
 			Action::Notebook(_) => &[Place::Notebook],
 			Action::Board(_) => &[Place::Board],
+			Action::Canvas(_) => &[Place::Canvas],
 			// A text editing command applies in the editors and fields,
 			// not in the terminal or a view's chrome, so it never takes a
 			// view chord's place.
@@ -2374,6 +2409,7 @@ mod tests {
 		assert_eq!(ghostty.get(&keys("cmd+k")), [Action::Run(Command::Clear)]);
 		assert_eq!(ghostty.get(&keys("cmd+digit_9")), [Action::LastTab]);
 		assert_eq!(ghostty.get(&keys("cmd+d")), [
+			Action::Canvas(CanvasChord::Run(stencil_canvas::editor::Command::Duplicate)),
 			Action::Code(CodeChord::AddNext),
 			Action::Markdown(MarkdownChord::Duplicate),
 			Action::Run(Command::SplitRight),
@@ -2502,6 +2538,7 @@ mod tests {
 		// A recorded sequence over a default chord takes the chord.
 		let split = Action::Run(Command::SplitRight);
 		assert_eq!(bind(&mut settings, &keys("cmd+d>d"), &split), [
+			Action::Canvas(CanvasChord::Run(stencil_canvas::editor::Command::Duplicate)),
 			Action::Code(CodeChord::AddNext),
 			Action::Markdown(MarkdownChord::Duplicate),
 		]);
