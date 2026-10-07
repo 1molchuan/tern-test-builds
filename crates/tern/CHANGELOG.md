@@ -40,6 +40,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp's browser loads the pages it opens while you're in another tab, instead of staying blank until you come back to the tab it floats over
 - Nushell as your login shell: Tern picks up its `PATH` again, so it finds omp and links `tern` into your `PATH`, instead of falling back to the system's
 - Settings › General › Shell takes a path starting with `~/`, such as `~/.local/bin/nu`
+- Linux: Tern no longer ignores every key when the system lacks libxkbcommon or the compositor sends no keyboard layout; it types with the system's default layout, else US
 - A command that resets the terminal, such as `reset` or `kitten __benchmark__`, no longer counts as still running after it ends, so closing its tab no longer asks to end it
 
 ### Breaking Changes

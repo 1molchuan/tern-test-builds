@@ -89,7 +89,7 @@ use super::{Conn, frame::StripOf};
 use crate::{
 	Point, ScrollPhase,
 	linux::{
-		keyboard::Keyboard,
+		keyboard::{Keyboard, Names, StateFrom},
 		shared::{Axes, Shared, Touch},
 		web::{self, BufferData, WebFrame, WebSurface, engine::TouchPhase},
 		window::Win,
@@ -742,16 +742,37 @@ impl Dispatch<WlKeyboard, ()> for State {
 		let seat = &state.shared.seat;
 		match event {
 			wl_keyboard::Event::Keymap { format, fd, size } => {
-				if format == WEnum::Value(wl_keyboard::KeymapFormat::XkbV1) {
-					*seat.xkb.borrow_mut() = Keyboard::from_keymap(fd, size);
-				}
+				let keymap = if format == WEnum::Value(wl_keyboard::KeymapFormat::XkbV1) {
+					Keyboard::from_keymap(fd, size)
+				} else {
+					tracing::warn!(?format, "the compositor sent no xkb keymap");
+					None
+				};
+				// The compositor's modifier masks are for its own keymap: a
+				// fallback follows the keys instead.
+				*seat.xkb.borrow_mut() = Some(
+					keymap.unwrap_or_else(|| Keyboard::fallback(&Names::default(), StateFrom::Keys)),
+				);
 			},
-			wl_keyboard::Event::Enter { serial, surface, .. } => {
+			wl_keyboard::Event::Enter { serial, surface, keys } => {
 				let Some(win) = state.window_of(&surface) else {
 					return;
 				};
 				state.wl.seat.serial.set(serial);
 				seat.keyboard_focus.set(Some(win.id));
+				let pressed = keys
+					.as_chunks::<4>()
+					.0
+					.iter()
+					.map(|&key| u32::from_ne_bytes(key));
+				if let Some(held) = seat
+					.xkb
+					.borrow()
+					.as_ref()
+					.and_then(|xkb| xkb.refocus(pressed))
+				{
+					seat.held.set(held);
+				}
 				win.keyboard_focus(true);
 			},
 			wl_keyboard::Event::Leave { surface, .. } => {
@@ -764,14 +785,22 @@ impl Dispatch<WlKeyboard, ()> for State {
 				}
 			},
 			wl_keyboard::Event::Key { serial, key, state: key_state, .. } => {
-				let Some(win) = seat.keyboard_focus.get().and_then(|id| state.window(id)) else {
-					return;
-				};
 				let down = key_state == WEnum::Value(wl_keyboard::KeyState::Pressed);
-				if down {
-					state.wl.seat.serial.set(serial);
+				if let Some(win) = seat.keyboard_focus.get().and_then(|id| state.window(id)) {
+					if down {
+						state.wl.seat.serial.set(serial);
+					}
+					win.key(key, down, false);
 				}
-				win.key(key, down, false);
+				// After the key, as the compositor's modifiers event would be.
+				if let Some(held) = seat
+					.xkb
+					.borrow()
+					.as_ref()
+					.and_then(|xkb| xkb.follow(key, down))
+				{
+					seat.held.set(held);
+				}
 			},
 			wl_keyboard::Event::Modifiers {
 				mods_depressed, mods_latched, mods_locked, group, ..

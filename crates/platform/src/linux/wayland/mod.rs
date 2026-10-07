@@ -19,8 +19,9 @@
 //! their edges. Windows with a material are translucent; compositors with
 //! `ext_background_effect_v1` blur behind them (the blur region carves out
 //! the rounded corners). Keys go through xkbcommon with the compositor's
-//! keymap and client-side repeat; text input through `zwp_text_input_v3`;
-//! cursors through `wp_cursor_shape_v1` or the cursor theme; the clipboard
+//! keymap (else a fallback layout following the keys) and client-side
+//! repeat; text input through `zwp_text_input_v3`; cursors through
+//! `wp_cursor_shape_v1` or the cursor theme; the clipboard
 //! and drag and drop through the data device ([`data`]). Windows carry the
 //! app icon through `xdg_toplevel_icon_v1` where the compositor has it;
 //! elsewhere docks find it through the app id, the desktop entry's

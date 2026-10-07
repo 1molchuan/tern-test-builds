@@ -13,7 +13,8 @@
 //! repeats), focus the core focus events, modifiers and layouts XKB's
 //! state notifications, applied to the xkbcommon keymap libxkbcommon-x11
 //! reads from the server (and reads again when the keyboard or its mapping
-//! changes).
+//! changes), or without it to the layout the server names in
+//! `_XKB_RULES_NAMES`.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -26,7 +27,7 @@ use x11rb::{
 			PointerEventFlags, ScrollType, XIEventMask,
 		},
 		xkb::{self, ConnectionExt as _},
-		xproto::{NotifyDetail, Window},
+		xproto::{AtomEnum, ConnectionExt as _, NotifyDetail, Window},
 	},
 	xcb_ffi::XCBConnection,
 };
@@ -35,7 +36,7 @@ use super::{Conn, raw};
 use crate::{
 	Point, ScrollPhase,
 	linux::{
-		keyboard::Keyboard,
+		keyboard::{Keyboard, Names, StateFrom},
 		shared::{Axes, Shared, Touch},
 		web::engine::TouchPhase,
 		window::Win,
@@ -329,9 +330,18 @@ const fn evdev_button(button: u32) -> Option<u32> {
 }
 
 /// The keyboard of the X server's core keyboard, read through
-/// libxkbcommon-x11.
-pub fn keyboard(x: &Conn) -> Option<Keyboard> {
-	Keyboard::from_x11(raw(x.xcb))
+/// libxkbcommon-x11, else the layout the server names (its masks are core
+/// modifiers either way).
+pub fn keyboard(x: &Conn) -> Keyboard {
+	Keyboard::from_x11(raw(x.xcb)).unwrap_or_else(|| {
+		let names = x
+			.xcb
+			.get_property(false, x.root, x.atom("_XKB_RULES_NAMES"), AtomEnum::STRING, 0, 1024)
+			.ok()
+			.and_then(|cookie| cookie.reply().ok())
+			.map_or_else(Names::default, |reply| Names::from_x11(&reply.value));
+		Keyboard::fallback(&names, StateFrom::Server)
+	})
 }
 
 /// The window an event to `window` is for, and its position in points.
@@ -581,7 +591,7 @@ pub fn handle(x: &Conn, shared: &Rc<Shared>, event: Event) {
 		},
 		Event::XkbNewKeyboardNotify(_) | Event::XkbMapNotify(_) => {
 			tracing::debug!("keyboard mapping changed");
-			*seat.xkb.borrow_mut() = keyboard(x);
+			*seat.xkb.borrow_mut() = Some(keyboard(x));
 		},
 		_ => {},
 	}

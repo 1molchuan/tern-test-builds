@@ -1,8 +1,18 @@
-//! The seat's keyboard through xkbcommon: the keymap the compositor sends
-//! (Wayland) or the X server's XKB keyboard (through libxkbcommon-x11), the
-//! modifier and layout state the server reports, compose (dead key)
-//! sequences from the locale's table, and the translation of evdev key
-//! codes into [`Key`], `NSEvent.characters` and typed text.
+//! The seat's keyboard: a keymap and its modifier and layout state, compose
+//! (dead key) sequences from the locale's table, and the translation of
+//! evdev key codes into [`Key`], `NSEvent.characters` and typed text.
+//!
+//! The keymap is the server's, compiled by xkbcommon: the one the
+//! compositor sends (Wayland) or the X server's XKB keyboard (through
+//! libxkbcommon-x11), with the modifier and layout state the server reports.
+//! When that fails, keys still type ([`Keyboard::fallback`]): xkbcommon
+//! compiles the layout the server names (X11's `_XKB_RULES_NAMES`) or its
+//! default one, and without libxkbcommon or its layout data the built-in US
+//! layout ([`us`]) stands in. A fallback on Wayland follows the keys pressed
+//! for its modifiers ([`StateFrom::Keys`]): the compositor's masks are for a
+//! keymap it doesn't have.
+
+mod us;
 
 use std::{
 	ffi::{CStr, CString, c_char, c_void},
@@ -14,9 +24,9 @@ use std::{
 use xkbcommon_dl::{
 	XkbCommon, XkbCommonCompose, keysyms, x11::xkbcommon_x11_option, xkb_compose_compile_flags,
 	xkb_compose_feed_result, xkb_compose_state, xkb_compose_state_flags, xkb_compose_status,
-	xkb_compose_table, xkb_context, xkb_context_flags, xkb_keymap, xkb_keymap_compile_flags,
-	xkb_keymap_format, xkb_keysym_t, xkb_state, xkb_state_component, xkbcommon_compose_option,
-	xkbcommon_option,
+	xkb_compose_table, xkb_context, xkb_context_flags, xkb_key_direction, xkb_keymap,
+	xkb_keymap_compile_flags, xkb_keymap_format, xkb_keysym_t, xkb_rule_names, xkb_state,
+	xkb_state_component, xkbcommon_compose_option, xkbcommon_option,
 };
 
 use crate::{Key, conventions, conventions::Held, input::vk, keycodes};
@@ -33,6 +43,47 @@ pub enum Typed {
 	Composing(String),
 	/// A sequence was canceled, or the key types nothing.
 	Nothing,
+}
+
+/// Where a keyboard's modifier and layout state comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateFrom {
+	/// The server's masks ([`Keyboard::set_modifiers`]): those of its own
+	/// keymap, or X11's core modifiers, which every xkb keymap puts first.
+	Server,
+	/// The keys pressed ([`Keyboard::follow`]), when the server's masks are
+	/// for a keymap the keyboard doesn't have.
+	Keys,
+}
+
+/// An xkb layout by its rule names (`setxkbmap -query`'s fields). A field
+/// left out takes libxkbcommon's default: `XKB_DEFAULT_RULES` and the like,
+/// else `evdev`, `pc105`, `us`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Names {
+	/// The rules file.
+	pub rules:   Option<CString>,
+	/// The keyboard model.
+	pub model:   Option<CString>,
+	/// The layouts, comma-separated.
+	pub layout:  Option<CString>,
+	/// Each layout's variant, comma-separated.
+	pub variant: Option<CString>,
+	/// The options, comma-separated.
+	pub options: Option<CString>,
+}
+
+impl Names {
+	/// The names an X server publishes in its root window's
+	/// `_XKB_RULES_NAMES`: rules, model, layout, variant and options, each
+	/// NUL-terminated (empty when unset).
+	pub fn from_x11(value: &[u8]) -> Self {
+		let mut fields = value
+			.split(|&byte| byte == 0)
+			.map(|field| CString::new(field).ok().filter(|field| !field.is_empty()));
+		let mut next = || fields.next().flatten();
+		Self { rules: next(), model: next(), layout: next(), variant: next(), options: next() }
+	}
 }
 
 /// A compose table and the sequence in progress.
@@ -57,8 +108,208 @@ impl Drop for Compose {
 	}
 }
 
-/// A compiled keymap and its state.
+/// A keymap and its state.
 pub struct Keyboard {
+	/// The keymap.
+	map:   Map,
+	/// Where its state comes from.
+	state: StateFrom,
+}
+
+/// A keymap of either kind.
+enum Map {
+	/// Compiled by libxkbcommon.
+	Xkb(Xkb),
+	/// The built-in US layout.
+	Us(us::Us),
+}
+
+impl Keyboard {
+	/// Compiles the text keymap the compositor sent (`size` bytes of `fd`,
+	/// NUL included). `None` (logged) when the keymap can't be read, without
+	/// libxkbcommon, or for a keymap it rejects.
+	pub fn from_keymap(fd: OwnedFd, size: u32) -> Option<Self> {
+		let mut text = vec![0; size.checked_sub(1)? as usize];
+		if let Err(err) = File::from(fd).read_exact_at(&mut text, 0) {
+			tracing::warn!(error = %err, size, "cannot read the keymap");
+			return None;
+		}
+		let text = CString::new(text).ok()?;
+		let xkb = Xkb::from_string(&text);
+		if xkb.is_none() {
+			tracing::warn!(size, "cannot compile the compositor's keymap");
+		}
+		Some(Self { map: Map::Xkb(xkb?), state: StateFrom::Server })
+	}
+
+	/// The X server's core keyboard (XKB's: its keymap and current state) on
+	/// the `xcb_connection_t` `connection`, whose XKB extension this sets
+	/// up. `None` (logged) without libxkbcommon(-x11) or XKB.
+	pub fn from_x11(connection: NonNull<c_void>) -> Option<Self> {
+		Some(Self { map: Map::Xkb(Xkb::from_x11(connection)?), state: StateFrom::Server })
+	}
+
+	/// The layout `names` names, else the built-in US layout when
+	/// libxkbcommon or its layout data are missing: what keys type when the
+	/// server's keymap can't be had. Logs which.
+	pub fn fallback(names: &Names, state: StateFrom) -> Self {
+		let map = if let Some(xkb) = Xkb::from_names(names) {
+			tracing::warn!(?names, "typing with the layout the rule names give");
+			Map::Xkb(xkb)
+		} else {
+			tracing::warn!("typing with the built-in US layout");
+			Map::Us(us::Us::default())
+		};
+		Self { map, state }
+	}
+
+	/// Applies the server's modifier state (depressed, latched and locked
+	/// modifiers) and layout state (depressed, latched and locked layouts),
+	/// unless the keyboard follows the keys ([`StateFrom::Keys`]).
+	pub fn set_modifiers(&self, mods: [u32; 3], layouts: [u32; 3]) {
+		if self.state == StateFrom::Keys {
+			return;
+		}
+		match &self.map {
+			Map::Xkb(xkb) => xkb.set_modifiers(mods, layouts),
+			Map::Us(us) => us.set_modifiers(mods),
+		}
+	}
+
+	/// Follows evdev key `code` going down or up when the keyboard's state
+	/// comes from the keys ([`StateFrom::Keys`]): the modifiers held after
+	/// it, else `None`.
+	pub fn follow(&self, code: u32, down: bool) -> Option<Held> {
+		if self.state != StateFrom::Keys {
+			return None;
+		}
+		match &self.map {
+			Map::Xkb(xkb) => xkb.follow(code, down),
+			Map::Us(us) => us.follow(code, down),
+		}
+		Some(self.held())
+	}
+
+	/// Starts over as focus arrives with the keys `pressed` down (evdev
+	/// codes), when the keyboard's state comes from the keys: locks stay,
+	/// the modifiers held are those of `pressed`, which it returns; else
+	/// `None`.
+	pub fn refocus(&self, pressed: impl IntoIterator<Item = u32>) -> Option<Held> {
+		if self.state != StateFrom::Keys {
+			return None;
+		}
+		match &self.map {
+			Map::Xkb(xkb) => xkb.refocus(pressed),
+			Map::Us(us) => us.refocus(pressed),
+		}
+		Some(self.held())
+	}
+
+	/// The physical modifiers in effect.
+	pub fn held(&self) -> Held {
+		match &self.map {
+			Map::Xkb(xkb) => xkb.held(),
+			Map::Us(us) => us.held(),
+		}
+	}
+
+	/// Whether evdev key `code` auto-repeats.
+	pub fn repeats(&self, code: u32) -> bool {
+		match &self.map {
+			Map::Xkb(xkb) => xkb.repeats(code),
+			Map::Us(_) => us::repeats(code),
+		}
+	}
+
+	/// The key symbol evdev key `code` produces in the current state.
+	pub fn sym(&self, code: u32) -> xkb_keysym_t {
+		match &self.map {
+			Map::Xkb(xkb) => xkb.sym(code),
+			Map::Us(us) => us.sym(code),
+		}
+	}
+
+	/// The printable character of `sym`.
+	fn printable(&self, sym: xkb_keysym_t) -> Option<char> {
+		match &self.map {
+			Map::Xkb(xkb) => xkb.printable(sym),
+			Map::Us(_) => us::char_of(sym),
+		}
+	}
+
+	/// Logical key of evdev key `code`, like the macOS host's: named keys,
+	/// then the printable character with Shift applied and other modifiers
+	/// ignored (`charactersIgnoringModifiers`), then [`Key::Other`] with the
+	/// `kVK_*` code.
+	pub fn key(&self, code: u32, held: Held) -> Key {
+		if let Some(key) = named(self.sym(code)) {
+			return key;
+		}
+		self
+			.level_char(code, u32::from(held.shift))
+			.map_or_else(|| Key::Other(virtual_key(code).unwrap_or(vk::UNKNOWN)), Key::Char)
+	}
+
+	/// What evdev key `code` types with no modifier held in the current
+	/// layout: the printable character of its level-0 key symbol (`None`
+	/// for keys typing no character, dead keys included).
+	pub fn unshifted(&self, code: u32) -> Option<char> {
+		self.level_char(code, 0)
+	}
+
+	/// The printable character of evdev key `code`'s first key symbol at
+	/// shift level `level` of the current layout.
+	fn level_char(&self, code: u32, level: u32) -> Option<char> {
+		let sym = match &self.map {
+			Map::Xkb(xkb) => xkb.level_sym(code, level),
+			Map::Us(_) => us::level_sym(code, level),
+		};
+		self.printable(sym?)
+	}
+
+	/// `NSEvent.characters` of evdev key `code`: what it types with every
+	/// modifier but Control applied (so `AltGr` characters count), the
+	/// control character of Return/Tab/Delete/Escape, or the
+	/// `NSFunctionKey` character of navigation and function keys; empty for
+	/// modifiers and dead keys.
+	pub fn characters(&self, code: u32, key: Key) -> String {
+		let sym = self.sym(code);
+		if let Some(ch) = self.printable(sym) {
+			return String::from(ch);
+		}
+		conventions::named_characters(key)
+			.or_else(|| {
+				(keysyms::F1..=keysyms::F35)
+					.contains(&sym)
+					.then(|| conventions::function_key_characters(sym - keysyms::F1 + 1))
+					.flatten()
+			})
+			.map(String::from)
+			.unwrap_or_default()
+	}
+
+	/// The text evdev key `code` types into a field, through compose
+	/// sequences (dead keys first).
+	pub fn typed(&mut self, code: u32) -> Typed {
+		match &mut self.map {
+			Map::Xkb(xkb) => xkb.typed(code),
+			Map::Us(us) => {
+				us::char_of(us.sym(code)).map_or(Typed::Nothing, |ch| Typed::Text(ch.into()))
+			},
+		}
+	}
+
+	/// Forgets a compose sequence in progress (focus moved, or the key was
+	/// consumed as a shortcut).
+	pub fn reset_compose(&mut self) {
+		if let Map::Xkb(xkb) = &mut self.map {
+			xkb.reset_compose();
+		}
+	}
+}
+
+/// A keymap compiled by libxkbcommon, and its state.
+struct Xkb {
 	/// The library.
 	lib:     &'static XkbCommon,
 	/// The context the keymap was compiled in.
@@ -71,10 +322,10 @@ pub struct Keyboard {
 	compose: Option<Compose>,
 }
 
-impl Drop for Keyboard {
+impl Drop for Xkb {
 	fn drop(&mut self) {
 		self.compose = None;
-		// SAFETY: created by this library in `from_keymap` and released once.
+		// SAFETY: created by this library in `assemble` and released once.
 		unsafe {
 			(self.lib.xkb_state_unref)(self.state.as_ptr());
 			(self.lib.xkb_keymap_unref)(self.keymap.as_ptr());
@@ -83,44 +334,28 @@ impl Drop for Keyboard {
 	}
 }
 
-impl Keyboard {
-	/// Compiles the text keymap the compositor sent (`size` bytes of `fd`,
-	/// NUL included). `None` without libxkbcommon or for a keymap it
-	/// rejects.
-	pub fn from_keymap(fd: OwnedFd, size: u32) -> Option<Self> {
-		let mut text = vec![0; size.checked_sub(1)? as usize];
-		if let Err(err) = File::from(fd).read_exact_at(&mut text, 0) {
-			tracing::warn!(error = %err, size, "cannot read the keymap");
-			return None;
-		}
-		let text = CString::new(text).ok()?;
+impl Xkb {
+	/// Compiles the text keymap `text`; `None` without libxkbcommon or for a
+	/// keymap it rejects.
+	fn from_string(text: &CStr) -> Option<Self> {
 		let (lib, context) = context()?;
 		// SAFETY: `context` is live and `text` NUL-terminated.
-		let keymap = NonNull::new(unsafe {
+		let keymap = unsafe {
 			(lib.xkb_keymap_new_from_string)(
 				context.as_ptr(),
 				text.as_ptr(),
 				xkb_keymap_format::XKB_KEYMAP_FORMAT_TEXT_V1,
 				xkb_keymap_compile_flags::XKB_KEYMAP_COMPILE_NO_FLAGS,
 			)
-		});
-		let Some(keymap) = keymap else {
-			tracing::warn!(size, "the xkb library rejected the keymap");
-			// SAFETY: created above, released once.
-			unsafe { (lib.xkb_context_unref)(context.as_ptr()) };
-			return None;
 		};
 		// SAFETY: `keymap` is live.
-		let state = unsafe { (lib.xkb_state_new)(keymap.as_ptr()) };
-		Self::assemble(lib, context, keymap, state)
+		Self::assemble(lib, context, keymap, |keymap| unsafe { (lib.xkb_state_new)(keymap.as_ptr()) })
 	}
 
-	/// The X server's keyboard `device` (XKB's core keyboard: its keymap and
-	/// current state) on the `xcb_connection_t` `connection`, whose XKB
-	/// extension this sets up. `None` without libxkbcommon(-x11) or XKB.
-	pub fn from_x11(connection: NonNull<c_void>) -> Option<Self> {
+	/// See [`Keyboard::from_x11`].
+	fn from_x11(connection: NonNull<c_void>) -> Option<Self> {
 		let Some(x11) = xkbcommon_x11_option() else {
-			tracing::warn!("cannot load libxkbcommon-x11, the keyboard is unavailable");
+			tracing::warn!("cannot load libxkbcommon-x11");
 			return None;
 		};
 		let conn = connection.as_ptr();
@@ -150,34 +385,68 @@ impl Keyboard {
 		}
 		let (lib, context) = context()?;
 		// SAFETY: `context` and `conn` are live, `device` the core keyboard.
-		let keymap = NonNull::new(unsafe {
+		let keymap = unsafe {
 			(x11.xkb_x11_keymap_new_from_device)(
 				context.as_ptr(),
 				conn,
 				device,
 				xkb_keymap_compile_flags::XKB_KEYMAP_COMPILE_NO_FLAGS,
 			)
-		});
-		let Some(keymap) = keymap else {
-			tracing::warn!(device, "cannot read the X server's keymap");
-			// SAFETY: created above, released once.
-			unsafe { (lib.xkb_context_unref)(context.as_ptr()) };
-			return None;
 		};
-		// SAFETY: `keymap` and `conn` are live.
-		let state = unsafe { (x11.xkb_x11_state_new_from_device)(keymap.as_ptr(), conn, device) };
-		Self::assemble(lib, context, keymap, state)
+		let xkb = Self::assemble(lib, context, keymap, |keymap| {
+			// SAFETY: `keymap` and `conn` are live.
+			unsafe { (x11.xkb_x11_state_new_from_device)(keymap.as_ptr(), conn, device) }
+		});
+		if xkb.is_none() {
+			tracing::warn!(device, "cannot read the X server's keymap");
+		}
+		xkb
 	}
 
-	/// A keyboard of `keymap` in `state` (`None` when it is null, which
-	/// releases the rest).
+	/// Compiles the layout `names` names; `None` (logged) without
+	/// libxkbcommon or the layout data it reads.
+	fn from_names(names: &Names) -> Option<Self> {
+		let (lib, context) = context()?;
+		let name = |field: &Option<CString>| field.as_deref().map_or(ptr::null(), CStr::as_ptr);
+		let rule_names = xkb_rule_names {
+			rules:   name(&names.rules),
+			model:   name(&names.model),
+			layout:  name(&names.layout),
+			variant: name(&names.variant),
+			options: name(&names.options),
+		};
+		// SAFETY: `context` is live; the names outlive the call.
+		let keymap = unsafe {
+			(lib.xkb_keymap_new_from_names)(
+				context.as_ptr(),
+				&rule_names,
+				xkb_keymap_compile_flags::XKB_KEYMAP_COMPILE_NO_FLAGS,
+			)
+		};
+		// SAFETY: `keymap` is live.
+		let xkb = Self::assemble(lib, context, keymap, |keymap| unsafe {
+			(lib.xkb_state_new)(keymap.as_ptr())
+		});
+		if xkb.is_none() {
+			tracing::warn!(?names, "cannot compile the layout (is xkb-data installed?)");
+		}
+		xkb
+	}
+
+	/// The keymap `keymap` compiled in `context`, with the state `state`
+	/// makes for it; `None` when either is null, releasing the rest.
 	fn assemble(
 		lib: &'static XkbCommon,
 		context: NonNull<xkb_context>,
-		keymap: NonNull<xkb_keymap>,
-		state: *mut xkb_state,
+		keymap: *mut xkb_keymap,
+		state: impl FnOnce(NonNull<xkb_keymap>) -> *mut xkb_state,
 	) -> Option<Self> {
-		let Some(state) = NonNull::new(state) else {
+		let Some(keymap) = NonNull::new(keymap) else {
+			// SAFETY: created by the caller, released once.
+			unsafe { (lib.xkb_context_unref)(context.as_ptr()) };
+			return None;
+		};
+		let Some(state) = NonNull::new(state(keymap)) else {
 			// SAFETY: created by the caller, released once.
 			unsafe {
 				(lib.xkb_keymap_unref)(keymap.as_ptr());
@@ -189,9 +458,8 @@ impl Keyboard {
 		Some(Self { lib, context, keymap, state, compose })
 	}
 
-	/// Applies the server's modifier state (depressed, latched and locked
-	/// modifiers) and layout state (depressed, latched and locked layouts).
-	pub fn set_modifiers(&self, mods: [u32; 3], layouts: [u32; 3]) {
+	/// See [`Keyboard::set_modifiers`].
+	fn set_modifiers(&self, mods: [u32; 3], layouts: [u32; 3]) {
 		let [depressed, latched, locked] = mods;
 		let [base, latched_layout, locked_layout] = layouts;
 		// SAFETY: `state` is live.
@@ -208,8 +476,39 @@ impl Keyboard {
 		}
 	}
 
-	/// The physical modifiers in effect.
-	pub fn held(&self) -> Held {
+	/// Moves the state by evdev key `code` going down or up.
+	fn follow(&self, code: u32, down: bool) {
+		let direction = if down {
+			xkb_key_direction::XKB_KEY_DOWN
+		} else {
+			xkb_key_direction::XKB_KEY_UP
+		};
+		// SAFETY: `state` is live; any code is accepted.
+		unsafe {
+			(self.lib.xkb_state_update_key)(self.state.as_ptr(), code + EVDEV_OFFSET, direction)
+		};
+	}
+
+	/// See [`Keyboard::refocus`].
+	fn refocus(&self, pressed: impl IntoIterator<Item = u32>) {
+		let state = self.state.as_ptr();
+		// SAFETY: `state` is live.
+		unsafe {
+			let locked =
+				(self.lib.xkb_state_serialize_mods)(state, xkb_state_component::XKB_STATE_MODS_LOCKED);
+			let layout = (self.lib.xkb_state_serialize_layout)(
+				state,
+				xkb_state_component::XKB_STATE_LAYOUT_LOCKED,
+			);
+			(self.lib.xkb_state_update_mask)(state, 0, 0, locked, 0, 0, layout);
+		}
+		for code in pressed {
+			self.follow(code, true);
+		}
+	}
+
+	/// See [`Keyboard::held`].
+	fn held(&self) -> Held {
 		let active = |name: &CStr| {
 			// SAFETY: `state` is live and `name` NUL-terminated.
 			unsafe {
@@ -228,14 +527,14 @@ impl Keyboard {
 		}
 	}
 
-	/// Whether evdev key `code` auto-repeats.
-	pub fn repeats(&self, code: u32) -> bool {
+	/// See [`Keyboard::repeats`].
+	fn repeats(&self, code: u32) -> bool {
 		// SAFETY: `keymap` is live; any code is accepted.
 		unsafe { (self.lib.xkb_keymap_key_repeats)(self.keymap.as_ptr(), code + EVDEV_OFFSET) != 0 }
 	}
 
-	/// The key symbol evdev key `code` produces in the current state.
-	pub fn sym(&self, code: u32) -> xkb_keysym_t {
+	/// See [`Keyboard::sym`].
+	fn sym(&self, code: u32) -> xkb_keysym_t {
 		// SAFETY: `state` is live; any code is accepted.
 		unsafe { (self.lib.xkb_state_key_get_one_sym)(self.state.as_ptr(), code + EVDEV_OFFSET) }
 	}
@@ -247,29 +546,9 @@ impl Keyboard {
 		(ch != '\0' && !ch.is_control()).then_some(ch)
 	}
 
-	/// Logical key of evdev key `code`, like the macOS host's: named keys,
-	/// then the printable character with Shift applied and other modifiers
-	/// ignored (`charactersIgnoringModifiers`), then [`Key::Other`] with the
-	/// `kVK_*` code.
-	pub fn key(&self, code: u32, held: Held) -> Key {
-		if let Some(key) = named(self.sym(code)) {
-			return key;
-		}
-		self
-			.level_char(code, u32::from(held.shift))
-			.map_or_else(|| Key::Other(virtual_key(code).unwrap_or(vk::UNKNOWN)), Key::Char)
-	}
-
-	/// What evdev key `code` types with no modifier held in the current
-	/// layout: the printable character of its level-0 key symbol (`None`
-	/// for keys typing no character, dead keys included).
-	pub fn unshifted(&self, code: u32) -> Option<char> {
-		self.level_char(code, 0)
-	}
-
-	/// The printable character of evdev key `code`'s first key symbol at
-	/// shift level `level` of the current layout.
-	fn level_char(&self, code: u32, level: u32) -> Option<char> {
+	/// The first key symbol of evdev key `code` at shift level `level` of
+	/// the current layout.
+	fn level_sym(&self, code: u32, level: u32) -> Option<xkb_keysym_t> {
 		let keycode = code + EVDEV_OFFSET;
 		// SAFETY: `state` is live; any code is accepted.
 		let layout = unsafe { (self.lib.xkb_state_key_get_layout)(self.state.as_ptr(), keycode) };
@@ -285,36 +564,12 @@ impl Keyboard {
 				&mut syms,
 			)
 		};
-		(count > 0 && !syms.is_null())
-			// SAFETY: `count` > 0 symbols live at `syms`.
-			.then(|| unsafe { *syms })
-			.and_then(|sym| self.printable(sym))
+		// SAFETY: `count` > 0 symbols live at `syms`.
+		(count > 0 && !syms.is_null()).then(|| unsafe { *syms })
 	}
 
-	/// `NSEvent.characters` of evdev key `code`: what it types with every
-	/// modifier but Control applied (so `AltGr` characters count), the
-	/// control character of Return/Tab/Delete/Escape, or the
-	/// `NSFunctionKey` character of navigation and function keys; empty for
-	/// modifiers and dead keys.
-	pub fn characters(&self, code: u32, key: Key) -> String {
-		let sym = self.sym(code);
-		if let Some(ch) = self.printable(sym) {
-			return String::from(ch);
-		}
-		conventions::named_characters(key)
-			.or_else(|| {
-				(keysyms::F1..=keysyms::F35)
-					.contains(&sym)
-					.then(|| conventions::function_key_characters(sym - keysyms::F1 + 1))
-					.flatten()
-			})
-			.map(String::from)
-			.unwrap_or_default()
-	}
-
-	/// The text evdev key `code` types into a field, through compose
-	/// sequences (dead keys first).
-	pub fn typed(&mut self, code: u32) -> Typed {
+	/// See [`Keyboard::typed`].
+	fn typed(&mut self, code: u32) -> Typed {
 		let sym = self.sym(code);
 		let dead = self.dead_character(sym);
 		if let Some(compose) = &mut self.compose {
@@ -370,9 +625,8 @@ impl Keyboard {
 		}
 	}
 
-	/// Forgets a compose sequence in progress (focus moved, or the key was
-	/// consumed as a shortcut).
-	pub fn reset_compose(&mut self) {
+	/// See [`Keyboard::reset_compose`].
+	fn reset_compose(&mut self) {
 		if let Some(compose) = &mut self.compose {
 			compose.keys.clear();
 			// SAFETY: `state` is live.
@@ -406,7 +660,7 @@ impl Keyboard {
 /// The xkbcommon library and a fresh context; `None` (logged) without them.
 fn context() -> Option<(&'static XkbCommon, NonNull<xkb_context>)> {
 	let Some(lib) = xkbcommon_option() else {
-		tracing::warn!("cannot load libxkbcommon, the keyboard is unavailable");
+		tracing::warn!("cannot load libxkbcommon");
 		return None;
 	};
 	// SAFETY: plain constructor.
@@ -520,5 +774,59 @@ mod tests {
 		assert_eq!(named(keysyms::ISO_Left_Tab), Some(Key::Tab), "Shift+Tab is still Tab");
 		assert_eq!(named(keysyms::KP_Next), Some(Key::PageDown));
 		assert_eq!(named(keysyms::a), None);
+	}
+
+	#[test]
+	fn x11_rule_names_split_at_nuls_and_unset_fields_take_defaults() {
+		let names = Names::from_x11(b"evdev\0pc105\0us,de\0\0grp:alt_shift_toggle\0");
+		assert_eq!(names.rules.as_deref(), Some(c"evdev"));
+		assert_eq!(names.layout.as_deref(), Some(c"us,de"));
+		assert_eq!(names.variant, None, "an empty field is the default");
+		assert_eq!(names.options.as_deref(), Some(c"grp:alt_shift_toggle"));
+		assert_eq!(Names::from_x11(b"evdev\0"), Names {
+			rules: Some(c"evdev".into()),
+			..Names::default()
+		});
+		assert_eq!(Names::from_x11(b""), Names::default());
+	}
+
+	/// A keyboard on the built-in layout, as [`Keyboard::fallback`] makes
+	/// one without libxkbcommon.
+	fn us_keyboard(state: StateFrom) -> Keyboard {
+		Keyboard { map: Map::Us(us::Us::default()), state }
+	}
+
+	#[test]
+	fn a_keyboard_following_keys_types_shifted_text_and_ignores_server_masks() {
+		const KEY_A: u32 = 30;
+		const SHIFT: u32 = 42;
+		let mut keyboard = us_keyboard(StateFrom::Keys);
+		assert_eq!(keyboard.follow(SHIFT, true).map(|held| held.shift), Some(true));
+		keyboard.set_modifiers([0, 0, 0], [0, 0, 0]);
+		assert_eq!(keyboard.key(KEY_A, keyboard.held()), Key::Char('A'));
+		assert_eq!(keyboard.typed(KEY_A), Typed::Text(String::from("A")));
+		assert_eq!(keyboard.unshifted(KEY_A), Some('a'));
+		assert_eq!(keyboard.follow(SHIFT, false).map(|held| held.shift), Some(false));
+		assert_eq!(keyboard.typed(KEY_A), Typed::Text(String::from("a")));
+	}
+
+	#[test]
+	fn a_keyboard_on_server_masks_takes_them_and_does_not_follow_keys() {
+		const KEY_SLASH: u32 = 53;
+		let mut keyboard = us_keyboard(StateFrom::Server);
+		assert_eq!(keyboard.follow(42, true), None);
+		assert_eq!(keyboard.typed(KEY_SLASH), Typed::Text(String::from("/")));
+		keyboard.set_modifiers([1, 0, 0], [0, 0, 0]);
+		assert!(keyboard.held().shift);
+		assert_eq!(keyboard.typed(KEY_SLASH), Typed::Text(String::from("?")));
+	}
+
+	#[test]
+	fn the_built_in_layout_names_control_keys_and_types_nothing_for_them() {
+		let mut keyboard = us_keyboard(StateFrom::Server);
+		assert_eq!(keyboard.key(28, Held::default()), Key::Enter);
+		assert_eq!(keyboard.characters(28, Key::Enter), "\r");
+		assert_eq!(keyboard.typed(28), Typed::Nothing);
+		assert_eq!(keyboard.characters(59, keyboard.key(59, Held::default())), "\u{F704}", "F1");
 	}
 }

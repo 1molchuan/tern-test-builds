@@ -14,7 +14,8 @@
 //! frame scheduling) is the window core's ([`window`]); what a server does
 //! for a window (configures, scales, frame pacing, decorations, moves,
 //! cursors, text input, the clipboard, drag and drop) is its module's. Keys
-//! go through xkbcommon on both (keymap, compose sequences); web views (see
+//! go through xkbcommon on both (keymap, compose sequences), else a fallback
+//! layout that keeps keys typing (see `keyboard`); web views (see
 //! `web`) are pages of WPE WebKit, else WebKitGTK 4.1, loaded at run time
 //! when installed, whose GLib main context runs inside the loop.
 //!
