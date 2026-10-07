@@ -22,7 +22,7 @@ cross-session-click stay
 peek mission
 wait 300
 shot mission-control-colors
-click ".tp-mc .tp-card[aria-label=Server]" right
+click ".tp-mc .tp-tab[aria-label=Server] .tp-blk" right
 wait 300
 shot mission-control-menu
 click ".pop > .mi"
@@ -40,11 +40,11 @@ wait 300
 shot mission-control-moved
 # Canceling Close tab keeps it; accepting closes that card, not the active Preview tab.
 confirm-close always
-click ".tp-mc .tp-card[aria-label='API server']" right
+click ".tp-mc .tp-tab[aria-label='API server'] .tp-blk" right
 click ".pop > .mi:last-child"
 dialog cancel
 wait 200
-click ".tp-mc .tp-card[aria-label='API server']" right
+click ".tp-mc .tp-tab[aria-label='API server'] .tp-blk" right
 click ".pop > .mi:last-child"
 dialog button 0
 wait 300

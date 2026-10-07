@@ -1,6 +1,8 @@
 //! Retained tab frames shared by Peek and Mission Control.
 //!
-//! Cards contain only chrome and an image painter. A tab's image is a still
+//! Cards contain only chrome and an image painter: a tab's whole image
+//! ([`Thumbs::painter`]) or one block's place in it
+//! ([`Thumbs::pane_painter`]). A tab's image is a still
 //! of the stage whenever one can be had: as a tab leaves the stage, and for
 //! the shown tab as the overlay opens, [`take`] keeps its panes painted one
 //! more frame, out of sight (`.still`), and the next paint captures each
@@ -73,7 +75,7 @@ struct Frame {
 #[derive(Clone)]
 enum Image {
 	/// The darkroom's capture of the whole tab.
-	Scene(Snapshot),
+	Scene(Rc<Capture>),
 	/// Its panes as the stage last showed them ([`take`]).
 	Still(Rc<Still>),
 }
@@ -82,20 +84,66 @@ impl Image {
 	/// Draws it scaled into `rect`, a card's content box.
 	fn draw(&self, scene: &mut gfx::Scene, rect: gfx::Rect) {
 		match self {
-			Self::Scene(shot) => {
-				shot.draw(scene, rect, 1.0);
+			Self::Scene(capture) => {
+				capture.shot.draw(scene, rect, 1.0);
 			},
 			Self::Still(still) => still.draw(scene, rect),
 		}
 	}
+
+	/// The stage's size it shows (px).
+	fn size(&self) -> [f32; 2] {
+		match self {
+			Self::Scene(capture) => capture.size,
+			Self::Still(still) => still.size,
+		}
+	}
+
+	/// Where pane `pane` shows in it (fractions of the stage), if it does.
+	fn place(&self, pane: u64) -> Option<Rect> {
+		match self {
+			Self::Scene(capture) => capture.panes.iter().find(|p| p.0 == pane).map(|p| p.1),
+			Self::Still(still) => {
+				let [w, h] = still.size;
+				still
+					.panes
+					.iter()
+					.find(|p| p.0 == pane)
+					.map(|&(_, r, _)| Rect { x: r.x / w, y: r.y / h, w: r.w / w, h: r.h / h })
+			},
+		}
+	}
+
+	/// Draws its `place` (fractions of the stage) into `rect`, scaled to
+	/// `rect`'s width and clipped to it.
+	fn draw_place(&self, scene: &mut gfx::Scene, place: Rect, rect: gfx::Rect) {
+		let [w, h] = self.size();
+		if place.w <= 0.0 || w <= 0.0 {
+			return;
+		}
+		let k = rect.w / (place.w * w);
+		let whole = gfx::Rect::new(rect.x - place.x * w * k, rect.y - place.y * h * k, w * k, h * k);
+		scene.push_clip(rect, gfx::Radii::ZERO);
+		self.draw(scene, whole);
+		scene.pop_clip();
+	}
+}
+
+/// The darkroom's capture of a tab.
+struct Capture {
+	shot:  Snapshot,
+	/// The stage's size it was drawn at (px).
+	size:  [f32; 2],
+	/// Each pane's place in it (fractions of the stage).
+	panes: Vec<(u64, Rect)>,
 }
 
 /// A tab's panes captured from the stage.
 struct Still {
 	/// The stage's size (px).
 	size:  [f32; 2],
-	/// Each pane's box on the stage (px) and its capture.
-	panes: Vec<(gfx::Rect, Snapshot)>,
+	/// Each pane, its box on the stage (px) and its capture.
+	panes: Vec<(u64, gfx::Rect, Snapshot)>,
 }
 
 impl Still {
@@ -103,7 +151,7 @@ impl Still {
 	/// ink clipped to its box.
 	fn draw(&self, scene: &mut gfx::Scene, rect: gfx::Rect) {
 		let [kx, ky] = [rect.w / self.size[0], rect.h / self.size[1]];
-		for (place, shot) in &self.panes {
+		for (_, place, shot) in &self.panes {
 			let Some(ink) = shot.info().map(|info| info.local_bounds) else {
 				continue;
 			};
@@ -127,8 +175,8 @@ struct Take {
 	stamp: u64,
 	/// The stage's size (px).
 	size:  [f32; 2],
-	/// Each pane's `.tn-pane`, box on the stage (px) and capture.
-	panes: Vec<(NodeId, gfx::Rect, Snapshot)>,
+	/// Each pane's `.tn-pane`, id, box on the stage (px) and capture.
+	panes: Vec<(NodeId, u64, gfx::Rect, Snapshot)>,
 }
 
 /// The bounded cache; owned by Tern, not by an overlay card.
@@ -224,6 +272,10 @@ struct Job {
 	native:       (u64, u64),
 	native_stale: bool,
 	sequences:    Vec<(u64, Vec<(SurfaceId, u64)>)>,
+	/// The stage's size the scene is drawn at (px).
+	size:         [f32; 2],
+	/// Each pane's place in the scene (fractions of the stage).
+	panes:        Vec<(u64, Rect)>,
 }
 
 impl Thumbs {
@@ -233,6 +285,15 @@ impl Thumbs {
 		let image = self.frames.iter().find(|f| f.tab == tab)?.image.clone()?;
 		Some(Rc::new(move |cx: &mut PaintCx<'_>| image.draw(cx.scene, cx.content)))
 	}
+
+	/// Draws pane `pane`'s place in tab `tab`'s last successful image into
+	/// a block's content box, scaled to its width; `None` while no image
+	/// shows that pane (a zoomed tab's others, a pane split off since).
+	pub fn pane_painter(&self, tab: u64, pane: u64) -> Option<Painter> {
+		let image = self.frames.iter().find(|f| f.tab == tab)?.image.clone()?;
+		let place = image.place(pane)?;
+		Some(Rc::new(move |cx: &mut PaintCx<'_>| image.draw_place(cx.scene, place, cx.content)))
+	}
 }
 
 /// Whether tab `tab`'s image is current: a darkroom image of the current
@@ -241,8 +302,8 @@ pub fn ready(app: &Tern, tab: u64) -> bool {
 	app.thumbs.frames.iter().any(|f| {
 		f.tab == tab
 			&& match &f.image {
-				Some(Image::Scene(shot)) => {
-					f.geometry == app.thumbs.geometry && shot.status() == SnapshotStatus::Ready
+				Some(Image::Scene(capture)) => {
+					f.geometry == app.thumbs.geometry && capture.shot.status() == SnapshotStatus::Ready
 				},
 				Some(Image::Still(_)) => fresh(app, f),
 				None => false,
@@ -555,6 +616,8 @@ fn start(app: &mut Tern, tab: u64) {
 		native,
 		native_stale: false,
 		sequences: Vec::new(),
+		size,
+		panes: Vec::new(),
 	};
 	let cell = app
 		.session
@@ -594,6 +657,7 @@ fn start(app: &mut Tern, tab: u64) {
 			});
 		}
 	}
+	job.panes = panes;
 	app.thumbs.job = Some(job);
 	// A native-only tab must still reach the paid post-layout fit pass.
 	let now = app.ui.now;
@@ -653,7 +717,7 @@ pub fn take(app: &mut Tern, tab: u64, panes: &[(u64, Rect)]) {
 	}
 	if let Some(at) = app.thumbs.takes.iter().position(|t| t.tab == tab) {
 		let old = app.thumbs.takes.swap_remove(at);
-		for (root, _, shot) in old.panes {
+		for (root, _, _, shot) in old.panes {
 			if shot.status() == SnapshotStatus::Pending {
 				shot.release();
 			}
@@ -667,7 +731,7 @@ pub fn take(app: &mut Tern, tab: u64, panes: &[(u64, Rect)]) {
 	let zoom = peek::still_zoom(app, size[0]);
 	let last = roots.len() - 1;
 	let mut shots = Vec::with_capacity(roots.len());
-	for (i, (root, r)) in roots.into_iter().enumerate() {
+	for (i, ((root, r), &(id, _))) in roots.into_iter().zip(panes).enumerate() {
 		app.ui.add_class(root, "still");
 		// One paint completes every capture before any callback runs: the
 		// last one's develops them all.
@@ -680,7 +744,7 @@ pub fn take(app: &mut Tern, tab: u64, panes: &[(u64, Rect)]) {
 			app.ui.capture_subtree_local(root, zoom)
 		};
 		let place = gfx::Rect::new(r.x * size[0], r.y * size[1], r.w * size[0], r.h * size[1]);
-		shots.push((root, place, shot));
+		shots.push((root, id, place, shot));
 	}
 	let stamp = still_stamp(app.thumbs.look, size, shape);
 	app.thumbs
@@ -708,7 +772,7 @@ fn develop(app: &mut Tern, tab: u64, token: u64) {
 		let panes = take
 			.panes
 			.into_iter()
-			.map(|(_, place, shot)| (place, shot))
+			.map(|(_, id, place, shot)| (id, place, shot))
 			.collect();
 		f.image = Some(Image::Still(Rc::new(Still { size: take.size, panes })));
 		f.stamp = take.stamp;
@@ -951,14 +1015,15 @@ fn complete(app: &mut Tern, token: u64, shot: Snapshot) {
 	if app.thumbs.job.as_ref().is_none_or(|j| j.token != token) {
 		return;
 	}
-	let job = app.thumbs.job.take().expect("matched capture job");
+	let mut job = app.thumbs.job.take().expect("matched capture job");
 	let tab = job.tab;
 	if shot.status() == SnapshotStatus::Ready
 		&& peek::resting(app)
 		&& job.geometry == app.thumbs.geometry
 		&& let Some(f) = app.thumbs.frames.iter_mut().find(|f| f.tab == tab)
 	{
-		f.image = Some(Image::Scene(shot));
+		let panes = std::mem::take(&mut job.panes);
+		f.image = Some(Image::Scene(Rc::new(Capture { shot, size: job.size, panes })));
 		f.stamp = job.stamp;
 		f.geometry = job.geometry;
 		f.taken = app.ui.now;

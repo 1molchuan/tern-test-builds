@@ -23,14 +23,14 @@ fn current(session: &mut Session<Tern>) -> String {
 		.expect("a current session")
 }
 
-/// The open Mission Control's selected card's title.
-fn selected_card(session: &mut Session<Tern>) -> String {
+/// The tab of the open Mission Control's selected block.
+fn selected_tab(session: &mut Session<Tern>) -> String {
 	let state = run(session, "state").expect("state replies");
 	let peek = &state["peek"];
 	let at = peek["selected"].as_u64().expect("a selection");
-	peek["grid"][usize::try_from(at).expect("an index")]
+	peek["blocks"][usize::try_from(at).expect("an index")]["tab"]
 		.as_str()
-		.expect("a card title")
+		.expect("a tab title")
 		.to_owned()
 }
 
@@ -61,7 +61,7 @@ fn stay_keeps_the_session_for_single_presses_and_switch_switches() {
 		run(&mut session, line);
 	}
 	let away = "\".tn-vt [aria-label=away]\"";
-	let card = "\".tp-card[aria-label=away]\"";
+	let block = "\".tp-tab[aria-label=away] .tp-blk\"";
 
 	// Stay: a press on the other session's row keeps this one; a double
 	// click switches.
@@ -71,15 +71,15 @@ fn stay_keeps_the_session_for_single_presses_and_switch_switches() {
 	run(&mut session, &format!("dblclick {away}"));
 	assert_eq!(current(&mut session), "side", "a double click switches");
 
-	// Mission Control: a click only selects the other session's card, ⏎
+	// Mission Control: a click only selects the other session's block, ⏎
 	// opens it.
 	run(&mut session, "session switch \"main\"");
 	run(&mut session, "peek mission");
-	run(&mut session, &format!("click {card}"));
-	assert_eq!(current(&mut session), "main", "a card click stays");
-	assert_eq!(selected_card(&mut session), "away", "the clicked card is selected");
+	run(&mut session, &format!("click {block}"));
+	assert_eq!(current(&mut session), "main", "a block click stays");
+	assert_eq!(selected_tab(&mut session), "away", "the clicked block is selected");
 	run(&mut session, "key Enter");
-	assert_eq!(current(&mut session), "side", "⏎ opens the selected card");
+	assert_eq!(current(&mut session), "side", "⏎ opens the selected block");
 
 	// Switch, the default: one press switches, in the list and in Mission
 	// Control.
@@ -89,6 +89,6 @@ fn stay_keeps_the_session_for_single_presses_and_switch_switches() {
 	assert_eq!(current(&mut session), "side");
 	run(&mut session, "session switch \"main\"");
 	run(&mut session, "peek mission");
-	run(&mut session, &format!("click {card}"));
+	run(&mut session, &format!("click {block}"));
 	assert_eq!(current(&mut session), "side");
 }

@@ -19,6 +19,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- **Mission Control shows blocks**: each tab is laid out as its blocks pulled apart, each with its own title; click one or press ⏎ to switch to its tab with that block focused, even one hidden by zoom. Arrow keys move between blocks
 - Parked panes: the pile grows with the window on large displays
 - Programs that print a lot of text finish sooner: plain text comes in about 1.5× faster, CJK and other wide text about 1.3× faster, and accented text about 1.2× faster
 

@@ -1,5 +1,6 @@
-# Mission Control: every tab of every session in a grid, grouped by session (the
-# current one first), all live; the selection moves with the arrows.
+# Mission Control: every tab of every session laid out as its blocks pulled apart,
+# grouped by session (the current one first), all live; the selection moves from
+# block to block with the arrows.
 ready
 run "ls -G"
 tab new

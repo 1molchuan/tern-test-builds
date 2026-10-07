@@ -1034,7 +1034,7 @@ pub enum CrossSessionClick {
 	#[op("switch")]
 	Switch,
 	/// The current session stays: the press only points at the tab (the
-	/// list's row flashes; Mission Control selects the card).
+	/// list's row flashes; Mission Control selects the block).
 	#[op("stay")]
 	Stay,
 }

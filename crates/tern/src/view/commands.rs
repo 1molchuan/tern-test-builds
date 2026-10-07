@@ -249,7 +249,7 @@ pub enum Command {
 	ClearInbox,
 	/// Peek at the current session's tabs (or back).
 	Peek,
-	/// Mission Control: every tab of every session (or back).
+	/// Mission Control: every block of every tab of every session (or back).
 	MissionControl,
 	/// Park the focused pane in the session's deck (`super::park`).
 	ParkPane,

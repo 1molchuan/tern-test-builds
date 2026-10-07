@@ -482,7 +482,8 @@ html.lay-studio {
 	.pop .mi.sel,
 	.tn-hd-foot .btn:not(.quiet),
 	.tn-hd-foot .btn:not(.quiet):hover,
-	.tp-card.sel .tp-label {
+	.tp-card.sel .tp-label,
+	.tp-blk.sel .tp-bh {
 		color: var(--t1);
 		background-color: var(--l2);
 		background-image: linear-gradient(
@@ -511,13 +512,16 @@ html.lay-studio {
 	.tn-hd-peer {
 		border-radius: 10px;
 	}
-	/* peek: the selected tab's label is the pill, its thumbnail ringed quietly */
+	/* peek: the selected tab's label is the pill, its thumbnail ringed
+	   quietly; a selected block's title row is tinted the same way */
 	.tp-label {
 		padding: 0 8px;
 		border-radius: 999px;
 	}
 	.tp-card.sel .tp-thumb,
-	.tp-card.sel:hover .tp-thumb {
+	.tp-card.sel:hover .tp-thumb,
+	.tp-blk.sel,
+	.tp-blk.sel:hover {
 		box-shadow:
 			0 0 0 1px var(--l3),
 			0 0 0 4px rgb(from var(--tv-sel-a) r g b/18%),
