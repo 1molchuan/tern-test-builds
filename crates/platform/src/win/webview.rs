@@ -640,15 +640,17 @@ fn place(entry: &mut Entry, scale: f64) {
 	};
 	if let Some(controller) = &entry.controller {
 		// A uniformly scaled page is a page zoom: WebView2 keeps the layout
-		// viewport at the bounds over the zoom and maps input itself. Set
-		// only when it changes (each change re-renders the page).
+		// viewport at the bounds over the zoom and maps input itself, so the
+		// scale and the page's own zoom multiply. Set only when it changes
+		// (each change re-renders the page).
+		let want = look.zoom * look.page_zoom;
 		let mut current = 1.0;
 		// SAFETY: a live controller on its own thread.
 		unsafe {
 			let _ = controller.SetBounds(page);
 			let _ = controller.ZoomFactor(&mut current);
-			if (current - look.zoom).abs() > 1e-6 {
-				let _ = controller.SetZoomFactor(look.zoom);
+			if (current - want).abs() > 1e-6 {
+				let _ = controller.SetZoomFactor(want);
 			}
 		}
 	}

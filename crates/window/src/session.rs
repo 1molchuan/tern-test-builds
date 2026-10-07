@@ -2410,6 +2410,7 @@ mod tests {
 				"scrollbars": true,
 				"transform": null,
 				"zoom": 1.0,
+				"pageZoom": 1.0,
 				"tilted": false,
 				"holes": [],
 				"frozen": false,

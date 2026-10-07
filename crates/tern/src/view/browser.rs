@@ -9,7 +9,8 @@
 //! draw a still of its page, `peek`); the focused block's page has keyboard
 //! focus unless its address field holds it; clicking the page focuses the
 //! block; ⌘L focuses the address field; a page asking for a new window gets
-//! a browser block beside.
+//! a browser block beside. The page zooms with the font size (⌘+ ⌘−) as
+//! everything in panes does ([`super::zoom`]), a browser's page zoom.
 //!
 //! The `browser` world commands open blocks and focus the address field;
 //! what a web view would report is the scenario's `webview` (`webview
@@ -216,11 +217,13 @@ const fn git_covers(_app: &Tern) -> bool {
 /// Every one (browser pages, files in the platform's reader, notebooks'
 /// interactive outputs) hides while an overlay covers the stage. Keyboard
 /// focus goes to the focused browser block's page unless its address field
-/// holds it, else back to the document.
+/// holds it, else back to the document. Browser pages zoom by the font
+/// size's `--tn-zoom`.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("browser_sync").entered();
 	let covered = covered(app);
 	let focus = app.session.focus_id();
+	let zoom = super::zoom::factor(app);
 	let Tern { ui, stage, .. } = app;
 	let root = stage.root();
 	for i in 0..ui.web_slots().len() {
@@ -232,6 +235,7 @@ pub fn sync(app: &mut Tern) {
 	for (id, view) in stage.webs() {
 		let want = !covered && focus == Some(id) && ui.focused() != Some(view.field());
 		ui.web_focus(view.page(), want);
+		ui.set_web_page_zoom(view.page(), zoom);
 	}
 	// File blocks showing a PDF, video or audio in the platform's reader:
 	// keys go to the page while the block has focus and no field of the
@@ -275,5 +279,31 @@ impl Script {
 			},
 		}
 		Ok(Settle::After(SETTLED_MS))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{session::Session, settings::Settings};
+
+	#[test]
+	fn the_font_size_keys_zoom_the_focused_browser_page() {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		let id = app.session.new_browser_tab("https://example.com/");
+		app.render();
+		let zoom = |app: &mut Tern| {
+			sync(app);
+			let page = app.stage.web(id).expect("the block's view").page();
+			app.ui.web_slot(page).expect("its web view").page_zoom
+		};
+		let before = zoom(&mut app);
+		Command::FontUp.run(&mut app);
+		let after = zoom(&mut app);
+		assert!(after > before, "⌘+ zooms the page ({before} → {after})");
+		assert_eq!(after, super::super::zoom::factor(&app), "as the window's chrome");
+		Command::FontReset.run(&mut app);
+		assert_eq!(zoom(&mut app), 1.0, "⌘0 sets it back");
 	}
 }

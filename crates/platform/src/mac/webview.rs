@@ -788,6 +788,12 @@ impl Entry {
 			self.install_scripts();
 			self.web.show_scrollbars(look.scrollbars);
 		}
+		// SAFETY: plain property accesses on the main thread.
+		unsafe {
+			if (self.web.pageZoom() - look.page_zoom).abs() > 1e-6 {
+				self.web.setPageZoom(look.page_zoom);
+			}
+		}
 		let uneven = even.is_none().then_some(radius);
 		let size = self.web.frame().size;
 		drop(look);

@@ -116,7 +116,9 @@ pub fn create(shared: &Shared, url: &str, rect: Rect) -> WebViewId {
 /// Positions `frame` over the canvas: at its rectangle (zoomed: laid out at
 /// the page's box, scaled from its top-left; the mask's `100% 100%` size
 /// follows), or (transformed) at the canvas origin, its box's size, mapped
-/// by its matrix.
+/// by its matrix. A page zoom lays the frame out at that box over it,
+/// scaled up by it ([`restyle`]): the embedding page cannot zoom a
+/// cross-origin document itself.
 fn place(shared: &Shared, frame: &Frame) {
 	let origin = shared.canvas_origin();
 	let r = frame.rect;
@@ -128,6 +130,8 @@ fn place(shared: &Shared, frame: &Frame) {
 		None => ((origin.x + r.x, origin.y + r.y), (r.width, r.height)),
 		Some(_) => ((origin.x, origin.y), page),
 	};
+	let page_zoom = page_zoom(look);
+	let size = (size.0 / page_zoom, size.1 / page_zoom);
 	let _ = style.set_property("left", &format!("{}px", at.0));
 	let _ = style.set_property("top", &format!("{}px", at.1));
 	let _ = style.set_property("width", &format!("{}px", size.0.max(0.0)));
@@ -227,10 +231,12 @@ fn restyle(frame: &Frame) {
 	let _ = style.set_property("border-radius", &format!("{tl}px {tr}px {br}px {bl}px"));
 	let _ = style.set_property("opacity", &look.alpha.clamp(0.0, 1.0).to_string());
 	let _ = style.set_property("pointer-events", if look.interactive { "auto" } else { "none" });
+	let page_zoom = page_zoom(look);
 	match &look.transform {
-		None if (look.zoom - 1.0).abs() > 1e-6 => {
+		None if (look.zoom * page_zoom - 1.0).abs() > 1e-6 => {
 			let _ = style.set_property("transform-origin", "0 0");
-			let _ = style.set_property("transform", &format!("scale({})", look.zoom));
+			let scale = look.zoom * page_zoom;
+			let _ = style.set_property("transform", &format!("scale({scale})"));
 		},
 		None => {
 			let _ = style.remove_property("transform");
@@ -240,10 +246,19 @@ fn restyle(frame: &Frame) {
 			for (i, v) in m.iter().enumerate() {
 				let _ = write!(matrix, "{}{v}", if i == 0 { "" } else { "," });
 			}
-			matrix.push(')');
+			let _ = write!(matrix, ") scale({page_zoom})");
 			let _ = style.set_property("transform-origin", "0 0");
 			let _ = style.set_property("transform", &matrix);
 		},
+	}
+}
+
+/// `look`'s page zoom (1 when unset or not positive).
+fn page_zoom(look: &WebViewLook) -> f64 {
+	if look.page_zoom > 0.0 {
+		look.page_zoom
+	} else {
+		1.0
 	}
 }
 

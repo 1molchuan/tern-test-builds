@@ -9,7 +9,8 @@
 //! app hides it ([`Document::set_web_hidden`]: its overlays cover the area,
 //! since the page draws above everything the document draws), loading the
 //! slot's address when it changes, passing on history commands
-//! ([`Document::web_nav`]) and keyboard focus ([`Document::web_focus`]), and
+//! ([`Document::web_nav`]) and keyboard focus ([`Document::web_focus`]),
+//! zooming the page as the app asks ([`Document::set_web_page_zoom`]), and
 //! gone with the slot ([`Document::unembed_web`], or removing the element).
 //!
 //! What the page reports reaches the element as [`EventKind::WebView`]
@@ -115,6 +116,11 @@ pub struct WebLayer {
 	/// drawn `zoom` times as large at `rect` (never reflowed, still
 	/// interactive).
 	pub zoom:        f32,
+	/// The page zoom ([`Document::set_web_page_zoom`]; 1: none): the page
+	/// lays out at `size` over it and draws its content that many times
+	/// larger (reflowed, as a browser's ⌘+ does), then shows at `zoom` or
+	/// through `transform` as any page does.
+	pub page_zoom:   f32,
 	/// `border-radius` per corner (top-left, top-right, bottom-right,
 	/// bottom-left), in the element's own box (before `transform`).
 	pub radius:      [f32; 4],
@@ -155,43 +161,45 @@ pub struct WebHole {
 
 /// One element's web view: what the document wants it to show and what it
 /// reported last.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WebSlot {
 	/// The element whose box the page fills.
-	pub node:     NodeId,
+	pub node:      NodeId,
 	/// The address the page shows or is to load (empty: nothing yet, no web
 	/// view).
-	pub url:      String,
+	pub url:       String,
 	/// The title the page reported last.
-	pub title:    String,
+	pub title:     String,
 	/// The app hides the page ([`Document::set_web_hidden`]).
-	pub hidden:   bool,
+	pub hidden:    bool,
 	/// The document draws a still of the page in its place
 	/// ([`Document::set_web_frozen`]): the native view does not show.
-	pub frozen:   bool,
+	pub frozen:    bool,
 	/// The driver shows a still of the page in its place because the host
 	/// cannot show the native view as the element shows (transformed, where
 	/// web views cannot be): it hides the view and delivers fresh stills
 	/// ([`WebEvent::Snapshot`]) while this lasts.
-	pub stand_in: bool,
+	pub stand_in:  bool,
 	/// The latest still of the page ([`WebEvent::Snapshot`]): its image and
 	/// device pixel size. The slot owns it: the next still, removing the
 	/// slot or [`Document::release_web_still`] removes the image.
-	pub still:    Option<(ImageKey, [u32; 2])>,
+	pub still:     Option<(ImageKey, [u32; 2])>,
 	/// The page has keyboard focus: as last asked
 	/// ([`Document::web_focus`]) or reported ([`WebEvent::Focus`]).
-	pub focused:  bool,
+	pub focused:   bool,
 	/// The website data store the page keeps its cookies and storage in
 	/// ([`Document::set_web_profile`]; `None`: the app's default one).
-	pub profile:  Option<String>,
+	pub profile:   Option<String>,
+	/// The page zoom asked for ([`Document::set_web_page_zoom`]; 1: none).
+	pub page_zoom: f32,
 	/// `url` changed since the driver last took the slot's requests.
-	load:         bool,
+	load:          bool,
 	/// History and loading commands for the driver.
-	navs:         Vec<WebNav>,
+	navs:          Vec<WebNav>,
 	/// A keyboard focus change for the driver.
-	focus:        Option<bool>,
+	focus:         Option<bool>,
 	/// A still was asked for and not taken by the driver yet.
-	snapshot:     bool,
+	snapshot:      bool,
 }
 
 /// What a driver owes a slot's web view ([`Document::take_web_requests`]).
@@ -231,6 +239,19 @@ impl Document {
 		}
 	}
 
+	/// Zooms element `node`'s page by `zoom` (positive; 1: none) as a
+	/// browser's page zoom does: it lays out at its box over `zoom`, its text
+	/// and images that many times larger ([`WebLayer::page_zoom`]). Ignored
+	/// without a web view.
+	pub fn set_web_page_zoom(&mut self, node: NodeId, zoom: f32) {
+		if let Some(slot) = self.web_slot_mut(node)
+			&& slot.page_zoom != zoom
+		{
+			slot.page_zoom = zoom;
+			self.mark_paint(node);
+		}
+	}
+
 	/// Element `node`'s web view slot, made (without an address) when it has
 	/// none.
 	fn web_slot_or_new(&mut self, node: NodeId) -> &mut WebSlot {
@@ -247,6 +268,7 @@ impl Document {
 				still: None,
 				focused: false,
 				profile: None,
+				page_zoom: 1.0,
 				load: false,
 				navs: Vec::new(),
 				focus: None,

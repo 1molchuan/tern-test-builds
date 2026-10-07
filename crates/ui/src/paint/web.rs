@@ -119,6 +119,7 @@ fn fill(
 			continue;
 		}
 		let slot = doc.web.iter().find(|s| s.node == node);
+		let page_zoom = slot.map_or(1.0, |s| s.page_zoom);
 		let placed = slot.is_some_and(|s| !s.hidden) && doc.is_attached(node);
 		let frozen = slot.is_some_and(|s| s.frozen);
 		let style = &doc.node(node).style.computed;
@@ -150,6 +151,7 @@ fn fill(
 			size: [n.layout.width, n.layout.height],
 			transform,
 			zoom,
+			page_zoom,
 			radius: radius(doc, node),
 			clip: cut.map(xywh),
 			alpha: alpha(doc, node),
@@ -170,6 +172,7 @@ const fn hidden(node: NodeId) -> WebLayer {
 		size: [0.0; 2],
 		transform: None,
 		zoom: 1.0,
+		page_zoom: 1.0,
 		radius: [0.0; 4],
 		clip: None,
 		alpha: 1.0,

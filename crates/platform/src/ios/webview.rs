@@ -550,6 +550,14 @@ impl Entry {
 			self.bars.set(look.scrollbars);
 			self.web.show_scrollbars(look.scrollbars);
 		}
+		// SAFETY: `pageZoom` is a CGFloat property (iOS 14+), accessed on the
+		// main thread.
+		unsafe {
+			let current: f64 = msg_send![&*self.web, pageZoom];
+			if (current - look.page_zoom).abs() > 1e-6 {
+				let _: () = msg_send![&*self.web, setPageZoom: look.page_zoom];
+			}
+		}
 		let uneven = even.is_none().then_some(radius);
 		drop(look);
 		let tilt = layer_of(&self.tilt);

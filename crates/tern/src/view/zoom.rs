@@ -10,7 +10,8 @@
 //! ([`sync`]), so a sheet's px read as drawn at the default size. Surfaces
 //! (`stencil_surface::View`) zoom their regions by the same ratio (their
 //! sheets are drawn for the same default), so equal px read equal in a
-//! surface and in a block beside it. A notebook's cells follow the
+//! surface and in a block beside it. Browser blocks' pages take the same
+//! ratio as a page zoom (`browser::sync`). A notebook's cells follow the
 //! notebook's text size instead (`--nb-zoom`: the font size until ⌘+ ⌘−
 //! change it in that block). Dims and backdrops, dragged widths (the
 //! Files pane, the settings sheet) and live thumbnails stay window px.

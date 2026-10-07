@@ -693,7 +693,8 @@ html.tn-status .tn-head .tn-git {
 
 /* ---------- browser blocks: the kit toolbar and its loading bar under it
    follow the font size; the page area (where the window's web view sits)
-   takes the rest */
+   takes the rest, its page zoomed by the font size as a page zoom
+   (view/browser.rs), never by CSS zoom */
 .tn-pane .kit-web-bar,
 .tn-pane .kit-web-prog {
 	zoom: var(--tn-zoom, 1);

@@ -503,6 +503,7 @@ pub fn webviews_json(doc: &mut Document) -> Json {
 				"scrollbars": shown.map(|l| l.scrollbars),
 				"transform": shown.and_then(|l| l.transform).map(|m| m.to_vec()),
 				"zoom": shown.map(|l| l.zoom),
+				"pageZoom": shown.map(|l| l.page_zoom),
 				"tilted": tilted,
 				"holes": shown.map_or_else(Vec::new, |l| {
 					holes[l.holes.clone()]

@@ -63,6 +63,8 @@ pub struct WebLook {
 	pub transform:   Option<[f32; 16]>,
 	/// Its uniform scale without a `transform`.
 	pub zoom:        f32,
+	/// Its page zoom.
+	pub page_zoom:   f32,
 	/// Corner radii (top-left, top-right, bottom-right, bottom-left).
 	pub radius:      [f32; 4],
 	/// What the ancestors' overflow clips leave showing.
@@ -86,6 +88,7 @@ impl WebLook {
 			&& self.size == layer.size
 			&& self.transform == layer.transform
 			&& self.zoom == layer.zoom
+			&& self.page_zoom == layer.page_zoom
 			&& self.radius == layer.radius
 			&& self.clip == layer.clip
 			&& self.alpha == layer.alpha
@@ -101,6 +104,7 @@ impl WebLook {
 		self.size = layer.size;
 		self.transform = layer.transform;
 		self.zoom = layer.zoom;
+		self.page_zoom = layer.page_zoom;
 		self.radius = layer.radius;
 		self.clip = layer.clip;
 		self.alpha = layer.alpha;
@@ -116,6 +120,7 @@ impl WebLook {
 		self.size != other.size
 			|| self.transform != other.transform
 			|| self.zoom != other.zoom
+			|| self.page_zoom != other.page_zoom
 			|| self.radius != other.radius
 			|| self.clip != other.clip
 			|| self.alpha != other.alpha
@@ -271,6 +276,7 @@ impl WebViews {
 						size: [rect[2], rect[3]],
 						transform: None,
 						zoom: 1.0,
+						page_zoom: 1.0,
 						radius: [0.0; 4],
 						clip: None,
 						alpha: 1.0,
@@ -458,6 +464,7 @@ fn host_look(look: &WebLook, out: &mut WebViewLook) {
 	out.size = Size { width: f(look.size[0]), height: f(look.size[1]) };
 	out.transform = look.transform.map(|m| m.map(f));
 	out.zoom = f(look.zoom);
+	out.page_zoom = f(look.page_zoom);
 	out.clip = look.clip.map(host_rect);
 	out.alpha = f(look.alpha);
 	out.interactive = look.interactive;

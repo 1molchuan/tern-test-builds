@@ -869,20 +869,30 @@ fn sink(web: &Rc<Web>) -> Sink {
 }
 
 /// Lays `web`'s page out for its rectangle, look and `win`'s scale: at the
-/// look's page box (else the rectangle over its zoom), drawn at the window's
-/// scale times the zoom.
+/// look's page box (else the rectangle over its zoom) over its page zoom,
+/// drawn at the window's scale times both zooms.
 fn relayout(win: &Win, web: &Web) {
 	let (rect, look) = {
 		let present = web.present.borrow();
 		(present.page(), present.look().clone())
 	};
 	let zoom = if look.zoom > 0.0 { look.zoom } else { 1.0 };
+	let page_zoom = if look.page_zoom > 0.0 {
+		look.page_zoom
+	} else {
+		1.0
+	};
 	let (css_w, css_h) = if look.size.width > 0.0 && look.size.height > 0.0 {
 		(look.size.width, look.size.height)
 	} else {
 		(rect.width / zoom, rect.height / zoom)
 	};
-	let layout = (css_w.round().max(1.0) as u32, css_h.round().max(1.0) as u32, win.scale() * zoom);
+	let (css_w, css_h) = (css_w / page_zoom, css_h / page_zoom);
+	let layout = (
+		css_w.round().max(1.0) as u32,
+		css_h.round().max(1.0) as u32,
+		win.scale() * zoom * page_zoom,
+	);
 	if web.layout.replace(layout) != layout {
 		web.with_page(|page| page.resize(layout.0, layout.1, layout.2));
 	}

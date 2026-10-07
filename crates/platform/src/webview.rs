@@ -140,6 +140,10 @@ pub struct WebViewLook {
 	/// the app gives (a scaled-down page keeps its layout, text sizes
 	/// included, and stays interactive).
 	pub zoom:        f64,
+	/// The page zoom (1: none), as a browser's ⌘+ zooms: the page lays out
+	/// at `size` over it, its text and images that many times larger
+	/// (reflowed), then shows at `zoom` or through `transform`.
+	pub page_zoom:   f64,
 	/// The part of the view's rectangle that shows (the ancestors'
 	/// overflow clip); `None`: all of it.
 	pub clip:        Option<Rect>,
@@ -166,6 +170,7 @@ impl Default for WebViewLook {
 			size:        crate::Size::default(),
 			transform:   None,
 			zoom:        1.0,
+			page_zoom:   1.0,
 			clip:        None,
 			alpha:       1.0,
 			interactive: true,
