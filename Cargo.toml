@@ -823,6 +823,12 @@ rustflags = ["-Clto=off"]
 opt-level = 1
 rustflags = ["-Clto=off"]
 
+# stencil-macros builds as a member (opt-level 1) and as stencil-ui's and
+# stencil-window's proc-macro (build-override, opt-level 0); naming it gives
+# both one build, the one `cargo build -p` already makes.
+[profile.dev.package.stencil-macros]
+opt-level = 0
+
 # Thin LTO over 16 codegen units: LLVM optimizes the units in parallel and
 # ThinLTO still inlines across them and across crates. One unit would leave
 # ThinLTO only crate boundaries to work on and serialize the largest crate
@@ -839,6 +845,12 @@ strip = "debuginfo"
 # .cargo/config.toml.
 [profile.release.package."*"]
 opt-level = 3
+codegen-units = 16
+# Like `[profile.dev.package.stencil-macros]`: one build for the member and
+# the proc-macro (`cargo build --workspace --release`), which differ in
+# codegen-units too (`package."*"`'s 16 does not reach members).
+[profile.release.package.stencil-macros]
+opt-level = 0
 codegen-units = 16
 
 # What CI ships (tools/build/package-tern.sh): `release` with panic and
