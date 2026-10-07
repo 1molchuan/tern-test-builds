@@ -1433,7 +1433,7 @@ impl Session {
 		let unreachable = !here && daemon.is_none();
 		let name = self.host(host).map(|h| h.name.clone()).unwrap_or_default();
 		// The shell setting names a program on this machine.
-		let program = self.settings.shell_program().to_owned();
+		let program = self.settings.shell_program();
 		let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) else {
 			return;
 		};

@@ -1219,7 +1219,7 @@ pub struct Settings {
 	/// Console.
 	pub surface_chat:            Chat,
 	/// The shell local blocks run as a login shell (`fish`,
-	/// `/opt/homebrew/bin/nu`), with the flags it takes
+	/// `/opt/homebrew/bin/nu`, `~/.local/bin/nu`), with the flags it takes
 	/// ([`crate::profile::login_args`]); empty: the baked one
 	/// ([`crate::profile::shell`]).
 	pub shell:                   String,
@@ -1614,12 +1614,22 @@ impl Settings {
 			.unwrap_or_else(|| Headings::of(self.surface_chat))
 	}
 
-	/// The program local blocks run: [`Settings::shell`], else the baked
-	/// login shell.
-	pub fn shell_program(&self) -> &str {
-		match self.shell.trim() {
-			"" => crate::profile::shell(),
-			shell => shell,
+	/// The program local blocks run: [`Settings::shell`] with a leading `~/`
+	/// as this user's home, else the baked login shell.
+	pub fn shell_program(&self) -> String {
+		let shell = self.shell.trim();
+		if shell.is_empty() {
+			return crate::profile::shell().to_owned();
+		}
+		match shell
+			.strip_prefix('~')
+			.and_then(|rest| rest.strip_prefix(std::path::is_separator))
+		{
+			Some(rest) => crate::session::home_dir()
+				.join(rest)
+				.to_string_lossy()
+				.into_owned(),
+			None => shell.to_owned(),
 		}
 	}
 
@@ -2110,5 +2120,15 @@ mod tests {
 			assert_eq!(loaded.adjust_cell_height, CellAdjust::default(), "{bad}");
 			assert_eq!(loaded.font_size, 15, "{bad}");
 		}
+	}
+
+	#[test]
+	fn the_shell_setting_starts_from_home_after_a_tilde() {
+		let program = |shell: &str| Settings { shell: shell.to_owned(), ..Settings::default() };
+		let nu = crate::session::home_dir().join(".local/bin/nu");
+		assert_eq!(program(" ~/.local/bin/nu ").shell_program(), nu.to_string_lossy());
+		assert_eq!(program("/opt/homebrew/bin/nu").shell_program(), "/opt/homebrew/bin/nu");
+		assert_eq!(program("~nu").shell_program(), "~nu", "another user's home is not ours");
+		assert_eq!(program("").shell_program(), crate::profile::shell());
 	}
 }
