@@ -155,7 +155,7 @@ existing scroll without pinning a particular line. Colors in `decor`,
 | `anchor` | number (UTF-16) or nil | nil | Selection anchor; the selection is `anchor`..`cursor` in either order; none when equal or nil |
 | `decor` | `{ {from, to, s, fx?} }` | `{}` | Decorations: UTF-16 range `from`..`to` styled with span tokens `s` (space-separated, see [Text](text.md)); `fx` a span effect (`shimmer`, `pulse`). Empty ranges are ignored; overlapping entries combine tokens in order. `typo` marks a misspelling |
 | `ghost` | string | `""` | Inline completion suffix drawn dim right after the caret |
-| `placeholder` | string | `""` | Dim text shown while `text` is empty (and no `ghost`); also `aria-placeholder` |
+| `placeholder` | string or spans | `""` | Dim text shown while `text` is empty (and no `ghost`); span tokens style it (`em` for italics). Its plain text is also `aria-placeholder` |
 | `prompt` | spans | none | Spans before the first line (`> `, a shell prompt) |
 | `mode` | string | none | A vim mode label: shows it in a mode chip (`title` `Mode: <label>`) and sets `data-mode` (lowercased) on the field and the chip; turns native editing off. The chip is a neutral pill; an `insert` chip is tinted accent. The caret keeps its beam in every mode |
 | `lang` | string | none | The text is code in this language: highlighted unless `highlight` is false, `.code` |

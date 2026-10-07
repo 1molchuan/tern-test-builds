@@ -271,8 +271,8 @@ struct Drawn {
 	pieces:      Vec<Piece>,
 	/// Ghost suffix at the caret.
 	ghost:       String,
-	/// Placeholder (shown when the text is empty).
-	placeholder: String,
+	/// Placeholder spans (shown when the text is empty).
+	placeholder: Vec<Span>,
 	/// Prompt spans.
 	prompt:      Vec<Span>,
 	/// Highlighted token runs (byte ranges of `text`), when it is code.
@@ -524,7 +524,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let p = Props(node.props());
 	let text = node.text();
 	let readonly = p.flag("readonly");
-	let placeholder = p.str("placeholder").unwrap_or_default();
+	let placeholder = p.text("placeholder");
+	let placeholder_text = text::plain(&placeholder);
 	ui.toggle_class(el, "focused", focused);
 	ui.toggle_class(el, "readonly", readonly);
 	ui.toggle_class(el, "empty", text.is_empty());
@@ -535,21 +536,21 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	} else {
 		ui.remove_attr(el, "aria-readonly");
 	}
-	if placeholder.is_empty() {
-		ui.remove_attr(el, "aria-placeholder");
-	} else {
-		ui.set_attr(el, "aria-placeholder", placeholder.to_owned());
-	}
 	// A name when the program sends no `aria`: the composer's placeholder is
 	// a rotating tip, so the editor is the message box; an input is named by
 	// its placeholder ("Summary"), else it is a picker's filter field.
 	if p.str("aria").is_none() {
-		let name = match (multi, placeholder) {
+		let name = match (multi, placeholder_text.as_str()) {
 			(true, _) => "Message",
 			(false, "") => "Search",
 			(false, ph) => ph,
 		};
 		ui.set_attr(el, "aria-label", name.to_owned());
+	}
+	if placeholder_text.is_empty() {
+		ui.remove_attr(el, "aria-placeholder");
+	} else {
+		ui.set_attr(el, "aria-placeholder", placeholder_text);
 	}
 	let cursor = p.count("cursor").unwrap_or(usize::MAX);
 	let anchor = p.count("anchor");
@@ -594,7 +595,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		text: text.to_owned(),
 		pieces: pieces(text, cursor, anchor, &ed.decor),
 		ghost: p.str("ghost").unwrap_or_default().to_owned(),
-		placeholder: placeholder.to_owned(),
+		placeholder,
 		prompt: p.text("prompt"),
 		syntax: ed.syntax(),
 		md: ed.md(text),
@@ -1106,10 +1107,10 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 					ui.add_class(ghost, "sf-ed-ghost");
 					ui.append_text(ghost, &d.ghost);
 					ui.append(flow, ghost);
-				} else if d.text.is_empty() && !d.placeholder.is_empty() {
+				} else if d.text.is_empty() && d.placeholder.iter().any(|s| !s.t.is_empty()) {
 					let ph = ui.create(Tag::Span);
 					ui.add_class(ph, "sf-ed-ph");
-					ui.append_text(ph, &d.placeholder);
+					text::append(ui, ph, &d.placeholder);
 					ui.append(flow, ph);
 				}
 			},

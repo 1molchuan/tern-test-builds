@@ -1711,6 +1711,22 @@ fn arrows_move_between_the_lines_the_text_is_drawn_on() {
 }
 
 #[test]
+fn a_placeholder_given_as_spans_draws_their_styles_and_reads_as_plain_text() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "ed", "k": "editor", "p": {"text": "", "cursor": 0,
+			"placeholder": [{"t": "\"Fix login\"", "s": "em"}]}},
+	]}]]));
+	pane.sync(None);
+	let ui = &pane.app.ui;
+	let ed = pane.el("ed").expect("editor drawn");
+	let aria = ui.attr(ed, "aria-placeholder").and_then(|v| v.text());
+	assert_eq!(aria.as_deref(), Some("\"Fix login\""));
+	let em = ui.query_all(".sf-ed-ph .sf-t-em").expect("selector");
+	assert_eq!(em.iter().map(|&n| ui.text_content(n)).collect::<Vec<_>>(), ["\"Fix login\""]);
+}
+
+#[test]
 fn an_ime_composition_draws_at_the_focused_editors_caret() {
 	use stencil_ui::input::Preedit;
 	let mut pane = Pane::new();

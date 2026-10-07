@@ -29,6 +29,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp: Source on an SVG, 3D or mermaid figure shows the code it was drawn from in its place; press it again for the drawing
 - Plugins: `tern.secrets` keeps a window plugin's API keys and tokens in the system keychain, where other plugins and Carly's Lua can't read them
 - Plugins: `tern.base64` encodes and decodes base64, URL-safe included, in plugins and Carly's Lua
+- Plugins: editor and input placeholders take styled spans, such as `em` for italics (Go SDK: `ui.Field.Placeholder` is now `ui.Rich`, so a plain string becomes `ui.T("…")`)
 
 ### Changed
 
