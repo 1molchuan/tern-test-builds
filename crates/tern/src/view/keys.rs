@@ -80,8 +80,8 @@
 //! | ↵ | restart an exited pane's shell |
 //! | ⇧⌘I | needs-attention inbox (↑↓ select, ↵ go to the pane, ⌫ dismiss, ⌘⌫ clear all, Esc close) |
 //! | ⌃⌥↓ / ⌃⌥↑ | tab peek / Mission Control, or back (open: ←→↑↓ select, ↵ open, ⇧F10 tab menu, Esc close) |
-//! | ⌃⇧↓ (PCs: Ctrl+Alt+Shift+J) | park the focused pane in the session's deck (`park`; text views and notebooks keep the chord: the palette's Park pane) |
-//! | ⌃⇧↑ (PCs: Ctrl+Alt+Shift+U) | the parked panes' hand, its first card lifted; again: deal the lifted card into the current tab (open: ←→ pick, ↵ deal, ⌫ close the pane, Esc or ⌃⇧↓ back) |
+//! | ⌃⇧↓ (PCs: Ctrl+Shift+↓) | park the focused pane in the session's deck (`park`; text views and notebooks keep the chord: the palette's Park pane) |
+//! | ⌃⇧↑ (PCs: Ctrl+Shift+↑) | the parked panes' hand, its first card lifted; again: deal the lifted card into the current tab (open: ←→ pick, ↵ deal, ⌫ close the pane, Esc or ⌃⇧↓ back) |
 //! | ⇧⌘S | horizontal ↔ vertical tabs |
 //! | ⌘B (PCs: Ctrl+Alt+Shift+\\) | hide the vertical tab column to a strip at the window's edge, or show it again (`sidebar`; ⌘B is a new branch in a git block, bold in a Markdown view or a SQLite sheet) |
 //! | ⌃⇧⇥ | show the previous tab (the last one shown; again: back) |

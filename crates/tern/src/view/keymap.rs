@@ -576,8 +576,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("alt+cmd+down", "focus_pane:down"),
 	("pc:ctrl+shift+right", "next_tab"),
 	("pc:ctrl+shift+left", "previous_tab"),
-	("pc:ctrl+shift+up", "scroll_line_up"),
-	("pc:ctrl+shift+down", "scroll_line_down"),
 	("apple:ctrl+cmd+left", "resize_split:left"),
 	("apple:ctrl+cmd+right", "resize_split:right"),
 	("apple:ctrl+cmd+up", "resize_split:up"),
@@ -660,11 +658,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+shift+tab", "show_previous_tab"),
 	("ctrl+alt+down", "peek"),
 	("ctrl+alt+up", "mission_control"),
-	// PCs keep Ctrl+Shift+↑↓ scrolling a line.
+	// Ctrl+Shift+↑↓ on every keyboard (on PCs they used to scroll a line).
 	("apple:ctrl+shift+down", "park_pane"),
-	("pc:ctrl+alt+shift+j", "park_pane"),
+	("pc:ctrl+shift+down", "park_pane"),
 	("apple:ctrl+shift+up", "parked_panes"),
-	("pc:ctrl+alt+shift+u", "parked_panes"),
+	("pc:ctrl+shift+up", "parked_panes"),
 	// Ctrl+Shift+C and Ctrl+Shift+V copy and paste where text is edited too
 	// (editors, text fields), so a terminal's keys never run anything else
 	// there.
@@ -1824,7 +1822,8 @@ mod tests {
 		assert_eq!(cs(Key::Char('0')), Some(Action::Tab(9)));
 		assert_eq!(cs(Key::Enter), run(Command::SplitRight));
 		assert_eq!(cs(Key::Char('p')), Some(Action::Palette));
-		assert_eq!(cs(Key::Up), run(Command::LineUp));
+		assert_eq!(cs(Key::Up), run(Command::ParkedPanes));
+		assert_eq!(cs(Key::Down), run(Command::ParkPane));
 		assert_eq!(cs(Key::Left), run(Command::PrevTab));
 		assert_eq!(pc(&map, Key::Left, true, true, true, false), Some(Action::Focus(Dir::Left)));
 		assert_eq!(pc(&map, Key::Char('t'), true, true, true, false), run(Command::Rename));
@@ -1916,7 +1915,7 @@ mod tests {
 			assert_eq!(ctrl_shift(Key::Char('D')), run(Command::SplitRight));
 			assert_eq!(ctrl_shift(Key::Char('!')), Some(Action::Tab(0)));
 			assert_eq!(ctrl_shift(Key::Left), run(Command::PrevTab));
-			assert_eq!(ctrl_shift(Key::Up), run(Command::LineUp));
+			assert_eq!(ctrl_shift(Key::Up), run(Command::ParkedPanes));
 			// Ctrl chords are the program's; the Windows key has no defaults.
 			assert_eq!(ctrl(Key::Right), None);
 			assert_eq!(pc(&map, Key::Char('t'), false, false, false, true), None);
