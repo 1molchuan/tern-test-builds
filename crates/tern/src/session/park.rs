@@ -17,7 +17,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use super::{Alert, Session, Tab, hosts, pip};
-use crate::layout::{Dir, Node};
+use crate::layout::Node;
 
 /// A session's parked panes (the deck): panes out of every tab whose
 /// programs keep running, quiet ones first, then those calling for
@@ -194,16 +194,16 @@ impl Session {
 			park.remove(pane);
 		}
 		let host = hosts::host_of(pane);
-		let beside = self
+		let placement = self
 			.tab()
-			.map(Tab::zoom_target)
-			.filter(|&target| hosts::host_of(target) == host);
-		tracing::debug!(id = pane, beside, "parked pane dealt");
-		let placed = beside.is_some_and(|target| {
+			.filter(|tab| hosts::host_of(tab.zoom_target()) == host)
+			.map(|tab| tab.root.split_target(self.stage_size, tab.zoom_target()));
+		tracing::debug!(id = pane, ?placement, "parked pane dealt");
+		let placed = placement.is_some_and(|(target, axis)| {
 			let split = self.id_on(host);
 			self.tab_mut().is_some_and(|tab| {
 				tab.zoomed = false;
-				tab.root.insert(target, pane, split, Dir::Right)
+				tab.root.split(target, pane, split, axis)
 			})
 		});
 		if !placed {
@@ -270,7 +270,7 @@ mod tests {
 
 	use super::*;
 	use crate::{
-		layout::{Axis, Corner},
+		layout::{Axis, Corner, Dir, Floor, Rect},
 		settings::Settings,
 	};
 
@@ -393,15 +393,24 @@ mod tests {
 	}
 
 	#[test]
-	fn dealing_splits_the_focused_block_and_focuses_the_card_seen() {
+	fn dealing_splits_the_largest_block_and_focuses_the_card_seen() {
 		let (mut s, a, b) = two();
 		let home = s.space;
 		assert!(s.park_pane(a));
 		s.record(a, Alert::Waiting, String::from("Allow edit?"));
 		s.split(Axis::Column);
 		let c = s.focus_id().expect("a pane below");
+		s.stage_size = [1280.0, 800.0];
+		s.resize_pane(c, Dir::Down, 0.25, Floor::NONE);
+		s.tab_mut().expect("a tab").zoomed = true;
 		assert!(s.deal(a));
-		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![b, c, a]));
+		let tab = s.tab().expect("the tab stays");
+		assert!(!tab.zoomed, "dealing exposes the full layout");
+		assert_eq!(tab.root.layout(Rect::FULL).0, [
+			(b, Rect { x: 0.0, y: 0.0, w: 0.5, h: 0.75 }),
+			(a, Rect { x: 0.5, y: 0.0, w: 0.5, h: 0.75 }),
+			(c, Rect { x: 0.0, y: 0.75, w: 1.0, h: 0.25 }),
+		]);
 		assert_eq!(s.focus_id(), Some(a));
 		assert_eq!(s.pane(a).and_then(|p| p.alert), None);
 		assert!(s.inbox.entries().iter().all(|e| e.pane != a));

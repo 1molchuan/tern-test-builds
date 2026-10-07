@@ -276,6 +276,37 @@ impl Node {
 		}
 	}
 
+	/// Chooses the largest pane for automatic insertion, splitting its
+	/// longer dimension in tab pixels (`size`). Equal areas prefer
+	/// `preferred`, then reading order; square panes split right.
+	pub fn split_target(&self, size: [f32; 2], preferred: u64) -> (u64, Axis) {
+		let (pane, rect) = self.largest(Rect::FULL, preferred);
+		let axis = if rect.w * size[0] >= rect.h * size[1] {
+			Axis::Row
+		} else {
+			Axis::Column
+		};
+		(pane, axis)
+	}
+
+	/// Finds the largest leaf without materializing pane and divider lists.
+	fn largest(&self, area: Rect, preferred: u64) -> (u64, Rect) {
+		match self {
+			Self::Leaf(id) => (*id, area),
+			Self::Split(s) => {
+				let (a, b) = area.cut(s.axis, s.ratio);
+				let a = s.a.largest(a, preferred);
+				let b = s.b.largest(b, preferred);
+				let difference = b.1.w * b.1.h - a.1.w * a.1.h;
+				if difference > EPS || (difference.abs() <= EPS && b.0 == preferred) {
+					b
+				} else {
+					a
+				}
+			},
+		}
+	}
+
 	/// Splits pane `pane` along `axis` with `new` after it, as split
 	/// `split`; false when `pane` is not in the tree.
 	pub fn split(&mut self, pane: u64, new: u64, split: u64, axis: Axis) -> bool {
@@ -613,6 +644,43 @@ mod tests {
 		assert_eq!(dividers.len(), 2);
 		assert_eq!(dividers[1].at(0.5), 0.5);
 		assert!(!tree().split(9, 4, 12, Axis::Row));
+	}
+
+	#[test]
+	fn automatic_splits_choose_area_not_focus_or_tree_depth() {
+		let mut root = tree();
+		assert_eq!(root.split_target([1280.0, 800.0], 3), (1, Axis::Column));
+		root.set_ratio(10, 0.2, Floor::NONE);
+		root.set_ratio(11, 0.75, Floor::NONE);
+		assert_eq!(root.split_target([1280.0, 800.0], 3), (2, Axis::Row));
+		// The same fractional rectangle becomes tall in a portrait window.
+		assert_eq!(root.split_target([600.0, 1200.0], 3), (2, Axis::Column));
+	}
+
+	#[test]
+	fn automatic_split_ties_prefer_focus_then_reading_order() {
+		let mut root = Node::Leaf(1);
+		root.split(1, 2, 10, Axis::Row);
+		assert_eq!(root.split_target([1600.0, 800.0], 2), (2, Axis::Row));
+		assert_eq!(root.split_target([1600.0, 800.0], 99), (1, Axis::Row));
+	}
+
+	#[test]
+	fn repeated_automatic_splits_fill_a_grid_instead_of_narrowing_focus() {
+		let mut root = Node::Leaf(1);
+		let mut focus = 1;
+		for pane in 2..=4 {
+			let (target, axis) = root.split_target([1280.0, 800.0], focus);
+			root.split(target, pane, pane + 10, axis);
+			focus = pane;
+		}
+		let (panes, _) = root.layout(Rect::FULL);
+		assert_eq!(panes, [
+			(1, Rect { x: 0.0, y: 0.0, w: 0.5, h: 0.5 }),
+			(4, Rect { x: 0.0, y: 0.5, w: 0.5, h: 0.5 }),
+			(2, Rect { x: 0.5, y: 0.0, w: 0.5, h: 0.5 }),
+			(3, Rect { x: 0.5, y: 0.5, w: 0.5, h: 0.5 }),
+		]);
 	}
 
 	#[test]

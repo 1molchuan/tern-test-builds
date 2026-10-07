@@ -743,161 +743,164 @@ pub enum Completing {
 /// Everything Tern shows.
 pub struct Session {
 	/// Named sessions, in the order the switcher lists them (never empty).
-	pub spaces:         Vec<Space>,
+	pub spaces:            Vec<Space>,
 	/// The current space's id.
-	pub space:          u64,
+	pub space:             u64,
 	/// Open tabs of every space (may be empty: the panel shows the empty
 	/// state).
-	pub tabs:           Vec<Tab>,
+	pub tabs:              Vec<Tab>,
 	/// The active tab's index; [`Self::tab`] is `None` when it is out of
 	/// range or belongs to another space.
-	pub active:         usize,
+	pub active:            usize,
 	/// Every pane of every tab.
-	pub panes:          Vec<Pane>,
+	pub panes:             Vec<Pane>,
+	/// Last measured tab area in logical pixels, for automatic placement;
+	/// square until the view first lays out.
+	pub(crate) stage_size: [f32; 2],
 	/// Preferences.
-	pub settings:       Settings,
+	pub settings:          Settings,
 	/// omp's themes and its choice among them ([`Self::theme`]).
-	pub themes:         crate::themes::Themes,
+	pub themes:            crate::themes::Themes,
 	/// Toasts to show, oldest first.
-	pub toasts:         Vec<Toast>,
+	pub toasts:            Vec<Toast>,
 	/// Text a program copied (OSC 52) for the view to put on the clipboard.
-	pub clipboard:      Option<String>,
+	pub clipboard:         Option<String>,
 	/// Text programs asked to copy under [`Permission::Ask`], by pane,
 	/// oldest first, for the view to confirm.
-	pub copy_asks:      Vec<(u64, String)>,
+	pub copy_asks:         Vec<(u64, String)>,
 	/// [`Settings::notification_filters`], parsed.
-	filters:            NotificationFilters,
+	filters:               NotificationFilters,
 	/// Completion requests and prompt changes for the view, oldest first.
-	pub completions:    Vec<Completing>,
+	pub completions:       Vec<Completing>,
 	/// Browser automation ops the daemons relayed, oldest first, for the
 	/// view to run ([`Self::take_browser_calls`]).
-	browser_calls:      Vec<web::BrowserCall>,
+	browser_calls:         Vec<web::BrowserCall>,
 	/// `tern open` requests the daemons relayed, by host, oldest first, for
 	/// the view to run ([`Self::take_relayed_opens`]).
 	#[cfg(not(target_arch = "wasm32"))]
-	relayed_opens:      Vec<(hosts::HostId, crate::daemon::open::Incoming)>,
+	relayed_opens:         Vec<(hosts::HostId, crate::daemon::open::Incoming)>,
 	/// The owning view consumes relayed opens ([`Self::enable_open_routes`]).
 	#[cfg(not(target_arch = "wasm32"))]
-	open_routes:        bool,
+	open_routes:           bool,
 	/// The window has key focus.
-	pub window_focused: bool,
+	pub window_focused:    bool,
 	/// The colors programs see ([`Session::set_colors`]).
-	colors:             stencil_term::Theme,
+	colors:                stencil_term::Theme,
 	/// Lines of scrollback the panes keep, as told to the daemons
 	/// ([`Settings::scrollback_lines`], applied by
 	/// [`Self::apply_scrollback`]).
-	scrollback:         usize,
+	scrollback:            usize,
 	/// How Tern-rendered prompts look, as told to the daemons and applied
 	/// here ([`Settings::prompt_config`], [`Self::apply_prompt_config`]).
-	prompt_config:      stencil_term::PromptConfig,
+	prompt_config:         stencil_term::PromptConfig,
 	/// How Tern-rendered prompts look while the user hovers a choice
 	/// ([`Self::preview_prompt`]); `None`: as [`Self::prompt_config`].
-	prompt_preview:     Option<stencil_term::PromptConfig>,
+	prompt_preview:        Option<stencil_term::PromptConfig>,
 	/// The prompt engine of the panes whose programs run in this process.
-	prompts:            prompt::Prompts,
+	prompts:               prompt::Prompts,
 	/// Bumped on every change views render.
-	pub version:        u64,
+	pub version:           u64,
 	/// Settings stay in memory (headless sessions).
-	ephemeral:          bool,
+	ephemeral:             bool,
 	/// The window key this window attaches to its hosts' daemons as
 	/// (empty: the first window; [`Self::set_window_key`]).
-	window_key:         String,
+	window_key:            String,
 	/// The machines the spaces run on, this one first ([`hosts`]): each
 	/// with its daemon client and id block.
-	hosts:              Vec<hosts::Host>,
+	hosts:                 Vec<hosts::Host>,
 	/// Connection workers report here.
 	#[cfg(not(target_arch = "wasm32"))]
-	attempts:           hosts::Attempts,
+	attempts:              hosts::Attempts,
 	/// Remote hosts to reconnect to once the wake exists (a relaunch).
 	#[cfg(not(target_arch = "wasm32"))]
-	restore:            Option<hosts::Restore>,
+	restore:               Option<hosts::Restore>,
 	/// Wakes the window when a terminal has output.
-	wake:               Option<Wake>,
+	wake:                  Option<Wake>,
 	/// Where tabs start when no pane has a directory to inherit.
-	home:               PathBuf,
+	home:                  PathBuf,
 	/// The pane of the tab [`Self::new`] opened, until this machine's daemon
 	/// replaces it ([`Self::launch_in`]).
-	fresh:              Option<u64>,
+	fresh:                 Option<u64>,
 	/// What the launch asked to show ([`Self::launch_in`]): directories and
 	/// the commands to run there (`None`: a new tab's block), for this
 	/// machine's daemon to give tabs when it replaces the fresh one.
-	launch:             Vec<(PathBuf, Option<String>)>,
+	launch:                Vec<(PathBuf, Option<String>)>,
 	/// The tab each space showed last (space id → tab id).
-	recent:             HashMap<u64, u64>,
+	recent:                HashMap<u64, u64>,
 	/// State of the random space-name generator (fixed for ephemeral
 	/// sessions, so headless runs name spaces alike).
-	names:              u64,
+	names:                 u64,
 	/// A daemon was started at boot; [`Self::set_wake`] connects to it.
 	#[cfg(not(target_arch = "wasm32"))]
-	daemon_starting:    bool,
+	daemon_starting:       bool,
 	/// This machine's daemon is an older build the user has not yet chosen
 	/// to replace or keep ([`Self::replace_daemon`],
 	/// [`Self::keep_stale_daemon`]); this machine's panes wait for the answer.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub stale_daemon:   Option<crate::daemon::client::Stale>,
+	pub stale_daemon:      Option<crate::daemon::client::Stale>,
 	/// The build of this machine's attached daemon, as its welcome said
 	/// (`None`: a development build; [`Self::daemon_outdated`]).
 	#[cfg(not(target_arch = "wasm32"))]
-	daemon_build:       Option<String>,
+	daemon_build:          Option<String>,
 	/// The protocol level of this machine's attached daemon, from its
 	/// welcome (0 until attached; [`Self::daemon_outdated`]).
 	#[cfg(not(target_arch = "wasm32"))]
-	daemon_version:     u32,
+	daemon_version:        u32,
 	/// This machine's daemon is not asked for until
 	/// [`Self::resume_daemon`] ([`Self::defer_daemon`]); this machine's
 	/// panes wait for it.
 	#[cfg(not(target_arch = "wasm32"))]
-	daemon_deferred:    bool,
+	daemon_deferred:       bool,
 	/// Redialling this machine's lost daemon, the window size the structure
 	/// keeps, who else is attached to each host ([`attach`]).
-	attached:           attach::Attached,
+	attached:              attach::Attached,
 	/// The tab shown at the last change (tab id), for
 	/// [`Self::show_previous_tab`].
-	shown_tab:          Option<u64>,
+	shown_tab:             Option<u64>,
 	/// The tab shown before it (tab id).
-	previous_tab:       Option<u64>,
+	previous_tab:          Option<u64>,
 	/// What panes did out of sight, newest first ([`crate::inbox`]).
-	pub inbox:          crate::inbox::Inbox,
+	pub inbox:             crate::inbox::Inbox,
 	/// The next render plays the melt over the window's last frame
 	/// ([`crate::view::melt`]): a session closed, or the daemon went away.
-	pub melt:           bool,
+	pub melt:              bool,
 	/// What programs learn in the surface `hello`
 	/// ([`Self::set_surface_view`]).
-	surface_env:        stencil_term::SurfaceEnv,
+	surface_env:           stencil_term::SurfaceEnv,
 	/// Origin of the surface clock; `None` (ephemeral sessions) keeps it
 	/// at 0 so headless runs stay deterministic.
-	clock_origin:       Option<Instant>,
+	clock_origin:          Option<Instant>,
 	/// The branch and changes of the visible panes' directories
 	/// ([`crate::gitinfo`]).
-	pub git:            crate::gitinfo::GitInfo,
+	pub git:               crate::gitinfo::GitInfo,
 	/// The Files pane's roots, engines and history ([`crate::filetree`]).
-	pub files:          crate::filetree::Files,
+	pub files:             crate::filetree::Files,
 	/// The repositories git blocks and the Files pane's git tabs show
 	/// ([`git`]).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	pub repos:          stencil_git::repos::Repos,
+	pub repos:             stencil_git::repos::Repos,
 	/// Bumped when Tern itself may have made or removed a checkout (a
 	/// local command finished, a clone or init completed), so answers
 	/// cached per directory ([`crate::view::git::focused_root`]) are dropped.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	checkout_epoch:     u64,
+	checkout_epoch:        u64,
 	/// Where `tern open` in the panes this process runs reaches the window
 	/// (started with the first of them).
 	#[cfg(not(target_arch = "wasm32"))]
-	opens:              Option<crate::daemon::open::Listener>,
+	opens:                 Option<crate::daemon::open::Listener>,
 	/// What happened since the window's plugins last heard, oldest first
 	/// ([`crate::plugins::poll`] drains it after the render).
-	pub plugin_events:  Vec<crate::plugins::Event>,
+	pub plugin_events:     Vec<crate::plugins::Event>,
 	/// The focused pane the last [`crate::plugins::Event::Focus`] named.
-	plugin_focus:       Option<u64>,
+	plugin_focus:          Option<u64>,
 	/// Bumped whenever a host's plugin catalog changes (the palette's block
 	/// rows and the plugins' style sheets follow).
-	pub plugin_version: u64,
+	pub plugin_version:    u64,
 	/// Lens views that arrived before their block ([`plugin`]), retried
 	/// on every poll for a while.
-	pending_views:      Vec<plugin::PendingView>,
+	pending_views:         Vec<plugin::PendingView>,
 	/// Canvas envelopes waiting for their pane's terminal transport.
-	pending_canvas:     Vec<(u64, Vec<u8>)>,
+	pending_canvas:        Vec<(u64, Vec<u8>)>,
 	/// Canvas actions window Lua sent with `cx.session:event`, delivered
 	/// like clicks once the call returns ([`crate::plugins::poll`]), with
 	/// the canvas as the sender left it (`None`: nothing readable yet).
@@ -906,15 +909,15 @@ pub struct Session {
 	/// What host plugins asked of the window (toasts, opens, copies), with
 	/// the pane they came from when known, oldest first
 	/// ([`Self::take_plugin_effects`]).
-	plugin_effects:     Vec<(Option<u64>, stencil_plugins::effect::Effect)>,
+	plugin_effects:        Vec<(Option<u64>, stencil_plugins::effect::Effect)>,
 	/// This machine's daemon broadcast its plugin catalog: the window's
 	/// plugins reload too ([`Self::take_window_reload`]).
-	window_reload:      bool,
+	window_reload:         bool,
 	/// The host halves of this machine's plugins, run here while no daemon
 	/// runs this machine's panes (started with the first pane that runs
 	/// here).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	plugins:            Option<plugin::Local>,
+	plugins:               Option<plugin::Local>,
 }
 
 impl Session {
@@ -949,6 +952,7 @@ impl Session {
 			tabs: Vec::new(),
 			active: 0,
 			panes: Vec::new(),
+			stage_size: [1.0, 1.0],
 			settings,
 			themes: if ephemeral {
 				crate::themes::Themes::builtin()

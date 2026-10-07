@@ -2785,6 +2785,10 @@ pub fn focus_grid(app: &mut Tern) {
 /// bar shows a grid size that changed in the same frame.
 pub fn fit(app: &mut Tern) {
 	let _span = tracing::trace_span!("stage_fit").entered();
+	let size = app.ui.box_size(app.stage.root);
+	if size[0] > 0.0 && size[1] > 0.0 {
+		app.session.stage_size = size;
+	}
 	let visible = shown(app).map(Tab::visible).unwrap_or_default();
 	let focus = shown(app).map(|t| t.focus);
 	let folded = app.stage.folded_by_press(&app.ui);
