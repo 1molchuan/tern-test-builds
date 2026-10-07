@@ -43,7 +43,6 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey, rand_core::OsRng};
 use stencil_files::{
 	ops::{Op, UndoRecord},
 	proto::{Change, Event as FsEvent, Opts, Prio, Request as FsRequest},
@@ -71,6 +70,7 @@ use stencil_tern::{
 		hosts::{HostId, host_of},
 	},
 	settings::Settings,
+	sshkey::{Key, PrivateKey},
 	view::{self, Tern},
 };
 
@@ -219,9 +219,8 @@ fn serve_env(dir: &Path, port: u16, extra: &[&str], env: &[(&str, &str)]) -> Ser
 
 /// A new Ed25519 key in `path` (mode 0600).
 fn key(path: &Path) -> PrivateKey {
-	let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("key");
-	key.write_openssh_file(path, LineEnding::LF)
-		.expect("key file");
+	let key = PrivateKey::ed25519("").expect("key");
+	std::fs::write(path, key.to_openssh()).expect("key file");
 	std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
 	key
 }
@@ -230,7 +229,7 @@ fn key(path: &Path) -> PrivateKey {
 fn authorize(dir: &Path, keys: &[&PrivateKey]) {
 	let lines: String = keys
 		.iter()
-		.map(|k| k.public_key().to_openssh().expect("openssh") + "\n")
+		.map(|k| k.public().to_openssh() + "\n")
 		.collect();
 	std::fs::write(dir.join("authorized_keys"), lines).expect("authorized_keys");
 }
@@ -785,13 +784,11 @@ fn a_host_on_a_known_relay_is_reached_by_endpoint_id_without_pkarr_through_its_p
 
 	// An endpoint id nothing answers for: the error says the pkarr server
 	// has no record and the relay got no answer.
-	let nobody = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("key");
-	let nobody = nobody
-		.public_key()
-		.key_data()
-		.ed25519()
-		.expect("ed25519")
-		.0
+	let nobody = PrivateKey::ed25519("").expect("key");
+	let Key::Ed25519(point) = nobody.public().key() else {
+		panic!("an Ed25519 key");
+	};
+	let nobody = point
 		.iter()
 		.fold(String::new(), |hex, b| hex + &format!("{b:02x}"));
 	let spec: HostSpec = nobody.parse().expect("an endpoint id");
@@ -1487,7 +1484,7 @@ fn wrong_keys_denied_users_and_changed_host_keys_are_refused() {
 	authorize(&dir, &[&me]);
 	let server = serve(&dir, 0);
 	let spec = pinned(&dir, &server, None);
-	let fingerprint = |key: &PrivateKey| key.public_key().fingerprint(HashAlg::Sha256).to_string();
+	let fingerprint = |key: &PrivateKey| key.public().fingerprint();
 	let (mine, theirs) = (fingerprint(&me), fingerprint(&stranger));
 	// Whom a refusal says the client asked for, which keys it offered, and
 	// when the refusal came.
@@ -1636,7 +1633,7 @@ fn the_devices_own_key_logs_in_without_an_agent_or_key_files() {
 	let (client, welcome) = connect_with(&spec, &opts).expect("the device key logs in");
 	let hop = welcome.identity.acting();
 	assert_eq!(hop.method, Method::SshKey);
-	let fingerprint = device.public_key().fingerprint(HashAlg::Sha256).to_string();
+	let fingerprint = device.public().fingerprint();
 	assert!(hop.principal.starts_with(&fingerprint), "the device key is the identity: {hop:?}");
 	client.detach();
 }
@@ -1875,8 +1872,7 @@ mod system {
 
 		// A throwaway key in the user's authorized_keys.
 		let me = key(&dir.join("id_me"));
-		let public = me.public_key();
-		let line = format!("{} tern-system-test\n", public.to_openssh().expect("openssh"));
+		let line = format!("{} tern-system-test\n", me.public().to_openssh());
 		authorize_for_real(&account, &line, &mut undo);
 
 		let server = launch(

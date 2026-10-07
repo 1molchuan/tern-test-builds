@@ -19,16 +19,10 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use base64::Engine as _;
-#[cfg(all(unix, not(target_os = "ios")))]
-use ssh_key::authorized_keys::Entry;
-use ssh_key::{
-	Algorithm, HashAlg, LineEnding, PrivateKey, PublicKey, Signature, SshSig,
-	private::{KeypairData, RsaKeypair},
-	public::KeyData,
-};
-
 use super::agent::{self, Agent};
+#[cfg(all(unix, not(target_os = "ios")))]
+use crate::sshkey::AuthorizedKey;
+use crate::sshkey::{self, Key, PrivateKey, PublicKey, Sshsig};
 
 /// The SSHSIG namespace of Tern's proofs (no other use of a key can
 /// produce one).
@@ -66,7 +60,7 @@ pub(super) fn transcript(exporter: &[u8; 32], nonce: &[u8; 32], user: &str, key:
 
 /// `SHA256:…` of an SSH key, as `ssh-keygen -l` shows it.
 pub(super) fn fingerprint(key: &PublicKey) -> String {
-	key.fingerprint(HashAlg::Sha256).to_string()
+	key.fingerprint()
 }
 
 /// The key as an identity: its fingerprint, then its comment if any.
@@ -115,7 +109,7 @@ impl Credential {
 
 	/// The public key in OpenSSH format (what the hello offers).
 	pub(super) fn openssh(&self) -> String {
-		self.public.to_openssh().unwrap_or_default()
+		self.public.to_openssh()
 	}
 
 	/// An SSHSIG over `message`, in PEM.
@@ -123,155 +117,55 @@ impl Credential {
 	/// # Errors
 	/// When the agent refuses or the key cannot sign.
 	pub(super) fn sign(&self, message: &[u8]) -> io::Result<String> {
-		let bad = |e: ssh_key::Error| io::Error::other(e.to_string());
-		let data = SshSig::signed_data(NAMESPACE, HashAlg::Sha512, message).map_err(bad)?;
+		let data = sshkey::sshsig_data(NAMESPACE, message);
 		let signature = match &self.signer {
-			Signer::File(key) => {
-				let KeypairData::Rsa(rsa) = key.key_data() else {
-					let sig = key.sign(NAMESPACE, HashAlg::Sha512, message).map_err(bad)?;
-					return sshsig_pem(&sig).map_err(bad);
-				};
-				rsa_signature(rsa, &data)?
-			},
+			Signer::File(key) => key.sign(&data)?,
 			Signer::Agent(socket, blob) => {
-				let flags = if matches!(self.public.algorithm(), Algorithm::Rsa { .. }) {
+				let flags = if matches!(self.public.key(), Key::Rsa { .. }) {
 					agent::RSA_SHA2_512
 				} else {
 					0
 				};
-				agent_signature(&Agent::connect(socket)?.sign(blob, &data, flags)?)?
+				agent_signature(Agent::connect(socket)?.sign(blob, &data, flags)?)?
 			},
 		};
-		proof(&self.public, signature)
+		Ok(Sshsig::new(&self.public, NAMESPACE, signature).to_pem())
 	}
 }
 
-/// The signature in an agent's answer (`reply`, OpenSSH's encoding).
+/// The signature blob in an agent's answer, as it came (a security key's
+/// flags and counter follow the signature proper).
 ///
 /// # Errors
-/// When it is not one ssh-key reads.
-fn agent_signature(reply: &[u8]) -> io::Result<Signature> {
-	// The whole blob: a security key's signature carries its flags and
-	// counter after the signature proper.
-	Signature::try_from(reply).map_err(|e| {
-		let name = agent::Cursor::new(reply)
-			.string()
-			.map(|name| String::from_utf8_lossy(name).into_owned())
-			.unwrap_or_default();
-		io::Error::other(format!("ssh-agent answered an unusable {name} signature: {e}"))
-	})
-}
-
-/// The SSHSIG proof (PEM) carrying `signature` (over the SSHSIG data in
-/// [`NAMESPACE`], SHA-512) by `public`.
-///
-/// # Errors
-/// When it cannot be encoded.
-fn proof(public: &PublicKey, signature: Signature) -> io::Result<String> {
-	SshSig::new(public.key_data().clone(), NAMESPACE, HashAlg::Sha512, signature)
-		.and_then(|sig| sshsig_pem(&sig))
-		.map_err(|e| io::Error::other(e.to_string()))
-}
-
-/// The flags byte and counter a security key's signature ends with.
-const SK_TRAILER: usize = 5;
-
-/// `sig` in PEM, as `ssh-keygen -Y sign` writes it. ssh-key 0.6.7 writes a
-/// security key's flags and counter after the signature string (where
-/// OpenSSH, and its own reader on the host, look for them) only for
-/// `sk-ssh-ed25519`; an `sk-ecdsa-sha2-nistp256` signature it writes with
-/// them inside that string, which no reader takes. That one is written
-/// here.
-fn sshsig_pem(sig: &SshSig) -> ssh_key::Result<String> {
-	/// Appends `bytes` as an SSH `string`.
-	fn put(out: &mut Vec<u8>, bytes: &[u8]) -> ssh_key::Result<()> {
-		let len = u32::try_from(bytes.len()).map_err(|_| ssh_key::Error::FormatEncoding)?;
-		out.extend_from_slice(&len.to_be_bytes());
-		out.extend_from_slice(bytes);
-		Ok(())
+/// When it is not an algorithm name and a signature.
+fn agent_signature(reply: Vec<u8>) -> io::Result<Vec<u8>> {
+	let mut r = sshkey::Reader::new(&reply);
+	let name = r
+		.string()
+		.map(|name| String::from_utf8_lossy(name).into_owned());
+	match (name, r.string()) {
+		(Ok(_), Ok(_)) => Ok(reply),
+		(name, _) => Err(io::Error::other(format!(
+			"ssh-agent answered an unusable {} signature",
+			name.unwrap_or_default()
+		))),
 	}
-	let signature = sig.signature();
-	if signature.algorithm() != Algorithm::SkEcdsaSha2NistP256 {
-		return sig.to_pem(LineEnding::LF);
-	}
-	let raw = signature.as_bytes();
-	let split = raw
-		.len()
-		.checked_sub(SK_TRAILER)
-		.ok_or(ssh_key::Error::FormatEncoding)?;
-	let (ecdsa, trailer) = raw.split_at(split);
-	let mut wire = Vec::new();
-	put(&mut wire, signature.algorithm().as_str().as_bytes())?;
-	put(&mut wire, ecdsa)?;
-	wire.extend_from_slice(trailer);
-	let mut blob = b"SSHSIG".to_vec();
-	blob.extend_from_slice(&sig.version().to_be_bytes());
-	put(&mut blob, &PublicKey::from(sig.public_key().clone()).to_bytes()?)?;
-	put(&mut blob, sig.namespace().as_bytes())?;
-	put(&mut blob, sig.reserved())?;
-	put(&mut blob, sig.hash_alg().as_str().as_bytes())?;
-	put(&mut blob, &wire)?;
-	// Wrapped at 70 columns, as ssh-key (and OpenSSH) wrap it.
-	let body = base64::engine::general_purpose::STANDARD.encode(&blob);
-	let mut pem = String::from("-----BEGIN SSH SIGNATURE-----\n");
-	for (i, c) in body.chars().enumerate() {
-		if i > 0 && i.is_multiple_of(70) {
-			pem.push('\n');
-		}
-		pem.push(c);
-	}
-	pem.push_str("\n-----END SSH SIGNATURE-----\n");
-	Ok(pem)
-}
-
-/// An `rsa-sha2-512` signature over `data` by `key`. ssh-key 0.6.7 cannot
-/// make one: it hands the `rsa` crate the first prime twice for `p` and
-/// `q`, which the crate refuses.
-fn rsa_signature(key: &RsaKeypair, data: &[u8]) -> io::Result<Signature> {
-	use rsa::signature::{RandomizedSigner as _, SignatureEncoding as _};
-	let bad = |e: &dyn std::fmt::Display| io::Error::other(format!("RSA key: {e}"));
-	let int = |m: &ssh_key::Mpint| {
-		m.as_positive_bytes()
-			.map(rsa::BigUint::from_bytes_be)
-			.ok_or_else(|| bad(&"negative component"))
-	};
-	let private = rsa::RsaPrivateKey::from_components(
-		int(&key.public.n)?,
-		int(&key.public.e)?,
-		int(&key.private.d)?,
-		vec![int(&key.private.p)?, int(&key.private.q)?],
-	)
-	.map_err(|e| bad(&e))?;
-	// Randomized: the private-key operation is blinded.
-	let bytes = rsa::pkcs1v15::SigningKey::<rsa::sha2::Sha512>::new(private)
-		.try_sign_with_rng(&mut ssh_key::rand_core::OsRng, data)
-		.map_err(|e| bad(&e))?
-		.to_vec();
-	Signature::new(Algorithm::Rsa { hash: Some(HashAlg::Sha512) }, bytes).map_err(|e| bad(&e))
 }
 
 /// Why proofs by `key` cannot be checked (and so it is not offered); `None`
 /// for the keys of the module docs.
 pub(super) fn unsupported(key: &PublicKey) -> Option<String> {
-	match key.key_data() {
-		KeyData::Ed25519(_)
-		| KeyData::Ecdsa(_)
-		| KeyData::SkEd25519(_)
-		| KeyData::SkEcdsaSha2NistP256(_) => None,
-		KeyData::Rsa(rsa) => {
-			let n = rsa.n.as_positive_bytes().unwrap_or_default();
-			let bits = n
-				.first()
-				.map_or(0, |top| n.len() * 8 - top.leading_zeros() as usize);
-			(bits < MIN_RSA_BITS)
-				.then(|| format!("{bits}-bit RSA key (Tern needs {MIN_RSA_BITS} bits or more)"))
+	match key.key() {
+		Key::Ed25519(_) | Key::Ecdsa(..) | Key::SkEd25519(..) | Key::SkEcdsaP256(..) => None,
+		Key::Rsa { .. } => {
+			let bits = key.key().rsa_bits().unwrap_or(0);
+			(bits < sshkey::MIN_RSA_BITS).then(|| {
+				format!("{bits}-bit RSA key (Tern needs {} bits or more)", sshkey::MIN_RSA_BITS)
+			})
 		},
-		_ => Some(format!("{} keys are not supported", key.algorithm())),
+		Key::Other(name) => Some(format!("{name} keys are not supported")),
 	}
 }
-
-/// The smallest RSA key that verifies (ssh-key refuses smaller moduli).
-const MIN_RSA_BITS: usize = 2048;
 
 /// A key [`inventory`] found but does not offer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -322,7 +216,7 @@ pub(super) fn inventory(
 	let mut skipped = Vec::new();
 	if *source == KeySource::Auto {
 		out.extend(device_key().map(|key| Credential {
-			public: key.public_key().clone(),
+			public: key.public().clone(),
 			signer: Signer::File(Box::new(key)),
 		}));
 	}
@@ -336,13 +230,13 @@ pub(super) fn inventory(
 		match socket.and_then(|s| Agent::connect(s)?.identities().map(|keys| (s, keys))) {
 			Ok((socket, keys)) => {
 				for (blob, comment) in keys {
-					let mut public = match PublicKey::from_bytes(&blob) {
+					let mut public = match PublicKey::from_blob(&blob) {
 						Ok(public) => public,
 						Err(error) => {
-							let name = agent::Cursor::new(&blob)
-								.string()
-								.map(|name| String::from_utf8_lossy(name).into_owned())
-								.unwrap_or_default();
+							let name = sshkey::Reader::new(&blob).string().map_or_else(
+								|_| String::new(),
+								|name| String::from_utf8_lossy(name).into_owned(),
+							);
 							skipped.push(Skipped {
 								key:    format!("{name} {comment}"),
 								reason: format!("unreadable public key: {error}"),
@@ -408,88 +302,19 @@ fn device_key() -> Option<PrivateKey> {
 fn key_file(path: &Path) -> io::Result<Credential> {
 	let failed = |what: String| io::Error::other(format!("{}: {what}", path.display()));
 	let text = std::fs::read_to_string(path).map_err(|e| failed(e.to_string()))?;
-	let key = private_key(&text).map_err(|e| failed(e.to_string()))?;
-	if key.is_encrypted() {
-		return Err(failed(String::from("encrypted; add it to ssh-agent")));
-	}
-	if let Some(reason) = unsupported(key.public_key()) {
+	let key = PrivateKey::from_openssh(&text).map_err(|e| {
+		failed(match e {
+			sshkey::Error::Encrypted => String::from("encrypted; add it to ssh-agent"),
+			e => e.to_string(),
+		})
+	})?;
+	if let Some(reason) = unsupported(key.public()) {
 		return Err(failed(reason));
 	}
-	if matches!(key.algorithm(), Algorithm::SkEd25519 | Algorithm::SkEcdsaSha2NistP256) {
+	if matches!(key.public().key(), Key::SkEd25519(..) | Key::SkEcdsaP256(..)) {
 		return Err(failed(String::from("a security key signs through ssh-agent; add it there")));
 	}
-	Ok(Credential { public: key.public_key().clone(), signer: Signer::File(Box::new(key)) })
-}
-
-/// The OpenSSH private key `text` holds. OpenSSH writes an ECDSA key's
-/// private scalar as an `mpint`, so without leading zero bytes, and
-/// ssh-key 0.6 refuses one shorter than the curve's field (one key in 128
-/// on P-256 and P-384, one in four on P-521); such a key, unencrypted, is
-/// read with the scalar zero-padded.
-///
-/// # Errors
-/// When `text` is not a key ssh-key can read.
-fn private_key(text: &str) -> ssh_key::Result<PrivateKey> {
-	PrivateKey::from_openssh(text).or_else(|error| {
-		padded_ecdsa(text)
-			.and_then(|bytes| PrivateKey::from_bytes(&bytes).ok())
-			.ok_or(error)
-	})
-}
-
-/// The binary `openssh-key-v1` key in `text` with its ECDSA private scalar
-/// padded to the curve's field size; `None` unless `text` is one
-/// unencrypted ECDSA key.
-fn padded_ecdsa(text: &str) -> Option<Vec<u8>> {
-	const MAGIC: &[u8] = b"openssh-key-v1\0";
-	/// Private sections pad to this (the block size of cipher `none`).
-	const BLOCK: u8 = 8;
-	let body: String = text
-		.lines()
-		.map(str::trim)
-		.filter(|line| !line.starts_with("-----"))
-		.collect();
-	let raw = base64::engine::general_purpose::STANDARD
-		.decode(body)
-		.ok()?;
-	let mut r = agent::Cursor::new(&raw);
-	(r.take(MAGIC.len()).ok()? == MAGIC).then_some(())?;
-	let (cipher, kdf, kdf_options) = (r.string().ok()?, r.string().ok()?, r.string().ok()?);
-	if cipher != b"none" || r.u32().ok()? != 1 {
-		return None;
-	}
-	let public = r.string().ok()?;
-	let mut p = agent::Cursor::new(r.string().ok()?);
-	let checks = p.take(8).ok()?;
-	let kind = p.string().ok()?;
-	let size: usize = match kind {
-		b"ecdsa-sha2-nistp256" => 32,
-		b"ecdsa-sha2-nistp384" => 48,
-		b"ecdsa-sha2-nistp521" => 66,
-		_ => return None,
-	};
-	let (curve, point, scalar, comment) =
-		(p.string().ok()?, p.string().ok()?, p.string().ok()?, p.string().ok()?);
-	let digits = &scalar[scalar.iter().take_while(|&&b| b == 0).count()..];
-	let mut padded = vec![0; size.checked_sub(digits.len())?];
-	padded.extend_from_slice(digits);
-	if padded[0] & 0x80 != 0 {
-		padded.insert(0, 0);
-	}
-	let mut section = checks.to_vec();
-	for field in [kind, curve, point, &padded[..], comment] {
-		agent::put_string(&mut section, field);
-	}
-	let block = usize::from(BLOCK);
-	section.extend((1..=BLOCK).take((block - section.len() % block) % block));
-	let mut out = MAGIC.to_vec();
-	for field in [cipher, kdf, kdf_options] {
-		agent::put_string(&mut out, field);
-	}
-	out.extend_from_slice(&1_u32.to_be_bytes());
-	agent::put_string(&mut out, public);
-	agent::put_string(&mut out, &section);
-	Some(out)
+	Ok(Credential { public: key.public().clone(), signer: Signer::File(Box::new(key)) })
 }
 
 /// Why a proof was not accepted (logged; the client only hears "denied").
@@ -533,17 +358,16 @@ pub(super) fn authorized_keys(path: &Path) -> Vec<PublicKey> {
 /// Tern cannot honor left out).
 #[cfg(all(unix, not(target_os = "ios")))]
 pub(super) fn parse_authorized_keys(text: &str) -> Vec<PublicKey> {
-	ssh_key::AuthorizedKeys::new(text)
-		.filter_map(Result::ok)
+	sshkey::authorized_keys(text)
 		.filter(honorable)
-		.map(|e| e.public_key().clone())
+		.map(|entry| entry.key)
 		.collect()
 }
 
 /// Whether every option on `entry` is one Tern honors by construction.
 #[cfg(all(unix, not(target_os = "ios")))]
-fn honorable(entry: &Entry) -> bool {
-	entry.config_opts().iter().all(|opt| {
+fn honorable(entry: &AuthorizedKey) -> bool {
+	entry.options.iter().all(|opt| {
 		let name = opt.split('=').next().unwrap_or(opt).to_ascii_lowercase();
 		HARMLESS_OPTIONS.contains(&name.as_str())
 	})
@@ -562,108 +386,98 @@ pub(super) fn verify(
 	signature: &str,
 	message: &[u8],
 ) -> Result<(), Reject> {
-	if !authorized
-		.iter()
-		.any(|k| k.key_data() == offered.key_data())
-	{
+	if !authorized.iter().any(|k| k.blob() == offered.blob()) {
 		return Err(Reject::NotAuthorized);
 	}
 	if unsupported(offered).is_some() {
 		return Err(Reject::Unsupported);
 	}
-	let sig = SshSig::from_pem(signature).map_err(|_| Reject::Malformed)?;
-	if sig.public_key() != offered.key_data() {
+	let sig = Sshsig::from_pem(signature).map_err(|_| Reject::Malformed)?;
+	if sig.public != offered.blob() {
 		return Err(Reject::WrongKey);
 	}
 	offered
-		.verify(NAMESPACE, message, &sig)
+		.verify(&sig, NAMESPACE, message)
 		.map_err(|_| Reject::BadSignature)
 }
 
 // The service's checks and a Unix `ssh-agent`.
 #[cfg(all(test, unix, not(target_os = "ios")))]
 mod tests {
-	use ssh_key::rand_core::OsRng;
-
 	use super::*;
 
 	/// A fresh Ed25519 key.
 	fn key(comment: &str) -> PrivateKey {
-		let mut key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("key");
-		key.set_comment(comment);
-		key
+		PrivateKey::ed25519(comment).expect("key")
 	}
 
 	/// A credential signing with `key` from memory.
 	fn credential(key: &PrivateKey) -> Credential {
-		Credential { public: key.public_key().clone(), signer: Signer::File(Box::new(key.clone())) }
+		Credential { public: key.public().clone(), signer: Signer::File(Box::new(key.clone())) }
 	}
 
 	#[test]
 	fn a_good_key_passes_and_wrong_keys_replays_and_junk_fail() {
 		let me = key("me@laptop");
 		let other = key("other");
-		let authorized = vec![me.public_key().clone()];
-		let pem = me.public_key().to_openssh().expect("openssh");
+		let authorized = vec![me.public().clone()];
+		let pem = me.public().to_openssh();
 		let (a, b, nonce) = ([1; 32], [2; 32], [3; 32]);
 		let message = transcript(&a, &nonce, "me", &pem);
 		let proof = credential(&me).sign(&message).expect("signs");
-		assert_eq!(verify(me.public_key(), &authorized, &proof, &message), Ok(()));
+		assert_eq!(verify(me.public(), &authorized, &proof, &message), Ok(()));
 		// Replayed on another connection (another exporter), for another
 		// user, or answering another nonce.
 		assert_eq!(
-			verify(me.public_key(), &authorized, &proof, &transcript(&b, &nonce, "me", &pem)),
+			verify(me.public(), &authorized, &proof, &transcript(&b, &nonce, "me", &pem)),
 			Err(Reject::BadSignature)
 		);
 		assert_eq!(
-			verify(me.public_key(), &authorized, &proof, &transcript(&a, &nonce, "root", &pem)),
+			verify(me.public(), &authorized, &proof, &transcript(&a, &nonce, "root", &pem)),
 			Err(Reject::BadSignature)
 		);
 		assert_eq!(
-			verify(me.public_key(), &authorized, &proof, &transcript(&a, &[4; 32], "me", &pem)),
+			verify(me.public(), &authorized, &proof, &transcript(&a, &[4; 32], "me", &pem)),
 			Err(Reject::BadSignature)
 		);
 		// A key nobody authorized, and a signature by another key than the
 		// one offered.
 		let theirs = credential(&other).sign(&message).expect("signs");
 		assert_eq!(
-			verify(other.public_key(), &authorized, &theirs, &message),
+			verify(other.public(), &authorized, &theirs, &message),
 			Err(Reject::NotAuthorized)
 		);
-		assert_eq!(verify(me.public_key(), &authorized, &theirs, &message), Err(Reject::WrongKey));
+		assert_eq!(verify(me.public(), &authorized, &theirs, &message), Err(Reject::WrongKey));
 		// A signature from another namespace (an ordinary `ssh-keygen -Y
 		// sign`, say) proves nothing here.
-		let git = me
-			.sign("git", HashAlg::Sha512, &message)
-			.expect("signs")
-			.to_pem(LineEnding::LF)
-			.expect("pem");
-		assert_eq!(verify(me.public_key(), &authorized, &git, &message), Err(Reject::BadSignature));
-		assert_eq!(verify(me.public_key(), &authorized, "junk", &message), Err(Reject::Malformed));
+		let signature = me
+			.sign(&sshkey::sshsig_data("git", &message))
+			.expect("signs");
+		let git = Sshsig::new(me.public(), "git", signature).to_pem();
+		assert_eq!(verify(me.public(), &authorized, &git, &message), Err(Reject::BadSignature));
+		assert_eq!(verify(me.public(), &authorized, "junk", &message), Err(Reject::Malformed));
 	}
 
 	#[test]
 	fn a_security_key_ecdsa_proof_from_the_agent_verifies_with_its_flags_and_counter() {
-		use rsa::signature::Signer as _;
-		use ssh_key::{
-			EcdsaCurve,
-			public::{EcdsaPublicKey, SkEcdsaSha2NistP256},
-			sha2::{Digest as _, Sha256},
-		};
+		use p256::ecdsa::signature::Signer as _;
+		use sha2::{Digest as _, Sha256};
 		const APPLICATION: &str = "ssh:";
 		// A P-256 key stands in for the security key's.
-		let ec = PrivateKey::random(&mut OsRng, Algorithm::Ecdsa { curve: EcdsaCurve::NistP256 })
-			.expect("key");
-		let KeyData::Ecdsa(EcdsaPublicKey::NistP256(point)) = ec.public_key().key_data() else {
-			panic!("a P-256 key");
-		};
-		let sk = PublicKey::from(KeyData::SkEcdsaSha2NistP256(SkEcdsaSha2NistP256::new(
-			*point,
-			APPLICATION,
-		)));
+		let ec = p256::ecdsa::SigningKey::from_slice(&[7; 32]).expect("key");
+		let mut blob = Vec::new();
+		for field in [
+			&b"sk-ecdsa-sha2-nistp256@openssh.com"[..],
+			b"nistp256",
+			ec.verifying_key().to_sec1_point(false).as_bytes(),
+			APPLICATION.as_bytes(),
+		] {
+			sshkey::put_string(&mut blob, field);
+		}
+		let sk = PublicKey::from_blob(&blob).expect("a security key");
 		assert_eq!(unsupported(&sk), None, "offered");
-		let message = transcript(&[1; 32], &[2; 32], "me", &sk.to_openssh().expect("openssh"));
-		let data = SshSig::signed_data(NAMESPACE, HashAlg::Sha512, &message).expect("data");
+		let message = transcript(&[1; 32], &[2; 32], "me", &sk.to_openssh());
+		let data = sshkey::sshsig_data(NAMESPACE, &message);
 		// What the agent answers: the key's signature over the application's
 		// and the data's hashes around its flags (user present) and counter,
 		// both also after the signature string.
@@ -671,28 +485,26 @@ mod tests {
 			let mut signed = Sha256::digest(APPLICATION).to_vec();
 			signed.push(flags);
 			signed.extend_from_slice(&counter.to_be_bytes());
-			signed.extend_from_slice(&Sha256::digest(&data));
-			let ecdsa: Signature = ec.try_sign(&signed).expect("signs");
+			signed.extend_from_slice(Sha256::digest(&data).as_slice());
+			let ecdsa: p256::ecdsa::Signature = ec.sign(&signed);
+			let (r, s) = ecdsa.split_bytes();
+			let mut body = Vec::new();
+			sshkey::put_mpint(&mut body, &r);
+			sshkey::put_mpint(&mut body, &s);
 			let mut out = Vec::new();
-			for field in [Algorithm::SkEcdsaSha2NistP256.as_str().as_bytes(), ecdsa.as_bytes()] {
-				out.extend_from_slice(&u32::try_from(field.len()).expect("len").to_be_bytes());
-				out.extend_from_slice(field);
-			}
+			sshkey::put_string(&mut out, b"sk-ecdsa-sha2-nistp256@openssh.com");
+			sshkey::put_string(&mut out, &body);
 			out.push(flags);
 			out.extend_from_slice(&counter.to_be_bytes());
 			out
 		};
-		let signed = proof(&sk, agent_signature(&reply(0x01, 7)).expect("decodes")).expect("pem");
-		assert_eq!(verify(&sk, std::slice::from_ref(&sk), &signed, &message), Ok(()));
+		let signed = Sshsig::new(&sk, NAMESPACE, agent_signature(reply(0x01, 7)).expect("decodes"));
+		assert_eq!(verify(&sk, std::slice::from_ref(&sk), &signed.to_pem(), &message), Ok(()));
 		// The counter is signed: a proof claiming another one fails.
-		let mut forged = agent_signature(&reply(0x01, 7))
-			.expect("decodes")
-			.as_bytes()
-			.to_vec();
+		let mut forged = reply(0x01, 7);
 		let last = forged.len() - 1;
 		forged[last] ^= 1;
-		let forged = Signature::new(Algorithm::SkEcdsaSha2NistP256, forged).expect("signature");
-		let forged = proof(&sk, forged).expect("pem");
+		let forged = Sshsig::new(&sk, NAMESPACE, forged).to_pem();
 		assert_eq!(
 			verify(&sk, std::slice::from_ref(&sk), &forged, &message),
 			Err(Reject::BadSignature)
@@ -702,9 +514,7 @@ mod tests {
 	#[test]
 	fn authorized_keys_entries_with_unenforceable_options_are_ignored() {
 		let keys: Vec<PrivateKey> = (0..10).map(|i| key(&format!("k{i}"))).collect();
-		let line = |opts: &str, k: &PrivateKey| {
-			format!("{opts}{}\n", k.public_key().to_openssh().expect("openssh"))
-		};
+		let line = |opts: &str, k: &PrivateKey| format!("{opts}{}\n", k.public().to_openssh());
 		let text = [
 			line("", &keys[0]),
 			line("no-port-forwarding,no-agent-forwarding,environment=\"A=b\" ", &keys[1]),
@@ -725,11 +535,7 @@ mod tests {
 		let path = dir.path().join("authorized_keys");
 		std::fs::write(&path, &text).expect("write");
 		let allowed = authorized_keys(&path);
-		let ok = |k: &PrivateKey| {
-			allowed
-				.iter()
-				.any(|a| a.key_data() == k.public_key().key_data())
-		};
+		let ok = |k: &PrivateKey| allowed.iter().any(|a| a.blob() == k.public().blob());
 		assert!(ok(&keys[0]) && ok(&keys[1]));
 		for (i, k) in keys.iter().enumerate().skip(2) {
 			assert!(!ok(k), "entry {i} has an option Tern cannot honor");
@@ -810,10 +616,10 @@ mod tests {
 	/// was shorter than the curve's field, the encodings a fixed-width
 	/// conversion gets wrong.
 	fn proofs_verify(credential: &Credential, authorized: &[PublicKey]) {
-		let field = match credential.public().algorithm() {
-			Algorithm::Ecdsa { curve: ssh_key::EcdsaCurve::NistP256 } => Some(32),
-			Algorithm::Ecdsa { curve: ssh_key::EcdsaCurve::NistP384 } => Some(48),
-			Algorithm::Ecdsa { curve: ssh_key::EcdsaCurve::NistP521 } => Some(66),
+		let field = match credential.public().key() {
+			Key::Ecdsa(sshkey::Curve::P256, _) => Some(32),
+			Key::Ecdsa(sshkey::Curve::P384, _) => Some(48),
+			Key::Ecdsa(sshkey::Curve::P521, _) => Some(66),
 			_ => None,
 		};
 		let (mut padded, mut short) = (false, false);
@@ -840,8 +646,8 @@ mod tests {
 				);
 			}
 			if let Some(field) = field {
-				let sig = SshSig::from_pem(&proof).expect("sshsig");
-				let mut r = agent::Cursor::new(sig.signature().as_bytes());
+				let sig = Sshsig::from_pem(&proof).expect("sshsig");
+				let mut r = sshkey::Reader::new(sig.body().expect("an ECDSA signature"));
 				for _ in 0..2 {
 					let int = r.string().expect("mpint");
 					padded |= int.first() == Some(&0);

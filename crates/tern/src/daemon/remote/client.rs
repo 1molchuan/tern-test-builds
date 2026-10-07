@@ -276,12 +276,9 @@ impl fmt::Display for OfferedKey {
 
 impl OfferedKey {
 	/// The key `credential` signs with.
-	fn of(credential: &Credential) -> Option<Self> {
-		let key = ssh_key::PublicKey::from_openssh(&credential.openssh()).ok()?;
-		Some(Self {
-			algorithm:   key.algorithm().as_str().to_owned(),
-			fingerprint: key.fingerprint(ssh_key::HashAlg::Sha256).to_string(),
-		})
+	fn of(credential: &Credential) -> Self {
+		let key = credential.public();
+		Self { algorithm: key.algorithm().to_owned(), fingerprint: key.fingerprint() }
 	}
 }
 
@@ -1394,14 +1391,13 @@ async fn authenticate(
 							.or_else(|| asked.user.map(str::to_owned)),
 					},
 					None => DenialStage::Hello,
-					Some((credential, user)) => match OfferedKey::of(credential) {
-						Some(key) => DenialStage::Proof { key, user },
-						None => DenialStage::Hello,
+					Some((credential, user)) => {
+						DenialStage::Proof { key: OfferedKey::of(credential), user }
 					},
 				};
 				return Err(ConnectError::Denied(Box::new(Denial {
 					user: asked.user.map(str::to_owned),
-					keys: credentials.iter().filter_map(OfferedKey::of).collect(),
+					keys: credentials.iter().map(OfferedKey::of).collect(),
 					tailscale: asked.tailscale,
 					stage,
 					reason,

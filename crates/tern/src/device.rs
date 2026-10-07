@@ -9,8 +9,9 @@
 
 use std::{io, path::Path};
 
-use ssh_key::{Algorithm, LineEnding, PrivateKey, rand_core::OsRng};
 use stencil_window::Secrets;
+
+use crate::sshkey::{self, PrivateKey};
 
 /// The secure-store account holding the key.
 pub const ACCOUNT: &str = "device-key";
@@ -28,8 +29,7 @@ pub fn key(secrets: &Secrets) -> io::Result<PrivateKey> {
 	if let Some(key) = stored(secrets)? {
 		return Ok(key);
 	}
-	let mut key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).map_err(io::Error::other)?;
-	key.set_comment(format!("tern@{}", crate::daemon::identity::hostname()));
+	let key = PrivateKey::ed25519(&format!("tern@{}", crate::daemon::identity::hostname()))?;
 	store(secrets, &key)?;
 	Ok(key)
 }
@@ -42,7 +42,7 @@ pub fn stored(secrets: &Secrets) -> io::Result<Option<PrivateKey>> {
 	secrets
 		.get(ACCOUNT)
 		.map_err(io::Error::other)?
-		.map(|pem| PrivateKey::from_openssh(pem).map_err(io::Error::other))
+		.map(|pem| Ok(PrivateKey::from_openssh(&String::from_utf8_lossy(pem.as_ref()))?))
 		.transpose()
 }
 
@@ -53,18 +53,20 @@ pub fn stored(secrets: &Secrets) -> io::Result<Option<PrivateKey>> {
 /// When the file cannot be read, is encrypted, or the store refuses it.
 pub fn import(secrets: &Secrets, path: &Path) -> io::Result<PrivateKey> {
 	let _span = tracing::debug_span!("device_key_import", path = %path.display()).entered();
-	let key = PrivateKey::read_openssh_file(path)
-		.map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
-	if key.is_encrypted() {
-		return Err(io::Error::other(format!("{} is encrypted", path.display())));
-	}
+	let failed =
+		|what: &dyn std::fmt::Display| io::Error::other(format!("{}: {what}", path.display()));
+	let text = std::fs::read_to_string(path).map_err(|e| failed(&e))?;
+	let key = PrivateKey::from_openssh(&text).map_err(|e| match e {
+		sshkey::Error::Encrypted => io::Error::other(format!("{} is encrypted", path.display())),
+		e => failed(&e),
+	})?;
 	store(secrets, &key)?;
 	Ok(key)
 }
 
 /// `key`'s public half as an `authorized_keys` line.
 pub fn public_line(key: &PrivateKey) -> String {
-	key.public_key().to_openssh().unwrap_or_default()
+	key.public().to_openssh()
 }
 
 /// Writes `key`'s public half to [`PUBLIC_FILE`] in `dir`.
@@ -78,9 +80,8 @@ pub fn publish(key: &PrivateKey, dir: &Path) -> io::Result<()> {
 
 /// Stores `key` as this device's key.
 fn store(secrets: &Secrets, key: &PrivateKey) -> io::Result<()> {
-	let pem = key.to_openssh(LineEnding::LF).map_err(io::Error::other)?;
 	secrets
-		.set(ACCOUNT, pem.as_bytes())
+		.set(ACCOUNT, key.to_openssh().as_bytes())
 		.map_err(io::Error::other)
 }
 
@@ -96,10 +97,8 @@ mod tests {
 		let dir = std::env::temp_dir().join(format!("tern-device-{}", std::process::id()));
 		std::fs::create_dir_all(&dir).expect("dir");
 		let file = dir.join("id_ed25519");
-		let other = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("key");
-		other
-			.write_openssh_file(&file, LineEnding::LF)
-			.expect("write");
+		let other = PrivateKey::ed25519("other").expect("key");
+		std::fs::write(&file, other.to_openssh()).expect("write");
 		import(&secrets, &file).expect("import");
 		assert_eq!(public_line(&key(&secrets).expect("reload")), public_line(&other));
 		publish(&other, &dir).expect("publish");

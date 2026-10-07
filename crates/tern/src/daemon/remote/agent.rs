@@ -12,7 +12,10 @@ use std::{
 };
 
 use super::ssh_config::{HostConfig, IdentityAgent};
-use crate::daemon::transport::Stream;
+use crate::{
+	daemon::transport::Stream,
+	sshkey::{Reader, put_string},
+};
 
 /// `SSH2_AGENTC_REQUEST_IDENTITIES`.
 const REQUEST_IDENTITIES: u8 = 11;
@@ -78,7 +81,7 @@ impl Agent {
 	/// When the agent fails or answers garbage.
 	pub(super) fn identities(&mut self) -> io::Result<Vec<(Vec<u8>, String)>> {
 		let reply = self.request(&[REQUEST_IDENTITIES])?;
-		let mut r = Cursor::new(&reply);
+		let mut r = Reader::new(&reply);
 		if r.u8()? != IDENTITIES_ANSWER {
 			return Err(garbage());
 		}
@@ -104,7 +107,7 @@ impl Agent {
 		put_string(&mut message, data);
 		message.extend_from_slice(&flags.to_be_bytes());
 		let reply = self.request(&message)?;
-		let mut r = Cursor::new(&reply);
+		let mut r = Reader::new(&reply);
 		if r.u8()? != SIGN_RESPONSE {
 			return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the agent refused to sign"));
 		}
@@ -133,53 +136,4 @@ impl Agent {
 /// A malformed agent message.
 fn garbage() -> io::Error {
 	io::Error::new(io::ErrorKind::InvalidData, "malformed ssh-agent message")
-}
-
-/// Appends an SSH string (big-endian `u32` length, then the bytes).
-pub(super) fn put_string(out: &mut Vec<u8>, bytes: &[u8]) {
-	out.extend_from_slice(&u32::try_from(bytes.len()).unwrap_or(u32::MAX).to_be_bytes());
-	out.extend_from_slice(bytes);
-}
-
-/// Reads SSH-encoded values (agent messages, key and signature blobs).
-pub(super) struct Cursor<'a> {
-	/// The message.
-	buf: &'a [u8],
-	/// Read position.
-	at:  usize,
-}
-
-impl<'a> Cursor<'a> {
-	/// Reads from the start of `buf`.
-	pub(super) const fn new(buf: &'a [u8]) -> Self {
-		Self { buf, at: 0 }
-	}
-
-	/// The next `n` bytes.
-	pub(super) fn take(&mut self, n: usize) -> io::Result<&'a [u8]> {
-		let end = self
-			.at
-			.checked_add(n)
-			.filter(|&e| e <= self.buf.len())
-			.ok_or_else(garbage)?;
-		let out = &self.buf[self.at..end];
-		self.at = end;
-		Ok(out)
-	}
-
-	/// One byte.
-	fn u8(&mut self) -> io::Result<u8> {
-		Ok(self.take(1)?[0])
-	}
-
-	/// A big-endian `u32`.
-	pub(super) fn u32(&mut self) -> io::Result<u32> {
-		Ok(u32::from_be_bytes(self.take(4)?.try_into().map_err(|_| garbage())?))
-	}
-
-	/// An SSH string.
-	pub(super) fn string(&mut self) -> io::Result<&'a [u8]> {
-		let len = self.u32()? as usize;
-		self.take(len)
-	}
 }

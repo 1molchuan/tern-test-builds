@@ -37,7 +37,6 @@ use std::{
 use bytes::Bytes;
 use noq::{Endpoint, RecvStream, SendStream};
 use parking_lot::Mutex;
-use ssh_key::PublicKey;
 use tokio::{
 	net::{
 		UnixStream,
@@ -64,6 +63,7 @@ use crate::{
 		wire::{self, Reply, Request, Route},
 	},
 	login_env::Account,
+	sshkey::PublicKey,
 	update::Install,
 };
 
@@ -1395,7 +1395,7 @@ fn choose_key(
 			continue;
 		};
 		let (check, passed) =
-			checker.check(&auth::fingerprint(&key), Some(key.algorithm().as_str().to_owned()));
+			checker.check(&auth::fingerprint(&key), Some(key.algorithm().to_owned()));
 		checks.push(check);
 		if let Some((account, authorized)) = passed {
 			return (checks, Some(Chosen { index, key, account, authorized }));
@@ -1646,7 +1646,7 @@ pub(super) fn check_keys(policy: &Policy, user: Option<&str>, keys: &[String]) -
 			match PublicKey::from_openssh(text) {
 				Ok(key) => {
 					checker
-						.check(&auth::fingerprint(&key), Some(key.algorithm().as_str().to_owned()))
+						.check(&auth::fingerprint(&key), Some(key.algorithm().to_owned()))
 						.0
 				},
 				Err(_) => KeyCheck::unreadable(),
@@ -1721,7 +1721,7 @@ impl<'a> Checker<'a> {
 		let (authorized, listed) = match &found.keys {
 			Err(why) => (Authorized::Unreadable(why.clone()), None),
 			Ok(keys) => match keys.iter().find(|(f, _)| f == fingerprint) {
-				Some((_, key)) => (Authorized::Listed, Some(key.algorithm().as_str().to_owned())),
+				Some((_, key)) => (Authorized::Listed, Some(key.algorithm().to_owned())),
 				None => (Authorized::Unlisted(found.path.clone()), None),
 			},
 		};
@@ -2546,14 +2546,14 @@ mod tests {
 
 	#[test]
 	fn each_refusal_is_logged_with_its_cause_and_key_but_sounds_the_same_to_the_peer() {
-		use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey, rand_core::OsRng};
+		use crate::sshkey::{PrivateKey, Sshsig, sshsig_data};
 		let dir = tempfile::tempdir().expect("tmp");
 		let host = tls::HostKey::load_or_create(dir.path()).expect("host key");
 		let pinned = host.fingerprint().to_owned();
-		let fresh = || PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("key");
+		let fresh = || PrivateKey::ed25519("").expect("key");
 		let (listed, stranger) = (fresh(), fresh());
-		let openssh = |key: &PrivateKey| key.public_key().to_openssh().expect("openssh");
-		let fingerprint = |key: &PrivateKey| auth::fingerprint(key.public_key());
+		let openssh = |key: &PrivateKey| key.public().to_openssh();
+		let fingerprint = |key: &PrivateKey| auth::fingerprint(key.public());
 		let authorized = dir.path().join("authorized_keys");
 		std::fs::write(&authorized, openssh(&listed) + "\n").expect("authorized_keys");
 		let me = Account::current().expect("an account");
@@ -2565,11 +2565,10 @@ mod tests {
 			.expect("parses")
 		};
 		// A signature by the listed key, but over another transcript.
-		let forged = listed
-			.sign(auth::NAMESPACE, HashAlg::Sha512, b"another connection")
-			.expect("signs")
-			.to_pem(LineEnding::LF)
-			.expect("pem");
+		let signature = listed
+			.sign(&sshsig_data(auth::NAMESPACE, b"another connection"))
+			.expect("signs");
+		let forged = Sshsig::new(listed.public(), auth::NAMESPACE, signature).to_pem();
 		let cases = [
 			// Not in authorized_keys, though a rule would let it in.
 			(&stranger, rule("*")),
@@ -2681,7 +2680,6 @@ mod tests {
 	#[test]
 	fn a_window_updates_a_users_service_over_its_link_from_the_build_index() {
 		use sha2::Digest as _;
-		use ssh_key::{Algorithm, LineEnding, PrivateKey, rand_core::OsRng};
 
 		use super::super::{
 			HostSpec, KnownHosts,
@@ -2697,12 +2695,11 @@ mod tests {
 		let (base, downloads) = index::serve(&name, bytes, &sha);
 		// The service: a user's own, letting one key in.
 		let host = tls::HostKey::load_or_create(&dir.path().join("state")).expect("host key");
-		let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("key");
+		let key = crate::sshkey::PrivateKey::ed25519("").expect("key");
 		let key_file = dir.path().join("id_ed25519");
-		std::fs::write(&key_file, key.to_openssh(LineEnding::LF).expect("openssh").as_bytes())
-			.expect("key file");
+		std::fs::write(&key_file, key.to_openssh()).expect("key file");
 		let authorized = dir.path().join("authorized_keys");
-		let public = key.public_key().to_openssh().expect("openssh");
+		let public = key.public().to_openssh();
 		std::fs::write(&authorized, public + "\n").expect("authorized_keys");
 		let me = Account::current().expect("an account");
 		let policy =

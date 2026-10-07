@@ -903,7 +903,7 @@ mod host {
 			return Check::fail("key", format!("the user service serves {} only", me.name))
 				.fix("connect as that user, or use the system service");
 		}
-		let fingerprint = ssh_key::PublicKey::from_openssh(key)
+		let fingerprint = crate::sshkey::PublicKey::from_openssh(key)
 			.map_or_else(|_| key.to_owned(), |k| auth::fingerprint(&k));
 		let listed = auth::authorized_keys(authorized)
 			.iter()

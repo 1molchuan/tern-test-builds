@@ -12,7 +12,8 @@
 //! control of splits, focus and zoom.
 //!
 //! [`daemon`] keeps the programs running between windows; [`device`] is the
-//! key a client without `~/.ssh` (iOS) signs in to remote hosts with;
+//! key a client without `~/.ssh` (iOS) signs in to remote hosts with, and
+//! [`sshkey`] reads and checks the OpenSSH keys and signatures they use;
 //! `account` is the Stencil account a desktop window signs in with during
 //! the closed beta (OAuth with PKCE, the session in the secret store; the
 //! gate in `view::gate` shows it), and `update` keeps a packaged desktop
@@ -72,6 +73,8 @@ pub mod settings;
 pub mod snippet;
 #[cfg(all(unix, not(target_os = "ios")))]
 pub mod ssh;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod sshkey;
 pub mod themes;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod update;

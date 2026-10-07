@@ -62,6 +62,8 @@ yaml-rust.workspace = true
 # Programs, sockets and the network: a browser tab has none of them (its
 # panes live in the daemon `tern web serve` fronts).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# SSH keys (`sshkey`): Ed25519 and the NIST curves of ECDSA keys; RSA below.
+ed25519-dalek.workspace = true
 getrandom.workspace = true
 iroh.workspace = true
 libc.workspace = true
@@ -71,12 +73,13 @@ mlua.workspace = true
 miniz_oxide.workspace = true
 n0-error.workspace = true
 noq.workspace = true
-# RSA key files' proofs (ssh-key 0.6.7 cannot sign with them).
+p256.workspace = true
+p384.workspace = true
+p521.workspace = true
 rsa.workspace = true
 rustc-hash.workspace = true
 rustls.workspace = true
 sha1.workspace = true
-ssh-key.workspace = true
 # SQLite blocks' database engine (bundled SQLite on a worker thread).
 stencil-sqlite.workspace = true
 # Browse Data: conditional formats' `/regex/` conditions and table encodings.
