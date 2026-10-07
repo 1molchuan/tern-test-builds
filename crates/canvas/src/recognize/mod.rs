@@ -33,9 +33,13 @@ pub const CONFIDENCE: f64 = 0.82;
 /// it as one figure (two L strokes making a rectangle).
 pub const MULTI_STROKE_MS: f64 = 2000.0;
 
-/// A stroke ending within this share of its diagonal from its start is a
-/// closed loop.
-const CLOSED_LOOP_RATIO: f64 = 0.28;
+/// A stroke coming back within this share of its diagonal of its start is
+/// a closed loop: a square left open for 40% of its last side still closes,
+/// a C (half its diagonal) or a U (seven tenths) does not.
+const CLOSED_LOOP_RATIO: f64 = 0.32;
+/// A loop can only close once the stroke has drawn this share of its
+/// length: before that it is still leaving its start.
+const LOOP_MIN_SHARE: f64 = 0.5;
 const ARROW_MIN_CONFIDENCE: f64 = 0.78;
 const LINE_MIN_CONFIDENCE: f64 = 0.72;
 const ELLIPSE_MIN_CONFIDENCE: f64 = 0.7;
@@ -148,10 +152,10 @@ fn figure(points: &[DVec2]) -> Option<Recognized> {
 	}
 	let cloud = cloud::prepare(points);
 	let (first, last) = (points[0], points[points.len() - 1]);
-	let closed = first.distance(last) <= CLOSED_LOOP_RATIO * diag;
+	let closed = closed_loop(points, diag);
 	let open = |kind, origin, score| Recognized { kind, origin, rotation: 0.0, score, strokes: 1 };
 
-	if !closed
+	if closed.is_none()
 		&& let Some((score, tail, tip)) = arrow(points, diag, &cloud)
 		&& score >= ARROW_MIN_CONFIDENCE
 	{
@@ -166,7 +170,38 @@ fn figure(points: &[DVec2]) -> Option<Recognized> {
 	if line >= LINE_MIN_CONFIDENCE {
 		return Some(open(Kind::Line { end: last - first }, first, line));
 	}
-	if closed { closed_figure(points) } else { None }
+	closed_figure(closed?)
+}
+
+/// The loop a stroke draws, cut where it comes back closest to its start
+/// (a hand closing a figure runs on past where it began, along the first
+/// edge); `None` when it never comes back within [`CLOSED_LOOP_RATIO`] of
+/// its diagonal `diag`, or when what follows the cut leaves the loop's
+/// beginning instead of retracing it (an arrow drawn head first passes its
+/// start on the way down its stem).
+fn closed_loop(points: &[DVec2], diag: f64) -> Option<&[DVec2]> {
+	let start = *points.first()?;
+	let total = cloud::length(points);
+	let mut travelled = 0.0;
+	let mut best: Option<(usize, f64)> = None;
+	for (i, pair) in points.windows(2).enumerate() {
+		travelled += pair[0].distance(pair[1]);
+		if travelled < total * LOOP_MIN_SHARE {
+			continue;
+		}
+		let d = pair[1].distance(start);
+		if best.is_none_or(|(_, b)| d < b) {
+			best = Some((i + 1, d));
+		}
+	}
+	let (end, d) = best?;
+	let near = CLOSED_LOOP_RATIO * diag;
+	let (cut, rest) = points.split_at(end + 1);
+	let retraces = rest.iter().all(|&p| {
+		cut.windows(2)
+			.any(|edge| segment_distance(p, edge[0], edge[1]) <= near)
+	});
+	(d <= near && retraces).then_some(cut)
 }
 
 /// A closed stroke as an upright or tilted box figure, whichever reading

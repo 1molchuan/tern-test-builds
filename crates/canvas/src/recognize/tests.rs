@@ -205,6 +205,34 @@ fn sloppy_rectangles_are_rectangles() {
 	}
 }
 
+/// Closing a figure, a hand runs on past where it started: the end lands
+/// somewhere along the first edge (or the first arc), not at the start.
+#[test]
+fn figures_closed_with_an_overshoot_are_recognized() {
+	let corners = rect(0.0, 0.0, 300.0, 180.0);
+	// Round once, then on along the top edge for 20%–90% of it.
+	for share in [0.2, 0.5, 0.9] {
+		let mut points = trace(&corners, true, 30);
+		let on = (30.0 * share) as usize;
+		points.extend((1..=on).map(|s| corners[0].lerp(corners[1], s as f64 / 30.0)));
+		let points = jittered(&points, 3.0, 7);
+		let (form, w, h) = geo(&one(&points).expect("an overshot rectangle"));
+		assert_eq!(form, Form::Rect, "overshoot {share}");
+		assert!((w - 300.0).abs() < 12.0 && (h - 180.0).abs() < 12.0, "{w}×{h}");
+	}
+	// An ellipse drawn 1.3 times round.
+	let n = 120;
+	let looped: Vec<DVec2> = (0..=n * 13 / 10)
+		.map(|i| v(200.0, 120.0) + DVec2::from_angle(i as f64 / n as f64 * TAU) * v(160.0, 90.0))
+		.collect();
+	assert_eq!(geo(&one(&jittered(&looped, 3.0, 3)).expect("an ellipse")).0, Form::Ellipse);
+	// A triangle that runs on halfway up its first side again.
+	let triangle = [v(150.0, 0.0), v(300.0, 220.0), v(0.0, 220.0)];
+	let mut points = trace(&triangle, true, 30);
+	points.extend((1..=15).map(|s| triangle[0].lerp(triangle[1], s as f64 / 30.0)));
+	assert_eq!(geo(&one(&jittered(&points, 3.0, 5)).expect("a triangle")).0, Form::Triangle);
+}
+
 #[test]
 fn tilted_figures_keep_their_tilt() {
 	let tilt = 30.0_f64.to_radians();
@@ -265,6 +293,12 @@ fn scribbles_and_open_shapes_are_left_alone() {
 
 	let l = trace(&[v(0.0, 0.0), v(0.0, 100.0), v(100.0, 100.0)], false, 10);
 	assert!(one(&l).is_none());
+	let u = trace(&[v(0.0, 0.0), v(0.0, 100.0), v(100.0, 100.0), v(100.0, 0.0)], false, 10);
+	assert!(one(&u).is_none(), "a U is not a rectangle");
+	let c: Vec<DVec2> = (0..=90)
+		.map(|i| v(100.0, 100.0) + DVec2::from_angle(PI * 0.25 + f64::from(i) / 120.0 * TAU) * 80.0)
+		.collect();
+	assert!(one(&c).is_none(), "a C is not an ellipse");
 	assert!(!is_scribble(&l));
 	assert!(!is_scribble(&trace(&rect(0.0, 0.0, 100.0, 60.0), true, 10)));
 	assert!(one(&[v(0.0, 0.0), v(10.0, 5.0), v(20.0, 0.0), v(30.0, 5.0), v(40.0, 0.0)]).is_none());
