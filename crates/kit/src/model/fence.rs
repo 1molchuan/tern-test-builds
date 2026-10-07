@@ -1,13 +1,11 @@
-//! Model fences: the text models an assistant writes in ```` ```obj ````,
-//! ```` ```ply ````, ```` ```wrl ````/```` ```x3dv ```` (VRML), ```` ```stl
-//! ````
-//! (ASCII STL), ```` ```gltf ```` (glTF JSON) and ```` ```usda ````/```` ```usd
-//! ```` (USD text) fences, drawn as 3D figures in place of their source (kit
-//! markdown's `figure.m3d`). Images the source embeds (VRML `PixelTexture`,
-//! glTF `data:` URI images) texture the model, decoded on the worker; a fence
-//! loads no files, so maps naming image files leave their materials
-//! untextured and the files a model names beside itself (glTF buffers, USD
-//! layers) stay missing.
+//! Model fences: the text models an assistant writes in code fences tagged
+//! `obj`, `ply`, `wrl` or `x3dv` (VRML), `stl` (ASCII STL), `gltf` (glTF JSON)
+//! and `usda` or `usd` (USD text), drawn as 3D figures in place of their source
+//! (kit markdown's `figure.m3d`). Images the source embeds (VRML
+//! `PixelTexture`, glTF `data:` URI images) texture the model, decoded on the
+//! worker; a fence loads no files, so maps naming image files leave their
+//! materials untextured and the files a model names beside itself (glTF
+//! buffers, USD layers) stay missing.
 //!
 //! A fence's state outlives the DOM rebuilt on each append: it is kept per
 //! markdown view root and fence position, like an SVG figure's
