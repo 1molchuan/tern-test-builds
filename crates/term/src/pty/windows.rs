@@ -1,14 +1,20 @@
-//! ConPTY specifics: waking for the program's exit (the pseudoconsole's
-//! output pipe stays open after it) and the process in front, which
-//! Windows has no process groups or `tcgetpgrp` for.
+//! A local terminal's program on Windows, on a `ConPTY` pseudoconsole
+//! (portable-pty's): its pipes cannot be polled, so a thread blocks reading
+//! its output and another writing its input for the terminal's life, and
+//! one more waits for the program's exit (the pseudoconsole's output pipe
+//! stays open after it). Windows has no process groups or `tcgetpgrp`: the
+//! process in front is found by walking the program's process tree.
 
 use std::{
-	io,
+	io::{self, Write},
 	os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle},
-	ptr, thread,
+	ptr,
+	sync::Arc,
+	thread,
 };
 
-use portable_pty::Child;
+use parking_lot::Mutex;
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use windows_sys::Win32::{
 	Foundation::{
 		DUPLICATE_SAME_ACCESS, DuplicateHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_FAILED,
@@ -24,6 +30,180 @@ use windows_sys::Win32::{
 		},
 	},
 };
+
+use super::{
+	Spawn, TermError, conpty_input, conpty_output,
+	reader::{self, Shared, Wake},
+};
+
+/// A program on a local pseudoconsole.
+pub(super) struct Local {
+	/// The pseudoconsole's controlling side (for resizing).
+	master: Box<dyn MasterPty + Send>,
+	/// The program.
+	child:  Box<dyn Child + Send + Sync>,
+	/// Input to the program, written in order by its writer thread so a
+	/// program that stops reading never blocks the caller. Dropping it ends
+	/// the thread.
+	input:  crossbeam_channel::Sender<Vec<u8>>,
+	/// The thread reading its output into the queue.
+	reader: reader::Reader,
+	/// Its exit code once known.
+	status: Option<i32>,
+}
+
+impl Local {
+	/// Starts `spawn` on a fresh pseudoconsole, its output queued to
+	/// `queue` with `wake` run for each batch and when the program exits.
+	///
+	/// # Errors
+	/// When the pseudoconsole, the program or a thread cannot start.
+	pub(super) fn spawn(
+		spawn: &Spawn<'_>,
+		queue: Arc<Mutex<Vec<u8>>>,
+		wake: Wake,
+	) -> Result<Self, TermError> {
+		let size = PtySize {
+			rows:         spawn.rows,
+			cols:         spawn.cols,
+			pixel_width:  0,
+			pixel_height: 0,
+		};
+		let pair = native_pty_system().openpty(size).map_err(|e| {
+			tracing::warn!(error = %e, "cannot open the pty");
+			TermError::Open(e.to_string())
+		})?;
+		let mut command = CommandBuilder::new(spawn.program);
+		// The builder starts from this process's environment.
+		if !spawn.inherit {
+			command.env_clear();
+		}
+		command.args(spawn.args);
+		command.cwd(spawn.cwd);
+		for (key, value) in spawn.env {
+			command.env(key, value);
+		}
+		let child = pair.slave.spawn_command(command).map_err(|e| {
+			tracing::warn!(program = spawn.program, error = %e, "cannot spawn pty program");
+			TermError::Spawn { program: spawn.program.to_owned(), reason: e.to_string() }
+		})?;
+		tracing::debug!(
+			program = spawn.program,
+			pid = child.process_id(),
+			cols = spawn.cols,
+			rows = spawn.rows,
+			"pty program spawned"
+		);
+		drop(pair.slave);
+		let io = |e: &dyn std::fmt::Display| TermError::Io(e.to_string());
+		let source = pair.master.try_clone_reader().map_err(|e| io(&e))?;
+		// Programs drawing in the legacy console's default colors write its
+		// black background as SGR 40: the default background instead.
+		let source: reader::Source = Box::new(conpty_output::BlackAsDefault::new(source));
+		let writer = pair.master.take_writer().map_err(|e| io(&e))?;
+		// ConPTY's input parser drops APC strings: TSP replies and events
+		// travel to the program as OSC 877 instead.
+		let input = start_writer(Box::new(conpty_input::TspOverOsc::new(writer)))?;
+		{
+			let wake = Arc::clone(&wake);
+			watch_exit(child.as_ref(), move || wake())?;
+		}
+		let reader = reader::Reader::start(source, queue, wake)?;
+		Ok(Self { master: pair.master, child, input, reader, status: None })
+	}
+
+	/// The output queue.
+	pub(super) fn out(&self) -> &Shared {
+		self.reader.shared()
+	}
+
+	/// Writes `bytes` to the program through its writer thread.
+	pub(super) fn send(&self, bytes: &[u8]) {
+		let _ = self.input.send(bytes.to_vec());
+	}
+
+	/// Resizes the pseudoconsole to `cols`×`rows` cells covering
+	/// `width`×`height` pixels.
+	pub(super) fn resize(&self, cols: u16, rows: u16, width: u16, height: u16) {
+		let size = PtySize { rows, cols, pixel_width: width, pixel_height: height };
+		if let Err(e) = self.master.resize(size) {
+			tracing::warn!(error = %e, cols, rows, "cannot resize the pty");
+		}
+	}
+
+	/// The program's exit code once it exited.
+	pub(super) fn try_wait(&mut self) -> Option<i32> {
+		if self.status.is_none() {
+			match self.child.try_wait() {
+				Ok(Some(status)) => {
+					tracing::debug!(
+						pid = self.child.process_id(),
+						status = status.exit_code(),
+						"pty program exited"
+					);
+					self.status = Some(status.exit_code() as i32);
+				},
+				Ok(None) => {},
+				Err(e) => tracing::debug!(error = %e, "cannot query pty program exit"),
+			}
+		}
+		self.status
+	}
+
+	/// The program's process id.
+	pub(super) fn pid(&self) -> Option<u32> {
+		self.child.process_id()
+	}
+
+	/// The process in front of the program's console ([`foreground`]).
+	pub(super) fn foreground(&self) -> Option<i32> {
+		foreground(self.child.process_id()?).and_then(|pid| i32::try_from(pid).ok())
+	}
+}
+
+impl Drop for Local {
+	/// Ends a program still running.
+	fn drop(&mut self) {
+		if self.try_wait().is_none() {
+			let _ = self.child.kill();
+		}
+	}
+}
+
+/// Starts the thread writing a program's input to `writer`
+/// ([`write_loop`]); the sender queues it.
+fn start_writer(
+	writer: Box<dyn Write + Send>,
+) -> Result<crossbeam_channel::Sender<Vec<u8>>, TermError> {
+	let (input, queued) = crossbeam_channel::unbounded();
+	thread::Builder::new()
+		.name("stencil-pty-writer".into())
+		.spawn(move || write_loop(writer, &queued))
+		.map_err(|e| {
+			tracing::warn!(error = %e, "cannot start pty writer");
+			TermError::Io(e.to_string())
+		})?;
+	Ok(input)
+}
+
+/// Writes each queued input to `writer` in order until the terminal drops
+/// its sender or a write fails (the program is gone; the bytes are
+/// dropped).
+fn write_loop(mut writer: Box<dyn Write + Send>, queued: &crossbeam_channel::Receiver<Vec<u8>>) {
+	tracing::debug!("pty writer started");
+	while let Ok(bytes) = queued.recv() {
+		let _span = tracing::trace_span!("pty_write", bytes = bytes.len()).entered();
+		if let Err(e) = writer.write_all(&bytes).and_then(|()| writer.flush()) {
+			if matches!(e.kind(), io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset) {
+				tracing::debug!(error = %e, "pty input closed");
+			} else {
+				tracing::warn!(error = %e, "pty writer exited after a write failure");
+			}
+			return;
+		}
+	}
+	tracing::debug!("pty writer stopped");
+}
 
 /// Starts a thread that calls `wake` once `child` exits.
 ///

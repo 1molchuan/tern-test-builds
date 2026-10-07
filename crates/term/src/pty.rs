@@ -1,10 +1,17 @@
-//! The shell on a pseudoterminal: spawning, the reader thread, input and
+//! The shell on a pseudoterminal: spawning, reading its output, input and
 //! resizing.
 //!
 //! state mouse reporting needs. Output is read on a background thread into a
 //! queue, in batches while the program streams and up to a bound
 //! (`reader`); the UI calls [`Terminal::pump`] (after its `wake`) to parse it
 //! on its own thread and draw the screen.
+//!
+//! On Unix the crate starts programs itself (`spawn`), and a terminal costs
+//! one descriptor and no thread while its program is quiet: a reader thread
+//! runs only while output flows, and the process's one poller (`poller`)
+//! waits for the rest, and writes input a program has no room for yet
+//! (`port`). Windows runs programs on `ConPTY` pseudoconsoles (`windows`),
+//! whose pipes cannot be polled: a thread reads and one writes per terminal.
 //!
 //! A terminal may also mirror a program that runs elsewhere
 //! ([`Terminal::remote`]): its output arrives through an [`Inbox`] and its
@@ -14,25 +21,29 @@
 //!
 //! wasm32 has no pseudoterminals or processes: there every terminal is remote.
 
-#[cfg(unix)]
-mod adopted;
 #[cfg(any(windows, test))]
 mod conpty_input;
 #[cfg(any(windows, test))]
 mod conpty_output;
+#[cfg(unix)]
+mod poller;
+#[cfg(unix)]
+mod port;
 #[cfg(not(target_arch = "wasm32"))]
 mod reader;
+#[cfg(unix)]
+pub(crate) mod spawn;
 #[cfg(all(test, unix))]
 mod tests;
+#[cfg(unix)]
+mod unix;
 #[cfg(windows)]
 mod windows;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
 	borrow::Cow,
-	io::Write,
 	path::{Path, PathBuf},
-	thread,
 };
 use std::{
 	sync::{
@@ -43,10 +54,12 @@ use std::{
 };
 
 use parking_lot::Mutex;
-#[cfg(not(target_arch = "wasm32"))]
-use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use web_time::Instant;
 
+#[cfg(unix)]
+use self::unix::Local;
+#[cfg(windows)]
+use self::windows::Local;
 use crate::{
 	CellSize, Event, Key, KeyAction, KeyEvent, Mods, MouseButton, MouseEvent, RelayedBlob,
 	RelayedImage, Screen,
@@ -88,8 +101,9 @@ pub enum TermError {
 	/// Taking the pseudoterminal's reader or writer failed.
 	#[error("pseudoterminal I/O: {0}")]
 	Io(String),
-	/// The reader thread could not be started.
-	#[error("could not start the reader thread: {0}")]
+	/// The thread reading the output (on Unix the poller that starts it)
+	/// could not be started.
+	#[error("could not start reading the output: {0}")]
 	Thread(#[from] std::io::Error),
 }
 
@@ -282,22 +296,32 @@ pub struct Tee {
 
 /// Where a terminal's program runs.
 enum Backend {
-	/// A child on a local pseudoterminal.
+	/// A child on a local pseudoterminal; dropping it hangs up on the
+	/// program.
 	#[cfg(not(target_arch = "wasm32"))]
-	Pty {
-		/// The pseudoterminal's controlling side (for resizing).
-		master: Box<dyn MasterPty + Send>,
-		/// Input to the program, written in order by its writer thread so a
-		/// program that stops reading never blocks the caller. Dropping it
-		/// ends the thread.
-		input:  crossbeam_channel::Sender<Vec<u8>>,
-		/// The program.
-		child:  Box<dyn Child + Send + Sync>,
-		/// The thread reading its output into the queue.
-		reader: reader::Reader,
-	},
+	Pty(Local),
 	/// A program served elsewhere.
 	Remote(Box<dyn Link>),
+}
+
+/// A program for a platform's `Local::spawn`.
+#[cfg(not(target_arch = "wasm32"))]
+struct Spawn<'a> {
+	/// The program: a path, or a name looked up in `PATH`.
+	program: &'a str,
+	/// Its arguments, without the program itself.
+	args:    &'a [String],
+	/// The working directory.
+	cwd:     &'a Path,
+	/// Variables set over the environment (the last of a name wins).
+	env:     &'a [(String, String)],
+	/// Whether the environment starts from this process's, else from `env`
+	/// alone.
+	inherit: bool,
+	/// The initial width in cells.
+	cols:    u16,
+	/// The initial height in cells.
+	rows:    u16,
 }
 
 /// A program on a pseudoterminal, parsed into a [`Screen`].
@@ -442,31 +466,31 @@ impl Terminal {
 	#[must_use]
 	pub fn pty_fd(&self) -> Option<std::os::fd::RawFd> {
 		match &self.backend {
-			Backend::Pty { master, .. } => master.as_raw_fd(),
+			Backend::Pty(local) => Some(local.fd()),
 			Backend::Remote(_) => None,
 		}
 	}
 
-	/// Stops the reader thread and waits for it: everything it read is
-	/// queued for [`Terminal::pump`], and what the program writes from now
-	/// on stays in the pseudoterminal (for [`Terminal::resume_reading`], or
-	/// a process that adopts it after `exec`). Nothing for remote
-	/// terminals.
+	/// Stops reading the program's output and waits for a reader thread:
+	/// everything it read is queued for [`Terminal::pump`], and what the
+	/// program writes from now on stays in the pseudoterminal (for
+	/// [`Terminal::resume_reading`], or a process that adopts it after
+	/// `exec`). Nothing for remote terminals.
 	#[cfg(unix)]
 	pub fn stop_reading(&mut self) {
-		if let Backend::Pty { reader, .. } = &mut self.backend {
-			reader.stop();
+		if let Backend::Pty(local) = &self.backend {
+			local.stop_reading();
 		}
 	}
 
 	/// Reads the program's output again after [`Terminal::stop_reading`].
 	///
 	/// # Errors
-	/// When the reader thread cannot start again.
+	/// When nothing can watch for its output.
 	#[cfg(unix)]
 	pub fn resume_reading(&mut self) -> Result<(), TermError> {
-		if let Backend::Pty { reader, .. } = &mut self.backend {
-			reader.resume().map_err(|e| TermError::Io(e.to_string()))?;
+		if let Backend::Pty(local) = &self.backend {
+			local.resume_reading()?;
 		}
 		Ok(())
 	}
@@ -479,14 +503,14 @@ impl Terminal {
 	pub fn output_closed(&self) -> bool {
 		match &self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
-			Backend::Pty { reader, .. } => reader.closed(),
+			Backend::Pty(local) => local.out().closed(),
 			Backend::Remote(_) => false,
 		}
 	}
 
-	/// Opens the pseudoterminal, starts the program and the thread reading
-	/// its output, which runs `wake` when output arrives or the
-	/// pseudoterminal closes (on Windows also when the program exits).
+	/// Opens the pseudoterminal and starts the program, whose output, read
+	/// in the background, runs `wake` when it arrives or the pseudoterminal
+	/// closes (on Windows also when the program exits).
 	#[cfg(not(target_arch = "wasm32"))]
 	fn open(options: SpawnOptions<'_>, wake: reader::Wake) -> Result<Self, TermError> {
 		let SpawnOptions {
@@ -501,85 +525,23 @@ impl Terminal {
 			env: extra,
 		} = options;
 		let (cols, rows) = (cols.max(1), rows.max(1));
-		let pair = native_pty_system()
-			.openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
-			.map_err(|e| {
-				tracing::warn!(error = %e, "cannot open the pty");
-				TermError::Open(e.to_string())
-			})?;
-		#[cfg(unix)]
-		if let Some(fd) = pair.master.as_raw_fd() {
-			Self::enable_iutf8(fd);
-		}
-
 		let mut args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
 		let mut env = child_env(base_env, cwd, &shell_integration, config.term_program.as_ref());
 		env.extend(extra.iter().cloned());
 		if let Some(dir) = shell_dir() {
 			shell::inject(program, &mut args, &mut env, dir);
 		}
-		let mut command = CommandBuilder::new(program);
-		// The builder starts from this process's environment: a given base
-		// replaces it entirely.
-		if base_env.is_some() {
-			command.env_clear();
-		}
-		command.args(&args);
-		command.cwd(cwd);
-		for (key, value) in &env {
-			command.env(key, value);
-		}
-
-		let child = pair.slave.spawn_command(command).map_err(|e| {
-			tracing::warn!(program, error = %e, "cannot spawn pty program");
-			TermError::Spawn { program: program.to_owned(), reason: e.to_string() }
-		})?;
-		tracing::debug!(program, pid = child.process_id(), cols, rows, "pty program spawned");
-		drop(pair.slave);
-		#[cfg(unix)]
-		let source = pair
-			.master
-			.as_raw_fd()
-			.ok_or_else(|| std::io::Error::other("the pty has no descriptor"))
-			.and_then(reader::duplicate)
-			.map_err(|e| TermError::Io(e.to_string()))?;
-		#[cfg(windows)]
-		let source = pair
-			.master
-			.try_clone_reader()
-			.map_err(|e| TermError::Io(e.to_string()))?;
-		// Programs drawing in the legacy console's default colors write its
-		// black background as SGR 40: the default background instead.
-		#[cfg(windows)]
-		let source: reader::Source = Box::new(conpty_output::BlackAsDefault::new(source));
-		let writer = pair
-			.master
-			.take_writer()
-			.map_err(|e| TermError::Io(e.to_string()))?;
-		#[cfg(unix)]
-		let writer = Waiting::boxed(writer, &source)?;
-		// ConPTY's input parser drops APC strings: TSP replies and events
-		// travel to the program as OSC 877 instead.
-		#[cfg(windows)]
-		let writer: Box<dyn Write + Send> = Box::new(conpty_input::TspOverOsc::new(writer));
-		let input = start_writer(writer)?;
-		// ConPTY keeps its output pipe open after the program exits (until
-		// the pseudoconsole closes with the terminal), so the reader never
-		// sees the end: a thread waiting on the process wakes for the exit.
-		#[cfg(windows)]
-		{
-			let wake = Arc::clone(&wake);
-			windows::watch_exit(child.as_ref(), move || wake())?;
-		}
 		let inbox = Inbox::new();
-		let reader = reader::Reader::start(source, Arc::clone(&inbox.bytes), wake)?;
+		let spawn =
+			Spawn { program, args: &args, cwd, env: &env, inherit: base_env.is_none(), cols, rows };
+		let local = Local::spawn(&spawn, Arc::clone(&inbox.bytes), wake)?;
 		let mut screen = Screen::with_config(cols, rows, config);
 		// A preset's bars are Tern's to draw, in its style.
 		if let ShellIntegration::NativePrompt(style) = shell_integration {
 			screen.set_prompt_config(crate::PromptConfig { style, ..crate::PromptConfig::default() });
 		}
 		Ok(Self {
-			backend: Backend::Pty { master: pair.master, input, child, reader },
+			backend: Backend::Pty(local),
 			inbox,
 			screen,
 			status: None,
@@ -602,12 +564,12 @@ impl Terminal {
 	/// child of this process (a session daemon that replaced its image
 	/// with `exec` keeps both), `screen` what it showed so far
 	/// ([`Screen::restore`]) and `status` its exit status when it already
-	/// exited. A reader thread reads on as [`Terminal::spawn_with`]'s does,
+	/// exited. Its output is read on as [`Terminal::spawn_with`]'s is,
 	/// running `wake`; `master` is closed on `exec` again.
 	///
 	/// # Errors
-	/// When `master` is not an open descriptor or cannot be duplicated, or
-	/// the writer or reader thread cannot start.
+	/// When `master` is not an open descriptor, or nothing can watch for
+	/// its output.
 	#[cfg(unix)]
 	pub fn adopt(
 		master: std::os::fd::OwnedFd,
@@ -616,22 +578,10 @@ impl Terminal {
 		screen: Screen,
 		wake: impl Fn() + Send + Sync + 'static,
 	) -> Result<Self, TermError> {
-		use std::os::fd::AsRawFd as _;
-
-		let pid = libc::pid_t::try_from(pid).map_err(|e| TermError::Io(e.to_string()))?;
-		let source =
-			reader::duplicate(master.as_raw_fd()).map_err(|e| TermError::Io(e.to_string()))?;
-		let master: Box<dyn MasterPty + Send> =
-			Box::new(adopted::Master::new(master).map_err(|e| TermError::Io(e.to_string()))?);
-		let writer = master
-			.take_writer()
-			.map_err(|e| TermError::Io(e.to_string()))?;
-		let input = start_writer(Waiting::boxed(writer, &source)?)?;
 		let inbox = Inbox::new();
-		let reader = reader::Reader::start(source, Arc::clone(&inbox.bytes), Arc::new(wake))?;
-		tracing::debug!(pid, "pty program adopted");
+		let local = Local::adopt(master, pid, status, Arc::clone(&inbox.bytes), Arc::new(wake))?;
 		Ok(Self {
-			backend: Backend::Pty { master, input, child: Box::new(adopted::Child(pid)), reader },
+			backend: Backend::Pty(local),
 			inbox,
 			screen,
 			status,
@@ -725,8 +675,8 @@ impl Terminal {
 	pub fn output_pending(&self) -> bool {
 		match &self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
-			Backend::Pty { reader, .. } => {
-				self.screen.mid_sequence() || reader.pending(&self.inbox.bytes.lock())
+			Backend::Pty(local) => {
+				self.screen.mid_sequence() || local.out().pending(&self.inbox.bytes.lock())
 			},
 			Backend::Remote(_) => false,
 		}
@@ -764,8 +714,8 @@ impl Terminal {
 	fn pump_inner(&mut self, mut tee: Option<&mut Tee>) -> bool {
 		let mut changed = match &self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
-			Backend::Pty { reader, .. } => {
-				let bytes = reader.taken(&mut self.inbox.bytes.lock());
+			Backend::Pty(local) => {
+				let bytes = local.out().taken(&mut self.inbox.bytes.lock());
 				if !bytes.is_empty() {
 					let _span = tracing::trace_span!("pty_parse", bytes = bytes.len()).entered();
 					Self::feed(&mut self.screen, &bytes, tee);
@@ -1077,7 +1027,7 @@ impl Terminal {
 				self.screen.scroll_display(i32::MIN);
 			},
 			#[cfg(not(target_arch = "wasm32"))]
-			Backend::Pty { .. } => {
+			Backend::Pty(_) => {
 				self.inbox.push(CLEAR);
 				self.write(b"\x0c");
 			},
@@ -1160,21 +1110,7 @@ impl Terminal {
 		if self.status.is_none() {
 			self.status = match &mut self.backend {
 				#[cfg(not(target_arch = "wasm32"))]
-				Backend::Pty { child, .. } => match child.try_wait() {
-					Ok(Some(status)) => {
-						tracing::debug!(
-							pid = child.process_id(),
-							status = status.exit_code(),
-							"pty program exited"
-						);
-						Some(status.exit_code() as i32)
-					},
-					Ok(None) => None,
-					Err(e) => {
-						tracing::debug!(error = %e, "cannot query pty program exit");
-						None
-					},
-				},
+				Backend::Pty(local) => local.try_wait(),
 				Backend::Remote(link) => link.exit_status(),
 			};
 			if let Some(status) = self.status
@@ -1205,17 +1141,17 @@ impl Terminal {
 	pub fn password_input(&self) -> bool {
 		match &self.backend {
 			#[cfg(unix)]
-			Backend::Pty { .. } => {
+			Backend::Pty(local) => {
 				self
 					.asking
 					.as_ref()
 					.is_some_and(|ask| ask.hidden() && ask.waiting())
-					|| self.termios().is_some_and(|attrs| {
+					|| local.termios().is_some_and(|attrs| {
 						attrs.c_lflag & libc::ICANON != 0 && attrs.c_lflag & libc::ECHO == 0
 					})
 			},
 			#[cfg(windows)]
-			Backend::Pty { .. } => false,
+			Backend::Pty(_) => false,
 			Backend::Remote(link) => link.password_input(),
 		}
 	}
@@ -1225,40 +1161,26 @@ impl Terminal {
 	#[must_use]
 	pub fn child_pid(&self) -> Option<u32> {
 		match &self.backend {
-			Backend::Pty { child, .. } => child.process_id(),
+			Backend::Pty(local) => local.pid(),
 			Backend::Remote(_) => None,
 		}
 	}
 
-	/// The pseudoterminal's foreground process group (`tcgetpgrp`): the job
-	/// the program runs in front, the shell itself at its prompt. `None` for
-	/// a remote terminal or once the pseudoterminal closed.
-	#[cfg(unix)]
-	#[must_use]
-	pub fn foreground_pgid(&self) -> Option<i32> {
-		let Backend::Pty { master, .. } = &self.backend else {
-			return None;
-		};
-		let fd = master.as_raw_fd()?;
-		// SAFETY: `fd` is the master pseudoterminal this terminal owns and
-		// stays open for the terminal's lifetime; `tcgetpgrp` only reads the
-		// terminal's foreground group.
-		let group = unsafe { libc::tcgetpgrp(fd) };
-		(group > 0).then_some(group)
-	}
-
-	/// The process in front of the program's console. Windows has no
-	/// process groups: this is the program's newest descendant, walking down
-	/// its process tree (a Toolhelp32 snapshot) to the child started last at
+	/// The process group in front of the program: on Unix the
+	/// pseudoterminal's foreground group (`tcgetpgrp`), the job the program
+	/// runs in front, the shell itself at its prompt. Windows has no process
+	/// groups: there it is the program's newest descendant, walking down its
+	/// process tree (a Toolhelp32 snapshot) to the child started last at
 	/// each level, the program itself at a shell's prompt. `None` for a
-	/// remote terminal or once the program is gone.
-	#[cfg(windows)]
+	/// remote terminal or once the pseudoterminal closed (the program is
+	/// gone).
+	#[cfg(not(target_arch = "wasm32"))]
 	#[must_use]
 	pub fn foreground_pgid(&self) -> Option<i32> {
-		let Backend::Pty { child, .. } = &self.backend else {
-			return None;
-		};
-		windows::foreground(child.process_id()?).and_then(|pid| i32::try_from(pid).ok())
+		match &self.backend {
+			Backend::Pty(local) => local.foreground(),
+			Backend::Remote(_) => None,
+		}
 	}
 
 	/// Resizes the pseudoterminal and the screen and tells the program in-band
@@ -1275,13 +1197,7 @@ impl Terminal {
 		// still follows the view so nothing is drawn out of bounds.
 		match &mut self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
-			Backend::Pty { master, .. } => {
-				if let Err(e) =
-					master.resize(PtySize { rows, cols, pixel_width: pixels.0, pixel_height: pixels.1 })
-				{
-					tracing::warn!(error = %e, cols, rows, "cannot resize the pty");
-				}
-			},
+			Backend::Pty(local) => local.resize(cols, rows, pixels.0, pixels.1),
 			Backend::Remote(link) => link.resize(cols, rows, pixels.0, pixels.1),
 		}
 		self.screen.resize(cols, rows);
@@ -1308,46 +1224,15 @@ impl Terminal {
 		}
 	}
 
-	/// Turns on IUTF8 before the program starts so canonical-mode line
-	/// editing erases whole UTF-8 characters, not single bytes. The master
-	/// and slave share one termios, so setting it through the master works on
-	/// macOS and Linux alike.
-	#[cfg(unix)]
-	fn enable_iutf8(fd: std::os::fd::RawFd) {
-		let mut attrs = std::mem::MaybeUninit::<libc::termios>::uninit();
-		// SAFETY: `fd` is the freshly opened master pseudoterminal, open for
-		// the call; `attrs` is a valid pointer to a `termios` it fills in.
-		if unsafe { libc::tcgetattr(fd, attrs.as_mut_ptr()) } != 0 {
-			tracing::warn!(error = %std::io::Error::last_os_error(), "cannot read pty termios");
-			return;
-		}
-		// SAFETY: `tcgetattr` returned 0, so it initialized `attrs`.
-		let mut attrs = unsafe { attrs.assume_init() };
-		attrs.c_iflag |= libc::IUTF8;
-		// SAFETY: `fd` is open and `attrs` is an initialized `termios`.
-		if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &raw const attrs) } != 0 {
-			tracing::warn!(error = %std::io::Error::last_os_error(), "cannot set IUTF8 on the pty");
-		}
-	}
-
 	/// The pseudoterminal's line discipline settings; `None` for a remote
 	/// terminal (its program's pseudoterminal is the far end's) or when they
 	/// cannot be read.
 	#[cfg(unix)]
 	fn termios(&self) -> Option<libc::termios> {
-		let Backend::Pty { master, .. } = &self.backend else {
-			return None;
-		};
-		let fd = master.as_raw_fd()?;
-		let mut attrs = std::mem::MaybeUninit::<libc::termios>::uninit();
-		// SAFETY: `fd` is the master pseudoterminal this terminal owns and
-		// stays open for the terminal's lifetime; `attrs` is a valid pointer
-		// to a `termios` the call fills in.
-		if unsafe { libc::tcgetattr(fd, attrs.as_mut_ptr()) } != 0 {
-			return None;
+		match &self.backend {
+			Backend::Pty(local) => local.termios(),
+			Backend::Remote(_) => None,
 		}
-		// SAFETY: `tcgetattr` returned 0, so it initialized `attrs`.
-		Some(unsafe { attrs.assume_init() })
 	}
 
 	/// Signals the foreground process group when `byte` is the pseudoterminal's
@@ -1469,8 +1354,8 @@ impl Terminal {
 	/// its mirrors.
 	#[cfg(unix)]
 	fn show(&self, bytes: &[u8]) {
-		if let Backend::Pty { reader, .. } = &self.backend {
-			reader.inject(bytes);
+		if let Backend::Pty(local) = &self.backend {
+			local.out().inject(bytes);
 		}
 	}
 
@@ -1494,171 +1379,9 @@ impl Terminal {
 	fn send(&mut self, bytes: &[u8]) {
 		match &mut self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
-			Backend::Pty { input, .. } => {
-				let _ = input.send(bytes.to_vec());
-			},
+			Backend::Pty(local) => local.send(bytes),
 			Backend::Remote(link) => link.write(bytes),
 		}
-	}
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl Drop for Terminal {
-	fn drop(&mut self) {
-		if self.exit_status().is_none()
-			&& let Backend::Pty { child, .. } = &mut self.backend
-		{
-			#[cfg(unix)]
-			if let Some(pid) = child
-				.process_id()
-				.and_then(|pid| libc::pid_t::try_from(pid).ok())
-			{
-				hang_up(pid);
-				return;
-			}
-			let _ = child.kill();
-		}
-	}
-}
-
-/// A pseudoterminal master's writer that waits for room in the program's
-/// input queue. The master is non-blocking for its reader
-/// ([`reader::set_nonblocking`]), and reader and writer share one open
-/// file, so a write to a full queue (a large paste into a program that is
-/// not reading) would fail rather than wait.
-#[cfg(unix)]
-struct Waiting {
-	/// portable-pty's writer, which sends end-of-file when it drops.
-	writer: Box<dyn Write + Send>,
-	/// A duplicate of the master, polled for room.
-	master: std::fs::File,
-}
-
-#[cfg(unix)]
-impl Waiting {
-	/// Wraps `writer`, writing to the master `source` duplicates, and makes
-	/// that master non-blocking.
-	///
-	/// # Errors
-	/// When the master cannot be duplicated or made non-blocking.
-	fn boxed(
-		writer: Box<dyn Write + Send>,
-		source: &std::fs::File,
-	) -> Result<Box<dyn Write + Send>, TermError> {
-		use std::os::fd::AsRawFd as _;
-
-		let io = |e: std::io::Error| TermError::Io(e.to_string());
-		let master = reader::duplicate(source.as_raw_fd()).map_err(io)?;
-		reader::set_nonblocking(&master).map_err(io)?;
-		Ok(Box::new(Self { writer, master }))
-	}
-}
-
-#[cfg(unix)]
-impl Write for Waiting {
-	fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-		use std::os::fd::AsRawFd as _;
-
-		loop {
-			match self.writer.write(buf) {
-				Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-					let mut fd = libc::pollfd {
-						fd:      self.master.as_raw_fd(),
-						events:  libc::POLLOUT,
-						revents: 0,
-					};
-					// SAFETY: `fd` is one valid pollfd that outlives the call.
-					if unsafe { libc::poll(&raw mut fd, 1, -1) } < 0 {
-						let error = std::io::Error::last_os_error();
-						if error.kind() != std::io::ErrorKind::Interrupted {
-							return Err(error);
-						}
-					}
-				},
-				result => return result,
-			}
-		}
-	}
-
-	fn flush(&mut self) -> std::io::Result<()> {
-		self.writer.flush()
-	}
-}
-
-/// Starts the thread writing a terminal's input to `writer`
-/// ([`write_loop`]); the sender queues it.
-#[cfg(not(target_arch = "wasm32"))]
-fn start_writer(
-	writer: Box<dyn Write + Send>,
-) -> Result<crossbeam_channel::Sender<Vec<u8>>, TermError> {
-	let (input, queued) = crossbeam_channel::unbounded();
-	thread::Builder::new()
-		.name("stencil-pty-writer".into())
-		.spawn(move || write_loop(writer, &queued))
-		.map_err(|e| {
-			tracing::warn!(error = %e, "cannot start pty writer");
-			TermError::Io(e.to_string())
-		})?;
-	Ok(input)
-}
-
-/// Writes each queued input to `writer` in order until the terminal drops its
-/// sender or a write fails (the program is gone; the bytes are dropped).
-#[cfg(not(target_arch = "wasm32"))]
-fn write_loop(mut writer: Box<dyn Write + Send>, queued: &crossbeam_channel::Receiver<Vec<u8>>) {
-	tracing::debug!("pty writer started");
-	while let Ok(bytes) = queued.recv() {
-		let _span = tracing::trace_span!("pty_write", bytes = bytes.len()).entered();
-		if let Err(e) = writer.write_all(&bytes).and_then(|()| writer.flush()) {
-			if matches!(e.kind(), std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset)
-				|| e.raw_os_error() == Some(libc::EIO)
-			{
-				tracing::debug!(error = %e, "pty input closed");
-			} else {
-				tracing::warn!(error = %e, "pty writer exited after a write failure");
-			}
-			return;
-		}
-	}
-	tracing::debug!("pty writer stopped");
-}
-
-/// Hangs up on a dropped terminal's program `pid` as portable-pty's `kill`
-/// does (SIGHUP, SIGKILL when it still runs 200 ms later), reaping it, with
-/// the wait on a detached thread: that `kill` sleeps through the grace
-/// period on the caller's (the UI's) thread.
-#[cfg(unix)]
-fn hang_up(pid: libc::pid_t) {
-	/// Whether `pid` ended and is reaped now (or is gone already).
-	fn reaped(pid: libc::pid_t) -> bool {
-		let mut status = 0;
-		// SAFETY: waits on this process's own unreaped child without blocking.
-		(unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) }) != 0
-	}
-	// SAFETY: signals this process's own child, unreaped so its pid is its.
-	unsafe { libc::kill(pid, libc::SIGHUP) };
-	let reaper = std::thread::Builder::new()
-		.name(String::from("stencil-term-reap"))
-		.spawn(move || {
-			for _ in 0..4 {
-				if reaped(pid) {
-					return;
-				}
-				std::thread::sleep(std::time::Duration::from_millis(50));
-			}
-			if !reaped(pid) {
-				let mut status = 0;
-				// SAFETY: as above; the blocking wait reaps it once killed.
-				unsafe {
-					libc::kill(pid, libc::SIGKILL);
-					libc::waitpid(pid, &raw mut status, 0);
-				}
-			}
-		});
-	if let Err(e) = reaper {
-		tracing::warn!(error = %e, pid, "cannot start pty reaper");
-		// SAFETY: as above.
-		unsafe { libc::kill(pid, libc::SIGKILL) };
 	}
 }
 

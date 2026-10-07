@@ -512,9 +512,76 @@ mod tests {
 		time::Duration,
 	};
 
+	#[cfg(windows)]
 	use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 	use super::*;
+
+	/// A shell a test started on a pseudoterminal: its pid.
+	#[cfg(unix)]
+	struct Shell(libc::pid_t);
+
+	#[cfg(unix)]
+	impl Shell {
+		/// Kills it.
+		fn kill(&mut self) -> std::io::Result<()> {
+			// SAFETY: signals the test's own unreaped child.
+			if unsafe { libc::kill(self.0, libc::SIGKILL) } != 0 {
+				return Err(std::io::Error::last_os_error());
+			}
+			Ok(())
+		}
+
+		/// Waits for it to exit (`flags` as `waitpid` takes them); its raw
+		/// status once it did.
+		fn reap(&mut self, flags: libc::c_int) -> std::io::Result<Option<libc::c_int>> {
+			let mut status = 0;
+			// SAFETY: waits on the test's own child; `status` outlives the
+			// call.
+			match unsafe { libc::waitpid(self.0, &raw mut status, flags) } {
+				0 => Ok(None),
+				-1 => Err(std::io::Error::last_os_error()),
+				_ => Ok(Some(status)),
+			}
+		}
+
+		/// Waits for it to exit.
+		fn wait(&mut self) -> std::io::Result<Option<libc::c_int>> {
+			self.reap(0)
+		}
+
+		/// Its status once it exited.
+		fn try_wait(&mut self) -> std::io::Result<Option<libc::c_int>> {
+			self.reap(libc::WNOHANG)
+		}
+	}
+
+	/// A shell a test started on a pseudoconsole.
+	#[cfg(windows)]
+	type Shell = Box<dyn portable_pty::Child + Send + Sync>;
+
+	/// A pseudoterminal master's writer that ends the shell's input when it
+	/// drops (a newline, then the end-of-file character).
+	#[cfg(unix)]
+	struct Eof(std::fs::File);
+
+	#[cfg(unix)]
+	impl Write for Eof {
+		fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+			self.0.write(buf)
+		}
+
+		fn flush(&mut self) -> std::io::Result<()> {
+			self.0.flush()
+		}
+	}
+
+	#[cfg(unix)]
+	impl Drop for Eof {
+		fn drop(&mut self) {
+			let _ = self.0.write_all(b"\n\x04");
+		}
+	}
 
 	/// A fresh directory, named after the test using it.
 	fn scratch(tag: &str) -> PathBuf {
@@ -582,29 +649,47 @@ mod tests {
 		cwd: &Path,
 		integration: &Path,
 		flags: &str,
-	) -> (Box<dyn portable_pty::Child + Send + Sync>, Box<dyn Read + Send>, Box<dyn Write + Send>)
-	{
+	) -> (Shell, Box<dyn Read + Send>, Box<dyn Write + Send>) {
 		let mut args: Vec<String> = initial.iter().map(|arg| (*arg).to_owned()).collect();
 		let mut env = base_env(home);
 		env.push((FLAGS.to_owned(), flags.to_owned()));
 		assert!(inject(shell, &mut args, &mut env, integration), "{shell} is integrated");
-		let pair = native_pty_system()
-			.openpty(PtySize { rows: 40, cols: 120, pixel_width: 0, pixel_height: 0 })
-			.expect("open pty");
-		let mut command = CommandBuilder::new(shell);
-		for arg in &args {
-			command.arg(arg);
+		#[cfg(unix)]
+		{
+			use crate::pty::spawn;
+
+			let env: Vec<_> = env.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+			let command =
+				spawn::Command { program: shell, args: &args, cwd, env: &env, cols: 120, rows: 40 };
+			let started = spawn::start(&command).expect("spawn shell");
+			let reader = started.master.try_clone().expect("reader");
+			(Shell(started.pid), Box::new(reader), Box::new(Eof(started.master)))
 		}
-		command.env_clear();
-		for (key, value) in &env {
-			command.env(key, value);
+		#[cfg(windows)]
+		{
+			let pair = native_pty_system()
+				.openpty(PtySize {
+					rows:         40,
+					cols:         120,
+					pixel_width:  0,
+					pixel_height: 0,
+				})
+				.expect("open pty");
+			let mut command = CommandBuilder::new(shell);
+			for arg in &args {
+				command.arg(arg);
+			}
+			command.env_clear();
+			for (key, value) in &env {
+				command.env(key, value);
+			}
+			command.cwd(cwd);
+			let child = pair.slave.spawn_command(command).expect("spawn shell");
+			drop(pair.slave);
+			let reader = pair.master.try_clone_reader().expect("reader");
+			let writer = pair.master.take_writer().expect("writer");
+			(child, reader, writer)
 		}
-		command.cwd(cwd);
-		let child = pair.slave.spawn_command(command).expect("spawn shell");
-		drop(pair.slave);
-		let reader = pair.master.try_clone_reader().expect("reader");
-		let writer = pair.master.take_writer().expect("writer");
-		(child, reader, writer)
 	}
 
 	/// Runs `shell` with `initial` like [`run_shell`], but as a terminal would

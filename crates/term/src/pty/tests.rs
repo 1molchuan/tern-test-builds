@@ -276,6 +276,133 @@ fn a_flood_nobody_parses_stays_bounded_and_finishes_once_parsed() {
 }
 
 #[test]
+fn a_terminal_quiet_past_its_idle_wait_still_echoes_input() {
+	let mut term = echo_back("", 40);
+	ready(&mut term);
+	// Past the wait after which the reader hands the pseudoterminal to the
+	// poller and ends.
+	thread::sleep(reader::IDLE + Duration::from_millis(500));
+	term.write(b"late");
+	assert!(wait_for_text(&mut term, "late", Duration::from_secs(10)), "{}", screen_text(&term));
+}
+
+#[test]
+fn input_larger_than_the_programs_queue_arrives_whole_and_in_order() {
+	let script = "stty raw -echo; printf 'GO\\n'; exec cat";
+	let mut term =
+		Terminal::spawn_command("/bin/sh", &["-c", script], &std::env::temp_dir(), 80, 8, || {})
+			.expect("spawn /bin/sh");
+	ready(&mut term);
+	let input: Vec<u8> = (0..1 << 19).map(|i: u32| b'a' + (i % 26) as u8).collect();
+	term.write(&input);
+	let mut tee = raw_tee();
+	let deadline = Instant::now() + Duration::from_secs(30);
+	while raw(&tee).len() < input.len() {
+		assert!(Instant::now() < deadline, "{} of {} bytes", raw(&tee).len(), input.len());
+		term.pump_tee(&mut tee);
+		thread::sleep(Duration::from_millis(1));
+	}
+	assert!(raw(&tee) == input.as_slice(), "{} bytes, out of order", raw(&tee).len());
+}
+
+#[test]
+fn a_program_starts_with_the_open_file_limit_this_process_inherited() {
+	let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+	// SAFETY: getrlimit fills the struct the pointer names.
+	assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) }, 0);
+	let inherited = limit.rlim_cur.min(256);
+	limit.rlim_cur = inherited;
+	// SAFETY: lowers this test process's own soft limit.
+	assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) }, 0);
+	stencil_platform::open_files::raise();
+	let script = "printf 'LIMIT[%s]\\n' \"$(ulimit -n)\"";
+	let mut term =
+		Terminal::spawn_command("/bin/sh", &["-c", script], &std::env::temp_dir(), 40, 5, || {})
+			.expect("spawn /bin/sh");
+	let expected = format!("LIMIT[{inherited}]");
+	assert!(wait_for_text(&mut term, &expected, Duration::from_secs(10)), "{}", screen_text(&term));
+}
+
+#[test]
+fn a_program_inherits_no_descriptor_but_its_terminal() {
+	use std::os::fd::AsRawFd as _;
+
+	// Left open across `exec`, as a library may leave one.
+	const LEFT_OPEN: libc::c_int = 200;
+	let null = std::fs::File::open("/dev/null").expect("open /dev/null");
+	// SAFETY: duplicates an open descriptor onto a number this test owns.
+	assert_eq!(unsafe { libc::dup2(null.as_raw_fd(), LEFT_OPEN) }, LEFT_OPEN);
+	let script = format!("[ -e /dev/fd/{LEFT_OPEN} ] && echo LEAKED || echo CLOSED");
+	let mut term =
+		Terminal::spawn_command("/bin/sh", &["-c", &script], &std::env::temp_dir(), 40, 5, || {})
+			.expect("spawn /bin/sh");
+	let answered = wait_until(&mut term, Duration::from_secs(10), |term| {
+		let text = screen_text(term);
+		text.contains("CLOSED") || text.contains("LEAKED")
+	});
+	// SAFETY: closes the descriptor this test opened.
+	unsafe { libc::close(LEFT_OPEN) };
+	assert!(answered && screen_text(&term).contains("CLOSED"), "{}", screen_text(&term));
+}
+
+#[test]
+fn a_program_that_cannot_start_is_an_error() {
+	// Failing in the child, at `exec`, and before it, in the search of `PATH`.
+	for program in ["/nonexistent/program", "no-such-program-anywhere"] {
+		let started = Terminal::spawn_command(program, &[], &std::env::temp_dir(), 40, 5, || {});
+		assert!(matches!(started, Err(TermError::Spawn { .. })), "{program}: {started:?}");
+	}
+}
+
+#[test]
+fn a_program_whose_directory_is_gone_starts_at_home() {
+	let home = PathBuf::from(std::env::var("HOME").expect("HOME"));
+	let home = home.canonicalize().unwrap_or(home);
+	let script = "printf 'PWD[%s]\\n' \"$(pwd -P)\"";
+	let gone = Path::new("/nonexistent-directory");
+	let mut term =
+		Terminal::spawn_command("/bin/sh", &["-c", script], gone, 200, 5, || {}).expect("spawn");
+	let expected = format!("PWD[{}]", home.display());
+	assert!(wait_for_text(&mut term, &expected, Duration::from_secs(10)), "{}", screen_text(&term));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_starts_with_the_smallest_descriptor_table_however_large_this_processs_is() {
+	use std::os::fd::AsRawFd as _;
+
+	// Grows this process's table to 8192 slots.
+	const HIGH: libc::c_int = 4999;
+	// Before Linux 5.9 (no `close_range`) the child copies the whole table.
+	let none: libc::c_uint = libc::c_uint::MAX;
+	// SAFETY: closes nothing: the range starts past every descriptor.
+	if unsafe { libc::syscall(libc::SYS_close_range, none, none, 0) } != 0 {
+		return;
+	}
+	let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+	// SAFETY: getrlimit fills the struct the pointer names.
+	assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) }, 0);
+	if limit.rlim_max <= 5000 {
+		return;
+	}
+	limit.rlim_cur = limit.rlim_cur.max(5000);
+	// SAFETY: raises this test process's own soft limit under its hard one.
+	assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) }, 0);
+	let null = std::fs::File::open("/dev/null").expect("open /dev/null");
+	// SAFETY: duplicates an open descriptor onto a number this test owns.
+	assert_eq!(unsafe { libc::dup2(null.as_raw_fd(), HIGH) }, HIGH);
+	// The shell's own table: `$$` is the program this process started.
+	let script = "set -- $(grep FDSize /proc/$$/status); printf 'TABLE[%s]\\n' \"$2\"";
+	let mut term =
+		Terminal::spawn_command("/bin/sh", &["-c", script], &std::env::temp_dir(), 40, 5, || {})
+			.expect("spawn /bin/sh");
+	let answered = wait_for_text(&mut term, "TABLE[", Duration::from_secs(10));
+	// SAFETY: closes the descriptor this test opened.
+	unsafe { libc::close(HIGH) };
+	assert!(answered && screen_text(&term).contains("TABLE[64]"), "{}", screen_text(&term));
+}
+
+#[test]
 fn a_clear_reaches_mirrors_after_the_output_before_it() {
 	let dir = std::env::temp_dir();
 	let mut term =

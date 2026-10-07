@@ -1,11 +1,11 @@
 //! The daemon's side (see the [module docs](super)): one loop over the
 //! notes other threads send, a reader and a writer thread per attached
-//! window, and a thread per pane reading its pseudoterminal, which queues
-//! the output in the pane's terminal and sends a note ([`Note::Pane`]) for
-//! the loop to parse it. On Unix the loop polls a wake socket the other
-//! threads (and a stop signal's handler) poke after each note; on Windows
-//! it waits on the note channel itself, which each pane's exit thread feeds
-//! too.
+//! window, and each pane's terminal reading its pseudoterminal (on Unix a
+//! thread only while output flows, `stencil_term`'s poller otherwise),
+//! which queues the output and sends a note ([`Note::Pane`]) for the loop
+//! to parse it. On Unix the loop polls a wake socket the other threads
+//! (and a stop signal's handler) poke after each note; on Windows it waits
+//! on the note channel itself, which each pane's exit thread feeds too.
 //!
 //! Only the daemon's own user (and on Unix root: the network service's
 //! proxy) may talk to it ([`transport`](super::transport) sees to it). A

@@ -185,6 +185,25 @@ pub fn name() -> Option<String> {
 	entry.or_else(|| std::env::var("USER").ok().filter(|name| !name.is_empty()))
 }
 
+/// The login shell the password database names for the user this process
+/// runs as (`None` when it names none). For a program started without
+/// `$SHELL` (stencil-term's pseudoterminals), as a login would set it.
+#[cfg(unix)]
+pub fn shell() -> Option<PathBuf> {
+	use std::os::unix::ffi::OsStrExt as _;
+
+	// SAFETY: getpwuid returns a pointer into static storage or null; the
+	// shell is copied out before any other call can overwrite it.
+	unsafe {
+		let pw = libc::getpwuid(libc::geteuid());
+		if pw.is_null() || (*pw).pw_shell.is_null() {
+			return None;
+		}
+		let shell = std::ffi::CStr::from_ptr((*pw).pw_shell).to_bytes();
+		(!shell.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(shell)))
+	}
+}
+
 /// The name of the user this process runs as (`%USERNAME%`; `None` in a
 /// browser).
 #[cfg(not(unix))]

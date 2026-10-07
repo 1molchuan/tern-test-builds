@@ -78,8 +78,6 @@ accesskit_windows = "0.35.1"
 # stencil-platform (macOS, Linux): `safeStorage` encryption with a key the
 # keychain (Secret Service on Linux) holds.
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
-# stencil-term: portable-pty's trait results, for pseudoterminals it adopts.
-anyhow = "1.0.104"
 # stencil-encoding (its SIMD engines; every other member goes through it) and
 # tern-sdk, which stays standalone.
 base64 = "0.23.1"
@@ -321,7 +319,8 @@ phf_shared = { version = "0.14.0", default-features = false, features = ["std"] 
 phf_shared_0_13 = { package = "phf_shared", version = "0.13.1" }
 png = "0.18.1"
 pollster = "1.0.1"
-# stencil-term: the shell on a pseudoterminal (ConPTY on Windows).
+# stencil-term: the shell on a ConPTY pseudoconsole (Windows; Unix
+# pseudoterminals are its own).
 portable-pty = "0.9.0"
 proc-macro2 = "1.0.107"
 # stencil-tern: the daemon protocol (`crates/tern/proto/*.proto`) as

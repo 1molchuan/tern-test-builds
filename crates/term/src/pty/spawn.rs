@@ -1,0 +1,829 @@
+//! Starting a program on a fresh pseudoterminal (Unix): the child leads a
+//! session of its own with the pseudoterminal as its controlling terminal
+//! and standard streams, in its working directory, with the default signal
+//! dispositions, nothing blocked, no other descriptor open, and the
+//! open-file limit this process started with
+//! ([`stencil_platform::open_files`]; the process itself raised it to hold
+//! many panes).
+//!
+//! Linux starts the child as `posix_spawn` does, sharing this process's
+//! memory until `exec` (`CLONE_VM | CLONE_VFORK`), and its descriptor table
+//! too (`CLONE_FILES`), which the child at once trades for a private one
+//! holding the standard three (`close_range` with `CLOSE_RANGE_UNSHARE`,
+//! Linux 5.9) before it opens the pseudoterminal by name. A forked child
+//! would copy the whole table instead, sized for this process's highest
+//! descriptor rounded up to a power of two, which neither closing
+//! descriptors nor `exec` shrinks: with thousands of panes open every shell
+//! would carry half a megabyte of it. Older kernels get the full copy.
+//!
+//! Elsewhere the child is forked and closes every descriptor above the
+//! standard three itself (macOS lists them with `proc_pidinfo`).
+//!
+//! Between the fork (or clone) and `exec` the child only makes system calls
+//! on data prepared beforehand: no allocation, no locks. A failure there is
+//! reported back with its step and `errno` (through shared memory on Linux,
+//! a close-on-exec pipe elsewhere) and the child exits.
+
+#[cfg(target_os = "linux")]
+use std::{
+	ffi::c_void,
+	sync::atomic::{AtomicU64, Ordering},
+};
+use std::{
+	ffi::{CString, OsStr, OsString},
+	fs::File,
+	io,
+	os::{
+		fd::{AsRawFd as _, FromRawFd as _, OwnedFd},
+		unix::ffi::OsStrExt as _,
+	},
+	path::{Path, PathBuf},
+	ptr,
+};
+#[cfg(not(target_os = "linux"))]
+use std::{io::Read as _, os::fd::RawFd};
+
+use libc::c_char;
+
+use super::TermError;
+
+/// A program to start on a pseudoterminal.
+pub(crate) struct Command<'a> {
+	/// The program: a path when it holds a `/` (a relative one from the
+	/// working directory), else a name looked up in the environment's
+	/// `PATH`. The program's `argv[0]` as given.
+	pub program: &'a str,
+	/// Its arguments, without the program itself.
+	pub args:    &'a [String],
+	/// The working directory; the environment's `HOME` when it is not a
+	/// directory (a pane opened in a folder since deleted).
+	pub cwd:     &'a Path,
+	/// The whole environment.
+	pub env:     &'a [(OsString, OsString)],
+	/// The pseudoterminal's width in cells.
+	pub cols:    u16,
+	/// The pseudoterminal's height in cells.
+	pub rows:    u16,
+}
+
+/// A program [`start`] started.
+pub(crate) struct Started {
+	/// The pseudoterminal's master: blocking, closed on `exec`.
+	pub master: File,
+	/// The program's process id: a child of this process, to be reaped.
+	pub pid:    libc::pid_t,
+}
+
+/// Opens a pseudoterminal and starts `command` on it.
+///
+/// # Errors
+/// [`TermError::Open`] when no pseudoterminal opens; [`TermError::Spawn`]
+/// when the program is not found in `PATH`, an argument or variable holds
+/// a NUL byte, no process can be created, or the child fails a step before
+/// `exec` (the directory vanished, the program cannot be executed), with
+/// the step and the system's reason.
+pub(crate) fn start(command: &Command<'_>) -> Result<Started, TermError> {
+	let failed = |reason: String| TermError::Spawn { program: command.program.to_owned(), reason };
+	let (master, slave) =
+		open(command.cols, command.rows).map_err(|e| TermError::Open(e.to_string()))?;
+	let cwd = directory(command.cwd, command.env);
+	let program = resolve(command.program, &cwd, command.env).map_err(failed)?;
+	let mut plan = Plan::new(command, &program, &cwd, &master, &slave)
+		.map_err(|e| failed(format!("cannot prepare the program: {e}")))?;
+	let pid = launch(&mut plan).map_err(failed)?;
+	drop(slave);
+	Ok(Started { master: File::from(master), pid })
+}
+
+/// Opens a pseudoterminal `cols`×`rows` cells large: its master and slave,
+/// both closed on `exec`.
+fn open(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
+	let (mut master, mut slave) = (-1, -1);
+	let mut size = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+	// SAFETY: the pointers name live locals the call fills in or reads; no
+	// name buffer and no termios are passed.
+	if unsafe {
+		libc::openpty(
+			&raw mut master,
+			&raw mut slave,
+			ptr::null_mut(),
+			ptr::null_mut(),
+			&raw mut size,
+		)
+	} != 0
+	{
+		return Err(io::Error::last_os_error());
+	}
+	// SAFETY: `openpty` succeeded: both are fresh descriptors nothing else
+	// owns.
+	let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+	for fd in [&master, &slave] {
+		// SAFETY: F_SETFD only sets the open descriptor's close-on-exec flag.
+		if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+			return Err(io::Error::last_os_error());
+		}
+	}
+	Ok((master, slave))
+}
+
+/// The directory the program starts in: `cwd`, else the environment's
+/// `HOME`, else `/`.
+fn directory(cwd: &Path, env: &[(OsString, OsString)]) -> PathBuf {
+	if cwd.is_dir() {
+		return cwd.to_path_buf();
+	}
+	variable(env, "HOME")
+		.map(PathBuf::from)
+		.filter(|home| home.is_dir())
+		.unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// The value of `name` in `env`.
+fn variable<'a>(env: &'a [(OsString, OsString)], name: &str) -> Option<&'a OsStr> {
+	env.iter()
+		.find(|(key, _)| key == name)
+		.map(|(_, value)| value.as_os_str())
+}
+
+/// The file `program` names, as `execvp` finds it: as given when it holds a
+/// `/`, else the first executable file of that name in the directories of
+/// `env`'s `PATH` (relative ones from `cwd`; `/usr/bin:/bin` without one).
+///
+/// # Errors
+/// When no directory holds it.
+fn resolve(program: &str, cwd: &Path, env: &[(OsString, OsString)]) -> Result<PathBuf, String> {
+	if program.contains('/') {
+		return Ok(PathBuf::from(program));
+	}
+	let path = variable(env, "PATH").unwrap_or_else(|| OsStr::new("/usr/bin:/bin"));
+	std::env::split_paths(path)
+		.map(|dir| cwd.join(dir).join(program))
+		.find(|candidate| executable(candidate))
+		.ok_or_else(|| format!("{program} is not in PATH"))
+}
+
+/// Whether `path` is a file this process may execute.
+fn executable(path: &Path) -> bool {
+	let Ok(name) = CString::new(path.as_os_str().as_bytes()) else {
+		return false;
+	};
+	// SAFETY: `name` is a valid C string for the call.
+	path.is_file() && unsafe { libc::access(name.as_ptr(), libc::X_OK) } == 0
+}
+
+/// A step of the child's preparation, reported with `errno` when it fails.
+#[derive(Clone, Copy, Debug)]
+#[repr(u8)]
+enum Step {
+	/// Closing what the child inherited (giving up the shared table).
+	Descriptors = 1,
+	/// `setsid`.
+	Session,
+	/// Opening the pseudoterminal and taking it as controlling terminal.
+	Terminal,
+	/// Making it the standard streams.
+	Streams,
+	/// Entering the working directory.
+	Directory,
+	/// Setting the open-file limit.
+	Limit,
+	/// `execve`.
+	Exec,
+}
+
+impl Step {
+	/// The step a reported number names.
+	const fn from_number(number: u8) -> Self {
+		match number {
+			1 => Self::Descriptors,
+			2 => Self::Session,
+			3 => Self::Terminal,
+			4 => Self::Streams,
+			5 => Self::Directory,
+			6 => Self::Limit,
+			_ => Self::Exec,
+		}
+	}
+
+	/// What failed, for the error.
+	const fn what(self) -> &'static str {
+		match self {
+			Self::Descriptors => "cannot close inherited descriptors",
+			Self::Session => "cannot start a session",
+			Self::Terminal => "cannot take the pseudoterminal as controlling terminal",
+			Self::Streams => "cannot attach the standard streams",
+			Self::Directory => "cannot enter the working directory",
+			Self::Limit => "cannot set the open-file limit",
+			Self::Exec => "cannot execute it",
+		}
+	}
+}
+
+/// A failed step and its `errno`.
+#[derive(Clone, Copy)]
+struct Failure {
+	/// The step.
+	step:  Step,
+	/// Why.
+	errno: libc::c_int,
+}
+
+impl Failure {
+	/// `step` failed with the calling thread's `errno`.
+	fn now(step: Step) -> Self {
+		Self { step, errno: io::Error::last_os_error().raw_os_error().unwrap_or(0) }
+	}
+
+	/// The failure as eight bytes: the step, then `errno`.
+	const fn encode(self) -> [u8; 8] {
+		let errno = self.errno.to_le_bytes();
+		[self.step as u8, 0, 0, 0, errno[0], errno[1], errno[2], errno[3]]
+	}
+
+	/// A failure [`Failure::encode`] encoded.
+	const fn decode(bytes: [u8; 8]) -> Self {
+		Self {
+			step:  Step::from_number(bytes[0]),
+			errno: libc::c_int::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+		}
+	}
+
+	/// The error for the terminal.
+	fn reason(self) -> String {
+		format!("{}: {}", self.step.what(), io::Error::from_raw_os_error(self.errno))
+	}
+}
+
+/// Everything the child needs, prepared before it starts: it only reads
+/// this and makes system calls.
+struct Plan {
+	/// The program's file.
+	path:     CString,
+	/// `argv`, null-terminated, pointing into `strings`.
+	argv:     Vec<*const c_char>,
+	/// `/bin/sh` running the file with the arguments, for a script without
+	/// an interpreter line (`ENOEXEC`), as `execvp` does.
+	script:   Vec<*const c_char>,
+	/// `envp`, null-terminated, pointing into `strings`.
+	envp:     Vec<*const c_char>,
+	/// The working directory.
+	cwd:      CString,
+	/// The open-file limit to start the program with.
+	limit:    Option<libc::rlimit>,
+	/// The pseudoterminal's slave, by name: the child opens it after giving
+	/// up the descriptor table it shares.
+	#[cfg(target_os = "linux")]
+	tty:      CString,
+	/// The pseudoterminal's slave, open in the forked child.
+	#[cfg(not(target_os = "linux"))]
+	slave:    RawFd,
+	/// The pipe the forked child reports a failure on (closed on `exec`).
+	#[cfg(not(target_os = "linux"))]
+	report:   RawFd,
+	/// Room for the child's list of its descriptors.
+	#[cfg(target_os = "macos")]
+	listed:   Vec<libc::proc_fdinfo>,
+	/// Past the highest descriptor the child may hold, for closing them one
+	/// by one when it cannot list them.
+	#[cfg(not(target_os = "linux"))]
+	ceiling:  libc::c_int,
+	/// What the child failed at: 0, or its [`Failure::encode`]d failure
+	/// (shared memory: the parent reads it once the child exited).
+	#[cfg(target_os = "linux")]
+	failure:  AtomicU64,
+	/// What the pointers point into.
+	_strings: Vec<CString>,
+}
+
+impl Plan {
+	/// The plan for `command` running `program` in `cwd` on the
+	/// pseudoterminal `master`/`slave`.
+	///
+	/// # Errors
+	/// When a string holds a NUL byte, or the slave has no name.
+	fn new(
+		command: &Command<'_>,
+		program: &Path,
+		cwd: &Path,
+		master: &OwnedFd,
+		slave: &OwnedFd,
+	) -> io::Result<Self> {
+		let c = |bytes: &[u8]| CString::new(bytes).map_err(io::Error::other);
+		let path = c(program.as_os_str().as_bytes())?;
+		let mut strings = Vec::with_capacity(command.args.len() + command.env.len() + 2);
+		strings.push(c(command.program.as_bytes())?);
+		for arg in command.args {
+			strings.push(c(arg.as_bytes())?);
+		}
+		let args = strings.len();
+		for (key, value) in command.env {
+			let mut pair = Vec::with_capacity(key.len() + value.len() + 1);
+			pair.extend_from_slice(key.as_bytes());
+			pair.push(b'=');
+			pair.extend_from_slice(value.as_bytes());
+			strings.push(c(&pair)?);
+		}
+		let null = || ptr::null::<c_char>();
+		let argv = strings[..args]
+			.iter()
+			.map(|s| s.as_ptr())
+			.chain([null()])
+			.collect();
+		let script = [c"/bin/sh".as_ptr(), path.as_ptr()]
+			.into_iter()
+			.chain(strings[1..args].iter().map(|s| s.as_ptr()))
+			.chain([null()])
+			.collect();
+		let envp = strings[args..]
+			.iter()
+			.map(|s| s.as_ptr())
+			.chain([null()])
+			.collect();
+		#[cfg(target_os = "linux")]
+		let _ = slave;
+		#[cfg(not(target_os = "linux"))]
+		let _ = master;
+		Ok(Self {
+			path,
+			argv,
+			script,
+			envp,
+			cwd: c(cwd.as_os_str().as_bytes())?,
+			limit: limit(),
+			#[cfg(target_os = "linux")]
+			tty: slave_name(master)?,
+			#[cfg(not(target_os = "linux"))]
+			slave: slave.as_raw_fd(),
+			#[cfg(not(target_os = "linux"))]
+			report: -1,
+			#[cfg(target_os = "macos")]
+			listed: Vec::new(),
+			#[cfg(not(target_os = "linux"))]
+			ceiling: ceiling(),
+			#[cfg(target_os = "linux")]
+			failure: AtomicU64::new(0),
+			_strings: strings,
+		})
+	}
+}
+
+/// The open-file limit programs start with: the soft limit this process
+/// inherited ([`stencil_platform::open_files::inherited`]) under its hard
+/// limit; `None` when it never raised its own.
+fn limit() -> Option<libc::rlimit> {
+	let inherited = stencil_platform::open_files::inherited()?;
+	let mut current = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+	// SAFETY: getrlimit fills the struct the pointer names.
+	if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut current) } != 0 {
+		return None;
+	}
+	Some(libc::rlimit { rlim_cur: inherited.min(current.rlim_max), rlim_max: current.rlim_max })
+}
+
+/// The name of the slave of the pseudoterminal whose master is `master`.
+///
+/// # Errors
+/// When the system names none.
+#[cfg(target_os = "linux")]
+fn slave_name(master: &OwnedFd) -> io::Result<CString> {
+	let mut name: [c_char; 128] = [0; 128];
+	// SAFETY: `name` is writable for its length; the master is open.
+	let status = unsafe { libc::ptsname_r(master.as_raw_fd(), name.as_mut_ptr(), name.len()) };
+	if status != 0 {
+		return Err(io::Error::from_raw_os_error(status));
+	}
+	// SAFETY: `ptsname_r` succeeded, so `name` holds a NUL-terminated name.
+	Ok(unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) }.to_owned())
+}
+
+/// Past the highest descriptor this process may hold: its soft open-file
+/// limit (at most 2^20).
+#[cfg(not(target_os = "linux"))]
+fn ceiling() -> libc::c_int {
+	let mut current = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+	// SAFETY: getrlimit fills the struct the pointer names.
+	if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut current) } != 0 {
+		return 1 << 16;
+	}
+	libc::c_int::try_from(current.rlim_cur.min(1 << 20)).unwrap_or(1 << 20)
+}
+
+/// Every signal blocked on the calling thread until dropped, which puts
+/// the mask back: no handler of this process runs in the child before it
+/// resets them.
+struct Blocked(libc::sigset_t);
+
+impl Blocked {
+	/// Blocks every signal.
+	fn all() -> Self {
+		// SAFETY: sigset_t is plain data; sigfillset and pthread_sigmask
+		// fill the sets the pointers name.
+		unsafe {
+			let mut all = std::mem::zeroed::<libc::sigset_t>();
+			let mut old = std::mem::zeroed::<libc::sigset_t>();
+			libc::sigfillset(&raw mut all);
+			libc::pthread_sigmask(libc::SIG_SETMASK, &raw const all, &raw mut old);
+			Self(old)
+		}
+	}
+}
+
+impl Drop for Blocked {
+	fn drop(&mut self) {
+		// SAFETY: restores the mask `all` saved.
+		unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &raw const self.0, ptr::null_mut()) };
+	}
+}
+
+/// Signals there are (numbered from 1).
+#[cfg(target_os = "linux")]
+const SIGNALS: libc::c_int = 65;
+/// Signals there are (numbered from 1).
+#[cfg(not(target_os = "linux"))]
+const SIGNALS: libc::c_int = 32;
+
+/// The child's side, from the fork (or clone) to `exec`; returns only when
+/// a step failed.
+///
+/// # Safety
+/// Runs in the child before `exec`: `plan` was prepared before it started,
+/// and on Linux the parent's thread waits, sharing the memory.
+unsafe fn prepare(plan: &mut Plan) -> Failure {
+	// SAFETY: system calls on the prepared plan's strings and descriptors,
+	// valid for the child's run; no allocation, no locks.
+	unsafe {
+		for signal in 1..SIGNALS {
+			libc::signal(signal, libc::SIG_DFL);
+		}
+		let mut none = std::mem::zeroed::<libc::sigset_t>();
+		libc::sigemptyset(&raw mut none);
+		libc::sigprocmask(libc::SIG_SETMASK, &raw const none, ptr::null_mut());
+		#[cfg(target_os = "linux")]
+		if !unshare_descriptors() {
+			return Failure::now(Step::Descriptors);
+		}
+		if libc::setsid() == -1 {
+			return Failure::now(Step::Session);
+		}
+		#[cfg(target_os = "linux")]
+		let tty = {
+			let tty = libc::open(plan.tty.as_ptr(), libc::O_RDWR | libc::O_NOCTTY);
+			if tty == -1 {
+				return Failure::now(Step::Terminal);
+			}
+			tty
+		};
+		#[cfg(not(target_os = "linux"))]
+		let tty = plan.slave;
+		#[cfg(target_os = "linux")]
+		let controlling = libc::ioctl(tty, libc::TIOCSCTTY, 0);
+		#[cfg(not(target_os = "linux"))]
+		let controlling = libc::ioctl(tty, libc::c_ulong::from(libc::TIOCSCTTY), 0);
+		if controlling == -1 {
+			return Failure::now(Step::Terminal);
+		}
+		for stream in 0..3 {
+			if libc::dup2(tty, stream) == -1 {
+				return Failure::now(Step::Streams);
+			}
+		}
+		if tty > 2 {
+			libc::close(tty);
+		}
+		if libc::chdir(plan.cwd.as_ptr()) == -1 {
+			return Failure::now(Step::Directory);
+		}
+		if let Some(limit) = &plan.limit
+			&& libc::setrlimit(libc::RLIMIT_NOFILE, limit) == -1
+		{
+			return Failure::now(Step::Limit);
+		}
+		#[cfg(not(target_os = "linux"))]
+		close_descriptors(plan);
+		libc::execve(plan.path.as_ptr(), plan.argv.as_ptr(), plan.envp.as_ptr());
+		if io::Error::last_os_error().raw_os_error() == Some(libc::ENOEXEC) {
+			libc::execve(c"/bin/sh".as_ptr(), plan.script.as_ptr(), plan.envp.as_ptr());
+		}
+		Failure::now(Step::Exec)
+	}
+}
+
+/// Gives up the descriptor table the child shares with this process for a
+/// private one holding only the standard three; false when it could not.
+///
+/// # Safety
+/// Only in the cloned child before `exec`.
+#[cfg(target_os = "linux")]
+unsafe fn unshare_descriptors() -> bool {
+	let first: libc::c_uint = 3;
+	// SAFETY: system calls only, on descriptors of the child's own (once
+	// unshared) table.
+	unsafe {
+		// Linux 5.9: copies only the descriptors below 3, into a table of
+		// the smallest size.
+		if libc::syscall(libc::SYS_close_range, first, libc::c_uint::MAX, libc::CLOSE_RANGE_UNSHARE)
+			== 0
+		{
+			return true;
+		}
+		// Older kernels: a copy of the whole table, closed one by one.
+		if libc::unshare(libc::CLONE_FILES) != 0 {
+			return false;
+		}
+		close_listed();
+		true
+	}
+}
+
+/// Closes every descriptor above the standard three that `/proc/self/fd`
+/// lists; nothing when it cannot be read (descriptors are closed on `exec`
+/// all the same, all but those a library left open).
+///
+/// # Safety
+/// Only in the child before `exec`, its descriptor table its own.
+#[cfg(target_os = "linux")]
+unsafe fn close_listed() {
+	// SAFETY: `open`, `getdents64` into a local buffer it fills at most to
+	// its length, and `close`.
+	unsafe {
+		let dir = libc::open(c"/proc/self/fd".as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY);
+		if dir == -1 {
+			return;
+		}
+		// 8-byte aligned, as `linux_dirent64` records are.
+		let mut buf = [0u64; 512];
+		loop {
+			let read = libc::syscall(
+				libc::SYS_getdents64,
+				dir,
+				buf.as_mut_ptr().cast::<c_void>(),
+				std::mem::size_of_val(&buf),
+			);
+			let Ok(read) = usize::try_from(read) else {
+				break;
+			};
+			if read == 0 {
+				break;
+			}
+			let bytes = std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), read);
+			let mut at = 0;
+			// A record: inode (8), offset (8), length (2), type (1), name.
+			while at + 19 < read {
+				let length = usize::from(u16::from_ne_bytes([bytes[at + 16], bytes[at + 17]]));
+				if length == 0 {
+					break;
+				}
+				let mut fd: libc::c_int = 0;
+				let mut digits = 0;
+				for &byte in &bytes[at + 19..(at + length).min(read)] {
+					if !byte.is_ascii_digit() {
+						break;
+					}
+					fd = fd
+						.saturating_mul(10)
+						.saturating_add(libc::c_int::from(byte - b'0'));
+					digits += 1;
+				}
+				if digits > 0 && fd > 2 && fd != dir {
+					libc::close(fd);
+				}
+				at += length;
+			}
+		}
+		libc::close(dir);
+	}
+}
+
+/// Closes every descriptor above the standard three but the report pipe.
+///
+/// # Safety
+/// Only in the forked child before `exec`.
+#[cfg(not(target_os = "linux"))]
+unsafe fn close_descriptors(plan: &mut Plan) {
+	// SAFETY: `proc_pidinfo` fills the room the plan reserved at most to its
+	// size; `close` on descriptor numbers.
+	unsafe {
+		#[cfg(target_os = "macos")]
+		{
+			let entry = std::mem::size_of::<libc::proc_fdinfo>();
+			let room = plan.listed.capacity() * entry;
+			if let Ok(size) = libc::c_int::try_from(room) {
+				let filled = libc::proc_pidinfo(
+					libc::getpid(),
+					libc::PROC_PIDLISTFDS,
+					0,
+					plan.listed.as_mut_ptr().cast(),
+					size,
+				);
+				// A full buffer may have left some out.
+				if let Ok(filled) = usize::try_from(filled)
+					&& filled > 0
+					&& filled < room
+				{
+					let listed = std::slice::from_raw_parts(plan.listed.as_ptr(), filled / entry);
+					for info in listed {
+						if info.proc_fd > 2 && info.proc_fd != plan.report {
+							libc::close(info.proc_fd);
+						}
+					}
+					return;
+				}
+			}
+		}
+		for fd in 3..plan.ceiling {
+			if fd != plan.report {
+				libc::close(fd);
+			}
+		}
+	}
+}
+
+/// Starts the child (Linux): a clone sharing memory and descriptors until
+/// it unshares them and execs, while this thread waits.
+///
+/// # Errors
+/// When no process can be created, or the child failed a step.
+#[cfg(target_os = "linux")]
+fn launch(plan: &mut Plan) -> Result<libc::pid_t, String> {
+	/// The child's entry: prepares, execs, or reports and exits.
+	extern "C" fn entry(plan: *mut c_void) -> libc::c_int {
+		// SAFETY: `launch` passes its plan, which outlives the child's run
+		// and nothing else touches meanwhile: the parent's thread waits
+		// until the child execs or exits.
+		let plan = unsafe { &mut *plan.cast::<Plan>() };
+		// SAFETY: this is the cloned child before `exec`.
+		let failure = unsafe { prepare(plan) };
+		plan
+			.failure
+			.store(u64::from_le_bytes(failure.encode()), Ordering::SeqCst);
+		// SAFETY: ends the child without running anything of this process.
+		unsafe { libc::_exit(127) }
+	}
+
+	let failed = |e: io::Error| format!("cannot start a process: {e}");
+	let stack = Stack::new().map_err(failed)?;
+	let pid = {
+		let _blocked = Blocked::all();
+		// SAFETY: `entry` runs on `stack` (alive until the child execs or
+		// exits, which `CLONE_VFORK` waits for) and only reads `plan` and
+		// makes system calls; until it unshares the descriptor table it
+		// touches no descriptor.
+		match unsafe {
+			libc::clone(
+				entry,
+				stack.top(),
+				libc::CLONE_VM | libc::CLONE_VFORK | libc::CLONE_FILES | libc::SIGCHLD,
+				ptr::from_mut(plan).cast(),
+			)
+		} {
+			-1 => Err(io::Error::last_os_error()),
+			pid => Ok(pid),
+		}
+	}
+	.map_err(failed)?;
+	match plan.failure.load(Ordering::SeqCst) {
+		0 => Ok(pid),
+		packed => {
+			reap(pid);
+			Err(Failure::decode(packed.to_le_bytes()).reason())
+		},
+	}
+}
+
+/// The child's stack (Linux): mapped, with a guard page below it.
+#[cfg(target_os = "linux")]
+struct Stack {
+	/// The mapping's start (the guard page).
+	base: *mut c_void,
+	/// The mapping's length.
+	len:  usize,
+}
+
+#[cfg(target_os = "linux")]
+impl Stack {
+	/// The usable size: the child's frames take a few kilobytes.
+	const SIZE: usize = 64 * 1024;
+
+	/// Maps a stack.
+	///
+	/// # Errors
+	/// When the memory cannot be mapped or guarded.
+	fn new() -> io::Result<Self> {
+		// SAFETY: sysconf only reads a system setting.
+		let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096);
+		let len = Self::SIZE + page;
+		// SAFETY: a fresh private anonymous mapping nothing else uses.
+		let base = unsafe {
+			libc::mmap(
+				ptr::null_mut(),
+				len,
+				libc::PROT_READ | libc::PROT_WRITE,
+				libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_STACK,
+				-1,
+				0,
+			)
+		};
+		if base == libc::MAP_FAILED {
+			return Err(io::Error::last_os_error());
+		}
+		let stack = Self { base, len };
+		// SAFETY: the mapping's first page, which this value owns.
+		if unsafe { libc::mprotect(base, page, libc::PROT_NONE) } != 0 {
+			return Err(io::Error::last_os_error());
+		}
+		Ok(stack)
+	}
+
+	/// The stack's top (it grows down), page-aligned.
+	const fn top(&self) -> *mut c_void {
+		self.base.wrapping_byte_add(self.len)
+	}
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Stack {
+	fn drop(&mut self) {
+		// SAFETY: unmaps the mapping this value made; the child that ran on
+		// it has exec'd or exited.
+		unsafe { libc::munmap(self.base, self.len) };
+	}
+}
+
+/// Starts the child elsewhere: a fork that reports a failed step on a
+/// close-on-exec pipe.
+///
+/// # Errors
+/// When no process can be created, or the child failed a step.
+#[cfg(not(target_os = "linux"))]
+fn launch(plan: &mut Plan) -> Result<libc::pid_t, String> {
+	let failed = |e: io::Error| format!("cannot start a process: {e}");
+	let (mut reported, writer) = std::io::pipe().map_err(failed)?;
+	// Above the standard three, which the child replaces; the parent keeps
+	// no other copy, so the read ends when the child execs or exits.
+	// SAFETY: duplicates the open write end onto a fresh descriptor (closed
+	// on `exec`) this function owns.
+	let report = match unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3) } {
+		-1 => return Err(failed(io::Error::last_os_error())),
+		// SAFETY: as above: a fresh descriptor nothing else owns.
+		fd => unsafe { OwnedFd::from_raw_fd(fd) },
+	};
+	drop(writer);
+	plan.report = report.as_raw_fd();
+	#[cfg(target_os = "macos")]
+	{
+		// SAFETY: with no buffer, `proc_pidinfo` returns the size the list
+		// of this process's descriptors needs.
+		let needed = unsafe {
+			libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDLISTFDS, 0, ptr::null_mut(), 0)
+		};
+		let entries = usize::try_from(needed).unwrap_or(0) / std::mem::size_of::<libc::proc_fdinfo>();
+		// Room for twice as many as are open now.
+		plan.listed = Vec::with_capacity(entries * 2 + 64);
+	}
+	let pid = {
+		let _blocked = Blocked::all();
+		// SAFETY: the child only runs `prepare` (system calls on the plan)
+		// and writes to the report pipe before it execs or exits.
+		match unsafe { libc::fork() } {
+			-1 => Err(io::Error::last_os_error()),
+			0 => {
+				// SAFETY: this is the forked child before `exec`.
+				let failure = unsafe { prepare(plan) };
+				let bytes = failure.encode();
+				// SAFETY: writes the failure to the report pipe and exits
+				// without running anything of this process.
+				unsafe {
+					libc::write(plan.report, bytes.as_ptr().cast(), bytes.len());
+					libc::_exit(127);
+				}
+			},
+			pid => Ok(pid),
+		}
+	};
+	drop(report);
+	let pid = pid.map_err(failed)?;
+	let mut bytes = [0; 8];
+	let mut read = 0;
+	while read < bytes.len() {
+		match reported.read(&mut bytes[read..]) {
+			Ok(0) => break,
+			Ok(n) => read += n,
+			Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
+			Err(_) => break,
+		}
+	}
+	if read < bytes.len() {
+		return Ok(pid);
+	}
+	reap(pid);
+	Err(Failure::decode(bytes).reason())
+}
+
+/// Waits for the child `pid`, which failed before `exec`.
+fn reap(pid: libc::pid_t) {
+	let mut status = 0;
+	// SAFETY: waits on this process's own child; `status` outlives the call.
+	while unsafe { libc::waitpid(pid, &raw mut status, 0) } == -1
+		&& io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
+	{}
+}
