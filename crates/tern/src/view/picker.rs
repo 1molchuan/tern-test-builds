@@ -922,9 +922,9 @@ fn move_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 	let s = &app.session;
 	let row = |i: usize, group: &'static str, dim: String| {
 		let tab = &s.tabs[i];
-		let label = s.tab_title(tab);
-		let hits = fuzzy(query, &format!("{dim}{label}"))?.hits;
 		let deck = deck::Deck::of(s, tab);
+		let label = deck.beside(s.tab_title(tab));
+		let hits = fuzzy(query, &format!("{dim}{label}"))?.hits;
 		let sub = s
 			.pane(tab.focus)
 			.map(|p| s.place(p).label)

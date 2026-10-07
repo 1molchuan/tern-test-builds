@@ -224,8 +224,8 @@ fn begin(app: &mut Tern, way: Way) {
 	else {
 		return;
 	};
-	let title = s.tab_title(tab);
 	let icon = deck::Deck::of(s, tab);
+	let title = icon.beside(s.tab_title(tab));
 	app.tabswipe.seq = app.tabswipe.seq.wrapping_add(1);
 	let follow = !app.ui.reduced_motion;
 	let stage = app.stage.root();

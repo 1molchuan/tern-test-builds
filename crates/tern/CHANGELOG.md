@@ -22,6 +22,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - **App icons**: programs, blocks, files and every process in the task manager show full-color, Apple-style app icons (the shell shows Tern's own); busy and waiting programs get a corner dot instead of a ring
 - **Mission Control shows blocks**: each tab is laid out as its blocks pulled apart, each with its own title; click one or press ⏎ to switch to its tab with that block focused, even one hidden by zoom. Arrow keys move between blocks
+- omp: a session's title icon (the 🧪 in 🧪 FLAKY: Fix flaky tests) moves onto its tile in place of omp's icon, in tabs, the palette, Mission Control and parked panes
 - Parked panes: the pile grows with the window on large displays
 - Programs that print a lot of text finish sooner: plain text comes in about 1.5× faster, CJK and other wide text about 1.3× faster, and accented text about 1.2× faster
 

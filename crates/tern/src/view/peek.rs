@@ -1499,14 +1499,15 @@ fn sync_block(app: &mut Tern, block: &mut Block, rect: [f32; 4]) {
 	else {
 		return;
 	};
+	let deck = deck::Deck::pane(pane);
 	let key = BlockKey {
-		title: pane.label(),
+		title: deck.beside(pane.label()),
 		tab: s.tab_title(tab),
 		rect,
 		alert: pane.alert,
 		busy: pane.busy(),
 		cur: s.tab().is_some_and(|t| t.id == tab.id) && tab.focus == block.pane,
-		deck: deck::Deck::pane(pane),
+		deck,
 	};
 	if block.key.as_ref() == Some(&key) {
 		return;
@@ -1556,15 +1557,16 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 	// Pictures in picture float over their owners' corners, on top.
 	let pips = super::pip::thumbs(tab, app.peek.geometry.stage);
 	panes.extend(pips);
+	let deck = deck::Deck::of(s, tab);
 	let key = CardKey {
-		title: s.tab_title(tab),
+		title: deck.beside(s.tab_title(tab)),
 		color: tab.color,
 		panes,
 		focus: tab.focus,
 		alert: s.tab_alert(tab),
 		busy: s.tab_busy(tab),
 		active: card.index == s.active,
-		deck: deck::Deck::of(s, tab),
+		deck,
 	};
 	if card.key.as_ref() == Some(&key) {
 		return;

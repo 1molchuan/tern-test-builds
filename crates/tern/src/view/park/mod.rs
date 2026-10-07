@@ -24,10 +24,11 @@
 //! as it is parked, then again as the hand opens, every [`REFRESH_MS`] while
 //! it is open and whenever the pane's state changes.
 //!
-//! **Turning over.** A card's face shows its index (a card-form title's icon
-//! and code, else its program's tile and title), its pane as it last looked
-//! and its state; its back, its full title set large. The hand's selected
-//! card turns over, as does the pile's card under the pointer ([`turn`]).
+//! **Turning over.** A card's face shows its index (its Deck tile, which a
+//! card-form title's icon heads ([`crate::session::mark`]), and that title's
+//! code, else the title), its pane as it last looked and its state; its
+//! back, its full title set large. The hand's selected card turns over, as
+//! does the pile's card under the pointer ([`turn`]).
 
 mod face;
 mod pile;
@@ -141,47 +142,22 @@ impl Suit {
 	}
 }
 
-/// A card's own index from a title in the card form
-/// `<emoji> <CODE>: <title>` (an agent's titler can be asked for it): the
-/// emoji and the code head the card's face in place of its program's tile
-/// and title (the hand's cards repeat the code upside down in the far
-/// corner), and the title goes on its back.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Mark {
-	/// One emoji picturing the work (a sequence of non-ASCII characters).
-	emoji: String,
-	/// 1-6 capitals or digits naming it.
-	code:  String,
-}
-
-/// Splits `label` in the card form into its mark and the title after it.
-fn mark(label: &str) -> Option<(Mark, &str)> {
-	let (head, title) = label.split_once(": ")?;
-	let (emoji, code) = head.split_once(' ')?;
-	let title = title.trim();
-	let emoji_ok = (1..=8).contains(&emoji.chars().count()) && emoji.chars().all(|c| !c.is_ascii());
-	let code_ok = (1..=6).contains(&code.len())
-		&& code
-			.bytes()
-			.all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
-	(emoji_ok && code_ok && !title.is_empty())
-		.then(|| (Mark { emoji: emoji.to_owned(), code: code.to_owned() }, title))
-}
-
 /// What a card shows of its pane.
 #[derive(Clone, Debug, PartialEq)]
 struct Look {
 	/// The pane's label (tooltips, names for assistive tech).
 	label:  String,
-	/// The title the card's back shows: the label without its [`Mark`].
+	/// The title the card's back shows: the label without its card form's
+	/// icon and code ([`Pane::mark`]).
 	title:  String,
-	/// The label's card-form index, when it has one.
-	mark:   Option<Mark>,
+	/// The card form's code: it names the card in place of the title (the
+	/// hand's cards repeat it upside down in the far corner).
+	code:   Option<String>,
 	/// Its state dot.
 	suit:   Suit,
 	/// Its state in words (the hand's footer, tooltips).
 	status: String,
-	/// Its program's Deck tile.
+	/// Its Deck tile.
 	deck:   deck::Deck,
 }
 
@@ -191,14 +167,14 @@ impl Look {
 		// The suit carries the state: the tile wears no ring of its own.
 		let card = deck::Card { busy: false, alert: false, ..deck::Card::of(p) };
 		let label = p.label();
-		let (mark, title) = match mark(&label) {
-			Some((mark, title)) => (Some(mark), title.to_owned()),
+		let (code, title) = match p.mark() {
+			Some(mark) => (Some(mark.code.to_owned()), mark.title.to_owned()),
 			None => (None, label.clone()),
 		};
 		Self {
 			label,
 			title,
-			mark,
+			code,
 			suit: Suit::of(p),
 			status: status(p),
 			deck: deck::Deck { cards: vec![card], axis: None, pips: 0 },
@@ -230,7 +206,7 @@ fn status(p: &Pane) -> String {
 struct Parts {
 	/// `.pk-c`, the card itself, which turns over ([`turn`]).
 	card:   NodeId,
-	/// The index's Deck tile (or emoji) host.
+	/// The index's Deck tile host.
 	deck:   NodeId,
 	/// The index's name: a card-form title's code, else the title.
 	name:   NodeId,
@@ -283,27 +259,23 @@ fn mount_parts(ui: &mut Ui<Tern>, host: NodeId) -> Parts {
 }
 
 /// Shows `look` on `parts`; `before` is what they showed. A card-form title
-/// puts its emoji where the Deck tile goes, its code in the name and the
-/// corner (`.marked`) and the title on the back.
+/// puts its code in the name and the corner (`.marked`) and the title on
+/// the back; its icon is on the Deck tile.
 fn fill(ui: &mut Ui<Tern>, parts: Parts, look: &Look, before: Option<&Look>) {
-	if before.is_none_or(|b| (&b.deck, &b.mark) != (&look.deck, &look.mark)) {
+	if before.is_none_or(|b| (&b.deck, &b.code) != (&look.deck, &look.code)) {
 		for host in [parts.deck, parts.tile, parts.corner] {
 			ui.clear_children(host);
 		}
+		deck::mount(ui, parts.deck, &look.deck, None);
 		deck::mount(ui, parts.tile, &look.deck, None);
-		if let Some(mark) = &look.mark {
-			ui!(ui, parts.deck => <span class="pk-emoji">{mark.emoji.clone()}</span>);
-			ui!(ui, parts.corner => <span class="pk-bc">{mark.code.clone()}</span>);
+		if let Some(code) = &look.code {
+			ui!(ui, parts.corner => <span class="pk-bc">{code.as_str()}</span>);
 		} else {
-			deck::mount(ui, parts.deck, &look.deck, None);
 			deck::mount(ui, parts.corner, &look.deck, None);
 		}
-		ui.toggle_class(parts.card, "marked", look.mark.is_some());
+		ui.toggle_class(parts.card, "marked", look.code.is_some());
 	}
-	let name = look
-		.mark
-		.as_ref()
-		.map_or(look.title.as_str(), |m| m.code.as_str());
+	let name = look.code.as_deref().unwrap_or(&look.title);
 	ui.set_text(parts.name, name);
 	ui.set_text(parts.title, &look.title);
 	ui.set_text(parts.state, &look.status);
@@ -1039,25 +1011,6 @@ mod tests {
 		let first = places.first().expect("cards").0;
 		let last = places.last().expect("cards").0;
 		assert!(first - 60.0 >= PAD - 0.5 && last + 60.0 <= 600.0 - PAD + 0.5);
-	}
-
-	#[test]
-	fn a_card_form_title_splits_into_its_index_and_title() {
-		let (m, title) = mark("🧪 FLAKY: Fix flaky park tests").expect("card form");
-		assert_eq!(
-			(m.emoji.as_str(), m.code.as_str(), title),
-			("🧪", "FLAKY", "Fix flaky park tests")
-		);
-		// Variation selectors and digits.
-		let (m, _) = mark("🗄️ Z3: Exclude z3 from bun test").expect("card form");
-		assert_eq!((m.emoji.as_str(), m.code.as_str()), ("🗄️", "Z3"));
-		// Ordinary titles keep their colon.
-		assert!(mark("Fix: the parser").is_none());
-		assert!(mark("🧪 Flaky: fix it").is_none(), "codes are capitals");
-		assert!(mark("🧪 FLAKIEST: fix it").is_none(), "at most 6");
-		assert!(mark("🖥️ REDRAW: Fix renderer clearing").is_some());
-		assert!(mark("ab CD: two letters are no emoji").is_none());
-		assert!(mark("🧪 FLAKY: ").is_none(), "a title follows");
 	}
 
 	#[test]

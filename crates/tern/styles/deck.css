@@ -24,6 +24,20 @@
 	border-radius: 23%;
 	box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 16%), rgb(0 0 0 / 55%));
 	transition: transform 0.32s var(--out);
+	/* a session's icon (an emoji or a Nerd Fonts glyph) on a blank tile, in
+	   place of the program's */
+	.tn-dk-g {
+		position: absolute;
+		left: 0;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		display: grid;
+		place-items: center;
+		font-size: calc(var(--dk) * 0.46);
+		line-height: 1;
+		color: #2b2e35;
+	}
 }
 
 /* composition: side-by-side splits peek out to the right, stacked ones

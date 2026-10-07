@@ -1,9 +1,14 @@
 //! The Deck icon: a tab's icon as a small stack of app-icon cards, one per
-//! pane, each its program's full-color app icon.
+//! pane.
+//!
+//! Each card is its program's full-color app icon, or a blank tile wearing
+//! its session's icon when the program titles it in the card form (an omp
+//! session's `🧪 FLAKY: …`, [`crate::session::mark`]); text set beside a
+//! deck leaves that icon out ([`Deck::beside`]).
 //!
 //! Reusable: the tab bar, the vertical tab list, the palette's pane rows (one
-//! tile each, [`Deck::pane`]) and the peek thumbnails all mount decks through
-//! [`mount`].
+//! tile each, [`Deck::pane`]), the peek thumbnails and parked panes' cards
+//! all mount decks through [`mount`].
 //!
 //! **Catalog.** [`Program::icon`] gives every program its app icon: an
 //! Apple-style squircle with its own colors, artwork and lighting
@@ -23,6 +28,7 @@
 //! its corner; an unseen alert badges it in the attention color. Reduced
 //! motion shows every state without the movement (`kit/styles/motion.css`).
 
+use stencil_icons::Icon;
 use stencil_ui::{
 	NodeId, Ui,
 	css::{Length, Property},
@@ -33,7 +39,7 @@ use super::Tern;
 use crate::{
 	layout::{Axis, Node},
 	program::Program,
-	session::{Pane, Session, Tab},
+	session::{Pane, Session, Tab, mark::Glyph},
 };
 
 /// Cards drawn; a tab with more panes shows its first three.
@@ -46,6 +52,8 @@ pub struct Card {
 	pub pane:    u64,
 	/// Its program, whose app icon the card is.
 	pub program: Program,
+	/// Its session's icon ([`Pane::mark`]), worn in place of its program's.
+	pub glyph:   Option<Glyph>,
 	/// It is [busy](crate::session::Pane::busy).
 	pub busy:    bool,
 	/// It has an unseen alert.
@@ -55,7 +63,26 @@ pub struct Card {
 impl Card {
 	/// Pane `p`'s card.
 	pub fn of(p: &Pane) -> Self {
-		Self { pane: p.id, program: Program::of(p), busy: p.busy(), alert: p.alert.is_some() }
+		Self {
+			pane:    p.id,
+			program: Program::of(p),
+			glyph:   p.mark().map(|m| m.icon),
+			busy:    p.busy(),
+			alert:   p.alert.is_some(),
+		}
+	}
+
+	/// `text` set beside this card: without the session icon heading it,
+	/// which the card already wears (`🧪 FLAKY: …` reads `FLAKY: …`).
+	pub fn beside(&self, mut text: String) -> String {
+		let rest = self
+			.glyph
+			.and_then(|g| text.strip_prefix(g.as_str())?.strip_prefix(' '))
+			.map(str::len);
+		if let Some(rest) = rest {
+			text.drain(..text.len() - rest);
+		}
+		text
 	}
 }
 
@@ -101,6 +128,14 @@ impl Deck {
 			.position(|c| c.pane == pane)
 	}
 
+	/// `text` set beside this deck: [`Card::beside`] its front card.
+	pub fn beside(&self, text: String) -> String {
+		match self.cards.first() {
+			Some(card) => card.beside(text),
+			None => text,
+		}
+	}
+
 	/// The programs, front to back, for tooltips (`Vim, Shell`).
 	pub fn describe(&self) -> String {
 		let labels: Vec<&str> = self.cards.iter().map(|c| c.program.label()).collect();
@@ -127,9 +162,17 @@ const fn from_class(depth: usize) -> &'static str {
 }
 
 /// Appends one `.tn-dk-c` tile for `card` at `depth` to deck `root`: its
-/// program's app icon.
+/// session's icon (`.tn-dk-g`) on a blank tile, else its program's app icon.
 fn tile(ui: &mut Ui<Tern>, root: NodeId, card: &Card, depth: usize) -> NodeId {
-	let node = ui!(ui, root => <span class="tn-dk-c">{card.program.icon()}</span>).root;
+	let node = match &card.glyph {
+		Some(glyph) => {
+			ui!(ui, root =>
+				<span class="tn-dk-c">{Icon::TileBlank}<span class="tn-dk-g">{glyph.as_str()}</span></span>
+			)
+			.root
+		},
+		None => ui!(ui, root => <span class="tn-dk-c">{card.program.icon()}</span>).root,
+	};
 	// The icon is the whole card, whatever size its context gives icons.
 	if let Some(&icon) = ui.children(node).first() {
 		ui.style(icon)

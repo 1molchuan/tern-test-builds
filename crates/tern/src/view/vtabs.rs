@@ -275,11 +275,12 @@ fn groups(s: &Session, query: &str) -> Vec<Group> {
 				.enumerate()
 				.filter_map(|(nth, i)| {
 					let tab = &s.tabs[i];
-					let title = if s.settings.layout == Layout::Studio {
+					let deck = Deck::of(s, tab);
+					let title = deck.beside(if s.settings.layout == Layout::Studio {
 						s.tab_caption(tab)
 					} else {
 						s.tab_title(tab)
-					};
+					});
 					let hits = fuzzy(query, &title)?.hits;
 					Some(Row {
 						index: i,
@@ -291,7 +292,7 @@ fn groups(s: &Session, query: &str) -> Vec<Group> {
 						busy: s.tab_busy(tab),
 						alert: s.tab_alert(tab),
 						seq: s.tab_alert_seq(tab),
-						deck: Deck::of(s, tab),
+						deck,
 						nth: current.then_some(nth),
 					})
 				})

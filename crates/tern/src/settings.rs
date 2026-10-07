@@ -231,6 +231,12 @@ impl Layout {
 		Self::ALL[(i + 1) % Self::ALL.len()]
 	}
 
+	/// Whether its tab bar shows each tab's Deck icon: Rail and Studio do,
+	/// Float and Tiles name tabs in text alone (`layouts.css`).
+	pub const fn tab_icons(self) -> bool {
+		matches!(self, Self::Rail | Self::Studio)
+	}
+
 	/// Label for the palette.
 	pub const fn label(self) -> &'static str {
 		match self {

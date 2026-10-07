@@ -1,8 +1,9 @@
 //! The ⌘K palette: one fuzzy finder over the current session's panes (every
 //! tab's, in tab order), the sessions and every command.
 //!
-//! A pane row shows the program's tile, its title and a dot while it needs
-//! attention (↵ goes there); a command row shows its shortcut.
+//! A pane row shows its Deck tile, its title (without the session icon the
+//! tile wears) and a dot while it needs attention (↵ goes there); a command
+//! row shows its shortcut.
 //!
 //! ↑/↓ (⌃P/⌃N) move, ↵ runs, Esc or a press outside closes, Tab and ⇧Tab
 //! (or →/← while the query is empty) cycle the scopes ([`Scope`]). The
@@ -695,7 +696,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 				group:  "Panes".into(),
 				// The row mounts the pane's tile over it.
 				icon:   Icon::Terminal,
-				label:  pane.label(),
+				label:  super::deck::Card::of(pane).beside(pane.label()),
 				sub:    match &tab.name {
 					Some(name) => format!("{name} · {place}"),
 					None => place,

@@ -437,6 +437,12 @@ impl Pane {
 			.or_else(|| self.plugin.as_ref().map(|p| p.title.as_str()))
 	}
 
+	/// The card form of its [`title`](Self::title) (an omp session's
+	/// `🧪 FLAKY: Fix flaky park tests`), whose icon its Deck tile wears.
+	pub fn mark(&self) -> Option<mark::Mark<'_>> {
+		self.title().and_then(mark::Mark::of)
+	}
+
 	/// The glyph lists of blocks show for it: its body's, or a plugin
 	/// block's own icon.
 	pub fn icon(&self) -> stencil_icons::Icon {
@@ -3579,6 +3585,7 @@ pub mod carly;
 pub mod file;
 pub mod git;
 pub mod hosts;
+pub mod mark;
 pub mod notebook;
 pub mod park;
 pub mod pip;

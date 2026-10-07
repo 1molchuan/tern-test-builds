@@ -200,8 +200,8 @@
 		transform: none;
 		opacity: 0.35;
 	}
-	/* the pile is small: the index is the tile, or a card-form title's emoji
-	   and code, and the dot (the full title is on the back) */
+	/* the pile is small: the index is the tile, a card-form title's code
+	   and the dot (the full title is on the back) */
 	.pk-ix {
 		height: 21px;
 		gap: 3px;
@@ -209,9 +209,6 @@
 	}
 	.pk-dk .tn-dk {
 		--dk: 13px;
-	}
-	.pk-emoji {
-		font-size: 12px;
 	}
 	.pk-n {
 		display: none;
@@ -304,13 +301,6 @@
 	.tn-dk {
 		--dk: 15px;
 	}
-}
-/* a card-form title's icon: an emoji or a Nerd Fonts glyph, in the grid's
-   face, which carries the Nerd Fonts symbols */
-.pk-emoji {
-	font-family: var(--tv-font);
-	font-size: 14px;
-	line-height: 1;
 }
 /* the index's name: the title, or a card-form title's code (.marked) */
 .pk-n {

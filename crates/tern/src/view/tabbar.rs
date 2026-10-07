@@ -242,16 +242,23 @@ pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
 			let title = retitle
 				.then(|| plugins.tab_title(&crate::plugins::TabInput::of(s, t)))
 				.flatten();
+			let title = title.unwrap_or_else(|| {
+				if s.settings.layout == Layout::Studio {
+					s.tab_caption(t)
+				} else {
+					s.tab_title(t)
+				}
+			});
+			let deck = Deck::of(s, t);
 			TabRow {
 				id: t.id,
 				index: i,
-				title: title.unwrap_or_else(|| {
-					if s.settings.layout == Layout::Studio {
-						s.tab_caption(t)
-					} else {
-						s.tab_title(t)
-					}
-				}),
+				// A text-only tab keeps the session icon its hidden deck wears.
+				title: if s.settings.layout.tab_icons() {
+					deck.beside(title)
+				} else {
+					title
+				},
 				color: t.color,
 				sub: if panes > 1 {
 					format!("{cwd} · {panes} panes")
@@ -263,7 +270,7 @@ pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
 				busy: s.tab_busy(t),
 				alert: s.tab_alert(t),
 				seq: s.tab_alert_seq(t),
-				deck: Deck::of(s, t),
+				deck,
 				peer: s.peer_changes(t.id),
 			}
 		})
