@@ -14,7 +14,6 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
-- Centralized base64 encoding and decoding logic in `stencil-encoding`, improving performance and reliability for terminal and notebook payloads
 - Parked panes: drag a card out of the pile onto a pane, tab or session to place it yourself, as you would a dragged pane; dropping it on a pane's center swaps the two and parks that pane
 - omp: Copy on SVG, 3D and Mermaid figures copies the code they were drawn from, and clicking an SVG or Mermaid drawing opens it large to pan and zoom
 
