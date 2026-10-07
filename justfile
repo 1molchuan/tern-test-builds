@@ -378,15 +378,6 @@ tern-ios-sim *args:
     tools/ios/run-sim.sh {{ args }}
 
 # ---------------------------------------------------------------------------
-# Licensing
-# ---------------------------------------------------------------------------
-
-# Verify locked dependency licenses and sources.
-[group('release')]
-license-check:
-    cargo deny --locked check licenses sources
-
-# ---------------------------------------------------------------------------
 # Housekeeping
 # ---------------------------------------------------------------------------
 
