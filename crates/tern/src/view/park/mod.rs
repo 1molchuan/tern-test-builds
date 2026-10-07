@@ -21,9 +21,15 @@
 //! **Faces.** A card shows its pane as it last looked ([`face`]): captured
 //! as it is parked, then again as the hand opens, every [`REFRESH_MS`] while
 //! it is open and whenever the pane's state changes.
+//!
+//! **Turning over.** A card's face shows its index (a card-form title's icon
+//! and code, else its program's tile and title), its pane as it last looked
+//! and its state; its back, its full title set large. The hand's selected
+//! card turns over, as does the pile's card under the pointer ([`turn`]).
 
 mod face;
 mod pile;
+mod turn;
 
 use stencil_kit::motion::OUT;
 use stencil_ui::{
@@ -33,7 +39,10 @@ use stencil_ui::{
 };
 use stencil_window::grammar::Grammar;
 
-use self::face::{Face, Taking, want_changed};
+use self::{
+	face::{Face, Taking, want_changed},
+	turn::Turn,
+};
 pub use self::{
 	face::fit,
 	pile::{dodge, typed},
@@ -132,8 +141,9 @@ impl Suit {
 
 /// A card's own index from a title in the card form
 /// `<emoji> <CODE>: <title>` (an agent's titler can be asked for it): the
-/// pile shows the emoji and the code where only a tile fits, the hand the
-/// emoji beside the title and the code in the far corner.
+/// emoji and the code head the card's face in place of its program's tile
+/// and title (the hand's cards repeat the code upside down in the far
+/// corner), and the title goes on its back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Mark {
 	/// One emoji picturing the work (a sequence of non-ASCII characters).
@@ -161,7 +171,7 @@ fn mark(label: &str) -> Option<(Mark, &str)> {
 struct Look {
 	/// The pane's label (tooltips, names for assistive tech).
 	label:  String,
-	/// The title the card shows: the label without its [`Mark`].
+	/// The title the card's back shows: the label without its [`Mark`].
 	title:  String,
 	/// The label's card-form index, when it has one.
 	mark:   Option<Mark>,
@@ -216,72 +226,83 @@ fn status(p: &Pane) -> String {
 /// A card's parts, the same in the pile and the hand.
 #[derive(Clone, Copy, Debug)]
 struct Parts {
-	/// `.pk-c`, the card itself.
-	card:  NodeId,
+	/// `.pk-c`, the card itself, which turns over ([`turn`]).
+	card:   NodeId,
 	/// The index's Deck tile (or emoji) host.
-	deck:  NodeId,
-	/// The index's code (the pile's).
-	code:  NodeId,
-	/// The index's name.
-	name:  NodeId,
+	deck:   NodeId,
+	/// The index's name: a card-form title's code, else the title.
+	name:   NodeId,
 	/// The face (the pane's image painter).
-	face:  NodeId,
+	face:   NodeId,
 	/// The tile shown while there is no image.
-	tile:  NodeId,
+	tile:   NodeId,
 	/// The state line.
-	state: NodeId,
+	state:  NodeId,
 	/// The upside-down index in the far corner.
-	back:  NodeId,
+	corner: NodeId,
+	/// The back's title.
+	title:  NodeId,
+	/// The back's state line.
+	note:   NodeId,
 }
 
-/// Mounts a card's parts into `host`.
+/// Mounts a card's parts into `host`: its face (`.pk-fr`) and its back
+/// (`.pk-bk`).
 fn mount_parts(ui: &mut Ui<Tern>, host: NodeId) -> Parts {
 	let r = ui!(ui, host =>
 		<div class="pk-c">
-			<div class="pk-ix">
-				<span ref=deck class="pk-dk"/>
-				<span ref=code class="pk-code"/>
-				<span ref=name class="pk-n"/>
-				<span class="pk-suit"/>
+			<div class="pk-fr">
+				<div class="pk-ix">
+					<span ref=deck class="pk-dk"/>
+					<span ref=name class="pk-n"/>
+					<span class="pk-suit"/>
+				</div>
+				<div ref=face class="pk-face"><span ref=tile class="pk-tile"/></div>
+				<div ref=state class="pk-st"/>
+				<span ref=corner class="pk-corner" aria-hidden="true"/>
 			</div>
-			<div ref=face class="pk-face"><span ref=tile class="pk-tile"/></div>
-			<div ref=state class="pk-st"/>
-			<span ref=back class="pk-back" aria-hidden="true"/>
+			<div class="pk-bk" aria-hidden="true">
+				<div ref=title class="pk-bt"/>
+				<div ref=note class="pk-bs"/>
+			</div>
 		</div>
 	);
 	Parts {
-		card:  r.root,
-		deck:  r.deck,
-		code:  r.code,
-		name:  r.name,
-		face:  r.face,
-		tile:  r.tile,
-		state: r.state,
-		back:  r.back,
+		card:   r.root,
+		deck:   r.deck,
+		name:   r.name,
+		face:   r.face,
+		tile:   r.tile,
+		state:  r.state,
+		corner: r.corner,
+		title:  r.title,
+		note:   r.note,
 	}
 }
 
 /// Shows `look` on `parts`; `before` is what they showed. A card-form title
-/// puts its emoji where the Deck tile goes and its code in the corners.
+/// puts its emoji where the Deck tile goes, its code in the name and the
+/// corner (`.marked`) and the title on the back.
 fn fill(ui: &mut Ui<Tern>, parts: Parts, look: &Look, before: Option<&Look>) {
 	if before.is_none_or(|b| (&b.deck, &b.mark) != (&look.deck, &look.mark)) {
-		for host in [parts.deck, parts.tile, parts.back] {
+		for host in [parts.deck, parts.tile, parts.corner] {
 			ui.clear_children(host);
 		}
 		deck::mount(ui, parts.tile, &look.deck, None);
 		if let Some(mark) = &look.mark {
 			ui!(ui, parts.deck => <span class="pk-emoji">{mark.emoji.clone()}</span>);
-			ui!(ui, parts.back => <span class="pk-bc">{mark.code.clone()}</span>);
+			ui!(ui, parts.corner => <span class="pk-bc">{mark.code.clone()}</span>);
 		} else {
 			deck::mount(ui, parts.deck, &look.deck, None);
-			deck::mount(ui, parts.back, &look.deck, None);
+			deck::mount(ui, parts.corner, &look.deck, None);
 		}
-		let code = look.mark.as_ref().map_or("", |m| m.code.as_str());
-		ui.set_text(parts.code, code);
-		ui.toggle_class(parts.code, "off", look.mark.is_none());
+		ui.toggle_class(parts.card, "marked", look.mark.is_some());
 	}
-	ui.set_text(parts.name, &look.title);
+	let name = look.mark.as_ref().map_or(look.title.as_str(), |m| m.code.as_str());
+	ui.set_text(parts.name, name);
+	ui.set_text(parts.title, &look.title);
 	ui.set_text(parts.state, &look.status);
+	ui.set_text(parts.note, &look.status);
 	for suit in Suit::ALL {
 		ui.toggle_class(parts.card, suit.class(), suit == look.suit);
 	}
@@ -304,6 +325,8 @@ struct Card {
 	parts: Parts,
 	/// What it shows.
 	look:  Option<Look>,
+	/// Its turn: the selected card turns over.
+	turn:  Turn,
 }
 
 /// The pile, the hand and the faces.
@@ -344,6 +367,8 @@ pub struct View {
 	token:    u64,
 	/// The open hand's next look for changed faces.
 	refresh:  Option<TimerId>,
+	/// A card of the hand or the pile is turning ([`turn::show`]).
+	turning:  bool,
 }
 
 impl View {
@@ -511,6 +536,11 @@ fn show(app: &mut Tern, open: bool) {
 	if open {
 		self::open(app);
 		app.park.pos = 1.0;
+		let now = app.ui.now;
+		for card in &mut app.park.cards {
+			let over = card.turn.over();
+			app.park.turning |= card.turn.set(over, now, true);
+		}
 	} else {
 		app.park.open = false;
 		app.park.pos = 0.0;
@@ -570,8 +600,9 @@ fn apply(app: &mut Tern) {
 /// Advances the hand's motion; returns whether frames are needed.
 pub fn tick(app: &mut Tern, now: f64) -> bool {
 	let _span = tracing::trace_span!("park_tick").entered();
+	let turning = app.park.turning && turn_cards(app, now);
 	let Motion::Ease { from, start } = app.park.motion else {
-		return false;
+		return turning;
 	};
 	let (to, ms) = if app.park.open {
 		(1.0, ARRIVE_MS)
@@ -590,9 +621,21 @@ pub fn tick(app: &mut Tern, now: f64) -> bool {
 		if !app.park.open {
 			closed(app);
 		}
-		return false;
+		return turning;
 	}
 	true
+}
+
+/// Draws the hand's and the pile's cards where their turns have them at
+/// `now`; returns whether any still turns.
+fn turn_cards(app: &mut Tern, now: f64) -> bool {
+	let Tern { ui, park, .. } = app;
+	let mut turning = pile::show_turns(ui, &park.pile, now);
+	for card in &park.cards {
+		turning |= turn::show(ui, card.parts.card, card.turn, now);
+	}
+	park.turning = turning;
+	turning
 }
 
 /// Measures the stage and sizes the hand's cards.
@@ -735,16 +778,19 @@ fn mount_card(app: &mut Tern, pane: u64) -> Card {
 	)
 	.root;
 	let parts = mount_parts(ui, node);
-	Card { pane, node, parts, look: None }
+	Card { pane, node, parts, look: None, turn: Turn::default() }
 }
 
-/// Marks the selected card.
+/// Marks the selected card, which turns over to its back; the others turn
+/// back to their faces.
 fn mark_selected(app: &mut Tern) {
 	let selected = app.park.selected;
 	let n = app.park.cards.len();
+	let (now, jump) = (app.ui.now, app.ui.reduced_motion);
 	let Tern { ui, park, .. } = app;
-	for (i, card) in park.cards.iter().enumerate() {
+	for (i, card) in park.cards.iter_mut().enumerate() {
 		let sel = Some(card.pane) == selected;
+		park.turning |= card.turn.set(sel, now, jump);
 		ui.toggle_class(card.node, "sel", sel);
 		ui.set_attr(card.node, "aria-selected", if sel { "true" } else { "false" });
 		#[expect(clippy::cast_possible_wrap, clippy::cast_possible_truncation, reason = "a handful")]
@@ -826,9 +872,12 @@ pub fn sync(app: &mut Tern) {
 }
 
 /// Scenario readiness: no face capture is under way or waiting, and the
-/// hand is still.
+/// hand and its cards are still.
 pub const fn ready(app: &Tern) -> bool {
-	app.park.taking.is_empty() && app.park.due.is_empty() && !app.park.moving()
+	app.park.taking.is_empty()
+		&& app.park.due.is_empty()
+		&& !app.park.moving()
+		&& !app.park.turning
 }
 
 // ------------------------------------------------------------ scenarios

@@ -8,7 +8,9 @@
 //! the right, apart and standing taller ([`LIFT`]); its dots are the pile's
 //! only color.
 //! A card arrives from below; one that comes to need you hops across to the
-//! end of stack 2 (its face is taken again). A click on a card deals it.
+//! end of stack 2 (its face is taken again). The pointer on a card lifts it
+//! out of the fan and turns it over to its back, its full title
+//! ([`super::turn`]); a click deals it.
 //!
 //! **Out of the caret's way.** The pile rests at the bottom right. When the
 //! focused grid's caret comes within [`FLEE`] px of the pocket, the pile
@@ -25,12 +27,17 @@
 //! parks the pane.
 
 use stencil_ui::{
-	DropOp, Event, EventKind, NodeId, PointerButton, TimerId,
+	DropOp, Event, EventKind, NodeId, PointerButton, TimerId, Ui,
 	css::{Property as P, TransformFn},
 	gfx, ui,
 };
 
-use super::{Look, Parts, Tern, face::want, fill, mount_parts, paint};
+use super::{
+	Look, Parts, Tern,
+	face::want,
+	fill, mount_parts, paint,
+	turn::{self, Turn},
+};
 use crate::view::panedrag;
 
 /// Turn between neighboring cards (degrees).
@@ -101,6 +108,8 @@ struct Card {
 	look:    Option<Look>,
 	/// It stands in stack 2.
 	calling: bool,
+	/// Its turn: the card under the pointer turns over.
+	turn:    Turn,
 }
 
 /// The pile's mounted views and state.
@@ -205,7 +214,8 @@ pub fn sync(app: &mut Tern) {
 		app.ui.remove(card.node);
 	}
 	let turns = fan(quiet, calling);
-	let mut cards = Vec::with_capacity(order.len());
+	let n = order.len();
+	let mut cards = Vec::with_capacity(n);
 	for (i, (&(pane, calling), &turn)) in order.iter().zip(&turns).enumerate() {
 		let mut card = match kept.iter().position(|c| c.pane == pane) {
 			Some(at) => kept.swap_remove(at),
@@ -217,11 +227,9 @@ pub fn sync(app: &mut Tern) {
 		};
 		let ui = &mut app.ui;
 		let lift = if calling { -LIFT } else { 0.0 };
-		#[expect(clippy::cast_possible_wrap, clippy::cast_possible_truncation, reason = "a handful")]
-		let z = i as i32;
 		ui.style(card.node)
 			.set(P::Transform, vec![TransformFn::rotate(turn), TransformFn::translate_y(lift)])
-			.set(P::ZIndex, z);
+			.set(P::ZIndex, z(i, n, card.turn));
 		ui.toggle_class(card.node, "calling", calling);
 		let hop = calling && !card.calling;
 		card.calling = calling;
@@ -230,10 +238,10 @@ pub fn sync(app: &mut Tern) {
 		}
 		let changed = card.look.as_ref().is_some_and(|b| b.suit != look.suit);
 		if card.look.as_ref() != Some(&look) {
+			// No tooltip: the card under the pointer turns over to its title.
 			let label = format!("{} · {}", look.label, look.status);
 			let ui = &mut app.ui;
-			ui.set_attr(card.node, "aria-label", label.clone());
-			ui.set_attr(card.node, "title", label);
+			ui.set_attr(card.node, "aria-label", label);
 			fill(ui, card.parts, &look, card.look.as_ref());
 			card.look = Some(look);
 		}
@@ -263,7 +271,9 @@ fn mount_card(app: &mut Tern, pane: u64, calling: bool) -> Card {
 					ev.stop();
 					super::deal(app, pane);
 				}
-			}}/>
+			}}
+			on:pointerenter={move |app: &mut Tern, _| hover(app, pane, true)}
+			on:pointerleave={move |app: &mut Tern, _| hover(app, pane, false)}/>
 	)
 	.root;
 	let parts = mount_parts(ui, node);
@@ -276,7 +286,43 @@ fn mount_card(app: &mut Tern, pane: u64, calling: bool) -> Card {
 			}
 		});
 	}
-	Card { pane, node, parts, look: None, calling }
+	Card { pane, node, parts, look: None, calling, turn: Turn::default() }
+}
+
+/// Card `i` of `n`'s stacking order: in deck order, the one turned over
+/// (under the pointer) on top.
+fn z(i: usize, n: usize, turn: Turn) -> i32 {
+	let at = if turn.over() { n } else { i };
+	i32::try_from(at).unwrap_or(i32::MAX)
+}
+
+/// The pointer comes onto (`on`) or leaves pane `pane`'s card: it rises
+/// over its neighbors and turns over to its back, or back to its face.
+fn hover(app: &mut Tern, pane: u64, on: bool) {
+	let (now, jump) = (app.ui.now, app.ui.reduced_motion);
+	let Tern { ui, park, .. } = app;
+	let n = park.pile.cards.len();
+	let Some((i, card)) = park
+		.pile
+		.cards
+		.iter_mut()
+		.enumerate()
+		.find(|(_, c)| c.pane == pane)
+	else {
+		return;
+	};
+	park.turning |= card.turn.set(on, now, jump);
+	ui.style(card.node).set(P::ZIndex, z(i, n, card.turn));
+}
+
+/// Draws the pile's cards where their turns have them at `now`; returns
+/// whether any still turns.
+pub(super) fn show_turns(ui: &mut Ui<Tern>, pile: &Pile, now: f64) -> bool {
+	let mut turning = false;
+	for card in &pile.cards {
+		turning |= turn::show(ui, card.parts.card, card.turn, now);
+	}
+	turning
 }
 
 /// Card `node` hops over to stack 2.

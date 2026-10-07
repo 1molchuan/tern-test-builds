@@ -5,7 +5,8 @@
    cards fanned out of it about a pivot under the edge (each .pk-card turns
    about its bottom center, which sits below the edge), so only their tops
    show: the index (Deck tile, or a card-form title's icon and code) and the
-   state dot. Stack 2 (.calling) stands taller; the dots and the rims of
+   state dot; the card under the pointer rises out of the fan and turns over
+   to its back. Stack 2 (.calling) stands taller; the dots and the rims of
    cards that need you are the pile's only color. The pile wraps between
    the bottom corners away from the caret (pkOut*, pkIn*: out through the
    near edge, in through the far one, the same way), sinks while the user
@@ -13,8 +14,15 @@
    pane (html.tn-dragging, .drop).
 
    The hand (.pk-hand) is the peek from the bottom: the view moves the stage
-   up by --pk-push and the row (.pk-hand-row) up from below; each card (.pk-hc) is
-   placed and turned on the arc inline.
+   up by --pk-push and the row (.pk-hand-row) up from below; each card
+   (.pk-hc) is placed and turned on the arc inline, and the selected one
+   turns over.
+
+   A card (.pk-c) has a face (.pk-fr: index, the pane's image, state) and a
+   back (.pk-bk: the full title set large, and the state). The view turns
+   it over with an inline `rotate` about its upright axis (view/park/turn.rs)
+   and swaps the two as it passes edge-on (.over); the back is mirrored so
+   it reads the right way round on the turned card.
 
    Card faces are window px and never zoom; the hand's labels do. */
 
@@ -165,6 +173,8 @@
 	background: none;
 	transform-origin: 50% 100%;
 	transition: transform 0.42s var(--out);
+	perspective: 520px;
+	perspective-origin: 50% 35%;
 	pointer-events: auto;
 	cursor: default;
 	.pk-c {
@@ -173,8 +183,9 @@
 		border-radius: 8px;
 		transition: transform 0.18s var(--ease);
 	}
+	/* out of the fan and nearer, far enough to read its back */
 	&:hover .pk-c {
-		transform: translateY(-10px);
+		transform: translateY(-48px) scale(1.15);
 	}
 	&.arrive .pk-c {
 		animation: pkArrive 0.42s var(--out);
@@ -183,7 +194,7 @@
 		animation: pkHop 0.6s var(--out);
 	}
 	/* the pile is small: the index is the tile, or a card-form title's emoji
-	   and code, and the dot (the full title is the card's tooltip) */
+	   and code, and the dot (the full title is on the back) */
 	.pk-ix {
 		height: 21px;
 		gap: 3px;
@@ -198,12 +209,9 @@
 	.pk-n {
 		display: none;
 	}
-	.pk-code {
+	.pk-c.marked .pk-n {
 		display: inline;
 		font-size: 9.5px;
-		&.off {
-			display: none;
-		}
 	}
 	.pk-suit {
 		width: 7px;
@@ -220,8 +228,21 @@
 		--dk: 22px;
 	}
 	.pk-st,
-	.pk-back {
+	.pk-corner {
 		display: none;
+	}
+	.pk-bk {
+		inset: 4px;
+		gap: 5px;
+		padding: 5px;
+		border-radius: 5px;
+	}
+	.pk-bt {
+		font-size: 9px;
+		-webkit-line-clamp: 5;
+	}
+	.pk-bs {
+		font-size: 7.5px;
 	}
 }
 @keyframes pkArrive {
@@ -284,13 +305,7 @@
 	font-size: 14px;
 	line-height: 1;
 }
-/* a card-form title's code: the pile's index (the hand shows it in the far
-   corner) */
-.pk-code {
-	display: none;
-	font: 700 8px/1 var(--mono);
-	color: var(--t1);
-}
+/* the index's name: the title, or a card-form title's code (.marked) */
 .pk-n {
 	flex: 1;
 	min-width: 0;
@@ -299,6 +314,11 @@
 	text-overflow: ellipsis;
 	font: 500 11.5px/1 var(--mono);
 	color: var(--t1);
+	.pk-c.marked & {
+		font-weight: 700;
+		font-size: 12px;
+		letter-spacing: 0.02em;
+	}
 }
 .pk-suit {
 	flex: none;
@@ -362,7 +382,7 @@
 	}
 }
 /* the playing card's second index, upside down in the far corner */
-.pk-back {
+.pk-corner {
 	position: absolute;
 	right: 6px;
 	bottom: 5px;
@@ -377,6 +397,54 @@
 	font: 700 9.5px/1 var(--mono);
 	letter-spacing: 0.02em;
 	color: var(--t2);
+}
+
+/* ---------- the face and the back: one shows at a time */
+.pk-fr {
+	position: absolute;
+	inset: 0;
+	.pk-c.over & {
+		visibility: hidden;
+	}
+}
+.pk-bk {
+	position: absolute;
+	inset: 6px;
+	display: none;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 10px;
+	padding: 10px 8px;
+	border-radius: 6px;
+	border: 1px dashed var(--l3);
+	transform: scaleX(-1);
+	text-align: center;
+	.pk-c.over & {
+		display: flex;
+	}
+}
+.pk-bt {
+	max-width: 100%;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+	-webkit-line-clamp: 6;
+	font: 700 13px/1.3 var(--mono);
+	color: var(--t1);
+}
+.pk-bs {
+	max-width: 100%;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font: 400 10.5px/1 var(--mono);
+	color: var(--t3);
+	.pk-c.calling & {
+		color: var(--ink-pen);
+	}
+	.pk-c.failed & {
+		color: var(--bad);
+	}
 }
 
 /* ---------- the hand */
@@ -450,6 +518,7 @@
 	width: var(--pk-card-w);
 	height: var(--pk-card-h);
 	transform-origin: 50% 100%;
+	perspective: 700px;
 	cursor: default;
 	transition:
 		left 0.3s var(--out),
