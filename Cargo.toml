@@ -126,7 +126,7 @@ gix = { version = "0.85", default-features = false, features = [
 getrandom = "0.4.3"
 # `serde`: stencil-canvas stores points and vectors in its documents.
 glam = { version = "0.33.11", features = ["serde"] }
-harfrust = "0.13.3"
+harfrust = "0.12.0"
 # stencil-image: WebP decoding (already in the tree through resvg).
 image-webp = "0.2.4"
 # Tern remoting: reaching hosts without Tailscale (hole punching, a relay and
@@ -319,13 +319,17 @@ sha2 = "0.10.9"
 # stencil-kit's syntax highlighting (pi's highlighter): syntect's grammars on
 # Oniguruma, not fancy-regex — compiled grammar regexes are ~5x smaller and
 # faster (TS+TSX warm: 29 vs 149 MB RSS; a 16.8k-line .d.ts highlights in 226
-# vs 1166 ms).
+# vs 1166 ms). `dump-create` and `yaml-load` are for its build script, which
+# links the vendored grammars into the set; enabled here for both sides so the
+# script and the runtime share one syntect build.
 syntect = { version = "5.3", default-features = false, features = [
 	"default-syntaxes",
 	"default-themes",
+	"dump-create",
 	"regex-onig",
+	"yaml-load",
 ] }
-skrifa = "0.47.0"
+skrifa = "0.44.0"
 # stencil-procs: processes, CPU and memory totals and per-process disk I/O; no
 # components, disks, networks or user lists.
 sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
