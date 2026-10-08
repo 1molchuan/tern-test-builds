@@ -149,7 +149,8 @@ to thousandths, and reduced motion uses a fade instead of a melt.
 
 State: `inbox` gives entries and selection, `tabs[].alert` gives tab attention,
 `peek` describes overview level and cards, `park` lists the parked cards
-with their stacks and states, the pile's corner and the open hand, and `melt` gives the active effect
+with their stacks and states, the pile's place with how many cards it shows (`cards`, at most six)
+and leaves out (`more`), and the open hand, and `melt` gives the active effect
 and progress. `sessions` reflects the closed session.
 
 ## Output and surface replay

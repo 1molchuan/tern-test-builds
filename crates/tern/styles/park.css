@@ -18,9 +18,10 @@
    its cards (.dodge) until the pointer comes onto it, hides while the hand
    is open (.away: its cards are the hand's) and opens wide under a dragged pane
    (html.tn-dragging, .drop). A card dragged out of it to place it
-   (.lifted) leaves its slot dimmed. The view zooms the whole pile with a
-   large stage (inline `zoom`, view/park/pile.rs), so its px here are its
-   size on an ordinary window.
+   (.lifted) leaves its slot dimmed. A big pile shows its newest cards and
+   counts the rest by the fan's left end (.pk-more). The view zooms the
+   whole pile with a large stage (inline `zoom`, view/park/pile.rs), so its
+   px here are its size on an ordinary window.
 
    The hand (.pk-hand) fans the cards out large over the stage, which stays
    put under a dimmed, blurred scrim (.pk-away, its opacity inline). Each
@@ -128,6 +129,40 @@
 	zoom: var(--tn-zoom, 1);
 	.pk-pile.drop & {
 		display: flex;
+	}
+}
+
+/* ---------- the count of cards a big pile leaves out (its oldest; the
+   hand holds them all), by the fan's left end, clear of its leftmost card's
+   corner; a click raises the hand */
+.pk-more {
+	position: absolute;
+	left: 0;
+	bottom: 14px;
+	display: flex;
+	height: 18px;
+	min-width: 26px;
+	padding: 0 6px;
+	align-items: center;
+	justify-content: center;
+	border: 0;
+	border-radius: 999px;
+	font: 600 10.5px/1 var(--mono);
+	color: var(--t2);
+	background: var(--tn-pop, var(--card));
+	box-shadow:
+		0 0 0 1px var(--l2),
+		0 4px 10px -6px rgba(0, 0, 0, 0.45);
+	pointer-events: auto;
+	cursor: default;
+	&:hover {
+		color: var(--t1);
+	}
+	&.off {
+		display: none;
+	}
+	.pk-pile.away & {
+		pointer-events: none;
 	}
 }
 

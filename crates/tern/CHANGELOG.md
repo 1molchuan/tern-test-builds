@@ -20,6 +20,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Parked panes: parking many panes no longer buries the screen in cards or keeps the GPU busy; the pile shows the six newest cards and a +N count that opens the rest
 - Pinching over a browser block's page zooms just that page instead of all of Tern, and the block keeps its zoom after a restart
 - Plugins: `tern.d.luau` loads in luau-lsp again instead of leaving every `tern` member unknown
 - Windows: plugins and Carly running commands, and installing a plugin from git, no longer open a console window or Windows Terminal tab per command

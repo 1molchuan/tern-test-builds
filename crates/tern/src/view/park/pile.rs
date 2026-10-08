@@ -17,6 +17,14 @@
 //! lifted however it moves ([`stand`]). The hand rises from the
 //! pile's cards and goes back into them ([`spot`]).
 //!
+//! **Many cards.** The pile shows at most [`SHOWN`] cards ([`front`]):
+//! stack 2's newest, keeping a place for stack 1's newest (the pane just
+//! parked); a count by the fan's left end (`.pk-more`) says how many older
+//! ones it leaves out, and a click on it raises the hand, which holds every
+//! card (they rise into it from under the stage's edge). Cards left out are
+//! not mounted, so they neither paint nor have their faces taken
+//! ([`super::face`]).
+//!
 //! **Size.** Drawn at its own size on stages up to [`BASE`], the pile
 //! grows with a larger stage ([`zoom`], inline `zoom`) up to [`MAX_ZOOM`].
 //!
@@ -47,16 +55,19 @@ use stencil_ui::{
 
 use super::{
 	Look, Parts, Tern,
-	face::want,
+	face::{stale, want},
 	fill, mount_parts, paint,
 	turn::{self, Turn},
 };
-use crate::view::panedrag;
+use crate::view::{commands::Command, panedrag};
 
 /// Turn between neighboring cards (degrees).
 const STEP: f32 = 13.0;
 /// The widest the fan opens (degrees).
 const MAX_SPAN: f32 = 64.0;
+/// The most cards the pile shows: as many as fan out about [`STEP`] apart
+/// within [`MAX_SPAN`], so each one's index stays readable.
+const SHOWN: usize = 6;
 /// Extra turn between the two stacks, in steps.
 const GROUP_GAP: f32 = 0.9;
 /// How much taller stack 2's cards stand (px).
@@ -127,8 +138,12 @@ pub struct Pile {
 	root:     NodeId,
 	/// `.pk-fan`, the cards' pivot.
 	fan:      NodeId,
-	/// The cards, in deck order.
+	/// `.pk-more`, the count of cards left out.
+	more:     NodeId,
+	/// The cards it shows, in deck order.
 	cards:    Vec<Card>,
+	/// How many parked panes it leaves out ([`front`]).
+	left_out: usize,
 	/// The stage's width, the zoom and the place the pile was last put at
 	/// for ([`place`]).
 	placed:   Option<[f32; 3]>,
@@ -150,6 +165,13 @@ pub fn mount(app: &mut Tern) {
 		<div class="pk-pile" role="group" aria-label="Parked panes">
 			<div class="pk-pocket" aria-hidden="true"/>
 			<div ref=fan class="pk-fan"/>
+			<button ref=more class="pk-more off"
+				on:click={|app: &mut Tern, ev: &mut Event| {
+					if ev.button == PointerButton::Primary {
+						ev.stop();
+						super::raise(app);
+					}
+				}}/>
 			<span class="pk-drop-l" aria-hidden="true">"Park"</span>
 		</div>
 	);
@@ -164,6 +186,15 @@ pub fn mount(app: &mut Tern) {
 	ui.on(root, EventKind::Drop, dropped);
 	app.park.pile.root = root;
 	app.park.pile.fan = r.fan;
+	app.park.pile.more = r.more;
+}
+
+/// How many of `quiet` cards of stack 1 and `calling` of stack 2 the pile
+/// shows, each stack's newest: stack 2's first, leaving stack 1's newest a
+/// place, up to [`SHOWN`] in all.
+fn front(quiet: usize, calling: usize) -> (usize, usize) {
+	let calling = calling.min(SHOWN - usize::from(quiet > 0));
+	(quiet.min(SHOWN - calling), calling)
 }
 
 /// Turns of `quiet` cards of stack 1 then `calling` of stack 2 (degrees),
@@ -197,21 +228,23 @@ fn fan(quiet: usize, calling: usize) -> Vec<f32> {
 	out
 }
 
-/// Syncs the cards with the current session's deck: new ones rise in, gone
-/// ones go, each turns to its place; a card that came to need you hops to
-/// stack 2, and a card whose state changed has its face taken again.
+/// Syncs the cards with the front of the current session's deck
+/// ([`front`]): new ones rise in, gone ones go, each turns to its place; a
+/// card that came to need you hops to stack 2, and a card whose state
+/// changed, or that comes into the pile showing an older look of its pane,
+/// has its face taken again.
 pub fn sync(app: &mut Tern) {
 	let park = app.session.park();
-	let quiet = park.quiet.len();
-	let order: Vec<(u64, bool)> = park
-		.quiet
+	let (quiet, calling) = front(park.quiet.len(), park.calling.len());
+	let order: Vec<(u64, bool)> = park.quiet[park.quiet.len() - quiet..]
 		.iter()
 		.map(|&p| (p, false))
-		.chain(park.calling.iter().map(|&p| (p, true)))
+		.chain(park.calling[park.calling.len() - calling..].iter().map(|&p| (p, true)))
 		.collect();
-	let calling = order.len() - quiet;
+	let left_out = park.len() - order.len();
 	let root = app.park.pile.root;
 	app.ui.toggle_class(root, "has", !order.is_empty());
+	show_left_out(app, left_out);
 	let old = std::mem::take(&mut app.park.pile.cards);
 	let (mut kept, gone): (Vec<Card>, Vec<Card>) = old
 		.into_iter()
@@ -222,10 +255,11 @@ pub fn sync(app: &mut Tern) {
 	let turns = fan(quiet, calling);
 	let n = order.len();
 	let mut cards = Vec::with_capacity(n);
+	let mut wanted = Vec::new();
 	for (i, (&(pane, calling), &angle)) in order.iter().zip(&turns).enumerate() {
-		let mut card = match kept.iter().position(|c| c.pane == pane) {
-			Some(at) => kept.swap_remove(at),
-			None => mount_card(app, pane, calling),
+		let (mut card, new) = match kept.iter().position(|c| c.pane == pane) {
+			Some(at) => (kept.swap_remove(at), false),
+			None => (mount_card(app, pane, calling), true),
 		};
 		let Some(look) = app.session.pane(pane).map(Look::of) else {
 			cards.push(card);
@@ -250,19 +284,37 @@ pub fn sync(app: &mut Tern) {
 			fill(ui, card.parts, &look, card.look.as_ref());
 			card.look = Some(look);
 		}
-		// A card parked before this window opened has no face yet.
-		let faceless = app.park.face(pane).is_none() && !app.park.tried.contains(&pane);
-		if faceless {
-			app.park.tried.push(pane);
-		}
-		if hop || changed || faceless {
-			want(app, pane);
+		// A card parked before this window opened has no face yet; one
+		// coming back from the cards left out may show an older look.
+		if hop || changed || (new && stale(app, pane)) {
+			wanted.push(pane);
 		}
 		paint(app, card.parts, pane);
 		cards.push(card);
 	}
 	app.park.pile.cards = cards;
+	// Asked for once the cards are in place: only shown cards are taken.
+	for pane in wanted {
+		want(app, pane);
+	}
 	dodge(app);
+}
+
+/// Shows how many parked panes the pile leaves out (`.pk-more`), hidden
+/// while it shows them all.
+fn show_left_out(app: &mut Tern, left_out: usize) {
+	if app.park.pile.left_out == left_out {
+		return;
+	}
+	app.park.pile.left_out = left_out;
+	let node = app.park.pile.more;
+	let ui = &mut app.ui;
+	ui.toggle_class(node, "off", left_out == 0);
+	if left_out > 0 {
+		ui.set_text(node, &format!("+{left_out}"));
+		ui.set_attr(node, "aria-label", format!("{left_out} more parked panes"));
+		ui.set_attr(node, "title", Command::ParkedPanes.title());
+	}
 }
 
 /// Mounts pane `pane`'s card into the fan; a pane just parked rises in.
@@ -571,11 +623,14 @@ pub fn dodge(app: &mut Tern) {
 			let p = CARET_PAD;
 			let typed = gfx::Rect::new(0.0, c.y - p, c.x + c.w + p, c.h + 2.0 * p);
 			let Tern { ui, park, .. } = app;
+			let more = (park.pile.left_out > 0).then_some(park.pile.more);
 			park
 				.pile
 				.cards
 				.iter()
-				.any(|card| meets(ui.rect(card.parts.card), typed))
+				.map(|card| card.parts.card)
+				.chain(more)
+				.any(|node| meets(ui.rect(node), typed))
 		});
 	if app.park.pile.dodging != under {
 		app.park.pile.dodging = under;
@@ -613,13 +668,15 @@ fn dropped(app: &mut Tern, ev: &mut Event) {
 }
 
 /// The pile for `state`: where it rests (a share of the stage's width),
-/// whether it is see-through and how many cards it holds.
+/// whether it is see-through, how many cards it shows and how many it
+/// leaves out.
 pub fn state(app: &Tern) -> serde_json::Value {
 	let pile = &app.park.pile;
 	serde_json::json!({
 		"at": (app.session.settings.park_pile * 100.0).round() / 100.0,
 		"dodge": pile.dodging,
 		"cards": pile.cards.len(),
+		"more": pile.left_out,
 	})
 }
 
@@ -644,6 +701,18 @@ mod tests {
 		let many = fan(20, 6);
 		let span = many.last().expect("cards") - many.first().expect("cards");
 		assert!(span <= MAX_SPAN + 1e-3);
+	}
+
+	#[test]
+	fn a_big_pile_shows_each_stacks_newest_cards() {
+		// Small piles show every card.
+		assert_eq!(front(2, 1), (2, 1));
+		assert_eq!(front(SHOWN, 0), (SHOWN, 0));
+		// Stack 2 comes first but leaves stack 1's newest a place.
+		assert_eq!(front(3, 4), (2, 4));
+		assert_eq!(front(10, 10), (1, SHOWN - 1));
+		assert_eq!(front(0, 10), (0, SHOWN));
+		assert_eq!(front(40, 0), (SHOWN, 0));
 	}
 
 	#[test]

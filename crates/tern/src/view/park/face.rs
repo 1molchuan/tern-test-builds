@@ -10,9 +10,14 @@
 //! painted frame), the capture's frame lets them and it is taken again, up
 //! to [`SETTLE_TRIES`] times. What a still mounts shows as arrived
 //! (`stage.css`). Captures run one at a time from a queue ([`want`]) in the
-//! post-layout pass ([`fit`]), never while the hand moves; a failed one
-//! keeps the old face. Browser pages are native views no capture sees:
-//! their cards show their tile.
+//! post-layout pass ([`fit`]), never while the hand moves, and only for a
+//! card that shows (in the pile's front or the hand): a big deck takes the
+//! faces of the few cards in sight, not of every parked pane. A failed one
+//! keeps the old face, and like a taken one it marks the screen version it
+//! tried ([`stale`]): looking for changed faces never takes an unchanged
+//! pane again, so nothing asks for frames while no pane changes. Browser
+//! pages are native views no capture sees: their cards show their tile and
+//! are never queued.
 //!
 //! A face shows its pane from where its content starts ([`content_left`]):
 //! a terminal's rows at its left edge, omp's chat on the measure it
@@ -45,7 +50,8 @@ pub(super) struct Face {
 	caret:    Option<f32>,
 	/// The capture, once one succeeded.
 	pub shot: Option<Snapshot>,
-	/// The screen version it shows (none: no grid).
+	/// The screen version it shows, or a failed capture last tried (none:
+	/// no grid).
 	version:  Option<u64>,
 }
 
@@ -281,6 +287,18 @@ fn shoot(app: &mut Tern, pane: u64, tries: u8) {
 	});
 }
 
+/// Whether pane `pane`'s card shows: in the pile's front or the hand.
+fn shown(app: &Tern, pane: u64) -> bool {
+	app.park.cards.iter().any(|c| c.pane == pane) || pile::parts(app, pane).is_some()
+}
+
+/// Whether pane `pane`'s face shows an older screen than the pane's, or it
+/// has none: no capture tried that screen yet.
+pub(super) fn stale(app: &Tern, pane: u64) -> bool {
+	let now = version(app, pane);
+	app.park.face(pane).is_none_or(|f| f.version != now)
+}
+
 /// Draws hidden pane `pane`'s grid at the box it was just laid out at,
 /// without resizing its program; returns whether its views have settled
 /// there.
@@ -354,9 +372,25 @@ fn develop(app: &mut Tern, token: u64, shot: &Snapshot) {
 		repaint(app, t.pane);
 	} else {
 		tracing::debug!(pane = t.pane, status = ?shot.status(), "parked face not captured");
+		if app.session.parked(t.pane) {
+			// Tried at this screen: kept until the pane changes.
+			match app.park.faces.iter_mut().find(|f| f.pane == t.pane) {
+				Some(f) => f.version = t.version,
+				None => app.park.faces.push(Face {
+					pane:    t.pane,
+					size:    t.size,
+					left:    t.left,
+					caret:   t.caret,
+					shot:    None,
+					version: t.version,
+				}),
+			}
+		}
 	}
-	let now = app.ui.now;
-	app.ui.wake_at(now);
+	if !app.park.due.is_empty() {
+		let now = app.ui.now;
+		app.ui.wake_at(now);
+	}
 }
 
 /// Installs pane `pane`'s face on its cards.
@@ -374,40 +408,43 @@ fn repaint(app: &mut Tern, pane: u64) {
 	}
 }
 
-/// Queues pane `pane`'s face for a capture.
+/// Queues pane `pane`'s face for a capture, when its card shows and a
+/// capture can see it.
 pub(super) fn want(app: &mut Tern, pane: u64) {
-	if !app.park.due.contains(&pane) && !app.park.taking.iter().any(|t| t.pane == pane) {
-		app.park.due.push(pane);
-		let now = app.ui.now;
-		app.ui.wake_at(now);
+	if !shown(app, pane)
+		|| app.stage.web(pane).is_some()
+		|| app.park.due.contains(&pane)
+		|| app.park.taking.iter().any(|t| t.pane == pane)
+	{
+		return;
 	}
+	app.park.due.push(pane);
+	let now = app.ui.now;
+	app.ui.wake_at(now);
 }
 
 /// Queues every parked pane whose screen changed since its face.
 pub(super) fn want_changed(app: &mut Tern) {
-	let stale: Vec<u64> = app
+	let changed: Vec<u64> = app
 		.session
 		.park()
 		.cards()
-		.filter(|&pane| {
-			let now = version(app, pane);
-			app.park.face(pane).is_none_or(|f| f.version != now)
-		})
+		.filter(|&pane| stale(app, pane))
 		.collect();
-	for pane in stale {
+	for pane in changed {
 		want(app, pane);
 	}
 }
 
 /// Paid post-layout pass: starts the next waiting capture once none runs
-/// and the hand is still.
+/// and the hand is still, dropping those whose cards no longer show.
 pub fn fit(app: &mut Tern) {
 	if !app.park.taking.is_empty() || app.park.moving() {
 		return;
 	}
 	while !app.park.due.is_empty() {
 		let pane = app.park.due.remove(0);
-		if app.session.parked(pane) {
+		if app.session.parked(pane) && shown(app, pane) {
 			take(app, pane);
 			if !app.park.taking.is_empty() {
 				return;
