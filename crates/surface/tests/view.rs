@@ -2528,6 +2528,56 @@ fn a_block_shows_its_native_view_and_switches_to_raw_locally() {
 }
 
 #[test]
+fn terminal_output_selects_with_the_mouse_like_the_grid() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "out", "k": "ansi", "p": {"text": "first line\nsecond line\nthird"}},
+	]}]]));
+	pane.sync(None);
+	pane.sync(None);
+	let (w, h) = pane.cell;
+	let mini = pane.app.ui.query_all(".tv-mini").expect("selector")[0];
+	let r = pane.app.ui.rect(mini);
+	let at = |col: f32, line: f32| ((col + 0.5).mul_add(w, r.x), (line + 0.5).mul_add(h, r.y));
+	let pointer = Pointer::default();
+	let mods = Modifiers::default();
+	let press = |pane: &mut Pane, (x, y): (f32, f32), clicks: u32| {
+		Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerDown {
+			x,
+			y,
+			button: PointerButton::Primary,
+			clicks,
+			pointer,
+			mods,
+		});
+	};
+	let release = |pane: &mut Pane, (x, y): (f32, f32)| {
+		Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerUp {
+			x,
+			y,
+			button: PointerButton::Primary,
+			pointer,
+			mods,
+		});
+	};
+	// A drag selects cells linearly, lines ending in a line break.
+	press(&mut pane, at(6.0, 0.0), 1);
+	let (x, y) = at(5.0, 1.0);
+	Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerMove { x, y, pointer, mods });
+	release(&mut pane, (x, y));
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "line\nsecond");
+	// A double click selects a word.
+	press(&mut pane, at(1.0, 2.0), 1);
+	release(&mut pane, at(1.0, 2.0));
+	press(&mut pane, at(1.0, 2.0), 2);
+	release(&mut pane, at(1.0, 2.0));
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "third");
+	// The document selection taking over drops it.
+	pane.app.ui.clear_selection();
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "");
+}
+
+#[test]
 fn ids_and_heads_beside_a_long_command_show_whole() {
 	// `ps`: a grid cell snapped under the face's real advance (7.2px), and
 	// `%CPU` in the sans head wider than four cells.

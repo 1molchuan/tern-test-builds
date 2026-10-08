@@ -80,8 +80,8 @@ pub(crate) struct Panel {
 
 impl Panel {
 	/// Mounts an empty panel into `parent`, with an "N more lines" note
-	/// when `more`.
-	pub fn mount<A: 'static>(ui: &mut Ui<A>, parent: NodeId, more: bool) -> Self {
+	/// when `more`; its output selects like the grid ([`Mini`]).
+	pub fn mount<A: HasUi>(ui: &mut Ui<A>, parent: NodeId, more: bool) -> Self {
 		let clip = ui.create(Tag::Div);
 		ui.add_class(clip, "sf-term-clip");
 		ui.append(parent, clip);

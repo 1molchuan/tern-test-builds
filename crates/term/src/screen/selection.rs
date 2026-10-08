@@ -247,6 +247,12 @@ impl Screen {
 		self.set_selection(None);
 	}
 
+	/// Whether anything is selected (without extracting its text).
+	#[must_use]
+	pub const fn has_selection(&self) -> bool {
+		self.selection.is_some()
+	}
+
 	/// The selected text: wrapped rows join without a newline, other rows end
 	/// in one. Trailing whitespace is kept, stripped or kept for rectangle
 	/// selections according to `strip_trailing_spaces`.

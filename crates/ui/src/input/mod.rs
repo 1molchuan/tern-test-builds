@@ -95,7 +95,7 @@ mod tooltip;
 mod touch;
 mod wheel_smooth;
 
-use std::{collections::VecDeque, ops::Range};
+use std::{collections::VecDeque, ops::Range, rc::Rc};
 
 pub(crate) use assist::perform as perform_action;
 pub use caret::CaretAnimation;
@@ -957,6 +957,20 @@ pub struct Selection {
 	pub focus:  TextPos,
 }
 
+/// A selection an element draws in content it paints itself (a painted
+/// terminal's cells), standing in for the document selection while it
+/// holds ([`Document::claim_selection`]): [`selection_text`] and
+/// [`selection_rects`] read it, so copying takes it, and the next document
+/// selection or [`Document::clear_selection`] releases it.
+pub trait PaintedSelection {
+	/// The selected text, as copying takes it (empty: nothing selected).
+	fn text(&self) -> String;
+	/// The viewport rects (CSS px) the selection covers where it shows.
+	fn rects(&self, doc: &Document) -> Vec<gfx::Rect>;
+	/// Another selection replaced it or it was cleared: drop the highlight.
+	fn release(&self, doc: &mut Document);
+}
+
 /// Document-wide input state (hovered chain, pressed node, focus, capture,
 /// cursor, tooltip, gestures, touch).
 #[derive(Default)]
@@ -975,6 +989,9 @@ pub struct InputState {
 	pub focused:        Option<NodeId>,
 	/// Current document text selection.
 	pub selection:      Option<Selection>,
+	/// The painted selection standing in for `selection`
+	/// ([`Document::claim_selection`]).
+	painted:            Option<Rc<dyn PaintedSelection>>,
 	/// Text for the host to put on the clipboard (set by copy/cut; the host
 	/// takes it).
 	pub copied:         Option<String>,
@@ -1344,14 +1361,15 @@ pub fn selection_range(doc: &crate::Document, text: NodeId) -> Option<(usize, us
 /// Text nodes in tree order, a line break between paragraphs, a list item's
 /// marker on its first line, table cells tab-separated with a row per line,
 /// and the `data-copy` text of a spanned `img` or `svg` (a formula's TeX);
-/// empty when nothing is selected.
+/// a claimed [`PaintedSelection`]'s text instead; empty when nothing is
+/// selected.
 pub fn selection_text(doc: &crate::Document) -> String {
 	select::text(doc)
 }
 
 /// The viewport rectangles (CSS px, through transforms and scrolling) the
-/// document selection highlights, in document order; empty when nothing is
-/// selected.
+/// document selection highlights, in document order (a claimed
+/// [`PaintedSelection`]'s rects instead); empty when nothing is selected.
 pub fn selection_rects(doc: &crate::Document) -> Vec<gfx::Rect> {
 	select::rects(doc)
 }

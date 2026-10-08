@@ -627,7 +627,12 @@ change starts the terminal over.
 | `max` | `{h = …}` | none | The common size bound. On `ansi`, a `max.h` (`"10lines"`) makes the block scroll vertically (`.scroll`) instead of clipping |
 
 ⌘-click on an OSC 8 link opens it (a plain click too, under the "Open links with" plain-click setting, unless ⇧
-is held).
+is held, or the click ended a selection).
+
+The mouse selects the output as in the terminal: a drag selects cells from the press, line by line; a double
+click selects a word, a triple click a line, and ⇧-click extends the selection. Tern's copy (the Copy shortcut,
+the context menu's Copy, Copy on select) takes the selected text, a line break ending each output line and blank
+cells past a line's text left out. A press anywhere else ends the selection.
 
 **Children:** none (ignored).
 

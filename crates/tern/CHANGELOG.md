@@ -20,6 +20,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- The raw output of native command blocks (and other inline terminal output) selects with the mouse like the terminal: drag, double-click a word, triple-click a line, then copy as usual
 - Plugin blocks: images published while their pane was hidden, in another tab or before a restart now show when the pane comes back instead of staying on "The image data has not arrived"
 - omp's agent hub shows running agents' time as a ticking duration (such as 8m16s) instead of a number like 496k
 - omp: the expanded todo list no longer covers the running agents and jobs pills

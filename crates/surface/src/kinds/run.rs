@@ -249,7 +249,7 @@ impl Run {
 
 	/// Draws it in code block `card`, its Run button `button`, in the
 	/// terminal's `font` and `cell` (px) under the region's `zoom`.
-	fn show<A: 'static>(
+	fn show<A: HasUi>(
 		&mut self,
 		ui: &mut Ui<A>,
 		(font, cell, zoom): (f32, (f32, f32), f32),
@@ -484,7 +484,7 @@ fn in_main(doc: &Document, id: &str) -> bool {
 
 /// The Run button `button` of the code block at `spot` (`code`, in `card`)
 /// was pressed: Stop while its run runs, else a new run.
-fn press<A: 'static>(
+fn press<A: HasUi>(
 	st: &mut State,
 	ui: &mut Ui<A>,
 	spot: &Spot,

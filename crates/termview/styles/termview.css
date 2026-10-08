@@ -100,7 +100,7 @@
 		}
 	}
 }
-/* a mini terminal (mini::Mini): output inline in other content, as tall as its lines; only the shown window paints */
+/* a mini terminal (mini::Mini): output inline in other content, as tall as its lines; only the shown window paints; the mouse selects its cells (not a prompt sample's) */
 .tv-mini {
 	position: relative;
 	overflow: hidden;
@@ -109,6 +109,9 @@
 	font-weight: var(--tv-weight, 400);
 	font-size: var(--tv-fs, 12px);
 	line-height: var(--tv-lh, 17px);
+	&:not(.tv-sample) {
+		cursor: text;
+	}
 }
 /* the painted window: moved to wherever the viewport is */
 .tv-mini-rows {

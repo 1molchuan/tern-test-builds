@@ -5,12 +5,12 @@
 //! Positions are `(text node, byte offset)`, found by hit-testing the inline
 //! formatting context ([`crate::layout::InlineLayout`]) under the pointer.
 
-use std::{borrow::Cow, cmp::Ordering};
+use std::{borrow::Cow, cmp::Ordering, rc::Rc};
 
 use smallvec::SmallVec;
 use stencil_textbuf::segment;
 
-use super::{Drag, Selection, TextPos, Unit};
+use super::{Drag, PaintedSelection, Selection, TextPos, Unit};
 use crate::{
 	Document, NodeId, NodeKind, Tag,
 	css::{Keyword, Property, PseudoElement},
@@ -448,10 +448,13 @@ fn extend_unit(
 	}
 }
 
-/// Replaces the document selection and repaints what changed. An end in a
-/// removed text node (a drag whose start was re-rendered away) selects
-/// nothing.
+/// Replaces the document selection (releasing a painted one) and repaints
+/// what changed. An end in a removed text node (a drag whose start was
+/// re-rendered away) selects nothing.
 pub(super) fn set_selection(doc: &mut Document, selection: Option<Selection>) {
+	if let Some(painted) = doc.input.painted.take() {
+		painted.release(doc);
+	}
 	let selection = selection.filter(|s| doc.contains(s.anchor.node) && doc.contains(s.focus.node));
 	if doc.input.selection == selection {
 		return;
@@ -704,6 +707,9 @@ fn cell_of(doc: &Document, node: NodeId) -> Option<(NodeId, NodeId, usize)> {
 
 /// The selected text (see [`super::selection_text`]).
 pub(super) fn text(doc: &Document) -> String {
+	if let Some(painted) = &doc.input.painted {
+		return painted.text();
+	}
 	let mut out = String::new();
 	let Some(bounds) = Bounds::new(doc) else {
 		return out;
@@ -751,6 +757,9 @@ pub(super) fn text(doc: &Document) -> String {
 /// The viewport rectangles the selection highlights (see
 /// [`super::selection_rects`]).
 pub(super) fn rects(doc: &Document) -> Vec<gfx::Rect> {
+	if let Some(painted) = &doc.input.painted {
+		return painted.rects(doc);
+	}
 	let mut out = Vec::new();
 	let Some(bounds) = Bounds::new(doc) else {
 		return out;
@@ -785,6 +794,18 @@ impl Document {
 	/// `getSelection().removeAllRanges()`).
 	pub fn clear_selection(&mut self) {
 		set_selection(self, None);
+	}
+
+	/// Makes `painted` the selection ([`PaintedSelection`]): clears the
+	/// document selection and releases the painted one it replaces, unless
+	/// that is `painted` again (a press extending its own selection).
+	pub fn claim_selection(&mut self, painted: Rc<dyn PaintedSelection>) {
+		let old = self.input.painted.take();
+		set_selection(self, None);
+		if let Some(old) = old.filter(|old| !Rc::ptr_eq(old, &painted)) {
+			old.release(self);
+		}
+		self.input.painted = Some(painted);
 	}
 
 	/// The text position under viewport point `[x, y]` (CSS px), or the
