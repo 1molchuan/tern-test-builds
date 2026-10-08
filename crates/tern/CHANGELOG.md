@@ -18,6 +18,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Terminal programs can ask for xterm's modifyOtherKeys, so with tmux's `extended-keys` on, Shift+Enter and Ctrl+Enter reach apps inside tmux as their own keys instead of a plain Enter
 - Added clawdi feature flag; CI builds no longer include the desktop pet and hide its palette command
 
+### Changed
+
+- Rail layout: the account button shows your Stencil name beside your picture, and the bell reads Inbox, with its count and shortcut (⇧⌘I)
+
 ### Fixed
 
 - omp: pasting a screenshot or a copied image attaches it, also in session-daemon and remote panes
@@ -48,6 +52,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Hiding or showing the sidebar (⌘B, resting the pointer on its edge) no longer freezes Tern for a second or more in windows with a lot of content
 - ⌥ chords such as ⌥⌫ no longer slide a hidden sidebar out over the terminal; holding ⌥ alone for a moment still brings it out with the tab numbers
 - Carly's canvas tools no longer fail on Gemini models with an HTTP 400 "invalid JSON schema" error, and on Cloud Code Assist and Antigravity models she can now attach arrows to free points and draw lines
+- Mermaid sequence diagrams no longer show only their source when a participant is named like a Mermaid keyword, such as `Box`, `Note` or `End User`
 
 ## 0.6.2
 

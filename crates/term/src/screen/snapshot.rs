@@ -471,38 +471,38 @@ fn color_of(color: Option<pb::Color>) -> Result<Color, Corrupt> {
 impl From<&Modes> for pb::Modes {
 	fn from(m: &Modes) -> Self {
 		Self {
-			app_cursor:      m.app_cursor,
-			show_cursor:     m.show_cursor,
-			bracketed_paste: m.bracketed_paste,
-			autowrap:        m.autowrap,
-			origin:          m.origin,
-			insert:          m.insert,
-			newline:         m.newline,
-			reverse_video:   m.reverse_video,
-			auto_repeat:     m.auto_repeat,
-			columns_132:     m.columns_132,
-			cursor_blink:    m.cursor_blink,
-			mouse_tracking:  match m.mouse_tracking {
+			app_cursor:        m.app_cursor,
+			show_cursor:       m.show_cursor,
+			bracketed_paste:   m.bracketed_paste,
+			autowrap:          m.autowrap,
+			origin:            m.origin,
+			insert:            m.insert,
+			newline:           m.newline,
+			reverse_video:     m.reverse_video,
+			auto_repeat:       m.auto_repeat,
+			columns_132:       m.columns_132,
+			cursor_blink:      m.cursor_blink,
+			mouse_tracking:    match m.mouse_tracking {
 				MouseTracking::Off => pb::MouseTracking::Off,
 				MouseTracking::Normal => pb::MouseTracking::Normal,
 				MouseTracking::Button => pb::MouseTracking::Button,
 				MouseTracking::Any => pb::MouseTracking::Any,
 			} as i32,
-			mouse_encoding:  match m.mouse_encoding {
+			mouse_encoding:    match m.mouse_encoding {
 				MouseEncoding::Legacy => pb::MouseEncoding::Legacy,
 				MouseEncoding::Utf8 => pb::MouseEncoding::Utf8,
 				MouseEncoding::Sgr => pb::MouseEncoding::Sgr,
 				MouseEncoding::Urxvt => pb::MouseEncoding::Urxvt,
 				MouseEncoding::SgrPixel => pb::MouseEncoding::SgrPixel,
 			} as i32,
-			focus_events:    m.focus_events,
-			synchronized:    m.synchronized,
-			color_scheme:    m.color_scheme,
-			visibility:      m.visibility,
-			inband_resize:   m.inband_resize,
-			paste_events:    m.paste_events,
-			termios_signals: m.termios_signals,
-			decsace:         m.decsace,
+			focus_events:      m.focus_events,
+			synchronized:      m.synchronized,
+			color_scheme:      m.color_scheme,
+			visibility:        m.visibility,
+			inband_resize:     m.inband_resize,
+			paste_events:      m.paste_events,
+			termios_signals:   m.termios_signals,
+			decsace:           m.decsace,
 			modify_other_keys: u32::from(m.modify_other_keys),
 		}
 	}
@@ -513,18 +513,18 @@ impl TryFrom<pb::Modes> for Modes {
 
 	fn try_from(m: pb::Modes) -> Result<Self, Corrupt> {
 		Ok(Self {
-			app_cursor:      m.app_cursor,
-			show_cursor:     m.show_cursor,
-			bracketed_paste: m.bracketed_paste,
-			autowrap:        m.autowrap,
-			origin:          m.origin,
-			insert:          m.insert,
-			newline:         m.newline,
-			reverse_video:   m.reverse_video,
-			auto_repeat:     m.auto_repeat,
-			columns_132:     m.columns_132,
-			cursor_blink:    m.cursor_blink,
-			mouse_tracking:  match pb::MouseTracking::try_from(m.mouse_tracking)
+			app_cursor:        m.app_cursor,
+			show_cursor:       m.show_cursor,
+			bracketed_paste:   m.bracketed_paste,
+			autowrap:          m.autowrap,
+			origin:            m.origin,
+			insert:            m.insert,
+			newline:           m.newline,
+			reverse_video:     m.reverse_video,
+			auto_repeat:       m.auto_repeat,
+			columns_132:       m.columns_132,
+			cursor_blink:      m.cursor_blink,
+			mouse_tracking:    match pb::MouseTracking::try_from(m.mouse_tracking)
 				.map_err(|_| Corrupt)?
 			{
 				pb::MouseTracking::Off => MouseTracking::Off,
@@ -532,7 +532,7 @@ impl TryFrom<pb::Modes> for Modes {
 				pb::MouseTracking::Button => MouseTracking::Button,
 				pb::MouseTracking::Any => MouseTracking::Any,
 			},
-			mouse_encoding:  match pb::MouseEncoding::try_from(m.mouse_encoding)
+			mouse_encoding:    match pb::MouseEncoding::try_from(m.mouse_encoding)
 				.map_err(|_| Corrupt)?
 			{
 				pb::MouseEncoding::Legacy => MouseEncoding::Legacy,
@@ -541,14 +541,14 @@ impl TryFrom<pb::Modes> for Modes {
 				pb::MouseEncoding::Urxvt => MouseEncoding::Urxvt,
 				pb::MouseEncoding::SgrPixel => MouseEncoding::SgrPixel,
 			},
-			focus_events:    m.focus_events,
-			synchronized:    m.synchronized,
-			color_scheme:    m.color_scheme,
-			visibility:      m.visibility,
-			inband_resize:   m.inband_resize,
-			paste_events:    m.paste_events,
-			termios_signals: m.termios_signals,
-			decsace:         m.decsace,
+			focus_events:      m.focus_events,
+			synchronized:      m.synchronized,
+			color_scheme:      m.color_scheme,
+			visibility:        m.visibility,
+			inband_resize:     m.inband_resize,
+			paste_events:      m.paste_events,
+			termios_signals:   m.termios_signals,
+			decsace:           m.decsace,
 			modify_other_keys: u8::try_from(m.modify_other_keys.min(2)).unwrap_or(0),
 		})
 	}

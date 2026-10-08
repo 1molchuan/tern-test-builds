@@ -184,8 +184,8 @@ fn modifier_key(code: u16) -> Option<(Modifiers, &'static str, u16, u16, &'stati
 /// key: any single character (`a`, `1`, `/`, `+`, `é`; `plus` names `+`,
 /// and `cmd++` is `cmd+plus`), a named key (`enter`, `escape`, `tab`,
 /// `backspace`, `delete`, `left`/`right`/`up`/`down`, `home`, `end`,
-/// `page_up`, `page_down`, `space`, `insert`), a physical key (`digit_1`, `key_a`,
-/// `minus`, `equal`, `bracket_left`, `quote`, `intl_backslash`, …: W3C
+/// `page_up`, `page_down`, `space`, `insert`), a physical key (`digit_1`,
+/// `key_a`, `minus`, `equal`, `bracket_left`, `quote`, `intl_backslash`, …: W3C
 /// `code` names in snake case) or `f1`–`f20`;
 /// case-insensitive. Characters are what the
 /// layout types, never a US reading on a Latin layout: `ctrl+shift+2` is
@@ -470,7 +470,12 @@ fn keycap(key: &Key) -> Option<&'static str> {
 				.iter()
 				.find(|&&(_, at, _)| at == code)
 				.and_then(|&(.., us)| keycap(&Key::Char(us)))
-				.or_else(|| EDITING.iter().find(|&&(.., at, _)| at == code).map(|&(.., cap)| cap))
+				.or_else(|| {
+					EDITING
+						.iter()
+						.find(|&&(.., at, _)| at == code)
+						.map(|&(.., cap)| cap)
+				})
 				.or_else(|| modifier_key(code).map(|(.., cap)| cap)),
 		},
 		ref named => NAMED

@@ -2286,10 +2286,7 @@ mod tests {
 			Action::Run(Command::Paste),
 			Action::Edit(EditCommand::Paste)
 		]);
-		assert_eq!(get("ctrl+insert"), [
-			Action::Run(Command::Copy),
-			Action::Edit(EditCommand::Copy)
-		]);
+		assert_eq!(get("ctrl+insert"), [Action::Run(Command::Copy), Action::Edit(EditCommand::Copy)]);
 		let paste = Action::Run(Command::Paste);
 		let ctrl_shift_v = keybind_keys(Keyboard::Windows, "ctrl+shift+v").expect("ctrl+shift+v");
 		assert_eq!(map.keys(&paste).next(), Some(ctrl_shift_v.as_slice()), "menus show Ctrl+Shift+V");

@@ -56,14 +56,14 @@
 		transform: scale(0.4);
 	}
 }
-/* per layout: tools are hidden in the rail, so the badge stands alone */
 #tabbar .tn-ib-badge {
 	flex: none;
 	margin-left: 2px;
-	html.lay-rail & {
-		align-self: flex-start;
-		margin: 6px 0 0 2px;
-	}
+}
+/* rail's column draws the badge as a labeled row (layouts.css .tb-row):
+   the count follows the label instead of riding the bell */
+html.lay-rail.tabs-h #tabbar .tn-ib-pip {
+	position: static;
 }
 
 /* a tab's waiting mark: a hollow accent ring (bells are solid) */

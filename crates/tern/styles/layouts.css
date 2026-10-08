@@ -78,8 +78,10 @@ html.lay-studio {
 		height: 15px;
 	}
 }
-.tb-add .lbl,
-.tb-add .kbds {
+/* .tb-row: a tab bar button rail draws as a labeled row of its column (New
+   tab, Files, the inbox bell); elsewhere it is its icon alone */
+.tb-row .lbl,
+.tb-row .kbds {
 	display: none;
 }
 /* Phone widths (the iOS client): the open tab keeps the room. The host and
@@ -467,22 +469,20 @@ html.lay-rail {
 	.tb-sp {
 		display: none;
 	}
-	#tabbar .tb-add {
+	#tabbar .tb-row {
 		flex: none;
 		width: auto;
 		height: 30px;
 		display: flex;
 		align-items: center;
 		gap: 9px;
-		margin: 6px 10px 0 0;
+		margin: 2px 10px 0 0;
 		padding: 0 12px;
 		font-size: 12.5px;
 		.ico {
 			width: 14px;
 			height: 14px;
 		}
-	}
-	.tb-add {
 		.lbl {
 			display: inline;
 			flex: 1;
@@ -497,6 +497,9 @@ html.lay-rail {
 			padding: 0 4px;
 			font-size: 10px;
 		}
+	}
+	#tabbar .tb-add {
+		margin-top: 6px;
 	}
 	#panel {
 		left: calc(212px * var(--tn-zoom, 1));

@@ -42,8 +42,8 @@
 //!
 //! Without a selection only the selecting keys and the drawn-line moves are
 //! Tern's; the rest stay the program's (its word and text moves, ⌃X, and on
-//! PCs Ctrl+C, Ctrl+V and Ctrl+Backspace), and so does every key while it edits in
-//! Vim mode or when the composer is empty. On Apple keyboards ⌃A stays the
+//! PCs Ctrl+C, Ctrl+V and Ctrl+Backspace), and so does every key while it edits
+//! in Vim mode or when the composer is empty. On Apple keyboards ⌃A stays the
 //! program's line start; `"ctrl+a": "edit.select_all"` in `keybinds` makes it
 //! select all.
 //!

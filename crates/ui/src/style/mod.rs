@@ -1460,8 +1460,8 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		let moved = cache.sig.parent != sig.parent;
 		// A changed feature that an ancestor compound tests re-matches the
 		// descendants matching those selectors' subjects; a new or moved
-		// element (or a selector rest with no keyed compound) re-matches its
-		// whole subtree.
+		// element (or a universal subject not tied to a keyed compound by
+		// `>` steps) re-matches its whole subtree.
 		if !rematch_children
 			&& (!styled
 				|| moved

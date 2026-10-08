@@ -15,8 +15,10 @@
 //!   picture or initial first ([`gate::signed_in_as`], [`super::picture`]),
 //!   then the initials of the other windows and remote clients attached to the
 //!   current session's host (scripts come and go too fast to show there); shown
-//!   while either is there. A press opens the host popover, which leads with
-//!   the account (Go to Stencil, Settings…, Sign out) while signed in.
+//!   while either is there. Rail's column gives it a row of its own, where the
+//!   account's name follows its picture. A press opens the host popover, which
+//!   leads with the account (Go to Stencil, Settings…, Sign out) while signed
+//!   in.
 //! - **Add remote host** (⌃⌘N): a dialog taking an address, an iroh endpoint id
 //!   or a peer found on the tailnet
 //!   ([`remote::discover`](crate::daemon::remote::discover)), and the user to
@@ -503,6 +505,8 @@ fn sync_stack(app: &mut Tern) {
 			ui!(ui, stack => <span class="tn-peer-av tn-me" aria-hidden="true">{initial(me)}</span>)
 				.root;
 		app.picture.paint(ui, av);
+		// Shown only where the stack has a row of its own (rail's column).
+		ui!(ui, stack => <span class="tn-peers-nm" aria-hidden="true">{me.clone()}</span>);
 	}
 	for other in next.iter().take(STACK) {
 		let av = ui!(ui, stack => <span class="tn-peer-av" aria-hidden="true">{initial(&other.name)}</span>).root;

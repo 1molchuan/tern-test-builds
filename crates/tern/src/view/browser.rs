@@ -240,7 +240,10 @@ pub fn sync(app: &mut Tern) {
 	for (id, view) in stage.webs() {
 		let want = !covered && focus == Some(id) && ui.focused() != Some(view.field());
 		ui.web_focus(view.page(), want);
-		let own = session.pane(id).and_then(Pane::page).map_or(1.0, |page| page.zoom);
+		let own = session
+			.pane(id)
+			.and_then(Pane::page)
+			.map_or(1.0, |page| page.zoom);
 		ui.set_web_page_zoom(view.page(), zoom * own);
 	}
 	// File blocks showing a PDF, video or audio in the platform's reader:

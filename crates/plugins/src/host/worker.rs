@@ -719,15 +719,15 @@ impl Worker {
 		let id = kind.split_once('.').map_or(kind, |(_, id)| id).to_owned();
 		let title = self.titles.get(&id).cloned().unwrap_or_else(|| id.clone());
 		let def = self.host.blocks.borrow().get(&id).cloned();
-		// Checked by `tern.block.define`; a later change to the table may break it.
+		// Checked by `tern.block.define`; a later change to the table may break
+		// it.
 		let features = def
 			.as_ref()
 			.and_then(|def| block_features(&id, def).ok())
 			.unwrap_or_default();
-		self.out.push(Out::PaneBytes {
-			pane,
-			bytes: block::start(&self.plugin, &id, &title, &features),
-		});
+		self
+			.out
+			.push(Out::PaneBytes { pane, bytes: block::start(&self.plugin, &id, &title, &features) });
 		let Some(def) = def else {
 			self.end_block(pane, 1, Some(&format!("no block type {kind} on this host")));
 			return;

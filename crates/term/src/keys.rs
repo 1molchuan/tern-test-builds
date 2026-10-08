@@ -1309,10 +1309,7 @@ mod tests {
 			let enter = |mods| other(&with(Key::Enter, mods), level);
 			assert_eq!(enter(shift).as_deref(), Some(&b"\x1b[27;2;13~"[..]));
 			assert_eq!(enter(ctrl).as_deref(), Some(&b"\x1b[27;5;13~"[..]));
-			assert_eq!(
-				other(&with(Key::Tab, ctrl), level).as_deref(),
-				Some(&b"\x1b[27;5;9~"[..])
-			);
+			assert_eq!(other(&with(Key::Tab, ctrl), level).as_deref(), Some(&b"\x1b[27;5;9~"[..]));
 			assert_eq!(
 				other(&with(Key::Backspace, ctrl), level).as_deref(),
 				Some(&b"\x1b[27;5;127~"[..])

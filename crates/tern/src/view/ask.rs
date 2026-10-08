@@ -183,7 +183,9 @@ pub fn paste(app: &mut Tern, pane: u64, text: &str, flavors: Vec<(String, Vec<u8
 		cancel:   Some(cancel),
 		checkbox: None,
 	});
-	app.asks.open.push((id, Ask::Paste { pane, choices, flavors }));
+	app.asks
+		.open
+		.push((id, Ask::Paste { pane, choices, flavors }));
 }
 
 /// Asks whether to quit `targets` (id, name) on host `host`, or with

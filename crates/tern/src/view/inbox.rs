@@ -4,7 +4,9 @@
 //!
 //! The badge sits at the end of the `#tabbar` tools ([`badge`]); it
 //! carries the count in
-//! a pen-orange pip and toggles the popover. The popover groups entries by
+//! a pen-orange pip and toggles the popover. Rail's column draws it as a
+//! row like New tab and Files above it: the bell, Inbox, the count and the
+//! shortcut. The popover groups entries by
 //! session (the current one first), one line each: kind icon · tab (and
 //! pane) · mono detail, then a repeat count and, outside headless runs, how
 //! long ago. ↑↓ (j/k) select, ↵ jumps to the pane (switching tab and
@@ -20,7 +22,7 @@ use std::time::Duration;
 
 use stencil_icons::Icon;
 use stencil_kit::{
-	Kbd,
+	Kbd, Kbds,
 	motion::{Frame, frames, timing},
 };
 use stencil_ui::{
@@ -182,11 +184,13 @@ pub fn mount(app: &mut Tern) {
 pub fn badge(app: &mut Tern, parent: NodeId, before: Option<NodeId>) {
 	let ui = &mut app.ui;
 	let r = ui!(ui, parent =>
-		<button class="icon-btn tn-ib-badge" aria-label="Needs attention" aria-haspopup="dialog"
+		<button class="icon-btn tb-row tn-ib-badge" aria-label="Inbox" aria-haspopup="dialog"
 			aria-expanded="false" title={Command::Inbox.title()}
 			on:click={|app: &mut Tern, _| toggle(app)}>
 			<i:bell/>
+			<span class="lbl">"Inbox"</span>
 			<span ref=pip class="tn-ib-pip" aria-hidden="true" hidden/>
+			<Kbds keys={&Command::Inbox.keys()}/>
 		</button>
 	);
 	if before.is_some() {
@@ -199,6 +203,14 @@ pub fn badge(app: &mut Tern, parent: NodeId, before: Option<NodeId>) {
 /// The badge, once mounted (the update pill sits before it).
 pub fn badge_button(app: &Tern) -> Option<NodeId> {
 	app.inbox.bar.map(|badge| badge.button)
+}
+
+/// The badge's bell, once mounted: banners fly into it and it swings as
+/// they land ([`land`]), wherever the badge's label puts it.
+pub(super) fn bell(app: &Tern) -> Option<NodeId> {
+	app.inbox
+		.bar
+		.and_then(|badge| app.ui.children(badge.button).first().copied())
 }
 
 /// Whether the popover shows.
@@ -299,8 +311,8 @@ pub fn sync(app: &mut Tern) {
 fn sync_badges(app: &mut Tern, count: usize, grew: bool) {
 	let keys = Command::Inbox.shortcut();
 	let (title, label) = match count {
-		0 => (format!("Nothing needs you  {keys}"), String::from("Needs attention")),
-		n => (format!("{n} need attention  {keys}"), format!("Needs attention, {n}")),
+		0 => (format!("Nothing needs you  {keys}"), String::from("Inbox")),
+		n => (format!("{n} need attention  {keys}"), format!("Inbox, {n} need attention")),
 	};
 	if let Some(badge) = app.inbox.bar {
 		let ui = &mut app.ui;
@@ -344,7 +356,7 @@ pub(super) fn land(app: &mut Tern) {
 			.set(P::Transform, format!("rotate({deg}deg)"))
 			.ease(sway)
 	};
-	if let Some(&bell) = app.ui.children(badge.button).first() {
+	if let Some(bell) = bell(app) {
 		let keys = frames([0.0, 16.0, -13.0, 8.0, -4.0, 1.5, 0.0].map(tilt));
 		app.ui
 			.animate(bell, keys, timing(SWING_MS, TimingFunction::Linear, Fill::None));

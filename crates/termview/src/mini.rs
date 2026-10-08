@@ -511,7 +511,11 @@ fn hook<A: HasUi>(ui: &mut Ui<A>, root: NodeId, inner: &Rc<RefCell<Inner>>) {
 	});
 	let moved = Rc::clone(inner);
 	ui.on(root, EventKind::PointerMove, move |app: &mut A, ev: &mut Event| {
-		if moved.try_borrow().ok().is_none_or(|inner| inner.drag.is_none()) {
+		if moved
+			.try_borrow()
+			.ok()
+			.is_none_or(|inner| inner.drag.is_none())
+		{
 			return;
 		}
 		let ui = app.ui();
@@ -604,7 +608,8 @@ mod tests {
 	fn the_selection_is_the_documents_until_cleared() {
 		let (mut app, mut mini) = mounted();
 		mini.feed(b"alpha beta\r\n");
-		app.ui.claim_selection(Rc::new(Claim(Rc::clone(&mini.inner))));
+		app.ui
+			.claim_selection(Rc::new(Claim(Rc::clone(&mini.inner))));
 		mini.inner.borrow_mut().press((0, 7), 2, false);
 		assert_eq!(selection_text(&app.ui), "beta");
 		app.ui.clear_selection();

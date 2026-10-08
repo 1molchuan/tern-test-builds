@@ -528,7 +528,7 @@ fn fly(app: &mut Tern, slot: NodeId) {
 		return;
 	}
 	app.ui.add_class(card, "fly");
-	let bell = inbox::badge_button(app)
+	let bell = inbox::bell(app)
 		.map(|n| app.ui.rect(n))
 		.filter(|r| r.w > 0.0 && r.h > 0.0);
 	let Some(bell) = bell else {

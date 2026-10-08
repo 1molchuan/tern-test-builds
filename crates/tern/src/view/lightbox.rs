@@ -160,7 +160,8 @@ pub fn hooked(view: MarkdownView<Tern>) -> MarkdownView<Tern> {
 			// After the click finishes bubbling, as surfaces' figures open
 			// it (their asks run after the event).
 			let source = source.to_owned();
-			app.ui.after(0.0, move |app: &mut Tern| open_diagram(app, &source));
+			app.ui
+				.after(0.0, move |app: &mut Tern| open_diagram(app, &source));
 		})
 }
 

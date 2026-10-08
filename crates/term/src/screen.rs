@@ -129,49 +129,49 @@ pub enum CursorShape {
 #[allow(clippy::struct_excessive_bools, reason = "each flag is an independent terminal mode")]
 struct Modes {
 	/// DECCKM: cursor keys send SS3 sequences.
-	app_cursor:      bool,
+	app_cursor:        bool,
 	/// DECTCEM: the cursor is shown.
-	show_cursor:     bool,
+	show_cursor:       bool,
 	/// Mode 2004: pastes are wrapped in `ESC [200~` … `ESC [201~`.
-	bracketed_paste: bool,
+	bracketed_paste:   bool,
 	/// DECAWM: printing past the last column wraps.
-	autowrap:        bool,
+	autowrap:          bool,
 	/// DECOM: cursor addressing is relative to the scroll region.
-	origin:          bool,
+	origin:            bool,
 	/// IRM: printing shifts the rest of the row right.
-	insert:          bool,
+	insert:            bool,
 	/// LNM (20): LF/VT/FF also return the carriage.
-	newline:         bool,
+	newline:           bool,
 	/// DECSCNM (?5): the whole screen is drawn in reverse video.
-	reverse_video:   bool,
+	reverse_video:     bool,
 	/// DECARM (?8): keys auto-repeat.
-	auto_repeat:     bool,
+	auto_repeat:       bool,
 	/// DECCOLM (?3): 132-column mode was requested (kitty only clears).
-	columns_132:     bool,
+	columns_132:       bool,
 	/// ?12: the cursor blinks (cleared by DECSCUSR steady shapes).
-	cursor_blink:    bool,
+	cursor_blink:      bool,
 	/// ?1000/?1002/?1003: which mouse events are reported.
-	mouse_tracking:  MouseTracking,
+	mouse_tracking:    MouseTracking,
 	/// ?1005/?1006/?1015/?1016: how mouse events are encoded.
-	mouse_encoding:  MouseEncoding,
+	mouse_encoding:    MouseEncoding,
 	/// ?1004: focus in/out is reported.
-	focus_events:    bool,
+	focus_events:      bool,
 	/// ?2026: synchronized update in progress (renderers draw the screen as
 	/// it began, [`Screen::shown`]).
-	synchronized:    bool,
+	synchronized:      bool,
 	/// ?2031: color scheme (dark/light) changes are reported.
-	color_scheme:    bool,
+	color_scheme:      bool,
 	/// ?2033: window visibility changes are reported.
-	visibility:      bool,
+	visibility:        bool,
 	/// ?2048: size changes are reported in band.
-	inband_resize:   bool,
+	inband_resize:     bool,
 	/// ?5522: pastes are announced as MIME lists instead of sent.
-	paste_events:    bool,
+	paste_events:      bool,
 	/// ?19997: ctrl+c/ctrl+z are sent as keys, not turned into signals.
-	termios_signals: bool,
+	termios_signals:   bool,
 	/// DECSACE (`CSI Ps * x`): DECCARA (`CSI … $ r`) changes a rectangle
 	/// instead of the stream of cells between its corners.
-	decsace:         bool,
+	decsace:           bool,
 	/// xterm modifyOtherKeys (`CSI > 4 ; Pv m`): 0 off, 1 only ambiguous
 	/// keys, 2 every modified key; one level for both screens, as in xterm.
 	modify_other_keys: u8,
@@ -180,27 +180,27 @@ struct Modes {
 impl Default for Modes {
 	fn default() -> Self {
 		Self {
-			app_cursor:      false,
-			show_cursor:     true,
-			bracketed_paste: false,
-			autowrap:        true,
-			origin:          false,
-			insert:          false,
-			newline:         false,
-			reverse_video:   false,
-			auto_repeat:     true,
-			columns_132:     false,
-			cursor_blink:    true,
-			mouse_tracking:  MouseTracking::Off,
-			mouse_encoding:  MouseEncoding::Legacy,
-			focus_events:    false,
-			synchronized:    false,
-			color_scheme:    false,
-			visibility:      false,
-			inband_resize:   false,
-			paste_events:    false,
-			termios_signals: false,
-			decsace:         false,
+			app_cursor:        false,
+			show_cursor:       true,
+			bracketed_paste:   false,
+			autowrap:          true,
+			origin:            false,
+			insert:            false,
+			newline:           false,
+			reverse_video:     false,
+			auto_repeat:       true,
+			columns_132:       false,
+			cursor_blink:      true,
+			mouse_tracking:    MouseTracking::Off,
+			mouse_encoding:    MouseEncoding::Legacy,
+			focus_events:      false,
+			synchronized:      false,
+			color_scheme:      false,
+			visibility:        false,
+			inband_resize:     false,
+			paste_events:      false,
+			termios_signals:   false,
+			decsace:           false,
 			modify_other_keys: 0,
 		}
 	}

@@ -239,7 +239,11 @@ pub fn sync(app: &mut Tern) {
 	let order: Vec<(u64, bool)> = park.quiet[park.quiet.len() - quiet..]
 		.iter()
 		.map(|&p| (p, false))
-		.chain(park.calling[park.calling.len() - calling..].iter().map(|&p| (p, true)))
+		.chain(
+			park.calling[park.calling.len() - calling..]
+				.iter()
+				.map(|&p| (p, true)),
+		)
 		.collect();
 	let left_out = park.len() - order.len();
 	let root = app.park.pile.root;

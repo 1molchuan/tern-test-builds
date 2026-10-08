@@ -208,31 +208,21 @@ html.lay-rail.tabs-v {
 		margin: 0;
 		padding: 0 8px;
 	}
-	#tabbar {
-		.tb-add,
-		.tb-files {
-			flex: none;
-			width: 28px;
-			height: 28px;
-			margin: 0;
-			padding: 0;
-			justify-content: center;
-		}
-		.tb-add .ico,
-		.tb-files .ico {
+	#tabbar .tb-row {
+		flex: none;
+		width: 28px;
+		height: 28px;
+		margin: 0;
+		padding: 0;
+		justify-content: center;
+		.ico {
 			width: 15px;
 			height: 15px;
 		}
-	}
-	.tb-add .lbl,
-	.tb-add .kbds,
-	.tb-files .lbl,
-	.tb-files .kbds {
-		display: none;
-	}
-	#tabbar .tn-ib-badge {
-		align-self: center;
-		margin: 0;
+		.lbl,
+		.kbds {
+			display: none;
+		}
 	}
 	#sidebar {
 		padding-top: calc(var(--tn-rail-top) / var(--tn-zoom, 1) + 40px);

@@ -1478,11 +1478,19 @@ fn named_blobs<'a>(ops: &'a [Value], doc: &Document, out: &mut Vec<&'a str>) {
 	/// The ids the image nodes of wire subtree `node` name.
 	fn subtree<'a>(node: &'a Value, out: &mut Vec<&'a str>) {
 		if node.get("k").and_then(Value::as_str) == Some(Kind::Image.as_str())
-			&& let Some(blob) = node.get("p").and_then(|p| p.get("blob")).and_then(Value::as_str)
+			&& let Some(blob) = node
+				.get("p")
+				.and_then(|p| p.get("blob"))
+				.and_then(Value::as_str)
 		{
 			out.push(blob);
 		}
-		for child in node.get("c").and_then(Value::as_array).into_iter().flatten() {
+		for child in node
+			.get("c")
+			.and_then(Value::as_array)
+			.into_iter()
+			.flatten()
+		{
 			subtree(child, out);
 		}
 	}
@@ -1503,7 +1511,10 @@ fn named_blobs<'a>(ops: &'a [Value], doc: &Document, out: &mut Vec<&'a str>) {
 					.and_then(|id| doc.get(id))
 					.is_some_and(|node| matches!(node.kind(), Kind::Image));
 				if image
-					&& let Some(blob) = args.get(2).and_then(|p| p.get("blob")).and_then(Value::as_str)
+					&& let Some(blob) = args
+						.get(2)
+						.and_then(|p| p.get("blob"))
+						.and_then(Value::as_str)
 				{
 					out.push(blob);
 				}

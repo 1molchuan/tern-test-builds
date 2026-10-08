@@ -664,7 +664,9 @@ impl PickerState {
 				ui.add_class(el, class);
 			}
 			ui.append(dom.spacer, el);
-			self.pool.push(PoolRow { el, key: None, sel: false, timed: 0 });
+			self
+				.pool
+				.push(PoolRow { el, key: None, sel: false, timed: 0 });
 			changed = true;
 		}
 		let n = self.pool.len();
@@ -1016,7 +1018,9 @@ fn draw_entry<A: 'static>(
 			(id, cx.items.get(id))
 		},
 	};
-	let (id, Some(item)) = item else { return Vec::new() };
+	let (id, Some(item)) = item else {
+		return Vec::new();
+	};
 	let cur = cx.current.contains(id);
 	ui.toggle_class(e, "cur", cur);
 	set_attr_opt(ui, e, "aria-current", cur.then_some("true"));
