@@ -545,8 +545,9 @@ pub enum Event {
 	/// Three fingers moving together on the trackpad (macOS: tracked from
 	/// its `NSTouch`es), for gestures that follow the fingers: `Began` with
 	/// no travel when the third finger lands, `Changed` steps, then `Ended`
-	/// when one lifts or `Canceled` when a fourth lands or the system takes
-	/// the touches.
+	/// when one lifts or `Canceled` when a fourth lands, the system takes
+	/// the touches or a mouse button goes down (three-finger drag: the
+	/// fingers then move the pointer, and no swipe starts while one is down).
 	FingerSwipe {
 		/// Pointer position.
 		pos:   Point,

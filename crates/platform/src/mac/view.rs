@@ -236,9 +236,22 @@ pub struct ViewIvars {
 	drop_target: DropTarget,
 	/// The app's own drag out, from its start until it ends.
 	drag_source: Cell<Option<Source>>,
-	/// Three fingers are being tracked on the trackpad: their centroid at
-	/// the last step (normalized trackpad coordinates, y up).
-	fingers: Cell<Option<NSPoint>>,
+	/// Three fingers on the trackpad, as the swipe tracker follows them.
+	fingers: Cell<Fingers>,
+}
+
+/// Three fingers on the trackpad, as [`StencilView::track_fingers`] follows
+/// them.
+#[derive(Clone, Copy)]
+enum Fingers {
+	/// Not three fingers.
+	Idle,
+	/// A swipe: their centroid at the last step (normalized trackpad
+	/// coordinates, y up).
+	Swiping(NSPoint),
+	/// Moving the pointer with a button down (Accessibility's three-finger
+	/// drag): no swipe until they stop being three.
+	Dragging,
 }
 
 impl ViewIvars {
@@ -292,7 +305,7 @@ impl ViewIvars {
 			accessibility: Accessibility::new(),
 			drop_target: DropTarget::new(),
 			drag_source: Cell::new(None),
-			fingers: Cell::new(None),
+			fingers: Cell::new(Fingers::Idle),
 		}
 	}
 }
@@ -2002,7 +2015,10 @@ impl StencilView {
 	/// Follows three fingers on the trackpad (resting thumbs ignored) as
 	/// [`Event::FingerSwipe`] steps: the centroid's travel in trackpad
 	/// points. Fewer fingers end the gesture; more, or `canceled` (the
-	/// system took the touches), cancel it.
+	/// system took the touches), cancel it. While a mouse button is down
+	/// they move the pointer instead (Accessibility's three-finger drag
+	/// presses the left button), so no swipe starts or goes on; see
+	/// [`pointer_dragging`](Self::pointer_dragging).
 	fn track_fingers(&self, event: &NSEvent, canceled: bool) {
 		/// Fingers the gesture follows.
 		const FINGERS: usize = 3;
@@ -2015,34 +2031,59 @@ impl StencilView {
 			.collect();
 		let pos = self.event_pos(event);
 		let tracked = iv.fingers.get();
-		if touches.len() == FINGERS && !canceled {
-			#[expect(clippy::cast_precision_loss, reason = "three fingers")]
-			let n = FINGERS as f64;
-			let centroid = touches.iter().fold(NSPoint::new(0.0, 0.0), |sum, t| {
-				let p = t.normalizedPosition();
-				NSPoint::new(sum.x + p.x / n, sum.y + p.y / n)
-			});
-			iv.fingers.set(Some(centroid));
-			let finger_swipe = match tracked {
-				None => Event::FingerSwipe { pos, dx: 0.0, dy: 0.0, phase: crate::ScrollPhase::Began },
-				Some(last) => {
-					let size = touches[0].deviceSize();
-					let (dx, dy) =
-						((centroid.x - last.x) * size.width, (last.y - centroid.y) * size.height);
-					if dx == 0.0 && dy == 0.0 {
-						return;
-					}
-					Event::FingerSwipe { pos, dx, dy, phase: crate::ScrollPhase::Changed }
-				},
-			};
-			self.dispatch_ns(event, finger_swipe);
-		} else if tracked.is_some() {
-			iv.fingers.set(None);
-			let phase = if canceled || touches.len() > FINGERS {
-				crate::ScrollPhase::Canceled
-			} else {
-				crate::ScrollPhase::Ended
-			};
+		if touches.len() != FINGERS || canceled {
+			iv.fingers.set(Fingers::Idle);
+			if matches!(tracked, Fingers::Swiping(_)) {
+				let phase = if canceled || touches.len() > FINGERS {
+					crate::ScrollPhase::Canceled
+				} else {
+					crate::ScrollPhase::Ended
+				};
+				self.dispatch_ns(event, Event::FingerSwipe { pos, dx: 0.0, dy: 0.0, phase });
+			}
+			return;
+		}
+		if matches!(tracked, Fingers::Dragging) {
+			return;
+		}
+		if NSEvent::pressedMouseButtons() != 0 {
+			self.pointer_dragging(event);
+			iv.fingers.set(Fingers::Dragging);
+			return;
+		}
+		#[expect(clippy::cast_precision_loss, reason = "three fingers")]
+		let n = FINGERS as f64;
+		let centroid = touches.iter().fold(NSPoint::new(0.0, 0.0), |sum, t| {
+			let p = t.normalizedPosition();
+			NSPoint::new(sum.x + p.x / n, sum.y + p.y / n)
+		});
+		iv.fingers.set(Fingers::Swiping(centroid));
+		let finger_swipe = match tracked {
+			Fingers::Swiping(last) => {
+				let size = touches[0].deviceSize();
+				let (dx, dy) =
+					((centroid.x - last.x) * size.width, (last.y - centroid.y) * size.height);
+				if dx == 0.0 && dy == 0.0 {
+					return;
+				}
+				Event::FingerSwipe { pos, dx, dy, phase: crate::ScrollPhase::Changed }
+			},
+			Fingers::Idle | Fingers::Dragging => {
+				Event::FingerSwipe { pos, dx: 0.0, dy: 0.0, phase: crate::ScrollPhase::Began }
+			},
+		};
+		self.dispatch_ns(event, finger_swipe);
+	}
+
+	/// A mouse button is down (`event`): three fingers swiping on the
+	/// trackpad move the pointer instead (three-finger drag), so their swipe
+	/// ends `Canceled` and none starts until they stop being three.
+	fn pointer_dragging(&self, event: &NSEvent) {
+		let iv = self.ivars();
+		if matches!(iv.fingers.get(), Fingers::Swiping(_)) {
+			iv.fingers.set(Fingers::Dragging);
+			let pos = self.event_pos(event);
+			let phase = crate::ScrollPhase::Canceled;
 			self.dispatch_ns(event, Event::FingerSwipe { pos, dx: 0.0, dy: 0.0, phase });
 		}
 	}
@@ -2054,6 +2095,7 @@ impl StencilView {
 		let pointer = input::pointer(event);
 		let mods = modifiers(event.modifierFlags());
 		let translated = if down {
+			self.pointer_dragging(event);
 			let clicks = event.clickCount().max(0) as u32;
 			Event::PointerDown { pos, button, clicks, pointer, mods }
 		} else {
