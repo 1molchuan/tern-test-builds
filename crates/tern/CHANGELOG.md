@@ -18,6 +18,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Windows: Vietnamese input methods such as UniKey and EVKey no longer drop or mix up letters (trò chuyện coming out as trò chunện)
 - macOS: with three-finger drag on, selecting text or dragging a tab no longer slides the window's content to another tab or opens the tab peek
 - The native prompt shows `~` for Linux shells reached over ssh from Windows, instead of the full home path
 - `tern remote setup` no longer fails on hosts where `~/.ssh/authorized_keys` can't be written: it recognizes your key under another comment or options, and otherwise warns and carries on

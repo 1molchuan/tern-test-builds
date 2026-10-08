@@ -44,7 +44,7 @@ use windows_sys::{
 				KeyboardAndMouse::{
 					GetActiveWindow, GetDoubleClickTime, GetFocus, ReleaseCapture, SetCapture,
 					TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_F11, VK_MENU,
-					VK_PROCESSKEY,
+					VK_PACKET, VK_PROCESSKEY,
 				},
 				Pointer::POINTER_FLAG_CANCELED,
 			},
@@ -57,7 +57,8 @@ use windows_sys::{
 				IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_HELP, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW,
 				IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsChild, IsIconic, IsWindowVisible,
 				IsZoomed, KillTimer, LoadCursorW, MA_NOACTIVATE, MB_ICONINFORMATION, MB_OK, MINMAXINFO,
-				MSG, MessageBoxW, PEEK_MESSAGE_REMOVE_TYPE, PM_QS_INPUT, PM_REMOVE, PeekMessageW,
+				MSG, MessageBoxW, PEEK_MESSAGE_REMOVE_TYPE, PM_QS_INPUT, PM_QS_POSTMESSAGE, PM_REMOVE,
+				PeekMessageW,
 				PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
 				SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CYDOUBLECLK, SM_MENUDROPALIGNMENT,
 				SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
@@ -69,8 +70,9 @@ use windows_sys::{
 				WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
 				WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_ENTERMENULOOP,
 				WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
-				WM_GETOBJECT, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT,
-				WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN,
+				WM_GETOBJECT, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_KEYLAST,
+				WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYFIRST, WM_KEYUP,
+				WM_KILLFOCUS, WM_LBUTTONDOWN,
 				WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEHWHEEL,
 				WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY,
 				WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
@@ -529,8 +531,23 @@ fn dispatch(msg: &MSG) {
 /// before input, and the pacer posts the next tick while a frame runs, so a
 /// frame that lasts a refresh (waiting on the display, or just heavy) would
 /// otherwise hold input back for as long as frames are wanted.
+///
+/// What translating a key posted (its `WM_CHAR`, IMM32's composition) goes
+/// before the next input, where `GetMessageW` would put it: a key the app
+/// takes at once must not overtake text typed before it. Vietnamese input
+/// methods (`UniKey`, `EVKey`) rewrite a word with synthetic Backspaces right
+/// after the letter typed last; were its `WM_CHAR` left behind them, they
+/// would delete other letters.
 fn dispatch_input() {
-	while let Some(msg) = take(ptr::null_mut(), 0, 0, PM_QS_INPUT) {
+	loop {
+		while let Some(msg) =
+			take(ptr::null_mut(), WM_KEYFIRST, WM_IME_KEYLAST, PM_QS_POSTMESSAGE)
+		{
+			dispatch(&msg);
+		}
+		let Some(msg) = take(ptr::null_mut(), 0, 0, PM_QS_INPUT) else {
+			break;
+		};
 		dispatch(&msg);
 	}
 }
@@ -1653,7 +1670,10 @@ impl Shared {
 	/// clipboard equivalents, the text field's key bindings while text input
 	/// is on, and F11 full screen.
 	/// Returns `true` when the key is used up (no `WM_CHAR`, no default
-	/// processing); keys the IME is processing are left alone.
+	/// processing); keys the IME is processing are left alone, and so are
+	/// characters injected as `VK_PACKET` (`SendInput` with
+	/// `KEYEVENTF_UNICODE`: Vietnamese input methods, on-screen keyboards),
+	/// which are no key: their text comes as `WM_CHAR`.
 	pub(super) fn key_down(&self, msg: &MSG) -> bool {
 		if msg.hwnd != self.hwnd()
 			|| !matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN)
@@ -1662,7 +1682,7 @@ impl Shared {
 			return false;
 		}
 		let key = KeyMessage::new(msg.wParam, msg.lParam);
-		if key.vk == VK_PROCESSKEY {
+		if matches!(key.vk, VK_PROCESSKEY | VK_PACKET) {
 			return false;
 		}
 		let held = input::held();
@@ -1716,8 +1736,12 @@ impl Shared {
 		false
 	}
 
-	/// Key-up: [`Event::Key`]; returns whether it was consumed.
+	/// Key-up: [`Event::Key`] (none for an injected character's release, as
+	/// for its press); returns whether it was consumed.
 	fn key_up(&self, key: KeyMessage) -> bool {
+		if key.vk == VK_PACKET {
+			return false;
+		}
 		let held = input::held();
 		let logical = key.key(held);
 		self.dispatch(Event::Key {
