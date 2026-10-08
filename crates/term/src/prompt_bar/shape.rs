@@ -1,12 +1,14 @@
 //! How shaped prompt bars ([`super::BarLook::Shaped`]) draw their blocks: a
-//! view setting, or the style's own ([`super::PromptStyle::shape`]).
+//! named [`PromptShape`] (a design's, [`super::design::Resolved::shape`]), or
+//! the [`Edges`] the shell names (zsh drawing a powerlevel10k configuration
+//! with its separators), both a [`Form`].
 
 /// How shaped prompt bars draw their blocks: the edges at a side's ends and
 /// between two blocks. The right side mirrors the left (its start is at the
 /// row's right edge) but for the slants' lean.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PromptShape {
-	/// Each bar in its style's own shape ([`super::ShapedBar::shape`]).
+	/// Each bar in its style's own shape ([`super::ShapedBar::form`]).
 	#[default]
 	Auto,
 	/// A rounded start, thin chevrons between blocks, a pointed end.
@@ -87,6 +89,132 @@ impl PromptShape {
 			(Self::Auto, _) => Self::Rounded,
 			(shape, _) => shape,
 		}
+	}
+
+	/// How bars in this shape draw their blocks; [`Self::Auto`]'s is
+	/// [`Self::Rounded`]'s, as [`Self::resolve`] has it.
+	#[must_use]
+	pub const fn form(self) -> Form {
+		const fn strip(start: Cap, divider: Divider, end: Cap) -> Form {
+			Form::Strip(Edges { start, divider, end })
+		}
+		match self {
+			Self::Auto | Self::Rounded => Form::Strip(ROUNDED),
+			Self::Pill => strip(Cap::Round, Divider::Arrow, Cap::Round),
+			Self::Arrow => strip(Cap::Flat, Divider::Arrow, Cap::Arrow),
+			Self::Slanted => strip(Cap::Slant, Divider::Slant, Cap::Slant),
+			Self::Square => strip(Cap::Flat, Divider::Flat, Cap::Flat),
+			Self::Fade => strip(Cap::Fade, Divider::Round, Cap::Round),
+			Self::Chips => Form::Chips,
+		}
+	}
+}
+
+/// How a shaped bar ([`super::ShapedBar::form`]) draws its blocks: a
+/// [`PromptShape`]'s ([`PromptShape::form`]) or the edges its payload names.
+/// The default is [`PromptShape::Rounded`]'s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Form {
+	/// Each side one strip of blocks between two caps, with these edges.
+	Strip(Edges),
+	/// Every block a rounded chip of its own, a column apart, without caps
+	/// ([`PromptShape::Chips`]).
+	Chips,
+}
+
+impl Default for Form {
+	fn default() -> Self {
+		Self::Strip(ROUNDED)
+	}
+}
+
+/// The edges of a side of a shaped bar; the right side mirrors the left.
+///
+/// A side runs from its start, at the row's edge (the left side's left end,
+/// the right side's right end), to its end, facing the other side. They are
+/// powerlevel10k's `LEFT_PROMPT_FIRST_SEGMENT_START_SYMBOL`,
+/// `LEFT_SEGMENT_SEPARATOR` and `LEFT_PROMPT_LAST_SEGMENT_END_SYMBOL`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Edges {
+	/// Before the first block.
+	pub start:   Cap,
+	/// Between two blocks, unless the second is joined to the first.
+	pub divider: Divider,
+	/// After the last block.
+	pub end:     Cap,
+}
+
+impl Default for Edges {
+	fn default() -> Self {
+		ROUNDED
+	}
+}
+
+/// [`PromptShape::Rounded`]'s edges: a bar's that names none.
+const ROUNDED: Edges = Edges { start: Cap::Round, divider: Divider::Arrow, end: Cap::Arrow };
+
+/// An end of a side ([`Edges::start`], [`Edges::end`]), in its first or
+/// last block's color, pointing out of the side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Cap {
+	/// Square: the block's background to the column's far edge.
+	Flat,
+	/// A half ellipse: ◖ at the start, ◗ at the end.
+	Round,
+	/// An arrow's point: ◀ at the start, ▶ at the end.
+	Arrow,
+	/// A slant leaning as `/` does on both sides.
+	Slant,
+	/// Three stripes stepping from the background into the block's color:
+	/// `░▒▓` at the start, `▓▒░` at the end.
+	Fade,
+}
+
+impl Cap {
+	/// The cap named `name` in a payload: `flat`, `round`, `arrow`, `slant`
+	/// or `fade`.
+	#[must_use]
+	pub fn parse(name: &str) -> Option<Self> {
+		Some(match name {
+			"flat" => Self::Flat,
+			"round" => Self::Round,
+			"arrow" => Self::Arrow,
+			"slant" => Self::Slant,
+			"fade" => Self::Fade,
+			_ => return None,
+		})
+	}
+}
+
+/// The edge between two blocks ([`Edges::divider`]).
+///
+/// Filled in the earlier block's color where their backgrounds differ, a
+/// thin line of its shape where they are the same (powerlevel10k's segment
+/// and subsegment separators).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Divider {
+	/// A vertical cut: the backgrounds meet mid-column.
+	Flat,
+	/// ▶.
+	Arrow,
+	/// ◗.
+	Round,
+	/// `/`.
+	Slant,
+}
+
+impl Divider {
+	/// The divider named `name` in a payload: `flat`, `arrow`, `round` or
+	/// `slant`.
+	#[must_use]
+	pub fn parse(name: &str) -> Option<Self> {
+		Some(match name {
+			"flat" => Self::Flat,
+			"arrow" => Self::Arrow,
+			"round" => Self::Round,
+			"slant" => Self::Slant,
+			_ => return None,
+		})
 	}
 }
 

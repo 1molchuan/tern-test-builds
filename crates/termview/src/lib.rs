@@ -4244,7 +4244,7 @@ mod tests {
 		let indexed = stencil_term::Color::Indexed;
 		assert_eq!((dir.pen.fg, dir.pen.bg), (indexed(31), indexed(236)));
 		// A payload without a shape of its own draws Rounded.
-		assert_eq!(row.plates().shape, stencil_term::PromptShape::Rounded);
+		assert_eq!(row.plates().form, stencil_term::PromptShape::Rounded.form());
 	}
 
 	#[test]

@@ -579,7 +579,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				|c: stencil_term::Color| shape::mix(bg, inks.tone(Tone::of(c, false, palette)), keep);
 			let at = shape::Cells { x: ox, top, w: m.w, h: m.h, scale };
 			for strip in &plates.strips {
-				shape::draw(cx, plates.shape, strip, at, mix, &color);
+				shape::draw(cx, plates.form, strip, at, mix, &color);
 			}
 		}
 		for (run, look) in runs.iter().zip(&*looks) {

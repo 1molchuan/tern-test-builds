@@ -15,6 +15,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - F1 reaches programs in the terminal and plugin blocks instead of doing nothing
+- Native prompt: powerlevel10k's separators and prompt ends (round, slanted, vertical, blurred or any other glyph) look as configured instead of turning into arrows
 
 ## 0.6.3
 

@@ -1166,8 +1166,8 @@ fn an_imported_p10k_config_is_drawn_as_a_prompt_bar_with_p10k_torn_down() {
 #[test]
 fn an_imported_p10k_config_on_backgrounds_is_drawn_as_native_shapes() {
 	// With segments on backgrounds (p10k's classic and rainbow styles) the
-	// terminal draws the backgrounds and the edges between them in the
-	// user's shape: zsh sends blocks, without p10k's separator glyphs.
+	// terminal draws the backgrounds and the edges between them: zsh sends
+	// blocks, without p10k's separator glyphs, and the edges those name.
 	if !Path::new("/bin/zsh").exists() {
 		return;
 	}
@@ -1175,12 +1175,12 @@ fn an_imported_p10k_config_on_backgrounds_is_drawn_as_native_shapes() {
 	let powerline = [
 		"typeset -g POWERLEVEL9K_BACKGROUND=236",
 		"typeset -g POWERLEVEL9K_TIME_BACKGROUND=24",
-		"typeset -g POWERLEVEL9K_LEFT_SEGMENT_SEPARATOR='\\uE0B0'",
-		"typeset -g POWERLEVEL9K_RIGHT_SEGMENT_SEPARATOR='\\uE0B2'",
-		"typeset -g POWERLEVEL9K_LEFT_SUBSEGMENT_SEPARATOR='%244F\\uE0B1'",
-		"typeset -g POWERLEVEL9K_RIGHT_SUBSEGMENT_SEPARATOR='%244F\\uE0B3'",
-		"typeset -g POWERLEVEL9K_LEFT_PROMPT_LAST_SEGMENT_END_SYMBOL='\\uE0B4'",
-		"typeset -g POWERLEVEL9K_RIGHT_PROMPT_FIRST_SEGMENT_START_SYMBOL='\\uE0B6'",
+		"typeset -g POWERLEVEL9K_LEFT_SEGMENT_SEPARATOR='\\uE0B4'",
+		"typeset -g POWERLEVEL9K_RIGHT_SEGMENT_SEPARATOR='\\uE0B6'",
+		"typeset -g POWERLEVEL9K_LEFT_SUBSEGMENT_SEPARATOR='%244F\\uE0B5'",
+		"typeset -g POWERLEVEL9K_RIGHT_SUBSEGMENT_SEPARATOR='%244F\\uE0B7'",
+		"typeset -g POWERLEVEL9K_LEFT_PROMPT_LAST_SEGMENT_END_SYMBOL='\\uE0B0'",
+		"typeset -g POWERLEVEL9K_RIGHT_PROMPT_FIRST_SEGMENT_START_SYMBOL='\\uE0B2'",
 	];
 	let config = fixture.join(".p10k.zsh");
 	let mut text = std::fs::read_to_string(&config).unwrap();
@@ -1233,10 +1233,15 @@ fn an_imported_p10k_config_on_backgrounds_is_drawn_as_native_shapes() {
 		.map(|(_, text)| text.clone())
 		.chain([shaped.prefix.plain(), shaped.suffix.plain(), shaped.end.plain()])
 		.collect::<String>();
-	assert!(
-		!texts.contains(['\u{e0b0}', '\u{e0b1}', '\u{e0b2}', '\u{e0b3}', '\u{e0b4}', '\u{e0b6}']),
-		"{texts:?}"
-	);
+	assert!(!texts.contains(|c| ('\u{e0b0}'..='\u{e0b7}').contains(&c)), "{texts:?}");
+	// The round separators between blocks, the sharp head at the end; no
+	// start symbol (p10k's default) keeps the terminal's rounded start.
+	let edges = crate::prompt_bar::Edges {
+		start:   crate::prompt_bar::Cap::Round,
+		divider: crate::prompt_bar::Divider::Round,
+		end:     crate::prompt_bar::Cap::Arrow,
+	};
+	assert_eq!(shaped.form, crate::prompt_bar::Form::Strip(edges));
 	assert!(
 		shaped
 			.left
@@ -1248,6 +1253,42 @@ fn an_imported_p10k_config_on_backgrounds_is_drawn_as_native_shapes() {
 	assert_eq!(shaped.end.plain(), "─╯");
 	assert!(bar.prefix.plain().starts_with("╰─") && bar.prefix.plain().contains('❯'), "{bar:?}");
 	assert!(bar.ephemeral && bar.transient.is_some(), "{bar:?}");
+	let _ = std::fs::remove_dir_all(&fixture);
+}
+
+#[test]
+fn an_imported_p10k_config_with_separators_the_terminal_cannot_shape_keeps_its_glyphs() {
+	// A flame on the right side only: the terminal draws no edges of its own
+	// for any side, p10k's glyphs come through as they are.
+	if !Path::new("/bin/zsh").exists() {
+		return;
+	}
+	let fixture = p10k_fixture("glyphs", "");
+	let config = fixture.join(".p10k.zsh");
+	let mut text = std::fs::read_to_string(&config).unwrap();
+	text.push_str("typeset -g POWERLEVEL9K_BACKGROUND=236\n");
+	text.push_str("typeset -g POWERLEVEL9K_TIME_BACKGROUND=24\n");
+	text.push_str("typeset -g POWERLEVEL9K_RIGHT_SEGMENT_SEPARATOR='\\uE0C2'\n");
+	std::fs::write(&config, text).unwrap();
+	let name = fixture.file_name().unwrap().to_string_lossy().into_owned();
+	let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Imported, 100);
+	settle(&mut term, |term| {
+		find_bar(term).is_some_and(|bar| {
+			matches!(&bar.look, crate::prompt_bar::BarLook::Styled(_))
+				&& styled_left(&bar).contains(&name)
+		})
+	})
+	.unwrap();
+	let bar = find_bar(&term).unwrap();
+	let crate::prompt_bar::BarLook::Styled(styled) = &bar.look else {
+		unreachable!()
+	};
+	let right: String = styled.right.iter().map(|entry| entry.plain()).collect();
+	assert!(right.contains('\u{e0c2}') && right.contains("T42"), "{right:?}");
+	// The left side's default arrows are p10k's glyphs too, on the blocks'
+	// backgrounds.
+	assert!(styled_left(&bar).contains('\u{e0b0}'), "{bar:?}");
+	assert!(styled.left[0].0.iter().any(|run| run.bg == crate::Color::Indexed(236)));
 	let _ = std::fs::remove_dir_all(&fixture);
 }
 

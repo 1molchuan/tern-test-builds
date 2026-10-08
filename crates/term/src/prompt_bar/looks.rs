@@ -138,7 +138,7 @@ impl Painter<'_> {
 				right: right.iter().map(|seg| self.block(seg)).collect(),
 				indent: 0,
 				end,
-				shape: Some(d.shape),
+				form: d.shape.form(),
 			}),
 			Fill::Text => {
 				// A framed text bar's segments start a column after the frame.

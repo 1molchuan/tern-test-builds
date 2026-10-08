@@ -204,7 +204,7 @@ fn the_fill_makes_blocks_in_the_shape_or_colored_text() {
 	let BarLook::Shaped(bar) = &blocks.look else {
 		panic!("blocks")
 	};
-	assert_eq!(bar.shape, Some(PromptShape::Pill));
+	assert_eq!(bar.form, PromptShape::Pill.form());
 	assert!(
 		bar.left
 			.iter()
@@ -213,7 +213,7 @@ fn the_fill_makes_blocks_in_the_shape_or_colored_text() {
 	// Every preset's blocks carry its shape.
 	for style in PromptStyle::ALL {
 		if let BarLook::Shaped(bar) = sample_bar(&config(style, Parts::default())).look {
-			assert_eq!(bar.shape, Some(style.parts().shape), "{style:?}");
+			assert_eq!(bar.form, style.parts().shape.form(), "{style:?}");
 		}
 	}
 	let text = sample_bar(&config(PromptStyle::Classic, Parts {

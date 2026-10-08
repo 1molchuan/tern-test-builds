@@ -9,7 +9,7 @@
 //! end on the prompt's row below are overlaid on that row's cells
 //! ([`with_prompt`]). The shaped look (colored blocks) is laid out the same
 //! way ([`shaped_runs`]) but its blocks' backgrounds, caps and dividers are
-//! vector shapes in the bar's [`PromptShape`] ([`crate::shape`]), drawn
+//! vector shapes in the bar's [`Form`] ([`crate::shape`]), drawn
 //! under the blocks' text in place of cell backgrounds. The native look is a
 //! row of chips in the gap ([`Bars`]): one element per visible bar, kept while
 //! its bar stays the same, which fits the row by shortening the directory and
@@ -22,10 +22,10 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use stencil_icons::Icon;
 use stencil_term::{
-	Attrs, Color, Pen, PromptBar, PromptShape, Run, Screen, Underline,
+	Attrs, Color, Pen, PromptBar, Run, Screen, Underline,
 	prompt_bar::{
-		BarLook, BarState, Block, RowBar, Segment, ShapedBar, Span, StyledBar, StyledRun, StyledText,
-		Tone,
+		BarLook, BarState, Block, Form, RowBar, Segment, ShapedBar, Span, StyledBar, StyledRun,
+		StyledText, Tone,
 	},
 };
 use stencil_ui::{
@@ -95,15 +95,15 @@ pub fn styled_runs(bar: &StyledBar, cols: u16) -> Vec<Run> {
 	row.runs
 }
 
-/// Columns a side of `blocks` takes in `shape`: its caps ([`shape::caps`]),
+/// Columns a side of `blocks` takes in `form`: its caps ([`shape::caps`]),
 /// the blocks' text and a divider before each block not joined to the one
 /// before it; none without blocks.
-fn side_cols(blocks: &[Block], shape: PromptShape) -> usize {
+fn side_cols(blocks: &[Block], form: Form) -> usize {
 	let mut shown = blocks.iter().filter(|b| text_cols(&b.text) > 0);
 	let Some(first) = shown.next() else {
 		return 0;
 	};
-	let (start, end) = shape::caps(shape);
+	let (start, end) = shape::caps(form);
 	usize::from(start + end)
 		+ text_cols(&first.text)
 		+ shown
@@ -111,39 +111,32 @@ fn side_cols(blocks: &[Block], shape: PromptShape) -> usize {
 			.sum::<usize>()
 }
 
-/// The shape shaped bar `bar` is drawn in: its own
-/// ([`ShapedBar::shape`]), [`PromptShape::Rounded`] without one.
-pub const fn bar_shape(bar: &ShapedBar) -> PromptShape {
-	PromptShape::Auto.resolve(bar.shape)
-}
-
-/// Columns shaped bar `bar` needs to show whole in its shape
-/// ([`bar_shape`]): its prefix, both sides and suffix, a column between the
-/// sides and its indent.
+/// Columns shaped bar `bar` needs to show whole in its form
+/// ([`ShapedBar::form`]): its prefix, both sides and suffix, a column
+/// between the sides and its indent.
 pub fn shaped_cols(bar: &ShapedBar) -> usize {
-	let shape = bar_shape(bar);
 	text_cols(&bar.prefix)
-		+ side_cols(&bar.left, shape)
+		+ side_cols(&bar.left, bar.form)
 		+ 1
-		+ side_cols(&bar.right, shape)
+		+ side_cols(&bar.right, bar.form)
 		+ text_cols(&bar.suffix)
 		+ usize::from(bar.indent)
 }
 
-/// The cells of shaped bar `bar` on a `cols` wide row in its shape
-/// ([`bar_shape`]), as runs, and its blocks' backgrounds: laid out as
+/// The cells of shaped bar `bar` on a `cols` wide row in its form
+/// ([`ShapedBar::form`]), as runs, and its blocks' backgrounds: laid out as
 /// [`styled_runs`] lays out a styled bar, each side a [`Strip`] (its caps
 /// and a divider column between two blocks, which the shape draws), the
 /// blocks' text in pens with their backgrounds. A side too wide ends in `…`
 /// before its end cap. A `past` bar's text is dim and its plates fade
 /// toward the grid's background.
 pub fn shaped_runs(bar: &ShapedBar, cols: u16, past: bool) -> (Vec<Run>, Plates) {
-	let shape = bar_shape(bar);
-	let caps = shape::caps(shape);
+	let form = bar.form;
+	let caps = shape::caps(form);
 	let end = usize::from(cols.saturating_sub(bar.indent));
-	let left = text_cols(&bar.prefix) + side_cols(&bar.left, shape);
+	let left = text_cols(&bar.prefix) + side_cols(&bar.left, form);
 	let suffix = text_cols(&bar.suffix);
-	let width = |blocks: &[Block]| side_cols(blocks, shape) + suffix;
+	let width = |blocks: &[Block]| side_cols(blocks, form) + suffix;
 	let mut first = 0;
 	while first < bar.right.len() && left + width(&bar.right[first..]) > end {
 		first += 1;
@@ -169,7 +162,7 @@ pub fn shaped_runs(bar: &ShapedBar, cols: u16, past: bool) -> (Vec<Run>, Plates)
 	row.col = row.col.max(start);
 	strips.extend(row.side(right, true, caps));
 	row.put(&bar.suffix);
-	(row.runs, Plates { strips, shape, past })
+	(row.runs, Plates { strips, form, past })
 }
 
 /// A prompt's first row `runs` (of a `cols` wide row) with its bar's prompt
@@ -1258,6 +1251,8 @@ fn chip<A: 'static>(
 
 #[cfg(test)]
 mod tests {
+	use stencil_term::PromptShape;
+
 	use super::*;
 
 	/// A span of `text` with style tokens `style`.
@@ -1302,7 +1297,7 @@ mod tests {
 				// Counted from the row's right edge.
 				Strip { col: 29, cols: 9, mirrored: true, blocks: vec![slab(1, 7, 238)] },
 			],
-			shape:  PromptShape::Rounded,
+			form:   Form::default(),
 			past:   false,
 		});
 		let dir = runs.iter().find(|r| r.text.contains('~')).expect("the dir");
@@ -1316,15 +1311,15 @@ mod tests {
 		// The fade's lead-in takes two more columns on each side, the right
 		// side's at its right: its text keeps its distance from the edge
 		// less the start cap's, so it moves two columns left.
-		let fade = ShapedBar { shape: Some(PromptShape::Fade), ..bar.clone() };
+		let fade = ShapedBar { form: PromptShape::Fade.form(), ..bar.clone() };
 		let (runs, plates) = shaped_runs(&fade, 40, false);
 		assert_eq!(shaped_cols(&fade), 2 + 17 + 1 + 11 + 2);
 		assert_eq!(text(&runs, 40), "╭─    ~/w   main ! ────────  12:00    ─╮");
-		assert_eq!(plates.shape, PromptShape::Fade);
+		assert_eq!(plates.form, PromptShape::Fade.form());
 		assert_eq!((plates.strips[0].blocks[0].at, plates.strips[1].blocks[0].at), (3, 3));
 		// Chips take no cap columns: the first chip at the frame's end, the
 		// right side's last against the suffix.
-		let chips = ShapedBar { shape: Some(PromptShape::Chips), ..bar.clone() };
+		let chips = ShapedBar { form: Form::Chips, ..bar.clone() };
 		let (runs, _) = shaped_runs(&chips, 40, false);
 		assert_eq!(shaped_cols(&chips), 2 + 13 + 1 + 7 + 2);
 		assert_eq!(text(&runs, 40), "╭─ ~/w   main !──────────────── 12:00 ─╮");

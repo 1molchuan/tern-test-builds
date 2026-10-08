@@ -112,8 +112,13 @@
 //!   palette index, `#rrggbb` or a p10k color name; the text's backgrounds are
 //!   dropped). Tern draws a design whose fill is blocks
 //!   ([`design::Fill::Blocks`]) in this form, with the design's shape
-//!   ([`ShapedBar::shape`]); a payload has one only when it names it
-//!   (`"shape":"fade"`, a [`PromptShape::name`]).
+//!   ([`ShapedBar::form`]). A payload names a shape (`"shape":"fade"`, a
+//!   [`PromptShape::name`]) or its sides' edges ([`Edges`]):
+//!   `"edges":{"start":"round","divider":"round","end":"round"}`, `start` and
+//!   `end` each `flat`, `round`, `arrow`, `slant` or `fade` ([`Cap`]),
+//!   `divider` `flat`, `arrow`, `round` or `slant` ([`Divider`]); an edge it
+//!   leaves out, or names unknown, and a payload naming neither, are
+//!   [`PromptShape::Rounded`]'s.
 //!
 //! `ephemeral` (default false) collapses the bar to its prefix (or its
 //! transient prompt) when a new one supersedes it (powerlevel10k's transient
@@ -133,7 +138,7 @@ use serde_json::Value;
 use stencil_color::Rgb8;
 
 use self::model::{PromptConfig, ShellState, Values};
-pub use self::shape::PromptShape;
+pub use self::shape::{Cap, Divider, Edges, Form, PromptShape};
 use crate::cell::Color;
 
 /// The APC prefix of every message (after `ESC _`).
@@ -446,7 +451,7 @@ pub enum BarLook {
 }
 
 /// A [`BarLook::Shaped`] bar: colored blocks; the terminal draws their
-/// backgrounds, caps and dividers in its prompt shape.
+/// backgrounds, caps and dividers in its [`Form`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShapedBar {
 	/// Before the left blocks (the frame's `╭─`), possibly empty.
@@ -465,8 +470,9 @@ pub struct ShapedBar {
 	/// The frame's end on the prompt's row (`─╯`), drawn in place of the
 	/// shell's right prompt like [`StyledBar::end`]; possibly empty.
 	pub end:    StyledText,
-	/// The shape its style draws it in; `None` for a bar the shell sent.
-	pub shape:  Option<PromptShape>,
+	/// How its blocks are drawn: its style's shape, or the edges the shell
+	/// named.
+	pub form:   Form,
 }
 
 /// One segment of a [`ShapedBar`]: its background and its text (icon,
@@ -992,13 +998,27 @@ impl ShapedBar {
 				.and_then(Value::as_u64)
 				.map_or(0, |n| u16::try_from(n).unwrap_or(u16::MAX)),
 			end:    text("end"),
-			shape:  shaped
+			form:   shaped
 				.get("shape")
 				.and_then(Value::as_str)
 				.and_then(PromptShape::parse)
-				.filter(|&shape| shape != PromptShape::Auto),
+				.map(PromptShape::form)
+				.or_else(|| shaped.get("edges").and_then(Value::as_object).map(edges))
+				.unwrap_or_default(),
 		}
 	}
+}
+
+/// The edges a payload's `edges` object names, [`PromptShape::Rounded`]'s
+/// for one it leaves out or names unknown.
+fn edges(object: &serde_json::Map<String, Value>) -> Form {
+	let name = |key: &str| object.get(key).and_then(Value::as_str).unwrap_or_default();
+	let rounded = Edges::default();
+	Form::Strip(Edges {
+		start:   Cap::parse(name("start")).unwrap_or(rounded.start),
+		divider: Divider::parse(name("divider")).unwrap_or(rounded.divider),
+		end:     Cap::parse(name("end")).unwrap_or(rounded.end),
+	})
 }
 
 impl Block {
@@ -1157,6 +1177,29 @@ mod tests {
 		assert_eq!(bar.transient, None);
 		assert_eq!(bar.prefix.0[1].fg, Color::Indexed(76));
 		assert!(bar.spaced);
+	}
+
+	#[test]
+	fn a_shaped_bar_is_drawn_in_the_shape_or_edges_it_names_and_rounded_for_the_rest() {
+		let form = |named: &str| {
+			let json = format!(r#"{{"shaped":{{"left":[{{"bg":"1","text":"a"}}]{named}}}}}"#);
+			match PromptBar::from_json(&json).map(|bar| bar.look) {
+				Some(BarLook::Shaped(bar)) => bar.form,
+				other => panic!("not a shaped bar: {other:?}"),
+			}
+		};
+		let edges = |start, divider, end| Form::Strip(Edges { start, divider, end });
+		assert_eq!(
+			form(r#","edges":{"start":"round","divider":"round","end":"fade"}"#),
+			edges(Cap::Round, Divider::Round, Cap::Fade)
+		);
+		// An edge left out or unknown to this terminal is Rounded's.
+		assert_eq!(
+			form(r#","edges":{"divider":"slant","end":"flame"}"#),
+			edges(Cap::Round, Divider::Slant, Cap::Arrow)
+		);
+		assert_eq!(form(r#","shape":"chips""#), Form::Chips);
+		assert_eq!(form(""), PromptShape::Rounded.form());
 	}
 
 	#[test]

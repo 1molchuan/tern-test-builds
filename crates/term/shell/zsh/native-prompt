@@ -65,8 +65,9 @@
 # the bar has a background (p10k's classic and rainbow styles) the bar is
 # `shaped`: one block per segment (background, text, `_joined`) without p10k's
 # separators and end symbols, since the terminal draws backgrounds and edges
-# in the user's shape; otherwise (lean) it is `styled`, assembled with p10k's
-# separators. Either way with p10k's frame.
+# as shapes, with the `edges` p10k's symbols name (_npp_frames). Otherwise
+# (lean, or a symbol the terminal doesn't draw as a shape) it is `styled`,
+# assembled with p10k's separators. Either way with p10k's frame.
 #
 # The segments live in native-prompt-segments, read only with `imported`.
 # Adding one: define `_npp_seg_<element>` there, which computes its facts and
@@ -441,6 +442,27 @@ _npp_plain() {
 	REPLY=${REPLY//$'\e'\[[0-9;:]#m}
 }
 
+# The edge the terminal draws for p10k's separator or end symbol $1 (a
+# shaped bar's `edges`, crates/term/src/prompt_bar.rs): powerline's arrows,
+# half circles and slants, the `░▒▓` blur, `flat` for none (or blanks);
+# `glyph` for any other text, which only p10k's own glyphs draw.
+_npp_edge() {
+	_npp_plain $1
+	if [[ -z ${REPLY//[[:space:]]} ]]; then
+		REPLY=flat
+		return
+	fi
+	# The glyphs as UTF-8 bytes, whatever the locale: U+E0B0 and U+E0B2
+	# (arrows), U+E0B4 and U+E0B6 (half circles), U+E0B8 to U+E0BE (slants).
+	case $REPLY in
+		*($'\xee\x82\xb0'|$'\xee\x82\xb2')*) REPLY=arrow;;
+		*($'\xee\x82\xb4'|$'\xee\x82\xb6')*) REPLY=round;;
+		*($'\xee\x82\xb8'|$'\xee\x82\xba'|$'\xee\x82\xbc'|$'\xee\x82\xbe')*) REPLY=slant;;
+		*(░|▒|▓)*) REPLY=fade;;
+		*) REPLY=glyph;;
+	esac
+}
+
 # A JSON string literal.
 _npp_js() {
 	local s=$1
@@ -757,6 +779,8 @@ _npp_assemble() {
 	rtail=$REPLY
 	rblocks=("${_npp_blocks[@]}")
 	(( shaped |= _npp_blocks_bg ))
+	# Blocks only in edges the terminal draws (_npp_frames).
+	[[ -n $_npp_edges ]] || shaped=0
 	local prefix=$_npp_frame_prefix suffix=$_npp_frame_suffix
 	if (( $#left )); then
 		left[-1]+=$ltail
@@ -791,10 +815,10 @@ _npp_assemble() {
 	fi
 	if (( shaped )); then
 		# Segments on backgrounds: the terminal draws the backgrounds, caps
-		# and dividers in the user's shape, so the blocks carry no separators,
-		# and the frame no end symbols of empty sides.
+		# and dividers in the edges p10k's symbols name, so the blocks carry
+		# no separators, and the frame no end symbols of empty sides.
 		_npp_js ${(%)_npp_frame_prefix}
-		body='"shaped":{"prefix":'$REPLY',"left":['${(j:,:)lblocks}'],"gap":'
+		body='"shaped":{"edges":'$_npp_edges',"prefix":'$REPLY',"left":['${(j:,:)lblocks}'],"gap":'
 		_npp_js ${(%)_npp_gap}
 		body+=$REPLY',"right":['${(j:,:)rblocks}'],"suffix":'
 		_npp_js ${(%)_npp_frame_suffix}
@@ -2026,8 +2050,28 @@ _npp_frames() {
 	_npp_frame_last_suffix=$REPLY
 	[[ $REPLY == *%* ]] && _npp_frame_last_suffix+=%b%k%f
 	_npp_icon '' '' LEFT_SEGMENT_SEPARATOR
-	_npp_icon empty_line '' LEFT_PROMPT_LAST_SEGMENT_END_SYMBOL $REPLY
+	local sep=$REPLY
+	_npp_icon empty_line '' LEFT_PROMPT_LAST_SEGMENT_END_SYMBOL $sep
 	typeset -g _npp_empty_left=$REPLY
+	# The edges of a shaped bar, which the terminal draws: the left side's
+	# start, separator and end (the right side mirrors them). No start symbol
+	# (p10k's default) leaves the terminal its own start. A symbol on either
+	# side it doesn't draw leaves no edges: the bar is styled, with p10k's
+	# glyphs.
+	local -a kinds
+	local rsep
+	_npp_icon '' '' LEFT_PROMPT_FIRST_SEGMENT_START_SYMBOL; _npp_edge $REPLY; kinds+=$REPLY
+	_npp_edge $sep; kinds+=$REPLY
+	_npp_icon '' '' LEFT_PROMPT_LAST_SEGMENT_END_SYMBOL $sep; _npp_edge $REPLY; kinds+=$REPLY
+	_npp_icon '' '' RIGHT_SEGMENT_SEPARATOR; rsep=$REPLY; _npp_edge $rsep; kinds+=$REPLY
+	_npp_icon '' '' RIGHT_PROMPT_FIRST_SEGMENT_START_SYMBOL $rsep; _npp_edge $REPLY; kinds+=$REPLY
+	_npp_icon '' '' RIGHT_PROMPT_LAST_SEGMENT_END_SYMBOL; _npp_edge $REPLY; kinds+=$REPLY
+	typeset -g _npp_edges=
+	if (( ! $kinds[(Ie)glyph] )); then
+		_npp_edges='"divider":"'$kinds[2]'","end":"'$kinds[3]'"'
+		[[ $kinds[1] == flat ]] || _npp_edges+=',"start":"'$kinds[1]'"'
+		_npp_edges="{$_npp_edges}"
+	fi
 	typeset -g _npp_empty_right=${(g::)POWERLEVEL9K_EMPTY_LINE_RIGHT_PROMPT_FIRST_SEGMENT_START_SYMBOL}
 	_npp_icon '' '' LEFT_SEGMENT_END_SEPARATOR
 	typeset -g _npp_end_sep=
