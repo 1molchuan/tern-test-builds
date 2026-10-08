@@ -564,9 +564,11 @@ plugin views. What you write for a [lens](../reference/api-host.md) is the view
 inside it: Tern wraps your view in a `col` with id `native` and inserts it as the
 block's first child, before `raw` (an `ansi` node with the captured bytes).
 
-The block shows `native` when there is one, else `raw`. Native/Raw is a local,
-per-block choice remembered by `key` among the node's siblings (else by id), not
-surface-wide. Deleting and adding a block with a new id and the same key under
+The block shows `native` when there is one and Settings › Terminal › **Native
+command output** is on, else `raw`; turning the setting off or on switches the
+blocks already shown. Switching a block with Native/Raw overrides the setting for
+that block: a local, per-block choice remembered by `key` among the node's
+siblings (else by id), not surface-wide. Deleting and adding a block with a new id and the same key under
 the same parent preserves the choice; the same key under another parent has
 independent state. Only the shown child is mounted, so
 switching redraws the block. The chrome stays quiet so the block reads as command

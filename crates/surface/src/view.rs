@@ -289,6 +289,10 @@ pub struct Env<'a> {
 	/// and `zsh` fences of `main`'s markdown offer Run ([`kinds::run`],
 	/// [`Output::Run`]). Off for a program on another machine.
 	pub run_code:          bool,
+	/// Tern's "Native command output" setting: a `block` shows its lens's
+	/// native view; off, its raw output. A block the user switched with its
+	/// Native/Raw control keeps that choice ([`kinds::block`]).
+	pub native_output:     bool,
 }
 
 impl Env<'_> {
@@ -841,6 +845,8 @@ pub struct State {
 	plain_links:         bool,
 	/// [`Env::run_code`] the DOM was drawn with.
 	run_code:            bool,
+	/// [`Env::native_output`] the DOM was drawn with.
+	native_output:       bool,
 	/// The host find's current match ([`View::set_hit`]).
 	pub(crate) hit:      Option<find::Found>,
 	/// Font and cell (1/100 px) the DOM was drawn with.
@@ -1220,6 +1226,7 @@ impl State {
 			&& self.markdown == env.markdown_composer
 			&& self.chat == env.chat
 			&& self.run_code == env.run_code
+			&& self.native_output == env.native_output
 			&& self.sf == surface.id()
 			&& self.role.as_deref() == surface.role()
 			&& self.app.as_deref() == env.surfaces.app()
@@ -1592,6 +1599,7 @@ impl View {
 			features: ProgramFeatures::default(),
 			plain_links: false,
 			run_code: false,
+			native_output: false,
 			hit: None,
 			look: (0, 0, 0),
 			palette: None,
@@ -1747,6 +1755,13 @@ impl View {
 		// Code blocks offer Run while rendering: a new answer redraws them.
 		if st.run_code != env.run_code {
 			st.run_code = env.run_code;
+			st.force = true;
+			changed = true;
+		}
+		// Command blocks pick Native or Raw while rendering: a new default
+		// redraws them.
+		if st.native_output != env.native_output {
+			st.native_output = env.native_output;
 			st.force = true;
 			changed = true;
 		}

@@ -159,6 +159,8 @@ pub struct Cx {
 	pub native_editing:    bool,
 	/// A plain click opens links ([`crate::settings::LinkClick::Click`]).
 	pub plain_links:       bool,
+	/// Command blocks show their native view ("Native command output").
+	pub native_output:     bool,
 }
 
 impl Cx {
@@ -180,6 +182,7 @@ impl Cx {
 			aside: f32::from(app.session.settings.prefs_width),
 			native_editing: app.session.settings.native_editing,
 			plain_links: app.session.settings.link_click == crate::settings::LinkClick::Click,
+			native_output: app.session.settings.command_lenses,
 		}
 	}
 }
@@ -343,6 +346,7 @@ fn env<'a>(
 		markdown_composer: cx.markdown_composer,
 		plain_links: cx.plain_links,
 		run_code: pane.run_code,
+		native_output: cx.native_output,
 	}
 }
 

@@ -6,13 +6,16 @@
 //! `took` (ms) once done. Children: `native` (the lens's view, absent until it
 //! has one) and `raw` (an `ansi` node with the captured output).
 //!
-//! The block shows `native` when there is one, else `raw`. Which one is a
-//! view-local choice (Native/Raw) remembered in [`State::raw`] by the node's
-//! sibling-scoped `key` (else id): no program listens to a finished command,
-//! so nothing here sends events. Only the shown child is mounted; switching
-//! redraws the block ([`State::redraw`]) and mounts the other. Copy copies the
-//! raw output as plain text through the `copy` action (the view resolves it
-//! with `Surface::block_text`).
+//! The block shows `native` when there is one and the host's "Native command
+//! output" setting is on ([`crate::Env::native_output`]), else `raw`. The
+//! user's Native/Raw pick overrides that per block: a view-local choice
+//! remembered in [`State::raw`] by the node's sibling-scoped `key` (else id),
+//! which the setting changing leaves alone. No program listens to a finished
+//! command, so nothing here sends events. Only the shown child is mounted;
+//! switching redraws the block ([`State::redraw`]) and mounts the other.
+//! Copy copies the raw output as plain text through the `copy` action (the
+//! view resolves it with `Surface::block_text`); the raw output's text also
+//! selects with the mouse like the grid's ([`stencil_termview::mini`]).
 //!
 //! The block spans the pane from the prompt's left edge like the grid's
 //! rows (its surface takes no chat skin, see `Env::chat`). The chrome stays
@@ -137,7 +140,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	});
 	let native = kids.iter().copied().find(|id| Some(*id) != raw);
 	let key = local_key(node);
-	let show_raw = native.is_none() || cx.st.raw.get(&key).copied().unwrap_or(false);
+	let picked = cx.st.raw.get(&key).copied();
+	let show_raw = native.is_none() || picked.unwrap_or(!cx.env.native_output);
 	if pass.props {
 		chrome(cx.ui, m, p);
 	}

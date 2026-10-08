@@ -97,7 +97,8 @@ Lenses also need:
 
 - the shell integration, which reports the command line;
 - Settings › Terminal › **Native command output** (`command_lenses`) on, the
-  default; off, no command gets any lens, plugin or built-in;
+  default; off, no command gets any lens, plugin or built-in, and the blocks
+  already shown switch to their raw output (except one you switched yourself);
 - the pane on its main screen with no program surface open.
 
 A capture that turns interactive (the alternate screen, keypad or mouse

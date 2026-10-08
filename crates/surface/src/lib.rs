@@ -20,7 +20,7 @@
 //!     font: 13.0, cell: (7.8, 17.0), now: ui.now, viewport: Some((top, bottom)), visible: true,
 //!     sized_headings: false, split_diffs: false, fold_work: false, chat: Chat::Reader,
 //!     focused: true, caption: "", place: Place::default(), native_editing: true,
-//!     markdown_composer: false, plain_links: false, run_code: true };
+//!     markdown_composer: false, plain_links: false, run_code: true, native_output: true };
 //! let synced = view.sync(ui, surface, &env);
 //! ui.update(now); // the frame's style and layout
 //! if view.fit(ui, surface, &env) || synced {

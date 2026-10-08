@@ -51,6 +51,8 @@ struct Pane {
 	plain:    bool,
 	/// The host runs shell code.
 	run:      bool,
+	/// Command blocks show their native view.
+	native:   bool,
 }
 
 impl Pane {
@@ -94,6 +96,7 @@ impl Pane {
 			markdown: false,
 			plain: false,
 			run: false,
+			native: true,
 		}
 	}
 
@@ -140,6 +143,7 @@ impl Pane {
 			markdown_composer: self.markdown,
 			plain_links:       self.plain,
 			run_code:          self.run,
+			native_output:     self.native,
 		};
 		let synced = self.view.sync(&mut self.app.ui, surface, &env);
 		self.app.ui.update(self.now);
@@ -2528,6 +2532,69 @@ fn a_block_shows_its_native_view_and_switches_to_raw_locally() {
 }
 
 #[test]
+fn native_command_output_off_shows_blocks_raw_but_keeps_a_pick() {
+	let mut pane = Pane::new();
+	let block = |id: &str| {
+		json!({"id": id, "k": "block", "p": {"cmd": "ls", "lens": "files.ls", "state": "done"}, "c": [
+			{"id": format!("{id}.native"), "k": "text", "p": {"text": "native view"}},
+			{"id": format!("{id}.raw"), "k": "ansi", "p": {"text": "raw output"}},
+		]})
+	};
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		block("a"),
+		block("b"),
+	]}]]));
+	pane.native = false;
+	pane.sync(None);
+	let shown = |pane: &Pane, id: &str| {
+		let el = pane.el(id).expect("block drawn");
+		pane
+			.app
+			.ui
+			.attr(el, "data-view")
+			.and_then(|v| v.text())
+			.map(|v| v.into_owned())
+	};
+	assert_eq!(shown(&pane, "a").as_deref(), Some("raw"));
+	assert_eq!(shown(&pane, "b").as_deref(), Some("raw"));
+	// The user picks Native on b.
+	let b = pane.el("b").expect("b drawn");
+	let ui = &pane.app.ui;
+	let native = ui
+		.nodes
+		.iter()
+		.find_map(|(nid, _)| {
+			(ui.is_attached(nid)
+				&& ui.has_class(nid, "sf-block-opt")
+				&& ui.text_content(nid) == "Native"
+				&& ui.ancestors(nid).any(|n| n == b))
+			.then_some(nid)
+		})
+		.expect("b's Native button");
+	let r = pane.app.ui.rect(native);
+	Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerMove {
+		x:       r.x + 4.0,
+		y:       r.y + r.h / 2.0,
+		pointer: Pointer::default(),
+		mods:    Modifiers::default(),
+	});
+	pane.app.ui.update(0.0);
+	pane.click(native);
+	pane.sync(None);
+	assert_eq!(shown(&pane, "a").as_deref(), Some("raw"));
+	assert_eq!(shown(&pane, "b").as_deref(), Some("native"));
+	// On again, every block shows native; off again, b keeps its pick.
+	pane.native = true;
+	assert!(pane.sync(None), "the setting redraws the blocks");
+	assert_eq!(shown(&pane, "a").as_deref(), Some("native"));
+	assert_eq!(shown(&pane, "b").as_deref(), Some("native"));
+	pane.native = false;
+	pane.sync(None);
+	assert_eq!(shown(&pane, "a").as_deref(), Some("raw"));
+	assert_eq!(shown(&pane, "b").as_deref(), Some("native"));
+}
+
+#[test]
 fn terminal_output_selects_with_the_mouse_like_the_grid() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
@@ -2651,6 +2718,7 @@ fn sync_data_cold(pane: &mut Pane, viewport: Viewport) {
 		markdown_composer: false,
 		plain_links: false,
 		run_code: false,
+		native_output: true,
 	};
 	pane.view.sync(&mut pane.app.ui, surface, &env);
 	pane.app.ui.flush();
