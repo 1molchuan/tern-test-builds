@@ -212,6 +212,40 @@ fn cjk_labels_draw_and_measure_in_the_fallback_face() {
 	assert!(pixels("客户端") != pixels("浏览器"), "ideographs draw as tofu");
 }
 
+/// Mermaid reads participant ids such as `Box` or `End User` (`end`) as
+/// keywords outside their declaration and rejects the diagram; it draws as if
+/// they had keyword-free ids, under their own names and in their order.
+#[test]
+fn sequence_participants_named_like_keywords_draw_as_if_renamed() {
+	let fonts = Fonts::load(&fonts_dir());
+	let pixels = |source: &str| {
+		let diagram = render(source, Theme::Light, &fonts).expect("renders");
+		let raster = Parsed::new(&diagram, &fonts)
+			.and_then(|parsed| parsed.rasterize(1.0))
+			.expect("rasterizes");
+		(raster.width, raster.height, raster.pixels)
+	};
+	let keywords = pixels(
+		"sequenceDiagram
+  User->>End User: sign in
+  participant Box as cloud box
+  End User->>Box: poll
+  Note over End User,Box: polling
+  Box-->>User: done",
+	);
+	let renamed = pixels(
+		"sequenceDiagram
+  participant User
+  participant EU as End User
+  User->>EU: sign in
+  participant B as cloud box
+  EU->>B: poll
+  Note over EU,B: polling
+  B-->>User: done",
+	);
+	assert!(keywords == renamed, "keyword-named participants draw differently");
+}
+
 /// Node boxes of the auth architecture figure as Chrome lays them out:
 /// labels measured at `12.5px` with the page's letter spacing.
 #[test]

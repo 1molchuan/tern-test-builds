@@ -13,9 +13,12 @@
 //! Characters those fonts lack (Chinese labels) are measured and
 //! drawn in the faces the text stack falls back to for them, as everywhere
 //! else in the UI, unless resvg cannot draw that face ([`Fonts`]).
+//! Sequence diagrams mermaid rejects only because a participant id reads as
+//! a keyword (`App->>Box`) render with that id renamed (`lenient`).
 
 mod config;
 mod labels;
+mod lenient;
 mod measure;
 
 use std::{cell::RefCell, ops::Range, path::Path, sync::Arc};
@@ -418,10 +421,26 @@ pub struct Raster {
 /// Renders mermaid `source` to SVG the way the page's `Mmd.render` does for
 /// `theme`, measuring characters the page fonts lack in `fonts`' fallback
 /// faces.
+///
+/// More lenient than mermaid in one way: a sequence diagram whose
+/// participant ids start with a keyword (`Box`, `End User`, `Note`), which
+/// mermaid fails to parse, renders with those ids renamed and their names
+/// kept as labels. The error stays the original source's when that does not
+/// help either.
 pub fn render(source: &str, theme: Theme, fonts: &Fonts) -> Result<Diagram, Error> {
 	let _render =
 		tracing::debug_span!("diagram", kind = source.split_whitespace().next().unwrap_or("diagram"))
 			.entered();
+	match render_source(source, theme, fonts) {
+		Err(error @ Error::Render(merman::RenderError::Parse(_))) => lenient::repair(source)
+			.and_then(|repaired| render_source(&repaired, theme, fonts).ok())
+			.ok_or(error),
+		rendered => rendered,
+	}
+}
+
+/// [`render`] for `source` exactly as mermaid parses it.
+fn render_source(source: &str, theme: Theme, fonts: &Fonts) -> Result<Diagram, Error> {
 	let policy = measure::policy(Arc::new(fonts.advances(source)));
 	let source = config::themed_source(source, theme);
 	let engine =
@@ -546,11 +565,12 @@ pub fn svg_over(tree: &usvg::Tree, background: Rgba8) -> String {
 	svg
 }
 
-/// One pending byte-range replacement in the SVG source.
+/// One pending byte-range replacement in the SVG ([`restyle`]) or a mermaid
+/// source (`lenient`).
 struct Edit {
 	/// Bytes to replace (empty for an insertion).
 	at:   Range<usize>,
-	/// Replacement text, already XML-safe.
+	/// Replacement text, already escaped for its target (XML-safe in the SVG).
 	text: String,
 }
 
@@ -623,12 +643,13 @@ fn restyle(mut svg: String, theme: Theme) -> Result<Diagram, Error> {
 	Ok(Diagram { svg, width, height })
 }
 
-/// Applies non-overlapping `edits` to `svg`, back to front so earlier byte
-/// offsets stay valid.
-fn apply_edits(svg: &mut String, mut edits: Vec<Edit>) {
-	edits.sort_by_key(|edit| std::cmp::Reverse(edit.at.start));
+/// Applies non-overlapping `edits` to `text`, back to front so earlier byte
+/// offsets stay valid. An insertion where a replaced range starts goes before
+/// the replacement.
+fn apply_edits(text: &mut String, mut edits: Vec<Edit>) {
+	edits.sort_by_key(|edit| std::cmp::Reverse((edit.at.start, edit.at.end)));
 	for edit in edits {
-		svg.replace_range(edit.at, &edit.text);
+		text.replace_range(edit.at, &edit.text);
 	}
 }
 
