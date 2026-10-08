@@ -206,12 +206,12 @@ fn load(source: &Source) -> Result<Vec<PremulBitmap>, String> {
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn fetch(url: &str) -> Result<Vec<PremulBitmap>, String> {
 	use sha2::{Digest, Sha256};
+	use stencil_encoding::hex;
 	use stencil_platform::user::Env;
 
-	let cached = Env::current().cache_dir("Tern").map(|dir| {
-		dir.join("avatars")
-			.join(crate::update::hex(&Sha256::digest(url)))
-	});
+	let cached = Env::current()
+		.cache_dir("Tern")
+		.map(|dir| dir.join("avatars").join(hex::encode(&Sha256::digest(url))));
 	if let Some(levels) = cached
 		.as_deref()
 		.and_then(|path| {

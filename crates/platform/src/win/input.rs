@@ -194,8 +194,7 @@ impl KeyMessage {
 					.then(|| conventions::function_key_characters(u32::from(self.vk - VK_F1) + 1))
 					.flatten()
 			})
-			.map(String::from)
-			.unwrap_or_default()
+			.map_or_default(String::from)
 	}
 
 	/// The `kVK_*` code of the physical key, whatever the layout: by scan

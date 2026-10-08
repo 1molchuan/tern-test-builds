@@ -1,6 +1,8 @@
 //! A browser tab's line to the session daemon: the [`wire`] protocol over the
-//! WebSocket `tern web serve` offers at `/wire`, each binary message one
-//! frame (the bytes the daemon's socket carries, length prefix included).
+//! WebSocket `tern web serve` offers at `/wire`.
+//!
+//! Each binary message is one frame (the bytes the daemon's socket carries,
+//! length prefix included).
 //!
 //! [`connect`] opens it and shakes hands as a window does on the daemon's
 //! socket: the welcome and every pane's screen arrive before it resolves.

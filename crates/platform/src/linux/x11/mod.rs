@@ -678,7 +678,7 @@ fn monitors(xcb: &XCBConnection, root: Window) -> Vec<Monitor> {
 		.randr_get_screen_resources_current(root)
 		.ok()
 		.and_then(|cookie| cookie.reply().ok())
-		.map(|resources| {
+		.map_or_default(|resources| {
 			resources
 				.crtcs
 				.iter()
@@ -704,8 +704,7 @@ fn monitors(xcb: &XCBConnection, root: Window) -> Vec<Monitor> {
 					Some((rect, refresh))
 				})
 				.collect()
-		})
-		.unwrap_or_default();
+		});
 	let refresh_of = |rect: [i32; 4]| {
 		crtcs
 			.iter()
@@ -717,7 +716,7 @@ fn monitors(xcb: &XCBConnection, root: Window) -> Vec<Monitor> {
 		.randr_get_monitors(root, true)
 		.ok()
 		.and_then(|cookie| cookie.reply().ok())
-		.map(|reply| {
+		.map_or_default(|reply| {
 			reply
 				.monitors
 				.iter()
@@ -727,8 +726,7 @@ fn monitors(xcb: &XCBConnection, root: Window) -> Vec<Monitor> {
 					Monitor { rect, primary: m.primary, refresh: refresh_of(rect) }
 				})
 				.collect()
-		})
-		.unwrap_or_default();
+		});
 	if monitors.is_empty() {
 		let screen = &xcb.setup().roots[0];
 		let rect = [0, 0, i32::from(screen.width_in_pixels), i32::from(screen.height_in_pixels)];

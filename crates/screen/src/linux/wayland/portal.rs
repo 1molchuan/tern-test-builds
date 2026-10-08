@@ -185,8 +185,7 @@ impl Portal {
 			})?;
 		let sender = conn
 			.unique_name()
-			.map(|name| name.trim_start_matches(':').replace('.', "_"))
-			.unwrap_or_default();
+			.map_or_default(|name| name.trim_start_matches(':').replace('.', "_"));
 		let iter = MatchRule::builder()
 			.msg_type(MessageType::Signal)
 			.sender(DESTINATION)

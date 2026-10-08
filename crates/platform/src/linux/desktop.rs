@@ -316,7 +316,7 @@ pub fn watch_appearance(shared: &Rc<Shared>) {
 	}
 }
 
-/// Applies one portal setting's printed `value` (GVariant text) to
+/// Applies one portal setting's printed `value` (`GVariant` text) to
 /// `appearance`.
 fn apply_setting(appearance: &mut Appearance, namespace: &str, key: &str, value: &str) {
 	match (namespace, key) {

@@ -13,10 +13,6 @@ use super::Settings;
 
 /// The shape serde requests for one preference, without constructing settings.
 #[derive(Default)]
-#[cfg_attr(
-	target_arch = "wasm32",
-	expect(dead_code, reason = "only plugins' settings read more than the kind")
-)]
 pub struct Shape {
 	/// The storage kind requested by serde.
 	pub(crate) kind:     &'static str,

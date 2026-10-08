@@ -1451,9 +1451,7 @@ const fn clipboard_command(key: Key, held: Held) -> Option<EditCommand> {
 		return None;
 	}
 	match (key, held.ctrl, held.shift) {
-		(Key::Char('c' | 'C'), true, false) | (Key::Other(vk::HELP), true, false) => {
-			Some(EditCommand::Copy)
-		},
+		(Key::Char('c' | 'C') | Key::Other(vk::HELP), true, false) => Some(EditCommand::Copy),
 		(Key::Char('x' | 'X'), true, false) | (Key::Delete, false, true) => Some(EditCommand::Cut),
 		(Key::Char('v' | 'V'), true, false) | (Key::Other(vk::HELP), false, true) => {
 			Some(EditCommand::Paste)

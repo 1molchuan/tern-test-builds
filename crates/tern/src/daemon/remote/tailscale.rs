@@ -323,6 +323,7 @@ fn json(out: &[u8]) -> Result<Value, String> {
 }
 
 /// The time left until `deadline`; an error once it passed.
+#[cfg(unix)]
 fn remaining(deadline: Instant) -> Result<Duration, String> {
 	deadline
 		.checked_duration_since(Instant::now())

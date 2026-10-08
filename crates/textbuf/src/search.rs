@@ -99,6 +99,13 @@ pub struct Found {
 
 /// The engine behind a matcher.
 #[derive(Clone, Debug)]
+#[cfg_attr(
+	target_arch = "x86_64",
+	expect(
+		clippy::large_enum_variant,
+		reason = "memchr's AVX2 finder; one engine per compiled query, not worth a box"
+	)
+)]
 enum Engine {
 	/// Empty pattern: nothing matches.
 	Empty,

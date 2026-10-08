@@ -24,6 +24,7 @@ use std::{
 };
 
 use stencil_color::Rgb8;
+use stencil_encoding::hex;
 
 use crate::{clipboard::ClipboardPolicy, colors::Palette, config::Config};
 
@@ -502,7 +503,7 @@ enum Answer {
 pub(crate) fn xtgettcap(payload: &[u8], info: &QueryInfo) -> Vec<u8> {
 	let mut out = Vec::new();
 	for encoded in payload.split(|b| *b == b';') {
-		let Some(name) = hex_decode(encoded).and_then(|b| String::from_utf8(b).ok()) else {
+		let Some(name) = hex::decode(encoded).and_then(|b| String::from_utf8(b).ok()) else {
 			break;
 		};
 		out.extend_from_slice(DCS);
@@ -530,9 +531,7 @@ fn reply(encoded: &[u8], name: &str, info: &QueryInfo) -> Vec<u8> {
 			let mut out = b"1+r".to_vec();
 			out.extend_from_slice(encoded);
 			out.push(b'=');
-			for byte in value {
-				out.extend_from_slice(format!("{byte:02x}").as_bytes());
-			}
+			out.extend_from_slice(hex::encode(&value).as_bytes());
 			out
 		},
 	}
@@ -670,20 +669,6 @@ fn os_name() -> String {
 	std::env::consts::OS.to_owned()
 }
 
-/// Decodes a hex string, which `XTGETTCAP` uses for both names and values.
-fn hex_decode(s: &[u8]) -> Option<Vec<u8>> {
-	if !s.len().is_multiple_of(2) {
-		return None;
-	}
-	let mut out = Vec::with_capacity(s.len() / 2);
-	for pair in s.chunks(2) {
-		let hi = (pair[0] as char).to_digit(16)?;
-		let lo = (pair[1] as char).to_digit(16)?;
-		out.push((hi as u8) << 4 | lo as u8);
-	}
-	Some(out)
-}
-
 /// Writes the compiled entry into the terminfo directory `dir`, which the
 /// caller hands to the child as `TERMINFO`.
 ///
@@ -743,7 +728,7 @@ fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-	use std::{fmt::Write as _, path::PathBuf, process::Command};
+	use std::{path::PathBuf, process::Command};
 
 	use super::*;
 
@@ -762,7 +747,10 @@ mod tests {
 
 	/// The same, with facts about the terminal to report.
 	fn query_with(info: &QueryInfo, names: &[&str]) -> String {
-		let payload: Vec<String> = names.iter().map(|name| hex(name)).collect();
+		let payload: Vec<String> = names
+			.iter()
+			.map(|name| hex::encode(name.as_bytes()))
+			.collect();
 		String::from_utf8(xtgettcap(payload.join(";").as_bytes(), info)).expect("ascii reply")
 	}
 
@@ -771,18 +759,9 @@ mod tests {
 	fn answer_value(info: &QueryInfo, name: &str) -> Option<String> {
 		let reply = query_with(info, &[name]);
 		let value = reply
-			.strip_prefix(&format!("\x1bP1+r{}=", hex(name)))?
+			.strip_prefix(&format!("\x1bP1+r{}=", hex::encode(name.as_bytes())))?
 			.strip_suffix("\x1b\\")?;
-		String::from_utf8(hex_decode(value.as_bytes())?).ok()
-	}
-
-	/// Hex of an ASCII string, the way a query and a reply spell them.
-	fn hex(s: &str) -> String {
-		let mut out = String::with_capacity(s.len() * 2);
-		for byte in s.bytes() {
-			let _ = write!(out, "{byte:02x}");
-		}
-		out
+		String::from_utf8(hex::decode(value.as_bytes())?).ok()
 	}
 
 	/// FNV-1a, for pinning a blob without embedding it.
@@ -813,7 +792,10 @@ mod tests {
 		// `Co` is the termcap code for `colors`; the reply echoes the code it
 		// was asked about, with the value of the capability it names.
 		assert_eq!(query(&["Co"]), "\x1bP1+r436f=323536\x1b\\");
-		assert_eq!(query(&["cm"]), query(&["cup"]).replace(&hex("cup"), &hex("cm")));
+		assert_eq!(
+			query(&["cm"]),
+			query(&["cup"]).replace(&hex::encode(b"cup"), &hex::encode(b"cm"))
+		);
 	}
 
 	#[test]
@@ -829,11 +811,14 @@ mod tests {
 	fn xtgettcap_answers_a_parameterised_string_with_its_source_spelling() {
 		// `%` sequences are handed back untouched, backslash-E and all, for the
 		// caller to fill in. `Ss` is `\E[%p1%d\sq`.
-		assert_eq!(query(&["Ss"]), format!("\x1bP1+r{}=5c455b25703125645c7371\x1b\\", hex("Ss")));
+		assert_eq!(
+			query(&["Ss"]),
+			format!("\x1bP1+r{}=5c455b25703125645c7371\x1b\\", hex::encode(b"Ss"))
+		);
 		// `cup` is `\E[%i%p1%d;%p2%dH`.
 		assert_eq!(
 			query(&["cup"]),
-			format!("\x1bP1+r{}=5c455b256925703125643b257032256448\x1b\\", hex("cup"))
+			format!("\x1bP1+r{}=5c455b256925703125643b257032256448\x1b\\", hex::encode(b"cup"))
 		);
 	}
 
@@ -853,20 +838,20 @@ mod tests {
 		assert_eq!(query(&["xn"]), "\x1bP0+r786e\x1b\\");
 		// A `kitty-query-*` fact the terminal does not know is unknown too.
 		assert_eq!(query(&["kitty-query-version"]), {
-			format!("\x1bP0+r{}\x1b\\", hex("kitty-query-version"))
+			format!("\x1bP0+r{}\x1b\\", hex::encode(b"kitty-query-version"))
 		});
 	}
 
 	#[test]
 	fn xtgettcap_reports_the_os_name() {
 		let reply = query(&["query-os-name"]);
-		let prefix = format!("\x1bP1+r{}=", hex("query-os-name"));
+		let prefix = format!("\x1bP1+r{}=", hex::encode(b"query-os-name"));
 		let name = reply
 			.strip_prefix(&prefix)
 			.and_then(|v| v.strip_suffix("\x1b\\"))
 			.expect("framed");
 		assert!(!name.is_empty(), "the system has a name");
-		assert_eq!(hex_decode(name.as_bytes()).as_deref(), Some(os_name().as_bytes()));
+		assert_eq!(hex::decode(name.as_bytes()).as_deref(), Some(os_name().as_bytes()));
 	}
 
 	#[test]
@@ -880,7 +865,7 @@ mod tests {
 	#[test]
 	fn xtgettcap_stops_at_a_malformed_name() {
 		// An odd number of hex digits stops the answers, so `no` is not reached.
-		let mut payload = hex("TN").into_bytes();
+		let mut payload = hex::encode(b"TN").into_bytes();
 		payload.push(b';');
 		payload.extend_from_slice(b"4");
 		let info = QueryInfo::default();
@@ -902,7 +887,7 @@ mod tests {
 		// sends for a query it cannot answer.
 		assert_eq!(
 			query_with(&info, &["kitty-query-font_family"]),
-			format!("\x1bP0+r{}\x1b\\", hex("kitty-query-font_family"))
+			format!("\x1bP0+r{}\x1b\\", hex::encode(b"kitty-query-font_family"))
 		);
 		// The terminal always knows its own name, and the system's.
 		assert_eq!(answer_value(&info, "kitty-query-name").as_deref(), Some("xterm-kitty"));
@@ -915,7 +900,7 @@ mod tests {
 		// the prefix.
 		assert_eq!(
 			query_with(&info, &["kitty-query-nonsense"]),
-			format!("\x1bP0+r{}\x1b\\", hex("kitty-query-nonsense"))
+			format!("\x1bP0+r{}\x1b\\", hex::encode(b"kitty-query-nonsense"))
 		);
 	}
 
@@ -957,10 +942,10 @@ mod tests {
 		] {
 			assert_eq!(answer_value(&info, name).as_deref(), Some(value), "{name}");
 			// And the exact bytes: `1 + r <hexname>=<hexvalue>`.
-			let hexvalue = hex(value);
+			let hexvalue = hex::encode(value.as_bytes());
 			assert_eq!(
 				query_with(&info, &[name]),
-				format!("\x1bP1+r{}={hexvalue}\x1b\\", hex(name)),
+				format!("\x1bP1+r{}={hexvalue}\x1b\\", hex::encode(name.as_bytes())),
 				"{name}"
 			);
 		}

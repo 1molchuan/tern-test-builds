@@ -621,7 +621,7 @@ impl<'a, 's> Walker<'a, 's> {
 	#[cfg(not(unix))]
 	fn list(&mut self, dir: &[u8]) {
 		let _list = tracing::trace_span!("list_dir").entered();
-		let Ok(entries) = std::fs::read_dir(crate::proto::join(&self.root, dir)) else {
+		let Ok(entries) = std::fs::read_dir(crate::proto::join(self.root, dir)) else {
 			return;
 		};
 		for (seen, entry) in entries.flatten().enumerate() {

@@ -283,6 +283,10 @@ fn exists(path: &Path) -> bool {
 }
 
 /// The top of the git work tree holding `dir`.
+#[cfg_attr(
+	target_arch = "wasm32",
+	expect(clippy::missing_const_for_fn, reason = "no git on the web: the body is a stub")
+)]
 fn repo_top(dir: &Path) -> Option<PathBuf> {
 	#[cfg(not(target_arch = "wasm32"))]
 	{
@@ -367,6 +371,7 @@ fn shorten(base: &Path, parts: &[String], dirs: &[PathBuf]) -> Vec<String> {
 
 /// How long `git status` may take (a large work tree is slow; the bar keeps
 /// its previous value meanwhile).
+#[cfg(not(target_arch = "wasm32"))]
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) static VCS: Core = Core {
@@ -393,6 +398,10 @@ pub(crate) static VCS: Core = Core {
 /// The `vcs` fact: one `git status`, the operation in progress from the git
 /// directory's files, the upstream's remote from its config; the tag (when
 /// detached) and HEAD's subject are cached per commit.
+#[cfg_attr(
+	target_arch = "wasm32",
+	expect(clippy::missing_const_for_fn, reason = "no git on the web: the body is a stub")
+)]
 fn vcs(cx: &Cx<'_>) -> Option<Vcs> {
 	#[cfg(target_arch = "wasm32")]
 	{
@@ -455,6 +464,7 @@ fn vcs(cx: &Cx<'_>) -> Option<Vcs> {
 
 /// `git status --porcelain=v2 --branch --show-stash` → the facts it holds
 /// and the upstream (`origin/main`).
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_status(out: &str) -> (Vcs, String) {
 	let mut vcs = Vcs::default();
 	let mut upstream = String::new();
@@ -500,6 +510,7 @@ fn parse_status(out: &str) -> (Vcs, String) {
 
 /// The operation in progress in git directory `gd`, named as gitstatus
 /// names it.
+#[cfg(not(target_arch = "wasm32"))]
 fn action(gd: &Path) -> &'static str {
 	let is_dir = |p: &str| gd.join(p).is_dir();
 	let is_file = |p: &str| gd.join(p).is_file();
@@ -539,6 +550,7 @@ fn action(gd: &Path) -> &'static str {
 }
 
 /// Whether a commit subject holds the word `wip` or `WIP`.
+#[cfg(not(target_arch = "wasm32"))]
 fn has_wip(subject: &str) -> bool {
 	subject
 		.split(|c: char| !c.is_alphanumeric())
@@ -547,6 +559,7 @@ fn has_wip(subject: &str) -> bool {
 
 /// The remote branch `branch` tracks, by name, and that remote's URL, from
 /// a git config file.
+#[cfg(not(target_arch = "wasm32"))]
 fn remote_of(config: &str, branch: &str) -> Option<(String, String)> {
 	let mut section = (String::new(), String::new());
 	let mut name = None;

@@ -205,8 +205,10 @@ enum Action {
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Git(usize),
 	/// Run a SQLite block action in the focused block.
+	#[cfg(not(target_arch = "wasm32"))]
 	Sqlite(super::keymap::SqliteChord),
 	/// Run a notebook block action in the focused block.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Notebook(super::keymap::NotebookChord),
 	/// Run a board block action in the focused block.
 	Board(super::keymap::BoardChord),
@@ -1288,12 +1290,8 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 		Action::Run(command) => command.run(app),
 		#[cfg(not(target_arch = "wasm32"))]
 		Action::Sqlite(chord) => super::sqlite::run_chord(app, chord),
-		#[cfg(target_arch = "wasm32")]
-		Action::Sqlite(_) => {},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Notebook(chord) => super::notebook::run_chord(app, chord),
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-		Action::Notebook(_) => {},
 		Action::Board(chord) => super::board::run_chord(app, chord),
 		Action::Canvas(chord) => super::canvas::run_chord(app, chord),
 		Action::PluginCommand(n) => {

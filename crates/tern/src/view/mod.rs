@@ -524,7 +524,10 @@ impl Tern {
 			git,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			carly: carly::Carly::default(),
+			#[cfg(not(target_arch = "wasm32"))]
 			plugins: crate::plugins::Window::default(),
+			#[cfg(target_arch = "wasm32")]
+			plugins: crate::plugins::Window,
 			plugin_wake: None,
 			plugin_sheets: plugins::Sheets::default(),
 		};

@@ -14,7 +14,10 @@ use std::{
 
 use rusqlite::types::ValueRef;
 use serde::{Deserialize, Serialize};
-use stencil_encoding::base64::{Engine as _, STANDARD};
+use stencil_encoding::{
+	base64::{Engine as _, STANDARD},
+	hex,
+};
 
 use crate::{
 	Error, ObjectId, Result, Value,
@@ -409,9 +412,7 @@ fn dump_literal(value: ValueRef<'_>, reals: &mut RealText<'_>) -> Result<String>
 fn hex_literal(bytes: &[u8]) -> String {
 	let mut out = String::with_capacity(bytes.len() * 2 + 3);
 	out.push_str("X'");
-	for b in bytes {
-		let _ = write!(out, "{b:02x}");
-	}
+	hex::encode_into(bytes, &mut out);
 	out.push('\'');
 	out
 }

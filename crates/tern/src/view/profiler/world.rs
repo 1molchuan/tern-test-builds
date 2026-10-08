@@ -6,9 +6,9 @@ use stencil_window::grammar::{Grammar, OnOff};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
+use super::Sort;
 #[cfg(not(target_arch = "wasm32"))]
-use super::{Show, input};
-use super::{Sort, Tern};
+use super::{Show, Tern, input};
 use crate::view::fixture::Fixture;
 
 /// Where the committed profile fixtures live, under the crate.

@@ -14,6 +14,8 @@ use std::{
 	str::FromStr,
 };
 
+use stencil_encoding::hex;
+
 /// The UDP port `tern remote serve` listens on ("TERN" on a phone keypad).
 pub const DEFAULT_PORT: u16 = 8376;
 
@@ -71,15 +73,7 @@ impl HostSpec {
 /// The 32 bytes `text` names as an endpoint id: 64 hex digits (either
 /// case).
 pub(super) fn endpoint_id(text: &str) -> Option<[u8; 32]> {
-	if text.len() != 64 {
-		return None;
-	}
-	let mut out = [0; 32];
-	for (byte, &[high, low]) in out.iter_mut().zip(text.as_bytes().as_chunks::<2>().0) {
-		let digit = |c: u8| char::from(c).to_digit(16);
-		*byte = u8::try_from(digit(high)? << 4 | digit(low)?).ok()?;
-	}
-	Some(out)
+	hex::decode_array(text.as_bytes())
 }
 
 /// The 32 bytes a 52-character RFC 4648 base32 endpoint id (either case, no
@@ -108,27 +102,17 @@ fn base32_id(text: &str) -> Option<[u8; 32]> {
 	(at == 32 && acc == 0).then_some(out)
 }
 
-/// `bytes` as 64 lowercase hex digits: an endpoint id's canonical form.
-fn hex(bytes: &[u8; 32]) -> String {
-	use fmt::Write as _;
-	bytes.iter().fold(String::with_capacity(64), |mut out, b| {
-		let _ = write!(out, "{b:02x}");
-		out
-	})
+/// Whether `bytes` is an Ed25519 public key (a point on the curve), as an
+/// endpoint id must be.
+#[cfg(not(target_arch = "wasm32"))]
+fn valid_key(bytes: &[u8; 32]) -> bool {
+	iroh::PublicKey::from_bytes(bytes).is_ok()
 }
 
-/// Whether `bytes` is an Ed25519 public key (a point on the curve), as an
-/// endpoint id must be; a browser tab, which has no iroh, takes any.
-fn valid_key(bytes: &[u8; 32]) -> bool {
-	#[cfg(not(target_arch = "wasm32"))]
-	{
-		iroh::PublicKey::from_bytes(bytes).is_ok()
-	}
-	#[cfg(target_arch = "wasm32")]
-	{
-		let _ = bytes;
-		true
-	}
+/// Any key: a browser tab has no iroh to check one with.
+#[cfg(target_arch = "wasm32")]
+const fn valid_key(_bytes: &[u8; 32]) -> bool {
+	true
 }
 
 /// Why a host spec does not parse.
@@ -190,7 +174,7 @@ impl FromStr for HostSpec {
 			if port.is_some() {
 				return Err(ParseError::EndpointIdPort);
 			}
-			return Ok(Self { host: hex(&bytes), port: DEFAULT_PORT, user });
+			return Ok(Self { host: hex::encode(&bytes), port: DEFAULT_PORT, user });
 		}
 		let port = |p: &str| {
 			p.parse::<u16>()

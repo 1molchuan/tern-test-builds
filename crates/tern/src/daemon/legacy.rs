@@ -13,12 +13,14 @@ use std::collections::BTreeMap;
 use bytes::Bytes;
 use stencil_color::Rgb8;
 use stencil_term::{PromptStyle, SurfaceEnv, Theme};
+#[cfg(not(target_arch = "wasm32"))]
 use stencil_textbuf::encoding::{Encoding, Eol, Meta as TextMeta};
 
 use super::{
 	identity::{Hop, Identity, MAX_HOPS, Method},
 	wire::{DecodeError, PaneState, State},
 };
+#[cfg(not(target_arch = "wasm32"))]
 use crate::files::wire::{Disk, Meta};
 
 /// The first bytes of the previous state file format.
@@ -106,6 +108,7 @@ pub fn state_v7(bytes: &[u8]) -> Result<State, DecodeError> {
 /// # Errors
 /// [`DecodeError::Malformed`] when the bytes are not such a header, or name
 /// an encoding `encoding_rs` does not know.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn journal_meta_v1(header: &[u8]) -> Result<Meta, DecodeError> {
 	let mut d = Reader { buf: header, at: 0 };
 	let path = d.string()?;
@@ -134,6 +137,7 @@ pub fn journal_meta_v1(header: &[u8]) -> Result<Meta, DecodeError> {
 }
 
 /// The line endings of code `code`.
+#[cfg(not(target_arch = "wasm32"))]
 const fn eol_of(code: u8) -> Result<Eol, DecodeError> {
 	Ok(match code {
 		0 => Eol::Lf,

@@ -93,6 +93,7 @@ pub struct Gate {
 	/// The authorize URL of the sign-in being waited for.
 	url:       Option<String>,
 	/// The current sign-in's id (older sign-ins' results are ignored).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	flow:      u64,
 	/// What was rendered last.
 	shown:     Option<Shown>,

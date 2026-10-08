@@ -505,6 +505,10 @@ impl Terminal {
 	/// queued still. Never for remote terminals, nor on Windows, where the
 	/// pseudoconsole stays open until the terminal drops.
 	#[must_use]
+	#[cfg_attr(
+		target_arch = "wasm32",
+		expect(clippy::missing_const_for_fn, reason = "no local pseudoterminal on the web")
+	)]
 	pub fn output_closed(&self) -> bool {
 		match &self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
@@ -677,6 +681,10 @@ impl Terminal {
 	/// a program that stops mid-sequence for good is left to the host's
 	/// periodic checks. Never for a remote terminal.
 	#[must_use]
+	#[cfg_attr(
+		target_arch = "wasm32",
+		expect(clippy::missing_const_for_fn, reason = "no local pseudoterminal on the web")
+	)]
 	pub fn output_pending(&self) -> bool {
 		match &self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
@@ -860,6 +868,10 @@ impl Terminal {
 	/// end ([`Link::paste`]).
 	pub fn paste(&mut self, text: &str, flavors: Vec<(String, Vec<u8>)>) {
 		self.screen.prompt_bar_keys(b"");
+		#[cfg_attr(
+			target_arch = "wasm32",
+			expect(irrefutable_let_patterns, reason = "every terminal is remote on the web")
+		)]
 		if let Backend::Remote(link) = &mut self.backend {
 			self.screen.scroll_display(i32::MIN);
 			link.paste(text, flavors);
@@ -1289,11 +1301,12 @@ impl Terminal {
 	}
 
 	/// Without a Unix pseudoterminal there are no termios signals to send:
-	/// ConPTY turns the interrupt character written to it into
+	/// `ConPTY` turns the interrupt character written to it into
 	/// `CTRL_C_EVENT` for the console's processes itself, and a remote
 	/// program's pseudoterminal does its own.
 	#[cfg(not(unix))]
-	fn signal_for_key(&self, _byte: u8) -> bool {
+	#[expect(clippy::unused_self, reason = "the Unix version asks the pseudoterminal")]
+	const fn signal_for_key(&self, _byte: u8) -> bool {
 		false
 	}
 

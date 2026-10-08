@@ -268,8 +268,7 @@ fn parse_range(header: &str, size: u64) -> Range {
 fn mime(name: &str) -> &'static str {
 	let ext = name
 		.rsplit_once('.')
-		.map(|(_, e)| e.to_ascii_lowercase())
-		.unwrap_or_default();
+		.map_or_default(|(_, e)| e.to_ascii_lowercase());
 	match ext.as_str() {
 		"pdf" => "application/pdf",
 		"mp4" | "m4v" => "video/mp4",

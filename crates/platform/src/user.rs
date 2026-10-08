@@ -272,7 +272,7 @@ fn local_host_name() -> Option<String> {
 
 /// No system name stands in for a host name that is not a DNS name.
 #[cfg(not(target_os = "macos"))]
-fn local_host_name() -> Option<String> {
+const fn local_host_name() -> Option<String> {
 	None
 }
 

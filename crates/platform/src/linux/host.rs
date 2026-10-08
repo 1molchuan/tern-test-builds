@@ -510,7 +510,7 @@ impl Host {
 
 	/// Drags `data` out of the window, starting from the pointer press or
 	/// pressed move being handled (otherwise
-	/// [`Event::DragEnded`](crate::Event::DragEnded)`(None)` follows at
+	/// [`Event::DragEnded`](crate::Event::DragEnded) with `None` follows at
 	/// once): `image` follows the pointer, held at its point; `allowed` is
 	/// what targets may do. Starts after the callback returns; the drag
 	/// takes the pointer (the compositor's on Wayland, an XDND grab on

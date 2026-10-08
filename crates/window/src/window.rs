@@ -355,6 +355,7 @@ fn page_wake(proxy: stencil_platform::Proxy) -> crate::Wake {
 	struct PageProxy(stencil_platform::Proxy);
 	// SAFETY: wasm32-unknown-unknown (no `atomics`) runs the page on one
 	// thread, so the proxy never reaches another.
+	#[expect(clippy::non_send_fields_in_send_ty, reason = "see the safety comment")]
 	unsafe impl Send for PageProxy {}
 	// SAFETY: as above: there is no second thread to share it with.
 	unsafe impl Sync for PageProxy {}

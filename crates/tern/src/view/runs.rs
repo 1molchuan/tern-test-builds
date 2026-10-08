@@ -109,6 +109,10 @@ pub fn start(app: &mut Tern, pane: u64, surface: SurfaceId, id: RunId, shell: Sh
 }
 
 /// Interrupts run `id` of surface `surface` of pane `pane` (Stop).
+#[cfg_attr(
+	not(all(unix, not(target_os = "ios"))),
+	expect(clippy::missing_const_for_fn, reason = "only a Unix desktop runs code blocks")
+)]
 pub fn stop(app: &mut Tern, pane: u64, surface: SurfaceId, id: RunId) {
 	#[cfg(all(unix, not(target_os = "ios")))]
 	if let Some(job) = app.runs.jobs.iter().find(|job| job.is(pane, surface, id)) {
@@ -120,6 +124,10 @@ pub fn stop(app: &mut Tern, pane: u64, surface: SurfaceId, id: RunId) {
 
 /// Ends run `id` of surface `surface` of pane `pane`, whose code block is
 /// gone: it is killed and reports nothing more.
+#[cfg_attr(
+	not(all(unix, not(target_os = "ios"))),
+	expect(clippy::missing_const_for_fn, reason = "only a Unix desktop runs code blocks")
+)]
 pub fn forget(app: &mut Tern, pane: u64, surface: SurfaceId, id: RunId) {
 	#[cfg(all(unix, not(target_os = "ios")))]
 	app.runs.jobs.retain(|job| !job.is(pane, surface, id));
@@ -132,6 +140,10 @@ pub fn forget(app: &mut Tern, pane: u64, surface: SurfaceId, id: RunId) {
 /// One [`Ran::Output`] per run since the last poll, then its end. Runs that
 /// ended go, and so do those whose pane or surface view is gone (killing
 /// them). True when a view was shown anything: the pane views sync again.
+#[cfg_attr(
+	not(all(unix, not(target_os = "ios"))),
+	expect(clippy::missing_const_for_fn, reason = "only a Unix desktop runs code blocks")
+)]
 pub fn poll(app: &mut Tern) -> bool {
 	#[cfg(all(unix, not(target_os = "ios")))]
 	{

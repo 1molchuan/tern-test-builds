@@ -288,8 +288,7 @@ impl Keyboard {
 					.then(|| conventions::function_key_characters(sym - keysyms::F1 + 1))
 					.flatten()
 			})
-			.map(String::from)
-			.unwrap_or_default()
+			.map_or_default(String::from)
 	}
 
 	/// The text evdev key `code` types into a field, through compose

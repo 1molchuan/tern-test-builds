@@ -2688,6 +2688,7 @@ mod tests {
 	#[test]
 	fn a_window_updates_a_users_service_over_its_link_from_the_build_index() {
 		use sha2::Digest as _;
+		use stencil_encoding::hex;
 
 		use super::super::{
 			HostSpec, KnownHosts,
@@ -2699,7 +2700,7 @@ mod tests {
 		let dir = tempfile::tempdir().expect("tmp");
 		// The build index, and the installation the service runs from.
 		let (name, bytes, install) = index::package(dir.path(), "new");
-		let sha = updates::hex(&sha2::Sha256::digest(&bytes));
+		let sha = hex::encode(&sha2::Sha256::digest(&bytes));
 		let (base, downloads) = index::serve(&name, bytes, &sha);
 		// The service: a user's own, letting one key in.
 		let host = tls::HostKey::load_or_create(&dir.path().join("state")).expect("host key");

@@ -49,7 +49,7 @@ fn answer(kind: &Kind) -> DialogResult {
 	let tool = Tool::find();
 	match kind {
 		Kind::Open(dialog) => {
-			let files = tool.map(|t| t.open(dialog)).unwrap_or_default();
+			let files = tool.map_or_default(|t| t.open(dialog));
 			DialogResult::Open { files, blobs: Vec::new() }
 		},
 		Kind::Save(dialog) => DialogResult::Save(tool.and_then(|t| t.save(dialog))),
@@ -153,8 +153,7 @@ impl Tool {
 		let start = dialog
 			.directory
 			.as_ref()
-			.map(|dir| format!("{}/", dir.display()))
-			.unwrap_or_default();
+			.map_or_default(|dir| format!("{}/", dir.display()));
 		let args = match self {
 			Self::Zenity => {
 				let mut args = vec![String::from("--file-selection"), String::from("--separator=\n")];
@@ -217,8 +216,7 @@ impl Tool {
 		let dir = dialog
 			.directory
 			.as_ref()
-			.map(|dir| dir.display().to_string())
-			.unwrap_or_else(|| String::from("."));
+			.map_or_else(|| String::from("."), |dir| dir.display().to_string());
 		let start = format!("{dir}/{}", dialog.name.as_deref().unwrap_or_default());
 		let args = match self {
 			Self::Zenity => {

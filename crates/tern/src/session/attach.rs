@@ -494,24 +494,21 @@ impl Session {
 	/// in place ([`client::upgrades_in_place`](crate::daemon::client::upgrades_in_place)),
 	/// and on macOS the restart does not move it under Tern's launch agent
 	/// (`Client::moves_to_agent`, which asks launchd).
-	#[cfg(not(target_arch = "wasm32"))]
-	#[cfg_attr(
-		not(target_os = "macos"),
-		expect(clippy::missing_const_for_fn, reason = "macOS asks launchd")
-	)]
+	#[cfg(target_os = "macos")]
 	pub fn daemon_restart_keeps_programs(&self) -> bool {
-		if !crate::daemon::client::upgrades_in_place(self.daemon_version) {
-			return false;
-		}
-		#[cfg(target_os = "macos")]
-		if self
-			.host(LOCAL)
-			.and_then(|h| h.client.as_ref())
-			.is_some_and(Client::moves_to_agent)
-		{
-			return false;
-		}
-		true
+		crate::daemon::client::upgrades_in_place(self.daemon_version)
+			&& !self
+				.host(LOCAL)
+				.and_then(|h| h.client.as_ref())
+				.is_some_and(Client::moves_to_agent)
+	}
+
+	/// Whether restarting this machine's attached daemon
+	/// ([`Session::restart_daemon`]) keeps its programs running: it upgrades
+	/// in place ([`client::upgrades_in_place`](crate::daemon::client::upgrades_in_place)).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
+	pub const fn daemon_restart_keeps_programs(&self) -> bool {
+		crate::daemon::client::upgrades_in_place(self.daemon_version)
 	}
 
 	/// Restarts this machine's attached daemon as this build's
@@ -678,6 +675,10 @@ impl Session {
 			None => Adopt::Join,
 		};
 		match saved {
+			#[cfg_attr(
+				target_arch = "wasm32",
+				expect(unused_mut, reason = "only a native window takes the shown hosts out")
+			)]
 			Some(mut structure) => {
 				if host == LOCAL && !rejoin {
 					// Only a native window reconnects the remote hosts it

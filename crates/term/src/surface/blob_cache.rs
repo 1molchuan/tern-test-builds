@@ -12,7 +12,7 @@
 //! Files are written off the parsing thread, atomically (temp file, rename),
 //! and verified against their name when read; [`prune`] bounds the folder.
 
-use std::{fs, io::Write as _, path::Path, sync::Arc, time::SystemTime};
+use std::{fs, path::Path, sync::Arc, time::SystemTime};
 
 use stencil_image::Format;
 
@@ -59,9 +59,7 @@ fn write(dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 	let _span = tracing::debug_span!("blob_save", bytes = bytes.len()).entered();
 	fs::create_dir_all(dir)?;
 	let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-	let mut file = fs::File::create(&tmp)?;
-	file.write_all(bytes)?;
-	drop(file);
+	fs::write(&tmp, bytes)?;
 	fs::rename(&tmp, path).inspect_err(|_| {
 		let _ = fs::remove_file(&tmp);
 	})

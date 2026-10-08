@@ -212,6 +212,7 @@ impl Key {
 	];
 
 	/// Whether `crate::view::sqlite::browse::columns` runs it.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub const fn is_columns(self) -> bool {
 		match self {
 			Self::Refresh

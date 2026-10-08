@@ -1,20 +1,25 @@
-//! Model-level board operations shared by Carly and window plugins.
+//! Model-level board operations shared by Carly and window plugins (the
+//! web client has neither: only the model generations are kept there).
 
-use std::{
-	path::{Path, PathBuf},
-	sync::atomic::{AtomicU64, Ordering},
-};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
+#[cfg(not(target_arch = "wasm32"))]
 use stencil_board::{Board, CardId, Date, Meta};
 
+#[cfg(not(target_arch = "wasm32"))]
 use super::{Phase, io, ops};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{
 	session::Pane,
 	view::{Tern, read::Caps},
 };
 
 /// One closed file's model, retained while its disk text is unchanged.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Closed {
 	board: Board,
 	disk:  Option<String>,
@@ -28,11 +33,13 @@ pub(super) fn epoch() -> u64 {
 }
 
 /// A board card or lane reference includes its file and model generation.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn reference(path: &Path, epoch: u64, id: u64) -> Value {
 	json!(serde_json::to_string(&(path, epoch, id)).expect("board reference"))
 }
 
 /// Decodes a card or lane reference returned by this API.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn decode(value: &Value) -> Result<(PathBuf, u64, u64), String> {
 	let text = value
 		.as_str()
@@ -41,6 +48,7 @@ pub fn decode(value: &Value) -> Result<(PathBuf, u64, u64), String> {
 }
 
 /// The mounted block showing this path, including an unfocused board.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn pane(app: &Tern, path: &Path) -> Option<u64> {
 	app.session
 		.panes
@@ -50,6 +58,7 @@ pub fn pane(app: &Tern, path: &Path) -> Option<u64> {
 }
 
 /// Uses the mounted model and its normal history, autosave and rendering path.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<Value, String> {
 	let path = app
 		.session
@@ -79,6 +88,7 @@ pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<Value,
 }
 
 /// Reads or edits a closed board through the engine and the atomic file writer.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn closed(
 	files: &mut std::collections::HashMap<PathBuf, Closed>,
 	path: &Path,
@@ -140,6 +150,7 @@ pub fn closed(
 }
 
 /// Adds addressable references to the common board reader's result.
+#[cfg(not(target_arch = "wasm32"))]
 fn references(mut value: Value, path: &Path, epoch: u64) -> Value {
 	if let Some(lanes) = value["lanes"].as_array_mut() {
 		for lane in lanes {
@@ -155,6 +166,7 @@ fn references(mut value: Value, path: &Path, epoch: u64) -> Value {
 }
 
 /// Resolves a lane by exact title or an opaque id, rejecting ambiguous titles.
+#[cfg(not(target_arch = "wasm32"))]
 fn lane(board: &Board, path: &Path, epoch: u64, spec: &Value) -> Result<usize, String> {
 	if let Ok((owner, generation, id)) = decode(spec) {
 		if owner != path || generation != epoch {
@@ -182,6 +194,7 @@ fn lane(board: &Board, path: &Path, epoch: u64, spec: &Value) -> Result<usize, S
 }
 
 /// Applies one validated operation without UI mechanics or partial edits.
+#[cfg(not(target_arch = "wasm32"))]
 fn apply(
 	board: &mut Board,
 	path: &Path,
@@ -261,6 +274,7 @@ fn apply(
 }
 
 /// A nonempty single-line title.
+#[cfg(not(target_arch = "wasm32"))]
 fn title<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
 	args[key]
 		.as_str()
@@ -269,6 +283,7 @@ fn title<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
 }
 
 /// Optional insertion position, one-based and counted without the moved card.
+#[cfg(not(target_arch = "wasm32"))]
 fn position(args: &Value) -> Result<Option<usize>, String> {
 	args
 		.get("position")
@@ -282,6 +297,7 @@ fn position(args: &Value) -> Result<Option<usize>, String> {
 }
 
 /// Replaces only supplied metadata; false clears the due date.
+#[cfg(not(target_arch = "wasm32"))]
 fn metadata(text: &str, args: &Value) -> Result<String, String> {
 	let tags = args
 		.get("tags")
@@ -323,6 +339,7 @@ fn metadata(text: &str, args: &Value) -> Result<String, String> {
 }
 
 /// New-card subtasks as text strings or {text, done} records.
+#[cfg(not(target_arch = "wasm32"))]
 fn subtasks(args: &Value) -> Result<Option<String>, String> {
 	args
 		.get("subtasks")
@@ -351,7 +368,7 @@ fn subtasks(args: &Value) -> Result<Option<String>, String> {
 		.transpose()
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
 	use super::*;
 

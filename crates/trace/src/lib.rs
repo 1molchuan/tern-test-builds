@@ -115,6 +115,7 @@ pub mod ring;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::image_base;
+#[cfg(not(target_arch = "wasm32"))]
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::filter::Targets;
 

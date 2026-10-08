@@ -80,6 +80,7 @@ struct Shared {
 	timers:   crossbeam_channel::Sender<(Instant, Timer)>,
 	wake:     Box<dyn Fn() + Send + Sync>,
 	settle:   Duration,
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	throttle: Duration,
 	/// The OS watch of segments' files (none where the platform has none).
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -190,8 +191,10 @@ struct SegState {
 	/// Its `every` timer's generation (0: none).
 	timer:     u64,
 	/// When a file change last recomputed it.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	file_at:   Option<Instant>,
 	/// A throttled file change waits for this timer generation (0: none).
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	throttled: u64,
 }
 
@@ -203,6 +206,7 @@ enum Timer {
 	/// The settle time of a directory change ends.
 	Release { pane: u64, epoch: u64 },
 	/// A throttled file change is due.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	Throttled { pane: u64, seg: usize, epoch: u64 },
 }
 
@@ -218,6 +222,10 @@ impl Engine {
 		catalog: Vec<&'static dyn Segment>,
 		wake: impl Fn() + Send + Sync + 'static,
 		settle: Duration,
+		#[cfg_attr(
+			not(any(target_os = "macos", target_os = "linux", windows)),
+			expect(unused_variables, reason = "file changes are throttled only where watched")
+		)]
 		throttle: Duration,
 	) -> Self {
 		let watches: Vec<Watch> = catalog.iter().map(|s| s.watch()).collect();
@@ -244,6 +252,7 @@ impl Engine {
 			timers,
 			wake: Box::new(wake),
 			settle,
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			throttle,
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			files: {
@@ -651,6 +660,14 @@ impl Shared {
 	}
 
 	/// Stops watching `paths`.
+	#[cfg_attr(
+		not(any(target_os = "macos", target_os = "linux", windows)),
+		expect(
+			clippy::unused_self,
+			clippy::missing_const_for_fn,
+			reason = "no file watch to update here"
+		)
+	)]
 	fn unwatch(&self, paths: &[PathBuf]) {
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 		if let Some(files) = &self.files {
@@ -756,6 +773,7 @@ impl Shared {
 					wake = p.dirty && !std::mem::replace(&mut st.woken, true);
 				}
 			},
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			Timer::Throttled { pane, seg, epoch } => {
 				let Some(s) = st.panes.get_mut(&pane).and_then(|p| p.segs.get_mut(&seg)) else {
 					return;

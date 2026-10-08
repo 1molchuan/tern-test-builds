@@ -13,6 +13,8 @@ struct Fixture {
 	tmp:   tempfile::TempDir,
 	dir:   PathBuf,
 	vm:    Vm,
+	/// Read only by the process test, which runs `sh` (Unix).
+	#[cfg(unix)]
 	wakes: Arc<AtomicUsize>,
 }
 
@@ -53,7 +55,13 @@ fn fixture_profile(files: &[(&str, &str)], profile: Profile) -> Fixture {
 		}),
 	})
 	.unwrap();
-	Fixture { tmp, dir, vm, wakes }
+	Fixture {
+		tmp,
+		dir,
+		vm,
+		#[cfg(unix)]
+		wakes,
+	}
 }
 
 fn eval<R: mlua::FromLuaMulti>(vm: &Vm, code: &str) -> Result<R, Failure> {

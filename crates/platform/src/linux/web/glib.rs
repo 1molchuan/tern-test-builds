@@ -375,8 +375,8 @@ pub unsafe fn take_text(glib: &Glib, ptr: *mut c_char) -> Option<String> {
 /// # Safety
 /// `ptr` is null or NUL-terminated.
 pub unsafe fn text(ptr: *const c_char) -> Option<String> {
-	// SAFETY: per the caller.
 	(!ptr.is_null()).then(|| {
+		// SAFETY: per the caller.
 		unsafe { CStr::from_ptr(ptr) }
 			.to_string_lossy()
 			.into_owned()

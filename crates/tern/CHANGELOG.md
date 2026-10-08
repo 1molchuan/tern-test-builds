@@ -14,51 +14,43 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Breaking Changes
 
-- Plugins: `cx.canvas:open` and `cx.canvas:set` raise on a field they don't take, and `set` on an empty change, instead of ignoring them
+- Plugins: `cx.canvas:open` and `cx.canvas:set` raise an error on a field they don't take, and `set` on an empty change, instead of ignoring them
 
 ### Added
 
-- **Whiteboard layout**: Carly lines canvas diagrams up in rows, columns and grids with even gaps and says when an arrow joins shapes that touch; plugins can open, read and edit canvas blocks the same way with `cx.whiteboard` (desktop)
-- Plugins: a block can opt into native editing with `features = { "edit", "undo" }` in its definition, so a click places the caret and a drag selects in its text fields
-- Terminal programs can ask for xterm's modifyOtherKeys, so with tmux's `extended-keys` on, Shift+Enter and Ctrl+Enter reach apps inside tmux as their own keys instead of a plain Enter
-- Added clawdi feature flag; CI builds no longer include the desktop pet and hide its palette command
+- **Whiteboard layout**: Carly lines up canvas diagrams in rows, columns and grids with even gaps; plugins can open, read and edit canvas blocks the same way with `cx.whiteboard`
+- Shift+Enter and Ctrl+Enter reach programs inside tmux as their own keys instead of a plain Enter when tmux's `extended-keys` is on (xterm's modifyOtherKeys)
+- Plugins: a block can opt into native text editing with `features = { "edit", "undo" }` in its definition, so a click places the caret and a drag selects in its text fields
 
 ### Changed
 
-- Rail layout: the account button shows your Stencil name beside your picture, and the bell reads Inbox, with its count and shortcut (⇧⌘I)
+- Rail layout: the account button shows your Stencil name beside your picture, and the bell is labeled Inbox, with its count and shortcut (⇧⌘I; Ctrl+Shift+I on PCs)
+- macOS: holding a key in a terminal program, such as j in Neovim, stutters less while the Mac is busy
+- Linux (Wayland): trackpad scrolling uses less CPU and keeps up better on touchpads that report faster than the display refreshes
 
 ### Fixed
 
-- omp: pasting a screenshot or a copied image attaches it, also in session-daemon and remote panes
-- Pasting files into a terminal pane types their quoted paths instead of their names, and in omp they become attachments, as when dropped
-- omp: with native composer editing, Ctrl+V on Windows and Linux pastes over the selected text in the composer instead of beside it
-- Shift+Insert pastes and Ctrl+Insert copies on Windows and Linux, and `shift+insert` in `keybinds` in `settings.json` is no longer dropped
-- Turning Settings › Terminal › Native command output off or on now switches the command blocks already on screen, except ones you switched yourself
-- The raw output of native command blocks (and other inline terminal output) selects with the mouse like the terminal: drag, double-click a word, triple-click a line, then copy as usual
-- Plugin blocks: images published while their pane was hidden, in another tab or before a restart now show when the pane comes back instead of staying on "The image data has not arrived"
-- omp's agent hub shows running agents' time as a ticking duration (such as 8m16s) instead of a number like 496k
-- omp: the expanded todo list no longer covers the running agents and jobs pills
-- The palette finds What's new: release notes when you search for "changelog"
-- Copy on code blocks in Carly's answers and in notebook markdown copies the code again instead of saying Copied and copying nothing, and clicking a Mermaid diagram there opens it large
-- Parked panes: parking many panes no longer buries the screen in cards or keeps the GPU busy; the pile shows the six newest cards and a +N count that opens the rest
-- Pinching over a browser block's page zooms just that page instead of all of Tern, and the block keeps its zoom after a restart
-- Plugins: `tern.d.luau` loads in luau-lsp again instead of leaving every `tern` member unknown
-- Windows: plugins and Carly running commands, and installing a plugin from git, no longer open a console window or Windows Terminal tab per command
-- Scrolling through long native command output, such as `ls -l` in a big folder, no longer jumps back and forth and flickers
-- Switching to Tern from another window no longer scrolls a terminal you scrolled back to the bottom (Windows, and programs that ask for focus reports elsewhere)
-- macOS: holding a key in a terminal program, such as j in Neovim, stutters less while the Mac is busy
-- Linux (Wayland): trackpad scrolling uses less CPU and keeps up better with touchpads that report faster than the display refreshes
-- Windows: Vietnamese input methods such as UniKey and EVKey no longer drop or mix up letters (trò chuyện coming out as trò chunện)
-- macOS: with three-finger drag on, selecting text or dragging a tab no longer slides the window's content to another tab or opens the tab peek
-- The native prompt shows `~` for Linux shells reached over ssh from Windows, instead of the full home path
-- `tern remote setup` no longer fails on hosts where `~/.ssh/authorized_keys` can't be written: it recognizes your key under another comment or options, and otherwise warns and carries on
 - Tern no longer quits at launch on Macs that run a newer macOS through OpenCore Legacy Patcher, such as a 2015 MacBook Pro on macOS 15
-- Windows PowerShell 5.1 no longer prints a parse error when a pane opens, and gets its prompt marks, working directory and titles back
-- Hiding or showing the sidebar (⌘B, resting the pointer on its edge) no longer freezes Tern for a second or more in windows with a lot of content
-- ⌥ chords such as ⌥⌫ no longer slide a hidden sidebar out over the terminal; holding ⌥ alone for a moment still brings it out with the tab numbers
-- Carly no longer reads a canvas block as smaller than you see it and places shapes outside your view
-- Carly's canvas tools no longer fail on Gemini models with an HTTP 400 "invalid JSON schema" error, and on Cloud Code Assist and Antigravity models she can now attach arrows to free points and draw lines
-- Mermaid sequence diagrams no longer show only their source when a participant is named like a Mermaid keyword, such as `Box`, `Note` or `End User`
+- Windows PowerShell 5.1 panes open without a parse error, and Tern tracks their commands, working directory and titles again
+- Pasting a screenshot or copied image into omp attaches it, and pasting copied files types their quoted paths instead of their names (in omp they attach, as when dropped)
+- Windows and Linux: Shift+Insert pastes and Ctrl+Insert copies (`keybinds` in `settings.json` accept them too), and Ctrl+V in omp's composer replaces the selected text instead of pasting beside it
+- Native command blocks: turning Settings › Terminal › Native command output off or on switches those already on screen, except ones you switched yourself, and long output such as `ls -l` in a big folder scrolls without jumping back and forth
+- Raw command output, and other terminal output inside blocks, selects with the mouse like the terminal: drag, double-click a word, triple-click a line
+- Switching back to Tern or between panes no longer scrolls a terminal you scrolled back to the bottom (Windows, and some programs elsewhere)
+- Sidebar: showing or hiding it no longer freezes Tern for a second or more in busy windows, and ⌥ chords such as ⌥⌫ no longer slide a hidden sidebar out; holding ⌥ alone still does
+- Parked panes: parking many panes no longer buries the screen in cards or keeps the GPU busy; the pile shows the six newest and a +N count that opens the rest
+- Browser blocks: pinching over a page zooms just that page instead of all of Tern, and the block keeps its zoom after a restart
+- omp: the agent hub shows running agents' time as a ticking duration (such as 8m16s) instead of a number like 496k, and the expanded todo list no longer covers the agents and jobs pills
+- Carly's answers and notebook markdown: Copy on a code block copies the code again instead of only saying Copied, and clicking a Mermaid diagram opens it large
+- Carly on canvases: shapes no longer land outside your view, Gemini models no longer fail with HTTP 400 "invalid JSON schema", and Cloud Code Assist and Antigravity models can attach arrows to free points and draw lines
+- Mermaid sequence diagrams no longer show only their source when a participant is named like a keyword, such as `Box`, `Note` or `End User`
+- The palette finds What's new: release notes when you search for "changelog"
+- Plugins: `tern.d.luau` loads in luau-lsp again instead of leaving every `tern` member unknown, and block images published while the pane was hidden or before a restart show instead of "The image data has not arrived"
+- `tern remote setup` no longer stops on hosts where it can't write `~/.ssh/authorized_keys`: it finds your key under another comment or options, and otherwise asks you to add it and carries on
+- Windows: commands run by plugins and Carly, and installing a plugin from git, no longer open a console window or Windows Terminal tab each
+- Windows: Vietnamese input methods such as UniKey and EVKey no longer drop or mix up letters (trò chuyện coming out as trò chunện)
+- Windows: the native prompt shows `~` instead of the full home path in WSL and ssh shells
+- macOS: with three-finger drag on, selecting text or dragging a tab no longer slides to another tab or opens the tab peek
 
 ## 0.6.2
 

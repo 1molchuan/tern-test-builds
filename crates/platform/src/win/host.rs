@@ -745,7 +745,7 @@ impl Host {
 		_call: u64,
 		_op: crate::WebCall,
 	) -> Option<Result<crate::WebAnswer, String>> {
-		crate::webcall::unsupported()
+		Some(crate::webcall::unsupported())
 	}
 
 	/// Shows or hides web view `id`; hiding it gives focus back to the

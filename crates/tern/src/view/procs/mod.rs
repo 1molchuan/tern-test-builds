@@ -144,6 +144,10 @@ impl Procs {
 		let wake = self.wake.clone();
 		let feed = self.feeds.entry(hosts::LOCAL).or_default();
 		if !matches!(feed.source, Source::Here(_)) {
+			#[cfg_attr(
+				any(target_arch = "wasm32", target_os = "ios"),
+				expect(clippy::default_constructed_unit_structs, reason = "the stand-in sampler")
+			)]
 			let mut live = live::Live::default();
 			if let Some(wake) = wake {
 				live.set_wake(wake);
@@ -338,20 +342,25 @@ mod live {
 	#[derive(Default)]
 	pub struct Live;
 
+	#[expect(
+		clippy::unused_self,
+		clippy::needless_pass_by_ref_mut,
+		reason = "the desktop sampler's signatures"
+	)]
 	impl Live {
 		/// Nothing samples here.
 		pub fn set_wake(&mut self, _wake: Wake) {}
 
 		/// Nothing samples here.
-		pub fn run(&mut self, _on: bool, _interval: Duration) {}
+		pub const fn run(&mut self, _on: bool, _interval: Duration) {}
 
 		/// Never a snapshot.
-		pub fn latest(&self) -> Option<Arc<Snapshot>> {
+		pub const fn latest(&self) -> Option<Arc<Snapshot>> {
 			None
 		}
 
 		/// Nothing samples here.
-		pub fn refresh(&self) {}
+		pub const fn refresh(&self) {}
 	}
 
 	/// This platform signals nothing.

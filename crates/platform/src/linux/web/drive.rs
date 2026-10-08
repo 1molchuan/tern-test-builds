@@ -36,6 +36,8 @@ use std::{
 	sync::LazyLock,
 };
 
+use stencil_encoding::hex;
+
 use super::{
 	Web, capture,
 	engine::{Buttons, Engine},
@@ -205,11 +207,9 @@ static TOKEN: LazyLock<String> = LazyLock::new(|| {
 			.as_nanos();
 		bytes = (time ^ u128::from(std::process::id())).to_le_bytes();
 	}
-	bytes.iter().fold(String::from("stencil_"), |mut token, b| {
-		use std::fmt::Write as _;
-		let _ = write!(token, "{b:02x}");
-		token
-	})
+	let mut token = String::from("stencil_");
+	hex::encode_into(&bytes, &mut token);
+	token
 });
 
 /// `text` as a JSON (and JavaScript) string literal.
@@ -1308,8 +1308,8 @@ impl Inner {
 					std::ptr::null_mut(),
 					callback,
 					data,
-				)
-			};
+				);
+			}
 		});
 	}
 

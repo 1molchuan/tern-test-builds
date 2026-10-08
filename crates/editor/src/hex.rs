@@ -43,6 +43,7 @@ use std::{
 	sync::Arc,
 };
 
+use stencil_encoding::hex;
 use stencil_ui::{
 	BeforeInput, EditCommand, EditContext, Event, EventKind, NodeId, PointerButton, Ui, WheelScroll,
 	css::{Length, Property, Value},
@@ -202,22 +203,14 @@ impl Pattern {
 		if q.is_empty() {
 			return None;
 		}
-		let hex: Option<Vec<u8>> = q
+		let as_hex: Option<Vec<u8>> = q
 			.split_whitespace()
-			.map(|tok| {
-				let tok = tok.strip_prefix("0x").unwrap_or(tok);
-				(tok.len() % 2 == 0 && tok.bytes().all(|b| b.is_ascii_hexdigit())).then(|| {
-					(0..tok.len())
-						.step_by(2)
-						.filter_map(|i| u8::from_str_radix(&tok[i..i + 2], 16).ok())
-						.collect::<Vec<u8>>()
-				})
-			})
+			.map(|tok| hex::decode(tok.strip_prefix("0x").unwrap_or(tok).as_bytes()))
 			.collect::<Option<Vec<Vec<u8>>>>()
 			.map(|parts| parts.concat());
 		// A lone word like `cafe` reads as text unless spaced like bytes.
 		let spaced = q.split_whitespace().count() > 1 || q.len() <= 2 || q.starts_with("0x");
-		match hex {
+		match as_hex {
 			Some(bytes) if spaced && !bytes.is_empty() => Some(Self { bytes, fold: false }),
 			_ => Some(Self { bytes: query.as_bytes().to_vec(), fold: !case }),
 		}

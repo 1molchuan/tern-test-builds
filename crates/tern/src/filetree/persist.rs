@@ -87,6 +87,10 @@ impl Store {
 	}
 
 	/// Loads the file on first use (never before the pane first shows).
+	#[cfg_attr(
+		target_arch = "wasm32",
+		expect(clippy::missing_const_for_fn, reason = "a browser tab has no file to load")
+	)]
 	fn load(&mut self) {
 		if self.loaded {
 			return;

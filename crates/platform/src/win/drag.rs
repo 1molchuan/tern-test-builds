@@ -383,8 +383,7 @@ impl IDropTarget_Impl for Target_Impl {
 		let over = Over { pos: client_point(&shared, pt), mods: modifiers(keys), allowed };
 		let kinds = data
 			.as_ref()
-			.map(|data| kinds(data, drag.formats))
-			.unwrap_or_default();
+			.map_or_default(|data| kinds(data, drag.formats));
 		drag.over.set(Some(over));
 		drag.answer.set(None);
 		tracing::debug!(files = kinds.files, text = kinds.text, urls = kinds.urls, "drag entered");

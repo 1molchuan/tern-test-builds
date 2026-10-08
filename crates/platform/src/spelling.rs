@@ -12,6 +12,13 @@
 //! Every function is thread-safe and blocking (it waits for the service):
 //! call it from a worker thread, not the UI thread. Ranges are UTF-8 byte
 //! ranges into the text passed, on character boundaries.
+#![cfg_attr(
+	target_os = "linux",
+	expect(
+		clippy::missing_const_for_fn,
+		reason = "the Linux backend is const stubs; the API stays non-const for the real backends"
+	)
+)]
 
 use std::ops::Range;
 

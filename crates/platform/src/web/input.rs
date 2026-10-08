@@ -238,6 +238,5 @@ pub fn characters(event: &KeyboardEvent, key: Key) -> String {
 				.and_then(|n| n.parse().ok())
 				.and_then(conventions::function_key_characters)
 		})
-		.map(String::from)
-		.unwrap_or_default()
+		.map_or_default(String::from)
 }

@@ -162,7 +162,9 @@ fn remaining(deadline: Instant) -> Option<Duration> {
 mod tests {
 	use super::*;
 
+	#[cfg(unix)]
 	const TIMEOUT: Duration = Duration::from_secs(3);
+	#[cfg(unix)]
 	const LIMIT: usize = 4 << 20;
 
 	#[cfg(unix)]

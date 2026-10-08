@@ -115,6 +115,13 @@ impl crate::Host {
 	/// [`HostError::Unsupported`] on backends without these patterns.
 	/// AppKit exposes neither a hardware-availability query nor a delivery
 	/// result: its acknowledgement means submitted, not physically delivered.
+	#[cfg_attr(
+		not(target_os = "macos"),
+		expect(
+			clippy::missing_const_for_fn,
+			reason = "the macOS body calls AppKit; one signature for every host"
+		)
+	)]
 	pub fn haptic(&mut self, feedback: HapticFeedback) -> Result<HapticOutcome, HostError> {
 		#[cfg(target_os = "macos")]
 		{

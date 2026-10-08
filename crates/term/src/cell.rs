@@ -1145,6 +1145,7 @@ impl Line {
 
 	/// [`Line::into_buffer`] with the buffer blanked already (so no cell may
 	/// be dirty): what the scrollback packer hands back.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) fn into_blank_buffer(self) -> (Vec<Cell>, usize) {
 		let (mut cells, dirty) = self.into_buffer();
 		cells[..dirty].fill(Cell::BLANK);

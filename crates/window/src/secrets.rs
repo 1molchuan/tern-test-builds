@@ -26,28 +26,29 @@
 //! and [`secrets`] called elsewhere gets the process's store (a window's,
 //! else an in-memory one).
 
-use std::{
-	cell::RefCell,
-	collections::BTreeMap,
-	sync::{Arc, LazyLock},
-};
+use std::cell::RefCell;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
-	fmt::Write as _,
+	collections::BTreeMap,
 	fs, io,
 	path::Path,
-	sync::{Once, OnceLock},
+	sync::{Arc, LazyLock, Once, OnceLock},
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 use parking_lot::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_encoding::hex;
 use stencil_platform::HostError;
 
 /// Marks what an unprotected store's [`Secrets::encrypt`] produced.
+#[cfg(not(target_arch = "wasm32"))]
 const MASK_MAGIC: &[u8] = b"stencil-masked:";
 /// What an unprotected store's [`Secrets::encrypt`] XORs bytes with (keeps
 /// plain text out of snapshots and files; not encryption).
+#[cfg(not(target_arch = "wasm32"))]
 const MASK: u8 = 0xa5;
 
 /// The process's store once a window chose it ([`use_window_store`]).
@@ -55,6 +56,7 @@ const MASK: u8 = 0xa5;
 static WINDOW: OnceLock<Secrets> = OnceLock::new();
 
 /// The process's in-memory store, when no window chose one.
+#[cfg(not(target_arch = "wasm32"))]
 static MEMORY: LazyLock<Secrets> = LazyLock::new(Secrets::memory);
 
 thread_local! {
@@ -77,7 +79,9 @@ enum Store {
 	/// These files alone (development builds).
 	#[cfg(not(target_arch = "wasm32"))]
 	Files(Files),
-	/// Accounts and their secrets in memory.
+	/// Accounts and their secrets in memory (headless sessions; the web has
+	/// only the system's).
+	#[cfg(not(target_arch = "wasm32"))]
 	Memory(Arc<Mutex<BTreeMap<String, Vec<u8>>>>),
 }
 
@@ -99,6 +103,7 @@ pub struct Secrets(Store);
 
 impl Secrets {
 	/// A fresh, empty in-memory store.
+	#[cfg(not(target_arch = "wasm32"))]
 	fn memory() -> Self {
 		Self(Store::Memory(Arc::default()))
 	}
@@ -126,6 +131,7 @@ impl Secrets {
 			Store::Fallback(files) => files.get_over(&Platform, account),
 			#[cfg(not(target_arch = "wasm32"))]
 			Store::Files(files) => files.get(account),
+			#[cfg(not(target_arch = "wasm32"))]
 			Store::Memory(map) => Ok(map.lock().get(account).cloned()),
 		}
 	}
@@ -142,6 +148,7 @@ impl Secrets {
 			Store::Fallback(files) => files.set_over(&Platform, account, secret),
 			#[cfg(not(target_arch = "wasm32"))]
 			Store::Files(files) => files.set(account, secret),
+			#[cfg(not(target_arch = "wasm32"))]
 			Store::Memory(map) => {
 				map.lock().insert(account.to_owned(), secret.to_owned());
 				Ok(())
@@ -160,6 +167,7 @@ impl Secrets {
 			Store::Fallback(files) => files.delete_over(&Platform, account),
 			#[cfg(not(target_arch = "wasm32"))]
 			Store::Files(files) => files.delete(account),
+			#[cfg(not(target_arch = "wasm32"))]
 			Store::Memory(map) => Ok(map.lock().remove(account).is_some()),
 		}
 	}
@@ -177,6 +185,7 @@ impl Secrets {
 			Store::Fallback(files) => Ok(files
 				.recover(stencil_platform::secrets::encrypt(Self::service(), plain))
 				.unwrap_or_else(|| mask(plain))),
+			#[cfg(not(target_arch = "wasm32"))]
 			_ => Ok(mask(plain)),
 		}
 	}
@@ -193,6 +202,7 @@ impl Secrets {
 			Store::Fallback(_) if !cipher.starts_with(MASK_MAGIC) => {
 				stencil_platform::secrets::decrypt(Self::service(), cipher)
 			},
+			#[cfg(not(target_arch = "wasm32"))]
 			_ => cipher
 				.strip_prefix(MASK_MAGIC)
 				.map(|masked| masked.iter().map(|b| b ^ MASK).collect())
@@ -202,6 +212,10 @@ impl Secrets {
 
 	/// The accounts with a secret, sorted, for a development or in-memory
 	/// store; `None` for a window's (the system's are never listed).
+	#[cfg_attr(
+		target_arch = "wasm32",
+		expect(clippy::missing_const_for_fn, reason = "the web has only the system store")
+	)]
 	pub fn accounts(&self) -> Option<Vec<String>> {
 		match &self.0 {
 			Store::Platform => None,
@@ -209,6 +223,7 @@ impl Secrets {
 			Store::Fallback(_) => None,
 			#[cfg(not(target_arch = "wasm32"))]
 			Store::Files(files) => Some(files.accounts()),
+			#[cfg(not(target_arch = "wasm32"))]
 			Store::Memory(map) => Some(map.lock().keys().cloned().collect()),
 		}
 	}
@@ -222,6 +237,7 @@ impl Secrets {
 }
 
 /// `plain` as an unprotected store's [`Secrets::encrypt`] keeps it.
+#[cfg(not(target_arch = "wasm32"))]
 fn mask(plain: &[u8]) -> Vec<u8> {
 	let mut cipher = MASK_MAGIC.to_vec();
 	cipher.extend(plain.iter().map(|b| b ^ MASK));
@@ -412,11 +428,7 @@ impl Files {
 /// hex.
 #[cfg(not(target_arch = "wasm32"))]
 fn file_name(account: &str) -> String {
-	let mut name = String::with_capacity(account.len() * 2);
-	for byte in account.bytes() {
-		let _ = write!(name, "{byte:02x}");
-	}
-	name
+	hex::encode(account.as_bytes())
 }
 
 /// The name of the mark of a deletion of `account` a [`Store::Fallback`]'s
@@ -430,14 +442,7 @@ fn deleted_name(account: &str) -> String {
 /// files.
 #[cfg(not(target_arch = "wasm32"))]
 fn account_name(name: &str) -> Option<String> {
-	if !name.len().is_multiple_of(2) {
-		return None;
-	}
-	let bytes = (0..name.len())
-		.step_by(2)
-		.map(|i| u8::from_str_radix(name.get(i..i + 2)?, 16).ok())
-		.collect::<Option<Vec<u8>>>()?;
-	String::from_utf8(bytes).ok()
+	String::from_utf8(hex::decode(name.as_bytes())?).ok()
 }
 
 /// `e` on `path` as a store failure.

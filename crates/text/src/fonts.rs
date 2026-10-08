@@ -477,7 +477,10 @@ pub struct FontInstance {
 	/// Face this instance draws from.
 	pub face:             FaceId,
 	/// User-space variation settings (`wght`, `opsz`).
-	#[cfg_attr(not(coretext), expect(dead_code, reason = "the portable backend reads `coords`"))]
+	#[cfg_attr(
+		all(not(coretext), not(test)),
+		expect(dead_code, reason = "the portable backend reads `coords`; only tests read it there")
+	)]
 	pub variations:       SmallVec<[(Tag, f32); 2]>,
 	/// harfrust instance (normalized coordinates, feature variations).
 	pub shaper:           ShaperInstance,

@@ -2,7 +2,6 @@
 //! demand under a content-hashed directory so every build runs its own copy.
 
 use std::{
-	fmt::Write as _,
 	fs, io,
 	path::{Path, PathBuf},
 	sync::LazyLock,
@@ -10,6 +9,7 @@ use std::{
 };
 
 use sha2::{Digest, Sha256};
+use stencil_encoding::hex;
 
 /// Package name (`python -m tern_kernel`).
 pub const PACKAGE: &str = "tern_kernel";
@@ -42,12 +42,7 @@ static HASH: LazyLock<String> = LazyLock::new(|| {
 		hasher.update(contents.as_bytes());
 		hasher.update([0]);
 	}
-	let digest = hasher.finalize();
-	let mut hex = String::with_capacity(32);
-	for byte in &digest[..16] {
-		let _ = write!(hex, "{byte:02x}");
-	}
-	hex
+	hex::encode(&hasher.finalize()[..16])
 });
 
 fn hash() -> &'static str {

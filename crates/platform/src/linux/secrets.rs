@@ -1,4 +1,4 @@
-//! Secure storage in the Secret Service (GNOME Keyring, KWallet) through
+//! Secure storage in the Secret Service (GNOME Keyring, `KWallet`) through
 //! libsecret's `secret-tool`: items with the attributes `service` and
 //! `account`, labeled with the service.
 //!
@@ -34,6 +34,7 @@ use aes_gcm::{
 	aead::{AeadInOut, inout::InOutBuf},
 };
 use parking_lot::Mutex;
+use stencil_encoding::hex;
 
 use crate::HostError;
 
@@ -163,7 +164,8 @@ pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, HostError> {
 		};
 	}
 	Ok(Some(match stored.strip_prefix(MARKER.as_bytes()) {
-		Some(hex) => decode_hex(hex).ok_or_else(|| {
+		// `secret-tool` may end what it prints with a newline.
+		Some(digits) => hex::decode(digits.trim_ascii()).ok_or_else(|| {
 			HostError::Failed(format!("the secret of {service}/{account} is corrupt"))
 		})?,
 		None => stored,
@@ -172,7 +174,8 @@ pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, HostError> {
 
 /// Stores `secret` for `service` + `account`, replacing any.
 pub fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), HostError> {
-	let text = format!("{MARKER}{}", encode_hex(secret));
+	let mut text = String::from(MARKER);
+	hex::encode_into(secret, &mut text);
 	let label = format!("--label={service}");
 	let (stored, _, error) = secret_tool(
 		&["store", &label, "service", service, "account", account],
@@ -255,40 +258,4 @@ pub fn decrypt(service: &str, cipher: &[u8]) -> Result<Vec<u8>, HostError> {
 		.decrypt_inout_detached(&nonce.into(), &[VERSION], buffer, &tag.into())
 		.map_err(|_| foreign())?;
 	Ok(plain)
-}
-
-/// Lowercase hex of `bytes`.
-fn encode_hex(bytes: &[u8]) -> String {
-	bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// The bytes of hex text (surrounding whitespace ignored).
-fn decode_hex(text: &[u8]) -> Option<Vec<u8>> {
-	let text = text.trim_ascii();
-	if text.len() % 2 != 0 {
-		return None;
-	}
-	text
-		.chunks_exact(2)
-		.map(|pair| {
-			let digit = |b: u8| char::from(b).to_digit(16);
-			Some((digit(pair[0])? * 16 + digit(pair[1])?) as u8)
-		})
-		.collect()
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn binary_secrets_survive_the_text_encoding() {
-		let secret = [0u8, 10, 255, b'\n', 128];
-		assert_eq!(
-			decode_hex(format!("{}\n", encode_hex(&secret)).as_bytes()),
-			Some(secret.to_vec())
-		);
-		assert_eq!(decode_hex(b"abc"), None, "odd length");
-		assert_eq!(decode_hex(b"zz"), None, "not hex");
-	}
 }

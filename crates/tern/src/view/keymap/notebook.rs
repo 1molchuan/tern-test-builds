@@ -47,6 +47,7 @@
 use crate::session::notebook::Sheet;
 
 /// Where a chord's keys apply in the focused notebook block.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
 	/// Command mode: cells selected, no editor focused.
@@ -74,6 +75,7 @@ impl Twice {
 	pub const ALL: [Self; 3] = [Self::Delete, Self::Interrupt, Self::Restart];
 
 	/// The chord a double press runs.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub const fn chord(self) -> Chord {
 		match self {
 			Self::Delete => Chord::Delete,
@@ -540,6 +542,7 @@ impl Chord {
 
 	/// Where its keys apply ([`Mode`]); the palette and menus run any chord
 	/// in either mode.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub const fn mode(self) -> Mode {
 		match self {
 			Self::Edit

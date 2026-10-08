@@ -236,7 +236,10 @@ fn channel(block: [u8; 8], signed: bool) -> [u8; 16] {
 
 /// Decodes a BC1 block; `alpha` makes the 3-color mode's fourth color
 /// transparent black rather than opaque black.
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "the shared block decoder signature")]
+#[cfg_attr(
+	target_pointer_width = "64",
+	expect(clippy::trivially_copy_pass_by_ref, reason = "the shared block decoder signature")
+)]
 pub fn bc1(block: &[u8; 8], alpha: bool, out: &mut [Rgba8; 16]) {
 	color(*block, false, alpha, out);
 }
@@ -261,7 +264,10 @@ pub fn bc3(block: &[u8; 16], out: &mut [Rgba8; 16]) {
 }
 
 /// Decodes a BC4 block into `(r, 0, 0, 255)` texels.
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "the shared block decoder signature")]
+#[cfg_attr(
+	target_pointer_width = "64",
+	expect(clippy::trivially_copy_pass_by_ref, reason = "the shared block decoder signature")
+)]
 pub fn bc4(block: &[u8; 8], signed: bool, out: &mut [Rgba8; 16]) {
 	for (texel, r) in out.iter_mut().zip(channel(*block, signed)) {
 		*texel = Rgba8([r, 0, 0, 255]);

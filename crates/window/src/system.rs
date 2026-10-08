@@ -504,6 +504,10 @@ impl System {
 	/// Headless, it opens the companion `devtools` as the scenario's
 	/// `devtools` does; windows without a devtools window (Windows, iOS) log
 	/// why.
+	#[cfg_attr(
+		target_arch = "wasm32",
+		expect(clippy::missing_const_for_fn, reason = "native windows record the request")
+	)]
 	pub fn toggle_devtools(&mut self) {
 		#[cfg(not(target_arch = "wasm32"))]
 		self.record(json!({ "op": "devtools" }));

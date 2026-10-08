@@ -311,16 +311,15 @@ fn alone(app: &Tern) -> bool {
 /// On the desktop, attached to this machine's daemon of this build (it keeps
 /// the windows' sessions apart; an older build's may not read the new window's
 /// hello), past the gate.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn can_open(app: &Tern) -> bool {
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	{
-		app.session.attached() && !app.session.daemon_outdated() && !super::gate::is_shown(app)
-	}
-	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-	{
-		let _ = app;
-		false
-	}
+	app.session.attached() && !app.session.daemon_outdated() && !super::gate::is_shown(app)
+}
+
+/// Whether window `app` can open another: never in a browser tab or on iOS.
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+pub const fn can_open(_: &Tern) -> bool {
+	false
 }
 
 /// New Window (⌘N): [`sync`] opens it, or a toast says why it can't.
@@ -348,6 +347,7 @@ fn refuse(app: &mut Tern) {
 }
 
 /// The lowest window key from 2 up that `taken` lacks.
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 fn lowest_free(taken: &BTreeSet<String>) -> String {
 	let mut n = 2u64;
 	loop {

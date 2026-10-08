@@ -143,7 +143,7 @@ fn procargs(pid: u32) -> Option<(Vec<String>, Vec<String>)> {
 /// A `KERN_PROCARGS2` answer's arguments and environment: the argument
 /// count, the executable path, the NULs padding it, the arguments, then
 /// the environment up to an empty string, each NUL-terminated.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 fn split_procargs(buf: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
 	let argc = usize::try_from(i32::from_ne_bytes(buf.get(..4)?.try_into().ok()?)).ok()?;
 	let rest = &buf[4..];
@@ -330,7 +330,7 @@ pub(super) fn name(pid: u32) -> Option<String> {
 
 /// Elsewhere the arguments are not read.
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub(super) fn argv(_pid: u32) -> Option<Vec<String>> {
+pub(super) const fn argv(_pid: u32) -> Option<Vec<String>> {
 	None
 }
 

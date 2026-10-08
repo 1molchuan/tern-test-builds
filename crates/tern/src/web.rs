@@ -1,7 +1,9 @@
-//! Tern in a browser tab (wasm32): the native window's document, attached
-//! through `tern web serve`'s WebSocket ([`crate::daemon::websocket`]) to
-//! the session daemon of the machine serving the page, so the tab shows the
-//! same sessions, tabs and panes as every window attached there, live.
+//! Tern in a browser tab (wasm32): the native window's document.
+//!
+//! It attaches through `tern web serve`'s WebSocket
+//! ([`crate::daemon::websocket`]) to the session daemon of the machine
+//! serving the page, so the tab shows the same sessions, tabs and panes as
+//! every window attached there, live.
 //!
 //! The tab runs no programs and reads no files of its own: its panes, their
 //! directories and the listings pickers browse are the daemon's machine's,

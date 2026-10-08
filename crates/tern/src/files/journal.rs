@@ -15,7 +15,6 @@
 //! buffer.
 
 use std::{
-	fmt::Write as _,
 	fs::{self, File},
 	io::{self, Read as _, Write as _},
 	path::{Path, PathBuf},
@@ -28,6 +27,7 @@ use miniz_oxide::{
 };
 use prost::Message as _;
 use sha2::{Digest as _, Sha256};
+use stencil_encoding::hex;
 use stencil_textbuf::{Builder, Rope};
 
 use super::wire::Meta;
@@ -57,9 +57,7 @@ pub struct Journal {
 pub fn file(dir: &Path, path: &Path) -> PathBuf {
 	let digest = Sha256::digest(path.as_os_str().as_encoded_bytes());
 	let mut name = String::with_capacity(72);
-	for byte in digest {
-		let _ = write!(name, "{byte:02x}");
-	}
+	hex::encode_into(&digest, &mut name);
 	name.push_str(".journal");
 	dir.join(name)
 }

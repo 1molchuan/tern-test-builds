@@ -222,6 +222,13 @@ pub const MAX_SHEET_WIDTH: u16 = 900;
 
 /// A SQLite block: its database and how it is arranged.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+	target_arch = "wasm32",
+	expect(
+		clippy::derive_partial_eq_without_eq,
+		reason = "only the web's stand-in `Project` is `Eq`; the engine's is not"
+	)
+)]
 pub struct SqliteBlock {
 	/// The database.
 	pub target:       Target,

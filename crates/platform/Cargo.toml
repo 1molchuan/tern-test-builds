@@ -12,6 +12,7 @@ accesskit.workspace = true
 bytemuck.workspace = true
 rustc-demangle.workspace = true
 stencil-color.workspace = true
+stencil-encoding.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

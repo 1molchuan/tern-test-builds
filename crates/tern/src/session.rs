@@ -1338,11 +1338,8 @@ impl Session {
 	}
 
 	/// The user's home for an explicit `~` path (remote `~` is daemon-expanded).
-	#[expect(
-		clippy::unused_self,
-		reason = "callers resolve paths through the session they hold; keeps the API on Session"
-	)]
-	pub(crate) fn shell_home(&self, host: hosts::HostId) -> PathBuf {
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn shell_home(host: hosts::HostId) -> PathBuf {
 		if hosts::on_this_machine(host) {
 			home_dir()
 		} else {
@@ -1487,6 +1484,8 @@ impl Session {
 			pane.term = Some(daemon.spawn(spawn, profile::config(colors, scrollback, lenses)));
 			pane.ended = None;
 			pane.error = None;
+			// A browser tab has nothing after: it spawns through the daemon only.
+			#[cfg(not(target_arch = "wasm32"))]
 			return;
 		}
 		#[cfg(not(target_arch = "wasm32"))]
@@ -3604,9 +3603,11 @@ pub enum Polled {
 }
 
 mod arrangement;
+#[cfg(not(target_arch = "wasm32"))]
+pub use arrangement::Shown;
 pub use arrangement::{
-	Arrange, Arranged, Arrangement, Float, Grouping, Rest, Shown, TabArrangement, TabGroup,
-	TabLayout, TabSpec, TabTree,
+	Arrange, Arranged, Arrangement, Float, Grouping, Rest, TabArrangement, TabGroup, TabLayout,
+	TabSpec, TabTree,
 };
 pub(crate) mod attach;
 pub mod board;

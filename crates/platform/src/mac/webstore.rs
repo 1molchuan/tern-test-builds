@@ -17,6 +17,7 @@ use objc2_foundation::{
 	NSString, NSUUID,
 };
 use objc2_web_kit::{WKHTTPCookieStore, WKWebsiteDataStore};
+use stencil_encoding::hex;
 
 use super::webview::Target;
 use crate::{WebAnswer, WebCookie, WebViewEvent};
@@ -73,12 +74,8 @@ fn profile_id(name: &str) -> [u8; 16] {
 
 /// `id` in the UUID text form (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`).
 fn uuid_text(id: [u8; 16]) -> String {
-	let hex = id.iter().fold(String::with_capacity(32), |mut hex, b| {
-		use std::fmt::Write as _;
-		let _ = write!(hex, "{b:02x}");
-		hex
-	});
-	format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+	let d = hex::encode(&id);
+	format!("{}-{}-{}-{}-{}", &d[..8], &d[8..12], &d[12..16], &d[16..20], &d[20..])
 }
 
 /// Every cookie of `cookies`, answered to `target` as call `call`.

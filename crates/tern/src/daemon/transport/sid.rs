@@ -111,8 +111,12 @@ impl User {
 		if unsafe { ConvertSidToStringSidW(self.sid(), &raw mut text) } == 0 {
 			return Err(io::Error::last_os_error());
 		}
-		// SAFETY: `text` is the NUL-terminated string the call allocated.
-		let len = unsafe { (0..).take_while(|&i| *text.add(i) != 0).count() };
+		let mut len = 0;
+		// SAFETY: `text` is the NUL-terminated string the call allocated;
+		// reading stops at its NUL.
+		while unsafe { *text.add(len) } != 0 {
+			len += 1;
+		}
 		// SAFETY: `len` UTF-16 units precede the NUL.
 		let string = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) });
 		// SAFETY: allocated by the call above, freed once.

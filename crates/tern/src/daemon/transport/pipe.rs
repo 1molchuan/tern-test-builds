@@ -235,6 +235,7 @@ impl Pipe {
 	///
 	/// # Errors
 	/// Never; the signature is `UnixStream`'s.
+	#[expect(clippy::unnecessary_wraps, reason = "`UnixStream::shutdown`'s signature")]
 	pub(in crate::daemon) fn shutdown(&self, _how: std::net::Shutdown) -> io::Result<()> {
 		self.shared.closed.set();
 		drop(self.shared.handle.write().take());
@@ -243,6 +244,10 @@ impl Pipe {
 
 	/// Runs one overlapped operation `begin` starts on the pipe to its end,
 	/// giving up after `timeout` or at shutdown; the bytes it moved.
+	#[expect(
+		clippy::needless_pass_by_ref_mut,
+		reason = "one operation at a time on this clone's event: two would share its `OVERLAPPED`"
+	)]
 	fn run(
 		&mut self,
 		timeout: Option<Duration>,

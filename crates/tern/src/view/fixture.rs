@@ -61,7 +61,8 @@ fn under_crate(path: PathBuf) -> Result<PathBuf, String> {
 
 /// The web client has no crate directory: the path as given.
 #[cfg(target_arch = "wasm32")]
-fn under_crate(path: PathBuf) -> Result<PathBuf, String> {
+#[expect(clippy::unnecessary_wraps, reason = "the desktop's, which can fail, has this signature")]
+const fn under_crate(path: PathBuf) -> Result<PathBuf, String> {
 	Ok(path)
 }
 

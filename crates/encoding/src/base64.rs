@@ -331,6 +331,13 @@ const fn symbol_value(byte: u8) -> Option<u8> {
 }
 
 /// A standard-alphabet engine with `config`.
+#[cfg_attr(
+	not(any(target_arch = "x86_64", target_arch = "aarch64")),
+	expect(
+		clippy::missing_const_for_fn,
+		reason = "const only where the portable engine stands in for the accelerated one"
+	)
+)]
 fn standard(config: GeneralPurposeConfig) -> Accelerated {
 	#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 	return Accelerated::standard(config);
@@ -339,6 +346,13 @@ fn standard(config: GeneralPurposeConfig) -> Accelerated {
 }
 
 /// A URL-safe-alphabet engine with `config`.
+#[cfg_attr(
+	not(any(target_arch = "x86_64", target_arch = "aarch64")),
+	expect(
+		clippy::missing_const_for_fn,
+		reason = "const only where the portable engine stands in for the accelerated one"
+	)
+)]
 fn url_safe(config: GeneralPurposeConfig) -> Accelerated {
 	#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 	return Accelerated::url_safe(config);

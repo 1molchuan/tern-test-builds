@@ -538,7 +538,6 @@ fn start_method<'a, M: UserDataMethods<AgentsCx<'a>>>(methods: &mut M) {
 			return Err(mlua::Error::runtime("agent command, cwd and prompt must not be blank"));
 		}
 		let cwd = super::layout::launch_dir(
-			&app.session,
 			app.session.current_host(),
 			Some(Path::new(&cwd)),
 			Path::new(""),
@@ -1011,13 +1010,8 @@ mod tests {
 		assert_eq!(app.session.pane(app_id(child_id)).expect("child").cwd, home.join("work/project"));
 		let remote: hosts::HostId = 1;
 		assert_eq!(
-			super::super::layout::launch_dir(
-				&app.session,
-				remote,
-				Some(Path::new("~/work")),
-				Path::new("")
-			),
-			app.session.shell_home(remote).join("work")
+			super::super::layout::launch_dir(remote, Some(Path::new("~/work")), Path::new("")),
+			Session::shell_home(remote).join("work")
 		);
 	}
 

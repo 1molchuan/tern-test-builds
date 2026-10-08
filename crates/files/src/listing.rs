@@ -380,6 +380,10 @@ fn needs_exec_bit(name: &[u8]) -> bool {
 
 /// Whether a directory entry has an executable bit.
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(
+	not(unix),
+	expect(clippy::missing_const_for_fn, reason = "only Unix reads the entry's mode")
+)]
 fn is_exec(entry: &std::fs::DirEntry) -> bool {
 	#[cfg(unix)]
 	{
@@ -453,12 +457,15 @@ mod tests {
 			rel == b"target" && dir
 		})
 		.unwrap();
-		let names: Vec<_> = l
-			.iter()
-			.map(|e| String::from_utf8_lossy(e.name).into_owned())
-			.collect();
+		// Only Unix makes the `link` symlink, so only there is the order known.
 		#[cfg(unix)]
-		assert_eq!(names, ["link", "src", "target", ".env", "file9.rs", "file10"]);
+		{
+			let names: Vec<_> = l
+				.iter()
+				.map(|e| String::from_utf8_lossy(e.name).into_owned())
+				.collect();
+			assert_eq!(names, ["link", "src", "target", ".env", "file9.rs", "file10"]);
+		}
 		assert!(
 			l.get(l.find(b"target", true).unwrap())
 				.flags

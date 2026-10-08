@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use stencil_editor::{Kind, Mode};
+use stencil_encoding::hex;
 
 use super::{
 	Body, Pane, Session,
@@ -1285,12 +1286,7 @@ impl Session {
 			bytes[..8].copy_from_slice(&a.to_le_bytes());
 			bytes[8..].copy_from_slice(&b.to_le_bytes());
 		}
-		let mut id = String::with_capacity(32);
-		for byte in bytes {
-			use std::fmt::Write as _;
-			let _ = write!(id, "{byte:02x}");
-		}
-		id
+		hex::encode(&bytes)
 	}
 
 	/// Names note block `id` from its text's lines ([`note_title`]); the

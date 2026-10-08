@@ -388,22 +388,18 @@ pub fn drop(shared: &Shared, event: &web_sys::Event) {
 		.filter(|text| !text.is_empty());
 	let urls = transfer
 		.get_data("text/uri-list")
-		.map(|list| uri_list(&list))
-		.unwrap_or_default();
+		.map_or_default(|list| uri_list(&list));
 	let mut data = DragData { text, urls, ..DragData::default() };
 	// Reads start now, while the files are the event's.
-	let reads: Vec<(File, Promise)> = transfer
-		.files()
-		.map(|files| {
-			(0..files.length())
-				.filter_map(|index| files.get(index))
-				.map(|file| {
-					let read = file.array_buffer();
-					(file, read)
-				})
-				.collect()
-		})
-		.unwrap_or_default();
+	let reads: Vec<(File, Promise)> = transfer.files().map_or_default(|files| {
+		(0..files.length())
+			.filter_map(|index| files.get(index))
+			.map(|file| {
+				let read = file.array_buffer();
+				(file, read)
+			})
+			.collect()
+	});
 	if reads.is_empty() {
 		shared.dispatch(Event::Drop { pos, data, op });
 		return;

@@ -184,9 +184,7 @@ pub fn clipboard_of<'a>(
 	let text = read(&TEXT).map(|b| text_of(&b));
 	let html = read(&[HTML]).map(|b| text_of(&b));
 	let image = read(&[PNG]).and_then(|png| decode_png(&png));
-	let files = read(&[URI_LIST])
-		.map(|list| parse_uris(&text_of(&list)).0)
-		.unwrap_or_default();
+	let files = read(&[URI_LIST]).map_or_default(|list| parse_uris(&text_of(&list)).0);
 	ClipboardData { text, html, image, files, custom: Vec::new() }
 }
 
@@ -197,9 +195,7 @@ pub fn drag_of<'a>(
 	mut fetch: impl FnMut(&'static str) -> Option<Vec<u8>>,
 ) -> DragData {
 	let mut read = |wanted: &[&'static str]| first(offered.clone(), wanted).and_then(&mut fetch);
-	let (files, urls) = read(&[URI_LIST])
-		.map(|list| parse_uris(&text_of(&list)))
-		.unwrap_or_default();
+	let (files, urls) = read(&[URI_LIST]).map_or_default(|list| parse_uris(&text_of(&list)));
 	let text = read(&TEXT).map(|bytes| text_of(&bytes));
 	DragData { files, blobs: Vec::new(), text, urls }
 }

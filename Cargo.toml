@@ -125,6 +125,9 @@ encoding_rs = "0.8.42"
 # One build: runtime enables the defaults; rustix under prost-build's tempfile
 # leaves them off.
 errno = "0.3.14"
+# stencil-encoding (its SIMD hex; every other member goes through it). The
+# features gix-hash builds it with, so it stays one build.
+faster-hex = { version = "0.10.1", default-features = false, features = ["std"] }
 # stencil-text (portable backend): installed font discovery and the family
 # index over file headers, memory-mapped (already in the tree through usvg).
 fontdb = { version = "0.24.0", default-features = false, features = ["fs", "memmap"] }

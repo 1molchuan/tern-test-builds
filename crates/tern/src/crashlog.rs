@@ -46,8 +46,7 @@ pub fn install(window: bool) {
 		previous(info);
 		if window && std::thread::current().name() == Some("main") {
 			let report = logged
-				.map(|path| format!("\n\nThe details were written to {}.", path.display()))
-				.unwrap_or_default();
+				.map_or_default(|path| format!("\n\nThe details were written to {}.", path.display()));
 			let message = format!("Tern stopped unexpectedly: {info}{report}");
 			// On a thread of its own: the box's message loop would run this
 			// thread's window procedure, which the panic may have interrupted

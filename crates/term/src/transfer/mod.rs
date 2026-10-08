@@ -34,7 +34,10 @@ use std::{
 	time::Duration,
 };
 
-use stencil_encoding::base64::{Engine as _, STANDARD};
+use stencil_encoding::{
+	base64::{Engine as _, STANDARD},
+	hex,
+};
 use web_time::Instant;
 
 mod rsync;
@@ -434,17 +437,6 @@ fn text_field(value: &str) -> Option<String> {
 	String::from_utf8(STANDARD.decode(value).ok()?).ok()
 }
 
-/// Renders bytes as lowercase hex.
-fn hex_string(bytes: &[u8]) -> String {
-	const DIGITS: &[u8; 16] = b"0123456789abcdef";
-	let mut out = String::with_capacity(bytes.len() * 2);
-	for byte in bytes {
-		out.push(DIGITS[usize::from(byte >> 4)] as char);
-		out.push(DIGITS[usize::from(byte & 0xf)] as char);
-	}
-	out
-}
-
 /// A failed transfer step, rendered as one of the protocol's error statuses.
 #[derive(Clone, Debug)]
 struct TransferError {
@@ -715,6 +707,10 @@ fn create_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
 }
 
 /// The number of hard links to a file.
+#[cfg_attr(
+	not(unix),
+	expect(clippy::missing_const_for_fn, reason = "only Unix reports hard links")
+)]
 fn link_count(meta: &Metadata) -> u64 {
 	#[cfg(unix)]
 	{
@@ -729,6 +725,7 @@ fn link_count(meta: &Metadata) -> u64 {
 }
 
 /// The device and inode that identify a file, used to spot hard links.
+#[cfg_attr(not(unix), expect(clippy::missing_const_for_fn, reason = "only Unix reports inodes"))]
 fn inode_key(meta: &Metadata) -> (u64, u64) {
 	#[cfg(unix)]
 	{
@@ -763,6 +760,10 @@ fn mtime_nanos(meta: &Metadata) -> i64 {
 }
 
 /// The permission bits of a file, ignoring its type.
+#[cfg_attr(
+	not(unix),
+	expect(clippy::missing_const_for_fn, reason = "only Unix has permission bits")
+)]
 fn mode_bits(meta: &Metadata) -> u32 {
 	#[cfg(unix)]
 	{
@@ -777,6 +778,14 @@ fn mode_bits(meta: &Metadata) -> u32 {
 }
 
 /// Applies permission bits to a path, optionally to a symlink itself.
+#[cfg_attr(
+	not(unix),
+	expect(
+		clippy::missing_const_for_fn,
+		clippy::unnecessary_wraps,
+		reason = "only Unix has permission bits to apply, and that can fail"
+	)
+)]
 fn set_mode(path: &Path, mode: u32, symlink: bool) -> io::Result<()> {
 	#[cfg(unix)]
 	{
@@ -856,6 +865,10 @@ fn path_to_c_string(path: &Path) -> io::Result<std::ffi::CString> {
 }
 
 /// Whether the remote may read the given path.
+#[cfg_attr(
+	not(unix),
+	expect(clippy::missing_const_for_fn, reason = "only Unix checks read access")
+)]
 fn is_readable(path: &Path) -> bool {
 	#[cfg(unix)]
 	{
@@ -2293,7 +2306,7 @@ fn take_chunk(session: &mut ActiveSend) -> io::Result<bool> {
 /// The hex digest of the SHA-256 of `data`.
 fn sha256_hex(data: &[u8]) -> String {
 	use sha2::{Digest as _, Sha256};
-	hex_string(&Sha256::digest(data))
+	hex::encode(&Sha256::digest(data))
 }
 
 /// The file listing an outgoing session answers a `receive` with.

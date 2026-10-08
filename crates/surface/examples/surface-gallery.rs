@@ -14,7 +14,10 @@ use std::{
 
 use serde_json::{Value, json};
 use sha2::Digest as _;
-use stencil_encoding::base64::{Engine as _, STANDARD};
+use stencil_encoding::{
+	base64::{Engine as _, STANDARD},
+	hex,
+};
 use stencil_kit::Theme;
 use stencil_surface::{Chat, Env, Hosts, Output, Place, View, Viewport};
 use stencil_term::{Config, Screen};
@@ -223,12 +226,7 @@ fn feed(screen: &mut Screen) {
 	screen.feed(&apc("t", "", include_str!("omp-palette.json")));
 	screen.feed(&apc("s", "", &json!({"sf": "s1", "name": "ask", "css": ASK_CSS}).to_string()));
 	let png = picture();
-	let id = sha2::Sha256::digest(&png)
-		.iter()
-		.fold(String::new(), |mut out, b| {
-			let _ = write!(out, "{b:02x}");
-			out
-		});
+	let id = hex::encode(&sha2::Sha256::digest(&png));
 	let b64 = STANDARD.encode(&png);
 	screen.feed(&apc("b", "mime=image/png;", &b64));
 	let nodes = [transcript(&id), dock(), layer()];

@@ -43,6 +43,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use stencil_encoding::hex;
 use stencil_files::{
 	ops::{Op, UndoRecord},
 	proto::{Change, Event as FsEvent, Opts, Prio, Request as FsRequest},
@@ -787,9 +788,7 @@ fn a_host_on_a_known_relay_is_reached_by_endpoint_id_without_pkarr_through_its_p
 	let Key::Ed25519(point) = nobody.public().key() else {
 		panic!("an Ed25519 key");
 	};
-	let nobody = point
-		.iter()
-		.fold(String::new(), |hex, b| hex + &format!("{b:02x}"));
+	let nobody = hex::encode(point);
 	let spec: HostSpec = nobody.parse().expect("an endpoint id");
 	opts.timeout = Duration::from_secs(5);
 	let error = connect_with(&spec, &opts)

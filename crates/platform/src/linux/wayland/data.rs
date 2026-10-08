@@ -179,8 +179,7 @@ impl Data {
 		selection
 			.as_ref()
 			.and_then(offered)
-			.map(|offered| payload::types_of(offered.mimes().iter().map(String::as_str)))
-			.unwrap_or_default()
+			.map_or_default(|offered| payload::types_of(offered.mimes().iter().map(String::as_str)))
 	}
 
 	/// The bytes of each of `types` the selection's owner offers, in its
@@ -225,19 +224,16 @@ impl Data {
 				URI_LIST, TEXT[0], TEXT[1], TEXT[2],
 			])
 		});
-		match op {
-			Some(op) => {
-				offer.accept(drag.serial, mime.map(str::to_owned));
-				if offer.version() >= 3 {
-					offer.set_actions(dnd_action(op), dnd_action(op));
-				}
-			},
-			None => {
-				offer.accept(drag.serial, None);
-				if offer.version() >= 3 {
-					offer.set_actions(DndAction::empty(), DndAction::empty());
-				}
-			},
+		if let Some(op) = op {
+			offer.accept(drag.serial, mime.map(str::to_owned));
+			if offer.version() >= 3 {
+				offer.set_actions(dnd_action(op), dnd_action(op));
+			}
+		} else {
+			offer.accept(drag.serial, None);
+			if offer.version() >= 3 {
+				offer.set_actions(DndAction::empty(), DndAction::empty());
+			}
 		}
 	}
 
@@ -246,8 +242,7 @@ impl Data {
 		self.leave(&win.shared);
 		let data = offer
 			.as_ref()
-			.map(|offer| self.read_drag(wl, offer))
-			.unwrap_or_default();
+			.map_or_default(|offer| self.read_drag(wl, offer));
 		let allowed = match offer.as_ref().map(|o| (o.version(), offered(o))) {
 			Some((3.., Some(offered))) => offered.actions.lock().map_or(DragOps::COPY, drag_ops),
 			Some(_) => DragOps::COPY,
@@ -578,7 +573,7 @@ impl Dispatch<WlDataDevice, ()> for State {
 		state: &mut Self,
 		_: &WlDataDevice,
 		event: wl_data_device::Event,
-		_: &(),
+		(): &(),
 		_: &Connection,
 		_: &QueueHandle<Self>,
 	) {

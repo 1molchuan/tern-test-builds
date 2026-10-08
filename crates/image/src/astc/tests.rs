@@ -3,6 +3,7 @@
 //! endpoint modes), void-extent blocks, illegal encodings and fuzzing.
 
 use stencil_color::Rgba8;
+use stencil_encoding::hex;
 
 use super::{ERROR, decode};
 
@@ -411,18 +412,9 @@ const VECTORS: &[Vector] = &[
 	},
 ];
 
-/// Parses hex into bytes.
-fn hex(text: &str) -> Vec<u8> {
-	text
-		.as_bytes()
-		.chunks(2)
-		.map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
-		.collect()
-}
-
 /// Parses a block from hex.
 fn block(text: &str) -> [u8; 16] {
-	hex(text).try_into().unwrap()
+	hex::decode_array(text.as_bytes()).unwrap()
 }
 
 /// Decodes `block` at a `width`×`height` footprint.
@@ -437,7 +429,8 @@ fn matches_reference_decoder() {
 	for (i, vector) in VECTORS.iter().enumerate() {
 		let out = run(&block(vector.block), vector.width, vector.height, vector.srgb);
 		let bytes: Vec<u8> = out.iter().flat_map(|texel| texel.0).collect();
-		assert_eq!(bytes, hex(vector.expected), "vector {i}: {}", vector.block);
+		let expected = hex::decode(vector.expected.as_bytes()).unwrap();
+		assert_eq!(bytes, expected, "vector {i}: {}", vector.block);
 	}
 }
 
@@ -501,7 +494,7 @@ fn illegal_blocks_are_magenta() {
 fn short_output_is_filled_in_part() {
 	let mut out = [Rgba8::default(); 5];
 	decode(&block(VECTORS[0].block), 4, 4, false, &mut out);
-	assert_eq!(out[0].0.to_vec(), hex(VECTORS[0].expected)[..4].to_vec());
+	assert_eq!(out[0].0.to_vec(), hex::decode(VECTORS[0].expected.as_bytes()).unwrap()[..4]);
 }
 
 #[test]

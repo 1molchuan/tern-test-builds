@@ -109,6 +109,10 @@ const BATTERY_LOW: u32 = 10;
 
 /// The battery's p10k state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+	not(any(target_os = "macos", target_os = "linux", windows, test)),
+	expect(dead_code, reason = "no battery source here: only the sample's state is built")
+)]
 enum Charge {
 	/// Full, or on power at 100 %.
 	Charged,

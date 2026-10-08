@@ -281,7 +281,7 @@ impl Dispatch<XdgWmBase, ()> for State {
 		_: &mut Self,
 		wm_base: &XdgWmBase,
 		event: xdg_wm_base::Event,
-		_: &(),
+		(): &(),
 		_: &Connection,
 		_: &QueueHandle<Self>,
 	) {
@@ -374,7 +374,7 @@ impl Dispatch<ExtBackgroundEffectManagerV1, ()> for State {
 		state: &mut Self,
 		_: &ExtBackgroundEffectManagerV1,
 		event: ext_background_effect_manager_v1::Event,
-		_: &(),
+		(): &(),
 		_: &Connection,
 		_: &QueueHandle<Self>,
 	) {
@@ -543,7 +543,7 @@ impl Dispatch<WlSeat, ()> for State {
 		state: &mut Self,
 		wl_seat: &WlSeat,
 		event: wl_seat::Event,
-		_: &(),
+		(): &(),
 		_: &Connection,
 		qh: &QueueHandle<Self>,
 	) {
@@ -620,7 +620,7 @@ impl Dispatch<WlPointer, ()> for State {
 		state: &mut Self,
 		_: &WlPointer,
 		event: wl_pointer::Event,
-		_: &(),
+		(): &(),
 		_: &Connection,
 		_: &QueueHandle<Self>,
 	) {
@@ -765,7 +765,7 @@ impl Dispatch<WlKeyboard, ()> for State {
 		state: &mut Self,
 		_: &WlKeyboard,
 		event: wl_keyboard::Event,
-		_: &(),
+		(): &(),
 		_: &Connection,
 		_: &QueueHandle<Self>,
 	) {
@@ -854,7 +854,7 @@ impl Dispatch<WlTouch, ()> for State {
 		state: &mut Self,
 		_: &WlTouch,
 		event: wl_touch::Event,
-		_: &(),
+		(): &(),
 		_: &Connection,
 		_: &QueueHandle<Self>,
 	) {
@@ -945,7 +945,7 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
 		state: &mut Self,
 		_: &ZwpTextInputV3,
 		event: zwp_text_input_v3::Event,
-		_: &(),
+		(): &(),
 		_: &Connection,
 		_: &QueueHandle<Self>,
 	) {
@@ -981,7 +981,7 @@ impl Dispatch<ZwpPointerGesturePinchV1, ()> for State {
 		state: &mut Self,
 		_: &ZwpPointerGesturePinchV1,
 		event: zwp_pointer_gesture_pinch_v1::Event,
-		_: &(),
+		(): &(),
 		_: &Connection,
 		_: &QueueHandle<Self>,
 	) {
@@ -1014,7 +1014,7 @@ impl Dispatch<ZwpPointerGestureSwipeV1, ()> for State {
 		state: &mut Self,
 		_: &ZwpPointerGestureSwipeV1,
 		event: zwp_pointer_gesture_swipe_v1::Event,
-		_: &(),
+		(): &(),
 		_: &Connection,
 		_: &QueueHandle<Self>,
 	) {
@@ -1034,15 +1034,15 @@ impl Dispatch<ZwpPointerGestureSwipeV1, ()> for State {
 					win.swipe(ScrollPhase::Changed, dx, dy);
 				}
 			},
-			zwp_pointer_gesture_swipe_v1::Event::End { cancelled, .. } => {
-				if seat.swipe_fingers.replace(0) == 3 {
-					let phase = if cancelled == 0 {
-						ScrollPhase::Ended
-					} else {
-						ScrollPhase::Canceled
-					};
-					win.swipe(phase, 0.0, 0.0);
-				}
+			zwp_pointer_gesture_swipe_v1::Event::End { cancelled, .. }
+				if seat.swipe_fingers.replace(0) == 3 =>
+			{
+				let phase = if cancelled == 0 {
+					ScrollPhase::Ended
+				} else {
+					ScrollPhase::Canceled
+				};
+				win.swipe(phase, 0.0, 0.0);
 			},
 			_ => {},
 		}

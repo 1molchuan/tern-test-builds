@@ -390,7 +390,9 @@ fn executable(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-	use std::{fs, time::Instant};
+	use std::fs;
+	#[cfg(unix)]
+	use std::time::Instant;
 
 	use super::*;
 	use crate::testing::Fixture;

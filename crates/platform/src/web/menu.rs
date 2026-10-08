@@ -198,7 +198,7 @@ impl Shared {
 	/// [`Host::set_menu`](crate::Host::set_menu): installs (or removes) the
 	/// accelerators of the window menu.
 	pub fn set_menu(&self, menu: Option<&Menu>) {
-		let entries = menu.map(|menu| self.resolve(menu)).unwrap_or_default();
+		let entries = menu.map_or_default(|menu| self.resolve(menu));
 		self.menu.replace(entries);
 	}
 

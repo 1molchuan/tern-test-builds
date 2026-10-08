@@ -716,6 +716,7 @@ impl Screen {
 
 	/// Whether the output fed so far stopped inside an escape sequence or a
 	/// character, so more of it must follow.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) fn mid_sequence(&self) -> bool {
 		self.parser.mid_sequence()
 	}

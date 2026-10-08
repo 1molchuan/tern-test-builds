@@ -87,6 +87,10 @@ impl Pick {
 	}
 
 	/// Whether host `host` is one to pick.
+	#[cfg_attr(
+		any(target_arch = "wasm32", target_os = "ios"),
+		expect(clippy::missing_const_for_fn, reason = "the desktop asks for a host's update")
+	)]
 	pub fn lists(self, app: &Tern, host: &Host) -> bool {
 		match self {
 			Self::Switch | Self::NewSession => true,
@@ -1655,23 +1659,22 @@ pub fn state(app: &Tern) -> serde_json::Value {
 
 /// How host `id` is offered an update, or how its update goes, for
 /// automation.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn update_state(app: &Tern, id: HostId) -> serde_json::Value {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	{
-		if let Some(status) = update::status(app, id) {
-			return serde_json::Value::String(update::describe(&status));
-		}
-		match update::offered(app, id) {
-			Some(crate::daemon::remote::Upgrade::Link) => serde_json::json!("link"),
-			Some(upgrade) => serde_json::json!(upgrade.command()),
-			None => serde_json::Value::Null,
-		}
+	if let Some(status) = update::status(app, id) {
+		return serde_json::Value::String(update::describe(&status));
 	}
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	{
-		let _ = (app, id);
-		serde_json::Value::Null
+	match update::offered(app, id) {
+		Some(crate::daemon::remote::Upgrade::Link) => serde_json::json!("link"),
+		Some(upgrade) => serde_json::json!(upgrade.command()),
+		None => serde_json::Value::Null,
 	}
+}
+
+/// None: this client updates no host.
+#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+const fn update_state(_: &Tern, _: HostId) -> serde_json::Value {
+	serde_json::Value::Null
 }
 
 #[cfg(test)]

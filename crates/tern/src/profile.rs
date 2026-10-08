@@ -46,14 +46,14 @@ pub fn shell() -> &'static str {
 /// The shell every pane runs by default, started with its [`login_args`]:
 /// Windows PowerShell, on every Windows machine (found on `PATH`).
 #[cfg(windows)]
-pub fn shell() -> &'static str {
+pub const fn shell() -> &'static str {
 	"powershell.exe"
 }
 
 /// The shell every pane runs by default in the web client: an empty
 /// program, which the daemon resolves to its user's login shell.
 #[cfg(not(any(unix, windows)))]
-pub fn shell() -> &'static str {
+pub const fn shell() -> &'static str {
 	""
 }
 

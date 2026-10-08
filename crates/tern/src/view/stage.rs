@@ -298,17 +298,15 @@ enum BodyView {
 	/// A SQLite block's database.
 	#[cfg(not(target_arch = "wasm32"))]
 	Sqlite(Box<super::sqlite::SqliteView>),
-	/// A SQLite block where databases can't open (the web client): its
-	/// note.
+	/// A SQLite block where databases can't open (the web client): a note.
 	#[cfg(target_arch = "wasm32")]
-	Sqlite(NodeId),
+	Sqlite,
 	/// A notebook block's cells and kernel.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Notebook(Box<super::notebook::NotebookView>),
-	/// A notebook block where no kernel runs (the web client, iOS): its
-	/// note.
+	/// A notebook block where no kernel runs (the web client, iOS): a note.
 	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	Notebook(NodeId),
+	Notebook,
 	/// A board block's lanes and cards.
 	Board(Box<super::board::BoardView>),
 	/// A canvas block's canvas.
@@ -318,10 +316,9 @@ enum BodyView {
 	/// A Carly block's conversation.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Carly(Box<super::carly::block::CarlyView>),
-	/// A Carly block where Carly doesn't run (the web client, iOS): its
-	/// note.
+	/// A Carly block where Carly doesn't run (the web client, iOS): a note.
 	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	Carly(NodeId),
+	Carly,
 }
 
 impl BodyView {
@@ -1164,14 +1161,14 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		#[cfg(target_arch = "wasm32")]
 		{
 			let _ = block;
-			let note = ui!(ui, r.body =>
+			ui!(ui, r.body =>
 				<div class="tn-sql noted"><div class="sq-state"><div class="sq-card">
 					<span class="sq-ring"><i:database/></span>
 					<div class="sq-card-t">"Databases open in the desktop app"</div>
 					<div class="sq-card-s">"This window can't reach the database's file."</div>
 				</div></div></div>
 			);
-			BodyView::Sqlite(note.root)
+			BodyView::Sqlite
 		}
 	} else if let Some(block) = notebook {
 		ui.clear_children(r.glyph);
@@ -1184,14 +1181,14 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		{
 			let _ = block;
-			let note = ui!(ui, r.body =>
+			ui!(ui, r.body =>
 				<div class="tn-nb noted"><div class="nb-state"><div class="nb-card">
 					<span class="nb-ring"><i:app-python/></span>
 					<div class="nb-card-t">"Notebooks run in the desktop app"</div>
 					<div class="nb-card-s">"This window can't start a Python kernel."</div>
 				</div></div></div>
 			);
-			BodyView::Notebook(note.root)
+			BodyView::Notebook
 		}
 	} else if let Some(block) = board {
 		ui.clear_children(r.glyph);
@@ -1218,14 +1215,14 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		}
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		{
-			let note = ui!(ui, r.body =>
+			ui!(ui, r.body =>
 				<div class="tn-cy-block noted"><div class="cb-noted">
 					<span class="cb-ring"><i:message/></span>
 					<div class="cb-noted-t">"Carly runs in the desktop app"</div>
 					<div class="cb-noted-s">"Open this session in Tern on your Mac or PC to chat with her."</div>
 				</div></div>
 			);
-			BodyView::Carly(note.root)
+			BodyView::Carly
 		}
 	} else {
 		let mut grid = Grid::mount(ui, r.body, id);

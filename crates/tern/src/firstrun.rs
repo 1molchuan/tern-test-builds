@@ -523,7 +523,8 @@ fn link_action(link: &Path) -> Link {
 	}
 }
 
-#[cfg(test)]
+// Every case is a macOS bundle or a Unix link.
+#[cfg(all(test, unix))]
 mod tests {
 	use super::*;
 

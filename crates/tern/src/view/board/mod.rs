@@ -92,6 +92,7 @@ pub struct Boards {
 	/// The open Open board… dialog.
 	asks:             Vec<stencil_window::DialogId>,
 	/// Closed files retain model identities across API edits.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) files: Arc<parking_lot::Mutex<HashMap<PathBuf, api::Closed>>>,
 }
 

@@ -301,6 +301,7 @@ mod live {
 
 	/// What a recording this window runs is doing (never: none run here).
 	#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+	#[expect(dead_code, reason = "the desktop recorder's states, which the view matches")]
 	pub enum Local {
 		/// Sampling.
 		Sampling {
@@ -317,6 +318,11 @@ mod live {
 	#[derive(Default)]
 	pub struct Live;
 
+	#[expect(
+		clippy::unused_self,
+		clippy::needless_pass_by_ref_mut,
+		reason = "the desktop recorder's signatures"
+	)]
 	impl Live {
 		/// Nothing records here.
 		pub fn set_wake(&mut self, _wake: Wake) {}
@@ -325,20 +331,20 @@ mod live {
 		pub fn start(&mut self, _id: u64, _pid: u32, _path: PathBuf, _duration: Duration) {}
 
 		/// Nothing records here.
-		pub fn stop(&self, _id: u64) -> bool {
+		pub const fn stop(&self, _id: u64) -> bool {
 			false
 		}
 
 		/// Nothing records here.
-		pub fn cancel(&mut self, _id: u64) {}
+		pub const fn cancel(&mut self, _id: u64) {}
 
 		/// Nothing records here.
-		pub fn state(&self, _id: u64) -> Option<Local> {
+		pub const fn state(&self, _id: u64) -> Option<Local> {
 			None
 		}
 
 		/// Nothing records here.
-		pub fn finished(&mut self) -> Vec<(u64, Result<Profile, Error>, u64)> {
+		pub const fn finished(&mut self) -> Vec<(u64, Result<Profile, Error>, u64)> {
 			Vec::new()
 		}
 
@@ -356,6 +362,11 @@ mod live {
 
 	impl Load {
 		/// Always the same answer.
+		#[expect(
+			clippy::unused_self,
+			clippy::unnecessary_wraps,
+			reason = "the desktop loader's signature, whose answer may not be in yet"
+		)]
 		pub fn take(&self) -> Option<Result<Profile, Error>> {
 			Some(Err(Error::Unreadable(String::from(
 				"Profiles open in the desktop app; this window can't reach the file.",
@@ -374,7 +385,7 @@ mod live {
 	}
 
 	/// No files here.
-	pub fn forget(_path: &Path) {}
+	pub const fn forget(_path: &Path) {}
 }
 
 /// What a block's view shows.

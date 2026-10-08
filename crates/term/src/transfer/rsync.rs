@@ -22,6 +22,7 @@ use std::{
 	io::{self, Read, Seek, SeekFrom, Write},
 };
 
+use stencil_encoding::hex;
 use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
 /// Size of the signature header.
@@ -332,8 +333,8 @@ impl Patcher {
 			if actual != self.hash {
 				return Err(invalid(format!(
 					"Failed to verify overall file checksum actual: {} != expected: {}",
-					hex(&actual),
-					hex(&self.hash)
+					hex::encode(&actual),
+					hex::encode(&self.hash)
 				)));
 			}
 			self.checksum_verified = true;
@@ -697,17 +698,6 @@ fn emit_data(out: &mut Vec<u8>, data: &[u8]) {
 	out.extend_from_slice(data);
 }
 
-/// Renders bytes as lowercase hex for an error message.
-fn hex(bytes: &[u8]) -> String {
-	const DIGITS: &[u8; 16] = b"0123456789abcdef";
-	let mut out = String::with_capacity(bytes.len() * 2);
-	for byte in bytes {
-		out.push(DIGITS[usize::from(byte >> 4)] as char);
-		out.push(DIGITS[usize::from(byte & 0xf)] as char);
-	}
-	out
-}
-
 /// Reads into `buf` until it is full or the file ends, returning the count.
 fn read_up_to(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
 	let mut filled = 0;
@@ -733,7 +723,7 @@ mod tests {
 	#[test]
 	fn matches_kitty_hash_vectors() {
 		assert_eq!(xxh3_64(b"abcd"), 7_248_448_420_886_124_688);
-		assert_eq!(hex(&canonical128(xxh3_128(b"abcd"))), "8d6b60383dfa90c21be79eecd1b1353d");
+		assert_eq!(hex::encode(&canonical128(xxh3_128(b"abcd"))), "8d6b60383dfa90c21be79eecd1b1353d");
 	}
 
 	#[test]

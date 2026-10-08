@@ -53,7 +53,6 @@
 //! daemon, whether or not the daemon has seen the old windows leave.
 
 use std::{
-	fmt::Write as _,
 	fs::{self, File},
 	io::{self, Read as _, Write as _},
 	path::{Path, PathBuf},
@@ -68,6 +67,7 @@ use std::{
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use stencil_encoding::hex;
 use stencil_platform::user::Env;
 use stencil_window::Wake;
 
@@ -1195,22 +1195,12 @@ fn download(offer: &Offer, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<(
 	out.sync_all()
 		.map_err(|e| format!("{}: {e}", to.display()))?;
 	progress(received);
-	if received != offer.size || hex(&hasher.finalize()) != offer.sha256 {
+	if received != offer.size || hex::encode(&hasher.finalize()) != offer.sha256 {
 		tracing::warn!(bytes = received, "update checksum verification failed");
 		return Err(String::from("The downloaded update doesn't match its checksum."));
 	}
 	tracing::info!(bytes = received, "update download verified");
 	Ok(())
-}
-
-/// `bytes` as lowercase hex.
-pub(crate) fn hex(bytes: &[u8]) -> String {
-	bytes
-		.iter()
-		.fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
-			let _ = write!(out, "{b:02x}");
-			out
-		})
 }
 
 // ---------------------------------------------------------------- installs
@@ -1748,7 +1738,7 @@ pub(crate) mod tests {
 		use std::sync::atomic::Ordering;
 		let tmp = tempfile::tempdir().expect("tmp");
 		let (name, bytes, install) = package(tmp.path(), "new");
-		let sha = hex(&Sha256::digest(&bytes));
+		let sha = hex::encode(&Sha256::digest(&bytes));
 		let (base, downloads) = serve(&name, bytes, &sha);
 		let store = Store { dir: tmp.path().join("updates") };
 		fs::create_dir_all(&store.dir).expect("mkdir");
@@ -1804,7 +1794,7 @@ pub(crate) mod tests {
 	fn install_newest_swaps_the_new_build_in_at_once() {
 		let tmp = tempfile::tempdir().expect("tmp");
 		let (name, bytes, install) = package(tmp.path(), "new");
-		let sha = hex(&Sha256::digest(&bytes));
+		let sha = hex::encode(&Sha256::digest(&bytes));
 		let (base, _) = serve(&name, bytes, &sha);
 		assert!(install_newest(&base, &install, "bad", &mut |_, _| {}).is_err());
 		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "old");

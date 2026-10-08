@@ -419,6 +419,7 @@ impl Flame {
 
 	/// Node `node`'s box in canvas coordinates (window px from its top
 	/// left): left, top, width, height.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn rect(&self, node: u32) -> Option<[f32; 4]> {
 		let tree = self.tree.as_ref()?;
 		let n = tree.nodes.get(node as usize)?;

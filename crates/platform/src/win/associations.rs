@@ -496,9 +496,7 @@ fn refuse_user_choice(scheme: &str) -> Result<(), HostError> {
 	if !key_exists(&path)? {
 		return Ok(());
 	}
-	let prog_id = read(&path, "ProgId")?
-		.map(|raw| text(&raw))
-		.unwrap_or_default();
+	let prog_id = read(&path, "ProgId")?.map_or_default(|raw| text(&raw));
 	if prog_id.eq_ignore_ascii_case(scheme) {
 		return Ok(());
 	}

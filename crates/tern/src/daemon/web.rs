@@ -48,7 +48,6 @@ mod ws;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::{
-	fmt::Write as _,
 	fs::{self, File, OpenOptions},
 	io::{self, BufRead as _, BufReader, Read as _, Write as _},
 	net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
@@ -63,6 +62,7 @@ use std::{
 };
 
 use bytes::Bytes;
+use stencil_encoding::hex;
 
 use super::{
 	client::start_daemon,
@@ -302,10 +302,7 @@ fn load_or_create_token(path: &Path) -> io::Result<String> {
 			}
 			let mut bytes = [0; 32];
 			getrandom::fill(&mut bytes).map_err(io::Error::other)?;
-			let mut token = String::with_capacity(64);
-			for byte in bytes {
-				let _ = write!(token, "{byte:02x}");
-			}
+			let token = hex::encode(&bytes);
 			let mut options = OpenOptions::new();
 			options.write(true).create_new(true);
 			#[cfg(unix)]

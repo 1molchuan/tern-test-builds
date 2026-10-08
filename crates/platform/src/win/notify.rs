@@ -228,8 +228,7 @@ fn toast(hwnd: HWND, notification: &Notification) -> windows_core::Result<ToastN
 				.as_ref()
 				.and_then(|args| args.cast::<ToastActivatedEventArgs>().ok())
 				.and_then(|args| args.Arguments().ok())
-				.map(|arguments| arguments.to_string_lossy())
-				.unwrap_or_default();
+				.map_or_default(|arguments| arguments.to_string_lossy());
 			let clicked =
 				Box::into_raw(Box::new(Clicked { id: id.clone(), action: action(&arguments) }));
 			// SAFETY: posting is thread-safe; the window's thread takes the box

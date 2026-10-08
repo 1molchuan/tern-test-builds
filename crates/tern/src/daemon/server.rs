@@ -278,12 +278,12 @@ impl Notes {
 
 	/// Sends `note` and wakes the loop; false once the loop is gone.
 	fn send(&self, note: Note) -> bool {
-		if self.tx.send(note).is_err() {
-			return false;
-		}
+		let sent = self.tx.send(note).is_ok();
 		#[cfg(unix)]
-		let _ = (&self.poke).write_all(&[1]);
-		true
+		if sent {
+			let _ = (&self.poke).write_all(&[1]);
+		}
+		sent
 	}
 }
 
@@ -681,7 +681,10 @@ enum Host<'a> {
 	/// `exec`.
 	InProcess,
 	/// As `tern daemon`, with the handoff file an upgrade left it, if any.
-	Process(Option<&'a Path>),
+	Process(
+		#[cfg_attr(windows, expect(dead_code, reason = "only a Unix daemon is handed over"))]
+		Option<&'a Path>,
+	),
 }
 
 /// [`serve`] as `host` says; the signal that stopped it, if one did.
@@ -949,6 +952,11 @@ impl Daemon {
 	/// A daemon on Windows cannot become another build in place (no
 	/// `exec`): why, for [`Request::Upgrade`].
 	#[cfg(windows)]
+	#[expect(
+		clippy::unused_self,
+		clippy::needless_pass_by_ref_mut,
+		reason = "the Unix `hand_over`'s signature, which takes the held socket"
+	)]
 	fn hand_over(&mut self, _exe: &str) -> String {
 		String::from("a daemon on Windows cannot upgrade in place")
 	}
@@ -4003,7 +4011,10 @@ mod tests {
 	#[test]
 	fn windows_get_the_images_they_take_apart_and_older_ones_the_raw_output() {
 		use sha2::{Digest as _, Sha256};
-		use stencil_encoding::base64::{Engine as _, STANDARD};
+		use stencil_encoding::{
+			base64::{Engine as _, STANDARD},
+			hex,
+		};
 
 		let run = tempfile::tempdir().expect("run dir");
 		let (wakeup, notes) = channel().expect("channel");
@@ -4034,7 +4045,7 @@ mod tests {
 		// A program printing its blob folder around an image it sends inline,
 		// and a kitty graphics image in two chunks.
 		let image = b"\x89PNG\r\n\x1a\nnot really a picture".to_vec();
-		let id = crate::update::hex(&Sha256::digest(&image));
+		let id = hex::encode(&Sha256::digest(&image));
 		let b64 = STANDARD.encode(&image);
 		let blob = format!("\x1b_tsp;b;mime=image/png;{b64}\x1b\\");
 		let rgb = STANDARD.encode([255, 0, 0, 0, 0, 255]);

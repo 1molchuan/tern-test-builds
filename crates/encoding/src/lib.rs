@@ -4,5 +4,8 @@
 //!
 //! - [`base64`]: SIMD engines per configuration, [`base64::decode_lenient`] and
 //!   [`base64::decode_forgiving`].
+//! - [`hex`]: SIMD encoders and strict decoders, appending and fixed-size
+//!   variants.
 
 pub mod base64;
+pub mod hex;

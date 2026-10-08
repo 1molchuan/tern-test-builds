@@ -405,7 +405,7 @@ fn send(lines: Vec<Line>) -> Result<Receiver<Done>, Vec<Line>> {
 
 /// No threads: the page packs in place.
 #[cfg(target_arch = "wasm32")]
-fn send(lines: Vec<Line>) -> Result<Receiver<Done>, Vec<Line>> {
+const fn send(lines: Vec<Line>) -> Result<Receiver<Done>, Vec<Line>> {
 	Err(lines)
 }
 

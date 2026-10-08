@@ -166,21 +166,18 @@ pub fn paste(shared: &Shared, transfer: Option<DataTransfer>) {
 			.and_then(|data| data.get_data(kind).ok())
 			.filter(|text| !text.is_empty())
 	};
-	let custom: Vec<(String, Vec<u8>)> = transfer
-		.as_ref()
-		.map(|data| {
-			data
-				.types()
-				.iter()
-				.filter_map(|kind| kind.as_string())
-				.filter(|kind| !matches!(kind.as_str(), "text/plain" | "text/html" | "Files"))
-				.filter_map(|kind| {
-					let text = flavor(&kind)?;
-					Some((kind, text.into_bytes()))
-				})
-				.collect()
-		})
-		.unwrap_or_default();
+	let custom: Vec<(String, Vec<u8>)> = transfer.as_ref().map_or_default(|data| {
+		data
+			.types()
+			.iter()
+			.filter_map(|kind| kind.as_string())
+			.filter(|kind| !matches!(kind.as_str(), "text/plain" | "text/html" | "Files"))
+			.filter_map(|kind| {
+				let text = flavor(&kind)?;
+				Some((kind, text.into_bytes()))
+			})
+			.collect()
+	});
 	let data = ClipboardData {
 		text: flavor("text/plain"),
 		html: flavor("text/html"),

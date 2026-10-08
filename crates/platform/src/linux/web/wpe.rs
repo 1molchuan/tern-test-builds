@@ -677,8 +677,8 @@ impl Page {
 				};
 				// SAFETY: as above; a 2D event read through its base.
 				unsafe {
-					(wpe.wpe_view_backend_dispatch_axis_event)(self.backend, (&raw mut event).cast())
-				};
+					(wpe.wpe_view_backend_dispatch_axis_event)(self.backend, (&raw mut event).cast());
+				}
 			},
 			Input::Key { code, sym, pressed, held, .. } => {
 				let mut event = KeyboardEvent {

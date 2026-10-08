@@ -175,6 +175,7 @@ impl Session {
 	}
 
 	/// Writes a canvas envelope once its terminal transport exists.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) fn write_canvas(&mut self, pane: u64, bytes: Vec<u8>) {
 		self.pending_canvas.push((pane, bytes));
 		if let Some(wake) = &self.wake {
@@ -225,6 +226,7 @@ impl Session {
 	}
 
 	/// Canvas envelopes not yet flushed, in input order.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) fn queued_canvas(&self, pane: u64) -> impl Iterator<Item = &[u8]> {
 		self
 			.pending_canvas
@@ -430,6 +432,7 @@ impl Session {
 		let host = hosts::host_of(pane);
 		if let Some(client) = self.host(host).and_then(|h| h.client.as_ref()) {
 			client.block_event(hosts::native(pane), block, event);
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			return;
 		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -733,6 +736,14 @@ impl Session {
 	/// the window's plugin events from `heard` on and the programs that
 	/// exited (`exits`). Nothing while a daemon runs them (its plugins
 	/// hear them there).
+	#[cfg_attr(
+		any(target_arch = "wasm32", target_os = "ios"),
+		expect(
+			clippy::missing_const_for_fn,
+			clippy::unused_self,
+			reason = "no plugins run in this process here"
+		)
+	)]
 	pub(super) fn hook_here(&self, heard: usize, exits: &[(u64, i32)]) {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		{

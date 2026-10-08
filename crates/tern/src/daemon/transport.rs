@@ -88,6 +88,14 @@ impl Claim {
 	/// socket file was removed (its temporary directory cleaned up, say) or
 	/// replaced, so a daemon nothing can reach any more ends instead of
 	/// running its programs forever.
+	#[cfg_attr(
+		windows,
+		expect(
+			clippy::missing_const_for_fn,
+			clippy::unused_self,
+			reason = "a pipe cannot be removed from under its listener; only Unix checks"
+		)
+	)]
 	pub(in crate::daemon) fn held(&self) -> bool {
 		#[cfg(unix)]
 		{
@@ -315,7 +323,8 @@ fn prepare_dir(dir: &Path) -> io::Result<()> {
 	let meta = std::fs::metadata(dir)?;
 	// SAFETY: geteuid has no preconditions.
 	let me = unsafe { libc::geteuid() };
-	let sticky = meta.mode() & u32::from(libc::S_ISVTX) != 0;
+	// `S_ISVTX`, which libc types `u16` on macOS and `u32` on Linux.
+	let sticky = meta.mode() & 0o1000 != 0;
 	if (meta.uid() == me && meta.mode() & 0o022 == 0) || (meta.uid() == 0 && sticky) {
 		return Ok(());
 	}

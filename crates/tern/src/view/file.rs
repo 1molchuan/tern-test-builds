@@ -1465,6 +1465,11 @@ fn fetched(app: &mut Tern, fetch: Fetch) {
 		Fetching::Peek(n) => super::quicklook::fetched(app, n, fetch.bytes, fetch.size),
 		Fetching::Asset(block, path) => answer_asset(app, block, &path, Ok(Arc::from(fetch.bytes))),
 		Fetching::Copy(doc, out, copy) => {
+			// Closed before the copy shows, so it reads complete.
+			#[cfg_attr(
+				target_arch = "wasm32",
+				expect(clippy::drop_non_drop, reason = "the web's `File` holds nothing to close")
+			)]
 			drop(out);
 			if let Some(d) = app.files.doc_mut(doc) {
 				d.local = Some(copy);
@@ -2115,6 +2120,7 @@ pub fn text(app: &Tern, id: u64) -> Option<String> {
 
 /// Reads the loaded file document without copying text outside the requested
 /// line window.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn read_content(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value {
 	use serde_json::json;
 	let Some(doc) = app.files.doc_of_block(id) else {
@@ -2240,6 +2246,7 @@ pub(super) fn open_text(app: &Tern, file: &FileRef) -> Option<(Rope, FileMeta)> 
 }
 
 /// The pane showing `file`, including while its document is still loading.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn document_pane(app: &Tern, file: &FileRef) -> Option<u64> {
 	app.session
 		.panes
@@ -2249,6 +2256,7 @@ pub(crate) fn document_pane(app: &Tern, file: &FileRef) -> Option<u64> {
 }
 
 /// A ready document snapshot and its edit version, or its loading/error state.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn document_snapshot(app: &Tern, id: u64) -> Result<Option<(Rope, u64)>, String> {
 	let Some(doc) = app.files.doc_of_block(id) else {
 		return Ok(None);
@@ -2267,6 +2275,7 @@ pub(crate) fn document_snapshot(app: &Tern, id: u64) -> Result<Option<(Rope, u64
 }
 
 /// Applies an API edit through the document's undo, hub and autosave machinery.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn document_edit(
 	app: &mut Tern,
 	id: u64,
@@ -2313,6 +2322,7 @@ pub(crate) fn document_edit(
 }
 
 /// Completes a document save only once its hub confirms it, or reports failure.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn document_saved(app: &Tern, id: u64) -> Result<bool, String> {
 	let doc = app.files.doc_of_block(id).ok_or("document was closed")?;
 	if let Some(failure) = &doc.save_failed {

@@ -58,19 +58,28 @@ enum Mode {
 }
 
 /// Decodes an ETC1 block.
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "the shared block decoder signature")]
+#[cfg_attr(
+	target_pointer_width = "64",
+	expect(clippy::trivially_copy_pass_by_ref, reason = "the shared block decoder signature")
+)]
 pub fn etc1(block: &[u8; 8], out: &mut [Rgba8; 16]) {
 	color(*block, Mode::Etc1, out);
 }
 
 /// Decodes an ETC2 RGB block.
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "the shared block decoder signature")]
+#[cfg_attr(
+	target_pointer_width = "64",
+	expect(clippy::trivially_copy_pass_by_ref, reason = "the shared block decoder signature")
+)]
 pub fn etc2_rgb(block: &[u8; 8], out: &mut [Rgba8; 16]) {
 	color(*block, Mode::Etc2, out);
 }
 
 /// Decodes an ETC2 RGB block with punch-through alpha.
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "the shared block decoder signature")]
+#[cfg_attr(
+	target_pointer_width = "64",
+	expect(clippy::trivially_copy_pass_by_ref, reason = "the shared block decoder signature")
+)]
 pub fn etc2_rgba1(block: &[u8; 8], out: &mut [Rgba8; 16]) {
 	color(*block, Mode::Punch, out);
 }
@@ -90,7 +99,10 @@ pub fn etc2_rgba(block: &[u8; 16], out: &mut [Rgba8; 16]) {
 }
 
 /// Decodes an EAC R11 block as `(r, 0, 0, 255)`.
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "the shared block decoder signature")]
+#[cfg_attr(
+	target_pointer_width = "64",
+	expect(clippy::trivially_copy_pass_by_ref, reason = "the shared block decoder signature")
+)]
 pub fn eac_r11(block: &[u8; 8], signed: bool, out: &mut [Rgba8; 16]) {
 	let red = r11(*block, signed);
 	for (px, r) in out.iter_mut().zip(red) {

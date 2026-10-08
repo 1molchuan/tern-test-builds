@@ -62,9 +62,9 @@ pub fn builtins() -> [Builtin; 4] {
 				description: String::from(
 					"Read a canvas block (the whiteboard): every shape back to front with its id, \
 					 type, page box (x, y, w, h), text, color, fill, outline width, dash, font size, \
-					 opacity, group and lock, and arrow and line ends; the page area the user sees \
-					 now (`view`), the selection, the look, the paper, the style new shapes take and \
-					 how many steps undo and redo can take. Coordinates are page units (a view px at \
+					 opacity, group and lock, and arrow and line ends; the page area the user sees now \
+					 (`view`), the selection, the look, the paper, the style new shapes take and how \
+					 many steps undo and redo can take. Coordinates are page units (a view px at \
 					 100%). Filter with `ids` (with what is inside them) or `area`.",
 				),
 				parameters:  json!({
@@ -154,19 +154,19 @@ const EDIT_GUIDE: &str =
 	 two; with `gap`, two or more go exactly `gap` apart after the first), flip (`ids`, \
 	 `axis`).\n- layout: places `ids` (each alone) or `groups` (lists of ids, each moved as one) \
 	 `gap` apart (default 40) from the top-left `x`, `y` (default: where they start): `axis` \
-	 horizontal|vertical makes a row or column lined up across it at `edge` \
-	 (top|middle|bottom, left|center|right; default the middle), or `cols` fills a grid row by \
-	 row, each centered in its cell.\n- look (`look` clean|mono|sketch), paper (`paper` \
-	 dots|grid|lines|none), show (`ids`, or x, y, w, h: moves the user's view there; place new \
-	 shapes inside canvas_read's `view` or show them).\nDiagrams: lay out each tier as a row, then \
-	 stack the tiers with layout `groups` and `axis` vertical. A panel behind a tier is a rect sent \
-	 `order` back, its caption the rect's own `text` with `valign` top and `align` left. Leave a \
-	 gap between shapes an arrow joins.\nStyle fields: `color` and `fill` take palette names that \
-	 follow the light or dark theme (ink, red, orange, yellow, green, emerald, cyan, sky, blue, \
-	 violet, pink, indigo, slate, light slate, pale slate, paper) or #rrggbb (fill \"none\" clears \
-	 it); `width` (outline, 0.5-32), `dash` solid|dashed|dotted, `opacity` 0-1, `font_size`, \
-	 `align` left|center|right, `valign` top|middle|bottom, `bold`, `italic`, `underline`, `size` \
-	 (ink diameter), `start_head`, `end_head` none|open|filled|bar|dot|diamond, `route` \
+	 horizontal|vertical makes a row or column lined up across it at `edge` (top|middle|bottom, \
+	 left|center|right; default the middle), or `cols` fills a grid row by row, each centered in \
+	 its cell.\n- look (`look` clean|mono|sketch), paper (`paper` dots|grid|lines|none), show \
+	 (`ids`, or x, y, w, h: moves the user's view there; place new shapes inside canvas_read's \
+	 `view` or show them).\nDiagrams: lay out each tier as a row, then stack the tiers with layout \
+	 `groups` and `axis` vertical. A panel behind a tier is a rect sent `order` back, its caption \
+	 the rect's own `text` with `valign` top and `align` left. Leave a gap between shapes an arrow \
+	 joins.\nStyle fields: `color` and `fill` take palette names that follow the light or dark \
+	 theme (ink, red, orange, yellow, green, emerald, cyan, sky, blue, violet, pink, indigo, \
+	 slate, light slate, pale slate, paper) or #rrggbb (fill \"none\" clears it); `width` \
+	 (outline, 0.5-32), `dash` solid|dashed|dotted, `opacity` 0-1, `font_size`, `align` \
+	 left|center|right, `valign` top|middle|bottom, `bold`, `italic`, `underline`, `size` (ink \
+	 diameter), `start_head`, `end_head` none|open|filled|bar|dot|diamond, `route` \
 	 straight|curve|elbow. Locked shapes refuse edits until unlocked. Answers with the refs, the \
 	 shapes touched as canvas_read lists them, those removed, and notes on style fields no shape \
 	 took and on arrows whose shapes touch.";
@@ -657,15 +657,18 @@ mod tests {
 			json!([shape["x"], shape["y"]])
 		};
 		let refs = refs.as_object().unwrap();
-		Value::Object(refs.iter().map(|(name, id)| (name.clone(), at(id))).collect())
+		Value::Object(
+			refs
+				.iter()
+				.map(|(name, id)| (name.clone(), at(id)))
+				.collect(),
+		)
 	}
 
 	#[test]
 	fn layout_lines_up_rows_stacks_groups_and_fills_grids() {
 		let mut app = app();
-		let rect = |name: &str, x: f64, y: f64, w: f64, h: f64| {
-			json!({"op": "add", "type": "rect", "x": x, "y": y, "w": w, "h": h, "ref": name})
-		};
+		let rect = |name: &str, x: f64, y: f64, w: f64, h: f64| json!({"op": "add", "type": "rect", "x": x, "y": y, "w": w, "h": h, "ref": name});
 		let placed = corners(
 			&mut app,
 			json!([
@@ -713,8 +716,7 @@ mod tests {
 	fn a_field_the_op_does_not_take_or_a_missing_op_lands_nothing() {
 		let mut app = app();
 		let rect = json!({"op": "add", "type": "rect", "x": 0, "y": 0, "w": 10, "h": 10});
-		let labelled_line =
-			json!({"op": "add", "type": "line", "from_point": [0, 0], "to_point": [9, 9], "text": "x"});
+		let labelled_line = json!({"op": "add", "type": "line", "from_point": [0, 0], "to_point": [9, 9], "text": "x"});
 		let answer = call(&mut app, "canvas_edit", json!({"edits": [rect, labelled_line]}));
 		assert!(answer.error && answer.text.contains("`text`"), "{}", answer.text);
 		let show = json!({"type": "show", "x": 0, "y": 0, "w": 10, "h": 10});
@@ -726,9 +728,7 @@ mod tests {
 	#[test]
 	fn an_arrow_between_touching_shapes_comes_with_a_note() {
 		let mut app = app();
-		let rect = |name: &str, x: f64| {
-			json!({"op": "add", "type": "rect", "x": x, "y": 0, "w": 100, "h": 50, "ref": name})
-		};
+		let rect = |name: &str, x: f64| json!({"op": "add", "type": "rect", "x": x, "y": 0, "w": 100, "h": 50, "ref": name});
 		let answer = call(
 			&mut app,
 			"canvas_edit",
@@ -754,7 +754,9 @@ mod tests {
 		]);
 		assert!(!call(&mut app, "canvas_edit", json!({ "edits": edits })).error);
 		let view = read(&mut app)["view"].clone();
-		let (x, y, w, h) = ["x", "y", "w", "h"].map(|k| view[k].as_f64().unwrap()).into();
+		let (x, y, w, h) = ["x", "y", "w", "h"]
+			.map(|k| view[k].as_f64().unwrap())
+			.into();
 		assert!(x <= 5000.0 && x + w >= 5100.0 && y <= 4000.0 && y + h >= 4050.0, "{view}");
 	}
 

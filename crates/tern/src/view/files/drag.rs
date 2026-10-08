@@ -850,11 +850,13 @@ fn open_files(
 }
 
 /// Whether `path` on `host` is a folder, as far as this machine can tell.
+#[cfg(not(target_arch = "wasm32"))]
 fn is_folder(host: HostId, path: &Path) -> bool {
-	#[cfg(not(target_arch = "wasm32"))]
-	if host == hosts::LOCAL {
-		return path.is_dir();
-	}
-	let _ = (host, path);
+	host == hosts::LOCAL && path.is_dir()
+}
+
+/// Never: a browser tab can't tell.
+#[cfg(target_arch = "wasm32")]
+const fn is_folder(_: HostId, _: &Path) -> bool {
 	false
 }

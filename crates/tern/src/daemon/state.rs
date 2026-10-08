@@ -413,6 +413,7 @@ impl Store {
 	/// Where a daemon upgrading in place leaves the image after it its
 	/// handoff ([`wire::Handoff`](super::wire::Handoff)): `<state
 	/// file>.handoff`.
+	#[cfg(unix)]
 	pub(super) fn handoff(&self) -> Option<PathBuf> {
 		let mut name = self.path.as_ref()?.as_os_str().to_owned();
 		name.push(".handoff");

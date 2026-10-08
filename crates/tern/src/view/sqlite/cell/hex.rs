@@ -20,6 +20,7 @@
 
 use std::ops::Range;
 
+use stencil_encoding::hex;
 use stencil_ui::{
 	BeforeInput, EditCommand, EditContext, Event, Key, NodeId, PointerButton, Ui,
 	css::Property as P, ui,
@@ -535,16 +536,7 @@ fn parse_hex(text: &str) -> Option<Vec<u8>> {
 		.split(|c: char| c.is_whitespace() || c == ',')
 		.map(|w| w.trim_start_matches("0x").trim_start_matches("0X"))
 		.collect();
-	if cleaned.is_empty()
-		|| !cleaned.len().is_multiple_of(2)
-		|| !cleaned.chars().all(|c| c.is_ascii_hexdigit())
-	{
-		return None;
-	}
-	(0..cleaned.len())
-		.step_by(2)
-		.map(|i| u8::from_str_radix(&cleaned[i..i + 2], 16).ok())
-		.collect()
+	hex::decode(cleaned.as_bytes()).filter(|bytes| !bytes.is_empty())
 }
 
 /// Mounts pool row `slot`.

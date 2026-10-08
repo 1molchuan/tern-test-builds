@@ -61,7 +61,10 @@ impl UserData for WhiteboardCx<'_> {
 			)
 		});
 		methods.add_method("read", |lua, cx, (pane, opts): (Value, Option<Table>)| {
-			let query = match opts.map(|t| luajson::to_json(&Value::Table(t))).transpose()? {
+			let query = match opts
+				.map(|t| luajson::to_json(&Value::Table(t)))
+				.transpose()?
+			{
 				None => Map::new(),
 				Some(Json::Object(fields)) => fields,
 				Some(Json::Array(list)) if list.is_empty() => Map::new(),

@@ -345,6 +345,7 @@ pub(crate) mod tests {
 	#[cfg(unix)]
 	use std::{path::PathBuf, sync::LazyLock};
 
+	#[cfg(unix)]
 	use super::*;
 
 	/// A stand-in for `omp auth-gateway stdio` answering by the request's

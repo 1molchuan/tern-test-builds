@@ -7394,6 +7394,7 @@ dependencies = [
  "smallvec",
  "stencil-color",
  "stencil-diff",
+ "stencil-encoding",
  "stencil-gfx",
  "stencil-icons",
  "stencil-image",
@@ -7414,6 +7415,7 @@ name = "stencil-encoding"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "faster-hex",
 ]
 
 [[package]]
@@ -7522,6 +7524,7 @@ dependencies = [
  "ruzstd",
  "sqzer-rav1d",
  "stencil-color",
+ "stencil-encoding",
  "thiserror 2.0.21",
  "tracing",
  "usvg",
@@ -7679,6 +7682,7 @@ dependencies = [
  "parking_lot",
  "rustc-demangle",
  "stencil-color",
+ "stencil-encoding",
  "stencil-gfx",
  "stencil-image",
  "thiserror 2.0.21",
@@ -7769,6 +7773,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.0",
  "stencil-editor",
+ "stencil-encoding",
  "stencil-icons",
  "stencil-kit",
  "stencil-platform",

@@ -105,12 +105,14 @@ fn message_box(title: &str, message: &str) {
 }
 
 /// Gives a GUI-subsystem program run from a console (`tern.exe ls` typed in
-/// PowerShell) that console's input and output: when a standard handle is
-/// missing (or invalid), attaches to the parent process's console and
-/// points each such handle at it (`CONIN$`, `CONOUT$`). Handles the caller
-/// passed (pipes, files, the console handles `tern.com` hands down) are
-/// kept as they are, and without a parent console nothing changes. Call it
-/// first thing in a command-line mode, never in a windowed one.
+/// PowerShell) that console's input and output.
+///
+/// When a standard handle is missing (or invalid), attaches to the parent
+/// process's console and points each such handle at it (`CONIN$`,
+/// `CONOUT$`). Handles the caller passed (pipes, files, the console handles
+/// `tern.com` hands down) are kept as they are, and without a parent
+/// console nothing changes. Call it first thing in a command-line mode,
+/// never in a windowed one.
 #[cfg(windows)]
 pub fn attach_parent() {
 	use windows_sys::{

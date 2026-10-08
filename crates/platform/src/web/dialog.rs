@@ -364,19 +364,15 @@ fn picked(shared: &Shared, _event: &web_sys::Event) {
 	};
 	let id = picker.id;
 	// Reads start now, while the input holds the files.
-	let reads: Vec<(File, Promise)> = picker
-		.input
-		.files()
-		.map(|files| {
-			(0..files.length())
-				.filter_map(|index| files.get(index))
-				.map(|file| {
-					let read = file.array_buffer();
-					(file, read)
-				})
-				.collect()
-		})
-		.unwrap_or_default();
+	let reads: Vec<(File, Promise)> = picker.input.files().map_or_default(|files| {
+		(0..files.length())
+			.filter_map(|index| files.get(index))
+			.map(|file| {
+				let read = file.array_buffer();
+				(file, read)
+			})
+			.collect()
+	});
 	picker.remove(shared);
 	if reads.is_empty() {
 		answer(shared, id, nothing_opened());

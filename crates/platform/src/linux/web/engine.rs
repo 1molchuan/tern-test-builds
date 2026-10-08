@@ -450,7 +450,7 @@ impl Page {
 	) {
 		match self {
 			Self::Wpe(_) => {
-				then(Err(String::from("capture: WPE pages snapshot through their frames")))
+				then(Err(String::from("capture: WPE pages snapshot through their frames")));
 			},
 			Self::Gtk(page) => page.snapshot(full, then),
 		}

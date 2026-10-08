@@ -3097,6 +3097,10 @@ fn comments(grammar: &Grammar) -> (Option<&'static str>, Option<(&'static str, &
 }
 
 /// The display name of `grammar`'s language.
+#[cfg_attr(
+	target_arch = "wasm32",
+	expect(clippy::missing_const_for_fn, reason = "wasm32 has no grammars to look up")
+)]
 fn language_name(grammar: &Grammar) -> Option<&'static str> {
 	#[cfg(not(target_arch = "wasm32"))]
 	{

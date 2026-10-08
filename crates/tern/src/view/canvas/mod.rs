@@ -1043,31 +1043,31 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 }
 
 /// Asks where to export block `id` as `what`.
+#[cfg(not(target_arch = "wasm32"))]
 fn export_dialog(app: &mut Tern, id: u64, what: Export) {
-	#[cfg(not(target_arch = "wasm32"))]
-	{
-		let (title, button, ext, kind) = match what {
-			Export::Png => ("Export as PNG", "Export", "png", "PNG image"),
-			Export::Svg => ("Export as SVG", "Export", "svg", "SVG image"),
-			Export::Canvas => ("Save as canvas file", "Save", export::EXTENSION, "Canvas file"),
-		};
-		let dialog = app.system.save_dialog(stencil_window::SaveDialog {
-			title:       Some(String::from(title)),
-			message:     None,
-			button:      Some(String::from(button)),
-			directory:   Some(crate::session::home_dir()),
-			name:        Some(format!("{}.{ext}", model::TITLE)),
-			filters:     vec![FileFilter {
-				name:       format!("{kind} (*.{ext})"),
-				extensions: vec![String::from(ext)],
-			}],
-			show_hidden: false,
-		});
-		app.canvases.asks.push((dialog, Ask::Export(id, what)));
-	}
-	#[cfg(target_arch = "wasm32")]
-	let _ = (app, id, what);
+	let (title, button, ext, kind) = match what {
+		Export::Png => ("Export as PNG", "Export", "png", "PNG image"),
+		Export::Svg => ("Export as SVG", "Export", "svg", "SVG image"),
+		Export::Canvas => ("Save as canvas file", "Save", export::EXTENSION, "Canvas file"),
+	};
+	let dialog = app.system.save_dialog(stencil_window::SaveDialog {
+		title:       Some(String::from(title)),
+		message:     None,
+		button:      Some(String::from(button)),
+		directory:   Some(crate::session::home_dir()),
+		name:        Some(format!("{}.{ext}", model::TITLE)),
+		filters:     vec![FileFilter {
+			name:       format!("{kind} (*.{ext})"),
+			extensions: vec![String::from(ext)],
+		}],
+		show_hidden: false,
+	});
+	app.canvases.asks.push((dialog, Ask::Export(id, what)));
 }
+
+/// The web client saves no files: nothing to ask.
+#[cfg(target_arch = "wasm32")]
+const fn export_dialog(_: &mut Tern, _: u64, _: Export) {}
 
 /// Block `id` as `what`: the selection (else the whole canvas) for the
 /// pictures, the whole canvas for the canvas file.
@@ -1137,6 +1137,10 @@ fn copy_png(app: &mut Tern, id: u64) {
 
 /// The pane menu's canvas rows for block `id`: export and copy as a
 /// picture.
+#[cfg_attr(
+	target_arch = "wasm32",
+	expect(clippy::vec_init_then_push, reason = "the desktop's export rows come first")
+)]
 pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	let Some(view) = app.stage.canvas(id) else {
 		return Vec::new();

@@ -108,7 +108,7 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 		let anchor = app.session.focus_id();
 		let host = match caller_location(&app.session, &cx.caller, anchor, None)? {
 			Some((host, cwd)) => {
-				normalize_tab(&app.session, host, &cwd, &mut spec);
+				normalize_tab(host, &cwd, &mut spec);
 				Some(host)
 			},
 			None => None,
@@ -186,35 +186,30 @@ fn terminal_location(
 		None => pane.map_or_else(|| session.current_host(), |pane| hosts::host_of(pane.id)),
 	};
 	let path = match cwd {
-		Some(path) => launch_dir(session, host, Some(path), Path::new("")),
-		None => pane.map_or_else(|| session.shell_home(host), |pane| pane.cwd.clone()),
+		Some(path) => launch_dir(host, Some(path), Path::new("")),
+		None => pane.map_or_else(|| Session::shell_home(host), |pane| pane.cwd.clone()),
 	};
 	Ok((host, path))
 }
 
 /// Expands a launch directory using the target host's shell home.
-pub(super) fn launch_dir(
-	session: &Session,
-	host: hosts::HostId,
-	cwd: Option<&Path>,
-	fallback: &Path,
-) -> PathBuf {
+pub(super) fn launch_dir(host: hosts::HostId, cwd: Option<&Path>, fallback: &Path) -> PathBuf {
 	match cwd {
-		Some(path) if path == Path::new("~") => session.shell_home(host),
+		Some(path) if path == Path::new("~") => Session::shell_home(host),
 		Some(path) => match path.strip_prefix("~") {
-			Ok(rest) => session.shell_home(host).join(rest),
+			Ok(rest) => Session::shell_home(host).join(rest),
 			Err(_) => path.to_path_buf(),
 		},
 		None => fallback.to_path_buf(),
 	}
 }
 
-fn normalize_tab(session: &Session, host: hosts::HostId, inherited: &Path, spec: &mut TabSpec) {
-	let cwd = launch_dir(session, host, spec.cwd.as_deref(), inherited);
-	spec.launch.cwd = Some(launch_dir(session, host, spec.launch.cwd.as_deref(), &cwd));
+fn normalize_tab(host: hosts::HostId, inherited: &Path, spec: &mut TabSpec) {
+	let cwd = launch_dir(host, spec.cwd.as_deref(), inherited);
+	spec.launch.cwd = Some(launch_dir(host, spec.launch.cwd.as_deref(), &cwd));
 	if let Some(sides) = &mut spec.sides {
-		normalize_tab(session, host, &cwd, &mut sides.0);
-		normalize_tab(session, host, &cwd, &mut sides.1);
+		normalize_tab(host, &cwd, &mut sides.0);
+		normalize_tab(host, &cwd, &mut sides.1);
 	}
 	spec.cwd = Some(cwd);
 }

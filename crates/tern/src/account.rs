@@ -1010,7 +1010,7 @@ impl Access {
 	}
 
 	/// An `Access` whose worker answers every request with `token`.
-	#[cfg(test)]
+	#[cfg(all(test, unix))]
 	pub(crate) fn fixed(token: &str) -> Self {
 		let (jobs, rx) = crossbeam_channel::unbounded();
 		let token = token.to_owned();

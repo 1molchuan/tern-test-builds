@@ -10,6 +10,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use stencil_encoding::hex;
 
 /// How generated SQL quotes identifiers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,13 +77,9 @@ pub fn string(text: &str) -> String {
 
 /// A blob literal: `X'00FF'`.
 pub fn blob(bytes: &[u8]) -> String {
-	const HEX: &[u8; 16] = b"0123456789ABCDEF";
 	let mut out = String::with_capacity(bytes.len() * 2 + 3);
 	out.push_str("X'");
-	for b in bytes {
-		out.push(char::from(HEX[usize::from(b >> 4)]));
-		out.push(char::from(HEX[usize::from(b & 15)]));
-	}
+	hex::encode_upper_into(bytes, &mut out);
 	out.push('\'');
 	out
 }

@@ -30,6 +30,7 @@ use parking_lot::{Condvar, Mutex};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use stencil_color::{PremulRgba, PremulRgba8};
+use stencil_encoding::hex;
 use stencil_image::{Bitmap, Format, Limits};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
@@ -280,12 +281,7 @@ fn normalize(email: &str) -> String {
 
 /// Lowercase hex SHA-256 of `text`.
 fn sha256_hex(text: &str) -> String {
-	Sha256::digest(text.as_bytes())
-		.iter()
-		.fold(String::with_capacity(64), |mut hex, byte| {
-			let _ = write!(hex, "{byte:02x}");
-			hex
-		})
+	hex::encode(&Sha256::digest(text.as_bytes()))
 }
 
 /// The image URLs tried in order for `email` (hashed `key`): the GitHub

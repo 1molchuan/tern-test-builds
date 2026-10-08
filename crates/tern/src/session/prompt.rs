@@ -32,6 +32,7 @@ use super::Session;
 
 /// The environment variable telling a shell which variables to report in
 /// its state (`ShellState::env`), colon-separated.
+#[cfg(not(target_arch = "wasm32"))]
 pub const PROMPT_ENV: &str = "TERN_PROMPT_ENV";
 
 /// The environment variable naming a native-prompt shell's control file:
@@ -40,11 +41,13 @@ pub const PROMPT_ENV: &str = "TERN_PROMPT_ENV";
 /// `native-prompt=` style and `TERN_PROMPT_COLUMNS` when the file is
 /// missing or unreadable). Replaced whole (a new file renamed over it) on
 /// every change, removed when the pane ends.
+#[cfg(not(target_arch = "wasm32"))]
 pub const PROMPT_FILE: &str = "TERN_PROMPT_FILE";
 
 /// `TERN_PROMPT_ENV` for a native-prompt shell: every variable any segment
 /// of the catalog watches (plus `PATH` and `HOME`), so a later layout or
 /// style change needs no new shell.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn prompt_env() -> (String, String) {
 	(String::from(PROMPT_ENV), Engine::env_keys().join(":"))
 }
@@ -66,6 +69,7 @@ static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 enum Dir {
 	/// A directory the owner keeps (the daemon's: its panes outlive this
 	/// process across an upgrade).
+	#[cfg(not(target_arch = "wasm32"))]
 	Kept(PathBuf),
 	/// A private temp directory made on first use and removed with the
 	/// [`Prompts`] (a session's).
@@ -104,6 +108,7 @@ impl Drop for Prompts {
 
 impl Prompts {
 	/// Control files in `dir`, which outlives it.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn in_dir(dir: PathBuf) -> Self {
 		Self::with_dir(Dir::Kept(dir))
 	}
@@ -115,6 +120,7 @@ impl Prompts {
 
 	/// Removes every control file a kept directory holds (a daemon
 	/// starting: none of its panes runs yet).
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn clear_files(&self) {
 		if let Dir::Kept(dir) = &self.dir {
 			let _ = std::fs::remove_dir_all(dir);
@@ -124,6 +130,7 @@ impl Prompts {
 	/// The control directory, made (private to the user) when missing.
 	fn dir(&mut self) -> io::Result<&Path> {
 		let dir = match &mut self.dir {
+			#[cfg(not(target_arch = "wasm32"))]
 			Dir::Kept(dir) => dir.clone(),
 			Dir::Temp(Some(dir)) => dir.clone(),
 			Dir::Temp(made @ None) => {
@@ -138,7 +145,9 @@ impl Prompts {
 		std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
 		builder.create(&dir)?;
 		Ok(match &self.dir {
-			Dir::Kept(dir) | Dir::Temp(Some(dir)) => dir,
+			#[cfg(not(target_arch = "wasm32"))]
+			Dir::Kept(dir) => dir,
+			Dir::Temp(Some(dir)) => dir,
 			Dir::Temp(None) => unreachable!("made above"),
 		})
 	}
@@ -167,6 +176,7 @@ impl Prompts {
 	/// `config` shown, and returns the environment its shell gets:
 	/// [`PROMPT_ENV`] and (unless the file could not be written)
 	/// [`PROMPT_FILE`].
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn prepare(&mut self, pane: u64, config: &PromptConfig) -> Vec<(String, String)> {
 		let mut env = vec![prompt_env()];
 		match self.write(pane, config) {
@@ -184,6 +194,7 @@ impl Prompts {
 	/// `wake` is called (from a worker thread) whenever [`Prompts::drain`]
 	/// has values. Opening a tracked pane again (its program restarted)
 	/// starts it afresh.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn open(
 		&mut self,
 		wake: impl Fn() + Send + Sync + 'static,
@@ -354,7 +365,7 @@ impl Session {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
 	use stencil_term::{PromptStyle, prompt_bar::design::PromptChar};
 

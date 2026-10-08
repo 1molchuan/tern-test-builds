@@ -319,16 +319,13 @@ fn folders_have_default(env: Env) -> bool {
 		.path("XDG_CONFIG_HOME")
 		.filter(|dir| dir.is_absolute())
 		.or_else(|| env.home().map(|home| home.join(".config")));
-	let desktops: Vec<String> = env
-		.var("XDG_CURRENT_DESKTOP")
-		.map(|names| {
-			names
-				.to_string_lossy()
-				.split(':')
-				.map(str::to_lowercase)
-				.collect()
-		})
-		.unwrap_or_default();
+	let desktops: Vec<String> = env.var("XDG_CURRENT_DESKTOP").map_or_default(|names| {
+		names
+			.to_string_lossy()
+			.split(':')
+			.map(str::to_lowercase)
+			.collect()
+	});
 	let lists = config_home
 		.into_iter()
 		.chain(dirs("XDG_CONFIG_DIRS", "/etc/xdg"))

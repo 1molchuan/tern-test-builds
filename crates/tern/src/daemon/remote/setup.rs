@@ -63,6 +63,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
+use stencil_encoding::hex;
 use stencil_window::grammar::Grammar;
 
 use super::{
@@ -1039,6 +1040,7 @@ impl Scratch {
 		for attempt in 0..16u32 {
 			let path =
 				base.join(format!("tern-setup-{}-{}", std::process::id(), stamp.wrapping_add(attempt)));
+			#[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets the folder's mode"))]
 			let mut builder = fs::DirBuilder::new();
 			#[cfg(unix)]
 			std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -1703,7 +1705,7 @@ fn download(build: &Build, to: &Path, shared: &Shared) -> Result<(), Halt> {
 		out.write_all(&buf[..n])
 			.map_err(|e| fail(format!("{}: {e}", to.display())))?;
 	}
-	if update::hex(&hasher.finalize()) != build.sha256 {
+	if hex::encode(&hasher.finalize()) != build.sha256 {
 		return Err(fail(String::from("The downloaded Tern doesn't match its checksum")));
 	}
 	Ok(())

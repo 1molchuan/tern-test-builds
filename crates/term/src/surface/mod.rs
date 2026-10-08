@@ -27,6 +27,8 @@ use std::{
 	sync::Arc,
 };
 
+use stencil_encoding::hex;
+
 pub use self::doc::{Document, Kind, Node, Reveal, RevealAt, ScrollBy, ScrollRequest};
 
 /// A screen-local handle of a surface: what an anchor row carries. Not the
@@ -358,15 +360,8 @@ pub struct RelayedBlob {
 
 /// The lowercase hex sha256 of `bytes`: a blob's id.
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-	use std::fmt::Write as _;
-
 	use sha2::Digest as _;
-	sha2::Sha256::digest(bytes)
-		.iter()
-		.fold(String::with_capacity(64), |mut out, b| {
-			let _ = write!(out, "{b:02x}");
-			out
-		})
+	hex::encode(&sha2::Sha256::digest(bytes))
 }
 
 /// Largest blob (`docs/src/protocol/operations.md`, limits).

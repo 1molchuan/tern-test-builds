@@ -796,6 +796,7 @@ impl Parser {
 	/// Whether the output so far stopped inside an escape sequence or a
 	/// character: more of it must follow before the program can wait for
 	/// input (a prompt never ends mid-sequence).
+	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) fn mid_sequence(&self) -> bool {
 		self.state != State::Normal || self.utf8.is_pending()
 	}
