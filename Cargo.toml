@@ -898,8 +898,13 @@ strip = "none"
 # only past a sub-pixel overshoot. Drop once upstream ships them.
 # tracing-core 0.1.36 removes automatic source metadata only under
 # stencil_shipping; normal builds keep upstream diagnostics. See its CHANGELOG.
+# wgpu-hal 30.0.1 with a `// stencil patch:` that takes the newest MSL version
+# the Metal device's compiler accepts instead of the OS's newest: OpenCore
+# Legacy Patcher Macs run older GPU drivers that reject it and failed device
+# creation. Upstream (trunk) still picks it by OS version alone.
 [patch.crates-io]
 merman-render = { path = "vendor/merman-render" }
 noq-proto = { path = "vendor/noq-proto" }
 taffy = { path = "vendor/taffy" }
 tracing-core = { path = "vendor/tracing-core" }
+wgpu-hal = { path = "vendor/wgpu-hal" }
