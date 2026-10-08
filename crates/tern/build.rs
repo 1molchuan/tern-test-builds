@@ -18,6 +18,9 @@
 //! table leaves in place. It goes to this package's binaries alone; as a
 //! global link argument it reached dependencies' cdylibs too, where ld64.lld
 //! refuses it beside rustc's export list.
+//!
+//! `cfg(clawdi)` marks builds with the desktop pet: the `clawdi` feature on a
+//! macOS, Linux or Windows target, the hosts that open its window.
 
 use std::{env, fs, path::PathBuf};
 
@@ -35,6 +38,18 @@ fn main() {
 	protocol();
 	icon();
 	exports();
+	pet();
+}
+
+/// Sets `cfg(clawdi)` when the `clawdi` feature is on and the target's host
+/// opens the pet's window (macOS, Linux, Windows).
+fn pet() {
+	println!("cargo::rustc-check-cfg=cfg(clawdi)");
+	let host = env::var("CARGO_CFG_TARGET_OS")
+		.is_ok_and(|os| matches!(os.as_str(), "macos" | "linux" | "windows"));
+	if host && env::var_os("CARGO_FEATURE_CLAWDI").is_some() {
+		println!("cargo::rustc-cfg=clawdi");
+	}
 }
 
 /// Links Tern's executables without dyld exports when packaging for Apple

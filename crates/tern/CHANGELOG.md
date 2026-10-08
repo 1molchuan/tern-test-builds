@@ -12,6 +12,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Added clawdi feature flag; CI builds no longer include the desktop pet and hide its palette command
+
 ### Fixed
 
 - Tern no longer quits at launch on Macs that run a newer macOS through OpenCore Legacy Patcher, such as a 2015 MacBook Pro on macOS 15

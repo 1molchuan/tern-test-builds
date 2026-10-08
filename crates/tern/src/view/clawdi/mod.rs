@@ -14,6 +14,10 @@
 //! the setting off; quitting Tern closes the pet ([`quit`]). Its settings,
 //! coat and presets live in `clawdi/` in Tern's configuration directory.
 //!
+//! Built with the `clawdi` feature (default) on macOS, Linux and Windows
+//! (`cfg(clawdi)`, `build.rs`); released builds (the `ci` profile) leave it
+//! out, hiding the palette command.
+//!
 //! [`Settings::clawdi`]: crate::settings::Settings::clawdi
 
 mod watch;

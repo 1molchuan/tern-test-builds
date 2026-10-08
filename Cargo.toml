@@ -879,7 +879,8 @@ codegen-units = 16
 # removes automatic tracing source metadata and checkout-bound fixture roots;
 # named fixtures instead use STENCIL_FIXTURE_ROOT at runtime. trim-paths
 # normalizes compiler-generated paths, not arbitrary application strings.
-# package-tern.sh also turns incremental off.
+# package-tern.sh also turns incremental off and builds without Tern's default
+# features, so Clawdi (stencil-tern's `clawdi`) ships in no `ci` build.
 #
 # Line tables (function names, inlined frames, file:line) are built for the
 # symbols CI keeps beside each package, never in it: package-tern.sh moves
