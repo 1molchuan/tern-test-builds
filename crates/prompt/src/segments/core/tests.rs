@@ -25,6 +25,15 @@ fn vcs_of(fx: &Fixture) -> Option<Vcs> {
 	}
 }
 
+#[test]
+fn posix_home_abbreviates_on_any_host() {
+	assert!(rooted(Path::new("/home/yuto")));
+	assert!(!rooted(Path::new("home/yuto")));
+	let dir = dir(Path::new("/home/yuto/src"), Some(Path::new("/home/yuto")));
+	assert_eq!(dir.root, "~");
+	assert_eq!(dir.parts, vec![String::from("src")]);
+}
+
 /// A temporary home directory, spelled as the OS resolves it (macOS's
 /// `/var` is a link to `/private/var`).
 fn home() -> (tempfile::TempDir, PathBuf) {

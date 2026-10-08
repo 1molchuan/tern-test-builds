@@ -207,9 +207,15 @@ pub(crate) static DIR: Core = Core {
 	},
 };
 
+/// Whether `path` is absolute in its shell's flavor: a POSIX `/…` path from a
+/// remote shell counts as absolute on a Windows host, where `Path` says no.
+fn rooted(path: &Path) -> bool {
+	path.is_absolute() || path.to_str().is_some_and(|s| s.starts_with('/'))
+}
+
 /// The `dir` fact of `cwd`.
 fn dir(cwd: &Path, home: Option<&Path>) -> Dir {
-	let home = home.filter(|h| h.is_absolute() && h.parent().is_some());
+	let home = home.filter(|h| rooted(h) && h.parent().is_some());
 	let under_home = home.and_then(|h| cwd.strip_prefix(h).ok().map(|rel| (h, rel)));
 	let (root, base, rel) = if let Some((home, rel)) = under_home {
 		(String::from("~"), home.to_path_buf(), rel.to_path_buf())
