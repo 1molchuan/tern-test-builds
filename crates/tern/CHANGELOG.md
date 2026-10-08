@@ -20,6 +20,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Tern no longer quits at launch on Macs that run a newer macOS through OpenCore Legacy Patcher, such as a 2015 MacBook Pro on macOS 15
 - Windows PowerShell 5.1 no longer prints a parse error when a pane opens, and gets its prompt marks, working directory and titles back
+- Hiding or showing the sidebar (⌘B, resting the pointer on its edge) no longer freezes Tern for a second or more in windows with a lot of content
+- ⌥ chords such as ⌥⌫ no longer slide a hidden sidebar out over the terminal; holding ⌥ alone for a moment still brings it out with the tab numbers
+- Carly's canvas tools no longer fail on Gemini models with an HTTP 400 "invalid JSON schema" error, and on Cloud Code Assist and Antigravity models she can now attach arrows to free points and draw lines
 
 ## 0.6.2
 

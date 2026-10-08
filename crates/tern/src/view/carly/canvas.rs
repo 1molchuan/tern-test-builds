@@ -18,7 +18,7 @@ use stencil_canvas::{
 	doc::{Doc, Entry, Write},
 	editor::{Batch, Command, Editor, End, Inspect, Make, Style, StyleEdit},
 	geom::{self, Rect},
-	model::{Color, Dash, Form, Head, Id, Kind, Look, Paper, Pen, Route, Shape, Swatch, Terminal},
+	model::{Color, Dash, Form, Head, Id, Kind, Look, Paper, Pen, Route, Shape, Swatch},
 	view::CanvasView,
 };
 use stencil_carly::{Answer, Image, Tool};
@@ -168,16 +168,17 @@ pub fn builtins() -> [Builtin; 4] {
 const EDIT_GUIDE: &str =
 	"Edit a canvas block by shape id: the edits in order, as one undo step (nothing lands when one \
 	 fails). Each edit has an `op`:\n- add: `type` rect|ellipse|diamond|triangle (x, y, w, h; \
-	 `text` inside), text (x, y, `text`; `w` wraps it), arrow (`from`, `to`: a shape id or ref it \
-	 attaches to, or [x, y]; `text` on it), line (`from`, `to` points), \
-	 polygon|curve|ink|highlight (`points` [[x, y], …]; curve `closed`), image (`path` of a local \
-	 file, x, y; `w`). New shapes take the canvas's current style; style fields override it. `ref` \
-	 names the new shape for later edits of this call.\n- move (`ids`; by `dx`, `dy`, or to the \
-	 top-left `x`, `y` of their box), resize (`ids`; the box's new `w`, `h`; top-left kept unless \
-	 `x`, `y`), rotate (`ids`, `degrees` clockwise), text (`id`, `text`), style (`ids` and style \
-	 fields), delete (`ids`), lock, unlock (`ids`).\n- group (`ids`; `ref` names the group), \
-	 ungroup, duplicate (`ids`; copies 16 down and right; `ref` for a single copy), order (`ids`, \
-	 `to` front|forward|backward|back), align (`ids`, `edge` left|center|right|top|middle|bottom), \
+	 `text` inside), text (x, y, `text`; `w` wraps it), arrow (each end either attaches to a shape \
+	 id or ref, `from_shape` / `to_shape`, or sits at a point [x, y], `from_point` / `to_point`; \
+	 `text` on it), line (`from_point`, `to_point`), polygon|curve|ink|highlight (`points` [[x, \
+	 y], …]; curve `closed`), image (`path` of a local file, x, y; `w`). New shapes take the \
+	 canvas's current style; style fields override it. `ref` names the new shape for later edits \
+	 of this call.\n- move (`ids`; by `dx`, `dy`, or to the top-left `x`, `y` of their box), \
+	 resize (`ids`; the box's new `w`, `h`; top-left kept unless `x`, `y`), rotate (`ids`, \
+	 `degrees` clockwise), text (`id`, `text`), style (`ids` and style fields), delete (`ids`), \
+	 lock, unlock (`ids`).\n- group (`ids`; `ref` names the group), ungroup, duplicate (`ids`; \
+	 copies 16 down and right; `ref` for a single copy), order (`ids`, `to` \
+	 front|forward|backward|back), align (`ids`, `edge` left|center|right|top|middle|bottom), \
 	 distribute (`ids`, `axis` horizontal|vertical), flip (`ids`, `axis`).\n- look (`look` \
 	 clean|mono|sketch), paper (`paper` dots|grid|lines|none), show (`ids`, or x, y, w, h: moves \
 	 the user's view there; place new shapes inside canvas_read's `view` or show them).\nStyle \
@@ -196,7 +197,6 @@ fn edit_schema(ids: &Value) -> Value {
 	let string = json!({ "type": "string" });
 	let boolean = json!({ "type": "boolean" });
 	let words = |words: &[&str]| json!({ "type": "string", "enum": words });
-	let end = json!({ "type": ["string", "array"], "items": { "type": "number" } });
 	let point =
 		json!({ "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 });
 	let heads = words(&["none", "open", "filled", "bar", "dot", "diamond"]);
@@ -254,8 +254,10 @@ fn edit_schema(ids: &Value) -> Value {
 		("degrees", number.clone()),
 		("text", string.clone()),
 		("path", string.clone()),
-		("from", end.clone()),
-		("to", end),
+		("from_shape", string.clone()),
+		("to_shape", string.clone()),
+		("from_point", point.clone()),
+		("to_point", point.clone()),
 		("points", json!({ "type": "array", "items": point })),
 		("closed", boolean.clone()),
 		("edge", words(&["left", "center", "right", "top", "middle", "bottom"])),
@@ -460,18 +462,20 @@ fn shape_json(editor: &Editor, shape: &Shape) -> Value {
 		let p = m.transform_point2(p);
 		json!([round(p.x), round(p.y)])
 	};
-	let end = |t: &Terminal| {
-		t.bind
-			.map_or_else(|| page(t.point), |b| json!(b.target.to_string()))
-	};
 	match &shape.kind {
 		Kind::Arrow(a) => {
-			put("from", end(&a.start));
-			put("to", end(&a.end));
+			for (end, shape_key, point_key) in
+				[(&a.start, "from_shape", "from_point"), (&a.end, "to_shape", "to_point")]
+			{
+				match &end.bind {
+					Some(b) => put(shape_key, json!(b.target.to_string())),
+					None => put(point_key, page(end.point)),
+				}
+			}
 		},
 		Kind::Line(l) => {
-			put("from", page(l.start));
-			put("to", page(l.end));
+			put("from_point", page(l.start));
+			put("to_point", page(l.end));
 		},
 		Kind::Polygon(p) => put("points", json!(p.points.len())),
 		Kind::Curve(c) => {
@@ -821,7 +825,7 @@ impl Script {
 			edit
 				.get(key)
 				.and_then(point)
-				.ok_or_else(|| format!("a line's `{key}` is a point [x, y]; arrows attach to shapes"))
+				.ok_or_else(|| format!("a line takes `{key}` [x, y]; arrows attach to shapes"))
 		};
 		Ok(match kind {
 			"rect" | "ellipse" | "diamond" | "triangle" => {
@@ -832,11 +836,11 @@ impl Script {
 			},
 			"text" => Make::Text { at: at()?, text, width: number(edit, "w")? },
 			"arrow" => Make::Arrow {
-				from:  self.end(edit, "from")?,
-				to:    self.end(edit, "to")?,
+				from:  self.end(edit, "from_shape", "from_point")?,
+				to:    self.end(edit, "to_shape", "to_point")?,
 				label: text,
 			},
-			"line" => Make::Line { from: place("from")?, to: place("to")? },
+			"line" => Make::Line { from: place("from_point")?, to: place("to_point")? },
 			"polygon" => Make::Polygon { points: points()?, label: text },
 			"curve" => {
 				Make::Curve { points: points()?, closed: field(edit, "closed")?.unwrap_or(false) }
@@ -856,14 +860,25 @@ impl Script {
 		})
 	}
 
-	/// An arrow end: a shape (id or ref) or a page point.
-	fn end(&self, edit: &Map<String, Value>, key: &str) -> Result<End, String> {
-		match edit.get(key) {
-			Some(shape @ Value::String(_)) => Ok(End::Shape(shape_ids(shape, &self.refs)?[0])),
-			Some(value) => point(value)
+	/// An arrow end: field `shape_key` (a shape id or ref it attaches to) or
+	/// `point_key` (a page point), exactly one of them.
+	fn end(
+		&self,
+		edit: &Map<String, Value>,
+		shape_key: &str,
+		point_key: &str,
+	) -> Result<End, String> {
+		let given = |key| edit.get(key).filter(|v| !v.is_null());
+		match (given(shape_key), given(point_key)) {
+			(Some(shape @ Value::String(_)), None) => Ok(End::Shape(shape_ids(shape, &self.refs)?[0])),
+			(Some(_), None) => Err(format!("`{shape_key}` is a shape id or ref")),
+			(None, Some(value)) => point(value)
 				.map(End::Point)
-				.ok_or_else(|| format!("`{key}` is a shape id or [x, y]")),
-			None => Err(format!("an arrow takes `{key}`")),
+				.ok_or_else(|| format!("`{point_key}` is a point [x, y]")),
+			(Some(_), Some(_)) => {
+				Err(format!("an arrow end takes `{shape_key}` or `{point_key}`, not both"))
+			},
+			(None, None) => Err(format!("an arrow takes `{shape_key}` or `{point_key}`")),
 		}
 	}
 
@@ -1275,7 +1290,7 @@ mod tests {
 			json!({"edits": [
 				{"op": "add", "type": "rect", "x": 0, "y": 0, "w": 160, "h": 80, "text": "Client", "ref": "a"},
 				{"op": "add", "type": "ellipse", "x": 320, "y": 0, "w": 160, "h": 80, "ref": "b", "color": "Blue"},
-				{"op": "add", "type": "arrow", "from": "a", "to": "b", "text": "HTTP"},
+				{"op": "add", "type": "arrow", "from_shape": "a", "to_shape": "b", "text": "HTTP"},
 				{"op": "style", "ids": ["a"], "fill": "pale slate", "width": 4},
 			]}),
 		);
@@ -1291,12 +1306,41 @@ mod tests {
 		assert_eq!(client["text"], "Client");
 		assert_eq!(by(&refs["b"])["color"], "blue");
 		let arrow = shapes.iter().find(|s| s["type"] == "arrow").unwrap();
-		assert_eq!((&arrow["from"], &arrow["to"]), (&refs["a"], &refs["b"]), "attached by ref");
+		assert_eq!(
+			(&arrow["from_shape"], &arrow["to_shape"]),
+			(&refs["a"], &refs["b"]),
+			"attached by ref"
+		);
 		assert_eq!(canvas["undo"], 1, "one call is one step");
 		let undone = call(&mut app, "canvas_history", json!({"operation": "undo"}));
 		assert!(undone.text.contains("added rect"), "{}", undone.text);
 		let canvas = read(&mut app);
 		assert_eq!((canvas["total"].as_u64(), canvas["redo"].as_u64()), (Some(0), Some(1)));
+	}
+
+	#[test]
+	fn an_end_attaches_to_a_shape_or_sits_at_a_point_never_both() {
+		let mut app = app();
+		let answer = call(
+			&mut app,
+			"canvas_edit",
+			json!({"edits": [
+				{"op": "add", "type": "rect", "x": 0, "y": 0, "w": 100, "h": 50, "ref": "a"},
+				{"op": "add", "type": "arrow", "from_shape": "a", "to_point": [300, 25]},
+				{"op": "add", "type": "line", "from_point": [0, 100], "to_point": [300, 100]},
+			]}),
+		);
+		assert!(!answer.error, "{}", answer.text);
+		let canvas = read(&mut app);
+		let shapes = canvas["shapes"].as_array().unwrap();
+		let of = |kind: &str| shapes.iter().find(|s| s["type"] == kind).unwrap();
+		let arrow = of("arrow");
+		assert!(arrow["from_shape"].is_string() && arrow.get("from_point").is_none(), "{arrow}");
+		assert_eq!(arrow["to_point"], json!([300.0, 25.0]), "{arrow}");
+		assert_eq!(of("line")["from_point"], json!([0.0, 100.0]));
+		let both = json!({"op": "add", "type": "arrow", "from_shape": "a", "from_point": [0, 0], "to_point": [9, 9]});
+		let answer = call(&mut app, "canvas_edit", json!({"edits": [both]}));
+		assert!(answer.error && answer.text.contains("not both"), "{}", answer.text);
 	}
 
 	#[test]

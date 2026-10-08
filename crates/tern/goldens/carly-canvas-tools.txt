@@ -4,7 +4,7 @@
 ready
 canvas new
 zoom
-carly tool canvas_edit {"edits":[{"op":"add","type":"rect","x":40,"y":60,"w":180,"h":90,"text":"Client","ref":"client"},{"op":"add","type":"ellipse","x":420,"y":60,"w":180,"h":90,"text":"Server","ref":"server","color":"blue"},{"op":"add","type":"arrow","from":"client","to":"server","text":"HTTP"},{"op":"style","ids":["client","server"],"fill":"pale slate","width":4},{"op":"add","type":"text","x":40,"y":200,"text":"Drawn by Carly","font_size":24},{"op":"add","type":"highlight","points":[[40,236],[120,238],[220,236]]}]}
+carly tool canvas_edit {"edits":[{"op":"add","type":"rect","x":40,"y":60,"w":180,"h":90,"text":"Client","ref":"client"},{"op":"add","type":"ellipse","x":420,"y":60,"w":180,"h":90,"text":"Server","ref":"server","color":"blue"},{"op":"add","type":"arrow","from_shape":"client","to_shape":"server","text":"HTTP"},{"op":"style","ids":["client","server"],"fill":"pale slate","width":4},{"op":"add","type":"text","x":40,"y":200,"text":"Drawn by Carly","font_size":24},{"op":"add","type":"highlight","points":[[40,236],[120,238],[220,236]]}]}
 carly ok
 canvas wait
 shot carly-canvas-tools

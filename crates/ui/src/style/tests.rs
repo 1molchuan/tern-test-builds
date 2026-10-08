@@ -1093,6 +1093,30 @@ fn a_universal_subject_re_matches_the_whole_subtree() {
 }
 
 #[test]
+fn a_universal_subject_under_a_keyed_compound_re_matches_only_what_it_reaches() {
+	let mut doc = doc_with(".a #s>*{padding-left:5px} .a .k *{padding-top:2px}");
+	let body = doc.body();
+	let p = el(&mut doc, body, Tag::Div, "");
+	let s = el(&mut doc, p, Tag::Div, "");
+	doc.set_attr(s, "id", "s");
+	let kid = el(&mut doc, s, Tag::Span, "");
+	let grand = el(&mut doc, kid, Tag::Span, "");
+	let k = el(&mut doc, p, Tag::Div, "k");
+	let deep = el(&mut doc, k, Tag::Div, "");
+	let deeper = el(&mut doc, deep, Tag::Span, "");
+	fillers(&mut doc, p, 5);
+	let restyled = restyled_by(&mut doc, |doc| doc.add_class(p, "a"));
+	assert_eq!(restyled, [p, kid, deep, deeper], "not the fillers, `#s` or `.k` themselves");
+	assert_eq!(px(&style(&mut doc, kid), Property::PaddingLeft), 5.0);
+	assert_eq!(px(&style(&mut doc, grand), Property::PaddingLeft), 0.0, "`>` is one level");
+	assert_eq!(px(&style(&mut doc, deeper), Property::PaddingTop), 2.0);
+	let restyled = restyled_by(&mut doc, |doc| doc.remove_class(p, "a"));
+	assert_eq!(restyled, [p, kid, deep, deeper]);
+	assert_eq!(px(&style(&mut doc, kid), Property::PaddingLeft), 0.0);
+	assert_eq!(px(&style(&mut doc, deeper), Property::PaddingTop), 0.0);
+}
+
+#[test]
 fn an_is_subject_whose_alternatives_are_keyed_re_matches_only_what_they_accept() {
 	let mut doc = doc_with(".a>:is(.h,[data-b])::before{content:\"x\"}");
 	let body = doc.body();

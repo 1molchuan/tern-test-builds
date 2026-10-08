@@ -288,9 +288,8 @@ pub(super) type Subject = Rc<[(Combinator, CompiledCompound)]>;
 struct DescendantEntry {
 	/// The ancestor compound's tag and classes, the keyed class left out.
 	filter:  Relaxed,
-	/// The rest of the selector; `None` when its subject compound is
-	/// universal (no tag, id, class or attribute): every descendant may
-	/// match differently.
+	/// The rest of the selector; `None` when none of its compounds is keyed
+	/// ([`AncestorDeps::intern`]): every descendant may match differently.
 	subject: Option<Subject>,
 }
 
@@ -368,7 +367,7 @@ impl AncestorDeps {
 	/// Adds to `out` (once each) the subjects of the descendant
 	/// invalidation entries of `feature` whose filter an element with `tag`
 	/// and `old` or `new` classes and attributes meets (both: a class added
-	/// and another removed at once). False when one is universal: every
+	/// and another removed at once). False when one has no subject: every
 	/// descendant may match differently.
 	pub(super) fn descendant_subjects(
 		&self,
@@ -397,11 +396,13 @@ impl AncestorDeps {
 	}
 
 	/// The interned subject for selector suffix `parts` (right of an
-	/// ancestor compound), `None` when its subject compound is universal
-	/// ([`CompiledCompound::keyed`]).
+	/// ancestor compound), `None` when none of its compounds is keyed
+	/// ([`CompiledCompound::keyed`]): it may match every descendant, so
+	/// re-matching them all costs no more than testing each. A universal
+	/// subject below a keyed compound (`.on #list > *`) stays a subject:
+	/// toggling `.on` re-matches the list's children, not everything below.
 	fn intern(&mut self, parts: &[(Combinator, CompiledCompound)]) -> Option<Subject> {
-		let (_, compound) = parts.last()?;
-		if !compound.keyed() {
+		if !parts.iter().any(|(_, compound)| compound.keyed()) {
 			return None;
 		}
 		// Only `>` links to the ancestor compound are checked (against the
@@ -655,8 +656,9 @@ impl CompiledCompound {
 	/// Whether the compound only matches elements carrying a tag, id, class
 	/// or attribute it names: itself, or every alternative of one of its
 	/// `:is()` lists (`.on>:is(.head,.body)`). A compound that is not keyed
-	/// (`*`, `:not(.x)`, `:hover`) may match any element, so a change it
-	/// depends on re-matches a whole subtree rather than testing it.
+	/// (`*`, `:not(.x)`, `:hover`) may match any element: a subject none of
+	/// whose compounds is keyed re-matches a whole subtree rather than
+	/// testing it ([`AncestorDeps::intern`]).
 	fn keyed(&self) -> bool {
 		self.never
 			|| self.tag.is_some()

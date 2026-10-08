@@ -11,10 +11,12 @@
 //! column's head in rail and studio, which hold the session button, the
 //! account and `+` there); leaving it slides it back after [`HIDE_MS`]. It
 //! also stays out while it is needed: focus in it (the filter), ⌥'s tab
-//! numbers, the host popover or a menu. Rail and studio, whose top bar is the
-//! column's head, keep a slim drag band at the top (`#tn-band`) for the
-//! window's traffic lights while it hides. The slide is CSS (`tabs.css`), so
-//! reduced motion makes it instant.
+//! numbers once ⌥ has stayed down for [`NUMBERS_MS`] (an ⌥ chord such as
+//! ⌥⌫ ends them sooner, so typing one leaves the column in), the host
+//! popover or a menu. Rail and studio, whose top bar is the column's head,
+//! keep a slim drag band at the top (`#tn-band`) for the window's traffic
+//! lights while it hides. The slide is CSS (`tabs.css`), so reduced motion
+//! makes it instant.
 //!
 //! **Hide and show** ([`toggle`]: ⌘B, the palette's and the View menu's
 //! Hide/Show Sidebar): hiding turns auto-hide on and showing turns it off,
@@ -37,6 +39,10 @@ const REVEAL_MS: f64 = 90.0;
 /// How long the pointer is away before the column slides back (ms):
 /// overshooting its edge for a moment keeps it out.
 const HIDE_MS: f64 = 320.0;
+/// How long ⌥'s tab numbers show before the column comes out with them
+/// (ms): the key of an ⌥ chord (⌥⌫, ⌥←) comes well within it and hides
+/// them (`keys::numbers`).
+const NUMBERS_MS: f64 = 400.0;
 
 /// The column's auto-hide state.
 #[derive(Debug, Default)]
@@ -52,6 +58,10 @@ pub struct Sidebar {
 	/// What the View menu's Hide/Show Sidebar item shows ([`hidden`]); the
 	/// menu bar rebuilds when it changes.
 	menu:  Option<bool>,
+	/// ⌥'s tab numbers have shown for [`NUMBERS_MS`] ([`numbers`]).
+	nums:  bool,
+	/// The pending [`Self::nums`].
+	wait:  Option<TimerId>,
 }
 
 /// Mounts the tab list and the filter into `#sidebar`, and follows the
@@ -115,15 +125,35 @@ fn focus_in(app: &Tern) -> bool {
 }
 
 /// Whether the column comes out whatever the pointer does: focus is in it
-/// ([`focus_in`]), or ⌥'s tab numbers show.
+/// ([`focus_in`]), or ⌥'s tab numbers have shown for [`NUMBERS_MS`].
 fn needed(app: &Tern) -> bool {
-	focus_in(app) || super::tabbar::numbers(app)
+	focus_in(app) || app.sidebar.nums
 }
 
 /// Whether the column, once out, stays out when the pointer leaves: it is
-/// [`needed`], or the host popover or a menu (opened from it) is open.
+/// [`needed`], ⌥'s tab numbers show in it, or the host popover or a menu
+/// (opened from it) is open.
 fn held(app: &Tern) -> bool {
-	needed(app) || hosts::popover_open(app) || menus::is_open(app)
+	needed(app) || super::tabbar::numbers(app) || hosts::popover_open(app) || menus::is_open(app)
+}
+
+/// Follows ⌥'s tab numbers showing or going ([`super::tabbar::show_numbers`]):
+/// an auto-hidden column comes out for them once they have shown for
+/// [`NUMBERS_MS`], and goes back in with them.
+pub fn numbers(app: &mut Tern) {
+	if let Some(timer) = app.sidebar.wait.take() {
+		app.ui.cancel_timer(timer);
+	}
+	app.sidebar.nums = false;
+	if autohide(app) && super::tabbar::numbers(app) {
+		let timer = app.ui.after(NUMBERS_MS, |app: &mut Tern| {
+			app.sidebar.wait = None;
+			app.sidebar.nums = true;
+			sync(app);
+		});
+		app.sidebar.wait = Some(timer);
+	}
+	sync(app);
 }
 
 /// Follows the pointer at viewport `x` (`None`: it left the window): resting

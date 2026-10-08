@@ -366,8 +366,8 @@ pub fn show_numbers(app: &mut Tern, on: bool) {
 	for host in [app.tabbar.tabs, app.regions.sidebar] {
 		app.ui.toggle_class(host, "tn-nums", on);
 	}
-	// An auto-hidden tab column comes out to show them.
-	super::sidebar::sync(app);
+	// An auto-hidden tab column comes out to show them once ⌥ stays down.
+	super::sidebar::numbers(app);
 }
 
 /// `#tabbar`.

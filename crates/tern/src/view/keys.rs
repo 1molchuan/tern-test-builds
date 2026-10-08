@@ -32,8 +32,10 @@
 //!
 //! While ⌥ alone is held, the tab lists show each of the current session's
 //! first nine tabs' numbers, the digits ⌥1…9 pick them with
-//! ([`numbers`]); releasing ⌥, another modifier joining or the window
-//! losing focus hides them.
+//! ([`numbers`]); releasing ⌥, another modifier joining, a key other than a
+//! digit (⌥⌫, ⌥←) or the window losing focus hides them. An auto-hidden
+//! tab column comes out for them only once ⌥ has stayed down a moment
+//! (`sidebar`).
 //!
 //! | keys | action |
 //! |---|---|
@@ -630,6 +632,20 @@ pub fn install(app: &mut Tern) {
 	app.ui.on(body, EventKind::PointerDown, pointerdown);
 	app.ui.on_capture(body, EventKind::KeyDown, interrupt);
 	app.ui.on_capture(body, EventKind::PointerDown, interrupt);
+	app.ui.on_capture(body, EventKind::KeyDown, follow_numbers);
+	app.ui.on_capture(body, EventKind::KeyUp, follow_numbers);
+}
+
+/// The document's capture-phase key listener: shows or hides the tabs'
+/// numbers ([`numbers`]) whatever handles the key, as a focused grid keeps
+/// ⌥⌫ from the document's own listeners.
+fn follow_numbers(app: &mut Tern, ev: &mut Event) {
+	// The closed-beta gate keeps every shortcut from the window behind it.
+	let Some(press) = ev.key_press().filter(|_| !super::gate::is_shown(app)) else {
+		return;
+	};
+	let shown = tabbar::numbers(app);
+	tabbar::show_numbers(app, numbers(shown, &press, ev.kind == EventKind::KeyDown));
 }
 
 /// The document's capture-phase key and pointer press listener: ends the
@@ -674,8 +690,6 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	super::termlinks::modifiers(app, ev.mods);
-	let shown = tabbar::numbers(app);
-	tabbar::show_numbers(app, numbers(shown, &key, ev.mods, true));
 	if matches!(key, Key::Other(OPTION)) {
 		super::pip::option(app, true);
 	}
@@ -744,7 +758,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	}
 }
 
-/// The document keyup listener: tracks ⌥ for the tabs' numbers and the
+/// The document keyup listener: tracks ⌥ for pictures in picture and the
 /// link modifier for terminal links, and runs what modifier taps bind
 /// ([`Taps`]).
 fn keyup(app: &mut Tern, ev: &mut Event) {
@@ -752,8 +766,6 @@ fn keyup(app: &mut Tern, ev: &mut Event) {
 	let Some(up) = ev.key_press() else {
 		return;
 	};
-	let shown = tabbar::numbers(app);
-	tabbar::show_numbers(app, numbers(shown, &up.key, ev.mods, false));
 	if matches!(up.key, Key::Other(OPTION)) || !ev.mods.alt {
 		super::pip::option(app, false);
 	}
@@ -770,17 +782,27 @@ fn keyup(app: &mut Tern, ev: &mut Event) {
 
 /// Whether the tabs' numbers show after a key event (`down`: a press;
 /// `shown`: whether they showed before it): from a press of the left ⌥
-/// alone until ⌥ goes up or another modifier joins. Hosts report a
+/// alone until ⌥ goes up, another modifier joins or a key other than a
+/// digit goes down (an ⌥ chord such as ⌥⌫ picks no tab). Hosts report a
 /// modifier key's own flag before (Wayland) or after (macOS, the web) its
 /// change, so ⌥'s own event decides by `down` and every other key by the
 /// flags it carries.
-const fn numbers(shown: bool, key: &Key, m: Modifiers, down: bool) -> bool {
+fn numbers(shown: bool, press: &KeyPress, down: bool) -> bool {
+	let m = press.mods;
 	let others = m.ctrl || m.shift || m.meta;
-	match key {
+	match press.key {
 		Key::Other(OPTION) => down && !others,
 		Key::Other(FIRST_MODIFIER..=LAST_MODIFIER) => false,
-		_ => shown && m.alt && !m.right_alt && !others,
+		_ => shown && m.alt && !m.right_alt && !others && (!down || digit(press)),
 	}
+}
+
+/// Whether `press` is on a digit key: by what it types, or by its place
+/// where the layout types something else there (AZERTY's `é` on `2`), as
+/// the keymap's `alt+digit_N` picks tabs.
+fn digit(press: &KeyPress) -> bool {
+	matches!(press.key, Key::Char(c) if c.is_ascii_digit())
+		|| press.physical.us().is_some_and(|c| c.is_ascii_digit())
 }
 
 /// Whether `node` is a text field (a terminal's or a screen's input is not
@@ -933,6 +955,8 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
+	use stencil_ui::Physical;
+
 	use super::*;
 
 	/// Modifiers from flags: ⇧ ⌃ ⌥ ⌘.
@@ -1282,23 +1306,36 @@ mod tests {
 	#[test]
 	fn numbers_show_while_left_option_alone_is_held() {
 		let alt = mods(false, false, true, false);
+		let chord = KeyPress::new;
 		let option = Key::Other(OPTION);
 		// macOS and the web report ⌥'s own flag after the change, Wayland
 		// before it.
-		assert!(numbers(false, &option, alt, true));
-		assert!(numbers(false, &option, NONE, true));
-		assert!(!numbers(true, &option, NONE, false));
-		assert!(!numbers(true, &option, alt, false));
+		assert!(numbers(false, &chord(option.clone(), alt), true));
+		assert!(numbers(false, &chord(option.clone(), NONE), true));
+		assert!(!numbers(true, &chord(option.clone(), NONE), false));
+		assert!(!numbers(true, &chord(option.clone(), alt), false));
 		// Picking a tab keeps them; typing without ⌥ hides them.
-		assert!(numbers(true, &Key::Char('2'), alt, true));
-		assert!(numbers(true, &Key::Char('2'), alt, false));
-		assert!(!numbers(true, &Key::Char('a'), NONE, true));
-		assert!(!numbers(false, &Key::Char('2'), alt, true), "only ⌥ pressed alone shows them");
+		assert!(numbers(true, &chord(Key::Char('2'), alt), true));
+		assert!(numbers(true, &chord(Key::Char('2'), alt), false));
+		assert!(!numbers(true, &chord(Key::Char('a'), NONE), true));
+		assert!(
+			!numbers(false, &chord(Key::Char('2'), alt), true),
+			"only ⌥ pressed alone shows them"
+		);
+		// An ⌥ chord picking no tab hides them; AZERTY's digit keys type
+		// letters but pick tabs by their place.
+		assert!(!numbers(true, &chord(Key::Backspace, alt), true), "⌥⌫");
+		assert!(!numbers(true, &chord(Key::Char('b'), alt), true), "⌥B");
+		let azerty_2 = KeyPress {
+			physical: Physical { code: Some(0x13), unshifted: Some('é') },
+			..chord(Key::Char('é'), alt)
+		};
+		assert!(numbers(true, &azerty_2, true));
 		// Another modifier joining, before or after ⌥, hides them.
-		assert!(!numbers(true, &Key::Other(FIRST_MODIFIER + 2), alt, true), "⇧ down");
-		assert!(!numbers(true, &Key::Char('2'), mods(false, false, true, true), true));
-		assert!(!numbers(false, &option, mods(true, false, true, false), true));
+		assert!(!numbers(true, &chord(Key::Other(FIRST_MODIFIER + 2), alt), true), "⇧ down");
+		assert!(!numbers(true, &chord(Key::Char('2'), mods(false, false, true, true)), true));
+		assert!(!numbers(false, &chord(option, mods(true, false, true, false)), true));
 		// The right Option types characters: no numbers.
-		assert!(!numbers(false, &Key::Other(OPTION + 3), alt, true));
+		assert!(!numbers(false, &chord(Key::Other(OPTION + 3), alt), true));
 	}
 }
