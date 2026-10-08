@@ -12,6 +12,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- F1 reaches programs in the terminal and plugin blocks instead of doing nothing
+
 ## 0.6.3
 
 ### Breaking Changes

@@ -300,10 +300,11 @@ fn term_key(key: &Key, shift: bool) -> Option<TermKey> {
 	})
 }
 
-/// The function key number of a macOS virtual key code (`kVK_F2`…), which
-/// every host reports its function keys as (F1 stays the command palette's).
+/// The function key number of a macOS virtual key code (`kVK_F1`…), which
+/// every host reports its function keys as.
 const fn function_key(code: u16) -> Option<u8> {
 	match code {
+		0x7a => Some(1),
 		0x78 => Some(2),
 		0x63 => Some(3),
 		0x76 => Some(4),
@@ -775,9 +776,9 @@ mod tests {
 	}
 
 	#[test]
-	fn function_keys_are_encoded_except_the_palettes_f1() {
+	fn function_keys_are_encoded() {
+		assert_eq!(typing(&Key::Other(0x7a), NONE, false), Press::Send(TermKey::F(1), Mods::EMPTY));
 		assert_eq!(typing(&Key::Other(0x60), NONE, false), Press::Send(TermKey::F(5), Mods::EMPTY));
 		assert_eq!(typing(&Key::Other(0x6f), NONE, false), Press::Send(TermKey::F(12), Mods::EMPTY));
-		assert_eq!(typing(&Key::Other(0x7a), NONE, false), Press::App);
 	}
 }
