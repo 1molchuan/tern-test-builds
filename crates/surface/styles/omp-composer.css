@@ -1133,6 +1133,15 @@
 [data-role='omp.hud.pill'] .sf-spinner {
 	color: var(--live, var(--accent));
 }
+/* the todo's popover opens over the pills row when one sits right over the
+   activity line, so it never hides the agents and jobs pills. The row's
+   share of the dock: a pill, the row's bottom margin and the dock's gap
+   (--sf-hud-clear, which the chat layouts restate for their own rows) */
+.sf-row[data-role='omp.hud']:not(.sf-hidden):not(.sf-void)
+	+ .sf-row[data-role='omp.hud.activity']
+	.sf-ck-pop {
+	bottom: calc(100% + 8px + var(--sf-hud-clear, 36px));
+}
 
 /* ---------- ctrl+p role track: position-colored labels joined by thin
    chevrons; the active role a chip filled with its own color, its label in

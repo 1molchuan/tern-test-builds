@@ -803,6 +803,8 @@
    would; the retry hint that replaces it after a failed tool call puts its
    loop icon there), and the todo at the line's right end */
 .sf-chat-spine .sf-row[data-role='omp.hud.activity'] {
+	/* the pills row over it: a pill and its 8px margin, no dock gap */
+	--sf-hud-clear: 34px;
 	min-height: 28px;
 	margin: 0 var(--sp-side) 10px;
 }

@@ -913,6 +913,8 @@
 /* ---------- dock: the activity line (working row · todo); rows start where
    the transcript's gutter does (the measure's left edge) */
 .sf-chat-console .sf-row[data-role='omp.hud.activity'] {
+	/* the pills row over it: its pill (a line + 4px), 6px margin, the dock's gap */
+	--sf-hud-clear: calc(var(--sf-lh) + 14px);
 	min-height: var(--sf-lh);
 	gap: calc(2 * var(--sf-cw));
 	margin: 0 0 6px max(0px, (100% - 1040px) / 2);
