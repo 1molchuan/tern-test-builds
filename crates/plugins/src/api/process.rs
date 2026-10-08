@@ -119,6 +119,8 @@ fn spawn(
 		.split_first()
 		.ok_or_else(|| mlua::Error::runtime("tern.process.run: argv is empty"))?;
 	let mut cmd = Command::new(program);
+	// No console window (or Windows Terminal tab) per run from GUI `tern.exe`.
+	stencil_platform::console::windowless(&mut cmd);
 	cmd.args(args)
 		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())

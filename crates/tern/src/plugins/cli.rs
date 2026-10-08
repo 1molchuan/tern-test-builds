@@ -432,7 +432,9 @@ fn inside(root: &Path, dir: &str, url: &str) -> io::Result<PathBuf> {
 fn clone(url: &str) -> io::Result<Scratch> {
 	let scratch =
 		Scratch(std::env::temp_dir().join(format!("tern-plugin-{}-{}", std::process::id(), nanos())));
-	let output = Command::new("git")
+	let mut git = Command::new("git");
+	// Settings › Plugins installs from the windowed `tern.exe` too.
+	let output = stencil_platform::console::windowless(&mut git)
 		.args(["clone", "--depth", "1", "--quiet", "--"])
 		.arg(url)
 		.arg(&scratch.0)
