@@ -286,12 +286,20 @@ fail() {
 main() {
 	dir="$HOME/.ssh"
 	keys="$dir/authorized_keys"
-	if [ ! -d "$dir" ]; then
-		mkdir -m 700 "$dir" || fail "Couldn't create $dir"
-	fi
-	if ! grep -qxF "$key" "$keys" 2>/dev/null; then
-		(umask 077 && printf '%s\n' "$key" >>"$keys") || fail "Couldn't add this device's key to $keys"
-		echo "@authorized=1"
+	# The same key may be in already with other options or another comment:
+	# match its type and blob only.
+	set -f
+	set -- $key
+	set +f
+	if ! awk -v t="$1" -v b="$2" \
+		'{ for (i = 1; i < NF; i++) if ($i == t && $(i + 1) == b) found = 1 }
+		END { exit !found }' "$keys" 2>/dev/null; then
+		if { [ -d "$dir" ] || mkdir -m 700 "$dir"; } 2>/dev/null &&
+			(umask 077 && printf '%s\n' "$key" >>"$keys") 2>/dev/null; then
+			echo "@authorized=1"
+		else
+			echo "@unauthorized=$keys"
+		fi
 	fi
 	if [ "$start" = systemd ]; then
 		# Without a logind session the user manager runs only lingering, and
@@ -1436,6 +1444,10 @@ impl<'a> Ssh<'a> {
 			"authorized" => {
 				emit(SetupEvent::Note(format!("Let this device's key into {host}")));
 			},
+			"unauthorized" => emit(SetupEvent::Note(format!(
+				"Couldn't add this device's key to {value} on {host} (not writable): add `{line}` \
+				 there yourself"
+			))),
 			"warning" => emit(SetupEvent::Note(value.to_owned())),
 			"linger" => emit(SetupEvent::Note(format!(
 				"{host} stops Tern's service when you log out there: `loginctl enable-linger` was \

@@ -18,6 +18,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- `tern remote setup` no longer fails on hosts where `~/.ssh/authorized_keys` can't be written: it recognizes your key under another comment or options, and otherwise warns and carries on
 - Tern no longer quits at launch on Macs that run a newer macOS through OpenCore Legacy Patcher, such as a 2015 MacBook Pro on macOS 15
 - Windows PowerShell 5.1 no longer prints a parse error when a pane opens, and gets its prompt marks, working directory and titles back
 - Hiding or showing the sidebar (⌘B, resting the pointer on its edge) no longer freezes Tern for a second or more in windows with a lot of content
