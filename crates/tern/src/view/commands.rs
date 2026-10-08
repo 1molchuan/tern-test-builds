@@ -819,6 +819,7 @@ impl Command {
 	pub const fn keywords(self) -> &'static [&'static str] {
 		match self {
 			Self::Help => &["docs", "manual", "guide"],
+			Self::ReleaseNotes => &["changelog", "updates", "version", "news"],
 			Self::NextTabAcross | Self::PrevTabAcross => &["session"],
 			Self::NewCarlyBlock => &["chat", "messages", "assistant"],
 			Self::ParkPane => &["deck", "put away", "minimize"],
