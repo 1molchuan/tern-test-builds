@@ -46,8 +46,8 @@ stencil-icons = { path = "crates/icons" }
 stencil-image = { path = "crates/image" }
 stencil-kit = { path = "crates/kit" }
 stencil-lens = { path = "crates/lens" }
-stencil-macros = { path = "crates/macros" }
 stencil-login = { path = "crates/login" }
+stencil-macros = { path = "crates/macros" }
 stencil-markdown = { path = "crates/markdown" }
 stencil-math = { path = "crates/math" }
 stencil-mesh = { path = "crates/mesh" }
@@ -224,12 +224,12 @@ n0-error = "1.0.1"
 naga = { version = "30.0.1", default-features = false, features = ["glsl-out", "wgsl-in"] }
 objc2 = "0.6.4"
 objc2-app-kit = "0.3.2"
-objc2-core-foundation = "0.3.2"
 # stencil-platform (macOS): playing the app's sounds (`AVAudioPlayer`).
 objc2-avf-audio = { version = "0.3.2", default-features = false, features = [
 	"std",
 	"AVAudioPlayer",
 ] }
+objc2-core-foundation = "0.3.2"
 objc2-core-graphics = "0.3.2"
 # stencil-screen (macOS): the sample buffers ScreenCaptureKit delivers frames in.
 objc2-core-media = { version = "0.3.2", default-features = false, features = [
@@ -483,11 +483,11 @@ wasm-bindgen-futures = "0.4"
 wayland-client = { version = "0.31.15", features = ["system", "dlopen"] }
 wayland-cursor = "0.31.14"
 wayland-protocols = { version = "0.32.13", features = ["client", "staging", "unstable"] }
-web-sys = { version = "0.3", features = [
 # stencil-platform (Linux): wlroots' layer shell, which puts desktop accessories
 # (`Level::Status` windows) on the overlay layer of KDE, wlroots compositors,
 # Hyprland and COSMIC.
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+web-sys = { version = "0.3", features = [
 	"AddEventListenerOptions",
 	"BinaryType",
 	"Blob",

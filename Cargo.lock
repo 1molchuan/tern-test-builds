@@ -7572,6 +7572,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-login"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "libc",
+ "stencil-platform",
+ "tracing",
+]
+
+[[package]]
 name = "stencil-macros"
 version = "0.1.0"
 dependencies = [
@@ -7614,16 +7624,6 @@ dependencies = [
  "rustc-hash 2.1.3",
  "serde",
  "serde_json",
-[[package]]
-name = "stencil-login"
-version = "0.1.0"
-dependencies = [
- "crossbeam-channel",
- "libc",
- "stencil-platform",
- "tracing",
-]
-
  "stencil-color",
  "stencil-encoding",
  "thiserror 2.0.21",
@@ -7665,6 +7665,7 @@ dependencies = [
  "libc",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-avf-audio",
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
@@ -7687,6 +7688,7 @@ dependencies = [
  "wayland-client",
  "wayland-cursor",
  "wayland-protocols",
+ "wayland-protocols-wlr",
  "web-sys",
  "webview2-com",
  "windows",
@@ -7698,7 +7700,6 @@ dependencies = [
 ]
 
 [[package]]
- "objc2-avf-audio",
 name = "stencil-plugins"
 version = "0.1.0"
 dependencies = [
@@ -7721,7 +7722,6 @@ dependencies = [
  "toml_datetime",
  "toml_parser",
  "tracing",
- "wayland-protocols-wlr",
  "ureq",
  "winnow",
 ]
@@ -7964,6 +7964,7 @@ dependencies = [
  "stencil-image",
  "stencil-kit",
  "stencil-lens",
+ "stencil-login",
  "stencil-markdown",
  "stencil-notebook",
  "stencil-platform",
@@ -8010,7 +8011,6 @@ dependencies = [
  "stencil-tern",
  "stencil-trace",
  "stencil-ui",
- "stencil-login",
  "stencil-window",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -9205,6 +9205,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "wayland-protocols-wlr"
+version = "0.3.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb04e52f7836d7c7976c78ca0250d61e33873c34156a2a1fc9474828ec268234"
+dependencies = [
+ "bitflags 2.13.2",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-scanner",
+]
+
+[[package]]
 name = "wayland-scanner"
 version = "0.31.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9238,19 +9251,6 @@ dependencies = [
 ]
 
 [[package]]
-[[package]]
-name = "wayland-protocols-wlr"
-version = "0.3.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb04e52f7836d7c7976c78ca0250d61e33873c34156a2a1fc9474828ec268234"
-dependencies = [
- "bitflags 2.13.2",
- "wayland-backend",
- "wayland-client",
- "wayland-protocols",
- "wayland-scanner",
-]
-
 name = "web-time"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
