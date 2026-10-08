@@ -826,6 +826,8 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 				let reader_thread = thread::Builder::new()
 					.name("tern-daemon-read".into())
 					.spawn(move || {
+						// Every key typed into a pane crosses this thread.
+						stencil_platform::thread::user_initiated();
 						// Picked by the first frame.
 						let mut is_json = None;
 						loop {

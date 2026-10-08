@@ -18,6 +18,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- macOS: holding a key in a terminal program, such as j in Neovim, stutters less while the Mac is busy
 - Linux (Wayland): trackpad scrolling uses less CPU and keeps up better with touchpads that report faster than the display refreshes
 - Windows: Vietnamese input methods such as UniKey and EVKey no longer drop or mix up letters (trò chuyện coming out as trò chunện)
 - macOS: with three-finger drag on, selecting text or dragging a tab no longer slides the window's content to another tab or opens the tab peek

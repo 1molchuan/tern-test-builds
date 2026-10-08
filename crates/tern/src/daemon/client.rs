@@ -1523,6 +1523,9 @@ impl Client {
 		thread::Builder::new()
 			.name("tern-daemon-client".into())
 			.spawn(move || {
+				// Every pane's output crosses this thread on its way to the
+				// window.
+				stencil_platform::thread::user_initiated();
 				loop {
 					match wire::read_frame(&mut stream).map(|p| Reply::decode(Bytes::from(p))) {
 						Ok(Ok(reply)) => reader.apply(reply),
