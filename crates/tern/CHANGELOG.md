@@ -12,8 +12,13 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Breaking Changes
+
+- Plugins: `cx.canvas:open` and `cx.canvas:set` raise on a field they don't take, and `set` on an empty change, instead of ignoring them
+
 ### Added
 
+- **Whiteboard layout**: Carly lines canvas diagrams up in rows, columns and grids with even gaps and says when an arrow joins shapes that touch; plugins can open, read and edit canvas blocks the same way with `cx.whiteboard` (desktop)
 - Plugins: a block can opt into native editing with `features = { "edit", "undo" }` in its definition, so a click places the caret and a drag selects in its text fields
 - Terminal programs can ask for xterm's modifyOtherKeys, so with tmux's `extended-keys` on, Shift+Enter and Ctrl+Enter reach apps inside tmux as their own keys instead of a plain Enter
 - Added clawdi feature flag; CI builds no longer include the desktop pet and hide its palette command
@@ -51,6 +56,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Windows PowerShell 5.1 no longer prints a parse error when a pane opens, and gets its prompt marks, working directory and titles back
 - Hiding or showing the sidebar (⌘B, resting the pointer on its edge) no longer freezes Tern for a second or more in windows with a lot of content
 - ⌥ chords such as ⌥⌫ no longer slide a hidden sidebar out over the terminal; holding ⌥ alone for a moment still brings it out with the tab numbers
+- Carly no longer reads a canvas block as smaller than you see it and places shapes outside your view
 - Carly's canvas tools no longer fail on Gemini models with an HTTP 400 "invalid JSON schema" error, and on Cloud Code Assist and Antigravity models she can now attach arrows to free points and draw lines
 - Mermaid sequence diagrams no longer show only their source when a participant is named like a Mermaid keyword, such as `Box`, `Note` or `End User`
 

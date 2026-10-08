@@ -173,19 +173,16 @@ fn a_scaled_ancestor_leaves_the_visible_page_area_unscaled() {
 	let body = app.ui.body();
 	app.ui.set_style(
 		body,
-		"margin:0;width:1000px;height:600px;position:relative;\
-		 transform:scale(0.25);transform-origin:0 0",
+		"margin:0;width:1000px;height:600px;position:relative;transform:scale(0.25);\
+		 transform-origin:0 0",
 	);
 	app.frame();
 	assert!(CanvasView::sync_view(&mut app, 1));
 	let surface = app.view().surface();
 	let [w, h] = app.ui.box_size(surface);
 	assert!(w > 500.0, "surface laid out unscaled");
-	let editor = app.view().editor();
-	let zoom = editor.camera().zoom;
-	let seen = editor.visible();
-	assert!((seen.w * zoom - f64::from(w)).abs() < 1e-3, "{seen:?}");
-	assert!((seen.h * zoom - f64::from(h)).abs() < 1e-3, "{seen:?}");
+	let view = app.view().editor().view();
+	assert_eq!(view, DVec2::new(f64::from(w), f64::from(h)), "the view the painter draws");
 }
 
 #[test]

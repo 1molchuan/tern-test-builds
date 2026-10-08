@@ -674,6 +674,7 @@ running raises `cx is already in use`.
 | `cx.procs` | [Processes cx](#processes-cx), local desktop only | |
 | `cx.layout` | [Layout cx](#layout-cx) | |
 | `cx.canvas` | [Canvas cx](#canvas-cx) | |
+| `cx.whiteboard` | [Whiteboard cx](#whiteboard-cx) (desktop) | |
 | `cx.docs` | [Documents cx](#documents-cx) (desktop) | |
 | `cx:run(pane, text)` | Writes `text` to the pane's program as typed; end with `"\r"` to run a shell command | `no program runs in that pane` |
 | `cx:open(target, how?)` | Tern's own open (routes don't run). With `how`, a path (absolute, `file://`, or relative to the focused pane's directory) opens in a file block placed by `how`. Without `how`, or for a non-path, `target` opens as a link clicked in the focused pane: files in a file block, folders in the Files pane, web links in a browser block or the browser, anything else through the system | ``unknown how `<how>` `` |
@@ -732,7 +733,9 @@ return await(cx.docs:outline("/tmp/plan.md"))
 
 A canvas is the native block kind `tern.canvas`: persistent, replicated
 content supplied from window Lua, without a host entry. The package id
-`tern` is reserved. Its surface role is `plugin.tern.canvas`.
+`tern` is reserved. Its surface role is `plugin.tern.canvas`. It shows UI
+nodes and has no shapes: whiteboards (canvas blocks, kind `canvas`) are
+[`cx.whiteboard`](#whiteboard-cx)'s, and `set` on one raises saying so.
 
 ```lua
 declare extern type CanvasCx with
@@ -779,7 +782,8 @@ plugin id, or `"carly"`, remains stored. Any caller may read canvases.
 
 Limits are 256 KiB per encoded change, 2000 nodes, depth 32, 80 characters
 for title and 2000 for `about`. Invalid trees and paths raise before
-sending. Input/editor nodes are rejected (canvases take no keys), as are
+sending, as do fields the table doesn't declare (`owner` included) and a
+`set` with no fields. Input/editor nodes are rejected (canvases take no keys), as are
 images (no blob transport). State survives daemon restarts; reloading a
 plugin does not reset its canvases.
 
@@ -821,6 +825,73 @@ For headless inspection, `carly last` displays the last tool result or
 queued canvas Action prompt; `carly last "<contains>"` also asserts that
 the answer includes the given text. The same text is
 `state.carly.last_tool.text`.
+
+### Whiteboard cx
+
+Whiteboards are canvas blocks (kind `canvas`): shapes, arrows, text and ink
+on an endless page that the user draws on too. `cx.whiteboard` reads and
+edits them as Carly's `canvas_read` and `canvas_edit` tools do, in page
+units (one view px at 100%), with shapes named by their 16-hex-digit ids.
+Desktop only.
+
+```lua
+declare extern type WhiteboardCx with
+	function open(self, opts: { how: How?, focus: boolean? }?): Awaitable<number>
+	function read(self, pane: (number | string)?, query: WhiteboardQuery?): WhiteboardState
+	function edit(self, pane: (number | string)?, edits: { WhiteboardEdit }): WhiteboardResult
+end
+```
+
+`open` places an empty whiteboard (`how` defaults to `"beside"`) and
+resolves to its pane once it can be read and edited; it fails after 10
+seconds if the block never shows. A nil `pane` is the focused whiteboard,
+else the only one open; naming a `cx.canvas` panel or another block kind
+raises.
+
+`read` lists shapes back to front, each group before what is inside it,
+with `id`, `type`, the page box of its frame (`x`, `y`, `w`, `h`), text and
+style (defaults left out), plus `view`: the page area the user sees now
+and its `zoom`. Filter with `ids` (with what is inside them), `area`
+(`{x, y, w, h}`) and `max_shapes` (default 200, at most 2000).
+
+`edit` applies its edits in order as one undo step that the user can undo.
+Each edit has an `op`, and only the fields that op takes: any other field
+raises, naming the edit, and nothing lands. `add` makes a `type` (`rect`,
+`ellipse`, `diamond`, `triangle`, `text`, `arrow`, `line`, `polygon`,
+`curve`, `ink`, `highlight`, `image`) in the canvas's current style, and a
+`ref` names it for later edits of the same call. The other ops are `move`,
+`resize`, `rotate`, `text`, `style`, `delete`, `lock`, `unlock`, `group`,
+`ungroup`, `duplicate`, `order`, `align`, `distribute`, `layout`, `flip`,
+`look`, `paper` and `show`; `help('WhiteboardEdit')` in Carly's VM lists
+their fields.
+
+`layout` places shapes without arithmetic: `ids` (each alone) or `groups`
+(lists of ids, each moved as one), `gap` apart (default 40), from the
+top-left `x`, `y` (default: where they start). `axis` makes a row or column
+lined up across it at `edge` (default the middle); `cols` fills a grid row
+by row, each shape centered in its cell. `distribute` with a `gap` keeps
+the first shape along the axis and puts the others exactly `gap` apart.
+The answer has the refs, the shapes touched, those removed and `notes`,
+which flag arrows whose two shapes touch (they draw short or not at all).
+
+```lua
+local pane = await(cx.whiteboard:open())
+local edits = {}
+local function box(name)
+	table.insert(edits, {op = 'add', type = 'rect', x = 0, y = 0, w = 160, h = 60, text = name, ref = name})
+end
+local services = {'Auth', 'Orders', 'Search'}
+box('CDN')
+for _, name in services do box(name) end
+-- The services in a row, then the CDN centered 100 above it.
+table.insert(edits, {op = 'layout', ids = services, axis = 'horizontal', gap = 60})
+table.insert(edits, {op = 'layout', groups = {{'CDN'}, services}, axis = 'vertical', gap = 100})
+for _, name in services do
+	table.insert(edits, {op = 'add', type = 'arrow', from_shape = 'CDN', to_shape = name})
+end
+cx.whiteboard:edit(pane, edits)
+return cx.whiteboard:read(pane).view
+```
 
 ### Session cx
 

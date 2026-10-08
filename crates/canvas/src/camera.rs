@@ -436,6 +436,16 @@ impl Motion {
 		self.velocity = DVec2::ZERO;
 	}
 
+	/// Where `camera` lands once the eased move under way (a flight, a zoom
+	/// glide) ends; `camera` itself without one.
+	#[must_use]
+	pub const fn landing(&self, camera: &Camera) -> Camera {
+		match self.glide {
+			Some(glide) => glide.to,
+			None => *camera,
+		}
+	}
+
 	/// Where the camera is headed: a zoom glide's destination, else the
 	/// camera itself (wheel steps compound from it).
 	const fn target(&self, camera: &Camera) -> Camera {

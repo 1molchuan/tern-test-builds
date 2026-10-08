@@ -518,10 +518,17 @@ impl Editor {
 		self.core.camera
 	}
 
-	/// The page area the view shows.
+	/// The camera once the flight or zoom glide under way lands (after
+	/// [`Self::show`], say); the camera itself while it rests.
 	#[must_use]
-	pub fn visible(&self) -> Rect {
-		self.core.camera.visible(self.core.view)
+	pub const fn landing(&self) -> Camera {
+		self.core.motion.landing(&self.core.camera)
+	}
+
+	/// The view's size, CSS px ([`Self::set_view`]).
+	#[must_use]
+	pub const fn view(&self) -> DVec2 {
+		self.core.view
 	}
 
 	/// Flies the camera to show page area `area` whole, at 100% at most.

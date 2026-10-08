@@ -2,7 +2,7 @@
 //! [`Lua::scope`], so it works only while the handler runs (a `cx` a plugin
 //! keeps errors when used later), with one namespace per domain beside its
 //! actions: `cx.session` (panes and tabs), `cx.layout` (arranging them),
-//! `cx.canvas`, `cx.browser`, … ([`SPACES`]).
+//! `cx.canvas`, `cx.whiteboard`, `cx.browser`, … ([`SPACES`]).
 //!
 //! A new domain is a file with a scoped userdata (`app` and `caller`), a row
 //! in [`SPACES`] and an arm in [`space`]; Carly's `cx` proxy and `help` read
@@ -54,6 +54,8 @@ mod session;
 pub mod settings;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod settle;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+mod whiteboard;
 mod workspace;
 
 /// Who a window context acts for.
@@ -140,6 +142,8 @@ pub const SPACES: &[Space] = &[
 	Space { name: "layout", luau: "LayoutCx" },
 	Space { name: "canvas", luau: "CanvasCx" },
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Space { name: "whiteboard", luau: "WhiteboardCx" },
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Space { name: "docs", luau: "DocsCx" },
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Space { name: "board", luau: "BoardCx" },
@@ -172,6 +176,8 @@ fn space<'scope, 'env>(
 		"hosts" => scope.create_userdata(places::HostsCx { app }),
 		"layout" => scope.create_userdata(LayoutCx { app, caller }),
 		"canvas" => scope.create_userdata(canvas::CanvasCx { app, caller }),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		"whiteboard" => scope.create_userdata(whiteboard::WhiteboardCx { app, caller }),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		"docs" => scope.create_userdata(docs::DocsCx { app, caller }),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

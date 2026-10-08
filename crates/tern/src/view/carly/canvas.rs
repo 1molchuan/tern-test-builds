@@ -1,71 +1,41 @@
 //! Carly's tools for canvas blocks: read a canvas's shapes, see an area of
 //! it as a picture, edit shapes by id, and list, undo or redo its steps.
 //!
-//! Coordinates are page units, the canvas's own (one view px at 100%).
-//! Shapes go by their ids (16 hex digits); a shape an edit adds, groups or
-//! copies may take a `ref` name that later edits of the same call use. One
-//! `canvas_edit` call is one undo step ([`Batch`]), and none of it lands
-//! when one of its edits fails. Undo is the block's own: this window's edits
-//! to it, the user's and Carly's alike.
+//! Reads and edits are [`script`]'s, which `cx.whiteboard` shares: page
+//! units, shapes by id or `ref`, one undo step per `canvas_edit` call. Undo
+//! is the block's own: this window's edits to it, the user's and Carly's
+//! alike.
 
 use std::fmt::Write as _;
 
-use glam::DVec2;
-use rustc_hash::FxHashSet;
-use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use stencil_canvas::{
-	doc::{Doc, Entry, Write},
-	editor::{Batch, Command, Editor, End, Inspect, Make, Style, StyleEdit},
-	geom::{self, Rect},
-	model::{Color, Dash, Form, Head, Id, Kind, Look, Paper, Pen, Route, Shape, Swatch},
+	doc::{Entry, Write},
+	editor::{Command, Editor, Inspect},
+	geom,
+	model::{Kind, Shape},
 	view::CanvasView,
 };
 use stencil_carly::{Answer, Image, Tool};
 use stencil_encoding::base64::{Engine as _, STANDARD};
 
 use super::tools::{Builtin, Outcome};
-use crate::{
-	files::hub::expand_home,
-	view::{Tern, canvas},
+use crate::view::{
+	Tern,
+	canvas::{
+		self,
+		script::{self, MARGIN, MAX_SHAPES, OPS, TYPES},
+	},
 };
 
-/// Shapes `canvas_read` lists unless told otherwise.
-const SHAPES: u64 = 200;
-/// The most shapes it lists.
-const MAX_SHAPES: u64 = 2000;
 /// Steps `canvas_history` lists unless told otherwise.
 const STEPS: u64 = 20;
 /// The longest side of a shot, px: what a model sees without scaling.
 const SHOT_SIDE: f64 = 1568.0;
 /// The most px per page unit a shot takes (a small area stays sharp).
 const SHOT_SCALE: f64 = 2.0;
-/// Room around shapes a shot or `show` frames, page units.
-const MARGIN: f64 = 24.0;
 /// Shapes a history step names per verb before it counts the rest.
 const NAMED: usize = 6;
-
-/// What `order` takes.
-const ORDERS: [(&str, Command); 4] = [
-	("front", Command::BringToFront),
-	("forward", Command::BringForward),
-	("backward", Command::SendBackward),
-	("back", Command::SendToBack),
-];
-/// What `align` takes.
-const EDGES: [(&str, Command); 6] = [
-	("left", Command::AlignLeft),
-	("center", Command::AlignCenter),
-	("right", Command::AlignRight),
-	("top", Command::AlignTop),
-	("middle", Command::AlignMiddle),
-	("bottom", Command::AlignBottom),
-];
-/// What `distribute` takes.
-const SPREADS: [(&str, Command); 2] =
-	[("horizontal", Command::DistributeH), ("vertical", Command::DistributeV)];
-/// What `flip` takes.
-const FLIPS: [(&str, Command); 2] = [("horizontal", Command::FlipH), ("vertical", Command::FlipV)];
 
 /// Carly's canvas tools, for [`super::tools::BUILTINS`].
 pub fn builtins() -> [Builtin; 4] {
@@ -93,8 +63,8 @@ pub fn builtins() -> [Builtin; 4] {
 					"Read a canvas block (the whiteboard): every shape back to front with its id, \
 					 type, page box (x, y, w, h), text, color, fill, outline width, dash, font size, \
 					 opacity, group and lock, and arrow and line ends; the page area the user sees \
-					 (`view`), the selection, the look, the paper, the style new shapes take and how \
-					 many steps undo and redo can take. Coordinates are page units (a view px at \
+					 now (`view`), the selection, the look, the paper, the style new shapes take and \
+					 how many steps undo and redo can take. Coordinates are page units (a view px at \
 					 100%). Filter with `ids` (with what is inside them) or `area`.",
 				),
 				parameters:  json!({
@@ -167,11 +137,12 @@ pub fn builtins() -> [Builtin; 4] {
 /// What `canvas_edit` tells the model.
 const EDIT_GUIDE: &str =
 	"Edit a canvas block by shape id: the edits in order, as one undo step (nothing lands when one \
-	 fails). Each edit has an `op`:\n- add: `type` rect|ellipse|diamond|triangle (x, y, w, h; \
-	 `text` inside), text (x, y, `text`; `w` wraps it), arrow (each end either attaches to a shape \
-	 id or ref, `from_shape` / `to_shape`, or sits at a point [x, y], `from_point` / `to_point`; \
-	 `text` on it), line (`from_point`, `to_point`), polygon|curve|ink|highlight (`points` [[x, \
-	 y], …]; curve `closed`), image (`path` of a local file, x, y; `w`). New shapes take the \
+	 fails). Each edit has an `op` and only the fields that op takes (another field fails it):\n- \
+	 add: `type` rect|ellipse|diamond|triangle (x, y, w, h; `text` inside), text (x, y, `text`; \
+	 `w` wraps it), arrow (each end either attaches to a shape id or ref, `from_shape` / \
+	 `to_shape`, or sits at a point [x, y], `from_point` / `to_point`; `text` on it), line \
+	 (`from_point`, `to_point`), polygon|curve|ink|highlight (`points` [[x, y], …]; polygon \
+	 `text`, curve `closed`), image (`path` of a local file, x, y; `w`). New shapes take the \
 	 canvas's current style; style fields override it. `ref` names the new shape for later edits \
 	 of this call.\n- move (`ids`; by `dx`, `dy`, or to the top-left `x`, `y` of their box), \
 	 resize (`ids`; the box's new `w`, `h`; top-left kept unless `x`, `y`), rotate (`ids`, \
@@ -179,17 +150,26 @@ const EDIT_GUIDE: &str =
 	 lock, unlock (`ids`).\n- group (`ids`; `ref` names the group), ungroup, duplicate (`ids`; \
 	 copies 16 down and right; `ref` for a single copy), order (`ids`, `to` \
 	 front|forward|backward|back), align (`ids`, `edge` left|center|right|top|middle|bottom), \
-	 distribute (`ids`, `axis` horizontal|vertical), flip (`ids`, `axis`).\n- look (`look` \
-	 clean|mono|sketch), paper (`paper` dots|grid|lines|none), show (`ids`, or x, y, w, h: moves \
-	 the user's view there; place new shapes inside canvas_read's `view` or show them).\nStyle \
-	 fields: `color` and `fill` take palette names that follow the light or dark theme (ink, red, \
-	 orange, yellow, green, emerald, cyan, sky, blue, violet, pink, indigo, slate, light slate, \
-	 pale slate, paper) or #rrggbb (fill \"none\" clears it); `width` (outline, 0.5-32), `dash` \
-	 solid|dashed|dotted, `opacity` 0-1, `font_size`, `align` left|center|right, `valign` \
-	 top|middle|bottom, `bold`, `italic`, `underline`, `size` (ink diameter), `start_head`, \
-	 `end_head` none|open|filled|bar|dot|diamond, `route` straight|curve|elbow. Locked shapes \
-	 refuse edits until unlocked. Answers with the refs, the shapes touched as canvas_read lists \
-	 them, those removed, and notes on style fields no shape took.";
+	 distribute (`ids`, `axis` horizontal|vertical: three or more spread evenly between the outer \
+	 two; with `gap`, two or more go exactly `gap` apart after the first), flip (`ids`, \
+	 `axis`).\n- layout: places `ids` (each alone) or `groups` (lists of ids, each moved as one) \
+	 `gap` apart (default 40) from the top-left `x`, `y` (default: where they start): `axis` \
+	 horizontal|vertical makes a row or column lined up across it at `edge` \
+	 (top|middle|bottom, left|center|right; default the middle), or `cols` fills a grid row by \
+	 row, each centered in its cell.\n- look (`look` clean|mono|sketch), paper (`paper` \
+	 dots|grid|lines|none), show (`ids`, or x, y, w, h: moves the user's view there; place new \
+	 shapes inside canvas_read's `view` or show them).\nDiagrams: lay out each tier as a row, then \
+	 stack the tiers with layout `groups` and `axis` vertical. A panel behind a tier is a rect sent \
+	 `order` back, its caption the rect's own `text` with `valign` top and `align` left. Leave a \
+	 gap between shapes an arrow joins.\nStyle fields: `color` and `fill` take palette names that \
+	 follow the light or dark theme (ink, red, orange, yellow, green, emerald, cyan, sky, blue, \
+	 violet, pink, indigo, slate, light slate, pale slate, paper) or #rrggbb (fill \"none\" clears \
+	 it); `width` (outline, 0.5-32), `dash` solid|dashed|dotted, `opacity` 0-1, `font_size`, \
+	 `align` left|center|right, `valign` top|middle|bottom, `bold`, `italic`, `underline`, `size` \
+	 (ink diameter), `start_head`, `end_head` none|open|filled|bar|dot|diamond, `route` \
+	 straight|curve|elbow. Locked shapes refuse edits until unlocked. Answers with the refs, the \
+	 shapes touched as canvas_read lists them, those removed, and notes on style fields no shape \
+	 took and on arrows whose shapes touch.";
 
 /// The schema of one `canvas_edit` edit.
 fn edit_schema(ids: &Value) -> Value {
@@ -200,51 +180,18 @@ fn edit_schema(ids: &Value) -> Value {
 	let point =
 		json!({ "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 });
 	let heads = words(&["none", "open", "filled", "bar", "dot", "diamond"]);
+	let groups = json!({
+		"type": "array",
+		"items": { "type": "array", "items": { "type": "string" } },
+		"description": "layout: lists of shape ids, each list placed as one."
+	});
 	let properties: Map<String, Value> = [
-		(
-			"op",
-			words(&[
-				"add",
-				"move",
-				"resize",
-				"rotate",
-				"text",
-				"style",
-				"delete",
-				"lock",
-				"unlock",
-				"group",
-				"ungroup",
-				"duplicate",
-				"order",
-				"align",
-				"distribute",
-				"flip",
-				"look",
-				"paper",
-				"show",
-			]),
-		),
-		(
-			"type",
-			words(&[
-				"rect",
-				"ellipse",
-				"diamond",
-				"triangle",
-				"text",
-				"arrow",
-				"line",
-				"polygon",
-				"curve",
-				"ink",
-				"highlight",
-				"image",
-			]),
-		),
+		("op", words(&OPS)),
+		("type", words(&TYPES)),
 		("ref", string.clone()),
 		("id", string.clone()),
 		("ids", ids.clone()),
+		("groups", groups),
 		("x", number.clone()),
 		("y", number.clone()),
 		("w", number.clone()),
@@ -260,8 +207,11 @@ fn edit_schema(ids: &Value) -> Value {
 		("to_point", point.clone()),
 		("points", json!({ "type": "array", "items": point })),
 		("closed", boolean.clone()),
+		("to", words(&["front", "forward", "backward", "back"])),
 		("edge", words(&["left", "center", "right", "top", "middle", "bottom"])),
 		("axis", words(&["horizontal", "vertical"])),
+		("gap", number.clone()),
+		("cols", json!({ "type": "integer", "minimum": 1 })),
 		("look", words(&["clean", "mono", "sketch"])),
 		("paper", words(&["dots", "grid", "lines", "none"])),
 		("color", string.clone()),
@@ -293,265 +243,42 @@ fn reply(result: Result<Value, String>) -> Outcome {
 		.into()
 }
 
-/// The canvas block `args.block` names, else the focused one, else the
-/// only one open.
-fn block(app: &Tern, args: &Value) -> Result<u64, String> {
-	let open: Vec<u64> = app.stage.canvas_views_ref().map(|v| v.id).collect();
+/// The canvas block `args.block` names (an id or title), else the focused
+/// one, else the only one open.
+fn target(app: &Tern, args: &Value) -> Result<u64, String> {
 	let spec = match args.get("block") {
 		Some(Value::Number(n)) => n.to_string(),
 		Some(Value::String(s)) => s.trim().to_owned(),
 		_ => String::new(),
 	};
-	if !spec.is_empty() {
+	let pane = if spec.is_empty() {
+		None
+	} else {
 		let id = app
 			.session
 			.resolve(&spec)
 			.ok_or_else(|| format!("No block is called `{spec}`."))?;
-		return if open.contains(&id) {
-			Ok(id)
-		} else {
-			Err(format!("Block {id} is no canvas block (canvas blocks: {open:?})."))
-		};
-	}
-	if let Some(id) = canvas::focused(app) {
-		return Ok(id);
-	}
-	match open.as_slice() {
-		[only] => Ok(*only),
-		[] => Err(String::from(
-			"No canvas block is open; run_command new_canvas_block opens one beside the focused \
-			 block.",
-		)),
-		many => Err(format!("Canvas blocks {many:?} are open; name one with `block`.")),
-	}
+		Some(id)
+	};
+	script::block(app, pane)
 }
 
 /// `canvas_read`.
-fn read(app: &Tern, args: &Value) -> Result<Value, String> {
-	let id = block(app, args)?;
-	let editor = canvas::editor(app, id)?;
-	let doc = editor.doc();
-	let max = args
-		.get("max_shapes")
-		.and_then(Value::as_u64)
-		.map_or(SHAPES, |n| n.clamp(1, MAX_SHAPES));
-	let area = args.get("area").map(rect).transpose()?;
-	let picked: Vec<Id> = match args.get("ids") {
-		Some(ids) => {
-			let roots = shape_ids(ids, &[])?;
-			if let Some(&gone) = roots.iter().find(|&&id| doc.shape(id).is_none()) {
-				return Err(format!("no shape {gone}"));
-			}
-			tree(doc, &roots)
-		},
-		None => tree(doc, doc.children(None)),
-	};
-	let met = |id: &Id| {
-		area.is_none_or(|a| {
-			editor
-				.frame(*id)
-				.unwrap_or_else(|| doc.bounds(*id))
-				.intersects(&a)
-		})
-	};
-	let total = picked.iter().filter(|id| met(id)).count();
-	let shapes: Vec<Value> = picked
-		.iter()
-		.filter(|id| met(id))
-		.take(max as usize)
-		.filter_map(|&id| doc.shape(id))
-		.map(|shape| shape_json(&editor, shape))
-		.collect();
-	let view = editor.visible();
-	let meta = doc.meta();
-	Ok(json!({
-		"block": id,
-		"look": name(meta.look),
-		"paper": name(meta.paper),
-		"view": {
-			"x": round(view.x), "y": round(view.y), "w": round(view.w), "h": round(view.h),
-			"zoom": (editor.camera().zoom * 100.0).round() / 100.0,
-		},
-		"selection": editor.selection().iter().map(Id::to_string).collect::<Vec<_>>(),
-		"new_shapes": style_json(editor.style()),
-		"undo": editor.history().undoable().count(),
-		"redo": editor.history().redoable().count(),
-		"total": total,
-		"more": total - shapes.len(),
-		"shapes": shapes,
-	}))
+fn read(app: &mut Tern, args: &Value) -> Result<Value, String> {
+	let id = target(app, args)?;
+	let mut query = args.as_object().cloned().unwrap_or_default();
+	query.remove("block");
+	script::read(app, id, &query)
 }
 
-/// `roots` and everything inside them, each before its children, siblings
-/// back to front.
-fn tree(doc: &Doc, roots: &[Id]) -> Vec<Id> {
-	let mut out = Vec::new();
-	let mut stack: Vec<Id> = roots.iter().rev().copied().collect();
-	while let Some(id) = stack.pop() {
-		out.push(id);
-		stack.extend(doc.children(Some(id)).iter().rev());
-	}
-	out
-}
-
-/// `shape` as Carly reads it: id, type, page box, text, style, ends, group
-/// and lock (defaults left out).
-fn shape_json(editor: &Editor, shape: &Shape) -> Value {
-	let doc = editor.doc();
-	let mut out = Map::new();
-	let mut put = |key: &str, value: Value| {
-		out.insert(key.to_owned(), value);
-	};
-	put("id", json!(shape.id.to_string()));
-	put("type", json!(type_name(shape)));
-	if let Some(f) = editor.frame(shape.id) {
-		put("x", json!(round(f.x)));
-		put("y", json!(round(f.y)));
-		put("w", json!(round(f.w)));
-		put("h", json!(round(f.h)));
-	}
-	let m = doc.transform(shape.id);
-	let degrees = m.matrix2.x_axis.y.atan2(m.matrix2.x_axis.x).to_degrees();
-	if degrees.abs() >= 0.05 {
-		put("rotation", json!(round(degrees)));
-	}
-	if let Some(text) = shape.kind.text().filter(|t| !t.is_empty()) {
-		put("text", json!(text));
-	}
-	let style = Inspect::of(shape);
-	if let Some(color) = style.color {
-		put("color", json!(color_name(color)));
-	}
-	if style.has.fill {
-		put(
-			"fill",
-			json!(
-				style
-					.fill
-					.flatten()
-					.map_or_else(|| String::from("none"), color_name)
-			),
-		);
-	}
-	if style.has.stroke {
-		put("width", json!(style.width));
-		if let Some(dash) = style.dash.filter(|&d| d != Dash::Solid) {
-			put("dash", json!(name(dash)));
-		}
-	}
-	if style.has.text {
-		put("font_size", json!(style.size));
-	}
-	if style.has.ink {
-		put("size", json!(style.ink));
-	}
-	if let Some(heads) = style.heads {
-		for (key, head) in [("start_head", heads.start), ("end_head", heads.end)] {
-			if head != Head::None {
-				put(key, json!(name(head)));
-			}
-		}
-	}
-	if let Some(route) = style.route.filter(|&r| r != Route::Straight) {
-		put("route", json!(name(route)));
-	}
-	if shape.opacity < 1.0 {
-		put("opacity", json!(shape.opacity));
-	}
-	let page = |p: DVec2| {
-		let p = m.transform_point2(p);
-		json!([round(p.x), round(p.y)])
-	};
-	match &shape.kind {
-		Kind::Arrow(a) => {
-			for (end, shape_key, point_key) in
-				[(&a.start, "from_shape", "from_point"), (&a.end, "to_shape", "to_point")]
-			{
-				match &end.bind {
-					Some(b) => put(shape_key, json!(b.target.to_string())),
-					None => put(point_key, page(end.point)),
-				}
-			}
-		},
-		Kind::Line(l) => {
-			put("from_point", page(l.start));
-			put("to_point", page(l.end));
-		},
-		Kind::Polygon(p) => put("points", json!(p.points.len())),
-		Kind::Curve(c) => {
-			put("points", json!(c.points.len()));
-			if c.closed {
-				put("closed", json!(true));
-			}
-		},
-		Kind::Ink(i) => put("points", json!(i.points.len())),
-		Kind::Group => put("children", json!(doc.children(Some(shape.id)).len())),
-		Kind::Geo(_) | Kind::Text(_) | Kind::Image(_) => {},
-	}
-	if let Some(group) = doc.parent(shape.id) {
-		put("group", json!(group.to_string()));
-	}
-	if shape.locked {
-		put("locked", json!(true));
-	}
-	Value::Object(out)
-}
-
-/// The style new shapes take.
-fn style_json(style: &Style) -> Value {
-	json!({
-		"color": color_name(style.color),
-		"fill": style.fill.map_or_else(|| String::from("none"), color_name),
-		"width": style.width,
-		"dash": name(style.dash),
-		"opacity": style.opacity,
-		"font_size": style.text.size,
-		"size": style.ink,
-	})
-}
-
-/// What `canvas_read` calls `shape`'s kind (`canvas_edit` adds the same).
-const fn type_name(shape: &Shape) -> &'static str {
-	match &shape.kind {
-		Kind::Geo(g) => match g.form {
-			Form::Rect => "rect",
-			Form::Ellipse => "ellipse",
-			Form::Diamond => "diamond",
-			Form::Triangle => "triangle",
-		},
-		Kind::Line(_) => "line",
-		Kind::Arrow(_) => "arrow",
-		Kind::Polygon(_) => "polygon",
-		Kind::Curve(_) => "curve",
-		Kind::Ink(i) => match i.pen {
-			Pen::Ink => "ink",
-			Pen::Highlighter => "highlight",
-		},
-		Kind::Text(_) => "text",
-		Kind::Image(_) => "image",
-		Kind::Group => "group",
-	}
-}
-
-/// `color` by its palette name (lowercase), else as `#rrggbb[aa]`.
-fn color_name(color: Color) -> String {
-	match color {
-		Color::Swatch(s) => s.name().to_lowercase(),
-		Color::Rgba(_) => color.to_string(),
-	}
-}
-
-/// A model enum's JSON name (`dashed`, `sketch`, …).
-fn name(value: impl Serialize) -> String {
-	match serde_json::to_value(value) {
-		Ok(Value::String(name)) => name,
-		_ => String::new(),
-	}
-}
-
-/// A page coordinate to a tenth.
-fn round(v: f64) -> f64 {
-	(v * 10.0).round() / 10.0
+/// `canvas_edit`.
+fn edit(app: &mut Tern, args: &Value) -> Result<Value, String> {
+	let id = target(app, args)?;
+	let edits = args
+		.get("edits")
+		.and_then(Value::as_array)
+		.ok_or("`edits` must be a list of edits")?;
+	script::edit(app, id, edits)
 }
 
 /// `canvas_shot`.
@@ -564,13 +291,16 @@ fn shot(app: &mut Tern, args: &Value) -> Answer {
 
 /// The shot's answer: the mapping in words, the picture after it.
 fn picture(app: &mut Tern, args: &Value) -> Result<Answer, String> {
-	let id = block(app, args)?;
+	let id = target(app, args)?;
+	CanvasView::sync_view(app, id);
 	let (area, met) = {
 		let editor = canvas::editor(app, id)?;
 		let area = match (args.get("area"), args.get("ids")) {
-			(Some(area), _) => rect(area)?,
-			(None, Some(ids)) => frame_of(&editor, &shape_ids(ids, &[])?)?.inflate(MARGIN),
-			(None, None) => editor.visible(),
+			(Some(area), _) => script::rect(area)?,
+			(None, Some(ids)) => {
+				script::frame_of(&editor, &script::shape_ids(ids, &[])?)?.inflate(MARGIN)
+			},
+			(None, None) => script::view(&editor),
 		};
 		let mut met = Vec::new();
 		editor.doc().query(area, &mut met);
@@ -584,6 +314,7 @@ fn picture(app: &mut Tern, args: &Value) -> Result<Answer, String> {
 	let scale = (SHOT_SIDE / area.w.max(area.h)).min(SHOT_SCALE);
 	let png = canvas::shot(app, id, area, scale as f32)?;
 	let (width, height) = stencil_image::info(&png).map_or((0, 0), |i| (i.width, i.height));
+	let round = script::round;
 	let (x, y, s) = (round(area.x), round(area.y), (scale * 1000.0).round() / 1000.0);
 	let text = format!(
 		"Canvas block {id}, page area x {x}, y {y}, w {}, h {}, with {met} shape(s) in it. The \
@@ -596,480 +327,9 @@ fn picture(app: &mut Tern, args: &Value) -> Result<Answer, String> {
 	Ok(Answer::ok(text).with_image(image))
 }
 
-/// `canvas_edit`.
-fn edit(app: &mut Tern, args: &Value) -> Result<Value, String> {
-	let id = block(app, args)?;
-	drop(canvas::editor(app, id)?);
-	let edits = args
-		.get("edits")
-		.and_then(Value::as_array)
-		.filter(|edits| !edits.is_empty())
-		.ok_or("`edits` must be a list of edits")?;
-	CanvasView::edit(app, id, |editor, measure| {
-		let mut script = Script::default();
-		let mut batch = editor.batch(measure);
-		for (at, edit) in edits.iter().enumerate() {
-			let applied = edit
-				.as_object()
-				.ok_or_else(|| String::from("an edit is an object"))
-				.and_then(|edit| script.apply(&mut batch, edit));
-			if let Err(why) = applied {
-				batch.abandon();
-				let op = edit.get("op").and_then(Value::as_str).unwrap_or("?");
-				return Err(format!("Nothing changed: edit {} ({op}): {why}", at + 1));
-			}
-		}
-		drop(batch);
-		if let Some(area) = script.show {
-			editor.show(area);
-		}
-		Ok(script.report(editor))
-	})
-	.ok_or_else(|| format!("canvas block {id} is gone"))?
-}
-
-/// One `canvas_edit` call under way.
-#[derive(Default)]
-struct Script {
-	/// The `ref` names given so far, with their shapes.
-	refs:    Vec<(String, Id)>,
-	/// The shapes added, changed or removed, in order.
-	touched: Vec<Id>,
-	/// Style fields no shape took.
-	notes:   Vec<String>,
-	/// Where the user's view goes once the edits are in.
-	show:    Option<Rect>,
-}
-
-impl Script {
-	/// Applies `edit` to `batch`.
-	fn apply(&mut self, batch: &mut Batch<'_>, edit: &Map<String, Value>) -> Result<(), String> {
-		let op = edit.get("op").and_then(Value::as_str).unwrap_or_default();
-		let ids = || {
-			shape_ids(
-				edit
-					.get("ids")
-					.or_else(|| edit.get("id"))
-					.unwrap_or(&Value::Null),
-				&self.refs,
-			)
-		};
-		let arrange = |table: &[(&str, Command)], key: &str| {
-			let word = edit.get(key).and_then(Value::as_str).unwrap_or_default();
-			table
-				.iter()
-				.find(|(name, _)| name.eq_ignore_ascii_case(word))
-				.map(|&(_, command)| command)
-				.ok_or_else(|| {
-					let names: Vec<&str> = table.iter().map(|(name, _)| *name).collect();
-					format!("`{key}` takes {}", names.join(", "))
-				})
-		};
-		match op {
-			"add" => {
-				let make = self.make(edit)?;
-				let id = batch
-					.add(
-						make,
-						&style_edits(edit)?
-							.into_iter()
-							.map(|(_, e)| e)
-							.collect::<Vec<_>>(),
-					)
-					.map_err(|e| e.to_string())?;
-				self.name(edit, &[id])?;
-				self.touched.push(id);
-			},
-			"move" => {
-				let ids = ids()?;
-				let at = frame_of(batch.editor(), &ids)?;
-				let (dx, dy) = (number(edit, "dx")?, number(edit, "dy")?);
-				let (x, y) = (number(edit, "x")?, number(edit, "y")?);
-				if [dx, dy, x, y].iter().all(Option::is_none) {
-					return Err(String::from("move takes dx, dy or x, y"));
-				}
-				let by = DVec2::new(
-					dx.or_else(|| x.map(|x| x - at.x)).unwrap_or(0.0),
-					dy.or_else(|| y.map(|y| y - at.y)).unwrap_or(0.0),
-				);
-				batch.translate(&ids, by).map_err(|e| e.to_string())?;
-				self.touched.extend(ids);
-			},
-			"resize" => {
-				let ids = ids()?;
-				let at = frame_of(batch.editor(), &ids)?;
-				let (w, h) = (number(edit, "w")?, number(edit, "h")?);
-				if w.is_none() && h.is_none() {
-					return Err(String::from("resize takes w or h"));
-				}
-				let (w, h) = (w.unwrap_or(at.w), h.unwrap_or(at.h));
-				if w <= 0.0 || h <= 0.0 {
-					return Err(String::from("w and h must be positive"));
-				}
-				let x = number(edit, "x")?.unwrap_or(at.x);
-				let y = number(edit, "y")?.unwrap_or(at.y);
-				batch
-					.reframe(&ids, Rect::new(x, y, w, h))
-					.map_err(|e| e.to_string())?;
-				self.touched.extend(ids);
-			},
-			"rotate" => {
-				let ids = ids()?;
-				let degrees = need(edit, "degrees")?;
-				batch
-					.rotate(&ids, degrees.to_radians())
-					.map_err(|e| e.to_string())?;
-				self.touched.extend(ids);
-			},
-			"text" => {
-				let ids = ids()?;
-				let &[id] = ids.as_slice() else {
-					return Err(String::from("text takes one `id`"));
-				};
-				let text = edit
-					.get("text")
-					.and_then(Value::as_str)
-					.ok_or("text takes `text`")?;
-				batch.retext(id, text).map_err(|e| e.to_string())?;
-				self.touched.push(id);
-			},
-			"style" => {
-				let ids = ids()?;
-				let edits = style_edits(edit)?;
-				if edits.is_empty() {
-					return Err(String::from("style takes style fields"));
-				}
-				for (key, style) in edits {
-					if batch.restyle(&ids, style).map_err(|e| e.to_string())? == 0 {
-						self
-							.notes
-							.push(format!("`{key}`: none of these shapes has it, or it already matched"));
-					}
-				}
-				self.touched.extend(ids);
-			},
-			"delete" => {
-				let ids = ids()?;
-				batch.delete(&ids).map_err(|e| e.to_string())?;
-				self.touched.extend(ids);
-			},
-			"lock" | "unlock" => {
-				let ids = ids()?;
-				batch.lock(&ids, op == "lock").map_err(|e| e.to_string())?;
-				self.touched.extend(ids);
-			},
-			"group" | "ungroup" | "duplicate" | "order" | "align" | "distribute" | "flip" => {
-				let command = match op {
-					"group" => Command::Group,
-					"ungroup" => Command::Ungroup,
-					"duplicate" => Command::Duplicate,
-					"order" => arrange(&ORDERS, "to")?,
-					"align" => arrange(&EDGES, "edge")?,
-					"distribute" => arrange(&SPREADS, "axis")?,
-					_ => arrange(&FLIPS, "axis")?,
-				};
-				let ids = ids()?;
-				let made = batch.run(&ids, command).map_err(|e| e.to_string())?;
-				if matches!(command, Command::Group | Command::Duplicate) {
-					self.name(edit, &made)?;
-				}
-				self.touched.extend(ids);
-				self.touched.extend(made);
-			},
-			"look" => {
-				let look: Look = field(edit, "look")?.ok_or("look takes `look`")?;
-				batch
-					.run(&[], Command::Look(look))
-					.map_err(|e| e.to_string())?;
-			},
-			"paper" => {
-				let paper: Paper = field(edit, "paper")?.ok_or("paper takes `paper`")?;
-				batch
-					.run(&[], Command::Paper(paper))
-					.map_err(|e| e.to_string())?;
-			},
-			"show" => {
-				self.show = Some(if edit.contains_key("ids") || edit.contains_key("id") {
-					frame_of(batch.editor(), &ids()?)?.inflate(MARGIN)
-				} else {
-					area(edit)?
-				});
-			},
-			_ => return Err(format!("unknown op `{op}`")),
-		}
-		Ok(())
-	}
-
-	/// What an `add` edit makes.
-	fn make(&self, edit: &Map<String, Value>) -> Result<Make, String> {
-		let kind = edit
-			.get("type")
-			.and_then(Value::as_str)
-			.ok_or("add takes a `type`")?;
-		let text = edit
-			.get("text")
-			.and_then(Value::as_str)
-			.unwrap_or_default()
-			.to_owned();
-		let at = || Ok::<_, String>(DVec2::new(need(edit, "x")?, need(edit, "y")?));
-		let points = || {
-			edit
-				.get("points")
-				.and_then(Value::as_array)
-				.ok_or_else(|| format!("{kind} takes `points`"))?
-				.iter()
-				.map(|p| point(p).ok_or_else(|| String::from("a point is [x, y]")))
-				.collect::<Result<Vec<_>, _>>()
-		};
-		let place = |key: &str| {
-			edit
-				.get(key)
-				.and_then(point)
-				.ok_or_else(|| format!("a line takes `{key}` [x, y]; arrows attach to shapes"))
-		};
-		Ok(match kind {
-			"rect" | "ellipse" | "diamond" | "triangle" => {
-				let form: Form = serde_json::from_value(json!(kind)).map_err(|e| e.to_string())?;
-				let corner = at()?;
-				let rect = Rect::new(corner.x, corner.y, need(edit, "w")?, need(edit, "h")?);
-				Make::Geo { form, rect, label: text }
-			},
-			"text" => Make::Text { at: at()?, text, width: number(edit, "w")? },
-			"arrow" => Make::Arrow {
-				from:  self.end(edit, "from_shape", "from_point")?,
-				to:    self.end(edit, "to_shape", "to_point")?,
-				label: text,
-			},
-			"line" => Make::Line { from: place("from_point")?, to: place("to_point")? },
-			"polygon" => Make::Polygon { points: points()?, label: text },
-			"curve" => {
-				Make::Curve { points: points()?, closed: field(edit, "closed")?.unwrap_or(false) }
-			},
-			"ink" => Make::Ink { points: points()?, pen: Pen::Ink },
-			"highlight" => Make::Ink { points: points()?, pen: Pen::Highlighter },
-			"image" => {
-				let path = edit
-					.get("path")
-					.and_then(Value::as_str)
-					.ok_or("image takes a `path`")?;
-				let bytes =
-					std::fs::read(expand_home(path)).map_err(|e| format!("can't read {path}: {e}"))?;
-				Make::Image { bytes, at: at()?, width: number(edit, "w")? }
-			},
-			_ => return Err(format!("unknown type `{kind}`")),
-		})
-	}
-
-	/// An arrow end: field `shape_key` (a shape id or ref it attaches to) or
-	/// `point_key` (a page point), exactly one of them.
-	fn end(
-		&self,
-		edit: &Map<String, Value>,
-		shape_key: &str,
-		point_key: &str,
-	) -> Result<End, String> {
-		let given = |key| edit.get(key).filter(|v| !v.is_null());
-		match (given(shape_key), given(point_key)) {
-			(Some(shape @ Value::String(_)), None) => Ok(End::Shape(shape_ids(shape, &self.refs)?[0])),
-			(Some(_), None) => Err(format!("`{shape_key}` is a shape id or ref")),
-			(None, Some(value)) => point(value)
-				.map(End::Point)
-				.ok_or_else(|| format!("`{point_key}` is a point [x, y]")),
-			(Some(_), Some(_)) => {
-				Err(format!("an arrow end takes `{shape_key}` or `{point_key}`, not both"))
-			},
-			(None, None) => Err(format!("an arrow takes `{shape_key}` or `{point_key}`")),
-		}
-	}
-
-	/// Gives the edit's `ref` to the one shape it made.
-	fn name(&mut self, edit: &Map<String, Value>, made: &[Id]) -> Result<(), String> {
-		let Some(name) = edit.get("ref").and_then(Value::as_str) else {
-			return Ok(());
-		};
-		let [id] = made else {
-			return Err(format!("`ref` names one shape; this made {}", made.len()));
-		};
-		self.refs.retain(|(n, _)| n != name);
-		self.refs.push((name.to_owned(), *id));
-		Ok(())
-	}
-
-	/// The answer: the refs, the touched shapes as they are now, those gone,
-	/// the notes.
-	fn report(self, editor: &Editor) -> Value {
-		let doc = editor.doc();
-		let mut seen = FxHashSet::default();
-		let touched: Vec<Id> = self
-			.touched
-			.into_iter()
-			.filter(|&id| seen.insert(id))
-			.collect();
-		let shapes: Vec<Value> = touched
-			.iter()
-			.filter_map(|&id| doc.shape(id))
-			.map(|shape| shape_json(editor, shape))
-			.collect();
-		let removed: Vec<String> = touched
-			.iter()
-			.filter(|&&id| doc.shape(id).is_none())
-			.map(Id::to_string)
-			.collect();
-		let refs: Map<String, Value> = self
-			.refs
-			.into_iter()
-			.map(|(name, id)| (name, json!(id.to_string())))
-			.collect();
-		let mut out = json!({ "refs": refs, "shapes": shapes });
-		if !removed.is_empty() {
-			out["removed"] = json!(removed);
-		}
-		if !self.notes.is_empty() {
-			out["notes"] = json!(self.notes);
-		}
-		out
-	}
-}
-
-/// The style fields of `edit` as style edits, each with its field.
-fn style_edits(edit: &Map<String, Value>) -> Result<Vec<(&'static str, StyleEdit)>, String> {
-	let fill = match edit.get("fill") {
-		None => None,
-		Some(Value::Null) => Some(None),
-		Some(Value::String(s)) if s.trim().eq_ignore_ascii_case("none") => Some(None),
-		Some(value) => Some(Some(color("fill", value)?)),
-	};
-	let size = |key| Ok::<_, String>(number(edit, key)?.map(|n| n as f32));
-	let mut out = Vec::new();
-	let mut add = |key: &'static str, made: Option<StyleEdit>| out.extend(made.map(|e| (key, e)));
-	let color_field = edit.get("color").map(|v| color("color", v)).transpose()?;
-	add("color", color_field.map(StyleEdit::Color));
-	add("fill", fill.map(StyleEdit::Fill));
-	add("width", size("width")?.map(StyleEdit::Width));
-	add("dash", field(edit, "dash")?.map(StyleEdit::Dash));
-	add("opacity", size("opacity")?.map(StyleEdit::Opacity));
-	add("font_size", size("font_size")?.map(StyleEdit::FontSize));
-	add("align", field(edit, "align")?.map(StyleEdit::Align));
-	add("valign", field(edit, "valign")?.map(StyleEdit::VAlign));
-	add("bold", field(edit, "bold")?.map(StyleEdit::Bold));
-	add("italic", field(edit, "italic")?.map(StyleEdit::Italic));
-	add("underline", field(edit, "underline")?.map(StyleEdit::Underline));
-	add("size", size("size")?.map(StyleEdit::InkSize));
-	add("start_head", field(edit, "start_head")?.map(StyleEdit::StartHead));
-	add("end_head", field(edit, "end_head")?.map(StyleEdit::EndHead));
-	add("route", field(edit, "route")?.map(StyleEdit::Route));
-	Ok(out)
-}
-
-/// A color by its palette name (any case) or as `#rrggbb[aa]`.
-fn color(key: &str, value: &Value) -> Result<Color, String> {
-	let word = value.as_str().map_or("", str::trim);
-	if let Some(&swatch) = Swatch::ALL
-		.iter()
-		.find(|s| s.name().eq_ignore_ascii_case(word))
-	{
-		return Ok(Color::Swatch(swatch));
-	}
-	if word.starts_with('#') {
-		return word.parse();
-	}
-	let names: Vec<String> = Swatch::ALL
-		.iter()
-		.map(|s| s.name().to_lowercase())
-		.collect();
-	Err(format!("`{key}` takes {} or #rrggbb", names.join(", ")))
-}
-
-/// Field `key` of `edit` as a `T` by its JSON name, when present.
-fn field<T: DeserializeOwned>(edit: &Map<String, Value>, key: &str) -> Result<Option<T>, String> {
-	match edit.get(key) {
-		None | Some(Value::Null) => Ok(None),
-		Some(value) => serde_json::from_value(value.clone())
-			.map(Some)
-			.map_err(|e| format!("`{key}`: {e}")),
-	}
-}
-
-/// Number field `key` of `edit`, when present.
-fn number(edit: &Map<String, Value>, key: &str) -> Result<Option<f64>, String> {
-	match edit.get(key) {
-		None | Some(Value::Null) => Ok(None),
-		Some(value) => value
-			.as_f64()
-			.filter(|n| n.is_finite())
-			.map(Some)
-			.ok_or_else(|| format!("`{key}` is a number")),
-	}
-}
-
-/// Number field `key` of `edit`.
-fn need(edit: &Map<String, Value>, key: &str) -> Result<f64, String> {
-	number(edit, key)?.ok_or_else(|| format!("`{key}` is missing"))
-}
-
-/// `[x, y]` or `{"x", "y"}`.
-fn point(value: &Value) -> Option<DVec2> {
-	let (x, y) = match value {
-		Value::Array(xy) if xy.len() == 2 => (xy[0].as_f64()?, xy[1].as_f64()?),
-		Value::Object(o) => (o.get("x")?.as_f64()?, o.get("y")?.as_f64()?),
-		_ => return None,
-	};
-	(x.is_finite() && y.is_finite()).then_some(DVec2::new(x, y))
-}
-
-/// `{"x", "y", "w", "h"}` as a page rectangle.
-fn rect(value: &Value) -> Result<Rect, String> {
-	area(value.as_object().ok_or("an area is {x, y, w, h}")?)
-}
-
-/// The `x`, `y`, `w` and `h` of `fields` as a page rectangle.
-fn area(fields: &Map<String, Value>) -> Result<Rect, String> {
-	let side = |key| need(fields, key);
-	Ok(Rect::new(side("x")?, side("y")?, side("w")?, side("h")?))
-}
-
-/// Shape ids (or `refs` names): a list, or one string.
-fn shape_ids(value: &Value, refs: &[(String, Id)]) -> Result<Vec<Id>, String> {
-	let words: Vec<&str> = match value {
-		Value::String(word) => vec![word.as_str()],
-		Value::Array(words) => words
-			.iter()
-			.map(|w| w.as_str().ok_or("shape ids are strings"))
-			.collect::<Result<_, _>>()?,
-		_ => return Err(String::from("this edit takes `ids`")),
-	};
-	if words.is_empty() {
-		return Err(String::from("`ids` is empty"));
-	}
-	words
-		.into_iter()
-		.map(|word| {
-			let word = word.trim();
-			refs
-				.iter()
-				.find(|(name, _)| name == word)
-				.map(|&(_, id)| id)
-				.map_or_else(|| word.parse::<Id>(), Ok)
-				.map_err(|_| {
-					format!(
-						"`{word}` is no shape id (16 hex digits) nor a ref given earlier in this call"
-					)
-				})
-		})
-		.collect()
-}
-
-/// The page box of the frames of `ids`.
-fn frame_of(editor: &Editor, ids: &[Id]) -> Result<Rect, String> {
-	ids.iter()
-		.map(|&id| editor.frame(id).ok_or_else(|| format!("no shape {id}")))
-		.reduce(|a, b| Ok(a?.union(&b?)))
-		.unwrap_or_else(|| Err(String::from("no shapes")))
-}
-
 /// `canvas_history`.
 fn history(app: &mut Tern, args: &Value) -> Answer {
-	let id = match block(app, args) {
+	let id = match target(app, args) {
 		Ok(id) => id,
 		Err(why) => return Answer::err(why),
 	};
@@ -1167,10 +427,18 @@ fn step(entry: Entry<'_>) -> String {
 			Write::Shape(Some(before), Some(after)) => add(changes(before, after), label(after)),
 			Write::Meta(before, after) => {
 				if before.look != after.look {
-					settings.push(format!("look {} → {}", name(before.look), name(after.look)));
+					settings.push(format!(
+						"look {} → {}",
+						script::name(before.look),
+						script::name(after.look)
+					));
 				}
 				if before.paper != after.paper {
-					settings.push(format!("paper {} → {}", name(before.paper), name(after.paper)));
+					settings.push(format!(
+						"paper {} → {}",
+						script::name(before.paper),
+						script::name(after.paper)
+					));
 				}
 			},
 			Write::Shape(None, None) | Write::Asset(..) => {},
@@ -1201,7 +469,7 @@ fn step(entry: Entry<'_>) -> String {
 
 /// `shape` as a step names it: kind, id and the start of its text.
 fn label(shape: &Shape) -> String {
-	let mut out = format!("{} {}", type_name(shape), shape.id);
+	let mut out = format!("{} {}", script::type_name(shape), shape.id);
 	if let Some(text) = shape.kind.text().map(str::trim).filter(|t| !t.is_empty()) {
 		let short: String = text.chars().take(24).collect();
 		let more = if short.len() < text.len() { "…" } else { "" };
@@ -1375,5 +643,135 @@ mod tests {
 		let info = stencil_image::info(&png).unwrap();
 		assert_eq!((info.width, info.height), (800, 400), "a small area at 2 px per unit");
 		assert!(shot.text.contains("with 1 shape(s) in it"), "{}", shot.text);
+	}
+
+	/// Runs `edits` as one call; each ref's shape's top-left as read after.
+	fn corners(app: &mut Tern, edits: Value) -> Value {
+		let answer = call(app, "canvas_edit", json!({ "edits": edits }));
+		assert!(!answer.error, "{}", answer.text);
+		let refs = serde_json::from_str::<Value>(&answer.text).unwrap()["refs"].clone();
+		let canvas = read(app);
+		let shapes = canvas["shapes"].as_array().unwrap();
+		let at = |id: &Value| {
+			let shape = shapes.iter().find(|s| s["id"] == *id).unwrap();
+			json!([shape["x"], shape["y"]])
+		};
+		let refs = refs.as_object().unwrap();
+		Value::Object(refs.iter().map(|(name, id)| (name.clone(), at(id))).collect())
+	}
+
+	#[test]
+	fn layout_lines_up_rows_stacks_groups_and_fills_grids() {
+		let mut app = app();
+		let rect = |name: &str, x: f64, y: f64, w: f64, h: f64| {
+			json!({"op": "add", "type": "rect", "x": x, "y": y, "w": w, "h": h, "ref": name})
+		};
+		let placed = corners(
+			&mut app,
+			json!([
+				rect("a", 500.0, 300.0, 100.0, 50.0),
+				rect("b", 0.0, 0.0, 60.0, 80.0),
+				rect("c", 900.0, 40.0, 120.0, 30.0),
+				rect("d", 0.0, 600.0, 300.0, 40.0),
+				{"op": "layout", "ids": ["a", "b", "c"], "axis": "horizontal", "gap": 20, "x": 0, "y": 0},
+				{"op": "layout", "groups": [["a", "b", "c"], ["d"]], "axis": "vertical", "gap": 50},
+				rect("e", 0.0, 0.0, 40.0, 40.0),
+				rect("f", 0.0, 0.0, 80.0, 20.0),
+				rect("g", 0.0, 0.0, 20.0, 20.0),
+				{"op": "layout", "ids": ["e", "f", "g"], "cols": 2, "gap": 10, "x": 1000, "y": 0},
+			]),
+		);
+		assert_eq!(
+			placed,
+			json!({
+				// A row 80 high, middles lined up, 20 apart.
+				"a": [0.0, 15.0], "b": [120.0, 0.0], "c": [200.0, 25.0],
+				// Under the 320-wide row, 50 down, centered on it.
+				"d": [10.0, 130.0],
+				// 80×40 cells 10 apart, each shape centered in its own.
+				"e": [1020.0, 0.0], "f": [1090.0, 10.0], "g": [1030.0, 60.0],
+			})
+		);
+	}
+
+	#[test]
+	fn distribute_with_a_gap_keeps_the_first_and_spaces_the_rest_in_order() {
+		let mut app = app();
+		let placed = corners(
+			&mut app,
+			json!([
+				{"op": "add", "type": "rect", "x": 300, "y": 10, "w": 50, "h": 10, "ref": "p"},
+				{"op": "add", "type": "rect", "x": 0, "y": 20, "w": 100, "h": 10, "ref": "q"},
+				{"op": "add", "type": "rect", "x": 120, "y": 30, "w": 40, "h": 10, "ref": "r"},
+				{"op": "distribute", "ids": ["p", "q", "r"], "axis": "horizontal", "gap": 10},
+			]),
+		);
+		assert_eq!(placed, json!({"q": [0.0, 20.0], "r": [110.0, 30.0], "p": [160.0, 10.0]}));
+	}
+
+	#[test]
+	fn a_field_the_op_does_not_take_or_a_missing_op_lands_nothing() {
+		let mut app = app();
+		let rect = json!({"op": "add", "type": "rect", "x": 0, "y": 0, "w": 10, "h": 10});
+		let labelled_line =
+			json!({"op": "add", "type": "line", "from_point": [0, 0], "to_point": [9, 9], "text": "x"});
+		let answer = call(&mut app, "canvas_edit", json!({"edits": [rect, labelled_line]}));
+		assert!(answer.error && answer.text.contains("`text`"), "{}", answer.text);
+		let show = json!({"type": "show", "x": 0, "y": 0, "w": 10, "h": 10});
+		let answer = call(&mut app, "canvas_edit", json!({"edits": [show]}));
+		assert!(answer.error && answer.text.contains(r#"{"op": "show""#), "{}", answer.text);
+		assert_eq!(read(&mut app)["total"], 0);
+	}
+
+	#[test]
+	fn an_arrow_between_touching_shapes_comes_with_a_note() {
+		let mut app = app();
+		let rect = |name: &str, x: f64| {
+			json!({"op": "add", "type": "rect", "x": x, "y": 0, "w": 100, "h": 50, "ref": name})
+		};
+		let answer = call(
+			&mut app,
+			"canvas_edit",
+			json!({"edits": [
+				rect("a", 0.0),
+				rect("b", 100.0),
+				rect("c", 300.0),
+				{"op": "add", "type": "arrow", "from_shape": "a", "to_shape": "b"},
+				{"op": "add", "type": "arrow", "from_shape": "b", "to_shape": "c"},
+			]}),
+		);
+		assert!(!answer.error, "{}", answer.text);
+		let notes = serde_json::from_str::<Value>(&answer.text).unwrap()["notes"].clone();
+		assert_eq!(notes.as_array().map(Vec::len), Some(1), "only a→b touches: {notes}");
+	}
+
+	#[test]
+	fn a_read_right_after_show_reports_where_the_view_lands() {
+		let mut app = app();
+		let edits = json!([
+			{"op": "add", "type": "rect", "x": 5000, "y": 4000, "w": 100, "h": 50, "ref": "far"},
+			{"op": "show", "ids": ["far"]},
+		]);
+		assert!(!call(&mut app, "canvas_edit", json!({ "edits": edits })).error);
+		let view = read(&mut app)["view"].clone();
+		let (x, y, w, h) = ["x", "y", "w", "h"].map(|k| view[k].as_f64().unwrap()).into();
+		assert!(x <= 5000.0 && x + w >= 5100.0 && y <= 4000.0 && y + h >= 4050.0, "{view}");
+	}
+
+	#[test]
+	fn a_cx_canvas_panel_is_refused_as_no_whiteboard() {
+		let mut app = app();
+		let panel = app
+			.session
+			.new_plugin_block(
+				crate::session::hosts::LOCAL,
+				stencil_plugins::catalog::CANVAS,
+				Vec::new(),
+				None,
+				crate::session::file::Where::Beside,
+			)
+			.unwrap();
+		let answer = call(&mut app, "canvas_read", json!({ "block": panel }));
+		assert!(answer.error && answer.text.contains("cx.canvas"), "{}", answer.text);
 	}
 }

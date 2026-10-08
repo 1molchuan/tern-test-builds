@@ -10,7 +10,9 @@ use crate::view::{
 	read::{self, Caps},
 };
 
-fn resolve(app: &Tern, pane: Value) -> mlua::Result<Option<u64>> {
+/// The pane `pane` names: an id, or a resolve spec (`None` when nothing
+/// matches).
+pub(super) fn resolve(app: &Tern, pane: Value) -> mlua::Result<Option<u64>> {
 	match pane {
 		Value::Integer(id) => Ok(Some(app_id(id))),
 		Value::Number(id)
