@@ -1,0 +1,94 @@
+Stencil's patch on wgpu-hal 30.0.1 (crates.io), vendored as vendor/wgpu-hal.
+
+Takes the newest MSL version the Metal device's compiler accepts instead of
+the OS's newest: OpenCore Legacy Patcher Macs run older GPU drivers whose
+compiler rejects it ("invalid value 'metal3.2'"), which failed device creation.
+
+Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < vendor/wgpu-hal.patch`.
+
+--- a/src/metal/adapter.rs
++++ b/src/metal/adapter.rs
+@@ -1,11 +1,11 @@
+ use objc2::rc::autoreleasepool;
+ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
+ use objc2::{available, sel};
+-use objc2_foundation::{NSOperatingSystemVersion, NSProcessInfo};
++use objc2_foundation::{ns_string, NSOperatingSystemVersion, NSProcessInfo};
+ use objc2_metal::{
+-    MTLArgumentBuffersTier, MTLCounterSamplingPoint, MTLDevice, MTLFeatureSet, MTLGPUFamily,
+-    MTLIndirectAccelerationStructureInstanceDescriptor, MTLLanguageVersion, MTLPixelFormat,
+-    MTLReadWriteTextureTier,
++    MTLArgumentBuffersTier, MTLCompileOptions, MTLCounterSamplingPoint, MTLDevice, MTLFeatureSet,
++    MTLGPUFamily, MTLIndirectAccelerationStructureInstanceDescriptor, MTLLanguageVersion,
++    MTLPixelFormat, MTLReadWriteTextureTier,
+ };
+ use wgt::{AstcBlock, AstcChannel};
+ 
+@@ -26,6 +26,59 @@
+ /// at runtime but doesn't declare the methods in its class.
+ fn device_class_responds_to(device: &ProtocolObject<dyn MTLDevice>, sel: Sel) -> bool {
+     AnyObject::class(device.as_ref()).responds_to(sel)
++}
++
++/// stencil patch: the newest MSL version up to `ceiling` that `device`'s
++/// compiler accepts, found by compiling an empty kernel with each in turn.
++/// `ceiling` when none compiles, so pipelines still report the compiler's own
++/// error.
++///
++/// The OS version only bounds the language version: OpenCore Legacy Patcher
++/// pairs a new macOS with an older GPU driver, whose compiler rejects the
++/// newest `-std=metal…` (macOS 15 on an Intel Iris Pro: "invalid value
++/// 'metal3.2'"), failing every pipeline and with it device creation.
++fn newest_compiling_msl(
++    device: &ProtocolObject<dyn MTLDevice>,
++    ceiling: MTLLanguageVersion,
++) -> MTLLanguageVersion {
++    const NEWEST_FIRST: [MTLLanguageVersion; 11] = [
++        MTLLanguageVersion::Version4_0,
++        MTLLanguageVersion::Version3_2,
++        MTLLanguageVersion::Version3_1,
++        MTLLanguageVersion::Version3_0,
++        MTLLanguageVersion::Version2_4,
++        MTLLanguageVersion::Version2_3,
++        MTLLanguageVersion::Version2_2,
++        MTLLanguageVersion::Version2_1,
++        MTLLanguageVersion::Version2_0,
++        MTLLanguageVersion::Version1_2,
++        MTLLanguageVersion::Version1_1,
++    ];
++    let source = ns_string!("kernel void probe() {}");
++    let options = MTLCompileOptions::new();
++    let Some(version) = NEWEST_FIRST
++        .into_iter()
++        .filter(|&version| version <= ceiling)
++        .find(|&version| {
++            options.setLanguageVersion(version);
++            device
++                .newLibraryWithSource_options_error(source, Some(&options))
++                .is_ok()
++        })
++    else {
++        return ceiling;
++    };
++    if version != ceiling {
++        log::warn!(
++            "{}: the Metal compiler rejects MSL {}.{}; using MSL {}.{}",
++            device.name(),
++            ceiling.0 >> 16,
++            ceiling.0 & 0xffff,
++            version.0 >> 16,
++            version.0 & 0xffff,
++        );
++    }
++    version
+ }
+ 
+ /// Maximum number of command buffers for `MTLCommandQueue`s that we create.
+@@ -729,6 +782,7 @@
+         } else {
+             MTLLanguageVersion::Version1_0
+         };
++        let msl_version = newest_compiling_msl(device, msl_version);
+ 
+         Self {
+             msl_version,

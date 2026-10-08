@@ -901,7 +901,8 @@ strip = "none"
 # wgpu-hal 30.0.1 with a `// stencil patch:` that takes the newest MSL version
 # the Metal device's compiler accepts instead of the OS's newest: OpenCore
 # Legacy Patcher Macs run older GPU drivers that reject it and failed device
-# creation. Upstream (trunk) still picks it by OS version alone.
+# creation. Upstream (trunk) still picks it by OS version alone. The change is
+# also kept as vendor/wgpu-hal.patch, to reapply on an upgrade.
 [patch.crates-io]
 merman-render = { path = "vendor/merman-render" }
 noq-proto = { path = "vendor/noq-proto" }
