@@ -634,6 +634,20 @@ fn focus_reports_are_edge_triggered() {
 }
 
 #[test]
+fn a_focus_report_leaves_a_scrolled_back_view_where_it_is() {
+	// Windows' ConPTY turns mode 1004 on in every pane: switching windows
+	// must not take a reader back to the live end as typing does.
+	let mut term = echo_back("printf '\\033[?1004h'; seq 1 40;", 80);
+	ready(&mut term);
+	assert!(term.screen().focus_events());
+	term.scroll(5);
+	assert_eq!(term.screen().display_offset(), 5);
+	assert!(term.focus(true));
+	assert!(term.focus(false));
+	assert_eq!(term.screen().display_offset(), 5, "a focus report scrolled the view");
+}
+
+#[test]
 fn visibility_reports_follow_mode_2033() {
 	let mut term = echo_back("printf '\\033[?2033h';", 80);
 	assert!(wait_until(&mut term, Duration::from_secs(10), |term| term

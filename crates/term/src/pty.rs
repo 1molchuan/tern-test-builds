@@ -987,7 +987,8 @@ impl Terminal {
 
 	/// Reports a focus transition to the program, when it asked for them
 	/// (mode 1004). Only a real change of state sends anything; returns whether
-	/// a report was written.
+	/// a report was written. A report is not typing: the view stays where it
+	/// was scrolled to (Windows' `ConPTY` asks for them in every pane).
 	#[must_use]
 	pub fn focus(&mut self, focused: bool) -> bool {
 		if self.focus == Some(focused) {
@@ -997,7 +998,7 @@ impl Terminal {
 		if !self.screen.focus_events() {
 			return false;
 		}
-		self.write(crate::mouse::encode_focus(focused));
+		self.send(crate::mouse::encode_focus(focused));
 		true
 	}
 

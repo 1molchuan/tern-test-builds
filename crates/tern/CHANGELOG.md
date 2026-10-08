@@ -18,6 +18,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Switching to Tern from another window no longer scrolls a terminal you scrolled back to the bottom (Windows, and programs that ask for focus reports elsewhere)
 - macOS: holding a key in a terminal program, such as j in Neovim, stutters less while the Mac is busy
 - Linux (Wayland): trackpad scrolling uses less CPU and keeps up better with touchpads that report faster than the display refreshes
 - Windows: Vietnamese input methods such as UniKey and EVKey no longer drop or mix up letters (trò chuyện coming out as trò chunện)
