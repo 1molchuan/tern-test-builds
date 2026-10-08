@@ -463,6 +463,16 @@ message Request {
     uint64 id = 1;
     string request = 2;
   }
+  // Pane `pane`'s mirror names blobs `ids` (sha256, lowercase hex) in its
+  // `image` nodes but neither holds them nor finds them in the window
+  // machine's blob cache (level 25): the daemon answers each it holds or
+  // finds in its own blob cache with a `Reply.Blob` to this window alone,
+  // and ignores the rest. A window sends it only to daemons at level 25 or
+  // later.
+  message Blobs {
+    uint64 pane = 1;
+    repeated string ids = 2;
+  }
 
   oneof kind {
     Hello hello = 1;
@@ -519,6 +529,8 @@ message Request {
     Procs procs = 44;
     // Level 22.
     tern.canvas.Request canvas = 45;
+    // Level 25.
+    Blobs blobs = 46;
   }
   reserved 23, 29;
 }
@@ -866,11 +878,12 @@ message Reply {
     string reply = 2;
   }
   // A surface image pane `pane`'s program handed the daemon (a TSP `b`
-  // message, or one a `blobs` query loaded from the blob cache), sent to
-  // windows at level 23 or later ahead of the `Output` that would have
-  // carried it: their `Output` leaves TSP `b` messages out, so a window
-  // stores `bytes` (sha256 `id`, of type `mime`) instead of decoding them
-  // again. An older window ignores it and gets the raw output instead.
+  // message, or one a `blobs` query or an `image` node loaded from the blob
+  // cache), sent to windows at level 23 or later ahead of the `Output` that
+  // would have carried it: their `Output` leaves TSP `b` messages out, so a
+  // window stores `bytes` (sha256 `id`, of type `mime`) instead of decoding
+  // them again. An older window ignores it and gets the raw output instead.
+  // Also the answer to a `Request.Blobs` (level 25), to the asking window.
   message Blob {
     uint64 pane = 1;
     string id = 2;

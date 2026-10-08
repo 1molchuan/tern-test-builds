@@ -554,6 +554,9 @@ pub struct Screen {
 	/// Blobs taken in for mirrors ([`Config::relay_blobs`]), until
 	/// [`Screen::take_relayed_blobs`].
 	relayed_blobs:       Vec<crate::surface::RelayedBlob>,
+	/// Blob ids `image` nodes named that neither the store nor the blob
+	/// cache holds, until [`Screen::take_missing_blobs`].
+	missing_blobs:       Vec<String>,
 	/// Direct kitty graphics uploads relayed to mirrors, or from a host (see
 	/// `screen/graphics.rs`).
 	image_relay:         graphics::ImageRelay,
@@ -668,6 +671,7 @@ impl Screen {
 			inline_undo: None,
 			surfaces_restoring: false,
 			relayed_blobs: Vec::new(),
+			missing_blobs: Vec::new(),
 			image_relay: graphics::ImageRelay::default(),
 			lens: None,
 			blocks: false,

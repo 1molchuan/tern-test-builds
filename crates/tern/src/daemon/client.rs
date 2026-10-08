@@ -2837,6 +2837,15 @@ impl Link for PaneLink {
 	fn password_input(&self) -> bool {
 		self.shared.passwords.lock().contains(&self.pane)
 	}
+
+	/// Asks the daemon, which answers with [`Reply::Blob`]s; an older one
+	/// would ignore the request, so it is not sent.
+	fn want_blobs(&mut self, ids: Vec<String>) {
+		if self.shared.level.load(Ordering::Relaxed) >= wire::BLOBS_LEVEL {
+			tracing::debug!(pane = self.pane, ids = ids.len(), "asking the daemon for blobs");
+			self.shared.send(&Request::Blobs { pane: self.pane, ids });
+		}
+	}
 }
 
 /// Puts `pane` in `set` when `on`, else takes it out.

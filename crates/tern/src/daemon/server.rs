@@ -2042,6 +2042,7 @@ impl Daemon {
 					self.send(to, &reply);
 				}
 			},
+			Request::Blobs { pane, ids } => self.send_blobs(from, pane, &ids),
 			Request::Opens => {
 				if let Some(client) = self.clients.get_mut(&from)
 					&& client.kind != ClientKind::Cli
@@ -2222,6 +2223,35 @@ impl Daemon {
 			let reply = canvas::wire::Reply::Failed { id, canvas: name, error };
 			self.send(from, &Reply::Canvas(reply));
 		}
+	}
+
+	/// Answers client `from`'s [`Request::Blobs`]: sends it alone each of
+	/// blobs `ids` that pane `pane`'s screen holds or this machine's blob
+	/// cache keeps, else another pane's screen holds (its cache copy may
+	/// still be on its way to disk), as a [`Reply::Blob`].
+	fn send_blobs(&self, from: u64, pane: u64, ids: &[String]) {
+		let Some(p) = self.panes.get(&pane) else {
+			return;
+		};
+		let mut found = 0;
+		for id in ids {
+			let blob = p.term.screen().find_blob(id).or_else(|| {
+				self.panes.values().find_map(|other| {
+					let blob = other.term.screen().surfaces().blob(id)?;
+					Some(RelayedBlob {
+						id:    id.clone(),
+						mime:  blob.mime().to_owned(),
+						bytes: blob.shared(),
+					})
+				})
+			});
+			let Some(RelayedBlob { id, mime, bytes }) = blob else {
+				continue;
+			};
+			found += 1;
+			self.send(from, &Reply::Blob { pane, id, mime, bytes: Bytes::from_owner(bytes) });
+		}
+		tracing::debug!(pane, asked = ids.len(), found, "sent a window blobs it lacked");
 	}
 
 	/// Sends `reply` to client `to`.
@@ -2932,6 +2962,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Open { .. } => "open",
 		Request::OpenAnswer { .. } => "open_answer",
 		Request::Opens => "opens",
+		Request::Blobs { .. } => "blobs",
 	}
 }
 
@@ -4060,12 +4091,13 @@ mod tests {
 		let [at] = blobs(current)[..] else {
 			panic!("one blob: {current:?}");
 		};
-		assert_eq!(current[at], Reply::Blob {
+		let sent = Reply::Blob {
 			pane,
-			id,
+			id: id.clone(),
 			mime: String::from("image/png"),
 			bytes: Bytes::from(image),
-		});
+		};
+		assert_eq!(current[at], sent);
 		let done = current
 			.iter()
 			.position(|r| matches!(r, Reply::Output { bytes, .. } if has(bytes, b" done")))
@@ -4107,6 +4139,21 @@ mod tests {
 		assert!(!older.iter().any(|r| matches!(r, Reply::Image { .. })), "{older:?}");
 		let text = output(older);
 		assert!(has(&text, format!("{printed}{blob}{kitty} done").as_bytes()), "{text:?}");
+
+		// A window whose mirror lacks a blob the pane's documents name asks
+		// for it: it alone gets what the pane holds, nothing for the rest.
+		let unknown = "0".repeat(64);
+		daemon.note(Note::Request(1, Request::Blobs { pane, ids: vec![id, unknown] }));
+		let blobs_of = |rx: &Receiver<Bytes>| -> Vec<Reply> {
+			heard(rx)
+				.into_iter()
+				.filter(|r| matches!(r, Reply::Blob { .. }))
+				.collect()
+		};
+		assert_eq!(blobs_of(&new), [sent]);
+		assert!(blobs_of(&old).is_empty() && blobs_of(&blobbed).is_empty());
+		daemon.note(Note::Request(1, Request::Blobs { pane: pane + 1, ids: Vec::new() }));
+		assert!(blobs_of(&new).is_empty(), "no such pane");
 
 		daemon.note(Note::Request(1, Request::Kill { pane }));
 	}

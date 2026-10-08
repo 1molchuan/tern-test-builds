@@ -117,6 +117,13 @@
 //! histories and whenever it changes, so windows protect the keystrokes
 //! typed into it.
 //!
+//! A pane's screen that meets an `image` node naming a blob it lacks reads
+//! it from the blob cache of the pane's machine, and then relays it like
+//! one the program sent. A window's mirror that still lacks one (sent while
+//! the window was away, or before a restart, with the window on another
+//! machine) asks for it ([`Request::Blobs`](wire::Request::Blobs)), and the
+//! daemon answers that window alone with what its screens or blob cache hold.
+//!
 //! The daemon computes the native prompt bars of panes whose shells start
 //! with a preset (`stencil_prompt`'s engine, on its own threads, against
 //! this machine's files and programs): what it computes goes to the pane's

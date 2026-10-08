@@ -311,7 +311,7 @@ returns.
 | `cx:save()` | Queues `save` and stores the result now if it changed |
 | `cx:exit(code?)` | Ends the block with exit status `code` (default `0`): its surface closes and the pane's program has exited |
 | `cx:frame(ops)` | Sends `ops`, a list of raw surface protocol frame ops, as one frame. Raises `cx:frame: ops must be a list` |
-| `cx:blob(bytes, mime)` | Sends `bytes` as a blob of type `mime` and returns its id (the SHA-256 of the bytes, lowercase hex) for an `image` node's `blob` prop |
+| `cx:blob(bytes, mime)` | Sends `bytes` as a blob of type `mime` and returns its id (the SHA-256 of the bytes, lowercase hex) for an `image` node's `blob` prop. The id keeps working in your other blocks and after a restart (a saved state holding it) while Tern's blob cache keeps the bytes, so a block need not send them again |
 | `cx:toast`, `cx:open`, `cx:copy` | As on [Effect cx](#effect-cx), aimed at the windows showing this pane |
 
 Requests apply after the current handler returns, in order. A render that

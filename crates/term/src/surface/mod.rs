@@ -22,9 +22,8 @@ mod tests;
 pub(crate) mod wire;
 
 use std::{
-	collections::{BTreeMap, HashMap},
+	collections::{BTreeMap, HashMap, HashSet},
 	num::NonZeroU32,
-	path::Path,
 	sync::Arc,
 };
 
@@ -341,8 +340,9 @@ impl Blob {
 }
 
 /// A blob a screen took in (from a `b` message or loaded from the blob cache
-/// for a `blobs` query), for a host mirroring that screen elsewhere
-/// ([`crate::Config::relay_blobs`], [`crate::Inbox::push_blob`]).
+/// for a `blobs` query or an `image` node) for a host mirroring that screen
+/// elsewhere ([`crate::Config::relay_blobs`], [`crate::Inbox::push_blob`]),
+/// or one found for a mirror that lacks it ([`crate::Screen::find_blob`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelayedBlob {
 	/// The lowercase hex sha256 of `bytes`.
@@ -500,6 +500,10 @@ pub struct Surfaces {
 	pub(crate) blob_use:  u64,
 	/// Blobs newly stored ([`Surfaces::blob_version`]).
 	pub(crate) blobs_in:  u64,
+	/// Blob ids `image` nodes named that neither the store nor the blob
+	/// cache held when looked for, each reported once
+	/// ([`crate::Screen::take_missing_blobs`]); storing one forgets it.
+	pub(crate) sought:    HashSet<String>,
 	/// Palette messages received (the next [`ProgramPalette::version`]).
 	pub(crate) palettes:  u64,
 	/// Stylesheet messages accepted (the next [`Surface::sheets_version`]).
@@ -711,28 +715,6 @@ impl Surfaces {
 		self.list.iter().map(|s| s.doc.weight()).sum()
 	}
 
-	/// Reads the blobs `image` nodes reference back from the blob cache
-	/// `dir` ([`blob_cache`]) when the store lacks them: snapshots carry
-	/// documents, not blobs, so a restored screen gets its images back
-	/// without the program resending them.
-	pub(crate) fn recover_blobs(&mut self, dir: &Path) {
-		let wanted: Vec<String> = self
-			.list
-			.iter()
-			.flat_map(|s| s.doc.nodes())
-			.filter(|n| matches!(n.kind(), Kind::Image))
-			.filter_map(|n| n.prop("blob")?.as_str().map(str::to_owned))
-			.collect();
-		for id in wanted {
-			if self.blobs.contains_key(&id) {
-				continue;
-			}
-			if let Some((mime, bytes)) = blob_cache::load(dir, &id) {
-				self.store_blob(id, mime, Arc::from(bytes));
-			}
-		}
-	}
-
 	/// Stores a blob, evicting unreferenced ones beyond [`MAX_BLOBS`]; false
 	/// when it was held already (it is marked used then).
 	pub(crate) fn store_blob(&mut self, id: String, mime: String, bytes: Arc<[u8]>) -> bool {
@@ -744,6 +726,7 @@ impl Surfaces {
 		}
 		self.blob_len += bytes.len();
 		self.blobs_in += 1;
+		self.sought.remove(&id);
 		self.blobs.insert(id, Blob { mime, bytes, used });
 		if self.blob_len <= MAX_BLOBS {
 			return true;
@@ -791,6 +774,7 @@ impl Surfaces {
 		self.list.clear();
 		self.blobs.clear();
 		self.blob_len = 0;
+		self.sought.clear();
 		self.chunks.reset();
 		self.awaiting.clear();
 		self.gone = true;

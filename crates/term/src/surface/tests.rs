@@ -791,6 +791,129 @@ fn blobs_queries_find_blobs_in_the_blob_cache() {
 }
 
 #[test]
+fn images_naming_unheld_blobs_read_the_blob_cache_or_report_them_once() {
+	let dir = std::env::temp_dir().join(format!("tern-blob-seek-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	std::fs::create_dir_all(&dir).expect("creates");
+	// Blobs another screen of the machine received (another pane, a block
+	// that published it for a sibling, the screen before a restart).
+	let cached = |bytes: &[u8]| {
+		let id = super::sha256_hex(bytes);
+		std::fs::write(dir.join(&id), bytes).expect("writes");
+		id
+	};
+	let first = cached(b"\x89PNG\r\n\x1a\n sent to another pane");
+	let second = cached(b"\x89PNG\r\n\x1a\n published while hidden");
+	let not_an_image = cached(b"\x89PNG\r\n\x1a\n named by a column");
+	let missing = super::sha256_hex(b"sent nowhere yet");
+	let config = Config {
+		surfaces: true,
+		blob_cache: Some(dir.clone()),
+		relay_blobs: true,
+		..Config::default()
+	};
+	let image = |id: &str, blob: &str| json!({"id": id, "k": "image", "p": {"blob": blob}});
+	let mut s = Screen::with_config(20, 4, config.clone());
+	s.set_surface_env(SurfaceEnv { enabled: true, ..SurfaceEnv::default() });
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "main", "s1", null, {"id": "main", "k": "col", "c": [image("a", &first)]}],
+			["add", "b", "main", null, image("b", &missing)],
+			["add", "junk", "main", null, image("junk", "not a sha256")],
+		]}),
+	));
+	// Taken in as from a `b` message: mirrors get it before the frame.
+	assert!(s.surfaces().blob(&first).is_some());
+	let ids = |blobs: Vec<crate::RelayedBlob>| blobs.into_iter().map(|b| b.id).collect::<Vec<_>>();
+	assert_eq!(ids(s.take_relayed_blobs()), [first.clone()]);
+	assert_eq!(s.take_missing_blobs(), [missing.clone()]);
+	// `set` pointing an image elsewhere looks too; other nodes' props and
+	// an id reported before don't.
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 2, "ops": [
+			["set", "junk", {"blob": second}],
+			["set", "main", {"blob": not_an_image}],
+			["add", "c", "main", null, image("c", &missing)],
+		]}),
+	));
+	assert_eq!(ids(s.take_relayed_blobs()), [second.clone()]);
+	assert!(s.surfaces().blob(&not_an_image).is_none());
+	assert!(s.take_missing_blobs().is_empty(), "reported once");
+
+	// A restored copy reads its images' blobs back without relaying them,
+	// and reports the missing one for its own host.
+	let mut copy = Screen::restore(&s.save(), config).expect("restores");
+	assert!(copy.surfaces().blob(&first).is_some() && copy.surfaces().blob(&second).is_some());
+	assert!(copy.take_relayed_blobs().is_empty());
+	assert_eq!(copy.take_missing_blobs(), [missing]);
+	std::fs::remove_dir_all(&dir).expect("cleans up");
+}
+
+#[test]
+fn mirrors_ask_their_host_for_blobs_they_lack_and_store_what_comes() {
+	use std::sync::Arc;
+
+	use parking_lot::Mutex;
+
+	use crate::{Inbox, Link, RelayedBlob, Terminal};
+
+	/// A host noting the blobs its mirror asks for.
+	struct Asked(Arc<Mutex<Vec<String>>>);
+
+	impl Link for Asked {
+		fn write(&mut self, _: &[u8]) {}
+
+		fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
+
+		fn paste(&mut self, _: &str) {}
+
+		fn exit_status(&mut self) -> Option<i32> {
+			None
+		}
+
+		fn clear(&mut self) {}
+
+		fn want_blobs(&mut self, ids: Vec<String>) {
+			self.0.lock().extend(ids);
+		}
+	}
+
+	// A window on another machine: no blob cache of the pane's.
+	let png = b"\x89PNG\r\n\x1a\n sent while the window was away";
+	let id = super::sha256_hex(png);
+	let mut screen = Screen::with_config(20, 4, Config { surfaces: true, ..Config::default() });
+	screen.set_surface_env(SurfaceEnv { enabled: true, ..SurfaceEnv::default() });
+	let asked = Arc::new(Mutex::new(Vec::new()));
+	let inbox = Inbox::new();
+	let mut mirror = Terminal::remote(screen, Box::new(Asked(Arc::clone(&asked))), &inbox);
+	let image = |node: &str| {
+		let wire = json!({"id": node, "k": "image", "p": {"blob": id}});
+		msg("f", &json!({"sf": "s1", "s": 1, "ops": [["add", node, "main", null, wire]]}))
+	};
+	inbox.push(&msg("o", &json!({"id": "s1"})));
+	inbox.push(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 0, "ops": [["add", "main", "s1", null, {"id": "main", "k": "col"}]]}),
+	));
+	inbox.push(&image("a"));
+	mirror.pump();
+	assert_eq!(*asked.lock(), [id.clone()]);
+	inbox.push(&image("b"));
+	mirror.pump();
+	assert_eq!(asked.lock().len(), 1, "asked once");
+	// The host's answer lands: the views waiting on it draw it.
+	let version = mirror.screen().surfaces().blob_version();
+	let bytes: Arc<[u8]> = Arc::from(&png[..]);
+	inbox.push_blob(RelayedBlob { id: id.clone(), mime: String::from("image/png"), bytes });
+	assert!(mirror.pump(), "a stored blob is a change");
+	assert!(mirror.screen().surfaces().blob(&id).is_some());
+	assert!(mirror.screen().surfaces().blob_version() > version);
+}
+
+#[test]
 fn mirrors_fed_blobless_output_and_relayed_blobs_match_the_screen() {
 	use stencil_encoding::base64::{Engine as _, STANDARD};
 

@@ -35,7 +35,7 @@ use crate::{
 	cell::Line,
 	events::Event,
 	surface::{
-		Buffer, Kind, MAX_BLOB, MAX_SHEETS, ProgramFeatures, ProgramPalette, ProgramSheet,
+		Buffer, Document, Kind, MAX_BLOB, MAX_SHEETS, ProgramFeatures, ProgramPalette, ProgramSheet,
 		RelayedBlob, Surface, SurfaceEnv, SurfaceId, SurfaceMode, SurfaceState, Surfaces, blob_cache,
 		wire::{self, APC_LIMIT, Joined, Message},
 	},
@@ -78,6 +78,61 @@ impl Screen {
 	/// [`crate::Config::relay_blobs`] is on.
 	pub fn take_relayed_blobs(&mut self) -> Vec<RelayedBlob> {
 		std::mem::take(&mut self.relayed_blobs)
+	}
+
+	/// Takes the blob ids `image` nodes named since the last call that
+	/// neither the store nor [`crate::Config::blob_cache`] held, each once,
+	/// so a mirror asks its host for them ([`crate::Link::want_blobs`]).
+	pub fn take_missing_blobs(&mut self) -> Vec<String> {
+		std::mem::take(&mut self.missing_blobs)
+	}
+
+	/// Blob `id` from the store, else from [`crate::Config::blob_cache`]
+	/// (without storing it), for a host answering a mirror that lacks it.
+	#[must_use]
+	pub fn find_blob(&self, id: &str) -> Option<RelayedBlob> {
+		if let Some(blob) = self.surfaces.blob(id) {
+			return Some(RelayedBlob {
+				id:    id.to_owned(),
+				mime:  blob.mime().to_owned(),
+				bytes: blob.shared(),
+			});
+		}
+		let (mime, bytes) = blob_cache::load(self.config.blob_cache.as_deref()?, id)?;
+		Some(RelayedBlob { id: id.to_owned(), mime, bytes: bytes.into() })
+	}
+
+	/// Looks up the blobs `ids` (named by `image` nodes) the store lacks in
+	/// the blob cache: one sent to another of the machine's screens, or
+	/// before a restart. A restore stores what it finds as it is (mirrors
+	/// get the snapshot and look for themselves); otherwise it is taken in
+	/// like a `b` message, so mirrors get it before the frame naming it.
+	/// Ids found nowhere wait for [`Screen::take_missing_blobs`], once; a
+	/// name that is no sha256 never matches a blob and is passed over.
+	fn seek_blobs<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
+		for id in ids {
+			if !blob_cache::is_id(id)
+				|| self.surfaces.blobs.contains_key(id)
+				|| self.surfaces.sought.contains(id)
+			{
+				continue;
+			}
+			let cached = self
+				.config
+				.blob_cache
+				.as_deref()
+				.and_then(|dir| blob_cache::load(dir, id));
+			match cached {
+				Some((mime, bytes)) if self.surfaces_restoring => {
+					self.surfaces.store_blob(id.to_owned(), mime, bytes.into());
+				},
+				Some((mime, bytes)) => self.take_in_blob(id.to_owned(), mime, bytes.into()),
+				None => {
+					self.surfaces.sought.insert(id.to_owned());
+					self.missing_blobs.push(id.to_owned());
+				},
+			}
+		}
 	}
 
 	/// Stores a blob a mirror's host relayed ([`crate::Inbox::push_blob`]),
@@ -645,6 +700,9 @@ impl Screen {
 		let surface = self.surfaces.get_mut(key).expect("open surface");
 		let errors = surface.doc.apply_frame(ops, clock);
 		surface.seq = seq;
+		let mut named = Vec::new();
+		named_blobs(ops, &surface.doc, &mut named);
+		self.seek_blobs(named);
 		for (op, msg) in errors {
 			self.surface_reply("e", &json!({"ev": "error", "sf": sf, "s": seq, "op": op, "msg": msg}));
 		}
@@ -1361,12 +1419,11 @@ impl Screen {
 	/// that was still running captures again; without, it is done.
 	pub(super) fn restore_surfaces(&mut self, next: u32, bytes: &[u8], resume: bool) {
 		self.surfaces.alt = self.alt_screen();
+		// Snapshots carry documents, not blobs: the replayed frames look
+		// their images' blobs up in the blob cache (`seek_blobs`).
 		self.surfaces_restoring = true;
 		self.feed(bytes);
 		self.surfaces_restoring = false;
-		if let Some(dir) = self.config.blob_cache.clone() {
-			self.surfaces.recover_blobs(&dir);
-		}
 		self.surfaces.next = self.surfaces.next.max(next);
 		self.replies.clear();
 		self.surface_input.clear();
@@ -1412,6 +1469,48 @@ pub(super) struct Anchored {
 	pub(super) pushed:        u64,
 	/// The grid's (columns, rows) once anchored.
 	pub(super) size:          (usize, usize),
+}
+
+/// Appends the blob ids that the `image` nodes a frame's `ops` add (with
+/// their subtrees) or point elsewhere (`set`) name; `doc` is the document
+/// after the frame.
+fn named_blobs<'a>(ops: &'a [Value], doc: &Document, out: &mut Vec<&'a str>) {
+	/// The ids the image nodes of wire subtree `node` name.
+	fn subtree<'a>(node: &'a Value, out: &mut Vec<&'a str>) {
+		if node.get("k").and_then(Value::as_str) == Some(Kind::Image.as_str())
+			&& let Some(blob) = node.get("p").and_then(|p| p.get("blob")).and_then(Value::as_str)
+		{
+			out.push(blob);
+		}
+		for child in node.get("c").and_then(Value::as_array).into_iter().flatten() {
+			subtree(child, out);
+		}
+	}
+	for op in ops {
+		let Some(args) = op.as_array() else {
+			continue;
+		};
+		match args.first().and_then(Value::as_str) {
+			Some("add") => {
+				if let Some(node) = args.get(4) {
+					subtree(node, out);
+				}
+			},
+			Some("set") => {
+				let image = args
+					.get(1)
+					.and_then(Value::as_str)
+					.and_then(|id| doc.get(id))
+					.is_some_and(|node| matches!(node.kind(), Kind::Image));
+				if image
+					&& let Some(blob) = args.get(2).and_then(|p| p.get("blob")).and_then(Value::as_str)
+				{
+					out.push(blob);
+				}
+			},
+			_ => {},
+		}
+	}
 }
 
 /// Starts the next op of the snapshot frame `frame` (`…"ops":[…` so far).

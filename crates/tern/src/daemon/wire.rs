@@ -61,14 +61,15 @@ use crate::{
 /// [`Reply::Output`] without TSP `b` messages for windows at this level
 /// ([`BLOB_LEVEL`]). 24: [`Reply::Image`], and a [`Reply::Output`] with a
 /// reference in place of each kitty graphics upload relayed so for windows
-/// at this level ([`IMAGE_LEVEL`]).
+/// at this level ([`IMAGE_LEVEL`]). 25: [`Request::Blobs`]
+/// ([`BLOBS_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 24;
+pub const VERSION: u32 = 25;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -101,6 +102,10 @@ pub const BLOB_LEVEL: u32 = 23;
 /// messages) with a reference in place of each such upload; windows at
 /// [`BLOB_LEVEL`] get the uploads in their output.
 pub const IMAGE_LEVEL: u32 = 24;
+
+/// The first level whose daemons answer [`Request::Blobs`]: a window asks
+/// only those for the blobs its mirrors lack.
+pub const BLOBS_LEVEL: u32 = 25;
 
 /// The first level whose windows hold a pane's scrollback until its
 /// screen came.
@@ -476,6 +481,17 @@ pub enum Request {
 	/// This window takes relayed opens: only windows that said so get
 	/// [`Reply::OpenCall`]s.
 	Opens,
+	/// Pane `pane`'s mirror names blobs `ids` in its `image` nodes but
+	/// neither holds them nor finds them in the window machine's blob cache
+	/// (sent while the window was away, to another pane, or before a
+	/// restart): the daemon answers each it holds or finds in its own blob
+	/// cache with a [`Reply::Blob`] to this window alone (level 25).
+	Blobs {
+		/// The pane.
+		pane: u64,
+		/// The blob ids (sha256, lowercase hex).
+		ids:  Vec<String>,
+	},
 }
 
 /// A plugin block type a pane runs in place of a program.
@@ -1005,8 +1021,9 @@ pub enum Reply {
 		bytes: Bytes,
 	},
 	/// A surface image pane `pane`'s screen took in, ahead of the
-	/// [`Reply::Output`] it was left out of (level 23): the window stores
-	/// it in its mirror instead of decoding it again.
+	/// [`Reply::Output`] it was left out of (level 23), or one a
+	/// [`Request::Blobs`] asked for: the window stores it in its mirror
+	/// instead of decoding it again.
 	Blob {
 		/// The pane.
 		pane:  u64,
@@ -2128,6 +2145,9 @@ impl From<&Request> for pb::Request {
 				Kind::OpenAnswer(request::OpenAnswer { call: *call, reply: reply.clone() })
 			},
 			Request::Opens => Kind::Opens(request::Opens {}),
+			Request::Blobs { pane, ids } => {
+				Kind::Blobs(request::Blobs { pane: *pane, ids: ids.clone() })
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -2255,6 +2275,7 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Open(m) => Self::Open { id: m.id, request: m.request },
 			Kind::OpenAnswer(m) => Self::OpenAnswer { call: m.call, reply: m.reply },
 			Kind::Opens(_) => Self::Opens,
+			Kind::Blobs(m) => Self::Blobs { pane: m.pane, ids: m.ids },
 		})
 	}
 }
@@ -2938,6 +2959,8 @@ mod tests {
 			Request::Open { id: 6, request: String::from("{\"target\":\"https://x\"}") },
 			Request::OpenAnswer { call: 2, reply: String::from("{\"opened\":true}") },
 			Request::Opens,
+			Request::Blobs { pane: 7, ids: vec![String::from("ab12"), String::new()] },
+			Request::Blobs { pane: 7, ids: Vec::new() },
 		];
 		for message in requests {
 			let mut stream = Vec::new();

@@ -200,6 +200,11 @@ pub trait Link: Send {
 	fn password_input(&self) -> bool {
 		false
 	}
+	/// Asks the far end for blobs `ids` this mirror's `image` nodes name
+	/// but neither its store nor its blob cache holds
+	/// ([`Screen::take_missing_blobs`]); the far end sends those it has
+	/// ([`Inbox::push_blob`]). A link with no far end to ask ignores it.
+	fn want_blobs(&mut self, _ids: Vec<String>) {}
 }
 
 /// A program served nowhere: a test hands its [`Terminal::remote`] the
@@ -780,6 +785,12 @@ impl Terminal {
 				stored || self.parsed > start
 			},
 		};
+		let missing = self.screen.take_missing_blobs();
+		if !missing.is_empty()
+			&& let Backend::Remote(link) = &mut self.backend
+		{
+			link.want_blobs(missing);
+		}
 		self.flush_replies();
 		self.answer_kittens();
 		// A predicted prompt that doesn't come in time isn't coming: the bar

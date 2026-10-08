@@ -635,8 +635,9 @@ ui.node("image", { blob = state.meadow, alt = "Meadow", role = "meadow" }, {
 **While missing.** Until the blob arrives, while it decodes, or when it is not an image Tern can decode, the node
 shows a dashed placeholder card with an image icon and `alt` (or "Image loading" / "Image unavailable"), with a
 tooltip saying why: "The image data has not arrived", "The image is loading" or "Not an image format Tern can show"
-(also an SVG over 256 KiB or without a size). A blob that arrives after the image drew shows on the node's next
-change, so send the blob before (or with) the view that uses it.
+(also an SVG over 256 KiB or without a size). A blob that arrives after the image drew shows as soon as it lands. An
+id the pane never received but Tern's blob cache on the pane's machine keeps (sent to another pane or block, or before a
+restart) shows from the cache, in every window showing the pane.
 
 **Zoom.** A click on a drawn blob image opens it in Tern's image viewer, with a zoom-in cursor on hover. When the
 image's parent holds other blob images (a message's attachments), the viewer steps through all of them, starting at

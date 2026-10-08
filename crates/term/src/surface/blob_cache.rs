@@ -20,7 +20,7 @@ use super::{MAX_BLOB, sha256_hex};
 
 /// Whether `id` is a blob id: 64 lowercase hex digits, so it is safe as a
 /// file name. Ids read from documents are program-controlled.
-fn is_id(id: &str) -> bool {
+pub(crate) fn is_id(id: &str) -> bool {
 	id.len() == 64
 		&& id
 			.bytes()
