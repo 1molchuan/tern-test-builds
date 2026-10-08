@@ -288,7 +288,7 @@ pub fn start(app: &mut Tern, id: u64) {
 	view.kernel.python.clone_from(&chosen);
 	tracing::info!(id, python = ?chosen, cwd = %cwd.display(), "starting notebook kernel");
 	let worker = move || {
-		let env = crate::login_env::pane("python3", &[]).map(<[(String, String)]>::to_vec);
+		let env = stencil_login::env::pane("python3", &[]).map(<[(String, String)]>::to_vec);
 		let started = (|| {
 			let python = chosen
 				.or_else(|| python::default_for(&cwd, env.as_deref()))
@@ -770,7 +770,7 @@ fn picker_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		.map_or_else(crate::session::home_dir, Path::to_path_buf);
 	let own = block.and_then(|b| b.python.clone());
 	let running = app.stage.notebook(id).and_then(|v| v.kernel.python.clone());
-	let env = crate::login_env::pane("python3", &[]);
+	let env = stencil_login::env::pane("python3", &[]);
 	let found = python::discover(&dir, env);
 	let mut items: Vec<MenuItem<Tern>> = found
 		.into_iter()

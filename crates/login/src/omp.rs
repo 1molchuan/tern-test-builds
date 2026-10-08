@@ -1,9 +1,10 @@
-//! The user's omp as Tern runs it.
+//! The user's omp, as an app started outside a shell runs it.
 //!
-//! Carly (`omp --mode rpc`) and the git AI help (`omp auth-gateway stdio`)
-//! both start it from [`command`], in the environment a pane running `omp`
-//! starts from ([`login_env::pane`]: an interactive login shell's `PATH`, and
-//! its XDG base directories, where omp may keep its credentials and models).
+//! Tern's Carly (`omp --mode rpc`) and git AI help (`omp auth-gateway
+//! stdio`), and Clawdi's usage limits (`omp usage --json`), start it from
+//! [`command`], in the environment a program running `omp` starts from
+//! ([`env::pane`]: an interactive login shell's `PATH`, and its XDG base
+//! directories, where omp may keep its credentials and models).
 //!
 //! That `PATH` can still lack omp (a profile that never added its directory,
 //! or a login shell that has not answered yet), so omp is also looked for
@@ -17,7 +18,7 @@ use std::{
 	sync::OnceLock,
 };
 
-use crate::login_env;
+use crate::env;
 
 /// The command starting the user's omp; `None` when none is installed. The
 /// caller adds the arguments, the directory and the pipes.
@@ -30,7 +31,7 @@ use crate::login_env;
 /// report `PATH`.
 pub fn command() -> Option<Command> {
 	static FOUND: OnceLock<PathBuf> = OnceLock::new();
-	let env = env();
+	let env = login_env();
 	if let Some(program) = FOUND.get() {
 		return Some(launch(program, env));
 	}
@@ -41,13 +42,19 @@ pub fn command() -> Option<Command> {
 /// [`command`] for the omp at `program` (a development build) instead of the
 /// user's.
 pub fn command_at(program: &Path) -> Command {
-	launch(program, env())
+	launch(program, login_env())
 }
 
-/// The environment omp is found and run in: a pane's running `omp`; `None`
-/// inherits this process's (Windows).
-fn env() -> Option<&'static [(String, String)]> {
-	login_env::pane("omp", &[])
+/// The environment omp is found and run in: a program's running `omp`.
+#[cfg(unix)]
+fn login_env() -> Option<&'static [(String, String)]> {
+	env::pane("omp", &[])
+}
+
+/// `None`: omp inherits this process's environment (Windows).
+#[cfg(not(unix))]
+const fn login_env() -> Option<&'static [(String, String)]> {
+	env::pane("omp", &[])
 }
 
 /// The command starting `program` in `env` without a console window, its
@@ -106,13 +113,11 @@ fn var(env: Option<&[(String, String)]>, key: &str) -> Option<OsString> {
 
 /// The non-empty directories on `env`'s `PATH` ([`var`]).
 fn search_path(env: Option<&[(String, String)]>) -> Vec<PathBuf> {
-	var(env, "PATH")
-		.map(|path| {
-			std::env::split_paths(&path)
-				.filter(|dir| !dir.as_os_str().is_empty())
-				.collect()
-		})
-		.unwrap_or_default()
+	var(env, "PATH").map_or_default(|path| {
+		std::env::split_paths(&path)
+			.filter(|dir| !dir.as_os_str().is_empty())
+			.collect()
+	})
 }
 
 #[cfg(all(test, unix))]
@@ -123,7 +128,7 @@ mod tests {
 
 	#[test]
 	fn omp_off_path_is_found_where_it_installs_and_runs_beside_its_interpreter() {
-		let home = std::env::temp_dir().join(format!("tern-omp-home-{}", std::process::id()));
+		let home = std::env::temp_dir().join(format!("stencil-omp-home-{}", std::process::id()));
 		let bin = home.join(".bun").join("bin");
 		std::fs::create_dir_all(&bin).unwrap();
 		let executable = |name: &str, body: &str| {

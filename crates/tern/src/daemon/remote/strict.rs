@@ -14,8 +14,7 @@
 use std::{ffi::CStr, fs::Metadata, os::unix::fs::MetadataExt as _};
 
 use parking_lot::Mutex;
-
-use crate::login_env::Account;
+use stencil_login::env::Account;
 
 /// Why the file `meta` describes could have been written by someone other
 /// than `uid` or root, if it could: another owner, write access for

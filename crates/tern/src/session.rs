@@ -1533,7 +1533,7 @@ impl Session {
 			config: profile::config(self.colors, self.scrollback, lenses),
 			shell_integration: native
 				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
-			base_env: crate::login_env::pane(program, &args),
+			base_env: stencil_login::env::pane(program, &args),
 			env: &env,
 		};
 		let engine_wake = wake.clone();

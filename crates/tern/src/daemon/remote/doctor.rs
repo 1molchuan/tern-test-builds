@@ -608,19 +608,18 @@ mod host {
 		process::{Command, ExitCode, Stdio},
 	};
 
+	use stencil_login::env::Account;
+
 	use super::{Check, IROH_TIMEOUT, Infra, Report, overlay};
-	use crate::{
-		daemon::{
-			identity::Method,
-			remote::{
-				DEFAULT_PORT, auth,
-				install::{self, LAUNCHD_LABEL, SYSTEMD_UNIT},
-				policy::{self, Policy},
-				serve::{self, Authorized, Refusal, Verdict},
-				tls,
-			},
+	use crate::daemon::{
+		identity::Method,
+		remote::{
+			DEFAULT_PORT, auth,
+			install::{self, LAUNCHD_LABEL, SYSTEMD_UNIT},
+			policy::{self, Policy},
+			serve::{self, Authorized, Refusal, Verdict},
+			tls,
 		},
-		login_env::Account,
 	};
 
 	/// Parsed `--host` arguments.

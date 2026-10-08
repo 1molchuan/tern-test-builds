@@ -472,11 +472,11 @@ fn agent(app: &Tern) -> Option<Agent> {
 }
 
 /// The omp command: `$TERN_CARLY_OMP` (a development build), else the
-/// user's omp ([`crate::omp`]).
+/// user's omp ([`stencil_login::omp`]).
 fn launch_omp() -> Result<std::process::Command, String> {
 	match std::env::var_os("TERN_CARLY_OMP").filter(|p| !p.is_empty()) {
-		Some(program) => Ok(crate::omp::command_at(program.as_ref())),
-		None => crate::omp::command()
+		Some(program) => Ok(stencil_login::omp::command_at(program.as_ref())),
+		None => stencil_login::omp::command()
 			.ok_or_else(|| String::from("omp not found: Carly runs on omp, install it from omp.sh")),
 	}
 }

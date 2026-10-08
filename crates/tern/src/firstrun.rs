@@ -338,7 +338,7 @@ fn bin_dirs(home: &Path) -> [PathBuf; 4] {
 
 /// Links `tern` to `exe` in the first of [`bin_dirs`] that takes it, as
 /// [`link_dirs`] orders them for the login shell's `PATH`
-/// ([`crate::login_env::shell_path`]); nothing when `tern` is on it already
+/// ([`stencil_login::env::shell_path`]); nothing when `tern` is on it already
 /// or the login shell doesn't answer.
 #[cfg(target_os = "macos")]
 fn command_line(exe: &Path, home: &Path) {
@@ -350,7 +350,7 @@ fn command_line(exe: &Path, home: &Path) {
 	{
 		return;
 	}
-	let Some(dirs) = crate::login_env::shell_path().and_then(|path| link_dirs(path, &dirs)) else {
+	let Some(dirs) = stencil_login::env::shell_path().and_then(|path| link_dirs(path, &dirs)) else {
 		return;
 	};
 	for dir in &dirs {

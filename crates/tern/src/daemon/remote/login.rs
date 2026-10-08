@@ -38,16 +38,14 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use stencil_login::env::{Account, basics};
 use stencil_platform::user::Env;
 
 use super::{pam, policy::Pam, utmp};
-use crate::{
-	daemon::{
-		client::{Client, Welcome, upgrades_in_place},
-		identity::{IDENTITY_ENV, Identity},
-		wire::{self, ClientKind},
-	},
-	login_env::{Account, basics},
+use crate::daemon::{
+	client::{Client, Welcome, upgrades_in_place},
+	identity::{IDENTITY_ENV, Identity},
+	wire::{self, ClientKind},
 };
 
 /// Variables the service's own environment passes on (locale, time zone).

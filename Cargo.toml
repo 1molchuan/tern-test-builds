@@ -46,6 +46,7 @@ stencil-image = { path = "crates/image" }
 stencil-kit = { path = "crates/kit" }
 stencil-lens = { path = "crates/lens" }
 stencil-macros = { path = "crates/macros" }
+stencil-login = { path = "crates/login" }
 stencil-markdown = { path = "crates/markdown" }
 stencil-math = { path = "crates/math" }
 stencil-mesh = { path = "crates/mesh" }

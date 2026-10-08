@@ -2,7 +2,7 @@
 //! block in omp's replies (`crate::view::runs`).
 //!
 //! `<shell> -c <code>` starts in the pane's folder from the environment a
-//! local pane's command starts from ([`crate::login_env::pane`]), in a
+//! local pane's command starts from ([`stencil_login::env::pane`]), in a
 //! process group of its own so Stop reaches whatever the code started.
 //! stdout and stderr share one pipe, so what it writes arrives in the order
 //! it was written. A pipe and not a terminal on purpose: a pager or a
@@ -94,7 +94,7 @@ impl Group {
 	}
 }
 
-/// Where a run's environment comes from: [`crate::login_env::pane`]'s
+/// Where a run's environment comes from: [`stencil_login::env::pane`]'s
 /// signature (`None` inherits this process's).
 type Resolve = fn(&str, &[&str]) -> Option<&'static [(String, String)]>;
 
@@ -112,7 +112,7 @@ impl Snippet {
 	/// Starts `code` with `shell` in `cwd` and returns at once; `wake` wakes
 	/// the window whenever there is something to [`drain`](Self::drain).
 	pub fn start(shell: Shell, code: String, cwd: PathBuf, wake: Wake) -> Self {
-		Self::start_with(shell, code, cwd, wake, crate::login_env::pane)
+		Self::start_with(shell, code, cwd, wake, stencil_login::env::pane)
 	}
 
 	/// [`start`](Self::start) with its environment from `resolve`.

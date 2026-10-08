@@ -37,6 +37,7 @@ use std::{
 use bytes::Bytes;
 use noq::{Endpoint, RecvStream, SendStream};
 use parking_lot::Mutex;
+use stencil_login::env::Account;
 use tokio::{
 	net::{
 		UnixStream,
@@ -62,7 +63,6 @@ use crate::{
 		identity::{self, Hop, Identity, Method, sanitize},
 		wire::{self, Reply, Request, Route},
 	},
-	login_env::Account,
 	sshkey::PublicKey,
 	update::Install,
 };

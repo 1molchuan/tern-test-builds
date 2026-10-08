@@ -1,0 +1,19 @@
+[package]
+name = "stencil-login"
+description = "The environment a fresh login gives programs (the login shell's PATH and XDG directories), and the user's omp found and run in it, for apps started outside a shell."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+crossbeam-channel.workspace = true
+# `console::windowless`: omp starts without a console window on Windows.
+stencil-platform.workspace = true
+tracing.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[lints]
+workspace = true

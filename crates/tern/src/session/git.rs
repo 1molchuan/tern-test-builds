@@ -72,7 +72,7 @@ impl Pane {
 
 /// The window's repositories over `settings`, caching snapshots under
 /// Tern's cache directory unless `ephemeral` (headless sessions cache
-/// nothing). Their AI help runs the user's omp ([`crate::omp`]).
+/// nothing). Their AI help runs the user's omp ([`stencil_login::omp`]).
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub(super) fn repos(settings: &GitSettings, ephemeral: bool) -> Repos {
 	let cache = if ephemeral {
@@ -82,7 +82,7 @@ pub(super) fn repos(settings: &GitSettings, ephemeral: bool) -> Repos {
 			.cache_dir("Tern")
 			.map(|dir| dir.join("git"))
 	};
-	Repos::new(settings, stencil_git::Waker::default(), cache, crate::omp::command)
+	Repos::new(settings, stencil_git::Waker::default(), cache, stencil_login::omp::command)
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

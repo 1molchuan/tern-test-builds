@@ -69,11 +69,21 @@ fn main() -> ExitCode {
 	trace(command.as_deref());
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	stencil_tern::update::take_restart_marker();
+	// Panes keep the relocations Tern honors (its settings directory and
+	// daemon socket), so a `tern` run in one finds the same; a packaged
+	// macOS Tern's panes have its `Contents/MacOS` on `PATH`, so `tern` runs
+	// in them even when no folder on the login shell's `PATH` took the
+	// command-line link (`stencil_tern::firstrun`).
+	#[cfg(unix)]
+	stencil_login::env::configure(stencil_login::env::App {
+		kept:    &[stencil_tern::settings::CONFIG_DIR_ENV, stencil_tern::daemon::SOCKET_ENV],
+		own_bin: stencil_tern::commit().is_some(),
+	});
 	// Git blocks and pane headers run the first `git` that works, the login
 	// shell's first: an app started from the Dock has only the system's
 	// `PATH`, where `/usr/bin/git` is the Xcode shim.
 	#[cfg(all(unix, not(target_os = "ios")))]
-	stencil_vcs::git::program::set_login_path(stencil_tern::login_env::shell_path);
+	stencil_vcs::git::program::set_login_path(stencil_login::env::shell_path);
 	#[cfg(windows)]
 	{
 		let launched = std::env::var_os(LAUNCHER_ENV).is_some();

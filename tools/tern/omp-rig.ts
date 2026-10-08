@@ -5,7 +5,7 @@
 // omp speaks TSP only when its terminal does, so every recipe runs it in a headless Tern
 // (`tern serve`) with `PI_TUI_TSP_RECORD`, typing into the pane over the control socket the way a
 // user would. Nothing of the user's leaks in: Tern starts panes from a fresh login's environment
-// (crates/tern/src/login_env.rs), so the shell reads its config from an empty ZDOTDIR and omp
+// (crates/login/src/env.rs), so the shell reads its config from an empty ZDOTDIR and omp
 // gets its environment on its command line: a fresh HOME (so omp's agent dir, settings, themes,
 // sessions and auth are empty, and git reads no user config), Tern's fresh config dir, PATH and
 // locale. Scripted turns talk to a local fake model, provider `demo`, model `demo` "Demo Model"

@@ -41,12 +41,14 @@ use std::{
 	process::ExitCode,
 };
 
+use stencil_login::env::Account;
+
 use super::{
 	policy::{self, Policy},
 	serve,
 	tls::HostKey,
 };
-use crate::{daemon::identity::Method, login_env::Account};
+use crate::daemon::identity::Method;
 
 /// The system's systemd unit.
 const UNIT: &str = include_str!("../../../dist/tern-remote.service");

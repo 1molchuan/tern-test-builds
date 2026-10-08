@@ -1,32 +1,35 @@
-//! The environment local panes start from: a fresh login's, whoever started
-//! the process that spawns them.
+//! The environment the programs an app runs start from (a terminal's panes,
+//! the user's omp): a fresh login's, whoever started the process that spawns
+//! them.
 //!
-//! A pane must not see what happened to start Tern: an agent harness's
-//! `NO_COLOR`, `CI` and `PAGER=cat`, a devshell's variables. The daemon
-//! outlives the window and inherits the environment of whichever process
-//! asked for it first, so inheriting is not even deterministic. On Unix a
-//! pane starts from the basics a login sets for the user's password-database
-//! entry ([`basics`], which remote logins start from too), the shell Tern
-//! runs as `SHELL`, and the session variables in [`KEPT`] read from this
-//! process. Windows panes inherit this process's environment.
+//! A program must not see what happened to start the app: an agent harness's
+//! `NO_COLOR`, `CI` and `PAGER=cat`, a devshell's variables, or only the
+//! system's `PATH` when the Dock started it. A daemon outlives the window and
+//! inherits the environment of whichever process asked for it first, so
+//! inheriting is not even deterministic. On Unix a program starts from the
+//! basics a login sets for the user's password-database entry ([`basics`],
+//! which remote logins start from too), the user's login shell ([`shell`]) as
+//! `SHELL`, and the session variables in [`KEPT`] (and the app's own,
+//! [`App::kept`]) read from this process. On Windows programs inherit this
+//! process's environment.
 //!
 //! `PATH` is [`DEFAULT_PATH`] for an interactive login shell, which builds
 //! its own from the system's and the user's startup files (a longer one would
 //! come back with their entries twice). Anything else gets the `PATH` and the
 //! XDG base directories ([`CAPTURED_VARS`]) an interactive login shell builds
-//! ([`login_vars`]), and lacks those it unsets or empties: the ones a pane's
-//! prompt has: a program run directly, a shell named without a path, and a
-//! login shell running a command (`tern new -- COMMAND` is `$SHELL -l -c
-//! COMMAND`), which reads the profile but not `.zshrc` and the like, where
-//! installers such as bun's put their directories (entries the profile adds
-//! may then come twice); omp, for one, keeps its data under
-//! `$XDG_DATA_HOME/omp` when that is set. It is asked for once, and again
-//! until it answers ([`direct`]).
+//! ([`login_vars`]), and lacks those it unsets or empties: the ones a
+//! terminal's prompt has: a program run directly, a shell named without a
+//! path, and a login shell running a command (`$SHELL -l -c COMMAND`), which
+//! reads the profile but not `.zshrc` and the like, where installers such as
+//! bun's put their directories (entries the profile adds may then come
+//! twice); omp, for one, keeps its data under `$XDG_DATA_HOME/omp` when that
+//! is set. It is asked for once, and again until it answers ([`direct`]).
 //!
-//! On macOS a packaged Tern's panes have its bundle's `Contents/MacOS` at
-//! the end of `PATH` ([`own_bin`]), so `tern` runs in them even when no
-//! folder on the login shell's `PATH` took the command-line link
-//! (`crate::firstrun`); the login shell asked for its `PATH` never sees it.
+//! On macOS a packaged app that asks for it ([`App::own_bin`]) has its
+//! bundle's `Contents/MacOS` at the end of its programs' `PATH` ([`own_bin`]),
+//! so its command-line tool runs in them even when no folder on the login
+//! shell's `PATH` took the command-line link; the login shell asked for its
+//! `PATH` never sees it.
 
 #[cfg(unix)]
 use std::{
@@ -48,15 +51,52 @@ use std::{
 #[cfg(unix)]
 pub const DEFAULT_PATH: &str = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
-/// Variables a local pane keeps from this process's environment: locale and
+/// What an app adds to the environment its programs start from
+/// ([`configure`]); the default adds nothing.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct App {
+	/// Variables kept from this process's environment besides [`KEPT`]: the
+	/// relocations the app itself honors (a settings directory, a daemon
+	/// socket), so its command-line tool run by one of its programs finds the
+	/// same ones.
+	pub kept:    &'static [&'static str],
+	/// Whether a packaged macOS app's `Contents/MacOS` ends its programs'
+	/// `PATH` ([`own_bin`]); a development build leaves it off.
+	pub own_bin: bool,
+}
+
+/// The [`App`] this process [`configure`]d; the default once an environment
+/// has been built without one.
+#[cfg(unix)]
+static APP: OnceLock<App> = OnceLock::new();
+
+/// Sets what this app adds to the environment its programs start from.
+///
+/// Call it before anything here builds an environment ([`pane`],
+/// [`shell_path`], [`warm`]), as the process starts; a later call, or a
+/// second, is ignored with a warning.
+#[cfg(unix)]
+pub fn configure(app: App) {
+	if APP.set(app).is_err() {
+		tracing::warn!(?app, "login environment configured after its first use; ignored");
+	}
+}
+
+/// The [`App`] this process [`configure`]d, the default when none was.
+#[cfg(unix)]
+fn app() -> App {
+	*APP.get_or_init(App::default)
+}
+
+/// Variables a program keeps from this process's environment: locale and
 /// time zone, the per-user temporary directory, the SSH agent, the macOS
 /// session (`__CF_USER_TEXT_ENCODING`, `COMMAND_MODE`), what shell
 /// integration reads (`ZDOTDIR`, `XDG_DATA_DIRS`, `TERMINFO_DIRS`), the
-/// user's XDG base directories, the desktop session (X11, Wayland, D-Bus) and
-/// the relocations Tern itself honors (its settings directory and daemon
-/// socket).
+/// user's XDG base directories and the desktop session (X11, Wayland, D-Bus);
+/// the app's own relocations are [`App::kept`].
 #[cfg(unix)]
-const KEPT: [&str; 21] = [
+const KEPT: [&str; 19] = [
 	"LANG",
 	"TZ",
 	"TMPDIR",
@@ -76,11 +116,9 @@ const KEPT: [&str; 21] = [
 	"XDG_CURRENT_DESKTOP",
 	"XDG_CONFIG_DIRS",
 	"DBUS_SESSION_BUS_ADDRESS",
-	crate::settings::CONFIG_DIR_ENV,
-	crate::daemon::SOCKET_ENV,
 ];
 
-/// Prefixes of the variable families a local pane keeps ([`KEPT`]): the
+/// Prefixes of the variable families a program keeps ([`KEPT`]): the
 /// locale categories, the macOS XPC session and the desktop session.
 #[cfg(unix)]
 const KEPT_PREFIXES: [&str; 3] = ["LC_", "XPC_", "XDG_SESSION_"];
@@ -95,7 +133,7 @@ const FIRST_CAPTURE_TIMEOUT: Duration = Duration::from_secs(3);
 #[cfg(unix)]
 const RETRY_CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// What a pane running anything but an interactive login shell takes from
+/// What a program other than an interactive login shell takes from
 /// one ([`direct`]): `PATH` first, then the XDG base directories its startup
 /// files may set or unset.
 #[cfg(unix)]
@@ -105,9 +143,9 @@ const CAPTURED_VARS: [&str; 5] =
 /// Brackets the environment the login shell prints ([`login_vars`]), apart
 /// from whatever its startup files print.
 #[cfg(unix)]
-const MARK: &str = "__tern_login_env__";
+const MARK: &str = "__stencil_login_env__";
 
-/// A login shell pane's environment ([`local`]).
+/// An interactive login shell's environment ([`local`]).
 #[cfg(unix)]
 static LOGIN: LazyLock<Vec<(String, String)>> = LazyLock::new(local);
 
@@ -119,7 +157,7 @@ static CAPTURED: OnceLock<Vec<(String, String)>> = OnceLock::new();
 /// A local user, from the password database.
 #[cfg(unix)]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Account {
+pub struct Account {
 	/// Login name.
 	pub name:  String,
 	/// User id.
@@ -135,7 +173,7 @@ pub(crate) struct Account {
 #[cfg(unix)]
 impl Account {
 	/// The user named `name`.
-	pub(crate) fn lookup(name: &str) -> Option<Self> {
+	pub fn lookup(name: &str) -> Option<Self> {
 		let name = CString::new(name).ok()?;
 		// SAFETY: getpwnam_r fills `pw` from `buf`, both valid for the
 		// call; `result` says whether it found an entry.
@@ -145,7 +183,7 @@ impl Account {
 	}
 
 	/// The user this process runs as.
-	pub(crate) fn current() -> Option<Self> {
+	pub fn current() -> Option<Self> {
 		// SAFETY: as in `lookup`.
 		Self::read(|pw, buf, len, result| unsafe {
 			libc::getpwuid_r(libc::geteuid(), pw, buf, len, result)
@@ -196,7 +234,7 @@ impl Account {
 /// The variables every login of `account` sets: `HOME`, `USER`, `LOGNAME`,
 /// `SHELL`, `PATH` ([`DEFAULT_PATH`]) and `MAIL`.
 #[cfg(unix)]
-pub(crate) fn basics(account: &Account) -> Vec<(String, String)> {
+pub fn basics(account: &Account) -> Vec<(String, String)> {
 	vec![
 		(String::from("HOME"), account.home.to_string_lossy().into_owned()),
 		(String::from("USER"), account.name.clone()),
@@ -207,7 +245,8 @@ pub(crate) fn basics(account: &Account) -> Vec<(String, String)> {
 	]
 }
 
-/// The environment a local pane running `program` with `args` starts from.
+/// The environment a program running as `program` with `args` starts from
+/// (a terminal's pane, a helper the app runs).
 ///
 /// See the [module docs](self); `None` inherits this process's (Windows).
 /// The first program that is not an interactive login shell named by path
@@ -243,12 +282,15 @@ fn with_own_bin(env: &'static [(String, String)]) -> &'static [(String, String)]
 	CAPTURED_OWN.get_or_init(|| path_ending(env, dir))
 }
 
-/// The folder of a packaged macOS Tern's executable (`…/Tern.app/Contents/
-/// MacOS`); `None` for a development build or outside a bundle.
+/// The folder of a packaged macOS app's executable (`…/App.app/Contents/
+/// MacOS`); `None` unless the app asks for it ([`App::own_bin`]: not a
+/// development build) or outside a bundle.
 #[cfg(target_os = "macos")]
 fn own_bin() -> Option<&'static str> {
 	static DIR: LazyLock<Option<String>> = LazyLock::new(|| {
-		crate::commit()?;
+		if !app().own_bin {
+			return None;
+		}
 		let exe = std::fs::canonicalize(std::env::current_exe().ok()?).ok()?;
 		let dir = exe.parent().filter(|dir| dir.ends_with("Contents/MacOS"))?;
 		dir.to_str().map(str::to_owned)
@@ -276,7 +318,7 @@ fn path_ending(env: &[(String, String)], dir: &str) -> Vec<(String, String)> {
 }
 
 /// The `PATH` an interactive login shell builds ([`login_vars`]): where a
-/// pane's prompt finds programs. `None` while the login shell has not
+/// terminal's prompt finds programs. `None` while the login shell has not
 /// answered; asks and waits as [`direct`] does.
 #[cfg(unix)]
 pub fn shell_path() -> Option<&'static str> {
@@ -289,12 +331,12 @@ pub fn shell_path() -> Option<&'static str> {
 }
 
 /// Has the login shell asked for its `PATH` ([`direct`]) in the background,
-/// so the first pane running a command need not wait for it. The daemon calls
-/// it as it starts.
+/// so the first program run need not wait for it. A daemon calls it as it
+/// starts.
 #[cfg(unix)]
 pub fn warm() {
 	let warm = thread::Builder::new()
-		.name("tern-login-path-warm".into())
+		.name("login-path-warm".into())
 		.spawn(|| {
 			direct();
 		});
@@ -303,8 +345,8 @@ pub fn warm() {
 	}
 }
 
-/// The environment of a pane running anything but an interactive login
-/// shell: a login shell's ([`LOGIN`]) with the `PATH` and XDG base
+/// The environment of a program other than an interactive login shell: a
+/// login shell's ([`LOGIN`]) with the `PATH` and XDG base
 /// directories an interactive login builds ([`login_vars`]).
 ///
 /// The first ask waits for the login shell, up to [`FIRST_CAPTURE_TIMEOUT`];
@@ -321,7 +363,7 @@ fn direct() -> &'static [(String, String)] {
 
 	/// Asks the login shell for [`CAPTURED_VARS`], keeping its answer.
 	fn capture(timeout: Duration) {
-		if let Some(vars) = login_vars(crate::profile::shell(), &LOGIN, timeout) {
+		if let Some(vars) = login_vars(shell(), &LOGIN, timeout) {
 			let _ = CAPTURED.set(captured(LOGIN.clone(), vars));
 		}
 	}
@@ -332,7 +374,7 @@ fn direct() -> &'static [(String, String)] {
 	}
 	if !RETRYING.swap(true, Ordering::AcqRel) {
 		let retry = thread::Builder::new()
-			.name("tern-login-path-retry".into())
+			.name("login-path-retry".into())
 			.spawn(|| {
 				capture(RETRY_CAPTURE_TIMEOUT);
 				RETRYING.store(false, Ordering::Release);
@@ -345,18 +387,20 @@ fn direct() -> &'static [(String, String)] {
 	LOGIN.as_slice()
 }
 
-/// The environment a local pane running `program` with `args` starts from;
+/// The environment a program running as `program` with `args` starts from;
 /// `None` inherits this process's (Windows).
 #[cfg(not(unix))]
-pub fn pane(_program: &str, _args: &[&str]) -> Option<&'static [(String, String)]> {
+pub const fn pane(_program: &str, _args: &[&str]) -> Option<&'static [(String, String)]> {
 	None
 }
 
-/// A login shell pane's environment: this user's [`basics`] (what this
-/// process was told when the password database has no entry), the shell
-/// panes run as `SHELL`, and the [`KEPT`] variables of this process.
+/// An interactive login shell's environment: this user's [`basics`] (what
+/// this process was told when the password database has no entry), the
+/// user's login shell ([`shell`]) as `SHELL`, and the [`KEPT`] and
+/// [`App::kept`] variables of this process.
 #[cfg(unix)]
 fn local() -> Vec<(String, String)> {
+	let kept = app().kept;
 	let mut env = Account::current().map_or_else(
 		|| {
 			let told = ["HOME", "USER", "LOGNAME"]
@@ -368,15 +412,76 @@ fn local() -> Vec<(String, String)> {
 		},
 		|account| basics(&account),
 	);
-	set(&mut env, "SHELL", crate::profile::shell().to_owned());
+	set(&mut env, "SHELL", shell().to_owned());
 	env.extend(
 		std::env::vars_os()
 			.filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
 			.filter(|(key, _)| {
-				KEPT.contains(&key.as_str()) || KEPT_PREFIXES.iter().any(|p| key.starts_with(p))
+				KEPT.contains(&key.as_str())
+					|| kept.contains(&key.as_str())
+					|| KEPT_PREFIXES.iter().any(|p| key.starts_with(p))
 			}),
 	);
 	env
+}
+
+/// The user's login shell ([`login_shell`], resolved once): what a fresh
+/// login runs, and what [`pane`] asks for its `PATH`.
+#[cfg(unix)]
+pub fn shell() -> &'static str {
+	static PROGRAM: LazyLock<String> = LazyLock::new(|| {
+		login_shell(&|key| std::env::var_os(key).map(PathBuf::from), &passwd_shell, &executable)
+	});
+	PROGRAM.as_str()
+}
+
+/// The user's login shell: `$SHELL` when it names an executable, else the
+/// passwd entry's shell when executable, else the first of zsh, bash and sh
+/// on `$PATH`, else `/bin/sh`. `env` reads the environment, `passwd` the
+/// passwd entry's shell, `executable` whether a path is an executable file.
+#[cfg(unix)]
+fn login_shell(
+	env: &dyn Fn(&str) -> Option<PathBuf>,
+	passwd: &dyn Fn() -> Option<PathBuf>,
+	executable: &dyn Fn(&Path) -> bool,
+) -> String {
+	let named = |p: &PathBuf| p.is_absolute() && executable(p);
+	env("SHELL")
+		.filter(named)
+		.or_else(|| passwd().filter(named))
+		.or_else(|| {
+			let path = env("PATH")?;
+			["zsh", "bash", "sh"].iter().find_map(|name| {
+				std::env::split_paths(&path)
+					.map(|dir| dir.join(name))
+					.find(|p| named(p))
+			})
+		})
+		.and_then(|p| p.into_os_string().into_string().ok())
+		.unwrap_or_else(|| String::from("/bin/sh"))
+}
+
+/// The current user's shell from the passwd database (`getpwuid`).
+#[cfg(unix)]
+fn passwd_shell() -> Option<PathBuf> {
+	use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+	// SAFETY: getpwuid returns null or a pointer to static storage valid until
+	// the next passwd call; pw_shell is copied out before returning.
+	unsafe {
+		let entry = libc::getpwuid(libc::getuid());
+		if entry.is_null() || (*entry).pw_shell.is_null() {
+			return None;
+		}
+		let shell = CStr::from_ptr((*entry).pw_shell).to_bytes();
+		(!shell.is_empty()).then(|| PathBuf::from(OsStr::from_bytes(shell)))
+	}
+}
+
+/// Whether `path` is a file someone may execute.
+#[cfg(unix)]
+fn executable(path: &Path) -> bool {
+	use std::os::unix::fs::PermissionsExt;
+	std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 /// The [`CAPTURED_VARS`] `shell` has as an interactive login shell started
@@ -386,8 +491,8 @@ fn local() -> Vec<(String, String)> {
 /// longer than `timeout`.
 ///
 /// The shell runs in a session of its own, without a terminal to take over
-/// when Tern has one. Once it has answered or run out of time, it goes with
-/// everything left in its session: its logout files, and what its startup
+/// when this process has one. Once it has answered or run out of time, it goes
+/// with everything left in its session: its logout files, and what its startup
 /// files left running, which could hold the output open.
 #[cfg(unix)]
 fn login_vars(
@@ -437,7 +542,7 @@ fn login_vars(
 	let (tx, rx) = crossbeam_channel::bounded(1);
 	let reader = child.stdout.take().map(|mut stdout| {
 		thread::Builder::new()
-			.name("tern-login-path".into())
+			.name("login-path".into())
 			.spawn(move || {
 				let mut out = Vec::new();
 				let mut chunk = [0; 4096];
@@ -554,7 +659,7 @@ mod tests {
 		if !Path::new("/bin/zsh").exists() {
 			return None;
 		}
-		let home = std::env::temp_dir().join(format!("tern-login-{name}-{}", std::process::id()));
+		let home = std::env::temp_dir().join(format!("stencil-login-{name}-{}", std::process::id()));
 		std::fs::create_dir_all(&home).unwrap();
 		for (file, contents) in files {
 			std::fs::write(home.join(file), contents).unwrap();
@@ -696,6 +801,30 @@ mod tests {
 		std::fs::remove_dir_all(&home).unwrap();
 		assert!(path.is_some());
 		assert!(took < Duration::from_secs(5), "took {took:?}");
+	}
+
+	#[test]
+	fn login_shell_prefers_shell_then_passwd_then_path() {
+		let installed = ["/usr/bin/fish", "/run/current-system/sw/bin/bash", "/usr/bin/zsh"];
+		let executable = |p: &Path| installed.iter().any(|i| p == Path::new(i));
+		let resolve = |shell: Option<&str>, passwd: Option<&str>, path: Option<&str>| {
+			let env = |key: &str| match key {
+				"SHELL" => shell.map(PathBuf::from),
+				"PATH" => path.map(PathBuf::from),
+				_ => None,
+			};
+			login_shell(&env, &|| passwd.map(PathBuf::from), &executable)
+		};
+		let path = Some("/nowhere:/run/current-system/sw/bin:/usr/bin");
+		assert_eq!(resolve(Some("/usr/bin/fish"), Some("/usr/bin/zsh"), path), "/usr/bin/fish");
+		// A $SHELL that isn't there (NixOS has no /bin/zsh) falls to passwd.
+		assert_eq!(resolve(Some("/bin/zsh"), Some("/usr/bin/fish"), path), "/usr/bin/fish");
+		assert_eq!(resolve(None, Some("/bin/bash"), path), "/usr/bin/zsh");
+		assert_eq!(
+			resolve(None, None, Some("/run/current-system/sw/bin")),
+			"/run/current-system/sw/bin/bash"
+		);
+		assert_eq!(resolve(Some("fish"), None, None), "/bin/sh");
 	}
 
 	#[test]

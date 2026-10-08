@@ -708,7 +708,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	tracing::info!(path = %socket.display(), handed = handoff.is_some(), "daemon started");
 	#[cfg(unix)]
 	if process {
-		crate::login_env::warm();
+		stencil_login::env::warm();
 	}
 	#[cfg(unix)]
 	let held = process.then(|| transport::descriptors(&claim, &listener));
@@ -2835,7 +2835,7 @@ impl Daemon {
 			shell_integration: spawn
 				.prompt
 				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
-			base_env:          crate::login_env::pane(&program, &argv),
+			base_env:          stencil_login::env::pane(&program, &argv),
 			env:               &env,
 		};
 		let (notes, pane) = (self.notes.clone(), spawn.pane);

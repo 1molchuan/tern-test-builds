@@ -1,7 +1,7 @@
 //! The GitHub token a kick off sends.
 //!
 //! What the user's own tools hold, in a pane's environment
-//! ([`crate::login_env`]): `gh auth token` first, else what git's credential
+//! ([`stencil_login::env`]): `gh auth token` first, else what git's credential
 //! helper stores for `https://github.com` (`git credential fill`, prompts
 //! off). On the machine, `tern kickoff apply` signs `gh` in with it and
 //! points git's credential helper at `gh`, so private remotes clone and
@@ -12,10 +12,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use crate::{
-	bounded::{self, Bounded},
-	login_env,
-};
+use crate::bounded::{self, Bounded};
 
 /// How long `gh` or the credential helper gets to answer.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -33,7 +30,7 @@ pub fn token() -> Option<String> {
 fn gh() -> Option<String> {
 	let args = ["auth", "token", "--hostname", "github.com"];
 	let mut command = Command::new("gh");
-	if let Some(env) = login_env::pane("gh", &args) {
+	if let Some(env) = stencil_login::env::pane("gh", &args) {
 		command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
 	}
 	stencil_platform::console::windowless(&mut command).args(args);
@@ -55,7 +52,7 @@ fn gh() -> Option<String> {
 fn credential() -> Option<String> {
 	let args = ["credential", "fill"];
 	let mut command = Command::new("git");
-	if let Some(env) = login_env::pane("git", &args) {
+	if let Some(env) = stencil_login::env::pane("git", &args) {
 		command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
 	}
 	stencil_platform::console::windowless(&mut command)

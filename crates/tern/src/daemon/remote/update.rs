@@ -27,13 +27,14 @@ use std::{
 	process::{Command, ExitCode, Stdio},
 };
 
+use stencil_login::env::Account;
+
 use super::{
 	install::{LAUNCHD_LABEL, SYSTEMD_UNIT, user_service_path},
 	proto::Build,
 };
 use crate::{
 	account::{self, TokenError},
-	login_env::Account,
 	update::{self, Install},
 };
 

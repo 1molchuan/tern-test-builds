@@ -67,6 +67,9 @@ ed25519-dalek.workspace = true
 getrandom.workspace = true
 iroh.workspace = true
 libc.workspace = true
+# The environment panes start from (a fresh login's) and the user's omp
+# (Carly, git AI help).
+stencil-login.workspace = true
 # Plugins' window half: Luau handlers on the UI thread (`plugins::window`).
 mlua.workspace = true
 # The file hub: hot-exit journals (deflate) and content identity (FxHash).
