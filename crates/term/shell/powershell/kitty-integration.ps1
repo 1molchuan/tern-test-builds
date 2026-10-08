@@ -66,15 +66,18 @@ $global:__ksi = @{
 	columns = "$env:TERN_PROMPT_COLUMNS"
 	envNames = "$env:TERN_PROMPT_ENV"
 	control = "$env:TERN_PROMPT_FILE"
-	script  = if ($env:KITTY_POWERSHELL_SCRIPT) {
-		[System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($env:KITTY_POWERSHELL_SCRIPT), 'native-prompt.ps1')
-	}
+	script  = $null
 	# Whether to wrap ssh, and the script that does it.
 	ssh     = $true
-	sshScript = if ($env:KITTY_POWERSHELL_SCRIPT) {
-		[System.IO.Path]::GetFullPath([System.IO.Path]::Combine(
-			[System.IO.Path]::GetDirectoryName($env:KITTY_POWERSHELL_SCRIPT), '..', 'ssh', 'ssh.sh'))
-	}
+	sshScript = $null
+}
+# Set here, not in the literal: Windows PowerShell 5.1 cannot parse an entry
+# whose value is an `if` without `else` when another entry follows.
+if ($env:KITTY_POWERSHELL_SCRIPT) {
+	$global:__ksi.script = [System.IO.Path]::Combine(
+		[System.IO.Path]::GetDirectoryName($env:KITTY_POWERSHELL_SCRIPT), 'native-prompt.ps1')
+	$global:__ksi.sshScript = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine(
+		[System.IO.Path]::GetDirectoryName($env:KITTY_POWERSHELL_SCRIPT), '..', 'ssh', 'ssh.sh'))
 }
 foreach ($flag in -split "$env:KITTY_SHELL_INTEGRATION") {
 	switch -Wildcard ($flag) {

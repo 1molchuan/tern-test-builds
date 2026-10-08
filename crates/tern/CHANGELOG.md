@@ -15,6 +15,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - Tern no longer quits at launch on Macs that run a newer macOS through OpenCore Legacy Patcher, such as a 2015 MacBook Pro on macOS 15
+- Windows PowerShell 5.1 no longer prints a parse error when a pane opens, and gets its prompt marks, working directory and titles back
 
 ## 0.6.2
 
