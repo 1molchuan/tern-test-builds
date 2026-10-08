@@ -1,0 +1,51 @@
+[package]
+name = "stencil-clawdi"
+description = "Clawdi: Tern's desktop pet that keeps track of your coding agents."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+crossbeam-channel.workspace = true
+getrandom.workspace = true
+glam.workspace = true
+jiff.workspace = true
+prost.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+stencil-color.workspace = true
+stencil-kit.workspace = true
+stencil-platform.workspace = true
+stencil-ui.workspace = true
+stencil-window.workspace = true
+thiserror.workspace = true
+tiny-skia.workspace = true
+tracing.workspace = true
+
+# `proto/assets.proto` → the bundled pose-library, cell-mapping and preset
+# messages (`src/assets.rs`), without `protoc`.
+[build-dependencies]
+prost-build.workspace = true
+protox.workspace = true
+# Unused: the runtime features of prost-build's and protox's dependencies, so
+# the script and the runtime share one build of each ("One build", workspace
+# manifest).
+either.workspace = true
+errno.workspace = true
+foldhash.workspace = true
+getrandom.workspace = true
+hashbrown.workspace = true
+indexmap.workspace = true
+lazy_static.workspace = true
+libc.workspace = true
+log.workspace = true
+regex.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+indexmap.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

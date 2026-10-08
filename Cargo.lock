@@ -7280,6 +7280,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-clawdi"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "either",
+ "errno",
+ "foldhash 0.2.0",
+ "getrandom 0.4.3",
+ "glam",
+ "hashbrown 0.17.1",
+ "indexmap",
+ "jiff",
+ "lazy_static",
+ "libc",
+ "log",
+ "prost",
+ "prost-build",
+ "protox",
+ "regex",
+ "serde",
+ "serde_json",
+ "stencil-color",
+ "stencil-kit",
+ "stencil-platform",
+ "stencil-ui",
+ "stencil-window",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tiny-skia",
+ "tracing",
+]
+
+[[package]]
 name = "stencil-color"
 version = "0.1.0"
 dependencies = [

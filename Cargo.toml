@@ -30,6 +30,7 @@ stencil-app = { path = "crates/app" }
 stencil-board = { path = "crates/board" }
 stencil-canvas = { path = "crates/canvas" }
 stencil-carly = { path = "crates/carly" }
+stencil-clawdi = { path = "crates/clawdi" }
 stencil-color = { path = "crates/color" }
 stencil-css = { path = "crates/css" }
 stencil-devtools = { path = "crates/devtools" }

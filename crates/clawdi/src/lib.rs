@@ -1,0 +1,79 @@
+//! Clawdi: a desktop pet that keeps track of your coding agents.
+//!
+//! A port of the Swift/AppKit Clawdi to Stencil's native runtime, hosted by
+//! Tern: the palette turns it on, and Tern opens [`pet::Pet`] in a window of
+//! its own ([`pet::options`]) over the data in [`open_data`]. The pet lives
+//! in a borderless, click-through window over every Space, reacts to the
+//! user's input, and reports on the omp sessions in Tern's panes, whose
+//! news Tern sends it ([`agents`], [`pet::Pet::feed`]).
+//!
+//! [`boot`] (`#[stencil_window::app]`) runs the pet headless for its goldens
+//! and tests (`cargo run -p stencil-clawdi --example goldens -- shot`); it
+//! opens no window.
+
+use std::{path::Path, rc::Rc};
+
+use stencil_window::{Companion, Json, Mode};
+
+pub mod agents;
+pub mod assets;
+pub mod features;
+pub mod motion;
+pub mod pattern;
+pub mod pet;
+pub mod render;
+pub mod shared;
+pub mod state;
+pub mod windows;
+
+use crate::{
+	features::store::{AppPaths, StoreError},
+	pet::{Pet, World},
+	shared::Shared,
+	windows::editor::PatternEditor,
+};
+
+/// The pet's settings, coat and presets kept in `dir` (Tern passes
+/// `clawdi/` in its configuration directory), for a pet in a window.
+///
+/// # Errors
+/// `dir` cannot be created.
+pub fn open_data(dir: &Path) -> Result<Rc<Shared>, StoreError> {
+	Ok(Rc::new(Shared::load(AppPaths::at(dir.to_path_buf())?)))
+}
+
+/// Boots the pet headless (`shot`, `serve`) over in-memory defaults with no
+/// real sounds; Tern opens the windowed pet.
+///
+/// # Errors
+/// A window: the pet opens in Tern only.
+#[stencil_window::app(
+	name = "clawdi",
+	display_name = "Clawdi",
+	world = World,
+	window = pet::options,
+	goldens = "goldens",
+	companions = companions,
+	state = state
+)]
+pub fn boot(_args: &[String], mode: Mode) -> Result<Pet, String> {
+	if mode == Mode::Window {
+		return Err("Clawdi opens in Tern: run the palette's Desktop pet command".to_owned());
+	}
+	Ok(Pet::new(Rc::new(Shared::ephemeral()), mode))
+}
+
+/// The pattern editor (`target editor`) of headless sessions, over the pet's
+/// shared state.
+fn companions(pet: &Pet) -> Vec<Companion> {
+	vec![Companion {
+		name:    "editor",
+		doc:     Box::new(PatternEditor::new(Rc::clone(&pet.shared))),
+		options: PatternEditor::options(),
+	}]
+}
+
+/// The pet's state for `ctl state`.
+fn state(pet: &Pet) -> Json {
+	pet.state_json()
+}

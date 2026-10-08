@@ -1,0 +1,108 @@
+/* The pet window (port of PetView's chrome): a transparent page whose
+   elements the pet places each frame with inline left/top. The painted
+   layers (.canvas) draw the cat and particles (below) and the reaction
+   badge (above). Bubbles keep the Swift app's fixed white-on-desktop look
+   in either appearance. */
+
+html,
+body {
+	background: transparent;
+}
+
+#pet {
+	position: fixed;
+	inset: 0;
+	overflow: hidden;
+	font-family: var(--sans);
+	color: #000;
+	cursor: default;
+}
+
+#pet .stowed {
+	display: none;
+}
+
+.canvas {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+
+.pops {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+
+/* project>file +a -r diff stats on their arcs: the anchor is the pill's
+   center; the pet writes left/top, opacity and the pop-in scale. */
+.pill {
+	position: absolute;
+	translate: -50% -50%;
+	padding: 2.5px 6px;
+	border-radius: 7px;
+	background: rgba(255, 255, 255, 0.93);
+	font: 600 11px/13px var(--mono);
+	white-space: nowrap;
+	color: #000;
+}
+.pill .add {
+	color: rgb(13, 133, 41);
+}
+.pill .rem {
+	color: rgb(212, 38, 31);
+}
+
+/* Notice and alert bubbles over the head; the anchor is the top center. */
+.bubble {
+	position: absolute;
+	translate: -50% 0;
+	width: max-content;
+	max-width: 260px;
+	padding: 7px 9px;
+	border-radius: 10px;
+	background: rgba(255, 255, 255, 0.95);
+	font: 400 13px/16px var(--sans);
+	overflow-wrap: break-word;
+}
+.bubble.alert {
+	background: rgba(255, 255, 255, 0.98);
+}
+
+/* Thinking dots plus a <count><logo> badge per working vendor, left of the
+   head; the anchor is the top left. */
+.thinking {
+	position: absolute;
+	display: flex;
+	align-items: center;
+	height: 15px;
+	padding: 0 5px;
+	background: rgba(255, 255, 255, 0.95);
+	white-space: nowrap;
+}
+.tdot {
+	width: 5px;
+	height: 5px;
+	margin-right: 4px;
+	background: #000;
+}
+.tdot:nth-child(3) {
+	margin-right: 0;
+}
+.count {
+	margin-left: 6px;
+	font: 700 9px/11px var(--sans);
+	color: #000;
+}
+.mark {
+	margin-left: 2px;
+	height: 13px;
+	width: 13px;
+	background-size: contain;
+	background-repeat: no-repeat;
+	background-position: center;
+}
+.mark:last-child {
+	/* The Anthropic mark is cropped to its glyphs (24 × 16.48). */
+	width: 19px;
+}

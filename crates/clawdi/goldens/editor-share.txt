@@ -1,0 +1,13 @@
+# Export and import: export Cheese cat to a file, then import that file:
+# it comes back as a custom preset, selected.
+target editor
+wait 200
+click "button[aria-label='Cheese cat, built-in']"
+click "#ed-export"
+dialog save /tmp/clawdi-editor-golden.json
+wait 100
+shot editor-export
+click "#ed-import"
+dialog open /tmp/clawdi-editor-golden.json
+wait 300
+shot editor-import

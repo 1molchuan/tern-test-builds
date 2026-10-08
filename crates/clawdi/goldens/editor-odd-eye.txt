@@ -1,0 +1,11 @@
+# Odd-eye on: the per-eye colors appear; the left eye picked from the kit
+# palette, the right eye's picker open.
+target editor
+wait 200
+click "#ed-odd-eye"
+click "button[aria-label='Left eye']"
+wait 100
+click ".pop.cp .cp-row:nth-child(2) .cp-sw:nth-child(6)"
+click "button[aria-label='Right eye']"
+wait 300
+shot editor-odd-eye

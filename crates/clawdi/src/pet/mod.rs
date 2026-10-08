@@ -1,0 +1,719 @@
+//! The pet window: the borderless, click-through document the pet lives in
+//! (port of `ClawdiController`, `PetPanel`/`PetView` and
+//! `ClickThroughController`).
+//!
+//! [`Pet`] is the window's [`Doc`]: Tern opens it when the palette turns the
+//! pet on and closes it when it is turned off (or hides itself from its
+//! menu, [`Pet::on_hide`]); closing drops it, which saves where it sat.
+//! Tern also sends it news of the agents in its panes ([`Pet::feed`]).
+//! Every frame [`Doc::tick`] folds input, time and that news into the
+//! [`RenderState`] ([`tick`]), rasterizes it with
+//! the [`Compositor`] (uploaded only when the frame changes), places the DOM
+//! chrome ([`chrome`]) and the painted layers ([`paint`]), and picks how soon
+//! the next frame is needed (the [`FrameRateTier`]). [`Doc::sync`] follows
+//! the system cursor, moves the window and keeps clicks passing through
+//! everywhere but the cat and its buttons.
+//!
+//! Features: [`menu`] (the context menu, [`Pet::run_menu_action`]),
+//! [`stretch`] (the stretch interval), [`guides`] (the permission guide)
+//! and [`windows`] (the pattern editor window). Menu handlers have no host:
+//! window opens and hiding are queued and run in [`Doc::sync`].
+
+mod agents;
+mod chrome;
+mod guides;
+mod input;
+pub mod menu;
+mod paint;
+pub mod place;
+mod sound;
+mod stretch;
+mod tick;
+pub mod windows;
+pub mod world;
+
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+use serde_json::json;
+use stencil_color::Rgba;
+use stencil_platform::{Chrome as WindowChrome, Level, Point, Rect, Size};
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+use stencil_platform::{Display, Host};
+use stencil_ui::{HasUi, ImageKey, Ui, gfx};
+use stencil_window::{Doc, GlobalInput, Menus, Mode, System, SystemEvent, WindowOptions};
+
+pub use self::{agents::Agents, chrome::Chrome, sound::SoundPlayer, tick::Motion, world::World};
+use self::{
+	input::Drag,
+	paint::{BadgeDraw, CHROME_FPS, CatDraw, Effects, PaintCell, PaintFrame},
+	windows::Windows,
+};
+use crate::{
+	motion::{FrameRateTier, layout::CatLayout},
+	render::{Compositor, Frame, render_scale},
+	shared::Shared,
+	state::{PetPose, RenderState},
+};
+
+/// The pet's style sheet.
+const CLAWDI_CSS: &str = include_str!("../../styles/clawdi.css");
+/// Edit-pop randomness of headless sessions (deterministic goldens).
+const HEADLESS_SEED: u64 = 0x00c1_a7d1;
+
+/// The pet window's options.
+///
+/// A borderless, transparent, non-activating panel at the status level on
+/// every Space that lets clicks through until the cursor is over the cat.
+/// Hidden until [`Doc::attached`] places it.
+pub fn options() -> WindowOptions {
+	WindowOptions {
+		title: "Clawdi".to_owned(),
+		size: place::window_size(crate::features::settings::Settings::default().pet_size),
+		min_size: Size { width: 1.0, height: 1.0 },
+		background: Rgba::TRANSPARENT,
+		chrome: WindowChrome::Bare,
+		resizable: false,
+		level: Level::Status,
+		non_activating: true,
+		all_spaces: true,
+		click_through: true,
+		visible: false,
+		..WindowOptions::default()
+	}
+}
+
+/// What the settings looked like when the pet last applied them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Applied {
+	/// [`Shared::revision`].
+	revision: u64,
+	/// The pet size the window was laid out for.
+	pet_size: i64,
+}
+
+/// The pet document.
+pub struct Pet {
+	/// The document.
+	pub ui:             Ui<Self>,
+	/// Settings, pattern and presets shared with the other windows.
+	pub shared:         Rc<Shared>,
+	/// The driver.
+	pub mode:           Mode,
+	/// Sounds, the input monitor and other system calls.
+	pub system:         System,
+	/// The context menu.
+	pub menus:          Menus,
+	/// Rasterizes the pet.
+	compositor:         Compositor,
+	/// Behavior models.
+	pub motion:         Motion,
+	/// What the frame draws.
+	pub state:          RenderState,
+	/// Seconds on the document clock at the last frame.
+	pub now:            f64,
+	/// The window frame (screen points, top-left; headless: the viewport).
+	pub frame:          Rect,
+	/// Height of the resting cat region.
+	pub resting_height: f64,
+	/// Sky band above the resting cat square.
+	pub sky_room:       f64,
+	/// Height of the window's display (jump offsets scale with it).
+	screen_height:      f64,
+	/// The window's display's work area.
+	work_area:          Rect,
+	/// Height of the primary display (AppKit coordinate conversion).
+	primary_height:     f64,
+	/// A frame the window moves to at the next sync.
+	pending_frame:      Option<Rect>,
+	/// The frame to restore after the stretch sequence.
+	restore_frame:      Option<Rect>,
+	/// The cursor (screen points).
+	pub mouse:          Point,
+	/// Headless petting circles the cursor over the head until then.
+	pub stroke_until:   f64,
+	/// A press on the cat.
+	drag:               Option<Drag>,
+	/// When the last drag ended.
+	last_drag_ended_at: f64,
+	/// The agent news Tern sends.
+	agents:             Agents,
+	/// The DOM chrome.
+	pub chrome:         Chrome,
+	/// What the painters draw.
+	paint:              PaintCell,
+	/// The uploaded cat frame and its size.
+	cat_image:          Option<(ImageKey, [u32; 2])>,
+	/// The frame last uploaded.
+	last_frame:         Option<Arc<Frame>>,
+	/// Sound state.
+	pub sound:          SoundPlayer,
+	/// Settings applied so far.
+	applied:            Applied,
+	/// Close the window at the next sync (Hide Clawdi).
+	pub hide_requested: bool,
+	/// Tells the host the user hid the pet ([`Pet::on_hide`]).
+	on_hide:            Option<Box<dyn Fn()>>,
+	/// The document runs in a window.
+	windowed:           bool,
+	/// Clicks pass through the window: where the cursor is (macOS,
+	/// Windows: off the cat and chrome); Linux: everywhere but the cat and
+	/// chrome, unless a drag holds the whole window.
+	click_through:      bool,
+	/// The rects the window takes clicks over (Linux's input region; kept
+	/// to reuse its allocation).
+	#[cfg(target_os = "linux")]
+	input_region:       Vec<Rect>,
+	/// The window's display may have changed.
+	displays_dirty:     bool,
+	/// The pattern editor window.
+	windows:            Windows,
+	/// The Accessibility guide alert while it shows.
+	guide:              Option<stencil_window::DialogId>,
+	/// When the next scheduled stretch runs, document seconds; `None` off.
+	stretch_due:        Option<f64>,
+	/// The stretch interval scheduled, minutes.
+	stretch_interval:   u64,
+}
+
+impl Pet {
+	/// The pet over `shared`'s settings and coat, for `mode`.
+	pub fn new(shared: Rc<Shared>, mode: Mode) -> Self {
+		let mut ui = Ui::<Self>::new();
+		stencil_kit::install(&mut ui);
+		stencil_kit::add_sheets(&mut ui, &[("clawdi.css", CLAWDI_CSS)]);
+		let chrome = Chrome::mount(&mut ui);
+		let paint: PaintCell = Rc::new(RefCell::new(PaintFrame::default()));
+		ui.set_painter(chrome.cat_canvas, Some(paint::cat_painter(Rc::clone(&paint))));
+		ui.set_painter(chrome.badge_canvas, Some(paint::badge_painter(Rc::clone(&paint))));
+		Self::install_input(&mut ui);
+
+		// The coat names its preset when it matches one (Swift's launch).
+		let matching = {
+			let pattern = shared.pattern();
+			shared
+				.presets()
+				.matching_preset(&pattern)
+				.filter(|preset| pattern.selected_preset_id.as_deref() != Some(preset.id.as_str()))
+				.map(|preset| preset.id.clone())
+		};
+		if let Some(id) = matching {
+			let mut pattern = shared.pattern().clone();
+			pattern.selected_preset_id = Some(id);
+			shared.preview_pattern(pattern);
+		}
+
+		let settings = shared.settings().clone();
+		let state = RenderState { pattern: shared.pattern().clone(), ..RenderState::default() };
+		let seed = match mode {
+			Mode::Headless => HEADLESS_SEED,
+			Mode::Window => {
+				let mut bytes = [0; 8];
+				getrandom::fill(&mut bytes).map_or(HEADLESS_SEED, |()| u64::from_le_bytes(bytes))
+			},
+		};
+		let size = place::window_size(settings.pet_size);
+		let mut system = System::default();
+		// Typing paws and the scroll roll (headless: `global-input`).
+		system.set_input_monitor(true);
+		let mut pet = Self {
+			ui,
+			compositor: Compositor::new(settings.skin),
+			motion: Motion::new(seed),
+			state,
+			now: 0.0,
+			frame: Rect { x: 0.0, y: 0.0, width: size.width, height: size.height },
+			resting_height: 0.0,
+			sky_room: 0.0,
+			screen_height: place::FALLBACK_WORK_AREA.height,
+			work_area: place::FALLBACK_WORK_AREA,
+			primary_height: place::FALLBACK_WORK_AREA.height,
+			pending_frame: None,
+			restore_frame: None,
+			mouse: Point { x: size.width / 2.0, y: size.height / 2.0 },
+			stroke_until: 0.0,
+			drag: None,
+			last_drag_ended_at: f64::NEG_INFINITY,
+			agents: Agents::default(),
+			chrome,
+			paint,
+			cat_image: None,
+			last_frame: None,
+			sound: SoundPlayer::default(),
+			applied: Applied { revision: shared.revision(), pet_size: settings.pet_size },
+			hide_requested: false,
+			on_hide: None,
+			windowed: false,
+			click_through: true,
+			#[cfg(target_os = "linux")]
+			input_region: Vec::new(),
+			displays_dirty: false,
+			windows: Windows::default(),
+			guide: None,
+			stretch_due: None,
+			stretch_interval: 0,
+			system,
+			menus: Menus::default(),
+			shared,
+			mode,
+		};
+		pet.apply_resting_layout();
+		pet.schedule_stretch();
+		pet
+	}
+
+	/// Calls `hide` when the user hides the pet from its menu (Hide Clawdi),
+	/// just before its window closes: the host turns the pet off for good.
+	pub fn on_hide(mut self, hide: impl Fn() + 'static) -> Self {
+		self.on_hide = Some(Box::new(hide));
+		self
+	}
+
+	/// The view's size (points).
+	pub fn view_size(&self) -> Size {
+		let [width, height] = self.ui.viewport;
+		if width > 0.0 && height > 0.0 {
+			Size { width: f64::from(width), height: f64::from(height) }
+		} else {
+			Size { width: self.frame.width, height: self.frame.height }
+		}
+	}
+
+	/// A screen point in view points.
+	pub fn to_view(&self, point: Point) -> Point {
+		Point { x: point.x - self.frame.x, y: point.y - self.frame.y }
+	}
+
+	/// A view point in screen points.
+	pub fn to_screen(&self, point: Point) -> Point {
+		Point { x: point.x + self.frame.x, y: point.y + self.frame.y }
+	}
+
+	/// Moves the window to `frame` at the next sync (windows only; a
+	/// headless viewport stays put).
+	const fn request_frame(&mut self, frame: Rect) {
+		if self.windowed {
+			self.pending_frame = Some(frame);
+		}
+	}
+
+	/// Edits and saves the settings; the pet applies them on its next frame.
+	pub fn edit_settings(&mut self, edit: impl FnOnce(&mut crate::features::settings::Settings)) {
+		if let Err(err) = self.shared.update_settings(edit) {
+			tracing::warn!(%err, "settings not saved");
+		}
+	}
+
+	/// Applies what changed in the shared settings and coat since the last
+	/// frame (Swift's `applySettingsToVisibleState` and the menu handlers'
+	/// side effects).
+	fn sync_shared(&mut self) {
+		let revision = self.shared.revision();
+		if revision == self.applied.revision {
+			return;
+		}
+		self.applied.revision = revision;
+		let (skin, pet_size, stretch_min) = {
+			let settings = self.shared.settings();
+			(settings.skin, settings.pet_size, settings.stretch_interval_min.max(0) as u64)
+		};
+		if stretch_min != self.stretch_interval {
+			self.schedule_stretch();
+		}
+		{
+			let pattern = self.shared.pattern();
+			if self.state.pattern != *pattern {
+				self.state.pattern = pattern.clone();
+			}
+		}
+		if skin != self.compositor.skin() {
+			self.compositor = Compositor::new(skin);
+			self.last_frame = None;
+		}
+		if pet_size != self.applied.pet_size {
+			self.applied.pet_size = pet_size;
+			self.resize_for_pet_size();
+		}
+	}
+
+	/// Resizes the window for the pet size, keeping the cat's top edge in
+	/// place: the sky band absorbs its own growth above, the dangle room
+	/// grows below.
+	fn resize_for_pet_size(&mut self) {
+		let old_sky = self.sky_room;
+		self.apply_resting_layout();
+		let size = place::window_size(self.applied.pet_size);
+		let y = self.frame.y + old_sky - self.sky_room;
+		self.request_frame(Rect { x: self.frame.x, y, width: size.width, height: size.height });
+	}
+
+	/// Moves the pet's clock to the document's: events, menus and wakes
+	/// arrive with the document clock caught up, possibly long after the
+	/// last frame (hidden or covered windows run no frames).
+	fn stamp_now(&mut self) {
+		self.now = self.ui.now / 1000.0;
+	}
+
+	/// Whether the lifted (dangling) placement draws the cat.
+	fn lifting(&self) -> bool {
+		self.state.mochi_stretch_active
+			&& self.state.pose == PetPose::StretchEnd
+			&& self.compositor.skin().uses_procedural_rig()
+	}
+
+	/// Rasterizes the frame (uploading it only when it changed) and places
+	/// the painted layers and DOM chrome.
+	fn render(&mut self) {
+		let cat = self.cat_rect();
+		let lifting = self.lifting();
+		let view_box = self.compositor.view_box(self.state.pose);
+		let on_screen = if lifting {
+			CatLayout::lift_scale(cat.height)
+		} else {
+			let fitted = CatLayout::fitted_rect(
+				view_box.width.round() as u32,
+				view_box.height.round() as u32,
+				cat,
+			);
+			fitted.height / view_box.height.max(f64::EPSILON)
+		};
+		let scale = render_scale(on_screen, f64::from(self.ui.scale.max(1.0)), view_box);
+		let frame = self.compositor.render(&self.state, scale);
+		let image = self.upload(&frame);
+
+		let s = &self.state;
+		let draw = if lifting {
+			let rect = CatLayout::lifted_rect(
+				view_box.width.round() as u32,
+				view_box.height.round() as u32,
+				cat,
+			);
+			CatDraw { image, rect: rect4(rect), tilt: 0.0, pivot: [0.0; 2], outline: frame.outline() }
+		} else {
+			// Whole-body effects: shake and jump offset the resting square,
+			// pop inflates it about its center, tilt turns it about the feet.
+			let body =
+				Rect { x: cat.x + s.shake_x * cat.width, y: cat.y - s.jump_y * cat.height, ..cat };
+			let pop = s.pop_scale;
+			let inflated = Rect {
+				x:      body.x - body.width * pop / 2.0,
+				y:      body.y - body.height * pop / 2.0,
+				width:  body.width * (1.0 + pop),
+				height: body.height * (1.0 + pop),
+			};
+			let fitted = CatLayout::fitted_rect(frame.width(), frame.height(), inflated);
+			CatDraw {
+				image,
+				rect: rect4(fitted),
+				tilt: s.tilt_angle as f32,
+				pivot: [(body.x + body.width / 2.0) as f32, (body.y + body.height) as f32],
+				outline: frame.outline(),
+			}
+		};
+		let stretching = s.mochi_stretch_active
+			|| matches!(s.pose, PetPose::StretchDefault | PetPose::StretchStart | PetPose::StretchEnd);
+		let steam = if stretching {
+			0.0
+		} else {
+			((s.heat - 0.5) * 2.0).clamp(0.0, 1.0) as f32
+		};
+		let animating = steam > 0.0 || s.purring || s.sleeping;
+		let next = PaintFrame {
+			cat:     Some(draw),
+			effects: Effects {
+				cat: rect4(cat),
+				time: if animating {
+					((s.time * CHROME_FPS).round() / CHROME_FPS) as f32
+				} else {
+					0.0
+				},
+				steam,
+				hearts: s.purring,
+				zs: s.sleeping,
+				jump_phase: s.jump_phase as f32,
+				jump_lift: (s.jump_y * cat.height) as f32,
+			},
+			badge:   (s.reaction_badge != crate::state::ReactionBadge::None).then_some(BadgeDraw {
+				kind:  s.reaction_badge,
+				phase: s.reaction_badge_phase as f32,
+				cat:   rect4(cat),
+			}),
+		};
+		let (cat_changed, badge_changed) = {
+			let current = self.paint.borrow();
+			(current.cat != next.cat || current.effects != next.effects, current.badge != next.badge)
+		};
+		if cat_changed || badge_changed {
+			*self.paint.borrow_mut() = next;
+		}
+		if cat_changed {
+			self.ui.mark_paint(self.chrome.cat_canvas);
+		}
+		if badge_changed {
+			self.ui.mark_paint(self.chrome.badge_canvas);
+		}
+		let view = self.view_size();
+		self.chrome.update(&mut self.ui, &self.state, cat, view);
+	}
+
+	/// Uploads `frame` unless it is the one shown; returns its image.
+	fn upload(&mut self, frame: &Arc<Frame>) -> ImageKey {
+		let size = [frame.width(), frame.height()];
+		if let Some((key, shown)) = self.cat_image
+			&& self
+				.last_frame
+				.as_ref()
+				.is_some_and(|last| Arc::ptr_eq(last, frame))
+		{
+			debug_assert_eq!(shown, size);
+			return key;
+		}
+		self.last_frame = Some(Arc::clone(frame));
+		let stride = frame.width() as usize * 4;
+		match self.cat_image {
+			Some((key, shown)) if shown == size => {
+				let region =
+					gfx::ImageRegion { x: 0, y: 0, width: size[0], height: size[1] };
+				self.ui.update_image(key, region, frame.pixels(), stride);
+				key
+			},
+			previous => {
+				if let Some((key, _)) = previous {
+					self.ui.remove_image(key);
+				}
+				let key = self.ui.add_image(gfx::ImageData {
+					width:  size[0],
+					height: size[1],
+					format: gfx::ImageFormat::Rgba8Premul,
+					bytes:  frame.pixels().to_vec(),
+				});
+				self.cat_image = Some((key, size));
+				key
+			},
+		}
+	}
+
+	/// Re-reads the window's display: work area, height, primary height.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	fn update_displays(&mut self, displays: &[Display]) {
+		if let Some(primary) = place::primary(displays) {
+			self.primary_height = primary.frame.height;
+		}
+		if let Some(display) = place::display_of(self.frame, displays) {
+			self.screen_height = display.frame.height;
+			self.work_area = display.work_area;
+		}
+	}
+
+	/// Lets clicks through the window wherever they would miss the pet:
+	/// while the cursor is off the cat and its interactive chrome (and no
+	/// press on the cat continues), from the cursor the host reports.
+	#[cfg(any(target_os = "macos", windows))]
+	fn sync_click_through(&mut self, host: &mut Host) {
+		use crate::motion::layout::CatHitTester;
+
+		let at = self.to_view(self.mouse);
+		let hits = self.drag.is_some()
+			|| CatHitTester::is_cat_hit(at, self.cat_rect(), self.state.pose == PetPose::StretchEnd)
+			|| self
+				.chrome
+				.interactive
+				.iter()
+				.any(|rect| place::contains(*rect, at));
+		self.click_through = !hits;
+		host.set_click_through(self.click_through);
+	}
+
+	/// Lets clicks through the window wherever they would miss the pet: the
+	/// window takes input only over the cat's hit shapes (their bounding
+	/// boxes) and the interactive chrome, or everywhere while a drag runs
+	/// (so it keeps hearing the pointer). Wayland reports no cursor outside
+	/// the window, so the region, not the cursor, decides.
+	#[cfg(target_os = "linux")]
+	fn sync_click_through(&mut self, host: &mut Host) {
+		use crate::motion::layout::CatHitTester;
+
+		self.click_through = self.drag.is_none();
+		if !self.click_through {
+			host.set_input_region(None);
+			return;
+		}
+		let stretched = self.state.pose == PetPose::StretchEnd;
+		self.input_region.clear();
+		self
+			.input_region
+			.extend(CatHitTester::hit_boxes(self.cat_rect(), stretched));
+		self
+			.input_region
+			.extend_from_slice(&self.chrome.interactive);
+		host.set_input_region(Some(&self.input_region));
+	}
+
+	/// The pet's state for `ctl state` (assertions and live inspection).
+	pub fn state_json(&self) -> serde_json::Value {
+		let s = &self.state;
+		let cat = self.cat_rect();
+		let stats = self.compositor.cache_stats();
+		json!({
+			"pose": s.pose.name(),
+			"thinking": s.thinking,
+			"sessions": self.working_sessions(),
+			"openaiCount": s.openai_count,
+			"anthropicCount": s.anthropic_count,
+			"speech": s.speech,
+			"speechKind": format!("{:?}", s.speech_kind),
+			"purring": s.purring,
+			"sleeping": s.sleeping,
+			"hunting": s.hunting,
+			"heat": s.heat,
+			"jumpPhase": s.jump_phase,
+			"reactionBadge": format!("{:?}", s.reaction_badge),
+			"editPops": s.edit_pops.len(),
+			"mochiStretch": s.mochi_stretch_active,
+			"tier": format!("{:?}", self.motion.tier),
+			"frame": [self.frame.x, self.frame.y, self.frame.width, self.frame.height],
+			"catRect": [cat.x, cat.y, cat.width, cat.height],
+			"mouse": [self.mouse.x, self.mouse.y],
+			"clickThrough": self.click_through,
+			"dragging": self.drag.is_some(),
+			"skin": crate::pet::menu::skin_key(self.compositor.skin()),
+			"petSize": self.applied.pet_size,
+			"stretchIntervalMin": self.stretch_interval,
+			"cache": { "frameHits": stats.frame_hits, "frameMisses": stats.frame_misses },
+		})
+	}
+}
+
+/// `rect` as `[x, y, w, h]` in `f32`.
+const fn rect4(rect: Rect) -> [f32; 4] {
+	[rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32]
+}
+
+/// Closing the window (Hide Clawdi, or Tern turning the pet off or quitting)
+/// drops the pet, which saves where it sat (port of
+/// `ClawdiController.shutdown`).
+impl Drop for Pet {
+	fn drop(&mut self) {
+		if self.windowed {
+			let frame = self.restore_frame.unwrap_or(self.frame);
+			let stored = place::stored_from_frame(frame, self.primary_height);
+			self.edit_settings(|s| s.pet_position = Some(stored));
+		}
+	}
+}
+
+impl HasUi for Pet {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
+}
+
+impl Doc for Pet {
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	fn attached(&mut self, host: &mut Host) {
+		self.windowed = true;
+		let displays = host.displays();
+		let frame = place::initial_frame(&self.shared.settings(), &displays);
+		let window = host.window();
+		window.set_frame(frame);
+		window.show(false);
+		self.frame = frame;
+		self.update_displays(&displays);
+		if let Some(mouse) = host.cursor_position() {
+			self.mouse = mouse;
+		}
+		#[cfg(target_os = "macos")]
+		self.check_permissions();
+	}
+
+	fn tick(&mut self, _now_ms: f64) -> bool {
+		self.now = self.ui.now / 1000.0;
+		if !self.windowed {
+			let view = self.view_size();
+			self.frame = Rect { x: 0.0, y: 0.0, width: view.width, height: view.height };
+		}
+		self.sync_shared();
+		self.tick_stretch();
+		self.poll_agents();
+		self.frame_tick();
+		self.render();
+		let doc_now = self.ui.now;
+		if let Some(due) = self.stretch_due {
+			self.ui.wake_at(due * 1000.0);
+		}
+		// Visible, every tier keeps frames coming; hidden or covered, frames
+		// stop and the workers' wakes run `refresh`.
+		match self.motion.tier {
+			FrameRateTier::Interactive => true,
+			tier => {
+				let fps = f64::from(tier.range().preferred);
+				self.ui.wake_at(doc_now + 1000.0 / fps);
+				false
+			},
+		}
+	}
+
+	fn refresh(&mut self) {
+		self.stamp_now();
+		self.tick_stretch();
+		self.poll_agents();
+	}
+
+	fn appearance(&mut self, dark: bool) {
+		let theme = if dark {
+			stencil_kit::Theme::Dark
+		} else {
+			stencil_kit::Theme::Light
+		};
+		theme.apply(&mut self.ui);
+	}
+
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	fn sync(&mut self, host: &mut Host) {
+		if std::mem::take(&mut self.hide_requested) {
+			if let Some(hide) = &self.on_hide {
+				hide();
+			}
+			host.close();
+			return;
+		}
+		let window = host.window();
+		let before = self.frame;
+		self.frame = window.frame();
+		if let Some(mouse) = host.cursor_position() {
+			self.mouse = mouse;
+		}
+		self.sync_drag();
+		if let Some(frame) = self.pending_frame.take() {
+			window.set_frame(frame);
+			self.frame = frame;
+		}
+		if self.frame != before || std::mem::take(&mut self.displays_dirty) {
+			self.update_displays(&host.displays());
+		}
+		self.open_pattern_editor(host);
+		self.sync_click_through(host);
+	}
+
+	fn menus(&mut self) -> Option<&mut Menus> {
+		Some(&mut self.menus)
+	}
+
+	fn menu_action(&mut self, id: &str) {
+		self.stamp_now();
+		self.run_menu_action(id);
+	}
+
+	fn system(&mut self) -> Option<&mut System> {
+		Some(&mut self.system)
+	}
+
+	fn system_event(&mut self, event: &SystemEvent) {
+		self.stamp_now();
+		match event {
+			SystemEvent::GlobalInput(GlobalInput::KeyDown) => self.key_down(),
+			SystemEvent::GlobalInput(GlobalInput::Scroll { .. }) => self.scroll(),
+			SystemEvent::DisplaysChanged => self.displays_dirty = true,
+			event => self.handle_system_event(event),
+		}
+	}
+}

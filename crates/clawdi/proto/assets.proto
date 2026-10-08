@@ -1,0 +1,116 @@
+// The bundled resources that are pure data: the pose libraries
+// (`assets/poses.pb`, `assets/skins/flower-claude/flower-poses.pb`), the
+// pattern cell mappings (`assets/cell-mappings.pb`) and the built-in coat presets
+// (`assets/presets.pb`). `examples/assets.rs` unpacks them to readable JSON
+// and packs them back.
+syntax = "proto3";
+
+package stencil.clawdi;
+
+// A skin's poses plus the procedural parts they share.
+message PoseLibrary {
+  // Path data (`M`/`L`/`H`/`V`/`Z` only) for the parts the renderer draws
+  // procedurally; empty: the skin has no such part.
+  string ear_left_path_d = 1;
+  string ear_right_path_d = 2;
+  string tail_path_d = 3;
+  repeated Pose poses = 4;
+}
+
+// One pose: an SVG element tree extracted from `file`.
+message Pose {
+  // `cat-idle-follow-v2`, `jump-ing`, …; one pose must be
+  // `cat-idle-follow-v2`, the fallback.
+  string name = 1;
+  // The source SVG, or `generated:<name>` for a derived pose.
+  string file = 2;
+  // The root's `viewBox`, `x y w h`.
+  string view_box = 3;
+  Node root = 4;
+}
+
+// One SVG element.
+message Node {
+  // `svg`, `g`, `path`, `rect`, `defs`, `clipPath`, …
+  string tag = 1;
+  // In source order.
+  repeated Attr attrs = 2;
+  // In paint order.
+  repeated Node children = 3;
+}
+
+// One attribute of a `Node`.
+message Attr {
+  string name = 1;
+  string value = 2;
+}
+
+// `assets/cell-mappings.pb`: every pose's pattern cell → pixel maps.
+message CellMappings {
+  repeated CellMapping mappings = 1;
+}
+
+// Where each cell of one element's design grid lands in one pose.
+message CellMapping {
+  string pose = 1;
+  string element = 2;
+  // Non-empty: this mapping is exactly `element`'s mapping in that pose
+  // (stored earlier in the file, not itself an alias); every field below is
+  // unset.
+  string same_as = 3;
+  uint32 cells_x = 4;
+  uint32 cells_y = 5;
+  // The pixel origin the offsets are relative to.
+  sint32 origin_x = 6;
+  sint32 origin_y = 7;
+  // The element's on-canvas size.
+  uint32 svg_w = 8;
+  uint32 svg_h = 9;
+  // Pixels per grid cell, `cells_x × cells_y` of them in row-major order.
+  repeated uint32 counts = 10;
+  // Every cell's pixels in the same order, `(dx - col, dy - row)` pairs:
+  // offsets from the origin, relative to the cell's own column and row.
+  repeated sint32 offsets = 11;
+}
+
+// `assets/presets.pb`: the built-in presets in menu order.
+message Presets {
+  repeated Preset presets = 1;
+}
+
+// A built-in preset.
+message Preset {
+  // Stable id (`selectedPresetId`).
+  string id = 1;
+  // Display name.
+  string name = 2;
+  Pattern pattern = 3;
+}
+
+// A coat; colors are `0xRRGGBB`.
+message Pattern {
+  uint32 base_color = 1;
+  uint32 eye_color = 2;
+  uint32 eye_bg_color = 3;
+  // Unset: the default outline color.
+  optional uint32 outline_color = 4;
+  bool odd_eye = 5;
+  uint32 eye_color_left = 6;
+  uint32 eye_color_right = 7;
+  // The spot colors the parts index.
+  repeated uint32 palette = 8;
+  Spots head = 9;
+  Spots body = 10;
+  Spots tail = 11;
+  Spots leg_fl = 12;
+  Spots leg_fr = 13;
+  Spots leg_rl = 14;
+  Spots leg_rr = 15;
+  Spots ear_l = 16;
+  Spots ear_r = 17;
+}
+
+// One part's spots as `(x, y, palette index)` triples.
+message Spots {
+  repeated uint32 cells = 1;
+}
