@@ -1,13 +1,13 @@
 //! Browser blocks: panes showing a web page beside the terminals.
 //!
 //! The session keeps each browser block's page
-//! ([`Page`](stencil_kit::browser::Page)): its address and
-//! what the window's web view last reported (title, loading, history, a
-//! failure). The page itself lives in each window
+//! ([`Page`](stencil_kit::browser::Page)): its address, what the window's
+//! web view last reported (title, loading, history, a failure) and the zoom
+//! a pinch gave it. The page itself lives in each window
 //! ([`crate::view::browser`]): the daemons own terminals only, so a browser
-//! block reaches them as nothing but its address in the published structure
-//! (`attach`), which restores it after a restart and shows it in every
-//! attached window.
+//! block reaches them as nothing but its address and zoom in the published
+//! structure (`attach`), which restores it after a restart and shows it in
+//! every attached window.
 
 use stencil_kit::browser::Page;
 use stencil_ui::WebEvent;
@@ -160,6 +160,20 @@ impl Session {
 		};
 		page.navigate(url);
 		self.touch();
+	}
+
+	/// Sets browser block `id`'s page zoom (on top of the font size's, which
+	/// the view multiplies in); whether it changed.
+	pub fn set_page_zoom(&mut self, id: u64, zoom: f32) -> bool {
+		let Some(page) = self.pane_mut(id).and_then(Pane::page_mut) else {
+			return false;
+		};
+		if page.zoom == zoom {
+			return false;
+		}
+		page.zoom = zoom;
+		self.touch();
+		true
 	}
 
 	/// Applies what browser block `id`'s web view reported; whether anything

@@ -11,10 +11,11 @@
 //! (`stencil_surface::View`) zoom their regions by the same ratio (their
 //! sheets are drawn for the same default), so equal px read equal in a
 //! surface and in a block beside it. Browser blocks' pages take the same
-//! ratio as a page zoom (`browser::sync`). A notebook's cells follow the
-//! notebook's text size instead (`--nb-zoom`: the font size until ⌘+ ⌘−
-//! change it in that block). Dims and backdrops, dragged widths (the
-//! Files pane, the settings sheet) and live thumbnails stay window px.
+//! ratio as a page zoom (`browser::sync`), times the block's own: a pinch
+//! over a page zooms that page alone ([`magnify_page`]). A notebook's cells
+//! follow the notebook's text size instead (`--nb-zoom`: the font size
+//! until ⌘+ ⌘− change it in that block). Dims and backdrops, dragged widths
+//! (the Files pane, the settings sheet) and live thumbnails stay window px.
 //!
 //! Under a zoom, measured lengths (rects, box sizes, scroll offsets) are
 //! window px, while a px length written into a zoomed element's style is
@@ -26,12 +27,21 @@
 //!
 //! Two fingers on a touch screen (a trackpad pinch too) scale the grid's font
 //! from its size when the pinch began, in whole pixels within `FONT_RANGE`,
-//! saved as the setting. Phaseless steps (Ctrl+wheel) are left to the page.
+//! saved as the setting. Over a browser block's page they scale its page
+//! zoom instead, in [`PAGE_STEPS`] within [`PAGE_RANGE`], kept with the
+//! block's page. Phaseless steps (Ctrl+wheel) are left to the page.
 
 use stencil_ui::{Event, EventKind, ScrollPhase};
 
 use super::Tern;
-use crate::settings::DEFAULT_FONT;
+use crate::{session::Pane, settings::DEFAULT_FONT};
+
+/// A browser block's page zoom range, on top of the font size's (Safari's
+/// 50–300%).
+pub const PAGE_RANGE: (f32, f32) = (0.5, 3.0);
+/// Page zoom steps per 100%: a pinch moves it in 5% steps, each reflowing
+/// the page, rather than every finger move.
+pub const PAGE_STEPS: f32 = 20.0;
 
 // Surfaces zoom by `font / DESIGN_FONT` as the pane sheets do by
 // `--tn-zoom`: one design size, or a surface outsizes the block beside it.
@@ -42,6 +52,9 @@ const _: () = assert!(stencil_surface::view::DESIGN_FONT == DEFAULT_FONT as f32)
 pub struct Zoom {
 	/// `(font px at the start, cumulative scale)` while fingers pinch.
 	pinch: Option<(u16, f32)>,
+	/// `(browser block, its page zoom at the start, cumulative scale)`
+	/// while fingers pinch its page.
+	page:  Option<(u64, f32, f32)>,
 }
 
 /// `--tn-zoom`: the font size over [`DEFAULT_FONT`].
@@ -89,6 +102,46 @@ fn magnify(app: &mut Tern, ev: &mut Event) {
 	}
 }
 
+/// One pinch step over browser block `id`'s page: its page zoom follows the
+/// pinch's total scale and the rest of the window stays. A floating block
+/// that is not expanded resizes under the pinch instead (`pip`).
+pub fn magnify_page(app: &mut Tern, id: u64, ev: &mut Event) {
+	if ev.is_prevented() || (app.session.is_pip(id) && !app.pip.expanded_is(id)) {
+		return;
+	}
+	let (from, scale) = match ev.phase {
+		ScrollPhase::Began => {
+			let Some(page) = app.session.pane(id).and_then(Pane::page) else {
+				return;
+			};
+			(page.zoom, ev.scale)
+		},
+		ScrollPhase::Changed => match app.zoom.page {
+			Some((page, from, scale)) if page == id => (from, scale * ev.scale),
+			_ => return,
+		},
+		ScrollPhase::Ended | ScrollPhase::Canceled => {
+			if app.zoom.page.take().is_some() {
+				ev.prevent();
+			}
+			return;
+		},
+		ScrollPhase::None => return,
+	};
+	ev.prevent();
+	app.zoom.page = Some((id, from, scale));
+	if app.session.set_page_zoom(id, page_sized(from, scale)) {
+		app.render();
+	}
+}
+
+/// The page zoom `zoom` scaled by `scale`, in [`PAGE_STEPS`] within
+/// [`PAGE_RANGE`].
+fn page_sized(zoom: f32, scale: f32) -> f32 {
+	let (min, max) = PAGE_RANGE;
+	((zoom * scale * PAGE_STEPS).round() / PAGE_STEPS).clamp(min, max)
+}
+
 /// The font `font` scaled by `scale`, in whole pixels within the grid's
 /// range.
 fn sized(font: u16, scale: f32) -> u16 {
@@ -111,5 +164,15 @@ mod tests {
 		assert_eq!(sized(14, 1.02), 14);
 		assert_eq!(sized(14, 0.01), min);
 		assert_eq!(sized(14, 100.0), max);
+	}
+
+	#[test]
+	fn the_page_zoom_follows_the_pinch_in_steps_within_its_range() {
+		let (min, max) = PAGE_RANGE;
+		assert_eq!(page_sized(1.0, 1.0), 1.0);
+		assert_eq!(page_sized(1.0, 1.02), 1.0, "under half a step stays");
+		assert_eq!(page_sized(1.0, 1.04), 1.05);
+		assert_eq!(page_sized(1.5, 2.0), max);
+		assert_eq!(page_sized(1.0, 0.01), min);
 	}
 }

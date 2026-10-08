@@ -93,9 +93,9 @@ const RELEASE_MS: f64 = 1000.0 / 60.0;
 /// Where text that is not an address is looked up.
 const SEARCH: &str = "https://duckduckgo.com/?q=";
 
-/// A web page as a browser view shows it: its address and what the web
-/// view last reported.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// A web page as a browser view shows it: its address, what the web view
+/// last reported and the zoom the user gave it.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Page {
 	/// The address shown: what the page reports, else what was asked for
 	/// (empty: a blank page).
@@ -115,6 +115,25 @@ pub struct Page {
 	/// [`Document::set_web_profile`](stencil_ui::Document::set_web_profile)).
 	/// A web view already made keeps the store it was made with.
 	pub profile: Option<String>,
+	/// The zoom the user gave the page (1: none), on top of any the app
+	/// applies; the app sets the product
+	/// ([`Document::set_web_page_zoom`](stencil_ui::Document::set_web_page_zoom)).
+	pub zoom:    f32,
+}
+
+impl Default for Page {
+	fn default() -> Self {
+		Self {
+			url:     String::new(),
+			title:   String::new(),
+			loading: None,
+			back:    false,
+			forward: false,
+			error:   None,
+			profile: None,
+			zoom:    1.0,
+		}
+	}
 }
 
 impl Page {
@@ -123,12 +142,13 @@ impl Page {
 		Self { loading: (!url.is_empty()).then_some(0.0), url, ..Self::default() }
 	}
 
-	/// Points the page at `url`: loading it, history and profile kept.
+	/// Points the page at `url`: loading it, history, profile and zoom kept.
 	pub fn navigate(&mut self, url: &str) {
 		*self = Self {
 			back: self.back,
 			forward: self.forward,
 			profile: self.profile.take(),
+			zoom: self.zoom,
 			..Self::new(url.to_owned())
 		};
 	}

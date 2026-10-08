@@ -10,7 +10,9 @@
 //! focus unless its address field holds it; clicking the page focuses the
 //! block; ⌘L focuses the address field; a page asking for a new window gets
 //! a browser block beside. The page zooms with the font size (⌘+ ⌘−) as
-//! everything in panes does ([`super::zoom`]), a browser's page zoom.
+//! everything in panes does ([`super::zoom`]), a browser's page zoom, times
+//! its own: a pinch over the page zooms it alone, kept with the block's page
+//! ([`super::zoom::magnify_page`]).
 //!
 //! The `browser` world commands open blocks and focus the address field;
 //! what a web view would report is the scenario's `webview` (`webview
@@ -19,13 +21,13 @@
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_kit::browser::target;
 use stencil_kit::browser::{BrowserHost, BrowserMut, BrowserView, Page, address};
-use stencil_ui::{NodeId, Ui, WebEvent};
+use stencil_ui::{Event, EventKind, NodeId, Ui, WebEvent};
 use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
 use super::{Tern, commands::Command};
-use crate::settings::LinkTarget;
+use crate::{session::Pane, settings::LinkTarget};
 
 /// Settle time after a `browser` world command (ms).
 #[cfg(not(target_arch = "wasm32"))]
@@ -122,6 +124,9 @@ pub(super) fn navigating(id: u64, url: &str) {
 pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, page: Page) -> BrowserView {
 	let view = BrowserView::mount(ui, body, id, page);
 	ui.set_attr(view.field(), "title", Command::FocusAddress.title());
+	ui.on(view.page(), EventKind::Magnify, move |app: &mut Tern, ev: &mut Event| {
+		super::zoom::magnify_page(app, id, ev);
+	});
 	view
 }
 
@@ -218,13 +223,13 @@ const fn git_covers(_app: &Tern) -> bool {
 /// interactive outputs) hides while an overlay covers the stage. Keyboard
 /// focus goes to the focused browser block's page unless its address field
 /// holds it, else back to the document. Browser pages zoom by the font
-/// size's `--tn-zoom`.
+/// size's `--tn-zoom` times the block's own page zoom.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("browser_sync").entered();
 	let covered = covered(app);
 	let focus = app.session.focus_id();
 	let zoom = super::zoom::factor(app);
-	let Tern { ui, stage, .. } = app;
+	let Tern { ui, stage, session, .. } = app;
 	let root = stage.root();
 	for i in 0..ui.web_slots().len() {
 		let page = ui.web_slots()[i].node;
@@ -235,7 +240,8 @@ pub fn sync(app: &mut Tern) {
 	for (id, view) in stage.webs() {
 		let want = !covered && focus == Some(id) && ui.focused() != Some(view.field());
 		ui.web_focus(view.page(), want);
-		ui.set_web_page_zoom(view.page(), zoom);
+		let own = session.pane(id).and_then(Pane::page).map_or(1.0, |page| page.zoom);
+		ui.set_web_page_zoom(view.page(), zoom * own);
 	}
 	// File blocks showing a PDF, video or audio in the platform's reader:
 	// keys go to the page while the block has focus and no field of the
@@ -305,5 +311,26 @@ mod tests {
 		assert_eq!(after, super::super::zoom::factor(&app), "as the window's chrome");
 		Command::FontReset.run(&mut app);
 		assert_eq!(zoom(&mut app), 1.0, "⌘0 sets it back");
+	}
+
+	#[test]
+	fn a_pinched_page_zooms_alone_on_top_of_the_font_size() {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		let id = app.session.new_browser_tab("https://example.com/");
+		app.render();
+		let zoom = |app: &mut Tern| {
+			sync(app);
+			let page = app.stage.web(id).expect("the block's view").page();
+			app.ui.web_slot(page).expect("its web view").page_zoom
+		};
+		let factor = super::super::zoom::factor;
+		let font = app.session.settings.font_size;
+		assert!(app.session.set_page_zoom(id, 1.5));
+		assert_eq!(zoom(&mut app), factor(&app) * 1.5, "the page zooms");
+		assert_eq!(app.session.settings.font_size, font, "the window does not");
+		Command::FontUp.run(&mut app);
+		assert!(app.session.settings.font_size > font);
+		assert_eq!(zoom(&mut app), factor(&app) * 1.5, "⌘+ still zooms it with the window");
 	}
 }

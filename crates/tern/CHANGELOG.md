@@ -20,6 +20,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Pinching over a browser block's page zooms just that page instead of all of Tern, and the block keeps its zoom after a restart
 - Plugins: `tern.d.luau` loads in luau-lsp again instead of leaving every `tern` member unknown
 - Windows: plugins and Carly running commands, and installing a plugin from git, no longer open a console window or Windows Terminal tab per command
 - Scrolling through long native command output, such as `ls -l` in a big folder, no longer jumps back and forth and flickers

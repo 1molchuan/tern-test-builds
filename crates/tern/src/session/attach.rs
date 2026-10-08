@@ -244,6 +244,10 @@ pub struct SavedPane {
 	/// older structures name none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) profile:  Option<String>,
+	/// A browser block's page zoom over the font size's (`None`: 1; older
+	/// structures have none).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) zoom:     Option<f32>,
 	/// A file block's file and view (`None`: not a file block; older
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -942,6 +946,7 @@ impl Session {
 					command:  p.command.clone(),
 					browser:  p.page().map(|w| w.url.clone()),
 					profile:  p.page().and_then(|w| w.profile.clone()),
+					zoom:     p.page().map(|w| w.zoom).filter(|&zoom| zoom != 1.0),
 					file:     p.file().map(super::file::FileBlock::saved),
 					procs:    p.procs().copied(),
 					git:      p.git().cloned(),
@@ -1051,10 +1056,12 @@ impl Session {
 					let mut pane = old.swap_remove(at);
 					// Another window's browser block went elsewhere: this one
 					// follows.
-					if let (Some(web), Some(url)) = (pane.page_mut(), browser)
-						&& web.url != url
-					{
-						*web = Page { profile: saved.profile, ..Page::new(url) };
+					if let (Some(web), Some(url)) = (pane.page_mut(), browser) {
+						if web.url != url {
+							*web = Page { profile: saved.profile, ..Page::new(url) };
+						}
+						// Or pinched its page.
+						web.zoom = saved.zoom.unwrap_or(1.0);
 					}
 					// Another window's file block now shows another file.
 					if let (Some(block), Some(file)) = (pane.file_mut(), file) {
@@ -1102,7 +1109,9 @@ impl Session {
 					pane
 				},
 				(None, Some(url), ..) => {
-					Pane::browser(id, saved.cwd, Page { profile: saved.profile, ..Page::new(url) })
+					let zoom = saved.zoom.unwrap_or(1.0);
+					let page = Page { profile: saved.profile, zoom, ..Page::new(url) };
+					Pane::browser(id, saved.cwd, page)
 				},
 				(None, None, Some(file), ..) => {
 					Pane::file_block(id, super::file::FileBlock::restore(host, &file))
@@ -1911,14 +1920,18 @@ mod tests {
 		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
 		let shell = s.focus_id().expect("the first tab has a pane");
 		let web = s.new_browser("https://example.com/");
+		assert!(s.set_page_zoom(web, 1.5), "a pinch zoomed the page");
 		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
 		let back: Structure = serde_json::from_str(&json).expect("structure parses");
-		let kinds: Vec<(u64, Option<&str>)> = back
+		let kinds: Vec<(u64, Option<&str>, Option<f32>)> = back
 			.panes
 			.iter()
-			.map(|p| (p.id, p.browser.as_deref()))
+			.map(|p| (p.id, p.browser.as_deref(), p.zoom))
 			.collect();
-		assert_eq!(kinds, [(native(shell), None), (native(web), Some("https://example.com/"))]);
+		assert_eq!(kinds, [
+			(native(shell), None, None),
+			(native(web), Some("https://example.com/"), Some(1.5))
+		]);
 		// A terminal pane writes no browser field, so structures without
 		// browser blocks read the same everywhere.
 		let old = r#"{"id":1,"cwd":"/tmp","command":null}"#;
