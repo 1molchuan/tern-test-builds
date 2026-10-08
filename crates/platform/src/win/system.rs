@@ -8,7 +8,9 @@
 //! Screen points are a monitor's virtual-screen pixels divided by its
 //! scale (its effective DPI / 96), with the primary monitor's top-left at
 //! the origin: every point of a display lies in its frame, but displays of
-//! different scales may leave gaps or overlap in point space.
+//! different scales may leave gaps or overlap in point space. Window frames
+//! (`Window::frame`, `Window::set_frame`, `WindowOptions::position`) are in
+//! the same space, at the scale of the display under the window.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -35,11 +37,12 @@ use windows_sys::{
 			SystemInformation::GetTickCount,
 		},
 		UI::{
-			HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+			HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
 			Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
 			WindowsAndMessaging::{
-				GetCursorPos, MONITORINFOF_PRIMARY, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND,
-				WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+				GetCursorPos, GetWindowRect, MONITORINFOF_PRIMARY, PBT_APMRESUMEAUTOMATIC,
+				PBT_APMSUSPEND, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WTS_SESSION_LOCK,
+				WTS_SESSION_UNLOCK,
 			},
 		},
 	},
@@ -47,6 +50,7 @@ use windows_sys::{
 };
 
 use super::{
+	accessory,
 	menu::rgb,
 	window::{Shared, user_dword},
 };
@@ -171,7 +175,8 @@ pub fn accent_color() -> Option<Rgba> {
 	(status >= 0).then(|| Rgb8::from_u32(color).into())
 }
 
-/// The connected displays in screen points.
+/// The connected displays in screen points, the primary one first (as on
+/// macOS).
 pub fn displays() -> Vec<Display> {
 	/// Appends the display of `monitor` to the `Vec<Display>` at `data`.
 	unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
@@ -187,6 +192,7 @@ pub fn displays() -> Vec<Display> {
 	unsafe {
 		EnumDisplayMonitors(ptr::null_mut(), ptr::null(), Some(each), (&raw mut found) as LPARAM)
 	};
+	found.sort_by_key(|display| !display.primary);
 	found
 }
 
@@ -246,10 +252,38 @@ fn monitor_scale(monitor: HMONITOR) -> f64 {
 
 /// A virtual-screen pixel rect in points at `scale`.
 fn points(rect: RECT, scale: f64) -> Rect {
-	Rect {
-		x:      f64::from(rect.left) / scale,
-		y:      f64::from(rect.top) / scale,
-		width:  f64::from(rect.right - rect.left) / scale,
-		height: f64::from(rect.bottom - rect.top) / scale,
+	accessory::to_points(rect.left, rect.top, rect.right, rect.bottom, scale)
+}
+
+/// The frame of window `hwnd` in screen points: its pixels divided by its
+/// scale, which is the scale of the monitor showing most of it.
+pub fn window_frame(hwnd: HWND) -> Rect {
+	let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+	// SAFETY: `rect` is writable; plain queries of the window.
+	let dpi = unsafe {
+		GetWindowRect(hwnd, &mut rect);
+		GetDpiForWindow(hwnd)
+	};
+	points(rect, f64::from(dpi.max(1)) / BASE_DPI)
+}
+
+/// Moves and resizes window `hwnd` to `frame` (screen points) in pixels at
+/// the scale of the display under it ([`accessory::to_pixels`]). Arriving
+/// on a monitor of another scale, the window took the system's suggested
+/// rect (`WM_DPICHANGED`, sized for the old scale), so it is placed again.
+pub fn set_window_frame(hwnd: HWND, frame: Rect) {
+	let [x, y, width, height] = accessory::to_pixels(frame, &displays());
+	let place = || {
+		// SAFETY: positioning a window of this thread.
+		unsafe {
+			SetWindowPos(hwnd, ptr::null_mut(), x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE)
+		};
+	};
+	// SAFETY: plain query of the window.
+	let dpi = unsafe { GetDpiForWindow(hwnd) };
+	place();
+	// SAFETY: as above.
+	if unsafe { GetDpiForWindow(hwnd) } != dpi {
+		place();
 	}
 }

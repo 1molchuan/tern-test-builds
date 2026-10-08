@@ -19,7 +19,11 @@
 //! while the app is active and a window asks. Sharing goes through
 //! `NSSharingServicePicker` (popover and standard Share menu row); URL
 //! schemes and file types register with Launch Services, through a
-//! generated launcher bundle for unbundled binaries.
+//! generated launcher bundle for unbundled binaries. A listen-only
+//! `CGEventTap` reports key downs and scrolls anywhere (the global input
+//! monitor); privacy permissions are read and asked for through
+//! `AXIsProcessTrusted` and Quartz's access checks; sounds play through
+//! `AVAudioPlayer`; the main app's login item is `SMAppService.mainApp`.
 //!
 //! Input: the mouse and trackpad are [`Pointer::MOUSE`](crate::Pointer::MOUSE)
 //! (trackpad clicks and two-finger scrolls, with finger and momentum
@@ -43,17 +47,20 @@ mod cursor;
 mod dialog;
 mod dock;
 mod drag;
+mod global_input;
 mod host;
 mod input;
 mod keyboard;
 mod keys;
 mod menu;
 mod notify;
+pub mod permission;
 pub mod secrets;
 mod secure_input;
 mod share;
 mod shell;
 mod shortcuts;
+mod sound;
 pub mod spelling;
 mod system;
 mod view;

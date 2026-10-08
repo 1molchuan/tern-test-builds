@@ -1,9 +1,11 @@
 //! [`System`]: a document's system integration beyond its window (Electron's
 //! `dialog`, `shell`, `Notification`, `clipboard` writes, `app.dock` /
 //! taskbar state, `app.addRecentDocument`, `globalShortcut`,
-//! `powerSaveBlocker`, `screen`, the accent color, `ShareMenu` and
-//! `app.setAsDefaultProtocolClient`), kept by the app and pushed to the host
-//! by the drivers; [`SystemEvent`]s are what comes back
+//! `powerSaveBlocker`, `screen`, the accent color, `ShareMenu`,
+//! `app.setAsDefaultProtocolClient`, `systemPreferences`' privacy access
+//! checks and `app.setLoginItemSettings`, plus a global input monitor and
+//! sound playback), kept by the app and pushed to the host by the drivers;
+//! [`SystemEvent`]s are what comes back
 //! ([`Doc::system_event`](crate::Doc::system_event)).
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -19,8 +21,9 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use stencil_platform::{
 	self as platform, Accelerator, Associations, ClipboardData, Contents, DialogId, DialogResult,
-	Display, HapticCapability, HapticFeedback, HapticOutcome, Host, HostError, KeepAwake,
-	MessageBox, Notification, OpenDialog, PowerEvent, Progress, Rect, SaveDialog, ShareData,
+	Display, GlobalInput, HapticCapability, HapticFeedback, HapticOutcome, Host, HostError,
+	KeepAwake, MessageBox, Notification, OpenDialog, Permission, PowerEvent, Progress, Rect,
+	SaveDialog, ShareData, Sound,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -29,6 +32,10 @@ use crate::scenario::DialogAnswer;
 /// How many requests the `system` control command's `log` keeps.
 #[cfg(not(target_arch = "wasm32"))]
 const LOG_LEN: usize = 256;
+
+/// Seconds between re-reads of the permissions while one asked for is not
+/// granted yet.
+const PERMISSION_POLL: f64 = 2.0;
 
 /// The URL schemes and file types [`System::register_associations`]
 /// registers.
@@ -110,6 +117,10 @@ pub enum Call {
 	RegisterAssociations,
 	/// [`System::unregister_associations`].
 	UnregisterAssociations,
+	/// [`System::open_permission_settings`] of this permission.
+	PermissionSettings(Permission),
+	/// [`System::play_sound`] under this key.
+	PlaySound(&'static str),
 }
 
 /// What the system tells a document
@@ -117,7 +128,8 @@ pub enum Call {
 ///
 /// Delivered on every driver: headless through the scenario's `dialog`,
 /// `notification-click`, `open-files`, `open-url`, `second-instance`,
-/// `global-shortcut`, `power`, `share-finish` and `haptic-reply` commands.
+/// `global-shortcut`, `global-input`, `power`, `share-finish` and
+/// `haptic-reply` commands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SystemEvent {
 	/// A haptic request was submitted, refused, or answered by a headless
@@ -164,6 +176,9 @@ pub enum SystemEvent {
 	/// A global shortcut [`System::register_global_shortcut`] registered was
 	/// pressed.
 	GlobalShortcut(Accelerator),
+	/// The user typed or scrolled anywhere on the system while the global
+	/// input monitor was on ([`System::set_input_monitor`]).
+	GlobalInput(GlobalInput),
 	/// The system slept, woke, locked or unlocked.
 	Power(PowerEvent),
 	/// The system accent color changed ([`System::accent_color`] has it
@@ -244,6 +259,14 @@ enum Request {
 	Share(ShareData, Rect),
 	/// A blocking URL-scheme / file-type call.
 	Associations(AssocJob),
+	/// Show the system's prompt for a permission.
+	PermissionPrompt(Permission),
+	/// Open a permission's pane of the system settings.
+	PermissionSettings(Permission),
+	/// Play a sound under a key.
+	PlaySound(&'static str, Sound),
+	/// Stop what plays under a key.
+	StopSound(&'static str),
 }
 
 /// A URL-scheme / file-type call; blocking, so windows run it on a worker
@@ -307,30 +330,34 @@ impl AssocJob {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct State {
 	/// Dock / taskbar badge.
-	badge:        Option<String>,
+	badge:         Option<String>,
 	/// Dock / taskbar progress.
-	progress:     Progress,
+	progress:      Progress,
 	/// Window title (`None`: the window options' title, never set).
-	title:        Option<String>,
+	title:         Option<String>,
 	/// Unsaved changes (the close button's dot).
-	edited:       bool,
+	edited:        bool,
 	/// The file the window represents (title-bar proxy icon).
-	represented:  Option<PathBuf>,
+	represented:   Option<PathBuf>,
 	/// What is kept awake.
-	sleep:        Option<KeepAwake>,
+	sleep:         Option<KeepAwake>,
 	/// Registered global shortcuts, in registration order.
-	shortcuts:    Vec<Accelerator>,
+	shortcuts:     Vec<Accelerator>,
 	/// Keystrokes hidden from other processes (effective: the window is
 	/// focused and the app or a focused password field wants it).
-	secure_input: bool,
+	secure_input:  bool,
+	/// The global input monitor is on.
+	input_monitor: bool,
 }
 
 /// A document's system integration beyond its window.
 ///
 /// Dialogs, shell calls, notifications, clipboard writes, Dock / taskbar
 /// and window state, recent documents, global shortcuts, sleep prevention,
-/// secure keyboard entry, the system share UI and URL-scheme / file-type
-/// registration, plus cached accent color and display snapshots.
+/// secure keyboard entry, the system share UI, URL-scheme / file-type
+/// registration, the global input monitor, privacy permissions (cached
+/// answers, prompts, their settings panes), sounds and launching at login,
+/// plus cached accent color and display snapshots.
 ///
 /// The app owns one (returned by [`Doc::system`](crate::Doc::system)) and
 /// calls it from any handler, without a [`Host`]: drivers push requests to
@@ -338,15 +365,21 @@ struct State {
 /// [`System::set_badge`] only when the state changed), and the answers
 /// arrive at [`Doc::system_event`](crate::Doc::system_event): dialog results
 /// under the id the call returned, share outcomes, registration results,
-/// and the failures of shell calls, notifications, shares, registrations and
-/// global shortcuts as [`SystemEvent::Failed`].
+/// global input, and the failures of shell calls, notifications, shares,
+/// registrations, global shortcuts, sounds, permission settings and the
+/// login item as [`SystemEvent::Failed`]. Windows read the permissions and
+/// the login item when they attach, when they gain focus and, while a
+/// permission asked for is not granted, every 2 s.
 ///
 /// Headless sessions record every request (the `system` control command)
 /// and answer them through scenario commands (`dialog open /a`, `dialog
-/// button 1`, `notification-click ID`, `share-finish`, `haptic-reply`, …).
-/// Haptics wait for an explicit simulated reply (including unsupported and
-/// failed); other requests are accepted and registration only flips recorded
-/// state. The system and physical feedback hardware are never touched.
+/// button 1`, `notification-click ID`, `share-finish`, `haptic-reply`,
+/// `global-input key`, `permission accessibility on`, …). Haptics wait for
+/// an explicit simulated reply (including unsupported and failed); other
+/// requests are accepted, registration and the login item only flip
+/// recorded state, sounds are only logged, and permissions answer `None`
+/// until a `permission` command sets them. The system and physical feedback
+/// hardware are never touched.
 /// Clipboard, idle-time and cursor-position reads stay
 /// [`Host`](stencil_platform::Host) queries.
 #[derive(Debug, Default)]
@@ -396,6 +429,14 @@ pub struct System {
 	/// The document asked to open or close its devtools
 	/// ([`System::toggle_devtools`]).
 	devtools:          bool,
+	/// The privacy permissions' answers ([`System::permission`]), in
+	/// [`Permission::ALL`] order.
+	permissions:       [Option<bool>; 2],
+	/// The permissions asked for (prompt or settings pane) and not granted
+	/// yet, in [`Permission::ALL`] order.
+	awaiting:          [bool; 2],
+	/// Host time of the next permission re-read while one is awaited.
+	next_poll:         f64,
 	/// Results of calls running on worker threads.
 	#[cfg(not(target_arch = "wasm32"))]
 	inbox:             Arc<Mutex<Vec<SystemEvent>>>,
@@ -461,8 +502,8 @@ impl System {
 	/// runtime's ⌥⌘I / F12 does, for an app whose own keymap binds the
 	/// toggle ([`Doc::devtools_shortcut`](crate::Doc::devtools_shortcut)).
 	/// Headless, it opens the companion `devtools` as the scenario's
-	/// `devtools` does; windows that cannot open a second window (Windows,
-	/// iOS) log why.
+	/// `devtools` does; windows without a devtools window (Windows, iOS) log
+	/// why.
 	pub fn toggle_devtools(&mut self) {
 		#[cfg(not(target_arch = "wasm32"))]
 		self.record(json!({ "op": "devtools" }));
@@ -753,6 +794,96 @@ impl System {
 		self.dirty |= self.want.shortcuts.len() != before;
 	}
 
+	/// Turns the global input monitor on or off: while on, every key down
+	/// and scroll anywhere on the system arrives as
+	/// [`SystemEvent::GlobalInput`], without the key's identity. macOS needs
+	/// Input Monitoring ([`Permission::InputMonitoring`]): without it
+	/// nothing arrives (the host retries quietly while on); other platforms
+	/// never deliver any.
+	pub fn set_input_monitor(&mut self, on: bool) {
+		self.set(|s| &mut s.input_monitor, on);
+	}
+
+	/// Whether the app turned the global input monitor on.
+	pub const fn input_monitor(&self) -> bool {
+		self.want.input_monitor
+	}
+
+	/// Whether the app holds `permission` (cached; see [`System`] for when
+	/// windows re-read it); `None` where the platform has no such gate, and
+	/// headless until the `permission` command answers.
+	pub const fn permission(&self, permission: Permission) -> Option<bool> {
+		self.permissions[slot(permission)]
+	}
+
+	/// Asks the user for `permission` with the system's prompt (macOS shows
+	/// it once per permission until answered in System Settings); the
+	/// answer shows in [`System::permission`] once granted.
+	pub fn request_permission(&mut self, permission: Permission) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "request-permission", "permission": permission.name() }));
+		self.awaiting[slot(permission)] = true;
+		self.queue.push(Request::PermissionPrompt(permission));
+	}
+
+	/// Opens `permission`'s pane of the system settings (macOS Privacy &
+	/// Security), where the user grants it; the answer shows in
+	/// [`System::permission`] once granted, a failure (no such pane off
+	/// macOS) arrives as [`SystemEvent::Failed`].
+	pub fn open_permission_settings(&mut self, permission: Permission) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "open-permission-settings", "permission": permission.name() }));
+		self.awaiting[slot(permission)] = true;
+		self.queue.push(Request::PermissionSettings(permission));
+	}
+
+	/// Plays `sound` under `key`, replacing whatever plays under it; a
+	/// failure (undecodable audio, no sound off macOS) arrives as
+	/// [`SystemEvent::Failed`].
+	pub fn play_sound(&mut self, key: &'static str, sound: Sound) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({
+			"op": "play-sound", "key": key, "bytes": sound.data.len(),
+			"volume": sound.clamped_volume(), "looped": sound.looped,
+		}));
+		self.queue.push(Request::PlaySound(key, sound));
+	}
+
+	/// Stops what plays under `key`.
+	pub fn stop_sound(&mut self, key: &'static str) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "stop-sound", "key": key }));
+		self.queue.push(Request::StopSound(key));
+	}
+
+	/// Re-reads the permissions (windows: at attach and when the window
+	/// gains focus); granted permissions are no longer awaited.
+	pub(crate) fn refresh(&mut self) {
+		for permission in Permission::ALL {
+			let granted = platform::permission(permission);
+			self.permissions[slot(permission)] = granted;
+			if granted != Some(false) {
+				self.awaiting[slot(permission)] = false;
+			}
+		}
+	}
+
+	/// Re-reads the permissions every [`PERMISSION_POLL`] seconds while one
+	/// asked for is not granted, asking `host` for a frame by the next read.
+	fn poll_permissions(&mut self, host: &mut Host) {
+		if !self.awaiting.contains(&true) {
+			return;
+		}
+		let now = host.now();
+		if now >= self.next_poll {
+			self.refresh();
+			self.next_poll = now + PERMISSION_POLL;
+		}
+		if self.awaiting.contains(&true) {
+			host.request_frame_after(self.next_poll - now);
+		}
+	}
+
 	/// The system accent color when the window attached or it last
 	/// changed; `None` headless and where the platform has none.
 	pub const fn accent_color(&self) -> Option<stencil_color::Rgba> {
@@ -776,6 +907,7 @@ impl System {
 		self.accent = host.accent_color();
 		self.displays = host.displays();
 		self.haptic_capability = host.haptic_capability();
+		self.refresh();
 	}
 
 	/// Pushes queued requests and changed state to `host`; failures and
@@ -808,7 +940,9 @@ impl System {
 						| Call::RegisterShortcut(_)
 						| Call::Share(_)
 						| Call::RegisterAssociations
-						| Call::UnregisterAssociations => Ok(()),
+						| Call::UnregisterAssociations
+						| Call::PermissionSettings(_)
+						| Call::PlaySound(_) => Ok(()),
 					};
 					if let Err(error) = result {
 						tracing::warn!(call = call_kind(&call), %error, "the host failed a shell call");
@@ -878,11 +1012,44 @@ impl System {
 					tracing::debug!("system request: clear recent documents");
 					host.clear_recent_documents();
 				},
+				Request::PermissionPrompt(permission) => {
+					tracing::debug!(permission = permission.name(), "system request: permission prompt");
+					platform::request_permission(permission);
+				},
+				Request::PermissionSettings(permission) => {
+					tracing::debug!(
+						permission = permission.name(),
+						"system request: permission settings"
+					);
+					let opened = permission
+						.settings_url()
+						.ok_or(HostError::Unsupported)
+						.and_then(|url| host.open_url(url));
+					if let Err(error) = opened {
+						tracing::warn!(%error, "cannot open the permission's settings");
+						let call = Call::PermissionSettings(permission);
+						self.events.push(SystemEvent::Failed { call, error });
+					}
+				},
+				Request::PlaySound(key, sound) => {
+					tracing::trace!(key, "system request: play sound");
+					if let Err(error) = host.play_sound(key, sound) {
+						tracing::warn!(key, %error, "the host failed to play a sound");
+						self
+							.events
+							.push(SystemEvent::Failed { call: Call::PlaySound(key), error });
+					}
+				},
+				Request::StopSound(key) => {
+					tracing::trace!(key, "system request: stop sound");
+					host.stop_sound(key);
+				},
 			}
 		}
 		if std::mem::take(&mut self.dirty) {
 			self.push_state(host);
 		}
+		self.poll_permissions(host);
 	}
 
 	/// Runs `job` on a worker thread that hands its result to the document
@@ -940,6 +1107,9 @@ impl System {
 		}
 		if want.secure_input != pushed.secure_input {
 			host.set_secure_input(want.secure_input);
+		}
+		if want.input_monitor != pushed.input_monitor {
+			host.set_input_monitor(want.input_monitor);
 		}
 		for &gone in &pushed.shortcuts {
 			if !want.shortcuts.contains(&gone) {
@@ -1039,6 +1209,14 @@ impl System {
 			self.pushed.clone_from(&self.want);
 		}
 		copied
+	}
+
+	/// Headless: the `permission` command's answer for `permission`.
+	pub(crate) const fn answer_permission(&mut self, permission: Permission, granted: bool) {
+		self.permissions[slot(permission)] = Some(granted);
+		if granted {
+			self.awaiting[slot(permission)] = false;
+		}
 	}
 
 	/// Headless: answers one pending haptic, oldest first unless `id` is given.
@@ -1154,6 +1332,11 @@ impl System {
 				KeepAwake::Display => "display",
 			}),
 			"secure_input": want.secure_input,
+			"inputMonitor": want.input_monitor,
+			"permissions": Permission::ALL
+				.into_iter()
+				.map(|p| (p.name().to_owned(), json!(self.permission(p))))
+				.collect::<serde_json::Map<_, _>>(),
 			"accent": self.accent.map(|color| color.to_rgba8().to_string()),
 			"displays": self.displays.iter().map(display_json).collect::<Vec<_>>(),
 			"share": share,
@@ -1179,6 +1362,15 @@ fn haptic_result_json(result: &Result<HapticOutcome, HostError>) -> Value {
 		Ok(HapticOutcome::Submitted) => json!({ "status": "submitted" }),
 		Err(HostError::Unsupported) => json!({ "status": "unsupported" }),
 		Err(HostError::Failed(message)) => json!({ "status": "failed", "message": message }),
+	}
+}
+
+/// The index of `permission` in [`Permission::ALL`] (and the arrays of
+/// [`System`] that follow it).
+const fn slot(permission: Permission) -> usize {
+	match permission {
+		Permission::Accessibility => 0,
+		Permission::InputMonitoring => 1,
 	}
 }
 
@@ -1331,6 +1523,8 @@ const fn call_kind(call: &Call) -> &'static str {
 		Call::Share(_) => "share",
 		Call::RegisterAssociations => "register_associations",
 		Call::UnregisterAssociations => "unregister_associations",
+		Call::PermissionSettings(_) => "permission_settings",
+		Call::PlaySound(_) => "play_sound",
 	}
 }
 
@@ -1353,6 +1547,10 @@ fn call_json(call: &Call) -> Value {
 		},
 		Call::RegisterAssociations => json!({ "op": "register-associations" }),
 		Call::UnregisterAssociations => json!({ "op": "unregister-associations" }),
+		Call::PermissionSettings(permission) => {
+			json!({ "op": "open-permission-settings", "permission": permission.name() })
+		},
+		Call::PlaySound(key) => json!({ "op": "play-sound", "key": key }),
 	}
 }
 

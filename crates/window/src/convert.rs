@@ -326,6 +326,7 @@ pub fn system_event(event: Event) -> Result<SystemEvent, Event> {
 		Event::OpenUrl(url) => SystemEvent::OpenUrl(url),
 		Event::SecondInstance { args, cwd } => SystemEvent::SecondInstance { args, cwd },
 		Event::GlobalShortcut(accelerator) => SystemEvent::GlobalShortcut(accelerator),
+		Event::GlobalInput(input) => SystemEvent::GlobalInput(input),
 		Event::Power(power) => SystemEvent::Power(power),
 		Event::AccentColor(color) => SystemEvent::AccentColor(color),
 		Event::DisplaysChanged => SystemEvent::DisplaysChanged,
@@ -466,6 +467,7 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		| Event::OpenUrl(_)
 		| Event::SecondInstance { .. }
 		| Event::GlobalShortcut(_)
+		| Event::GlobalInput(_)
 		| Event::Power(_)
 		| Event::AccentColor(_)
 		| Event::DisplaysChanged

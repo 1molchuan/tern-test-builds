@@ -21,7 +21,7 @@ use super::{
 	x11,
 };
 use crate::{
-	App, ClipboardData, DragData, DragOps, DropOp, Event, Image, Point, WindowOptions,
+	App, ClipboardData, DragData, DragOps, DropOp, Event, GlobalInput, Image, Point, WindowOptions,
 	conventions::Held,
 };
 
@@ -332,11 +332,32 @@ impl Server {
 	}
 
 	/// The pointer's position on the screen in points, where the server
-	/// tells.
-	pub fn cursor_position(&self) -> Option<Point> {
+	/// tells: always on X11; on Wayland only while it is over (or a press
+	/// holds it on) one of the windows whose place is known, layer surfaces.
+	pub fn cursor_position(&self, shared: &Shared) -> Option<Point> {
 		match self {
-			Self::Wayland(_) => None,
+			Self::Wayland(_) => {
+				let seat = &shared.seat;
+				let win = seat.pointer_focus.get().and_then(|id| shared.window(id))?;
+				let origin = win.wayland()?.screen_origin()?;
+				let pos = seat.pointer_pos.get();
+				Some(Point { x: origin.x + pos.x, y: origin.y + pos.y })
+			},
 			Self::X11(x) => x.cursor_position(),
+		}
+	}
+
+	/// Starts (`on`) or stops listening for input anywhere on the display:
+	/// X11's raw `XInput` 2 events on the root window; Wayland gives
+	/// clients no such thing.
+	fn monitor_input(&self, on: bool) {
+		match self {
+			Self::Wayland(_) => {
+				if on {
+					tracing::debug!("no global input on Wayland: the monitor stays silent");
+				}
+			},
+			Self::X11(x) => x.monitor_input(on),
 		}
 	}
 
@@ -383,6 +404,8 @@ pub struct Shared {
 	/// The descriptors the loop polls: the server's connection, the waker,
 	/// then the web engine's (kept between turns).
 	fds:            RefCell<Vec<libc::pollfd>>,
+	/// Windows that turned the global input monitor on, in that order.
+	monitoring:     RefCell<Vec<u64>>,
 }
 
 impl Shared {
@@ -404,7 +427,41 @@ impl Shared {
 			quitting: Cell::new(false),
 			glib: Cell::new(None),
 			fds: RefCell::new(Vec::new()),
+			monitoring: RefCell::new(Vec::new()),
 		})
+	}
+
+	/// Turns the global input monitor on or off for window `id`; the server
+	/// listens while any window wants it.
+	pub fn set_input_monitor(&self, id: u64, on: bool) {
+		let mut monitoring = self.monitoring.borrow_mut();
+		let was = !monitoring.is_empty();
+		match (on, monitoring.iter().position(|&other| other == id)) {
+			(true, None) => monitoring.push(id),
+			(false, Some(at)) => {
+				monitoring.remove(at);
+			},
+			_ => return,
+		}
+		let now = !monitoring.is_empty();
+		drop(monitoring);
+		if was != now {
+			self.server.monitor_input(now);
+		}
+	}
+
+	/// Delivers `input` to every window that wanted it when it arrived and
+	/// still does at its turn: a window handling it may turn its monitor off
+	/// or close, which must neither make another window miss it nor reach
+	/// one that left.
+	pub fn global_input(&self, input: GlobalInput) {
+		let owners = self.monitoring.borrow().clone();
+		for id in owners {
+			let wanted = self.monitoring.borrow().contains(&id);
+			if wanted && let Some(win) = self.window(id) {
+				win.dispatch(Event::GlobalInput(input));
+			}
+		}
 	}
 
 	/// A fresh window id.

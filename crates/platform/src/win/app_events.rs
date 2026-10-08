@@ -1,6 +1,7 @@
 //! App-level events. A second launch's command line
-//! ([`single_instance`](crate::single_instance)) wakes the window with
-//! [`WM_SECOND_INSTANCE`] and arrives as [`Event::SecondInstance`].
+//! ([`single_instance`](crate::single_instance)) wakes the first open window
+//! with [`WM_SECOND_INSTANCE`] and arrives at the key (or first) window as
+//! [`Event::SecondInstance`].
 //!
 //! Windows has no other source of [`Event::OpenFiles`] or
 //! [`Event::OpenUrl`]: files opened through a file association and URLs of a
@@ -10,11 +11,11 @@
 
 use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::PostMessageW};
 
-use super::window::{Shared, WM_SECOND_INSTANCE};
+use super::window::{self, Shared, WM_SECOND_INSTANCE};
 use crate::{Event, instance};
 
 /// Has forwarded launches (including any that arrived before the window
-/// existed) post [`WM_SECOND_INSTANCE`] to `hwnd`.
+/// existed) post [`WM_SECOND_INSTANCE`] to `hwnd`, the first open window.
 pub fn attach(hwnd: HWND) {
 	// Window handles are process-global; the address travels as an integer.
 	let hwnd = hwnd as isize;
@@ -26,11 +27,13 @@ pub fn attach(hwnd: HWND) {
 }
 
 impl Shared {
-	/// [`WM_SECOND_INSTANCE`]: delivers each forwarded launch as
-	/// [`Event::SecondInstance`].
+	/// [`WM_SECOND_INSTANCE`]: delivers each forwarded launch to the key
+	/// window, else this one, as [`Event::SecondInstance`].
 	pub(super) fn second_instance(&self) {
+		let key = window::key_window();
+		let to = key.as_deref().unwrap_or(self);
 		for launch in instance::take() {
-			self.dispatch(Event::SecondInstance { args: launch.args, cwd: launch.cwd });
+			to.dispatch(Event::SecondInstance { args: launch.args, cwd: launch.cwd });
 		}
 	}
 }

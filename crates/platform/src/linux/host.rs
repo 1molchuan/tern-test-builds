@@ -457,6 +457,43 @@ impl Host {
 	/// No-op: Linux has no Dock.
 	pub const fn set_dock_menu(&mut self, _menu: Option<&Menu>) {}
 
+	/// Lets pointer (and touch) input pass through the window to whatever
+	/// is below it (`on`), or has the window receive it again
+	/// ([`WindowOptions::click_through`] is the initial state): an empty
+	/// input shape on X11 (the SHAPE extension), an empty input region on
+	/// Wayland. It is [`set_input_region`](Self::set_input_region) with no
+	/// rects (`on`) or `None`, and the latest call of the two wins. A repeat
+	/// of the current state is skipped, so the app may call this every
+	/// frame. While it passes the pointer through, a Wayland window hears
+	/// nothing of it (not even [`cursor_position`](Self::cursor_position)),
+	/// so an app that decides from the cursor where to take clicks sets an
+	/// input region there instead; X11 reports the pointer anywhere.
+	pub fn set_click_through(&mut self, on: bool) {
+		self.win.set_click_through(on);
+	}
+
+	/// Sets where the window takes pointer and touch input: only over the
+	/// union of `rects` (view points, the window's top-left origin; no rects:
+	/// nowhere, as [`set_click_through`](Self::set_click_through) on does),
+	/// or over the whole window again (`None`). Elsewhere input passes
+	/// through to whatever is below; a press inside keeps its pointer until
+	/// release (the implicit grab), wherever it moves. Rects round outward
+	/// to whole pixels (X11, at the current scale) or points (Wayland). It
+	/// replaces the click-through state and the other way round: the latest
+	/// call of the two wins. A repeat of the current region is skipped, so
+	/// the app may call this every frame.
+	///
+	/// X11: the window's SHAPE input shape (the whole window without the
+	/// extension). Wayland: the surface's input region, sent with a commit
+	/// once the window is shown, so the window hears the pointer (and
+	/// [`cursor_position`](Self::cursor_position) reports it) wherever it
+	/// takes input. Linux only: macOS and Windows have no per-region pass
+	/// through, so apps there poll the cursor and switch
+	/// [`set_click_through`](Self::set_click_through).
+	pub fn set_input_region(&mut self, rects: Option<&[Rect]>) {
+		self.win.set_input_region(rects);
+	}
+
 	/// No-op: the host runs no tray icon (neither a status notifier item,
 	/// the D-Bus service docks show, nor an `XEmbed` one).
 	pub const fn set_tray(&mut self, _tray: Option<&Tray>) {}
@@ -567,10 +604,49 @@ impl Host {
 		self.win.shared.server.displays()
 	}
 
-	/// The pointer's position on the screen in points: the X server's;
-	/// `None` on Wayland, which hides it outside the window.
+	/// The pointer's position on the screen in points, top-left origin (the
+	/// space of [`displays`](Self::displays) and [`Window::frame`]): the X
+	/// server's anywhere; on Wayland, which hides the pointer outside a
+	/// client's surfaces and where its toplevels are, only while it is over
+	/// (or a press holds it on) a layer-shell window (a
+	/// [`Level::Status`](crate::Level::Status) one where the compositor
+	/// has the layer shell), else `None`.
 	pub fn cursor_position(&self) -> Option<Point> {
-		self.win.shared.server.cursor_position()
+		let shared = &self.win.shared;
+		shared.server.cursor_position(shared)
+	}
+
+	/// Turns the global input monitor on or off for this window: while on,
+	/// every key down and wheel notch anywhere on the display arrives as
+	/// [`Event::GlobalInput`] (without the key's identity; a notch scrolls
+	/// 40 points); closing the window turns it off.
+	///
+	/// X11: the master devices' raw `XInput` 2 key and button presses on the
+	/// root window (touchpads scroll through the wheel buttons the server
+	/// emulates). Wayland lets no client see input to others: nothing ever
+	/// arrives there.
+	pub fn set_input_monitor(&mut self, on: bool) {
+		self.win.shared.set_input_monitor(self.win.id, on);
+	}
+
+	/// Plays `sound` under `key` for this window, replacing what plays under
+	/// it; looped sounds play until [`stop_sound`](Self::stop_sound),
+	/// closing the window stops its sounds. Through `PulseAudio`'s simple API
+	/// (`libpulse-simple.so.0`, loaded at run time; `PipeWire` provides it
+	/// with `pipewire-pulse`), on a stream and thread of its own; a sound
+	/// server that refuses the stream is logged.
+	///
+	/// # Errors
+	/// [`HostError::Unsupported`] without `libpulse-simple`;
+	/// [`HostError::Failed`] when the bytes are not 16-bit PCM WAV or no
+	/// thread can play them.
+	pub fn play_sound(&mut self, key: &'static str, sound: crate::Sound) -> Result<(), HostError> {
+		super::sound::play(self.win.id, key, sound)
+	}
+
+	/// Stops what plays under `key` for this window.
+	pub fn stop_sound(&mut self, key: &'static str) {
+		super::sound::stop(self.win.id, key);
 	}
 
 	/// Keeps the screen from blanking and the system from idling while
@@ -596,7 +672,8 @@ impl Host {
 	/// first [`resized`](crate::App::resized) + [`frame`](crate::App::frame)
 	/// when the server configures the window, then its own frames, events
 	/// and wakes. Where it appears is the compositor's or window manager's
-	/// choice (`position` does not apply).
+	/// choice, unless `position` places it (X11, Wayland layer-shell
+	/// windows); see [`WindowOptions`] for what else applies.
 	pub fn open_window(&mut self, options: WindowOptions, app: impl App) -> Window {
 		let shared = &self.win.shared;
 		Window { win: shared.server.open(shared, &options, Box::new(app)) }
@@ -753,27 +830,52 @@ pub struct Window {
 }
 
 impl Window {
-	/// Shows the window (X11 maps a hidden one; Wayland's are always
-	/// shown): `activate` also asks the server to raise and focus it
-	/// (`xdg_activation`, `_NET_ACTIVE_WINDOW`).
+	/// Shows the window (X11 maps a hidden one; on Wayland a window opened
+	/// hidden or a hidden layer-shell window makes the commit that maps it,
+	/// others are always shown): `activate` also asks the server to raise
+	/// and focus it (`xdg_activation`, `_NET_ACTIVE_WINDOW`).
 	pub fn show(&self, activate: bool) {
 		if self.is_open() {
 			self.win.show(activate);
 		}
 	}
 
-	/// Hides the window: X11 unmaps it; Wayland clients cannot hide their
-	/// windows, so it minimizes there.
+	/// Hides the window: X11 unmaps it, a Wayland layer-shell window
+	/// unmaps (its frames stop until it shows); Wayland clients cannot hide
+	/// their toplevels, so those minimize.
 	pub fn hide(&self) {
 		if self.is_open() {
 			self.win.hide();
 		}
 	}
 
-	/// Whether the window is open and not hidden from view (the
-	/// compositor's `suspended` state; unmapped or minimized on X11).
+	/// Gives the window the keyboard. A
+	/// [`non_activating`](crate::WindowOptions::non_activating) window on
+	/// X11 (which the window manager never focuses) sets the input focus on
+	/// itself, remembering where it was; a Wayland layer-shell window takes
+	/// the keyboard on demand (the compositor focuses it as it is clicked);
+	/// other windows are [`show`](Self::show)n with activation.
+	pub fn make_key(&self) {
+		if self.is_open() {
+			self.win.make_key();
+		}
+	}
+
+	/// Gives the keyboard back after [`make_key`](Self::make_key): the X
+	/// input focus returns to where it was (unless it moved on since), a
+	/// Wayland layer-shell window stops taking the keyboard; for other
+	/// windows the window manager moves focus as the user does.
+	pub fn resign_key(&self) {
+		if self.is_open() {
+			self.win.resign_key();
+		}
+	}
+
+	/// Whether the window is open, was shown and is not hidden from view
+	/// (the compositor's `suspended` state, a hidden layer-shell window;
+	/// unmapped or minimized on X11).
 	pub fn is_visible(&self) -> bool {
-		self.is_open() && !self.win.states.get().suspended
+		self.is_open() && self.win.is_configured() && !self.win.states.get().suspended
 	}
 
 	/// Whether the window is still open.
@@ -781,10 +883,27 @@ impl Window {
 		self.win.is_open()
 	}
 
-	/// The content area in screen points: where the X server has it, at the
-	/// origin on Wayland, which hides where windows are.
+	/// The content area in screen points, top-left origin: where the X
+	/// server has it (where [`set_frame`](Self::set_frame) put it while the
+	/// window manager has not moved it yet); on Wayland where a layer-shell
+	/// window is placed, at the origin for others (Wayland hides where
+	/// toplevels are).
 	pub fn frame(&self) -> Rect {
 		self.win.frame()
+	}
+
+	/// Moves and resizes the window's content area (screen points, top-left
+	/// origin; the size applies as
+	/// [`Host::set_content_size`]'s). X11: the content's top-left corner goes
+	/// where asked (`WM_NORMAL_HINTS` position with static gravity and a
+	/// configure request; the window manager may still constrain it);
+	/// Wayland: a layer-shell window moves through its margins within the
+	/// output it opened on, other windows only resize (clients cannot place
+	/// toplevels).
+	pub fn set_frame(&self, frame: Rect) {
+		if self.is_open() {
+			self.win.set_frame(frame);
+		}
 	}
 
 	/// Schedules a [`frame`](crate::App::frame) of this window's app.

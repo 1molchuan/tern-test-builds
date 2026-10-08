@@ -245,6 +245,21 @@ impl Host {
 		}
 	}
 
+	/// Lets mouse events pass through the window to whatever is below it
+	/// (`on`), or has the window receive them again (macOS
+	/// `ignoresMouseEvents`; [`WindowOptions::click_through`] is the
+	/// initial state). The app decides per frame where it wants the mouse,
+	/// such as only over its drawn shape in a [`Chrome::Bare`] window, and
+	/// calls this as the pointer moves: a repeat of the current state is
+	/// skipped.
+	///
+	/// [`Chrome::Bare`]: crate::Chrome::Bare
+	pub fn set_click_through(&mut self, on: bool) {
+		if self.window.ignoresMouseEvents() != on {
+			self.window.setIgnoresMouseEvents(on);
+		}
+	}
+
 	/// Whether the user is live-resizing the window.
 	pub fn live_resizing(&self) -> bool {
 		self.view.live_resizing()
@@ -268,8 +283,9 @@ impl Host {
 	/// screen, whose titlebar AppKit owns), [`Decorations::Client`] while
 	/// the app draws its own in their place
 	/// ([`Chrome::Client`](crate::Chrome::Client) as opened, or switched to
-	/// it by [`Self::request_decorations`]) and for
-	/// [`Chrome::None`](crate::Chrome::None) windows.
+	/// it by [`Self::request_decorations`]) and for frameless
+	/// ([`Chrome::None`](crate::Chrome::None),
+	/// [`Chrome::Bare`](crate::Chrome::Bare)) windows.
 	pub fn decorations(&self) -> Decorations {
 		self.view.decorations()
 	}
@@ -278,7 +294,8 @@ impl Host {
 	/// ([`Decorations::Server`]) or hides them for the app's own
 	/// ([`Decorations::Client`]), in place of what the window's chrome had
 	/// at open; full screen still shows them.
-	/// [`Chrome::None`](crate::Chrome::None) windows ignore it, as every
+	/// Frameless ([`Chrome::None`](crate::Chrome::None),
+	/// [`Chrome::Bare`](crate::Chrome::Bare)) windows ignore it, as every
 	/// window does a repeat of the current request.
 	pub fn request_decorations(&mut self, decorations: Decorations) {
 		self.view.request_decorations(decorations);
@@ -834,6 +851,34 @@ impl Host {
 		system::prevent_sleep(&self.view, keep);
 	}
 
+	/// Turns the global input monitor on or off for this window: while on,
+	/// every key down and scroll anywhere on the system arrives as
+	/// [`Event::GlobalInput`](crate::Event::GlobalInput) (without the key's
+	/// identity); closing the window turns it off.
+	///
+	/// macOS: a listen-only `CGEventTap` on the login session, which needs
+	/// Input Monitoring ([`Permission::InputMonitoring`](crate::Permission));
+	/// without it nothing arrives and the tap is retried every 5 s while on.
+	pub fn set_input_monitor(&mut self, on: bool) {
+		super::global_input::set(&self.view, on);
+	}
+
+	/// Plays `sound` under `key` for this window, replacing what plays
+	/// under it (`AVAudioPlayer`; looped sounds play until
+	/// [`Host::stop_sound`]); closing the window stops its sounds.
+	///
+	/// # Errors
+	/// [`HostError::Failed`] when the bytes do not decode or playback does
+	/// not start.
+	pub fn play_sound(&mut self, key: &'static str, sound: crate::Sound) -> Result<(), HostError> {
+		super::sound::play(&self.view, key, sound)
+	}
+
+	/// Stops what plays under `key` for this window.
+	pub fn stop_sound(&mut self, key: &'static str) {
+		super::sound::stop(&self.view, key);
+	}
+
 	/// Hides keystrokes from other processes' event taps and global
 	/// monitors while `on` (Secure Keyboard Entry), for this window; `false`
 	/// or closing the window drops its wish.
@@ -1048,9 +1093,42 @@ impl Window {
 		self.window.orderOut(None);
 	}
 
+	/// Makes the window key (it takes typing) without activating the app:
+	/// a [`non_activating`](crate::WindowOptions::non_activating) panel
+	/// takes the keyboard while another app stays active; another window
+	/// becomes key once its app is active.
+	pub fn make_key(&self) {
+		self.window.makeKeyAndOrderFront(None);
+	}
+
+	/// Gives the keyboard back after [`make_key`](Self::make_key): a key
+	/// window orders out and straight back in without becoming key, so the
+	/// active app's window takes typing again (AppKit lets no window resign
+	/// key status directly).
+	pub fn resign_key(&self) {
+		if self.window.isKeyWindow() {
+			self.window.orderOut(None);
+			self.window.orderFrontRegardless();
+		}
+	}
+
 	/// Whether the window is on screen.
 	pub fn is_visible(&self) -> bool {
 		self.window.isVisible()
+	}
+
+	/// Whether the window is still open.
+	pub fn is_open(&self) -> bool {
+		self.view.is_attached()
+	}
+
+	/// Asks the window to close as its close button would: its app may keep
+	/// it open ([`Event::CloseRequested`](crate::Event::CloseRequested)).
+	/// A window without a close button (a bare one) closes the same way.
+	pub fn request_close(&self) {
+		if self.is_open() && !self.view.dispatch(crate::Event::CloseRequested) {
+			self.window.close();
+		}
 	}
 
 	/// The window frame in screen points, top-left origin (the space of

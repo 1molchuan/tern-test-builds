@@ -362,7 +362,7 @@ impl IDropSource_Impl for Source_Impl {
 /// The window's drop target.
 #[implement(IDropTarget)]
 struct Target {
-	/// The window's state (gone once the process exits).
+	/// The window's state (gone once the window closes).
 	shared: Weak<Shared>,
 }
 

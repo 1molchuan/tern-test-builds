@@ -1,7 +1,17 @@
-//! A window's `xdg_toplevel` and what the compositor does for it:
-//! configures, scales, frame pacing on frame callbacks, decorations, the
-//! client-side frame, blur, moves and resizes, activation, idle inhibition
-//! and the input method's cursor rectangle.
+//! A window's `xdg_toplevel` (or, for a desktop accessory, its layer-shell
+//! surface) and what the compositor does for it: configures, scales, frame
+//! pacing on frame callbacks, decorations, the client-side frame, blur,
+//! moves and resizes, activation, idle inhibition, the input region and the
+//! input method's cursor rectangle.
+//!
+//! [`Level::Status`] windows are `zwlr_layer_surface_v1`s on the overlay
+//! layer where the compositor has `zwlr_layer_shell_v1` (KDE, wlroots
+//! compositors, Hyprland, COSMIC): above every window (full-screen ones
+//! included) on every workspace, anchored at the top-left corner of the
+//! output holding their `position`, their margins that position (so
+//! `Window::set_frame` moves them, within that output), taking the keyboard
+//! only on demand while `Window::make_key` holds, and hidden by unmapping.
+//! Elsewhere (GNOME, Weston) they are ordinary toplevels.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -29,17 +39,21 @@ use wayland_protocols::{
 		},
 	},
 };
+use wayland_protocols_wlr::layer_shell::v1::client::{
+	zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
+	zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1},
+};
 
 use super::{
 	Conn,
 	frame::{self, Frame, Look},
 };
 use crate::{
-	Backdrop, Chrome, Cursor, Decorations, KeepAwake, Point, Rect, Size, WindowOptions,
+	Backdrop, Chrome, Cursor, Decorations, KeepAwake, Level, Point, Rect, Size, WindowOptions,
 	app_identity,
 	linux::{
 		GpuSurface,
-		window::{Edge, States, Win},
+		window::{Edge, States, Win, outward},
 	},
 };
 
@@ -87,16 +101,140 @@ const fn resize_edge(edge: Edge) -> ResizeEdge {
 	}
 }
 
+/// What a window's surface is to the compositor.
+enum Role {
+	/// An ordinary window.
+	Xdg {
+		/// The `xdg_surface` role.
+		surface:  XdgSurface,
+		/// Its toplevel.
+		toplevel: XdgToplevel,
+	},
+	/// A desktop accessory on the overlay layer.
+	Layer(Layer),
+}
+
+/// A layer-shell surface on the overlay layer, anchored at the top-left
+/// corner of its output and placed by its margins from there.
+struct Layer {
+	/// The layer surface.
+	role:     ZwlrLayerSurfaceV1,
+	/// The top-left corner of its output in the compositor's space
+	/// (points), which the margins count from.
+	origin:   Point,
+	/// Where its top-left corner is asked to be (compositor space, points).
+	position: Cell<Point>,
+	/// Its size in points.
+	size:     Cell<(u32, u32)>,
+	/// It takes the keyboard ([`Toplevel::make_key`]).
+	keyboard: Cell<bool>,
+}
+
+impl Layer {
+	/// A layer surface for `surface` with `options`, on the output holding
+	/// `options.position` (centered on the first output without one).
+	fn new(
+		wl: &Conn,
+		shell: &ZwlrLayerShellV1,
+		surface: &WlSurface,
+		id: u64,
+		options: &WindowOptions,
+	) -> Self {
+		let screens: Vec<Rect> = wl.displays().iter().map(|display| display.frame).collect();
+		let at = output_at(&screens, options.position);
+		let output = at.and_then(|i| wl.outputs.borrow().get(i).map(|o| o.proxy.clone()));
+		let screen = at.map_or_else(Rect::default, |i| screens[i]);
+		let origin = Point { x: screen.x, y: screen.y };
+		let points = |v: f64| v.round().max(1.0) as u32;
+		let size = (points(options.size.width), points(options.size.height));
+		let position = options.position.unwrap_or_else(|| Point {
+			x: screen.x + ((screen.width - options.size.width) / 2.0).max(0.0),
+			y: screen.y + ((screen.height - options.size.height) / 2.0).max(0.0),
+		});
+		let role = shell.get_layer_surface(
+			surface,
+			output.as_ref(),
+			zwlr_layer_shell_v1::Layer::Overlay,
+			app_identity().id.clone(),
+			&wl.qh,
+			id,
+		);
+		tracing::debug!(id, ?position, ?origin, "layer surface created");
+		Self {
+			role,
+			origin,
+			position: Cell::new(position),
+			size: Cell::new(size),
+			keyboard: Cell::new(false),
+		}
+	}
+
+	/// Sends the whole surface state (applied with the next commit) before
+	/// the commit that maps it: the anchor, the size, the margins that put
+	/// it at its position, no exclusive zone (other surfaces' zones do not
+	/// shift it), and its keyboard interactivity. A surface unmapped
+	/// returns to its state before the first commit, so remapping sends it
+	/// again.
+	fn arm(&self) {
+		let role = &self.role;
+		role.set_anchor(Anchor::Top | Anchor::Left);
+		role.set_exclusive_zone(-1);
+		let (width, height) = self.size.get();
+		role.set_size(width, height);
+		self.place();
+		role.set_keyboard_interactivity(self.interactivity());
+	}
+
+	/// Sends the margins that put the surface at its position.
+	fn place(&self) {
+		let (top, left) = margins(self.origin, self.position.get());
+		self.role.set_margin(top, 0, 0, left);
+	}
+
+	/// How the surface takes the keyboard: on demand (exclusively before
+	/// version 4, which lacks on-demand) while it is key, else never.
+	fn interactivity(&self) -> KeyboardInteractivity {
+		if !self.keyboard.get() {
+			KeyboardInteractivity::None
+		} else if self.role.version() >= 4 {
+			KeyboardInteractivity::OnDemand
+		} else {
+			KeyboardInteractivity::Exclusive
+		}
+	}
+}
+
+/// The top and left margins that put a surface anchored at `origin` (the
+/// top-left corner of its output) at `position`.
+fn margins(origin: Point, position: Point) -> (i32, i32) {
+	((position.y - origin.y).round() as i32, (position.x - origin.x).round() as i32)
+}
+
+/// The index of the screen among `screens` holding `at`, else of the first
+/// one (`None` without screens).
+fn output_at(screens: &[Rect], at: Option<Point>) -> Option<usize> {
+	at.and_then(|at| {
+		screens.iter().position(|s| {
+			(s.x..s.x + s.width).contains(&at.x) && (s.y..s.y + s.height).contains(&at.y)
+		})
+	})
+	.or_else(|| (!screens.is_empty()).then_some(0))
+}
+
 /// A window's toplevel and the compositor's state for it.
 pub struct Toplevel {
 	/// The connection.
 	pub wl:      Rc<Conn>,
 	/// The surface the GPU presents to.
 	pub surface: WlSurface,
-	/// Its `xdg_surface` role.
-	xdg:         XdgSurface,
-	/// Its toplevel role.
-	role:        XdgToplevel,
+	/// Its role: a toplevel or a layer surface.
+	role:        Role,
+	/// The surface's first commit went out (it is shown or about to be)
+	/// and it was not unmapped since.
+	mapped:      Cell<bool>,
+	/// Its input region's rectangles (surface points; `None`: the whole
+	/// surface).
+	input:       RefCell<Option<Vec<[i32; 4]>>>,
 	/// Decoration negotiation (`None` for [`Chrome::None`] windows and
 	/// compositors without `xdg-decoration`).
 	decoration:  Option<ZxdgToplevelDecorationV1>,
@@ -146,25 +284,36 @@ pub struct Toplevel {
 	reason = "the window core calls both servers' parts with the same signatures"
 )]
 impl Toplevel {
-	/// The toplevel of window `id` with `options`; the compositor's first
-	/// configure follows.
+	/// The toplevel (or, for a [`Level::Status`] window on a compositor
+	/// with the layer shell, the overlay layer surface) of window `id` with
+	/// `options`; the compositor's first configure follows once it is
+	/// shown (at once unless `options.visible` is off).
 	pub fn new(wl: &Rc<Conn>, id: u64, options: &WindowOptions) -> Self {
 		let qh = &wl.qh;
 		let globals = &wl.globals;
 		let surface = globals.compositor.create_surface(qh, id);
-		let xdg = globals.wm_base.get_xdg_surface(&surface, qh, id);
-		let toplevel = xdg.get_toplevel(qh, id);
-		toplevel.set_title(options.title.clone());
-		toplevel.set_app_id(app_identity().id.clone());
-		if let (Some(manager), Some(icon)) = (&globals.icons, wl.toplevel_icon()) {
-			manager.set_icon(&toplevel, Some(icon));
-		}
-		let points = |v: f64| v.round().max(0.0) as i32;
-		toplevel.set_min_size(points(options.min_size.width), points(options.min_size.height));
-		if !options.resizable {
-			toplevel.set_min_size(points(options.size.width), points(options.size.height));
-			toplevel.set_max_size(points(options.size.width), points(options.size.height));
-		}
+		let shell = globals
+			.layer_shell
+			.as_ref()
+			.filter(|_| options.level == Level::Status);
+		let role = if let Some(shell) = shell {
+			Role::Layer(Layer::new(wl, shell, &surface, id, options))
+		} else {
+			let xdg = globals.wm_base.get_xdg_surface(&surface, qh, id);
+			let toplevel = xdg.get_toplevel(qh, id);
+			toplevel.set_title(options.title.clone());
+			toplevel.set_app_id(app_identity().id.clone());
+			if let (Some(manager), Some(icon)) = (&globals.icons, wl.toplevel_icon()) {
+				manager.set_icon(&toplevel, Some(icon));
+			}
+			let points = |v: f64| v.round().max(0.0) as i32;
+			toplevel.set_min_size(points(options.min_size.width), points(options.min_size.height));
+			if !options.resizable {
+				toplevel.set_min_size(points(options.size.width), points(options.size.height));
+				toplevel.set_max_size(points(options.size.width), points(options.size.height));
+			}
+			Role::Xdg { surface: xdg, toplevel }
+		};
 		// Integrated chrome asks for server-side decorations, client chrome for
 		// client-side ones (`Host::request_decorations` changes it later); the
 		// compositor decides (sway keeps tiled windows server-side).
@@ -173,18 +322,20 @@ impl Toplevel {
 		} else {
 			Decorations::Client
 		};
+		let toplevel = match &role {
+			Role::Xdg { toplevel, .. } if !options.chrome.is_frameless() => Some(toplevel),
+			_ => None,
+		};
 		let decoration = globals
 			.decorations
 			.as_ref()
-			.filter(|_| options.chrome != Chrome::None)
-			.map(|manager| {
-				let decoration = manager.get_toplevel_decoration(&toplevel, qh, id);
+			.zip(toplevel)
+			.map(|(manager, toplevel)| {
+				let decoration = manager.get_toplevel_decoration(toplevel, qh, id);
 				decoration.set_mode(mode_of(asked));
 				decoration
 			});
-		let frame = (options.chrome != Chrome::None)
-			.then(|| Frame::new(wl, &surface, id))
-			.flatten();
+		let frame = toplevel.and_then(|_| Frame::new(wl, &surface, id));
 		let effect = options
 			.material
 			.and(globals.background_effect.as_ref())
@@ -196,12 +347,24 @@ impl Toplevel {
 			),
 			_ => (None, None),
 		};
-		surface.commit();
+		let input = options.click_through.then(Vec::new);
+		if input.is_some() {
+			let empty = globals.compositor.create_region(qh, ());
+			surface.set_input_region(Some(&empty));
+			empty.destroy();
+		}
+		if options.visible {
+			if let Role::Layer(layer) = &role {
+				layer.arm();
+			}
+			surface.commit();
+		}
 		Self {
 			wl: Rc::clone(wl),
 			surface,
-			xdg,
-			role: toplevel,
+			role,
+			mapped: Cell::new(options.visible),
+			input: RefCell::new(input),
 			decoration,
 			asked: Cell::new(asked),
 			decorated: Cell::new(false),
@@ -256,9 +419,30 @@ impl Toplevel {
 		if let Some(decoration) = &self.decoration {
 			decoration.destroy();
 		}
-		self.role.destroy();
-		self.xdg.destroy();
+		match &self.role {
+			Role::Xdg { surface, toplevel } => {
+				toplevel.destroy();
+				surface.destroy();
+			},
+			Role::Layer(layer) => layer.role.destroy(),
+		}
 		self.surface.destroy();
+	}
+
+	/// The `xdg_toplevel` of an ordinary window (`None`: a layer surface).
+	const fn xdg(&self) -> Option<&XdgToplevel> {
+		match &self.role {
+			Role::Xdg { toplevel, .. } => Some(toplevel),
+			Role::Layer(_) => None,
+		}
+	}
+
+	/// Commits the surface's pending state, unless it is not shown: its
+	/// first commit (or the one remapping it) is [`show`](Self::show)'s.
+	fn commit_shown(&self) {
+		if self.mapped.get() {
+			self.surface.commit();
+		}
 	}
 
 	// --------------------------------------------------------- configure
@@ -273,6 +457,16 @@ impl Toplevel {
 		self.unacked.set(Some(serial));
 	}
 
+	/// `zwlr_layer_surface_v1.configure`: the size (0: the surface's own)
+	/// waits for [`Self::apply_configure`]. Layer surfaces have no states.
+	pub fn layer_configure(&self, serial: u32, width: u32, height: u32) {
+		let side = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
+		self
+			.pending
+			.set((side(width), side(height), States::default()));
+		self.unacked.set(Some(serial));
+	}
+
 	/// Acknowledges and applies `win`'s latest configure, if one arrived
 	/// since the last call. The loop calls it once the events read together
 	/// are dispatched: of the configures an interactive resize streams in
@@ -281,7 +475,10 @@ impl Toplevel {
 	/// each intermediate size in turn.
 	pub fn apply_configure(&self, win: &Win) {
 		if let Some(serial) = self.unacked.take() {
-			self.xdg.ack_configure(serial);
+			match &self.role {
+				Role::Xdg { surface, .. } => surface.ack_configure(serial),
+				Role::Layer(layer) => layer.role.ack_configure(serial),
+			}
 			let (width, height, states) = self.pending.get();
 			let size = (width > 0 && height > 0)
 				.then(|| Size { width: f64::from(width), height: f64::from(height) });
@@ -318,8 +515,8 @@ impl Toplevel {
 			return false;
 		}
 		let resized = self.geometry.replace(Some((width, height))) != Some((width, height));
-		if resized {
-			self.xdg.set_window_geometry(0, 0, width, height);
+		if resized && let Role::Xdg { surface, .. } = &self.role {
+			surface.set_window_geometry(0, 0, width, height);
 		}
 		let mut changed = resized;
 		if let Some(frame) = &self.frame {
@@ -480,9 +677,39 @@ impl Toplevel {
 		}
 	}
 
-	/// No-op: a floating Wayland window takes the size of the buffers it
-	/// presents.
-	pub const fn request_size(&self, _win: &Win, _size: Size) {}
+	/// Asks for a content size of `size` points and, with `at`, the
+	/// content's top-left corner (compositor space, points): a layer surface
+	/// asks the compositor for both in one commit (its configure follows;
+	/// it moves through its margins, within the output it opened on); a
+	/// toplevel cannot be placed and takes the size of the buffers it
+	/// presents, and one the user cannot resize moves its size limits along.
+	pub fn request_geometry(&self, win: &Win, at: Option<Point>, size: Option<Size>) {
+		match &self.role {
+			Role::Layer(layer) => {
+				let moved = at.is_some_and(|at| layer.position.replace(at) != at);
+				if moved {
+					layer.place();
+				}
+				let points = |v: f64| v.round().max(1.0) as u32;
+				let size = size.map(|size| (points(size.width), points(size.height)));
+				let resized = size.is_some_and(|size| layer.size.replace(size) != size);
+				if let Some((width, height)) = size.filter(|_| resized) {
+					layer.role.set_size(width, height);
+				}
+				if moved || resized {
+					self.commit_shown();
+				}
+			},
+			Role::Xdg { toplevel, .. } if !win.resizable => {
+				if let Some(size) = size {
+					let (width, height) = (size.width.round() as i32, size.height.round() as i32);
+					toplevel.set_min_size(width, height);
+					toplevel.set_max_size(width, height);
+				}
+			},
+			Role::Xdg { .. } => {},
+		}
+	}
 
 	// ------------------------------------------------------------ frames
 
@@ -527,51 +754,150 @@ impl Toplevel {
 
 	// ------------------------------------------------------------ window
 
-	/// Sets the title.
+	/// Sets the title (layer surfaces have none).
 	pub fn set_title(&self, title: &str) {
-		self.role.set_title(title.to_owned());
+		if let Some(toplevel) = self.xdg() {
+			toplevel.set_title(title.to_owned());
+		}
 	}
 
-	/// Asks the compositor to minimize the window.
+	/// Asks the compositor to minimize the window (layer surfaces cannot).
 	pub fn minimize(&self) {
-		self.role.set_minimized();
+		if let Some(toplevel) = self.xdg() {
+			toplevel.set_minimized();
+		}
 	}
 
-	/// Enters (`true`) or leaves full screen.
+	/// Enters (`true`) or leaves full screen (not layer surfaces).
 	pub fn set_fullscreen(&self, on: bool) {
-		if on {
-			self.role.set_fullscreen(None);
-		} else {
-			self.role.unset_fullscreen();
+		match self.xdg() {
+			Some(toplevel) if on => toplevel.set_fullscreen(None),
+			Some(toplevel) => toplevel.unset_fullscreen(),
+			None => {},
 		}
 	}
 
-	/// Maximizes (`true`) or restores the window.
+	/// Maximizes (`true`) or restores the window (not layer surfaces).
 	pub fn set_maximized(&self, on: bool) {
-		if on {
-			self.role.set_maximized();
-		} else {
-			self.role.unset_maximized();
+		match self.xdg() {
+			Some(toplevel) if on => toplevel.set_maximized(),
+			Some(toplevel) => toplevel.unset_maximized(),
+			None => {},
 		}
 	}
 
-	/// Mapped windows are always shown: `activate` asks to raise and focus
-	/// it.
+	/// Shows the window: a window hidden at open (or a hidden layer
+	/// surface) makes its first commit, which the compositor answers with
+	/// a configure that starts its frames; others are always shown.
+	/// `activate` also asks to raise and focus a toplevel.
 	pub fn show(&self, win: &Win, activate: bool) {
-		if activate {
+		if !self.mapped.replace(true) {
+			if let Role::Layer(layer) = &self.role {
+				layer.arm();
+			}
+			self.surface.commit();
+		}
+		if activate && self.xdg().is_some() {
 			self.activate(win);
 		}
 	}
 
-	/// Minimizes: Wayland clients cannot hide their windows.
-	pub fn hide(&self) {
-		self.minimize();
+	/// Hides the window: a layer surface unmaps (a null buffer) and its
+	/// frames stop until [`show`](Self::show); a toplevel minimizes, as
+	/// Wayland clients cannot hide their windows.
+	pub fn hide(&self, win: &Win) {
+		match &self.role {
+			Role::Xdg { toplevel, .. } => toplevel.set_minimized(),
+			Role::Layer(_) => {
+				if self.mapped.replace(false) {
+					self.surface.attach(None, 0, 0);
+					self.surface.commit();
+					self.unacked.set(None);
+					// No frame callback comes for an unmapped surface.
+					self.callbacks.set(0);
+					win.configure(None, States { suspended: true, ..win.states.get() });
+				}
+			},
+		}
 	}
 
-	/// The content area at the origin: Wayland hides where windows are.
-	pub const fn frame(&self, win: &Win) -> Rect {
+	/// The content area in the compositor's space: where a layer surface is
+	/// placed, at the origin for a toplevel (Wayland hides where windows
+	/// are).
+	pub fn frame(&self, win: &Win) -> Rect {
 		let size = win.size.get();
-		Rect { x: 0.0, y: 0.0, width: size.width, height: size.height }
+		let at = self.screen_origin().unwrap_or_default();
+		Rect { x: at.x, y: at.y, width: size.width, height: size.height }
+	}
+
+	/// Where the content's top-left corner is in the compositor's space
+	/// (points): known for a layer surface only.
+	pub const fn screen_origin(&self) -> Option<Point> {
+		match &self.role {
+			Role::Layer(layer) => Some(layer.position.get()),
+			Role::Xdg { .. } => None,
+		}
+	}
+
+	/// Gives the window the keyboard: a layer surface takes it on demand
+	/// (exclusively before layer-shell version 4) until
+	/// [`resign_key`](Self::resign_key); a toplevel is activated.
+	pub fn make_key(&self, win: &Win) {
+		match &self.role {
+			Role::Layer(layer) => {
+				if !layer.keyboard.replace(true) {
+					layer.role.set_keyboard_interactivity(layer.interactivity());
+					self.commit_shown();
+				}
+			},
+			Role::Xdg { .. } => self.show(win, true),
+		}
+	}
+
+	/// Gives the keyboard back after [`make_key`](Self::make_key): a layer
+	/// surface stops taking it (the compositor focuses what it focused
+	/// before); toplevels leave focus to the compositor.
+	pub fn resign_key(&self, _win: &Win) {
+		if let Role::Layer(layer) = &self.role
+			&& layer.keyboard.replace(false)
+		{
+			layer.role.set_keyboard_interactivity(layer.interactivity());
+			self.commit_shown();
+		}
+	}
+
+	/// Sets where the window takes the pointer (and touches): the union of
+	/// `rects` (view points, rounded outward to whole points; empty: they
+	/// pass through everywhere) as the surface's input region, or the whole
+	/// surface again (`None`). A repeat of the current region sends
+	/// nothing; a change goes out with a commit once the window is shown.
+	pub fn set_input_region(&self, rects: Option<&[Rect]>) {
+		let points = |rect: &Rect| outward(rect, 1.0);
+		let mut input = self.input.borrow_mut();
+		let same = match (input.as_deref(), rects) {
+			(None, None) => true,
+			(Some(current), Some(rects)) => {
+				current.iter().copied().eq(rects.iter().filter_map(points))
+			},
+			_ => false,
+		};
+		if same {
+			return;
+		}
+		*input = rects.map(|rects| rects.iter().filter_map(points).collect());
+		match input.as_deref() {
+			Some(rects) => {
+				let region = self.wl.globals.compositor.create_region(&self.wl.qh, ());
+				for &[x, y, width, height] in rects {
+					region.add(x, y, width, height);
+				}
+				self.surface.set_input_region(Some(&region));
+				region.destroy();
+			},
+			None => self.surface.set_input_region(None),
+		}
+		drop(input);
+		self.commit_shown();
 	}
 
 	/// Asks the compositor to raise and focus the window (`xdg_activation`,
@@ -594,10 +920,10 @@ impl Toplevel {
 	}
 
 	/// Opens the compositor's window menu at `at` for the press being
-	/// handled (`xdg_toplevel.show_window_menu`).
+	/// handled (`xdg_toplevel.show_window_menu`; layer surfaces have none).
 	pub fn show_window_menu(&self, _win: &Win, at: Point) {
-		if let Some(wl_seat) = &self.wl.globals.seat {
-			self.role.show_window_menu(
+		if let (Some(wl_seat), Some(toplevel)) = (&self.wl.globals.seat, self.xdg()) {
+			toplevel.show_window_menu(
 				wl_seat,
 				self.wl.seat.press_serial.get(),
 				at.x.round() as i32,
@@ -607,22 +933,21 @@ impl Toplevel {
 	}
 
 	/// Moves the window with the pointer from the press being handled;
-	/// whether the compositor took the pointer.
+	/// whether the compositor took the pointer (never a layer surface's:
+	/// those move through [`request_geometry`](Self::request_geometry)).
 	pub fn begin_move(&self, _win: &Win) -> bool {
-		let Some(wl_seat) = &self.wl.globals.seat else {
+		let (Some(wl_seat), Some(toplevel)) = (&self.wl.globals.seat, self.xdg()) else {
 			return false;
 		};
-		self.role._move(wl_seat, self.wl.seat.press_serial.get());
+		toplevel._move(wl_seat, self.wl.seat.press_serial.get());
 		true
 	}
 
 	/// Resizes the window from `edge` with the pointer from the press being
-	/// handled.
+	/// handled (not a layer surface).
 	pub fn begin_resize(&self, _win: &Win, edge: Edge) {
-		if let Some(wl_seat) = &self.wl.globals.seat {
-			self
-				.role
-				.resize(wl_seat, self.wl.seat.press_serial.get(), resize_edge(edge));
+		if let (Some(wl_seat), Some(toplevel)) = (&self.wl.globals.seat, self.xdg()) {
+			toplevel.resize(wl_seat, self.wl.seat.press_serial.get(), resize_edge(edge));
 		}
 	}
 
@@ -736,5 +1061,27 @@ mod tests {
 		assert!(states.maximized && states.suspended);
 		assert!(!states.fullscreen && !states.tiled);
 		assert!(states.constrained(), "a maximized window takes the compositor's size");
+	}
+
+	#[test]
+	fn layer_surfaces_open_on_the_output_holding_their_position() {
+		let screens = [Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }, Rect {
+			x:      1440.0,
+			y:      -200.0,
+			width:  1920.0,
+			height: 1080.0,
+		}];
+		assert_eq!(output_at(&screens, Some(Point { x: 1500.0, y: -100.0 })), Some(1));
+		assert_eq!(output_at(&screens, Some(Point { x: 10.0, y: 899.0 })), Some(0));
+		assert_eq!(output_at(&screens, Some(Point { x: -50.0, y: 0.0 })), Some(0), "off screen");
+		assert_eq!(output_at(&screens, None), Some(0));
+		assert_eq!(output_at(&[], Some(Point::default())), None);
+	}
+
+	#[test]
+	fn layer_margins_count_from_the_output_origin() {
+		let origin = Point { x: 1440.0, y: -200.0 };
+		assert_eq!(margins(origin, Point { x: 1500.4, y: -100.0 }), (100, 60));
+		assert_eq!(margins(origin, Point { x: 1400.0, y: -250.0 }), (-50, -40), "partly off");
 	}
 }

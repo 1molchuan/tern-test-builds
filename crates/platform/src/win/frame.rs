@@ -1,5 +1,6 @@
-//! The custom frame of [`Chrome::Client`](crate::Chrome::Client) windows and
-//! the DWM backdrop of windows with a [`Material`].
+//! The custom frame of [`Chrome::Client`](crate::Chrome::Client) windows,
+//! the DWM backdrop of windows with a [`Material`], and the bare DWM
+//! window of [`Chrome::Bare`](crate::Chrome::Bare) ([`bare`]).
 //!
 //! The custom frame follows Windows Terminal's (`NonClientIslandWindow`):
 //! `WM_NCCALCSIZE` lets default processing lay out the standard frame, then
@@ -31,9 +32,10 @@ use windows_sys::{
 		Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
 		Graphics::{
 			Dwm::{
-				DWM_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
-				DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-				DwmSetWindowAttribute,
+				DWM_SYSTEMBACKDROP_TYPE, DWMNCRP_DISABLED, DWMSBT_MAINWINDOW, DWMSBT_NONE,
+				DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY,
+				DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_TRANSITIONS_FORCEDISABLED,
+				DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND, DwmSetWindowAttribute,
 			},
 			Gdi::ScreenToClient,
 		},
@@ -49,8 +51,9 @@ use windows_sys::{
 			},
 			WindowsAndMessaging::{
 				DefWindowProcW, GetClientRect, HTCLIENT, HTMAXBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT,
-				IsZoomed, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
-				SYSTEM_METRICS_INDEX, WM_NCCALCSIZE, WM_NCHITTEST,
+				IsZoomed, LWA_ALPHA, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSIZEFRAME,
+				SM_CYSIZEFRAME, SYSTEM_METRICS_INDEX, SetLayeredWindowAttributes, WM_NCCALCSIZE,
+				WM_NCHITTEST,
 			},
 		},
 	},
@@ -355,11 +358,32 @@ pub fn round_corners(hwnd: HWND) {
 	set_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND);
 }
 
+/// Strips a [`Chrome::Bare`](crate::Chrome::Bare) window to the app's
+/// pixels: square corners and no border color (Windows 11), no system
+/// backdrop, no non-client rendering (the DWM shadow) and no show and hide
+/// animations. A system without an attribute ignores it.
+pub fn bare(hwnd: HWND) {
+	set_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_DONOTROUND);
+	// `COLORREF` `0xFFFFFFFE`, the same 32 bits as an `i32`.
+	set_attribute(hwnd, DWMWA_BORDER_COLOR, &(DWMWA_COLOR_NONE as i32));
+	set_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &DWMSBT_NONE);
+	set_attribute(hwnd, DWMWA_NCRENDERING_POLICY, &DWMNCRP_DISABLED);
+	set_attribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &1);
+}
+
+/// Shows a layered window as its content, fully opaque: a layered window
+/// shows nothing until its attributes are set. The alpha of its
+/// `DirectComposition` content still applies.
+pub fn show_layered(hwnd: HWND) {
+	// SAFETY: plain attribute change of a layered window of this thread.
+	unsafe { SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA) };
+}
+
 /// Sets the DWM attribute `attribute` of `hwnd` to the `i32` `value`; a
 /// system without the attribute leaves the window as it was.
 fn set_attribute(hwnd: HWND, attribute: i32, value: &i32) {
-	// SAFETY: both attributes take one 32-bit enum value, whose size is
-	// passed.
+	// SAFETY: every attribute set here takes one 32-bit value (an enum, a
+	// `BOOL` or a `COLORREF`), whose size is passed.
 	unsafe {
 		DwmSetWindowAttribute(
 			hwnd,

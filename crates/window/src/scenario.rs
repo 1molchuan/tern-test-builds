@@ -108,6 +108,15 @@
 //!     notification `ID` (or its action button); fails for unknown ones.
 //!   - `global-shortcut ACCEL`: the user presses a registered global shortcut
 //!     (`CmdOrCtrl+Shift+K`); fails when it is not registered.
+//!   - `global-input key`, `global-input scroll DX DY`: the user types or
+//!     scrolls (points, positive `DY` toward the end) anywhere on the system;
+//!     every document with the global input monitor on gets it
+//!     ([`System::set_input_monitor`](crate::System::set_input_monitor)); fails
+//!     when none has it on.
+//!   - `permission accessibility|input-monitoring on|off`: the user granted (or
+//!     revoked) the privacy permission: every document's
+//!     [`System::permission`](crate::System::permission) answers it from then
+//!     on. Headless only: a live window reads the system's.
 //!   - `open-files PATH...`, `open-url URL`, `second-instance [ARG...]`: the
 //!     system asks the app to open files or a URL, or a second launch hands
 //!     over its arguments (from this process's working directory; its
@@ -144,8 +153,8 @@
 use std::{fmt, path::PathBuf};
 
 use stencil_platform::{
-	Accelerator, ClipboardData, DragData, DropOp, HapticOutcome, HostError, Modifiers, PowerEvent,
-	ScrollPhase, SwipeDirection, accesskit::Action,
+	Accelerator, ClipboardData, DragData, DropOp, GlobalInput, HapticOutcome, HostError, Modifiers,
+	Permission, PowerEvent, ScrollPhase, SwipeDirection, accesskit::Action,
 };
 use stencil_ui::WebEvent;
 
@@ -495,6 +504,16 @@ pub enum Op {
 	},
 	/// `global-shortcut ACCEL`: presses a registered global shortcut.
 	GlobalShortcut(Accelerator),
+	/// `global-input key|scroll DX DY`: the user types or scrolls anywhere.
+	GlobalInput(GlobalInput),
+	/// `permission NAME on|off`: the user grants or revokes a privacy
+	/// permission.
+	Permission {
+		/// The permission.
+		permission: Permission,
+		/// Whether it is granted now.
+		granted:    bool,
+	},
 	/// `open-files PATH...`: the system asks the app to open files.
 	OpenFiles(Vec<PathBuf>),
 	/// `open-url URL`: the system asks the app to open a URL.
@@ -601,6 +620,8 @@ impl Op {
 			Self::HapticReply { .. } => "haptic-reply",
 			Self::NotificationClick { .. } => "notification-click",
 			Self::GlobalShortcut(_) => "global-shortcut",
+			Self::GlobalInput(_) => "global-input",
+			Self::Permission { .. } => "permission",
 			Self::OpenFiles(_) => "open-files",
 			Self::OpenUrl(_) => "open-url",
 			Self::SecondInstance(_) => "second-instance",
@@ -831,6 +852,29 @@ impl Op {
 					.parse()
 					.map_err(|e| format!("global-shortcut: {e} in {text:?}"))?;
 				Self::GlobalShortcut(accelerator)
+			},
+			"global-input" => Self::GlobalInput(match a.args {
+				[kind] if kind.text == "key" => GlobalInput::KeyDown,
+				[kind, ..] if kind.text == "scroll" && a.len() == 3 => {
+					GlobalInput::Scroll { dx: a.num(1, "dx")?, dy: a.num(2, "dy")? }
+				},
+				_ => return Err("global-input: expected key | scroll DX DY".to_owned()),
+			}),
+			"permission" => match a.args {
+				[name, state] => Self::Permission {
+					permission: Permission::from_name(&name.text).ok_or_else(|| {
+						format!(
+							"permission: expected accessibility|input-monitoring, got {:?}",
+							name.text
+						)
+					})?,
+					granted:    match state.text.as_str() {
+						"on" => true,
+						"off" => false,
+						other => return Err(format!("permission: expected on|off, got {other:?}")),
+					},
+				},
+				_ => return Err("permission: expected NAME on|off".to_owned()),
 			},
 			"open-files" => {
 				if a.is_empty() {
@@ -1108,6 +1152,11 @@ impl fmt::Display for Op {
 				Ok(())
 			},
 			Self::GlobalShortcut(accelerator) => write!(f, " {accelerator}"),
+			Self::GlobalInput(GlobalInput::KeyDown) => f.write_str(" key"),
+			Self::GlobalInput(GlobalInput::Scroll { dx, dy }) => write!(f, " scroll {dx} {dy}"),
+			Self::Permission { permission, granted } => {
+				write!(f, " {} {}", permission.name(), if *granted { "on" } else { "off" })
+			},
 			Self::OpenFiles(paths) => {
 				for path in paths {
 					f.write_str(" ")?;
@@ -2305,7 +2354,8 @@ mod tests {
 		           \"id 2\"\nglobal-shortcut CmdOrCtrl+Shift+K\nopen-files /a.txt /b.txt\nopen-url \
 		           example://open?repo=x\nsecond-instance --repo \"\" /tmp\nsecond-instance\npower \
 		           lock\nshare-finish com.apple.share.Mail.compose\nshare-finish \
-		           cancel\nshare-finish\n";
+		           cancel\nshare-finish\nglobal-input key\nglobal-input scroll -1.5 40\npermission \
+		           input-monitoring on\npermission accessibility off\n";
 		let cmds: Vec<_> = parse::<Run>(src, "s.txt")
 			.unwrap()
 			.into_iter()
@@ -2338,6 +2388,10 @@ mod tests {
 			op(Op::ShareFinish(Some("com.apple.share.Mail.compose".to_owned()))),
 			op(Op::ShareFinish(None)),
 			op(Op::ShareFinish(None)),
+			op(Op::GlobalInput(GlobalInput::KeyDown)),
+			op(Op::GlobalInput(GlobalInput::Scroll { dx: -1.5, dy: 40.0 })),
+			op(Op::Permission { permission: Permission::InputMonitoring, granted: true }),
+			op(Op::Permission { permission: Permission::Accessibility, granted: false }),
 		]);
 		for cmd in cmds {
 			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
@@ -2361,5 +2415,15 @@ mod tests {
 			line("share-finish a b"),
 			"share-finish: expected [SERVICE|cancel], got 2 argument(s)"
 		);
+		assert_eq!(line("global-input scroll 1"), "global-input: expected key | scroll DX DY");
+		assert_eq!(
+			line("global-input scroll x 1"),
+			"global-input: expected number for dx, got \"x\""
+		);
+		assert_eq!(
+			line("permission camera on"),
+			"permission: expected accessibility|input-monitoring, got \"camera\""
+		);
+		assert_eq!(line("permission accessibility yes"), "permission: expected on|off, got \"yes\"");
 	}
 }

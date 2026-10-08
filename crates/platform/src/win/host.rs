@@ -1,19 +1,25 @@
-//! [`Host`]: the app's handle to the window and host services.
+//! [`Host`]: the app's handle to its window and host services, and
+//! [`Window`], a handle to any open window.
 
 use std::{num::NonZeroIsize, path::Path, rc::Rc};
 
-use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+	GWL_EXSTYLE, GetForegroundWindow, GetShellWindow, GetWindowLongPtrW, IsIconic, IsWindow,
+	IsWindowVisible, PostMessageW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SetForegroundWindow,
+	SetWindowLongPtrW, ShowWindow, WM_CLOSE,
+};
 
 use super::{
-	clipboard, clock,
+	accessory, clipboard, clock,
 	dialog::{Kind, Request},
-	shell, system, taskbar,
-	window::{Deferred, Shared, WM_WAKE},
+	frame, global_input, shell, sound, system, taskbar,
+	window::{self, Deferred, Shared, WM_WAKE},
 };
 use crate::{
-	Accelerator, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
+	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
 	DragData, DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, Notification,
 	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewId,
+	WindowOptions,
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the window and host
@@ -32,8 +38,8 @@ impl Host {
 		Self { shared }
 	}
 
-	/// The window handle (`HWND`), for `Surface::from_hwnd`. Valid for the
-	/// life of the process.
+	/// The window handle (`HWND`), for `Surface::from_hwnd`. Valid until
+	/// the window closes, which drops the app first.
 	pub fn hwnd(&self) -> NonZeroIsize {
 		NonZeroIsize::new(self.shared.hwnd() as isize).expect("the window exists once attached")
 	}
@@ -157,10 +163,10 @@ impl Host {
 
 	/// Closes the window after the current callback returns, like its
 	/// caption's close button (no
-	/// [`Event::CloseRequested`](crate::Event::CloseRequested)), ending
-	/// [`run`](crate::run).
+	/// [`Event::CloseRequested`](crate::Event::CloseRequested)), dropping
+	/// its app; the last window closing ends [`run`](crate::run).
 	pub fn close(&mut self) {
-		self.shared.defer(Deferred::Quit);
+		self.shared.defer(Deferred::Close);
 	}
 
 	/// Where the app draws its maximize control (view points; `None`:
@@ -262,7 +268,7 @@ impl Host {
 		self.shared.dark.get()
 	}
 
-	/// Closes the window, ending [`run`](crate::run), after the current
+	/// Closes every window, ending [`run`](crate::run), after the current
 	/// callback returns.
 	pub fn quit(&mut self) {
 		self.shared.defer(Deferred::Quit);
@@ -298,6 +304,29 @@ impl Host {
 
 	/// The Dock menu: Windows has no Dock (a no-op).
 	pub const fn set_dock_menu(&mut self, _menu: Option<&Menu>) {}
+
+	/// Lets mouse events pass through the window to whatever is below it
+	/// (`on`), or has the window receive them again
+	/// ([`WindowOptions::click_through`] is the initial state): the window
+	/// is layered and `WS_EX_TRANSPARENT`, which hit testing passes by. The
+	/// app decides per frame where it wants the mouse, such as only over its
+	/// drawn shape in a [`Chrome::Bare`](crate::Chrome::Bare) window, and
+	/// calls this as the pointer moves: a repeat of the current state is
+	/// one style read.
+	pub fn set_click_through(&mut self, on: bool) {
+		let hwnd = self.shared.hwnd();
+		// SAFETY: plain read of this window's extended style.
+		let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+		let Some(next) = accessory::click_through(ex_style, on) else {
+			return;
+		};
+		// SAFETY: restyles this thread's window; hit testing reads the style
+		// live, so no frame change is needed.
+		unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next as isize) };
+		if ex_style & accessory::WS_EX_LAYERED == 0 {
+			frame::show_layered(hwnd);
+		}
+	}
 
 	/// This window's notification-area icon (`None` removes it; removed when
 	/// the window closes). A left click (or keyboard selection) delivers
@@ -639,8 +668,8 @@ impl Host {
 		system::accent_color()
 	}
 
-	/// The connected displays; additions, removals, moves, resolution, scale
-	/// and taskbar changes arrive as
+	/// The connected displays, primary first; additions, removals, moves,
+	/// resolution, scale and taskbar changes arrive as
 	/// [`Event::DisplaysChanged`](crate::Event::DisplaysChanged). Frames are
 	/// in screen points: each monitor's pixels divided by its own scale, from
 	/// the primary monitor's top-left, so monitors of different scales may
@@ -660,6 +689,35 @@ impl Host {
 	/// (`SetThreadExecutionState` on the window's thread).
 	pub fn prevent_sleep(&mut self, keep: Option<KeepAwake>) {
 		system::prevent_sleep(keep);
+	}
+
+	/// Turns the global input monitor on or off for this window: while on,
+	/// every key down and wheel turn anywhere on the desktop arrives as
+	/// [`Event::GlobalInput`](crate::Event::GlobalInput) (without the key's
+	/// identity, wheel notches scrolled as this window's own); closing the
+	/// window turns it off.
+	///
+	/// Windows: low-level keyboard and mouse hooks on a thread of their own
+	/// (no permission needed); they miss input to elevated windows and the
+	/// secure desktop.
+	pub fn set_input_monitor(&mut self, on: bool) {
+		global_input::set(self.shared.hwnd(), on);
+	}
+
+	/// Plays `sound` under `key` for this window, replacing what plays
+	/// under it (a `waveOut` device; looped sounds play until
+	/// [`Host::stop_sound`]); closing the window stops its sounds.
+	///
+	/// # Errors
+	/// [`HostError::Failed`] when the bytes are not 16-bit PCM WAV or the
+	/// device cannot open or play them.
+	pub fn play_sound(&mut self, key: &'static str, sound: crate::Sound) -> Result<(), HostError> {
+		sound::play(self.shared.hwnd(), key, sound)
+	}
+
+	/// Stops what plays under `key` for this window.
+	pub fn stop_sound(&mut self, key: &'static str) {
+		sound::stop(self.shared.hwnd(), key);
 	}
 
 	/// Hides keystrokes from other processes while `on` (macOS Secure
@@ -777,6 +835,173 @@ impl Host {
 	/// `getPredictedEvents()`): none, `WM_POINTER` predicts nothing.
 	pub const fn predicted(&self) -> Vec<crate::PointerSample> {
 		Vec::new()
+	}
+
+	/// A handle to this callback's window.
+	pub fn window(&self) -> Window {
+		Window { shared: Rc::clone(&self.shared) }
+	}
+
+	/// Opens another top-level window driven by its own `app`, exactly like
+	/// the first one: `app` receives [`attached`](crate::App::attached) and
+	/// its first [`resized`](crate::App::resized) +
+	/// [`frame`](crate::App::frame) synchronously, before the window shows
+	/// and this returns, then its own frames, events and wakes. The window
+	/// stays open (and `app` alive) until it closes.
+	pub fn open_window(&mut self, options: WindowOptions, app: impl App) -> Window {
+		Window { shared: window::open(&options, Box::new(app)) }
+	}
+}
+
+/// A handle to an open window, from [`Host::window`] or
+/// [`Host::open_window`]. Main-thread only.
+///
+/// Showing a window runs its app's callbacks (focus and activation events)
+/// synchronously, nested in the caller's callback when it targets another
+/// window; for the caller's own window they run after the current callback
+/// returns. Using a handle after its window closed is harmless.
+#[derive(Clone)]
+pub struct Window {
+	/// The window's state.
+	shared: Rc<Shared>,
+}
+
+impl Window {
+	/// Shows the window: `activate` also restores it when minimized and
+	/// brings it to the foreground with the keyboard; otherwise it shows
+	/// without activating.
+	pub fn show(&self, activate: bool) {
+		if !self.is_open() {
+			return;
+		}
+		let hwnd = self.shared.hwnd();
+		// SAFETY: show-state and foreground changes of this thread's window.
+		unsafe {
+			if !activate {
+				ShowWindow(hwnd, SW_SHOWNA);
+				return;
+			}
+			ShowWindow(
+				hwnd,
+				if IsIconic(hwnd) != 0 {
+					SW_RESTORE
+				} else {
+					SW_SHOW
+				},
+			);
+			SetForegroundWindow(hwnd);
+		}
+	}
+
+	/// Hides the window (it stays open).
+	pub fn hide(&self) {
+		if self.is_open() {
+			// SAFETY: plain show-state change of this thread's window.
+			unsafe { ShowWindow(self.shared.hwnd(), SW_HIDE) };
+		}
+	}
+
+	/// Gives the window the keyboard: [`show`](Self::show) with activation,
+	/// remembering the window it took the foreground from for
+	/// [`resign_key`](Self::resign_key). A
+	/// [`non_activating`](crate::WindowOptions::non_activating) window
+	/// activates too: the system lets the app take the foreground right after
+	/// the user's input reached it (a click on the window).
+	pub fn make_key(&self) {
+		if !self.is_open() {
+			return;
+		}
+		// SAFETY: plain query of the foreground window.
+		let foreground = unsafe { GetForegroundWindow() };
+		if !foreground.is_null() && foreground != self.shared.hwnd() {
+			self.shared.resign_to.set(foreground);
+		}
+		self.show(true);
+	}
+
+	/// Gives the keyboard back after [`make_key`](Self::make_key): while the
+	/// window has the foreground, the window it took it from gets it back
+	/// (else the desktop), so the user's app takes typing again.
+	pub fn resign_key(&self) {
+		if !self.is_open() {
+			return;
+		}
+		let hwnd = self.shared.hwnd();
+		let previous = self.shared.resign_to.replace(std::ptr::null_mut());
+		// SAFETY: plain window queries, and a foreground change the app may
+		// make while it has the foreground.
+		unsafe {
+			if GetForegroundWindow() != hwnd {
+				return;
+			}
+			let back =
+				if !previous.is_null() && IsWindow(previous) != 0 && IsWindowVisible(previous) != 0 {
+					previous
+				} else {
+					GetShellWindow()
+				};
+			if !back.is_null() {
+				SetForegroundWindow(back);
+			}
+		}
+	}
+
+	/// The window frame in screen points (the space of
+	/// [`Host::displays`] and [`Host::cursor_position`]); empty once closed.
+	pub fn frame(&self) -> Rect {
+		if self.is_open() {
+			system::window_frame(self.shared.hwnd())
+		} else {
+			Rect::default()
+		}
+	}
+
+	/// Moves and resizes the window frame (screen points; pixels at the
+	/// scale of the display under it).
+	pub fn set_frame(&self, frame: Rect) {
+		if self.is_open() {
+			system::set_window_frame(self.shared.hwnd(), frame);
+		}
+	}
+
+	/// Whether the window is open, shown and not minimized.
+	pub fn is_visible(&self) -> bool {
+		let hwnd = self.shared.hwnd();
+		// SAFETY: plain queries of this thread's window.
+		self.is_open() && unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
+	}
+
+	/// Whether the window is still open.
+	pub fn is_open(&self) -> bool {
+		self.shared.is_open()
+	}
+
+	/// Schedules a [`frame`](crate::App::frame) of this window's app.
+	pub fn request_frame(&self) {
+		self.shared.request_frame();
+	}
+
+	/// Asks the window to close as its close button would, which closes it
+	/// without asking its app (no
+	/// [`Event::CloseRequested`](crate::Event::CloseRequested)).
+	pub fn request_close(&self) {
+		if self.is_open() {
+			// SAFETY: posting to this thread's window.
+			unsafe { PostMessageW(self.shared.hwnd(), WM_CLOSE, 0, 0) };
+		}
+	}
+
+	/// A handle other threads use to wake this window's app.
+	pub fn proxy(&self) -> Proxy {
+		Proxy { hwnd: self.shared.hwnd() as isize }
+	}
+}
+
+impl std::fmt::Debug for Window {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Window")
+			.field("open", &self.is_open())
+			.finish()
 	}
 }
 

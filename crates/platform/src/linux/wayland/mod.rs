@@ -26,9 +26,12 @@
 //! app icon through `xdg_toplevel_icon_v1` where the compositor has it;
 //! elsewhere docks find it through the app id, the desktop entry's
 //! `StartupWMClass` and the `hicolor` theme icon registration installs. Web
-//! views show on subsurfaces of the window. What Wayland has no equivalent
-//! for (idle time, the cursor's screen position, window positions) is
-//! reported as unknown.
+//! views show on subsurfaces of the window. `Level::Status` windows are
+//! overlay layer surfaces where the compositor has `zwlr_layer_shell_v1`
+//! (see [`toplevel`]). Click-through windows have an empty input region.
+//! What Wayland has no equivalent for (idle time, input to other clients,
+//! the cursor's screen position outside layer surfaces, toplevels'
+//! positions) is reported as unknown.
 
 mod conn;
 mod cursor;
@@ -98,6 +101,7 @@ use wayland_protocols::{
 		},
 	},
 };
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 
 use self::{cursor::Cursors, data::Data, dispatch::State};
 use super::{
@@ -151,6 +155,9 @@ pub struct Globals {
 	pub dmabuf:            Option<ZwpLinuxDmabufV1>,
 	/// Surface opacity (translucent web pages, staging).
 	pub alpha_modifier:    Option<WpAlphaModifierV1>,
+	/// Overlay layer surfaces for desktop accessories (wlroots' layer
+	/// shell: KDE, wlroots compositors, Hyprland, COSMIC).
+	pub layer_shell:       Option<ZwlrLayerShellV1>,
 }
 
 /// The app's icon as an `xdg_toplevel_icon_v1`, made once and set on
@@ -274,6 +281,7 @@ impl Conn {
 			background_effect: list.bind(&qh, 1..=1, ()).ok(),
 			dmabuf:            list.bind(&qh, 3..=3, ()).ok(),
 			alpha_modifier:    list.bind(&qh, 1..=1, ()).ok(),
+			layer_shell:       list.bind(&qh, 1..=4, ()).ok(),
 		};
 		let cursors = Cursors::new(&connection, globals.shm.clone());
 		let wl = Self {

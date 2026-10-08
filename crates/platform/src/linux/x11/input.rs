@@ -14,7 +14,9 @@
 //! state notifications, applied to the xkbcommon keymap libxkbcommon-x11
 //! reads from the server (and reads again when the keyboard or its mapping
 //! changes), or without it to the layout the server names in
-//! `_XKB_RULES_NAMES`.
+//! `_XKB_RULES_NAMES`. The global input monitor listens to the master
+//! devices' raw key presses and button presses on the root window, which
+//! arrive whichever client has the focus or the pointer.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -34,7 +36,7 @@ use x11rb::{
 
 use super::{Conn, raw};
 use crate::{
-	Point, ScrollPhase,
+	GlobalInput, Point, ScrollPhase,
 	linux::{
 		keyboard::{Keyboard, Names, StateFrom},
 		shared::{Axes, Shared, Touch},
@@ -46,6 +48,9 @@ use crate::{
 /// Points of precise scroll per notch of a touchpad's scroll valuator
 /// (libinput's default scroll distance: 15 px of finger travel).
 const TOUCHPAD_POINTS: f64 = 15.0;
+/// Points a wheel notch scrolls in [`GlobalInput::Scroll`] (a wheel line,
+/// as the macOS and Windows monitors count it).
+const GLOBAL_NOTCH: f64 = 40.0;
 /// `XInput` 2.4's gesture events (pinch 27–29, swipe 30–32) as bits of an
 /// event mask's first and second words: x11rb's [`XIEventMask`] stops at
 /// event 26.
@@ -329,6 +334,35 @@ const fn evdev_button(button: u32) -> Option<u32> {
 	}
 }
 
+/// The scroll of a raw press of wheel button `button` (4 up, 5 down, 6
+/// left, 7 right), in points with the DOM sign; `None` for other buttons.
+const fn global_scroll(button: u32) -> Option<GlobalInput> {
+	let (dx, dy) = match button {
+		4 => (0.0, -GLOBAL_NOTCH),
+		5 => (0.0, GLOBAL_NOTCH),
+		6 => (-GLOBAL_NOTCH, 0.0),
+		7 => (GLOBAL_NOTCH, 0.0),
+		_ => return None,
+	};
+	Some(GlobalInput::Scroll { dx, dy })
+}
+
+/// Starts (`on`) or stops delivering the master devices' raw key and
+/// button presses on `root`: every key down and wheel notch on the display,
+/// whichever window has the focus or the pointer.
+pub fn monitor(xcb: &XCBConnection, root: Window, on: bool) {
+	let mask = if on {
+		XIEventMask::RAW_KEY_PRESS | XIEventMask::RAW_BUTTON_PRESS
+	} else {
+		XIEventMask::from(0u32)
+	};
+	let _ = xcb.xinput_xi_select_events(root, &[xinput::EventMask {
+		deviceid: Device::ALL_MASTER.into(),
+		mask:     vec![mask],
+	}]);
+	tracing::debug!(on, "global input monitor");
+}
+
 /// The keyboard of the X server's core keyboard, read through
 /// libxkbcommon-x11, else the layout the server names (its masks are core
 /// modifiers either way).
@@ -565,6 +599,13 @@ pub fn handle(x: &Conn, shared: &Rc<Shared>, event: Event) {
 				win.swipe(phase, 0.0, 0.0);
 			}
 		},
+		// The global input monitor: never the key's identity.
+		Event::XinputRawKeyPress(_) => shared.global_input(GlobalInput::KeyDown),
+		Event::XinputRawButtonPress(e) => {
+			if let Some(input) = global_scroll(e.detail) {
+				shared.global_input(input);
+			}
+		},
 		Event::XinputHierarchy(_) => x.input.scan(x.xcb),
 		Event::XinputDeviceChanged(e) => {
 			if e.reason == ChangeReason::SLAVE_SWITCH
@@ -663,6 +704,15 @@ mod tests {
 		assert_eq!(axes.steps, (0, 30));
 		assert!(axes.wheel);
 		assert_eq!(wheel(-1.0, 0.0, 0).steps, (-120, 0));
+	}
+
+	#[test]
+	fn raw_wheel_buttons_scroll_a_line_with_the_dom_sign() {
+		assert_eq!(global_scroll(4), Some(GlobalInput::Scroll { dx: 0.0, dy: -40.0 }));
+		assert_eq!(global_scroll(5), Some(GlobalInput::Scroll { dx: 0.0, dy: 40.0 }));
+		assert_eq!(global_scroll(6), Some(GlobalInput::Scroll { dx: -40.0, dy: 0.0 }));
+		assert_eq!(global_scroll(7), Some(GlobalInput::Scroll { dx: 40.0, dy: 0.0 }));
+		assert_eq!(global_scroll(1), None, "clicks are not scrolls");
 	}
 
 	#[test]

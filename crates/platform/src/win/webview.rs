@@ -20,9 +20,9 @@
 //! its event handlers (they would stay on the stack indefinitely), and
 //! `ICoreWebView2Controller::Close` pumps messages itself. The app runs
 //! inside those handlers (an accelerator key, a title, a focus change), so
-//! while one is on the stack the window leaves the host actions that enter
-//! such loops (dialogs, menus, drags, closing the window) to `WM_WEBVIEW`
-//! ([`Shared::web_callback`]), and a removed web view is hidden at once and
+//! while one is on the stack every window leaves the host actions that enter
+//! such loops (dialogs, menus, drags, closing windows) to `WM_WEBVIEW`
+//! ([`web_callback`]), and a removed web view is hidden at once and
 //! closed from the message loop ([`WebViews::reap`]).
 //!
 //! Each controller lives in a container child window of its own
@@ -85,7 +85,7 @@ use windows_sys::Win32::{
 
 use super::{
 	webfile::Scope,
-	window::{Shared, WM_WEBVIEW},
+	window::{Shared, WM_WEBVIEW, web_callback},
 };
 use crate::{Event, Rect, WebNav, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot};
 
@@ -753,7 +753,7 @@ fn decode(png: &[u8]) -> Option<WebViewSnapshot> {
 /// Delivers `event` about web view `id` to the window's app, if it is open.
 fn report(shared: &Weak<Shared>, id: WebViewId, event: WebViewEvent) {
 	if let Some(shared) = shared.upgrade() {
-		let _callback = shared.web_callback();
+		let _callback = web_callback();
 		shared.dispatch(Event::WebView { id, event });
 	}
 }
@@ -1127,7 +1127,7 @@ fn subscribe(
 		};
 		// The app handles the key right here, and may close this very web
 		// view or open a dialog: both wait for this handler to return.
-		let _callback = shared.web_callback();
+		let _callback = web_callback();
 		if shared.key_down(&msg) {
 			// SAFETY: as above.
 			unsafe { args.SetHandled(true)? };

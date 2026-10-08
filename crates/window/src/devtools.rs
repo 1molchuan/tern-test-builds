@@ -16,9 +16,11 @@
 //! inspected window: the agent first undoes what it changed in the
 //! document, then the devtools window closes itself.
 //!
-//! Windows and iOS hosts cannot open a second window
-//! (`Host::open_window`), so there the devtools do not open (the shortcut
-//! logs why, `devtools` fails with it); headless sessions have them
+//! The devtools open on macOS and Linux. The iOS host cannot open a second
+//! window (`Host::open_window`), and the Windows host closes windows without
+//! [`Event::CloseRequested`], which the devtools window needs to detach the
+//! agent when the user closes it; so there they do not open (the shortcut
+//! logs why, `devtools` fails with it). Headless sessions have them
 //! everywhere.
 
 use serde_json::Value as Json;
@@ -88,7 +90,6 @@ impl Doc for Devtools {
 			}
 		}
 		if self.closed() {
-			crate::live::unregister(NAME);
 			host.close();
 			return;
 		}
@@ -214,13 +215,14 @@ impl<D: Doc> DocWindow<D> {
 	/// them to the front.
 	///
 	/// # Errors
-	/// The host cannot open a second window, or the agent is busy.
+	/// The host has no devtools window (see the [module docs](self)), or the
+	/// agent is busy.
 	#[cfg_attr(
 		not(any(target_os = "macos", target_os = "linux")),
 		expect(
 			clippy::unused_self,
 			clippy::needless_pass_by_ref_mut,
-			reason = "this host opens no second window"
+			reason = "this host opens no devtools window"
 		)
 	)]
 	pub(crate) fn open_devtools(&mut self, host: &mut Host) -> Result<(), String> {
@@ -245,7 +247,7 @@ impl<D: Doc> DocWindow<D> {
 		#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 		{
 			let _ = host;
-			Err("devtools: this host cannot open a second window".to_owned())
+			Err("devtools: this host has no devtools window".to_owned())
 		}
 	}
 
@@ -261,7 +263,6 @@ impl<D: Doc> DocWindow<D> {
 				return;
 			},
 		};
-		crate::live::unregister(NAME);
 		attached
 			.inspector
 			.detach(&mut WindowTarget::new(self, host));

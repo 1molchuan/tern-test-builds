@@ -736,6 +736,9 @@ pub enum Event {
 	},
 	/// A global shortcut this window registered was pressed.
 	GlobalShortcut(Accelerator),
+	/// The user typed or scrolled anywhere on the system while this window
+	/// had the global input monitor on (`Host::set_input_monitor`).
+	GlobalInput(crate::GlobalInput),
 	/// The system slept, woke, locked or unlocked; delivered to every window.
 	Power(PowerEvent),
 	/// The system accent color changed (straight-alpha sRGB); delivered to

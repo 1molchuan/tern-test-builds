@@ -280,6 +280,10 @@ impl Host {
 	/// No-op: iOS has no Dock.
 	pub const fn set_dock_menu(&mut self, _menu: Option<&Menu>) {}
 
+	/// No-op: the scene's one window always takes touches (macOS lets
+	/// them pass through to the windows below).
+	pub const fn set_click_through(&mut self, _on: bool) {}
+
 	/// No-op: iOS has no status items.
 	pub const fn set_tray(&mut self, _tray: Option<&Tray>) {}
 

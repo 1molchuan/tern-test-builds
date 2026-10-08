@@ -80,11 +80,17 @@
 //!   shows the system share UI ([`System::share`], Electron's `ShareMenu`;
 //!   [`MenuItem::Share`] rows do it from menus) and registers the app's URL
 //!   schemes and file types ([`System::register_associations`], answered from a
-//!   worker thread). Headless sessions record every request (`ctl system`) and
-//!   answer them deterministically through scenario commands (`dialog open /a`,
-//!   `dialog button 1 checked`, `notification-click ID`, `global-shortcut
-//!   ACCEL`, `open-files`, `power lock`, `share-finish SERVICE`, …);
-//!   registration there only flips the recorded state.
+//!   worker thread). It runs the global input monitor (key downs and scrolls
+//!   anywhere, [`System::set_input_monitor`]), keeps the privacy permissions'
+//!   answers and asks for them ([`System::permission`],
+//!   [`System::request_permission`]) and plays sounds
+//!   ([`System::play_sound`]). Headless sessions record every request (`ctl
+//!   system`) and answer them
+//!   deterministically through scenario commands (`dialog open /a`, `dialog
+//!   button 1 checked`, `notification-click ID`, `global-shortcut ACCEL`,
+//!   `global-input key`, `permission accessibility on`, `open-files`, `power
+//!   lock`, `share-finish SERVICE`, …); registration there only flips the
+//!   recorded state.
 //! - [`Secrets`] ([`secrets()`]) is the app's secure storage (Electron's
 //!   `safeStorage` and keychain secrets), for handlers and workers: the
 //!   system's store under the app id in a window (owner-only files under the
@@ -244,17 +250,18 @@ pub use stencil_macros::app;
 use stencil_platform::{self as platform, Event, Host};
 pub use stencil_platform::{
 	AccelMods, Accelerator, Action, Agent, AppIcon, AppIdentity, Associations, Check, ClipboardData,
-	Contents, DialogId, DialogResult, Display, FileFilter, FileRole, FileType, HapticCapability,
-	HapticFeedback, HapticOutcome, HostError, Image, KeepAwake, Menu, MenuItem, MessageBox,
-	MessageKind, Notification, OpenDialog, Pick, PowerEvent, Progress, Rect, Role, RoleItem,
-	SaveDialog, ShareData, ShareMenu, Submenu, SubmenuKind, Tray, UrlScheme, WindowOptions,
+	Contents, DialogId, DialogResult, Display, FileFilter, FileRole, FileType, GlobalInput,
+	HapticCapability, HapticFeedback, HapticOutcome, HostError, Image, KeepAwake, Menu, MenuItem,
+	MessageBox, MessageKind, Notification, OpenDialog, Permission, Pick, PowerEvent, Progress, Rect,
+	Role, RoleItem, SaveDialog, ShareData, ShareMenu, Sound, Submenu, SubmenuKind, Tray, UrlScheme,
+	WindowOptions,
 };
 pub use stencil_ui::gfx::RenderOptions;
 use stencil_ui::{Document, HasUi, Ui, color::Rgba, paint};
 pub use system::{Call, HapticId, System, SystemEvent, associations, set_associations};
 pub use webcall::{WebCalls, WebReport};
 pub use window::DocWindow;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use window::open;
 
 /// The first document's name for the control protocol's `target` command.

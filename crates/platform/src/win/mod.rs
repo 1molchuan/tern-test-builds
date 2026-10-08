@@ -1,8 +1,10 @@
-//! Win32 host: one per-monitor-DPI-aware window with the native title bar
-//! (dark when apps use the dark theme) and the app's icon at its DPI (see
-//! `icon`), a DXGI swapchain on a `DirectComposition` visual over its client
-//! area, and a frame clock that ticks on display refreshes (`DwmFlush`)
-//! while frames are requested. A window opened with
+//! Win32 host: per-monitor-DPI-aware windows on one thread (the first, and
+//! more through `Host::open_window`, each driven by its own app until it
+//! closes; the last one closing ends the message loop), each with the
+//! native title bar (dark when apps use the dark theme) and the app's icon
+//! at its DPI (see `icon`), a DXGI swapchain on a `DirectComposition`
+//! visual over its client area, and a frame clock that ticks on display
+//! refreshes (`DwmFlush`) while frames are requested. A window opened with
 //! [`Chrome::Client`](crate::Chrome::Client) trades the title bar for a
 //! custom frame while it has no menu bar and is not in full screen (see
 //! `frame`): no caption, the side and bottom borders and a band along the
@@ -14,6 +16,17 @@
 //! redirection surface: its swapchain's transparent pixels show a DWM
 //! system backdrop (Acrylic or Mica, Windows 11 22H2 and later; an Acrylic or
 //! blur accent before) or the desktop.
+//! Desktop accessories (see `accessory` for the rules, tested everywhere): a
+//! [`Chrome::Bare`](crate::Chrome::Bare) window is a layered `WS_POPUP`
+//! without a redirection surface, DWM frame, corners or backdrop (see
+//! `frame`), showing only the app's premultiplied pixels; floating and
+//! status windows are topmost; non-activating ones (`WS_EX_NOACTIVATE`,
+//! `MA_NOACTIVATE`) take the foreground only through `Window::make_key`,
+//! which `Window::resign_key` hands back; tool windows stay off the taskbar
+//! and on every virtual desktop; click-through is `WS_EX_TRANSPARENT` on the
+//! layered window. The global input monitor's low-level hooks run on a
+//! thread of their own (see `global_input`), and sounds play through
+//! `waveOut` devices reporting to the window (see `sound`).
 //! Input comes from window messages, typing and IME
 //! composition from `WM_CHAR` and IMM32; Alt codes (Alt held while typing a
 //! code on the numeric keypad) are composed by the host itself, their
@@ -79,6 +92,7 @@
 //! horizontal wheel scrolls, which the document may turn into swipes.
 
 mod a11y;
+mod accessory;
 mod alt_code;
 mod app_events;
 pub mod associations;
@@ -87,6 +101,7 @@ mod clock;
 mod dialog;
 mod drag;
 mod frame;
+mod global_input;
 mod host;
 mod icon;
 mod ime;
@@ -97,6 +112,7 @@ pub mod secrets;
 mod share;
 mod shell;
 mod shortcuts;
+mod sound;
 pub mod spelling;
 mod system;
 mod taskbar;
@@ -105,5 +121,5 @@ mod webfile;
 mod webview;
 mod window;
 
-pub use host::{Host, Proxy};
+pub use host::{Host, Proxy, Window};
 pub use window::run;

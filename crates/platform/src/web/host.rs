@@ -183,6 +183,10 @@ impl Host {
 	/// No-op: the page has no Dock icon.
 	pub const fn set_dock_menu(&mut self, _menu: Option<&Menu>) {}
 
+	/// No-op: the canvas always takes the pointer (macOS lets it pass
+	/// through to the windows below).
+	pub const fn set_click_through(&mut self, _on: bool) {}
+
 	/// No-op: the page has no tray.
 	pub const fn set_tray(&mut self, _tray: Option<&Tray>) {}
 

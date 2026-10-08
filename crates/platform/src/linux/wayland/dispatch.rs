@@ -84,6 +84,10 @@ use wayland_protocols::{
 		},
 	},
 };
+use wayland_protocols_wlr::layer_shell::v1::client::{
+	zwlr_layer_shell_v1::ZwlrLayerShellV1,
+	zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
+};
 
 use super::{Conn, frame::StripOf};
 use crate::{
@@ -151,6 +155,7 @@ delegate_noop!(State: XdgToplevelIconV1);
 delegate_noop!(State: ignore ZwpLinuxDmabufV1);
 delegate_noop!(State: WpAlphaModifierV1);
 delegate_noop!(State: WpAlphaModifierSurfaceV1);
+delegate_noop!(State: ZwlrLayerShellV1);
 
 impl Dispatch<WlSurface, WebSurface> for State {
 	fn event(
@@ -447,6 +452,31 @@ impl Dispatch<XdgToplevel, u64> for State {
 				}
 			},
 			xdg_toplevel::Event::Close => win.request_close(),
+			_ => {},
+		}
+	}
+}
+
+impl Dispatch<ZwlrLayerSurfaceV1, u64> for State {
+	fn event(
+		state: &mut Self,
+		_: &ZwlrLayerSurfaceV1,
+		event: zwlr_layer_surface_v1::Event,
+		&id: &u64,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		let Some(win) = state.window(id) else {
+			return;
+		};
+		match event {
+			zwlr_layer_surface_v1::Event::Configure { serial, width, height } => {
+				if let Some(toplevel) = win.wayland() {
+					toplevel.layer_configure(serial, width, height);
+				}
+			},
+			// The compositor will not show it again (its output went away).
+			zwlr_layer_surface_v1::Event::Closed => win.request_close(),
 			_ => {},
 		}
 	}

@@ -23,7 +23,9 @@
 //! line tools: `xdg-open` and the file manager's D-Bus interface (`gdbus`),
 //! `gio trash`, `notify-send`, `zenity` or `kdialog`, `secret-tool`,
 //! `xdg-mime`; the appearance, reduced motion and the accent color come from
-//! the settings portal (`gdbus`). What neither server nor the desktop has
+//! the settings portal (`gdbus`). Sounds play through `PulseAudio`'s simple
+//! API (`libpulse-simple`, loaded at run time; `PipeWire` provides it). What
+//! neither server nor the desktop has
 //! an equivalent for (Dock and tray menus, badges, progress, global
 //! shortcuts, sharing, accessibility through AT-SPI) is a documented no-op
 //! or [`HostError::Unsupported`].
@@ -36,6 +38,7 @@ mod keyboard;
 mod payload;
 pub mod secrets;
 mod shared;
+mod sound;
 pub mod spelling;
 mod wayland;
 mod web;

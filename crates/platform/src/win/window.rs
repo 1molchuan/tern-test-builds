@@ -1,5 +1,6 @@
-//! The window: class registration, the message loop, the window procedure
-//! and [`Shared`], the state it shares with the [`Host`]. Input, resizes,
+//! The windows: class registration, the message loop, the window procedure,
+//! the open windows ([`open`]) and [`Shared`], the state each shares with
+//! its [`Host`]. Input, resizes,
 //! frames, timers and wakes are dispatched to the [`App`] from here, and
 //! the menu bar, context menus, menu accelerators, the tray icon, the
 //! accessibility adapter and drag and drop are driven from here, as are the
@@ -20,11 +21,12 @@ use windows_sys::{
 		Graphics::{
 			Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
 			Gdi::{
-				BeginPaint, ClientToScreen, CreateSolidBrush, EndPaint, FillRect, GetMonitorInfoW,
-				HBRUSH, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT,
-				ScreenToClient,
+				BeginPaint, ClientToScreen, CreateSolidBrush, DeleteObject, EndPaint, FillRect,
+				GetMonitorInfoW, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+				PAINTSTRUCT, ScreenToClient,
 			},
 		},
+		Media::MM_WOM_DONE,
 		System::{
 			LibraryLoader::GetModuleHandleW,
 			Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
@@ -40,8 +42,9 @@ use windows_sys::{
 			Input::{
 				Ime::ISC_SHOWUICOMPOSITIONWINDOW,
 				KeyboardAndMouse::{
-					GetDoubleClickTime, GetFocus, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT,
-					TRACKMOUSEEVENT, TrackMouseEvent, VK_F11, VK_MENU, VK_PROCESSKEY,
+					GetActiveWindow, GetDoubleClickTime, GetFocus, ReleaseCapture, SetCapture,
+					TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_F11, VK_MENU,
+					VK_PROCESSKEY,
 				},
 				Pointer::POINTER_FLAG_CANCELED,
 			},
@@ -53,29 +56,29 @@ use windows_sys::{
 				GetWindowPlacement, HMENU, HTCAPTION, HTCLIENT, HTMAXBUTTON, HWND_TOP, IDC_APPSTARTING,
 				IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_HELP, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW,
 				IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsChild, IsIconic, IsWindowVisible,
-				IsZoomed, KillTimer, LoadCursorW, MB_ICONINFORMATION, MB_OK, MINMAXINFO, MSG,
-				MessageBoxW, PEEK_MESSAGE_REMOVE_TYPE, PM_QS_INPUT, PM_REMOVE, PeekMessageW,
+				IsZoomed, KillTimer, LoadCursorW, MA_NOACTIVATE, MB_ICONINFORMATION, MB_OK, MINMAXINFO,
+				MSG, MessageBoxW, PEEK_MESSAGE_REMOVE_TYPE, PM_QS_INPUT, PM_REMOVE, PeekMessageW,
 				PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
 				SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CYDOUBLECLK, SM_MENUDROPALIGNMENT,
 				SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
-				SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-				SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetMenu,
-				SetTimer, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
-				SystemParametersInfoW, TPM_LEFTALIGN, TPM_RIGHTALIGN, TPM_TOPALIGN, TranslateMessage,
-				WA_INACTIVE, WINDOWPLACEMENT, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
-				WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
-				WM_DWMCOLORIZATIONCOLORCHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND,
-				WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_GETOBJECT, WM_HOTKEY,
-				WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION,
-				WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-				WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE,
-				WM_NCCALCSIZE, WM_NCCREATE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
-				WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NULL, WM_PAINT,
-				WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP,
-				WM_POINTERUPDATE, WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-				WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
-				WM_SYSKEYUP, WM_TIMER, WM_WTSSESSION_CHANGE, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW,
-				WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW, WS_POPUP, WindowFromPoint,
+				SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+				SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor,
+				SetForegroundWindow, SetMenu, SetTimer, SetWindowLongPtrW, SetWindowPlacement,
+				SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_LEFTALIGN, TPM_RIGHTALIGN,
+				TPM_TOPALIGN, TranslateMessage, WA_INACTIVE, WINDOWPLACEMENT, WM_ACTIVATE, WM_APP,
+				WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
+				WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_ENTERMENULOOP,
+				WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
+				WM_GETOBJECT, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT,
+				WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN,
+				WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEHWHEEL,
+				WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY,
+				WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
+				WM_NCMOUSEMOVE, WM_NULL, WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
+				WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_POWERBROADCAST, WM_QUIT,
+				WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE,
+				WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_WTSSESSION_CHANGE, WM_XBUTTONDOWN,
+				WM_XBUTTONUP, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_POPUP, WindowFromPoint,
 			},
 		},
 	},
@@ -84,12 +87,13 @@ use windows_sys::{
 
 use super::{
 	a11y::Accessibility,
+	accessory,
 	alt_code::AltCode,
 	app_events,
 	clock::{self, Pacer},
 	dialog,
 	drag::{self, Drag},
-	frame,
+	frame, global_input,
 	host::Host,
 	icon::{self, WindowIcons},
 	ime,
@@ -98,6 +102,7 @@ use super::{
 	notify::{self, Toasts},
 	share::Sharing,
 	shortcuts::Shortcuts,
+	sound,
 	system::{self, SystemState},
 	taskbar::Taskbar,
 	tray::TrayIcon,
@@ -132,6 +137,8 @@ pub const WM_SECOND_INSTANCE: u32 = WM_APP + 5;
 pub const WM_SHARE: u32 = WM_APP + 6;
 /// Posted when web view stills were decoded ([`WebViews::snapshot`]).
 pub const WM_WEBVIEW: u32 = WM_APP + 7;
+/// Posted by the global input monitor's hooks ([`global_input`]).
+pub const WM_GLOBAL_INPUT: u32 = WM_APP + 8;
 /// Timer id of [`Host::request_frame_after`].
 const FRAME_TIMER: usize = 1;
 /// The window class.
@@ -160,7 +167,9 @@ pub enum Deferred {
 	Minimize,
 	/// Restore if minimized and bring to the foreground.
 	Activate,
-	/// Destroy the window, ending the message loop.
+	/// Destroy the window; the last one closing ends the message loop.
+	Close,
+	/// Destroy every window, ending the message loop.
 	Quit,
 	/// Show the pending context menu.
 	Popup,
@@ -173,18 +182,39 @@ pub enum Deferred {
 }
 
 /// A `WebView2` callback that runs app code is on the stack
-/// ([`Shared::web_callback`]); ends when dropped.
-pub struct WebCallback<'a>(&'a Shared);
+/// ([`web_callback`]); ends when dropped.
+pub struct WebCallback(());
 
-impl Drop for WebCallback<'_> {
+impl Drop for WebCallback {
 	fn drop(&mut self) {
-		let shared = self.0;
-		let depth = shared.web_callbacks.get() - 1;
-		shared.web_callbacks.set(depth);
-		if depth == 0 && (!shared.deferred.borrow().is_empty() || shared.webviews.has_retired()) {
-			shared.post_webview();
+		let depth = WEB_CALLBACKS.get() - 1;
+		WEB_CALLBACKS.set(depth);
+		if depth > 0 {
+			return;
+		}
+		for shared in WINDOWS.with_borrow(Clone::clone) {
+			if !shared.deferred.borrow().is_empty() || shared.webviews.has_retired() {
+				shared.post_webview();
+			}
 		}
 	}
+}
+
+/// Marks a `WebView2` callback that runs app code (the guard ends it).
+/// `WebView2` supports neither a nested message loop nor modal UI inside
+/// its callbacks: they would stay on the stack indefinitely, leaving the
+/// page frozen and the callback's caller with it. Another window's app may
+/// run nested in one (a window it opens), so while one is on the stack
+/// every window's host actions (dialogs, menus, drags, closing windows)
+/// wait for [`WM_WEBVIEW`], posted when the outermost callback returns.
+pub fn web_callback() -> WebCallback {
+	WEB_CALLBACKS.set(WEB_CALLBACKS.get() + 1);
+	WebCallback(())
+}
+
+/// Whether a `WebView2` callback is on the stack ([`web_callback`]).
+fn in_web_callback() -> bool {
+	WEB_CALLBACKS.get() > 0
 }
 
 /// A context menu waiting to be shown.
@@ -228,8 +258,8 @@ pub struct Shared {
 	hwnd:                    Cell<HWND>,
 	/// Minimum client size in points.
 	min_size:                Size,
-	/// Background painted until the first frame (`None` for a window with a
-	/// material, which has no redirection surface to paint).
+	/// Background painted until the first frame (`None` for a translucent
+	/// window, which has no redirection surface to paint).
 	background:              Option<HBRUSH>,
 	/// The window's chrome as opened, or as [`Self::request_decorations`]
 	/// switched it between [`Chrome::Integrated`] and [`Chrome::Client`];
@@ -250,8 +280,6 @@ pub struct Shared {
 	deferred:                RefCell<Vec<Deferred>>,
 	/// Events, resizes and wakes that arrived re-entrantly.
 	queued:                  RefCell<Vec<Queued>>,
-	/// `WebView2` callbacks running app code on this thread's stack.
-	web_callbacks:           Cell<u32>,
 	/// The frame clock.
 	pacer:                   OnceCell<Arc<Pacer>>,
 	/// The app asked for another frame.
@@ -340,54 +368,46 @@ pub struct Shared {
 	pub sharing:             Sharing,
 	/// The app's web views (`WebView2`).
 	pub webviews:            WebViews,
+	/// Clicks do not activate the window
+	/// ([`WindowOptions::non_activating`]).
+	non_activating:          bool,
+	/// The window that had the foreground when [`Window::make_key`] took it,
+	/// for [`Window::resign_key`] to hand it back to (null: none).
+	///
+	/// [`Window::make_key`]: crate::Window::make_key
+	/// [`Window::resign_key`]: crate::Window::resign_key
+	pub resign_to:           Cell<HWND>,
 }
 
-/// Sets up the process and window and runs the message loop; exits the
-/// process when the window is destroyed.
+thread_local! {
+	/// The open windows, in the order they opened: from creation until
+	/// `WM_DESTROY`.
+	static WINDOWS: RefCell<Vec<Rc<Shared>>> = const { RefCell::new(Vec::new()) };
+	/// `WebView2` callbacks running app code on this thread's stack
+	/// ([`web_callback`]), whichever window's.
+	static WEB_CALLBACKS: Cell<u32> = const { Cell::new(0) };
+}
+
+impl Drop for Shared {
+	fn drop(&mut self) {
+		if let Some(brush) = self.background {
+			// SAFETY: the brush `new` created, used by nothing else.
+			unsafe { DeleteObject(brush) };
+		}
+	}
+}
+
+/// Sets up the process, opens the first window and runs the message loop;
+/// exits the process when the last window is destroyed.
 pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	tracing::info!("app launched");
 	// SAFETY: process-wide setting, before any window exists; fails
 	// harmlessly when a manifest already chose the awareness.
 	unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
 	drag::init();
-	// SAFETY: a null name is the executable's own module.
-	let instance = unsafe { GetModuleHandleW(ptr::null()) };
-	register_class(instance);
+	register_class();
 	notify::set_app_id();
-	let shared = Rc::new(Shared::new(&options));
-	let title: Vec<u16> = options.title.encode_utf16().chain([0]).collect();
-	// A window with a material has no redirection surface: what its
-	// composition swapchain leaves transparent shows the backdrop.
-	let ex_style = if options.material.is_some() {
-		WS_EX_NOREDIRECTIONBITMAP
-	} else {
-		0
-	};
-	// SAFETY: the class is registered; `shared` outlives the window (this
-	// function never returns) and is what `WM_NCCREATE` stores.
-	let hwnd = unsafe {
-		CreateWindowExW(
-			ex_style,
-			CLASS,
-			title.as_ptr(),
-			WS_OVERLAPPEDWINDOW,
-			CW_USEDEFAULT,
-			CW_USEDEFAULT,
-			CW_USEDEFAULT,
-			CW_USEDEFAULT,
-			ptr::null_mut(),
-			ptr::null_mut(),
-			instance,
-			Rc::as_ptr(&shared).cast(),
-		)
-	};
-	assert!(!hwnd.is_null(), "CreateWindowExW failed: {}", std::io::Error::last_os_error());
-	input::disable_touch_feedback(hwnd);
-	shared.init_frame();
-	shared.place(options.size);
-	shared.attach(app);
-	// SAFETY: `hwnd` is the window created above.
-	unsafe { ShowWindow(hwnd, SW_SHOWNORMAL) };
+	open(&options, app);
 	// SAFETY: `MSG` is plain data; all-zero is valid.
 	let mut msg: MSG = unsafe { mem::zeroed() };
 	loop {
@@ -397,17 +417,104 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 			break;
 		}
 		if matches!(msg.message, WM_TICK | WM_WAKE) {
-			dispatch_input(&shared);
+			dispatch_input();
 		}
-		dispatch(&shared, &msg);
+		dispatch(&msg);
 	}
 	std::process::exit(0)
 }
 
+/// Opens a window with `options` driven by `app` (the class is registered):
+/// `app` receives [`attached`](App::attached) and its first
+/// [`resized`](App::resized) + [`frame`](App::frame) before the window
+/// shows (without activating when it is non-activating; not at all unless
+/// `options.visible`) and this returns. The window's styles follow
+/// `options` ([`accessory::styles`]), and it sits at `options.position`
+/// (else centered on its monitor). The window stays open, and `app` alive,
+/// until it is destroyed.
+pub fn open(options: &WindowOptions, app: Box<dyn App>) -> Rc<Shared> {
+	let shared = Rc::new(Shared::new(options));
+	let title: Vec<u16> = options.title.encode_utf16().chain([0]).collect();
+	// A translucent window (a material, or bare chrome) has no redirection
+	// surface: what its composition swapchain leaves transparent shows the
+	// backdrop or the desktop.
+	let styles = accessory::styles(options);
+	// SAFETY: the class is registered; the create parameter is a strong
+	// reference to `shared`, which `WM_NCCREATE` hands to the window.
+	let hwnd = unsafe {
+		CreateWindowExW(
+			styles.ex_style,
+			CLASS,
+			title.as_ptr(),
+			styles.style,
+			CW_USEDEFAULT,
+			CW_USEDEFAULT,
+			CW_USEDEFAULT,
+			CW_USEDEFAULT,
+			ptr::null_mut(),
+			ptr::null_mut(),
+			module(),
+			Rc::into_raw(Rc::clone(&shared)).cast(),
+		)
+	};
+	assert!(!hwnd.is_null(), "CreateWindowExW failed: {}", std::io::Error::last_os_error());
+	WINDOWS.with_borrow_mut(|windows| windows.push(Rc::clone(&shared)));
+	input::disable_touch_feedback(hwnd);
+	if styles.ex_style & accessory::WS_EX_LAYERED != 0 {
+		frame::show_layered(hwnd);
+	}
+	shared.init_frame();
+	shared.place(options.size);
+	if let Some(at) = options.position {
+		system::set_window_frame(hwnd, Rect { x: at.x, y: at.y, ..system::window_frame(hwnd) });
+	}
+	shared.attach(app);
+	if options.visible {
+		let show = if options.non_activating {
+			SW_SHOWNOACTIVATE
+		} else {
+			SW_SHOWNORMAL
+		};
+		// SAFETY: `hwnd` is the window created above; harmless when its app
+		// already closed it.
+		unsafe { ShowWindow(hwnd, show) };
+	}
+	shared
+}
+
+/// The open window `hwnd` (not its child windows), if it is one.
+fn window_of(hwnd: HWND) -> Option<Rc<Shared>> {
+	WINDOWS.with_borrow(|windows| windows.iter().find(|w| w.hwnd() == hwnd).cloned())
+}
+
+/// The open window with the keyboard (the active one), else the first.
+pub fn key_window() -> Option<Rc<Shared>> {
+	// SAFETY: plain query of this thread's active window.
+	let active = unsafe { GetActiveWindow() };
+	WINDOWS.with_borrow(|windows| {
+		windows
+			.iter()
+			.find(|w| w.hwnd() == active)
+			.or_else(|| windows.first())
+			.cloned()
+	})
+}
+
+/// Closes every open window (the app quits), each at once or once its
+/// app's running callback returns ([`Shared::close`]); the last one ends the
+/// message loop.
+fn close_all() {
+	for shared in WINDOWS.with_borrow(Clone::clone) {
+		shared.close();
+	}
+}
+
 /// Translates and dispatches `msg` unless Alt-code typing or a key press
-/// used it up.
-fn dispatch(shared: &Shared, msg: &MSG) {
-	if shared.alt_code(msg) || shared.key_down(msg) {
+/// in its window used it up.
+fn dispatch(msg: &MSG) {
+	if let Some(shared) = window_of(msg.hwnd)
+		&& (shared.alt_code(msg) || shared.key_down(msg))
+	{
 		return;
 	}
 	// SAFETY: `msg` was filled by `GetMessageW` or `PeekMessageW`.
@@ -422,9 +529,9 @@ fn dispatch(shared: &Shared, msg: &MSG) {
 /// before input, and the pacer posts the next tick while a frame runs, so a
 /// frame that lasts a refresh (waiting on the display, or just heavy) would
 /// otherwise hold input back for as long as frames are wanted.
-fn dispatch_input(shared: &Shared) {
+fn dispatch_input() {
 	while let Some(msg) = take(ptr::null_mut(), 0, 0, PM_QS_INPUT) {
-		dispatch(shared, &msg);
+		dispatch(&msg);
 	}
 }
 
@@ -447,10 +554,16 @@ fn take(hwnd: HWND, first: u32, last: u32, queues: PEEK_MESSAGE_REMOVE_TYPE) -> 
 	Some(msg)
 }
 
+/// The executable's module, which registers the window class.
+fn module() -> HINSTANCE {
+	// SAFETY: a null name is the executable's own module.
+	unsafe { GetModuleHandleW(ptr::null()) }
+}
+
 /// Registers the window class (no background brush: the app paints every
 /// pixel, and `WM_PAINT` fills the background before the first frame) with
-/// the app's icon.
-fn register_class(instance: HINSTANCE) {
+/// the app's icon, once for every window.
+fn register_class() {
 	let (large_icon, small_icon) = icon::class_icons();
 	let class = WNDCLASSEXW {
 		cbSize:        mem::size_of::<WNDCLASSEXW>() as u32,
@@ -458,7 +571,7 @@ fn register_class(instance: HINSTANCE) {
 		lpfnWndProc:   Some(window_proc),
 		cbClsExtra:    0,
 		cbWndExtra:    0,
-		hInstance:     instance,
+		hInstance:     module(),
 		hIcon:         large_icon,
 		// SAFETY: a shared system cursor.
 		hCursor:       unsafe { LoadCursorW(ptr::null_mut(), IDC_ARROW) },
@@ -472,9 +585,10 @@ fn register_class(instance: HINSTANCE) {
 	assert!(atom != 0, "RegisterClassExW failed: {}", std::io::Error::last_os_error());
 }
 
-/// The window procedure: finds [`Shared`] in `GWLP_USERDATA` (stored by
-/// `WM_NCCREATE`) and lets it handle the message; default processing
-/// otherwise.
+/// The window procedure: finds [`Shared`] in `GWLP_USERDATA` (the window's
+/// strong reference, stored by `WM_NCCREATE` and released by
+/// `WM_NCDESTROY`) and lets it handle the message, holding a reference of
+/// its own meanwhile; default processing otherwise.
 unsafe extern "system" fn window_proc(
 	hwnd: HWND,
 	msg: u32,
@@ -483,19 +597,37 @@ unsafe extern "system" fn window_proc(
 ) -> LRESULT {
 	if msg == WM_NCCREATE {
 		// SAFETY: `lParam` of `WM_NCCREATE` is the `CREATESTRUCTW` whose
-		// create parameter `run` set to its `Shared`.
+		// create parameter `open` set to a strong reference to its `Shared`.
 		let shared = unsafe { (*(lparam as *const CREATESTRUCTW)).lpCreateParams }.cast::<Shared>();
-		// SAFETY: `shared` is live for the process (see `run`).
+		// SAFETY: that reference keeps `shared` alive; the window owns it
+		// from now on.
 		unsafe {
 			(*shared).hwnd.set(hwnd);
 			SetWindowLongPtrW(hwnd, GWLP_USERDATA, shared as isize);
 		}
 	}
 	// SAFETY: reading this window's user data.
-	let shared = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const Shared;
-	// SAFETY: set above to the `Shared` that `run` keeps alive until the
-	// process exits; only shared references are ever made.
-	let handled = unsafe { shared.as_ref() }.and_then(|shared| shared.handle(msg, wparam, lparam));
+	let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const Shared;
+	if raw.is_null() {
+		// SAFETY: default processing of the message with its own parameters.
+		return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+	}
+	// SAFETY: `raw` came from `Rc::into_raw` and the window's reference
+	// keeps it alive; this call takes one more, so the window may be
+	// destroyed (and its reference released) while the message is handled.
+	let shared = unsafe {
+		Rc::increment_strong_count(raw);
+		Rc::from_raw(raw)
+	};
+	if msg == WM_NCDESTROY {
+		// SAFETY: the window's last message: no later one finds the
+		// reference, which is released here.
+		unsafe {
+			SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+			Rc::decrement_strong_count(raw);
+		}
+	}
+	let handled = shared.handle(msg, wparam, lparam);
 	// SAFETY: default processing of the message with its own parameters.
 	handled.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) })
 }
@@ -504,8 +636,8 @@ impl Shared {
 	/// Host state before the window exists.
 	fn new(options: &WindowOptions) -> Self {
 		let color = colorref(options.background.to_rgba8().rgb());
-		let background = options.material.is_none().then(|| {
-			// SAFETY: plain GDI object creation (lives for the process).
+		let background = (!options.translucent()).then(|| {
+			// SAFETY: plain GDI object creation (deleted on drop).
 			unsafe { CreateSolidBrush(color) }
 		});
 		// SAFETY: registers (or looks up) a named message; 0 on failure.
@@ -515,14 +647,14 @@ impl Shared {
 			min_size: options.min_size,
 			background,
 			chrome: Cell::new(options.chrome),
-			material: options.material,
+			// A bare window shows only the app's pixels.
+			material: options.material.filter(|_| options.chrome != Chrome::Bare),
 			maximize_button: Cell::new(None),
 			on_maximize: Cell::new(false),
 			client: RefCell::new(None),
 			attached: Cell::new(false),
 			deferred: RefCell::new(Vec::new()),
 			queued: RefCell::new(Vec::new()),
-			web_callbacks: Cell::new(0),
 			pacer: OnceCell::new(),
 			frame_requested: Cell::new(false),
 			framed: Cell::new(false),
@@ -566,6 +698,8 @@ impl Shared {
 			toasts: Toasts::new(),
 			sharing: Sharing::new(),
 			webviews: WebViews::new(),
+			non_activating: options.non_activating,
+			resign_to: Cell::new(ptr::null_mut()),
 		}
 	}
 
@@ -585,9 +719,10 @@ impl Shared {
 		&self.title
 	}
 
-	/// Right after creation: the backdrop of a window with a material, and
-	/// for a [`Chrome::Client`] window rounded corners and the custom frame
-	/// (`SWP_FRAMECHANGED` has `WM_NCCALCSIZE` lay it out).
+	/// Right after creation: the backdrop of a window with a material, for
+	/// a [`Chrome::Client`] window rounded corners and the custom frame
+	/// (`SWP_FRAMECHANGED` has `WM_NCCALCSIZE` lay it out), and for a
+	/// [`Chrome::Bare`] window no corners, border, shadow or animations.
 	fn init_frame(&self) {
 		let hwnd = self.hwnd();
 		if let Some(material) = self.material {
@@ -596,6 +731,9 @@ impl Shared {
 		if self.chrome.get() == Chrome::Client {
 			frame::round_corners(hwnd);
 			self.frame_changed();
+		}
+		if self.chrome.get() == Chrome::Bare {
+			frame::bare(hwnd);
 		}
 	}
 
@@ -608,7 +746,7 @@ impl Shared {
 			Decorations::Client => Chrome::Client,
 			Decorations::Server => Chrome::Integrated,
 		};
-		if self.chrome.get() == Chrome::None || self.chrome.replace(chrome) == chrome {
+		if self.chrome.get().is_frameless() || self.chrome.replace(chrome) == chrome {
 			return;
 		}
 		let hwnd = self.hwnd();
@@ -922,6 +1060,11 @@ impl Shared {
 					self.dispatch(finished);
 				}
 			},
+			// Clicked, a non-activating window takes the click without
+			// activating.
+			WM_MOUSEACTIVATE if self.non_activating => return Some(MA_NOACTIVATE as LRESULT),
+			WM_GLOBAL_INPUT => global_input::deliver(self, wparam, lparam),
+			MM_WOM_DONE => sound::returned(wparam, lparam),
 			// Default processing sets the keyboard focus.
 			WM_ACTIVATE => {
 				self
@@ -976,6 +1119,9 @@ impl Shared {
 				self.end_composition();
 				return None;
 			},
+			// The close button, Alt+F4, the Close role: not default processing,
+			// which would destroy the window under a running callback.
+			WM_CLOSE => self.close(),
 			WM_DESTROY => self.detach(),
 			_ => return None,
 		}
@@ -1050,7 +1196,10 @@ impl Shared {
 		Drag::register(self);
 		self.taskbar.attach(hwnd);
 		system::attach(hwnd);
-		app_events::attach(hwnd);
+		// Forwarded launches go to the first open window.
+		if WINDOWS.with_borrow(|windows| windows.first().is_some_and(|first| first.hwnd() == hwnd)) {
+			app_events::attach(hwnd);
+		}
 		self.measure();
 		tracing::info!(
 			width = self.size.get().width,
@@ -1066,9 +1215,41 @@ impl Shared {
 		self.notify_resize();
 	}
 
+	/// Whether the window is open: its app attached and not closed.
+	pub const fn is_open(&self) -> bool {
+		self.attached.get()
+	}
+
+	/// Closes the window: destroys it now, or, while its app runs a callback
+	/// (another window's app may close it from one nested in it) or a
+	/// `WebView2` callback is on the stack, once that returned
+	/// ([`Deferred::Close`]), so its app and GPU surface go with the window
+	/// rather than outliving it.
+	pub fn close(&self) {
+		if !self.attached.get() {
+			return;
+		}
+		if self.client.borrow().is_none() || in_web_callback() {
+			self.defer(Deferred::Close);
+			return;
+		}
+		self.destroy();
+	}
+
+	/// Detaches the app first (destroying sends activation and focus
+	/// messages synchronously, which must not reach it) and destroys the
+	/// window, dropping the app ([`Self::detach`]).
+	fn destroy(&self) {
+		self.attached.set(false);
+		// SAFETY: destroys this thread's window; `WM_DESTROY` detaches it.
+		unsafe { DestroyWindow(self.hwnd()) };
+	}
+
 	/// Stops the frame clock and timer, removes the tray icon and the drop
 	/// target, destroys the menu, unregisters the global shortcuts and
-	/// session notifications, releases the taskbar and ends the message loop.
+	/// session notifications, turns the global input monitor off, stops the
+	/// window's sounds, releases the taskbar, drops the app and leaves the
+	/// open windows; the last one ends the message loop.
 	fn detach(&self) {
 		tracing::info!("window closed");
 		self.attached.set(false);
@@ -1086,14 +1267,26 @@ impl Shared {
 		self.icons.release(self.hwnd());
 		self.webviews.close_all();
 		system::detach(self.hwnd());
+		global_input::window_closed(self.hwnd());
+		sound::window_closed(self.hwnd());
 		if let Some(pacer) = self.pacer.get() {
 			pacer.stop();
 		}
 		// SAFETY: this window's own timer; harmless when not set.
-		unsafe {
-			KillTimer(self.hwnd(), FRAME_TIMER);
-			PostQuitMessage(0);
+		unsafe { KillTimer(self.hwnd(), FRAME_TIMER) };
+		let (closed, first) = WINDOWS.with_borrow_mut(|windows| {
+			let at = windows.iter().position(|w| w.hwnd() == self.hwnd());
+			let closed = at.map(|at| (at, windows.remove(at)));
+			(closed, windows.first().map(|first| first.hwnd()))
+		});
+		match (first, &closed) {
+			(Some(first), Some((0, _))) => app_events::attach(first),
+			(Some(_), _) => {},
+			// SAFETY: plain call on the windows' thread.
+			(None, _) => unsafe { PostQuitMessage(0) },
 		}
+		// A callback running now drops it on return instead.
+		drop(self.client.take());
 	}
 
 	/// Reads the client size and DPI into `size` and `scale`; returns the
@@ -1211,8 +1404,8 @@ impl Shared {
 		let _span = tracing::trace_span!("paint").entered();
 		// SAFETY: `PAINTSTRUCT` is plain data; all-zero is valid.
 		let mut paint: PAINTSTRUCT = unsafe { mem::zeroed() };
-		// SAFETY: paired Begin/EndPaint on this window; the brush lives for
-		// the process.
+		// SAFETY: paired Begin/EndPaint on this window; the brush lives as
+		// long as `self`.
 		unsafe {
 			let dc = BeginPaint(self.hwnd(), &mut paint);
 			if let Some(brush) = self.background
@@ -1235,23 +1428,12 @@ impl Shared {
 		Some(result)
 	}
 
-	/// Marks a `WebView2` callback that runs app code (the guard ends it).
-	/// `WebView2` supports neither a nested message loop nor modal UI inside
-	/// its callbacks: they would stay on the stack indefinitely, leaving the
-	/// page frozen and the callback's caller with it. So while one is on the
-	/// stack, host actions (dialogs, menus, drags, closing the window) wait
-	/// for [`WM_WEBVIEW`], posted when the outermost callback returns.
-	pub fn web_callback(&self) -> WebCallback<'_> {
-		self.web_callbacks.set(self.web_callbacks.get() + 1);
-		WebCallback(self)
-	}
-
 	/// `WM_WEBVIEW`: delivers the stills decoded meanwhile, performs the host
 	/// actions that waited for `WebView2` callbacks to return and closes the
 	/// web views removed meanwhile.
 	fn web_pump(&self) {
 		self.webviews.deliver_stills(self);
-		if self.web_callbacks.get() > 0 {
+		if in_web_callback() {
 			return;
 		}
 		let client = self.client.borrow_mut().take();
@@ -1261,14 +1443,19 @@ impl Shared {
 		self.webviews.reap();
 	}
 
-	/// Puts the client back and drains deferred actions and queued work.
+	/// Puts the client back (drops it once the window closed) and drains
+	/// deferred actions and queued work.
 	fn restore_client(&self, client: Client) {
-		self.client.replace(Some(client));
+		if self.attached.get() {
+			self.client.replace(Some(client));
+		} else {
+			drop(client);
+		}
 		loop {
-			let deferred = if self.web_callbacks.get() == 0 {
-				mem::take(&mut *self.deferred.borrow_mut())
-			} else {
+			let deferred = if in_web_callback() {
 				Vec::new()
+			} else {
+				mem::take(&mut *self.deferred.borrow_mut())
 			};
 			let queued = mem::take(&mut *self.queued.borrow_mut());
 			if deferred.is_empty() && queued.is_empty() {
@@ -1297,7 +1484,7 @@ impl Shared {
 	/// Executes a deferred host action, or leaves it to [`Self::web_pump`]
 	/// while a `WebView2` callback is on the stack.
 	fn perform(&self, action: Deferred) {
-		if self.web_callbacks.get() > 0 {
+		if in_web_callback() {
 			self.defer(action);
 			return;
 		}
@@ -1345,14 +1532,8 @@ impl Shared {
 				}
 				SetForegroundWindow(hwnd);
 			},
-			// Detached first: `DestroyWindow` sends activation and focus
-			// messages synchronously, which must not reach an app that quit.
-			Deferred::Quit => {
-				self.attached.set(false);
-				// SAFETY: destroys this thread's window; `WM_DESTROY` ends the
-				// loop.
-				unsafe { DestroyWindow(hwnd) };
-			},
+			Deferred::Close => self.close(),
+			Deferred::Quit => close_all(),
 			Deferred::Popup => self.show_popups(),
 			Deferred::StartDrag => self.run_drag(),
 			Deferred::Dialog(request) => {

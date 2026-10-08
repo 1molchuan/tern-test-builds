@@ -3,20 +3,37 @@
 //! states, frame pacing, decorations through `_MOTIF_WM_HINTS`, moves and
 //! resizes through `_NET_WM_MOVERESIZE`, activation, the SYNC counter of
 //! interactive resizes, cursors and screen saver suspension.
+//!
+//! Desktop accessories ask the window manager through the EWMH: a
+//! [`Level::Floating`] or [`Level::Status`] window is
+//! `_NET_WM_STATE_ABOVE`, an `all_spaces` one sticky on every desktop, a
+//! `non_activating` one stays out of the taskbar and pager and takes no
+//! focus (ICCCM's No Input model: `WM_HINTS` input off, no
+//! `WM_TAKE_FOCUS`, `_NET_WM_USER_TIME` 0) until `Window::make_key` sets
+//! the focus on it. A `position` (and `Window::set_frame`) places the
+//! content's top-left corner (`USPosition`, static gravity). A
+//! [`Chrome::Bare`] window has a 32-bit visual where a compositing manager
+//! runs and no frame; the input region (empty for click-through windows)
+//! is the window's SHAPE input shape.
 
-use std::{cell::Cell, num::NonZeroU32, rc::Rc};
+use std::{
+	cell::{Cell, RefCell},
+	num::NonZeroU32,
+	rc::Rc,
+};
 
 use x11rb::{
 	connection::Connection as _,
-	properties::{WmHints, WmHintsState, WmSizeHints},
+	properties::{WmHints, WmHintsState, WmSizeHints, WmSizeHintsSpecification},
 	protocol::{
 		screensaver::ConnectionExt as _,
+		shape::{self, ConnectionExt as _},
 		sync::{self, ConnectionExt as _},
 		xinput::ConnectionExt as _,
 		xproto::{
-			AtomEnum, ChangeWindowAttributesAux, ConfigureNotifyEvent, ConfigureWindowAux,
-			ConnectionExt as _, CreateWindowAux, EventMask, PropMode, UnmapNotifyEvent, Window,
-			WindowClass,
+			AtomEnum, ChangeWindowAttributesAux, ClipOrdering, ConfigureNotifyEvent,
+			ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, Gravity, InputFocus,
+			PropMode, Rectangle, UnmapNotifyEvent, Window, WindowClass,
 		},
 	},
 	wrapper::ConnectionExt as _,
@@ -24,11 +41,11 @@ use x11rb::{
 
 use super::{Conn, raw};
 use crate::{
-	Backdrop, Chrome, Cursor, Decorations, KeepAwake, Point, Rect, Size, WindowOptions,
+	Backdrop, Chrome, Cursor, Decorations, KeepAwake, Level, Point, Rect, Size, WindowOptions,
 	app_identity,
 	linux::{
 		GpuSurface,
-		window::{Edge, States, Win},
+		window::{Edge, States, Win, outward},
 	},
 };
 
@@ -39,6 +56,8 @@ const ICON_MAX: u32 = 256;
 const MOVE: u32 = 8;
 /// ICCCM's `IconicState`.
 const ICONIC: u32 = 3;
+/// `_NET_WM_DESKTOP` of a window on every desktop.
+const ALL_DESKTOPS: u32 = 0xffff_ffff;
 /// `_NET_WM_STATE` actions.
 const REMOVE: u32 = 0;
 /// See [`REMOVE`].
@@ -70,10 +89,23 @@ pub struct Toplevel {
 	decorated:    Cell<bool>,
 	/// The window shows a material (translucent, 32-bit visual).
 	material:     bool,
+	/// It takes no focus until [`make_key`](Self::make_key).
+	passive:      bool,
 	/// The smallest content size in points.
 	min_size:     Size,
 	/// The one content size of a window the user cannot resize.
-	fixed:        Option<Size>,
+	fixed:        Cell<Option<Size>>,
+	/// Where the content's top-left corner was asked to be (pixels), which
+	/// `WM_NORMAL_HINTS` carries from then on.
+	placed:       Cell<Option<(i32, i32)>>,
+	/// A move to [`placed`](Self::placed) waits for the window manager's
+	/// answer: the frame reports it meanwhile.
+	moving:       Cell<bool>,
+	/// The input shape's rectangles (pixels; `None`: the whole window).
+	input:        RefCell<Option<Vec<[i32; 4]>>>,
+	/// The focus [`make_key`](Self::make_key) took, which
+	/// [`resign_key`](Self::resign_key) gives back.
+	took_from:    Cell<Option<Window>>,
 	/// Mapped (viewable).
 	mapped:       Cell<bool>,
 	/// Iconified (ICCCM `WM_STATE`).
@@ -107,22 +139,26 @@ pub struct Toplevel {
 	reason = "the window core calls both servers' parts with the same signatures"
 )]
 impl Toplevel {
-	/// The top-level window of window `id` with `options`, mapped; its first
-	/// configure follows with the `MapNotify`.
+	/// The top-level window of window `id` with `options`, mapped unless
+	/// `options.visible` is off; its first configure follows with the
+	/// `MapNotify`.
 	pub fn new(x: &Rc<Conn>, id: u64, options: &WindowOptions) -> Self {
 		let xcb = x.xcb;
 		let scale = x.scale.get();
 		let px = |v: f64| (v * scale).round().clamp(1.0, f64::from(i16::MAX)) as u16;
 		let (width, height) = (px(options.size.width), px(options.size.height));
-		let material = options.material.is_some() && compositing(x);
+		let placed = options.position.map(|at| screen_pixels(at, scale));
+		let compositing = compositing(x);
+		let material = options.material.is_some() && compositing;
+		let bare = options.chrome == Chrome::Bare && compositing;
 		let visual = match x.argb {
-			Some(argb) if material => argb,
+			Some(argb) if material || bare => argb,
 			_ => x.opaque,
 		};
 		let window = xcb
 			.generate_id()
 			.unwrap_or_else(|err| super::fail(&format!("cannot allocate an X window id: {err}")));
-		let background = if material {
+		let background = if visual.depth == 32 {
 			0
 		} else {
 			pixel(options.background)
@@ -139,12 +175,13 @@ impl Toplevel {
 		if visual.colormap != 0 {
 			aux = aux.colormap(visual.colormap);
 		}
+		let (left, top) = placed.unwrap_or_default();
 		if let Err(err) = xcb.create_window(
 			visual.depth,
 			window,
 			x.root,
-			0,
-			0,
+			left as i16,
+			top as i16,
 			width,
 			height,
 			0,
@@ -214,9 +251,38 @@ impl Toplevel {
 			&[atoms._NET_WM_WINDOW_TYPE_NORMAL],
 		);
 		let mut wm = WmHints::new();
-		wm.input = Some(true);
+		wm.input = Some(!options.non_activating);
 		wm.initial_state = Some(WmHintsState::Normal);
 		let _ = wm.set(xcb, window);
+		let states = net_states(&x.atoms, options);
+		if !states.is_empty() {
+			let _ = xcb.change_property32(
+				PropMode::REPLACE,
+				window,
+				atoms._NET_WM_STATE,
+				AtomEnum::ATOM,
+				&states,
+			);
+		}
+		if options.all_spaces {
+			let _ = xcb.change_property32(
+				PropMode::REPLACE,
+				window,
+				atoms._NET_WM_DESKTOP,
+				AtomEnum::CARDINAL,
+				&[ALL_DESKTOPS],
+			);
+		}
+		if options.non_activating {
+			// Not focused when mapped (EWMH).
+			let _ = xcb.change_property32(
+				PropMode::REPLACE,
+				window,
+				atoms._NET_WM_USER_TIME,
+				AtomEnum::CARDINAL,
+				&[0],
+			);
+		}
 		if let Some(icon) = icon() {
 			let _ = xcb.change_property32(
 				PropMode::REPLACE,
@@ -235,8 +301,13 @@ impl Toplevel {
 			chrome: options.chrome,
 			decorated: Cell::new(decorated),
 			material,
+			passive: options.non_activating,
 			min_size: options.min_size,
-			fixed: (!options.resizable).then_some(options.size),
+			fixed: Cell::new((!options.resizable).then_some(options.size)),
+			placed: Cell::new(placed),
+			moving: Cell::new(false),
+			input: RefCell::new(None),
+			took_from: Cell::new(None),
 			mapped: Cell::new(false),
 			iconic: Cell::new(false),
 			wm_states: Cell::new(States::default()),
@@ -256,8 +327,23 @@ impl Toplevel {
 		if material {
 			toplevel.set_blur(true);
 		}
-		let _ = xcb.map_window(window);
-		tracing::debug!(id, window, width, height, material, decorated, "X window created");
+		if options.click_through {
+			toplevel.set_input_region(Some(&[]));
+		}
+		if options.visible {
+			let _ = xcb.map_window(window);
+		}
+		tracing::debug!(
+			id,
+			window,
+			width,
+			height,
+			depth = visual.depth,
+			decorated,
+			?placed,
+			level = ?options.level,
+			"X window created"
+		);
 		toplevel
 	}
 
@@ -316,6 +402,7 @@ impl Toplevel {
 	pub fn configure_notify(&self, win: &Win, event: &ConfigureNotifyEvent) {
 		if event.response_type & 0x80 != 0 {
 			self.origin.set((i32::from(event.x), i32::from(event.y)));
+			self.moving.set(false);
 			self.update_period();
 		}
 		if let Some(value) = self.sync_asked.take() {
@@ -388,17 +475,24 @@ impl Toplevel {
 		self.reconfigure(win);
 	}
 
-	/// Sets `WM_NORMAL_HINTS`: the minimum size, and the one size of a
-	/// window the user cannot resize, in pixels at the current scale.
+	/// Sets `WM_NORMAL_HINTS`: the minimum size, the one size of a window
+	/// the user cannot resize, in pixels at the current scale, and the
+	/// position of a placed window (the content's top-left corner: static
+	/// gravity).
 	fn set_size_hints(&self) {
 		let scale = self.x.scale.get();
 		let px = |size: Size| {
 			let px = |v: f64| (v * scale).round().clamp(1.0, f64::from(i16::MAX)) as i32;
 			(px(size.width), px(size.height))
 		};
+		let fixed = self.fixed.get();
 		let mut hints = WmSizeHints::new();
-		hints.min_size = Some(px(self.fixed.unwrap_or(self.min_size)));
-		hints.max_size = self.fixed.map(px);
+		hints.min_size = Some(px(fixed.unwrap_or(self.min_size)));
+		hints.max_size = fixed.map(px);
+		if let Some((x, y)) = self.placed.get() {
+			hints.position = Some((WmSizeHintsSpecification::UserSpecified, x, y));
+			hints.win_gravity = Some(Gravity::STATIC);
+		}
 		let _ = hints.set_normal_hints(self.x.xcb, self.window);
 	}
 
@@ -437,7 +531,7 @@ impl Toplevel {
 	/// Asks the window manager to frame the window (`Server`) or not.
 	/// Frameless windows keep none.
 	pub fn request_decorations(&self, win: &Win, decorations: Decorations) {
-		if self.chrome == Chrome::None {
+		if self.chrome.is_frameless() {
 			return;
 		}
 		let server = decorations == Decorations::Server;
@@ -472,14 +566,38 @@ impl Toplevel {
 	/// No-op: the window already has the size the app is told.
 	pub const fn resized(&self, _win: &Win, _size: Size, _scale: f64) {}
 
-	/// Asks the window manager for a content size of `size` points.
-	pub fn request_size(&self, _win: &Win, size: Size) {
+	/// Asks the window manager, in one configure request, for a content
+	/// size of `size` points (a window the user cannot resize changes its
+	/// one size first) and to put the content's top-left corner at `at`
+	/// (screen points): the position goes into `WM_NORMAL_HINTS` (static
+	/// gravity, so the window manager places the content, not its frame,
+	/// there) and [`frame`](Self::frame) reports it until the window
+	/// manager answers.
+	pub fn request_geometry(&self, _win: &Win, at: Option<Point>, size: Option<Size>) {
 		let scale = self.x.scale.get();
-		let px = |v: f64| (v * scale).round().clamp(1.0, f64::from(i16::MAX)) as u32;
-		let aux = ConfigureWindowAux::new()
-			.width(px(size.width))
-			.height(px(size.height));
-		let _ = self.x.xcb.configure_window(self.window, &aux);
+		let mut aux = ConfigureWindowAux::new();
+		let mut hints = false;
+		if let Some(size) = size {
+			if self.fixed.get().is_some_and(|fixed| fixed != size) {
+				self.fixed.set(Some(size));
+				hints = true;
+			}
+			let px = |v: f64| (v * scale).round().clamp(1.0, f64::from(i16::MAX)) as u32;
+			aux = aux.width(px(size.width)).height(px(size.height));
+		}
+		if let Some(at) = at {
+			let placed = screen_pixels(at, scale);
+			// The hints' position places the window when it maps.
+			hints |= self.placed.replace(Some(placed)).is_none() || !self.mapped.get();
+			self.moving.set(true);
+			aux = aux.x(placed.0).y(placed.1);
+		}
+		if hints {
+			self.set_size_hints();
+		}
+		if at.is_some() || size.is_some() {
+			let _ = self.x.xcb.configure_window(self.window, &aux);
+		}
 	}
 
 	// ------------------------------------------------------------ frames
@@ -580,8 +698,9 @@ impl Toplevel {
 	}
 
 	/// Withdraws the window (ICCCM: unmap, then a synthetic `UnmapNotify`
-	/// to the root window).
-	pub fn hide(&self) {
+	/// to the root window); it counts as hidden at once.
+	pub fn hide(&self, win: &Win) {
+		self.mapped(win, false);
 		let xcb = self.x.xcb;
 		let _ = xcb.unmap_window(self.window);
 		let event = UnmapNotifyEvent {
@@ -611,11 +730,15 @@ impl Toplevel {
 		Some((i32::from(reply.dst_x), i32::from(reply.dst_y)))
 	}
 
-	/// The content area in screen points.
+	/// The content area in screen points: where it was moved to while the
+	/// window manager has not answered the move yet.
 	pub fn frame(&self, win: &Win) -> Rect {
 		let size = win.size.get();
 		let scale = self.x.scale.get();
-		let (x, y) = self.root_origin().unwrap_or_default();
+		let (x, y) = match self.placed.get() {
+			Some(placed) if self.moving.get() || !self.mapped.get() => placed,
+			_ => self.root_origin().unwrap_or_default(),
+		};
 		Rect {
 			x:      f64::from(x) / scale,
 			y:      f64::from(y) / scale,
@@ -637,6 +760,97 @@ impl Toplevel {
 				0,
 				0,
 			]);
+	}
+
+	/// Gives the window the keyboard: a `non_activating` window (which the
+	/// window manager never focuses) maps and sets the input focus on itself,
+	/// remembering where it was; others are activated through the window
+	/// manager.
+	pub fn make_key(&self, win: &Win) {
+		if !self.passive {
+			self.show(win, true);
+			return;
+		}
+		self.show(win, false);
+		let xcb = self.x.xcb;
+		if self.took_from.get().is_none() {
+			let focus = xcb
+				.get_input_focus()
+				.ok()
+				.and_then(|cookie| cookie.reply().ok())
+				.map(|reply| reply.focus)
+				.filter(|&focus| focus != self.window);
+			self.took_from.set(focus);
+		}
+		let _ = xcb.set_input_focus(InputFocus::PARENT, self.window, x11rb::CURRENT_TIME);
+	}
+
+	/// Gives the keyboard back after [`make_key`](Self::make_key): the
+	/// focus returns to where it was, unless it moved on since. Windows the
+	/// window manager focuses leave it to the window manager.
+	pub fn resign_key(&self, _win: &Win) {
+		let Some(previous) = self.took_from.take() else {
+			return;
+		};
+		let xcb = self.x.xcb;
+		let focus = xcb
+			.get_input_focus()
+			.ok()
+			.and_then(|cookie| cookie.reply().ok())
+			.map(|reply| reply.focus);
+		if focus == Some(self.window) {
+			let _ = xcb.set_input_focus(InputFocus::PARENT, previous, x11rb::CURRENT_TIME);
+		}
+	}
+
+	/// Sets where the window takes the pointer: the union of `rects` (view
+	/// points, rounded outward to pixels at the current scale; empty: the
+	/// pointer passes through everywhere) as the input shape, or the whole
+	/// window again (`None`: the default shape). A repeat of the current
+	/// shape sends nothing. Without the SHAPE extension the whole window
+	/// keeps the pointer.
+	pub fn set_input_region(&self, rects: Option<&[Rect]>) {
+		let scale = self.x.scale.get();
+		let pixels = |rect: &Rect| outward(rect, scale);
+		let mut input = self.input.borrow_mut();
+		let same = match (input.as_deref(), rects) {
+			(None, None) => true,
+			(Some(current), Some(rects)) => {
+				current.iter().copied().eq(rects.iter().filter_map(pixels))
+			},
+			_ => false,
+		};
+		if same {
+			return;
+		}
+		*input = rects.map(|rects| rects.iter().filter_map(pixels).collect());
+		if !self.x.shape {
+			return;
+		}
+		let xcb = self.x.xcb;
+		let _ = match input.as_deref() {
+			Some(boxes) => {
+				let rectangles: Vec<Rectangle> = boxes
+					.iter()
+					.map(|&[x, y, width, height]| Rectangle {
+						x:      x.clamp(i16::MIN.into(), i16::MAX.into()) as i16,
+						y:      y.clamp(i16::MIN.into(), i16::MAX.into()) as i16,
+						width:  width.min(u16::MAX.into()) as u16,
+						height: height.min(u16::MAX.into()) as u16,
+					})
+					.collect();
+				xcb.shape_rectangles(
+					shape::SO::SET,
+					shape::SK::INPUT,
+					ClipOrdering::UNSORTED,
+					self.window,
+					0,
+					0,
+					&rectangles,
+				)
+			},
+			None => xcb.shape_mask(shape::SO::SET, shape::SK::INPUT, self.window, 0, 0, x11rb::NONE),
+		};
 	}
 
 	/// Opens the window manager's window menu at `at` for the press being
@@ -745,6 +959,34 @@ impl Toplevel {
 	pub const fn webview_alpha(&self) -> bool {
 		false
 	}
+}
+
+/// The `_NET_WM_STATE` atoms a window opens with: above others for the
+/// floating and status levels, sticky on every desktop for `all_spaces`,
+/// out of the taskbar and pager for `non_activating`.
+fn net_states(atoms: &super::Atoms, options: &WindowOptions) -> Vec<u32> {
+	let mut states = Vec::new();
+	if matches!(options.level, Level::Floating | Level::Status) {
+		states.push(atoms._NET_WM_STATE_ABOVE);
+	}
+	if options.all_spaces {
+		states.push(atoms._NET_WM_STATE_STICKY);
+	}
+	if options.non_activating {
+		states.extend([atoms._NET_WM_STATE_SKIP_TASKBAR, atoms._NET_WM_STATE_SKIP_PAGER]);
+	}
+	states
+}
+
+/// The root-window pixel of screen point `at` (the same scale on every
+/// monitor), within X's 16-bit coordinates.
+fn screen_pixels(at: Point, scale: f64) -> (i32, i32) {
+	let px = |v: f64| {
+		(v * scale)
+			.round()
+			.clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i32
+	};
+	(px(at.x), px(at.y))
 }
 
 /// Whether a compositing manager runs on the screen (it owns

@@ -26,6 +26,10 @@
 //! selection and XDND ([`data`]), web views child windows of the window
 //! (`web::present`). The app icon goes out as `_NET_WM_ICON`, the class as
 //! `WM_CLASS` (the app id, matching the desktop entry's `StartupWMClass`).
+//! Desktop accessories (bare, above, sticky, non-activating, placed and
+//! click-through windows through the EWMH, ICCCM and SHAPE) are the
+//! toplevel's; the global input monitor selects raw `XInput` 2 key and
+//! button presses on the root window.
 
 mod cursor;
 pub mod data;
@@ -90,6 +94,11 @@ x11rb::atom_manager! {
 		_NET_WM_STATE_HIDDEN,
 		_NET_WM_STATE_FOCUSED,
 		_NET_WM_STATE_DEMANDS_ATTENTION,
+		_NET_WM_STATE_ABOVE,
+		_NET_WM_STATE_STICKY,
+		_NET_WM_STATE_SKIP_TASKBAR,
+		_NET_WM_STATE_SKIP_PAGER,
+		_NET_WM_DESKTOP,
 		_NET_WM_WINDOW_TYPE,
 		_NET_WM_WINDOW_TYPE_NORMAL,
 		_NET_WM_MOVERESIZE,
@@ -188,6 +197,8 @@ pub struct Conn {
 	pub sync:        bool,
 	/// The `MIT-SCREEN-SAVER` extension suspends blanking.
 	pub screensaver: bool,
+	/// The SHAPE extension sets input shapes (click-through windows).
+	pub shape:       bool,
 	/// Events read while waiting for another one ([`Conn::wait_for`]).
 	backlog:         RefCell<VecDeque<Event>>,
 	/// Atoms interned by name after start ([`Conn::atom`]).
@@ -242,6 +253,11 @@ impl Conn {
 			.ok()
 			.flatten()
 			.is_some();
+		let shape = xcb
+			.extension_information(x11rb::protocol::shape::X11_EXTENSION_NAME)
+			.ok()
+			.flatten()
+			.is_some();
 		let input = Input::new(xcb, root)?;
 		let x = Self {
 			xcb,
@@ -260,6 +276,7 @@ impl Conn {
 			time: Cell::new(x11rb::CURRENT_TIME),
 			sync,
 			screensaver,
+			shape,
 			backlog: RefCell::new(VecDeque::new()),
 			interned: RefCell::new(HashMap::new()),
 		};
@@ -507,6 +524,12 @@ impl Conn {
 		let reply = self.xcb.query_pointer(self.root).ok()?.reply().ok()?;
 		let scale = self.scale.get();
 		Some(Point { x: f64::from(reply.root_x) / scale, y: f64::from(reply.root_y) / scale })
+	}
+
+	/// Starts (`on`) or stops delivering every key down and wheel notch on
+	/// the display as global input (raw `XInput` 2 events on the root).
+	pub fn monitor_input(&self, on: bool) {
+		input::monitor(self.xcb, self.root, on);
 	}
 
 	/// Seconds since the user's last input (`MIT-SCREEN-SAVER`).

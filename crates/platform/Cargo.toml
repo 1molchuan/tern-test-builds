@@ -26,6 +26,7 @@ dispatch2.workspace = true
 libc.workspace = true
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = ["objc2-uniform-type-identifiers"] }
+objc2-avf-audio.workspace = true
 objc2-core-foundation.workspace = true
 objc2-core-graphics.workspace = true
 objc2-foundation.workspace = true
@@ -60,7 +61,11 @@ stencil-image.workspace = true
 windows.workspace = true
 windows-collections.workspace = true
 windows-core.workspace = true
-windows-sys = { workspace = true, features = ["Win32_UI_Accessibility"] }
+windows-sys = { workspace = true, features = [
+	"Win32_Media",
+	"Win32_Media_Audio",
+	"Win32_UI_Accessibility",
+] }
 webview2-com.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -72,6 +77,7 @@ stencil-image.workspace = true
 wayland-client.workspace = true
 wayland-cursor.workspace = true
 wayland-protocols.workspace = true
+wayland-protocols-wlr.workspace = true
 x11rb.workspace = true
 xkbcommon-dl.workspace = true
 

@@ -25,10 +25,12 @@
 //! performed (`system` shows them): every call succeeds, clipboard writes
 //! fill the headless clipboard, and dialogs stay pending until the scenario's
 //! `dialog` command answers them. `notification-click`, `global-shortcut`,
-//! `open-files`, `open-url`, `second-instance` and `power` deliver the
-//! system events a window would get, and `share-finish` closes the share UI
-//! the document showed. Registration calls only flip the recorded state
-//! (their results arrive like a window's), and the app's
+//! `global-input`, `open-files`, `open-url`, `second-instance` and `power`
+//! deliver the system events a window would get, `share-finish` closes the
+//! share UI the document showed, and `permission` sets every document's
+//! permission answer. Registration calls and the login item only flip the
+//! recorded state (registration results arrive like a window's), sounds are
+//! only logged, and the app's
 //! [`Secrets`](crate::Secrets) are a fresh in-memory store per boot
 //! (`system` lists its account names under `secrets`). Like a window, a
 //! session splits `--open-url` / `--open-file` out of its arguments and
@@ -138,7 +140,8 @@ struct Slot {
 	renderer:    Renderer,
 	/// Current viewport.
 	viewport:    Viewport,
-	/// Rendered without a white backdrop (vibrancy windows).
+	/// Rendered without a white backdrop, keeping the alpha (vibrancy and
+	/// bare windows, [`platform::WindowOptions::translucent`]).
 	transparent: bool,
 	/// Pointer position in viewport CSS px.
 	pointer:     [f32; 2],
@@ -314,10 +317,10 @@ impl<A: App> Session<A> {
 		let viewport = Viewport::of(&window, 2.0);
 		let slot = Slot {
 			name: MAIN,
+			transparent: window.translucent(),
 			title: window.title,
 			renderer: Renderer::new(&gpu),
 			viewport,
-			transparent: window.material.is_some(),
 			pointer: [viewport.width / 2.0, viewport.height / 2.0],
 			touches: synth::Touches::default(),
 			tooltip: TooltipLayer::default(),
@@ -380,10 +383,10 @@ impl<A: App> Session<A> {
 			let viewport = Viewport::of(&c.options, self.slots[0].viewport.scale);
 			self.slots.push(Slot {
 				name: c.name,
+				transparent: c.options.translucent(),
 				title: c.options.title,
 				renderer: Renderer::new(&self.gpu),
 				viewport,
-				transparent: c.options.material.is_some(),
 				pointer: [viewport.width / 2.0, viewport.height / 2.0],
 				touches: synth::Touches::default(),
 				tooltip: TooltipLayer::default(),
@@ -842,6 +845,32 @@ impl<A: App> Session<A> {
 					return Err(format!("global-shortcut: `{accelerator}` is not registered"));
 				}
 				self.system_event(self.target, &SystemEvent::GlobalShortcut(*accelerator));
+			},
+			Op::GlobalInput(input) => {
+				let monitoring: Vec<usize> = (0..self.slots.len())
+					.filter(|&i| {
+						self
+							.pane(i)
+							.system()
+							.is_some_and(|system| system.input_monitor())
+					})
+					.collect();
+				if monitoring.is_empty() {
+					return Err("global-input: no document has the input monitor on".to_owned());
+				}
+				for i in monitoring {
+					self.system_event(i, &SystemEvent::GlobalInput(*input));
+				}
+			},
+			// Permissions are the process's: every document's answer changes.
+			Op::Permission { permission, granted } => {
+				for i in 0..self.slots.len() {
+					if let Some(system) = self.pane(i).system() {
+						system.answer_permission(*permission, *granted);
+					}
+				}
+				self.wants = true;
+				self.frame();
 			},
 			Op::OpenFiles(paths) => {
 				self.system_event(self.target, &SystemEvent::OpenFiles(paths.clone()));
@@ -2687,6 +2716,64 @@ mod tests {
 			},
 			SystemEvent::GlobalShortcut(shortcut),
 		]);
+	}
+
+	#[test]
+	fn global_input_permissions_and_sounds_headless() {
+		static MEOW: &[u8] = b"not really audio";
+		let mut session = Session::<Desk>::new(Vec::new()).expect("a GPU");
+		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+		session
+			.open("monitor", PathBuf::new(), viewport, false, "")
+			.expect("boots");
+		assert_eq!(
+			session.control("global-input key").0,
+			Err("global-input: no document has the input monitor on".to_owned())
+		);
+		session.app().system.set_input_monitor(true);
+		session.control("global-input key").0.expect("delivers");
+		session
+			.control("global-input scroll 0 -12.5")
+			.0
+			.expect("delivers");
+		assert_eq!(session.app().events, [
+			SystemEvent::GlobalInput(platform::GlobalInput::KeyDown),
+			SystemEvent::GlobalInput(platform::GlobalInput::Scroll { dx: 0.0, dy: -12.5 }),
+		]);
+
+		let system = &mut session.app().system;
+		assert_eq!(system.permission(platform::Permission::Accessibility), None);
+		system.request_permission(platform::Permission::Accessibility);
+		system.play_sound("meow", platform::Sound { data: MEOW, volume: 1.5, looped: false });
+		system.stop_sound("purring");
+		session
+			.control("permission accessibility on")
+			.0
+			.expect("grants");
+		session
+			.control("permission input-monitoring off")
+			.0
+			.expect("revokes");
+		let system = &session.app().system;
+		assert_eq!(system.permission(platform::Permission::Accessibility), Some(true));
+		assert_eq!(system.permission(platform::Permission::InputMonitoring), Some(false));
+
+		let state = session.control("system").0.expect("system").expect("json");
+		assert_eq!(state["inputMonitor"], json!(true));
+		assert_eq!(
+			state["permissions"],
+			json!({
+				"accessibility": true, "input-monitoring": false,
+			})
+		);
+		assert_eq!(
+			state["log"],
+			json!([
+				{ "op": "request-permission", "permission": "accessibility" },
+				{ "op": "play-sound", "key": "meow", "bytes": MEOW.len(), "volume": 1.0, "looped": false },
+				{ "op": "stop-sound", "key": "purring" },
+			])
+		);
 	}
 
 	#[test]

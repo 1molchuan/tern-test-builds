@@ -4930,6 +4930,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-avf-audio"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13a380031deed8e99db00065c45937da434ca987c034e13b87e4441f9e4090be"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-cloud-kit"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7655,6 +7665,7 @@ dependencies = [
 ]
 
 [[package]]
+ "objc2-avf-audio",
 name = "stencil-plugins"
 version = "0.1.0"
 dependencies = [
@@ -7677,6 +7688,7 @@ dependencies = [
  "toml_datetime",
  "toml_parser",
  "tracing",
+ "wayland-protocols-wlr",
  "ureq",
  "winnow",
 ]
@@ -9193,6 +9205,19 @@ dependencies = [
 ]
 
 [[package]]
+[[package]]
+name = "wayland-protocols-wlr"
+version = "0.3.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb04e52f7836d7c7976c78ca0250d61e33873c34156a2a1fc9474828ec268234"
+dependencies = [
+ "bitflags 2.13.2",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-scanner",
+]
+
 name = "web-time"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

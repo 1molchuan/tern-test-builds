@@ -224,6 +224,11 @@ naga = { version = "30.0.1", default-features = false, features = ["glsl-out", "
 objc2 = "0.6.4"
 objc2-app-kit = "0.3.2"
 objc2-core-foundation = "0.3.2"
+# stencil-platform (macOS): playing the app's sounds (`AVAudioPlayer`).
+objc2-avf-audio = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"AVAudioPlayer",
+] }
 objc2-core-graphics = "0.3.2"
 # stencil-screen (macOS): the sample buffers ScreenCaptureKit delivers frames in.
 objc2-core-media = { version = "0.3.2", default-features = false, features = [
@@ -478,6 +483,10 @@ wayland-client = { version = "0.31.15", features = ["system", "dlopen"] }
 wayland-cursor = "0.31.14"
 wayland-protocols = { version = "0.32.13", features = ["client", "staging", "unstable"] }
 web-sys = { version = "0.3", features = [
+# stencil-platform (Linux): wlroots' layer shell, which puts desktop accessories
+# (`Level::Status` windows) on the overlay layer of KDE, wlroots compositors,
+# Hyprland and COSMIC.
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 	"AddEventListenerOptions",
 	"BinaryType",
 	"Blob",

@@ -8,30 +8,41 @@
 //!   `Host::request_decorations` brings the native ones back; optionally
 //!   frameless, vibrancy-backed and floating) with a `CAMetalLayer`-backed
 //!   view, and drives an [`App`] per window until the last window closes.
-//!   `Host::open_window` opens further windows, each driven by its own [`App`]
-//!   and reachable through a `Window` handle. Input is the mouse and trackpad
-//!   (phased scrolls; pinch, rotate, smart-magnify, swipe and Force Touch
-//!   pressure gestures) and tablet pens (pressure, tilt); Macs have no touch
-//!   screens, so touch pointers never arrive. Menus are native: each window's
-//!   menu bar (shown while it is key), context menus, the Dock menu and status
-//!   items. Each window's accessibility tree is exposed to `VoiceOver` through
-//!   AccessKit's `NSAccessibility` adapter. Drag and drop is AppKit's: windows
-//!   accept files (paths), URLs and text dragged from other apps (promised
-//!   files are not read), and `Host::start_drag` runs an `NSDraggingSession`
-//!   out to Finder, other apps or the app's own windows. Dialogs are sheets on
-//!   the window (`NSOpenPanel`, `NSSavePanel`, `NSAlert`); `NSWorkspace` and
-//!   `NSFileManager` open, reveal and trash files; notifications go through
-//!   `UNUserNotificationCenter` (bundled apps only); the clipboard is the
-//!   general `NSPasteboard` with text, HTML, image and file flavors. The Dock
-//!   tile shows the badge, attention bounces and a progress bar drawn over the
-//!   app icon; recent documents go to `NSDocumentController` (listed in the
-//!   Dock menu of bundled apps). Files and URLs the system opens with the app
+//!   Desktop accessories get the rest of AppKit's window behaviors: bare
+//!   borderless windows that show only the app's pixels over the desktop
+//!   ([`Chrome::Bare`]), the status-bar level, non-activating panels that
+//!   still take typing, windows on every Space and over full-screen apps, and
+//!   click-through windows (`Host::set_click_through`). `Host::open_window`
+//!   opens further windows, each driven by its own [`App`] and reachable
+//!   through a `Window` handle. Input is the mouse and trackpad (phased
+//!   scrolls; pinch, rotate,
+//!   smart-magnify, swipe and Force Touch pressure gestures) and tablet pens
+//!   (pressure, tilt); Macs have no touch screens, so touch pointers never
+//!   arrive. Menus are native: each window's menu bar (shown while it is key),
+//!   context menus, the Dock menu and status items. Each window's accessibility
+//!   tree is exposed to `VoiceOver` through AccessKit's `NSAccessibility`
+//!   adapter. Drag and drop is AppKit's: windows accept files (paths), URLs and
+//!   text dragged from other apps (promised files are not read), and
+//!   `Host::start_drag` runs an `NSDraggingSession` out to Finder, other apps
+//!   or the app's own windows. Dialogs are sheets on the window (`NSOpenPanel`,
+//!   `NSSavePanel`, `NSAlert`); `NSWorkspace` and `NSFileManager` open, reveal
+//!   and trash files; notifications go through `UNUserNotificationCenter`
+//!   (bundled apps only); the clipboard is the general `NSPasteboard` with
+//!   text, HTML, image and file flavors. The Dock tile shows the badge,
+//!   attention bounces and a progress bar drawn over the app icon; recent
+//!   documents go to `NSDocumentController` (listed in the Dock menu of bundled
+//!   apps). Files and URLs the system opens with the app
 //!   (`application:openURLs:`) and forwarded second launches reach the key (or
 //!   first) window. Global shortcuts are Carbon hot keys; sleep, wake, screen
 //!   lock, accent-color and display changes are observed through `NSWorkspace`,
 //!   distributed and `NSApplication` notifications, idle time comes from
 //!   `CGEventSource`, and `IOKit` power assertions keep the system or display
-//!   awake.
+//!   awake. A listen-only `CGEventTap` reports key downs and scrolls anywhere
+//!   (`Host::set_input_monitor`, Input Monitoring), [`permission`] reads the
+//!   Accessibility and Input Monitoring permissions (and [`request_permission`]
+//!   prompts), and sounds play through `AVAudioPlayer` (`Host::play_sound`).
+//!   Linux's and Windows' counterparts are described below; iOS and the web
+//!   have none of these.
 //! - iOS: [`run`] hands the app to `UIApplicationMain`; the scene's one window
 //!   shows the app's `CAMetalLayer`-backed view inside the safe area and above
 //!   the software keyboard. Fingers and Apple Pencil are touch and pen pointers
@@ -44,19 +55,34 @@
 //!   are action sheets, dialogs alerts and document pickers; the pasteboard,
 //!   share sheet, notifications, Keychain and web views are `UIKit`'s. There is
 //!   no accessibility adapter, Dock, tray, cursor or global shortcut.
-//! - Windows: [`run`] owns the Win32 message loop, creates one
-//!   per-monitor-DPI-aware window with the native title bar (and the app's
-//!   native menu bar, context menus and notification-area icon), and drives an
-//!   [`App`] until the window closes. With [`Chrome::Client`] the window has a
-//!   custom frame instead while it shows no menu bar and is not in full screen:
-//!   no caption, resize borders, the DWM shadow and rounded corners, and the
-//!   app's own window controls (`Host::decorations`), its maximize control
-//!   opening Snap Layouts (`Host::set_maximize_rect`);
+//! - Windows: [`run`] owns the Win32 message loop and opens
+//!   per-monitor-DPI-aware windows with the native title bar (and the app's
+//!   native menu bar, context menus and notification-area icon): the first,
+//!   and more through `Host::open_window`, each driven by its own [`App`] and
+//!   reachable through a `Window` handle, until the last closes; forwarded
+//!   second launches reach the key (or first) window. With [`Chrome::Client`]
+//!   a window has a custom frame instead while it shows no menu bar and is not
+//!   in full screen: no caption, resize borders, the DWM shadow and rounded
+//!   corners, and the app's own window controls (`Host::decorations`), its
+//!   maximize control opening Snap Layouts (`Host::set_maximize_rect`);
 //!   `Host::request_decorations` trades it for the caption and back at run
 //!   time. The GPU presents through a `DirectComposition` swapchain; a window
 //!   with a [`Material`] has no redirection surface, so its transparent pixels
 //!   show a DWM system backdrop (Acrylic or Mica on Windows 11 22H2 and later,
-//!   an Acrylic or blur accent before) or else the desktop. Input is the mouse
+//!   an Acrylic or blur accent before) or else the desktop. Desktop
+//!   accessories get Win32's counterparts of the macOS behaviors: bare popup
+//!   windows without frame, shadow, corners or backdrop that show only the
+//!   app's pixels over the desktop ([`Chrome::Bare`], premultiplied alpha
+//!   through `DirectComposition`), topmost windows ([`Level::Floating`] and
+//!   [`Level::Status`] alike), non-activating windows that take clicks
+//!   without taking the foreground and the keyboard only through
+//!   `Window::make_key`, tool windows that show on every virtual desktop
+//!   (`all_spaces`; no public API pins other windows there), click-through
+//!   layered windows (`Host::set_click_through`), placement in screen points
+//!   (`WindowOptions::position`, `Window::frame`, `Window::set_frame`), a
+//!   global input monitor of low-level keyboard and mouse hooks
+//!   (`Host::set_input_monitor`; no permission, blind to elevated windows)
+//!   and sounds through `waveOut` (`Host::play_sound`). Input is the mouse
 //!   and touchpad (wheel steps; pinches as phaseless Ctrl+wheel magnify steps)
 //!   plus pen and touch contacts from `WM_POINTER*` messages (pressure, pen
 //!   tilt); touch pinch and rotate are the document's to recognize from the
@@ -101,24 +127,46 @@
 //!   inside their edges and are square. Windows with a material are translucent
 //!   (the desktop shows through unblurred; on X11 only where a compositing
 //!   manager runs), blurred behind by compositors with
-//!   `ext_background_effect_v1` or `KWin` on X11 (`Host::set_backdrop`). The
-//!   server's close button arrives as `Event::CloseRequested` first. Input is
-//!   the pointer (wheel notches, touchpad scrolls, pinch, rotate and
-//!   three-finger swipe gestures; touchpad scrolls carry phases on Wayland
-//!   only), touch points and the keyboard through xkbcommon (compose sequences;
-//!   client-side repeat on Wayland, the server's on X11, where input is
-//!   `XInput` 2); text input goes through the input method
-//!   (`zwp_text_input_v3`, XIM on X11), cursors through the cursor-shape
-//!   protocol or the cursor theme. There is no menu bar (its accelerators
-//!   apply), no native context menu (`Host::popup_menu` closes at once; apps
-//!   draw them and end them with `Host::end_drawn_menu`), no Dock, tray, badge
-//!   or global shortcuts, and no accessibility adapter. The clipboard and drag
-//!   and drop are the data device's on Wayland, the `CLIPBOARD` selection and
-//!   XDND on X11 (text, HTML, PNG images, files as URI lists); dialogs,
-//!   notifications, opening and revealing files, secrets and the desktop's
-//!   appearance go through the freedesktop tools (`zenity` or `kdialog`,
-//!   `notify-send`, `xdg-open`, `gdbus`, `secret-tool`); the trash is the
-//!   freedesktop.org trash specification's, implemented directly.
+//!   `ext_background_effect_v1` or `KWin` on X11 (`Host::set_backdrop`).
+//!   Desktop accessories: [`Chrome::Bare`] windows show only the app's pixels
+//!   (no frame, decorations or host-drawn shadow; translucent on Wayland and on
+//!   X11 where a compositing manager runs, opaque X11 windows elsewhere), and
+//!   where a window takes the pointer (`Host::set_input_region`: rects, or none
+//!   for click-through windows) is its input region (Wayland) or input shape
+//!   (X11). On Wayland compositors with `zwlr_layer_shell_v1` (KDE, wlroots
+//!   compositors, Hyprland, COSMIC) [`Level::Status`] windows are overlay layer
+//!   surfaces: above every window on every workspace, placed at their
+//!   `position` (and `Window::set_frame`) within the output they opened on,
+//!   taking the keyboard only on demand while `Window::make_key` holds;
+//!   elsewhere (GNOME, Weston) they are ordinary toplevels the compositor
+//!   places, neither above nor sticky. On X11 the window manager is asked
+//!   through the EWMH: `_NET_WM_STATE_ABOVE` for the floating and status
+//!   levels, sticky on every desktop for `all_spaces`, out of the taskbar and
+//!   pager and never focused (ICCCM's No Input model) for `non_activating`
+//!   until `Window::make_key` sets the input focus, `position` and
+//!   `Window::set_frame` as `USPosition` with static gravity. The global input
+//!   monitor (`Host::set_input_monitor`) reports raw `XInput` 2 key and wheel
+//!   presses on X11 and nothing on Wayland, which shows no client others'
+//!   input; sounds play through `PulseAudio`'s simple API (`Host::play_sound`;
+//!   `PipeWire` provides it), loaded at run time. The pointer's screen position
+//!   is the X server's, on Wayland known only over layer surfaces; idle time is
+//!   `MIT-SCREEN-SAVER`'s, unknown on Wayland. The server's close button
+//!   arrives as `Event::CloseRequested` first. Input is the pointer (wheel
+//!   notches, touchpad scrolls, pinch, rotate and three-finger swipe gestures;
+//!   touchpad scrolls carry phases on Wayland only), touch points and the
+//!   keyboard through xkbcommon (compose sequences; client-side repeat on
+//!   Wayland, the server's on X11, where input is `XInput` 2); text input goes
+//!   through the input method (`zwp_text_input_v3`, XIM on X11), cursors
+//!   through the cursor-shape protocol or the cursor theme. There is no menu
+//!   bar (its accelerators apply), no native context menu (`Host::popup_menu`
+//!   closes at once; apps draw them and end them with `Host::end_drawn_menu`),
+//!   no Dock, tray, badge or global shortcuts, and no accessibility adapter.
+//!   The clipboard and drag and drop are the data device's on Wayland, the
+//!   `CLIPBOARD` selection and XDND on X11 (text, HTML, PNG images, files as
+//!   URI lists); dialogs, notifications, opening and revealing files, secrets
+//!   and the desktop's appearance go through the freedesktop tools (`zenity` or
+//!   `kdialog`, `notify-send`, `xdg-open`, `gdbus`, `secret-tool`); the trash
+//!   is the freedesktop.org trash specification's, implemented directly.
 //! - wasm32: [`run`] attaches to an HTML canvas and returns a [`Mount`]; the
 //!   browser's event loop drives the [`App`] until it is unmounted. The window
 //!   menu has no visible bar (its accelerators apply), context menus are an
@@ -191,6 +239,7 @@ mod dialog;
 mod drag;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod drawables;
+mod global_input;
 mod identity;
 mod input;
 mod instance;
@@ -217,10 +266,12 @@ mod mac;
 pub mod menu;
 #[cfg(unix)]
 pub mod open_files;
+mod permission;
 mod plist;
 pub mod profile;
 pub mod secrets;
 mod share;
+mod sound;
 pub mod spelling;
 mod system;
 pub mod thread;
@@ -228,6 +279,14 @@ mod trash;
 pub mod user;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod watch;
+// The sound backends of Windows and Linux read WAV files themselves; tested
+// everywhere.
+#[cfg(any(windows, target_os = "linux", test))]
+#[cfg_attr(
+	not(any(windows, target_os = "linux")),
+	allow(dead_code, reason = "only its tests run off Windows and Linux")
+)]
+mod wav;
 #[cfg(target_arch = "wasm32")]
 mod web;
 mod webcall;
@@ -241,6 +300,12 @@ mod win;
 #[allow(dead_code, reason = "only its tests run off Windows")]
 #[path = "win/alt_code.rs"]
 mod win_alt_code;
+// The Windows host's accessory-window rules (styles, click-through, screen
+// pixels, hook messages, wave formats), tested everywhere.
+#[cfg(all(test, not(windows)))]
+#[allow(dead_code, reason = "only its tests run off Windows")]
+#[path = "win/accessory.rs"]
+mod win_accessory;
 
 pub use accelerator::{AccelMods, Accelerator, AcceleratorError};
 /// The accessibility tree vocabulary of [`Host::update_accessibility`] and
@@ -260,6 +325,7 @@ pub use dialog::{
 	SaveDialog,
 };
 pub use drag::{Blob, DragData, DragKinds, DragOps, DropOp};
+pub use global_input::GlobalInput;
 pub use identity::{AppIcon, AppIdentity, app_identity, set_app_identity};
 pub use input::{
 	Cursor, EditCommand, Event, Key, Modifiers, MouseButton, PencilAction, PencilGesture, Pointer,
@@ -274,8 +340,10 @@ pub use locale::{NumberFormat, hour12, number_format};
 #[cfg(target_os = "macos")]
 pub use mac::{Host, Proxy, Window};
 pub use menu::{Action, Check, Image, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind, Tray};
+pub use permission::{Permission, permission, request_permission};
 pub use plist::agent_plist;
 pub use share::{ShareData, ShareMenu};
+pub use sound::Sound;
 pub use system::{
 	ClipboardData, Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake,
 	Notification, PowerEvent, Progress,
@@ -293,7 +361,7 @@ pub use webcall::{
 };
 pub use webview::{WebNav, WebViewEvent, WebViewHole, WebViewId, WebViewLook, WebViewSnapshot};
 #[cfg(windows)]
-pub use win::{Host, Proxy};
+pub use win::{Host, Proxy, Window};
 
 /// Width and height in points (top-left origin coordinate space).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -326,17 +394,22 @@ pub struct Rect {
 	pub height: f64,
 }
 
-/// Configuration of a window: the first one, opened by [`run`], and on macOS
-/// the ones opened through `Host::open_window`.
+/// Configuration of a window: the first one, opened by [`run`], and on
+/// macOS, Linux and Windows the ones opened through `Host::open_window`.
 ///
 /// On the web only `background` applies: the page lays out the canvas. On
-/// Windows `titlebar_height`, `traffic_lights_x`, `resizable`, `level`,
-/// `visible` and `position` do not apply, and `background` only fills
-/// windows without a `material` until the first frame. On Linux the
-/// compositor or window manager places windows, so `titlebar_height`,
-/// `traffic_lights_x`, `level`, `visible` and `position` do not apply, and
-/// `background` only fills an X11 window without a `material` until the
-/// first frame.
+/// Windows `titlebar_height`, `traffic_lights_x` and `resizable` do not
+/// apply, `background` only fills opaque windows (no `material`, not
+/// [`Chrome::Bare`]) until the first frame, and the desktop-accessory
+/// options apply as Win32 allows (see each field). On Linux
+/// `titlebar_height` and `traffic_lights_x` do not apply, `background`
+/// only fills an X11 window without a `material` until the first frame,
+/// and the desktop-accessory options apply as far as the server lets
+/// clients ask (see each field): fully on
+/// X11 window managers that follow the EWMH and on Wayland compositors
+/// with the layer shell, while on other Wayland compositors (GNOME, Weston)
+/// `level`, `position`, `all_spaces` and `non_activating` do not apply.
+/// iOS's one scene window takes none of the macOS window behaviors either.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowOptions {
 	/// Window title (hidden in the titlebar, shown in Mission Control and the
@@ -354,7 +427,7 @@ pub struct WindowOptions {
 	/// Left edge of the close button in points from the window's left edge.
 	pub traffic_lights_x: f64,
 	/// Window chrome: the system's controls in or above the app's topbar,
-	/// the app's own controls, or none at all.
+	/// the app's own controls, none at all, or only the app's pixels.
 	pub chrome:           Chrome,
 	/// Whether the user can resize the window.
 	pub resizable:        bool,
@@ -368,16 +441,68 @@ pub struct WindowOptions {
 	/// compositor blurs behind where it offers `ext-background-effect-v1`
 	/// (sharp elsewhere); on X11 a 32-bit window where a compositing manager
 	/// runs (opaque elsewhere), blurred behind by `KWin`.
-	/// `Host::set_backdrop` trades it for a plain blur.
+	/// `Host::set_backdrop` trades it for a plain blur. Ignored by
+	/// [`Chrome::Bare`] windows on macOS and Windows.
 	pub material:         Option<Material>,
-	/// Stacking level (macOS).
+	/// Stacking level (macOS; Linux and Windows: see [`Level`]).
 	pub level:            Level,
+	/// The window is a non-activating panel (macOS: an `NSPanel` with
+	/// `NSWindowStyleMaskNonactivatingPanel` that never hides on
+	/// deactivation): clicking it does not activate the app or take focus
+	/// from the frontmost app, yet it still becomes key when clicked, so a
+	/// text field in it takes typing, and the first click reaches the app.
+	/// It never becomes the main window. For desktop accessories such as a
+	/// pet or an overlay over other apps. Linux: on X11 the window stays
+	/// out of the taskbar and pager and the window manager never focuses it
+	/// (`WM_HINTS` input off), not even when clicked, until
+	/// `Window::make_key` sets the input focus on it; a Wayland layer-shell
+	/// window ([`Level::Status`]) takes the keyboard only while
+	/// `Window::make_key` holds; other Wayland windows activate as usual.
+	/// Windows: `WS_EX_NOACTIVATE`, and `WM_MOUSEACTIVATE` answers
+	/// `MA_NOACTIVATE`, so clicks reach the app without activating the
+	/// window or taking the foreground from the user's app; the window
+	/// takes the keyboard only through `Window::make_key`, and
+	/// `Window::resign_key` hands the foreground back. It has no taskbar
+	/// button, and a [`Chrome::Bare`] one is a tool window (no Alt+Tab
+	/// entry either).
+	pub non_activating:   bool,
+	/// The window shows on every Space, stays put while Spaces switch and
+	/// shows over other apps' full-screen windows (macOS collection
+	/// behavior `canJoinAllSpaces | stationary | fullScreenAuxiliary`).
+	/// Linux: sticky on every X11 desktop (`_NET_WM_STATE_STICKY`,
+	/// `_NET_WM_DESKTOP` all), though below a focused full-screen window;
+	/// Wayland layer-shell windows ([`Level::Status`]) are on every
+	/// workspace and over full-screen windows by nature, other Wayland
+	/// windows stay on their workspace.
+	/// Windows: a tool window (`WS_EX_TOOLWINDOW`: no taskbar button or
+	/// Alt+Tab entry), which the virtual desktops leave out, so it shows on
+	/// every desktop and stays put while they switch (Windows has no public
+	/// API to pin an app window to all desktops: Task View's "Show this
+	/// window on all desktops" is private). Over full screen it is as
+	/// [`Level`] has it: a topmost window shows over borderless full-screen
+	/// windows, not over exclusive-mode full-screen games.
+	pub all_spaces:       bool,
+	/// The window starts out letting mouse events pass through to what is
+	/// below it (macOS `ignoresMouseEvents`; Linux an empty input shape on
+	/// X11, an empty input region on Wayland; Windows a layered
+	/// `WS_EX_TRANSPARENT` window, which hit testing passes by);
+	/// `Host::set_click_through` changes it at run time, and on Linux
+	/// `Host::set_input_region` lets only some rects take the pointer.
+	pub click_through:    bool,
 	/// Whether the window is shown when opened; hidden windows are shown
-	/// later through `Window::show` (macOS).
+	/// later through `Window::show` (macOS, Windows, Linux: an X11 window
+	/// maps then, a Wayland window makes its first commit).
 	pub visible:          bool,
 	/// Top-left corner of the window frame in screen points (origin at the
 	/// top-left of the primary screen, y down); `None` centers the window
-	/// (macOS).
+	/// (macOS). Linux: the content's top-left corner on X11 (where the
+	/// window manager honors `USPosition`; `None` leaves placement to it)
+	/// and for Wayland layer-shell windows ([`Level::Status`], on the
+	/// output holding it; `None` centers them on the first output); other
+	/// Wayland windows are placed by the compositor. Windows: the window
+	/// frame's top-left in the host's screen points (each monitor's pixels
+	/// over its scale; `None` centers the window on its monitor's work
+	/// area).
 	pub position:         Option<Point>,
 }
 
@@ -422,6 +547,38 @@ pub enum Chrome {
 	/// (`Host::begin_window_drag`). Linux: frameless, resized from a band
 	/// inside its edges; Windows keeps the native caption.
 	None,
+	/// Only the app's pixels: a borderless window (macOS
+	/// `NSWindowStyleMaskBorderless`) without a title bar, controls,
+	/// shadow or rounded corners, whose surface is non-opaque over a clear
+	/// background, so wherever the app draws nothing (or translucently,
+	/// like a document without a canvas background) the desktop and the
+	/// windows behind show through, unblurred. `material` and `background`
+	/// do not apply, the user cannot resize it (`resizable` does not apply)
+	/// and moving it is up to the app (`Host::begin_window_drag`); it can
+	/// still become key. For desktop pets and screen overlays. Linux makes
+	/// it the same (no frame, decorations or host-drawn shadow; the
+	/// swapchain composites with alpha): Wayland surfaces are always
+	/// translucent, X11 windows get a 32-bit visual where a compositing
+	/// manager runs and are opaque without one (a compositing manager that
+	/// shadows every window, such as picom by default, may still add one).
+	/// Windows makes it the same: a `WS_POPUP` window without caption,
+	/// border, DWM shadow, rounded corners, border color, system backdrop
+	/// or show and hide animations, and without a redirection surface, so
+	/// its `DirectComposition` swapchain composites with premultiplied
+	/// alpha over the desktop (on the Vulkan and OpenGL fallbacks, which
+	/// present without `DirectComposition`, such a window shows nothing);
+	/// it is layered, so `Host::set_click_through` only flips a style. iOS
+	/// and the web treat it as any other chrome.
+	Bare,
+}
+
+impl Chrome {
+	/// Whether the window has no title bar for the system to manage
+	/// ([`Chrome::None`] and [`Chrome::Bare`]): its decorations are always
+	/// the app's and `Host::request_decorations` leaves it alone.
+	pub const fn is_frameless(self) -> bool {
+		matches!(self, Self::None | Self::Bare)
+	}
 }
 
 /// The system material behind a window's content.
@@ -460,8 +617,39 @@ pub enum Level {
 	#[default]
 	Normal,
 	/// Above regular windows (`NSFloatingWindowLevel`; Electron
-	/// `alwaysOnTop`).
+	/// `alwaysOnTop`). Linux: `_NET_WM_STATE_ABOVE` on X11; Wayland
+	/// toplevels cannot ask for it. Windows: topmost (`WS_EX_TOPMOST`).
 	Floating,
+	/// Above floating windows and the Dock, with the menu bar's status
+	/// items (`NSStatusWindowLevel`): desktop accessories that stay in
+	/// view over every app, such as a pet.
+	///
+	/// Linux: on Wayland compositors with `zwlr_layer_shell_v1` (KDE,
+	/// wlroots compositors, Hyprland, COSMIC) a layer surface on the overlay
+	/// layer, above every window (full-screen ones included) and panel, on
+	/// every workspace, placed through its margins; without it (GNOME,
+	/// Weston) an ordinary toplevel the compositor places and stacks. On X11
+	/// `_NET_WM_STATE_ABOVE`, as [`Level::Floating`] (EWMH has no higher
+	/// layer; a focused full-screen window still covers it).
+	///
+	/// Windows: topmost (`WS_EX_TOPMOST`), as [`Level::Floating`]: Win32
+	/// has one band above normal windows, shared with the taskbar and other
+	/// apps' topmost windows (whichever was raised last is on top; the band
+	/// above it is reserved for signed accessibility tools). It shows over
+	/// borderless full-screen windows, not over exclusive-mode full-screen
+	/// games.
+	Status,
+}
+
+impl WindowOptions {
+	/// Whether the window's surface is non-opaque, so the app's
+	/// transparent pixels show what is behind it: it has a `material`, or
+	/// its chrome is [`Chrome::Bare`]. Hosts that do not make a window
+	/// translucent (see [`Chrome::Bare`]) keep it opaque regardless;
+	/// headless renders keep the alpha.
+	pub const fn translucent(&self) -> bool {
+		self.material.is_some() || matches!(self.chrome, Chrome::Bare)
+	}
 }
 
 impl Default for WindowOptions {
@@ -477,6 +665,9 @@ impl Default for WindowOptions {
 			resizable:        true,
 			material:         None,
 			level:            Level::Normal,
+			non_activating:   false,
+			all_spaces:       false,
+			click_through:    false,
 			visible:          true,
 			position:         None,
 		}
@@ -570,9 +761,11 @@ pub fn run(options: WindowOptions, app: impl App) -> ! {
 	ios::run(options, Box::new(app))
 }
 
-/// Runs the Win32 message loop with one window until the window closes or
-/// the app quits. Call it on the thread that should own the window; never
-/// returns.
+/// Opens the first window with `options` driven by `app` and runs the Win32
+/// message loop until the last window closes or the app quits.
+///
+/// `Host::open_window` opens further windows. Call it on the thread that
+/// should own the windows; never returns.
 #[cfg(windows)]
 pub fn run(options: WindowOptions, app: impl App) -> ! {
 	win::run(options, Box::new(app))

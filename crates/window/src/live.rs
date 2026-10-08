@@ -30,11 +30,13 @@
 //! drag from a real press); `drag-end` delivers its `DragEnded`. `webview`
 //! delivers a report to the element as if its page had made it (the real
 //! page is not told).
-//! `notification-click`, `global-shortcut`, `open-files`, `open-url`,
-//! `second-instance` and `power` deliver the platform's system event (the
-//! first two only for a posted notification and a registered shortcut);
-//! `dialog` and `share-finish` fail, since a window's dialogs and share UI
-//! are native and answered on screen. `system` shows the document's
+//! `notification-click`, `global-shortcut`, `global-input`, `open-files`,
+//! `open-url`, `second-instance` and `power` deliver the platform's system
+//! event (the first three only for a posted notification, a registered
+//! shortcut and the input monitor on); `dialog`, `share-finish` and
+//! `permission` fail, since a window's dialogs and share UI are native and
+//! answered on screen, and its permissions are the system's. `system` shows
+//! the document's
 //! [`System`](crate::System) state (`secrets` is `null`: the system's store
 //! is never listed). `css NAME PATH` restyles the window from a file on
 //! disk (replacing the sheet named `NAME`), bringing it up to date at once,
@@ -46,7 +48,7 @@
 //! pages' reports). `devtools [open|close]` opens the devtools on the main
 //! window (whichever window is targeted) as the window `devtools`, which
 //! `target devtools` then drives, or closes them ([`crate::devtools`]; not
-//! on hosts without second windows).
+//! on hosts without a devtools window).
 
 use std::{
 	cell::RefCell,
@@ -92,8 +94,11 @@ struct Hub {
 	rx:      crossbeam_channel::Receiver<Request>,
 	/// Requests not yet run, in arrival order.
 	queue:   VecDeque<Request>,
-	/// Registered windows.
-	windows: Vec<(&'static str, Proxy)>,
+	/// Registered windows in attach order: name, [`Registration`] number,
+	/// wake.
+	windows: Vec<(&'static str, u64, Proxy)>,
+	/// The last [`Registration`] number given.
+	issued:  u64,
 	/// Where client threads' wakes go (the main window).
 	main:    Arc<OnceLock<Proxy>>,
 	/// The window scenario input goes to.
@@ -124,6 +129,7 @@ pub fn install(listener: Listener, page: &'static str, out: PathBuf) {
 		rx,
 		queue: VecDeque::new(),
 		windows: Vec::new(),
+		issued: 0,
 		main,
 		target: MAIN.to_owned(),
 		held: None,
@@ -132,32 +138,49 @@ pub fn install(listener: Listener, page: &'static str, out: PathBuf) {
 	HUB.with_borrow_mut(|h| *h = Some(hub));
 }
 
-/// Registers the window `name` (at attach).
-pub fn register(name: &'static str, proxy: Proxy) {
+/// A window's place among the windows requests reach, held by the window
+/// ([`register`]); dropping it (the window closed) forgets the window.
+#[must_use]
+pub struct Registration(u64);
+
+impl Drop for Registration {
+	/// Requests for the window's name go to the earliest other window of
+	/// that name still open, else fail; the `target` falls back to the main
+	/// window when none is left, and requests left waiting for it are
+	/// answered.
+	fn drop(&mut self) {
+		let wake = HUB
+			.try_with(|hub| {
+				let mut hub = hub.try_borrow_mut().ok()?;
+				let hub = hub.as_mut()?;
+				let at = hub.windows.iter().position(|(_, n, _)| *n == self.0)?;
+				let (name, ..) = hub.windows.remove(at);
+				if hub.target == name && !hub.windows.iter().any(|(n, ..)| *n == name) {
+					MAIN.clone_into(&mut hub.target);
+				}
+				hub.main.get().filter(|_| !hub.queue.is_empty()).cloned()
+			})
+			.ok()
+			.flatten();
+		if let Some(main) = wake {
+			main.wake();
+		}
+	}
+}
+
+/// Registers the window `name` (at attach): requests for `name` reach it
+/// while it holds the registration (the earliest open window of a shared
+/// name), `None` without a control endpoint.
+pub fn register(name: &'static str, proxy: Proxy) -> Option<Registration> {
 	HUB.with_borrow_mut(|hub| {
-		let Some(hub) = hub else {
-			return;
-		};
+		let hub = hub.as_mut()?;
 		if name == MAIN {
 			let _ = hub.main.set(proxy.clone());
 		}
-		hub.windows.retain(|(n, _)| *n != name);
-		hub.windows.push((name, proxy));
-	});
-}
-
-/// Forgets the window `name` (it closed): requests for it fail, and the
-/// `target` falls back to the main window when it was the one.
-pub fn unregister(name: &'static str) {
-	HUB.with_borrow_mut(|hub| {
-		let Some(hub) = hub else {
-			return;
-		};
-		hub.windows.retain(|(n, _)| *n != name);
-		if hub.target == name {
-			MAIN.clone_into(&mut hub.target);
-		}
-	});
+		hub.issued += 1;
+		hub.windows.push((name, hub.issued, proxy));
+		Some(Registration(hub.issued))
+	})
 }
 
 /// Which window runs `line`: `None` for the hub itself (`target`).
@@ -193,7 +216,7 @@ fn next(me: &'static str) -> Option<Request> {
 			let Some(window) = route(&front.line, &hub.target) else {
 				let request = hub.queue.pop_front()?;
 				let result = match scenario::parse_op(&request.line) {
-					Ok(Some(Op::Target(name))) if hub.windows.iter().any(|(n, _)| *n == name) => {
+					Ok(Some(Op::Target(name))) if hub.windows.iter().any(|(n, ..)| *n == name) => {
 						hub.target = name;
 						Ok(None)
 					},
@@ -208,7 +231,7 @@ fn next(me: &'static str) -> Option<Request> {
 			if window == me {
 				return hub.queue.pop_front();
 			}
-			if let Some((_, proxy)) = hub.windows.iter().find(|(n, _)| *n == window) {
+			if let Some((.., proxy)) = hub.windows.iter().find(|(n, ..)| *n == window) {
 				proxy.wake();
 				return None;
 			}
@@ -223,7 +246,7 @@ fn next(me: &'static str) -> Option<Request> {
 fn names(hub: &Hub) -> String {
 	hub.windows
 		.iter()
-		.map(|(n, _)| *n)
+		.map(|(n, ..)| *n)
 		.collect::<Vec<_>>()
 		.join(", ")
 }
@@ -280,43 +303,46 @@ struct Busy<D> {
 /// A window's control-channel state.
 pub struct Live<D> {
 	/// Runs world commands (the app's main window only).
-	world:   Option<WorldFn<D>>,
+	world:                   Option<WorldFn<D>>,
 	/// The app's `state` (the main window only).
-	state:   Option<fn(&mut D) -> Value>,
+	state:                   Option<fn(&mut D) -> Value>,
 	/// The request waiting on time or a condition.
-	busy:    Option<Busy<D>>,
+	busy:                    Option<Busy<D>>,
 	/// Injected pointer position (view points).
-	pointer: [f32; 2],
+	pointer:                 [f32; 2],
 	/// The injected primary button is down.
-	pressed: bool,
+	pressed:                 bool,
 	/// Injected fingers on the touch screen.
-	touches: synth::Touches,
+	touches:                 synth::Touches,
 	/// Host time (s) to quit at after a `quit` reply.
-	quit_at: Option<f64>,
+	quit_at:                 Option<f64>,
 	/// The longest a request waits for a condition (s; [`App::TIMEOUT`]).
-	timeout: f64,
+	timeout:                 f64,
 	/// The last web call id the driver gave out.
-	calls:   u64,
+	calls:                   u64,
 	/// The answer to the driver's web call that arrived last.
-	answer:  Option<(u64, Result<WebAnswer, String>)>,
+	answer:                  Option<(u64, Result<WebAnswer, String>)>,
 	/// The latest reports of the window's driven pages, oldest first.
-	reports: VecDeque<(NodeId, Value)>,
+	reports:                 VecDeque<(NodeId, Value)>,
+	/// The window among those requests reach, until it closes (drops this).
+	pub(crate) registration: Option<Registration>,
 }
 
 impl<D> Default for Live<D> {
 	fn default() -> Self {
 		Self {
-			world:   None,
-			state:   None,
-			busy:    None,
-			pointer: [0.0; 2],
-			pressed: false,
-			touches: synth::Touches::default(),
-			quit_at: None,
-			timeout: 20.0,
-			calls:   DRIVER_CALLS,
-			answer:  None,
-			reports: VecDeque::new(),
+			world:        None,
+			state:        None,
+			busy:         None,
+			pointer:      [0.0; 2],
+			pressed:      false,
+			touches:      synth::Touches::default(),
+			quit_at:      None,
+			timeout:      20.0,
+			calls:        DRIVER_CALLS,
+			answer:       None,
+			reports:      VecDeque::new(),
+			registration: None,
 		}
 	}
 }
@@ -981,6 +1007,22 @@ impl<D: crate::Doc> DocWindow<D> {
 				self.inject(host, Event::GlobalShortcut(*accelerator));
 				done(Ok(None))
 			},
+			Op::GlobalInput(input) => {
+				if !self
+					.doc
+					.system()
+					.is_some_and(|system| system.input_monitor())
+				{
+					return done(Err("global-input: the input monitor is off".to_owned()));
+				}
+				self.inject(host, Event::GlobalInput(*input));
+				done(Ok(None))
+			},
+			Op::Permission { .. } => done(Err(
+				"permission: a window reads the system's permissions: grant them in System Settings \
+				 (headless `serve` and `shot` set them)"
+					.to_owned(),
+			)),
 			Op::OpenFiles(paths) => {
 				self.inject(host, Event::OpenFiles(paths.clone()));
 				done(Ok(None))

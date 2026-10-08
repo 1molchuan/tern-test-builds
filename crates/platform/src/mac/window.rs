@@ -3,7 +3,9 @@
 //! delegates (kept in a main-thread registry until they close, which also
 //! routes app-level events), and the traffic-light placement that
 //! integrates the native window buttons into the app's topbar (or hides
-//! them for the app's own).
+//! them for the app's own). Bare and non-activating windows are instances
+//! of [`KeyWindow`] and [`KeyPanel`], which can become key without a
+//! title bar.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -18,10 +20,11 @@ use objc2::{
 };
 use objc2_app_kit::{
 	NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSAutoresizingMaskOptions,
-	NSBackingStoreType, NSButton, NSColor, NSFloatingWindowLevel, NSMenu, NSScreen, NSView,
-	NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
-	NSWindow, NSWindowButton, NSWindowDelegate, NSWindowOcclusionState, NSWindowStyleMask,
-	NSWindowTabbingMode, NSWindowTitleVisibility,
+	NSBackingStoreType, NSButton, NSColor, NSFloatingWindowLevel, NSMenu, NSPanel, NSResponder,
+	NSScreen, NSStatusWindowLevel, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+	NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowButton, NSWindowCollectionBehavior,
+	NSWindowDelegate, NSWindowOcclusionState, NSWindowStyleMask, NSWindowTabbingMode,
+	NSWindowTitleVisibility,
 };
 use objc2_foundation::{
 	MainThreadMarker, NSArray, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
@@ -350,6 +353,107 @@ impl WindowDelegate {
 	}
 }
 
+define_class!(
+	// SAFETY:
+	// - NSWindow may be subclassed; it is main-thread-only, declared below.
+	// - `KeyWindow` does not implement `Drop`.
+	#[unsafe(super(NSWindow, NSResponder, NSObject))]
+	#[thread_kind = MainThreadOnly]
+	struct KeyWindow;
+
+	// SAFETY: the signatures match NSWindow's properties.
+	impl KeyWindow {
+		// Borderless windows refuse key status by default, which would keep
+		// the keyboard (and text input) from a bare window.
+		#[unsafe(method(canBecomeKeyWindow))]
+		fn can_become_key_window(&self) -> bool {
+			true
+		}
+
+		#[unsafe(method(canBecomeMainWindow))]
+		fn can_become_main_window(&self) -> bool {
+			true
+		}
+	}
+);
+
+define_class!(
+	// SAFETY:
+	// - NSPanel may be subclassed; it is main-thread-only, declared below.
+	// - `KeyPanel` does not implement `Drop`.
+	#[unsafe(super(NSPanel, NSWindow, NSResponder, NSObject))]
+	#[thread_kind = MainThreadOnly]
+	struct KeyPanel;
+
+	// SAFETY: the signatures match NSWindow's properties.
+	impl KeyPanel {
+		// Key when clicked even borderless, so a text field in the panel
+		// takes typing while another app stays active.
+		#[unsafe(method(canBecomeKeyWindow))]
+		fn can_become_key_window(&self) -> bool {
+			true
+		}
+
+		// Never main: the active app's main window stays its own.
+		#[unsafe(method(canBecomeMainWindow))]
+		fn can_become_main_window(&self) -> bool {
+			false
+		}
+	}
+);
+
+/// A new window of `content` size and `style`: a [`KeyPanel`] for
+/// `non_activating` windows, a [`KeyWindow`] for borderless ones (both can
+/// become key), else a plain `NSWindow`.
+fn create_window(
+	mtm: MainThreadMarker,
+	content: NSRect,
+	style: NSWindowStyleMask,
+	non_activating: bool,
+) -> Retained<NSWindow> {
+	let backing = NSBackingStoreType::Buffered;
+	if non_activating {
+		// SAFETY: `initWithContentRect:styleMask:backing:defer:` is NSWindow's
+		// designated initializer, inherited by NSPanel; `KeyPanel` has no
+		// ivars.
+		let panel: Retained<KeyPanel> = unsafe {
+			msg_send![
+				super(KeyPanel::alloc(mtm).set_ivars(())),
+				initWithContentRect: content,
+				styleMask: style,
+				backing: backing,
+				defer: false,
+			]
+		};
+		panel.setHidesOnDeactivate(false);
+		return panel.into_super().into_super();
+	}
+	if style.contains(NSWindowStyleMask::Titled) {
+		// SAFETY: created on the main thread; the caller disables
+		// `releasedWhenClosed` before anything else.
+		return unsafe {
+			NSWindow::initWithContentRect_styleMask_backing_defer(
+				NSWindow::alloc(mtm),
+				content,
+				style,
+				backing,
+				false,
+			)
+		};
+	}
+	// SAFETY: as for the panel above; `KeyWindow` has no ivars.
+	let window: Retained<KeyWindow> = unsafe {
+		msg_send![
+			super(KeyWindow::alloc(mtm).set_ivars(())),
+			initWithContentRect: content,
+			styleMask: style,
+			backing: backing,
+			defer: false,
+		]
+	};
+	window.into_super()
+}
+
 /// Drops the registry entry of the closed window whose delegate is at
 /// `delegate`, detaching the delegate first.
 fn forget_window(delegate: usize) {
@@ -369,42 +473,59 @@ fn forget_window(delegate: usize) {
 /// shows the window (unless `options.visible` is off).
 pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn App>) -> Window {
 	let content = NSRect::new(NSPoint::ZERO, NSSize::new(options.size.width, options.size.height));
-	let mut style = NSWindowStyleMask::Titled
-		| NSWindowStyleMask::Closable
-		| NSWindowStyleMask::Miniaturizable
-		| NSWindowStyleMask::FullSizeContentView;
-	if options.resizable {
-		style |= NSWindowStyleMask::Resizable;
-	}
-	// SAFETY: the window is created on the main thread and kept alive by the
-	// registry and handles; `releasedWhenClosed` is disabled right below.
-	let window = unsafe {
-		NSWindow::initWithContentRect_styleMask_backing_defer(
-			NSWindow::alloc(mtm),
-			content,
-			style,
-			NSBackingStoreType::Buffered,
-			false,
-		)
+	let bare = options.chrome == Chrome::Bare;
+	let mut style = if bare {
+		NSWindowStyleMask::Borderless
+	} else {
+		let mut style = NSWindowStyleMask::Titled
+			| NSWindowStyleMask::Closable
+			| NSWindowStyleMask::Miniaturizable
+			| NSWindowStyleMask::FullSizeContentView;
+		if options.resizable {
+			style |= NSWindowStyleMask::Resizable;
+		}
+		style
 	};
+	if options.non_activating {
+		style |= NSWindowStyleMask::NonactivatingPanel;
+	}
+	let window = create_window(mtm, content, style, options.non_activating);
 	// SAFETY: ownership stays with `Retained`, so AppKit must not release the
 	// window on close.
 	unsafe { window.setReleasedWhenClosed(false) };
 	window.setTitle(&NSString::from_str(&options.title));
 	window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
 	window.setTitlebarAppearsTransparent(true);
-	if options.material.is_some() {
+	// A bare window shows only the app's pixels: no vibrancy behind them.
+	let material = options.material.filter(|_| !bare);
+	if options.translucent() {
 		window.setOpaque(false);
 		window.setBackgroundColor(Some(&NSColor::clearColor()));
 	} else {
 		let [r, g, b, a] = options.background.0.map(f64::from);
 		window.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, a)));
 	}
-	if options.chrome == Chrome::None {
+	if bare {
+		// The shadow would outline the app's opaque pixels, recomputed by the
+		// window server whenever they change.
+		window.setHasShadow(false);
+	} else if options.chrome.is_frameless() {
 		show_traffic_lights(&window, false);
 	}
-	if options.level == Level::Floating {
-		window.setLevel(NSFloatingWindowLevel);
+	match options.level {
+		Level::Normal => {},
+		Level::Floating => window.setLevel(NSFloatingWindowLevel),
+		Level::Status => window.setLevel(NSStatusWindowLevel),
+	}
+	if options.all_spaces {
+		window.setCollectionBehavior(
+			NSWindowCollectionBehavior::CanJoinAllSpaces
+				| NSWindowCollectionBehavior::Stationary
+				| NSWindowCollectionBehavior::FullScreenAuxiliary,
+		);
+	}
+	if options.click_through {
+		window.setIgnoresMouseEvents(true);
 	}
 	window.setContentMinSize(NSSize::new(options.min_size.width, options.min_size.height));
 	window.setTabbingMode(NSWindowTabbingMode::Disallowed);
@@ -415,9 +536,9 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 		traffic_lights_x: options.traffic_lights_x,
 		background:       options.background,
 		chrome:           options.chrome,
-		translucent:      options.material.is_some(),
+		translucent:      options.translucent(),
 	});
-	let effect = options.material.map(|material| {
+	let effect = material.map(|material| {
 		let (container, effect) = vibrancy(mtm, content, material, &view);
 		window.setContentView(Some(&container));
 		effect
@@ -434,7 +555,7 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 	let delegate = WindowDelegate::new(mtm, view.clone());
 	window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
 
-	if options.chrome != Chrome::None {
+	if !options.chrome.is_frameless() {
 		view.layout_traffic_lights();
 		view.observe_titlebar_frames(&titlebar_views(&window));
 	}

@@ -408,6 +408,8 @@ impl Win {
 		}
 		drop(self.client.borrow_mut().take());
 		self.queued.borrow_mut().clear();
+		self.shared.set_input_monitor(self.id, false);
+		super::sound::window_closed(self.id);
 		self.webviews.close_all();
 		native!(&self.native, part => part.destroy());
 		let seat = &self.shared.seat;
@@ -608,14 +610,23 @@ impl Win {
 	/// Asks for a content size (points); applied right away unless the
 	/// server dictates the size (maximized, full screen, tiled).
 	pub fn set_content_size(&self, size: Size) {
+		self.request_geometry(None, size);
+	}
+
+	/// Asks for a content size (points) and, with `at`, the content's
+	/// top-left corner on the screen, in one request to the server: the
+	/// size applies right away unless the server dictates it (maximized,
+	/// full screen, tiled).
+	fn request_geometry(&self, at: Option<Point>, size: Size) {
 		let size = Size {
 			width:  size.width.max(self.min_size.width),
 			height: size.height.max(self.min_size.height),
 		};
 		self.wanted.set(size);
-		if !self.states.get().constrained() {
+		let free = !self.states.get().constrained();
+		native!(&self.native, part => part.request_geometry(self, at, free.then_some(size)));
+		if free {
 			self.size.set(size);
-			native!(&self.native, part => part.request_size(self, size));
 			if self.client.borrow().is_none() {
 				self.queued.borrow_mut().push(Queued::Resize);
 			} else {
@@ -690,7 +701,38 @@ impl Win {
 
 	/// Hides the window as far as the server lets clients.
 	pub fn hide(&self) {
-		native!(&self.native, part => part.hide());
+		native!(&self.native, part => part.hide(self));
+	}
+
+	/// Moves and resizes the window to `frame` (screen points): the server
+	/// places it where it can be placed (X11, Wayland layer surfaces), and
+	/// the size applies as [`set_content_size`](Self::set_content_size)'s.
+	pub fn set_frame(&self, frame: Rect) {
+		let at = Point { x: frame.x, y: frame.y };
+		self.request_geometry(Some(at), Size { width: frame.width, height: frame.height });
+	}
+
+	/// Gives the window the keyboard.
+	pub fn make_key(&self) {
+		native!(&self.native, part => part.make_key(self));
+	}
+
+	/// Gives the keyboard back after [`make_key`](Self::make_key).
+	pub fn resign_key(&self) {
+		native!(&self.native, part => part.resign_key(self));
+	}
+
+	/// Lets the pointer pass through the window (`on`: an empty input
+	/// region) or takes it again everywhere.
+	pub fn set_click_through(&self, on: bool) {
+		self.set_input_region(on.then_some(&[]));
+	}
+
+	/// Where the window takes pointer and touch input (view points): the
+	/// whole window (`None`) or the union of `rects`; a repeat of the
+	/// current region costs nothing.
+	pub fn set_input_region(&self, rects: Option<&[Rect]>) {
+		native!(&self.native, part => part.set_input_region(rects));
 	}
 
 	/// The content area in screen points (at the origin where the server
@@ -1303,6 +1345,16 @@ impl Win {
 	}
 }
 
+/// The whole device units `rect` (points) covers at `scale`, rounded
+/// outward, as `[x, y, width, height]`; `None` when it covers none.
+pub fn outward(rect: &Rect, scale: f64) -> Option<[i32; 4]> {
+	let x0 = (rect.x * scale).floor();
+	let y0 = (rect.y * scale).floor();
+	let x1 = ((rect.x + rect.width) * scale).ceil();
+	let y1 = ((rect.y + rect.height) * scale).ceil();
+	(x1 > x0 && y1 > y0).then_some([x0 as i32, y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32])
+}
+
 /// Wheel notches of a scroll axis: its high-resolution steps (120 per
 /// notch), else its value in the server's units (10 per notch).
 fn notches(steps: i32, value: f64) -> f64 {
@@ -1377,5 +1429,14 @@ mod tests {
 		assert_eq!(Edge::within(Point { x: 99.0, y: 49.0 }, size), Some(Edge::BottomRight));
 		assert_eq!(Edge::within(Point { x: 50.0, y: 49.0 }, size), Some(Edge::Bottom));
 		assert_eq!(Edge::within(Point { x: 50.0, y: 25.0 }, size), None);
+	}
+
+	#[test]
+	fn input_rects_round_outward_to_whole_units() {
+		let rect = Rect { x: 10.4, y: 5.5, width: 20.2, height: 0.1 };
+		assert_eq!(outward(&rect, 1.0), Some([10, 5, 21, 1]));
+		assert_eq!(outward(&rect, 2.0), Some([20, 11, 42, 1]));
+		let empty = Rect { x: 3.0, y: 3.0, width: 0.0, height: 8.0 };
+		assert_eq!(outward(&empty, 1.5), None, "an empty rect covers nothing");
 	}
 }

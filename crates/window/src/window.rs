@@ -8,8 +8,8 @@ use stencil_kit::TooltipLayer;
 #[cfg(target_os = "linux")]
 use stencil_platform::menu::{self, Target};
 use stencil_platform::{
-	App as PlatformApp, Chrome, EditCommand, Event, FrameTime, Host, MouseButton, Size,
-	WebViewEvent, WebViewId, WindowOptions,
+	App as PlatformApp, EditCommand, Event, FrameTime, Host, MouseButton, Size, WebViewEvent,
+	WebViewId, WindowOptions,
 };
 use stencil_ui::{
 	InputEvent, PointerButton, PointerSample, Ui, a11y,
@@ -105,7 +105,8 @@ pub struct DocWindow<D: Doc> {
 	/// App time (ms) of the last accessibility update sent: deferrable
 	/// changes wait until [`a11y::DEFER_MS`] after it.
 	a11y_sent:              f64,
-	/// The window shows the desktop (vibrancy) through transparent pixels.
+	/// The window shows the desktop (vibrancy, or a bare window's) through
+	/// transparent pixels.
 	pub(crate) transparent: bool,
 	/// The traffic lights sit in the app's topbar (`--tl-inset` is synced).
 	integrated:             bool,
@@ -179,8 +180,11 @@ thread_local! {
 
 /// Opens another window showing `doc`, named `name` for the control
 /// protocol's `target`, on the GPU device of the process's windows; call
-/// from a [`Doc`] hook that has the [`Host`] (macOS, Linux).
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+/// from a [`Doc`] hook that has the [`Host`] (macOS, Linux, Windows).
+///
+/// On Windows a `material` applies only where that device presents through
+/// `DirectComposition`, as for the first window.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn open<D: Doc>(
 	host: &mut Host,
 	doc: D,
@@ -190,6 +194,11 @@ pub fn open<D: Doc>(
 	let gpu = GPU
 		.with_borrow(std::rc::Weak::upgrade)
 		.expect("a window exists");
+	#[cfg(windows)]
+	let options = &WindowOptions {
+		material: options.material.filter(|_| gpu.direct_composition()),
+		..options.clone()
+	};
 	host.open_window(options.clone(), DocWindow::new(gpu, doc, options).named(name))
 }
 
@@ -360,8 +369,9 @@ fn page_wake(proxy: stencil_platform::Proxy) -> crate::Wake {
 }
 
 impl<D: Doc> DocWindow<D> {
-	/// Wraps `doc` for a window opened with `options` (a `material` makes the
-	/// swapchain transparent).
+	/// Wraps `doc` for a window opened with `options` (a `material`, and on
+	/// macOS, Linux and Windows [`Chrome::Bare`](stencil_platform::Chrome::Bare),
+	/// makes the swapchain transparent).
 	pub fn new(gpu: Rc<Gpu>, doc: D, options: &WindowOptions) -> Self {
 		GPU.with_borrow_mut(|shared| {
 			if shared.strong_count() == 0 {
@@ -388,8 +398,14 @@ impl<D: Doc> DocWindow<D> {
 			title: options.title.clone(),
 			a11y_full: false,
 			a11y_sent: f64::NEG_INFINITY,
-			transparent: options.material.is_some(),
-			integrated: options.chrome != Chrome::None,
+			// macOS, Linux and Windows make a bare window translucent; elsewhere
+			// it is a frameless opaque one.
+			transparent: if cfg!(any(target_os = "macos", target_os = "linux", windows)) {
+				options.translucent()
+			} else {
+				options.material.is_some()
+			},
+			integrated: !options.chrome.is_frameless(),
 			#[cfg(target_os = "linux")]
 			corners: 0.0,
 			#[cfg(target_os = "linux")]
@@ -964,6 +980,10 @@ impl<D: Doc> DocWindow<D> {
 		}
 		if let Event::WindowFocus(on) = event {
 			self.settings.focused = on;
+			// The user may have just granted a permission in System Settings.
+			if on && let Some(system) = self.doc.system() {
+				system.refresh();
+			}
 		}
 		match event {
 			Event::ReduceMotion(on) => {
@@ -1098,7 +1118,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			let wake: crate::Wake = Arc::new(move || proxy.wake());
 			self.spelling.attach(self.doc.ui(), Arc::clone(&wake));
 			self.doc.waker(wake);
-			crate::live::register(self.name, host.proxy());
+			self.live.registration = crate::live::register(self.name, host.proxy());
 		}
 		#[cfg(target_arch = "wasm32")]
 		self.doc.waker(page_wake(host.proxy()));

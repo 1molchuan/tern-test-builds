@@ -87,8 +87,8 @@ pub struct ViewConfig {
 	pub background:       stencil_color::Rgba,
 	/// Native traffic lights in the topbar, the app's own, or none.
 	pub chrome:           Chrome,
-	/// A vibrancy material shows through: the view and its layer are
-	/// non-opaque over a clear background.
+	/// A vibrancy material or the desktop ([`Chrome::Bare`]) shows through:
+	/// the view and its layer are non-opaque over a clear background.
 	pub translucent:      bool,
 }
 
@@ -1053,6 +1053,8 @@ impl StencilView {
 		super::shortcuts::window_closed(self);
 		super::system::window_closed(self);
 		super::secure_input::window_closed(self);
+		super::global_input::window_closed(self);
+		super::sound::window_closed(self);
 		self.close_popup_menu();
 		if let Some(link) = iv.link.replace(None) {
 			link.invalidate();
@@ -1093,7 +1095,7 @@ impl StencilView {
 	/// without chrome or while a layout is already in progress.
 	pub(crate) fn layout_traffic_lights(&self) {
 		let iv = self.ivars();
-		if iv.config.chrome == Chrome::None || iv.laying_out_titlebar.replace(true) {
+		if iv.config.chrome.is_frameless() || iv.laying_out_titlebar.replace(true) {
 			return;
 		}
 		if let Some(window) = self.window() {
@@ -1144,7 +1146,7 @@ impl StencilView {
 	/// chrome, or while the app draws its own).
 	pub(crate) fn traffic_lights_inset(&self) -> f64 {
 		let iv = self.ivars();
-		if iv.config.chrome == Chrome::None
+		if iv.config.chrome.is_frameless()
 			|| iv.fullscreen.get()
 			|| iv.decorations.get() == Decorations::Client
 		{
@@ -1161,7 +1163,7 @@ impl StencilView {
 	/// ([`Self::request_decorations`]); always the app without chrome.
 	pub(crate) fn decorations(&self) -> Decorations {
 		let iv = self.ivars();
-		if iv.config.chrome == Chrome::None {
+		if iv.config.chrome.is_frameless() {
 			Decorations::Client
 		} else if iv.fullscreen.get() {
 			Decorations::Server
@@ -1174,7 +1176,7 @@ impl StencilView {
 	/// them for the app's own; windows without chrome ignore it.
 	pub(crate) fn request_decorations(&self, decorations: Decorations) {
 		let iv = self.ivars();
-		if iv.config.chrome == Chrome::None || iv.decorations.replace(decorations) == decorations {
+		if iv.config.chrome.is_frameless() || iv.decorations.replace(decorations) == decorations {
 			return;
 		}
 		tracing::debug!(?decorations, "decorations requested");
@@ -1658,7 +1660,7 @@ impl StencilView {
 
 	/// Builds the sRGB [`MetalLayer`] returned from `makeBackingLayer`:
 	/// opaque over the window background, or non-opaque and clear over a
-	/// vibrancy material.
+	/// vibrancy material or, for [`Chrome::Bare`], the desktop.
 	fn create_layer(&self) -> Retained<CALayer> {
 		let config = &self.ivars().config;
 		let layer = MetalLayer::new();
