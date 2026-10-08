@@ -126,7 +126,7 @@ const TABLE: &[(&[&str], Comments)] = &[
 	(&["nix", "tf", "hcl", "terraform"], Comments { line: Some("#"), block: Some(("/*", "*/")) }),
 	(&["jl", "julia"], Comments { line: Some("#"), block: Some(("#=", "=#")) }),
 	(&["ps1", "powershell"], Comments { line: Some("#"), block: Some(("<#", "#>")) }),
-	(&["lua"], Comments { line: Some("--"), block: Some(("--[[", "]]")) }),
+	(&["lua", "luau"], Comments { line: Some("--"), block: Some(("--[[", "]]")) }),
 	(&["sql"], Comments { line: Some("--"), block: Some(("/*", "*/")) }),
 	(&["hs", "haskell"], Comments { line: Some("--"), block: Some(("{-", "-}")) }),
 	(&["erl", "erlang", "tex", "latex"], Comments { line: Some("%"), block: None }),
@@ -177,6 +177,7 @@ mod tests {
 		assert_eq!(of("s.css"), Comments { line: None, block: Some(("/*", "*/")) });
 		assert_eq!(of("i.html").block, Some(("<!--", "-->")));
 		assert_eq!(comments(&Grammar::Name(String::from("lua"))).line, Some("--"));
+		assert_eq!(of("tern.d.luau").line, Some("--"));
 		assert_eq!(of("data.json"), Comments::NONE);
 		assert_eq!(of("README"), Comments::NONE);
 	}

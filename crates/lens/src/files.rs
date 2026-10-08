@@ -176,8 +176,8 @@ impl Kind {
 				match ext.as_deref().unwrap_or("") {
 					"rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "c" | "h"
 					| "cc" | "cpp" | "hpp" | "swift" | "java" | "kt" | "rb" | "sh" | "zsh" | "bash"
-					| "fish" | "lua" | "zig" | "php" | "cs" | "hs" | "ml" | "ex" | "exs" | "vue"
-					| "svelte" | "css" | "scss" | "html" => ("file-code", '\u{f1c9}'),
+					| "fish" | "lua" | "luau" | "zig" | "php" | "cs" | "hs" | "ml" | "ex" | "exs"
+					| "vue" | "svelte" | "css" | "scss" | "html" => ("file-code", '\u{f1c9}'),
 					"png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "heic"
 					| "tiff" | "avif" => ("file-image", '\u{f1c5}'),
 					"pdf" => ("file-pdf", '\u{f1c1}'),

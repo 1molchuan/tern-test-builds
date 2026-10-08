@@ -104,7 +104,8 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["xml"], "XML"),
 	(&["md", "markdown"], "Markdown"),
 	(&["sql"], "SQL"),
-	(&["lua"], "Lua"),
+	// Luau (Roblox, Tern plugins) is Lua plus types: Lua's grammar reads it.
+	(&["lua", "luau"], "Lua"),
 	(&["r"], "R"),
 	(&["scala"], "Scala"),
 	(&["clj", "clojure"], "Clojure"),
@@ -686,6 +687,7 @@ mod tests {
 		assert_eq!(name("Common.hlsli"), Some("HLSL"));
 		assert_eq!(name("post.fx"), Some("HLSL"));
 		assert_eq!(name("Shaders.metal"), Some("Metal"));
+		assert_eq!(name("plugins/init.luau"), Some("Lua"));
 		assert_eq!(name("README"), None);
 		assert_eq!(name("data.unknownext"), None);
 	}

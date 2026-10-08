@@ -117,11 +117,13 @@ fn by_ext(ext: &str) -> Option<FileKind> {
 	Some(match ext {
 		"rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "go" | "py" | "pyi" | "c" | "h"
 		| "cc" | "cpp" | "cxx" | "hpp" | "hh" | "m" | "mm" | "swift" | "zig" | "java" | "kt"
-		| "kts" | "scala" | "rb" | "php" | "cs" | "fs" | "lua" | "dart" | "ex" | "exs" | "erl"
-		| "hs" | "ml" | "mli" | "clj" | "elm" | "vue" | "svelte" | "astro" | "css" | "scss"
-		| "sass" | "less" | "html" | "htm" | "xml" | "sql" | "wgsl" | "glsl" | "hlsl" | "metal"
-		| "proto" | "graphql" | "gql" | "nix" | "r" | "jl" | "v" | "sv" | "vhd" | "tf" | "wat"
-		| "asm" | "s" | "d" | "nim" | "cr" | "gleam" | "odin" | "pl" | "pm" => FileKind::Code,
+		| "kts" | "scala" | "rb" | "php" | "cs" | "fs" | "lua" | "luau" | "dart" | "ex" | "exs"
+		| "erl" | "hs" | "ml" | "mli" | "clj" | "elm" | "vue" | "svelte" | "astro" | "css"
+		| "scss" | "sass" | "less" | "html" | "htm" | "xml" | "sql" | "wgsl" | "glsl" | "hlsl"
+		| "metal" | "proto" | "graphql" | "gql" | "nix" | "r" | "jl" | "v" | "sv" | "vhd" | "tf"
+		| "wat" | "asm" | "s" | "d" | "nim" | "cr" | "gleam" | "odin" | "pl" | "pm" => {
+			FileKind::Code
+		},
 		"md" | "mdx" | "markdown" => FileKind::Markdown,
 		"json" | "jsonc" | "json5" | "yaml" | "yml" | "toml" | "ini" | "cfg" | "conf" | "env"
 		| "properties" | "plist" | "csv" | "tsv" | "ron" | "kdl" | "editorconfig" | "mtl" => {
