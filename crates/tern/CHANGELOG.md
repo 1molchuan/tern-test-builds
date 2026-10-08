@@ -19,6 +19,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Plugins: `tern.d.luau` loads in luau-lsp again instead of leaving every `tern` member unknown
 - Windows: plugins and Carly running commands, and installing a plugin from git, no longer open a console window or Windows Terminal tab per command
 - Scrolling through long native command output, such as `ls -l` in a big folder, no longer jumps back and forth and flickers
 - Switching to Tern from another window no longer scrolls a terminal you scrolled back to the bottom (Windows, and programs that ask for focus reports elsewhere)

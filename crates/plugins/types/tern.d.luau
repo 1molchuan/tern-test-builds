@@ -1516,6 +1516,9 @@ export type TaskInfo = TaskSpec & {
 	runs: { TaskRun }, -- last ten runs
 }
 
+--- The marker `ExportCall:wait` returns: an export returns it to answer from a later callback.
+declare extern type ExportWait with end
+
 --- Callback-safe handle for one Carly export; retained after its scoped cx expires.
 declare extern type ExportCall with
 	--- True after cancellation, expiry, reply or plugin reload.
@@ -1526,7 +1529,7 @@ declare extern type ExportCall with
 	--- Fails once; false after completion.
 	function fail(self, message: string): boolean
 	--- Return this marker to answer from a later callback (default 30000, max 120000 ms).
-	function wait(self, ms: number?): userdata
+	function wait(self, ms: number?): ExportWait
 end
 
 --- Signature and purpose shown by help("plugins.<id>").
