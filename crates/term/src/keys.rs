@@ -863,6 +863,67 @@ pub fn encode_key(event: &KeyEvent<'_>, flags: u8, app_cursor: bool) -> Vec<u8> 
 	.encode()
 }
 
+/// Encodes `event` as xterm does under modifyOtherKeys `level` with
+/// `formatOtherKeys: 0` (`CSI 27 ; mods ; code ~`), or `None` where the level
+/// keeps the [`encode_key`] encoding.
+///
+/// Only Escape, Enter, Tab, Backspace and character keys are "other keys";
+/// cursor, editing, function and keypad keys keep their modified CSI forms.
+/// Level 1 changes only chords the legacy encoding loses or confuses: Shift or
+/// Ctrl with Enter, Tab, Backspace or Escape, Ctrl with a character that has
+/// no control code (digits, most punctuation) or with Shift, and any Super,
+/// Hyper or Meta chord. Level 2 changes every modified key except Shift alone
+/// on a character (its shifted text) and Shift+Tab (`CSI Z`).
+#[must_use]
+pub fn encode_other_key(event: &KeyEvent<'_>, level: u8) -> Option<Vec<u8>> {
+	if level == 0 || event.action == KeyAction::Release {
+		return None;
+	}
+	let mods = event.mods.without(LOCKS);
+	if mods.is_empty() {
+		return None;
+	}
+	let (code, character) = match event.key.code() {
+		0xe000 => (27, false),
+		0xe001 => (13, false),
+		0xe002 => (9, false),
+		0xe003 => (127, false),
+		code if code < 0x20 || code == 0x7f || is_functional(code) => return None,
+		code => (code, true),
+	};
+	let legacy = Mods::SHIFT | Mods::ALT | Mods::CTRL;
+	let ctrl = mods.contains(Mods::CTRL);
+	let shift = mods.contains(Mods::SHIFT);
+	let send = if mods == Mods::SHIFT && (character || code == 9) {
+		false
+	} else if level >= 2 || mods.without(legacy) != Mods::EMPTY {
+		true
+	} else if character {
+		ctrl && (shift || !has_control_code(code))
+	} else {
+		mods != Mods::ALT
+	};
+	if !send {
+		return None;
+	}
+	let code = match event.shifted_key {
+		Some(c) if character && shift => c as u32,
+		_ => code,
+	};
+	let mut out = Vec::from(*b"\x1b[27;");
+	push_decimal(&mut out, u32::from(mods.bits()) + 1);
+	out.push(b';');
+	push_decimal(&mut out, code);
+	out.push(b'~');
+	Some(out)
+}
+
+/// Whether Ctrl with the character `code` has a C0 control code of its own
+/// (`^A`…`^Z`, `^@`, `^[`, `^\`, `^]`, `^^`, `^_`, `^?`, Ctrl+Space as NUL).
+const fn has_control_code(code: u32) -> bool {
+	matches!(code, 0x61..=0x7a | 0x40 | 0x5b..=0x5f | 0x3f | 0x20)
+}
+
 /// The keyboard flags of one screen: kitty's stack of progressive
 /// enhancement flag sets, one per screen so an editor on the alternate screen
 /// cannot disturb the shell on the main one.
@@ -1237,6 +1298,52 @@ mod tests {
 		(Key::Backspace, [b"\x7f", b"\x7f", b"\x08", b"\x1b\x7f", b"\x08", b"\x1b\x7f", b"\x1b\x08"]),
 		(Key::Tab, [b"\t", b"\x1b[Z", b"\t", b"\x1b\t", b"\x1b[Z", b"\x1b\x1b[Z", b"\x1b\t"]),
 	];
+
+	#[test]
+	fn modify_other_keys_encodings() {
+		let with = |key, mods| KeyEvent { mods, ..ev(key) };
+		let other = |event: &KeyEvent<'_>, level| encode_other_key(event, level);
+		let (shift, ctrl, alt) = (Mods::SHIFT, Mods::CTRL, Mods::ALT);
+		// Level 1: chords the legacy encoding loses.
+		for level in [1, 2] {
+			let enter = |mods| other(&with(Key::Enter, mods), level);
+			assert_eq!(enter(shift).as_deref(), Some(&b"\x1b[27;2;13~"[..]));
+			assert_eq!(enter(ctrl).as_deref(), Some(&b"\x1b[27;5;13~"[..]));
+			assert_eq!(
+				other(&with(Key::Tab, ctrl), level).as_deref(),
+				Some(&b"\x1b[27;5;9~"[..])
+			);
+			assert_eq!(
+				other(&with(Key::Backspace, ctrl), level).as_deref(),
+				Some(&b"\x1b[27;5;127~"[..])
+			);
+			assert_eq!(
+				other(&with(Key::Char('1'), ctrl), level).as_deref(),
+				Some(&b"\x1b[27;5;49~"[..])
+			);
+			let ctrl_shift_a =
+				KeyEvent { shifted_key: Some('A'), ..with(Key::Char('a'), ctrl | shift) };
+			assert_eq!(other(&ctrl_shift_a, level).as_deref(), Some(&b"\x1b[27;6;65~"[..]));
+			// Standard encodings every level keeps.
+			assert_eq!(other(&ev(Key::Enter), level), None);
+			assert_eq!(other(&with(Key::Tab, shift), level), None);
+			assert_eq!(other(&with(Key::Char('a'), shift), level), None);
+			assert_eq!(other(&with(Key::Up, ctrl), level), None);
+			assert_eq!(other(&with(Key::F(1), shift), level), None);
+			let release = KeyEvent { action: KeyAction::Release, ..with(Key::Enter, shift) };
+			assert_eq!(other(&release, level), None);
+		}
+		// Level 1 leaves the chords legacy already tells apart to it.
+		assert_eq!(other(&with(Key::Char('a'), ctrl), 1), None);
+		assert_eq!(other(&with(Key::Char('a'), alt), 1), None);
+		assert_eq!(other(&with(Key::Enter, alt), 1), None);
+		// Level 2 reports them too.
+		assert_eq!(other(&with(Key::Char('a'), ctrl), 2).as_deref(), Some(&b"\x1b[27;5;97~"[..]));
+		assert_eq!(other(&with(Key::Char('a'), alt), 2).as_deref(), Some(&b"\x1b[27;3;97~"[..]));
+		assert_eq!(other(&with(Key::Enter, alt), 2).as_deref(), Some(&b"\x1b[27;3;13~"[..]));
+		// Off, nothing changes.
+		assert_eq!(other(&with(Key::Enter, shift), 0), None);
+	}
 
 	#[test]
 	fn legacy_control_keys() {

@@ -37,6 +37,12 @@ impl Screen {
 		self.key_flags[usize::from(self.alt_screen())].current()
 	}
 
+	/// The xterm modifyOtherKeys level (`CSI > 4 ; Pv m`): 0, 1 or 2.
+	#[must_use]
+	pub const fn modify_other_keys(&self) -> u8 {
+		self.modes.modify_other_keys
+	}
+
 	/// Whether pastes are announced as MIME lists (?5522).
 	#[must_use]
 	pub const fn paste_events(&self) -> bool {

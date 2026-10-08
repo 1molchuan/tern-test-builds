@@ -14,6 +14,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Terminal programs can ask for xterm's modifyOtherKeys, so with tmux's `extended-keys` on, Shift+Enter and Ctrl+Enter reach apps inside tmux as their own keys instead of a plain Enter
 - Added clawdi feature flag; CI builds no longer include the desktop pet and hide its palette command
 
 ### Fixed

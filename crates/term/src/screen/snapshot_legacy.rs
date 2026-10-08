@@ -216,6 +216,7 @@ fn read_modes(r: &mut Reader<'_>) -> Result<Modes, Corrupt> {
 		paste_events,
 		termios_signals,
 		decsace,
+		modify_other_keys: 0,
 	})
 }
 

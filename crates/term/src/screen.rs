@@ -172,6 +172,9 @@ struct Modes {
 	/// DECSACE (`CSI Ps * x`): DECCARA (`CSI … $ r`) changes a rectangle
 	/// instead of the stream of cells between its corners.
 	decsace:         bool,
+	/// xterm modifyOtherKeys (`CSI > 4 ; Pv m`): 0 off, 1 only ambiguous
+	/// keys, 2 every modified key; one level for both screens, as in xterm.
+	modify_other_keys: u8,
 }
 
 impl Default for Modes {
@@ -198,6 +201,7 @@ impl Default for Modes {
 			paste_events:    false,
 			termios_signals: false,
 			decsace:         false,
+			modify_other_keys: 0,
 		}
 	}
 }

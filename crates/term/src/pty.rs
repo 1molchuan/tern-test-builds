@@ -881,7 +881,15 @@ impl Terminal {
 	/// kitty does.
 	#[must_use]
 	pub fn key(&mut self, event: &KeyEvent<'_>) -> bool {
-		let bytes = crate::encode_key(event, self.screen.key_flags(), self.screen.app_cursor());
+		// Pushed kitty flags win over modifyOtherKeys, as in kitty and foot.
+		let flags = self.screen.key_flags();
+		let other = if flags == 0 {
+			crate::encode_other_key(event, self.screen.modify_other_keys())
+		} else {
+			None
+		};
+		let bytes =
+			other.unwrap_or_else(|| crate::encode_key(event, flags, self.screen.app_cursor()));
 		if bytes.is_empty() {
 			return false;
 		}

@@ -68,7 +68,10 @@ pub use self::{
 		PlacementView, RelayedImage, Scroll, Upload, UploadState, diacritic_number,
 		placeholders_in_row,
 	},
-	keys::{Key, KeyAction, KeyEvent, Keypad, Media, ModifierKey, encode_key, encode_paste},
+	keys::{
+		Key, KeyAction, KeyEvent, Keypad, Media, ModifierKey, encode_key, encode_other_key,
+		encode_paste,
+	},
 	lens::{Invocation, LENS_CAP, LENS_TICK, Lens, Lenses, OutputLine, output_lines},
 	mods::Mods,
 	mouse::{MouseAction, MouseButton, MouseEvent},

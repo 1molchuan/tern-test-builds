@@ -502,6 +502,7 @@ impl From<&Modes> for pb::Modes {
 			paste_events:    m.paste_events,
 			termios_signals: m.termios_signals,
 			decsace:         m.decsace,
+			modify_other_keys: u32::from(m.modify_other_keys),
 		}
 	}
 }
@@ -547,6 +548,7 @@ impl TryFrom<pb::Modes> for Modes {
 			paste_events:    m.paste_events,
 			termios_signals: m.termios_signals,
 			decsace:         m.decsace,
+			modify_other_keys: u8::try_from(m.modify_other_keys.min(2)).unwrap_or(0),
 		})
 	}
 }

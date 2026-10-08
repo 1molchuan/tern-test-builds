@@ -253,8 +253,23 @@ impl Screen {
 			(None, [], b'm') => {
 				apply_sgr(&mut self.cursor.style, params);
 			},
-			// modifyOtherKeys: kitty only warns about it.
-			(Some(b'>'), [], b'm') => {},
+			// XTMODKEYS: only modifyOtherKeys (resource 4) changes key
+			// encoding here; no resource resets all of them.
+			(Some(b'>'), [], b'm') => {
+				if params.is_empty() {
+					self.modes.modify_other_keys = 0;
+				} else if params.get(0) == 4 {
+					let level = if params.len() > 1 { params.get(1) } else { 0 };
+					self.modes.modify_other_keys = u8::try_from(level.min(2)).unwrap_or(0);
+				}
+			},
+			// XTQMODKEYS: reports the modifyOtherKeys level.
+			(Some(b'?'), [], b'm') => {
+				if params.get(0) == 4 {
+					let reply = format!("\x1b[>4;{}m", self.modes.modify_other_keys);
+					self.replies.extend_from_slice(reply.as_bytes());
+				}
+			},
 			// DSR.
 			(None, [], b'n') => {
 				if let Some(n) = Self::one(csi) {
@@ -264,6 +279,12 @@ impl Screen {
 			(Some(b'?'), [], b'n') => {
 				if let Some(n) = Self::one(csi) {
 					self.report_device_status(n, true);
+				}
+			},
+			// XTMODKEYS disable: `CSI > 4 n` turns modifyOtherKeys off.
+			(Some(b'>'), [], b'n') => {
+				if params.is_empty() || params.get(0) == 4 {
+					self.modes.modify_other_keys = 0;
 				}
 			},
 			// DECSTR and DECRQM.
@@ -1150,6 +1171,30 @@ mod tests {
 		let s = screen(8, 1, "\x1b[38:2::1:2:3m\x1b[48;5;17mx");
 		let pen = s.grid[0].cells()[0].pen();
 		assert_eq!((pen.fg, pen.bg), (Color::Rgb(Rgb8::new(1, 2, 3)), Color::Indexed(17)));
+	}
+
+	#[test]
+	fn modify_other_keys_set_reset_and_query() {
+		let mut s = screen(10, 3, "\x1b[>4;2m");
+		assert_eq!(s.modify_other_keys(), 2);
+		// The level is the terminal's, so it survives the alternate screen.
+		s.feed(b"\x1b[?1049h");
+		assert_eq!(s.modify_other_keys(), 2);
+		s.feed(b"\x1b[?4m");
+		assert_eq!(s.take_replies(), b"\x1b[>4;2m");
+		s.feed(b"\x1b[>4;1m");
+		assert_eq!(s.modify_other_keys(), 1);
+		// Other resources leave it alone; a missing value resets it.
+		s.feed(b"\x1b[>1;2m");
+		assert_eq!(s.modify_other_keys(), 1);
+		s.feed(b"\x1b[>4m");
+		assert_eq!(s.modify_other_keys(), 0);
+		s.feed(b"\x1b[>4;9m");
+		assert_eq!(s.modify_other_keys(), 2);
+		s.feed(b"\x1b[>4n");
+		assert_eq!(s.modify_other_keys(), 0);
+		s.feed(b"\x1b[>4;2m\x1bc");
+		assert_eq!(s.modify_other_keys(), 0, "RIS resets it");
 	}
 
 	#[test]

@@ -628,6 +628,8 @@ fn route(csi: &Csi<'_>) -> Route {
 		(None | Some(b'?'), [], b'n') if first == 6 => Route::Abort,
 		(_, [], b'c' | b'n') | (_, [b'$'], b'p') | (None, [], b't' | b'x') => Route::Screen,
 		(Some(b'>'), [], b'q') if csi.params.len() <= 1 && first == 0 => Route::Screen,
+		// modifyOtherKeys and its query belong to the terminal, not the block.
+		(Some(b'>' | b'?'), [], b'm') => Route::Screen,
 		_ => Route::Block,
 	}
 }
