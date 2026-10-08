@@ -43,7 +43,7 @@ use super::{
 use crate::{session::Toast, view::Tern};
 
 #[cfg(not(target_os = "ios"))]
-pub(crate) mod carly;
+pub mod carly;
 mod secrets;
 
 /// The budget of a chrome formatter or an `available` check.
@@ -954,7 +954,7 @@ pub fn set_wake(app: &mut Tern, wake: stencil_window::Wake) {
 /// Queues a user question until the runtime and its context providers are back
 /// in the window.
 #[cfg(not(target_os = "ios"))]
-pub(crate) fn ask_carly(app: &mut Tern, text: String) {
+pub fn ask_carly(app: &mut Tern, text: String) {
 	app.plugins.carly_asks.push(text);
 }
 

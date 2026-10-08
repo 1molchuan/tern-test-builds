@@ -98,7 +98,7 @@ impl UserData for BoardCx<'_> {
 							let task =
 								matches!(name.as_str(), "todo.md" | "tasks.md") || name.contains("kanban");
 							let is_board = task
-								|| std::fs::read_to_string(&path).ok().is_some_and(|text| {
+								|| std::fs::read_to_string(&path).is_ok_and(|text| {
 									text.contains("kanban-plugin:")
 										|| stencil_board::Board::parse(&text).counts() != (0, 0)
 								});
@@ -236,9 +236,7 @@ fn call(
 				if app.stage.board(id).is_none() {
 					app.render();
 				}
-				if app.stage.board(id).is_none() {
-					return None;
-				}
+				app.stage.board(id)?;
 				let result = api::mounted(app, id, &op, &args);
 				if result
 					.as_ref()

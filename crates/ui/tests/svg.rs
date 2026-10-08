@@ -252,10 +252,10 @@ fn rails_with_stroke_opacity() {
 #[test]
 fn affine_strokes_and_miters_keep_their_full_layer_extents() {
 	let Some(gpu) = gpu() else { return };
-	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="180" height="100">
+	let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="180" height="100">
 <g opacity=".5"><path d="M10 10V90" transform="scale(4 1)" fill="none" stroke="red" stroke-width="10"/></g>
 <g opacity=".5"><path d="M105 80L125 30L145 80" fill="none" stroke="blue" stroke-width="12" stroke-linejoin="miter"/></g>
-</svg>"##;
+</svg>"#;
 	check(&gpu, "affine-stroke-extents", svg, svg, 0.0, 0.5, 3.0);
 }
 
@@ -604,7 +604,7 @@ fn a_fractional_svg_keeps_its_size_as_it_moves() {
 		let top = f32::from(k) * 0.125;
 		let (mut doc, root) = document(svg);
 		let wrap = doc.create(Tag::Div);
-		doc.set_style(wrap, &format!("position:relative;left:4px;top:{}px", top + 4.0));
+		doc.set_style(wrap, format!("position:relative;left:4px;top:{}px", top + 4.0));
 		let body = doc.body();
 		doc.append(body, wrap);
 		doc.append(wrap, root);

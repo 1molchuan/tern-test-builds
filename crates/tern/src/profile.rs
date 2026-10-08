@@ -57,8 +57,10 @@ pub fn shell() -> &'static str {
 	""
 }
 
-/// `program`'s name as shells are told apart: its file name without the
-/// directory, `.exe` or the `-` that marks a login shell, in lowercase, as
+/// `program`'s name as shells are told apart.
+///
+/// Its file name without the directory, `.exe` or the `-` that marks a
+/// login shell, in lowercase, as
 /// Windows matches file names (`/bin/zsh`, `-zsh` and
 /// `C:\Program Files\Git\bin\ZSH.EXE` are all `zsh`).
 pub fn shell_name(program: &str) -> String {
@@ -398,8 +400,9 @@ pub fn daemon_config(theme: Theme, scrollback_lines: usize, lenses: Arc<dyn Lens
 	Config { relay_blobs: true, ..config(theme, scrollback_lines, lenses) }
 }
 
-/// A pane's screen settings with the colors `theme`, keeping
-/// `scrollback_lines` lines of scrollback and reading commands with
+/// A pane's screen settings with the colors `theme`.
+///
+/// Keeps `scrollback_lines` lines of scrollback and reads commands with
 /// `lenses` (built-in lenses plus the claims of the pane's host's plugins:
 /// every replica of a pane must use the same rules).
 ///

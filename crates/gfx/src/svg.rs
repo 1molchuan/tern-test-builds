@@ -61,7 +61,7 @@ impl Svg {
 	}
 
 	/// The intrinsic SVG canvas size in user units.
-	pub fn size(&self) -> [f32; 2] {
+	pub const fn size(&self) -> [f32; 2] {
 		self.size
 	}
 
@@ -94,7 +94,7 @@ struct Group {
 #[derive(Debug)]
 enum Op {
 	Group(Group),
-	Path(DrawPath),
+	Path(Box<DrawPath>),
 	Raster(Arc<DeferredSvg>),
 }
 
@@ -123,7 +123,7 @@ enum BrushPaint {
 struct Clip {
 	transform: Affine2,
 	root:      Group,
-	parent:    Option<Box<Clip>>,
+	parent:    Option<Box<Self>>,
 }
 
 #[derive(Debug)]
@@ -131,7 +131,7 @@ struct SvgMask {
 	root:      Group,
 	clip:      Path,
 	luminance: bool,
-	parent:    Option<Box<SvgMask>>,
+	parent:    Option<Box<Self>>,
 }
 
 impl Group {
@@ -156,7 +156,7 @@ impl Group {
 				usvg::Node::Group(g) => children.push(Op::Group(Self::new(g, clip_only))),
 				usvg::Node::Text(t) => children.push(Op::Group(Self::new(t.flattened(), clip_only))),
 				usvg::Node::Path(p) if p.is_visible() => {
-					children.push(Op::Path(DrawPath::new(p, clip_only)))
+					children.push(Op::Path(Box::new(DrawPath::new(p, clip_only))));
 				},
 				usvg::Node::Image(image) if image.is_visible() && !clip_only => match image.kind() {
 					usvg::ImageKind::SVG(tree) => {
@@ -297,7 +297,7 @@ impl DrawPath {
 }
 
 impl Brush {
-	fn white() -> Self {
+	const fn white() -> Self {
 		Self { paint: BrushPaint::Paint(Paint::Solid(Rgba::new(1.0, 1.0, 1.0, 1.0))), opacity: 1.0 }
 	}
 
@@ -329,7 +329,7 @@ impl Brush {
 		Self { paint, opacity }
 	}
 
-	#[allow(clippy::too_many_arguments)]
+	#[expect(clippy::too_many_arguments, reason = "one SVG paint's full drawing context")]
 	fn draw(
 		&self,
 		scene: &mut Scene,
@@ -589,11 +589,11 @@ impl DeferredSvg {
 		}
 	}
 
-	pub(crate) fn id(&self) -> u64 {
+	pub(crate) const fn id(&self) -> u64 {
 		self.id
 	}
 
-	pub(crate) fn bounds(&self) -> Rect {
+	pub(crate) const fn bounds(&self) -> Rect {
 		self.bounds
 	}
 
@@ -728,7 +728,7 @@ mod tests {
 	#[test]
 	fn geometry_masks_patterns_and_clips_remain_vector() {
 		let svg = parsed(
-			r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 0H3V4H0Z"/></pattern><clipPath id="c"><circle cx="20" cy="20" r="18"/></clipPath><mask id="m"><rect width="40" height="40" fill="white"/></mask></defs><g clip-path="url(#c)" mask="url(#m)"><path d="M0 0H40V40H0Z" fill="url(#p)"/></g></svg>"##,
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 0H3V4H0Z"/></pattern><clipPath id="c"><circle cx="20" cy="20" r="18"/></clipPath><mask id="m"><rect width="40" height="40" fill="white"/></mask></defs><g clip-path="url(#c)" mask="url(#m)"><path d="M0 0H40V40H0Z" fill="url(#p)"/></g></svg>"#,
 		);
 		let mut scene = Scene::new();
 		svg.draw(&mut scene, Rect::new(0.0, 0.0, 400.0, 400.0), None);
@@ -745,7 +745,7 @@ mod tests {
 	#[test]
 	fn pattern_tiles_are_culled_to_the_svg_viewport() {
 		let svg = parsed(
-			r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><defs><pattern id="p" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M0 0H1V1H0Z"/></pattern></defs><path fill="url(#p)" d="M0 0H100000V100000H0Z"/></svg>"##,
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><defs><pattern id="p" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M0 0H1V1H0Z"/></pattern></defs><path fill="url(#p)" d="M0 0H100000V100000H0Z"/></svg>"#,
 		);
 		let mut scene = Scene::new();
 		svg.draw(&mut scene, Rect::new(5.0, 5.0, 100.0, 100.0), None);
@@ -757,7 +757,7 @@ mod tests {
 	#[test]
 	fn filter_island_does_not_capture_sibling_geometry() {
 		let svg = parsed(
-			r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><filter id="f"><feGaussianBlur stdDeviation="2"/></filter></defs><path d="M0 0H10V10H0Z"/><g filter="url(#f)"><path d="M20 20H30V30H20Z"/></g></svg>"##,
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><filter id="f"><feGaussianBlur stdDeviation="2"/></filter></defs><path d="M0 0H10V10H0Z"/><g filter="url(#f)"><path d="M20 20H30V30H20Z"/></g></svg>"#,
 		);
 		assert!(svg.root.children.iter().any(|op| matches!(op, Op::Path(_))));
 		assert!(svg.root.children.iter().any(
@@ -767,7 +767,7 @@ mod tests {
 
 	#[test]
 	fn effect_raster_keeps_local_transform_and_crops_output() {
-		let tree = usvg::Tree::from_str(r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><defs><filter id="f"><feGaussianBlur stdDeviation="1"/></filter></defs><g transform="translate(20 10)" filter="url(#f)"><path fill="red" d="M0 0H20V20H0Z"/></g></svg>"##, &usvg::Options::default()).unwrap();
+		let tree = usvg::Tree::from_str(r#"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><defs><filter id="f"><feGaussianBlur stdDeviation="1"/></filter></defs><g transform="translate(20 10)" filter="url(#f)"><path fill="red" d="M0 0H20V20H0Z"/></g></svg>"#, &usvg::Options::default()).unwrap();
 		let usvg::Node::Group(group) = &tree.root().children()[0] else {
 			panic!("filtered group");
 		};

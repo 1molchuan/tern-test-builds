@@ -793,7 +793,9 @@ impl TryFrom<pb::Event> for Event {
 	}
 }
 
-/// A path's raw bytes (lossless on unix). On Windows a path without a drive
+/// A path's raw bytes (lossless on unix).
+///
+/// On Windows a path without a drive
 /// or UNC prefix is a remote host's POSIX path: its separators go out as
 /// `/` ([`wire`]), whatever `PathBuf` joined onto it. Elsewhere (a browser
 /// tab) a `\` is part of a name.

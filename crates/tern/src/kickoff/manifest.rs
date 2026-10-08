@@ -62,9 +62,9 @@ mod tests {
 		let manifest = Manifest {
 			name:     String::from("repo"),
 			branch:   Some(String::from("main")),
-			head:     Some(String::from("a".repeat(40))),
-			index:    String::from("b".repeat(40)),
-			worktree: String::from("c".repeat(40)),
+			head:     Some("a".repeat(40)),
+			index:    "b".repeat(40),
+			worktree: "c".repeat(40),
 			remote:   Some(Remote {
 				name: String::from("origin"),
 				url:  String::from("https://github.com/x/repo.git"),

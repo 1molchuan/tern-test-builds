@@ -3,6 +3,7 @@
 use std::{
 	cell::RefCell,
 	collections::{HashMap, HashSet, VecDeque},
+	fmt::Write as _,
 	rc::Rc,
 	time::{Duration, Instant},
 };
@@ -21,7 +22,7 @@ use crate::{
 	view::Tern,
 };
 
-const PRELUDE: &str = r#"
+const PRELUDE: &str = r"
 local is_root, is_awaitable = __root, __awaitable
 __root, __awaitable = nil, nil
 function await(a)
@@ -49,7 +50,7 @@ plugins = setmetatable({}, {
 		})
 	end,
 })
-"#;
+";
 const TYPES: &str = include_str!("../../../../plugins/types/tern.d.luau");
 const CPU: Duration = Duration::from_secs(1);
 const SOFT: Duration = Duration::from_millis(8);
@@ -86,7 +87,7 @@ impl UserData for CxProxy {
 			if let Some(method) = proxy.methods.borrow().get(text) {
 				return Ok(Value::Function(method.clone()));
 			}
-			let value: Value = proxy.target(lua)?.get(key.clone())?;
+			let value: Value = proxy.target(lua)?.get(key)?;
 			if !matches!(value, Value::Function(_)) {
 				return Ok(value);
 			}
@@ -94,11 +95,10 @@ impl UserData for CxProxy {
 			let name: Rc<str> = Rc::from(text);
 			let method_name = Rc::clone(&name);
 			let method = lua.create_function(move |lua, mut args: MultiValue| {
-				let receiver = match args.pop_front() {
-					Some(Value::UserData(receiver)) => receiver,
-					_ => return Err(mlua::Error::runtime("cx methods need their context receiver")),
+				let Some(Value::UserData(receiver)) = args.pop_front() else {
+					return Err(mlua::Error::runtime("cx methods need their context receiver"));
 				};
-				let receiver = receiver.borrow::<CxProxy>()?;
+				let receiver = receiver.borrow::<Self>()?;
 				if receiver.domain != domain {
 					return Err(mlua::Error::runtime("cx method received a different context"));
 				}
@@ -393,10 +393,9 @@ pub fn run(app: &mut Tern, call: &Call) -> Outcome {
 		.lua
 		.as_ref()
 		.is_some_and(|state| state.conversation != epoch)
+		&& let Some(state) = app.carly.lua.take()
 	{
-		if let Some(state) = app.carly.lua.take() {
-			crate::plugins::pending::cancel(app, state.vm.lua());
-		}
+		crate::plugins::pending::cancel(app, state.vm.lua());
 	}
 	if app.carly.lua.is_none() {
 		match create(app) {
@@ -571,9 +570,7 @@ pub fn step(app: &mut Tern, call: &mut LuaCall, now: Instant) -> Option<Answer> 
 			Some(Answer::ok(prefix(call.n, &formatted.expect("completed values formatted"))))
 		},
 		Ok((Step::Yielded(values), _)) => {
-			let Some(value) = values.front() else {
-				return None;
-			};
+			let value = values.front()?;
 			call.group = false;
 			let waits = match value {
 				Value::UserData(data) => data.borrow::<Awaitable>().map(|a| vec![(a.id, a.kind)]),
@@ -694,10 +691,9 @@ pub fn poll(app: &mut Tern) {
 		.lua
 		.as_ref()
 		.is_some_and(|state| state.conversation != conversation(app))
+		&& let Some(state) = app.carly.lua.take()
 	{
-		if let Some(state) = app.carly.lua.take() {
-			crate::plugins::pending::cancel(app, state.vm.lua());
-		}
+		crate::plugins::pending::cancel(app, state.vm.lua());
 	}
 	if app
 		.carly
@@ -1035,12 +1031,17 @@ fn help(topic: Option<&str>) -> String {
 		let marker = format!("declare extern type {name} ");
 		if let Some(start) = TYPES.find(&marker) {
 			let rest = &TYPES[start..];
-			return rest
-				.split_once("\nend")
-				.map_or(rest, |(block, _)| block)
-				.to_owned()
-				+ "\nend";
+			let block = rest.split_once("\nend").map_or(rest, |(block, _)| block);
+			let mut out = format!("{block}\nend");
+			let types = exported_in(block);
+			if let Some(first) = types.first() {
+				let _ = write!(out, "\nTypes: {} (help('{first}') shows one)", types.join(", "));
+			}
+			return out;
 		}
+	}
+	if let Some(declaration) = exported_type(name) {
+		return declaration;
 	}
 	if let Some(field) = name.strip_prefix("tern.") {
 		if field == "carly" {
@@ -1086,6 +1087,47 @@ fn help(topic: Option<&str>) -> String {
 		}
 	}
 	format!("Unknown help topic {topic}; call help() for topics")
+}
+
+/// Exported type names referenced in `block`, in first-appearance order.
+fn exported_in(block: &str) -> Vec<&str> {
+	let mut names: Vec<&str> = Vec::new();
+	for word in block.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+		if !word.is_empty() && !names.contains(&word) && exported_type(word).is_some() {
+			names.push(word);
+		}
+	}
+	names
+}
+
+/// The `---` docs and full declaration of exported Luau type `name`.
+fn exported_type(name: &str) -> Option<String> {
+	let lines: Vec<&str> = TYPES.lines().collect();
+	let (eq, generic) = (format!("export type {name} ="), format!("export type {name}<"));
+	let start = lines
+		.iter()
+		.position(|line| line.starts_with(&eq) || line.starts_with(&generic))?;
+	let docs = lines[..start]
+		.iter()
+		.rev()
+		.take_while(|line| line.starts_with("---"))
+		.count();
+	let mut end = start;
+	let mut depth = 0i32;
+	loop {
+		let line = lines[end];
+		if !line.trim_start().starts_with("--") {
+			depth += line.matches('{').count() as i32 - line.matches('}').count() as i32;
+		}
+		end += 1;
+		if depth <= 0 || end == lines.len() {
+			break;
+		}
+	}
+	while lines.get(end).is_some_and(|line| line.starts_with("\t|")) {
+		end += 1;
+	}
+	Some(lines[start - docs..end].join("\n"))
 }
 
 #[cfg(test)]
@@ -1244,7 +1286,7 @@ mod tests {
 			id:     String::from("durable-context"),
 			name:   String::from("lua"),
 			origin: Origin::User,
-			args:   json!({ "code": r#"
+			args:   json!({ "code": r"
 				local s = cx.session
 				local layout, canvas, browser = cx.layout, cx.canvas, cx.browser
 				local before = s:focused()
@@ -1255,7 +1297,7 @@ mod tests {
 				stored_context = function() return s:focused() end
 				return before == after_slice and after_slice == s:focused()
 					and layout == cx.layout and canvas == cx.canvas and browser == cx.browser
-			"#, "timeout_ms": 2000 }),
+			", "timeout_ms": 2000 }),
 		};
 		let started = Instant::now();
 		let mut preempted = false;
@@ -1310,5 +1352,16 @@ mod tests {
 		assert!(help(Some("tern.secrets")).contains("not installed"));
 		assert!(!help(None).contains("tern.secrets"));
 		assert!(help(Some("tern.base64")).contains("decode:"));
+	}
+
+	#[test]
+	fn help_resolves_exported_types() {
+		let change = help(Some("CanvasChange"));
+		assert!(change.contains("set:"));
+		assert!(change.trim_end().ends_with('}'));
+		assert!(help(Some("DocEdit")).contains("| { heading: string"));
+		let canvas = help(Some("cx.canvas"));
+		let types = canvas.lines().last().unwrap();
+		assert!(types.starts_with("Types:") && types.contains("CanvasChange"));
 	}
 }

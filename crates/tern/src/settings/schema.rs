@@ -17,7 +17,7 @@ use super::Settings;
 	target_arch = "wasm32",
 	expect(dead_code, reason = "only plugins' settings read more than the kind")
 )]
-pub(crate) struct Shape {
+pub struct Shape {
 	/// The storage kind requested by serde.
 	pub(crate) kind:     &'static str,
 	/// Serialized enum variant spellings.
@@ -34,12 +34,12 @@ pub(crate) struct Shape {
 /// `sqlite.drop`), not one preference: dotted keys reach into it, and
 /// `settings.json` keeps only its changed fields. Maps (`keybinds`), lists
 /// and enums are single preferences.
-pub(crate) fn is_section(key: &str) -> bool {
+pub fn is_section(key: &str) -> bool {
 	shape(key).kind == "object"
 }
 
 /// Reads one field's type through its actual Deserialize implementation.
-pub(crate) fn shape(key: &str) -> Shape {
+pub fn shape(key: &str) -> Shape {
 	let mut shape = Shape::default();
 	let path: Vec<_> = key.split('.').collect();
 	match path.as_slice() {
@@ -222,7 +222,7 @@ impl<'de> MapAccess<'de> for Field<'_, '_> {
 /// Reads the field's existing Rust documentation rather than a parallel per-key
 /// list.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn doc(owner: &str, field: &str) -> String {
+pub fn doc(owner: &str, field: &str) -> String {
 	const SOURCES: &[&str] = &[
 		include_str!("../settings.rs"),
 		include_str!("carly.rs"),

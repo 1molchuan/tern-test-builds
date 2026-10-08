@@ -850,7 +850,7 @@ fn crease_normals(
 }
 
 /// The representative of `x`'s set (halving the path on the way).
-fn root(parent: &mut [u32], mut x: u32) -> u32 {
+const fn root(parent: &mut [u32], mut x: u32) -> u32 {
 	while parent[x as usize] != x {
 		let up = parent[parent[x as usize] as usize];
 		parent[x as usize] = up;

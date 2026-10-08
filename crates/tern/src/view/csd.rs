@@ -162,9 +162,11 @@ pub fn sync(app: &mut Tern) {
 	app.ui.toggle_class(close, "edited", app.system.edited());
 }
 
-/// Asks `host` for the decorations the settings pick (Preferences ›
-/// Appearance › System traffic lights on macOS, System title bar
-/// elsewhere; the host ignores a repeated request). The window asks as it
+/// Asks `host` for the decorations the settings pick.
+///
+/// The settings are Preferences › Appearance › System traffic lights on
+/// macOS, System title bar elsewhere; the host ignores a repeated request.
+/// The window asks as it
 /// attaches too, so it opens with them.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn request(app: &Tern, host: &mut stencil_platform::Host) {
@@ -181,10 +183,11 @@ pub fn request(app: &Tern, host: &mut stencil_platform::Host) {
 	});
 }
 
+/// Applies the window decorations; returns whether the window closed.
+///
 /// Asks for the decorations the settings pick ([`request`]), shows the
 /// controls for the ones `host` reports, tells Windows where the maximize
-/// button is (Snap Layouts), and carries out a clicked control. Returns
-/// whether the window closed.
+/// button is (Snap Layouts), and carries out a clicked control.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn apply(app: &mut Tern, host: &mut stencil_platform::Host) -> bool {
 	request(app, host);

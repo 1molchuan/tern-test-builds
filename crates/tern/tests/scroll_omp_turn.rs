@@ -34,18 +34,15 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 /// The (leading text, top) of every block of the transcript drawn.
 fn blocks(session: &mut Session<Tern>) -> Vec<(String, f64)> {
 	let tree = run(session, "tree .sf-main > *").expect("tree");
-	tree["nodes"]
-		.as_array()
-		.map(|nodes| {
-			nodes
-				.iter()
-				.filter_map(|n| {
-					let text: String = n["text"].as_str()?.chars().take(80).collect();
-					Some((text, n["rect"].as_array()?.get(1)?.as_f64()?))
-				})
-				.collect()
-		})
-		.unwrap_or_default()
+	tree["nodes"].as_array().map_or_default(|nodes| {
+		nodes
+			.iter()
+			.filter_map(|n| {
+				let text: String = n["text"].as_str()?.chars().take(80).collect();
+				Some((text, n["rect"].as_array()?.get(1)?.as_f64()?))
+			})
+			.collect()
+	})
 }
 
 #[test]

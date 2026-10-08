@@ -1542,7 +1542,7 @@ impl Session {
 		let Some(p) = self.attached.presence.get(&host) else {
 			return;
 		};
-		let sent = p.feed.as_ref().map(EventFeed::drain).unwrap_or_default();
+		let sent = p.feed.as_ref().map_or_default(EventFeed::drain);
 		self.ask_again(host, sent, |s| s.inspect_later(host, client));
 	}
 
@@ -1575,7 +1575,7 @@ impl Session {
 		let Some(p) = self.attached.presence.get(&host) else {
 			return false;
 		};
-		let events = p.feed.as_ref().map(EventFeed::drain).unwrap_or_default();
+		let events = p.feed.as_ref().map_or_default(EventFeed::drain);
 		let mut changed = self.hear_events(host, events);
 		let Some(p) = self.attached.presence.get_mut(&host) else {
 			return changed;

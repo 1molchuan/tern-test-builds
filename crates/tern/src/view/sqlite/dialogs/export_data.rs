@@ -713,11 +713,7 @@ impl ExportData {
 
 	/// The tables checked (empty for a query).
 	fn tables(&self) -> Vec<ObjectId> {
-		self
-			.picker
-			.as_ref()
-			.map(Picker::selected)
-			.unwrap_or_default()
+		self.picker.as_ref().map_or_default(Picker::selected)
 	}
 
 	/// The file names the export writes (the query's suggested one).
@@ -806,9 +802,7 @@ pub(super) fn open(app: &mut Tern, id: u64, kind: DataKind, source: Source) {
 	let browsed = super::block(app, id)
 		.and_then(|b| b.project.browse_tabs.get(b.project.current_browse_tab))
 		.map(|t| t.table.clone());
-	let database = super::block(app, id)
-		.map(|b| b.name().to_owned())
-		.unwrap_or_default();
+	let database = super::block(app, id).map_or_default(|b| b.name().to_owned());
 	let title = match kind {
 		DataKind::Csv => "Export data as CSV",
 		DataKind::Json => "Export data as JSON",
@@ -1146,8 +1140,7 @@ fn start(app: &mut Tern, id: u64, path: PathBuf) {
 	if let Some(given) = one {
 		let file = path
 			.file_name()
-			.map(|n| n.to_string_lossy().into_owned())
-			.unwrap_or_default();
+			.map_or_default(|n| n.to_string_lossy().into_owned());
 		let title = format!("Exporting {file}…");
 		super::job(app, id, &title, move |conn, meter| {
 			let _span = tracing::debug_span!("sqlite.export_data", kind = kind.code()).entered();
@@ -1180,8 +1173,7 @@ fn start(app: &mut Tern, id: u64, path: PathBuf) {
 fn landed_one(app: &mut Tern, id: u64, path: &Path, result: stencil_sqlite::Result<u64>) {
 	let file = path
 		.file_name()
-		.map(|n| n.to_string_lossy().into_owned())
-		.unwrap_or_default();
+		.map_or_default(|n| n.to_string_lossy().into_owned());
 	let shown = path.display().to_string();
 	match result {
 		Ok(rows) => {

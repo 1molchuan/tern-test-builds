@@ -488,8 +488,7 @@ pub fn context(app: &mut Tern, target: Option<u64>) -> String {
 		.spaces
 		.iter()
 		.find(|x| x.id == s.space)
-		.map(|x| x.name.as_str())
-		.unwrap_or_default();
+		.map_or_default(|x| x.name.as_str());
 	let tabs = s.space_tabs(s.space);
 	if let Some(at) = tabs.iter().position(|&i| i == s.active) {
 		let _ = writeln!(
@@ -584,8 +583,8 @@ fn outline(app: &Tern, out: &mut String) {
 				}
 			}
 			for id in tab.blocks() {
-				if let Some(pane) = s.pane(id) {
-					if !emit(format!(
+				if let Some(pane) = s.pane(id)
+					&& !emit(format!(
 						"    {}{}",
 						describe(app, pane),
 						if Some(id) == s.focus_id() {
@@ -594,8 +593,7 @@ fn outline(app: &Tern, out: &mut String) {
 							""
 						}
 					)) {
-						return;
-					}
+					return;
 				}
 			}
 		}
@@ -698,7 +696,7 @@ fn sessions(app: &Tern, caps: &super::super::read::Caps) -> Value {
 }
 
 /// Structured object inspection reuses the shared typed block reader.
-fn inspect(app: &mut Tern, args: &Value) -> Answer {
+fn inspect(app: &Tern, args: &Value) -> Answer {
 	let caps = super::super::read::Caps::clamp(args);
 	let object = args
 		.get("object")
@@ -966,8 +964,7 @@ fn send_input(app: &mut Tern, args: &Value) -> Outcome {
 	let keys: Vec<&str> = args
 		.get("keys")
 		.and_then(Value::as_array)
-		.map(|keys| keys.iter().filter_map(Value::as_str).collect())
-		.unwrap_or_default();
+		.map_or_default(|keys| keys.iter().filter_map(Value::as_str).collect());
 	let wait = wait_of(args);
 	let mut combos = Vec::with_capacity(keys.len());
 	for key in &keys {
@@ -1242,7 +1239,7 @@ mod tests {
 		for all in [false, true] {
 			for object in ["window", "panes"] {
 				let answer = inspect(
-					&mut app,
+					&app,
 					&json!({
 						"object": object,
 						"all_sessions": all,

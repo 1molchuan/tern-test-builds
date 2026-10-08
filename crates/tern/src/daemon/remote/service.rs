@@ -54,7 +54,7 @@ impl Upgrade {
 
 impl Service {
 	/// The service predates updates over the link: it said nothing.
-	pub fn silent(&self) -> bool {
+	pub const fn silent(&self) -> bool {
 		self.version.is_empty()
 	}
 

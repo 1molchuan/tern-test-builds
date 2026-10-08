@@ -428,7 +428,7 @@ impl Reader<'_> {
 
 	/// Whether `n` values of `ty` can still follow (binary; ASCII finds out
 	/// while reading them).
-	fn fits(&self, ty: Ty, n: usize) -> Result<(), Stop> {
+	const fn fits(&self, ty: Ty, n: usize) -> Result<(), Stop> {
 		match self {
 			Self::Binary { data, pos, .. } => match n.checked_mul(ty.size()) {
 				Some(len) if len <= data.len() - *pos => Ok(()),
@@ -474,7 +474,7 @@ enum What {
 
 impl What {
 	/// What an element named `name` is read as before checking its roles.
-	fn of(name: &[u8]) -> Self {
+	const fn of(name: &[u8]) -> Self {
 		match name {
 			b"vertex" => Self::Vertex,
 			b"face" => Self::Face,
@@ -1548,6 +1548,8 @@ fn record(
 
 #[cfg(test)]
 mod tests {
+	use std::fmt::Write as _;
+
 	use super::*;
 	use crate::{Files, Format, Part, parse as parse_any};
 
@@ -1860,13 +1862,15 @@ mod tests {
 		let mut files = vec![{
 			let mut text = format!("ply\nformat ascii 1.0\n{header}end_header\n");
 			for p in positions {
-				text += &format!("{} {} {}\n", p[0], p[1], p[2]);
+				writeln!(text, "{} {} {}", p[0], p[1], p[2]).unwrap();
 			}
 			for (v, c, n) in faces {
-				text += &format!(
-					"3 {} {} {} {} {} {} {} {} {}\n",
+				writeln!(
+					text,
+					"3 {} {} {} {} {} {} {} {} {}",
 					v[0], v[1], v[2], c[0], c[1], c[2], n[0], n[1], n[2]
-				);
+				)
+				.unwrap();
 			}
 			text.into_bytes()
 		}];
@@ -1993,9 +1997,9 @@ mod tests {
 		let strip = [0, 1, 2, 3, -1, 4, 5, 6, 6];
 		let mut text = format!("ply\nformat ascii 1.0\n{header}end_header\n");
 		for p in positions {
-			text += &format!("{} {} 0\n", p[0], p[1]);
+			writeln!(text, "{} {} 0", p[0], p[1]).unwrap();
 		}
-		text += &format!("{} {}\n", strip.len(), strip.map(|i| i.to_string()).join(" "));
+		writeln!(text, "{} {}", strip.len(), strip.map(|i| i.to_string()).join(" ")).unwrap();
 		let mut files = vec![text.into_bytes()];
 		for big in [false, true] {
 			let mut out = Out::new(big, header);

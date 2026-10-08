@@ -922,7 +922,7 @@ impl HexView {
 	}
 
 	/// Drops the glide and any fraction of a wheel notch on ownership changes.
-	fn clear_wheel(&mut self) {
+	const fn clear_wheel(&mut self) {
 		self.wheel_x.clear();
 		self.wheel_y.clear();
 		self.wheel = 0.0;

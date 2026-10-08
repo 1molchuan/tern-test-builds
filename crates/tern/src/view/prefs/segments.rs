@@ -250,7 +250,7 @@ fn sample_text(name: &str) -> String {
 				}
 				text
 			},
-			CoreFact::Vcs(vcs) => vcs.map(|v| v.branch).unwrap_or_default(),
+			CoreFact::Vcs(vcs) => vcs.map_or_default(|v| v.branch),
 			CoreFact::Direnv(on) => String::from(if on { "on" } else { "" }),
 			CoreFact::Context(c) if c.host.is_empty() => c.user,
 			CoreFact::Context(c) => format!("{}@{}", c.user, c.host),

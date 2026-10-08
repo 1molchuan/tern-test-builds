@@ -1,7 +1,9 @@
-//! Motion helpers shared by every animated surface: analytic springs,
-//! interruptible follow, shape-correct FLIP, and document-time completion.
-//! [`SpringAnimation`] supplies modern duration/bounce presets; [`Follow`]
-//! drives trailing motion and bounded acceleration squash without layout.
+//! Motion helpers shared by every animated surface.
+//!
+//! Analytic springs, interruptible follow, shape-correct FLIP, and
+//! document-time completion. [`SpringAnimation`] supplies modern
+//! duration/bounce presets; [`Follow`] drives trailing motion and bounded
+//! acceleration squash without layout.
 //!
 //! # Example
 //! ```ignore
@@ -111,7 +113,7 @@ impl Spring {
 }
 
 /// Rate (Hz) spring curves are pre-sampled into keyframes at: one sample
-/// per frame of a 120 Hz display, so a ProMotion panel sees the curve
+/// per frame of a 120 Hz display, so a `ProMotion` panel sees the curve
 /// itself rather than straight lines between 60 Hz samples.
 pub const SAMPLE_HZ: f64 = 120.0;
 

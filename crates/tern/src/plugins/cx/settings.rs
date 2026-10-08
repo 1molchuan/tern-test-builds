@@ -152,7 +152,7 @@ fn list(settings: &Settings, prefix: &str) -> Result<Value, String> {
 
 /// Every preference as a dotted key with its value and [`meta`]: what
 /// Carly's `inspect object="settings"` reads instead of a typed schema.
-pub(crate) fn catalog(settings: &Settings) -> Result<Map<String, Value>, String> {
+pub fn catalog(settings: &Settings) -> Result<Map<String, Value>, String> {
 	let Value::Object(values) = list(settings, "")? else {
 		return Err(String::from("settings must serialize as an object"));
 	};
@@ -253,13 +253,13 @@ fn replace(tree: &mut Value, key: &str, value: Value) -> Result<(), String> {
 			.get_mut(part)
 			.ok_or_else(|| format!("Unknown preference `{key}`."))?;
 	}
-	if key != "keybinds" {
-		if let Some(incoming) = value.as_object().filter(|_| slot.is_object()) {
-			for (field, value) in incoming {
-				replace(slot, field, value.clone())?;
-			}
-			return Ok(());
+	if key != "keybinds"
+		&& let Some(incoming) = value.as_object().filter(|_| slot.is_object())
+	{
+		for (field, value) in incoming {
+			replace(slot, field, value.clone())?;
 		}
+		return Ok(());
 	}
 	*slot = value;
 	Ok(())
@@ -393,9 +393,9 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 			"adjust_cell_height takes whole px (2, -1) or a percentage (\"20%\").",
 		));
 	}
-	if !value["prompt_style"]
+	if value["prompt_style"]
 		.as_str()
-		.is_some_and(|name| stencil_term::PromptStyle::parse(name).is_some())
+		.is_none_or(|name| stencil_term::PromptStyle::parse(name).is_none())
 	{
 		return Err(String::from("Unknown prompt_style; describe lists its values."));
 	}
@@ -407,13 +407,12 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 		if value[key].as_str() == previous.as_deref() {
 			continue;
 		}
-		if let Some(name) = value[key].as_str() {
-			if !app.session.themes.iter().any(|theme| theme.name == name) {
-				return Err(format!(
-					"Unknown theme `{name}`. inspect object=settings and cx.settings:themes() list \
-					 themes."
-				));
-			}
+		if let Some(name) = value[key].as_str()
+			&& !app.session.themes.iter().any(|theme| theme.name == name)
+		{
+			return Err(format!(
+				"Unknown theme `{name}`. inspect object=settings and cx.settings:themes() list themes."
+			));
 		}
 	}
 	Ok(())
@@ -421,7 +420,7 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 
 /// Validates a whole patch before applying it through normal preference
 /// mutators.
-pub(crate) fn set_many(app: &mut Tern, changes: &Map<String, Value>) -> Result<(), String> {
+pub fn set_many(app: &mut Tern, changes: &Map<String, Value>) -> Result<(), String> {
 	let mut value = tree(&app.session.settings)?;
 	let mut keys = Vec::new();
 	for (key, change) in changes {
@@ -488,7 +487,7 @@ fn bind(app: &mut Tern, chord: &str, actions: Value) -> Result<(), String> {
 /// Arguments other than one settings object, a number outside its key's
 /// effective range (which [`set_many`] would clamp instead), or anything
 /// [`set_many`] rejects; nothing applies then.
-pub(crate) fn configure(app: &mut Tern, args: &Value) -> Result<Map<String, Value>, String> {
+pub fn configure(app: &mut Tern, args: &Value) -> Result<Map<String, Value>, String> {
 	let patch = args
 		.as_object()
 		.filter(|args| args.len() == 1)

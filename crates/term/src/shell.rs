@@ -693,9 +693,9 @@ mod tests {
 	}
 
 	/// Runs `shell` with `initial` like [`run_shell`], but as a terminal would
-	/// have to: `PSReadLine` and prompt_toolkit (xonsh) ask where the cursor is
-	/// and drop what was typed before their first prompt, so each line is typed
-	/// once a prompt has ended and every cursor query is answered.
+	/// have to: `PSReadLine` and `prompt_toolkit` (xonsh) ask where the cursor
+	/// is and drop what was typed before their first prompt, so each line is
+	/// typed once a prompt has ended and every cursor query is answered.
 	fn run_prompted(
 		shell: &str,
 		initial: &[&str],
@@ -761,8 +761,7 @@ mod tests {
 		let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
 		let host = std::process::Command::new("hostname")
 			.output()
-			.map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-			.unwrap_or_default();
+			.map_or_default(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
 		let encoded = dir
 			.display()
 			.to_string()

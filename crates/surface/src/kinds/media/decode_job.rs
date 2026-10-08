@@ -20,6 +20,7 @@ type Raster = super::Decoded;
 /// Source and result, shared with one worker.
 struct State {
 	bytes:    Option<Arc<[u8]>>,
+	#[expect(clippy::option_option, reason = "outer: finished; inner: decode succeeded")]
 	result:   Option<Option<Raster>>,
 	canceled: bool,
 }
@@ -71,6 +72,7 @@ impl Job {
 
 	/// Takes a result: `None` while pending, `Some(None)` on decode failure.
 	/// wasm calls this only from the deferred `ui.after(0)` callback.
+	#[expect(clippy::option_option, reason = "outer: finished; inner: decode succeeded")]
 	pub(super) fn take(&self) -> Option<Option<Raster>> {
 		#[cfg(target_arch = "wasm32")]
 		self.0.run();

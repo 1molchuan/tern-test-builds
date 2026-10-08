@@ -316,7 +316,7 @@ impl Jobs {
 	}
 
 	/// Runs `job`; the UI deduplicates requests by source and theme.
-	fn run(&mut self, job: Job) -> Done {
+	fn run(&self, job: Job) -> Done {
 		let (key, diagram) = match job {
 			Job::Prepare { key, diagram } => (key, Some(diagram)),
 			Job::Render { source, theme } => {
@@ -408,7 +408,7 @@ impl Worker {
 /// geometry first and theme prefetches when none is queued.
 #[cfg(not(target_arch = "wasm32"))]
 fn work(requests: &crossbeam_channel::Receiver<Job>, finished: &crossbeam_channel::Sender<Done>) {
-	let mut jobs = Jobs::new();
+	let jobs = Jobs::new();
 	let mut renders = VecDeque::new();
 	loop {
 		let job = match requests.try_recv() {
@@ -525,11 +525,7 @@ fn place(fit: DiagramFit, rect: gfx::Rect, w: f32, h: f32) -> Option<(gfx::Rect,
 
 /// Retained geometry for a source/theme, requesting it only once. Until
 /// parsing finishes, ask for another frame.
-fn drawing(
-	cx: &mut PaintCx<'_>,
-	diagram: &Arc<Diagram>,
-	key: (u64, Theme),
-) -> Option<Rc<gfx::Svg>> {
+fn drawing(cx: &PaintCx<'_>, diagram: &Arc<Diagram>, key: (u64, Theme)) -> Option<Rc<gfx::Svg>> {
 	let (drawing, waiting) = DRAWINGS.with_borrow_mut(|drawings| {
 		drawings.receive(false);
 		drawings.request(key, || Job::Prepare { key, diagram: Arc::clone(diagram) });

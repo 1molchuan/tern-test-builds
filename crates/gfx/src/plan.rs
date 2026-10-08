@@ -1143,7 +1143,7 @@ impl Renderer {
 	) {
 		let (rect, path_data) = self
 			.push_path(surf, path, rule, None, transform)
-			.unwrap_or((Rect::default(), NONE));
+			.unwrap_or_else(|| (Rect::default(), NONE));
 		let data = self.push_data(&[r4(&rect), [0.0; 4], [0.0; 4], [
 			2.0,
 			surf.clip_f(),
@@ -2738,7 +2738,9 @@ impl Renderer {
 			let noop = match *f {
 				Filter::Saturate(v) | Filter::Brightness(v) | Filter::Opacity(v) => v == 1.0,
 				Filter::Blur(s) => s * scale < 0.2,
-				Filter::Outline { radius, color } => outline_px(radius, scale) == 0 || color.0[3] <= 0.0,
+				Filter::Outline { radius, color } => {
+					outline_px(radius, scale) == 0 || color.0[3] <= 0.0
+				},
 				_ => false,
 			};
 			if noop {

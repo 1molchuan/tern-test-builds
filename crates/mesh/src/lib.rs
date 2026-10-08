@@ -112,7 +112,7 @@ impl Format {
 	/// head names `"asset"` → Gltf; `Kaydara FBX Binary` or a `; FBX` comment
 	/// line → Fbx; `PXR-USDC` or `#usda` → Usd; a ZIP whose first entry is a
 	/// `.usd`/`.usda`/`.usdc` layer → Usdz; a `0x4D4D` main chunk opening
-	/// with a version or editor chunk → ThreeDs; `solid` followed by a
+	/// with a version or editor chunk → `ThreeDs`; `solid` followed by a
 	/// `facet` → Stl (binary STL has no signature).
 	pub fn sniff(head: &[u8]) -> Option<Self> {
 		let text = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
@@ -121,9 +121,9 @@ impl Format {
 			Some(Self::Ply)
 		} else if vrml::header(head).is_some() {
 			Some(Self::Vrml)
-		} else if head.starts_with(b"glTF") && head.get(4..8) == Some(&2u32.to_le_bytes()[..]) {
-			Some(Self::Gltf)
-		} else if text.trim_ascii_start().starts_with(b"{") && within(b"\"asset\"") {
+		} else if (head.starts_with(b"glTF") && head.get(4..8) == Some(&2u32.to_le_bytes()[..]))
+			|| (text.trim_ascii_start().starts_with(b"{") && within(b"\"asset\""))
+		{
 			Some(Self::Gltf)
 		} else if head.starts_with(b"Kaydara FBX Binary  \0") || text.starts_with(b"; FBX ") {
 			Some(Self::Fbx)

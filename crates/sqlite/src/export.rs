@@ -615,8 +615,7 @@ pub fn dump(
 pub fn write_file<T>(path: &Path, write: impl FnOnce(&mut dyn Write) -> Result<T>) -> Result<T> {
 	let name = path
 		.file_name()
-		.map(|n| n.to_string_lossy().into_owned())
-		.unwrap_or_default();
+		.map_or_default(|n| n.to_string_lossy().into_owned());
 	let partial = path.with_file_name(format!(".{name}.partial"));
 	let result = (|| {
 		let mut out = BufWriter::new(fs::File::create(&partial)?);

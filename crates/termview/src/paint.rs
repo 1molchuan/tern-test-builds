@@ -161,18 +161,19 @@ impl Faces {
 	/// properties it inherits; true when one changed, so shaped rows are
 	/// stale.
 	fn sync(&mut self, style: &ComputedStyle) -> bool {
-		let mut changed = false;
-		if !self.face.as_ref().is_some_and(|face| face.is(style)) {
+		let mut changed = if self.face.as_ref().is_some_and(|face| face.is(style)) {
+			false
+		} else {
 			self.face = Some(Face::of(style));
-			changed = true;
-		}
+			true
+		};
 		for ((read, families), name) in self.read.iter_mut().zip(&mut self.families).zip(FACE_VARS) {
 			let now = style.var(name).map(str::trim).filter(|v| !v.is_empty());
 			if read.as_deref() == now {
 				continue;
 			}
 			*read = now.map(str::to_owned);
-			*families = now.map(font_families).unwrap_or_default();
+			*families = now.map_or_default(font_families);
 			changed = true;
 		}
 		changed

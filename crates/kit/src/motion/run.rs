@@ -28,7 +28,7 @@ pub struct SpringAnimation {
 }
 
 impl SpringAnimation {
-	/// A 0→1 spring using modern SwiftUI duration/bounce parameters.
+	/// A 0→1 spring using modern `SwiftUI` duration/bounce parameters.
 	/// Negative bounce uses ζ = 1/(1+b); see [`SpringParams::from_duration`].
 	pub fn new(duration: f64, bounce: f64) -> Self {
 		Self {
@@ -97,7 +97,7 @@ impl SpringAnimation {
 		}
 		let mut lo = 0.0;
 		for _ in 0..32 {
-			let mid = (lo + hi) * 0.5;
+			let mid = f64::midpoint(lo, hi);
 			if rest(mid) {
 				hi = mid;
 			} else {
@@ -136,7 +136,9 @@ impl SpringAnimation {
 
 type Callback<A> = Box<dyn FnOnce(&mut A)>;
 
-/// Independent choreography milestones, each called at most once. Perceptual
+/// Independent choreography milestones, each called at most once.
+///
+/// Perceptual
 /// completion runs first even if one long frame crosses both milestones.
 /// Cancellation and node removal drop pending callbacks, never call them.
 pub struct SpringCallbacks<A> {
@@ -166,7 +168,9 @@ impl<A> SpringCallbacks<A> {
 	}
 }
 
-/// A running scalar or multi-part morph. Explicitly cancel before replacing a
+/// A running scalar or multi-part morph.
+///
+/// Explicitly cancel before replacing a
 /// track; dropping the handle leaves the animation running, like [`AnimId`].
 /// All milestones use node-owned WAAPI clocks and the existing document-time
 /// callback queue: no wall-clock timers, detached callbacks, or polling loops.
@@ -204,7 +208,7 @@ impl SpringRun {
 	pub fn sample<A>(&self, ui: &Ui<A>) -> Spring {
 		let seconds = ui
 			.anim_current_time(self.animation())
-			.unwrap_or(self.duration_ms())
+			.unwrap_or_else(|| self.duration_ms())
 			/ 1000.0;
 		if seconds >= self.seconds {
 			Spring::at(self.track.target)
@@ -313,7 +317,7 @@ pub(super) fn attach<A: HasUi>(
 				}
 			});
 		}
-		let (active, callbacks) = (active.clone(), callbacks.clone());
+		let (active, callbacks) = (active, callbacks);
 		ui.on_finish(animations[0], move |app| {
 			if !active.get() || !app.ui().contains(node) {
 				return;

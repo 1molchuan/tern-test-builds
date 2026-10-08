@@ -826,10 +826,7 @@ fn markdown_data(out: &mut String, data: &MimeBundle, names: &BTreeMap<&'static 
 		return;
 	};
 	let image = |out: &mut String, alt: &str| {
-		let url = names
-			.get(mime)
-			.map(|path| path_url(path))
-			.unwrap_or_default();
+		let url = names.get(mime).map_or_default(|path| path_url(path));
 		let _ = write!(out, "\n    \n![{alt}]({url})\n    \n");
 	};
 	match mime {

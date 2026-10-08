@@ -264,7 +264,7 @@ fn with_keys(item: Action, command: Command) -> Action {
 /// The menu accelerator of modifier `flag`, as this host reports it, tapped
 /// twice: the shortcut key's for `meta` (⌘, a PC's Ctrl), and for `ctrl`
 /// the Control key on Apple keyboards, the Windows or Super key on PCs.
-fn double_tap(flag: Modifiers) -> Option<Accelerator> {
+const fn double_tap(flag: Modifiers) -> Option<Accelerator> {
 	let pc = Keyboard::HOST.is_pc();
 	Accelerator::double_tap(AccelMods {
 		shortcut: flag.meta,

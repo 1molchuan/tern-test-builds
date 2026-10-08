@@ -74,7 +74,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 
 /// Git block `id`'s travel state.
 fn state(app: &Tern, id: u64) -> TravelView {
-	view(app, id).map(|v| v.travel).unwrap_or_default()
+	view(app, id).map_or_default(|v| v.travel)
 }
 
 /// Stores git block `id`'s claimed swipe.

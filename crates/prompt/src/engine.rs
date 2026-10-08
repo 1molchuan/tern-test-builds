@@ -450,11 +450,7 @@ impl Engine {
 			st.request(shared, pane, seg, check);
 		}
 		if first {
-			let shown = st
-				.panes
-				.get(&pane)
-				.map(|p| p.shown.clone())
-				.unwrap_or_default();
+			let shown = st.panes.get(&pane).map_or_default(|p| p.shown.clone());
 			for seg in shown {
 				st.arm_every(shared, pane, seg);
 			}

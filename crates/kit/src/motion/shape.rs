@@ -120,7 +120,9 @@ impl FlipGeometry {
 	}
 }
 
-/// Morphs a destination-laid-out surface from `from` to `to`. Unlike the
+/// Morphs a destination-laid-out surface from `from` to `to`.
+///
+/// Unlike the
 /// translation-only `flip_spring`, this changes visual width/height as well.
 /// Radii are corrected per axis and each listed content wrapper counter-
 /// scales: text is never squeezed by a wide-to-tall morph. The wrappers must

@@ -107,8 +107,10 @@ pub type OnProse<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, &str)>;
 /// Code span callback: appends a code span's text to its `code` element.
 pub type OnCodeSpan<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, &str)>;
 
-/// Image callback: what the host has for an image source (as written in the
-/// markdown). It resolves relative paths and decodes off the UI thread,
+/// Image callback: what the host has for an image source.
+///
+/// The source is as written in the markdown. It resolves relative paths and
+/// decodes off the UI thread,
 /// answering [`Picture::Loading`] until raster pixels are uploaded or an
 /// SVG's retained commands are ready.
 pub type OnImage<A> = Rc<dyn Fn(&mut Ui<A>, &str) -> Picture>;
@@ -480,7 +482,7 @@ impl<A: 'static> MarkdownView<A> {
 	/// Mounts only content near this document-local CSS-pixel interval.
 	/// Omit this for standalone documents and full headless captures.
 	#[must_use]
-	pub fn window(mut self, window: Range<f32>) -> Self {
+	pub const fn window(mut self, window: Range<f32>) -> Self {
 		self.window = Some(window);
 		self
 	}
@@ -754,7 +756,7 @@ impl<A: HasUi> MarkdownHandle<A> {
 			} else {
 				low = y;
 			}
-			let next = (low + high) * 0.5;
+			let next = f32::midpoint(low, high);
 			if next == y {
 				return y;
 			}
@@ -816,7 +818,7 @@ impl<A: HasUi> MarkdownHandle<A> {
 				ui,
 				self.root,
 				&self.source,
-				&opts,
+				opts,
 				&self.defs,
 				&self.hooks,
 				&mut self.highlights,
@@ -960,7 +962,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	/// Bounds mounting within document-local CSS-pixel coordinates.
 	/// A mapped editor render remains full: its sink owns every caret stop.
 	#[must_use]
-	pub fn window(mut self, window: Range<f32>) -> Self {
+	pub const fn window(mut self, window: Range<f32>) -> Self {
 		self.window = Some(window);
 		self
 	}

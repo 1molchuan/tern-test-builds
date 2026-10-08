@@ -195,7 +195,7 @@ pub enum ImageFormat {
 	Tiff,
 	/// Truevision TGA (recognized by its TGA 2.0 footer).
 	Tga,
-	/// DirectDraw Surface texture.
+	/// `DirectDraw` Surface texture.
 	Dds,
 	/// Khronos texture, version 1.
 	Ktx,

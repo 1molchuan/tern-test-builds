@@ -35,7 +35,7 @@
 //! |---|---|
 //! | ↑ ↓ | previous / next stop (↑ from the first: the search field; ↓ from the search field or the page tabs: the first) |
 //! | ← → | previous / next page |
-//! | PgUp PgDn, Home End | previous / next section, first / last stop |
+//! | `PgUp` `PgDn`, Home End | previous / next section, first / last stop |
 //! | ⏎ Space | a switch flips, a segmented choice takes its next option, a shortcut row records; otherwise focus enters the stop's first control |
 //! | letters | search (typed into the search field) |
 //! | Esc | clears the search, else closes the page |
@@ -725,8 +725,8 @@ fn turn<A: PrefsApp>(app: &mut A, step: isize) {
 	}
 }
 
-/// The stop PgUp (`back`) or PgDn moves to from stop `at`: the first stop of
-/// the previous section (of this one when `at` is inside it) or the next.
+/// The stop `PgUp` (`back`) or `PgDn` moves to from stop `at`: the first stop
+/// of the previous section (of this one when `at` is inside it) or the next.
 fn section_step<A: 'static>(ui: &Ui<A>, stops: &[NodeId], at: usize, back: bool) -> usize {
 	let sec = |i: usize| ui.closest(stops[i], ".pf-sec");
 	let first_of = |i: usize| {
@@ -962,8 +962,7 @@ fn matches(text: &str, terms: &[String]) -> bool {
 fn search_text<A: 'static>(ui: &stencil_ui::Ui<A>, node: NodeId) -> String {
 	ui.attr(node, "data-q")
 		.and_then(|v| v.text())
-		.map(|t| t.into_owned())
-		.unwrap_or_default()
+		.map_or_default(|t| t.into_owned())
 }
 
 /// Removes what doesn't match `terms` from the search results in `doc`:

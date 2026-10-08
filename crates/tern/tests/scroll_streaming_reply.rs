@@ -39,19 +39,16 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 /// The (leading words, top) of every mounted list item.
 fn items(session: &mut Session<Tern>) -> Vec<(String, f64)> {
 	let tree = run(session, "tree .sf-main li").expect("tree");
-	tree["nodes"]
-		.as_array()
-		.map(|nodes| {
-			nodes
-				.iter()
-				.filter_map(|n| {
-					let text = n["text"].as_str()?;
-					let top = n["rect"].as_array()?.get(1)?.as_f64()?;
-					Some((text.split('.').next().unwrap_or_default().to_owned(), top))
-				})
-				.collect()
-		})
-		.unwrap_or_default()
+	tree["nodes"].as_array().map_or_default(|nodes| {
+		nodes
+			.iter()
+			.filter_map(|n| {
+				let text = n["text"].as_str()?;
+				let top = n["rect"].as_array()?.get(1)?.as_f64()?;
+				Some((text.split('.').next().unwrap_or_default().to_owned(), top))
+			})
+			.collect()
+	})
 }
 
 #[test]

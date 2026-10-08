@@ -241,11 +241,12 @@ impl State {
 }
 
 impl Inner {
-	/// Brings the editor's view size up to date with the surface; the
-	/// surface's viewport origin.
+	/// Brings the editor's view size up to date with the surface as painted
+	/// (untransformed); the surface's origin on screen.
 	fn sync_size<A: 'static>(&self, ui: &mut Ui<A>) -> [f32; 2] {
 		let r = ui.rect(self.surface);
-		let size = DVec2::new(f64::from(r.w), f64::from(r.h));
+		let [w, h] = ui.box_size(self.surface);
+		let size = DVec2::new(f64::from(w), f64::from(h));
 		let mut st = self.state.borrow_mut();
 		if size != st.size && size.x > 0.0 && size.y > 0.0 {
 			st.size = size;
@@ -439,6 +440,17 @@ impl CanvasView {
 		};
 		settle(app, &inner, true);
 		Some(out)
+	}
+
+	/// Brings canvas `key`'s view size up to date with its surface, as the
+	/// next paint would, so [`Editor::visible`] answers for what shows now;
+	/// `false` when the canvas is gone.
+	pub fn sync_view<A: CanvasHost>(app: &mut A, key: u64) -> bool {
+		let Some(inner) = inner_of(app, key) else {
+			return false;
+		};
+		inner.sync_size(app.ui());
+		true
 	}
 
 	/// Runs `command` on canvas `key`; whether it applied (hosts fall

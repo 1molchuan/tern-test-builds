@@ -663,7 +663,7 @@ impl Terminal {
 	/// Whether output a [`Terminal::pump`] left past its parse budget is
 	/// waiting: the host should pump again on its next frame.
 	#[must_use]
-	pub fn backlogged(&self) -> bool {
+	pub const fn backlogged(&self) -> bool {
 		self.parsed < self.backlog.len()
 	}
 

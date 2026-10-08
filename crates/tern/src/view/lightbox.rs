@@ -149,7 +149,9 @@ pub fn open_diagram(app: &mut Tern, source: &str) {
 	open(app, vec![Shot { bytes: Arc::from(svg.into_bytes()), name, href: None }], 0);
 }
 
-/// Wires `view`'s Copy buttons to the clipboard and its mermaid figures'
+/// Wires `view`'s Copy buttons and mermaid figures to Tern.
+///
+/// Copy buttons go to the clipboard and its mermaid figures'
 /// Open and drawings to [`open_diagram`], as program surfaces do: for
 /// Tern's own markdown (Carly's answers, notebooks), whose buttons else
 /// say "Copied" and copy nothing.

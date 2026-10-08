@@ -439,7 +439,9 @@ impl<A: HasUi> Menu<A> {
 }
 
 /// Moves popover `root` (a `position: fixed` element under `<body>`) to
-/// viewport (`x`, `y`), as a context menu opens at the pointer: its top-left
+/// viewport (`x`, `y`).
+///
+/// As a context menu opens at the pointer: its top-left
 /// corner there, shifted left where it would cross the right edge, and above
 /// the point where it would cross the bottom.
 pub fn place_at<A: 'static>(ui: &mut Ui<A>, root: NodeId, x: f32, y: f32) {

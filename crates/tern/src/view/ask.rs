@@ -99,7 +99,7 @@ pub fn sync(app: &mut Tern) {
 		if asking {
 			continue;
 		}
-		let name = app.session.pane(pane).map(Pane::label).unwrap_or_default();
+		let name = app.session.pane(pane).map_or_default(Pane::label);
 		let id = app.system.message_box(MessageBox {
 			kind:     MessageKind::Warning,
 			title:    Some(String::from("Allow copy?")),
@@ -199,8 +199,7 @@ pub fn quit(app: &mut Tern, host: HostId, targets: Vec<(u32, String)>, force: bo
 		.session
 		.host(host)
 		.filter(|h| !h.is_local())
-		.map(|h| format!(" on {}", h.name))
-		.unwrap_or_default();
+		.map_or_default(|h| format!(" on {}", h.name));
 	let message = match targets.as_slice() {
 		[(pid, name)] => format!("{verb} “{name}” ({pid}){on}?"),
 		many => format!("{verb} {} processes{on}?", many.len()),

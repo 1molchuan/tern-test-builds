@@ -569,12 +569,7 @@ pub fn access(app: &Tern) -> Option<account::Access> {
 /// Applies what the account worker found.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub fn poll(app: &mut Tern) {
-	let events = app
-		.gate
-		.worker
-		.as_ref()
-		.map(Worker::poll)
-		.unwrap_or_default();
+	let events = app.gate.worker.as_ref().map_or_default(Worker::poll);
 	if events.is_empty() {
 		return;
 	}

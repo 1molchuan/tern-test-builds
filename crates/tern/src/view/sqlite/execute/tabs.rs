@@ -190,8 +190,7 @@ pub fn load(app: &mut Tern, id: u64) {
 		.session
 		.pane(id)
 		.and_then(Pane::sqlite)
-		.map(|b| (b.project.sql_tabs.clone(), b.project.current_sql_tab))
-		.unwrap_or_default();
+		.map_or_default(|b| (b.project.sql_tabs.clone(), b.project.current_sql_tab));
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.execute.loaded = true;
 	}
@@ -210,7 +209,7 @@ pub fn load(app: &mut Tern, id: u64) {
 			},
 		};
 		let title = if tab.title.is_empty() {
-			file.as_deref().map(file_title).unwrap_or_default()
+			file.as_deref().map_or_default(file_title)
 		} else {
 			tab.title.clone()
 		};
@@ -837,18 +836,14 @@ pub fn save_to(app: &mut Tern, id: u64, key: u32, path: PathBuf) {
 /// Saves every modified file-linked tab of block `id` (Save All); false
 /// when one couldn't be written.
 pub fn save_files(app: &mut Tern, id: u64) -> bool {
-	let todo: Vec<(u32, PathBuf)> = app
-		.stage
-		.sqlite(id)
-		.map(|v| {
-			v.execute
-				.tabs
-				.iter()
-				.filter(|t| t.modified)
-				.filter_map(|t| t.file.clone().map(|f| (t.key, f)))
-				.collect()
-		})
-		.unwrap_or_default();
+	let todo: Vec<(u32, PathBuf)> = app.stage.sqlite(id).map_or_default(|v| {
+		v.execute
+			.tabs
+			.iter()
+			.filter(|t| t.modified)
+			.filter_map(|t| t.file.clone().map(|f| (t.key, f)))
+			.collect()
+	});
 	let mut ok = true;
 	for (key, path) in todo {
 		save_to(app, id, key, path);
@@ -995,8 +990,7 @@ fn show_completion(
 	let hits = app
 		.stage
 		.sqlite(id)
-		.map(|v| complete::candidates(&v.schema, text, &word, case))
-		.unwrap_or_default();
+		.map_or_default(|v| complete::candidates(&v.schema, text, &word, case));
 	complete::show(app, id, key, word, hits, asked, caret);
 }
 

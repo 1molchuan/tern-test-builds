@@ -32,7 +32,9 @@ const WHITE: Rgba = Rgba::new(1.0, 1.0, 1.0, 1.0);
 const DECODE_LIMITS: stencil_image::Limits =
 	stencil_image::Limits { side: 32_768, pixels: 100_000_000 };
 
-/// A decoded map image ready for [`build`]: its premultiplied pixels (shared:
+/// A decoded map image ready for [`build`].
+///
+/// It holds its premultiplied pixels (shared:
 /// cloning is cheap, and maps naming one image share one GPU texture) and
 /// the channels its image has, which [`Blend::Vrml`] composition and the
 /// opacity map's default channel depend on.
@@ -161,7 +163,7 @@ struct Loaded {
 /// The model's textures, each image once.
 #[derive(Default)]
 struct Images {
-	images:   Vec<Arc<ImageData>>,
+	list:     Vec<Arc<ImageData>>,
 	/// Index by image address.
 	by_image: FxHashMap<usize, u32>,
 	/// Embedded images built so far, by pixels address (None: unusable).
@@ -171,12 +173,12 @@ struct Images {
 impl Images {
 	/// `texture`'s image in the model.
 	fn intern(&mut self, texture: &Texture) -> Loaded {
-		let next = u32::try_from(self.images.len()).unwrap_or(u32::MAX);
+		let next = u32::try_from(self.list.len()).unwrap_or(u32::MAX);
 		let at = *self
 			.by_image
 			.entry(Arc::as_ptr(&texture.image) as usize)
 			.or_insert_with(|| {
-				self.images.push(Arc::clone(&texture.image));
+				self.list.push(Arc::clone(&texture.image));
 				next
 			});
 		Loaded { texture: at, components: texture.components }
@@ -217,7 +219,7 @@ impl Images {
 /// vertex colors, intensity images modulate them, and images with alpha
 /// replace the material's opacity. Parts without texture coordinates
 /// ([`stencil_mesh::Part::mapped`] false) draw their material without its
-/// maps. Normal-mapped triangles of a mesh without tangents get MikkTSpace
+/// maps. Normal-mapped triangles of a mesh without tangents get `MikkTSpace`
 /// ones (vertices whose corners need different tangents split).
 pub fn build(mesh: &Mesh, textures: &Textures) -> Model {
 	let _span = tracing::trace_span!("model_build", vertices = mesh.positions.len()).entered();
@@ -293,7 +295,7 @@ pub fn build(mesh: &Mesh, textures: &Textures) -> Model {
 	if mesh.tangents.is_none() {
 		tangents(&mut vertices, &mut indices, &parts, &materials);
 	}
-	Model::new(vertices, indices, parts, materials, images.images)
+	Model::new(vertices, indices, parts, materials, images.list)
 }
 
 /// Vertex `at`'s value of a per-vertex attribute, zero without one.
@@ -301,27 +303,27 @@ fn attribute<T: Copy + Default>(values: Option<&[T]>, at: usize) -> T {
 	values.and_then(|v| v.get(at).copied()).unwrap_or_default()
 }
 
-/// The triangles of normal-mapped parts, as MikkTSpace reads them.
+/// The triangles of normal-mapped parts, as `MikkTSpace` reads them.
 struct Faces<'a> {
 	vertices: &'a [ModelVertex],
 	indices:  &'a [u32],
 	/// Per face: where its indices start and the coordinate set its normal
 	/// map reads.
-	faces:    Vec<(usize, u8)>,
+	spans:    Vec<(usize, u8)>,
 	/// Per face corner: the tangent generated (zero: none).
 	out:      Vec<[f32; 4]>,
 }
 
 impl Faces<'_> {
 	fn vertex(&self, face: usize, corner: usize) -> &ModelVertex {
-		let (start, _) = self.faces[face];
+		let (start, _) = self.spans[face];
 		&self.vertices[self.indices[start + corner] as usize]
 	}
 }
 
 impl Geometry<StdOps> for Faces<'_> {
 	fn num_faces(&self) -> usize {
-		self.faces.len()
+		self.spans.len()
 	}
 
 	fn num_vertices_of_face(&self, _face: usize) -> usize {
@@ -351,7 +353,7 @@ impl Geometry<StdOps> for Faces<'_> {
 
 	fn tex_coord(&self, face: usize, vert: usize) -> [f32; 2] {
 		let v = self.vertex(face, vert);
-		if self.faces[face].1 > 0 { v.uv1 } else { v.uv }
+		if self.spans[face].1 > 0 { v.uv1 } else { v.uv }
 	}
 
 	fn set_tangent(&mut self, tangent: Option<TangentSpace>, face: usize, vert: usize) {
@@ -361,7 +363,7 @@ impl Geometry<StdOps> for Faces<'_> {
 	}
 }
 
-/// Gives the triangles of parts whose material has a normal map MikkTSpace
+/// Gives the triangles of parts whose material has a normal map `MikkTSpace`
 /// tangents (of the coordinate set the map reads), splitting a vertex (and
 /// repointing `indices`) when its corners need different ones.
 fn tangents(
@@ -382,7 +384,7 @@ fn tangents(
 		let Some(run) = indices.get(start..end) else {
 			continue;
 		};
-		for (k, tri) in run.chunks_exact(3).enumerate() {
+		for (k, tri) in run.as_chunks::<3>().0.iter().enumerate() {
 			if tri.iter().all(|&i| (i as usize) < vertices.len()) {
 				faces.push((start + 3 * k, map.uv_set));
 			}
@@ -394,15 +396,15 @@ fn tangents(
 	let _span = tracing::debug_span!("model_tangents", faces = faces.len()).entered();
 	let mut geometry = Faces {
 		vertices: &vertices[..],
-		indices: &indices[..],
-		out: vec![[0.0; 4]; faces.len() * 3],
-		faces,
+		indices:  &indices[..],
+		out:      vec![[0.0; 4]; faces.len() * 3],
+		spans:    faces,
 	};
 	if let Err(e) = bevy_mikktspace::generate_tangents::<_, StdOps>(&mut geometry) {
 		tracing::debug!(error = %e, "tangent generation failed");
 		return;
 	}
-	let Faces { faces, out, .. } = geometry;
+	let Faces { spans: faces, out, .. } = geometry;
 	let mut assigned = vec![false; vertices.len()];
 	let mut copies: FxHashMap<(u32, [u32; 4]), u32> = FxHashMap::default();
 	for (face, &(start, _)) in faces.iter().enumerate() {

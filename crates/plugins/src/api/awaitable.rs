@@ -21,7 +21,7 @@ pub struct Awaitable {
 }
 
 /// A pending operation and callbacks awaiting its result.
-pub(crate) struct Pending {
+pub struct Pending {
 	result:    Option<Result<Value, String>>,
 	callbacks: Vec<(Function, u64)>,
 	alive:     bool,
@@ -116,7 +116,7 @@ impl Drop for Awaitable {
 }
 
 /// Allocates an awaitable and registers its pending result.
-pub(crate) fn hold(lua: &Lua, state: &Rc<State>, kind: &'static str) -> mlua::Result<AnyUserData> {
+pub fn hold(lua: &Lua, state: &Rc<State>, kind: &'static str) -> mlua::Result<AnyUserData> {
 	let id = state.id();
 	let value = lua.create_userdata(Awaitable { kind, id, state: Rc::downgrade(state) })?;
 	state.awaits.borrow_mut().insert(id, Pending {
@@ -147,7 +147,7 @@ fn queue(lua: &Lua, state: &State, func: Function, scope: u64, result: &Result<V
 }
 
 /// Completes a pending operation once and queues registered callbacks.
-pub(crate) fn settle(lua: &Lua, state: &State, id: u64, result: Result<Value, String>) {
+pub fn settle(lua: &Lua, state: &State, id: u64, result: Result<Value, String>) {
 	let callbacks = {
 		let mut awaits = state.awaits.borrow_mut();
 		let Some(pending) = awaits.get_mut(&id) else {
@@ -173,16 +173,14 @@ pub(crate) fn settle(lua: &Lua, state: &State, id: u64, result: Result<Value, St
 }
 
 /// Takes a settled operation's result, removing its record.
-pub(crate) fn outcome(state: &State, id: u64) -> Option<Result<Value, String>> {
+pub fn outcome(state: &State, id: u64) -> Option<Result<Value, String>> {
 	let mut awaits = state.awaits.borrow_mut();
-	if awaits.get(&id)?.result.is_none() {
-		return None;
-	}
+	awaits.get(&id)?.result.as_ref()?;
 	awaits.remove(&id)?.result
 }
 
 /// Installs sleep awaitables scheduled on the owner's timer clock.
-pub(crate) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Result<()> {
+pub fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Result<()> {
 	let weak = Rc::downgrade(state);
 	tern.set(
 		"sleep",
@@ -207,7 +205,7 @@ pub(crate) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 }
 
 /// Settles sleeps whose deadlines have passed.
-pub(crate) fn wake_sleepers(lua: &Lua, state: &State, now: Instant) {
+pub fn wake_sleepers(lua: &Lua, state: &State, now: Instant) {
 	state.sleeps.borrow_mut().retain(|(id, due)| {
 		if *due > now {
 			return true;

@@ -1,5 +1,7 @@
-//! One kick off, on its own thread: packs the checkout, starts a machine,
-//! installs Tern on it, connects, uploads the job and runs
+//! One kick off, on its own thread.
+//!
+//! It packs the checkout, starts a machine, installs Tern on it, connects,
+//! uploads the job and runs
 //! `tern kickoff apply` there, reporting each [`Step`] and ending in
 //! [`Event::Ready`], [`Event::Failed`] or [`Event::Canceled`] (the
 //! [`crate::update::Updater`] pattern: a crossbeam channel of events and a
@@ -144,7 +146,7 @@ pub enum Event {
 	/// Progress.
 	Step(Step),
 	/// Done: the machine is the window's.
-	Ready(Ready),
+	Ready(Box<Ready>),
 	/// Stopped with this message; a machine it created is released.
 	Failed(String),
 	/// Stopped on [`Job::cancel`]; a machine it created is released.
@@ -333,7 +335,7 @@ fn run(
 	match kick(order, name, access, &cloud, &mut watch, &mut emit) {
 		Ok(ready) => {
 			tracing::info!(machine = %ready.machine.id, dir = ?ready.dir, "kicked off");
-			emit(Event::Ready(ready));
+			emit(Event::Ready(Box::new(ready)));
 		},
 		Err(halt) => {
 			if let Some(id) = &watch.machine
@@ -664,7 +666,7 @@ mod tests {
 	#[test]
 	fn build_override_needs_both_variables() {
 		let url = Some(String::from("http://localhost:8000/tern.tar.gz"));
-		let sha = Some(String::from("ab".repeat(32)));
+		let sha = Some("ab".repeat(32));
 		assert_eq!(
 			overridden(url.clone(), sha.clone()),
 			Some(Build { url: url.clone().unwrap(), sha256: sha.clone().unwrap() })

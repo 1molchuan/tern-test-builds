@@ -672,7 +672,7 @@ pub fn open(app: &mut Tern) {
 	if let Some((tab, panes)) = app.stage.laid().map(|(tab, panes)| (tab, panes.to_vec())) {
 		take(app, tab, &panes);
 	}
-	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
+	let visible = app.session.tab().map_or_default(|t| t.visible());
 	for id in visible {
 		freeze_page(app, id);
 	}
@@ -890,7 +890,7 @@ pub fn fit(app: &mut Tern) {
 	};
 	let focus = frame.focus;
 	let cx = surface::Cx::of(app, false);
-	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
+	let visible = app.session.tab().map_or_default(|t| t.visible());
 	let mut ready = true;
 	job.sequences.clear();
 	for &(id, _) in &job.mirrors {

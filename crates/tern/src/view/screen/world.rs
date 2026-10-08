@@ -1,7 +1,8 @@
-//! `screen …` world commands: open a screen block, drive the focused one's
-//! modes and send its host input directly (in display px), waiting for the
-//! frames that answer. Headless runs share the synthetic test pattern, never
-//! the real screen.
+//! `screen …` world commands.
+//!
+//! They open a screen block, drive the focused one's modes and send its host
+//! input directly (in display px), waiting for the frames that answer.
+//! Headless runs share the synthetic test pattern, never the real screen.
 
 use std::{fmt, str::FromStr, time::Duration};
 

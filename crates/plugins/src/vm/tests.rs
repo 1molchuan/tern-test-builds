@@ -10,7 +10,7 @@ use super::*;
 use crate::manifest::{Manifest, Package};
 
 struct Fixture {
-	_tmp:  tempfile::TempDir,
+	tmp:   tempfile::TempDir,
 	dir:   PathBuf,
 	vm:    Vm,
 	wakes: Arc<AtomicUsize>,
@@ -53,7 +53,7 @@ fn fixture_profile(files: &[(&str, &str)], profile: Profile) -> Fixture {
 		}),
 	})
 	.unwrap();
-	Fixture { _tmp: tmp, dir, vm, wakes }
+	Fixture { tmp, dir, vm, wakes }
 }
 
 fn eval<R: mlua::FromLuaMulti>(vm: &Vm, code: &str) -> Result<R, Failure> {
@@ -387,7 +387,7 @@ fn kv_and_fs() {
 #[test]
 fn carly_profile_captures_prints_and_executes_external_source() {
 	let f = fixture_profile(&[("snippet.luau", "return 42")], Profile::Carly);
-	let outside = f._tmp.path().join("outside.luau");
+	let outside = f.tmp.path().join("outside.luau");
 	fs::write(&outside, "return 9").unwrap();
 	let path = serde_json::to_string(&outside.to_string_lossy()).unwrap();
 	let code = format!(
@@ -457,11 +457,11 @@ fn slices_preempt_roots_and_interrupt_nested_coroutines() {
 		.vm
 		.load(
 			"lua#nested",
-			r#"
+			r"
 		local co = coroutine.create(function() while true do end end)
 		local ok, err = coroutine.resume(co)
 		if not ok then error(err) end
-	"#,
+	",
 		)
 		.unwrap();
 	let Step::Failed(error) = f.vm.resume(&nested, MultiValue::new(), Slice {
@@ -542,7 +542,7 @@ fn write_root_blocks_traversal_and_allows_new_descendants() {
 fn carly_writes_refuse_symlink_escapes_while_modules_resolve_anywhere() {
 	use std::os::unix::fs::symlink;
 	let f = fixture_profile(&[], Profile::Carly);
-	let outside = f._tmp.path().join("outside");
+	let outside = f.tmp.path().join("outside");
 	fs::create_dir(&outside).unwrap();
 	fs::write(outside.join("module.luau"), "return 99").unwrap();
 	symlink(&outside, f.dir.join("escape")).unwrap();
@@ -603,7 +603,7 @@ fn callbacks_keep_their_registration_policy_scope() {
 	f.vm.settle(id, Ok(Value::Nil));
 	let ready = f.vm.ready();
 	let mut scopes: Vec<_> = ready.iter().map(|r| (r.hook, r.scope)).collect();
-	scopes.sort();
+	scopes.sort_unstable();
 	assert_eq!(scopes, vec![("await", 11), ("await", 22), ("timer", 11)]);
 	// Late subscribers use the policy at subscription, not completion.
 	eval::<()>(&f.vm, "a:next(function() end)").unwrap();

@@ -53,8 +53,7 @@ fn kernel(app: &mut Tern) {
 			s.notebook
 				.python
 				.as_ref()
-				.map(|p| p.to_string_lossy().into_owned())
-				.unwrap_or_default()
+				.map_or_default(|p| p.to_string_lossy().into_owned())
 		},
 		|s, v| {
 			let v = v.trim();

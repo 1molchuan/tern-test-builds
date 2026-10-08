@@ -74,12 +74,12 @@ impl Path {
 
 	/// Selects smooth edge coverage (the default) or a hard winding test.
 	/// Curve geometry and its preparation cache remain shared.
-	pub fn with_antialias(mut self, antialias: bool) -> Self {
+	pub const fn with_antialias(mut self, antialias: bool) -> Self {
 		self.1 = antialias;
 		self
 	}
 
-	pub(crate) fn antialias(&self) -> bool {
+	pub(crate) const fn antialias(&self) -> bool {
 		self.1
 	}
 
@@ -145,7 +145,7 @@ impl Path {
 }
 
 /// Conservative maximum stretch, including shear and reflection.
-pub(crate) fn stretch(transform: Affine2) -> f32 {
+pub fn stretch(transform: Affine2) -> f32 {
 	let m = transform.matrix2;
 	let a = m.x_axis.length_squared();
 	let b = m.y_axis.length_squared();
@@ -226,7 +226,7 @@ fn flatten(path: &tiny_skia::Path, tolerance: f32) -> Vec<[f32; 4]> {
 /// A tile-local edge index plus reference winding. The shader traces a finite
 /// ray from the reference to the fragment, never a ray across the whole path.
 #[derive(Debug, Default)]
-pub(crate) struct Tiles {
+pub struct Tiles {
 	pub bounds:     Rect,
 	pub size:       f32,
 	pub width:      usize,

@@ -960,6 +960,8 @@ fn texture(rest: &[u8]) -> Option<Map> {
 
 #[cfg(test)]
 mod tests {
+	use std::fmt::Write as _;
+
 	use super::*;
 	use crate::{Files, Format, MapSource, Part, parse as parse_any};
 
@@ -1266,14 +1268,14 @@ mod tests {
 		// 70 vertices: the colors come in two records (64 + 6).
 		let mut text = String::new();
 		for i in 0..70 {
-			text.push_str(&format!("v {i} {} 0\n", i * i));
+			writeln!(text, "v {i} {} 0", i * i).unwrap();
 		}
 		let mut record = String::from("#MRGB ");
 		for i in 0..70u8 {
 			if i == 64 {
 				record.push_str("\n#MRGB ");
 			}
-			record.push_str(&format!("ff{i:02x}80{:02X}", 255 - i));
+			write!(record, "ff{i:02x}80{:02X}", 255 - i).unwrap();
 		}
 		text.push_str(&record);
 		text.push_str("\n#MRGB 00zz0000\n#MRGB 00ff000\nf 1 2 3\nf 65 69 70\n");

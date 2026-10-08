@@ -1431,8 +1431,7 @@ fn trace_view(mut head: Vec<Span>, hops: &[Hop], mtr: bool) -> Option<Node> {
 			let bar = h
 				.rtt
 				.filter(|_| slowest > 0.0)
-				.map(|r| latency_bar(r[1] / slowest))
-				.unwrap_or_default();
+				.map_or_default(|r| latency_bar(r[1] / slowest));
 			row.push(vec![span(bar, "accent")]);
 			row
 		})

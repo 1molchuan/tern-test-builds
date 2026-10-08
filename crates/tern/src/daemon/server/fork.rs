@@ -61,16 +61,16 @@ impl Daemon {
 			.as_deref()
 			.filter(|file| Path::new(file).is_file())
 			.ok_or(ForkError::NotAgent(block))?;
-		let (args, typed) =
-			match state::relaunch(&source.program, &source.args, Some(file), Reopen::Fork) {
-				Some(args) => (args, None),
-				None => {
-					let args = profile::login_args(&source.program);
-					let typed = state::typed_reopen(&source.program, &args, Some(file), Reopen::Fork)
-						.ok_or(ForkError::Unsupported("Tern cannot hand a session file to this shell"))?;
-					(args, Some(typed))
-				},
-			};
+		let (args, typed) = if let Some(args) =
+			state::relaunch(&source.program, &source.args, Some(file), Reopen::Fork)
+		{
+			(args, None)
+		} else {
+			let args = profile::login_args(&source.program);
+			let typed = state::typed_reopen(&source.program, &args, Some(file), Reopen::Fork)
+				.ok_or(ForkError::Unsupported("Tern cannot hand a session file to this shell"))?;
+			(args, Some(typed))
+		};
 		let window = source.window.clone();
 		let mut structure: Structure = self
 			.layouts

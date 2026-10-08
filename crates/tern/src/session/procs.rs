@@ -1,6 +1,7 @@
-//! Task-manager blocks: panes listing the processes of the machine their
-//! host is (this one, or a remote host's), with their CPU, memory and GPU
-//! use (Activity Monitor or Task Manager as a block among the terminals).
+//! Task-manager blocks: panes listing the processes of their host's machine.
+//!
+//! This machine or a remote host's, with their CPU, memory and GPU use
+//! (Activity Monitor or Task Manager as a block among the terminals).
 //!
 //! The session keeps only how a block arranges its table ([`ProcsBlock`]:
 //! the sort and the tree mode), which every window shows the same and the

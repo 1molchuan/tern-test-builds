@@ -5,11 +5,12 @@ use std::borrow::Cow;
 
 use cssparser::{ParseError as CssError, Parser, Token};
 
-/// Rewrites every `url()` in `src` (stylesheet or value text, at any nesting
-/// depth, custom properties and `var()`-holding values included) through
-/// `f`: `Some(new)` replaces it with `url("<new>")`, `None` keeps it as
-/// written. Strings and comments are skipped. Borrows `src` when nothing
-/// changed.
+/// Rewrites every `url()` in `src` through `f`.
+///
+/// `src` is stylesheet or value text; `url()`s at any nesting depth, custom
+/// properties and `var()`-holding values included, are visited. `Some(new)`
+/// replaces it with `url("<new>")`, `None` keeps it as written. Strings and
+/// comments are skipped. Borrows `src` when nothing changed.
 pub fn rewrite_urls<'a>(src: &'a str, f: &mut dyn FnMut(&str) -> Option<String>) -> Cow<'a, str> {
 	let mut edits = Vec::new();
 	walk(&mut Parser::new(src), f, &mut edits);

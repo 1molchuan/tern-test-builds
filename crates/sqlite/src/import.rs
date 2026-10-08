@@ -178,8 +178,7 @@ impl Source {
 pub fn table_name(path: &Path) -> String {
 	let name = path
 		.file_name()
-		.map(|n| n.to_string_lossy().into_owned())
-		.unwrap_or_default();
+		.map_or_default(|n| n.to_string_lossy().into_owned());
 	match name.split_once('.') {
 		Some((base, _)) => base.to_owned(),
 		None => name,

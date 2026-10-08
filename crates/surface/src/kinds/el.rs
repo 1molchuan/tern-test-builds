@@ -285,15 +285,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.add_class(el, class);
 	}
 	drawn.classes = classes;
-	let attrs: Vec<(&str, String)> = p
-		.obj("attrs")
-		.map(|a| {
-			a.0.iter()
-				.filter(|(k, _)| allowed(k, ctl.is_some()))
-				.filter_map(|(k, v)| Some((k.as_str(), attr_text(v)?)))
-				.collect()
-		})
-		.unwrap_or_default();
+	let attrs: Vec<(&str, String)> = p.obj("attrs").map_or_default(|a| {
+		a.0.iter()
+			.filter(|(k, _)| allowed(k, ctl.is_some()))
+			.filter_map(|(k, v)| Some((k.as_str(), attr_text(v)?)))
+			.collect()
+	});
 	for old in &drawn.attrs {
 		if !attrs.iter().any(|(k, _)| k == old) {
 			ui.remove_attr(el, old);
@@ -443,10 +440,10 @@ fn group<'d>(doc: &'d Document, node: &Node, c: &Control<'_>) -> Vec<&'d Node> {
 		.collect()
 }
 
-/// The `values` of the form `node` sits in (form values,
-/// `docs/src/protocol/input.md`), with
-/// the user's flips ([`State::checks`]): each enabled, named control's group
-/// by name in document order. `None` outside every form.
+/// The `values` of the form `node` sits in (`docs/src/protocol/input.md`).
+///
+/// With the user's flips ([`State::checks`]): each enabled, named control's
+/// group by name in document order. `None` outside every form.
 pub fn values(doc: &Document, node: &Node, st: &State) -> Option<Value> {
 	/// A group's controls: type, value and checked state.
 	type Group<'a> = Vec<(Check, &'a str, bool)>;

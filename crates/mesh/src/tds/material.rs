@@ -129,7 +129,7 @@ pub(super) fn read(body: &[u8]) -> Entry {
 			MAT_NAME => {
 				m.name = Reader::new(chunk.body)
 					.cstr()
-					.map_or_else(String::new, text)
+					.map_or_else(String::new, text);
 			},
 			MAT_DIFFUSE => diffuse = color(chunk.body).or(diffuse),
 			MAT_SPECULAR => specular = color(chunk.body).or(specular),

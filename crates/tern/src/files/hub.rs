@@ -240,8 +240,7 @@ pub(crate) fn expand_home(path: &str) -> PathBuf {
 pub fn notes_dir(journals: &Path) -> PathBuf {
 	let name = journals
 		.file_name()
-		.map(|n| n.to_string_lossy().into_owned())
-		.unwrap_or_default();
+		.map_or_default(|n| n.to_string_lossy().into_owned());
 	let notes = if name.contains("buffers") {
 		name.replacen("buffers", "notes", 1)
 	} else {

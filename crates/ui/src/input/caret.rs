@@ -143,19 +143,19 @@ fn sample(doc: &Document, node: NodeId) -> Sample {
 
 /// Whether newly resolved CSS caret timing needs frames between timer
 /// boundaries.
-pub(crate) fn caret_fading(doc: &Document) -> bool {
+pub fn caret_fading(doc: &Document) -> bool {
 	super::focus::focused_field(doc).is_some_and(|node| sample(doc, node).fading)
 }
 
 /// The focused field's caret opacity, including visibility and reduced-motion
 /// preferences.
-pub(crate) fn caret_opacity(doc: &Document, node: NodeId) -> f32 {
+pub fn caret_opacity(doc: &Document, node: NodeId) -> f32 {
 	sample(doc, node).opacity
 }
 
 /// The next plateau/ramp boundary; static, hidden and unfocused carets schedule
 /// no wakeup.
-pub(crate) fn caret_due(doc: &Document) -> Option<f64> {
+pub fn caret_due(doc: &Document) -> Option<f64> {
 	let node = super::focus::focused_field(doc)?;
 	sample(doc, node)
 		.next

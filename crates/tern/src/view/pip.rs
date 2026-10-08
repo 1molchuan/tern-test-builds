@@ -1366,16 +1366,8 @@ fn classes(app: &mut Tern, root: NodeId, p: &Placed) {
 		app.ui
 			.set_attr(page, "data-web-wheel", p.mode == Mode::Glance);
 	}
-	let name = app
-		.session
-		.pane(p.pane)
-		.map(|x| x.label())
-		.unwrap_or_default();
-	let owner = app
-		.session
-		.pane(p.owner)
-		.map(|x| x.label())
-		.unwrap_or_default();
+	let name = app.session.pane(p.pane).map_or_default(|x| x.label());
+	let owner = app.session.pane(p.owner).map_or_default(|x| x.label());
 	let label = format!("{name}, {}, over {owner}", p.corner.label());
 	let ui = &mut app.ui;
 	ui.set_attr(root, "role", "group");
@@ -2121,7 +2113,7 @@ fn sync_tabs(app: &mut Tern, tabs: &[Stashed], prev: &[Placed]) {
 		if shown != Some(t.pane) {
 			app.pip.tab_pool[i].1 = Some(t.pane);
 			let pane = app.session.pane(t.pane);
-			let name = pane.map(|p| p.label()).unwrap_or_default();
+			let name = pane.map_or_default(|p| p.label());
 			let glyph = pane.map_or(Icon::Terminal, crate::session::Pane::icon);
 			let alert = pane.is_some_and(|p| p.alert.is_some());
 			let ui = &mut app.ui;

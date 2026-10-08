@@ -303,8 +303,7 @@ fn name_of(app: &Tern, id: u64) -> String {
 	app.session
 		.pane(id)
 		.and_then(Pane::notebook)
-		.map(|b| b.name().to_owned())
-		.unwrap_or_default()
+		.map_or_default(|b| b.name().to_owned())
 }
 
 /// The folder dialogs start in: the last one used, else block `id`'s.
@@ -416,8 +415,7 @@ pub fn ask_revert(app: &mut Tern, id: u64) {
 		.and_then(|b| std::fs::metadata(checkpoint(&b.path)).ok())
 		.and_then(|m| m.modified().ok())
 		.and_then(|t| jiff::Timestamp::try_from(t).ok())
-		.map(|t| t.strftime("%Y-%m-%d %H:%M").to_string())
-		.unwrap_or_default();
+		.map_or_default(|t| t.strftime("%Y-%m-%d %H:%M").to_string());
 	let dialog = app.system.message_box(MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Revert to checkpoint")),

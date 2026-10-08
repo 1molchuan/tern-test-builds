@@ -298,11 +298,12 @@ impl Doc {
 	}
 }
 
-/// Opens `open` for `origin` (a person asked: the palette, the Files pane, a
+/// Opens `open` for `origin`; returns the block showing it, if one does.
+///
+/// `origin` is where a person asked: the palette, the Files pane, a
 /// drop, a link, the system, `tern open`, a menu): the plugins'
 /// `tern.route.open` handlers decide first (a plugin block, a URL, another
-/// path, or nothing more), else [`open`]. Returns the block showing it, if
-/// one does.
+/// path, or nothing more), else [`open`].
 pub fn open_from(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Option<u64> {
 	open.file.path = resolve(app, &open.file);
 	let request = OpenRequest {
@@ -312,8 +313,7 @@ pub fn open_from(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Opt
 		host: app
 			.session
 			.host(open.file.host)
-			.map(|h| h.name.clone())
-			.unwrap_or_default(),
+			.map_or_default(|h| h.name.clone()),
 		how: String::from(how_name(open.how)),
 		origin,
 	};
@@ -1861,8 +1861,7 @@ pub fn close_pane(app: &mut Tern, id: u64) -> bool {
 		.session
 		.pane(id)
 		.and_then(Pane::file)
-		.map(|b| b.file.name().to_owned())
-		.unwrap_or_default();
+		.map_or_default(|b| b.file.name().to_owned());
 	let dialog = app.system.message_box(MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Close")),
@@ -2180,8 +2179,10 @@ pub(super) fn read_content(app: &Tern, id: u64, caps: &super::read::Caps) -> ser
 	let default = value["caret"]["line"]
 		.as_u64()
 		.and_then(|n| usize::try_from(n).ok())
-		.map(|n| n.saturating_sub(caps.lines / 2).max(1))
-		.unwrap_or_else(|| block.map_or(1, |b| b.view.top as usize + 1));
+		.map_or_else(
+			|| block.map_or(1, |b| b.view.top as usize + 1),
+			|n| n.saturating_sub(caps.lines / 2).max(1),
+		);
 	let from = caps.from.unwrap_or(default).saturating_sub(1).min(total);
 	let mut chars = caps.chars;
 	let mut cut = false;
@@ -2573,7 +2574,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				.pane(id)
 				.and_then(Pane::file)
 				.map(|b| b.file.clone());
-			let openers = file.map(|f| openers(app, &f)).unwrap_or_default();
+			let openers = file.map_or_default(|f| openers(app, &f));
 			if openers.is_empty() {
 				menu
 			} else {

@@ -446,7 +446,7 @@ fn atomic_write(
 	text: &Rope,
 	meta: &stencil_textbuf::encoding::Meta,
 ) -> std::io::Result<()> {
-	let parent = path.parent().unwrap_or(Path::new("."));
+	let parent = path.parent().unwrap_or_else(|| Path::new("."));
 	let temporary: PathBuf = parent.join(format!(
 		".tern-docs-{}-{}",
 		std::process::id(),

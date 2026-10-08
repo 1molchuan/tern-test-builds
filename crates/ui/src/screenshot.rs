@@ -52,7 +52,7 @@ impl Document {
 	/// Whether the next paint captures the frame: for a screen transition
 	/// ([`Self::effect_capture_pending`]) or a screenshot. Drivers that do
 	/// not paint every frame (headless ones) paint then.
-	pub fn capture_pending(&self) -> bool {
+	pub const fn capture_pending(&self) -> bool {
 		self.effect_capture_pending()
 			|| self.screenshot.pending.is_some()
 			|| self.subtree_capture_pending()

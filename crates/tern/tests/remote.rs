@@ -288,8 +288,7 @@ fn wait_pane(session: &mut Session, pane: u64, what: &str, done: impl Fn(&str) -
 		let text = shown
 			.term
 			.as_ref()
-			.map(|t| t.screen().scrollback_text())
-			.unwrap_or_default();
+			.map_or_default(|t| t.screen().scrollback_text());
 		if done(&text) {
 			return text;
 		}
@@ -1025,7 +1024,7 @@ fn a_windows_splits_run_the_accounts_login_shell_over_its_one_connection() {
 		.expect("the host attaches");
 	session.set_wake(Arc::new(|| {}));
 	session.split(Axis::Row);
-	let panes = session.tab().map(Tab::visible).unwrap_or_default();
+	let panes = session.tab().map_or_default(Tab::visible);
 	assert_eq!(panes.len(), 2, "two splits");
 	assert!(panes.iter().all(|&p| host_of(p) == host), "both on the host: {panes:?}");
 
@@ -1101,7 +1100,7 @@ fn a_remote_shell_starting_as_its_window_attaches_gets_the_windows_lens_and_comp
 		.attach_client(&spec.to_string(), client, welcome)
 		.expect("the host attaches");
 	session.set_wake(Arc::new(|| {}));
-	let pane = session.tab().map(Tab::visible).unwrap_or_default()[0];
+	let pane = session.tab().map_or_default(Tab::visible)[0];
 	#[allow(
 		clippy::literal_string_with_formatting_args,
 		reason = "shell parameter expansions, not format arguments"

@@ -156,16 +156,15 @@ pub fn prune(dir: &Path, max_bytes: u64) -> std::io::Result<()> {
 /// The MIME type of blob bytes read back from disk: the raster formats by
 /// magic number, SVG by its root element, else empty.
 fn sniff_mime(bytes: &[u8]) -> &'static str {
-	match Format::sniff(bytes) {
-		Some(format) => format.mime(),
-		None => {
-			let head = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]);
-			let head = head.trim_start_matches('\u{feff}').trim_start();
-			if head.starts_with("<svg") || (head.starts_with("<?xml") && head.contains("<svg")) {
-				"image/svg+xml"
-			} else {
-				""
-			}
-		},
+	if let Some(format) = Format::sniff(bytes) {
+		format.mime()
+	} else {
+		let head = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]);
+		let head = head.trim_start_matches('\u{feff}').trim_start();
+		if head.starts_with("<svg") || (head.starts_with("<?xml") && head.contains("<svg")) {
+			"image/svg+xml"
+		} else {
+			""
+		}
 	}
 }

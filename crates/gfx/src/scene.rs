@@ -265,40 +265,6 @@ impl Shape {
 	}
 }
 
-#[cfg(test)]
-mod shape_tests {
-	use super::*;
-
-	#[test]
-	fn empty_and_nonfinite_geometry_cannot_expand_a_layer() {
-		let invalid = Shape {
-			rect:     Rect::new(f32::NAN, 0.0, 5.0, 5.0),
-			radii:    Radii::ZERO,
-			exponent: 2.0,
-		};
-		assert!(ShapeSet::new(vec![invalid], 12.0).bounds().is_empty());
-		assert!(ShapeSet::new(Vec::<Shape>::new(), 12.0).bounds().is_empty());
-		let valid = Shape { rect: Rect::new(10.0, 20.0, 5.0, 6.0), ..invalid };
-		assert_eq!(ShapeSet::new(vec![invalid, valid], f32::INFINITY).bounds(), valid.rect);
-	}
-
-	#[test]
-	fn smooth_union_bounds_include_accumulated_bulge() {
-		let shape =
-			Shape { rect: Rect::new(0.0, 0.0, 10.0, 10.0), radii: Radii::ZERO, exponent: 2.0 };
-		let set = ShapeSet::new(vec![shape; 16], 8.0);
-		// Each fold can lower signed distance by at most k/4.
-		let mut distance = 0.0_f32;
-		for _ in 1..16 {
-			let h = (0.5 + 0.5 * -distance / 8.0).clamp(0.0, 1.0);
-			distance = distance * h - 8.0 * h * (1.0 - h);
-		}
-		let bounds = set.bounds();
-		assert!(bounds.x <= distance && bounds.right() >= 10.0 - distance);
-		assert_eq!(ShapeSet::new(vec![shape; 16], 0.0).bounds(), shape.rect);
-	}
-}
-
 /// A moving radial anchor, in paint-local px. Angular frequencies use seconds.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct ColorAnchor {
@@ -487,7 +453,7 @@ impl ImageLease {
 }
 
 #[derive(Debug)]
-pub(super) struct ImageRetirement {
+pub struct ImageRetirement {
 	pub image: ImageId,
 	pub queue: Weak<Mutex<Vec<ImageId>>>,
 }
@@ -1188,5 +1154,39 @@ impl Scene {
 			dash,
 			round_caps,
 		});
+	}
+}
+
+#[cfg(test)]
+mod shape_tests {
+	use super::*;
+
+	#[test]
+	fn empty_and_nonfinite_geometry_cannot_expand_a_layer() {
+		let invalid = Shape {
+			rect:     Rect::new(f32::NAN, 0.0, 5.0, 5.0),
+			radii:    Radii::ZERO,
+			exponent: 2.0,
+		};
+		assert!(ShapeSet::new(vec![invalid], 12.0).bounds().is_empty());
+		assert!(ShapeSet::new(Vec::<Shape>::new(), 12.0).bounds().is_empty());
+		let valid = Shape { rect: Rect::new(10.0, 20.0, 5.0, 6.0), ..invalid };
+		assert_eq!(ShapeSet::new(vec![invalid, valid], f32::INFINITY).bounds(), valid.rect);
+	}
+
+	#[test]
+	fn smooth_union_bounds_include_accumulated_bulge() {
+		let shape =
+			Shape { rect: Rect::new(0.0, 0.0, 10.0, 10.0), radii: Radii::ZERO, exponent: 2.0 };
+		let set = ShapeSet::new(vec![shape; 16], 8.0);
+		// Each fold can lower signed distance by at most k/4.
+		let mut distance = 0.0_f32;
+		for _ in 1..16 {
+			let h = (0.5 + 0.5 * -distance / 8.0).clamp(0.0, 1.0);
+			distance = distance * h - 8.0 * h * (1.0 - h);
+		}
+		let bounds = set.bounds();
+		assert!(bounds.x <= distance && bounds.right() >= 10.0 - distance);
+		assert_eq!(ShapeSet::new(vec![shape; 16], 0.0).bounds(), shape.rect);
 	}
 }

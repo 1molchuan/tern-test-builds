@@ -249,8 +249,7 @@ fn rename_row(app: &mut Tern, i: usize) {
 	};
 	let name = path
 		.file_name()
-		.map(|n| n.to_string_lossy().into_owned())
-		.unwrap_or_default();
+		.map_or_default(|n| n.to_string_lossy().into_owned());
 	super::scroll_to(app, i, false);
 	show_field(app, i, depth, &name, &format!("Rename {name}"), dir, Edit::Rename { from: path });
 }
@@ -368,10 +367,7 @@ fn problem(app: &Tern) -> Option<String> {
 			if let Err(e) = validate_name(name) {
 				return Some(e.to_string());
 			}
-			let old = from
-				.file_name()
-				.map(|n| n.to_string_lossy())
-				.unwrap_or_default();
+			let old = from.file_name().map_or_default(|n| n.to_string_lossy());
 			let to = from.with_file_name(name);
 			(!old.eq_ignore_ascii_case(name) && taken(&to)).then(|| format!("{name} already exists"))
 		},
@@ -425,8 +421,7 @@ fn commit(app: &mut Tern) {
 		Edit::Rename { from, .. } => {
 			let old = from
 				.file_name()
-				.map(|n| n.to_string_lossy().into_owned())
-				.unwrap_or_default();
+				.map_or_default(|n| n.to_string_lossy().into_owned());
 			if old != name {
 				let to = from.with_file_name(&name);
 				filetree::run_op(
@@ -478,8 +473,7 @@ fn selection(app: &Tern) -> Option<(hosts::HostId, Vec<PathBuf>)> {
 	let paths = if rows.is_empty() {
 		input::cursor(app)
 			.and_then(|i| super::row_path(app, i))
-			.map(|(_, p, _)| vec![p])
-			.unwrap_or_default()
+			.map_or_default(|(_, p, _)| vec![p])
 	} else {
 		filetree::paths_of(root, rows)
 	};
@@ -491,8 +485,7 @@ fn count_label(paths: &[PathBuf]) -> String {
 	match paths {
 		[one] => one
 			.file_name()
-			.map(|n| n.to_string_lossy().into_owned())
-			.unwrap_or_default(),
+			.map_or_default(|n| n.to_string_lossy().into_owned()),
 		many => format!("{} items", many.len()),
 	}
 }
@@ -516,8 +509,7 @@ pub fn trash_selection(app: &mut Tern) {
 			b.file
 				.path
 				.file_name()
-				.map(|n| n.to_string_lossy().into_owned())
-				.unwrap_or_default()
+				.map_or_default(|n| n.to_string_lossy().into_owned())
 		})
 		.collect();
 	if dirty.is_empty() {
@@ -699,7 +691,7 @@ pub fn duplicate(app: &mut Tern) {
 	};
 	let mut groups: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
 	for p in paths {
-		let parent = p.parent().map(Path::to_path_buf).unwrap_or_default();
+		let parent = p.parent().map_or_default(Path::to_path_buf);
 		match groups.iter_mut().find(|(g, _)| *g == parent) {
 			Some((_, items)) => items.push(p),
 			None => groups.push((parent, vec![p])),
@@ -720,8 +712,7 @@ pub fn copy_paths(app: &mut Tern, relative: bool) {
 		.session
 		.files
 		.root()
-		.map(|r| r.key.path.clone())
-		.unwrap_or_default();
+		.map_or_default(|r| r.key.path.clone());
 	let paths: Vec<PathBuf> = if relative {
 		paths
 			.iter()

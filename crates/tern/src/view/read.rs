@@ -106,22 +106,19 @@ pub fn read(app: &Tern, id: u64, caps: &Caps) -> Option<Value> {
 	let mut value = match &pane.body {
 		Body::Program => {
 			let terminal = pane.term.as_ref().or(pane.ended.as_ref());
-			let capture = terminal
-				.map(|term| {
-					term.screen().capture(CaptureFormat::Text, Capture {
-						scrollback: caps.scrollback,
-						surfaces:   true,
-					})
+			let capture = terminal.map_or_default(|term| {
+				term.screen().capture(CaptureFormat::Text, Capture {
+					scrollback: caps.scrollback,
+					surfaces:   true,
 				})
-				.unwrap_or_default();
+			});
 			let captured = capture.trim_end();
 			let more = captured.lines().count().saturating_sub(caps.lines);
 			let lines: Vec<&str> = captured.lines().skip(more).collect();
 			let live = terminal.and_then(|term| term.screen().surfaces().live());
 			if pane.plugin.is_some() {
 				let text = live
-					.map(|surface| surface_text(surface.doc(), caps.chars))
-					.unwrap_or_else(|| lines.join("\n"));
+					.map_or_else(|| lines.join("\n"), |surface| surface_text(surface.doc(), caps.chars));
 				json!({ "title": pane.label(), "text": text })
 			} else {
 				json!({ "lines": lines, "more": more, "surface": live.is_some() })

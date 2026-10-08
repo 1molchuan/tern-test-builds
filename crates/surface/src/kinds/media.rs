@@ -972,8 +972,7 @@ fn sanitize_svg(bytes: &[u8], prefix: &str) -> Option<Svg> {
 	};
 	let view: Vec<f32> = root
 		.attribute("viewBox")
-		.map(|v| v.split([' ', ',']).filter_map(|n| n.parse().ok()).collect())
-		.unwrap_or_default();
+		.map_or_default(|v| v.split([' ', ',']).filter_map(|n| n.parse().ok()).collect());
 	let size = match view[..] {
 		[_, _, w, h] => (w, h),
 		_ => (num("width")?, num("height")?),

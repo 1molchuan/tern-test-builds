@@ -179,16 +179,16 @@ impl ParticleSystem {
 	/// Adds an immediate burst, preserving existing live particles. A completed
 	/// or idle system starts a new run; the configured capacity stays bounded.
 	pub fn burst(&mut self, now: f64, count: usize, reduced: bool) {
-		if !self.active(now, reduced) {
-			self.particles.clear();
-			self.start = Some(now);
-			self.end = 0.0;
-			self.sequence = 0;
-		} else {
+		if self.active(now, reduced) {
 			let elapsed = (now - self.start.unwrap_or(now)) / 1000.0;
 			self
 				.particles
 				.retain(|p| p.birth + f64::from(p.life) > elapsed);
+		} else {
+			self.particles.clear();
+			self.start = Some(now);
+			self.end = 0.0;
+			self.sequence = 0;
 		}
 		let birth = (now - self.start.unwrap_or(now)) / 1000.0;
 		self.emit(birth.max(0.0), count);
@@ -382,20 +382,18 @@ impl ParticleSystem {
 				gfx::Radii::all(size * 0.5),
 				&gfx::Paint::Solid(color),
 			);
+		} else if self.config.additive {
+			// The same finite bound is used by capture and layer allocation.
+			let Some(bounds) = self.ink_bounds(content, now, false) else {
+				return false;
+			};
+			let mut layer = gfx::Layer::new(bounds);
+			layer.blend = gfx::BlendMode::Plus;
+			scene.push_layer(layer);
+			self.draw_particles(scene, elapsed, center);
+			scene.pop_layer();
 		} else {
-			if self.config.additive {
-				// The same finite bound is used by capture and layer allocation.
-				let Some(bounds) = self.ink_bounds(content, now, false) else {
-					return false;
-				};
-				let mut layer = gfx::Layer::new(bounds);
-				layer.blend = gfx::BlendMode::Plus;
-				scene.push_layer(layer);
-				self.draw_particles(scene, elapsed, center);
-				scene.pop_layer();
-			} else {
-				self.draw_particles(scene, elapsed, center);
-			}
+			self.draw_particles(scene, elapsed, center);
 		}
 		true
 	}
@@ -441,10 +439,10 @@ impl ParticleSystem {
 	}
 }
 
-fn finite(value: f32) -> f32 {
+const fn finite(value: f32) -> f32 {
 	if value.is_finite() { value } else { 0.0 }
 }
-fn nonnegative(value: f32) -> f32 {
+const fn nonnegative(value: f32) -> f32 {
 	finite(value).max(0.0)
 }
 fn sample(range: [f32; 2], t: f32) -> f32 {

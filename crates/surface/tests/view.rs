@@ -1,6 +1,8 @@
 //! The view against real surfaces: documents arrive as TSP bytes through a
 //! `stencil-term` screen and are drawn into a `stencil-ui` document.
 
+use std::fmt::Write as _;
+
 use serde_json::{Value, json};
 use stencil_icons::Icon;
 use stencil_surface::{
@@ -537,8 +539,6 @@ fn console_thinking_stays_whole_then_folds_and_reopens() {
 /// Real bytes sent through the protocol's blob verb, and the id (their
 /// sha256) Tern names them by.
 fn image_blob(bytes: &[u8], mime: &str) -> (String, Vec<u8>) {
-	use std::fmt::Write as _;
-
 	use sha2::{Digest as _, Sha256};
 	use stencil_encoding::base64::{Engine as _, STANDARD};
 
@@ -2762,9 +2762,15 @@ fn cold_nested_transcripts_code_and_markdown_mount_only_visible_content() {
 				.map(|index| json!({"id":format!("row-{index}"),"k":"item","p":{"label":format!("row-{index:05}")}}))
 				.collect::<Vec<_>>()}),
 			"code" => json!({"id":"large","k":"code","p":{"text":(0..10_050)
-				.map(|index| format!("row-{index:05}\n")).collect::<String>()}}),
+			.fold(String::new(), |mut s, index| {
+				let _ = writeln!(s, "row-{index:05}");
+				s
+			})}}),
 			_ => json!({"id":"large","k":"md","p":{"text":(0..10_050)
-				.map(|index| format!("- row-{index:05}\n")).collect::<String>()}}),
+			.fold(String::new(), |mut s, index| {
+				let _ = writeln!(s, "- row-{index:05}");
+				s
+			})}}),
 		};
 		pane.frame(json!([["add","main","s1",null,{"id":"main","k":"col","c":[content]}]]));
 		sync_data_cold(&mut pane, Viewport::Range { top: 0.0, bottom: 300.0 });
@@ -2818,9 +2824,15 @@ fn scaled_surface_ancestors_preserve_virtual_windows_and_nested_scroll() {
 				.map(|i| json!({"id":format!("row-{i}"),"k":"text","p":{"text":format!("row-{i:05}")}}))
 				.collect::<Vec<_>>()}),
 			"code" => json!({"id":"large","k":"code","p":{"text":(0..400)
-				.map(|i| format!("row-{i:05}\n")).collect::<String>()}}),
+			.fold(String::new(), |mut s, i| {
+				let _ = writeln!(s, "row-{i:05}");
+				s
+			})}}),
 			_ => json!({"id":"large","k":"md","p":{"text":(0..400)
-				.map(|i| format!("Paragraph row-{i:05}.\n\n")).collect::<String>()}}),
+			.fold(String::new(), |mut s, i| {
+				let _ = writeln!(s, "Paragraph row-{i:05}.\n");
+				s
+			})}}),
 		};
 		pane.frame(json!([["add","main","s1",null,{"id":"main","k":"col","c":[
 			{"id":"nested","k":"col","c":[
@@ -2937,13 +2949,12 @@ fn a_cold_table_mounts_only_its_window_and_scrolls_to_real_late_cells() {
 		.expect("last raw row becomes a real row");
 	assert!(pane.app.ui.text_content(last).contains("row 10049"));
 	assert!(
-		pane
+		!pane
 			.app
 			.ui
 			.query_all(".sf-tbl-c .sf-meter[aria-valuenow=\"50\"]")
 			.expect("meters")
-			.len()
-			> 0
+			.is_empty()
 	);
 	// A streamed replacement invalidates raw row indices and column widths;
 	// explicit capture renders the complete replacement, not the old window.
@@ -3653,9 +3664,10 @@ mod find {
 	#[test]
 	fn a_match_deep_in_a_long_answer_is_marked_and_measured_where_it_is() {
 		let mut pane = Pane::new();
-		let mut text: String = (0..30)
-			.map(|i| format!("Paragraph {i} says nothing.\n\n"))
-			.collect();
+		let mut text = (0..30).fold(String::new(), |mut s, i| {
+			let _ = writeln!(s, "Paragraph {i} says nothing.\n");
+			s
+		});
 		text.push_str("The **needle** sits here, and another needle.");
 		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 			{"id": "a", "k": "md", "p": {"text": text}},

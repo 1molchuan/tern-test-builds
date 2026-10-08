@@ -93,8 +93,9 @@ pub const MAX_FRAMES_QUEUED: u8 = 3;
 /// Longest [`CursorSettings::glide`] (ms).
 pub const MAX_CURSOR_GLIDE: u16 = 240;
 
-/// The text cursor and where it applies (Settings › Appearance › Cursor):
-/// terminal panes, program composers (omp's) and file-block editors.
+/// The text cursor and where it applies (Settings › Appearance › Cursor).
+///
+/// Terminal panes, program composers (omp's) and file-block editors.
 /// Elsewhere carets stay plain. Its defaults keep every place's own caret.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -999,7 +1000,9 @@ impl Default for PasteSettings {
 }
 
 /// What a block runs: the login shell, or [`Settings::agent_command`]
-/// through it. [`Settings::new_blocks`] picks the kind new tabs and splits
+/// through it.
+///
+/// [`Settings::new_blocks`] picks the kind new tabs and splits
 /// open; New shell block and New agent block always open their own.
 /// Scenarios spell it by its word (`block agent`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]

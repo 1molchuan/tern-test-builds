@@ -541,9 +541,7 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
 
 /// The recorded previous handlers (none when unreadable).
 fn read_snapshot(path: &Path) -> Snapshot {
-	fs::read_to_string(path)
-		.map(|text| parse_snapshot(&text))
-		.unwrap_or_default()
+	fs::read_to_string(path).map_or_default(|text| parse_snapshot(&text))
 }
 
 /// Records the previous handlers (atomically: through a renamed temporary

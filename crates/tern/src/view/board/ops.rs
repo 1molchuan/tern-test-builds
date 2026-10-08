@@ -141,8 +141,7 @@ pub(super) fn slot_index(view: &BoardView, lane: usize, slot: usize, card: CardI
 	let shown: Vec<CardId> = view
 		.visible
 		.get(lane)
-		.map(|v| v.iter().copied().filter(|&c| c != card).collect())
-		.unwrap_or_default();
+		.map_or_default(|v| v.iter().copied().filter(|&c| c != card).collect());
 	let at = |c: &CardId| rest.iter().position(|r| r == c);
 	match shown.get(slot) {
 		Some(next) => at(next).unwrap_or(rest.len()),
@@ -297,8 +296,7 @@ fn step(app: &mut Tern, id: u64, delta: isize) {
 		view
 			.visible
 			.get(view.lane)
-			.map(|cards| cards.iter().map(|&c| (view.lane, c)).collect())
-			.unwrap_or_default()
+			.map_or_default(|cards| cards.iter().map(|&c| (view.lane, c)).collect())
 	};
 	if flat.is_empty() {
 		return;

@@ -1537,7 +1537,7 @@ impl<'a> Ssh<'a> {
 					)
 				})
 		};
-		let user = user.map(|u| format!("{u}@")).unwrap_or_default();
+		let user = user.map_or_default(|u| format!("{u}@"));
 		let by_id = format!("{user}{}", key.endpoint_id)
 			.parse::<HostSpec>()
 			.ok()

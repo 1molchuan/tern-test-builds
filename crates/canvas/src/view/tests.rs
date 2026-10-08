@@ -168,6 +168,27 @@ fn stylesheet_parses() {
 }
 
 #[test]
+fn a_scaled_ancestor_leaves_the_visible_page_area_unscaled() {
+	let mut app = App::new(boxed(), Options::default());
+	let body = app.ui.body();
+	app.ui.set_style(
+		body,
+		"margin:0;width:1000px;height:600px;position:relative;\
+		 transform:scale(0.25);transform-origin:0 0",
+	);
+	app.frame();
+	assert!(CanvasView::sync_view(&mut app, 1));
+	let surface = app.view().surface();
+	let [w, h] = app.ui.box_size(surface);
+	assert!(w > 500.0, "surface laid out unscaled");
+	let editor = app.view().editor();
+	let zoom = editor.camera().zoom;
+	let seen = editor.visible();
+	assert!((seen.w * zoom - f64::from(w)).abs() < 1e-3, "{seen:?}");
+	assert!((seen.h * zoom - f64::from(h)).abs() < 1e-3, "{seen:?}");
+}
+
+#[test]
 fn a_stroke_drawn_with_the_mouse_lands_and_is_reported() {
 	let mut app = App::new(Snapshot::default(), Options::default());
 	let hint = app.view().inner.hint;

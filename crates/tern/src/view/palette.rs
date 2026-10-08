@@ -685,9 +685,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 			let place = match tab.pip(id) {
 				Some(p) => format!(
 					"Picture in picture · over {}",
-					s.pane(p.owner)
-						.map(crate::session::Pane::label)
-						.unwrap_or_default()
+					s.pane(p.owner).map_or_default(crate::session::Pane::label)
 				),
 				None => s.place(pane).label,
 			};
@@ -859,10 +857,7 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			Command::FontUp | Command::FontDown | Command::FontReset => {
 				format!("{}px", s.settings.font_size)
 			},
-			Command::ShowPreviousTab => s
-				.previous_tab()
-				.map(|i| s.tab_title(&s.tabs[i]))
-				.unwrap_or_default(),
+			Command::ShowPreviousTab => s.previous_tab().map_or_default(|i| s.tab_title(&s.tabs[i])),
 			Command::StatusBar => String::from(if s.status_bar() { "On" } else { "Off" }),
 			Command::SecureKeyboardEntry => {
 				String::from(match (s.settings.secure_keyboard_entry, s.settings.auto_secure_input) {
@@ -874,8 +869,7 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			Command::SwitchHost => s
 				.host(s.current_host())
 				.filter(|h| s.named(h))
-				.map(|h| h.name.clone())
-				.unwrap_or_default(),
+				.map_or_default(|h| h.name.clone()),
 			Command::Tabs(tabs) if tabs == s.settings.tabs => String::from("Current"),
 			Command::InterfaceStyle => format!(
 				"{} · {} · {}",
@@ -886,9 +880,9 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Command::CheckForUpdates => super::update::this_build(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			Command::RestartToUpdate => super::update::pending(app)
-				.map(crate::update::Release::label)
-				.unwrap_or_default(),
+			Command::RestartToUpdate => {
+				super::update::pending(app).map_or_default(crate::update::Release::label)
+			},
 			_ => String::new(),
 		};
 		out.push(Item {
@@ -1011,12 +1005,10 @@ fn render(app: &mut Tern) {
 					.targets
 					.borrow()
 					.get(n)
-					.map(|t| t.0.path.to_string_lossy().into_owned())
-					.unwrap_or_default();
+					.map_or_default(|t| t.0.path.to_string_lossy().into_owned());
 				let score = file_score(&query, &path);
 				let marks = fuzzy(query.split(':').next().unwrap_or(&query), &item.label)
-					.map(|m| m.hits)
-					.unwrap_or_default();
+					.map_or_default(|m| m.hits);
 				return Some((item, marks, score, i));
 			}
 			// Git rows were ranked by their own source (keywords, sub
@@ -1029,8 +1021,7 @@ fn render(app: &mut Tern) {
 					.borrow()
 					.hits
 					.get(n)
-					.map(|h| (h.score, h.marks.clone()))
-					.unwrap_or_default();
+					.map_or_default(|h| (h.score, h.marks.clone()));
 				return Some((item, marks, score, i));
 			}
 			if let Some(m) = fuzzy(&query, &item.label) {
@@ -1439,8 +1430,7 @@ fn file_items(app: &Tern, query: &str) -> Vec<Item> {
 				label:  file.name().to_owned(),
 				sub:    rel
 					.rsplit_once('/')
-					.map(|(d, _)| format!("{d}/"))
-					.unwrap_or_default(),
+					.map_or_default(|(d, _)| format!("{d}/")),
 				keys:   Vec::new(),
 				danger: false,
 			};
@@ -1485,7 +1475,7 @@ fn path_items(app: &Tern, query: &str) -> Vec<Item> {
 	}
 	let file = FileRef { host, path: full };
 	let name = file.name().to_owned();
-	let at = line.map(|l| format!(":{l}")).unwrap_or_default();
+	let at = line.map_or_default(|l| format!(":{l}"));
 	set_targets(app, vec![(file, line, col)]);
 	[(false, format!("Open {name}{at}")), (true, format!("Open {name}{at} in a split"))]
 		.into_iter()

@@ -1,5 +1,7 @@
-//! Native menus, described once and built by each host: a window's menu
-//! bar ([`Host::set_menu`](crate::Host::set_menu)), context menus
+//! Native menus, described once and built by each host.
+//!
+//! They cover a window's menu bar ([`Host::set_menu`](crate::Host::set_menu)),
+//! context menus
 //! ([`Host::popup_menu`](crate::Host::popup_menu)), the Dock menu
 //! ([`Host::set_dock_menu`](crate::Host::set_dock_menu)) and tray icons
 //! ([`Host::set_tray`](crate::Host::set_tray)) — Electron's `Menu`,
@@ -577,8 +579,10 @@ pub struct Item {
 	pub icon:        Option<Image>,
 }
 
-/// Resolves `menu` for `target`: role labels and shortcuts filled in (`app`
-/// names the app in them), roles the target lacks dropped (and share rows on
+/// Resolves `menu` for `target`.
+///
+/// Role labels and shortcuts are filled in (`app` names the app in them),
+/// roles the target lacks dropped (and share rows on
 /// Linux, which has no share sheet), access-key marks stripped off Windows,
 /// separators trimmed and collapsed, and submenus left empty dropped (except
 /// Services and the macOS Help menu).

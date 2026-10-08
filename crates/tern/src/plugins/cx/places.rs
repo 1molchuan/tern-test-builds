@@ -39,7 +39,7 @@ fn page(mut values: impl Iterator<Item = Value>, caps: &Caps) -> Value {
 
 /// Session metadata independent of the visible tab, with native ids for direct
 /// tools.
-pub(crate) fn sessions(app: &Tern, caps: &Caps) -> Value {
+pub fn sessions(app: &Tern, caps: &Caps) -> Value {
 	page(
 		app.session.spaces.iter().map(|space| {
 			json!({
@@ -74,12 +74,12 @@ fn host_info(app: &Tern, host: &Host) -> Value {
 }
 
 /// Hosts as the direct inspection tool has always returned them.
-pub(crate) fn host_list(app: &Tern, caps: &Caps) -> Value {
+pub fn host_list(app: &Tern, caps: &Caps) -> Value {
 	page(app.session.hosts().iter().map(|host| host_info(app, host)), caps)
 }
 
 /// Runs the shared direct session operation without changing its result format.
-pub(crate) fn session(app: &mut Tern, args: &Value) -> Result<Value, String> {
+pub fn session(app: &mut Tern, args: &Value) -> Result<Value, String> {
 	let operation = args
 		.get("operation")
 		.and_then(Value::as_str)
@@ -203,13 +203,14 @@ impl UserData for SessionsCx<'_> {
 		});
 		methods.add_method("create", |lua, cx, opts: Option<Table>| {
 			let mut args = json!({ "operation": "create" });
-			let mut cwd = None;
-			if let Some(opts) = opts {
+			let cwd = if let Some(opts) = opts {
 				if let Some(name) = opts.get::<Option<String>>("name")? {
 					args["name"] = json!(name);
 				}
-				cwd = opts.get::<Option<String>>("cwd")?.map(PathBuf::from);
-			}
+				opts.get::<Option<String>>("cwd")?.map(PathBuf::from)
+			} else {
+				None
+			};
 			let mut app = borrow(&cx.app)?;
 			let id = change_session(&mut app, &args, cwd).map_err(mlua::Error::runtime)?;
 			lua_json::from_json(lua, &session_row(&app, id))
@@ -279,7 +280,7 @@ fn resolve_host(app: &Tern, value: LuaValue) -> mlua::Result<HostId> {
 }
 
 /// A host row with Lua-numbered membership and measured link latency.
-pub(crate) fn host_row(app: &Tern, id: HostId) -> Result<Value, String> {
+pub fn host_row(app: &Tern, id: HostId) -> Result<Value, String> {
 	let host = app.session.host(id).ok_or("host disconnected")?;
 	let mut row = host_info(app, host);
 	row["sessions"] = json!(

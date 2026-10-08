@@ -29,12 +29,12 @@ use crate::{
 	view::{Tern, commands::Command, file},
 };
 
-pub(crate) mod actions;
-pub(crate) mod agents;
+pub mod actions;
+pub mod agents;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod board;
 mod browser;
-pub(crate) mod canvas;
+pub mod canvas;
 mod carly;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod db;
@@ -43,15 +43,15 @@ mod docs;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod git;
 mod layout;
-pub(crate) mod layout_ext;
+pub mod layout_ext;
 mod notebook;
-pub(crate) mod places;
+pub mod places;
 #[cfg(not(target_os = "ios"))]
-pub(crate) mod procs;
+pub mod procs;
 mod read;
 mod screen;
 mod session;
-pub(crate) mod settings;
+pub mod settings;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod settle;
 mod workspace;
@@ -125,7 +125,7 @@ const LUA_SHIFT: u32 = 44;
 const LUA_NATIVE: u64 = (1 << LUA_SHIFT) - 1;
 
 /// One `cx.<name>` namespace and the Luau type `tern.d.luau` declares for it.
-pub(crate) struct Space {
+pub struct Space {
 	/// The field name (`cx.session`).
 	pub name: &'static str,
 	/// Its declared type (`SessionCx`), what Carly's `help` shows.
@@ -133,7 +133,7 @@ pub(crate) struct Space {
 }
 
 /// Every `cx` namespace, in `help` order.
-pub(crate) const SPACES: &[Space] = &[
+pub const SPACES: &[Space] = &[
 	Space { name: "session", luau: "SessionCx" },
 	Space { name: "sessions", luau: "SessionsCx" },
 	Space { name: "hosts", luau: "HostsCx" },
@@ -194,7 +194,7 @@ fn space<'scope, 'env>(
 
 /// Runs `f` with a fresh `cx` over `app`. The `cx` and its namespaces stop
 /// working when `f` returns.
-pub(crate) fn scoped<R>(
+pub fn scoped<R>(
 	lua: &Lua,
 	app: &mut Tern,
 	caller: &Caller,
@@ -217,19 +217,19 @@ pub(crate) fn scoped<R>(
 }
 
 /// The current scoped window, never a context saved by plugin code.
-pub(crate) fn current(lua: &Lua) -> mlua::Result<AnyUserData> {
+pub fn current(lua: &Lua) -> mlua::Result<AnyUserData> {
 	lua.named_registry_value::<Option<AnyUserData>>("tern.window.cx")?
 		.ok_or_else(|| mlua::Error::runtime("tern.carly: needs a scoped window callback"))
 }
 
 /// Pane or tab id `id` as a Lua number: exact in a double.
-pub(crate) fn lua_id(id: u64) -> i64 {
+pub fn lua_id(id: u64) -> i64 {
 	let id = (u64::from(hosts::host_of(id)) << LUA_SHIFT) | (hosts::native(id) & LUA_NATIVE);
 	i64::try_from(id).unwrap_or(i64::MAX)
 }
 
 /// The pane or tab id Lua number `n` names ([`lua_id`]'s inverse).
-pub(crate) fn app_id(n: i64) -> u64 {
+pub fn app_id(n: i64) -> u64 {
 	let n = n.cast_unsigned();
 	let host = hosts::HostId::try_from(n >> LUA_SHIFT).unwrap_or(hosts::LOCAL);
 	hosts::tagged(host, n & LUA_NATIVE)

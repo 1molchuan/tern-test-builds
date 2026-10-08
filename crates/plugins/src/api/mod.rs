@@ -137,7 +137,7 @@ pub(crate) fn finished(lua: &Lua, state: &State) -> Vec<(Instant, Ready)> {
 		match result {
 			Ok(t) => match callback {
 				Some((func, scope)) => {
-					ready.push((f.at, Ready { hook, scope, func, args: vec![Value::Table(t)] }))
+					ready.push((f.at, Ready { hook, scope, func, args: vec![Value::Table(t)] }));
 				},
 				None => awaitable::settle(lua, state, f.id, Ok(Value::Table(t))),
 			},

@@ -745,7 +745,7 @@ fn uniform_cells(rows: &[Vec<Glyph>], lines: &[&OutputLine], w: usize) -> Option
 		}
 		table.push(cells);
 	}
-	(widest + 1 == w || (w % 8 == 0 && widest + 8 >= w)).then_some(table)
+	(widest + 1 == w || (w.is_multiple_of(8) && widest + 8 >= w)).then_some(table)
 }
 
 /// The cells of `table` in listing order (`across` = row-major).

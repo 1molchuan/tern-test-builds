@@ -244,8 +244,7 @@ fn conformance_fixtures_match_the_reference_applier() {
 			let problems = run_fixture(path);
 			let name = path
 				.file_name()
-				.map(|n| n.to_string_lossy().into_owned())
-				.unwrap_or_default();
+				.map_or_default(|n| n.to_string_lossy().into_owned());
 			(!problems.is_empty()).then(|| format!("{name}:\n{}", problems.join("\n")))
 		})
 		.collect();
@@ -827,8 +826,8 @@ fn images_naming_unheld_blobs_read_the_blob_cache_or_report_them_once() {
 	// Taken in as from a `b` message: mirrors get it before the frame.
 	assert!(s.surfaces().blob(&first).is_some());
 	let ids = |blobs: Vec<crate::RelayedBlob>| blobs.into_iter().map(|b| b.id).collect::<Vec<_>>();
-	assert_eq!(ids(s.take_relayed_blobs()), [first.clone()]);
-	assert_eq!(s.take_missing_blobs(), [missing.clone()]);
+	assert_eq!(ids(s.take_relayed_blobs()), std::slice::from_ref(&first));
+	assert_eq!(s.take_missing_blobs(), std::slice::from_ref(&missing));
 	// `set` pointing an image elsewhere looks too; other nodes' props and
 	// an id reported before don't.
 	s.feed(&msg(
@@ -839,7 +838,7 @@ fn images_naming_unheld_blobs_read_the_blob_cache_or_report_them_once() {
 			["add", "c", "main", null, image("c", &missing)],
 		]}),
 	));
-	assert_eq!(ids(s.take_relayed_blobs()), [second.clone()]);
+	assert_eq!(ids(s.take_relayed_blobs()), std::slice::from_ref(&second));
 	assert!(s.surfaces().blob(&not_an_image).is_none());
 	assert!(s.take_missing_blobs().is_empty(), "reported once");
 
@@ -900,7 +899,7 @@ fn mirrors_ask_their_host_for_blobs_they_lack_and_store_what_comes() {
 	));
 	inbox.push(&image("a"));
 	mirror.pump();
-	assert_eq!(*asked.lock(), [id.clone()]);
+	assert_eq!(*asked.lock(), std::slice::from_ref(&id));
 	inbox.push(&image("b"));
 	mirror.pump();
 	assert_eq!(asked.lock().len(), 1, "asked once");

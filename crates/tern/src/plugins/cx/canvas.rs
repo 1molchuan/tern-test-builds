@@ -31,11 +31,26 @@ fn owner(caller: &Caller) -> &str {
 	}
 }
 
-fn change(lua: &Lua, spec: Table, caller: &Caller) -> mlua::Result<Change> {
+/// Fields `cx.canvas:open` accepts.
+const OPEN_FIELDS: &[&str] = &["title", "about", "view", "md", "dock", "how", "focus"];
+/// Fields `cx.canvas:set` accepts.
+const SET_FIELDS: &[&str] = &["title", "about", "view", "md", "dock", "set"];
+
+fn change(lua: &Lua, spec: Table, caller: &Caller, fields: &[&str]) -> mlua::Result<Change> {
 	let mut value: Value = lua.from_value(mlua::Value::Table(spec))?;
 	let object = value
 		.as_object_mut()
 		.ok_or_else(|| mlua::Error::runtime("canvas specification must be a table of fields"))?;
+	if let Some(key) = object
+		.keys()
+		.filter(|key| !fields.contains(&key.as_str()))
+		.min()
+	{
+		return Err(mlua::Error::runtime(format!(
+			"canvas change has no field `{key}` ({})",
+			fields.join(", ")
+		)));
+	}
 	object.insert(String::from("owner"), Value::String(owner(caller).to_owned()));
 	Change::from_value(&value).map_err(mlua::Error::runtime)
 }
@@ -45,7 +60,7 @@ impl UserData for CanvasCx<'_> {
 		methods.add_method("open", |lua, cx, spec: Table| {
 			let focus = spec.get::<Option<bool>>("focus")?.unwrap_or(true);
 			let how = spec.get::<Option<String>>("how")?;
-			let update = change(lua, spec, &cx.caller)?;
+			let update = change(lua, spec, &cx.caller, OPEN_FIELDS)?;
 			let envelope = canvas::envelope(&update);
 			Canvas::default()
 				.apply(update)
@@ -72,16 +87,25 @@ impl UserData for CanvasCx<'_> {
 		});
 		methods.add_method("set", |lua, cx, (pane, spec): (i64, Table)| {
 			let pane = app_id(pane);
-			let mut update = change(lua, spec, &cx.caller)?;
+			if spec.is_empty() {
+				return Err(mlua::Error::runtime(
+					"canvas change is empty: give title, about, view, md, dock or set",
+				));
+			}
+			let mut update = change(lua, spec, &cx.caller, SET_FIELDS)?;
 			let mut app = borrow(&cx.app)?;
-			let mut current =
-				get(&app.session, pane).ok_or_else(|| mlua::Error::runtime("pane is not a canvas"))?;
-			if !matches!(cx.caller.as_ref(), Caller::Carly { .. }) {
-				if current.owner != owner(&cx.caller) {
-					return Err(mlua::Error::runtime("only the canvas owner may set it"));
-				}
-			} else {
-				update.owner = current.owner.clone();
+			let mut current = get(&app.session, pane).ok_or_else(|| {
+				let whiteboard = app.session.pane(pane).and_then(|p| p.canvas()).is_some();
+				mlua::Error::runtime(if whiteboard {
+					"pane is a whiteboard (canvas block): edit it with cx.whiteboard"
+				} else {
+					"pane is not a canvas"
+				})
+			})?;
+			if matches!(cx.caller.as_ref(), Caller::Carly { .. }) {
+				update.owner.clone_from(&current.owner);
+			} else if current.owner != owner(&cx.caller) {
+				return Err(mlua::Error::runtime("only the canvas owner may set it"));
 			}
 			current
 				.apply(update.clone())
@@ -130,12 +154,12 @@ fn info(lua: &Lua, pane: u64, c: Canvas, content: Content) -> mlua::Result<Table
 }
 
 /// Reconstructs a canvas from this window's replica and queued changes.
-pub(crate) fn get(session: &Session, pane: u64) -> Option<Canvas> {
+pub fn get(session: &Session, pane: u64) -> Option<Canvas> {
 	read(session, pane, Content::Full)
 }
 
 /// Reads canvas metadata without copying its rendered content.
-pub(crate) fn metadata(session: &Session, pane: u64) -> Option<Canvas> {
+pub fn metadata(session: &Session, pane: u64) -> Option<Canvas> {
 	read(session, pane, Content::Metadata)
 }
 
@@ -159,14 +183,12 @@ fn read(session: &Session, pane: u64, content: Content) -> Option<Canvas> {
 				.children()
 				.get(1)
 				.and_then(|id| doc.subtree_wire(id))
-				.map(node)
-				.unwrap_or(Value::Null);
+				.map_or(Value::Null, node);
 			value["dock"] = doc
 				.get("dock")
 				.and_then(|n| n.children().first())
 				.and_then(|id| doc.subtree_wire(id))
-				.map(node)
-				.unwrap_or(Value::Null);
+				.map_or(Value::Null, node);
 		}
 		Canvas::from_state(&value).ok()
 	});
@@ -221,6 +243,33 @@ fn list(session: &Session) -> Vec<(u64, Canvas)> {
 		.iter()
 		.filter_map(|p| metadata(session, p.id).map(|c| (p.id, c)))
 		.collect()
+}
+
+/// Registers native and Ready host block discovery on the session context.
+pub(super) fn session_methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &mut M) {
+	methods.add_method("block_types", |lua, cx, ()| {
+		let app = borrow(&cx.app)?;
+		let out = lua.create_table()?;
+		let host_id = app.session.current_host();
+		if app
+			.session
+			.plugin_pane(host_id, CANVAS, Vec::new())
+			.is_some()
+		{
+			out.push(lua.to_value(&json!({
+				"kind": CANVAS, "title": "Canvas", "icon": "sparkle", "palette": false,
+			}))?)?;
+		}
+		if let Some(host) = app.session.host(app.session.current_host()) {
+			for entry in host.catalog.ready() {
+				for block in &entry.blocks {
+					out.push(lua.to_value(&json!({"kind": format!("{}.{}", entry.id, block.id),
+						"title": block.title, "icon": block.icon, "palette": block.palette}))?)?;
+				}
+			}
+		}
+		Ok(out)
+	});
 }
 
 #[cfg(test)]
@@ -303,6 +352,32 @@ mod tests {
 			.exec()
 		})
 		.expect("Carly canvases");
+	}
+
+	#[test]
+	fn canvas_methods_reject_unknown_and_empty_changes() {
+		let s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+		let mut app = crate::view::Tern::new(s);
+		let lua = Lua::new();
+		let caller = Caller::Carly {
+			origin: stencil_carly::Origin::Task(stencil_carly::schedule::TaskId(0)),
+			turn:   1,
+		};
+		super::super::scoped(&lua, &mut app, &caller, |cx| {
+			lua.globals().set("cx", cx)?;
+			lua.load(
+				"
+				local pane = assert(cx.canvas:open({title='Checked'}))
+				local ok, err = pcall(function() cx.canvas:set(pane, {bogus = 1}) end)
+				assert(not ok and tostring(err):find('bogus'), tostring(err))
+				assert(not pcall(function() cx.canvas:set(pane, {}) end))
+				cx.canvas:set(pane, {title = 'x'})
+				assert(not pcall(function() cx.canvas:open({title = 'T', bogus = true}) end))
+			",
+			)
+			.exec()
+		})
+		.expect("canvas validation");
 	}
 
 	/// Runs Carly's `lua` tool with `code` to its answer.
@@ -410,31 +485,4 @@ mod tests {
 		let s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
 		assert!(get(&s, s.focus_id().unwrap()).is_none());
 	}
-}
-
-/// Registers native and Ready host block discovery on the session context.
-pub(super) fn session_methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &mut M) {
-	methods.add_method("block_types", |lua, cx, ()| {
-		let app = borrow(&cx.app)?;
-		let out = lua.create_table()?;
-		let host_id = app.session.current_host();
-		if app
-			.session
-			.plugin_pane(host_id, CANVAS, Vec::new())
-			.is_some()
-		{
-			out.push(lua.to_value(&json!({
-				"kind": CANVAS, "title": "Canvas", "icon": "sparkle", "palette": false,
-			}))?)?;
-		}
-		if let Some(host) = app.session.host(app.session.current_host()) {
-			for entry in host.catalog.ready() {
-				for block in &entry.blocks {
-					out.push(lua.to_value(&json!({"kind": format!("{}.{}", entry.id, block.id),
-						"title": block.title, "icon": block.icon, "palette": block.palette}))?)?;
-				}
-			}
-		}
-		Ok(out)
-	});
 }

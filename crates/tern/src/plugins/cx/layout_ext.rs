@@ -4,7 +4,7 @@ use mlua::{Lua, Table, UserData, UserDataMethods, Value};
 
 use super::{Caller, LayoutCx, SessionCx, app_id, borrow, layout::dir, lua_id};
 /// Restores the session's visible focus and private focus-event bookkeeping.
-pub(crate) use crate::session::Shown;
+pub use crate::session::Shown;
 use crate::{
 	layout::{Corner, Place},
 	session::{
@@ -14,7 +14,7 @@ use crate::{
 };
 
 /// Groups arrangement edits from one Carly turn into a single Undo snapshot.
-pub(crate) fn begin(app: &mut Tern, caller: &Caller) {
+pub fn begin(app: &mut Tern, caller: &Caller) {
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	if let Caller::Carly { origin, turn } = caller
 		&& app
@@ -303,7 +303,7 @@ pub(super) fn session_methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &m
 }
 
 /// Parses the tab menu's color labels.
-pub(crate) fn parse_color(name: &str) -> Result<TabColor, String> {
+pub fn parse_color(name: &str) -> Result<TabColor, String> {
 	TabColor::ALL
 		.into_iter()
 		.find(|c| c.key() == name)
@@ -320,8 +320,8 @@ fn parse_corner(name: &str) -> mlua::Result<Corner> {
 	}
 }
 
-/// The plugin API's compact PiP corner key.
-pub(crate) const fn corner_name(corner: Corner) -> &'static str {
+/// The plugin API's compact `PiP` corner key.
+pub const fn corner_name(corner: Corner) -> &'static str {
 	match corner {
 		Corner::TopLeft => "tl",
 		Corner::TopRight => "tr",
@@ -423,7 +423,7 @@ fn arrange_spec(s: &Session, table: &Table) -> mlua::Result<Arrange> {
 }
 
 /// Parses a declarative group's layout name.
-pub(crate) fn grouping(name: &str) -> Result<Grouping, String> {
+pub fn grouping(name: &str) -> Result<Grouping, String> {
 	match name {
 		"columns" => Ok(Grouping::Columns),
 		"rows" => Ok(Grouping::Rows),
@@ -449,7 +449,7 @@ mod tests {
 		Tern::new(s)
 	}
 
-	fn carly() -> Caller {
+	const fn carly() -> Caller {
 		Caller::Carly {
 			origin: stencil_carly::Origin::Task(stencil_carly::schedule::TaskId(0)),
 			turn:   17,

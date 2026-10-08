@@ -501,33 +501,30 @@ impl CellView {
 			ui.remove_class(root, "h-collapsed");
 		}
 		if was.is_none_or(|w| w.input != shown.input) {
-			match &shown.input {
-				Some((prompt, password)) => {
-					ui.add_class(self.stdin, "on");
-					ui.set_text(self.stdin_prompt, prompt);
-					ui.set_attr(self.stdin_field, "type", if *password { "password" } else { "text" });
-					ui.set_attr(
-						self.stdin_field,
-						"aria-label",
-						if prompt.trim().is_empty() {
-							String::from("Input")
-						} else {
-							prompt.trim().to_owned()
-						},
-					);
-					ui.set_input_value(self.stdin_field, "");
-					ui.focus(self.stdin_field);
-				},
-				None => {
-					// Answered (or the run ended): focus leaves the hidden
-					// field for the cell list (command mode).
-					if ui.focused() == Some(self.stdin_field)
-						&& let Some(list) = ui.closest(self.root, ".nb-scroll")
-					{
-						ui.focus(list);
-					}
-					ui.remove_class(self.stdin, "on");
-				},
+			if let Some((prompt, password)) = &shown.input {
+				ui.add_class(self.stdin, "on");
+				ui.set_text(self.stdin_prompt, prompt);
+				ui.set_attr(self.stdin_field, "type", if *password { "password" } else { "text" });
+				ui.set_attr(
+					self.stdin_field,
+					"aria-label",
+					if prompt.trim().is_empty() {
+						String::from("Input")
+					} else {
+						prompt.trim().to_owned()
+					},
+				);
+				ui.set_input_value(self.stdin_field, "");
+				ui.focus(self.stdin_field);
+			} else {
+				// Answered (or the run ended): focus leaves the hidden
+				// field for the cell list (command mode).
+				if ui.focused() == Some(self.stdin_field)
+					&& let Some(list) = ui.closest(self.root, ".nb-scroll")
+				{
+					ui.focus(list);
+				}
+				ui.remove_class(self.stdin, "on");
 			}
 		}
 		ui.toggle_class(self.outs, "on", cell.kind == CellKind::Code);

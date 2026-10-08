@@ -227,8 +227,7 @@ pub(super) fn poll(app: &mut Tern) {
 		.run
 		.as_ref()
 		.and_then(|r| r.setup.as_ref())
-		.map(Setup::poll)
-		.unwrap_or_default();
+		.map_or_default(Setup::poll);
 	if !events.is_empty() {
 		apply(app, events);
 	}

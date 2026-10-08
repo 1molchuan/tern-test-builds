@@ -286,10 +286,7 @@ mod tests {
 			let (y, w) = p.eval(-140.0, 281.0, t);
 			x.abs().max(y.abs()) >= 1.0 || v.abs().max(w.abs()) >= 30.0
 		};
-		let last_moving = (0..240)
-			.map(|i| f64::from(i) / 240.0)
-			.filter(|&t| moving(t))
-			.next_back();
+		let last_moving = (0..240).map(|i| f64::from(i) / 240.0).rfind(|&t| moving(t));
 		assert!(last_moving.is_some_and(|t| t <= 0.48), "{last_moving:?}");
 	}
 

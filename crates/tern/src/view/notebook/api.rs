@@ -72,13 +72,13 @@ fn cell(cell: &Cell) -> Value {
 }
 
 /// Every cell in document order, with stable ids, source and complete outputs.
-pub(crate) fn cells(app: &Tern, id: u64) -> Result<Value, String> {
+pub fn cells(app: &Tern, id: u64) -> Result<Value, String> {
 	Ok(Value::Array(model(app, id)?.cells.iter().map(cell).collect()))
 }
 
 /// Inserts a cell after `after`, or appends it when `after` is absent.
 /// `after = 0` inserts before the first cell. The edit is undoable.
-pub(crate) fn add(
+pub fn add(
 	app: &mut Tern,
 	id: u64,
 	kind: CellKind,
@@ -104,7 +104,7 @@ pub(crate) fn add(
 }
 
 /// Replaces a cell's source as an undoable operation, retaining its outputs.
-pub(crate) fn edit(app: &mut Tern, id: u64, key: u32, source: &str) -> Result<(), String> {
+pub fn edit(app: &mut Tern, id: u64, key: u32, source: &str) -> Result<(), String> {
 	let model = model_mut(app, id)?;
 	let index = model
 		.index(key)
@@ -118,19 +118,14 @@ pub(crate) fn edit(app: &mut Tern, id: u64, key: u32, source: &str) -> Result<()
 }
 
 /// The kernel's current state, interpreter, input request and failure details.
-pub(crate) fn status(app: &Tern, id: u64) -> Result<Value, String> {
+pub fn status(app: &Tern, id: u64) -> Result<Value, String> {
 	Ok(view(app, id)?.kernel.state())
 }
 
 /// Runs one cell or all cells, completing with their full output snapshots.
 /// Kernel startup and execution happen on workers; the window only polls
 /// events.
-pub(crate) fn run(
-	lua: &Lua,
-	app: &mut Tern,
-	id: u64,
-	key: Option<u32>,
-) -> mlua::Result<AnyUserData> {
+pub fn run(lua: &Lua, app: &mut Tern, id: u64, key: Option<u32>) -> mlua::Result<AnyUserData> {
 	let model = model(app, id).map_err(mlua::Error::runtime)?;
 	let keys: Vec<u32> = match key {
 		Some(key) if model.get(key).is_some() => vec![key],
@@ -187,6 +182,37 @@ pub(crate) fn run(
 				.map(cell)
 				.collect();
 			Some(Ok(Value::Array(cells)))
+		}),
+	)
+}
+
+/// Restarts without a confirmation sheet, completing once the new kernel is
+/// idle.
+pub fn restart(lua: &Lua, app: &mut Tern, id: u64) -> mlua::Result<AnyUserData> {
+	view(app, id).map_err(mlua::Error::runtime)?;
+	kernel::restart(app, id, kernel::After::Nothing);
+	let epoch = view(app, id).map_err(mlua::Error::runtime)?.kernel.epoch;
+	pending::hold(
+		lua,
+		app,
+		"notebook restart",
+		None,
+		Box::new(move |app, _| {
+			let view = match view(app, id) {
+				Ok(view) => view,
+				Err(message) => return Some(Err(message)),
+			};
+			if let Some(message) = &view.kernel.dead {
+				return Some(Err(message.clone()));
+			}
+			if view.kernel.epoch != epoch {
+				return Some(Err(String::from("kernel stopped or restarted again")));
+			}
+			match view.kernel.chip().0 {
+				kernel::Chip::Idle => Some(Ok(view.kernel.state())),
+				kernel::Chip::Dead => Some(Err(String::from("kernel died during restart"))),
+				_ => None,
+			}
 		}),
 	)
 }
@@ -257,35 +283,4 @@ mod tests {
 		assert_ne!(runner.epoch, before);
 		assert!(!runner.started());
 	}
-}
-
-/// Restarts without a confirmation sheet, completing once the new kernel is
-/// idle.
-pub(crate) fn restart(lua: &Lua, app: &mut Tern, id: u64) -> mlua::Result<AnyUserData> {
-	view(app, id).map_err(mlua::Error::runtime)?;
-	kernel::restart(app, id, kernel::After::Nothing);
-	let epoch = view(app, id).map_err(mlua::Error::runtime)?.kernel.epoch;
-	pending::hold(
-		lua,
-		app,
-		"notebook restart",
-		None,
-		Box::new(move |app, _| {
-			let view = match view(app, id) {
-				Ok(view) => view,
-				Err(message) => return Some(Err(message)),
-			};
-			if let Some(message) = &view.kernel.dead {
-				return Some(Err(message.clone()));
-			}
-			if view.kernel.epoch != epoch {
-				return Some(Err(String::from("kernel stopped or restarted again")));
-			}
-			match view.kernel.chip().0 {
-				kernel::Chip::Idle => Some(Ok(view.kernel.state())),
-				kernel::Chip::Dead => Some(Err(String::from("kernel died during restart"))),
-				_ => None,
-			}
-		}),
-	)
 }

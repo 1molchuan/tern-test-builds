@@ -957,10 +957,11 @@ pub struct Selection {
 	pub focus:  TextPos,
 }
 
-/// A selection an element draws in content it paints itself (a painted
-/// terminal's cells), standing in for the document selection while it
-/// holds ([`Document::claim_selection`]): [`selection_text`] and
-/// [`selection_rects`] read it, so copying takes it, and the next document
+/// A selection an element draws in content it paints itself.
+///
+/// Such a selection (a painted terminal's cells) stands in for the document
+/// selection while it holds ([`Document::claim_selection`]): [`selection_text`]
+/// and [`selection_rects`] read it, so copying takes it, and the next document
 /// selection or [`Document::clear_selection`] releases it.
 pub trait PaintedSelection {
 	/// The selected text, as copying takes it (empty: nothing selected).

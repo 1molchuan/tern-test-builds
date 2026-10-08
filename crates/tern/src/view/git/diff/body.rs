@@ -474,11 +474,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 		pick: open.mode == OpenMode::Diff
 			&& matches!(open.request.scope, Scope::Staged | Scope::Unstaged)
 			&& open.doc.as_ref().is_none_or(|d| d.patchable),
-		query: open
-			.search
-			.as_ref()
-			.map(|s| s.query.clone())
-			.unwrap_or_default(),
+		query: open.search.as_ref().map_or_default(|s| s.query.clone()),
 		wrap: (settings.diff_wrap && matches!(show, Show::Diff(_)))
 			.then(|| wrap_width(app.ui.client_size(n.scroll))),
 		one: (settings.diff_hunk_view && matches!(show, Show::Diff(_))).then_some(open.hunk),
@@ -846,9 +842,7 @@ fn state(app: &mut Tern, id: u64, show: &Show) {
 		return;
 	};
 	let origin = Origin::block(app, id);
-	let path = super::open(app, id)
-		.map(|o| o.request.path.clone())
-		.unwrap_or_default();
+	let path = super::open(app, id).map_or_default(|o| o.request.path.clone());
 	super::media::clear(app, id);
 	let ui = &mut app.ui;
 	ui.clear_children(n.state);
@@ -1095,7 +1089,7 @@ pub fn fill(app: &mut Tern, id: u64) {
 		let search = open.search.as_ref();
 		Marks {
 			picked: open.rows.iter().copied().collect(),
-			hits:   search.map(|s| s.hits.clone()).unwrap_or_default(),
+			hits:   search.map_or_default(|s| s.hits.clone()),
 			cur:    search.and_then(|s| s.hits.get(s.cur).copied()),
 			hunk:   open.hunk,
 		}
@@ -1124,7 +1118,7 @@ pub fn fill(app: &mut Tern, id: u64) {
 	for node in stale {
 		ui.remove(node);
 	}
-	let query = b.key.as_ref().map(|k| k.query.clone()).unwrap_or_default();
+	let query = b.key.as_ref().map_or_default(|k| k.query.clone());
 	for idx in first..last {
 		let key = slot_key(b, idx, &marks);
 		let at = b.slots.iter().position(|s| s.idx == idx);
@@ -1429,12 +1423,12 @@ fn unified_row(ui: &mut Ui<Tern>, b: &Body, slot: &mut Slot, row: usize, side: S
 	let old_no = if side == Side::New {
 		String::new()
 	} else {
-		r.old.as_ref().map(|l| l.no.to_string()).unwrap_or_default()
+		r.old.as_ref().map_or_default(|l| l.no.to_string())
 	};
 	let new_no = if side == Side::Old {
 		String::new()
 	} else {
-		r.new.as_ref().map(|l| l.no.to_string()).unwrap_or_default()
+		r.new.as_ref().map_or_default(|l| l.no.to_string())
 	};
 	let c = ui!(ui, node =>
 		<span class="kd-w">

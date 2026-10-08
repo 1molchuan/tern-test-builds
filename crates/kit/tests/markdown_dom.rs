@@ -257,11 +257,7 @@ fn from_dom(ui: &Ui<App>, id: NodeId, in_pre: bool) -> N {
 				.iter()
 				.filter_map(|(k, v)| v.text().map(|v| (k.text().to_string(), v.into_owned())))
 				.collect();
-			let style = node
-				.inline
-				.as_deref()
-				.map(|i| format!("{i:?}"))
-				.unwrap_or_default();
+			let style = node.inline.as_deref().map_or_default(|i| format!("{i:?}"));
 			N::element(name, classes, attrs, style, children, in_pre)
 		},
 	}
@@ -797,7 +793,10 @@ fn model_fences_draw_as_they_stream_and_show_an_empty_finish_as_code() {
 #[test]
 fn a_model_fence_shown_as_code_keeps_its_lines_deep_in_a_window() {
 	// No `end_header`: the PLY never parses.
-	let rows: String = (0..600).map(|i| format!("{i}.5 0 0\n")).collect();
+	let rows = (0..600).fold(String::new(), |mut s, i| {
+		writeln!(s, "{i}.5 0 0").unwrap();
+		s
+	});
 	let source = format!(
 		"```ply\nply\nformat ascii 1.0\nelement vertex 600\nproperty float x\nproperty float \
 		 y\nproperty float z\n\n{rows}```"
@@ -1004,12 +1003,16 @@ fn streaming_code_updates_context_and_discards_obsolete_highlights() {
 
 #[test]
 fn finite_markdown_windows_bound_cold_rows_and_reveal_source_matches() {
-	let list: String = (0..10_500).map(|i| format!("- item-{i:05}\n")).collect();
+	let list = (0..10_500).fold(String::new(), |mut s, i| {
+		writeln!(s, "- item-{i:05}").unwrap();
+		s
+	});
 	let table: String = format!(
 		"| Name | Value |\n|---|---|\n{}",
-		(0..10_500)
-			.map(|i| format!("| row-{i:05} | {i} |\n"))
-			.collect::<String>()
+		(0..10_500).fold(String::new(), |mut s, i| {
+			writeln!(s, "| row-{i:05} | {i} |").unwrap();
+			s
+		})
 	);
 	let code: String = format!(
 		"```text\n{}\n```",
@@ -1102,9 +1105,10 @@ fn finite_fence_source_rows_remain_exact_after_crlf_normalization() {
 fn finite_nested_markdown_lists_defer_invisible_leaf_content_and_reveal_tail() {
 	let source = format!(
 		"- outer\n{}",
-		(0..10_500)
-			.map(|i| format!("  - nested-{i:05} **strong** [link](https://example.com/{i})\n"))
-			.collect::<String>()
+		(0..10_500).fold(String::new(), |mut s, i| {
+			writeln!(s, "  - nested-{i:05} **strong** [link](https://example.com/{i})").unwrap();
+			s
+		})
 	);
 	let mut app = App { ui: Ui::new() };
 	stencil_kit::install(&mut app.ui);
@@ -1127,9 +1131,10 @@ fn finite_nested_markdown_lists_defer_invisible_leaf_content_and_reveal_tail() {
 fn finite_markdown_preserves_reference_links_and_task_positions() {
 	let source: String = format!(
 		"{}{}",
-		(0..10_500)
-			.map(|i| format!("- [ ] [task-{i:05}][target]\n"))
-			.collect::<String>(),
+		(0..10_500).fold(String::new(), |mut s, i| {
+			writeln!(s, "- [ ] [task-{i:05}][target]").unwrap();
+			s
+		}),
 		"\n[target]: https://example.com/full \"Resolved\"\n"
 	);
 	let mut app = App { ui: Ui::new() };
@@ -1171,7 +1176,10 @@ fn finite_markdown_preserves_reference_links_and_task_positions() {
 
 #[test]
 fn finite_markdown_reuses_measured_typography_without_full_row_mounting() {
-	let source: String = (0..10_500).map(|i| format!("- sized-{i:05}\n")).collect();
+	let source = (0..10_500).fold(String::new(), |mut s, i| {
+		writeln!(s, "- sized-{i:05}").unwrap();
+		s
+	});
 	let mut app = App { ui: Ui::new() };
 	stencil_kit::install(&mut app.ui);
 	app.ui.set_viewport(800.0, 600.0, 1.0);
@@ -1201,7 +1209,10 @@ fn finite_markdown_reuses_measured_typography_without_full_row_mounting() {
 
 #[test]
 fn finite_markdown_keeps_its_rows_when_measuring_moves_none_in_or_out() {
-	let source: String = (0..20).map(|i| format!("- item-{i:02}\n")).collect();
+	let source = (0..20).fold(String::new(), |mut s, i| {
+		writeln!(s, "- item-{i:02}").unwrap();
+		s
+	});
 	let mut app = App { ui: Ui::new() };
 	stencil_kit::install(&mut app.ui);
 	app.ui.set_viewport(800.0, 600.0, 1.0);
@@ -1336,9 +1347,10 @@ fn finite_markdown_does_not_mount_overscan_before_a_real_paint() {
 fn finite_streaming_fence_keeps_hidden_tail_and_full_copy_source() {
 	let source = format!(
 		"```text\n{}",
-		(0..10_500)
-			.map(|i| format!("stream-{i:05}\n"))
-			.collect::<String>()
+		(0..10_500).fold(String::new(), |mut s, i| {
+			writeln!(s, "stream-{i:05}").unwrap();
+			s
+		})
 	);
 	let mut app = App { ui: Ui::new() };
 	stencil_kit::install(&mut app.ui);

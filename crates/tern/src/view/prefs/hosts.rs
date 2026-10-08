@@ -310,8 +310,7 @@ fn known(app: &mut Tern) {
 	let path = known_path(app);
 	let entries = path
 		.as_ref()
-		.map(|p| KnownHosts::at(p).entries())
-		.unwrap_or_default();
+		.map_or_default(|p| KnownHosts::at(p).entries());
 	let ui = &mut app.ui;
 	let list = ui!(ui, sec => <div class="pf-list"/>).root;
 	if entries.is_empty() {

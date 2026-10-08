@@ -1,4 +1,5 @@
 //! World commands for file blocks (see `world`).
+//!
 //! Commands act on the focused file block, else the newest file block of
 //! the current tab. Opening commands wait until the file loaded and
 //! highlighted unless `nowait`; `file wait` and `file wait loaded` fail when

@@ -1226,8 +1226,7 @@ fn dropped<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			.unwrap_or_else(|| path.to_string_lossy().into_owned());
 		let name = path
 			.file_stem()
-			.map(|s| s.to_string_lossy().into_owned())
-			.unwrap_or_default();
+			.map_or_default(|s| s.to_string_lossy().into_owned());
 		let image = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
 			matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg")
 		});

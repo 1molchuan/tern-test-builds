@@ -471,8 +471,7 @@ impl Install {
 		let exe = self
 			.exe
 			.file_name()
-			.map(|n| n.to_string_lossy().into_owned())
-			.unwrap_or_default();
+			.map_or_default(|n| n.to_string_lossy().into_owned());
 		std::iter::once(exe)
 			.chain(SIDECARS.iter().map(|&n| n.to_owned()))
 			.collect()
@@ -618,8 +617,7 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 fn beside(path: &Path, what: &str, stamp: u64) -> PathBuf {
 	let name = path
 		.file_name()
-		.map(|n| n.to_string_lossy().into_owned())
-		.unwrap_or_default();
+		.map_or_default(|n| n.to_string_lossy().into_owned());
 	path.with_file_name(format!(".{name}.{what}-{stamp}"))
 }
 
@@ -1446,9 +1444,10 @@ pub fn superseded() -> bool {
 }
 
 /// Waits, up to [`PREDECESSOR_EXIT`], for the Tern that restarted into this
-/// process to exit, so it is done with its windows (their unsaved text
-/// journaled, their connections to the session daemon closing) before this
-/// one shows them.
+/// process to exit.
+///
+/// So it is done with its windows (their unsaved text journaled, their
+/// connections to the session daemon closing) before this one shows them.
 ///
 /// The key each window takes does not hang on it: that Tern names its
 /// windows' keys ([`restored_windows`]), which this one's windows take as
@@ -1642,7 +1641,7 @@ pub(crate) mod tests {
 	/// A package of `exe_text` for this platform: the archive's name and
 	/// bytes, and the installation it updates in `dir` (holding "old").
 	#[cfg(unix)]
-	pub(crate) fn package(tmp: &Path, exe_text: &str) -> (String, Vec<u8>, Install) {
+	pub fn package(tmp: &Path, exe_text: &str) -> (String, Vec<u8>, Install) {
 		use std::os::unix::fs::PermissionsExt as _;
 		let (pkg, dir) = (tmp.join("pkg"), tmp.join("installed"));
 		let tool = |program: &str, args: &[&str]| {
@@ -1682,7 +1681,7 @@ pub(crate) mod tests {
 	/// Serves `latest` (to `Bearer good` only) and the archive `bytes` at
 	/// `/files/<name>` on the loopback; counts the downloads.
 	#[cfg(unix)]
-	pub(crate) fn serve(
+	pub fn serve(
 		name: &str,
 		bytes: Vec<u8>,
 		sha256: &str,

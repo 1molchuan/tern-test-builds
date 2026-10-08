@@ -1115,11 +1115,7 @@ impl Daemon {
 
 	/// The window key of client `id` (empty when it is gone).
 	fn window_of(&self, id: u64) -> String {
-		self
-			.clients
-			.get(&id)
-			.map(|c| c.window.clone())
-			.unwrap_or_default()
+		self.clients.get(&id).map_or_default(|c| c.window.clone())
 	}
 
 	/// Pane `pane`'s pane-scoped `reply` to its window key's windows.
@@ -3080,13 +3076,12 @@ fn pane_ids(layout: &str) -> Vec<u64> {
 	value
 		.get("panes")
 		.and_then(serde_json::Value::as_array)
-		.map(|list| {
+		.map_or_default(|list| {
 			list
 				.iter()
 				.filter_map(|entry| entry.get("id")?.as_u64())
 				.collect()
 		})
-		.unwrap_or_default()
 }
 
 /// The first window's structure `layout` with `"windows"`: the keys of
@@ -3197,9 +3192,7 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 				heard.push(Event::TitleChanged { pane: id, title });
 			},
 			Term::CwdChanged { path, .. } => {
-				let cwd = path
-					.map(|p| p.to_string_lossy().into_owned())
-					.unwrap_or_default();
+				let cwd = path.map_or_default(|p| p.to_string_lossy().into_owned());
 				if !cwd.is_empty() {
 					hooks.push(Hook::Cwd(cwd.clone()));
 				}
@@ -4302,7 +4295,7 @@ mod tests {
 		// A new layout reaches the existing pane: its screen, the engine
 		// (which computes the time now) and every window.
 		let layout = Layout { left: vec![String::from("dir")], right: vec![String::from("time")] };
-		let mut config = lean.clone();
+		let mut config = lean;
 		config.parts.layout = Some(layout);
 		daemon.note(Note::Request(1, Request::PromptConfig(config.clone())));
 		assert_eq!(*daemon.panes[&pane].term.screen().prompt_config(), config);

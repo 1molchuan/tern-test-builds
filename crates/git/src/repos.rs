@@ -777,6 +777,38 @@ impl Repos {
 	}
 }
 
+/// The AI request for a patch the repository asked for: the selected
+/// commit's message plus its patch, or the staged patch.
+fn ai_task(repo: &RepoSession, scope: &Scope, patch: String) -> Option<AiTask> {
+	let ai = repo.ai.as_ref()?;
+	let message = |id: &str| {
+		repo.detail.as_ref().filter(|d| d.id == id).map_or_else(
+			|| {
+				let subject = repo
+					.snap
+					.commits
+					.iter()
+					.find(|c| c.id == id)
+					.map(|c| c.subject.clone());
+				(subject.unwrap_or_default(), String::new())
+			},
+			|d| (d.subject.clone(), d.body.clone()),
+		)
+	};
+	match (ai.task, scope) {
+		(AiAsk::Explain, Scope::Commit(id)) => {
+			let (subject, body) = message(id);
+			Some(AiTask::Explain { subject, body, patch })
+		},
+		(AiAsk::Recompose, Scope::Commit(id)) => {
+			let (subject, body) = message(id);
+			Some(AiTask::Recompose { subject, body, patch })
+		},
+		(AiAsk::Compose, Scope::Staged) => Some(AiTask::Compose { patch }),
+		_ => None,
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use std::{
@@ -980,37 +1012,5 @@ mod tests {
 		repos.set_link(3, Err(String::from("the host's Tern is too old")));
 		assert!(repos.get(&found).is_none(), "the link's repositories close with it");
 		assert_eq!(repos.open(&there), Opening::Failed(String::from("the host's Tern is too old")));
-	}
-}
-
-/// The AI request for a patch the repository asked for: the selected
-/// commit's message plus its patch, or the staged patch.
-fn ai_task(repo: &RepoSession, scope: &Scope, patch: String) -> Option<AiTask> {
-	let ai = repo.ai.as_ref()?;
-	let message = |id: &str| {
-		repo.detail.as_ref().filter(|d| d.id == id).map_or_else(
-			|| {
-				let subject = repo
-					.snap
-					.commits
-					.iter()
-					.find(|c| c.id == id)
-					.map(|c| c.subject.clone());
-				(subject.unwrap_or_default(), String::new())
-			},
-			|d| (d.subject.clone(), d.body.clone()),
-		)
-	};
-	match (ai.task, scope) {
-		(AiAsk::Explain, Scope::Commit(id)) => {
-			let (subject, body) = message(id);
-			Some(AiTask::Explain { subject, body, patch })
-		},
-		(AiAsk::Recompose, Scope::Commit(id)) => {
-			let (subject, body) = message(id);
-			Some(AiTask::Recompose { subject, body, patch })
-		},
-		(AiAsk::Compose, Scope::Staged) => Some(AiTask::Compose { patch }),
-		_ => None,
 	}
 }

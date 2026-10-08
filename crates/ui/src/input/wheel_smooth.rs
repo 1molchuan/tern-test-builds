@@ -86,10 +86,13 @@ pub(super) fn push(
 		for axis in 0..2 {
 			let d = remaining[axis];
 			if sc.user[axis] && d != 0.0 {
-				let base = index.map_or(f64::from(old[axis]), |i| {
-					let anim = &doc.input.wheels[i];
-					anim.axes[axis].target(anim.position[axis], f64::from(sc.max[axis]))
-				});
+				let base = index.map_or_else(
+					|| f64::from(old[axis]),
+					|i| {
+						let anim = &doc.input.wheels[i];
+						anim.axes[axis].target(anim.position[axis], f64::from(sc.max[axis]))
+					},
+				);
 				let next = (base + d).clamp(0.0, f64::from(sc.max[axis]));
 				let taken = next - base;
 				if taken != 0.0 {

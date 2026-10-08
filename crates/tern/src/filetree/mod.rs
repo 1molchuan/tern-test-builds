@@ -474,10 +474,11 @@ pub const fn view_of(settings: &crate::settings::FileTreeSettings) -> View {
 	View { hidden: settings.hidden, ignored: settings.ignored, compact: settings.compact }
 }
 
-/// Tern's own background-written folders (logs, state, cache) for
-/// [`stencil_files::worker::Config::quiet`]: a Files pane on a git checkout
-/// holding them (a dotfiles repo at home) runs no `git status` per log line
-/// or autosave.
+/// Tern's own background-written folders (logs, state, cache).
+///
+/// For [`stencil_files::worker::Config::quiet`]: a Files pane on a git
+/// checkout holding them (a dotfiles repo at home) runs no `git status` per
+/// log line or autosave.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn quiet_dirs() -> Vec<PathBuf> {
 	let mut dirs: Vec<PathBuf> = [
@@ -787,9 +788,8 @@ pub fn poll(session: &mut Session) -> Option<Vec<Effect>> {
 			.find(|(h, _)| *h == host)
 			.map(|(_, b)| b);
 		// Opened delimits each root's results, including a warm replay.
-		let events: Vec<Event> = backend
-			.map(|b| std::iter::from_fn(|| b.try_recv()).collect())
-			.unwrap_or_default();
+		let events: Vec<Event> =
+			backend.map_or_default(|b| std::iter::from_fn(|| b.try_recv()).collect());
 		changed |= !events.is_empty();
 		if !events.is_empty() {
 			tracing::debug!(host, count = events.len(), "filetree event batch received");
@@ -1690,8 +1690,7 @@ mod tests {
 
 	#[test]
 	fn only_the_shown_roots_host_runs_periodic_work() {
-		let mut files = Files::default();
-		files.shown = true;
+		let mut files = Files { shown: true, ..Files::default() };
 		files
 			.roots
 			.push(Root::new(RootKey { host: LOCAL, path: PathBuf::from("/a") }));
@@ -1717,7 +1716,7 @@ mod tests {
 		assert!(files.accepts_stream(LOCAL));
 		files.roots.insert(0, Root::new(b.clone()));
 		assert!(!files.accepts_stream(LOCAL), "queued A results cannot update B");
-		files.stream_roots.insert(LOCAL, b.path.clone());
+		files.stream_roots.insert(LOCAL, b.path);
 		assert!(files.accepts_stream(LOCAL));
 		files.roots.swap(0, 1);
 		assert!(!files.accepts_stream(LOCAL), "queued B results cannot update A on rapid return");

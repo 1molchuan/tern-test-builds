@@ -849,6 +849,10 @@ impl ModelView {
 				LibraryState::Arrived(text) => {
 					if let Some(mesh) = self.mesh.as_mut() {
 						let mesh = Arc::make_mut(mesh);
+						#[expect(
+							clippy::needless_collect,
+							reason = "`apply_library` mutates `mesh`, which the filter reads"
+						)]
 						let undefined: Vec<usize> = (0..mesh.materials.len())
 							.filter(|&at| !mesh.materials[at].defined)
 							.collect();

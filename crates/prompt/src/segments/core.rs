@@ -337,15 +337,13 @@ fn shorten(base: &Path, parts: &[String], dirs: &[PathBuf]) -> Vec<String> {
 	let mut parent = base.to_path_buf();
 	let mut short = Vec::with_capacity(parts.len());
 	for part in parts {
-		let siblings: Vec<String> = std::fs::read_dir(&parent)
-			.map(|entries| {
-				entries
-					.flatten()
-					.filter(|e| e.path().is_dir())
-					.map(|e| e.file_name().to_string_lossy().into_owned())
-					.collect()
-			})
-			.unwrap_or_default();
+		let siblings: Vec<String> = std::fs::read_dir(&parent).map_or_default(|entries| {
+			entries
+				.flatten()
+				.filter(|e| e.path().is_dir())
+				.map(|e| e.file_name().to_string_lossy().into_owned())
+				.collect()
+		});
 		let chars: Vec<char> = part.chars().collect();
 		let lead = chars.iter().take_while(|&&c| c == '.').count();
 		let unique = (lead + 1..chars.len()).find_map(|k| {
@@ -577,8 +575,7 @@ fn remote_of(config: &str, branch: &str) -> Option<(String, String)> {
 	let url = urls
 		.into_iter()
 		.find(|(n, _)| *n == name)
-		.map(|(_, u)| u)
-		.unwrap_or_default();
+		.map_or_default(|(_, u)| u);
 	Some((name, url))
 }
 

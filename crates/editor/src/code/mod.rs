@@ -1289,7 +1289,7 @@ impl CodeView {
 	}
 
 	/// The number of display columns between tab stops.
-	pub fn tab_width(&self) -> u32 {
+	pub const fn tab_width(&self) -> u32 {
 		self.map.tab()
 	}
 

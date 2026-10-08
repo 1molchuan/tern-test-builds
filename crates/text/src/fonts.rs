@@ -505,7 +505,7 @@ type WeightCache = FxHashMap<(u16, bool), Result<(FaceId, bool), u64>>;
 
 /// A family entry matched to a face.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Resolved {
+pub struct Resolved {
 	/// The face.
 	pub face:      FaceId,
 	/// Whether its italic is synthesized.
@@ -725,7 +725,7 @@ impl FontSystem {
 
 	/// [`Self::face_for_char`] for consumers that draw glyphs from the face's
 	/// own tables (resvg in diagram rasterization and canvas PNG export). On
-	/// macOS a face whose glyphs CoreText alone can draw (PingFang's `hvgl`
+	/// macOS a face whose glyphs CoreText alone can draw (`PingFang`'s `hvgl`
 	/// outlines on recent macOS) gives way to the first face of CoreText's
 	/// cascade list that maps `ch` with outlines or glyph images, such as
 	/// Hiragino Sans for Chinese. `None` when no such face maps `ch`.
@@ -1347,7 +1347,7 @@ fn face_name_readings(name: &str) -> impl Iterator<Item = (&str, Option<f32>, bo
 /// family whose style words name weight `named`: the named face stands for
 /// normal (400) text and other weights keep their distance from it, but
 /// bold text never draws lighter than the bold asked for, so a Light face
-/// name's bold is Bold (300 heavier would be SemiBold).
+/// name's bold is Bold (300 heavier would be `SemiBold`).
 fn named_weight(named: f32, requested: f32) -> f32 {
 	let shifted = (named + requested - 400.0).clamp(1.0, 1000.0);
 	if requested >= 600.0 {

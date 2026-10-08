@@ -445,9 +445,7 @@ fn jj_log(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node
 			let date = words
 				.iter()
 				.position(|w| w.len() == 10 && w.as_bytes().get(4) == Some(&b'-'));
-			let time = date
-				.map(|d| words[d..(d + 2).min(words.len() - 1)].join(" "))
-				.unwrap_or_default();
+			let time = date.map_or_default(|d| words[d..(d + 2).min(words.len() - 1)].join(" "));
 			let marks_from = date.map_or(if root { 2 } else { 1 }, |d| (d + 2).min(words.len() - 1));
 			let marks: Vec<Span> = words
 				.get(marks_from..words.len().saturating_sub(1))

@@ -1186,8 +1186,7 @@ fn sync_grid(app: &mut Tern) {
 			let name = app
 				.session
 				.space_of(*space)
-				.map(|sp| sp.name.clone())
-				.unwrap_or_default();
+				.map_or_default(|sp| sp.name.clone());
 			let current = *space == app.session.space;
 			let count = tabs.len();
 			let blocks: usize = tabs.iter().map(|t| t.2.len()).sum();

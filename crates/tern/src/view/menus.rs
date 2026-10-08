@@ -187,8 +187,7 @@ fn open_pane_menu(app: &mut Tern, id: u64, press: Option<GridMenu>, x: f32, y: f
 	let target = app.session.settings.link_target;
 	let mut items = press
 		.as_ref()
-		.map(|p| spelling_items(app, id, p.x, p.y))
-		.unwrap_or_default();
+		.map_or_default(|p| spelling_items(app, id, p.x, p.y));
 	// A SQLite block: write, revert, undo, its areas and its database menu
 	// first.
 	#[cfg(not(target_arch = "wasm32"))]

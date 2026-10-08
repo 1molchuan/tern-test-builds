@@ -84,9 +84,8 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 			let name = args
 				.pop_front()
 				.ok_or_else(|| mlua::Error::runtime("missing export name"))?;
-			let (id, name) = match (id, name) {
-				(mlua::Value::String(id), mlua::Value::String(name)) => (id, name),
-				_ => return Err(mlua::Error::runtime("plugin id and export name must be strings")),
+			let (mlua::Value::String(id), mlua::Value::String(name)) = (id, name) else {
+				return Err(mlua::Error::runtime("plugin id and export name must be strings"));
 			};
 			let mut app = borrow(&cx.app)?;
 			let id = id.to_str()?;

@@ -1412,8 +1412,7 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &SqliteView, block: &SqliteBlock, shown:
 		Some(path) => {
 			let dir = path
 				.parent()
-				.map(|p| format!("{}/", crate::session::display_path(p)))
-				.unwrap_or_default();
+				.map_or_default(|p| format!("{}/", crate::session::display_path(p)));
 			(dir, block.name().to_owned(), path.to_string_lossy().into_owned())
 		},
 		None => (String::new(), String::from(MEMORY_TITLE), String::from(MEMORY_TITLE)),
@@ -1506,8 +1505,7 @@ fn sync_state(ui: &mut Ui<Tern>, view: &SqliteView, block: &SqliteBlock, phase: 
 			let path = block
 				.target
 				.path()
-				.map(|p| p.to_string_lossy().into_owned())
-				.unwrap_or_default();
+				.map_or_default(|p| p.to_string_lossy().into_owned());
 			ui!(ui, card =>
 				<div class="sq-card">
 					<span class="sq-ring"><i:database/></span>
@@ -1965,8 +1963,7 @@ pub fn ask_revert(app: &mut Tern, id: u64) {
 		.session
 		.pane(id)
 		.and_then(Pane::sqlite)
-		.map(|b| b.name().to_owned())
-		.unwrap_or_default();
+		.map_or_default(|b| b.name().to_owned());
 	let dialog = app.system.message_box(MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Revert changes?")),
@@ -2524,10 +2521,7 @@ fn open_recent_path(app: &mut Tern, path: &Path, read_only: bool) {
 
 /// `path`'s folder as a menu row says it (`~/data`).
 fn short_dir(path: &Path) -> String {
-	path
-		.parent()
-		.map(crate::session::display_path)
-		.unwrap_or_default()
+	path.parent().map_or_default(crate::session::display_path)
 }
 
 /// Open recent database: the recent list as a menu over the stage.

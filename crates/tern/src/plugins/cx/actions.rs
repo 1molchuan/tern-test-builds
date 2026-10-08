@@ -1,45 +1,5 @@
 //! Palette discovery and ordinary action dispatch shared with Carly.
 
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn actions_list_and_exact_labels_share_dispatch() {
-		let settings = crate::settings::Settings {
-			confirm_close: crate::settings::ConfirmClose::Never,
-			..Default::default()
-		};
-		let mut app = Tern::new(crate::session::Session::new(settings, std::env::temp_dir(), true));
-		let rows = list(&mut app, Some("new tab"));
-		assert!(rows.iter().any(|row| row["id"] == "new_tab"));
-		let row = list(&mut app, None)
-			.into_iter()
-			.find(|row| row["id"] == "new_tab")
-			.unwrap();
-		assert!(row["available"].is_boolean());
-		assert!(row["keys"].is_array());
-		let label = row["label"].as_str().unwrap();
-		assert_eq!(run(&mut app, label).unwrap(), format!("Ran {label}."));
-		assert!(
-			run(&mut app, "not_registered")
-				.unwrap_err()
-				.starts_with("Unknown action")
-		);
-		assert!(keys().is_object());
-	}
-
-	#[test]
-	fn actions_query_matches_all_words_without_matching_other_fields() {
-		let row = json!({"id": "new_tab", "label": "New Tab", "group": "Tern",
-			"icon": "secret"});
-		assert!(matches(&row, "new tern"));
-		assert!(matches(&row, ""));
-		assert!(!matches(&row, "new missing"));
-		assert!(!matches(&row, "secret"));
-	}
-}
-
 use mlua::{UserData, UserDataMethods};
 use serde_json::{Value, json};
 use stencil_plugins::api::json::from_json;
@@ -82,7 +42,7 @@ impl UserData for ActionsCx<'_> {
 const BLOCK: &str = "block:";
 
 /// Discovery retains unavailable rows and the direct tool's original fields.
-pub(crate) fn rows(app: &Tern) -> Vec<Value> {
+pub fn rows(app: &Tern) -> Vec<Value> {
 	let mut rows: Vec<_> = Command::ALL
 		.into_iter()
 		.map(|command| {
@@ -118,13 +78,13 @@ pub(crate) fn rows(app: &Tern) -> Vec<Value> {
 }
 
 /// Matches every whitespace-separated word against id, label and group.
-pub(crate) fn matches(row: &Value, query: &str) -> bool {
+pub fn matches(row: &Value, query: &str) -> bool {
 	let text = format!("{} {} {}", row["id"], row["label"], row["group"]).to_lowercase();
 	query.split_whitespace().all(|word| text.contains(word))
 }
 
 /// Lists palette actions with current availability and effective bindings.
-pub(crate) fn list(app: &mut Tern, query: Option<&str>) -> Vec<Value> {
+pub fn list(app: &mut Tern, query: Option<&str>) -> Vec<Value> {
 	let available = crate::plugins::palette_commands(app);
 	let map = keymap::current();
 	let query = query.unwrap_or("").to_lowercase();
@@ -164,18 +124,18 @@ fn keys() -> Value {
 }
 
 /// Keeps the shortcut's named keymap actions beside shared palette dispatch.
-pub(crate) fn shortcut(app: &mut Tern, name: &str) -> Result<(), String> {
+pub fn shortcut(app: &mut Tern, name: &str) -> Result<(), String> {
 	if !name.starts_with("plugin.")
 		&& Command::from_id(name).is_none()
 		&& name.parse::<keymap::Action>().is_ok()
 	{
-		return crate::view::keys::named(app, name).map_err(|error| error.to_string());
+		return crate::view::keys::named(app, name);
 	}
 	run(app, name).map(|_| ())
 }
 
 /// Runs an id or unique exact palette label through the ordinary handler.
-pub(crate) fn run(app: &mut Tern, action: &str) -> Result<String, String> {
+pub fn run(app: &mut Tern, action: &str) -> Result<String, String> {
 	let rows = rows(app);
 	let by_id = rows.iter().find(|row| row["id"].as_str() == Some(action));
 	let matching: Vec<_> = rows
@@ -223,7 +183,7 @@ pub(crate) fn run(app: &mut Tern, action: &str) -> Result<String, String> {
 }
 
 /// Runs a builtin using Carly's noninteractive close semantics.
-pub(crate) fn run_command(app: &mut Tern, id: &str) -> Result<String, String> {
+pub fn run_command(app: &mut Tern, id: &str) -> Result<String, String> {
 	if let Some(command) = Command::from_id(id) {
 		match command {
 			Command::ClosePane => {
@@ -246,4 +206,44 @@ pub(crate) fn run_command(app: &mut Tern, id: &str) -> Result<String, String> {
 		.map(|c| format!("{} ({})", c.id(), c.label()))
 		.collect();
 	Err(format!("Unknown command `{id}`. Commands: {}", ids.join(", ")))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn actions_list_and_exact_labels_share_dispatch() {
+		let settings = crate::settings::Settings {
+			confirm_close: crate::settings::ConfirmClose::Never,
+			..Default::default()
+		};
+		let mut app = Tern::new(crate::session::Session::new(settings, std::env::temp_dir(), true));
+		let rows = list(&mut app, Some("new tab"));
+		assert!(rows.iter().any(|row| row["id"] == "new_tab"));
+		let row = list(&mut app, None)
+			.into_iter()
+			.find(|row| row["id"] == "new_tab")
+			.unwrap();
+		assert!(row["available"].is_boolean());
+		assert!(row["keys"].is_array());
+		let label = row["label"].as_str().unwrap();
+		assert_eq!(run(&mut app, label).unwrap(), format!("Ran {label}."));
+		assert!(
+			run(&mut app, "not_registered")
+				.unwrap_err()
+				.starts_with("Unknown action")
+		);
+		assert!(keys().is_object());
+	}
+
+	#[test]
+	fn actions_query_matches_all_words_without_matching_other_fields() {
+		let row = json!({"id": "new_tab", "label": "New Tab", "group": "Tern",
+			"icon": "secret"});
+		assert!(matches(&row, "new tern"));
+		assert!(matches(&row, ""));
+		assert!(!matches(&row, "new missing"));
+		assert!(!matches(&row, "secret"));
+	}
 }

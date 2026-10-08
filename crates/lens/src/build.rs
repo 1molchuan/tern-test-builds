@@ -106,8 +106,10 @@ fn file_url(path: &Path, line: Option<u32>, col: Option<u32>) -> String {
 	url
 }
 
-/// The `file://` URL of the `/`-separated absolute path `bytes`, every byte
-/// outside the path-safe set percent-encoded. Windows paths (`windows`) take
+/// The `file://` URL of the `/`-separated absolute path `bytes`.
+///
+/// Every byte outside the path-safe set is percent-encoded. Windows paths
+/// (`windows`) take
 /// RFC 8089's forms: the drive path `C:/x` is `file:///C:/x` and the UNC path
 /// `//server/share` is `file://server/share`; an encoded `C%3A%5Cx` would name
 /// no path the link's opener can find.
@@ -618,8 +620,8 @@ fn diagnostic_card(d: &Diag, cwd: Option<&Path>, grouped: bool) -> Node {
 	let key = format!(
 		"{}:{}:{}:{}",
 		d.path.as_deref().unwrap_or_default(),
-		d.line.map(|l| l.to_string()).unwrap_or_default(),
-		d.col.map(|c| c.to_string()).unwrap_or_default(),
+		d.line.map_or_default(|l| l.to_string()),
+		d.col.map_or_default(|c| c.to_string()),
 		d.code.as_deref().unwrap_or_default(),
 	);
 	card(head, body).tone(tone).key(key)

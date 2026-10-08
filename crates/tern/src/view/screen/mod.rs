@@ -453,7 +453,7 @@ const fn hosts_here(app: &Tern, host: HostId) -> bool {
 /// displays and modes, and brings their chrome up to date.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("screen_sync").entered();
-	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
+	let visible = app.session.tab().map_or_default(|t| t.visible());
 	let ids: Vec<u64> = app.stage.screen_views_ref().map(|v| v.id).collect();
 	for id in ids {
 		let shown = visible.contains(&id);
@@ -1009,8 +1009,7 @@ fn failure_text(failure: &Failure, host: &str, os: Option<Os>, here: bool) -> (S
 			let mut chars = what.chars();
 			chars
 				.next()
-				.map(|c| c.to_uppercase().chain(chars).collect())
-				.unwrap_or_default()
+				.map_or_default(|c| c.to_uppercase().chain(chars).collect())
 		} else {
 			format!("On {host}, {what}")
 		}

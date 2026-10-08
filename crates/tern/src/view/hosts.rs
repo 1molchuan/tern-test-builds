@@ -326,9 +326,7 @@ pub fn sync(app: &mut Tern) {
 	let current = s.host(s.current_host()).filter(|h| !h.is_local());
 	let next = Shown(current.map(|h| (h.name.clone(), h.state.clone())));
 	if app.hosts.shown.as_ref() != Some(&next) {
-		let title = current
-			.map(|h| host_title(h, "Host details"))
-			.unwrap_or_default();
+		let title = current.map_or_default(|h| host_title(h, "Host details"));
 		let h = &app.hosts;
 		let (button, dot, nm) = (h.bar, h.bar_dot, h.bar_nm);
 		let ui = &mut app.ui;
@@ -337,8 +335,7 @@ pub fn sync(app: &mut Tern) {
 		let label = next
 			.0
 			.as_ref()
-			.map(|(name, _)| format!("Host {name}"))
-			.unwrap_or_default();
+			.map_or_default(|(name, _)| format!("Host {name}"));
 		ui.set_attr(button, "aria-label", label);
 		if let Some((name, state)) = &next.0 {
 			set_dot(ui, dot, state);
@@ -404,8 +401,7 @@ fn others(app: &Tern, host: HostId) -> Vec<Other> {
 				.identity
 				.hops
 				.first()
-				.map(|h| peer_name(&h.principal))
-				.unwrap_or_default(),
+				.map_or_default(|h| peer_name(&h.principal)),
 			kind:    match c.kind {
 				ClientKind::Window => "window",
 				ClientKind::Cli => "script",
@@ -1463,9 +1459,9 @@ fn dialog_key(app: &mut Tern, ev: &mut Event) {
 				return;
 			}
 			if verifying {
-				trust(app)
+				trust(app);
 			} else {
-				press_primary(app)
+				press_primary(app);
 			}
 		},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -1582,7 +1578,7 @@ fn sync_dialog(app: &mut Tern) {
 	if app.hosts.dialog.shown.as_ref() == Some(&next) {
 		return;
 	}
-	let name = host.map(|h| h.name.clone()).unwrap_or_default();
+	let name = host.map_or_default(|h| h.name.clone());
 	app.hosts.dialog.shown = Some(next.clone());
 	let d = &app.hosts.dialog;
 	let (address, verify, connect, error, vtitle, print) =

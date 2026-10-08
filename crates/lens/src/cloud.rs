@@ -1148,8 +1148,7 @@ fn log_table(entries: &[Entry]) -> Option<Node> {
 			cells.push(
 				e.level
 					.map(Level::badge)
-					.map(|(t, tone)| vec![span(t, &style(tone, "strong"))])
-					.unwrap_or_default(),
+					.map_or_default(|(t, tone)| vec![span(t, &style(tone, "strong"))]),
 			);
 			cells.push(vec![span(e.message.as_str(), "")]);
 			cells

@@ -30,7 +30,7 @@ pub(super) struct AgentsCx<'a> {
 
 /// Which sessions an agent inspection includes.
 #[derive(Clone, Copy)]
-pub(crate) struct AgentScope {
+pub struct AgentScope {
 	/// Includes other sessions as well as the current one.
 	pub all_sessions: bool,
 }
@@ -46,7 +46,7 @@ fn agents(session: &Session, scope: AgentScope) -> impl Iterator<Item = &Pane> {
 }
 
 /// The existing inspect pane record, shared without changing its fields.
-pub(crate) fn pane_info(app: &Tern, pane: &Pane) -> Json {
+pub fn pane_info(app: &Tern, pane: &Pane) -> Json {
 	let mut value = crate::view::read::info(app, pane);
 	value["host"] = json!(hosts::host_of(pane.id));
 	value["session"] = json!(app.session.pane_space(pane.id));
@@ -61,7 +61,7 @@ pub(crate) fn pane_info(app: &Tern, pane: &Pane) -> Json {
 
 /// The paged direct inspect agent result, with session scope independent of
 /// kind.
-pub(crate) fn inspect(app: &Tern, caps: &Caps, scope: AgentScope) -> Json {
+pub fn inspect(app: &Tern, caps: &Caps, scope: AgentScope) -> Json {
 	let mut values = agents(&app.session, scope).map(|pane| pane_info(app, pane));
 	let skipped = values
 		.by_ref()
@@ -74,7 +74,7 @@ pub(crate) fn inspect(app: &Tern, caps: &Caps, scope: AgentScope) -> Json {
 }
 
 /// A surface node's `role` prop (`omp.tool.edit`, …), empty without one.
-pub(crate) fn role(node: &Node) -> &str {
+pub fn role(node: &Node) -> &str {
 	node
 		.props()
 		.get("role")
@@ -83,7 +83,7 @@ pub(crate) fn role(node: &Node) -> &str {
 }
 
 /// The first shown node at or below `node` (depth first) that passes `test`.
-pub(crate) fn find<'a>(
+pub fn find<'a>(
 	doc: &'a Document,
 	node: &'a Node,
 	test: &impl Fn(&Node) -> bool,
@@ -98,7 +98,7 @@ pub(crate) fn find<'a>(
 }
 
 /// The `omp.session` chat surface of agent `pane`, live or ended.
-pub(crate) fn chat(pane: &Pane) -> Option<&Surface> {
+pub fn chat(pane: &Pane) -> Option<&Surface> {
 	pane
 		.term
 		.as_ref()
@@ -138,7 +138,7 @@ fn text(doc: &Document, node: &Node, out: &mut String) {
 
 /// The plain text of `node`'s subtree, without UI chrome, thinking and tool
 /// output.
-pub(crate) fn content(doc: &Document, node: &Node) -> String {
+pub fn content(doc: &Document, node: &Node) -> String {
 	let mut value = String::new();
 	text(doc, node, &mut value);
 	value.trim_end().to_owned()
@@ -235,7 +235,7 @@ fn last_message(pane: &Pane) -> Option<String> {
 
 /// Whether the agent's program is gone: [`state`]'s `exited`, without its
 /// walk of the chat for open prompts.
-fn exited(pane: &Pane) -> bool {
+const fn exited(pane: &Pane) -> bool {
 	pane.exited.is_some() || pane.error.is_some() || pane.ended.is_some()
 }
 
@@ -275,7 +275,7 @@ fn state(pane: &Pane) -> &'static str {
 
 /// The model agent `pane`'s chat shows (its composer's or status bar's
 /// model chip), as it reads there.
-pub(crate) fn model(pane: &Pane) -> Option<String> {
+pub fn model(pane: &Pane) -> Option<String> {
 	let doc = chat(pane)?.doc();
 	find(doc, doc.root(), &|node| {
 		role(node) == "omp.composer.model" || role(node) == "omp.status.model"
@@ -370,7 +370,7 @@ fn ready(pane: &Pane, prompt: &str) -> Result<Option<Delivery>, String> {
 }
 
 /// Delivers window-owned prompts once, independently of their launching VM.
-pub(crate) fn poll(session: &mut Session) -> bool {
+pub fn poll(session: &mut Session) -> bool {
 	let mut changed = false;
 	for pane in &mut session.panes {
 		if exited(pane) {
@@ -424,12 +424,11 @@ fn submit(app: &mut Tern, id: u64, prompt: &str) -> Result<(), String> {
 	if pane.agent_prompt.is_some() || pane.agent_pending {
 		return Err(String::from("agent already has a pending prompt"));
 	}
-	match ready(pane, prompt)? {
-		Some(delivery) => type_prompt(pane, prompt, delivery),
-		None => {
-			pane.agent_prompt = Some(prompt.to_owned());
-			pane.agent_pending = true;
-		},
+	if let Some(delivery) = ready(pane, prompt)? {
+		type_prompt(pane, prompt, delivery);
+	} else {
+		pane.agent_prompt = Some(prompt.to_owned());
+		pane.agent_pending = true;
 	}
 	Ok(())
 }
@@ -1037,7 +1036,7 @@ mod tests {
 			.expect("clock")
 			.as_nanos();
 		let dir =
-			Dir(std::env::temp_dir().join(format!("tern-agents-{}-{unique}", std::process::id(),)));
+			Dir(std::env::temp_dir().join(format!("tern-agents-{}-{unique}", std::process::id())));
 		std::fs::create_dir_all(&dir.0).expect("VM dir");
 		let vm = Vm::new(Setup {
 			context: Context::Window,

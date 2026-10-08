@@ -251,7 +251,7 @@ pub fn press(
 }
 
 /// What `press` does at a shell prompt (main screen, no command running):
-/// plain PageUp and PageDown page the scrollback, as in Terminal.app, since
+/// plain `PageUp` and `PageDown` page the scrollback, as in Terminal.app, since
 /// nothing is running that pages; a running program (a pager, fzf, a REPL)
 /// still gets them.
 pub fn at_prompt(press: Press) -> Press {

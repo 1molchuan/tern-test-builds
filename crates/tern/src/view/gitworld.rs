@@ -704,7 +704,7 @@ fn menu(app: &mut Tern, id: u64, origin: &Origin, kind: MenuKind) -> Result<(), 
 	let repo = git::repo(app, id).ok_or_else(not_open)?;
 	let snap = Rc::clone(&repo.snap);
 	let block = git::view(app, id).map(|v| v.regions.graph);
-	let area = block.map(|b| app.ui.rect(b)).unwrap_or_default();
+	let area = block.map_or_default(|b| app.ui.rect(b));
 	let (x, y) = (area.x + area.w * 0.4, area.y + area.h * 0.3);
 	match kind {
 		MenuKind::Commit => {

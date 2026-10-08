@@ -76,14 +76,14 @@ fn wanted(value: Option<&str>) -> bool {
 	value.is_some_and(|v| v.trim() == "1")
 }
 
-/// The project's name on the machine (`~/<name>`, the session's name): the
-/// checkout folder's name with every character outside `[A-Za-z0-9._-]`
+/// The project's name on the machine (`~/<name>`, the session's name).
+///
+/// The checkout folder's name with every character outside `[A-Za-z0-9._-]`
 /// replaced by `-`, at most 64 characters; `project` for an unnamed root.
 pub fn project_name(root: &Path) -> String {
 	let name: String = root
 		.file_name()
-		.map(|n| n.to_string_lossy().into_owned())
-		.unwrap_or_default()
+		.map_or_default(|n| n.to_string_lossy().into_owned())
 		.chars()
 		.map(|c| {
 			if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {

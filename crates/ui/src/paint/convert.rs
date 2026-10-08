@@ -347,6 +347,11 @@ pub fn accent(style: &ComputedStyle, alpha: f32) -> Rgba {
 		.with_alpha(alpha)
 }
 
+/// Rectangle helper from a layout `(x, y, w, h)` tuple.
+pub const fn rect4(r: (f32, f32, f32, f32)) -> gfx::Rect {
+	gfx::Rect::new(r.0, r.1, r.2, r.3)
+}
+
 #[cfg(test)]
 mod filter_tests {
 	use super::*;
@@ -412,9 +417,4 @@ mod filter_tests {
 		near(apply(&value, [1.0, 0.0, 0.0, 0.4]), [0.0, 0.426, 0.426, 0.4]);
 		assert!(css::interpolate(&parsed("invert(1)"), &parsed("sepia(1)"), 0.5).is_none());
 	}
-}
-
-/// Rectangle helper from a layout `(x, y, w, h)` tuple.
-pub const fn rect4(r: (f32, f32, f32, f32)) -> gfx::Rect {
-	gfx::Rect::new(r.0, r.1, r.2, r.3)
 }

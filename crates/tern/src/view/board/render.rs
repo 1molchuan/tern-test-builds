@@ -418,8 +418,7 @@ fn sync_bar(ui: &mut Ui<Tern>, view: &BoardView, block: &BoardBlock) {
 	let dir = block
 		.path
 		.parent()
-		.map(|p| format!("{}/", crate::session::display_path(p)))
-		.unwrap_or_default();
+		.map_or_default(|p| format!("{}/", crate::session::display_path(p)));
 	ui.set_text(bar.dir, &dir);
 	ui.set_text(bar.name, block.name());
 	ui.set_attr(bar.loc, "title", block.path.to_string_lossy().into_owned());
@@ -927,8 +926,7 @@ pub(super) fn places(app: &mut Tern, id: u64) -> Vec<(CardId, Rect)> {
 	let nodes: Vec<(CardId, NodeId)> = app
 		.stage
 		.board(id)
-		.map(|v| v.cards.iter().map(|(&c, n)| (c, n.root)).collect())
-		.unwrap_or_default();
+		.map_or_default(|v| v.cards.iter().map(|(&c, n)| (c, n.root)).collect());
 	nodes
 		.into_iter()
 		.map(|(c, n)| (c, app.ui.rect(n)))

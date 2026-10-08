@@ -774,7 +774,7 @@ mod tests {
 		assert!(some.vis.contains(&gap(31, 9, true, true)));
 		// The rest of the run merges both reveals into one: no gap is left.
 		assert!(reveal.expand(31..40, Expand::Up));
-		assert_eq!(reveal, Reveal(vec![11..60]));
+		assert_eq!(reveal, Reveal(std::iter::once(11..60).collect()));
 		assert!(reveal.hidden(middle).is_empty());
 		assert!(!reveal.add(12..20), "nothing new");
 	}

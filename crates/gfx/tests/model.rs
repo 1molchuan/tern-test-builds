@@ -37,7 +37,7 @@ fn material(diffuse: Rgba, opacity: f32) -> ModelMaterial {
 }
 
 /// `m` with `map` in `slot`.
-fn mapped(mut m: ModelMaterial, slot: ModelSlot, map: ModelMap) -> ModelMaterial {
+const fn mapped(mut m: ModelMaterial, slot: ModelSlot, map: ModelMap) -> ModelMaterial {
 	*m.map_mut(slot) = Some(map);
 	m
 }
@@ -553,14 +553,14 @@ fn unlit(diffuse: Rgba) -> ModelMaterial {
 }
 
 /// A map of texture 0 clamped at its edges.
-fn clamped() -> ModelMap {
+const fn clamped() -> ModelMap {
 	ModelMap { wrap: [ModelWrap::Clamp; 2], ..ModelMap::new(0) }
 }
 
 /// A quad over the render at depth `z` whose first texture coordinates run
 /// with the image: u right, v down (identity map transforms).
 fn image_quad(z: f32) -> Vec<ModelVertex> {
-	quad(z, |x, y| [(x + 1.0) / 2.0, (1.0 - y) / 2.0])
+	quad(z, |x, y| [f32::midpoint(x, 1.0), (1.0 - y) / 2.0])
 }
 
 /// Sum of a pixel's color channels.
@@ -568,7 +568,10 @@ fn brightness(p: Rgba8) -> u32 {
 	p.0[..3].iter().map(|&c| u32::from(c)).sum()
 }
 
-fn tri(verts: Vec<ModelVertex>, m: ModelMaterial) -> (Topology, Vec<ModelVertex>, ModelMaterial) {
+const fn tri(
+	verts: Vec<ModelVertex>,
+	m: ModelMaterial,
+) -> (Topology, Vec<ModelVertex>, ModelMaterial) {
 	(Topology::Triangles, verts, m)
 }
 
@@ -739,7 +742,7 @@ fn rougher_surfaces_spread_dimmer_highlights() {
 			.enumerate()
 			.max_by_key(|&(_, b)| b)
 			.unwrap_or_default();
-		let half = (line.iter().copied().min().unwrap_or(0) + hi) / 2;
+		let half = u32::midpoint(line.iter().copied().min().unwrap_or(0), hi);
 		let left = line[..peak].iter().rev().take_while(|&&b| b > half).count();
 		let right = line[peak..].iter().take_while(|&&b| b > half).count();
 		(left + right, hi)

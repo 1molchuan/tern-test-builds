@@ -81,7 +81,7 @@ pub enum GitError {
 	#[error(
 		"{} is not inside a git repository{}",
 		.path.display(),
-		.detail.as_ref().map(|d| format!(": {d}")).unwrap_or_default()
+		.detail.as_ref().map_or_default(|d| format!(": {d}"))
 	)]
 	NotRepo {
 		/// The directory looked up from.

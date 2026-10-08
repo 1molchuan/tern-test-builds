@@ -451,11 +451,7 @@ fn tree_drop(app: &mut Tern, ev: &mut Event) {
 		Some(s) => Source::Files(s.clone()),
 		None => Source::Outside,
 	};
-	let files = ev
-		.data
-		.as_ref()
-		.map(|d| d.files.clone())
-		.unwrap_or_default();
+	let files = ev.data.as_ref().map_or_default(|d| d.files.clone());
 	if matches!(src, Source::Outside) && files.is_empty() {
 		return;
 	}
@@ -650,8 +646,9 @@ fn pane_edge(app: &mut Tern, pane: u64, body: NodeId, ev: &Event) -> Option<Dir>
 		.flatten()
 }
 
-/// The text handing pane `pane`'s program `paths`, dropped or pasted:
-/// attachments for a TSP program such as omp ([`browse::attach_text`]),
+/// The text handing pane `pane`'s program `paths`, dropped or pasted.
+///
+/// Attachments for a TSP program such as omp ([`browse::attach_text`]),
 /// else the paths typed at its prompt, shell-quoted, a space after
 /// ([`browse::insert_text`]). `None` when the pane is gone.
 pub fn paths_text(app: &Tern, pane: u64, paths: &[PathBuf]) -> Option<String> {
@@ -781,13 +778,7 @@ fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
 	}
 	let (host, paths) = match &app.tree.drag.session {
 		Some(s) => (s.host, s.paths.clone()),
-		None => (
-			hosts::LOCAL,
-			ev.data
-				.as_ref()
-				.map(|d| d.files.clone())
-				.unwrap_or_default(),
-		),
+		None => (hosts::LOCAL, ev.data.as_ref().map_or_default(|d| d.files.clone())),
 	};
 	if let Some(dir) = pane_edge(app, pane, body, ev)
 		&& open_files(app, pane, Where::Split(pane, dir), dir, host, &paths)

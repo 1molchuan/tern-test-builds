@@ -121,20 +121,15 @@ impl Found {
 	/// Takes its marks off: the ring and the overlay; true when either was
 	/// shown.
 	fn unmark<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
-		let mut changed = false;
-		if let Some(el) = self.ringed.take()
-			&& ui.contains(el)
-		{
+		let ringed = self.ringed.take().filter(|&el| ui.contains(el));
+		if let Some(el) = ringed {
 			ui.remove_class(el, "sf-hit");
-			changed = true;
 		}
-		if let Some(layer) = self.layer
-			&& ui.parent(layer).is_some()
-		{
+		let layer = self.layer.filter(|&layer| ui.parent(layer).is_some());
+		if let Some(layer) = layer {
 			ui.detach(layer);
-			changed = true;
 		}
-		changed
+		ringed.is_some() || layer.is_some()
 	}
 }
 
@@ -248,7 +243,9 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		found.boxes.clear();
 		return found.unmark(cx.ui);
 	};
-	let prepared = if cx.env.viewport != crate::Viewport::All {
+	let prepared = if cx.env.viewport == crate::Viewport::All {
+		None
+	} else {
 		found.hit.occurrence.as_ref().and_then(|(query, nth)| {
 			let node = cx.doc().get(&found.hit.id)?;
 			let mut mounted = cx.st.nodes.remove(&found.hit.id)?;
@@ -260,8 +257,6 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 			cx.st.nodes.insert(found.hit.id.clone(), mounted);
 			target
 		})
-	} else {
-		None
 	};
 	let origin = cx.ui.rect(main);
 	let r = cx.ui.rect(el);
@@ -274,11 +269,10 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		.hit
 		.occurrence
 		.as_ref()
-		.map(|(query, nth)| {
+		.map_or_default(|(query, nth)| {
 			let (target, nth) = prepared.unwrap_or((el, *nth));
 			occurrence(cx.ui, target, query, nth)
-		})
-		.unwrap_or_default();
+		});
 	let local = |b: gfx::Rect| gfx::Rect::new(b.x - origin.x, b.y - origin.y, b.w, b.h);
 	found.unmark(cx.ui);
 	if lines.is_empty() {

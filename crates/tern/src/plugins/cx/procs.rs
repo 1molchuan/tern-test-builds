@@ -57,13 +57,17 @@ impl ProcessWait {
 	}
 
 	/// The next sample poll.
-	pub(crate) fn deadline(&self) -> Instant {
+	#[expect(
+		clippy::misnamed_getters,
+		reason = "the caller's wake-up deadline is the next poll, not the inventory's expiry"
+	)]
+	pub(crate) const fn deadline(&self) -> Instant {
 		self.next
 	}
 }
 
 /// The direct `processes` and `inspect processes` inventory, unchanged.
-pub(crate) fn inspect_processes(app: &mut Tern, args: &Value) -> Outcome {
+pub fn inspect_processes(app: &mut Tern, args: &Value) -> Outcome {
 	if !app.procs.request_snapshot() {
 		return Answer::err("Process sampling is unavailable on this platform.").into();
 	}
@@ -81,12 +85,7 @@ pub(crate) fn inspect_processes(app: &mut Tern, args: &Value) -> Outcome {
 }
 
 /// Stable machine-readable functional errors shared with the direct tool.
-pub(crate) fn process_error(
-	kind: &str,
-	message: String,
-	pid: Option<u32>,
-	signal: Option<&str>,
-) -> Value {
+pub fn process_error(kind: &str, message: String, pid: Option<u32>, signal: Option<&str>) -> Value {
 	json!({ "kind": kind, "message": message, "pid": pid, "signal": signal })
 }
 
@@ -156,7 +155,7 @@ fn signal(app: &mut Tern, args: &Value) -> Result<Value, Value> {
 
 /// The direct `processes signal` handler, sharing Lua's signaling
 /// implementation.
-pub(crate) fn process_signal(app: &mut Tern, args: &Value) -> Answer {
+pub fn process_signal(app: &mut Tern, args: &Value) -> Answer {
 	match signal(app, args) {
 		Ok(value) => Answer::ok(value.to_string()),
 		Err(value) => Answer::err(value.to_string()),

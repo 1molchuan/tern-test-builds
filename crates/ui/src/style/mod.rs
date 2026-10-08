@@ -1505,7 +1505,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			Revar::Swapped(new, changed) => {
 				base_changed = true;
 				vars = changed;
-				let new = Rc::new(new);
+				let new = Rc::new(*new);
 				let old = Rc::clone(&doc.nodes[node].style.base);
 				anim::style_changed(doc, node, Some(&old), &new);
 				doc.nodes[node].style.base = new;
@@ -1971,7 +1971,7 @@ fn finalize(
 	Change { changed: true, vars, inherit, prune }
 }
 
-fn glyph_property(property: Property) -> bool {
+const fn glyph_property(property: Property) -> bool {
 	matches!(
 		property,
 		Property::StencilTextEffect
@@ -2227,7 +2227,7 @@ enum Revar {
 	/// The element's custom properties did not change.
 	Same,
 	/// Its kept values with its new custom properties, and which changed.
-	Swapped(ComputedStyle, VarMask),
+	Swapped(Box<ComputedStyle>, VarMask),
 	/// One of its declarations reads a changed variable: a cascade is due.
 	Cascade,
 }
@@ -2275,7 +2275,7 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 	}
 	let style =
 		ComputedStyle { values: base.values.clone(), vars, reads_viewport: base.reads_viewport };
-	Revar::Swapped(style, changed)
+	Revar::Swapped(Box::new(style), changed)
 }
 
 /// Whether a `::before`/`::after` style generates a box.

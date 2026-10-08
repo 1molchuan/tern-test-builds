@@ -716,8 +716,7 @@ pub(super) fn open_files(app: &mut Tern, id: u64, paths: Vec<PathBuf>) {
 	if found.is_empty() {
 		let detail = missing
 			.first()
-			.map(|p| p.to_string_lossy().into_owned())
-			.unwrap_or_default();
+			.map_or_default(|p| p.to_string_lossy().into_owned());
 		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "No such file to import", &detail);
 		return;
 	}
@@ -726,8 +725,7 @@ pub(super) fn open_files(app: &mut Tern, id: u64, paths: Vec<PathBuf>) {
 		.map(|path| {
 			let label = path
 				.file_name()
-				.map(|n| n.to_string_lossy().into_owned())
-				.unwrap_or_default();
+				.map_or_default(|n| n.to_string_lossy().into_owned());
 			let source = Source::File(path);
 			Entry {
 				table: default_table(&source),
@@ -805,7 +803,7 @@ fn open(app: &mut Tern, id: u64, mut files: Vec<Entry>) {
 	let separator = CharSetting::of(opts.separator, &SEPARATORS, false);
 	let quote = CharSetting::of(opts.quote, &QUOTES, true);
 	let (enc_pick, enc_other) = encoding_pick(&opts.encoding);
-	let name = files.first().map(|e| e.table.clone()).unwrap_or_default();
+	let name = files.first().map_or_default(|e| e.table.clone());
 	let several = files.len() > 1;
 	let ui = &mut app.ui;
 	let controls =
@@ -1146,8 +1144,7 @@ fn file_row(ui: &mut Ui<Tern>, id: u64, list: NodeId, i: usize, e: &Entry) -> Fi
 		Source::File(path) => (
 			path
 				.parent()
-				.map(|p| format!("{}/", crate::session::display_path(p)))
-				.unwrap_or_default(),
+				.map_or_default(|p| format!("{}/", crate::session::display_path(p))),
 			path.to_string_lossy().into_owned(),
 		),
 		Source::Text(_) => (String::new(), e.label.clone()),
@@ -1258,11 +1255,7 @@ fn layout(ui: &mut Ui<Tern>, d: &ImportCsv) {
 fn show_preview(ui: &mut Ui<Tern>, d: &ImportCsv) {
 	let c = &d.controls;
 	ui.toggle_class(c.gridbox, "loading", d.previewing);
-	let file = d
-		.files
-		.get(d.selected)
-		.map(|e| e.label.as_str())
-		.unwrap_or_default();
+	let file = d.files.get(d.selected).map_or_default(|e| e.label.as_str());
 	let (meta, problem) = match (&d.preview_error, &d.preview) {
 		(Some(e), _) => (file.to_owned(), Some(e.clone())),
 		(None, Some(p)) if p.fields.is_empty() => {
@@ -1793,7 +1786,7 @@ fn finish(app: &mut Tern, id: u64, error: Option<String>) {
 			_ => None,
 		});
 		layout(ui, d);
-		(run.map(|r| r.done).unwrap_or_default(), d.left(), warning)
+		(run.map_or_default(|r| r.done), d.left(), warning)
 	}) else {
 		return;
 	};

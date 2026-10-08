@@ -147,15 +147,17 @@ fn prepare_launch(
 }
 
 fn caller_location(
-	_session: &Session,
+	session: &Session,
 	caller: &Caller,
-	_anchor: Option<u64>,
-	_cwd: Option<&Path>,
+	anchor: Option<u64>,
+	cwd: Option<&Path>,
 ) -> mlua::Result<Option<(hosts::HostId, PathBuf)>> {
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	let _ = (session, anchor, cwd);
 	match caller {
 		Caller::Plugin(_) => Ok(None),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		Caller::Carly { .. } => terminal_location(_session, _anchor, _cwd)
+		Caller::Carly { .. } => terminal_location(session, anchor, cwd)
 			.map(Some)
 			.map_err(mlua::Error::runtime),
 	}
@@ -292,7 +294,7 @@ mod tests {
 		settings::{Settings, TabDir},
 	};
 
-	fn carly() -> Caller {
+	const fn carly() -> Caller {
 		Caller::Carly { origin: stencil_carly::Origin::User, turn: 1 }
 	}
 

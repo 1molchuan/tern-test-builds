@@ -133,9 +133,10 @@ impl Files {
 	}
 }
 
-/// `path` as a file in folder `dir` names it (`dir` relative to the model's
-/// folder, empty: the model's own), relative to the model's folder:
-/// backslashes become `/`, `.` and `..` fold, a leading `./` and `file:`
+/// `path` as a file in folder `dir` names it, relative to the model's folder.
+///
+/// `dir` is relative to the model's folder (empty: the model's own).
+/// Backslashes become `/`, `.` and `..` fold, a leading `./` and `file:`
 /// scheme drop. Absolute paths (`/x`, `C:/x`, `//host/x`) and URLs with
 /// another scheme (`http:`, `data:`) are only normalized, not joined.
 ///
@@ -166,10 +167,10 @@ pub fn resolve(dir: &str, path: &str) -> String {
 	} else {
 		format!("{}/{path}", dir.replace('\\', "/").trim_end_matches('/'))
 	};
-	let (root, rest) = if joined.starts_with("//") {
-		("//", &joined[2..])
-	} else if joined.starts_with('/') {
-		("/", &joined[1..])
+	let (root, rest) = if let Some(rest) = joined.strip_prefix("//") {
+		("//", rest)
+	} else if let Some(rest) = joined.strip_prefix('/') {
+		("/", rest)
 	} else if drive {
 		(&joined[..3.min(joined.len())], joined.get(3..).unwrap_or(""))
 	} else {
@@ -759,7 +760,7 @@ impl Material {
 	/// A defined material named `name` with every default (no diffuse: the
 	/// viewer's base color); the formats that define materials in full start
 	/// from it.
-	pub fn defined(name: String) -> Self {
+	pub const fn defined(name: String) -> Self {
 		let mut m = Self::named(name);
 		m.defined = true;
 		m

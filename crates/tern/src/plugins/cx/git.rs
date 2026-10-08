@@ -30,19 +30,19 @@ impl UserData for GitCx<'_> {
 		methods.add_method("repo", |lua, cx, target: Value| background(lua, cx, target, Read::Repo));
 		methods.add_method("status", |lua, cx, repo: Value| background(lua, cx, repo, Read::Status));
 		methods.add_method("log", |lua, cx, (repo, opts): (Value, Option<Table>)| {
-			let limit = option::<usize>(&opts, "limit")?.unwrap_or(50);
+			let limit = option::<usize>(opts.as_ref(), "limit")?.unwrap_or(50);
 			if limit > stencil_git::repo::MAX_LIMIT {
 				return Err(mlua::Error::runtime("git log limit must be at most 100000"));
 			}
-			background(lua, cx, repo, Read::Log { limit, path: option(&opts, "path")? })
+			background(lua, cx, repo, Read::Log { limit, path: option(opts.as_ref(), "path")? })
 		});
 		methods.add_method("diff", |lua, cx, (repo, opts): (Value, Option<Table>)| {
-			let rev: Option<String> = option(&opts, "rev")?;
-			let staged = option::<bool>(&opts, "staged")?.unwrap_or(false);
+			let rev: Option<String> = option(opts.as_ref(), "rev")?;
+			let staged = option::<bool>(opts.as_ref(), "staged")?.unwrap_or(false);
 			if staged && rev.is_some() {
 				return Err(mlua::Error::runtime("git diff takes staged or rev, not both"));
 			}
-			background(lua, cx, repo, Read::Diff { path: option(&opts, "path")?, rev, staged })
+			background(lua, cx, repo, Read::Diff { path: option(opts.as_ref(), "path")?, rev, staged })
 		});
 		methods
 			.add_method("branches", |lua, cx, repo: Value| background(lua, cx, repo, Read::Branches));
@@ -59,7 +59,7 @@ impl UserData for GitCx<'_> {
 				mutate(lua, cx, repo, Op::Commit {
 					summary: summary.to_owned(),
 					body:    body.trim_start_matches('\n').to_owned(),
-					amend:   option::<bool>(&opts, "amend")?.unwrap_or(false),
+					amend:   option::<bool>(opts.as_ref(), "amend")?.unwrap_or(false),
 					push:    false,
 				})
 			},
@@ -67,7 +67,7 @@ impl UserData for GitCx<'_> {
 		methods.add_method(
 			"checkout",
 			|lua, cx, (repo, name, opts): (Value, String, Option<Table>)| {
-				let op = if option::<bool>(&opts, "detached")?.unwrap_or(false) {
+				let op = if option::<bool>(opts.as_ref(), "detached")?.unwrap_or(false) {
 					Op::CheckoutDetached(name)
 				} else {
 					Op::Checkout(name)
@@ -78,26 +78,27 @@ impl UserData for GitCx<'_> {
 		methods.add_method(
 			"create_branch",
 			|lua, cx, (repo, name, opts): (Value, String, Option<Table>)| {
-				mutate(lua, cx, repo, Op::CreateBranch { name, at: option(&opts, "at")? })
+				mutate(lua, cx, repo, Op::CreateBranch { name, at: option(opts.as_ref(), "at")? })
 			},
 		);
 		methods.add_method("stash_push", |lua, cx, (repo, opts): (Value, Option<Table>)| {
-			mutate(lua, cx, repo, Op::Stash(option(&opts, "message")?))
+			mutate(lua, cx, repo, Op::Stash(option(opts.as_ref(), "message")?))
 		});
 		methods.add_method("stash_pop", |lua, cx, (repo, opts): (Value, Option<Table>)| {
-			mutate(lua, cx, repo, Op::StashPop(option::<usize>(&opts, "index")?.unwrap_or(0)))
+			mutate(lua, cx, repo, Op::StashPop(option::<usize>(opts.as_ref(), "index")?.unwrap_or(0)))
 		});
 		methods.add_method("open", |lua, cx, (repo, opts): (Value, Option<Table>)| {
 			let mut app = borrow(&cx.app)?;
 			let dir = Place::local(directory(&app, repo)?);
-			let how = option::<String>(&opts, "how")?.unwrap_or_else(|| String::from("default"));
+			let how =
+				option::<String>(opts.as_ref(), "how")?.unwrap_or_else(|| String::from("default"));
 			let how = crate::plugins::how(&how, app.session.focus_id())
 				.ok_or_else(|| mlua::Error::runtime("unknown git block placement"))?;
 			pending::hold(
 				lua,
 				&mut app,
 				"git open",
-				deadline(),
+				Some(deadline()),
 				Box::new(move |app, _| match app.session.repos.open(&dir) {
 					Opening::Finding => None,
 					Opening::Failed(error) => Some(Err(error)),
@@ -113,8 +114,8 @@ impl UserData for GitCx<'_> {
 }
 
 /// A typed option from a Lua options table.
-fn option<T: mlua::FromLua>(opts: &Option<Table>, key: &str) -> mlua::Result<Option<T>> {
-	opts.as_ref().map_or(Ok(None), |opts| opts.get(key))
+fn option<T: mlua::FromLua>(opts: Option<&Table>, key: &str) -> mlua::Result<Option<T>> {
+	opts.map_or(Ok(None), |opts| opts.get(key))
 }
 
 /// Resolves a repo descriptor, local pane id/spec, or path without running git.
@@ -172,8 +173,8 @@ fn directory(app: &Tern, target: Value) -> mlua::Result<PathBuf> {
 }
 
 /// Bounds repository discovery and worker startup, not the git mutation itself.
-fn deadline() -> Option<Instant> {
-	Some(Instant::now() + Duration::from_secs(120))
+fn deadline() -> Instant {
+	Instant::now() + Duration::from_secs(120)
 }
 
 /// One background read through the git block engine.
@@ -207,7 +208,7 @@ fn background(
 		lua,
 		&mut app,
 		"git read",
-		deadline(),
+		Some(deadline()),
 		Box::new(move |_, _| match receiver.try_recv() {
 			Ok(answer) => Some(answer),
 			Err(crossbeam_channel::TryRecvError::Empty) => None,
@@ -272,6 +273,49 @@ fn files(working: &Working, include: impl Fn(&WorkingFile) -> bool) -> Vec<Json>
 			"conflict": f.conflict.map(|c| c.as_str())})
 		})
 		.collect()
+}
+
+/// Sends mutations through the same serialized worker, journal and refresh as
+/// git blocks.
+fn mutate(lua: &Lua, cx: &GitCx<'_>, target: Value, op: Op) -> mlua::Result<AnyUserData> {
+	let mut app = borrow(&cx.app)?;
+	let dir = Place::local(directory(&app, target)?);
+	let mut op = Some(op);
+	let mut receiver = None;
+	let starting = Instant::now();
+	pending::hold(
+		lua,
+		&mut app,
+		"git mutation",
+		None,
+		Box::new(move |app, now| {
+			if receiver.is_none() {
+				let root = match app.session.repos.open(&dir) {
+					Opening::Finding => {
+						return (now.duration_since(starting) > Duration::from_secs(120))
+							.then(|| Err(String::from("git repository discovery timed out")));
+					},
+					Opening::Failed(error) => return Some(Err(error)),
+					Opening::Open(root) => root,
+				};
+				let repo = app.session.repos.get_mut(&root)?;
+				if !repo.ready {
+					return (now.duration_since(starting) > Duration::from_secs(120))
+						.then(|| Err(String::from("git repository loading timed out")));
+				}
+				match repo.run_observed(op.take().expect("mutation queued once")) {
+					Ok(answer) => receiver = Some(answer),
+					Err(error) => return Some(Err(error)),
+				}
+				app.render();
+			}
+			match receiver.as_ref()?.try_recv() {
+				Ok(answer) => Some(answer.map(Json::String)),
+				Err(crossbeam_channel::TryRecvError::Empty) => None,
+				Err(error) => Some(Err(error.to_string())),
+			}
+		}),
+	)
 }
 
 #[cfg(test)]
@@ -465,47 +509,4 @@ mod tests {
 			.is_err()
 		);
 	}
-}
-
-/// Sends mutations through the same serialized worker, journal and refresh as
-/// git blocks.
-fn mutate(lua: &Lua, cx: &GitCx<'_>, target: Value, op: Op) -> mlua::Result<AnyUserData> {
-	let mut app = borrow(&cx.app)?;
-	let dir = Place::local(directory(&app, target)?);
-	let mut op = Some(op);
-	let mut receiver = None;
-	let starting = Instant::now();
-	pending::hold(
-		lua,
-		&mut app,
-		"git mutation",
-		None,
-		Box::new(move |app, now| {
-			if receiver.is_none() {
-				let root = match app.session.repos.open(&dir) {
-					Opening::Finding => {
-						return (now.duration_since(starting) > Duration::from_secs(120))
-							.then(|| Err(String::from("git repository discovery timed out")));
-					},
-					Opening::Failed(error) => return Some(Err(error)),
-					Opening::Open(root) => root,
-				};
-				let repo = app.session.repos.get_mut(&root)?;
-				if !repo.ready {
-					return (now.duration_since(starting) > Duration::from_secs(120))
-						.then(|| Err(String::from("git repository loading timed out")));
-				}
-				match repo.run_observed(op.take().expect("mutation queued once")) {
-					Ok(answer) => receiver = Some(answer),
-					Err(error) => return Some(Err(error)),
-				}
-				app.render();
-			}
-			match receiver.as_ref()?.try_recv() {
-				Ok(answer) => Some(answer.map(Json::String)),
-				Err(crossbeam_channel::TryRecvError::Empty) => None,
-				Err(error) => Some(Err(error.to_string())),
-			}
-		}),
-	)
 }

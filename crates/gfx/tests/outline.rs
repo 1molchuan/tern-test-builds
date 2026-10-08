@@ -39,7 +39,9 @@ fn render(renderer: &mut Renderer, gpu: &Gpu, scene: &Scene, scale: f32) -> Imag
 
 /// The device px of `img` covered (alpha > 0) along row `y`, as a range.
 fn covered_columns(img: &Image, y: u32) -> std::ops::Range<u32> {
-	let xs: Vec<u32> = (0..img.width).filter(|&x| img.pixel(x, y).0[3] > 0).collect();
+	let xs: Vec<u32> = (0..img.width)
+		.filter(|&x| img.pixel(x, y).0[3] > 0)
+		.collect();
 	xs.first().copied().unwrap_or(0)..xs.last().map_or(0, |x| x + 1)
 }
 

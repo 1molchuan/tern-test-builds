@@ -177,8 +177,7 @@ pub fn rects(app: &mut Tern, id: u64) -> HashMap<u32, Rect> {
 	let roots: Vec<(u32, stencil_ui::NodeId)> = app
 		.stage
 		.notebook(id)
-		.map(|v| v.views.iter().map(|(k, c)| (*k, c.root)).collect())
-		.unwrap_or_default();
+		.map_or_default(|v| v.views.iter().map(|(k, c)| (*k, c.root)).collect());
 	roots
 		.into_iter()
 		.map(|(key, root)| (key, app.ui.rect(root)))
@@ -194,8 +193,7 @@ pub fn glide(app: &mut Tern, id: u64, before: &HashMap<u32, Rect>) {
 	let roots: Vec<(u32, stencil_ui::NodeId)> = app
 		.stage
 		.notebook(id)
-		.map(|v| v.views.iter().map(|(k, c)| (*k, c.root)).collect())
-		.unwrap_or_default();
+		.map_or_default(|v| v.views.iter().map(|(k, c)| (*k, c.root)).collect());
 	let slide = timing(GLIDE_MS, OUT, Fill::Backwards);
 	for (key, root) in roots {
 		let Some(&from) = before.get(&key) else {

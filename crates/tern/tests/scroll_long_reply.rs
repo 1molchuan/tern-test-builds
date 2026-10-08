@@ -32,19 +32,16 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 /// The (text, rect) of the elements `selector` matches.
 fn boxes(session: &mut Session<Tern>, selector: &str) -> Vec<(String, [f64; 4])> {
 	let tree = run(session, &format!("tree {selector}")).expect("tree");
-	tree["nodes"]
-		.as_array()
-		.map(|nodes| {
-			nodes
-				.iter()
-				.filter_map(|n| {
-					let r = n["rect"].as_array()?;
-					let rect = [0, 1, 2, 3].map(|i| r.get(i).and_then(Json::as_f64).unwrap_or(0.0));
-					Some((n["text"].as_str().unwrap_or_default().to_owned(), rect))
-				})
-				.collect()
-		})
-		.unwrap_or_default()
+	tree["nodes"].as_array().map_or_default(|nodes| {
+		nodes
+			.iter()
+			.filter_map(|n| {
+				let r = n["rect"].as_array()?;
+				let rect = [0, 1, 2, 3].map(|i| r.get(i).and_then(Json::as_f64).unwrap_or(0.0));
+				Some((n["text"].as_str().unwrap_or_default().to_owned(), rect))
+			})
+			.collect()
+	})
 }
 
 /// The paragraph starting nearest the viewport's middle: its leading words
@@ -58,8 +55,10 @@ fn reading(session: &mut Session<Tern>) -> (String, f64) {
 			(0.0..f64::from(HEIGHT) - 50.0).contains(&r[1]) && text.starts_with("Turn ")
 		})
 		.min_by(|a, b| (a.1[1] - middle).abs().total_cmp(&(b.1[1] - middle).abs()))
-		.map(|(text, r)| (text.split('.').next().unwrap_or_default().to_owned(), r[1]))
-		.unwrap_or_else(|| panic!("no paragraph shows: {shown:?}"))
+		.map_or_else(
+			|| panic!("no paragraph shows: {shown:?}"),
+			|(text, r)| (text.split('.').next().unwrap_or_default().to_owned(), r[1]),
+		)
 }
 
 /// Paragraph or list item `key`'s top, while it is mounted.

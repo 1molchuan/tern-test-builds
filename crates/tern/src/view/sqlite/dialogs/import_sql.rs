@@ -221,8 +221,7 @@ enum Outcome {
 fn run_script(app: &mut Tern, id: u64, script: PathBuf, mode: Batch) -> bool {
 	let name = script
 		.file_name()
-		.map(|n| n.to_string_lossy().into_owned())
-		.unwrap_or_default();
+		.map_or_default(|n| n.to_string_lossy().into_owned());
 	let title = format!("Importing {name}\u{2026}");
 	super::job(app, id, &title, move |conn, meter| {
 		let _span = tracing::debug_span!("sqlite.import_sql", path = %script.display()).entered();

@@ -3,6 +3,7 @@
 use std::{
 	cell::{Cell, RefCell, RefMut},
 	collections::{HashMap, HashSet},
+	fmt::Write as _,
 	hash::{Hash, Hasher},
 	path::Path,
 	time::{Duration, Instant},
@@ -117,8 +118,8 @@ fn store(app: &Tern) -> RefMut<'_, Schedule> {
 				Schedule::load(Path::new(""), Path::new(""))
 			} else {
 				Schedule::load(
-					defs.as_deref().unwrap_or(Path::new("")),
-					runs.as_deref().unwrap_or(Path::new("")),
+					defs.as_deref().unwrap_or_else(|| Path::new("")),
+					runs.as_deref().unwrap_or_else(|| Path::new("")),
 				)
 			});
 		},
@@ -308,7 +309,7 @@ pub fn info(app: &Tern) -> Json {
 			.map(|task| {
 				let mut spec = json!({
 					"id": task.id.0, "title": task.title, "when": task.when.describe(),
-					"check": task.check, "prompt": task.prompt, "pane": task.pane.map(|p| cx::lua_id(p)),
+					"check": task.check, "prompt": task.prompt, "pane": task.pane.map(cx::lua_id),
 					"once": task.once, "window": task.window, "paused": task.paused,
 					"by": match &task.by { By::Carly => String::from("carly"),
 						By::User => String::from("user"), By::Heartbeat => String::from("heartbeat"),
@@ -617,7 +618,7 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 	} else if let Some(source) = &task.check {
 		let mut checks = std::mem::take(&mut app.carly.tasks.checks);
 		let result = (|| {
-			if !checks.get(&id).is_some_and(|c| c.source == *source) {
+			if checks.get(&id).is_none_or(|c| c.source != *source) {
 				checks.insert(id, compile(app, id, source)?);
 			}
 			let state = store(app).state(id);
@@ -704,11 +705,11 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 	if let When::Once(at) = task.when
 		&& at < now
 	{
-		text.push_str(&format!("\nDue {at}, running late."));
+		let _ = write!(text, "\nDue {at}, running late.");
 	}
 	let missed = store(app).missed(id, now);
 	if missed > 0 {
-		text.push_str(&format!("\nRunning late; missed {missed} scheduled runs."));
+		let _ = write!(text, "\nRunning late; missed {missed} scheduled runs.");
 	}
 	let context = tools::context(app, task.pane.or_else(|| app.session.focus_id()));
 	let accepted = match &mut app.carly.agent {
@@ -827,6 +828,46 @@ pub fn due(app: &Tern) -> Option<Instant> {
 	)
 }
 
+/// Delivers the same drained window events plugins receive to task watches.
+pub fn events(app: &mut Tern, events: &[Event]) {
+	let mut fired = false;
+	for event in events {
+		let mut payload = match event {
+			Event::Focus { pane, tab } => json!({"pane":cx::lua_id(*pane),"tab":cx::lua_id(*tab)}),
+			Event::PaneCreated { pane } | Event::PaneClosed { pane } => {
+				json!({"pane":cx::lua_id(*pane)})
+			},
+			Event::TabCreated { tab } | Event::TabClosed { tab } => json!({"tab":cx::lua_id(*tab)}),
+			Event::CommandStarted { pane, line } => json!({"pane":cx::lua_id(*pane),"line":line}),
+			Event::CommandFinished { pane, line, status, took_ms } => {
+				json!({"pane":cx::lua_id(*pane),"line":line,"status":status,"took_ms":took_ms})
+			},
+			Event::Cwd { pane, path } => json!({"pane":cx::lua_id(*pane),"path":path}),
+			Event::Title { pane, title } => json!({"pane":cx::lua_id(*pane),"title":title}),
+		};
+		payload["ev"] = json!(event.name());
+		let tasks: Vec<_> = store(app)
+			.tasks()
+			.iter()
+			.filter(|t| {
+				matches!(&t.when,
+			When::On {event: name, ..} if name == event.name())
+					&& (t.check.is_some()
+						|| t.pane.is_none()
+						|| payload["pane"].as_i64().map(cx::app_id) == t.pane)
+			})
+			.map(|t| t.id)
+			.collect();
+		fired |= !tasks.is_empty();
+		for id in tasks {
+			fire(app, id, payload.clone());
+		}
+	}
+	if fired {
+		super::schedule(app);
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -937,45 +978,5 @@ mod tests {
 		fire(&mut app, id, json!({"ev":"resume"}));
 		assert!(!store(&app).tasks().iter().any(|task| task.id == id));
 		assert!(!cancel(&mut app, TaskId(0)));
-	}
-}
-
-/// Delivers the same drained window events plugins receive to task watches.
-pub fn events(app: &mut Tern, events: &[Event]) {
-	let mut fired = false;
-	for event in events {
-		let mut payload = match event {
-			Event::Focus { pane, tab } => json!({"pane":cx::lua_id(*pane),"tab":cx::lua_id(*tab)}),
-			Event::PaneCreated { pane } | Event::PaneClosed { pane } => {
-				json!({"pane":cx::lua_id(*pane)})
-			},
-			Event::TabCreated { tab } | Event::TabClosed { tab } => json!({"tab":cx::lua_id(*tab)}),
-			Event::CommandStarted { pane, line } => json!({"pane":cx::lua_id(*pane),"line":line}),
-			Event::CommandFinished { pane, line, status, took_ms } => {
-				json!({"pane":cx::lua_id(*pane),"line":line,"status":status,"took_ms":took_ms})
-			},
-			Event::Cwd { pane, path } => json!({"pane":cx::lua_id(*pane),"path":path}),
-			Event::Title { pane, title } => json!({"pane":cx::lua_id(*pane),"title":title}),
-		};
-		payload["ev"] = json!(event.name());
-		let tasks: Vec<_> = store(app)
-			.tasks()
-			.iter()
-			.filter(|t| {
-				matches!(&t.when,
-			When::On {event: name, ..} if name == event.name())
-					&& (t.check.is_some()
-						|| t.pane.is_none()
-						|| payload["pane"].as_i64().map(cx::app_id) == t.pane)
-			})
-			.map(|t| t.id)
-			.collect();
-		fired |= !tasks.is_empty();
-		for id in tasks {
-			fire(app, id, payload.clone());
-		}
-	}
-	if fired {
-		super::schedule(app);
 	}
 }

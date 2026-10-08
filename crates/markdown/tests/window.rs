@@ -1,6 +1,8 @@
 //! Read-only windows preserve structural geometry and definitions while
 //! deferring unseen inline leaf preparation. Full parses remain authoritative.
 
+use std::fmt::Write as _;
+
 use stencil_markdown::{
 	Block, Cell, Definitions, Document, ListItem, Options, parse_visible, parse_with,
 };
@@ -20,9 +22,10 @@ fn nested<'d, 's>(doc: &'d Document<'s>) -> &'d [ListItem<'s>] {
 fn nested_list_windows_defer_unseen_inline_content_without_losing_items() {
 	let source = format!(
 		"- outer\n{}\n[target]: https://example.com/full\n",
-		(0..10_500)
-			.map(|i| format!("  - item-{i:05} **strong** [reference][target]\n"))
-			.collect::<String>()
+		(0..10_500).fold(String::new(), |mut out, i| {
+			let _ = writeln!(out, "  - item-{i:05} **strong** [reference][target]");
+			out
+		})
 	);
 	let at = source.find("item-09000").expect("match");
 	let partial = parse_visible(&source, &Options::default(), &Definitions::default(), at..at + 80);
@@ -45,9 +48,10 @@ fn nested_list_windows_defer_unseen_inline_content_without_losing_items() {
 fn quoted_table_windows_keep_rows_and_column_shape_without_unseen_inlines() {
 	let source = format!(
 		"> | Name | Value |\n> |---|---|\n{}",
-		(0..10_500)
-			.map(|i| format!("> | row-{i:05} | **value-{i}** |\n"))
-			.collect::<String>()
+		(0..10_500).fold(String::new(), |mut out, i| {
+			let _ = writeln!(out, "> | row-{i:05} | **value-{i}** |");
+			out
+		})
 	);
 	let at = source.find("row-09000").expect("match");
 	let doc = parse_visible(&source, &Options::default(), &Definitions::default(), at..at + 30);

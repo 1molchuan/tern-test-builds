@@ -831,8 +831,7 @@ mod tests {
 			panes
 				.iter()
 				.find(|(p, _)| *p == id)
-				.map(|(_, r)| r.w)
-				.unwrap_or_default()
+				.map_or_default(|(_, r)| r.w)
 		};
 		assert!((width(1) - 1.0 / 3.0).abs() < EPS);
 		assert!((width(5) - 1.0 / 3.0).abs() < EPS);

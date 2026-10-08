@@ -83,9 +83,8 @@
 //!   worker thread). It runs the global input monitor (key downs and scrolls
 //!   anywhere, [`System::set_input_monitor`]), keeps the privacy permissions'
 //!   answers and asks for them ([`System::permission`],
-//!   [`System::request_permission`]) and plays sounds
-//!   ([`System::play_sound`]). Headless sessions record every request (`ctl
-//!   system`) and answer them
+//!   [`System::request_permission`]) and plays sounds ([`System::play_sound`]).
+//!   Headless sessions record every request (`ctl system`) and answer them
 //!   deterministically through scenario commands (`dialog open /a`, `dialog
 //!   button 1 checked`, `notification-click ID`, `global-shortcut ACCEL`,
 //!   `global-input key`, `permission accessibility on`, `open-files`, `power

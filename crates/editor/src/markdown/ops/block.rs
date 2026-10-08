@@ -279,10 +279,7 @@ fn reprefix<'a>(
 	// The new block starts at its first non-space character: splitting just
 	// before a space would otherwise start the block with hidden indentation,
 	// and four spaces make it an indented code block.
-	loop {
-		let Some(p) = out.first() else {
-			break;
-		};
+	while let Some(p) = out.first() {
 		if p.kind == Kind::Glue || p.kind == Kind::Soft {
 			out.remove(0);
 			continue;

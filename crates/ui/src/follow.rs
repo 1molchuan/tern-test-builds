@@ -99,7 +99,7 @@ impl FollowStore {
 	}
 
 	/// Whether the document needs another frame for an unsettled follower.
-	pub(crate) fn active(&self) -> bool {
+	pub(crate) const fn active(&self) -> bool {
 		self.active
 	}
 
@@ -138,7 +138,7 @@ impl Document {
 }
 
 /// Advances opted-in nodes after CSS animation sampling and layout. Returns
-/// active work through FollowStore::active; never installs inline styles.
+/// active work through `FollowStore::active`; never installs inline styles.
 pub(crate) fn tick(doc: &mut Document) {
 	sample(doc, None);
 }

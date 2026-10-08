@@ -356,11 +356,7 @@ impl Daemon {
 				tracing::info!("plugins changed on disk; reloaded");
 				self.tell_windows(&Reply::Plugins { id: 0, catalog });
 			}
-			let outs = self
-				.plugins
-				.as_ref()
-				.map(Runtime::drain)
-				.unwrap_or_default();
+			let outs = self.plugins.as_ref().map_or_default(Runtime::drain);
 			for out in outs {
 				self.apply_out(out);
 			}

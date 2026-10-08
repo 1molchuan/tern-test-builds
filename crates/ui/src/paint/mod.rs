@@ -368,7 +368,7 @@ struct NodeEffects {
 }
 
 impl NodeEffects {
-	fn empty(&self) -> bool {
+	const fn empty(&self) -> bool {
 		self.filters.is_empty() && self.backdrop.is_empty() && self.shape.is_none()
 	}
 }
@@ -836,7 +836,7 @@ fn capture_in(
 			.inclusive_ancestors(node)
 			.skip(1)
 			.find(|&n| doc.node(n).layout.has_box)
-			.unwrap_or(doc.root());
+			.unwrap_or_else(|| doc.root());
 		let transform = geometry::to_viewport(doc, owner);
 		let inverse = transform.inverse();
 		let bounds = plan

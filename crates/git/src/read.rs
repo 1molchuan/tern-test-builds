@@ -133,8 +133,7 @@ pub fn snapshot(repo: &Repo, limit: usize) -> Result<Snapshot, GitError> {
 		name: repo
 			.root
 			.file_name()
-			.map(|n| n.to_string_lossy().into_owned())
-			.unwrap_or_default(),
+			.map_or_default(|n| n.to_string_lossy().into_owned()),
 		path: repo.root.clone(),
 		head,
 		branches,
@@ -826,8 +825,7 @@ fn parse_worktrees(out: &str) -> Vec<WorktreeEntry> {
 			.worktree
 			.path
 			.file_name()
-			.map(|n| n.to_string_lossy().into_owned())
-			.unwrap_or_default();
+			.map_or_default(|n| n.to_string_lossy().into_owned());
 		entries.push(entry);
 	}
 	entries

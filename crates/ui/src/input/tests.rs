@@ -2124,7 +2124,7 @@ fn a_vertical_wheel_scrolls_the_page_past_a_wide_box() {
 #[test]
 fn double_click_on_an_inline_element_selects_its_word() {
 	let mut app = app();
-	let errors = app.ui.add_sheet("select.css", "html,body{margin:0}");
+	let errors = app.ui.add_sheet("select.css", "html,body{ margin:0 }");
 	assert!(errors.is_empty(), "{errors:?}");
 	let body = app.ui.body();
 	let block = el(&mut app, body, Tag::Div);
@@ -2331,7 +2331,7 @@ fn a_copied_table_is_tab_separated_rows() {
 #[test]
 fn a_copied_formula_is_its_source() {
 	let mut app = app();
-	let errors = app.ui.add_sheet("math.css", ".block{display:block}");
+	let errors = app.ui.add_sheet("math.css", ".block{ display:block }");
 	assert!(errors.is_empty(), "{errors:?}");
 	let body = app.ui.body();
 	let p = el(&mut app, body, Tag::P);
@@ -3637,9 +3637,10 @@ fn a_press_on_an_overlay_scrollbar_drags_its_thumb() {
 #[test]
 fn a_selection_drag_past_a_scroller_edge_autoscrolls_it() {
 	let mut app = app();
-	let errors = app
-		.ui
-		.add_sheet("auto.css", "html,body{margin:0}.p{width:100px;overflow-x:auto;white-space:pre}");
+	let errors = app.ui.add_sheet(
+		"auto.css",
+		"html,body{ margin:0 }.p{width:100px;overflow-x:auto;white-space:pre}",
+	);
 	assert!(errors.is_empty(), "{errors:?}");
 	let body = app.ui.body();
 	let p = el(&mut app, body, Tag::Div);

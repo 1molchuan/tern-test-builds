@@ -10,7 +10,7 @@
 //! leaves focus where it is: it follows the edit caret). Tab and ⇧Tab cycle
 //! inside the sheet; Esc gives focus back to the cells (command mode), as
 //! does closing the sheet while it holds focus. In the Contents and
-//! Variables lists ↑↓ Home End PgUp PgDn move between rows.
+//! Variables lists ↑↓ Home End `PgUp` `PgDn` move between rows.
 
 use stencil_ui::{Event, EventKind, Key, NodeId, Ui};
 
@@ -155,7 +155,7 @@ pub fn focus_row(ui: &mut Ui<Tern>, list: NodeId, row: &str, node: NodeId) {
 	stencil_kit::focus::focus(ui, node);
 }
 
-/// ↑↓ Home End PgUp PgDn on a row of `list` (rows with class `row`): moves
+/// ↑↓ Home End `PgUp` `PgDn` on a row of `list` (rows with class `row`): moves
 /// focus to another row. Whether the key was used.
 pub fn list_key(ui: &mut Ui<Tern>, list: NodeId, row: &str, ev: &mut Event) -> bool {
 	let m = ev.mods;

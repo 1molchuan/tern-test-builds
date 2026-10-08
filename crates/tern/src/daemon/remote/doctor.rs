@@ -1206,15 +1206,13 @@ mod host {
 					.is_ok_and(|target| inodes.iter().any(|i| target.as_os_str() == i.as_str()))
 			});
 			if holds {
-				let command = std::fs::read(entry.path().join("cmdline"))
-					.map(|raw| {
-						String::from_utf8_lossy(&raw)
-							.split('\0')
-							.filter(|s| !s.is_empty())
-							.collect::<Vec<_>>()
-							.join(" ")
-					})
-					.unwrap_or_default();
+				let command = std::fs::read(entry.path().join("cmdline")).map_or_default(|raw| {
+					String::from_utf8_lossy(&raw)
+						.split('\0')
+						.filter(|s| !s.is_empty())
+						.collect::<Vec<_>>()
+						.join(" ")
+				});
 				out.push((pid, command));
 			}
 		}

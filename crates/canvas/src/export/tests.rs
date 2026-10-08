@@ -443,7 +443,7 @@ fn png_decodes_at_twice_the_view_size() {
 }
 
 /// Chinese text draws in a face resvg can draw instead of coming out blank
-/// (on macOS, PingFang carries only `hvgl` outlines). Without such an
+/// (on macOS, `PingFang` carries only `hvgl` outlines). Without such an
 /// installed CJK font there is nothing to check.
 #[test]
 fn png_draws_chinese_text() {

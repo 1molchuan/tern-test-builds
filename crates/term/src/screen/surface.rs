@@ -511,16 +511,16 @@ impl Screen {
 				self.surface_reply("r", &reply);
 			},
 			Some("blobs") => {
-				let ids: Vec<String> = body
-					.get("ids")
-					.and_then(Value::as_array)
-					.map(|ids| {
-						ids.iter()
-							.filter_map(Value::as_str)
-							.map(str::to_owned)
-							.collect()
-					})
-					.unwrap_or_default();
+				let ids: Vec<String> =
+					body
+						.get("ids")
+						.and_then(Value::as_array)
+						.map_or_default(|ids| {
+							ids.iter()
+								.filter_map(Value::as_str)
+								.map(str::to_owned)
+								.collect()
+						});
 				// An id not in memory may be in the blob cache: sent before
 				// (to another screen too), or written there by a program on
 				// this machine (`TERN_BLOB_DIR`).
@@ -757,13 +757,12 @@ impl Screen {
 			body
 				.get(key)
 				.and_then(Value::as_object)
-				.map(|colors| {
+				.map_or_default(|colors| {
 					colors
 						.iter()
 						.filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
 						.collect()
 				})
-				.unwrap_or_default()
 		};
 		let name = |key: &str| {
 			body

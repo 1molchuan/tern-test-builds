@@ -1,4 +1,6 @@
-//! Carets that take an app's cursor settings: their shape ([`CaretShape`]),
+//! Carets that take an app's cursor settings.
+//!
+//! Their shape ([`CaretShape`]),
 //! a glide to each new position (a smooth caret), a blink that can fade, and
 //! trails and pulses after popular cursor shaders and Neovide's
 //! cursor effects ([`Trail`], [`Pulse`]), all set by one [`CursorStyle`].

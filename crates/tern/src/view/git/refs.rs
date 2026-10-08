@@ -1480,8 +1480,7 @@ fn sync_chrome(app: &mut Tern, c: &Chrome) {
 	let detail = format!("{base} · {commits}");
 	let fetched = k
 		.fetched
-		.map(|t| format!(" · fetched {}", fmt::ago(t, fmt::now())))
-		.unwrap_or_default();
+		.map_or_default(|t| format!(" · fetched {}", fmt::ago(t, fmt::now())));
 	let ab_title = format!("{} ahead, {} behind{fetched}", k.ab.0, k.ab.1);
 	let r = ui!(ui, card =>
 		<div class="gb-branch-body" style="display:contents">

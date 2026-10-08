@@ -216,9 +216,9 @@ const CONTROL: &[(&str, &str)] = &[
 	(
 		"system",
 		"dialogs, haptic capability and requests, notifications, shell calls, shares, Dock and \
-		 window state, associations, input monitor, permissions, sounds, headless \
-		 secret accounts (answered by dialog, haptic-reply, notification-click, global-shortcut, \
-		 global-input, permission, share-finish, …)",
+		 window state, associations, input monitor, permissions, sounds, headless secret accounts \
+		 (answered by dialog, haptic-reply, notification-click, global-shortcut, global-input, \
+		 permission, share-finish, …)",
 	),
 	(
 		"css [NAME [PATH]]",

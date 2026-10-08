@@ -646,8 +646,7 @@ fn ask_view(app: &mut Tern, id: u64) {
 		.primary("Create view", move |app: &mut Tern| {
 			let name = prompt_parts(app, id)
 				.and_then(|(_, f, _)| f)
-				.map(|f| f.value(&app.ui))
-				.unwrap_or_default();
+				.map_or_default(|f| f.value(&app.ui));
 			create_view(app, id, name.trim());
 		});
 	prompt(app, id, dialog, |ui, body| {
@@ -757,8 +756,7 @@ fn ask_encoding(app: &mut Tern, id: u64, all: bool) {
 	.primary("Set encoding", move |app: &mut Tern| {
 		let text = prompt_parts(app, id)
 			.and_then(|(_, f, _)| f)
-			.map(|f| f.value(&app.ui))
-			.unwrap_or_default();
+			.map_or_default(|f| f.value(&app.ui));
 		set_encoding(app, id, text.trim(), all);
 	});
 	prompt(app, id, dialog, move |ui, body| {

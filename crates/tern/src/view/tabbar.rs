@@ -247,7 +247,7 @@ pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
 			let t = &s.tabs[i];
 			let panes = t.root.leaves().len();
 			let lead = t.focused_leaf();
-			let cwd = s.pane(lead).map(|p| s.place(p).label).unwrap_or_default();
+			let cwd = s.pane(lead).map_or_default(|p| s.place(p).label);
 			let title = retitle
 				.then(|| plugins.tab_title(&crate::plugins::TabInput::of(s, t)))
 				.flatten();
@@ -383,14 +383,15 @@ pub const fn marked(app: &Tern) -> u64 {
 
 /// Notes every alert so far as shown in the tab lists, once a render has
 /// mounted their marks: later renders show them at rest.
-pub fn marks_shown(app: &mut Tern) {
+pub const fn marks_shown(app: &mut Tern) {
 	app.tabbar.marked = app.session.inbox.next();
 }
 
-/// Lets the alert mark [`meta`] put in `host` arrive with motion
-/// (`.arrive`, shell.css) when its inbox entry `seq` is newer than the
-/// marks the tab lists showed before ([`marked`]): once, so a list that
-/// mounts its rows again later shows it at rest.
+/// Lets the alert mark [`meta`] put in `host` arrive with motion.
+///
+/// The motion is `.arrive` (shell.css), when its inbox entry `seq` is newer
+/// than the marks the tab lists showed before ([`marked`]): once, so a list
+/// that mounts its rows again later shows it at rest.
 pub fn arrive(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, seq: Option<u64>, marked: u64) {
 	if seq.is_some_and(|seq| seq >= marked)
 		&& let Some(&mark) = ui.children(host).first()
@@ -944,7 +945,7 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 	// The strip animates from tabs it showed (the first showing just
 	// appears).
 	let before = before.filter(|b| !app.ui.reduced_motion && !b.is_empty() && !rows.is_empty());
-	let was = before.map(|b| placed(app, b)).unwrap_or_default();
+	let was = before.map_or_default(|b| placed(app, b));
 	let active_was = before
 		.and_then(|b| b.iter().find(|r| r.on))
 		.and_then(|r| was.iter().find(|(id, _)| *id == r.id))
@@ -1169,15 +1170,16 @@ fn animate_tabs(
 		.zip(&now)
 		.find(|(row, _)| row.on)
 		.map(|(row, &(_, r))| (row.id, r));
-	let mut switched = false;
-	if let (Some((old, from)), Some((new, to))) = (active_was, active)
+	let switched = if let (Some((old, from)), Some((new, to))) = (active_was, active)
 		&& !swap
 		&& pill_layout(layout)
 		&& (old != new || from != to)
 	{
 		span = span.max(glide(ui, host, layout, &mut motion, from, to));
-		switched = old != new;
-	}
+		old != new
+	} else {
+		false
+	};
 	motion.timer = Some(ui.after(span, end_motion));
 	app.tabbar.motion = Some(motion);
 	if switched && !super::stage::lagging(app) {

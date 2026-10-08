@@ -617,10 +617,10 @@ fn act(app: &mut Tern, target: &Target<'_>, op: &Json) -> Result<(), Fail> {
 	) {
 		return Err(Fail::invalid("act: unknown action"));
 	}
-	if !op
+	if op
 		.get("ref")
 		.and_then(Json::as_str)
-		.is_some_and(|s| !s.is_empty())
+		.is_none_or(str::is_empty)
 	{
 		return Err(Fail::invalid("act: `ref` names a snapshot element"));
 	}

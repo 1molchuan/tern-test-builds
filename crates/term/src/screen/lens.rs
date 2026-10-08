@@ -550,10 +550,6 @@ impl Screen {
 	/// `Config::lenses`), is re-read from its `raw` output and captures
 	/// again; any other running block is done.
 	pub(super) fn lens_restored(&mut self, resume: bool) {
-		#[expect(
-			clippy::needless_collect,
-			reason = "the loop mutates `self`, which the iterator borrows"
-		)]
 		let running: Vec<SurfaceId> = self
 			.surfaces
 			.list

@@ -267,9 +267,7 @@ fn byte_ranges(text: &str, ranges: &[NSRange]) -> Vec<Range<usize>> {
 
 /// The strings of an optional `NSArray`.
 fn strings(values: Option<Retained<NSArray<NSString>>>) -> Vec<String> {
-	values
-		.map(|values| values.iter().map(|value| value.to_string()).collect())
-		.unwrap_or_default()
+	values.map_or_default(|values| values.iter().map(|value| value.to_string()).collect())
 }
 
 /// `true`: `NSSpellChecker` is part of every macOS.
@@ -304,8 +302,7 @@ pub fn check(text: &str, language: Option<&str>) -> Vec<Range<usize>> {
 	let owned = text.to_owned();
 	let language = language.map(str::to_owned);
 	run(move |speller| speller.check(&owned, language.as_deref()))
-		.map(|ranges| byte_ranges(text, &ranges))
-		.unwrap_or_default()
+		.map_or_default(|ranges| byte_ranges(text, &ranges))
 }
 
 /// Replacement guesses for the word at `word` in `text`, best first.

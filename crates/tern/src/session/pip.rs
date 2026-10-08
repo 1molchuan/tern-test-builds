@@ -215,7 +215,7 @@ impl Session {
 			.filter(|p| p.owner == owner)
 			.count();
 		if n == MANY {
-			let name = self.pane(owner).map(Pane::label).unwrap_or_default();
+			let name = self.pane(owner).map_or_default(Pane::label);
 			self.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Info,
 				text:  format!("{n} pictures in picture over {name}"),
@@ -396,7 +396,7 @@ impl Session {
 				tab.root = Node::Leaf(front);
 				tab.focus = front;
 				tab.zoomed = false;
-				let name = self.pane(front).map(Pane::label).unwrap_or_default();
+				let name = self.pane(front).map_or_default(Pane::label);
 				self.toasts.push(Toast {
 					level: stencil_kit::ToastLevel::Info,
 					text:  format!("Kept {name} as a block"),

@@ -501,15 +501,11 @@ impl Script {
 				})
 				.unwrap_or_default(),
 			cwd: info.map_or_else(
-				|| {
-					saved
-						.map(|p| p.cwd.to_string_lossy().into_owned())
-						.unwrap_or_default()
-				},
+				|| saved.map_or_default(|p| p.cwd.to_string_lossy().into_owned()),
 				|p| p.cwd.clone(),
 			),
-			program: info.map(|p| p.program.clone()).unwrap_or_default(),
-			args: info.map(|p| p.args.clone()).unwrap_or_default(),
+			program: info.map_or_default(|p| p.program.clone()),
+			args: info.map_or_default(|p| p.args.clone()),
 			command: saved.and_then(|p| p.command.clone()),
 			browser: saved.and_then(|p| p.browser.clone()),
 			file: saved.and_then(|p| p.file.as_ref()).map(|f| f.path.clone()),

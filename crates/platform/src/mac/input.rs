@@ -233,10 +233,7 @@ pub fn key_event(event: &NSEvent, down: bool) -> Event {
 		// Not `charactersIgnoringModifiers`, which keeps Shift (and acts
 		// differently under Control): the key's own character.
 		unshifted: printable(event.charactersByApplyingModifiers(NSEventModifierFlags::empty())),
-		chars: event
-			.characters()
-			.map(|chars| chars.to_string())
-			.unwrap_or_default(),
+		chars: event.characters().map_or_default(|chars| chars.to_string()),
 		mods: modifiers(event.modifierFlags()),
 		repeat: event.isARepeat(),
 		down,

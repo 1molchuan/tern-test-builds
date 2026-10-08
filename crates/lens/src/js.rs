@@ -2029,8 +2029,7 @@ mod tests {
 	fn joined(spans: &Node) -> String {
 		spans
 			.as_array()
-			.map(|a| a.iter().filter_map(|s| s["t"].as_str()).collect())
-			.unwrap_or_default()
+			.map_or_default(|a| a.iter().filter_map(|s| s["t"].as_str()).collect())
 	}
 
 	/// Labels of every list item.

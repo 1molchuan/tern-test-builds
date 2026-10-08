@@ -49,7 +49,7 @@ pub fn sync(app: &mut Tern) {
 	app.system.set_secure_input(wish);
 	let badge =
 		cfg!(target_os = "macos") && s.secure_input_indication && wish && app.session.window_focused;
-	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
+	let visible = app.session.tab().map_or_default(|t| t.visible());
 	let focus = app.session.focus_id();
 	let Tern { ui, session, stage, .. } = app;
 	for (id, root, grid) in stage.grids_mut() {

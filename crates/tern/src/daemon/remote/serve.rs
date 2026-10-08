@@ -634,7 +634,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			None => None,
 		};
 		let bound = endpoint.local_addr().ok();
-		let local = bound.map(|a| a.to_string()).unwrap_or_default();
+		let local = bound.map_or_default(|a| a.to_string());
 		let port = bound.map_or(DEFAULT_PORT, |a| a.port());
 		let id = host.secret_key().public();
 		let name = |url: &Option<iroh::RelayUrl>| url.as_ref().map(ToString::to_string);
@@ -1734,8 +1734,7 @@ impl<'a> Checker<'a> {
 			let keys = found
 				.keys
 				.as_ref()
-				.map(|keys| keys.iter().map(|(_, k)| k.clone()).collect())
-				.unwrap_or_default();
+				.map_or_default(|keys| keys.iter().map(|(_, k)| k.clone()).collect());
 			let passed = (found.account.clone(), keys);
 			return (checked(algorithm, Verdict::Passed { user }), Some(passed));
 		}

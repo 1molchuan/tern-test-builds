@@ -81,7 +81,7 @@ fn merge(
 		.into_iter()
 		.filter(|n| n.online && n.ip.is_some())
 		.filter(|n| {
-			let ip = n.ip.map(|ip| ip.to_string()).unwrap_or_default();
+			let ip = n.ip.map_or_default(|ip| ip.to_string());
 			!peers
 				.iter()
 				.any(|p| [n.name.as_str(), n.dns.as_str(), ip.as_str()].contains(&p.spec.host.as_str()))
@@ -102,7 +102,7 @@ fn merge(
 			.filter(|n| tagged(n) || answered.next().unwrap_or(false))
 			.map(|n| {
 				let host = if n.dns.is_empty() {
-					n.ip.map(|ip| ip.to_string()).unwrap_or_default()
+					n.ip.map_or_default(|ip| ip.to_string())
 				} else {
 					n.dns.clone()
 				};

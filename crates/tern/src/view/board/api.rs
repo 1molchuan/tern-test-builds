@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// One closed file's model, retained while its disk text is unchanged.
-pub(crate) struct Closed {
+pub struct Closed {
 	board: Board,
 	disk:  Option<String>,
 	epoch: u64,
@@ -28,12 +28,12 @@ pub(super) fn epoch() -> u64 {
 }
 
 /// A board card or lane reference includes its file and model generation.
-pub(crate) fn reference(path: &Path, epoch: u64, id: u64) -> Value {
+pub fn reference(path: &Path, epoch: u64, id: u64) -> Value {
 	json!(serde_json::to_string(&(path, epoch, id)).expect("board reference"))
 }
 
 /// Decodes a card or lane reference returned by this API.
-pub(crate) fn decode(value: &Value) -> Result<(PathBuf, u64, u64), String> {
+pub fn decode(value: &Value) -> Result<(PathBuf, u64, u64), String> {
 	let text = value
 		.as_str()
 		.ok_or("expected a card or lane id from board:read")?;
@@ -41,7 +41,7 @@ pub(crate) fn decode(value: &Value) -> Result<(PathBuf, u64, u64), String> {
 }
 
 /// The mounted block showing this path, including an unfocused board.
-pub(crate) fn pane(app: &Tern, path: &Path) -> Option<u64> {
+pub fn pane(app: &Tern, path: &Path) -> Option<u64> {
 	app.session
 		.panes
 		.iter()
@@ -50,7 +50,7 @@ pub(crate) fn pane(app: &Tern, path: &Path) -> Option<u64> {
 }
 
 /// Uses the mounted model and its normal history, autosave and rendering path.
-pub(crate) fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<Value, String> {
+pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<Value, String> {
 	let path = app
 		.session
 		.pane(id)
@@ -79,7 +79,7 @@ pub(crate) fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result
 }
 
 /// Reads or edits a closed board through the engine and the atomic file writer.
-pub(crate) fn closed(
+pub fn closed(
 	files: &mut std::collections::HashMap<PathBuf, Closed>,
 	path: &Path,
 	op: &str,
@@ -164,7 +164,7 @@ fn lane(board: &Board, path: &Path, epoch: u64, spec: &Value) -> Result<usize, S
 			.lanes
 			.iter()
 			.position(|l| l.id.0 == id)
-			.ok_or("no such lane".into());
+			.ok_or_else(|| "no such lane".into());
 	}
 	let title = spec.as_str().ok_or("lane must be its exact title or id")?;
 	let mut found = board
@@ -276,7 +276,7 @@ fn position(args: &Value) -> Result<Option<usize>, String> {
 			v.as_u64()
 				.filter(|n| *n > 0)
 				.and_then(|n| usize::try_from(n - 1).ok())
-				.ok_or("position must be a positive integer".into())
+				.ok_or_else(|| "position must be a positive integer".into())
 		})
 		.transpose()
 }

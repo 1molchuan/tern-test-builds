@@ -576,11 +576,7 @@ impl CellView {
 
 	/// The code view's text.
 	fn text(&self) -> String {
-		self
-			.doc
-			.as_ref()
-			.map(|d| d.text.to_string())
-			.unwrap_or_default()
+		self.doc.as_ref().map_or_default(|d| d.text.to_string())
 	}
 
 	/// The edited value's bytes (`None`: `NULL`).
@@ -1065,11 +1061,7 @@ fn show(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings) {
 		),
 	);
 	update_info(ui, cv);
-	let err = cv
-		.invalid
-		.as_ref()
-		.map(ToString::to_string)
-		.unwrap_or_default();
+	let err = cv.invalid.as_ref().map_or_default(ToString::to_string);
 	ui.set_text(cv.error, &err);
 	ui.toggle_class(cv.error, "on", !err.is_empty());
 	match &cv.external {
@@ -1079,8 +1071,7 @@ fn show(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings) {
 			let name = ext
 				.path
 				.file_name()
-				.map(|n| n.to_string_lossy().into_owned())
-				.unwrap_or_default();
+				.map_or_default(|n| n.to_string_lossy().into_owned());
 			ui.set_text(
 				cv.ext_t,
 				&if ext.changed {

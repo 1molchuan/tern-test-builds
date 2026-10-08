@@ -517,7 +517,7 @@ impl MarkdownEditor {
 	/// column's first child). Chunk heights and the spacers are measured
 	/// from there, so `scroll - origin` is the viewport's top in their
 	/// coordinate (the column's CSS px once over the zoom). Reading it from
-	/// the DOM keeps it exact when the padding differs (the PiP glance's
+	/// the DOM keeps it exact when the padding differs (the `PiP` glance's
 	/// 16px) and over a zoom.
 	fn origin<A: 'static>(&self, ui: &Ui<A>) -> f64 {
 		f64::from(ui.offset_in(self.top, self.root)[1])

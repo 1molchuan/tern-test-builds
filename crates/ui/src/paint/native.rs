@@ -25,7 +25,7 @@ use crate::{
 /// Retained native resources of one node. Empty ordinary styles allocate
 /// nothing.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct NativeCache {
+pub struct NativeCache {
 	shape: Option<(Rc<ComputedStyle>, [f32; 2], gfx::ShapeSet)>,
 	masks: Vec<CachedMask>,
 }
@@ -68,7 +68,7 @@ impl NativeCache {
 }
 
 /// Authored CSS clock, in seconds; static styles stay at zero.
-pub(crate) fn time(style: &ComputedStyle) -> f32 {
+pub fn time(style: &ComputedStyle) -> f32 {
 	match style.get(Property::StencilTime) {
 		Value::Time(t) => *t,
 		_ => 0.0,
@@ -76,12 +76,12 @@ pub(crate) fn time(style: &ComputedStyle) -> f32 {
 }
 
 /// Whether this style selects an analytic content/backdrop mask.
-pub(crate) fn has_shape(style: &ComputedStyle) -> bool {
+pub fn has_shape(style: &ComputedStyle) -> bool {
 	matches!(style.get(Property::StencilShape), Value::ShapeUnion(Some(_)))
 }
 
 /// Spatial CSS effects require border-box coordinates even without a transform.
-pub(crate) fn local_space(style: &ComputedStyle) -> bool {
+pub fn local_space(style: &ComputedStyle) -> bool {
 	has_shape(style)
 		|| [Property::Filter, Property::BackdropFilter]
 			.into_iter()
@@ -133,7 +133,7 @@ fn shape(style: &ComputedStyle, w: f32, h: f32) -> Option<gfx::ShapeSet> {
 }
 
 /// The retained common shape; clones only its Arc on unchanged frames.
-pub(crate) fn layer_shape(
+pub fn layer_shape(
 	e: &Emitter<'_>,
 	node: NodeId,
 	style: &ComputedStyle,
@@ -179,7 +179,7 @@ fn cached_shape(
 }
 
 /// Shape extent including smooth-union bulge, without allocating geometry.
-pub(crate) fn source_bounds(style: &ComputedStyle, w: f32, h: f32) -> Option<gfx::Rect> {
+pub fn source_bounds(style: &ComputedStyle, w: f32, h: f32) -> Option<gfx::Rect> {
 	let Value::ShapeUnion(Some(union)) = style.get(Property::StencilShape) else {
 		return None;
 	};
@@ -201,12 +201,7 @@ pub(crate) fn source_bounds(style: &ComputedStyle, w: f32, h: f32) -> Option<gfx
 
 /// Foreground output extent; warps include their external destination
 /// rectangle.
-pub(crate) fn filter_bounds(
-	style: &ComputedStyle,
-	w: f32,
-	h: f32,
-	mut bounds: gfx::Rect,
-) -> gfx::Rect {
+pub fn filter_bounds(style: &ComputedStyle, w: f32, h: f32, mut bounds: gfx::Rect) -> gfx::Rect {
 	let filters = convert::filter_list(style, Property::Filter);
 	if filters.is_empty() {
 		return bounds;
@@ -247,7 +242,7 @@ pub(crate) fn filter_bounds(
 
 /// Converts every filter in declaration order, preserving intermediate clamps.
 #[expect(clippy::too_many_arguments, reason = "node-local CSS filter conversion")]
-pub(crate) fn filters(
+pub fn filters(
 	e: &mut Emitter<'_>,
 	node: NodeId,
 	style: &ComputedStyle,

@@ -88,9 +88,7 @@ impl Conflict {
 
 /// ` ON CONFLICT X` when there is an action.
 fn conflict_sql(conflict: Option<Conflict>) -> String {
-	conflict
-		.map(|c| format!(" ON CONFLICT {}", c.as_str()))
-		.unwrap_or_default()
+	conflict.map_or_default(|c| format!(" ON CONFLICT {}", c.as_str()))
 }
 
 /// `CONSTRAINT "name" ` when the constraint is named.
@@ -697,11 +695,7 @@ impl Table {
 	pub fn sql(&self, schema: &str, create: Create) -> String {
 		let id = ObjectId::new(schema, self.name.clone()).sql();
 		if let Some(module) = &self.module {
-			let args = module
-				.args
-				.as_ref()
-				.map(|a| format!("({a})"))
-				.unwrap_or_default();
+			let args = module.args.as_ref().map_or_default(|a| format!("({a})"));
 			return format!(
 				"CREATE VIRTUAL TABLE {}{id} USING {}{args};",
 				create.clause(),

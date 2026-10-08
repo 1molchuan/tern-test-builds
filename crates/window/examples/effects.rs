@@ -667,6 +667,7 @@ impl Gallery {
 			|| self.playback.as_ref().is_some_and(SnapshotPlayback::active)
 	}
 
+	#[expect(clippy::needless_pass_by_ref_mut, reason = "the runtime's `state` hook signature")]
 	fn state(&mut self) -> Value {
 		json!({
 			 "authoring":"css","alive":self.running(),"settled":!self.running(),"theme":self.theme.name(),"separated":self.separated,

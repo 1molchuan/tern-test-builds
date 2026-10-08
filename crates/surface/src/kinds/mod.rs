@@ -198,9 +198,10 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 }
 
-/// Releases what dropping `m`'s element (node `id`, still in the document
-/// when a window let go of it) does not (images), and keeps what it
-/// measured for its next mount. Toasts outlive their element in
+/// Releases what dropping `m`'s element does not (images).
+///
+/// Node `id` is still in the document when a window let go of it; keeps
+/// what it measured for its next mount. Toasts outlive their element in
 /// `State::toasts` ([`chrome::prune`]).
 pub fn unmount<A: 'static>(
 	ui: &mut Ui<A>,

@@ -223,8 +223,8 @@ thread_local! {
 ///
 /// Not CoreText's own matching on `kCTFontWeightTrait`: that trait follows
 /// `NSFontWeight` in Apple's fonts (Light -0.4) but its own mapping of
-/// `usWeightClass` in others (Light -0.23, ExtraLight -0.4), where asking
-/// for weight 300 as -0.4 finds the ExtraLight face.
+/// `usWeightClass` in others (Light -0.23, `ExtraLight` -0.4), where asking
+/// for weight 300 as -0.4 finds the `ExtraLight` face.
 fn matching_member(
 	key: &str,
 	family: &str,
@@ -474,7 +474,7 @@ const HEAVY_TABLES: [&[u8; 4]; 12] = [
 
 /// Tables a glyph reader without CoreText draws glyphs from (resvg: outlines,
 /// SVG documents, color bitmaps). Apple's `hvgl` outlines, the only ones
-/// PingFang carries on recent macOS, are not among them.
+/// `PingFang` carries on recent macOS, are not among them.
 const GLYPH_TABLES: [&[u8; 4]; 6] = [b"glyf", b"CFF ", b"CFF2", b"sbix", b"CBDT", b"SVG "];
 
 /// Which of a CoreText font's tables [`sfnt_from_tables`] copies.

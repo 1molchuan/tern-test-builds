@@ -342,7 +342,7 @@ pub fn open_browse(app: &mut Tern, kind: Browse) {
 	let mode = Mode::Browse { kind, dir: origin.clone(), origin, pane: id };
 	open(app, mode, icon, label, &placeholder);
 	app.picker.source = app.session.source_of(id);
-	app.picker.host = host.map(|h| format!("{h}:")).unwrap_or_default();
+	app.picker.host = host.map_or_default(|h| format!("{h}:"));
 	let root = app.picker.root;
 	app.ui
 		.toggle_class(root, "at-cursor", kind == Browse::Insert);
@@ -925,10 +925,7 @@ fn move_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 		let deck = deck::Deck::of(s, tab);
 		let label = deck.beside(s.tab_title(tab));
 		let hits = fuzzy(query, &format!("{dim}{label}"))?.hits;
-		let sub = s
-			.pane(tab.focus)
-			.map(|p| s.place(p).label)
-			.unwrap_or_default();
+		let sub = s.pane(tab.focus).map_or_default(|p| s.place(p).label);
 		Some(Row {
 			pick: Pick::Tab(i),
 			group,

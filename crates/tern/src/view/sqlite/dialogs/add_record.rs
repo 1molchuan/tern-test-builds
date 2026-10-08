@@ -264,14 +264,13 @@ pub(super) fn open(app: &mut Tern, id: u64, table: &ObjectId) {
 	let pseudo_pk: Vec<String> = if is_view {
 		super::block(app, id)
 			.and_then(|b| b.project.settings(table))
-			.map(|s| {
+			.map_or_default(|s| {
 				s.unlock_view_pk
 					.split(',')
 					.filter(|c| !c.is_empty())
 					.map(str::to_owned)
 					.collect()
 			})
-			.unwrap_or_default()
 	} else {
 		Vec::new()
 	};

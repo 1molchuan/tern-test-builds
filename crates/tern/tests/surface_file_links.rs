@@ -27,19 +27,16 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 /// The (text, rect) of the elements `selector` matches.
 fn links(session: &mut Session<Tern>, selector: &str) -> Vec<(String, [f64; 4])> {
 	let tree = run(session, &format!("tree {selector}")).expect("tree");
-	tree["nodes"]
-		.as_array()
-		.map(|nodes| {
-			nodes
-				.iter()
-				.filter_map(|n| {
-					let r = n["rect"].as_array()?;
-					let rect = [0, 1, 2, 3].map(|i| r.get(i).and_then(Json::as_f64).unwrap_or(0.0));
-					Some((n["text"].as_str().unwrap_or_default().to_owned(), rect))
-				})
-				.collect()
-		})
-		.unwrap_or_default()
+	tree["nodes"].as_array().map_or_default(|nodes| {
+		nodes
+			.iter()
+			.filter_map(|n| {
+				let r = n["rect"].as_array()?;
+				let rect = [0, 1, 2, 3].map(|i| r.get(i).and_then(Json::as_f64).unwrap_or(0.0));
+				Some((n["text"].as_str().unwrap_or_default().to_owned(), rect))
+			})
+			.collect()
+	})
 }
 
 /// Clicks the middle of the badge reading `text`.

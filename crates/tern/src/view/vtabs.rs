@@ -507,7 +507,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 			tabbar::color(ui, r.root, row.color);
 			ui.clear_children(r.label);
 			mark_hits(ui, r.label, &row.title, &row.hits);
-			let keys = row.nth.map(hint).unwrap_or_default();
+			let keys = row.nth.map_or_default(hint);
 			meta(ui, r.meta, row.alert, row.busy, &keys);
 			tabbar::arrive(ui, r.meta, row.seq, marked);
 			if let Some(nth) = row.nth {
@@ -543,7 +543,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 		ui!(ui, list => <div class="tn-vt-none">{text}</div>);
 	}
 	// One Tab stop: the active row (else the first item); ↑↓ move inside.
-	let items = list_items(&mut app.ui, list);
+	let items = list_items(&app.ui, list);
 	let active = app
 		.vtabs
 		.rows
@@ -570,7 +570,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 
 /// The list's keyboard items in order: host names, group heads and rows
 /// that show.
-fn list_items(ui: &mut stencil_ui::Ui<Tern>, list: NodeId) -> Vec<NodeId> {
+fn list_items(ui: &stencil_ui::Ui<Tern>, list: NodeId) -> Vec<NodeId> {
 	let mut out = Vec::new();
 	let mut stack: Vec<NodeId> = ui.children(list).iter().rev().copied().collect();
 	while let Some(n) = stack.pop() {
@@ -594,7 +594,7 @@ fn list_items(ui: &mut stencil_ui::Ui<Tern>, list: NodeId) -> Vec<NodeId> {
 /// Focuses the active tab's row (else the list's first item).
 pub fn focus_list(app: &mut Tern) {
 	let list = app.vtabs.list;
-	let items = list_items(&mut app.ui, list);
+	let items = list_items(&app.ui, list);
 	let to = app
 		.session
 		.tab()
@@ -624,7 +624,7 @@ fn list_key(app: &mut Tern, ev: &mut Event) {
 		super::stage::focus_grid(app);
 		return;
 	}
-	let items = list_items(&mut app.ui, list);
+	let items = list_items(&app.ui, list);
 	let Some(at) = app
 		.ui
 		.focused()

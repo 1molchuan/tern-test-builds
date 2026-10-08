@@ -191,43 +191,37 @@ pub(super) fn sketch(c: DumpChoices, first: Option<(&str, &[String])>, more: usi
 
 /// The tables Export SQL lists: main's, sorted, internal ones left out.
 fn listed(schema: &Schema) -> Vec<(ObjectId, bool)> {
-	schema
-		.objects("main")
-		.map(|o| {
-			o.tables
-				.keys()
-				.filter(|n| {
-					!n.get(..7)
-						.is_some_and(|p| p.eq_ignore_ascii_case("sqlite_"))
-				})
-				.map(|n| (ObjectId::main(n.clone()), false))
-				.chain(o.views.keys().map(|n| (ObjectId::main(n.clone()), true)))
-				.collect()
-		})
-		.unwrap_or_default()
+	schema.objects("main").map_or_default(|o| {
+		o.tables
+			.keys()
+			.filter(|n| {
+				!n.get(..7)
+					.is_some_and(|p| p.eq_ignore_ascii_case("sqlite_"))
+			})
+			.map(|n| (ObjectId::main(n.clone()), false))
+			.chain(o.views.keys().map(|n| (ObjectId::main(n.clone()), true)))
+			.collect()
+	})
 }
 
 /// The columns the dump writes for each of main's tables (generated ones
 /// left out), for the sketch.
 fn dumped_columns(schema: &Schema) -> Vec<(String, Vec<String>)> {
-	schema
-		.objects("main")
-		.map(|o| {
-			o.tables
-				.values()
-				.map(|t| {
-					(
-						t.name.clone(),
-						t.fields
-							.iter()
-							.filter(|f| f.generated.is_none())
-							.map(|f| f.name.clone())
-							.collect(),
-					)
-				})
-				.collect()
-		})
-		.unwrap_or_default()
+	schema.objects("main").map_or_default(|o| {
+		o.tables
+			.values()
+			.map(|t| {
+				(
+					t.name.clone(),
+					t.fields
+						.iter()
+						.filter(|f| f.generated.is_none())
+						.map(|f| f.name.clone())
+						.collect(),
+				)
+			})
+			.collect()
+	})
 }
 
 /// The options' controls.
@@ -347,9 +341,7 @@ pub(super) fn open(app: &mut Tern, id: u64, tables: Vec<String>) {
 	let schema = std::sync::Arc::clone(&view.schema);
 	let seq = view.schema_seq;
 	let choices = DumpChoices::remembered(&app.session.settings.sqlite.dialogs);
-	let database = super::block(app, id)
-		.map(|b| b.name().to_owned())
-		.unwrap_or_default();
+	let database = super::block(app, id).map_or_default(|b| b.name().to_owned());
 	let dialog = Dialog::<Tern>::new("Export SQL")
 		.subtitle(database)
 		.icon(Icon::Database)
@@ -543,8 +535,7 @@ fn start(app: &mut Tern, id: u64, path: PathBuf) {
 	super::error(app, id, None);
 	let file = path
 		.file_name()
-		.map(|n| n.to_string_lossy().into_owned())
-		.unwrap_or_default();
+		.map_or_default(|n| n.to_string_lossy().into_owned());
 	super::job(app, id, &format!("Exporting {file}…"), move |conn, meter| {
 		let _span = tracing::debug_span!("sqlite.export_sql", path = %path.display()).entered();
 		let result = export::dump_to_file(conn, &options, &path, &mut |p: Progress| {

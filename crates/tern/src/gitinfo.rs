@@ -448,9 +448,10 @@ mod tests {
 		let a = PathBuf::from("/a");
 		let b = PathBuf::from("/b");
 		let mut info = GitInfo::default();
-		info
-			.known
-			.insert(a.clone(), Known { checkout: None, seen: Instant::now() - GRACE });
+		info.known.insert(a.clone(), Known {
+			checkout: None,
+			seen:     Instant::now().checked_sub(GRACE).unwrap(),
+		});
 		info.watch(vec![b]);
 		assert!(!info.has_read(&a));
 	}

@@ -16,7 +16,7 @@
 //! copies its name or value, or inspects it in the Help sheet.
 //!
 //! Keyboard: ↓ in the filter goes to the rows (one Tab stop); ↑↓ Home End
-//! PgUp PgDn move between them, ↑ on the first goes back to the filter, ⏎
+//! `PgUp` `PgDn` move between them, ↑ on the first goes back to the filter, ⏎
 //! or Space opens the row's menu.
 
 use stencil_kit::MenuItem;
@@ -179,9 +179,8 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &mut NotebookView, opened:
 		});
 	let mut refocus = None;
 	ui.clear_children(pane.table);
-	let vars: Vec<&Variable> = listing
-		.map(|(_, v)| v.iter().filter(|v| passes(v, &filter)).collect())
-		.unwrap_or_default();
+	let vars: Vec<&Variable> =
+		listing.map_or_default(|(_, v)| v.iter().filter(|v| passes(v, &filter)).collect());
 	let total = listing.map_or(0, |(_, v)| v.len());
 	ui.set_text(pane.count, &match total {
 		0 => String::new(),
@@ -279,7 +278,7 @@ fn filter_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	sheets::list_key(&mut app.ui, table, ROW, ev);
 }
 
-/// Keys on a variable's row: ↑↓ Home End PgUp PgDn move (↑ on the first
+/// Keys on a variable's row: ↑↓ Home End `PgUp` `PgDn` move (↑ on the first
 /// row: the filter), ⏎ or Space opens its menu.
 fn row_key(app: &mut Tern, id: u64, name: &str, value: &str, ev: &mut Event) {
 	let Some((table, filter)) = app

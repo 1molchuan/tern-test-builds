@@ -292,8 +292,7 @@ pub fn sync_progress(app: &mut Tern) {
 	let progress = origin(app)
 		.and_then(|o| app.session.repos.get(&o.root))
 		.and_then(|r| r.staging.as_ref())
-		.map(|s| s.progress.clone())
-		.unwrap_or_default();
+		.map_or_default(|s| s.progress.clone());
 	if progress != app.git.changes.stage_text {
 		app.ui.set_text(line, &progress);
 		app.git.changes.stage_text = progress;

@@ -236,8 +236,7 @@ fn run_selected(app: &mut Tern, id: u64) {
 		.stage
 		.notebook(id)
 		.and_then(|v| v.model.as_ref())
-		.map(Model::selected_keys)
-		.unwrap_or_default();
+		.map_or_default(Model::selected_keys);
 	kernel::run(app, id, &keys);
 }
 
@@ -247,7 +246,7 @@ fn run_range(app: &mut Tern, id: u64, pick: impl Fn(usize, usize) -> bool) {
 		.stage
 		.notebook(id)
 		.and_then(|v| v.model.as_ref())
-		.map(|m| {
+		.map_or_default(|m| {
 			let active = m.active().unwrap_or(0);
 			m.cells
 				.iter()
@@ -255,8 +254,7 @@ fn run_range(app: &mut Tern, id: u64, pick: impl Fn(usize, usize) -> bool) {
 				.filter(|(i, _)| pick(*i, active))
 				.map(|(_, c)| c.key)
 				.collect()
-		})
-		.unwrap_or_default();
+		});
 	kernel::run(app, id, &keys);
 }
 

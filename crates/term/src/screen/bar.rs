@@ -540,8 +540,7 @@ impl Screen {
 		self
 			.cwd
 			.as_ref()
-			.map(|cwd| cwd.to_string_lossy().into_owned())
-			.unwrap_or_default()
+			.map_or_default(|cwd| cwd.to_string_lossy().into_owned())
 	}
 
 	/// The current prompt's command starts (`OSC 133;C`): its bar stays live,

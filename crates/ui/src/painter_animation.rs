@@ -30,7 +30,7 @@ impl Document {
 
 /// Seeks only registered painters, keeping ordinary custom painting free of
 /// timeline work.
-pub(crate) fn seek(doc: &mut Document, elapsed_ms: f64) {
+pub fn seek(doc: &mut Document, elapsed_ms: f64) {
 	let mut changed = SmallVec::<[NodeId; 8]>::new();
 	for (&node, timeline) in &doc.painter_timelines {
 		timeline(doc.now, elapsed_ms.max(0.0));

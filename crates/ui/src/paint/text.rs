@@ -696,17 +696,18 @@ impl<'a> FieldAtoms<'a> {
 
 /// Captures shaped source clusters and resolved paints before text replacement.
 /// Raw font/glyph IDs are retained, not scale-specific atlas bitmaps.
-pub(crate) fn capture_glyphs(doc: &mut Document, target: NodeId) -> glyph_effect::Snapshot {
+pub fn capture_glyphs(doc: &mut Document, target: NodeId) -> glyph_effect::Snapshot {
 	let anchor = if doc.node(target).layout.has_box {
 		target
 	} else {
-		layout::inline_layout(doc, target)
-			.map(|(owner, _)| owner)
-			.unwrap_or_else(|| {
+		layout::inline_layout(doc, target).map_or_else(
+			|| {
 				doc.inclusive_ancestors(target)
 					.find(|&id| doc.node(id).layout.has_box)
 					.unwrap_or(target)
-			})
+			},
+			|(owner, _)| owner,
+		)
 	};
 	let mut holders = Vec::new();
 	let mut seen = FxHashSet::default();

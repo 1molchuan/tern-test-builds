@@ -334,12 +334,11 @@ impl Watcher {
 		// SAFETY: plain property reads on the main thread.
 		unsafe {
 			Some(match path {
-				"title" => WebViewEvent::Title(web.title().map(|t| t.to_string()).unwrap_or_default()),
+				"title" => WebViewEvent::Title(web.title().map_or_default(|t| t.to_string())),
 				"URL" => WebViewEvent::Url(
 					web.URL()
 						.and_then(|url| url.absoluteString())
-						.map(|url| url.to_string())
-						.unwrap_or_default(),
+						.map_or_default(|url| url.to_string()),
 				),
 				"estimatedProgress" => WebViewEvent::Progress(web.estimatedProgress()),
 				"canGoBack" | "canGoForward" => {

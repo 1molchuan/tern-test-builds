@@ -199,9 +199,7 @@ fn modifiers(app: &mut Tern) {
 fn global_hotkey(app: &mut Tern) {
 	let sec = section(app, "Global hotkey");
 	let chord = keymap::global_hotkey_chord(&app.session.settings).and_then(Result::ok);
-	let caps = chord
-		.map(|chord| keymap::caps(&[chord]))
-		.unwrap_or_default();
+	let caps = chord.map_or_default(|chord| keymap::caps(&[chord]));
 	let chords: Vec<&[&str]> = if caps.is_empty() {
 		Vec::new()
 	} else {
@@ -307,9 +305,7 @@ fn secure_input(app: &mut Tern) {
 
 /// A chord the recorder has so far, as keycaps (`⌃B`).
 fn spell(press: &KeyPress) -> String {
-	Shortcut::recorded(press)
-		.map(|chord| keymap::label(&keymap::caps(&[chord])))
-		.unwrap_or_default()
+	Shortcut::recorded(press).map_or_default(|chord| keymap::label(&keymap::caps(&[chord])))
 }
 
 /// The prefix row's recorder: makes the chord tmux's prefix.
@@ -643,8 +639,7 @@ fn words(id: &str) -> String {
 	let mut chars = text.chars();
 	chars
 		.next()
-		.map(|c| c.to_uppercase().chain(chars).collect())
-		.unwrap_or_default()
+		.map_or_default(|c| c.to_uppercase().chain(chars).collect())
 }
 
 /// The row's name.

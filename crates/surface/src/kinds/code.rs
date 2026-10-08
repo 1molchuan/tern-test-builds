@@ -547,7 +547,7 @@ impl CodeState {
 				row.rev = line.rev;
 			}
 			if row.gutter != gutter {
-				let num = gutter.num.map(|n| n.to_string()).unwrap_or_default();
+				let num = gutter.num.map_or_default(|n| n.to_string());
 				ui.set_text(row.gut, &num);
 				match &gutter.tone {
 					Some(tone) => ui.set_attr(row.el, "data-tone", tone.clone()),

@@ -362,20 +362,17 @@ impl Item {
 			.str("icon")
 			.and_then(icons::named)
 			.or_else(|| p.str("role").and_then(icons::for_role));
-		let facts = p
-			.obj("facts")
-			.map(|f| {
-				f.0.iter()
-					.map(|(k, v)| {
-						(
-							k.clone(),
-							v.as_f64()
-								.map_or_else(|| Fact::Text(Span::parse(v)), Fact::Num),
-						)
-					})
-					.collect()
-			})
-			.unwrap_or_default();
+		let facts = p.obj("facts").map_or_default(|f| {
+			f.0.iter()
+				.map(|(k, v)| {
+					(
+						k.clone(),
+						v.as_f64()
+							.map_or_else(|| Fact::Text(Span::parse(v)), Fact::Num),
+					)
+				})
+				.collect()
+		});
 		let badges = p
 			.arr("badges")
 			.iter()
@@ -1326,8 +1323,7 @@ fn hit<A: 'static>(ui: &Ui<A>, target: NodeId, stop: NodeId) -> Option<(String, 
 	let get = |name: &str| {
 		ui.attr(n, name)
 			.and_then(|v| v.text())
-			.map(|v| v.into_owned())
-			.unwrap_or_default()
+			.map_or_default(|v| v.into_owned())
 	};
 	Some((get("data-pk"), get("data-v"), ui.has_class(n, "off")))
 }
@@ -1622,14 +1618,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ps.fact_w.clear();
 	}
 	if changed(&mut ps.drawn, "hits", get("hits")) {
-		ps.hits = p
-			.obj("hits")
-			.map(|h| {
-				h.0.iter()
-					.map(|(k, v)| (k.clone(), ranges(Some(v))))
-					.collect()
-			})
-			.unwrap_or_default();
+		ps.hits = p.obj("hits").map_or_default(|h| {
+			h.0.iter()
+				.map(|(k, v)| (k.clone(), ranges(Some(v))))
+				.collect()
+		});
 		regrow = true;
 	}
 	if changed(&mut ps.drawn, "current", get("current")) {
@@ -1924,8 +1917,7 @@ fn draw_scopes<A: 'static>(
 		}
 		let count = s
 			.count("count")
-			.map(|n| format!("  {}", thousands(n as u64)))
-			.unwrap_or_default();
+			.map_or_default(|n| format!("  {}", thousands(n as u64)));
 		out.push((id.to_owned(), format!("{plain}{count}")));
 	}
 	ui.toggle_class(dom.scopes, "sf-hidden", out.is_empty());

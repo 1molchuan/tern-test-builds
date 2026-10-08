@@ -96,7 +96,9 @@ pub fn outdated(app: &Tern) -> bool {
 	app.session.daemon_outdated()
 }
 
-/// Whether the palette offers [`restart`]: this machine's daemon can become
+/// Whether the palette offers [`restart`].
+///
+/// It does when this machine's daemon can become
 /// this build ([`Session::daemon_restartable`]), and this window is the build
 /// installed. Unlike [`outdated`], also when it already runs this build.
 ///
@@ -109,6 +111,8 @@ pub fn restartable(app: &Tern) -> bool {
 	app.session.daemon_restartable()
 }
 
+/// Upgrades or offers to restart an outdated daemon.
+///
 /// Once the daemon is outdated: upgrades it in place from a packaged window
 /// when every program keeps running, else offers [`restart`] in a toast. A
 /// development build (no commit) only offers it: its executable is a

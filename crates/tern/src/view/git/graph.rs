@@ -23,8 +23,8 @@
 //!
 //! Keyboard: the history scroller is the block's focus home (one Tab stop,
 //! `role="grid"`). J/K ↓/↑ and Space are the window's git keys; on the
-//! focused list Home / End select the newest / oldest loaded commit, PgUp /
-//! PgDn move a page and ⏎ moves focus into the inspector (Esc there comes
+//! focused list Home / End select the newest / oldest loaded commit, `PgUp` /
+//! `PgDn` move a page and ⏎ moves focus into the inspector (Esc there comes
 //! back). Esc in the search field closes it, focus returning to the list.
 
 use std::{
@@ -743,7 +743,7 @@ pub fn focus(app: &mut Tern, id: u64) {
 }
 
 /// Keys on the focused commit list besides the window's git keys: Home /
-/// End select the newest / oldest loaded commit, PgUp / PgDn move a page,
+/// End select the newest / oldest loaded commit, `PgUp` / `PgDn` move a page,
 /// ⏎ moves focus into the inspector.
 fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	if ev.mods.meta
@@ -790,7 +790,7 @@ pub fn focus_search(app: &mut Tern, id: u64) {
 fn sync_search(app: &mut Tern, id: u64) {
 	let search = super::repo(app, id).and_then(|r| r.search.as_ref());
 	let open = search.is_some();
-	let query = search.map(|s| s.query.clone()).unwrap_or_default();
+	let query = search.map_or_default(|s| s.query.clone());
 	let count = match search {
 		Some(s) if s.query.trim().is_empty() => String::new(),
 		Some(s) if s.hits.is_empty() => String::from("No matches"),
@@ -1124,7 +1124,7 @@ fn refresh(app: &mut Tern, id: u64) {
 	let Some(g) = graph_mut(&mut app.stage, id) else {
 		return;
 	};
-	let wips = g.model.as_ref().map(|m| m.wips.clone()).unwrap_or_default();
+	let wips = g.model.as_ref().map_or_default(|m| m.wips.clone());
 	let total = wips.len() + snap.commits.len();
 	g.viewport = height;
 	let (epoch, labels) = (g.epoch, g.labels);
@@ -1361,7 +1361,7 @@ fn fill_commit(
 	}
 	// Lanes.
 	let paint = RowPaint {
-		segments: layout.map(|l| l.segments.clone()).unwrap_or_default(),
+		segments: layout.map_or_default(|l| l.segments.clone()),
 		node:     Some(Node { lane, color, kind, head, local: commit.local }),
 		dashed:   links,
 		refs:     !chips.is_empty(),

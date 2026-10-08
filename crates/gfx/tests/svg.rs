@@ -59,7 +59,7 @@ fn render_svg(source: &str) -> stencil_gfx::Image {
 #[test]
 fn transparent_mask_erases_fractional_source_edges() {
 	let image = render_svg(
-		r##"<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><defs><mask id="m"><rect width="50" height="50" fill="black"/></mask></defs><rect x="10.5" y="10.5" width="20" height="20" fill="red" mask="url(#m)"/></svg>"##,
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><defs><mask id="m"><rect width="50" height="50" fill="black"/></mask></defs><rect x="10.5" y="10.5" width="20" height="20" fill="red" mask="url(#m)"/></svg>"#,
 	);
 	assert!(
 		image.pixels.iter().all(|pixel| pixel.a() == 0),
@@ -70,7 +70,7 @@ fn transparent_mask_erases_fractional_source_edges() {
 #[test]
 fn radial_gradient_degeneracy_is_scale_invariant() {
 	let image = render_svg(
-		r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><radialGradient id="g" gradientUnits="userSpaceOnUse" cx="0" cy="0" r=".0001" gradientTransform="translate(50 50) scale(500000)"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></radialGradient></defs><rect width="100" height="100" fill="url(#g)"/></svg>"##,
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><radialGradient id="g" gradientUnits="userSpaceOnUse" cx="0" cy="0" r=".0001" gradientTransform="translate(50 50) scale(500000)"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></radialGradient></defs><rect width="100" height="100" fill="url(#g)"/></svg>"#,
 	);
 	assert_eq!(image.pixel(50, 50).a(), 255);
 	assert!(
@@ -83,7 +83,7 @@ fn radial_gradient_degeneracy_is_scale_invariant() {
 #[test]
 fn equal_radial_circles_keep_padded_endpoint_colors() {
 	let image = render_svg(
-		r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><radialGradient id="g" cx=".5" cy=".5" r=".25" fr=".25"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></radialGradient></defs><rect width="100" height="100" fill="url(#g)"/></svg>"##,
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><radialGradient id="g" cx=".5" cy=".5" r=".25" fr=".25"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></radialGradient></defs><rect width="100" height="100" fill="url(#g)"/></svg>"#,
 	);
 	assert_eq!(image.pixel(50, 50), stencil_color::Rgba8::new(255, 0, 0, 255));
 	assert_eq!(image.pixel(95, 50), stencil_color::Rgba8::new(0, 0, 255, 255));
@@ -112,7 +112,7 @@ fn retained_svg_replays_at_new_resolution_without_rebuilding() {
 			let difference: u64 = actual
 				.pixels
 				.iter()
-				.zip(expected.data().chunks_exact(4))
+				.zip(expected.data().as_chunks::<4>().0)
 				.map(|(a, b)| {
 					a.0[..3]
 						.iter()

@@ -696,14 +696,20 @@ const U: [[f32; 2]; 8] =
 
 #[test]
 fn concave_faces_fill_only_their_inside() {
-	let points: String = U.iter().map(|[x, y]| format!("{x} {y} 0, ")).collect();
+	let points = U.iter().fold(String::new(), |mut s, [x, y]| {
+		write!(s, "{x} {y} 0, ").unwrap();
+		s
+	});
 	for reversed in [false, true] {
 		for first in 0..U.len() {
 			let mut order: Vec<usize> = (0..U.len()).map(|k| (first + k) % U.len()).collect();
 			if reversed {
 				order.reverse();
 			}
-			let index: String = order.iter().map(|k| format!("{k} ")).collect();
+			let index = order.iter().fold(String::new(), |mut s, k| {
+				write!(s, "{k} ").unwrap();
+				s
+			});
 			let mesh = wrl(&format!(
 				"Shape {{ appearance Appearance {{ texture ImageTexture {{ url \"t.png\" }} }} \
 				 geometry IndexedFaceSet {{ coord Coordinate {{ point [{points}] }} coordIndex \
@@ -741,8 +747,10 @@ fn concave_extrusion_caps() {
 	let cross: String = U
 		.iter()
 		.chain(&U[..1])
-		.map(|[x, y]| format!("{x} {y}, "))
-		.collect();
+		.fold(String::new(), |mut s, [x, y]| {
+			write!(s, "{x} {y}, ").unwrap();
+			s
+		});
 	let mesh = wrl(&format!(
 		"Shape {{ geometry Extrusion {{ crossSection [{cross}] spine [0 0 0, 0 1 0] endCap FALSE }} \
 		 }}"

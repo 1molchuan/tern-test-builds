@@ -336,11 +336,11 @@ impl Script {
 				}
 				let args = Json(serde_json::json!({ "code": code }));
 				let settle = Self::Tool(String::from("lua"), args).run(app)?;
-				if app.carly.world.is_none() {
-					if let Some(answer) = app.carly.last.clone() {
-						super::apply(app, Event::Done(Origin::User, literal(&answer.text), None));
-						super::sync(app);
-					}
+				if app.carly.world.is_none()
+					&& let Some(answer) = app.carly.last.clone()
+				{
+					super::apply(app, Event::Done(Origin::User, literal(&answer.text), None));
+					super::sync(app);
 				}
 				return Ok(settle);
 			},

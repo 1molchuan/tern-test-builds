@@ -150,8 +150,7 @@ pub fn characters(usage: isize, key: Key, typed: &str) -> String {
 	printable(typed)
 		.or_else(|| conventions::named_characters(key))
 		.or_else(|| function_number(usage).and_then(conventions::function_key_characters))
-		.map(String::from)
-		.unwrap_or_default()
+		.map_or_default(String::from)
 }
 
 /// Whether HID usage `usage` is the right Option key.

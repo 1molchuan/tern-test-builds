@@ -347,8 +347,7 @@ fn commit_line(app: &Tern, id: &str) -> String {
 fn subject_of(app: &Tern, id: &str) -> String {
 	repo(app)
 		.and_then(|r| r.snap.commits.iter().find(|c| c.id == id))
-		.map(|c| c.subject.clone())
-		.unwrap_or_default()
+		.map_or_default(|c| c.subject.clone())
 }
 
 /// `repo`'s HEAD branch name (or short id).
@@ -448,7 +447,7 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 			}
 		},
 		Form::AddRemote => {
-			let name = repo(app).map(|r| r.snap.name.clone()).unwrap_or_default();
+			let name = repo(app).map_or_default(|r| r.snap.name.clone());
 			base(Icon::Globe, "Add remote", name, "Add remote")
 		},
 		Form::InitRepo => {
@@ -509,8 +508,7 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 		Form::DiscardRows => {
 			let (n, path) = repo(app)
 				.and_then(|r| r.open.as_ref())
-				.map(|o| (o.line_selection().len(), o.request.path.clone()))
-				.unwrap_or_default();
+				.map_or_default(|o| (o.line_selection().len(), o.request.path.clone()));
 			Spec {
 				danger: true,
 				body: Some(String::from("The picked lines are reverted in the working tree.")),
@@ -868,9 +866,7 @@ fn field(app: &Tern, f: F) -> Option<NodeId> {
 
 /// The trimmed text of field `f` (empty when absent).
 fn value(app: &Tern, f: F) -> String {
-	field(app, f)
-		.map(|n| app.ui.input_value(n).trim().to_owned())
-		.unwrap_or_default()
+	field(app, f).map_or_default(|n| app.ui.input_value(n).trim().to_owned())
 }
 
 // ------------------------------------------------------------- validation
@@ -958,9 +954,8 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 			if summary.is_empty() {
 				return Err(blank("Write a summary"));
 			}
-			let body = field(app, F::Body)
-				.map(|n| app.ui.input_value(n).trim_end().to_owned())
-				.unwrap_or_default();
+			let body =
+				field(app, F::Body).map_or_default(|n| app.ui.input_value(n).trim_end().to_owned());
 			Ok(Submit::Op(Op::Reword { summary, body }))
 		},
 		Form::AddRemote => {

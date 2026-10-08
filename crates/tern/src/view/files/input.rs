@@ -386,19 +386,14 @@ pub fn toggle_row(app: &mut Tern, i: usize, deep: bool) {
 		}
 		// Unlisted folders the deep open reached.
 		if deep {
-			let asks: Vec<NodeIx> = app
-				.session
-				.files
-				.root()
-				.map(|r| {
-					r.deep
-						.0
-						.iter()
-						.copied()
-						.filter(|&n| r.tree.load(n) != Load::Loaded)
-						.collect()
-				})
-				.unwrap_or_default();
+			let asks: Vec<NodeIx> = app.session.files.root().map_or_default(|r| {
+				r.deep
+					.0
+					.iter()
+					.copied()
+					.filter(|&n| r.tree.load(n) != Load::Loaded)
+					.collect()
+			});
 			for n in asks {
 				app.session.files.list(n, Prio::Visible);
 			}
@@ -949,12 +944,7 @@ fn expand_all(app: &mut Tern) {
 
 /// Opens the selected files (at most 20) per `how`.
 pub fn open_selection(app: &mut Tern, how: Where, focus_editor: bool) {
-	let rows = app
-		.session
-		.files
-		.root()
-		.map(filetree::top_most)
-		.unwrap_or_default();
+	let rows = app.session.files.root().map_or_default(filetree::top_most);
 	let files: Vec<usize> = rows
 		.into_iter()
 		.filter(|&i| super::row_path(app, i).is_some_and(|(_, _, d)| !d))

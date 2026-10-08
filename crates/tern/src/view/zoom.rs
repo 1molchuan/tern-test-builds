@@ -102,8 +102,10 @@ fn magnify(app: &mut Tern, ev: &mut Event) {
 	}
 }
 
-/// One pinch step over browser block `id`'s page: its page zoom follows the
-/// pinch's total scale and the rest of the window stays. A floating block
+/// One pinch step over browser block `id`'s page.
+///
+/// Its page zoom follows the pinch's total scale and the rest of the window
+/// stays. A floating block
 /// that is not expanded resizes under the pinch instead (`pip`).
 pub fn magnify_page(app: &mut Tern, id: u64, ev: &mut Event) {
 	if ev.is_prevented() || (app.session.is_pip(id) && !app.pip.expanded_is(id)) {

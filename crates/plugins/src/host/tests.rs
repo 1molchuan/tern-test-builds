@@ -225,8 +225,7 @@ fn counter_block_runs_saves_and_restarts() {
 		.doc()
 		.get("main.0")
 		.and_then(|n| n.props().get("spans"))
-		.map(Value::to_string)
-		.unwrap_or_default();
+		.map_or_default(Value::to_string);
 	assert!(text.contains("\"1\""), "{text}");
 
 	// A click on `+`, then a reload: the block restarts from its saved count.

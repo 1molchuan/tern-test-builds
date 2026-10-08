@@ -125,7 +125,7 @@ impl<'a> Declared<'a> {
 	}
 
 	/// Declares longhand `p` as `slot`.
-	fn put(&mut self, p: Property, slot: Slot<'a>) {
+	const fn put(&mut self, p: Property, slot: Slot<'a>) {
 		let i = p as usize;
 		self.slots[i] = slot;
 		self.mask[i / 64] |= 1 << (i % 64);
@@ -319,7 +319,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 		let mut rest = bits;
 		while rest != 0 {
 			let i = word * 64 + rest.trailing_zeros() as usize;
-			let bit = rest & rest.wrapping_neg();
+			let bit = rest.isolate_lowest_one();
 			rest &= rest - 1;
 			let p = Property::LONGHANDS[i];
 			// The declared value, or the CSS-wide keyword it amounts to.
@@ -628,11 +628,15 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 					FilterFn::DropShadow(s) => shadow(s, cx),
 					FilterFn::AnalyticLens { band, strength, pre_blur } => {
 						length(band, cx);
-						strength.iter_mut().for_each(|l| length(l, cx));
+						for l in strength.iter_mut() {
+							length(l, cx);
+						}
 						length(pre_blur, cx);
 					},
 					FilterFn::Ripple { center, amplitude, speed, .. } => {
-						center.iter_mut().for_each(|l| length(l, cx));
+						for l in center.iter_mut() {
+							length(l, cx);
+						}
 						length(amplitude, cx);
 						*speed *= cx.zoom;
 					},
@@ -641,7 +645,9 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 						image(mask, cx);
 					},
 					FilterFn::SnapshotWarp { target, .. } => {
-						target.iter_mut().for_each(|l| length(l, cx))
+						for l in target.iter_mut() {
+							length(l, cx);
+						}
 					},
 					_ => {},
 				}

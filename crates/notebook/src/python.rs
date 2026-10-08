@@ -212,8 +212,7 @@ fn folder_envs(dir: &Path) -> Vec<(PathBuf, String)> {
 fn dir_name(path: &Path) -> String {
 	path
 		.file_name()
-		.map(|name| name.to_string_lossy().into_owned())
-		.unwrap_or_default()
+		.map_or_default(|name| name.to_string_lossy().into_owned())
 }
 
 /// `conda: name` for an environment directory.
@@ -223,7 +222,7 @@ fn conda_label(prefix: &Path, env: Option<&[(String, String)]>) -> String {
 	{
 		return format!("conda: {}", name.to_string_lossy());
 	}
-	let parent = prefix.parent().map(dir_name).unwrap_or_default();
+	let parent = prefix.parent().map_or_default(dir_name);
 	if parent == "envs" {
 		format!("conda: {}", dir_name(prefix))
 	} else {
@@ -468,9 +467,7 @@ fn is_python_name(name: &str) -> bool {
 }
 
 fn path_dirs(env: Option<&[(String, String)]>) -> Vec<PathBuf> {
-	var(env, "PATH")
-		.map(|path| std::env::split_paths(&path).collect())
-		.unwrap_or_default()
+	var(env, "PATH").map_or_default(|path| std::env::split_paths(&path).collect())
 }
 
 fn on_path(env: Option<&[(String, String)]>, list: &mut List) {

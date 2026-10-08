@@ -22,7 +22,7 @@ pub struct TabSpec {
 	/// What a leaf runs.
 	pub launch: Launch,
 	/// The first and second subtrees.
-	pub sides:  Option<Box<(TabSpec, TabSpec)>>,
+	pub sides:  Option<Box<(Self, Self)>>,
 }
 
 /// A pane or split, without internal divider ids.
@@ -37,9 +37,9 @@ pub enum TabTree {
 		/// The left/top subtree's share.
 		ratio: f32,
 		/// The left/top subtree.
-		a:     Box<TabTree>,
+		a:     Box<Self>,
 		/// The right/bottom subtree.
-		b:     Box<TabTree>,
+		b:     Box<Self>,
 	},
 }
 
@@ -72,7 +72,7 @@ impl TabTree {
 }
 
 /// A floating pane and the leaf it belongs to.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Float {
 	/// The floating block.
 	pub pane:   u64,
@@ -98,7 +98,7 @@ pub struct TabLayout {
 }
 
 /// The shown window state held around a non-revealing caller operation.
-pub(crate) struct Shown {
+pub struct Shown {
 	space:        u64,
 	tab:          Option<u64>,
 	focus:        Option<u64>,
@@ -262,13 +262,10 @@ impl Session {
 
 	/// Finds a one-based tab position, then title words, within `space`.
 	pub fn find_tab(&self, spec: &str, space: u64) -> Option<u64> {
-		let tabs = self.tabs.iter().filter(|t| t.space == space);
+		let mut tabs = self.tabs.iter().filter(|t| t.space == space);
 		let spec = spec.trim();
 		if let Ok(n) = spec.parse::<usize>() {
-			return n
-				.checked_sub(1)
-				.and_then(|n| tabs.skip(n).next())
-				.map(|t| t.id);
+			return n.checked_sub(1).and_then(|n| tabs.nth(n)).map(|t| t.id);
 		}
 		let word = spec.to_lowercase();
 		tabs
@@ -751,7 +748,7 @@ fn append(root: &mut Node, pane: u64, split: u64) {
 	}
 }
 
-fn empty_tab(id: u64, space: u64) -> Tab {
+const fn empty_tab(id: u64, space: u64) -> Tab {
 	Tab {
 		id,
 		space,

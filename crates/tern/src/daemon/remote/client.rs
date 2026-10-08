@@ -241,8 +241,7 @@ impl fmt::Display for Denial {
 				let user = self
 					.user
 					.as_deref()
-					.map(|user| format!(" --user {user}"))
-					.unwrap_or_default();
+					.map_or_default(|user| format!(" --user {user}"));
 				write!(
 					f,
 					". To log in, a key must be in {home}/.ssh/authorized_keys on the host and an \
@@ -1222,7 +1221,7 @@ impl Link {
 			user: self.spec.user.clone(),
 			tailscale,
 			keys: credentials.iter().map(Credential::openssh).collect(),
-			prior: Identity::from_env().map(|i| i.hops).unwrap_or_default(),
+			prior: Identity::from_env().map_or_default(|i| i.hops),
 			update: self.update,
 		};
 		let (conn, early) = match dialer {

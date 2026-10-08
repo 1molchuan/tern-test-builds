@@ -1072,11 +1072,7 @@ impl FileView {
 			},
 			Mode::Image if !same(&self.image_bytes) => {
 				self.image_bytes = Some(Arc::clone(bytes));
-				let name = self
-					.shown
-					.as_ref()
-					.map(|s| s.path.clone())
-					.unwrap_or_default();
+				let name = self.shown.as_ref().map_or_default(|s| s.path.clone());
 				let waker = self.waker.clone();
 				self
 					.ensure_image(ui)
@@ -1475,11 +1471,7 @@ impl FileView {
 	/// Gives the location field keyboard focus with its text selected (the
 	/// app's ⌘L).
 	pub fn focus_location<A: 'static>(&self, ui: &mut Ui<A>) {
-		let path = self
-			.shown
-			.as_ref()
-			.map(|s| s.path.clone())
-			.unwrap_or_default();
+		let path = self.shown.as_ref().map_or_default(|s| s.path.clone());
 		ui.add_class(self.bar, "loc-edit");
 		ui.set_input_value(self.loc_in, &path);
 		ui.focus(self.loc_in);
@@ -1869,7 +1861,7 @@ impl FileView {
 			|| String::from("File"),
 			|e| format!("{} file", e.to_string_lossy().to_uppercase()),
 		);
-		let size = status.size.map(human_size).unwrap_or_default();
+		let size = status.size.map_or_default(human_size);
 		let modified = status.modified.clone().unwrap_or_default();
 		let note = match reason {
 			Some(reason) if !reason.is_empty() => {
@@ -2341,8 +2333,10 @@ pub fn split_position(text: &str) -> (&str, Option<u32>, Option<u32>) {
 	}
 }
 
-/// Whether `target` starts with a URL scheme (RFC 3986: a letter, then
-/// letters, digits, `+`, `-` or `.`, then `:`). A single letter is a
+/// Whether `target` starts with a URL scheme.
+///
+/// A scheme (RFC 3986) is a letter, then letters, digits, `+`, `-` or `.`,
+/// then `:`. A single letter is a
 /// Windows drive (`C:\x`, `C:/x`), so a path; so is a file name with an
 /// extension and only a position after the colon (`notes.md:3`,
 /// `a.rs:10:5`, `a.rs:10-20`, see [`split_position`]): it reads like a

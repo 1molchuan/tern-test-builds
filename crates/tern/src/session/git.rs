@@ -233,7 +233,7 @@ impl super::Session {
 
 	/// Changes whenever Tern itself may have made or removed a checkout (a
 	/// local command finished, a clone or init completed).
-	pub fn checkout_epoch(&self) -> u64 {
+	pub const fn checkout_epoch(&self) -> u64 {
 		self.checkout_epoch
 	}
 

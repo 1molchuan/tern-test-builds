@@ -503,11 +503,7 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, id: u64) -> DialogsView {
 		});
 	}
 	ui.on(root, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| {
-		let files: Vec<PathBuf> = ev
-			.data
-			.as_ref()
-			.map(|d| d.files.clone())
-			.unwrap_or_default();
+		let files: Vec<PathBuf> = ev.data.as_ref().map_or_default(|d| d.files.clone());
 		if files.is_empty() || !app.stage.sqlite(id).is_some_and(SqliteView::is_open) {
 			return;
 		}
@@ -772,17 +768,13 @@ fn tables_menu(
 /// Block `id`'s tables (not views or virtual tables) as menu rows that
 /// run `f`.
 fn table_rows(app: &Tern, id: u64, f: fn(&mut Tern, u64, ObjectId)) -> Vec<MenuItem<Tern>> {
-	let tables: Vec<ObjectId> = app
-		.stage
-		.sqlite(id)
-		.map(|v| {
-			v.schema
-				.browsables()
-				.into_iter()
-				.filter(|o| v.schema.table(o).is_some_and(|t| !t.is_virtual()))
-				.collect()
-		})
-		.unwrap_or_default();
+	let tables: Vec<ObjectId> = app.stage.sqlite(id).map_or_default(|v| {
+		v.schema
+			.browsables()
+			.into_iter()
+			.filter(|o| v.schema.table(o).is_some_and(|t| !t.is_virtual()))
+			.collect()
+	});
 	tables
 		.into_iter()
 		.map(|t| MenuItem::new(t.to_string()).on_click(move |app: &mut Tern| f(app, id, t.clone())))

@@ -128,17 +128,16 @@ fn progress(playing: &Playing, now: f64) -> f32 {
 
 /// Retires completed effects on the document clock, independently of painting.
 pub(crate) fn tick(doc: &mut Document) {
-	let mut changed = doc.effect.snapshots.tick(doc.now, doc.reduced_motion);
-	if doc
+	let ticked = doc.effect.snapshots.tick(doc.now, doc.reduced_motion);
+	let finished = doc
 		.effect
 		.playing
 		.as_ref()
-		.is_some_and(|playing| progress(playing, doc.now) >= 1.0)
-	{
+		.is_some_and(|playing| progress(playing, doc.now) >= 1.0);
+	if finished {
 		doc.effect.playing = None;
-		changed = true;
 	}
-	doc.paint.dirty |= changed;
+	doc.paint.dirty |= ticked || finished;
 }
 
 /// Appends the playing effect to the freshly built scene, or ends it when

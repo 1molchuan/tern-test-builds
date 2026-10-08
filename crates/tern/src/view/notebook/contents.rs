@@ -7,7 +7,7 @@
 //! the header's toggle turns it on.
 //!
 //! Keyboard: the tree is one Tab stop (the current heading); ↑↓ Home End
-//! PgUp PgDn move between headings, ⏎ or Space goes to one (focus back to
+//! `PgUp` `PgDn` move between headings, ⏎ or Space goes to one (focus back to
 //! the cells), ← collapses and → expands its section.
 //!
 //! ```text
@@ -299,7 +299,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
 /// Brings the pane up to date with block `id`'s cells.
 pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 	let id = view.id;
-	let entries = view.model.as_ref().map(model_entries).unwrap_or_default();
+	let entries = view.model.as_ref().map_or_default(model_entries);
 	let shown = (entries, pane.numbered);
 	if pane.shown.as_ref() == Some(&shown) {
 		return;
@@ -382,7 +382,7 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 	pane.shown = Some(shown);
 }
 
-/// Keys on a heading of block `id`'s tree: ↑↓ Home End PgUp PgDn move,
+/// Keys on a heading of block `id`'s tree: ↑↓ Home End `PgUp` `PgDn` move,
 /// ⏎/Space go to it, ←/→ collapse/expand its section.
 fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some(list) = app

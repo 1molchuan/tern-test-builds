@@ -55,7 +55,7 @@ pub fn arrange(procs: &[Proc], block: ProcsBlock, filter: &str, shut: &HashSet<u
 
 /// A process selection, whether filtered (to retain and unfold matching
 /// ancestors).
-pub(crate) struct Selection {
+pub struct Selection {
 	/// Which process indices match.
 	pub matched:  Vec<bool>,
 	/// A filter is active.
@@ -64,7 +64,7 @@ pub(crate) struct Selection {
 
 /// Arranges a checked selection with the same column order and tree as the
 /// process table.
-pub(crate) fn arrange_selected(
+pub fn arrange_selected(
 	procs: &[Proc],
 	block: ProcsBlock,
 	selection: Selection,
@@ -341,7 +341,7 @@ impl RowView<Tern> for Fill<'_> {
 			slot.svg.show(ui, icon);
 			slot.icon = icon;
 		}
-		let gpu = p.gpu.map(units::share).unwrap_or_default();
+		let gpu = p.gpu.map_or_default(units::share);
 		let texts = [
 			p.name.clone(),
 			arguments(p),
@@ -350,7 +350,7 @@ impl RowView<Tern> for Fill<'_> {
 			units::share(p.cpu),
 			units::size(p.memory),
 			gpu,
-			p.threads.map(|t| t.to_string()).unwrap_or_default(),
+			p.threads.map_or_default(|t| t.to_string()),
 			units::rate(p.disk_read + p.disk_write),
 		];
 		let mut nodes = [slot.name; 9];

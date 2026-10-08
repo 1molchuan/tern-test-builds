@@ -1269,8 +1269,7 @@ pub fn keys(hint: &Hint) -> Vec<&'static str> {
 		Hint::Keys(action) => keymap::shown_caps(action),
 		Hint::Chord(spelled) => spelled
 			.parse::<Shortcut>()
-			.map(|chord| keymap::caps(&[chord]))
-			.unwrap_or_default(),
+			.map_or_default(|chord| keymap::caps(&[chord])),
 		Hint::None | Hint::Text(_) => Vec::new(),
 	}
 }

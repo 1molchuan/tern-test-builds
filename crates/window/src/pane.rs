@@ -225,12 +225,14 @@ pub fn capture(
 	let (scale, [w, h]) = (doc.scale, doc.viewport);
 	let px = |v: f32| (v * scale).round() as u32;
 	let (scene, mut glyphs) = doc.frame(gpu, renderer);
-	let mut image = renderer.render_to_image(gpu, scene, &mut glyphs, px(w), px(h), scale, clear);
+	let first = renderer.render_to_image(gpu, scene, &mut glyphs, px(w), px(h), scale, clear);
 	// Glyphs the atlas had no room for draw in the next frame, which makes
 	// room and which the window renders at once.
-	if renderer.missing_glyphs() {
-		image = renderer.render_to_image(gpu, scene, &mut glyphs, px(w), px(h), scale, clear);
-	}
+	let image = if renderer.missing_glyphs() {
+		renderer.render_to_image(gpu, scene, &mut glyphs, px(w), px(h), scale, clear)
+	} else {
+		first
+	};
 	doc.set_caret_hidden(false);
 	image
 }

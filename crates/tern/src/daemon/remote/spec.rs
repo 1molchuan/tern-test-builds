@@ -251,9 +251,7 @@ pub struct SavedHost {
 
 /// The hosts the user added, in order (`#` comments and bad lines skipped).
 pub fn hosts() -> Vec<SavedHost> {
-	hosts_path()
-		.map(|path| read_hosts(&path))
-		.unwrap_or_default()
+	hosts_path().map_or_default(|path| read_hosts(&path))
 }
 
 /// The display name the hosts file gives `spec`, if any.

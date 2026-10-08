@@ -383,7 +383,7 @@ pub(super) fn open_fk(
 			</div>
 		</div>
 	);
-	let first = tables.first().map(|(t, _)| t.clone()).unwrap_or_default();
+	let first = tables.first().map_or_default(|(t, _)| t.clone());
 	let table_options: Vec<SelectOption<String>> = tables
 		.iter()
 		.map(|(t, _)| {

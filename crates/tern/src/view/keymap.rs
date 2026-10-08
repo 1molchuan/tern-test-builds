@@ -1532,7 +1532,7 @@ const fn pc_key(key: &Key) -> Option<&'static str> {
 /// when no key runs it.
 pub fn shown_caps(action: &Action) -> Vec<&'static str> {
 	let keymap = current();
-	keymap.keys(action).next().map(caps).unwrap_or_default()
+	keymap.keys(action).next().map_or_default(caps)
 }
 
 /// Keycaps ([`caps`]) as one label: each chord run together on Apple

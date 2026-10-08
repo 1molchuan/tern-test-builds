@@ -850,8 +850,7 @@ fn sync_head(app: &mut Tern) {
 			),
 			host: host
 				.filter(|h| !h.is_local())
-				.map(|h| h.name.clone())
-				.unwrap_or_default(),
+				.map_or_default(|h| h.name.clone()),
 			pinned,
 			selected: root.shown().2.len(),
 			live: root.live,
@@ -956,8 +955,7 @@ pub fn sync_rows(app: &mut Tern, all: bool) {
 		.session
 		.files
 		.root_mut()
-		.map(|r| std::mem::take(&mut r.moved))
-		.unwrap_or_default();
+		.map_or_default(|r| std::mem::take(&mut r.moved));
 	let Some(key) = rows_key(app) else {
 		return;
 	};
@@ -1040,13 +1038,7 @@ fn sync_card(app: &mut Tern) {
 				.as_ref()
 				.is_some_and(|f| f.answered && f.total == 0 && f.done) =>
 		{
-			(
-				NO_MATCH,
-				r.filter
-					.as_ref()
-					.map(|f| f.query.clone())
-					.unwrap_or_default(),
-			)
+			(NO_MATCH, r.filter.as_ref().map_or_default(|f| f.query.clone()))
 		},
 		Some(r) if r.flat.is_empty() && !r.filtering() => (EMPTY, String::new()),
 		Some(_) => (NONE, String::new()),

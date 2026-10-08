@@ -243,8 +243,7 @@ pub fn ask_close(app: &mut Tern, id: u64) -> Option<stencil_window::DialogId> {
 		.and_then(|b| b.project_file.clone())?;
 	let name = file
 		.file_name()
-		.map(|n| n.to_string_lossy().into_owned())
-		.unwrap_or_default();
+		.map_or_default(|n| n.to_string_lossy().into_owned());
 	Some(app.system.message_box(MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Save the project?")),

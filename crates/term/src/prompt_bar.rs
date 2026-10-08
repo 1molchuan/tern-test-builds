@@ -959,8 +959,7 @@ impl BarLook {
 			object
 				.get(key)
 				.and_then(Value::as_array)
-				.map(|items| items.iter().filter_map(Segment::from_value).collect())
-				.unwrap_or_default()
+				.map_or_default(|items| items.iter().filter_map(Segment::from_value).collect())
 		};
 		Self::Native { left: segments("left"), right: segments("right") }
 	}
@@ -973,15 +972,13 @@ impl ShapedBar {
 			shaped
 				.get(key)
 				.and_then(Value::as_str)
-				.map(StyledText::parse)
-				.unwrap_or_default()
+				.map_or_default(StyledText::parse)
 		};
 		let blocks = |key: &str| {
 			shaped
 				.get(key)
 				.and_then(Value::as_array)
-				.map(|items| items.iter().filter_map(Block::from_value).collect())
-				.unwrap_or_default()
+				.map_or_default(|items| items.iter().filter_map(Block::from_value).collect())
 		};
 		let gap = text("gap");
 		Self {
@@ -1041,21 +1038,19 @@ impl StyledBar {
 			styled
 				.get(key)
 				.and_then(Value::as_str)
-				.map(StyledText::parse)
-				.unwrap_or_default()
+				.map_or_default(StyledText::parse)
 		};
 		let list = |key: &str| {
 			styled
 				.get(key)
 				.and_then(Value::as_array)
-				.map(|items| {
+				.map_or_default(|items| {
 					items
 						.iter()
 						.filter_map(Value::as_str)
 						.map(StyledText::parse)
 						.collect()
 				})
-				.unwrap_or_default()
 		};
 		let gap = text("gap");
 		Self {
@@ -1085,7 +1080,7 @@ impl Segment {
 		let spans = object
 			.get("t")
 			.and_then(Value::as_array)
-			.map(|spans| {
+			.map_or_default(|spans| {
 				spans
 					.iter()
 					.filter_map(|span| {
@@ -1104,8 +1099,7 @@ impl Segment {
 						})
 					})
 					.collect()
-			})
-			.unwrap_or_default();
+			});
 		Some(Self { kind, tone, spans })
 	}
 }

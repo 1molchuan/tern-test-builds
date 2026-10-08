@@ -552,8 +552,7 @@ pub fn replace(app: &mut Tern, id: u64) {
 	let with = app
 		.stage
 		.sqlite(id)
-		.map(|v| v.browse.find.with.value(&app.ui))
-		.unwrap_or_default();
+		.map_or_default(|v| v.browse.find.with.value(&app.ui));
 	let Some(p) = tab.grid.current().filter(|p| p.col > 0) else {
 		search(app, id, false, true);
 		return;

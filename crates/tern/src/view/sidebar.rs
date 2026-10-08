@@ -97,10 +97,11 @@ pub fn hidden(app: &Tern) -> Option<bool> {
 	vtabs::vertical(app).then_some(app.session.settings.tabs_autohide)
 }
 
-/// Hides the column to its strip, or shows it again, and saves it
-/// ([`Settings::tabs_autohide`](crate::settings::Settings)); nothing with
-/// tabs along the top. Hiding hands the keys from the column back to the
-/// focused block, as focus in it would hold it out ([`needed`]).
+/// Hides the column to its strip, or shows it again, and saves it.
+///
+/// The setting is [`Settings::tabs_autohide`](crate::settings::Settings);
+/// nothing with tabs along the top. Hiding hands the keys from the column back
+/// to the focused block, as focus in it would hold it out ([`needed`]).
 pub fn toggle(app: &mut Tern) {
 	let Some(hidden) = hidden(app) else {
 		return;

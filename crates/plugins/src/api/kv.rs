@@ -60,7 +60,7 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 
 /// A VM's copy of `kv.json` and the file's stamp when it was read or written.
 #[derive(Debug, Default)]
-pub(crate) struct Cache {
+pub struct Cache {
 	/// The file's modification time and length; `None` when it was absent.
 	stamp: Option<(SystemTime, u64)>,
 	/// The store; `None` before the first read.

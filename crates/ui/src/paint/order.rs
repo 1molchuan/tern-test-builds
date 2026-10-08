@@ -2100,10 +2100,10 @@ mod tests {
 		let log = el(&mut doc, body, "log");
 		let card = |doc: &mut Document, i: usize| {
 			let c = el(doc, log, "card");
-			if i % 7 == 0 {
+			if i.is_multiple_of(7) {
 				doc.add_class(c, "fade");
 			}
-			if i % 5 == 0 {
+			if i.is_multiple_of(5) {
 				el(doc, c, "tools");
 			}
 			for j in 0..3 {

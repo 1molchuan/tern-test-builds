@@ -49,7 +49,7 @@ fn css_shape_masks_descendants_and_backdrop_and_class_removal_restores_box() {
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let mut doc = document(
-		r#"
+		r"
 		.shape{position:absolute;left:8px;top:8px;width:180px;height:80px;
 		 -stencil-shape:shape-union(24px,
 		 round-rect(0 20px 32px 32px / 16px),round-rect(36px 20px 32px 32px / 16px),
@@ -60,7 +60,7 @@ fn css_shape_masks_descendants_and_backdrop_and_class_removal_restores_box() {
 		.fill{position:absolute;inset:0;background:blue}
 		.glass{top:108px;backdrop-filter:invert(1)}
 		.plain{-stencil-shape:none}
-	"#,
+	",
 		200.0,
 		200.0,
 	);
@@ -100,7 +100,7 @@ fn all_procedural_backgrounds_use_css_tiles_tokens_and_keyframe_clock() {
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let mut doc = document(
-		r#"
+		r"
 		:root{--hot:red;--cold:blue}
 		.box{position:absolute;top:8px;width:80px;height:80px}
 		.field{left:8px;background-image:color-field(anchor(var(--hot),25% 50%,60%,30px 0,1 0,0 0),anchor(var(--cold),75% 50%,60%));animation:clock 1s linear both}
@@ -108,7 +108,7 @@ fn all_procedural_backgrounds_use_css_tiles_tokens_and_keyframe_clock() {
 		.perimeter{left:184px;background-image:perimeter-gradient(8px,0,red 0%,blue 50%,red 100%)}
 		.phase{background-image:perimeter-gradient(8px,.5,red 0%,blue 50%,red 100%)}
 		@keyframes clock{from{-stencil-time:0s}to{-stencil-time:1s}}
-	"#,
+	",
 		272.0,
 		100.0,
 	);
@@ -160,7 +160,7 @@ fn css_lens_ripple_matrix_and_warp_have_identity_and_visible_nonidentity_pixels(
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let mut doc = document(
-		r#"
+		r"
 		.box{position:absolute;left:16px;top:16px;width:112px;height:80px;border-radius:18px;background:repeating-linear-gradient(90deg,red 0 4px,blue 4px 8px)}
 		.lens{filter:analytic-lens(16px,8px 6px 4px)}
 		.ripple{filter:ripple(50% 50%,8px,24,1,180);-stencil-time:.3s}
@@ -170,7 +170,7 @@ fn css_lens_ripple_matrix_and_warp_have_identity_and_visible_nonidentity_pixels(
 		.gone{filter:dissolve(1,9)}
 		@media(prefers-reduced-transparency:reduce){.lens{filter:none;background:#202020}}
 		@media(prefers-contrast:more){.lens{outline:2px solid black}}
-	"#,
+	",
 		272.0,
 		120.0,
 	);
@@ -223,7 +223,7 @@ fn procedural_background_space_round_and_text_no_repeat_keep_css_clipping() {
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let mut doc = document(
-		r#"
+		r"
 		.tile{position:absolute;left:8px;width:100px;height:40px;
 		 background-image:mesh-gradient(vertices(vertex(red,0 0),vertex(red,100% 0),vertex(red,0 100%),vertex(red,100% 100%)),triangles(triangle(0 1 2),triangle(1 3 2)));
 		 background-size:30px 40px}
@@ -231,7 +231,7 @@ fn procedural_background_space_round_and_text_no_repeat_keep_css_clipping() {
 		.round{top:56px;background-repeat:round no-repeat}
 		.text{top:104px;width:150px;height:48px;font:40px/48px Geist;color:transparent;
 		 background-clip:text;background-repeat:no-repeat;background-size:24px 48px}
-	"#,
+	",
 		180.0,
 		164.0,
 	);

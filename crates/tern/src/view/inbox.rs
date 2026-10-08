@@ -390,10 +390,7 @@ fn groups(s: &Session) -> Vec<Group> {
 		if rows.is_empty() {
 			continue;
 		}
-		let name = s
-			.space_of(space)
-			.map(|sp| sp.name.clone())
-			.unwrap_or_default();
+		let name = s.space_of(space).map_or_default(|sp| sp.name.clone());
 		groups.push(Group { name, current: space == s.space, rows });
 	}
 	groups

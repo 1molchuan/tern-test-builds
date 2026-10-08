@@ -663,7 +663,7 @@ impl Main {
 			_ => None,
 		};
 		if let Some(session) = session
-			&& !self.root.as_ref().is_some_and(|r| r.session == session)
+			&& self.root.as_ref().is_none_or(|r| r.session != session)
 			&& let Some(i) = self.warm.iter().position(|r| r.root.session == session)
 		{
 			// Existing handlers maintain the same invalidation and in-flight
@@ -1587,13 +1587,14 @@ mod tests {
 			stencil_vcs::WorktreeSummary { branch: Some(String::from("main")), ..Default::default() };
 		main.status_done(session, Ok((StatusMap::default(), summary.clone())), Duration::ZERO);
 		main.root.as_mut().unwrap().status_due = None;
-		main.root.as_mut().unwrap().status_end = Some((Instant::now() - POLL * 2, Duration::ZERO));
+		main.root.as_mut().unwrap().status_end =
+			Some((Instant::now().checked_sub(POLL * 2).unwrap(), Duration::ZERO));
 		main
 			.root
 			.as_mut()
 			.unwrap()
 			.last_read
-			.insert(Vec::new(), Instant::now() - POLL * 2);
+			.insert(Vec::new(), Instant::now().checked_sub(POLL * 2).unwrap());
 		main.open(b_path.clone(), Opts::default());
 		while events.try_recv().is_ok() {}
 		main.open(a_path.clone(), Opts::default());
@@ -1714,7 +1715,7 @@ mod tests {
 		main.timers();
 		assert!(main.queue.jobs.lock().is_empty());
 		assert!(main.root.as_ref().unwrap().due.contains_key(&Vec::new()));
-		main.hidden_at = Some(Instant::now() - HIDDEN_GRACE);
+		main.hidden_at = Some(Instant::now().checked_sub(HIDDEN_GRACE).unwrap());
 		main.timers();
 		assert!(main.root.as_ref().unwrap().watch.is_none());
 		main.stop();

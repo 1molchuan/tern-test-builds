@@ -10,28 +10,27 @@
 //!   view, and drives an [`App`] per window until the last window closes.
 //!   Desktop accessories get the rest of AppKit's window behaviors: bare
 //!   borderless windows that show only the app's pixels over the desktop
-//!   ([`Chrome::Bare`]), the status-bar level, non-activating panels that
-//!   still take typing, windows on every Space and over full-screen apps, and
+//!   ([`Chrome::Bare`]), the status-bar level, non-activating panels that still
+//!   take typing, windows on every Space and over full-screen apps, and
 //!   click-through windows (`Host::set_click_through`). `Host::open_window`
 //!   opens further windows, each driven by its own [`App`] and reachable
 //!   through a `Window` handle. Input is the mouse and trackpad (phased
-//!   scrolls; pinch, rotate,
-//!   smart-magnify, swipe and Force Touch pressure gestures) and tablet pens
-//!   (pressure, tilt); Macs have no touch screens, so touch pointers never
-//!   arrive. Menus are native: each window's menu bar (shown while it is key),
-//!   context menus, the Dock menu and status items. Each window's accessibility
-//!   tree is exposed to `VoiceOver` through AccessKit's `NSAccessibility`
-//!   adapter. Drag and drop is AppKit's: windows accept files (paths), URLs and
-//!   text dragged from other apps (promised files are not read), and
-//!   `Host::start_drag` runs an `NSDraggingSession` out to Finder, other apps
-//!   or the app's own windows. Dialogs are sheets on the window (`NSOpenPanel`,
-//!   `NSSavePanel`, `NSAlert`); `NSWorkspace` and `NSFileManager` open, reveal
-//!   and trash files; notifications go through `UNUserNotificationCenter`
-//!   (bundled apps only); the clipboard is the general `NSPasteboard` with
-//!   text, HTML, image and file flavors. The Dock tile shows the badge,
-//!   attention bounces and a progress bar drawn over the app icon; recent
-//!   documents go to `NSDocumentController` (listed in the Dock menu of bundled
-//!   apps). Files and URLs the system opens with the app
+//!   scrolls; pinch, rotate, smart-magnify, swipe and Force Touch pressure
+//!   gestures) and tablet pens (pressure, tilt); Macs have no touch screens, so
+//!   touch pointers never arrive. Menus are native: each window's menu bar
+//!   (shown while it is key), context menus, the Dock menu and status items.
+//!   Each window's accessibility tree is exposed to `VoiceOver` through
+//!   AccessKit's `NSAccessibility` adapter. Drag and drop is AppKit's: windows
+//!   accept files (paths), URLs and text dragged from other apps (promised
+//!   files are not read), and `Host::start_drag` runs an `NSDraggingSession`
+//!   out to Finder, other apps or the app's own windows. Dialogs are sheets on
+//!   the window (`NSOpenPanel`, `NSSavePanel`, `NSAlert`); `NSWorkspace` and
+//!   `NSFileManager` open, reveal and trash files; notifications go through
+//!   `UNUserNotificationCenter` (bundled apps only); the clipboard is the
+//!   general `NSPasteboard` with text, HTML, image and file flavors. The Dock
+//!   tile shows the badge, attention bounces and a progress bar drawn over the
+//!   app icon; recent documents go to `NSDocumentController` (listed in the
+//!   Dock menu of bundled apps). Files and URLs the system opens with the app
 //!   (`application:openURLs:`) and forwarded second launches reach the key (or
 //!   first) window. Global shortcuts are Carbon hot keys; sleep, wake, screen
 //!   lock, accent-color and display changes are observed through `NSWorkspace`,
@@ -57,51 +56,51 @@
 //!   no accessibility adapter, Dock, tray, cursor or global shortcut.
 //! - Windows: [`run`] owns the Win32 message loop and opens
 //!   per-monitor-DPI-aware windows with the native title bar (and the app's
-//!   native menu bar, context menus and notification-area icon): the first,
-//!   and more through `Host::open_window`, each driven by its own [`App`] and
+//!   native menu bar, context menus and notification-area icon): the first, and
+//!   more through `Host::open_window`, each driven by its own [`App`] and
 //!   reachable through a `Window` handle, until the last closes; forwarded
-//!   second launches reach the key (or first) window. With [`Chrome::Client`]
-//!   a window has a custom frame instead while it shows no menu bar and is not
-//!   in full screen: no caption, resize borders, the DWM shadow and rounded
+//!   second launches reach the key (or first) window. With [`Chrome::Client`] a
+//!   window has a custom frame instead while it shows no menu bar and is not in
+//!   full screen: no caption, resize borders, the DWM shadow and rounded
 //!   corners, and the app's own window controls (`Host::decorations`), its
 //!   maximize control opening Snap Layouts (`Host::set_maximize_rect`);
 //!   `Host::request_decorations` trades it for the caption and back at run
 //!   time. The GPU presents through a `DirectComposition` swapchain; a window
 //!   with a [`Material`] has no redirection surface, so its transparent pixels
 //!   show a DWM system backdrop (Acrylic or Mica on Windows 11 22H2 and later,
-//!   an Acrylic or blur accent before) or else the desktop. Desktop
-//!   accessories get Win32's counterparts of the macOS behaviors: bare popup
-//!   windows without frame, shadow, corners or backdrop that show only the
-//!   app's pixels over the desktop ([`Chrome::Bare`], premultiplied alpha
-//!   through `DirectComposition`), topmost windows ([`Level::Floating`] and
-//!   [`Level::Status`] alike), non-activating windows that take clicks
-//!   without taking the foreground and the keyboard only through
-//!   `Window::make_key`, tool windows that show on every virtual desktop
-//!   (`all_spaces`; no public API pins other windows there), click-through
-//!   layered windows (`Host::set_click_through`), placement in screen points
+//!   an Acrylic or blur accent before) or else the desktop. Desktop accessories
+//!   get Win32's counterparts of the macOS behaviors: bare popup windows
+//!   without frame, shadow, corners or backdrop that show only the app's pixels
+//!   over the desktop ([`Chrome::Bare`], premultiplied alpha through
+//!   `DirectComposition`), topmost windows ([`Level::Floating`] and
+//!   [`Level::Status`] alike), non-activating windows that take clicks without
+//!   taking the foreground and the keyboard only through `Window::make_key`,
+//!   tool windows that show on every virtual desktop (`all_spaces`; no public
+//!   API pins other windows there), click-through layered windows
+//!   (`Host::set_click_through`), placement in screen points
 //!   (`WindowOptions::position`, `Window::frame`, `Window::set_frame`), a
 //!   global input monitor of low-level keyboard and mouse hooks
-//!   (`Host::set_input_monitor`; no permission, blind to elevated windows)
-//!   and sounds through `waveOut` (`Host::play_sound`). Input is the mouse
-//!   and touchpad (wheel steps; pinches as phaseless Ctrl+wheel magnify steps)
-//!   plus pen and touch contacts from `WM_POINTER*` messages (pressure, pen
-//!   tilt); touch pinch and rotate are the document's to recognize from the
-//!   touches. Its accessibility tree is exposed to Narrator and other UI
-//!   Automation clients through AccessKit's Windows adapter. Drag and drop goes
-//!   through OLE: the window is a drop target for files, text and URLs from
-//!   other apps, and `Host::start_drag` runs `DoDragDrop` with a shell data
-//!   object and drag image. Dialogs are modal, owned by the window
-//!   (`IFileOpenDialog`, `IFileSaveDialog`, task dialogs); the shell opens,
-//!   reveals and recycles files; notifications are `WinRT` toasts under an
-//!   `AppUserModelID` derived from the executable's name; the clipboard carries
-//!   text, HTML (`CF_HTML`), images (PNG and DIBs) and files (`CF_HDROP`). The
-//!   taskbar button shows progress and a drawn badge overlay (`ITaskbarList3`)
-//!   and flashes for attention; recent documents feed the Jump List; global
-//!   shortcuts are hot keys (`RegisterHotKey`); sleep, wake, lock and unlock,
-//!   accent-color and display changes come from window messages. There is no
-//!   represented file or edited dot, and files and URLs the system opens the
-//!   app with arrive on the command line (with [`single_instance`], as
-//!   `Event::SecondInstance`), not as `Event::OpenFiles`/`Event::OpenUrl`.
+//!   (`Host::set_input_monitor`; no permission, blind to elevated windows) and
+//!   sounds through `waveOut` (`Host::play_sound`). Input is the mouse and
+//!   touchpad (wheel steps; pinches as phaseless Ctrl+wheel magnify steps) plus
+//!   pen and touch contacts from `WM_POINTER*` messages (pressure, pen tilt);
+//!   touch pinch and rotate are the document's to recognize from the touches.
+//!   Its accessibility tree is exposed to Narrator and other UI Automation
+//!   clients through AccessKit's Windows adapter. Drag and drop goes through
+//!   OLE: the window is a drop target for files, text and URLs from other apps,
+//!   and `Host::start_drag` runs `DoDragDrop` with a shell data object and drag
+//!   image. Dialogs are modal, owned by the window (`IFileOpenDialog`,
+//!   `IFileSaveDialog`, task dialogs); the shell opens, reveals and recycles
+//!   files; notifications are `WinRT` toasts under an `AppUserModelID` derived
+//!   from the executable's name; the clipboard carries text, HTML (`CF_HTML`),
+//!   images (PNG and DIBs) and files (`CF_HDROP`). The taskbar button shows
+//!   progress and a drawn badge overlay (`ITaskbarList3`) and flashes for
+//!   attention; recent documents feed the Jump List; global shortcuts are hot
+//!   keys (`RegisterHotKey`); sleep, wake, lock and unlock, accent-color and
+//!   display changes come from window messages. There is no represented file or
+//!   edited dot, and files and URLs the system opens the app with arrive on the
+//!   command line (with [`single_instance`], as `Event::SecondInstance`), not
+//!   as `Event::OpenFiles`/`Event::OpenUrl`.
 //! - Linux: [`run`] connects to the Wayland compositor (`$WAYLAND_DISPLAY`) or,
 //!   without one, the X server (`$DISPLAY`; `STENCIL_DISPLAY_SERVER` picks
 //!   either), through the system libwayland or libxcb loaded at run time

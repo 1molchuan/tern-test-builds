@@ -36,18 +36,13 @@ struct Flow {
 }
 
 /// Whether a column has omitted content represented by spacers.
-pub(crate) fn active(m: &Mounted) -> bool {
+pub fn active(m: &Mounted) -> bool {
 	m.get::<Flow>().is_some_and(|flow| flow.active)
 }
 
 /// Releases the spacers and keeps the children's extents of column `id`
 /// (still in the document) for its next mount.
-pub(crate) fn unmount<A: 'static>(
-	ui: &mut Ui<A>,
-	st: &mut State,
-	id: Option<&str>,
-	m: &mut Mounted,
-) {
+pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: &mut Mounted) {
 	let Some(flow) = m
 		.state
 		.as_mut()
@@ -121,12 +116,7 @@ fn take<A: HasUi>(cx: &Cx<'_, A>, flow: &mut Flow, node: &Node, width: f32) {
 
 /// Reconciles only a large column's visible children; false leaves ordinary
 /// flow alone.
-pub(crate) fn reconcile<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	node: &Node,
-	m: &mut Mounted,
-	slot: NodeId,
-) -> bool {
+pub fn reconcile<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slot: NodeId) -> bool {
 	if node.kind() != Kind::Col || node.id() == "main" {
 		return false;
 	}
@@ -261,7 +251,7 @@ pub(crate) fn reconcile<A: HasUi>(
 
 /// Records the mounted children of a windowed column as laid out; true
 /// when an extent moved.
-pub(crate) fn measure<A: HasUi>(cx: &Cx<'_, A>, m: &mut Mounted) -> bool {
+pub fn measure<A: HasUi>(cx: &Cx<'_, A>, m: &mut Mounted) -> bool {
 	let Some(flow) = m
 		.state
 		.as_mut()
@@ -281,7 +271,7 @@ pub(crate) fn measure<A: HasUi>(cx: &Cx<'_, A>, m: &mut Mounted) -> bool {
 }
 
 /// Measures mounted children and repicks the column's bounded window.
-pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	if !active(m) {
 		return;
 	}

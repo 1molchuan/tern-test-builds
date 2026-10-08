@@ -408,8 +408,7 @@ pub fn generate_savepoint_name(identifier: &str) -> String {
 pub fn default_alias(path: &Path) -> String {
 	let name = path
 		.file_name()
-		.map(|n| n.to_string_lossy().into_owned())
-		.unwrap_or_default();
+		.map_or_default(|n| n.to_string_lossy().into_owned());
 	match name.split_once('.') {
 		Some((base, _)) => base.to_owned(),
 		None => name,
@@ -877,8 +876,7 @@ impl Conn {
 		NEEDED
 			.lock()
 			.get(&handle_key(db))
-			.map(|n| n.created.clone())
-			.unwrap_or_default()
+			.map_or_default(|n| n.created.clone())
 	}
 
 	/// The collations statements (or the schema) asked for that wait for
@@ -891,8 +889,7 @@ impl Conn {
 		NEEDED
 			.lock()
 			.get(&handle_key(db))
-			.map(|n| n.pending.clone())
-			.unwrap_or_default()
+			.map_or_default(|n| n.pending.clone())
 	}
 
 	/// The user said yes to "Collation needed! Proceed?" for `name` (DB4S
@@ -1438,8 +1435,7 @@ impl Conn {
 		self
 			.schema
 			.table(table)
-			.map(Table::rowid_columns)
-			.unwrap_or_default()
+			.map_or_default(Table::rowid_columns)
 	}
 
 	/// The largest value of `field` in `table` as an integer (DB4S `max`),

@@ -185,7 +185,7 @@ impl Document {
 	/// transition plays (each frame draws its next step) or a capture waits
 	/// for the next paint. Drivers keep presenting the last frame while it
 	/// is false.
-	pub fn needs_paint(&self) -> bool {
+	pub const fn needs_paint(&self) -> bool {
 		self.paint.dirty
 			|| self.styles.dirty
 			|| self.layout.dirty

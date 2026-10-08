@@ -462,7 +462,9 @@ pub fn secrets() -> Secrets {
 	})
 }
 
-/// Window mode: the process's store becomes the system's backed by files
+/// Switches the process's secret store to window mode.
+///
+/// The process's store becomes the system's backed by files
 /// under the app's state directory, or, when the system would not recognize
 /// this build after a rebuild
 /// ([`stencil_platform::secrets::stable_identity`]), the development files

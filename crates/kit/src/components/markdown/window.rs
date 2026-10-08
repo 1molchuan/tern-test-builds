@@ -42,7 +42,7 @@ pub(super) fn item_height(item: &ListItem<'_>, tight: bool, streaming: bool) -> 
 		+ 5.0
 }
 
-pub(super) fn table_row_height(_row: &[Cell<'_>]) -> f32 {
+pub(super) const fn table_row_height(_row: &[Cell<'_>]) -> f32 {
 	TABLE_LINE
 }
 
@@ -157,25 +157,29 @@ struct Section {
 
 impl Section {
 	fn row_height(&self, row: usize) -> f32 {
-		self.heights.get(&row).copied().unwrap_or(match self.shape {
-			Shape::List { tight, .. } => {
-				let lines = self.rows[row].len();
-				// A conservative estimate for very wide source rows; measured
-				// wrapped heights replace this as soon as layout visits them.
-				self.unit * (1 + lines / 160) as f32 + if tight { 0.0 } else { 14.0 }
-			},
-			Shape::Table { .. } => self.unit,
-			Shape::Figure | Shape::Other => {
-				if self.code {
-					self.line
-				} else {
-					self.total() / self.rows.len().max(1) as f32
-				}
-			},
-		})
+		self
+			.heights
+			.get(&row)
+			.copied()
+			.unwrap_or_else(|| match self.shape {
+				Shape::List { tight, .. } => {
+					let lines = self.rows[row].len();
+					// A conservative estimate for very wide source rows; measured
+					// wrapped heights replace this as soon as layout visits them.
+					self.unit * (1 + lines / 160) as f32 + if tight { 0.0 } else { 14.0 }
+				},
+				Shape::Table { .. } => self.unit,
+				Shape::Figure | Shape::Other => {
+					if self.code {
+						self.line
+					} else {
+						self.total() / self.rows.len().max(1) as f32
+					}
+				},
+			})
 	}
 
-	fn head(&self) -> f32 {
+	const fn head(&self) -> f32 {
 		if matches!(self.shape, Shape::Table { .. }) {
 			TABLE_HEAD
 		} else if self.code {
@@ -185,7 +189,7 @@ impl Section {
 		}
 	}
 
-	fn foot(&self) -> f32 {
+	const fn foot(&self) -> f32 {
 		if matches!(self.shape, Shape::Table { .. }) {
 			26.0
 		} else {
@@ -354,7 +358,7 @@ pub(super) struct Prepared {
 }
 
 impl Prepared {
-	pub(super) fn is_empty(&self) -> bool {
+	pub(super) const fn is_empty(&self) -> bool {
 		self.sections.is_empty()
 	}
 
@@ -410,7 +414,7 @@ impl Prepared {
 		self.sections.iter().map(Section::total).sum()
 	}
 
-	pub(super) fn pending(&self) -> bool {
+	pub(super) const fn pending(&self) -> bool {
 		self.painted.is_some() && !self.overscan
 	}
 
@@ -592,7 +596,7 @@ impl Prepared {
 			let top = ui.offset_in(first, root)[1];
 			let end = kids
 				.get(span.end)
-				.map_or(ui.box_size(root)[1], |&next| ui.offset_in(next, root)[1]);
+				.map_or_else(|| ui.box_size(root)[1], |&next| ui.offset_in(next, root)[1]);
 			let extent = (end - top) / zoom;
 			if extent <= 0.0 {
 				continue;
@@ -622,7 +626,7 @@ impl Prepared {
 						.number(P::LineHeight)
 						.map(|n| n * style.font_size())
 						.or_else(|| style.px_opt(P::LineHeight, style.font_size()))
-						.unwrap_or(style.font_size() * 1.2)
+						.unwrap_or_else(|| style.font_size() * 1.2)
 						/ zoom;
 					let unit = line
 						+ if matches!(section.shape, Shape::List { .. }) {
@@ -688,14 +692,14 @@ impl Prepared {
 		ui: &mut Ui<A>,
 		root: NodeId,
 		source: &Arc<str>,
-		opts: &Options,
+		opts: Options,
 		defs: &Definitions,
 		hooks: &Hooks<A>,
 		highlights: &mut Vec<highlight::Fill>,
 		streaming: bool,
 		range: Range<f32>,
 	) -> Built {
-		self.painted.get_or_insert(ui.painted_frames());
+		self.painted.get_or_insert_with(|| ui.painted_frames());
 		self.allow_overscan(ui);
 		let need = self.reach(range);
 		// What the last build mounted stays, within two overscans: rows
@@ -722,7 +726,7 @@ impl Prepared {
 		for (ordinal, section) in self.sections.iter_mut().enumerate() {
 			section.mounted.clear();
 			section.span = None;
-			let opts = Options { skip_title: opts.skip_title && ordinal == 0, ..*opts };
+			let opts = Options { skip_title: opts.skip_title && ordinal == 0, ..opts };
 			let part = &source[section.source.clone()];
 			let pick = section.pick(&range, y);
 			self.picks.push(pick.clone());
@@ -779,41 +783,42 @@ impl Prepared {
 				let mut built = builder.build(root, &doc);
 				// CRLF/container normalization can own the fence text. Its
 				// physical source rows still map exactly to the mounted lines.
-				if section.code && built.source_rows.is_empty() {
-					if let Some(wrap) = ui.children(root).get(previous).copied() {
-						let pre = ui
-							.children(wrap)
+				if section.code
+					&& built.source_rows.is_empty()
+					&& let Some(wrap) = ui.children(root).get(previous).copied()
+				{
+					let pre = ui
+						.children(wrap)
+						.iter()
+						.copied()
+						.find(|&n| ui.node(n).tag() == Some(Tag::Pre));
+					let code = pre.and_then(|n| {
+						ui.children(n)
 							.iter()
 							.copied()
-							.find(|&n| ui.node(n).tag() == Some(Tag::Pre));
-						let code = pre.and_then(|n| {
-							ui.children(n)
+							.find(|&n| ui.node(n).tag() == Some(Tag::Code))
+					});
+					if let Some(code) = code {
+						let first = ((range.start - y - CODE_HEAD) / section.line)
+							.floor()
+							.max(0.0) as usize;
+						built.source_rows.extend(
+							ui.children(code)
 								.iter()
 								.copied()
-								.find(|&n| ui.node(n).tag() == Some(Tag::Code))
-						});
-						if let Some(code) = code {
-							let first = ((range.start - y - CODE_HEAD) / section.line)
-								.floor()
-								.max(0.0) as usize;
-							built.source_rows.extend(
-								ui.children(code)
-									.iter()
-									.copied()
-									.filter(|&n| {
-										ui.node(n).tag() == Some(Tag::Span)
-											&& !ui.has_class(n, "md-window-space")
-									})
-									.enumerate()
-									.filter_map(|(i, node)| {
-										section.rows.get(first + i).map(|row| (row.clone(), node))
-									}),
-							);
-							if let (Some((first, _)), Some((last, _))) =
-								(built.source_rows.first(), built.source_rows.last())
-							{
-								built.visible_source = Some(first.start..last.end);
-							}
+								.filter(|&n| {
+									ui.node(n).tag() == Some(Tag::Span)
+										&& !ui.has_class(n, "md-window-space")
+								})
+								.enumerate()
+								.filter_map(|(i, node)| {
+									section.rows.get(first + i).map(|row| (row.clone(), node))
+								}),
+						);
+						if let (Some((first, _)), Some((last, _))) =
+							(built.source_rows.first(), built.source_rows.last())
+						{
+							built.visible_source = Some(first.start..last.end);
 						}
 					}
 				}
@@ -858,11 +863,11 @@ impl Prepared {
 				_ => &source[slice.clone()],
 			};
 			let mut doc = stencil_markdown::parse_with(visible, &opts, &defs);
-			if let Shape::List { start, tight } = section.shape {
-				if let Some(Block::List { start: n, tight: t, .. }) = doc.blocks.first_mut() {
-					*n = start.map(|n| n.saturating_add(first as u64));
-					*t = tight;
-				}
+			if let Shape::List { start, tight } = section.shape
+				&& let Some(Block::List { start: n, tight: t, .. }) = doc.blocks.first_mut()
+			{
+				*n = start.map(|n| n.saturating_add(first as u64));
+				*t = tight;
 			}
 			let previous = ui.children(root).len();
 			let mut fills = vec![retained.next().unwrap_or_default()];

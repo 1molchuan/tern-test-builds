@@ -78,8 +78,9 @@ pub fn switches(settings: &Settings) -> Switches {
 	Switches { enabled: settings.plugins, disabled: settings.plugins_disabled.clone() }
 }
 
-/// Which plugins load in `session`'s window and in its host runtime here:
-/// the saved settings', as the daemon reads them at every load (a hand
+/// Which plugins load in `session`'s window and in its host runtime here.
+///
+/// The saved settings', as the daemon reads them at every load (a hand
 /// edit applies at the next reload, as it does there); a headless
 /// session's own, which never reads `settings.json`.
 #[cfg(not(target_arch = "wasm32"))]
@@ -486,11 +487,9 @@ impl TabInput {
 			position: s.tab_number(tab.id).unwrap_or_default(),
 			pane:     tab.focus,
 			name:     tab.name.clone(),
-			cwd:      focus
-				.map(|p| p.cwd.to_string_lossy().into_owned())
-				.unwrap_or_default(),
-			program:  focus.map(Pane::program_name).unwrap_or_default(),
-			title:    focus.map(Pane::label).unwrap_or_default(),
+			cwd:      focus.map_or_default(|p| p.cwd.to_string_lossy().into_owned()),
+			program:  focus.map_or_default(Pane::program_name),
+			title:    focus.map_or_default(Pane::label),
 			panes:    tab.root.leaves().len(),
 			busy:     s.tab_busy(tab),
 		}
@@ -522,8 +521,7 @@ impl WinInput {
 				.spaces
 				.iter()
 				.find(|x| x.id == s.space)
-				.map(|x| x.name.clone())
-				.unwrap_or_default(),
+				.map_or_default(|x| x.name.clone()),
 			tab:   s.tab().map(|t| s.tab_title(t)),
 			pane:  focus.map(|p| p.id),
 			cwd:   focus.map(|p| p.cwd.to_string_lossy().into_owned()),

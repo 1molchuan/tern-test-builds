@@ -77,8 +77,7 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 		.commits
 		.iter()
 		.find(|c| c.id == id)
-		.map(|c| c.subject.clone())
-		.unwrap_or_default();
+		.map_or_default(|c| c.subject.clone());
 	let branch = current(app, origin).unwrap_or_else(|| String::from("HEAD"));
 	let id = id.to_owned();
 	let mut items = vec![
@@ -405,8 +404,7 @@ pub fn tag(app: &mut Tern, origin: &Origin, name: &str, x: f32, y: f32) {
 		.session
 		.repos
 		.get(&origin.root)
-		.map(|r| r.snap.remotes.iter().map(|r| r.name.clone()).collect())
-		.unwrap_or_default();
+		.map_or_default(|r| r.snap.remotes.iter().map(|r| r.name.clone()).collect());
 	let n = name.to_owned();
 	let mut items = vec![
 		item("Checkout tag", Icon::Tag, {

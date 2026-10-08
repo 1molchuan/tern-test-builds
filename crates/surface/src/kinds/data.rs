@@ -277,7 +277,7 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let part = part.map(|(top, bottom)| {
 		let top_now = spot
 			.and_then(|spot| s.ruler.y(spot))
-			.unwrap_or(f64::from(top));
+			.unwrap_or_else(|| f64::from(top));
 		#[expect(clippy::cast_possible_truncation, reason = "viewport px")]
 		let top_now = top_now as f32;
 		(top_now, top_now + bottom - top)
@@ -295,8 +295,8 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let mut order = vec![pads[0]];
 	for (i, item) in items.iter().enumerate().take(range.end).skip(range.start) {
 		let item = item.as_object().map(Props);
-		let key = item.map(|o| o.text("k")).unwrap_or_default();
-		let val = item.map(|o| o.text("v")).unwrap_or_default();
+		let key = item.map_or_default(|o| o.text("k"));
+		let val = item.map_or_default(|o| o.text("v"));
 		let mut drawn = old.remove(&i).unwrap_or_else(|| {
 			let row = ui.create(Tag::Div);
 			ui.add_class(row, "sf-kv-item");
@@ -696,7 +696,7 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 				draw_meter(ui, cell, next);
 				continue;
 			}
-			let spans = value.map(Span::parse).unwrap_or_default();
+			let spans = value.map_or_default(Span::parse);
 			if cell.spans != spans || cell.meter.is_some() {
 				if cell.meter.take().is_some() {
 					ui.remove_class(cell.el, "meter");
@@ -1175,17 +1175,13 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 			ui.set_attr(item.node, "aria-setsize", row.siblings.to_string());
 			roots.push(item.node);
 		}
-		for id in t
-			.items
-			.keys()
-			.filter(|id| !mounted.contains(*id))
-			.cloned()
-			.collect::<Vec<_>>()
-		{
-			if let Some(item) = t.items.remove(&id) {
+		t.items.retain(|id, item| {
+			let keep = mounted.contains(id);
+			if !keep {
 				ui.remove(item.node);
 			}
-		}
+			keep
+		});
 		size_pads(ui, pads, &range, t.rows.len(), stride);
 		roots.push(pads[1]);
 		roots
@@ -1517,7 +1513,7 @@ mod tests {
 		assert_eq!(index(&mut tree, &nodes).len(), 2);
 		tree.open.insert("branch".into(), true);
 		assert_eq!(index(&mut tree, &nodes).len(), 3, "an unchanged prop keeps local expansion");
-		let mut changed = nodes.clone();
+		let mut changed = nodes;
 		changed[0]["open"] = json!(false);
 		changed[0]["children"][0]["open"] = json!(true);
 		assert_eq!(index(&mut tree, &changed).len(), 1);

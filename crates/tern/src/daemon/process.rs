@@ -82,7 +82,7 @@ pub(super) fn argv(pid: u32) -> Option<Vec<String>> {
 /// unreadable: another user's process).
 #[cfg(target_os = "macos")]
 pub(super) fn environ(pid: u32) -> Vec<String> {
-	procargs(pid).map(|(_, env)| env).unwrap_or_default()
+	procargs(pid).map_or_default(|(_, env)| env)
 }
 
 /// Its executable's path (`proc_pidpath`).

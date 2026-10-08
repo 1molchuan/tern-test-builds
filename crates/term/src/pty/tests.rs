@@ -1189,7 +1189,9 @@ fn an_imported_p10k_config_on_backgrounds_is_drawn_as_native_shapes() {
 	let git = fixture.join(".git").is_dir();
 	let name = fixture.file_name().unwrap().to_string_lossy().into_owned();
 	let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Imported, 100);
-	let blocks = |bar: &crate::PromptBar| -> Option<(Vec<(crate::Color, String)>, Vec<(crate::Color, String)>)> {
+	/// One side's blocks: background and plain text.
+	type Side = Vec<(crate::Color, String)>;
+	let blocks = |bar: &crate::PromptBar| -> Option<(Side, Side)> {
 		let crate::prompt_bar::BarLook::Shaped(shaped) = &bar.look else {
 			return None;
 		};

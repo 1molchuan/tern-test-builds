@@ -160,19 +160,16 @@ fn parse_kubeconfig_yaml(text: &str) -> Option<KubeConfig> {
 	let Some(doc) = docs.first() else {
 		return Some(KubeConfig::default());
 	};
-	let contexts = doc["contexts"]
-		.as_vec()
-		.map(|list| {
-			list
-				.iter()
-				.map(|c| KubeContext {
-					name:      yaml_str(&c["name"]),
-					namespace: yaml_str(&c["context"]["namespace"]),
-				})
-				.filter(|c| !c.name.is_empty())
-				.collect()
-		})
-		.unwrap_or_default();
+	let contexts = doc["contexts"].as_vec().map_or_default(|list| {
+		list
+			.iter()
+			.map(|c| KubeContext {
+				name:      yaml_str(&c["name"]),
+				namespace: yaml_str(&c["context"]["namespace"]),
+			})
+			.filter(|c| !c.name.is_empty())
+			.collect()
+	});
 	Some(KubeConfig { current: yaml_str(&doc["current-context"]), contexts })
 }
 
@@ -180,19 +177,16 @@ fn parse_kubeconfig_yaml(text: &str) -> Option<KubeConfig> {
 fn parse_kubeconfig_json(text: &str) -> Option<KubeConfig> {
 	let doc: Json = serde_json::from_str(text).ok()?;
 	let str_of = |v: &Json| v.as_str().unwrap_or_default().to_owned();
-	let contexts = doc["contexts"]
-		.as_array()
-		.map(|list| {
-			list
-				.iter()
-				.map(|c| KubeContext {
-					name:      str_of(&c["name"]),
-					namespace: str_of(&c["context"]["namespace"]),
-				})
-				.filter(|c| !c.name.is_empty())
-				.collect()
-		})
-		.unwrap_or_default();
+	let contexts = doc["contexts"].as_array().map_or_default(|list| {
+		list
+			.iter()
+			.map(|c| KubeContext {
+				name:      str_of(&c["name"]),
+				namespace: str_of(&c["context"]["namespace"]),
+			})
+			.filter(|c| !c.name.is_empty())
+			.collect()
+	});
 	Some(KubeConfig { current: str_of(&doc["current-context"]), contexts })
 }
 
@@ -789,8 +783,7 @@ impl Segment for Gcloud {
 		};
 		let (account, project) = cx
 			.read(&dir.join("configurations").join(format!("config_{active}")))
-			.map(|text| gcloud_core(&text))
-			.unwrap_or_default();
+			.map_or_default(|text| gcloud_core(&text));
 		if account.is_empty() && project.is_empty() {
 			return Out::Hidden;
 		}

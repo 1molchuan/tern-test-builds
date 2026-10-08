@@ -639,8 +639,7 @@ impl Driver {
 		let url = unsafe { frame.request() }
 			.URL()
 			.and_then(|u| u.absoluteString())
-			.map(|u| u.to_string())
-			.unwrap_or_default();
+			.map_or_default(|u| u.to_string());
 		self.page(WebPageEvent::Dialog { kind, message: message.to_string(), default, url });
 	}
 
@@ -657,8 +656,7 @@ impl Driver {
 		let (main, url) = unsafe { (frame.isMainFrame(), frame.request().URL()) };
 		let url = url
 			.and_then(|u| u.absoluteString())
-			.map(|u| u.to_string())
-			.unwrap_or_default();
+			.map_or_default(|u| u.to_string());
 		// SAFETY: a plain property read.
 		let isolated =
 			unsafe { from.name() }.is_some_and(|n| n.to_string() == crate::webview::SCRIPT_WORLD);
@@ -689,8 +687,7 @@ impl Driver {
 		let address = url
 			.as_ref()
 			.and_then(|u| u.absoluteString())
-			.map(|u| u.to_string())
-			.unwrap_or_default();
+			.map_or_default(|u| u.to_string());
 		let drive = self.ivars().drive.borrow();
 		let host = url
 			.as_ref()
@@ -737,9 +734,8 @@ impl Driver {
 		let url = answer
 			.URL()
 			.and_then(|u| u.absoluteString())
-			.map(|u| u.to_string())
-			.unwrap_or_default();
-		let mime = answer.MIMEType().map(|m| m.to_string()).unwrap_or_default();
+			.map_or_default(|u| u.to_string());
+		let mime = answer.MIMEType().map_or_default(|m| m.to_string());
 		let (status, headers) = match answer.downcast_ref::<NSHTTPURLResponse>() {
 			Some(http) => {
 				let fields = http.allHeaderFields();
@@ -861,8 +857,7 @@ impl Driver {
 		let url = unsafe { download.originalRequest() }
 			.and_then(|r| r.URL())
 			.and_then(|u| u.absoluteString())
-			.map(|u| u.to_string())
-			.unwrap_or_default();
+			.map_or_default(|u| u.to_string());
 		let id = drive.last_load;
 		tracing::debug!(id = self.ivars().target.id(), download = id, "web view download adopted");
 		drive
@@ -1156,6 +1151,5 @@ fn address(web: &WKWebView) -> String {
 	// SAFETY: a plain property read.
 	unsafe { web.URL() }
 		.and_then(|u| u.absoluteString())
-		.map(|u| u.to_string())
-		.unwrap_or_default()
+		.map_or_default(|u| u.to_string())
 }

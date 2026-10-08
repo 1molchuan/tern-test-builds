@@ -2514,8 +2514,7 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 				let row: Vec<(String, Zoomed)> = node
 					.parent()
 					.and_then(|p| doc.get(p))
-					.map(|p| doc.children(p).filter_map(zoomed).collect())
-					.unwrap_or_default();
+					.map_or_default(|p| doc.children(p).filter_map(zoomed).collect());
 				let at = row.iter().position(|(n, _)| *n == id);
 				let (images, at) = match at {
 					Some(at) => (row.into_iter().map(|(_, z)| z).collect(), at),
@@ -2829,7 +2828,7 @@ fn draft(doc: &Document, col: &Node) -> String {
 fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let name = cx.env.caption;
 	let col = composer_node(cx.doc());
-	let draft = col.map(|col| draft(cx.doc(), col)).unwrap_or_default();
+	let draft = col.map_or_default(|col| draft(cx.doc(), col));
 	let host = col
 		.filter(|_| !name.is_empty() || !draft.is_empty())
 		.and_then(|col| bar_el(cx, col));
@@ -3432,7 +3431,7 @@ fn sync_window<A: HasUi>(
 	}
 	for (index, id) in window.iter().enumerate() {
 		let top = cx.st.window.ruler.top + cx.st.window.extents.top(first + index);
-		let origin = std::mem::replace(&mut cx.origin, Some(top));
+		let origin = cx.origin.replace(top);
 		// A block `main` already listed at the last pick scrolls back into
 		// the window rather than arriving: `.sf-back` skips its arrival
 		// animations, which would fade in every block a scroll remounts.
@@ -3530,7 +3529,7 @@ fn reconcile<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slot: N
 		let mut order = Vec::with_capacity(ids.len());
 		m.kids.clear();
 		for (index, id) in ids.iter().enumerate() {
-			let origin = std::mem::replace(&mut cx.origin, Some(top));
+			let origin = cx.origin.replace(top);
 			if let Some(el) = cx.child(id) {
 				order.push(el);
 				m.kids.push(id.to_string());
@@ -4196,11 +4195,12 @@ fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	});
 }
 
-/// Whether the click being handled ended a text selection: the press began
-/// one and the drag extended it over text (or ⇧ extended one). A plain press
-/// collapses any earlier selection, so a plain click finds none. Such a
-/// click ends selecting (to copy), not a press of what it lands on: heads
-/// stay folded or open and click actions do not run.
+/// Whether the click being handled ended a text selection.
+///
+/// The press began one and the drag extended it over text (or ⇧ extended
+/// one). A plain press collapses any earlier selection, so a plain click
+/// finds none. Such a click ends selecting (to copy), not a press of what it
+/// lands on: heads stay folded or open and click actions do not run.
 pub fn click_selected<A: 'static>(ui: &Ui<A>) -> bool {
 	!stencil_ui::input::selection_text(ui).is_empty()
 }
@@ -4263,8 +4263,7 @@ fn label(act: &str) -> String {
 	let mut chars = words.chars();
 	chars
 		.next()
-		.map(|c| c.to_uppercase().chain(chars).collect())
-		.unwrap_or_default()
+		.map_or_default(|c| c.to_uppercase().chain(chars).collect())
 }
 
 /// Redraws the nodes whose focus changed (editors show their caret).

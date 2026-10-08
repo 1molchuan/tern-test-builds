@@ -20,7 +20,7 @@ const INVALID_URL: &str = "about:invalid";
 
 /// A URL's retained drawing or leased raster upload.
 #[derive(Clone)]
-pub(crate) enum UrlImage {
+pub enum UrlImage {
 	/// Scale-independent drawing operations.
 	Vector(Arc<gfx::Svg>),
 	/// Uploaded pixels and intrinsic dimensions.

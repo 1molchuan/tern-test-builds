@@ -1,5 +1,6 @@
-//! `tern ssh [SSH ARGUMENTS…]`: ssh as the shells Tern integrates run it
-//! ([`stencil_term::ssh_command`]), for ssh started where their `ssh`
+//! `tern ssh [SSH ARGUMENTS…]`: ssh as the shells Tern integrates run it.
+//!
+//! Like [`stencil_term::ssh_command`], for ssh started where their `ssh`
 //! function is not: scripts, tmux bindings, `command ssh`. A pane's
 //! `TERM=xterm-kitty` names an entry most hosts lack (their programs then
 //! cannot move the cursor, so zsh redraws lines over themselves), so the

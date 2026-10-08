@@ -594,11 +594,11 @@ fn material_blends(material: &ModelMaterial, mips: &[Mips]) -> bool {
 fn rgba(image: Arc<ImageData>) -> Arc<ImageData> {
 	let bpp = image.format.bytes_per_pixel();
 	let row = image.width as usize * bpp;
-	let rows = if row == 0 {
-		0
-	} else {
-		(image.bytes.len() / row).min(image.height as usize)
-	};
+	let rows = image
+		.bytes
+		.len()
+		.checked_div(row)
+		.map_or(0, |r| r.min(image.height as usize));
 	if rows == 0 {
 		return Arc::new(ImageData {
 			width:  1,
@@ -702,7 +702,7 @@ fn halve(src: &[u8], size: [usize; 2], dst: &mut [u8], dst_size: [usize; 2], col
 	};
 	let (decode, encode) = (&*DECODE, &*ENCODE);
 	for (y, row) in dst.chunks_exact_mut(dst_size[0] * 4).enumerate() {
-		for (x, out) in row.chunks_exact_mut(4).enumerate() {
+		for (x, out) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
 			let quad = [
 				texel(2 * x, 2 * y),
 				texel(2 * x + 1, 2 * y),

@@ -367,11 +367,7 @@ pub fn mount(app: &mut Tern) {
 /// The visible git blocks, in mount order. Hidden tab views retain their
 /// mounted state but perform no sync, layout or periodic work.
 fn blocks(app: &Tern) -> Vec<u64> {
-	let visible = app
-		.session
-		.tab()
-		.map(|tab| tab.visible())
-		.unwrap_or_default();
+	let visible = app.session.tab().map_or_default(|tab| tab.visible());
 	app.stage
 		.gits()
 		.filter_map(|(id, _)| visible.contains(&id).then_some(id))
@@ -808,8 +804,9 @@ pub fn run(app: &mut Tern, origin: &Origin, op: Op) {
 	app.session.repos.run(&origin.root, op);
 }
 
-/// The repository the Files pane's Changes and Refs tabs follow: the
-/// focused git block's, else the checkout holding the focused pane's
+/// The repository the Files pane's Changes and Refs tabs follow.
+///
+/// The focused git block's, else the checkout holding the focused pane's
 /// directory (on a remote host, once a git block found it there). The
 /// checkout lookup is reused for the same directory for [`ROOT_TTL`], until
 /// Tern runs a command or creates a repository.

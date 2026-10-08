@@ -370,8 +370,9 @@ fn page_wake(proxy: stencil_platform::Proxy) -> crate::Wake {
 
 impl<D: Doc> DocWindow<D> {
 	/// Wraps `doc` for a window opened with `options` (a `material`, and on
-	/// macOS, Linux and Windows [`Chrome::Bare`](stencil_platform::Chrome::Bare),
-	/// makes the swapchain transparent).
+	/// macOS, Linux and Windows
+	/// [`Chrome::Bare`](stencil_platform::Chrome::Bare), makes the swapchain
+	/// transparent).
 	pub fn new(gpu: Rc<Gpu>, doc: D, options: &WindowOptions) -> Self {
 		GPU.with_borrow_mut(|shared| {
 			if shared.strong_count() == 0 {
@@ -626,6 +627,14 @@ impl<D: Doc> DocWindow<D> {
 	/// Closes the shown context menu (the host's, or on Linux the drawn
 	/// one); `MenuClosed` follows.
 	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg_attr(
+		not(target_os = "linux"),
+		expect(
+			clippy::unused_self,
+			clippy::needless_pass_by_ref_mut,
+			reason = "only Linux's drawn menu needs `self`"
+		)
+	)]
 	pub(crate) fn close_popup(&mut self, host: &mut Host) {
 		#[cfg(target_os = "linux")]
 		self.end_drawn_menu(host);

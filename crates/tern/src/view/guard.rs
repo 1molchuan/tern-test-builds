@@ -130,9 +130,11 @@ pub fn window_requested(app: &mut Tern) -> bool {
 	true
 }
 
+/// Whether a message box asks before quitting.
+///
 /// Quitting (⌘Q, Quit Tern in the menus and the palette) was asked, its
-/// unsaved databases and notebooks settled: whether a message box asks
-/// first, as closing the last window does ([`window_requested`]): per
+/// unsaved databases and notebooks settled; the box asks first, as closing
+/// the last window does ([`window_requested`]), per
 /// [`Settings::confirm_close`](crate::settings::Settings::confirm_close)
 /// and the window's busy programs. Its answer quits
 /// ([`super::ask::quit_tern`]).
@@ -150,8 +152,7 @@ fn refuse_locked(app: &mut Tern, space: u64) {
 	let name = app
 		.session
 		.space_of(space)
-		.map(|s| s.name.clone())
-		.unwrap_or_default();
+		.map_or_default(|s| s.name.clone());
 	stencil_kit::toast_level(
 		&mut app.ui,
 		ToastLevel::Info,
@@ -228,8 +229,7 @@ fn running(app: &Tern, target: Target) -> Vec<String> {
 			.tabs
 			.iter()
 			.find(|t| t.id == id)
-			.map(|t| t.blocks())
-			.unwrap_or_default(),
+			.map_or_default(|t| t.blocks()),
 		Target::Space(id) => s
 			.tabs
 			.iter()

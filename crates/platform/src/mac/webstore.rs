@@ -160,8 +160,7 @@ fn cookie(cookie: &NSHTTPCookie) -> WebCookie {
 		let mut chars = policy.chars();
 		chars
 			.next()
-			.map(|first| first.to_uppercase().chain(chars).collect())
-			.unwrap_or_default()
+			.map_or_default(|first| first.to_uppercase().chain(chars).collect())
 	});
 	WebCookie {
 		name: cookie.name().to_string(),

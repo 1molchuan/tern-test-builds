@@ -248,7 +248,7 @@ pub fn poll(app: &mut Tern) {
 				Event::Step(step) => app.kickoff.step = Some(describe(&name, &step)),
 				Event::Ready(ready) => {
 					finish(app);
-					adopt(app, ready);
+					adopt(app, *ready);
 				},
 				Event::Failed(e) => {
 					finish(app);

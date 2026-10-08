@@ -461,7 +461,7 @@ fn emit_ghosts(
 				}
 			},
 			gfx::Paint::Perimeter(perimeter) => {
-				perimeter.rect = perimeter.rect.translate(delta[0], delta[1])
+				perimeter.rect = perimeter.rect.translate(delta[0], delta[1]);
 			},
 			gfx::Paint::SvgGradient(gradient) => {
 				std::sync::Arc::make_mut(gradient).translate(delta[0], delta[1]);
@@ -472,7 +472,7 @@ fn emit_ghosts(
 	scene.glyphs_effects(glyphs, effects, &cached.paint);
 }
 
-fn millis(value: f64) -> f64 {
+const fn millis(value: f64) -> f64 {
 	if value.is_finite() {
 		value.max(0.0)
 	} else {
@@ -871,7 +871,7 @@ pub(crate) fn style_changed(state: &mut GlyphEffects, node: NodeId, style: &Comp
 	}
 }
 
-pub(crate) fn layout_changed(state: &mut GlyphEffects) {
+pub(crate) const fn layout_changed(state: &mut GlyphEffects) {
 	state.layout_epoch = state.layout_epoch.wrapping_add(1);
 }
 
@@ -1444,6 +1444,89 @@ pub(crate) fn run_effects(
 	true
 }
 
+/// Emits retained removed clusters in their anchor's normal scene transform,
+/// clip and opacity context. No raster/image lifetime is needed.
+pub(crate) fn paint_exits(e: &mut crate::paint::emit::Emitter<'_>, root: NodeId, at: [f32; 2]) {
+	for (&target, entry) in &e.doc.glyph_effects.entries {
+		if entry.snapshot.anchor != root {
+			continue;
+		}
+		if e
+			.capture_root
+			.is_some_and(|capture| !e.doc.inclusive_ancestors(target).any(|id| id == capture))
+		{
+			continue;
+		}
+		let Some(motion) = &entry.motion else {
+			continue;
+		};
+		let MotionKind::Morph { old, used, offset, scale, blur, .. } = &motion.kind else {
+			continue;
+		};
+		let mut scratch = motion.ghosts.borrow_mut();
+		let GhostScratch { glyphs, effects, paints } = &mut *scratch;
+		glyphs.clear();
+		effects.clear();
+		let mut paint: Option<&Rc<gfx::Paint>> = None;
+		let mut paint_at = at;
+		let mut run_keys: Option<((u32, u32, text::GlyphMask, text::TextSnap), text::RunGlyphs)> =
+			None;
+		for (ci, cluster) in old.clusters.iter().enumerate() {
+			if used[ci] {
+				continue;
+			}
+			let t = motion.progress(&entry.snapshot, ci, e.now);
+			if t >= 1.0 {
+				continue;
+			}
+			for captured in &cluster.glyphs {
+				let next_at = [at[0] + captured.paint_offset[0], at[1] + captured.paint_offset[1]];
+				if let Some(previous) = paint
+					&& (!Rc::ptr_eq(previous, &captured.paint) || paint_at != next_at)
+				{
+					emit_ghosts(e.scene, glyphs, effects, previous, paint_at, paints);
+					glyphs.clear();
+					effects.clear();
+				}
+				paint = Some(&captured.paint);
+				paint_at = next_at;
+				let parameters =
+					(captured.font, captured.size.to_bits(), captured.mask, captured.text_snap);
+				let keys = match run_keys {
+					Some((held, keys)) if held == parameters => keys,
+					_ => {
+						let run = text::GlyphRun {
+							font: captured.font,
+							size: captured.size,
+							..Default::default()
+						};
+						let keys = text::Paragraph::default().run_glyphs(
+							e.fonts,
+							&run,
+							captured.mask,
+							captured.text_snap,
+							e.scale,
+						);
+						run_keys = Some((parameters, keys));
+						keys
+					},
+				};
+				let (key, x) =
+					keys.key(&captured.glyph, (at[0] + captured.at[0]) * e.scale + e.offset[0]);
+				glyphs.push(gfx::GlyphInstance {
+					key: gfx::GlyphKey(key.0),
+					x:   (x - e.offset[0]) / e.scale,
+					y:   e.snap_y(at[1] + captured.at[1]),
+				});
+				effects.push(exit_effect(captured.effect, *offset, *scale, *blur, t));
+			}
+		}
+		if let Some(paint) = paint {
+			emit_ghosts(e.scene, glyphs, effects, paint, paint_at, paints);
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -1454,8 +1537,8 @@ mod tests {
 		assert!(
 			doc.add_sheet(
 				"glyph.css",
-				"html,body{margin:0}div{font-size:24px;white-space:pre;font-variant-numeric:\
-				 tabular-nums}"
+				"html,body{ margin:0 \
+				 }div{font-size:24px;white-space:pre;font-variant-numeric:tabular-nums}"
 			)
 			.is_empty()
 		);
@@ -1650,7 +1733,7 @@ mod tests {
 		assert!(
 			doc.add_sheet(
 				"reveal.css",
-				r#"
+				r"
 			.resolve {
 				-stencil-text-effect: reveal;
 				-stencil-text-offset: 4px 12px;
@@ -1663,7 +1746,7 @@ mod tests {
 				from { -stencil-progress: 0 }
 				to { -stencil-progress: 1 }
 			}
-		"#
+		"
 			)
 			.is_empty()
 		);
@@ -1721,7 +1804,7 @@ mod tests {
 	#[test]
 	fn css_class_and_plain_text_mutation_capture_shared_and_removed_glyphs() {
 		let (mut doc, node) = label("cab!");
-		assert!(doc.add_sheet("morph.css", r#"
+		assert!(doc.add_sheet("morph.css", r"
 			.morph {
 				-stencil-text-effect: morph;
 				-stencil-text-duration: 100ms;
@@ -1730,7 +1813,7 @@ mod tests {
 				-stencil-text-blur: 3px;
 			}
 			.numeric { -stencil-text-effect: numeric; -stencil-text-duration: 100ms; -stencil-text-offset: 0 20px; }
-		"#).is_empty());
+		").is_empty());
 		doc.add_class(node, "morph");
 		// No caller flush and no special morph API: pending CSS is resolved
 		// before the ordinary DOM mutation captures the old runs.
@@ -1897,88 +1980,5 @@ mod tests {
 		doc.append(other, moved);
 		assert!(!grows(&doc, moved), "text moved out from under its owner");
 		assert!(grows(&doc, body));
-	}
-}
-
-/// Emits retained removed clusters in their anchor's normal scene transform,
-/// clip and opacity context. No raster/image lifetime is needed.
-pub(crate) fn paint_exits(e: &mut crate::paint::emit::Emitter<'_>, root: NodeId, at: [f32; 2]) {
-	for (&target, entry) in &e.doc.glyph_effects.entries {
-		if entry.snapshot.anchor != root {
-			continue;
-		}
-		if e
-			.capture_root
-			.is_some_and(|capture| !e.doc.inclusive_ancestors(target).any(|id| id == capture))
-		{
-			continue;
-		}
-		let Some(motion) = &entry.motion else {
-			continue;
-		};
-		let MotionKind::Morph { old, used, offset, scale, blur, .. } = &motion.kind else {
-			continue;
-		};
-		let mut scratch = motion.ghosts.borrow_mut();
-		let GhostScratch { glyphs, effects, paints } = &mut *scratch;
-		glyphs.clear();
-		effects.clear();
-		let mut paint: Option<&Rc<gfx::Paint>> = None;
-		let mut paint_at = at;
-		let mut run_keys: Option<((u32, u32, text::GlyphMask, text::TextSnap), text::RunGlyphs)> =
-			None;
-		for (ci, cluster) in old.clusters.iter().enumerate() {
-			if used[ci] {
-				continue;
-			}
-			let t = motion.progress(&entry.snapshot, ci, e.now);
-			if t >= 1.0 {
-				continue;
-			}
-			for captured in &cluster.glyphs {
-				let next_at = [at[0] + captured.paint_offset[0], at[1] + captured.paint_offset[1]];
-				if let Some(previous) = paint
-					&& (!Rc::ptr_eq(previous, &captured.paint) || paint_at != next_at)
-				{
-					emit_ghosts(e.scene, glyphs, effects, previous, paint_at, paints);
-					glyphs.clear();
-					effects.clear();
-				}
-				paint = Some(&captured.paint);
-				paint_at = next_at;
-				let parameters =
-					(captured.font, captured.size.to_bits(), captured.mask, captured.text_snap);
-				let keys = match run_keys {
-					Some((held, keys)) if held == parameters => keys,
-					_ => {
-						let run = text::GlyphRun {
-							font: captured.font,
-							size: captured.size,
-							..Default::default()
-						};
-						let keys = text::Paragraph::default().run_glyphs(
-							e.fonts,
-							&run,
-							captured.mask,
-							captured.text_snap,
-							e.scale,
-						);
-						run_keys = Some((parameters, keys));
-						keys
-					},
-				};
-				let (key, x) =
-					keys.key(&captured.glyph, (at[0] + captured.at[0]) * e.scale + e.offset[0]);
-				glyphs.push(gfx::GlyphInstance {
-					key: gfx::GlyphKey(key.0),
-					x:   (x - e.offset[0]) / e.scale,
-					y:   e.snap_y(at[1] + captured.at[1]),
-				});
-				effects.push(exit_effect(captured.effect, *offset, *scale, *blur, t));
-			}
-		}
-		if let Some(paint) = paint {
-			emit_ghosts(e.scene, glyphs, effects, paint, paint_at, paints);
-		}
 	}
 }

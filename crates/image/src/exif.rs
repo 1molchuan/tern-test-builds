@@ -67,13 +67,12 @@ pub fn parse(block: &[u8]) -> Exif {
 		return Exif::default();
 	};
 	let ifd0_at = tiff.u32(4);
-	let ifd0 = ifd0_at.map(|at| tiff.entries(at)).unwrap_or_default();
+	let ifd0 = ifd0_at.map_or_default(|at| tiff.entries(at));
 	let exif = ifd0
 		.iter()
 		.find(|e| e.tag == tag::EXIF_IFD)
 		.and_then(|e| tiff.uint(e))
-		.map(|at| tiff.entries(at))
-		.unwrap_or_default();
+		.map_or_default(|at| tiff.entries(at));
 	let find = |ifd: &[Entry], tag: u16| ifd.iter().find(|e| e.tag == tag).copied();
 	let text = |ifd: &[Entry], tag: u16| find(ifd, tag).and_then(|e| tiff.text(&e));
 	let rational = |ifd: &[Entry], tag: u16| find(ifd, tag).and_then(|e| tiff.rational(&e));

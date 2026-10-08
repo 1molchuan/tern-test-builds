@@ -279,7 +279,7 @@ mod tests {
 		let spot = r.spot(60.0).expect("on the first child");
 		let fresh = |id| Child { id, ..measured(50.0, 1) };
 		// Another document: every child from the spot's on, swapped.
-		let swapped = Ruler { children: vec![fresh(7), fresh(8)], ..r.clone() };
+		let swapped = Ruler { children: vec![fresh(7), fresh(8)], ..r };
 		assert!(r.replaced_from(&swapped, spot));
 		// Children above the spot's stay (a header above a transcript).
 		let below = r.spot(160.0).expect("on the last child");

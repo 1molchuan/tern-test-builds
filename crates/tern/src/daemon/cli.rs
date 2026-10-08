@@ -1059,11 +1059,7 @@ fn tree_text(tree: &Tree, detail: bool) -> String {
 		let shown = if session.shown { " (shown)" } else { "" };
 		lines.push(format!("{}{shown}", session.name));
 		for tab in &session.tabs {
-			let name = tab
-				.name
-				.as_ref()
-				.map(|n| format!(" \"{n}\""))
-				.unwrap_or_default();
+			let name = tab.name.as_ref().map_or_default(|n| format!(" \"{n}\""));
 			let shown = if tab.shown { " (shown)" } else { "" };
 			let zoomed = if tab.zoomed { " (zoomed)" } else { "" };
 			lines.push(format!("  tab {}{name}{shown}{zoomed}", tab.number));
@@ -1118,8 +1114,7 @@ fn process_text(process: &ProcessInfo) -> String {
 				let cwd = p
 					.cwd
 					.as_deref()
-					.map(|c| format!("  {}", tilde(c)))
-					.unwrap_or_default();
+					.map_or_default(|c| format!("  {}", tilde(c)));
 				format!("{label}  {:>6}  {argv}{cwd}", p.pid)
 			},
 		)

@@ -375,8 +375,7 @@ fn global_change(
 	let terms = filter::global_terms(text);
 	let current = super::super::block_of(&app.session, id)
 		.and_then(|b| b.project.settings(&table))
-		.map(|s| s.global_filters.clone())
-		.unwrap_or_default();
+		.map_or_default(|s| s.global_filters.clone());
 	(current != terms).then_some((table, terms))
 }
 
@@ -519,8 +518,7 @@ pub fn menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) {
 				.field(c)
 				.map(|f| f.handle)
 		})
-		.map(|h| h.value(&app.ui))
-		.unwrap_or_default();
+		.map_or_default(|h| h.value(&app.ui));
 	let mut expr =
 		vec![MenuItem::new("What's this?").on_click(move |app: &mut Tern| help(app, id, x, y))];
 	if let Some(col) = col {

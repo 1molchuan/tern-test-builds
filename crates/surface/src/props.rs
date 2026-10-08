@@ -74,10 +74,7 @@ impl<'a> Props<'a> {
 	pub fn spans_or_text(self) -> Vec<Span> {
 		match self.0.get("spans") {
 			Some(spans @ Value::Array(_)) => Span::parse(spans),
-			_ => self
-				.str("text")
-				.map(|t| vec![Span::plain(t)])
-				.unwrap_or_default(),
+			_ => self.str("text").map_or_default(|t| vec![Span::plain(t)]),
 		}
 	}
 

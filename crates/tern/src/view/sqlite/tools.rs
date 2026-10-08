@@ -697,15 +697,12 @@ fn detach_now(app: &mut Tern, id: u64, alias: &str) {
 
 /// The attached databases of block `id` (not `main`, not `temp`).
 fn attached(app: &Tern, id: u64) -> Vec<String> {
-	app.stage
-		.sqlite(id)
-		.map(|v| {
-			schemata(v)
-				.into_iter()
-				.filter(|n| n != "main" && n != "temp")
-				.collect()
-		})
-		.unwrap_or_default()
+	app.stage.sqlite(id).map_or_default(|v| {
+		schemata(v)
+			.into_iter()
+			.filter(|n| n != "main" && n != "temp")
+			.collect()
+	})
 }
 
 // ── Drop options ─────────────────────────────────────────────────────

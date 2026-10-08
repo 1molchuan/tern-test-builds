@@ -82,15 +82,12 @@ fn plugin_row(app: &mut Tern, sec: NodeId, entry: &Entry, editable: bool) {
 		<button class="pf-sw" class:on={on} role="switch" aria-checked={on.to_string()} aria-label={label}
 			on:click={move |app: &mut Tern, ev: &mut Event| {
 				let off = &mut app.session.settings.plugins_disabled;
-				let on = match off.iter().position(|d| *d == id) {
-					Some(at) => {
-						off.remove(at);
-						true
-					},
-					None => {
-						off.push(id.clone());
-						false
-					},
+				let on = if let Some(at) = off.iter().position(|d| *d == id) {
+					off.remove(at);
+					true
+				} else {
+					off.push(id.clone());
+					false
 				};
 				app.ui.toggle_class(ev.current, "on", on);
 				app.ui.set_attr(ev.current, "aria-checked", on.to_string());
@@ -113,8 +110,7 @@ pub fn build(app: &mut Tern) {
 	let host = app
 		.session
 		.host(LOCAL)
-		.map(|h| h.catalog.plugins.clone())
-		.unwrap_or_default();
+		.map_or_default(|h| h.catalog.plugins.clone());
 	let entries = merge(&host, &app.plugins.loaded());
 	if entries.is_empty() {
 		let ui = &mut app.ui;
@@ -125,14 +121,14 @@ pub fn build(app: &mut Tern) {
 	}
 	folder(app, sec);
 
-	for (name, plugins) in app
+	let remotes: Vec<_> = app
 		.session
 		.hosts()
 		.iter()
 		.filter(|h| h.id != LOCAL && !h.catalog.plugins.is_empty())
 		.map(|h| (h.name.clone(), h.catalog.plugins.clone()))
-		.collect::<Vec<_>>()
-	{
+		.collect();
+	for (name, plugins) in remotes {
 		let sec = section(app, &name);
 		for entry in &plugins {
 			plugin_row(app, sec, entry, false);

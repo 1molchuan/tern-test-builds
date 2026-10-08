@@ -272,7 +272,7 @@ fn deliver(inbox: &Mutex<Inbox>, line: &str) {
 		.and_then(Value::as_u64)
 		.and_then(|s| u16::try_from(s).ok())
 		.unwrap_or(500);
-	let body = frame.get_mut("body").map(Value::take).unwrap_or_default();
+	let body = frame.get_mut("body").map_or_default(Value::take);
 	let answer = if (200..300).contains(&status) {
 		Ok(body)
 	} else {
@@ -305,7 +305,7 @@ fn exit_reason(ready: bool, said: &VecDeque<String>) -> String {
 		(false, line) => format!(
 			"omp could not start its inference server{}; AI help needs an omp with `auth-gateway \
 			 stdio` (`omp update`)",
-			line.map(|line| format!(": {line}")).unwrap_or_default()
+			line.map_or_default(|line| format!(": {line}"))
 		),
 	}
 }

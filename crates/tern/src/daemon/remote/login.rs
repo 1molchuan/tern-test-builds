@@ -412,7 +412,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(None) => return fail("this host has no libpam and the policy requires PAM"),
 		Err(error) => return fail(&error),
 	};
-	let pam_env = session.as_ref().map(pam::Session::env).unwrap_or_default();
+	let pam_env = session.as_ref().map_or_default(pam::Session::env);
 	let record = utmp::Entry::login(&account.name, &line, &args.from, pid);
 	if record.is_none() && utmp::SUPPORTED {
 		tracing::warn!(pid, "cannot write login record");

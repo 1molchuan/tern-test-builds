@@ -21,7 +21,7 @@ impl GlyphSource for Blocks {
 fn draw(gpu: &Gpu, renderer: &mut Renderer, scene: &Scene) -> Image {
 	renderer.render_to_image(gpu, scene, &mut Blocks, 96, 64, 1.0, Rgba::TRANSPARENT)
 }
-fn shape(rect: Rect) -> Shape {
+const fn shape(rect: Rect) -> Shape {
 	Shape { rect, radii: Radii::all(8.0), exponent: 2.0 }
 }
 fn filtered(filter: Filter, color: Rgba) -> Scene {

@@ -339,10 +339,12 @@ impl Blob {
 	}
 }
 
-/// A blob a screen took in (from a `b` message or loaded from the blob cache
-/// for a `blobs` query or an `image` node) for a host mirroring that screen
-/// elsewhere ([`crate::Config::relay_blobs`], [`crate::Inbox::push_blob`]),
-/// or one found for a mirror that lacks it ([`crate::Screen::find_blob`]).
+/// A blob relayed to a host mirroring a screen elsewhere.
+///
+/// It is one the screen took in (from a `b` message or loaded from the blob
+/// cache for a `blobs` query or an `image` node) for that host
+/// ([`crate::Config::relay_blobs`], [`crate::Inbox::push_blob`]), or one found
+/// for a mirror that lacks it ([`crate::Screen::find_blob`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelayedBlob {
 	/// The lowercase hex sha256 of `bytes`.

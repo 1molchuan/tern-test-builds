@@ -1226,8 +1226,7 @@ impl Session {
 	pub fn watch_git(&mut self) {
 		let dirs = self
 			.tab()
-			.map(Tab::visible)
-			.unwrap_or_default()
+			.map_or_default(Tab::visible)
 			.into_iter()
 			.filter(|&id| hosts::host_of(id) == hosts::LOCAL)
 			.filter_map(|id| {
@@ -1339,6 +1338,10 @@ impl Session {
 	}
 
 	/// The user's home for an explicit `~` path (remote `~` is daemon-expanded).
+	#[expect(
+		clippy::unused_self,
+		reason = "callers resolve paths through the session they hold; keeps the API on Session"
+	)]
 	pub(crate) fn shell_home(&self, host: hosts::HostId) -> PathBuf {
 		if hosts::on_this_machine(host) {
 			home_dir()
@@ -1431,7 +1434,7 @@ impl Session {
 			.and_then(|h| h.client.as_ref());
 		let lenses = self.host_lenses(host);
 		let unreachable = !here && daemon.is_none();
-		let name = self.host(host).map(|h| h.name.clone()).unwrap_or_default();
+		let name = self.host(host).map_or_default(|h| h.name.clone());
 		// The shell setting names a program on this machine.
 		let program = self.settings.shell_program();
 		let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) else {
@@ -1628,7 +1631,7 @@ impl Session {
 		Some(pane)
 	}
 
-	/// Places a newly added, untiled block in a PiP over the focused leaf.
+	/// Places a newly added, untiled block in a `PiP` over the focused leaf.
 	/// Returns `None` without changing layout when there is no owner.
 	pub(super) fn open_pip(&mut self, id: u64) -> Option<u64> {
 		let owner = self.tab()?.focused_leaf();
@@ -1672,7 +1675,7 @@ impl Session {
 			return Some(id);
 		}
 		let lower = spec.to_lowercase();
-		let near = self.tab().map(Tab::blocks).unwrap_or_default();
+		let near = self.tab().map_or_default(Tab::blocks);
 		let tiers: [&dyn Fn(&Pane) -> bool; 3] = [
 			&|p: &Pane| p.label() == spec,
 			&|p: &Pane| p.label().to_lowercase() == lower,
@@ -3204,7 +3207,7 @@ impl Session {
 		let daemon_changed = self.apply_daemon() | self.poll_prompts();
 		self.flush_canvas();
 		let heard = self.plugin_events.len();
-		let visible: Vec<u64> = self.tab().map(Tab::visible).unwrap_or_default();
+		let visible: Vec<u64> = self.tab().map_or_default(Tab::visible);
 		let focus = self.window_focused.then(|| self.focus_id()).flatten();
 		let clock = self.surface_clock();
 		let mut changed = daemon_changed;
@@ -3601,10 +3604,9 @@ pub enum Polled {
 }
 
 mod arrangement;
-pub(crate) use arrangement::Shown;
 pub use arrangement::{
-	Arrange, Arranged, Arrangement, Float, Grouping, Rest, TabArrangement, TabGroup, TabLayout,
-	TabSpec, TabTree,
+	Arrange, Arranged, Arrangement, Float, Grouping, Rest, Shown, TabArrangement, TabGroup,
+	TabLayout, TabSpec, TabTree,
 };
 pub(crate) mod attach;
 pub mod board;
@@ -3938,12 +3940,12 @@ mod tests {
 		// Nor is an idle shell sharing its tab.
 		let mut s = placing(AgentPlacement::ReplaceIfAlone);
 		s.split(Axis::Row);
-		let before = s.tab().map(|t| t.root.leaves()).unwrap_or_default();
+		let before = s.tab().map_or_default(|t| t.root.leaves());
 		for &id in &before {
 			showing(&mut s, id, PROMPT);
 		}
 		s.new_block(BlockKind::Agent);
-		let after = s.tab().map(|t| t.root.leaves()).unwrap_or_default();
+		let after = s.tab().map_or_default(|t| t.root.leaves());
 		assert_eq!(after.len(), before.len() + 1);
 		assert!(before.iter().all(|id| after.contains(id)));
 	}
@@ -4267,7 +4269,7 @@ mod tests {
 	fn tab_titles_prefer_the_name_then_the_pane() {
 		let mut s = session();
 		let id = s.focus_id().expect("a pane");
-		let title = |s: &Session| s.tab().map(|t| s.tab_title(t)).unwrap_or_default();
+		let title = |s: &Session| s.tab().map_or_default(|t| s.tab_title(t));
 		assert_eq!(title(&s), "tmp");
 		if let Some(p) = s.pane_mut(id) {
 			p.title = String::from("vim notes.md");
@@ -4288,7 +4290,7 @@ mod tests {
 		for (id, title) in [(first, "omp: review"), (second, "omp: fix")] {
 			s.pane_mut(id).expect("the pane").title = title.to_owned();
 		}
-		let rest = |s: &Session| s.tab().map(|t| s.tab_rest(t)).unwrap_or_default();
+		let rest = |s: &Session| s.tab().map_or_default(|t| s.tab_rest(t));
 		// The title names the focused pane; the other goes by its own title.
 		assert_eq!(rest(&s), ["omp: review"]);
 		s.focus(first);
@@ -4351,7 +4353,7 @@ mod tests {
 		let play = |s: &mut Session, output: &str| {
 			inbox.push(output.as_bytes());
 			s.poll();
-			s.pane(id).map(Pane::label).unwrap_or_default()
+			s.pane(id).map_or_default(Pane::label)
 		};
 		let tsp = |verb: &str, body: serde_json::Value| format!("\x1b_tsp;{verb};{body}\x1b\\");
 		let open =
@@ -4483,7 +4485,7 @@ mod tests {
 			(0..6)
 				.map(|_| {
 					let id = s.new_space(None);
-					s.space_of(id).map(|x| x.name.clone()).unwrap_or_default()
+					s.space_of(id).map_or_default(|x| x.name.clone())
 				})
 				.collect::<Vec<_>>()
 		};

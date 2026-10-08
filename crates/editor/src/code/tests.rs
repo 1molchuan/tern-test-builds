@@ -250,7 +250,7 @@ fn assert_rows_agree(view: &mut CodeView, doc: &Document, when: &str) {
 		let shown = text.text(base + start.byte as usize..base + next);
 		assert_eq!(row.text, &*shown, "{when}: line {line} row {sub}");
 		// The texts here are ASCII: every byte is a char.
-		let at = base + (start.byte as usize + next) / 2;
+		let at = base + usize::midpoint(start.byte as usize, next);
 		let (l, r, x) = view.map.point(text, at);
 		assert_eq!((l, r), (line, vrow), "{when}: a caret at {at} sits on its row");
 		assert_eq!(view.map.hit(text, r, f64::from(x)), at, "{when}: hitting the caret at {at}");

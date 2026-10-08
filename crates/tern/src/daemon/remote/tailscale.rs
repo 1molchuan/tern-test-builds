@@ -252,14 +252,11 @@ fn parse_status(v: &Value) -> Vec<Node> {
 				os: p["OS"].as_str().unwrap_or_default().to_owned(),
 				online: p["Online"].as_bool().unwrap_or(false),
 				login: login.to_owned(),
-				tags: p["Tags"]
-					.as_array()
-					.map(|t| {
-						t.iter()
-							.filter_map(|t| Some(t.as_str()?.to_owned()))
-							.collect()
-					})
-					.unwrap_or_default(),
+				tags: p["Tags"].as_array().map_or_default(|t| {
+					t.iter()
+						.filter_map(|t| Some(t.as_str()?.to_owned()))
+						.collect()
+				}),
 			}
 		})
 		.collect();

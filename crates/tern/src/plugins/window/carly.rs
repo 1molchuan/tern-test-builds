@@ -215,7 +215,7 @@ pub(super) fn install(vm: &Vm, handlers: &Rc<RefCell<Handlers>>) -> mlua::Result
 
 /// Installs the shared task API; each call resolves the current scoped window.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-pub(crate) fn install_tasks(lua: &Lua, carly: &Table) -> mlua::Result<()> {
+pub fn install_tasks(lua: &Lua, carly: &Table) -> mlua::Result<()> {
 	use mlua::ObjectLike;
 
 	carly.set(
@@ -239,7 +239,7 @@ pub(crate) fn install_tasks(lua: &Lua, carly: &Table) -> mlua::Result<()> {
 
 /// Lists loaded plugins' exports, or the signature and documentation of one
 /// plugin.
-pub(crate) fn help(app: &Tern, topic: Option<&str>) -> String {
+pub fn help(app: &Tern, topic: Option<&str>) -> String {
 	let mut out = Vec::new();
 	for p in &app.plugins.plugins {
 		let h = p.handlers.borrow();
@@ -258,7 +258,7 @@ pub(crate) fn help(app: &Tern, topic: Option<&str>) -> String {
 }
 
 /// Whether a plugin namespace or export is currently visible to Carly.
-pub(crate) fn visible(app: &Tern, id: &str, name: Option<&str>) -> bool {
+pub fn visible(app: &Tern, id: &str, name: Option<&str>) -> bool {
 	app.plugins
 		.plugins
 		.iter()
@@ -273,7 +273,7 @@ pub(crate) fn visible(app: &Tern, id: &str, name: Option<&str>) -> bool {
 
 /// Invokes the current export in its owner's VM and returns a uniform
 /// awaitable.
-pub(crate) fn call(
+pub fn call(
 	lua: &Lua,
 	app: &mut Tern,
 	caller: &cx::Caller,
@@ -431,7 +431,7 @@ pub(super) fn poll(window: &Window) {
 }
 
 /// Cancels exports owned by a reset VM, or just one cancelled tool scope.
-pub(crate) fn cancel(app: &Tern, lua: &Lua, scope: Option<u64>) {
+pub fn cancel(app: &Tern, lua: &Lua, scope: Option<u64>) {
 	for p in &app.plugins.plugins {
 		p.handlers.borrow_mut().carly_pending.retain(|pending| {
 			if pending.lua.current_thread() != lua.current_thread()
@@ -462,7 +462,7 @@ pub(super) fn reload(window: &Window) {
 
 /// Builds bounded plugin data and advertises exports without blocking a request
 /// on failures.
-pub(crate) fn context(app: &mut Tern) -> String {
+pub fn context(app: &mut Tern) -> String {
 	with(app, false, |window, app| {
 		let mut out = String::new();
 		let mut remaining = 1600;
@@ -548,9 +548,9 @@ mod tests {
 	}
 
 	struct Harness {
-		app:  Tern,
-		vm:   Vm,
-		_dir: TestDir,
+		app: Tern,
+		vm:  Vm,
+		dir: TestDir,
 	}
 
 	fn harness(source: &str) -> Harness {
@@ -585,7 +585,7 @@ mod tests {
 			handlers,
 		});
 		app.plugins.live = true;
-		Harness { app, vm, _dir: dir }
+		Harness { app, vm, dir }
 	}
 
 	fn caller() -> cx::Caller {
@@ -643,7 +643,7 @@ mod tests {
 				end)
 		"#,
 		);
-		let outside = TestDir(h._dir.0.with_extension("outside"));
+		let outside = TestDir(h.dir.0.with_extension("outside"));
 		std::fs::create_dir_all(&outside.0).unwrap();
 		let file = outside.0.join("answer.txt");
 		let args = MultiValue::from_vec(vec![Value::String(
@@ -728,7 +728,7 @@ mod tests {
 
 	#[test]
 	fn over_budget_context_is_dropped_and_other_providers_are_bounded() {
-		let mut h = harness(r#"tern.carly.context(function() while true do end end)"#);
+		let mut h = harness("tern.carly.context(function() while true do end end)");
 		assert_eq!(context(&mut h.app), "");
 		let p = &h.app.plugins.plugins[0];
 		p.vm

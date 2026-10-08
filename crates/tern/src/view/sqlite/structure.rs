@@ -913,7 +913,7 @@ fn listed(schema: &str, objects: &Objects) -> Vec<Object> {
 			.columns
 			.iter()
 			.map(|c| {
-				let order = c.order.map(|o| o.as_str().to_owned()).unwrap_or_default();
+				let order = c.order.map_or_default(|o| o.as_str().to_owned());
 				(c.name_or_expr.clone(), order, c.sql(), "")
 			})
 			.collect();
@@ -1949,7 +1949,7 @@ fn statements(app: &Tern, id: u64, items: &[(Item, String)]) -> String {
 			.call(move |c| c.fetch_all(&select, None))
 			.wait()
 			.and_then(Result::ok);
-		for row in rows.map(|r| r.rows).unwrap_or_default() {
+		for row in rows.map_or_default(|r| r.rows) {
 			let values: Vec<String> = row.iter().map(ident::literal).collect();
 			writeln!(out, "INSERT INTO {} VALUES({});", oid.sql(), values.join(",")).ok();
 		}

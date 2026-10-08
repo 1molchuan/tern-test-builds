@@ -709,10 +709,7 @@ fn targets(view: &SqliteView, settings: &BrowseSettings) -> Option<(Targets, Vec
 			let Some(values) = tab.model.row(row) else {
 				continue;
 			};
-			let rowid = values
-				.first()
-				.map(|v| v.text().into_owned())
-				.unwrap_or_default();
+			let rowid = values.first().map_or_default(|v| v.text().into_owned());
 			for col in range.cols.clone() {
 				if !cells.contains(&(col, rowid.clone())) {
 					cells.push((col, rowid.clone()));
@@ -756,9 +753,7 @@ pub fn change(app: &mut Tern, id: u64, change: &Change) {
 	let current = super::tab(view)
 		.and_then(|t| t.grid.current())
 		.unwrap_or_default();
-	let project = super::super::block_of(&app.session, id)
-		.map(|b| b.project.clone())
-		.unwrap_or_default();
+	let project = super::super::block_of(&app.session, id).map_or_default(|b| b.project.clone());
 	let settings = project.settings(&table).cloned().unwrap_or_default();
 	let Some((targets, _)) = targets(view, &settings) else {
 		stencil_kit::toast_level(
@@ -799,9 +794,7 @@ fn clear_selection(app: &mut Tern, id: u64) {
 	let Some(table) = super::tab(view).map(|t| t.table.clone()) else {
 		return;
 	};
-	let project = super::super::block_of(&app.session, id)
-		.map(|b| b.project.clone())
-		.unwrap_or_default();
+	let project = super::super::block_of(&app.session, id).map_or_default(|b| b.project.clone());
 	let settings = project.settings(&table).cloned().unwrap_or_default();
 	let Some((targets, full)) = targets(view, &settings) else {
 		return;

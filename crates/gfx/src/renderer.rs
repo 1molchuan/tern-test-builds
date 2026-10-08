@@ -169,13 +169,13 @@ pub struct BackdropAtlas {
 
 /// Renderer-local pixels for an immutable retained SVG source.
 #[derive(Debug)]
-pub(crate) struct SvgRasterCache {
+pub struct SvgRasterCache {
 	pub source:  Weak<crate::svg::DeferredSvg>,
 	pub entries: Vec<SvgRasterEntry>,
 }
 
 #[derive(Debug)]
-pub(crate) struct SvgRasterEntry {
+pub struct SvgRasterEntry {
 	/// Requested pixel-grid rectangle in source-local coordinates.
 	pub rect:   [i64; 4],
 	pub scale:  f32,
@@ -529,15 +529,15 @@ pub fn runs_on(adapter: &wgpu::Adapter) -> bool {
 		&& adapter.limits().max_storage_buffers_per_shader_stage >= 3
 }
 
-/// PCI vendor id of VMware's virtual `SVGA 3D` display adapter.
+/// PCI vendor id of `VMware`'s virtual `SVGA 3D` display adapter.
 const VMWARE: u32 = 0x15ad;
 
 /// Whether the per-frame arrays need a buffer per binding ([`FrameBuf`]):
-/// VMware's SVGA 3D driver misreads uniform and storage bindings at nonzero
+/// `VMware`'s SVGA 3D driver misreads uniform and storage bindings at nonzero
 /// offsets into one shared buffer, so primitives decode from the wrong bytes
 /// (oversized or missing text, stray gradient blocks). `STENCIL_GPU_SPLIT=1`
 /// forces the split layout on other adapters and `=0` turns it off.
-pub(crate) fn splits_frame_data(info: &wgpu::AdapterInfo) -> bool {
+pub fn splits_frame_data(info: &wgpu::AdapterInfo) -> bool {
 	split_policy(info.vendor, std::env::var("STENCIL_GPU_SPLIT").ok().as_deref())
 }
 
@@ -1108,8 +1108,7 @@ impl Renderer {
 		self
 			.gpu_timer
 			.as_mut()
-			.map(crate::timing::GpuTimer::take)
-			.unwrap_or_default()
+			.map_or_default(crate::timing::GpuTimer::take)
 	}
 
 	fn make_main_bind(

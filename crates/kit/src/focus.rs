@@ -35,8 +35,10 @@ pub enum Axis {
 	Both,
 }
 
-/// The controls under `root` Tab visits, in tree order: enabled inputs,
-/// textareas and buttons, edit contexts and `tabindex ≥ 0` elements that
+/// The controls under `root` Tab visits, in tree order.
+///
+/// Those are enabled inputs, textareas and buttons, edit contexts and
+/// `tabindex ≥ 0` elements that
 /// are rendered (`hidden`/`inert` subtrees, `display:none` and
 /// `tabindex="-1"` left out).
 pub fn focusables<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Vec<NodeId> {
@@ -101,7 +103,9 @@ pub fn focus<A: 'static>(ui: &mut Ui<A>, node: NodeId) {
 }
 
 /// Moves focus to the next (`forward`) or previous of [`focusables`] under
-/// `root`, wrapping, from where focus is: a control, or an element Tab
+/// `root`, wrapping.
+///
+/// It moves from where focus is: a control, or an element Tab
 /// skips (a `tabindex="-1"` row: the next control after it in tree order);
 /// outside `root` the first or last. Focuses `root` itself when it holds
 /// none. `false` when neither `root` nor anything under it can take focus.
@@ -220,8 +224,10 @@ fn stepped(ev: &Event, axis: Axis, len: usize, at: usize) -> Option<usize> {
 	}
 }
 
-/// Makes `root`'s choices (`role="radio"` / `role="tab"` buttons) one Tab
-/// stop ([`rove`]) whose `axis` arrows, Home and End move focus to another
+/// Makes `root`'s choices (`role="radio"` / `role="tab"` buttons) one Tab stop
+/// ([`rove`]).
+///
+/// Its `axis` arrows, Home and End move focus to another
 /// and click it (choosing it); an arrow past an end is left to the
 /// group's container. A click on one makes it the Tab stop. Call once the
 /// choices are mounted; a group that rebuilds them calls [`rove`] after.
@@ -229,7 +235,9 @@ pub fn roving<A: HasUi>(ui: &mut Ui<A>, root: NodeId, axis: Axis) {
 	wire(ui, root, axis, Activation::Follow);
 }
 
-/// [`roving`] without choosing: the arrows only move focus (and the Tab
+/// [`roving`] without choosing.
+///
+/// The arrows only move focus (and the Tab
 /// stop with it), and ⏎ / Space press the focused item. For choices whose
 /// click does more than choose (a window's tab strip switching tabs and
 /// handing the keys to the tab).

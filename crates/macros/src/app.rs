@@ -131,11 +131,7 @@ impl Args {
 					));
 				},
 			};
-			let key = nv
-				.path
-				.get_ident()
-				.map(ToString::to_string)
-				.unwrap_or_default();
+			let key = nv.path.get_ident().map_or_default(ToString::to_string);
 			let value = nv.value;
 			match key.as_str() {
 				"name" => args.name = Some(string(value)?),

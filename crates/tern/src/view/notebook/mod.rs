@@ -658,11 +658,7 @@ fn sync_view(app: &mut Tern, id: u64) {
 		return;
 	};
 	let font = view.text_size(base);
-	let dir = block
-		.path
-		.parent()
-		.map(Path::to_path_buf)
-		.unwrap_or_default();
+	let dir = block.path.parent().map_or_default(Path::to_path_buf);
 	let editing = view.editing(ui);
 	let shown = Shown {
 		path: block.path.clone(),
@@ -795,8 +791,7 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, sh
 	let dir = block
 		.path
 		.parent()
-		.map(|p| format!("{}/", crate::session::display_path(p)))
-		.unwrap_or_default();
+		.map_or_default(|p| format!("{}/", crate::session::display_path(p)));
 	ui.set_text(view.dir, &dir);
 	ui.set_text(view.name, block.name());
 	ui.set_attr(view.loc, "title", block.path.to_string_lossy().into_owned());
@@ -1697,7 +1692,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 			let model = view.model.as_ref();
 			let folds = model.map(ops::folds);
 			let cells: Vec<serde_json::Value> = model
-				.map(|m| {
+				.map_or_default(|m| {
 					m.cells
 						.iter()
 						.enumerate()
@@ -1732,9 +1727,8 @@ pub fn state(app: &Tern) -> serde_json::Value {
 							})
 						})
 						.collect()
-				})
-				.unwrap_or_default();
-			let selected: Vec<usize> = model.map(|m| m.selected().collect()).unwrap_or_default();
+				});
+			let selected: Vec<usize> = model.map_or_default(|m| m.selected().collect());
 			json!({
 				"id": view.id,
 				"focused": focus == Some(view.id),

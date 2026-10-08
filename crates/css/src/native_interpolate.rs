@@ -18,7 +18,7 @@ fn numbers<const N: usize>(a: &[f32; N], b: &[f32; N], t: f32) -> [f32; N] {
 	std::array::from_fn(|i| lerp(a[i], b[i], t))
 }
 /// Interpolates native longhand payloads.
-pub(super) fn value(a: &Value, b: &Value, t: f32) -> Option<Value> {
+pub fn value(a: &Value, b: &Value, t: f32) -> Option<Value> {
 	use Value as V;
 	Some(match (a, b) {
 		(V::CaretAnimation(Some(a)), V::CaretAnimation(Some(b))) => {
@@ -88,7 +88,7 @@ fn stops(a: &[ColorStop], b: &[ColorStop], t: f32) -> Option<Vec<ColorStop>> {
 }
 /// Interpolates compatible image topology, including variable-blur gradient
 /// masks.
-pub(super) fn image(a: &Image, b: &Image, t: f32) -> Option<Image> {
+pub fn image(a: &Image, b: &Image, t: f32) -> Option<Image> {
 	Some(match (a, b) {
 		(Image::ColorField(a), Image::ColorField(b)) if a.anchors.len() == b.anchors.len() => {
 			Image::ColorField(ColorField {
@@ -166,7 +166,7 @@ pub(super) fn image(a: &Image, b: &Image, t: f32) -> Option<Image> {
 	})
 }
 /// Interpolates every numeric and length component without reordering filters.
-pub(super) fn filter(a: &FilterFn, b: &FilterFn, t: f32) -> Option<FilterFn> {
+pub fn filter(a: &FilterFn, b: &FilterFn, t: f32) -> Option<FilterFn> {
 	use FilterFn as F;
 	Some(match (a, b) {
 		(

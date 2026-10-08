@@ -1,7 +1,8 @@
-//! Updating a remote host from the window: Settings › Hosts shows Update on
-//! a connected host whose Tern is older than this one
-//! ([`Host::upgrade`](crate::session::hosts::Host::upgrade)), and so does
-//! the palette's Update remote host… ([`super::Pick::Update`]).
+//! Updating a remote host from the window.
+//!
+//! Settings › Hosts shows Update on a connected host whose Tern is older than
+//! this one ([`Host::upgrade`](crate::session::hosts::Host::upgrade)), and so
+//! does the palette's Update remote host… ([`super::Pick::Update`]).
 //!
 //! A user's own service updates over its link ([`HostUpdate`]): this
 //! machine resolves the newest build of the host's target with its Stencil

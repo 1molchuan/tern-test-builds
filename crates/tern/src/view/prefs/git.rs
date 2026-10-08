@@ -64,7 +64,7 @@ pub(super) fn key(app: &Tern) -> Key {
 /// The checkout currently displayed by the visible page (including search,
 /// which builds all pages). Recomputed from focus so a hidden page or a
 /// previously focused checkout never keeps an unrelated repository alive.
-pub(crate) fn retained_root(app: &Tern) -> Option<stencil_git::repos::Place> {
+pub fn retained_root(app: &Tern) -> Option<stencil_git::repos::Place> {
 	let kit = &app.prefs.kit;
 	if !kit.is_open() || (kit.page() != Some(super::Page::Git) && kit.query().is_empty()) {
 		return None;

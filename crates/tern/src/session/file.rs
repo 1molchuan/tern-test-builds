@@ -1122,7 +1122,7 @@ impl Session {
 
 	/// The active tab's blocks, in reading order.
 	fn tab_blocks(&self) -> Vec<u64> {
-		self.tab().map(|t| t.root.leaves()).unwrap_or_default()
+		self.tab().map_or_default(|t| t.root.leaves())
 	}
 
 	/// Whether pane `id` is a file block showing `file`.

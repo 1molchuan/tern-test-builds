@@ -103,15 +103,12 @@ fn terraform_resource_click_copies_complete_special_character_addresses() {
 		let (act, value) = action.split_once('=').expect("action carries a value");
 		rt.lens_event(7, 3, json!({ "ev": "action", "act": act, "value": value }).to_string(), None);
 		let outs = collect(&rt, |outs| outs.iter().any(|out| matches!(out, Out::Effects { .. })));
-		let effects: Vec<_> = outs
+		let copied: Vec<&str> = outs
 			.iter()
 			.flat_map(|out| match out {
 				Out::Effects { to: Target::Pane(7), effects } => effects.as_slice(),
 				_ => &[],
 			})
-			.collect();
-		let copied: Vec<&str> = effects
-			.into_iter()
 			.filter_map(|effect| match effect {
 				Effect::Copy(text) => Some(text.as_str()),
 				_ => None,

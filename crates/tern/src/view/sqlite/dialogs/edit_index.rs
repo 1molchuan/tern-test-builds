@@ -128,14 +128,12 @@ fn offered(schema: &Schema, only: Option<&str>) -> Vec<ObjectId> {
 /// The table's columns not in the index yet (DB4S `updateColumnLists`),
 /// in table order.
 fn available<'a>(table: Option<&'a Table>, index: &Index) -> Vec<&'a Field> {
-	table
-		.map(|t| {
-			t.fields
-				.iter()
-				.filter(|f| !index.columns.iter().any(|c| c.is_column(&f.name)))
-				.collect()
-		})
-		.unwrap_or_default()
+	table.map_or_default(|t| {
+		t.fields
+			.iter()
+			.filter(|f| !index.columns.iter().any(|c| c.is_column(&f.name)))
+			.collect()
+	})
 }
 
 /// Why the index can't be created yet (DB4S `checkInput`: a name, a table,
@@ -285,7 +283,7 @@ pub(super) fn open(app: &mut Tern, id: u64, index: Option<ObjectId>, table: Opti
 					.cloned()
 			})
 			.or_else(|| tables.first().cloned());
-		let name = current.as_ref().map(|t| t.name.clone()).unwrap_or_default();
+		let name = current.as_ref().map_or_default(|t| t.name.clone());
 		(tables, current, Index::new(String::new(), name))
 	};
 	let editing = index.is_some();
@@ -853,11 +851,7 @@ pub(super) fn accept(app: &mut Tern, id: u64) {
 	let drop = d.original.as_ref().map(drop_sql);
 	let savepoint = d.savepoint.clone();
 	let name = d.index.name.clone();
-	let on = d
-		.table
-		.as_ref()
-		.map(ToString::to_string)
-		.unwrap_or_default();
+	let on = d.table.as_ref().map_or_default(ToString::to_string);
 	let verb = if d.original.is_some() {
 		"Modified"
 	} else {

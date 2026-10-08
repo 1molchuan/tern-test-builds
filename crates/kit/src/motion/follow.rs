@@ -45,6 +45,7 @@ pub struct FollowSample {
 }
 
 /// Two-axis follow retaining position and velocity through every retarget.
+///
 /// `advance` solves a linearly moving input analytically, using the same
 /// [`stencil_ui::css::physics::SpringParams`] as gesture release and CSS.
 /// `apply` connects it to a real node; call it from the app's document tick.
@@ -115,10 +116,10 @@ impl Follow {
 			self.advance(target, [vx, vy], dt);
 		}
 		let moving = !self.state.is_settled(target);
-		if !moving {
-			self.state.snap(target);
-		} else {
+		if moving {
 			ui.wake_at(now + 1000.0 / 120.0);
+		} else {
+			self.state.snap(target);
 		}
 		let sample = self.sample(squash);
 		if self.applied == Some((node, sample)) {

@@ -218,10 +218,12 @@ fn translation(node: Node) -> (f64, f64) {
 	(x, it.next().unwrap_or(0.0))
 }
 
-/// Fonts for laying out and rasterizing: the page's Berkeley Mono and Geist
-/// faces, plus, as diagrams need them, the faces the text stack falls back
-/// to for characters those lack (a system CJK font such as PingFang SC for
-/// Chinese labels), picked by the same font matching as the UI's own text.
+/// Fonts for laying out and rasterizing diagrams.
+///
+/// They are the page's Berkeley Mono and Geist faces, plus, as diagrams need
+/// them, the faces the text stack falls back to for characters those lack (a
+/// system CJK font such as `PingFang` SC for Chinese labels), picked by the
+/// same font matching as the UI's own text.
 ///
 /// Where only CoreText draws that face's glyphs (`PingFang`'s `hvgl`
 /// outlines), the next cascade face resvg can draw stands in
@@ -288,22 +290,21 @@ impl FontsInner {
 			.advance_width(glyph)?;
 		let advance = f64::from(advance / face.upem);
 		let index = face.index;
-		let face = match self.loaded.get(&id) {
-			Some(&loaded) => loaded,
-			None => {
-				// resvg draws glyph outlines, which a system face's shaping
-				// bytes may lack. A collection loads all its faces; the text
-				// stack's is the one at its index.
-				let data = self.text.outline_data(id)?;
-				let db = Arc::make_mut(&mut self.db);
-				let ids = db.load_font_source(fontdb::Source::Binary(data.shared()));
-				let loaded = ids
-					.into_iter()
-					.find(|&loaded| db.face(loaded).is_some_and(|info| info.index == index))?;
-				tracing::debug!(face = %font_name(db, loaded), "diagram fallback font loaded");
-				self.loaded.insert(id, loaded);
-				loaded
-			},
+		let face = if let Some(&loaded) = self.loaded.get(&id) {
+			loaded
+		} else {
+			// resvg draws glyph outlines, which a system face's shaping
+			// bytes may lack. A collection loads all its faces; the text
+			// stack's is the one at its index.
+			let data = self.text.outline_data(id)?;
+			let db = Arc::make_mut(&mut self.db);
+			let ids = db.load_font_source(fontdb::Source::Binary(data.shared()));
+			let loaded = ids
+				.into_iter()
+				.find(|&loaded| db.face(loaded).is_some_and(|info| info.index == index))?;
+			tracing::debug!(face = %font_name(db, loaded), "diagram fallback font loaded");
+			self.loaded.insert(id, loaded);
+			loaded
 		};
 		Some(Fallback { face, advance })
 	}
@@ -500,7 +501,7 @@ impl Parsed {
 	}
 
 	/// Shared parsed geometry, with text resolved to outlines.
-	pub fn tree(&self) -> &Arc<usvg::Tree> {
+	pub const fn tree(&self) -> &Arc<usvg::Tree> {
 		&self.tree
 	}
 

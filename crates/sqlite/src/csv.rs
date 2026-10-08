@@ -241,7 +241,7 @@ const fn is_c_space(b: u8) -> bool {
 }
 
 fn utf8(c: Option<char>) -> Vec<u8> {
-	c.map(|c| c.to_string().into_bytes()).unwrap_or_default()
+	c.map_or_default(|c| c.to_string().into_bytes())
 }
 
 /// Parses UTF-8 CSV from `input` (DB4S `CSVParser::parse`).

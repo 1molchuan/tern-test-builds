@@ -201,7 +201,7 @@ impl Model {
 		};
 		let referenced = schema_of
 			.and_then(|s| s.objects(schema))
-			.map(|o| {
+			.map_or_default(|o| {
 				o.tables
 					.values()
 					.flat_map(|t| {
@@ -211,8 +211,7 @@ impl Model {
 							.collect::<Vec<_>>()
 					})
 					.collect()
-			})
-			.unwrap_or_default();
+			});
 		Self { table, schema: schema.to_owned(), new, track, referenced }
 	}
 
@@ -311,17 +310,17 @@ impl Model {
 			},
 			Text::Default => {
 				let stored = default_stored(value);
-				let name = f.default.take().map(|d| d.name).unwrap_or_default();
+				let name = f.default.take().map_or_default(|d| d.name);
 				f.default = (!stored.is_empty()).then(|| DefaultValue { name, value: stored.clone() });
 				default_shown(&stored)
 			},
 			Text::Check => {
-				let name = f.check.take().map(|c| c.name).unwrap_or_default();
+				let name = f.check.take().map_or_default(|c| c.name);
 				f.check = (!value.is_empty()).then(|| Check { name, expr: value.to_owned() });
 				value.to_owned()
 			},
 			Text::Collation => {
-				let name = f.collate.take().map(|c| c.name).unwrap_or_default();
+				let name = f.collate.take().map_or_default(|c| c.name);
 				f.collate = (!value.is_empty()).then(|| Collate { name, collation: value.to_owned() });
 				value.to_owned()
 			},
@@ -848,15 +847,14 @@ fn prepare(app: &mut Tern, id: u64, table: Option<ObjectId>, fk_on: bool) {
 		} else {
 			None
 		};
-		let mut collations: Vec<String> = c
-			.fetch_all("PRAGMA collation_list;", None)
-			.map(|r| {
-				r.rows
-					.iter()
-					.filter_map(|row| row.get(1).map(|v| v.text().into_owned()))
-					.collect()
-			})
-			.unwrap_or_default();
+		let mut collations: Vec<String> =
+			c.fetch_all("PRAGMA collation_list;", None)
+				.map_or_default(|r| {
+					r.rows
+						.iter()
+						.filter_map(|row| row.get(1).map(|v| v.text().into_owned()))
+						.collect()
+				});
 		if !collations.iter().any(String::is_empty) {
 			collations.push(String::new());
 		}
@@ -887,16 +885,13 @@ fn prepare(app: &mut Tern, id: u64, table: Option<ObjectId>, fk_on: bool) {
 /// The tables of `schema` in `objects` with their columns, `first` (the
 /// edited table) leading.
 fn fk_tables(schema: &Schema, in_schema: &str, first: &str) -> Vec<(String, Vec<String>)> {
-	let mut out: Vec<(String, Vec<String>)> = schema
-		.objects(in_schema)
-		.map(|o| {
-			o.tables
-				.values()
-				.filter(|t| t.name != first)
-				.map(|t| (t.name.clone(), t.fields.iter().map(|f| f.name.clone()).collect()))
-				.collect()
-		})
-		.unwrap_or_default();
+	let mut out: Vec<(String, Vec<String>)> = schema.objects(in_schema).map_or_default(|o| {
+		o.tables
+			.values()
+			.filter(|t| t.name != first)
+			.map(|t| (t.name.clone(), t.fields.iter().map(|f| f.name.clone()).collect()))
+			.collect()
+	});
 	out.sort_by_key(|(t, _)| t.to_lowercase());
 	out
 }
@@ -1076,8 +1071,7 @@ fn mount_body(
 		.table
 		.primary_key()
 		.and_then(|pk| pk.conflict)
-		.map(|c| c.as_str().to_owned())
-		.unwrap_or_default();
+		.map_or_default(|c| c.as_str().to_owned());
 	let conflict = Component::mount(
 		Select::<Tern, String>::default()
 			.options(conflicts)
@@ -1195,8 +1189,7 @@ fn render_head(ui: &mut Ui<Tern>, d: &EditTable) {
 		.table
 		.primary_key()
 		.and_then(|pk| pk.conflict)
-		.map(|c| c.as_str().to_owned())
-		.unwrap_or_default();
+		.map_or_default(|c| c.as_str().to_owned());
 	d.n.conflict.set_value(ui, Some(conflict));
 	d.n.schema.set_value(ui, Some(d.model.schema.clone()));
 	d.handle.set_primary_enabled(ui, d.model.valid());
@@ -1361,7 +1354,7 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 			row,
 			i,
 			Text::Default,
-			&f.default_value().map(default_shown).unwrap_or_default(),
+			&f.default_value().map_or_default(default_shown),
 			"NULL",
 		);
 		text_input(ui, id, row, i, Text::Check, f.check_expr().unwrap_or_default(), "");
@@ -1705,7 +1698,7 @@ fn commit_text(app: &mut Tern, id: u64, i: usize, what: Text, value: &str, input
 	let before = match what {
 		Text::Name => f.name.clone(),
 		Text::Type => f.ty.clone(),
-		Text::Default => f.default_value().map(default_shown).unwrap_or_default(),
+		Text::Default => f.default_value().map_or_default(default_shown),
 		Text::Check => f.check_expr().unwrap_or_default().to_owned(),
 		Text::Collation => f.collation().unwrap_or_default().to_owned(),
 	};
@@ -1975,8 +1968,7 @@ fn open_columns(app: &mut Tern, id: u64, target: Target, anchor: NodeId) {
 		.table
 		.constraints
 		.get(ci)
-		.map(|c| c.columns().into_iter().map(str::to_owned).collect())
-		.unwrap_or_default();
+		.map_or_default(|c| c.columns().into_iter().map(str::to_owned).collect());
 	let card = d.handle.card;
 	select_items::open_items(app, id, card, anchor, all, selected, target);
 }
@@ -2004,10 +1996,9 @@ fn editor_tables(d: &EditTable) -> Vec<(String, Vec<String>)> {
 
 /// A foreign key's table, column and clauses for the editor.
 fn current_of(fk: Option<&ForeignKey>) -> (String, String, String) {
-	fk.map(|fk| {
+	fk.map_or_default(|fk| {
 		(fk.table.clone(), fk.target_columns.first().cloned().unwrap_or_default(), fk.clauses.clone())
 	})
-	.unwrap_or_default()
 }
 
 /// Opens the foreign key editor for field `i`.

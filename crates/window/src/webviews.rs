@@ -44,6 +44,10 @@ pub struct Caps {
 
 impl Caps {
 	/// `host`'s.
+	#[allow(
+		clippy::missing_const_for_fn,
+		reason = "Linux's Host::webview_alpha asks the compositor, so it is not const there"
+	)]
 	pub fn of(host: &Host) -> Self {
 		Self { transforms: host.webview_transforms(), alpha: host.webview_alpha() }
 	}

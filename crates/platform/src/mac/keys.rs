@@ -43,7 +43,7 @@ pub struct Stroke {
 impl Stroke {
 	/// A key of code `code` typing `ch` (nothing for `None`).
 	fn new(code: u16, ch: Option<char>) -> Self {
-		let chars = ch.map(String::from).unwrap_or_default();
+		let chars = ch.map_or_default(String::from);
 		Self { code, bare: chars.clone(), chars, modifier: None, function: false, keypad: false }
 	}
 

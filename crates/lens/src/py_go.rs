@@ -692,8 +692,7 @@ fn pip_show(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Nod
 			let name = r
 				.iter()
 				.find(|(k, ..)| k == "Name")
-				.map(|(_, v, _)| v.clone())
-				.unwrap_or_default();
+				.map_or_default(|(_, v, _)| v.clone());
 			build::card(vec![span(name, "strong")], vec![kv(r)])
 		})
 		.collect();
@@ -773,8 +772,7 @@ impl Install {
 					.unwrap_or(spec);
 				let version = rest
 					.rsplit_once('(')
-					.map(|(_, v)| v.trim_end_matches(')').to_owned())
-					.unwrap_or_default();
+					.map_or_default(|(_, v)| v.trim_end_matches(')').to_owned());
 				out.changes
 					.push(Change::Already { name: name.to_owned(), version });
 			} else if let Some(spec) = t.strip_prefix("Collecting ") {

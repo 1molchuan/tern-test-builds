@@ -174,7 +174,7 @@ fn layout_matches_chrome_view_boxes() {
 }
 
 /// Chinese labels draw in the face the text stack falls back to for them (a
-/// system CJK font such as PingFang SC, or Hiragino Sans where PingFang's
+/// system CJK font such as `PingFang` SC, or Hiragino Sans where `PingFang`'s
 /// outlines are `hvgl`) instead of Berkeley Mono's hatched `.notdef` or
 /// nothing, and node boxes fit that face's advances. Without an installed
 /// CJK font resvg can draw there is nothing to fall back to, and nothing to

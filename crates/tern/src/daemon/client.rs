@@ -2521,8 +2521,9 @@ fn send_procs(shared: &Shared, id: u64, request: &super::procs::ProcsRequest) {
 	}
 }
 
-/// The daemon's machine's processes ([`Client::procs_session`]): the host
-/// samples them while [`ProcsSession::run`] says so and every sample
+/// The daemon's machine's processes ([`Client::procs_session`]).
+///
+/// The host samples them while [`ProcsSession::run`] says so and every sample
 /// arrives in the background ([`ProcsSession::latest`], numbered by the
 /// session so a reconnect never goes back), waking the window; signals go
 /// to processes there ([`ProcsSession::signal`], their outcome in

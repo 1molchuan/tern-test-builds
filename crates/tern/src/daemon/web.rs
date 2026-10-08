@@ -202,10 +202,7 @@ fn serve_main(args: &[String]) -> ExitCode {
 		Ok(listener) => listener,
 		Err(error) => return fail(&format!("listen on {}: {error}", args.listen)),
 	};
-	let local = listener
-		.local_addr()
-		.map(|a| a.to_string())
-		.unwrap_or_default();
+	let local = listener.local_addr().map_or_default(|a| a.to_string());
 	let url = format!("http://{local}/?token={token}");
 	println!("{}", serde_json::json!({ "listening": local, "url": url }));
 	let _ = io::stdout().flush();

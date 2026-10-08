@@ -22,7 +22,7 @@ const VALUED: &[&str] = &["-C", "-c", "--git-dir", "--work-tree", "--namespace"]
 /// Whether git was asked for a pager (`git -p log`, `git --paginate diff`):
 /// the pager then owns the terminal, and the shell integration leaves
 /// `GIT_PAGER` alone for it.
-pub(crate) fn paged(cmd: &Command<'_>) -> bool {
+pub fn paged(cmd: &Command<'_>) -> bool {
 	let mut args = cmd.args.iter().map(String::as_str);
 	while let Some(arg) = args.next() {
 		match arg {
@@ -949,9 +949,7 @@ fn diff_name_status(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Op
 		let similarity = code.get(1..).filter(|s| !s.is_empty());
 		items.push(Item {
 			label,
-			detail: similarity
-				.map(|s| vec![build::span(format!("{s}%"), "muted")])
-				.unwrap_or_default(),
+			detail: similarity.map_or_default(|s| vec![build::span(format!("{s}%"), "muted")]),
 			value: vec![build::span(word, tone)],
 			..Item::default()
 		});

@@ -294,14 +294,13 @@ impl Cell {
 			.metadata
 			.get("tags")
 			.and_then(Value::as_array)
-			.map(|tags| {
+			.map_or_default(|tags| {
 				tags
 					.iter()
 					.filter_map(Value::as_str)
 					.map(str::to_owned)
 					.collect()
 			})
-			.unwrap_or_default()
 	}
 
 	/// The level of the heading it starts a section with (markdown).

@@ -1,5 +1,7 @@
 //! Reusable, finite native compositions over the shared SDF, lens, field,
-//! perimeter and ripple primitives. These are portable Stencil recipes, not
+//! perimeter and ripple primitives.
+//!
+//! These are portable Stencil recipes, not
 //! replicas of a particular operating-system shader or private control preset.
 //!
 //! Install on a decorative node behind content. Geometry is relative to that
@@ -206,10 +208,10 @@ impl EffectController {
 
 impl State {
 	fn seek(&mut self, now: f64, elapsed: f64) {
-		if elapsed.is_finite() {
-			if let Some(run) = self.run.as_mut() {
-				run.start = now - elapsed.max(0.0);
-			}
+		if elapsed.is_finite()
+			&& let Some(run) = self.run.as_mut()
+		{
+			run.start = now - elapsed.max(0.0);
 		}
 	}
 
@@ -519,10 +521,10 @@ fn lerp_rect(from: gfx::Rect, to: gfx::Rect, t: f32) -> gfx::Rect {
 	)
 }
 
-fn finite(value: f32) -> f32 {
+const fn finite(value: f32) -> f32 {
 	if value.is_finite() { value } else { 0.0 }
 }
-fn positive(value: f32) -> f32 {
+const fn positive(value: f32) -> f32 {
 	finite(value).max(0.0)
 }
 

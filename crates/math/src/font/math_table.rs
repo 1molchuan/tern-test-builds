@@ -312,8 +312,7 @@ impl MathTable {
 		let root = table.map(|bytes| Data { bytes });
 		let constants = root
 			.and_then(|root| root.table(4))
-			.map(|data| Constants::read(data, unit))
-			.unwrap_or_default();
+			.map_or_default(|data| Constants::read(data, unit));
 		let glyph_info = root.and_then(|root| root.table(6));
 		let variants = root.and_then(|root| root.table(8));
 		Self {

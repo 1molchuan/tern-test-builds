@@ -1501,12 +1501,7 @@ pub fn sync(app: &mut Tern) {
 	};
 	// PiPs: which tree panes popped out, which PiPs docked (their entrance
 	// is the PiP view's, from where they floated).
-	let before: Vec<(u64, Rect)> = app
-		.stage
-		.laid
-		.as_ref()
-		.map(|l| l.panes.clone())
-		.unwrap_or_default();
+	let before: Vec<(u64, Rect)> = app.stage.laid.as_ref().map_or_default(|l| l.panes.clone());
 	super::pip::note_popped(app, &before);
 	let docked = super::pip::docked(app);
 	let laid = tab.as_ref().map(|t| Laid {
@@ -1599,7 +1594,7 @@ pub fn sync(app: &mut Tern) {
 	}
 	let empty = tab.is_none();
 	app.ui.toggle_class(app.stage.root, "empty", empty);
-	let visible = tab.as_ref().map(|t| t.laid()).unwrap_or_default();
+	let visible = tab.as_ref().map_or_default(|t| t.laid());
 	// `multi` and `lone` go on the panes shown (and the closed ones sliding
 	// out), not the stage: a class on the stage would restyle every hidden
 	// tab's panes whenever a split comes or goes.
@@ -1619,12 +1614,7 @@ pub fn sync(app: &mut Tern) {
 	let zoomed = tab.as_ref().is_some_and(|t| t.zoomed);
 	hand_off_focus(app, tab.as_ref().map(|t| (t.id, t.focus)), &rects);
 	sync_dividers(app, &dividers, tab.as_ref().map(|t| &t.root));
-	let held = app
-		.stage
-		.motion
-		.as_ref()
-		.map(|m| m.held.clone())
-		.unwrap_or_default();
+	let held = app.stage.motion.as_ref().map_or_default(|m| m.held.clone());
 	let font = app.session.settings.font_size;
 	let settings = &app.session.settings;
 	let grid_options = Options {
@@ -1702,10 +1692,7 @@ pub fn sync(app: &mut Tern) {
 			ui.toggle_class(view.root, "lone", lone);
 		}
 		let git = session.git_of(view.id).cloned();
-		let place = session
-			.pane(view.id)
-			.map(|p| session.place(p))
-			.unwrap_or_default();
+		let place = session.pane(view.id).map_or_default(|p| session.place(p));
 		let run_code = super::runs::here(session, view.id);
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
@@ -2382,7 +2369,7 @@ fn sync_head(
 		dirty:   b.dirty,
 		preview: b.preview,
 		saving:  view.body.file().is_some_and(FileView::saving),
-		facts:   view.body.file().map(FileView::summary).unwrap_or_default(),
+		facts:   view.body.file().map_or_default(FileView::summary),
 		icon:    b.glyph().icon(),
 	});
 	// The process table and Carly have no directory to name; a file block's
@@ -2613,8 +2600,10 @@ fn sync_progress(
 		.set(Property::Width, Length::Percent(f32::from(width)));
 }
 
-/// Gives the keyboard back after a transient surface (overlay, popover,
-/// dialog, sheet) closes: to `prev` (what held focus when it opened) while
+/// Gives the keyboard back after a transient surface closes.
+///
+/// The surface is an overlay, popover, dialog or sheet. Focus goes to `prev`
+/// (what held focus when it opened) while
 /// it is still mounted and shown, else to the focused pane's grid
 /// ([`focus_grid`]). A pane's own input always goes through [`focus_grid`]:
 /// the focused pane may have changed.
@@ -2793,7 +2782,7 @@ pub fn fit(app: &mut Tern) {
 	if size[0] > 0.0 && size[1] > 0.0 {
 		app.session.stage_size = size;
 	}
-	let visible = shown(app).map(Tab::visible).unwrap_or_default();
+	let visible = shown(app).map_or_default(Tab::visible);
 	let focus = shown(app).map(|t| t.focus);
 	let folded = app.stage.folded_by_press(&app.ui);
 	let places = places_shown(&app.session);
@@ -2832,6 +2821,8 @@ pub fn fit(app: &mut Tern) {
 	super::carly::block::fit(app);
 }
 
+/// Advances the stage one tick; returns whether frames are needed.
+///
 /// Shows the session's tab once a lagging switch is due ([`catch_up`],
 /// here before the frame's animation tick, so the strip's motion holds over
 /// this frame), makes room for panes at their floor, steps the grids
@@ -2853,7 +2844,7 @@ pub fn tick(app: &mut Tern) -> bool {
 	if app.session.fit(floor(app)) {
 		sync(app);
 	}
-	let visible = shown(app).map(Tab::visible).unwrap_or_default();
+	let visible = shown(app).map_or_default(Tab::visible);
 	let focus = shown(app).map(|t| t.focus);
 	let folded = app.stage.folded_by_press(&app.ui);
 	let places = places_shown(&app.session);
@@ -2931,7 +2922,7 @@ pub fn tick(app: &mut Tern) -> bool {
 
 /// The grid size of every visible pane (automation state).
 pub fn sizes(app: &Tern) -> Vec<(u64, u16, u16)> {
-	let visible = shown(app).map(Tab::visible).unwrap_or_default();
+	let visible = shown(app).map_or_default(Tab::visible);
 	visible
 		.into_iter()
 		.filter_map(|id| {

@@ -442,8 +442,7 @@ fn settings_of(view: &PlotView, block: &SqliteBlock, origin: &Origin) -> PlotSet
 		Origin::Table(table) => block
 			.project
 			.settings(table)
-			.map(|s| s.plot.clone())
-			.unwrap_or_default(),
+			.map_or_default(|s| s.plot.clone()),
 		Origin::Results => view.results.clone(),
 	}
 }
@@ -749,7 +748,7 @@ fn list(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 			}
 			let series = map.get(&col.name).filter(|s| s.active);
 			let on = series.is_some();
-			let color = series.map(|s| s.color.clone()).unwrap_or_default();
+			let color = series.map_or_default(|s| s.color.clone());
 			let axis_name = if axis == YAxis::Y1 { "Y1" } else { "Y2" };
 			let (n1, n2) = (name.clone(), name.clone());
 			let r = ui!(ui, cell =>

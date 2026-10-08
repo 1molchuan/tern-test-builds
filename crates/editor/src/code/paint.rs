@@ -489,8 +489,7 @@ impl ClusterCache {
 			.lines
 			.into_iter()
 			.next()
-			.map(|line| line.runs.into_iter().collect())
-			.unwrap_or_default();
+			.map_or_default(|line| line.runs.into_iter().collect());
 		self.arena.push(runs);
 		self.arena.len() - 1
 	}

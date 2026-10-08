@@ -33,8 +33,10 @@ pub struct Sheets {
 	names:   Vec<String>,
 }
 
-/// Brings the hosts' plugin sheets in line with their catalogs when one
-/// changed (this machine's only in the web tab, [`RUNTIME_OWNS_LOCAL`]):
+/// Brings the hosts' plugin sheets in line with their catalogs.
+///
+/// Runs when one changed (this machine's only in the web tab,
+/// [`RUNTIME_OWNS_LOCAL`]):
 /// each Ready plugin with styles as `plugin:<host slot>:<id>:styles`, those
 /// gone removed.
 pub fn sync_css(app: &mut Tern) {

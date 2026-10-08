@@ -418,8 +418,7 @@ impl Views {
 		let cell = cell(grid, screen);
 		let tail = surfaces
 			.iter()
-			.filter(|surface| surface.mode() != SurfaceMode::Screen)
-			.last()
+			.rfind(|surface| surface.mode() != SurfaceMode::Screen)
 			.map(|surface| surface.key());
 		let mut floor = None;
 		for surface in surfaces.iter() {
@@ -501,8 +500,7 @@ impl Views {
 		let cell = cell(grid, screen);
 		let tail = surfaces
 			.iter()
-			.filter(|surface| surface.mode() != SurfaceMode::Screen)
-			.last()
+			.rfind(|surface| surface.mode() != SurfaceMode::Screen)
 			.map(|surface| surface.key());
 		let mut marked = false;
 		for m in &mut self.mounted {
@@ -951,6 +949,7 @@ pub fn left<A: 'static>(ui: &mut Ui<A>, views: &Views, band: [f32; 2]) -> Option
 }
 
 /// Refreshes a hidden primary at its real, temporarily laid-out geometry.
+///
 /// Unlike `fit`, this never resizes the terminal, moves its input field,
 /// consumes view outputs, sends visibility/viewport events or commits the
 /// reading position (`Grid::commit`): the pane is shown again on the
@@ -1001,8 +1000,7 @@ pub fn sync_copies<A: stencil_ui::HasUi>(
 	let cell = cell(grid, term.screen());
 	let tail = surfaces
 		.iter()
-		.filter(|s| s.mode() != SurfaceMode::Screen)
-		.last()
+		.rfind(|s| s.mode() != SurfaceMode::Screen)
 		.map(|s| s.key());
 	let mut ready = true;
 	for m in &mut views.mounted {
@@ -1080,7 +1078,7 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			Ask::Diagram(source) => lightbox::open_diagram(app, &source),
 			Ask::Figure(svg) => lightbox::open_figure(app, svg),
 			Ask::Block { pane, key, event } => {
-				app.session.block_event(pane, key.get(), event.to_string())
+				app.session.block_event(pane, key.get(), event.to_string());
 			},
 			Ask::Run { pane, key, id, shell, code } => runs::start(app, pane, key, id, shell, code),
 			Ask::Stop { pane, key, id } => runs::stop(app, pane, key, id),
@@ -1678,12 +1676,11 @@ fn messages(
 			let params: String = message
 				.get("params")
 				.and_then(Value::as_object)
-				.map(|p| {
+				.map_or_default(|p| {
 					p.iter()
 						.filter_map(|(k, v)| Some(format!(";{k}={}", v.as_str()?)))
 						.collect()
-				})
-				.unwrap_or_default();
+				});
 			(params, data.to_owned())
 		} else {
 			(String::new(), body.to_string())

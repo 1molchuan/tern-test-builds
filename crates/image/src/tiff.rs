@@ -131,21 +131,13 @@ fn image(bytes: &[u8]) -> Result<Image<'_>, Error> {
 	let (offsets, counts, segment) = if let Some(tile_width) = find(tag::TILE_WIDTH) {
 		let w = tiff.uint(&tile_width).unwrap_or(0);
 		let h = uint(tag::TILE_LENGTH, 0);
-		let offsets = find(tag::TILE_OFFSETS)
-			.map(|e| uints(&tiff, &e))
-			.unwrap_or_default();
-		let counts = find(tag::TILE_COUNTS)
-			.map(|e| uints(&tiff, &e))
-			.unwrap_or_default();
+		let offsets = find(tag::TILE_OFFSETS).map_or_default(|e| uints(&tiff, &e));
+		let counts = find(tag::TILE_COUNTS).map_or_default(|e| uints(&tiff, &e));
 		(offsets, counts, (w, h))
 	} else {
 		let rows = uint(tag::ROWS_PER_STRIP, height).clamp(1, height.max(1));
-		let offsets = find(tag::STRIP_OFFSETS)
-			.map(|e| uints(&tiff, &e))
-			.unwrap_or_default();
-		let counts = find(tag::STRIP_COUNTS)
-			.map(|e| uints(&tiff, &e))
-			.unwrap_or_default();
+		let offsets = find(tag::STRIP_OFFSETS).map_or_default(|e| uints(&tiff, &e));
+		let counts = find(tag::STRIP_COUNTS).map_or_default(|e| uints(&tiff, &e));
 		(offsets, counts, (width, rows))
 	};
 	Ok(Image {
@@ -279,10 +271,7 @@ pub fn decode(bytes: &[u8], limits: Limits) -> Result<(Bitmap, Orientation), Err
 			}
 		}
 	}
-	let map = image
-		.color_map
-		.map(|e| uints(&image.tiff, &e))
-		.unwrap_or_default();
+	let map = image.color_map.map_or_default(|e| uints(&image.tiff, &e));
 	let colors = 1usize << bits.min(8);
 	let alpha_at = image.alpha_at();
 	let pixels = samples

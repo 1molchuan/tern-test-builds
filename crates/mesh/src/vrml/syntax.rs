@@ -501,6 +501,10 @@ struct Env<'a> {
 impl<'a> Env<'a> {
 	/// The value field `name` is bound to (None inside: an event, or no
 	/// value); None when the prototype has no such field.
+	#[expect(
+		clippy::option_option,
+		reason = "absent field and valueless field (an event) are distinct outcomes"
+	)]
 	fn lookup(&self, name: &[u8]) -> Option<Option<&Value<'a>>> {
 		if let Some((_, value)) = self.args.iter().rev().find(|(field, _)| *field == name) {
 			return Some(value.as_ref());

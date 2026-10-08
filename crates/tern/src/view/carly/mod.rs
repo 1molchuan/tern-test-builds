@@ -743,12 +743,7 @@ pub fn new_conversation(app: &mut Tern) {
 /// and schedules the next look.
 pub fn poll(app: &mut Tern) {
 	let now = Instant::now();
-	let events = app
-		.carly
-		.agent
-		.as_mut()
-		.map(|a| a.poll(now))
-		.unwrap_or_default();
+	let events = app.carly.agent.as_mut().map_or_default(|a| a.poll(now));
 	let changed = !events.is_empty();
 	for event in events {
 		apply(app, event);
@@ -1092,7 +1087,7 @@ fn settle_task(
 		} else {
 			text.to_owned()
 		};
-		turn.error = error.clone();
+		turn.error.clone_from(&error);
 		turn.done = true;
 		turn.touch();
 		if !quiet {
@@ -1118,7 +1113,7 @@ fn settle_task(
 fn task_alert(app: &mut Tern, id: stencil_carly::schedule::TaskId, title: &str, text: &str) {
 	let mut turn = Turn::new(Kind::Alert, title.to_owned());
 	turn.task = Some(id);
-	turn.reply = text.to_owned();
+	text.clone_into(&mut turn.reply);
 	turn.started = true;
 	turn.done = true;
 	push(app, turn);
@@ -1426,7 +1421,7 @@ fn draw(app: &mut Tern, i: usize) {
 	if dom.shown != turn.answer() {
 		dom.reply.set_streaming(!turn.done);
 		dom.reply.set_source(ui, turn.answer());
-		dom.shown = turn.answer().to_owned();
+		turn.answer().clone_into(&mut dom.shown);
 	}
 	ui.set_attr(dom.error, "hidden", turn.error.is_none());
 	if let Some(error) = &turn.error {

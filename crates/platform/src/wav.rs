@@ -76,7 +76,9 @@ impl<'a> Pcm<'a> {
 		let volume = volume.clamp(0.0, 1.0);
 		self
 			.data
-			.chunks_exact(2)
+			.as_chunks::<2>()
+			.0
+			.iter()
 			.map(|pair| {
 				let sample = f32::from(i16::from_le_bytes([pair[0], pair[1]]));
 				(sample * volume).round() as i16

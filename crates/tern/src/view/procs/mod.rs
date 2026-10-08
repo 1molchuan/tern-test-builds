@@ -697,14 +697,15 @@ const fn interval(app: &Tern) -> Duration {
 	Duration::from_millis(INTERVALS[app.procs.interval])
 }
 
+/// Brings every process block's view up to date from its machine's sampler.
+///
 /// Runs each machine's sampler while a task-manager block of that machine
 /// shows in the current tab and sampling isn't paused (a remote host's
-/// session ends once no block of it is left), takes what they sampled and
-/// how signals there went, and brings every process block's view up to
-/// date.
+/// session ends once no block of it is left), and takes what they sampled
+/// and how signals there went.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("procs_sync").entered();
-	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
+	let visible = app.session.tab().map_or_default(|t| t.visible());
 	let every = interval(app);
 	let paused = app.procs.paused;
 	// The machines with blocks, and whether one of them shows.
@@ -1041,10 +1042,7 @@ fn sync_foot(ui: &mut Ui<Tern>, view: &mut ProcsView, snap: &Snapshot) {
 		ui.set_text(foot.name, &p.name);
 		ui.set_text(foot.facts, &facts(p, snap));
 		let cmd = if p.cmd.is_empty() {
-			p.exe
-				.as_ref()
-				.map(|e| e.display().to_string())
-				.unwrap_or_default()
+			p.exe.as_ref().map_or_default(|e| e.display().to_string())
 		} else {
 			p.cmd.join(" ")
 		};
@@ -1070,8 +1068,7 @@ fn facts(p: &Proc, snap: &Snapshot) -> String {
 			.procs
 			.iter()
 			.find(|q| q.pid == parent)
-			.map(|q| format!(" ({})", q.name))
-			.unwrap_or_default();
+			.map_or_default(|q| format!(" ({})", q.name));
 		out.push(format!("parent {parent}{name}"));
 	}
 	if let Some(user) = &p.user {
@@ -1852,7 +1849,7 @@ impl Script {
 			Self::Menu => {
 				app.render();
 				let list = app.stage.procs(id).map(|v| v.list);
-				let r = list.map(|l| app.ui.rect(l)).unwrap_or_default();
+				let r = list.map_or_default(|l| app.ui.rect(l));
 				row_menu(app, id, r.x + r.w * 0.4, r.y + 40.0);
 				return Ok(Settle::After(SETTLED_MS));
 			},

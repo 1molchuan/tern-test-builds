@@ -637,11 +637,7 @@ pub fn set_null(app: &mut Tern, id: u64) {
 		.iter()
 		.find(|(_, c, _)| tab.meta.column(*c).is_some_and(|m| m.not_null))
 	{
-		let name = tab
-			.meta
-			.column(col)
-			.map(|c| c.name.clone())
-			.unwrap_or_default();
+		let name = tab.meta.column(col).map_or_default(|c| c.name.clone());
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
@@ -924,8 +920,7 @@ pub fn dropped(app: &mut Tern, id: u64, row: usize, col: usize, data: &DragData)
 				};
 				let name = path
 					.file_name()
-					.map(|n| n.to_string_lossy().into_owned())
-					.unwrap_or_default();
+					.map_or_default(|n| n.to_string_lossy().into_owned());
 				write_many(
 					app,
 					id,

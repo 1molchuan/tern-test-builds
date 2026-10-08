@@ -314,7 +314,7 @@ fn shown(model: &model::Model) -> Shown {
 		.first()
 		.map(|c| c.kind)
 		.filter(|k| cells.iter().all(|c| c.kind == *k));
-	let mut tags = cells.first().map(model::Cell::tags).unwrap_or_default();
+	let mut tags = cells.first().map_or_default(model::Cell::tags);
 	for c in cells.iter().skip(1) {
 		let theirs = c.tags();
 		tags.retain(|t| theirs.contains(t));

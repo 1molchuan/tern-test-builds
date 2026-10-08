@@ -335,7 +335,7 @@ fn commands_edit_the_structure_every_window_follows_and_drive_blocks() {
 fn frame(session: &mut Session) -> Vec<u64> {
 	let _ = session.poll();
 	session.publish();
-	session.tab().map(Tab::visible).unwrap_or_default()
+	session.tab().map_or_default(Tab::visible)
 }
 
 /// Frames `session` until its tab shows `blocks`.
@@ -355,8 +355,7 @@ fn frames_until(session: &mut Session, blocks: &[u64]) {
 fn listed(socket: &Path) -> Vec<u64> {
 	json_of(socket, &["ls", "--json"])["sessions"][0]["tabs"][0]["blocks"]
 		.as_array()
-		.map(|blocks| blocks.iter().filter_map(|b| b["id"].as_u64()).collect())
-		.unwrap_or_default()
+		.map_or_default(|blocks| blocks.iter().filter_map(|b| b["id"].as_u64()).collect())
 }
 
 #[test]

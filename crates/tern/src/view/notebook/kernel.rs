@@ -438,12 +438,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 				},
 			}
 		}
-		let events = view
-			.kernel
-			.kernel
-			.as_mut()
-			.map(Kernel::events)
-			.unwrap_or_default();
+		let events = view.kernel.kernel.as_mut().map_or_default(Kernel::events);
 		landed |= !events.is_empty();
 		for event in events {
 			if let Some(d) = apply(view, event, record) {
@@ -719,8 +714,7 @@ pub fn restart(app: &mut Tern, id: u64, after: After) {
 				.stage
 				.notebook(id)
 				.and_then(|v| v.model.as_ref())
-				.map(|m| m.cells.iter().map(|c| c.key).collect())
-				.unwrap_or_default();
+				.map_or_default(|m| m.cells.iter().map(|c| c.key).collect());
 			run(app, id, &keys);
 		},
 	}

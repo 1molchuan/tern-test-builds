@@ -293,11 +293,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let (line, cols) = (cx.st.line, cx.cols(width));
 	let redefined = if changed {
 		let definitions = stencil_markdown::definitions(source);
-		if *s.defs != definitions {
+		if *s.defs == definitions {
+			false
+		} else {
 			s.defs = Rc::new(definitions);
 			true
-		} else {
-			false
 		}
 	} else {
 		false
@@ -439,13 +439,13 @@ fn draw<A: HasUi>(
 		})
 	});
 	let mut order = Vec::with_capacity(range.len() + 2);
-	if let Some(slice) = &selected {
-		if slice.above > 0.0 {
-			cx.ui
-				.style(pads[0])
-				.set(Property::Height, cx.st.css(slice.above));
-			order.push(pads[0]);
-		}
+	if let Some(slice) = &selected
+		&& slice.above > 0.0
+	{
+		cx.ui
+			.style(pads[0])
+			.set(Property::Height, cx.st.css(slice.above));
+		order.push(pads[0]);
 	}
 	let tail = s.chunks.len().saturating_sub(1);
 	let mut pending = bounds.is_some() && s.first_paint.is_some_and(|first| frames <= first);
@@ -507,13 +507,13 @@ fn draw<A: HasUi>(
 			run::decorate(cx, id, chunk.start, live, fences);
 		}
 	}
-	if let Some(slice) = &selected {
-		if slice.below > 0.0 {
-			cx.ui
-				.style(pads[1])
-				.set(Property::Height, cx.st.css(slice.below));
-			order.push(pads[1]);
-		}
+	if let Some(slice) = &selected
+		&& slice.below > 0.0
+	{
+		cx.ui
+			.style(pads[1])
+			.set(Property::Height, cx.st.css(slice.below));
+		order.push(pads[1]);
 	}
 	crate::view::place(cx.ui, el, &order);
 	pending
