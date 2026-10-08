@@ -40,12 +40,12 @@ use stencil_platform::Host;
 use stencil_window::{Accelerator, Wake};
 
 use super::Tern;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use crate::daemon::client::{Attach, ConnectError};
 
 /// The control protocol's `target` name of the windows after the first
 /// (`main`): it reaches the earliest of them still open.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 const TARGET: &str = "window";
 
 /// The process's windows.
@@ -307,11 +307,11 @@ fn alone(app: &Tern) -> bool {
 /// the windows' sessions apart; an older build's may not read the new window's
 /// hello), past the gate.
 pub fn can_open(app: &Tern) -> bool {
-	#[cfg(any(target_os = "macos", target_os = "linux"))]
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	{
 		app.session.attached() && !app.session.daemon_outdated() && !super::gate::is_shown(app)
 	}
-	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 	{
 		let _ = app;
 		false
@@ -360,7 +360,7 @@ fn lowest_free(taken: &BTreeSet<String>) -> String {
 ///
 /// Titles the window after its session.
 pub fn sync(app: &mut Tern, host: &mut Host) {
-	#[cfg(any(target_os = "macos", target_os = "linux"))]
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	{
 		for key in app.session.take_reopen() {
 			REGISTRY.with_borrow_mut(|r| {
@@ -390,7 +390,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 			}
 		}
 	}
-	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 	let _ = host;
 	sync_hotkey(app);
 	let session = &app.session;
@@ -416,7 +416,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 }
 
 /// Says in window `app` that a window couldn't open (`title`) and why.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn failed(app: &mut Tern, title: &str, error: &ConnectError) {
 	tracing::warn!(error = %error, "cannot open window");
 	let why = error.to_string();
@@ -432,7 +432,7 @@ fn failed(app: &mut Tern, title: &str, error: &ConnectError) {
 /// # Errors
 /// As [`Session::join_daemon`](crate::session::Session::join_daemon): no
 /// window opens.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn open(
 	host: &mut Host,
 	key: String,
