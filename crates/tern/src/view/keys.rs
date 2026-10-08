@@ -466,7 +466,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 					.ui
 					.focused()
 					.is_some_and(|n| is_field(app, n) || app.ui.edit_context(n).is_some()))
-				|| super::composer::accepts(app, stencil_surface::EditOp::Command(*command))
+				|| super::composer::applies(app, *command)
 		},
 		// Only while a closed note's or canvas's Undo toast is up; else ⌘Z
 		// stays the focused view's (the editor's undo).

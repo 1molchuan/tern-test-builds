@@ -26,15 +26,15 @@ reach it as an event it drops.
 - ⇧ with the arrows (⇧⌥ or ⇧⌃ ←/→ for words, ⇧⌘ ←/→ or ⇧Home/End for the
   line, ⇧⌘ ↑/↓ for the text), or a drag, double or triple click select; ⌘A
   selects all. On PC keyboards Ctrl stands for ⌘ as their text fields have
-  it (Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+⇧←/→, Ctrl+⇧Home/End); Alt and
+  it (Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+⇧←/→, Ctrl+⇧Home/End); Alt and
   Windows/Super chords stay yours and the app's.
 - Tern draws its selection instead of your `cursor` and `anchor` until the
   text changes. With a selection, typing, pasting, IME commits, ⌫, ⌦ (with
   their word and line variants) and ⌘X or ⌃X replace it, ⌘C copies it
   locally, and a plain arrow collapses it. Without one, only the selecting
-  keys and the drawn-line moves below are Tern's: ⌘C, ⌘X, ⌃X and deletes
-  stay yours. An empty field has nothing to select, so every key there stays
-  yours (undo aside).
+  keys and the drawn-line moves below are Tern's: ⌘C, ⌘X, ⌃X, deletes and
+  on PC keyboards Ctrl+V stay yours. An empty field has nothing to select,
+  so every key there stays yours (undo aside).
 - A click in the focused field places the caret: an `edit` event with
   `from == to`, sent only when the caret moved. A click in a field without
   the focus sends `focus` instead ([Events](#events)).

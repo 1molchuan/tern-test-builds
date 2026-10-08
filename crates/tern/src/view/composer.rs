@@ -34,6 +34,7 @@
 //! | Home/End, Ctrl+Home/End | the drawn line's or the text's start or end |
 //! | Ctrl+A | select all |
 //! | Ctrl+C, Ctrl+X | copy, cut the selection |
+//! | Ctrl+V | paste over the selection, as Edit › Paste does |
 //! | Ctrl+Z | undo |
 //! | ←/→/↑/↓ …, Backspace, Delete (Ctrl: word), typing, pasting | collapse, delete or replace the selection |
 //!
@@ -41,7 +42,7 @@
 //!
 //! Without a selection only the selecting keys and the drawn-line moves are
 //! Tern's; the rest stay the program's (its word and text moves, ⌃X, and on
-//! PCs Ctrl+C and Ctrl+Backspace), and so does every key while it edits in
+//! PCs Ctrl+C, Ctrl+V and Ctrl+Backspace), and so does every key while it edits in
 //! Vim mode or when the composer is empty. On Apple keyboards ⌃A stays the
 //! program's line start; `"ctrl+a": "edit.select_all"` in `keybinds` makes it
 //! select all.
@@ -98,6 +99,9 @@ const fn pc_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
 		Key::Char('a' | 'A') if word && !m.shift => E::SelectAll,
 		Key::Char('c' | 'C') if word && !m.shift => E::Copy,
 		Key::Char('x' | 'X') if word && !m.shift => E::Cut,
+		// ⌘V is the Edit menu's on Apple keyboards; PCs send Ctrl+V to the
+		// program unless it pastes over a selection.
+		Key::Char('v' | 'V') if word && !m.shift => E::Paste,
 		Key::Char('z' | 'Z') if word && !m.shift => E::Undo,
 		_ => return None,
 	})
@@ -170,8 +174,16 @@ fn press_command(keyboard: Keyboard, press: &KeyPress) -> Option<EditCommand> {
 
 /// Whether the focused composer takes `press` from the program now.
 pub fn takes(app: &Tern, press: &KeyPress) -> bool {
-	press_command(app.session.settings.keyboard(), press)
-		.is_some_and(|c| accepts(app, EditOp::Command(c)))
+	press_command(app.session.settings.keyboard(), press).is_some_and(|c| applies(app, c))
+}
+
+/// Whether text-editing command `command` applies to the focused composer
+/// now: a paste, as typing does, only over a selection.
+pub fn applies(app: &Tern, command: EditCommand) -> bool {
+	match command {
+		EditCommand::Paste => accepts(app, EditOp::Insert("")),
+		command => accepts(app, EditOp::Command(command)),
+	}
 }
 
 /// Whether native editing applies `op` to the focused pane's composer.
@@ -195,9 +207,18 @@ pub fn key(app: &mut Tern, press: &KeyPress) -> bool {
 }
 
 /// Runs text-editing command `command` in the focused composer (a key or
-/// an `edit.*` keybind); false when it does not apply there.
+/// an `edit.*` keybind); false when it does not apply there. A paste reads
+/// the clipboard first: the window pastes it over the selection as Edit ›
+/// Paste does (`Doc::sync`, `composer::insert`).
 pub fn run(app: &mut Tern, command: EditCommand) -> bool {
-	apply(app, EditOp::Command(command))
+	if command != EditCommand::Paste {
+		return apply(app, EditOp::Command(command));
+	}
+	if !applies(app, command) {
+		return false;
+	}
+	app.paste = Some(super::Paste::Pane);
+	true
 }
 
 /// Puts `text` (typed, committed by an IME or pasted) over the focused
@@ -323,6 +344,9 @@ mod tests {
 			assert_eq!(on(Key::Backspace, true, false, false), Some(E::DeleteWordBackward));
 			assert_eq!(on(Key::Delete, true, false, false), Some(E::DeleteWordForward));
 			assert_eq!(on(Key::End, true, true, false), Some(E::MoveDocEnd { extend: true }));
+			// Ctrl+V pastes (over a selection); Ctrl+Shift+V is the keymap's.
+			assert_eq!(on(Key::Char('v'), true, false, false), Some(E::Paste));
+			assert_eq!(on(Key::Char('V'), true, true, false), None);
 			// Alt+Shift+arrows resize the split; Alt+←/→ are the program's
 			// word moves.
 			assert_eq!(on(Key::Left, false, true, true), None);

@@ -20,6 +20,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- omp: with native composer editing, Ctrl+V on Windows and Linux pastes over the selected text in the composer instead of beside it
 - Shift+Insert pastes and Ctrl+Insert copies on Windows and Linux, and `shift+insert` in `keybinds` in `settings.json` is no longer dropped
 - Turning Settings › Terminal › Native command output off or on now switches the command blocks already on screen, except ones you switched yourself
 - The raw output of native command blocks (and other inline terminal output) selects with the mouse like the terminal: drag, double-click a word, triple-click a line, then copy as usual
