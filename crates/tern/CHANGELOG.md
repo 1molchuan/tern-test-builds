@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.6.3
+
 ### Breaking Changes
 
 - Plugins: `cx.canvas:open` and `cx.canvas:set` raise an error on a field they don't take, and `set` on an empty change, instead of ignoring them
