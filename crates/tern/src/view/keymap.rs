@@ -670,6 +670,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("pc:ctrl+shift+c", "edit.copy"),
 	("pc:ctrl+shift+v", "paste"),
 	("pc:ctrl+shift+v", "edit.paste"),
+	// Windows Terminal's and conhost's (and CUA's) Insert chords.
+	("pc:ctrl+insert", "copy"),
+	("pc:ctrl+insert", "edit.copy"),
+	("pc:shift+insert", "paste"),
+	("pc:shift+insert", "edit.paste"),
 	("pc:ctrl+shift+s", "paste_selection"),
 	// In a git block ⌘F finds in the open diff or searches the graph.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -2276,6 +2281,18 @@ mod tests {
 			Action::Run(Command::Paste),
 			Action::Edit(EditCommand::Paste)
 		]);
+		// Windows Terminal's Insert chords copy and paste where text is too.
+		assert_eq!(get("shift+insert"), [
+			Action::Run(Command::Paste),
+			Action::Edit(EditCommand::Paste)
+		]);
+		assert_eq!(get("ctrl+insert"), [
+			Action::Run(Command::Copy),
+			Action::Edit(EditCommand::Copy)
+		]);
+		let paste = Action::Run(Command::Paste);
+		let ctrl_shift_v = keybind_keys(Keyboard::Windows, "ctrl+shift+v").expect("ctrl+shift+v");
+		assert_eq!(map.keys(&paste).next(), Some(ctrl_shift_v.as_slice()), "menus show Ctrl+Shift+V");
 		// Ctrl+Shift+C copies where text is edited too, ahead of the SQLite
 		// and hex cell chords it also reaches.
 		assert!(

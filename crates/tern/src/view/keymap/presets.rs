@@ -103,6 +103,9 @@ const GHOSTTY: &[(&str, &str)] = &[
 	("pc:ctrl+,", "open_config"),
 	("pc:ctrl+shift+c", "copy"),
 	("pc:ctrl+shift+v", "paste"),
+	("pc:ctrl+insert", "copy"),
+	// Ghostty's Shift+Insert pastes the selection, as X terminals' does.
+	("pc:shift+insert", "paste_selection"),
 	("pc:ctrl+=", "increase_font_size"),
 	("pc:ctrl+plus", "increase_font_size"),
 	("pc:ctrl+-", "decrease_font_size"),
@@ -165,6 +168,7 @@ const KITTY: &[(&str, &str)] = &[
 	("ctrl+shift+c", "copy"),
 	("ctrl+shift+v", "paste"),
 	("ctrl+shift+s", "paste_selection"),
+	("shift+insert", "paste_selection"),
 	("ctrl+shift+up", "scroll_line_up"),
 	("ctrl+shift+k", "scroll_line_up"),
 	("apple:alt+cmd+page_up", "scroll_line_up"),

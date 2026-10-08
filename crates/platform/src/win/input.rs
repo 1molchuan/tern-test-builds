@@ -297,19 +297,23 @@ fn single_printable(text: &str) -> Option<char> {
 	(chars.next().is_none() && !ch.is_control()).then_some(ch)
 }
 
-/// Ctrl+C, Ctrl+X and Ctrl+V: the clipboard key equivalents (on the Mac they
-/// come from the Edit menu, on the web from clipboard events).
+/// The clipboard key equivalents of Windows' edit controls: Ctrl+C/X/V,
+/// Ctrl+Insert (copy), Shift+Insert (paste) and Shift+Delete (cut); on the
+/// Mac they come from the Edit menu, on the web from clipboard events.
 pub const fn clipboard_command(key: Key, held: Held) -> Option<EditCommand> {
-	if !held.ctrl || held.alt || held.meta || held.shift {
+	if held.alt || held.meta {
 		return None;
 	}
-	match key {
-		Key::Char(ch) => match ch.to_ascii_lowercase() {
+	match (key, held.ctrl, held.shift) {
+		(Key::Char(ch), true, false) => match ch.to_ascii_lowercase() {
 			'c' => Some(EditCommand::Copy),
 			'x' => Some(EditCommand::Cut),
 			'v' => Some(EditCommand::Paste),
 			_ => None,
 		},
+		(Key::Other(vk::HELP), true, false) => Some(EditCommand::Copy),
+		(Key::Other(vk::HELP), false, true) => Some(EditCommand::Paste),
+		(Key::Delete, false, true) => Some(EditCommand::Cut),
 		_ => None,
 	}
 }
@@ -520,5 +524,11 @@ mod tests {
 		assert_eq!(clipboard_command(Key::Char('V'), ctrl), Some(EditCommand::Paste));
 		assert_eq!(clipboard_command(Key::Char('c'), Held { alt: true, ..ctrl }), None);
 		assert_eq!(clipboard_command(Key::Char('x'), Held::default()), None);
+		let shift = Held { shift: true, ..Held::default() };
+		assert_eq!(clipboard_command(Key::Char('V'), Held { shift: true, ..ctrl }), None);
+		assert_eq!(clipboard_command(Key::Other(vk::HELP), ctrl), Some(EditCommand::Copy));
+		assert_eq!(clipboard_command(Key::Other(vk::HELP), shift), Some(EditCommand::Paste));
+		assert_eq!(clipboard_command(Key::Delete, shift), Some(EditCommand::Cut));
+		assert_eq!(clipboard_command(Key::Char('c'), shift), None, "Shift+C types a C");
 	}
 }

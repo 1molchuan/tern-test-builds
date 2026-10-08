@@ -77,6 +77,11 @@ const PHYSICAL: [(&str, u16, char); 48] = [
 	("backquote", 0x32, '`'),
 ];
 
+/// Keys outside the main block by their `kVK_*` code: name, other accepted
+/// names, code, keycap. Every host reports a PC's Insert key as the Help
+/// key, which sat there on Apple's extended keyboards.
+const EDITING: [(&str, &[&str], u16, &str); 1] = [("insert", &["ins", "help"], 0x72, "Ins")];
+
 /// Letters, sliced into keycaps.
 const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 /// Digits, sliced into keycaps.
@@ -179,7 +184,7 @@ fn modifier_key(code: u16) -> Option<(Modifiers, &'static str, u16, u16, &'stati
 /// key: any single character (`a`, `1`, `/`, `+`, `é`; `plus` names `+`,
 /// and `cmd++` is `cmd+plus`), a named key (`enter`, `escape`, `tab`,
 /// `backspace`, `delete`, `left`/`right`/`up`/`down`, `home`, `end`,
-/// `page_up`, `page_down`, `space`), a physical key (`digit_1`, `key_a`,
+/// `page_up`, `page_down`, `space`, `insert`), a physical key (`digit_1`, `key_a`,
 /// `minus`, `equal`, `bracket_left`, `quote`, `intl_backslash`, …: W3C
 /// `code` names in snake case) or `f1`–`f20`;
 /// case-insensitive. Characters are what the
@@ -465,6 +470,7 @@ fn keycap(key: &Key) -> Option<&'static str> {
 				.iter()
 				.find(|&&(_, at, _)| at == code)
 				.and_then(|&(.., us)| keycap(&Key::Char(us)))
+				.or_else(|| EDITING.iter().find(|&&(.., at, _)| at == code).map(|&(.., cap)| cap))
 				.or_else(|| modifier_key(code).map(|(.., cap)| cap)),
 		},
 		ref named => NAMED
@@ -490,6 +496,12 @@ fn parse_key(name: &str) -> Option<Key> {
 		return Some(key.clone());
 	}
 	if let Some(&(_, code, _)) = PHYSICAL.iter().find(|&&(physical, ..)| physical == name) {
+		return Some(Key::Other(code));
+	}
+	if let Some(&(_, _, code, _)) = EDITING
+		.iter()
+		.find(|(canonical, aliases, ..)| *canonical == name || aliases.contains(&name))
+	{
 		return Some(Key::Other(code));
 	}
 	let n: usize = name.strip_prefix('f')?.parse().ok()?;
@@ -559,6 +571,8 @@ impl fmt::Display for Shortcut {
 				if let Some(i) = FUNCTION_KEYS.iter().position(|&k| k == code) {
 					write!(f, "f{}", i + 1)
 				} else if let Some(&(name, ..)) = PHYSICAL.iter().find(|&&(_, at, _)| at == code) {
+					f.write_str(name)
+				} else if let Some(&(name, ..)) = EDITING.iter().find(|&&(.., at, _)| at == code) {
 					f.write_str(name)
 				} else if let Some((_, name, ..)) = modifier_key(code) {
 					f.write_str(name)
@@ -791,5 +805,19 @@ mod tests {
 		assert_eq!(parse("cmd+digit_1").caps(), ["⌘", "1"]);
 		assert_eq!(parse("cmd+plus").caps(), ["⌘", "+"]);
 		assert_eq!(parse("home").caps(), ["↖"]);
+	}
+
+	#[test]
+	fn insert_is_the_help_keys_code_every_host_reports() {
+		assert_eq!(parse("shift+insert"), parse("Shift+Ins"));
+		assert_eq!(parse("ctrl+insert").key, Key::Other(0x72));
+		assert_eq!(parse("shift+insert").to_string(), "shift+insert");
+		assert_eq!(parse("shift+insert").caps(), ["⇧", "Ins"]);
+		let press = KeyPress {
+			key:      Key::Other(0x72),
+			mods:     mods(false, false, true, false),
+			physical: Physical { code: Some(0x72), unshifted: None },
+		};
+		assert!(Shortcut::pressed(&press).any(|chord| chord == parse("shift+insert")));
 	}
 }
