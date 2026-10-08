@@ -3095,6 +3095,14 @@ impl Session {
 		self.save_settings();
 	}
 
+	/// Shows or hides the desktop pet from now on, and saves it.
+	pub fn set_clawdi(&mut self, on: bool) {
+		if self.settings.clawdi != on {
+			self.settings.clawdi = on;
+			self.save_settings();
+		}
+	}
+
 	/// Re-reads the saved settings (a hand-edited `settings.json`).
 	pub fn reload_settings(&mut self) {
 		if !self.ephemeral {

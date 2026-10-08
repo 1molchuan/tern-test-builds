@@ -7954,6 +7954,7 @@ dependencies = [
  "stencil-board",
  "stencil-canvas",
  "stencil-carly",
+ "stencil-clawdi",
  "stencil-color",
  "stencil-diff",
  "stencil-editor",

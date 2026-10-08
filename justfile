@@ -186,6 +186,22 @@ reel-oracle:
     bun tools/reel/oracle.ts
 
 # ---------------------------------------------------------------------------
+# Clawdi
+# ---------------------------------------------------------------------------
+
+# Render Clawdi's goldens (crates/clawdi/goldens/<name>.txt; all without scenarios) into
+# `CLAWDI_SHOT_OUT` (default target/shots/clawdi), e.g. `just clawdi-shots pet-agents`.
+[group('clawdi')]
+clawdi-shots *scenarios:
+    cargo run -p stencil-clawdi --locked --example goldens -- shot {{ scenarios }} --out {{ absolute_path(env("CLAWDI_SHOT_OUT", "target/shots/clawdi")) }}
+
+# Preview pet reactions on Tern's desktop pet (turned on from the palette): complete, ask, plan,
+# knead, edit[:flight=…,rise=…] or all (sent over its agent socket like a hook would).
+[group('clawdi')]
+clawdi-demo name="all":
+    cargo run -p stencil-tern {{ tern_release }} -- --clawdi-demo {{ name }}
+
+# ---------------------------------------------------------------------------
 # Tern
 # ---------------------------------------------------------------------------
 

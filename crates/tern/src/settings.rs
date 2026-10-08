@@ -1371,6 +1371,10 @@ pub struct Settings {
 	/// A lock badge on the focused pane shows while Secure Keyboard Entry
 	/// is on.
 	pub secure_input_indication: bool,
+	/// Clawdi, the desktop pet that reacts to typing and keeps track of
+	/// Claude Code and omp sessions, sits on the desktop while Tern runs
+	/// (`view::clawdi`; the palette's Desktop pet). Off by default.
+	pub clawdi:                  bool,
 }
 
 /// What a [`Settings::keybinds`] entry binds its keys to.
@@ -1592,6 +1596,7 @@ impl Default for Settings {
 			secure_keyboard_entry: false,
 			secure_input_indication: true,
 			global_hotkey: String::new(),
+			clawdi: false,
 		}
 	}
 }

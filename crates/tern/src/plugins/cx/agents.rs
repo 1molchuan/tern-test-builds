@@ -73,7 +73,8 @@ pub(crate) fn inspect(app: &Tern, caps: &Caps, scope: AgentScope) -> Json {
 		"rows": rows, "more": more })
 }
 
-fn role(node: &Node) -> &str {
+/// A surface node's `role` prop (`omp.tool.edit`, …), empty without one.
+pub(crate) fn role(node: &Node) -> &str {
 	node
 		.props()
 		.get("role")
@@ -81,7 +82,12 @@ fn role(node: &Node) -> &str {
 		.unwrap_or("")
 }
 
-fn find<'a>(doc: &'a Document, node: &'a Node, test: &impl Fn(&Node) -> bool) -> Option<&'a Node> {
+/// The first shown node at or below `node` (depth first) that passes `test`.
+pub(crate) fn find<'a>(
+	doc: &'a Document,
+	node: &'a Node,
+	test: &impl Fn(&Node) -> bool,
+) -> Option<&'a Node> {
 	if node.props().get("hidden").and_then(Json::as_bool) == Some(true) {
 		return None;
 	}
@@ -91,7 +97,8 @@ fn find<'a>(doc: &'a Document, node: &'a Node, test: &impl Fn(&Node) -> bool) ->
 	doc.children(node).find_map(|child| find(doc, child, test))
 }
 
-fn chat(pane: &Pane) -> Option<&Surface> {
+/// The `omp.session` chat surface of agent `pane`, live or ended.
+pub(crate) fn chat(pane: &Pane) -> Option<&Surface> {
 	pane
 		.term
 		.as_ref()
@@ -129,7 +136,9 @@ fn text(doc: &Document, node: &Node, out: &mut String) {
 	}
 }
 
-fn content(doc: &Document, node: &Node) -> String {
+/// The plain text of `node`'s subtree, without UI chrome, thinking and tool
+/// output.
+pub(crate) fn content(doc: &Document, node: &Node) -> String {
 	let mut value = String::new();
 	text(doc, node, &mut value);
 	value.trim_end().to_owned()
@@ -262,6 +271,16 @@ fn state(pane: &Pane) -> &'static str {
 	} else {
 		"idle"
 	}
+}
+
+/// The model agent `pane`'s chat shows (its composer's or status bar's
+/// model chip), as it reads there.
+pub(crate) fn model(pane: &Pane) -> Option<String> {
+	let doc = chat(pane)?.doc();
+	find(doc, doc.root(), &|node| {
+		role(node) == "omp.composer.model" || role(node) == "omp.status.model"
+	})
+	.map(|node| content(doc, node))
 }
 
 fn resolve(app: &Tern, spec: Value) -> mlua::Result<u64> {
@@ -434,13 +453,7 @@ impl UserData for AgentsCx<'_> {
 			let app = borrow(&cx.app)?;
 			let list = lua.create_table()?;
 			for pane in agents(&app.session, AgentScope { all_sessions: true }) {
-				let model = chat(pane).and_then(|surface| {
-					let doc = surface.doc();
-					find(doc, doc.root(), &|node| {
-						role(node) == "omp.composer.model" || role(node) == "omp.status.model"
-					})
-					.map(|node| content(doc, node))
-				});
+				let model = model(pane);
 				let mut value = pane_info(&app, pane);
 				value["pane"] = lua_id(pane.id).into();
 				if let Some(id) = value["tab"].as_u64() {

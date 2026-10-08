@@ -337,6 +337,9 @@ pub enum Command {
 	/// Keep Secure Keyboard Entry on whenever the window is focused, or
 	/// only at password prompts again (macOS).
 	SecureKeyboardEntry,
+	/// Put Clawdi, the desktop pet, on the desktop or take it away
+	/// (`view::clawdi`).
+	Clawdi,
 	/// Show or hide the frames-per-second meter.
 	Fps,
 	/// Open or close the developer tools on this window (the runtime's
@@ -407,7 +410,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 197] = [
+	pub const ALL: [Self; 198] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -526,6 +529,7 @@ impl Command {
 		Self::Layout(Layout::Studio),
 		Self::Preferences,
 		Self::SecureKeyboardEntry,
+		Self::Clawdi,
 		Self::OpenConfig,
 		Self::ReloadConfig,
 		Self::ReloadPlugins,
@@ -718,6 +722,7 @@ impl Command {
 			Self::Layout(Layout::Studio) => "Layout: Studio",
 			Self::Preferences => "Settings…",
 			Self::SecureKeyboardEntry => "Toggle Secure Keyboard Entry",
+			Self::Clawdi => "Desktop pet (Clawdi)",
 			Self::OpenConfig => "Open settings.json",
 			Self::ReloadConfig => "Reload settings",
 			Self::ReloadPlugins => "Reload plugins",
@@ -994,6 +999,7 @@ impl Command {
 			Self::KickOff => "kick_off",
 			Self::Preferences => "preferences",
 			Self::SecureKeyboardEntry => "secure_keyboard_entry",
+			Self::Clawdi => "clawdi",
 			Self::Fps => "fps",
 			Self::Devtools => "devtools",
 			Self::Screenshot => "screenshot",
@@ -1174,6 +1180,7 @@ impl Command {
 			Self::NextLayout | Self::Layout(_) => Icon::Layers,
 			Self::Preferences | Self::OpenConfig | Self::ReloadConfig => Icon::Sliders,
 			Self::SecureKeyboardEntry => Icon::Lock,
+			Self::Clawdi => Icon::AppClaude,
 			Self::ReloadPlugins => Icon::Puzzle,
 			Self::OpenLogs => Icon::Bug,
 			Self::OpenAppData => Icon::Database,
@@ -1322,7 +1329,9 @@ impl Command {
 				.is_some_and(stencil_termview::Grid::has_marks),
 			// Only macOS keeps other apps from reading the keys.
 			Self::SecureKeyboardEntry => cfg!(target_os = "macos"),
-			// Only hosts that open a second window.
+			// Only hosts that open a second window (the pet's own).
+			Self::Clawdi => cfg!(any(target_os = "macos", target_os = "linux", windows)),
+			// Only hosts with a devtools window.
 			Self::Devtools => cfg!(any(target_os = "macos", target_os = "linux")),
 			// Carly runs omp: desktop windows only.
 			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks | Self::NewCarlyBlock => {
@@ -1341,6 +1350,7 @@ impl Command {
 			Self::PaneHeaders(heads) => s.settings.pane_headers == heads,
 			Self::StatusBar => s.status_bar(),
 			Self::SecureKeyboardEntry => s.settings.secure_keyboard_entry,
+			Self::Clawdi => s.settings.clawdi,
 			Self::Fps => fps::is_open(app),
 			Self::Layout(layout) => s.settings.layout == layout,
 			Self::Chat(chat) => s.settings.surface_chat == chat,
@@ -1902,6 +1912,7 @@ impl Command {
 				return;
 			},
 			Self::SecureKeyboardEntry => s.toggle_secure_keyboard_entry(),
+			Self::Clawdi => s.set_clawdi(!s.settings.clawdi),
 			Self::Fps => {
 				fps::toggle(app);
 				return;

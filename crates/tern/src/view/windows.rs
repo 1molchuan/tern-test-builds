@@ -191,13 +191,8 @@ fn sync_hotkey(app: &mut Tern) {
 				None
 			},
 		};
-		let wakes: Vec<Wake> = REGISTRY.with_borrow_mut(|r| {
-			r.hotkey = wanted;
-			r.open.iter().map(|(_, wake)| wake.clone()).collect()
-		});
-		for wake in wakes {
-			wake();
-		}
+		REGISTRY.with_borrow_mut(|r| r.hotkey = wanted);
+		wake_all();
 	}
 	let first = app.windows.slot.as_ref().is_none_or(|slot| {
 		REGISTRY.with_borrow(|r| r.open.first().is_some_and(|(open, _)| *open == slot.0))
@@ -215,6 +210,16 @@ fn sync_hotkey(app: &mut Tern) {
 			app.system.register_global_shortcut(key);
 		}
 		app.windows.hotkey = wanted;
+	}
+}
+
+/// Wakes every open window, so each syncs with process-wide state that
+/// changed (the global hotkey, the desktop pet).
+pub fn wake_all() {
+	let wakes: Vec<Wake> =
+		REGISTRY.with_borrow(|r| r.open.iter().map(|(_, wake)| wake.clone()).collect());
+	for wake in wakes {
+		wake();
 	}
 }
 
