@@ -18,6 +18,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Scrolling through long native command output, such as `ls -l` in a big folder, no longer jumps back and forth and flickers
 - Switching to Tern from another window no longer scrolls a terminal you scrolled back to the bottom (Windows, and programs that ask for focus reports elsewhere)
 - macOS: holding a key in a terminal program, such as j in Neovim, stutters less while the Mac is busy
 - Linux (Wayland): trackpad scrolling uses less CPU and keeps up better with touchpads that report faster than the display refreshes

@@ -18,9 +18,11 @@ use crate::Spot;
 /// Elements an [`Anchor`] keeps: the one at the viewport's top and its
 /// nearest ancestors.
 const DEPTH: usize = 8;
-/// The class of the spacers `stencil-surface`'s windows (the transcript, a
-/// code block, Markdown, a column) stand in for unmounted content with.
-const SPACER: &str = "sf-pad";
+/// The classes of the spacers windows stand in for unmounted content with:
+/// `stencil-surface`'s transcript, code block, Markdown and column windows
+/// (`sf-pad`), its kv, table and tree windows (`sf-data-pad`) and the kit's
+/// Markdown windows (`md-window-space`).
+const SPACERS: [&str; 3] = ["sf-pad", "sf-data-pad", "md-window-space"];
 
 /// The element at a viewport's top and its nearest ancestors inside the
 /// block, each with how far below that top its own top sat (px; negative
@@ -38,15 +40,15 @@ impl Anchor {
 	/// The anchor of a viewport whose top is `y` px into block element
 	/// `block`: the first element in document order that starts at or
 	/// below `y`, else the deepest one straddling it; elements out of flow
-	/// are passed over. Where that is a [`SPACER`] standing in for unmounted
-	/// content, a nested window holding it is the anchor: that window lays out
-	/// what the spacer stands for at the same offset from its top once it
-	/// mounts it, while the spacer's own top drops by every row mounted
-	/// before it (a trailing spacer, or the whole of a window scrolled out
-	/// of view, as the viewport comes back up into it). Nor is what follows
-	/// the spacer: content mounting in its place would push that, and the
-	/// viewport, by its height. A spacer directly in `main` has no DOM
-	/// anchor: the ruler tracks its unmounted children as they settle.
+	/// are passed over. Where that is a spacer ([`SPACERS`]) standing in for
+	/// unmounted content, a nested window holding it is the anchor: that
+	/// window lays out what the spacer stands for at the same offset from its
+	/// top once it mounts it, while the spacer's own top drops by every row
+	/// mounted before it (a trailing spacer, or the whole of a window
+	/// scrolled out of view, as the viewport comes back up into it). Nor is
+	/// what follows the spacer: content mounting in its place would push
+	/// that, and the viewport, by its height. A spacer directly in `main` has
+	/// no DOM anchor: the ruler tracks its unmounted children as they settle.
 	/// Starts inside `spot`'s measured child, never a neighboring card that
 	/// temporarily overlaps its position before preview fitting finishes.
 	/// Reads the layout as last flushed.
@@ -78,7 +80,7 @@ impl Anchor {
 				if top + h <= y {
 					continue;
 				}
-				if ui.has_class(el, SPACER) {
+				if SPACERS.iter().any(|&class| ui.has_class(el, class)) {
 					break 'down;
 				}
 				anchor.push(el, top - y);
@@ -170,7 +172,7 @@ mod tests {
 	fn unmounted_transcript_content_follows_its_ruler_when_estimates_shrink() {
 		let (mut ui, block, main) = transcript();
 		let pad = child(&mut ui, main, 2000.0);
-		ui.add_class(pad, SPACER);
+		ui.add_class(pad, SPACERS[0]);
 		child(&mut ui, main, 1000.0);
 		ui.flush();
 		let mut ruler = Ruler {
@@ -243,12 +245,37 @@ mod tests {
 		let (mut ui, block, main) = transcript();
 		let window = child(&mut ui, main, 1000.0);
 		let pad = child(&mut ui, window, 1000.0);
-		ui.add_class(pad, SPACER);
+		ui.add_class(pad, SPACERS[0]);
 		ui.flush();
 		let anchor = Anchor::find(&ui, block, 200.0, measured(window, 0.0, 200.0)).unwrap();
 		let rows = child(&mut ui, window, 400.0);
 		ui.insert_before(window, rows, Some(pad));
 		ui.set_style(pad, "height:600px;flex:none");
+		ui.flush();
+		assert_eq!(anchor.top(&ui, block), Some(200.0), "mounting rows does not drag the viewport");
+	}
+
+	/// A table window (an `ls -l` lens): rows are `display: contents`, so the
+	/// first box at or below the viewport's top is its trailing data spacer.
+	#[test]
+	fn a_tables_trailing_data_spacer_does_not_drag_the_viewport() {
+		let (mut ui, block, main) = transcript();
+		let table = child(&mut ui, main, 1000.0);
+		let row = |ui: &mut Ui<()>, before: Option<NodeId>| {
+			let el = ui.create(Tag::Div);
+			ui.set_style(el, "display:contents");
+			ui.insert_before(table, el, before);
+			child(ui, el, 400.0);
+		};
+		row(&mut ui, None);
+		let pad = child(&mut ui, table, 600.0);
+		ui.add_class(pad, "sf-data-pad");
+		ui.flush();
+		let anchor = Anchor::find(&ui, block, 200.0, measured(table, 0.0, 200.0)).unwrap();
+		// Scrolling on mounts the next row before the spacer, which shrinks by
+		// as much.
+		row(&mut ui, Some(pad));
+		ui.set_style(pad, "height:200px;flex:none");
 		ui.flush();
 		assert_eq!(anchor.top(&ui, block), Some(200.0), "mounting rows does not drag the viewport");
 	}
