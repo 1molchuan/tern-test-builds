@@ -1,6 +1,6 @@
 // Full-target filter passes: blit, resample, separable Gaussian, color
-// matrix, backdrop extraction, drop-shadow tint/merge, displacement and the
-// melt wipe.
+// matrix, backdrop extraction, drop-shadow tint/merge, outline dilation,
+// displacement and the melt wipe.
 
 struct FParams {
 	mode: u32,
@@ -431,6 +431,29 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 		}
 		case 14u: {
 			return snapshot_dissolve(pos.xy);
+		}
+		// DILATE: one direction of the outline's square max filter on alpha.
+		// v0 = (dir.xy, used extent.xy), n = radius in device px; taps past
+		// the extent are transparent. Without flags bit 2 every channel
+		// holds the window's max alpha; with it (the second pass) that alpha
+		// is filled with v1 (premultiplied color) and aux, the filter's
+		// source, is drawn over it.
+		case 16u: {
+			let dir = vec2i(fp.v[0].xy);
+			let ext = vec2i(fp.v[0].zw);
+			var m = 0.0;
+			for (var i = -fp.n; i <= fp.n; i++) {
+				let s = q + dir * i;
+				if any(s < vec2i(0)) || any(s >= ext) {
+					continue;
+				}
+				m = max(m, textureLoad(src, s, 0).a);
+			}
+			if (fp.flags & 4u) == 0u {
+				return vec4f(m);
+			}
+			let s = textureLoad(aux, q, 0);
+			return s + fp.v[1] * m * (1.0 - s.a);
 		}
 		default: {}
 	}

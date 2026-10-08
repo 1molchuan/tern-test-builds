@@ -609,6 +609,18 @@ pub enum Filter {
 		/// Shadow color.
 		color:  Rgba,
 	},
+	/// Sticker outline: the layer's alpha dilated by `radius` (a square
+	/// morphological max, two separable passes) and filled with `color`,
+	/// composited under the content (source over outline). The radius
+	/// rounds to whole device px, so pixel-art edges stay crisp at any
+	/// scale; under one device px the filter does nothing. Grows the filter
+	/// bounds by `radius`.
+	Outline {
+		/// Dilation radius in logical px.
+		radius: f32,
+		/// Outline color.
+		color:  Rgba,
+	},
 	/// Three `feDisplacementMap`s (one scale per R, G, B output channel) using
 	/// the map's R/G as x/y offsets, combined with screen blend.
 	Displacement {

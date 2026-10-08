@@ -60,6 +60,8 @@ pub mod fmode {
 	pub const DISSOLVE: u32 = 14;
 	/// Premultiplied sRGB luminance as alpha for SVG masks.
 	pub const LUMINANCE_TO_ALPHA: u32 = 15;
+	/// One direction of the outline's separable max filter on alpha.
+	pub const DILATE: u32 = 16;
 }
 
 /// Per-pass uniforms for the primitive and composite pipelines (256-byte

@@ -30,6 +30,8 @@ use crate::{
 
 /// Largest blur radius (taps per side) the filter uniform can hold.
 const MAX_TAPS: usize = 55;
+/// Largest outline radius, device px (taps per side of each dilation pass).
+const MAX_DILATE: f32 = 256.0;
 /// Stroke tile edge, logical px.
 const STROKE_TILE: f32 = 48.0;
 /// Guard band around each backdrop atlas slot, in texels of the blur's
@@ -624,6 +626,8 @@ pub fn filter_margin(filters: &[Filter]) -> f32 {
 			},
 			Filter::Ripple { amplitude, .. } => amplitude.abs(),
 			Filter::VariableBlur { sigma, .. } => 3.0 * sigma.max(0.0),
+			// Half a px more for the radius rounding to whole device px.
+			Filter::Outline { radius, .. } => radius.max(0.0) + 0.5,
 			Filter::ColorMatrix(_)
 			| Filter::LuminanceToAlpha
 			| Filter::SnapshotWarp { .. }
@@ -644,6 +648,16 @@ fn saturate_rows(s: f32) -> [[f32; 5]; 4] {
 		[0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s, 0.0, 0.0],
 		[0.0, 0.0, 0.0, 1.0, 0.0],
 	]
+}
+
+/// [`Filter::Outline`]'s radius `radius` (logical px) in whole device px at
+/// `scale`, at most [`MAX_DILATE`].
+fn outline_px(radius: f32, scale: f32) -> i32 {
+	let px = (radius * scale).round();
+	if px.is_nan() {
+		return 0;
+	}
+	px.clamp(0.0, MAX_DILATE) as i32
 }
 
 const fn diag(r: f32, g: f32, b: f32, a: f32) -> [[f32; 5]; 4] {
@@ -2724,6 +2738,7 @@ impl Renderer {
 			let noop = match *f {
 				Filter::Saturate(v) | Filter::Brightness(v) | Filter::Opacity(v) => v == 1.0,
 				Filter::Blur(s) => s * scale < 0.2,
+				Filter::Outline { radius, color } => outline_px(radius, scale) == 0 || color.0[3] <= 0.0,
 				_ => false,
 			};
 			if noop {
@@ -2824,6 +2839,9 @@ impl Renderer {
 				},
 				Filter::DropShadow { offset, sigma, color } => {
 					self.drop_shadow(device, cur, ext, offset, sigma, color, scale, ops, release)
+				},
+				Filter::Outline { radius, color } => {
+					self.outline(device, cur, ext, outline_px(radius, scale), color, ops, release)
 				},
 				Filter::Displacement { map, scale: s, pre_blur } => {
 					if !self.images.contains_key(&map.0) {
@@ -3138,6 +3156,33 @@ impl Renderer {
 		let out = self.filter_op(device, ext, p, src, blurred, ops);
 		if release {
 			self.release(blurred);
+		}
+		out
+	}
+
+	/// Sticker outline: `src`'s alpha dilated by `radius` device px (a
+	/// horizontal then a vertical max pass), filled with `color`, under
+	/// `src`.
+	fn outline(
+		&mut self,
+		device: &wgpu::Device,
+		src: Tex,
+		ext: [u32; 2],
+		radius: i32,
+		color: Rgba,
+		ops: &mut Vec<Op>,
+		release: bool,
+	) -> Tex {
+		let mut p = FParams::new(fmode::DILATE);
+		p.n = radius;
+		p.v[0] = [1.0, 0.0, ext[0] as f32, ext[1] as f32];
+		let rows = self.filter_op(device, ext, p, src, Tex::Dummy, ops);
+		p.v[0][..2].copy_from_slice(&[0.0, 1.0]);
+		p.v[1] = color.clamp().premultiply().0;
+		p.flags = 4;
+		let out = self.filter_op(device, ext, p, rows, src, ops);
+		if release {
+			self.release(rows);
 		}
 		out
 	}

@@ -298,6 +298,11 @@ impl Feed for Filter {
 				sigma.feed(h);
 				color.feed(h);
 			},
+			Self::Outline { radius, color } => {
+				h.write_u8(14);
+				radius.feed(h);
+				color.feed(h);
+			},
 			Self::Displacement { map, scale, pre_blur } => {
 				h.write_u8(5);
 				map.0.feed(h);
@@ -919,5 +924,18 @@ mod tests {
 		assert_eq!(a, b, "opacity only affects the composite");
 		assert_ne!(a_item, b_item, "but the parent's item sees it");
 		assert_ne!(a, c, "content changes the raster hash");
+	}
+
+	#[test]
+	fn outline_hash_sees_radius_and_color() {
+		let hash = |radius: f32, color: Rgba| {
+			filters_hash(&[Filter::Outline { radius, color }], &FxHashMap::default())
+		};
+		let base = hash(2.0, Rgba::WHITE);
+		assert_eq!(hash(2.0, Rgba::WHITE), base);
+		assert_ne!(hash(3.0, Rgba::WHITE), base, "radius");
+		assert_ne!(hash(2.0, Rgba::BLACK), base, "color");
+		let shadow = Filter::DropShadow { offset: [0.0; 2], sigma: 2.0, color: Rgba::WHITE };
+		assert_ne!(filters_hash(&[shadow], &FxHashMap::default()), base, "another filter");
 	}
 }
