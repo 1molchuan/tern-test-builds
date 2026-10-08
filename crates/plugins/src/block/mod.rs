@@ -2,7 +2,8 @@
 //! panes.
 //!
 //! A block speaks the Tern Surface Protocol like any program
-//! (`docs/src/protocol/`): at start it sends the hello query,
+//! (`docs/src/protocol/`): at start it sends the hello query (listing the
+//! features its type opts into, `edit` and `undo` for native editing),
 //! `p` with role `plugin.<plugin>.<block>`; every handler is followed by a
 //! frame of the view's changes ([`tern_sdk::reconcile`]) and an OSC 2 title
 //! when it changed; it ends with `x` and an exit status. Its input arrives
@@ -18,6 +19,10 @@ use stencil_encoding::base64::{Engine as _, STANDARD};
 
 /// The block's surface id.
 pub(crate) const SURFACE: &str = "p";
+
+/// Hello features a block type may opt into (`def.features`): native editing
+/// sends its editors `edit` events, and ⌃Z/⌘Z as `undo`.
+pub(crate) const FEATURES: [&str; 2] = ["edit", "undo"];
 
 /// Largest message body before chunking (the protocol's default `apc`).
 const APC_LIMIT: usize = 65_536;
@@ -51,11 +56,11 @@ fn message(out: &mut Vec<u8>, verb: &str, params: &str, chunk_id: &str, body: &[
 	}
 }
 
-/// What a block sends when it starts: the hello query naming `plugin`, the
-/// kitty keyboard flags, and the open of its screen surface.
-pub(crate) fn start(plugin: &str, block: &str, title: &str) -> Vec<u8> {
+/// What a block sends when it starts: the hello query naming `plugin` and
+/// open of its screen surface.
+pub(crate) fn start(plugin: &str, block: &str, title: &str, features: &[&str]) -> Vec<u8> {
 	let mut out = Vec::new();
-	let hello = json!({"q": "hello", "v": [1], "app": plugin, "features": []});
+	let hello = json!({"q": "hello", "v": [1], "app": plugin, "features": features});
 	message(&mut out, "q", "", "", hello.to_string().as_bytes());
 	out.extend_from_slice(b"\x1b[>9u");
 	let open = json!({
@@ -137,7 +142,7 @@ mod tests {
 
 	#[test]
 	fn messages_and_chunks() {
-		let start = String::from_utf8(start("hello", "counter", "Counter")).unwrap();
+		let start = String::from_utf8(start("hello", "counter", "Counter", &[])).unwrap();
 		assert!(start.starts_with("\x1b_tsp;q;{"), "{start}");
 		assert!(start.contains("\"q\":\"hello\"") && start.contains("\"app\":\"hello\""), "{start}");
 		assert!(start.contains("\x1b[>9u\x1b_tsp;o;"), "{start}");
@@ -195,7 +200,7 @@ mod tests {
 			.position(|w| w == marker.as_bytes())
 			.expect("the marker");
 		let text = format!("{}{marker}", ".".repeat(APC_LIMIT - at));
-		let mut out = start("hello", "counter", "Counter");
+		let mut out = start("hello", "counter", "Counter", &[]);
 		frame(&mut out, 1, add(text.clone()));
 		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
 		screen.feed(&out);

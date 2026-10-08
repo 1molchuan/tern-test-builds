@@ -472,7 +472,7 @@ impl CanvasLink {
 			let view = Doc::from_json(&canvas.tree()).map_err(|e| e.to_string())?;
 			(canvas, view)
 		};
-		let mut bytes = super::start("tern", "canvas", &canvas.title);
+		let mut bytes = super::start("tern", "canvas", &canvas.title, &[]);
 		super::title(&mut bytes, &canvas.title);
 		super::frame(&mut bytes, 1, Doc::default().ops(&view, SURFACE));
 		shared.push(vec![Out::PaneBytes { pane, bytes }]);
@@ -768,7 +768,7 @@ mod tests {
 		let mut link = rt.start_block(19, &launch, 80, 24).unwrap();
 		let start = bytes(&rt.drain());
 		let initial = Canvas::default();
-		let mut expected = super::super::start("tern", "canvas", "Canvas");
+		let mut expected = super::super::start("tern", "canvas", "Canvas", &[]);
 		super::super::title(&mut expected, "Canvas");
 		super::super::frame(
 			&mut expected,
@@ -815,7 +815,7 @@ mod tests {
 		let rt = runtime(&tmp);
 		let restored = BlockLaunch { state: Some(state), ..launch };
 		let _link = rt.start_block(19, &restored, 120, 30).unwrap();
-		let mut expected = super::super::start("tern", "canvas", &updated.title);
+		let mut expected = super::super::start("tern", "canvas", &updated.title, &[]);
 		super::super::title(&mut expected, &updated.title);
 		super::super::frame(
 			&mut expected,

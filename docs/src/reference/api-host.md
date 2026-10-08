@@ -31,7 +31,8 @@ Raises:
 
 - `tern.block.define: block "<id>" is not declared in plugin.toml`;
 - ``tern.block.define: <id>: `init` must be a function`` (and the same for
-  `view`).
+  `view`);
+- `tern.block.define: <id>: unknown feature "<name>" (edit, undo)`.
 
 Calling it again with the same `id` replaces the definition for blocks that
 start afterwards. A block declared in the manifest and still undefined when
@@ -47,6 +48,7 @@ type BlockDef<S> = {
 	title: ((state: S) -> string?)?,
 	key: ((state: S, key: Key, cx: BlockCx) -> boolean?)?,
 	event: ((state: S, ev: UiEvent, cx: BlockCx) -> ())?,
+	features: { "edit" | "undo" }?,
 	resize: ((state: S, cols: number, rows: number, cx: BlockCx) -> ())?,
 	save: ((state: S) -> any)?,
 }
@@ -67,6 +69,15 @@ type BlockView = {
 | `event(state, ev, cx)` | no | On each user event from the view's nodes | `<id>.event` |
 | `resize(state, cols, rows, cx)` | no | When the pane's size in cells changes (without it, the block still re-renders) | `<id>.resize` |
 | `save(state)` | no | After every handler (not after a `key` that returned `false`), and on `cx:save()` | `<id>.save` |
+
+`features` is not a handler: it lists the surface protocol features the block
+applies, which its hello advertises. `"edit"` turns on
+[native editing](../elements/input.md#native-editing-edit-and-undo) in the
+block's `editor` and `input` fields (while Settings › Terminal › Native
+composer editing is on): a click places the caret, a drag or ⇧ with the arrows
+selects, and the changes come to `event` as `edit` events. `"undo"` sends ⌃Z
+(⌘Z on macOS) as an `undo` event instead of a key. Without `features`, every
+key reaches `key` and a click in the focused field does nothing.
 
 `init` receives:
 
@@ -203,14 +214,14 @@ changes) does not:
 | `toggle` | A collapsible node is opened or closed (Tern flips it locally) | `id`, `key`, `collapsed` |
 | `focus` | A click asks for the keys in an `editor` or `input` | `id` |
 | `edit` | Native editing in an editor | `id`, `from`, `to`, `text`, `cursor`, `len` |
-| `undo` | ⌃Z under native editing | `id` |
+| `undo` | ⌃Z (⌘Z on macOS) under native editing | `id` |
 
 `id` is the node id the worker assigned (`main.0.2`, or `main.rows` for a
 child keyed `rows`; see [View model](#view-model)). The payloads are the
 surface protocol's ([Input and Events](../protocol/input.md#events)). Tern sends
 `edit` only to programs whose hello lists the `edit` feature and `undo` only
-to those listing `undo`; a plugin block's hello lists no features, so these
-two do not arrive in practice.
+to those listing `undo`: a block gets them only with `features = { "edit",
+"undo" }` in its `BlockDef`.
 
 ### Example
 

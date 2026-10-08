@@ -281,6 +281,9 @@ export type BlockDef<S> = {
 	key: ((state: S, key: Key, cx: BlockCx) -> boolean?)?,
 	--- Handles an event from the view's nodes.
 	event: ((state: S, ev: UiEvent, cx: BlockCx) -> ())?,
+	--- Opts into native editing of the view's editor/input fields: "edit" (a click places the caret, drag/⇧-arrows
+	--- select, edits arrive as `edit` events) and "undo" (⌃Z/⌘Z arrives as an `undo` event, not a key).
+	features: { "edit" | "undo" }?,
 	--- Called when the pane resizes to `cols` × `rows` cells, then the block renders and saves; without it the block
 	--- still re-renders (no save), with `cx.cols`/`cx.rows` updated.
 	resize: ((state: S, cols: number, rows: number, cx: BlockCx) -> ())?,

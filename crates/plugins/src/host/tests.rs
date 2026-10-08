@@ -195,6 +195,8 @@ fn counter_block_runs_saves_and_restarts() {
 	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 9).contains("tsp;f;"));
 	let started = bytes(&outs, 9);
 	assert!(started.starts_with("\x1b_tsp;q;"), "{started:?}");
+	// No `features`: every key stays the block's (no native editing).
+	assert!(started.contains("\"features\":[]"), "{started:?}");
 	assert!(started.contains("\x1b[>9u"));
 	assert!(started.contains("\"role\":\"plugin.hello.counter\""), "{started:?}");
 	assert!(started.contains("\"t\":\"0\""), "{started:?}");
@@ -333,6 +335,74 @@ fn undefined_declarations_fail_the_plugin() {
 	assert_eq!(status("off"), Some(Status::Disabled));
 	let run = Invocation { line: "x y", typed: "x y", cwd: None };
 	assert!(rt.catalog().claim(&Command::parse(&run).unwrap()).is_none());
+}
+
+#[test]
+fn a_block_opts_into_native_editing_and_hears_its_edits() {
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	let blocks = "[[blocks]]\nid = \"pad\"\ntitle = \"Pad\"\n";
+	plugin(
+		&plugins,
+		"pad",
+		blocks,
+		r#"
+		tern.block.define("pad", {
+			features = { "edit", "undo", "edit" },
+			init = function() return { text = "hello" } end,
+			view = function(s)
+				return { main = tern.ui.col({ tern.ui.node("editor", { text = s.text }) }) }
+			end,
+			event = function(s, ev)
+				if ev.ev == "edit" then
+					s.text = s.text:sub(1, ev.from) .. ev.text .. s.text:sub(ev.to + 1)
+				end
+			end,
+			save = function(s) return s.text end,
+		})
+		"#,
+	);
+	plugin(
+		&plugins,
+		"sends",
+		blocks,
+		r#"
+		tern.block.define("pad", {
+			features = { "send" },
+			init = function() return {} end,
+			view = function() return {} end,
+		})
+		"#,
+	);
+	let rt = runtime(&plugins, &tmp.path().join("data"));
+	ready(&rt, "pad");
+	let failed = rt
+		.catalog()
+		.plugins
+		.iter()
+		.find(|e| e.id == "sends")
+		.map(|e| e.status.clone());
+	assert!(
+		matches!(&failed, Some(Status::Failed(e)) if e.contains("unknown feature \"send\"")),
+		"{failed:?}"
+	);
+
+	let launch = BlockLaunch { kind: "pad.pad".into(), ..BlockLaunch::default() };
+	let mut link = rt.start_block(5, &launch, 80, 24).expect("starts");
+	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 5).contains("tsp;f;"));
+	let started = bytes(&outs, 5);
+	assert!(started.contains("\"features\":[\"edit\",\"undo\"]"), "{started:?}");
+	let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+	screen.feed(started.as_bytes());
+	let features = screen.surfaces().features();
+	assert!(features.edit && features.undo, "{features:?}");
+
+	link.write(
+		b"\x1b_tsp;e;{\"ev\":\"edit\",\"id\":\"main.0\",\"from\":0,\"to\":5,\"text\":\"bye\",\
+		\"cursor\":3,\"len\":5}\x1b\\",
+	);
+	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
+	assert_eq!(state(&outs), Some("\"bye\""));
 }
 
 #[test]

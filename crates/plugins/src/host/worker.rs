@@ -188,6 +188,7 @@ fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
 				)));
 			}
 			require_functions("tern.block.define", &id, &def, &["init", "view"])?;
+			block_features(&id, &def)?;
 			h.blocks.borrow_mut().insert(id, def);
 			Ok(())
 		})?,
@@ -267,6 +268,28 @@ fn require_functions(api: &str, id: &str, def: &Table, names: &[&str]) -> mlua::
 		}
 	}
 	Ok(())
+}
+
+/// The hello features block `id` opts into with `def.features` (of
+/// [`block::FEATURES`]); errors on another name or a non-list.
+fn block_features(id: &str, def: &Table) -> mlua::Result<Vec<&'static str>> {
+	let Some(list) = def.get::<Option<Table>>("features")? else {
+		return Ok(Vec::new());
+	};
+	let mut out = Vec::new();
+	for name in list.sequence_values::<String>() {
+		let name = name?;
+		let Some(&feature) = block::FEATURES.iter().find(|f| **f == name) else {
+			return Err(mlua::Error::runtime(format!(
+				"tern.block.define: {id}: unknown feature {name:?} ({})",
+				block::FEATURES.join(", ")
+			)));
+		};
+		if !out.contains(&feature) {
+			out.push(feature);
+		}
+	}
+	Ok(out)
 }
 
 /// A `cx` whose `toast`/`open`/`copy` reach windows.
@@ -695,10 +718,16 @@ impl Worker {
 		self.blocks.remove(&pane);
 		let id = kind.split_once('.').map_or(kind, |(_, id)| id).to_owned();
 		let title = self.titles.get(&id).cloned().unwrap_or_else(|| id.clone());
-		self
-			.out
-			.push(Out::PaneBytes { pane, bytes: block::start(&self.plugin, &id, &title) });
 		let def = self.host.blocks.borrow().get(&id).cloned();
+		// Checked by `tern.block.define`; a later change to the table may break it.
+		let features = def
+			.as_ref()
+			.and_then(|def| block_features(&id, def).ok())
+			.unwrap_or_default();
+		self.out.push(Out::PaneBytes {
+			pane,
+			bytes: block::start(&self.plugin, &id, &title, &features),
+		});
 		let Some(def) = def else {
 			self.end_block(pane, 1, Some(&format!("no block type {kind} on this host")));
 			return;

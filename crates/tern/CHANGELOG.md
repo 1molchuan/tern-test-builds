@@ -14,6 +14,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Plugins: a block can opt into native editing with `features = { "edit", "undo" }` in its definition, so a click places the caret and a drag selects in its text fields
 - Terminal programs can ask for xterm's modifyOtherKeys, so with tmux's `extended-keys` on, Shift+Enter and Ctrl+Enter reach apps inside tmux as their own keys instead of a plain Enter
 - Added clawdi feature flag; CI builds no longer include the desktop pet and hide its palette command
 

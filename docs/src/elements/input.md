@@ -70,8 +70,8 @@ ev = { ev = "focus", id = "main.query" }
 
 Answer it by moving your own focus there and sending the `focus` op, or ignore
 it (a modal overlay may keep the keys). A click in the focused field places
-the caret only when native editing is on (below); for a plugin block it does
-nothing.
+the caret only when native editing is on (below): for a block, only one that
+opts into the `edit` feature.
 
 ## Native editing, `edit` and `undo`
 
@@ -85,17 +85,40 @@ context menu over a `typo` decoration also answers with an `edit` event.
 Tern turns this on only for a program whose `hello` lists the `edit` feature
 (and `undo` for ⌃Z), only on a field without `mode` and not `readonly`, and
 only while the user's Settings › Terminal › Native composer editing is on.
-**Plugin blocks advertise no features** (their hello sends `features: []`),
-so in a block:
+A block's hello lists the features in its definition's `features`
+([`BlockDef`](../reference/api-host.md#blockdef)); without them (the
+default):
 
 - every key, including ⇧-arrows, ⌘A and ⌃Z, reaches your `key` handler;
 - there is no native selection: draw one yourself with `anchor`;
-- no `edit` or `undo` events arrive, and the `typo` context menu doesn't
-  offer guesses.
+- no `edit` or `undo` events arrive, a click in the focused field does
+  nothing, and the `typo` context menu doesn't offer guesses.
 
-A block's `event` handler still lists `edit` and `undo` among the events it
-hears; a block just never receives them
-today. `focus` does arrive.
+A block that opts in applies `edit` events in its `event` handler:
+
+```lua
+tern.block.define("notes", {
+	features = { "edit", "undo" },
+	-- init, view, key …
+	event = function(state, ev)
+		if ev.ev == "edit" and ev.len == utf16_len(state.text) then
+			state.text = splice16(state.text, ev.from, ev.to, ev.text)
+			state.cursor = ev.cursor
+		elseif ev.ev == "undo" then
+			undo(state)
+		end
+	end,
+})
+```
+
+(`utf16_len`, `splice16` and `undo` are yours: offsets are UTF-16, as
+above.) With `edit` on, a click in the focused field sends an `edit` that
+replaces nothing and moves the caret (`from == to`, `text = ""`), a drag or a
+double or triple click selects, and ↑/↓ between drawn lines and ⌘←/⌘→ to a
+drawn line's ends arrive as caret-moving `edit`s too. While Tern's selection
+shows, typing, deleting and cut replace it with one `edit`. Everything else
+still reaches `key`: typing and deleting with no selection, ↑ on the first
+line and ↓ on the last, Enter, Tab and Escape.
 
 ## IME
 
@@ -176,7 +199,7 @@ work as on any node; see [Elements](index.md).
 **Children:** none (ignored).
 
 **Events:** `focus` (click in an unfocused, editable field). `edit` and `undo`
-only for programs with those hello features (not plugin blocks). `actions`
+only for programs with those hello features (a block's `features`). `actions`
 work as on any node.
 
 **Styling:**
@@ -215,7 +238,7 @@ the input method's caret inside it; the commit reaches you as typed text.
 | Code (`lang`) | `.sf-editor.code` |
 | Height capped (`maxLines`) | `.sf-editor.capped` |
 | Never wraps (`nowrap`) | `.sf-editor.nowrap` |
-| A native selection showing | `.sf-editor.selecting` (never in a plugin block) |
+| A native selection showing | `.sf-editor.selecting` (in a block, only with the `edit` feature) |
 | Vim mode | `.sf-editor[data-mode='normal']` |
 | Scroller | `.sf-ed-scroll` (inner, may change) |
 | Text flow | `.sf-ed-text` (inner, may change) |
