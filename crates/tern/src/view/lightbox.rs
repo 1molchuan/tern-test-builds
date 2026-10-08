@@ -28,7 +28,7 @@ use stencil_editor::{
 	media::{copy_color, copy_image},
 };
 use stencil_icons::Icon;
-use stencil_kit::MenuItem;
+use stencil_kit::{MarkdownView, MenuItem};
 use stencil_ui::{Event, Key, Modifiers, NodeId, ui};
 
 use super::Tern;
@@ -147,6 +147,21 @@ pub fn open_diagram(app: &mut Tern, source: &str) {
 	};
 	let name = String::from("Mermaid diagram");
 	open(app, vec![Shot { bytes: Arc::from(svg.into_bytes()), name, href: None }], 0);
+}
+
+/// Wires `view`'s Copy buttons to the clipboard and its mermaid figures'
+/// Open and drawings to [`open_diagram`], as program surfaces do: for
+/// Tern's own markdown (Carly's answers, notebooks), whose buttons else
+/// say "Copied" and copy nothing.
+pub fn hooked(view: MarkdownView<Tern>) -> MarkdownView<Tern> {
+	view
+		.on_copy(|app: &mut Tern, text: &str| app.ui.input.copied = Some(text.to_owned()))
+		.on_open(|app: &mut Tern, _, source: &str, _| {
+			// After the click finishes bubbling, as surfaces' figures open
+			// it (their asks run after the event).
+			let source = source.to_owned();
+			app.ui.after(0.0, move |app: &mut Tern| open_diagram(app, &source));
+		})
 }
 
 /// Shows standalone SVG figure `svg` large (a click on a figure's drawing):

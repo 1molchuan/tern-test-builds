@@ -30,7 +30,7 @@ use super::{
 	model::{Cell, Run},
 	output::{self, OutputArea},
 };
-use crate::view::Tern;
+use crate::view::{Tern, lightbox};
 
 /// What a cell shows, compared before touching the DOM.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -435,10 +435,10 @@ impl CellView {
 					let resolve = cx
 						.images
 						.resolver(cx.dir.to_path_buf(), cell.attachments.clone());
-					let md = MarkdownView::default()
+					let view = MarkdownView::<Tern>::default()
 						.source(source.clone())
-						.on_image(move |ui, src| resolve(ui, src))
-						.mount(ui, self.src);
+						.on_image(move |ui, src| resolve(ui, src));
+					let md = lightbox::hooked(view).mount(ui, self.src);
 					self.md = Some(md);
 				}
 				if let Some(md) = &self.md {

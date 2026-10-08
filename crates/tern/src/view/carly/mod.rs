@@ -1408,9 +1408,8 @@ fn draw(app: &mut Tern, i: usize) {
 		ui.on(steps.head, EventKind::Click, fold);
 		let body = ui!(ui, r.root => <div class="cy-reply"></div>).root;
 		let error = ui!(ui, r.root => <div class="cy-error" hidden></div>).root;
-		let reply = MarkdownView::<Tern>::default()
-			.streaming(true)
-			.mount(ui, body);
+		let reply =
+			super::lightbox::hooked(MarkdownView::<Tern>::default().streaming(true)).mount(ui, body);
 		app.carly.turns[i].dom =
 			Some(TurnDom { root: r.root, steps, reply, shown: String::new(), error, rev: 0 });
 	}

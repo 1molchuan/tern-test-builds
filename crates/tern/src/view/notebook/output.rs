@@ -57,7 +57,7 @@ use self::{
 	stream::StreamView,
 	web::Content,
 };
-use crate::view::Tern;
+use crate::view::{Tern, lightbox};
 
 /// Lines an output area shows before it scrolls when scrolling is on.
 const SCROLL_ON_LINES: u32 = 24;
@@ -562,10 +562,10 @@ fn rich(
 				text.to_owned()
 			};
 			let on_image = cx.images.resolver(cx.dir.to_owned(), None);
-			let handle = MarkdownView::<Tern>::default()
+			let view = MarkdownView::<Tern>::default()
 				.source(source)
-				.on_image(move |ui, src| on_image(ui, src))
-				.mount(ui, body);
+				.on_image(move |ui, src| on_image(ui, src));
+			let handle = lightbox::hooked(view).mount(ui, body);
 			ui.add_class(handle.root, "nbo-md");
 			(Body::Markdown(Box::new(handle)), fixed(Some(text.to_owned())))
 		},

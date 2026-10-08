@@ -41,7 +41,7 @@ use stencil_kit::{MarkdownHandle, MarkdownView};
 use stencil_ui::{Component as _, Event as UiEvent, EventKind, Key, NodeId, Ui, ui};
 
 use super::{Carly, Kind, Past, StepsDom, Turn, attach, draw_steps};
-use crate::view::{Tern, read::Caps};
+use crate::view::{Tern, lightbox, read::Caps};
 
 /// The class of a Carly block's field ([`super::attach`] pastes into it).
 pub const INPUT: &str = "cb-input";
@@ -487,9 +487,7 @@ fn mount_turn(ui: &mut Ui<Tern>, list: NodeId, id: u64) -> TurnView {
 	)
 	.root;
 	let error = ui!(ui, r.inc => <div class="cb-error" hidden/>).root;
-	let reply = MarkdownView::<Tern>::default()
-		.streaming(true)
-		.mount(ui, answer);
+	let reply = lightbox::hooked(MarkdownView::<Tern>::default().streaming(true)).mount(ui, answer);
 	TurnView {
 		id,
 		rev: 0,
