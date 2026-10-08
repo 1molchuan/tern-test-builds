@@ -48,12 +48,15 @@ enum Ask {
 		/// Opens it.
 		open: Box<dyn FnOnce(&mut Tern)>,
 	},
-	/// A paste into pane `pane`: button `i` pastes `choices[i]`.
+	/// A paste into pane `pane`: button `i` pastes `choices[i]`, with
+	/// `flavors`.
 	Paste {
 		/// The pane.
 		pane:    u64,
 		/// What each button but Cancel pastes.
 		choices: Vec<String>,
+		/// The clipboard's other flavors ([`Tern::paste_into`]).
+		flavors: Vec<(String, Vec<u8>)>,
 	},
 	/// Ending processes (id, name): button 0 quits them (button 1 force
 	/// quits them where the box offers both).
@@ -136,10 +139,11 @@ pub fn hyperlink(app: &mut Tern, url: &str, open: impl FnOnce(&mut Tern) + 'stat
 	}
 }
 
-/// Pastes the clipboard's `text` into pane `pane` through
+/// Pastes the clipboard's `text` (and its other `flavors`,
+/// [`Tern::paste_into`]) into pane `pane` through
 /// [`Settings::paste`](crate::settings::Settings::paste), confirming what
 /// [`paste::prepare`] holds back.
-pub fn paste(app: &mut Tern, pane: u64, text: &str) {
+pub fn paste(app: &mut Tern, pane: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
 	let Some(screen) = app
 		.session
 		.pane(pane)
@@ -152,7 +156,7 @@ pub fn paste(app: &mut Tern, pane: u64, text: &str) {
 	let (message, detail, buttons, choices) =
 		match paste::prepare(text, &app.session.settings.paste, target) {
 			Paste::Ready(text) => {
-				app.paste_into(pane, &text);
+				app.paste_into(pane, &text, flavors);
 				return;
 			},
 			Paste::Dangerous { text, sanitized } => (
@@ -179,7 +183,7 @@ pub fn paste(app: &mut Tern, pane: u64, text: &str) {
 		cancel:   Some(cancel),
 		checkbox: None,
 	});
-	app.asks.open.push((id, Ask::Paste { pane, choices }));
+	app.asks.open.push((id, Ask::Paste { pane, choices, flavors }));
 }
 
 /// Asks whether to quit `targets` (id, name) on host `host`, or with
@@ -338,8 +342,8 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 		Ask::Copy { text, .. } if button == 0 => app.ui.input.copied = Some(text),
 		Ask::Link { open, .. } if button == 0 => open(app),
 		Ask::Link { url, .. } if button == 1 => app.ui.input.copied = Some(url),
-		Ask::Paste { pane, mut choices } if button < choices.len() => {
-			app.paste_into(pane, &choices.swap_remove(button));
+		Ask::Paste { pane, mut choices, flavors } if button < choices.len() => {
+			app.paste_into(pane, &choices.swap_remove(button), flavors);
 		},
 		Ask::Quit { host, targets, force } => {
 			let signal = match (force, button) {

@@ -1927,7 +1927,9 @@ impl Daemon {
 				| Request::BlockEvent { event: json, .. }
 				| Request::Open { request: json, .. }
 				| Request::OpenAnswer { reply: json, .. } => json.len(),
-				Request::Paste { text, .. } => text.len(),
+				Request::Paste { text, flavors, .. } => {
+					text.len() + flavors.iter().map(|(_, data)| data.len()).sum::<usize>()
+				},
 				_ => 0,
 			}
 		)
@@ -2137,9 +2139,13 @@ impl Daemon {
 					});
 				}
 			},
-			Request::Paste { pane, text } => {
+			Request::Paste { pane, text, flavors } => {
 				if let Some(p) = self.panes.get_mut(&pane) {
-					p.term.paste(&text);
+					let flavors = flavors
+						.into_iter()
+						.map(|(mime, data)| (mime, Vec::from(data)))
+						.collect();
+					p.term.paste(&text, flavors);
 				}
 			},
 			Request::Subscribe { events } => {

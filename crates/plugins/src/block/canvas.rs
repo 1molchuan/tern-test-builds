@@ -534,7 +534,7 @@ impl stencil_term::Link for CanvasLink {
 
 	// Paste is a distinct transport operation and must never impersonate an
 	// envelope.
-	fn paste(&mut self, _text: &str) {}
+	fn paste(&mut self, _text: &str, _flavors: Vec<(String, Vec<u8>)>) {}
 
 	fn exit_status(&mut self) -> Option<i32> {
 		None
@@ -802,7 +802,7 @@ mod tests {
 		let attack =
 			Change { owner: "other".into(), title: Some("Hijacked".into()), ..Change::default() };
 		link.write(&envelope(&attack));
-		link.paste(std::str::from_utf8(&wire).unwrap());
+		link.paste(std::str::from_utf8(&wire).unwrap(), Vec::new());
 		link.write(b"ordinary keys\x1b_tsp;e;{\"ev\":\"action\",\"act\":\"retry\"}\x1b\\");
 		assert!(rt.drain().is_empty());
 		assert_eq!(link.exit_status(), None);

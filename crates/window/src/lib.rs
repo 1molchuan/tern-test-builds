@@ -451,6 +451,8 @@ pub trait Doc: HasUi + 'static {
 /// The clipboard a paste reads ([`Doc::paste`]), on demand: the host's in a
 /// window, the headless one ([`ClipboardData`]) in a [`Session`].
 pub trait Clipboard {
+	/// The plain text alone, for a paste that takes nothing else.
+	fn text(&self) -> Option<String>;
 	/// The standard flavors: text, HTML, image and files
 	/// ([`ClipboardData::custom`] stays empty; read raw flavors with
 	/// [`Clipboard::flavors`]).
@@ -466,6 +468,10 @@ pub trait Clipboard {
 
 /// The host's clipboard.
 impl Clipboard for Host {
+	fn text(&self) -> Option<String> {
+		self.clipboard_text()
+	}
+
 	fn data(&self) -> ClipboardData {
 		self.clipboard()
 	}
@@ -483,6 +489,10 @@ impl Clipboard for Host {
 /// flavors are [`ClipboardData::custom`], whose types are the only ones
 /// [`Clipboard::types`] names.
 impl Clipboard for ClipboardData {
+	fn text(&self) -> Option<String> {
+		self.text.clone()
+	}
+
 	fn data(&self) -> ClipboardData {
 		Self { custom: Vec::new(), ..self.clone() }
 	}

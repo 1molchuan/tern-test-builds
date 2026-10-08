@@ -490,7 +490,9 @@ impl stencil_term::Link for LuaLink {
 		self.send(In::BlockResize { pane: self.pane, cols, rows });
 	}
 
-	fn paste(&mut self, text: &str) {
+	// A Lua block reads pastes as text: the clipboard's other flavors stay
+	// behind.
+	fn paste(&mut self, text: &str, _flavors: Vec<(String, Vec<u8>)>) {
 		self.send(In::BlockPaste { pane: self.pane, text: text.to_owned() });
 	}
 

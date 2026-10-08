@@ -185,10 +185,10 @@ pub trait Link: Send {
 	/// Resizes the program's pseudoterminal to `cols`×`rows` cells covering
 	/// `width`×`height` pixels.
 	fn resize(&mut self, cols: u16, rows: u16, width: u16, height: u16);
-	/// Pastes `text` into the program ([`Terminal::paste`] there): the far
-	/// end's screen answers a paste event's follow-up read, so it must hold
-	/// the data.
-	fn paste(&mut self, text: &str);
+	/// Pastes `text` and the clipboard's other `flavors` into the program
+	/// ([`Terminal::paste`] there): the far end's screen answers a paste
+	/// event's follow-up read, so it must hold the data.
+	fn paste(&mut self, text: &str, flavors: Vec<(String, Vec<u8>)>);
 	/// The program's exit code once it has exited.
 	fn exit_status(&mut self) -> Option<i32>;
 	/// Clears the screen and scrollback at the far end ([`Terminal::clear`]
@@ -218,7 +218,7 @@ impl Link for Silent {
 
 	fn resize(&mut self, _cols: u16, _rows: u16, _width: u16, _height: u16) {}
 
-	fn paste(&mut self, _text: &str) {}
+	fn paste(&mut self, _text: &str, _flavors: Vec<(String, Vec<u8>)>) {}
 
 	fn exit_status(&mut self) -> Option<i32> {
 		None
@@ -846,19 +846,23 @@ impl Terminal {
 		self.send(bytes);
 	}
 
-	/// Pastes `text` into the program from the clipboard.
+	/// Pastes `text` into the program from the clipboard, with the
+	/// clipboard's other `flavors` (MIME type, bytes: `image/png`,
+	/// `text/uri-list`) for a program that reads pastes itself.
 	///
 	/// With mode 5522 ("paste events") on, the text is *not* sent: the program
-	/// is told the paste holds `text/plain` and reads it with an OSC 5522
-	/// request carrying a fresh one-time password, which the screen answers
-	/// itself. Without the mode, the text goes to the program directly —
-	/// bracketed with `ESC [ 200 ~` … `ESC [ 201 ~` when it enabled mode 2004.
-	/// A remote terminal hands the paste to the far end ([`Link::paste`]).
-	pub fn paste(&mut self, text: &str) {
+	/// is told the paste holds `text/plain` (when there is text, or nothing
+	/// else) and the `flavors`, and reads one with an OSC 5522 request
+	/// carrying a fresh one-time password, which the screen answers itself.
+	/// Without the mode, the text goes to the program directly — bracketed
+	/// with `ESC [ 200 ~` … `ESC [ 201 ~` when it enabled mode 2004 — and
+	/// the flavors are dropped. A remote terminal hands the paste to the far
+	/// end ([`Link::paste`]).
+	pub fn paste(&mut self, text: &str, flavors: Vec<(String, Vec<u8>)>) {
 		self.screen.prompt_bar_keys(b"");
 		if let Backend::Remote(link) = &mut self.backend {
 			self.screen.scroll_display(i32::MIN);
-			link.paste(text);
+			link.paste(text, flavors);
 			return;
 		}
 		// A pasted password answers the question as it was pasted.
@@ -868,7 +872,7 @@ impl Terminal {
 			return;
 		}
 		if self.screen.paste_events() {
-			let data = vec![("text/plain".to_owned(), text.as_bytes().to_vec())];
+			let data = paste_data(text, flavors);
 			let password = one_time_password();
 			for packet in self
 				.screen
@@ -1632,6 +1636,19 @@ pub fn ssh_command<S: AsRef<std::ffi::OsStr>>(
 		command.env("TERMINFO", terminfo);
 	}
 	command
+}
+
+/// What a paste event announces ([`Terminal::paste`]): `text` as
+/// `text/plain` first, then `flavors`; an empty text only when nothing else
+/// is there (an empty paste still tells the program one came).
+fn paste_data(text: &str, flavors: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<u8>)> {
+	if text.is_empty() && !flavors.is_empty() {
+		return flavors;
+	}
+	let mut data = Vec::with_capacity(flavors.len() + 1);
+	data.push(("text/plain".to_owned(), text.as_bytes().to_vec()));
+	data.extend(flavors);
+	data
 }
 
 /// A fresh one-time password for a paste event, as the OSC 5522 protocol

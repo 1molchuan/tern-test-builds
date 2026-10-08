@@ -656,10 +656,11 @@ impl Tern {
 	}
 
 	/// Pastes `text` into pane `pane` at its cursor (bracketed when its
-	/// program asked) and brings the pane's view back to the live end, as
-	/// typing does ([`stencil_termview::Grid::show_input`]).
-	pub fn paste_into(&mut self, pane: u64, text: &str) {
-		self.session.paste_into(pane, text);
+	/// program asked; the clipboard's other `flavors` offered to one that
+	/// reads pastes itself) and brings the pane's view back to the live end,
+	/// as typing does ([`stencil_termview::Grid::show_input`]).
+	pub fn paste_into(&mut self, pane: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
+		self.session.paste_into(pane, text, flavors);
 		if let Some(GridMut { ui, grid, term: Some(term) }) = self.grid(pane) {
 			grid.show_input(ui, term);
 		}
@@ -896,7 +897,7 @@ impl TermHost for Tern {
 
 	/// Through kitty's `paste_actions` ([`ask::paste`]).
 	fn grid_paste(&mut self, id: u64, text: &str) {
-		ask::paste(self, id, text);
+		ask::paste(self, id, text, Vec::new());
 	}
 
 	fn grid_typed(&mut self, id: u64) {

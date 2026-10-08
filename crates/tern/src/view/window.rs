@@ -302,53 +302,100 @@ pub(super) fn quit(app: &mut Tern, last: bool) {
 	let _ = last;
 }
 
-/// Pastes the clipboard's `text` where `to` says. A pane still gets an
-/// empty paste when the clipboard holds no text, an image alone, so its
-/// program can read the clipboard itself (omp attaches the image); a
-/// composer selection is left alone then.
-fn paste(app: &mut Tern, to: super::Paste, text: Option<String>) {
-	let text = text.filter(|t| !t.is_empty());
-	match (to, text) {
-		(super::Paste::Pane, Some(text)) => {
-			if super::screen::paste(app, &text) {
+/// Pastes the clipboard where `to` says: the focused view's text, or the
+/// focused block (a screen's host, a SQLite or notebook block, else the
+/// pane, [`paste_pane`]). A focused grid takes either kind, every paste key
+/// and menu alike.
+fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipboard) {
+	if let (super::Paste::Text, Some(pane)) = (to, super::composer::focused_grid(app)) {
+		paste_pane(app, pane, clipboard.data());
+		app.render();
+		return;
+	}
+	let text = clipboard.text().filter(|t| !t.is_empty());
+	match to {
+		super::Paste::Text => {
+			if let Some(text) = text {
+				Ui::handle_input(app, |app| &mut app.ui, InputEvent::Paste(text));
+			}
+		},
+		super::Paste::Pane => {
+			// Without text a screen's host pastes what its own clipboard holds.
+			if super::screen::paste(app, text.as_deref().unwrap_or_default()) {
 				app.render();
 				return;
 			}
 			#[cfg(not(target_arch = "wasm32"))]
-			if super::sqlite::paste(app, &text) {
+			if let Some(text) = &text
+				&& super::sqlite::paste(app, text)
+			{
 				app.render();
 				return;
 			}
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			if super::notebook::paste(app, &text) {
+			if let Some(text) = &text
+				&& super::notebook::paste(app, text)
+			{
 				app.render();
 				return;
 			}
-			if !super::composer::insert(app, &text)
-				&& let Some(pane) = app.session.focus_id()
-			{
-				super::ask::paste(app, pane, &text);
+			if let Some(pane) = app.session.focus_id() {
+				paste_pane(app, pane, clipboard.data());
 			}
-		},
-		(super::Paste::Pane, None) => {
-			// A screen's host pastes what its own clipboard holds.
-			if !super::screen::paste(app, "")
-				&& let Some(pane) = app.session.focus_id()
-			{
-				super::ask::paste(app, pane, "");
-			}
-		},
-		(super::Paste::Text, Some(text)) => {
-			Ui::handle_input(app, |app| &mut app.ui, InputEvent::Paste(text));
-		},
-		(super::Paste::Text, None) => {
-			let Some(pane) = super::composer::focused_grid(app) else {
-				return;
-			};
-			super::ask::paste(app, pane, "");
 		},
 	}
 	app.render();
+}
+
+/// Pastes clipboard `data` into terminal pane `pane`: its files as a drop
+/// hands them over ([`super::files::drag::paths_text`]: attachments to
+/// omp), else its text, over the composer's selection when there is one. A
+/// program that reads pastes itself (mode 5522) is also offered the
+/// clipboard's image and files ([`flavors`]); without text, files or such a
+/// program, the paste is an empty one the program can answer by reading the
+/// clipboard (omp attaches the image).
+fn paste_pane(app: &mut Tern, pane: u64, data: stencil_window::ClipboardData) {
+	let text = if data.files.is_empty() {
+		data.text.clone().filter(|t| !t.is_empty())
+	} else {
+		super::files::drag::paths_text(app, pane, &data.files)
+	};
+	if data.files.is_empty()
+		&& let Some(text) = &text
+		&& super::composer::insert(app, text)
+	{
+		return;
+	}
+	let reads = app
+		.session
+		.pane(pane)
+		.and_then(|p| p.term.as_ref())
+		.is_some_and(|t| t.screen().paste_events());
+	let flavors = if reads { flavors(data) } else { Vec::new() };
+	super::ask::paste(app, pane, text.as_deref().unwrap_or_default(), flavors);
+}
+
+/// The flavors of clipboard `data` beside its text a paste event offers
+/// (MIME type, bytes): its image as `image/png`, its files as
+/// `text/uri-list`.
+fn flavors(data: stencil_window::ClipboardData) -> Vec<(String, Vec<u8>)> {
+	let mut out = Vec::new();
+	if let Some(image) = data.image {
+		let mut png = Vec::new();
+		match stencil_image::encode_png(image.width, image.height, &image.pixels, &mut png) {
+			Ok(()) => out.push((String::from("image/png"), png)),
+			Err(error) => tracing::warn!(%error, "the pasted image did not encode"),
+		}
+	}
+	if !data.files.is_empty() {
+		let mut list = String::new();
+		for path in &data.files {
+			list.push_str(&super::files::drag::file_url(path));
+			list.push_str("\r\n");
+		}
+		out.push((String::from("text/uri-list"), list.into_bytes()));
+	}
+	out
 }
 
 impl Doc for Tern {
@@ -477,15 +524,9 @@ impl Doc for Tern {
 			self.render();
 			return true;
 		}
-		// ⌘V (Edit › Paste) into a grid with no text on the clipboard: the
-		// window's own paste would drop it, but the program still gets one.
-		if matches!(event, Event::Command(EditCommand::Paste))
-			&& super::composer::focused_grid(self).is_some()
-			&& host.clipboard_text().is_none_or(|t| t.is_empty())
-		{
-			paste(self, super::Paste::Text, None);
-			return true;
-		}
+		// Carly is the host's only reader here.
+		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		let _ = host;
 		// Edit › Copy and Cut while a canvas holds the keys: its selection.
 		if let Event::Command(command @ (EditCommand::Copy | EditCommand::Cut)) = event
 			&& super::canvas::edit_command(self, *command == EditCommand::Cut)
@@ -528,9 +569,18 @@ impl Doc for Tern {
 	}
 
 	/// Edit › Paste while a canvas holds the keys: its own shapes, Apple
-	/// Freeform's, an image or text land on it.
+	/// Freeform's, an image or text land on it. While a grid has them, the
+	/// pane's paste ([`paste_pane`]): files, text over the composer's
+	/// selection, an image to a program that reads pastes.
 	fn paste(&mut self, clipboard: &dyn stencil_window::Clipboard) -> bool {
-		super::canvas::takes_paste(self) && super::canvas::paste(self, clipboard)
+		if super::canvas::takes_paste(self) && super::canvas::paste(self, clipboard) {
+			return true;
+		}
+		if super::composer::focused_grid(self).is_none() {
+			return false;
+		}
+		paste(self, super::Paste::Text, clipboard);
+		true
 	}
 
 	fn tick(&mut self, now_ms: f64) -> bool {
@@ -664,7 +714,8 @@ impl Doc for Tern {
 					}
 					self.render();
 				},
-				_ => paste(self, to, host.clipboard_text()),
+				Some(data) => paste(self, to, &data),
+				None => paste(self, to, &*host),
 			}
 		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -804,6 +855,8 @@ mod tests {
 		thread,
 		time::{Duration, Instant},
 	};
+
+	use stencil_window::ClipboardData;
 
 	use super::*;
 	use crate::{session::Session, settings::Settings};
@@ -945,6 +998,18 @@ mod tests {
 	}
 
 	#[test]
+	fn copied_files_are_offered_as_a_uri_list() {
+		let data = ClipboardData {
+			text: Some(String::from("a b.txt")),
+			files: vec![std::path::PathBuf::from("/tmp/a b.txt"), std::path::PathBuf::from("/x")],
+			..ClipboardData::default()
+		};
+		let list = b"file:///tmp/a%20b.txt\r\nfile:///x\r\n".to_vec();
+		assert_eq!(flavors(data), [(String::from("text/uri-list"), list)]);
+		assert!(flavors(ClipboardData::default()).is_empty(), "text alone needs no flavor");
+	}
+
+	#[test]
 	fn a_clipboard_without_text_still_pastes_into_the_pane() {
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
@@ -957,11 +1022,12 @@ mod tests {
 		until(&mut app, "bracketed paste on", |t| t.screen().bracketed_paste());
 		// An image-only clipboard (no text) is an empty bracketed paste the
 		// program can answer by reading the image itself.
-		paste(&mut app, super::super::Paste::Pane, None);
+		paste(&mut app, super::super::Paste::Pane, &ClipboardData::default());
 		until(&mut app, "an empty bracketed paste", |t| {
 			t.screen().scrollback_text().contains("^[[200~^[[201~")
 		});
-		paste(&mut app, super::super::Paste::Pane, Some(String::from("hi")));
+		let hi = ClipboardData { text: Some(String::from("hi")), ..ClipboardData::default() };
+		paste(&mut app, super::super::Paste::Pane, &hi);
 		until(&mut app, "the text pasted", |t| {
 			t.screen().scrollback_text().contains("^[[200~hi^[[201~")
 		});

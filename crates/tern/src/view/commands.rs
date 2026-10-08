@@ -1647,7 +1647,7 @@ impl Command {
 					.and_then(|t| t.screen().selection_text())
 					.filter(|t| !t.is_empty());
 				if let (Some(text), Some(pane)) = (text, s.focus_id()) {
-					super::ask::paste(app, pane, &text);
+					super::ask::paste(app, pane, &text, Vec::new());
 				}
 			},
 			Self::Find => {

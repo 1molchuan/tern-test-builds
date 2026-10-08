@@ -2042,14 +2042,16 @@ impl Session {
 	/// Pastes `text` into the focused pane (bracketed when its program asked).
 	pub fn paste(&mut self, text: &str) {
 		if let Some(id) = self.focus_id() {
-			self.paste_into(id, text);
+			self.paste_into(id, text, Vec::new());
 		}
 	}
 
-	/// Pastes `text` into pane `id` (bracketed when its program asked).
-	pub fn paste_into(&mut self, id: u64, text: &str) {
+	/// Pastes `text` into pane `id` (bracketed when its program asked), the
+	/// clipboard's other `flavors` offered beside it to a program that reads
+	/// pastes itself ([`stencil_term::Terminal::paste`]).
+	pub fn paste_into(&mut self, id: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
 		if let Some(term) = self.pane_mut(id).and_then(|p| p.term.as_mut()) {
-			term.paste(text);
+			term.paste(text, flavors);
 			self.touch();
 		}
 	}
@@ -4321,7 +4323,7 @@ mod tests {
 
 		fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
 
-		fn paste(&mut self, _: &str) {}
+		fn paste(&mut self, _: &str, _: Vec<(String, Vec<u8>)>) {}
 
 		fn exit_status(&mut self) -> Option<i32> {
 			None

@@ -556,7 +556,7 @@ fn same_volume(items: &[PathBuf], dir: &Path) -> bool {
 }
 
 /// `path` as a `file://` URL, percent-encoded.
-fn file_url(path: &Path) -> String {
+pub fn file_url(path: &Path) -> String {
 	let mut url = String::from("file://");
 	for &b in path.as_os_str().as_encoded_bytes() {
 		if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
@@ -648,6 +648,21 @@ fn pane_edge(app: &mut Tern, pane: u64, body: NodeId, ev: &Event) -> Option<Dir>
 	(r.w > 0.0 && r.h > 0.0)
 		.then(|| edge_at((ev.x - r.x) / r.w, (ev.y - r.y) / r.h))
 		.flatten()
+}
+
+/// The text handing pane `pane`'s program `paths`, dropped or pasted:
+/// attachments for a TSP program such as omp ([`browse::attach_text`]),
+/// else the paths typed at its prompt, shell-quoted, a space after
+/// ([`browse::insert_text`]). `None` when the pane is gone.
+pub fn paths_text(app: &Tern, pane: u64, paths: &[PathBuf]) -> Option<String> {
+	let cwd = &app.session.pane(pane)?.cwd;
+	Some(if has_surface(app, pane) {
+		browse::attach_text(cwd, paths)
+	} else {
+		let mut text = browse::insert_text(cwd, paths);
+		text.push(' ');
+		text
+	})
 }
 
 /// Whether pane `pane` is a terminal whose screen shows a live surface (a
@@ -793,14 +808,8 @@ fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
 	if p.page().is_some() {
 		let url = file_url(first);
 		app.session.navigate(pane, &url);
-	} else if has_surface(app, pane) {
-		let text = browse::attach_text(&p.cwd, &paths);
-		app.paste_into(pane, &text);
-		crate::view::stage::drop_ripple(app, pane, ev.x, ev.y);
-	} else {
-		let mut text = browse::insert_text(&p.cwd, &paths);
-		text.push(' ');
-		app.paste_into(pane, &text);
+	} else if let Some(text) = paths_text(app, pane, &paths) {
+		app.paste_into(pane, &text, Vec::new());
 		crate::view::stage::drop_ripple(app, pane, ev.x, ev.y);
 	}
 	app.session.focus(pane);

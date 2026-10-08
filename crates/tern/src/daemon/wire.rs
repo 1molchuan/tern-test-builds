@@ -62,14 +62,14 @@ use crate::{
 /// ([`BLOB_LEVEL`]). 24: [`Reply::Image`], and a [`Reply::Output`] with a
 /// reference in place of each kitty graphics upload relayed so for windows
 /// at this level ([`IMAGE_LEVEL`]). 25: [`Request::Blobs`]
-/// ([`BLOBS_LEVEL`]).
+/// ([`BLOBS_LEVEL`]). 26: [`Request::Paste`]'s `flavors`.
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 25;
+pub const VERSION: u32 = 26;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -338,9 +338,13 @@ pub enum Request {
 	/// Text pasted into pane `pane` (bracketed when its program asked).
 	Paste {
 		/// The pane.
-		pane: u64,
+		pane:    u64,
 		/// The text.
-		text: String,
+		text:    String,
+		/// The clipboard's other flavors (MIME type, bytes) offered beside
+		/// the text to a program that reads pastes (mode 5522); an older
+		/// daemon pastes the text alone.
+		flavors: Vec<(String, Bytes)>,
 	},
 	/// The events this client wants from now on, as [`Reply::Event`]
 	/// (none: stop).
@@ -2087,9 +2091,14 @@ impl From<&Request> for pb::Request {
 				row: u32::from(row),
 				mods: u32::from(mods.bits()),
 			}),
-			Request::Paste { pane, text } => {
-				Kind::Paste(request::Paste { pane: *pane, text: text.clone() })
-			},
+			Request::Paste { pane, text, flavors } => Kind::Paste(request::Paste {
+				pane:    *pane,
+				text:    text.clone(),
+				flavors: flavors
+					.iter()
+					.map(|(mime, data)| request::Flavor { mime: mime.clone(), data: data.clone() })
+					.collect(),
+			}),
 			Request::Subscribe { events } => Kind::Subscribe(request::Subscribe { events: events.0 }),
 			&Request::Wait { id, pane, until } => {
 				let (until, idle_ms) = match until {
@@ -2236,7 +2245,11 @@ impl TryFrom<pb::Request> for Request {
 				row:    u16_of(m.row)?,
 				mods:   mods_of(m.mods)?,
 			},
-			Kind::Paste(m) => Self::Paste { pane: m.pane, text: m.text },
+			Kind::Paste(m) => Self::Paste {
+				pane:    m.pane,
+				text:    m.text,
+				flavors: m.flavors.into_iter().map(|f| (f.mime, f.data)).collect(),
+			},
 			Kind::Subscribe(m) => Self::Subscribe { events: Events(m.events & Events::ALL.0) },
 			Kind::Wait(m) => Self::Wait {
 				id:    m.id,
@@ -2940,7 +2953,12 @@ mod tests {
 				row:    2,
 				mods:   Mods::EMPTY,
 			},
-			Request::Paste { pane: 7, text: String::from("a\nb ü") },
+			Request::Paste { pane: 7, text: String::from("a\nb ü"), flavors: Vec::new() },
+			Request::Paste {
+				pane:    7,
+				text:    String::new(),
+				flavors: vec![(String::from("image/png"), Bytes::from_static(b"\x89PNG"))],
+			},
 			Request::Subscribe { events: Events::ALL },
 			Request::Subscribe { events: Events::PANE_EXITED.with(Events::BELL) },
 			Request::Subscribe { events: Events::NONE },

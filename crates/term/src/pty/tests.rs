@@ -118,8 +118,8 @@ fn input_to_a_program_that_is_not_reading_does_not_block() {
 	.expect("spawn /bin/sh");
 	ready(&mut term);
 	let start = std::time::Instant::now();
-	term.paste(&"x".repeat(1 << 20));
-	term.paste("more");
+	term.paste(&"x".repeat(1 << 20), Vec::new());
+	term.paste("more", Vec::new());
 	drop(term);
 	assert!(start.elapsed() < Duration::from_secs(2), "took {:?}", start.elapsed());
 }
@@ -131,7 +131,7 @@ fn line_editing_erases_whole_utf8_characters() {
 		Terminal::spawn_command("/bin/sh", &["-c", script], &std::env::temp_dir(), 80, 8, || {})
 			.expect("spawn /bin/sh");
 	ready(&mut term);
-	term.paste("é\x7f\n");
+	term.paste("é\x7f\n", Vec::new());
 	assert!(wait_for_text(&mut term, "LINE[", Duration::from_secs(10)), "{}", screen_text(&term));
 	let text = screen_text(&term);
 	assert!(text.contains("LINE[]"), "{text}");
@@ -671,7 +671,7 @@ fn visibility_reports_follow_mode_2033() {
 fn paste_is_bracketed_when_the_program_asks() {
 	let mut term = echo_back("printf '\\033[?2004h';", 80);
 	assert!(wait_until(&mut term, Duration::from_secs(10), |term| term.screen().bracketed_paste()));
-	term.paste("hi");
+	term.paste("hi", vec![(String::from("image/png"), vec![0x89])]);
 	assert!(
 		wait_for_text(&mut term, "^[[200~hi^[[201~", Duration::from_secs(10)),
 		"{}",
@@ -684,7 +684,7 @@ fn paste_announces_an_event_in_mode_5522() {
 	let mut term = echo_back("printf '\\033[?5522h';", 80);
 	assert!(wait_until(&mut term, Duration::from_secs(10), |term| term.screen().paste_events()));
 	// Spaces and `!` never occur in the base64 of the event's random password.
-	term.paste("hi there!");
+	term.paste("hi there!", Vec::new());
 	assert!(
 		wait_for_text(&mut term, "5522;type=read:status=OK", Duration::from_secs(10)),
 		"{}",
@@ -695,6 +695,16 @@ fn paste_announces_an_event_in_mode_5522() {
 		"the pasted text was sent instead of the event: {}",
 		screen_text(&term)
 	);
+}
+
+#[test]
+fn a_paste_event_offers_the_clipboards_other_flavors() {
+	let png = (String::from("image/png"), vec![0x89, b'P']);
+	let plain = |text: &str| (String::from("text/plain"), text.as_bytes().to_vec());
+	assert_eq!(paste_data("hi", vec![png.clone()]), [plain("hi"), png.clone()]);
+	// An image alone is no empty text; nothing at all still is one.
+	assert_eq!(paste_data("", vec![png.clone()]), [png]);
+	assert_eq!(paste_data("", Vec::new()), [plain("")]);
 }
 
 #[test]

@@ -269,7 +269,7 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// kitty's `paste_actions`).
 	fn grid_paste(&mut self, id: u64, text: &str) {
 		if let Some(GridMut { ui, grid, term: Some(term) }) = self.grid(id) {
-			term.paste(text);
+			term.paste(text, Vec::new());
 			grid.show_input(ui, term);
 		}
 	}
@@ -4100,7 +4100,7 @@ mod tests {
 
 		fn resize(&mut self, _cols: u16, _rows: u16, _width: u16, _height: u16) {}
 
-		fn paste(&mut self, _text: &str) {}
+		fn paste(&mut self, _text: &str, _flavors: Vec<(String, Vec<u8>)>) {}
 
 		fn exit_status(&mut self) -> Option<i32> {
 			None

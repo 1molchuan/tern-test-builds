@@ -313,6 +313,15 @@ message Request {
   message Paste {
     uint64 pane = 1;
     string text = 2;
+    // The clipboard's other flavors, offered beside the text to a program
+    // that reads pastes (mode 5522) (level 26; an older daemon pastes the
+    // text alone).
+    repeated Flavor flavors = 3;
+  }
+  // One clipboard flavor: its MIME type (`image/png`) and bytes.
+  message Flavor {
+    string mime = 1;
+    bytes data = 2;
   }
   // The events this client wants from now on, as `Reply.Event` (none:
   // stop).

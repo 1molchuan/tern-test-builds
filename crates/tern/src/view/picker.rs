@@ -1204,7 +1204,7 @@ fn insert(app: &mut Tern, pane: u64, origin: &Path, target: PathBuf) {
 	if app.session.focus_id() != Some(pane) {
 		app.session.focus(pane);
 	}
-	app.paste_into(pane, &text);
+	app.paste_into(pane, &text, Vec::new());
 	app.render();
 }
 

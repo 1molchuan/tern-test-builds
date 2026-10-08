@@ -440,7 +440,7 @@ fn type_prompt(pane: &mut Pane, prompt: &str, delivery: Delivery) {
 	match delivery {
 		Delivery::Native(event) => term.respond(|screen| screen.surface_event(&event)),
 		Delivery::Pty => {
-			term.paste(prompt);
+			term.paste(prompt, Vec::new());
 			term.write(b"\r");
 		},
 	}
@@ -666,7 +666,7 @@ mod tests {
 
 		fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
 
-		fn paste(&mut self, text: &str) {
+		fn paste(&mut self, text: &str, _: Vec<(String, Vec<u8>)>) {
 			self.0.lock().extend_from_slice(text.as_bytes());
 		}
 

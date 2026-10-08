@@ -997,7 +997,7 @@ fn send_input(app: &mut Tern, args: &Value) -> Outcome {
 		let _ = term.press(key, mods);
 	}
 	if text.contains('\n') {
-		term.paste(text);
+		term.paste(text, Vec::new());
 	} else if !text.is_empty() {
 		term.write(text.as_bytes());
 	}
@@ -1155,7 +1155,7 @@ mod tests {
 
 			fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
 
-			fn paste(&mut self, text: &str) {
+			fn paste(&mut self, text: &str, _: Vec<(String, Vec<u8>)>) {
 				self.write(text.as_bytes());
 			}
 

@@ -20,6 +20,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- omp: pasting a screenshot or a copied image attaches it, also in session-daemon and remote panes
+- Pasting files into a terminal pane types their quoted paths instead of their names, and in omp they become attachments, as when dropped
 - omp: with native composer editing, Ctrl+V on Windows and Linux pastes over the selected text in the composer instead of beside it
 - Shift+Insert pastes and Ctrl+Insert copies on Windows and Linux, and `shift+insert` in `keybinds` in `settings.json` is no longer dropped
 - Turning Settings › Terminal › Native command output off or on now switches the command blocks already on screen, except ones you switched yourself

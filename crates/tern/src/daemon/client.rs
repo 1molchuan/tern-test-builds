@@ -1718,7 +1718,7 @@ impl Client {
 	pub fn paste(&self, pane: u64, text: &str) {
 		self
 			.shared
-			.send(&Request::Paste { pane, text: text.to_owned() });
+			.send(&Request::Paste { pane, text: text.to_owned(), flavors: Vec::new() });
 	}
 
 	/// What runs in the daemon: the structure, every pane and every client.
@@ -2820,10 +2820,14 @@ impl Link for PaneLink {
 		}
 	}
 
-	fn paste(&mut self, text: &str) {
+	fn paste(&mut self, text: &str, flavors: Vec<(String, Vec<u8>)>) {
+		let flavors = flavors
+			.into_iter()
+			.map(|(mime, data)| (mime, Bytes::from(data)))
+			.collect();
 		self
 			.shared
-			.send(&Request::Paste { pane: self.pane, text: text.to_owned() });
+			.send(&Request::Paste { pane: self.pane, text: text.to_owned(), flavors });
 	}
 
 	fn exit_status(&mut self) -> Option<i32> {
