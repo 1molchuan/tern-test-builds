@@ -55,6 +55,7 @@ use stencil_ui::{
 };
 
 use crate::{
+	clock::{Format, Timer},
 	icons,
 	kinds::{chips, editor, list},
 	props::Props,
@@ -298,6 +299,9 @@ struct Item {
 	depth:    usize,
 	open:     Option<bool>,
 	title:    Option<String>,
+	/// Document time (ms) it arrived: its running `elapsed` facts count on
+	/// from there.
+	at:       f64,
 }
 
 /// A known tone name, if `v` is one.
@@ -349,7 +353,8 @@ fn mark(v: Option<&Value>) -> Option<(String, String)> {
 }
 
 impl Item {
-	fn read(v: &Value) -> Option<(String, Self)> {
+	/// Reads item `v`, arriving at document time `at` (ms).
+	fn read(v: &Value, at: f64) -> Option<(String, Self)> {
 		let o = v.as_object()?;
 		let p = Props(o);
 		let id = p.str("id")?.to_owned();
@@ -413,6 +418,7 @@ impl Item {
 			depth: p.count("depth").unwrap_or(0),
 			open: p.bool("open"),
 			title: p.str("title").map(str::to_owned),
+			at,
 		}))
 	}
 
@@ -460,15 +466,36 @@ struct Dom {
 
 /// A pooled row element.
 struct PoolRow {
-	el:  NodeId,
+	el:    NodeId,
 	/// `(entry index, generation)` drawn; `None` while hidden.
-	key: Option<(usize, u64)>,
-	sel: bool,
+	key:   Option<(usize, u64)>,
+	sel:   bool,
+	/// Fact columns (bit per index) whose running `elapsed` timer ticks in
+	/// `State::timers` ([`timer_key`]).
+	timed: u8,
+}
+
+/// Mounted `elapsed` timers (`State::timers`).
+type Timers = FxHashMap<String, (NodeId, Timer)>;
+
+/// The `State::timers` key of the `elapsed` fact in column `col` of pool
+/// row `slot` of picker `id`.
+fn timer_key(id: &str, slot: usize, col: usize) -> String {
+	format!("{id}\u{1f}pk{slot}.{col}")
+}
+
+/// Stops the timers of pool row `slot`'s columns in `timed`.
+fn stop_timers(timers: &mut Timers, id: &str, slot: usize, timed: u8) {
+	for col in (0..MAX_COLUMNS).filter(|&c| timed & (1 << c) != 0) {
+		timers.remove(&timer_key(id, slot, col));
+	}
 }
 
 /// A drawn picker.
 #[derive(Default)]
 struct PickerState {
+	/// The node's id, which keys its rows' timers.
+	id:         String,
 	dom:        Option<Dom>,
 	/// Last drawn value of each prop group (skip rebuilds when equal).
 	drawn:      FxHashMap<&'static str, Value>,
@@ -616,9 +643,16 @@ impl PickerState {
 		first.saturating_sub(OVERSCAN)..(last + OVERSCAN).min(n)
 	}
 
-	/// Mounts the rows of the window over the scroller's visible part; true
-	/// when the DOM changed. `zoom` is the region's ([`State::zoom`]).
-	fn fill<A: 'static>(&mut self, ui: &mut Ui<A>, zoom: f32) -> bool {
+	/// Mounts the rows of the window over the scroller's visible part, their
+	/// running `elapsed` facts ticking in `timers` from document time `now`;
+	/// true when the DOM changed. `zoom` is the region's ([`State::zoom`]).
+	fn fill<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		zoom: f32,
+		timers: &mut Timers,
+		now: f64,
+	) -> bool {
 		let Some(dom) = self.dom else { return false };
 		let top = ui.node(dom.scroll).scroll[1] / zoom;
 		let h = (ui.client_size(dom.scroll)[1] / zoom).max(1.0);
@@ -630,7 +664,7 @@ impl PickerState {
 				ui.add_class(el, class);
 			}
 			ui.append(dom.spacer, el);
-			self.pool.push(PoolRow { el, key: None, sel: false });
+			self.pool.push(PoolRow { el, key: None, sel: false, timed: 0 });
 			changed = true;
 		}
 		let n = self.pool.len();
@@ -644,6 +678,7 @@ impl PickerState {
 					ui.add_class(row.el, "sf-hidden");
 					changed = true;
 				}
+				stop_timers(timers, &self.id, k, std::mem::take(&mut row.timed));
 				continue;
 			};
 			if row.key != Some((i, self.generation)) {
@@ -660,7 +695,8 @@ impl PickerState {
 					.arrive
 					.then(|| i.saturating_sub(range.start))
 					.filter(|&d| d < STAGGER_MAX);
-				draw_entry(ui, row.el, entry, &Ctx {
+				stop_timers(timers, &self.id, k, std::mem::take(&mut row.timed));
+				let ticking = draw_entry(ui, row.el, entry, &Ctx {
 					layout: self.layout,
 					items: &self.items,
 					hits: &self.hits,
@@ -670,7 +706,12 @@ impl PickerState {
 					stagger,
 					generation: self.generation,
 					fresh,
+					now,
 				});
+				for (col, el, timer) in ticking {
+					row.timed |= 1 << col;
+					timers.insert(timer_key(&self.id, k, col), (el, timer));
+				}
 				row.key = Some((i, self.generation));
 				row.sel = false;
 				changed = true;
@@ -727,6 +768,8 @@ struct Ctx<'a> {
 	generation: u64,
 	/// The row was hidden until now: its meters grow in.
 	fresh:      bool,
+	/// Document time (ms) of the draw.
+	now:        f64,
 }
 
 // ---------------------------------------------------------------- helpers
@@ -925,8 +968,14 @@ fn draw_heads<A: 'static>(ui: &mut Ui<A>, parent: NodeId, columns: &[Column]) {
 	el(ui, parent, Tag::Span, "pk-cur");
 }
 
-/// Rebuilds pooled row `e` for `entry`.
-fn draw_entry<A: 'static>(ui: &mut Ui<A>, e: NodeId, entry: &Entry, cx: &Ctx<'_>) {
+/// Rebuilds pooled row `e` for `entry`; returns its running `elapsed`
+/// facts' `(column, element, timer)` for the view to tick.
+fn draw_entry<A: 'static>(
+	ui: &mut Ui<A>,
+	e: NodeId,
+	entry: &Entry,
+	cx: &Ctx<'_>,
+) -> Vec<(usize, NodeId, Timer)> {
 	ui.clear_children(e);
 	let parity = cx.generation.is_multiple_of(2);
 	ui.toggle_class(e, "arr-a", cx.stagger.is_some() && parity);
@@ -956,7 +1005,7 @@ fn draw_entry<A: 'static>(ui: &mut Ui<A>, e: NodeId, entry: &Entry, cx: &Ctx<'_>
 				ui.remove_attr(e, a);
 			}
 			draw_group(ui, e, label, *count, cx.heads);
-			return;
+			return Vec::new();
 		},
 		Entry::Item(id) => {
 			ui.remove_class(e, "grp");
@@ -967,7 +1016,7 @@ fn draw_entry<A: 'static>(ui: &mut Ui<A>, e: NodeId, entry: &Entry, cx: &Ctx<'_>
 			(id, cx.items.get(id))
 		},
 	};
-	let (id, Some(item)) = item else { return };
+	let (id, Some(item)) = item else { return Vec::new() };
 	let cur = cx.current.contains(id);
 	ui.toggle_class(e, "cur", cur);
 	set_attr_opt(ui, e, "aria-current", cur.then_some("true"));
@@ -1092,6 +1141,7 @@ fn draw_entry<A: 'static>(ui: &mut Ui<A>, e: NodeId, entry: &Entry, cx: &Ctx<'_>
 	}
 
 	// Facts.
+	let mut ticking = Vec::new();
 	if !cx.columns.is_empty() {
 		let facts = el(ui, e, Tag::Div, "pk-facts");
 		for (i, col) in cx.columns.iter().enumerate().take(MAX_COLUMNS) {
@@ -1107,6 +1157,13 @@ fn draw_entry<A: 'static>(ui: &mut Ui<A>, e: NodeId, entry: &Entry, cx: &Ctx<'_>
 					if let Some(t) = &item.title {
 						ui.set_attr(f, "title", t.clone());
 					}
+				},
+				// Milliseconds so far, counting on from the item's arrival.
+				(Fmt::Elapsed, Some(Fact::Num(v))) => {
+					let timer = Timer::new(item.at, v.max(0.0), None, Format::Duration);
+					ui.append_text(f, &timer.text(cx.now));
+					ui.set_attr(f, "role", "timer");
+					ticking.push((i, f, timer));
 				},
 				(_, Some(Fact::Num(v))) => {
 					ui.append_text(f, &compact(*v));
@@ -1127,6 +1184,7 @@ fn draw_entry<A: 'static>(ui: &mut Ui<A>, e: NodeId, entry: &Entry, cx: &Ctx<'_>
 	if cur {
 		chips::append_icon(ui, mark, Icon::Check);
 	}
+	ticking
 }
 
 // ---------------------------------------------------------------- build
@@ -1187,11 +1245,15 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 	let pid = node.id().to_owned();
 	let id = pid.clone();
 	cx.on(scroll, EventKind::Scroll, move |st: &mut State, ui, _e| {
-		let zoom = st.zoom;
-		let Some(ps) = picker_state(st, &id) else {
+		let now = ui.now;
+		let State { nodes, timers, zoom, .. } = st;
+		let Some(ps) = nodes
+			.get_mut(&id)
+			.and_then(|m| m.state.as_mut()?.downcast_mut::<PickerState>())
+		else {
 			return;
 		};
-		if ps.fill(ui, zoom) {
+		if ps.fill(ui, *zoom, timers, now) {
 			st.dirty = true;
 		}
 	});
@@ -1337,6 +1399,16 @@ fn changed(drawn: &mut FxHashMap<&'static str, Value>, key: &'static str, v: &Va
 	true
 }
 
+/// Stops the rows' `elapsed` timers as the picker's element goes.
+pub fn unmount(st: &mut State, m: &Mounted) {
+	let Some(ps) = m.get::<PickerState>() else {
+		return;
+	};
+	for (slot, row) in ps.pool.iter().enumerate() {
+		stop_timers(&mut st.timers, &ps.id, slot, row.timed);
+	}
+}
+
 /// Builds or patches a picker.
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let root = m.el;
@@ -1344,7 +1416,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		dom
 	} else {
 		let dom = build(cx, node, root);
-		m.state::<PickerState>().dom = Some(dom);
+		let ps = m.state::<PickerState>();
+		ps.dom = Some(dom);
+		node.id().clone_into(&mut ps.id);
 		dom
 	};
 	m.slot = Some(dom.pv_slot);
@@ -1517,14 +1591,19 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 
 	// Catalog.
 	let reset = changed(&mut ps.drawn, "items", get("items"));
+	let now = cx.env.now;
 	if reset {
-		ps.items = p.arr("items").iter().filter_map(Item::read).collect();
+		ps.items = p
+			.arr("items")
+			.iter()
+			.filter_map(|v| Item::read(v, now))
+			.collect();
 		regrow = true;
 	}
 	// Patches apply on top of the catalog: again after it was replaced.
 	if changed(&mut ps.drawn, "itemsPatch", &json!([get("itemsAdd"), get("itemsDel")])) || reset {
 		for v in p.arr("itemsAdd") {
-			if let Some((id, item)) = Item::read(v) {
+			if let Some((id, item)) = Item::read(v, now) {
 				ps.items.insert(id, item);
 			}
 		}
@@ -1699,7 +1778,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let listing = state != "loading" && state != "error" && shown > 0;
 	ui.toggle_class(dom.list, "sf-hidden", !listing);
 	ui.toggle_class(dom.colhead, "pk-off", !listing);
-	ps.fill(ui, cx.st.zoom);
+	ps.fill(ui, cx.st.zoom, &mut cx.st.timers, now);
 }
 
 /// The action bar (plus the head's esc target). Secondary actions sit on
@@ -2085,7 +2164,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		}
 	}
 	reveal_preview_focus(ui, dom, ps);
-	if ps.fill(ui, zoom) {
+	if ps.fill(ui, zoom, &mut cx.st.timers, cx.env.now) {
 		cx.st.dirty = true;
 	}
 }
@@ -2188,7 +2267,7 @@ mod tests {
 			[("role:smol", "anthropic/claude-haiku-4-5"), ("role:tiny", "auto → x")]
 				.into_iter()
 				.filter_map(|(id, model)| {
-					Item::read(&json!({ "id": id, "label": "R", "facts": { "model": model } }))
+					Item::read(&json!({ "id": id, "label": "R", "facts": { "model": model } }), 0.0)
 				})
 				.collect();
 		measure_columns(&mut cols, &items);
@@ -2207,7 +2286,7 @@ mod tests {
 
 	#[test]
 	fn mono_paths_split_after_the_last_slash() {
-		let read = |v| Item::read(&v).expect("item").1;
+		let read = |v| Item::read(&v, 0.0).expect("item").1;
 		let item = read(json!({ "id": "a", "label": "groq/openai/gpt-oss-20b", "mono": true }));
 		assert_eq!(path_split(&item), Some(("groq/openai/", "gpt-oss-20b")));
 		// Sans labels and labels without a slash stay whole.

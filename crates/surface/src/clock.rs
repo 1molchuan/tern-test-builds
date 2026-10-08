@@ -19,6 +19,9 @@ pub enum Format {
 	Short,
 	/// `0:12`, `4:05`, `1:02:03`.
 	Clock,
+	/// `12.3s`, `2m12s`, `1h5m`, `3d2h`: omp's `formatDuration`, so a picker's
+	/// running `elapsed` fact reads as the settled ones it sends as text.
+	Duration,
 }
 
 impl Format {
@@ -43,7 +46,7 @@ pub fn format(ms: f64, format: Format) -> String {
 	let secs = (ms / 1000.0).floor() as u64;
 	let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
 	match format {
-		Format::Short if secs < 60 => {
+		Format::Short | Format::Duration if secs < 60 => {
 			// Tenths, truncated so the display never runs ahead of time.
 			let tenths = (ms / 100.0).floor() / 10.0;
 			format!("{tenths:.1}s")
@@ -52,13 +55,28 @@ pub fn format(ms: f64, format: Format) -> String {
 		Format::Short => format!("{h}h {m:02}m"),
 		Format::Clock if h == 0 => format!("{m}:{s:02}"),
 		Format::Clock => format!("{h}:{m:02}:{s:02}"),
+		Format::Duration => {
+			// The two largest units, the smaller left out when zero.
+			let ((a, a_unit), (b, b_unit)) = match (h / 24, h % 24) {
+				(0, 0) => ((m, 'm'), (s, 's')),
+				(0, h) => ((h, 'h'), (m, 'm')),
+				(d, h) => ((d, 'd'), (h, 'h')),
+			};
+			if b == 0 {
+				format!("{a}{a_unit}")
+			} else {
+				format!("{a}{a_unit}{b}{b_unit}")
+			}
+		},
 	}
 }
 
 /// How often a timer showing `ms` in `format` changes its text (ms).
 pub const fn period(ms: f64, format: Format) -> f64 {
 	match format {
-		Format::Short if ms < 60_000.0 => 100.0,
+		Format::Short | Format::Duration if ms < 60_000.0 => 100.0,
+		Format::Duration if ms >= 86_400_000.0 => 3_600_000.0,
+		Format::Duration if ms >= 3_600_000.0 => 60_000.0,
 		_ => 1000.0,
 	}
 }
@@ -199,6 +217,21 @@ mod tests {
 		assert_eq!(format(60_000.0, Format::Short), "1m 00s");
 		assert_eq!(format(245_000.0, Format::Short), "4m 05s");
 		assert_eq!(format(3_725_000.0, Format::Short), "1h 02m");
+	}
+
+	#[test]
+	fn duration_format_reads_as_omps_format_duration() {
+		assert_eq!(format(12_345.0, Format::Duration), "12.3s");
+		assert_eq!(format(132_000.0, Format::Duration), "2m12s");
+		assert_eq!(format(120_000.0, Format::Duration), "2m");
+		assert_eq!(format(496_000.0, Format::Duration), "8m16s");
+		assert_eq!(format(3_900_000.0, Format::Duration), "1h5m");
+		assert_eq!(format(7_200_000.0, Format::Duration), "2h");
+		assert_eq!(format(266_400_000.0, Format::Duration), "3d2h");
+		// Past the hour the text changes by the minute, past the day by the hour.
+		let t = Timer::new(0.0, 3_630_000.0, None, Format::Duration);
+		assert_eq!(t.due(0.0), Some(30_000.0));
+		assert_eq!(period(90_000_000.0, Format::Duration), 3_600_000.0);
 	}
 
 	#[test]

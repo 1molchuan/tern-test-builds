@@ -20,6 +20,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- omp's agent hub shows running agents' time as a ticking duration (such as 8m16s) instead of a number like 496k
 - omp: the expanded todo list no longer covers the running agents and jobs pills
 - The palette finds What's new: release notes when you search for "changelog"
 - Copy on code blocks in Carly's answers and in notebook markdown copies the code again instead of saying Copied and copying nothing, and clicking a Mermaid diagram there opens it large

@@ -213,6 +213,7 @@ pub fn unmount<A: 'static>(
 		Kind::Md => md::unmount(ui, st, id, m),
 		Kind::Code => code::unmount(st, id, m),
 		Kind::Image => media::unmount(ui, st, m),
+		Kind::Picker => picker::unmount(st, m),
 		_ => {},
 	}
 }

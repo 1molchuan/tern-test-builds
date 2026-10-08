@@ -413,7 +413,7 @@ builder.
 | `mark` | `{text, seed?}` | An initials avatar (first two non-space chars of `text`) on a gradient from `seed` (default `text`); wins over `icon` |
 | `dot` | tone name | A status dot as the lead when there is no mark or icon, else a corner dot (not in `tree`). Not drawn in `timeline`. In `tree`, `"accent"` lights the depth guides |
 | `mono` | `boolean` | Monospace label |
-| `facts` | `{ [column id]: number \| Spans }` | Column values. Numbers show compact (`272k`, `1.6M`); in a `bar` column a number 0–1 is a meter |
+| `facts` | `{ [column id]: number \| Spans }` | Column values. Numbers show compact (`272k`, `1.6M`); in a `bar` column a number 0–1 is a meter; in an `elapsed` column a number is milliseconds so far, a timer the terminal runs on from the item's arrival (`12.3s`, `2m12s`, `1h5m`, `3d2h`) |
 | `badges` | `{ {text, tone?, title?} }` | Up to 3 badges after the label, then a `+N` badge whose tooltip lists the rest |
 | `chips` | `{ {text, on?, auto?, dot?} }` | Role chips after the badges; `dot` is a palette name drawn with `--sf-p-<dot>` |
 | `tone` | tone name | `data-tone` on the row |
@@ -430,7 +430,7 @@ builder.
 | --- | --- | --- | --- |
 | `id` | `string` | required | The `facts` key |
 | `head` | `string` | `""` | Head label. With any head, heads ride on the first group header and the sticky header, or on their own `.pk-colhead` row when the list does not start with a group |
-| `format` | `"text"` \| `"num"` \| `"price"` \| `"bar"` \| `"time"` \| `"elapsed"` \| `"dim"` | `"text"` | Class `f-<format>` and default width: text 96 (growing to fit its values when there is room), num 52, price 76, bar 44, time 44, elapsed 52, dim 64 px. It styles the column but does not format values: outside `bar` a number shows compact (`3`, not `$3`), so send prices and times as text |
+| `format` | `"text"` \| `"num"` \| `"price"` \| `"bar"` \| `"time"` \| `"elapsed"` \| `"dim"` | `"text"` | Class `f-<format>` and default width: text 96 (growing to fit its values when there is room), num 52, price 76, bar 44, time 44, elapsed 52, dim 64 px. It styles the column but does not format values: outside `bar` and `elapsed` a number shows compact (`3`, not `$3`), so send prices and `time` values as text |
 | `priority` | `number` | `100` | Lower hides first when the list is narrow |
 | `min` | `number` | none | Minimum width in characters |
 
