@@ -85,6 +85,17 @@ test: && (doctest "--workspace")
 test-pkg pkg: && (doctest "-p" pkg)
     cargo nextest run -p {{ pkg }} --locked --no-tests=pass
 
+# Fuzz Rust patch decoding or generation with ASan (apply, roundtrip).
+[group('test')]
+fuzz-hpatch-rust target="apply" seconds="60":
+    mkdir -p crates/hpatch/fuzz/corpus/{{ target }}
+    ASAN_OPTIONS="${ASAN_OPTIONS:-}:allocator_may_return_null=1" cango fuzz run {{ target }} --fuzz-dir crates/hpatch/fuzz crates/hpatch/fuzz/corpus/{{ target }} crates/hpatch/fuzz/seeds/{{ target }} -- -max_total_time={{ seconds }} -timeout=10 -rss_limit_mb=2048 -max_len=1048576
+
+# Fuzz Go patch decoding or generation (FuzzApply, FuzzRoundTrip).
+[group('test')]
+fuzz-hpatch-go target="FuzzApply" seconds="60":
+    go -C lib/stencilkit test ./hpatch -run='^$' -fuzz='^{{ target }}$' -fuzztime={{ seconds }}s -fuzzminimizetime=1s -parallel=2
+
 # Run the Tern Surface Protocol SDKs' suites (sdk/{rust,python,go,typescript}), each of which
 # also runs the shared corpus in sdk/conformance.
 [group('test')]
