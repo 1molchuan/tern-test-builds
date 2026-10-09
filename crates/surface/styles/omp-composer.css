@@ -951,11 +951,16 @@
 /* ---------- activity line: one line over the composer, the status rows
    (`omp.hud.status`: the working row, the retry hint) at the left and the
    plan's todo at the right. The todo keeps its place when the working row
-   leaves (turn over), and never takes more than half the line */
-.sf-row[data-role='omp.hud.activity'] {
+   leaves (turn over), and never takes more than half the line. Older omp
+   (and hosts speaking its roles, like ACP chats) dock the status column
+   bare, without the line: it takes the line's place */
+.sf-row[data-role='omp.hud.activity'],
+.sf-dock > .sf-col[data-role='omp.hud.status'] {
 	min-height: 26px;
-	gap: 12px;
 	margin: 0 12px 6px;
+}
+.sf-row[data-role='omp.hud.activity'] {
+	gap: 12px;
 }
 .sf-col[data-role='omp.hud.status'] {
 	flex: 1 1 0;

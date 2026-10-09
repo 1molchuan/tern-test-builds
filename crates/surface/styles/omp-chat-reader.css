@@ -575,7 +575,8 @@
 		.sf-col[data-role='omp.queue'],
 		.sf-row[data-role='omp.hud'],
 		.sf-row[data-role='omp.track']
-	) {
+	),
+.sf-chat-reader.sf-dock > .sf-col[data-role='omp.hud.status'] {
 	align-self: center;
 	width: calc(100% - 32px);
 	max-width: 720px;
@@ -583,8 +584,10 @@
 	margin-right: auto;
 }
 /* the activity line: spinner · timer │ intent at the left, the plain todo at
-   the right, clear of the context line's labels under it */
-.sf-chat-reader .sf-row[data-role='omp.hud.activity'] {
+   the right, clear of the context line's labels under it; a bare status
+   column (omp-composer.css) in its place */
+.sf-chat-reader .sf-row[data-role='omp.hud.activity'],
+.sf-chat-reader.sf-dock > .sf-col[data-role='omp.hud.status'] {
 	min-height: 26px;
 	margin-bottom: 10px;
 }
