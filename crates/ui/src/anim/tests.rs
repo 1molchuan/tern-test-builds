@@ -311,6 +311,45 @@ fn animation_restarts_only_when_its_name_is_re_added() {
 }
 
 #[test]
+fn a_finished_animation_retimed_while_paused_resumes_from_the_timeline() {
+	// An entrance that finished, then had its delay pulled far back (a still
+	// showing arrivals as arrived), was paused (hidden) and got its own delay
+	// back while paused: resumed, it is over again, not frozen at its start.
+	let mut h = Harness::new("@keyframes p { from { opacity: 0 } to { opacity: 1 } }");
+	let arrive = |delay: &str, state: &str| {
+		style(&[
+			(P::Animation, &format!("p 100ms linear {delay} backwards")),
+			(P::AnimationPlayState, state),
+		])
+	};
+	h.restyle(arrive("0s", "running"));
+	assert!(!h.at(500.0), "the entrance finished");
+	h.restyle(arrive("-60s", "running"));
+	h.at(516.0);
+	h.restyle(arrive("-60s", "paused"));
+	h.restyle(arrive("0s", "paused"));
+	h.at(600.0);
+	assert_eq!(h.opacity(), None, "held past its end while paused");
+	h.restyle(arrive("0s", "running"));
+	h.at(616.0);
+	assert_eq!(h.opacity(), None, "still over once resumed");
+
+	// Paused before it ends, it resumes where it was paused.
+	let mut h = Harness::new("@keyframes p { from { opacity: 0 } to { opacity: 1 } }");
+	h.restyle(arrive("-60s", "running"));
+	h.at(16.0);
+	h.restyle(arrive("-60s", "paused"));
+	h.restyle(arrive("0s", "paused"));
+	assert_close(h.opacity(), 0.16);
+	h.at(1000.0);
+	h.restyle(arrive("0s", "running"));
+	h.at(1050.0);
+	assert_close(h.opacity(), 0.66);
+	assert!(!h.at(1100.0));
+	assert_eq!(h.opacity(), None);
+}
+
+#[test]
 fn waapi_even_offsets_pause_seek_and_finish() {
 	let mut h = Harness::new("");
 	h.restyle(style(&[]));

@@ -125,11 +125,14 @@ pub fn update<'k>(
 				*vars = uses_vars.then(|| Rc::clone(&new.vars));
 				effect.tracks = tracks;
 			}
+			// A finished animation's frozen time is the old timing's end: retimed,
+			// it goes back to the timeline (held there while paused), else a
+			// pause across the change would hold it at the old end for good.
 			if effect.timing != timing {
 				effect.timing = timing;
-				if !effect.paused && effect.finished {
+				if effect.finished {
 					effect.finished = false;
-					effect.hold = None;
+					effect.hold = effect.paused.then_some(now - effect.start);
 				}
 			}
 			// The API's play state wins over `animation-play-state`.
