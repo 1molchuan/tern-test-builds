@@ -1,6 +1,6 @@
 # Deck icons: each tab's icon is a stack of app icons, one per pane (three show), the focused
-# pane's in front; side-by-side splits peek out to the right, stacked ones above. Commands that
-# don't report their status (OSC 7501) wear no state pip, however long they run.
+# pane's in front; side-by-side splits peek out to the right, stacked ones above. A command that
+# doesn't report its status (OSC 7501) shows as working on its icon while it runs.
 ready
 running "btop"
 tab new

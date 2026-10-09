@@ -67,8 +67,9 @@ pub enum Mark {
 	Waiting,
 	/// Something failed out of sight: its program, a command, an exit.
 	Failed,
-	/// Its program says it works (OSC 7501, or `OSC 9;4` progress standing
-	/// in).
+	/// It works: its program says so (OSC 7501, or `OSC 9;4` progress
+	/// standing in), or runs a command that reports neither
+	/// ([`Pane::busy`]).
 	Working,
 	/// Something finished out of sight: its program, a long command.
 	Done,
@@ -77,14 +78,14 @@ pub enum Mark {
 }
 
 impl Mark {
-	/// Pane `p`'s mark: what its program says it is doing now, else what
-	/// happened there that nobody has seen yet ([`Pane::alert`]). A command
-	/// that does not report its status is no work to show.
+	/// Pane `p`'s mark: what it is doing now (what its program says, else
+	/// whether a command runs), and what happened there that nobody has seen
+	/// yet ([`Pane::alert`]), the more pressing of the two.
 	pub fn of(p: &Pane) -> Option<Self> {
-		let said = match p.state() {
-			Some(State::Blocked) => Some(Self::Waiting),
-			Some(State::Working) => Some(Self::Working),
-			_ => None,
+		let said = if p.state() == Some(State::Blocked) {
+			Some(Self::Waiting)
+		} else {
+			p.busy().then_some(Self::Working)
 		};
 		let seen = p.alert.map(|alert| match alert {
 			Alert::Waiting => Self::Waiting,
