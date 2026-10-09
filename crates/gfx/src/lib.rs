@@ -65,7 +65,8 @@ const BACKENDS: wgpu::Backends = wgpu::Backends::DX12;
 /// The only wgpu backend compiled for the target.
 #[cfg(target_arch = "wasm32")]
 const BACKENDS: wgpu::Backends = wgpu::Backends::BROWSER_WEBGPU;
-/// Vulkan, with GL (EGL) where no Vulkan driver is installed.
+/// Vulkan, with GL (EGL) where no Vulkan driver is installed or the Vulkan
+/// one is NVK on a Kepler GPU ([`gl_over_nvk_kepler`]).
 #[cfg(target_os = "linux")]
 const BACKENDS: wgpu::Backends = wgpu::Backends::VULKAN.union(wgpu::Backends::GL);
 
@@ -258,6 +259,50 @@ async fn integrated_over_amd(
 	displays.then_some(integrated)
 }
 
+/// The GL adapter to draw on instead of `adapter` when that is Mesa's NVK on
+/// a Kepler GPU ([`is_nvk_kepler`]). Text drew as solid boxes on a GT 710
+/// there, while the nouveau GL driver (what Mesa still gives Kepler
+/// GPUs for GL, rather than GL on NVK) draws other apps' text right. `None`
+/// keeps `adapter`: another GPU or driver, or no hardware GL adapter the
+/// renderer runs on. `WGPU_BACKEND=vulkan` keeps NVK.
+#[cfg(target_os = "linux")]
+async fn gl_over_nvk_kepler(
+	instance: &wgpu::Instance,
+	adapter: &wgpu::Adapter,
+) -> Option<wgpu::Adapter> {
+	let nvk = adapter.get_info();
+	if !is_nvk_kepler(nvk.backend, &nvk.name) {
+		return None;
+	}
+	let gl = instance
+		.enumerate_adapters(wgpu::Backends::GL)
+		.await
+		.into_iter()
+		.find(|gl| !software(gl) && renderer::runs_on(gl));
+	if let Some(gl) = &gl {
+		tracing::warn!(
+			nvk = %nvk.name,
+			gl = %gl.get_info().name,
+			"NVK on a Kepler GPU draws text wrong; rendering with OpenGL instead"
+		);
+	} else {
+		tracing::warn!(
+			nvk = %nvk.name,
+			"NVK on a Kepler GPU draws text wrong, but no OpenGL adapter can take over"
+		);
+	}
+	gl
+}
+
+/// Whether an adapter is Mesa's NVK Vulkan driver on a Kepler GPU (the 600
+/// and 700 series). NVK names devices after their chipset, `NVIDIA
+/// GeForce GT 710 (NVK GK208B)` (or `NVK GK20A` when the chipset is the only
+/// name), and Kepler's chipsets are the `GK` ones.
+#[cfg(any(target_os = "linux", test))]
+fn is_nvk_kepler(backend: wgpu::Backend, name: &str) -> bool {
+	backend == wgpu::Backend::Vulkan && name.contains("NVK GK")
+}
+
 /// Whether `adapter` rasterizes on the CPU ([`is_software`]).
 fn software(adapter: &wgpu::Adapter) -> bool {
 	let info = adapter.get_info();
@@ -295,7 +340,8 @@ impl Gpu {
 	/// high performance.
 	///
 	/// A software adapter (WARP on Windows) is the last resort: Windows tries
-	/// Vulkan and then OpenGL first ([`fallbacks`]).
+	/// Vulkan and then OpenGL first ([`fallbacks`]). On Linux, a Kepler GPU
+	/// under NVK draws with OpenGL instead of Vulkan (`gl_over_nvk_kepler`).
 	#[cfg_attr(
 		target_arch = "wasm32",
 		expect(
@@ -419,6 +465,16 @@ impl Gpu {
 		} else {
 			power_preference
 		};
+		#[cfg(target_os = "linux")]
+		let gl_over_nvk = if forced.is_none()
+			&& let Ok((instance, adapter)) = &mut found
+			&& let Some(gl) = gl_over_nvk_kepler(instance, adapter).await
+		{
+			*adapter = gl;
+			true
+		} else {
+			false
+		};
 		// A fallback replaces a software adapter with a hardware one, and no
 		// adapter with any; one the renderer cannot run on never does.
 		for &backends in fallbacks {
@@ -476,7 +532,7 @@ impl Gpu {
 		// land on by accident (no `libvulkan.so.1` on the loader's path, as
 		// on NixOS).
 		#[cfg(target_os = "linux")]
-		if !info.software && raw.backend == wgpu::Backend::Gl {
+		if !info.software && raw.backend == wgpu::Backend::Gl && !gl_over_nvk {
 			tracing::warn!(
 				"no Vulkan device (is libvulkan.so.1 and a Vulkan driver installed?); rendering with \
 				 {info}"
@@ -535,7 +591,18 @@ impl Gpu {
 
 #[cfg(test)]
 mod tests {
-	use super::is_software;
+	use super::{is_nvk_kepler, is_software};
+
+	#[test]
+	fn only_nvk_on_kepler_chipsets_matches() {
+		use wgpu::Backend::{Gl, Vulkan};
+		assert!(is_nvk_kepler(Vulkan, "NVIDIA GeForce GT 710 (NVK GK208B)"));
+		assert!(is_nvk_kepler(Vulkan, "NVK GK20A"));
+		// Maxwell and later under NVK, nouveau GL and NVIDIA's own driver.
+		assert!(!is_nvk_kepler(Vulkan, "NVIDIA GeForce GTX 750 Ti (NVK GM107)"));
+		assert!(!is_nvk_kepler(Gl, "NV106"));
+		assert!(!is_nvk_kepler(Vulkan, "NVIDIA GeForce GT 710"));
+	}
 
 	#[test]
 	fn cpu_adapters_and_known_rasterizers_are_software() {
