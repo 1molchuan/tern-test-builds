@@ -3,8 +3,9 @@
 //! **The rule, per layout.** Horizontal puts the tabs along the top in the
 //! layout's own tab bar: `#tabbar` (`tabbar`). Vertical puts every
 //! session's tabs down the left edge, grouped by session (the current one
-//! first), each row a Deck icon, the title and the alert or live dot, with
-//! a filter at the foot. With remote hosts in the window the list spans
+//! first), each row a Deck icon (its tiles wearing their panes' states), the
+//! title, the shortcut where it fits and the color label, with a filter at
+//! the foot. With remote hosts in the window the list spans
 //! hosts: each remote host heads its sessions with its name and
 //! connection — a steady dot while live, a shimmer while reconnecting, a
 //! red dot and Retry once it gave up — and a press on the head opens the
@@ -68,7 +69,7 @@ use super::{
 };
 use crate::{
 	session::{
-		Alert, Session, TabColor,
+		Session, TabColor,
 		hosts::{self, HostId, HostState, host_of},
 	},
 	settings::{Layout, TabOrientation},
@@ -101,12 +102,6 @@ struct Row {
 	hits:  Vec<usize>,
 	/// The active tab of the current session.
 	on:    bool,
-	/// A command runs in it.
-	busy:  bool,
-	/// Unseen alert.
-	alert: Option<Alert>,
-	/// The alert's inbox entry number (`tabbar::arrive`).
-	seq:   Option<u64>,
 	/// Its deck.
 	deck:  Deck,
 	/// The labels of the blocks its title leaves out
@@ -292,9 +287,6 @@ fn groups(s: &Session, query: &str) -> Vec<Group> {
 						color: tab.color,
 						hits,
 						on: current && i == s.active,
-						busy: s.tab_busy(tab),
-						alert: s.tab_alert(tab),
-						seq: s.tab_alert_seq(tab),
 						deck,
 						rest: s.tab_rest(tab),
 						nth: current.then_some(nth),
@@ -448,7 +440,6 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 				.map(|r| r.deck.clone())
 		})
 	};
-	let marked = tabbar::marked(app);
 	let ui = &mut app.ui;
 	ui.clear_children(list);
 	app.vtabs.rows.clear();
@@ -502,19 +493,18 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 			let before_deck = decks(row.tab);
 			let dk = deck::mount(ui, r.root, &row.deck, before_deck.as_ref());
 			ui.insert_before(r.root, dk, Some(r.label));
-			let dot = ui!(ui, r.root => <span class="tn-tc" aria-hidden="true"/>).root;
-			ui.insert_before(r.root, dot, Some(r.label));
 			tabbar::color(ui, r.root, row.color);
 			ui.clear_children(r.label);
 			mark_hits(ui, r.label, &row.title, &row.hits);
 			let keys = row.nth.map_or_default(hint);
-			meta(ui, r.meta, row.alert, row.busy, &keys);
-			tabbar::arrive(ui, r.meta, row.seq, marked);
+			meta(ui, r.meta, &keys);
+			ui!(ui, r.root => <span class="tn-tc" aria-hidden="true"/>);
 			if let Some(nth) = row.nth {
 				number(ui, r.root, Some(r.meta), nth);
 			}
 			ui.set_attr(r.root, "title", tooltip(&row.title, &keys, &row.rest));
-			ui.set_attr(r.root, "aria-label", row.title.clone());
+			let spoken = deck::spoken(&row.deck.cards);
+			ui.set_attr(r.root, "aria-label", format!("{}{spoken}", row.title));
 			let (index, tab) = (row.index, row.tab);
 			ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 				tab_press(app, index, ev);

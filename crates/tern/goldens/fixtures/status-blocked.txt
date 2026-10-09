@@ -1,0 +1,1 @@
+\e]2;🤖 ACP: Add ACP agent support to Tern\a\e]7501;state=blocked:kind=permission:app=omp:msg=QWxsb3cgZWRpdD8=\a\e[1mEdit\e[0m crates/tern/src/acp.rs \e[2m·\e[0m Allow edit? (y/n) \e[?25h

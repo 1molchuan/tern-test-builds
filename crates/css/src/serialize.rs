@@ -561,6 +561,20 @@ impl Display for FilterFn {
 				}
 				f.write_str(")")
 			},
+			Self::Monochrome { ink, knockout, stroke } => {
+				f.write_str("monochrome(")?;
+				match ink {
+					Some(c) => write!(f, "{}", CssColor(*c))?,
+					None => f.write_str("currentcolor")?,
+				}
+				if *knockout != 1.0 || *stroke != Length::ZERO {
+					write!(f, " {knockout}")?;
+				}
+				if *stroke != Length::ZERO {
+					write!(f, " {stroke}")?;
+				}
+				f.write_str(")")
+			},
 			Self::VariableBlur { sigma, mask } => write!(f, "variable-blur({sigma}, {mask})"),
 			Self::SnapshotWarp { progress, target, curvature } => {
 				write!(f, "snapshot-warp({progress}, {}", Sep(target, " "))?;

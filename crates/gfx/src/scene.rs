@@ -514,6 +514,22 @@ pub enum Filter {
 	/// SVG luminance masking: premultiplied sRGB luminance becomes alpha.
 	/// Unlike a straight-alpha color matrix, preserves source opacity.
 	LuminanceToAlpha,
+	/// The layer drawn in one ink, as a glyph of a monochrome font: each
+	/// pixel's coverage is its alpha less `knockout` times its sRGB
+	/// luminance, so dark parts take the full ink, light parts lose that
+	/// share of it and antialiased edges keep their weight; a band `stroke`
+	/// wide inside the silhouette's edge keeps the full ink, so a light shape
+	/// still reads as its outline. A color emoji reads like line art; dark
+	/// text keeps its exact coverage.
+	Monochrome {
+		/// The ink.
+		ink:      Rgba,
+		/// The share of the ink white loses, 0 (the silhouette) to 1 (white
+		/// drops out).
+		knockout: f32,
+		/// The outline's width in logical px (0: none).
+		stroke:   f32,
+	},
 	/// Analytic SDF-normal refraction.
 	AnalyticLens(AnalyticLens),
 	/// A propagating, exponentially decaying radial distortion in local px.

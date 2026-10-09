@@ -205,6 +205,7 @@ fn color_filter(f: &css::FilterFn) -> Option<gfx::Filter> {
 		},
 		F::Blur(_)
 		| F::DropShadow(_)
+		| F::Monochrome { .. }
 		| F::Url(_)
 		| F::AnalyticLens { .. }
 		| F::Ripple { .. }
@@ -236,6 +237,11 @@ pub fn filter(
 				color:  s.color,
 			})
 		},
+		css::FilterFn::Monochrome { ink, knockout, stroke } => Some(gfx::Filter::Monochrome {
+			ink:      ink.unwrap_or_else(|| style.color(Property::Color)),
+			knockout: *knockout,
+			stroke:   stroke.resolve(&cx).max(0.0),
+		}),
 		css::FilterFn::Url(id) => lens(id.trim_start_matches('#')),
 		css::FilterFn::AnalyticLens { .. }
 		| css::FilterFn::Ripple { .. }
@@ -251,7 +257,9 @@ pub fn has_filters(style: &ComputedStyle, p: Property) -> bool {
 	let cx = style.length_context(0.0);
 	filter_list(style, p).iter().any(|f| match f {
 		css::FilterFn::Blur(r) => r.resolve(&cx) > 0.0,
-		css::FilterFn::DropShadow(_) | css::FilterFn::Url(_) => true,
+		css::FilterFn::DropShadow(_) | css::FilterFn::Url(_) | css::FilterFn::Monochrome { .. } => {
+			true
+		},
 		css::FilterFn::Brightness(v) | css::FilterFn::Contrast(v) | css::FilterFn::Saturate(v) => {
 			v.max(0.0) != 1.0
 		},

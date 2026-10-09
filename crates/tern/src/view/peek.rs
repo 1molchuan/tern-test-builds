@@ -56,7 +56,7 @@ use stencil_window::grammar::Grammar;
 use super::{Tern, deck, menus, stage, tabbar, thumbs};
 use crate::{
 	layout::Rect,
-	session::{Alert, Session, Tab, TabColor},
+	session::{Session, Tab, TabColor},
 };
 
 /// Swipe progress that moves one level.
@@ -348,13 +348,11 @@ struct CardKey {
 	panes:  Vec<(u64, Rect)>,
 	/// The focused pane.
 	focus:  u64,
-	/// An unseen alert.
-	alert:  Option<Alert>,
-	/// A command runs.
-	busy:   bool,
+	/// An unseen alert (the card's attention ring).
+	alert:  bool,
 	/// The active tab.
 	active: bool,
-	/// Its Deck icon.
+	/// Its Deck icon, its tiles wearing their panes' states.
 	deck:   deck::Deck,
 }
 
@@ -374,8 +372,6 @@ struct Card {
 	title:       NodeId,
 	/// `.tp-dk`, the Deck icon's host.
 	deck:        NodeId,
-	/// `.tp-meta`.
-	meta:        NodeId,
 	/// What it shows.
 	key:         Option<CardKey>,
 }
@@ -389,13 +385,11 @@ struct BlockKey {
 	tab:   String,
 	/// Its box in its tab ([`explode`]: x, y, w, h px).
 	rect:  [f32; 4],
-	/// An unseen alert.
-	alert: Option<Alert>,
-	/// A command runs.
-	busy:  bool,
+	/// An unseen alert (the block's attention ring).
+	alert: bool,
 	/// The active tab's focused block.
 	cur:   bool,
-	/// Its tile.
+	/// Its tile, wearing the pane's state.
 	deck:  deck::Deck,
 }
 
@@ -415,8 +409,6 @@ struct Block {
 	title:       NodeId,
 	/// `.tp-dk`, the tile's host.
 	deck:        NodeId,
-	/// `.tp-meta`.
-	meta:        NodeId,
 	/// What it shows.
 	key:         Option<BlockKey>,
 }
@@ -1305,7 +1297,6 @@ fn mount_block(app: &mut Tern, host: NodeId, tab: u64, pane: u64) -> Block {
 			<div class="tp-bh">
 				<span ref=deck class="tp-dk"/>
 				<span ref=title class="tp-t"/>
-				<span ref=meta class="tp-meta"/>
 			</div>
 			<div ref=thumb class="tp-bt" aria-hidden="true">
 				<span ref=placeholder class="tp-placeholder"/>
@@ -1320,7 +1311,6 @@ fn mount_block(app: &mut Tern, host: NodeId, tab: u64, pane: u64) -> Block {
 		placeholder: r.placeholder,
 		title: r.title,
 		deck: r.deck,
-		meta: r.meta,
 		key: None,
 	}
 }
@@ -1342,9 +1332,8 @@ fn mount_card(app: &mut Tern, host: NodeId, index: usize, n: usize) -> Card {
 			</div>
 			<div class="tp-label">
 				<span ref=deck class="tp-dk"/>
-				<span class="tn-tc" aria-hidden="true"/>
 				<span ref=title class="tp-t"/>
-				<span ref=meta class="tp-meta"/>
+				<span class="tn-tc" aria-hidden="true"/>
 			</div>
 		</div>
 	);
@@ -1357,7 +1346,6 @@ fn mount_card(app: &mut Tern, host: NodeId, index: usize, n: usize) -> Card {
 		placeholder: r.placeholder,
 		title: r.title,
 		deck: r.deck,
-		meta: r.meta,
 		key: None,
 	}
 }
@@ -1428,25 +1416,24 @@ fn block_click(app: &mut Tern, pane: u64, ev: &mut Event) {
 	}
 }
 
-/// What a card's accessible name adds for its state: running, an alert.
-fn spoken(alert: Option<Alert>, busy: bool) -> String {
-	let alert = alert.map_or("", |a| match a {
-		Alert::Bell => " · rang the bell",
-		_ => " · needs attention",
-	});
-	let busy = if busy { " · running" } else { "" };
-	format!("{busy}{alert}")
-}
-
-/// Mounts `deck` into a card's icon `host` (moving on from `before`) and
-/// its `placeholder`.
-fn mount_deck(
+/// Shows `deck` in a card's icon `host` and its `placeholder`: mounted
+/// again (moving on from `before`), or, when only its marks changed, in
+/// place ([`deck::remark`]).
+fn sync_deck(
 	ui: &mut stencil_ui::Ui<Tern>,
 	host: NodeId,
 	placeholder: NodeId,
 	deck: &deck::Deck,
 	before: Option<&deck::Deck>,
 ) {
+	if before.is_some_and(|b| b.same_icons(deck)) {
+		for parent in [host, placeholder] {
+			if let Some(&root) = ui.children(parent).first() {
+				deck::remark(ui, root, &deck.cards);
+			}
+		}
+		return;
+	}
 	ui.clear_children(host);
 	deck::mount(ui, host, deck, before);
 	ui.clear_children(placeholder);
@@ -1503,8 +1490,7 @@ fn sync_block(app: &mut Tern, block: &mut Block, rect: [f32; 4]) {
 		title: deck.beside(pane.label()),
 		tab: s.tab_title(tab),
 		rect,
-		alert: pane.alert,
-		busy: pane.busy(),
+		alert: pane.alert.is_some(),
 		cur: s.tab().is_some_and(|t| t.id == tab.id) && tab.focus == block.pane,
 		deck,
 	};
@@ -1514,11 +1500,11 @@ fn sync_block(app: &mut Tern, block: &mut Block, rect: [f32; 4]) {
 	let before = block.key.take();
 	let ui = &mut app.ui;
 	ui.set_text(block.title, &key.title);
-	let state = spoken(key.alert, key.busy);
+	let state = deck::spoken(&key.deck.cards);
 	ui.set_attr(block.node, "aria-label", format!("{} in {}{state}", key.title, key.tab));
 	ui.set_attr(block.node, "title", format!("{}  ↵ · Tab menu  ⇧F10", key.title));
 	ui.toggle_class(block.node, "cur", key.cur);
-	ui.toggle_class(block.node, "alert", key.alert.is_some());
+	ui.toggle_class(block.node, "alert", key.alert);
 	let [x, y, w, h] = key.rect;
 	ui.set_style(
 		block.node,
@@ -1530,13 +1516,7 @@ fn sync_block(app: &mut Tern, block: &mut Block, rect: [f32; 4]) {
 	);
 	if before.as_ref().is_none_or(|b| b.deck != key.deck) {
 		let was = before.as_ref().map(|b| &b.deck);
-		mount_deck(ui, block.deck, block.placeholder, &key.deck, was);
-	}
-	if before
-		.as_ref()
-		.is_none_or(|b| (b.alert, b.busy) != (key.alert, key.busy))
-	{
-		tabbar::meta(ui, block.meta, key.alert, key.busy, "");
+		sync_deck(ui, block.deck, block.placeholder, &key.deck, was);
 	}
 	paint_block(&mut app.ui, &app.thumbs, block);
 	block.key = Some(key);
@@ -1562,8 +1542,7 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 		color: tab.color,
 		panes,
 		focus: tab.focus,
-		alert: s.tab_alert(tab),
-		busy: s.tab_busy(tab),
+		alert: s.tab_alert(tab).is_some(),
 		active: card.index == s.active,
 		deck,
 	};
@@ -1574,12 +1553,12 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 	let [sw, sh] = app.peek.geometry.stage;
 	let ui = &mut app.ui;
 	ui.set_text(card.title, &key.title);
-	let state = spoken(key.alert, key.busy);
+	let state = deck::spoken(&key.deck.cards);
 	ui.set_attr(card.node, "aria-label", format!("{}{state}", key.title));
 	ui.set_attr(card.node, "title", format!("{}  ↵ · Tab menu  ⇧F10", key.title));
 	tabbar::color(ui, card.node, key.color);
 	ui.toggle_class(card.node, "cur", key.active);
-	ui.toggle_class(card.node, "alert", key.alert.is_some());
+	ui.toggle_class(card.node, "alert", key.alert);
 	ui.set_style(
 		card.thumb,
 		InlineStyle::new()
@@ -1588,13 +1567,7 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 	);
 	if before.as_ref().is_none_or(|b| b.deck != key.deck) {
 		let was = before.as_ref().map(|b| &b.deck);
-		mount_deck(ui, card.deck, card.placeholder, &key.deck, was);
-	}
-	if before
-		.as_ref()
-		.is_none_or(|b| (b.alert, b.busy) != (key.alert, key.busy))
-	{
-		tabbar::meta(ui, card.meta, key.alert, key.busy, "");
+		sync_deck(ui, card.deck, card.placeholder, &key.deck, was);
 	}
 	let painter = app.thumbs.painter(card.tab);
 	app.ui

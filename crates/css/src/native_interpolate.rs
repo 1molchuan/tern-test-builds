@@ -190,6 +190,16 @@ pub fn filter(a: &FilterFn, b: &FilterFn, t: f32) -> Option<FilterFn> {
 		(F::ColorMatrix(a), F::ColorMatrix(b)) => {
 			F::ColorMatrix(std::array::from_fn(|i| numbers(&a[i], &b[i], t)))
 		},
+		(
+			F::Monochrome { ink: a, knockout: ka, stroke: sa },
+			F::Monochrome { ink: b, knockout: kb, stroke: sb },
+		) if a.is_some() == b.is_some() => F::Monochrome {
+			ink:      (*a)
+				.zip(*b)
+				.map(|(a, b)| crate::interpolate::lerp_color(a, b, t)),
+			knockout: lerp(*ka, *kb, t),
+			stroke:   lerp_length(sa, sb, t),
+		},
 		(F::VariableBlur { sigma: a, mask: ma }, F::VariableBlur { sigma: b, mask: mb }) => {
 			F::VariableBlur { sigma: lerp_length(a, b, t), mask: Box::new(image(ma, mb, t)?) }
 		},

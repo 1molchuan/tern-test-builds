@@ -9,7 +9,7 @@
 //! Reusable: the tab bar, the vertical tab list, the palette's pane rows (one
 //! tile each, [`Deck::pane`]), the peek thumbnails and parked panes' cards
 //! all mount decks through [`mount`]; a text-only tab leads its title with
-//! its other blocks' icons, flat ([`face`]).
+//! one icon per block, flat ([`face`]).
 //!
 //! **Catalog.** [`Program::icon`] gives every program its app icon: an
 //! Apple-style squircle with its own colors, artwork and lighting
@@ -26,14 +26,20 @@
 //! **Motion and state.** Callers pass the deck they showed before for the
 //! same tab: a card for a new pane (a split) slides in from the split's
 //! side, a closed pane's card slides out, and cards whose depth changed
-//! glide to their new place. A busy program's card breathes a live dot on
-//! its corner; an unseen alert badges it in the attention color. Reduced
+//! glide to their new place. Every tile and face carries its own pane's
+//! [`Mark`], one state at a time: what its program says it is doing, else
+//! what happened there out of sight. A flat face is a monochrome symbol
+//! that a mark recolors (a color emoji drawn in one ink by CSS `filter:
+//! monochrome()`, as a monochrome font would); a full-color tile wears the
+//! mark as a pip on its corner. A mark that changes on a mounted icon
+//! ([`remark`]) eases in; icons mounted again show theirs at rest. Reduced
 //! motion shows every state without the movement (`kit/styles/motion.css`).
 
 use stencil_icons::Icon;
+use stencil_term::status::State;
 use stencil_ui::{
 	NodeId, Ui,
-	css::{Length, Property},
+	css::{Keyword, Length, Property},
 	ui,
 };
 
@@ -41,11 +47,77 @@ use super::Tern;
 use crate::{
 	layout::{Axis, Node},
 	program::Program,
-	session::{Pane, Session, Tab, mark::Glyph},
+	session::{Alert, Pane, Session, Tab, mark::Glyph},
 };
 
 /// Cards drawn; a tab with more panes shows its first three.
 pub const MAX_CARDS: usize = 3;
+
+/// How much of a text face its session icon's ink spans (the longer side;
+/// [`fit_faces`]): what a program's symbol inks of its face, so every icon
+/// in a tab stands as large as the others.
+const FACE_INK: f32 = 0.78;
+
+/// What a pane's icon says about it, most pressing first: an icon shows
+/// one at a time ([`Mark::of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Mark {
+	/// It waits on you: its program says it is blocked, or asked for input
+	/// out of sight.
+	Waiting,
+	/// Something failed out of sight: its program, a command, an exit.
+	Failed,
+	/// Its program says it works (OSC 7501, or `OSC 9;4` progress standing
+	/// in).
+	Working,
+	/// Something finished out of sight: its program, a long command.
+	Done,
+	/// It rang the bell out of sight.
+	Bell,
+}
+
+impl Mark {
+	/// Pane `p`'s mark: what its program says it is doing now, else what
+	/// happened there that nobody has seen yet ([`Pane::alert`]). A command
+	/// that does not report its status is no work to show.
+	pub fn of(p: &Pane) -> Option<Self> {
+		let said = match p.state() {
+			Some(State::Blocked) => Some(Self::Waiting),
+			Some(State::Working) => Some(Self::Working),
+			_ => None,
+		};
+		let seen = p.alert.map(|alert| match alert {
+			Alert::Waiting => Self::Waiting,
+			Alert::Failed | Alert::Exited(_) => Self::Failed,
+			Alert::Done(status) if status != 0 => Self::Failed,
+			Alert::Done(_) | Alert::Finished => Self::Done,
+			Alert::Bell => Self::Bell,
+		});
+		said.into_iter().chain(seen).min()
+	}
+
+	/// Its `data-st` value (`deck.css`).
+	const fn key(self) -> &'static str {
+		match self {
+			Self::Waiting => "waiting",
+			Self::Failed => "failed",
+			Self::Working => "working",
+			Self::Done => "done",
+			Self::Bell => "bell",
+		}
+	}
+
+	/// Its words, as an accessible name adds them.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Waiting => "waiting for you",
+			Self::Failed => "failed",
+			Self::Working => "working",
+			Self::Done => "finished",
+			Self::Bell => "rang the bell",
+		}
+	}
+}
 
 /// One card: a pane and what runs in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,10 +128,9 @@ pub struct Card {
 	pub program: Program,
 	/// Its session's icon ([`Pane::mark`]), worn in place of its program's.
 	pub glyph:   Option<Glyph>,
-	/// It is [busy](crate::session::Pane::busy).
-	pub busy:    bool,
-	/// It has an unseen alert.
-	pub alert:   bool,
+	/// What its icon says about the pane ([`Mark::of`]); `None` where the
+	/// surface around it says that already.
+	pub mark:    Option<Mark>,
 }
 
 impl Card {
@@ -69,9 +140,13 @@ impl Card {
 			pane:    p.id,
 			program: Program::of(p),
 			glyph:   p.mark().map(|m| m.icon),
-			busy:    p.busy(),
-			alert:   p.alert.is_some(),
+			mark:    Mark::of(p),
 		}
+	}
+
+	/// Whether `other` draws the same icon, whatever either's mark.
+	fn same_icon(&self, other: &Self) -> bool {
+		(self.pane, self.program, self.glyph) == (other.pane, other.program, other.glyph)
 	}
 
 	/// `text` set beside this card: without the session icon heading it,
@@ -144,6 +219,28 @@ impl Deck {
 		let labels: Vec<&str> = self.cards.iter().map(|c| c.program.label()).collect();
 		labels.join(", ")
 	}
+
+	/// Whether `other` draws the same tiles, whatever their marks: only
+	/// marks changed, which [`remark`] shows in place.
+	pub fn same_icons(&self, other: &Self) -> bool {
+		(self.axis, self.pips) == (other.axis, other.pips) && same_icons(&self.cards, &other.cards)
+	}
+}
+
+/// Whether `a` and `b` are the same icons in the same order, whatever their
+/// marks.
+pub fn same_icons(a: &[Card], b: &[Card]) -> bool {
+	a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_icon(y))
+}
+
+/// The most pressing of `cards`' marks in words, as a list's accessible name
+/// adds it (` · working`), or nothing.
+pub fn spoken(cards: &[Card]) -> String {
+	cards
+		.iter()
+		.filter_map(|c| c.mark)
+		.min()
+		.map_or_else(String::new, |mark| format!(" · {}", mark.label()))
 }
 
 /// The class of a card `depth` cards back.
@@ -165,7 +262,8 @@ const fn from_class(depth: usize) -> &'static str {
 }
 
 /// Appends one `.tn-dk-c` tile for `card` at `depth` to deck `root`: its
-/// session's icon (`.tn-dk-g`) on a blank tile, else its program's app icon.
+/// session's icon (`.tn-dk-g`) on a blank tile, else its program's app icon,
+/// and its mark ([`marked`]).
 fn tile(ui: &mut Ui<Tern>, root: NodeId, card: &Card, depth: usize) -> NodeId {
 	let node = match &card.glyph {
 		Some(glyph) => {
@@ -178,9 +276,38 @@ fn tile(ui: &mut Ui<Tern>, root: NodeId, card: &Card, depth: usize) -> NodeId {
 	};
 	fit(ui, node);
 	ui.add_class(node, depth_class(depth));
-	ui.toggle_class(node, "busy", card.busy);
-	ui.toggle_class(node, "alert", card.alert);
+	marked(ui, node, card);
 	node
+}
+
+/// Gives icon `node` (a tile or a face) `card`'s mark: its pane
+/// (`data-pane`, [`remark`] finds it by) and `data-st`, which inks it
+/// (deck.css).
+fn marked(ui: &mut Ui<Tern>, node: NodeId, card: &Card) {
+	ui.set_attr(node, "data-pane", card.pane.to_string());
+	set_mark(ui, node, card.mark);
+}
+
+/// Shows `mark` on icon `node`, or none.
+fn set_mark(ui: &mut Ui<Tern>, node: NodeId, mark: Option<Mark>) {
+	match mark {
+		Some(mark) => ui.set_attr(node, "data-st", mark.key()),
+		None => ui.remove_attr(node, "data-st"),
+	}
+}
+
+/// Shows each of `cards`' marks on its icon among `parent`'s children (a
+/// deck's tiles, a tab's faces) in place, so a changed one eases in
+/// (deck.css) where mounting the icons again would show it at rest.
+pub fn remark(ui: &mut Ui<Tern>, parent: NodeId, cards: &[Card]) {
+	for node in ui.children(parent).to_vec() {
+		let pane = ui
+			.attr(node, "data-pane")
+			.and_then(|v| v.text().and_then(|t| t.parse::<u64>().ok()));
+		if let Some(card) = pane.and_then(|pane| cards.iter().find(|c| c.pane == pane)) {
+			set_mark(ui, node, card.mark);
+		}
+	}
 }
 
 /// Makes the icon `node` holds the whole of it, whatever size its context
@@ -193,18 +320,62 @@ fn fit(ui: &mut Ui<Tern>, node: NodeId) {
 	}
 }
 
-/// Appends `card`'s icon to `parent` flat, outside any deck.
+/// Sizes and centers each text face's session icon among `parent`'s children
+/// ([`face`]) by its ink, once per face.
 ///
-/// Its session's icon as text (`span.tn-face.g`, the way a text-only tab's
-/// title starts with it), else its program's app icon filling a
-/// `span.tn-face` (CSS sizes it).
-pub fn face(ui: &mut Ui<Tern>, parent: NodeId, card: &Card) {
-	if let Some(glyph) = &card.glyph {
-		ui!(ui, parent => <span class="tn-face g">{glyph.as_str()}</span>);
-	} else {
-		let node = ui!(ui, parent => <span class="tn-face">{card.program.icon()}</span>).root;
-		fit(ui, node);
+/// Whatever its font draws (a Nerd Fonts glyph small or large in its cell,
+/// an emoji with a margin), its ink's longer side spans [`FACE_INK`] of the
+/// face, centered on it. Lays the document out to measure: run it once the
+/// faces are all mounted.
+pub fn fit_faces(ui: &mut Ui<Tern>, parent: NodeId) {
+	for node in ui.children(parent).to_vec() {
+		if !ui.has_class(node, "g") || ui.has_class(node, "fit") {
+			continue;
+		}
+		let Some(&glyph) = ui.children(node).first() else {
+			continue;
+		};
+		let zoom = ui.current_zoom(node);
+		let [w, h] = ui.box_size(node).map(|v| v / zoom);
+		// Laid out at no size (a hidden strip): fitted once it shows.
+		if w <= 0.0 || h <= 0.0 {
+			continue;
+		}
+		ui.add_class(node, "fit");
+		// The ink scales with the glyph's size; centering waits for the
+		// size to land, the line box moving with it.
+		let Some(ink) = ui.glyph_ink(node).filter(|ink| ink.w > 0.0 && ink.h > 0.0) else {
+			continue;
+		};
+		let scale = FACE_INK * w.min(h) / ink.w.max(ink.h);
+		ui.style(glyph).set(Property::FontSize, Length::Em(scale));
+		let Some(ink) = ui.glyph_ink(node) else {
+			continue;
+		};
+		ui.style(glyph)
+			.set(Property::Position, Keyword::Relative)
+			.set(Property::Left, (w - ink.w) / 2.0 - ink.x)
+			.set(Property::Top, (h - ink.h) / 2.0 - ink.y);
 	}
+}
+
+/// Appends `card`'s icon to `parent` flat, outside any deck, as a monochrome
+/// symbol in the face's color, with its mark ([`marked`]), and returns it.
+///
+/// Its session's icon as text (`span.tn-face.g`, the glyph in a span of its
+/// own: CSS draws a color emoji in one ink, as a monochrome font would),
+/// else its program's symbol ([`Program::glyph`]) filling a `span.tn-face`
+/// (CSS sizes it).
+pub fn face(ui: &mut Ui<Tern>, parent: NodeId, card: &Card) -> NodeId {
+	let node = if let Some(glyph) = &card.glyph {
+		ui!(ui, parent => <span class="tn-face g"><span>{glyph.as_str()}</span></span>).root
+	} else {
+		let node = ui!(ui, parent => <span class="tn-face">{card.program.glyph()}</span>).root;
+		fit(ui, node);
+		node
+	};
+	marked(ui, node, card);
+	node
 }
 
 /// Appends deck `deck` to `parent` as a decorative `span.tn-dk` (18 px; CSS

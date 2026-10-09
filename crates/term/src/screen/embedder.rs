@@ -337,10 +337,11 @@ impl Screen {
 	/// RIS / DECSTR code (`hard` = RIS).
 	///
 	/// integration's prompt options are dropped by both kinds of reset, while
-	/// the hyperlink pool, the clipboard requests and the desktop
-	/// notifications only go away with a hard one (their text is gone then
-	/// too). The pointer stacks and the active hyperlink are reset by the
-	/// reset code itself. A command the shell started (`OSC 133;C`) runs on:
+	/// the hyperlink pool, the clipboard requests, the desktop notifications
+	/// and the program status records (OSC 7501) only go away with a hard
+	/// one (their text is gone then too). The pointer stacks and the active
+	/// hyperlink are reset by the reset code itself. A command the shell
+	/// started (`OSC 133;C`) runs on:
 	/// the program that reset the terminal (`reset`, `kitten __benchmark__`)
 	/// is that command, and only the shell's `D` or next prompt ends it.
 	pub(super) fn reset_extended_state(&mut self, hard: bool) {
@@ -354,6 +355,7 @@ impl Screen {
 			self.clipboard.reset();
 			self.notifications.reset();
 			self.notifications.set_support(self.notify_support);
+			self.change_status(crate::status::Records::reset);
 		}
 	}
 }

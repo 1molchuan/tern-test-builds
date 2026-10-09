@@ -630,6 +630,7 @@ pub fn filter_margin(filters: &[Filter]) -> f32 {
 			Filter::Outline { radius, .. } => radius.max(0.0) + 0.5,
 			Filter::ColorMatrix(_)
 			| Filter::LuminanceToAlpha
+			| Filter::Monochrome { .. }
 			| Filter::SnapshotWarp { .. }
 			| Filter::Dissolve { .. }
 			| Filter::Saturate(_)
@@ -2794,6 +2795,14 @@ impl Renderer {
 					Tex::Dummy,
 					ops,
 				),
+				Filter::Monochrome { ink, knockout, stroke } => {
+					let mut p = FParams::new(fmode::MONOCHROME);
+					p.n = outline_px(stroke, scale);
+					p.v[0] = ink.clamp().premultiply().0;
+					p.v[1][0] = knockout.clamp(0.0, 1.0);
+					p.v[2] = [ext[0] as f32, ext[1] as f32, 0.0, 0.0];
+					self.filter_op(device, ext, p, cur, Tex::Dummy, ops)
+				},
 				Filter::Ripple { center, time, amplitude, frequency, decay, speed } => {
 					let mut p = spatial(fmode::RIPPLE);
 					p.v[4] = [center[0], center[1], time, amplitude];

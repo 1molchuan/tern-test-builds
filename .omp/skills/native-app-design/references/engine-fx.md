@@ -16,7 +16,7 @@ Contents: 1 Capability map · 2 Copy-ready CSS · 3 Snapshot lifecycle · 4 Runt
 | P4 Text reveal, replacement, numeric roll | `-stencil-text-effect: reveal | morph | numeric`; retained shaped-cluster effects, no span per character |
 | P5 Subtree exit/replacement and mirror | CSS snapshot transition/duration/target plus `Ui::transition_subtree_then`; `snapshot-warp(...)`, `dissolve(...)`, `-stencil-background-extension: mirror` |
 | P6 Ripple | `filter` / `backdrop-filter: ripple(...)` with explicit `-stencil-time` |
-| P7 Goo, additive light, variable blur | Ordered `color-matrix(...)`, `variable-blur(...)`; painted `contrast`, `hue-rotate`, `invert`, `sepia`; `mix-blend-mode: plus-lighter` |
+| P7 Goo, additive light, variable blur | Ordered `color-matrix(...)`, `monochrome(...)`, `variable-blur(...)`; painted `contrast`, `hue-rotate`, `invert`, `sepia`; `mix-blend-mode: plus-lighter` |
 | P8 Seeded particles | `-stencil-particles: particles(...)` with explicit clock; `stencil_kit::particles` and `effects::{poof,sparks,confetti}` for controlled emitters |
 | P9 Follow, squash, springs, shape-correct FLIP | `-stencil-follow`, `-stencil-follow-target`, `-stencil-squash`, `spring(duration, bounce)`; kit `motion::{Follow, SquashStretch, flip_morph_spring, SpringAnimation, SpringCallbacks}` |
 
@@ -102,6 +102,7 @@ Reveal uses explicit progress (default 1). `morph` and `numeric` react to ordina
 @keyframes ripple-time { from { -stencil-time: 0s; } to { -stencil-time: 1.4s; } }
 .soft-edge { filter: variable-blur(12px, linear-gradient(90deg, transparent, black)); }
 .goo { filter: blur(2px) color-matrix(1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 18 -7); }
+.ink { filter: monochrome(currentColor 1 1px); } /* a color emoji as line art, a glyph of a monochrome font */
 .light { mix-blend-mode: plus-lighter; }
 .sparks.run { -stencil-particles: particles(sparks, 42, 32, 700ms, 160); animation: particle-time 1700ms linear both; }
 @keyframes particle-time { from { -stencil-time: 0s; } to { -stencil-time: 1.7s; } }
@@ -109,7 +110,7 @@ Reveal uses explicit progress (default 1). `morph` and `numeric` react to ordina
 .follow.expanded { -stencil-follow-target: 135px 0px; }
 ```
 
-Ripple arguments are center, amplitude, frequency, decay, speed (last three nonnegative). Color matrices require exactly 20 whitespace-separated numbers, four rows operating on straight RGBA; filter order is preserved. Particle kinds are `poof|sparks|confetti`, seed/count exact u32, optional positive lifetime (default 1s), optional gravity (default 120 CSS px/s²). Follow takes positive frequency in Hz, nonnegative damping, signed response; squash is bounded to 0–.15. CSS `spring()` requires positive duration and bounce strictly between −1 and 1; it shares `stencil_css::physics::SpringParams` with kit physics.
+Ripple arguments are center, amplitude, frequency, decay, speed (last three nonnegative). Color matrices require exactly 20 whitespace-separated numbers, four rows operating on straight RGBA; filter order is preserved. `monochrome([color] [knockout] [stroke])` draws content in one ink (default `currentColor`): each pixel's coverage is its alpha less knockout (0–1, default 1) times its luminance, so dark parts take the full ink, white loses the knockout's share and antialiased edges keep their weight; a nonnegative stroke (default 0) keeps that band inside the silhouette's edge in full ink, so light shapes read as outlines (Tern's text-tab faces: emoji as line art in a state's color, `1 1px`); draw the content itself dark for full ink. Pair it with `Document::glyph_ink` (the box a node's glyphs ink) to size icons from different fonts alike. Particle kinds are `poof|sparks|confetti`, seed/count exact u32, optional positive lifetime (default 1s), optional gravity (default 120 CSS px/s²). Follow takes positive frequency in Hz, nonnegative damping, signed response; squash is bounded to 0–.15. CSS `spring()` requires positive duration and bounce strictly between −1 and 1; it shares `stencil_css::physics::SpringParams` with kit physics.
 
 ## 3. Snapshot lifecycle
 

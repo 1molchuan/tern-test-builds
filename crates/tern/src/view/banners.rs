@@ -178,9 +178,7 @@ impl Shown {
 			.filter(|&id| id != s.space)
 			.and_then(|id| s.space_of(id))
 			.map_or_default(|sp| sp.name.clone());
-		let face = s
-			.pane(row.pane)
-			.map(|p| Card { busy: false, alert: false, ..Card::of(p) });
+		let face = s.pane(row.pane).map(|p| Card { mark: None, ..Card::of(p) });
 		Some(Self { row, session, face })
 	}
 }

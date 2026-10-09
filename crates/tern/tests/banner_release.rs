@@ -124,7 +124,7 @@ fn a_banner_about_a_long_label_fits_and_names_the_pane() {
 		format!("run \"cd '{}'\"", dir.display()),
 		"ready".to_owned(),
 		"window-focus off".to_owned(),
-		"alert agent-done".to_owned(),
+		"alert finished".to_owned(),
 		"wait 800".to_owned(),
 	] {
 		run(&mut session, &line);

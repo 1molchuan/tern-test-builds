@@ -66,14 +66,6 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	position: static;
 }
 
-/* a tab's waiting mark: a hollow accent ring (bells are solid) */
-.tn-alert.waiting {
-	background: transparent;
-	box-shadow:
-		inset 0 0 0 2px var(--accent),
-		0 0 0 3px rgb(from var(--accent) r g b/14%);
-}
-
 /* ---------- popover */
 .tn-ib {
 	position: fixed;

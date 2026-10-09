@@ -4,10 +4,11 @@
 //! Each sync while the pet is out, [`Watch::look`] compares every agent
 //! pane ([`Pane::is_agent`]) with what it saw last:
 //!
-//! - working: its progress is up (omp reports it while it works, OSC 9;4), with
-//!   the model its chat's status bar shows (`omp.status.model` in the `dock`
-//!   region);
-//! - finished: its turn count grew ([`Pane::turns`]), with the session's title;
+//! - working: its program says it works (OSC 7501, or OSC 9;4 standing in),
+//!   with the model its chat's status bar shows (`omp.status.model` in the
+//!   `dock` region);
+//! - finished: it said it finished more often ([`Pane::turns`]), with the
+//!   session's title;
 //! - waiting: an ask, plan review or permission overlay opened in its chat's
 //!   `layer` region;
 //! - edits: a tool card in its chat (`omp.tool.*`) turned `done` with a `+a −r`
@@ -22,7 +23,7 @@ use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use stencil_clawdi::agents::{AgentNews, Ask, FileEdit};
 use stencil_term::{
-	ProgressState,
+	status::State,
 	surface::{Document, Node, SurfaceId},
 };
 
@@ -43,7 +44,7 @@ pub struct Watch {
 
 /// What [`Watch::look`] last saw of one agent pane.
 struct Watched {
-	/// Its progress was up.
+	/// Its program said it works.
 	working: bool,
 	/// Its finished turns.
 	turns:   u32,
@@ -66,9 +67,7 @@ impl Watch {
 		let mut agents = HashSet::new();
 		for pane in session.panes.iter().filter(|pane| pane.is_agent()) {
 			agents.insert(pane.id);
-			let busy = pane
-				.progress
-				.is_some_and(|(state, _)| state != ProgressState::Paused);
+			let busy = pane.state() == Some(State::Working);
 			let watched = match self.panes.entry(pane.id) {
 				Entry::Vacant(entry) => entry.insert(Watched::baseline(pane, busy)),
 				Entry::Occupied(entry) => {

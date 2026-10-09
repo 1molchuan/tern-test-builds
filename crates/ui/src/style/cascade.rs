@@ -624,7 +624,7 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 		Value::Filters(list) => {
 			for f in list {
 				match f {
-					FilterFn::Blur(l) => length(l, cx),
+					FilterFn::Blur(l) | FilterFn::Monochrome { stroke: l, .. } => length(l, cx),
 					FilterFn::DropShadow(s) => shadow(s, cx),
 					FilterFn::AnalyticLens { band, strength, pre_blur } => {
 						length(band, cx);

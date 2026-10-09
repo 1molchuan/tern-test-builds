@@ -103,8 +103,9 @@ html.lay-studio {
 	}
 }
 
-/* a tab: its name and an alert or live dot; icon, second line and
-   shortcut only where a layout has room */
+/* a tab: its blocks' icons (each inked with its pane's state, deck.css),
+   its name and its color label; Deck icon, second line and shortcut only
+   where a layout has room */
 .tt {
 	position: relative;
 	display: flex;
@@ -132,28 +133,50 @@ html.lay-studio {
 		display: none;
 		--dk: 16px;
 	}
-	/* where tabs are text alone, the other blocks' icons (tabbar.rs),
-	   quieter than the title the focused one's icon starts */
-	.ot {
+	/* where tabs are text alone, one icon per block (tabbar.rs faces): the
+	   others quieter, then the focused one's, set beside the title it names.
+	   Every face is a monochrome symbol in the face's color, which a state
+	   recolors (deck.css --st) */
+	.fc {
 		display: flex;
 		align-items: center;
 		flex: none;
-		gap: 4px;
-		color: var(--t4);
+		gap: 5px;
+		margin-right: -2px;
 		&:empty {
 			display: none;
 		}
 	}
-	/* an app icon is a full-bleed squircle: sized to the ink of a Nerd
-	   Fonts glyph (0.84em), so it stands as tall as a session's icon */
+	/* a program's symbol is sized so its strokes stand as tall as a Nerd
+	   Fonts glyph's ink: as tall as a session's icon */
 	.tn-face {
 		display: block;
 		flex: none;
-		width: 0.84em;
-		height: 0.84em;
+		width: 0.96em;
+		height: 0.96em;
+		color: var(--t4);
+		transition: color 0.3s var(--ease);
+		&.lead {
+			color: inherit;
+		}
+		&[data-st] {
+			color: var(--st);
+		}
+		/* a session's icon as text in a square face, sized and centered by
+		   its ink (deck.rs fit_faces); a color emoji draws in the face's
+		   color as line art, as in a monochrome font: its dark parts filled,
+		   white out, its outline kept (the glyph itself drawn dark for the
+		   full ink) */
 		&.g {
-			width: auto;
-			height: auto;
+			display: grid;
+			place-items: center;
+			width: 1em;
+			height: 1em;
+			line-height: 1;
+			filter: monochrome(currentColor 1 1px);
+			> span {
+				color: #000;
+			}
 		}
 	}
 	.tx {
@@ -174,10 +197,6 @@ html.lay-studio {
 		align-items: center;
 		flex: none;
 		margin-left: -7px;
-		.tn-alert,
-		.sdot {
-			margin: 0 0 0 7px;
-		}
 	}
 	.hint {
 		display: none;

@@ -9,6 +9,7 @@ use crate::{
 	dnd::DndAction,
 	notify::{Notification, ProgressState},
 	pointer::PointerShape,
+	status::Record,
 	surface::SurfaceId,
 	transfer::TransferRequest,
 };
@@ -49,6 +50,12 @@ pub enum Event {
 	Notification(Notification),
 	/// OSC 99 asked to close the displayed notification with this id.
 	CloseNotification(String),
+	/// What the program says it is doing changed state: the state of
+	/// [`crate::status::Records::current`], which this is a copy of (`None`:
+	/// no record). Program status reports (OSC 7501), `OSC 9;4` standing in
+	/// for them, a shell prompt, the program's exit and a full reset change
+	/// it; [`crate::Screen::status`] has every record.
+	Status(Option<Record>),
 	/// OSC 9;4 (`ConEmu`) reported progress for the taskbar/dock.
 	Progress {
 		/// The new state.

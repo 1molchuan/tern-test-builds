@@ -351,8 +351,8 @@
 	background: var(--t4);
 	.pk-c.working & {
 		background: var(--t3);
-		/* deck.css: the Deck tile's busy dot breathes the same way */
-		animation: tnDkLive 2.2s steps(11) infinite;
+		/* deck.css: an icon's working pip breathes the same way */
+		animation: tnStLive 2.2s steps(11) infinite;
 	}
 	.pk-c.calling & {
 		background: var(--ink-pen);

@@ -967,8 +967,8 @@ mod tests {
 	#[test]
 	fn compile_produces_the_entry_tic_produces() {
 		let blob = compile();
-		assert_eq!(blob.len(), 3721, "the compiled entry has a fixed size");
-		assert_eq!(fnv1a(&blob), 0x1601_9daf_638d_d4bc, "compiled bytes changed");
+		assert_eq!(blob.len(), 3744, "the compiled entry has a fixed size");
+		assert_eq!(fnv1a(&blob), 0xdf79_ccfd_9ce4_82a3, "compiled bytes changed");
 	}
 
 	#[test]
@@ -1011,14 +1011,14 @@ mod tests {
 		let short = |at: usize| u16::from_le_bytes([blob[at], blob[at + 1]]);
 		assert_eq!(short(ext), 4, "four extended booleans");
 		assert_eq!(short(ext + 2), 0, "no extended numbers");
-		assert_eq!(short(ext + 4), 79, "seventy-nine extended strings");
-		assert_eq!(short(ext + 6), 162, "size of the booleans and the offsets");
-		assert_eq!(short(ext + 8), 1099, "size of the extended string table");
+		assert_eq!(short(ext + 4), 80, "eighty extended strings");
+		assert_eq!(short(ext + 6), 164, "size of the booleans and the offsets");
+		assert_eq!(short(ext + 8), 1118, "size of the extended string table");
 		assert_eq!(&blob[ext + 10..ext + 14], &[1, 1, 1, 1], "Su, Tc, XF and fullkbd");
-		let names = &blob[blob.len() - 429..];
+		let names = &blob[blob.len() - 433..];
 		assert!(names.starts_with(b"Su\0Tc\0XF\0fullkbd\0BD\0BE\0Cr\0Cs\0"));
 		assert!(names.ends_with(b"setrgbb\0setrgbf\0smxx\0"));
-		assert_eq!(blob.len() - 1099, 2622, "the extended table starts after the offsets");
+		assert_eq!(blob.len() - 1118, 2626, "the extended table starts after the offsets");
 	}
 
 	#[test]
@@ -1073,8 +1073,17 @@ mod tests {
 		let _ = fs::remove_dir_all(&dir);
 	}
 
+	/// Whether infocmp's `line` names `Pst`, the capability Tern adds to
+	/// kitty's entry: `\tPst=…,` in an entry, `\tPst: …` in a comparison.
+	fn terns_own(line: &str) -> bool {
+		line
+			.trim_start()
+			.strip_prefix("Pst")
+			.is_some_and(|rest| rest.starts_with(['=', ':']))
+	}
+
 	#[test]
-	fn infocmp_reports_no_difference_to_the_reference_entry() {
+	fn infocmp_reports_no_difference_to_the_reference_entry_but_terns_own() {
 		let reference_dir = Path::new("/work/.ref/kitty/terminfo");
 		if Command::new("infocmp").arg("-V").output().is_err() {
 			eprintln!("skipping: infocmp is not on PATH");
@@ -1091,6 +1100,7 @@ mod tests {
 		let read = |database: &Path| {
 			let out = Command::new("infocmp")
 				.arg("-x")
+				.arg("-1")
 				.arg("-A")
 				.arg(database)
 				.arg("xterm-kitty")
@@ -1106,7 +1116,7 @@ mod tests {
 			// The first line names the file the entry was read from.
 			text
 				.lines()
-				.filter(|line| !line.starts_with('#'))
+				.filter(|line| !line.starts_with('#') && !terns_own(line))
 				.collect::<Vec<_>>()
 				.join("\n")
 		};
@@ -1128,7 +1138,7 @@ mod tests {
 		let report = String::from_utf8_lossy(&difference.stdout);
 		let differences: String = report
 			.lines()
-			.filter(|line| line.starts_with('\t') && !line.starts_with("\t#"))
+			.filter(|line| line.starts_with('\t') && !line.starts_with("\t#") && !terns_own(line))
 			.collect::<Vec<_>>()
 			.join("\n");
 		assert!(differences.is_empty(), "infocmp reports differences:\n{report}");

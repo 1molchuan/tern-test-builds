@@ -70,6 +70,7 @@ use crate::{
 	pointer::PointerStack,
 	prompt_bar::RowBar,
 	reflow::{self, Output as _},
+	status::Records,
 	surface::{SurfaceId, Surfaces},
 	transfer::Transfers,
 };
@@ -508,6 +509,8 @@ pub struct Screen {
 	notifications:       Notifications,
 	/// The notification capabilities advertised to programs.
 	notify_support:      NotifySupport,
+	/// What the program says it is doing (OSC 7501).
+	status:              Records,
 	/// OSC 52/5522 clipboard state.
 	clipboard:           Clipboard,
 	/// OSC 22 pointer stacks, main (0) then alternate (1); the protocol
@@ -651,6 +654,7 @@ impl Screen {
 			command_running: false,
 			notifications: Notifications::new(),
 			notify_support: NotifySupport::default(),
+			status: Records::default(),
 			clipboard,
 			pointers: [PointerStack::new(), PointerStack::new()],
 			dnd: Dnd::default(),

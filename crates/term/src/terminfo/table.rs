@@ -2,7 +2,9 @@
 //!
 //! the way the terminfo source spells it, with the slot the capability occupies
 //! in the corresponding standard section of the compiled entry. `index` is
-//! `None` for a capability that only exists in the extended section.
+//! `None` for a capability that only exists in the extended section. Tern adds
+//! one of its own, `Pst`: the program status protocol (OSC 7501) asks
+//! terminals that speak it to advertise it so.
 
 use super::{Cap, Kind};
 
@@ -18,6 +20,8 @@ pub(super) const CAPS: &[Cap] = &[
 	Cap { name: "Ms", kind: Kind::Str, value: r"\E]52;%p1%s;%p2%s\E\\", index: None },
 	Cap { name: "PE", kind: Kind::Str, value: r"\E[201~", index: None },
 	Cap { name: "PS", kind: Kind::Str, value: r"\E[200~", index: None },
+	// Tern's own, not in kitty's entry.
+	Cap { name: "Pst", kind: Kind::Str, value: r"\E]7501;%p1%s\E\\", index: None },
 	Cap { name: "RV", kind: Kind::Str, value: r"\E[>c", index: None },
 	Cap { name: "Se", kind: Kind::Str, value: r"\E[0\sq", index: None },
 	Cap {

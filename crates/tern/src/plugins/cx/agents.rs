@@ -8,7 +8,7 @@ use mlua::{Table, UserData, UserDataMethods, Value};
 use serde_json::{Value as Json, json};
 use stencil_plugins::api::json as wire;
 use stencil_term::{
-	ProgressState,
+	status::State,
 	surface::{Document, Kind, Node, Surface},
 };
 
@@ -244,9 +244,7 @@ fn state(pane: &Pane) -> &'static str {
 		return "exited";
 	}
 	if pane.agent_error.is_some()
-		|| pane
-			.progress
-			.is_some_and(|(state, _)| state == ProgressState::Paused)
+		|| pane.state() == Some(State::Blocked)
 		|| chat(pane).is_some_and(|surface| {
 			let doc = surface.doc();
 			find(doc, doc.root(), &|node| {
@@ -259,7 +257,7 @@ fn state(pane: &Pane) -> &'static str {
 	}
 	if pane.agent_prompt.is_some()
 		|| pane.agent_pending
-		|| pane.progress.is_some()
+		|| pane.working()
 		|| (!pane.reports
 			&& chat(pane).is_none()
 			&& pane.command.as_deref().is_some_and(|command| {
@@ -1016,7 +1014,7 @@ mod tests {
 	}
 
 	#[test]
-	fn agents_wait_observes_progress_input_timeout_and_exit() {
+	fn agents_wait_observes_status_input_timeout_and_exit() {
 		use stencil_plugins::vm::{Awaitable, Context, Owner, Profile, Setup, Vm};
 
 		struct Dir(PathBuf);
@@ -1049,14 +1047,13 @@ mod tests {
 		let data = wait_idle(vm.lua(), &mut app, pane, 30_000).expect("wait");
 		let id = data.borrow::<Awaitable>().expect("awaitable").id;
 		assert!(vm.outcome(id).is_none(), "submitted input is not idle");
-		let block = app.session.pane_mut(pane).expect("agent");
-		block.agent_pending = false;
-		block.progress = Some((ProgressState::Paused, 0));
+		app.session.pane_mut(pane).expect("agent").agent_pending = false;
+		feed(&mut app.session, pane, b"\x1b]7501;state=blocked:kind=question\x07");
 		crate::plugins::pending::poll(&mut app);
 		assert!(vm.outcome(id).is_none(), "waiting for user input is not idle");
-		app.session.pane_mut(pane).expect("agent").progress = None;
+		feed(&mut app.session, pane, b"\x1b]7501;state=idle\x07");
 		crate::plugins::pending::poll(&mut app);
-		assert!(vm.outcome(id).is_none(), "old progress must not return the previous reply");
+		assert!(vm.outcome(id).is_none(), "an old reply is not the answer");
 		let surface = app
 			.session
 			.pane(pane)
@@ -1102,20 +1099,25 @@ mod tests {
 	}
 
 	#[test]
-	fn agents_progress_distinguishes_waiting_work_and_exit() {
+	fn agents_status_distinguishes_waiting_work_and_exit() {
 		let mut session = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
 		let id = session.new_agent(PathBuf::from("/tmp"), String::from("omp"), None);
-		let pane = session.pane_mut(id).expect("agent");
-		assert_eq!(state(pane), "idle");
-		pane.agent_pending = true;
-		assert_eq!(state(pane), "working");
-		pane.agent_pending = false;
-		pane.progress = Some((ProgressState::Indeterminate, 0));
-		assert_eq!(state(pane), "working");
-		pane.progress = Some((ProgressState::Paused, 0));
-		assert_eq!(state(pane), "waiting_input");
-		pane.exited = Some(0);
-		assert_eq!(state(pane), "exited");
+		fixture(&mut session, id);
+		let said = |session: &mut Session, report: &[u8]| {
+			feed(session, id, report);
+			state(session.pane(id).expect("agent"))
+		};
+		assert_eq!(said(&mut session, b""), "idle");
+		session.pane_mut(id).expect("agent").agent_pending = true;
+		assert_eq!(said(&mut session, b""), "working");
+		session.pane_mut(id).expect("agent").agent_pending = false;
+		assert_eq!(said(&mut session, b"\x1b]7501;state=working:app=omp\x07"), "working");
+		assert_eq!(said(&mut session, b"\x1b]7501;state=blocked:app=omp\x07"), "waiting_input");
+		assert_eq!(said(&mut session, b"\x1b]7501;state=done:app=omp\x07"), "idle");
+		// Without reports of its own, paused progress stands in for waiting.
+		assert_eq!(said(&mut session, b"\x1bc\x1b]9;4;4\x07"), "waiting_input");
+		session.pane_mut(id).expect("agent").exited = Some(0);
+		assert_eq!(said(&mut session, b""), "exited");
 	}
 
 	#[test]

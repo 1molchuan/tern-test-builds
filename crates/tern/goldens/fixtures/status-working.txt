@@ -1,0 +1,1 @@
+\e]2; NAPI: Recover omp-post-napi rewrite\a\e]7501;state=working:app=omp\a\e[2mReading\e[0m crates/napi/src/lib.rs\e[?25h

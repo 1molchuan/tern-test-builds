@@ -573,9 +573,10 @@ html.csd-tl body {
 
 /* tab color labels (session.rs TabColor, picked in the tab menu,
    menus.rs): data-tc on a tab (tabbar.rs color) or a swatch sets --tc; a
-   labeled tab shows a dot before its title, and where the active tab is a
-   floating fill (float, tiles, studio) the fill takes the color. Rail's
-   active tab is joined to the terminal, so it keeps its fill. */
+   labeled tab ends its row with a dot (Mission Control's tabs lead their
+   caption with it), and where the active tab is a floating fill (float,
+   tiles, studio) the fill takes the color. Rail's active tab is joined to
+   the terminal, so it keeps its fill. */
 [data-tc='red'] {
 	--tc: light-dark(#ff3b30, #ff453a);
 }

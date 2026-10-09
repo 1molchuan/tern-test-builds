@@ -12,8 +12,16 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Program status (OSC 7501)**: programs that report what they're doing — omp, and any other tool that speaks the protocol, locally or over SSH — show it on their pane's icon, and the inbox and banners say when one waits on you (with its question), finished or failed
+
 ### Changed
 
+- Each pane's icon in a tab now shows its own state, so a split tab shows every pane at a glance: in Float and Tiles the icon takes the state's color (working, waiting on you, finished, failed, rang the bell), elsewhere a dot on its corner; the check and the working dot at the end of the tab are gone
+- Float and Tiles tabs show every pane's icon before the title, the focused pane's included, as monochrome symbols of one size (color emoji and Nerd Fonts icons too)
+- Tab color labels sit at the end of the tab instead of before the title
+- A command that doesn't report its status no longer shows as working just because it's running
 - Dragging the divider between panes keeps up with the pointer instead of stuttering, most of all beside long omp transcripts
 
 ### Fixed

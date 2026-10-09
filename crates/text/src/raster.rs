@@ -135,6 +135,14 @@ pub struct GlyphBitmap {
 	pub color:  bool,
 }
 
+/// The size glyphs are drawn at to measure their ink ([`FontSystem::ink`]):
+/// a 64th of an em is the precision.
+const INK_PX: f32 = 64.0;
+
+/// Coverage below this (of 255) is no ink: an emoji's faint halo or a
+/// rasterizer's stray edge pixel.
+const INK_ALPHA: u8 = 12;
+
 impl FontSystem {
 	/// Rasterizes the glyph identified by `key` with the platform backend;
 	/// `None` when the key is unknown or rasterization fails.
@@ -150,6 +158,49 @@ impl FontSystem {
 			key.mask(),
 		)
 	}
+
+	/// Where glyph `glyph` of font instance `font` (a [`crate::GlyphRun`]'s
+	/// `font`) puts ink, in ems from its pen origin on the baseline:
+	/// `[x, y, width, height]`, y down. Measured on the drawn glyph, color
+	/// bitmaps included, so an emoji's transparent margin is no ink; `None`
+	/// for a glyph without ink. Cached per glyph.
+	pub fn ink(&mut self, font: u32, glyph: u16) -> Option<[f32; 4]> {
+		if let Some(&ink) = self.inks.get(&(font, glyph)) {
+			return ink;
+		}
+		let sized = self.sized_font(font, INK_PX);
+		let key = GlyphKey::new(sized, glyph, 0, GlyphMask::Antialiased);
+		let ink = self.rasterize(key).and_then(|bitmap| {
+			let [x, y, w, h] = ink_box(&bitmap)?;
+			let (left, top) = (bitmap.left as f32, bitmap.top as f32);
+			Some([(left + x) / INK_PX, (y - top) / INK_PX, w / INK_PX, h / INK_PX])
+		});
+		self.inks.insert((font, glyph), ink);
+		ink
+	}
+}
+
+/// The box around `bitmap`'s inked pixels (coverage from [`INK_ALPHA`] on),
+/// in px from its top left, or `None` without any.
+fn ink_box(bitmap: &GlyphBitmap) -> Option<[f32; 4]> {
+	let (w, h) = (bitmap.width as usize, bitmap.height as usize);
+	let stride = if bitmap.color { 4 } else { 1 };
+	let alpha = |x: usize, y: usize| {
+		let at = (y * w + x) * stride + stride - 1;
+		bitmap.data.get(at).copied().unwrap_or(0)
+	};
+	let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+	for y in 0..h {
+		for x in 0..w {
+			if alpha(x, y) >= INK_ALPHA {
+				x0 = x0.min(x);
+				y0 = y0.min(y);
+				x1 = x1.max(x + 1);
+				y1 = y1.max(y + 1);
+			}
+		}
+	}
+	(x1 > x0 && y1 > y0).then(|| [x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32])
 }
 
 /// The transfer curve Skia's mask gamma assumes for the device

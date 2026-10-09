@@ -100,15 +100,16 @@ impl Row {
 	}
 
 	/// The line beside the label: the detail, else what happened in words
-	/// (a detail that would only repeat the label, as an agent's finished
-	/// turn and a bell record the pane's label); and whether it is a
-	/// machine string (a command, a title) set in mono rather than prose (a
-	/// phrase, a program's message).
+	/// (a detail that would only repeat the label, as a program that said
+	/// it finished without a message and a bell record the pane's label);
+	/// and whether it is a machine string (a command, a title) set in mono
+	/// rather than prose (a phrase, a program's message).
 	pub(super) fn line(&self) -> (String, bool) {
 		if self.detail.is_empty() || self.detail == self.label {
 			(phrase(self.alert), false)
 		} else {
-			(self.detail.clone(), self.alert != Alert::Waiting)
+			let said = matches!(self.alert, Alert::Waiting | Alert::Finished | Alert::Failed);
+			(self.detail.clone(), !said)
 		}
 	}
 }
@@ -415,7 +416,8 @@ pub(super) fn phrase(alert: Alert) -> String {
 		Alert::Done(status) => format!("Failed with {status}"),
 		Alert::Exited(status) => format!("Exited with {status}"),
 		Alert::Waiting => String::from("Waiting for you"),
-		Alert::AgentDone => String::from("Finished its turn"),
+		Alert::Finished => String::from("Finished"),
+		Alert::Failed => String::from("Failed"),
 	}
 }
 
@@ -427,7 +429,8 @@ pub(super) const fn look(alert: Alert) -> (Icon, &'static str) {
 		Alert::Done(_) => (Icon::Warn, "failed"),
 		Alert::Exited(_) => (Icon::Stop, "failed"),
 		Alert::Waiting => (Icon::Message, "waiting"),
-		Alert::AgentDone => (Icon::Check, "done"),
+		Alert::Finished => (Icon::Check, "done"),
+		Alert::Failed => (Icon::Warn, "failed"),
 	}
 }
 
@@ -719,9 +722,14 @@ pub enum Seed {
 	/// Records the focused pane waiting for you, with its message.
 	#[op("alert waiting {message}")]
 	Waiting(String),
-	/// Records the focused pane's agent finishing its turn.
-	#[op("alert agent-done")]
-	AgentDone,
+	/// Records the focused pane's program saying it finished, with its
+	/// message (none: the pane's label).
+	#[op("alert finished [{message}]")]
+	Finished(Option<String>),
+	/// Records the focused pane's program saying it failed, with its message
+	/// (none: the pane's label).
+	#[op("alert failed [{message}]")]
+	Failed(Option<String>),
 }
 
 impl Seed {
@@ -745,7 +753,10 @@ impl Seed {
 				(Alert::Exited(*status), exited_detail(*status, &s.place(pane).label))
 			},
 			Self::Waiting(message) => (Alert::Waiting, message.clone()),
-			Self::AgentDone => (Alert::AgentDone, pane.label()),
+			Self::Finished(message) => {
+				(Alert::Finished, message.clone().unwrap_or_else(|| pane.label()))
+			},
+			Self::Failed(message) => (Alert::Failed, message.clone().unwrap_or_else(|| pane.label())),
 		};
 		let id = pane.id;
 		s.record(id, alert, detail);
@@ -806,7 +817,8 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				Alert::Done(status) => ("done", Some(status)),
 				Alert::Exited(status) => ("exited", Some(status)),
 				Alert::Waiting => ("waiting", None),
-				Alert::AgentDone => ("agent-done", None),
+				Alert::Finished => ("finished", None),
+				Alert::Failed => ("failed", None),
 			};
 			serde_json::json!({
 				"seq": e.seq,

@@ -18,6 +18,7 @@ use crate::{
 	notify::{NotifyAction, ProgressState},
 	parser::Osc,
 	pointer::{PointerDefaults, PointerShape},
+	status::{self, Records},
 	transfer::TransferAction,
 };
 
@@ -79,6 +80,8 @@ impl Screen {
 			Some(72) => self.dnd(osc),
 			// OSC 133: shell integration marks.
 			Some(133) => self.shell_mark(payload),
+			// OSC 7501: what the program is doing.
+			Some(7501) => self.program_status(payload, osc.data.len(), bell),
 			// OSC 5113: file transfers.
 			Some(5113) => self.transfer(payload),
 			// systemd's OSC 3008 context protocol: ignored, as in kitty.
@@ -177,6 +180,49 @@ impl Screen {
 		self.notifications.progress()
 	}
 
+	/// What the program says it is doing (OSC 7501, `OSC 9;4` standing in
+	/// until it reports): every record, until a shell prompt or its exit
+	/// drops all but the `done` and `error` ones, or a full reset drops
+	/// them all. Snapshots keep them.
+	#[must_use]
+	pub const fn status(&self) -> &Records {
+		&self.status
+	}
+
+	/// The process attached to the terminal exited: its records go, but for
+	/// `done` and `error` ones, which wait to be seen (see
+	/// [`crate::status`]).
+	pub fn program_exited(&mut self) {
+		self.change_status(Records::exited);
+	}
+
+	/// Runs `change` on the status records and reports the current record
+	/// when its state changed ([`Event::Status`]).
+	pub(super) fn change_status(&mut self, change: impl FnOnce(&mut Records)) {
+		let was = self.status.current().map(|r| r.state);
+		change(&mut self.status);
+		let now = self.status.current();
+		if now.map(|r| r.state) != was {
+			self.events.push(Event::Status(now.cloned()));
+		}
+	}
+
+	/// OSC 7501: a program status report, or the feature query (`?`), which
+	/// gets the same body back. `len` is the OSC's payload length: a report
+	/// whose whole sequence is past the protocol's limit is discarded.
+	fn program_status(&mut self, body: &[u8], len: usize, bell: bool) {
+		let whole = b"\x1b]".len() + len + if bell { 1 } else { 2 };
+		if whole > status::MAX_SEQUENCE {
+			tracing::debug!(bytes = whole, "program status report too long");
+			return;
+		}
+		if body == b"?" {
+			self.push_reply(bell, b"7501;?");
+			return;
+		}
+		self.change_status(|records| records.report(body));
+	}
+
 	/// The mouse pointer shape in effect on the active screen: the top of its
 	/// is grabbed or a hyperlink is hovered).
 	#[must_use]
@@ -229,6 +275,7 @@ impl Screen {
 				NotifyAction::Reply(bytes) => self.push_reply(bell, &bytes),
 				NotifyAction::Progress { state, percent } => {
 					self.events.push(Event::Progress { state, percent });
+					self.change_status(|records| records.progress(state, percent));
 				},
 			}
 		}
@@ -397,6 +444,8 @@ impl Screen {
 					self.lens_finish(0);
 					// The previous command's output ended here.
 					self.finish_command(0);
+					// The program that reported is gone.
+					self.change_status(Records::prompt);
 					// The shell prints a prompt, so a surface's program is
 					// gone; giving its anchor back can move the cursor too.
 					self.discard_surfaces();
@@ -461,6 +510,7 @@ impl Screen {
 		self.last_exit_status = exit_status;
 		// A program that died mid-work leaves its report up.
 		self.notifications.set_progress(ProgressState::Unset, 0);
+		self.change_status(|records| records.progress(ProgressState::Unset, 0));
 		tracing::debug!(status = exit_status, "shell command finished");
 		self.events.push(Event::CommandFinished { exit_status });
 	}
@@ -788,6 +838,7 @@ mod tests {
 		events::Event,
 		notify::ProgressState,
 		pointer::PointerShape,
+		status::State,
 	};
 
 	/// Feeds `bytes` and returns the replies they produced.
@@ -1091,6 +1142,62 @@ mod tests {
 		assert_eq!(screen.pointer_shape(), PointerShape::Wait);
 	}
 
+	/// The states of the [`Event::Status`] events `screen` queued.
+	fn statuses(screen: &mut Screen) -> Vec<Option<State>> {
+		screen
+			.take_events()
+			.into_iter()
+			.filter_map(|e| match e {
+				Event::Status(record) => Some(record.map(|r| r.state)),
+				_ => None,
+			})
+			.collect()
+	}
+
+	#[test]
+	fn program_status_is_queried_reported_and_outlived() {
+		let mut screen = Screen::new(10, 2);
+		// The query gets its body back, terminated like the request.
+		assert_eq!(osc(&mut screen, "\x1b]7501;?\x1b\\"), b"\x1b]7501;?\x1b\\");
+		assert_eq!(osc(&mut screen, "\x1b]7501;?\x07"), b"\x1b]7501;?\x07");
+		assert!(screen.take_events().is_empty());
+		// Each change of the current state is an event; a repeat is not.
+		osc(&mut screen, "\x1b]7501;state=working:app=omp\x07");
+		osc(&mut screen, "\x1b]7501;state=working:app=omp\x07");
+		osc(&mut screen, "\x1b]7501;state=blocked:kind=question:app=omp:msg=T2s/\x07");
+		assert_eq!(statuses(&mut screen), [Some(State::Working), Some(State::Blocked)]);
+		assert_eq!(screen.status().current().and_then(|r| r.msg.as_deref()), Some("Ok?"));
+		// A new prompt drops what was under way; `done` waits to be seen.
+		osc(&mut screen, "\x1b]7501;state=done:id=sub\x07\x1b]133;A\x07");
+		assert_eq!(statuses(&mut screen), [Some(State::Done)]);
+		osc(&mut screen, "\x1b]7501;state=working\x07");
+		screen.program_exited();
+		assert_eq!(statuses(&mut screen), [Some(State::Working), Some(State::Done)]);
+		// A full reset drops everything.
+		osc(&mut screen, "\x1bc");
+		assert_eq!(statuses(&mut screen), [None]);
+		// A sequence past 4096 bytes is discarded whole.
+		let long = format!("\x1b]7501;state=done:x={}\x1b\\", "a".repeat(4096 - 21));
+		assert_eq!(long.len(), 4097);
+		osc(&mut screen, &long);
+		assert!(screen.status().is_empty());
+		osc(&mut screen, &long.replacen("x=a", "x=", 1));
+		assert_eq!(statuses(&mut screen), [Some(State::Done)]);
+	}
+
+	#[test]
+	fn progress_stands_in_for_status_until_its_command_ends() {
+		let mut screen = Screen::new(10, 2);
+		osc(&mut screen, "\x1b]133;C\x07\x1b]9;4;3\x07");
+		assert_eq!(statuses(&mut screen), [Some(State::Working)]);
+		// The command ends with its progress up: the status goes with it.
+		osc(&mut screen, "\x1b]133;D;1\x07");
+		assert_eq!(statuses(&mut screen), [None]);
+		// A program reporting for itself is not overruled by its progress.
+		osc(&mut screen, "\x1b]133;C\x07\x1b]7501;state=idle\x07\x1b]9;4;3\x07");
+		assert_eq!(statuses(&mut screen), [Some(State::Idle)]);
+	}
+
 	#[test]
 	fn notifications_arrive_as_events() {
 		let mut screen = Screen::new(10, 2);
@@ -1100,12 +1207,12 @@ mod tests {
 			panic!("expected one notification, got {events:?}");
 		};
 		assert_eq!((notification.title.as_str(), notification.body.as_str()), ("hello", ""));
-		// ConEmu progress.
+		// ConEmu progress (the status it stands in for follows it).
 		osc(&mut screen, "\x1b]9;4;1;50\x07");
-		assert_eq!(screen.take_events(), vec![Event::Progress {
-			state:   ProgressState::Set,
-			percent: 50,
-		}]);
+		assert_eq!(
+			screen.take_events().first(),
+			Some(&Event::Progress { state: ProgressState::Set, percent: 50 })
+		);
 		// OSC 777 (rxvt-unicode).
 		osc(&mut screen, "\x1b]777;notify;title;body\x07");
 		let shown = screen.take_events();

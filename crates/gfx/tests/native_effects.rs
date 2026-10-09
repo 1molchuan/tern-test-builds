@@ -628,6 +628,50 @@ fn luminance_mask_preserves_translucent_coverage_and_group_opacity() {
 }
 
 #[test]
+fn monochrome_inks_dark_parts_knocks_out_light_ones_and_keeps_edge_weight() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let ink = Rgba::new(0.0, 1.0, 0.0, 1.0);
+	let mut make = |knockout, stroke| {
+		let mut scene = Scene::new();
+		let mut layer = Layer::new(Rect::new(0.0, 0.0, 96.0, 64.0));
+		layer
+			.filters
+			.push(Filter::Monochrome { ink, knockout, stroke });
+		scene.push_layer(layer);
+		let fills = [
+			Rgba::BLACK,
+			Rgba::WHITE,
+			Rgba::new(0.5, 0.5, 0.5, 1.0),
+			// An antialiased edge of a dark shape.
+			Rgba::new(0.0, 0.0, 0.0, 0.5),
+		];
+		for (i, color) in fills.into_iter().enumerate() {
+			let x = 8.0 + 20.0 * i as f32;
+			scene.fill(Rect::new(x, 8.0, 16.0, 48.0), Radii::ZERO, &Paint::Solid(color));
+		}
+		scene.pop_layer();
+		draw(&gpu, &mut renderer, &scene)
+	};
+	let image = make(1.0, 0.0);
+	let dark = image.pixel(16, 32).0;
+	assert_eq!((dark[0], dark[1], dark[3]), (0, 255, 255), "dark parts take the ink");
+	assert_eq!(image.pixel(36, 32).0[3], 0, "white drops out");
+	near(image.pixel(56, 32).0[3], 128);
+	near(image.pixel(76, 32).0[3], 128);
+	// A partial knockout keeps light parts' share; edges keep their weight.
+	let image = make(0.6, 0.0);
+	near(image.pixel(36, 32).0[3], 102);
+	near(image.pixel(56, 32).0[3], 179);
+	near(image.pixel(76, 32).0[3], 128);
+	// A stroke keeps the silhouette's edge in full ink, a white shape's too.
+	let image = make(1.0, 2.0);
+	assert_eq!(image.pixel(28, 32).0[3], 255, "the white shape's left edge");
+	assert_eq!(image.pixel(36, 32).0[3], 0, "its middle drops out");
+	assert_eq!(image.pixel(36, 8).0[3], 255, "its top edge");
+}
+
+#[test]
 fn scene_image_revisions_track_only_sampled_resources() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);

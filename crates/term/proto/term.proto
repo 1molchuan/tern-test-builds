@@ -230,6 +230,15 @@ message Screen {
   ProgressState progress = 36;
   // Its percent, 0-100.
   uint32 progress_percent = 37;
+  // The program status records (OSC 7501, `Screen::status`) as the reports
+  // that set them again, least recently updated first: a `done` record
+  // waits for a window attaching after the program reported it.
+  repeated string status = 38;
+  // The program reported with OSC 7501 since the last shell prompt or full
+  // reset (`OSC 9;4` no longer stands in for it).
+  bool status_reported = 39;
+  // The root record is `OSC 9;4` progress standing in.
+  bool status_mapped = 40;
 }
 
 // Where the shell's input line starts: rows below the prompt's first row

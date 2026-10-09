@@ -62,6 +62,8 @@ pub mod fmode {
 	pub const LUMINANCE_TO_ALPHA: u32 = 15;
 	/// One direction of the outline's separable max filter on alpha.
 	pub const DILATE: u32 = 16;
+	/// One ink, light parts knocked out ([`crate::Filter::Monochrome`]).
+	pub const MONOCHROME: u32 = 17;
 }
 
 /// Per-pass uniforms for the primitive and composite pipelines (256-byte

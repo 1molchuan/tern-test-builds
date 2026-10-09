@@ -455,6 +455,33 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 			let s = textureLoad(aux, q, 0);
 			return s + fp.v[1] * m * (1.0 - s.a);
 		}
+		// MONOCHROME: v0 = the ink (premultiplied), v1.x = knockout, v2.xy =
+		// used extent, n = stroke in device px. Coverage is alpha less
+		// knockout times the (unpremultiplied) luminance, so antialiased edges
+		// keep their weight, dark parts take the full ink and light ones lose
+		// that share of it; within n px of the silhouette's edge (alpha above
+		// its neighborhood's least) the ink stays full.
+		case 17u: {
+			let s = textureLoad(src, q, 0);
+			let light = select(0.0, dot(s.rgb, vec3f(0.2126, 0.7152, 0.0722)) / s.a, s.a > 0.0);
+			var cover = s.a * (1.0 - fp.v[1].x * clamp(light, 0.0, 1.0));
+			if fp.n > 0 {
+				let ext = vec2i(fp.v[2].xy);
+				var least = s.a;
+				for (var dy = -fp.n; dy <= fp.n; dy++) {
+					for (var dx = -fp.n; dx <= fp.n; dx++) {
+						let p = q + vec2i(dx, dy);
+						var a = 0.0;
+						if all(p >= vec2i(0)) && all(p < ext) {
+							a = textureLoad(src, p, 0).a;
+						}
+						least = min(least, a);
+					}
+				}
+				cover = max(cover, s.a - least);
+			}
+			return fp.v[0] * cover;
+		}
 		default: {}
 	}
 	return vec4f(0.0);

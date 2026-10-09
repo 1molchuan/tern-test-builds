@@ -1,8 +1,8 @@
-# Agent done: an agent's turn ends while focus is in the shell beside it. Its edge closes like an
-# activity ring in --ok, holds and breathes out; its tab's check buds out of the live dot's place,
-# ticks on and stays until the pane is seen. Under the glow (Carly's prompt) the ring takes over
-# from it once focus leaves; a turn ending in the focused pane only fades its glow. Reduced motion
-# leaves only the check.
+# Agent done: an agent says its turn is done (OSC 7501) while focus is in the shell beside it. Its
+# edge closes like an activity ring in --ok, holds and breathes out; its icon in the tab trades the
+# working pip for an --ok one that stays until the pane is seen. Under the glow (Carly's prompt) the
+# ring takes over from it once focus leaves; a turn ending in the focused pane only fades its glow.
+# Reduced motion leaves only the pip.
 ready
 split right
 feed "goldens/fixtures/prompt-native.txt"

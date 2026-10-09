@@ -206,6 +206,7 @@ const fn filter_identity(f: &FilterFn) -> Option<FilterFn> {
 		| FilterFn::AnalyticLens { .. }
 		| FilterFn::Ripple { .. }
 		| FilterFn::ColorMatrix(_)
+		| FilterFn::Monochrome { .. }
 		| FilterFn::VariableBlur { .. }
 		| FilterFn::SnapshotWarp { .. }
 		| FilterFn::Dissolve { .. } => return None,

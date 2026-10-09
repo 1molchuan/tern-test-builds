@@ -2,11 +2,12 @@
 //! [`Layout`]).
 //!
 //! [`tab_rows`] is what a tab shows anywhere (the sidebar's rows too):
-//! its Deck icon (`deck`; where tabs are text alone, its other blocks'
-//! icons before the title instead), color label ([`color`]), title, the
-//! focused leaf's directory, pane
-//! count, an unseen alert or a live dot, else the tab's shortcut
-//! ([`meta`]); while ⌥ alone is held, its number instead, the digit ⌥N
+//! its Deck icon (`deck`; where tabs are text alone, one flat icon per
+//! block before the title instead, the focused leaf's last), each icon
+//! wearing its own pane's state ([`deck::Mark`]), title, the focused leaf's
+//! directory, pane count, then the tab's shortcut where a layout shows it
+//! and its color label ([`meta`], [`color`]); while ⌥ alone is held, its
+//! number instead, the digit ⌥N
 //! picks it by ([`number`], [`show_numbers`]); its tooltip lists the blocks
 //! the title leaves out by their labels ([`tooltip`]). One `#tabbar` serves
 //! every layout (`vtabs` has the orientation rule; rail with vertical tabs
@@ -66,7 +67,7 @@ use super::{
 	tabdrag::{self, List},
 };
 use crate::{
-	session::{Alert, Session, TabColor, duration, place::Place},
+	session::{Session, TabColor, duration, place::Place},
 	settings::Layout,
 };
 
@@ -105,37 +106,31 @@ const SWAP_IN_MS: f64 = 160.0;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabRow {
 	/// Its tab's id (stable across closes and moves, unlike `index`).
-	pub id:     u64,
+	pub id:    u64,
 	/// Its index into [`Session::tabs`] (what selecting it passes).
-	pub index:  usize,
-	/// Title.
-	pub title:  String,
+	pub index: usize,
+	/// Title, without the session icon its focused leaf's icon wears
+	/// ([`Deck::beside`]).
+	pub title: String,
 	/// Its color label.
-	pub color:  Option<TabColor>,
+	pub color: Option<TabColor>,
 	/// The focused leaf's directory, and the pane count when split.
-	pub sub:    String,
+	pub sub:   String,
 	/// Pane count.
-	pub panes:  usize,
+	pub panes: usize,
 	/// Active.
-	pub on:     bool,
-	/// One of its panes is [busy](crate::session::Pane::busy).
-	pub busy:   bool,
-	/// An unseen alert.
-	pub alert:  Option<Alert>,
-	/// The alert's inbox entry number ([`Session::tab_alert_seq`]): a newer
-	/// one mounts the mark again, arriving ([`arrive`]).
-	pub seq:    Option<u64>,
+	pub on:    bool,
 	/// Its Deck icon.
-	pub deck:   Deck,
+	pub deck:  Deck,
 	/// The labels of the blocks its title leaves out
 	/// ([`Session::tab_rest`]): its tooltip's lines ([`tooltip`]).
-	pub rest:   Vec<String>,
-	/// Where tabs are text alone ([`Layout::tab_icons`]): its other blocks
-	/// (leaves and `PiPs`, in reading order), whose icons lead the title
-	/// the focused leaf's own icon starts.
-	pub others: Vec<Card>,
+	pub rest:  Vec<String>,
+	/// Where tabs are text alone ([`Layout::tab_icons`]): its blocks
+	/// (leaves and `PiPs`) whose icons lead the title, the others in
+	/// reading order, then the focused leaf the title names.
+	pub faces: Vec<Card>,
 	/// How often another client changed it (each change flashes it).
-	pub peer:   u32,
+	pub peer:  u32,
 }
 
 /// What the status line shows about the focused pane.
@@ -170,10 +165,10 @@ struct Item {
 	nm:   NodeId,
 	/// `.sub`, the second line.
 	sub:  NodeId,
-	/// `.mk`, the alert, live dot or shortcut.
+	/// `.mk`, the shortcut and the color label.
 	mk:   NodeId,
-	/// `.ot`, the other blocks' icons ([`TabRow::others`]).
-	ot:   NodeId,
+	/// `.fc`, the blocks' icons ([`TabRow::faces`]).
+	fc:   NodeId,
 	/// Its Deck icon.
 	dk:   Option<NodeId>,
 }
@@ -232,9 +227,6 @@ pub struct Tabbar {
 	over:   bool,
 	/// The tabs show their numbers ([`show_numbers`]).
 	nums:   bool,
-	/// Inbox entries numbered below it have had their tab marks shown;
-	/// newer ones arrive with motion ([`arrive`], [`marks_shown`]).
-	marked: u64,
 }
 
 /// The current space's tabs' rows, in tab order; a plugin's
@@ -259,13 +251,13 @@ pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
 				}
 			});
 			let deck = Deck::of(s, t);
-			let icons = s.settings.layout.tab_icons();
-			let others = if icons {
+			let faces = if s.settings.layout.tab_icons() {
 				Vec::new()
 			} else {
 				t.blocks()
 					.into_iter()
 					.filter(|&id| id != lead)
+					.chain([lead])
 					.filter_map(|id| s.pane(id))
 					.map(Card::of)
 					.collect()
@@ -273,8 +265,7 @@ pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
 			TabRow {
 				id: t.id,
 				index: i,
-				// A text-only tab keeps the session icon its hidden deck wears.
-				title: if icons { deck.beside(title) } else { title },
+				title: deck.beside(title),
 				color: t.color,
 				sub: if panes > 1 {
 					format!("{cwd} · {panes} panes")
@@ -283,12 +274,9 @@ pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
 				},
 				panes,
 				on: i == s.active,
-				busy: s.tab_busy(t),
-				alert: s.tab_alert(t),
-				seq: s.tab_alert_seq(t),
 				deck,
 				rest: s.tab_rest(t),
-				others,
+				faces,
 				peer: s.peer_changes(t.id),
 			}
 		})
@@ -375,80 +363,24 @@ pub const fn bar(app: &Tern) -> NodeId {
 	app.tabbar.bar
 }
 
-/// The inbox entry number below which the tab lists have shown every
-/// alert's mark ([`arrive`]).
-pub const fn marked(app: &Tern) -> u64 {
-	app.tabbar.marked
-}
-
-/// Notes every alert so far as shown in the tab lists, once a render has
-/// mounted their marks: later renders show them at rest.
-pub const fn marks_shown(app: &mut Tern) {
-	app.tabbar.marked = app.session.inbox.next();
-}
-
-/// Lets the alert mark [`meta`] put in `host` arrive with motion.
-///
-/// The motion is `.arrive` (shell.css), when its inbox entry `seq` is newer
-/// than the marks the tab lists showed before ([`marked`]): once, so a list
-/// that mounts its rows again later shows it at rest.
-pub fn arrive(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, seq: Option<u64>, marked: u64) {
-	if seq.is_some_and(|seq| seq >= marked)
-		&& let Some(&mark) = ui.children(host).first()
-	{
-		ui.add_class(mark, "arrive");
-	}
-}
-
-/// Fills a tab's trailing meta: its alert, a live dot, else `hint`.
+/// Fills a tab's trailing meta with its shortcut `hint`. The states of its
+/// panes are on their icons ([`deck::Mark`]); its color label's dot ends
+/// the row, after the meta ([`color`]).
 ///
 /// `host` shows the hint as `.keys`: the side lists (`tabs.css`,
 /// `layouts.css` rail) show it only while it fits beside the title, which
 /// never gives way to it.
-pub fn meta(
-	ui: &mut stencil_ui::Ui<Tern>,
-	host: NodeId,
-	alert: Option<Alert>,
-	busy: bool,
-	hint: &str,
-) {
+pub fn meta(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, hint: &str) {
 	ui.clear_children(host);
-	ui.toggle_class(host, "keys", alert.is_none() && !busy && !hint.is_empty());
-	match alert {
-		Some(Alert::Bell) => {
-			ui!(ui, host => <span class="tn-alert bell" title="Rang the bell"/>);
-		},
-		Some(Alert::Done(0)) => {
-			ui!(ui, host => <span class="tn-alert done" title="Command finished"/>);
-		},
-		Some(Alert::Done(status)) => {
-			let title = format!("Command failed with {status}");
-			ui!(ui, host => <span class="tn-alert failed" title={title}/>);
-		},
-		Some(Alert::Exited(status)) => {
-			let title = format!("Exited with {status}");
-			ui!(ui, host => <span class="tn-alert failed" title={title}/>);
-		},
-		Some(Alert::Waiting) => {
-			ui!(ui, host => <span class="tn-alert waiting" title="Waiting for you"/>);
-		},
-		Some(Alert::AgentDone) => {
-			ui!(ui, host => <span class="tn-alert agent-done" title="Agent finished"><i:check/></span>);
-		},
-		None if busy => {
-			StatusDot::new(DotState::Live)
-				.title("Running")
-				.mount(ui, host);
-		},
-		None => {
-			ui!(ui, host => <span class="hint">{hint.to_owned()}</span>);
-		},
+	ui.toggle_class(host, "keys", !hint.is_empty());
+	if !hint.is_empty() {
+		ui!(ui, host => <span class="hint">{hint.to_owned()}</span>);
 	}
 }
 
-/// Labels tab node `root` with `color` (`data-tc`, which tints its `.tn-tc`
-/// dot and, where the active tab is a floating fill, the fill), or clears
-/// it.
+/// Labels tab node `root` with `color` (`data-tc`, which tints the `.tn-tc`
+/// dot ending its row and, where the active tab is a floating fill, the
+/// fill), or clears it.
 pub fn color(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, color: Option<TabColor>) {
 	match color {
 		Some(c) => ui.set_attr(root, "data-tc", c.key()),
@@ -616,8 +548,6 @@ pub fn mount(app: &mut Tern) {
 		lines: s.lines,
 		size: s.size,
 		plugin: s.plugin,
-		// Alerts already there when the window opens show at rest.
-		marked: app.session.inbox.next(),
 		..Tabbar::default()
 	};
 	super::inbox::badge(app, r.inner, None);
@@ -701,6 +631,7 @@ pub fn sync(app: &mut Tern) {
 		sync_tabs(app, &rows, before.as_deref());
 		app.tabbar.shown = Some(rows);
 	}
+	fit_faces(app);
 	sync_line(app);
 }
 
@@ -905,7 +836,7 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 		if row != old {
 			let post = i > 0 && rows[i - 1].on;
 			let mut item = app.tabbar.items[i];
-			fill(&mut app.ui, &mut item, row, i, post, Some(old), false, app.tabbar.marked);
+			fill(&mut app.ui, &mut item, row, i, post, Some(old), false);
 			app.tabbar.items[i] = item;
 		}
 	}
@@ -979,7 +910,6 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 			None => app.ui.remove(node),
 		}
 	}
-	let marked = app.tabbar.marked;
 	let ui = &mut app.ui;
 	app.tabbar.items.clear();
 	for (i, row) in rows.iter().enumerate() {
@@ -987,10 +917,10 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 		let r = ui!(ui, host =>
 			<button class="tt" role="tab"
 				on:click={move |app: &mut Tern, _| select(app, index)}>
-				<span class="tn-tc" aria-hidden="true"/>
-				<span ref=ot class="ot" aria-hidden="true"/>
+				<span ref=fc class="fc" aria-hidden="true"/>
 				<span class="tx"><span ref=nm class="nm"/><span ref=sub class="sub"/></span>
 				<span ref=mk class="mk"/>
+				<span class="tn-tc" aria-hidden="true"/>
 			</button>
 		);
 		number(ui, r.root, Some(r.mk), i);
@@ -1005,9 +935,9 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 			}
 		});
 		let mut item =
-			Item { root: r.root, nm: r.nm, sub: r.sub, mk: r.mk, ot: r.ot, dk: None };
+			Item { root: r.root, nm: r.nm, sub: r.sub, mk: r.mk, fc: r.fc, dk: None };
 		let old = before.and_then(|b| b.iter().find(|p| p.id == row.id));
-		fill(ui, &mut item, row, i, i > 0 && rows[i - 1].on, old, true, marked);
+		fill(ui, &mut item, row, i, i > 0 && rows[i - 1].on, old, true);
 		app.tabbar.items.push(item);
 	}
 	stencil_kit::focus::rove(&mut app.ui, host);
@@ -1019,8 +949,8 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 /// Fills tab button `item` (the `i`th) with `row`; `post`: it follows the
 /// active tab; `old`: what the same tab showed before (its deck animates
 /// from that one's); `fresh`: the button was just mounted (else parts that
-/// match `old` stay as they are); `marked`: [`marked`], what lets a new
-/// alert's mark arrive.
+/// match `old` stay as they are, and icons that only changed marks show
+/// them in place, [`deck::remark`]).
 fn fill(
 	ui: &mut stencil_ui::Ui<Tern>,
 	item: &mut Item,
@@ -1029,7 +959,6 @@ fn fill(
 	post: bool,
 	old: Option<&TabRow>,
 	fresh: bool,
-	marked: u64,
 ) {
 	let keys = hint(i);
 	let root = item.root;
@@ -1044,30 +973,57 @@ fn fill(
 		ui.toggle_class(root, "odd", row.peer % 2 == 1);
 	}
 	ui.set_attr(root, "aria-selected", if row.on { "true" } else { "false" });
-	ui.set_attr(root, "aria-label", row.title.clone());
+	let cards = if row.faces.is_empty() {
+		&row.deck.cards
+	} else {
+		&row.faces
+	};
+	ui.set_attr(root, "aria-label", format!("{}{}", row.title, deck::spoken(cards)));
 	color(ui, root, row.color);
 	ui.set_attr(root, "title", tooltip(&row.title, &keys, &row.rest));
 	ui.set_text(item.nm, &row.title);
 	ui.set_text(item.sub, &row.sub);
 	let was = old.map(|o| &o.deck);
-	if fresh || was != Some(&row.deck) {
-		if let Some(dk) = item.dk.take() {
-			ui.remove(dk);
-		}
-		let dk = deck::mount(ui, root, &row.deck, was);
-		let first = ui.children(root).first().copied();
-		ui.insert_before(root, dk, first);
-		item.dk = Some(dk);
+	match (item.dk, was) {
+		(Some(dk), Some(was)) if !fresh && was.same_icons(&row.deck) => {
+			deck::remark(ui, dk, &row.deck.cards);
+		},
+		_ => {
+			if let Some(dk) = item.dk.take() {
+				ui.remove(dk);
+			}
+			let dk = deck::mount(ui, root, &row.deck, was);
+			let first = ui.children(root).first().copied();
+			ui.insert_before(root, dk, first);
+			item.dk = Some(dk);
+		},
 	}
-	if fresh || old.is_none_or(|o| o.others != row.others) {
-		ui.clear_children(item.ot);
-		for card in &row.others {
-			deck::face(ui, item.ot, card);
-		}
+	match old {
+		Some(old) if !fresh && deck::same_icons(&old.faces, &row.faces) => {
+			deck::remark(ui, item.fc, &row.faces);
+		},
+		_ => {
+			ui.clear_children(item.fc);
+			if let Some((lead, others)) = row.faces.split_last() {
+				for card in others {
+					deck::face(ui, item.fc, card);
+				}
+				let face = deck::face(ui, item.fc, lead);
+				ui.add_class(face, "lead");
+			}
+		},
 	}
-	if fresh || old.is_none_or(|o| o.alert != row.alert || o.seq != row.seq || o.busy != row.busy) {
-		meta(ui, item.mk, row.alert, row.busy, &keys);
-		arrive(ui, item.mk, row.seq, marked);
+	if fresh {
+		meta(ui, item.mk, &keys);
+	}
+}
+
+/// Sizes the tabs' session icons by their ink ([`deck::fit_faces`]) once
+/// every tab's faces are mounted, so one layout measures them all; faces
+/// of a strip laid out at no size (hidden) wait for it to show.
+fn fit_faces(app: &mut Tern) {
+	for item in &app.tabbar.items {
+		deck::fit_faces(&mut app.ui, item.fc);
 	}
 }
 

@@ -335,7 +335,7 @@
 	}
 }
 
-/* label: Deck icon · title · alert or live dot */
+/* label: Deck icon (its tiles wearing their panes' states) · title · color label */
 .tp-label {
 	display: flex;
 	align-items: center;
@@ -365,13 +365,5 @@
 	.tp-tab.cur .tp-cap &,
 	.tp-blk.cur & {
 		color: var(--t1);
-	}
-}
-.tp-meta {
-	flex: none;
-	display: inline-flex;
-	align-items: center;
-	.hint {
-		display: none;
 	}
 }

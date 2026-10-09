@@ -1288,7 +1288,12 @@ fn an_imported_p10k_config_with_separators_the_terminal_cannot_shape_keeps_its_g
 	// The left side's default arrows are p10k's glyphs too, on the blocks'
 	// backgrounds.
 	assert!(styled_left(&bar).contains('\u{e0b0}'), "{bar:?}");
-	assert!(styled.left[0].0.iter().any(|run| run.bg == crate::Color::Indexed(236)));
+	assert!(
+		styled.left[0]
+			.0
+			.iter()
+			.any(|run| run.bg == crate::Color::Indexed(236))
+	);
 	let _ = std::fs::remove_dir_all(&fixture);
 }
 

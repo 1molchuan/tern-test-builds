@@ -467,6 +467,20 @@ pub fn filter(name: &str, i: &mut Parser<'_>) -> PResult<FilterFn> {
 			let speed = nonnegative(i)?;
 			FilterFn::Ripple { center, amplitude, frequency, decay, speed }
 		},
+		"monochrome" => {
+			// Absent, the ink is currentColor, as `currentColor` itself is.
+			let ink = i.try_parse(values::color_or_current).ok().flatten();
+			let knockout = i.try_parse(nonnegative).unwrap_or(1.0);
+			if knockout > 1.0 {
+				return invalid("monochrome knockout must be in [0, 1]");
+			}
+			let stroke = if i.is_exhausted() {
+				Length::ZERO
+			} else {
+				positive_length(i, false)?
+			};
+			FilterFn::Monochrome { ink, knockout, stroke }
+		},
 		"color-matrix" => {
 			let mut rows = [[0.0; 5]; 4];
 			for row in &mut rows {

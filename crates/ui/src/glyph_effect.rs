@@ -645,6 +645,28 @@ impl Document {
 		out
 	}
 
+	/// The box around the pixels `node`'s text draws, in the effect anchor's
+	/// local CSS px ([`Self::glyph_info`]'s space): where its glyphs put ink,
+	/// color glyphs' transparent margins left out ([`text::FontSystem::ink`]).
+	/// `None` without ink. Lays out first; each glyph is measured once.
+	pub fn glyph_ink(&mut self, node: NodeId) -> Option<gfx::Rect> {
+		if !self.contains(node) {
+			return None;
+		}
+		self.flush();
+		let snapshot = crate::paint::text::capture_glyphs(self, node);
+		let mut ink: Option<gfx::Rect> = None;
+		for glyph in snapshot.clusters.iter().flat_map(|c| &c.glyphs) {
+			let Some([x, y, w, h]) = self.fonts.ink(glyph.font, glyph.glyph.glyph) else {
+				continue;
+			};
+			let s = glyph.size;
+			let r = gfx::Rect::new(glyph.at[0] + x * s, glyph.at[1] + y * s, w * s, h * s);
+			ink = Some(ink.map_or(r, |i| i.union(&r)));
+		}
+		ink
+	}
+
 	/// Sets retained glyph effects in [`Self::glyph_info`] order, canceling a
 	/// running glyph motion. Missing entries are identity; excess entries are
 	/// ignored. Every glyph in one shaping cluster uses its first slot's effect.

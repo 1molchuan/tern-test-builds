@@ -439,7 +439,7 @@ mod tests {
 		s.record(a, Alert::Done(1), String::from("cargo test · exit 1"));
 		assert_eq!(s.park().calling, [b, a]);
 		assert!(s.park().quiet.is_empty());
-		s.record(b, Alert::AgentDone, String::new());
+		s.record(b, Alert::Finished, String::new());
 		assert_eq!(s.park().calling, [b, a], "a calling card keeps its place");
 		s.clear_inbox();
 		assert_eq!(s.pane(b).and_then(|p| p.alert), None);

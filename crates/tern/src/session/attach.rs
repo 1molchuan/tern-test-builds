@@ -1820,9 +1820,9 @@ fn answer(rx: &mut Option<Receiver<Inspect>>) -> Option<Inspect> {
 }
 
 /// Seeds pane `pane`'s caption, directory and progress from the screen it
-/// took from its daemon (a restored screen keeps its program's last title
-/// and the progress it reported, which omp sends only as a turn starts:
-/// without it, an agent mid-turn as this window attached would read idle).
+/// took from its daemon: a restored screen keeps its program's last title and
+/// the progress and status it reported, which omp sends only as a turn starts
+/// or ends, so an agent this window attaches to mid-turn reads as it said.
 fn seed(pane: &mut Pane) {
 	if let Some(screen) = pane.term.as_ref().map(stencil_term::Terminal::screen) {
 		screen.title().clone_into(&mut pane.title);
@@ -1830,7 +1830,7 @@ fn seed(pane: &mut Pane) {
 			pane.cwd = cwd.to_path_buf();
 		}
 		pane.progress = screen.progress();
-		pane.reports |= pane.progress.is_some();
+		pane.reports |= pane.progress.is_some() || !screen.status().is_empty();
 	}
 }
 

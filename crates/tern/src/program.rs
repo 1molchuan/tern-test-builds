@@ -235,6 +235,44 @@ impl Program {
 		}
 	}
 
+	/// Its monochrome symbol (`app-*` and the line icons, drawn in
+	/// `currentColor`): what a text-only tab shows for it beside text, where
+	/// [`Program::icon`]'s full-color tile would stand out of the line.
+	pub const fn glyph(self) -> Icon {
+		match self {
+			Self::Shell | Self::Other => Icon::Terminal,
+			Self::Vim => Icon::AppVim,
+			Self::Helix => Icon::AppHelix,
+			Self::Editor => Icon::Pen,
+			Self::Btop => Icon::AppBtop,
+			Self::Htop => Icon::AppHtop,
+			Self::Top | Self::Monitor => Icon::Activity,
+			Self::Git | Self::Lazygit => Icon::Branch,
+			Self::Claude => Icon::AppClaude,
+			Self::Codex => Icon::AppCodex,
+			Self::Omp => Icon::AppOmp,
+			Self::Hermes => Icon::AppHermes,
+			Self::Agent => Icon::Sparkle,
+			Self::Cargo => Icon::AppRust,
+			Self::Node => Icon::AppNode,
+			Self::Bun => Icon::AppBun,
+			Self::Deno => Icon::AppDeno,
+			Self::Python => Icon::AppPython,
+			Self::Ruby => Icon::AppRuby,
+			Self::Java => Icon::AppJava,
+			Self::Docker => Icon::AppDocker,
+			Self::Go => Icon::AppGo,
+			Self::Make | Self::Build => Icon::AppHammer,
+			Self::Ssh => Icon::Server,
+			Self::Pager => Icon::Doc,
+			Self::Database => Icon::Database,
+			Self::File(glyph) => glyph.icon(),
+			Self::Screen => Icon::Monitor,
+			Self::Board => Icon::Kanban,
+			Self::Carly => Icon::Message,
+		}
+	}
+
 	/// The program a command line or title names.
 	pub fn of_line(line: &str) -> Self {
 		let line = strip_login(line);

@@ -170,11 +170,11 @@ impl Suit {
 	const ALL: [Self; 4] = [Self::Idle, Self::Working, Self::Calling, Self::Failed];
 
 	/// Pane `p`'s suit.
-	const fn of(p: &Pane) -> Self {
+	fn of(p: &Pane) -> Self {
 		match p.alert {
-			Some(Alert::Exited(_)) => Self::Failed,
+			Some(Alert::Exited(_) | Alert::Failed) => Self::Failed,
 			Some(Alert::Done(status)) if status != 0 => Self::Failed,
-			Some(Alert::Done(_) | Alert::Waiting | Alert::AgentDone) => Self::Calling,
+			Some(Alert::Done(_) | Alert::Waiting | Alert::Finished) => Self::Calling,
 			Some(Alert::Bell) | None if p.busy() => Self::Working,
 			Some(Alert::Bell) | None => Self::Idle,
 		}
@@ -213,8 +213,8 @@ struct Look {
 impl Look {
 	/// Pane `p`'s look.
 	fn of(p: &Pane) -> Self {
-		// The suit carries the state: the tile wears no ring of its own.
-		let card = deck::Card { busy: false, alert: false, ..deck::Card::of(p) };
+		// The suit carries the state: the tile wears no mark of its own.
+		let card = deck::Card { mark: None, ..deck::Card::of(p) };
 		let label = p.label();
 		let (code, title) = match p.mark() {
 			Some(mark) => (Some(mark.code.to_owned()), mark.title.to_owned()),
@@ -235,7 +235,8 @@ impl Look {
 fn status(p: &Pane) -> String {
 	match p.alert {
 		Some(Alert::Waiting) => String::from("waiting for you"),
-		Some(Alert::AgentDone) => String::from("turn done"),
+		Some(Alert::Finished) => String::from("finished"),
+		Some(Alert::Failed) => String::from("failed"),
 		Some(Alert::Done(0)) => String::from("done"),
 		Some(Alert::Done(status)) => format!("failed · {status}"),
 		Some(Alert::Exited(status)) => format!("exited {status}"),

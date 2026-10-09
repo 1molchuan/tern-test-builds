@@ -1105,7 +1105,8 @@ impl Tern {
 			Some(Alert::Done(status)) => json!({ "done": status }),
 			Some(Alert::Exited(status)) => json!({ "exited": status }),
 			Some(Alert::Waiting) => json!("waiting"),
-			Some(Alert::AgentDone) => json!("agent-done"),
+			Some(Alert::Finished) => json!("finished"),
+			Some(Alert::Failed) => json!("failed"),
 		};
 		let tabs: Vec<Value> = s
 			.tabs

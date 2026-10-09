@@ -596,6 +596,8 @@ pub struct FontSystem {
 	sized_ids:                FxHashMap<(u32, u32), u32>,
 	/// (instance, size bits) → metrics.
 	metrics:                  FxHashMap<(u32, u32), FontMetrics>,
+	/// (instance, glyph) → its ink in ems ([`FontSystem::ink`]).
+	pub(crate) inks:          FxHashMap<(u32, u16), Option<[f32; 4]>>,
 	/// Shaping results and reusable buffers.
 	pub(crate) shaping:       ShapeCache,
 }
@@ -625,6 +627,7 @@ impl FontSystem {
 			sized: Vec::new(),
 			sized_ids: FxHashMap::default(),
 			metrics: FxHashMap::default(),
+			inks: FxHashMap::default(),
 			shaping: ShapeCache::default(),
 		}
 	}

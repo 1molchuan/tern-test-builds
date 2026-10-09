@@ -248,6 +248,11 @@ impl Feed for Filter {
 				rows.feed(h);
 			},
 			Self::LuminanceToAlpha => h.write_u8(13),
+			Self::Monochrome { ink, knockout, stroke } => {
+				h.write_u8(17);
+				ink.feed(h);
+				[*knockout, *stroke].feed(h);
+			},
 			Self::AnalyticLens(lens) => {
 				h.write_u8(8);
 				lens.shape.feed(h);

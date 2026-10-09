@@ -1,6 +1,6 @@
 # Notification banners: three panes called from out of sight, stacked at the
 # window's top right under the bar, newest on top: an agent in another
-# session done with its turn, Claude waiting on you and a long test run that
+# session that finished, Claude waiting on you and a long test run that
 # failed, each on its pane's app icon with the alert's badge; the bell counts
 # none of them yet. Then a press drags the top card partway off to the
 # right, and two fingers swiping right over the next one dismiss it (its
@@ -16,7 +16,7 @@ tab 2
 alert waiting "Claude needs your permission to use Bash: rm -rf target/debug/incremental"
 session new "api"
 ready
-alert agent-done
+alert finished
 tab new
 ready
 wait 300

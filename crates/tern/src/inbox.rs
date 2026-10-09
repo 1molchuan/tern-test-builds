@@ -3,9 +3,10 @@
 //!
 //! [`Session`](crate::session::Session) records an [`Entry`] whenever a
 //! pane out of sight rings the bell, finishes a long command, exits with a
-//! failure, asks for input (a program's OSC 9/777 notification: what
-//! agents send when they wait on you) or is an agent that finished its
-//! turn, and drops a pane's entries once the pane is seen or closed.
+//! failure, or its program says it waits on you, finished or failed (OSC
+//! 7501; a program that does not report its status waits on you when it
+//! sends a notification), and drops a pane's entries once the pane is seen
+//! or closed.
 //! Repeats coalesce: a pane has at most one entry per kind, moved to the
 //! top with a count, so a chatty program never floods the list. Order comes
 //! from a sequence number, never the clock, so headless runs are
@@ -48,10 +49,12 @@ pub enum Kind {
 	Done,
 	/// The program exited with a failure.
 	Exited,
-	/// A program asked for input.
+	/// A program waits on the user.
 	Waiting,
-	/// An agent finished its turn.
-	AgentDone,
+	/// A program finished a piece of work.
+	Finished,
+	/// A program failed.
+	Failed,
 }
 
 impl Kind {
@@ -62,7 +65,8 @@ impl Kind {
 			Alert::Done(_) => Self::Done,
 			Alert::Exited(_) => Self::Exited,
 			Alert::Waiting => Self::Waiting,
-			Alert::AgentDone => Self::AgentDone,
+			Alert::Finished => Self::Finished,
+			Alert::Failed => Self::Failed,
 		}
 	}
 }

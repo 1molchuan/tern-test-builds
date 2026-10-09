@@ -39,6 +39,7 @@ fn complete_native_authoring_surface_is_typed() {
 		(P::BackdropFilter, "variable-blur(12px, linear-gradient(transparent, black))"),
 		(P::Filter, "snapshot-warp(.5, 10px 20px 40px 50px, -.8) dissolve(.5, 42)"),
 		(P::Filter, "color-matrix(1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0)"),
+		(P::Filter, "monochrome() monochrome(currentColor) monochrome(#3ecf8e .6 1px)"),
 		(
 			P::BackgroundImage,
 			"color-field(anchor(red, 20% 30%, 90px, 4px 5px, 1 2, 0 .5), anchor(blue, 80% 60%, \
@@ -62,6 +63,15 @@ fn complete_native_authoring_surface_is_typed() {
 	assert_eq!(particles.count, 8);
 	assert_eq!(particles.lifetime, 1.0);
 	assert_eq!(particles.gravity, 120.0);
+	// A knockout alone keeps the ink currentColor.
+	let Value::Filters(filters) = value(P::Filter, "monochrome(.5)") else {
+		panic!()
+	};
+	assert_eq!(filters, [FilterFn::Monochrome {
+		ink:      None,
+		knockout: 0.5,
+		stroke:   Length::ZERO,
+	}]);
 }
 
 #[test]
@@ -99,6 +109,10 @@ fn invalid_units_ranges_topologies_and_nonfinite_values_fail() {
 		(P::TransitionTimingFunction, "spring(1s, 1)"),
 		(P::Filter, "analytic-lens(0px, 1px 1px 1px)"),
 		(P::Filter, "analytic-lens(1px, 1px 1px)"),
+		(P::Filter, "monochrome(red -1)"),
+		(P::Filter, "monochrome(red 1.5)"),
+		(P::Filter, "monochrome(red 1 -1px)"),
+		(P::Filter, "monochrome(red 1 1px 0)"),
 		(P::Filter, "color-matrix(1 0 0)"),
 		(P::Filter, "color-matrix(1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0 1)"),
 		(P::Filter, "variable-blur(2px, none)"),

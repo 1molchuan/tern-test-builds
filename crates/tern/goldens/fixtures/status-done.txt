@@ -1,0 +1,1 @@
+\e]2; OSC: Implement OSC 7501 support\a\e]7501;state=done:app=omp\aDone: 4 files changed, 12 tests pass\e[?25h

@@ -656,6 +656,19 @@ pub enum FilterFn {
 	},
 	/// `color-matrix(<20 numbers>)`: four rows of a straight-RGBA affine matrix.
 	ColorMatrix([[f32; 5]; 4]),
+	/// `monochrome([<color>] [<knockout>] [<stroke>])`: the content in one
+	/// ink, its light parts losing `knockout` of it and its silhouette's
+	/// edge `stroke` wide keeping the full ink, as a monochrome font draws a
+	/// glyph (gfx `Filter::Monochrome`); a color emoji reads like line art.
+	Monochrome {
+		/// The ink; `None` is `currentColor`.
+		ink:      Option<Rgba>,
+		/// The share of the ink white loses, 0–1 (default 1: white drops
+		/// out).
+		knockout: f32,
+		/// The outline's width (default 0: none).
+		stroke:   Length,
+	},
 	/// `variable-blur(sigma, gradient-or-url)`.
 	VariableBlur {
 		/// Maximum Gaussian sigma.

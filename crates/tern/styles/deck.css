@@ -4,7 +4,8 @@
 
    A card is its program's app icon (crates/icons/svg/tile-*, which brings
    its own squircle, colors, art and rim); the card adds the soft shadow it
-   sits on, rounded to match, and its state badges. No outlines. */
+   sits on, rounded to match, and its pane's state pip (below). No
+   outlines. */
 
 .tn-dk {
 	--dk: 18px;
@@ -85,39 +86,54 @@
 	}
 }
 
-/* ---------- state, as badges on the icon's corners: a busy program
-   breathes a live dot at the bottom, an unseen alert badges the top in the
-   attention color */
-.tn-dk-c.d0.busy::after,
-.tn-dk-c.alert::before {
+/* ---------- state (deck.rs Mark): --st is the color of an icon's pane's
+   state, the most pressing one: its program working (breathing) --live,
+   waiting on you --accent; out of sight, a failure --bad, a finish --ok,
+   the bell --accent. A text-only tab's monochrome face takes it as its ink
+   (layouts.css); a full-color tile wears it as a pip on its lower right
+   corner. */
+:is(.tn-dk-c, .tn-face) {
+	&[data-st='waiting'],
+	&[data-st='bell'] {
+		--st: var(--accent);
+	}
+	&[data-st='failed'] {
+		--st: var(--bad);
+	}
+	&[data-st='done'] {
+		--st: var(--ok);
+	}
+}
+.tn-face[data-st='working'] {
+	--st: var(--live);
+	animation: tnStLive 2.4s steps(12) infinite;
+}
+.tn-dk-c[data-st]::after {
 	content: '';
 	position: absolute;
 	right: -9%;
+	bottom: -9%;
 	width: 36%;
 	height: 36%;
 	z-index: 1;
 	border-radius: 50%;
 	pointer-events: none;
+	background: var(--st);
 	box-shadow: 0 0.5px 1.5px rgb(0 0 0 / 35%);
 }
-.tn-dk-c.d0.busy::after {
-	bottom: -9%;
-	background: var(--live);
-	animation: tnDkLive 2.2s steps(11) infinite;
+.tn-dk-c[data-st='working']::after {
+	--st: var(--live);
+	animation: tnStLive 2.4s steps(12) infinite;
 }
-.tn-dk-c.alert::before {
-	top: -9%;
-	background: var(--ink-pen);
-}
-@keyframes tnDkLive {
+@keyframes tnStLive {
 	0% {
-		opacity: 0.35;
+		opacity: 0.55;
 	}
 	50% {
 		opacity: 1;
 	}
 	100% {
-		opacity: 0.35;
+		opacity: 0.55;
 	}
 }
 
