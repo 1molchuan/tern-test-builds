@@ -3,8 +3,9 @@
 //! - `kv`: `items [{k, v}]` as an aligned two-column grid (`layout:grid`, the
 //!   default: keys in `--t3`, values as spans) or one wrapping `k v · k v` line
 //!   (`layout:inline`). DOM: `div.sf-kv(.inline) > div.sf-kv-item* >
-//!   [span.sf-kv-sep, div.sf-kv-k, div.sf-kv-v]` (items are `display:contents`
-//!   in the grid).
+//!   [span.sf-kv-sep, div.sf-kv-k, div.sf-kv-v]` (in the grid layout each item
+//!   is a grid row inheriting the element's tracks, the key track as wide as
+//!   the widest key).
 //! - `table`: `cols [{id, head, align, truncate, priority, grow}]` and `rows
 //!   [{id, cells:{col: text | {meter}}}]` as a CSS grid with hairline rows and
 //!   a small sans header. [`fit`] sizes the columns from their natural widths
@@ -17,35 +18,36 @@
 //!   text, read as the `meter` kind reads those props ([`meter::parts`],
 //!   [`meter::level`]): [`METER_CELLS`] wide naturally, as wide as the track in
 //!   a `grow` column. DOM: `div.sf-table > div.sf-tbl(role=table) >
-//!   [div.sf-tbl-row.head > div.sf-tbl-h*] + div.sf-tbl-row(role=row) >
-//!   div.sf-tbl-c(role=cell)*` (rows are `display:contents`); a meter cell is
-//!   `div.sf-tbl-c.meter > div.sf-meter[data-style=bar][data-level][data-tone]
-//!   (role=meter) > div.sf-mt-track > (div.sf-mt-fill | div.sf-mt-part…)`.
+//!   [div.sf-tbl-row.head > div.sf-tbl-h*] + div.sf-tbl-body(role=rowgroup) >
+//!   div.sf-tbl-row(role=row) > div.sf-tbl-c(role=cell)*` (each row is a grid
+//!   inheriting `.sf-tbl`'s column tracks); a meter cell is `div.sf-tbl-c.meter
+//!   > div.sf-meter[data-style=bar][data-level][data-tone] (role=meter) >
+//!   div.sf-mt-track > (div.sf-mt-fill | div.sf-mt-part…)`.
 //! - `tree`: `nodes [{id, label, icon, open, children}]` as a disclosure tree
 //!   with 14px indents, guides and chevrons that turn. A chevron click opens or
 //!   closes the item locally (remembered by item id until the program sends a
 //!   different `open`) and tells the program
 //!   `{"ev":"toggle","id":<tree>,"key":<item>,"collapsed":bool}`. DOM:
-//!   `div.sf-tree(role=tree) > div.sf-tree-node(role=treeitem, --d depth,
-//!   .shut) > [div.sf-tree-row > button.sf-tree-tw + span.sf-tree-ic +
-//!   div.sf-tree-lbl] + div.sf-tree-kids(role=group) > div > items…`.
+//!   `div.sf-tree.windowed(role=tree) > div.sf-tree-node(role=treeitem, --d
+//!   depth, aria-level, .shut) > [div.sf-tree-row > button.sf-tree-tw +
+//!   span.sf-tree-ic + div.sf-tree-lbl] + div.sf-tree-kids(role=group,
+//!   hidden)`: the visible preorder rows, flat.
 //!
-//! Finite transcript viewports mount only their visible rows, then bounded
-//! overscan after the visible window has completed its first paint,
-//! between flow spacers. Table widths come from borrowed wire text, not rich
-//! offscreen cells; trees index disclosure metadata independently of mounted
-//! labels, so a window can unmount without forgetting local expansion. Grid
-//! key/value rows use the transcript's measured/estimated ruler for wrapping.
-//! Explicit full capture keeps every table/kv row and the nested tree DOM.
-//! Mounted rows patch in place, retaining spans when their source is unchanged.
+//! The rows are engine virtual containers' items (the grid `kv`, the table
+//! body, the tree; [`stencil_ui::Ui::wanted_items`]): only the rows near the
+//! viewport mount, table and tree rows at a fixed stride, key/value rows
+//! keyed by index and measured. Table widths come from borrowed wire text,
+//! not rich offscreen cells; trees index disclosure metadata independently of
+//! mounted labels, so rows can unmount without forgetting local expansion.
+//! Mounted rows patch in place, retaining spans when their source is
+//! unchanged.
 
-use std::ops::Range;
+use std::hash::{Hash, Hasher};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde_json::{Value, json};
 use stencil_icons::Icon;
 use stencil_term::{Kind, Node};
-use stencil_termview::{Child, Ruler};
 use stencil_ui::{
 	EventKind, HasUi, InlineStyle, NodeId, Tag, Ui,
 	css::{Length, Property as P, TrackSize, Value as CssValue},
@@ -54,94 +56,18 @@ use stencil_ui::{
 use crate::{
 	icons,
 	kinds::{
-		chips, list,
+		chips,
 		meter::{self, Part},
 	},
 	props::Props,
 	text::{self, Span, Truncate},
-	view::{Cx, FitWhen, Mounted, Pass, State, Viewport},
+	view::{Cx, FitWhen, Mounted, Pass, State},
 };
 
 /// Horizontal padding of a table cell, both sides together (CSS px, zoomed
 /// with the region; the grid overhangs the element by half of it on each
 /// side, see `data.css`).
 const CELL_PAD: f32 = 14.0;
-
-/// Data rows mounted beyond each edge, using the list's shared window math.
-const OVERSCAN: usize = 6;
-
-/// Invisible rows wait for the visible window's first completed paint, not
-/// merely an event-loop callback or another fit in the same frame.
-#[derive(Default)]
-struct FirstPaint {
-	waiting: Option<u64>,
-	ready:   bool,
-}
-
-impl FirstPaint {
-	fn overscan(&mut self, part: Option<(f32, f32)>, count: usize, painted: u64) -> usize {
-		let Some((top, bottom)) = part else {
-			self.waiting = None;
-			self.ready = true;
-			return OVERSCAN;
-		};
-		if bottom <= top || count == 0 {
-			self.waiting = None;
-			return 0;
-		}
-		if self.ready {
-			return OVERSCAN;
-		}
-		if self.waiting.is_some_and(|before| painted > before) {
-			self.waiting = None;
-			self.ready = true;
-			return OVERSCAN;
-		}
-		self.waiting.get_or_insert(painted);
-		0
-	}
-
-	const fn pending(&self) -> bool {
-		self.waiting.is_some()
-	}
-}
-
-/// Flow spacers, shared by the three data windows.
-fn pads<A: 'static>(ui: &mut Ui<A>) -> [NodeId; 2] {
-	std::array::from_fn(|_| {
-		let el = ui.create(Tag::Div);
-		ui.add_class(el, "sf-data-pad");
-		ui.set_attr(el, "aria-hidden", "true");
-		el
-	})
-}
-
-/// A finite interval mounts no overscan when it has no visible content.
-fn row_window(
-	part: Option<(f32, f32)>,
-	stride: f32,
-	count: usize,
-	overscan: usize,
-) -> Range<usize> {
-	part.map_or(0..count, |(top, bottom)| list::window(top, bottom - top, stride, count, overscan))
-}
-
-/// Writes spacer lengths in the region's CSS pixels.
-#[expect(clippy::cast_precision_loss, reason = "data row counts stay below 2^24")]
-fn size_pads<A: 'static>(
-	ui: &mut Ui<A>,
-	pads: [NodeId; 2],
-	range: &Range<usize>,
-	count: usize,
-	stride: f32,
-) {
-	ui.style(pads[0])
-		.set(P::Height, range.start as f32 * stride);
-	ui.style(pads[1])
-		.set(P::Height, count.saturating_sub(range.end) as f32 * stride);
-	ui.toggle_class(pads[0], "sf-hidden", range.start == 0);
-	ui.toggle_class(pads[1], "sf-hidden", range.end == count);
-}
 
 /// Builds or patches a `kv`, `table` or `tree` node.
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
@@ -172,22 +98,16 @@ fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
 /// A drawn `kv`.
 #[derive(Default)]
 struct Kv {
-	/// First-paint gate for invisible overscan.
-	paint:     FirstPaint,
-	/// Items drawn, in order.
+	/// Items mounted, in order.
 	items:     Vec<KvItem>,
-	/// Variable-height rows use the transcript's measured/estimated ruler.
-	ruler:     Ruler,
-	/// Flow extents outside the mounted rows.
-	pads:      Option<[NodeId; 2]>,
-	/// Width at which measured heights are valid.
-	width:     f32,
-	/// Source version whose measured heights are current.
+	/// Grid layout: the element is a keyed virtual container of its rows.
+	virt:      bool,
+	/// Source version whose item keys and widths are current.
 	version:   Option<u64>,
 	/// Widest key from the raw source, independent of the mounted rows.
 	key_width: usize,
-	/// Cell geometry whose height estimates are current.
-	cell:      (f32, f32),
+	/// `grid-template-columns` the grid rows inherit.
+	columns:   String,
 }
 
 /// One drawn key/value pair.
@@ -206,17 +126,31 @@ struct KvItem {
 	val:   Vec<Span>,
 }
 
-/// Draws `kv` items, patching the pairs that changed.
+/// A content stamp of a raw item: changes with its source.
+fn stamp(value: &Value) -> u64 {
+	let mut h = FxHasher::default();
+	value.to_string().hash(&mut h);
+	h.finish()
+}
+
+/// The estimated height (px) of key/value row `item` whose value wraps at
+/// `columns` cells of `line` px lines.
+#[expect(clippy::cast_precision_loss, reason = "row estimates below 2^24")]
+fn kv_estimate(item: &Value, columns: f32, line: f32) -> f32 {
+	let rows = item
+		.as_object()
+		.and_then(|o| o.get("v"))
+		.map_or(1, |value| raw_lines(value, columns));
+	rows as f32 * line
+}
+
+/// Draws the `kv` items the grid wants (all of them inline), patching the
+/// pairs that changed.
 fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let p = Props(node.props());
 	let el = m.el;
-	cx.ui
-		.toggle_class(el, "inline", p.str("layout") == Some("inline"));
-	let part = if p.str("layout") == Some("inline") && cx.env.viewport != Viewport::Hidden {
-		None
-	} else {
-		cx.visible_part(el)
-	};
+	let inline = p.str("layout") == Some("inline");
+	cx.ui.toggle_class(el, "inline", inline);
 	let line = cx.env.cell.1.max(1.0);
 	let cw = cx.env.cell.0.max(1.0);
 	let zoom = cx.st.zoom;
@@ -229,6 +163,14 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
 	let s = m.state::<Kv>();
 	let items = p.arr("items");
+	let virt = !inline;
+	if virt != s.virt {
+		s.virt = virt;
+		s.version = None;
+		if !virt {
+			ui.clear_items(el);
+		}
+	}
 	let source_changed = s.version != Some(node.version());
 	if source_changed {
 		s.key_width = items
@@ -242,57 +184,36 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let key = s.key_width;
 	#[expect(clippy::cast_precision_loss, reason = "text widths below 2^24")]
 	let key_px = key as f32 * cw;
-	if part.is_some() {
-		ui.set_style(
-			el,
-			InlineStyle::new()
-				.with_text(P::GridTemplateColumns, &format!("{}px minmax(0, 1fr)", key_px / zoom)),
-		);
-	} else {
-		ui.style(el).clear(P::GridTemplateColumns);
+	let columns = format!("{}px minmax(0, 1fr)", key_px / zoom);
+	let restyle = columns != s.columns;
+	if restyle {
+		ui.set_style(el, InlineStyle::new().with_text(P::GridTemplateColumns, &columns));
+		s.columns = columns;
 	}
-	let old_width = s.width;
-	s.width = width;
-	let geometry_changed = s.cell != (cw, line);
-	s.cell = (cw, line);
-	s.version = Some(node.version());
-	let spot = part.and_then(|(top, _)| s.ruler.spot(f64::from(top)));
-	let value_width = (width - key_px - 14.0 * zoom).max(cw);
-	s.ruler.children.resize(items.len(), Child::default());
-	for (index, item) in items.iter().enumerate() {
-		let height = &mut s.ruler.children[index];
-		if !source_changed && !geometry_changed && (old_width - width).abs() < 0.5 {
-			continue;
+	let range = if virt {
+		if source_changed {
+			let value_width = (width - key_px - 14.0 * zoom).max(cw);
+			let columns = (value_width / cw).floor().max(1.0);
+			// KV entries are an unkeyed value array: their position is
+			// their identity.
+			ui.sync_items(
+				el,
+				items
+					.iter()
+					.enumerate()
+					.map(|(i, item)| (i as u64, stamp(item))),
+				|i, _| kv_estimate(&items[i], columns, line),
+			);
 		}
-		let rows = item
-			.as_object()
-			.and_then(|o| o.get("v"))
-			.map_or(1, |value| raw_lines(value, (value_width / cw).floor().max(1.0)));
-		#[expect(clippy::cast_precision_loss, reason = "row estimates below 2^24")]
-		let px = rows as f32 * line + zoom;
-		// KV entries are an unkeyed value array: their position is their
-		// identity, unlike the protocol nodes on the main ruler.
-		*height = Child { id: index as u64, px, after: zoom, measured: 0, element: None };
-	}
-	let part = part.map(|(top, bottom)| {
-		let top_now = spot
-			.and_then(|spot| s.ruler.y(spot))
-			.unwrap_or_else(|| f64::from(top));
-		#[expect(clippy::cast_possible_truncation, reason = "viewport px")]
-		let top_now = top_now as f32;
-		(top_now, top_now + bottom - top)
-	});
-	let visible = ruler_window(part, &s.ruler, 0);
-	let overscan = s.paint.overscan(part, visible.len(), ui.painted_frames());
-	let range = if overscan == 0 {
-		visible
+		ui.constrain_items(el, width, line);
+		ui.wanted_items(el)
 	} else {
-		ruler_window(part, &s.ruler, overscan)
+		0..items.len()
 	};
+	s.version = Some(node.version());
 	let mut old: FxHashMap<usize, KvItem> =
 		s.items.drain(..).map(|item| (item.index, item)).collect();
-	let pads = *s.pads.get_or_insert_with(|| pads(ui));
-	let mut order = vec![pads[0]];
+	let mut order = Vec::with_capacity(range.len());
 	for (i, item) in items.iter().enumerate().take(range.end).skip(range.start) {
 		let item = item.as_object().map(Props);
 		let key = item.map_or_default(|o| o.text("k"));
@@ -311,13 +232,9 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			let v = ui.create(Tag::Div);
 			ui.add_class(v, "sf-kv-v");
 			ui.append(row, v);
-			ui.append(el, row);
 			KvItem { index: i, el: row, k, v, key: Vec::new(), val: Vec::new() }
 		});
 		ui.toggle_class(drawn.el, "first", i == 0);
-		if drawn.key != key || drawn.val != val {
-			s.ruler.children[i].measured = 0;
-		}
 		if drawn.key != key {
 			text::render(ui, drawn.k, &key);
 			drawn.key = key;
@@ -332,20 +249,12 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	for gone in old.into_values() {
 		ui.remove(gone.el);
 	}
-	order.push(pads[1]);
-	for (pad, slice) in
-		[(pads[0], &s.ruler.children[..range.start]), (pads[1], &s.ruler.children[range.end..])]
-	{
-		let height: f32 = slice.iter().map(|child| child.px).sum();
-		ui.style(pad).set(P::Height, height / zoom);
-		ui.toggle_class(pad, "sf-hidden", height == 0.0);
-	}
 	place(ui, el, &order);
-	let pending = s.paint.pending();
-	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending, ..FitWhen::default() });
-	if pending {
-		ui.wake_at(cx.env.now);
+	if virt {
+		ui.set_mounted_items(el, range.start, &order);
+		cx.st.track_items(el);
 	}
+	m.fit = Some(FitWhen { resize: true, always: virt, ..FitWhen::default() });
 }
 
 // ---------------------------------------------------------------- table
@@ -385,10 +294,10 @@ impl Col {
 /// A drawn `table`.
 #[derive(Default)]
 struct Table {
-	/// First-paint gate for invisible overscan.
-	paint:    FirstPaint,
-	/// `.sf-tbl`: the grid.
+	/// `.sf-tbl`: the table.
 	grid:     Option<NodeId>,
+	/// `.sf-tbl-body`: the virtual container of the rows.
+	body:     Option<NodeId>,
 	/// `.sf-tbl-probe`: a hidden row measured by [`fit`]: [`PROBE`] zeros
 	/// in the cells' face, then each column's head at its natural width.
 	probe:    Option<NodeId>,
@@ -407,10 +316,8 @@ struct Table {
 	natural:  Vec<usize>,
 	/// Which columns show.
 	shown:    Vec<bool>,
-	/// `grid-template-columns` set.
+	/// `grid-template-columns` set (the rows inherit it).
 	template: Vec<TrackSize>,
-	/// Unmounted rows' flow extents.
-	pads:     Option<[NodeId; 2]>,
 	/// Valid source rows, indexed without copying their cell contents.
 	indices:  Vec<usize>,
 	/// Version whose raw widths and row indices were prepared.
@@ -550,7 +457,6 @@ fn draw_meter<A: 'static>(ui: &mut Ui<A>, cell: &mut Cell, next: CellMeter) {
 fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool) {
 	let p = Props(node.props());
 	let el = m.el;
-	let part = cx.visible_part(el);
 	let stride = cx.st.css(cx.env.cell.1) + 6.0;
 	let zoom = cx.st.zoom;
 	let ui = &mut *cx.ui;
@@ -561,6 +467,11 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		ui.set_attr(grid, "role", "table");
 		ui.append(el, grid);
 		s.grid = Some(grid);
+		let body = ui.create(Tag::Div);
+		ui.add_class(body, "sf-tbl-body");
+		ui.set_attr(body, "role", "rowgroup");
+		ui.append(grid, body);
+		s.body = Some(body);
 		let probe = ui.create(Tag::Div);
 		ui.add_class(probe, "sf-tbl-probe");
 		ui.set_attr(probe, "aria-hidden", "true");
@@ -571,14 +482,17 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		s.probe = Some(probe);
 		s.zeros = Some(zeros);
 	}
-	let Some(grid) = s.grid else { return };
+	let (Some(grid), Some(body)) = (s.grid, s.body) else {
+		return;
+	};
 	let cols: Vec<Col> = p.arr("cols").iter().filter_map(Col::parse).collect();
 	if cols != s.cols {
 		// New columns: every row redraws.
-		ui.clear_children(grid);
+		ui.clear_children(body);
 		s.rows.clear();
-		s.pads = Some(pads(ui));
-		s.head = None;
+		if let Some((row, _)) = s.head.take() {
+			ui.remove(row);
+		}
 		s.shown = vec![true; cols.len()];
 		s.template.clear();
 		for gone in s.measures.drain(..) {
@@ -606,19 +520,14 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 					s.measures.push(h);
 				}
 			}
+			ui.set_attr(row, "aria-rowindex", "1");
+			ui.insert_before(grid, row, Some(body));
 			s.head = Some((row, heads));
 		}
 		s.cols = cols;
 		s.version = None;
 	}
 	let mut old: FxHashMap<String, Row> = s.rows.drain(..).map(|r| (r.id.clone(), r)).collect();
-	let mut order = Vec::new();
-	if let Some((row, _)) = &s.head
-		&& part.is_none_or(|(top, bottom)| bottom > top)
-	{
-		ui.set_attr(*row, "aria-rowindex", "1");
-		order.push(*row);
-	}
 	let raw = p.arr("rows");
 	if s.version != Some(node.version()) {
 		let mut seen = FxHashSet::default();
@@ -640,23 +549,9 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		}
 		s.version = Some(node.version());
 	}
-	let head_h = if s.head.is_some() { 24.0 * zoom } else { 0.0 };
-	let part = part.map(|(top, bottom)| {
-		if bottom <= top || bottom <= head_h {
-			(0.0, 0.0)
-		} else {
-			((top - head_h).max(0.0), (bottom - head_h).max(0.0))
-		}
-	});
-	let visible = row_window(part, stride * zoom, s.indices.len(), 0);
-	let overscan = s.paint.overscan(part, visible.len(), ui.painted_frames());
-	let range = if overscan == 0 {
-		visible
-	} else {
-		row_window(part, stride * zoom, s.indices.len(), overscan)
-	};
-	let pads = *s.pads.get_or_insert_with(|| pads(ui));
-	order.push(pads[0]);
+	ui.set_uniform_items(body, s.indices.len(), stride * zoom);
+	let range = ui.wanted_items(body);
+	let mut order = Vec::with_capacity(range.len());
 	for index in range.clone() {
 		let Some(row) = raw[s.indices[index]].as_object().map(Props) else {
 			continue;
@@ -712,19 +607,15 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	for gone in old.into_values() {
 		ui.remove(gone.el);
 	}
-	order.push(pads[1]);
-	size_pads(ui, pads, &range, s.indices.len(), stride);
 	ui.set_attr(
 		grid,
 		"aria-rowcount",
 		(s.indices.len() + usize::from(s.head.is_some())).to_string(),
 	);
-	place(ui, grid, &order);
-	let pending = s.paint.pending();
-	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending, ..FitWhen::default() });
-	if pending {
-		ui.wake_at(cx.env.now);
-	}
+	place(ui, body, &order);
+	ui.set_mounted_items(body, range.start, &order);
+	cx.st.track_items(body);
+	m.fit = Some(FitWhen { always: true, ..FitWhen::default() });
 }
 
 /// Width from the wire, without allocating styled spans or meter parts.
@@ -780,23 +671,6 @@ fn raw_lines(value: &Value, columns: f32) -> usize {
 		_ => {},
 	}
 	lines
-}
-
-/// Variable data rows share the transcript ruler's box/gap semantics.
-fn ruler_window(part: Option<(f32, f32)>, ruler: &Ruler, overscan: usize) -> Range<usize> {
-	let Some((top, bottom)) = part else {
-		return 0..ruler.children.len();
-	};
-	if bottom <= top {
-		return 0..0;
-	}
-	let first = ruler
-		.spot(f64::from(top.max(0.0)))
-		.map_or(ruler.children.len(), |s| s.index);
-	let last = ruler
-		.spot(f64::from(bottom.max(0.0).next_down()))
-		.map_or(ruler.children.len(), |s| s.index + 1);
-	first.saturating_sub(overscan)..last.saturating_add(overscan).min(ruler.children.len())
 }
 
 fn cell_width(value: &Value) -> usize {
@@ -915,20 +789,6 @@ const PROBE: usize = 32;
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	match node.kind() {
 		Kind::Kv => {
-			let zoom = cx.st.zoom;
-			let s = m.state::<Kv>();
-			for item in &s.items {
-				let h = cx.ui.box_size(item.k)[1].max(cx.ui.box_size(item.v)[1]);
-				if h > 0.0 {
-					s.ruler.children[item.index] = Child {
-						id:       item.index as u64,
-						px:       h + zoom,
-						after:    zoom,
-						measured: 1,
-						element:  None,
-					};
-				}
-			}
 			kv(cx, node, m);
 			return;
 		},
@@ -1038,18 +898,12 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 /// A drawn `tree`.
 #[derive(Default)]
 struct Tree {
-	/// First-paint gate for invisible overscan.
-	paint:   FirstPaint,
-	/// Items drawn, by item id.
+	/// Items mounted, by item id.
 	items:   FxHashMap<String, Item>,
 	/// Local open state by item id (the user's chevron clicks).
 	open:    FxHashMap<String, bool>,
-	/// Program open props persist independently of the mounted row window.
+	/// Program open props persist independently of the mounted rows.
 	props:   FxHashMap<String, Option<bool>>,
-	/// Flow extents of unmounted visible-preorder rows.
-	pads:    Option<[NodeId; 2]>,
-	/// Whether the current DOM is the flat finite tree.
-	flat:    bool,
 	/// Cheap visible-preorder metadata, rebuilt only on source/disclosure
 	/// changes.
 	rows:    Vec<TreeRow>,
@@ -1070,8 +924,6 @@ struct Item {
 	lbl:    NodeId,
 	/// `.sf-tree-kids` (group).
 	group:  NodeId,
-	/// Where the children go.
-	kids:   NodeId,
 	/// Label spans drawn.
 	label:  Vec<Span>,
 	/// Icon name drawn.
@@ -1089,6 +941,7 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 	let el = m.el;
 	if first {
 		cx.ui.set_attr(el, "role", "tree");
+		cx.ui.add_class(el, "windowed");
 		let tree_id = node.id().to_owned();
 		cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
 			let tw = ui
@@ -1114,25 +967,15 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 			t.version = None;
 			ev.stop();
 			st.event(json!({ "ev": "toggle", "id": tree_id, "key": key, "collapsed": !open }));
-			// A windowed tree mounts its rows only while drawing: nothing
-			// else redraws it once its first paint is over.
+			// The rows below the toggled one change: draw them again.
 			st.refit.push(tree_id.clone());
 			st.dirty = true;
 		});
 	}
-	let part = cx.visible_part(el);
 	let stride = cx.st.css(cx.env.cell.1) + 6.0;
 	let zoom = cx.st.zoom;
 	let ui = &mut *cx.ui;
 	let t = m.state::<Tree>();
-	let flat = part.is_some();
-	if flat != t.flat {
-		ui.clear_children(el);
-		t.items.clear();
-		t.pads = None;
-		t.flat = flat;
-	}
-	ui.toggle_class(el, "windowed", flat);
 	let source = Props(node.props()).arr("nodes");
 	if t.version != Some(node.version()) {
 		let mut seen = FxHashSet::default();
@@ -1140,77 +983,39 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 		tree_rows(source, 0, true, t, &mut seen, &mut Vec::new(), &mut rows);
 		t.open.retain(|id, _| seen.contains(id.as_str()));
 		t.props.retain(|id, _| seen.contains(id.as_str()));
-		// The window below is picked within the tree's height as last laid
-		// out: with more or fewer rows, pick it again once that settled.
-		if flat && rows.len() != t.rows.len() {
-			cx.st.refit.push(node.id().to_owned());
-		}
 		t.rows = rows;
 		t.version = Some(node.version());
 	}
-	let mut seen = FxHashSet::default();
-	let visible = row_window(part, stride * zoom, t.rows.len(), 0);
-	let overscan = t.paint.overscan(part, visible.len(), ui.painted_frames());
-	let roots = if flat {
-		let range = if overscan == 0 {
-			visible
-		} else {
-			row_window(part, stride * zoom, t.rows.len(), overscan)
+	ui.set_uniform_items(el, t.rows.len(), stride * zoom);
+	let range = ui.wanted_items(el);
+	let mut roots = Vec::with_capacity(range.len());
+	let mut mounted = FxHashSet::default();
+	for row in &t.rows[range.clone()] {
+		let Some(p) = tree_props(source, &row.path) else {
+			continue;
 		};
-		let pads = *t.pads.get_or_insert_with(|| pads(ui));
-		let mut roots = vec![pads[0]];
-		let mut mounted = FxHashSet::default();
-		for row in &t.rows[range.clone()] {
-			let Some(p) = tree_props(source, &row.path) else {
-				continue;
-			};
-			let id = row.id.as_str();
-			mounted.insert(id.to_owned());
-			let item = t
-				.items
-				.entry(id.to_owned())
-				.or_insert_with(|| new_item(ui, id));
-			draw_item(ui, item, p, row.depth, row.parent, row.open);
-			ui.set_attr(item.node, "aria-posinset", row.position.to_string());
-			ui.set_attr(item.node, "aria-setsize", row.siblings.to_string());
-			roots.push(item.node);
-		}
-		t.items.retain(|id, item| {
-			let keep = mounted.contains(id);
-			if !keep {
-				ui.remove(item.node);
-			}
-			keep
-		});
-		size_pads(ui, pads, &range, t.rows.len(), stride);
-		roots.push(pads[1]);
-		roots
-	} else {
-		items(ui, t, source, 0, &mut seen)
-	};
-	place(ui, el, &roots);
-	let gone: Vec<String> = if flat {
-		Vec::new()
-	} else {
-		t.items
-			.keys()
-			.filter(|k| !seen.contains(k.as_str()))
-			.cloned()
-			.collect()
-	};
-	for id in gone {
-		if let Some(item) = t.items.remove(&id)
-			&& ui.contains(item.node)
-		{
+		let id = row.id.as_str();
+		mounted.insert(id.to_owned());
+		let item = t
+			.items
+			.entry(id.to_owned())
+			.or_insert_with(|| new_item(ui, id));
+		draw_item(ui, item, p, row.depth, row.parent, row.open);
+		ui.set_attr(item.node, "aria-posinset", row.position.to_string());
+		ui.set_attr(item.node, "aria-setsize", row.siblings.to_string());
+		roots.push(item.node);
+	}
+	t.items.retain(|id, item| {
+		let keep = mounted.contains(id);
+		if !keep {
 			ui.remove(item.node);
 		}
-		t.open.remove(&id);
-	}
-	let pending = t.paint.pending();
-	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending, ..FitWhen::default() });
-	if pending {
-		ui.wake_at(cx.env.now);
-	}
+		keep
+	});
+	place(ui, el, &roots);
+	ui.set_mounted_items(el, range.start, &roots);
+	cx.st.track_items(el);
+	m.fit = Some(FitWhen { always: true, ..FitWhen::default() });
 }
 
 /// Source paths and disclosure metadata; rich labels/icons are read only on
@@ -1340,45 +1145,6 @@ fn draw_item<A: 'static>(
 	}
 }
 
-/// Draws the tree items `nodes` at `depth` and returns their elements in
-/// order; records every id drawn in `seen`.
-fn items<A: 'static>(
-	ui: &mut Ui<A>,
-	t: &mut Tree,
-	nodes: &[Value],
-	depth: usize,
-	seen: &mut FxHashSet<String>,
-) -> Vec<NodeId> {
-	let mut els = Vec::with_capacity(nodes.len());
-	for value in nodes {
-		let Some(p) = value.as_object().map(Props) else {
-			continue;
-		};
-		let Some(id) = p.str("id") else { continue };
-		if !seen.insert(id.to_owned()) {
-			continue;
-		}
-		if !t.items.contains_key(id) {
-			let item = new_item(ui, id);
-			t.items.insert(id.to_owned(), item);
-		}
-		let children = p.arr("children");
-		let kids = items(ui, t, children, depth + 1, seen);
-		let Some(item) = t.items.get_mut(id) else {
-			continue;
-		};
-		place(ui, item.kids, &kids);
-		let open = t
-			.open
-			.get(id)
-			.copied()
-			.unwrap_or_else(|| p.bool("open").unwrap_or(false));
-		draw_item(ui, item, p, depth, !kids.is_empty(), open);
-		els.push(item.node);
-	}
-	els
-}
-
 /// Mounts an empty tree item.
 fn new_item<A: 'static>(ui: &mut Ui<A>, id: &str) -> Item {
 	let node = ui.create(Tag::Div);
@@ -1410,8 +1176,6 @@ fn new_item<A: 'static>(ui: &mut Ui<A>, id: &str) -> Item {
 	ui.add_class(group, "sf-hidden");
 	ui.set_attr(group, "role", "group");
 	ui.append(node, group);
-	let kids = ui.create(Tag::Div);
-	ui.append(group, kids);
 	Item {
 		node,
 		row,
@@ -1419,7 +1183,6 @@ fn new_item<A: 'static>(ui: &mut Ui<A>, id: &str) -> Item {
 		ic,
 		lbl,
 		group,
-		kids,
 		label: Vec::new(),
 		icon: None,
 		depth: 0,
@@ -1441,44 +1204,6 @@ fn show_open<A: 'static>(ui: &mut Ui<A>, item: &mut Item, open: bool) {
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	#[test]
-	fn overscan_waits_for_a_completed_paint_not_another_fit() {
-		let mut paint = FirstPaint::default();
-		let visible = Some((0.0, 300.0));
-		assert_eq!(paint.overscan(visible, 10_050, 7), 0);
-		assert!(paint.pending());
-		assert_eq!(
-			paint.overscan(visible, 10_050, 7),
-			0,
-			"same-frame fit must not fill invisible rows"
-		);
-		assert_eq!(row_window(visible, 23.0, 10_050, 0), 0..14);
-		assert_eq!(paint.overscan(visible, 10_050, 8), OVERSCAN);
-		assert!(!paint.pending());
-		assert_eq!(row_window(visible, 23.0, 10_050, OVERSCAN), 0..20);
-	}
-
-	#[test]
-	fn hiding_cancels_a_pending_window_and_capture_never_waits() {
-		let mut paint = FirstPaint::default();
-		let visible = Some((0.0, 300.0));
-		paint.overscan(visible, 10_050, 1);
-		assert_eq!(paint.overscan(Some((0.0, 0.0)), 10_050, 1), 0);
-		assert!(!paint.pending());
-		assert_eq!(paint.overscan(visible, 10_050, 2), 0, "new visible window needs its own paint");
-		assert_eq!(paint.overscan(None, 10_050, 2), OVERSCAN);
-		assert!(!paint.pending());
-	}
-
-	#[test]
-	fn hidden_data_has_no_rows_and_late_windows_are_bounded() {
-		assert_eq!(row_window(Some((0.0, 0.0)), 23.0, 10_050, OVERSCAN), 0..0);
-		let range = row_window(Some((230_000.0, 230_300.0)), 23.0, 10_050, OVERSCAN);
-		assert!(range.start > 9_000);
-		assert!(range.len() < 30);
-		assert_eq!(row_window(None, 23.0, 10_050, OVERSCAN), 0..10_050);
-	}
 
 	#[test]
 	fn offscreen_widths_match_rich_spans_without_preparing_them() {

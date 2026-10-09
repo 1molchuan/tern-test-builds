@@ -543,45 +543,47 @@ fn patch_pending(
 /// One node of the document.
 pub struct Node {
 	/// Element or text.
-	pub kind:      NodeKind,
+	pub kind:              NodeKind,
 	/// Parent node (`None` for the root and detached subtrees).
-	pub parent:    Option<NodeId>,
+	pub parent:            Option<NodeId>,
 	/// Children in document order, including generated pseudo-element nodes
 	/// (`::before` first, `::marker` before it, `::after` last).
-	pub children:  Vec<NodeId>,
+	pub children:          Vec<NodeId>,
 	/// Set on nodes the style stage generates for `::before`, `::after` and
 	/// `::marker`. They are styled from the pseudo-element rules, laid out and
 	/// painted like elements, skipped by DOM text/child APIs, and
 	/// created/removed only by [`crate::style`].
-	pub pseudo:    Option<css::PseudoElement>,
+	pub pseudo:            Option<css::PseudoElement>,
 	/// Class list in insertion order, without duplicates.
-	pub classes:   SmallVec<[Atom; 4]>,
+	pub classes:           SmallVec<[Atom; 4]>,
 	/// Attributes in insertion order.
-	pub attrs:     SmallVec<[(Atom, AttrValue); 2]>,
+	pub attrs:             SmallVec<[(Atom, AttrValue); 2]>,
 	/// Inline style (highest-priority normal declarations); `None` when empty.
-	pub inline:    Option<Box<InlineStyle>>,
+	pub inline:            Option<Box<InlineStyle>>,
 	/// Interaction state for pseudo-classes.
-	pub state:     ElementState,
+	pub state:             ElementState,
 	/// Pending pipeline work.
-	pub dirty:     Dirty,
+	pub dirty:             Dirty,
 	/// Scroll offset `[left, top]` in CSS px (scroll containers only).
-	pub scroll:    [f32; 2],
+	pub scroll:            [f32; 2],
 	/// Custom content painter (icons, diagrams, strokes), drawn in the content
 	/// box above the background and borders and below children.
-	pub painter:   Option<Painter>,
+	pub painter:           Option<Painter>,
 	/// Natural size of replaced content (`svg`, `img`, painters), used when CSS
 	/// leaves the size `auto`.
-	pub intrinsic: Option<[f32; 2]>,
+	pub intrinsic:         Option<[f32; 2]>,
 	/// Cascade output.
-	pub style:     style::NodeStyle,
+	pub style:             style::NodeStyle,
 	/// Running transitions and animations.
-	pub anim:      anim::NodeAnim,
+	pub anim:              anim::NodeAnim,
 	/// Box geometry.
-	pub layout:    layout::NodeLayout,
+	pub layout:            layout::NodeLayout,
 	/// Paint caches and layer bookkeeping.
-	pub paint:     paint::NodePaint,
+	pub paint:             paint::NodePaint,
 	/// Text-field and pointer bookkeeping.
-	pub input:     input::NodeInput,
+	pub input:             input::NodeInput,
+	/// `content-visibility: auto` relevance ([`crate::visibility`]).
+	pub(crate) visibility: crate::visibility::Visibility,
 }
 
 impl Node {
@@ -604,6 +606,7 @@ impl Node {
 			layout: layout::NodeLayout::default(),
 			paint: paint::NodePaint::default(),
 			input: input::NodeInput::default(),
+			visibility: crate::visibility::Visibility::default(),
 		}
 	}
 
@@ -816,6 +819,12 @@ pub struct Document {
 	pub(crate) screenshot: crate::screenshot::ScreenshotState,
 	/// Web view slots ([`Document::embed_web`]).
 	pub(crate) web: Vec<crate::WebSlot>,
+	/// `content-visibility` relevance ([`crate::visibility`]).
+	pub(crate) visibility: crate::visibility::VisibilityState,
+	/// Engine virtual containers by container element ([`crate::items`]).
+	pub(crate) virtuals: FxHashMap<NodeId, crate::items::Virtual>,
+	/// Scroll anchors by scroll container ([`crate::anchor`]).
+	pub(crate) anchors: FxHashMap<NodeId, crate::anchor::Anchor>,
 	/// Change counter (see [`Document::generation`]).
 	generation: u64,
 	/// See [`Document::structure_generation`].
@@ -873,6 +882,9 @@ impl Document {
 			glyph_effects: crate::glyph_effect::GlyphEffects::default(),
 			screenshot: crate::screenshot::ScreenshotState::default(),
 			web: Vec::new(),
+			visibility: crate::visibility::VisibilityState::default(),
+			virtuals: FxHashMap::default(),
+			anchors: FxHashMap::default(),
 			generation: 0,
 			structure: 0,
 		}
@@ -1162,6 +1174,9 @@ impl Document {
 			self.css_particles.borrow_mut().remove(node);
 			self.follow.remove(node);
 			self.input.cancel_wheel(node);
+			self.visibility.auto.remove(&node);
+			self.virtuals.remove(&node);
+			self.anchors.remove(&node);
 			self.nodes.remove(node);
 		}
 		self.prune_web();
@@ -1457,10 +1472,12 @@ impl Document {
 	/// Marks `id` for relayout (and its ancestors as having a dirty
 	/// descendant).
 	///
-	/// Inside a `display: none` ancestor the flags stop at that ancestor: the
+	/// Inside a `display: none` ancestor, or one whose contents
+	/// `content-visibility` skips, the flags stop at that ancestor: the
 	/// subtree lays out nothing while hidden, and showing it (its own
-	/// `display` change marks it) finds the flagged descendants again. `id`'s
-	/// own style is not consulted (it may be mid-update in `style::finalize`).
+	/// `display` change or relevance marks it) finds the flagged descendants
+	/// again. `id`'s own style is not consulted (it may be mid-update in
+	/// `style::finalize`).
 	pub fn mark_layout(&mut self, id: NodeId) {
 		self.changed(id);
 		self.relayout(id);
@@ -1479,6 +1496,7 @@ impl Document {
 				.style
 				.computed
 				.is(css::Property::Display, css::Keyword::None)
+				|| crate::visibility::skips(n)
 			{
 				return;
 			}
@@ -1510,6 +1528,8 @@ impl Document {
 	/// refreshes bounds as for [`Document::moved`].
 	pub(crate) fn mark_scrolled(&mut self, id: NodeId) {
 		self.generation = self.generation.wrapping_add(1);
+		self.visibility.dirty = true;
+		crate::anchor::scrolled(self, id);
 		self.input.moved_inside(id);
 		let nodes = self.nodes.len();
 		self.a11y.record(id, a11y::Change::Geometry, nodes);
@@ -1565,6 +1585,9 @@ pub struct Ui<A: 'static> {
 	pub(crate) callbacks: crate::callbacks::Callbacks<A>,
 	/// One-shot callbacks waiting for retained subtree captures.
 	pub(crate) snapshot_callbacks: crate::snapshot::SnapshotCallbacks<A>,
+	/// Item builders of closure-driven virtual containers
+	/// ([`Ui::set_items`]).
+	pub(crate) items: FxHashMap<NodeId, crate::items::Items<A>>,
 }
 
 impl<A: 'static> Default for Ui<A> {
@@ -1583,6 +1606,7 @@ impl<A: 'static> Ui<A> {
 			capturing:          FxHashMap::default(),
 			callbacks:          crate::callbacks::Callbacks::default(),
 			snapshot_callbacks: crate::snapshot::SnapshotCallbacks::default(),
+			items:              FxHashMap::default(),
 		}
 	}
 
@@ -1710,6 +1734,7 @@ impl<A: 'static> Ui<A> {
 		let mut stack = vec![id];
 		while let Some(node) = stack.pop() {
 			self.handlers.remove(&node);
+			self.items.remove(&node);
 			if let Some(list) = self.captures.remove(&node) {
 				for (kind, _) in list {
 					self.uncount(kind, 1);

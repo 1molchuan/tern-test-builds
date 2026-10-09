@@ -11,7 +11,8 @@
 //! their last minute, memory, load), a list or tree of the
 //! processes sorted by any column (the block's [`ProcsBlock`], which the
 //! session keeps and every window shares), and the selected processes'
-//! details with Quit and Force Quit. The table is a [`RowPool`]: only the
+//! details with Quit and Force Quit. The table is an engine virtual
+//! container ([`super::vrows`]): only the
 //! rows in view are mounted, refilled when a sample lands. Typing in the
 //! table filters it: a glass pill pops up over its bottom-right corner
 //! with what was typed and goes once the filter is cleared.
@@ -48,10 +49,10 @@ use std::{
 };
 
 use stencil_icons::Icon;
-use stencil_kit::{Kbds, MenuItem, RowPool, Segmented, SegmentedHandle, ToastLevel};
+use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel};
 use stencil_procs::{Proc, Signal, Snapshot};
 use stencil_ui::{
-	Component, Event, EventKind, Key, NodeId, PointerButton, Ui,
+	Component, Event, EventKind, Items, Key, NodeId, PointerButton, ScrollBlock, Ui,
 	css::{Length, Property as P},
 	ui,
 };
@@ -60,7 +61,7 @@ use stencil_window::grammar::{Grammar, OnOff};
 use stencil_window::{CommandError, Settle};
 
 use self::table::{Cells, Fill, Row};
-use super::{Tern, menus};
+use super::{Tern, menus, vrows};
 use crate::{
 	daemon::{client::ProcsSession, procs::ProcsReply},
 	session::{
@@ -70,8 +71,6 @@ use crate::{
 	},
 };
 
-/// Rows kept mounted beyond each edge of the table.
-const OVERSCAN: usize = 4;
 /// Samples the meters' traces keep.
 const HISTORY: usize = 60;
 /// A trace's size in px (its `viewBox`).
@@ -431,8 +430,10 @@ pub struct ProcsView {
 	list:     NodeId,
 	/// Loading, empty and unavailable messages over the table.
 	note:     NodeId,
-	/// The rows.
-	pool:     RowPool<Cells>,
+	/// The rows' virtual container (in `list`).
+	table:    NodeId,
+	/// Each mounted row's elements, by row element.
+	cells:    HashMap<NodeId, Cells>,
 	/// The selection's details.
 	foot:     Foot,
 	/// The rows shown.
@@ -565,8 +566,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 				<div ref=list class="pr-list" role="grid" aria-label="Processes" tabindex="0"
 					on:keydown={move |app: &mut Tern, ev| list_key(app, id, ev)}
 					on:pointerdown={move |app: &mut Tern, ev| press(app, id, ev)}
-					on:dblclick={move |app: &mut Tern, ev| double_click(app, id, ev)}
-					on:scroll={move |app: &mut Tern, _| scrolled(app, id)}/>
+					on:dblclick={move |app: &mut Tern, ev| double_click(app, id, ev)}/>
 				<div ref=note class="pr-note"/>
 				<label ref=find class="pr-find">
 					<i:search/>
@@ -629,7 +629,16 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 		ui.add_class(h.root, column.code());
 		h.root
 	});
-	let pool = RowPool::new(ui, r.list, stencil_kit::TREE_ROW, OVERSCAN);
+	let table = vrows::container(ui, r.list, 0, stencil_kit::TREE_ROW);
+	ui.set_items(table, Items {
+		mount:   Box::new(move |app: &mut Tern, i| mount_row(app, id, i)),
+		unmount: Box::new(move |app: &mut Tern, _, node| {
+			if let Some(view) = app.stage.procs_mut(id) {
+				view.cells.remove(&node);
+			}
+			app.ui.remove(node);
+		}),
+	});
 	ProcsView {
 		id,
 		root: r.root,
@@ -645,7 +654,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 		heads,
 		list: r.list,
 		note: r.note,
-		pool,
+		table,
+		cells: HashMap::new(),
 		foot: Foot {
 			root:    r.foot,
 			icon:    r.icon,
@@ -870,18 +880,50 @@ fn sync_view(
 	if empty {
 		ui.set_text(view.note, "No process matches the filter.");
 	}
+	ui.set_uniform_items(view.table, view.rows.len(), stencil_kit::TREE_ROW);
+	refill(ui, view, &snap.procs, None);
+	sync_foot(ui, view, snap);
+}
+
+/// Fills the mounted rows of `view` again from `procs` (`only`: that row
+/// element alone, showing that row).
+fn refill(ui: &mut Ui<Tern>, view: &mut ProcsView, procs: &[Proc], only: Option<(NodeId, usize)>) {
 	let memory = view
 		.rows
 		.iter()
-		.map(|r| snap.procs[r.at].memory)
+		.map(|r| procs[r.at].memory)
 		.max()
 		.unwrap_or(0);
 	let own = own(view.id);
-	let ProcsView { pool, rows, selected, cursor, shut, .. } = view;
-	pool.set_len(ui, rows.len());
-	let mut fill = Fill { procs: &snap.procs, rows, selected, cursor: *cursor, shut, memory, own };
-	pool.sync(ui, &mut fill, true);
-	sync_foot(ui, view, snap);
+	let ProcsView { table, cells, rows, selected, cursor, shut, .. } = view;
+	let fill = Fill { procs, rows, selected, cursor: *cursor, shut, memory, own };
+	if let Some((node, row)) = only {
+		if let Some(slot) = cells.get_mut(&node) {
+			fill.fill(ui, node, slot, row);
+		}
+		return;
+	}
+	for (&node, slot) in cells.iter_mut() {
+		if let Some(row) = ui.item_index(*table, node) {
+			fill.fill(ui, node, slot, row);
+		}
+	}
+}
+
+/// Builds a row of block `id`'s table for the engine to mount, filled
+/// from the latest snapshot.
+fn mount_row(app: &mut Tern, id: u64, row: usize) -> NodeId {
+	let node = vrows::row(&mut app.ui);
+	let cells = Fill::create(&mut app.ui, node);
+	let snap = app.procs.snapshot_of(id);
+	let Tern { ui, stage, .. } = app;
+	if let Some(view) = stage.procs_mut(id) {
+		view.cells.insert(node, cells);
+		if let Some(snap) = snap {
+			refill(ui, view, &snap.procs, Some((node, row)));
+		}
+	}
+	node
 }
 
 /// Tern's own process among block `id`'s, when they are this machine's.
@@ -1151,8 +1193,7 @@ fn reveal_cursor(app: &mut Tern, id: u64) {
 	let Some(row) = view.cursor.and_then(|pid| view.row_of(&snap, pid)) else {
 		return;
 	};
-	view.pool.scroll_to(ui, row, false);
-	scrolled(app, id);
+	ui.reveal_item(view.table, row, ScrollBlock::Nearest);
 }
 
 /// The process of the row under `ev` in block `id`'s table, and that row.
@@ -1160,29 +1201,8 @@ fn row_under(app: &mut Tern, id: u64, ev: &Event) -> Option<(u32, Row)> {
 	let snap = app.procs.snapshot_of(id)?;
 	let Tern { ui, stage, .. } = app;
 	let view = stage.procs_mut(id)?;
-	let row = *view.rows.get(view.pool.row_at(ui, ev.target)?)?;
+	let row = *view.rows.get(ui.item_index(view.table, ev.target)?)?;
 	Some((snap.procs[row.at].pid, row))
-}
-
-/// The table scrolled: rows coming into view fill.
-fn scrolled(app: &mut Tern, id: u64) {
-	let Some(snap) = app.procs.snapshot_of(id) else {
-		return;
-	};
-	let own = own(id);
-	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.procs_mut(id) else {
-		return;
-	};
-	let memory = view
-		.rows
-		.iter()
-		.map(|r| snap.procs[r.at].memory)
-		.max()
-		.unwrap_or(0);
-	let ProcsView { pool, rows, selected, cursor, shut, .. } = view;
-	let mut fill = Fill { procs: &snap.procs, rows, selected, cursor: *cursor, shut, memory, own };
-	pool.sync(ui, &mut fill, false);
 }
 
 /// A press in block `id`'s table: select (⌘ toggles, ⇧ extends), the
@@ -1398,7 +1418,6 @@ fn set_query(app: &mut Tern, id: u64, text: &str) {
 		if let Some(view) = app.stage.procs_mut(id) {
 			app.ui.set_scroll(view.list, 0.0, 0.0);
 		}
-		scrolled(app, id);
 	}
 	show_find(app, id);
 }

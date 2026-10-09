@@ -59,6 +59,7 @@
 extern crate self as stencil_ui;
 
 pub mod a11y;
+mod anchor;
 pub mod anim;
 mod atom;
 pub mod callbacks;
@@ -69,6 +70,7 @@ pub mod follow;
 mod frame;
 pub mod glyph_effect;
 pub mod input;
+mod items;
 pub mod layout;
 pub mod paint;
 mod painter_animation;
@@ -77,6 +79,7 @@ pub mod screenshot;
 pub mod snapshot;
 pub mod style;
 mod tree;
+mod visibility;
 mod webview;
 mod wheel_scroll;
 
@@ -93,6 +96,7 @@ pub use input::{
 	ScrollBlock, ScrollPhase, Shortcut, ShortcutError, SwipeDirection, SwipeKind, TextPos,
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
+pub use items::{ItemExtent, Items, MAX_EXTENT, Mount, Unmount, settle_items};
 pub use paint::{PaintCx, Painter, WindowCorners};
 pub use painter_animation::PainterTimeline;
 pub use screenshot::Framing;

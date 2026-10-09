@@ -5,9 +5,9 @@
 //! directory + name) or as a folder tree (single-child folder chains
 //! compacted, folders collapsible).
 //!
-//! A list is a host of the full height inside its sheet's scroller; only
-//! the rows in (and near) the scroller's viewport are mounted, in chunks,
-//! re-filled when the viewport, the items or the marks (the open file,
+//! A list is a uniform virtual container inside its sheet's scroller: the
+//! engine mounts the row slots in (and near) the scroller's viewport, and
+//! the mounted rows re-fill when the items or the marks (the open file,
 //! checked paths, the keyboard cursor) change.
 //!
 //! Each list is one Tab stop (its host) with a keyboard cursor (`.focus`
@@ -31,7 +31,7 @@ use stencil_git::{
 	repos::Place,
 };
 use stencil_ui::{
-	Event, EventKind, InlineStyle, Key, NodeId, PointerButton, css::Property as P, ui,
+	Event, EventKind, Items, Key, NodeId, PointerButton, ScrollBlock, Tag, css::Property as P, ui,
 };
 
 use crate::view::{
@@ -44,10 +44,6 @@ use crate::view::{
 
 /// Row height (px); matches `.ki-row` in git-inspector.css.
 pub const ROW: f32 = 24.0;
-/// Rows mounted beyond each edge of the viewport.
-const OVERSCAN: usize = 8;
-/// The mounted window moves in steps of this many rows.
-const CHUNK: usize = 16;
 /// Indent per tree level (px).
 const INDENT: f32 = 14.0;
 
@@ -403,22 +399,20 @@ struct Marks {
 pub struct List {
 	/// What it shows.
 	pub kind: ListKind,
-	/// The full-height host the rows mount into.
+	/// The virtual container the row slots mount into.
 	host:     NodeId,
 	/// Its files.
 	entries:  Rc<Vec<Entry>>,
 	/// Its rows.
 	items:    Rc<Vec<Item>>,
-	/// Mounted row window.
-	window:   Option<(usize, usize)>,
-	/// Marks the mounted rows show.
-	marks:    Marks,
+	/// Marks the mounted rows show (`None`: they re-fill).
+	marks:    Option<Marks>,
 	/// The keyboard cursor's row.
 	cursor:   Option<usize>,
 }
 
 /// Mounts a list of `entries` under `parent` and registers it with
-/// `sheet` (rows fill in on the next [`refill`]).
+/// `sheet` (rows mount as the engine settles its window).
 pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entries: Vec<Entry>) {
 	let tree = app.session.settings.git.path_tree;
 	let Some(lists) = sheet.lists(app) else {
@@ -436,7 +430,12 @@ pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entri
 			on:focus={move |app: &mut Tern, ev| list_focused(app, sheet, ev.current)}/>
 	)
 	.root;
-	app.ui.style(host).set(P::Height, items.len() as f32 * ROW);
+	let stride = ROW * app.ui.current_zoom(host);
+	app.ui.set_uniform_items(host, items.len(), stride);
+	app.ui.set_items(host, Items {
+		mount:   Box::new(move |app: &mut Tern, at| mount_slot(app, sheet, host, at)),
+		unmount: Box::new(|app: &mut Tern, _, el| app.ui.remove(el)),
+	});
 	if let Some(lists) = sheet.lists_mut(app) {
 		let cursor = lists
 			.cursors
@@ -449,8 +448,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entri
 			host,
 			entries: Rc::new(entries),
 			items: Rc::new(items),
-			window: None,
-			marks: Marks::default(),
+			marks: None,
 			cursor,
 		});
 	}
@@ -486,30 +484,12 @@ fn list_focused(app: &mut Tern, sheet: Sheet, host: NodeId) {
 
 /// Puts list `i`'s cursor on row `at` and scrolls the sheet to show it.
 fn move_cursor(app: &mut Tern, sheet: Sheet, i: usize, at: usize) {
-	let Some(lists) = sheet.lists_mut(app) else {
-		return;
-	};
-	let scroll = lists.scroll;
-	let Some(list) = lists.all.get_mut(i) else {
+	let Some(list) = sheet.lists_mut(app).and_then(|l| l.all.get_mut(i)) else {
 		return;
 	};
 	list.cursor = Some(at);
 	let host = list.host;
-	let z = app.ui.current_zoom(host);
-	let (view, r) = (app.ui.rect(scroll), app.ui.rect(host));
-	let (top, bottom) = (r.y + at as f32 * ROW * z, r.y + (at as f32 + 1.0) * ROW * z);
-	let [left, y] = app.ui.node(scroll).scroll;
-	let delta = if top < view.y {
-		top - view.y
-	} else if bottom > view.y + view.h {
-		bottom - (view.y + view.h)
-	} else {
-		0.0
-	};
-	if delta != 0.0 {
-		app.ui
-			.scroll_to(scroll, left, y + delta, stencil_ui::ScrollBehavior::Instant);
-	}
+	app.ui.reveal_item(host, at, ScrollBlock::Nearest);
 	refill(app, sheet);
 }
 
@@ -645,10 +625,11 @@ fn relayout(app: &mut Tern, sheet: Sheet) {
 	let closed = &lists.closed;
 	for list in &mut lists.all {
 		let items = flatten(&list.entries, tree, list.kind.prefix(), closed);
-		ui.style(list.host).set(P::Height, items.len() as f32 * ROW);
+		let stride = ROW * ui.current_zoom(list.host);
+		ui.set_uniform_items(list.host, items.len(), stride);
 		ui.toggle_class(list.host, "tree", tree);
 		list.items = Rc::new(items);
-		list.window = None;
+		list.marks = None;
 	}
 	refill(app, sheet);
 }
@@ -698,17 +679,11 @@ fn marks(app: &Tern, sheet: Sheet, kind: &ListKind) -> Marks {
 	Marks { active, checked, cursor: None }
 }
 
-/// Mounts the rows each list of `sheet` needs for its scroller's viewport
-/// (when its window, items or marks changed).
+/// Re-fills the mounted rows of each list of `sheet` whose marks or items
+/// changed, and keeps the row stride at the sheet's zoom.
 pub fn refill(app: &mut Tern, sheet: Sheet) {
 	let _span = tracing::trace_span!("git_files_fill").entered();
-	let Some((scroll, count)) = sheet.lists(app).map(|l| (l.scroll, l.all.len())) else {
-		return;
-	};
-	if count == 0 {
-		return;
-	}
-	let view = app.ui.rect(scroll);
+	let count = sheet.lists(app).map_or(0, |l| l.all.len());
 	for i in 0..count {
 		let Some((host, len, kind)) = sheet
 			.lists(app)
@@ -717,40 +692,57 @@ pub fn refill(app: &mut Tern, sheet: Sheet) {
 		else {
 			return;
 		};
-		let r = app.ui.rect(host);
-		// Rows are `ROW` px at the sheet's zoom (`--tn-zoom`); rects are window
-		// px.
-		let row = ROW * app.ui.current_zoom(host);
-		let top = (view.y - r.y).max(0.0);
-		let bottom = (view.y + view.h - r.y).max(0.0);
-		let (first, last) = ((top / row) as usize, (bottom / row).ceil() as usize);
-		let end = (last + OVERSCAN)
-			.div_ceil(CHUNK)
-			.saturating_mul(CHUNK)
-			.min(len);
-		let start = (first.saturating_sub(OVERSCAN) / CHUNK * CHUNK).min(end);
+		// Rows are `ROW` px at the sheet's zoom (`--tn-zoom`); the stride is
+		// window px.
+		let stride = ROW * app.ui.current_zoom(host);
+		app.ui.set_uniform_items(host, len, stride);
 		let Some(list) = sheet.lists(app).and_then(|l| l.all.get(i)) else {
 			return;
 		};
 		let marks = Marks { cursor: list.cursor, ..marks(app, sheet, &kind) };
-		if list.window == Some((start, end)) && list.marks == marks {
+		if list.marks.as_ref() == Some(&marks) {
 			continue;
 		}
 		let entries = Rc::clone(&list.entries);
 		let items = Rc::clone(&list.items);
-		app.ui.clear_children(host);
 		let tree = app.session.settings.git.path_tree;
-		for (at, item) in items.iter().enumerate().take(end).skip(start) {
-			mount_row(app, sheet, host, &kind, &entries, item, at, &marks, tree);
+		for at in app.ui.mounted_items(host) {
+			let (Some(slot), Some(item)) = (app.ui.item_element(host, at), items.get(at)) else {
+				continue;
+			};
+			app.ui.clear_children(slot);
+			mount_row(app, sheet, slot, &kind, &entries, item, at, &marks, tree);
 		}
 		if let Some(list) = sheet.lists_mut(app).and_then(|l| l.all.get_mut(i)) {
-			list.window = Some((start, end));
-			list.marks = marks;
+			list.marks = Some(marks);
 		}
 	}
 }
 
-/// Mounts row `item` (at index `at`) into `host`.
+/// Builds the (detached) slot of row `at` of `sheet`'s list at `host`.
+fn mount_slot(app: &mut Tern, sheet: Sheet, host: NodeId, at: usize) -> NodeId {
+	let slot = app.ui.create(Tag::Div);
+	app.ui.add_class(slot, "ki-slot");
+	let Some(list) = sheet
+		.lists(app)
+		.and_then(|l| l.all.iter().find(|l| l.host == host))
+	else {
+		return slot;
+	};
+	let (kind, entries, items) =
+		(list.kind.clone(), Rc::clone(&list.entries), Rc::clone(&list.items));
+	let marks = match &list.marks {
+		Some(m) => m.clone(),
+		None => Marks { cursor: list.cursor, ..marks(app, sheet, &kind) },
+	};
+	if let Some(item) = items.get(at) {
+		let tree = app.session.settings.git.path_tree;
+		mount_row(app, sheet, slot, &kind, &entries, item, at, &marks, tree);
+	}
+	slot
+}
+
+/// Mounts row `item` (at index `at`) into its slot `host`.
 fn mount_row(
 	app: &mut Tern,
 	sheet: Sheet,
@@ -762,11 +754,10 @@ fn mount_row(
 	marks: &Marks,
 	tree: bool,
 ) {
-	let top = InlineStyle::new().with(P::Top, at as f32 * ROW);
 	match item {
 		Item::Folder { key, path, label, depth, closed, count } => {
 			let r = ui!(&mut app.ui, host =>
-				<div class="ki-row ki-folder" class:closed={*closed} class:focus={marks.cursor == Some(at)} style={top} title={path.clone()}>
+				<div class="ki-row ki-folder" class:closed={*closed} class:focus={marks.cursor == Some(at)} title={path.clone()}>
 					<i:chev class="fchev"/>
 					<i:folder class="fic"/>
 					<span class="ki-name">{label.clone()}</span>
@@ -803,7 +794,7 @@ fn mount_row(
 				.map_or_else(|| e.path.clone(), |old| format!("{old} → {}", e.path));
 			let r = ui!(&mut app.ui, host =>
 				<div class="ki-row ki-file" class:on={active} class:focus={marks.cursor == Some(at)} class:dim={change.is_none()}
-					class:conflict={change == Some(Change::Conflicted)} style={top} title={title}>
+					class:conflict={change == Some(Change::Conflicted)} title={title}>
 					if *kind == ListKind::Unstaged {
 						<button ref=cb class="ki-cb" class:on={checked} tabindex="-1" role="checkbox" aria-checked={if checked { "true" } else { "false" }} aria-label="Select file" title="Select file  space"><i:check/></button>
 					}

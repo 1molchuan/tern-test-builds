@@ -1,8 +1,9 @@
 //! The editor mounted headless on real layout: a generated 1 MB document
-//! opens virtualized, keystrokes rebuild one chunk within budget, carets
-//! map between source offsets and screen positions both ways, the ⌘E
-//! anchor round-trips to the pixel, and scrolling away and back finds the
-//! same text at the same place (height cache stability). Budgets are
+//! opens laying out only what is near the viewport, keystrokes rebuild one
+//! chunk within budget, carets map between source offsets and screen
+//! positions both ways, the ⌘E anchor round-trips to the pixel, and
+//! scrolling away and back finds the same text at the same place (the
+//! remembered sizes of `content-visibility: auto` sections). Budgets are
 //! asserted in release builds; `--nocapture` prints the numbers.
 
 use std::{fmt::Write as _, sync::Arc};
@@ -151,20 +152,41 @@ fn pct(samples: &mut [f64], p: f64) -> f64 {
 	samples[((samples.len() as f64 - 1.0) * p).round() as usize]
 }
 
+/// The key of the chunk showing at the viewport's top.
+fn top_chunk(app: &mut App) -> u64 {
+	app.ui.flush();
+	let ed = app.ed.as_ref().expect("mounted");
+	ed.chunks
+		.list
+		.iter()
+		.find(|c| {
+			ed.doms
+				.get(&c.key)
+				.and_then(|d| app.ui.visible_part(d.section))
+				.is_some_and(|[top, bottom]| bottom > top)
+		})
+		.map(|c| c.key)
+		.expect("a chunk shows")
+}
+
 #[test]
-fn a_megabyte_opens_virtualized_and_types_within_budget() {
+fn a_megabyte_opens_laying_out_the_viewport_and_types_within_budget() {
 	let text = corpus(1 << 20);
 	let t = Instant::now();
 	let mut app = app(&text);
 	frame(&mut app, 0.0);
 	frame(&mut app, 16.0);
 	let open = ms(t);
+	let laid_out = std::mem::take(&mut app.ui.flush_times).laid_out;
 	let ed = app.ed.as_mut().expect("mounted");
 	let total = ed.chunks.list.len();
-	let mounted = ed.doms.len();
-	assert!(total > super::VIRTUAL_MIN * 10, "{total} chunks");
-	assert!(mounted < 60, "only the chunks near the viewport mount ({mounted} of {total})");
-	eprintln!("1 MB markdown: {total} chunks, {mounted} mounted, first screen {open:.1} ms");
+	assert!(total > 640, "{total} chunks");
+	assert_eq!(ed.doms.len(), total, "every chunk is mounted");
+	assert!(
+		laid_out < 3 * total as u64,
+		"only the chunks near the viewport lay out ({laid_out} boxes for {total} chunks)"
+	);
+	eprintln!("1 MB markdown: {total} chunks, {laid_out} boxes laid out, first screen {open:.1} ms");
 
 	// Type in the first paragraph.
 	let at = text.find("Paragraph 1 ").expect("a paragraph") + "Paragraph 1".len();
@@ -240,6 +262,8 @@ fn the_mode_toggle_anchor_round_trips_to_the_pixel() {
 	let ed = app.ed.as_mut().expect("mounted");
 	let a = ed.anchor(&mut app.ui);
 	assert_eq!(a.offset, at, "the caret is the anchor");
+	let top = top_chunk(&mut app);
+	let ed = app.ed.as_mut().expect("mounted");
 	// Somewhere else, then back to the anchor (as after Source mode).
 	ed.goto(&mut app.ui, &app.doc, text.len() / 2);
 	frame(&mut app, 32.0);
@@ -250,6 +274,7 @@ fn the_mode_toggle_anchor_round_trips_to_the_pixel() {
 	let b = ed.anchor(&mut app.ui);
 	assert_eq!(b.offset, a.offset);
 	assert!((b.y - a.y).abs() < 0.5, "caret at {} then {}", a.y, b.y);
+	assert_eq!(top_chunk(&mut app), top, "the same chunk is at the top");
 }
 
 #[test]

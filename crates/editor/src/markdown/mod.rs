@@ -11,15 +11,17 @@
 //!
 //! **DOM.** `div.mde` (the scroller, the focus node with an
 //! [`stencil_ui::EditContext`]) holds `div.mde-col`, the reading column:
-//! `div.mde-pad` (top spacer), one `section.mde-chunk` per mounted chunk,
-//! `div.mde-pad` (bottom spacer), and the overlays — `div.mde-over` (a
+//! one `section.mde-chunk` per chunk, and the overlays — `div.mde-over` (a
 //! painter drawing the selection and the caret in the host's caret style,
 //! with its glide, trails and pulses; no DOM per caret move),
-//! the block handle, the drop line, popovers. Past [`VIRTUAL_MIN`] chunks
-//! only the chunks near the viewport are mounted; the spacers stand for the
-//! rest with measured heights, or estimates learned from measurements
-//! ([`chunks`]), and a scroll anchor keeps what the viewport shows still
-//! while estimates are replaced.
+//! the block handle, the drop line, popovers. Every chunk is mounted; each
+//! section is `content-visibility: auto`, so only the ones near the viewport
+//! lay out and paint, the rest standing at the height they last laid out
+//! at (else an estimate from their lines, [`chunks::Chunk::estimate`]), and
+//! the scroller's scroll anchoring keeps what the viewport shows still
+//! while sections lay out for the first time. Hit testing, selection rects,
+//! handles and margin marks read only the chunks near the viewport, where
+//! inline code views attach too.
 //!
 //! **Updates.** [`MarkdownEditor::show`] replays [`Document::since`]:
 //! each change re-chunks only around itself, re-parses only the chunks it
@@ -42,8 +44,8 @@
 //! paint at the current size without device-scale raster jobs.
 //!
 //! Keys: see [`keys`]. `PiP`: `.pip-glance` hides the handles and ignores
-//! the pointer; `.pip-moving` defers measuring and window updates until
-//! the morph ends (the pane is laid out once at its final size).
+//! the pointer; `.pip-moving` defers chunk syncs until the morph ends (the
+//! pane is laid out once at its final size).
 
 mod chunks;
 mod input;
@@ -72,7 +74,7 @@ use self::{
 	menus::Menus,
 	ops::Pending,
 	overlay::Overlay,
-	view::{Dom, FreshCode, InlineCode},
+	view::{Dom, InlineCode},
 };
 use crate::{
 	CodeView, Document, EditorHost, Waker,
@@ -81,10 +83,6 @@ use crate::{
 	work,
 };
 
-/// Chunks mounted without virtualizing.
-pub const VIRTUAL_MIN: usize = 64;
-/// Pixels mounted beyond each viewport edge.
-const OVERSCAN_PX: f64 = 900.0;
 /// Raster images wider than this (device px) are scaled down on decode:
 /// the column never shows more. SVGs remain vector images.
 const IMAGE_MAX_PX: u32 = 2048;
@@ -172,20 +170,18 @@ pub struct MarkdownEditor {
 	root:          NodeId,
 	/// `div.mde-col`.
 	col:           NodeId,
-	/// Top spacer.
-	top:           NodeId,
-	/// Bottom spacer.
-	bottom:        NodeId,
 	/// `div.mde-over`.
 	over:          NodeId,
 	/// What the overlay painter draws.
 	overlay:       Rc<RefCell<Overlay>>,
 	/// The document as chunks.
 	chunks:        Chunks,
-	/// The DOM of mounted chunks, by chunk key.
+	/// The DOM of every chunk, by chunk key.
 	doms:          FxHashMap<u64, Dom>,
-	/// Chunks mounted, in order (indices into `chunks.list`).
-	mounted:       Range<usize>,
+	/// Some chunk has no DOM or a stale one (built on the next refresh).
+	unbuilt:       bool,
+	/// The chunks near the viewport, laid out (indices into `chunks.list`).
+	near:          Range<usize>,
 	/// The document version shown (`None`: never shown).
 	version:       Option<u64>,
 	/// The selection (document offsets).
@@ -222,22 +218,18 @@ pub struct MarkdownEditor {
 	codes:         Vec<InlineCode>,
 	/// The next inline code slot.
 	next_slot:     u32,
-	/// The scroll anchor: (chunk key, px into it) at the viewport's top.
-	anchor:        Option<(u64, f64)>,
 	/// The viewport's size, as last laid out.
 	size:          [f32; 2],
 	/// Menus, popovers, handles.
 	menus:         Menus,
 	/// The window's waker (decodes).
 	waker:         Waker,
-	/// Needs a window update / overlay refresh on the next tick.
+	/// Needs a chunk sync / overlay refresh on the next tick.
 	dirty:         bool,
 	/// The mode toggle's cross-fade started here.
 	fade:          Option<f64>,
 	/// Chunks rebuilt so far (tests and perf reports).
 	rebuilt:       u64,
-	/// Code blocks built but not yet given a view.
-	fresh_codes:   Vec<FreshCode>,
 	/// A pointer drag in progress.
 	drag:          Option<input::Drag>,
 	/// The pointer's y while a drag holds it (auto-scroll near edges).
@@ -263,8 +255,6 @@ impl MarkdownEditor {
 		let r = ui!(ui, parent =>
 			<div class="mde" aria-label="Document" spellcheck="false">
 				<div ref=col class="mde-col md">
-					<div ref=top class="mde-pad" aria-hidden="true"/>
-					<div ref=bottom class="mde-pad" aria-hidden="true"/>
 					<div ref=over class="mde-over" aria-hidden="true"/>
 				</div>
 			</div>
@@ -278,13 +268,12 @@ impl MarkdownEditor {
 			id,
 			root: r.root,
 			col: r.col,
-			top: r.top,
-			bottom: r.bottom,
 			over: r.over,
 			overlay,
 			chunks: Chunks::new(String::new(), "\n"),
 			doms: FxHashMap::default(),
-			mounted: 0..0,
+			unbuilt: true,
+			near: 0..0,
 			version: None,
 			sel: Selection::caret(0),
 			pending: Pending::default(),
@@ -301,14 +290,12 @@ impl MarkdownEditor {
 			shared: Rc::new(RefCell::new(Shared::default())),
 			codes: Vec::new(),
 			next_slot: 1,
-			anchor: None,
 			size: [0.0, 0.0],
 			menus,
 			waker,
 			dirty: true,
 			fade: None,
 			rebuilt: 0,
-			fresh_codes: Vec::new(),
 			drag: None,
 			autoscroll: None,
 			preedit_el: None,
@@ -386,10 +373,11 @@ impl MarkdownEditor {
 		ui.set_edit_context(self.root, Some(EditContext { multiline: true, read_only: !editable }));
 		ui.toggle_class(self.root, "editable", editable);
 		// Task boxes change between read-only checkboxes and toggles: the
-		// mounted chunks rebuild on the next tick.
+		// chunks rebuild on the next tick.
 		for c in &mut self.chunks.list {
 			c.stale = true;
 		}
+		self.unbuilt = true;
 		self.dirty = true;
 	}
 
@@ -486,14 +474,14 @@ impl MarkdownEditor {
 			ui.remove(dom.section);
 		}
 		self.park_codes(ui);
-		self.mounted = 0..0;
+		self.near = 0..0;
 		self
 			.chunks
 			.set_text(doc.text.text(0..doc.text.len()).into_owned());
-		self.anchor = None;
+		self.unbuilt = true;
 	}
 
-	/// Whether every edit of `cs` lies inside one mounted code block's body
+	/// Whether every edit of `cs` lies inside one attached code block's body
 	/// (the inline code view shows it; no rebuild needed if the parse keeps
 	/// its shape).
 	fn inside_code(&self, cs: &stencil_textbuf::ChangeSet) -> bool {
@@ -721,9 +709,9 @@ impl MarkdownEditor {
 		}
 	}
 
-	/// Per frame: lands decoded images, blinks the caret, keeps the mounted
-	/// window, the measured heights and the scroll anchor current, ticks
-	/// inline code views. Returns whether more frames are needed.
+	/// Per frame: lands decoded images, blinks the caret, keeps the chunk
+	/// DOM and the chunks near the viewport current, ticks inline code
+	/// views. Returns whether more frames are needed.
 	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document, now: f64) -> bool {
 		let _span = tracing::trace_span!("md_tick").entered();
 		let mut more = self.land_images(ui);
@@ -735,8 +723,8 @@ impl MarkdownEditor {
 		}
 		more |= self.fade.is_some();
 		more |= self.autoscroll(ui, doc);
-		// A PiP morph lays the pane out once at its final size: no window
-		// updates or measuring until it lands.
+		// A PiP morph lays the pane out once at its final size: no chunk
+		// syncs until it lands.
 		let moving = ui.closest(self.root, ".pip-moving").is_some();
 		if !moving {
 			let [w, h] = ui.box_size(self.root);
@@ -770,11 +758,11 @@ impl MarkdownEditor {
 		more
 	}
 
-	/// Mounts and measures the window, keeps the anchor, refreshes the
+	/// Syncs the chunk DOM and the chunks near the viewport, refreshes the
 	/// overlay.
 	fn refresh<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
 		self.dirty = false;
-		self.update_window(ui, doc);
+		self.sync_chunks(ui, doc);
 		overlay::update(self, ui);
 		// Hunks below an edit shift with it until the next diff lands.
 		self.git.follow(doc);
@@ -800,7 +788,7 @@ impl MarkdownEditor {
 		}
 		let now = ui.node(self.root).scroll;
 		ui.set_scroll(self.root, now[0], (now[1] + over * AUTOSCROLL).max(0.0));
-		self.update_window(ui, doc);
+		self.sync_chunks(ui, doc);
 		true
 	}
 
@@ -817,6 +805,7 @@ impl MarkdownEditor {
 		}
 		let i = self.chunks.index_of(at.min(self.chunks.src.len()));
 		self.chunks.list[i].stale = true;
+		self.unbuilt = true;
 		self.dirty = true;
 	}
 
@@ -892,7 +881,7 @@ impl MarkdownEditor {
 		busy
 	}
 
-	/// Shows images whose state changed in every mounted chunk.
+	/// Shows images whose state changed in every chunk.
 	fn refresh_images<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
 		let hooks = view::hooks::<A>(self.id, &self.shared, self.editable);
 		for dom in self.doms.values_mut() {

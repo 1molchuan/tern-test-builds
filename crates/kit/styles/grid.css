@@ -1,4 +1,4 @@
-/* data grid (grid::Grid), kit-only: one scroller holding a sticky header (labels, an optional row of app slots such as filters) and pooled rows whose leading part (row numbers, frozen columns) sticks left; hairline cells, mono numbers, accent selection with a ring on the current cell (gray while the grid is not focused), skeleton bars for rows not loaded, an inline editor over the cell. --gr-bg must be opaque: the sticky parts cover the scrolled cells */
+/* data grid (grid::Grid), kit-only: one scroller holding a sticky header (labels, an optional row of app slots such as filters) and the rows' engine virtual container, rows whose leading part (row numbers, frozen columns) sticks left; hairline cells, mono numbers, accent selection with a ring on the current cell (gray while the grid is not focused), skeleton bars for rows not loaded, an inline editor over the cell. --gr-bg must be opaque: the sticky parts cover the scrolled cells */
 .gr {
 	--gr-bg: var(--card);
 	--gr-head: var(--tbl-head);
@@ -42,7 +42,7 @@
 	overflow: auto;
 	scrollbar-width: thin;
 }
-.gr-space {
+.gr-body {
 	position: relative;
 }
 
@@ -202,16 +202,9 @@
 	}
 }
 
-/* body: pooled rows; the sticky part holds the row number and frozen cells */
-.gr-plane {
-	position: absolute;
-	left: 0;
-	right: 0;
-}
+/* body: the rows the engine mounts, in flow under the header; the sticky part holds the row number and frozen cells */
 .gr-row {
-	position: absolute;
-	left: 0;
-	width: 100%;
+	position: relative;
 }
 .gr-fz {
 	position: sticky;
@@ -434,7 +427,7 @@
 	}
 }
 
-/* pooled parts park with `hidden` (their classes set a display) */
+/* ring parts park with `hidden` (their classes set a display) */
 .gr [hidden] {
 	display: none !important;
 }

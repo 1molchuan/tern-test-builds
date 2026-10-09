@@ -3,8 +3,8 @@
 //! `view/keys.rs`'s module doc).
 //!
 //! Handlers are attached once to the pane (delegation): a row is found
-//! from the event target through the pool ([`RowPool::row_at`]), so slots
-//! carry no closures of their own.
+//! from the event target through the rows' virtual container
+//! (`Ui::item_index`), so rows carry no closures of their own.
 
 use stencil_files::{
 	listing::Flags,
@@ -85,7 +85,12 @@ pub fn attach(app: &mut Tern) {
 
 /// The row an event is over.
 fn row_at(app: &Tern, ev: &Event) -> Option<usize> {
-	app.tree.pool.as_ref()?.row_at(&app.ui, ev.target)
+	app.ui.item_index(app.tree.items?, ev.target)
+}
+
+/// The element showing row `i`, when mounted.
+fn row_node(app: &Tern, i: usize) -> Option<NodeId> {
+	app.ui.item_element(app.tree.items?, i)
 }
 
 /// Rows shown now.
@@ -110,16 +115,16 @@ pub fn select_only(app: &mut Tern, i: usize) {
 fn after_move(app: &mut Tern, i: usize) {
 	super::sync(app);
 	let focus = has_focus(app) || app.ui.focused().is_none();
-	let node = |app: &Tern| app.tree.pool.as_ref().and_then(|p| p.node(i));
 	// A shown row takes focus before `scroll_to` flushes styles, so its
 	// focus and its selection restyle it once, not in two passes.
-	if focus && let Some(node) = node(app) {
+	if focus && let Some(node) = row_node(app, i) {
 		app.ui.focus(node);
 	}
 	scroll_to(app, i, false);
 	if focus {
 		super::rows::fill(app, false, false);
-		if let Some(node) = node(app) {
+		stencil_ui::settle_items(app);
+		if let Some(node) = row_node(app, i) {
 			app.ui.focus(node);
 		}
 	}
@@ -297,7 +302,7 @@ fn hover(app: &mut Tern, ev: &mut Event) {
 		(None, _) => app.tree.hover = None,
 	}
 	// Tooltip: the full relative path, set on hover only.
-	if let Some(node) = app.tree.pool.as_ref().and_then(|p| p.node(i)) {
+	if let Some(node) = row_node(app, i) {
 		if let Some(old) = app.tree.titled.replace(node).filter(|&old| old != node) {
 			app.ui.remove_attr(old, "title");
 		}
@@ -639,11 +644,12 @@ fn tree_key(app: &mut Tern, key: &Key, m: Modifiers, now: f64) -> bool {
 			true
 		},
 		Key::PageDown | Key::PageUp => {
-			let page = app
-				.tree
-				.pool
-				.as_ref()
-				.map_or(10, |p| p.visible().len().max(2) - 1);
+			let page = app.tree.items.map_or(10, |items| {
+				crate::view::vrows::visible(&app.ui, items, app.tree.body)
+					.len()
+					.max(2)
+					- 1
+			});
 			let to = match key {
 				Key::PageDown => cur.map_or(0, |c| (c + page).min(n.saturating_sub(1))),
 				_ => cur.map_or(0, |c| c.saturating_sub(page)),

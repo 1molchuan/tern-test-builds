@@ -107,7 +107,21 @@ pub struct NodeLayout {
 	/// The node `x`/`y` are relative to.
 	parent:            Option<NodeId>,
 	/// Internal per-node layout state.
-	data:              tree::BoxData,
+	data:              tree::Slot,
+}
+
+impl NodeLayout {
+	/// Whether `content-visibility` skips the node's contents this layout
+	/// (it is a placeholder box; nothing below it has a box).
+	pub(crate) fn skipped(&self) -> bool {
+		self.data.kind == tree::Kind::Skipped
+	}
+
+	/// Resolved margins `[top, right, bottom, left]` as last laid out.
+	pub(crate) fn margins(&self) -> [f32; 4] {
+		let m = self.data.unrounded.margin;
+		[m.top, m.right, m.bottom, m.left]
+	}
 }
 
 /// Shape of a list marker symbol.

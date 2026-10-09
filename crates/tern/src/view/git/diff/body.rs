@@ -1,6 +1,6 @@
-//! The rows: a scroller over a full-height spacer holding only the visual
-//! rows in view (plus overscan), absolutely positioned and rebuilt when
-//! they scroll in or their state (picked, find hit, current hunk) changes.
+//! The rows: a scroller over a uniform virtual container (`.kd-space`) whose
+//! engine-mounted slots hold the visual rows in view; a row is rebuilt in
+//! its slot when its state (picked, find hit, current hunk) changes.
 //!
 //! Lines are split into spans at token, intraline-mark and find-hit
 //! boundaries; tokens come from a background highlight [`Job`], so rows
@@ -30,7 +30,7 @@ use stencil_git::{
 };
 use stencil_kit::highlight::{Grammar, Job, Spans, Token};
 use stencil_ui::{
-	Event, NodeId, PointerButton, ScrollBehavior, Tag, Ui,
+	Event, Items, NodeId, PointerButton, ScrollBehavior, Tag, Ui,
 	css::{Length, Property as P, TransformFn},
 	ui,
 };
@@ -45,8 +45,6 @@ use crate::view::{
 	git::{self, Origin, dialog, editor, fmt, menus},
 };
 
-/// Rows built beyond each edge of the viewport.
-const OVERSCAN: usize = 12;
 /// Glyph advance of the mono font per px of font size.
 const ADVANCE: f32 = 0.6;
 
@@ -150,6 +148,10 @@ struct SlotKey {
 struct Slot {
 	/// Visual row index.
 	idx:   usize,
+	/// The item element holding the row (stays while the row is rebuilt).
+	item:  NodeId,
+	/// [`Body::epoch`] it was built in.
+	epoch: u64,
 	/// `.kd-r`.
 	node:  NodeId,
 	/// State it was built with.
@@ -175,8 +177,10 @@ pub struct Body {
 	hl:       Option<Hl>,
 	/// Whole file: the column header's line and change count.
 	file_ct:  Option<NodeId>,
-	/// Built rows.
+	/// Mounted rows.
 	slots:    Vec<Slot>,
+	/// Bumped by every rebuild: rows built before it rebuild.
+	epoch:    u64,
 	/// Row height (px).
 	rh:       f32,
 	/// Glyph advance (px).
@@ -189,8 +193,6 @@ pub struct Body {
 	kx:       f32,
 	/// Longest line (bytes).
 	wide:     usize,
-	/// Scroller size at the last fill.
-	size:     [f32; 2],
 	/// A gutter drag: its anchor diff row and the row last reached.
 	drag:     Option<(usize, usize)>,
 	/// Word wrap: characters per visual row (0: no wrap).
@@ -349,9 +351,9 @@ pub fn reset(app: &mut Tern, id: u64) {
 	};
 	let n = diff.n;
 	let b = &mut diff.body;
-	for s in b.slots.drain(..) {
-		ui.remove(s.node);
-	}
+	b.slots.clear();
+	ui.clear_items(n.space);
+	ui.clear_children(n.space);
 	*b = Body { mini: Rc::clone(&b.mini), ..Body::default() };
 	b.mini.borrow_mut().clear();
 	ui.clear_children(n.state);
@@ -561,9 +563,8 @@ fn grow(app: &mut Tern, id: u64, show: &Show) {
 	let gw = (b.layout_digits() as f32)
 		.mul_add(b.cw, 14.0 * b.pad)
 		.round();
-	let height = b.layout.len() as f32 * b.rh;
 	ui.style(n.root).var("--kd-gw", Length::Px(gw));
-	ui.style(n.space).set(P::Height, height);
+	ui.set_uniform_items(n.space, b.layout.len(), b.rh);
 	cols(app, id, show, false);
 	minimap::rebuild(app, id, dark);
 }
@@ -643,9 +644,8 @@ fn rebuild(app: &mut Tern, id: u64, show: &Show, key: BodyKey) {
 		.key
 		.as_ref()
 		.is_some_and(|k| k.show == key.show && k.split == key.split);
-	for s in b.slots.drain(..) {
-		ui.remove(s.node);
-	}
+	// Every mounted row rebuilds in its slot on the next fill.
+	b.epoch += 1;
 	let font = f32::from(key.font);
 	b.rh = (font * 5.0 / 3.0).round();
 	b.cw = font * ADVANCE;
@@ -694,7 +694,11 @@ fn rebuild(app: &mut Tern, id: u64, show: &Show, key: BodyKey) {
 		.var("--kd-fs", Length::Px(font))
 		.var("--kd-rh", Length::Px(b.rh))
 		.var("--kd-gw", Length::Px(gw));
-	ui.style(n.space).set(P::Height, rows as f32 * b.rh);
+	ui.set_uniform_items(n.space, rows, b.rh);
+	ui.set_items(n.space, Items {
+		mount:   Box::new(move |app: &mut Tern, idx| mount_row(app, id, idx)),
+		unmount: Box::new(move |app: &mut Tern, _, el| unmount_row(app, id, el)),
+	});
 	let text = matches!(show, Show::Diff(_) | Show::File(_) | Show::Stream(_));
 	ui.toggle_class(n.view, "st", !text);
 	ui.toggle_class(n.view, "split", key.split);
@@ -1037,30 +1041,37 @@ pub fn scroll_to_vis(app: &mut Tern, id: u64, vis: usize) {
 	app.ui.scroll_to(scroll, 0.0, y, behavior);
 }
 
-/// Block `id`'s scroller moved: refill and move the minimap window.
+/// Block `id`'s scroller moved: moves the minimap window.
 pub fn scrolled(app: &mut Tern, id: u64) {
-	fill(app, id);
+	let Some(diff) = surface(app, id) else {
+		return;
+	};
+	let (scroll, mini, rh) = (diff.n.scroll, diff.n.mini, diff.body.rh);
+	if rh <= 0.0 {
+		return;
+	}
+	let h = app.ui.rect(scroll).h;
+	let top = app.ui.node(scroll).scroll[1];
+	if let Some(diff) = surface(app, id) {
+		diff.body.mini.borrow_mut().view = (top / rh, h / rh);
+	}
+	app.ui.mark_paint(mini);
 }
 
-/// Refills block `id`'s rows when the scroller's size changed (re-wraps
-/// when its width did).
+/// Re-wraps block `id`'s rows when the scroller's width changed.
 pub fn refit(app: &mut Tern, id: u64) {
 	let Some(diff) = surface(app, id) else {
 		return;
 	};
 	let size = app.ui.client_size(diff.n.scroll);
-	let b = &diff.body;
-	let rewrap = b
+	let rewrap = diff
+		.body
 		.key
 		.as_ref()
 		.and_then(|k| k.wrap)
 		.is_some_and(|w| w != wrap_width(size));
 	if rewrap {
 		sync(app, id);
-		return;
-	}
-	if b.layout.len() > 0 && size != b.size {
-		fill(app, id);
 	}
 }
 
@@ -1076,66 +1087,76 @@ struct Marks {
 	hunk:   usize,
 }
 
-/// Builds block `id`'s rows in view (plus overscan), dropping the rest.
+/// The per-row state inputs of block `id`'s open file.
+fn marks(app: &Tern, id: u64) -> Option<Marks> {
+	let open = super::open(app, id)?;
+	let search = open.search.as_ref();
+	Some(Marks {
+		picked: open.rows.iter().copied().collect(),
+		hits:   search.map_or_default(|s| s.hits.clone()),
+		cur:    search.and_then(|s| s.hits.get(s.cur).copied()),
+		hunk:   open.hunk,
+	})
+}
+
+/// Mounts visual row `idx` of block `id` (detached, in its slot).
+fn mount_row(app: &mut Tern, id: u64, idx: usize) -> NodeId {
+	let marks = marks(app, id);
+	let Tern { ui, stage, .. } = app;
+	let slot = ui.create(Tag::Div);
+	ui.add_class(slot, "kd-slot");
+	let Some(diff) = stage.git_mut(id).map(|g| &mut g.diff) else {
+		return slot;
+	};
+	let b = &mut diff.body;
+	let (Some(marks), true) = (marks, idx < b.layout.len()) else {
+		return slot;
+	};
+	let key = slot_key(b, idx, &marks);
+	let query = b.key.as_ref().map_or_default(|k| k.query.clone());
+	let row = build(ui, b, id, slot, idx, key, &query);
+	b.slots.push(row);
+	slot
+}
+
+/// Releases block `id`'s row slot `el`.
+fn unmount_row(app: &mut Tern, id: u64, el: NodeId) {
+	if let Some(diff) = surface_mut(app, id) {
+		diff.body.slots.retain(|s| s.item != el);
+	}
+	app.ui.remove(el);
+}
+
+/// Rebuilds block `id`'s mounted rows whose state changed and moves the
+/// minimap window.
 pub fn fill(app: &mut Tern, id: u64) {
 	let _span = tracing::trace_span!("diff_fill", id).entered();
 	if surface(app, id).is_none_or(|d| d.body.layout.len() == 0) {
 		return;
 	}
-	let marks = {
-		let Some(open) = super::open(app, id) else {
-			return;
-		};
-		let search = open.search.as_ref();
-		Marks {
-			picked: open.rows.iter().copied().collect(),
-			hits:   search.map_or_default(|s| s.hits.clone()),
-			cur:    search.and_then(|s| s.hits.get(s.cur).copied()),
-			hunk:   open.hunk,
-		}
+	let Some(marks) = marks(app, id) else {
+		return;
 	};
 	let Some((ui, diff)) = split(app, id) else {
 		return;
 	};
-	let n = diff.n;
-	let rect = ui.rect(n.scroll);
-	let top = ui.node(n.scroll).scroll[1];
 	let b = &mut diff.body;
-	b.size = ui.client_size(n.scroll);
-	let len = b.layout.len();
-	let first = ((top / b.rh).floor() as usize)
-		.saturating_sub(OVERSCAN)
-		.min(len);
-	let last = (((top + rect.h.max(200.0)) / b.rh).ceil() as usize + OVERSCAN).min(len);
-	let mut stale = Vec::new();
-	b.slots.retain(|s| {
-		let keep = (first..last).contains(&s.idx);
-		if !keep {
-			stale.push(s.node);
-		}
-		keep
-	});
-	for node in stale {
-		ui.remove(node);
-	}
 	let query = b.key.as_ref().map_or_default(|k| k.query.clone());
-	for idx in first..last {
-		let key = slot_key(b, idx, &marks);
-		let at = b.slots.iter().position(|s| s.idx == idx);
-		if let Some(p) = at {
-			if b.slots[p].key == key {
-				continue;
-			}
-			let old = b.slots.swap_remove(p);
-			ui.remove(old.node);
+	// Rows past the end leave on the next settle.
+	let len = b.layout.len();
+	for i in 0..b.slots.len() {
+		let (idx, slot) = (b.slots[i].idx, b.slots[i].item);
+		if idx >= len {
+			continue;
 		}
-		let slot = build(ui, b, id, n.space, idx, key, &query);
-		b.slots.push(slot);
+		let key = slot_key(b, idx, &marks);
+		if b.slots[i].key != key || b.slots[i].epoch != b.epoch {
+			ui.clear_children(slot);
+			let row = build(ui, b, id, slot, idx, key, &query);
+			b.slots[i] = row;
+		}
 	}
-	let mut mini = b.mini.borrow_mut();
-	mini.view = (top / b.rh, rect.h / b.rh);
-	drop(mini);
-	ui.mark_paint(n.mini);
+	scrolled(app, id);
 }
 
 /// The state row `idx` shows.
@@ -1190,19 +1211,19 @@ fn build(
 	ui: &mut Ui<Tern>,
 	b: &Body,
 	id: u64,
-	space: NodeId,
+	slot_el: NodeId,
 	idx: usize,
 	key: SlotKey,
 	query: &str,
 ) -> Slot {
 	let node = ui.create(Tag::Div);
 	ui.add_class(node, "kd-r");
-	ui.style(node).set(P::Top, idx as f32 * b.rh);
 	ui.toggle_class(node, "pk", key.picked);
 	ui.toggle_class(node, "hit", key.hit > 0);
 	ui.toggle_class(node, "cur", key.hit == 2 || key.hunk);
 	ui.toggle_class(node, "wc", b.seg.get(idx).is_some_and(|&s| s > 0));
-	let mut slot = Slot { idx, node, key, texts: Vec::new(), cells: Vec::new() };
+	let mut slot =
+		Slot { idx, item: slot_el, epoch: b.epoch, node, key, texts: Vec::new(), cells: Vec::new() };
 	let query = if key.hit > 0 { query } else { "" };
 	match b.layout.vis[idx] {
 		Vis::Hunk { row, hunk } => hunk_row(ui, b, id, node, row, hunk),
@@ -1212,7 +1233,7 @@ fn build(
 		gap @ Vis::Gap { .. } => gap_row(ui, id, node, gap),
 		Vis::Ctx { old, new } => ctx_row(ui, b, &mut slot, old, new),
 	}
-	ui.append(space, node);
+	ui.append(slot_el, node);
 	slot
 }
 

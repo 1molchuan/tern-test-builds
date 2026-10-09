@@ -1,20 +1,21 @@
 //! The rendered document: chunk DOM (built through kit's one Markdown
-//! builder with a source-map sink), the virtualized window of mounted
-//! chunks, inline code views, empty blocks, and the mapping between source
-//! offsets and screen positions.
+//! builder with a source-map sink; every chunk mounted, `content-visibility:
+//! auto` laying out the ones near the viewport), inline code views, empty
+//! blocks, and the mapping between source offsets and screen positions.
 
 use std::{ops::Range, rc::Rc};
 
+use rustc_hash::FxHashSet;
 use stencil_kit::{
 	highlight::{Fill, Grammar},
 	markdown::{Builder, CodeBlock, Hooks, Images, Sink, TaskToggle},
 };
 use stencil_markdown::{Block, BlockKind, BlockSpan, RunKind, SourceMap, parse_mapped};
-use stencil_ui::{NodeId, Tag, TextPos, Ui, css::Property as P, gfx};
+use stencil_ui::{NodeId, ScrollBlock, Tag, TextPos, Ui, css::Property as P, gfx};
 
 use super::{
-	MarkdownEditor, OVERSCAN_PX, Shared, VIRTUAL_MIN,
-	chunks::{Chunks, Replaced},
+	MarkdownEditor, Shared,
+	chunks::{Chunk, Chunks, Replaced},
 	ops::{self, Ctx},
 };
 use crate::{
@@ -22,7 +23,14 @@ use crate::{
 	code::{Layout, WrapMode},
 };
 
-/// A mounted chunk's DOM and what its build recorded.
+/// Viewport heights each way the chunks near the viewport reach: inside
+/// the band `content-visibility: auto` lays out (one viewport each way).
+const NEAR: f32 = 0.5;
+/// Viewport heights each way past which an inline code view is parked:
+/// where `content-visibility: auto` stops laying a chunk out.
+const PARK: f32 = 2.0;
+
+/// A chunk's DOM and what its build recorded.
 pub struct Dom {
 	/// `section.mde-chunk`.
 	pub section:    NodeId,
@@ -38,6 +46,9 @@ pub struct Dom {
 	pub highlights: Vec<Fill>,
 	/// The chunk's parse the DOM was built from.
 	pub map:        Rc<SourceMap>,
+	/// Its code blocks (inline code views attach while it is near the
+	/// viewport).
+	pub codes:      Vec<CodeHost>,
 }
 
 /// An inline code view over a fence body.
@@ -54,13 +65,16 @@ pub struct InlineCode {
 	pub attached: bool,
 	/// `div.mde-code`, the host it sits in.
 	pub host:     Option<NodeId>,
+	/// The `section.mde-chunk` holding the host.
+	pub section:  Option<NodeId>,
 }
 
-/// A code block a build asked a view for.
-pub struct FreshCode {
+/// A code block of a chunk's DOM.
+pub struct CodeHost {
 	/// Its host element.
 	host: NodeId,
-	/// The fence body (document offsets).
+	/// The fence body (chunk-local offsets; refreshed from its view's when
+	/// the view is parked).
 	body: Range<usize>,
 	/// Its language.
 	lang: String,
@@ -169,7 +183,7 @@ fn collect_headings(blocks: &[Block], out: &mut Vec<String>) {
 }
 
 impl MarkdownEditor {
-	/// Invalidates what an update replaced (their DOM goes; the window
+	/// Invalidates what an update replaced (their DOM goes; the next sync
 	/// rebuilds them), keeping the DOM of a chunk whose only change was
 	/// inside a code block (its inline view shows it).
 	pub(super) fn replaced<A: EditorHost>(
@@ -182,6 +196,7 @@ impl MarkdownEditor {
 		let Some(r) = replaced else {
 			return;
 		};
+		self.unbuilt = true;
 		if code_only && r.removed.len() == 1 && r.new.len() == 1 {
 			let old = r.removed[0];
 			if let Some(dom) = self.doms.remove(&old) {
@@ -221,13 +236,11 @@ impl MarkdownEditor {
 	/// Removes a chunk's DOM, parking its code views.
 	fn drop_dom<A: 'static>(&mut self, ui: &mut Ui<A>, dom: Dom) {
 		for code in &mut self.codes {
-			if let Some(host) = code.host
-				&& ui.contains(host)
-				&& is_inside(ui, host, dom.section)
-			{
+			if code.section == Some(dom.section) {
 				ui.detach(code.view.root());
 				code.attached = false;
 				code.host = None;
+				code.section = None;
 			}
 		}
 		ui.remove(dom.section);
@@ -241,67 +254,102 @@ impl MarkdownEditor {
 			}
 			code.attached = false;
 			code.host = None;
+			code.section = None;
 		}
 	}
 
-	/// Attaches an inline code view to every code block built since the
-	/// last call: a parked view of the same body first (it keeps its
+	/// Parks the inline code views of chunks [`PARK`] viewports away and
+	/// attaches one to every code block of the chunks near the viewport
+	/// that has none: a parked view of the same body first (it keeps its
 	/// highlighting), else any parked one, else a new one.
-	pub(super) fn sync_codes<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
-		let fresh = std::mem::take(&mut self.fresh_codes);
-		for f in fresh {
-			if !ui.contains(f.host) {
+	fn sync_codes<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		let keep: FxHashSet<NodeId> = self.chunks.list[self.around(ui, PARK)]
+			.iter()
+			.filter_map(|c| self.doms.get(&c.key).map(|d| d.section))
+			.collect();
+		for k in 0..self.codes.len() {
+			let code = &self.codes[k];
+			if !code.attached || code.section.is_some_and(|s| keep.contains(&s)) {
 				continue;
 			}
+			// Its record keeps the body as edits since its build left it.
+			let i = self.chunks.index_of(code.body.start);
+			let start = self.chunks.list[i].start;
+			if let Some(dom) = self.doms.get_mut(&self.chunks.list[i].key)
+				&& let Some(rec) = dom.codes.iter_mut().find(|r| Some(r.host) == code.host)
+			{
+				rec.body = code.body.start - start..code.body.end - start;
+			}
+			let code = &mut self.codes[k];
+			ui.detach(code.view.root());
+			code.attached = false;
+			code.host = None;
+			code.section = None;
+		}
+		let mut fresh = Vec::new();
+		for c in &self.chunks.list[self.near.clone()] {
+			let Some(dom) = self.doms.get(&c.key) else {
+				continue;
+			};
+			for rec in &dom.codes {
+				if !self.codes.iter().any(|v| v.host == Some(rec.host)) {
+					let body = c.start + rec.body.start..c.start + rec.body.end;
+					fresh.push((dom.section, rec.host, body, rec.lang.clone(), rec.meta));
+				}
+			}
+		}
+		for (section, host, body, lang, meta) in fresh {
 			let k = self
 				.codes
 				.iter()
-				.position(|c| !c.attached && c.body.start == f.body.start)
+				.position(|c| !c.attached && c.body.start == body.start)
 				.or_else(|| self.codes.iter().position(|c| !c.attached));
 			let k = if let Some(k) = k {
-				ui.append(f.host, self.codes[k].view.root());
+				ui.append(host, self.codes[k].view.root());
 				k
 			} else {
 				let slot = self.next_slot;
 				self.next_slot += 1;
-				let mut view = CodeView::mount(ui, f.host, self.id, slot, Layout::Inline);
+				let mut view = CodeView::mount(ui, host, self.id, slot, Layout::Inline);
 				view.set_cursor(ui, self.cursor);
 				let ime = ui.ime(self.root);
 				ui.set_ime(view.root(), ime);
 				self.codes.push(InlineCode {
 					slot,
 					view,
-					body: f.body.clone(),
+					body: body.clone(),
 					lang: String::new(),
 					attached: false,
 					host: None,
+					section: None,
 				});
 				self.codes.len() - 1
 			};
 			let code = &mut self.codes[k];
 			code.attached = true;
-			code.host = Some(f.host);
-			code.body = f.body.clone();
-			if code.lang != f.lang {
-				code.view.set_grammar(doc, Grammar::Name(f.lang.clone()));
-				code.lang.clone_from(&f.lang);
+			code.host = Some(host);
+			code.section = Some(section);
+			code.body = body.clone();
+			if code.lang != lang {
+				code.view.set_grammar(doc, Grammar::Name(lang.clone()));
+				code.lang = lang;
 			}
-			code.view.set_range(ui, doc, f.body);
+			code.view.set_range(ui, doc, body);
 			// Properties wrap, long values hanging under their value column
 			// (a narrow block never clips them); code keeps its lines.
-			code.view.set_hang(ui, doc, f.meta);
+			code.view.set_hang(ui, doc, meta);
 			code.view.set_wrap(
 				ui,
 				doc,
-				if f.meta {
+				if meta {
 					WrapMode::Whitespace
 				} else {
 					WrapMode::Never
 				},
 			);
 			code.view.show(ui, doc);
-			if !f.meta {
-				super::menus::lang_chip(ui, f.host, self.id, code.slot, &code.lang, self.editable);
+			if !meta {
+				super::menus::lang_chip(ui, host, self.id, code.slot, &code.lang, self.editable);
 			}
 		}
 		// Parked views beyond a few spares go.
@@ -327,6 +375,9 @@ impl MarkdownEditor {
 		let range = self.chunks.list[i].range();
 		let section = ui.create(Tag::Section);
 		ui.add_class(section, "mde-chunk");
+		let estimate = self.chunks.list[i].estimate().round();
+		ui.style(section)
+			.text(P::ContainIntrinsicHeight, &format!("auto {estimate}px"));
 		ui.insert_before(self.col, section, Some(before));
 		let hooks = hooks::<A>(self.id, &self.shared, self.editable);
 		self.shared.borrow_mut().codes.clear();
@@ -426,8 +477,9 @@ impl MarkdownEditor {
 			}
 		}
 		// Code blocks get inline code views (attached by `sync_codes`).
-		let codes = std::mem::take(&mut self.shared.borrow_mut().codes);
-		for (b, host) in codes {
+		let mut codes = Vec::new();
+		let built_codes = std::mem::take(&mut self.shared.borrow_mut().codes);
+		for (b, host) in built_codes {
 			if let BlockKind::Code { open, body, info } = &map.blocks[b as usize].kind {
 				// Only the front matter parses as a code block opened by `---`.
 				let meta = range.start == 0 && open.start == 0 && self.chunks.src.starts_with("---");
@@ -444,12 +496,7 @@ impl MarkdownEditor {
 					ui.add_class(host, "mde-meta");
 					ui.set_attr(host, "aria-label", "Front matter");
 				}
-				self.fresh_codes.push(FreshCode {
-					host,
-					body: range.start + body.start as usize..range.start + body.end as usize,
-					lang,
-					meta,
-				});
+				codes.push(CodeHost { host, body: body.start as usize..body.end as usize, lang, meta });
 			}
 		}
 		// Ask the host for images it has not seen.
@@ -473,6 +520,7 @@ impl MarkdownEditor {
 			images: built.images,
 			highlights,
 			map,
+			codes,
 		});
 	}
 
@@ -495,7 +543,7 @@ impl MarkdownEditor {
 		}
 	}
 
-	/// Re-marks block selection in every mounted chunk.
+	/// Re-marks block selection in every chunk.
 	pub(super) fn remark_picked<A: 'static>(&self, ui: &mut Ui<A>) {
 		for (key, dom) in &self.doms {
 			let Some(c) = self.chunks.list.iter().find(|c| c.key == *key) else {
@@ -505,39 +553,23 @@ impl MarkdownEditor {
 		}
 	}
 
-	/// The column's effective CSS `zoom`. The chunks' heights and the
-	/// spacers are the column's CSS px; rects, offsets and scroll offsets
-	/// are window px, those times the zoom.
-	pub(super) fn zoom<A: 'static>(&self, ui: &Ui<A>) -> f64 {
-		f64::from(ui.node(self.col).style.computed.zoom())
+	/// Builds the DOM of the chunks that have none or a stale one (when
+	/// some may), then finds the chunks near the viewport and keeps their
+	/// inline code views attached.
+	pub(super) fn sync_chunks<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		let _span = tracing::trace_span!("md_sync", chunks = self.chunks.list.len()).entered();
+		if std::mem::take(&mut self.unbuilt) {
+			self.build_all(ui);
+		}
+		ui.flush();
+		self.near = self.around(ui, NEAR);
+		self.sync_codes(ui, doc);
 	}
 
-	/// The window-px y of the chunk list's origin below the scroller's box:
-	/// the column's offset plus its top padding (the top spacer is the
-	/// column's first child). Chunk heights and the spacers are measured
-	/// from there, so `scroll - origin` is the viewport's top in their
-	/// coordinate (the column's CSS px once over the zoom). Reading it from
-	/// the DOM keeps it exact when the padding differs (the `PiP` glance's
-	/// 16px) and over a zoom.
-	fn origin<A: 'static>(&self, ui: &Ui<A>) -> f64 {
-		f64::from(ui.offset_in(self.top, self.root)[1])
-	}
-
-	/// The document y of the viewport's top, and the viewport height (the
-	/// column's CSS px).
-	fn viewport<A: 'static>(&self, ui: &Ui<A>) -> (f64, f64) {
-		let z = self.zoom(ui);
-		let scroll = f64::from(ui.node(self.root).scroll[1]);
-		((scroll - self.origin(ui)) / z, f64::from(ui.box_size(self.root)[1]) / z)
-	}
-
-	/// Keeps the mounted window (see the module docs of the editor):
-	/// mounts what is near the viewport, unmounts the rest, sizes the
-	/// spacers, measures, and holds the scroll anchor still.
-	pub(super) fn update_window<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	/// Builds every chunk without a current DOM, in order; an empty
+	/// document shows one empty block.
+	fn build_all<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
 		let n = self.chunks.list.len();
-		let _span = tracing::trace_span!("md_window", chunks = n).entered();
-		// An empty document is one empty block.
 		if n == 0 {
 			if self.empty.is_none() {
 				let el = ui.create(Tag::P);
@@ -548,7 +580,7 @@ impl MarkdownEditor {
 				ui.set_attr(hint, "aria-hidden", "true");
 				ui.append_text(hint, "Type / for blocks");
 				ui.append(el, hint);
-				ui.insert_before(self.col, el, Some(self.bottom));
+				ui.insert_before(self.col, el, Some(self.over));
 				self.empty = Some(el);
 			}
 			let gone: Vec<u64> = self.doms.keys().copied().collect();
@@ -557,139 +589,53 @@ impl MarkdownEditor {
 					self.drop_dom(ui, dom);
 				}
 			}
-			self.mounted = 0..0;
-			self.size_spacers(ui, &(0..0));
 			return;
 		}
 		if let Some(el) = self.empty.take() {
 			ui.remove(el);
 		}
-		let virtualize = n > VIRTUAL_MIN;
-		// The anchor before anything moves: the mounted chunk at the top.
-		let (top, height) = self.viewport(ui);
-		if virtualize {
-			self.anchor = self.anchor_at(ui, top);
-		}
-		let want = if virtualize {
-			let (a, _) = self.chunks.at_y(top - OVERSCAN_PX);
-			let (b, _) = self.chunks.at_y(top + height + OVERSCAN_PX);
-			// Around the anchored chunk even when the estimates are off.
-			let anchored = self
-				.anchor
-				.and_then(|(k, _)| self.chunks.list.iter().position(|c| c.key == k));
-			let a = anchored.map_or(a, |k| a.min(k));
-			let b = anchored.map_or(b, |k| b.max(k));
-			a..(b + 1).min(n)
-		} else {
-			0..n
-		};
-		// Unmount what left the window.
-		let keep: rustc_hash::FxHashSet<u64> = self.chunks.list[want.clone()]
-			.iter()
-			.map(|c| c.key)
-			.collect();
-		let gone: Vec<u64> = self
-			.doms
-			.keys()
-			.copied()
-			.filter(|k| !keep.contains(k))
-			.collect();
-		for key in gone {
-			if let Some(dom) = self.doms.remove(&key) {
-				self.drop_dom(ui, dom);
-			}
-		}
-		// Mount (or rebuild) what is in it, in order, back to front so each
-		// goes before the next.
-		let mut next = self.bottom;
-		for i in want.clone().rev() {
+		// Back to front, so each goes before the next (surviving sections
+		// keep their order: an update only replaces a run of chunks).
+		let mut next = self.over;
+		for i in (0..n).rev() {
 			let c = &self.chunks.list[i];
 			let key = c.key;
 			match self.doms.get(&key) {
-				Some(dom) if !c.stale => {
-					// Keep order: a surviving section must precede `next`.
-					if next_sibling(ui, self.col, dom.section) != Some(next) {
-						ui.insert_before(self.col, dom.section, Some(next));
-					}
-					next = dom.section;
-				},
+				Some(dom) if !c.stale => next = dom.section,
 				_ => {
 					self.build(ui, i, next);
 					next = self.doms[&key].section;
 				},
 			}
 		}
-		self.mounted = want.clone();
-		self.sync_codes(ui, doc);
-		self.size_spacers(ui, &want);
-		if !virtualize {
-			return;
-		}
-		// Measure the mounted chunks: the gap from one section to the next
-		// (collapsed margins included).
-		ui.flush();
-		#[expect(clippy::cast_possible_truncation, reason = "a zoom")]
-		let z = self.zoom(ui) as f32;
-		let mut changed = false;
-		for i in want.clone() {
-			let key = self.chunks.list[i].key;
-			let top_i = ui.offset_in(self.doms[&key].section, self.col)[1];
-			let next = if i + 1 < want.end {
-				self.doms[&self.chunks.list[i + 1].key].section
-			} else {
-				self.bottom
-			};
-			let bottom_i = ui.offset_in(next, self.col)[1];
-			changed |= self.chunks.measure(i, ((bottom_i - top_i) / z).max(0.0));
-		}
-		if changed {
-			self.size_spacers(ui, &want);
-			ui.flush();
-		}
-		// Hold the anchored chunk where it was.
-		if let Some((key, px)) = self.anchor
-			&& let Some(dom) = self.doms.get(&key)
-		{
-			let want_scroll = (f64::from(ui.offset_in(dom.section, self.root)[1]) + px * self.zoom(ui))
-				.max(0.0) as f32;
-			let now = ui.node(self.root).scroll;
-			if (now[1] - want_scroll).abs() > 0.5 {
-				ui.set_scroll(self.root, now[0], want_scroll);
-			}
-		}
 	}
 
-	/// The chunk at document y `top` and how far into it (the column's CSS
-	/// px): from the DOM when it is mounted, else from the heights.
-	fn anchor_at<A: 'static>(&mut self, ui: &Ui<A>, top: f64) -> Option<(u64, f64)> {
-		let z = self.zoom(ui);
-		let origin = self.origin(ui);
-		for i in self.mounted.clone() {
-			let Some(c) = self.chunks.list.get(i) else {
-				break;
-			};
-			let Some(dom) = self.doms.get(&c.key) else {
-				continue;
-			};
-			let y = (f64::from(ui.offset_in(dom.section, self.root)[1]) - origin) / z;
-			let h = f64::from(c.height);
-			if y <= top && top < y + h {
-				return Some((c.key, top - y));
-			}
-		}
-		if self.chunks.list.is_empty() {
-			return None;
-		}
-		let (i, dy) = self.chunks.at_y(top);
-		Some((self.chunks.list[i].key, dy))
+	/// The chunks whose sections lie within `extents` viewport heights of
+	/// the viewport, as laid out.
+	fn around<A: 'static>(&self, ui: &Ui<A>, extents: f32) -> Range<usize> {
+		let view = ui.box_size(self.root)[1];
+		let scroll = ui.node(self.root).scroll[1];
+		let (lo, hi) = (scroll - view * extents, scroll + view * (1.0 + extents));
+		let top = |c: &Chunk| {
+			self
+				.doms
+				.get(&c.key)
+				.map_or(f32::NEG_INFINITY, |d| ui.offset_in(d.section, self.root)[1])
+		};
+		let bottom = |c: &Chunk| {
+			self.doms.get(&c.key).map_or(f32::NEG_INFINITY, |d| {
+				ui.offset_in(d.section, self.root)[1] + ui.box_size(d.section)[1]
+			})
+		};
+		let start = self.chunks.list.partition_point(|c| bottom(c) <= lo);
+		let end = self.chunks.list.partition_point(|c| top(c) < hi);
+		start..end.max(start)
 	}
 
-	/// Sizes the spacers for window `want`.
-	fn size_spacers<A: 'static>(&mut self, ui: &mut Ui<A>, want: &Range<usize>) {
-		let above = self.chunks.y_of(want.start);
-		let below = self.chunks.total() - self.chunks.y_of(want.end);
-		ui.style(self.top).set(P::Height, above.round());
-		ui.style(self.bottom).set(P::Height, below.max(0.0).round());
+	/// The chunks near the viewport ([`Self::sync_chunks`]).
+	pub(super) fn near_chunks(&self) -> &[Chunk] {
+		let n = self.chunks.list.len();
+		&self.chunks.list[self.near.start.min(n)..self.near.end.min(n)]
 	}
 
 	/// The chunk-local context of chunk `i` (its cached parse).
@@ -700,7 +646,7 @@ impl MarkdownEditor {
 	}
 
 	/// The DOM text position of document offset `at` (a caret stop), if its
-	/// chunk is mounted and it is drawn by text.
+	/// chunk is built and it is drawn by text.
 	fn text_pos<A: 'static>(&self, ui: &Ui<A>, at: usize) -> Option<Placed> {
 		if self.chunks.list.is_empty() {
 			return self.empty.map(|e| Placed::Element(e, false));
@@ -771,7 +717,7 @@ impl MarkdownEditor {
 		}
 	}
 
-	/// The caret rect of document offset `at` (viewport px), if mounted.
+	/// The caret rect of document offset `at` (viewport px), if laid out.
 	pub(super) fn caret_rect<A: 'static>(&self, ui: &mut Ui<A>, at: usize) -> Option<gfx::Rect> {
 		match self.text_pos(ui, at)? {
 			Placed::Text(tp) => {
@@ -787,7 +733,7 @@ impl MarkdownEditor {
 		}
 	}
 
-	/// The selection's rects (viewport px) in mounted chunks.
+	/// The selection's rects (viewport px) in the chunks near the viewport.
 	pub(super) fn selection_rects<A: 'static>(
 		&self,
 		ui: &mut Ui<A>,
@@ -798,9 +744,7 @@ impl MarkdownEditor {
 			return;
 		}
 		ui.flush();
-		for c in &self.chunks.list[self.mounted.start.min(self.chunks.list.len())
-			..self.mounted.end.min(self.chunks.list.len())]
-		{
+		for c in self.near_chunks() {
 			let (s, e) = (c.start, c.start + c.len);
 			if e <= range.start || s >= range.end {
 				continue;
@@ -903,9 +847,7 @@ impl MarkdownEditor {
 				best = Some((d, r.h, line));
 			}
 		};
-		for c in &self.chunks.list[self.mounted.start.min(self.chunks.list.len())
-			..self.mounted.end.min(self.chunks.list.len())]
-		{
+		for c in self.near_chunks() {
 			let Some(dom) = self.doms.get(&c.key) else {
 				continue;
 			};
@@ -942,9 +884,7 @@ impl MarkdownEditor {
 
 	/// The document offset of DOM text position `tp`.
 	pub(super) fn source_of<A: 'static>(&self, ui: &Ui<A>, tp: TextPos) -> Option<usize> {
-		for c in &self.chunks.list[self.mounted.start.min(self.chunks.list.len())
-			..self.mounted.end.min(self.chunks.list.len())]
-		{
+		for c in self.near_chunks() {
 			let Some(dom) = self.doms.get(&c.key) else {
 				continue;
 			};
@@ -998,9 +938,7 @@ impl MarkdownEditor {
 	/// The atom run drawn by element `el` (or an ancestor up to a chunk):
 	/// its document range.
 	pub(super) fn atom_of<A: 'static>(&self, ui: &Ui<A>, el: NodeId) -> Option<Range<usize>> {
-		for c in &self.chunks.list[self.mounted.start.min(self.chunks.list.len())
-			..self.mounted.end.min(self.chunks.list.len())]
-		{
+		for c in self.near_chunks() {
 			let Some(dom) = self.doms.get(&c.key) else {
 				continue;
 			};
@@ -1018,15 +956,14 @@ impl MarkdownEditor {
 	}
 
 	/// The handle units on screen: (element, document range, unit block
-	/// is a list item), top-level blocks and list items of mounted chunks.
+	/// is a list item), top-level blocks and list items of the chunks near
+	/// the viewport.
 	pub(super) fn units<A: 'static>(
 		&self,
 		ui: &mut Ui<A>,
 	) -> Vec<(NodeId, Range<usize>, gfx::Rect)> {
 		let mut out = Vec::new();
-		for c in &self.chunks.list[self.mounted.start.min(self.chunks.list.len())
-			..self.mounted.end.min(self.chunks.list.len())]
-		{
+		for c in self.near_chunks() {
 			let Some(dom) = self.doms.get(&c.key) else {
 				continue;
 			};
@@ -1064,7 +1001,7 @@ impl MarkdownEditor {
 	}
 
 	/// Scrolls so document offset `at` sits `y` px below the viewport's
-	/// top (mounting its chunk first).
+	/// top (laying its chunk out first).
 	pub(super) fn place<A: EditorHost>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -1080,7 +1017,6 @@ impl MarkdownEditor {
 		let now = ui.node(self.root).scroll;
 		let want = (now[1] + (rect.y - top) - y).max(0.0);
 		ui.set_scroll(self.root, now[0], want);
-		self.anchor = None;
 		self.dirty = true;
 	}
 
@@ -1102,23 +1038,28 @@ impl MarkdownEditor {
 		Some(gfx::Rect::new(r.x, r.y, 0.0, h))
 	}
 
-	/// Mounts the chunk holding `at` (scrolling near it by the heights if
-	/// it is outside the window).
+	/// Lays out the chunk holding `at` when it is away from the viewport:
+	/// scrolls what draws `at` (else the chunk) into view, which lays it
+	/// out, so its caret and block rects are exact.
 	fn bring<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, at: usize) {
+		self.sync_chunks(ui, doc);
 		if self.chunks.list.is_empty() {
 			return;
 		}
 		let i = self.chunks.index_of(at);
-		let key = self.chunks.list[i].key;
-		if self.doms.contains_key(&key) && !self.chunks.list[i].stale {
+		if self.near.contains(&i) {
 			return;
 		}
-		let y = self.chunks.y_of(i) * self.zoom(ui);
-		let origin = self.origin(ui);
-		let x = ui.node(self.root).scroll[0];
-		ui.set_scroll(self.root, x, (y + origin) as f32);
-		self.anchor = Some((key, 0.0));
-		self.update_window(ui, doc);
+		let Some(section) = self.doms.get(&self.chunks.list[i].key).map(|d| d.section) else {
+			return;
+		};
+		let target = match self.text_pos(ui, at) {
+			Some(Placed::Text(tp)) => ui.parent(tp.node).unwrap_or(section),
+			Some(Placed::Element(el, _)) => el,
+			None => section,
+		};
+		ui.scroll_into_view(target, ScrollBlock::Center);
+		self.sync_chunks(ui, doc);
 	}
 
 	/// Brings `at` into view (`center`: in the middle).
@@ -1147,7 +1088,6 @@ impl MarkdownEditor {
 		};
 		if dy != 0.0 {
 			ui.set_scroll(self.root, now[0], (now[1] + dy).max(0.0));
-			self.anchor = None;
 			self.dirty = true;
 		}
 	}
@@ -1270,15 +1210,8 @@ pub fn is_inside<A: 'static>(ui: &Ui<A>, node: NodeId, ancestor: NodeId) -> bool
 	false
 }
 
-/// `node`'s next sibling under `parent`.
-fn next_sibling<A: 'static>(ui: &Ui<A>, parent: NodeId, node: NodeId) -> Option<NodeId> {
-	let kids = ui.children(parent);
-	let k = kids.iter().position(|&n| n == node)?;
-	kids.get(k + 1).copied()
-}
-
 /// The child of `parent` that is `node` or holds it.
-fn child_under<A: 'static>(ui: &Ui<A>, parent: NodeId, node: NodeId) -> Option<NodeId> {
+pub(super) fn child_under<A: 'static>(ui: &Ui<A>, parent: NodeId, node: NodeId) -> Option<NodeId> {
 	let mut at = node;
 	loop {
 		let up = ui.parent(at)?;

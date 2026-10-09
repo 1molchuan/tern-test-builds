@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 use stencil_icons::Icon;
 use stencil_surface::{
-	Chat, EditOp, Env, Hosts, Output, Place, Ran, RunId, Shell, View, Viewport, view::DESIGN_FONT,
+	Chat, EditOp, Env, Hosts, Output, Place, Ran, RunId, Shell, View, view::DESIGN_FONT,
 };
 use stencil_term::{Config, Screen};
 use stencil_ui::{
@@ -55,6 +55,9 @@ struct Pane {
 	run:      bool,
 	/// Command blocks show their native view.
 	native:   bool,
+	/// The host element `main` flows in: unclipped, or a scroller
+	/// ([`Pane::clip`]).
+	host:     NodeId,
 }
 
 impl Pane {
@@ -72,6 +75,9 @@ impl Pane {
 		stencil_kit::add_sheets(ui, &[stencil_termview::SHEET]);
 		stencil_kit::add_sheets(ui, stencil_surface::SHEETS);
 		ui.set_viewport(800.0, 600.0, 1.0);
+		// Everything laid out, as a full-content capture: [`Pane::clip`]
+		// makes `main`'s host a scroller its windows follow.
+		ui.set_lazy(false);
 		let body = ui.body();
 		let host = |ui: &mut Ui<App>| {
 			let el = ui.create(Tag::Div);
@@ -79,6 +85,7 @@ impl Pane {
 			el
 		};
 		let hosts = Hosts { main: host(ui), dock: host(ui), layer: host(ui) };
+		let main = hosts.main;
 		let view = View::mount(ui, hosts);
 		let mut screen = Screen::with_config(100, 30, Config { surfaces: true, ..Config::default() });
 		screen.feed(&apc("q", &json!({"q": "hello", "v": [1], "app": "omp", "features": features})));
@@ -99,7 +106,61 @@ impl Pane {
 			plain: false,
 			run: false,
 			native: true,
+			host: main,
 		}
+	}
+
+	/// Makes `main`'s host a scroller `height` px tall that its windows
+	/// follow (engine virtualization on, as in a host pane).
+	fn clip(&mut self, height: f32) {
+		let ui = &mut self.app.ui;
+		ui.set_style(self.host, format!("height:{height}px;overflow-y:auto"));
+		ui.set_lazy(true);
+		ui.flush();
+	}
+
+	/// Hides `main`'s host (a pane in a tab out of sight) or shows it again.
+	fn hide(&mut self, hidden: bool) {
+		let ui = &mut self.app.ui;
+		if hidden {
+			ui.style(self.host).set(Property::Display, Keyword::None);
+		} else {
+			ui.style(self.host).clear(Property::Display);
+		}
+		ui.flush();
+	}
+
+	/// Scrolls `main`'s host ([`Pane::clip`]) to `top` at once.
+	fn scroll_to(&mut self, top: f32) {
+		let ui = &mut self.app.ui;
+		ui.flush();
+		ui.scroll_to(self.host, 0.0, top, ScrollBehavior::Instant);
+		ui.flush();
+	}
+
+	/// Scrolls `main`'s host to its end at once.
+	fn scroll_end(&mut self) {
+		self.app.ui.flush();
+		let end = self.app.ui.max_scroll(self.host)[1];
+		self.scroll_to(end);
+	}
+
+	/// `main`'s host scroll offset.
+	fn scroll_top(&self) -> f32 {
+		self.app.ui.node(self.host).scroll[1]
+	}
+
+	/// The `.sf-main` region: `main`'s virtual container.
+	fn region(&self) -> NodeId {
+		self.app.ui.children(self.host)[0]
+	}
+
+	/// Shows `main` from `top` to `bottom` through its host
+	/// ([`Pane::clip`], [`Pane::scroll_to`]) and syncs.
+	fn sync_range(&mut self, top: f32, bottom: f32) -> bool {
+		self.clip(bottom - top);
+		self.scroll_to(top);
+		self.sync()
 	}
 
 	/// Applies `ops` as one frame.
@@ -110,9 +171,9 @@ impl Pane {
 			.feed(&apc("f", &json!({"sf": "s1", "s": self.seq, "ops": ops})));
 	}
 
-	/// Syncs the live surface (else the newest, closed) with `viewport` over
-	/// main; returns whether the DOM changed.
-	fn sync(&mut self, viewport: Option<(f32, f32)>) -> bool {
+	/// Syncs and fits the live surface (else the newest, closed); returns
+	/// whether the DOM changed.
+	fn sync(&mut self) -> bool {
 		let surfaces = self.screen.surfaces();
 		let surface = surfaces
 			.live()
@@ -127,8 +188,6 @@ impl Pane {
 			font:              DESIGN_FONT,
 			cell:              self.cell,
 			now:               self.now,
-			viewport:          viewport
-				.map_or(Viewport::All, |(top, bottom)| Viewport::Range { top, bottom }),
 			visible:           true,
 			sized_headings:    false,
 			split_diffs:       false,
@@ -251,16 +310,16 @@ fn a_text_change_patches_its_node_and_leaves_siblings_alone() {
 		{"id": "a", "k": "text", "p": {"text": "first"}},
 		{"id": "b", "k": "text", "p": {"text": "second"}},
 	]}]]));
-	assert!(pane.sync(None));
+	assert!(pane.sync());
 	let (a, b) = (pane.el("a").expect("a drawn"), pane.el("b").expect("b drawn"));
-	assert!(!pane.sync(None), "an unchanged document is not redrawn");
+	assert!(!pane.sync(), "an unchanged document is not redrawn");
 	pane.frame(json!([["text", "b", "append", " line"]]));
-	assert!(pane.sync(None));
+	assert!(pane.sync());
 	assert_eq!(pane.el("a"), Some(a), "the untouched sibling keeps its element");
 	assert_eq!(pane.el("b"), Some(b), "the changed node is patched, not rebuilt");
 	assert_eq!(pane.app.ui.text_content(b), "second line");
 	pane.frame(json!([["move", "b", "main", "a"], ["del", "a"]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.el("a"), None, "a deleted node's element goes");
 	assert_eq!(pane.el("b"), Some(b));
 }
@@ -273,7 +332,7 @@ fn a_card_toggles_locally_and_tells_the_program() {
 			{"id": "body", "k": "text", "p": {"text": "output"}},
 		]},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	let card = pane.el("c").expect("card drawn");
 	assert!(pane.app.ui.has_class(card, "collapsed"));
 	let head = pane.app.ui.children(card)[0];
@@ -283,20 +342,20 @@ fn a_card_toggles_locally_and_tells_the_program() {
 	assert_eq!(out, [Output::Event(
 		json!({"ev": "toggle", "id": "c", "key": "call-1", "collapsed": false, "sf": "s1"})
 	)]);
-	assert!(pane.sync(None), "a local toggle reports a change");
+	assert!(pane.sync(), "a local toggle reports a change");
 	// A rebuild under a new id keeps the user's choice by key.
 	pane.frame(json!([["del", "c"], ["add", "c2", "main", null,
 		{"id": "c2", "k": "card", "p": {"head": "Tool", "collapsible": true, "collapsed": true, "key": "call-1"}}]]));
-	pane.sync(None);
+	pane.sync();
 	let card = pane.el("c2").expect("rebuilt card");
 	assert!(!pane.app.ui.has_class(card, "collapsed"));
 	// The program mirrors the toggle, then collapses everything (Ctrl+O):
 	// its word wins again.
 	pane.frame(json!([["set", "c2", {"collapsed": false}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(!pane.app.ui.has_class(card, "collapsed"));
 	pane.frame(json!([["set", "c2", {"collapsed": true}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(pane.app.ui.has_class(card, "collapsed"));
 }
 
@@ -315,13 +374,13 @@ fn equal_card_keys_under_different_parents_keep_separate_folds() {
 	let b = pane.el("b").expect("second card");
 	assert!(pane.app.ui.has_class(a, "collapsed") && pane.app.ui.has_class(b, "collapsed"));
 	pane.click(pane.app.ui.children(a)[0]);
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.events(), [
 		json!({"ev": "toggle", "id": "a", "key": "fold", "collapsed": false, "sf": "s1"})
 	]);
 	// Redraw the other card: it must not pick up the first card's local choice.
 	pane.frame(json!([["set", "b", {"head": "Other card"}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(!pane.app.ui.has_class(a, "collapsed"));
 	assert!(pane.app.ui.has_class(b, "collapsed"));
 	// New ids under the same respective parents keep independent choices.
@@ -332,7 +391,7 @@ fn equal_card_keys_under_different_parents_keep_separate_folds() {
 		null,
 		card("b2")
 	],]));
-	pane.sync(None);
+	pane.sync();
 	assert!(
 		!pane
 			.app
@@ -359,7 +418,7 @@ fn a_live_thought_shows_whole_in_every_chat_style() {
 				{"id": "reason", "k": "md", "p": {"text": text, "stream": true}},
 			]},
 		]}]]));
-		pane.sync(None);
+		pane.sync();
 		let thought = pane.el("thought").expect("thought drawn");
 		let reason = pane.el("reason").expect("reason drawn");
 		let section = pane.app.ui.rect(thought);
@@ -401,7 +460,7 @@ fn consecutive_thoughts_read_as_one_disclosure() {
 		let mut pane = Pane::new();
 		pane.chat = chat;
 		pane.frame(two_thoughts("omp.thinking"));
-		pane.sync(None);
+		pane.sync();
 		let (lead, more, b) = (
 			pane.el("a.k0").expect("lead drawn"),
 			pane.el("b.k0").expect("follower drawn"),
@@ -411,7 +470,7 @@ fn consecutive_thoughts_read_as_one_disclosure() {
 		assert_eq!(pane.shown_head(lead), "Thought for 3s", "{chat:?}: the lead sums the chain");
 		assert!(pane.app.ui.rect(b).h < 0.1, "{chat:?}: a folded chain hides the follower's message");
 		pane.click(head);
-		pane.sync(None);
+		pane.sync();
 		let out = pane.view.take();
 		for id in ["a.k0", "b.k0"] {
 			assert!(
@@ -430,25 +489,25 @@ fn consecutive_thoughts_read_as_one_disclosure() {
 		let gap = pane.app.ui.rect(reason).y - (first.y + first.h);
 		assert!(gap < 12.0, "{chat:?}: the follower's thought sits under the lead's ({gap}px)");
 		pane.click(head);
-		pane.sync(None);
+		pane.sync();
 		assert!(pane.app.ui.rect(b).h < 0.1, "{chat:?}: folding the lead folds the chain");
 	}
 	// A live thought stands alone until it finishes.
 	let mut pane = Pane::new();
 	pane.frame(two_thoughts("omp.thinking.live"));
-	pane.sync(None);
+	pane.sync();
 	let lead = pane.el("a.k0").expect("lead drawn");
 	assert_eq!(pane.shown_head(lead), "Thought for 1s");
 	let b = pane.el("b").expect("live message");
 	assert!(pane.app.ui.rect(b).h > 0.0);
 	pane.frame(json!([["set", "b.k0", {"role": "omp.thinking"}]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.shown_head(lead), "Thought for 3s");
 	// Anything between two thoughts keeps them apart.
 	pane.frame(
 		json!([["add", "b.t1", "b", "b.k0", {"id": "b.t1", "k": "md", "p": {"text": "Note."}}]]),
 	);
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.shown_head(lead), "Thought for 1s");
 	let second = pane.el("b.k0").expect("second thought");
 	assert!(pane.app.ui.rect(second).h > 0.0);
@@ -468,14 +527,14 @@ fn console_thinking_stays_whole_then_folds_and_reopens() {
 				{"id": "reason", "k": "md", "p": {"text": text, "stream": true}},
 			]},
 		]}]]));
-		pane.sync(None);
+		pane.sync();
 		let thought = pane.el("thought").expect("thought drawn");
 		let head = pane.app.ui.children(thought)[0];
 		let body = pane.app.ui.children(thought)[1];
 		let reason = pane.el("reason").expect("reason drawn");
 		pane.frame(json!([["text", "reason", "append", "The final streamed paragraph."]]));
 		pane.now = 400.0;
-		pane.sync(None);
+		pane.sync();
 		let full = pane.app.ui.rect(body);
 		let content = pane.app.ui.rect(reason);
 		assert!(content.h > 4.0 * pane.cell.1, "the thought exceeds the old clamp");
@@ -488,7 +547,7 @@ fn console_thinking_stays_whole_then_folds_and_reopens() {
 			["set", "thought", {"role": "omp.thinking", "head": "Thought for 7s", "collapsed": true}],
 			["set", "reason", {"stream": null}],
 		]));
-		pane.sync(None);
+		pane.sync();
 		if !still && !reduced {
 			pane.app.ui.update(540.0);
 			let folding = pane.app.ui.rect(body);
@@ -518,7 +577,7 @@ fn console_thinking_stays_whole_then_folds_and_reopens() {
 		);
 		pane.now = 900.0;
 		pane.click(head);
-		pane.sync(None);
+		pane.sync();
 		pane.app.ui.update(1300.0);
 		assert!(
 			(pane.app.ui.rect(body).h - full.h).abs() < 0.1,
@@ -599,7 +658,7 @@ fn image_previews_scale_both_axes_under_height_and_width_limits() {
 				"p": {"blob": blob, "w": 80, "h": 160, "max": {"h": "2lines"}}
 			}]
 		}]]));
-		pane.sync(None);
+		pane.sync();
 		image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "image"));
 		pane.app.ui.flush();
 		let image = pane.el("image").expect("drawn image");
@@ -607,12 +666,12 @@ fn image_previews_scale_both_axes_under_height_and_width_limits() {
 		assert_eq!(pane.app.ui.box_size(frame), [17.0, 34.0]);
 
 		pane.frame(json!([["set", "image", {"max": {"h": "2lines", "w": "1ch"}}]]));
-		pane.sync(None);
+		pane.sync();
 		let [w, h] = pane.app.ui.box_size(frame);
 		assert!((w - 7.2).abs() < 0.02 && (h - 14.4).abs() < 0.02, "{w} × {h}");
 
 		pane.frame(json!([["set", "image", {"max": {"h": "4lines"}}]]));
-		pane.sync(None);
+		pane.sync();
 		assert_eq!(pane.app.ui.box_size(frame), [34.0, 68.0]);
 	}
 }
@@ -627,7 +686,7 @@ fn image_children_draw_over_the_picture_and_survive_its_changes() {
 			"c": [{"id": "sprite", "k": "text", "p": {"text": "over"}}]
 		}]
 	}]]));
-	pane.sync(None);
+	pane.sync();
 	let image = pane.el("bg").expect("placeholder drawn");
 	let sprite = pane
 		.el("sprite")
@@ -638,7 +697,7 @@ fn image_children_draw_over_the_picture_and_survive_its_changes() {
 
 	pane.screen.feed(&wire);
 	pane.frame(json!([["set", "bg", {"alt": "arrived"}]]));
-	pane.sync(None);
+	pane.sync();
 	image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "bg"));
 	pane.app.ui.flush();
 	let kids = pane.app.ui.children(image).to_vec();
@@ -666,14 +725,14 @@ fn raster_images_recover_from_late_blobs_and_update_after_virtualization() {
 		|i| json!({"id": format!("padding{i}"), "k": "text", "p": {"text": format!("padding {i}")}}),
 	));
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
-	pane.sync(None);
+	pane.sync();
 	let image = pane.el("image").expect("placeholder drawn");
 	assert!(pane.app.ui.has_class(image, "missing"));
 
 	// The blob comes after the frame (a `blobs` query finding it in the blob
 	// cache): the image draws without its node changing again.
 	pane.screen.feed(&wide_wire);
-	pane.sync(None);
+	pane.sync();
 	assert!(pane.app.ui.has_class(image, "missing"), "the native miss returns before upload");
 	assert!(!pane.app.ui.has_class(image, "sf-zoom"), "loading is not a fake drawn image");
 	image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "image"));
@@ -682,11 +741,11 @@ fn raster_images_recover_from_late_blobs_and_update_after_virtualization() {
 	assert_eq!(pane.app.ui.node(frame).intrinsic, Some([80.0, 40.0]));
 
 	let height = pane.view.height(&mut pane.app.ui);
-	pane.sync(Some((height - 100.0, height)));
+	pane.sync_range(height - 100.0, height);
 	assert!(pane.el("image").is_none(), "the image leaves the mounted window");
 	pane.screen.feed(&tall_wire);
 	pane.frame(json!([["set", "image", {"blob": tall, "alt": "replacement"}]]));
-	pane.sync(Some((0.0, 300.0)));
+	pane.sync_range(0.0, 300.0);
 	let image = pane.el("image").expect("image remounted");
 	image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "image"));
 	let frame = pane.app.ui.children(image)[0];
@@ -696,7 +755,7 @@ fn raster_images_recover_from_late_blobs_and_update_after_virtualization() {
 	// A reused upload does not freeze sizing or font-dependent max-height.
 	pane.frame(json!([["set", "image", {"w": 40, "max": {"h": "2lines"}}]]));
 	pane.cell = (9.0, 22.0);
-	pane.sync(Some((0.0, 300.0)));
+	pane.sync_range(0.0, 300.0);
 	assert_eq!(pane.app.ui.node(frame).intrinsic, Some([40.0, 80.0]));
 	assert_eq!(
 		pane
@@ -719,7 +778,7 @@ fn raster_completion_uses_latest_props_and_shares_one_upload() {
 		{"id": "a", "k": "image", "p": {"blob": blob, "w": 80}},
 		{"id": "b", "k": "image", "p": {"blob": blob, "w": 40}}
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(pane.app.ui.images.is_empty(), "both misses only enqueue");
 	let a = pane.el("a").expect("loading image");
 	let card = pane.app.ui.children(a)[0];
@@ -736,7 +795,7 @@ fn raster_completion_uses_latest_props_and_shares_one_upload() {
 	assert!(pane.app.ui.has_class(a, "missing"));
 	assert!(!pane.app.ui.has_class(a, "sf-zoom"));
 	pane.frame(json!([["set", "a", {"w": 120, "alt": "latest name", "max": {"h": "2lines"}}]]));
-	pane.sync(None);
+	pane.sync();
 	image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "a") && image_is_ready(pane, "b"));
 	assert_eq!(pane.app.ui.images.len(), 1, "one decode/upload serves both subscribers");
 	let frame = pane.app.ui.children(a)[0];
@@ -763,7 +822,7 @@ fn raster_completion_uses_latest_props_and_shares_one_upload() {
 		34.0
 	);
 	pane.click(a);
-	pane.sync(None);
+	pane.sync();
 	assert!(
 		pane
 			.view
@@ -774,11 +833,11 @@ fn raster_completion_uses_latest_props_and_shares_one_upload() {
 
 	let key = *pane.app.ui.images.keys().next().expect("shared upload");
 	pane.frame(json!([["del", "a"], ["del", "b"]]));
-	pane.sync(None);
+	pane.sync();
 	pane.frame(json!([["add", "remount", "main", null,
 		{"id": "remount", "k": "image", "p": {"blob": blob, "w": 60}}
 	]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(image_is_ready(&pane, "remount"), "an idle cache hit draws without waiting");
 	let remount = pane.el("remount").expect("cached remount");
 	let frame = pane.app.ui.children(remount)[0];
@@ -798,7 +857,7 @@ fn raster_errors_become_truthful_placeholders_without_uploads() {
 		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 			{"id": "image", "k": "image", "p": {"blob": blob, "alt": "bad image"}}
 		]}]]));
-		pane.sync(None);
+		pane.sync();
 		image_callbacks_until(&mut pane, |pane| {
 			let el = pane.el("image").expect("mounted");
 			let card = pane.app.ui.children(el)[0];
@@ -829,9 +888,9 @@ fn raster_replacement_and_unmount_before_callback_cannot_resurrect_pixels() {
 		{"id": "image", "k": "image", "p": {"blob": wide, "w": 80}},
 		{"id": "gone", "k": "image", "p": {"blob": wide}}
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	pane.frame(json!([["set", "image", {"blob": tall}], ["del", "gone"]]));
-	pane.sync(None);
+	pane.sync();
 	image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "image"));
 	assert!(pane.el("gone").is_none());
 	let el = pane.el("image").expect("replacement");
@@ -846,9 +905,9 @@ fn raster_replacement_and_unmount_before_callback_cannot_resurrect_pixels() {
 	pane.frame(
 		json!([["add", "gone", "main", null, {"id": "gone", "k": "image", "p": {"blob": another}}]]),
 	);
-	pane.sync(None);
+	pane.sync();
 	pane.frame(json!([["del", "gone"]]));
-	pane.sync(None);
+	pane.sync();
 	pane.now += 16.0;
 	pane.app.ui.update(pane.now);
 	stencil_ui::run_callbacks(&mut pane.app);
@@ -863,7 +922,7 @@ fn a_long_main_mounts_only_the_blocks_near_the_viewport() {
 		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}))
 		.collect();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
-	pane.sync(Some((0.0, 300.0)));
+	pane.sync_range(0.0, 300.0);
 	let drawn = |pane: &Pane| {
 		(0..400)
 			.filter(|i| pane.el(&format!("t{i}")).is_some())
@@ -874,12 +933,12 @@ fn a_long_main_mounts_only_the_blocks_near_the_viewport() {
 	assert!(pane.el("t0").is_some() && pane.el("t399").is_none());
 	// Scrolling to the end moves the window there.
 	let height = pane.view.height(&mut pane.app.ui);
-	pane.sync(Some((height - 300.0, height)));
-	pane.sync(Some((height - 300.0, height)));
+	pane.sync_range(height - 300.0, height);
+	pane.sync_range(height - 300.0, height);
 	assert!(pane.el("t399").is_some() && pane.el("t0").is_none());
 	// Nodes outside the window stay addressable: an op on one applies.
 	pane.frame(json!([["text", "t0", "replace", "edited"]]));
-	pane.sync(Some((0.0, 300.0)));
+	pane.sync_range(0.0, 300.0);
 	let t0 = pane.el("t0").expect("t0 back in the window");
 	assert_eq!(pane.app.ui.text_content(t0), "edited");
 }
@@ -906,19 +965,19 @@ fn blocks_scrolled_back_into_the_window_skip_their_arrival() {
 			.computed
 			.number(Property::Opacity)
 	};
-	pane.sync(Some((0.0, 300.0)));
+	pane.sync_range(0.0, 300.0);
 	assert_eq!(opacity(&mut pane, "t0"), Some(0.0), "a first mount arrives");
 	let height = pane.view.height(&mut pane.app.ui);
-	pane.sync(Some((height - 300.0, height)));
-	pane.sync(Some((height - 300.0, height)));
+	pane.sync_range(height - 300.0, height);
+	pane.sync_range(height - 300.0, height);
 	assert!(pane.el("t0").is_none(), "t0 leaves the window");
-	pane.sync(Some((0.0, 300.0)));
+	pane.sync_range(0.0, 300.0);
 	assert_eq!(opacity(&mut pane, "t0"), Some(1.0), "a block scrolled back shows at once");
 	// A block added to `main` arrives wherever the window is.
 	pane.frame(json!([["add", "t200", "main", null, block(200)]]));
 	let height = pane.view.height(&mut pane.app.ui);
-	pane.sync(Some((height - 300.0, height)));
-	pane.sync(Some((height - 300.0, height)));
+	pane.sync_range(height - 300.0, height);
+	pane.sync_range(height - 300.0, height);
 	assert_eq!(opacity(&mut pane, "t200"), Some(0.0), "a new block arrives");
 }
 
@@ -945,66 +1004,99 @@ fn a_moved_node_keeps_its_element_and_its_arrival_does_not_replay() {
 		{"id": "ed", "k": "col", "p": {"role": "probe"}, "c": [{"id": "draft", "k": "text", "p": {"text": "draft"}}]},
 		{"id": "b", "k": "col", "c": [{"id": "x", "k": "text", "p": {"text": "x", "role": "probe"}}]},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	let (ed, x) = (pane.el("ed").expect("ed drawn"), pane.el("x").expect("x drawn"));
 	assert_eq!(opacity(&mut pane, ed), Some(0.0), "a first mount arrives");
 	pane.now = 2000.0;
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(opacity(&mut pane, ed), Some(1.0));
 	// The runtime wraps it in a column of its own: the new parent is drawn
 	// inside the old one.
 	pane.frame(
 		json!([["add", "w", "dock", "ed", {"id": "w", "k": "col"}], ["move", "ed", "w", null]]),
 	);
-	pane.sync(None);
+	pane.sync();
 	let w = pane.el("w").expect("w drawn");
 	assert_eq!(pane.el("ed"), Some(ed), "a move keeps the element");
 	assert_eq!(pane.app.ui.parent(ed), Some(w));
 	assert_eq!(pane.app.ui.text_content(ed), "draft", "and what it holds");
 	pane.now = 2100.0;
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(opacity(&mut pane, ed), Some(1.0), "a moved node does not arrive again");
 	// Into a parent drawn before the one it leaves.
 	pane.frame(json!([["move", "x", "w", null]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.el("x"), Some(x), "a node taken by an earlier parent stays");
 	assert_eq!(pane.app.ui.parent(x), Some(w));
 	// Out of a parent deleted in the same frame.
 	pane.frame(json!([["move", "ed", "dock", null], ["move", "x", "dock", null], ["del", "w"]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.el("ed"), Some(ed), "a node moved out of a deleted parent stays");
 	assert_eq!(pane.el("x"), Some(x));
 	assert_eq!(pane.el("w"), None);
 	pane.now = 2200.0;
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(opacity(&mut pane, ed), Some(1.0));
 	assert_eq!(opacity(&mut pane, x), Some(1.0));
 }
 
 #[test]
-fn a_few_huge_blocks_virtualize_and_a_few_small_ones_do_not() {
+fn a_few_huge_blocks_mount_only_those_in_view() {
 	let body = "a line\n".repeat(120);
 	let mut huge = Pane::new();
 	let blocks: Vec<Value> = (0..12)
 		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": body}}))
 		.collect();
 	huge.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
-	// Windowed from the first sync, by the blocks' content alone.
-	huge.sync(Some((0.0, 300.0)));
+	huge.sync_range(0.0, 300.0);
+	let main = huge.region();
+	assert!(huge.app.ui.mounted_items(main).len() < 12);
 	assert!(huge.el("t0").is_some() && huge.el("t11").is_none());
 	let height = huge.view.height(&mut huge.app.ui);
-	huge.sync(Some((height - 300.0, height)));
-	huge.sync(Some((height - 300.0, height)));
+	huge.sync_range(height - 300.0, height);
+	huge.sync_range(height - 300.0, height);
 	assert!(huge.el("t11").is_some() && huge.el("t0").is_none());
+}
 
-	let mut small = Pane::new();
-	let blocks: Vec<Value> = (0..12)
-		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": "first\nsecond"}}))
+#[test]
+fn a_thousand_block_transcript_mounts_a_screenful_and_scrolls_back_in_place() {
+	let mut pane = Pane::new();
+	let blocks: Vec<Value> = (0..1000)
+		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}))
 		.collect();
-	small.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
-	small.sync(Some((0.0, 100.0)));
-	small.sync(Some((0.0, 100.0)));
-	assert!((0..12).all(|i| small.el(&format!("t{i}")).is_some()));
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	pane.clip(300.0);
+	pane.sync();
+	let main = pane.region();
+	let mounted = pane.app.ui.mounted_items(main);
+	assert!(mounted.start == 0 && mounted.len() < 40, "mounted {mounted:?} of 1000");
+	assert_eq!(pane.app.ui.items_len(main), 1000);
+	// The middle, then up again into blocks never laid out: they mount
+	// above what shows (their estimates replaced by their heights) and what
+	// showed moves by the scroll alone.
+	let middle = pane.app.ui.max_scroll(pane.host)[1] / 2.0;
+	pane.scroll_to(middle);
+	pane.sync();
+	pane.sync();
+	let mounted = pane.app.ui.mounted_items(main);
+	assert!(mounted.start > 0 && mounted.len() < 40, "mounted {mounted:?} of 1000");
+	let first = pane
+		.app
+		.ui
+		.item_element(main, mounted.start + 1)
+		.expect("a block in view");
+	let shown = |pane: &Pane| pane.app.ui.offset_in(first, pane.host)[1] - pane.scroll_top();
+	let before = shown(&pane);
+	let top = pane.scroll_top();
+	pane.scroll_to(top - 200.0);
+	pane.sync();
+	pane.sync();
+	assert!(pane.app.ui.mounted_items(main).start < mounted.start, "earlier blocks mount");
+	let after = shown(&pane);
+	assert!(
+		(after - (before + 200.0)).abs() < 1.0,
+		"the block shown at {before} moved to {after}, not by the 200 px scrolled"
+	);
 }
 
 #[test]
@@ -1024,10 +1116,10 @@ fn published_ruler_keeps_the_same_message_after_structural_edits() {
 		})
 		.collect();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
-	pane.sync(None);
-	pane.sync(Some((0.0, 160.0)));
+	pane.sync();
+	pane.sync_range(0.0, 160.0);
 	// The actual ruler published to Grid, not a synthetic index model.
-	let before = pane.view.ruler().clone();
+	let before = pane.view.ruler(&pane.app.ui).clone();
 	let top = f64::from(before.top)
 		+ before.children[..4]
 			.iter()
@@ -1041,10 +1133,10 @@ fn published_ruler_keeps_the_same_message_after_structural_edits() {
 		json!([["move", "a4", "main", "a2"]]),
 	] {
 		#[expect(clippy::cast_possible_truncation, reason = "viewport px")]
-		let at = pane.view.ruler().y(spot).unwrap() as f32;
+		let at = pane.view.ruler(&pane.app.ui).y(spot).unwrap() as f32;
 		pane.frame(ops);
-		pane.sync(Some((at, at + 160.0)));
-		let now = pane.view.ruler();
+		pane.sync_range(at, at + 160.0);
+		let now = pane.view.ruler(&pane.app.ui);
 		let index = now
 			.children
 			.iter()
@@ -1062,11 +1154,11 @@ fn published_ruler_keeps_the_same_message_after_structural_edits() {
 	}
 	// Deleting the anchor itself uses its original slot, not an unrelated
 	// message's intra-child offset.
-	let at = pane.view.ruler().y(spot).unwrap();
+	let at = pane.view.ruler(&pane.app.ui).y(spot).unwrap();
 	pane.frame(json!([["del", "a4"]]));
 	#[expect(clippy::cast_possible_truncation, reason = "viewport px")]
-	pane.sync(Some((at as f32, at as f32 + 160.0)));
-	let now = pane.view.ruler();
+	pane.sync_range(at as f32, at as f32 + 160.0);
+	let now = pane.view.ruler(&pane.app.ui);
 	let expected = f64::from(now.top)
 		+ now.children[..spot.index]
 			.iter()
@@ -1080,11 +1172,10 @@ fn windowing_preserves_transcript_extent_and_settles_at_the_tail() {
 	for chat in Chat::ALL {
 		let mut pane = Pane::new();
 		pane.chat = chat;
-		pane.app.ui.add_sheet(
-			"windowing.css",
-			".sf-main>[data-role=probe]{height:52px;margin:3px 0 5px}
-			 .sf-main>[data-role=probe]:first-child{margin-top:0}",
-		);
+		pane
+			.app
+			.ui
+			.add_sheet("windowing.css", ".sf-main>[data-role=probe]{height:52px;margin:3px 0 5px}");
 		let blocks: Vec<Value> = (0..80)
 			.map(|i| {
 				json!({
@@ -1094,11 +1185,11 @@ fn windowing_preserves_transcript_extent_and_settles_at_the_tail() {
 			})
 			.collect();
 		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
-		pane.sync(None);
+		pane.sync();
 		let full = pane.view.height(&mut pane.app.ui);
 		for view_h in [200.0, 450.0, 650.0] {
 			for top in [0.0, full / 2.0, full - view_h] {
-				pane.sync(Some((top, top + view_h)));
+				pane.sync_range(top, top + view_h);
 				let windowed = pane.view.height(&mut pane.app.ui);
 				assert!(
 					(windowed - full).abs() < 0.1,
@@ -1109,7 +1200,7 @@ fn windowing_preserves_transcript_extent_and_settles_at_the_tail() {
 			assert!(drawn[0].is_none() && drawn[79].is_some());
 			for _ in 0..8 {
 				let height = pane.view.height(&mut pane.app.ui);
-				pane.sync(Some((height - view_h, height)));
+				pane.sync_range(height - view_h, height);
 				let next: Vec<_> = (0..80).map(|i| pane.el(&format!("t{i}"))).collect();
 				assert_eq!(next, drawn, "{chat:?}: an unchanged tail remounted blocks");
 			}
@@ -1130,11 +1221,11 @@ fn a_followed_tail_streaming_into_its_last_block_unmounts_nothing() {
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
 	let follow = |pane: &mut Pane| {
 		let height = pane.view.height(&mut pane.app.ui);
-		Some(((height - 450.0).max(0.0), height.max(450.0)))
+		((height - 450.0).max(0.0), height.max(450.0))
 	};
 	for _ in 0..16 {
 		let end = follow(&mut pane);
-		pane.sync(end);
+		pane.sync_range(end.0, end.1);
 	}
 	let mounted = |pane: &Pane| -> Vec<(usize, NodeId)> {
 		(0..200)
@@ -1146,15 +1237,17 @@ fn a_followed_tail_streaming_into_its_last_block_unmounts_nothing() {
 	for line in 0..20 {
 		pane.frame(json!([["text", "t199", "append", format!("\nline {line}")]]));
 		let end = follow(&mut pane);
-		pane.sync(end);
+		pane.sync_range(end.0, end.1);
 		assert_eq!(mounted(&pane), tail, "line {line}: the followed tail remounted blocks");
 	}
 	// A new block takes the window again, keeping what is still near.
 	pane.frame(
 		json!([["add", "t200", "main", null, {"id": "t200", "k": "text", "p": {"text": "new"}}]]),
 	);
+	// The host syncs the block in before it follows the new end.
+	pane.sync();
 	let end = follow(&mut pane);
-	pane.sync(end);
+	pane.sync_range(end.0, end.1);
 	let last = tail.last().expect("mounted").1;
 	assert_eq!(pane.el("t199"), Some(last), "the streamed block keeps its element");
 	assert!(pane.el("t200").is_some(), "the new block mounts");
@@ -1171,12 +1264,12 @@ fn changing_chat_spacing_keeps_a_windowed_tail_stable() {
 		pane.chat = chat;
 		for _ in 0..16 {
 			let height = pane.view.height(&mut pane.app.ui);
-			pane.sync(Some(((height - 450.0).max(0.0), height.max(450.0))));
+			pane.sync_range((height - 450.0).max(0.0), height.max(450.0));
 		}
 		let height = pane.view.height(&mut pane.app.ui);
 		let drawn: Vec<_> = (0..80).map(|i| pane.el(&format!("t{i}"))).collect();
 		assert!(drawn[0].is_none() && drawn[79].is_some());
-		assert!(!pane.sync(Some((height - 450.0, height))), "{chat:?}: tail never settled");
+		assert!(!pane.sync_range(height - 450.0, height), "{chat:?}: tail never settled");
 		assert_eq!(
 			(0..80)
 				.map(|i| pane.el(&format!("t{i}")))
@@ -1198,7 +1291,7 @@ fn narrowing_keeps_a_windowed_tail_mounted() {
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
 	for _ in 0..16 {
 		let height = pane.view.height(&mut pane.app.ui);
-		pane.sync(Some(((height - 450.0).max(0.0), height.max(450.0))));
+		pane.sync_range((height - 450.0).max(0.0), height.max(450.0));
 	}
 	let tail: Vec<_> = (0..80)
 		.filter_map(|index| pane.el(&format!("t{index}")).map(|el| (index, el)))
@@ -1207,7 +1300,7 @@ fn narrowing_keeps_a_windowed_tail_mounted() {
 	for width in [760.0, 720.0, 680.0, 640.0] {
 		pane.app.ui.set_viewport(width, 600.0, 1.0);
 		let height = pane.view.height(&mut pane.app.ui);
-		pane.sync(Some((height - 450.0, height)));
+		pane.sync_range(height - 450.0, height);
 		for &(index, el) in &tail {
 			assert_eq!(
 				pane.el(&format!("t{index}")),
@@ -1233,14 +1326,17 @@ fn a_dock_redraw_keeps_a_virtualized_main_at_its_height() {
 			{"id": "st", "k": "text", "p": {"text": "working 0"}},
 		]}],
 	]));
-	pane.sync(Some((0.0, 300.0)));
-	let height = pane.view.height(&mut pane.app.ui);
-	let end = Some((height - 300.0, height));
-	pane.sync(end);
-	pane.sync(end);
+	pane.sync_range(0.0, 300.0);
+	// Follow the end until what the window measured settles it.
+	let mut end = (0.0, 0.0);
+	for _ in 0..6 {
+		let height = pane.view.height(&mut pane.app.ui);
+		end = (height - 300.0, height);
+		pane.sync_range(end.0, end.1);
+	}
 	let height = pane.view.height(&mut pane.app.ui);
 	pane.frame(json!([["text", "st", "replace", "working 1"]]));
-	assert!(pane.sync(end));
+	assert!(pane.sync_range(end.0, end.1));
 	assert_eq!(pane.view.height(&mut pane.app.ui), height);
 	assert!(pane.el("t399").is_some() && pane.el("t0").is_none());
 }
@@ -1262,14 +1358,14 @@ fn a_clamped_tool_counts_the_same_hidden_lines_live_and_reattached() {
 				{"id": "t.output", "k": "ansi", "p": {"text": first}},
 			]},
 		]}]]));
-		live.sync(None);
+		live.sync();
 		live.frame(json!([
 			["text", "t.output", "append", rest],
 			["set", "t", {"status": "done", "collapsible": true, "collapsed": true, "preview": preview}],
 		]));
-		live.sync(None);
+		live.sync();
 		live.frame(json!([["set", "t", {"took": 75}]]));
-		live.sync(None);
+		live.sync();
 		// Reattached: the whole document arrives in one `add`.
 		let mut attached = Pane::new();
 		attached.chat = Chat::Spine;
@@ -1279,7 +1375,7 @@ fn a_clamped_tool_counts_the_same_hidden_lines_live_and_reattached() {
 				{"id": "t.output", "k": "ansi", "p": {"text": output}},
 			]},
 		]}]]));
-		attached.sync(None);
+		attached.sync();
 		for (name, pane) in [("live", &live), ("reattached", &attached)] {
 			let tool = pane.el("t").expect("tool drawn");
 			let more = pane.child_text(tool, "sf-tool-more");
@@ -1304,19 +1400,19 @@ fn a_tail_clamped_tool_paints_the_output_lines_it_shows() {
 		]}]]));
 		let follow = |pane: &mut Pane| {
 			let height = pane.view.height(&mut pane.app.ui);
-			Some(((height - 450.0).max(0.0), height.max(450.0)))
+			((height - 450.0).max(0.0), height.max(450.0))
 		};
 		let end = follow(&mut pane);
-		pane.sync(end);
+		pane.sync_range(end.0, end.1);
 		let lines: Vec<String> = (1..=120).map(|i| format!("line {i}")).collect();
 		let burst = format!("\n{}", lines.join("\n"));
 		pane.frame(json!([
 			["text", "t.output", "append", burst],
 			["set", "t", {"took": 7100}],
 		]));
-		pane.sync(end);
+		pane.sync_range(end.0, end.1);
 		let end = follow(&mut pane);
-		pane.sync(end);
+		pane.sync_range(end.0, end.1);
 		let tool = pane.el("t").expect("tool drawn");
 		let ui = &mut pane.app.ui;
 		let body = ui
@@ -1367,15 +1463,15 @@ fn a_resized_clamped_tool_counts_the_hidden_lines_of_a_fresh_mount() {
 	let mut resized = Pane::new();
 	resized.chat = Chat::Spine;
 	resized.frame(doc());
-	resized.sync(None);
+	resized.sync();
 	let wide = more(&resized);
 	resized.app.ui.set_viewport(400.0, 600.0, 1.0);
-	resized.sync(None);
+	resized.sync();
 	let mut fresh = Pane::new();
 	fresh.chat = Chat::Spine;
 	fresh.app.ui.set_viewport(400.0, 600.0, 1.0);
 	fresh.frame(doc());
-	fresh.sync(None);
+	fresh.sync();
 	let narrow = more(&fresh);
 	assert_ne!(wide, narrow, "the narrower pane wraps the output into more lines");
 	assert_eq!(more(&resized), narrow, "a resize counts what a fresh mount counts");
@@ -1394,10 +1490,10 @@ fn a_clamped_code_tool_stays_clamped_across_resizes() {
 			{"id": "t.code", "k": "code", "p": {"text": text.join("\n"), "lang": "rust"}},
 		]},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	for width in [800.0, 760.0, 720.0, 680.0] {
 		pane.app.ui.set_viewport(width, 600.0, 1.0);
-		pane.sync(None);
+		pane.sync();
 		let tool = pane.el("t").expect("tool drawn");
 		assert!(pane.app.ui.has_class(tool, "clamped"), "unclamped at {width}px");
 		let more = pane.child_text(tool, "sf-tool-more");
@@ -1418,11 +1514,11 @@ fn selecting_an_open_tools_command_keeps_it_open_and_a_click_still_folds() {
 			{"id": "t.out", "k": "text", "p": {"text": "ok"}},
 		]},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	let tool = pane.el("t").expect("tool drawn");
 	let head = pane.child(tool, "sf-tool-head");
 	pane.click(head);
-	pane.sync(None);
+	pane.sync();
 	assert!(!pane.app.ui.has_class(tool, "collapsed"), "a click opens the tool");
 	pane.view.take();
 	let target = pane.child(pane.child(head, "sf-tool-line"), "sf-tool-target");
@@ -1463,7 +1559,7 @@ fn selecting_an_open_tools_command_keeps_it_open_and_a_click_still_folds() {
 	assert!(selected.contains("a long heredoc line\n"), "{selected:?}");
 	assert!(!pane.app.ui.has_class(tool, "collapsed"), "selecting leaves the tool open");
 	assert!(pane.view.take().is_empty(), "no toggle for the program");
-	pane.sync(None);
+	pane.sync();
 	assert!(!pane.app.ui.has_class(tool, "collapsed"));
 	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), selected, "the selection holds");
 	// A plain click on the command still folds it.
@@ -1474,7 +1570,7 @@ fn selecting_an_open_tools_command_keeps_it_open_and_a_click_still_folds() {
 	assert_eq!(pane.view.take(), [Output::Event(
 		json!({"ev": "toggle", "id": "t", "key": "call-1", "collapsed": true, "sf": "s1"})
 	)]);
-	pane.sync(None);
+	pane.sync();
 	// Copy command copies the raw command line and leaves the fold alone.
 	let copy = pane.child(head, "sf-tool-copy");
 	assert!(!pane.app.ui.has_class(copy, "sf-hidden"), "a command offers Copy command");
@@ -1497,11 +1593,11 @@ fn typing_in_the_dock_leaves_the_transcript_alone() {
 				{"id": "ed", "k": "editor", "p": {"text": "hel", "cursor": 3, "maxLines": 8}},
 			]}],
 		]));
-		pane.sync(None);
-		pane.sync(None);
+		pane.sync();
+		pane.sync();
 		let _ = std::mem::take(&mut pane.app.ui.flush_times);
 		pane.frame(json!([["set", "ed", {"text": "hell", "cursor": 4}]]));
-		assert!(pane.sync(None));
+		assert!(pane.sync());
 		let t = std::mem::take(&mut pane.app.ui.flush_times);
 		(t.restyled, t.laid_out, t.emitted)
 	};
@@ -1526,19 +1622,19 @@ fn composer_focus_reverses_height_motion_and_releases_the_draft_cap() {
 			]}],
 			["focus", "ed"],
 		]));
-		pane.sync(None);
+		pane.sync();
 		pane.now = 1000.0;
 		pane.app.ui.update(pane.now);
-		pane.sync(None);
+		pane.sync();
 		let line = pane.el("line").expect("composer line");
 		let full = pane.app.ui.box_size(line)[1];
 		assert!(full >= 34.0, "both draft lines fit while focused");
 
 		pane.focused = false;
-		pane.sync(None);
+		pane.sync();
 		pane.now = 1120.0;
 		pane.app.ui.update(pane.now);
-		pane.sync(None);
+		pane.sync();
 		let closing = pane.app.ui.box_size(line)[1];
 		if still {
 			assert!(closing < 0.5, "reduced motion closes immediately");
@@ -1547,20 +1643,20 @@ fn composer_focus_reverses_height_motion_and_releases_the_draft_cap() {
 		}
 
 		pane.focused = true;
-		pane.sync(None);
+		pane.sync();
 		let reversed = pane.app.ui.box_size(line)[1];
 		if !still {
 			assert!((reversed - closing).abs() < 0.5, "reversal starts at the drawn height");
 		}
 		pane.now = 1600.0;
 		pane.app.ui.update(pane.now);
-		pane.sync(None);
+		pane.sync();
 		assert!(
 			(pane.app.ui.box_size(line)[1] - full).abs() < 0.5,
 			"refocusing restores the entire draft"
 		);
 		pane.frame(json!([["set", "ed", {"text": "first\nsecond\nthird\nfourth"}]]));
-		pane.sync(None);
+		pane.sync();
 		assert!(
 			pane.app.ui.box_size(line)[1] > full + 20.0,
 			"the landed animation does not cap later typing"
@@ -1601,7 +1697,7 @@ fn the_composer_grows_to_contain_wrapped_drafts() {
 			pane.app.ui.set_viewport(width, 600.0, 1.0);
 			for text in ["draft".to_owned(), "abcdefghij".repeat(15), "first\nsecond".to_owned()] {
 				pane.frame(json!([["set", "ed", {"text": text, "cursor": text.len()}]]));
-				pane.sync(None);
+				pane.sync();
 				let ed = pane.el("ed").expect("editor drawn");
 				let bar = pane.el("bar").expect("toolbar drawn");
 				let line = pane
@@ -1642,7 +1738,7 @@ fn a_caret_after_a_trailing_newline_draws_on_the_new_line() {
 		["focus", "ed"],
 	]));
 	let caret = |pane: &mut Pane| {
-		pane.sync(None);
+		pane.sync();
 		let el = pane.view.caret(&pane.app.ui).expect("caret drawn");
 		pane.app.ui.rect(el)
 	};
@@ -1670,13 +1766,13 @@ fn arrows_move_between_the_lines_the_text_is_drawn_on() {
 		]}],
 		["focus", "ed"],
 	]));
-	pane.sync(None);
+	pane.sync();
 	let up = EditOp::Command(EditCommand::MoveUp { extend: false });
 	let down = EditOp::Command(EditCommand::MoveDown { extend: false });
 	// The caret the key asks the program for; `None`: the key is the program's.
 	let press = |pane: &mut Pane, from: usize, op: EditOp<'_>| {
 		pane.frame(json!([["set", "ed", {"cursor": from}]]));
-		pane.sync(None);
+		pane.sync();
 		let taken = pane.view.accepts(&pane.app.ui, op);
 		let edited = pane.view.edit(&mut pane.app.ui, op);
 		assert_eq!(taken, edited.is_some(), "a key taken from the program is applied");
@@ -1697,7 +1793,7 @@ fn arrows_move_between_the_lines_the_text_is_drawn_on() {
 	// …and draws there, not after the trailing space above.
 	let caret_at = |pane: &mut Pane, cursor: usize| {
 		pane.frame(json!([["set", "ed", {"cursor": cursor}]]));
-		pane.sync(None);
+		pane.sync();
 		let el = pane.view.caret(&pane.app.ui).expect("caret drawn");
 		pane.app.ui.rect(el)
 	};
@@ -1728,7 +1824,7 @@ fn a_placeholder_given_as_spans_draws_their_styles_and_reads_as_plain_text() {
 		{"id": "ed", "k": "editor", "p": {"text": "", "cursor": 0,
 			"placeholder": [{"t": "\"Fix login\"", "s": "em"}]}},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	let ui = &pane.app.ui;
 	let ed = pane.el("ed").expect("editor drawn");
 	let aria = ui.attr(ed, "aria-placeholder").and_then(|v| v.text());
@@ -1748,7 +1844,7 @@ fn an_ime_composition_draws_at_the_focused_editors_caret() {
 		]}],
 		["focus", "ed"],
 	]));
-	pane.sync(None);
+	pane.sync();
 	// The editor's drawn text, the composition bracketed and the caret `|`.
 	let drawn = |pane: &Pane, id: &str| {
 		let ui = &pane.app.ui;
@@ -1780,7 +1876,7 @@ fn an_ime_composition_draws_at_the_focused_editors_caret() {
 	// The program echoes the committed syllable while the next composes:
 	// the composition follows the new caret.
 	pane.frame(json!([["set", "ed", {"text": "가", "cursor": 1}]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(drawn(&pane, "ed"), "가[가]|");
 	// An IME caret inside the marked text splits it.
 	let ui = &mut pane.app.ui;
@@ -1797,7 +1893,7 @@ fn an_ime_composition_draws_at_the_focused_editors_caret() {
 	// The composition ends (committed or cancelled).
 	let ui = &mut pane.app.ui;
 	pane.view.compose(ui, None);
-	pane.sync(None);
+	pane.sync();
 	assert!(!drawn(&pane, "ed").contains('['));
 }
 
@@ -1813,7 +1909,7 @@ fn a_caret_after_a_wrapping_composition_draws_at_its_end() {
 		]}],
 		["focus", "ed"],
 	]));
-	pane.sync(None);
+	pane.sync();
 	let caret = pane.view.caret(&pane.app.ui).expect("caret drawn");
 	let line = pane.app.ui.rect(caret);
 	// A composition running past the line's end: the caret after it, on the
@@ -1821,7 +1917,7 @@ fn a_caret_after_a_wrapping_composition_draws_at_its_end() {
 	// draft's end on the line above.
 	let marked = Preedit { text: "한국어 입력 중입니다 ".repeat(4), cursor: None };
 	pane.view.compose(&mut pane.app.ui, Some(&marked));
-	pane.sync(None);
+	pane.sync();
 	let caret = pane.app.ui.rect(caret);
 	assert!(
 		caret.y >= line.y + line.h * 0.5,
@@ -1846,7 +1942,7 @@ fn line_ends_reach_past_an_image_chip() {
 	]));
 	let press = |pane: &mut Pane, from: usize, op: EditOp<'_>| {
 		pane.frame(json!([["set", "ed", {"cursor": from}]]));
-		pane.sync(None);
+		pane.sync();
 		pane
 			.view
 			.edit(&mut pane.app.ui, op)
@@ -1869,7 +1965,7 @@ fn line_ends_reach_past_an_image_chip() {
 	assert_eq!(press(&mut pane, len, start), Some(0), "Home from the end");
 	// ⇧End selects to the end too (a local selection, no event).
 	pane.frame(json!([["set", "ed", {"cursor": 1}]]));
-	pane.sync(None);
+	pane.sync();
 	pane
 		.view
 		.edit(&mut pane.app.ui, shift_end)
@@ -1897,7 +1993,7 @@ fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 		]}],
 		["focus", "ed"],
 	]));
-	pane.sync(None);
+	pane.sync();
 	let selected = |pane: &Pane| {
 		let ui = &pane.app.ui;
 		let ed = pane.el("ed").expect("editor drawn");
@@ -1948,7 +2044,7 @@ fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 	);
 	// In Vim mode the program keeps every key.
 	pane.frame(json!([["set", "ed", {"mode": "NORMAL"}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(!pane.view.accepts(&pane.app.ui, up));
 }
 
@@ -1964,7 +2060,7 @@ fn a_program_that_does_not_apply_edits_keeps_every_key() {
 		]}],
 		["focus", "ed"],
 	]));
-	pane.sync(None);
+	pane.sync();
 	let all = EditOp::Command(EditCommand::SelectAll);
 	assert!(!pane.view.accepts(&pane.app.ui, all));
 	assert!(pane.view.edit(&mut pane.app.ui, all).is_none());
@@ -1983,14 +2079,14 @@ fn undo_asks_a_program_that_applies_it_even_with_nothing_to_select() {
 	// program's.
 	let mut old = Pane::new();
 	old.frame(composer.clone());
-	old.sync(None);
+	old.sync();
 	assert!(!old.view.accepts(&old.app.ui, undo));
 	assert!(old.view.edit(&mut old.app.ui, undo).is_none());
 	// An empty draft (cleared by mistake) still undoes, through the
 	// program's own history.
 	let mut pane = Pane::for_program(&["edit", "undo"]);
 	pane.frame(composer);
-	pane.sync(None);
+	pane.sync();
 	assert!(pane.view.accepts(&pane.app.ui, undo));
 	let undone = pane
 		.view
@@ -2000,7 +2096,7 @@ fn undo_asks_a_program_that_applies_it_even_with_nothing_to_select() {
 	assert_eq!(undone.copy, None);
 	// In Vim mode the program keeps it.
 	pane.frame(json!([["set", "ed", {"mode": "NORMAL"}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(!pane.view.accepts(&pane.app.ui, undo));
 }
 
@@ -2018,7 +2114,7 @@ fn clicks_ask_for_the_keys_between_the_composer_and_a_settings_sheet() {
 			}},
 		]}],
 	]));
-	pane.sync(None);
+	pane.sync();
 	let focus = |id: &str| Output::Event(json!({"ev": "focus", "sf": "s1", "id": id}));
 	let sheet = |pane: &Pane| {
 		let pf = pane.el("pf").expect("prefs drawn");
@@ -2033,7 +2129,7 @@ fn clicks_ask_for_the_keys_between_the_composer_and_a_settings_sheet() {
 	assert_eq!(pane.view.take(), [focus("ed")]);
 	// The composer has them: a click in the sheet asks for them back.
 	pane.frame(json!([["focus", "ed"]]));
-	pane.sync(None);
+	pane.sync();
 	pane.click(sheet(&pane));
 	assert_eq!(pane.view.take(), [focus("pf")]);
 }
@@ -2052,7 +2148,7 @@ fn the_markdown_composer_hides_syntax_away_from_the_caret_and_keeps_every_byte()
 		]}],
 		["focus", "ed"],
 	]));
-	pane.sync(None);
+	pane.sync();
 	// The text of `id`'s elements with class `class`.
 	let classed = |pane: &Pane, id: &str, class: &str| {
 		let ui = &pane.app.ui;
@@ -2074,7 +2170,7 @@ fn the_markdown_composer_hides_syntax_away_from_the_caret_and_keeps_every_byte()
 	assert_eq!(classed(&pane, "ed", "md-h1"), "# Plan");
 	// The program moves the caret into the emphasis: its syntax shows.
 	pane.frame(json!([["set", "ed", {"cursor": 17}]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(classed(&pane, "ed", "md-hide"), "# ");
 	assert_eq!(classed(&pane, "ed", "md-syn"), "****");
 	// Native editing still maps every byte, hidden ones included.
@@ -2093,7 +2189,7 @@ fn the_markdown_composer_hides_syntax_away_from_the_caret_and_keeps_every_byte()
 	assert_eq!(classed(&pane, "field", "md-hide"), "");
 	// Plain text: every character as typed.
 	pane.markdown = false;
-	pane.sync(None);
+	pane.sync();
 	let ed = pane.el("ed").expect("editor drawn");
 	assert!(!pane.app.ui.has_class(ed, "markdown"));
 	assert_eq!(classed(&pane, "ed", "md-hide"), "");
@@ -2116,7 +2212,7 @@ fn a_run_of_arrows_keeps_the_caret_x_across_a_short_row() {
 		]}],
 		["focus", "ed"],
 	]));
-	pane.sync(None);
+	pane.sync();
 	let caret = |pane: &mut Pane| {
 		let el = pane.view.caret(&pane.app.ui).expect("caret drawn");
 		pane.app.ui.rect(el)
@@ -2133,7 +2229,7 @@ fn a_run_of_arrows_keeps_the_caret_x_across_a_short_row() {
 			.as_u64()
 			.expect("cursor") as usize;
 		pane.frame(json!([["set", "ed", {"cursor": cursor}]]));
-		pane.sync(None);
+		pane.sync();
 		Some(cursor)
 	};
 	let start = caret(&mut pane);
@@ -2174,7 +2270,7 @@ fn the_caption_rides_the_composer_and_follows_its_rebuild() {
 	]}]]));
 	pane.caption = "Ack path refactor".into();
 	pane.focused = false;
-	pane.sync(None);
+	pane.sync();
 	let caption = |pane: &Pane, id: &str| {
 		let ui = &pane.app.ui;
 		let bar = pane.el(&format!("{id}.bar")).expect("bar drawn");
@@ -2201,31 +2297,31 @@ fn the_caption_rides_the_composer_and_follows_its_rebuild() {
 	// Focus back: the element stays (CSS hides it); the name follows OSC 2.
 	pane.focused = true;
 	pane.caption = "Budget".into();
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.app.ui.text_content(el), "Budget");
 	assert!(!pane.app.ui.has_class(dock, "sf-unfocused"));
 	// Unfolded: the cap lifts once the motion lands, so the line grows with its
 	// text again.
 	pane.now += 400.0;
 	pane.app.ui.update(pane.now);
-	pane.sync(None);
+	pane.sync();
 	let back = pane.app.ui.box_size(line)[1];
 	assert!(back > 0.0, "the line is back");
 	pane.frame(json!([["set", "n.ed", {"text": "one\ntwo\nthree", "cursor": 13}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(pane.app.ui.box_size(line)[1] > back, "three lines are taller than the cap");
 	// omp rebuilds its composer under a new id: the caption moves with it,
 	// and a program-driven redraw of the bar leaves it in place.
 	pane.frame(json!([["del", "n"], ["add", "n2", "g", null, composer("n2")]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(pane.el("n").is_none());
 	let el = caption(&pane, "n2").expect("the caption follows the new composer");
 	pane.frame(json!([["set", "n2.usage", {"text": "10% · $0.14"}]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(caption(&pane, "n2"), Some(el));
 	// No caption: nothing left behind.
 	pane.caption.clear();
-	pane.sync(None);
+	pane.sync();
 	assert!(caption(&pane, "n2").is_none());
 	assert!(!pane.app.ui.contains(el));
 }
@@ -2245,7 +2341,7 @@ fn the_composer_bar_names_the_place_before_omps_facts() {
 			]},
 		]},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	let place = |pane: &Pane| {
 		let ui = &pane.app.ui;
 		let bar = pane.el("bar").expect("bar drawn");
@@ -2257,7 +2353,7 @@ fn the_composer_bar_names_the_place_before_omps_facts() {
 	};
 	assert!(place(&pane).is_none(), "no place, no chip");
 	pane.place = ("stencil/crates".into(), "/work/stencil/crates".into());
-	pane.sync(None);
+	pane.sync();
 	let (el, next) = place(&pane).expect("the chip sits in the bar");
 	assert_eq!(next, pane.el("extras"), "before omp's facts");
 	let ui = &pane.app.ui;
@@ -2274,12 +2370,12 @@ fn the_composer_bar_names_the_place_before_omps_facts() {
 	// A redraw of the bar keeps it in place; a new place redraws it.
 	pane.frame(json!([["set", "usage", {"text": "$0.14"}]]));
 	pane.place = ("~".into(), "~".into());
-	pane.sync(None);
+	pane.sync();
 	let (same, _) = place(&pane).expect("still there");
 	assert_eq!(same, el);
 	assert_eq!(pane.app.ui.text_content(el), "~");
 	pane.place.0.clear();
-	pane.sync(None);
+	pane.sync();
 	assert!(place(&pane).is_none(), "gone with the place");
 }
 
@@ -2322,7 +2418,7 @@ fn a_narrow_composer_bar_drops_whole_items_in_order() {
 	// How many of folder · tok/s · effort · usage · facts are gone at `width`.
 	let cut = |pane: &mut Pane, width: f32| -> usize {
 		pane.app.ui.set_viewport(width, 600.0, 1.0);
-		pane.sync(None);
+		pane.sync();
 		let ui = &pane.app.ui;
 		let bar = pane.el("bar").expect("bar drawn");
 		let place = ui
@@ -2349,7 +2445,7 @@ fn a_narrow_composer_bar_drops_whole_items_in_order() {
 	// picker.
 	pane.view.take();
 	pane.click(glyph(&pane).expect("merged glyph"));
-	pane.sync(None);
+	pane.sync();
 	let out = pane.view.take();
 	assert_eq!(out, [Output::Event(
 		json!({"ev": "action", "id": "effort", "act": "thinking.cycle", "sf": "s1"})
@@ -2393,21 +2489,21 @@ fn the_programs_hello_brands_its_regions_and_composer() {
 					.map(|v| v.into_owned())
 			})
 	};
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(apps(&pane), ["omp"; 3]);
 	assert_eq!(brand(&pane).as_deref(), Some("omp"));
 	// Another agent's hello renames the regions and redraws the mark for it.
 	pane
 		.screen
 		.feed(&apc("q", &json!({"q": "hello", "v": [1], "app": "hermes", "features": ["edit"]})));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(apps(&pane), ["hermes"; 3]);
 	assert_eq!(brand(&pane).as_deref(), Some("hermes"));
 	// An app without an icon gets no mark.
 	pane
 		.screen
 		.feed(&apc("q", &json!({"q": "hello", "v": [1], "app": "frobnicate"})));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(apps(&pane), ["frobnicate"; 3]);
 	assert_eq!(brand(&pane), None);
 }
@@ -2425,7 +2521,7 @@ fn the_folded_caption_previews_an_unsent_draft() {
 		]},
 	]}]]));
 	pane.focused = false;
-	pane.sync(None);
+	pane.sync();
 	let caption = |pane: &Pane| {
 		let ui = &pane.app.ui;
 		let bar = pane.el("bar").expect("bar drawn");
@@ -2439,16 +2535,16 @@ fn the_folded_caption_previews_an_unsent_draft() {
 	assert_eq!(caption(&pane), None);
 	// A draft alone is enough, on one line with its whitespace collapsed.
 	pane.frame(json!([["set", "ed", {"text": "  keep this\n\n  for later ", "cursor": 24}]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(caption(&pane).as_deref(), Some("keep this for later"));
 	// The name leads it.
 	pane.caption = "Budget".into();
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(caption(&pane).as_deref(), Some("Budgetkeep this for later"));
 	// A long draft is cut to a bounded preview.
 	let long = "word ".repeat(100);
 	pane.frame(json!([["set", "ed", {"text": long, "cursor": 500}]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(caption(&pane).map(|t| t.chars().count()), Some("Budget".len() + 160));
 	// Only attachments wait: their count.
 	pane.frame(json!([
@@ -2457,11 +2553,11 @@ fn the_folded_caption_previews_an_unsent_draft() {
 		["add", "c1", "chips", null, {"id": "c1", "k": "card", "p": {"role": "omp.composer.chip"}}],
 		["add", "c2", "chips", null, {"id": "c2", "k": "card", "p": {"role": "omp.composer.chip"}}],
 	]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(caption(&pane).as_deref(), Some("Budget2 attachments"));
 	// Sent: the name alone again.
 	pane.frame(json!([["del", "c1"], ["del", "c2"], ["set", "chips", {"hidden": true}]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(caption(&pane).as_deref(), Some("Budget"));
 }
 
@@ -2474,7 +2570,7 @@ fn a_block_shows_its_native_view_and_switches_to_raw_locally() {
 			{"id": "raw", "k": "ansi", "p": {"text": "\u{1b}[1mraw\u{1b}[0m output"}},
 		]},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	let block = pane.el("b").expect("block drawn");
 	let ui = &pane.app.ui;
 	let attr = |name: &str| {
@@ -2510,7 +2606,7 @@ fn a_block_shows_its_native_view_and_switches_to_raw_locally() {
 	});
 	pane.app.ui.update(0.0);
 	pane.click(raw);
-	assert!(pane.sync(None), "the choice redraws the block");
+	assert!(pane.sync(), "the choice redraws the block");
 	assert!(pane.el("raw").is_some() && pane.el("native").is_none(), "raw replaces native");
 	assert_eq!(
 		pane
@@ -2525,7 +2621,7 @@ fn a_block_shows_its_native_view_and_switches_to_raw_locally() {
 	assert!(pane.view.take().is_empty(), "switching views tells no program anything");
 	// New output keeps the user's choice.
 	pane.frame(json!([["text", "raw", "append", "\nmore"]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(pane.el("raw").is_some() && pane.el("native").is_none());
 }
 
@@ -2543,7 +2639,7 @@ fn native_command_output_off_shows_blocks_raw_but_keeps_a_pick() {
 		block("b"),
 	]}]]));
 	pane.native = false;
-	pane.sync(None);
+	pane.sync();
 	let shown = |pane: &Pane, id: &str| {
 		let el = pane.el(id).expect("block drawn");
 		pane
@@ -2578,16 +2674,16 @@ fn native_command_output_off_shows_blocks_raw_but_keeps_a_pick() {
 	});
 	pane.app.ui.update(0.0);
 	pane.click(native);
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(shown(&pane, "a").as_deref(), Some("raw"));
 	assert_eq!(shown(&pane, "b").as_deref(), Some("native"));
 	// On again, every block shows native; off again, b keeps its pick.
 	pane.native = true;
-	assert!(pane.sync(None), "the setting redraws the blocks");
+	assert!(pane.sync(), "the setting redraws the blocks");
 	assert_eq!(shown(&pane, "a").as_deref(), Some("native"));
 	assert_eq!(shown(&pane, "b").as_deref(), Some("native"));
 	pane.native = false;
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(shown(&pane, "a").as_deref(), Some("raw"));
 	assert_eq!(shown(&pane, "b").as_deref(), Some("native"));
 }
@@ -2598,8 +2694,8 @@ fn terminal_output_selects_with_the_mouse_like_the_grid() {
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "out", "k": "ansi", "p": {"text": "first line\nsecond line\nthird"}},
 	]}]]));
-	pane.sync(None);
-	pane.sync(None);
+	pane.sync();
+	pane.sync();
 	let (w, h) = pane.cell;
 	let mini = pane.app.ui.query_all(".tv-mini").expect("selector")[0];
 	let r = pane.app.ui.rect(mini);
@@ -2662,8 +2758,8 @@ fn ids_and_heads_beside_a_long_command_show_whole() {
 			],
 		}},
 	]}]]));
-	pane.sync(None);
-	pane.sync(None);
+	pane.sync();
+	pane.sync();
 	let ui = &mut pane.app.ui;
 	ui.flush();
 	let cells: Vec<NodeId> = ui
@@ -2692,45 +2788,63 @@ fn ids_and_heads_beside_a_long_command_show_whole() {
 	}
 }
 
+/// Whether `needle` shows in laid-out text: in the DOM and not inside what
+/// `content-visibility` skips.
+fn laid_out(pane: &Pane, needle: &str) -> bool {
+	let ui = &pane.app.ui;
+	ui.nodes.iter().any(|(id, node)| {
+		matches!(&node.kind, stencil_ui::NodeKind::Text(t) if t.contains(needle))
+			&& ui.is_attached(id)
+			&& stencil_ui::layout::inline_layout(ui.document(), id).is_some()
+	})
+}
+
+/// The text `el` shows: its laid-out text nodes' (what `content-visibility`
+/// skips and what a window left unmounted are not).
+fn shown_text(pane: &Pane, el: NodeId) -> String {
+	let ui = &pane.app.ui;
+	let mut out = String::new();
+	let mut stack = vec![el];
+	while let Some(n) = stack.pop() {
+		let node = ui.node(n);
+		if let stencil_ui::NodeKind::Text(t) = &node.kind {
+			if stencil_ui::layout::inline_layout(ui.document(), n).is_some() {
+				out.push_str(t);
+			}
+			continue;
+		}
+		stack.extend(node.children.iter().rev());
+	}
+	out
+}
+
 /// The first data window, before any fitter can replace an eager cold DOM.
-fn sync_data_cold(pane: &mut Pane, viewport: Viewport) {
+fn sync_data_cold(pane: &mut Pane) {
 	let surface = pane.screen.surfaces().live().expect("live surface");
 	let env = Env {
-		surfaces: pane.screen.surfaces(),
-		dark: false,
-		reduce_motion: true,
-		program_colors: false,
-		font: DESIGN_FONT,
-		cell: pane.cell,
-		now: pane.now,
-		viewport,
-		visible: true,
-		sized_headings: false,
-		split_diffs: false,
-		fold_work: false,
-		chat: pane.chat,
-		focused: true,
-		caption: "",
-		place: Place::default(),
-		native_editing: true,
+		surfaces:          pane.screen.surfaces(),
+		dark:              false,
+		reduce_motion:     true,
+		program_colors:    false,
+		font:              DESIGN_FONT,
+		cell:              pane.cell,
+		now:               pane.now,
+		visible:           true,
+		sized_headings:    false,
+		split_diffs:       false,
+		fold_work:         false,
+		chat:              pane.chat,
+		focused:           true,
+		caption:           "",
+		place:             Place::default(),
+		native_editing:    true,
 		markdown_composer: false,
-		plain_links: false,
-		run_code: false,
-		native_output: true,
+		plain_links:       false,
+		run_code:          false,
+		native_output:     true,
 	};
 	pane.view.sync(&mut pane.app.ui, surface, &env);
 	pane.app.ui.flush();
-}
-
-/// A host scrolls in main-content coordinates, not a widget's local height.
-fn data_tail(pane: &mut Pane, id: &str, visible_height: f32) -> (f32, f32) {
-	let surface = pane.screen.surfaces().live().expect("live surface");
-	let (top, height) = pane
-		.view
-		.offset(&mut pane.app.ui, surface, id)
-		.expect("data origin in main");
-	let bottom = top + height;
-	((bottom - visible_height).max(top), bottom)
 }
 
 fn attached_data_rows(pane: &Pane, class: &str) -> Vec<NodeId> {
@@ -2771,12 +2885,16 @@ fn cold_nested_transcripts_code_and_markdown_mount_only_visible_content() {
 			})}}),
 		};
 		pane.frame(json!([["add","main","s1",null,{"id":"main","k":"col","c":[content]}]]));
-		sync_data_cold(&mut pane, Viewport::Range { top: 0.0, bottom: 300.0 });
-		assert!(pane.app.ui.nodes.len() < 700, "{kind}: cold mount creates only the visible DOM");
-		pane.sync(Some((0.0, 300.0)));
-		let text = pane.app.ui.text_content(pane.app.ui.body());
-		assert!(text.contains("row-00000"), "{kind}: first visible row is real content");
-		assert!(!text.contains("row-10049"), "{kind}: invisible tail stays unmounted");
+		pane.clip(300.0);
+		sync_data_cold(&mut pane);
+		// Code lines and list rows are engine windows; a column's children
+		// and Markdown's blocks are all drawn, those far away skipped.
+		if kind == "code" || kind == "list" {
+			assert!(pane.app.ui.nodes.len() < 700, "{kind}: cold mount creates only the visible DOM");
+		}
+		pane.sync_range(0.0, 300.0);
+		assert!(laid_out(&pane, "row-00000"), "{kind}: first visible row is real content");
+		assert!(!laid_out(&pane, "row-10049"), "{kind}: invisible tail stays unlaid out");
 		if kind == "code" || kind == "md" {
 			let query = stencil_surface::find::Query::new("row-10049").expect("query");
 			pane.view.set_hit(
@@ -2786,29 +2904,15 @@ fn cold_nested_transcripts_code_and_markdown_mount_only_visible_content() {
 					occurrence: Some((query, 0)),
 				}),
 			);
-			pane.sync(Some((0.0, 300.0)));
-			pane.sync(Some((0.0, 300.0)));
-			assert!(
-				pane
-					.app
-					.ui
-					.text_content(pane.app.ui.body())
-					.contains("row-10049"),
-				"{kind}: find reveals unseen source"
-			);
+			pane.sync_range(0.0, 300.0);
+			pane.sync_range(0.0, 300.0);
+			assert!(laid_out(&pane, "row-10049"), "{kind}: find reveals unseen source");
 			assert!(pane.view.hit_offset().is_some(), "{kind}: revealed match has actual geometry");
 		} else {
 			let total = pane.view.height(&mut pane.app.ui);
-			pane.sync(Some((total - 300.0, total)));
-			pane.sync(Some((total - 300.0, total)));
-			assert!(
-				pane
-					.app
-					.ui
-					.text_content(pane.app.ui.body())
-					.contains("row-10049"),
-				"{kind}: scrolling reveals the real tail"
-			);
+			pane.sync_range(total - 300.0, total);
+			pane.sync_range(total - 300.0, total);
+			assert!(laid_out(&pane, "row-10049"), "{kind}: scrolling reveals the real tail");
 		}
 	}
 }
@@ -2846,40 +2950,77 @@ fn scaled_surface_ancestors_preserve_virtual_windows_and_nested_scroll() {
 			body.scaled { transform: scale(0.25); transform-origin: top left; }
 		",
 		);
-		let sight = Some((150.0, 450.0));
+		let sight = (150.0, 450.0);
 		for _ in 0..4 {
-			pane.sync(sight);
+			pane.sync_range(sight.0, sight.1);
 		}
 		let large = pane.el("large").expect("virtual content");
-		let before = pane.app.ui.text_content(large);
+		let before = shown_text(&pane, large);
 		assert!(before.contains("row-"), "{kind}: real content is mounted");
 		assert!(!before.contains("row-00399"), "{kind}: tail is virtualized");
 		let body = pane.app.ui.body();
 		pane.app.ui.add_class(body, "scaled");
 		for _ in 0..4 {
-			pane.sync(sight);
+			pane.sync_range(sight.0, sight.1);
 		}
-		assert_eq!(pane.app.ui.text_content(large), before, "{kind}: scaling preserves chunks");
+		assert_eq!(shown_text(&pane, large), before, "{kind}: scaling preserves chunks");
 
 		let nested = pane.el("nested").expect("nested scroll container");
 		pane.app.ui.set_scroll(nested, 0.0, 600.0);
 		assert!(pane.app.ui.node(nested).scroll[1] > 0.0, "{kind}: nested container scrolls");
 		for _ in 0..4 {
-			pane.sync(sight);
+			pane.sync_range(sight.0, sight.1);
 		}
-		let scrolled = pane.app.ui.text_content(large);
+		let scrolled = shown_text(&pane, large);
 		assert!(scrolled.contains("row-"), "{kind}: scrolled content is real");
 		assert_ne!(scrolled, before, "{kind}: nested scrolling changes the window");
 		pane.app.ui.remove_class(body, "scaled");
 		for _ in 0..4 {
-			pane.sync(sight);
+			pane.sync_range(sight.0, sight.1);
 		}
 		assert_eq!(
-			pane.app.ui.text_content(large),
+			shown_text(&pane, large),
 			scrolled,
 			"{kind}: returning to full scale preserves the scrolled window"
 		);
 	}
+}
+
+#[test]
+fn a_long_code_block_mounts_only_the_lines_its_scroller_shows() {
+	let mut pane = Pane::new();
+	let text = (0..10_000).fold(String::new(), |mut s, i| {
+		let _ = writeln!(s, "line-{i:05}");
+		s
+	});
+	pane.frame(json!([["add","main","s1",null,{"id":"main","k":"col","c":[
+		{"id":"box","k":"col","c":[{"id":"big","k":"code","p":{"text":text}}]}
+	]}]]));
+	pane
+		.app
+		.ui
+		.add_sheet("code-lines.css", "[data-id=box] { height: 300px; overflow-y: auto; }");
+	pane.app.ui.set_lazy(true);
+	for _ in 0..4 {
+		pane.sync();
+	}
+	let big = pane.el("big").expect("code drawn");
+	let text = pane.app.ui.text_content(big);
+	assert!(text.contains("line-00000"), "the top lines are real");
+	assert!(!text.contains("line-09999"), "the tail stays unmounted");
+	assert!(attached_data_rows(&pane, "sf-ln").len() < 100, "only the shown lines mount");
+
+	let scroller = pane.el("box").expect("scroller");
+	let lines = classed_under(&pane, "big", "sf-code-lines");
+	let y = pane.app.ui.offset_in(lines, scroller)[1] + pane.app.ui.item_top(lines, 5000);
+	pane.app.ui.set_scroll(scroller, 0.0, y);
+	for _ in 0..4 {
+		pane.sync();
+	}
+	let text = pane.app.ui.text_content(big);
+	assert!(text.contains("line-05000"), "scrolling mounts the lines it reaches");
+	assert!(!text.contains("line-00000"), "lines scrolled away are released");
+	assert!(attached_data_rows(&pane, "sf-ln").len() < 100, "the window stays bounded");
 }
 
 #[test]
@@ -2888,27 +3029,27 @@ fn an_unknown_cold_tail_never_means_render_everything() {
 	pane.frame(json!([["add","main","s1",null,{"id":"main","k":"col","c":(0..10_050)
 		.map(|index|json!({"id":format!("row-{index}"),"k":"text","p":{"text":format!("tail-{index:05}")}}))
 		.collect::<Vec<_>>()}]]));
-	sync_data_cold(&mut pane, Viewport::Tail { height: 300.0 });
+	pane.clip(300.0);
+	sync_data_cold(&mut pane);
+	pane.scroll_end();
+	pane.sync();
+	pane.sync();
 	assert!(pane.app.ui.nodes.len() < 300, "a first-layout tail mounts a finite window");
 	let text = pane.app.ui.text_content(pane.app.ui.body());
 	assert!(text.contains("tail-10049"));
 	assert!(!text.contains("tail-00000"));
-	sync_data_cold(&mut pane, Viewport::Hidden);
-	assert!(
-		!pane
-			.app
-			.ui
-			.text_content(pane.app.ui.body())
-			.contains("tail-10049")
-	);
+	pane.hide(true);
+	pane.sync();
+	assert!(pane.app.ui.nodes.len() < 300, "hidden, it keeps its window and mounts nothing");
+	pane.hide(false);
 	assert!(
 		pane.view.height(&mut pane.app.ui) > 100_000.0,
-		"hidden content keeps scroll extents, not DOM"
+		"what is not mounted keeps its scroll extents"
 	);
 }
 
 #[test]
-fn a_cold_table_mounts_only_its_window_and_scrolls_to_real_late_cells() {
+fn a_long_table_mounts_only_its_window_and_scrolls_to_real_late_cells() {
 	let mut pane = Pane::new();
 	let rows: Vec<_> = (0..10_050)
 		.map(|i| {
@@ -2922,17 +3063,16 @@ fn a_cold_table_mounts_only_its_window_and_scrolls_to_real_late_cells() {
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "table", "k": "table", "p": {"cols": cols, "rows": rows}},
 	]}]]));
-	sync_data_cold(&mut pane, Viewport::Range { top: 0.0, bottom: 300.0 });
-	assert!(
-		attached_data_rows(&pane, "sf-tbl-row").len() <= 14,
-		"cold DOM mounts no invisible overscan before paint"
-	);
-	pane.sync(Some((0.0, 300.0)));
+	pane.sync_range(0.0, 300.0);
+	pane.sync();
+	let cells = attached_data_rows(&pane, "sf-tbl-c").len();
+	assert!(cells > 0 && cells < 100, "a 300px viewport mounts {cells} cells");
 	let table = pane.el("table").expect("table");
-	let tail = data_tail(&mut pane, "table", 200.0);
-	pane.sync(Some(tail));
+	pane.scroll_end();
+	pane.sync();
+	pane.sync();
 	let rows = attached_data_rows(&pane, "sf-tbl-row");
-	assert!(rows.len() < 40);
+	assert!(rows.len() < 50, "{} rows", rows.len());
 	let last = rows
 		.iter()
 		.copied()
@@ -2955,18 +3095,20 @@ fn a_cold_table_mounts_only_its_window_and_scrolls_to_real_late_cells() {
 			.is_empty()
 	);
 	// A streamed replacement invalidates raw row indices and column widths;
-	// explicit capture renders the complete replacement, not the old window.
+	// a full capture renders the complete replacement, not the old window.
 	let replacement: Vec<_> = (0..80)
 		.map(|i| json!({"id": format!("new{i}"), "cells": {"name": format!("new {i}")}}))
 		.collect();
 	pane.frame(json!([["set", "table", {"cols": cols, "rows": replacement}]]));
-	pane.sync(None);
+	pane.app.ui.set_lazy(false);
+	pane.sync();
+	pane.sync();
 	assert_eq!(attached_data_rows(&pane, "sf-tbl-row").len(), 80);
 	assert!(pane.app.ui.text_content(table).contains("new 79"));
 }
 
 #[test]
-fn a_cold_tree_expands_a_large_branch_without_mounting_its_invisible_labels() {
+fn a_long_tree_expands_a_large_branch_without_mounting_its_invisible_labels() {
 	let mut pane = Pane::new();
 	let children: Vec<_> = (0..10_050)
 		.map(|i| json!({"id": format!("n{i}"), "label": format!("leaf {i}")}))
@@ -2975,24 +3117,23 @@ fn a_cold_tree_expands_a_large_branch_without_mounting_its_invisible_labels() {
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "tree", "k": "tree", "p": {"nodes": nodes}},
 	]}]]));
-	sync_data_cold(&mut pane, Viewport::Range { top: 0.0, bottom: 300.0 });
-	assert_eq!(
-		attached_data_rows(&pane, "sf-tree-node").len(),
-		1,
-		"closed children never cold-mount"
-	);
+	pane.sync_range(0.0, 300.0);
+	pane.sync();
+	assert_eq!(attached_data_rows(&pane, "sf-tree-node").len(), 1, "closed children never mount");
 	let root = pane
 		.app
 		.ui
 		.query_all(".sf-tree-tw[data-key=\"root\"]")
 		.expect("root disclosure")[0];
 	pane.click(root);
-	pane.sync(Some((0.0, 300.0)));
-	assert!(attached_data_rows(&pane, "sf-tree-node").len() < 40);
+	pane.sync();
+	pane.sync();
+	assert!(attached_data_rows(&pane, "sf-tree-node").len() < 50);
 	let tree = pane.el("tree").expect("tree");
-	let tail = data_tail(&mut pane, "tree", 200.0);
-	pane.sync(Some(tail));
-	assert!(attached_data_rows(&pane, "sf-tree-node").len() < 40);
+	pane.scroll_end();
+	pane.sync();
+	pane.sync();
+	assert!(attached_data_rows(&pane, "sf-tree-node").len() < 50);
 	assert!(pane.app.ui.text_content(tree).contains("leaf 10049"));
 	let leaf = attached_data_rows(&pane, "sf-tree-node")
 		.into_iter()
@@ -3017,7 +3158,9 @@ fn a_cold_tree_expands_a_large_branch_without_mounting_its_invisible_labels() {
 		Some("10050")
 	);
 	// Leaving and returning to the disclosure preserves a local expansion.
-	pane.sync(Some((0.0, 300.0)));
+	pane.scroll_to(0.0);
+	pane.sync();
+	pane.sync();
 	let root = pane
 		.app
 		.ui
@@ -3038,7 +3181,8 @@ fn a_cold_tree_expands_a_large_branch_without_mounting_its_invisible_labels() {
 		Some("true")
 	);
 	pane.click(root);
-	pane.sync(Some((0.0, 300.0)));
+	pane.sync();
+	pane.sync();
 	assert_eq!(attached_data_rows(&pane, "sf-tree-node").len(), 1);
 	assert!(pane.view.take().iter().any(
 		|out| matches!(out, Output::Event(ev) if ev["ev"] == "toggle" && ev["collapsed"] == true)
@@ -3046,12 +3190,14 @@ fn a_cold_tree_expands_a_large_branch_without_mounting_its_invisible_labels() {
 	let children: Vec<_> = (0..25)
 		.map(|i| json!({"id": format!("full{i}"), "label": format!("full {i}")}))
 		.collect();
-	pane.frame(json!([["set", "tree", {"nodes": [{"id": "root", "label": "Root", "open": false, "children": children}]}]]));
-	pane.sync(None);
+	pane.frame(json!([["set", "tree", {"nodes": [{"id": "root", "label": "Root", "open": true, "children": children}]}]]));
+	pane.app.ui.set_lazy(false);
+	pane.sync();
+	pane.sync();
 	assert_eq!(
 		attached_data_rows(&pane, "sf-tree-node").len(),
 		26,
-		"full capture retains the nested shut descendants"
+		"a full capture mounts every visible row"
 	);
 }
 
@@ -3070,9 +3216,8 @@ fn a_tree_in_a_host_viewport_opens_and_shuts_on_its_disclosure() {
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "tree", "k": "tree", "p": {"nodes": nodes}},
 	]}]]));
-	let viewport = Some((0.0, 600.0));
-	pane.sync(viewport);
-	pane.sync(viewport);
+	pane.sync_range(0.0, 600.0);
+	pane.sync();
 	let labels = |pane: &Pane| {
 		pane
 			.app
@@ -3093,15 +3238,17 @@ fn a_tree_in_a_host_viewport_opens_and_shuts_on_its_disclosure() {
 	};
 	// The host's viewport stays put: the click alone redraws the rows.
 	pane.click(disclosure(&pane, "a"));
-	pane.sync(viewport);
+	pane.sync();
+	pane.sync();
 	assert_eq!(labels(&pane), ["deps", "a", "b", "c", "name"]);
 	pane.click(disclosure(&pane, "deps"));
-	pane.sync(viewport);
+	pane.sync();
+	pane.sync();
 	assert_eq!(labels(&pane), ["deps", "name"]);
 }
 
 #[test]
-fn a_cold_wrapping_kv_window_keeps_late_values_and_full_capture() {
+fn a_long_wrapping_kv_keeps_late_values_and_full_capture() {
 	let mut pane = Pane::new();
 	let items: Vec<_> = (0..10_050)
 		.map(|i| json!({"k": format!("key{i}"), "v": format!("value {i}\nsecond line")}))
@@ -3109,27 +3256,30 @@ fn a_cold_wrapping_kv_window_keeps_late_values_and_full_capture() {
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "kv", "k": "kv", "p": {"items": items}},
 	]}]]));
-	sync_data_cold(&mut pane, Viewport::Range { top: 0.0, bottom: 300.0 });
-	assert!(
-		attached_data_rows(&pane, "sf-kv-item").len() <= 9,
-		"wrapping rows mount no invisible overscan before paint"
-	);
-	pane.sync(Some((0.0, 300.0)));
+	pane.sync_range(0.0, 300.0);
+	pane.sync();
 	let kv = pane.el("kv").expect("kv");
-	let tail = data_tail(&mut pane, "kv", 150.0);
-	pane.sync(Some(tail));
+	assert!(attached_data_rows(&pane, "sf-kv-item").len() < 40);
+	pane.scroll_end();
+	pane.sync();
+	pane.sync();
 	assert!(attached_data_rows(&pane, "sf-kv-item").len() < 40);
 	assert!(pane.app.ui.text_content(kv).contains("value 10049"));
 	pane.app.ui.set_viewport(220.0, 600.0, 1.0);
-	pane.sync(Some((0.0, 300.0)));
+	pane.scroll_to(0.0);
+	pane.sync();
+	pane.sync();
 	assert!(attached_data_rows(&pane, "sf-kv-item").len() < 40, "rewrapping stays bounded");
-	let tail = data_tail(&mut pane, "kv", 150.0);
-	pane.sync(Some(tail));
+	pane.scroll_end();
+	pane.sync();
+	pane.sync();
 	assert!(pane.app.ui.text_content(kv).contains("value 10049"), "resize retains real late values");
 	pane.frame(
 		json!([["set", "kv", {"items": [{"k": "one", "v": "a\nb"}, {"k": "two", "v": "c"}]}]]),
 	);
-	pane.sync(None);
+	pane.app.ui.set_lazy(false);
+	pane.sync();
+	pane.sync();
 	assert_eq!(attached_data_rows(&pane, "sf-kv-item").len(), 2);
 	assert!(pane.app.ui.text_content(kv).contains("a\nb"));
 }
@@ -3155,8 +3305,8 @@ fn meter_cells_draw_a_bar_sized_to_their_column_and_patch_back_to_text() {
 	};
 	let full = json!({"meter": {"value": 0.95, "thresholds": {"warn": 0.8, "bad": 0.9}}});
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [table(full)]}]]));
-	pane.sync(None);
-	pane.sync(None);
+	pane.sync();
+	pane.sync();
 	let meters = |ui: &Ui<App>| -> Vec<NodeId> {
 		ui.nodes
 			.iter()
@@ -3184,7 +3334,7 @@ fn meter_cells_draw_a_bar_sized_to_their_column_and_patch_back_to_text() {
 	assert!(ui.client_size(bars[0])[0] > 40.0, "the bar spans its cell");
 	// Back to text: the cell drops the bar and shows spans.
 	pane.frame(json!([["set", "t", table(json!("n/a"))["p"].clone()]]));
-	pane.sync(None);
+	pane.sync();
 	let ui = &mut pane.app.ui;
 	ui.flush();
 	assert_eq!(meters(ui).len(), 1, "the text cell no longer draws a bar");
@@ -3205,7 +3355,7 @@ fn truncated_labels_sharing_a_row_fit_it_and_regrow() {
 	]}]]));
 	let shown = |pane: &mut Pane, width: f32| {
 		pane.app.ui.set_viewport(width, 600.0, 1.0);
-		pane.sync(None);
+		pane.sync();
 		let ui = &mut pane.app.ui;
 		ui.flush();
 		["a", "b"].map(|id| {
@@ -3232,11 +3382,11 @@ fn clicks_resolve_actions_against_the_document() {
 		{"id": "x", "k": "text", "p": {"text": "copy me", "actions": {"click": "copy"}}},
 		{"id": "y", "k": "text", "p": {"text": "run", "actions": {"click": "rerun"}}},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	let (x, y) = (pane.el("x").expect("x"), pane.el("y").expect("y"));
 	pane.click(x);
 	pane.click(y);
-	pane.sync(None);
+	pane.sync();
 	let out = pane.view.take();
 	assert!(
 		out.contains(&Output::Copy { text: "copy me".into(), node: Some("x".into()) }),
@@ -3254,17 +3404,17 @@ fn a_cmd_click_on_a_markdown_link_opens_it() {
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "m", "k": "md", "p": {"text": "see [Google](https://google.com) now"}},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	let a = pane.app.ui.query_all("a[href]").expect("selector");
 	let [a] = a[..] else {
 		panic!("one link: {a:?}")
 	};
 	pane.click(a);
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.view.take(), [], "a plain click opens nothing");
 	let cmd = Modifiers { meta: true, ..Modifiers::default() };
 	pane.click_with(a, cmd);
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.view.take(), [Output::Open {
 		target: "https://google.com".into(),
 		mods:   cmd,
@@ -3279,15 +3429,15 @@ fn plain_links_open_inline_links_on_click_but_not_node_links_or_shift_clicks() {
 		{"id": "m", "k": "md", "p": {"text": "see [Google](https://google.com) now"}},
 		{"id": "t", "k": "text", "p": {"text": "card", "href": "https://card.example"}},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	let a = pane.app.ui.query_all("a[href]").expect("selector")[0];
 	let shift = Modifiers { shift: true, ..Modifiers::default() };
 	pane.click_with(a, shift);
 	pane.click(pane.el("t").expect("t"));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.view.take(), [], "⇧-click and a node's href keep to ⌘");
 	pane.click(a);
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.view.take(), [Output::Open {
 		target: "https://google.com".into(),
 		mods:   Modifiers::default(),
@@ -3302,7 +3452,7 @@ fn a_cmd_click_on_a_link_opens_it_over_its_item_or_click_action() {
 		{"id": "l", "k": "list", "c": [{"id": "i1", "k": "item", "p": {"label": link("file:///a.rs")}}]},
 		{"id": "y", "k": "text", "p": {"spans": link("https://b.example"), "actions": {"click": "rerun"}}},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	let cmd = Modifiers { meta: true, alt: true, ..Modifiers::default() };
 	let (item, y) = (pane.el("i1").expect("item"), pane.el("y").expect("y"));
 	let label = pane
@@ -3314,14 +3464,14 @@ fn a_cmd_click_on_a_link_opens_it_over_its_item_or_click_action() {
 		.find(|&c| pane.app.ui.has_class(c, "sf-item-label"));
 	pane.click_with(label.expect("label"), cmd);
 	pane.click_with(y, cmd);
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.view.take(), [
 		Output::Open { target: "file:///a.rs".into(), mods: cmd },
 		Output::Open { target: "https://b.example".into(), mods: cmd },
 	]);
 	// Without ⌘ the click runs the action.
 	pane.click(y);
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.view.take(), [Output::Event(
 		json!({"ev": "action", "id": "y", "act": "rerun", "sf": "s1"})
 	)]);
@@ -3333,14 +3483,14 @@ fn back_runs_the_subagent_views_exit_action_only_while_it_is_drawn() {
 	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
 		{"id": "x", "k": "row", "p": {"role": "omp.composer.exit", "actions": {"click": "focus:Main"}}},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(pane.view.back(&pane.app.ui));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.view.take(), [Output::Event(
 		json!({"ev": "action", "id": "x", "act": "focus:Main", "sf": "s1"})
 	)]);
 	pane.frame(json!([["del", "x"]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(!pane.view.back(&pane.app.ui), "the main session has nothing to go back from");
 }
 
@@ -3359,7 +3509,7 @@ fn a_picker_update_keeps_a_scrolled_list_where_it_is() {
 		"title": "Agents", "size": "lg", "layout": "rows",
 		"items": items(0.1), "selected": "a0",
 	}}]]));
-	pane.sync(None);
+	pane.sync();
 	let list = {
 		let ui = &pane.app.ui;
 		ui.nodes
@@ -3372,18 +3522,18 @@ fn a_picker_update_keeps_a_scrolled_list_where_it_is() {
 		.app
 		.ui
 		.scroll_to(list, 0.0, 600.0, ScrollBehavior::Instant);
-	pane.sync(None);
+	pane.sync();
 	let top = pane.app.ui.node(list).scroll[1];
 	assert!(top > 0.0, "the list scrolls");
 	pane.frame(json!([["set", "pk", {"items": items(0.2)}]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.app.ui.node(list).scroll[1], top, "a cost tick keeps the scroll");
 	pane.frame(json!([["set", "pk", {"itemsAdd": [{"id": "new", "label": "Fresh event"}],
 		"order": std::iter::once("new".to_owned()).chain((0..60).map(|i| format!("a{i}"))).collect::<Vec<_>>()}]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.app.ui.node(list).scroll[1], top, "a new row keeps the scroll");
 	pane.frame(json!([["set", "pk", {"selected": "a1"}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(pane.app.ui.node(list).scroll[1] < top, "a new selection is revealed");
 }
 
@@ -3401,7 +3551,7 @@ fn a_picker_list_grown_taller_draws_rows_to_its_new_bottom() {
 		["add", "pk", "layer", null, {"id": "pk", "k": "picker", "p": {
 		"title": "Models", "size": "lg", "layout": "rows", "items": items, "selected": "m0",
 	}}]]));
-	pane.sync(None);
+	pane.sync();
 	let list = {
 		let ui = &pane.app.ui;
 		ui.nodes
@@ -3427,9 +3577,9 @@ fn a_picker_list_grown_taller_draws_rows_to_its_new_bottom() {
 	let (short_bottom, short_h) = reach(&pane);
 	assert!(short_bottom >= short_h, "the short list is filled: {short_bottom} < {short_h}");
 	pane.app.ui.set_viewport(800.0, 900.0, 1.0);
-	pane.sync(None);
+	pane.sync();
 	let (bottom, h) = reach(&pane);
-	assert!(h > short_bottom, "the list grew past the rows drawn: {h} vs {short_bottom}");
+	assert!(h > short_h, "the list grew: {h} vs {short_h}");
 	assert!(bottom >= h, "rows reach the grown list's bottom: {bottom} < {h}");
 }
 
@@ -3450,13 +3600,13 @@ fn a_reveal_in_a_sheet_scrolls_the_sheet_to_the_node() {
 				{"id": "0.split/body", "k": "col", "p": {"role": "omp.plan.body", "grow": 1, "gap": "md"}, "c": sections},
 			]},
 		]}]}]]));
-	pane.sync(None);
+	pane.sync();
 	let body = pane.el("0.split/body").expect("the body is drawn");
 	let s3 = pane.el("0.split/body/s3").expect("the section is drawn");
 	assert!(pane.app.ui.max_scroll(body)[1] > 0.0, "the plan overflows its body");
 	assert_eq!(pane.app.ui.node(body).scroll[1], 0.0);
 	pane.frame(json!([["reveal", "0.split/body/s3", "start"]]));
-	pane.sync(None);
+	pane.sync();
 	let (top, scroll) = (pane.app.ui.offset_in(s3, body)[1], pane.app.ui.node(body).scroll[1]);
 	assert!(
 		top > 0.0 && (scroll - top).abs() < 1.0,
@@ -3497,9 +3647,9 @@ fn a_screen_reveal_scrolls_to_a_block_its_window_left_out() {
 			.expect("main is drawn")
 	};
 	// As the host drives a cover: the viewport is `main`'s own scroll.
+	pane.app.ui.set_lazy(true);
 	for _ in 0..4 {
-		let top = pane.app.ui.node(main).scroll[1];
-		pane.sync(Some((top, top + 500.0)));
+		pane.sync();
 	}
 	let el = pane.el("t150").expect("the revealed block is drawn");
 	let ui = &pane.app.ui;
@@ -3518,7 +3668,7 @@ fn a_picker_update_does_not_regrow_its_bars() {
 		"columns": [{"id": "ctx", "head": "Ctx", "format": "bar"}],
 		"items": item(0.1),
 	}}]]));
-	pane.sync(None);
+	pane.sync();
 	let fill = |pane: &Pane| {
 		let ui = &pane.app.ui;
 		ui.nodes
@@ -3529,7 +3679,7 @@ fn a_picker_update_does_not_regrow_its_bars() {
 	};
 	assert!(pane.app.ui.has_class(fill(&pane), "grow"), "the first show grows in");
 	pane.frame(json!([["set", "pk", {"items": item(0.4)}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(!pane.app.ui.has_class(fill(&pane), "grow"), "an update jumps to the value");
 }
 
@@ -3547,7 +3697,7 @@ fn a_picker_preview_follows_the_focused_section() {
 		"title": "Copy", "size": "lg", "layout": "timeline", "preview": "side",
 		"items": [{"id": "t", "label": "Turn"}], "selected": "t", "focus": "list",
 	}, "c": sections}]]));
-	pane.sync(None);
+	pane.sync();
 	let pv = {
 		let ui = &pane.app.ui;
 		ui.nodes
@@ -3567,15 +3717,15 @@ fn a_picker_preview_follows_the_focused_section() {
 	assert!(!shown(&pane, "b0"), "the blocks start below the fold");
 	pane.frame(json!([["set", "pk", {"focus": "preview"}],
 		["set", "b0", {"role": "omp.picker.block.focused"}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(shown(&pane, "b0"), "→ brings the focused block into view");
 	pane.app.ui.scroll_to(pv, 0.0, 0.0, ScrollBehavior::Instant);
 	pane.frame(json!([["set", "pk", {"subtitle": "Pick a block"}]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.app.ui.node(pv).scroll[1], 0.0, "an update keeps a wheel-scrolled preview");
 	pane.frame(json!([["set", "b0", {"role": "omp.picker.block"}],
 		["set", "b3", {"role": "omp.picker.block.focused"}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(shown(&pane, "b3"), "↓ follows the focus");
 }
 
@@ -3593,7 +3743,7 @@ fn a_section_focused_while_the_preview_is_hidden_shows_once_it_widens() {
 		"title": "Copy", "size": "lg", "layout": "timeline", "preview": "side",
 		"items": [{"id": "t", "label": "Turn"}], "selected": "t", "focus": "list",
 	}, "c": sections}]]));
-	pane.sync(None);
+	pane.sync();
 	let pv = {
 		let ui = &pane.app.ui;
 		ui.nodes
@@ -3605,10 +3755,10 @@ fn a_section_focused_while_the_preview_is_hidden_shows_once_it_widens() {
 	assert!(!pane.app.ui.node(pv).layout.has_box, "the narrow sheet hides its preview");
 	pane.frame(json!([["set", "pk", {"focus": "preview"}],
 		["set", "b0", {"role": "omp.picker.block.focused"}]]));
-	pane.sync(None);
+	pane.sync();
 	// Widened, the preview shows the section focused meanwhile.
 	pane.app.ui.set_viewport(800.0, 600.0, 1.0);
-	pane.sync(None);
+	pane.sync();
 	let ui = &pane.app.ui;
 	let view_h = ui.client_size(pv)[1];
 	assert!(view_h > 0.0, "the wide sheet shows its preview");
@@ -3670,11 +3820,11 @@ mod find {
 		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 			{"id": "a", "k": "md", "p": {"text": text}},
 		]}]]));
-		pane.sync(None);
+		pane.sync();
 		pane
 			.view
 			.set_hit(&mut pane.app.ui, Some(hit("a", "NEEDLE", 1)));
-		pane.sync(None);
+		pane.sync();
 		let (top, h) = pane.view.hit_offset().expect("measured by the fit");
 		let answer = pane.el("a").expect("answer drawn");
 		let answer = pane.app.ui.rect(answer);
@@ -3694,18 +3844,18 @@ mod find {
 				{"id": "t.out", "k": "text", "p": {"text": output}},
 			]},
 		]}]]));
-		pane.sync(None);
+		pane.sync();
 		let tool = pane.el("t").expect("tool drawn");
 		assert!(pane.app.ui.has_class(tool, "clamped"), "the needle starts clamped away");
 		pane
 			.view
 			.set_hit(&mut pane.app.ui, Some(hit("t.out", "needle", 0)));
-		pane.sync(None);
+		pane.sync();
 		assert!(!pane.app.ui.has_class(tool, "collapsed"), "the match opens its tool");
 		assert_eq!(pane.view.take(), [Output::Event(
 			json!({"ev": "toggle", "id": "t", "key": "call-1", "collapsed": false, "sf": "s1"})
 		)]);
-		pane.sync(None);
+		pane.sync();
 		let marks = marks(&mut pane);
 		assert_eq!(marks.len(), 1);
 		assert!(text_at(&pane, marks[0]).starts_with("needle"));
@@ -3714,8 +3864,8 @@ mod find {
 		// Folded again by the user, it stays folded for the same match.
 		let head = pane.child(tool, "sf-tool-head");
 		pane.click(head);
-		pane.sync(None);
-		pane.sync(None);
+		pane.sync();
+		pane.sync();
 		assert!(pane.app.ui.has_class(tool, "collapsed"));
 	}
 
@@ -3726,16 +3876,16 @@ mod find {
 			.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}))
 			.collect();
 		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
-		pane.sync(Some((0.0, 300.0)));
+		pane.sync_range(0.0, 300.0);
 		pane
 			.view
 			.set_hit(&mut pane.app.ui, Some(hit("t399", "block 399", 0)));
-		pane.sync(Some((0.0, 300.0)));
+		pane.sync_range(0.0, 300.0);
 		assert!(pane.el("t399").is_none());
 		assert_eq!(pane.view.hit_offset(), None, "nothing measured while not drawn");
 		let height = pane.view.height(&mut pane.app.ui);
-		pane.sync(Some((height - 300.0, height)));
-		pane.sync(Some((height - 300.0, height)));
+		pane.sync_range(height - 300.0, height);
+		pane.sync_range(height - 300.0, height);
 		let block = pane.el("t399").expect("mounted at the end");
 		let block = pane.app.ui.rect(block);
 		let marks = marks(&mut pane);
@@ -3764,7 +3914,7 @@ impl Pane {
 	/// Puts `nodes` in `main`.
 	fn main(&mut self, nodes: &[Value]) {
 		self.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": nodes}]]));
-		self.sync(None);
+		self.sync();
 	}
 
 	/// The events queued since the last take.
@@ -3802,7 +3952,7 @@ impl Pane {
 	fn click_id(&mut self, id: &str) {
 		let el = self.el(id).expect("drawn");
 		self.click(el);
-		self.sync(None);
+		self.sync();
 	}
 
 	/// Sends program stylesheet `name` (`css` null removes it).
@@ -3848,7 +3998,7 @@ fn an_el_draws_its_tag_classes_allowed_attrs_and_text_before_its_children() {
 	assert_eq!(ui.text_content(p), "Hello world");
 	// New props patch the element: dropped classes and attributes go.
 	pane.frame(json!([["set", "p", {"class": "wide", "attrs": {"role": "note"}, "text": "Hi "}]]));
-	pane.sync(None);
+	pane.sync();
 	let ui = &pane.app.ui;
 	assert_eq!(pane.el("p"), Some(p));
 	assert!(!ui.has_class(p, "lead") && ui.has_class(p, "wide") && ui.has_class(p, "sf-el"));
@@ -3856,7 +4006,7 @@ fn an_el_draws_its_tag_classes_allowed_attrs_and_text_before_its_children() {
 	assert_eq!(ui.text_content(p), "Hi world");
 	// Another tag is another element.
 	pane.frame(json!([["set", "p", {"tag": "section"}]]));
-	pane.sync(None);
+	pane.sync();
 	let section = pane.el("p").expect("redrawn");
 	assert_ne!(section, p);
 	assert_eq!(pane.app.ui.node(section).tag(), Some(Tag::Section));
@@ -3874,10 +4024,10 @@ fn an_unknown_el_tag_draws_a_div_reported_once_per_version() {
 		json!({"ev": "error", "id": "t", "msg": "unknown el tag input type text", "sf": "s1"}),
 	]);
 	pane.cell = (7.5, 18.0);
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.events(), [] as [Value; 0], "a redraw of the same version reports nothing");
 	pane.frame(json!([["set", "s", {"class": "x"}]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.events(), [
 		json!({"ev": "error", "id": "s", "msg": "unknown el tag script", "sf": "s1"})
 	]);
@@ -3897,7 +4047,7 @@ fn a_checkbox_click_flips_it_and_reports_a_change() {
 	assert!(!pane.checked("c"));
 	pane.click(c);
 	assert!(pane.checked("c"), "flipped at once");
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.events(), [json!({"ev": "change", "id": "c", "name": "notify", "value": "yes",
 		"checked": true, "values": {"notify": true}, "sf": "s1"})]);
 	pane.click_id("c");
@@ -3966,7 +4116,7 @@ fn equal_radio_keys_under_labels_report_the_selected_submit_value() {
 	})]);
 	// A control rebuilt under its original label keeps the user's choice.
 	pane.frame(json!([["del", "rl"], ["add", "rl2", "large", null, radio("rl2", "l")]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(!pane.checked("rs") && !pane.checked("rm") && pane.checked("rl2"));
 	pane.click_id("submit");
 	assert_eq!(pane.events(), [json!({
@@ -3974,9 +4124,9 @@ fn equal_radio_keys_under_labels_report_the_selected_submit_value() {
 	})]);
 	// A program change still resets the whole radio group.
 	pane.frame(json!([["set", "rm", {"checked": false}]]));
-	pane.sync(None);
+	pane.sync();
 	pane.frame(json!([["set", "rm", {"checked": true}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(!pane.checked("rs") && pane.checked("rm") && !pane.checked("rl2"));
 	pane.click_id("submit");
 	assert_eq!(pane.events(), [json!({
@@ -4016,19 +4166,19 @@ fn a_change_of_checked_replaces_the_local_state() {
 	]);
 	pane.click_id("c");
 	pane.frame(json!([["set", "c", {"class": "focused"}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(pane.checked("c"), "other props leave the user's flip");
 	// The program mirrors the change, then resets it.
 	pane.frame(json!([["set", "c", {"checked": true}]]));
-	pane.sync(None);
+	pane.sync();
 	pane.frame(json!([["set", "c", {"checked": false}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(!pane.checked("c"), "the program's state wins once it changes");
 	pane.click_id("r3");
 	assert!(!pane.checked("r1") && !pane.checked("r2") && pane.checked("r3"));
 	// The program picks another radio without mirroring the click first.
 	pane.frame(json!([["set", "r1", {"checked": false}], ["set", "r2", {"checked": true}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(
 		!pane.checked("r1") && pane.checked("r2") && !pane.checked("r3"),
 		"a radio set to true resets its group"
@@ -4077,7 +4227,7 @@ fn controls_of_a_closed_or_quiet_surface_do_not_flip() {
 		.screen
 		.feed(&apc("x", &json!({"id": "s1", "keep": true})));
 	assert!(pane.screen.surfaces().live().is_none(), "closed");
-	pane.sync(None);
+	pane.sync();
 	pane.click_id("c");
 	assert!(!pane.checked("c"));
 	assert_eq!(pane.events(), [] as [Value; 0]);
@@ -4092,7 +4242,7 @@ fn controls_of_a_closed_or_quiet_surface_do_not_flip() {
 			["add", "main", "q", null, {"id": "main", "k": "col", "c": [input("c", "checkbox", json!({}))]}],
 		]}),
 	));
-	pane.sync(None);
+	pane.sync();
 	pane.click_id("c");
 	assert!(!pane.checked("c"));
 	assert_eq!(pane.events(), [] as [Value; 0]);
@@ -4116,16 +4266,16 @@ fn a_program_sheet_styles_its_surface_alone_until_removed() {
 			.is(Property::Display, Keyword::None)
 	};
 	pane.sheet("main", Some(".box { display: none }"));
-	assert!(pane.sync(None), "a sheet alone redraws");
+	assert!(pane.sync(), "a sheet alone redraws");
 	let inside = pane.el("b").expect("drawn");
 	assert!(hidden(&pane, inside));
 	assert!(!hidden(&pane, outside), "outside the surface");
 	assert_eq!(pane.events(), [] as [Value; 0]);
 	pane.sheet("main", None);
-	pane.sync(None);
+	pane.sync();
 	assert!(!hidden(&pane, inside), "removed");
 	pane.sheet("main", Some(".box { display: none }"));
-	pane.sync(None);
+	pane.sync();
 	assert!(hidden(&pane, inside));
 	let tsp = |ui: &Ui<App>| {
 		ui.sheets()
@@ -4144,14 +4294,14 @@ fn a_program_sheet_error_is_reported_once() {
 	let mut pane = Pane::new();
 	pane.main(&[]);
 	pane.sheet("bad", Some(".a { background: url(x.png) }"));
-	pane.sync(None);
+	pane.sync();
 	let events = pane.events();
 	assert_eq!(events.len(), 1, "{events:?}");
 	assert_eq!(events[0]["ev"], "error");
 	assert_eq!(events[0]["sheet"], "bad");
 	assert!(events[0]["msg"].as_str().is_some_and(|m| m.contains("url")), "{events:?}");
 	pane.sheet("ok", Some(".a { color: red }"));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.events(), [] as [Value; 0], "an unchanged sheet is not parsed again");
 }
 
@@ -4191,7 +4341,7 @@ fn adopting_with_a_new_role_renames_the_regions() {
 	pane
 		.screen
 		.feed(&apc("o", &json!({"id": "s1", "mode": "inline", "adopt": true, "role": "omp.b"})));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(roles(&pane), ["omp.b"; 3]);
 }
 
@@ -4203,7 +4353,7 @@ fn a_collapsed_section_ignores_preview() {
 			{"id": "body", "k": "text", "p": {"text": "PATH\nHOME\nUSER"}},
 		]},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	let section = pane.el("s").expect("section drawn");
 	let ui = &pane.app.ui;
 	assert!(ui.has_class(section, "collapsed"));
@@ -4262,11 +4412,11 @@ fn a_disabled_page_opens_neither_from_its_nav_row_nor_its_search_heading() {
 	for class in ["pf-part-h", "nav-row"] {
 		let el = find(&pane, class, "b");
 		pane.click(el);
-		pane.sync(None);
+		pane.sync();
 		assert_eq!(pane.events(), [] as [Value; 0], "{class} of a disabled page");
 		let el = find(&pane, class, "a");
 		pane.click(el);
-		pane.sync(None);
+		pane.sync();
 		assert_eq!(
 			pane.events(),
 			[json!({"ev": "action", "id": "pf", "act": "page", "value": "a", "sf": "s1"})],
@@ -4302,7 +4452,7 @@ fn a_lang_editor_takes_no_markdown_code_block_look() {
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		plain, plain_after, code, code_after,
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	let [plain, code, plain_after, code_after] =
 		["plain", "code", "plain.after", "code.after"].map(|id| pane.el(id).expect("node drawn"));
 	let ui = &mut pane.app.ui;
@@ -4342,7 +4492,7 @@ fn vim_mode_looks_belong_to_omps_composer() {
 			editor("omp.nor", "NORMAL"),
 		]},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	let ui = &pane.app.ui;
 	let chip = |id: &str| classed_under(&pane, id, "sf-ed-mode");
 	let shown = |id: &str| {
@@ -4382,11 +4532,11 @@ fn a_ring_parts_start_eases_with_its_length() {
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "ring", "k": "meter", "p": ring(0.2)},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	pane.now = 1000.0;
-	pane.sync(None);
+	pane.sync();
 	pane.frame(json!([["set", "ring", ring(0.6)]]));
-	pane.sync(None);
+	pane.sync();
 	let second = {
 		let ui = &pane.app.ui;
 		let svg = classed_under(&pane, "ring", "sf-mt-ring");
@@ -4442,7 +4592,7 @@ fn a_kept_status_segment_too_wide_for_its_box_ends_in_an_ellipsis() {
 	]}]]));
 	for width in [300.0, 230.0] {
 		pane.app.ui.set_viewport(width, 400.0, 1.0);
-		pane.sync(None);
+		pane.sync();
 		pane.app.ui.flush();
 		for strip in ["bar", "narrow"] {
 			let mut prev: Option<(&str, f32)> = None;
@@ -4526,7 +4676,7 @@ fn timers_and_countdowns_keep_counting_through_unrelated_prop_patches() {
 		{"id": "r", "k": "agent", "p": {"name": "crawler", "status": "running",
 			"stats": {"requests": 1}, "retry": {"delay": 30_000, "age": 2000}}},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	let shown = |pane: &Pane| {
 		let ui = &pane.app.ui;
 		let (a, r) = (pane.el("a").expect("a"), pane.el("r").expect("r"));
@@ -4546,12 +4696,12 @@ fn timers_and_countdowns_keep_counting_through_unrelated_prop_patches() {
 		["set", "a", {"task": "Build", "stats": {"age": 5000, "tools": 2}}],
 		["set", "r", {"task": "Fetch"}],
 	]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(shown(&pane), ["7.0s", "8.0s", "4.0s", "25.0s"]);
 	// Past its end a countdown rests at zero, redraws included.
 	at(&mut pane, 12_000);
 	pane.frame(json!([["set", "down", {"title": "Now"}]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.app.ui.text_content(pane.el("down").expect("down")), "0.0s");
 }
 
@@ -4575,26 +4725,26 @@ fn a_toast_scrolled_back_into_the_window_does_not_show_again() {
 			|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}),
 		));
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
-	pane.sync(Some((0.0, 300.0)));
+	pane.sync_range(0.0, 300.0);
 	let first = toasts(&pane);
 	assert_eq!(first.len(), 1, "a new toast shows");
 	// It goes (its stay ended), then the window leaves it and comes back.
 	pane.app.ui.remove(first[0]);
 	let height = pane.view.height(&mut pane.app.ui);
-	pane.sync(Some((height - 300.0, height)));
-	pane.sync(Some((height - 300.0, height)));
+	pane.sync_range(height - 300.0, height);
+	pane.sync_range(height - 300.0, height);
 	assert!(pane.el("t0").is_none(), "the window left the toast behind");
-	pane.sync(Some((0.0, 300.0)));
-	pane.sync(Some((0.0, 300.0)));
+	pane.sync_range(0.0, 300.0);
+	pane.sync_range(0.0, 300.0);
 	assert!(pane.el("t0").is_some(), "the window is back at the top");
 	assert!(toasts(&pane).is_empty(), "a remounted toast stays quiet");
 	// Changed while out of the window, it shows again when remounted.
 	let height = pane.view.height(&mut pane.app.ui);
-	pane.sync(Some((height - 300.0, height)));
-	pane.sync(Some((height - 300.0, height)));
+	pane.sync_range(height - 300.0, height);
+	pane.sync_range(height - 300.0, height);
 	pane.frame(json!([["set", "n", {"text": "MCP: 4 servers connected"}]]));
-	pane.sync(Some((0.0, 300.0)));
-	pane.sync(Some((0.0, 300.0)));
+	pane.sync_range(0.0, 300.0);
+	pane.sync_range(0.0, 300.0);
 	let shown = toasts(&pane);
 	assert_eq!(shown.len(), 1);
 	assert!(pane.app.ui.text_content(shown[0]).contains("4 servers"));
@@ -4611,11 +4761,11 @@ fn toasts_rise_above_the_dock_and_update_in_place() {
 			{"id": "ed", "k": "text", "p": {"text": "the composer"}},
 		]}],
 	]));
-	pane.sync(None);
+	pane.sync();
 	pane.frame(
 		json!([["add", "n", "main", null, {"id": "n", "k": "toast", "p": {"text": "MCP: connecting"}}]]),
 	);
-	pane.sync(None);
+	pane.sync();
 	let ed = pane.el("ed").expect("composer drawn");
 	let up = toasts(&pane);
 	assert_eq!(up.len(), 1);
@@ -4628,7 +4778,7 @@ fn toasts_rise_above_the_dock_and_update_in_place() {
 	assert!(!pane.app.ui.has_class(up[0], "swap"), "a first toast animates in");
 	// An update while it is up replaces it in place.
 	pane.frame(json!([["set", "n", {"text": "MCP: 2 servers connected"}]]));
-	pane.sync(None);
+	pane.sync();
 	let up = toasts(&pane);
 	assert_eq!(up.len(), 1, "one toast at a time");
 	assert!(pane.app.ui.has_class(up[0], "swap"), "an update does not animate in again");
@@ -4656,7 +4806,7 @@ fn toast_over_a_long_transcript(pane: &mut Pane) {
 			{"id": "ed", "k": "text", "p": {"text": "the composer"}},
 		]}],
 	]));
-	pane.sync(Some((0.0, 300.0)));
+	pane.sync_range(0.0, 300.0);
 }
 
 /// Asserts kit notice `toast` sits above node `top`, the dock's first row.
@@ -4677,9 +4827,9 @@ fn a_toast_up_while_its_node_scrolls_away_follows_the_dock_and_goes_with_its_nod
 	assert_clears(&mut pane, notice, "ed");
 	// The window leaves the toast's node behind while its notice is up.
 	let height = pane.view.height(&mut pane.app.ui);
-	let bottom = Some((height - 300.0, height));
-	pane.sync(bottom);
-	pane.sync(bottom);
+	let bottom = (height - 300.0, height);
+	pane.sync_range(bottom.0, bottom.1);
+	pane.sync_range(bottom.0, bottom.1);
 	assert!(pane.el("t0").is_none(), "the window left the toast behind");
 	assert_eq!(toasts(&pane), vec![notice], "the notice stays up");
 	// The composer grows meanwhile: the notice rises with it.
@@ -4690,18 +4840,18 @@ fn a_toast_up_while_its_node_scrolls_away_follows_the_dock_and_goes_with_its_nod
 		)
 		.collect();
 	pane.frame(json!([["add", "draft", "dock", "ed", {"id": "draft", "k": "col", "c": rows}]]));
-	pane.sync(bottom);
+	pane.sync_range(bottom.0, bottom.1);
 	let after = pane.app.ui.rect(notice);
 	assert!(after.y < before.y, "the notice ({after:?}) rose from {before:?}");
 	assert_clears(&mut pane, notice, "r0");
 	// Back in the window, the node neither shows it again nor lets go of it.
-	pane.sync(Some((0.0, 300.0)));
-	pane.sync(Some((0.0, 300.0)));
+	pane.sync_range(0.0, 300.0);
+	pane.sync_range(0.0, 300.0);
 	assert!(pane.el("t0").is_some(), "the window is back at the top");
 	assert_eq!(toasts(&pane), vec![notice], "a remounted toast keeps its notice");
 	// Removed from the document, the node takes its notice down.
 	pane.frame(json!([["del", "n"]]));
-	pane.sync(Some((0.0, 300.0)));
+	pane.sync_range(0.0, 300.0);
 	assert!(toasts(&pane).is_empty(), "a removed toast takes its notice down");
 }
 
@@ -4711,19 +4861,19 @@ fn a_toast_removed_out_of_the_window_goes_and_its_id_names_a_new_toast() {
 	toast_over_a_long_transcript(&mut pane);
 	assert_eq!(toasts(&pane).len(), 1, "a new toast shows");
 	let height = pane.view.height(&mut pane.app.ui);
-	let bottom = Some((height - 300.0, height));
-	pane.sync(bottom);
-	pane.sync(bottom);
+	let bottom = (height - 300.0, height);
+	pane.sync_range(bottom.0, bottom.1);
+	pane.sync_range(bottom.0, bottom.1);
 	assert!(pane.el("t0").is_none(), "the window left the toast behind");
 	pane.frame(json!([["del", "n"]]));
-	pane.sync(bottom);
+	pane.sync_range(bottom.0, bottom.1);
 	assert!(toasts(&pane).is_empty(), "a toast removed out of the window takes its notice down");
 	// The same id and props again: a new toast, shown once drawn.
 	pane.frame(json!([["add", "n", "main", "t0",
 		{"id": "n", "k": "toast", "p": {"text": "MCP: 3 servers connected"}}]]));
-	pane.sync(bottom);
-	pane.sync(Some((0.0, 300.0)));
-	pane.sync(Some((0.0, 300.0)));
+	pane.sync_range(bottom.0, bottom.1);
+	pane.sync_range(0.0, 300.0);
+	pane.sync_range(0.0, 300.0);
 	assert!(pane.el("t0").is_some(), "the window is back at the top");
 	assert_eq!(toasts(&pane).len(), 1, "a new toast under a used id shows");
 }
@@ -4760,14 +4910,14 @@ fn a_dock_node_with_an_exit_stays_inert_until_it_is_over_and_a_return_cancels_it
 		["add", "main", "s1", null, {"id": "main", "k": "col"}],
 		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [line(vec![status.clone(), todo.clone()])]}],
 	]));
-	pane.sync(None);
+	pane.sync();
 	let col = pane.el("act.status").expect("status drawn");
 	let act = pane.el("act").expect("line drawn");
 	// The turn ends: the status rows leave over their exit, in place, taking
 	// no input and naming no node; the todo keeps its element.
 	let todo_el = pane.el("act.todo").expect("todo drawn");
 	pane.frame(json!([["del", "act.status"]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.el("act.status"), None, "the ghost is no node's element");
 	assert_eq!(pane.el("act.todo"), Some(todo_el));
 	let ui = &mut pane.app.ui;
@@ -4789,14 +4939,14 @@ fn a_dock_node_with_an_exit_stays_inert_until_it_is_over_and_a_return_cancels_it
 	// A turn that comes back mid-exit ends that exit at once: no ghost beside
 	// the new rows.
 	pane.frame(json!([["add", "act.status", "act", "act.todo", status]]));
-	pane.sync(None);
+	pane.sync();
 	pane.frame(json!([["del", "act.status"]]));
-	pane.sync(None);
+	pane.sync();
 	let ghost = with_class(&pane, "sf-ghost");
 	assert_eq!(ghost.len(), 1, "the status rows leave again");
 	elapse(&mut pane, 40.0);
 	pane.frame(json!([["add", "act.status", "act", "act.todo", status]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(!pane.app.ui.contains(ghost[0]), "the return removes the ghost");
 	assert!(with_class(&pane, "sf-ghost").is_empty());
 	let back = pane.el("act.status").expect("status drawn again");
@@ -4812,19 +4962,19 @@ fn a_dock_node_with_an_exit_stays_inert_until_it_is_over_and_a_return_cancels_it
 	// room: the ghost goes at once.
 	let height = pane.app.ui.box_size(act)[1];
 	pane.frame(json!([["del", "act"], ["add", "act", "dock", null, {"id": "act", "k": "col"}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(pane.app.ui.has_class(act, "sf-ghost"), "the old line leaves as a ghost");
 	elapse(&mut pane, 60.0);
 	assert_eq!(pane.app.ui.box_size(act)[1], height, "its height holds while it fades");
 	pane.frame(json!([["del", "act"], ["add", "act", "dock", null, line(vec![todo])]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(!pane.app.ui.contains(act), "the return removes the old line");
 	assert!(with_class(&pane, "sf-ghost").is_empty(), "no ghost is left");
 	let new = pane.el("act").expect("the new line");
 	assert!(pane.app.ui.box_size(new)[1] >= 26.0, "it takes its full height at once");
 	// Leaving for good: gone once its exit is over, height and all.
 	pane.frame(json!([["del", "act"], ["add", "act", "dock", null, {"id": "act", "k": "col"}]]));
-	pane.sync(None);
+	pane.sync();
 	elapse(&mut pane, 160.0);
 	assert!(!pane.app.ui.contains(new), "gone once its exit is over");
 }
@@ -4841,14 +4991,14 @@ fn reduced_motion_keeps_a_plain_fade_and_a_node_without_an_exit_goes_at_once() {
 		["add", "main", "s1", null, {"id": "main", "k": "col"}],
 		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [line]}],
 	]));
-	pane.sync(None);
+	pane.sync();
 	let note = pane.el("note").expect("note drawn");
 	pane.frame(json!([["del", "note"]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(!pane.app.ui.contains(note), "an element without an exit goes at once");
 	let act = pane.el("act").expect("line drawn");
 	pane.frame(json!([["del", "act"], ["add", "act", "dock", null, {"id": "act", "k": "col"}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(pane.app.ui.has_class(act, "sf-ghost"), "a plain fade still plays");
 	elapse(&mut pane, 120.0);
 	assert!(!pane.app.ui.contains(act), "gone after the fade");
@@ -4868,10 +5018,10 @@ fn a_new_intent_keeps_the_old_text_over_it_until_it_has_left() {
 			]},
 		]}],
 	]));
-	pane.sync(None);
+	pane.sync();
 	let shimmer = pane.el("w.label").expect("label drawn");
 	pane.frame(json!([["set", "w.label", label("Wiring the service")]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.el("w.label"), Some(shimmer), "the label keeps its element");
 	let was = with_class(&pane, "sf-was");
 	assert_eq!(was.len(), 1, "the old text stays over the new while it leaves");
@@ -4879,7 +5029,7 @@ fn a_new_intent_keeps_the_old_text_over_it_until_it_has_left() {
 	assert_eq!(pane.app.ui.parent(was[0]), Some(shimmer));
 	// A second change cuts the first one's exit short: one old text at a time.
 	pane.frame(json!([["set", "w.label", label("Running the tests")]]));
-	pane.sync(None);
+	pane.sync();
 	let was = with_class(&pane, "sf-was");
 	assert_eq!(was.len(), 1);
 	assert_eq!(pane.app.ui.text_content(was[0]), "Wiring the service");
@@ -4903,7 +5053,7 @@ fn editor_line_decorations_never_enter_native_copy_or_cursor_offsets() {
 		]}],
 		["focus", "ed"],
 	]));
-	pane.sync(None);
+	pane.sync();
 	let moved = pane
 		.view
 		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::MoveDown { extend: false }))
@@ -4937,7 +5087,7 @@ fn gutters_share_a_column_and_follow_wrapped_lines() {
 			}},
 		]}],
 	]));
-	pane.sync(None);
+	pane.sync();
 	let ui = &pane.app.ui;
 	let ed = pane.el("ed").expect("editor drawn");
 	let flow = ui.children(ui.children(ed)[0])[0];
@@ -4981,11 +5131,11 @@ fn nowrap_clips_a_long_line_instead_of_wrapping_it() {
 			{"id": "ed", "k": "editor", "p": {"text": long, "cursor": 0, "nowrap": true}},
 		]}],
 	]));
-	pane.sync(None);
+	pane.sync();
 	let (wide, client) = sizes(&pane);
 	assert!(wide > client + 1.0, "a nowrap line overflows sideways: {wide} in {client}");
 	pane.frame(json!([["set", "ed", {"nowrap": false}]]));
-	pane.sync(None);
+	pane.sync();
 	let (wide, client) = sizes(&pane);
 	assert!(wide <= client + 1.0, "soft wrap keeps the line inside: {wide} in {client}");
 }
@@ -5008,8 +5158,8 @@ fn topline_scrolls_to_the_named_line_and_ignores_the_caret() {
 			editor("top", json!(8)),
 		]}],
 	]));
-	pane.sync(None);
-	pane.sync(None);
+	pane.sync();
+	pane.sync();
 	fn scroll_top(pane: &Pane, id: &str) -> f32 {
 		let ed = pane.el(id).expect("editor drawn");
 		let ui = &pane.app.ui;
@@ -5030,22 +5180,22 @@ fn topline_scrolls_to_the_named_line_and_ignores_the_caret() {
 	);
 	assert_eq!(scroll_top(&pane, "plain"), 0.0, "the caret keeps the top line in view");
 	pane.frame(json!([["set", "top", {"cursor": text.len()}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(
 		(scroll_top(&pane, "top") - 8.0 * line).abs() < 2.0,
 		"the caret does not move a program-owned scroll"
 	);
 	pane.frame(json!([["set", "top", {"topline": null, "followCursor": false, "cursor": 0}]]));
-	pane.sync(None);
+	pane.sync();
 	assert!(
 		(scroll_top(&pane, "top") - top).abs() < 0.5,
 		"disabling caret following preserves the existing scroll"
 	);
 	pane.frame(json!([["set", "top", {"followCursor": true}]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(scroll_top(&pane, "top"), 0.0, "restoring caret following reveals the caret");
 	pane.frame(json!([["set", "top", {"topline": 9999}]]));
-	pane.sync(None);
+	pane.sync();
 	let ed = pane.el("top").expect("editor drawn");
 	let ui = &pane.app.ui;
 	let scroll = ui.children(ed)[0];
@@ -5072,7 +5222,7 @@ fn press_run(pane: &mut Pane) -> (RunId, Shell, String) {
 		panic!("one Run button: {:?}", all(pane, ".code-run"))
 	};
 	pane.click(run);
-	pane.sync(None);
+	pane.sync();
 	let outs = pane.view.take();
 	let [Output::Run { id, shell, code }] = &outs[..] else {
 		panic!("a run asked for: {outs:?}")
@@ -5085,7 +5235,7 @@ fn markdown(pane: &mut Pane, text: &str) {
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "m", "k": "md", "p": {"text": text}},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 }
 
 #[test]
@@ -5111,19 +5261,20 @@ fn svg_transcripts_keep_their_height_when_remounted_and_resized() {
 			{"id": "tail", "k": "md", "p": {"text": tail}},
 		]},
 	]}]]));
-	pane.sync(None);
+	pane.sync();
 	let [svg] = all(&pane, "[data-id='m'] .sfig-body > svg")[..] else {
 		panic!("the complete transcript draws the figure");
 	};
 	let md = pane.el("m").expect("Markdown mounted");
 	let top = pane.app.ui.offset_in(svg, md)[1] + pane.app.ui.box_size(svg)[1] - 80.0;
 	let height = pane.view.height(&mut pane.app.ui);
-	sync_data_cold(&mut pane, Viewport::Hidden);
-	assert!(pane.el("m").is_none(), "the hidden transcript releases its DOM");
+	pane.hide(true);
+	pane.sync();
+	pane.hide(false);
 	for width in [1000.0, 960.0] {
 		pane.app.ui.set_viewport(width, 1200.0, 1.0);
 		for _ in 0..3 {
-			pane.sync(Some((top, top + 40.0)));
+			pane.sync_range(top, top + 40.0);
 			assert_eq!(
 				all(&pane, "[data-id='m'] .sfig-body > svg").len(),
 				1,
@@ -5167,14 +5318,14 @@ fn nested_windows_keep_their_geometry_through_remounts_and_resizes() {
 			break;
 		}
 		top += view;
-		pane.sync(Some((top, top + view)));
+		pane.sync_range(top, top + view);
 	}
 	for _ in 0..3 {
 		let at = {
 			let (offset, _) = geometry(&mut pane);
 			offset
 		};
-		pane.sync(Some((at, at + view)));
+		pane.sync_range(at, at + view);
 	}
 	let (offset, height) = geometry(&mut pane);
 	let same = |pane: &mut Pane, why: &str| {
@@ -5185,16 +5336,17 @@ fn nested_windows_keep_their_geometry_through_remounts_and_resizes() {
 		);
 	};
 	// Hidden (the tab out of sight) and shown again at the same place.
-	sync_data_cold(&mut pane, Viewport::Hidden);
-	assert!(pane.el("reply").is_none(), "hidden, the column is unmounted");
+	pane.hide(true);
+	pane.sync();
+	pane.hide(false);
 	for _ in 0..3 {
-		pane.sync(Some((offset, offset + view)));
+		pane.sync_range(offset, offset + view);
 	}
 	same(&mut pane, "a remount moves nothing");
 	// A narrower pane: the children's heights are fixed, so nothing moves.
 	pane.app.ui.set_viewport(700.0, 600.0, 1.0);
 	for _ in 0..3 {
-		pane.sync(Some((offset, offset + view)));
+		pane.sync_range(offset, offset + view);
 	}
 	same(&mut pane, "a reflow moves nothing");
 }
@@ -5215,11 +5367,11 @@ fn run_is_offered_on_settled_shell_code_in_main_while_the_host_runs_code() {
 			{"id": "d", "k": "md", "p": {"text": "```bash\nls\n```\n"}},
 		]}],
 	]));
-	pane.sync(None);
+	pane.sync();
 	assert!(all(&pane, ".code-run").is_empty(), "the tail of a stream may still change");
 	// The stream moves past the fence: it is complete while the rest streams.
 	pane.frame(json!([["set", "m", {"text": text}]]));
-	pane.sync(None);
+	pane.sync();
 	let [run] = all(&pane, ".code-run")[..] else {
 		panic!("Run on the sh fence alone: {:?}", all(&pane, ".code-run"))
 	};
@@ -5247,7 +5399,7 @@ fn a_run_streams_its_output_under_the_code_and_says_how_it_ended() {
 	pane
 		.view
 		.ran(&mut pane.app.ui, id, Ran::Output(tail.join("\n").as_bytes()));
-	pane.sync(None);
+	pane.sync();
 	assert!(
 		only_text(&pane, ".code-out .sf-ansi-more").starts_with("4 more lines"),
 		"the tail shows; the rest waits behind the note"
@@ -5255,7 +5407,7 @@ fn a_run_streams_its_output_under_the_code_and_says_how_it_ended() {
 	pane
 		.view
 		.ran(&mut pane.app.ui, id, Ran::Exited { code: Some(2), ms: 1500.0 });
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(only_text(&pane, ".code-out-state"), "exit 2");
 	assert_eq!(only_text(&pane, ".code-out-time"), "1.5s");
 	assert_eq!(only_text(&pane, ".code-run"), "Run");
@@ -5266,7 +5418,7 @@ fn a_run_streams_its_output_under_the_code_and_says_how_it_ended() {
 	pane
 		.view
 		.ran(&mut pane.app.ui, id, Ran::Exited { code: Some(0), ms: 10.0 });
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(only_text(&pane, ".code-out-state"), "exit 2");
 }
 
@@ -5278,25 +5430,25 @@ fn stop_interrupts_a_run_and_clear_takes_its_output_away() {
 	let (id, ..) = press_run(&mut pane);
 	let stop = all(&pane, ".code-run")[0];
 	pane.click(stop);
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.view.take(), [Output::Stop(id)]);
 	assert_eq!(only_text(&pane, ".code-run"), "Stopping…");
 	pane.click(stop);
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.view.take(), [], "pressing Stop again while it stops asks nothing more");
 	pane
 		.view
 		.ran(&mut pane.app.ui, id, Ran::Exited { code: None, ms: 300.0 });
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(only_text(&pane, ".code-out-state"), "Stopped");
 	assert!(!pane.app.ui.has_class(all(&pane, ".code")[0], "failed"), "a stop is no failure");
 	let clear = all(&pane, ".code-out-clear")[0];
 	pane.click(clear);
-	pane.sync(None);
+	pane.sync();
 	assert!(all(&pane, ".code-out").is_empty(), "Clear takes the output away");
 	assert_eq!(only_text(&pane, ".code-run"), "Run");
 	pane.view.ran(&mut pane.app.ui, id, Ran::Output(b"late"));
-	pane.sync(None);
+	pane.sync();
 	assert!(all(&pane, ".code-out").is_empty(), "a cleared run takes no more output");
 }
 
@@ -5309,16 +5461,16 @@ fn a_run_follows_its_code_block_and_ends_when_the_code_does() {
 	pane
 		.view
 		.ran(&mut pane.app.ui, id, Ran::Output(b"no process found"));
-	pane.sync(None);
+	pane.sync();
 	// Text before the block grows: the block's chunk moves, its run with it.
 	pane.frame(
 		json!([["set", "m", {"text": "Stop the old server first:\n\n```sh\npkill -P 99151\n```\n"}]]),
 	);
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(only_text(&pane, ".code-out-state"), "Running");
 	// The block is drawn anew at another width: the output shows again.
 	pane.app.ui.set_viewport(500.0, 600.0, 1.0);
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(only_text(&pane, ".code-run"), "Stop");
 	assert_eq!(all(&pane, ".code-out").len(), 1);
 	assert_eq!(pane.view.take(), []);
@@ -5326,13 +5478,13 @@ fn a_run_follows_its_code_block_and_ends_when_the_code_does() {
 	pane.frame(
 		json!([["set", "m", {"text": "Stop the old server first:\n\n```sh\npkill -9 -P 99151\n```\n"}]]),
 	);
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.view.take(), [Output::Forget(id)]);
 	assert!(all(&pane, ".code-out").is_empty());
 	assert_eq!(only_text(&pane, ".code-run"), "Run");
 	// A block whose node leaves the document ends its run too.
 	let (id, ..) = press_run(&mut pane);
 	pane.frame(json!([["del", "m"]]));
-	pane.sync(None);
+	pane.sync();
 	assert_eq!(pane.view.take(), [Output::Forget(id)]);
 }

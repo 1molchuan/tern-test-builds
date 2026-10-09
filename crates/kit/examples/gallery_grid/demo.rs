@@ -269,6 +269,8 @@ fn build(app: &mut App, shot: Shot) {
 	let App { ui, grid, model } = app;
 	ui.update(0.0);
 	grid.as_mut().expect("mounted").sync(ui, model);
+	// Mount the rows in view, as a frame's callbacks do.
+	stencil_ui::settle_items(app);
 }
 
 /// Renders the grid pages in both themes into `out`.
@@ -294,6 +296,9 @@ pub fn run(gpu: &gfx::Gpu, out: &Path) {
 			let path = out.join(format!("kit-gallery-{name}-{}.png", theme.name()));
 			let ui = &mut app.ui;
 			ui.update(0.0);
+			ui.update(2_000.0);
+			stencil_ui::settle_items(&mut app);
+			let ui = &mut app.ui;
 			ui.update(2_000.0);
 			let scene = ui.scene(gpu, &mut renderer).clone();
 			let canvas = stencil_ui::paint::canvas_color(ui);

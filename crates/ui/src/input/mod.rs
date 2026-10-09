@@ -104,6 +104,7 @@ pub use drag::{Blob, DragData, DragImage, DragKinds, DragOps, DragOut, DropOp};
 pub use edit::{AccessibleText, BeforeInput, EditContext, MAX_ACCESSIBLE_TEXT};
 pub use momentum::{FLING_DECAY, FLING_MIN, FLING_STOP, RUBBER_BAND, SPRING_RATE};
 pub use scroll::{ScrollBehavior, ScrollBlock};
+pub(crate) use scroll::{align_axis, programmatic_scroller};
 pub(crate) use select::Bounds;
 pub use shortcut::{KeyPress, Shortcut, ShortcutError};
 use smallvec::SmallVec;
@@ -765,6 +766,11 @@ pub struct Event {
 	/// clock ([`Document::now`]) when it was dispatched (synthesized and
 	/// scenario input, events outside input).
 	pub time:         f64,
+	/// A `Scroll` that scroll anchoring made ([`crate::anchor`]): content
+	/// changed above the scrollport and the offset followed it, so what
+	/// shows did not move. Handlers that treat scrolls as the user's (a
+	/// view unpinning from its end) ignore these.
+	pub anchored:     bool,
 	stopped:          bool,
 	prevented:        bool,
 	/// The node whose handler first called [`Event::prevent`] (the claimant
@@ -817,6 +823,7 @@ impl Event {
 			predicted: Vec::new(),
 			pencil: None,
 			time: 0.0,
+			anchored: false,
 			stopped: false,
 			prevented: false,
 			prevented_by: None,
@@ -1430,6 +1437,19 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 		doc.input.caret = None;
 	}
 	moving || wheeling || settling || smoothing || autoscrolling || fading || caret_fading
+}
+
+/// Scroll anchoring moved `node`'s offset by `delta` ([`crate::anchor`]):
+/// its running smooth scroll, wheel glide and snap tracking move with it, so
+/// they land on the content they were heading for, and an anchored Scroll
+/// event is queued.
+pub(crate) fn anchored(doc: &mut Document, node: NodeId, delta: [f32; 2]) {
+	smooth::shift(doc, node, delta);
+	wheel_smooth::shift(doc, node, delta);
+	snap::shift(doc, node, delta);
+	let mut event = Event::new(EventKind::Scroll, node);
+	event.anchored = true;
+	doc.input.pending.push_back(event);
 }
 
 /// Runs the document's due input timers — the long press of a held touch —

@@ -884,7 +884,7 @@ impl Document {
 			cache.defer_hidden = on;
 			if on {
 				self.styles.hidden_roots.insert(node);
-			} else {
+			} else if !may_skip(&self.nodes[node]) {
 				self.styles.hidden_roots.remove(&node);
 			}
 			self.mark_style(node);
@@ -945,11 +945,38 @@ fn request_resolution(doc: &mut Document, node: NodeId) {
 	doc.styles.dirty = true;
 }
 
-/// Whether `node` is an opted-in boundary ([`Document::set_hidden_styles`])
-/// that hides its subtree now (`display: none`).
+/// Whether `node` is a boundary that hides its subtree now: opted in
+/// ([`Document::set_hidden_styles`]) and `display: none`, or skipping its
+/// contents ([`crate::visibility`]).
 pub(crate) fn hides(nodes: &Nodes, node: NodeId) -> bool {
 	let n = &nodes[node];
-	n.style.cache.defer_hidden && n.style.computed.is(Property::Display, Keyword::None)
+	(n.style.cache.defer_hidden && n.style.computed.is(Property::Display, Keyword::None))
+		|| crate::visibility::skips(n)
+}
+
+/// Whether `node`'s `content-visibility` may skip its contents (`auto` or
+/// `hidden`): a hidden boundary of its own.
+fn may_skip(node: &Node) -> bool {
+	matches!(
+		node.style.computed.keyword(Property::ContentVisibility),
+		Some(Keyword::Auto | Keyword::Hidden)
+	)
+}
+
+/// Registers `node` as a hidden boundary while its `content-visibility` may
+/// skip its contents (`on`).
+pub(crate) fn content_visibility_changed(doc: &mut Document, node: NodeId, on: bool) {
+	if on {
+		doc.styles.hidden_roots.insert(node);
+	} else if !doc.nodes[node].style.cache.defer_hidden {
+		doc.styles.hidden_roots.remove(&node);
+	}
+}
+
+/// Resolves the contents a skipped element deferred now that it is
+/// relevant: the next restyle replays them like a revealed hidden boundary.
+pub(crate) fn reveal_skipped(doc: &mut Document, node: NodeId) {
+	request_resolution(doc, node);
 }
 
 /// Whether the boundaries hiding now ([`hides`]) differ from `last` (sorted),
@@ -1108,11 +1135,10 @@ fn defer_children(
 	plan: DeferredPlan,
 	walk: &mut Walk,
 ) -> bool {
-	let n = &doc.nodes[node];
-	if force || !n.style.cache.defer_hidden || !n.style.computed.is(Property::Display, Keyword::None)
-	{
+	if force || !hides(&doc.nodes, node) {
 		return false;
 	}
+	let n = &doc.nodes[node];
 	let has_children = !n.children.is_empty();
 	let cache = &mut doc.nodes[node].style.cache;
 	if !cache.deferred {
@@ -1423,10 +1449,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		|| animated
 		|| cascade_dirty
 		|| flags.contains(Dirty::DESCENDANT)
-		|| (n.style.cache.deferred
-			&& (pass.force
-				|| !n.style.cache.defer_hidden
-				|| !n.style.computed.is(Property::Display, Keyword::None))))
+		|| (n.style.cache.deferred && (pass.force || !hides(&doc.nodes, node))))
 	{
 		// Nothing here or below is dirty; only active subjects reach below.
 		if !walk.subjects.is_empty() && n.pseudo.is_none() {
@@ -1965,6 +1988,14 @@ fn finalize(
 	}
 	crate::glyph_effect::style_changed(&mut doc.glyph_effects, node, &computed);
 	doc.follow.style_changed(node, &computed, doc.now);
+	let skippable = |s: &ComputedStyle| {
+		s.keyword(Property::ContentVisibility)
+			.filter(|&k| k != Keyword::Visible)
+	};
+	let (was, is) = (if first { None } else { skippable(&old) }, skippable(&computed));
+	if was != is && doc.nodes[node].pseudo.is_none() {
+		crate::visibility::styled(doc, node, was, is);
+	}
 	let style = &mut doc.nodes[node].style;
 	style.last_change = invalidation;
 	style.computed = computed;

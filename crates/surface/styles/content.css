@@ -461,7 +461,7 @@
 	-webkit-user-select: text;
 }
 /* The source's full height belongs to its enclosing scroller, including
-   virtual spacers; clipping must not make it shrink to the viewport. */
+   its unmounted lines; clipping must not make it shrink to the viewport. */
 .sf-code {
 	flex-shrink: 0;
 }
@@ -514,7 +514,7 @@
 .sf-code.wrap .sf-lt {
 	overflow-wrap: anywhere;
 }
-.sf-code.virtual:not(.wrap) .sf-ln {
+.sf-code:not(.wrap) .sf-ln {
 	height: var(--sf-lh);
 	min-height: 0;
 }

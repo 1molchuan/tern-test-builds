@@ -33,9 +33,8 @@ pair on one wrapping line, `key value · key value`, with nothing wrapping insid
 
 Keys and values are spans: a string, or a list of spans with style tokens (see [Text](text.md)).
 
-A long grid-layout `kv` in the transcript mounts only the pairs in view plus a few beyond each edge, between
-invisible spacers (`.sf-data-pad`) that keep the scroll height. Pairs patch in place when their text changes. Copying
-the whole view still captures every pair.
+A long grid-layout `kv` mounts only the pairs near what shows; the pairs not mounted keep their place in the scroll
+height. Pairs patch in place when their text changes. Copying the whole view still captures every pair.
 
 **Build it:** `tern.ui.kv(items)` (see [UI Builders](../reference/ui.md#kv)), or
 `tern.ui.node("kv", { items = { { k = …, v = … } }, layout = "inline" })`. The builder has no `layout` argument: set
@@ -54,14 +53,12 @@ the whole view still captures every pair.
 
 ```html
 <div class="sf sf-kv" data-id="…">            <!-- .inline with layout = "inline" -->
-	<div class="sf-data-pad sf-hidden" aria-hidden="true"></div>
 	<div class="sf-kv-item first">
 		<span class="sf-kv-sep" aria-hidden="true">·</span>
 		<div class="sf-kv-k">context</div>
 		<div class="sf-kv-v">prod</div>
 	</div>
 	<div class="sf-kv-item">…</div>
-	<div class="sf-data-pad sf-hidden" aria-hidden="true"></div>
 </div>
 ```
 
@@ -69,12 +66,11 @@ the whole view still captures every pair.
 | --- | --- |
 | The node | `.sf-kv` |
 | Inline layout | `.sf-kv.inline` |
-| One pair | `.sf-kv-item` (inner, may change; `display: contents` in the grid) |
+| One pair | `.sf-kv-item` (inner, may change; in the grid, a row taking `.sf-kv`'s columns) |
 | The first pair | `.sf-kv-item.first` (inner; its separator is hidden) |
 | Key | `.sf-kv-k` (inner, may change) |
 | Value | `.sf-kv-v` (inner, may change) |
 | The `·` between inline pairs | `.sf-kv-sep` (inner; `display: none` in the grid) |
-| Spacers for unmounted pairs | `.sf-data-pad` (inner; `.sf-hidden` when empty) |
 
 The grid sets `column-gap: 14px` and `row-gap: 1px`. In the transcript Tern writes `grid-template-columns` inline
 (the widest key in px, then `minmax(0, 1fr)`), so a sheet that changes the key column needs `!important` or a
@@ -126,9 +122,8 @@ both ends (paths drop directories first).
 kind reads the same props (see [Motion](motion.md#meter)). It is 8 cells wide naturally and as wide as the column in
 a `grow` column. Hovering it shows its `title`.
 
-**Long tables.** In the transcript a long table mounts only the rows in view and a few beyond each edge (rows have a
-fixed stride: one line plus 6px), between `.sf-data-pad` spacers that keep the scroll height. Copying the whole view
-still captures every row.
+**Long tables.** A long table mounts only the rows near what shows (rows have a fixed stride: one line plus 6px); the
+rows not mounted keep their place in the scroll height. Copying the whole view still captures every row.
 
 **Rows are not selectable.** A table has no row selection, no row events and no per-row actions: `rows` entries
 are data, not nodes. For clickable rows use a [`list`](lists.md#list) of `item`s, or put `actions` on the table node
@@ -185,7 +180,7 @@ rows the ids `r0`, `r1`, …; build the props yourself when you want stable row 
 			<div class="sf-tbl-h ta-end" role="columnheader">CPU</div>
 			<div class="sf-tbl-h off" role="columnheader">Memory</div>   <!-- hidden by priority -->
 		</div>
-		<div class="sf-data-pad sf-hidden" aria-hidden="true"></div>
+		<div class="sf-tbl-body" role="rowgroup">
 		<div class="sf-tbl-row" role="row" aria-rowindex="2" data-key="api">
 			<div class="sf-tbl-c" role="cell">api-7d9f</div>
 			<div class="sf-tbl-c ta-end" role="cell">120m</div>
@@ -197,7 +192,7 @@ rows the ids `r0`, `r1`, …; build the props yourself when you want stable row 
 			</div>
 		</div>
 		<div class="sf-tbl-row last" role="row" aria-rowindex="3" data-key="worker">…</div>
-		<div class="sf-data-pad sf-hidden" aria-hidden="true"></div>
+		</div>
 	</div>
 	<div class="sf-tbl-probe" aria-hidden="true">…</div>   <!-- hidden, measured for sizing -->
 </div>
@@ -207,7 +202,8 @@ rows the ids `r0`, `r1`, …; build the props yourself when you want stable row 
 | --- | --- |
 | The node | `.sf-table` |
 | The grid | `.sf-tbl` (inner, may change) |
-| Header row / one row | `.sf-tbl-row.head` / `.sf-tbl-row` (inner; `display: contents`, so style the cells) |
+| Header row / one row | `.sf-tbl-row.head` / `.sf-tbl-row` (inner; a row taking `.sf-tbl`'s columns) |
+| The rows below the header | `.sf-tbl-body` (inner, may change) |
 | A row by id | `.sf-tbl-row[data-key='api']` (inner) |
 | The last row | `.sf-tbl-row.last` (inner; its cells drop the hairline) |
 | Header cell / cell | `.sf-tbl-h` / `.sf-tbl-c` (inner, may change) |
@@ -215,14 +211,13 @@ rows the ids `r0`, `r1`, …; build the props yourself when you want stable row 
 | Hidden column | `.sf-tbl-h.off`, `.sf-tbl-c.off` (inner; `display: none`) |
 | Meter cell | `.sf-tbl-c.meter` (inner); its bar `.sf-meter`, `.sf-mt-track`, `.sf-mt-fill`, `.sf-mt-part` |
 | Meter level / tone | `.sf-meter[data-level='warn' \| 'bad']`, `.sf-meter[data-tone]`, `.sf-meter.unknown` |
-| Spacers | `.sf-data-pad` (inner) |
 | Width probe | `.sf-tbl-probe` (inner; never visible, don't style it) |
 
 Cells are `padding: 3px 7px` with a `var(--l1)` hairline (`box-shadow: inset 0 -1px 0`); header cells are 24px,
 `500 11.5px` sans in `--t3` over a `var(--l2)` hairline. The grid overhangs the node by 7px on each side so cell text
 lines up with the surrounding text. Column widths are inline `grid-template-columns` set by Tern; change cell
-padding with care, since sizing assumes 14px per cell. Row selectors such as `:nth-child` see the spacer and the
-header too: target `[data-key]` or `.last` instead.
+padding with care, since sizing assumes 14px per cell. Row selectors such as `:nth-child` count only the rows
+mounted near the viewport: target `[data-key]` or `.last` instead.
 
 ```lua
 local ui = tern.ui
@@ -275,9 +270,8 @@ closes that item at once, without a round trip, and Tern remembers it by item id
 choice. An item whose id disappears forgets its local state. Only the chevron toggles: a click on the label does
 nothing of its own.
 
-**Long trees.** In the transcript a tree mounts only the visible rows (in preorder, flattened, class `.windowed`)
-plus a few beyond each edge, between `.sf-data-pad` spacers; open/closed state is kept for unmounted items. Full
-capture draws the nested form.
+**Long trees.** A tree draws its open items as flat rows in preorder (class `.windowed`) and mounts only the rows
+near what shows; open/closed state is kept for unmounted items. Full capture draws the nested form.
 
 **Build it:** `tern.ui.tree(nodes)` (see [UI Builders](../reference/ui.md#tree)), or
 `tern.ui.node("tree", { nodes = … })`. The builder assigns ids `t0`, `t1`, … depth-first; those shift when items are

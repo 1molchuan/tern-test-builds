@@ -571,13 +571,12 @@ pub fn poll(app: &mut Tern) {
 	}
 }
 
-/// Advances per-frame work (the graph's scroll fill, file view caret
-/// blink, media playback); returns whether another frame is wanted.
+/// Advances per-frame work (file view caret blink, media playback);
+/// returns whether another frame is wanted.
 pub fn tick(app: &mut Tern, now_ms: f64) -> bool {
 	let _span = tracing::trace_span!("git_tick").entered();
 	let mut more = false;
 	for id in blocks(app) {
-		graph::tick(app, id);
 		more |= editor::tick(app, id, now_ms);
 		more |= diff::media::tick(app, id, now_ms);
 	}

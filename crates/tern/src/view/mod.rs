@@ -132,6 +132,7 @@ pub mod theme_picker;
 pub mod thumbs;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod update;
+pub mod vrows;
 pub mod vtabs;
 pub mod window;
 pub mod windows;

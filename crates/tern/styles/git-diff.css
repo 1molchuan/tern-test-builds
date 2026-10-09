@@ -545,9 +545,7 @@
 /* ---------- rows */
 .gb-surface {
 	.kd-r {
-		position: absolute;
-		left: 0;
-		right: 0;
+		position: relative;
 		height: var(--kd-rh, 20px);
 		display: flex;
 		white-space: pre;
@@ -1030,15 +1028,12 @@
 		overflow-y: auto;
 		overflow-x: hidden;
 	}
-	.kd-hspace {
+	.kd-hlist {
 		position: relative;
 		width: 100%;
 		padding: 4px 0;
 	}
 	.kd-hs {
-		position: absolute;
-		left: 0;
-		right: 0;
 		height: 48px;
 		padding: 2px 6px;
 	}

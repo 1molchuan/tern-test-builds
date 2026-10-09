@@ -587,7 +587,7 @@ fn relative_weight(parent: f32, bolder: bool) -> f32 {
 /// value; percentages stay.
 fn absolutize(value: &mut Value, cx: &mut Units) {
 	match value {
-		Value::Length(l) => length(l, cx),
+		Value::Length(l) | Value::Remembered(Some(l)) => length(l, cx),
 		Value::LengthPair(list) => list.iter_mut().for_each(|l| length(l, cx)),
 		Value::Particles(Some(particles)) => particles.gravity *= cx.zoom,
 		Value::Rect(list) => list.iter_mut().for_each(|l| length(l, cx)),

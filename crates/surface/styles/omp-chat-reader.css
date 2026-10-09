@@ -558,9 +558,10 @@
 /* ---------- dock: quiet rows over a 736px glass composer, a mono footer under it;
    whatever else omp docks (a pending diff, a live tool) sits on its 720px line too,
    narrower than the transcript's measure.
-   The transcript slides on under the rows over the composer and fades out
-   in the 24px above it, which the dock's top keeps clear when nothing floats
-   there (Chat::underlap) */
+   Scrolled back, the transcript slides on under the rows over the composer
+   and on under the floating composer itself (Chat::docking), sinking into the
+   scroll edge from the dock's top, whose 24px the dock keeps clear when nothing
+   floats there (Chat::underlap) */
 .sf-chat-reader.sf-dock {
 	padding-top: 24px;
 }
@@ -1166,7 +1167,7 @@
 	box-shadow: inset 0 0 0 1px var(--l4);
 }
 /* rows: 10px soft selection, no gradient edge; the current item an ok check */
-.sf-chat-reader .pk-spacer {
+.sf-chat-reader .pk-rows {
 	margin: 0 10px;
 }
 .sf-chat-reader .pk-selbar {

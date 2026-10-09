@@ -910,6 +910,8 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 		Value::Color(c) => write!(f, "{}", CssColor(*c)),
 		Value::Url(u) => write!(f, "{}", Url(u)),
 		Value::Position(p) => write!(f, "{p}"),
+		Value::Remembered(None) => f.write_str("auto none"),
+		Value::Remembered(Some(l)) => write!(f, "auto {l}"),
 		Value::Radius(h, v) if h == v => write!(f, "{h}"),
 		Value::Radius(h, v) => write!(f, "{h} {v}"),
 		Value::Images(list) => write!(f, "{}", Sep(list, ", ")),

@@ -149,8 +149,7 @@ impl Grid {
 		if ly < head {
 			return Zone::Extra;
 		}
-		let rows = self.row_geom(head);
-		let Some(row) = rows.at(ly, offset, (ch - head).max(0.0)) else {
+		let Some(row) = self.row_geom(ui).at(ly, offset) else {
 			return Zone::None;
 		};
 		match self.columns.hit(lx, left) {
@@ -302,9 +301,8 @@ impl Grid {
 			_ => {
 				// Past the last column: the last shown one.
 				let ([_, offset], _) = self.viewport(ui);
-				let rows = self.row_geom(head);
 				let (Some(row), Some(&col)) =
-					(rows.at(ly, offset, (ch - head).max(0.0)), self.columns.shown.last())
+					(self.row_geom(ui).at(ly, offset), self.columns.shown.last())
 				else {
 					return;
 				};
@@ -513,9 +511,7 @@ impl Grid {
 			return;
 		};
 		if let Some((nav, extend)) = nav_for(&key, mods) {
-			let ([_, _], [_, ch]) = self.viewport(ui);
-			let head = self.head_height();
-			let page = self.row_geom(head).page((ch - head).max(0.0));
+			let page = self.row_geom(ui).page();
 			match step(here, nav, self.rows, &self.columns.shown, page) {
 				Some(Step::To(p)) => self.go(ui, model, p, extend),
 				Some(Step::PastEnd) => self.outbox.push(GridEvent::TabPastEnd),

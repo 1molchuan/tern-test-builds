@@ -89,9 +89,6 @@
 .tv-cover > .sf-dock {
 	flex: none;
 }
-.sf-pad {
-	flex: none;
-}
 .sf-hidden {
 	display: none !important;
 }

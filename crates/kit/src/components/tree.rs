@@ -32,9 +32,10 @@
 //! leaf or toggles a parent.
 //!
 //! Large trees (file trees, thousands of refs) should not mount a node per
-//! item: [`flatten`] the open items and fill a [`super::RowPool`] of
-//! absolutely positioned `.tree-row`s ([`TREE_ROW`] px apart) with
-//! [`FlatRow::sync`]. Such flat rows draw their guides themselves: one
+//! item: [`flatten`] the open items into an engine virtual container
+//! (`stencil_ui::Document::set_uniform_items`, [`TREE_ROW`] px apart) whose
+//! `.tree-row`s [`FlatRow::sync`] fills. Such flat rows draw their guides
+//! themselves: one
 //! `repeating-linear-gradient` background sized `--d × 14px` (`tree.css`), so
 //! a row's depth is its only per-row guide state.
 
@@ -561,9 +562,9 @@ pub struct FlatRow<'a> {
 }
 
 impl FlatRow<'_> {
-	/// Fills a pooled `.tree-row` element (`div`, absolutely positioned by the
-	/// caller at `index * TREE_ROW`, e.g. a [`super::RowPool`] slot) with this
-	/// row: content, `--d` and `.shut`. `--d` also sizes the row's indent
+	/// Fills a flat `.tree-row` element (`div`, a virtual container's item
+	/// [`TREE_ROW`] px tall) with this row: content, `--d` and `.shut`. `--d`
+	/// also sizes the row's indent
 	/// guides (`tree.css`: one 1px line per ancestor level). Selection (`.on`)
 	/// stays the caller's.
 	pub fn sync<A: 'static>(&self, ui: &mut Ui<A>, row: NodeId) {

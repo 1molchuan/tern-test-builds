@@ -113,11 +113,6 @@ pub struct Found {
 }
 
 impl Found {
-	/// The protocol node whose unseen content an explicit find must reveal.
-	pub(crate) fn node(&self) -> &str {
-		&self.hit.id
-	}
-
 	/// Takes its marks off: the ring and the overlay; true when either was
 	/// shown.
 	fn unmark<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
@@ -140,12 +135,10 @@ pub(crate) fn set<A: 'static>(ui: &mut Ui<A>, st: &mut State, hit: Option<Hit>) 
 		return;
 	}
 	if let Some(mut old) = st.hit.take() {
-		if let Some(m) = st.nodes.get_mut(&old.hit.id) {
-			match m.kind {
-				stencil_term::Kind::Md => kinds::md::clear_hit::<A>(m),
-				stencil_term::Kind::Code => kinds::code::clear_hit(m),
-				_ => {},
-			}
+		if let Some(m) = st.nodes.get_mut(&old.hit.id)
+			&& matches!(m.kind, stencil_term::Kind::Code)
+		{
+			kinds::code::clear_hit(m);
 		}
 		st.dirty = true;
 		old.unmark(ui);
@@ -243,21 +236,19 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		found.boxes.clear();
 		return found.unmark(cx.ui);
 	};
-	let prepared = if cx.env.viewport == crate::Viewport::All {
-		None
-	} else {
-		found.hit.occurrence.as_ref().and_then(|(query, nth)| {
-			let node = cx.doc().get(&found.hit.id)?;
-			let mut mounted = cx.st.nodes.remove(&found.hit.id)?;
-			let target = match mounted.kind {
-				stencil_term::Kind::Md => kinds::md::reveal_hit(cx, node, &mut mounted, query, *nth),
-				stencil_term::Kind::Code => kinds::code::reveal_hit(cx, &mut mounted, query, *nth),
-				_ => None,
-			};
-			cx.st.nodes.insert(found.hit.id.clone(), mounted);
-			target
-		})
-	};
+	// Long Markdown and code lay out only what is near the viewport: their
+	// kinds bring the occurrence's part in, whatever is laid out now.
+	let prepared = found.hit.occurrence.as_ref().and_then(|(query, nth)| {
+		let node = cx.doc().get(&found.hit.id)?;
+		let mut mounted = cx.st.nodes.remove(&found.hit.id)?;
+		let target = match mounted.kind {
+			stencil_term::Kind::Md => kinds::md::reveal_hit(cx, node, &mounted, query, *nth),
+			stencil_term::Kind::Code => kinds::code::reveal_hit(cx, &mut mounted, query, *nth),
+			_ => None,
+		};
+		cx.st.nodes.insert(found.hit.id.clone(), mounted);
+		target
+	});
 	let origin = cx.ui.rect(main);
 	let r = cx.ui.rect(el);
 	let drawn = (el, subtree, [r.x - origin.x, r.y - origin.y, r.w, r.h]);

@@ -322,9 +322,9 @@ fn answer(
 /// The folder a drop on element `node` lands in.
 fn target_at(app: &Tern, node: NodeId) -> Option<Target> {
 	let root = app.session.files.root()?;
-	let pool = app.tree.pool.as_ref()?;
+	let items = app.tree.items?;
 	let body = app.tree.body;
-	let row = pool.row_at(&app.ui, node).or_else(|| {
+	let row = app.ui.item_index(items, node).or_else(|| {
 		app.ui.closest(node, ".ft-stuck").and_then(|n| {
 			app.ui
 				.attr(n, "data-row")
@@ -340,7 +340,7 @@ fn target_at(app: &Tern, node: NodeId) -> Option<Target> {
 		let i = row?;
 		return Some(Target {
 			dir:    root.abs(&tree.rel(r.tail)),
-			lit:    pool.node(i),
+			lit:    app.ui.item_element(items, i),
 			closed: (!tree.is_open(r.tail)).then_some(r.tail),
 		});
 	}
@@ -348,7 +348,9 @@ fn target_at(app: &Tern, node: NodeId) -> Option<Target> {
 	let lit = if parent == tree.root() {
 		Some(body)
 	} else {
-		flat.find(tree, parent).and_then(|p| pool.node(p))
+		flat
+			.find(tree, parent)
+			.and_then(|p| app.ui.item_element(items, p))
 	};
 	Some(Target { dir: root.abs(&tree.rel(parent)), lit, closed: None })
 }

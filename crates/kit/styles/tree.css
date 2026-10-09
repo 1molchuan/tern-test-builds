@@ -36,7 +36,7 @@
 		background-color 0.12s,
 		color 0.12s;
 }
-/* flat rows (pooled, FlatRow::sync, RowPool) paint their own guides: one 1px line per ancestor level at its chevron, sized by --d; nested .tree-node rows get theirs from .tree-kids */
+/* flat rows (virtual container items filled by FlatRow::sync) paint their own guides: one 1px line per ancestor level at its chevron, sized by --d; nested .tree-node rows get theirs from .tree-kids */
 .tree-row {
 	background-image: repeating-linear-gradient(90deg, var(--l2) 0 1px, transparent 1px 14px);
 	background-size: calc(var(--d, 0) * 14px) 100%;

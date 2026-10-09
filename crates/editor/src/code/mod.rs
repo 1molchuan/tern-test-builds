@@ -37,8 +37,9 @@
 //! opt-in there ([`CodeView::set_line_numbers`], counted from
 //! [`CodeView::set_first_number`]); git changes show inline as in a block.
 //! One longer than [`limits::OVERSCAN`] rows fills only the rows within
-//! that of the window's viewport, so a long one in a scrolling page places
-//! what can show.
+//! that of what its clip viewport shows
+//! ([`stencil_ui::Document::visible_part`]), so a long one in a scrolling
+//! page places what can show.
 //!
 //! **Carets.** The host's [`CursorStyle`] ([`CodeView::set_cursor`]) shapes
 //! every caret (the editor's own 2 px bar by default; a translucent block
@@ -2057,19 +2058,19 @@ impl CodeView {
 		ui.mark_paint(self.text_el);
 	}
 
-	/// An inline view's visual rows inside the window's viewport (empty at
-	/// the edge it is past when off screen), rows of `h` px; every row when
+	/// An inline view's visual rows its clip viewport shows (empty at the
+	/// edge it is past when off screen), rows of `h` px; every row when
 	/// it has no more than the overscan (they all fill wherever it is, so
 	/// its place need not be laid out).
-	fn inline_band<A: 'static>(&self, ui: &mut Ui<A>, h: f64) -> Range<u64> {
+	fn inline_band<A: 'static>(&self, ui: &Ui<A>, h: f64) -> Range<u64> {
 		let rows = self.map.rows();
 		if rows <= limits::OVERSCAN as u64 {
 			return 0..rows;
 		}
-		let r = ui.rect(self.text_el);
-		let (y, vh) = (f64::from(r.y), f64::from(ui.viewport[1]));
-		let top = (-y).clamp(0.0, rows as f64 * h);
-		let bottom = (vh - y).clamp(top, rows as f64 * h);
+		let [top, bottom] = ui.visible_part(self.text_el).unwrap_or_default();
+		let end = rows as f64 * h;
+		let top = f64::from(top).min(end);
+		let bottom = f64::from(bottom).clamp(top, end);
 		(top / h).floor() as u64..((bottom / h).ceil() as u64).min(rows)
 	}
 
@@ -2085,7 +2086,7 @@ impl CodeView {
 
 	/// Whether an inline view's viewport band came within half the
 	/// overscan of the rows it holds (the page scrolled): time to refill.
-	fn band_moved<A: 'static>(&self, ui: &mut Ui<A>) -> bool {
+	fn band_moved<A: 'static>(&self, ui: &Ui<A>) -> bool {
 		let Some(m) = self.metrics else {
 			return false;
 		};

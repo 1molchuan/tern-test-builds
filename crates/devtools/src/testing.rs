@@ -175,6 +175,8 @@ impl Pair {
 		self.inspector.serve(&mut self.target);
 		self.target.update(self.now);
 		self.front.refresh();
+		// The window's frame mounts the panels' virtual rows (`run_callbacks`).
+		stencil_ui::settle_items(&mut self.front);
 		self.front.ui.update(self.now);
 	}
 }

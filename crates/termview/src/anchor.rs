@@ -4,9 +4,9 @@
 //! estimates it mounted, an image decoding) moves what shows without moving
 //! the ruler. An [`Anchor`] is the laid-out element at the viewport's top,
 //! which the viewport keeps to as that content settles, as CSS scroll
-//! anchoring does. Anchors stay below `main`: the transcript container has
-//! no stable content offset when virtualized children change height, so
-//! an unmounted child is placed by the ruler instead.
+//! anchoring does. Anchors stay below `main`'s children: `main` is a virtual
+//! container whose unmounted children are padding, so a child not mounted
+//! is placed by the ruler instead.
 
 use stencil_ui::{
 	NodeId, Ui,
@@ -18,11 +18,6 @@ use crate::Spot;
 /// Elements an [`Anchor`] keeps: the one at the viewport's top and its
 /// nearest ancestors.
 const DEPTH: usize = 8;
-/// The classes of the spacers windows stand in for unmounted content with:
-/// `stencil-surface`'s transcript, code block, Markdown and column windows
-/// (`sf-pad`), its kv, table and tree windows (`sf-data-pad`) and the kit's
-/// Markdown windows (`md-window-space`).
-const SPACERS: [&str; 3] = ["sf-pad", "sf-data-pad", "md-window-space"];
 
 /// The element at a viewport's top and its nearest ancestors inside the
 /// block, each with how far below that top its own top sat (px; negative
@@ -40,18 +35,13 @@ impl Anchor {
 	/// The anchor of a viewport whose top is `y` px into block element
 	/// `block`: the first element in document order that starts at or
 	/// below `y`, else the deepest one straddling it; elements out of flow
-	/// are passed over. Where that is a spacer ([`SPACERS`]) standing in for
-	/// unmounted content, a nested window holding it is the anchor: that
-	/// window lays out what the spacer stands for at the same offset from its
-	/// top once it mounts it, while the spacer's own top drops by every row
-	/// mounted before it (a trailing spacer, or the whole of a window
-	/// scrolled out of view, as the viewport comes back up into it). Nor is
-	/// what follows the spacer: content mounting in its place would push
-	/// that, and the viewport, by its height. A spacer directly in `main` has
-	/// no DOM anchor: the ruler tracks its unmounted children as they settle.
-	/// Starts inside `spot`'s measured child, never a neighboring card that
-	/// temporarily overlaps its position before preview fitting finishes.
-	/// Reads the layout as last flushed.
+	/// are passed over. Where `y` falls in the padding a virtual container
+	/// stands in for its unmounted items with (`stencil_ui::items`), that is
+	/// its first mounted item below `y`, else the container itself: the
+	/// container lays out what its padding stands for at the same offset
+	/// from its top once it mounts it. Starts inside `spot`'s measured child,
+	/// never a neighboring card that temporarily overlaps its position before
+	/// preview fitting finishes. Reads the layout as last flushed.
 	pub fn find<A: 'static>(ui: &Ui<A>, block: NodeId, y: f64, spot: Spot) -> Option<Self> {
 		let root = spot.element()?;
 		if !ui.contains(root)
@@ -64,6 +54,15 @@ impl Anchor {
 		anchor.push(root, f64::from(ui.offset_in(root, block)[1]) - y);
 		let mut at = root;
 		'down: loop {
+			// Content an element clips away (a clamped preview, a scroller)
+			// moves inside it without moving what the user reads: the clip
+			// itself is the anchor.
+			let style = &ui.node(at).style.computed;
+			let clips = !(style.is(Property::OverflowX, Keyword::Visible)
+				&& style.is(Property::OverflowY, Keyword::Visible));
+			if clips && ui.scroll_size(at)[1] > ui.client_size(at)[1] + 0.5 {
+				break;
+			}
 			for &el in ui.children(at) {
 				let node = ui.node(el);
 				let h = f64::from(node.layout.height);
@@ -79,9 +78,6 @@ impl Anchor {
 				let top = f64::from(ui.offset_in(el, block)[1]);
 				if top + h <= y {
 					continue;
-				}
-				if SPACERS.iter().any(|&class| ui.has_class(el, class)) {
-					break 'down;
 				}
 				anchor.push(el, top - y);
 				if top >= y {
@@ -171,9 +167,9 @@ mod tests {
 	#[test]
 	fn unmounted_transcript_content_follows_its_ruler_when_estimates_shrink() {
 		let (mut ui, block, main) = transcript();
-		let pad = child(&mut ui, main, 2000.0);
-		ui.add_class(pad, SPACERS[0]);
-		child(&mut ui, main, 1000.0);
+		ui.sync_items(main, (0..3).map(|k| (k, 0)), |_, _| 1000.0);
+		let tail = child(&mut ui, main, 1000.0);
+		ui.set_mounted_items(main, 2, &[tail]);
 		ui.flush();
 		let mut ruler = Ruler {
 			top:      0.0,
@@ -185,13 +181,14 @@ mod tests {
 		};
 		let spot = ruler.spot(1200.0).unwrap();
 		let anchor = Anchor::find(&ui, block, 1200.0, spot);
-		// Mounting the two omitted cards replaces their estimated spacer.
-		ui.remove(pad);
+		assert_eq!(anchor, None, "an unmounted card has no element to anchor on");
+		// Mounting the two omitted cards replaces the padding standing in
+		// for their estimates.
 		let first = child(&mut ui, main, 100.0);
 		let second = child(&mut ui, main, 1000.0);
-		let tail = ui.children(main)[0];
 		ui.insert_before(main, first, Some(tail));
 		ui.insert_before(main, second, Some(tail));
+		ui.set_mounted_items(main, 0, &[first, second, tail]);
 		ruler.children[0].px = 100.0;
 		ui.flush();
 		let top = anchor
@@ -199,6 +196,20 @@ mod tests {
 			.or_else(|| ruler.y(spot))
 			.unwrap();
 		assert_eq!(top, 300.0, "the viewport stays 200 px into the second card");
+	}
+
+	#[test]
+	fn content_moving_inside_a_clamped_card_leaves_the_card_where_it_reads() {
+		let (mut ui, block, main) = transcript();
+		let card = child(&mut ui, main, 200.0);
+		ui.set_style(card, "height:200px;flex:none;overflow:hidden");
+		let body = child(&mut ui, card, 600.0);
+		ui.flush();
+		let anchor = Anchor::find(&ui, block, 100.0, measured(card, 0.0, 100.0)).unwrap();
+		// Lines settling in the clipped preview move its content, not the card.
+		ui.set_style(body, "height:600px;flex:none;margin-top:-64px");
+		ui.flush();
+		assert_eq!(anchor.top(&ui, block), Some(100.0));
 	}
 
 	#[test]
@@ -240,43 +251,91 @@ mod tests {
 		assert_eq!(anchor.top(&ui, block), Some(300.0), "the second card stays in place");
 	}
 
-	#[test]
-	fn a_nested_spacer_keeps_its_window_as_the_anchor() {
-		let (mut ui, block, main) = transcript();
-		let window = child(&mut ui, main, 1000.0);
-		let pad = child(&mut ui, window, 1000.0);
-		ui.add_class(pad, SPACERS[0]);
-		ui.flush();
-		let anchor = Anchor::find(&ui, block, 200.0, measured(window, 0.0, 200.0)).unwrap();
-		let rows = child(&mut ui, window, 400.0);
-		ui.insert_before(window, rows, Some(pad));
-		ui.set_style(pad, "height:600px;flex:none");
-		ui.flush();
-		assert_eq!(anchor.top(&ui, block), Some(200.0), "mounting rows does not drag the viewport");
+	/// A nested virtual container in `main` holding ten items estimated
+	/// 100 px tall, `rows` of them mounted (each `h` px tall).
+	fn window<A: 'static>(
+		ui: &mut Ui<A>,
+		main: NodeId,
+		rows: std::ops::Range<usize>,
+		h: f32,
+	) -> NodeId {
+		let window = ui.create(Tag::Div);
+		ui.set_style(window, "flex:none");
+		ui.append(main, window);
+		ui.sync_items(window, (0..10).map(|k| (k, 0)), |_, _| 100.0);
+		mount(ui, window, rows, h);
+		window
 	}
 
-	/// A table window (an `ls -l` lens): rows are `display: contents`, so the
-	/// first box at or below the viewport's top is its trailing data spacer.
+	/// Mounts `rows` of `window` (each `h` px tall) in place of what it had.
+	fn mount<A: 'static>(ui: &mut Ui<A>, window: NodeId, rows: std::ops::Range<usize>, h: f32) {
+		for el in ui.children(window).to_vec() {
+			ui.remove(el);
+		}
+		let first = rows.start;
+		let els: Vec<NodeId> = rows.map(|_| child(ui, window, h)).collect();
+		ui.set_mounted_items(window, first, &els);
+		ui.flush();
+	}
+
 	#[test]
-	fn a_tables_trailing_data_spacer_does_not_drag_the_viewport() {
+	fn the_trailing_padding_of_a_nested_window_keeps_the_window_as_the_anchor() {
 		let (mut ui, block, main) = transcript();
-		let table = child(&mut ui, main, 1000.0);
-		let row = |ui: &mut Ui<()>, before: Option<NodeId>| {
-			let el = ui.create(Tag::Div);
-			ui.set_style(el, "display:contents");
-			ui.insert_before(table, el, before);
-			child(ui, el, 400.0);
+		let window = window(&mut ui, main, 0..2, 100.0);
+		assert_eq!(ui.box_size(window)[1], 1000.0, "padding stands in for the rest");
+		let anchor = Anchor::find(&ui, block, 500.0, measured(window, 0.0, 500.0)).unwrap();
+		mount(&mut ui, window, 0..6, 100.0);
+		assert_eq!(anchor.top(&ui, block), Some(500.0), "mounting rows does not drag the viewport");
+	}
+
+	#[test]
+	fn the_leading_padding_of_a_nested_window_anchors_on_its_first_mounted_item() {
+		let (mut ui, block, main) = transcript();
+		let window = window(&mut ui, main, 5..7, 100.0);
+		let anchor = Anchor::find(&ui, block, 200.0, measured(window, 0.0, 200.0)).unwrap();
+		// Scrolling back up mounts the rows above, laid out taller than
+		// estimated: the row that showed stays where it showed.
+		let row = ui.children(window)[0];
+		let mut els: Vec<NodeId> = (0..5)
+			.map(|_| {
+				let el = child(&mut ui, window, 150.0);
+				ui.insert_before(window, el, Some(row));
+				el
+			})
+			.collect();
+		els.extend_from_slice(ui.children(window).get(5..).unwrap_or_default());
+		ui.set_mounted_items(window, 0, &els);
+		ui.flush();
+		assert_eq!(ui.offset_in(row, block)[1], 750.0);
+		assert_eq!(anchor.top(&ui, block), Some(450.0));
+	}
+
+	/// A table window (an `ls -l` lens): rows are two grid cells each, the
+	/// rows not mounted the grid's padding.
+	#[test]
+	fn a_tables_trailing_padding_does_not_drag_the_viewport() {
+		let (mut ui, block, main) = transcript();
+		let table = ui.create(Tag::Div);
+		ui.set_style(table, "flex:none;display:grid;grid-template-columns:1fr 1fr");
+		ui.append(main, table);
+		ui.sync_items(table, (0..10).map(|k| (k, 0)), |_, _| 100.0);
+		ui.set_item_span(table, 2);
+		let cells = |ui: &mut Ui<()>, rows: std::ops::Range<usize>| {
+			for el in ui.children(table).to_vec() {
+				ui.remove(el);
+			}
+			let first = rows.start;
+			let els: Vec<NodeId> = rows
+				.flat_map(|_| [0, 1])
+				.map(|_| child(ui, table, 100.0))
+				.collect();
+			ui.set_mounted_items(table, first, &els);
+			ui.flush();
 		};
-		row(&mut ui, None);
-		let pad = child(&mut ui, table, 600.0);
-		ui.add_class(pad, "sf-data-pad");
-		ui.flush();
-		let anchor = Anchor::find(&ui, block, 200.0, measured(table, 0.0, 200.0)).unwrap();
-		// Scrolling on mounts the next row before the spacer, which shrinks by
-		// as much.
-		row(&mut ui, Some(pad));
-		ui.set_style(pad, "height:200px;flex:none");
-		ui.flush();
-		assert_eq!(anchor.top(&ui, block), Some(200.0), "mounting rows does not drag the viewport");
+		cells(&mut ui, 0..2);
+		let anchor = Anchor::find(&ui, block, 300.0, measured(table, 0.0, 300.0)).unwrap();
+		// Scrolling on mounts the next rows in place of the padding.
+		cells(&mut ui, 0..4);
+		assert_eq!(anchor.top(&ui, block), Some(300.0), "mounting rows does not drag the viewport");
 	}
 }

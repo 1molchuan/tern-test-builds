@@ -6,10 +6,11 @@
 //! has no items, and `<mark>` highlights of its `filter` query in the item
 //! labels (contiguous case-insensitive substring first, else the kit's fuzzy
 //! subsequence). `max` caps it to `{"lines":N}` rows or a fraction of the
-//! window, and it scrolls inside itself. Past [`VIRTUAL_MIN`] items (or with
-//! `virtual:true`) the items are not mounted as nodes: rows have a fixed
-//! height and a pool of absolutely positioned rows is refilled from the
-//! scroll offset ([`window`]) with item data cached in the list's state.
+//! window, and it scrolls inside itself. Past [`NODE_ITEMS_MAX`] items (or
+//! with `virtual:true`) the items are not mounted as nodes: rows have a fixed
+//! height, the item slot is an engine virtual container
+//! ([`stencil_ui::Ui::set_uniform_items`]) and the rows it wants are drawn
+//! from item data cached in the list's state.
 //! Clicks send `select`, double clicks `activate`, except a ⌘-click
 //! on a link in the item, which opens it; the program owns the selection and
 //! answers with `selected`, which the list keeps in view.
@@ -19,8 +20,8 @@
 //!
 //! DOM:
 //! - `list`: `div.sf-list(role=listbox) > div.sf-list-scroll(.max: own
-//!   scroller) > [div.sf-list-slot (item elements) | div.sf-list-spacer
-//!   (virtual: div.sf-item.sf-vrow rows)] + div.sf-list-empty`.
+//!   scroller) > div.sf-list-slot (item elements; virtual: the wanted
+//!   div.sf-item rows)] + div.sf-list-empty`.
 //! - `item`: `div.sf-item(role=option in a list, .sel, .off) > span.sf-item-ic
 //!   (icon, tinted by `tone`) + span.sf-item-label (`mark.sf-mark` hits) +
 //!   span.sf-item-detail (dim, truncating; the flexible filler) +
@@ -37,7 +38,6 @@ use stencil_term::{Document, Kind, Node, RevealAt};
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui,
 	css::{Length, Property as P},
-	paint::client_rect,
 };
 
 use crate::{
@@ -48,13 +48,12 @@ use crate::{
 	view::{Cx, FitWhen, Mounted, Pass, State},
 };
 
-/// Items past which a list virtualizes even without `virtual:true`.
-pub const VIRTUAL_MIN: usize = 200;
+/// Items past which a list draws rows from cached item data instead of
+/// mounting its items as nodes, even without `virtual:true`.
+pub const NODE_ITEMS_MAX: usize = 200;
 /// Vertical padding of a row (CSS px, zoomed with the region) on top of the
 /// line height.
 const ROW_PAD: f32 = 6.0;
-/// Rows mounted beyond each edge of the visible window.
-const OVERSCAN: usize = 6;
 
 /// Builds or patches a `list`, `item` or `tabs`.
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
@@ -66,8 +65,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 }
 
-/// After layout: keeps the selected item in view and refills the virtual
-/// window.
+/// After layout: keeps the selected item in view and mounts the rows the
+/// virtual container wants.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	if node.kind() != Kind::List {
 		return;
@@ -77,11 +76,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		scroll_to_item(cx.ui, &cx.st.nodes, ls, &item, RevealAt::Nearest);
 	}
 	refill(cx, ls);
-	let pending = ls
-		.first_paint
-		.is_some_and(|first| cx.ui.painted_frames() <= first);
-	m.fit =
-		Some(FitWhen { resize: ls.virt, scroll: ls.virt, always: pending, ..FitWhen::default() });
+	m.fit = Some(FitWhen { always: ls.virt, ..FitWhen::default() });
 }
 
 /// Scrolls list `node`'s own scroller so `item` shows at `at` (the view
@@ -103,37 +98,6 @@ pub fn reveal<A: HasUi>(
 }
 
 // ---------------------------------------------------------------- pure parts
-
-/// The rows `[first, last)` to mount for a viewport `viewport_h` px tall
-/// scrolled to `scroll_top` over `count` rows of `row_h` px, widened by
-/// `overscan` rows each way. Partly visible rows count as visible.
-pub fn window(
-	scroll_top: f32,
-	viewport_h: f32,
-	row_h: f32,
-	count: usize,
-	overscan: usize,
-) -> Range<usize> {
-	if count == 0
-		|| !row_h.is_finite()
-		|| row_h <= 0.0
-		|| !viewport_h.is_finite()
-		|| viewport_h <= 0.0
-	{
-		return 0..0;
-	}
-	let top = scroll_top.max(0.0);
-	#[expect(
-		clippy::cast_possible_truncation,
-		clippy::cast_sign_loss,
-		reason = "non-negative row indices, saturating"
-	)]
-	let (first, last) = (
-		((top / row_h).floor() as usize).min(count),
-		(((top + viewport_h) / row_h).ceil() as usize).min(count),
-	);
-	first.saturating_sub(overscan).min(last)..last.saturating_add(overscan).min(count)
-}
 
 /// The scroll offset that shows the span `top..top + h` in a view `view_h`
 /// tall currently scrolled to `view_top`, aligned by `at` (unclamped).
@@ -457,10 +421,8 @@ fn item_event(st: &mut State, e: &mut Event, id: &str, ev: &str) {
 struct ListDom {
 	/// Scrolls when `max` is set (`.max`).
 	scroller: NodeId,
-	/// Mounted item elements (not virtual).
+	/// Mounted item elements; virtual: the engine container of the rows.
 	slot:     NodeId,
-	/// Virtual: full height, holds the row pool.
-	spacer:   NodeId,
 	/// The `empty` line.
 	empty:    NodeId,
 }
@@ -475,49 +437,49 @@ struct Row {
 	data:    Option<ItemData>,
 }
 
-/// A pooled row element of a virtual list.
-struct PoolRow {
+/// A mounted row element of a virtual list.
+struct DrawnRow {
 	/// Its parts.
-	view: ItemView,
-	/// `(index, generation)` drawn; `None` while hidden.
-	key:  Option<(usize, u64)>,
+	view:       ItemView,
+	/// The generation drawn.
+	generation: u64,
 	/// Drawn as selected.
-	sel:  bool,
+	sel:        bool,
 }
 
 /// A drawn `list`.
 #[derive(Default)]
 struct ListState {
 	/// Elements, once built.
-	dom:         Option<ListDom>,
+	dom:        Option<ListDom>,
 	/// Virtualized.
-	virt:        bool,
+	virt:       bool,
 	/// Scrolls itself (`max` set).
-	own:         bool,
+	own:        bool,
 	/// The `max-height` drawn.
-	max:         Option<Length>,
+	max:        Option<Length>,
 	/// Row height (window px).
-	row_h:       f32,
+	row_h:      f32,
 	/// Row height in the region's CSS px (its zoom makes it [`Self::row_h`]).
-	row_css:     f32,
+	row_css:    f32,
 	/// `selected`.
-	selected:    Option<String>,
+	selected:   Option<String>,
 	/// The element drawn selected (not virtual).
-	sel_el:      Option<NodeId>,
+	sel_el:     Option<NodeId>,
 	/// `filter`, trimmed.
-	filter:      String,
+	filter:     String,
 	/// `empty` drawn.
-	empty:       Vec<Span>,
+	empty:      Vec<Span>,
 	/// Virtual: the items.
-	rows:        Vec<Row>,
-	/// Virtual: bumps when rows, filter or row height change (pool rows redraw).
-	generation:  u64,
-	/// Virtual: row elements.
-	pool:        Vec<PoolRow>,
+	rows:       Vec<Row>,
+	/// Virtual: bumps when rows, filter or row height change (rows redraw).
+	generation: u64,
+	/// Virtual: the mounted rows, items `first..first + drawn.len()`.
+	drawn:      Vec<DrawnRow>,
+	/// Virtual: the first mounted item.
+	first:      usize,
 	/// An item to bring into view in the next fit.
-	reveal:      Option<String>,
-	/// Overscan waits until the visible window has reached a paint.
-	first_paint: Option<u64>,
+	reveal:     Option<String>,
 }
 
 impl ListState {
@@ -546,57 +508,51 @@ impl ListState {
 		true
 	}
 
-	/// Mounts the rows of the window over `top..bottom` (px in the spacer);
-	/// true when the DOM changed.
-	fn fill<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, top: f32, bottom: f32) -> bool {
+	/// Mounts the rows the slot's virtual container wants, in order,
+	/// keeping rows that stay; true when the DOM changed.
+	fn fill<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) -> bool {
 		let Some(dom) = self.dom else { return false };
-		let frames = ui.painted_frames();
-		let over = if self.first_paint.is_some_and(|first| frames > first) {
-			OVERSCAN
-		} else {
-			0
-		};
-		let range = if bottom <= top {
-			0..0
-		} else {
-			window(top, bottom - top, self.row_h, self.rows.len(), over)
-		};
-		if !range.is_empty() && self.first_paint.is_none() {
-			self.first_paint = Some(frames);
-		}
-		let mut changed = false;
-		while self.pool.len() < range.len() {
-			let el = ui.create(Tag::Div);
-			for class in ["sf", "sf-item", "sf-vrow", "sf-hidden"] {
-				ui.add_class(el, class);
+		let wanted = ui.wanted_items(dom.slot);
+		let mut changed = wanted != (self.first..self.first + self.drawn.len());
+		if changed {
+			let mut old: Vec<Option<DrawnRow>> = self.drawn.drain(..).map(Some).collect();
+			let start = self.first;
+			for i in wanted.clone() {
+				let kept = i
+					.checked_sub(start)
+					.and_then(|k| old.get_mut(k))
+					.and_then(Option::take);
+				let row = kept.unwrap_or_else(|| {
+					let el = ui.create(Tag::Div);
+					for class in ["sf", "sf-item"] {
+						ui.add_class(el, class);
+					}
+					ui.set_attr(el, "role", "option");
+					ui.set_attr(el, "aria-selected", "false");
+					DrawnRow {
+						view:       ItemView::build(ui, el),
+						generation: u64::MAX,
+						sel:        false,
+					}
+				});
+				// Appending in item order keeps the DOM order the item order.
+				ui.append(dom.slot, row.view.el);
+				self.drawn.push(row);
 			}
-			ui.set_attr(el, "role", "option");
-			ui.set_attr(el, "aria-selected", "false");
-			ui.append(dom.spacer, el);
-			self
-				.pool
-				.push(PoolRow { view: ItemView::build(ui, el), key: None, sel: false });
-			changed = true;
+			for row in old.into_iter().flatten() {
+				ui.remove(row.view.el);
+			}
+			self.first = wanted.start;
+			let els: Vec<NodeId> = self.drawn.iter().map(|r| r.view.el).collect();
+			ui.set_mounted_items(dom.slot, wanted.start, &els);
 		}
-		let n = self.pool.len();
-		for (k, row) in self.pool.iter_mut().enumerate() {
-			// Index `i` lives in slot `i % n`, so scrolling keeps rows put.
-			let i = range.start + (k + n - range.start % n) % n;
-			let el = row.view.el;
-			let Some(item) = self.rows.get_mut(i).filter(|_| i < range.end) else {
-				if row.key.take().is_some() {
-					ui.add_class(el, "sf-hidden");
-					changed = true;
-				}
+		for (k, row) in self.drawn.iter_mut().enumerate() {
+			let Some(item) = self.rows.get_mut(self.first + k) else {
 				continue;
 			};
-			if row.key != Some((i, self.generation)) {
-				if row.key.is_none() {
-					ui.remove_class(el, "sf-hidden");
-				}
-				#[expect(clippy::cast_precision_loss, reason = "row indices stay far below 2^24")]
-				let y = i as f32 * self.row_css;
-				ui.style(el).set(P::Top, y).set(P::Height, self.row_css);
+			let el = row.view.el;
+			if row.generation != self.generation {
+				ui.style(el).set(P::Height, self.row_css);
 				ui.set_attr(el, "data-item", item.id.clone());
 				if item.data.is_none() {
 					item.data = doc.get(&item.id).map(ItemData::read);
@@ -604,7 +560,7 @@ impl ListState {
 				if let Some(data) = &item.data {
 					row.view.draw(ui, data, None, &self.filter);
 				}
-				row.key = Some((i, self.generation));
+				row.generation = self.generation;
 				changed = true;
 			}
 			let sel = self.selected.as_deref() == Some(item.id.as_str());
@@ -618,11 +574,12 @@ impl ListState {
 		changed
 	}
 
-	/// Removes the row pool.
-	fn clear_pool<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		for row in self.pool.drain(..) {
+	/// Removes the mounted rows.
+	fn clear_rows<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		for row in self.drawn.drain(..) {
 			ui.remove(row.view.el);
 		}
+		self.first = 0;
 	}
 }
 
@@ -697,16 +654,15 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		ls.reveal = ls.selected.clone();
 	}
 
-	let virt = p.flag("virtual") || ids.len() > VIRTUAL_MIN;
+	let virt = p.flag("virtual") || ids.len() > NODE_ITEMS_MAX;
 	if virt != ls.virt {
 		ls.virt = virt;
-		ui.toggle_class(dom.slot, "sf-hidden", virt);
-		ui.toggle_class(dom.spacer, "sf-hidden", !virt);
 		ui.toggle_class(el, "virtual", virt);
 		ls.sel_el = None;
 		if !virt {
-			ls.clear_pool(ui);
+			ls.clear_rows(ui);
 			ls.rows.clear();
+			ui.clear_items(dom.slot);
 		}
 	}
 	if virt {
@@ -715,9 +671,8 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		if ls.refresh_rows(doc, ids) {
 			ls.generation += 1;
 		}
-		#[expect(clippy::cast_precision_loss, reason = "row counts stay far below 2^24")]
-		let height = ls.rows.len() as f32 * ls.row_css;
-		cx.ui.style(dom.spacer).set(P::Height, height);
+		cx.ui.set_uniform_items(dom.slot, ls.rows.len(), ls.row_h);
+		cx.st.track_items(dom.slot);
 	} else {
 		let kids = cx.place_children(dom.slot, ids);
 		let ls = m.state::<ListState>();
@@ -760,11 +715,7 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		m.kids = kids;
 	}
 	let ls = m.state::<ListState>();
-	let pending = ls
-		.first_paint
-		.is_some_and(|first| cx.ui.painted_frames() <= first);
-	m.fit =
-		Some(FitWhen { resize: ls.virt, scroll: ls.virt, always: pending, ..FitWhen::default() });
+	m.fit = Some(FitWhen { always: ls.virt, ..FitWhen::default() });
 }
 
 /// Builds a list's elements and handlers inside `el`.
@@ -778,35 +729,16 @@ fn build_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) -> ListDom 
 	};
 	let scroller = div(el, "sf-list-scroll");
 	let slot = div(scroller, "sf-list-slot");
-	let spacer = div(scroller, "sf-list-spacer");
 	let empty = div(el, "sf-list-empty");
-	ui.add_class(spacer, "sf-hidden");
 	ui.set_attr(el, "role", "listbox");
 	let list = node.id().to_owned();
-	let id = list.clone();
-	cx.on(scroller, EventKind::Scroll, move |st: &mut State, ui, _e| {
-		let Some(ls) = st
-			.nodes
-			.get_mut(&id)
-			.and_then(|m| m.state.as_mut())
-			.and_then(|s| s.downcast_mut::<ListState>())
-		else {
-			return;
-		};
-		if !ls.virt || !ls.own {
-			return;
-		}
-		st.refit.push(id.clone());
-		st.dirty = true;
-		let now = ui.now;
-		ui.wake_at(now);
-	});
+	// Virtual rows carry `data-item`; item nodes handle their own clicks.
 	for (kind, ev) in [(EventKind::Click, "select"), (EventKind::DblClick, "activate")] {
 		let list = list.clone();
-		cx.on(spacer, kind, move |st: &mut State, ui, e: &mut Event| {
+		cx.on(slot, kind, move |st: &mut State, ui, e: &mut Event| {
 			let row = ui
 				.inclusive_ancestors(e.target)
-				.take_while(|&n| n != spacer)
+				.take_while(|&n| n != slot)
 				.find(|&n| ui.attr(n, "data-item").is_some());
 			let Some(row) = row else { return };
 			if ui.has_class(row, "off") {
@@ -823,7 +755,7 @@ fn build_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) -> ListDom 
 			st.event(json!({ "ev": ev, "id": list, "item": item }));
 		});
 	}
-	ListDom { scroller, slot, spacer, empty }
+	ListDom { scroller, slot, empty }
 }
 
 /// Scrolls `ls`'s own scroller so `item` shows at `at`; false when the list
@@ -840,11 +772,10 @@ fn scroll_to_item<A: 'static>(
 	};
 	ui.flush();
 	let span = if ls.virt {
-		ls.rows.iter().position(|r| r.id == item).map(|i| {
-			#[expect(clippy::cast_precision_loss, reason = "row indices stay far below 2^24")]
-			let y = i as f32 * ls.row_h;
-			(ui.offset_in(dom.spacer, dom.scroller)[1] + y, ls.row_h)
-		})
+		ls.rows
+			.iter()
+			.position(|r| r.id == item)
+			.map(|i| (ui.offset_in(dom.slot, dom.scroller)[1] + ui.item_top(dom.slot, i), ls.row_h))
 	} else {
 		nodes
 			.get(item)
@@ -860,33 +791,14 @@ fn scroll_to_item<A: 'static>(
 	true
 }
 
-/// Refills a virtual list's window from its scroll offset (own scroller)
-/// or the part of it the host shows.
+/// Mounts the rows a virtual list's container wants (as of the last
+/// layout).
 fn refill<A: HasUi>(cx: &mut Cx<'_, A>, ls: &mut ListState) {
-	let Some(dom) = ls.dom.filter(|_| ls.virt) else {
+	if !ls.virt {
 		return;
-	};
-	let off = cx.ui.offset_in(dom.spacer, dom.scroller)[1];
-	let (top, bottom) = if ls.own {
-		let top = cx.ui.node(dom.scroller).scroll[1];
-		(top, top + cx.ui.client_size(dom.scroller)[1])
-	} else if let Some(part) = cx.visible_part(dom.scroller) {
-		part
-	} else {
-		// Not in `main`: what of it is inside the window.
-		let r = client_rect(cx.ui, dom.scroller);
-		let vh = cx.ui.viewport[1];
-		((-r.y).clamp(0.0, r.h), (vh - r.y).clamp(0.0, r.h))
-	};
-	if ls.fill(cx.ui, cx.surface.doc(), top - off, bottom - off) {
-		cx.st.dirty = true;
 	}
-	if ls
-		.first_paint
-		.is_some_and(|first| cx.ui.painted_frames() <= first)
-	{
-		let now = cx.ui.now;
-		cx.ui.wake_at(now);
+	if ls.fill(cx.ui, cx.surface.doc()) {
+		cx.st.dirty = true;
 	}
 }
 
@@ -985,33 +897,6 @@ fn render_tabs<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	#[test]
-	fn window_at_top_mounts_visible_rows_plus_overscan_below() {
-		assert_eq!(window(0.0, 100.0, 20.0, 1000, 0), 0..5);
-		assert_eq!(window(0.0, 100.0, 20.0, 1000, 3), 0..8);
-	}
-
-	#[test]
-	fn window_counts_partly_visible_rows() {
-		// Rows 0 (10..20 visible) through 5 (100..110 visible).
-		assert_eq!(window(10.0, 100.0, 20.0, 1000, 0), 0..6);
-	}
-
-	#[test]
-	fn window_clamps_at_the_bottom() {
-		assert_eq!(window(19_900.0, 200.0, 20.0, 1000, 3), 992..1000);
-		// Scrolled past the end (stale offset): nothing beyond the count.
-		let past = window(50_000.0, 100.0, 20.0, 1000, 2);
-		assert!(past.end <= 1000 && past.start <= past.end, "{past:?}");
-	}
-
-	#[test]
-	fn window_of_nothing_is_empty() {
-		assert_eq!(window(0.0, 100.0, 20.0, 0, 3), 0..0);
-		assert_eq!(window(0.0, 0.0, 20.0, 10, 3), 0..0);
-		assert_eq!(window(0.0, 100.0, 0.0, 10, 3), 0..0);
-	}
 
 	/// `marks` as `(start, end)` pairs.
 	fn runs(label: &str, filter: &str) -> Vec<(usize, usize)> {

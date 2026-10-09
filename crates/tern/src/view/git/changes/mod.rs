@@ -80,7 +80,7 @@ pub fn mount(app: &mut Tern) {
 	let r = ui!(&mut app.ui, host =>
 		<div class="ki gb-changes">
 			<div ref=head class="ki-head"/>
-			<div ref=scroll class="ki-scroll" on:scroll={|app: &mut Tern, _| files::refill(app, files::Sheet::Changes)}/>
+			<div ref=scroll class="ki-scroll"/>
 			<div ref=foot class="ki-foot"/>
 		</div>
 	);

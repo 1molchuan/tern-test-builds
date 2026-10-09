@@ -25,10 +25,10 @@ mod menu;
 mod nav;
 mod navigator;
 pub mod prefs;
-mod rows;
 mod search;
 mod segmented;
 mod select;
+mod selection;
 mod split;
 mod status;
 mod statusbar;
@@ -51,14 +51,14 @@ pub use self::{
 	field::*,
 	grid::{Grid, GridEvent, GridHost, GridModel},
 	kbd::*,
-	markdown::{MarkdownHandle, MarkdownView, Measures},
+	markdown::{MarkdownHandle, MarkdownView},
 	menu::*,
 	nav::*,
 	navigator::*,
-	rows::*,
 	search::*,
 	segmented::*,
 	select::*,
+	selection::*,
 	split::*,
 	status::*,
 	statusbar::*,

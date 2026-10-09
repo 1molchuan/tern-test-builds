@@ -28,14 +28,12 @@
 	letter-spacing: -0.003em;
 	color: var(--t1);
 }
-.mde-pad {
-	height: 0;
-	pointer-events: none;
-}
 /* Prose keeps its spaces as written (no collapsing, none dropped at a line
-   end): every typed space moves the caret. */
+   end): every typed space moves the caret. Chunks away from the viewport
+   skip layout and paint (each carries its estimated height inline). */
 .mde-chunk {
 	display: block;
+	content-visibility: auto;
 	padding-bottom: 1px;
 	white-space: pre-wrap;
 	> :first-child {

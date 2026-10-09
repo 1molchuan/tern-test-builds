@@ -69,6 +69,7 @@ pub mod overlay;
 pub mod perf;
 pub mod recorder;
 pub mod rendering;
+pub(crate) mod rows;
 pub mod sources;
 pub mod styles;
 pub mod target;

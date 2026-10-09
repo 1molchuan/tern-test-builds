@@ -1,8 +1,8 @@
 /* Tern Surface Protocol lists (stencil-surface kinds/list.rs): list, item,
    tabs. Selection = accent tint + 2px leading bar; hover = --l1; filter
    hits are mark.sf-mark (tinted in surface.css, never bolded). Rows are the
-   terminal mono face, one line (--sf-lh) + 6px; virtual rows are
-   absolutely positioned at that height. */
+   terminal mono face, one line (--sf-lh) + 6px; a virtual list's slot is
+   an engine virtual container of rows at that height. */
 
 /* ---------- list */
 .sf-list {
@@ -27,15 +27,6 @@
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
-}
-.sf-list-spacer {
-	position: relative;
-	min-width: 0;
-}
-.sf-vrow {
-	position: absolute;
-	left: 0;
-	right: 0;
 }
 .sf-list-empty {
 	padding: 3px 10px;

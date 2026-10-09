@@ -23,9 +23,8 @@
 //! Without a `title` the head is the icon and the search alone.
 //!
 //! Rows are virtualized: entries (items and group headers) have fixed
-//! heights per layout, a pool of absolutely positioned rows is refilled from
-//! the list's scroll offset and height (the fit runs again whenever the
-//! sheet's box changes size, so a pane growing taller fills its new rows),
+//! heights per layout and are the keyed items of an engine virtual container
+//! (`div.pk-rows`; the fit mounts the rows it wants, in order),
 //! one selection bar slides between rows, and the group of the first
 //! visible row sticks to the top. Column heads ride on the first group
 //! header and the sticky copy (their own `pk-colhead` row only when the list
@@ -39,13 +38,17 @@
 //! div.pk-search, span.pk-count, button.pk-esc], div.pk-body >
 //! [div.pk-scopes(role=tablist), div.pk-center >
 //! [div.pk-main > [div.pk-tabs, div.pk-colhead, div.pk-list > [div.pk-sticky,
-//! div.pk-scroll > div.pk-spacer(role=listbox) > [div.pk-selbar,
+//! div.pk-scroll > div.pk-rows(role=listbox) > [div.pk-selbar,
 //! div.pk-confirm, div.pk-row…]], div.pk-state], div.pk-pv >
 //! [div.pk-pv-empty, div.pk-pv-slot]]], div.pk-strip, div.pk-bar]]`.
 
-use std::{ops::Range, time::Duration};
+use std::{
+	hash::{Hash, Hasher},
+	ops::Range,
+	time::Duration,
+};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde_json::{Value, json};
 use stencil_icons::Icon;
 use stencil_term::{Node, RevealAt};
@@ -63,8 +66,6 @@ use crate::{
 	view::{Cx, FitWhen, MenuItem, Mounted, Output, Pass, State},
 };
 
-/// Rows mounted beyond each edge of the visible window.
-const OVERSCAN: usize = 6;
 /// Group header height (px).
 const GROUP_H: f32 = 32.0;
 /// Skeleton rows while loading.
@@ -450,7 +451,8 @@ struct Dom {
 	list:     NodeId,
 	sticky:   NodeId,
 	scroll:   NodeId,
-	spacer:   NodeId,
+	/// The virtual container of the rows.
+	rows:     NodeId,
 	selbar:   NodeId,
 	confirm:  NodeId,
 	state:    NodeId,
@@ -461,11 +463,11 @@ struct Dom {
 	bar:      NodeId,
 }
 
-/// A pooled row element.
-struct PoolRow {
+/// A mounted row element.
+struct DrawnRow {
 	el:    NodeId,
-	/// `(entry index, generation)` drawn; `None` while hidden.
-	key:   Option<(usize, u64)>,
+	/// The generation drawn; `None` until drawn.
+	drawn: Option<u64>,
 	sel:   bool,
 	/// Fact columns (bit per index) whose running `elapsed` timer ticks in
 	/// `State::timers` ([`timer_key`]).
@@ -475,17 +477,37 @@ struct PoolRow {
 /// Mounted `elapsed` timers (`State::timers`).
 type Timers = FxHashMap<String, (NodeId, Timer)>;
 
-/// The `State::timers` key of the `elapsed` fact in column `col` of pool
-/// row `slot` of picker `id`.
-fn timer_key(id: &str, slot: usize, col: usize) -> String {
-	format!("{id}\u{1f}pk{slot}.{col}")
+/// The `State::timers` key of the `elapsed` fact in column `col` of the
+/// row of entry `entry` of picker `id`.
+fn timer_key(id: &str, entry: usize, col: usize) -> String {
+	format!("{id}\u{1f}pk{entry}.{col}")
 }
 
-/// Stops the timers of pool row `slot`'s columns in `timed`.
-fn stop_timers(timers: &mut Timers, id: &str, slot: usize, timed: u8) {
+/// Stops the timers of entry `entry`'s row columns in `timed`.
+fn stop_timers(timers: &mut Timers, id: &str, entry: usize, timed: u8) {
 	for col in (0..MAX_COLUMNS).filter(|&c| timed & (1 << c) != 0) {
-		timers.remove(&timer_key(id, slot, col));
+		timers.remove(&timer_key(id, entry, col));
 	}
+}
+
+/// The height of entry `e` (the region's CSS px, which its zoom
+/// multiplies).
+fn entry_h(layout: Layout, items: &FxHashMap<String, Item>, e: &Entry) -> f32 {
+	match e {
+		Entry::Group { .. } => GROUP_H,
+		Entry::Item(id) => layout.row_h(items.get(id)),
+	}
+}
+
+/// The virtual-container key of entry `e` at index `i`: an item by its id,
+/// a group header by its place.
+fn entry_key(e: &Entry, i: usize) -> u64 {
+	let mut h = FxHasher::default();
+	match e {
+		Entry::Item(id) => (0u8, id).hash(&mut h),
+		Entry::Group { .. } => (1u8, i).hash(&mut h),
+	}
+	h.finish()
 }
 
 /// A drawn picker.
@@ -498,9 +520,6 @@ struct PickerState {
 	drawn:      FxHashMap<&'static str, Value>,
 	items:      FxHashMap<String, Item>,
 	entries:    Vec<Entry>,
-	/// Top of each entry (the region's CSS px, which its zoom multiplies),
-	/// plus the total height at the end.
-	tops:       Vec<f32>,
 	hits:       FxHashMap<String, Vec<(usize, usize)>>,
 	columns:    Vec<Column>,
 	/// Some column has a head label.
@@ -515,7 +534,13 @@ struct PickerState {
 	generation: u64,
 	/// The row set changed: rows drawn this generation stagger in.
 	arrive:     bool,
-	pool:       Vec<PoolRow>,
+	/// The mounted rows, entries `first..first + rows.len()`.
+	rows:       Vec<DrawnRow>,
+	/// The first mounted entry.
+	first:      usize,
+	/// Rows have shown since the list was last empty (later rows do not
+	/// replay their meters growing in).
+	shown:      bool,
 	/// Scroll the selection into view on the next fit.
 	reveal:     bool,
 	/// The preview section last scrolled into view as the keys' focus.
@@ -592,109 +617,104 @@ impl PickerState {
 			.position(|e| matches!(e, Entry::Item(id) if id == sel))
 	}
 
-	/// Whether the selected row overlaps the scroller's visible part, by the
-	/// current tops. `zoom` is the region's ([`State::zoom`]).
+	/// The scroller's scroll offset in the rows container's space (layout
+	/// px).
+	fn rows_scroll<A: 'static>(ui: &Ui<A>, dom: Dom) -> f32 {
+		ui.node(dom.scroll).scroll[1] - ui.offset_in(dom.rows, dom.scroll)[1]
+	}
+
+	/// Whether the selected row overlaps the scroller's visible part.
+	/// `zoom` is the region's ([`State::zoom`]).
 	fn selection_in_view<A: 'static>(&self, ui: &Ui<A>, zoom: f32) -> bool {
 		let (Some(dom), Some(i)) = (self.dom, self.selected_index()) else {
 			return false;
 		};
-		let top = ui.node(dom.scroll).scroll[1] / zoom;
-		let h = ui.client_size(dom.scroll)[1] / zoom;
-		let y = self.tops[i];
-		y + self.entry_h(i) > top && y < top + h
+		let top = Self::rows_scroll(ui, dom);
+		let h = ui.client_size(dom.scroll)[1];
+		let y = ui.item_top(dom.rows, i);
+		y + self.entry_h(i) * zoom > top && y < top + h
 	}
 
+	/// Entry `i`'s height (the region's CSS px).
 	fn entry_h(&self, i: usize) -> f32 {
 		self
-			.tops
-			.get(i + 1)
-			.zip(self.tops.get(i))
-			.map_or(0.0, |(b, a)| b - a)
+			.entries
+			.get(i)
+			.map_or(0.0, |e| entry_h(self.layout, &self.items, e))
 	}
 
-	/// Recomputes entry tops.
-	fn layout_entries(&mut self) {
-		self.tops.clear();
-		let mut y = 0.0;
-		for e in &self.entries {
-			self.tops.push(y);
-			y += match e {
-				Entry::Group { .. } => GROUP_H,
-				Entry::Item(id) => self.layout.row_h(self.items.get(id)),
-			};
-		}
-		self.tops.push(y);
-	}
-
-	/// The entries `[first, last)` over `top..bottom`, widened by the
-	/// overscan.
-	fn window(&self, top: f32, bottom: f32) -> Range<usize> {
-		let n = self.entries.len();
-		if n == 0 || bottom <= top {
-			return 0..0;
-		}
-		let first = self.tops[..n]
-			.partition_point(|&t| t <= top)
-			.saturating_sub(1);
-		let last = self.tops[..n].partition_point(|&t| t < bottom);
-		first.saturating_sub(OVERSCAN)..(last + OVERSCAN).min(n)
-	}
-
-	/// Mounts the rows of the window over the scroller's visible part, their
-	/// running `elapsed` facts ticking in `timers` from document time `now`;
-	/// true when the DOM changed. `zoom` is the region's ([`State::zoom`]).
-	fn fill<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		zoom: f32,
-		timers: &mut Timers,
-		now: f64,
-	) -> bool {
-		let Some(dom) = self.dom else { return false };
-		let top = ui.node(dom.scroll).scroll[1] / zoom;
-		let h = (ui.client_size(dom.scroll)[1] / zoom).max(1.0);
-		let range = self.window(top, top + h);
-		let mut changed = false;
-		while self.pool.len() < range.len() {
-			let el = ui.create(Tag::Div);
-			for class in ["pk-row", "sf-hidden"] {
-				ui.add_class(el, class);
-			}
-			ui.append(dom.spacer, el);
+	/// Gives the rows container the entries as keyed items at their heights.
+	/// `zoom` is the region's ([`State::zoom`]).
+	fn sync_entries<A: 'static>(&self, ui: &mut Ui<A>, zoom: f32) {
+		let Some(dom) = self.dom else { return };
+		let heights: Vec<f32> = self
+			.entries
+			.iter()
+			.map(|e| entry_h(self.layout, &self.items, e) * zoom)
+			.collect();
+		ui.sync_items(
+			dom.rows,
 			self
-				.pool
-				.push(PoolRow { el, key: None, sel: false, timed: 0 });
-			changed = true;
-		}
-		let n = self.pool.len();
-		let columns = &self.columns;
-		for k in 0..n {
-			// Index `i` lives in slot `i % n`, so scrolling keeps rows put.
-			let i = range.start + (k + n - range.start % n) % n;
-			let row = &mut self.pool[k];
-			let Some(entry) = self.entries.get(i).filter(|_| i < range.end) else {
-				if row.key.take().is_some() {
-					ui.add_class(row.el, "sf-hidden");
-					changed = true;
+				.entries
+				.iter()
+				.zip(&heights)
+				.enumerate()
+				.map(|(i, (e, h))| (entry_key(e, i), u64::from(h.to_bits()))),
+			|i, _| heights[i],
+		);
+	}
+
+	/// Mounts the rows the rows container wants (as of the last layout), in
+	/// order, their running `elapsed` facts ticking in `timers` from document
+	/// time `now`, and draws the sticky group; true when the DOM changed.
+	fn fill<A: 'static>(&mut self, ui: &mut Ui<A>, timers: &mut Timers, now: f64) -> bool {
+		let Some(dom) = self.dom else { return false };
+		let wanted = ui.wanted_items(dom.rows);
+		let mut changed = wanted != (self.first..self.first + self.rows.len());
+		if changed {
+			let start = self.first;
+			let mut old: Vec<Option<DrawnRow>> = self.rows.drain(..).map(Some).collect();
+			for i in wanted.clone() {
+				let kept = i
+					.checked_sub(start)
+					.and_then(|k| old.get_mut(k))
+					.and_then(Option::take);
+				let row = kept.unwrap_or_else(|| {
+					let el = ui.create(Tag::Div);
+					ui.add_class(el, "pk-row");
+					DrawnRow { el, drawn: None, sel: false, timed: 0 }
+				});
+				// Appending in entry order keeps the DOM order the item order.
+				ui.append(dom.rows, row.el);
+				self.rows.push(row);
+			}
+			for (k, row) in old.into_iter().enumerate() {
+				if let Some(row) = row {
+					stop_timers(timers, &self.id, start + k, row.timed);
+					ui.remove(row.el);
 				}
-				stop_timers(timers, &self.id, k, std::mem::take(&mut row.timed));
+			}
+			self.first = wanted.start;
+			let els: Vec<NodeId> = self.rows.iter().map(|r| r.el).collect();
+			ui.set_mounted_items(dom.rows, wanted.start, &els);
+		}
+		// Rows mounting once the list already showed (a scroll, an update)
+		// must not replay the fill growing from zero.
+		let fresh = !self.shown;
+		let columns = &self.columns;
+		for (k, row) in self.rows.iter_mut().enumerate() {
+			let i = self.first + k;
+			let Some(entry) = self.entries.get(i) else {
 				continue;
 			};
-			if row.key != Some((i, self.generation)) {
-				// A redraw of a row already on screen (an update, a scroll)
-				// must not replay the fill growing from zero.
-				let fresh = row.key.is_none();
-				if fresh {
-					ui.remove_class(row.el, "sf-hidden");
-				}
-				let y = self.tops[i];
-				let h = self.tops[i + 1] - y;
-				ui.style(row.el).set(P::Top, y).set(P::Height, h);
+			if row.drawn != Some(self.generation) {
+				ui.style(row.el)
+					.set(P::Height, entry_h(self.layout, &self.items, entry));
 				let stagger = self
 					.arrive
-					.then(|| i.saturating_sub(range.start))
+					.then(|| i.saturating_sub(self.first))
 					.filter(|&d| d < STAGGER_MAX);
-				stop_timers(timers, &self.id, k, std::mem::take(&mut row.timed));
+				stop_timers(timers, &self.id, i, std::mem::take(&mut row.timed));
 				let ticking = draw_entry(ui, row.el, entry, &Ctx {
 					layout: self.layout,
 					items: &self.items,
@@ -709,9 +729,9 @@ impl PickerState {
 				});
 				for (col, el, timer) in ticking {
 					row.timed |= 1 << col;
-					timers.insert(timer_key(&self.id, k, col), (el, timer));
+					timers.insert(timer_key(&self.id, i, col), (el, timer));
 				}
-				row.key = Some((i, self.generation));
+				row.drawn = Some(self.generation);
 				row.sel = false;
 				changed = true;
 			}
@@ -724,15 +744,21 @@ impl PickerState {
 				changed = true;
 			}
 		}
-		// The group of the first visible row sticks while its header is
-		// scrolled away.
+		self.shown = !self.entries.is_empty() && (self.shown || !self.rows.is_empty());
+		self.sticky(ui);
+		changed
+	}
+
+	/// Shows the group of the first visible row stuck to the top while its
+	/// header is scrolled away.
+	fn sticky<A: 'static>(&self, ui: &mut Ui<A>) {
+		let Some(dom) = self.dom else { return };
 		if self.entries.is_empty() {
 			ui.add_class(dom.sticky, "sf-hidden");
-			return changed;
+			return;
 		}
-		let first = self.tops[..self.entries.len()]
-			.partition_point(|&t| t <= top)
-			.saturating_sub(1);
+		let top = Self::rows_scroll(ui, dom);
+		let first = ui.item_at(dom.rows, top.max(0.0)).unwrap_or(0);
 		let group = self.entries[..=first.min(self.entries.len() - 1)]
 			.iter()
 			.enumerate()
@@ -741,15 +767,15 @@ impl PickerState {
 				Entry::Group { label, count } => Some((g, label, *count)),
 				Entry::Item(_) => None,
 			})
-			.filter(|(g, ..)| self.tops[*g] < top);
+			.filter(|(g, ..)| ui.item_top(dom.rows, *g) < top);
 		match group {
 			Some((_, label, count)) => {
-				draw_group(ui, dom.sticky, label, count, self.heads.then_some(columns.as_slice()));
+				let heads = self.heads.then_some(self.columns.as_slice());
+				draw_group(ui, dom.sticky, label, count, heads);
 				ui.remove_class(dom.sticky, "sf-hidden");
 			},
 			None => ui.add_class(dom.sticky, "sf-hidden"),
 		}
-		changed
 	}
 }
 
@@ -1227,11 +1253,11 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 	let sticky = el(ui, list, Tag::Div, "pk-sticky pk-row grp sf-hidden");
 	ui.set_attr(sticky, "aria-hidden", "true");
 	let scroll = el(ui, list, Tag::Div, "pk-scroll");
-	let spacer = el(ui, scroll, Tag::Div, "pk-spacer");
-	ui.set_attr(spacer, "role", "listbox");
-	let selbar = el(ui, spacer, Tag::Div, "pk-selbar sf-hidden");
+	let rows = el(ui, scroll, Tag::Div, "pk-rows");
+	ui.set_attr(rows, "role", "listbox");
+	let selbar = el(ui, rows, Tag::Div, "pk-selbar sf-hidden");
 	ui.set_attr(selbar, "aria-hidden", "true");
-	let confirm = el(ui, spacer, Tag::Div, "pk-confirm sf-hidden");
+	let confirm = el(ui, rows, Tag::Div, "pk-confirm sf-hidden");
 	ui.set_attr(confirm, "role", "alertdialog");
 	let state = el(ui, main, Tag::Div, "pk-state sf-hidden");
 	let pv = el(ui, center, Tag::Div, "pk-pv");
@@ -1245,17 +1271,11 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 
 	let pid = node.id().to_owned();
 	let id = pid.clone();
+	// The engine mounts the rows a scroll reaches (the fit); the sticky
+	// group follows every scroll.
 	cx.on(scroll, EventKind::Scroll, move |st: &mut State, ui, _e| {
-		let now = ui.now;
-		let State { nodes, timers, zoom, .. } = st;
-		let Some(ps) = nodes
-			.get_mut(&id)
-			.and_then(|m| m.state.as_mut()?.downcast_mut::<PickerState>())
-		else {
-			return;
-		};
-		if ps.fill(ui, *zoom, timers, now) {
-			st.dirty = true;
+		if let Some(ps) = picker_state(st, &id) {
+			ps.sticky(ui);
 		}
 	});
 	let id = pid.clone();
@@ -1263,8 +1283,8 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 		click(st, ui, e, &id, root, dim);
 	});
 	let id = pid;
-	cx.on(spacer, EventKind::DblClick, move |st: &mut State, ui, e: &mut Event| {
-		let Some((kind, v, off)) = hit(ui, e.target, spacer) else {
+	cx.on(rows, EventKind::DblClick, move |st: &mut State, ui, e: &mut Event| {
+		let Some((kind, v, off)) = hit(ui, e.target, rows) else {
 			return;
 		};
 		if kind != "row" || off {
@@ -1293,7 +1313,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 		list,
 		sticky,
 		scroll,
-		spacer,
+		rows,
 		selbar,
 		confirm,
 		state,
@@ -1404,8 +1424,8 @@ pub fn unmount(st: &mut State, m: &Mounted) {
 	let Some(ps) = m.get::<PickerState>() else {
 		return;
 	};
-	for (slot, row) in ps.pool.iter().enumerate() {
-		stop_timers(&mut st.timers, &ps.id, slot, row.timed);
+	for (k, row) in ps.rows.iter().enumerate() {
+		stop_timers(&mut st.timers, &ps.id, ps.first + k, row.timed);
 	}
 }
 
@@ -1422,10 +1442,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		dom
 	};
 	m.slot = Some(dom.pv_slot);
-	// Every size the fit reads (the sheet's, bar's and list's widths, the
-	// list's height its window covers) follows the node's box: a pane only
-	// growing taller changes no region's width.
-	m.fit = Some(FitWhen { box_size: true, ..FitWhen::default() });
+	// Every size the fit reads (the sheet's, bar's and list's widths)
+	// follows the node's box: a pane only growing taller changes no
+	// region's width. The rows the engine wants mount in every fit pass.
+	m.fit = Some(FitWhen { box_size: true, always: true, ..FitWhen::default() });
+	cx.st.track_items(dom.rows);
 	cx.ui
 		.toggle_class(dom.pv_empty, "sf-hidden", !node.children().is_empty());
 	if !pass.props {
@@ -1672,14 +1693,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		// updates (costs ticking, new activity) reshuffle it.
 		ps.reveal |= old.is_empty() || layout != ps.layout || (tracked && old != ps.entries);
 		ps.layout = layout;
-		ps.layout_entries();
+		ps.sync_entries(ui, cx.st.zoom);
 		ps.generation += 1;
 		// The heads ride on the first group header when the list opens
 		// with one; otherwise they get their own row.
 		let own_row = ps.heads && !matches!(ps.entries.first(), Some(Entry::Group { .. }));
 		ui.toggle_class(dom.colhead, "sf-hidden", !own_row);
-		let height = ps.tops.last().copied().unwrap_or(0.0);
-		ui.style(dom.spacer).set(P::Height, height);
 	}
 	ps.arrive = arrive;
 
@@ -1693,20 +1712,20 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ps.reveal = true;
 	}
 	if let Some(i) = ps.selected_index() {
-		let (y, h) = (ps.tops[i], ps.entry_h(i));
+		let (y, h) = (ui.item_top(dom.rows, i) / cx.st.zoom, ps.entry_h(i));
 		ui.remove_class(dom.selbar, "sf-hidden");
 		ui.style(dom.selbar)
 			.set(P::Transform, TransformFn::translate_y(y))
 			.set(P::Height, h);
 		set_attr_opt(
 			ui,
-			dom.spacer,
+			dom.rows,
 			"aria-activedescendant",
 			ps.selected.as_deref().map(|s| format!("pk-{s}")).as_deref(),
 		);
 	} else {
 		ui.add_class(dom.selbar, "sf-hidden");
-		ui.remove_attr(dom.spacer, "aria-activedescendant");
+		ui.remove_attr(dom.rows, "aria-activedescendant");
 	}
 
 	// Confirm strip over the selected row.
@@ -1714,12 +1733,13 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let confirm = p.obj("confirm");
 		let at = ps.selected_index();
 		ps.confirm = confirm.is_some() && at.is_some();
-		ui.toggle_class(dom.spacer, "confirming", ps.confirm);
+		ui.toggle_class(dom.rows, "confirming", ps.confirm);
 		ui.toggle_class(dom.confirm, "sf-hidden", !ps.confirm);
 		ui.clear_children(dom.confirm);
 		if let (Some(c), Some(i)) = (confirm, at) {
+			let top = ui.item_top(dom.rows, i) / cx.st.zoom;
 			ui.style(dom.confirm)
-				.set(P::Top, ps.tops[i])
+				.set(P::Top, top)
 				.set(P::Height, ps.entry_h(i));
 			chips::append_icon(ui, dom.confirm, Icon::Trash);
 			let t = el(ui, dom.confirm, Tag::Span, "pk-ct");
@@ -1775,7 +1795,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let listing = state != "loading" && state != "error" && shown > 0;
 	ui.toggle_class(dom.list, "sf-hidden", !listing);
 	ui.toggle_class(dom.colhead, "pk-off", !listing);
-	ps.fill(ui, cx.st.zoom, &mut cx.st.timers, now);
+	ps.fill(ui, &mut cx.st.timers, now);
 }
 
 /// The action bar (plus the head's esc target). Secondary actions sit on
@@ -2148,7 +2168,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	if ps.reveal {
 		ps.reveal = false;
 		if let Some(i) = ps.selected_index() {
-			let (y, h) = (ps.tops[i] * zoom, ps.entry_h(i) * zoom);
+			let y = ui.offset_in(dom.rows, dom.scroll)[1] + ui.item_top(dom.rows, i);
+			let h = ps.entry_h(i) * zoom;
 			let [left, current] = ui.node(dom.scroll).scroll;
 			let view_h = ui.client_size(dom.scroll)[1];
 			// Keep the sticky header's height clear above the row.
@@ -2160,7 +2181,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		}
 	}
 	reveal_preview_focus(ui, dom, ps);
-	if ps.fill(ui, zoom, &mut cx.st.timers, cx.env.now) {
+	if ps.fill(ui, &mut cx.st.timers, cx.env.now) {
 		cx.st.dirty = true;
 	}
 }
@@ -2229,23 +2250,6 @@ mod tests {
 		assert_eq!(pairs(&utf16_to_chars("a𝄞bc", &[(3, 5)])), [(2, 4)]);
 		assert_eq!(pairs(&utf16_to_chars("sonnet", &[(0, 2), (2, 4)])), [(0, 4)]);
 		assert!(utf16_to_chars("abc", &[(5, 9)]).is_empty());
-	}
-
-	#[test]
-	fn window_covers_variable_rows() {
-		let mut ps = PickerState { layout: Layout::Rows, ..PickerState::default() };
-		ps.entries = vec![Entry::Group { label: Vec::new(), count: None }];
-		ps.entries
-			.extend((0..100).map(|i| Entry::Item(format!("m{i}"))));
-		ps.layout_entries();
-		let row = Layout::Rows.row_h(None);
-		assert_eq!(ps.tops[1], GROUP_H);
-		assert_eq!(ps.tops[2], GROUP_H + row);
-		let w = ps.window(0.0, 100.0);
-		assert_eq!(w.start, 0);
-		assert!(w.end >= 4 && w.end <= 4 + OVERSCAN, "{w:?}");
-		let w = ps.window(row * 50.0, row * 50.0 + 100.0);
-		assert!(w.start >= 50 - OVERSCAN - 1 && w.start <= 50, "{w:?}");
 	}
 
 	#[test]

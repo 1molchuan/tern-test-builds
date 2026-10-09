@@ -29,6 +29,16 @@ pub(super) fn target(doc: &Document, node: NodeId) -> Option<[f32; 2]> {
 	}))
 }
 
+/// Moves `node`'s wheel glide by `delta` (where it is and where it heads),
+/// as its content moved.
+pub(super) fn shift(doc: &mut Document, node: NodeId, delta: [f32; 2]) {
+	for anim in doc.input.wheels.iter_mut().filter(|a| a.node == node) {
+		for (axis, d) in delta.into_iter().enumerate() {
+			anim.position[axis] += f64::from(d);
+		}
+	}
+}
+
 /// A reversal discards opposite pending travel throughout the chain, including
 /// an ancestor that the new step may no longer reach.
 pub(super) fn reverse(doc: &mut Document, path: &[NodeId], delta: [f32; 2]) {

@@ -55,6 +55,9 @@ struct Measure {
 	epoch: u32,
 	/// The item's content stamp it was taken at.
 	stamp: u64,
+	/// It was laid out with a box: one without (`display: none`) takes no
+	/// room, nor the gap after it ([`Extents::record_none`]).
+	boxed: bool,
 }
 
 /// One item of an [`Extents`].
@@ -75,6 +78,12 @@ struct Item<K> {
 impl<K> Item<K> {
 	fn extent(&self) -> f32 {
 		self.measure.map_or(self.estimate, |m| m.px)
+	}
+
+	/// Whether it takes room, and so a gap after it: estimated, or laid out
+	/// with a box.
+	fn takes_room(&self) -> bool {
+		self.measure.is_none_or(|m| m.boxed)
 	}
 }
 
@@ -328,7 +337,29 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 		};
 		let px = px.max(0.0);
 		let moved = (item.extent() - px).abs() >= 0.5;
-		let measure = Measure { px, after, epoch, stamp: item.stamp };
+		let measure = Measure { px, after, epoch, stamp: item.stamp, boxed: true };
+		if item.measure != Some(measure) {
+			item.measure = Some(measure);
+			self.touch();
+		}
+		moved
+	}
+
+	/// Records item `key` as laid out without a box (`display: none`): it
+	/// takes no room, nor the gap after it, as such an element is no flex or
+	/// grid item. True when its extent moved by half a pixel or more.
+	pub fn record_none<Q>(&mut self, key: &Q) -> bool
+	where
+		K: Borrow<Q>,
+		Q: Hash + Eq + ?Sized,
+	{
+		let Some(&i) = self.positions.get(key) else {
+			return false;
+		};
+		let epoch = self.epoch;
+		let item = &mut self.items[i];
+		let moved = item.extent() >= 0.5 || (item.takes_room() && self.gap > 0.0);
+		let measure = Measure { px: 0.0, after: 0.0, epoch, stamp: item.stamp, boxed: false };
 		if item.measure != Some(measure) {
 			item.measure = Some(measure);
 			self.touch();
@@ -407,10 +438,11 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 			prefix.clear();
 			prefix.push(0.0);
 			let mut top = 0.0;
-			let last = self.items.len().saturating_sub(1);
+			// Gaps separate the items that take room.
+			let last = self.items.iter().rposition(Item::takes_room).unwrap_or(0);
 			for (i, item) in self.items.iter().enumerate() {
 				top += f64::from(item.extent());
-				if i < last {
+				if i < last && item.takes_room() {
 					top += f64::from(self.gap);
 				}
 				prefix.push(top);
@@ -461,33 +493,6 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 		});
 		let end = prefix[..len].partition_point(|&top| top <= hi);
 		first.min(end)..end
-	}
-
-	/// The items `bounds` (px) widened by `over` each way reaches, and the
-	/// space standing in for the rest; none for an empty `bounds`.
-	pub fn slice(&self, bounds: (f32, f32), over: f32) -> Slice {
-		if bounds.1 <= bounds.0 {
-			let below = self.total();
-			return Slice { range: 0..0, above: 0.0, below };
-		}
-		let range = self.range(bounds.0 - over, bounds.1 + over);
-		self.span(range)
-	}
-
-	/// [`Self::slice`], keeping `held` (the items mounted) while they cover
-	/// it and reach no further than three overscans: a viewport moving a
-	/// little then mounts and unmounts nothing at the window's edges.
-	pub fn slice_holding(&self, bounds: (f32, f32), over: f32, held: Range<usize>) -> Slice {
-		let need = self.slice(bounds, over);
-		if held.is_empty() || need.range.is_empty() || held.end > self.items.len() {
-			return need;
-		}
-		let hold = self.slice(bounds, over * 3.0).range;
-		let covers = held.start <= need.range.start && need.range.end <= held.end;
-		if covers && hold.start <= held.start && held.end <= hold.end {
-			return self.span(held);
-		}
-		need
 	}
 
 	/// `range` mounted, with the space of the items around it.
@@ -552,7 +557,7 @@ mod tests {
 	}
 
 	#[test]
-	fn slices_preserve_the_total_and_place_items_between_gaps() {
+	fn spans_preserve_the_total_and_place_items_between_gaps() {
 		let mut list = Extents::default();
 		list.sync((0..4).map(|k| (k, 0)), |_, _| 0.0);
 		list.set_gap(2.0);
@@ -560,26 +565,31 @@ mod tests {
 			list.record(&k, px, 0.0);
 		}
 		assert_eq!(list.total(), 106.0);
-		let middle = list.slice((34.0, 60.0), 0.0);
-		assert_eq!(middle.range, 2..3);
+		assert_eq!(list.range(34.0, 60.0), 2..3);
+		let middle = list.span(2..3);
 		assert_eq!(middle.above + 2.0, list.top(2));
 		assert_eq!(middle.above + 2.0 + 30.0 + 2.0 + middle.below, list.total());
-		let hidden = list.slice((0.0, 0.0), 100.0);
-		assert!(hidden.range.is_empty());
-		assert_eq!(hidden.above + hidden.below, list.total());
-		assert_eq!(list.slice((200.0, 300.0), 0.0).range, 4..4);
+		let none = list.span(0..0);
+		assert_eq!(none.above + none.below, list.total());
+		assert_eq!(list.range(200.0, 300.0), 4..4);
 		assert_eq!(list.at(33.0), Some(1));
 		assert_eq!(list.at(1e9), Some(3));
 	}
 
 	#[test]
-	fn a_held_window_stays_while_it_covers_the_view() {
-		let list = list(100);
-		let first = list.slice_holding((200.0, 300.0), 50.0, 0..0);
-		assert_eq!(first.range, 14..36);
-		let moved = list.slice_holding((202.0, 302.0), 50.0, first.range.clone());
-		assert_eq!(moved.range, first.range, "a small move mounts nothing new");
-		let far = list.slice_holding((800.0, 900.0), 50.0, first.range);
-		assert_eq!(far.range, 74..96);
+	fn an_item_without_a_box_takes_no_room_nor_a_gap() {
+		let mut list = Extents::default();
+		list.sync((0..4).map(|k| (k, 0)), |_, _| 0.0);
+		list.set_gap(2.0);
+		for (k, px) in [(0, 10.0), (1, 20.0), (2, 30.0)] {
+			list.record(&k, px, 0.0);
+		}
+		list.record_none(&3);
+		assert_eq!(list.total(), 64.0, "the trailing hidden item takes no gap either");
+		assert!(list.record_none(&1), "hiding a laid-out item moves what follows");
+		assert_eq!(list.top(2), 12.0);
+		assert_eq!(list.total(), 42.0);
+		list.record(&1, 20.0, 0.0);
+		assert_eq!(list.top(2), 34.0, "shown again, it takes its room and gap");
 	}
 }

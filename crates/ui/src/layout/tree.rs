@@ -59,6 +59,75 @@ pub(super) enum Kind {
 	Contents,
 	/// Outside `::marker`.
 	Marker,
+	/// An element whose contents `content-visibility` skips: a leaf sized by
+	/// `contain-intrinsic-size` or its remembered size.
+	Skipped,
+}
+
+/// A node's [`BoxData`], stored while it takes part in layout. A node whose
+/// state was dropped ([`shed`]) or never built reads as the default state
+/// (unstyled, hidden) and allocates on its first write, so the skipped
+/// contents of a `content-visibility` element cost a pointer each.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Slot(Option<Box<BoxData>>);
+
+/// What a [`Slot`] without state reads as.
+struct Empty(BoxData);
+
+// SAFETY: the one `Empty` is the immutable `EMPTY` below, built from
+// `BoxData::EMPTY`, which holds no `Rc`, calc pointer or interior mutability:
+// sharing it between threads shares nothing thread-bound.
+unsafe impl Sync for Empty {}
+
+/// The state every node without its own reads.
+static EMPTY: Empty = Empty(BoxData::EMPTY);
+
+impl std::ops::Deref for Slot {
+	type Target = BoxData;
+
+	fn deref(&self) -> &BoxData {
+		self.0.as_deref().unwrap_or(&EMPTY.0)
+	}
+}
+
+impl std::ops::DerefMut for Slot {
+	fn deref_mut(&mut self) -> &mut BoxData {
+		self.0.get_or_insert_default()
+	}
+}
+
+impl Slot {
+	/// Whether the node holds state of its own.
+	const fn held(&self) -> bool {
+		self.0.is_some()
+	}
+}
+
+impl BoxData {
+	/// The state of a node never laid out.
+	const EMPTY: Self = Self {
+		style:       Style::DEFAULT,
+		computed:    None,
+		kind:        Kind::Hidden,
+		atomic:      false,
+		absolute:    false,
+		fixed:       false,
+		definite:    false,
+		children:    Vec::new(),
+		anons:       Vec::new(),
+		out_of_flow: Vec::new(),
+		cache:       Cache::new(),
+		unrounded:   Layout::new(),
+		stamp:       0,
+		performed:   0,
+		last:        None,
+		styled:      0,
+		inner:       0,
+		escapes:     false,
+		placed:      false,
+		visible:     false,
+		input:       None,
+	};
 }
 
 /// Internal per-node layout state.
@@ -389,6 +458,7 @@ impl Tree<'_> {
 						};
 						node.intrinsic.unwrap_or(fallback).map(|v| v * zoom)
 					},
+					Kind::Skipped => intrinsic_size(self.doc, n),
 					_ => [0.0, 0.0],
 				};
 				Size {
@@ -676,6 +746,13 @@ impl Tree<'_> {
 		}
 		let scroll_width = quantize(scroll_width);
 		let scroll_height = quantize(scroll_height);
+		// A virtual container's stand-in for its unmounted items is layout's
+		// own: readers of its padding see the CSS's.
+		let padding = self
+			.doc
+			.virtuals
+			.get(&n)
+			.map_or(padding, |v| v.css_padding(padding));
 		let nl = &mut self.doc.nodes[n].layout;
 		let had_box = nl.has_box;
 		let old_scroll_extent = [nl.scroll_width, nl.scroll_height];
@@ -700,6 +777,11 @@ impl Tree<'_> {
 		nl.data.visible = true;
 		if changed {
 			self.doc.mark_moved(n);
+		}
+		let node = &mut self.doc.nodes[n];
+		if kind != Kind::Skipped && remembers(&node.style.computed) {
+			node.visibility.remembered =
+				Some([client[0] - padding[1] - padding[3], client[1] - padding[0] - padding[2]]);
 		}
 
 		if kind == Kind::Input {
@@ -1376,6 +1458,15 @@ fn classify(doc: &Document, n: NodeId) -> (Kind, bool, bool, bool) {
 			_ => Kind::Block,
 		},
 	};
+	// Containment applies to boxes that lay out content of their own, not
+	// to inline elements, `display: contents` or table parts.
+	let kind = if matches!(kind, Kind::Block | Kind::Flex | Kind::Grid | Kind::Table)
+		&& crate::visibility::skips(node)
+	{
+		Kind::Skipped
+	} else {
+		kind
+	};
 	(kind, inline_level && kind != Kind::Inline && kind != Kind::Contents, absolute, fixed)
 }
 
@@ -1383,6 +1474,13 @@ fn classify(doc: &Document, n: NodeId) -> (Kind, bool, bool, bool) {
 fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 	let (kind, atomic, absolute, fixed) = classify(doc, n);
 	let cs = computed(doc, n);
+	// A virtual container's pinned item outside its window sits where its
+	// slot is, out of flow.
+	let pin = doc.nodes[n]
+		.parent
+		.and_then(|p| doc.virtuals.get(&p))
+		.and_then(|v| v.pin_inset(n));
+	let absolute = absolute || pin.is_some();
 	let display = match kind {
 		Kind::Hidden => Display::None,
 		Kind::Flex => Display::Flex,
@@ -1397,11 +1495,73 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 		replaced: matches!(tag, Some(Tag::Img | Tag::Svg | Tag::Input | Tag::Textarea)),
 		table: kind == Kind::Table,
 	};
-	let style = if matches!(kind, Kind::Text | Kind::Inline | Kind::Contents | Kind::Marker) {
+	let mut style = if matches!(kind, Kind::Text | Kind::Inline | Kind::Contents | Kind::Marker) {
 		convert::anonymous_style()
 	} else {
 		convert::taffy_style(&cs, flags, doc.viewport)
 	};
+	// An edge item of a virtual container scrolling itself carries the
+	// stand-in for the items outside the window on its margin.
+	if let Some(v) = doc.nodes[n].parent.and_then(|p| doc.virtuals.get(&p)) {
+		let carried = v.carried(n);
+		if carried != [0.0; 2] {
+			let m = edges(&cs, MARGIN, 0.0);
+			let px = |css: f32, extra: f32| taffy::LengthPercentageAuto::length(css + extra);
+			if v.axis() == 1 {
+				style.margin.top = px(m[0], carried[0]);
+				style.margin.bottom = px(m[2], carried[1]);
+			} else {
+				style.margin.left = px(m[3], carried[0]);
+				style.margin.right = px(m[1], carried[1]);
+			}
+		}
+	}
+	if let Some((axis, start)) = pin {
+		let at = taffy::LengthPercentageAuto::length(start);
+		let zero = taffy::LengthPercentageAuto::length(0.0);
+		style.inset = if axis == 1 {
+			Rect {
+				top:    at,
+				left:   zero,
+				right:  zero,
+				bottom: taffy::LengthPercentageAuto::auto(),
+			}
+		} else {
+			Rect {
+				left:   at,
+				top:    zero,
+				bottom: zero,
+				right:  taffy::LengthPercentageAuto::auto(),
+			}
+		};
+	}
+	if matches!(kind, Kind::Block | Kind::Flex | Kind::Grid)
+		&& let Some(v) = doc.virtuals.get_mut(&n)
+	{
+		// The window's stand-in padding on the container's axis.
+		let inline = kind == Kind::Flex
+			&& matches!(
+				style.flex_direction,
+				taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse
+			);
+		let p = edges(&cs, PADDING, 0.0);
+		let css = if inline { [p[3], p[1]] } else { [p[0], p[2]] };
+		let scrolls = if inline {
+			style.overflow.x.is_scroll_container()
+		} else {
+			style.overflow.y.is_scroll_container()
+		};
+		let [start, end] = v
+			.padding(inline, css, scrolls)
+			.map(taffy::LengthPercentage::length);
+		if inline {
+			style.padding.left = start;
+			style.padding.right = end;
+		} else {
+			style.padding.top = start;
+			style.padding.bottom = end;
+		}
+	}
 	// Taffy sizes such a box from its style and the containing block alone,
 	// never measuring its content.
 	let fixed_axis = |size: taffy::Dimension,
@@ -1456,11 +1616,16 @@ fn positioned_in_inline(
 }
 
 /// Whether `n` is the containing block of its absolutely positioned
-/// descendants: positioned, or transformed.
+/// descendants: positioned, transformed, or a virtual container placing
+/// its pinned item ([`crate::items`]).
 fn establishes_containing_block(doc: &Document, n: NodeId) -> bool {
 	let cs = &doc.nodes[n].style.computed;
 	!cs.is(P::Position, K::Static)
 		|| matches!(cs.get(P::Transform), Value::Transforms(list) if !list.is_empty())
+		|| doc
+			.virtuals
+			.get(&n)
+			.is_some_and(crate::items::Virtual::pins)
 }
 
 /// Whether a run consists only of collapsible white space.
@@ -1492,6 +1657,13 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 	let mut anons = Vec::new();
 	let mut items = Vec::new();
 	match kind {
+		Kind::Skipped => {
+			let count = doc.nodes[n].children.len();
+			for i in 0..count {
+				let c = doc.nodes[n].children[i];
+				shed(doc, c);
+			}
+		},
 		Kind::Table | Kind::Group | Kind::Row => {
 			flatten(doc, n, &mut items);
 			for c in items {
@@ -1599,6 +1771,59 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 	data.children = children;
 	data.anons = anons;
 	data.out_of_flow = out_of_flow;
+}
+
+/// Drops the layout state of `n`'s subtree, the contents of an element
+/// `content-visibility` skips: its boxes, anonymous boxes, shaped text and
+/// paint caches go, so a skipped subtree holds no memory beyond its DOM.
+/// Revealed, the subtree reads as never laid out and is built afresh.
+fn shed(doc: &mut Document, n: NodeId) {
+	let node = &doc.nodes[n];
+	if !node.layout.data.held() && !node.layout.has_box {
+		return;
+	}
+	doc.layout.freed(&doc.nodes[n].layout);
+	let node = &mut doc.nodes[n];
+	let nl = &mut node.layout;
+	nl.data = Slot::default();
+	nl.has_box = false;
+	nl.inline = None;
+	nl.anonymous = Vec::new();
+	nl.symbol = None;
+	node.paint.shed();
+	doc.mark_moved(n);
+	let count = doc.nodes[n].children.len();
+	for i in 0..count {
+		let c = doc.nodes[n].children[i];
+		shed(doc, c);
+	}
+}
+
+/// Content-box size of a skipped box: `contain-intrinsic-width`/`-height`
+/// per axis (0 for `none`), `auto` taking the size last laid out.
+fn intrinsic_size(doc: &Document, n: NodeId) -> [f32; 2] {
+	let node = &doc.nodes[n];
+	let cs = &node.style.computed;
+	let resolve = |l: &Length| l.resolve(&cs.length_context(0.0)).max(0.0);
+	let axis = |p: P, i: usize| match cs.get(p) {
+		Value::Length(l) => resolve(l),
+		Value::Remembered(l) => node
+			.visibility
+			.remembered
+			.map(|r| r[i])
+			.or_else(|| l.as_ref().map(resolve))
+			.unwrap_or(0.0),
+		_ => 0.0,
+	};
+	[axis(P::ContainIntrinsicWidth, 0), axis(P::ContainIntrinsicHeight, 1)]
+}
+
+/// Whether `cs` remembers its laid-out size for when it is skipped
+/// (`contain-intrinsic-*: auto` on an axis).
+fn remembers(cs: &ComputedStyle) -> bool {
+	[P::ContainIntrinsicWidth, P::ContainIntrinsicHeight]
+		.into_iter()
+		.any(|p| matches!(cs.get(p), Value::Remembered(_)))
 }
 
 /// How far a change inside a box reaches its ancestors' layout.
@@ -1745,8 +1970,12 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 		if node.dirty.contains(Dirty::LAYOUT) || node.layout.data.styled == 0 {
 			dirty.push(n);
 		}
-		// `svg` content is painted, not laid out: it gets no CSS boxes.
-		if node.tag() != Some(Tag::Svg) {
+		// `svg` content is painted, not laid out: it gets no CSS boxes; nor
+		// does what `content-visibility` skips (its flags wait for the
+		// reveal).
+		let skipped = crate::visibility::skips(node) && classify(doc, n).0 == Kind::Skipped;
+		let node = &doc.nodes[n];
+		if node.tag() != Some(Tag::Svg) && !skipped {
 			let nodes = &doc.nodes;
 			for &c in &nodes[n].children {
 				let child = &nodes[c];

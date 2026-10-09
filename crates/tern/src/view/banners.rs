@@ -433,7 +433,8 @@ fn fill(app: &mut Tern, slot: NodeId) {
 	let row = &want.row;
 	let (line, mono) = row.line();
 	let (kind, tone) = inbox::look(row.alert);
-	// The icon wears the session's glyph (`🧪 FLAKY: …`): the title leaves it out.
+	// The icon wears the session's glyph (`🧪 FLAKY: …`): the title leaves it
+	// out.
 	let label = want
 		.face
 		.map_or_else(|| row.label.clone(), |f| f.beside(row.label.clone()));

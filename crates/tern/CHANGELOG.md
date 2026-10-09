@@ -15,6 +15,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Added
 
 - **Program status (OSC 7501)**: programs that report what they're doing — omp, and any other tool that speaks the protocol, locally or over SSH — show it on their pane's icon, and the inbox and banners say when one waits on you (with its question), finished or failed
+- Plugin CSS: `content-visibility: auto` with `contain-intrinsic-size` lays out only the parts of a long view near what shows, and scroll containers keep what you read in place when content above it changes size (`overflow-anchor: none` opts out)
 
 ### Changed
 
@@ -29,6 +30,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - omp: the working row's spinner and timer, the welcome banner and other parts no longer stay blank after a pane was parked or Tern restarted
 - omp: timers still running when you quit Tern keep their time when it reopens instead of starting over
+- omp: with older omp versions the working row over the composer lines up with the composer instead of hugging the pane's left edge
+- omp: scrolling back no longer runs the transcript's text through the working row and queued messages above the composer: it fades and blurs away beneath them
 - omp: PageUp and PageDown in the composer scroll the transcript, as Shift+PageUp and Shift+PageDown do, instead of doing nothing; with a completion list open they still move through it
 - omp: wide images in the transcript no longer shrink and grow while you scroll
 - F1 reaches programs in the terminal and plugin blocks instead of doing nothing

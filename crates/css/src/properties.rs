@@ -297,6 +297,9 @@ properties! {
 		TouchAction => "touch-action", "auto", false, false, None;
 		ScrollBehavior => "scroll-behavior", "auto", false, false, None;
 		OverflowAnchor => "overflow-anchor", "auto", false, false, None;
+		ContentVisibility => "content-visibility", "visible", false, false, Layout;
+		ContainIntrinsicWidth => "contain-intrinsic-width", "none", false, false, Layout;
+		ContainIntrinsicHeight => "contain-intrinsic-height", "none", false, false, Layout;
 		ScrollSnapType => "scroll-snap-type", "none", false, false, None;
 		ScrollSnapAlign => "scroll-snap-align", "none", false, false, None;
 		ScrollSnapStop => "scroll-snap-stop", "normal", false, false, None;
@@ -352,6 +355,9 @@ properties! {
 		PlaceItems => "place-items", [AlignItems, JustifyItems];
 		PlaceContent => "place-content", [AlignContent, JustifyContent];
 		Overflow => "overflow", [OverflowX, OverflowY];
+		ContainIntrinsicSize => "contain-intrinsic-size", [ContainIntrinsicWidth, ContainIntrinsicHeight];
+		ContainIntrinsicInlineSize => "contain-intrinsic-inline-size", [ContainIntrinsicWidth];
+		ContainIntrinsicBlockSize => "contain-intrinsic-block-size", [ContainIntrinsicHeight];
 		Transition => "transition", [TransitionProperty, TransitionDuration, TransitionTimingFunction, TransitionDelay];
 		Animation => "animation", [
 			AnimationName, AnimationDuration, AnimationTimingFunction, AnimationDelay, AnimationIterationCount,
@@ -1118,6 +1124,8 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::ScrollSnapAlign => scroll_snap_align(input),
 		P::ScrollSnapStop => kw(input, &[K::Normal, K::Always]),
 		P::OverflowAnchor => kw(input, &[K::Auto, K::None]),
+		P::ContentVisibility => kw(input, &[K::Visible, K::Auto, K::Hidden]),
+		P::ContainIntrinsicWidth | P::ContainIntrinsicHeight => intrinsic(input),
 		P::FontVariantNumeric => kw_set(input, K::Normal, NUMERIC),
 		P::WebkitFontSmoothing => {
 			kw(input, &[K::Auto, K::None, K::Antialiased, K::SubpixelAntialiased])
@@ -1665,6 +1673,43 @@ fn pair(shorthand: Property, input: &mut Parser<'_>) -> PResult<Expanded> {
 	Ok(vec![(longs[0], a), (longs[1], b)])
 }
 
+/// Parses one `contain-intrinsic-width`/`-height` value: `none`, a
+/// non-negative `<length>`, or `auto` before either (the size last laid out,
+/// else that value: [`Value::Remembered`]).
+fn intrinsic(input: &mut Parser<'_>) -> PResult<Value> {
+	let auto = input.try_parse(|i| values::keyword(i, &[K::Auto])).is_ok();
+	let length = if input.try_parse(|i| values::keyword(i, &[K::None])).is_ok() {
+		None
+	} else {
+		let l = values::length(input, false)?;
+		let negative = matches!(
+			l,
+			Length::Px(v) | Length::Em(v) | Length::Vw(v) | Length::Vh(v) if v < 0.0
+		);
+		if negative || matches!(l, Length::Percent(_)) {
+			return invalid("expected a non-negative length or `none`");
+		}
+		Some(l)
+	};
+	Ok(match (auto, length) {
+		(true, length) => Value::Remembered(length),
+		(false, Some(l)) => Value::Length(l),
+		(false, None) => Value::Keyword(K::None),
+	})
+}
+
+/// Expands `contain-intrinsic-size`: one value for both axes, or the width
+/// then the height.
+fn intrinsic_pair(input: &mut Parser<'_>) -> PResult<Expanded> {
+	let width = intrinsic(input)?;
+	let height = if input.is_exhausted() {
+		width.clone()
+	} else {
+		intrinsic(input)?
+	};
+	Ok(vec![(Property::ContainIntrinsicWidth, width), (Property::ContainIntrinsicHeight, height)])
+}
+
 /// Expands `flex-flow`.
 fn flex_flow(input: &mut Parser<'_>) -> PResult<Expanded> {
 	let mut direction = None;
@@ -2032,6 +2077,13 @@ pub fn shorthand_value(shorthand: Property, input: &mut Parser<'_>) -> PResult<E
 			P::Flex => flex(input),
 			P::FlexFlow => flex_flow(input),
 			P::Gap | P::PlaceItems | P::PlaceContent | P::Overflow => pair(shorthand, input),
+			P::ContainIntrinsicSize => intrinsic_pair(input),
+			P::ContainIntrinsicInlineSize => {
+				Ok(vec![(Property::ContainIntrinsicWidth, intrinsic(input)?)])
+			},
+			P::ContainIntrinsicBlockSize => {
+				Ok(vec![(Property::ContainIntrinsicHeight, intrinsic(input)?)])
+			},
 			P::Transition => transition(input),
 			P::Animation => animation(input),
 			P::TextDecoration => text_decoration(input),

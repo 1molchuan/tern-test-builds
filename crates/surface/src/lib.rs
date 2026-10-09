@@ -17,7 +17,7 @@
 //! let mut view = View::mount(ui, Hosts { main, dock, layer });
 //! // every frame:
 //! let env = Env { surfaces: screen.surfaces(), dark, reduce_motion, program_colors: false,
-//!     font: 13.0, cell: (7.8, 17.0), now: ui.now, viewport: Some((top, bottom)), visible: true,
+//!     font: 13.0, cell: (7.8, 17.0), now: ui.now, visible: true,
 //!     sized_headings: false, split_diffs: false, fold_work: false, chat: Chat::Reader,
 //!     focused: true, caption: "", place: Place::default(), native_editing: true,
 //!     markdown_composer: false, plain_links: false, run_code: true, native_output: true };
@@ -79,9 +79,7 @@ pub use self::{
 		editor::{Edited, Misspelling},
 		run::{Ran, RunId, Shell},
 	},
-	view::{
-		Chat, CopiedTable, Env, Hosts, MarkdownAt, MenuItem, Output, Place, View, Viewport, Zoomed,
-	},
+	view::{Chat, CopiedTable, Env, Hosts, MarkdownAt, MenuItem, Output, Place, View, Zoomed},
 };
 
 /// The stylesheets (`name`, source) in cascade order, which hosts add once

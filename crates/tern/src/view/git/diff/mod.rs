@@ -56,7 +56,7 @@ struct Nodes {
 	body:   NodeId,
 	/// The history list scroller.
 	hscr:   NodeId,
-	/// The history list spacer.
+	/// `.kd-hlist`, the history list's virtual row container.
 	hspace: NodeId,
 	/// `.kd-view`: the column header, rows and state card.
 	view:   NodeId,
@@ -137,8 +137,8 @@ pub fn mount(app: &mut Tern, id: u64) {
 			<div ref=body class="kd-body">
 				<aside class="kd-hist">
 					<div class="kd-hist-h">"History"</div>
-					<div ref=hscr class="kd-hscr" on:scroll={move |app: &mut Tern, _| history::fill(app, id)}>
-						<div ref=hspace class="kd-hspace"/>
+					<div ref=hscr class="kd-hscr">
+						<div ref=hspace class="kd-hlist"/>
 					</div>
 				</aside>
 				<div ref=view class="kd-view">

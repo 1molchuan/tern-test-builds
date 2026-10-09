@@ -273,9 +273,10 @@ return ui.col({ header(state.run), ui.text({ busy }) })
 
 Draws Markdown in omp's dialect through kit's Markdown view, set in the terminal's mono face. The source is
 split into top-level blocks, each drawn as its own `div.md`; an update re-parses only the blocks whose source
-changed (all of them when the link reference definitions changed). Long documents virtualize: only the blocks
-near the viewport are mounted, with spacers standing in for the rest, and code lines, list items and table
-rows inside a big block mount the same way. Find and copy still see the whole source.
+changed (all of them when the link reference definitions changed). Long documents stay cheap: a block far from
+the viewport is not laid out and holds the height it last had (an estimate before it was ever shown), and the
+line groups of a long code fence and the items of a long list do the same. Find and copy still see the whole
+source.
 
 **Build it:** `tern.ui.md(text)` (see [UI Builders](../reference/ui.md#text-and-code)), or
 `tern.ui.node("md", { text = src, stream = true })`.
@@ -349,7 +350,6 @@ running command ends then too).
 			<pre><code><span><span class="tk-keyword">fn</span> main() {}</span></code></pre>
 		</div>
 	</div>
-	<div class="sf-pad" aria-hidden="true"></div>
 </div>
 ```
 
@@ -358,7 +358,6 @@ running command ends then too).
 | The node | `.sf-md` |
 | One top-level block (chunk) | `.sf-md .md` (inner, may change) |
 | The provisional streamed tail | `.sf-md .md.streaming` |
-| Virtualization spacers | `.sf-pad`, `.md-window-space` (inner) |
 | Headings | `.sf-md .md :is(h1, h2, h3, h4)`, `h4.h5`, `h4.h6` |
 | Annotated headings | `.sf-h-annotated .sf-md .md h2` |
 | Lists, tasks | `ul`, `ol`, `li > .li-t`, `ul.tasks`, `li.task`, `li.task.done`, `.cb`, `.cb.on` |
@@ -414,11 +413,9 @@ return { main = ui.col({ doc }) }
 
 Draws a code block with Tern's highlighter, optional line numbers and marked lines. Highlighting runs in the
 background over the whole text, so multi-line strings and comments color right; lines show plain until their
-colors land. Unwrapped lines scroll sideways inside the block. The code block keeps its full source height inside
-an enclosing vertical scroller, including virtual spacers. Past 400 lines (or whenever the block knows its
-visible part), the block virtualizes: only the rows near the viewport are mounted, between two spacers. Without
-`wrap` the rows are one line tall and the window is the lines in view plus 40 on each side; with `wrap` the rows
-keep their wrapped heights.
+colors land. Unwrapped lines scroll sideways inside the block. The code block always has its full source height,
+but only the rows near the viewport are mounted. Without `wrap` the rows are one line tall; with `wrap` they keep
+their wrapped heights.
 
 **Build it:** `tern.ui.code(text, lang, start)` (see [UI Builders](../reference/ui.md#text-and-code)); with
 `start` it also sets `numbers = true`. Or `tern.ui.node("code", { text = src, path = "src/main.rs", wrap = true })`.
@@ -459,16 +456,14 @@ everything at once.
 **Styling:**
 
 ```html
-<div class="sf sf-code numbers wrap virtual" data-id="…" style="--sf-gw:…">
+<div class="sf sf-code numbers wrap" data-id="…" style="--sf-gw:…">
 	<div class="sf-code-head"><svg class="ico">…</svg><span class="sf-code-path" title="src/main.rs"><span class="dir">src/</span><span class="name">main.rs</span></span></div>
 	<div class="sf-code-body">
-		<div class="sf-code-lines">
-			<div class="sf-pad" aria-hidden="true"></div>
+		<div class="sf-code-lines">                   <!-- the mounted lines only -->
 			<div class="sf-ln mk" data-tone="warning">
 				<span class="sf-gut" aria-hidden="true">12</span>
 				<span class="sf-lt"><span class="tk-keyword">let</span> x = <span class="sf-em">42</span>;</span>
 			</div>
-			<div class="sf-pad" aria-hidden="true"></div>
 		</div>
 	</div>
 </div>
@@ -477,7 +472,7 @@ everything at once.
 | Target | Selector |
 | --- | --- |
 | The node | `.sf-code` |
-| With numbers, wrapping, virtualized | `.sf-code.numbers`, `.sf-code.wrap`, `.sf-code.virtual` |
+| With numbers, wrapping | `.sf-code.numbers`, `.sf-code.wrap` |
 | Header (hidden without `path`) | `.sf-code-head`, `.sf-code-head.sf-hidden` (inner, may change) |
 | Path in the header | `.sf-code-path`, `.sf-code-path .dir`, `.sf-code-path .name` (inner) |
 | Scroll body, lines | `.sf-code-body`, `.sf-code-lines` (inner) |

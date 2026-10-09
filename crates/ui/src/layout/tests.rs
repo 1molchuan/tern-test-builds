@@ -1283,3 +1283,114 @@ fn a_wrapping_row_as_wide_as_its_items_keeps_them_on_one_line() {
 		assert_eq!(rect(&d, last)[1], rect(&d, row)[1], "first item {first}px");
 	}
 }
+
+/// A 300px scroller holding `n` `content-visibility: auto` items (`.i`, 50px
+/// placeholders) of one 120px child each: `(doc, scroller, items, children)`.
+fn skippable_list(n: usize, css: &str) -> (Document, NodeId, Vec<NodeId>, Vec<NodeId>) {
+	let mut d = doc(&format!(
+		".s{{overflow:auto;height:300px}}.i{{content-visibility:auto;contain-intrinsic-height:auto \
+		 50px}}.c{{height:120px}}{css}"
+	));
+	let body = d.body();
+	let s = el(&mut d, body, Tag::Div, "s");
+	let mut items = Vec::new();
+	let mut children = Vec::new();
+	for _ in 0..n {
+		let i = el(&mut d, s, Tag::Div, "i");
+		children.push(el(&mut d, i, Tag::Div, "c"));
+		items.push(i);
+	}
+	d.flush();
+	(d, s, items, children)
+}
+
+#[test]
+fn content_visibility_auto_lays_out_only_what_its_clip_viewport_nears() {
+	let (mut d, s, items, children) = skippable_list(100, "");
+	let laid_out = |d: &Document| {
+		children
+			.iter()
+			.filter(|&&c| d.node(c).layout.has_box)
+			.count()
+	};
+	assert!(d.node(children[0]).layout.has_box);
+	assert_eq!(d.box_size(items[0])[1], 120.0);
+	assert_eq!(d.box_size(items[99])[1], 50.0, "far items stand in at their intrinsic size");
+	assert!(!d.node(children[99]).layout.has_box);
+	assert!(laid_out(&d) < 10, "within a viewport of the scrollport: {}", laid_out(&d));
+
+	d.scroll_to(s, 0.0, 4000.0, crate::ScrollBehavior::Instant);
+	d.flush();
+	let top = d.node(s).scroll[1];
+	let shown = items
+		.iter()
+		.position(|&i| {
+			let y = d.offset_in(i, s)[1];
+			y + d.box_size(i)[1] > top
+		})
+		.expect("an item shows");
+	assert!(d.node(children[shown]).layout.has_box, "what shows is laid out");
+	assert_eq!(d.box_size(items[shown])[1], 120.0);
+	assert!(!d.node(children[0]).layout.has_box, "far behind, skipped again");
+	assert_eq!(d.box_size(items[0])[1], 120.0, "keeping its remembered size");
+	assert!(laid_out(&d) < 20, "{}", laid_out(&d));
+}
+
+#[test]
+fn skipped_contents_keep_their_styles_until_revealed() {
+	let (mut d, s, _, children) = skippable_list(100, ".dark .c{width:10px}");
+	let root = d.root();
+	let width = |d: &Document, c: NodeId| d.node(c).style.computed.px(P::Width, 0.0);
+	let before = d.flush_times.restyled;
+	d.add_class(root, "dark");
+	d.flush();
+	assert!(
+		d.flush_times.restyled - before < 120,
+		"skipped children are not restyled: {}",
+		d.flush_times.restyled - before
+	);
+	assert_eq!(width(&d, children[0]), 10.0);
+	assert_eq!(width(&d, children[99]), 0.0, "deferred while skipped");
+	d.scroll_to(s, 0.0, 1e6, crate::ScrollBehavior::Instant);
+	d.flush();
+	assert_eq!(width(&d, children[99]), 10.0, "resolved when relevant");
+}
+
+#[test]
+fn scroll_into_view_lays_out_a_skipped_ancestor() {
+	let (mut d, s, items, children) = skippable_list(100, "");
+	let target = el(&mut d, children[80], Tag::Span, "");
+	d.flush();
+	assert!(!d.node(target).layout.has_box && d.node(items[80]).layout.has_box);
+	d.scroll_into_view(target, crate::ScrollBlock::Start);
+	d.flush();
+	assert!(d.node(children[80]).layout.has_box);
+	let top = d.offset_in(children[80], s)[1] - d.node(s).scroll[1];
+	assert!(top.abs() < 1.0, "scrolled to the item: {top}");
+}
+
+#[test]
+fn revealed_contents_paint_and_hit_test_again() {
+	let (mut d, s, _, children) = skippable_list(100, "");
+	let hit = |d: &Document, el: NodeId| {
+		let r = crate::paint::client_rect(d, el);
+		crate::paint::hit_test(d, r.x + 1.0, r.y + 1.0)
+	};
+	assert_eq!(hit(&d, children[0]), Some(children[0]));
+	d.scroll_to(s, 0.0, 1e6, crate::ScrollBehavior::Instant);
+	d.flush();
+	assert!(!d.node(children[0]).layout.has_box);
+	// The paint order brought up to date with the first item skipped.
+	let _ = crate::paint::hit_test(&d, 1.0, 1.0);
+	d.scroll_to(s, 0.0, 0.0, crate::ScrollBehavior::Instant);
+	d.flush();
+	assert_eq!(hit(&d, children[0]), Some(children[0]), "its contents paint again");
+}
+
+#[test]
+fn set_lazy_false_lays_out_every_skippable_element() {
+	let (mut d, _, _, children) = skippable_list(50, "");
+	d.set_lazy(false);
+	d.flush();
+	assert!(children.iter().all(|&c| d.node(c).layout.has_box));
+}

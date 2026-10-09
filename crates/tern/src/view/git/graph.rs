@@ -1,11 +1,10 @@
 //! A git block's commit graph: search bar, resizable column header and the
 //! virtualized history.
 //!
-//! The history is one tall scroller whose spacer is as high as every row;
-//! a small pool of absolutely positioned rows shows the visible window
-//! (plus overscan) and is refilled as it scrolls, so 100 000 commits cost
-//! the same DOM as forty. Row `i` always lands in pool slot `i % pool`, so a
-//! scroll only refills the rows that entered the window.
+//! The history is one scroller over a uniform virtual container: the engine
+//! mounts only the rows in (and near) the view, so 100 000 commits cost the
+//! same DOM as forty. A mounted row keeps its element while it stays in the
+//! window; it refills in place when what it shows changes.
 //!
 //! Rows, top to bottom: the working-tree rows (the main worktree when
 //! dirty, then every linked worktree with changes, each tied to its `HEAD`
@@ -29,7 +28,6 @@
 
 use std::{
 	cell::Cell,
-	ops::Range,
 	path::{Path, PathBuf},
 	rc::Rc,
 	time::Duration,
@@ -46,7 +44,7 @@ use stencil_git::{
 use stencil_icons::Icon;
 use stencil_kit::{MenuItem, Theme};
 use stencil_ui::{
-	Event, EventKind, InlineStyle, Key, NodeId, PaintCx, PointerButton, ScrollBehavior,
+	Event, EventKind, InlineStyle, Items, Key, NodeId, PaintCx, PointerButton, ScrollBehavior, Tag,
 	css::{Length, Property as P, TransformFn},
 	gfx, ui,
 };
@@ -56,8 +54,6 @@ use crate::view::{Tern, stage::Stage};
 
 /// Row height (px).
 const ROW_H: f32 = 24.0;
-/// Rows rendered above and below the visible window.
-const OVERSCAN: usize = 8;
 /// Horizontal distance between lanes (px).
 const LANE_W: f32 = 18.0;
 /// Padding left and right of the lanes (px).
@@ -168,11 +164,11 @@ pub struct Graph {
 	track:    NodeId,
 	/// The history scroller.
 	scroller: NodeId,
-	/// The full-height spacer holding the pooled rows and the footer.
-	spacer:   NodeId,
+	/// `.kg-rows`, the rows' virtual container.
+	rows:     NodeId,
 	/// The footer under the last row.
 	foot:     NodeId,
-	/// Pooled rows.
+	/// Mounted rows.
 	slots:    Vec<Slot>,
 	/// What the rows show.
 	model:    Option<Model>,
@@ -193,13 +189,13 @@ pub struct Graph {
 	search:   bool,
 	/// A column grip being dragged.
 	resize:   Option<Resize>,
-	/// Viewport height the pool was sized for.
-	viewport: f32,
 }
 
-/// One pooled row and its cells.
+/// One mounted row and its cells.
 #[derive(Clone, Copy, Debug)]
 struct Slot {
+	/// The item it shows.
+	item:   usize,
 	/// `.kg-row`.
 	root:   NodeId,
 	/// Branch/Tag cell.
@@ -214,10 +210,8 @@ struct Slot {
 	date:   NodeId,
 	/// SHA cell.
 	sha:    NodeId,
-	/// `(epoch, labels, item)` last filled in (`labels` 0 for commit rows).
-	shown:  Option<(u64, u64, usize)>,
-	/// In the window (displayed).
-	on:     bool,
+	/// `(epoch, labels)` last filled in (`labels` 0 for commit rows).
+	shown:  Option<(u64, u64)>,
 	/// Applied state classes.
 	state:  RowState,
 }
@@ -354,7 +348,7 @@ enum Foot {
 }
 
 impl Foot {
-	/// The footer's height in the spacer.
+	/// The footer's height.
 	#[expect(clippy::cast_precision_loss, reason = "a small row count")]
 	fn height(&self) -> f32 {
 		match self {
@@ -518,21 +512,6 @@ fn fit_chips(widths: &[f32], avail: f32, gap: f32, more: f32) -> usize {
 	n.max(1).min(widths.len())
 }
 
-/// The item rows `[first, last)` to render for scroll offset `top` and a
-/// view `height` px tall over `total` rows (with overscan).
-#[expect(
-	clippy::cast_possible_truncation,
-	clippy::cast_sign_loss,
-	reason = "non-negative row offsets"
-)]
-fn window(top: f32, height: f32, total: usize) -> Range<usize> {
-	let first = (top.max(0.0) / ROW_H).floor() as usize;
-	let last = ((top.max(0.0) + height.max(0.0)) / ROW_H).ceil() as usize;
-	let start = first.saturating_sub(OVERSCAN).min(total);
-	let end = last.saturating_add(OVERSCAN).min(total);
-	start..end.max(start)
-}
-
 /// Where to scroll to bring the row at `y` into a view `height` px tall
 /// scrolled to `top`: `None` when fully visible; far rows center and jump
 /// (`false`), near ones slide just into view (`true`).
@@ -569,14 +548,9 @@ fn graph_mut(stage: &mut Stage, id: u64) -> Option<&mut Graph> {
 	stage.git_mut(id).map(|v| &mut v.graph)
 }
 
-/// Pooled row `s` of git block `id`'s graph.
-fn slot(app: &Tern, id: u64, s: usize) -> Option<Slot> {
-	graph(&app.stage, id).and_then(|g| g.slots.get(s).copied())
-}
-
-/// Pooled row `s` of git block `id`'s graph, mutably.
-fn slot_mut(stage: &mut Stage, id: u64, s: usize) -> Option<&mut Slot> {
-	graph_mut(stage, id).and_then(|g| g.slots.get_mut(s))
+/// Mounted row `item` of git block `id`'s graph.
+fn slot(app: &Tern, id: u64, item: usize) -> Option<Slot> {
+	graph(&app.stage, id).and_then(|g| g.slots.iter().find(|s| s.item == item).copied())
 }
 
 // ------------------------------------------------------------------- mount
@@ -619,9 +593,8 @@ pub fn mount(app: &mut Tern, id: u64) {
 			</div>
 			<div ref=scroller class="kg-scroll" tabindex="0" role="grid" aria-label="Commit history"
 				on:keydown={move |app: &mut Tern, ev| list_key(app, id, ev)}>
-				<div ref=spacer class="kg-spacer">
-					<div ref=foot class="kg-foot"/>
-				</div>
+				<div ref=rows class="kg-rows"/>
+				<div ref=foot class="kg-foot"/>
 			</div>
 		</div>
 	);
@@ -641,6 +614,11 @@ pub fn mount(app: &mut Tern, id: u64) {
 		});
 	}
 	ui.on(r.scroller, EventKind::Scroll, move |app: &mut Tern, _| on_scroll(app, id));
+	ui.set_uniform_items(r.rows, 0, ROW_H);
+	ui.set_items(r.rows, Items {
+		mount:   Box::new(move |app: &mut Tern, item| mount_row(app, id, item)),
+		unmount: Box::new(move |app: &mut Tern, _, el| unmount_row(app, id, el)),
+	});
 	let dark = app.theme == Theme::Dark;
 	let Some(g) = graph_mut(&mut app.stage, id) else {
 		return;
@@ -650,18 +628,20 @@ pub fn mount(app: &mut Tern, id: u64) {
 	g.count = r.count;
 	g.track = r.track;
 	g.scroller = r.scroller;
-	g.spacer = r.spacer;
+	g.rows = r.rows;
 	g.foot = r.foot;
 	g.dark.set(dark);
 }
 
-/// Mounts pooled row `index` of git block `id`'s graph with its handlers,
-/// hidden (`off`) until it shows an item.
-fn mount_slot(app: &mut Tern, id: u64, index: usize) -> Option<Slot> {
-	let spacer = graph(&app.stage, id)?.spacer;
+/// Builds the (detached) row of item `item` of git block `id`'s graph,
+/// filled, with its handlers.
+fn mount_row(app: &mut Tern, id: u64, item: usize) -> NodeId {
+	let Some(rows) = graph(&app.stage, id).map(|g| g.rows) else {
+		return app.ui.create(Tag::Div);
+	};
 	let ui = &mut app.ui;
-	let r = ui!(ui, spacer =>
-		<div class="kg-row off">
+	let r = ui!(ui, rows =>
+		<div class="kg-row">
 			<div ref=refs class="kg-c kg-refs"/>
 			<div ref=lanes class="kg-c kg-lanes"/>
 			<div ref=msg class="kg-c kg-msg"/>
@@ -671,34 +651,57 @@ fn mount_slot(app: &mut Tern, id: u64, index: usize) -> Option<Slot> {
 		</div>
 	);
 	ui.on(r.root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		row_click(app, id, index, ev);
+		row_click(app, id, item, ev);
 	});
 	ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 		if ev.button == PointerButton::Secondary
 			|| (ev.button == PointerButton::Primary && ev.mods.ctrl)
 		{
-			row_menu(app, id, index, ev.x, ev.y);
+			row_menu(app, id, item, ev.x, ev.y);
 			ev.prevent();
 			ev.stop();
 		} else if ev.button == PointerButton::Primary {
-			row_press(app, id, index);
+			row_press(app, id, item);
 		}
 	});
 	ui.on(r.root, EventKind::ForceClick, move |app: &mut Tern, ev: &mut Event| {
-		row_peek(app, id, index, ev);
+		row_peek(app, id, item, ev);
 	});
-	Some(Slot {
-		root:   r.root,
-		refs:   r.refs,
-		lanes:  r.lanes,
-		msg:    r.msg,
+	ui.detach(r.root);
+	let slot = Slot {
+		item,
+		root: r.root,
+		refs: r.refs,
+		lanes: r.lanes,
+		msg: r.msg,
 		author: r.author,
-		date:   r.date,
-		sha:    r.sha,
-		shown:  None,
-		on:     false,
-		state:  RowState::default(),
-	})
+		date: r.date,
+		sha: r.sha,
+		shown: None,
+		state: RowState::default(),
+	};
+	let Some(g) = graph_mut(&mut app.stage, id) else {
+		return r.root;
+	};
+	g.slots.push(slot);
+	let wips = g.model.as_ref().map_or_default(|m| m.wips.clone());
+	let key = (g.epoch, if item < wips.len() { g.labels } else { 0 });
+	if let Some(snap) = super::repo(app, id).map(|r| Rc::clone(&r.snap)) {
+		fill(app, id, slot, &snap, &wips);
+		if let Some(s) = graph_mut(&mut app.stage, id).and_then(|g| g.slots.last_mut()) {
+			s.shown = Some(key);
+		}
+		sync_states(app, id, &snap, wips.len());
+	}
+	r.root
+}
+
+/// Releases git block `id`'s row `el`.
+fn unmount_row(app: &mut Tern, id: u64, el: NodeId) {
+	if let Some(g) = graph_mut(&mut app.stage, id) {
+		g.slots.retain(|s| s.root != el);
+	}
+	app.ui.remove(el);
 }
 
 // -------------------------------------------------------------------- sync
@@ -708,18 +711,8 @@ pub fn sync(app: &mut Tern, id: u64) {
 	sync_search(app, id);
 	sync_cols(app, id);
 	sync_model(app, id);
-	reveal(app, id);
 	refresh(app, id);
-}
-
-/// Refills git block `id`'s window when the viewport height changed
-/// (window resize); cheap to call every frame.
-pub fn tick(app: &mut Tern, id: u64) {
-	let height = app.ui.viewport[1];
-	if graph(&app.stage, id).is_some_and(|g| (height - g.viewport).abs() > 0.5 && g.model.is_some())
-	{
-		refresh(app, id);
-	}
+	reveal(app, id);
 }
 
 /// Repaints git block `id`'s lanes after a theme switch.
@@ -909,7 +902,7 @@ fn wips(snap: &Snapshot, summary: &str) -> Vec<Wip> {
 }
 
 /// Rebuilds git block `id`'s model when the snapshot or the working-tree
-/// rows changed: spacer height and footer.
+/// rows changed: the rows and the footer.
 fn sync_model(app: &mut Tern, id: u64) {
 	let _span = tracing::trace_span!("graph_model", id).entered();
 	let Some(repo) = super::repo(app, id) else {
@@ -921,7 +914,7 @@ fn sync_model(app: &mut Tern, id: u64) {
 			dropped
 		});
 		if dropped {
-			set_foot(app, id, Foot::None, 0);
+			set_foot(app, id, Foot::None);
 			refresh(app, id);
 		}
 		return;
@@ -941,9 +934,8 @@ fn sync_model(app: &mut Tern, id: u64) {
 	} else {
 		Foot::End(snap.commits.len())
 	};
-	let items = next_wips.len() + snap.commits.len();
 	let history = repo.history();
-	set_foot(app, id, foot, items);
+	set_foot(app, id, foot);
 	let Some(g) = graph_mut(&mut app.stage, id) else {
 		return;
 	};
@@ -965,19 +957,14 @@ fn sync_model(app: &mut Tern, id: u64) {
 	g.epoch += 1;
 }
 
-/// Positions git block `id`'s footer after `items` rows, sizes the spacer
-/// and rebuilds the footer when its kind changed.
-fn set_foot(app: &mut Tern, id: u64, foot: Foot, items: usize) {
+/// Sizes git block `id`'s footer and rebuilds it when its kind changed.
+fn set_foot(app: &mut Tern, id: u64, foot: Foot) {
 	let Some(g) = graph_mut(&mut app.stage, id) else {
 		return;
 	};
-	let (spacer, node) = (g.spacer, g.foot);
-	let top = px(items) * ROW_H;
+	let node = g.foot;
 	let ui = &mut app.ui;
-	ui.style(spacer).set(P::Height, top + foot.height());
-	ui.style(node)
-		.set(P::Top, top)
-		.set(P::Height, foot.height());
+	ui.style(node).set(P::Height, foot.height());
 	if g.foot_is.as_ref() == Some(&foot) {
 		return;
 	}
@@ -1053,11 +1040,12 @@ fn reveal(app: &mut Tern, id: u64) {
 		return;
 	};
 	let wips = g.model.as_ref().map_or(0, |m| m.wips.len());
-	let scroller = g.scroller;
+	let (scroller, rows) = (g.scroller, g.rows);
 	let z = app.ui.current_zoom(scroller);
 	let height = app.ui.rect(scroller).h / z;
 	let [left, top] = app.ui.node(scroller).scroll;
-	if let Some((to, smooth)) = reveal_target(px(wips + row) * ROW_H, top / z, height) {
+	let y = app.ui.item_top(rows, wips + row) / z;
+	if let Some((to, smooth)) = reveal_target(y, top / z, height) {
 		let behavior = if smooth {
 			ScrollBehavior::Smooth
 		} else {
@@ -1067,13 +1055,13 @@ fn reveal(app: &mut Tern, id: u64) {
 	}
 }
 
-/// Follows a scroll of git block `id`'s history: refills the window,
-/// slides the header, pages in older history near the end.
+/// Follows a scroll of git block `id`'s history: slides the header, pages
+/// in older history near the end of the rows the engine wants mounted.
 fn on_scroll(app: &mut Tern, id: u64) {
 	let Some(g) = graph(&app.stage, id) else {
 		return;
 	};
-	let (scroller, track, root) = (g.scroller, g.track, g.root);
+	let (scroller, track, root, rows) = (g.scroller, g.track, g.root, g.rows);
 	let wips = g.model.as_ref().map_or(0, |m| m.wips.len());
 	let [left, top] = app.ui.node(scroller).scroll;
 	let z = app.ui.current_zoom(scroller);
@@ -1081,12 +1069,11 @@ fn on_scroll(app: &mut Tern, id: u64) {
 		.style(track)
 		.set(P::Transform, TransformFn::translate_x(-left / z));
 	app.ui.toggle_class(root, "scrolled", top > 1.0);
-	refresh(app, id);
 	let Some(repo) = super::repo(app, id) else {
 		return;
 	};
 	let total = wips + repo.snap.commits.len();
-	let end = window(top / z, app.ui.viewport[1] / z, total).end;
+	let end = app.ui.wanted_items(rows).end;
 	let near = end + PAGE_AHEAD >= total;
 	if near
 		&& app.session.settings.git.lazy_load_commits
@@ -1098,77 +1085,41 @@ fn on_scroll(app: &mut Tern, id: u64) {
 	}
 }
 
-/// Fills git block `id`'s pooled rows for the visible window and updates
-/// their state classes.
+/// Sizes git block `id`'s rows, refills the mounted ones whose content
+/// changed and updates their state classes.
 fn refresh(app: &mut Tern, id: u64) {
 	let _span = tracing::trace_span!("graph_refresh", id).entered();
+	let Some(rows) = graph(&app.stage, id).map(|g| g.rows) else {
+		return;
+	};
+	// Rows are `ROW_H` px at the graph's zoom; the stride is window px.
+	let stride = ROW_H * app.ui.current_zoom(rows);
 	let Some(snap) = super::repo(app, id).map(|r| Rc::clone(&r.snap)) else {
-		let Some(g) = graph_mut(&mut app.stage, id) else {
-			return;
-		};
-		for slot in &mut g.slots {
-			if slot.on {
-				app.ui.toggle_class(slot.root, "off", true);
-				slot.on = false;
-			}
-		}
+		app.ui.set_uniform_items(rows, 0, stride);
 		return;
 	};
-	let height = app.ui.viewport[1];
-	let Some(scroller) = graph(&app.stage, id).map(|g| g.scroller) else {
-		return;
-	};
-	// Rows are `ROW_H` px at the graph's zoom; offsets and the viewport are
-	// window px.
-	let z = app.ui.current_zoom(scroller);
-	let Some(g) = graph_mut(&mut app.stage, id) else {
+	let Some(g) = graph(&app.stage, id) else {
 		return;
 	};
 	let wips = g.model.as_ref().map_or_default(|m| m.wips.clone());
 	let total = wips.len() + snap.commits.len();
-	g.viewport = height;
+	app.ui.set_uniform_items(rows, total, stride);
 	let (epoch, labels) = (g.epoch, g.labels);
-	let top = app.ui.node(g.scroller).scroll[1] / z;
-	let range = window(top, height / z, total);
-	let want = window(0.0, height / z, usize::MAX).len() + 2;
-	let mut pool = g.slots.len();
-	while pool < want {
-		let Some(slot) = mount_slot(app, id, pool) else {
-			return;
-		};
-		if let Some(g) = graph_mut(&mut app.stage, id) {
-			g.slots.push(slot);
-		}
-		pool += 1;
-	}
-	let mut used = vec![false; pool];
-	for item in range {
-		let s = item % pool;
-		used[s] = true;
-		let Some(current) = slot(app, id, s) else {
-			return;
-		};
-		let key = (epoch, if item < wips.len() { labels } else { 0 }, item);
-		if current.shown != Some(key) {
-			fill(app, id, s, item, &snap, &wips);
-			if let Some(slot) = slot_mut(&mut app.stage, id, s) {
-				slot.shown = Some(key);
-			}
-		}
-		if !current.on {
-			app.ui.toggle_class(current.root, "off", false);
-			if let Some(slot) = slot_mut(&mut app.stage, id, s) {
-				slot.on = true;
-			}
-		}
-	}
-	let Some(g) = graph_mut(&mut app.stage, id) else {
-		return;
-	};
-	for (slot, used) in g.slots.iter_mut().zip(used) {
-		if !used && slot.on {
-			app.ui.toggle_class(slot.root, "off", true);
-			slot.on = false;
+	let stale: Vec<Slot> = g
+		.slots
+		.iter()
+		.filter(|s| {
+			s.item < total && s.shown != Some((epoch, if s.item < wips.len() { labels } else { 0 }))
+		})
+		.copied()
+		.collect();
+	for slot in stale {
+		fill(app, id, slot, &snap, &wips);
+		let key = (epoch, if slot.item < wips.len() { labels } else { 0 });
+		if let Some(s) = graph_mut(&mut app.stage, id)
+			.and_then(|g| g.slots.iter_mut().find(|s| s.root == slot.root))
+		{
+			s.shown = Some(key);
 		}
 	}
 	sync_states(app, id, &snap, wips.len());
@@ -1194,9 +1145,7 @@ fn sync_states(app: &mut Tern, id: u64, snap: &Snapshot, wips: usize) {
 		.as_ref()
 		.map_or((&[], None), |s| (s.hits.as_slice(), s.hits.get(s.cur).copied()));
 	for slot in &mut g.slots {
-		let Some((_, _, item)) = slot.shown.filter(|_| slot.on) else {
-			continue;
-		};
+		let item = slot.item;
 		let state = if item < wips {
 			let main = g
 				.model
@@ -1223,14 +1172,11 @@ fn sync_states(app: &mut Tern, id: u64, snap: &Snapshot, wips: usize) {
 
 // -------------------------------------------------------------------- rows
 
-/// Fills pooled row `s` of git block `id` with item `item` (a working-tree
-/// row or a commit).
-fn fill(app: &mut Tern, id: u64, s: usize, item: usize, snap: &Snapshot, wips: &[Wip]) {
-	let Some(slot) = slot(app, id, s) else {
-		return;
-	};
+/// Fills mounted row `slot` of git block `id` with its item (a
+/// working-tree row or a commit).
+fn fill(app: &mut Tern, id: u64, slot: Slot, snap: &Snapshot, wips: &[Wip]) {
+	let item = slot.item;
 	let ui = &mut app.ui;
-	ui.style(slot.root).set(P::Top, px(item) * ROW_H);
 	for cell in [slot.refs, slot.lanes, slot.msg, slot.author] {
 		ui.clear_children(cell);
 	}
@@ -1615,21 +1561,13 @@ fn select_wip(app: &mut Tern, id: u64) {
 	app.render();
 }
 
-/// The item pooled row `slot` of git block `id` shows.
-fn shown_item(app: &Tern, id: u64, slot: usize) -> Option<usize> {
-	self::slot(app, id, slot)?.shown.map(|(_, _, item)| item)
-}
-
-/// A click on pooled row `slot` of git block `id`: selects its commit
+/// A click on item row `item` of git block `id`: selects its commit
 /// (Shift extends, ⌘ toggles) or the working tree / opens a linked
 /// worktree.
-fn row_click(app: &mut Tern, id: u64, slot: usize, ev: &Event) {
+fn row_click(app: &mut Tern, id: u64, item: usize, ev: &Event) {
 	if refdrag::swallow_click(app) {
 		return;
 	}
-	let Some(item) = shown_item(app, id, slot) else {
-		return;
-	};
 	match target(app, id, item) {
 		Some(Target::Commit(commit)) => {
 			let (extend, toggle) = (ev.mods.shift, ev.mods.meta);
@@ -1642,26 +1580,20 @@ fn row_click(app: &mut Tern, id: u64, slot: usize, ev: &Event) {
 	}
 }
 
-/// A primary press on pooled row `slot` of git block `id`: the main
+/// A primary press on item row `item` of git block `id`: the main
 /// working tree selects on press, like a native list row, so the refill a
 /// status refresh brings (its counts change while files are edited, and
 /// every time the window regains focus) cannot take the release's click
 /// away. Commit rows select on click (Shift / ⌘ extend there).
-fn row_press(app: &mut Tern, id: u64, slot: usize) {
-	let Some(item) = shown_item(app, id, slot) else {
-		return;
-	};
+fn row_press(app: &mut Tern, id: u64, item: usize) {
 	if matches!(target(app, id, item), Some(Target::Wip(None))) {
 		select_wip(app, id);
 	}
 }
 
-/// Right-click on pooled row `slot` of git block `id`: selects an
+/// Right-click on item row `item` of git block `id`: selects an
 /// unselected commit and opens its menu.
-fn row_menu(app: &mut Tern, id: u64, slot: usize, x: f32, y: f32) {
-	let Some(item) = shown_item(app, id, slot) else {
-		return;
-	};
+fn row_menu(app: &mut Tern, id: u64, item: usize, x: f32, y: f32) {
 	match target(app, id, item) {
 		Some(Target::Commit(commit)) => {
 			let selected = super::repo(app, id).is_some_and(|r| r.sel.contains(&commit));
@@ -1678,13 +1610,10 @@ fn row_menu(app: &mut Tern, id: u64, slot: usize, x: f32, y: f32) {
 	}
 }
 
-/// Force click on pooled row `slot` of git block `id` (or a ref chip on
+/// Force click on item row `item` of git block `id` (or a ref chip on
 /// it): peeks at its commit; the release then does not click.
-fn row_peek(app: &mut Tern, id: u64, slot: usize, ev: &mut Event) {
-	let Some(s) = self::slot(app, id, slot) else {
-		return;
-	};
-	let Some((_, _, item)) = s.shown else {
+fn row_peek(app: &mut Tern, id: u64, item: usize, ev: &mut Event) {
+	let Some(s) = slot(app, id, item) else {
 		return;
 	};
 	if let Some(Target::Commit(commit)) = target(app, id, item)
@@ -1695,17 +1624,12 @@ fn row_peek(app: &mut Tern, id: u64, slot: usize, ev: &mut Event) {
 	}
 }
 
-/// The displayed row of commit `commit` in git block `id`'s graph, if it is
+/// The mounted row of commit `commit` in git block `id`'s graph, if it is
 /// in the window.
 pub fn row_of(app: &Tern, id: u64, commit: &str) -> Option<NodeId> {
-	graph(&app.stage, id)?
-		.slots
-		.iter()
-		.filter(|s| s.on)
-		.find_map(|s| {
-			let (_, _, item) = s.shown?;
-			matches!(target(app, id, item), Some(Target::Commit(c)) if c == commit).then_some(s.root)
-		})
+	graph(&app.stage, id)?.slots.iter().find_map(|s| {
+		matches!(target(app, id, s.item), Some(Target::Commit(c)) if c == commit).then_some(s.root)
+	})
 }
 
 /// What an item row stands for.
@@ -2169,25 +2093,6 @@ mod tests {
 			remotes: remotes.iter().map(|r| (*r).to_owned()).collect(),
 			head,
 		}
-	}
-
-	#[test]
-	fn window_covers_the_view_plus_overscan_and_clamps() {
-		assert_eq!(window(0.0, 10.0 * ROW_H, 1000), 0..(10 + OVERSCAN));
-		let w = window(100.0 * ROW_H, 10.0 * ROW_H, 1000);
-		assert_eq!(w, (100 - OVERSCAN)..(110 + OVERSCAN));
-		assert_eq!(window(995.5 * ROW_H, 10.0 * ROW_H, 1000), (995 - OVERSCAN)..1000);
-		assert_eq!(window(0.0, 10.0 * ROW_H, 3), 0..3);
-		assert_eq!(window(500.0, 10.0 * ROW_H, 0), 0..0);
-		// A partial row at the bottom edge is rendered.
-		assert_eq!(window(ROW_H / 2.0, 10.0 * ROW_H, 1000).end, 11 + OVERSCAN);
-	}
-
-	#[test]
-	fn window_stays_small_for_huge_histories() {
-		let w = window(1_500_000.0, 900.0, 100_000);
-		assert!(w.len() <= 900 / 24 + 2 + 2 * OVERSCAN, "{w:?}");
-		assert!(w.contains(&(1_500_000 / 24)));
 	}
 
 	#[test]

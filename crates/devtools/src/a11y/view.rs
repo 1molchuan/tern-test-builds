@@ -7,12 +7,12 @@
 //! unfold (← on a leaf goes to the parent), ⏎ reveals the element in the
 //! Elements panel.
 
-use stencil_kit::{RowPool, RowView};
 use stencil_ui::{EventKind, Key, NodeId, Tag, Ui, ui};
 
 use super::{Detail, Request, Row};
 use crate::{
 	link::{Highlight, Request as Top, SideTab, Tab},
+	rows::Rows,
 	view::{Devtools, Hosts},
 };
 
@@ -22,7 +22,7 @@ const STRIDE: f32 = 20.0;
 /// Indent per level in CSS px.
 const INDENT: f32 = 12.0;
 
-/// A pooled row's elements and what they show.
+/// A mounted row's elements and what they show.
 pub struct Slot {
 	/// The disclosure triangle.
 	tw:    NodeId,
@@ -36,62 +36,59 @@ pub struct Slot {
 	shown: Option<(Row, bool)>,
 }
 
-/// Fills pooled rows from the published rows.
-struct Fill<'a> {
-	/// The rows.
-	rows:     &'a [Row],
-	/// The selected row.
-	selected: Option<usize>,
+/// The tree's rows.
+const fn list(dt: &mut Devtools) -> &mut Rows<Slot> {
+	&mut dt.panels.a11y.list
 }
 
-impl RowView<Devtools> for Fill<'_> {
-	type Slot = Slot;
+/// Builds a row's children.
+fn create_row(ui: &mut Ui<Devtools>, node: NodeId) -> Slot {
+	ui.add_class(node, "dt-ax-row");
+	ui.set_attr(node, "role", "treeitem");
+	let span = |ui: &mut Ui<Devtools>, class: &str| {
+		let s = ui.create(Tag::Span);
+		ui.add_class(s, class);
+		ui.append(node, s);
+		s
+	};
+	let tw = span(ui, "dt-tw");
+	ui.set_attr(tw, "aria-hidden", "true");
+	let role = span(ui, "dt-ax-role");
+	let name = span(ui, "dt-ax-name");
+	let state = span(ui, "dt-ax-states");
+	Slot { tw, role, name, state, shown: None }
+}
 
-	fn create(&mut self, ui: &mut Ui<Devtools>, node: NodeId) -> Slot {
-		ui.add_class(node, "dt-ax-row");
-		ui.set_attr(node, "role", "treeitem");
-		let span = |ui: &mut Ui<Devtools>, class: &str| {
-			let s = ui.create(Tag::Span);
-			ui.add_class(s, class);
-			ui.append(node, s);
-			s
-		};
-		let tw = span(ui, "dt-tw");
-		ui.set_attr(tw, "aria-hidden", "true");
-		let role = span(ui, "dt-ax-role");
-		let name = span(ui, "dt-ax-name");
-		let state = span(ui, "dt-ax-states");
-		Slot { tw, role, name, state, shown: None }
+/// Shows published row `row` in `node`.
+fn fill_row(dt: &mut Devtools, node: NodeId, slot: &mut Slot, row: usize) {
+	let Devtools { ui, panels, .. } = dt;
+	let p = &panels.a11y;
+	let Some(r) = p.rows.get(row) else { return };
+	let sel = p.selected == Some(row);
+	if slot
+		.shown
+		.as_ref()
+		.is_some_and(|(s, on)| s == r && *on == sel)
+	{
+		return;
 	}
-
-	fn fill(&mut self, ui: &mut Ui<Devtools>, node: NodeId, slot: &mut Slot, row: usize) {
-		let Some(r) = self.rows.get(row) else { return };
-		let sel = self.selected == Some(row);
-		if slot
-			.shown
-			.as_ref()
-			.is_some_and(|(s, on)| s == r && *on == sel)
-		{
-			return;
-		}
-		ui.toggle_class(node, "sel", sel);
-		ui.set_attr(node, "aria-selected", if sel { "true" } else { "false" });
-		ui.set_attr(node, "aria-level", (r.depth + 1).to_string());
-		if r.kids {
-			ui.set_attr(node, "aria-expanded", if r.open { "true" } else { "false" });
-		} else {
-			ui.remove_attr(node, "aria-expanded");
-		}
-		ui.toggle_class(slot.tw, "kids", r.kids);
-		ui.toggle_class(slot.tw, "open", r.open);
-		ui.set_style(slot.tw, format!("margin-left:{}px", f32::from(r.depth) * INDENT));
-		ui.set_text(slot.role, &r.role);
-		ui.toggle_class(slot.name, "none", r.name.is_empty());
-		ui.set_text(slot.name, if r.name.is_empty() { "" } else { &r.name });
-		ui.set_text(slot.state, &r.states);
-		ui.set_attr(node, "aria-label", format!("{} {}", r.role, r.name).trim().to_owned());
-		slot.shown = Some((r.clone(), sel));
+	ui.toggle_class(node, "sel", sel);
+	ui.set_attr(node, "aria-selected", if sel { "true" } else { "false" });
+	ui.set_attr(node, "aria-level", (r.depth + 1).to_string());
+	if r.kids {
+		ui.set_attr(node, "aria-expanded", if r.open { "true" } else { "false" });
+	} else {
+		ui.remove_attr(node, "aria-expanded");
 	}
+	ui.toggle_class(slot.tw, "kids", r.kids);
+	ui.toggle_class(slot.tw, "open", r.open);
+	ui.set_style(slot.tw, format!("margin-left:{}px", f32::from(r.depth) * INDENT));
+	ui.set_text(slot.role, &r.role);
+	ui.toggle_class(slot.name, "none", r.name.is_empty());
+	ui.set_text(slot.name, if r.name.is_empty() { "" } else { &r.name });
+	ui.set_text(slot.state, &r.states);
+	ui.set_attr(node, "aria-label", format!("{} {}", r.role, r.name).trim().to_owned());
+	slot.shown = Some((r.clone(), sel));
 }
 
 /// The mounted Accessibility panel and pane.
@@ -101,7 +98,7 @@ pub struct Panel {
 	/// The row count label.
 	count:    NodeId,
 	/// The tree's rows.
-	pool:     RowPool<Slot>,
+	list:     Rows<Slot>,
 	/// The rows shown.
 	rows:     Vec<Row>,
 	/// The selected row.
@@ -133,11 +130,10 @@ impl Panel {
 					aria-label="Accessibility tree"/>
 			</div>
 		);
-		let pool = RowPool::new(ui, r.tree, STRIDE, 8);
-		ui.on(r.tree, EventKind::Scroll, |dt: &mut Devtools, _| sync(dt, false));
+		let list = Rows::mount(ui, r.tree, STRIDE, list, create_row, fill_row);
 		ui.on(r.tree, EventKind::Click, |dt: &mut Devtools, ev| {
 			let p = &dt.panels.a11y;
-			let Some(row) = p.pool.row_at(&dt.ui, ev.target) else {
+			let Some(row) = p.list.row_at(&dt.ui, ev.target) else {
 				return;
 			};
 			let Some(r) = p.rows.get(row) else { return };
@@ -152,7 +148,7 @@ impl Panel {
 		});
 		ui.on(r.tree, EventKind::DblClick, |dt: &mut Devtools, ev| {
 			let p = &dt.panels.a11y;
-			let Some(row) = p.pool.row_at(&dt.ui, ev.target) else {
+			let Some(row) = p.list.row_at(&dt.ui, ev.target) else {
 				return;
 			};
 			if let Some(node) = p.rows.get(row).and_then(|r| r.node) {
@@ -161,7 +157,7 @@ impl Panel {
 		});
 		ui.on(r.tree, EventKind::PointerMove, |dt: &mut Devtools, ev| {
 			let p = &dt.panels.a11y;
-			let row = p.pool.row_at(&dt.ui, ev.target);
+			let row = p.list.row_at(&dt.ui, ev.target);
 			if row == p.hover {
 				return;
 			}
@@ -209,7 +205,7 @@ impl Panel {
 		Self {
 			root: r.root,
 			count: r.count,
-			pool,
+			list,
 			rows: Vec::new(),
 			selected: None,
 			hover: None,
@@ -244,12 +240,12 @@ impl Panel {
 		p.selected = selected;
 		let count = format!("{} nodes", p.rows.len());
 		dt.ui.set_text(p.count, &count);
-		p.pool.set_len(&mut dt.ui, p.rows.len());
-		p.pool.pin(selected);
+		p.list.set_len(&mut dt.ui, p.rows.len());
+		p.list.pin(&mut dt.ui, selected);
 		if moved && let Some(row) = selected {
-			p.pool.scroll_to(&mut dt.ui, row, false);
+			p.list.reveal(&mut dt.ui, row, false);
 		}
-		sync(dt, true);
+		Rows::refill(dt, list, fill_row);
 		let p = &mut dt.panels.a11y;
 		if !p.drawn || p.detail != detail {
 			render_pane(&mut dt.ui, p.pane, detail.as_ref());
@@ -257,13 +253,6 @@ impl Panel {
 			p.drawn = true;
 		}
 	}
-}
-
-/// Refills the tree's rows (every live one with `all`).
-fn sync(dt: &mut Devtools, all: bool) {
-	let p = &mut dt.panels.a11y;
-	let mut fill = Fill { rows: &p.rows, selected: p.selected };
-	p.pool.sync(&mut dt.ui, &mut fill, all);
 }
 
 /// The tree's keys; returns whether `key` was one.

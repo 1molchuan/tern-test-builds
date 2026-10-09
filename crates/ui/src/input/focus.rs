@@ -158,7 +158,11 @@ fn tab_order(doc: &Document, from: Option<NodeId>) -> (Vec<NodeId>, Option<usize
 		{
 			continue;
 		}
-		stack.extend(n.children.iter().rev().copied());
+		// Skipped contents are out of reach until scrolled to
+		// ([`Document::scroll_into_view`] lays them out).
+		if !crate::visibility::skips(n) {
+			stack.extend(n.children.iter().rev().copied());
+		}
 		let control = matches!(tag, Tag::Input | Tag::Textarea | Tag::Button);
 		let index = match tab_index(n, tabindex) {
 			Some(index) => index,
@@ -221,6 +225,7 @@ impl Document {
 	/// [`crate::Ui::dispatch_pending`].
 	pub fn focus(&mut self, node: NodeId) {
 		if self.contains(node) && focusable(self, node) {
+			crate::visibility::activate(self, node);
 			set_focus(self, Some(node), FocusType::Script);
 		}
 	}

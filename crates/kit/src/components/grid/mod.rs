@@ -2,12 +2,12 @@
 //! model ([`GridModel`]), for result sets of any size (1M rows × 200
 //! columns scroll at the cost of what is on screen).
 //!
-//! The app owns a [`Grid`] (like [`super::RowPool`]) and implements
-//! [`GridHost`], which lends the grid, its model and the UI to the grid's
-//! event handlers and receives [`GridEvent`]s (header clicks to sort,
-//! commits, context menus, drops, resizes). Configuration setters mark
-//! the grid dirty; [`Grid::refresh`] applies them and re-reads the model,
-//! [`Grid::sync`] follows scrolling and resizes cheaply.
+//! The app owns a [`Grid`] and implements [`GridHost`], which lends the grid,
+//! its model and the UI to the grid's event handlers and receives
+//! [`GridEvent`]s (header clicks to sort, commits, context menus, drops,
+//! resizes). Configuration setters mark the grid dirty; [`Grid::refresh`]
+//! applies them and re-reads the model, [`Grid::sync`] follows scrolling and
+//! resizes cheaply.
 //!
 //! **Model.** Counts, header cells ([`Header`]: text, sort direction and
 //! ordinal, underline/italic emphasis, title) and body cells ([`Cell`]:
@@ -21,11 +21,14 @@
 //! extra row of per-column app slots such as filter inputs) and, in every
 //! row, a sticky leading part (row numbers and the first `N` frozen
 //! columns) stay put at paint time while the rest scrolls, so nothing is
-//! rewritten to follow the scroll offset. Rows are a ring of pooled
-//! elements (row `r` in slot `r mod P`), each holding a ring of cells over
-//! the shown columns in view (`p mod Q`); slots are rewritten only when
-//! what they show changes. Past 2²⁴ px of rows the scroll range maps onto
-//! virtual pixels ([`geom::Rows`]). Under a CSS `zoom` the grid's px
+//! rewritten to follow the scroll offset. Rows are the items of an engine
+//! virtual container (`div.gr-rows`, uniform `stride` px items): the
+//! engine picks the rows in view and mounts or releases them through the
+//! grid, each row holding a ring of cells over the shown columns in view
+//! (`p mod Q`) rewritten only when what they show changes. Past
+//! [`stencil_ui::MAX_EXTENT`] px of rows the engine maps the scroll range
+//! ([`geom::Rows`] mirrors it for hits and reveals). Under a CSS `zoom`
+//! the grid's px
 //! (widths, row pitch, [`GridEvent::Resized`]) stay its own: measured
 //! window px (pointer, scroll offsets, the client size) are divided by the
 //! zoom.
@@ -78,7 +81,7 @@ mod view;
 
 use std::{borrow::Cow, ops::Range};
 
-use stencil_ui::{DragData, ImageKey, Modifiers, NodeId, Ui, color::Rgba};
+use stencil_ui::{DragData, HasUi, ImageKey, Modifiers, NodeId, Ui, color::Rgba};
 
 use self::view::{Editor, HeadSlot, RowSlot};
 pub use self::{
@@ -101,11 +104,8 @@ pub const DEFAULT_WIDTH: f32 = 120.0;
 /// Cap for the first automatic fit of a column (DB4S: 300 px).
 pub const AUTOFIT_CAP: f32 = 300.0;
 
-/// Rows kept mounted beyond each viewport edge.
-const OVERSCAN_ROWS: usize = 6;
-
 /// Px of columns kept mounted beyond each viewport edge.
-const OVERSCAN_PX: f32 = 160.0;
+const COLUMN_REACH: f32 = 160.0;
 
 /// Rows sampled each side of the view when fitting a column.
 const FIT_ROWS: usize = 500;
@@ -299,8 +299,8 @@ pub trait GridModel {
 	fn header(&self, col: usize) -> Header<'_>;
 	/// Body cell (`row`, `col`); [`Cell::LOADING`] while not loaded.
 	fn cell(&self, row: usize, col: usize) -> Cell<'_>;
-	/// The rows mounted now (the view plus overscan), on every refresh and
-	/// whenever scrolling changes them: start loading only what is missing
+	/// The rows the view wants mounted (the view plus overscan), on every
+	/// refresh and whenever they change: start loading only what is missing
 	/// (a page that arrives calls [`Grid::refresh`], which asks again).
 	fn need(&mut self, rows: Range<usize>) {
 		let _ = rows;
@@ -333,8 +333,9 @@ pub struct GridCtx<'a, A: 'static> {
 }
 
 /// The app side of every mounted [`Grid`] (Tern implements it once and
-/// routes by key).
-pub trait GridHost: Sized + 'static {
+/// routes by key). Its rows mount and release through it as the engine
+/// settles the grid's row container ([`stencil_ui::settle_items`]).
+pub trait GridHost: HasUi + Sized + 'static {
 	/// Calls `f` with grid `key`'s parts; does nothing when it is gone.
 	/// The model is typically a stack adapter borrowing app state.
 	fn with_grid(&mut self, key: u64, f: &mut dyn FnMut(GridCtx<'_, Self>));
@@ -504,8 +505,9 @@ pub struct Grid {
 	root:        NodeId,
 	/// The scroll container.
 	scroller:    NodeId,
-	/// The content box (header + rows).
-	space:       NodeId,
+	/// The content box (header + rows): the containing block of the
+	/// editor.
+	body:        NodeId,
 	/// The sticky header.
 	head:        NodeId,
 	/// Its sticky leading part (corner, frozen headers, frozen slots).
@@ -522,14 +524,12 @@ pub struct Grid {
 	head_row:    NodeId,
 	/// Scrolled extra slots' layer.
 	extra_row:   NodeId,
-	/// Rows' layer.
-	plane:       NodeId,
+	/// The rows' virtual container (`div.gr-rows`).
+	items:       NodeId,
 	/// The inline editor's elements.
 	editor:      Editor,
 	/// Row pitch.
 	stride:      f32,
-	/// The pitch changed: row slots are rebuilt.
-	restride:    bool,
 	/// Wrap (multi-line rows).
 	wrap:        bool,
 	/// Row numbers shown.
@@ -552,20 +552,14 @@ pub struct Grid {
 	columns:     Columns,
 	/// Layout must be rebuilt.
 	dirty:       bool,
-	/// Row ring.
-	ring:        Vec<RowSlot>,
+	/// The mounted rows (the engine's window), in mount order.
+	live:        Vec<RowSlot>,
 	/// Scrolled header cells' ring.
 	heads:       Vec<HeadSlot>,
 	/// Frozen header cells.
 	frozen_head: Vec<HeadSlot>,
 	/// Cell ring size per row.
 	q:           usize,
-	/// The row slot `top`s are relative to (virtual pixels).
-	base:        usize,
-	/// The plane's last written `top`.
-	plane_top:   f32,
-	/// Mounted rows.
-	window:      Range<usize>,
 	/// Rows in view.
 	visible:     Range<usize>,
 	/// Mounted scrolled positions.
@@ -624,7 +618,6 @@ impl Grid {
 		let px = px.max(12.0);
 		if px != self.stride {
 			self.stride = px;
-			self.restride = true;
 			self.dirty = true;
 		}
 	}

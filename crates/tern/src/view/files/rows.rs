@@ -1,8 +1,9 @@
-//! The Files pane's rows: one [`RowPool`](stencil_kit::RowPool) slot per
-//! visible row, refilled on scroll with only what differs from what the
-//! slot showed ([`Slot`]), and the sticky ancestors over the top.
+//! The Files pane's rows: an engine virtual container
+//! ([`crate::view::vrows`]) whose mounted rows are filled with only what
+//! differs from what they showed ([`Slot`]), and the sticky ancestors over
+//! the top.
 //!
-//! DOM of a slot (kit `.tree-row`, guides from `--d`):
+//! DOM of a row (kit `.tree-row`, guides from `--d`):
 //!
 //! ```text
 //! div.tree-row.ft-row[role=treeitem][aria-level][aria-selected][aria-expanded]
@@ -35,7 +36,7 @@ use stencil_files::{
 };
 use stencil_icons::{Entry, Icon, IconHandle};
 use stencil_kit::{
-	RowView, Selection,
+	Selection,
 	motion::{self, Frame},
 };
 use stencil_ui::{
@@ -99,10 +100,6 @@ impl Sets {
 pub const STICKY: usize = 5;
 /// Indent per depth level in px (kit `tree.css`: `--d × 14px`).
 const INDENT: f32 = 14.0;
-/// Overscan rows filled per frame after a sync deferred them: one row's
-/// fill (its `top`, what its new state reaches, its label) keeps a frame
-/// within the keystroke budget.
-const REFILL_ROWS: usize = 1;
 /// Folders past this many entries show their count.
 const HUGE: usize = 20_000;
 
@@ -313,10 +310,9 @@ pub struct Fill<'a> {
 	motion:  Option<Motion>,
 }
 
-impl RowView<Tern> for Fill<'_> {
-	type Slot = Slot;
-
-	fn create(&mut self, ui: &mut Ui<Tern>, node: NodeId) -> Slot {
+impl Fill<'_> {
+	/// Builds a new row's children in `node` (a `div.tree-row`) once.
+	pub fn create(ui: &mut Ui<Tern>, node: NodeId) -> Slot {
 		ui.add_class(node, "ft-row");
 		ui.set_attr(node, "role", "treeitem");
 		ui.set_attr(node, "tabindex", "-1");
@@ -367,9 +363,10 @@ impl RowView<Tern> for Fill<'_> {
 		}
 	}
 
+	/// Shows `row` in `node`; writes only what differs from `slot`.
 	fn fill(&mut self, ui: &mut Ui<Tern>, node: NodeId, slot: &mut Slot, row: usize) {
 		let Some(r) = self.flat.get(row) else { return };
-		// A motion belongs to the row it started for: a slot recycled for
+		// A motion belongs to the row it started for: a row element showing
 		// another row, or a row starting a new one, drops it.
 		if (slot.row != row || self.motion.is_some())
 			&& let Some(id) = slot.motion.take()
@@ -381,9 +378,7 @@ impl RowView<Tern> for Fill<'_> {
 		}
 		self.paint(ui, node, slot, r, row);
 	}
-}
 
-impl Fill<'_> {
 	/// Writes row `r` (index `row`) into the slot, only what changed.
 	fn paint(&mut self, ui: &mut Ui<Tern>, node: NodeId, slot: &mut Slot, r: Row, row: usize) {
 		let tree = self.tree;
@@ -832,31 +827,29 @@ fn group(n: usize) -> String {
 	out
 }
 
-/// What [`run`] does with the pool.
+/// What [`run`] fills.
 #[derive(Clone, Copy)]
 enum Step {
-	/// Fills the rows inside the viewport (every one with `all`; the row
-	/// count first with `layout`) and the sticky ancestors; the overscan
-	/// follows a frame later ([`tick`]).
+	/// Fills the mounted rows again when `all` or `layout` (the row count
+	/// first), then the sticky ancestors.
 	Sync { all: bool, layout: bool },
-	/// Fills the overscan rows a sync left, when due.
-	Refill,
+	/// Fills the row element the engine just mounted for a row.
+	Mount(NodeId, usize),
 }
 
-/// Fills the rows inside the viewport (every one with `all`) and the
-/// sticky ancestors; the overscan rows follow a frame later ([`tick`]).
+/// Fills the mounted rows again (when `all`, or `layout` changed the row
+/// count) and the sticky ancestors.
 pub fn fill(app: &mut Tern, all: bool, layout: bool) {
 	let _span = tracing::trace_span!("file_rows_fill", all, layout).entered();
 	run(app, Step::Sync { all, layout });
 	// The hover tooltip (and accessible description) names the entry its
 	// row shows now: an unchanged entry keeps it (so a refill during the
-	// rest does not cancel it); a row gone from the pool drops it.
+	// rest does not cancel it); a row unmounted drops it.
 	if let Some(titled) = app.tree.titled {
 		if let Some(i) = app
 			.tree
-			.pool
-			.as_ref()
-			.and_then(|p| p.row_at(&app.ui, titled))
+			.items
+			.and_then(|items| app.ui.item_index(items, titled))
 		{
 			super::input::set_title(app, titled, i);
 		} else {
@@ -866,25 +859,28 @@ pub fn fill(app: &mut Tern, all: bool, layout: bool) {
 	}
 }
 
-/// At a frame's start: fills the overscan rows the last sync left, once a
-/// frame showed its visible rows ([`stencil_kit::RowPool::refill`]).
-/// Returns whether frames are needed for it.
-pub fn tick(app: &mut Tern) -> bool {
-	let _span = tracing::trace_span!("file_rows_tick").entered();
-	if !app
-		.tree
-		.pool
-		.as_ref()
-		.is_some_and(stencil_kit::RowPool::deferred)
-	{
-		return false;
-	}
-	run(app, Step::Refill)
+/// Builds a row element for the engine to mount, showing `row`.
+pub fn mount(app: &mut Tern, row: usize) -> NodeId {
+	let node = crate::view::vrows::row(&mut app.ui);
+	let slot = Fill::create(&mut app.ui, node);
+	app.tree.slots.insert(node, slot);
+	run(app, Step::Mount(node, row));
+	node
 }
 
-/// Borrows what rows are filled from and runs `step`; returns whether a
-/// refill still waits.
-fn run(app: &mut Tern, step: Step) -> bool {
+/// Releases a row element the engine unmounted.
+pub fn unmount(app: &mut Tern, node: NodeId) {
+	if let Some(id) = app.tree.slots.remove(&node).and_then(|s| s.motion) {
+		app.ui.anim_cancel(id);
+	}
+	if app.tree.titled == Some(node) {
+		app.tree.titled = None;
+	}
+	app.ui.remove(node);
+}
+
+/// Borrows what rows are filled from and runs `step`.
+fn run(app: &mut Tern, step: Step) {
 	let here = super::here(app);
 	let focused = super::has_focus(app);
 	let nav = app.tree.root;
@@ -892,10 +888,10 @@ fn run(app: &mut Tern, step: Step) -> bool {
 	let zoom = super::zoom::factor(app);
 	let Tern { ui, session, tree: view, .. } = app;
 	let Some(root) = session.files.root() else {
-		if let Some(pool) = view.pool.as_mut() {
-			pool.set_len(ui, 0);
+		if let Some(items) = view.items {
+			ui.set_uniform_items(items, 0, stencil_kit::TREE_ROW);
 		}
-		return false;
+		return;
 	};
 	let (tree, flat, sel) = root.shown();
 	let filtering = root.filtering();
@@ -981,27 +977,35 @@ fn run(app: &mut Tern, step: Step) -> bool {
 			None
 		},
 	};
-	let Some(pool) = view.pool.as_mut() else {
-		return false;
+	let Some(items) = view.items else {
+		return;
 	};
-	pool.pin(sel.cursor().filter(|_| focused));
 	match step {
-		Step::Refill => pool.refill(ui, &mut fill, REFILL_ROWS),
-		Step::Sync { all, layout } => {
-			if layout {
-				pool.set_len(ui, flat.len());
+		Step::Mount(node, row) => {
+			if let Some(slot) = view.slots.get_mut(&node) {
+				fill.fill(ui, node, slot, row);
 			}
-			pool.sync_visible(ui, &mut fill, all);
+		},
+		Step::Sync { all, layout } => {
+			ui.pin_item(items, sel.cursor().filter(|_| focused));
+			if layout {
+				ui.set_uniform_items(items, flat.len(), stencil_kit::TREE_ROW);
+			}
+			if all || layout {
+				for (&node, slot) in &mut view.slots {
+					if let Some(row) = ui.item_index(items, node) {
+						fill.fill(ui, node, slot, row);
+					}
+				}
+			}
 			let scroll = ui.node(view.body).scroll[1] / zoom;
 			view.top = scroll;
 			sticky(ui, view.body, view.sticky, &mut view.stickies, &mut fill, scroll);
-			pool.deferred()
 		},
 	}
 }
 
-/// Refills after a scroll: only the slots whose rows changed, and the
-/// sticky ancestors.
+/// After a scroll: the sticky ancestors follow.
 pub fn scrolled(app: &mut Tern) {
 	fill(app, false, false);
 }
@@ -1054,7 +1058,7 @@ fn sticky(
 		ui.style(node)
 			.set(Property::Top, stickies.len() as f32 * stencil_kit::TREE_ROW);
 		ui.append(host, node);
-		let slot = fill.create(ui, node);
+		let slot = Fill::create(ui, node);
 		ui.remove_attr(node, "role");
 		ui.remove_attr(node, "tabindex");
 		stickies.push((node, slot));

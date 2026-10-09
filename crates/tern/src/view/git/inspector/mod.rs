@@ -79,7 +79,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 	let r = ui!(&mut app.ui, host =>
 		<div class="ki">
 			<div ref=head class="ki-head"/>
-			<div ref=scroll class="ki-scroll" on:scroll={move |app: &mut Tern, _| files::refill(app, Sheet::Block(id))}/>
+			<div ref=scroll class="ki-scroll"/>
 		</div>
 	);
 	if let Some(view) = git::view_mut(app, id) {

@@ -4,8 +4,10 @@
 //! attributes, inline styles, text), ignoring the `\n` text between blocks,
 //! icon SVG internals, the diagram content of `.mmd` hosts (the page fills
 //! those asynchronously), their `.mfig-zoom` mark (kit's drawing that opens on
-//! a click) and accessibility attributes (`role`, `aria-*`: kit's own semantics
-//! on top of the page's markup). Code blocks (`pre > code`)
+//! a click), accessibility attributes (`role`, `aria-*`: kit's own semantics
+//! on top of the page's markup) and the lazy-layout hints kit puts on
+//! top-level blocks (`content-visibility`, `contain-intrinsic-height`). Code
+//! blocks (`pre > code`)
 //! compare by text only: kit wraps each line in a `span` that its background
 //! highlighter fills with `tk-*` runs, while the fixtures record the page's
 //! blocks as plain code.
@@ -25,7 +27,7 @@ use serde_json::Value;
 use stencil_kit::MarkdownView;
 use stencil_ui::{
 	Component, HasUi, InlineStyle, InputEvent, Modifiers, NodeId, NodeKind, Pointer, PointerButton,
-	Ui, css, input::selection_text,
+	ScrollBlock, Ui, css, input::selection_text,
 };
 
 /// Minimal app hosting the view.
@@ -257,7 +259,23 @@ fn from_dom(ui: &Ui<App>, id: NodeId, in_pre: bool) -> N {
 				.iter()
 				.filter_map(|(k, v)| v.text().map(|v| (k.text().to_string(), v.into_owned())))
 				.collect();
-			let style = node.inline.as_deref().map_or_default(|i| format!("{i:?}"));
+			let style = node.inline.as_deref().map_or_default(|i| {
+				let decls: Vec<_> = i
+					.declarations()
+					.into_iter()
+					.filter(|d| {
+						!matches!(
+							d.property,
+							css::Property::ContentVisibility | css::Property::ContainIntrinsicHeight
+						)
+					})
+					.collect();
+				if decls.is_empty() {
+					String::new()
+				} else {
+					format!("{:?}", InlineStyle::from(decls))
+				}
+			});
 			N::element(name, classes, attrs, style, children, in_pre)
 		},
 	}
@@ -786,10 +804,10 @@ fn model_fences_draw_as_they_stream_and_show_an_empty_finish_as_code() {
 	assert_eq!(with_class(&app.ui, root, "code").len(), 1, "the fence is its code block");
 }
 
-/// A finished model fence that holds no model is a code block to the window
-/// too: scrolled deep into it, it keeps its lines' height and draws the lines
-/// there, never collapsing to a stage-sized spacer (which threw a viewport
-/// inside it back up).
+/// A finished model fence that holds no model is a code block to the lazy
+/// layout too: scrolled deep into it, it keeps its lines' height and lays the
+/// lines there out, never collapsing to a stage-sized box (which threw a
+/// viewport inside it back up).
 #[test]
 fn a_model_fence_shown_as_code_keeps_its_lines_deep_in_a_window() {
 	// No `end_header`: the PLY never parses.
@@ -801,24 +819,66 @@ fn a_model_fence_shown_as_code_keeps_its_lines_deep_in_a_window() {
 		"```ply\nply\nformat ascii 1.0\nelement vertex 600\nproperty float x\nproperty float \
 		 y\nproperty float z\n\n{rows}```"
 	);
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
-	app.ui.set_viewport(800.0, 600.0, 1.0);
-	let body = app.ui.body();
-	let view = MarkdownView::default().source(source).window(0.0..600.0);
-	let mut handle = Component::mount(view, &mut app.ui, body);
+	let (mut app, scroller) = scrolled_app();
+	let handle = Component::mount(MarkdownView::default().source(source), &mut app.ui, scroller);
 	app.ui.update(0.0);
 	for top in [0.0, 3000.0, 6000.0] {
-		handle.set_window(&mut app.ui, Some(top..top + 600.0));
+		app.ui.set_scroll(scroller, 0.0, top);
 		app.ui.update(0.0);
 		let height = app.ui.box_size(handle.root)[1];
 		assert!(height > 600.0 * 20.0, "as tall as its lines at {top}: {height}");
 	}
 	assert!(with_class(&app.ui, handle.root, "m3d").is_empty());
-	assert!(
-		app.ui.text_content(handle.root).contains("285.5 0 0"),
-		"the lines in the window are drawn"
-	);
+	let line = handle
+		.source_row(handle.source().find("285.5 0 0").expect("line"))
+		.expect("the line's row")
+		.1;
+	assert!(laid_out(&app.ui, line), "the lines in view are laid out");
+}
+
+/// An app with a 600px-tall scroller in an 800×600 viewport, to mount a
+/// view in.
+fn scrolled_app() -> (App, NodeId) {
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	let errors = app
+		.ui
+		.add_sheet("scroller.css", ".scroller{height:600px;overflow:auto}");
+	assert!(errors.is_empty(), "{errors:?}");
+	app.ui.set_viewport(800.0, 600.0, 1.0);
+	let scroller = app.ui.create(stencil_ui::Tag::Div);
+	app.ui.add_class(scroller, "scroller");
+	let body = app.ui.body();
+	app.ui.append(body, scroller);
+	(app, scroller)
+}
+
+/// Whether code line `line` (an inline span in a `span.md-lines` group) is
+/// laid out: its group is not skipped, so it holds inline layout.
+fn laid_out(ui: &Ui<App>, line: NodeId) -> bool {
+	ui.parent(line)
+		.is_some_and(|group| group_laid_out(ui, group))
+}
+
+/// Whether line group `group` lays its lines out (a skipped
+/// `content-visibility: auto` box is a leaf without inline layout).
+fn group_laid_out(ui: &Ui<App>, group: NodeId) -> bool {
+	ui.node(group).layout.inline.is_some()
+}
+
+/// The code lines laid out under every line group.
+fn laid_out_lines(ui: &Ui<App>) -> usize {
+	ui.query_all(".md-lines")
+		.expect("group selector")
+		.into_iter()
+		.filter(|&group| group_laid_out(ui, group))
+		.map(|group| {
+			ui.children(group)
+				.iter()
+				.filter(|&&c| matches!(ui.node(c).kind, NodeKind::Element(_)))
+				.count()
+		})
+		.sum()
 }
 
 #[test]
@@ -1001,134 +1061,131 @@ fn streaming_code_updates_context_and_discards_obsolete_highlights() {
 	assert!(with_class(&app.ui, handle.root, "tk-string").is_empty());
 }
 
+/// Lines of a long code block.
+fn numbered(prefix: &str, n: usize, sep: &str) -> String {
+	(0..n)
+		.map(|i| format!("{prefix}-{i:05}"))
+		.collect::<Vec<_>>()
+		.join(sep)
+}
+
+/// Reveals source byte `at` of `handle` as a find would: scrolls its source
+/// element into view and lays out, again while that lays out a closer box
+/// (a list item in a list that was skipped); returns the last element.
+fn reveal(app: &mut App, handle: &stencil_kit::MarkdownHandle<App>, at: usize) -> NodeId {
+	let mut el = handle.source_element(&app.ui, at).expect("drawn source");
+	for _ in 0..3 {
+		app.ui.scroll_into_view(el, ScrollBlock::Start);
+		app.ui.update(0.0);
+		let next = handle.source_element(&app.ui, at).expect("drawn source");
+		if next == el {
+			break;
+		}
+		el = next;
+	}
+	el
+}
+
+/// Whether the clip viewport shows part of `el` (an inline code line: of
+/// its line group).
+fn shown(ui: &Ui<App>, el: NodeId) -> bool {
+	ui.inclusive_ancestors(el)
+		.find(|&n| ui.node(n).layout.has_box)
+		.and_then(|n| ui.visible_part(n))
+		.is_some_and(|[top, bottom]| bottom > top)
+}
+
 #[test]
-fn finite_markdown_windows_bound_cold_rows_and_reveal_source_matches() {
+fn a_long_code_block_lays_out_only_the_line_groups_near_view() {
+	let source = format!("```text\n{}\n```", numbered("line", 10_500, "\n"));
+	let (mut app, scroller) = scrolled_app();
+	let handle = Component::mount(MarkdownView::default().source(&source), &mut app.ui, scroller);
+	app.ui.update(0.0);
+	let cold = laid_out_lines(&app.ui);
+	assert!(cold > 0 && cold < 300, "bounded cold lines: {cold}");
+	let groups = app.ui.query_all(".md-lines").expect("groups");
+	assert_eq!(groups.len(), 10_500_usize.div_ceil(stencil_kit::markdown::FENCE_GROUP));
+	// A group never laid out stands in by its lines at kit's estimated
+	// code line (21.25px).
+	let far = groups[100];
+	assert_eq!(app.ui.box_size(far)[1], 64.0 * 21.25);
+	assert!(!group_laid_out(&app.ui, far), "a far group lays out no lines");
+
+	let at = source.find("line-09000").expect("match");
+	let (bytes, line) = handle.source_row(at).expect("the line's row");
+	assert!(bytes.contains(&at));
+	assert_eq!(app.ui.text_content(line), "line-09000");
+	assert!(!laid_out(&app.ui, line), "a far line is not laid out");
+	assert_eq!(Some(reveal(&mut app, &handle, at)), app.ui.parent(line), "its line group");
+	assert!(laid_out(&app.ui, line) && shown(&app.ui, line), "revealed");
+	assert!(laid_out_lines(&app.ui) < 300, "scrolling keeps the laid-out lines bounded");
+	assert!(handle.visible_source(&app.ui).contains(&at));
+	assert_eq!(handle.source(), source, "find/copy keep the complete source");
+}
+
+#[test]
+fn list_items_and_table_rows_reveal_their_source() {
 	let list = (0..10_500).fold(String::new(), |mut s, i| {
 		writeln!(s, "- item-{i:05}").unwrap();
 		s
 	});
-	let table: String = format!(
+	let table = format!(
 		"| Name | Value |\n|---|---|\n{}",
 		(0..10_500).fold(String::new(), |mut s, i| {
 			writeln!(s, "| row-{i:05} | {i} |").unwrap();
 			s
 		})
 	);
-	let code: String = format!(
-		"```text\n{}\n```",
-		(0..10_500)
-			.map(|i| format!("line-{i:05}"))
-			.collect::<Vec<_>>()
-			.join("\n")
-	);
-	for (source, selector, needle) in [
-		(list, "li", "item-09000"),
-		(table, "tbody > tr", "row-09000"),
-		(code, "pre > code > span:not(.md-window-space)", "line-09000"),
-	] {
-		let mut app = App { ui: Ui::new() };
-		stencil_kit::install(&mut app.ui);
-		let body = app.ui.body();
-		let mut handle = Component::mount(
-			MarkdownView::default().source(&source).window(0.0..600.0),
-			&mut app.ui,
-			body,
-		);
-		let mounted = |ui: &Ui<App>| ui.query_all(selector).expect("row selector").len();
-		assert!(mounted(&app.ui) > 0 && mounted(&app.ui) < 100, "bounded cold {selector}");
-		assert!(!app.ui.text_content(handle.root).contains(needle), "tail initially unmounted");
-		let at = source.find(needle).expect("source match");
-		let y = handle.reveal_source(&mut app.ui, at, 600.0);
-		assert!(y > 0.0);
-		assert!(
-			app.ui.text_content(handle.root).contains(needle),
-			"reveal previously unseen {selector}"
-		);
-		assert!(mounted(&app.ui) < 100, "scroll keeps a bounded row window");
-		assert!(
-			handle.visible_source().contains(&at),
-			"mounted byte interval contains the revealed match"
-		);
-		let (row_source, row_el) = handle.source_row(at).expect("exact mounted row source");
-		assert!(row_source.contains(&at));
-		assert!(
-			app.ui.text_content(row_el).contains(needle),
-			"find scopes to source content, not control labels"
-		);
-		assert!(handle.visible_source().start > 0, "omitted prefix stays source-addressable");
-		assert_eq!(handle.source(), source, "find/copy retain the complete source");
-
-		handle.set_window(&mut app.ui, Some(0.0..0.0));
-		assert_eq!(mounted(&app.ui), 0, "hidden interval mounts no rows, not overscan");
-		assert!(handle.visible_source().is_empty());
-		handle.set_window(&mut app.ui, None);
-		assert_eq!(mounted(&app.ui), 10_500, "explicit full capture restores every row");
-		assert_eq!(handle.visible_source(), 0..source.len());
-	}
-}
-
-#[test]
-fn finite_fence_source_rows_remain_exact_after_crlf_normalization() {
-	let source = format!(
-		"```text\r\n{}\r\n```",
-		(0..10_500)
-			.map(|i| format!("crlf-{i:05}"))
-			.collect::<Vec<_>>()
-			.join("\r\n")
-	);
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
-	let body = app.ui.body();
-	let mut handle = Component::mount(
-		MarkdownView::default().source(&source).window(0.0..600.0),
-		&mut app.ui,
-		body,
-	);
-	let at = source.find("crlf-09000").expect("match");
-	handle.reveal_source(&mut app.ui, at, 600.0);
-	let (bytes, row) = handle
-		.source_row(at)
-		.expect("normalized row source mapping");
-	assert!(bytes.contains(&at));
-	assert!(app.ui.text_content(row).contains("crlf-09000"));
-	assert!(handle.visible_source().contains(&at));
-	assert!(
-		app.ui
-			.query_all("pre > code > span:not(.md-window-space)")
-			.expect("rows")
-			.len()
-			< 100
-	);
-}
-
-#[test]
-fn finite_nested_markdown_lists_defer_invisible_leaf_content_and_reveal_tail() {
-	let source = format!(
+	let nested = format!(
 		"- outer\n{}",
 		(0..10_500).fold(String::new(), |mut s, i| {
 			writeln!(s, "  - nested-{i:05} **strong** [link](https://example.com/{i})").unwrap();
 			s
 		})
 	);
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
-	let body = app.ui.body();
-	let mut handle = Component::mount(
-		MarkdownView::default().source(&source).window(0.0..600.0),
-		&mut app.ui,
-		body,
-	);
-	assert!(app.ui.query_all("li").expect("items").len() < 100);
-	assert!(!app.ui.text_content(handle.root).contains("nested-09000"));
-	let at = source.find("nested-09000").expect("source match");
-	handle.reveal_source(&mut app.ui, at, 600.0);
-	assert!(app.ui.text_content(handle.root).contains("nested-09000"));
-	assert!(handle.visible_source().contains(&at));
-	assert!(app.ui.query_all("li").expect("items").len() < 100);
+	let lead = "Words.\n\n".repeat(40);
+	for (source, tag, needle) in
+		[(list, "li", "item-09000"), (table, "tr", "row-09000"), (nested, "li", "nested-09000")]
+	{
+		let source = format!("{lead}{source}");
+		let (mut app, scroller) = scrolled_app();
+		let handle = Component::mount(MarkdownView::default().source(&source), &mut app.ui, scroller);
+		app.ui.update(0.0);
+		let at = source.find(needle).expect("match");
+		let (bytes, row) = handle.source_row(at).expect("the row drawing the match");
+		assert!(bytes.contains(&at));
+		assert_eq!(app.ui.node(row).tag().map(|t| t.name()), Some(tag));
+		assert!(app.ui.text_content(row).contains(needle));
+		assert!(!app.ui.text_content(row).contains("outer"), "the innermost row");
+		assert!(!shown(&app.ui, row));
+		assert!(!handle.visible_source(&app.ui).contains(&at));
+		assert_eq!(reveal(&mut app, &handle, at), row);
+		assert!(shown(&app.ui, row), "{needle} revealed");
+		assert!(handle.visible_source(&app.ui).contains(&at));
+	}
 }
 
 #[test]
-fn finite_markdown_preserves_reference_links_and_task_positions() {
+fn fence_source_rows_stay_exact_after_crlf_normalization() {
+	let source = format!("```text\r\n{}\r\n```", numbered("crlf", 10_500, "\r\n"));
+	let (mut app, scroller) = scrolled_app();
+	let handle = Component::mount(MarkdownView::default().source(&source), &mut app.ui, scroller);
+	app.ui.update(0.0);
+	let at = source.find("crlf-09000").expect("match");
+	let group = reveal(&mut app, &handle, at);
+	let (bytes, line) = handle
+		.source_row(at)
+		.expect("normalized row source mapping");
+	assert_eq!(app.ui.parent(line), Some(group));
+	assert!(bytes.contains(&at));
+	assert!(app.ui.text_content(line).contains("crlf-09000"));
+	assert!(laid_out(&app.ui, line));
+	assert!(handle.visible_source(&app.ui).contains(&at));
+	assert!(laid_out_lines(&app.ui) < 300);
+}
+
+#[test]
+fn long_lists_keep_reference_links_and_task_positions() {
 	let source: String = format!(
 		"{}{}",
 		(0..10_500).fold(String::new(), |mut s, i| {
@@ -1137,129 +1194,37 @@ fn finite_markdown_preserves_reference_links_and_task_positions() {
 		}),
 		"\n[target]: https://example.com/full \"Resolved\"\n"
 	);
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
-	let body = app.ui.body();
-	let mut handle = Component::mount(
-		MarkdownView::default().source(&source).window(0.0..400.0),
-		&mut app.ui,
-		body,
-	);
-	let y = handle.source_y(source.find("task-09000").expect("match"));
-	handle.set_window(&mut app.ui, Some(y..y + 400.0));
+	let (mut app, scroller) = scrolled_app();
+	let handle = Component::mount(MarkdownView::default().source(&source), &mut app.ui, scroller);
+	app.ui.update(0.0);
 	let links = app.ui.query_all("li a").expect("links");
-	assert!(!links.is_empty() && links.len() < 100);
+	assert_eq!(links.len(), 10_500);
 	assert!(links.iter().all(|&node| {
 		app.ui
 			.attr(node, "href")
 			.and_then(|v| v.text())
 			.is_some_and(|v| v == "https://example.com/full")
 	}));
-	let items = app.ui.query_all("li").expect("items");
-	assert!(items.iter().all(|&node| {
-		app.ui
-			.attr(node, "aria-setsize")
-			.and_then(|v| v.text())
-			.is_some_and(|v| v == "10500")
-	}));
-	let first = items[0];
-	let pos = app
-		.ui
-		.attr(first, "aria-posinset")
-		.and_then(|v| v.text())
-		.expect("source position")
-		.parse::<usize>()
-		.expect("number");
-	assert!(pos > 8900 && pos < 9100, "the mounted slice retains global item ordinals");
-	assert!(app.ui.text_content(handle.root).contains("task-09000"));
+	let row = reveal(&mut app, &handle, source.find("task-09000").expect("match"));
+	assert!(shown(&app.ui, row));
+	assert!(app.ui.text_content(row).contains("task-09000"));
 }
 
 #[test]
-fn finite_markdown_reuses_measured_typography_without_full_row_mounting() {
-	let source = (0..10_500).fold(String::new(), |mut s, i| {
-		writeln!(s, "- sized-{i:05}").unwrap();
-		s
-	});
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
-	app.ui.set_viewport(800.0, 600.0, 1.0);
-	let body = app.ui.body();
-	let mut handle = Component::mount(
-		MarkdownView::default().source(&source).window(0.0..400.0),
-		&mut app.ui,
-		body,
-	);
-	let at = source.find("sized-09000").expect("match");
-	let estimated = handle.source_y(at);
-	let errors = app
-		.ui
-		.add_sheet("large-md-type.css", ".md li{line-height:80px}");
-	assert!(errors.is_empty(), "{errors:?}");
-	app.ui.update(0.0);
-	let _ = app.ui.rect(handle.root);
-	handle.set_window(&mut app.ui, Some(0.0..400.0));
-	assert!(
-		handle.source_y(at) > estimated * 2.0,
-		"measured typography updates unseen row estimates"
-	);
-	handle.reveal_source(&mut app.ui, at, 400.0);
-	assert!(app.ui.text_content(handle.root).contains("sized-09000"));
-	assert!(app.ui.query_all("li").expect("rows").len() < 100);
-}
-
-#[test]
-fn finite_markdown_keeps_its_rows_when_measuring_moves_none_in_or_out() {
-	let source = (0..20).fold(String::new(), |mut s, i| {
-		writeln!(s, "- item-{i:02}").unwrap();
-		s
-	});
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
-	app.ui.set_viewport(800.0, 600.0, 1.0);
-	let body = app.ui.body();
-	let window = Some(0.0..2000.0);
-	let mut handle = Component::mount(
-		MarkdownView::default().source(&source).window(0.0..2000.0),
-		&mut app.ui,
-		body,
-	);
-	app.ui.update(0.0);
-	handle.set_window(&mut app.ui, window.clone());
-	// A streamed append: its new row is measured at the next window call.
-	handle.set_source(&mut app.ui, &format!("{source}- item-20\n"));
-	app.ui.update(0.0);
-	let rows = app.ui.query_all("li").expect("rows");
-	assert_eq!(rows.len(), 21, "the window holds every row");
-	handle.set_window(&mut app.ui, window);
-	assert_eq!(
-		app.ui.query_all("li").expect("rows"),
-		rows,
-		"a window mounting the same rows keeps their elements, measured or not"
-	);
-}
-
-#[test]
-fn finite_code_copy_uses_complete_source_not_visible_spans() {
+fn code_copy_hands_over_the_complete_source() {
 	use std::{cell::RefCell, rc::Rc};
-	let code = (0..10_500)
-		.map(|i| format!("line-{i:05}"))
-		.collect::<Vec<_>>()
-		.join("\n");
+	let code = numbered("line", 10_500, "\n");
 	let copied = Rc::new(RefCell::new(String::new()));
 	let capture = Rc::clone(&copied);
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
-	app.ui.set_viewport(800.0, 600.0, 1.0);
-	let body = app.ui.body();
+	let (mut app, scroller) = scrolled_app();
 	let handle = Component::mount(
 		MarkdownView::default()
 			.source(format!("```text\n{code}\n```"))
-			.window(0.0..400.0)
 			.on_copy(move |_: &mut App, text| *capture.borrow_mut() = text.to_owned()),
 		&mut app.ui,
-		body,
+		scroller,
 	);
-	assert!(!app.ui.text_content(handle.root).contains("line-09000"));
+	app.ui.update(0.0);
 	let button = with_class(&app.ui, handle.root, "code-copy")[0];
 	let rect = app.ui.rect(button);
 	let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
@@ -1285,66 +1250,41 @@ fn finite_code_copy_uses_complete_source_not_visible_spans() {
 }
 
 #[test]
-fn finite_code_lines_stack_one_per_row() {
-	let code = (0..40)
+fn grouped_code_lines_stack_one_per_row_across_groups() {
+	let code = (0..100)
 		.map(|i| format!("let x{i} = {i};"))
 		.collect::<Vec<_>>()
 		.join("\n");
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
-	app.ui.set_viewport(800.0, 600.0, 1.0);
-	let body = app.ui.body();
-	let _md = Component::mount(
-		MarkdownView::default()
-			.source(format!("```rust\n{code}\n```"))
-			.window(0.0..300.0),
+	let (mut app, scroller) = scrolled_app();
+	let handle = Component::mount(
+		MarkdownView::default().source(format!("```rust\n{code}\n```")),
 		&mut app.ui,
-		body,
+		scroller,
 	);
 	app.ui.update(0.0);
-	let rows = app
-		.ui
-		.query_all("pre > code > span:not(.md-window-space)")
-		.expect("rows");
-	assert!(rows.len() > 1, "the window mounts several lines");
-	let rects: Vec<_> = rows.iter().map(|&row| app.ui.rect(row)).collect();
-	for pair in rects.windows(2) {
-		assert!(
-			pair[1].y >= pair[0].y + pair[0].h - 0.5 && (pair[1].x - pair[0].x).abs() < 0.5,
-			"each line starts a row under the last: {rects:?}"
-		);
-	}
+	let groups = app.ui.query_all(".md-lines").expect("groups");
+	assert_eq!(groups.len(), 2);
+	let pre = app.ui.query_all("pre").expect("pre")[0];
+	assert_eq!(app.ui.text_content(pre), code, "copy reads one line per row");
+	// Where the groups meet, both are near the viewport.
+	app.ui.set_scroll(scroller, 0.0, 1000.0);
+	app.ui.update(0.0);
+	assert!(
+		groups.iter().all(|&group| group_laid_out(&app.ui, group)),
+		"both groups are near the viewport"
+	);
+	// 64 lines then 36: the newline ending a group adds no row.
+	let [a, b] = [groups[0], groups[1]].map(|group| app.ui.box_size(group)[1]);
+	assert!(a > 0.0 && (a / 64.0 - b / 36.0).abs() < 0.5, "one row per line: {a} {b}");
+	assert!(
+		(app.ui.rect(groups[1]).y - (app.ui.rect(groups[0]).y + a)).abs() < 0.5,
+		"the groups stack"
+	);
+	let _ = handle;
 }
 
 #[test]
-fn finite_markdown_does_not_mount_overscan_before_a_real_paint() {
-	let source = format!("```not-a-grammar\n{}\n```", "line\n".repeat(10_500));
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
-	let body = app.ui.body();
-	let mut handle = Component::mount(
-		MarkdownView::default().source(source).window(0.0..100.0),
-		&mut app.ui,
-		body,
-	);
-	let rows = |ui: &Ui<App>| {
-		ui.query_all("pre > code > span:not(.md-window-space)")
-			.expect("rows")
-			.len()
-	};
-	let initial = rows(&app.ui);
-	assert!(initial <= 3, "cold mount renders only the finite visible body");
-	assert!(handle.window_pending(), "host requests an actual visible paint before overscan");
-	stencil_kit::highlight::settle();
-	app.ui.update(0.0);
-	stencil_ui::run_callbacks(&mut app);
-	handle.set_window(&mut app.ui, Some(0.0..100.0));
-	assert_eq!(rows(&app.ui), initial, "due callbacks are not proof that the view painted");
-	assert!(handle.window_pending());
-}
-
-#[test]
-fn finite_streaming_fence_keeps_hidden_tail_and_full_copy_source() {
+fn a_streamed_fence_keeps_its_far_tail_lazy() {
 	let source = format!(
 		"```text\n{}",
 		(0..10_500).fold(String::new(), |mut s, i| {
@@ -1352,75 +1292,56 @@ fn finite_streaming_fence_keeps_hidden_tail_and_full_copy_source() {
 			s
 		})
 	);
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
-	let body = app.ui.body();
+	let (mut app, scroller) = scrolled_app();
 	let mut handle = Component::mount(
-		MarkdownView::default()
-			.source(&source)
-			.streaming(true)
-			.window(0.0..400.0),
+		MarkdownView::default().source(&source).streaming(true),
 		&mut app.ui,
-		body,
+		scroller,
 	);
 	let appended = format!("{source}new-tail\n```");
 	handle.set_source(&mut app.ui, &appended);
-	assert!(!app.ui.text_content(handle.root).contains("new-tail"));
-	let y = handle.source_y(appended.find("new-tail").expect("tail"));
-	handle.set_window(&mut app.ui, Some(y - 100.0..y + 400.0));
-	assert!(app.ui.text_content(handle.root).contains("new-tail"));
-	assert!(
-		app.ui
-			.query_all("pre > code > span:not(.md-window-space)")
-			.expect("rows")
-			.len()
-			< 100
-	);
+	app.ui.update(0.0);
+	let at = appended.find("new-tail").expect("tail");
+	let (_, tail) = handle.source_row(at).expect("the tail line");
+	assert!(!laid_out(&app.ui, tail));
+	assert_eq!(Some(reveal(&mut app, &handle, at)), app.ui.parent(tail));
+	assert!(laid_out(&app.ui, tail) && shown(&app.ui, tail));
+	assert!(laid_out_lines(&app.ui) < 300);
 }
 
 #[test]
-fn finite_code_highlighting_keeps_multiline_context_after_tail_reveal() {
+fn far_code_highlighting_keeps_multiline_context() {
 	let source = format!(
 		"```ts\n/*\n{}tail-comment\n*/\nconst after = 1;\n```",
 		"comment line\n".repeat(10_500)
 	);
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
-	let body = app.ui.body();
-	let mut handle = Component::mount(
-		MarkdownView::default().source(&source).window(0.0..400.0),
-		&mut app.ui,
-		body,
-	);
-	stencil_kit::highlight::settle();
-	app.ui.update(0.0);
-	stencil_ui::run_callbacks(&mut app);
-	let y = handle.source_y(source.find("tail-comment").expect("match"));
-	handle.set_window(&mut app.ui, Some(y - 100.0..y + 400.0));
-	assert!(
-		with_class(&app.ui, handle.root, "tk-comment")
+	let (mut app, scroller) = scrolled_app();
+	let mut handle =
+		Component::mount(MarkdownView::default().source(&source), &mut app.ui, scroller);
+	let settle = |app: &mut App| {
+		while stencil_kit::highlight::settle() {
+			app.ui.update(0.0);
+			stencil_ui::run_callbacks(app);
+		}
+		app.ui.update(0.0);
+		stencil_ui::run_callbacks(app);
+	};
+	settle(&mut app);
+	reveal(&mut app, &handle, source.find("tail-comment").expect("match"));
+	settle(&mut app);
+	let root = handle.root;
+	let tail_comment = |ui: &Ui<App>| {
+		with_class(ui, root, "tk-comment")
 			.iter()
-			.any(|&node| app.ui.text_content(node).contains("tail-comment")),
-		"tail rows use the full source parser state, not a fresh visible-slice lexer"
-	);
+			.any(|&node| ui.text_content(node).contains("tail-comment"))
+	};
+	assert!(tail_comment(&app.ui), "the tail keeps the comment opened lines before");
 	handle.set_source(&mut app.ui, &source.replace("const after = 1;", "const after = 10;"));
-	assert!(
-		with_class(&app.ui, handle.root, "tk-comment")
-			.iter()
-			.any(|&node| app.ui.text_content(node).contains("tail-comment")),
-		"streamed source replacement retains the visible multiline colors before the new batch"
-	);
+	assert!(tail_comment(&app.ui), "a source update keeps the colors before the new batch");
 	assert!(
 		with_class(&app.ui, handle.root, "tk-keyword")
 			.iter()
 			.any(|&node| app.ui.text_content(node) == "const")
-	);
-	assert!(
-		app.ui
-			.query_all("pre > code > span:not(.md-window-space)")
-			.expect("rows")
-			.len()
-			< 100
 	);
 }
 

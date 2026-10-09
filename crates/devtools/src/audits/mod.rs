@@ -240,7 +240,7 @@ fn run(
 		"Elements have too many children",
 		&format!(
 			"Parents with over {MAX_CHILDREN} children relayout and restyle as a block: virtualize \
-			 (RowPool) or page them."
+			 (a virtual container or content-visibility: auto) or page them."
 		),
 		parents,
 		wide,

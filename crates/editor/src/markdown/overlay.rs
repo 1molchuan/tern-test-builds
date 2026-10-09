@@ -245,9 +245,9 @@ pub fn step_caret<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, now: f64)
 	ed.travel.gliding() || draws
 }
 
-/// Recomputes the git change marks of the mounted blocks (after layout,
-/// or when a diff landed) and repaints: each top-level block and list item
-/// whose lines a hunk touches gets a bar (added, or modified when any of
+/// Recomputes the git change marks of the blocks near the viewport (after
+/// layout, or when a diff landed) and repaints: each top-level block and list
+/// item whose lines a hunk touches gets a bar (added, or modified when any of
 /// its lines changed or lost lines), and one with lines deleted just above
 /// it (in the gap before it, or at its first line) a wedge.
 pub fn update_marks<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, text: &stencil_textbuf::Rope) {
@@ -259,8 +259,7 @@ pub fn update_marks<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, text: &sten
 		let col = ui.rect(ed.col);
 		let mark_gap = MARK_GAP * ui.current_zoom(ed.col);
 		let mut gap = 0;
-		let end = ed.mounted.end.min(ed.chunks.list.len());
-		for c in &ed.chunks.list[ed.mounted.start.min(end)..end] {
+		for c in ed.near_chunks() {
 			let Some(dom) = ed.doms.get(&c.key) else {
 				continue;
 			};

@@ -368,6 +368,9 @@ comma-separated list.
 | `overflow-y` | same as `overflow-x` | `visible` | no | no |
 | `visibility` | `visible` `hidden` `collapse` | `visible` | yes | no |
 | `zoom` | `normal` \| `<number>` \| `<percentage>` (≥ 0; `0` = `normal`) | `1` | yes | no |
+| `content-visibility` | `visible` `auto` `hidden` | `visible` | no | no |
+| `contain-intrinsic-width` | `none` \| `<length>` \| `auto <length>` \| `auto none` | `none` | no | no |
+| `contain-intrinsic-height` | same as `contain-intrinsic-width` | `none` | no | no |
 
 ### Flex and grid
 
@@ -585,6 +588,8 @@ Longhands you leave out reset to their initial value.
 | `place-items` | `align-items`, `justify-items` | `align [justify]` |
 | `place-content` | `align-content`, `justify-content` | `align [justify]` |
 | `overflow` | `overflow-x`, `overflow-y` | `x [y]` |
+| `contain-intrinsic-size` | `contain-intrinsic-width`, `-height` | `both` \| `width height` |
+| `contain-intrinsic-inline-size`, `-block-size` | `contain-intrinsic-width` / `-height` | one value |
 | `grid-template` | rows, columns | `none` \| `rows / columns` |
 | `text-decoration` | line, style, color | `line ‖ style ‖ color` |
 | `list-style` | type, position, image | `type ‖ position ‖ image` (a lone `none` sets type and image) |
@@ -646,6 +651,17 @@ tables, list items and absolute, fixed and sticky positioning.
 
 The root, flex and grid items, and absolutely or fixed positioned boxes are blockified (`inline` → `block`,
 `inline-flex` → `flex`, …). `position: sticky` applies its insets at paint time.
+
+`content-visibility: auto` on a block, flex, grid or table box lays out, paints and exposes its contents only while
+they are near the part of the window its scroll containers show (within one such extent on each side), hold focus, or
+hold an element scrolled into view or focused by script. Meanwhile the box keeps the size `contain-intrinsic-width` /
+`-height` give it (`auto` remembers its size from when it was last laid out), its contents keep their last styles,
+and Tab passes them by. `hidden` skips its contents always. Give long lists of blocks
+`content-visibility: auto; contain-intrinsic-height: auto 200px` so only what shows costs layout.
+
+Scroll containers keep what you read in place when content above it changes size (scroll anchoring): once scrolled
+away from the top, the box at the top of the scrollport stays where it is. `overflow-anchor: none` turns this off for a
+container or excludes a box from being the anchor.
 
 Grid places items with `grid-template-columns` / `-rows` and `grid-column` / `grid-row` line numbers and spans;
 unplaced items flow into the next free cell, row by row:

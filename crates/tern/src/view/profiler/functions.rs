@@ -1,10 +1,9 @@
 //! The functions sheet's rows: every function the flame graph shows with
 //! its self and total share, the most self time first (or the most total),
-//! filtered by the search. A row is a kit pool slot ([`Fill`]).
+//! filtered by the search. A row is a virtual container item ([`Fill`]).
 
 use std::cmp::Reverse;
 
-use stencil_kit::RowView;
 use stencil_platform::profile::{Function, Profile, compact, short};
 use stencil_ui::{NodeId, Tag, Ui, css::Length};
 use stencil_window::grammar::Grammar;
@@ -62,7 +61,7 @@ pub fn share(part: u64, whole: u64) -> String {
 	}
 }
 
-/// One pooled row's elements and what they show.
+/// One mounted row's elements and what they show.
 pub struct Cells {
 	/// Self share.
 	own:   NodeId,
@@ -94,10 +93,9 @@ pub struct Fill<'a> {
 	pub epoch:     u64,
 }
 
-impl RowView<Tern> for Fill<'_> {
-	type Slot = Cells;
-
-	fn create(&mut self, ui: &mut Ui<Tern>, node: NodeId) -> Cells {
+impl Fill<'_> {
+	/// Builds a new row's children in `node` (a `div.tree-row`) once.
+	pub fn create(ui: &mut Ui<Tern>, node: NodeId) -> Cells {
 		ui.add_class(node, "fl-row");
 		ui.set_attr(node, "role", "row");
 		let span = |ui: &mut Ui<Tern>, class: &str| {
@@ -121,7 +119,8 @@ impl RowView<Tern> for Fill<'_> {
 		Cells { own, total, name, from, shown: None }
 	}
 
-	fn fill(&mut self, ui: &mut Ui<Tern>, node: NodeId, slot: &mut Cells, row: usize) {
+	/// Shows `row` in `node`; writes only what differs from `slot`.
+	pub fn fill(&self, ui: &mut Ui<Tern>, node: NodeId, slot: &mut Cells, row: usize) {
 		let Some(&at) = self.rows.get(row) else {
 			return;
 		};

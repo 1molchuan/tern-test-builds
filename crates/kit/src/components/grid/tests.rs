@@ -4,7 +4,10 @@
 
 use std::{borrow::Cow, ops::Range};
 
-use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Ui};
+use stencil_ui::{
+	HasUi, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Ui,
+	settle_items,
+};
 
 use super::{
 	Cell, CellKind, CellRange, EditMode, Grid, GridCtx, GridEvent, GridHost, GridModel, Header,
@@ -65,6 +68,12 @@ struct App {
 	log:   Vec<GridEvent>,
 }
 
+impl HasUi for App {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
+}
+
 impl GridHost for App {
 	fn with_grid(&mut self, _: u64, f: &mut dyn FnMut(GridCtx<'_, Self>)) {
 		let Self { ui, grid, model, .. } = self;
@@ -83,17 +92,30 @@ impl App {
 		self.grid.as_mut().expect("mounted")
 	}
 
+	/// Lays out and mounts the rows the view wants, as a frame does.
+	fn frame(&mut self) {
+		self.ui.update(0.0);
+		settle_items(self);
+		self.ui.update(0.0);
+	}
+
 	/// Refreshes the grid against the model and lays out.
 	fn refresh(&mut self) {
 		let Self { ui, grid, model, .. } = self;
 		grid.as_mut().expect("mounted").refresh(ui, model);
-		ui.update(0.0);
+		self.frame();
+	}
+
+	/// The rows mounted.
+	fn mounted(&self) -> Range<usize> {
+		let items = self.grid.as_ref().expect("mounted").items();
+		self.ui.mounted_items(items)
 	}
 
 	/// Viewport center of the element showing `p`.
 	fn center(&mut self, p: Pos) -> [f32; 2] {
+		self.frame();
 		let node = self.grid().cell_node(p).expect("cell mounted");
-		self.ui.update(0.0);
 		let r = self.ui.rect(node);
 		[r.x + r.w / 2.0, r.y + r.h / 2.0]
 	}
@@ -101,7 +123,7 @@ impl App {
 	fn input(&mut self, event: InputEvent) {
 		Ui::handle_input(self, |app| &mut app.ui, event);
 		Ui::dispatch_pending(self, |app| &mut app.ui);
-		self.ui.update(0.0);
+		self.frame();
 	}
 
 	fn press(&mut self, [x, y]: [f32; 2], button: PointerButton, mods: Modifiers, clicks: u32) {
@@ -165,12 +187,13 @@ fn mount(rows: usize, cols: usize, loaded: Range<usize>) -> App {
 #[test]
 fn a_million_rows_mount_only_the_view_and_ask_for_their_pages() {
 	let mut app = mount(1_000_000, 200, 0..100);
-	let g = app.grid();
 	// 300 px of view: ~11 rows plus overscan; ~5 columns plus overscan.
-	assert!(g.ring_len() < 30, "{} rows mounted", g.ring_len());
-	assert!(g.ring_cols() < 12, "{} columns mounted", g.ring_cols());
-	let end = app.grid().window().end;
-	assert_eq!(app.model.needs.last(), Some(&(0..end)));
+	let mounted = app.mounted();
+	assert!(!mounted.is_empty() && mounted.len() < 40, "{mounted:?} rows mounted");
+	assert!(app.grid().ring_cols() < 12, "{} columns mounted", app.grid().ring_cols());
+	let items = app.grid().items();
+	let wanted = app.ui.wanted_items(items);
+	assert_eq!(app.model.needs.last(), Some(&wanted));
 	let node = app.grid().cell_node(Pos::new(3, 1)).expect("mounted");
 	assert_eq!(app.ui.text_content(node), "r3c1");
 
@@ -181,16 +204,24 @@ fn a_million_rows_mount_only_the_view_and_ask_for_their_pages() {
 		.as_mut()
 		.expect("mounted")
 		.scroll_to(ui, model, Pos::new(999_999, 199), false);
-	ui.update(0.0);
-	let g = app.grid();
-	assert!(g.window().contains(&999_999), "{:?}", g.window());
-	assert!(g.colwin().contains(&199));
-	let node = g
+	app.frame();
+	let mounted = app.mounted();
+	assert!(mounted.contains(&999_999), "{mounted:?}");
+	assert!(mounted.len() < 40, "{mounted:?} rows mounted");
+	assert!(app.grid().colwin().contains(&199));
+	let node = app
+		.grid()
 		.cell_node(Pos::new(999_999, 199))
 		.expect("corner cell mounted");
 	assert!(app.ui.has_class(node, "load"), "not loaded: a skeleton");
 	assert_eq!(app.model.needs.last().map(|r| r.end), Some(1_000_000));
-	assert!(app.grid().ring_len() < 30);
+	// The last row ends at the bottom of the window, where hits find it.
+	let r = app.ui.rect(node);
+	assert!((r.y + r.h - 300.0).abs() < 1.0, "last row at {}..{}", r.y, r.y + r.h);
+	let root = app.grid().root();
+	app.click([r.x + r.w / 2.0, r.y + r.h / 2.0], NONE);
+	assert_eq!(app.grid().current(), Some(Pos::new(999_999, 199)));
+	assert_eq!(app.focused(), Some(root));
 }
 
 #[test]

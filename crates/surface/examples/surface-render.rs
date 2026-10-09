@@ -19,7 +19,7 @@ use std::{
 
 use serde_json::{Map, Value, json};
 use stencil_kit::Theme;
-use stencil_surface::{Chat, Env, Hosts, Output, Place, View, Viewport};
+use stencil_surface::{Chat, Env, Hosts, Output, Place, View};
 use stencil_term::{Config, Screen};
 use stencil_ui::{HasUi, NodeId, NodeKind, Tag, Ui, gfx};
 
@@ -325,6 +325,8 @@ fn draw(
 	theme.apply(ui);
 	#[expect(clippy::cast_precision_loss, reason = "small page sizes")]
 	ui.set_viewport(width as f32, 4000.0, SCALE);
+	// A full-content capture: every block laid out, wherever it falls.
+	ui.set_lazy(false);
 	let body = ui.body();
 	let pane = ui.create(Tag::Div);
 	ui.add_class(pane, "pane");
@@ -356,7 +358,6 @@ fn draw(
 		font: FONT,
 		cell: CELL,
 		now,
-		viewport: Viewport::All,
 		visible: true,
 		sized_headings: false,
 		split_diffs: false,

@@ -67,7 +67,7 @@ use std::{fmt, str::FromStr};
 
 use serde_json::{Value, json};
 use stencil_surface::{
-	Chat, Env, Hosts, Output, Ran, RunId, Shell, View, Viewport,
+	Chat, Env, Hosts, Output, Ran, RunId, Shell, View,
 	find::{Hit, Query},
 };
 use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal};
@@ -317,7 +317,6 @@ fn env<'a>(
 	pane: &PaneCx<'a>,
 	cell: (f32, f32),
 	now: f64,
-	viewport: Viewport,
 ) -> Env<'a> {
 	Env {
 		surfaces,
@@ -327,7 +326,6 @@ fn env<'a>(
 		font: cx.font,
 		cell,
 		now,
-		viewport,
 		visible: cx.visible,
 		sized_headings: cx.sized_headings,
 		split_diffs: cx.split_diffs,
@@ -350,30 +348,6 @@ fn env<'a>(
 	}
 }
 
-/// Bounds a view before its first layout instead of asking it to mount
-/// everything.
-fn viewport<A: 'static>(ui: &Ui<A>, grid: &Grid, m: &Mounted, tail: Option<SurfaceId>) -> Viewport {
-	if m.cover {
-		let main = ui
-			.children(grid.cover())
-			.iter()
-			.copied()
-			.find(|&node| ui.has_class(node, "sf-main"));
-		let top = main.map_or(0.0, |node| ui.node(node).scroll[1]);
-		let height = main.map_or(0.0, |node| ui.client_size(node)[1]);
-		return Viewport::Range {
-			top,
-			bottom: top + if height > 0.0 { height } else { ui.viewport[1] },
-		};
-	}
-	match grid.block_view(m.key).or(m.fitted) {
-		Some((top, bottom)) if bottom > top => Viewport::Range { top, bottom },
-		Some(_) => Viewport::Hidden,
-		None if tail == Some(m.key) => Viewport::Tail { height: ui.viewport[1] },
-		None => Viewport::Hidden,
-	}
-}
-
 impl Views {
 	/// Mounts views for new surfaces, drops those of gone ones and diffs
 	/// every view with its document ([`View::sync`]); true when any DOM
@@ -389,7 +363,7 @@ impl Views {
 		let screen = term.screen();
 		let surfaces = screen.surfaces();
 		grid.set_underlap(cx.chat.underlap());
-		grid.set_bar_end(cx.chat.bar_end());
+		grid.set_docking(cx.chat.docking());
 		let mut changed = false;
 		let mut at = 0;
 		while at < self.mounted.len() {
@@ -456,11 +430,10 @@ impl Views {
 			let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
 				continue;
 			};
-			let requested = viewport(ui, grid, m, tail);
-			let env = env(surfaces, cx, pane, cell, ui.now, requested);
+			let env = env(surfaces, cx, pane, cell, ui.now);
 			let drawn = m.view.sync(ui, surface, &env);
 			if !cover {
-				grid.set_ruler(key, &m.view.ruler());
+				grid.set_ruler(key, &m.view.ruler(ui));
 			}
 			// The live inline surface's composer floors the pane's dock.
 			if tail == Some(key) {
@@ -498,10 +471,6 @@ impl Views {
 		let screen = term.screen();
 		let surfaces = screen.surfaces();
 		let cell = cell(grid, screen);
-		let tail = surfaces
-			.iter()
-			.rfind(|surface| surface.mode() != SurfaceMode::Screen)
-			.map(|surface| surface.key());
 		let mut marked = false;
 		for m in &mut self.mounted {
 			let Some(surface) = surfaces.get(m.key) else {
@@ -515,11 +484,10 @@ impl Views {
 			if moved && measured == m.fitted {
 				continue;
 			}
-			let requested = viewport(ui, grid, m, tail);
-			let env = env(surfaces, cx, pane, cell, ui.now, requested);
+			let env = env(surfaces, cx, pane, cell, ui.now);
 			m.remark |= m.view.fit(ui, surface, &env);
 			if !m.cover {
-				grid.set_ruler(m.key, &m.view.ruler());
+				grid.set_ruler(m.key, &m.view.ruler(ui));
 			}
 			// The scrollbar's minimap: the transcript's prompts.
 			if !m.cover && (m.remark || m.fitted != measured) {
@@ -744,8 +712,8 @@ impl Views {
 		self.mounted.iter().find(|m| m.key == live).map(|m| &m.view)
 	}
 
-	/// Whether plain `PageUp` and `PageDown` page the pane for `term`'s live surface
-	/// ([`View::pages_pane`]).
+	/// Whether plain `PageUp` and `PageDown` page the pane for `term`'s live
+	/// surface ([`View::pages_pane`]).
 	pub fn pages<A: 'static>(&self, ui: &Ui<A>, term: &Terminal) -> bool {
 		let surfaces = term.screen().surfaces();
 		surfaces
@@ -987,7 +955,7 @@ pub fn refresh_hidden<A: stencil_ui::HasUi>(
 		changed = views.fit(ui, grid, term, cx, pane, false);
 	}
 	let ready =
-		grid.laid_out(ui) && !changed && views.mounted.iter().all(|m| !m.view.window_pending());
+		grid.laid_out(ui) && !changed && views.mounted.iter().all(|m| !m.view.window_pending(ui));
 	for m in &mut views.mounted {
 		// This pass isn't the program's visible viewport or an input event.
 		drop(m.view.take());
@@ -1008,22 +976,17 @@ pub fn sync_copies<A: stencil_ui::HasUi>(
 ) -> bool {
 	let surfaces = term.screen().surfaces();
 	let cell = cell(grid, term.screen());
-	let tail = surfaces
-		.iter()
-		.rfind(|s| s.mode() != SurfaceMode::Screen)
-		.map(|s| s.key());
 	let mut ready = true;
 	for m in &mut views.mounted {
 		let Some(surface) = surfaces.get(m.key) else {
 			continue;
 		};
-		let requested = viewport(ui, grid, m, tail);
-		let env = env(surfaces, cx, pane, cell, ui.now, requested);
+		let env = env(surfaces, cx, pane, cell, ui.now);
 		for (_, copy) in &mut m.copies {
 			copy.sync(ui, surface, &env);
 			ui.flush();
 			let changed = copy.fit(ui, surface, &env);
-			ready &= !changed && !copy.window_pending() && !copy.pending_images();
+			ready &= !changed && !copy.window_pending(ui) && !copy.pending_images();
 		}
 	}
 	ready

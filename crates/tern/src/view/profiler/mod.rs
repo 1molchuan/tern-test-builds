@@ -45,16 +45,16 @@ use std::{
 	rc::Rc,
 };
 
-use stencil_kit::{Kbds, RowPool, Segmented, SegmentedHandle, ToastLevel};
+use stencil_kit::{Kbds, Segmented, SegmentedHandle, ToastLevel};
 use stencil_platform::profile::{self, Function, Label, Profile, Shape, Tree};
-use stencil_ui::{Component, EventKind, NodeId, TimerId, Ui, css::Property as P, ui};
+use stencil_ui::{Component, EventKind, Items, NodeId, TimerId, Ui, css::Property as P, ui};
 
 pub use self::world::Script;
 use self::{
 	flame::Flame,
 	functions::{Fill, Sort},
 };
-use super::Tern;
+use super::{Tern, vrows};
 use crate::session::{
 	Pane,
 	profiler::{ProfileBlock, Take},
@@ -68,8 +68,6 @@ const TICK_MS: f64 = 100.0;
 const NARROW: f32 = 760.0;
 /// Below this width the bar keeps only what it must (a picture in picture).
 const TINY: f32 = 520.0;
-/// Function rows kept mounted beyond each edge of the sheet.
-const OVERSCAN: usize = 6;
 /// How long past its end a recording another window runs may still be
 /// going (ms); later, that window went away with it.
 const STALE_MS: u64 = 60_000;
@@ -483,8 +481,10 @@ pub struct ProfilerView {
 	heads:     [NodeId; 2],
 	/// The sheet's scroller (focusable).
 	list:      NodeId,
-	/// The sheet's rows.
-	pool:      RowPool<functions::Cells>,
+	/// The sheet's rows' virtual container (in `list`).
+	table:     NodeId,
+	/// Each mounted row's elements, by row element.
+	cells:     HashMap<NodeId, functions::Cells>,
 	/// The selection's details.
 	foot:      Foot,
 	/// The state card's host.
@@ -660,8 +660,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 					<div ref=list class="fl-list" role="grid" aria-label="Functions" tabindex="0"
 						on:keydown={move |app: &mut Tern, ev| input::list_key(app, id, ev)}
 						on:pointerdown={move |app: &mut Tern, ev| input::list_press(app, id, ev)}
-						on:dblclick={move |app: &mut Tern, ev| input::list_double(app, id, ev)}
-						on:scroll={move |app: &mut Tern, _| input::list_scrolled(app, id)}/>
+						on:dblclick={move |app: &mut Tern, ev| input::list_double(app, id, ev)}/>
 				</div>
 			</div>
 			<div ref=foot class="fl-foot">
@@ -700,7 +699,25 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 	});
 	let flame = Rc::new(RefCell::new(Flame::default()));
 	ui.set_painter(r.canvas, Some(flame::painter(Rc::clone(&flame))));
-	let pool = RowPool::new(ui, r.list, stencil_kit::TREE_ROW, OVERSCAN);
+	let table = vrows::container(ui, r.list, 0, stencil_kit::TREE_ROW);
+	ui.set_items(table, Items {
+		mount:   Box::new(move |app: &mut Tern, row| {
+			let node = vrows::row(&mut app.ui);
+			let cells = Fill::create(&mut app.ui, node);
+			let Tern { ui, stage, .. } = app;
+			if let Some(view) = stage.profiler_mut(id) {
+				view.cells.insert(node, cells);
+				refill_rows(ui, view, Some((node, row)));
+			}
+			node
+		}),
+		unmount: Box::new(move |app: &mut Tern, _, node| {
+			if let Some(view) = app.stage.profiler_mut(id) {
+				view.cells.remove(&node);
+			}
+			app.ui.remove(node);
+		}),
+	});
 	ProfilerView {
 		id,
 		root: r.root,
@@ -727,7 +744,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 		side_n: r.side_n,
 		heads: [r.head_own, r.head_total],
 		list: r.list,
-		pool,
+		table,
+		cells: HashMap::new(),
 		foot: Foot { root: r.foot, from: r.from, name: r.fname, facts: r.ffacts },
 		state: r.state,
 		dial: None,
@@ -1128,16 +1146,22 @@ fn arrange(ui: &mut Ui<Tern>, view: &mut ProfilerView) {
 	refill(ui, view);
 }
 
-/// Refills the sheet's rows in view.
+/// Sets the sheet's row count and cursor pin and fills its rows again.
 fn refill(ui: &mut Ui<Tern>, view: &mut ProfilerView) {
+	ui.set_uniform_items(view.table, view.rows.len(), stencil_kit::TREE_ROW);
+	ui.pin_item(view.table, view.cursor);
+	refill_rows(ui, view, None);
+}
+
+/// Fills the sheet's mounted rows again (`only`: that row element alone,
+/// showing that row).
+fn refill_rows(ui: &mut Ui<Tern>, view: &mut ProfilerView, only: Option<(NodeId, usize)>) {
 	let Some(profile) = view.profile.clone() else {
 		return;
 	};
 	let whole = view.whole();
-	let ProfilerView { pool, rows, functions, picked, cursor, epoch, .. } = view;
-	pool.set_len(ui, rows.len());
-	pool.pin(*cursor);
-	let mut fill = Fill {
+	let ProfilerView { table, cells, rows, functions, picked, cursor, epoch, .. } = view;
+	let fill = Fill {
 		profile: &profile,
 		functions,
 		rows,
@@ -1146,7 +1170,17 @@ fn refill(ui: &mut Ui<Tern>, view: &mut ProfilerView) {
 		cursor: *cursor,
 		epoch: *epoch,
 	};
-	pool.sync(ui, &mut fill, true);
+	if let Some((node, row)) = only {
+		if let Some(slot) = cells.get_mut(&node) {
+			fill.fill(ui, node, slot, row);
+		}
+		return;
+	}
+	for (&node, slot) in cells.iter_mut() {
+		if let Some(row) = ui.item_index(*table, node) {
+			fill.fill(ui, node, slot, row);
+		}
+	}
 }
 
 /// Lights the frames the picked function or the search names; the rest of

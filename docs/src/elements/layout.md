@@ -51,14 +51,11 @@ flex default).
 
 **Empty stacks take no room.** After its children are placed, a `col` whose drawn children are all hidden or
 themselves empty (or that has no children) gets class `sf-void` (`display: none !important`), so it adds no gap to
-its parent either. An empty stack with `grow > 0` is kept: it acts as a flexible spacer. A virtualized column (below)
-is never voided.
+its parent either. An empty stack with `grow > 0` is kept: it acts as a flexible spacer.
 
-**Large columns virtualize.** A `col` other than the region root `main`, inside a scrolling region, without `wrap`
-and without `justify`, draws only the children near the viewport once it has more than 64 children or its estimated
-height passes three viewports (and 64 lines). The rest is replaced by two `div.sf-pad` spacers (`aria-hidden`) above
-and below the mounted children, sized from estimated heights. Children keep their state as they scroll in and out.
-You do not opt in; set `justify` or `wrap` if a column must always mount every child.
+**Large columns stay cheap.** Every child of a `col` below `main` is drawn, but one far from the viewport
+is not laid out: it holds the height it last had (an estimate from its text before it was ever shown), with
+`content-visibility: auto`. You do not opt in, and children keep their state as they scroll in and out.
 
 **Build it:** `tern.ui.col(children)` (`gap = "sm"`) or `tern.ui.lines(children)` (`gap = "none"`, for lines of
 one text stream); see [UI Builders](../reference/ui.md#layout). Or `tern.ui.node("col", { gap = "md" }, children)`.
@@ -67,8 +64,8 @@ one text stream); see [UI Builders](../reference/ui.md#layout). Or `tern.ui.node
 | --- | --- | --- | --- |
 | `gap` | `"none"` \| `"xs"` \| `"sm"` \| `"md"` \| `"lg"` | `"none"` (the builders send `"sm"`) | Space between children: 0, 2px, 6px, 10px, 16px. Adds class `gap-<value>` |
 | `align` | `"start"` \| `"center"` \| `"end"` \| `"baseline"` \| `"stretch"` | none (stretch) | Cross-axis alignment (`align-items`). Adds `al-<value>`; other values add nothing |
-| `justify` | `"between"` \| `"end"` | none (start) | Main-axis distribution (`justify-content: space-between` / `flex-end`). Adds `js-<value>`; `"start"` and other values add nothing. Also turns virtualization off |
-| `wrap` | boolean | `false` | Adds class `wrap`. On a `col` it has no style of its own (`.sf-row.wrap` is the only rule); it turns virtualization off |
+| `justify` | `"between"` \| `"end"` | none (start) | Main-axis distribution (`justify-content: space-between` / `flex-end`). Adds `js-<value>`; `"start"` and other values add nothing |
+| `wrap` | boolean | `false` | Adds class `wrap`. On a `col` it has no style of its own (`.sf-row.wrap` is the only rule) |
 
 An unknown `gap` still adds `gap-<value>`, which no rule matches, so the gap is 0. Sheets can define their own:
 `.sf-col.gap-huge { gap: 40px }` with `gap = "huge"`.
@@ -116,7 +113,6 @@ return { main = ui.col(rows) }
 | Justification | `.js-between`, `.js-end` |
 | Wrap flag | `.sf-col.wrap` |
 | Nothing to show | `.sf-void` |
-| Virtualization spacers | `.sf-pad` (inner, may change) |
 
 `.sf-col`, `[data-id]`, `[data-role]` and `[data-tone]` are stable hooks; the `gap-*`, `al-*`, `js-*` and `wrap`
 classes follow the props. A block's region roots (`main`, `dock`, `layer`) are drawn as their children, not as a
@@ -139,7 +135,7 @@ A horizontal flex row (`display: flex; flex-direction: row; align-items: center;
 gets `min-width: 0`, so long text shrinks and truncates instead of pushing the row wider. Children are vertically
 centered unless `align` says otherwise.
 
-Rows never virtualize. Empty rows get `sf-void` exactly like columns (see [`col`](#col)); a `row` with `grow > 0`
+A row's children are always laid out. Empty rows get `sf-void` exactly like columns (see [`col`](#col)); a `row` with `grow > 0`
 and no children stays as a spacer, which is the usual way to push the following children to the far end.
 
 **Build it:** `tern.ui.row(children)` (`gap = "sm"`, see [UI Builders](../reference/ui.md#layout)), or
@@ -604,6 +600,6 @@ return { main = ui.node("row", { gap = "lg", align = "start" }, cols) }
 `[data-tone]`, `[data-mark]`, `[data-href]` and the region's `[data-surface]` are stable. State classes that follow
 props (`gap-*`, `al-*`, `js-*`, `wrap`, `sz-*`, `collapsible`, `collapsed`, `selected`, `inset`, `bare`) follow the
 props above. Classes on inner parts (`.sf-card-head`, `.sf-head`, `.sf-card-ic`, `.sf-chip`, `.sf-chev`,
-`.sf-card-body`, `.sf-more`, `.sf-section-head`, `.sf-section-body`, `.sf-rule-label`, `.sf-pad`) are Tern's
+`.sf-card-body`, `.sf-more`, `.sf-section-head`, `.sf-section-body`, `.sf-rule-label`) are Tern's
 structure: inner, may change between versions. See [Styling views](../styles/index.md) and
 [Supported CSS](../styles/css.md).

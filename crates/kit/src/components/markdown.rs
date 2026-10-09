@@ -53,23 +53,28 @@
 //!   out on every append; it becomes a figure once its closing fence arrives or
 //!   streaming stops.
 //!
-//! Read-only transcript windows opt in with [`MarkdownView::window`] and
-//! [`MarkdownHandle::set_window`]: code lines, list items and table rows near
-//! the interval mount with estimated spacers for the rest. Source byte ranges
-//! stay authoritative for copy/find, and [`MarkdownHandle::reveal_source`]
-//! materializes a source match before a host maps its rendered glyphs. Full
-//! standalone views and mapped editors keep every row.
+//! The read-only view ([`MarkdownView`]) builds every block but lays out only
+//! what is near its clip viewport: each top-level block is a
+//! `content-visibility: auto` box standing in by an estimated
+//! `contain-intrinsic-height` until laid out (then by the height it had),
+//! and a long code block's lines are grouped in `span.md-lines` boxes of
+//! [`FENCE_GROUP`] lines, lazy the same way. Tables stay whole inside their
+//! block. Source byte ranges stay authoritative for copy/find:
+//! [`MarkdownHandle::source_element`] names the element drawing a byte, for
+//! the host to `scroll_into_view` (which lays out its skipped ancestors), and
+//! [`MarkdownHandle::visible_source`] the bytes the clip viewport shows.
+//! Mapped editors ([`Builder::sink`]) build plain boxes.
 //!
 //! With a [`Sink`] (an editor), the builder walks the parse's
 //! [`SourceMap`] alongside the tree and records which element renders each
 //! block and which DOM node renders each run, so positions map between the
 //! DOM and the source.
 
-use std::{collections::BTreeMap, ops::Range, rc::Rc, sync::Arc};
+use std::{ops::Range, rc::Rc, sync::Arc};
 
+mod estimate;
 mod figure;
 mod model;
-mod window;
 
 use stencil_color::Rgba8;
 use stencil_icons::Icon;
@@ -80,10 +85,9 @@ use stencil_markdown::{
 use stencil_math::{Paint, Style};
 use stencil_ui::{
 	Component, EventKind, Handle, HasUi, ImageKey, InlineStyle, Key, NodeId, PaintCx, Tag, Ui,
-	css::{Length, Property as P, Value},
+	css::{Keyword, Length, Property as P, Value},
 	gfx,
 };
-pub use window::Measures;
 
 use crate::{
 	Button, ButtonHandle, DiagramFit, DiagramHandle, DiagramView,
@@ -128,6 +132,10 @@ const COPIED_MS: f64 = 1400.0;
 
 /// Corner radius of a painted image, in px.
 const IMAGE_RADIUS: f32 = 6.0;
+
+/// Lines per lazy `span.md-lines` group of a long code block: a block of
+/// more lines groups them.
+pub const FENCE_GROUP: usize = 64;
 
 /// A host's answer for an image.
 ///
@@ -306,26 +314,22 @@ pub struct Sink<'m> {
 #[derive(Default)]
 pub struct Built {
 	/// Top-level headings as `(slug, element)`.
-	pub headings:       Vec<(String, NodeId)>,
+	pub headings:    Vec<(String, NodeId)>,
 	/// The mermaid figures, in source order.
-	pub figures:        Vec<Figure>,
+	pub figures:     Vec<Figure>,
 	/// Images still waiting for the host.
-	pub images:         Images,
+	pub images:      Images,
 	/// A mermaid fence the source leaves open was drawn as code.
-	pub held:           bool,
-	/// Mounted code bytes within an explicitly supplied source backing.
-	/// Other constructs are mapped by the read-only view's prepared rows.
-	pub visible_source: Option<Range<usize>>,
-	/// Mounted source rows, for precise read-only find/reveal glyph scoping.
-	pub source_rows:    Vec<(Range<usize>, NodeId)>,
-	/// A spacer stands in for content by an estimated height: the DOM is
-	/// not yet as tall as the content.
-	pub estimated:      bool,
-	/// A mounted line of a windowed code block, whose height every line
-	/// shares: the spacers of the lines not mounted take it once measured.
-	pub code_line:      Option<NodeId>,
+	pub held:        bool,
+	/// Code lines, list items and table rows drawn from the source backing,
+	/// by the bytes of their source text (rows nested in a row before it),
+	/// for precise read-only find/reveal glyph scoping.
+	pub source_rows: Vec<(Range<usize>, NodeId)>,
+	/// Top-level blocks drawn from the source backing: the bytes of the
+	/// source text each draws, and its element.
+	pub sections:    Vec<(Range<usize>, NodeId)>,
 	/// The code blocks drawn, with [`Hooks::fences`].
-	pub fences:         Vec<Fence>,
+	pub fences:      Vec<Fence>,
 }
 
 /// A drawn mermaid figure.
@@ -458,10 +462,6 @@ pub struct MarkdownView<A: 'static> {
 	streaming:  bool,
 	/// The whole document's definitions (the source is a chunk of it).
 	defs:       Rc<Definitions>,
-	/// A finite interval in document-local CSS px; absent for full captures.
-	window:     Option<Range<f32>>,
-	/// What an earlier view of the same source measured.
-	measures:   Option<Measures>,
 }
 
 impl<A: 'static> Default for MarkdownView<A> {
@@ -472,31 +472,11 @@ impl<A: 'static> Default for MarkdownView<A> {
 			hooks:      Hooks::default(),
 			streaming:  false,
 			defs:       Rc::default(),
-			window:     None,
-			measures:   None,
 		}
 	}
 }
 
 impl<A: 'static> MarkdownView<A> {
-	/// Mounts only content near this document-local CSS-pixel interval.
-	/// Omit this for standalone documents and full headless captures.
-	#[must_use]
-	pub const fn window(mut self, window: Range<f32>) -> Self {
-		self.window = Some(window);
-		self
-	}
-
-	/// Starts a windowed view from what an earlier one measured
-	/// ([`MarkdownHandle::measures`]): its sections keep the extents they
-	/// were laid out at instead of standing in by estimates, so a view
-	/// mounted again is as tall, and its content where it was.
-	#[must_use]
-	pub fn measures(mut self, measures: Measures) -> Self {
-		self.measures = Some(measures);
-		self
-	}
-
 	/// Sets the markdown source.
 	#[must_use]
 	pub fn source(mut self, source: impl Into<String>) -> Self {
@@ -624,14 +604,12 @@ pub struct MarkdownHandle<A: 'static> {
 	held:         bool,
 	/// The whole document's definitions.
 	defs:         Rc<Definitions>,
-	/// Source retained for scrolling without asking the host to resend it.
+	/// The source drawn.
 	source:       Arc<str>,
-	/// The current finite content interval (absent means full rendering).
-	window:       Option<Range<f32>>,
-	/// Source-row preparation and measured heights retained across scrolls.
-	prepared:     window::Prepared,
-	/// Source-byte intervals of the mounted rich-content rows.
+	/// Source rows by their bytes ([`Built::source_rows`]).
 	source_rows:  Vec<(Range<usize>, NodeId)>,
+	/// Top-level blocks by their source bytes ([`Built::sections`]).
+	sections:     Vec<(Range<usize>, NodeId)>,
 	/// The code blocks the last render drew, until taken.
 	fences:       Vec<Fence>,
 }
@@ -639,15 +617,6 @@ pub struct MarkdownHandle<A: 'static> {
 impl<A: 'static> Handle for MarkdownHandle<A> {
 	fn root(&self) -> NodeId {
 		self.root
-	}
-}
-
-impl<A: 'static> MarkdownHandle<A> {
-	/// What the view has measured of its content, for the view that mounts
-	/// it again after a host lets this one go ([`MarkdownView::measures`]).
-	#[must_use]
-	pub fn measures(&self) -> Measures {
-		self.prepared.measures(&self.source)
 	}
 }
 
@@ -665,9 +634,8 @@ impl<A: HasUi> MarkdownHandle<A> {
 	}
 
 	/// The code blocks drawn since the last call, with
-	/// [`MarkdownView::fences`]: every render draws them anew (a source
-	/// change, a window that mounts other rows), and the elements of those
-	/// before it are gone.
+	/// [`MarkdownView::fences`]: every render (a source change) draws them
+	/// anew, and the elements of those before it are gone.
 	pub fn take_fences(&mut self) -> Vec<Fence> {
 		std::mem::take(&mut self.fences)
 	}
@@ -685,99 +653,53 @@ impl<A: HasUi> MarkdownHandle<A> {
 		self.images.refresh(ui, &self.hooks);
 	}
 
-	/// Changes the finite content interval without changing the source.
-	/// `None` restores full rendering, including every source row.
-	pub fn set_window(&mut self, ui: &mut Ui<A>, window: Option<Range<f32>>) {
-		let measured = self.prepared.measure(ui, self.root);
-		let painted = self.prepared.allow_overscan(ui);
-		if self.window == window && !measured && !painted {
-			return;
-		}
-		// A build that would mount the rows already mounted keeps their DOM:
-		// a move within them, or measurements and overscan that bring no row
-		// in or out (a streaming block measured after each append).
-		let held = self.window.is_some() && window.as_ref().is_some_and(|w| self.prepared.holds(w));
-		self.window = window;
-		if held {
-			return;
-		}
-		if self.window.is_some() && self.prepared.is_empty() {
-			self.prepared = window::Prepared::new(&self.source, self.streaming);
-		}
-		self.render(ui);
-	}
-
-	/// Whether the DOM is as tall as the content: drawn whole, or windowed
-	/// with every spacer standing in by measured extents. A host recording
-	/// the view's height as the content's should only take it then.
+	/// The box to scroll to for source byte `offset`: the nearest element
+	/// generating a box (as last laid out) around its innermost source row
+	/// ([`Self::source_row`]; a code line is an inline span, so its line
+	/// group, or the skipped block standing in for it), else its top-level
+	/// block (the last one starting at or before it). A host
+	/// `scroll_into_view`s it to reveal the byte (skipped boxes around it
+	/// lay out then); `None` when nothing is drawn from the source.
 	#[must_use]
-	pub const fn exact(&self) -> bool {
-		self.window.is_none() || self.prepared.exact()
-	}
-
-	/// The host should schedule another render after the first visible paint
-	/// so the next `set_window` can mount overscan without blocking activation.
-	#[must_use]
-	pub fn window_pending(&self) -> bool {
-		self.window.as_ref().is_some_and(|r| r.end > r.start) && self.prepared.pending()
-	}
-
-	/// Estimated document-local y of a source byte. The host can scroll to
-	/// this position, then call `set_window` to materialize a find match.
-	#[must_use]
-	pub fn source_y(&self, offset: usize) -> f32 {
-		self.prepared.source_y(offset)
-	}
-
-	/// Materializes an offscreen source position and returns the local scroll
-	/// origin. Corrects an estimated jump against the mounted byte interval,
-	/// rather than highlighting an unrelated visible occurrence.
-	pub fn reveal_source(&mut self, ui: &mut Ui<A>, offset: usize, height: f32) -> f32 {
-		if self.window.is_none() {
-			if self.prepared.is_empty() {
-				self.prepared = window::Prepared::new(&self.source, self.streaming);
-			}
-			return self.source_y(offset);
+	pub fn source_element(&self, ui: &Ui<A>, offset: usize) -> Option<NodeId> {
+		if let Some((_, el)) = self.source_row(offset) {
+			return ui
+				.inclusive_ancestors(el)
+				.find(|&n| ui.node(n).layout.has_box)
+				.or(Some(el));
 		}
-		self.prepared.measure(ui, self.root);
-		let target = offset.min(self.source.len().saturating_sub(1));
-		let height = height.max(1.0);
-		let mut low = 0.0;
-		let mut high = self.prepared.height().max(height);
-		let mut y = (self.source_y(target) - height * 0.25).max(0.0).min(high);
-		loop {
-			self.set_window(ui, Some(y..y + height));
-			let visible = self.visible_source();
-			if visible.contains(&target) || high - low <= 1.0 {
-				return y;
-			}
-			if !visible.is_empty() && target < visible.start {
-				high = y;
-			} else {
-				low = y;
-			}
-			let next = f32::midpoint(low, high);
-			if next == y {
-				return y;
-			}
-			y = next;
-		}
+		let at = self
+			.sections
+			.partition_point(|(range, _)| range.start <= offset);
+		self.sections.get(at.checked_sub(1)?).map(|&(_, el)| el)
 	}
 
-	/// Source bytes represented by the mounted body window. Full captures
-	/// return the whole source; an empty finite window returns an empty range.
+	/// The source bytes of the top-level blocks the clip viewport shows of
+	/// the view, as laid out (read after a flush); empty when it shows none.
 	#[must_use]
-	pub fn visible_source(&self) -> Range<usize> {
-		if self.window.is_none() {
-			0..self.source.len()
-		} else {
-			self.prepared.visible_source()
+	pub fn visible_source(&self, ui: &Ui<A>) -> Range<usize> {
+		if !ui
+			.visible_part(self.root)
+			.is_some_and(|[top, bottom]| bottom > top)
+		{
+			return 0..0;
 		}
+		self
+			.sections
+			.iter()
+			.filter(|&&(_, el)| {
+				ui.visible_part(el)
+					.is_some_and(|[top, bottom]| bottom > top)
+			})
+			.map(|(range, _)| range.clone())
+			.reduce(|a, b| a.start.min(b.start)..a.end.max(b.end))
+			.unwrap_or(0..0)
 	}
 
-	/// The mounted code/list/table row drawing this source byte. Scope a
-	/// find highlight to this element, excluding Copy buttons and headers;
-	/// the returned range lets the host count occurrences within that row.
+	/// The innermost code line, list item or table row drawing this source
+	/// byte. Scope a find highlight to this element, excluding Copy buttons
+	/// and headers; the returned range lets the host count occurrences
+	/// within that row.
 	#[must_use]
 	pub fn source_row(&self, offset: usize) -> Option<(Range<usize>, NodeId)> {
 		self
@@ -787,56 +709,37 @@ impl<A: HasUi> MarkdownHandle<A> {
 			.cloned()
 	}
 
-	/// The complete source, never the mounted subset.
+	/// The complete source.
 	#[must_use]
 	pub fn source(&self) -> &str {
 		&self.source
 	}
 
-	/// Re-renders the document from `source`, retaining the content window
-	/// and the measured heights of what the old and new source share.
+	/// Re-renders the document from `source`.
 	pub fn set_source(&mut self, ui: &mut Ui<A>, source: &str) {
 		let _span = tracing::trace_span!("markdown_set_source", bytes = source.len()).entered();
 		if self.source.as_ref() != source {
-			if self.window.is_some() {
-				self.prepared.revise(&self.source, source, self.streaming);
-			} else {
-				self.prepared = window::Prepared::default();
-			}
 			self.source = Arc::from(source);
 		}
 		self.render(ui);
 	}
 
-	/// Rebuilds only the prepared visible rows; all DOM work stays on the UI
-	/// thread.
+	/// Builds the document's DOM anew.
 	fn render(&mut self, ui: &mut Ui<A>) {
 		ui.clear_children(self.root);
 		let opts = Options { skip_title: self.skip_title, ..Options::default() };
-		let built = if let Some(range) = self.window.clone() {
-			self.prepared.build(
-				ui,
-				self.root,
-				&self.source,
-				opts,
-				&self.defs,
-				&self.hooks,
-				&mut self.highlights,
-				self.streaming,
-				range,
-			)
-		} else {
-			let doc = stencil_markdown::parse_with(&self.source, &opts, &self.defs);
-			let mut builder =
-				Builder::new(ui, &self.hooks, &mut self.highlights).streaming(self.streaming);
-			builder.backing = Some(Arc::clone(&self.source));
-			builder.build(self.root, &doc)
-		};
+		let doc = stencil_markdown::parse_with(&self.source, &opts, &self.defs);
+		let mut builder = Builder::new(ui, &self.hooks, &mut self.highlights)
+			.streaming(self.streaming)
+			.lazy(true);
+		builder.backing = Some(Arc::clone(&self.source));
+		let built = builder.build(self.root, &doc);
 		self.headings = built.headings;
 		self.figures = built.figures;
 		self.images = built.images;
 		self.held = built.held;
 		self.source_rows = built.source_rows;
+		self.sections = built.sections;
 		self.fences = built.fences;
 	}
 }
@@ -849,15 +752,6 @@ impl<A: HasUi> Component<A> for MarkdownView<A> {
 		ui.add_class(root, "md");
 		ui.append(parent, root);
 		let source: Arc<str> = Arc::from(self.source);
-		let prepared = if self.window.is_some() {
-			let mut prepared = window::Prepared::new(&source, self.streaming);
-			if let Some(measures) = &self.measures {
-				prepared.restore(&source, measures);
-			}
-			prepared
-		} else {
-			window::Prepared::default()
-		};
 		let mut handle = MarkdownHandle {
 			root,
 			headings: Vec::new(),
@@ -870,9 +764,8 @@ impl<A: HasUi> Component<A> for MarkdownView<A> {
 			held: false,
 			defs: self.defs,
 			source,
-			window: self.window,
-			prepared,
 			source_rows: Vec::new(),
+			sections: Vec::new(),
 			fences: Vec::new(),
 		};
 		handle.render(ui);
@@ -883,37 +776,35 @@ impl<A: HasUi> Component<A> for MarkdownView<A> {
 /// Builds a parsed document's DOM (the one renderer of kit markdown).
 pub struct Builder<'b, A: 'static> {
 	/// Target UI.
-	ui:          &'b mut Ui<A>,
+	ui:         &'b mut Ui<A>,
 	/// Host callbacks.
-	hooks:       &'b Hooks<A>,
+	hooks:      &'b Hooks<A>,
 	/// Cached highlights in code-block order.
-	highlights:  &'b mut Vec<highlight::Fill>,
+	highlights: &'b mut Vec<highlight::Fill>,
 	/// The source is still arriving.
-	streaming:   bool,
+	streaming:  bool,
 	/// Where a mapped render records its DOM.
-	sink:        Option<Sink<'b>>,
+	sink:       Option<Sink<'b>>,
 	/// What the build produced.
-	out:         Built,
+	out:        Built,
 	/// The next highlighted code block.
-	code_index:  usize,
-	/// The next source table, including tables with no mounted DOM.
-	table_index: usize,
+	code_index: usize,
 	/// The next block of the source map.
-	block:       u32,
+	block:      u32,
 	/// The next run of the current leaf.
-	run:         usize,
+	run:        usize,
 	/// The next task item.
-	task:        u32,
+	task:       u32,
 	/// The next source code block ([`Fence::index`]).
-	fence:       u32,
-	/// Finite bounds within the document.
-	window:      Option<Range<f32>>,
-	/// A code line's measured height (px); `None`: estimated.
-	code_line:   Option<f32>,
-	/// Estimated vertical position of the current block.
-	y:           f32,
+	fence:      u32,
+	/// Top-level blocks are lazy boxes ([`Self::lazy`]).
+	lazy:       bool,
+	/// The source bytes the current top-level block draws so far.
+	drawn:      Option<Range<usize>>,
+	/// The end of the source bytes drawn so far.
+	scan:       usize,
 	/// Owned source backing borrowed fence text and Copy callbacks.
-	backing:     Option<Arc<str>>,
+	backing:    Option<Arc<str>>,
 }
 
 impl<'b, A: HasUi> Builder<'b, A> {
@@ -932,24 +823,15 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			sink: None,
 			out: Built::default(),
 			code_index: 0,
-			table_index: 0,
 			block: 0,
 			run: 0,
 			task: 0,
 			fence: 0,
-			window: None,
-			code_line: None,
-			y: 0.0,
+			lazy: false,
+			drawn: None,
+			scan: 0,
 			backing: None,
 		}
-	}
-
-	/// Windows code lines at a measured line height (px) rather than the
-	/// estimate.
-	#[must_use]
-	const fn code_line(mut self, height: Option<f32>) -> Self {
-		self.code_line = height;
-		self
 	}
 
 	/// Marks the source as still arriving (see [`MarkdownView::streaming`]).
@@ -959,11 +841,12 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		self
 	}
 
-	/// Bounds mounting within document-local CSS-pixel coordinates.
-	/// A mapped editor render remains full: its sink owns every caret stop.
+	/// Makes each top-level block a `content-visibility: auto` box standing
+	/// in by its estimated height until laid out, and groups long code
+	/// blocks' lines in lazy `span.md-lines` boxes ([`FENCE_GROUP`]).
 	#[must_use]
-	pub const fn window(mut self, window: Range<f32>) -> Self {
-		self.window = Some(window);
+	const fn lazy(mut self, lazy: bool) -> Self {
+		self.lazy = lazy;
 		self
 	}
 
@@ -979,9 +862,18 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	pub fn build(mut self, parent: NodeId, doc: &Document<'_>) -> Built {
 		let _span = tracing::trace_span!("markdown_build", blocks = doc.blocks.len()).entered();
 		for block in &doc.blocks {
+			self.drawn = None;
 			let el = self.block(parent, block);
 			if let Block::Heading { id, .. } = block {
 				self.out.headings.push((id.clone(), el));
+			}
+			if self.backing.is_some() {
+				let at = self.out.sections.last().map_or(0, |(range, _)| range.end);
+				let range = self.drawn.take().unwrap_or(at..at);
+				self.out.sections.push((range, el));
+			}
+			if self.lazy {
+				lazy_box(self.ui, el, estimate::block_height(block, self.streaming));
 			}
 		}
 		self.highlights.truncate(self.code_index);
@@ -1048,12 +940,26 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		if end > source.len() {
 			return;
 		}
-		match &mut self.out.visible_source {
-			Some(range) => {
-				range.start = range.start.min(start);
-				range.end = range.end.max(end);
+		self.include(start..end);
+	}
+
+	/// The bytes of `text` in the source backing, the first occurrence after
+	/// everything drawn so far.
+	fn locate(&self, text: &str) -> Option<Range<usize>> {
+		let source = self.backing.as_ref()?;
+		let at = self.scan + source.get(self.scan..)?.find(text)?;
+		Some(at..at + text.len())
+	}
+
+	/// Counts source bytes `range` as drawn by the current top-level block.
+	fn include(&mut self, range: Range<usize>) {
+		self.scan = self.scan.max(range.end);
+		match &mut self.drawn {
+			Some(drawn) => {
+				drawn.start = drawn.start.min(range.start);
+				drawn.end = drawn.end.max(range.end);
 			},
-			None => self.out.visible_source = Some(start..end),
+			None => self.drawn = Some(range),
 		}
 	}
 
@@ -1116,14 +1022,6 @@ impl<'b, A: HasUi> Builder<'b, A> {
 
 	/// Appends one block; returns its outermost element.
 	fn block(&mut self, parent: NodeId, block: &Block) -> NodeId {
-		let top = self.y;
-		let height = window::block_height(block, self.streaming);
-		if self.sink.is_none() && !window::intersects(self.window.as_ref(), top, height) {
-			self.skip(block);
-			self.y += height;
-			self.out.estimated = true;
-			return self.spacer(parent, Tag::Div, height);
-		}
 		let index = self.enter();
 		let el = match block {
 			Block::Heading { level, id, content } => {
@@ -1208,46 +1106,6 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			Block::Rule => self.el(parent, Tag::Hr, &[]),
 		};
 		self.record(el, index);
-		self.y = top + height;
-		el
-	}
-
-	/// Advances stable block/task/fence ordinals without preparing invisible
-	/// DOM.
-	fn skip(&mut self, block: &Block) {
-		self.block += 1;
-		match block {
-			Block::Code { .. } => self.fence += 1,
-			Block::List { items, .. } => {
-				for item in items {
-					self.block += 1;
-					self.task += u32::from(item.task.is_some());
-					for block in &item.blocks {
-						self.skip(block);
-					}
-				}
-			},
-			Block::Quote(blocks) | Block::Callout { blocks, .. } => {
-				for block in blocks {
-					self.skip(block);
-				}
-			},
-			Block::Table { .. } => self.table_index += 1,
-			_ => {},
-		}
-	}
-
-	/// A non-selectable estimate for rows that have no mounted body.
-	fn spacer(&mut self, parent: NodeId, tag: Tag, height: f32) -> NodeId {
-		let el = self.el(parent, tag, &["md-window-space"]);
-		self.ui.set_attr(el, "aria-hidden", "true");
-		self.ui.set_style(
-			el,
-			format!(
-				"display:block;height:{height}px;margin:0;padding:0;pointer-events:none;user-select:\
-				 none"
-			),
-		);
 		el
 	}
 
@@ -1267,25 +1125,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		if let Some(n) = first {
 			self.ui.set_attr(list, "start", n.to_string());
 		}
-		let mut gap = 0.0;
+		// A long list's items are lazy one by one, like a long code block's
+		// line groups: its block alone would lay out every item once shown.
+		let lazy = self.lazy && items.len() > FENCE_GROUP;
 		for (k, item) in (0_u64..).zip(items) {
-			let height = window::item_height(item, shape.tight, self.streaming);
-			let top = self.y;
-			if self.sink.is_none() && !window::intersects(self.window.as_ref(), top, height) {
-				self.block += 1;
-				self.task += u32::from(item.task.is_some());
-				for block in &item.blocks {
-					self.skip(block);
-				}
-				self.y += height;
-				gap += height;
-				continue;
-			}
-			if gap > 0.0 {
-				self.out.estimated = true;
-				self.spacer(list, Tag::Div, gap);
-				gap = 0.0;
-			}
 			let index = self.enter();
 			let (li, cb) = match item.task {
 				Some(true) => {
@@ -1303,48 +1146,44 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				},
 				None => (self.el(list, Tag::Li, &[]), None),
 			};
+			if lazy {
+				let height = estimate::item_height(item, shape.tight, self.streaming);
+				lazy_box(self.ui, li, height);
+			}
 			self.record(li, index);
-			if let Some(n) = first.or_else(|| {
-				(self.window.is_some() && self.sink.is_none())
-					.then_some(start)
-					.flatten()
-			}) {
+			if let Some(n) = first {
 				// stencil-ui numbers markers from 1 and ignores `start`: the
 				// marker text is the item's own `list-style-type` string.
-				self.ui.set_style(
-					li,
-					InlineStyle::new()
-						.with(P::ListStyleType, Value::Str(format!("{}. ", n.saturating_add(k)))),
-				);
+				self
+					.ui
+					.style(li)
+					.set(P::ListStyleType, Value::Str(format!("{}. ", n.saturating_add(k))));
 			}
 			let t = self.el(li, Tag::Span, &["li-t"]);
-			let mut blocks = item.blocks.iter();
-			match item.blocks.first() {
-				Some(Block::Paragraph(content)) if shape.tight => {
-					blocks.next();
-					let para = self.enter();
-					self.content(t, content);
-					self.record(t, para);
-				},
-				Some(first) => {
-					blocks.next();
-					self.block(t, first);
-				},
-				None => {},
-			}
-			if let Some(cb) = cb {
-				// The box is named by its item's leading text.
-				let name = self.ui.text_content(t);
-				self.ui.set_attr(cb, "aria-label", name.trim().to_owned());
-			}
-			for b in blocks {
-				self.block(t, b);
-			}
-			self.y = top + height;
-		}
-		if gap > 0.0 {
-			self.out.estimated = true;
-			self.spacer(list, Tag::Div, gap);
+			self.source_row(li, |this| {
+				let mut blocks = item.blocks.iter();
+				match item.blocks.first() {
+					Some(Block::Paragraph(content)) if shape.tight => {
+						blocks.next();
+						let para = this.enter();
+						this.content(t, content);
+						this.record(t, para);
+					},
+					Some(first) => {
+						blocks.next();
+						this.block(t, first);
+					},
+					None => {},
+				}
+				if let Some(cb) = cb {
+					// The box is named by its item's leading text.
+					let name = this.ui.text_content(t);
+					this.ui.set_attr(cb, "aria-label", name.trim().to_owned());
+				}
+				for b in blocks {
+					this.block(t, b);
+				}
+			});
 		}
 		list
 	}
@@ -1389,12 +1228,6 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	) -> NodeId {
 		let wrap = self.el(parent, Tag::Div, &["tbl"]);
 		let table = self.el(wrap, Tag::Table, &[]);
-		if self.window.is_some() {
-			self
-				.ui
-				.set_attr(table, "data-md-table", self.table_index.to_string());
-		}
-		self.table_index += 1;
 		let thead = self.el(table, Tag::Thead, &[]);
 		let tr = self.el(thead, Tag::Tr, &[]);
 		for (k, content) in head.iter().enumerate() {
@@ -1402,51 +1235,38 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			self.content(th, content);
 		}
 		let tbody = self.el(table, Tag::Tbody, &[]);
-		self.y += window::TABLE_HEAD;
-		let mut gap = 0.0;
 		for row in rows {
-			let height = window::table_row_height(row);
-			let top = self.y;
-			self.y += height;
-			if self.sink.is_none() && !window::intersects(self.window.as_ref(), top, height) {
-				gap += height;
-				continue;
-			}
-			if gap > 0.0 {
-				self.table_space(tbody, head.len(), gap);
-				gap = 0.0;
-			}
 			let tr = self.el(tbody, Tag::Tr, &[]);
-			for (k, cell) in row.iter().enumerate() {
-				let td = self.cell(tr, Tag::Td, align.get(k).copied());
-				match cell {
-					Cell::Inline(content) => self.content(td, content),
-					Cell::Severity { level, text } => {
-						let pill = self.el(td, Tag::Span, &["sev", level.class()]);
-						// The colored dot repeats the level the text names.
-						let dot = self.el(pill, Tag::I, &[]);
-						self.ui.set_attr(dot, "aria-hidden", "true");
-						self.source_text(pill, text);
-					},
+			self.source_row(tr, |this| {
+				for (k, cell) in row.iter().enumerate() {
+					let td = this.cell(tr, Tag::Td, align.get(k).copied());
+					match cell {
+						Cell::Inline(content) => this.content(td, content),
+						Cell::Severity { level, text } => {
+							let pill = this.el(td, Tag::Span, &["sev", level.class()]);
+							// The colored dot repeats the level the text names.
+							let dot = this.el(pill, Tag::I, &[]);
+							this.ui.set_attr(dot, "aria-hidden", "true");
+							this.source_text(pill, text);
+						},
+					}
 				}
-			}
-		}
-		if gap > 0.0 {
-			self.table_space(tbody, head.len(), gap);
+			});
 		}
 		wrap
 	}
 
-	/// One spanning empty row, not a cell for every invisible row.
-	fn table_space(&mut self, parent: NodeId, columns: usize, height: f32) {
-		self.out.estimated = true;
-		let tr = self.el(parent, Tag::Tr, &["md-window-space"]);
-		self.ui.set_attr(tr, "aria-hidden", "true");
-		let td = self.el(tr, Tag::Td, &[]);
-		self.ui.set_attr(td, "colspan", columns.to_string());
-		self
-			.ui
-			.set_style(td, format!("height:{height}px;padding:0;border:0"));
+	/// Draws a list item or table row `el` with `draw`, recording the source
+	/// bytes it draws as its source row ([`Built::source_rows`]; rows nested
+	/// in it come first).
+	fn source_row(&mut self, el: NodeId, draw: impl FnOnce(&mut Self)) {
+		let outer = self.drawn.take();
+		draw(self);
+		let inner = std::mem::replace(&mut self.drawn, outer);
+		if let Some(range) = inner {
+			self.out.source_rows.push((range.clone(), el));
+			self.include(range);
+		}
 	}
 
 	/// A `th`/`td` with the column's `text-align` inline style.
@@ -1484,70 +1304,48 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		self.ui.add_class(copy.root, "code-copy");
 		let pre = self.el(wrap, Tag::Pre, &[]);
 		let code = self.el(pre, Tag::Code, &[]);
-		let finite = self.window.is_some() && self.sink.is_none();
-		if finite {
-			// Windowed lines and their spacers are blocks: inside the inline
-			// `code` they would line up side by side on one row.
+		let count = text.split('\n').count();
+		let grouped = self.lazy && count > FENCE_GROUP;
+		if grouped {
+			// The line groups are blocks, stacked in a block `code`.
 			self.ui.set_style(code, "display:block");
 		}
-		let mut targets = Vec::new();
+		let backed = self
+			.backing
+			.as_ref()
+			.is_some_and(|source| Arc::ptr_eq(source, &full));
 		let mut lines = Vec::new();
-		let mut gap = 0.0;
-		let mut drawn = false;
 		let mut byte = copied.start;
-		let line_h = self.code_line.unwrap_or(window::CODE_LINE);
+		let mut parent = code;
 		for (row, line) in text.split('\n').enumerate() {
 			let source_line = byte..byte + line.len();
 			byte += line.len() + 1;
-			let top = self.y + window::CODE_HEAD;
-			self.y += line_h;
-			if self.sink.is_none() && !window::intersects(self.window.as_ref(), top, line_h) {
-				gap += line_h;
-				continue;
-			}
-			if gap > 0.0 {
-				self.out.estimated |= self.code_line.is_none();
-				self.spacer(code, Tag::Span, gap);
-				gap = 0.0;
-			}
-			if drawn && !finite {
+			if row > 0 {
+				// The newline ends the line before, in its group.
 				if mapped {
-					self.source_text(code, "\n");
+					self.source_text(parent, "\n");
 				} else {
-					self.ui.append_text(code, "\n");
+					self.ui.append_text(parent, "\n");
 				}
 			}
-			drawn = true;
-			if self
-				.backing
-				.as_ref()
-				.is_some_and(|source| Arc::ptr_eq(source, &full))
-			{
-				match &mut self.out.visible_source {
-					Some(range) => range.end = source_line.end,
-					None => self.out.visible_source = Some(source_line.clone()),
-				}
+			if grouped && row % FENCE_GROUP == 0 {
+				parent = self.el(code, Tag::Span, &["md-lines"]);
+				let rows = (count - row).min(FENCE_GROUP);
+				lazy_box(self.ui, parent, rows as f32 * estimate::CODE_LINE);
 			}
-			let span = self.el(code, Tag::Span, &[]);
-			if self
-				.backing
-				.as_ref()
-				.is_some_and(|source| Arc::ptr_eq(source, &full))
-			{
+			let span = self.el(parent, Tag::Span, &[]);
+			// A line the parse normalized (`\r\n` fences) is found in the
+			// source after what was drawn before it.
+			let located = if backed {
+				Some(source_line)
+			} else if mapped {
+				self.locate(line)
+			} else {
+				None
+			};
+			if let Some(source_line) = located {
+				self.include(source_line.clone());
 				self.out.source_rows.push((source_line, span));
-			}
-			if finite {
-				if line.is_empty() {
-					// An empty line keeps a line's height.
-					self
-						.ui
-						.set_style(span, format!("display:block;min-height:{line_h}px"));
-				} else {
-					self.ui.set_style(span, "display:block");
-					if self.out.code_line.is_none() {
-						self.out.code_line = Some(span);
-					}
-				}
 			}
 			if mapped {
 				self.source_text(span, line);
@@ -1555,16 +1353,8 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				self.text(span, line);
 			}
 			if !lang.is_empty() {
-				if finite {
-					targets.push((row, span));
-				} else {
-					lines.push((span, line.to_owned()));
-				}
+				lines.push((span, line.to_owned()));
 			}
-		}
-		if gap > 0.0 {
-			self.out.estimated |= self.code_line.is_none();
-			self.spacer(code, Tag::Span, gap);
 		}
 		if mapped && self.hooks.fences {
 			self.out.fences.push(Fence {
@@ -1574,24 +1364,14 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				copy: copy.root,
 				lang: lang.clone(),
 				text: Arc::clone(&full),
-				range: copied.clone(),
+				range: copied,
 			});
 		}
 		if !lang.is_empty() {
 			if self.code_index == self.highlights.len() {
 				self.highlights.push(highlight::Fill::default());
 			}
-			if finite {
-				self.highlights[self.code_index].set_window(
-					self.ui,
-					Grammar::Name(lang),
-					Arc::clone(&full),
-					copied,
-					targets,
-				);
-			} else {
-				self.highlights[self.code_index].set(self.ui, Grammar::Name(lang), lines);
-			}
+			self.highlights[self.code_index].set(self.ui, Grammar::Name(lang), lines);
 			self.code_index += 1;
 		}
 		wrap
@@ -1959,6 +1739,14 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			}
 		}
 	}
+}
+
+/// Makes `el` a `content-visibility: auto` box standing in by `height` px
+/// until it is first laid out.
+fn lazy_box<A: 'static>(ui: &mut Ui<A>, el: NodeId, height: f32) {
+	ui.style(el)
+		.set(P::ContentVisibility, Keyword::Auto)
+		.text(P::ContainIntrinsicHeight, &format!("auto {height}px"));
 }
 
 /// The last path segment of an image source (its accessible name when it

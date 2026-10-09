@@ -32,10 +32,9 @@ use std::path::{Path, PathBuf};
 use stencil_icons::Icon;
 use stencil_kit::{
 	Axis, Badge, CheckState, Checkbox, ColorPicker, ColorWell, Combo, DiagramFit, DiagramView,
-	Dialog, DialogSize, Dock, DockItem, DockPip, FlatRow, MarkdownView, Menu, MenuItem, NavGroup,
-	NavKind, NavRow, NavToggle, Navigator, NumberField, NumberRange, RowPool, RowView, SearchField,
-	Select, SelectOption, Side, Split, TREE_ROW, TextField, Theme, ToggleMark, Tree, TreeItem,
-	TreePane, flatten, form,
+	Dialog, DialogSize, Dock, DockItem, DockPip, MarkdownView, Menu, MenuItem, NavGroup, NavKind,
+	NavRow, NavToggle, Navigator, NumberField, NumberRange, SearchField, Select, SelectOption, Side,
+	Split, TREE_ROW, TextField, Theme, ToggleMark, Tree, TreeItem, TreePane, flatten, form,
 };
 use stencil_ui::{
 	Component, HasUi, InputEvent, Key, Modifiers, NodeId, Tag, Ui,
@@ -483,21 +482,9 @@ fn docked_tree(ui: &mut Ui<App>) {
 	stage(ui, panel);
 }
 
-/// Fills [`RowPool`] slots from flattened rows.
-struct FlatView<'a>(&'a [FlatRow<'a>]);
-
-impl RowView<App> for FlatView<'_> {
-	type Slot = ();
-
-	fn create(&mut self, _: &mut Ui<App>, _: NodeId) {}
-
-	fn fill(&mut self, ui: &mut Ui<App>, node: NodeId, (): &mut (), row: usize) {
-		self.0[row].sync(ui, node);
-	}
-}
-
-/// Pooled tree ([`RowPool`] slots filled by [`FlatRow::sync`]): a file tree
-/// in the docked pane, each row drawing its indent guides from `--d`.
+/// Virtualized tree (an engine virtual container whose `.tree-row`s
+/// [`FlatRow::sync`] fills): a file tree in the docked pane, each row
+/// drawing its indent guides from `--d`.
 fn pooled_tree(ui: &mut Ui<App>) {
 	let root = ui.root();
 	ui.add_class(root, "side-docked");
@@ -531,17 +518,25 @@ fn pooled_tree(ui: &mut Ui<App>) {
 		file(".gitignore", Icon::File),
 		file("justfile", Icon::File),
 	];
-	let rows = flatten(&items, &|item| item.open);
-	let mut pool = RowPool::new(ui, r.body, TREE_ROW, 6);
-	pool.set_len(ui, rows.len());
-	ui.flush();
-	pool.sync(ui, &mut FlatView(&rows), false);
-	let selected = rows
-		.iter()
-		.position(|row| row.item.id == "crates/files/src/model.rs");
-	if let Some(node) = selected.and_then(|row| pool.node(row)) {
-		ui.add_class(node, "on");
-	}
+	let len = flatten(&items, &|item| item.open).len();
+	let list = ui.create(Tag::Div);
+	ui.set_style(list, "position:relative;flex:none;width:100%");
+	ui.append(r.body, list);
+	ui.set_uniform_items(list, len, TREE_ROW);
+	ui.set_items(list, stencil_ui::Items {
+		mount:   Box::new(move |app: &mut App, i| {
+			let ui = app.ui();
+			let node = ui.create(Tag::Div);
+			ui.add_class(node, "tree-row");
+			ui.style(node).set(P::Height, Length::Px(TREE_ROW));
+			let rows = flatten(&items, &|item| item.open);
+			let row = &rows[i];
+			row.sync(ui, node);
+			ui.toggle_class(node, "on", row.item.id == "crates/files/src/model.rs");
+			node
+		}),
+		unmount: Box::new(|app: &mut App, _, node| app.ui().remove(node)),
+	});
 	stage(ui, panel);
 }
 

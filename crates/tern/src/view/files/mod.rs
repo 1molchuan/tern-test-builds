@@ -25,7 +25,7 @@
 //!   div.ft-tabs[role=tablist]  Files · Changes · Refs (shown in a git checkout)
 //!   div.ft-filter   funnel · input · count (shown on ⌘F or /)
 //!   div.ft-main
-//!     div.ft-body[role=tree]   the scroller: RowPool slots (rows.rs)
+//!     div.ft-body[role=tree]   the scroller: div.rows virtual container (rows.rs)
 //!     div.ft-sticky            the cursor's ancestors pinned over the top
 //!     div.ft-ta                the type-ahead chip
 //!     div.ft-state             loading, empty, nothing-to-follow and no-match cards
@@ -49,24 +49,27 @@ pub mod menu;
 pub mod ops;
 pub mod rows;
 
-use std::path::{Path, PathBuf};
+use std::{
+	collections::HashMap,
+	path::{Path, PathBuf},
+};
 
 use stencil_files::{
 	model::{Load, NodeIx},
 	proto::{Prio, rel_of},
 };
 use stencil_kit::{
-	RowPool, ToastLevel, TypeAhead,
+	ToastLevel, TypeAhead,
 	motion::{OUT, flip, timing},
 };
 use stencil_ui::{
-	Event, NodeId, PointerButton, TimerId,
+	Event, Items, NodeId, PointerButton, ScrollBlock, TimerId,
 	anim::{AnimId, Fill},
 	css::{Length, Property as P},
 	ui,
 };
 
-use super::{Tern, file, place, zoom};
+use super::{Tern, file, place, vrows, zoom};
 use crate::{
 	filetree::{self, Effect, FilesTab, RootKey},
 	session::{file::FileRef, hosts},
@@ -79,8 +82,6 @@ const NARROW: f32 = 480.0;
 /// Below this pane width (px) the header's tools that the More menu also
 /// holds (pin, new file, collapse all) hide, so the name keeps room.
 const NARROW_HEAD: u16 = 248;
-/// Rows kept above and below the viewport.
-const OVERSCAN: usize = 6;
 /// How long the pane's slide takes (ms).
 const SLIDE_MS: f64 = 280.0;
 
@@ -178,8 +179,10 @@ pub struct TreeView {
 	/// The body's scroll offset at the last fill, in the sheet's px: a new
 	/// zoom keeps it (layouts at the new zoom may clamp the offset first).
 	top:          f32,
-	/// The rows.
-	pub pool:     Option<RowPool<rows::Slot>>,
+	/// The rows' virtual container (in `body`).
+	pub items:    Option<NodeId>,
+	/// Each mounted row's caches, by row element.
+	slots:        HashMap<NodeId, rows::Slot>,
 	/// How the rows moved, for the next fill to play.
 	motion:       Option<rows::Motion>,
 	/// Sticky rows' elements and caches.
@@ -412,7 +415,11 @@ fn mount(app: &mut Tern) {
 				on:dblclick={|app: &mut Tern, _| set_width(app, DEFAULT_TREE_WIDTH)}/>
 		</nav>
 	);
-	let pool = RowPool::new(ui, r.body, stencil_kit::TREE_ROW, OVERSCAN);
+	let items = vrows::container(ui, r.body, 0, stencil_kit::TREE_ROW);
+	ui.set_items(items, Items {
+		mount:   Box::new(rows::mount),
+		unmount: Box::new(|app: &mut Tern, _, node| rows::unmount(app, node)),
+	});
 	let t = &mut app.tree;
 	t.mounted = true;
 	t.root = r.root;
@@ -435,7 +442,7 @@ fn mount(app: &mut Tern) {
 	t.sticky = r.sticky;
 	t.ta = r.ta;
 	t.state = r.state;
-	t.pool = Some(pool);
+	t.items = Some(items);
 	stencil_kit::focus::roving(&mut app.ui, r.tabs, stencil_kit::focus::Axis::Row);
 	input::attach(app);
 	drag::attach(app);
@@ -538,7 +545,12 @@ pub fn focus_rows(app: &mut Tern) {
 		}
 		sync(app);
 		scroll_to(app, i, false);
-		if let Some(node) = app.tree.pool.as_ref().and_then(|p| p.node(i)) {
+		stencil_ui::settle_items(app);
+		if let Some(node) = app
+			.tree
+			.items
+			.and_then(|items| app.ui.item_element(items, i))
+		{
 			app.ui.focus(node);
 		}
 	} else {
@@ -611,8 +623,8 @@ pub fn sync(app: &mut Tern) {
 	// the new row count, so the rows fill once, where they land.
 	if let Some(i) = app.session.files.pending_scroll.take() {
 		let rows = app.session.files.root().map_or(0, |r| r.shown().1.len());
-		if let Some(pool) = app.tree.pool.as_mut() {
-			pool.set_len(&mut app.ui, rows);
+		if let Some(items) = app.tree.items {
+			app.ui.set_uniform_items(items, rows, stencil_kit::TREE_ROW);
 		}
 		bring_into_view(app, i, true);
 	}
@@ -638,7 +650,7 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
-/// A new font size (or the first show): the pool and the pinned stack read
+/// A new font size (or the first show): the pinned stack reads
 /// the scroller over the zoom styled last, so this styles and lays out the
 /// new one first and keeps the top row where it was. Returns whether the
 /// rows must all refill.
@@ -947,7 +959,7 @@ fn compact_count(n: u32) -> String {
 	}
 }
 
-/// Refills the rows when anything they show changed (`all`: every slot).
+/// Fills the rows again when anything they show changed (`all`: every row).
 pub fn sync_rows(app: &mut Tern, all: bool) {
 	let _span = tracing::trace_span!("file_rows", all).entered();
 	// How the rows moved plays with the fill that shows it or not at all.
@@ -1085,8 +1097,8 @@ fn sync_card(app: &mut Tern) {
 /// Scrolls row `i` into view (centered when it is more than a page away).
 pub fn scroll_to(app: &mut Tern, i: usize, center: bool) {
 	bring_into_view(app, i, center);
-	// The body moved without a scroll event: the slots and the pinned
-	// stack follow now, not a frame late.
+	// The body moved without a scroll event: the pinned stack follows
+	// now, not a frame late.
 	rows::scrolled(app);
 }
 
@@ -1095,12 +1107,18 @@ pub fn scroll_to(app: &mut Tern, i: usize, center: bool) {
 /// next fill.
 fn bring_into_view(app: &mut Tern, i: usize, center: bool) {
 	let Tern { ui, tree, .. } = app;
-	if let Some(pool) = tree.pool.as_mut() {
-		let far = {
-			let v = pool.visible();
-			i + v.len() < v.start || i > v.end + v.len()
+	if let Some(items) = tree.items
+		&& i < ui.items_len(items)
+	{
+		ui.flush();
+		let v = vrows::visible(ui, items, tree.body);
+		let far = i + v.len() < v.start || i > v.end + v.len();
+		let block = if center && far {
+			ScrollBlock::Center
+		} else {
+			ScrollBlock::Nearest
 		};
-		pool.scroll_to(ui, i, center && far);
+		ui.reveal_item(items, i, block);
 	}
 	clear_stack(app, i);
 }

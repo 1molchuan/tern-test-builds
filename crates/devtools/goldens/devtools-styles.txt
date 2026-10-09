@@ -8,7 +8,7 @@ size 1280 800
 wait 300
 click .dt-tabs > .dt-tab:nth-child(1)
 wait 200
-click .dt-el-tree .row-plane > .dt-el-row:nth-child(2)
+click .dt-el-tree .dt-rows > .dt-el-row:nth-child(2)
 key Down
 key Right
 wait 200

@@ -159,7 +159,6 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Diff => diff::fit(cx, node, m),
 		Kind::Ansi | Kind::Rows => term::fit(cx, node, m),
 		Kind::Kv | Kind::Table | Kind::Tree => data::fit(cx, node, m),
-		Kind::Col => crate::flow::fit(cx, node, m),
 		Kind::Md => md::fit(cx, node, m),
 		Kind::Editor | Kind::Input => editor::fit(cx, node, m),
 		Kind::Status | Kind::Seg => chrome::fit(cx, node, m),
@@ -168,20 +167,6 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Prefs => prefs::fit(cx, node, m),
 		Kind::Tool => tool::fit(cx, node, m),
 		_ => {},
-	}
-}
-
-/// Records the items `node`'s window has mounted as laid out; true when an
-/// extent moved, so its window is picked again ([`fit`]).
-///
-/// Covers a nested column's children, Markdown chunks and wrapped code
-/// lines, in every fit pass whatever else is due.
-pub fn measure<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) -> bool {
-	match node.kind() {
-		Kind::Col => crate::flow::measure(cx, m),
-		Kind::Md => md::measure(cx, m),
-		Kind::Code => code::measure(cx, m),
-		_ => false,
 	}
 }
 
@@ -200,9 +185,8 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 
 /// Releases what dropping `m`'s element does not (images).
 ///
-/// Node `id` is still in the document when a window let go of it; keeps
-/// what it measured for its next mount. Toasts outlive their element in
-/// `State::toasts` ([`chrome::prune`]).
+/// Node `id` is still in the document when a window let go of it. Toasts
+/// outlive their element in `State::toasts` ([`chrome::prune`]).
 pub fn unmount<A: 'static>(
 	ui: &mut Ui<A>,
 	st: &mut crate::view::State,
@@ -210,9 +194,7 @@ pub fn unmount<A: 'static>(
 	m: &mut Mounted,
 ) {
 	match m.kind {
-		Kind::Col => crate::flow::unmount(ui, st, id, m),
 		Kind::Md => md::unmount(ui, st, id, m),
-		Kind::Code => code::unmount(st, id, m),
 		Kind::Image => media::unmount(ui, st, m),
 		Kind::Picker => picker::unmount(st, m),
 		_ => {},

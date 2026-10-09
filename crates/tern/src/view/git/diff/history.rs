@@ -8,12 +8,12 @@ use stencil_git::{
 	repo::OpenMode,
 };
 use stencil_ui::{
-	NodeId, ScrollBehavior, Tag,
-	css::{Keyword as K, Length, Property as P},
+	Items, NodeId, ScrollBehavior, Tag,
+	css::{Length, Property as P},
 	ui,
 };
 
-use super::{nodes, open, split, surface, surface_mut};
+use super::{nodes, open, split, surface};
 use crate::view::{
 	Tern,
 	git::{self, avatar, fmt},
@@ -21,19 +21,6 @@ use crate::view::{
 
 /// Height of one commit row (px).
 const ROW_H: f32 = 48.0;
-/// Rows built beyond each edge of the list's viewport.
-const OVERSCAN: usize = 6;
-
-/// One built commit row.
-#[derive(Clone, Copy, Debug)]
-struct Slot {
-	/// Commit index.
-	idx:  usize,
-	/// `.kd-hr`.
-	node: NodeId,
-	/// Built as the picked commit.
-	on:   bool,
-}
 
 /// What the history list shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,10 +43,8 @@ pub struct History {
 	commits: Option<Rc<Vec<Commit>>>,
 	/// The list is showing (History mode).
 	on:      bool,
-	/// Built rows.
-	slots:   Vec<Slot>,
-	/// Scroller size at the last fill.
-	size:    [f32; 2],
+	/// The picked commit the mounted rows show.
+	picked:  Option<String>,
 }
 
 /// Hides block `id`'s list and drops its rows.
@@ -67,11 +52,12 @@ pub fn reset(app: &mut Tern, id: u64) {
 	let Some((ui, diff)) = split(app, id) else {
 		return;
 	};
-	for s in std::mem::take(&mut diff.history).slots {
-		ui.remove(s.node);
-	}
+	diff.history = History::default();
 	ui.remove_class(diff.n.body, "hist");
-	ui.clear_children(diff.n.hspace);
+	let list = diff.n.hspace;
+	ui.clear_items(list);
+	ui.take_items(list);
+	ui.clear_children(list);
 }
 
 /// Shows block `id`'s list in History mode and rebuilds it when the
@@ -80,8 +66,9 @@ pub fn sync(app: &mut Tern, id: u64) {
 	let Some(n) = nodes(app, id) else {
 		return;
 	};
-	let (on, commits) =
-		open(app, id).map_or((false, None), |o| (o.mode == OpenMode::History, o.history.clone()));
+	let (on, commits, picked) = open(app, id).map_or((false, None, None), |o| {
+		(o.mode == OpenMode::History, o.history.clone(), o.picked.clone())
+	});
 	let Some((ui, diff)) = split(app, id) else {
 		return;
 	};
@@ -97,17 +84,21 @@ pub fn sync(app: &mut Tern, id: u64) {
 		.as_ref()
 		.map_or(Shown::Skeleton, |c| Shown::List(Rc::as_ptr(c) as usize));
 	if h.shown != key {
-		for s in h.slots.drain(..) {
-			ui.remove(s.node);
-		}
 		h.shown = key;
 		h.commits.clone_from(&commits);
+		h.picked.clone_from(&picked);
+		ui.clear_items(n.hspace);
+		ui.take_items(n.hspace);
 		ui.clear_children(n.hspace);
 		if let Some(list) = &commits {
-			ui.style(n.hspace).set(P::Height, list.len() as f32 * ROW_H);
+			let stride = ROW_H * ui.current_zoom(n.hspace);
+			ui.set_uniform_items(n.hspace, list.len(), stride);
+			ui.set_items(n.hspace, Items {
+				mount:   Box::new(move |app: &mut Tern, i| row(app, id, i)),
+				unmount: Box::new(|app: &mut Tern, _, el| app.ui.remove(el)),
+			});
 			ui.scroll_to(n.hscr, 0.0, 0.0, ScrollBehavior::Instant);
 		} else {
-			ui.style(n.hspace).set(P::Height, K::Auto);
 			for i in 0..8_u16 {
 				let r = ui!(ui, n.hspace => <div class="kd-hr sk"><span class="av"/><span class="l"><span ref=a/><span/></span></div>);
 				ui.style(r.a)
@@ -116,84 +107,51 @@ pub fn sync(app: &mut Tern, id: u64) {
 					.set(P::AnimationDelay, Duration::from_millis(u64::from(i) * 60));
 			}
 		}
+	} else if h.picked != picked {
+		h.picked.clone_from(&picked);
+		let Some(list) = &h.commits else {
+			return;
+		};
+		for i in ui.mounted_items(n.hspace) {
+			let (Some(el), Some(c)) = (ui.item_element(n.hspace, i), list.get(i)) else {
+				continue;
+			};
+			if let Some(&button) = ui.children(el).first() {
+				ui.toggle_class(button, "on", picked.as_deref() == Some(c.id.as_str()));
+			}
+		}
 	}
-	fill(app, id);
 }
 
-/// Refills block `id`'s list when its scroller changed size.
+/// Keeps block `id`'s row stride in step with the list's zoom.
 pub fn refit(app: &mut Tern, id: u64) {
 	let Some(diff) = surface(app, id) else {
 		return;
 	};
-	if diff.history.on && app.ui.client_size(diff.n.hscr) != diff.history.size {
-		fill(app, id);
+	let (list, len) = (diff.n.hspace, diff.history.commits.as_ref().map(|c| c.len()));
+	if diff.history.on
+		&& let Some(len) = len
+	{
+		let stride = ROW_H * app.ui.current_zoom(list);
+		app.ui.set_uniform_items(list, len, stride);
 	}
 }
 
-/// Builds the commit rows of block `id`'s list in view, dropping the rest.
-pub fn fill(app: &mut Tern, id: u64) {
-	let _span = tracing::trace_span!("diff_history_fill", id).entered();
-	let Some(diff) = surface(app, id) else {
-		return;
-	};
-	let n = diff.n;
-	let Some(commits) = diff.history.commits.clone() else {
-		return;
-	};
-	let picked = open(app, id).and_then(|o| o.picked.clone());
-	let rect = app.ui.rect(n.hscr);
-	let top = app.ui.node(n.hscr).scroll[1];
-	let size = app.ui.client_size(n.hscr);
-	// Rows are `ROW_H` px at the list's zoom (`--tn-zoom`); offsets are
-	// window px.
-	let row_h = ROW_H * app.ui.current_zoom(n.hscr);
-	let len = commits.len();
-	let first = ((top / row_h).floor() as usize)
-		.saturating_sub(OVERSCAN)
-		.min(len);
-	let last = (((top + rect.h.max(200.0)) / row_h).ceil() as usize + OVERSCAN).min(len);
-	let Some((ui, diff)) = split(app, id) else {
-		return;
-	};
-	diff.history.size = size;
-	let mut keep = Vec::new();
-	for s in std::mem::take(&mut diff.history.slots) {
-		let on = picked.as_deref() == Some(commits[s.idx].id.as_str());
-		if (first..last).contains(&s.idx) && s.on == on {
-			keep.push(s);
-		} else {
-			ui.remove(s.node);
-		}
-	}
-	let now = fmt::now();
-	for idx in first..last {
-		if keep.iter().any(|s| s.idx == idx) {
-			continue;
-		}
-		let c = &commits[idx];
-		let on = picked.as_deref() == Some(c.id.as_str());
-		let node = row(app, id, n.hspace, c, idx, on, now);
-		keep.push(Slot { idx, node, on });
-	}
-	if let Some(diff) = surface_mut(app, id) {
-		diff.history.slots = keep;
-	}
-}
-
-/// Builds the row of commit `c` at index `idx` in block `id`'s list.
-fn row(
-	app: &mut Tern,
-	id: u64,
-	space: NodeId,
-	c: &Commit,
-	idx: usize,
-	on: bool,
-	now: i64,
-) -> NodeId {
-	let commit = c.id.clone();
+/// Builds the (detached) row of commit `idx` in block `id`'s list.
+fn row(app: &mut Tern, id: u64, idx: usize) -> NodeId {
 	let ui = &mut app.ui;
 	let node = ui.create(Tag::Div);
-	ui.append(space, node);
+	ui.add_class(node, "kd-hs");
+	let Some(h) = surface(app, id).map(|d| &d.history) else {
+		return node;
+	};
+	let Some(c) = h.commits.as_ref().and_then(|l| l.get(idx)).cloned() else {
+		return node;
+	};
+	let on = h.picked.as_deref() == Some(c.id.as_str());
+	let now = fmt::now();
+	let commit = c.id.clone();
+	let ui = &mut app.ui;
 	let r = ui!(ui, node =>
 		<button class="kd-hr" class:on={on} title={format!("{}\n{} · {}", c.subject, c.author, fmt::date(c.time))}
 			on:click={move |app: &mut Tern, _| { git::with_repo(app, id, |repo, _| repo.pick_history(&commit)); app.render(); }}>
@@ -205,8 +163,6 @@ fn row(
 			<span class="kd-hr-sha">{short(&c.id).to_owned()}</span>
 		</button>
 	);
-	ui.add_class(node, "kd-hs");
-	ui.style(node).set(P::Top, idx as f32 * ROW_H);
 	avatar::mount(app, r.av, &c.author, &c.email, "sm");
 	node
 }

@@ -100,6 +100,17 @@ pub(super) fn target(doc: &Document, node: NodeId) -> Option<[f32; 2]> {
 		.map(|a| a.to)
 }
 
+/// Moves `node`'s running smooth scroll by `delta` (its start and target),
+/// as its content moved.
+pub(super) fn shift(doc: &mut Document, node: NodeId, delta: [f32; 2]) {
+	for anim in doc.input.smooth.iter_mut().filter(|a| a.node == node) {
+		anim.to = [anim.to[0] + delta[0], anim.to[1] + delta[1]];
+		if let Some((_, from, _)) = &mut anim.run {
+			*from = [from[0] + delta[0], from[1] + delta[1]];
+		}
+	}
+}
+
 /// Stops `node`'s running smooth scroll (if any) where it is.
 pub(super) fn cancel(doc: &mut Document, node: NodeId) {
 	doc.input.smooth.retain(|a| a.node != node);

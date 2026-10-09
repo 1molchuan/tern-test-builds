@@ -15,7 +15,7 @@
 use std::rc::Rc;
 
 use stencil_icons::Icon;
-use stencil_kit::{Menu, MenuItem, RowPool, RowView};
+use stencil_kit::{Menu, MenuItem};
 use stencil_ui::{
 	Component, ElementState, Event, EventKind, Key, NodeId, PointerButton, Tag, Ui, paint,
 };
@@ -24,6 +24,7 @@ use super::{Badges, Copy, Crumb, Request as R, Row, RowKind, STATES};
 use crate::{
 	console,
 	link::{Highlight, Request, SideTab, Tab},
+	rows::Rows,
 	view::{Devtools, Hosts},
 };
 
@@ -33,10 +34,7 @@ const ROW: f32 = 20.0;
 /// Indent per level in CSS px.
 const INDENT: f32 = 14.0;
 
-/// Rows kept mounted beyond each viewport edge.
-const OVERSCAN: usize = 8;
-
-/// What a pooled tree row last showed.
+/// What a mounted tree row last showed.
 pub struct Slot {
 	/// The disclosure triangle.
 	tw:     NodeId,
@@ -48,94 +46,91 @@ pub struct Slot {
 	shown:  Option<(Row, bool, bool)>,
 }
 
-/// Fills pooled rows from the published rows.
-struct Fill<'a> {
-	/// The rows.
-	rows:     &'a [Row],
-	/// The selected node.
-	selected: Option<NodeId>,
-	/// Containers whose outline shows.
-	overlays: &'a [NodeId],
+/// The tree's rows.
+const fn list(dt: &mut Devtools) -> &mut Rows<Slot> {
+	&mut dt.panels.elements.list
 }
 
-impl RowView<Devtools> for Fill<'_> {
-	type Slot = Slot;
+/// Builds a row's children.
+fn create_row(ui: &mut Ui<Devtools>, node: NodeId) -> Slot {
+	ui.add_class(node, "dt-el-row");
+	ui.set_attr(node, "role", "treeitem");
+	let tw = ui.create(Tag::Span);
+	ui.add_class(tw, "dt-el-tw");
+	ui.set_attr(tw, "aria-hidden", "true");
+	ui.append(node, tw);
+	Component::<Devtools>::mount(Icon::ChevR, ui, tw);
+	let line = ui.create(Tag::Span);
+	ui.add_class(line, "dt-el-line");
+	ui.append(node, line);
+	let badges = ui.create(Tag::Span);
+	ui.add_class(badges, "dt-el-badges");
+	ui.append(node, badges);
+	let sel = ui.create(Tag::Span);
+	ui.add_class(sel, "dt-el-sel");
+	ui.set_attr(sel, "aria-hidden", "true");
+	ui.append_text(sel, "== $0");
+	ui.append(node, sel);
+	Slot { tw, line, badges, shown: None }
+}
 
-	fn create(&mut self, ui: &mut Ui<Devtools>, node: NodeId) -> Slot {
-		ui.add_class(node, "dt-el-row");
-		ui.set_attr(node, "role", "treeitem");
-		let tw = ui.create(Tag::Span);
-		ui.add_class(tw, "dt-el-tw");
-		ui.set_attr(tw, "aria-hidden", "true");
-		ui.append(node, tw);
-		Component::<Devtools>::mount(Icon::ChevR, ui, tw);
-		let line = ui.create(Tag::Span);
-		ui.add_class(line, "dt-el-line");
-		ui.append(node, line);
-		let badges = ui.create(Tag::Span);
-		ui.add_class(badges, "dt-el-badges");
-		ui.append(node, badges);
-		let sel = ui.create(Tag::Span);
-		ui.add_class(sel, "dt-el-sel");
-		ui.set_attr(sel, "aria-hidden", "true");
-		ui.append_text(sel, "== $0");
-		ui.append(node, sel);
-		Slot { tw, line, badges, shown: None }
+/// Shows published row `row` in `node`.
+fn fill_row(dt: &mut Devtools, node: NodeId, slot: &mut Slot, row: usize) {
+	let link = Rc::clone(&dt.link);
+	let link = link.borrow();
+	let m = &link.model;
+	let ui = &mut dt.ui;
+	let Some(r) = m.elements.rows.get(row) else {
+		return;
+	};
+	let selected = m.selected == Some(r.node) && r.kind != RowKind::Close;
+	let outlined = m.elements.overlays.contains(&r.node);
+	if slot
+		.shown
+		.as_ref()
+		.is_some_and(|(s, sel, o)| s == r && *sel == selected && *o == outlined)
+	{
+		return;
 	}
-
-	fn fill(&mut self, ui: &mut Ui<Devtools>, node: NodeId, slot: &mut Slot, row: usize) {
-		let Some(r) = self.rows.get(row) else {
-			return;
-		};
-		let selected = self.selected == Some(r.node) && r.kind != RowKind::Close;
-		let outlined = self.overlays.contains(&r.node);
-		if slot
-			.shown
-			.as_ref()
-			.is_some_and(|(s, sel, o)| s == r && *sel == selected && *o == outlined)
-		{
-			return;
-		}
-		ui.style(node)
-			.set(stencil_ui::css::Property::PaddingLeft, 6.0 + f32::from(r.depth) * INDENT);
-		ui.set_attr(node, "aria-level", u32::from(r.depth) + 1);
-		ui.set_attr(node, "aria-selected", if selected { "true" } else { "false" });
-		if r.has_children && r.kind == RowKind::Open {
-			ui.set_attr(node, "aria-expanded", if r.open { "true" } else { "false" });
-		} else {
-			ui.remove_attr(node, "aria-expanded");
-		}
-		ui.toggle_class(node, "sel", selected);
-		ui.toggle_class(node, "dim", r.hidden);
-		ui.toggle_class(node, "close", r.kind == RowKind::Close);
-		ui.toggle_class(slot.tw, "on", r.kind == RowKind::Open && r.has_children);
-		ui.toggle_class(slot.tw, "open", r.open);
-		if selected {
-			ui.set_attr(node, "id", "dt-el-cur");
-		} else {
-			ui.remove_attr(node, "id");
-		}
-		ui.clear_children(slot.line);
-		markup(ui, slot.line, r);
-		ui.clear_children(slot.badges);
-		if r.kind == RowKind::Open {
-			for (badge, label) in Badges::ALL {
-				if r.badges.contains(*badge) {
-					let b = ui.create(Tag::Span);
-					ui.add_class(b, "dt-badge");
-					ui.set_attr(b, "data-badge", *label);
-					let toggles = matches!(*label, "flex" | "grid");
-					if toggles {
-						ui.toggle_class(b, "on", outlined);
-						ui.set_attr(b, "title", format!("Toggle the {label} overlay"));
-					}
-					ui.append_text(b, label);
-					ui.append(slot.badges, b);
+	ui.style(node)
+		.set(stencil_ui::css::Property::PaddingLeft, 6.0 + f32::from(r.depth) * INDENT);
+	ui.set_attr(node, "aria-level", u32::from(r.depth) + 1);
+	ui.set_attr(node, "aria-selected", if selected { "true" } else { "false" });
+	if r.has_children && r.kind == RowKind::Open {
+		ui.set_attr(node, "aria-expanded", if r.open { "true" } else { "false" });
+	} else {
+		ui.remove_attr(node, "aria-expanded");
+	}
+	ui.toggle_class(node, "sel", selected);
+	ui.toggle_class(node, "dim", r.hidden);
+	ui.toggle_class(node, "close", r.kind == RowKind::Close);
+	ui.toggle_class(slot.tw, "on", r.kind == RowKind::Open && r.has_children);
+	ui.toggle_class(slot.tw, "open", r.open);
+	if selected {
+		ui.set_attr(node, "id", "dt-el-cur");
+	} else {
+		ui.remove_attr(node, "id");
+	}
+	ui.clear_children(slot.line);
+	markup(ui, slot.line, r);
+	ui.clear_children(slot.badges);
+	if r.kind == RowKind::Open {
+		for (badge, label) in Badges::ALL {
+			if r.badges.contains(*badge) {
+				let b = ui.create(Tag::Span);
+				ui.add_class(b, "dt-badge");
+				ui.set_attr(b, "data-badge", *label);
+				let toggles = matches!(*label, "flex" | "grid");
+				if toggles {
+					ui.toggle_class(b, "on", outlined);
+					ui.set_attr(b, "title", format!("Toggle the {label} overlay"));
 				}
+				ui.append_text(b, label);
+				ui.append(slot.badges, b);
 			}
 		}
-		slot.shown = Some((r.clone(), selected, outlined));
 	}
+	slot.shown = Some((r.clone(), selected, outlined));
 }
 
 /// Appends a span with `class` and `text` to `parent`.
@@ -238,7 +233,7 @@ pub struct Panel {
 	/// The tree scroller (`role=tree`).
 	tree:       NodeId,
 	/// Its rows.
-	pool:       RowPool<Slot>,
+	list:       Rows<Slot>,
 	/// The breadcrumbs strip.
 	crumbs:     NodeId,
 	/// The search bar.
@@ -276,14 +271,13 @@ impl Panel {
 		ui.set_attr(tree, "aria-label", "DOM tree");
 		ui.set_attr(tree, "aria-activedescendant", "dt-el-cur");
 		ui.append(root, tree);
-		let pool = RowPool::new(ui, tree, ROW, OVERSCAN);
+		let list = Rows::mount(ui, tree, ROW, list, create_row, fill_row);
 		let find = mount_find(ui, root);
 		let crumbs = ui.create(Tag::Nav);
 		ui.add_class(crumbs, "dt-el-crumbs");
 		ui.set_attr(crumbs, "aria-label", "Ancestors");
 		ui.append(root, crumbs);
 
-		ui.on(tree, EventKind::Scroll, |dt: &mut Devtools, _| sync(dt, false));
 		ui.on(tree, EventKind::Click, tree_click);
 		ui.on(tree, EventKind::DblClick, tree_dblclick);
 		ui.on(tree, EventKind::PointerDown, tree_press);
@@ -308,7 +302,7 @@ impl Panel {
 		Self {
 			root,
 			tree,
-			pool,
+			list,
 			crumbs,
 			find,
 			layout,
@@ -425,16 +419,6 @@ fn close_find(dt: &mut Devtools) {
 	dt.ui.focus(tree);
 }
 
-/// Refills the pooled rows from the model (`all`: content changed).
-fn sync(dt: &mut Devtools, all: bool) {
-	let link = Rc::clone(&dt.link);
-	let link = link.borrow();
-	let m = &link.model;
-	let mut fill =
-		Fill { rows: &m.elements.rows, selected: m.selected, overlays: &m.elements.overlays };
-	dt.panels.elements.pool.sync(&mut dt.ui, &mut fill, all);
-}
-
 /// Renders the tree, the breadcrumbs, the search count and reveals the
 /// selection when asked.
 fn render_tree(dt: &mut Devtools) {
@@ -449,14 +433,14 @@ fn render_tree(dt: &mut Devtools) {
 		(e.rows.len(), e.reveal, target, e.crumbs.clone(), e.search.clone())
 	};
 	let panel = &mut dt.panels.elements;
-	panel.pool.set_len(&mut dt.ui, len);
+	panel.list.set_len(&mut dt.ui, len);
 	if panel.reveal != reveal {
 		panel.reveal = reveal;
 		if let Some(row) = target {
-			panel.pool.scroll_to(&mut dt.ui, row, false);
+			panel.list.reveal(&mut dt.ui, row, false);
 		}
 	}
-	sync(dt, true);
+	Rows::refill(dt, list, fill_row);
 	let count = dt.panels.elements.find.count;
 	let text = match (search.query.is_empty(), search.count, search.current) {
 		(true, ..) => String::new(),
@@ -522,7 +506,7 @@ fn row(dt: &Devtools, i: usize) -> Option<Row> {
 
 /// The row under event target `target`.
 fn row_at(dt: &Devtools, target: NodeId) -> Option<(usize, Row)> {
-	let i = dt.panels.elements.pool.row_at(&dt.ui, target)?;
+	let i = dt.panels.elements.list.row_at(&dt.ui, target)?;
 	Some((i, row(dt, i)?))
 }
 
@@ -660,7 +644,8 @@ fn tree_key(dt: &mut Devtools, ev: &mut Event) {
 		(m.elements.rows.clone(), m.selected)
 	};
 	let cursor = selected.and_then(|s| rows.iter().position(|r| r.node == s && navigable(r)));
-	let page = dt.panels.elements.pool.visible().len().max(2) - 1;
+	let panel = &dt.panels.elements;
+	let page = panel.list.page(&dt.ui, panel.tree).max(2) - 1;
 	let step = |from: usize, by: isize| -> Option<usize> {
 		let mut at = from;
 		let mut left = by.unsigned_abs();
@@ -754,7 +739,7 @@ fn send_on(dt: &mut Devtools, r: Option<&Row>, make: impl FnOnce(NodeId) -> R) {
 
 /// The span of row `i` showing `field`, while the row is mounted.
 fn part_span(dt: &Devtools, i: usize, field: &Field) -> Option<NodeId> {
-	let slot = dt.panels.elements.pool.node(i)?;
+	let slot = dt.panels.elements.list.node(&dt.ui, i)?;
 	let line = dt.ui.children(slot).get(1).copied()?;
 	let want = match field {
 		Field::Value(n) => ("value", Some(n.as_str())),
@@ -787,8 +772,8 @@ fn edit(dt: &mut Devtools, i: usize, field: Field) {
 	};
 	let panel = &dt.panels.elements;
 	let anchor = part_span(dt, i, &field);
-	let spacer = panel.pool.spacer();
-	let origin = paint::client_rect(&dt.ui, spacer);
+	let rows = panel.list.el;
+	let origin = paint::client_rect(&dt.ui, rows);
 	let (left, width) = anchor.map_or((24.0, 160.0), |a| {
 		let r = paint::client_rect(&dt.ui, a);
 		let left = if field == Field::Add { r.x + r.w } else { r.x };
@@ -807,10 +792,9 @@ fn edit(dt: &mut Devtools, i: usize, field: Field) {
 	if field == Field::Add {
 		ui.set_attr(input, "placeholder", "name=\"value\"");
 	}
-	#[expect(clippy::cast_precision_loss, reason = "row indices stay far below 2^24")]
-	let top = i as f32 * ROW;
+	let top = ui.item_top(rows, i);
 	ui.set_style(input, format!("top:{top}px;left:{left}px;min-width:{width}px"));
-	ui.append(spacer, input);
+	ui.append(rows, input);
 	ui.set_input_value(input, &value);
 	ui.focus(input);
 	ui.on(input, EventKind::KeyDown, |dt: &mut Devtools, ev| {

@@ -1,11 +1,9 @@
 //! Grid geometry, pure math: where columns sit ([`Columns`]: shown order,
 //! frozen leading columns, x edges, the scrolled column window and hits)
-//! and how rows map to scroll offsets ([`Rows`]: virtual pixels past
-//! [`MAX_SPACER`]).
+//! and how rows map to scroll offsets ([`Rows`]: the engine's virtual
+//! container mapping, scaled past [`stencil_ui::MAX_EXTENT`]).
 
 use std::ops::Range;
-
-use super::super::MAX_SPACER;
 
 /// Narrowest column a drag or the app can set, in CSS px.
 pub const MIN_WIDTH: f32 = 24.0;
@@ -194,15 +192,17 @@ impl Columns {
 	}
 }
 
-/// Vertical layout: `count` rows `stride` px apart under a `head` px
-/// header, scaled to virtual pixels past [`MAX_SPACER`].
+/// Vertical layout: `count` rows `stride` px apart in the rows' virtual
+/// container, which starts `head` px down the scroll content (under the
+/// sticky header), seen through a `view` px tall scrollport.
 ///
-/// The scroll content is the header plus a spacer `min(count × stride,
-/// MAX_SPACER)` tall. With `view` px of rows visible (client height less
-/// the header), scroll offsets `0..spacer − view` map linearly onto the
-/// virtual offsets `0..count × stride − view`, so the last row ends
-/// exactly at the bottom at the end of the range. Row `r` shows at
-/// viewport y `head + r × stride − virt`.
+/// It mirrors how the engine places a uniform virtual container
+/// (`stencil_ui::items`): past `cap` px of rows (the engine's
+/// [`stencil_ui::MAX_EXTENT`] in the grid's px) the rows map onto a `cap`
+/// px scroll range. Scrolled `real` px past the rows' start, the
+/// scrollport's top shows row px `real × scale` and the rows in view lie
+/// end to end from there, so the last row ends at the bottom at the end
+/// of the range. Below the cap, `scale` is 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rows {
 	/// Row count.
@@ -211,75 +211,89 @@ pub struct Rows {
 	pub stride: f32,
 	/// Header height in CSS px (sticky, above the rows).
 	pub head:   f32,
+	/// Scrollport height in CSS px (header included).
+	pub view:   f32,
+	/// Row px per scrolled px.
+	scale:      f64,
 }
 
 impl Rows {
-	/// The rows' full virtual height in px.
-	pub fn total(&self) -> f64 {
-		float(self.count) * f64::from(self.stride)
-	}
-
-	/// The spacer's height in px (the scrollable rows' part).
-	pub fn spacer(&self) -> f32 {
-		px(self.total().min(f64::from(MAX_SPACER)))
-	}
-
-	/// Virtual px per scrolled px with `view` px of rows visible.
-	pub fn scale(&self, view: f32) -> f64 {
-		let (total, spacer, view) = (self.total(), f64::from(self.spacer()), f64::from(view));
-		if total <= spacer || spacer <= view {
-			1.0
+	/// The layout of `count` rows `stride` px apart under a `head` px
+	/// header in a `view` px scrollport, mapped past `cap` px.
+	pub fn new(count: usize, stride: f32, head: f32, view: f32, cap: f32) -> Self {
+		let total = float(count) * f64::from(stride);
+		let (cap, v) = (f64::from(cap), f64::from(view));
+		let scale = if total > cap && cap > v {
+			(total - v) / (cap - v)
 		} else {
-			(total - view) / (spacer - view)
-		}
+			1.0
+		};
+		Self { count, stride, head, view, scale }
 	}
 
-	/// The virtual offset of scroll offset `offset`.
-	pub fn virt(&self, offset: f32, view: f32) -> f64 {
-		f64::from(offset) * self.scale(view)
+	/// Row px per scrolled px (1 unless the rows pass the cap).
+	pub const fn scale(&self) -> f64 {
+		self.scale
 	}
 
-	/// Rows intersecting the view at `offset`.
-	pub fn visible(&self, offset: f32, view: f32) -> Range<usize> {
-		let virt = self.virt(offset, view);
+	/// The row px at the scrollport's top at scroll offset `offset`
+	/// (negative while the header's part of the content shows).
+	pub fn virt(&self, offset: f32) -> f64 {
+		let real = f64::from(offset - self.head);
+		real.max(0.0).mul_add(self.scale, real.min(0.0))
+	}
+
+	/// Rows intersecting the part of the scrollport under the header at
+	/// `offset`.
+	pub fn visible(&self, offset: f32) -> Range<usize> {
+		let virt = self.virt(offset);
 		let stride = f64::from(self.stride);
-		let first = index(virt / stride).min(self.count);
-		let end = index(((virt + f64::from(view)) / stride).ceil()).clamp(first, self.count);
+		let first = index(((virt + f64::from(self.head)) / stride).max(0.0)).min(self.count);
+		let end =
+			index(((virt + f64::from(self.view)) / stride).ceil().max(0.0)).clamp(first, self.count);
 		first..end
 	}
 
-	/// The row at viewport y `local` (from the grid's top; under the
-	/// header), clamped to the rows.
-	pub fn at(&self, local: f32, offset: f32, view: f32) -> Option<usize> {
+	/// The row at scrollport y `local` (from the grid's top), clamped to
+	/// the rows.
+	pub fn at(&self, local: f32, offset: f32) -> Option<usize> {
 		if self.count == 0 {
 			return None;
 		}
-		let virt = self.virt(offset, view) + f64::from(local - self.head);
-		Some(index((virt / f64::from(self.stride)).max(0.0)).min(self.count - 1))
+		let y = self.virt(offset) + f64::from(local);
+		Some(index((y / f64::from(self.stride)).max(0.0)).min(self.count - 1))
 	}
 
-	/// Whole rows per page (PgUp/PgDn) in `view` px.
-	pub fn page(&self, view: f32) -> usize {
-		index(f64::from(view) / f64::from(self.stride)).max(1)
+	/// Scrollport y of `row`'s top at `offset`.
+	pub fn y(&self, row: usize, offset: f32) -> f32 {
+		px(float(row).mul_add(f64::from(self.stride), -self.virt(offset)))
 	}
 
-	/// The scroll offset showing `row` whole (as little a move as possible
-	/// from `offset`, or centered), with `view` px of rows visible.
-	pub fn reveal(&self, row: usize, offset: f32, view: f32, center: bool) -> f32 {
-		let scale = self.scale(view);
-		let (stride, v) = (f64::from(self.stride), f64::from(view));
-		let current = f64::from(offset) * scale;
+	/// Whole rows per page (PgUp/PgDn) under the header.
+	pub fn page(&self) -> usize {
+		index(f64::from(self.view - self.head) / f64::from(self.stride)).max(1)
+	}
+
+	/// The scroll offset showing `row` whole under the header (as little a
+	/// move as possible from `offset`, or centered).
+	pub fn reveal(&self, row: usize, offset: f32, center: bool) -> f32 {
+		let (stride, head, view) =
+			(f64::from(self.stride), f64::from(self.head), f64::from(self.view));
 		let top = float(row) * stride;
+		let y = top - self.virt(offset);
 		let target = if center {
-			stride.mul_add(0.5, top) - v / 2.0
-		} else if top < current {
-			top
-		} else if top + stride > current + v {
-			top + stride - v
+			head + (view - head - stride) / 2.0
+		} else if y < head {
+			head
+		} else if y + stride > view {
+			view - stride
 		} else {
 			return offset;
 		};
-		px((target / scale).max(0.0))
+		// The row px the scrollport's top must show, back to scrolled px.
+		let at = top - target;
+		let real = if at > 0.0 { at / self.scale } else { at };
+		px((head + real).max(0.0))
 	}
 }
 
@@ -342,34 +356,36 @@ mod tests {
 	}
 
 	#[test]
-	fn rows_map_linearly_onto_virtual_pixels_past_the_spacer_limit() {
-		let rows = Rows { count: 1_000_000, stride: 24.0, head: 30.0 };
-		let view = 600.0;
-		assert_eq!(rows.spacer(), MAX_SPACER);
-		let max = rows.spacer() - view;
+	fn rows_map_linearly_onto_the_capped_scroll_range() {
+		let (head, view, cap) = (30.0, 600.0, 16_777_216.0);
+		let rows = Rows::new(1_000_000, 24.0, head, view, cap);
+		assert!(rows.scale() > 1.0);
 		// The end of the scroll range shows the last row at the bottom.
-		let vis = rows.visible(max, view);
+		let max = head + cap - view;
+		let vis = rows.visible(max);
 		assert_eq!(vis.end, 1_000_000);
-		assert_eq!(vis.len(), 25);
-		assert_eq!(rows.at(30.0 + view - 1.0, max, view), Some(999_999));
-		assert_eq!(rows.at(30.0, 0.0, view), Some(0));
-		// Revealing a deep row lands it inside the visible range.
-		let off = rows.reveal(654_321, 0.0, view, false);
-		assert!(rows.visible(off, view).contains(&654_321));
-		let mid = rows.reveal(654_321, 0.0, view, true);
-		let v = rows.visible(mid, view);
+		assert_eq!(vis.len(), 24);
+		assert_eq!(rows.at(view - 1.0, max), Some(999_999));
+		assert!((rows.y(999_999, max) - (view - 24.0)).abs() < 0.01);
+		assert_eq!(rows.at(head, 0.0), Some(0));
+		// Revealing a deep row lands it whole under the header.
+		let off = rows.reveal(654_321, 0.0, false);
+		let y = rows.y(654_321, off);
+		assert!(y >= head - 0.5 && y + 24.0 <= view + 0.5, "at {y}");
+		let mid = rows.reveal(654_321, 0.0, true);
+		let v = rows.visible(mid);
 		assert!(v.start + 10 <= 654_321 && 654_321 + 10 <= v.end, "{v:?}");
 	}
 
 	#[test]
 	fn small_tables_scroll_one_to_one() {
-		let rows = Rows { count: 100, stride: 26.0, head: 30.0 };
-		assert_eq!(rows.scale(300.0), 1.0);
-		assert_eq!(rows.visible(52.0, 300.0), 2..14);
-		assert_eq!(rows.at(31.0, 52.0, 300.0), Some(2));
-		assert_eq!(rows.reveal(1, 52.0, 300.0, false), 26.0);
-		assert_eq!(rows.reveal(20, 52.0, 300.0, false), 246.0);
-		assert_eq!(rows.reveal(5, 52.0, 300.0, false), 52.0);
-		assert_eq!(rows.page(300.0), 11);
+		let rows = Rows::new(100, 26.0, 30.0, 300.0, 16_777_216.0);
+		assert_eq!(rows.scale(), 1.0);
+		assert_eq!(rows.visible(52.0), 2..13);
+		assert_eq!(rows.at(31.0, 52.0), Some(2));
+		assert_eq!(rows.reveal(1, 52.0, false), 26.0);
+		assert_eq!(rows.reveal(20, 52.0, false), 276.0);
+		assert_eq!(rows.reveal(5, 52.0, false), 52.0);
+		assert_eq!(rows.page(), 10);
 	}
 }

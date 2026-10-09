@@ -299,6 +299,18 @@ pub struct NodePaint {
 	ink:               Cell<Option<(u64, gfx::Rect)>>,
 }
 
+impl NodePaint {
+	/// Drops the caches of a node `content-visibility` skips (its shaped
+	/// and baked text, native payloads): it paints nothing until revealed,
+	/// rebuilt then.
+	pub(crate) fn shed(&mut self) {
+		self.native = RefCell::default();
+		self.inline = RefCell::default();
+		self.flow.set(None);
+		self.ink.set(None);
+	}
+}
+
 /// How a transformed layer was rasterized at the last build (for the
 /// scale / translation settling in `Emitter::raster`).
 #[derive(Clone, Copy, Debug)]

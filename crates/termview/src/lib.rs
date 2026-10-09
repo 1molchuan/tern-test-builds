@@ -111,11 +111,17 @@
 //! what it was showing. A focused surface editor's caret
 //! takes the IME field ([`Grid::set_caret`]); keys go to the program as
 //! always, and a plain Return in the dock's editor (sending, in a chat)
-//! tail-locks the view again. The scrollbar's track ends above the dock, or
-//! runs on beside a dock floating clear of the pane's right edge
-//! ([`Grid::set_bar_end`]); the blocks may run on under it, behind the
-//! rows floating over its floor, and fade out above that floor
-//! ([`Grid::set_underlap`], [`Grid::set_floor`]).
+//! tail-locks the view again. The scrollbar's track ends above a dock flush
+//! across the pane, or runs on beside one floating clear of its edges
+//! ([`Grid::set_docking`]); the blocks may run on under the dock, behind the
+//! rows floating over its floor, and fade out at that floor, or under all
+//! of a floating dock ([`Grid::set_underlap`], [`Grid::set_floor`]). As
+//! Apple's soft scroll edge effect does, what runs on under the dock (the
+//! view scrolled back from the end) sinks into the background and blurs,
+//! deeper and deeper toward the floor ([`Docked::edge`]: the blocks' own
+//! mask and filter, so nothing paints over the background), following
+//! rows coming or going over [`RISE_MS`]. At the end nothing runs on under
+//! the dock, and it shows on nothing.
 //!
 //! A shell prompt's bar ([`stencil_term::PromptBar`]) is a gap of one row's
 //! height the layout inserts above the prompt's first row (no grid row, no
@@ -206,6 +212,18 @@ const WHEEL_MAX: i32 = 24;
 const FAST_WHEEL: f32 = 5.0;
 /// How long a glide to a mark takes (ms).
 const GLIDE_MS: f64 = 420.0;
+/// How long the scroll edge takes to follow rows coming or going over the
+/// dock's floor (ms, [`Rise`]).
+const RISE_MS: f64 = 320.0;
+/// How much of the content under the dock stays at its first floating row
+/// (the scroll edge's mask, [`Docked::edge`]).
+const SINK_ROW: f32 = 0.48;
+/// How much stays at a floating dock's floor, fading out past it.
+const SINK_FLOOR: f32 = 0.18;
+/// The scroll edge's blur at its deepest (CSS px).
+const EDGE_BLUR: f32 = 8.0;
+/// The share of that blur at the first floating row.
+const BLUR_ROW: f32 = 0.45;
 /// Room a mark glided to keeps above it at the viewport's top (px).
 const MARK_LEAD: f64 = 12.0;
 /// How far down the viewport a mark may start and still be the one being
@@ -642,9 +660,8 @@ pub struct Grid {
 	floor:         Option<NodeId>,
 	/// The dock the dock's styles were last set for ([`Grid::dock_styles`]).
 	docked:        Option<Docked>,
-	/// Where the scrollbar's track ends while a dock shows
-	/// ([`Grid::set_bar_end`]).
-	bar_end:       BarEnd,
+	/// How the dock sits in the pane ([`Grid::set_docking`]).
+	docking:       Docking,
 	/// Where the viewport's top is held inside the block it falls in, which
 	/// places the viewport from layout to layout: the reading position,
 	/// taken by the user's scrolling ([`Grid::place`]) or [`Grid::commit`],
@@ -680,6 +697,8 @@ pub struct Grid {
 	reading:       Option<usize>,
 	/// A glide to a mark under way.
 	glide:         Option<Glide>,
+	/// The floating rows as the scroll edge draws them.
+	rise:          Rise,
 	/// The shown kitty graphics frames on the GPU.
 	uploads:       images::Uploads,
 	/// Document time the next animated image frame is due (0: none).
@@ -781,26 +800,141 @@ struct Touch {
 #[derive(Clone, Copy, PartialEq)]
 struct Docked {
 	/// Its height (px).
-	h:     f32,
+	h:       f32,
 	/// How far the blocks run on under its top edge (px).
-	under: f32,
+	under:   f32,
 	/// The band above the blocks' end they fade out across (px).
-	fade:  f32,
-	/// Where the scrollbar's track ends.
-	bar:   BarEnd,
+	fade:    f32,
+	/// Its floor's top below its top edge (px; `under` without a floor).
+	floor:   f32,
+	/// How it sits in the pane.
+	docking: Docking,
 }
 
-/// Where the scrollbar's track ends while the pane shows a dock
-/// ([`Grid::set_bar_end`]).
+impl Docked {
+	/// Whether the blocks lie differently under `other` (by half a px or
+	/// more).
+	fn moved(self, other: Self) -> bool {
+		(self.h - other.h).abs() >= 0.5
+			|| (self.under - other.under).abs() >= 0.5
+			|| (self.floor - other.floor).abs() >= 0.5
+	}
+
+	/// How tall the rows floating over the floor are, past the fade the
+	/// dock's top keeps clear (0: none float).
+	fn rows(self) -> f32 {
+		if self.floor - self.fade >= 0.5 {
+			self.floor - self.fade
+		} else {
+			0.0
+		}
+	}
+
+	/// The scroll edge on the blocks running on under the dock, with the
+	/// rows floating over its floor `rows` px tall (as they ease, [`Rise`]):
+	/// a mask (`mask-image`) sinking them into the background from the
+	/// dock's top, [`SINK_ROW`] left at the first row, none at a flush
+	/// dock's floor or [`SINK_FLOOR`] at a floating one's, fading out past
+	/// it; and a blur (`filter`) from nothing at the dock's top to
+	/// [`BLUR_ROW`] at the first row and whole at the floor. Without
+	/// floating rows they only fade across the dock's clear top, the blur
+	/// starting at the floor. Both draw on the blocks themselves, so they
+	/// show on what runs on under the dock and on nothing else; empty
+	/// without an underlap.
+	fn edge(self, rows: f32) -> (String, String) {
+		if self.fade <= 0.0 {
+			return (String::new(), String::new());
+		}
+		// Stops by how far above the blocks' end they lie.
+		let at = |up: f32| {
+			if up > 0.0 {
+				format!("calc(100% - {up}px)")
+			} else {
+				String::from("100%")
+			}
+		};
+		let floor = self.under - self.floor;
+		let row = floor + rows;
+		let top = row + self.fade;
+		let sunk = if self.docking == Docking::Floating {
+			SINK_FLOOR
+		} else {
+			0.0
+		};
+		// How far the rows have risen, from none to a full row's fade.
+		let risen = (rows / self.fade).min(1.0);
+		let kept = (SINK_ROW - sunk).mul_add(risen, sunk) * 100.0;
+		let mask = format!(
+			"linear-gradient(180deg,#000 {},rgb(0 0 0/{kept}%) {},rgb(0 0 0/{}%) {},transparent)",
+			at(top),
+			at(row),
+			sunk * 100.0,
+			at(floor),
+		);
+		let mix = |idle: f32, rows: f32| (rows - idle).mul_add(risen, idle);
+		let start = mix(floor, top);
+		let filter = if start > 0.0 {
+			format!(
+				"variable-blur({EDGE_BLUR}px,linear-gradient(180deg,transparent {},rgb(0 0 0/{}%) \
+				 {},#000 {}))",
+				at(start),
+				BLUR_ROW * 100.0,
+				at(mix(floor - self.fade, row)),
+				at(mix(2.0f32.mul_add(-self.fade, floor), floor)),
+			)
+		} else {
+			String::new()
+		};
+		(mask, filter)
+	}
+}
+
+/// The rows floating over the dock's floor as the scroll edge draws them
+/// ([`Docked::edge`]): easing over [`RISE_MS`] to their new height when
+/// rows come or go, so the edge rises and settles with them.
+#[derive(Clone, Copy, Debug, Default)]
+struct Rise {
+	/// The height it eases from (px).
+	from:  f32,
+	/// The height it eases to (px).
+	to:    f32,
+	/// Document time the ease began.
+	start: f64,
+	/// The ease is under way ([`Grid::step_edge`]).
+	live:  bool,
+}
+
+impl Rise {
+	/// Heads for `to` px from where it is at `now`, or jumps there with
+	/// `at_once`.
+	fn toward(&mut self, to: f32, now: f64, at_once: bool) {
+		if (to - self.to).abs() < 0.5 {
+			return;
+		}
+		let from = if at_once { to } else { self.at(now) };
+		*self = Self { from, to, start: now, live: !at_once };
+	}
+
+	/// Its height at `now` (px).
+	fn at(self, now: f64) -> f32 {
+		#[expect(clippy::cast_possible_truncation, reason = "a progress in 0..1")]
+		let t = ((now - self.start) / RISE_MS).clamp(0.0, 1.0) as f32;
+		(self.to - self.from).mul_add(stencil_kit::motion::OUT.evaluate(t), self.from)
+	}
+}
+
+/// How the live surface's dock sits in the pane ([`Grid::set_docking`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum BarEnd {
-	/// At the dock's top edge: the track spans the viewport (a dock flush
-	/// across the pane).
+pub enum Docking {
+	/// Flush across the pane: the scrollbar's track ends at its top, and
+	/// underlapping blocks end at its floor ([`Grid::set_underlap`]).
 	#[default]
-	Dock,
-	/// At the pane's bottom, beside the dock (a dock floating clear of the
-	/// pane's right edge, like a chat's composer card).
-	Pane,
+	Flush,
+	/// Floating clear of the pane's edges, like a chat's composer card:
+	/// the track runs on beside it to the pane's bottom, and underlapping
+	/// blocks run on under all of it, its floor too, passing beside and
+	/// behind it rather than ending at a line across the pane.
+	Floating,
 }
 
 /// Where [`Grid::reveal`] puts its target.
@@ -1195,27 +1329,29 @@ impl Grid {
 
 	/// Lets the surface blocks run on under the dock down to its floor
 	/// ([`Grid::set_floor`]; without one, `fade` px under its top edge),
-	/// fading out across the `fade` px above their end (a chat: messages
-	/// slide behind the rows floating over the composer and fade out at
-	/// it), or ends them at the dock's top edge with `None`. The viewport
-	/// (tail lock, reveals) still ends above the dock. Applies from the
-	/// next [`Grid::draw`].
+	/// or under all of a floating one ([`Docking::Floating`]), fading out
+	/// across the `fade` px above their end (a chat: messages slide behind
+	/// the rows floating over the composer), or ends them at the dock's top
+	/// edge with `None`. The viewport (tail lock, reveals) still ends above
+	/// the dock. Applies from the next [`Grid::draw`].
 	pub const fn set_underlap(&mut self, fade: Option<f32>) {
 		self.underlap = fade;
 	}
 
-	/// Sets the dock element whose top underlapping blocks end at (a
-	/// chat's composer; [`Grid::set_underlap`]): what the dock shows above
-	/// it floats over the blocks. Applies from the next [`Grid::draw`].
+	/// Sets the dock element whose top underlapping blocks end at under a
+	/// flush dock (a chat's composer; [`Grid::set_underlap`]): what the dock
+	/// shows above it floats over the blocks, which sink into the
+	/// background and blur behind it, deepest from its top down. Applies
+	/// from the next [`Grid::draw`].
 	pub const fn set_floor(&mut self, floor: Option<NodeId>) {
 		self.floor = floor;
 	}
 
-	/// Ends the scrollbar's track at the dock's top or runs it on to the
-	/// pane's bottom beside the dock ([`BarEnd`]). Applies from the next
-	/// [`Grid::draw`].
-	pub const fn set_bar_end(&mut self, end: BarEnd) {
-		self.bar_end = end;
+	/// Sets how the dock sits in the pane ([`Docking`]): where the
+	/// scrollbar's track ends and how far underlapping blocks run on under
+	/// it. Applies from the next [`Grid::draw`].
+	pub const fn set_docking(&mut self, docking: Docking) {
+		self.docking = docking;
 	}
 
 	/// The part of surface `key`'s block drawn in the pane (the viewport and
@@ -1541,10 +1677,9 @@ impl Grid {
 		let Some((cols, rows)) = grid_size(w - self.aside, h, m, self.options.padding) else {
 			return false;
 		};
-		let redocked = self.docked.is_some_and(|d| {
-			let dock = ui.box_size(self.dock)[1];
-			(dock - d.h).abs() >= 0.5 || (self.underlap_in(ui, dock).0 - d.under).abs() >= 0.5
-		});
+		let redocked = self
+			.docked
+			.is_some_and(|d| d.moved(self.docked_for(ui, ui.box_size(self.dock)[1])));
 		// The content ends above the dock on the element's bottom edge, and
 		// the scrollbar's track spans the element: both follow every px.
 		let grown = (h - self.box_h).abs() >= 0.5;
@@ -1964,8 +2099,7 @@ impl Grid {
 		};
 		// What ends above the dock takes its height itself: a custom property
 		// on `.tv` would restyle every surface block whenever the dock grows.
-		let (under, fade) = self.underlap_in(ui, dock);
-		let docked = Docked { h: dock, under, fade, bar: self.bar_end };
+		let docked = self.docked_for(ui, dock);
 		if self.docked != Some(docked) {
 			self.dock_styles(ui, docked);
 			self.docked = Some(docked);
@@ -2105,40 +2239,40 @@ impl Grid {
 		self.spot = self.hold(ui);
 	}
 
-	/// How far the blocks run on under a dock `dock` px tall and the band
-	/// above their end they fade out across (px): to the floor's top
-	/// ([`Grid::set_floor`]), else the underlap's own band under the dock's
-	/// top edge; none without an underlap or a dock.
-	fn underlap_in<A: 'static>(&self, ui: &Ui<A>, dock: f32) -> (f32, f32) {
+	/// How the blocks lie under a dock `dock` px tall: under all of a
+	/// floating one, else down to its floor's top ([`Grid::set_floor`]), else
+	/// the underlap's own band under its top edge, fading out across that
+	/// band above their end; none without an underlap or a dock.
+	fn docked_for<A: 'static>(&self, ui: &Ui<A>, dock: f32) -> Docked {
+		let docking = self.docking;
 		let Some(fade) = self.underlap.filter(|_| dock > 0.0) else {
-			return (0.0, 0.0);
+			return Docked { h: dock, under: 0.0, fade: 0.0, floor: 0.0, docking };
 		};
-		let under = self
+		let floor = self
 			.floor
 			.filter(|&f| ui.contains(f) && ui.node(f).layout.has_box)
-			.map_or(fade, |f| ui.offset_in(f, self.dock)[1])
-			.clamp(0.0, dock);
-		(under, fade.min(under))
+			.map(|f| ui.offset_in(f, self.dock)[1].clamp(0.0, dock));
+		let under = match docking {
+			Docking::Floating => dock,
+			Docking::Flush => floor.unwrap_or(fade),
+		};
+		Docked { h: dock, under, fade: fade.min(under), floor: floor.unwrap_or(under), docking }
 	}
 
-	/// Ends the blocks `docked.under` px under the dock's top edge (fading
-	/// out across the `docked.fade` px above), the scrollbar's track and the
-	/// back pill for dock `docked`.
-	fn dock_styles<A: 'static>(&self, ui: &mut Ui<A>, docked: Docked) {
-		let Docked { h: dock, under, fade, bar: end } = docked;
+	/// Ends the blocks `docked.under` px under the dock's top edge, draws
+	/// the scroll edge on them (its rows easing to their new height, at once
+	/// for a first dock or under Reduce Motion), and places the scrollbar's
+	/// track and the back pill for dock `docked`.
+	fn dock_styles<A: 'static>(&mut self, ui: &mut Ui<A>, docked: Docked) {
+		let Docked { h: dock, under, docking, .. } = docked;
 		let bottom = format!("calc({}px + var(--tv-py, 0px))", dock - under);
 		ui.style(self.blocks_el).text(P::Bottom, &bottom);
-		if self.docked.is_none_or(|was| (was.fade - fade).abs() >= 0.5) {
-			let mask = if fade > 0.0 {
-				format!("linear-gradient(180deg,#000 calc(100% - {fade}px),transparent)")
-			} else {
-				String::new()
-			};
-			ui.style(self.blocks_el).text(P::MaskImage, &mask);
-		}
-		// The scrollbar's track ends above the dock unless the dock floats
-		// clear of the bar's edge; the empty value falls back to the sheet's.
-		let bar = if dock > 0.0 && end == BarEnd::Dock {
+		let at_once = ui.reduced_motion || self.docked.is_none();
+		self.rise.toward(docked.rows(), ui.now, at_once);
+		self.edge_styles(ui, docked);
+		// The scrollbar's track ends above a flush dock; the empty value
+		// falls back to the sheet's.
+		let bar = if dock > 0.0 && docking == Docking::Flush {
 			format!("calc({dock}px + var(--tv-py, 0px) + {BAR_INSET}px)")
 		} else {
 			String::new()
@@ -2147,12 +2281,32 @@ impl Grid {
 		ui.style(self.pill).var("--tv-dock-h", Length::Px(dock));
 	}
 
+	/// Draws the scroll edge on the blocks for dock `docked`, its rows as
+	/// risen by now ([`Docked::edge`]).
+	fn edge_styles<A: 'static>(&self, ui: &mut Ui<A>, docked: Docked) {
+		let (mask, filter) = docked.edge(self.rise.at(ui.now));
+		ui.style(self.blocks_el)
+			.text(P::MaskImage, &mask)
+			.text(P::Filter, &filter);
+	}
+
+	/// One frame of the scroll edge following rows coming or going; true
+	/// while it still eases.
+	fn step_edge<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+		let Some(docked) = self.docked.filter(|_| self.rise.live) else {
+			return false;
+		};
+		self.edge_styles(ui, docked);
+		self.rise.live = ui.now - self.rise.start < RISE_MS;
+		self.rise.live
+	}
+
 	/// How far above the pane's bottom edge the scrollbar's track ends
 	/// with the dock `docked` (px): above a dock it ends at
 	/// ([`Grid::dock_styles`]), else the sheet's [`BAR_INSET`].
 	fn bar_bottom(&self, docked: Option<Docked>) -> f32 {
 		match docked {
-			Some(Docked { h, bar: BarEnd::Dock, .. }) if h > 0.0 => {
+			Some(Docked { h, docking: Docking::Flush, .. }) if h > 0.0 => {
 				h + self.options.padding.1 + BAR_INSET
 			},
 			_ => BAR_INSET,
@@ -2784,8 +2938,9 @@ impl Grid {
 	/// caret), reports focus changes to the program and blinks the cursor;
 	/// following element resizes is [`Grid::fit`]'s, once the frame is laid
 	/// out. `window`: the window has key focus.
-	/// Returns whether frames are needed (a glide, or an echo prediction
-	/// awaiting judging); the cursor's next blink and the bar's and the
+	/// Returns whether frames are needed (a glide, the scroll edge easing,
+	/// or an echo prediction awaiting judging); the cursor's next blink and
+	/// the bar's and the
 	/// chip's timeouts are wake-ups instead
 	/// ([`stencil_ui::Document::wake_at`]).
 	pub fn tick<A: 'static>(
@@ -2833,7 +2988,8 @@ impl Grid {
 		}
 		self.blink(ui, true);
 		let cursor = self.step_cursor(ui);
-		self.predict.pending() || self.glide.is_some() || self.motion.active() || cursor
+		let edge = self.step_edge(ui);
+		self.predict.pending() || self.glide.is_some() || self.motion.active() || cursor || edge
 	}
 
 	/// Shows the cursor element at its box as of now: on its way while it

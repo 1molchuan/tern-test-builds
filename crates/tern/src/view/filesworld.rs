@@ -656,11 +656,15 @@ impl Tern {
 			"status": { "runs": root.status.0, "lastMs": root.status.1 },
 			"pending": files.busy(),
 			"live": root.live,
-			"pool": self.tree.pool.as_ref().map(|p| serde_json::json!({
-				"visible": [p.visible().start, p.visible().end],
-				"scroll": self.ui.node(self.tree.body).scroll[1],
-				"deferred": p.deferred(),
-			})),
+			"rows": self.tree.items.map(|items| {
+				let v = super::vrows::visible(&self.ui, items, self.tree.body);
+				let m = self.ui.mounted_items(items);
+				serde_json::json!({
+					"visible": [v.start, v.end],
+					"mounted": [m.start, m.end],
+					"scroll": self.ui.node(self.tree.body).scroll[1],
+				})
+			}),
 			"mem": { "nodes": nodes, "names": names, "kids": kids, "status": root.tree.statuses().bytes() },
 			"undo": { "depth": files.undo.len(), "redo": files.redo.len() },
 			"events": files.counts.0,

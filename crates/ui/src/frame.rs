@@ -27,6 +27,10 @@ pub struct FlushTimes {
 	/// Flushes that ran a style or layout pass: one per frame when nothing
 	/// reads sizes between writes.
 	pub flushes:   u64,
+	/// Layouts run again within a flush because `content-visibility`
+	/// relevance or a virtual container's window changed after the one
+	/// before ([`crate::visibility`]).
+	pub rounds:    u64,
 }
 
 /// The elements behind [`FlushTimes`]' counts, recorded while
@@ -41,6 +45,10 @@ pub struct WorkTrace {
 	/// Elements whose layout was written ([`FlushTimes::emitted`]).
 	pub emitted:  Vec<NodeId>,
 }
+
+/// Style-and-layout rounds one [`Document::flush`] runs at most while
+/// relevance and virtual windows settle.
+const FLUSH_ROUNDS: u32 = 4;
 
 /// Milliseconds since `start`.
 fn ms_since(start: Instant) -> f64 {
@@ -143,26 +151,50 @@ impl Document {
 
 	/// Brings style and layout up to date without advancing time (forced
 	/// layout, like reading `offsetHeight` in the DOM).
+	///
+	/// After each layout (or a scroll), `content-visibility` relevance and
+	/// virtual container windows are checked against it, and scroll anchors
+	/// keep what the user reads in place ([`crate::anchor`]); a check that
+	/// changed what lays out runs style and layout again, up to
+	/// [`FLUSH_ROUNDS`] times (an unsettled flush asks for the next frame).
 	pub fn flush(&mut self) {
 		if self.needs_flush() {
 			self.flush_times.flushes += 1;
 		}
-		if self.styles.dirty {
-			let start = Instant::now();
-			let span = tracing::trace_span!("style", restyled = tracing::field::Empty).entered();
-			let before = self.flush_times.restyled;
-			style::restyle(self);
-			span.record("restyled", self.flush_times.restyled - before);
-			self.flush_times.style_ms += ms_since(start);
-		}
-		if self.layout.dirty {
-			let start = Instant::now();
-			let span = tracing::trace_span!("layout", laid_out = tracing::field::Empty).entered();
-			let before = self.flush_times.laid_out;
-			layout::layout(self);
-			crate::glyph_effect::layout_changed(&mut self.glyph_effects);
-			span.record("laid_out", self.flush_times.laid_out - before);
-			self.flush_times.layout_ms += ms_since(start);
+		for round in 0..FLUSH_ROUNDS {
+			if self.styles.dirty {
+				let start = Instant::now();
+				let span = tracing::trace_span!("style", restyled = tracing::field::Empty).entered();
+				let before = self.flush_times.restyled;
+				style::restyle(self);
+				span.record("restyled", self.flush_times.restyled - before);
+				self.flush_times.style_ms += ms_since(start);
+			}
+			let laid_out = self.layout.dirty;
+			if laid_out {
+				crate::anchor::select(self);
+				let start = Instant::now();
+				let span = tracing::trace_span!("layout", laid_out = tracing::field::Empty).entered();
+				let before = self.flush_times.laid_out;
+				layout::layout(self);
+				crate::glyph_effect::layout_changed(&mut self.glyph_effects);
+				span.record("laid_out", self.flush_times.laid_out - before);
+				self.flush_times.layout_ms += ms_since(start);
+				if round > 0 {
+					self.flush_times.rounds += 1;
+				}
+				crate::anchor::adjust(self);
+			}
+			if !(laid_out || self.visibility.dirty) {
+				break;
+			}
+			self.visibility.dirty = false;
+			if !crate::visibility::check(self) {
+				break;
+			}
+			if round + 1 == FLUSH_ROUNDS {
+				self.wake_at(self.now);
+			}
 		}
 		crate::glyph_effect::css_tick(self);
 		crate::follow::tick(self);
@@ -170,6 +202,8 @@ impl Document {
 
 	/// Whether style or layout work is pending: reading sizes or positions
 	/// now sees them as last flushed, and [`Self::flush`] would run a pass.
+	/// A pending relevance or window check ([`crate::visibility`]) does not
+	/// count: positions read now are current, and the next flush checks.
 	pub const fn needs_flush(&self) -> bool {
 		self.styles.dirty || self.layout.dirty
 	}
@@ -202,6 +236,7 @@ impl Document {
 	pub fn scene(&mut self, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> &gfx::Scene {
 		self.prepare_images(renderer, gpu);
 		paint::build(self, gpu, renderer);
+		crate::visibility::painted(self);
 		crate::effect::end_scene(self, gpu, renderer);
 		crate::screenshot::end_scene(self, gpu, renderer);
 		&self.paint.scene

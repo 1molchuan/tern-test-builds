@@ -15,7 +15,7 @@
 		scrollbar-width: thin;
 		outline: none;
 		padding: 2px 0;
-		/* pooled slots: kit's .tree-row, at Chrome's 20px density without guides */
+		/* virtualized rows: kit's .tree-row, at Chrome's 20px density without guides */
 		.tree-row.dt-el-row {
 			height: var(--dt-row);
 			gap: 0;

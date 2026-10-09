@@ -910,6 +910,9 @@ pub enum Value {
 	Colors(Vec<Rgba>),
 	/// A string (`list-style-type: "-"`).
 	Str(String),
+	/// `contain-intrinsic-width`/`-height: auto <length> | auto none`: the
+	/// size last laid out, else the length (`None` is `none`).
+	Remembered(Option<Length>),
 }
 
 /// A bare number; [`Property::coerce`] gives it the unit the property reads.

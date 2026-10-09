@@ -230,12 +230,11 @@ program palette's variables while `.sf-pal` is on. See
 
 ### Decorations
 
-Tern adds a few elements that are not nodes. All but the spacers carry
-`.sf-deco`, so `:not(.sf-deco):not(.sf-pad)` skips them.
+Tern adds a few elements that are not nodes. They all carry `.sf-deco`, so
+`:not(.sf-deco)` skips them.
 
 | Element | What |
 | --- | --- |
-| `div.sf-pad[aria-hidden]` | Spacers in a virtualized `main`, standing in for blocks above and below the window. No `.sf-deco`. |
 | `div.sf-deco.sf-find > div.sf-find-mark` | Find's highlight boxes over the current match. |
 | `div.sf-deco.sf-work-head` | The head of a folded run of work in `main` (Tern's fold-work setting). |
 | `span.sf-deco.sf-thought-sum` | The summary on the first head of a chain of thoughts in omp's transcript. |

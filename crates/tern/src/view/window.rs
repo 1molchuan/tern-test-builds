@@ -622,12 +622,11 @@ impl Doc for Tern {
 		let pip = super::pip::tick(self);
 		let peek = peek::tick(self, now_ms);
 		let park = super::park::tick(self, now_ms);
-		let files = super::files::rows::tick(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		let git = super::git::tick(self, now_ms);
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		let git = false;
-		stage || pip || peek || park || files || git || launching || backlogged
+		stage || pip || peek || park || git || launching || backlogged
 	}
 
 	fn fit(&mut self) {

@@ -14,8 +14,11 @@
 //! a click or ⏎ remembers the user's choice by the run's first block id.
 //! A run's blocks carry `sf-work`, folded ones `sf-folded`
 //! (`omp-transcript.css` hides the second, each chat sheet may group the
-//! first). A folded block's measured height is zero and the head's counts
-//! toward the run's first block, so a virtualized `main` stays in step.
+//! first). A folded block has no box, so `main`'s virtual container takes
+//! it as no room ([`stencil_ui::Extents::record_none`]); a head is no item
+//! of it (the engine passes it by), and the ruler the host holds its
+//! viewport by counts a placed head toward the run's first block
+//! ([`crate::View::ruler`]).
 //!
 //! [`Env::fold_work`]: crate::Env::fold_work
 

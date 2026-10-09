@@ -8,11 +8,10 @@
 //! e.g. search matches) a stronger tint), `wrap` (soft-wrap instead of
 //! scrolling sideways).
 //!
-//! DOM: `div.sf-code[.numbers][.wrap][.virtual] > div.sf-code-head (file
+//! DOM: `div.sf-code[.numbers][.wrap] > div.sf-code-head (file
 //! icon + dim directory + file name; hidden without `path`) +
 //! div.sf-code-body (scrolls sideways unless wrapping) > div.sf-code-lines >
-//! [div.sf-pad, div.sf-ln[.mk][data-tone] > (span.sf-gut + span.sf-lt)…,
-//! div.sf-pad]`.
+//! div.sf-ln[.mk][data-tone] > (span.sf-gut + span.sf-lt)…`.
 //!
 //! Highlighting runs on kit's background [`Job`] over the whole text (so
 //! multi-line constructs color right) and lands per line: every line keeps
@@ -20,10 +19,12 @@
 //! scrolling, and unchanged lines of a streaming text paint at once without
 //! waiting for the next job.
 //!
-//! Past [`VIRTUAL_LINES`] lines the block virtualizes: rows are one line
-//! tall (`var(--sf-lh)`, no wrapping), only the lines in the host viewport
-//! (plus [`OVERSCAN`]) are mounted between two spacers, and [`fit`] moves
-//! the window as the viewport scrolls.
+//! Every code block is virtual: `div.sf-code-lines` is an engine virtual
+//! container keyed by line index (stamped with the line's revision). The
+//! engine picks the lines its clip viewport wants and stands in for the
+//! rest with padding; [`fit`] mounts exactly those rows. Unwrapped rows are
+//! one line tall (`var(--sf-lh)`); wrapped lines are estimated from their
+//! characters until the engine measures them.
 //!
 //! The line painter and the highlight poller ([`paint_line`], [`Hl`],
 //! [`Lit`], [`poll`]) are shared with the `diff` kind; the highlight poller
@@ -43,22 +44,14 @@ use rustc_hash::FxHashMap;
 use stencil_icons::Icon;
 use stencil_kit::highlight::{Grammar, Job, Spans};
 use stencil_term::Node;
-use stencil_ui::{
-	Extents, HasUi, InlineStyle, NodeId, Tag, Ui,
-	css::{Length, Property as P},
-};
+use stencil_ui::{HasUi, NodeId, Tag, Ui, css::Length};
 
 use crate::{
 	kinds::chips,
 	props::Props,
 	tokens::TONES,
-	view::{Cx, FitWhen, Mounted, Pass, Retained, State},
+	view::{Cx, FitWhen, Mounted, Pass, State},
 };
-
-/// Lines past which a code block virtualizes.
-pub const VIRTUAL_LINES: usize = 400;
-/// Lines mounted beyond each edge of the viewport.
-pub const OVERSCAN: usize = 40;
 
 /// Job generations: a poll only drives the job it was started for.
 static GENERATION: AtomicU64 = AtomicU64::new(1);
@@ -286,10 +279,8 @@ struct Dom {
 	head:  NodeId,
 	/// The path label in it.
 	path:  NodeId,
-	/// The row container.
+	/// The row container (the engine virtual container).
 	lines: NodeId,
-	/// Spacers above and below the mounted rows.
-	pads:  [NodeId; 2],
 }
 
 /// One source line.
@@ -331,46 +322,37 @@ struct Row {
 #[derive(Default)]
 struct CodeState {
 	/// Fixed elements (after the first render).
-	dom:         Option<Dom>,
+	dom:      Option<Dom>,
 	/// The complete source, shared with the highlight workers.
-	text:        Arc<str>,
+	text:     Arc<str>,
 	/// Byte ranges of its lines, without newline terminators.
-	ranges:      Arc<[Range<usize>]>,
+	ranges:   Arc<[Range<usize>]>,
 	/// Its lines.
-	lines:       Vec<Line>,
+	lines:    Vec<Line>,
 	/// Revision counter.
-	rev:         u64,
+	rev:      u64,
 	/// The grammar of the running or last highlight.
-	grammar:     Option<Grammar>,
+	grammar:  Option<Grammar>,
 	/// The running highlight.
-	hl:          Option<Hl>,
+	hl:       Option<Hl>,
 	/// The path shown in the header.
-	path:        Option<String>,
+	path:     Option<String>,
 	/// Numbered gutter.
-	numbers:     bool,
+	numbers:  bool,
 	/// The first line's number.
-	start:       usize,
+	start:    usize,
 	/// Marked lines (by index): tone and emphasized byte ranges.
-	marks:       FxHashMap<usize, (String, Vec<Range<usize>>)>,
-	/// Virtualized.
-	virt:        bool,
+	marks:    FxHashMap<usize, (String, Vec<Range<usize>>)>,
 	/// The mounted lines.
-	window:      Range<usize>,
+	window:   Range<usize>,
 	/// Mounted rows, in line order (`window`).
-	rows:        Vec<Row>,
-	/// Paint count of the first visible window; overscan waits for it to
-	/// advance.
-	first_paint: Option<u64>,
+	rows:     Vec<Row>,
 	/// An explicit find target kept materialized until the match is cleared.
-	hit_line:    Option<usize>,
-	/// Wrapped source lines' extents by index, stamped with each line's
-	/// revision: laid out whenever mounted ([`measure`]), else estimated
-	/// from its characters, and kept while the node is unmounted
-	/// ([`Retained::Code`]).
-	heights:     Extents<usize>,
-	/// Wrapping and geometry used by the estimates.
-	wrap:        bool,
-	geometry:    (f32, f32, f32),
+	hit_line: Option<usize>,
+	/// Wrapping and geometry (wrap width or 0, cell, line) used by the
+	/// estimates.
+	wrap:     bool,
+	geometry: (f32, f32, f32),
 }
 
 impl Lit for CodeState {
@@ -453,36 +435,32 @@ impl CodeState {
 		true
 	}
 
-	/// Records the mounted lines as laid out; true when an extent moved.
-	fn measure<A: 'static>(&mut self, ui: &Ui<A>) -> bool {
-		let mut moved = false;
-		for row in &self.rows {
-			if ui.contains(row.el) && ui.node(row.el).layout.has_box {
-				moved |= self
-					.heights
-					.record_at(row.index, ui.box_size(row.el)[1], 0.0);
-			}
-		}
-		moved
-	}
-
-	/// Brings the wrapped lines' extents up to the text and `width`: a line
-	/// keeps its laid-out extent until laid out again; one never laid out is
-	/// estimated from its characters at the width.
-	fn reflow(&mut self, width: f32, cell: f32, line: f32, changed: bool) {
-		let geometry = (width, cell, line);
-		if !changed && self.geometry == geometry {
+	/// Brings the engine's line items in `lines` up to the text and the
+	/// geometry: a line keeps its laid-out extent until its revision moves
+	/// or the wrap width changes; one never laid out is estimated from its
+	/// characters at the wrap `width` (one `line` when not wrapping).
+	fn reflow<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		lines: NodeId,
+		width: f32,
+		cell: f32,
+		line: f32,
+		changed: bool,
+	) {
+		let geometry = (if self.wrap { width } else { 0.0 }, cell, line);
+		let rewrapped = self.geometry != geometry;
+		if !changed && !rewrapped {
 			return;
 		}
-		let rewrapped = self.geometry != geometry;
 		self.geometry = geometry;
-		if rewrapped {
-			self.heights.invalidate();
-		}
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "columns")]
 		let cols = (width / cell.max(1.0)).floor().max(1.0) as usize;
-		let (text, ranges) = (&self.text, &self.ranges);
+		let (text, ranges, wrap) = (&self.text, &self.ranges, self.wrap);
 		let estimate = |index: usize| {
+			if !wrap {
+				return line;
+			}
 			let rows = text[ranges[index].clone()]
 				.chars()
 				.count()
@@ -492,21 +470,34 @@ impl CodeState {
 			let px = rows as f32 * line;
 			px
 		};
-		self.heights.sync(
+		ui.sync_items(
+			lines,
 			self
 				.lines
 				.iter()
 				.enumerate()
-				.map(|(index, l)| (index, l.rev)),
+				.map(|(index, l)| (index as u64, l.rev)),
 			|index, _| estimate(index),
 		);
 		if rewrapped {
+			ui.constrain_items(lines, geometry.0, line);
 			for index in 0..self.lines.len() {
-				if !self.heights.measured(index) {
-					self.heights.set_estimate_at(index, estimate(index));
-				}
+				ui.set_item_estimate(lines, index as u64, estimate(index));
 			}
 		}
+	}
+
+	/// The lines to mount: a held find target's, else the engine's wanted
+	/// ones for `lines`.
+	fn window_wanted<A: 'static>(&self, ui: &Ui<A>, lines: NodeId) -> Range<usize> {
+		let n = self.lines.len();
+		self.hit_line.map_or_else(
+			|| {
+				let wanted = ui.wanted_items(lines);
+				wanted.start.min(n)..wanted.end.min(n)
+			},
+			|line| line.saturating_sub(3)..(line + 48).min(n),
+		)
 	}
 
 	/// Mounts exactly the rows of `window` (reusing mounted ones) and
@@ -558,29 +549,9 @@ impl CodeState {
 			}
 			rows.push(row);
 		}
-		let mut order = Vec::with_capacity(rows.len() + 2);
-		order.push(dom.pads[0]);
-		order.extend(rows.iter().map(|r| r.el));
-		order.push(dom.pads[1]);
+		let order: Vec<NodeId> = rows.iter().map(|r| r.el).collect();
 		place(ui, dom.lines, &order);
-		if self.wrap {
-			let zoom = ui.node(dom.lines).style.computed.zoom().max(1.0);
-			let above = self.heights.top(window.start);
-			let below = self.heights.total() - self.heights.top(window.end);
-			ui.style(dom.pads[0]).set(P::Height, above / zoom);
-			ui.style(dom.pads[1]).set(P::Height, below / zoom);
-		} else {
-			let below = self.lines.len().saturating_sub(window.end);
-			ui.set_style(
-				dom.pads[0],
-				InlineStyle::new()
-					.with_text(P::Height, &format!("calc({} * var(--sf-lh))", window.start)),
-			);
-			ui.set_style(
-				dom.pads[1],
-				InlineStyle::new().with_text(P::Height, &format!("calc({below} * var(--sf-lh))")),
-			);
-		}
+		ui.set_mounted_items(dom.lines, window.start, &order);
 		self.rows = rows;
 		self.window = window;
 	}
@@ -613,16 +584,10 @@ fn build<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Dom {
 	ui.add_class(body, "sf-code-body");
 	let lines = ui.create(Tag::Div);
 	ui.add_class(lines, "sf-code-lines");
-	let pads = [ui.create(Tag::Div), ui.create(Tag::Div)];
-	for pad in pads {
-		ui.add_class(pad, "sf-pad");
-		ui.set_attr(pad, "aria-hidden", "true");
-		ui.append(lines, pad);
-	}
 	ui.append(body, lines);
 	ui.append(el, head);
 	ui.append(el, body);
-	Dom { head, path, lines, pads }
+	Dom { head, path, lines }
 }
 
 /// Marks by line index: `[{line, tone, ranges}]` with `line` counted from
@@ -659,22 +624,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	let p = Props(node.props());
 	let el = m.el;
-	let bounds = cx.visible_part(el);
-	let kept = match pass
-		.first
-		.then(|| cx.st.retained.remove(node.id()))
-		.flatten()
-	{
-		Some(Retained::Code(heights)) => Some(heights),
-		_ => None,
-	};
 	let ui = &mut *cx.ui;
 	let s = m.state::<CodeState>();
-	if let Some(heights) = kept {
-		// Mounted again: from what its lines measured before.
-		s.heights = heights;
-	}
 	let dom = *s.dom.get_or_insert_with(|| build(ui, el));
+	cx.st.track_items(dom.lines);
 	let path = p.str("path").filter(|x| !x.is_empty());
 	if s.path.as_deref() != path {
 		if let Some(path) = path {
@@ -714,97 +667,44 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let wrap = p.flag("wrap");
 	let rewrapped = s.wrap != wrap;
 	s.wrap = wrap;
-	s.virt = bounds.is_some() || n > VIRTUAL_LINES;
 	ui.toggle_class(el, "numbers", s.numbers);
 	ui.toggle_class(el, "wrap", wrap);
-	ui.toggle_class(el, "virtual", s.virt);
 	#[expect(clippy::cast_precision_loss, reason = "a digit count")]
 	let gutter = digits(s.start + n.saturating_sub(1)) as f32 * cx.env.cell.0;
 	ui.style(el).var("--sf-gw", Length::Px(cx.st.css(gutter)));
-	if wrap {
-		let width = ui.client_size(dom.lines)[0];
-		let width = if width > 0.0 { width } else { ui.viewport[0] };
-		s.reflow(width - gutter, cx.env.cell.0, cx.st.line, changed || rewrapped);
-	}
-	let first = ui.painted_frames();
-	let window = if wrap {
-		bounds.map_or(0..n, |bounds| s.heights.slice(bounds, 0.0).range)
-	} else {
-		code_window(bounds, cx.st.line, 0.0, n, 0)
-	};
-	if bounds.is_some() && !window.is_empty() && s.first_paint.is_none() {
-		s.first_paint = Some(first);
-	}
-	s.sync_rows(ui, dom, if s.virt { window } else { 0..n });
-	m.fit = s.virt.then_some(FitWhen {
-		resize: true,
-		scroll: true,
-		always: s.first_paint.is_some_and(|paint| first <= paint),
-		..FitWhen::default()
-	});
+	let width = ui.client_size(dom.lines)[0];
+	let width = if width > 0.0 { width } else { ui.viewport[0] };
+	s.reflow(ui, dom.lines, width - gutter, cx.env.cell.0, cx.st.line, changed || rewrapped);
+	let window = s.window_wanted(ui, dom.lines);
+	s.sync_rows(ui, dom, window);
+	m.fit = Some(FitWhen { resize: true, scroll: true, always: true, ..FitWhen::default() });
 	if let Some(epoch) = started {
 		poll::<A, CodeState>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
 	}
 }
 
-/// Records a wrapped block's mounted lines as laid out; true when an extent
-/// moved.
-pub fn measure<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) -> bool {
-	let s = m.state::<CodeState>();
-	s.virt && s.wrap && s.measure(cx.ui)
-}
-
-/// Keeps the wrapped lines' extents of node `id` (still in the document)
-/// for its next mount.
-pub fn unmount(st: &mut State, id: Option<&str>, m: &mut Mounted) {
-	if let Some(id) = id
-		&& let Some(s) = m
-			.state
-			.as_mut()
-			.and_then(|state| state.downcast_mut::<CodeState>())
-		&& s.wrap
-	{
-		let heights = std::mem::take(&mut s.heights);
-		st.retained.insert(id.to_owned(), Retained::Code(heights));
-	}
-}
-
-/// Moves a virtual block's window to the viewport (plus [`OVERSCAN`]).
+/// Mounts the lines the engine wants for the block's line container (a
+/// find target's lines while one is held) after layout.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
-	let el = m.el;
 	let s = m.state::<CodeState>();
-	let (true, Some(dom)) = (s.virt, s.dom) else {
+	let Some(dom) = s.dom else {
 		return;
 	};
-	let n = s.lines.len();
-	let first = cx.ui.painted_frames();
-	let prefetch = s.first_paint.is_some_and(|paint| first > paint);
-	let off = cx.ui.scrolled_offset_in(dom.lines, el)[1];
-	let bounds = cx.visible_part(el);
-	let window = if s.wrap {
-		s.reflow(cx.ui.client_size(dom.lines)[0], cx.env.cell.0, cx.st.line, false);
-		s.measure(cx.ui);
-		bounds.map_or(0..n, |(top, bottom)| {
-			s.heights
-				.slice((top - off, bottom - off), if prefetch { cx.st.line * 40.0 } else { 0.0 })
-				.range
-		})
-	} else {
-		code_window(bounds, cx.st.line, off, n, if prefetch { OVERSCAN } else { 0 })
-	};
-	if !window.is_empty() && s.first_paint.is_none() {
-		s.first_paint = Some(first);
+	let width = cx.ui.client_size(dom.lines)[0];
+	if width > 0.0 {
+		#[expect(clippy::cast_precision_loss, reason = "a digit count")]
+		let gutter = digits(s.start + s.lines.len().saturating_sub(1)) as f32 * cx.env.cell.0;
+		s.reflow(cx.ui, dom.lines, width - gutter, cx.env.cell.0, cx.st.line, false);
 	}
-	let window = s.hit_line.map_or(window, |line| {
-		let first = line.saturating_sub(3);
-		first..(line + 48).min(n)
-	});
+	let window = s.window_wanted(cx.ui, dom.lines);
 	if window != s.window {
 		s.sync_rows(cx.ui, dom, window);
 	}
-	let pending = s.first_paint.is_some_and(|paint| first <= paint);
-	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending, ..FitWhen::default() });
-	if pending {
+	let held = s.hit_line.is_some();
+	// The engine picks the wanted lines after every layout, whatever moved
+	// the block's clip viewport: follow them on every fit pass.
+	m.fit = Some(FitWhen { always: true, ..FitWhen::default() });
+	if !held && cx.ui.items_pending(dom.lines) {
 		let now = cx.ui.now;
 		cx.ui.wake_at(now);
 	}
@@ -840,29 +740,6 @@ pub(crate) fn clear_hit(m: &mut Mounted) {
 	{
 		s.hit_line = None;
 	}
-}
-
-/// A code body's visible line interval; an empty viewport mounts nothing.
-fn code_window(
-	bounds: Option<(f32, f32)>,
-	line: f32,
-	offset: f32,
-	len: usize,
-	over: usize,
-) -> Range<usize> {
-	let Some((top, bottom)) = bounds else {
-		return 0..len;
-	};
-	if bottom <= top {
-		return 0..0;
-	}
-	let line = line.max(1.0);
-	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "visible rows")]
-	let start = ((top - offset).max(0.0) / line).floor() as usize;
-	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "visible rows")]
-	let end = ((bottom - offset).max(0.0) / line).ceil() as usize;
-	let end = end.saturating_add(over).min(len);
-	start.saturating_sub(over).min(end)..end
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Icon themes in CSS: every Files row and its `.ft-ic` name their entry
 //! (`data-name`, `data-ext`, `data-kind`, a folder's `data-open`), kept true
-//! as rows are recycled, and a plugin sheet's `url()` paints a file from the
-//! plugin's directory on the rows it matches (the hello fixture's `.hello`
+//! as rows mount and refill, and a plugin sheet's `url()` paints a file from
+//! the plugin's directory on the rows it matches (the hello fixture's `.hello`
 //! icon).
 
 mod hermetic;
@@ -15,10 +15,10 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 	result.unwrap_or_else(|e| panic!("{line}: {e}"))
 }
 
-/// The shown rows (sticky ones and the pool's hidden spares aside) and
-/// icons matching `selector` (appended to the row's selector).
+/// The shown rows (sticky ones aside) and icons matching `selector`
+/// (appended to the row's selector).
 fn rows(session: &mut Session<Tern>, selector: &str) -> Vec<Json> {
-	let rows = ".ft-row:not(.ft-stuck):not([hidden])";
+	let rows = ".ft-row:not(.ft-stuck)";
 	let dump = run(session, &format!("dump {rows}{selector}")).expect("dump");
 	dump["elements"].as_array().cloned().unwrap_or_default()
 }

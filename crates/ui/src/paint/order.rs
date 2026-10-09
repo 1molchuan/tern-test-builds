@@ -229,6 +229,9 @@ struct Sig {
 	look:             Look,
 	/// Whether it generates a box.
 	has_box:          bool,
+	/// Whether `content-visibility` skips its contents: the walk passes
+	/// them by ([`box_children`]).
+	skipped:          bool,
 	/// Its layout parent ([`layout::layout_parent`]).
 	parent:           Option<NodeId>,
 	/// Whether `::-webkit-scrollbar { display: none }` hides its scrollbar.
@@ -245,6 +248,7 @@ impl Sig {
 		Self {
 			look:             look.order(),
 			has_box:          n.layout.has_box,
+			skipped:          n.layout.skipped(),
 			parent:           layout::layout_parent(doc, node),
 			hide_scrollbar:   n.style.hide_scrollbar,
 			// Hidden and clip share Look's clip/scroll bits, but only hidden
@@ -651,9 +655,11 @@ fn local_effects(doc: &Document, node: NodeId, look: &Look) -> bool {
 }
 
 /// Children that may generate paint items: none for `svg`, whose content its
-/// box paints ([`super::svg`]).
+/// box paints ([`super::svg`]), nor for a box whose contents
+/// `content-visibility` skips.
 pub fn box_children(doc: &Document, node: NodeId) -> &[NodeId] {
-	if doc.node(node).tag() == Some(crate::Tag::Svg) {
+	let n = doc.node(node);
+	if n.tag() == Some(crate::Tag::Svg) || n.layout.skipped() {
 		&[]
 	} else {
 		doc.children(node)

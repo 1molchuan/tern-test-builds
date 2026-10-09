@@ -397,7 +397,7 @@ impl MarkdownEditor {
 			let now = ui.node(self.root).scroll;
 			let dy = if down { step * 2.0 } else { -step * 2.0 };
 			ui.set_scroll(self.root, now[0], (now[1] + dy).max(0.0));
-			self.update_window(ui, doc);
+			self.sync_chunks(ui, doc);
 			y += -dy;
 		}
 		// Into an inline code block?
@@ -1282,9 +1282,10 @@ pub fn insert_image<A: EditorHost>(
 impl MarkdownEditor {
 	/// The document offset of the chunk whose DOM holds `node`.
 	fn chunk_of_node<A: 'static>(&self, ui: &Ui<A>, node: NodeId) -> Option<usize> {
+		let section = super::view::child_under(ui, self.col, node)?;
 		self.chunks.list.iter().find_map(|c| {
 			let dom = self.doms.get(&c.key)?;
-			super::view::is_inside(ui, node, dom.section).then_some(c.start)
+			(dom.section == section).then_some(c.start)
 		})
 	}
 

@@ -16,7 +16,6 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use stencil_kit::{RowPool, RowView};
 use stencil_ui::{
 	Event, EventKind, Key, NodeId, PaintCx, Painter, Tag, Ui, VarColor,
 	color::Rgba,
@@ -28,6 +27,7 @@ use super::{BUDGET, CHART, MONITOR, Metric, Phase, Request, Why, count};
 use crate::{
 	FrameStats,
 	link::{Request as Top, Tab},
+	rows::Rows,
 	view::{Devtools, Effect, Hosts},
 };
 
@@ -92,64 +92,61 @@ pub struct Cells {
 	selected: bool,
 }
 
-/// Fills frames-table rows.
-struct Rows<'a> {
-	/// The recording.
-	frames:   &'a [FrameStats],
-	/// Which recording it is.
-	take:     u64,
-	/// The selected frame.
-	selected: Option<usize>,
+/// The frames table's rows.
+const fn list(dt: &mut Devtools) -> &mut Rows<Cells> {
+	&mut dt.panels.perf.frames.list
 }
 
-impl RowView<Devtools> for Rows<'_> {
-	type Slot = Cells;
+/// Builds a row's cells.
+fn create_row(ui: &mut Ui<Devtools>, node: NodeId) -> Cells {
+	ui.add_class(node, "perf-row");
+	ui.set_attr(node, "role", "row");
+	let cells = std::array::from_fn(|_| {
+		let cell = el(ui, node, Tag::Span, "perf-c");
+		ui.set_attr(cell, "role", "gridcell");
+		cell
+	});
+	Cells { spans: cells, shown: None, selected: false }
+}
 
-	fn create(&mut self, ui: &mut Ui<Devtools>, node: NodeId) -> Cells {
-		ui.add_class(node, "perf-row");
-		ui.set_attr(node, "role", "row");
-		let cells = std::array::from_fn(|_| {
-			let cell = el(ui, node, Tag::Span, "perf-c");
-			ui.set_attr(cell, "role", "gridcell");
-			cell
-		});
-		Cells { spans: cells, shown: None, selected: false }
+/// Shows recorded frame `row` in `node`.
+fn fill_row(dt: &mut Devtools, node: NodeId, slot: &mut Cells, row: usize) {
+	let Devtools { ui, panels, link, .. } = dt;
+	let link = link.borrow();
+	let frames = &panels.perf.frames;
+	let (recorded, take): (&[FrameStats], u64) = (&link.model.perf.recorded, frames.take);
+	let selected = frames.selected == Some(row);
+	if slot.selected != selected {
+		slot.selected = selected;
+		ui.toggle_class(node, "on", selected);
+		ui.set_attr(node, "aria-selected", if selected { "true" } else { "false" });
 	}
-
-	fn fill(&mut self, ui: &mut Ui<Devtools>, node: NodeId, slot: &mut Cells, row: usize) {
-		let selected = self.selected == Some(row);
-		if slot.selected != selected {
-			slot.selected = selected;
-			ui.toggle_class(node, "on", selected);
-			ui.set_attr(node, "aria-selected", if selected { "true" } else { "false" });
-		}
-		if slot.shown == Some((row, self.take)) {
-			return;
-		}
-		slot.shown = Some((row, self.take));
-		let Some(f) = self.frames.get(row) else {
-			return;
-		};
-		let start = self.frames.first().map_or(0.0, |f| f.at);
-		let total = super::cost(f);
-		ui.toggle_class(node, "over", total > BUDGET);
-		let texts = [
-			(row + 1).to_string(),
-			format!("{:.3} s", (f.at - start) / 1000.0),
-			ms(total),
-			ms(f.input),
-			ms(Phase::Tick.of(f)),
-			ms(f.style),
-			ms(f.layout),
-			ms(f.paint),
-			ms(f.render),
-			f.gpu.map_or_else(|| "—".to_owned(), ms),
-			format!("{} / {}", count(f.restyled), count(f.laid_out)),
-			Why::label(f),
-		];
-		for (cell, text) in slot.spans.iter().zip(texts) {
-			ui.set_text(*cell, &text);
-		}
+	if slot.shown == Some((row, take)) {
+		return;
+	}
+	slot.shown = Some((row, take));
+	let Some(f) = recorded.get(row) else {
+		return;
+	};
+	let start = recorded.first().map_or(0.0, |f| f.at);
+	let total = super::cost(f);
+	ui.toggle_class(node, "over", total > BUDGET);
+	let texts = [
+		(row + 1).to_string(),
+		format!("{:.3} s", (f.at - start) / 1000.0),
+		ms(total),
+		ms(f.input),
+		ms(Phase::Tick.of(f)),
+		ms(f.style),
+		ms(f.layout),
+		ms(f.paint),
+		ms(f.render),
+		f.gpu.map_or_else(|| "—".to_owned(), ms),
+		format!("{} / {}", count(f.restyled), count(f.laid_out)),
+		Why::label(f),
+	];
+	for (cell, text) in slot.spans.iter().zip(texts) {
+		ui.set_text(*cell, &text);
 	}
 }
 
@@ -157,8 +154,8 @@ impl RowView<Devtools> for Rows<'_> {
 struct Frames {
 	/// The table section.
 	root:     NodeId,
-	/// The pooled rows.
-	pool:     RowPool<Cells>,
+	/// Its rows.
+	list:     Rows<Cells>,
 	/// The selected frame.
 	selected: Option<usize>,
 	/// Which recording the table shows (bumped per recording).
@@ -372,10 +369,9 @@ impl Panel {
 			ui.append_text(chip, label);
 			text(ui, chip, "perf-chip-n", "0")
 		});
-		let pool = RowPool::new(ui, r.scroller, ROW, 4);
-		ui.on(r.scroller, EventKind::Scroll, |dt: &mut Devtools, _| sync_rows(dt, false));
+		let list = Rows::mount(ui, r.scroller, ROW, list, create_row, fill_row);
 		ui.on(r.scroller, EventKind::Click, |dt: &mut Devtools, ev| {
-			let row = dt.panels.perf.frames.pool.row_at(&dt.ui, ev.target);
+			let row = dt.panels.perf.frames.list.row_at(&dt.ui, ev.target);
 			if let Some(row) = row {
 				select_frame(dt, row, false);
 			}
@@ -398,7 +394,7 @@ impl Panel {
 			legend,
 			cards,
 			summary: SummaryView { root: r.summary, totals: r.totals, stats, why, worst: r.worst },
-			frames: Frames { root: r.frames, pool, selected: None, take: 0, len: 0, shown: None },
+			frames: Frames { root: r.frames, list, selected: None, take: 0, len: 0, shown: None },
 			seen: u64::MAX,
 			saved_shown: None,
 		}
@@ -425,7 +421,9 @@ impl Panel {
 		p.summary(ui, model);
 		let refill = p.frames.take != take;
 		drop(link);
-		sync_rows(dt, refill);
+		if refill {
+			Rows::refill(dt, list, fill_row);
+		}
 	}
 
 	/// The toolbar: recording and trace state.
@@ -525,7 +523,7 @@ impl Panel {
 				ui.clear_children(s.worst);
 				self.frames.len = 0;
 				self.frames.selected = None;
-				self.frames.pool.set_len(ui, 0);
+				self.frames.list.set_len(ui, 0);
 			}
 			return;
 		};
@@ -594,7 +592,7 @@ impl Panel {
 			self.frames.take += 1;
 			self.frames.len = model.recorded.len();
 			self.frames.selected = None;
-			self.frames.pool.set_len(ui, model.recorded.len());
+			self.frames.list.set_len(ui, model.recorded.len());
 		}
 	}
 }
@@ -658,22 +656,9 @@ fn select_frame(dt: &mut Devtools, row: usize, scroll: bool) {
 	dt.panels.perf.frames.selected = Some(row);
 	if scroll {
 		let Devtools { ui, panels, .. } = dt;
-		panels.perf.frames.pool.scroll_to(ui, row, true);
+		panels.perf.frames.list.reveal(ui, row, true);
 	}
-	sync_rows(dt, true);
-}
-
-/// Brings the frames table's rows up to date with its scroll offset.
-fn sync_rows(dt: &mut Devtools, all: bool) {
-	let Devtools { ui, panels, link, .. } = dt;
-	let link = link.borrow();
-	let frames = &mut panels.perf.frames;
-	let mut rows = Rows {
-		frames:   &link.model.perf.recorded,
-		take:     frames.take,
-		selected: frames.selected,
-	};
-	frames.pool.sync(ui, &mut rows, all);
+	Rows::refill(dt, list, fill_row);
 }
 
 /// The chart's painter: stacked bars right-aligned (newest at the right),

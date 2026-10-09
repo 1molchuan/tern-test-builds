@@ -195,5 +195,6 @@ pub fn run_callbacks<A: HasUi>(app: &mut A) -> bool {
 	}
 	crate::snapshot::run_callbacks(app);
 	crate::input::run_due(app, A::ui);
+	crate::settle_items(app);
 	app.ui().has_callbacks()
 }

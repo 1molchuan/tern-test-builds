@@ -53,10 +53,9 @@ view. A selected item inside a list that scrolls with `main` is not scrolled
 to by the list.
 
 **Virtual lists.** Past 200 items, or with `virtual = true`, the items are
-not mounted as nodes. Rows get a fixed height and a pool of absolutely
-positioned rows (`.sf-item.sf-vrow`) is refilled from the scroll offset, six
-rows of overscan each way. An item's content is read only when its row
-enters the window. Clicks still send `select` and `activate` with the item's
+not mounted as nodes. Rows get a fixed height and only the rows near the
+view are drawn inside `.sf-list-slot` (the space of the others is kept as
+padding). An item's content is read only when its row is drawn. Clicks still send `select` and `activate` with the item's
 node id. In a virtual list, an item's own `actions` and its links are not
 wired: the row only selects and activates.
 
@@ -78,7 +77,7 @@ The [common props](index.md) apply too (`key`, `role`, `tone`, `actions`).
 
 **Children:** `item` nodes, drawn in order inside `.sf-list-slot`. Other
 kinds are placed as well but get no row behavior. In a virtual list the
-children are not mounted: each child's item props are read into a pooled
+children are not mounted: each child's item props are read into a drawn
 row.
 
 **Events:** none of its own. Its items send `select` and `activate` naming
@@ -91,9 +90,7 @@ the list (see [`item`](#item)).
 	<div class="sf-list-scroll max">            <!-- .max only with `max` -->
 		<div class="sf-list-slot">
 			<div class="sf sf-item sel" data-id="main.items.i1" role="option" aria-selected="true">…</div>
-		</div>
-		<div class="sf-list-spacer sf-hidden">  <!-- virtual: shown, holds the pool -->
-			<div class="sf sf-item sf-vrow" role="option" data-item="main.items.i1">…</div>
+			<!-- virtual: <div class="sf sf-item" role="option" data-item="main.items.i1">…</div> -->
 		</div>
 	</div>
 	<div class="sf-list-empty sf-hidden">No results</div>
@@ -106,7 +103,7 @@ the list (see [`item`](#item)).
 | A virtual list | `.sf-list.virtual` |
 | Its scroller | `.sf-list-scroll` (inner, may change); `.sf-list-scroll.max` when capped |
 | Mounted items | `.sf-list-slot` (inner, may change) |
-| Virtual rows | `.sf-list-spacer`, `.sf-item.sf-vrow[data-item=…]` (inner, may change) |
+| Virtual rows | `.sf-list.virtual .sf-item[data-item=…]` (inner, may change) |
 | The empty line | `.sf-list-empty` (inner, may change) |
 | Selected item | `.sf-list .sf-item.sel`, `[aria-selected='true']` |
 | Filter hits | `.sf-list mark.sf-mark` |
@@ -497,7 +494,7 @@ Group headers send nothing. Keys are yours: handle them in `key`.
 					<div class="pk-list">
 						<div class="pk-sticky pk-row grp"></div>
 						<div class="pk-scroll">
-							<div class="pk-spacer" role="listbox">
+							<div class="pk-rows" role="listbox">
 								<div class="pk-selbar"></div>
 								<div class="pk-confirm" role="alertdialog"></div>
 								<div class="pk-row sel cur" role="option" data-pk="row" data-v="sonnet" id="pk-sonnet">
@@ -535,7 +532,7 @@ Group headers send nothing. Keys are yours: handle them in `key`.
 | Tabs | `.pk-tabs.seg` / `.pk-tabs.chips`, `.pk-tab`, `.pk-tab.on`, `.pk-tab .n` (inner, may change) |
 | Rows | `.pk-row`, `.pk-row.sel`, `.pk-row.cur`, `.pk-row.off`, `.pk-row.grp`, `.pk-row[data-v=…]`, `.pk-row[data-tone=…]`, `.pk-row[data-node=…]`, `.pk-row.arr-a/.arr-b` (arriving) (inner, may change) |
 | Row parts | `.pk-lead`, `.pk-mark`, `.pk-dot`, `.pk-dot.corner`, `.pk-node.n-<node>`, `.pk-guides .pk-g`, `.pk-chev`, `.pk-label`, `.pk-label.mono.path .dir/.name`, `.pk-tags`, `.pk-badge`, `.pk-chip`, `.pk-detail`, `.pk-facts`, `.pk-fact.c<i>.f-<format>`, `.pk-meter`, `.pk-cur`, `.pk-gl`, `.pk-gc` (inner, may change) |
-| Selection, sticky, confirm | `.pk-selbar`, `.pk-sticky`, `.pk-spacer.confirming`, `.pk-confirm`, `.pk-ct` (inner, may change) |
+| Selection, sticky, confirm | `.pk-selbar`, `.pk-sticky`, `.pk-rows.confirming`, `.pk-confirm`, `.pk-ct` (inner, may change) |
 | States | `.pk-state.loading .pk-sk`, `.pk-state.error .pk-err`, `.pk-state.empty .pk-empty` (inner, may change) |
 | Preview | `.pk-pv`, `.pk-pv-empty`, `.pk-pv-slot` (inner, may change) |
 | Strip, bar | `.pk-strip`, `.pk-strip-l`, `.pk-schip`, `.pk-bar`, `.pk-btn`, `.pk-btn.primary/.danger/.on/.off/.esc` (inner, may change) |

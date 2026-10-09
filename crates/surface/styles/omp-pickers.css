@@ -597,7 +597,7 @@
 	scrollbar-width: thin;
 	padding: 2px 0 8px;
 }
-.pk-spacer {
+.pk-rows {
 	position: relative;
 	margin: 0 8px;
 }
@@ -623,10 +623,9 @@
 	border-radius: 2px;
 	background: var(--grad);
 }
+/* positioned so the rows paint over the sliding selection bar */
 .pk-row {
-	position: absolute;
-	left: 0;
-	right: 0;
+	position: relative;
 	display: flex;
 	align-items: center;
 	gap: 10px;
@@ -1192,13 +1191,13 @@
 	white-space: nowrap;
 	font-weight: 500;
 }
-.pk-spacer.confirming .pk-row {
+.pk-rows.confirming .pk-row {
 	opacity: 0.5;
 }
-.pk-spacer.confirming .pk-row.sel {
+.pk-rows.confirming .pk-row.sel {
 	visibility: hidden;
 }
-.pk-spacer.confirming .pk-selbar {
+.pk-rows.confirming .pk-selbar {
 	opacity: 0;
 }
 

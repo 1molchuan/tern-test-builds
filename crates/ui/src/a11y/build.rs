@@ -1243,6 +1243,9 @@ impl Walk<'_> {
 			self.cache.scratch.roots.insert(id, space);
 		}
 		let frame = n.layout.has_box.then(|| self.frame(id, n));
+		// What `content-visibility` skips is not exposed (its contents keep
+		// their last styles and have no boxes).
+		let skipped = n.layout.skipped();
 		// The children refresh their bounds unless the frame they were
 		// placed in stands (an element without a box passes its holder's
 		// on).
@@ -1255,7 +1258,9 @@ impl Walk<'_> {
 		};
 		let start = self.cache.scratch.kids.len();
 		let Some(role) = role else {
-			self.children(id, inner, moved, force);
+			if !skipped {
+				self.children(id, inner, moved, force);
+			}
 			let kids = self.cache.scratch.kids.split_off(start);
 			self.commit(id, ctx, Out::Ignored(kids), Vec::new(), true, frame, false);
 			return;
@@ -1268,7 +1273,7 @@ impl Walk<'_> {
 			self.field(&mut node, id, n, role, disabled, &mut runs);
 		} else if let Some(edit) = edit {
 			walked = self.edit(&mut node, id, edit, disabled, inner, moved, force, &mut runs);
-		} else if !roles::leaf(role) && !matches!(tag, Tag::Img | Tag::Svg | Tag::Hr) {
+		} else if !skipped && !roles::leaf(role) && !matches!(tag, Tag::Img | Tag::Svg | Tag::Hr) {
 			self.children(id, inner, moved, force);
 			walked = true;
 		}

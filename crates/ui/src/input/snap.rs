@@ -318,6 +318,14 @@ pub(super) fn set_wait(doc: &mut Document, path: &[NodeId], wait: Option<f64>, f
 	}
 }
 
+/// Moves the start of `node`'s tracked user scroll by `delta`, as its
+/// content moved.
+pub(super) fn shift(doc: &mut Document, node: NodeId, delta: [f32; 2]) {
+	for p in doc.input.snaps.iter_mut().filter(|p| p.node == node) {
+		p.start = [p.start[0] + delta[0], p.start[1] + delta[1]];
+	}
+}
+
 /// Stops tracking a user scroll of `node` (a new gesture or a programmatic
 /// scroll takes over).
 pub(super) fn forget(doc: &mut Document, node: NodeId) {

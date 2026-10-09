@@ -309,7 +309,11 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, rows: bool) {
 		// following; scrolling back to the bottom resumes. Any scroll
 		// re-picks the painted window.
 		let key = id.to_owned();
-		cx.on(el, EventKind::Scroll, move |st: &mut State, ui, _ev| {
+		cx.on(el, EventKind::Scroll, move |st: &mut State, ui, ev| {
+			// Anchoring keeps content in place; it is not the user's scroll.
+			if ev.anchored {
+				return;
+			}
 			let Some(m) = st.nodes.get_mut(&key) else {
 				return;
 			};
@@ -399,7 +403,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 /// Paints the output window after all sibling blocks applied their geometry.
 pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 	let el = m.el;
-	let visible = cx.visible_part(el);
+	let visible = cx.ui.visible_part(el).map(|[top, bottom]| (top, bottom));
 	let scrolls = cx.ui.has_class(el, "scroll");
 	if let Some(panel) = m.state::<Term>().panel.as_mut() {
 		panel.settle(cx.ui, el, visible, scrolls);

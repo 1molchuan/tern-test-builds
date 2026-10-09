@@ -19,12 +19,13 @@
 
 use std::rc::Rc;
 
-use stencil_kit::{RowPool, RowView, Segmented, SegmentedHandle};
+use stencil_kit::{Segmented, SegmentedHandle};
 use stencil_ui::{Component, Event, EventKind, Key, NodeId, Tag, Ui, css::Length, ui};
 
 use super::{Effect, Group, Model, Play, Request, Speed, ms_text};
 use crate::{
 	link::{DrawerTab, Highlight},
+	rows::Rows,
 	view::{Devtools, Hosts},
 };
 
@@ -90,8 +91,8 @@ pub struct Panel {
 	marks:     Vec<Mark>,
 	/// The rows' scroller.
 	rows:      NodeId,
-	/// Pooled rows.
-	pool:      RowPool<Slot>,
+	/// The effects' rows.
+	list:      Rows<Slot>,
 	/// The playhead line.
 	playhead:  NodeId,
 	/// The model version last rendered.
@@ -203,8 +204,7 @@ impl Panel {
 		ui.on(r.ruler, EventKind::PointerUp, end);
 		ui.on(r.ruler, EventKind::PointerCancel, end);
 		ui.on(r.ruler, EventKind::KeyDown, |dt: &mut Devtools, ev| scrub_key(dt, ev));
-		ui.on(r.rows, EventKind::Scroll, |dt: &mut Devtools, _| sync_rows(dt, false));
-		let pool = RowPool::new(ui, r.rows, ROW, 4);
+		let list = Rows::mount(ui, r.rows, ROW, list, create_row, fill_row);
 		Self {
 			root: r.root,
 			pause: r.pause,
@@ -219,7 +219,7 @@ impl Panel {
 			ruler: r.ruler,
 			marks: Vec::new(),
 			rows: r.rows,
-			pool,
+			list,
 			playhead: r.playhead,
 			seen: u64::MAX,
 			shown: None,
@@ -245,6 +245,8 @@ impl Panel {
 		panel.render_bar(ui, model);
 		panel.render_strip(ui, model);
 		panel.render_timeline(ui, model);
+		drop(link);
+		Rows::refill(dt, list, fill_row);
 	}
 
 	/// The toolbar: pause all, speed, group count.
@@ -298,7 +300,7 @@ impl Panel {
 		let Some(group) = model.shown() else {
 			ui.set_attr(self.timeline, "hidden", true);
 			self.shown = None;
-			self.pool.set_len(ui, 0);
+			self.list.set_len(ui, 0);
 			return;
 		};
 		ui.set_attr(self.timeline, "hidden", false);
@@ -329,8 +331,7 @@ impl Panel {
 		ui.style(self.playhead)
 			.set(stencil_ui::css::Property::Left, Length::Percent(percent(time, group.span)));
 		ui.toggle_class(self.timeline, "running", playing);
-		self.pool.set_len(ui, group.effects.len());
-		self.pool.sync(ui, &mut Rows { group }, true);
+		self.list.set_len(ui, group.effects.len());
 	}
 
 	/// Places the ruler's ticks for a timeline spanning `span` ms.
@@ -439,22 +440,14 @@ fn scrub_key(dt: &mut Devtools, ev: &mut Event) {
 	ev.stop();
 }
 
-/// Refills the timeline's rows (on scroll; `all` after content changed).
-fn sync_rows(dt: &mut Devtools, all: bool) {
-	let link = Rc::clone(&dt.link);
-	let link = link.borrow();
-	let Some(group) = link.model.animations.shown() else {
-		return;
-	};
-	dt.panels
-		.animations
-		.pool
-		.sync(&mut dt.ui, &mut Rows { group }, all);
+/// The timeline's rows.
+const fn list(dt: &mut Devtools) -> &mut Rows<Slot> {
+	&mut dt.panels.animations.list
 }
 
 /// The effect a row element shows, for its handlers.
 fn row_effect(dt: &Devtools, node: NodeId) -> Option<NodeId> {
-	let row = dt.panels.animations.pool.row_at(&dt.ui, node)?;
+	let row = dt.panels.animations.list.row_at(&dt.ui, node)?;
 	let model = dt.model();
 	model.animations.shown()?.effects.get(row).map(|e| e.node)
 }
@@ -572,112 +565,110 @@ pub struct Slot {
 	ticked: u64,
 }
 
-/// Fills rows from the shown group.
-struct Rows<'a> {
-	/// The group the timeline shows.
-	group: &'a Group,
+/// Builds a row's children.
+fn create_row(ui: &mut Ui<Devtools>, node: NodeId) -> Slot {
+	ui.add_class(node, "an-row");
+	ui.set_attr(node, "role", "listitem");
+	let who = ui!(ui, node =>
+		<div class="an-who">
+			<button ref=label class="an-el dt-tag" title="Reveal in Elements"/>
+			<span ref=name class="an-name"/>
+		</div>
+	);
+	let track = ui!(ui, node =>
+		<div class="an-track">
+			<i ref=delay class="an-delay" aria-hidden="true"/>
+			<span ref=bar class="an-span">
+				<i ref=fill class="an-fill" aria-hidden="true"/>
+				<span ref=ticks class="an-ticks" aria-hidden="true"/>
+			</span>
+		</div>
+	);
+	let label = who.label;
+	ui.on(label, EventKind::PointerEnter, |dt: &mut Devtools, ev| {
+		if let Some(node) = row_effect(dt, ev.current) {
+			dt.send(crate::Request::Highlight(Some(Highlight::Node(node))));
+		}
+	});
+	ui.on(label, EventKind::PointerLeave, |dt: &mut Devtools, _| {
+		dt.send(crate::Request::Highlight(None));
+	});
+	ui.on(label, EventKind::Click, |dt: &mut Devtools, ev| {
+		if let Some(node) = row_effect(dt, ev.current) {
+			dt.send(crate::Request::Highlight(None));
+			dt.reveal_node(node);
+		}
+	});
+	Slot {
+		label,
+		name: who.name,
+		delay: track.delay,
+		bar: track.bar,
+		fill: track.fill,
+		ticks: track.ticks,
+		effect: None,
+		ticked: u64::MAX,
+	}
 }
 
-impl RowView<Devtools> for Rows<'_> {
-	type Slot = Slot;
-
-	fn create(&mut self, ui: &mut Ui<Devtools>, node: NodeId) -> Slot {
-		ui.add_class(node, "an-row");
-		ui.set_attr(node, "role", "listitem");
-		let who = ui!(ui, node =>
-			<div class="an-who">
-				<button ref=label class="an-el dt-tag" title="Reveal in Elements"/>
-				<span ref=name class="an-name"/>
-			</div>
-		);
-		let track = ui!(ui, node =>
-			<div class="an-track">
-				<i ref=delay class="an-delay" aria-hidden="true"/>
-				<span ref=bar class="an-span">
-					<i ref=fill class="an-fill" aria-hidden="true"/>
-					<span ref=ticks class="an-ticks" aria-hidden="true"/>
-				</span>
-			</div>
-		);
-		let label = who.label;
-		ui.on(label, EventKind::PointerEnter, |dt: &mut Devtools, ev| {
-			if let Some(node) = row_effect(dt, ev.current) {
-				dt.send(crate::Request::Highlight(Some(Highlight::Node(node))));
-			}
-		});
-		ui.on(label, EventKind::PointerLeave, |dt: &mut Devtools, _| {
-			dt.send(crate::Request::Highlight(None));
-		});
-		ui.on(label, EventKind::Click, |dt: &mut Devtools, ev| {
-			if let Some(node) = row_effect(dt, ev.current) {
-				dt.send(crate::Request::Highlight(None));
-				dt.reveal_node(node);
-			}
-		});
-		Slot {
-			label,
-			name: who.name,
-			delay: track.delay,
-			bar: track.bar,
-			fill: track.fill,
-			ticks: track.ticks,
-			effect: None,
-			ticked: u64::MAX,
+/// Shows effect `row` of the shown group in `node`.
+fn fill_row(dt: &mut Devtools, node: NodeId, slot: &mut Slot, row: usize) {
+	let link = Rc::clone(&dt.link);
+	let link = link.borrow();
+	let ui = &mut dt.ui;
+	let Some(group) = link.model.animations.shown() else {
+		return;
+	};
+	let Some(e) = group.effects.get(row) else {
+		return;
+	};
+	let span = group.span;
+	if slot.effect != Some(e.id) {
+		slot.effect = Some(e.id);
+		ui.set_text(slot.label, &e.label);
+		ui.set_text(slot.name, &e.name);
+		ui.set_attr(node, "data-kind", e.kind.key());
+		ui.set_attr(node, "aria-label", format!("{} {}, {}", e.label, e.name, e.kind.label()));
+		ui.set_attr(slot.bar, "title", describe(e));
+	}
+	let p = stencil_ui::css::Property::Left;
+	let w = stencil_ui::css::Property::Width;
+	ui.style(slot.delay)
+		.set(p, Length::Percent(percent(e.offset, span)))
+		.set(w, Length::Percent(percent(e.delay.max(0.0), span)));
+	ui.set_attr(slot.delay, "hidden", e.delay <= 0.0);
+	let active = e.shown_active();
+	ui.style(slot.bar)
+		.set(p, Length::Percent(percent(e.offset + e.delay, span)))
+		.set(w, Length::Percent(percent(active, span)));
+	let into = e.current - e.delay;
+	let done = if active <= 0.0 || into <= 0.0 {
+		0.0
+	} else if e.iterations.is_finite() || into <= active {
+		(into / active).min(1.0)
+	} else {
+		(into % active) / active
+	};
+	ui.style(slot.fill)
+		.set(w, Length::Percent((done * 100.0) as f32));
+	let iterations = e.shown_iterations();
+	if slot.ticked != iterations.to_bits() {
+		slot.ticked = iterations.to_bits();
+		ui.clear_children(slot.ticks);
+		let ticks = (iterations.ceil() as usize).saturating_sub(1);
+		let ticks = if ticks > TICKS { 0 } else { ticks };
+		for k in 1..=ticks {
+			let tick = ui.create(Tag::I);
+			ui.add_class(tick, "an-tick");
+			ui.style(tick)
+				.set(p, Length::Percent(((k as f64 / iterations) * 100.0) as f32));
+			ui.append(slot.ticks, tick);
 		}
 	}
-
-	fn fill(&mut self, ui: &mut Ui<Devtools>, node: NodeId, slot: &mut Slot, row: usize) {
-		let Some(e) = self.group.effects.get(row) else {
-			return;
-		};
-		let span = self.group.span;
-		if slot.effect != Some(e.id) {
-			slot.effect = Some(e.id);
-			ui.set_text(slot.label, &e.label);
-			ui.set_text(slot.name, &e.name);
-			ui.set_attr(node, "data-kind", e.kind.key());
-			ui.set_attr(node, "aria-label", format!("{} {}, {}", e.label, e.name, e.kind.label()));
-			ui.set_attr(slot.bar, "title", describe(e));
-		}
-		let p = stencil_ui::css::Property::Left;
-		let w = stencil_ui::css::Property::Width;
-		ui.style(slot.delay)
-			.set(p, Length::Percent(percent(e.offset, span)))
-			.set(w, Length::Percent(percent(e.delay.max(0.0), span)));
-		ui.set_attr(slot.delay, "hidden", e.delay <= 0.0);
-		let active = e.shown_active();
-		ui.style(slot.bar)
-			.set(p, Length::Percent(percent(e.offset + e.delay, span)))
-			.set(w, Length::Percent(percent(active, span)));
-		let into = e.current - e.delay;
-		let done = if active <= 0.0 || into <= 0.0 {
-			0.0
-		} else if e.iterations.is_finite() || into <= active {
-			(into / active).min(1.0)
-		} else {
-			(into % active) / active
-		};
-		ui.style(slot.fill)
-			.set(w, Length::Percent((done * 100.0) as f32));
-		let iterations = e.shown_iterations();
-		if slot.ticked != iterations.to_bits() {
-			slot.ticked = iterations.to_bits();
-			ui.clear_children(slot.ticks);
-			let ticks = (iterations.ceil() as usize).saturating_sub(1);
-			let ticks = if ticks > TICKS { 0 } else { ticks };
-			for k in 1..=ticks {
-				let tick = ui.create(Tag::I);
-				ui.add_class(tick, "an-tick");
-				ui.style(tick)
-					.set(p, Length::Percent(((k as f64 / iterations) * 100.0) as f32));
-				ui.append(slot.ticks, tick);
-			}
-		}
-		ui.toggle_class(node, "paused", e.play == Play::Paused);
-		ui.toggle_class(node, "done", matches!(e.play, Play::Finished | Play::Gone));
-		ui.toggle_class(node, "gone", e.play == Play::Gone);
-		ui.toggle_class(node, "infinite", !e.iterations.is_finite());
-	}
+	ui.toggle_class(node, "paused", e.play == Play::Paused);
+	ui.toggle_class(node, "done", matches!(e.play, Play::Finished | Play::Gone));
+	ui.toggle_class(node, "gone", e.play == Play::Gone);
+	ui.toggle_class(node, "infinite", !e.iterations.is_finite());
 }
 
 /// A row bar's tooltip: `opacity · 200ms ease-out · delay 50ms · ×3

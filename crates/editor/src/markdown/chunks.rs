@@ -1,11 +1,10 @@
 //! The document as top-level chunks: a mirror of the text, its chunk
-//! boundaries, each chunk's parse (source map) and its height, measured or
-//! estimated.
+//! boundaries and each chunk's parse (source map).
 //!
 //! An edit re-chunks only from the chunk before it up to the first
 //! boundary that matches an old one past the edit (every chunk start is a
 //! sync point of [`stencil_markdown::chunk_iter`]); chunks after it keep
-//! their parse, DOM and measured height and shift by the edit's length
+//! their parse and DOM and shift by the edit's length
 //! (O(chunks) additions, no re-parse). Chunk-local offsets plus a chunk
 //! start mean nothing inside unaffected chunks moves.
 //!
@@ -17,9 +16,8 @@
 //! The link reference definitions of the whole document are kept here: a
 //! change in them re-renders only the chunks that can hold a reference.
 //!
-//! Heights: every chunk has one, estimated from its line count until it is
-//! mounted and measured (the estimate learns the measured pixels per line),
-//! kept as prefix sums in f64 for `y ↔ chunk` lookups.
+//! A chunk's height before it is first laid out is estimated from its line
+//! count ([`Chunk::estimate`]).
 
 use std::{borrow::Cow, ops::Range, rc::Rc};
 
@@ -29,7 +27,7 @@ use stencil_textbuf::ChangeSet;
 
 use super::ops::{Found, PARSE, Style};
 
-/// Height assumed per source line before any chunk is measured (px).
+/// Height assumed per source line of a chunk not laid out yet (px).
 pub const LINE_PX: f32 = 23.0;
 /// Extra height assumed per chunk (block margins, px).
 pub const CHUNK_PX: f32 = 12.0;
@@ -37,28 +35,29 @@ pub const CHUNK_PX: f32 = 12.0;
 /// One top-level chunk.
 pub struct Chunk {
 	/// Where it starts in the document.
-	pub start:    usize,
+	pub start: usize,
 	/// Its length in bytes.
-	pub len:      usize,
+	pub len:   usize,
 	/// Its source lines.
-	pub lines:    u32,
+	pub lines: u32,
 	/// Its parse (dropped when its text changes).
-	pub map:      Option<Rc<SourceMap>>,
-	/// Its height (px), measured or estimated.
-	pub height:   f32,
-	/// Whether `height` was measured.
-	pub measured: bool,
+	pub map:   Option<Rc<SourceMap>>,
 	/// Whether its DOM must be rebuilt before it is shown again (its text or
 	/// the definitions it uses changed).
-	pub stale:    bool,
+	pub stale: bool,
 	/// A stable identity (the view keys its DOM by it).
-	pub key:      u64,
+	pub key:   u64,
 }
 
 impl Chunk {
 	/// The chunk's range in the document.
 	pub const fn range(&self) -> Range<usize> {
 		self.start..self.start + self.len
+	}
+
+	/// Its estimated height (px) until it is first laid out.
+	pub fn estimate(&self) -> f32 {
+		self.lines as f32 * LINE_PX + CHUNK_PX
 	}
 }
 
@@ -86,12 +85,6 @@ pub struct Chunks {
 	pub style: Style,
 	/// Which conventions the style scan settled.
 	found:     Found,
-	/// Prefix sums of heights (`list.len() + 1` entries) when current.
-	prefix:    Vec<f64>,
-	/// Whether `prefix` is stale.
-	dirty:     bool,
-	/// Measured pixels and lines so far (the per-line estimate).
-	learned:   (f64, f64),
 	/// The next chunk key.
 	next_key:  u64,
 }
@@ -172,9 +165,6 @@ impl Chunks {
 			defs: Rc::new(Definitions::default()),
 			style: Style { eol, ..Style::default() },
 			found: Found::default(),
-			prefix: Vec::new(),
-			dirty: true,
-			learned: (0.0, 0.0),
 			next_key: 0,
 		};
 		out.reset();
@@ -191,7 +181,6 @@ impl Chunks {
 		}
 		self.defs = Rc::new(definitions(&self.src));
 		self.found = Found::default();
-		self.dirty = true;
 	}
 
 	/// A new, unparsed chunk over `r`.
@@ -199,28 +188,7 @@ impl Chunks {
 		let lines = line_count(&self.src[r.clone()]);
 		let key = self.next_key;
 		self.next_key += 1;
-		let mut c = Chunk {
-			start: r.start,
-			len: r.len(),
-			lines,
-			map: None,
-			height: 0.0,
-			measured: false,
-			stale: true,
-			key,
-		};
-		c.height = self.estimate(&c);
-		c
-	}
-
-	/// The estimated height of `c`.
-	fn estimate(&self, c: &Chunk) -> f32 {
-		let per_line = if self.learned.1 > 0.0 {
-			(self.learned.0 / self.learned.1) as f32
-		} else {
-			LINE_PX
-		};
-		c.lines as f32 * per_line + CHUNK_PX
+		Chunk { start: r.start, len: r.len(), lines, map: None, stale: true, key }
 	}
 
 	/// Replaces the whole text (the document was reset, or the view fell
@@ -293,7 +261,6 @@ impl Chunks {
 				let c = self.chunk(r);
 				self.list.push(c);
 			}
-			self.dirty = true;
 			return Replaced { old: 0..0, new: 0..n, removed: Vec::new() };
 		}
 		// Start one chunk early: the edit may join it with the next.
@@ -313,12 +280,6 @@ impl Chunks {
 			fresh.push(r);
 		}
 		let old = first..resume;
-		// Keep measured heights where a chunk's replacement starts at the
-		// same place (typing inside it): no layout jump before remeasuring.
-		let kept: Vec<(usize, f32, bool)> = self.list[old.clone()]
-			.iter()
-			.map(|c| (c.start, c.height, c.measured))
-			.collect();
 		// A chunk before the edit that kept its range stays as it is (its
 		// parse, DOM and identity): typing re-chunks only its own chunk.
 		let mut olds: Vec<Option<Chunk>> = self.list.drain(old.clone()).map(Some).collect();
@@ -332,11 +293,7 @@ impl Chunks {
 				new_chunks.push(slot.take().expect("found"));
 				continue;
 			}
-			let mut c = self.chunk(r);
-			if let Some(&(_, h, m)) = kept.iter().find(|k| k.0 == c.start) {
-				c.height = h;
-				c.measured = m;
-			}
+			let c = self.chunk(r);
 			new_chunks.push(c);
 		}
 		let n = new_chunks.len();
@@ -345,7 +302,6 @@ impl Chunks {
 		for c in &mut self.list[first + n..] {
 			c.start = (c.start as isize + delta) as usize;
 		}
-		self.dirty = true;
 		Replaced { old, new: first..first + n, removed }
 	}
 
@@ -431,64 +387,6 @@ impl Chunks {
 			parse_mapped(&parsed_text(&self.src[span.clone()], span.start), &PARSE, &self.defs);
 		(span.start, Rc::new(map))
 	}
-
-	/// Sets chunk `i`'s measured height; true when it changed.
-	pub fn measure(&mut self, i: usize, h: f32) -> bool {
-		let c = &mut self.list[i];
-		if !c.measured {
-			self.learned.0 += f64::from(h);
-			self.learned.1 += f64::from(c.lines);
-		}
-		c.measured = true;
-		if (c.height - h).abs() < 0.25 {
-			return false;
-		}
-		c.height = h;
-		self.dirty = true;
-		true
-	}
-
-	/// Brings the prefix sums up to date.
-	fn sums(&mut self) {
-		if !self.dirty && self.prefix.len() == self.list.len() + 1 {
-			return;
-		}
-		self.prefix.clear();
-		self.prefix.reserve(self.list.len() + 1);
-		let mut y = 0.0;
-		self.prefix.push(0.0);
-		for c in &self.list {
-			y += f64::from(c.height);
-			self.prefix.push(y);
-		}
-		self.dirty = false;
-	}
-
-	/// The top of chunk `i` (px from the document's top).
-	pub fn y_of(&mut self, i: usize) -> f64 {
-		self.sums();
-		self.prefix[i.min(self.list.len())]
-	}
-
-	/// The total height.
-	pub fn total(&mut self) -> f64 {
-		self.sums();
-		self.prefix.last().copied().unwrap_or(0.0)
-	}
-
-	/// The chunk at `y` and how far into it `y` is.
-	pub fn at_y(&mut self, y: f64) -> (usize, f64) {
-		self.sums();
-		if self.list.is_empty() {
-			return (0, 0.0);
-		}
-		let k = self
-			.prefix
-			.partition_point(|&p| p <= y)
-			.saturating_sub(1)
-			.min(self.list.len() - 1);
-		(k, y - self.prefix[k])
-	}
 }
 
 #[cfg(test)]
@@ -561,17 +459,13 @@ mod tests {
 	}
 
 	#[test]
-	fn heights_stay_put_for_chunks_an_edit_does_not_touch() {
+	fn chunks_an_edit_does_not_touch_keep_their_identity() {
 		let src = (0..300)
 			.map(|i| format!("Paragraph {i} with some words.\n\n"))
 			.collect::<Vec<_>>()
 			.concat();
 		let mut chunks = Chunks::new(src, "\n");
-		for i in 0..chunks.list.len() {
-			chunks.measure(i, 40.0 + (i % 7) as f32);
-		}
-		let before: Vec<(u64, f32)> = chunks.list.iter().map(|c| (c.key, c.height)).collect();
-		let y_before = chunks.y_of(200);
+		let before: Vec<u64> = chunks.list.iter().map(|c| c.key).collect();
 		// Typing inside chunk 100.
 		let at = chunks.list[100].start + 3;
 		let changes = ChangeSet::insert(chunks.src.len(), at, "xyz");
@@ -583,34 +477,8 @@ mod tests {
 		);
 		for (k, c) in chunks.list.iter().enumerate() {
 			if !replaced.new.contains(&k) {
-				assert!(
-					before.iter().any(|b| b.0 == c.key && b.1 == c.height),
-					"chunk {k} kept its height and identity"
-				);
+				assert!(before.contains(&c.key), "chunk {k} kept its identity");
 			}
 		}
-		// The edited chunk kept its measured height: nothing below moves.
-		assert_eq!(chunks.y_of(200), y_before);
-		// Measuring again only changes what differs.
-		assert!(!chunks.measure(150, chunks.list[150].height));
-	}
-
-	#[test]
-	fn estimates_learn_from_measurements() {
-		let src = (0..100)
-			.map(|i| format!("line {i}\nline\n\n"))
-			.collect::<Vec<_>>()
-			.concat();
-		let mut chunks = Chunks::new(src, "\n");
-		let est = chunks.list[50].height;
-		for i in 0..10 {
-			chunks.measure(i, 100.0);
-		}
-		let text = chunks.src.clone();
-		chunks.set_text(text);
-		assert!(chunks.list[80].height > est, "new chunks use the learned per-line height");
-		let y = chunks.y_of(40) + 5.0;
-		let (k, dy) = chunks.at_y(y);
-		assert_eq!((k, dy), (40, 5.0));
 	}
 }

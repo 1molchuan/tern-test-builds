@@ -616,7 +616,7 @@ pub(crate) fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &str) {
 		.filter_map(|(i, run)| Some((i, run.live(cx.ui)?.el)))
 		.collect();
 	for (i, el) in drawn {
-		let visible = cx.visible_part(el);
+		let visible = cx.ui.visible_part(el).map(|[top, bottom]| (top, bottom));
 		if let Some(shown) = cx.st.runs.list[i].shown.as_mut() {
 			shown.panel.settle(cx.ui, el, visible, false);
 		}

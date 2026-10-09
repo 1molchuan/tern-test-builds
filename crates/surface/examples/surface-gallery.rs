@@ -19,7 +19,7 @@ use stencil_encoding::{
 	hex,
 };
 use stencil_kit::Theme;
-use stencil_surface::{Chat, Env, Hosts, Output, Place, View, Viewport};
+use stencil_surface::{Chat, Env, Hosts, Output, Place, View};
 use stencil_term::{Config, Screen};
 use stencil_ui::{HasUi, Tag, Ui, color::Rgba8, gfx};
 
@@ -70,6 +70,8 @@ fn main() {
 	stencil_kit::add_sheets(ui, &[("gallery.css", PAGE_CSS)]);
 	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
 	ui.set_viewport(WIDTH as f32, 2400.0, SCALE);
+	// A full-content capture: every block laid out, wherever it falls.
+	ui.set_lazy(false);
 	let body = ui.body();
 	// Left: Tern's theme; right: the program palette.
 	let mut views = Vec::new();
@@ -108,7 +110,6 @@ fn main() {
 				font: FONT,
 				cell: CELL,
 				now,
-				viewport: Viewport::All,
 				visible: true,
 				sized_headings: false,
 				split_diffs: false,

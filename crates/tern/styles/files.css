@@ -1,7 +1,7 @@
 /* Files (src/view/files): the file tree pane at the stage's left edge. The stage gives up the pane's width as an inline
    margin-left (set from Rust, 0 while hidden or overlaid; stage.css) and the pane hangs just outside it (right:100%),
    so it keeps the stage's top and bottom under every layout's bars (the settings sheet's mirror, prefs.css). Rows are
-   the kit's pooled .tree-row (kit tree.css: 24px, --d indent, guides from --d, chevrons). */
+   the kit's .tree-row in a virtual div.rows (kit tree.css: 24px, --d indent, guides from --d, chevrons). */
 
 .ft {
 	position: absolute;
@@ -394,9 +394,6 @@
 	scrollbar-width: thin;
 	outline: none;
 	padding-bottom: 6px;
-	.row-pool {
-		position: relative;
-	}
 }
 /* the selection's label color changes at once (macOS source lists), only the background fades: a color transition
    would restyle the label on every frame of it; the indent is the chevron's margin (rows.rs), not kit's `--d` padding */

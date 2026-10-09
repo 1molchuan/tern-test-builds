@@ -69,7 +69,7 @@ impl ScrollBehavior {
 
 /// Whether `node` is a scroll container that scripts may scroll
 /// (`overflow: hidden | auto | scroll` on either axis).
-pub(super) fn programmatic_scroller(doc: &Document, node: NodeId) -> bool {
+pub fn programmatic_scroller(doc: &Document, node: NodeId) -> bool {
 	let n = doc.node(node);
 	if n.is_text() || !n.layout.has_box {
 		return false;
@@ -170,7 +170,7 @@ fn scroll_programmatically(doc: &mut Document, node: NodeId, to: [f32; 2], smoot
 /// into the visible span `view_start..view_end` with `align`. Spans are
 /// relative to the container's visible padding box (the view already inset by
 /// `scroll-padding`); `current` is the current offset.
-pub(super) fn align_axis(
+pub fn align_axis(
 	start: f32,
 	end: f32,
 	view_start: f32,
@@ -212,10 +212,13 @@ impl Document {
 	/// `scroll-behavior` (behavior `auto`): immediately with a queued Scroll
 	/// event, or animated like [`Document::scroll_to`] with `smooth`.
 	pub fn scroll_into_view(&mut self, node: NodeId, block: ScrollBlock) {
-		self.flush();
 		if !self.contains(node) || !self.is_attached(node) {
 			return;
 		}
+		// Inside skipped `content-visibility` contents, it has a box once its
+		// ancestors lay them out.
+		crate::visibility::activate(self, node);
+		self.flush();
 		let size = self.box_size(node);
 		// Offsets already chosen for inner containers (animated ones have not
 		// moved yet).

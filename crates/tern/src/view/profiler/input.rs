@@ -5,10 +5,13 @@
 use stencil_icons::Icon;
 use stencil_kit::MenuItem;
 use stencil_platform::profile::{Label, short};
-use stencil_ui::{Event, Key, PointerButton};
+use stencil_ui::{Event, Key, PointerButton, ScrollBlock};
 
 use super::{ProfilerView, Show, Sort, Tern, functions};
-use crate::{session::Pane, view::menus};
+use crate::{
+	session::Pane,
+	view::{menus, vrows},
+};
 
 /// How far a ⌘-scroll step zooms (per px of travel).
 const WHEEL_ZOOM: f64 = 0.01;
@@ -477,9 +480,9 @@ pub fn pick(app: &mut Tern, id: u64, frame: Option<u32>) {
 	if let Some(view) = stage.profiler_mut(id) {
 		// A row out of view (or at its edge, where the foot opening may
 		// cover it) comes to the middle.
-		let shown = view.pool.visible();
+		let shown = vrows::visible(ui, view.table, view.list);
 		if let Some(row) = cursor.filter(|&r| !(shown.start < r && r + 1 < shown.end)) {
-			view.pool.scroll_to(ui, row, true);
+			ui.reveal_item(view.table, row, ScrollBlock::Center);
 		}
 		super::refill(ui, view);
 	}
@@ -499,7 +502,7 @@ pub fn sort(app: &mut Tern, id: u64, sort: Sort) {
 /// The function row under `ev` in block `id`'s sheet: its frame.
 fn row_under(app: &Tern, id: u64, ev: &Event) -> Option<(usize, u32)> {
 	let view = app.stage.profiler(id)?;
-	let row = view.pool.row_at(&app.ui, ev.target)?;
+	let row = app.ui.item_index(view.table, ev.target)?;
 	let at = *view.rows.get(row)?;
 	Some((row, view.functions[at].frame))
 }
@@ -557,7 +560,7 @@ pub fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 		ev.stop();
 		let frame = view.functions[view.rows[row]].frame;
 		// Stepping scrolls as little as it can.
-		view.pool.scroll_to(&mut app.ui, row, false);
+		app.ui.reveal_item(view.table, row, ScrollBlock::Nearest);
 		pick(app, id, Some(frame));
 		return;
 	}
@@ -578,14 +581,6 @@ pub fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 			app.ui.focus(canvas);
 		},
 		_ => {},
-	}
-}
-
-/// The sheet scrolled: rows coming into view fill.
-pub fn list_scrolled(app: &mut Tern, id: u64) {
-	let Tern { ui, stage, .. } = app;
-	if let Some(view) = stage.profiler_mut(id) {
-		super::refill(ui, view);
 	}
 }
 

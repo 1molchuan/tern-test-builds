@@ -163,8 +163,6 @@ fn math<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 				marks:       md::Marks::default(),
 				definitions: Rc::default(),
 				state:       Rc::downgrade(cx.rc),
-				window:      None,
-				measures:    None,
 			}));
 		},
 	}

@@ -7,7 +7,6 @@ use std::{
 };
 
 use stencil_icons::{Icon, IconHandle};
-use stencil_kit::RowView;
 use stencil_procs::{Proc, State};
 use stencil_ui::{
 	Component, NodeId, Tag, Ui,
@@ -200,7 +199,7 @@ const CELLS: [Column; 7] = [
 const BITS: [(u8, &str); 6] =
 	[(1, "on"), (2, "cur"), (4, "leaf"), (8, "shut"), (16, "dim"), (32, "own")];
 
-/// One pooled row's elements and what they show.
+/// One mounted row's elements and what they show.
 pub struct Cells {
 	/// The fold chevron.
 	tw:    NodeId,
@@ -244,10 +243,9 @@ pub struct Fill<'a> {
 	pub own:      Option<u32>,
 }
 
-impl RowView<Tern> for Fill<'_> {
-	type Slot = Cells;
-
-	fn create(&mut self, ui: &mut Ui<Tern>, node: NodeId) -> Cells {
+impl Fill<'_> {
+	/// Builds a new row's children in `node` (a `div.tree-row`) once.
+	pub fn create(ui: &mut Ui<Tern>, node: NodeId) -> Cells {
 		ui.add_class(node, "pr-row");
 		ui.set_attr(node, "role", "row");
 		let tw = Component::<Tern>::mount(Icon::Chev, ui, node).root;
@@ -287,7 +285,8 @@ impl RowView<Tern> for Fill<'_> {
 		}
 	}
 
-	fn fill(&mut self, ui: &mut Ui<Tern>, node: NodeId, slot: &mut Cells, row: usize) {
+	/// Shows `row` in `node`; writes only what differs from `slot`.
+	pub fn fill(&self, ui: &mut Ui<Tern>, node: NodeId, slot: &mut Cells, row: usize) {
 		let Some(&r) = self.rows.get(row) else { return };
 		let p = &self.procs[r.at];
 		let flag = |on: bool, bit: u8| if on { bit } else { 0 };

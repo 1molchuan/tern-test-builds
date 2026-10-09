@@ -1,30 +1,26 @@
-//! The grid's DOM: mounting, layout, the row and header rings and what
-//! each slot shows, selection classes, the inline editor's box, fitting
-//! columns to content, and the programmatic API that drives them.
+//! The grid's DOM: mounting, layout, the rows the engine mounts, the cell
+//! and header rings and what each slot shows, selection classes, the inline
+//! editor's box, fitting columns to content, and the programmatic API that
+//! drives them.
 
 use std::rc::Rc;
 
 use stencil_icons::Icon;
 use stencil_ui::{
-	ImageKey, InlineStyle, NodeId, PaintCx, ScrollBehavior, Tag, Ui,
+	ImageKey, InlineStyle, Items, MAX_EXTENT, NodeId, PaintCx, ScrollBehavior, Tag, Ui,
 	css::{FontFamily, Property, Value},
 	gfx,
 };
 
 use super::{
-	AUTOFIT_CAP, Align, CellKind, CellStyle, Columns, DEFAULT_WIDTH, EXTRA_HEIGHT, EditMode,
-	EditStart, FIT_ROWS, Grid, GridHost, GridModel, HEADER_HEIGHT, OVERSCAN_PX, OVERSCAN_ROWS, Pos,
-	ROW_HEIGHT, Rows, SelectMode, Sort,
-	geom::{float, index, px},
+	AUTOFIT_CAP, Align, COLUMN_REACH, CellKind, CellStyle, Columns, DEFAULT_WIDTH, EXTRA_HEIGHT,
+	EditMode, EditStart, FIT_ROWS, Grid, GridCtx, GridHost, GridModel, HEADER_HEIGHT, Pos,
+	ROW_HEIGHT, Rows, SelectMode, Sort, geom::float,
 };
-use crate::components::{MAX_SPACER, decorative_icon};
+use crate::components::decorative_icon;
 
 /// A slot showing nothing.
 pub(super) const NONE: usize = usize::MAX;
-
-/// Distance in CSS px the mounted rows may drift from the base row before
-/// slots are re-anchored (virtual pixels), keeping their `top`s precise.
-const REANCHOR: f64 = 262_144.0;
 
 /// Selection state bits of a cell.
 const ON: u8 = 1;
@@ -69,7 +65,7 @@ pub(super) struct CellSlot {
 	state:  u8,
 }
 
-/// One pooled row.
+/// One mounted row.
 pub(super) struct RowSlot {
 	/// `div.gr-row`.
 	node:   NodeId,
@@ -77,18 +73,12 @@ pub(super) struct RowSlot {
 	fz:     NodeId,
 	/// The row number cell.
 	num:    NodeId,
-	/// Its text node.
-	digits: NodeId,
 	/// Frozen cells (in the sticky part).
 	frozen: Vec<CellSlot>,
 	/// The cell ring (`p mod q`).
 	cells:  Vec<CellSlot>,
-	/// Row shown ([`NONE`]: none).
+	/// Row shown.
 	row:    usize,
-	/// Written `top` relative to the plane.
-	top:    f32,
-	/// Carries `hidden`.
-	hidden: bool,
 	/// Row number highlighted.
 	on:     bool,
 }
@@ -444,33 +434,52 @@ impl HeadSlot {
 }
 
 impl RowSlot {
-	/// A new hidden row under `plane`, `stride` px tall.
-	fn new<A: 'static>(ui: &mut Ui<A>, plane: NodeId, stride: f32) -> Self {
-		let node = el(ui, Tag::Div, "gr-row", plane);
+	/// A new detached row showing `row`, `stride` px tall.
+	fn new<A: 'static>(ui: &mut Ui<A>, row: usize, stride: f32) -> Self {
+		let node = ui.create(Tag::Div);
+		ui.add_class(node, "gr-row");
 		ui.set_attr(node, "role", "row");
-		ui.set_attr(node, "hidden", true);
-		ui.set_style(
-			node,
-			InlineStyle::new()
-				.with(Property::Top, 0.0)
-				.with(Property::Height, stride),
-		);
+		ui.set_attr(node, "aria-rowindex", float(row + 2));
+		ui.set_style(node, InlineStyle::new().with(Property::Height, stride));
 		let fz = el(ui, Tag::Div, "gr-fz", node);
 		let num = el(ui, Tag::Div, "gr-rh", fz);
 		ui.set_attr(num, "role", "rowheader");
-		let digits = ui.append_text(num, "");
-		Self {
-			node,
-			fz,
-			num,
-			digits,
-			frozen: Vec::new(),
-			cells: Vec::new(),
-			row: NONE,
-			top: f32::NAN,
-			hidden: true,
-			on: false,
+		let mut buf = [0; 20];
+		ui.append_text(num, decimal(row + 1, &mut buf));
+		Self { node, fz, num, frozen: Vec::new(), cells: Vec::new(), row, on: false }
+	}
+}
+
+/// Writes selection classes on mounted row `slot`'s number and cells.
+fn mark_row<A: 'static>(
+	ui: &mut Ui<A>,
+	slot: &mut RowSlot,
+	sel: &super::GridSelection,
+	drop: Option<Pos>,
+) {
+	let row = slot.row;
+	let cursor = sel.cursor();
+	let on = sel.ranges().iter().any(|r| r.rows.contains(&row));
+	if on != slot.on {
+		slot.on = on;
+		ui.toggle_class(slot.num, "on", on);
+	}
+	for cell in slot.frozen.iter_mut().chain(slot.cells.iter_mut()) {
+		if cell.col == NONE || cell.hidden {
+			continue;
 		}
+		let p = Pos::new(row, cell.col);
+		let mut state = 0;
+		if sel.contains(row, cell.col) {
+			state |= ON;
+		}
+		if cursor == Some(p) {
+			state |= CUR;
+		}
+		if drop == Some(p) {
+			state |= DROP;
+		}
+		cell.mark(ui, state);
 	}
 }
 
@@ -493,8 +502,8 @@ impl Grid {
 		ui.set_attr(root, "tabindex", 0);
 		ui.set_attr(root, "aria-multiselectable", "true");
 		let scroller = el(ui, Tag::Div, "gr-scroll", root);
-		let space = el(ui, Tag::Div, "gr-space", scroller);
-		let head = el(ui, Tag::Div, "gr-head", space);
+		let body = el(ui, Tag::Div, "gr-body", scroller);
+		let head = el(ui, Tag::Div, "gr-head", body);
 		ui.set_attr(head, "role", "row");
 		let head_row = el(ui, Tag::Div, "gr-hrow", head);
 		let extra_row = el(ui, Tag::Div, "gr-xrow", head);
@@ -504,22 +513,37 @@ impl Grid {
 		ui.set_attr(corner, "title", "Select all  ⌘A");
 		let extra_fz = el(ui, Tag::Div, "gr-xfz", head_fz);
 		let extra_gap = el(ui, Tag::Div, "gr-xgap", extra_fz);
-		let plane = el(ui, Tag::Div, "gr-plane", space);
-		let input = el(ui, Tag::Input, "gr-ed", space);
+		let items = el(ui, Tag::Div, "gr-rows", body);
+		ui.set_attr(items, "role", "rowgroup");
+		ui.set_uniform_items(items, 0, ROW_HEIGHT);
+		ui.set_items(items, Items {
+			mount:   Box::new(move |app: &mut A, i| {
+				let mut node = None;
+				app.with_grid(key, &mut |GridCtx { ui, grid, model }| {
+					node = Some(grid.mount_row(ui, model, i));
+				});
+				node.unwrap_or_else(|| app.ui().create(Tag::Div))
+			}),
+			unmount: Box::new(move |app: &mut A, _, node| {
+				app.with_grid(key, &mut |GridCtx { grid, .. }| grid.unmount_row(node));
+				app.ui().remove(node);
+			}),
+		});
+		let input = el(ui, Tag::Input, "gr-ed", body);
 		ui.set_attr(input, "hidden", true);
 		ui.set_attr(input, "spellcheck", "false");
 		ui.set_attr(input, "aria-label", "Cell value");
-		let area = el(ui, Tag::Textarea, "gr-ed multi", space);
+		let area = el(ui, Tag::Textarea, "gr-ed multi", body);
 		ui.set_attr(area, "hidden", true);
 		ui.set_attr(area, "spellcheck", "false");
 		ui.set_attr(area, "aria-label", "Cell value");
-		let slot = el(ui, Tag::Div, "gr-eslot", space);
+		let slot = el(ui, Tag::Div, "gr-eslot", body);
 		ui.set_attr(slot, "hidden", true);
 		let grid = Self {
 			key,
 			root,
 			scroller,
-			space,
+			body,
 			head,
 			head_fz,
 			head_top,
@@ -528,7 +552,7 @@ impl Grid {
 			extra_gap,
 			head_row,
 			extra_row,
-			plane,
+			items,
 			editor: Editor {
 				input,
 				area,
@@ -539,7 +563,6 @@ impl Grid {
 				rect: [f32::NAN; 4],
 			},
 			stride: ROW_HEIGHT,
-			restride: false,
 			wrap: false,
 			numbers: true,
 			frozen: 0,
@@ -551,13 +574,10 @@ impl Grid {
 			cols: 0,
 			columns: Columns::default(),
 			dirty: true,
-			ring: Vec::new(),
+			live: Vec::new(),
 			heads: Vec::new(),
 			frozen_head: Vec::new(),
 			q: 0,
-			base: 0,
-			plane_top: f32::NAN,
-			window: 0..0,
 			visible: 0..0,
 			colwin: 0..0,
 			needed: 0..0,
@@ -584,9 +604,12 @@ impl Grid {
 		}
 	}
 
-	/// Vertical geometry for the current counts.
-	pub(super) const fn row_geom(&self, head: f32) -> Rows {
-		Rows { count: self.rows, stride: self.stride, head }
+	/// Vertical geometry for the current counts and scrollport, as the
+	/// engine maps the rows (see [`Rows`]).
+	pub(super) fn row_geom<A: 'static>(&self, ui: &Ui<A>) -> Rows {
+		let (_, [_, ch]) = self.viewport(ui);
+		let cap = MAX_EXTENT / self.zoom(ui);
+		Rows::new(self.rows, self.stride, self.head_height(), ch, cap)
 	}
 
 	/// The grid's effective CSS `zoom`: its px (widths, row pitch, the
@@ -649,8 +672,8 @@ impl Grid {
 	}
 
 	/// Follows the scroll offset and the grid's size (call after a resize;
-	/// scrolling calls it itself): rewrites only slots whose row or column
-	/// changed. Applies pending configuration.
+	/// scrolling calls it itself): rewrites only cells whose column changed
+	/// (the engine mounts and releases rows). Applies pending configuration.
 	pub fn sync<A: 'static>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel) {
 		self.update(ui, model, false);
 	}
@@ -667,13 +690,7 @@ impl Grid {
 		self.columns = Columns::new(&self.widths[..cols], &self.hidden, self.frozen, head);
 		let height = self.head_height();
 		let sticky = self.columns.sticky();
-		let rows = self.row_geom(height);
-		ui.set_style(
-			self.space,
-			InlineStyle::new()
-				.with(Property::Width, self.columns.width())
-				.with(Property::Height, height + rows.spacer()),
-		);
+		ui.set_style(self.body, InlineStyle::new().with(Property::Width, self.columns.width()));
 		ui.set_style(self.head, InlineStyle::new().with(Property::Height, height));
 		ui.set_style(
 			self.head_fz,
@@ -706,16 +723,9 @@ impl Grid {
 		for slot in &mut self.heads {
 			slot.col = NONE;
 		}
-		// Rows: a new pitch rebuilds them; otherwise resize their sticky
-		// part and frozen cells.
-		if self.restride {
-			self.restride = false;
-			for slot in self.ring.drain(..) {
-				ui.remove(slot.node);
-			}
-		}
-		for slot in &mut self.ring {
-			slot.row = NONE;
+		// Mounted rows: pitch, sticky part and frozen cells.
+		for slot in &mut self.live {
+			ui.style(slot.node).set(Property::Height, self.stride);
 			ui.style(slot.fz).set(Property::Width, sticky);
 			ui.style(slot.num).set(Property::Width, head);
 			ui.set_attr(slot.num, "hidden", head == 0.0);
@@ -735,7 +745,6 @@ impl Grid {
 				cell.col = NONE;
 			}
 		}
-		self.plane_top = f32::NAN;
 	}
 
 	/// Creates or removes extra-row slots to match the column count and
@@ -788,54 +797,19 @@ impl Grid {
 		if self.dirty {
 			self.relayout(ui);
 		}
-		let head = self.head_height();
-		let ([left, offset], [cw, ch]) = self.viewport(ui);
-		let view = (ch - head).max(0.0);
-		let rows = self.row_geom(head);
-		let stride = f64::from(self.stride);
-		let virt = rows.virt(offset, view);
-		self.visible = rows.visible(offset, view);
-		let count = index((f64::from(view) / stride).ceil()) + 1 + 2 * OVERSCAN_ROWS;
-		let start = self.visible.start.saturating_sub(OVERSCAN_ROWS);
-		let window = start..(start + count).min(self.rows);
-		self.window = window.clone();
-
-		// Ring size follows the view's row count (remapping every row).
-		if self.ring.len() != count {
-			while self.ring.len() > count {
-				let slot = self.ring.pop().expect("longer than count");
-				ui.remove(slot.node);
-			}
-			while self.ring.len() < count {
-				let slot = self.new_row(ui);
-				self.ring.push(slot);
-			}
-			for slot in &mut self.ring {
-				slot.row = NONE;
-			}
-		}
-		// Virtual pixels: re-anchor near the window (every top changes).
-		let base = self.base;
-		if rows.total() <= f64::from(MAX_SPACER) {
-			self.base = 0;
-		} else if (float(start) - float(self.base)).abs() * stride > REANCHOR {
-			self.base = start;
-		}
-		let rebase = base != self.base;
-		let plane_top = head + px(f64::from(offset) + float(self.base).mul_add(stride, -virt));
-		if plane_top != self.plane_top {
-			self.plane_top = plane_top;
-			ui.style(self.plane).set(Property::Top, plane_top);
-		}
+		let stride = self.stride * self.zoom(ui);
+		ui.set_uniform_items(self.items, self.rows, stride);
+		let ([left, offset], [cw, _]) = self.viewport(ui);
+		self.visible = self.row_geom(ui).visible(offset);
 
 		// Column ring: grows to the widest window seen (remapping cells).
-		let colwin = self.columns.window(left, cw, OVERSCAN_PX);
+		let colwin = self.columns.window(left, cw, COLUMN_REACH);
 		if colwin.len() > self.q {
 			self.q = colwin.len();
 			for slot in &mut self.heads {
 				slot.col = NONE;
 			}
-			for slot in &mut self.ring {
+			for slot in &mut self.live {
 				for cell in &mut slot.cells {
 					cell.col = NONE;
 				}
@@ -849,22 +823,33 @@ impl Grid {
 		self.colwin = colwin;
 
 		self.fill_heads(ui, model, all);
-		let lead = window.start % count.max(1);
-		for j in 0..count {
-			let row = window.start + (j + count - lead) % count;
-			self.fill_row(ui, model, j, row, all, rebase);
+		for j in 0..self.live.len() {
+			self.fill_row(ui, model, j, all);
 		}
 		self.mark(ui);
 		self.place_editor(ui);
-		if all || self.needed != window {
-			self.needed = window.clone();
-			model.need(window);
+		self.need(ui, model, all);
+	}
+
+	/// Tells the model which rows the view wants when they changed (`all`:
+	/// always).
+	fn need<A: 'static>(&mut self, ui: &Ui<A>, model: &mut dyn GridModel, all: bool) {
+		let wanted = ui.wanted_items(self.items);
+		if all || self.needed != wanted {
+			self.needed = wanted.clone();
+			model.need(wanted);
 		}
 	}
 
-	/// A new row slot with the current layout's sticky part.
-	fn new_row<A: 'static>(&self, ui: &mut Ui<A>) -> RowSlot {
-		let mut slot = RowSlot::new(ui, self.plane, self.stride);
+	/// Builds row `row`'s element for the engine to mount (see
+	/// [`stencil_ui::Items`]).
+	fn mount_row<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		model: &mut dyn GridModel,
+		row: usize,
+	) -> NodeId {
+		let mut slot = RowSlot::new(ui, row, self.stride);
 		let head = self.columns.head;
 		ui.style(slot.fz)
 			.set(Property::Width, self.columns.sticky());
@@ -875,7 +860,20 @@ impl Grid {
 			set_px(ui, cell.node, Property::Width, &mut cell.width, self.columns.w(p));
 			slot.frozen.push(cell);
 		}
-		slot
+		let node = slot.node;
+		self.live.push(slot);
+		let j = self.live.len() - 1;
+		self.fill_row(ui, model, j, true);
+		mark_row(ui, &mut self.live[j], &self.sel, self.drop);
+		self.need(ui, model, false);
+		node
+	}
+
+	/// Forgets the row the engine released as `node` (it removes it).
+	fn unmount_row(&mut self, node: NodeId) {
+		if let Some(j) = self.live.iter().position(|s| s.node == node) {
+			self.live.swap_remove(j);
+		}
 	}
 
 	/// Fills the frozen header cells and the header ring for the column
@@ -906,40 +904,19 @@ impl Grid {
 		}
 	}
 
-	/// Shows `row` in ring slot `j` (hidden past the rows); `all` rereads
-	/// its cells, `rebase` rewrites its `top`.
-	fn fill_row<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		model: &dyn GridModel,
-		j: usize,
-		row: usize,
-		all: bool,
-		rebase: bool,
-	) {
-		let Self { ring, columns, colwin, q, base, stride, rows, window, .. } = self;
-		let slot = &mut ring[j];
-		if row >= window.end || row >= *rows {
-			slot.row = NONE;
-			set_hidden(ui, slot.node, &mut slot.hidden, true);
+	/// Shows the cells of mounted row `j` for the column window; `all`
+	/// rereads them. Rows past the model's end wait for the engine to
+	/// release them.
+	fn fill_row<A: 'static>(&mut self, ui: &mut Ui<A>, model: &dyn GridModel, j: usize, all: bool) {
+		let Self { live, columns, colwin, q, rows, .. } = self;
+		let slot = &mut live[j];
+		let row = slot.row;
+		if row >= *rows {
 			return;
-		}
-		set_hidden(ui, slot.node, &mut slot.hidden, false);
-		let top = px((float(row) - float(*base)) * f64::from(*stride));
-		if rebase {
-			slot.top = f32::NAN;
-		}
-		set_px(ui, slot.node, Property::Top, &mut slot.top, top);
-		let fresh = all || slot.row != row;
-		if slot.row != row {
-			slot.row = row;
-			let mut buf = [0; 20];
-			ui.set_text(slot.digits, decimal(row + 1, &mut buf));
-			ui.set_attr(slot.node, "aria-rowindex", float(row + 2));
 		}
 		for (p, cell) in slot.frozen.iter_mut().enumerate() {
 			let col = columns.shown[p];
-			if fresh || cell.col != col {
+			if all || cell.col != col {
 				cell.fill(ui, model, row, col);
 			}
 		}
@@ -959,7 +936,7 @@ impl Grid {
 			set_px(ui, cell.node, Property::Left, &mut cell.left, columns.x[p]);
 			set_px(ui, cell.node, Property::Width, &mut cell.width, columns.w(p));
 			let col = columns.shown[p];
-			if fresh || cell.col != col {
+			if all || cell.col != col {
 				cell.fill(ui, model, row, col);
 			}
 		}
@@ -968,34 +945,10 @@ impl Grid {
 	/// Writes selection classes on every mounted cell, row number and
 	/// header.
 	pub(super) fn mark<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		let Self { ring, heads, frozen_head, sel, drop, root, focused, .. } = self;
+		let Self { live, heads, frozen_head, sel, drop, root, focused, .. } = self;
 		ui.toggle_class(*root, "focused", *focused);
-		let cursor = sel.cursor();
-		let state = |row: usize, col: usize| {
-			let mut s = 0;
-			if sel.contains(row, col) {
-				s |= ON;
-			}
-			if cursor == Some(super::Pos::new(row, col)) {
-				s |= CUR;
-			}
-			if *drop == Some(super::Pos::new(row, col)) {
-				s |= DROP;
-			}
-			s
-		};
-		for slot in ring.iter_mut().filter(|s| s.row != NONE) {
-			let row = slot.row;
-			let on = sel.ranges().iter().any(|r| r.rows.contains(&row));
-			if on != slot.on {
-				slot.on = on;
-				ui.toggle_class(slot.num, "on", on);
-			}
-			for cell in slot.frozen.iter_mut().chain(slot.cells.iter_mut()) {
-				if cell.col != NONE && !cell.hidden {
-					cell.mark(ui, state(row, cell.col));
-				}
-			}
+		for slot in live.iter_mut() {
+			mark_row(ui, slot, sel, *drop);
 		}
 		for h in heads.iter_mut().chain(frozen_head.iter_mut()) {
 			if h.col != NONE {
@@ -1009,11 +962,8 @@ impl Grid {
 	/// laid out now (frozen cells at the scroll's left).
 	pub(super) fn cell_box<A: 'static>(&self, ui: &Ui<A>, p: Pos) -> Option<[f32; 4]> {
 		let at = self.columns.pos_exact(p.col)?;
-		let ([left, offset], [_, ch]) = self.viewport(ui);
-		let head = self.head_height();
-		let rows = self.row_geom(head);
-		let virt = rows.virt(offset, (ch - head).max(0.0));
-		let y = head + px(float(p.row).mul_add(f64::from(self.stride), -virt)) + offset;
+		let ([left, offset], _) = self.viewport(ui);
+		let y = self.row_geom(ui).y(p.row, offset) + offset;
 		let x = if at < self.columns.frozen {
 			self.columns.x[at] + left
 		} else {
@@ -1072,12 +1022,12 @@ impl Grid {
 		if self.dirty {
 			self.relayout(ui);
 		}
+		let stride = self.stride * self.zoom(ui);
+		ui.set_uniform_items(self.items, self.rows, stride);
 		ui.flush();
-		let head = self.head_height();
-		let ([left, offset], [cw, ch]) = self.viewport(ui);
-		let rows = self.row_geom(head);
+		let ([left, offset], [cw, _]) = self.viewport(ui);
 		let top = if p.row < self.rows {
-			rows.reveal(p.row, offset, (ch - head).max(0.0), center)
+			self.row_geom(ui).reveal(p.row, offset, center)
 		} else {
 			offset
 		};
@@ -1304,28 +1254,22 @@ impl Grid {
 		self.colwin.clone()
 	}
 
-	/// Mounted rows (tests).
+	/// The rows' virtual container (tests).
 	#[cfg(test)]
-	pub(super) fn window(&self) -> std::ops::Range<usize> {
-		self.window.clone()
+	pub(super) const fn items(&self) -> NodeId {
+		self.items
 	}
 
 	/// The element showing cell `p`, when mounted (tests).
 	#[cfg(test)]
 	pub(super) fn cell_node(&self, p: Pos) -> Option<NodeId> {
-		self.ring.iter().filter(|r| r.row == p.row).find_map(|r| {
+		self.live.iter().filter(|r| r.row == p.row).find_map(|r| {
 			r.frozen
 				.iter()
 				.chain(r.cells.iter())
 				.find(|c| c.col == p.col && !c.hidden)
 				.map(|c| c.node)
 		})
-	}
-
-	/// Mounted row slots (tests).
-	#[cfg(test)]
-	pub(super) const fn ring_len(&self) -> usize {
-		self.ring.len()
 	}
 
 	/// Cell slots per row (tests).
