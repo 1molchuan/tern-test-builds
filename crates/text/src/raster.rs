@@ -6,7 +6,7 @@ use stencil_color::{Rgb8, linear_to_srgb, srgb_to_linear};
 use crate::{backend, fonts::FontSystem};
 
 /// CSS `-webkit-font-smoothing`. Chrome honors it on macOS only; the
-/// portable backend ignores it like Chrome elsewhere.
+/// DirectWrite and portable backends ignore it like Chrome elsewhere.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FontSmoothing {
 	/// `auto` (and `subpixel-antialiased`, the same on macOS without LCD
@@ -208,10 +208,10 @@ fn ink_box(bitmap: &GlyphBitmap) -> Option<[f32; 4]> {
 #[derive(Clone, Copy, Debug)]
 pub enum DeviceGamma {
 	/// The sRGB curve (`SK_GAMMA_SRGB`).
-	#[cfg_attr(not(coretext), expect(dead_code, reason = "Chrome's macOS gamma"))]
+	#[cfg_attr(portable, expect(dead_code, reason = "Chrome's macOS and Windows gamma"))]
 	Srgb,
 	/// A power curve (`SK_GAMMA_EXPONENT`).
-	#[cfg_attr(coretext, expect(dead_code, reason = "Chrome's Linux gamma"))]
+	#[cfg_attr(coretext, expect(dead_code, reason = "Chrome's Linux and tuned Windows gamma"))]
 	Power(f32),
 }
 
@@ -256,6 +256,18 @@ pub fn gamma_table(rgb: Rgb8, num: u32, den: u32) -> u8 {
 		.0
 		.map(|c| canonical(canonical(u32::from(c)) * num / den));
 	(canonical(luminance(r, g, b)) >> 5) as u8
+}
+
+/// Maps A8 `coverage` through the table of `tables` that `mask` selects
+/// when it is [`GlyphMask::PreBlended`]; other masks keep plain coverage.
+#[cfg(not(coretext))]
+pub fn pre_blend(tables: &[[u8; 256]; 8], mask: GlyphMask, coverage: &mut [u8]) {
+	if let GlyphMask::PreBlended(table) = mask {
+		let table = &tables[usize::from(table & 7)];
+		for c in coverage {
+			*c = table[usize::from(*c)];
+		}
+	}
 }
 
 /// Skia's mask gamma pre-blend tables for the 8 canonical luminances

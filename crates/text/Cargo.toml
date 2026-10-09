@@ -1,13 +1,14 @@
 [package]
 name = "stencil-text"
-description = "Text stack: font matching and fallback, glyph rasterization (CoreText on macOS, installed fonts plus skrifa + tiny-skia elsewhere), HarfBuzz-compatible shaping, line breaking and paragraph layout."
+description = "Text stack: font matching and fallback, glyph rasterization (CoreText on macOS, DirectWrite on Windows, installed fonts plus skrifa + tiny-skia elsewhere), HarfBuzz-compatible shaping, line breaking and paragraph layout."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
 
 [features]
-# Pure-Rust font backend (skrifa + tiny-skia) on macOS and iOS too, instead of CoreText.
+# Pure-Rust font backend (installed fonts from the font directories, skrifa +
+# tiny-skia) on macOS, iOS and Windows too, instead of CoreText or DirectWrite.
 portable = ["dep:tiny-skia", "dep:fontdb", "dep:stencil-image"]
 
 [dependencies]
@@ -17,7 +18,7 @@ rustc-hash.workspace = true
 skrifa.workspace = true
 smallvec.workspace = true
 stencil-color.workspace = true
-# OpenType SVG glyphs of the portable backend.
+# OpenType SVG glyphs of the portable and DirectWrite backends.
 stencil-image = { workspace = true, optional = true }
 thiserror.workspace = true
 tiny-skia = { workspace = true, optional = true }
@@ -27,9 +28,20 @@ unicode-linebreak.workspace = true
 xutf.workspace = true
 
 [target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
-fontdb.workspace = true
 stencil-image.workspace = true
 tiny-skia.workspace = true
+
+# The portable backend's index of the font directories.
+[target.'cfg(not(any(target_os = "macos", target_os = "ios", windows)))'.dependencies]
+fontdb.workspace = true
+
+# DirectWrite: the system's faces, fallback and glyph rasterization; the
+# ClearType tuner's text settings (registry, primary display). `implement`
+# expands to `windows_core` paths.
+[target.'cfg(windows)'.dependencies]
+parking_lot.workspace = true
+windows = { workspace = true, features = ["Win32_Graphics_DirectWrite", "Win32_System_Registry"] }
+windows-core.workspace = true
 
 # The font directories fontconfig configures (NixOS lists its font packages
 # only there).

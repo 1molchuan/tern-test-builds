@@ -156,9 +156,9 @@ fn tabular_nums_equalize_digits() {
 	assert!((ones.width - eights.width).abs() < 1e-3, "{} vs {}", ones.width, eights.width);
 }
 
-#[cfg(coretext)]
+#[cfg(any(coretext, dwrite))]
 #[test]
-fn missing_glyph_falls_back_through_coretext() {
+fn missing_glyph_falls_back_through_the_platform_cascade() {
 	let mut fonts = fonts();
 	let paragraph =
 		layout(&mut fonts, &text("\u{2318}K", &mono(13.0)), None, &ParagraphStyle::default());
@@ -193,12 +193,12 @@ fn private_use_icons_take_the_built_in_symbols_unless_a_family_maps_them() {
 	}
 }
 
-#[cfg(coretext)]
+#[cfg(any(coretext, dwrite))]
 #[test]
-fn variation_selectors_pick_emoji_or_text_faces_through_coretext() {
+fn variation_selectors_pick_emoji_or_text_faces_through_the_platform_cascade() {
 	let mut fonts = fonts();
-	// `None`: whichever face CoreText's cascade has (a text one where an
-	// installed font maps 😀, else Apple Color Emoji), never `.notdef`.
+	// `None`: whichever face the platform's cascade has (a text one where an
+	// installed font maps 😀, else the color emoji font), never `.notdef`.
 	for (string, color) in [
 		("\u{2764}\u{FE0F}", Some(true)),
 		("\u{2764}", Some(false)),
@@ -375,7 +375,7 @@ fn smoothing_masks_rasterize_separately() {
 /// bottoms of `H`, `E` and `T` (cap height, baseline) land on whole device
 /// rows, so a glyph's first and last rows carry as much ink as their
 /// neighbors instead of fading out.
-#[cfg(not(coretext))]
+#[cfg(portable)]
 #[test]
 fn light_hinting_lands_flat_edges_on_whole_rows() {
 	let mut fonts = fonts();

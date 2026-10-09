@@ -1,7 +1,8 @@
 //! Pure-Rust backend: installed fonts from the platform's font directories
 //! ([`system`]), cascade fallback over the registered then the installed
-//! faces, advances from skrifa, skrifa outlines filled by tiny-skia and color
-//! glyphs (COLR, embedded bitmaps, SVG) painted by [`color`].
+//! faces, advances from skrifa ([`super::advances`]), skrifa outlines
+//! filled by tiny-skia ([`super::outline`]) and color glyphs (COLR, embedded
+//! bitmaps, SVG) painted by [`super::color`].
 //!
 //! Outlines rasterize like Chrome's text on Linux: hinted for fontconfig's
 //! default `hintslight` (Skia's `kSlight`, FreeType's `FT_LOAD_TARGET_LIGHT`),
@@ -10,30 +11,31 @@
 //! layout), and pre-blended for the text luminance with Chrome's Linux mask
 //! gamma.
 
-mod color;
 mod system;
 
 use std::sync::LazyLock;
 
-use harfrust::font::{BuiltinFontFuncs, FontFuncs};
-use rustc_hash::FxHashMap;
 use skrifa::{
 	GlyphId, MetadataProvider,
 	instance::{LocationRef, Size},
-	metrics::GlyphMetrics,
 	outline::{
 		DrawError, DrawSettings, Engine, GlyphStyles, HintingInstance, HintingOptions,
-		OutlineGlyphCollection, OutlineGlyphFormat, OutlinePen, SmoothMode, Target,
+		OutlineGlyphCollection, OutlineGlyphFormat, SmoothMode, Target,
 	},
 };
 use stencil_color::Rgb8;
-use tiny_skia::{FillRule, Mask, PathBuilder, Transform};
+use tiny_skia::PathBuilder;
 
 pub use self::system::{Installed, fallback, installed_generation, system};
-use super::{MAX_EDGE, PAD, SKEW};
+use super::{
+	color,
+	outline::{self, PathPen},
+};
 use crate::{
 	fonts::{Face, FontInstance, SizedFont},
-	raster::{DeviceGamma, FontSmoothing, GlyphBitmap, GlyphMask, gamma_table, mask_gamma_tables},
+	raster::{
+		DeviceGamma, FontSmoothing, GlyphBitmap, GlyphMask, gamma_table, mask_gamma_tables, pre_blend,
+	},
 };
 
 /// Per-face state: faces are read straight from their bytes, plus the
@@ -43,9 +45,9 @@ use crate::{
 pub struct FaceHandle {
 	/// The light target's engine (with the autohinter's per-glyph styles),
 	/// chosen when the face is first hinted.
-	engine: Option<Engine>,
+	engine:         Option<Engine>,
 	/// OpenType SVG documents parsed so far.
-	svg:    color::SvgDocs,
+	pub(super) svg: color::SvgDocs,
 }
 
 /// Per-size state: the hinter, created on the first raster.
@@ -63,54 +65,6 @@ const LIGHT: Target = Target::Smooth {
 	symmetric_rendering:     true,
 	preserve_linear_metrics: true,
 };
-
-/// Glyph advances of one font instance at one size, in 16.16 px, from
-/// skrifa's unhinted metrics with HVAR deltas at full precision.
-pub struct Advances {
-	/// Size in CSS px.
-	size:   f32,
-	/// Glyph → advance in 16.16 px.
-	glyphs: FxHashMap<u32, i32>,
-}
-
-impl Advances {
-	/// Advances of `font` (an instance of `face`) at `size` CSS px.
-	#[expect(
-		clippy::unnecessary_wraps,
-		reason = "matches the CoreText backend, whose face load can fail"
-	)]
-	pub fn new(_face: &mut Face, _font: &FontInstance, size: f32) -> Option<Self> {
-		Some(Self { size, glyphs: FxHashMap::default() })
-	}
-
-	/// harfrust callbacks reading advances of `font` from `face`'s bytes.
-	pub fn funcs<'a>(&'a mut self, face: &'a Face, font: &'a FontInstance) -> AdvanceFuncs<'a> {
-		let metrics = skrifa::FontRef::from_index(&face.data, face.index)
-			.expect("face bytes parsed when the face was loaded")
-			.glyph_metrics(Size::new(self.size), LocationRef::new(&font.coords));
-		AdvanceFuncs { metrics, glyphs: &mut self.glyphs }
-	}
-}
-
-/// [`Advances`] as harfrust font callbacks, converted to HarfBuzz positions
-/// with Blink's truncating cast (`SkScalarToHarfBuzzPosition`).
-pub struct AdvanceFuncs<'a> {
-	/// Scaled metrics at the instance's variation position.
-	metrics: GlyphMetrics<'a>,
-	/// Glyph → advance in 16.16 px.
-	glyphs:  &'a mut FxHashMap<u32, i32>,
-}
-
-impl FontFuncs for AdvanceFuncs<'_> {
-	fn advance_width(&mut self, _builtin: &BuiltinFontFuncs, glyph: harfrust::GlyphId) -> i32 {
-		let metrics = &self.metrics;
-		let id = glyph.to_u32();
-		*self.glyphs.entry(id).or_insert_with(|| {
-			let advance = metrics.advance_width(GlyphId::new(id)).unwrap_or_default();
-			(advance * 65536.0) as i32
-		})
-	}
-}
 
 /// Chrome's mask gamma on Linux (`SK_GAMMA_EXPONENT=1.2`,
 /// `SK_GAMMA_CONTRAST=0.2`).
@@ -145,7 +99,7 @@ pub fn rasterize(
 	}
 	let font_ref = skrifa::FontRef::from_index(&face.data, face.index).ok()?;
 	let outlines = font_ref.outline_glyphs();
-	let Some(outline) = outlines.get(GlyphId::from(glyph)) else {
+	let Some(shape) = outlines.get(GlyphId::from(glyph)) else {
 		return Some(GlyphBitmap::default());
 	};
 	let hinter = sized
@@ -157,40 +111,16 @@ pub fn rasterize(
 	let mut pen = PathPen(PathBuilder::new());
 	// A glyph the hinter fails on draws as designed.
 	if hinter.is_none_or(|hinter| {
-		outline
+		shape
 			.draw(DrawSettings::hinted(hinter, false), &mut pen)
 			.is_err()
 	}) {
 		pen = PathPen(PathBuilder::new());
 		let settings = DrawSettings::unhinted(Size::new(sized.px), LocationRef::new(&font.coords));
-		outline.draw(settings, &mut pen).ok()?;
+		shape.draw(settings, &mut pen).ok()?;
 	}
-	// Glyph space is y-up and device rows run down; synthetic italic shears x
-	// by the glyph-space y, and the bin shifts right in quarter pixels.
-	let skew = if font.synthetic_italic { SKEW } else { 0.0 };
-	let transform = Transform::from_row(1.0, 0.0, skew, -1.0, f32::from(bin) * 0.25, 0.0);
-	let Some(path) = pen.0.finish().and_then(|path| path.transform(transform)) else {
-		return Some(GlyphBitmap::default());
-	};
-	let bounds = path.bounds();
-	let left = (f64::from(bounds.left()) - PAD).floor();
-	let right = (f64::from(bounds.right()) + PAD).ceil();
-	let top = (f64::from(bounds.top()) - PAD).floor();
-	let bottom = (f64::from(bounds.bottom()) + PAD).ceil();
-	if right - left > MAX_EDGE || bottom - top > MAX_EDGE {
-		return None;
-	}
-	let (width, height) = ((right - left) as u32, (bottom - top) as u32);
-	let mut coverage = Mask::new(width, height)?;
-	let origin = Transform::from_translate(-left as f32, -top as f32);
-	coverage.fill_path(&path, FillRule::Winding, true, origin);
-	let mut bitmap = crop(coverage.data(), width as usize, left as i32, -top as i32);
-	if let GlyphMask::PreBlended(table) = mask {
-		let table = &PRE_BLEND[usize::from(table & 7)];
-		for c in &mut bitmap.data {
-			*c = table[usize::from(*c)];
-		}
-	}
+	let mut bitmap = outline::fill(pen.0, font.synthetic_italic, bin)?;
+	pre_blend(&PRE_BLEND, mask, &mut bitmap.data);
 	Some(bitmap)
 }
 
@@ -221,59 +151,4 @@ fn light_hinter(
 		.inspect_err(|error| {
 			tracing::warn!(error = %error, size = px, "font hinting unavailable");
 		})
-}
-
-/// skrifa outline commands collected into a tiny-skia path.
-struct PathPen(PathBuilder);
-
-impl OutlinePen for PathPen {
-	fn move_to(&mut self, x: f32, y: f32) {
-		self.0.move_to(x, y);
-	}
-
-	fn line_to(&mut self, x: f32, y: f32) {
-		self.0.line_to(x, y);
-	}
-
-	fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
-		self.0.quad_to(cx0, cy0, x, y);
-	}
-
-	fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
-		self.0.cubic_to(cx0, cy0, cx1, cy1, x, y);
-	}
-
-	fn close(&mut self) {
-		self.0.close();
-	}
-}
-
-/// Crops A8 `coverage` (`width` bytes per row, top-left at `left`/`top` with
-/// `top` positive up) to the rows and columns with ink.
-fn crop(coverage: &[u8], width: usize, left: i32, top: i32) -> GlyphBitmap {
-	let (mut x0, mut y0, mut x1, mut y1) = (width, usize::MAX, 0, 0);
-	for (y, row) in coverage.chunks_exact(width).enumerate() {
-		if let Some(first) = row.iter().position(|&c| c != 0) {
-			let last = row.iter().rposition(|&c| c != 0).unwrap_or(first);
-			x0 = x0.min(first);
-			x1 = x1.max(last + 1);
-			y0 = y0.min(y);
-			y1 = y + 1;
-		}
-	}
-	if x0 >= x1 {
-		return GlyphBitmap::default();
-	}
-	let mut data = Vec::with_capacity((x1 - x0) * (y1 - y0));
-	for row in coverage.chunks_exact(width).take(y1).skip(y0) {
-		data.extend_from_slice(&row[x0..x1]);
-	}
-	GlyphBitmap {
-		width: (x1 - x0) as u32,
-		height: (y1 - y0) as u32,
-		left: left + x0 as i32,
-		top: top - y0 as i32,
-		data,
-		color: false,
-	}
 }

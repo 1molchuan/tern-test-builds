@@ -1,26 +1,44 @@
-//! Platform font backend: CoreText on macOS and iOS (`cfg(coretext)`, set by
-//! the build script); everywhere else and on Apple targets with the
-//! `portable` feature, the installed fonts of the platform's font directories
-//! with skrifa outlines and color glyphs rasterized by tiny-skia.
+//! Platform font backend, one per target as the build script selects it:
+//! CoreText on macOS and iOS (`cfg(coretext)`), DirectWrite on Windows
+//! (`cfg(dwrite)`), and everywhere else, or with the `portable` feature, the
+//! installed fonts of the platform's font directories with skrifa outlines
+//! rasterized by tiny-skia (`cfg(portable)`).
 //!
-//! Both backends expose the same crate-private API: per-face and per-sized-font
-//! handles, system family lookup, cascade fallback, 16.16 advances for
-//! harfrust and glyph rasterization.
+//! Every backend exposes the same crate-private API: per-face and
+//! per-sized-font handles, system family lookup, cascade fallback, 16.16
+//! advances for harfrust and glyph rasterization. The DirectWrite and portable
+//! backends read advances ([`advances`]) and color glyphs ([`color`]) from the
+//! font bytes alike.
 
+#[cfg(not(coretext))]
+mod advances;
+#[cfg(not(coretext))]
+mod color;
 #[cfg(coretext)]
 mod coretext;
+#[cfg(dwrite)]
+mod dwrite;
 #[cfg(not(coretext))]
+mod outline;
+#[cfg(portable)]
 mod portable;
 
+#[cfg(not(coretext))]
+pub use advances::Advances;
 #[cfg(coretext)]
 pub use coretext::{
 	Advances, FaceHandle, SizedHandle, drawable_fallback, fallback, glyph_mask,
 	installed_generation, rasterize, system,
 };
-#[cfg(not(coretext))]
+#[cfg(dwrite)]
+pub use dwrite::{
+	FaceHandle, Installed, SizedHandle, fallback, glyph_mask, installed_generation, rasterize,
+	system,
+};
+#[cfg(portable)]
 pub use portable::{
-	Advances, FaceHandle, Installed, SizedHandle, fallback, glyph_mask, installed_generation,
-	rasterize, system,
+	FaceHandle, Installed, SizedHandle, fallback, glyph_mask, installed_generation, rasterize,
+	system,
 };
 
 /// Largest bitmap edge rasterized, in device px.

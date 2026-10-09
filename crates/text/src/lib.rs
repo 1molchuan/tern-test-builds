@@ -10,16 +10,22 @@
 //! Platform font access sits behind one backend. On macOS it is CoreText:
 //! system families, cascade fallback, advances and glyph rasterization with
 //! the setup of Skia's `SkScalerContext_Mac` for each
-//! `-webkit-font-smoothing` ([`GlyphMask`]). Elsewhere (and on macOS with the
-//! `portable` feature) it is pure Rust: installed families come from the
+//! `-webkit-font-smoothing` ([`GlyphMask`]). On Windows it is DirectWrite:
+//! installed families from the system font collection (by family, GDI
+//! family or PostScript name), DirectWrite's system fallback asked like
+//! Blink asks it, and glyph rasterization with the setup of Skia's
+//! `SkScalerContext_DW` and Chrome's mask gamma (the `ClearType` Text
+//! Tuner's when the user ran it). Elsewhere (and on macOS or Windows with
+//! the `portable` feature) it is pure Rust: installed families come from the
 //! platform's font directories (fontconfig's and the XDG ones on Linux, the
 //! system and per-user font folders on Windows, plus
-//! `FontSystem::add_font_dir`), generic families resolve through
-//! [`FontSystem::alias`], fallback walks the registered faces and then the
-//! installed ones (per-script preferred families, then codepoint coverage),
-//! advances come from skrifa, glyphs are skrifa outlines filled by tiny-skia
-//! (always antialiased, like Chrome off macOS) and color glyphs (COLR, CBDT
-//! and sbix bitmaps, SVG documents) paint in RGBA.
+//! `FontSystem::add_font_dir`), fallback walks the registered faces and then
+//! the installed ones (per-script preferred families, then codepoint
+//! coverage), and glyphs are skrifa outlines filled by tiny-skia. Off macOS,
+//! generic families resolve through [`FontSystem::alias`], advances come from
+//! skrifa, glyphs are always antialiased (like Chrome off macOS), and color
+//! glyphs (COLR, CBDT and sbix bitmaps, SVG documents) paint in RGBA from
+//! the font bytes.
 //!
 //! Each grapheme cluster takes its face by its UTS #51 presentation (VS16
 //! and emoji-presentation characters prefer color faces, VS15 and

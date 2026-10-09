@@ -453,6 +453,28 @@ pub const fn emoji_presentation(ch: char) -> bool {
 	)
 }
 
+/// Han ideographs and the CJK symbols, punctuation, Bopomofo and full-width
+/// forms Chinese, Japanese and Korean fonts share, whose glyphs differ by
+/// locale (kana and Hangul are not among them): fallback for them goes by
+/// the user's locale.
+#[cfg_attr(coretext, expect(dead_code, reason = "CoreText's cascade reads the locale itself"))]
+pub const fn cjk_shared(ch: char) -> bool {
+	matches!(
+		ch as u32,
+		0x2E80..=0x2FDF
+			| 0x3000..=0x303F
+			| 0x3100..=0x312F
+			| 0x3190..=0x31EF
+			| 0x3200..=0x4DBF
+			| 0x4E00..=0x9FFF
+			| 0xF900..=0xFAFF
+			| 0xFE30..=0xFE4F
+			| 0xFF00..=0xFF65
+			| 0xFFE0..=0xFFEF
+			| 0x2_0000..=0x3_FFFF
+	)
+}
+
 /// Private Use Area characters (BMP and planes 15–16): icon fonts' glyphs,
 /// Nerd Fonts' among them.
 const fn private_use(ch: char) -> bool {
@@ -478,7 +500,7 @@ pub struct FontInstance {
 	pub face:             FaceId,
 	/// User-space variation settings (`wght`, `opsz`).
 	#[cfg_attr(
-		all(not(coretext), not(test)),
+		all(portable, not(test)),
 		expect(dead_code, reason = "the portable backend reads `coords`; only tests read it there")
 	)]
 	pub variations:       SmallVec<[(Tag, f32); 2]>,
@@ -573,7 +595,8 @@ pub struct FontSystem {
 	/// Face names that name no family ([`FontSystem::face_name`]) → how they
 	/// read, or the [`backend::installed_generation`] of a miss.
 	face_names:               FxHashMap<String, Result<FaceName, u64>>,
-	/// Installed fonts of the portable backend (CoreText owns them otherwise).
+	/// Installed faces the DirectWrite or portable backend loaded (CoreText
+	/// keeps them itself).
 	#[cfg(not(coretext))]
 	pub(crate) installed:     backend::Installed,
 	/// System faces by PostScript name.
@@ -676,9 +699,9 @@ impl FontSystem {
 
 	/// Adds the font files under `dir` (recursively) to the installed fonts the
 	/// platform's font directories provide: their families resolve by name
-	/// and cascade fallback searches them. Without CoreText only; macOS
-	/// enumerates installed fonts itself.
-	#[cfg(not(coretext))]
+	/// and cascade fallback searches them. Portable backend only; CoreText
+	/// and DirectWrite enumerate installed fonts themselves.
+	#[cfg(portable)]
 	pub fn add_font_dir(&mut self, dir: &Path) {
 		self.installed.add_dir(dir);
 		self.system.clear();
@@ -1018,7 +1041,10 @@ impl FontSystem {
 	/// Whether `id` is the built-in symbols face, which answers private-use
 	/// characters only (the portable cascade's walk of registered faces
 	/// skips it).
-	#[cfg_attr(coretext, expect(dead_code, reason = "CoreText's cascade never walks our faces"))]
+	#[cfg_attr(
+		not(portable),
+		expect(dead_code, reason = "the platform's cascade never walks our faces")
+	)]
 	pub(crate) fn is_symbols(&self, id: FaceId) -> bool {
 		self.symbols == Symbols::Face(id)
 	}
@@ -1266,7 +1292,7 @@ fn normalize_family(name: &str) -> String {
 
 /// The first of `ids` in `font`'s `name` table, in English or else its
 /// first language.
-fn font_name(font: &skrifa::FontRef, ids: [StringId; 2]) -> Option<String> {
+pub fn font_name(font: &skrifa::FontRef, ids: [StringId; 2]) -> Option<String> {
 	ids.into_iter()
 		.find_map(|id| font.localized_strings(id).english_or_first())
 		.map(|name| name.to_string())
@@ -1408,6 +1434,48 @@ pub fn interpolate(table: &[(f32, f64)], x: f32) -> f64 {
 		}
 	}
 	last.1
+}
+
+/// A face of an installed family as CSS font matching sees it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceStyle {
+	/// CSS weight.
+	pub weight: f32,
+	/// Distance of its width from normal, in steps of the `OS/2` width class
+	/// (5 is normal).
+	pub width:  u16,
+	/// Whether it is italic or oblique.
+	pub italic: bool,
+}
+
+/// The face CSS font matching (CSS Fonts 4 §5.2: width closest to normal,
+/// then style, then weight) picks among one installed family's `faces` for
+/// `weight` and `italic`, plus whether italic must be synthesized because
+/// no face of that width has the slope; `None` for no faces. Every backend
+/// matches installed families' faces with it, not with the platform's own
+/// matching, whose weight scales differ.
+pub fn match_face<T>(
+	faces: &[T],
+	style: impl Fn(&T) -> FaceStyle,
+	weight: f32,
+	italic: bool,
+) -> Option<(&T, bool)> {
+	let width = faces.iter().map(|face| style(face).width).min()?;
+	let at_width = |face: &&T| style(face).width == width;
+	let has_style = faces
+		.iter()
+		.filter(at_width)
+		.any(|face| style(face).italic == italic);
+	faces
+		.iter()
+		.filter(at_width)
+		.filter(|face| !has_style || style(face).italic == italic)
+		.min_by(|a, b| {
+			let (a, b) = (style(a).weight, style(b).weight);
+			let (da, db) = (weight_distance((a, a), weight), weight_distance((b, b), weight));
+			da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+		})
+		.map(|face| (face, italic && !has_style))
 }
 
 /// CSS Fonts 4 §5.2 weight preference: (tier, distance), smaller is better.

@@ -36,8 +36,8 @@ use smallvec::SmallVec;
 
 pub use self::raster::{glyph_mask, rasterize};
 use crate::fonts::{
-	Face, FaceId, FontInstance, FontSystem, Presentation, SYSTEM_MONO, SYSTEM_UI,
-	emoji_presentation, family_key, interpolate, weight_distance,
+	Face, FaceId, FaceStyle, FontInstance, FontSystem, Presentation, SYSTEM_MONO, SYSTEM_UI,
+	emoji_presentation, family_key, interpolate, match_face,
 };
 
 /// Point size used for size-independent CoreText handles (matching, fallback).
@@ -199,14 +199,11 @@ pub fn family_font(name: &str, weight: f32, italic: bool) -> Option<CFRetained<C
 struct Member {
 	/// Its descriptor, which makes the font.
 	descriptor: CFRetained<CTFontDescriptor>,
-	/// CSS weight: the `OS/2` table's `usWeightClass`, or for an instance
-	/// of a variable font (which shares that table with its siblings) its
-	/// `kCTFontWeightTrait`.
-	weight:     f32,
-	/// Distance of its `OS/2` `usWidthClass` from normal (5).
-	width:      u16,
-	/// Whether it is italic or oblique.
-	italic:     bool,
+	/// Its style. The weight is the `OS/2` table's `usWeightClass`, or for
+	/// an instance of a variable font (which shares that table with its
+	/// siblings) its `kCTFontWeightTrait`; the width is that of the `OS/2`
+	/// `usWidthClass`.
+	style:      FaceStyle,
 }
 
 thread_local! {
@@ -238,19 +235,7 @@ fn matching_member(
 			members.insert(key.to_owned(), (generation, list_members(key, family)));
 		}
 		let faces = &members.get(key)?.1;
-		let width = faces.iter().map(|face| face.width).min()?;
-		let has_style = faces
-			.iter()
-			.any(|face| face.width == width && face.italic == italic);
-		faces
-			.iter()
-			.filter(|face| face.width == width && (!has_style || face.italic == italic))
-			.min_by(|a, b| {
-				let da = weight_distance((a.weight, a.weight), weight);
-				let db = weight_distance((b.weight, b.weight), weight);
-				da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-			})
-			.map(|face| face.descriptor.clone())
+		match_face(faces, |face| face.style, weight, italic).map(|(face, _)| face.descriptor.clone())
 	})
 }
 
@@ -312,7 +297,7 @@ fn list_members(key: &str, family: &str) -> Vec<Member> {
 		};
 		let width = class(6).map_or(0, |class| class.abs_diff(5));
 		let italic = is_italic(&font);
-		faces.push(Member { descriptor, weight, width, italic });
+		faces.push(Member { descriptor, style: FaceStyle { weight, width, italic } });
 	}
 	faces
 }

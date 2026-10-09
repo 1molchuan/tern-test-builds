@@ -1,8 +1,8 @@
-//! Color glyphs of the portable backend as premultiplied RGBA for the color
-//! atlas: COLRv0/v1 paint graphs drawn with tiny-skia (palette 0, the
-//! foreground color black like CoreText's emoji), embedded PNG or BGRA
-//! bitmaps (CBDT, sbix) scaled to the size, and OpenType SVG documents drawn
-//! with resvg (`currentColor` black too).
+//! Color glyphs of the portable and DirectWrite backends as premultiplied
+//! RGBA for the color atlas: COLRv0/v1 paint graphs drawn with tiny-skia
+//! (palette 0, the foreground color black like CoreText's emoji), embedded
+//! PNG or BGRA bitmaps (CBDT, sbix) scaled to the size, and OpenType SVG
+//! documents drawn with resvg (`currentColor` black too).
 //!
 //! A glyph in several color tables takes COLR (v1 before v0), then a bitmap,
 //! then SVG. Chrome draws COLR and bitmap strikes on every platform but never
@@ -25,7 +25,7 @@ use tiny_skia::{
 	SweepGradient, Transform,
 };
 
-use super::{MAX_EDGE, PAD, PathPen, SKEW};
+use super::{MAX_EDGE, PAD, SKEW, outline::PathPen};
 use crate::{
 	fonts::{Face, FontInstance},
 	raster::GlyphBitmap,

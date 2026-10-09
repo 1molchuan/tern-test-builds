@@ -19,8 +19,8 @@ use smallvec::SmallVec;
 
 use super::FaceHandle;
 use crate::fonts::{
-	Face, FaceId, FontSystem, Presentation, SYSTEM_MONO, SYSTEM_UI, emoji_presentation, family_key,
-	has_color_tables, weight_distance,
+	Face, FaceId, FaceStyle, FontSystem, Presentation, SYSTEM_MONO, SYSTEM_UI, cjk_shared,
+	emoji_presentation, family_key, has_color_tables, match_face,
 };
 
 /// Whether the target has platform font directories to scan: Windows, Linux
@@ -106,21 +106,13 @@ impl Index {
 			.iter()
 			.filter_map(|&id| self.db.face(id))
 			.collect();
-		// CSS Fonts 4 §5.2: width closest to normal, then style, then weight.
-		let width = faces.iter().map(|face| width_distance(face)).min()?;
-		let has_style = faces
-			.iter()
-			.any(|face| width_distance(face) == width && (face.style != Style::Normal) == italic);
-		let face = faces
-			.iter()
-			.filter(|face| width_distance(face) == width)
-			.filter(|face| !has_style || (face.style != Style::Normal) == italic)
-			.min_by(|a, b| {
-				let da = weight_distance((f32::from(a.weight.0), f32::from(a.weight.0)), weight);
-				let db = weight_distance((f32::from(b.weight.0), f32::from(b.weight.0)), weight);
-				da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-			})?;
-		Some((Pick::new(face), italic && !has_style))
+		let style = |face: &&FaceInfo| FaceStyle {
+			weight: f32::from(face.weight.0),
+			width:  width_distance(face),
+			italic: face.style != Style::Normal,
+		};
+		let (face, synthetic) = match_face(&faces, style, weight, italic)?;
+		Some((Pick::new(face), synthetic))
 	}
 
 	/// The first face in scan order whose cmap maps `ch`, with color glyphs
@@ -548,17 +540,7 @@ fn preferred(ch: char, presentation: Presentation) -> &'static [&'static [&'stat
 	match ch as u32 {
 		0x1100..=0x11ff | 0x3130..=0x318f | 0xa960..=0xa97f | 0xac00..=0xd7ff => &[KO, SC, TC, JA],
 		0x3040..=0x30ff | 0x31f0..=0x31ff | 0xff66..=0xff9f => &[JA, SC, TC, KO],
-		0x2e80..=0x2fdf
-		| 0x3000..=0x303f
-		| 0x3100..=0x312f
-		| 0x3190..=0x31ef
-		| 0x3200..=0x4dbf
-		| 0x4e00..=0x9fff
-		| 0xf900..=0xfaff
-		| 0xfe30..=0xfe4f
-		| 0xff00..=0xff65
-		| 0xffe0..=0xffef
-		| 0x2_0000..=0x3_ffff => &*HAN,
+		_ if cjk_shared(ch) => &*HAN,
 		0x1_f000..=0x1_faff => &[OTHER, EMOJI],
 		_ if emoji_presentation(ch) => &[OTHER, EMOJI],
 		_ => &[OTHER],

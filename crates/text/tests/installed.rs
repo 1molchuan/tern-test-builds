@@ -3,7 +3,7 @@
 //! codepoint coverage and by emoji or text presentation, and color glyph
 //! raster.
 
-#![cfg(all(not(coretext), target_os = "macos"))]
+#![cfg(all(portable, target_os = "macos"))]
 
 use std::path::{Path, PathBuf};
 

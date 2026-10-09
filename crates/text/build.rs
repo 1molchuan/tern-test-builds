@@ -1,12 +1,20 @@
-//! Selects the font backend: `cfg(coretext)` on macOS and iOS unless the
-//! `portable` feature asks for the pure-Rust backend.
+//! Selects the font backend, exactly one of `cfg(coretext)` (macOS and iOS),
+//! `cfg(dwrite)` (Windows) and `cfg(portable)` (everywhere else, and on those
+//! targets too with the `portable` feature).
 
 use std::env;
 
 fn main() {
-	println!("cargo::rustc-check-cfg=cfg(coretext)");
-	let apple = env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "macos" || os == "ios");
-	if apple && env::var_os("CARGO_FEATURE_PORTABLE").is_none() {
-		println!("cargo::rustc-cfg=coretext");
-	}
+	println!("cargo::rustc-check-cfg=cfg(coretext, dwrite, portable)");
+	let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+	let backend = if env::var_os("CARGO_FEATURE_PORTABLE").is_some() {
+		"portable"
+	} else {
+		match os.as_str() {
+			"macos" | "ios" => "coretext",
+			"windows" => "dwrite",
+			_ => "portable",
+		}
+	};
+	println!("cargo::rustc-cfg={backend}");
 }

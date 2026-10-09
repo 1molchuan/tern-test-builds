@@ -28,6 +28,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- **Windows text through DirectWrite**: fonts resolve by any name Windows knows them by (Nerd Fonts' `JetBrainsMono NFM` too), fonts installed while Tern runs show up within seconds, missing characters fall back to the fonts Windows picks for your language, and glyphs draw with Windows' own rasterizer, following the ClearType Text Tuner
 - Unified console window suppression on Windows to prevent flash-on-launch for sub-processes
 - Optimized UI rendering performance by inlining frequently used fragment layers and improving pass emission logic
 - Updates download only what changed since the version you have instead of the whole app, so they arrive in a fraction of the time (`tern remote update` too)
