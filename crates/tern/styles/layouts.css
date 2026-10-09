@@ -154,7 +154,7 @@ html.lay-studio {
 		flex: none;
 		width: 0.96em;
 		height: 0.96em;
-		color: var(--t4);
+		color: var(--t3);
 		transition: color 0.3s var(--ease);
 		&.lead {
 			color: inherit;
