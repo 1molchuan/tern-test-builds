@@ -371,6 +371,18 @@ pub struct Terminal {
 	/// typed input answers it instead of reaching the program.
 	#[cfg(unix)]
 	asking:          Option<crate::kitten::Ask>,
+	/// Input typed for the shell's first prompt, oldest first, held back
+	/// until that prompt takes input ([`Terminal::expect_prompt`]).
+	held:            Option<Vec<Held>>,
+}
+
+/// Input held back for a shell's first prompt ([`Terminal::expect_prompt`]).
+enum Held {
+	/// Typed bytes.
+	Keys(Vec<u8>),
+	/// A paste ([`Terminal::paste`]): its text and the clipboard's other
+	/// flavors.
+	Paste(String, Vec<(String, Vec<u8>)>),
 }
 
 impl std::fmt::Debug for Terminal {
@@ -565,6 +577,7 @@ impl Terminal {
 			blobs: std::collections::VecDeque::new(),
 			#[cfg(unix)]
 			asking: None,
+			held: None,
 		})
 	}
 
@@ -604,6 +617,7 @@ impl Terminal {
 			parsed: 0,
 			blobs: std::collections::VecDeque::new(),
 			asking: None,
+			held: None,
 		})
 	}
 
@@ -631,6 +645,65 @@ impl Terminal {
 			blobs: std::collections::VecDeque::new(),
 			#[cfg(unix)]
 			asking: None,
+			held: None,
+		}
+	}
+
+	/// Takes the program for a shell about to draw its first prompt, on a
+	/// screen showing nothing yet: input typed before that prompt takes it
+	/// is held back, and the screen draws the prompt it predicts on the
+	/// cursor's row with that input in it (a preset native prompt's bar
+	/// included), until the shell's input starts (`OSC 133;B`) and gets what
+	/// was held. Sent sooner, it would reach a pseudoterminal that still
+	/// echoes input itself, above where the prompt goes (zsh marks such a
+	/// partial line with an inverse `%` and starts its prompt below it).
+	/// Output that rules the prompt out there (text on or below the cursor's
+	/// row, the cursor off a row's start, the alternate screen) sends what
+	/// was held at once, as does a startup file asking a question. ^C
+	/// discards what was typed, as at a prompt; with nothing typed it reaches
+	/// the program, interrupting a startup that hangs. Nothing happens on a
+	/// screen that shows anything from the cursor on, or a prompt.
+	pub fn expect_prompt(&mut self) {
+		if self.held.is_none() && self.screen.expect_prompt() {
+			self.held = Some(Vec::new());
+		}
+	}
+
+	/// Holds `bytes`, typed for the shell's first prompt, until that prompt
+	/// takes input ([`Self::expect_prompt`]); false when they go now.
+	fn hold(&mut self, bytes: &[u8]) -> bool {
+		let Some(held) = &mut self.held else {
+			return false;
+		};
+		if bytes == b"\x03" {
+			if held.is_empty() {
+				return false;
+			}
+			held.clear();
+			self.screen.ahead_discard();
+			return true;
+		}
+		match held.last_mut() {
+			Some(Held::Keys(keys)) => keys.extend_from_slice(bytes),
+			_ => held.push(Held::Keys(bytes.to_vec())),
+		}
+		self.screen.ahead_type(bytes);
+		self.screen.prompt_bar_keys(bytes);
+		true
+	}
+
+	/// Output was parsed: sends the input held for the shell's first prompt
+	/// once the screen no longer waits for that prompt to take it (its
+	/// input started, or output ruled it out).
+	fn release_held(&mut self) {
+		if self.screen.ahead_output() {
+			return;
+		}
+		for input in self.held.take().unwrap_or_default() {
+			match input {
+				Held::Keys(bytes) => self.send(&bytes),
+				Held::Paste(text, flavors) => self.paste(&text, flavors),
+			}
 		}
 	}
 
@@ -801,6 +874,9 @@ impl Terminal {
 		}
 		self.flush_replies();
 		self.answer_kittens();
+		if changed {
+			self.release_held();
+		}
 		// A predicted prompt that doesn't come in time isn't coming: the bar
 		// it superseded is live again.
 		if self.screen.prompt_bar_predicted() {
@@ -848,6 +924,9 @@ impl Terminal {
 		if self.answer_question(bytes) {
 			return;
 		}
+		if self.hold(bytes) {
+			return;
+		}
 		// An Enter on an empty native prompt shows the next prompt's bar as
 		// soon as the shell accepts it.
 		self.screen.prompt_bar_keys(bytes);
@@ -868,6 +947,14 @@ impl Terminal {
 	/// end ([`Link::paste`]).
 	pub fn paste(&mut self, text: &str, flavors: Vec<(String, Vec<u8>)>) {
 		self.screen.prompt_bar_keys(b"");
+		// Pasted for the first prompt: pasted into it once it takes input,
+		// bracketed as it asks then.
+		if let Some(held) = &mut self.held {
+			held.push(Held::Paste(text.to_owned(), flavors));
+			self.screen.scroll_display(i32::MIN);
+			self.screen.ahead_type(text.as_bytes());
+			return;
+		}
 		#[cfg_attr(
 			target_arch = "wasm32",
 			expect(irrefutable_let_patterns, reason = "every terminal is remote on the web")
@@ -1153,6 +1240,11 @@ impl Terminal {
 				&& matches!(self.backend, Backend::Remote(_))
 			{
 				tracing::debug!(status, "remote terminal exited");
+			}
+			// No prompt comes from a program that exited.
+			if self.status.is_some() {
+				self.held = None;
+				self.screen.ahead_end();
 			}
 		}
 		self.status

@@ -14,6 +14,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- **Type before the shell is ready**: what you type while a new tab's or split's shell is still starting shows where you'll type and reaches the shell once it's up, instead of landing above the prompt after a stray `%`; with a preset native prompt (Settings › Terminal › Prompt), the prompt itself shows the moment the tab opens
 - Enabled the devtools window on Windows
 - **Program status (OSC 7501)**: programs that report what they're doing — omp, and any other tool that speaks the protocol, locally or over SSH — show it on their pane's icon, and the inbox and banners say when one waits on you (with its question), finished or failed
 - **Code folding**: fold blocks in the file editor from the arrows beside the line numbers or with ⌥⌘[ and ⌥⌘] (Ctrl+Alt+[ and ] on PCs); Fold all and Unfold all are in the palette

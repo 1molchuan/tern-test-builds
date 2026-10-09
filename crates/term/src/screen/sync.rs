@@ -108,11 +108,14 @@ impl Shown<'_> {
 		}
 	}
 
-	/// [`Screen::runs`] of what shows.
+	/// [`Screen::runs`] of what shows, with the text typed for a first prompt
+	/// drawn ahead of the shell (`screen/ahead.rs`).
 	#[must_use]
 	pub fn runs(&self, row: u16) -> Vec<Run> {
 		let Some(frozen) = self.frozen else {
-			return self.screen.runs(row);
+			let mut runs = self.screen.runs(row);
+			self.screen.ahead_text(row, &mut runs);
+			return runs;
 		};
 		frozen
 			.lines

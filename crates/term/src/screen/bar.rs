@@ -191,6 +191,7 @@ impl Screen {
 		if self.alt_screen() {
 			return;
 		}
+		self.ahead_prompt_start();
 		let row = self.cursor.row;
 		let predicted = self.bars.predicted.take().is_some();
 		// The shell's state makes a bar Tern draws (keeping the shell's own
@@ -339,13 +340,15 @@ impl Screen {
 	}
 
 	/// Where the cursor is shown while a predicted prompt
-	/// ([`Screen::prompt_bar_keys`]) is on its way: where that prompt's input
-	/// will start, so the cursor doesn't visit the row's start while the
-	/// shell draws it. `None` without a prediction, once its input starts
-	/// (`OSC 133;B`), or once the cursor left that row or went past that
-	/// column (output after all).
+	/// ([`Screen::prompt_bar_keys`], or the first one, `screen/ahead.rs`) is
+	/// on its way: where that prompt's input will start (after what was
+	/// typed for the first), so the cursor doesn't visit the row's start
+	/// while the shell draws it. `None` without a prediction, once its input
+	/// starts (`OSC 133;B`; the first one's once the shell echoes what was
+	/// typed), or once the cursor left that row or went past that column
+	/// (output after all).
 	pub(super) fn predicted_cursor(&self) -> Option<(usize, usize)> {
-		let (row, col) = self.bars.cursor?;
+		let (row, col) = self.ahead_cursor().or(self.bars.cursor)?;
 		(self.cursor.row == row && self.cursor.col <= col && !self.alt_screen()).then_some((row, col))
 	}
 
@@ -425,6 +428,7 @@ impl Screen {
 				};
 			}
 		});
+		self.ahead_redraw();
 	}
 
 	/// The terminal's colors changed (a theme change, OSC 4, 10, 11): bars
@@ -436,6 +440,7 @@ impl Screen {
 			inputs.dark = dark;
 			inputs.term = term;
 		});
+		self.ahead_redraw();
 	}
 
 	/// The terminal's resolved colors now, which the `tern` palette tints
@@ -497,12 +502,14 @@ impl Screen {
 		self.touch();
 		self.bars.values = values;
 		self.redraw_current();
+		self.ahead_redraw();
 	}
 
 	/// The screen's directory changed (OSC 7): the current bar's directory
 	/// follows while its prompt is up.
 	pub(super) fn prompt_bar_cwd(&mut self) {
 		self.redraw_current();
+		self.ahead_redraw();
 	}
 
 	/// Draws the current bar again from the latest values and directory,
@@ -536,7 +543,7 @@ impl Screen {
 	}
 
 	/// The screen's directory as Tern's bars take it; empty when unknown.
-	fn cwd_text(&self) -> String {
+	pub(super) fn cwd_text(&self) -> String {
 		self
 			.cwd
 			.as_ref()
@@ -557,7 +564,7 @@ impl Screen {
 
 	/// Runs `edit` on the bar slot of the row carrying the live bar, in the
 	/// main buffer's grid or its scrollback; nothing without a live bar.
-	fn edit_live_bar(&mut self, edit: impl FnOnce(&mut Option<RowBar>)) {
+	pub(super) fn edit_live_bar(&mut self, edit: impl FnOnce(&mut Option<RowBar>)) {
 		self.edit_bar(RowBar::live, edit);
 	}
 

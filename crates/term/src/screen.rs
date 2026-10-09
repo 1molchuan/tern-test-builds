@@ -7,6 +7,7 @@
 //! scrollback plus the grid row — so a selection stays on its text while
 //! output scrolls it into history.
 
+mod ahead;
 mod bar;
 mod colors;
 mod csi;
@@ -545,6 +546,9 @@ pub struct Screen {
 	bar_index:           std::collections::VecDeque<(u64, crate::prompt_bar::RowBar)>,
 	/// The prompt bars' lifecycle (see `screen/bar.rs`).
 	bars:                bar::Bars,
+	/// The first prompt, drawn before the shell draws it (see
+	/// `screen/ahead.rs`).
+	ahead:               Option<ahead::Ahead>,
 	/// Host-originated TSP events waiting to be written to the program.
 	surface_input:       Vec<u8>,
 	/// Frames rendered but not yet acknowledged: (surface, highest seq).
@@ -670,6 +674,7 @@ impl Screen {
 			surface_anchors: std::collections::VecDeque::new(),
 			bar_index: std::collections::VecDeque::new(),
 			bars: bar::Bars::default(),
+			ahead: None,
 			surface_input: Vec::new(),
 			surface_acks: Vec::new(),
 			inline_undo: None,
@@ -1159,6 +1164,7 @@ impl Screen {
 				*row = line;
 			}
 		}
+		self.ahead_resized();
 	}
 
 	/// Takes the rows of the prompt the cursor is on out of the grid, blanking

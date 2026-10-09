@@ -1474,6 +1474,9 @@ impl Session {
 		// login flags.
 		let program = if here { program } else { String::new() };
 		let args = pane.args(&program);
+		// A shell block's first prompt shows at once and takes what is typed
+		// before the shell is up.
+		let shell = pane.command.is_none() && pane.plugin.is_none();
 		if let Some(daemon) = daemon {
 			let spawn = crate::daemon::wire::Spawn {
 				pane: hosts::native(id),
@@ -1495,7 +1498,11 @@ impl Session {
 					}),
 			};
 			daemon.surfaces(surfaces);
-			pane.term = Some(daemon.spawn(spawn, profile::config(colors, scrollback, lenses)));
+			let mut term = daemon.spawn(spawn, profile::config(colors, scrollback, lenses));
+			if shell {
+				term.expect_prompt();
+			}
+			pane.term = Some(term);
 			pane.ended = None;
 			pane.error = None;
 			// A browser tab has nothing after: it spawns through the daemon only.
@@ -1563,6 +1570,11 @@ impl Session {
 				if let Some(config) = &shown {
 					term.screen_mut().set_prompt_config(config.clone());
 					self.prompts.open(move || engine_wake(), id, config, cwd);
+				}
+				// A shell block's first prompt shows at once and takes what is
+				// typed before the shell is up.
+				if pane.command.is_none() {
+					term.expect_prompt();
 				}
 				pane.term = Some(term);
 				pane.ended = None;

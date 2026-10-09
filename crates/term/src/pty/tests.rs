@@ -868,6 +868,41 @@ fn zsh_shell_integration_is_sourced_when_spawned() {
 	);
 }
 
+#[test]
+fn keys_typed_while_zsh_starts_land_in_its_first_prompt() {
+	if !Path::new("/bin/zsh").exists() {
+		return;
+	}
+	let fixture = std::env::temp_dir().join(format!("stencil-typed-ahead-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&fixture);
+	std::fs::create_dir_all(&fixture).unwrap();
+	// A startup that takes a while, as real ones do: typing gets ahead of it.
+	std::fs::write(fixture.join(".zshrc"), "sleep 0.5\n").unwrap();
+	let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Classic, 80);
+	term.expect_prompt();
+	term.write(b"echo typed ahead");
+	assert!(
+		wait_until(&mut term, Duration::from_secs(20), |term| {
+			term.screen().prompt_bar_up() && screen_text(term).contains("echo typed ahead")
+		}),
+		"{}",
+		drawn_text(&term)
+	);
+	let text = screen_text(&term);
+	// The pseudoterminal never echoed it above the prompt, so zsh saw no
+	// partial line to mark.
+	assert!(!text.contains('%'), "{text}");
+	assert_eq!(live_bar(&term).map(|(row, _)| row), Some(0), "{text}");
+	assert!(
+		text
+			.lines()
+			.next()
+			.is_some_and(|row| row.contains("echo typed ahead")),
+		"{text}"
+	);
+	let _ = std::fs::remove_dir_all(&fixture);
+}
+
 /// A startup directory for zsh with a stand-in for powerlevel10k: enabled,
 /// with a precmd hook that draws `STUB-P10K>`, the teardown the native
 /// prompt calls, and `swift_version` as one of its own segments (one the native
