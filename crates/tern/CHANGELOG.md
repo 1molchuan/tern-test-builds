@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.7.0
+
 ### Added
 
 - **Tern can manage omp**: Install omp in the palette installs the newest stable omp, keeps it up to date in the background, makes it the `omp` in every Tern terminal and links it where your shell finds it (on Windows, on your user `Path`). An omp you already have from Homebrew or mise saves most of the download and stays as it is. Settings › General › omp shows the version and any other omp that comes first on your `PATH`, and Stop managing omp removes only what Tern added. Tern offers this once per machine, unless your omp comes from a source checkout
