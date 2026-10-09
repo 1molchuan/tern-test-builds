@@ -23,6 +23,11 @@
 # no-title, no-cursor and no-ssh. native-prompt=<style> has the prompt drawn
 # by the terminal in a preset style, which needs the prompt marks: see
 # ../native-prompt.fish.
+#
+# TERN_PATH_PREPEND names directories (a PATH-style list) the terminal wants
+# first on PATH: they go first at the first prompt, once the user's
+# configuration, which may change PATH, has run. It never reaches the
+# programs fish starts.
 
 if set -q KITTY_FISH_XDG_DATA_DIR
 	set --local integration_dir "$KITTY_FISH_XDG_DATA_DIR"
@@ -48,6 +53,8 @@ set --local npp_columns "$TERN_PROMPT_COLUMNS"
 set --local npp_env "$TERN_PROMPT_ENV"
 set --local npp_file "$TERN_PROMPT_FILE"
 set --erase TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE
+set --global __ksi_path_prepend (string split : -- "$TERN_PATH_PREPEND")
+set --erase TERN_PATH_PREPEND
 
 status is-interactive; or return 0
 test -n "$KITTY_SHELL_INTEGRATION"; or return 0
@@ -234,6 +241,20 @@ function __ksi_setup --on-event fish_prompt --description "Turns the integration
 		end
 	end
 	set --erase KITTY_SHELL_INTEGRATION
+	# The directories TERN_PATH_PREPEND named, first on PATH in their order
+	# and each once.
+	set --local first
+	for dir in $__ksi_path_prepend
+		test -n "$dir"; and not contains -- $dir $first; and set --append first $dir
+	end
+	set --erase __ksi_path_prepend
+	if test (count $first) -gt 0
+		set --local rest
+		for dir in $PATH
+			contains -- $dir $first; or set --append rest $dir
+		end
+		set --global --export PATH $first $rest
+	end
 	# `functions -q` loads the user's own from their functions directory.
 	if test $ssh = 1; and not functions -q ssh
 		function ssh --description "ssh, carrying the terminal's terminfo entry to the host"

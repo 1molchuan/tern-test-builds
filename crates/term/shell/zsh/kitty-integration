@@ -29,6 +29,12 @@
 # says so: see native-prompt. TERN_PROMPT_COLUMNS, TERN_PROMPT_ENV and
 # TERN_PROMPT_FILE are for this shell only and never reach its children.
 #
+# TERN_PATH_PREPEND names directories (a PATH-style list) the terminal wants
+# first on PATH. The startup files read after this one may rebuild PATH
+# (macOS's path_helper in /etc/zprofile, a profile's own exports), so they are
+# put first at the first prompt, once every startup file has run
+# (_ksi_path_first). It never reaches the shell's children either.
+#
 # zsh expands aliases as it reads, and the user's .zshenv may have defined
 # some: this file, and the files it reads, are read with aliases off, which
 # come back as they were when it ends; each hook turns them off again
@@ -37,7 +43,8 @@
 'builtin' 'typeset' -g _ksi_aliases=${options[aliases]}
 'builtin' 'setopt' 'no_aliases'
 if [[ ! -o interactive || -z "${KITTY_SHELL_INTEGRATION-}" || -n "${_ksi_loaded-}" ]]; then
-	'builtin' 'unset' 'KITTY_SHELL_INTEGRATION' 'TERN_PROMPT_COLUMNS' 'TERN_PROMPT_ENV' 'TERN_PROMPT_FILE'
+	'builtin' 'unset' 'KITTY_SHELL_INTEGRATION' 'TERN_PROMPT_COLUMNS' 'TERN_PROMPT_ENV' 'TERN_PROMPT_FILE' \
+		'TERN_PATH_PREPEND'
 	options[aliases]=$_ksi_aliases
 	'builtin' 'unset' '_ksi_aliases'
 	'builtin' 'return' 0
@@ -56,6 +63,8 @@ for _ksi_flag in ${(s: :)KITTY_SHELL_INTEGRATION}; do
 	esac
 done
 'builtin' 'unset' 'KITTY_SHELL_INTEGRATION' '_ksi_flag'
+'builtin' 'typeset' -g _ksi_path_prepend=${TERN_PATH_PREPEND-}
+'builtin' 'unset' 'TERN_PATH_PREPEND'
 
 # 0 while a prompt is up, 1 from the moment a command starts until its status
 # has been reported.
@@ -231,12 +240,25 @@ _ksi_unhint_hook() {
 	_ksi_unhint
 }
 
+# Puts the directories TERN_PATH_PREPEND named first on PATH, in their order
+# and each once; run at the first prompt, after every startup file.
+_ksi_path_first() {
+	'builtin' 'local' dir
+	'builtin' 'local' -a dirs
+	dirs=(${(s.:.)_ksi_path_prepend})
+	'builtin' 'unset' '_ksi_path_prepend'
+	for dir in ${(Oa)dirs}; do
+		path=("$dir" ${path:#${(b)dir}})
+	done
+}
+
 # Runs just before each prompt is printed: close the command that just ended,
 # then report where we are and put the marks back.
 _ksi_precmd() {
 	'builtin' 'local' -i code=$?
 	'builtin' 'local' percent=${options[prompt_percent]}
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
+	[[ -z ${_ksi_path_prepend-} ]] || _ksi_path_first
 	_ksi_unhint
 	if (( _ksi_running )); then
 		(( _ksi_marks )) && _ksi_osc "133;D;$code"

@@ -11,7 +11,8 @@
 //! files first).
 //! Every script puts the user's own startup files back in charge and clears the
 //! variables it was started with, so integration applies to the shell the
-//! terminal started and to no other.
+//! terminal started and to no other. Once those files have run, each puts the
+//! directories [`crate::PATH_PREPEND_ENV`] names first on `PATH` again.
 
 use std::{
 	fs, io,

@@ -1000,6 +1000,8 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	#[cfg(not(target_os = "ios"))]
 	if !headless {
 		super::gate::launch(&mut app);
+		// A desktop window manages omp once the user asks.
+		super::omp::launch(&mut app);
 	}
 	Ok(app)
 }

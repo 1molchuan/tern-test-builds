@@ -173,9 +173,21 @@ pub struct SpawnOptions<'a> {
 	/// `None` inherits this process's environment.
 	pub base_env:          Option<&'a [(String, String)]>,
 	/// Variables set on top of the child's environment (a session daemon
-	/// tells each pane who started it and where to ask).
+	/// tells each pane who started it and where to ask; [`PATH_PREPEND_ENV`]
+	/// keeps directories first on `PATH`).
 	pub env:               &'a [(String, String)],
 }
+
+/// The variable naming directories (a `PATH`-style list) a spawn wants first
+/// on `PATH`.
+///
+/// It is set in [`SpawnOptions::env`], with `PATH` already starting with
+/// them. An integrated shell puts them first again once its startup files,
+/// which may rebuild `PATH` (macOS's `path_helper`, a profile's exports),
+/// have run: zsh and fish at the first prompt, bash, PowerShell and xonsh
+/// after reading the user's files. The shell never passes it on, and it is
+/// never inherited from this process.
+pub const PATH_PREPEND_ENV: &str = "TERN_PATH_PREPEND";
 
 /// The far end of a [`Terminal::remote`] terminal: a program running
 /// elsewhere (a session daemon owning the pseudoterminal).
@@ -1555,7 +1567,8 @@ fn child_env(
 	// file and engine environment ([`SpawnOptions::env`] passes a native
 	// pane's own). Never inherited: another pane's would steer this one.
 	env.retain(|(key, _)| {
-		![PROMPT_COLUMNS, "TERN_PROMPT_FILE", "TERN_PROMPT_ENV"].contains(&key.as_str())
+		![PROMPT_COLUMNS, "TERN_PROMPT_FILE", "TERN_PROMPT_ENV", PATH_PREPEND_ENV]
+			.contains(&key.as_str())
 	});
 	// The preset as it comes; the control file the daemon writes before the
 	// spawn has the user's parts.

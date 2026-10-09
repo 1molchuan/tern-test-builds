@@ -1,0 +1,1076 @@
+//! The omp manager against a build service on the loopback.
+
+use std::{
+	collections::HashMap,
+	io::{BufRead as _, BufReader, Write as _},
+	net::TcpListener,
+	os::unix::fs::{PermissionsExt as _, symlink},
+	sync::Arc,
+};
+
+use parking_lot::Mutex;
+
+use super::{global::Linked, *};
+
+/// What each path of a [`Stub`] answers: a status and a body.
+type Routes = Arc<Mutex<HashMap<String, (u16, Vec<u8>)>>>;
+
+/// A build service on the loopback: each path (without its query) answers
+/// with a status and a body; every request's path and query is logged.
+struct Stub {
+	/// `http://127.0.0.1:<port>`.
+	base:   String,
+	/// What each path answers.
+	routes: Routes,
+	/// The paths asked for, with their queries.
+	asked:  Arc<Mutex<Vec<String>>>,
+}
+
+impl Stub {
+	fn start() -> Self {
+		let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+		let base = format!("http://{}", listener.local_addr().expect("addr"));
+		let routes: Routes = Arc::default();
+		let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+		let (served, log) = (Arc::clone(&routes), Arc::clone(&asked));
+		std::thread::spawn(move || {
+			for mut stream in listener.incoming().flatten() {
+				let mut reader = BufReader::new(&stream);
+				let (mut line, mut head) = (String::new(), String::new());
+				while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+					head.push_str(&line);
+					line.clear();
+				}
+				let target = head
+					.split_whitespace()
+					.nth(1)
+					.unwrap_or_default()
+					.to_owned();
+				log.lock().push(target.clone());
+				let path = target.split_once('?').map_or(target.as_str(), |(p, _)| p);
+				let (status, body) = served
+					.lock()
+					.get(path)
+					.cloned()
+					.unwrap_or_else(|| (404, br#"{"error":"not_found"}"#.to_vec()));
+				let head = format!(
+					"HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+					body.len()
+				);
+				let _ = stream.write_all(head.as_bytes());
+				let _ = stream.write_all(&body);
+			}
+		});
+		Self { base, routes, asked }
+	}
+
+	fn route(&self, path: &str, status: u16, body: Vec<u8>) {
+		self.routes.lock().insert(path.to_owned(), (status, body));
+	}
+
+	/// How many requests asked for `path`.
+	fn count(&self, path: &str) -> usize {
+		self
+			.asked
+			.lock()
+			.iter()
+			.filter(|p| p.split('?').next() == Some(path))
+			.count()
+	}
+
+	/// `latest` answering `version` with `bytes` at `/files/omp`, and
+	/// `patch` (its bytes, the SHA-256 claimed for them, the SHA-256 of its
+	/// base) at `/patches/p`.
+	fn publish(&self, version: &str, bytes: &[u8], patch: Option<(&[u8], &str, &str)>) {
+		let base = &self.base;
+		let patch_json = patch.map_or_default(|(patch, sha256, from)| {
+			format!(
+				r#","patch":{{"format":"file","from":"20261001-000000-0000000","from_sha256":"{from}","size":{},"sha256":"{sha256}","url":"{base}/patches/p"}}"#,
+				patch.len()
+			)
+		});
+		self.route(
+			&latest_path(),
+			200,
+			answer(version, bytes, &format!("{base}/files/omp"), &patch_json),
+		);
+		self.route("/files/omp", 200, bytes.to_vec());
+		if let Some((patch, ..)) = patch {
+			self.route("/patches/p", 200, patch.to_vec());
+		}
+	}
+
+	/// `versions/{version}` answering `bytes` at `/files/<version>`.
+	fn publish_version(&self, version: &str, bytes: &[u8]) {
+		let file = format!("/files/{version}");
+		let download = format!("{}{file}", self.base);
+		self.route(&version_path(version), 200, answer(version, bytes, &download, ""));
+		self.route(&file, 200, bytes.to_vec());
+	}
+
+	/// `latest` answering `version` with `bytes` at `/files/omp`, its
+	/// patch not stored yet (`patch_pending`).
+	fn publish_pending(&self, version: &str, bytes: &[u8]) {
+		self.publish(version, bytes, None);
+		let mut routes = self.routes.lock();
+		let latest = routes.get_mut(&latest_path()).expect("latest");
+		latest.1.pop();
+		latest.1.extend_from_slice(br#","patch_pending":true}"#);
+	}
+}
+
+/// The `latest` route for this build's target.
+fn latest_path() -> String {
+	format!("/api/products/omp/latest/{}", update::target())
+}
+
+/// The `versions/{version}` route for this build's target.
+fn version_path(version: &str) -> String {
+	format!("/api/products/omp/versions/{version}/{}", update::target())
+}
+
+/// The build service's answer for omp `version`, `bytes` at `download`,
+/// `extra` (JSON members, each after a comma) added.
+fn answer(version: &str, bytes: &[u8], download: &str, extra: &str) -> Vec<u8> {
+	format!(
+		r#"{{"build":{{"id":"20261009-000000-abcdef0","product":"omp","version":"{version}","channel":"stable"}},"file":{{"name":"omp-darwin-arm64","size":{},"sha256":"{}"}},"download":"{download}"{extra}}}"#,
+		bytes.len(),
+		sha(bytes)
+	)
+	.into_bytes()
+}
+
+fn sha(bytes: &[u8]) -> String {
+	hex::encode(&Sha256::digest(bytes))
+}
+
+/// Nothing outside the root: no links, no other omp, nothing running.
+const NOWHERE: Outside = Outside {
+	link:    |_, _| Linked::default(),
+	unlink:  |_, _| {},
+	survey:  |_| None,
+	running: || Box::new(|_| false),
+	on_path: || Some(false),
+	version: |_| None,
+};
+
+/// An executable's bytes, `size` of them seeded by `seed`.
+fn build(seed: u8, size: usize) -> Vec<u8> {
+	(0..size)
+		.map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed) ^ (i / 97) as u8)
+		.collect()
+}
+
+/// A temporary root Tern manages.
+fn managed() -> (tempfile::TempDir, Root) {
+	let tmp = tempfile::tempdir().expect("tmp");
+	let root = Root::at(tmp.path().join("omp"));
+	root.update(|state| state.managed = true).expect("state");
+	(tmp, root)
+}
+
+/// One check of `root` against `stub`.
+fn check_once(root: &Root, stub: &Stub) -> Result<(), String> {
+	check(root, &stub.base, NOWHERE, true, &mut |_| {}, &mut None)
+}
+
+#[test]
+fn a_first_install_lays_out_the_root_as_omp_expects() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed();
+	let bytes = build(1, 4096);
+	stub.publish("18.9.0", &bytes, None);
+	check_once(&root, &stub).expect("check");
+	assert_eq!(
+		fs::read_to_string(root.dir().join("manager.json")).expect("manager.json"),
+		r#"{"manager":"tern","name":"Tern"}"#
+	);
+	let file = root.dir().join("versions/18.9.0");
+	assert_eq!(fs::read(&file).expect("version"), bytes);
+	assert_eq!(fs::metadata(&file).expect("meta").permissions().mode() & 0o777, 0o755);
+	assert_eq!(
+		fs::read_link(root.dir().join("bin/omp")).expect("link"),
+		Path::new("../versions/18.9.0")
+	);
+	assert_eq!(fs::read(root.command()).expect("bin/omp"), bytes);
+	// What omp reads to know Tern manages it: manager.json two folders above
+	// the real path.
+	let real = fs::canonicalize(root.command()).expect("real");
+	assert!(
+		real
+			.parent()
+			.and_then(Path::parent)
+			.expect("up")
+			.join("manager.json")
+			.is_file()
+	);
+	let state = root.load();
+	assert_eq!(
+		state.installed,
+		Some(Installed {
+			version: String::from("18.9.0"),
+			sha256:  sha(&bytes),
+			via:     Some(Via::Download),
+		})
+	);
+	assert!(!state.no_build && state.checked > 0);
+	// The check is public and stable, and names nothing installed yet.
+	let asked = stub.asked.lock().clone();
+	assert_eq!(asked[0], format!("{}?channel=stable", latest_path()));
+	// Asked again with nothing newer: nothing is downloaded.
+	check_once(&root, &stub).expect("check");
+	assert_eq!(stub.count("/files/omp"), 1);
+	assert_eq!(
+		stub
+			.asked
+			.lock()
+			.iter()
+			.rev()
+			.find(|p| p.starts_with("/api/"))
+			.cloned(),
+		Some(format!("{}?channel=stable&from_version=18.9.0", latest_path()))
+	);
+}
+
+#[test]
+fn an_update_comes_from_its_patch_when_the_installed_build_is_its_base() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed();
+	let (old, new) = (build(1, 64 * 1024), build(2, 64 * 1024));
+	stub.publish("18.9.0", &old, None);
+	check_once(&root, &stub).expect("install");
+	let mut patch = Vec::new();
+	stencil_hpatch::diff(&old, &new, &mut patch).expect("diff");
+	stub.publish("18.10.0", &new, Some((&patch, &sha(&patch), &sha(&old))));
+	check_once(&root, &stub).expect("update");
+	assert_eq!(stub.count("/patches/p"), 1);
+	assert_eq!(stub.count("/files/omp"), 1, "only the first install downloaded the file");
+	assert_eq!(fs::read(root.command()).expect("bin/omp"), new);
+	assert_eq!(fs::read(root.dir().join("versions/18.9.0")).expect("old"), old, "kept as it was");
+	let installed = root.load().installed.expect("installed");
+	assert_eq!(
+		(installed.version.as_str(), installed.via),
+		("18.10.0", Some(Via::Patch { from: None }))
+	);
+	let left: Vec<String> = fs::read_dir(root.dir().join("versions"))
+		.expect("versions")
+		.map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+		.filter(|name| name.starts_with('.'))
+		.collect();
+	assert!(left.is_empty(), "staged files left: {left:?}");
+}
+
+#[test]
+fn a_patch_that_fails_falls_back_to_the_whole_file() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed();
+	let (old, new) = (build(1, 32 * 1024), build(2, 32 * 1024));
+	stub.publish("18.9.0", &old, None);
+	check_once(&root, &stub).expect("install");
+	let mut patch = Vec::new();
+	stencil_hpatch::diff(&old, &new, &mut patch).expect("diff");
+	// A patch whose bytes aren't what the answer claims.
+	stub.publish("18.10.0", &new, Some((&patch, &"0".repeat(64), &sha(&old))));
+	check_once(&root, &stub).expect("update");
+	assert_eq!((stub.count("/patches/p"), stub.count("/files/omp")), (1, 2));
+	assert_eq!(fs::read(root.command()).expect("bin/omp"), new);
+	// A patch made for another base is never downloaded.
+	let newer = build(3, 32 * 1024);
+	stub.publish("18.11.0", &newer, Some((&patch, &sha(&patch), &"1".repeat(64))));
+	check_once(&root, &stub).expect("update");
+	assert_eq!((stub.count("/patches/p"), stub.count("/files/omp")), (1, 3));
+	assert_eq!(fs::read(root.command()).expect("bin/omp"), newer);
+	// A damaged patch that matches its checksum: the result doesn't match
+	// the file's, so the whole file comes.
+	let newest = build(4, 32 * 1024);
+	let junk = build(9, 300);
+	stub.publish("18.12.0", &newest, Some((&junk, &sha(&junk), &sha(&newer))));
+	check_once(&root, &stub).expect("update");
+	assert_eq!((stub.count("/patches/p"), stub.count("/files/omp")), (2, 4));
+	assert_eq!(fs::read(root.command()).expect("bin/omp"), newest);
+}
+
+#[test]
+fn a_corrupt_download_is_refused_and_the_installed_build_stays() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed();
+	let old = build(1, 8192);
+	stub.publish("18.9.0", &old, None);
+	check_once(&root, &stub).expect("install");
+	let new = build(2, 8192);
+	stub.publish("18.10.0", &new, None);
+	let mut damaged = new.clone();
+	damaged[100] ^= 0xff;
+	stub.route("/files/omp", 200, damaged);
+	assert!(check_once(&root, &stub).is_err());
+	assert_eq!(fs::read(root.command()).expect("bin/omp"), old);
+	assert!(!root.dir().join("versions/18.10.0").exists());
+	assert_eq!(root.load().installed.map(|i| i.version).as_deref(), Some("18.9.0"));
+	// Short, too.
+	stub.route("/files/omp", 200, new[..4000].to_vec());
+	assert!(check_once(&root, &stub).is_err());
+	assert_eq!(fs::read(root.command()).expect("bin/omp"), old);
+}
+
+#[test]
+fn an_older_build_is_never_installed() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed();
+	let bytes = build(1, 2048);
+	stub.publish("18.10.0", &bytes, None);
+	check_once(&root, &stub).expect("install");
+	for older in ["18.9.9", "18.10.0-rc.1", "18.10.0"] {
+		stub.publish(older, &build(2, 2048), None);
+		check_once(&root, &stub).expect("check");
+		assert_eq!(fs::read(root.command()).expect("bin/omp"), bytes, "{older}");
+	}
+	assert_eq!(stub.count("/files/omp"), 1);
+	assert_eq!(root.load().installed.map(|i| i.version).as_deref(), Some("18.10.0"));
+}
+
+#[test]
+fn versions_order_as_semver_does() {
+	use Ordering::{Equal, Greater, Less};
+	for (a, b, order) in [
+		("18.10.0", "18.9.9", Greater),
+		("18.9.0", "18.9", Equal),
+		("1.0.0", "1.0.0-rc.1", Greater),
+		("1.0.0-rc.2", "1.0.0-rc.10", Less),
+		("1.0.0-alpha", "1.0.0-1", Greater),
+		("1.0.0-canary.1", "1.0.0-canary", Greater),
+		("2.0.0+build.5", "2.0.0", Equal),
+	] {
+		assert_eq!(compare_versions(a, b), order, "{a} vs {b}");
+	}
+}
+
+#[test]
+fn nothing_published_is_a_state_not_a_failure() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed();
+	stub.route(&latest_path(), 404, br#"{"error":"no_build"}"#.to_vec());
+	assert_eq!(latest(&stub.base, update::target(), None), Ok(None));
+	check_once(&root, &stub).expect("no build is no failure");
+	let state = root.load();
+	assert!(state.no_build && state.managed && state.installed.is_none());
+	assert!(!root.dir().join("manager.json").exists(), "nothing placed, nothing claimed");
+	assert!(!root.command().exists());
+	let shown = report(&root, &state, None, None, None);
+	assert!(shown.no_build && shown.installed.is_none() && shown.failed.is_none());
+	// Another status is a failure.
+	stub.route(&latest_path(), 500, Vec::new());
+	assert!(check_once(&root, &stub).is_err());
+}
+
+#[test]
+fn a_check_does_nothing_unless_tern_manages_omp() {
+	let stub = Stub::start();
+	let tmp = tempfile::tempdir().expect("tmp");
+	let root = Root::at(tmp.path().join("omp"));
+	stub.publish("18.9.0", &build(1, 100), None);
+	check_once(&root, &stub).expect("check");
+	assert!(stub.asked.lock().is_empty());
+	assert!(!root.dir().exists(), "no folder for a user who never asked");
+}
+
+#[test]
+fn pruning_keeps_the_newest_the_current_and_the_running() {
+	let tmp = tempfile::tempdir().expect("tmp");
+	let root = Root::at(tmp.path().join("omp"));
+	let versions = root.dir().join("versions");
+	fs::create_dir_all(&versions).expect("versions");
+	for name in ["17.0.0", "17.5.0", "18.1.0", "18.2.0", "18.10.0", "18.9.0", ".18.11.0.part-1"] {
+		fs::write(versions.join(name), name).expect("write");
+	}
+	let running = versions.join("17.0.0");
+	prune(&root, KEEP, Some("17.5.0"), &|path| path == running);
+	let mut left: Vec<String> = fs::read_dir(&versions)
+		.expect("read")
+		.map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+		.collect();
+	left.sort();
+	assert_eq!(left, ["17.0.0", "17.5.0", "18.10.0", "18.2.0", "18.9.0"]);
+	// Stopping keeps only what runs.
+	prune(&root, 0, None, &|path| path == running);
+	let left: Vec<_> = fs::read_dir(&versions)
+		.expect("read")
+		.flatten()
+		.map(|e| e.path())
+		.collect();
+	assert_eq!(left, [running]);
+}
+
+#[test]
+fn stopping_removes_what_tern_made_and_nothing_else() {
+	let stub = Stub::start();
+	let (tmp, root) = managed();
+	stub.publish("18.9.0", &build(1, 1000), None);
+	check_once(&root, &stub).expect("install");
+	let elsewhere = tmp.path().join("bin/omp");
+	fs::create_dir_all(elsewhere.parent().expect("dir")).expect("dir");
+	fs::write(&elsewhere, "someone else's omp").expect("other");
+	stop(&root, NOWHERE).expect("stop");
+	assert!(!root.command().exists() && !root.dir().join("manager.json").exists());
+	assert!(!root.dir().join("versions/18.9.0").exists());
+	assert_eq!(root.load(), State::default());
+	assert_eq!(fs::read_to_string(&elsewhere).expect("other"), "someone else's omp");
+	// Stopped: checks ask nothing.
+	let asked = stub.asked.lock().len();
+	check_once(&root, &stub).expect("check");
+	assert_eq!(stub.asked.lock().len(), asked);
+}
+
+#[test]
+fn a_pane_gets_the_bin_folder_first_on_path_once() {
+	let bin = Path::new("/data/Tern/omp/bin");
+	let base = vec![
+		(String::from("HOME"), String::from("/home/me")),
+		(String::from("PATH"), String::from("/usr/bin:/data/Tern/omp/bin:/bin")),
+	];
+	let mut env = vec![(String::from("TERN_PANE"), String::from("7"))];
+	path_first(&mut env, Some(&base), bin);
+	let get = |env: &[(String, String)], key: &str| {
+		env.iter()
+			.rev()
+			.find(|(k, _)| k == key)
+			.map(|(_, v)| v.clone())
+	};
+	assert_eq!(get(&env, "PATH").as_deref(), Some("/data/Tern/omp/bin:/usr/bin:/bin"));
+	assert_eq!(get(&env, stencil_term::PATH_PREPEND_ENV).as_deref(), Some("/data/Tern/omp/bin"));
+	assert_eq!(get(&env, "TERN_PANE").as_deref(), Some("7"));
+	// A spawn's own PATH (a plugin's filter) is the one kept, with it first.
+	let mut env = vec![(String::from("PATH"), String::from("/opt/x/bin"))];
+	path_first(&mut env, Some(&base), bin);
+	assert_eq!(get(&env, "PATH").as_deref(), Some("/data/Tern/omp/bin:/opt/x/bin"));
+	assert_eq!(env.iter().filter(|(k, _)| k == "PATH").count(), 1);
+}
+
+#[test]
+fn the_link_goes_first_where_it_can_and_never_over_anything_else() {
+	let tmp = tempfile::tempdir().expect("tmp");
+	let home = tmp.path().join("home");
+	let root = Root::at(home.join("Library/Application Support/Tern/omp"));
+	fs::create_dir_all(root.bin()).expect("bin");
+	symlink("../versions/18.9.0", root.command()).expect("bin/omp");
+	fs::create_dir_all(root.dir().join("versions")).expect("versions");
+	fs::write(root.dir().join("versions/18.9.0"), "omp").expect("omp");
+	let (local, user_bin) = (home.join(".local/bin"), home.join("bin"));
+	fs::create_dir_all(&local).expect("local");
+	fs::create_dir_all(&user_bin).expect("bin");
+	// npm's omp is on the PATH after ~/bin but before ~/.local/bin.
+	let npm = tmp.path().join("npm/lib/node_modules/omp");
+	fs::create_dir_all(&npm).expect("npm");
+	fs::write(npm.join("omp"), "npm omp").expect("npm omp");
+	let npm_bin = tmp.path().join("npm/bin");
+	fs::create_dir_all(&npm_bin).expect("npm bin");
+	symlink(npm.join("omp"), npm_bin.join("omp")).expect("npm link");
+	let path = format!("{}:{}:{}:/usr/bin", user_bin.display(), npm_bin.display(), local.display());
+	let linked = global::link_in(&root, &home, &path, None, &|| None);
+	assert_eq!(linked.link, Some(user_bin.join("omp")), "~/bin comes before npm's");
+	assert_eq!(fs::read_link(user_bin.join("omp")).expect("link"), root.command());
+	assert!(!local.join("omp").exists(), "one link");
+	let other = linked.other.expect("npm's omp");
+	assert_eq!((other.origin, other.ahead), (Origin::Npm, false));
+
+	// Nothing before the other omp takes it: it goes after, and the other
+	// still comes first.
+	fs::remove_file(user_bin.join("omp")).expect("rm");
+	fs::write(user_bin.join("omp"), "a script of the user's").expect("user omp");
+	let linked = global::link_in(&root, &home, &path, None, &|| None);
+	assert_eq!(linked.link, Some(local.join("omp")));
+	let other = linked.other.expect("the user's omp");
+	assert_eq!((other.path, other.ahead), (user_bin.join("omp"), true));
+	assert_eq!(
+		fs::read_to_string(user_bin.join("omp")).expect("user omp"),
+		"a script of the user's",
+		"a real file is never replaced"
+	);
+
+	// A link Tern didn't make, even a dead one, stays; so does Tern's link
+	// already behind the other omp.
+	fs::remove_file(local.join("omp")).expect("rm");
+	symlink(tmp.path().join("gone/omp"), local.join("omp")).expect("dead");
+	let linked = global::link_in(&root, &home, &path, None, &|| None);
+	assert_eq!(linked.link, None, "no folder on PATH takes it");
+	assert_eq!(fs::read_link(local.join("omp")).expect("dead"), tmp.path().join("gone/omp"));
+
+	// Once the folder before frees up, the link moves there and Tern's
+	// earlier one goes.
+	fs::remove_file(local.join("omp")).expect("rm");
+	symlink(root.command(), local.join("omp")).expect("ours");
+	fs::remove_file(user_bin.join("omp")).expect("rm");
+	let linked = global::link_in(&root, &home, &path, Some(&local.join("omp")), &|| None);
+	assert_eq!(linked.link, Some(user_bin.join("omp")));
+	assert!(local.join("omp").symlink_metadata().is_err());
+	assert!(!linked.other.expect("npm").ahead);
+}
+
+#[test]
+fn a_store_install_is_reported_and_left_alone() {
+	let tmp = tempfile::tempdir().expect("tmp");
+	let home = tmp.path().join("home");
+	let root = Root::at(home.join("tern/omp"));
+	fs::create_dir_all(root.bin()).expect("bin");
+	fs::write(root.command(), "omp").expect("omp");
+	let profile = home.join(".nix-profile/bin");
+	fs::create_dir_all(&profile).expect("profile");
+	fs::write(profile.join("omp"), "nix omp").expect("nix omp");
+	let local = home.join(".local/bin");
+	fs::create_dir_all(&local).expect("local");
+	let path = format!("{}:{}", profile.display(), local.display());
+	let linked = global::link_in(&root, &home, &path, None, &|| None);
+	assert_eq!(linked.link, Some(local.join("omp")));
+	let other = linked.other.expect("nix omp");
+	assert_eq!((other.origin, other.ahead), (Origin::NixStore, true));
+	assert_eq!(fs::read_to_string(profile.join("omp")).expect("nix omp"), "nix omp");
+}
+
+#[test]
+fn a_source_checkout_is_told_from_installs() {
+	let tmp = tempfile::tempdir().expect("tmp");
+	let base = fs::canonicalize(tmp.path()).expect("canonical");
+	let home = base.join("home");
+	fs::create_dir_all(&home).expect("home");
+	let file = |path: &Path| {
+		fs::create_dir_all(path.parent().expect("dir")).expect("dir");
+		fs::write(path, "#!/bin/sh\n").expect("write");
+		path.to_path_buf()
+	};
+	// A checkout (`.git` a folder), run through bun's global bin.
+	let repo = base.join("work/pi");
+	fs::create_dir_all(repo.join(".git")).expect(".git");
+	let script = file(&repo.join("packages/coding-agent/scripts/omp"));
+	assert_eq!(global::checkout(&script, &home), Some(repo.clone()));
+	// A worktree (`.git` a file).
+	let tree = base.join("work/pi-wt");
+	file(&tree.join(".git"));
+	let worktree = file(&tree.join("dist/omp"));
+	assert_eq!(global::checkout(&worktree, &home), Some(tree));
+	// Installed under node_modules, even inside a repository.
+	let package = file(&repo.join("node_modules/@oh-my-pi/pi-coding-agent/omp"));
+	assert_eq!(global::checkout(&package, &home), None);
+	// Package stores.
+	assert_eq!(global::checkout(Path::new("/nix/store/0abc-omp-18.8.6/bin/omp"), &home), None);
+	assert_eq!(global::checkout(Path::new("/opt/homebrew/Cellar/omp/18.8.6/bin/omp"), &home), None);
+	// A plain binary, and one under a dotfiles repository in the home folder.
+	assert_eq!(global::checkout(&file(&base.join("opt/omp/omp")), &home), None);
+	fs::create_dir_all(home.join(".git")).expect("dotfiles");
+	assert_eq!(global::checkout(&file(&home.join(".local/bin/omp")), &home), None);
+
+	// What the window sees: bun's link to the checkout's script comes first.
+	let root = Root::at(home.join("tern/omp"));
+	let bun = home.join(".bun/bin");
+	fs::create_dir_all(&bun).expect("bun");
+	symlink(&script, bun.join("omp")).expect("bun link");
+	let other = global::survey_in(&root, &home, &bun.display().to_string()).expect("omp");
+	assert_eq!(other.origin, Origin::Checkout);
+	assert_eq!(other.dev(), Some(repo.as_path()));
+	// A package's omp is no development install.
+	symlink(&package, bun.join("omp.pkg")).expect("pkg link");
+	fs::rename(bun.join("omp.pkg"), bun.join("omp")).expect("swap");
+	let other = global::survey_in(&root, &home, &bun.display().to_string()).expect("omp");
+	assert_eq!((other.origin, other.dev()), (Origin::Bun, None));
+}
+
+#[test]
+fn a_pending_patch_is_waited_for_then_downloaded_alone() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed();
+	let (old, new) = (build(1, 64 * 1024), build(2, 64 * 1024));
+	stub.publish("18.9.0", &old, None);
+	check_once(&root, &stub).expect("install");
+	// Pending: nothing downloaded, and the next check is due soon though
+	// this one just answered.
+	stub.publish_pending("18.10.0", &new);
+	check_once(&root, &stub).expect("pending");
+	assert_eq!((stub.count("/files/omp"), stub.count("/patches/p")), (1, 0));
+	assert_eq!(fs::read(root.command()).expect("bin/omp"), old);
+	let state = root.load();
+	let since = state.waiting.as_ref().expect("waiting").since;
+	assert!(state.due(state.checked), "a pending patch is checked for again");
+	assert_eq!(state.retry(), update::PATCH_RETRY);
+	assert_eq!(report(&root, &state, None, None, None).waiting.as_deref(), Some("18.10.0"));
+	// Asked again while pending: the wait keeps its start.
+	check_once(&root, &stub).expect("pending");
+	assert_eq!(root.load().waiting.map(|w| w.since), Some(since));
+	assert_eq!(stub.count("/files/omp"), 1);
+	// The re-check finds the patch: only it is downloaded.
+	let mut patch = Vec::new();
+	stencil_hpatch::diff(&old, &new, &mut patch).expect("diff");
+	stub.publish("18.10.0", &new, Some((&patch, &sha(&patch), &sha(&old))));
+	check_once(&root, &stub).expect("update");
+	assert_eq!((stub.count("/files/omp"), stub.count("/patches/p")), (1, 1));
+	assert_eq!(fs::read(root.command()).expect("bin/omp"), new);
+	let state = root.load();
+	assert_eq!(state.waiting, None);
+	assert!(!state.due(state.checked));
+	assert_eq!(state.retry(), RETRY);
+}
+
+#[test]
+fn a_patch_pending_too_long_gives_way_to_the_whole_file() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed();
+	let (old, new) = (build(1, 4096), build(2, 4096));
+	stub.publish("18.9.0", &old, None);
+	check_once(&root, &stub).expect("install");
+	stub.publish_pending("18.10.0", &new);
+	check_once(&root, &stub).expect("pending");
+	assert_eq!(stub.count("/files/omp"), 1);
+	root
+		.update(|state| {
+			state.waiting.as_mut().expect("waiting").since =
+				account::now() - update::PATCH_WAIT.as_secs() - 1;
+		})
+		.expect("state");
+	check_once(&root, &stub).expect("update");
+	assert_eq!(stub.count("/files/omp"), 2);
+	assert_eq!(fs::read(root.command()).expect("bin/omp"), new);
+	assert_eq!(root.load().waiting, None);
+	// A first install has no base to patch: pending changes nothing.
+	let (_tmp, fresh) = managed();
+	stub.publish_pending("18.10.0", &new);
+	check_once(&fresh, &stub).expect("install");
+	assert_eq!(fs::read(fresh.command()).expect("bin/omp"), new);
+}
+
+#[test]
+fn omp_is_offered_once_by_what_the_login_path_runs() {
+	let fresh = State::default();
+	let found = |origin: Origin| Other {
+		path: PathBuf::from("/Users/me/.local/bin/omp"),
+		origin,
+		ahead: true,
+		checkout: None,
+	};
+	let offer =
+		|state: &State, on_path, other: Option<Other>| offer_for(state, on_path, other.as_ref());
+	assert_eq!(offer(&fresh, Some(false), None), Some(OfferKind::Install), "no omp anywhere");
+	for (origin, source) in [
+		(Origin::Homebrew, Source::Homebrew),
+		(Origin::Mise, Source::Mise),
+		(Origin::Npm, Source::Npm),
+		(Origin::Bun, Source::Bun),
+		(Origin::Installer, Source::Installer),
+		(Origin::Other, Source::Binary(PathBuf::from("/Users/me/.local/bin/omp"))),
+	] {
+		assert_eq!(
+			offer(&fresh, Some(true), Some(found(origin))),
+			Some(OfferKind::Takeover(source)),
+			"{origin:?}"
+		);
+	}
+	let checkout = Other { checkout: Some(PathBuf::from("/work/pi")), ..found(Origin::Checkout) };
+	assert_eq!(offer(&fresh, Some(true), Some(checkout)), None, "a development install");
+	assert_eq!(offer(&fresh, Some(true), Some(found(Origin::NixStore))), None, "a store's");
+	assert_eq!(offer(&fresh, Some(true), None), None, "only Tern's own on PATH");
+	assert_eq!(offer(&fresh, None, None), None, "the login shell hasn't answered");
+	let managed = State { managed: true, ..State::default() };
+	assert_eq!(offer(&managed, Some(false), None), None);
+	assert_eq!(offer(&managed, Some(true), Some(found(Origin::Homebrew))), None);
+	let shown = State { offered: true, ..State::default() };
+	assert_eq!(offer(&shown, Some(false), None), None);
+	assert_eq!(offer(&shown, Some(true), Some(found(Origin::Mise))), None, "one offer per machine");
+
+	// A development checkout, an installed package and a plain binary all
+	// count as omp on PATH.
+	let tmp = tempfile::tempdir().expect("tmp");
+	let base = fs::canonicalize(tmp.path()).expect("canonical");
+	let repo = base.join("pi");
+	fs::create_dir_all(repo.join(".git")).expect(".git");
+	fs::create_dir_all(repo.join("scripts")).expect("scripts");
+	fs::write(repo.join("scripts/omp"), "#!/bin/sh\n").expect("script");
+	let bun = base.join(".bun/bin");
+	fs::create_dir_all(&bun).expect("bun");
+	symlink(repo.join("scripts/omp"), bun.join("omp")).expect("link");
+	let empty = base.join("empty");
+	fs::create_dir_all(&empty).expect("empty");
+	let path = |dirs: &[&Path]| {
+		std::env::join_paths(dirs)
+			.expect("path")
+			.into_string()
+			.expect("utf-8")
+	};
+	assert!(!global::any_on(&path(&[&empty])));
+	assert!(global::any_on(&path(&[&empty, &bun])), "the checkout's omp counts");
+
+	// Claimed: recorded before the window shows it, and never again.
+	let root = Root::at(base.join("tern/omp"));
+	let mise = found(Origin::Mise);
+	assert_eq!(claim_offer(&root, Some(true), Some(&mise)), Some(OfferKind::Takeover(Source::Mise)));
+	assert!(root.load().offered);
+	assert!(
+		fs::read_to_string(root.dir().join("state.json"))
+			.expect("state")
+			.contains("offered")
+	);
+	assert_eq!(claim_offer(&root, Some(false), None), None, "shown once per machine");
+	// Stopping keeps it.
+	root.update(|state| state.managed = true).expect("state");
+	stop(&root, NOWHERE).expect("stop");
+	assert!(root.load().offered && !root.load().managed);
+}
+
+#[test]
+fn a_window_reports_the_offer_once_when_it_claims_it() {
+	let tmp = tempfile::tempdir().expect("tmp");
+	let root = Root::at(tmp.path().join("omp"));
+	let start = |root: &Root| {
+		let (jobs, rx) = crossbeam_channel::unbounded::<Job>();
+		let (tx, events) = crossbeam_channel::unbounded();
+		let root = root.clone();
+		let thread = std::thread::spawn(move || {
+			let wake: Wake = Arc::new(|| {});
+			run(Some(root), "http://127.0.0.1:9", NOWHERE, &rx, &tx, &wake);
+		});
+		// The thread reports before it waits for work; no work ends it.
+		std::thread::sleep(Duration::from_millis(300));
+		drop(jobs);
+		thread.join().expect("manager");
+		let manager = Manager { jobs: crossbeam_channel::unbounded().0, events };
+		manager.poll().expect("report")
+	};
+	let first = start(&root);
+	assert_eq!(first.offer, Some(OfferKind::Install), "{first:?}");
+	assert!(!first.managed);
+	assert!(root.load().offered);
+	let second = start(&root);
+	assert_eq!(second.offer, None, "{second:?}");
+}
+
+/// What a native executable starts with here ([`native`]).
+const MAGIC: [u8; 4] = if cfg!(target_vendor = "apple") {
+	[0xcf, 0xfa, 0xed, 0xfe]
+} else {
+	*b"\x7fELF"
+};
+
+/// A release build's bytes: [`build`]'s after this platform's magic.
+fn release(seed: u8, size: usize) -> Vec<u8> {
+	let mut bytes = MAGIC.to_vec();
+	bytes.extend(build(seed, size));
+	bytes
+}
+
+/// `path` with `.ext` added: `omp.version`.
+fn beside(path: &Path, ext: &str) -> PathBuf {
+	PathBuf::from(format!("{}.{ext}", path.display()))
+}
+
+/// As [`NOWHERE`], but another omp's `--version` prints what
+/// `<file>.version` holds, and leaves `<file>.asked` to show it ran.
+const TAKEOVER: Outside = Outside {
+	version: |file| {
+		fs::write(beside(file, "asked"), "").ok()?;
+		version_in(&fs::read(beside(file, "version")).ok()?)
+	},
+	..NOWHERE
+};
+
+/// Homebrew's omp `version` (`bytes`) under `prefix`: the file in its
+/// `Cellar`, linked from `bin`; that file and the omp the login shell finds.
+fn homebrew(prefix: &Path, version: &str, bytes: &[u8]) -> (PathBuf, Other) {
+	let cellar = prefix.join(format!("Cellar/omp/{version}/bin"));
+	fs::create_dir_all(&cellar).expect("cellar");
+	let file = cellar.join("omp");
+	fs::write(&file, bytes).expect("omp");
+	fs::set_permissions(&file, fs::Permissions::from_mode(0o555)).expect("mode");
+	fs::write(beside(&file, "version"), format!("omp/{version}\n")).expect("version");
+	fs::create_dir_all(prefix.join("bin")).expect("bin");
+	symlink(&file, prefix.join("bin/omp")).expect("link");
+	let other = Other {
+		path:     prefix.join("bin/omp"),
+		origin:   Origin::Homebrew,
+		ahead:    true,
+		checkout: None,
+	};
+	(file, other)
+}
+
+/// What a file is: its SHA-256, mode and modification time.
+fn fingerprint(path: &Path) -> (String, u32, std::time::SystemTime) {
+	let meta = fs::metadata(path).expect("meta");
+	(sha256_file(path).expect("sha"), meta.permissions().mode(), meta.modified().expect("mtime"))
+}
+
+/// One check of `root` against `stub` with `other` first on the login
+/// shell's `PATH`.
+fn take_once(root: &Root, stub: &Stub, other: &Other) -> Result<(), String> {
+	check(root, &stub.base, TAKEOVER, true, &mut |_| {}, &mut Some(other.clone()))
+}
+
+/// The `latest` requests `stub` got, with their queries.
+fn latest_asked(stub: &Stub) -> Vec<String> {
+	let latest = latest_path();
+	stub
+		.asked
+		.lock()
+		.iter()
+		.filter(|p| p.split('?').next() == Some(latest.as_str()))
+		.cloned()
+		.collect()
+}
+
+#[test]
+fn the_other_omps_version_and_kind_are_read() {
+	assert_eq!(version_in(b"omp/18.8.5\n").as_deref(), Some("18.8.5"));
+	assert_eq!(version_in(b"omp/18.8.6 darwin-arm64 bun-v1.3.0\n").as_deref(), Some("18.8.6"));
+	assert_eq!(version_in(b"2025.9.1 macos-arm64 (2025-09-01)\n"), None, "mise's own");
+	assert_eq!(version_in(b"omp/../../etc\n"), None);
+	let tmp = tempfile::tempdir().expect("tmp");
+	let at = |name: &str, bytes: &[u8]| {
+		let path = tmp.path().join(name);
+		fs::write(&path, bytes).expect("write");
+		path
+	};
+	assert!(native(&at("release", &release(1, 100))));
+	assert!(!native(&at("script", b"#!/usr/bin/env bun\nimport './cli.ts'\n")));
+	assert!(!native(&at("short", &MAGIC[..2])));
+	assert!(!native(&tmp.path().join("gone")));
+}
+
+#[test]
+fn a_first_install_copies_the_other_omp_when_it_is_the_newest() {
+	let stub = Stub::start();
+	let (tmp, root) = managed();
+	let bytes = release(1, 64 * 1024);
+	let (file, other) = homebrew(&tmp.path().join("brew"), "18.9.0", &bytes);
+	let before = fingerprint(&file);
+	stub.publish_version("18.9.0", &bytes);
+	stub.publish("18.9.0", &bytes, None);
+	take_once(&root, &stub, &other).expect("install");
+	assert_eq!(
+		(stub.count("/files/omp"), stub.count("/files/18.9.0")),
+		(0, 0),
+		"nothing downloaded"
+	);
+	assert_eq!(stub.count(&version_path("18.9.0")), 1);
+	assert_eq!(latest_asked(&stub), [format!(
+		"{}?channel=stable&from_version=18.9.0",
+		latest_path()
+	)]);
+	let copy = root.dir().join("versions/18.9.0");
+	assert_eq!(fs::read(&copy).expect("copy"), bytes);
+	assert_eq!(fs::metadata(&copy).expect("meta").permissions().mode() & 0o777, 0o755);
+	assert_eq!(fs::read(root.command()).expect("bin/omp"), bytes);
+	let via =
+		Some(Via::Copy { from: Theirs { path: other.path.clone(), origin: Origin::Homebrew } });
+	assert_eq!(root.load().installed.and_then(|i| i.via), via);
+	assert_eq!(report(&root, &root.load(), None, None, None).via, via);
+	assert_eq!(fingerprint(&file), before, "Homebrew's omp untouched");
+	assert_eq!(fs::read_link(&other.path).expect("brew link"), file);
+}
+
+#[test]
+fn a_first_install_patches_the_other_omp_when_it_is_older() {
+	let stub = Stub::start();
+	let (tmp, root) = managed();
+	let (old, new) = (release(1, 64 * 1024), release(2, 64 * 1024));
+	let (file, other) = homebrew(&tmp.path().join("brew"), "18.9.0", &old);
+	let before = fingerprint(&file);
+	stub.publish_version("18.9.0", &old);
+	let mut patch = Vec::new();
+	stencil_hpatch::diff(&old, &new, &mut patch).expect("diff");
+	stub.publish("18.10.0", &new, Some((&patch, &sha(&patch), &sha(&old))));
+	take_once(&root, &stub, &other).expect("install");
+	assert_eq!(
+		(stub.count("/patches/p"), stub.count("/files/omp"), stub.count("/files/18.9.0")),
+		(1, 0, 0),
+		"only the patch downloaded"
+	);
+	assert_eq!(latest_asked(&stub), [format!(
+		"{}?channel=stable&from_version=18.9.0",
+		latest_path()
+	)]);
+	assert_eq!(sha256_file(&root.command()).expect("bin/omp"), sha(&new));
+	assert!(!root.dir().join("versions/18.9.0").exists(), "theirs isn't copied");
+	let installed = root.load().installed.expect("installed");
+	assert_eq!(installed.version, "18.10.0");
+	assert_eq!(
+		installed.via,
+		Some(Via::Patch { from: Some(Theirs { path: other.path, origin: Origin::Homebrew }) })
+	);
+	assert_eq!(fingerprint(&file), before, "Homebrew's omp untouched");
+	let left: Vec<String> = fs::read_dir(root.dir().join("versions"))
+		.expect("versions")
+		.map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+		.filter(|name| name.starts_with('.'))
+		.collect();
+	assert!(left.is_empty(), "staged files left: {left:?}");
+}
+
+#[test]
+fn a_takeover_waits_for_a_pending_patch_then_downloads_only_it() {
+	let stub = Stub::start();
+	let (tmp, root) = managed();
+	let (old, new) = (release(1, 64 * 1024), release(2, 64 * 1024));
+	let (file, other) = homebrew(&tmp.path().join("brew"), "18.9.0", &old);
+	let before = fingerprint(&file);
+	stub.publish_version("18.9.0", &old);
+	stub.publish_pending("18.10.0", &new);
+	take_once(&root, &stub, &other).expect("pending");
+	assert_eq!(stub.count("/files/omp"), 0, "the whole file waits");
+	let state = root.load();
+	assert_eq!(state.installed, None);
+	assert!(state.due(state.checked) && state.retry() == update::PATCH_RETRY);
+	let shown = report(&root, &state, None, None, None);
+	assert_eq!((shown.installed, shown.waiting.as_deref()), (None, Some("18.10.0")));
+	// The re-check finds the patch: only it is downloaded.
+	let mut patch = Vec::new();
+	stencil_hpatch::diff(&old, &new, &mut patch).expect("diff");
+	stub.publish("18.10.0", &new, Some((&patch, &sha(&patch), &sha(&old))));
+	take_once(&root, &stub, &other).expect("update");
+	assert_eq!((stub.count("/files/omp"), stub.count("/patches/p")), (0, 1));
+	assert_eq!(fs::read(root.command()).expect("bin/omp"), new);
+	assert_eq!(root.load().waiting, None);
+	assert_eq!(fingerprint(&file), before);
+
+	// Pending past the bound: the whole file.
+	let (_tmp, late) = managed();
+	stub.publish_pending("18.10.0", &new);
+	take_once(&late, &stub, &other).expect("pending");
+	late
+		.update(|state| {
+			state.waiting.as_mut().expect("waiting").since =
+				account::now() - update::PATCH_WAIT.as_secs() - 1;
+		})
+		.expect("state");
+	take_once(&late, &stub, &other).expect("install");
+	assert_eq!(stub.count("/files/omp"), 1);
+	assert_eq!(fs::read(late.command()).expect("bin/omp"), new);
+	assert_eq!(late.load().installed.and_then(|i| i.via), Some(Via::Download));
+	assert_eq!(fingerprint(&file), before);
+}
+
+#[test]
+fn another_build_of_the_version_is_no_base() {
+	let stub = Stub::start();
+	let (tmp, root) = managed();
+	let (published, theirs) = (release(1, 32 * 1024), release(9, 32 * 1024));
+	let (file, other) = homebrew(&tmp.path().join("brew"), "18.9.0", &theirs);
+	let before = fingerprint(&file);
+	stub.publish_version("18.9.0", &published);
+	stub.publish("18.9.0", &published, None);
+	take_once(&root, &stub, &other).expect("install");
+	assert_eq!(stub.count("/files/omp"), 1);
+	assert_eq!(latest_asked(&stub), [format!("{}?channel=stable", latest_path())]);
+	assert_eq!(fs::read(root.command()).expect("bin/omp"), published);
+	assert_eq!(root.load().installed.and_then(|i| i.via), Some(Via::Download));
+	assert_eq!(fingerprint(&file), before);
+	// A version the build service doesn't know: the same.
+	let (_tmp, fresh) = managed();
+	let (_, unknown) = homebrew(&tmp.path().join("brew2"), "0.0.1", &published);
+	take_once(&fresh, &stub, &unknown).expect("install");
+	assert_eq!(stub.count("/files/omp"), 2);
+	assert_eq!(fresh.load().installed.and_then(|i| i.via), Some(Via::Download));
+}
+
+#[test]
+fn scripts_and_checkouts_are_neither_run_nor_used() {
+	let stub = Stub::start();
+	let (tmp, root) = managed();
+	let bytes = release(1, 4096);
+	stub.publish_version("18.9.0", &bytes);
+	stub.publish("18.9.0", &bytes, None);
+	// npm's omp: a script.
+	let script = tmp
+		.path()
+		.join("npm/lib/node_modules/@oh-my-pi/pi-coding-agent/omp");
+	fs::create_dir_all(script.parent().expect("dir")).expect("npm");
+	fs::write(&script, "#!/usr/bin/env bun\nimport './src/cli.ts';\n").expect("script");
+	fs::write(beside(&script, "version"), "omp/18.9.0\n").expect("version");
+	let npm =
+		Other { path: script.clone(), origin: Origin::Npm, ahead: true, checkout: None };
+	take_once(&root, &stub, &npm).expect("install");
+	assert!(!beside(&script, "asked").exists(), "a script isn't run");
+	assert_eq!((stub.count("/files/omp"), stub.count(&version_path("18.9.0"))), (1, 0));
+	assert_eq!(root.load().installed.and_then(|i| i.via), Some(Via::Download));
+	// A source checkout's omp, even the very file published.
+	let (_tmp, fresh) = managed();
+	let repo = tmp.path().join("pi");
+	let (file, other) = homebrew(&repo, "18.9.0", &bytes);
+	let checkout = Other { checkout: Some(repo), origin: Origin::Checkout, ..other };
+	take_once(&fresh, &stub, &checkout).expect("install");
+	assert!(!beside(&file, "asked").exists(), "a checkout isn't run");
+	assert_eq!((stub.count("/files/omp"), stub.count(&version_path("18.9.0"))), (2, 0));
+	assert_eq!(fresh.load().installed.and_then(|i| i.via), Some(Via::Download));
+}
+
+#[test]
+fn a_missing_local_bin_is_made_and_linked_once_the_login_path_has_it() {
+	use std::cell::Cell;
+	let tmp = tempfile::tempdir().expect("tmp");
+	let at = |name: &str| {
+		let home = tmp.path().join(name);
+		let root = Root::at(home.join("tern/omp"));
+		fs::create_dir_all(root.bin()).expect("bin");
+		fs::write(root.command(), "omp").expect("omp");
+		(home.join(".local/bin"), home, root)
+	};
+	let usr = tmp.path().join("usr/bin");
+	fs::create_dir_all(&usr).expect("usr");
+	// A fresh machine: ~/.profile puts ~/.local/bin on PATH once it exists.
+	let (local, home, root) = at("fresh");
+	let before = usr.display().to_string();
+	let after = format!("{}:{before}", local.display());
+	let asked = Cell::new(0);
+	let again = || {
+		asked.set(asked.get() + 1);
+		Some(after.clone())
+	};
+	let linked = global::link_in(&root, &home, &before, None, &again);
+	assert_eq!(linked.link, Some(local.join("omp")));
+	assert_eq!(fs::read_link(local.join("omp")).expect("link"), root.command());
+	assert_eq!(asked.get(), 1);
+	// Then: linked, nothing asked.
+	let linked = global::link_in(&root, &home, &after, linked.link.as_deref(), &again);
+	assert_eq!((linked.link, asked.get()), (Some(local.join("omp")), 1));
+	// A window that asked before the folder was made: its link is there.
+	let linked = global::link_in(&root, &home, &before, Some(&local.join("omp")), &again);
+	assert_eq!((linked.link, asked.get()), (Some(local.join("omp")), 2));
+
+	// The login shell's PATH still lacks it: no link, the folder stays, and
+	// it isn't asked again.
+	let (local, home, root) = at("plain");
+	let same = || {
+		asked.set(asked.get() + 1);
+		Some(before.clone())
+	};
+	let linked = global::link_in(&root, &home, &before, None, &same);
+	assert_eq!((linked.link, asked.get()), (None, 3));
+	assert!(local.is_dir() && local.join("omp").symlink_metadata().is_err());
+	global::link_in(&root, &home, &before, None, &same);
+	assert_eq!(asked.get(), 3);
+}
+
+#[test]
+fn a_folder_twice_on_path_hides_no_other_omp() {
+	let tmp = tempfile::tempdir().expect("tmp");
+	let home = fs::canonicalize(tmp.path())
+		.expect("canonical")
+		.join("home");
+	let root = Root::at(home.join("tern/omp"));
+	fs::create_dir_all(root.bin()).expect("bin");
+	fs::write(root.command(), "omp").expect("omp");
+	let local = home.join(".local/bin");
+	fs::create_dir_all(&local).expect("local");
+	symlink(root.command(), local.join("omp")).expect("ours");
+	let mise = home.join(".local/share/mise/installs/omp/18.8.5/bin");
+	fs::create_dir_all(&mise).expect("mise");
+	fs::write(mise.join("omp"), "mise omp").expect("mise omp");
+	// mise activate and ~/.profile each put ~/.local/bin on PATH, once by
+	// another path to it.
+	let alias = home.join("lb");
+	symlink(&local, &alias).expect("alias");
+	for twice in [&local, &alias] {
+		let path = format!("{}:{}:{}", local.display(), twice.display(), mise.display());
+		let other = global::survey_in(&root, &home, &path).expect("mise's omp");
+		assert_eq!(
+			(&other.path, other.origin, other.ahead),
+			(&mise.join("omp"), Origin::Mise, false)
+		);
+		let linked = global::link_in(&root, &home, &path, Some(&local.join("omp")), &|| None);
+		assert_eq!(linked.link, Some(local.join("omp")));
+		assert_eq!(linked.other.map(|o| o.path), Some(mise.join("omp")));
+	}
+}

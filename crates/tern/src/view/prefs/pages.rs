@@ -237,6 +237,8 @@ pub fn general(app: &mut Tern) {
 
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	crate::view::update::section(app);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	crate::view::omp::section(app);
 }
 
 /// The auto-save choices the segmented control shows (the delay has its

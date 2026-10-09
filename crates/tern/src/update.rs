@@ -20,7 +20,10 @@
 //! update downloads only it: the new package is rebuilt where the archive
 //! would have been unpacked, from the installed files and the patch, and
 //! checked the same way. Anything wrong with the patch downloads the whole
-//! archive instead, in the same check.
+//! archive instead, in the same check. An answer without a patch that says
+//! one is being made (`"patch_pending": true`) downloads nothing: the
+//! windows ask again every [`PATCH_RETRY`], and download the whole archive
+//! only once the patch has been pending for [`PATCH_WAIT`].
 //!
 //! What is installed where ([`Install`]): on macOS the `.app` bundle the
 //! executable runs from; elsewhere the entries of the package's `tern/`
@@ -145,6 +148,47 @@ const RETRY: Duration = Duration::from_mins(10);
 /// How long a check waits for the account worker's access token.
 const TOKEN_WAIT: Duration = Duration::from_secs(60);
 
+/// How soon a check asks again while the build service makes the patch
+/// from the build installed to the one it offers (`patch_pending`):
+/// patches take a minute or two, so a few re-checks find it stored. For
+/// Tern's updates and omp's ([`crate::omp`]).
+pub(crate) const PATCH_RETRY: Duration = Duration::from_mins(2);
+
+/// How long an update waits for its pending patch (counted from the first
+/// answer that said it was pending, for that offered build) before it
+/// downloads the whole file after all: a patch that takes longer is stuck
+/// or dropped from the build service's queue.
+pub(crate) const PATCH_WAIT: Duration = Duration::from_mins(30);
+
+/// An update waiting for its patch ([`patch_wait`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PatchWait {
+	/// The offered build (Tern's build id, omp's version).
+	pub(crate) build: String,
+	/// Unix seconds of the first answer that said its patch was pending.
+	pub(crate) since: u64,
+}
+
+/// Whether the update to `build` waits for its patch at `now`, given the
+/// wait so far (`waiting`, for whichever build): the wait, or `None` to go
+/// ahead. It waits while the answer has no patch but says one is pending
+/// (`pending`), for [`PATCH_WAIT`] from the first such answer for `build`.
+pub(crate) fn patch_wait(
+	waiting: Option<&PatchWait>,
+	build: &str,
+	pending: bool,
+	now: u64,
+) -> Option<PatchWait> {
+	if !pending {
+		return None;
+	}
+	let since = waiting
+		.filter(|wait| wait.build == build)
+		.map_or(now, |wait| wait.since);
+	(now.saturating_sub(since) < PATCH_WAIT.as_secs())
+		.then(|| PatchWait { build: build.to_owned(), since })
+}
+
 /// The budget of a request to the build service.
 const API_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -225,18 +269,21 @@ pub fn short(commit: &str) -> &str {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Offer {
 	/// The build.
-	pub(crate) release:  Release,
+	pub(crate) release:       Release,
 	/// The archive's file name.
-	pub(crate) name:     String,
+	pub(crate) name:          String,
 	/// Its size in bytes.
-	pub(crate) size:     u64,
+	pub(crate) size:          u64,
 	/// Its SHA-256, lowercase hex.
-	pub(crate) sha256:   String,
+	pub(crate) sha256:        String,
 	/// A presigned GET for it.
-	pub(crate) download: String,
+	pub(crate) download:      String,
 	/// A tree patch from the build installed, when the build service has
 	/// one ready.
-	pub(crate) patch:    Option<Patch>,
+	pub(crate) patch:         Option<Patch>,
+	/// No patch yet, but the build service is making one
+	/// (`"patch_pending": true`): the update waits for it ([`patch_wait`]).
+	pub(crate) patch_pending: bool,
 }
 
 impl Offer {
@@ -264,13 +311,16 @@ pub(crate) struct Patch {
 /// `GET /api/products/tern/latest/{target}`'s body.
 #[derive(Deserialize)]
 struct Latest {
-	build:    Release,
-	file:     LatestFile,
-	download: String,
+	build:         Release,
+	file:          LatestFile,
+	download:      String,
 	/// Read apart ([`LatestPatch`]): a patch Tern can't use is no reason to
 	/// refuse the build.
 	#[serde(default)]
-	patch:    Option<serde_json::Value>,
+	patch:         Option<serde_json::Value>,
+	/// The patch from the build named as installed is queued or being made.
+	#[serde(default)]
+	patch_pending: bool,
 }
 
 /// The patch in [`Latest`].
@@ -284,7 +334,7 @@ struct LatestPatch {
 }
 
 /// Whether `s` is a SHA-256 in lowercase hex.
-fn is_sha256(s: &str) -> bool {
+pub(crate) fn is_sha256(s: &str) -> bool {
 	s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -335,6 +385,7 @@ fn parse_offer(body: &[u8]) -> Result<Offer, String> {
 		size: latest.file.size,
 		sha256,
 		download: latest.download,
+		patch_pending: latest.patch.is_none() && latest.patch_pending,
 		patch: latest.patch.and_then(parse_patch),
 	})
 }
@@ -867,6 +918,29 @@ struct Shared {
 	/// The build last installed, and its executable's stamp right after.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	installed: Option<Installed>,
+	/// The offered build whose patch the build service is still making: the
+	/// windows check again every [`PATCH_RETRY`] instead of downloading it
+	/// whole, for up to [`PATCH_WAIT`].
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	waiting:   Option<PatchWait>,
+}
+
+impl Shared {
+	/// Whether a window checks at `now` (Unix seconds) on its schedule: the
+	/// last check is [`CHECK_EVERY`] old, or an update waits for its patch.
+	const fn due(&self, now: u64) -> bool {
+		self.waiting.is_some() || now.abs_diff(self.checked) >= CHECK_EVERY.as_secs()
+	}
+
+	/// How long a window waits after a check before the next one: a
+	/// patch's [`PATCH_RETRY`] while one is pending, else [`RETRY`].
+	const fn retry(&self) -> Duration {
+		if self.waiting.is_some() {
+			PATCH_RETRY
+		} else {
+			RETRY
+		}
+	}
 }
 
 /// An install [`Shared`] remembers.
@@ -1141,10 +1215,9 @@ fn run(
 			Err(RecvTimeoutError::Disconnected) => return,
 		};
 		let shared = store.load();
-		let stale = now().abs_diff(shared.checked) >= CHECK_EVERY.as_secs();
-		if manual || (auto && stale && Instant::now() >= next_try) {
-			next_try = Instant::now() + RETRY;
+		if manual || (auto && shared.due(now()) && Instant::now() >= next_try) {
 			let status = check(&base, access, install, &store, &mut emit);
+			next_try = Instant::now() + store.load().retry();
 			emit(status);
 		} else {
 			emit(settled(&store, install, &shared));
@@ -1212,6 +1285,7 @@ fn fetch(
 	};
 	let offer = latest(base, &token, target(), from)?;
 	let mut shared = store.load();
+	let checked = now();
 	let wanted = offer.filter(|o| {
 		Some(o.release.commit.as_str()) != crate::commit()
 			&& shared
@@ -1223,7 +1297,15 @@ fn fetch(
 				.as_ref()
 				.is_none_or(|r| r.id != o.release.id || !store.root(&r.id).is_dir())
 	});
-	if let Some(offer) = wanted {
+	// No patch yet but one coming: ask again soon rather than download the
+	// whole archive, for a while.
+	let waiting = wanted
+		.as_ref()
+		.and_then(|o| patch_wait(shared.waiting.as_ref(), &o.release.id, o.patch_pending, checked));
+	if let Some(wait) = &waiting {
+		tracing::info!(build = %wait.build, since = wait.since, "update waits for its patch");
+	}
+	if let Some(offer) = wanted.filter(|_| waiting.is_none()) {
 		stage(&offer, install, &store.build_dir(&offer.release.id), &mut |received, total| {
 			emit(Status::Downloading { release: offer.release.clone(), received, total });
 		})?;
@@ -1235,7 +1317,8 @@ fn fetch(
 		let _lock = store.state_lock().map_err(|e| e.to_string())?;
 		shared = store.load();
 	}
-	shared.checked = now();
+	shared.waiting = waiting;
+	shared.checked = checked;
 	store.save(&shared).map_err(|e| e.to_string())
 }
 
@@ -1311,8 +1394,9 @@ fn stage_patch(
 }
 
 /// Downloads `url` to `to`, reporting bytes received and `size`, and checks
-/// it is `size` bytes with SHA-256 `sha256`.
-fn download(
+/// it is `size` bytes with SHA-256 `sha256` (omp's builds too:
+/// [`crate::omp`]).
+pub(crate) fn download(
 	url: &str,
 	size: u64,
 	sha256: &str,
@@ -1852,6 +1936,8 @@ pub(crate) mod tests {
 		patches:   std::sync::Arc<std::sync::atomic::AtomicUsize>,
 		/// The query strings `latest` was asked with.
 		queries:   std::sync::Arc<parking_lot::Mutex<Vec<String>>>,
+		/// `latest` answers without the patch, saying it is pending.
+		pending:   std::sync::Arc<std::sync::atomic::AtomicBool>,
 	}
 
 	/// [`serve`], with `patch` (its bytes and the SHA-256 the answer
@@ -1877,17 +1963,22 @@ pub(crate) mod tests {
 				bytes.len()
 			)
 		});
-		let latest = format!(
-			r#"{{"build":{{"id":"20260930-120000-abcdef0","version":"0.1.0","commit":"abcdef0123456789","created_at":"2026-09-30T12:00:00Z"}},"file":{{"name":"{name}","size":{},"sha256":"{sha256}"}},"download":"{base}/files/{name}"{patch_json}}}"#,
-			bytes.len()
-		);
+		let answer = |extra: &str| {
+			format!(
+				r#"{{"build":{{"id":"20260930-120000-abcdef0","version":"0.1.0","commit":"abcdef0123456789","created_at":"2026-09-30T12:00:00Z"}},"file":{{"name":"{name}","size":{},"sha256":"{sha256}"}},"download":"{base}/files/{name}"{extra}}}"#,
+				bytes.len()
+			)
+		};
+		let (latest, latest_pending) = (answer(&patch_json), answer(r#","patch_pending":true"#));
 		let patch = patch.map_or_default(|(bytes, _)| bytes);
 		let index = Index {
 			base,
 			downloads: Arc::default(),
 			patches: Arc::default(),
 			queries: Arc::default(),
+			pending: Arc::default(),
 		};
+		let pending = Arc::clone(&index.pending);
 		let counter = Arc::clone(&index.downloads);
 		let patches = Arc::clone(&index.patches);
 		let queries = Arc::clone(&index.queries);
@@ -1912,7 +2003,12 @@ pub(crate) mod tests {
 						.to_ascii_lowercase()
 						.contains("authorization: bearer good")
 					{
-						("200 OK", latest.clone().into_bytes())
+						let body = if pending.load(Ordering::SeqCst) {
+							&latest_pending
+						} else {
+							&latest
+						};
+						("200 OK", body.clone().into_bytes())
 					} else {
 						("401 Unauthorized", br#"{"error":"unauthenticated"}"#.to_vec())
 					}
@@ -2162,6 +2258,92 @@ pub(crate) mod tests {
 		assert!(!store.build_dir(&release.id).join(PATCH_FILE).exists());
 		assert_eq!(install_ready(&install, &store).expect("install"), Some(release));
 		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_pending_patch_is_waited_for_then_downloaded_alone() {
+		use std::sync::atomic::Ordering;
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (name, bytes, install) = package(tmp.path(), "new");
+		let sha = hex::encode(&Sha256::digest(&bytes));
+		let patch = package_patch(b"old", None);
+		let patch_sha = hex::encode(&Sha256::digest(&patch));
+		let index = serve_index(&name, bytes, &sha, Some((patch, patch_sha)));
+		let store = Store { dir: tmp.path().join("updates") };
+		fs::create_dir_all(&store.dir).expect("mkdir");
+		let access = Access::fixed("good");
+
+		// Pending: nothing downloaded, and the next check is due soon though
+		// this one just answered.
+		index.pending.store(true, Ordering::SeqCst);
+		let status = check(&index.base, &access, &install, &store, &mut drop);
+		assert!(matches!(status, Status::Idle { .. }), "{status:?}");
+		assert_eq!(index.downloads.load(Ordering::SeqCst), 0);
+		assert_eq!(index.patches.load(Ordering::SeqCst), 0);
+		let shared = store.load();
+		let since = shared.waiting.as_ref().expect("waiting").since;
+		assert!(shared.due(shared.checked), "a pending patch is checked for again");
+		assert_eq!(shared.retry(), PATCH_RETRY);
+		// Asked again while pending: the wait keeps its start.
+		check(&index.base, &access, &install, &store, &mut drop);
+		assert_eq!(store.load().waiting.map(|w| w.since), Some(since));
+		assert_eq!(index.downloads.load(Ordering::SeqCst), 0);
+
+		// The patch is stored by the next check: only it is downloaded.
+		index.pending.store(false, Ordering::SeqCst);
+		let status = check(&index.base, &access, &install, &store, &mut drop);
+		let release = release("20260930-120000-abcdef0", "abcdef0123456789");
+		assert_eq!(status, Status::Ready(release));
+		assert_eq!(index.patches.load(Ordering::SeqCst), 1);
+		assert_eq!(index.downloads.load(Ordering::SeqCst), 0);
+		let shared = store.load();
+		assert_eq!(shared.waiting, None);
+		assert!(!shared.due(shared.checked));
+		assert_eq!(shared.retry(), RETRY);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_patch_pending_too_long_gives_way_to_the_archive() {
+		use std::sync::atomic::Ordering;
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (name, bytes, install) = package(tmp.path(), "new");
+		let sha = hex::encode(&Sha256::digest(&bytes));
+		let index = serve_index(&name, bytes, &sha, None);
+		index.pending.store(true, Ordering::SeqCst);
+		let store = Store { dir: tmp.path().join("updates") };
+		fs::create_dir_all(&store.dir).expect("mkdir");
+		// Pending for another build since long ago: this build's wait starts.
+		let long_ago = now() - PATCH_WAIT.as_secs() - 1;
+		let old = PatchWait { build: String::from("20260901-000000-0000000"), since: long_ago };
+		store
+			.save(&Shared { waiting: Some(old), ..Shared::default() })
+			.expect("save");
+		check(&index.base, &Access::fixed("good"), &install, &store, &mut drop);
+		assert_eq!(index.downloads.load(Ordering::SeqCst), 0);
+		// This build's patch pending past the bound: the archive comes.
+		let mut shared = store.load();
+		shared.waiting.as_mut().expect("waiting").since = long_ago;
+		store.save(&shared).expect("save");
+		let status = check(&index.base, &Access::fixed("good"), &install, &store, &mut drop);
+		assert_eq!(status, Status::Ready(release("20260930-120000-abcdef0", "abcdef0123456789")));
+		assert_eq!(index.downloads.load(Ordering::SeqCst), 1);
+		assert_eq!(store.load().waiting, None);
+	}
+
+	#[test]
+	fn a_patch_is_waited_for_only_while_pending_and_within_the_bound() {
+		let wait = |since| PatchWait { build: String::from("b"), since };
+		assert_eq!(patch_wait(None, "b", false, 100), None, "absent: no change");
+		assert_eq!(patch_wait(None, "b", true, 100), Some(wait(100)));
+		assert_eq!(patch_wait(Some(&wait(40)), "b", true, 100), Some(wait(40)));
+		let bound = PATCH_WAIT.as_secs();
+		assert_eq!(patch_wait(Some(&wait(0)), "b", true, bound), None);
+		assert_eq!(patch_wait(Some(&wait(0)), "b", true, bound - 1), Some(wait(0)));
+		let other = PatchWait { build: String::from("a"), since: 0 };
+		assert_eq!(patch_wait(Some(&other), "b", true, bound), Some(wait(bound)));
+		assert_eq!(patch_wait(Some(&wait(0)), "b", false, 1), None, "the patch came");
 	}
 
 	/// Checks a broken patch from `serve_index`'s answer leaves the update to

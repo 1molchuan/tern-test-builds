@@ -882,6 +882,10 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Command::CheckForUpdates => super::update::this_build(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Command::InstallOmp | Command::CheckOmpUpdates | Command::StopManagingOmp => {
+				super::omp::summary(app)
+			},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Command::RestartToUpdate => {
 				super::update::pending(app).map_or_default(crate::update::Release::label)
 			},

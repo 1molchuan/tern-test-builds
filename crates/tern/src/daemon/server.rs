@@ -2880,13 +2880,17 @@ impl Daemon {
 		}
 		self.filter_spawn(&mut program, &mut args, &mut cwd, &mut env);
 		let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+		let base_env = stencil_login::env::pane(&program, &argv);
+		// Tern's omp, once installed, is the `omp` every pane runs.
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		crate::omp::pane_path(&mut env, base_env);
 		let options = SpawnOptions {
-			program:           &program,
-			args:              &argv,
-			cwd:               &cwd,
-			cols:              spawn.cols,
-			rows:              spawn.rows,
-			config:            profile::daemon_config(
+			program: &program,
+			args: &argv,
+			cwd: &cwd,
+			cols: spawn.cols,
+			rows: spawn.rows,
+			config: profile::daemon_config(
 				spawn.theme.as_deref().copied().unwrap_or(self.theme),
 				self.scrollback,
 				self.lenses_for(spawn.pane),
@@ -2894,8 +2898,8 @@ impl Daemon {
 			shell_integration: spawn
 				.prompt
 				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
-			base_env:          stencil_login::env::pane(&program, &argv),
-			env:               &env,
+			base_env,
+			env: &env,
 		};
 		let (notes, pane) = (self.notes.clone(), spawn.pane);
 		let spawned = Terminal::spawn_with(options, move || {

@@ -23,6 +23,10 @@
 //! `~/.local/bin/tern` to itself when nothing is there or only a link to a
 //! path that is gone.
 //!
+//! The same linking ([`bin_dirs`], [`link_dirs`], [`link`]) makes the `omp`
+//! link of the omp Tern manages (`crate::omp`) on both, where a dead link
+//! is someone else's and stays.
+//!
 //! Neither macOS nor Linux integrates a Tern run from a package manager's
 //! store ([`in_store`]: Nix, Guix): its path changes with every version and
 //! its package installs the launchers, so what this one wrote would keep
@@ -35,10 +39,8 @@
 //! changes nothing that is current and takes back what an older build
 //! wrote and this one no longer does.
 
-#[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
-use std::path::Path;
-#[cfg(any(target_os = "macos", all(test, unix)))]
-use std::path::PathBuf;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -323,17 +325,18 @@ pub fn integrate() {
 	}
 }
 
-/// The folders the command-line link may go in on macOS, in order of
-/// preference: the user's own, then the shared ones (Homebrew's on Intel,
-/// then on Apple silicon).
-#[cfg(target_os = "macos")]
-fn bin_dirs(home: &Path) -> [PathBuf; 4] {
-	[
-		home.join(".local/bin"),
-		home.join("bin"),
-		PathBuf::from("/usr/local/bin"),
-		PathBuf::from("/opt/homebrew/bin"),
-	]
+/// The folders a command-line link (Tern's own on macOS, omp's
+/// [`crate::omp`]) may go in, in order of preference: the user's own, then
+/// the shared ones (on macOS Homebrew's on Intel, then on Apple silicon).
+/// The shared ones take a link only where this user may write: nothing is
+/// ever linked as root.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn bin_dirs(home: &Path) -> Vec<PathBuf> {
+	let mut dirs = vec![home.join(".local/bin"), home.join("bin"), PathBuf::from("/usr/local/bin")];
+	if cfg!(target_os = "macos") {
+		dirs.push(PathBuf::from("/opt/homebrew/bin"));
+	}
+	dirs
 }
 
 /// Links `tern` to `exe` in the first of [`bin_dirs`] that takes it, as
@@ -350,12 +353,17 @@ fn command_line(exe: &Path, home: &Path) {
 	{
 		return;
 	}
-	let Some(dirs) = stencil_login::env::shell_path().and_then(|path| link_dirs(path, &dirs)) else {
+	let Some(path) = stencil_login::env::shell_path() else {
 		return;
 	};
+	let placement = link_dirs(path, &dirs, "tern", exe, true);
+	if placement.other.is_some() || placement.linked.is_some() {
+		return;
+	}
+	let dirs = placement.dirs;
 	for dir in &dirs {
 		let at = dir.join("tern");
-		match link(exe, &at) {
+		match link(exe, &at, true) {
 			Ok(true) => {
 				tracing::info!(path = %at.display(), "command line linked");
 				return;
@@ -369,24 +377,75 @@ fn command_line(exe: &Path, home: &Path) {
 	tracing::info!(candidates = dirs.len(), "no folder on PATH takes the command line");
 }
 
-/// The folders of `dirs` on `path` (a `PATH`) to link `tern` in: one with
-/// a dead link first (the link is replaced), the others in order. `None`
-/// when `tern` is on `path` already.
-#[cfg(any(target_os = "macos", all(test, unix)))]
-fn link_dirs<'a>(path: &str, dirs: &'a [PathBuf]) -> Option<Vec<&'a Path>> {
+/// Where a `PATH` runs a command and where a link to it could go
+/// ([`link_dirs`]).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Placement<'a> {
+	/// The folders of the candidates on the `PATH`, best first: those
+	/// before [`Self::other`] (all of them when there is none), then the
+	/// rest; within each, one holding a link [`link_action`] replaces first,
+	/// then in the candidates' order.
+	pub(crate) dirs:   Vec<&'a Path>,
+	/// How many of [`Self::dirs`] come before [`Self::other`] on the `PATH`.
+	pub(crate) before: usize,
+	/// The first folder on the `PATH` holding the link to the executable,
+	/// and whether it comes before [`Self::other`] (the link runs).
+	pub(crate) linked: Option<(PathBuf, bool)>,
+	/// The first command of the name on the `PATH` that isn't the link: a
+	/// file, or a live link to anything else.
+	pub(crate) other:  Option<PathBuf>,
+}
+
+/// Where `path` (a `PATH`) runs `name` and which of `dirs` (in order of
+/// preference) could take a link `name` → `exe` ([`Placement`]);
+/// `replace_dead` as [`link_action`] takes it. A folder the `PATH` names
+/// again (as is, or by another path to it) runs nothing more: the second
+/// copy of the link is no other command.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn link_dirs<'a>(
+	path: &str,
+	dirs: &'a [PathBuf],
+	name: &str,
+	exe: &Path,
+	replace_dead: bool,
+) -> Placement<'a> {
 	let path: Vec<PathBuf> = std::env::split_paths(path)
 		.filter(|dir| dir.is_absolute())
 		.collect();
-	if path.iter().any(|dir| dir.join("tern").is_file()) {
-		return None;
+	let mut linked = None;
+	let mut other = None;
+	let mut seen = Vec::with_capacity(path.len());
+	for (at, dir) in path.iter().enumerate() {
+		let real = fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
+		if seen.contains(&real) {
+			continue;
+		}
+		seen.push(real);
+		let file = dir.join(name);
+		if linked.is_none() && fs::read_link(&file).is_ok_and(|to| to == exe) {
+			linked = Some((at, dir.clone()));
+		} else if other.is_none() && file.is_file() {
+			other = Some((at, file));
+		}
 	}
-	let mut on: Vec<&Path> = dirs
+	let other_at = other.as_ref().map_or(usize::MAX, |(at, _)| *at);
+	let mut on: Vec<(bool, &Path)> = dirs
 		.iter()
-		.filter(|dir| path.contains(dir))
-		.map(PathBuf::as_path)
+		.filter_map(|dir| {
+			let at = path.iter().position(|entry| entry == dir)?;
+			Some((at < other_at, dir.as_path()))
+		})
 		.collect();
-	on.sort_by_key(|dir| link_action(&dir.join("tern")) != Link::Replace);
-	Some(on)
+	on.sort_by_key(|(before, dir)| {
+		(!before, link_action(&dir.join(name), exe, replace_dead) != Link::Replace)
+	});
+	Placement {
+		before: on.iter().filter(|(before, _)| *before).count(),
+		dirs:   on.into_iter().map(|(_, dir)| dir).collect(),
+		linked: linked.map(|(at, dir)| (dir, at < other_at)),
+		other:  other.map(|(_, file)| file),
+	}
 }
 
 /// Integrates a packaged Tern (a baked commit) with the desktop on a worker
@@ -410,7 +469,7 @@ pub fn integrate() {
 			register();
 			if let Some(home) = stencil_platform::user::home() {
 				let at = home.join(".local/bin/tern");
-				if let Err(error) = link(&exe, &at) {
+				if let Err(error) = link(&exe, &at, true) {
 					tracing::warn!(path = %at.display(), error = %error, "cannot link desktop executable");
 				}
 			}
@@ -460,25 +519,25 @@ fn register() {
 	}
 }
 
-/// Links `at` to `exe` as [`link_action`] says, creating its folder;
-/// whether it made the link.
+/// Links `at` to `exe` as [`link_action`] says (`replace_dead` as it takes
+/// it), creating its folder; whether it made the link.
 ///
 /// # Errors
 /// The folder can't be created or the link can't be made there.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn link(exe: &Path, at: &Path) -> io::Result<bool> {
-	let Some(bin) = at.parent() else {
+pub(crate) fn link(exe: &Path, at: &Path, replace_dead: bool) -> io::Result<bool> {
+	let (Some(bin), Some(name)) = (at.parent(), at.file_name()) else {
 		return Ok(false);
 	};
-	match link_action(at) {
-		Link::Keep => return Ok(false),
+	match link_action(at, exe, replace_dead) {
+		Link::Keep | Link::Linked => return Ok(false),
 		Link::Create => {
 			fs::create_dir_all(bin)?;
 			symlink(exe, at)?;
 		},
 		Link::Replace => {
 			// A new link renamed over the dead one: never a moment without.
-			let staged = bin.join(format!(".tern.link-{}", std::process::id()));
+			let staged = bin.join(format!(".{}.link-{}", name.to_string_lossy(), std::process::id()));
 			let _ = fs::remove_file(&staged);
 			symlink(exe, &staged)?;
 			fs::rename(&staged, at)?;
@@ -487,37 +546,57 @@ fn link(exe: &Path, at: &Path) -> io::Result<bool> {
 	Ok(true)
 }
 
+/// Removes the link at `at` when it is one to `exe` (anything else there
+/// stays); whether it removed one.
+///
+/// # Errors
+/// The link can't be removed.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn unlink(exe: &Path, at: &Path) -> io::Result<bool> {
+	if link_action(at, exe, false) != Link::Linked {
+		return Ok(false);
+	}
+	fs::remove_file(at).map(|()| true)
+}
+
 /// Package managers' stores, whose paths change with every version of a
 /// package ([`in_store`]).
-#[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const STORES: [&str; 2] = ["/nix/store", "/gnu/store"];
 
 /// Whether `exe` (canonical) runs from a package manager's store
 /// ([`STORES`]).
-#[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
-fn in_store(exe: &Path) -> bool {
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn in_store(exe: &Path) -> bool {
 	STORES.iter().any(|store| exe.starts_with(store))
 }
 
-/// What to do with the command-line link to the executable.
-#[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
+/// What to do with a command-line link to an executable.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Link {
+pub(crate) enum Link {
 	/// Nothing is there: link it.
 	Create,
-	/// A link to a path that is gone: replace it.
+	/// A link to a path that is gone, which may be replaced: replace it.
 	Replace,
-	/// A real file, a live link (to this Tern or anything else): leave it.
+	/// The link to the executable is there already.
+	Linked,
+	/// A real file, or a link to anything else: leave it.
 	Keep,
 }
 
-/// What to do at `link`, where the command-line link goes.
-#[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
-fn link_action(link: &Path) -> Link {
+/// What to do at `link`, where a command-line link to `exe` goes. A link to
+/// a path that is gone is replaced when `replace_dead` (Tern's own, which
+/// an older Tern there may have left), else kept like any link Tern didn't
+/// make.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn link_action(link: &Path, exe: &Path, replace_dead: bool) -> Link {
 	match link.symlink_metadata() {
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Link::Create,
-		Ok(meta) if meta.file_type().is_symlink() && std::fs::metadata(link).is_err() => {
-			Link::Replace
+		Ok(meta) if meta.file_type().is_symlink() => match fs::read_link(link) {
+			Ok(to) if to == exe => Link::Linked,
+			_ if replace_dead && fs::metadata(link).is_err() => Link::Replace,
+			_ => Link::Keep,
 		},
 		_ => Link::Keep,
 	}
@@ -611,20 +690,27 @@ mod tests {
 		std::fs::create_dir_all(exe.parent().expect("dir")).expect("dir");
 		std::fs::write(&exe, "tern").expect("exe");
 		let link = tmp.path().join("bin-tern");
-		assert_eq!(link_action(&link), Link::Create);
+		assert_eq!(link_action(&link, &exe, true), Link::Create);
 		symlink(tmp.path().join("gone/tern"), &link).expect("dead link");
-		assert_eq!(link_action(&link), Link::Replace);
+		assert_eq!(link_action(&link, &exe, true), Link::Replace);
+		// A dead link Tern may not have made (omp's) stays.
+		assert_eq!(link_action(&link, &exe, false), Link::Keep);
 		std::fs::remove_file(&link).expect("rm");
 		let other = tmp.path().join("other-tern");
 		std::fs::write(&other, "someone else's").expect("other");
 		symlink(&other, &link).expect("live link");
-		assert_eq!(link_action(&link), Link::Keep);
+		assert_eq!(link_action(&link, &exe, true), Link::Keep);
+		assert!(!unlink(&exe, &link).expect("unlink"), "someone else's link stays");
+		assert!(link.symlink_metadata().is_ok());
 		std::fs::remove_file(&link).expect("rm");
 		symlink(&exe, &link).expect("own link");
-		assert_eq!(link_action(&link), Link::Keep);
-		std::fs::remove_file(&link).expect("rm");
+		assert_eq!(link_action(&link, &exe, true), Link::Linked);
+		assert!(unlink(&exe, &link).expect("unlink"));
+		assert!(link.symlink_metadata().is_err());
 		std::fs::write(&link, "a real file").expect("file");
-		assert_eq!(link_action(&link), Link::Keep);
+		assert_eq!(link_action(&link, &exe, true), Link::Keep);
+		assert!(!super::link(&exe, &link, true).expect("link"), "a real file stays");
+		assert_eq!(std::fs::read_to_string(&link).expect("file"), "a real file");
 	}
 
 	#[cfg(unix)]
@@ -637,28 +723,58 @@ mod tests {
 			dir
 		};
 		let (local, off, brew, other) = (dir("local"), dir("off"), dir("brew"), dir("other"));
+		let exe = tmp.path().join("Tern.app/Contents/MacOS/tern");
 		let dirs = [local.clone(), off.clone(), brew.clone()];
 		let path = format!("{}:{}:.", brew.display(), local.display());
-		let order = |path: &str| link_dirs(path, &dirs);
-		assert_eq!(
-			order(&path),
-			Some(vec![local.as_path(), brew.as_path()]),
-			"preference, not PATH, order"
-		);
+		let order = |path: &str| link_dirs(path, &dirs, "tern", &exe, true);
+		let placement = order(&path);
+		assert_eq!(placement.dirs, vec![local.as_path(), brew.as_path()], "preference, not PATH");
+		assert_eq!((placement.before, placement.linked, placement.other), (2, None, None));
 		std::os::unix::fs::symlink(tmp.path().join("gone/tern"), brew.join("tern")).expect("dead");
-		assert_eq!(
-			order(&path),
-			Some(vec![brew.as_path(), local.as_path()]),
-			"a dead link goes first"
-		);
+		assert_eq!(order(&path).dirs, vec![brew.as_path(), local.as_path()], "a dead link first");
 		std::fs::write(off.join("tern"), "tern").expect("off PATH");
-		assert_eq!(
-			order(&path),
-			Some(vec![brew.as_path(), local.as_path()]),
-			"off PATH runs nothing"
-		);
+		let placement = order(&path);
+		assert_eq!(placement.dirs, vec![brew.as_path(), local.as_path()], "off PATH runs nothing");
+		assert_eq!(placement.other, None);
 		std::fs::write(other.join("tern"), "another tern").expect("on PATH");
-		assert_eq!(order(&format!("{path}:{}", other.display())), None, "tern runs already");
+		let placement = order(&format!("{path}:{}", other.display()));
+		assert_eq!(placement.other, Some(other.join("tern")), "tern runs already");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_link_goes_before_another_command_of_its_name_where_it_can() {
+		use std::os::unix::fs::symlink;
+		let tmp = tempfile::tempdir().expect("tmp");
+		let dir = |name: &str| {
+			let dir = tmp.path().join(name);
+			std::fs::create_dir_all(&dir).expect("dir");
+			dir
+		};
+		let (local, bin, brew, npm) = (dir("local"), dir("bin"), dir("brew"), dir("npm"));
+		let exe = tmp.path().join("omp/bin/omp");
+		let dirs = [local.clone(), bin.clone(), brew.clone()];
+		// Homebrew's omp comes first; ~/bin is before it, ~/.local/bin after.
+		std::fs::write(brew.join("omp"), "brew omp").expect("brew omp");
+		let path =
+			format!("{}:{}:{}:{}", bin.display(), brew.display(), local.display(), npm.display());
+		let placement = link_dirs(&path, &dirs, "omp", &exe, false);
+		assert_eq!(placement.dirs, vec![bin.as_path(), local.as_path(), brew.as_path()]);
+		assert_eq!(placement.before, 1, "only ~/bin comes before Homebrew's");
+		assert_eq!(placement.other, Some(brew.join("omp")));
+		// A dead link someone else left ahead is neither replaced nor preferred.
+		symlink(tmp.path().join("gone/omp"), bin.join("omp")).expect("dead");
+		assert_eq!(link_action(&bin.join("omp"), &exe, false), Link::Keep);
+		assert!(!link(&exe, &bin.join("omp"), false).expect("link"));
+		// Ours, once made after the other, runs only when nothing precedes it.
+		symlink(&exe, local.join("omp")).expect("ours");
+		let placement = link_dirs(&path, &dirs, "omp", &exe, false);
+		assert_eq!(placement.linked, Some((local.clone(), false)));
+		std::fs::remove_file(brew.join("omp")).expect("rm brew omp");
+		std::fs::write(npm.join("omp"), "npm omp").expect("npm omp");
+		let placement = link_dirs(&path, &dirs, "omp", &exe, false);
+		assert_eq!(placement.linked, Some((local, true)));
+		assert_eq!(placement.other, Some(npm.join("omp")));
 	}
 
 	#[cfg(unix)]

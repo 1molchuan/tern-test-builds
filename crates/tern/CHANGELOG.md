@@ -14,8 +14,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- **Tern can manage omp**: Install omp in the palette puts the newest stable omp in Tern's own folder, keeps it up to date in the background (with small patches when it can), makes it the `omp` in every Tern terminal, even after your shell's startup files change `PATH`, and links it where your shell finds it (on Windows, on your user `Path`; on a fresh Debian or Ubuntu machine it makes `~/.local/bin` for the link). When the omp you have is one of omp's own release builds (Homebrew's or mise's), installing starts from it: the same version is copied, an older one gets just the small patch to the newest, and your install stays as it is. Settings › General › omp shows the version, how it got there (copied, patched or downloaded), and which other omp (Homebrew, mise, npm/bun, Nix, ~/.omp) still comes first on your `PATH`; Stop managing omp removes only what Tern made. An omp run from a source checkout is left alone: Tern doesn't bring omp up unless you ask. Tern asks once per machine: to install omp where there is none, or to keep the omp you installed with Homebrew, mise, npm, bun or its installer up to date (that install stays as it is)
 - **Type before the shell is ready**: what you type while a new tab's or split's shell is still starting shows where you'll type and reaches the shell once it's up, instead of landing above the prompt after a stray `%`; with a preset native prompt (Settings › Terminal › Prompt), the prompt itself shows the moment the tab opens
-- Enabled the devtools window on Windows
+- Developer tools on Windows: F12 opens them, as on macOS and Linux
 - **Program status (OSC 7501)**: programs that report what they're doing — omp, and any other tool that speaks the protocol, locally or over SSH — show it on their pane's icon, and the inbox and banners say when one waits on you (with its question), finished or failed
 - **Code folding**: fold blocks in the file editor from the arrows beside the line numbers or with ⌥⌘[ and ⌥⌘] (Ctrl+Alt+[ and ] on PCs); Fold all and Unfold all are in the palette
 - Plugin CSS: `content-visibility: auto` with `contain-intrinsic-size` lays out only the parts of a long view near what shows, and scroll containers keep what you read in place when content above it changes size (`overflow-anchor: none` opts out)
@@ -28,6 +29,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Updates to Tern and to the omp Tern manages wait a few minutes for build.stencil.so to finish their small patch instead of downloading the whole build (up to half an hour, then they download it whole)
 - **Windows text through DirectWrite**: fonts resolve by any name Windows knows them by (Nerd Fonts' `JetBrainsMono NFM` too), fonts installed while Tern runs show up within seconds, missing characters fall back to the fonts Windows picks for your language, and glyphs draw with Windows' own rasterizer, following the ClearType Text Tuner
 - Unified console window suppression on Windows to prevent flash-on-launch for sub-processes
 - Optimized UI rendering performance by inlining frequently used fragment layers and improving pass emission logic
@@ -55,6 +57,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp: PageUp and PageDown in the composer scroll the transcript, as Shift+PageUp and Shift+PageDown do, instead of doing nothing; with a completion list open they still move through it
 - omp: wide images in the transcript no longer shrink and grow while you scroll
 - With Settings open, ⌘W (Ctrl+Shift+W on PCs) and ⌥⌘W close Settings instead of the block or tab you last clicked
+- Linux: text no longer draws as solid boxes on GeForce 600 and 700 series GPUs with the open-source NVIDIA driver
 - Tern no longer lags in Parallels Desktop and on other GPUs with only Direct3D 11-class features: it draws on the GPU there instead of the CPU (Windows)
 - Color emoji with shading (Windows' Segoe UI Emoji, color emoji fonts with gradients on Linux) draw in their colors instead of as flat brown, magenta or purple shapes
 - F1 reaches programs in the terminal and plugin blocks instead of doing nothing
@@ -63,6 +66,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - File editor: Page Up and Page Down move the caret a page instead of doing nothing, and on macOS Home and End go to the start and end of the line
 - Typing `tern` in Explorer's address bar or Run opens Tern sooner and no longer leaves a console window up while it starts (Windows; Windows 11 24H2 and later show none at all)
 - The external editor set in Settings › Git no longer opens a console window beside it (Windows)
+- Closing a window with Alt+F4, from the taskbar or with the system title bar's close button asks first about running programs and unsaved notebooks and databases, as Tern's own close button does (Windows)
 
 ## 0.6.3
 

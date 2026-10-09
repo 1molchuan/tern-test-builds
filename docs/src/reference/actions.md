@@ -284,6 +284,9 @@ Every command can be overridden. The override is consulted at the top of the com
 | `help` | Help & documentation | Opens docs.stencil.so/tern |
 | `restart_to_update` | Restart to update |  |
 | `restart_session_daemon` | Restart session daemon |  |
+| `install_omp` | Install omp | Desktop; until Tern manages omp |
+| `check_omp_updates` | Check for omp updates | While Tern manages omp |
+| `stop_managing_omp` | Stop managing omp | While Tern manages omp |
 
 
 ### How overrides run

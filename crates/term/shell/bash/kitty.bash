@@ -25,11 +25,16 @@
 # TERN_PROMPT_ENV and the file that tells the style later in
 # TERN_PROMPT_FILE) has the terminal draw the prompt: see native-prompt.bash,
 # next to this file.
+#
+# TERN_PATH_PREPEND names directories (a PATH-style list) the terminal wants
+# first on PATH: they go first once the startup files, which may rebuild PATH,
+# have run. It never reaches the shell's children.
 
 [[ $- == *i* ]] || return
 [[ -n ${KITTY_SHELL_INTEGRATION-} ]] || return
 if [[ -n ${_ksi_loaded-} ]]; then
 	builtin unset KITTY_SHELL_INTEGRATION TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE
+	builtin unset TERN_PATH_PREPEND
 	return
 fi
 _ksi_loaded=1
@@ -43,8 +48,9 @@ _ksi_posix_env=${KITTY_BASH_POSIX_ENV-}
 _ksi_npp_columns=${TERN_PROMPT_COLUMNS-}
 _ksi_npp_env=${TERN_PROMPT_ENV-}
 _ksi_npp_file=${TERN_PROMPT_FILE-}
+_ksi_path_prepend=${TERN_PATH_PREPEND-}
 builtin unset KITTY_SHELL_INTEGRATION KITTY_BASH_INJECT KITTY_BASH_RCFILE
-builtin unset TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE
+builtin unset TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE TERN_PATH_PREPEND
 builtin unset KITTY_BASH_POSIX_ENV ENV
 
 _ksi_sourceable() { [[ -f $1 && -r $1 ]]; }
@@ -105,6 +111,24 @@ if [[ $- == *u* ]]; then
 fi
 builtin unset -f _ksi_sourceable
 builtin unset _ksi_file _ksi_rcfile _ksi_posix_env
+
+# The directories TERN_PATH_PREPEND named go first on PATH, in their order and
+# each once, now that the startup files have run.
+if [[ -n $_ksi_path_prepend ]]; then
+	_ksi_rest=":$PATH:"
+	IFS=: builtin read -r -a _ksi_dirs <<< "$_ksi_path_prepend"
+	for _ksi_dir in "${_ksi_dirs[@]}"; do
+		[[ -n $_ksi_dir ]] || continue
+		while [[ $_ksi_rest == *":$_ksi_dir:"* ]]; do
+			_ksi_rest=${_ksi_rest/":$_ksi_dir:"/:}
+		done
+	done
+	_ksi_rest=${_ksi_rest#:}
+	_ksi_rest=${_ksi_rest%:}
+	PATH=$_ksi_path_prepend${_ksi_rest:+:$_ksi_rest}
+	builtin unset _ksi_rest _ksi_dirs _ksi_dir
+fi
+builtin unset _ksi_path_prepend
 
 _ksi_marks=1
 _ksi_cwd=1

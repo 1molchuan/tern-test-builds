@@ -491,6 +491,7 @@ impl Doc for Tern {
 		{
 			super::gate::attach(self, wake.clone());
 			super::update::start(self, wake.clone());
+			super::omp::start(self, wake.clone());
 			super::kickoff::attach(self, wake.clone());
 			super::carly::set_wake(self, wake.clone());
 		}
@@ -791,6 +792,10 @@ impl Doc for Tern {
 				}
 				#[cfg(not(target_arch = "wasm32"))]
 				if super::daemon::dialog(self, *id, result) {
+					return;
+				}
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				if super::omp::dialog(self, *id, result) {
 					return;
 				}
 				if super::prefs::dialog(self, *id, result) {

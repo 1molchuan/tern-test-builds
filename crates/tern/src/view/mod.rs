@@ -88,6 +88,8 @@ pub mod menus;
 pub mod navworld;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod notebook;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod omp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open;
 pub mod palette;
@@ -400,6 +402,9 @@ pub struct Tern {
 	/// Auto update: the updater, where it stands, the Restart pills.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub update:         update::View,
+	/// The omp manager: where Tern's omp stands.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub omp:            omp::View,
 	/// Kick off to cloud: the running job, the machines, the progress pills.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub kickoff:        kickoff::View,
@@ -519,6 +524,8 @@ impl Tern {
 			clawdi: clawdi::Seen::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			update: update::View::default(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			omp: omp::View::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			kickoff: kickoff::View::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -721,6 +728,8 @@ impl Tern {
 		picture::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		update::poll(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		omp::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		kickoff::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

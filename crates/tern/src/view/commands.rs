@@ -410,11 +410,18 @@ pub enum Command {
 	/// Restart this machine's session daemon as this build's (whenever this
 	/// window is attached to one it can restart: `super::daemon`).
 	RestartSessionDaemon,
+	/// Have Tern install omp, keep it up to date and put it on `PATH`
+	/// (`super::omp`; offered until Tern manages it).
+	InstallOmp,
+	/// Ask build.stencil.so for a newer omp now (while Tern manages it).
+	CheckOmpUpdates,
+	/// Stop managing omp: remove Tern's omp, its link or `Path` entry.
+	StopManagingOmp,
 }
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 200] = [
+	pub const ALL: [Self; 203] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -615,6 +622,9 @@ impl Command {
 		Self::Help,
 		Self::RestartToUpdate,
 		Self::RestartSessionDaemon,
+		Self::InstallOmp,
+		Self::CheckOmpUpdates,
+		Self::StopManagingOmp,
 	];
 
 	/// Palette label.
@@ -820,6 +830,9 @@ impl Command {
 			Self::Help => "Help & documentation",
 			Self::RestartToUpdate => "Restart to update",
 			Self::RestartSessionDaemon => "Restart session daemon",
+			Self::InstallOmp => "Install omp",
+			Self::CheckOmpUpdates => "Check for omp updates",
+			Self::StopManagingOmp => "Stop managing omp",
 		}
 	}
 
@@ -832,6 +845,9 @@ impl Command {
 			Self::NewCarlyBlock => &["chat", "messages", "assistant"],
 			Self::ParkPane => &["deck", "put away", "minimize"],
 			Self::ParkedPanes => &["deck", "unpark", "bring back"],
+			Self::InstallOmp | Self::CheckOmpUpdates | Self::StopManagingOmp => {
+				&["oh-my-pi", "agent", "coding agent", "path"]
+			},
 			_ => &[],
 		}
 	}
@@ -1039,6 +1055,9 @@ impl Command {
 			Self::Help => "help",
 			Self::RestartToUpdate => "restart_to_update",
 			Self::RestartSessionDaemon => "restart_session_daemon",
+			Self::InstallOmp => "install_omp",
+			Self::CheckOmpUpdates => "check_omp_updates",
+			Self::StopManagingOmp => "stop_managing_omp",
 		}
 	}
 
@@ -1251,6 +1270,9 @@ impl Command {
 			Self::Help => Icon::Help,
 			Self::RestartToUpdate => Icon::Download,
 			Self::RestartSessionDaemon => Icon::Server,
+			Self::InstallOmp => Icon::Download,
+			Self::CheckOmpUpdates => Icon::Fetch,
+			Self::StopManagingOmp => Icon::X,
 		}
 	}
 
@@ -1299,6 +1321,15 @@ impl Command {
 			Self::RestartSessionDaemon => super::daemon::restartable(app),
 			#[cfg(target_arch = "wasm32")]
 			Self::RestartSessionDaemon => false,
+			// A desktop window: Install until Tern manages omp, then the rest.
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::InstallOmp => super::omp::applies(app) && !super::omp::managed(app),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::CheckOmpUpdates | Self::StopManagingOmp => {
+				super::omp::applies(app) && super::omp::managed(app)
+			},
+			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			Self::InstallOmp | Self::CheckOmpUpdates | Self::StopManagingOmp => false,
 			// A connected host running an older Tern.
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::UpdateRemoteHost => hosts::update::any(app),
@@ -2017,6 +2048,15 @@ impl Command {
 				#[cfg(not(target_arch = "wasm32"))]
 				super::daemon::restart(app);
 				return;
+			},
+			Self::InstallOmp | Self::CheckOmpUpdates | Self::StopManagingOmp => {
+				palette::close(app);
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				match self {
+					Self::InstallOmp => super::omp::install(app),
+					Self::CheckOmpUpdates => super::omp::check(app),
+					_ => super::omp::stop(app),
+				}
 			},
 			Self::CheckForUpdates | Self::RestartToUpdate | Self::RestartTern => {
 				palette::close(app);

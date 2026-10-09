@@ -1547,6 +1547,10 @@ impl Session {
 		let lenses = self.lenses_here(id);
 		let (program, cwd) = (program.as_str(), cwd.as_path());
 		let args: Vec<&str> = args.iter().map(String::as_str).collect();
+		let base_env = stencil_login::env::pane(program, &args);
+		// Tern's omp, once installed, is the `omp` every pane runs.
+		#[cfg(not(target_os = "ios"))]
+		crate::omp::pane_path(&mut env, base_env);
 		let options = SpawnOptions {
 			program,
 			args: &args,
@@ -1556,7 +1560,7 @@ impl Session {
 			config: profile::config(self.colors, self.scrollback, lenses),
 			shell_integration: native
 				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
-			base_env: stencil_login::env::pane(program, &args),
+			base_env,
 			env: &env,
 		};
 		let engine_wake = wake.clone();

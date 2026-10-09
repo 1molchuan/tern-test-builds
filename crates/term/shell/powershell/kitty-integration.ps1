@@ -33,6 +33,10 @@
 # next to this file). The style can change at any prompt (TERN_PROMPT_FILE);
 # `imported` (the user's own powerlevel10k configuration, which only zsh has)
 # keeps the profile's prompt. no-prompt-mark leaves the prompt alone.
+#
+# TERN_PATH_PREPEND names directories (a PATH-style list) the terminal wants
+# first on PATH: the profiles, which ran before this, may have put others
+# first. It never reaches the programs the session starts.
 
 $global:__ksi = @{
 	marks   = $true
@@ -89,9 +93,19 @@ foreach ($flag in -split "$env:KITTY_SHELL_INTEGRATION") {
 		'native-prompt=*' { $global:__ksi.native = $flag.Substring('native-prompt='.Length) }
 	}
 }
+# The directories TERN_PATH_PREPEND names, first on PATH in their order and
+# each once.
+if ($env:TERN_PATH_PREPEND) {
+	& {
+		$sep = [System.IO.Path]::PathSeparator
+		$first = @($env:TERN_PATH_PREPEND.Split($sep) | Where-Object { $_ } | Select-Object -Unique)
+		$rest = @("$env:PATH".Split($sep) | Where-Object { $_ -and ($first -notcontains $_) })
+		$env:PATH = ($first + $rest) -join $sep
+	}
+}
 # Read once: what this session starts must not inherit them.
 Remove-Item Env:KITTY_SHELL_INTEGRATION, Env:KITTY_POWERSHELL_SCRIPT, Env:TERN_PROMPT_COLUMNS, Env:TERN_PROMPT_ENV,
-	Env:TERN_PROMPT_FILE -ErrorAction SilentlyContinue
+	Env:TERN_PROMPT_FILE, Env:TERN_PATH_PREPEND -ErrorAction SilentlyContinue
 
 # An OSC sequence with its BEL terminator.
 function global:__ksi_osc([string] $body) {

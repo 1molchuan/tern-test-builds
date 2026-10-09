@@ -51,7 +51,7 @@ mod width;
 #[cfg(unix)]
 pub use self::pty::ssh_command;
 #[cfg(not(target_arch = "wasm32"))]
-pub use self::pty::{ShellIntegration, SpawnOptions, TermError};
+pub use self::pty::{PATH_PREPEND_ENV, ShellIntegration, SpawnOptions, TermError};
 pub use self::{
 	cell::{Attrs, Color, Multicell, Pen, Prompt, Underline},
 	clipboard::{

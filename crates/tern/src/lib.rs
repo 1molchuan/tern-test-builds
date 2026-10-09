@@ -20,6 +20,8 @@
 //! Tern on the newest build.stencil.so build (`view::update` shows it),
 //! and `kickoff` sends a checkout to a cloud.stencil.so machine and
 //! connects to it (`view::kickoff` shows it);
+//! `omp` installs omp, keeps it updated and puts it on `PATH` once the user
+//! asks (`view::omp` shows it);
 //! `firstrun` moves a downloaded macOS bundle to Applications
 //! (`view::relocate` asks) and integrates a Linux tarball with the desktop;
 //! `crashlog` writes a Windows panic where the user can find it;
@@ -57,6 +59,8 @@ pub mod inbox;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod kickoff;
 pub mod layout;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod omp;
 pub mod paste;
 pub mod pathlink;
 mod pb;

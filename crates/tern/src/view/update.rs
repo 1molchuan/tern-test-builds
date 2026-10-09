@@ -388,7 +388,7 @@ fn describe(app: &Tern) -> (&'static str, Icon, String) {
 
 /// How long ago Unix second `then` was at `now`: `just now`, `5 min ago`,
 /// `3 h ago`, `2 days ago`.
-fn ago(now: u64, then: u64) -> String {
+pub(super) fn ago(now: u64, then: u64) -> String {
 	match now.saturating_sub(then) {
 		0..60 => String::from("just now"),
 		s @ 60..3_600 => format!("{} min ago", s / 60),

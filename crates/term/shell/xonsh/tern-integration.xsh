@@ -25,6 +25,10 @@
 #
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
 # no-cursor and no-ssh.
+#
+# TERN_PATH_PREPEND names directories (a PATH-style list) the terminal wants
+# first on $PATH: they go first once the user's run control files, which may
+# change it, have run. It never reaches the programs xonsh starts.
 
 
 def _ksi_setup(rc_file, ctx):
@@ -40,8 +44,18 @@ def _ksi_setup(rc_file, ctx):
 
 	env = XSH.env
 	flags = str(env.get("KITTY_SHELL_INTEGRATION", "")).split()
+	path_first = []
+	for entry in str(env.get("TERN_PATH_PREPEND", "")).split(os.pathsep):
+		if entry and entry not in path_first:
+			path_first.append(entry)
 	# For this shell only: never for the programs it starts.
-	for name in ("KITTY_SHELL_INTEGRATION", "TERN_PROMPT_COLUMNS", "TERN_PROMPT_ENV", "TERN_PROMPT_FILE"):
+	for name in (
+		"KITTY_SHELL_INTEGRATION",
+		"TERN_PROMPT_COLUMNS",
+		"TERN_PROMPT_ENV",
+		"TERN_PROMPT_FILE",
+		"TERN_PATH_PREPEND",
+	):
 		if env.is_manually_set(name):
 			del env[name]
 
@@ -59,6 +73,11 @@ def _ksi_setup(rc_file, ctx):
 	@events.on_post_rc
 	def _ksi_rc_files(**_):
 		XSH.rc_files = list(loaded)
+
+	# The directories TERN_PATH_PREPEND named, first on $PATH in their order
+	# and each once, now that the run control files have run.
+	if path_first:
+		env["PATH"] = path_first + [entry for entry in env["PATH"] if entry not in path_first]
 
 	marks = "no-prompt-mark" not in flags
 	cwd = "no-cwd" not in flags

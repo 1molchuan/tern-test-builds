@@ -330,6 +330,20 @@ pub fn shell_path() -> Option<&'static str> {
 		.map(|(_, path)| path.as_str())
 }
 
+/// The `PATH` an interactive login shell builds now, asked afresh.
+///
+/// [`shell_path`] keeps its first answer for the life of the process; this
+/// is for a caller that just changed what startup files test, such as
+/// creating `~/.local/bin`. `None` when the login shell fails or takes longer
+/// than [`RETRY_CAPTURE_TIMEOUT`].
+#[cfg(unix)]
+pub fn fresh_shell_path() -> Option<String> {
+	login_vars(shell(), &LOGIN, RETRY_CAPTURE_TIMEOUT)?
+		.into_iter()
+		.find(|(key, _)| *key == "PATH")
+		.and_then(|(_, path)| path)
+}
+
 /// Has the login shell asked for its `PATH` ([`direct`]) in the background,
 /// so the first program run need not wait for it. A daemon calls it as it
 /// starts.

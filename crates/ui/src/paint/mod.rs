@@ -450,16 +450,16 @@ impl Fragmented {
 
 	/// A root drawing into the renderer canvas `id` again, whose last
 	/// recording had `version`; it records afresh.
-	fn resumed(id: gfx::FragmentId, version: u64) -> Self {
+	const fn resumed(id: gfx::FragmentId, version: u64) -> Self {
 		Self {
 			id,
 			last: None,
 			version,
 			generation: 0,
-			scale:      0.0,
-			stale:      false,
-			images:     Vec::new(),
-			used:       0,
+			scale: 0.0,
+			stale: false,
+			images: Vec::new(),
+			used: 0,
 		}
 	}
 }
