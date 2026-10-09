@@ -1,0 +1,583 @@
+//! Tree patches: a build's unpacked package made from the files of the
+//! build installed, so an update downloads only what changed.
+//!
+//! The build service makes one per pair of builds of a target (`patch`
+//! with format `tree` in its answer). Its bytes:
+//!
+//! - `TREEPAT1`, then the manifest's length (`u32`, little-endian), the
+//!   manifest (JSON), and the blob area;
+//! - the manifest lists every entry unpacking the new archive yields, in
+//!   archive order, each folder before what it holds: folders and symlinks as
+//!   they are, files from a file of the old package (`from`, checked against
+//!   its SHA-256), a blob, or both;
+//! - a blob is an `HDiffPatch` single-stream patch (`hdiffz -m-6 -SD
+//!   -c-zstd-21-24`) from the `from` file, or from nothing without one; a file
+//!   with a `from` and no blob is a copy of it.
+//!
+//! [`reconstruct`] builds the package in a folder, checking every file it
+//! writes against the manifest's size and SHA-256.
+
+use std::{
+	collections::HashSet,
+	fs::{self, File},
+	io::{self, BufWriter, Cursor, Read, Seek, SeekFrom, Write},
+	path::{Path, PathBuf},
+};
+
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use stencil_encoding::hex;
+
+use super::is_sha256;
+
+/// The container's first bytes.
+const MAGIC: &[u8; 8] = b"TREEPAT1";
+
+/// The largest manifest read (a package lists a few hundred entries).
+const MANIFEST_MAX: u32 = 16 << 20;
+
+/// The manifest.
+#[derive(Deserialize)]
+struct Manifest {
+	entries: Vec<Entry>,
+}
+
+/// An entry of the new package.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum Entry {
+	/// A folder.
+	Dir {
+		path: String,
+		/// Unix permission bits.
+		mode: u32,
+	},
+	/// A symlink.
+	Symlink { path: String, target: String },
+	/// A file.
+	File {
+		path:   String,
+		/// Unix permission bits.
+		mode:   u32,
+		size:   u64,
+		/// Lowercase hex.
+		sha256: String,
+		#[serde(default)]
+		from:   Option<Origin>,
+		#[serde(default)]
+		patch:  Option<Blob>,
+	},
+}
+
+/// The old package's file a new one starts from.
+#[derive(Deserialize)]
+struct Origin {
+	/// Its path in the old archive.
+	path:   String,
+	sha256: String,
+}
+
+/// A blob in the blob area.
+#[derive(Deserialize)]
+struct Blob {
+	/// From the blob area's start.
+	offset: u64,
+	length: u64,
+}
+
+/// Builds the package the tree patch in file `patch` describes in `root`,
+/// an empty folder: `source` names where the old package's file at an
+/// archive path is installed (`None`: nowhere).
+///
+/// The whole manifest is checked before anything is written: paths that
+/// are relative, `/`-separated and stay inside `root`, every folder listed
+/// before what it holds, each file with a `from` or a blob in the blob
+/// area. Then each `from` file is checked against its SHA-256 before use
+/// and each file written against its size and SHA-256.
+///
+/// # Errors
+/// What is wrong; `root` then holds a part of the package.
+pub fn reconstruct(
+	patch: &Path,
+	source: &dyn Fn(&str) -> Option<PathBuf>,
+	root: &Path,
+) -> Result<(), String> {
+	let _span = tracing::debug_span!("update_tree_patch").entered();
+	let mut file = File::open(patch).map_err(|e| format!("{}: {e}", patch.display()))?;
+	let (entries, blobs) = read(&mut file).map_err(|e| format!("The update's patch: {e}"))?;
+	let mut dirs = Vec::new();
+	for entry in &entries {
+		match entry {
+			Entry::Dir { path, mode } => {
+				let dest = root.join(path);
+				fs::create_dir(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+				dirs.push((dest, *mode));
+			},
+			Entry::Symlink { path, target } => {
+				let dest = root.join(path);
+				symlink(target, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+			},
+			Entry::File { path, mode, size, sha256, from, patch: blob } => {
+				let dest = root.join(path);
+				let blob = blob
+					.as_ref()
+					.map(|b| (&mut file, blobs + b.offset, b.length));
+				write_file(&dest, from.as_ref(), blob, source)
+					.and_then(|(len, digest)| {
+						if len == *size && digest == *sha256 {
+							Ok(())
+						} else {
+							Err(String::from("it doesn't match its checksum"))
+						}
+					})
+					.map_err(|e| format!("Couldn't make {path} from the patch: {e}"))?;
+				set_mode(&dest, *mode).map_err(|e| format!("{}: {e}", dest.display()))?;
+			},
+		}
+	}
+	// Folder modes last: a read-only one would refuse its entries.
+	for (dest, mode) in dirs.iter().rev() {
+		set_mode(dest, *mode).map_err(|e| format!("{}: {e}", dest.display()))?;
+	}
+	tracing::debug!(entries = entries.len(), "update tree patch applied");
+	Ok(())
+}
+
+/// Reads and checks the container's manifest: its entries and where the
+/// blob area starts.
+fn read(file: &mut File) -> Result<(Vec<Entry>, u64), String> {
+	let len = file.metadata().map_err(|e| e.to_string())?.len();
+	let mut head = [0; 12];
+	file
+		.read_exact(&mut head)
+		.map_err(|_| String::from("too short"))?;
+	if &head[..8] != MAGIC {
+		return Err(String::from("not a tree patch"));
+	}
+	let size = u32::from_le_bytes([head[8], head[9], head[10], head[11]]);
+	if size > MANIFEST_MAX || 12 + u64::from(size) > len {
+		return Err(String::from("its manifest overruns it"));
+	}
+	let mut json = vec![0; size as usize];
+	file.read_exact(&mut json).map_err(|e| e.to_string())?;
+	let manifest: Manifest =
+		serde_json::from_slice(&json).map_err(|e| format!("its manifest is invalid: {e}"))?;
+	let blobs = 12 + u64::from(size);
+	check(&manifest.entries, len - blobs)?;
+	Ok((manifest.entries, blobs))
+}
+
+/// Checks the entries describe a package inside its folder whose blobs lie
+/// in a blob area of `blob_area` bytes.
+fn check(entries: &[Entry], blob_area: u64) -> Result<(), String> {
+	let mut dirs = HashSet::new();
+	let mut seen = HashSet::new();
+	for entry in entries {
+		let path = match entry {
+			Entry::Dir { path, .. } | Entry::Symlink { path, .. } | Entry::File { path, .. } => path,
+		};
+		if !safe(path) {
+			return Err(format!("it names a path Tern won't write: {path:?}"));
+		}
+		if let Some((parent, _)) = path.rsplit_once('/')
+			&& !dirs.contains(parent)
+		{
+			return Err(format!("{path} comes before its folder"));
+		}
+		if !seen.insert(path.as_str()) {
+			return Err(format!("it lists {path} twice"));
+		}
+		match entry {
+			Entry::Dir { .. } => {
+				dirs.insert(path.as_str());
+			},
+			Entry::Symlink { target, .. } => {
+				if target.is_empty() || target.contains('\0') {
+					return Err(format!("{path} links to nothing"));
+				}
+			},
+			Entry::File { sha256, from, patch, .. } => {
+				if !is_sha256(sha256) || from.as_ref().is_some_and(|f| !is_sha256(&f.sha256)) {
+					return Err(format!("{path} has no SHA-256"));
+				}
+				if let Some(from) = from
+					&& !safe(&from.path)
+				{
+					return Err(format!("{path} starts from a path Tern won't read: {:?}", from.path));
+				}
+				match patch {
+					Some(blob)
+						if blob
+							.offset
+							.checked_add(blob.length)
+							.is_none_or(|end| end > blob_area) =>
+					{
+						return Err(format!("{path}'s blob overruns the patch"));
+					},
+					None if from.is_none() => return Err(format!("{path} has no contents")),
+					_ => {},
+				}
+			},
+		}
+	}
+	Ok(())
+}
+
+/// Whether archive path `path` is relative, `/`-separated and stays inside
+/// its folder: no empty, `.` or `..` component, no backslash, colon (a
+/// Windows drive) or NUL.
+fn safe(path: &str) -> bool {
+	!path.is_empty()
+		&& !path.contains(['\\', ':', '\0'])
+		&& path
+			.split('/')
+			.all(|c| !c.is_empty() && c != "." && c != "..")
+}
+
+/// Writes the new file `dest`: `from` (the old package's file, found with
+/// `source`) patched with `blob` (the patch file, the blob's start and
+/// length) or copied, or `blob` applied to nothing. Its size and SHA-256.
+fn write_file(
+	dest: &Path,
+	from: Option<&Origin>,
+	blob: Option<(&mut File, u64, u64)>,
+	source: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Result<(u64, String), String> {
+	let old = match from {
+		Some(from) => {
+			let path =
+				source(&from.path).ok_or_else(|| format!("{} isn't installed here", from.path))?;
+			let mut old = File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+			let digest = sha256_of(&mut old).map_err(|e| format!("{}: {e}", path.display()))?;
+			if digest != from.sha256 {
+				return Err(format!("{} isn't the file the patch starts from", path.display()));
+			}
+			old.rewind()
+				.map_err(|e| format!("{}: {e}", path.display()))?;
+			Some(old)
+		},
+		None => None,
+	};
+	let out = File::options()
+		.write(true)
+		.create_new(true)
+		.open(dest)
+		.map_err(|e| format!("{}: {e}", dest.display()))?;
+	let mut out = Digesting {
+		inner:  BufWriter::with_capacity(256 * 1024, out),
+		hasher: Sha256::new(),
+		len:    0,
+	};
+	match (old, blob) {
+		(Some(mut old), Some((file, start, len))) => {
+			stencil_hpatch::apply(&mut old, &mut Section::new(file, start, len), &mut out)
+				.map_err(|e| e.to_string())?;
+		},
+		(None, Some((file, start, len))) => {
+			stencil_hpatch::apply(&mut Cursor::new([]), &mut Section::new(file, start, len), &mut out)
+				.map_err(|e| e.to_string())?;
+		},
+		(Some(mut old), None) => {
+			io::copy(&mut old, &mut out).map_err(|e| e.to_string())?;
+		},
+		(None, None) => return Err(String::from("it has no contents")),
+	}
+	out.flush().map_err(|e| e.to_string())?;
+	Ok((out.len, hex::encode(&out.hasher.finalize())))
+}
+
+/// `file`'s SHA-256, lowercase hex, read from where it stands.
+fn sha256_of(file: &mut File) -> io::Result<String> {
+	let mut hasher = Sha256::new();
+	let mut buf = vec![0; 256 * 1024];
+	loop {
+		let n = file.read(&mut buf)?;
+		if n == 0 {
+			return Ok(hex::encode(&hasher.finalize()));
+		}
+		hasher.update(&buf[..n]);
+	}
+}
+
+/// A writer that hashes and counts what passes through it.
+struct Digesting<W> {
+	inner:  W,
+	hasher: Sha256,
+	len:    u64,
+}
+
+impl<W: Write> Write for Digesting<W> {
+	fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+		let n = self.inner.write(buf)?;
+		self.hasher.update(&buf[..n]);
+		self.len += n as u64;
+		Ok(n)
+	}
+
+	fn flush(&mut self) -> io::Result<()> {
+		self.inner.flush()
+	}
+}
+
+/// `len` bytes of `file` from `start`, as a reader of their own.
+struct Section<'a> {
+	file:  &'a mut File,
+	start: u64,
+	len:   u64,
+	/// The position in the section.
+	pos:   u64,
+	/// Whether `file` stands at `start + pos`.
+	there: bool,
+}
+
+impl<'a> Section<'a> {
+	const fn new(file: &'a mut File, start: u64, len: u64) -> Self {
+		Self { file, start, len, pos: 0, there: false }
+	}
+}
+
+impl Read for Section<'_> {
+	fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+		let left = self.len.saturating_sub(self.pos);
+		let want = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+		if want == 0 {
+			return Ok(0);
+		}
+		if !self.there {
+			self.file.seek(SeekFrom::Start(self.start + self.pos))?;
+			self.there = true;
+		}
+		let n = self.file.read(&mut buf[..want])?;
+		self.pos += n as u64;
+		Ok(n)
+	}
+}
+
+impl Seek for Section<'_> {
+	fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+		let pos = match to {
+			SeekFrom::Start(p) => Some(p),
+			SeekFrom::End(d) => self.len.checked_add_signed(d),
+			SeekFrom::Current(d) => self.pos.checked_add_signed(d),
+		}
+		.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "seek before the start"))?;
+		if pos != self.pos {
+			self.pos = pos;
+			self.there = false;
+		}
+		Ok(pos)
+	}
+}
+
+/// Creates the symlink `dest` to `target`.
+fn symlink(target: &str, dest: &Path) -> io::Result<()> {
+	#[cfg(unix)]
+	return std::os::unix::fs::symlink(target, dest);
+	#[cfg(windows)]
+	return std::os::windows::fs::symlink_file(target, dest);
+}
+
+/// Gives `path` the permission bits of `mode` (Unix; elsewhere nothing).
+fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt as _;
+		fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o777))
+	}
+	#[cfg(not(unix))]
+	{
+		let _ = (path, mode);
+		Ok(())
+	}
+}
+
+#[cfg(test)]
+pub mod tests {
+	use serde_json::{Value, json};
+
+	use super::*;
+
+	/// The fixtures (`tests/fixtures/update`): `a.bin` → `b.bin` and the
+	/// empty file → `c.bin`, each by `hdiffz -m-6 -SD -c-zstd-21-24`
+	/// (`HDiffPatch` v5.1.3).
+	pub const A: &[u8] = include_bytes!("../../tests/fixtures/update/a.bin");
+	pub const B: &[u8] = include_bytes!("../../tests/fixtures/update/b.bin");
+	pub const C: &[u8] = include_bytes!("../../tests/fixtures/update/c.bin");
+	pub const A_B: &[u8] = include_bytes!("../../tests/fixtures/update/a-b.hdiff");
+	pub const TO_C: &[u8] = include_bytes!("../../tests/fixtures/update/c.hdiff");
+
+	/// A tree patch of `entries` over `blobs`, laid out as the build service
+	/// writes one.
+	pub fn container(entries: &Value, blobs: &[&[u8]]) -> Vec<u8> {
+		let manifest = serde_json::to_vec(&json!({ "entries": entries })).expect("json");
+		let mut out = MAGIC.to_vec();
+		out.extend_from_slice(&u32::try_from(manifest.len()).expect("len").to_le_bytes());
+		out.extend_from_slice(&manifest);
+		for blob in blobs {
+			out.extend_from_slice(blob);
+		}
+		out
+	}
+
+	/// `bytes`' SHA-256, lowercase hex.
+	pub fn sha(bytes: &[u8]) -> String {
+		hex::encode(&Sha256::digest(bytes))
+	}
+
+	/// A file entry from `from` (its contents `old`) patched by the blob at
+	/// `blob`, making `new`.
+	pub fn file(
+		path: &str,
+		new: &[u8],
+		from: Option<(&str, &[u8])>,
+		blob: Option<(usize, usize)>,
+	) -> Value {
+		let mut entry = json!({
+			"path": path, "type": "file", "mode": 0o755, "size": new.len(), "sha256": sha(new),
+		});
+		if let Some((path, old)) = from {
+			entry["from"] = json!({ "path": path, "sha256": sha(old) });
+		}
+		if let Some((offset, length)) = blob {
+			entry["patch"] = json!({ "offset": offset, "length": length });
+		}
+		entry
+	}
+
+	/// The old package unpacked in `<tmp>/old`, the new one's folder
+	/// `<tmp>/new` (empty), the patch written to `<tmp>/patch`.
+	struct Case {
+		_tmp: tempfile::TempDir,
+		old:  PathBuf,
+		new:  PathBuf,
+	}
+
+	impl Case {
+		fn new() -> Self {
+			let tmp = tempfile::tempdir().expect("tmp");
+			let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
+			fs::create_dir_all(old.join("pkg")).expect("mkdir");
+			fs::create_dir(&new).expect("mkdir");
+			fs::write(old.join("pkg/tern"), A).expect("write");
+			fs::write(old.join("pkg/keep.txt"), "kept").expect("write");
+			fs::write(old.join("pkg/gone.txt"), "removed").expect("write");
+			Self { _tmp: tmp, old, new }
+		}
+
+		fn apply(&self, entries: &Value, blobs: &[&[u8]]) -> Result<(), String> {
+			let patch = self.old.with_file_name("patch");
+			fs::write(&patch, container(entries, blobs)).expect("write");
+			let old = self.old.clone();
+			reconstruct(&patch, &|p| Some(old.join(p)), &self.new)
+		}
+	}
+
+	fn entries() -> Value {
+		json!([
+			{ "path": "pkg", "type": "dir", "mode": 0o755 },
+			file("pkg/tern", B, Some(("pkg/tern", A)), Some((0, A_B.len()))),
+			file("pkg/keep.txt", b"kept", Some(("pkg/keep.txt", b"kept")), None),
+			{ "path": "pkg/sub", "type": "dir", "mode": 0o700 },
+			file("pkg/sub/new.bin", C, None, Some((A_B.len(), TO_C.len()))),
+			{ "path": "pkg/link", "type": "symlink", "target": "sub/new.bin" },
+		])
+	}
+
+	#[test]
+	fn rebuilds_changed_unchanged_new_and_removed_files() {
+		let case = Case::new();
+		case.apply(&entries(), &[A_B, TO_C]).expect("apply");
+		let new = &case.new;
+		assert_eq!(fs::read(new.join("pkg/tern")).expect("tern"), B);
+		assert_eq!(fs::read(new.join("pkg/keep.txt")).expect("keep"), b"kept");
+		assert_eq!(fs::read(new.join("pkg/sub/new.bin")).expect("new"), C);
+		assert!(!new.join("pkg/gone.txt").exists());
+		assert_eq!(fs::read_link(new.join("pkg/link")).expect("link"), Path::new("sub/new.bin"));
+		assert_eq!(fs::read(new.join("pkg/link")).expect("through link"), C);
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt as _;
+			let mode = |p: &str| {
+				fs::metadata(new.join(p))
+					.expect("meta")
+					.permissions()
+					.mode()
+					& 0o777
+			};
+			assert_eq!(mode("pkg/tern"), 0o755);
+			assert_eq!(mode("pkg/sub"), 0o700);
+		}
+		// The old package is untouched.
+		assert_eq!(fs::read(case.old.join("pkg/tern")).expect("old"), A);
+	}
+
+	#[test]
+	fn refuses_paths_that_leave_the_folder() {
+		for path in ["../evil", "/evil", "pkg//evil", "pkg/./evil", "pkg\\evil", "C:evil", ""] {
+			let case = Case::new();
+			let entries = json!([file(path, C, None, Some((0, TO_C.len())))]);
+			assert!(case.apply(&entries, &[TO_C]).is_err(), "{path:?}");
+			assert_eq!(fs::read_dir(&case.new).expect("dir").count(), 0, "{path:?}");
+			assert!(!case.old.with_file_name("evil").exists());
+		}
+		let case = Case::new();
+		let entries = json!([
+			{ "path": "pkg", "type": "dir", "mode": 0o755 },
+			file("pkg/stolen", b"x", Some(("../../etc/passwd", b"x")), None),
+		]);
+		assert!(case.apply(&entries, &[]).is_err());
+	}
+
+	#[test]
+	fn refuses_manifests_that_break_the_contract() {
+		let case = Case::new();
+		// A file before its folder.
+		let early = json!([file("pkg/sub/new.bin", C, None, Some((0, TO_C.len())))]);
+		assert!(case.apply(&early, &[TO_C]).is_err());
+		// A file with neither a source nor a blob.
+		let empty =
+			json!([{ "path": "x", "type": "file", "mode": 0o644, "size": 0, "sha256": sha(b"") }]);
+		assert!(case.apply(&empty, &[]).is_err());
+		// A blob past the end.
+		let past = json!([file("x", C, None, Some((1, TO_C.len())))]);
+		assert!(case.apply(&past, &[TO_C]).is_err());
+		// Nothing was written for any of them.
+		assert_eq!(fs::read_dir(&case.new).expect("dir").count(), 0);
+		// Not a tree patch at all.
+		let patch = case.old.with_file_name("patch");
+		fs::write(&patch, b"TREEPAT2\0\0\0\0").expect("write");
+		assert!(reconstruct(&patch, &|_| None, &case.new).is_err());
+	}
+
+	#[test]
+	fn refuses_installed_files_other_than_the_patch_starts_from() {
+		let case = Case::new();
+		fs::write(case.old.join("pkg/tern"), B).expect("write");
+		assert!(case.apply(&entries(), &[A_B, TO_C]).is_err());
+		assert!(!case.new.join("pkg/sub").exists());
+	}
+
+	#[test]
+	fn refuses_results_that_miss_their_checksum() {
+		let case = Case::new();
+		let mut entries = entries();
+		entries[1]["sha256"] = json!(sha(b"something else"));
+		assert!(case.apply(&entries, &[A_B, TO_C]).is_err());
+	}
+
+	/// Cross-checks a tree patch from the build service on the command line:
+	/// `TREEPAT_FROM` (the old archive unpacked), `TREEPAT_PATCH` (the
+	/// patch) and `TREEPAT_OUT` (a folder to create) set, it builds the new
+	/// package in `TREEPAT_OUT`; unset, it does nothing.
+	#[test]
+	fn cross_check_from_the_environment() {
+		let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+		let (Some(from), Some(patch), Some(out)) =
+			(var("TREEPAT_FROM"), var("TREEPAT_PATCH"), var("TREEPAT_OUT"))
+		else {
+			return;
+		};
+		fs::create_dir(&out).expect("TREEPAT_OUT must be a new folder");
+		reconstruct(&patch, &|p| Some(from.join(p)), &out).expect("apply");
+	}
+}

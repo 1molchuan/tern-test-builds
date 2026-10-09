@@ -74,10 +74,9 @@ pub(super) fn over_link(
 	if running == Some(build.commit.as_str()) {
 		return Ok(false);
 	}
-	let size = build.size;
 	let offer = update::Offer::from(build);
-	tracing::info!(build = %offer.release.label(), bytes = size, "update over the link started");
-	update::install_offer(&offer, install, &mut |downloaded| progress(downloaded, size))?;
+	tracing::info!(build = %offer.release.label(), bytes = offer.size, "update over the link started");
+	update::install_offer(&offer, install, progress)?;
 	Ok(true)
 }
 

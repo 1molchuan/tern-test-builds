@@ -357,6 +357,9 @@ impl From<Build> for crate::update::Offer {
 			size:     b.size,
 			sha256:   b.sha256,
 			download: b.download,
+			// A window resolves the build for the service's target, not from
+			// the build the service runs: no patch.
+			patch:    None,
 		}
 	}
 }

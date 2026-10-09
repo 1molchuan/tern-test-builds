@@ -15,6 +15,13 @@
 //! swaps it in with renames, when the window quits or on Restart to Update
 //! ([`relaunch`] then starts it).
 //!
+//! The check names the commit installed (`from_commit`), and when the build
+//! service has a patch from that build ready (format `tree`, [`tree`]) the
+//! update downloads only it: the new package is rebuilt where the archive
+//! would have been unpacked, from the installed files and the patch, and
+//! checked the same way. Anything wrong with the patch downloads the whole
+//! archive instead, in the same check.
+//!
 //! What is installed where ([`Install`]): on macOS the `.app` bundle the
 //! executable runs from; elsewhere the entries of the package's `tern/`
 //! folder (the executable, on Windows also `tern.com`, `conpty.dll` and
@@ -72,6 +79,8 @@ use stencil_platform::user::Env;
 use stencil_window::Wake;
 
 use crate::account::{self, Access};
+
+mod tree;
 
 /// Environment variable naming another build service origin (a local one
 /// in development).
@@ -225,6 +234,31 @@ pub(crate) struct Offer {
 	pub(crate) sha256:   String,
 	/// A presigned GET for it.
 	pub(crate) download: String,
+	/// A tree patch from the build installed, when the build service has
+	/// one ready.
+	pub(crate) patch:    Option<Patch>,
+}
+
+impl Offer {
+	/// The bytes an update expects to download: the patch's, else the
+	/// archive's.
+	pub(crate) fn download_size(&self) -> u64 {
+		self.patch.as_ref().map_or(self.size, |p| p.size)
+	}
+}
+
+/// A tree patch ([`tree`]) that makes an [`Offer`]'s package from the files
+/// of the build installed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Patch {
+	/// The build id it starts from.
+	pub(crate) from:   String,
+	/// Its size in bytes.
+	pub(crate) size:   u64,
+	/// Its SHA-256, lowercase hex.
+	pub(crate) sha256: String,
+	/// A presigned GET for it.
+	pub(crate) url:    String,
 }
 
 /// `GET /api/products/tern/latest/{target}`'s body.
@@ -233,6 +267,39 @@ struct Latest {
 	build:    Release,
 	file:     LatestFile,
 	download: String,
+	/// Read apart ([`LatestPatch`]): a patch Tern can't use is no reason to
+	/// refuse the build.
+	#[serde(default)]
+	patch:    Option<serde_json::Value>,
+}
+
+/// The patch in [`Latest`].
+#[derive(Deserialize)]
+struct LatestPatch {
+	format: String,
+	from:   String,
+	size:   u64,
+	sha256: String,
+	url:    String,
+}
+
+/// Whether `s` is a SHA-256 in lowercase hex.
+fn is_sha256(s: &str) -> bool {
+	s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The tree patch in `patch`, when it is one Tern can use.
+fn parse_patch(patch: serde_json::Value) -> Option<Patch> {
+	let patch: LatestPatch = serde_json::from_value(patch)
+		.inspect_err(|error| tracing::warn!(error = %error, "ignoring the update's patch"))
+		.ok()?;
+	let sha256 = patch.sha256.to_ascii_lowercase();
+	(patch.format == "tree" && is_sha256(&sha256)).then_some(Patch {
+		from: patch.from,
+		size: patch.size,
+		sha256,
+		url: patch.url,
+	})
 }
 
 /// The file in [`Latest`].
@@ -259,7 +326,7 @@ fn parse_offer(body: &[u8]) -> Result<Offer, String> {
 		return Err(String::from("The build service named a build or file Tern won't write."));
 	}
 	let sha256 = latest.file.sha256.to_ascii_lowercase();
-	if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+	if !is_sha256(&sha256) {
 		return Err(String::from("The build service sent no SHA-256 for the file."));
 	}
 	Ok(Offer {
@@ -268,12 +335,26 @@ fn parse_offer(body: &[u8]) -> Result<Offer, String> {
 		size: latest.file.size,
 		sha256,
 		download: latest.download,
+		patch: latest.patch.and_then(parse_patch),
 	})
 }
 
 /// Asks `base` for the newest build of `target`; `None` when it has none.
-pub(crate) fn latest(base: &str, token: &str, target: &str) -> Result<Option<Offer>, String> {
-	let url = format!("{base}/api/products/{PRODUCT}/latest/{target}");
+/// With `from_commit`, the commit of the build installed, the answer
+/// carries a patch from it when the build service has one ready.
+pub(crate) fn latest(
+	base: &str,
+	token: &str,
+	target: &str,
+	from_commit: Option<&str>,
+) -> Result<Option<Offer>, String> {
+	let mut url = format!("{base}/api/products/{PRODUCT}/latest/{target}");
+	if let Some(commit) =
+		from_commit.filter(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_alphanumeric()))
+	{
+		url.push_str("?from_commit=");
+		url.push_str(commit);
+	}
 	let mut response = account::http_agent(Some(API_TIMEOUT))
 		.get(&url)
 		.header("Authorization", &format!("Bearer {token}"))
@@ -301,7 +382,7 @@ pub(crate) fn latest(base: &str, token: &str, target: &str) -> Result<Option<Off
 /// No token, the service unreachable or refusing, or no build of `target`.
 pub(crate) fn newest(access: &Access, target: &str) -> Result<Offer, String> {
 	let token = access.token(TOKEN_WAIT)?;
-	latest(&build_url(), &token, target)?
+	latest(&build_url(), &token, target, None)?
 		.ok_or_else(|| format!("The build service has no {target} build of Tern."))
 }
 
@@ -416,6 +497,37 @@ impl Install {
 		}
 		pairs.sort();
 		Ok(pairs)
+	}
+
+	/// Where the file at archive path `path` of the installed build's
+	/// package is installed, for a tree patch's `from`: on macOS inside the
+	/// bundle (the package's `*.app`, whatever the installed one is called),
+	/// elsewhere the package's `tern/<name>` entries in the executable's
+	/// folder (the executable under its own name). `None` for what the
+	/// installation doesn't keep.
+	fn source(&self, path: &str) -> Option<PathBuf> {
+		let (first, rest) = path.split_once('/')?;
+		if let Some(bundle) = &self.bundle {
+			return Path::new(first)
+				.extension()
+				.is_some_and(|e| e == "app")
+				.then(|| self.dir.join(bundle).join(rest));
+		}
+		if first != "tern" {
+			return None;
+		}
+		let (name, inner) = rest
+			.split_once('/')
+			.map_or((rest, None), |(n, i)| (n, Some(i)));
+		let mut installed = if name == PACKAGED_EXE {
+			self.dir.join(self.exe.file_name()?)
+		} else {
+			self.dir.join(name)
+		};
+		if let Some(inner) = inner {
+			installed.push(inner);
+		}
+		Some(installed)
 	}
 
 	/// Checks the update unpacked in `root` is signed as this Tern is. On
@@ -1092,7 +1204,13 @@ fn fetch(
 	emit: &mut impl FnMut(Status),
 ) -> Result<(), String> {
 	let token = access.token(TOKEN_WAIT)?;
-	let offer = latest(base, &token, target())?;
+	// What is on disk: an install not restarted into yet, else this build.
+	let on_disk = restart_pending(&store.load(), install).map(|r| r.commit);
+	let from = match &on_disk {
+		Some(commit) => Some(commit.as_str()),
+		None => crate::commit(),
+	};
+	let offer = latest(base, &token, target(), from)?;
 	let mut shared = store.load();
 	let wanted = offer.filter(|o| {
 		Some(o.release.commit.as_str()) != crate::commit()
@@ -1106,8 +1224,8 @@ fn fetch(
 				.is_none_or(|r| r.id != o.release.id || !store.root(&r.id).is_dir())
 	});
 	if let Some(offer) = wanted {
-		stage(&offer, install, &store.build_dir(&offer.release.id), &mut |received| {
-			emit(Status::Downloading { release: offer.release.clone(), received, total: offer.size });
+		stage(&offer, install, &store.build_dir(&offer.release.id), &mut |received, total| {
+			emit(Status::Downloading { release: offer.release.clone(), received, total });
 		})?;
 		let _lock = store.state_lock().map_err(|e| e.to_string())?;
 		shared = store.load();
@@ -1121,20 +1239,41 @@ fn fetch(
 	store.save(&shared).map_err(|e| e.to_string())
 }
 
-/// Downloads `offer` into `dir` (emptied first), reporting bytes received,
-/// checks it and unpacks it into `dir/root`; on a failure `dir` goes.
+/// The tree patch's file in a staging folder.
+const PATCH_FILE: &str = "update.treepatch";
+
+/// Downloads `offer` into `dir` (emptied first), reporting bytes received
+/// and expected, checks it and unpacks it into `dir/root`; on a failure
+/// `dir` goes. With a tree patch it first tries that ([`stage_patch`]),
+/// and on any failure downloads the archive.
 fn stage(
 	offer: &Offer,
 	install: &Install,
 	dir: &Path,
-	progress: &mut dyn FnMut(u64),
+	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), String> {
 	let _span = tracing::debug_span!("update_stage").entered();
 	let _ = fs::remove_dir_all(dir);
 	fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-	let archive = dir.join(&offer.name);
-	download(offer, &archive, progress)?;
 	let root = dir.join("root");
+	if let Some(patch) = &offer.patch {
+		match stage_patch(patch, install, dir, &root, progress) {
+			Ok(()) => {
+				tracing::info!(bytes = patch.size, "update staged from a patch and verified");
+				return Ok(());
+			},
+			Err(why) => {
+				tracing::warn!(
+					error = %why,
+					from = %patch.from,
+					"cannot update by patch; downloading the whole build"
+				);
+				let _ = remove(&root);
+			},
+		}
+	}
+	let archive = dir.join(&offer.name);
+	download(&offer.download, offer.size, &offer.sha256, &archive, progress)?;
 	fs::create_dir(&root).map_err(|e| format!("{}: {e}", root.display()))?;
 	let unpacked = unpack(&archive, &root)
 		.and_then(|()| install.entries(&root).map(drop))
@@ -1151,13 +1290,39 @@ fn stage(
 	unpacked
 }
 
-/// Downloads `offer`'s archive to `to`, reporting bytes received, and
-/// checks its size and SHA-256.
-fn download(offer: &Offer, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<(), String> {
-	let _span = tracing::debug_span!("update_download", bytes = offer.size).entered();
-	tracing::info!(bytes = offer.size, "update download started");
+/// Downloads `patch` into `dir`, reporting bytes received and expected,
+/// and builds the package in `root` (which doesn't exist yet) from it and
+/// the files of `install`, checked as an unpacked archive is.
+fn stage_patch(
+	patch: &Patch,
+	install: &Install,
+	dir: &Path,
+	root: &Path,
+	progress: &mut dyn FnMut(u64, u64),
+) -> Result<(), String> {
+	let file = dir.join(PATCH_FILE);
+	let staged = download(&patch.url, patch.size, &patch.sha256, &file, progress)
+		.and_then(|()| fs::create_dir(root).map_err(|e| format!("{}: {e}", root.display())))
+		.and_then(|()| tree::reconstruct(&file, &|path| install.source(path), root))
+		.and_then(|()| install.entries(root).map(drop))
+		.and_then(|()| install.trusts(root));
+	let _ = fs::remove_file(&file);
+	staged
+}
+
+/// Downloads `url` to `to`, reporting bytes received and `size`, and checks
+/// it is `size` bytes with SHA-256 `sha256`.
+fn download(
+	url: &str,
+	size: u64,
+	sha256: &str,
+	to: &Path,
+	progress: &mut dyn FnMut(u64, u64),
+) -> Result<(), String> {
+	let _span = tracing::debug_span!("update_download", bytes = size).entered();
+	tracing::info!(bytes = size, "update download started");
 	let mut response = account::http_agent(None)
-		.get(&offer.download)
+		.get(url)
 		.call()
 		.map_err(|e| format!("Couldn't download the update: {e}"))?;
 	let status = response.status().as_u16();
@@ -1165,17 +1330,13 @@ fn download(offer: &Offer, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<(
 		tracing::warn!(status, "update download rejected");
 		return Err(format!("The update's download answered {status}."));
 	}
-	let mut reader = response
-		.body_mut()
-		.with_config()
-		.limit(offer.size + 1)
-		.reader();
+	let mut reader = response.body_mut().with_config().limit(size + 1).reader();
 	let mut out = File::create(to).map_err(|e| format!("{}: {e}", to.display()))?;
 	let mut hasher = Sha256::new();
 	let mut buf = vec![0; 256 * 1024];
 	let mut received = 0u64;
 	let mut reported = Instant::now();
-	progress(0);
+	progress(0, size);
 	loop {
 		let n = reader
 			.read(&mut buf)
@@ -1189,13 +1350,13 @@ fn download(offer: &Offer, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<(
 		received += n as u64;
 		if reported.elapsed() >= PROGRESS_EVERY {
 			reported = Instant::now();
-			progress(received);
+			progress(received, size);
 		}
 	}
 	out.sync_all()
 		.map_err(|e| format!("{}: {e}", to.display()))?;
-	progress(received);
-	if received != offer.size || hex::encode(&hasher.finalize()) != offer.sha256 {
+	progress(received, size);
+	if received != size || hex::encode(&hasher.finalize()) != sha256 {
 		tracing::warn!(bytes = received, "update checksum verification failed");
 		return Err(String::from("The downloaded update doesn't match its checksum."));
 	}
@@ -1252,8 +1413,9 @@ fn install_ready(install: &Install, store: &Store) -> Result<Option<Release>, St
 /// Downloaded with the access token `token`, checked, unpacked and swapped
 /// in, staged in a folder beside the installation (on its volume, and
 /// nowhere a user owns: it runs as root). `announce` hears the build and
-/// its size before the download starts. `None` when the newest build is
-/// this one's commit.
+/// the bytes it expects to download (a patch's, when the build service has
+/// one from this build) before the download starts. `None` when the newest
+/// build is this one's commit.
 ///
 /// # Errors
 /// The build service refused the token or has no build for this target,
@@ -1266,20 +1428,20 @@ pub fn install_newest(
 	announce: &mut dyn FnMut(&Release, u64),
 ) -> Result<Option<Release>, String> {
 	let _span = tracing::debug_span!("update_install_newest").entered();
-	let offer = latest(base, token, target())?
+	let offer = latest(base, token, target(), crate::commit())?
 		.ok_or_else(|| format!("{base} has no Tern build for {}.", target()))?;
 	if Some(offer.release.commit.as_str()) == crate::commit() {
 		return Ok(None);
 	}
-	announce(&offer.release, offer.size);
-	install_offer(&offer, install, &mut |_| {})?;
+	announce(&offer.release, offer.download_size());
+	install_offer(&offer, install, &mut |_, _| {})?;
 	Ok(Some(offer.release))
 }
 
 /// Installs `offer` over `install` at once: downloaded (reporting bytes
-/// received), checked, unpacked and swapped in, staged in a folder beside
-/// the installation (on its volume) and gone after. What is left of
-/// earlier installs is swept first.
+/// received and expected), checked, unpacked (or made from its tree patch)
+/// and swapped in, staged in a folder beside the installation (on its
+/// volume) and gone after. What is left of earlier installs is swept first.
 ///
 /// # Errors
 /// The download failed its checks, the package isn't signed like this
@@ -1287,7 +1449,7 @@ pub fn install_newest(
 pub(crate) fn install_offer(
 	offer: &Offer,
 	install: &Install,
-	progress: &mut dyn FnMut(u64),
+	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), String> {
 	install.sweep();
 	let dir = install
@@ -1676,22 +1838,59 @@ pub(crate) mod tests {
 		bytes: Vec<u8>,
 		sha256: &str,
 	) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+		let index = serve_index(name, bytes, sha256, None);
+		(index.base, index.downloads)
+	}
+
+	/// A build index on the loopback ([`serve_index`]).
+	#[cfg(unix)]
+	struct Index {
+		base:      String,
+		/// Archive downloads.
+		downloads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+		/// Patch downloads.
+		patches:   std::sync::Arc<std::sync::atomic::AtomicUsize>,
+		/// The query strings `latest` was asked with.
+		queries:   std::sync::Arc<parking_lot::Mutex<Vec<String>>>,
+	}
+
+	/// [`serve`], with `patch` (its bytes and the SHA-256 the answer
+	/// claims) as the answer's tree patch at `/patches/p`.
+	#[cfg(unix)]
+	fn serve_index(
+		name: &str,
+		bytes: Vec<u8>,
+		sha256: &str,
+		patch: Option<(Vec<u8>, String)>,
+	) -> Index {
 		use std::{
 			io::BufRead as _,
 			net::TcpListener,
-			sync::{
-				Arc,
-				atomic::{AtomicUsize, Ordering},
-			},
+			sync::{Arc, atomic::Ordering},
 		};
 		let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
 		let base = format!("http://{}", listener.local_addr().expect("addr"));
+		let patch_json = patch.as_ref().map_or_default(|(bytes, sha256)| {
+			format!(
+				r#","patch":{{"format":"tree","from":"20260901-120000-0123456","from_sha256":"{}","size":{},"sha256":"{sha256}","url":"{base}/patches/p"}}"#,
+				"0".repeat(64),
+				bytes.len()
+			)
+		});
 		let latest = format!(
-			r#"{{"build":{{"id":"20260930-120000-abcdef0","version":"0.1.0","commit":"abcdef0123456789","created_at":"2026-09-30T12:00:00Z"}},"file":{{"name":"{name}","size":{},"sha256":"{sha256}"}},"download":"{base}/files/{name}"}}"#,
+			r#"{{"build":{{"id":"20260930-120000-abcdef0","version":"0.1.0","commit":"abcdef0123456789","created_at":"2026-09-30T12:00:00Z"}},"file":{{"name":"{name}","size":{},"sha256":"{sha256}"}},"download":"{base}/files/{name}"{patch_json}}}"#,
 			bytes.len()
 		);
-		let downloads = Arc::new(AtomicUsize::new(0));
-		let counter = Arc::clone(&downloads);
+		let patch = patch.map_or_default(|(bytes, _)| bytes);
+		let index = Index {
+			base,
+			downloads: Arc::default(),
+			patches: Arc::default(),
+			queries: Arc::default(),
+		};
+		let counter = Arc::clone(&index.downloads);
+		let patches = Arc::clone(&index.patches);
+		let queries = Arc::clone(&index.queries);
 		std::thread::spawn(move || {
 			for stream in listener.incoming().flatten() {
 				let mut reader = io::BufReader::new(&stream);
@@ -1706,6 +1905,9 @@ pub(crate) mod tests {
 					.unwrap_or_default()
 					.to_owned();
 				let (status, body) = if path.starts_with("/api/products/tern/latest/") {
+					queries
+						.lock()
+						.push(path.split_once('?').map_or_default(|(_, q)| q.to_owned()));
 					if head
 						.to_ascii_lowercase()
 						.contains("authorization: bearer good")
@@ -1717,6 +1919,9 @@ pub(crate) mod tests {
 				} else if path.starts_with("/files/") {
 					counter.fetch_add(1, Ordering::SeqCst);
 					("200 OK", bytes.clone())
+				} else if path == "/patches/p" {
+					patches.fetch_add(1, Ordering::SeqCst);
+					("200 OK", patch.clone())
 				} else {
 					("404 Not Found", Vec::new())
 				};
@@ -1729,7 +1934,7 @@ pub(crate) mod tests {
 				let _ = out.write_all(&body);
 			}
 		});
-		(base, downloads)
+		index
 	}
 
 	#[cfg(unix)]
@@ -1809,6 +2014,281 @@ pub(crate) mod tests {
 			.flatten()
 			.any(|e| e.file_name().to_string_lossy().starts_with(".tern-update-"));
 		assert!(!staged);
+	}
+
+	#[test]
+	fn offers_keep_only_tree_patches_they_can_use() {
+		let body = |patch: &str| {
+			format!(
+				r#"{{"build":{{"id":"b","version":"0.1.0","commit":"abcdef0123","created_at":"2026-09-30T12:00:00Z"}},"file":{{"name":"a.zip","size":3,"sha256":"{}"}},"download":"https://r2/x"{patch}}}"#,
+				"a".repeat(64)
+			)
+		};
+		let patch = |format: &str, size: &str, sha: &str| {
+			format!(
+				r#","patch":{{"format":"{format}","from":"f","from_sha256":"{}","size":{size},"sha256":"{sha}","url":"https://r2/p"}}"#,
+				"b".repeat(64)
+			)
+		};
+		let offer =
+			parse_offer(body(&patch("tree", "7", &"C".repeat(64))).as_bytes()).expect("offer");
+		assert_eq!(
+			offer.patch,
+			Some(Patch {
+				from:   String::from("f"),
+				size:   7,
+				sha256: "c".repeat(64),
+				url:    String::from("https://r2/p"),
+			})
+		);
+		assert_eq!(offer.download_size(), 7);
+		// Patches Tern can't use leave the build as it is: downloaded whole.
+		for unusable in [
+			patch("file", "7", &"c".repeat(64)),
+			patch("tree", "\"7\"", &"c".repeat(64)),
+			patch("tree", "7", "abc"),
+			String::from(r#","patch":null"#),
+		] {
+			let offer = parse_offer(body(&unusable).as_bytes()).expect("offer");
+			assert_eq!(offer.patch, None, "{unusable}");
+			assert_eq!(offer.download_size(), 3);
+		}
+	}
+
+	#[test]
+	fn a_renamed_bundle_is_patched_from_where_it_is() {
+		use serde_json::json;
+		use tree::tests::{A, A_B, B, container, file};
+
+		let tmp = tempfile::tempdir().expect("tmp");
+		let dir = tmp.path().join("Applications");
+		let bundle = dir.join("My Tern.app");
+		fs::create_dir_all(bundle.join("Contents/MacOS")).expect("mkdir");
+		fs::write(bundle.join("Contents/MacOS/tern"), A).expect("write");
+		fs::write(bundle.join("Contents/Info.plist"), "plist").expect("write");
+		let install = Install {
+			dir,
+			exe: bundle.join("Contents/MacOS/tern"),
+			bundle: Some(String::from("My Tern.app")),
+		};
+		let entries = json!([
+			{ "path": "Tern.app", "type": "dir", "mode": 0o755 },
+			{ "path": "Tern.app/Contents", "type": "dir", "mode": 0o755 },
+			file("Tern.app/Contents/Info.plist", b"plist", Some(("Tern.app/Contents/Info.plist", b"plist")), None),
+			{ "path": "Tern.app/Contents/MacOS", "type": "dir", "mode": 0o755 },
+			file("Tern.app/Contents/MacOS/tern", B, Some(("Tern.app/Contents/MacOS/tern", A)), Some((0, A_B.len()))),
+		]);
+		let patch = tmp.path().join("patch");
+		fs::write(&patch, container(&entries, &[A_B])).expect("write");
+		let root = tmp.path().join("root");
+		fs::create_dir(&root).expect("mkdir");
+		tree::reconstruct(&patch, &|p| install.source(p), &root).expect("reconstruct");
+		let pairs = install.entries(&root).expect("entries");
+		assert_eq!(pairs, [(root.join("Tern.app"), bundle.clone())]);
+		swap(&pairs, 9).expect("swap");
+		assert_eq!(fs::read(bundle.join("Contents/MacOS/tern")).expect("exe"), B);
+		assert_eq!(fs::read(bundle.join("Contents/Info.plist")).expect("plist"), b"plist");
+	}
+
+	#[test]
+	fn other_packages_are_patched_from_the_executables_folder() {
+		let install = Install {
+			dir:    PathBuf::from("/opt/tern"),
+			exe:    PathBuf::from("/opt/tern/tern-renamed"),
+			bundle: None,
+		};
+		assert_eq!(
+			install.source(&format!("tern/{PACKAGED_EXE}")),
+			Some(PathBuf::from("/opt/tern/tern-renamed"))
+		);
+		assert_eq!(install.source("tern/conpty.dll"), Some(PathBuf::from("/opt/tern/conpty.dll")));
+		assert_eq!(install.source("tern"), None);
+		assert_eq!(install.source("other/tern"), None);
+	}
+
+	/// The tree patch from this platform's [`package`] installation (its
+	/// executable holding `installed`) to the package of "new".
+	#[cfg(unix)]
+	fn package_patch(installed: &[u8], extra: Option<serde_json::Value>) -> Vec<u8> {
+		use serde_json::json;
+		use tree::tests::{container, file};
+		/// "old" → "new" by `hdiffz -m-6 -SD -c-zstd-21-24` (v5.1.3).
+		const OLD_NEW: &[u8] = include_bytes!("../tests/fixtures/update/old-new.hdiff");
+		let mut entries = if cfg!(target_os = "macos") {
+			json!([
+				{ "path": "tern.app", "type": "dir", "mode": 0o755 },
+				{ "path": "tern.app/Contents", "type": "dir", "mode": 0o755 },
+				{ "path": "tern.app/Contents/MacOS", "type": "dir", "mode": 0o755 },
+			])
+		} else {
+			json!([{ "path": "tern", "type": "dir", "mode": 0o755 }])
+		};
+		let exe = if cfg!(target_os = "macos") {
+			"tern.app/Contents/MacOS/tern"
+		} else {
+			"tern/tern"
+		};
+		let list = entries.as_array_mut().expect("array");
+		list.push(file(exe, b"new", Some((exe, installed)), Some((0, OLD_NEW.len()))));
+		list.extend(extra);
+		container(&entries, &[OLD_NEW])
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_tree_patch_updates_from_the_installed_files() {
+		use std::sync::atomic::Ordering;
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (name, bytes, install) = package(tmp.path(), "new");
+		let sha = hex::encode(&Sha256::digest(&bytes));
+		let patch = package_patch(b"old", None);
+		let patch_size = patch.len() as u64;
+		let patch_sha = hex::encode(&Sha256::digest(&patch));
+		let index = serve_index(&name, bytes, &sha, Some((patch, patch_sha)));
+		let store = Store { dir: tmp.path().join("updates") };
+		fs::create_dir_all(&store.dir).expect("mkdir");
+
+		let mut seen = Vec::new();
+		let status =
+			check(&index.base, &Access::fixed("good"), &install, &store, &mut |s| seen.push(s));
+		let release = release("20260930-120000-abcdef0", "abcdef0123456789");
+		assert_eq!(status, Status::Ready(release.clone()));
+		assert_eq!(index.patches.load(Ordering::SeqCst), 1);
+		assert_eq!(index.downloads.load(Ordering::SeqCst), 0, "the archive stays where it is");
+		assert!(seen.iter().any(|s| matches!(
+			s,
+			Status::Downloading { received, total, .. } if *received == patch_size && *total == patch_size
+		)));
+		assert!(!store.build_dir(&release.id).join(PATCH_FILE).exists());
+		assert_eq!(install_ready(&install, &store).expect("install"), Some(release));
+		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
+	}
+
+	/// Checks a broken patch from `serve_index`'s answer leaves the update to
+	/// the archive: `patch`, and the SHA-256 the answer claims for it (its
+	/// own when `None`).
+	#[cfg(unix)]
+	fn falls_back(patch: Vec<u8>, claimed: Option<String>) {
+		use std::sync::atomic::Ordering;
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (name, bytes, install) = package(tmp.path(), "new");
+		let sha = hex::encode(&Sha256::digest(&bytes));
+		let claimed = claimed.unwrap_or_else(|| hex::encode(&Sha256::digest(&patch)));
+		let index = serve_index(&name, bytes, &sha, Some((patch, claimed)));
+		let store = Store { dir: tmp.path().join("updates") };
+		fs::create_dir_all(&store.dir).expect("mkdir");
+
+		let status = check(&index.base, &Access::fixed("good"), &install, &store, &mut drop);
+		assert_eq!(status, Status::Ready(release("20260930-120000-abcdef0", "abcdef0123456789")));
+		assert_eq!(index.patches.load(Ordering::SeqCst), 1);
+		assert_eq!(index.downloads.load(Ordering::SeqCst), 1);
+		install_ready(&install, &store).expect("install");
+		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
+		// The remote update takes the same way (`tern remote update`).
+		fs::write(&install.exe, "old").expect("reset");
+		let installed = install_newest(&index.base, &install, "good", &mut |_, _| {});
+		assert!(installed.expect("install").is_some());
+		assert_eq!(index.downloads.load(Ordering::SeqCst), 2);
+		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_patch_that_fails_its_checksum_falls_back_to_the_archive() {
+		falls_back(package_patch(b"old", None), Some("0".repeat(64)));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_patch_from_other_installed_files_falls_back_to_the_archive() {
+		falls_back(package_patch(b"another build", None), None);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_patch_with_an_unsafe_path_falls_back_to_the_archive() {
+		let escape = tree::tests::file("../escape", b"x", Some(("tern/tern", b"old")), None);
+		falls_back(package_patch(b"old", Some(escape)), None);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_check_names_the_installed_commit() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (name, bytes, _) = package(tmp.path(), "new");
+		let sha = hex::encode(&Sha256::digest(&bytes));
+		let index = serve_index(&name, bytes, &sha, None);
+		latest(&index.base, "good", target(), Some("abcdef0123")).expect("latest");
+		latest(&index.base, "good", target(), Some("abc&x=1")).expect("latest");
+		latest(&index.base, "good", target(), None).expect("latest");
+		assert_eq!(*index.queries.lock(), ["from_commit=abcdef0123", "", ""]);
+	}
+
+	/// A bundle rebuilt by copying an ad-hoc signed one keeps a valid
+	/// signature: the files' bytes and modes are all `codesign` checks.
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn copies_keep_a_bundles_signature() {
+		use serde_json::{Value, json};
+		use tree::tests::{container, sha};
+
+		fn walk(root: &Path, rel: &str, entries: &mut Vec<Value>) {
+			use std::os::unix::fs::PermissionsExt as _;
+			let mut children: Vec<_> = fs::read_dir(root.join(rel))
+				.expect("dir")
+				.map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+				.collect();
+			children.sort();
+			for name in children {
+				let path = format!("{rel}/{name}");
+				let meta = fs::symlink_metadata(root.join(&path)).expect("meta");
+				if meta.is_dir() {
+					entries.push(json!({ "path": path, "type": "dir", "mode": 0o755 }));
+					walk(root, &path, entries);
+				} else {
+					let bytes = fs::read(root.join(&path)).expect("read");
+					entries.push(json!({
+						"path": path, "type": "file", "mode": meta.permissions().mode() & 0o777,
+						"size": bytes.len(), "sha256": sha(&bytes),
+						"from": { "path": path, "sha256": sha(&bytes) },
+					}));
+				}
+			}
+		}
+
+		let tmp = tempfile::tempdir().expect("tmp");
+		let old = tmp.path().join("old");
+		let bundle = old.join("Tern.app");
+		fs::create_dir_all(bundle.join("Contents/MacOS")).expect("mkdir");
+		fs::copy("/usr/bin/true", bundle.join("Contents/MacOS/tern")).expect("copy");
+		fs::write(
+			bundle.join("Contents/Info.plist"),
+			r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>tern</string>
+<key>CFBundleIdentifier</key><string>so.stencil.tern.test</string>
+</dict></plist>"#,
+		)
+		.expect("plist");
+		let codesign = |args: &[&str], path: &Path| {
+			Command::new("/usr/bin/codesign")
+				.args(args)
+				.arg(path)
+				.output()
+				.expect("codesign")
+		};
+		let signed = codesign(&["--force", "--sign", "-"], &bundle);
+		assert!(signed.status.success(), "{}", String::from_utf8_lossy(&signed.stderr));
+
+		let mut entries = vec![json!({ "path": "Tern.app", "type": "dir", "mode": 0o755 })];
+		walk(&old, "Tern.app", &mut entries);
+		let patch = tmp.path().join("patch");
+		fs::write(&patch, container(&Value::Array(entries), &[])).expect("write");
+		let root = tmp.path().join("root");
+		fs::create_dir(&root).expect("mkdir");
+		tree::reconstruct(&patch, &|p| Some(old.join(p)), &root).expect("reconstruct");
+		let verified = codesign(&["--verify", "--strict"], &root.join("Tern.app"));
+		assert!(verified.status.success(), "{}", String::from_utf8_lossy(&verified.stderr));
 	}
 
 	#[test]

@@ -101,6 +101,8 @@ toml.workspace = true
 # desktop windows only.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
 ureq.workspace = true
+# Updates made from the build installed and a patch (`update::tree`).
+stencil-hpatch.workspace = true
 # Git blocks: the git client core (it runs the `git` executable).
 stencil-git.workspace = true
 # Carly, the assistant: her omp agent, memory and heartbeat (she runs the

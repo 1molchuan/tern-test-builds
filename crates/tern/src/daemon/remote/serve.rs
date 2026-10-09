@@ -2764,7 +2764,7 @@ mod tests {
 		assert!(server.restart.exe.lock().is_none(), "nothing asked of it yet");
 
 		// The window resolves the build for that target and sends it.
-		let offer = updates::latest(&base, "good", &service.target)
+		let offer = updates::latest(&base, "good", &service.target, None)
 			.expect("the index answers")
 			.expect("a build");
 		let mut seen = Vec::new();
