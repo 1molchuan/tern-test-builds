@@ -220,14 +220,17 @@
 //!
 //! # Forks
 //!
-//! omp's `/fork` in a pane asks over the same JSON frames
-//! (`{"id":N,"fork":{"block":TERN_PANE}}`) to go on in a block of its own:
-//! the daemon splits that block in its window's structure, starts the new
-//! block running the pane's omp again on a fork of the session file it
-//! reported (`--fork FILE`, as a crash restore relaunches it with
-//! `--resume`), focuses it and publishes the structure as a script's split
-//! does. The omp that asked keeps its session; one whose daemon lists no
-//! `fork` in its welcome forks in place.
+//! omp's `/fork` in a pane, and an ACP chat's (`tern acp`), ask over the
+//! same JSON frames (`{"id":N,"fork":{"block":TERN_PANE}}`) to go on in a
+//! block of its own: the daemon splits that block in its window's
+//! structure, starts the new block running the pane's chat again on a fork
+//! of the session it reported (omp's `--fork FILE`, `tern acp --fork
+//! AGENT:SESSION`, as a crash restore relaunches it with `--resume`; an
+//! ACP chat's op may name the `"handoff"` its fork left, which the new chat
+//! gets as `--handoff TOKEN`), focuses it and publishes the structure as a
+//! script's split does. The
+//! chat that asked keeps its session; an omp whose daemon lists no `fork`
+//! in its welcome forks in place.
 //!
 //! # Screen sharing
 //!
@@ -322,7 +325,7 @@ use std::process::ExitCode;
 #[cfg(not(target_arch = "wasm32"))]
 pub use server::serve;
 #[cfg(not(target_arch = "wasm32"))]
-pub use state::{state_dir, window_journals};
+pub use state::{handoff_token, own_acp, state_dir, window_journals};
 use stencil_platform::{Agent, user::Env};
 #[cfg(not(target_arch = "wasm32"))]
 pub use whoami::main as whoami;

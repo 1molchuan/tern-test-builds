@@ -1,6 +1,6 @@
 # Settings (⌘,): the preferences sheet docked at the stage's right edge, the terminal live and
-# narrowed beside it; the General page: the shell, the agent command, what new tabs and splits
-# open (shell or agent) and where new tabs start, copy on select. The header holds the search
+# narrowed beside it; the General page: the shell, what new tabs and splits open (shell or
+# agent) and where new tabs start, copy on select. The header holds the search
 # (focused on open) and the pages as an icon strip.
 ready
 prefs general

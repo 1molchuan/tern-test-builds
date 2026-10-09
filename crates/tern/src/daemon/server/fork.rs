@@ -1,18 +1,18 @@
-//! Forking an omp into a block of its own: the JSON script protocol's fork
-//! op ([`json::Fork`]), which omp's `/fork` sends from a Tern pane. The
-//! daemon splits the omp's block in its window's structure, starts the new
-//! block running that omp again on a fork of the session file it reported
-//! ([`Reopen::Fork`]: its agent command relaunched with `--fork`, else a
-//! login shell typed `omp --fork FILE`), focuses it and publishes the
-//! structure as a script's split would, so every window of the block's key
-//! adopts it at once. The omp that asked stays on its own session.
-
-use std::path::Path;
+//! Forking an omp or ACP chat into a block of its own: the JSON script
+//! protocol's fork op ([`json::Fork`]), which the chat's `/fork` sends from
+//! a Tern pane. The daemon splits the chat's block in its window's
+//! structure, starts the new block running that chat again on a fork of the
+//! session it reported ([`Reopen::Fork`]: its agent command relaunched with
+//! `--fork`, else a login shell typed `omp --fork FILE` or `tern acp --fork
+//! AGENT:SESSION`, with `--handoff TOKEN` when an ACP chat's op names the
+//! handoff it left), focuses it and publishes the structure as a script's
+//! split would, so every window of the block's key adopts it at once. The
+//! chat that asked stays on its own session.
 
 use super::{
 	Daemon, Note, Spawn,
 	json::{self, ForkError},
-	state::{self, Reopen},
+	state::{self, Handle, Reopen},
 };
 use crate::{
 	layout::Axis,
@@ -51,24 +51,43 @@ impl Daemon {
 		}
 	}
 
-	/// Forks block `op.block`'s omp into a new block beside it, started for
+	/// Forks block `op.block`'s chat into a new block beside it, started for
 	/// client `from`; the new block.
 	fn fork_block(&mut self, from: u64, op: json::Fork) -> Result<u64, ForkError> {
 		let block = op.block;
 		let source = self.panes.get(&block).ok_or(ForkError::NotFound(block))?;
-		let file = source
-			.omp
-			.as_deref()
-			.filter(|file| Path::new(file).is_file())
+		let handle = source
+			.handle
+			.as_ref()
+			.filter(|handle| handle.exists())
 			.ok_or(ForkError::NotAgent(block))?;
-		let (args, typed) = if let Some(args) =
-			state::relaunch(&source.program, &source.args, Some(file), Reopen::Fork)
+		let handoff = op
+			.handoff
+			.as_deref()
+			.map(|token| {
+				state::handoff_token(token)
+					.ok_or_else(|| ForkError::Invalid(format!("{token:?} is no handoff token")))
+			})
+			.transpose()?
+			// Only a `tern acp` chat takes one.
+			.filter(|_| matches!(handle, Handle::Acp(_)));
+		let (args, typed) = if let Some(mut args) =
+			state::relaunch(&source.program, &source.args, Some(handle), Reopen::Fork)
 		{
+			if let Some(token) = handoff
+				&& let Some(at) = args.iter().position(|arg| arg == "-c")
+				&& let Some(command) = args.get_mut(at + 1)
+			{
+				state::hand_over(command, token);
+			}
 			(args, None)
 		} else {
 			let args = profile::login_args(&source.program);
-			let typed = state::typed_reopen(&source.program, &args, Some(file), Reopen::Fork)
-				.ok_or(ForkError::Unsupported("Tern cannot hand a session file to this shell"))?;
+			let mut typed = state::typed_reopen(&source.program, &args, Some(handle), Reopen::Fork)
+				.ok_or(ForkError::Unsupported("Tern cannot hand a session to this shell"))?;
+			if let Some(token) = handoff {
+				state::hand_over(&mut typed, token);
+			}
 			(args, Some(typed))
 		};
 		let window = source.window.clone();

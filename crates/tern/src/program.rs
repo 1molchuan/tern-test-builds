@@ -143,6 +143,15 @@ impl Program {
 		if let Some(program) = app.filter(|&p| p != Self::Other) {
 			return program;
 		}
+		if app == Some(Self::Other)
+			&& pane.term.as_ref().is_some_and(|t| {
+				t.screen()
+					.surfaces()
+					.live()
+					.is_some_and(|s| s.role() == Some("omp.session"))
+			}) {
+			return Self::Agent;
+		}
 		let running = pane
 			.running
 			.as_ref()
@@ -308,7 +317,8 @@ impl Program {
 			"codex" => Self::Codex,
 			"omp" => Self::Omp,
 			"hermes" => Self::Hermes,
-			"aider" | "gemini" | "opencode" | "amp" | "goose" | "cursor-agent" => Self::Agent,
+			"aider" | "gemini" | "opencode" | "amp" | "goose" | "cursor-agent" | "copilot"
+			| "qwen" => Self::Agent,
 			"cargo" | "rustc" | "cango" | "bacon" | "rust-analyzer" | "rustup" => Self::Cargo,
 			"node" | "npm" | "npx" | "pnpm" | "yarn" | "vite" | "next" | "nx" | "turbo" | "tsx"
 			| "tsserver" => Self::Node,

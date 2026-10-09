@@ -173,6 +173,18 @@
 }
 /* Another agent speaking omp's vocabulary signs its answers with its own name
    and mark (`data-app`, the program's `hello`). */
+.sf-chat-spine.sf-main:where([data-app]:not([data-app='omp'])) > [data-role^='omp.assistant'] > .sf-md::before {
+	content: '✦';
+}
+.sf-chat-spine.sf-main:where([data-app]:not([data-app='omp'])) > [data-role^='omp.assistant'] > .sf-md::after {
+	content: 'agent';
+}
+.sf-chat-spine.sf-main[data-app='claude'] > [data-role^='omp.assistant'] > .sf-md::before { content: '✳'; }
+.sf-chat-spine.sf-main[data-app='claude'] > [data-role^='omp.assistant'] > .sf-md::after { content: 'claude'; }
+.sf-chat-spine.sf-main[data-app='codex'] > [data-role^='omp.assistant'] > .sf-md::before { content: 'C'; }
+.sf-chat-spine.sf-main[data-app='codex'] > [data-role^='omp.assistant'] > .sf-md::after { content: 'codex'; }
+.sf-chat-spine.sf-main[data-app='copilot'] > [data-role^='omp.assistant'] > .sf-md::before { content: 'C'; }
+.sf-chat-spine.sf-main[data-app='copilot'] > [data-role^='omp.assistant'] > .sf-md::after { content: 'copilot'; }
 .sf-chat-spine.sf-main[data-app='hermes'] > [data-role^='omp.assistant'] > .sf-md::before {
 	content: '☤';
 }

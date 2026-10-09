@@ -10,9 +10,10 @@
 //! follows the font size (`--tn-zoom`, [`zoom`]), keeping its scroll
 //! position when the size changes under it.
 //!
-//! Pages: General (shell, agent command, what new tabs and splits open and
+//! Pages: General (shell, what new tabs and splits open and
 //! where new tabs start, copy on select, the Files pane, auto-save,
-//! updates), Appearance (the theme
+//! updates), Agents (the default agent and where it opens; desktop: native
+//! chats and custom ACP agents; [`agents`]), Appearance (the theme
 //! gallery with live preview, appearance, fonts, font size, line height,
 //! snapping text to pixels, contrast correction,
 //! reduce motion,
@@ -50,6 +51,7 @@
 //! With focus in a pane every other key is the terminal's, and commands
 //! leave the sheet open; closing gives the focused pane its keys back.
 
+mod agents;
 mod appearance;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod carly;
@@ -89,9 +91,12 @@ const MAX_WIDTH: f32 = 0.6;
 /// `state` JSON's `page`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum Page {
-	/// Shell, agent command, tabs, selection.
+	/// Shell, tabs, selection.
 	#[op("general")]
 	General,
+	/// The default agent, ACP chats, ACP agents.
+	#[op("agents")]
+	Agents,
 	/// Themes, appearance, interface style.
 	#[op("appearance")]
 	Appearance,
@@ -133,8 +138,9 @@ pub enum Page {
 impl Page {
 	/// Every page in nav order.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	pub const ALL: [Self; 12] = [
+	pub const ALL: [Self; 13] = [
 		Self::General,
+		Self::Agents,
 		Self::Appearance,
 		Self::Terminal,
 		Self::Databases,
@@ -149,8 +155,9 @@ impl Page {
 	];
 	/// Every page in nav order.
 	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	pub const ALL: [Self; 9] = [
+	pub const ALL: [Self; 10] = [
 		Self::General,
+		Self::Agents,
 		Self::Appearance,
 		Self::Terminal,
 		Self::Databases,
@@ -166,6 +173,7 @@ impl kit::Page for Page {
 	fn title(self) -> &'static str {
 		match self {
 			Self::General => "General",
+			Self::Agents => "Agents",
 			Self::Appearance => "Appearance",
 			Self::Terminal => "Terminal",
 			Self::Databases => "Databases",
@@ -186,6 +194,7 @@ impl kit::Page for Page {
 	fn icon(self) -> Icon {
 		match self {
 			Self::General => Icon::Sliders,
+			Self::Agents => Icon::User,
 			Self::Appearance => Icon::Sun,
 			Self::Terminal => Icon::Terminal,
 			Self::Databases => Icon::Database,
@@ -206,6 +215,7 @@ impl kit::Page for Page {
 	fn headline(self) -> &'static str {
 		match self {
 			Self::General => "Shell, tabs and selection",
+			Self::Agents => "Coding agents",
 			Self::Appearance => "Themes and interface style",
 			Self::Terminal => "The terminal itself",
 			Self::Databases => "SQLite databases",
@@ -226,6 +236,10 @@ impl kit::Page for Page {
 	fn lead(self) -> &'static str {
 		match self {
 			Self::General => "What new blocks run, where new tabs start, and what a selection does.",
+			Self::Agents => {
+				"What agent blocks run and where they open, and the ACP agents Tern opens in its own \
+				 chat."
+			},
 			Self::Appearance => {
 				"Hover a theme to try it on the whole window; click to keep it. Layout, material and \
 				 density change the chrome around the terminals."
@@ -288,8 +302,8 @@ type GitShape = ();
 /// id and connection, whether the daemon is attached, the appearance
 /// whose theme the gallery chooses, and, while the Git page is built, its
 /// repository and profiles (other pages stay put as focus moves between
-/// checkouts).
-type Shape = (Vec<(u8, String)>, bool, bool, GitShape, (u64, u64), u64);
+/// checkouts), and the agents found and their installs.
+type Shape = (Vec<(u8, String)>, bool, bool, GitShape, (u64, u64), u64, u64);
 
 /// The mounted preferences.
 #[derive(Default)]
@@ -356,6 +370,7 @@ fn discrete(settings: &Settings) -> Settings {
 		notebook: notebooks::discrete(&settings.notebook),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		carly: carly::discrete(&settings.carly),
+		agents: agents::discrete(&settings.agents),
 		..settings.clone()
 	}
 }
@@ -451,7 +466,11 @@ impl PrefsApp for Tern {
 		let tasks = super::carly::tasks::digest(self);
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		let tasks = 0;
-		(hosts, attached, self.dark_slot(), git, plugins, tasks)
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		let agents = self.session.agents.rev();
+		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		let agents = 0;
+		(hosts, attached, self.dark_slot(), git, plugins, tasks, agents)
 	}
 
 	fn groups(&self) -> Vec<Group<Page>> {
@@ -467,6 +486,7 @@ impl PrefsApp for Tern {
 		self.prefs.prompt = prompt::Picker::default();
 		match page {
 			Page::General => pages::general(self),
+			Page::Agents => agents::build(self),
 			Page::Appearance => appearance::build(self),
 			Page::Terminal => pages::terminal(self),
 			Page::Databases => databases::build(self),

@@ -26,6 +26,8 @@ authors = ["Stencil Labs, Inc."]
 # leaves that other side, or it compiles a copy nothing else needs.
 [workspace.dependencies]
 # Workspace crates.
+stencil-acp = { path = "crates/acp" }
+stencil-acpchat = { path = "crates/acpchat" }
 stencil-app = { path = "crates/app" }
 stencil-board = { path = "crates/board" }
 stencil-canvas = { path = "crates/canvas" }
@@ -78,6 +80,13 @@ accesskit = "0.25.1"
 accesskit_consumer = "0.39.1"
 accesskit_macos = "0.27.1"
 accesskit_windows = "0.35.1"
+# stencil-acp: the Agent Client Protocol's message types (serde only, no
+# JSON schema); `unstable_session_fork` for `session/fork`, `unstable_session_notices`
+# and `unstable_session_compaction` for the `notice` and `compaction_update` updates,
+# `unstable_plan_operations` for `plan_update` / `plan_removed` and the `plan`
+# capability, `unstable_subagents` for `subagent_update`, `session_message(_chunk)`
+# and the `subagents` capability.
+agent-client-protocol-schema = { version = "=1.10.2", default-features = false, features = ["unstable_session_fork", "unstable_session_notices", "unstable_session_compaction", "unstable_plan_operations", "unstable_subagents"] }
 # stencil-platform (macOS, Linux): `safeStorage` encryption with a key the
 # keychain (Secret Service on Linux) holds.
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }

@@ -63,7 +63,12 @@ pub fn install(config: Config<'_>) {
 		Some(Err(e)) => (None, Some(e)),
 		None => (None, None),
 	};
-	let dependencies = dependency_level(&stderr_filter).max(if log.is_some() {
+	let stderr_level = if config.stderr {
+		dependency_level(&stderr_filter)
+	} else {
+		LevelFilter::OFF
+	};
+	let dependencies = stderr_level.max(if log.is_some() {
 		dependency_level(&log_filter)
 	} else {
 		LevelFilter::OFF
@@ -76,11 +81,13 @@ pub fn install(config: Config<'_>) {
 			.with_thread_names(true)
 			.with_filter(log_filter)
 	});
-	let stderr_layer = fmt::layer()
-		.with_writer(std::io::stderr)
-		.with_ansi(std::io::stderr().is_terminal())
-		.without_time()
-		.with_filter(stderr_filter);
+	let stderr_layer = config.stderr.then(|| {
+		fmt::layer()
+			.with_writer(std::io::stderr)
+			.with_ansi(std::io::stderr().is_terminal())
+			.without_time()
+			.with_filter(stderr_filter)
+	});
 	let subscriber = tracing_subscriber::registry()
 		.with(log_layer)
 		.with(stderr_layer)

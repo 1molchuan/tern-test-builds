@@ -43,6 +43,25 @@ pub const LENSES_ENV: &str = "TERN_LENSES";
 /// shell's Tab widget sends its candidates to Tern.
 pub const COMPLETE_ENV: &str = "TERN_COMPLETE";
 
+/// Pane environment variable naming the `tern` executable ([`crate::exe`])
+/// while [`agents::AgentSettings::auto_acp`] is on.
+///
+/// The shell integration then wraps agent CLIs (`claude`, `codex`, …) to
+/// open as ACP chats through it (`$TERN_ACP acp --typed=claude …`).
+pub const ACP_ENV: &str = "TERN_ACP";
+
+/// A new pane's [`ACP_ENV`] from `agents`: the `tern` executable when typed
+/// agent CLIs open as ACP chats (`tern` when it can't be found), empty
+/// otherwise, so a pane never inherits it.
+pub fn acp_var(agents: &agents::AgentSettings) -> (String, String) {
+	let value = if agents.auto_acp {
+		crate::exe().unwrap_or("tern")
+	} else {
+		""
+	};
+	(String::from(ACP_ENV), String::from(value))
+}
+
 /// A new pane's [`LENSES_ENV`] and [`COMPLETE_ENV`]: `1` when on, empty when
 /// off, so a pane never inherits them from the Tern pane this process (a
 /// window, the daemon) was started in.
@@ -1336,6 +1355,9 @@ pub struct Settings {
 	/// Carly, the assistant: her model, voice and heartbeat (Settings ›
 	/// Carly).
 	pub carly:                   carly::CarlySettings,
+	/// ACP agents: typed agent commands opening as ACP chats and your own
+	/// agents (Settings › Agents).
+	pub agents:                  agents::AgentSettings,
 	/// Keys bound over the defaults, by shortcut (`ctrl+a`): each replaces
 	/// every default binding of its keys (`view::keymap` names the
 	/// actions). Edited in `settings.json` or on the Keyboard page.
@@ -1588,6 +1610,7 @@ impl Default for Settings {
 			sqlite: sqlite::SqliteSettings::default(),
 			notebook: notebook::NotebookSettings::default(),
 			carly: carly::CarlySettings::default(),
+			agents: agents::AgentSettings::default(),
 			keybinds: BTreeMap::new(),
 			keymap: KeymapPreset::default(),
 			keymap_prefix: String::from(DEFAULT_PREFIX),
@@ -1760,6 +1783,7 @@ impl Settings {
 		settings.sqlite.clamp();
 		settings.notebook.clamp();
 		settings.carly.clamp();
+		settings.agents.clamp();
 	}
 
 	/// The JSON `settings.json` keeps: the values off [`Settings::default`]'s.
@@ -1871,6 +1895,7 @@ pub fn flush() {
 	writer::flush();
 }
 
+pub mod agents;
 pub mod carly;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod cloud;
@@ -1955,7 +1980,7 @@ mod tests {
 		let defaults = serde_json::to_value(Settings::default()).expect("json");
 		let mut paths = Vec::new();
 		sections(&defaults, "", &mut paths);
-		for known in ["cursor", "prompt_parts", "files", "sqlite", "sqlite.drop", "carly"] {
+		for known in ["cursor", "prompt_parts", "files", "sqlite", "sqlite.drop", "carly", "agents"] {
 			assert!(paths.iter().any(|path| path == known), "{known} in {paths:?}");
 		}
 		for path in paths {
@@ -1967,6 +1992,37 @@ mod tests {
 				serde_json::from_value(tree).unwrap_or_else(|error| panic!("{path}: {error}"));
 			assert_eq!(loaded, Settings::default(), "{path}");
 		}
+	}
+
+	#[test]
+	fn load_drops_invalid_built_in_blank_and_duplicate_custom_agents() {
+		let dir = std::env::temp_dir().join(format!("tern-settings-agents-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).expect("dir");
+		let agent =
+			|id: &str, command: &str| serde_json::json!({"id": id, "name": id, "command": command});
+		let custom = [
+			(agent("mine", "my-agent"), true),
+			(agent("Mine", "x"), false),
+			(agent("-mine", "x"), false),
+			(agent(&"a".repeat(65), "x"), false),
+			(agent("claude", "x"), false),
+			(agent("blank", "  "), false),
+			(agent("mine", "other"), false),
+		];
+		let json = serde_json::json!({
+			"agents": {"custom": custom.iter().map(|(agent, _)| agent.clone()).collect::<Vec<_>>()}
+		});
+		std::fs::write(dir.join("settings.json"), json.to_string()).expect("write");
+		let loaded = Settings::load_from(&dir);
+		let _ = std::fs::remove_dir_all(&dir);
+		let kept: Vec<_> = loaded
+			.agents
+			.custom
+			.iter()
+			.map(|agent| (agent.id.as_str(), agent.command.as_str()))
+			.collect();
+		assert_eq!(kept, [("mine", "my-agent")]);
+		assert_eq!(custom.iter().filter(|(_, keep)| *keep).count(), kept.len());
 	}
 
 	#[test]

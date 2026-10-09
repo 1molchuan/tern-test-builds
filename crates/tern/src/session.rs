@@ -358,7 +358,8 @@ impl Pane {
 	/// prompt by the user or Carly. They are known by their surface `hello` or
 	/// the running command line, never by a title that may outlive it. Agents
 	/// wear the Agent chip, and Carly prompts them through `cx.agents` (both
-	/// speak omp's chat vocabulary and the TSP `send` feature).
+	/// speak omp's chat vocabulary and the TSP `send` feature), as is any
+	/// program speaking omp's chat vocabulary.
 	pub fn is_agent(&self) -> bool {
 		if !self.body.is_program() || self.plugin.is_some() {
 			return false;
@@ -372,10 +373,22 @@ impl Pane {
 			.and_then(|t| t.screen().surfaces().app())
 			.is_some_and(|app| program::Program::named(&app.to_lowercase()).is_chat_agent());
 		hello
+			|| self.chat_surface()
 			|| self
 				.running
 				.as_ref()
 				.is_some_and(|r| program::Program::of_line(&r.line).is_chat_agent())
+	}
+
+	/// Whether its live surface is an omp-vocabulary chat (role
+	/// `omp.session`).
+	fn chat_surface(&self) -> bool {
+		self.term.as_ref().is_some_and(|t| {
+			t.screen()
+				.surfaces()
+				.live()
+				.is_some_and(|s| s.role() == Some("omp.session"))
+		})
 	}
 
 	/// Carly typed a prompt into it and submitted it (`send_input`,
@@ -404,7 +417,7 @@ impl Pane {
 			return false;
 		}
 		let program = Program::of(self);
-		if self.reports || program == Program::Omp {
+		if self.reports || program == Program::Omp || self.chat_surface() {
 			return self.working();
 		}
 		self.running.is_some() || self.command.is_some() || program != Program::Shell
@@ -916,6 +929,9 @@ pub struct Session {
 	/// ([`git`]).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub repos:             stencil_git::repos::Repos,
+	/// The ACP agents this machine can open chats with ([`crate::agents`]).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub agents:            crate::agents::Agents,
 	/// Bumped when Tern itself may have made or removed a checkout (a
 	/// local command finished, a clone or init completed), so answers
 	/// cached per directory ([`crate::view::git::focused_root`]) are dropped.
@@ -1057,6 +1073,8 @@ impl Session {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			repos,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			agents: crate::agents::Agents::default(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			checkout_epoch: 0,
 			#[cfg(not(target_arch = "wasm32"))]
 			opens: None,
@@ -1123,6 +1141,12 @@ impl Session {
 			self.repos.waker().set(move || wake());
 		}
 		self.themes.watch(wake.clone());
+		// Headless sessions list no agents, so their output does not depend
+		// on this machine.
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if !self.ephemeral {
+			self.agents.start(wake.clone(), &self.settings.agents);
+		}
 		self.wake = Some(wake);
 		#[cfg(not(target_arch = "wasm32"))]
 		if let Some(restore) = self.restore.take()
@@ -1534,6 +1558,7 @@ impl Session {
 			self.settings.command_lenses,
 			self.settings.native_completion,
 		));
+		env.push(crate::settings::acp_var(&self.settings.agents));
 		let native = self.settings.prompt();
 		// A native prompt's bar is computed here, in the style shown now:
 		// its shell reports what the engine's segments read and follows
@@ -1546,7 +1571,8 @@ impl Session {
 		self.filter_spawn_here(&mut program, &mut args, &mut cwd, &mut env);
 		let lenses = self.lenses_here(id);
 		let (program, cwd) = (program.as_str(), cwd.as_path());
-		let args: Vec<&str> = args.iter().map(String::as_str).collect();
+		let run = crate::daemon::own_acp(program, &args);
+		let args: Vec<&str> = run.as_ref().unwrap_or(&args).iter().map(String::as_str).collect();
 		let base_env = stencil_login::env::pane(program, &args);
 		// Tern's omp, once installed, is the `omp` every pane runs.
 		#[cfg(not(target_os = "ios"))]
@@ -1877,6 +1903,12 @@ impl Session {
 		placement: Option<AgentPlacement>,
 	) -> u64 {
 		self.open_block(cwd, Some(command), placement.unwrap_or(self.settings.agent_placement))
+	}
+
+	/// Opens an agent block running `command` (`tern acp <id>`) in the
+	/// focused pane's directory, where agent blocks go.
+	pub fn new_agent_block(&mut self, command: String) -> u64 {
+		self.open_block(self.start_dir(), Some(command), self.settings.agent_placement)
 	}
 
 	/// Opens a program using the same placement as New agent block.
@@ -3144,6 +3176,8 @@ impl Session {
 		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.repos.configure(&self.settings.git);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		self.agents.configure(&self.settings.agents);
 		self.apply_scrollback();
 		self.apply_prompt_config();
 		self.touch();
@@ -3189,6 +3223,8 @@ impl Session {
 		self.touch();
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.repos.configure(&self.settings.git);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		self.agents.configure(&self.settings.agents);
 		self.apply_scrollback();
 		self.apply_prompt_config();
 		if self.ephemeral {
@@ -3562,6 +3598,10 @@ impl Session {
 			changed |= self.poll_repos();
 		}
 		changed |= self.themes.poll();
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		{
+			changed |= self.agents.poll();
+		}
 		if changed {
 			self.touch();
 			Polled::State

@@ -218,6 +218,9 @@ enum Action {
 	PluginCommand(usize),
 	/// Open a block of plugin type `n` of [`Palette::plugin_blocks`].
 	PluginBlock(usize),
+	/// Open a chat with agent `n` of [`Palette::agent_blocks`].
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	AgentBlock(usize),
 }
 
 /// One candidate row.
@@ -287,6 +290,10 @@ pub struct Palette {
 	/// The plugin block types (`plugin.block`) the listed "New … block"
 	/// rows open (set while the rows are listed, which only reads the app).
 	plugin_blocks:  std::cell::RefCell<Vec<String>>,
+	/// The agent ids the listed "New … block" agent rows open (set while
+	/// the rows are listed).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	agent_blocks:   std::cell::RefCell<Vec<String>>,
 }
 
 /// A file row's target: file, line, column.
@@ -799,6 +806,8 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 		});
 	}
 	out.extend(block_items(app));
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	out.extend(agent_items(app));
 	for command in Command::ALL.into_iter().filter(|c| c.available(app)) {
 		let sub = match command {
 			Command::Theme => s
@@ -943,6 +952,28 @@ fn block_items(app: &Tern) -> Vec<Item> {
 		}
 	}
 	app.palette.plugin_blocks.replace(kinds);
+	out
+}
+
+/// "New <name> block" for every ACP agent that can start now, remembered
+/// for the choice.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn agent_items(app: &Tern) -> Vec<Item> {
+	let mut ids = Vec::new();
+	let mut out = Vec::new();
+	for agent in app.session.agents.list().iter().filter(|a| a.available) {
+		out.push(Item {
+			action: Action::AgentBlock(ids.len()),
+			group:  "Agents".into(),
+			icon:   crate::program::Program::named(&agent.id).icon(),
+			label:  format!("New {} block", agent.name),
+			sub:    agent.version.clone().unwrap_or_default(),
+			keys:   Vec::new(),
+			danger: false,
+		});
+		ids.push(agent.id.clone());
+	}
+	app.palette.agent_blocks.replace(ids);
 	out
 }
 
@@ -1302,6 +1333,14 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 			if let Some(row) = app.palette.plugin_rows.get(n) {
 				let action = row.action.clone();
 				crate::plugins::run_action(app, &action);
+			}
+		},
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Action::AgentBlock(n) => {
+			let id = app.palette.agent_blocks.borrow().get(n).cloned();
+			if let Some(id) = id {
+				app.session.new_agent_block(format!("tern acp {id}"));
+				app.render();
 			}
 		},
 		Action::PluginBlock(n) => {

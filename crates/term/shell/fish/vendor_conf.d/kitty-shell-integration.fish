@@ -219,6 +219,15 @@ end
 
 set --global __ksi_ssh_script (status dirname)/../../ssh/ssh.sh
 
+function __ksi_acp --description "Runs an ACP agent CLI as an ACP chat through tern acp"
+	set --local cli $argv[1]
+	if command -q $TERN_ACP
+		command $TERN_ACP acp --typed=$cli $argv[2..-1]
+	else
+		command $cli $argv[2..-1]
+	end
+end
+
 function __ksi_setup --on-event fish_prompt --description "Turns the integration on after the user's configuration has run"
 	functions --erase __ksi_setup
 	set --global __ksi_marks_on 1
@@ -263,6 +272,13 @@ function __ksi_setup --on-event fish_prompt --description "Turns the integration
 			else
 				command ssh $argv
 			end
+		end
+	end
+	# With `TERN_ACP` set (Tern's executable), ACP agent CLIs open as ACP
+	# chats, unless the user defines their own.
+	if test -n "$TERN_ACP"
+		for cli in claude codex copilot
+			functions -q $cli; or eval "function $cli --wraps $cli; __ksi_acp $cli \$argv; end"
 		end
 	end
 end

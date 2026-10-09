@@ -22,6 +22,7 @@
 //! connects to it (`view::kickoff` shows it);
 //! `omp` installs omp, keeps it updated and puts it on `PATH` once the user
 //! asks (`view::omp` shows it);
+//! `acp` is `tern acp`, the native chat with an ACP agent in a pane;
 //! `firstrun` moves a downloaded macOS bundle to Applications
 //! (`view::relocate` asks) and integrates a Linux tarball with the desktop;
 //! `crashlog` writes a Windows panic where the user can find it;
@@ -38,6 +39,10 @@
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod account;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod acp;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod agents;
 #[cfg(not(target_arch = "wasm32"))]
 mod bounded;
 pub mod browse;
@@ -101,4 +106,19 @@ pub const VERSION: &str = match option_env!("TERN_VERSION") {
 /// windows its own ([`daemon::wire::Reply::Welcome`]).
 pub fn commit() -> Option<&'static str> {
 	option_env!("TERN_BUILD_COMMIT").filter(|c| !c.is_empty())
+}
+
+/// This executable's path; `None` when the system can't say or it isn't
+/// UTF-8.
+///
+/// The `tern acp` chats Tern starts in panes run it, so they need no `tern`
+/// on the pane's `PATH` (a local or development build puts none there) and
+/// are this build.
+pub fn exe() -> Option<&'static str> {
+	static EXE: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
+		std::env::current_exe()
+			.ok()
+			.and_then(|exe| exe.into_os_string().into_string().ok())
+	});
+	EXE.as_deref()
 }

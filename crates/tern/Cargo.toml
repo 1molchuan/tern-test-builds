@@ -108,6 +108,8 @@ stencil-git.workspace = true
 # Carly, the assistant: her omp agent, memory and heartbeat (she runs the
 # `omp` executable).
 stencil-carly.workspace = true
+stencil-acp.workspace = true
+stencil-acpchat.workspace = true
 # Notebook blocks: the nbformat model and the Python kernel (it runs a
 # `python` executable).
 stencil-notebook.workspace = true

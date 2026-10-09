@@ -518,7 +518,8 @@ mark.sf-mark {
 	width: 12px;
 	height: 12px;
 }
-.sf-card:not(.collapsible) > .sf-card-head > .sf-chev {
+.sf-card:not(.collapsible) > .sf-card-head > .sf-chev,
+.sf-section:not(.collapsible) > .sf-section-head > .sf-chev {
 	display: none;
 }
 .sf-card.collapsed > .sf-card-head .sf-chev,
@@ -683,7 +684,8 @@ mark.sf-mark {
 	box-shadow: inset 1px 0 0 var(--l2);
 	margin-left: 7px;
 }
-.sf-section.collapsed > .sf-section-body {
+.sf-section.collapsed > .sf-section-body,
+.sf-section-body:empty {
 	display: none;
 }
 

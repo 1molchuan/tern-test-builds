@@ -69,7 +69,7 @@ use super::{
 	identity::{IDENTITY_ENV, Identity, PANE_ENV, PANE_SOCKET_ENV, WINDOW_KEY_ENV},
 	json, process,
 	relay::Relay,
-	state::{self, Reopen, Store},
+	state::{self, Handle, Reopen, Store},
 	tmux,
 	transport::{self, Claim, Listener},
 	wire::{
@@ -340,14 +340,15 @@ struct Pane {
 	wrote_at:  Instant,
 	/// The window key whose windows show it.
 	window:    String,
-	/// The session file of the omp it runs, as that omp reported it
-	/// ([`state::OMP_SESSION_VAR`]): its program, or the command its shell
-	/// runs. Forgotten as its shell starts or finishes a command, so a
-	/// restore resumes an omp only while it ran.
-	omp:       Option<String>,
-	/// What its shell is typed at its first prompt to open an omp session
-	/// ([`state::typed_reopen`]): a restored shell's, the omp it ran, or a
-	/// fork's, the omp it forks; `None` once typed, or once the shell ran a
+	/// The session of the chat it runs, as that chat reported it: an omp's
+	/// session file ([`state::OMP_SESSION_VAR`]) or a `tern acp` chat's
+	/// `<agent>:<session>` ([`state::ACP_SESSION_VAR`]); its program, or the
+	/// command its shell runs. Forgotten as its shell starts or finishes a
+	/// command, so a restore resumes a chat only while it ran.
+	handle:    Option<Handle>,
+	/// What its shell is typed at its first prompt to open a chat session
+	/// ([`state::typed_reopen`]): a restored shell's, the chat it ran, or a
+	/// fork's, the chat it forks; `None` once typed, or once the shell ran a
 	/// command first.
 	typed:     Option<String>,
 	/// The plugin block it runs in place of a program, with the state the
@@ -1425,7 +1426,14 @@ impl Daemon {
 					pane,
 					program: p.program.clone(),
 					args: p.args.clone(),
-					omp_session_file: p.omp.clone(),
+					omp_session_file: match &p.handle {
+						Some(Handle::Omp(file)) => Some(file.clone()),
+						_ => None,
+					},
+					acp_session: match &p.handle {
+						Some(Handle::Acp(session)) => Some(session.clone()),
+						_ => None,
+					},
 					cwd: p.dir().to_string_lossy().into_owned(),
 					width: p.pixels.0,
 					height: p.pixels.1,
@@ -1453,9 +1461,9 @@ impl Daemon {
 	/// Takes over what a crashed daemon saved: its structure for the next
 	/// window, and each pane afresh in its last directory at its last size,
 	/// under its saved screen and scrollback (its surfaces closed, read-only
-	/// there): an agent pane whose omp session file is known resuming it
+	/// there): an agent pane whose chat session is known resuming it
 	/// ([`state::relaunch`]), any other its program as a login shell (with
-	/// its native prompt style), which resumes the omp it was running once
+	/// its native prompt style), which resumes the chat it was running once
 	/// its prompt shows ([`state::typed_resume`]). A plugin block starts
 	/// again from the state it saved last, on a blank screen. The structure
 	/// marks the login shells restored so windows drop the agent commands
@@ -1490,14 +1498,18 @@ impl Daemon {
 			}
 			let seed =
 				state::seed(&pane, profile::config(self.theme, self.scrollback, self.mirror_lenses()));
-			let file = pane.omp_session_file.as_deref();
-			let relaunch = state::relaunch(&pane.program, &pane.args, file, Reopen::Resume);
+			let handle = pane
+				.acp_session
+				.map(Handle::Acp)
+				.or_else(|| pane.omp_session_file.map(Handle::Omp));
+			let handle = handle.as_ref();
+			let relaunch = state::relaunch(&pane.program, &pane.args, handle, Reopen::Resume);
 			let relaunched = relaunch.is_some();
 			let args = relaunch.unwrap_or_else(|| profile::login_args(&pane.program));
 			let typed = seed
 				.as_ref()
 				.is_some_and(|s| s.running)
-				.then(|| state::typed_reopen(&pane.program, &pane.args, file, Reopen::Resume))
+				.then(|| state::typed_reopen(&pane.program, &pane.args, handle, Reopen::Resume))
 				.flatten();
 			let spawn = Spawn {
 				pane: pane.pane,
@@ -2872,6 +2884,9 @@ impl Daemon {
 			profile::blob_dir_var(),
 		];
 		env.extend(crate::settings::pane_vars(self.surfaces.lenses, self.surfaces.complete));
+		// Read as the pane starts: the window saves the switch, the daemon
+		// isn't told.
+		env.push(crate::settings::acp_var(&Settings::load().agents));
 		// A native prompt's shell reports the variables the engine's segments
 		// read and follows its control file.
 		if spawn.prompt.is_some() {
@@ -2879,7 +2894,9 @@ impl Daemon {
 			env.extend(self.prompts.prepare(spawn.pane, &shown));
 		}
 		self.filter_spawn(&mut program, &mut args, &mut cwd, &mut env);
-		let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+		// The pane keeps `args` as written: a restore reads them back.
+		let run = state::own_acp(&program, &args);
+		let argv: Vec<&str> = run.as_ref().unwrap_or(&args).iter().map(String::as_str).collect();
 		let base_env = stencil_login::env::pane(&program, &argv);
 		// Tern's omp, once installed, is the `omp` every pane runs.
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -2932,7 +2949,7 @@ impl Daemon {
 			prompt: spawn.prompt,
 			wrote_at: Instant::now(),
 			window,
-			omp: None,
+			handle: None,
 			typed: None,
 			plugin: None,
 			inbox: None,
@@ -3187,13 +3204,21 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 	for event in term.events() {
 		match event {
 			Term::UserVar { name, value } if name == state::OMP_SESSION_VAR => {
-				pane.omp = value
-					.as_deref()
-					.and_then(state::session_file)
-					.map(str::to_owned);
+				match value.as_deref().and_then(state::session_file) {
+					Some(file) => pane.handle = Some(Handle::Omp(file.to_owned())),
+					None if matches!(pane.handle, Some(Handle::Omp(_))) => pane.handle = None,
+					None => {},
+				}
+			},
+			Term::UserVar { name, value } if name == state::ACP_SESSION_VAR => {
+				match value.as_deref().and_then(state::acp_session) {
+					Some(session) => pane.handle = Some(Handle::Acp(session.to_owned())),
+					None if matches!(pane.handle, Some(Handle::Acp(_))) => pane.handle = None,
+					None => {},
+				}
 			},
 			Term::CommandStarted { cmdline } => {
-				pane.omp = None;
+				pane.handle = None;
 				pane.typed = None;
 				let cwd = term
 					.screen()
@@ -3203,7 +3228,7 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 				pane.running = Some((cmdline, Instant::now()));
 			},
 			Term::CommandFinished { exit_status } => {
-				pane.omp = None;
+				pane.handle = None;
 				if let Some((line, began)) = pane.running.take() {
 					let took_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
 					hooks.push(Hook::Finished { line, status: exit_status, took_ms });

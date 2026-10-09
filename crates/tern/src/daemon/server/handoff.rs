@@ -31,7 +31,7 @@ use stencil_term::{Lenses, Screen, Terminal};
 use super::{Daemon, Note, Pane};
 use crate::{
 	daemon::{
-		state,
+		state::{self, Handle},
 		wire::{Handoff, HandoffPane, PaneState},
 	},
 	profile,
@@ -205,7 +205,10 @@ impl Daemon {
 				prompt: saved.prompt,
 				wrote_at: Instant::now(),
 				window: pane.window,
-				omp: saved.omp_session_file,
+				handle: saved
+					.acp_session
+					.map(Handle::Acp)
+					.or_else(|| saved.omp_session_file.map(Handle::Omp)),
 				typed: None,
 				plugin: None,
 				inbox: None,

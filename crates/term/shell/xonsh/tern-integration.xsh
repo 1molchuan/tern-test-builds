@@ -34,6 +34,7 @@
 def _ksi_setup(rc_file, ctx):
 	import os
 	import re
+	import shutil
 	import socket
 	import sys
 	import urllib.parse
@@ -262,6 +263,14 @@ def _ksi_setup(rc_file, ctx):
 	ssh_script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(rc_file))), "ssh", "ssh.sh")
 	if "no-ssh" not in flags and os.sep == "/" and "ssh" not in XSH.aliases:
 		XSH.aliases["ssh"] = ["sh", ssh_script]
+
+	# With `TERN_ACP` set (Tern's executable), ACP agent CLIs open as ACP chats
+	# through `tern acp`.
+	tern = str(env.get("TERN_ACP", ""))
+	if tern and shutil.which(tern):
+		for cli in ("claude", "codex", "copilot"):
+			if cli not in XSH.aliases:
+				XSH.aliases[cli] = [tern, "acp", f"--typed={cli}"]
 
 
 _ksi_setup(__file__, globals())

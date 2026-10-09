@@ -235,6 +235,7 @@ fn name(pane: &Pane) -> String {
 	match Program::of(pane) {
 		Program::Hermes => "Hermes",
 		Program::Omp => "omp",
+		program @ (Program::Claude | Program::Codex) => program.label(),
 		_ => "Your agent",
 	}
 	.to_owned()

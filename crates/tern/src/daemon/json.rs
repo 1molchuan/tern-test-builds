@@ -13,10 +13,12 @@
 //!
 //! - `{"id":N,"browser":OP}` (`OP` a browser op, `{"op":…}`), answered by
 //!   `{"id":N,"browser":ANSWER}`.
-//! - `{"id":N,"fork":{"block":B,"dir":"right"|"down"}}` ([`Fork`]): the omp in
-//!   block `B` forks its session into a new block beside it, which the windows
-//!   focus; answered by `{"id":N,"fork":{"ok":{"block":NEW}}}` or an error of a
-//!   [`ForkError`] kind.
+//! - `{"id":N,"fork":{"block":B,"dir":"right"|"down","handoff":TOKEN}}`
+//!   ([`Fork`]): the chat in block `B` forks its session into a new block
+//!   beside it, which the windows focus (an ACP chat's new one started with
+//!   `--handoff TOKEN` when the op names one); answered by
+//!   `{"id":N,"fork":{"ok":{"block":NEW}}}` or an error of a [`ForkError`]
+//!   kind.
 //!
 //! Members and message kinds a side does not know are skipped; a frame
 //! that is no such object ends the connection. A JSON script is a
@@ -75,15 +77,20 @@ pub(super) enum Message {
 	},
 }
 
-/// A fork op: block `block`'s omp goes on in a block of its own beside it,
-/// with a fork of its session (`omp --fork`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+/// A fork op: block `block`'s chat goes on in a block of its own beside it,
+/// with a fork of its session (`omp --fork`, `tern acp --fork`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(super) struct Fork {
-	/// The block whose omp forks (the `TERN_PANE` it runs in).
-	pub(super) block: u64,
+	/// The block whose chat forks (the `TERN_PANE` it runs in).
+	pub(super) block:   u64,
 	/// Where the new block goes.
 	#[serde(default)]
-	pub(super) dir:   Beside,
+	pub(super) dir:     Beside,
+	/// The handoff an ACP chat's fork left for the chat it opens
+	/// ([`super::state::handoff_token`]), which that chat gets as
+	/// `--handoff TOKEN`.
+	#[serde(default)]
+	pub(super) handoff: Option<String>,
 }
 
 /// Where a fork op's new block goes, beside the block it forks.
@@ -115,10 +122,10 @@ pub(super) enum ForkError {
 	/// `not_found`: no such block, or no structure holds it in a tab.
 	NotFound(u64),
 	/// `not_agent`: the block runs no omp that reported a session file
-	/// still on disk.
+	/// still on disk, nor an ACP chat that reported its session.
 	NotAgent(u64),
 	/// `unsupported`: the block floats as a picture in picture, or its shell
-	/// is one Tern cannot hand the session file to.
+	/// is one Tern cannot hand the session to.
 	Unsupported(&'static str),
 	/// `failed`: the new block's program could not start.
 	Failed(String),
@@ -141,7 +148,7 @@ impl ForkError {
 		match self {
 			Self::Invalid(why) => format!("not a fork op: {why}"),
 			Self::NotFound(block) => format!("no tab holds block {block}"),
-			Self::NotAgent(block) => format!("block {block} runs no omp with a session file"),
+			Self::NotAgent(block) => format!("block {block} runs no chat with a session"),
 			Self::Unsupported(why) => (*why).to_owned(),
 			Self::Failed(error) => format!("the fork could not start: {error}"),
 		}
@@ -259,7 +266,9 @@ mod tests {
 		let right = fork(br#"{"id":4,"fork":{"block":3,"from":"omp"}}"#).expect("parses");
 		assert_eq!((right.block, right.dir.axis()), (3, Axis::Row));
 		let down = fork(br#"{"id":4,"fork":{"block":3,"dir":"down"}}"#).expect("parses");
-		assert_eq!(down.dir.axis(), Axis::Column);
+		assert_eq!((down.dir.axis(), down.handoff), (Axis::Column, None));
+		let handed = fork(br#"{"id":4,"fork":{"block":3,"handoff":"12-3-0"}}"#).expect("parses");
+		assert_eq!(handed.handoff.as_deref(), Some("12-3-0"));
 		// A bad op still has an id to answer under.
 		for bad in [
 			&br#"{"id":4,"fork":{"block":3,"dir":"left"}}"#[..],

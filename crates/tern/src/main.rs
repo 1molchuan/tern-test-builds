@@ -29,6 +29,10 @@
 //! - `tern --version` (`-V`) prints this build's version and commit
 //!   (`stencil_tern::view::update::this_build`).
 //! - `tern whoami [--json]` prints the identity chain of the pane it runs in.
+//! - `tern acp AGENT [--resume|--fork SESSION|--continue|--sessions] [--model
+//!   M] [--mode M] [--prompt TEXT]` opens an ACP agent's (Claude Code, Codex,
+//!   Gemini, …) native chat in the pane it runs in; integrated shells run a
+//!   typed agent CLI as `tern acp --typed=CLI ARGS…` (`stencil_tern::acp`).
 //! - `tern ssh [SSH ARGUMENTS…]` is ssh as integrated shells' `ssh` runs it,
 //!   carrying Tern's terminfo entry to the host (`stencil_tern::ssh`), for
 //!   scripts and other places without that function (Unix).
@@ -147,6 +151,8 @@ fn main() -> ExitCode {
 		Some("ssh") => stencil_tern::ssh::main(),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Some("kickoff") => stencil_tern::kickoff::main(),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Some("acp") => stencil_tern::acp::main(),
 		#[cfg(not(target_arch = "wasm32"))]
 		Some(command) if stencil_tern::daemon::cli::handles(command) => stencil_tern::daemon::cli::main(),
 		_ => {
@@ -176,7 +182,8 @@ fn main() -> ExitCode {
 /// The daemon logs to `tern-daemon.log`, `tern remote serve` and
 /// `tern web serve` to `tern-remote.log` and `tern-web.log` (their
 /// operator's lines, which they print themselves, included), the PAM helper
-/// `tern remote login` to `tern-login.log`; the other remote tools and the
+/// `tern remote login` to `tern-login.log`, `tern acp` (whose chat owns the
+/// terminal) to `tern-acp.log` alone; the other remote tools and the
 /// scripting commands to standard error only. The window and the runtime's
 /// commands start theirs in `stencil_window::cli::run`.
 #[cfg(not(target_arch = "wasm32"))]
@@ -192,6 +199,8 @@ fn trace(command: Option<&str>) {
 		},
 		Some("web") => init(Config::new("Tern", "tern-web")),
 		Some("kickoff" | "ssh") => init(Config::new("Tern", "tern").without_file()),
+		// The chat owns the terminal: its diagnostics go to the file only.
+		Some("acp") => init(Config::new("Tern", "tern-acp").without_stderr()),
 		Some(command) if command == "whoami" || stencil_tern::daemon::cli::handles(command) => {
 			init(Config::new("Tern", "tern").without_file());
 		},
@@ -249,6 +258,7 @@ fn is_command_line(command: &str) -> bool {
 			| "web"
 			| "whoami"
 			| "kickoff"
+			| "acp"
 			| "shot"
 			| "serve"
 			| "ctl"

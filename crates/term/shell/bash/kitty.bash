@@ -548,6 +548,26 @@ if (( _ksi_ssh )) && ! builtin declare -F ssh > /dev/null; then
 fi
 builtin unset _ksi_ssh
 
+# With `TERN_ACP` set (Tern's executable), ACP agent CLIs open as ACP chats
+# through `tern acp`, unless the startup files defined a function or alias of
+# that name.
+if [[ -n ${TERN_ACP-} ]]; then
+	_ksi_acp() {
+		builtin local cli=$1
+		builtin shift
+		if builtin type -P "$TERN_ACP" > /dev/null; then
+			builtin command "$TERN_ACP" acp "--typed=$cli" "$@"
+		else
+			builtin command "$cli" "$@"
+		fi
+	}
+	for _ksi_cli in claude codex copilot; do
+		builtin declare -F "$_ksi_cli" > /dev/null || builtin alias "$_ksi_cli" > /dev/null 2>&1 ||
+			builtin eval "$_ksi_cli() { _ksi_acp $_ksi_cli \"\$@\"; }"
+	done
+	builtin unset _ksi_cli
+fi
+
 # Tab opens Tern's native completion list: see tern-complete.bash, next to this file.
 [[ ${TERN_COMPLETE-} != 1 || ! -r ${BASH_SOURCE[0]%/*}/tern-complete.bash ]] ||
 	builtin source "${BASH_SOURCE[0]%/*}/tern-complete.bash"

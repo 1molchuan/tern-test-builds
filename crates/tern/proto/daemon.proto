@@ -1006,6 +1006,9 @@ message PaneState {
   bytes history = 15;
   // The plugin block type it runs instead of a program, with its state.
   PluginLaunch plugin = 16;
+  // The `<agent>:<session>` the `tern acp` chat it runs reported, which a
+  // restart resumes with `tern acp`.
+  optional string acp_session = 17;
 }
 
 // What the daemon keeps on disk so that a daemon started after it crashed

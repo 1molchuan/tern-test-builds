@@ -1,0 +1,1084 @@
+//! Picker sheets over ACP data (← Hermes `models.tsx` / `sessions.tsx`):
+//! a select config option's values (models, thought levels), the session
+//! modes, every config option (`/config`), stored sessions, and agents.
+//! Typing searches; ↑/↓ move; Enter picks; Esc closes. A scoped sessions
+//! picker flips between the chat's folder and every folder on Tab.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value, json};
+use stencil_acp::{acp, ext::legacy};
+use tern_sdk::{Key, Node, ui};
+
+use crate::{
+	Launch, Target,
+	msg::Msg,
+	overlay::{Action, Effect, Feed, Overlay, Scope, Step},
+	search,
+};
+
+/// The key of the sessions picker (fed pages of `session/list`).
+pub const SESSIONS: &str = "sessions";
+
+/// What picking a row does.
+#[derive(Clone, Debug)]
+enum Pick {
+	/// Sets select option `.0` to value `.1`.
+	Value(acp::SessionConfigId, acp::SessionConfigValueId),
+	/// Flips boolean option `.0` (now `.1`).
+	Flip(acp::SessionConfigId, bool),
+	/// Opens the values of a select option.
+	Values(Box<acp::SessionConfigOption>),
+	/// Switches to a mode.
+	Mode(acp::SessionModeId),
+	/// Picks a model through the legacy `session/set_model`.
+	LegacyModel(String),
+	/// Opens a stored session in its folder, with its additional roots.
+	Session {
+		/// The session.
+		id:       acp::SessionId,
+		/// Its folder, when the agent reported one.
+		cwd:      Option<PathBuf>,
+		/// Its additional workspace roots.
+		add_dirs: Vec<PathBuf>,
+	},
+	/// Leaves for another agent.
+	Agent(Target),
+	/// The row that's already current: closes.
+	Nothing,
+}
+
+/// One row.
+struct Row {
+	/// The picker item id.
+	id:     String,
+	/// Its label.
+	label:  String,
+	/// A second line or column.
+	detail: Option<String>,
+	/// The group it's listed under.
+	group:  Option<String>,
+	/// Column facts (`when`).
+	facts:  Map<String, Value>,
+	/// The row's tooltip.
+	title:  Option<String>,
+	/// What picking it does.
+	pick:   Pick,
+}
+
+/// Where the picker's rows come from.
+#[derive(PartialEq, Eq)]
+enum Source {
+	/// Fixed at open.
+	Fixed,
+	/// Pages of `session/list`; `start` when opened by `--sessions`, so Esc
+	/// means a new session.
+	Sessions {
+		/// The next page's cursor.
+		next:    Option<String>,
+		/// A page was asked for.
+		loading: bool,
+		/// Opened at startup.
+		start:   bool,
+	},
+}
+
+/// A picker sheet.
+pub struct Picker {
+	/// The overlay key.
+	key:         String,
+	/// The heading.
+	title:       String,
+	/// The heading's icon.
+	icon:        &'static str,
+	/// What the rows are called.
+	noun:        &'static str,
+	/// The search field's placeholder.
+	placeholder: String,
+	/// `rows` or `cards`.
+	layout:      &'static str,
+	/// The primary action's label.
+	verb:        &'static str,
+	/// The rows.
+	rows:        Vec<Row>,
+	/// The current row's id.
+	current:     Option<String>,
+	/// The search.
+	query:       String,
+	/// The highlighted row's id.
+	selected:    Option<String>,
+	/// Where rows come from.
+	source:      Source,
+	/// A failure to show instead of rows.
+	error:       Option<String>,
+	/// Rows can be deleted; the note follows the confirm's question.
+	delete_note: Option<String>,
+	/// The row whose delete awaits confirmation.
+	confirm:     Option<String>,
+	/// The row whose confirmed delete awaits `Feed::Deleted` or
+	/// `Feed::Failed`: it can't be picked or deleted again meanwhile.
+	deleting:    Option<String>,
+	/// A short notice under the heading (a refused delete).
+	notice:      Option<String>,
+	/// The sessions listed, when Tab flips it (`None`: no scope action).
+	scope:       Option<Scope>,
+	/// The chat's folder: in [`Scope::All`] rows elsewhere show theirs.
+	folder:      Option<PathBuf>,
+}
+
+impl Picker {
+	/// An empty picker.
+	fn new(key: &str, title: impl Into<String>, icon: &'static str, noun: &'static str) -> Self {
+		Self {
+			key: key.to_owned(),
+			title: title.into(),
+			icon,
+			noun,
+			placeholder: format!("Search {noun}…"),
+			layout: "rows",
+			verb: "Switch",
+			rows: Vec::new(),
+			current: None,
+			query: String::new(),
+			selected: None,
+			source: Source::Fixed,
+			error: None,
+			delete_note: None,
+			confirm: None,
+			deleting: None,
+			notice: None,
+			scope: None,
+			folder: None,
+		}
+	}
+
+	/// Lists `scope`'s sessions and offers the other scope on Tab
+	/// ([`Effect::SessionScope`]).
+	pub const fn scoped(mut self, scope: Scope) -> Self {
+		self.scope = Some(scope);
+		self
+	}
+
+	/// The chat's folder `cwd`: rows of other folders show theirs (home
+	/// relative) while every folder is listed.
+	pub fn in_folder(mut self, cwd: impl Into<PathBuf>) -> Self {
+		self.folder = Some(cwd.into());
+		self
+	}
+
+	/// Tab: lists the other scope, starting over from its first page.
+	fn flip_scope(&mut self) -> Step {
+		let Some(scope) = self.scope.map(Scope::other) else {
+			return Step::Stay;
+		};
+		let Source::Sessions { next, loading, .. } = &mut self.source else {
+			return Step::Stay;
+		};
+		*next = None;
+		*loading = true;
+		self.scope = Some(scope);
+		self.rows.clear();
+		self.selected = None;
+		self.error = None;
+		self.confirm = None;
+		self.deleting = None;
+		self.notice = None;
+		Step::Run(Effect::SessionScope(scope))
+	}
+
+	/// Sessions can be deleted (Backspace on an empty query, with a confirm);
+	/// `note` follows "Delete “title”?".
+	pub fn deletable(mut self, note: impl Into<String>) -> Self {
+		self.delete_note = Some(note.into());
+		self
+	}
+
+	/// Backspace on the highlighted row: asks to confirm its delete, or
+	/// refuses the open session.
+	fn ask_delete(&mut self) -> Step {
+		if self.delete_note.is_none() {
+			return Step::Stay;
+		}
+		let Some(id) = self
+			.selected
+			.clone()
+			.filter(|id| self.rows.iter().any(|r| r.id == *id))
+		else {
+			return Step::Stay;
+		};
+		if self.deleting.as_ref() == Some(&id) {
+			return Step::Stay;
+		}
+		if self.current.as_ref() == Some(&id) {
+			self.notice = Some("The open session can't be deleted; start a new one first.".into());
+			return Step::Stay;
+		}
+		self.confirm = Some(id);
+		Step::Stay
+	}
+
+	/// The confirmed delete.
+	fn delete(&mut self) -> Step {
+		let Some(id) = self.confirm.take() else {
+			return Step::Stay;
+		};
+		match self.rows.iter().find(|r| r.id == id).map(|r| &r.pick) {
+			Some(Pick::Session { id: session, .. }) => {
+				let step = Step::Run(Effect::DeleteSession(session.clone()));
+				self.deleting = Some(id);
+				step
+			},
+			_ => Step::Stay,
+		}
+	}
+
+	/// The values of select option `option` (the model picker for a
+	/// `category: model` option).
+	pub fn values(option: &acp::SessionConfigOption) -> Option<Self> {
+		let acp::SessionConfigKind::Select(select) = &option.kind else {
+			return None;
+		};
+		let (key, icon, noun) = match option.category {
+			Some(acp::SessionConfigOptionCategory::Model) => ("models", "cpu", "models"),
+			Some(acp::SessionConfigOptionCategory::Mode) => ("modes", "list", "modes"),
+			_ => ("values", "settings", "values"),
+		};
+		let mut picker = Self::new(key, option.name.clone(), icon, noun);
+		let mut push = |o: &acp::SessionConfigSelectOption, group: Option<&str>| {
+			picker.rows.push(Row {
+				id:     o.value.0.to_string(),
+				label:  o.name.clone(),
+				detail: o.description.clone(),
+				group:  group.map(str::to_owned),
+				facts:  Map::new(),
+				title:  None,
+				pick:   Pick::Value(option.id.clone(), o.value.clone()),
+			});
+		};
+		match &select.options {
+			acp::SessionConfigSelectOptions::Ungrouped(list) => {
+				for o in list {
+					push(o, None);
+				}
+			},
+			acp::SessionConfigSelectOptions::Grouped(groups) => {
+				for g in groups {
+					for o in &g.options {
+						push(o, Some(&g.name));
+					}
+				}
+			},
+			_ => {},
+		}
+		let current = select.current_value.0.to_string();
+		picker.mark_current(current);
+		Some(picker)
+	}
+
+	/// The models of the legacy `models` state (Gemini, Qwen, `OpenCode`,
+	/// Grok's `modelState`), the current one marked; picking another sets
+	/// it through `session/set_model`.
+	pub fn legacy_models(models: &legacy::Models) -> Self {
+		let mut picker = Self::new("models", "Model", "cpu", "models");
+		picker.rows = models
+			.available
+			.iter()
+			.map(|m| Row {
+				id:     m.id.clone(),
+				label:  m.name.clone(),
+				detail: m.description.clone(),
+				group:  None,
+				facts:  Map::new(),
+				title:  None,
+				pick:   if m.id == models.current {
+					Pick::Nothing
+				} else {
+					Pick::LegacyModel(m.id.clone())
+				},
+			})
+			.collect();
+		picker.mark_current(models.current.clone());
+		picker
+	}
+
+	/// The session modes.
+	pub fn modes(modes: &acp::SessionModeState) -> Self {
+		let mut picker = Self::new("modes", "Mode", "list", "modes");
+		picker.rows = modes
+			.available_modes
+			.iter()
+			.map(|m| Row {
+				id:     m.id.0.to_string(),
+				label:  m.name.clone(),
+				detail: m.description.clone(),
+				group:  None,
+				facts:  Map::new(),
+				title:  None,
+				pick:   Pick::Mode(m.id.clone()),
+			})
+			.collect();
+		picker.mark_current(modes.current_mode_id.0.to_string());
+		picker
+	}
+
+	/// Every config option: a boolean flips, a select opens its values.
+	pub fn config(options: &[acp::SessionConfigOption]) -> Self {
+		let mut picker = Self::new("config", "Settings", "settings", "settings");
+		picker.verb = "Change";
+		picker.rows = options
+			.iter()
+			.map(|o| {
+				let (value, pick) = match &o.kind {
+					acp::SessionConfigKind::Select(s) => {
+						(value_name(s).unwrap_or_default(), Pick::Values(Box::new(o.clone())))
+					},
+					acp::SessionConfigKind::Boolean(b) => (
+						if b.current_value { "on" } else { "off" }.to_owned(),
+						Pick::Flip(o.id.clone(), b.current_value),
+					),
+					_ => (String::new(), Pick::Nothing),
+				};
+				let mut facts = Map::new();
+				facts.insert("value".into(), Value::String(value));
+				Row {
+					id: o.id.0.to_string(),
+					label: o.name.clone(),
+					detail: o.description.clone(),
+					group: None,
+					facts,
+					title: None,
+					pick,
+				}
+			})
+			.collect();
+		picker.selected = picker.rows.first().map(|r| r.id.clone());
+		picker
+	}
+
+	/// The stored sessions, filled by [`Feed::Sessions`]; `current` is the
+	/// open one.
+	pub fn sessions(current: Option<&str>) -> Self {
+		let mut picker = Self::new(SESSIONS, "Sessions", "history", "sessions");
+		picker.layout = "cards";
+		picker.verb = "Resume";
+		picker.current = current.map(str::to_owned);
+		picker.source = Source::Sessions { next: None, loading: true, start: false };
+		picker
+	}
+
+	/// The sessions picker the chat opens on (`--sessions`): Esc starts a
+	/// new session.
+	pub fn startup() -> Self {
+		let mut picker = Self::sessions(None);
+		picker.source = Source::Sessions { next: None, loading: true, start: true };
+		picker
+	}
+
+	/// The agents `launch` offers to switch to (omp first when found).
+	pub fn agents(launch: &Launch) -> Self {
+		let current = launch.agent.id.as_str();
+		let mut picker = Self::new("agents", "Agents", "user", "agents");
+		picker.rows = launch
+			.agents
+			.iter()
+			.map(|a| Row {
+				id:     a.id.clone(),
+				label:  a.name.clone(),
+				detail: None,
+				group:  None,
+				facts:  Map::new(),
+				title:  a.version.clone(),
+				pick:   if a.id == current {
+					Pick::Nothing
+				} else {
+					Pick::Agent(Target::Agent(a.id.clone()))
+				},
+			})
+			.collect();
+		if launch.omp {
+			picker.rows.insert(0, Row {
+				id:     "omp".into(),
+				label:  "omp".into(),
+				detail: Some("Oh My Pi's own chat".into()),
+				group:  None,
+				facts:  Map::new(),
+				title:  None,
+				pick:   Pick::Agent(Target::Omp),
+			});
+		}
+		picker.mark_current(current.to_owned());
+		picker
+	}
+
+	/// The action bar: the primary verb, Delete, the scope flip and Close.
+	fn actions(&self) -> Vec<Value> {
+		let mut actions =
+			vec![json!({"id": "use", "keys": ["enter"], "label": self.verb, "primary": true})];
+		if self.delete_note.is_some() {
+			actions.push(json!({"id": "delete", "keys": ["backspace"], "label": "Delete"}));
+		}
+		if let Some(scope) = self.scope {
+			let label = match scope.other() {
+				Scope::All => "All folders",
+				Scope::Here => "This folder",
+			};
+			actions.push(json!({"id": "scope", "keys": ["tab"], "label": label}));
+		}
+		actions.push(json!({"end": true, "id": "close", "keys": ["esc"], "label": "Close"}));
+		actions
+	}
+
+	/// Marks row `id` current and highlights it.
+	fn mark_current(&mut self, id: String) {
+		self.selected = Some(id.clone());
+		self.current = Some(id);
+	}
+
+	/// The ids shown, in order, and the `order` prop (groups and ids).
+	fn shown(&self) -> (Vec<String>, Vec<Value>, Map<String, Value>) {
+		let haystacks = self
+			.rows
+			.iter()
+			.map(|r| (r, format!("{} {}", r.label, r.detail.as_deref().unwrap_or_default())));
+		let ranked = search::rank(haystacks, &self.query, |(_, text): &(&Row, String)| text.as_str());
+		let mut ids = Vec::new();
+		let mut order = Vec::new();
+		let mut hits = Map::new();
+		let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+		for hit in &ranked {
+			let row = hit.item.0;
+			let group = match (&self.source, &row.group) {
+				(Source::Sessions { .. }, _) if !self.query.is_empty() => Some("Matches".to_owned()),
+				(_, group) => group.clone(),
+			};
+			if !hit.positions.is_empty() {
+				let limit = row.label.encode_utf16().count();
+				hits.insert(row.id.clone(), json!(search::hit_runs(&hit.positions, limit)));
+			}
+			if let Some(g) = group {
+				match groups.iter_mut().find(|(name, _)| *name == g) {
+					Some((_, list)) => list.push(row.id.clone()),
+					None => groups.push((g, vec![row.id.clone()])),
+				}
+			} else {
+				ids.push(row.id.clone());
+				order.push(Value::String(row.id.clone()));
+			}
+		}
+		for (group, list) in groups {
+			order.push(json!({"group": group, "label": group, "count": list.len()}));
+			for id in list {
+				order.push(Value::String(id.clone()));
+				ids.push(id);
+			}
+		}
+		(ids, order, hits)
+	}
+
+	/// The highlighted row, kept among the shown ones.
+	fn selection(&self, shown: &[String]) -> Option<String> {
+		self
+			.selected
+			.clone()
+			.filter(|s| shown.contains(s))
+			.or_else(|| shown.first().cloned())
+	}
+
+	/// Picks row `id`.
+	fn pick(&mut self, id: Option<&str>) -> Step {
+		let id = id.filter(|id| self.deleting.as_deref() != Some(*id));
+		let Some(row) = id.and_then(|id| self.rows.iter_mut().find(|r| r.id == id)) else {
+			return Step::Stay;
+		};
+		match row.pick.clone() {
+			Pick::Value(config, value) => Step::Finish(Effect::SetConfig {
+				id:    config,
+				value: acp::SessionConfigOptionValue::value_id(value),
+			}),
+			Pick::Flip(config, on) => {
+				row.pick = Pick::Flip(config.clone(), !on);
+				row.facts
+					.insert("value".into(), Value::String(if on { "off" } else { "on" }.into()));
+				Step::Run(Effect::SetConfig {
+					id:    config,
+					value: acp::SessionConfigOptionValue::boolean(!on),
+				})
+			},
+			Pick::Values(option) => match Self::values(&option) {
+				Some(values) => Step::Run(Effect::Open(Box::new(values))),
+				None => Step::Stay,
+			},
+			Pick::Mode(mode) => Step::Finish(Effect::SetMode(mode)),
+			Pick::LegacyModel(model) => Step::Finish(Effect::SetLegacyModel(model)),
+			Pick::Session { id, .. } if self.current.as_deref() == Some(&*id.0) => Step::Close,
+			Pick::Session { id, cwd, add_dirs } => Step::Finish(Effect::Load { id, cwd, add_dirs }),
+			Pick::Agent(target) => Step::Finish(Effect::Switch(target)),
+			Pick::Nothing => Step::Close,
+		}
+	}
+
+	/// Esc: closes, or at startup starts a new session.
+	const fn dismiss(&self) -> Step {
+		match self.source {
+			Source::Sessions { start: true, .. } => Step::Finish(Effect::NewSession),
+			_ => Step::Close,
+		}
+	}
+
+	/// The next page when the selection reached the last loaded row.
+	fn more(&mut self, shown: &[String]) -> Step {
+		if let Source::Sessions { next: Some(cursor), loading, .. } = &mut self.source
+			&& !*loading
+			&& self.selected.is_some()
+			&& shown.last() == self.selected.as_ref()
+		{
+			*loading = true;
+			return Step::Run(Effect::MoreSessions(cursor.clone()));
+		}
+		Step::Stay
+	}
+}
+
+/// The name of a select option's current value.
+fn value_name(select: &acp::SessionConfigSelect) -> Option<String> {
+	let find = |list: &[acp::SessionConfigSelectOption]| {
+		list
+			.iter()
+			.find(|o| o.value == select.current_value)
+			.map(|o| o.name.clone())
+	};
+	match &select.options {
+		acp::SessionConfigSelectOptions::Ungrouped(list) => find(list),
+		acp::SessionConfigSelectOptions::Grouped(groups) => {
+			groups.iter().find_map(|g| find(&g.options))
+		},
+		_ => None,
+	}
+}
+
+/// The row of a stored session; `folder` is the folder it shows (another
+/// folder's session while every folder is listed).
+fn session_row(info: acp::SessionInfo, folder: Option<String>, now: jiff::Timestamp) -> Row {
+	let at = info
+		.updated_at
+		.as_deref()
+		.and_then(|s| s.parse::<jiff::Timestamp>().ok());
+	let mut facts = Map::new();
+	facts.insert("when".into(), Value::String(at.map_or_default(|at| age(at, now))));
+	let label = info
+		.title
+		.clone()
+		.filter(|t| !t.trim().is_empty())
+		.unwrap_or_else(|| "Untitled session".to_owned());
+	let cwd = (!info.cwd.as_os_str().is_empty()).then_some(info.cwd);
+	Row {
+		id: info.session_id.0.to_string(),
+		label,
+		detail: folder,
+		group: Some(at.map_or("Earlier", |at| day(at, now)).to_owned()),
+		facts,
+		title: at.map(|at| at.strftime("%Y-%m-%d %H:%M").to_string()),
+		pick: Pick::Session { id: info.session_id, cwd, add_dirs: info.additional_directories },
+	}
+}
+
+/// The folder a session row shows: `cwd` home relative (`~/…`), or `None`
+/// when it is the chat's folder `chat` (or unknown). `chat` is
+/// [`canonical`]; `cwd` is compared canonicalized, so paths differing only
+/// by symlinks (`/tmp/x`, `/private/tmp/x`) are the same folder.
+fn folder_label(cwd: &Path, chat: Option<&Path>, home: Option<&Path>) -> Option<String> {
+	if cwd.as_os_str().is_empty() || chat.is_some_and(|chat| *canonical(cwd) == *chat) {
+		return None;
+	}
+	if let Some(rel) = home.and_then(|home| cwd.strip_prefix(home).ok()) {
+		return Some(if rel.as_os_str().is_empty() {
+			"~".to_owned()
+		} else {
+			format!("~/{}", rel.display())
+		});
+	}
+	Some(cwd.display().to_string())
+}
+
+/// `path` with symlinks resolved, or as given when that fails (gone, or not
+/// on this machine).
+fn canonical(path: &Path) -> std::borrow::Cow<'_, Path> {
+	std::fs::canonicalize(path).map_or(std::borrow::Cow::Borrowed(path), std::borrow::Cow::Owned)
+}
+
+/// `25m`, `2h`, `3d`, `1w`, `2mo`, `1y`: how long ago, as omp's session list
+/// writes it.
+fn age(at: jiff::Timestamp, now: jiff::Timestamp) -> String {
+	let minutes = (now.as_second() - at.as_second()).max(0) / 60;
+	if minutes < 60 {
+		return format!("{}m", minutes.max(1));
+	}
+	let hours = (minutes + 30) / 60;
+	if hours < 24 {
+		return format!("{hours}h");
+	}
+	let days = (hours + 12) / 24;
+	match days {
+		0..7 => format!("{days}d"),
+		7..30 => format!("{}w", (days + 3) / 7),
+		30..365 => format!("{}mo", (days + 15) / 30),
+		_ => format!("{}y", (days + 182) / 365),
+	}
+}
+
+/// Today / Yesterday / This week / Earlier, by local calendar day.
+fn day(at: jiff::Timestamp, now: jiff::Timestamp) -> &'static str {
+	let zone = jiff::tz::TimeZone::system();
+	let today = now.to_zoned(zone.clone()).date();
+	let then = at.to_zoned(zone).date();
+	let days = (today - then).get_days();
+	match days {
+		..=0 => "Today",
+		1 => "Yesterday",
+		2..=6 => "This week",
+		_ => "Earlier",
+	}
+}
+
+impl Overlay for Picker {
+	fn key(&self) -> &str {
+		&self.key
+	}
+
+	fn node(&self, _id: &str) -> Node<Msg> {
+		let (shown, order, hits) = self.shown();
+		let selected = self.selection(&shown);
+		let items: Vec<Value> = self
+			.rows
+			.iter()
+			.map(|r| {
+				let mut item = json!({"id": r.id, "label": r.label});
+				if let Some(detail) = &r.detail {
+					item["detail"] = json!(detail);
+				}
+				if !r.facts.is_empty() {
+					item["facts"] = Value::Object(r.facts.clone());
+				}
+				if let Some(title) = &r.title {
+					item["title"] = json!(title);
+				}
+				if self.deleting.as_ref() == Some(&r.id) {
+					item["detail"] = json!("Deleting…");
+					item["badges"] = json!([{"text": "deleting", "tone": "warning"}]);
+					item["disabled"] = json!("Deleting…");
+				}
+				item
+			})
+			.collect();
+		let loading = matches!(self.source, Source::Sessions { loading: true, .. });
+		let state = if self.error.is_some() {
+			"error"
+		} else if loading && self.rows.is_empty() {
+			"loading"
+		} else {
+			"ready"
+		};
+		let columns = if self.source == Source::Fixed {
+			if self.rows.iter().any(|r| r.facts.contains_key("value")) {
+				json!([{"format": "dim", "id": "value"}])
+			} else {
+				json!([])
+			}
+		} else {
+			json!([{"format": "time", "id": "when"}])
+		};
+		let actions = self.actions();
+		let key = self.key.clone();
+		let on = move |action: Action| Msg::Overlay(key.clone(), action);
+		let (select, activate) = (on.clone(), on.clone());
+		let mut picker = ui::picker()
+			.key(self.key.as_str())
+			.prop("title", &self.title)
+			.prop("icon", self.icon)
+			.prop("noun", self.noun)
+			.prop("placeholder", &self.placeholder)
+			.prop("layout", self.layout)
+			.prop("size", "lg")
+			.prop("state", state)
+			.prop("items", items)
+			.prop("order", order)
+			.prop("hits", hits)
+			.prop("columns", columns)
+			.prop("query", &self.query)
+			.prop("current", self.current.iter().collect::<Vec<_>>())
+			.prop("empty", match self.scope {
+				Some(Scope::Here) => format!("No {} in this folder", self.noun),
+				_ => format!("No {}", self.noun),
+			})
+			.prop("total", self.rows.len())
+			.prop("actions", Value::Array(actions))
+			.on_select(move |item| select(Action::Select(item.to_owned())))
+			.on_activate(move |item| activate(Action::Activate(item.to_owned())));
+		for act in ["use", "close", "clear", "retry", "delete", "delete-confirm", "cancel", "scope"] {
+			let on = on.clone();
+			picker = picker.on_action_with(act, move |a| on(Action::Act(a.act.clone())));
+		}
+		if let Some(selected) = selected {
+			picker = picker.prop("selected", selected);
+		}
+		if let Some(error) = &self.error {
+			picker = picker.prop("message", error);
+		}
+		if let Some(notice) = &self.notice {
+			picker = picker.prop("subtitle", notice);
+		}
+		let confirm = self
+			.confirm
+			.as_ref()
+			.and_then(|id| self.rows.iter().find(|r| r.id == *id));
+		picker = picker.prop(
+			"confirm",
+			confirm.map_or(Value::Null, |row| {
+				let note = self.delete_note.as_deref().unwrap_or_default();
+				let text = format!("Delete “{}”? {note}", row.label);
+				json!({
+					"text": text.trim_end(),
+					"act": "delete-confirm",
+					"label": "Delete",
+				})
+			}),
+		);
+		picker.into()
+	}
+
+	fn key_press(&mut self, key: &Key) -> Step {
+		let (shown, ..) = self.shown();
+		self.selected = self.selection(&shown);
+		self.notice = None;
+		if self.confirm.is_some() {
+			if key.is("enter") || key.is("y") {
+				return self.delete();
+			}
+			if key.is("escape") || key.is("n") {
+				self.confirm = None;
+			}
+			return Step::Stay;
+		}
+		if key.is("backspace") && self.query.is_empty() && self.delete_note.is_some() {
+			return self.ask_delete();
+		}
+		if key.is("escape") {
+			return self.dismiss();
+		}
+		if key.is("enter") {
+			let selected = self.selected.clone();
+			return self.pick(selected.as_deref());
+		}
+		if key.is("tab") && self.scope.is_some() {
+			return self.flip_scope();
+		}
+		if let Some(to) = search::move_selection(key, &shown, self.selected.as_deref()) {
+			self.selected = Some(to);
+			return self.more(&shown);
+		}
+		if let Some(query) = search::edit_query(key, &self.query) {
+			self.query = query;
+		}
+		Step::Stay
+	}
+
+	fn action(&mut self, action: Action) -> Step {
+		match action {
+			Action::Select(item) => {
+				self.selected = Some(item);
+				let (shown, ..) = self.shown();
+				self.more(&shown)
+			},
+			Action::Activate(item) => self.pick(Some(&item)),
+			Action::Act(act) => match act.as_str() {
+				"use" => {
+					let selected = self.selected.clone();
+					self.pick(selected.as_deref())
+				},
+				"close" => self.dismiss(),
+				"delete" => self.ask_delete(),
+				"delete-confirm" => self.delete(),
+				"cancel" => {
+					self.confirm = None;
+					Step::Stay
+				},
+				"scope" => self.flip_scope(),
+				"clear" => {
+					self.query.clear();
+					Step::Stay
+				},
+				"retry" => match &mut self.source {
+					Source::Sessions { loading, .. } => {
+						*loading = true;
+						self.error = None;
+						Step::Run(Effect::MoreSessions(String::new()))
+					},
+					Source::Fixed => Step::Stay,
+				},
+				_ => Step::Stay,
+			},
+			Action::Edit(_) | Action::Undo | Action::Focus(_) => Step::Stay,
+		}
+	}
+
+	fn feed(&mut self, feed: Feed) {
+		match feed {
+			Feed::Sessions { list, next: cursor } => {
+				let now = jiff::Timestamp::now();
+				let home = std::env::home_dir();
+				let mut list = list;
+				// Newest first; ACP doesn't promise an order.
+				list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+				let all = self.scope == Some(Scope::All);
+				let chat = self.folder.as_deref().filter(|_| all).map(canonical);
+				for info in list {
+					let folder = if all {
+						folder_label(&info.cwd, chat.as_deref(), home.as_deref())
+					} else {
+						None
+					};
+					let row = session_row(info, folder, now);
+					if !self.rows.iter().any(|r| r.id == row.id) {
+						self.rows.push(row);
+					}
+				}
+				if let Source::Sessions { next, loading, .. } = &mut self.source {
+					*next = cursor.filter(|c| !c.is_empty());
+					*loading = false;
+				}
+				if self.selected.is_none() {
+					self.selected = self
+						.rows
+						.iter()
+						.find(|r| Some(&r.id) != self.current.as_ref())
+						.or_else(|| self.rows.first())
+						.map(|r| r.id.clone());
+				}
+			},
+			Feed::Failed(err) => {
+				self.deleting = None;
+				if let Source::Sessions { loading, .. } = &mut self.source {
+					*loading = false;
+				}
+				self.error = Some(err);
+			},
+			Feed::Deleted(session) => {
+				let id = session.0.to_string();
+				if self.deleting.as_ref() == Some(&id) {
+					self.deleting = None;
+				}
+				let Some(at) = self.rows.iter().position(|r| r.id == id) else {
+					return;
+				};
+				self.rows.remove(at);
+				if self.confirm.as_ref() == Some(&id) {
+					self.confirm = None;
+				}
+				if self.selected.as_ref() == Some(&id) {
+					self.selected = self
+						.rows
+						.get(at)
+						.or_else(|| self.rows.last())
+						.map(|r| r.id.clone());
+				}
+			},
+			Feed::Agents(_) | Feed::TrafficAppend(_) => {},
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A deletable sessions picker on `s1` fed `s1` and `s2`.
+	fn sessions() -> Picker {
+		let mut picker = Picker::sessions(Some("s1")).deletable("This removes the session.");
+		let list = ["s1", "s2"]
+			.iter()
+			.map(|id| {
+				serde_json::from_value(json!({"sessionId": id, "cwd": "/tmp", "title": id}))
+					.expect("a valid session")
+			})
+			.collect();
+		picker.feed(Feed::Sessions { list, next: None });
+		picker
+	}
+
+	#[test]
+	fn backspace_confirms_then_deletes_and_the_feed_removes_the_row() {
+		let mut picker = sessions();
+		assert!(matches!(picker.key_press(&Key::named("backspace")), Step::Stay));
+		assert_eq!(picker.confirm.as_deref(), Some("s2"));
+		assert!(matches!(picker.key_press(&Key::named("n")), Step::Stay));
+		assert_eq!(picker.confirm, None);
+		picker.key_press(&Key::named("backspace"));
+		match picker.key_press(&Key::named("y")) {
+			Step::Run(Effect::DeleteSession(id)) => assert_eq!(&*id.0, "s2"),
+			_ => panic!("y confirms the delete"),
+		}
+		picker.feed(Feed::Deleted(acp::SessionId::new("s2")));
+		assert_eq!(
+			picker
+				.rows
+				.iter()
+				.map(|r| r.id.as_str())
+				.collect::<Vec<_>>(),
+			["s1"]
+		);
+		assert_eq!(picker.selected.as_deref(), Some("s1"));
+	}
+
+	#[test]
+	fn a_row_being_deleted_cannot_be_opened_or_deleted_again() {
+		let mut picker = sessions();
+		picker.key_press(&Key::named("backspace"));
+		assert!(matches!(picker.key_press(&Key::named("y")), Step::Run(Effect::DeleteSession(_))));
+		assert_eq!(picker.selected.as_deref(), Some("s2"));
+		assert!(matches!(picker.key_press(&Key::named("enter")), Step::Stay));
+		assert!(matches!(picker.action(Action::Activate("s2".into())), Step::Stay));
+		assert!(matches!(picker.action(Action::Act("use".into())), Step::Stay));
+		picker.key_press(&Key::named("backspace"));
+		assert_eq!(picker.confirm, None, "no second delete while one is pending");
+		picker.feed(Feed::Failed("denied".into()));
+		assert_eq!(picker.deleting, None, "a failure lifts the guard");
+		picker.feed(Feed::Deleted(acp::SessionId::new("s2")));
+		assert!(picker.rows.iter().all(|r| r.id != "s2"));
+	}
+
+	#[test]
+	fn a_legacy_model_is_picked_through_set_model() {
+		let models = legacy::Models {
+			current:   "gemini-2.5-pro".into(),
+			available: vec![
+				legacy::Model {
+					id:          "gemini-2.5-pro".into(),
+					name:        "Gemini 2.5 Pro".into(),
+					description: None,
+				},
+				legacy::Model {
+					id:          "gemini-2.5-flash".into(),
+					name:        "Gemini 2.5 Flash".into(),
+					description: Some("Fast".into()),
+				},
+			],
+		};
+		let mut picker = Picker::legacy_models(&models);
+		assert_eq!(picker.current.as_deref(), Some("gemini-2.5-pro"));
+		assert_eq!(picker.selected.as_deref(), Some("gemini-2.5-pro"));
+		assert!(
+			matches!(picker.key_press(&Key::named("enter")), Step::Close),
+			"the current model closes"
+		);
+		let mut picker = Picker::legacy_models(&models);
+		picker.key_press(&Key::named("down"));
+		match picker.key_press(&Key::named("enter")) {
+			Step::Finish(Effect::SetLegacyModel(id)) => assert_eq!(id, "gemini-2.5-flash"),
+			_ => panic!("Enter sets the highlighted model"),
+		}
+	}
+
+	/// The label of the picker's scope action, if any.
+	fn scope_label(picker: &Picker) -> Option<String> {
+		picker
+			.actions()
+			.iter()
+			.find(|a| a["id"] == "scope")
+			.and_then(|a| a["label"].as_str().map(str::to_owned))
+	}
+
+	#[test]
+	fn tab_flips_the_scope_and_rows_elsewhere_show_and_load_their_folder() {
+		let mut picker = Picker::sessions(Some("here"))
+			.scoped(Scope::Here)
+			.in_folder("/work/a");
+		assert_eq!(scope_label(&picker).as_deref(), Some("All folders"));
+		picker.feed(Feed::Sessions {
+			list: vec![acp::SessionInfo::new("here", "/work/a")],
+			next: Some("c1".into()),
+		});
+		match picker.key_press(&Key::named("tab")) {
+			Step::Run(Effect::SessionScope(Scope::All)) => {},
+			_ => panic!("Tab asks for every folder's sessions"),
+		}
+		assert!(picker.rows.is_empty(), "the old scope's rows are dropped");
+		assert!(matches!(picker.source, Source::Sessions { next: None, loading: true, .. }));
+		assert_eq!(scope_label(&picker).as_deref(), Some("This folder"));
+		let mut elsewhere: acp::SessionInfo =
+			serde_json::from_value(json!({"sessionId": "there", "cwd": "/work/b", "title": "B"}))
+				.expect("a valid session");
+		elsewhere.additional_directories = vec![PathBuf::from("/work/shared")];
+		picker.feed(Feed::Sessions {
+			list: vec![acp::SessionInfo::new("here", "/work/a"), elsewhere],
+			next: None,
+		});
+		let detail = |id: &str| {
+			picker
+				.rows
+				.iter()
+				.find(|r| r.id == id)
+				.and_then(|r| r.detail.clone())
+		};
+		assert_eq!(detail("here"), None, "the chat's own folder isn't repeated");
+		assert!(detail("there").is_some_and(|d| d.ends_with("work/b")));
+		match picker.action(Action::Activate("there".into())) {
+			Step::Finish(Effect::Load { id, cwd, add_dirs }) => {
+				assert_eq!(&*id.0, "there");
+				assert_eq!(cwd, Some(PathBuf::from("/work/b")));
+				assert_eq!(add_dirs, [PathBuf::from("/work/shared")]);
+			},
+			_ => panic!("Enter loads the session in its folder"),
+		}
+		match picker.action(Action::Act("scope".into())) {
+			Step::Run(Effect::SessionScope(Scope::Here)) => {},
+			_ => panic!("the scope action flips back"),
+		}
+	}
+
+	#[test]
+	fn an_unscoped_picker_ignores_tab() {
+		let mut picker = sessions();
+		assert_eq!(scope_label(&picker), None);
+		assert!(matches!(picker.key_press(&Key::named("tab")), Step::Stay));
+		assert_eq!(picker.rows.len(), 2);
+	}
+
+	#[test]
+	fn folders_read_home_relative() {
+		let home = Path::new("/home/u");
+		let chat = Some(Path::new("/home/u/a"));
+		assert_eq!(folder_label(Path::new("/home/u/a"), chat, Some(home)), None);
+		assert_eq!(
+			folder_label(Path::new("/home/u/src/b"), chat, Some(home)).as_deref(),
+			Some("~/src/b")
+		);
+		assert_eq!(folder_label(Path::new("/home/u"), chat, Some(home)).as_deref(), Some("~"));
+		assert_eq!(folder_label(Path::new("/srv/c"), chat, Some(home)).as_deref(), Some("/srv/c"));
+		assert_eq!(folder_label(Path::new(""), chat, Some(home)), None);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_folder_reached_through_a_symlink_is_the_chat_s_own() {
+		let dir = std::env::temp_dir().join(format!("tern-picker-{}", std::process::id()));
+		let real = dir.join("real");
+		std::fs::create_dir_all(&real).expect("a temp dir");
+		let link = dir.join("link");
+		let _ = std::fs::remove_file(&link);
+		std::os::unix::fs::symlink(&real, &link).expect("a symlink");
+		let chat = canonical(&real);
+		assert_eq!(folder_label(&link, Some(&chat), None), None);
+		assert_eq!(folder_label(&real, Some(&canonical(&link)), None), None);
+		assert!(folder_label(&dir, Some(&chat), None).is_some());
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn the_open_session_refuses_to_be_deleted() {
+		let mut picker = sessions();
+		picker.action(Action::Select("s1".into()));
+		assert!(matches!(picker.key_press(&Key::named("backspace")), Step::Stay));
+		assert_eq!(picker.confirm, None);
+		assert!(picker.notice.is_some());
+	}
+}

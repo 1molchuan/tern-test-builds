@@ -1,0 +1,554 @@
+//! The `dock` region (← Hermes `view/dock.tsx`), top to bottom as omp's:
+//! the running-subagents pill, the steering and queued prompts, the working
+//! row while a turn runs, and the composer (`omp.editor`) with its
+//! context meter, attachment chips, model, effort and mode chips, the branch
+//! fact (Tern draws the directory itself), the session cost, and Send / Stop.
+//! Roles match omp's so
+//! Tern's composer styles apply.
+
+use std::{
+	fs,
+	path::{Path, PathBuf},
+};
+
+use stencil_acp::ext::{AuthKind, AuthStatus, LimitStatus, RateLimit};
+use tern_sdk::{Node, ui, wire::Edit};
+
+use crate::{
+	composer::{Attachment, Composer},
+	msg::Msg,
+	transcript::Cost,
+	view::{self, compact},
+};
+
+/// A prompt waiting to be sent, with the images pasted for it.
+#[derive(Clone, Debug)]
+pub struct Queued {
+	/// What the user wrote.
+	pub text:        String,
+	/// The images it carries.
+	pub attachments: Vec<Attachment>,
+}
+
+/// What a dock node asks of the app.
+#[derive(Clone, Debug)]
+pub enum Action {
+	/// Native editing replaced a range of the composer's text.
+	Edit(Edit),
+	/// Undo in the composer.
+	Undo,
+	/// Tern submitted this text through the composer (`send`).
+	Send(String),
+	/// The Send button.
+	Submit,
+	/// Stop the turn.
+	Stop,
+	/// Open the model picker.
+	Model,
+	/// Step the thought level.
+	Effort,
+	/// Open the mode picker.
+	Mode,
+	/// Pull the last queued prompt back into the composer.
+	Unqueue,
+	/// Remove attachment `.0`.
+	Detach(usize),
+	/// Open the subagent roster.
+	Agents,
+}
+
+/// The working row's state.
+pub struct Busy<'a> {
+	/// What the agent is doing.
+	pub label: &'a str,
+	/// Ms the turn had run when the row first showed (Tern clocks it on).
+	pub age:   i64,
+}
+
+/// What the dock shows.
+pub struct Dock<'a> {
+	/// The composer.
+	pub composer:    &'a Composer,
+	/// The placeholder.
+	pub placeholder: &'a str,
+	/// Whether Tern may submit through the composer.
+	pub sendable:    bool,
+	/// Whether the composer is read-only (no session, signed out, exited).
+	pub readonly:    bool,
+	/// The working row, while a turn runs.
+	pub busy:        Option<Busy<'a>>,
+	/// Prompts waiting for the turn to end.
+	pub queued:      &'a [Queued],
+	/// The steer sent into the running turn, not yet answered.
+	pub steering:    Option<&'a str>,
+	/// Who the agent is signed in as, when it said.
+	pub account:     Option<&'a AuthStatus>,
+	/// The latest rate-limit state.
+	pub limit:       Option<&'a RateLimit>,
+	/// Running subagents.
+	pub agents:      usize,
+	/// The model chip's text.
+	pub model:       &'a str,
+	/// The thought level, when the agent has one.
+	pub effort:      Option<&'a str>,
+	/// The mode's name, when there are two or more.
+	pub mode:        Option<&'a str>,
+	/// The git branch (Tern draws the directory itself, beside the facts).
+	pub branch:      Option<&'a str>,
+	/// Context tokens used and the window, when known.
+	pub context:     Option<(u64, u64)>,
+	/// What the session cost so far, in its currency.
+	pub cost:        Option<&'a Cost>,
+	/// The completion's ghost text.
+	pub ghost:       &'a str,
+}
+
+/// The message dock nodes send.
+const fn msg(action: Action) -> Msg {
+	Msg::Dock(action)
+}
+
+/// The `dock` region's nodes: the agents pill, the queue, the working row
+/// and the composer. The status line under the pill stays (empty) while
+/// subagents outlive the turn, so the pill never sits on the composer's top
+/// edge, where the context meter's labels are.
+pub fn nodes(cx: &Dock<'_>) -> Vec<Node<Msg>> {
+	let mut nodes = Vec::new();
+	if cx.agents > 0 {
+		nodes.push(agents(cx.agents));
+	}
+	if !cx.queued.is_empty() || cx.steering.is_some() {
+		nodes.push(queue(cx.steering, cx.queued));
+	}
+	if cx.busy.is_some() || cx.agents > 0 {
+		let mut status = ui::col().key("hud").role("omp.hud.status");
+		if let Some(busy) = &cx.busy {
+			status = status.child(working(busy));
+		}
+		nodes.push(status.into());
+	}
+	nodes.push(composer(cx));
+	nodes
+}
+
+/// The running-subagents pill (`omp.hud.pill`), opening the roster.
+fn agents(count: usize) -> Node<Msg> {
+	let label = if count == 1 {
+		"1 agent running".to_owned()
+	} else {
+		format!("{count} agents running")
+	};
+	ui::row()
+		.gap("sm")
+		.justify("end")
+		.key("agents-hud")
+		.role("omp.hud")
+		.child(
+			ui::row()
+				.align("center")
+				.gap("xs")
+				.key("agents")
+				.role("omp.hud.pill")
+				.title("Agents")
+				.on_click(msg(Action::Agents))
+				.child(ui::icon("users").key("icon"))
+				.child(ui::spinner().key("spinner").style("dots").tone("accent"))
+				.child(ui::text(label).key("label").wrap("none")),
+		)
+		.into()
+}
+
+/// The working row: spinner, label, elapsed time and Stop.
+fn working(busy: &Busy<'_>) -> Node<Msg> {
+	ui::row()
+		.align("center")
+		.gap("sm")
+		.key("working")
+		.role("omp.working")
+		.child(
+			ui::spinner()
+				.key("spinner")
+				.style("starburst")
+				.tone("accent"),
+		)
+		.child(
+			ui::shimmer(ui::span(busy.label).style("muted"))
+				.key("label")
+				.mode("classic")
+				.prop("palette", serde_json::json!({"high": "accent", "low": "dim", "mid": "muted"}))
+				.role("omp.working.label"),
+		)
+		.child(ui::text("·").key("sep").role("omp.working.sep"))
+		.child(ui::elapsed().key("elapsed").age(busy.age).format("short"))
+		.child(ui::row().grow(1.0).key("fill"))
+		.child(
+			ui::row()
+				.align("center")
+				.gap("xs")
+				.key("stop")
+				.role("omp.working.stop")
+				.title("Stop  esc")
+				.on_click(msg(Action::Stop))
+				.child(ui::kbd(["esc"]).key("k"))
+				.child(ui::text("Stop").key("t")),
+		)
+		.into()
+}
+
+/// The steer in flight then the queued prompts; the first pill counts them
+/// all, the last queued one is editable.
+fn queue(steering: Option<&str>, queued: &[Queued]) -> Node<Msg> {
+	let steers = usize::from(steering.is_some());
+	let total = steers + queued.len();
+	let last = queued.len().checked_sub(1).map(|i| steers + i);
+	let pills = steering
+		.into_iter()
+		.map(|t| (t, "Steering"))
+		.chain(queued.iter().map(|q| (q.text.as_str(), "Queued")));
+	ui::col()
+		.gap("xs")
+		.key("queue")
+		.role("omp.queue")
+		.children(pills.enumerate().map(|(i, (text, group))| {
+			let flat = text
+				.split('\n')
+				.map(str::trim)
+				.collect::<Vec<_>>()
+				.join(" ↵ ");
+			let mut row = ui::row()
+				.align("center")
+				.gap("sm")
+				.key(format!("q{i}"))
+				.role("omp.queue.item")
+				.title(group)
+				.child(ui::icon("corner-down-right").key("icon"))
+				.child(
+					ui::text(flat)
+						.grow(1.0)
+						.key("text")
+						.truncate("end")
+						.wrap("none"),
+				);
+			if i == 0 && total > 1 {
+				row = row.child(
+					ui::badge(total.to_string())
+						.key("n")
+						.role("omp.queue.count"),
+				);
+			}
+			if Some(i) == last {
+				row = row.child(
+					ui::row()
+						.align("center")
+						.gap("xs")
+						.key("edit")
+						.role("omp.queue.edit")
+						.title("Edit  ⌥↑")
+						.on_click(msg(Action::Unqueue))
+						.child(ui::kbd(["alt", "up"]).key("k"))
+						.child(ui::text("Edit").key("t")),
+				);
+			}
+			row
+		}))
+		.into()
+}
+
+/// The composer: meter, chips, editor and bar.
+fn composer(cx: &Dock<'_>) -> Node<Msg> {
+	let mut col = ui::col().key("composer").role("omp.editor");
+	if let Some((used, size)) = cx.context.filter(|(_, size)| *size > 0) {
+		let share = used as f64 / size as f64;
+		let percent = (share * 100.0).round();
+		col = col.child(
+			ui::meter()
+				.key("context")
+				.role("omp.composer.context")
+				.style("bar")
+				.prop("value", share)
+				.label(format!("{percent}%"))
+				.total(compact(size))
+				.prop("thresholds", serde_json::json!({"warn": 0.6, "bad": 0.85}))
+				.prop(
+					"title",
+					format!("Context {percent}% used\n{} of {} tokens", compact(used), compact(size)),
+				),
+		);
+	}
+	let attachments = cx.composer.attachments();
+	col = col.child(
+		ui::row()
+			.gap("sm")
+			.hidden(attachments.is_empty())
+			.key("chips")
+			.role("omp.composer.chips")
+			.wrap(true)
+			.children((0..attachments.len()).map(|i| {
+				ui::row()
+					.align("center")
+					.gap("xs")
+					.key(format!("a{i}"))
+					.role("omp.composer.chip")
+					.title("Remove")
+					.on_click(msg(Action::Detach(i)))
+					.child(ui::icon("image").key("icon"))
+					.child(ui::text(format!("Image {} ×", i + 1)).key("label"))
+			})),
+	);
+	let mut editor = ui::editor()
+		.key("input")
+		.text(cx.composer.text.as_str())
+		.cursor(cx.composer.cursor)
+		.placeholder(cx.placeholder)
+		.sendable(cx.sendable)
+		.readonly(cx.readonly)
+		.prop("maxLines", 18)
+		.on_edit(|e| msg(Action::Edit(e.clone())))
+		.on_undo(msg(Action::Undo))
+		.on_send(|text| msg(Action::Send(text.to_owned())));
+	if !cx.ghost.is_empty() {
+		editor = editor.ghost(cx.ghost);
+	}
+	col = col.child(
+		ui::row()
+			.align("start")
+			.gap("sm")
+			.key("line")
+			.role("omp.composer.line")
+			.child(editor),
+	);
+	col.child(bar(cx)).into()
+}
+
+/// The composer's bottom bar.
+fn bar(cx: &Dock<'_>) -> Node<Msg> {
+	let mut bar = ui::row()
+		.align("center")
+		.gap("sm")
+		.key("bar")
+		.role("omp.composer.bar")
+		.child(
+			ui::row()
+				.align("center")
+				.gap("xs")
+				.key("model")
+				.role("omp.composer.model")
+				.title(format!("Model: {} · click to switch", cx.model))
+				.on_click(msg(Action::Model))
+				.child(ui::icon("model").key("icon"))
+				.child(ui::text(cx.model).key("name").wrap("none"))
+				.child(ui::icon("chev").key("chev")),
+		);
+	if let Some(effort) = cx.effort {
+		bar = bar.child(
+			ui::row()
+				.align("center")
+				.gap("xs")
+				.key("effort")
+				.role("omp.composer.effort")
+				.title(format!("Thinking: {effort} · click to cycle"))
+				.on_click(msg(Action::Effort))
+				.child(ui::effort(effort.to_ascii_lowercase()).key("glyph"))
+				.child(ui::text(effort).key("level").wrap("none")),
+		);
+	}
+	if let Some(mode) = cx.mode {
+		bar = bar.child(
+			ui::row()
+				.align("center")
+				.gap("xs")
+				.key("mode")
+				.role("omp.composer.mode")
+				.title(format!("Mode: {mode} · click to switch  ⇧⇥"))
+				.on_click(msg(Action::Mode))
+				.child(ui::text(mode).key("name").wrap("none")),
+		);
+	}
+	let mut extras = ui::status()
+		.grow(1.0)
+		.key("extras")
+		.role("omp.composer.extras")
+		.transparent(true);
+	if let Some(branch) = cx.branch {
+		extras = extras.child(
+			ui::seg(ui::span(branch).style("statusLineGitClean"))
+				.icon("git-branch")
+				.key("git")
+				.prop("priority", 4)
+				.role("omp.composer.fact")
+				.title(format!("Branch {branch}")),
+		);
+	}
+	if let Some(account) = cx.account {
+		let (label, style) = match account.kind {
+			AuthKind::None => ("Not signed in", "warning"),
+			_ => (account.label.as_str(), "muted"),
+		};
+		let known: Vec<&str> = account
+			.account
+			.iter()
+			.flat_map(|a| [&a.email, &a.organization, &a.plan])
+			.filter_map(|f| f.as_deref())
+			.collect();
+		let title = if known.is_empty() {
+			account.detail.clone().unwrap_or_else(|| label.to_owned())
+		} else {
+			known.join(" · ")
+		};
+		extras = extras.child(
+			ui::seg(ui::span(label).style(style))
+				.icon("user")
+				.key("account")
+				.prop("priority", 3)
+				.role("omp.composer.fact")
+				.title(title),
+		);
+	}
+	if let Some((text, style)) = cx.limit.and_then(limit_fact) {
+		let mut seg = ui::seg(ui::span(text).style(style))
+			.icon("gauge")
+			.key("limit")
+			.prop("priority", 5)
+			.role("omp.composer.fact");
+		if let Some(at) = cx.limit.and_then(|l| l.resets_at).and_then(reset_time) {
+			seg = seg.title(format!("Resets at {at}"));
+		}
+		extras = extras.child(seg);
+	}
+	bar = bar.child(extras);
+	if let Some(cost) = cx.cost.filter(|c| c.amount > 0.0) {
+		bar = bar.child(
+			ui::text(view::money(cost))
+				.key("usage")
+				.role("omp.composer.usage")
+				.title("Session cost")
+				.wrap("none"),
+		);
+	}
+	if cx.busy.is_some() {
+		bar = bar.child(
+			ui::text("Stop")
+				.key("stop")
+				.role("omp.composer.stop")
+				.title("Stop  esc")
+				.tone("error")
+				.on_click(msg(Action::Stop)),
+		);
+	} else {
+		bar = bar.child(
+			ui::kbd(["enter"])
+				.key("send")
+				.role("omp.composer.send")
+				.title("Send  ⏎")
+				.on_click(msg(Action::Submit)),
+		);
+	}
+	bar.into()
+}
+
+/// The rate-limit fact and its style, shown only near or at the limit
+/// (warning, rejected, or ≥ 80% used).
+fn limit_fact(limit: &RateLimit) -> Option<(String, &'static str)> {
+	let window = limit.window.as_deref().map(window_name);
+	let named = |what: &str| match &window {
+		Some(w) => format!("{w} {what}"),
+		None => what.to_owned(),
+	};
+	if limit.status == LimitStatus::Rejected {
+		return Some((named("limit reached"), "error"));
+	}
+	let used = limit.utilization.filter(|u| *u >= 0.8);
+	if limit.status != LimitStatus::Warning && used.is_none() {
+		return None;
+	}
+	let text = match limit.utilization {
+		Some(u) => format!("{}% of {}", (u * 100.0).round(), named("limit")),
+		None => format!("Near {}", named("limit")),
+	};
+	Some((text, "warning"))
+}
+
+/// A short name for a rate-limit window (`five_hour` → `5h`).
+fn window_name(window: &str) -> String {
+	match window {
+		"five_hour" => "5h".to_owned(),
+		"seven_day" => "7d".to_owned(),
+		"seven_day_opus" => "7d Opus".to_owned(),
+		"seven_day_sonnet" => "7d Sonnet".to_owned(),
+		other => other.replace('_', " "),
+	}
+}
+
+/// `HH:MM` local time of Unix second `at`.
+fn reset_time(at: i64) -> Option<String> {
+	let at = jiff::Timestamp::from_second(at).ok()?;
+	Some(
+		at.to_zoned(jiff::tz::TimeZone::system())
+			.strftime("%H:%M")
+			.to_string(),
+	)
+}
+
+/// The git branch checked out at or above `cwd`: `ref: refs/heads/X` → X,
+/// else a detached HEAD's 7-char sha. A `.git` file is followed through its
+/// `gitdir:`.
+pub fn branch(cwd: &Path) -> Option<String> {
+	let git = cwd
+		.ancestors()
+		.map(|dir| dir.join(".git"))
+		.find(|git| git.exists())?;
+	let dir = if git.is_file() {
+		let pointer = fs::read_to_string(&git).ok()?;
+		let target = PathBuf::from(pointer.trim().strip_prefix("gitdir:")?.trim());
+		if target.is_absolute() {
+			target
+		} else {
+			git.parent()?.join(target)
+		}
+	} else {
+		git
+	};
+	let head = fs::read_to_string(dir.join("HEAD")).ok()?;
+	let head = head.trim();
+	match head.strip_prefix("ref:") {
+		Some(r) => {
+			let r = r.trim();
+			Some(r.strip_prefix("refs/heads/").unwrap_or(r).to_owned())
+		},
+		None => Some(head.get(..7)?.to_owned()),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A five-hour limit with `status` and `utilization`.
+	fn limit(status: LimitStatus, utilization: Option<f64>) -> RateLimit {
+		RateLimit { status, window: Some("five_hour".into()), utilization, resets_at: None }
+	}
+
+	#[test]
+	fn limit_fact_shows_only_near_or_at_the_limit() {
+		assert_eq!(limit_fact(&limit(LimitStatus::Allowed, Some(0.79))), None);
+		assert_eq!(
+			limit_fact(&limit(LimitStatus::Allowed, Some(0.82))),
+			Some(("82% of 5h limit".to_owned(), "warning"))
+		);
+		assert_eq!(
+			limit_fact(&limit(LimitStatus::Warning, Some(0.5))),
+			Some(("50% of 5h limit".to_owned(), "warning"))
+		);
+		assert_eq!(
+			limit_fact(&limit(LimitStatus::Rejected, Some(1.0))),
+			Some(("5h limit reached".to_owned(), "error"))
+		);
+	}
+
+	#[test]
+	fn window_names_shorten_known_windows_and_humanize_others() {
+		assert_eq!(window_name("seven_day_opus"), "7d Opus");
+		assert_eq!(window_name("seven_day"), "7d");
+		assert_eq!(window_name("overage_monthly"), "overage monthly");
+	}
+}

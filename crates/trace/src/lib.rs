@@ -132,19 +132,28 @@ const LOG_DEFAULT: &str = "warn,stencil=info";
 #[derive(Clone, Copy, Debug)]
 pub struct Config<'a> {
 	/// The app's display name (`Tern`).
-	app:  &'a str,
+	app:    &'a str,
 	/// The process's part (`tern`, `tern-daemon`).
-	role: &'a str,
+	role:   &'a str,
 	/// Whether the process writes a log file.
 	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "a browser has no files"))]
-	file: bool,
+	file:   bool,
+	/// Whether the process logs to standard error.
+	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "a browser logs to its console"))]
+	stderr: bool,
 }
 
 impl<'a> Config<'a> {
 	/// `app` names the log directory (its display name, `Tern`), `role` the
 	/// process's log file and profiles (`tern`, `tern-daemon`).
 	pub const fn new(app: &'a str, role: &'a str) -> Self {
-		Self { app, role, file: true }
+		Self { app, role, file: true, stderr: true }
+	}
+
+	/// No standard error output: a process whose standard error is a screen
+	/// it draws (`tern acp`'s chat pane).
+	pub const fn without_stderr(self) -> Self {
+		Self { stderr: false, ..self }
 	}
 
 	/// No log file: a short command whose standard error is read at once.

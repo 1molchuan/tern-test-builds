@@ -1393,6 +1393,9 @@ pub struct PaneState {
 	/// a restart resumes: its program's, or the command its shell was
 	/// running (older daemons kept a shell's after that omp ended).
 	pub omp_session_file: Option<String>,
+	/// The `<agent>:<session>` the `tern acp` chat it runs reported
+	/// (`tern_acp_session`), which a restart resumes with `tern acp`.
+	pub acp_session:      Option<String>,
 	/// Its working directory: the last one its shell reported, else where
 	/// it started.
 	pub cwd:              String,
@@ -1458,10 +1461,12 @@ impl State {
 			.map(|p| {
 				let args: usize = p.args.iter().map(String::len).sum();
 				let file = p.omp_session_file.as_ref().map_or(0, String::len);
+				let acp = p.acp_session.as_ref().map_or(0, String::len);
 				PANE_FRAMING
 					+ p.program.len()
 					+ args
 					+ file
+					+ acp
 					+ p.cwd.len()
 					+ p.screen.len()
 					+ p.history.len()
@@ -2612,6 +2617,7 @@ impl From<&PaneState> for pb::PaneState {
 			program:          pane.program.clone(),
 			args:             pane.args.clone(),
 			omp_session_file: pane.omp_session_file.clone(),
+			acp_session:      pane.acp_session.clone(),
 			cwd:              pane.cwd.clone(),
 			width:            u32::from(pane.width),
 			height:           u32::from(pane.height),
@@ -2637,6 +2643,7 @@ impl TryFrom<pb::PaneState> for PaneState {
 			program:          pb.program,
 			args:             pb.args,
 			omp_session_file: pb.omp_session_file,
+			acp_session:      pb.acp_session,
 			cwd:              pb.cwd,
 			width:            u16_of(pb.width)?,
 			height:           u16_of(pb.height)?,
@@ -3599,6 +3606,7 @@ mod tests {
 			program: String::from("/bin/zsh"),
 			args: vec![String::from("-l"), String::from("-c"), String::from("omp")],
 			omp_session_file: (pane == 2).then(|| String::from("/tmp/a b.jsonl")),
+			acp_session: (pane == 3).then(|| String::from("claude:abc")),
 			cwd: String::from("/tmp"),
 			width: 640,
 			height: 480,
@@ -3818,10 +3826,11 @@ mod tests {
 
 	#[test]
 	fn a_state_file_of_the_previous_encoding_still_reads() {
-		// That encoding predates plugin panes.
+		// That encoding predates plugin panes and ACP chats.
 		let mut state = state();
 		for pane in &mut state.panes {
 			pane.plugin = None;
+			pane.acp_session = None;
 		}
 		let v7 = V7::state(&state);
 		assert_eq!(State::decode(&v7), Ok(state.clone()));

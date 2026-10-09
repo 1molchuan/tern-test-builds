@@ -221,6 +221,7 @@ impl<'de> MapAccess<'de> for Field<'_, '_> {
 pub fn doc(owner: &str, field: &str) -> String {
 	const SOURCES: &[&str] = &[
 		include_str!("../settings.rs"),
+		include_str!("agents.rs"),
 		include_str!("carly.rs"),
 		include_str!("notebook.rs"),
 		include_str!("sqlite.rs"),
