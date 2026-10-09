@@ -54,6 +54,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp: PageUp and PageDown in the composer scroll the transcript, as Shift+PageUp and Shift+PageDown do, instead of doing nothing; with a completion list open they still move through it
 - omp: wide images in the transcript no longer shrink and grow while you scroll
 - With Settings open, ⌘W (Ctrl+Shift+W on PCs) and ⌥⌘W close Settings instead of the block or tab you last clicked
+- Color emoji with shading (Windows' Segoe UI Emoji, color emoji fonts with gradients on Linux) draw in their colors instead of as flat brown, magenta or purple shapes
 - F1 reaches programs in the terminal and plugin blocks instead of doing nothing
 - Notification banners no longer repeat an agent session's icon (such as ⏳) at the start of their title
 - Native prompt: powerlevel10k's separators and prompt ends (round, slanted, vertical, blurred or any other glyph) look as configured instead of turning into arrows

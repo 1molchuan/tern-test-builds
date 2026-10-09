@@ -739,7 +739,6 @@ fn text_transform_shapes_mapped_text_but_keeps_source_offsets() {
 /// glyph ranges listed with it.
 #[cfg(not(coretext))]
 fn with_svg_table(font: &[u8], docs: &[(&[(u16, u16)], String)]) -> Vec<u8> {
-	let be16 = |at: usize| u16::from_be_bytes([font[at], font[at + 1]]);
 	// Document list: count, records sorted by glyph, then the documents.
 	let mut records: Vec<(u16, u16, usize)> = docs
 		.iter()
@@ -764,9 +763,14 @@ fn with_svg_table(font: &[u8], docs: &[(&[(u16, u16)], String)]) -> Vec<u8> {
 	for (_, svg) in docs {
 		table.extend_from_slice(svg.as_bytes());
 	}
-	// A new table directory (tags sorted) in front of the whole old file,
-	// the table appended.
-	let count = usize::from(be16(4));
+	with_table(font, *b"SVG ", &table)
+}
+
+/// `font` (an sfnt) with `table` added as `tag`: a new table directory (tags
+/// sorted) in front of the whole old file, the table appended.
+#[cfg(not(coretext))]
+fn with_table(font: &[u8], tag: [u8; 4], table: &[u8]) -> Vec<u8> {
+	let count = usize::from(u16::from_be_bytes([font[4], font[5]]));
 	let header = 12 + 16 * (count + 1);
 	let mut entries: Vec<[u8; 16]> = (0..count)
 		.map(|i| {
@@ -776,20 +780,56 @@ fn with_svg_table(font: &[u8], docs: &[(&[(u16, u16)], String)]) -> Vec<u8> {
 			entry
 		})
 		.collect();
-	let mut svg_entry = [0; 16];
-	svg_entry[..4].copy_from_slice(b"SVG ");
-	svg_entry[8..12]
-		.copy_from_slice(&((header + font.len()).next_multiple_of(4) as u32).to_be_bytes());
-	svg_entry[12..].copy_from_slice(&(table.len() as u32).to_be_bytes());
-	entries.push(svg_entry);
+	let mut entry = [0; 16];
+	entry[..4].copy_from_slice(&tag);
+	entry[8..12].copy_from_slice(&((header + font.len()).next_multiple_of(4) as u32).to_be_bytes());
+	entry[12..].copy_from_slice(&(table.len() as u32).to_be_bytes());
+	entries.push(entry);
 	entries.sort_unstable_by_key(|entry| <[u8; 4]>::try_from(&entry[..4]).unwrap());
 	let mut out = font[..12].to_vec();
 	out[4..6].copy_from_slice(&(count as u16 + 1).to_be_bytes());
 	out.extend(entries.iter().flatten());
 	out.extend_from_slice(font);
 	out.resize(out.len().next_multiple_of(4), 0);
-	out.extend_from_slice(&table);
+	out.extend_from_slice(table);
 	out
+}
+
+/// Units per em of `font` (an sfnt), from its `head` table.
+#[cfg(not(coretext))]
+fn units_per_em(font: &[u8]) -> u16 {
+	let head = (0..usize::from(u16::from_be_bytes([font[4], font[5]])))
+		.map(|i| &font[12 + 16 * i..][..16])
+		.find(|entry| &entry[..4] == b"head")
+		.map(|entry| u32::from_be_bytes(entry[8..12].try_into().unwrap()) as usize)
+		.unwrap();
+	u16::from_be_bytes([font[head + 18], font[head + 19]])
+}
+
+/// Rasterizes the first glyph `ch` lays out to in `family` at 50 px.
+#[cfg(not(coretext))]
+fn raster_50(
+	fonts: &mut FontSystem,
+	family: &str,
+	ch: &str,
+	italic: bool,
+) -> stencil_text::GlyphBitmap {
+	let style = TextStyle { families: vec![Family::Named(family.into())], italic, ..sans(50.0) };
+	let paragraph = layout(fonts, &text(ch, &style), None, &ParagraphStyle::default());
+	let run = &paragraph.lines[0].runs[0];
+	let glyphs = paragraph.run_glyphs(fonts, run, GlyphMask::Antialiased, TextSnap::None, 1.0);
+	let (key, _) = glyphs.key(&run.glyphs[0], 0.0);
+	fonts.rasterize(key).expect("raster")
+}
+
+/// Mean color of the opaque ones of premultiplied RGBA `pixels` (over 50),
+/// rounded to a multiple of 16.
+#[cfg(not(coretext))]
+fn mean_opaque<'a>(pixels: impl Iterator<Item = &'a [u8; 4]>) -> [u32; 3] {
+	let solid: Vec<_> = pixels.filter(|p| p[3] == 255).collect();
+	assert!(solid.len() > 50, "{} opaque px", solid.len());
+	let mean = |c: usize| solid.iter().map(|p| u32::from(p[c])).sum::<u32>() / solid.len() as u32;
+	[0, 1, 2].map(|c| (mean(c) + 8) / 16 * 16)
 }
 
 /// OpenType SVG glyphs draw in color on the portable backend: one document
@@ -808,12 +848,7 @@ fn opentype_svg_glyphs_rasterize_in_color() {
 		paragraph.lines[0].runs[0].glyphs[0].glyph
 	};
 	let [a, b, c] = ["A", "B", "C"].map(|ch| gid(&mut fonts, ch));
-	let head = (0..usize::from(u16::from_be_bytes([plain[4], plain[5]])))
-		.map(|i| &plain[12 + 16 * i..][..16])
-		.find(|entry| &entry[..4] == b"head")
-		.map(|entry| u32::from_be_bytes(entry[8..12].try_into().unwrap()) as usize)
-		.unwrap();
-	let upem = u32::from(u16::from_be_bytes([plain[head + 18], plain[head + 19]]));
+	let upem = units_per_em(&plain);
 	let shared = format!(
 		r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 100 100 100">
 		<g id="glyph{a}"><rect x="10" y="20" width="50" height="80" fill="#e01010"/></g>
@@ -828,27 +863,9 @@ fn opentype_svg_glyphs_rasterize_in_color() {
 	fonts
 		.add_face_data("SVG Test", font, (400.0, 400.0), false)
 		.unwrap();
-	let raster = |fonts: &mut FontSystem, ch: &str, italic: bool| {
-		let style =
-			TextStyle { families: vec![Family::Named("SVG Test".into())], italic, ..sans(50.0) };
-		let paragraph = layout(fonts, &text(ch, &style), None, &ParagraphStyle::default());
-		let run = &paragraph.lines[0].runs[0];
-		let glyphs = paragraph.run_glyphs(fonts, run, GlyphMask::Antialiased, TextSnap::None, 1.0);
-		let (key, _) = glyphs.key(&run.glyphs[0], 0.0);
-		fonts.rasterize(key).expect("raster")
-	};
-	// Opaque pixels' mean color, rounded to a multiple of 16.
-	let dominant = |data: &[u8]| {
-		let solid: Vec<_> = data
-			.as_chunks::<4>()
-			.0
-			.iter()
-			.filter(|p| p[3] == 255)
-			.collect();
-		assert!(solid.len() > 100, "{} opaque px", solid.len());
-		let mean = |c: usize| solid.iter().map(|p| u32::from(p[c])).sum::<u32>() / solid.len() as u32;
-		[0, 1, 2].map(|c| (mean(c) + 8) / 16 * 16)
-	};
+	let raster =
+		|fonts: &mut FontSystem, ch: &str, italic: bool| raster_50(fonts, "SVG Test", ch, italic);
+	let dominant = |data: &[u8]| mean_opaque(data.as_chunks::<4>().0.iter());
 	// 50 px per em: the rect spans x 5..30 px and the baseline up to 40 px.
 	let rect = raster(&mut fonts, "A", false);
 	assert!(rect.color);
@@ -874,6 +891,78 @@ fn opentype_svg_glyphs_rasterize_in_color() {
 	assert_eq!((slanted.left, slanted.top, slanted.height), (5, 40, 40), "{slanted:?}");
 	assert!((35..=36).contains(&slanted.width), "{slanted:?}");
 	assert!(!raster(&mut fonts, "D", false).color);
+}
+
+/// A COLR version 1 gradient maps through the glyph's transform once: glyph A
+/// filled with a linear gradient from red at its ink's left edge to blue at
+/// its right (the points' x doubled, halved again by the paint's brush
+/// transform) turns from red to blue across the raster, rather than
+/// shrinking to its end color around the origin.
+#[cfg(not(coretext))]
+#[test]
+fn colr_gradients_span_the_glyph() {
+	let mut fonts = fonts();
+	let plain = std::fs::read(Path::new(FONTS).join("Excalifont-Regular.ttf")).unwrap();
+	let style = TextStyle { families: vec![Family::Named("Excalifont".into())], ..sans(50.0) };
+	let paragraph = layout(&mut fonts, &text("A", &style), None, &ParagraphStyle::default());
+	let a = paragraph.lines[0].runs[0].glyphs[0].glyph;
+	let ink = raster_50(&mut fonts, "Excalifont", "A", false);
+	// Ink edges in font units at 50 px per em.
+	let units = f32::from(units_per_em(&plain)) / 50.0;
+	let x0 = (ink.left as f32 * units) as i16;
+	let x1 = ((ink.left + ink.width as i32) as f32 * units) as i16;
+	let fixed = |v: f32| ((v * 65536.0) as i32).to_be_bytes();
+	// Header (version 1, no version 0 records), the base glyph list 34
+	// bytes in.
+	let mut colr = 1u16.to_be_bytes().to_vec();
+	colr.extend_from_slice(&[0; 12]);
+	colr.extend_from_slice(&34u32.to_be_bytes());
+	colr.extend_from_slice(&[0; 16]);
+	// One base glyph, its paint after the record.
+	colr.extend_from_slice(&1u32.to_be_bytes());
+	colr.extend_from_slice(&a.to_be_bytes());
+	colr.extend_from_slice(&10u32.to_be_bytes());
+	// PaintGlyph(A) of the PaintTransform after it.
+	colr.extend_from_slice(&[10, 0, 0, 6]);
+	colr.extend_from_slice(&a.to_be_bytes());
+	// PaintTransform halving x: the gradient 31 bytes on, the affine 7.
+	colr.extend_from_slice(&[12, 0, 0, 31, 0, 0, 7]);
+	for v in [0.5, 0.0, 0.0, 1.0, 0.0, 0.0] {
+		colr.extend_from_slice(&fixed(v));
+	}
+	// PaintLinearGradient from (2 x0, 0) to (2 x1, 0), rotation point
+	// straight above the start; its color line 16 bytes on.
+	colr.extend_from_slice(&[4, 0, 0, 16]);
+	for v in [2 * x0, 0, 2 * x1, 0, 2 * x0, 1000] {
+		colr.extend_from_slice(&v.to_be_bytes());
+	}
+	// Color line (pad): opaque palette 0 at 0, palette 1 at 1.
+	colr.extend_from_slice(&[0, 0, 2, 0, 0, 0, 0, 0x40, 0, 0x40, 0, 0, 1, 0x40, 0]);
+	// CPAL version 0: one palette, red and blue (BGRA) 14 bytes in.
+	let cpal = [0, 0, 0, 2, 0, 1, 0, 2, 0, 0, 0, 14, 0, 0, 0, 0, 255, 255, 255, 0, 0, 255];
+	let font = with_table(&with_table(&plain, *b"COLR", &colr), *b"CPAL", &cpal);
+	fonts
+		.add_face_data("COLR Test", font, (400.0, 400.0), false)
+		.unwrap();
+	let glyph = raster_50(&mut fonts, "COLR Test", "A", false);
+	assert!(glyph.color);
+	assert_eq!((glyph.left, glyph.top, glyph.height), (ink.left, ink.top, ink.height), "{glyph:?}");
+	let half = |right: bool| {
+		mean_opaque(
+			glyph
+				.data
+				.as_chunks::<4>()
+				.0
+				.iter()
+				.enumerate()
+				.filter(|(i, _)| (*i as u32 % glyph.width >= glyph.width / 2) == right)
+				.map(|(_, p)| p),
+		)
+	};
+	let [r, _, b] = half(false);
+	assert!(r > 2 * b, "left half {:?}", half(false));
+	let [r, _, b] = half(true);
+	assert!(b > 2 * r, "right half {:?}", half(true));
 }
 
 /// Preserved-space paragraph style in `direction`.

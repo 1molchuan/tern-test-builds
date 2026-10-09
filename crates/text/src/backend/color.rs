@@ -637,11 +637,13 @@ impl ColorPainter for Painter<'_> {
 		let Some(path) = glyph_path(self.outlines, self.location, glyph_id) else {
 			return;
 		};
-		let transform = self.transform();
-		let brush_space = brush_transform.map_or(transform, |t| transform.pre_concat(affine(t)));
+		// `fill_path` maps the shader by the path's transform too, so the
+		// shader carries only the brush's own transform within the glyph.
+		let brush_space = brush_transform.map_or_else(Transform::identity, affine);
 		let Some(paint) = self.paint(&brush, brush_space) else {
 			return;
 		};
+		let transform = self.transform();
 		let clip = self.clips.last().and_then(Option::as_ref);
 		let layer = self.layers.last_mut().expect("base layer");
 		layer.fill_path(&path, &paint, FillRule::Winding, transform, clip);
