@@ -14,7 +14,7 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Agent {
 	/// Stable id: the hello app name and, for built-ins, the CLI's name.
-	pub id:          String,
+	pub id:        String,
 	/// What the UI calls it ("Claude Code").
 	pub name:      String,
 	/// The CLI a user types for it (`claude`), for built-ins.
@@ -207,7 +207,7 @@ impl Builtin {
 #[derive(Clone, Copy, Debug)]
 pub struct Inputs<'a> {
 	/// The `PATH` agents will run under.
-	pub path:        &'a OsStr,
+	pub path:     &'a OsStr,
 	/// Where agents are installed and the registry is cached.
 	pub dirs:     &'a Dirs,
 	/// The registry, when one is cached: the built-ins' adapter versions and

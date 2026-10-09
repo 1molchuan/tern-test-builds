@@ -120,7 +120,11 @@ pub fn fetch(dirs: &Dirs, user_agent: &str) -> Result<Registry, RegistryError> {
 			.extension()
 			.is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
 	};
-	for id in BUILTINS.iter().filter(|b| b.icon.is_none()).map(|b| b.registry) {
+	for id in BUILTINS
+		.iter()
+		.filter(|b| b.icon.is_none())
+		.map(|b| b.registry)
+	{
 		let Some(url) = registry.get(id).and_then(|e| e.icon.as_deref()).filter(svg) else {
 			continue;
 		};

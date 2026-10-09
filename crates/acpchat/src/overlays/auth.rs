@@ -224,7 +224,6 @@ fn legacy(meta: &Value) -> Option<Method> {
 	Some(Method::Terminal { program, args: strings(meta.get("args")), env: env_of(meta.get("env")) })
 }
 
-
 /// The sign-in sheet.
 pub struct Auth {
 	/// The agent's name.
@@ -824,10 +823,8 @@ mod tests {
 
 	#[test]
 	fn configure_lists_a_terminal_entry_first() {
-		let goose = entries(
-			&methods(json!([{"id": "goose-provider", "name": "Configure provider"}])),
-			None,
-		);
+		let goose =
+			entries(&methods(json!([{"id": "goose-provider", "name": "Configure provider"}])), None);
 		let mut auth = Auth::new("Goose", goose)
 			.reason("Failed to resolve provider")
 			.configure("Run goose configure", vec!["goose".into(), "configure".into()]);
