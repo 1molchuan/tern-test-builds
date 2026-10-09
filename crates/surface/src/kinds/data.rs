@@ -20,9 +20,9 @@
 //!   a `grow` column. DOM: `div.sf-table > div.sf-tbl(role=table) >
 //!   [div.sf-tbl-row.head > div.sf-tbl-h*] + div.sf-tbl-body(role=rowgroup) >
 //!   div.sf-tbl-row(role=row) > div.sf-tbl-c(role=cell)*` (each row is a grid
-//!   inheriting `.sf-tbl`'s column tracks); a meter cell is `div.sf-tbl-c.meter
-//!   > div.sf-meter[data-style=bar][data-level][data-tone] (role=meter) >
-//!   div.sf-mt-track > (div.sf-mt-fill | div.sf-mt-part…)`.
+//!   inheriting `.sf-tbl`'s column tracks); a meter cell `div.sf-tbl-c.meter`
+//!   holds a `div.sf-meter[data-style=bar][data-level][data-tone]` (role=meter)
+//!   around `div.sf-mt-track>(div.sf-mt-fill | div.sf-mt-part…)`.
 //! - `tree`: `nodes [{id, label, icon, open, children}]` as a disclosure tree
 //!   with 14px indents, guides and chevrons that turn. A chevron click opens or
 //!   closes the item locally (remembered by item id until the program sends a

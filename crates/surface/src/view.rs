@@ -93,8 +93,8 @@ use stencil_term::{
 };
 use stencil_termview::{Child, Docking, Mark, Ruler};
 use stencil_ui::{
-	EditCommand, Event, EventKind, HasUi, InlineStyle, Modifiers, NodeId, NodeKind, PointerButton,
-	SCOPE_ATTR, ScrollBehavior, ScrollBlock, Tag, Ui,
+	EditCommand, Event, EventKind, HasUi, InlineStyle, ItemsRevision, Modifiers, NodeId, NodeKind,
+	PointerButton, SCOPE_ATTR, ScrollBehavior, ScrollBlock, Tag, Ui,
 	anim::{AnimId, Fill},
 	color::Rgb8,
 	css::{Keyword, Length, Property, TimingFunction},
@@ -134,6 +134,10 @@ const LABEL_CHARS: usize = 140;
 
 /// Numbers the views' scope tokens ([`State::scope`]), process-wide.
 static SCOPES: AtomicU64 = AtomicU64::new(0);
+
+/// Numbers the rulers the views publish ([`Ruler::version`]),
+/// process-wide: a view replacing another never repeats its version.
+static RULERS: AtomicU64 = AtomicU64::new(1);
 
 /// The host elements the regions mount into (see the crate docs).
 #[derive(Clone, Copy, Debug)]
@@ -915,6 +919,9 @@ struct Blocks {
 	/// The items as the host's ruler ([`View::ruler`]), from `main`'s
 	/// content top.
 	ruler:    Ruler,
+	/// What `ruler` was built from: `main`'s items, spacing and mounted
+	/// items ([`State::publish`]).
+	built:    Option<(ItemsRevision, (f32, f32), Range<usize>)>,
 	/// Each block's [`decor_sig`], in `main`'s order.
 	sigs:     Vec<u64>,
 	/// Whether each block is a prompt ([`is_prompt`]), in `main`'s order:
@@ -935,7 +942,8 @@ impl Blocks {
 			keys:     FxHashMap::default(),
 			next_key: 0,
 			wraps:    Wraps::default(),
-			ruler:    Ruler { top: 0.0, children: Vec::new() },
+			ruler:    Ruler::default(),
+			built:    None,
 			sigs:     Vec::new(),
 			prompts:  Vec::new(),
 			order:    Vec::new(),
@@ -991,13 +999,17 @@ impl State {
 	/// the engine holds them: each item's extent with the row gap after
 	/// it (an item without a box takes neither), and the head of a work
 	/// run placed before its first block counted toward that block.
+	///
+	/// While `main`'s items and spacing stand, only the blocks mounted then
+	/// or now are taken again (their elements and fold heads); the ruler's
+	/// version moves only when it changed.
 	fn publish<A: 'static>(&mut self, ui: &Ui<A>) {
 		let main = self.regions[0];
 		let (gap, top) = self.spacing;
-		let mut ruler = std::mem::take(&mut self.blocks.ruler);
-		ruler.top = top;
-		ruler.children.clear();
 		let mounted = ui.mounted_items(main);
+		let len = ui.items_len(main);
+		let revision = ui.items_revision(main);
+		let mut ruler = std::mem::take(&mut self.blocks.ruler);
 		// The mounted blocks' ids, while they match the engine's window.
 		let kids = self
 			.nodes
@@ -1008,7 +1020,7 @@ impl State {
 		} else {
 			&[]
 		};
-		ruler.children.extend((0..ui.items_len(main)).map(|i| {
+		let child = |i: usize| {
 			let e = ui.item_extent(main, i);
 			let head = i
 				.checked_sub(mounted.start)
@@ -1022,8 +1034,33 @@ impl State {
 				measured: e.epoch,
 				element:  e.element,
 			}
-		}));
+		};
+		let standing = match (&self.blocks.built, revision) {
+			(Some((r, s, _)), Some(now)) => *r == now && *s == self.spacing,
+			_ => false,
+		};
+		let changed = if standing && ruler.children.len() == len && ruler.top == top {
+			let was = self.blocks.built.as_ref().map_or(0..0, |b| b.2.clone());
+			let mut changed = false;
+			for i in was.chain(mounted.clone()).filter(|&i| i < len) {
+				let now = child(i);
+				if ruler.children[i] != now {
+					ruler.children[i] = now;
+					changed = true;
+				}
+			}
+			changed
+		} else {
+			ruler.top = top;
+			ruler.children.clear();
+			ruler.children.extend((0..len).map(child));
+			true
+		};
+		if changed {
+			ruler.version = RULERS.fetch_add(1, Ordering::Relaxed);
+		}
 		self.blocks.ruler = ruler;
+		self.blocks.built = revision.map(|r| (r, self.spacing, mounted));
 	}
 
 	/// Whether a sync with `surface`, `env` and their `look` and `palette`

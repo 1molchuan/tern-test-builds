@@ -1388,6 +1388,33 @@ fn revealed_contents_paint_and_hit_test_again() {
 }
 
 #[test]
+fn skipped_elements_carried_into_view_by_an_ancestor_lay_out() {
+	let mut d = doc(
+		".s{overflow:auto;height:300px}.lead{height:5000px}.lead.gone{height:0}.\
+		 i{content-visibility:auto;contain-intrinsic-height:auto 50px}.c{height:120px}",
+	);
+	let body = d.body();
+	let s = el(&mut d, body, Tag::Div, "s");
+	let lead = el(&mut d, s, Tag::Div, "lead");
+	// The items sit still in their wrapper: only the wrapper moves.
+	let wrapper = el(&mut d, s, Tag::Div, "");
+	let children: Vec<NodeId> = (0..3)
+		.map(|_| {
+			let i = el(&mut d, wrapper, Tag::Div, "i");
+			el(&mut d, i, Tag::Div, "c")
+		})
+		.collect();
+	d.flush();
+	assert!(children.iter().all(|&c| !d.node(c).layout.has_box), "far below: skipped");
+	d.add_class(lead, "gone");
+	d.flush();
+	assert!(children.iter().all(|&c| d.node(c).layout.has_box), "in view: laid out");
+	d.remove_class(lead, "gone");
+	d.flush();
+	assert!(children.iter().all(|&c| !d.node(c).layout.has_box), "far again: skipped");
+}
+
+#[test]
 fn set_lazy_false_lays_out_every_skippable_element() {
 	let (mut d, _, _, children) = skippable_list(50, "");
 	d.set_lazy(false);

@@ -68,6 +68,7 @@ impl Document {
 			}
 			let root = self.root();
 			self.mark_layout(root);
+			self.visibility.dirty = true;
 		}
 	}
 
@@ -185,10 +186,9 @@ impl Document {
 				}
 				crate::anchor::adjust(self);
 			}
-			if !(laid_out || self.visibility.dirty) {
+			if !self.visibility.pending() {
 				break;
 			}
-			self.visibility.dirty = false;
 			if !crate::visibility::check(self) {
 				break;
 			}

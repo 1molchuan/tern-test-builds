@@ -699,6 +699,9 @@ pub struct Grid {
 	glide:         Option<Glide>,
 	/// The floating rows as the scroll edge draws them.
 	rise:          Rise,
+	/// The scroll edge's `mask-image` and `filter` as last written on the
+	/// blocks ([`Grid::edge_styles`]).
+	edge:          (String, String),
 	/// The shown kitty graphics frames on the GPU.
 	uploads:       images::Uploads,
 	/// Document time the next animated image frame is due (0: none).
@@ -1168,7 +1171,7 @@ impl Grid {
 		let Some(block) = self.blocks.iter_mut().find(|b| b.key == key) else {
 			return;
 		};
-		if block.ruler == *ruler {
+		if (ruler.version != 0 && block.ruler.version == ruler.version) || block.ruler == *ruler {
 			return;
 		}
 		let replaced = !self.pos.follow
@@ -2283,11 +2286,15 @@ impl Grid {
 
 	/// Draws the scroll edge on the blocks for dock `docked`, its rows as
 	/// risen by now ([`Docked::edge`]).
-	fn edge_styles<A: 'static>(&self, ui: &mut Ui<A>, docked: Docked) {
-		let (mask, filter) = docked.edge(self.rise.at(ui.now));
+	fn edge_styles<A: 'static>(&mut self, ui: &mut Ui<A>, docked: Docked) {
+		let edge = docked.edge(self.rise.at(ui.now));
+		if edge == self.edge {
+			return;
+		}
 		ui.style(self.blocks_el)
-			.text(P::MaskImage, &mask)
-			.text(P::Filter, &filter);
+			.text(P::MaskImage, &edge.0)
+			.text(P::Filter, &edge.1);
+		self.edge = edge;
 	}
 
 	/// One frame of the scroll edge following rows coming or going; true
@@ -4612,7 +4619,9 @@ mod tests {
 					element: Some(el),
 				})
 				.collect();
-			self.grid.set_ruler(self.key, &Ruler { top: 0.0, children });
+			self
+				.grid
+				.set_ruler(self.key, &Ruler { top: 0.0, children, version: 0 });
 		}
 
 		/// Draws until the grid is laid out on the layout as it is now, as a

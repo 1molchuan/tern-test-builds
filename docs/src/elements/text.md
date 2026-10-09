@@ -275,8 +275,8 @@ Draws Markdown in omp's dialect through kit's Markdown view, set in the terminal
 split into top-level blocks, each drawn as its own `div.md`; an update re-parses only the blocks whose source
 changed (all of them when the link reference definitions changed). Long documents stay cheap: a block far from
 the viewport is not laid out and holds the height it last had (an estimate before it was ever shown), and the
-line groups of a long code fence and the items of a long list do the same. Find and copy still see the whole
-source.
+line groups of a long code fence and the items of a long list (once it stops streaming) do the same. Find and
+copy still see the whole source.
 
 **Build it:** `tern.ui.md(text)` (see [UI Builders](../reference/ui.md#text-and-code)), or
 `tern.ui.node("md", { text = src, stream = true })`.

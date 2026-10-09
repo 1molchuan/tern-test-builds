@@ -1178,7 +1178,6 @@ impl Document {
 			self.css_particles.borrow_mut().remove(node);
 			self.follow.remove(node);
 			self.input.cancel_wheel(node);
-			self.visibility.auto.remove(&node);
 			self.virtuals.remove(&node);
 			self.anchors.remove(&node);
 			self.nodes.remove(node);
@@ -1524,6 +1523,16 @@ impl Document {
 		self.moved(id);
 		self.input.moved(id);
 		self.mark_repaint(id);
+		self.visibility_moved(id);
+	}
+
+	/// What lies inside box `id` may have moved relative to its clip
+	/// viewport: the next visibility check looks there
+	/// ([`crate::visibility::VisibilityState::moved`]).
+	fn visibility_moved(&mut self, id: NodeId) {
+		if !self.visibility.auto.is_empty() || !self.virtuals.is_empty() {
+			self.visibility.moved(id);
+		}
 	}
 
 	/// Marks scroll container `id` for repaint after its scroll offset or
@@ -1532,7 +1541,7 @@ impl Document {
 	/// refreshes bounds as for [`Document::moved`].
 	pub(crate) fn mark_scrolled(&mut self, id: NodeId) {
 		self.generation = self.generation.wrapping_add(1);
-		self.visibility.dirty = true;
+		self.visibility_moved(id);
 		crate::anchor::scrolled(self, id);
 		self.input.moved_inside(id);
 		let nodes = self.nodes.len();

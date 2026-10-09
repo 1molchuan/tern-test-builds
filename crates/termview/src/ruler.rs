@@ -16,6 +16,10 @@ pub struct Ruler {
 	pub top:      f32,
 	/// The children, in order.
 	pub children: Vec<Child>,
+	/// A count its producer raises whenever the ruler changes, so
+	/// [`crate::Grid::set_ruler`] takes an unchanged one at once; 0:
+	/// compared by content.
+	pub version:  u64,
 }
 
 /// One child of the view on a [`Ruler`].
@@ -189,6 +193,7 @@ mod tests {
 		Ruler {
 			top:      10.0,
 			children: vec![measured(100.0, 1), Child { id: 2, ..measured(0.0, 1) }, guessed(300.0)],
+			version:  0,
 		}
 	}
 

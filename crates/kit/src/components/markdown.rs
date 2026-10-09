@@ -1127,7 +1127,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		}
 		// A long list's items are lazy one by one, like a long code block's
 		// line groups: its block alone would lay out every item once shown.
-		let lazy = self.lazy && items.len() > FENCE_GROUP;
+		// Not while it streams: every append builds it again, and its items
+		// would start over from their estimates, moving what shows.
+		let lazy = self.lazy && !self.streaming && items.len() > FENCE_GROUP;
 		for (k, item) in (0_u64..).zip(items) {
 			let index = self.enter();
 			let (li, cb) = match item.task {

@@ -14,7 +14,11 @@
 //! [`check`] runs after every layout in [`Document::flush`] and after scroll
 //! offsets or the viewport moved: it brings relevance up to date and then
 //! the windows of engine virtual containers ([`crate::items`]); a change
-//! lays out again in the same flush. A skipped element becomes relevant
+//! lays out again in the same flush. It looks only inside the boxes that
+//! moved, resized or scrolled since the last check ([`VisibilityState::moved`])
+//! and at the containers whose items changed, unless what changed reaches
+//! everything (the viewport, focus, a new `auto` element, the lazy switch)
+//! or so much that checking all is cheaper. A skipped element becomes relevant
 //! within one clip-viewport extent of its clip viewport on each side and is
 //! skipped again past two, so a viewport moving a little lays nothing out.
 //! Transforms are ignored: boxes are placed by layout offsets and scroll
@@ -30,6 +34,10 @@ use crate::{
 	gfx, layout, style,
 };
 
+/// Boxes [`VisibilityState::moved`] records before a full check is
+/// cheaper.
+const MOVED_MAX: usize = 1024;
+
 /// `content-visibility: auto` state of an element.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Visibility {
@@ -41,34 +49,91 @@ pub struct Visibility {
 	/// Content-box size when last laid out unskipped
 	/// (`contain-intrinsic-size: auto`).
 	pub remembered: Option<[f32; 2]>,
+	/// Has `content-visibility: auto`.
+	pub auto:       bool,
+	/// Listed in [`VisibilityState::auto`].
+	listed:         bool,
 }
 
 /// Document-wide `content-visibility` state.
 pub struct VisibilityState {
-	/// Elements with `content-visibility: auto`.
-	pub auto:           FxHashSet<NodeId>,
-	/// Scroll offsets or the viewport moved since the last [`check`].
-	pub dirty:          bool,
+	/// Elements with `content-visibility: auto`, and ones that left it or
+	/// the document since the last full check (which drops them).
+	pub auto:     Vec<NodeId>,
+	/// The next [`check`] looks at every element and container.
+	pub dirty:    bool,
+	/// Boxes that moved, resized or scrolled since the last [`check`]: the
+	/// next one looks at what lies inside them (and at a virtual container
+	/// whose item one is).
+	pub moved:    Vec<NodeId>,
+	/// Virtual containers whose items or window changed since the last
+	/// [`check`].
+	pub touched:  Vec<NodeId>,
 	/// Whether relevance follows the clip viewport ([`Document::set_lazy`]).
-	pub lazy:           bool,
-	/// A virtual container's window waits for its first paint to overscan:
-	/// the paint marks the next flush to check again ([`painted`]).
-	pub awaiting_paint: bool,
-	/// Scratch list of `auto`, reused across checks.
-	scratch:            Vec<NodeId>,
+	pub lazy:     bool,
+	/// Virtual containers whose windows wait for their first paint to
+	/// overscan: the paint has the next flush check them again
+	/// ([`painted`]).
+	pub awaiting: Vec<NodeId>,
+	/// Scratch state of [`affected`], reused across checks.
+	scratch:      Scratch,
 	/// Memoized placements, reused across checks.
-	geometry:           Geometry,
+	geometry:     Geometry,
+}
+
+/// What [`affected`] collects, and its walk's state.
+#[derive(Default)]
+struct Scratch {
+	/// `auto` elements to look at.
+	auto:       Vec<NodeId>,
+	/// Virtual containers to look at.
+	containers: Vec<NodeId>,
+	/// Nodes the walk reached.
+	seen:       FxHashSet<NodeId>,
+	/// The walk's stack.
+	stack:      Vec<NodeId>,
 }
 
 impl Default for VisibilityState {
 	fn default() -> Self {
 		Self {
-			auto:           FxHashSet::default(),
-			dirty:          false,
-			lazy:           true,
-			awaiting_paint: false,
-			scratch:        Vec::new(),
-			geometry:       Geometry::default(),
+			auto:     Vec::new(),
+			dirty:    false,
+			moved:    Vec::new(),
+			touched:  Vec::new(),
+			lazy:     true,
+			awaiting: Vec::new(),
+			scratch:  Scratch::default(),
+			geometry: Geometry::default(),
+		}
+	}
+}
+
+impl VisibilityState {
+	/// Whether a [`check`] has anything to look at.
+	pub const fn pending(&self) -> bool {
+		self.dirty || !self.moved.is_empty() || !self.touched.is_empty()
+	}
+
+	/// Box `id` moved, resized or scrolled: the next [`check`] looks inside
+	/// it.
+	pub fn moved(&mut self, id: NodeId) {
+		if self.dirty {
+			return;
+		}
+		if self.moved.len() >= MOVED_MAX {
+			self.dirty = true;
+			self.moved.clear();
+		} else {
+			self.moved.push(id);
+		}
+	}
+
+	/// Virtual container `id`'s items or window changed: the next [`check`]
+	/// looks at it.
+	pub fn touch(&mut self, id: NodeId) {
+		if !self.dirty && !self.touched.contains(&id) {
+			self.touched.push(id);
 		}
 	}
 }
@@ -178,58 +243,146 @@ fn reaches(rect: [f32; 4], clip: gfx::Rect, k: f32) -> bool {
 /// containers up to date against the layout as it stands; true when a
 /// change needs another layout.
 pub fn check(doc: &mut Document) -> bool {
+	let full = std::mem::take(&mut doc.visibility.dirty);
+	let mut moved = std::mem::take(&mut doc.visibility.moved);
+	let mut touched = std::mem::take(&mut doc.visibility.touched);
+	let mut scratch = std::mem::take(&mut doc.visibility.scratch);
 	let mut geometry = std::mem::take(&mut doc.visibility.geometry);
 	geometry.clear();
-	let mut changed = relevance(doc, &mut geometry);
-	changed |= crate::items::check(doc, &mut geometry);
-	doc.visibility.geometry = geometry;
+	let focus = focus_of(doc);
+	let changed = if !full && affected(doc, &moved, &mut scratch) {
+		for &c in &touched {
+			if !scratch.containers.contains(&c) {
+				scratch.containers.push(c);
+			}
+		}
+		let mut changed = false;
+		for &id in &scratch.auto {
+			changed |= judge(doc, &mut geometry, &focus, id);
+		}
+		changed | crate::items::check(doc, &mut geometry, &scratch.containers)
+	} else {
+		let changed = relevance(doc, &mut geometry, &focus);
+		scratch.containers.clear();
+		scratch.containers.extend(doc.virtuals.keys().copied());
+		changed | crate::items::check(doc, &mut geometry, &scratch.containers)
+	};
+	// Anything the check itself recorded waits for the next one.
+	moved.clear();
+	moved.append(&mut doc.visibility.moved);
+	touched.clear();
+	touched.append(&mut doc.visibility.touched);
+	let vs = &mut doc.visibility;
+	(vs.moved, vs.touched, vs.scratch, vs.geometry) = (moved, touched, scratch, geometry);
 	changed
 }
 
-/// The relevance pass of [`check`].
-fn relevance(doc: &mut Document, geometry: &mut Geometry) -> bool {
-	if doc.visibility.auto.is_empty() {
-		return false;
+/// Collects into `scratch` the `auto` elements and virtual containers
+/// inside the boxes in `moved`, and the containers holding one of them as
+/// an item; false when the walk would visit more nodes than checking every
+/// element costs.
+fn affected(doc: &Document, moved: &[NodeId], scratch: &mut Scratch) -> bool {
+	let Scratch { auto, containers, seen, stack } = scratch;
+	auto.clear();
+	containers.clear();
+	seen.clear();
+	let mut budget = 4 * (doc.visibility.auto.len() + doc.virtuals.len()) + 256;
+	for &m in moved {
+		if !doc.contains(m) {
+			continue;
+		}
+		// An item resized: its container measures it again.
+		if let Some(p) = doc.parent(m)
+			&& doc.virtuals.contains_key(&p)
+			&& !containers.contains(&p)
+		{
+			containers.push(p);
+		}
+		if !seen.insert(m) {
+			continue;
+		}
+		stack.clear();
+		stack.push(m);
+		while let Some(n) = stack.pop() {
+			if budget == 0 {
+				return false;
+			}
+			budget -= 1;
+			let node = &doc.nodes[n];
+			if node.visibility.auto {
+				auto.push(n);
+			}
+			if doc.virtuals.contains_key(&n) && !containers.contains(&n) {
+				containers.push(n);
+			}
+			// Nothing inside skipped contents has a box to check.
+			if node.visibility.skipped {
+				continue;
+			}
+			stack.extend(node.children.iter().copied().filter(|&c| seen.insert(c)));
+		}
 	}
-	let lazy = doc.visibility.lazy;
-	let focus: SmallVec<[NodeId; 4]> = doc.focused().map_or_else(SmallVec::new, |f| {
+	true
+}
+
+/// The `auto` elements holding focus: relevant wherever they are.
+type Focus = SmallVec<[NodeId; 4]>;
+
+/// The `auto` inclusive ancestors of `doc`'s focused element.
+fn focus_of(doc: &Document) -> Focus {
+	doc.focused().map_or_else(SmallVec::new, |f| {
 		doc.inclusive_ancestors(f)
-			.filter(|a| doc.visibility.auto.contains(a))
+			.filter(|&a| doc.nodes[a].visibility.auto)
 			.collect()
-	});
-	let mut ids = std::mem::take(&mut doc.visibility.scratch);
-	ids.clear();
-	ids.extend(doc.visibility.auto.iter().copied());
+	})
+}
+
+/// The relevance pass of a full [`check`]: every `auto` element, dropping
+/// the ones that left it or the document.
+fn relevance(doc: &mut Document, geometry: &mut Geometry, focus: &Focus) -> bool {
+	let mut ids = std::mem::take(&mut doc.visibility.auto);
 	let mut changed = false;
-	for &id in &ids {
-		if !doc.contains(id) {
-			doc.visibility.auto.remove(&id);
-			continue;
+	ids.retain(|&id| {
+		let listed = doc.contains(id) && doc.nodes[id].visibility.auto;
+		if !listed {
+			if doc.contains(id) {
+				doc.nodes[id].visibility.listed = false;
+			}
+			return false;
 		}
-		// Boxless (under `display: none` or a skipped ancestor): it keeps its
-		// state until it has a place again.
-		let Some(place) = geometry.place(doc, id) else {
-			continue;
-		};
-		let [w, h] = doc.box_size(id);
-		let rect = [place.origin[0], place.origin[1], w, h];
-		let v = doc.nodes[id].visibility;
-		let near = reaches(rect, place.clip, 1.0);
-		if v.activated && near {
-			doc.nodes[id].visibility.activated = false;
-		}
-		let relevant = !lazy
-			|| v.activated
-			|| focus.contains(&id)
-			|| near
-			|| (!v.skipped && reaches(rect, place.clip, 2.0));
-		if relevant == v.skipped {
-			set_skipped(doc, id, !relevant);
-			changed = true;
-		}
-	}
-	doc.visibility.scratch = ids;
+		changed |= judge(doc, geometry, focus, id);
+		true
+	});
+	ids.append(&mut doc.visibility.auto);
+	doc.visibility.auto = ids;
 	changed
+}
+
+/// Brings `auto` element `id`'s relevance up to date; true when it changed
+/// (another layout follows).
+fn judge(doc: &mut Document, geometry: &mut Geometry, focus: &Focus, id: NodeId) -> bool {
+	// Boxless (under `display: none` or a skipped ancestor): it keeps its
+	// state until it has a place again.
+	let Some(place) = geometry.place(doc, id) else {
+		return false;
+	};
+	let [w, h] = doc.box_size(id);
+	let rect = [place.origin[0], place.origin[1], w, h];
+	let v = doc.nodes[id].visibility;
+	let near = reaches(rect, place.clip, 1.0);
+	if v.activated && near {
+		doc.nodes[id].visibility.activated = false;
+	}
+	let relevant = !doc.visibility.lazy
+		|| v.activated
+		|| near
+		|| (!v.skipped && reaches(rect, place.clip, 2.0))
+		|| focus.contains(&id);
+	if relevant == v.skipped {
+		set_skipped(doc, id, !relevant);
+		return true;
+	}
+	false
 }
 
 /// Skips or lays out `id`'s contents.
@@ -251,22 +404,24 @@ pub fn styled(doc: &mut Document, node: NodeId, was: Option<K>, is: Option<K>) {
 		let v = &mut doc.nodes[node].visibility;
 		v.skipped = auto;
 		v.activated = false;
-		if auto {
-			doc.visibility.auto.insert(node);
-		} else {
+		v.auto = auto;
+		if !auto {
 			v.remembered = None;
-			doc.visibility.auto.remove(&node);
+		} else if !v.listed {
+			v.listed = true;
+			doc.visibility.auto.push(node);
 		}
 	}
 	style::content_visibility_changed(doc, node, matches!(is, Some(K::Auto | K::Hidden)));
-	doc.visibility.dirty = true;
+	doc.visibility.moved(node);
 }
 
 /// A display list was built: windows waiting for their first paint check
 /// again on the next flush.
 pub fn painted(doc: &mut Document) {
-	if std::mem::take(&mut doc.visibility.awaiting_paint) {
-		doc.visibility.dirty = true;
+	let vs = &mut doc.visibility;
+	for c in std::mem::take(&mut vs.awaiting) {
+		vs.touch(c);
 	}
 }
 
@@ -279,7 +434,7 @@ pub fn activate(doc: &mut Document, node: NodeId) {
 	}
 	let mut at = doc.parent(node);
 	while let Some(a) = at {
-		if doc.visibility.auto.contains(&a) {
+		if doc.nodes[a].visibility.auto {
 			doc.nodes[a].visibility.activated = true;
 			if doc.nodes[a].visibility.skipped {
 				set_skipped(doc, a, false);

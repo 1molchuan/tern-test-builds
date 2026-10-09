@@ -96,7 +96,7 @@ pub use input::{
 	ScrollBlock, ScrollPhase, Shortcut, ShortcutError, SwipeDirection, SwipeKind, TextPos,
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
-pub use items::{ItemExtent, Items, MAX_EXTENT, Mount, Unmount, settle_items};
+pub use items::{ItemExtent, Items, ItemsRevision, MAX_EXTENT, Mount, Unmount, settle_items};
 pub use paint::{PaintCounts, PaintCx, Painter, WindowCorners};
 pub use painter_animation::PainterTimeline;
 pub use screenshot::Framing;

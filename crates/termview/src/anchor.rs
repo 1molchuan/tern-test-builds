@@ -159,6 +159,7 @@ mod tests {
 				element: Some(element),
 				..Child::default()
 			}],
+			version: 0,
 		}
 		.spot(y)
 		.unwrap()
@@ -178,6 +179,7 @@ mod tests {
 				Child { id: 2, px: 1000.0, ..Child::default() },
 				Child { id: 3, px: 1000.0, ..Child::default() },
 			],
+			version:  0,
 		};
 		let spot = ruler.spot(1200.0).unwrap();
 		let anchor = Anchor::find(&ui, block, 1200.0, spot);
@@ -241,6 +243,7 @@ mod tests {
 		let ruler = Ruler {
 			top:      1000.0,
 			children: vec![Child { id: 1, px: 1000.0, ..Child::default() }],
+			version:  0,
 		};
 		assert_eq!(Anchor::find(&ui, block, 1200.0, ruler.spot(1200.0).unwrap()), None);
 		ui.set_style(previous, "height:1000px;flex:none");

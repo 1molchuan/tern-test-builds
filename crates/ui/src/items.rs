@@ -38,7 +38,10 @@
 #[allow(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
 mod tests;
 
-use std::ops::Range;
+use std::{
+	ops::Range,
+	sync::atomic::{AtomicU64, Ordering},
+};
 
 use smallvec::SmallVec;
 
@@ -167,10 +170,16 @@ fn stride_index(y: f32, stride: f32) -> usize {
 	index
 }
 
+/// Hands out [`Virtual::instance`]s.
+static INSTANCES: AtomicU64 = AtomicU64::new(0);
+
 /// The state of one virtual container.
 pub struct Virtual {
 	/// The items' extents.
 	model:       Model,
+	/// Identifies this model of the items ([`ItemsRevision`]): taken anew
+	/// whenever the model is replaced.
+	instance:    u64,
 	/// DOM children per item (a grid row's cells).
 	span:        usize,
 	/// The items mounted.
@@ -209,9 +218,10 @@ pub struct Virtual {
 }
 
 impl Virtual {
-	const fn new(model: Model) -> Self {
+	fn new(model: Model) -> Self {
 		Self {
 			model,
+			instance: INSTANCES.fetch_add(1, Ordering::Relaxed),
 			span: 1,
 			window: 0..0,
 			elements: Vec::new(),
@@ -485,18 +495,13 @@ fn measure(doc: &mut Document, c: NodeId) {
 	}
 }
 
-/// The window pass of [`crate::visibility::check`]: measures mounted
-/// items, picks the wanted ones and sizes the stand-in padding; true when
-/// the padding changed (another layout follows).
-pub fn check(doc: &mut Document, geometry: &mut Geometry) -> bool {
-	if doc.virtuals.is_empty() {
-		return false;
-	}
-	let ids: SmallVec<[NodeId; 8]> = doc.virtuals.keys().copied().collect();
+/// The window pass of [`crate::visibility::check`] over `containers`:
+/// measures their mounted items, picks the wanted ones and sizes the
+/// stand-in padding; true when a padding changed (another layout follows).
+pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId]) -> bool {
 	let (lazy, frame) = (doc.visibility.lazy, doc.paint.frame);
 	let mut changed = false;
-	let mut unpainted = false;
-	for c in ids {
+	for &c in containers {
 		if !doc.contains(c) {
 			doc.virtuals.remove(&c);
 			continue;
@@ -545,7 +550,7 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry) -> bool {
 		if !v.wanted.is_empty() && v.painted.is_none() {
 			v.painted = Some(frame);
 		}
-		unpainted |= !painted && v.painted.is_some();
+		let waits = !painted && v.painted.is_some();
 		let pads = v.pads_at(real, at);
 		if pads != v.pads {
 			v.pads = pads;
@@ -556,13 +561,23 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry) -> bool {
 			}
 			changed = true;
 		}
-	}
-	// Overscan waits for the window's first paint: check again after it.
-	if unpainted {
-		doc.visibility.awaiting_paint = true;
-		doc.wake_at(doc.now);
+		// Overscan waits for the window's first paint: check again after it.
+		if waits && !doc.visibility.awaiting.contains(&c) {
+			doc.visibility.awaiting.push(c);
+			doc.wake_at(doc.now);
+		}
 	}
 	changed
+}
+
+/// A version of a virtual container's items ([`Document::items_revision`]):
+/// two equal ones saw the same items, extents and order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ItemsRevision {
+	/// The model the items live in.
+	instance: u64,
+	/// Its changes.
+	model:    u64,
 }
 
 /// One item's extent, for hosts that place a position on items
@@ -601,7 +616,7 @@ impl Document {
 		if let Some(v) = self.virtuals.get_mut(&container) {
 			v.follow();
 		}
-		self.visibility.dirty = true;
+		self.visibility.touch(container);
 		self.mark_layout(container);
 	}
 
@@ -636,7 +651,10 @@ impl Document {
 		let model = Model::Uniform { len, stride: stride.max(0.0) };
 		match v.model {
 			Model::Uniform { len: l, stride: s } if l == len && s == stride => return,
-			_ => v.model = model,
+			_ => {
+				v.model = model;
+				v.instance = INSTANCES.fetch_add(1, Ordering::Relaxed);
+			},
 		}
 		self.items_changed(container);
 	}
@@ -705,7 +723,7 @@ impl Document {
 		};
 		let changed = e.constrain(width, line);
 		if changed {
-			self.visibility.dirty = true;
+			self.visibility.touch(container);
 		}
 		changed
 	}
@@ -781,7 +799,7 @@ impl Document {
 		for el in carriers.into_iter().flatten().flatten() {
 			self.mark_layout(el);
 		}
-		self.visibility.dirty = true;
+		self.visibility.touch(container);
 		self.mark_layout(container);
 	}
 
@@ -793,7 +811,7 @@ impl Document {
 			&& v.pinned != index
 		{
 			v.pinned = index;
-			self.visibility.dirty = true;
+			self.visibility.touch(container);
 		}
 	}
 
@@ -891,6 +909,19 @@ impl Document {
 		self.virtuals.get(&container).map_or(0, |v| v.model.len())
 	}
 
+	/// The version of `container`'s items: moves whenever an item's
+	/// extent, identity or place moves (not when another one mounts).
+	/// Hosts mirroring [`Self::item_extent`] rebuild only when it moved;
+	/// `None` for an unknown container.
+	pub fn items_revision(&self, container: NodeId) -> Option<ItemsRevision> {
+		let v = self.virtuals.get(&container)?;
+		let model = match &v.model {
+			Model::Keyed(e) => e.revision(),
+			Model::Uniform { .. } => 0,
+		};
+		Some(ItemsRevision { instance: v.instance, model })
+	}
+
 	/// The first element of mounted item `index` (the pinned one's too).
 	pub fn item_element(&self, container: NodeId, index: usize) -> Option<NodeId> {
 		let v = self.virtuals.get(&container)?;
@@ -964,7 +995,7 @@ impl<A: 'static> Ui<A> {
 	/// [`Document::set_uniform_items`]; each is one element.
 	pub fn set_items(&mut self, container: NodeId, items: Items<A>) {
 		self.items.insert(container, items);
-		self.doc.visibility.dirty = true;
+		self.doc.visibility.touch(container);
 	}
 
 	/// Takes `container`'s item builders back (it stops settling).
