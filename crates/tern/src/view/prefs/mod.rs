@@ -42,11 +42,13 @@
 //! kit page's (`stencil_kit::prefs`: Tab stays in the sheet, ↑↓ rows, ←→
 //! pages, ⏎ acts, letters search, Esc one layer back), ⌘F search, ⌘W
 //! closes; on the edge grip ←→ resize and ⏎ restores the default width.
+//! The Close block and Close tab keys close the sheet wherever focus is
+//! (`keys::pressed`), so they never end a block behind it.
 //! The theme gallery, the prompt style and shape lists and each of the
 //! segment designer's lists are one Tab stop each whose arrows move inside
 //! them and on to the rows around them at their ends.
-//! With focus in a pane every key is the terminal's, and commands leave the
-//! sheet open; closing gives the focused pane its keys back.
+//! With focus in a pane every other key is the terminal's, and commands
+//! leave the sheet open; closing gives the focused pane its keys back.
 
 mod appearance;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

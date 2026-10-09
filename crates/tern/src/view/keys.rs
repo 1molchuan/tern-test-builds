@@ -723,7 +723,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		match resolved {
 			Some(Resolved::Sequence(action)) => {
 				if let Some(action) = action {
-					run(app, action);
+					pressed(app, action);
 				}
 				true
 			},
@@ -731,7 +731,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 				super::composer::key(app, &press)
 					|| match resolved {
 						Some(Resolved::Run(action)) if is_tern(&action) => {
-							run(app, action);
+							pressed(app, action);
 							true
 						},
 						_ if m.meta || m.ctrl => false,
@@ -774,7 +774,7 @@ fn keyup(app: &mut Tern, ev: &mut Event) {
 	app.taps = after;
 	if let Some(action) = ran {
 		app.sequence = Sequence::default();
-		run(app, action);
+		pressed(app, action);
 		ev.prevent();
 		ev.stop();
 	}
@@ -819,6 +819,19 @@ fn is_field(app: &Tern, node: NodeId) -> bool {
 pub fn named(app: &mut Tern, name: &str) -> Result<(), String> {
 	run(app, name.parse::<Action>().map_err(|error| error.to_string())?);
 	Ok(())
+}
+
+/// Runs the action keys pressed (a chord, a sequence's last key, a modifier
+/// tap). While the Settings sheet shows, the Close block and Close tab keys
+/// close it instead, wherever focus is: a close meant for the sheet never
+/// ends the block behind it.
+fn pressed(app: &mut Tern, action: Action) {
+	if prefs::is_open(app) && matches!(action, Action::Run(Command::ClosePane | Command::CloseTab))
+	{
+		prefs::close(app);
+	} else {
+		run(app, action);
+	}
 }
 
 /// Runs a shortcut's action.
@@ -1302,6 +1315,43 @@ mod tests {
 		};
 		assert!(!apple.keyboard().is_pc());
 		assert_eq!(title(apple), "Rendered or source  ⌘E");
+	}
+
+	/// With Settings open and focus outside it, Close block's key closes
+	/// Settings and leaves the blocks alone; pressed again, it closes the
+	/// focused block.
+	#[test]
+	fn close_block_key_closes_open_settings_before_any_block() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let settings = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			confirm_close: crate::settings::ConfirmClose::Never,
+			..Default::default()
+		};
+		let keyboard = settings.keyboard();
+		let mut app =
+			Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		apply(&mut app);
+		app.session.split(crate::layout::Axis::Row);
+		app.render();
+		let close = if keyboard.is_pc() {
+			letter('w', keyboard.physical(mods(true, true, false, false)))
+		} else {
+			letter('w', META)
+		};
+		assert_eq!(resolve(&app, &close), Some(Resolved::Run(Action::Run(Command::ClosePane))));
+
+		prefs::open(&mut app, None);
+		app.ui.blur();
+		app.render();
+		assert!(prefs::is_open(&app) && !prefs::has_focus(&app));
+		type_key(&mut app, &close);
+		assert!(!prefs::is_open(&app));
+		assert_eq!(app.session.panes.len(), 2);
+
+		type_key(&mut app, &close);
+		assert_eq!(app.session.panes.len(), 1);
 	}
 
 	#[test]
