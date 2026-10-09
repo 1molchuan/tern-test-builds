@@ -270,6 +270,10 @@ struct DispSpace {
 	origin:     [f32; 2],
 	/// Device px of the filtered texture's texel 0 in that surface.
 	tex_origin: [f32; 2],
+	/// Texel of the filter input's texture that holds the filtered
+	/// texture's texel 0: nonzero only when a variable blur reads a crop of
+	/// a larger texture (a fragment canvas) in place.
+	src_at:     [f32; 2],
 }
 
 impl DispSpace {
@@ -284,6 +288,7 @@ impl DispSpace {
 			map,
 			origin,
 			tex_origin: [0.0; 2],
+			src_at: [0.0; 2],
 		}
 	}
 
@@ -317,7 +322,58 @@ impl DispSpace {
 			map,
 			origin,
 			tex_origin,
+			src_at: [0.0; 2],
 		}
+	}
+}
+
+/// Appends the passes of a surface drawing `segs` into `target`: one pass
+/// per draw segment, the work of op segments between them. The target's
+/// clear rides on its first drawing pass, and gets a pass of its own only
+/// before an op that touches the target or, with nothing drawn, at the end
+/// (a recycled target holds stale pixels). A pass that neither clears nor
+/// draws is not emitted.
+fn emit_segs(
+	out: &mut Vec<Op>,
+	target: Tex,
+	extent: [u32; 2],
+	globals: u32,
+	clear: [f64; 4],
+	segs: Vec<Seg>,
+) {
+	let mut cleared = false;
+	for seg in segs {
+		match seg {
+			Seg::Draws(draws) => {
+				if draws.is_empty() {
+					continue;
+				}
+				out.push(Op::Pass { target, extent, globals, clear: (!cleared).then_some(clear), draws });
+				cleared = true;
+			},
+			Seg::Ops(ops) => {
+				if !cleared && ops.iter().any(|op| op_touches(op, target)) {
+					out.push(Op::Pass { target, extent, globals, clear: Some(clear), draws: Vec::new() });
+					cleared = true;
+				}
+				out.extend(ops);
+			},
+		}
+	}
+	if !cleared {
+		out.push(Op::Pass { target, extent, globals, clear: Some(clear), draws: Vec::new() });
+	}
+}
+
+/// Whether `op` reads or writes `t`.
+fn op_touches(op: &Op, t: Tex) -> bool {
+	let drawn = |draws: &[Draw]| draws.iter().any(|d| d.tex == t);
+	match op {
+		Op::Pass { target, draws, .. } => *target == t || drawn(draws),
+		Op::Filter { target, src, aux, .. } => [*target, *src, *aux].contains(&t),
+		Op::Copy { src, dst, .. } => *src == t || *dst == t,
+		Op::Compose { target, slots, .. } => *target == t || slots.iter().any(|s| drawn(&s.draws)),
+		Op::Extract { target, src, .. } => *target == t || *src == t,
 	}
 }
 
@@ -1088,39 +1144,7 @@ impl Canvas {
 			}
 			segs = vec![Seg::Draws(draws)];
 		}
-		let mut cleared = false;
-		for seg in segs {
-			match seg {
-				Seg::Draws(draws) => {
-					self.ops.push(Op::Pass {
-						target,
-						extent,
-						globals,
-						clear: (!cleared).then_some(clear),
-						draws,
-					});
-					cleared = true;
-				},
-				Seg::Ops(ops) => {
-					if !cleared {
-						self.ops.push(Op::Pass {
-							target,
-							extent,
-							globals,
-							clear: Some(clear),
-							draws: Vec::new(),
-						});
-						cleared = true;
-					}
-					self.ops.extend(ops);
-				},
-			}
-		}
-		if !cleared {
-			self
-				.ops
-				.push(Op::Pass { target, extent, globals, clear: Some(clear), draws: Vec::new() });
-		}
+		emit_segs(&mut self.ops, target, extent, globals, clear, segs);
 	}
 
 	fn plan_cmds(
@@ -1209,7 +1233,9 @@ impl Canvas {
 					self.stroke(scale, surf, pts, *width, paint, dash.as_ref(), *round_caps);
 				},
 				Cmd::Fragment { rect, fragment } => {
-					self.plan_fragment(cx, sh, surf, *rect, fragment);
+					if !self.plan_inline(cx, sh, surf, *rect, fragment) {
+						self.plan_fragment(cx, sh, surf, *rect, fragment);
+					}
 				},
 			}
 			if !matches!(cmd, Cmd::PushLayer(_) | Cmd::Fragment { .. }) {
@@ -2504,7 +2530,7 @@ impl Canvas {
 			content: 0,
 		};
 		if let Some(old) = self.cache.insert(key, entry) {
-			self.give_back(old.target);
+			self.give_back(old.target, frame);
 		}
 	}
 
@@ -2523,6 +2549,68 @@ impl Canvas {
 			}
 		}
 	}
+
+	// Inline fragment references ([`crate::inline`]).
+
+	/// Plans the reference at `rect` to `fragment` inline when this canvas's
+	/// prepass placed its recording for it ([`crate::inline::Placed`]): the
+	/// recording's commands, moved onto the reference, draw straight into
+	/// `surf` under a clip to the reference, with the recording's content
+	/// hashes and glyphs at the frame's device density, so the surface
+	/// records an item per command and no canvas, pass or composite is
+	/// spent on it. A reference to the canvas's own fragment or to one being
+	/// planned inline around it (a cycle), or below
+	/// [`crate::canvas::MAX_DEPTH`] inlined recordings, draws nothing. False,
+	/// with nothing planned, for a reference drawn through the fragment's
+	/// canvas ([`Self::plan_fragment`]).
+	fn plan_inline(
+		&mut self,
+		cx: &mut Cx<'_>,
+		sh: &mut Access<'_>,
+		surf: &mut Surf,
+		rect: Rect,
+		fragment: &Fragment,
+	) -> bool {
+		let id = fragment.id;
+		if !self
+			.inline
+			.copies
+			.get(&id)
+			.is_some_and(|p| p.reference == rect)
+		{
+			return false;
+		}
+		if cx.me == Some(id)
+			|| self.inline.stack.contains(&id)
+			|| self.inline.stack.len() >= crate::canvas::MAX_DEPTH
+		{
+			return true;
+		}
+		let Some(mut placed) = self.inline.copies.remove(&id) else {
+			return false;
+		};
+		if fragment_shows(&placed.clip, &surf.visible()) {
+			self.inline.stack.push(id);
+			let hashes = std::mem::replace(&mut self.hashes, std::mem::take(&mut placed.hashes));
+			let clips = surf.clips.len();
+			// The recording's glyphs are baked at the frame's device density.
+			let glyph_scale = std::mem::replace(&mut surf.glyph_scale, cx.scale);
+			self.push_clip(surf, placed.clip, Radii::ZERO);
+			let scene = placed.moved.as_ref().unwrap_or(&placed.fragment.scene);
+			let mut inner = Cx { device: cx.device, scene, scale: cx.scale, frags: cx.frags, me: cx.me };
+			let mut cursor = 0;
+			self.plan_cmds(&mut inner, sh, &mut cursor, surf, true);
+			surf.clips.truncate(clips);
+			surf.glyph_scale = glyph_scale;
+			placed.hashes = std::mem::replace(&mut self.hashes, hashes);
+			self.inline.stack.pop();
+		}
+		surf.pending = None;
+		self.inline.copies.insert(id, placed);
+		true
+	}
+
+	// End of inline fragment references.
 
 	/// Composites the canvas of `fragment` (planned before this canvas, with
 	/// the newest version referenced this frame) with its local
@@ -2596,7 +2684,8 @@ impl Canvas {
 		{
 			nested.push(key);
 		}
-		let dims = if out == canvas { px } else { self.dims_of(out) };
+		// The canvas's frame target is a bucket holding `px`.
+		let dims = if out == canvas { f.dims } else { self.dims_of(out) };
 		let used = Rect::new(0.0, 0.0, uw as f32 * factor / rs, uh as f32 * factor / rs);
 		let comp = Comp {
 			m:      m.to_cols_array(),
@@ -2731,7 +2820,9 @@ impl Canvas {
 		let top = Rect::new(src.x - pad, src.y - pad, src.w + 2.0 * pad, split - src.y + pad);
 		let canvas = Tex::Fragment(fragment.id);
 		if top.h > 0.0 {
-			let c = comp(top, src, [1.0, 1.0], parent.clip_f());
+			// The canvas's frame target is a bucket holding `px`.
+			let ratio = [px[0] as f32 / f.dims[0] as f32, px[1] as f32 / f.dims[1] as f32];
+			let c = comp(top, src, ratio, parent.clip_f());
 			self.push_comp(parent, c, Pipe::Comp(BlendMode::Normal), canvas);
 		}
 		let banded = band.map(|band| {
@@ -2841,29 +2932,19 @@ impl Canvas {
 		let refill =
 			entry.is_some_and(|e| e.used < frame && e.target.w >= ext[0] && e.target.h >= ext[1]);
 		let device = cx.device;
-		let target = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
-		let mut surf = self.new_surf(sh, target, origin, ext, rs, [0.0; 4], self.chain.len());
-		let copy = Comp {
-			m:      Mat4::IDENTITY.to_cols_array(),
-			quad:   r4(&read),
-			src:    [0.0, 0.0, px[0] as f32 / rs, px[1] as f32 / rs],
-			shape:  [0.0; 4],
-			sr0:    [0.0; 4],
-			sr1:    [0.0; 4],
-			mask:   [0.0; 4],
-			params: [1.0, 0.0, surf.clip_f(), 0.0],
-			extra:  [1.0, 1.0, 0.0, 0.0],
-		};
-		self.push_comp(&mut surf, copy, Pipe::Comp(BlendMode::Normal), Tex::Fragment(id));
-		self.emit(surf);
 		let mut ops = Vec::new();
 		let map = layer.bounds.translate(-rect.x, -rect.y);
-		let space = DispSpace::identity(map, origin);
-		let filtered = self.apply_filters(
+		let mut space = DispSpace::identity(map, origin);
+		// The first blur pass reads the band's texels straight from the
+		// canvas (every filter here is a variable blur, see
+		// `plan_fragment_layer`), so no copy of them is made first.
+		space.src_at = [x0 as f32, y0 as f32];
+		let canvas = Tex::Fragment(id);
+		let mut filtered = self.apply_filters(
 			device,
 			sh,
 			rs,
-			target,
+			canvas,
 			ext,
 			&layer.filters,
 			false,
@@ -2871,8 +2952,25 @@ impl Canvas {
 			&mut ops,
 			true,
 		);
-		if filtered != target {
-			self.release(target);
+		if filtered == canvas {
+			// No filter ran (masks not uploaded): the band is the canvas's
+			// texels, copied out.
+			let target = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
+			let mut surf = self.new_surf(sh, target, origin, ext, rs, [0.0; 4], self.chain.len());
+			let copy = Comp {
+				m:      Mat4::IDENTITY.to_cols_array(),
+				quad:   r4(&read),
+				src:    [0.0, 0.0, px[0] as f32 / rs, px[1] as f32 / rs],
+				shape:  [0.0; 4],
+				sr0:    [0.0; 4],
+				sr1:    [0.0; 4],
+				mask:   [0.0; 4],
+				params: [1.0, 0.0, surf.clip_f(), 0.0],
+				extra:  [px[0] as f32 / f.dims[0] as f32, px[1] as f32 / f.dims[1] as f32, 0.0, 0.0],
+			};
+			self.push_comp(&mut surf, copy, Pipe::Comp(BlendMode::Normal), canvas);
+			self.emit(surf);
+			filtered = target;
 		}
 		let texels = [x0, y0, i64::from(ext[0]), i64::from(ext[1])];
 		let ordered = self.hold == 0;
@@ -3404,9 +3502,15 @@ impl Canvas {
 					let mut p = spatial(fmode::VARIABLE_BLUR);
 					p.flags = u32::from(clamp);
 					p.v[4] = [sigma.max(0.0), flag(image.a8), 1.0, 0.0];
+					// The horizontal pass reads the input in place, from
+					// `src_at` on; the vertical one reads its own result.
+					if cur == input {
+						p.v[7] = [space.src_at[0], space.src_at[1], 0.0, 0.0];
+					}
 					let horizontal = self.filter_op(sh, device, ext, p, cur, Tex::Image(mask.0), ops);
 					p.v[4][2] = 0.0;
 					p.v[4][3] = 1.0;
+					p.v[7] = [0.0; 4];
 					let next = self.filter_op(sh, device, ext, p, horizontal, Tex::Image(mask.0), ops);
 					if release {
 						self.release(horizontal);
@@ -3871,6 +3975,70 @@ mod tests {
 		renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT, None);
 		assert!(renderer.sh.svg_rasters.is_empty());
 		assert!(renderer.sh.images.is_empty(), "dead retained sources release GPU images");
+	}
+
+	fn draws(tex: Tex) -> Vec<Draw> {
+		vec![Draw { pipe: Pipe::Prim, tex, range: 0..1 }]
+	}
+
+	/// `(clear, draw count)` of each pass `ops` holds into `target`.
+	fn passes(ops: &[Op], target: Tex) -> Vec<(bool, usize)> {
+		ops.iter()
+			.filter_map(|op| match op {
+				Op::Pass { target: t, clear, draws, .. } if *t == target => {
+					Some((clear.is_some(), draws.len()))
+				},
+				_ => None,
+			})
+			.collect()
+	}
+
+	#[test]
+	fn surfaces_emit_no_pass_that_neither_clears_nor_draws() {
+		let target = Tex::Pool(0);
+		let mut ops = Vec::new();
+		let segs = vec![
+			Seg::Draws(draws(Tex::Dummy)),
+			Seg::Draws(Vec::new()),
+			Seg::Ops(vec![Op::Copy { src: Tex::Pool(1), dst: Tex::Pool(2), extent: [4, 4] }]),
+			Seg::Draws(Vec::new()),
+			Seg::Draws(draws(Tex::Dummy)),
+		];
+		emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], segs);
+		assert_eq!(passes(&ops, target), [(true, 1), (false, 1)]);
+		assert_eq!(ops.len(), 3, "the copy between them stays");
+	}
+
+	#[test]
+	fn surfaces_keep_every_needed_clear() {
+		let target = Tex::Pool(0);
+		let filter = |src| Op::Filter {
+			target: Tex::Pool(3),
+			extent: [4, 4],
+			params: 0,
+			src,
+			aux: Tex::Dummy,
+		};
+		// Backdrop work reading the target first: the clear runs before it.
+		let mut ops = Vec::new();
+		let segs = vec![Seg::Ops(vec![filter(target)]), Seg::Draws(draws(Tex::Dummy))];
+		emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], segs);
+		assert!(matches!(&ops[0], Op::Pass { clear: Some(_), draws, .. } if draws.is_empty()));
+		assert_eq!(passes(&ops, target), [(true, 0), (false, 1)]);
+		// Work not touching the target: the clear rides on the first draw.
+		let mut ops = Vec::new();
+		let segs = vec![Seg::Ops(vec![filter(Tex::Pool(1))]), Seg::Draws(draws(Tex::Dummy))];
+		emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], segs);
+		assert!(matches!(&ops[0], Op::Filter { .. }));
+		assert_eq!(passes(&ops, target), [(true, 1)]);
+		// Nothing drawn: the (recycled, stale) target is still cleared.
+		let mut ops = Vec::new();
+		emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], vec![Seg::Draws(Vec::new())]);
+		assert_eq!(passes(&ops, target), [(true, 0)]);
+		let mut ops = Vec::new();
+		emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], vec![Seg::Ops(vec![filter(Tex::Pool(1))])]);
+		assert_eq!(passes(&ops, target), [(true, 0)]);
+		assert!(matches!(&ops[1], Op::Pass { .. }), "after the work that does not read it");
 	}
 
 	#[test]

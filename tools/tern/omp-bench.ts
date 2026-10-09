@@ -440,7 +440,7 @@ async function runScenario() {
       console.log(`dropped ${count('dropped')}, cpu > 8 ms ${count('over8ms')}, gpu > 8 ms ${count('gpuOver8ms')}`);
       console.log(`full redraws ${count('fullRedraws')}, side renders ${count('sideRenders')} (targets created ${count('sideTargetsCreated')})`);
       const tables: [string, string[]][] = [
-         ['ms', ['cpu', 'app', 'input', 'tick', 'update', 'style', 'layout', 'paint', 'plan', 'encode', 'present', 'gpu', 'gap']],
+         ['ms', ['cpu', 'app', 'input', 'tick', 'update', 'style', 'layout', 'paint', 'plan', 'fragments', 'encode', 'present', 'gpu', 'gap']],
          ['per frame', ['restyled', 'laidOut', 'emitted', 'flushes', 'canvases', 'fragmentsRecorded', 'fragmentsReused']],
       ];
       for (const [unit, stats] of tables) {

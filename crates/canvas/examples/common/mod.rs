@@ -145,7 +145,7 @@ impl Harness {
 			.render_offscreen(&self.gpu, scene, &mut glyphs, w, h, self.scale, clear);
 		let t = self.renderer.frame_timings();
 		self.gpu.wait_idle();
-		Timing { build, plan: t.plan_ms, encode: t.encode_ms }
+		Timing { build, plan: t.plan_ms + t.fragments_ms, encode: t.encode_ms }
 	}
 
 	/// Paints one frame and reads it back.

@@ -361,6 +361,11 @@ pub struct PaintState {
 	/// Fragment roots ([`Document::set_fragment`]) with their recordings,
 	/// updated by the emitter while it reads the document.
 	fragments: RefCell<FxHashMap<NodeId, Fragmented>>,
+	/// Former fragment roots turned off ([`Document::set_fragment`]): their
+	/// renderer canvas id and last recording version, resumed when they are
+	/// turned on again (the renderer then finds its canvas) and dropped with
+	/// the node.
+	parked: FxHashMap<NodeId, (gfx::FragmentId, u64)>,
 	/// Recordings [`crate::Ui::record_fragment_then`] asked the next build
 	/// for, by ticket.
 	pub(crate) fragment_requests: Vec<(u64, NodeId)>,
@@ -419,6 +424,10 @@ struct Fragmented {
 	id:         gfx::FragmentId,
 	/// The last recording.
 	last:       Option<Arc<gfx::Fragment>>,
+	/// Version of the last recording made for `id` (0 before any): the next
+	/// one takes the version after it, also across a fragment turned off
+	/// and on again, so the renderer replans its canvas.
+	version:    u64,
 	/// The root's content generation `last` was recorded at: every change
 	/// in the subtree bumps it.
 	generation: u64,
@@ -436,9 +445,16 @@ struct Fragmented {
 impl Fragmented {
 	/// A root never recorded.
 	fn new() -> Self {
+		Self::resumed(gfx::FragmentId::next(), 0)
+	}
+
+	/// A root drawing into the renderer canvas `id` again, whose last
+	/// recording had `version`; it records afresh.
+	fn resumed(id: gfx::FragmentId, version: u64) -> Self {
 		Self {
-			id:         gfx::FragmentId::next(),
-			last:       None,
+			id,
+			last: None,
+			version,
 			generation: 0,
 			scale:      0.0,
 			stale:      false,
@@ -479,6 +495,7 @@ impl PaintState {
 		self.effects.remove(&node);
 		self.extensions.remove(node);
 		self.fragments.get_mut().remove(&node);
+		self.parked.remove(&node);
 	}
 
 	/// Whether `node` is a fragment root ([`Document::set_fragment`]).
@@ -580,18 +597,28 @@ impl Document {
 	/// stacking context in its own border-box space; its own opacity,
 	/// transform and filters, and what it paints outside its border box
 	/// (outer shadows, outline), stay in the parent; its content is clipped
-	/// to its border box.
+	/// to its border box. Turned off and on again, it keeps its
+	/// [`gfx::FragmentId`] (the renderer's canvas may still be warm) and
+	/// records a newer version.
 	pub fn set_fragment(&mut self, node: NodeId, on: bool) {
 		if !self.contains(node) {
 			return;
 		}
 		let fragments = self.paint.fragments.get_mut();
+		let parked = &mut self.paint.parked;
 		let changed = if on {
 			let fresh = !fragments.contains_key(&node);
-			fragments.entry(node).or_insert_with(Fragmented::new);
+			fragments.entry(node).or_insert_with(|| {
+				parked
+					.remove(&node)
+					.map_or_else(Fragmented::new, |(id, version)| Fragmented::resumed(id, version))
+			});
 			fresh
+		} else if let Some(state) = fragments.remove(&node) {
+			parked.insert(node, (state.id, state.version));
+			true
 		} else {
-			fragments.remove(&node).is_some()
+			false
 		};
 		if changed {
 			self.changed(node);
@@ -655,11 +682,14 @@ fn stale_fragments(doc: &Document, node: NodeId) {
 /// whose sampled images changed since (and those containing them, which
 /// reference them).
 fn refresh_fragments(doc: &mut Document, renderer: &gfx::Renderer) {
+	let nodes = &doc.nodes;
+	if !doc.paint.parked.is_empty() {
+		doc.paint.parked.retain(|id, _| nodes.contains_key(*id));
+	}
 	let fragments = doc.paint.fragments.get_mut();
 	if fragments.is_empty() {
 		return;
 	}
-	let nodes = &doc.nodes;
 	fragments.retain(|id, _| nodes.contains_key(*id));
 	let changed: smallvec::SmallVec<[NodeId; 4]> = fragments
 		.iter()
@@ -1323,8 +1353,9 @@ mod tests {
 
 	/// A fragment root records its subtree on its first paint, references
 	/// that recording while only things outside it change, records a new
-	/// version of the same canvas once something inside changes, and paints
-	/// inline again once turned off.
+	/// version of the same canvas once something inside changes, paints
+	/// inline again once turned off, and draws into the same canvas with a
+	/// newer version once turned on again.
 	#[test]
 	fn fragment_roots_record_again_only_when_something_inside_changes() {
 		let Ok(gpu) = gfx::Gpu::new() else {
@@ -1360,6 +1391,15 @@ mod tests {
 		assert_eq!(paint(&mut doc, 64.0), (0, 0));
 		assert!(doc.fragment(pane).is_none());
 		assert_eq!(references(&doc), 0, "the pane paints inline again");
+		doc.set_fragment(pane, true);
+		assert_eq!(paint(&mut doc, 80.0), (1, 0), "turned on again, it records afresh");
+		let third = doc.fragment(pane).expect("recorded once more");
+		assert_eq!(
+			(third.id, third.version),
+			(first.id, second.version + 1),
+			"the renderer finds its canvas and replans it"
+		);
+		assert_eq!(references(&doc), 1);
 	}
 
 	/// `record_fragment_then` answers a removed node at once and the others

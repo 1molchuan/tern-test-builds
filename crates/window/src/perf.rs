@@ -134,7 +134,8 @@ pub struct Sample {
 	pub reused:   u32,
 	/// Display-list build (paint).
 	pub paint:    f64,
-	/// Renderer phases (plan, encode, acquire, present) and pass counts.
+	/// Renderer phases (plan, fragments, encode, acquire, present) and pass
+	/// counts.
 	pub gfx:      FrameTimings,
 	/// The frame committed native web view geometry (its present waited
 	/// for the Core Animation transaction where the host has one).
@@ -265,6 +266,7 @@ impl Sample {
 			+ self.update
 			+ self.paint
 			+ self.gfx.plan_ms
+			+ self.gfx.fragments_ms
 			+ self.gfx.encode_ms
 			+ self.gfx.present_ms
 	}
@@ -360,7 +362,8 @@ impl Window {
 				json!({
 					"cpu": round(s.cpu()), "thread": round(s.thread), "input": round(s.input), "tick": round(s.tick),
 					"update": round(s.update), "style": round(s.style), "layout": round(s.layout),
-					"paint": round(s.paint), "plan": round(s.gfx.plan_ms), "encode": round(s.gfx.encode_ms),
+					"paint": round(s.paint), "plan": round(s.gfx.plan_ms), "fragments": round(s.gfx.fragments_ms),
+					"encode": round(s.gfx.encode_ms),
 				})
 			})
 			.collect();
@@ -393,6 +396,9 @@ impl Window {
 			"fragmentsReused": of(|s| f64::from(s.reused)),
 			"paint": of(|s| s.paint),
 			"plan": of(|s| s.gfx.plan_ms),
+			// Fragment canvases planned, uploaded, encoded and finished
+			// (outside `plan`).
+			"fragments": of(|s| s.gfx.fragments_ms),
 			"encode": of(|s| s.gfx.encode_ms),
 			"present": of(|s| s.gfx.present_ms),
 			"acquire": of(|s| s.gfx.acquire_ms),
@@ -666,6 +672,7 @@ impl Perf {
 				"layout": ms_of(|s| s.layout),
 				"paint": ms_of(|s| s.paint),
 				"plan": ms_of(|s| s.gfx.plan_ms),
+				"fragments": ms_of(|s| s.gfx.fragments_ms),
 				"encode": ms_of(|s| s.gfx.encode_ms),
 				"restyled": sum(|s| s.restyled),
 				"laidOut": sum(|s| s.laid_out),

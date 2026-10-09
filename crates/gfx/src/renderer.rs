@@ -29,7 +29,7 @@ use stencil_color::{PremulRgba8, Rgba8};
 use crate::{
 	Error, Gpu, Presented, RenderOptions, Surface,
 	atlas::{Atlas, AtlasGeometry},
-	canvas::{Access, Canvas, Env, FragViews, Fragments, Pool, Rendered, View},
+	canvas::{Access, Canvas, Env, FragViews, Fragments, Pool, Recycler, Rendered, View},
 	gpu_types::{FParams, Globals, fmode},
 	image::{ImageData, ImageFormat, ImageRegion},
 	scene::{BlendMode, FragmentId, GlyphSource, ImageId, ImageLease, ImageRetirement, Scene},
@@ -124,13 +124,30 @@ pub struct Slot {
 /// A render target texture with its sampling bind group.
 #[derive(Debug)]
 pub struct Target {
-	pub texture:   wgpu::Texture,
-	pub view:      wgpu::TextureView,
-	pub bind:      wgpu::BindGroup,
-	pub w:         u32,
-	pub h:         u32,
-	pub busy:      bool,
-	pub last_used: u64,
+	pub texture: wgpu::Texture,
+	pub view:    wgpu::TextureView,
+	pub bind:    wgpu::BindGroup,
+	pub w:       u32,
+	pub h:       u32,
+	/// A pool slot handed out to an operation planned this frame and not
+	/// released yet.
+	pub busy:    bool,
+	/// Last frame planned operations may name it as a pool slot
+	/// (`Tex::Pool`): it cannot leave its slot (for the layer cache, a frame
+	/// or another canvas) before that frame ends.
+	pub named:   u64,
+	/// Last frame it was handed out or returned free: a free target's idle
+	/// time runs from it (a cache raster held for long and given back
+	/// starts a fresh idle time).
+	pub used:    u64,
+}
+
+impl Target {
+	/// Texel bytes of its texture.
+	pub(crate) fn bytes(&self) -> u64 {
+		let bpp = TARGET_FORMAT.block_copy_size(None).unwrap_or(4);
+		u64::from(self.w) * u64::from(self.h) * u64::from(bpp)
+	}
 }
 
 /// A cached layer raster (after the layer's filters and minification).
@@ -335,6 +352,8 @@ pub struct Shared {
 	/// Canvases keep their per-frame arrays in a buffer per binding
 	/// ([`splits_frame_data`]).
 	pub(crate) split:         bool,
+	/// Free render targets any canvas takes on a miss of its own pool.
+	pub(crate) recycler:      Recycler,
 }
 
 /// A side render's canvas, reused by later side renders of its size.
@@ -843,7 +862,7 @@ pub fn create_target(
 	});
 	let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 	let bind = tex_bind(device, layout, &view);
-	Target { texture, view, bind, w, h, busy: false, last_used: 0 }
+	Target { texture, view, bind, w, h, busy: false, named: 0, used: 0 }
 }
 
 /// `scale` when it is a usable device scale, else 1.
@@ -873,7 +892,8 @@ struct Frame<'a, 'g> {
 /// every canvas that plans), the canvases of the fragments the scene draws
 /// by dependency level (planned, uploaded and encoded, on `pool`'s threads
 /// when worthwhile), then `canvas` itself on this thread with write access
-/// to the shared state. Fills `canvas`'s counters with the fragments'.
+/// to the shared state. Fills `canvas`'s counters with the fragments' (and
+/// `fragments_ms` with the wall time they took).
 /// Returns the fragment canvases' command buffers and what they published,
 /// which `canvas` encodes against.
 fn plan_into(
@@ -893,9 +913,12 @@ fn plan_into(
 	let shared = shared_mut(sh);
 	fragments.prepare(shared, gpu, glyphs, &schedule);
 	// It plans with write access whatever it draws.
+	canvas.prepare_inline(shared, gpu, scene, &schedule.inline, glyphs);
 	canvas.prepare(shared, gpu, scene, glyphs);
 	drop(span);
+	let start = web_time::Instant::now();
 	let rendered = fragments.render(sh, gpu, pool, &schedule, stamp);
+	let fragments_ms = ms_since(start);
 	let views = fragments.views();
 	canvas.plan(&mut Access::Write(shared_mut(sh), gpu), &gpu.device, &views, None, scene, View {
 		px,
@@ -909,6 +932,7 @@ fn plan_into(
 	t.created += created;
 	t.backdrops += backdrops;
 	t.canvases = rendered.planned.len() as u32;
+	t.fragments_ms = fragments_ms;
 	(rendered, views)
 }
 
@@ -1166,6 +1190,7 @@ impl Renderer {
 			tracing::info!("splitting per-frame data into a buffer per binding for this adapter");
 		}
 		let sh = Shared {
+			recycler: Recycler::default(),
 			pipes,
 			atlas,
 			dummy,
@@ -1261,8 +1286,9 @@ impl Renderer {
 		let sh = shared_mut(&mut self.sh);
 		sh.edge = edge;
 		sh.pixel_edge = pixel_edge;
+		let frame = sh.frame;
 		for canvas in self.canvases_mut() {
-			canvas.drop_rasters();
+			canvas.drop_rasters(frame);
 		}
 	}
 
@@ -1346,8 +1372,9 @@ impl Renderer {
 			}
 		}
 		sh.drop_models();
+		let frame = sh.frame;
 		for canvas in self.canvases_mut() {
-			canvas.drop_rasters();
+			canvas.drop_rasters(frame);
 		}
 	}
 
@@ -1516,7 +1543,9 @@ impl Renderer {
 			.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("stencil frame") });
 		self.root.upload(&self.sh, &gpu.device, &mut encoder);
 		drop(span);
-		self.root.timings.plan_ms = ms(start);
+		// The fragment canvases' share is `fragments_ms` (`plan_into`).
+		let t = &mut self.root.timings;
+		t.plan_ms = (ms(start) - t.fragments_ms).max(0.0);
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("encode").entered();
 		shared_mut(&mut self.sh).pipes.blit(&gpu.device, format);
@@ -1571,16 +1600,24 @@ impl Renderer {
 	}
 
 	/// Ends a window frame: returns the targets of every canvas it planned
-	/// to their pools, drops the canvases of fragments it did not draw and
-	/// scratch canvases long unused.
+	/// to their pools, keeps the canvases of fragments it did not draw within
+	/// their budget ([`Fragments::end_frame`]) and drops scratch canvases
+	/// long unused. Targets leaving a canvas go to the renderer-wide
+	/// recycler.
 	fn end_window_frame(&mut self) {
 		self.timings = self.root.timings;
 		let frame = self.sh.frame;
-		self.root.end_frame(frame);
-		self.fragments.end_frame(frame, true);
-		self
-			.scratch
-			.retain(|s| frame.saturating_sub(s.used) < SCRATCH_FRAMES);
+		let recycler = &self.sh.recycler;
+		recycler.age(frame);
+		self.root.end_frame(recycler, frame);
+		self.fragments.end_frame(&self.sh, frame, true);
+		self.scratch.retain_mut(|s| {
+			let keep = frame.saturating_sub(s.used) < SCRATCH_FRAMES;
+			if !keep {
+				s.canvas.recycle_into(recycler);
+			}
+			keep
+		});
 	}
 
 	/// Index of the scratch canvas of `px` device px, made (dropping the
@@ -1598,7 +1635,8 @@ impl Renderer {
 					.min_by_key(|(_, s)| s.used)
 					.map(|(i, _)| i)
 			{
-				self.scratch.swap_remove(oldest);
+				let mut old = self.scratch.swap_remove(oldest);
+				old.canvas.recycle_into(&self.sh.recycler);
 			}
 			tracing::debug!(width = px[0], height = px[1], "scratch canvas created");
 			self
@@ -1661,12 +1699,13 @@ impl Renderer {
 		let mut buffers = rendered.buffers;
 		buffers.push(encoder.finish());
 		gpu.queue.submit(buffers);
-		scratch.canvas.end_frame(frame);
+		self.sh.recycler.age(frame);
+		scratch.canvas.end_frame(&self.sh.recycler, frame);
 		let t = scratch.canvas.timings;
 		self.timings = t;
 		self.side_renders += 1;
 		self.side_created += t.created;
-		self.fragments.end_frame(frame, false);
+		self.fragments.end_frame(&self.sh, frame, false);
 	}
 
 	/// Renders `scene` like [`Self::render_to_image`] but keeps the pixels on

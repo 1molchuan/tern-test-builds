@@ -17,6 +17,7 @@ use stencil_git::{
 };
 use stencil_icons::Icon;
 use stencil_kit::{MenuHandle, MenuItem};
+use stencil_platform::console::windowless;
 use stencil_ui::NodeId;
 
 use super::{Origin, dialog::Form, fmt};
@@ -769,7 +770,10 @@ fn absolute(app: &mut Tern, origin: &Origin, path: Option<&str>) -> Option<PathB
 	Some(path.map_or_else(|| root.clone(), |p| root.join(p)))
 }
 
-/// Runs a user-configured command line (`code --wait`) with `arg`.
+/// Runs a user-configured command line (`code --wait`) with `arg`. The
+/// window has no console, so on Windows the tool gets none: editors set
+/// here are GUI programs, often behind a `.cmd` shim (`code`) whose
+/// `cmd.exe` would otherwise flash a console window.
 fn spawn_line(app: &mut Tern, line: &str, arg: &Path, what: &str) {
 	let mut parts = line.split_whitespace();
 	let Some(program) = parts.next() else {
@@ -782,7 +786,7 @@ fn spawn_line(app: &mut Tern, line: &str, arg: &Path, what: &str) {
 		return;
 	};
 	let mut command = std::process::Command::new(program);
-	command.args(parts).arg(arg);
+	windowless(&mut command).args(parts).arg(arg);
 	match command.spawn() {
 		Ok(child) => {
 			tracing::debug!(program, pid = child.id(), kind = what, "started an external tool");

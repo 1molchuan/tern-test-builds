@@ -17,11 +17,14 @@ use crate::Gpu;
 pub struct FrameTimings {
 	/// Waiting for the next drawable (swapchain back-pressure).
 	pub acquire_ms:   f64,
-	/// Planning the frame (wall time): the serial prepass (glyph
-	/// rasterization), every fragment canvas planned (each also uploaded and
-	/// encoded, possibly on planning threads), then the root canvas with its
-	/// instance data upload.
+	/// Planning the frame (wall time) outside the fragment canvases: the
+	/// serial prepass (glyph rasterization, content hashes), then the root
+	/// canvas with its instance data upload.
 	pub plan_ms:      f64,
+	/// Rendering the fragment canvases planned this frame (wall time): each
+	/// planned, uploaded, encoded and its command buffer finished, possibly
+	/// on planning threads.
+	pub fragments_ms: f64,
 	/// Encoding the root canvas's passes and the blit, and submitting every
 	/// command buffer (wall time).
 	pub encode_ms:    f64,

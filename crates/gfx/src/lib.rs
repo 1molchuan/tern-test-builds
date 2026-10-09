@@ -21,6 +21,7 @@ mod canvas;
 mod damage;
 mod gpu_types;
 mod image;
+mod inline;
 pub mod melt;
 mod model;
 mod model_render;

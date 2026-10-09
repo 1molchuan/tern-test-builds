@@ -120,6 +120,13 @@ fn spatial_device(local: vec2f) -> vec3f {
 // Bilinear source sampling with explicit used-extent boundaries: neither
 // clamping nor transparent extension can read stale pooled texture texels.
 fn spatial_sample(device: vec2f) -> vec4f {
+	return spatial_sample_at(device, vec2f(0.0));
+}
+
+// `spatial_sample` from a source whose texel `at` holds the target's texel
+// 0 (a crop read in place): boundaries stay in target device px, only the
+// texture address moves.
+fn spatial_sample_at(device: vec2f, at: vec2f) -> vec4f {
 	let extent = fp.v[6].zw;
 	if any(extent <= vec2f(0.0)) {
 		return vec4f(0.0);
@@ -132,16 +139,20 @@ fn spatial_sample(device: vec2f) -> vec4f {
 			return vec4f(0.0);
 		}
 	}
-	let at = clamp(device, vec2f(0.5), max(extent - vec2f(0.5), vec2f(0.5)));
-	return textureSampleLevel(src, lin, at / vec2f(textureDimensions(src)), 0.0) * coverage;
+	let inside = clamp(device, vec2f(0.5), max(extent - vec2f(0.5), vec2f(0.5)));
+	return textureSampleLevel(src, lin, (inside + at) / vec2f(textureDimensions(src)), 0.0) * coverage;
 }
 
 fn spatial_sample_local(local: vec2f) -> vec4f {
+	return spatial_sample_local_at(local, vec2f(0.0));
+}
+
+fn spatial_sample_local_at(local: vec2f, at: vec2f) -> vec4f {
 	let projected = spatial_device(local);
 	if projected.z <= 1e-6 {
 		return vec4f(0.0);
 	}
-	return spatial_sample(projected.xy);
+	return spatial_sample_at(projected.xy, at);
 }
 
 fn analytic_lens(device: vec2f) -> vec4f {
@@ -195,8 +206,11 @@ fn ripple(device: vec2f) -> vec4f {
 	return spatial_sample_local(local.xy + delta * (amount / distance));
 }
 
+// v7.xy: the source texel holding the target's texel 0 (whole texels; zero
+// unless the pass reads a crop of a larger texture in place).
 fn variable_blur(device: vec2f) -> vec4f {
-	let original = textureLoad(src, vec2i(device), 0);
+	let at = fp.v[7].xy;
+	let original = textureLoad(src, vec2i(device + at), 0);
 	if fp.v[4].x <= 0.0 || any(fp.v[3].zw <= vec2f(0.0)) {
 		return original;
 	}
@@ -229,7 +243,7 @@ fn variable_blur(device: vec2f) -> vec4f {
 	for (var i = -radius; i <= radius; i++) {
 		let normalized = f32(i) * spacing / sigma;
 		let weight = exp(-0.5 * normalized * normalized);
-		sum += spatial_sample_local(local.xy + step * f32(i)) * weight;
+		sum += spatial_sample_local_at(local.xy + step * f32(i), at) * weight;
 		weights += weight;
 	}
 	return sum / max(weights, 1e-6);

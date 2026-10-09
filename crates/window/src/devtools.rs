@@ -152,7 +152,7 @@ pub(crate) fn frame_stats(
 		style: sample.style,
 		layout: sample.layout,
 		paint: sample.paint,
-		render: gfx.acquire_ms + gfx.plan_ms + gfx.encode_ms + gfx.present_ms,
+		render: gfx.acquire_ms + gfx.plan_ms + gfx.fragments_ms + gfx.encode_ms + gfx.present_ms,
 		gpu,
 		thread: sample.thread,
 		restyled: sample.restyled,

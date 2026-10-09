@@ -26,6 +26,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Optimized UI rendering performance by inlining frequently used fragment layers and improving pass emission logic
 - Updates download only what changed since the version you have instead of the whole app, so they arrive in a fraction of the time (`tern remote update` too)
 - Commands that don't report their status now show a working indicator on their tab icon while they run
 - Each pane's icon in a tab now shows its own state, so a split tab shows every pane at a glance: in Float and Tiles the icon takes the state's color (waiting on you, finished, failed, rang the bell; working breathes in gray), elsewhere a dot on its corner; the check and the working dot at the end of the tab are gone

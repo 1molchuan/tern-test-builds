@@ -3,33 +3,58 @@
 //! uniforms, ops), its target pool, layer cache and backdrop results, and
 //! encodes what it planned. The window draws the root canvas, every side
 //! render a scratch canvas of its size, and every [`Fragment`] a canvas of its
-//! own ([`Fragments`]), planned only when the fragment changed. Scene traversal
-//! (`Canvas::plan`) lives in `plan.rs`.
+//! own ([`Fragments`]), planned only when the fragment changed and kept warm
+//! while no frame draws it, within a byte budget ([`Fragments::end_frame`]),
+//! except a lone 1:1 reference to a fragment changing nearly every frame,
+//! planned inline in the canvas drawing it ([`crate::inline`]).
+//! Scene traversal (`Canvas::plan`) lives in `plan.rs`.
 //!
 //! Threading. A frame starts with a serial prepass on the caller's thread
 //! ([`Shared::begin_frame`], then [`Canvas::prepare`] for every canvas that
 //! plans: content hashes and every glyph placed in the atlas through the
-//! `GlyphSource`). After it, planning reads the shared state only
+//! `GlyphSource`, both kept for a fragment recording planned again
+//! unchanged, [`Canvas::prepare_recording`]). After it, planning reads the
+//! shared state only
 //! ([`Access::Read`]), except in canvases drawing SVG rasters or models,
 //! which upload while planning and so plan on the caller's thread with
 //! [`Access::Write`]. Fragment canvases plan by dependency level, every
-//! canvas after the canvases it draws ([`Schedule`]); each plans, uploads
-//! and encodes into a command buffer of its own (its own frame buffer and
-//! staging belt). A level with at least two read-only canvases and at least
-//! [`PARALLEL_CMDS`] commands between them runs on a persistent pool of
-//! planning threads (`stencil-gfx-plan-N`, created on the first such frame),
-//! the caller planning one of them meanwhile; otherwise, and always on
-//! wasm32, canvases plan in turn on the caller's thread. Workers own what
+//! canvas after the canvases it draws ([`Schedule`]; one scheduled only
+//! because those plan is dropped when they show nothing new,
+//! [`Fragments::settle`]); each plans, uploads
+//! (its own frame buffer and staging belt) and encodes. Each canvas has a
+//! cost estimate (its last measured render, finishing its commands
+//! included, else [`CMD_MS`] per command); when a level's read-only
+//! canvases cost enough that handing some over ([`HANDOFF_MS`] each) ends
+//! the level sooner ([`offload`]), those go to a persistent pool of
+//! planning threads (`stencil-gfx-plan-N`, created on the first such
+//! frame), each encoding into a command buffer of its own, while the
+//! caller renders the rest; otherwise, and always on wasm32, canvases
+//! render in turn on the caller's thread. Canvases rendered on the caller's
+//! thread record into one shared command encoder, finished once per run of
+//! them (before a level's worker buffers, which must follow the levels
+//! below in submission, and at the end). Workers own what
 //! they touch: the canvas (moved in and back), the recording (`Arc`), the
 //! shared state and the published fragment targets (`Arc`s they drop
 //! before reporting, so the caller then has the shared state to itself
 //! again). The root (or scratch) canvas plans last on the caller's thread
 //! and the frame submits every command buffer at once, fragment canvases
 //! first in children-first order. Canvases share nothing mutable while
-//! planning, so the output does not depend on which thread planned what.
+//! planning but the [`Recycler`] (below), whose targets every use clears,
+//! so the output does not depend on which thread planned what.
+//!
+//! Targets. Each canvas plans with its own pool of [`bucket`]-sized
+//! targets (`Tex::Pool` slots, layer cache rasters, backdrop atlases and
+//! its frame target, whose bucket holds the used extent so a small resize
+//! allocates nothing). A pool miss takes from the renderer-wide
+//! [`Recycler`] before creating a texture; the recycler is fed only between
+//! frames, after the frame's work was submitted: pool targets idle for
+//! [`POOL_FRAMES`], frame targets a canvas outgrew and every target of a
+//! dropped canvas. So free textures move between canvases, and none is
+//! handed to another canvas while an operation of its frame may name it.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
+use parking_lot::Mutex;
 use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_color::Rgba;
 use wgpu::util::StagingBelt;
@@ -42,7 +67,7 @@ use crate::{
 		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Raster, SLOT, Shared, TARGET_FORMAT,
 		Target, Tex, create_target, shared_mut,
 	},
-	scene::{Cmd, Fragment, FragmentId, GlyphSource, Rect, Scene},
+	scene::{Cmd, Fragment, FragmentId, GlyphSource, ImageId, Rect, Scene},
 	timing::Stamp,
 };
 
@@ -50,11 +75,25 @@ use crate::{
 const BELT_CHUNK: u64 = 1 << 20;
 /// Most fragment levels below a scene that are planned (deeper references
 /// draw nothing).
-const MAX_DEPTH: usize = 16;
-/// Fewest commands the read-only canvases of a dependency level must hold
-/// between them to plan on the worker pool: below it, handing them over
-/// costs about as much as planning them in turn.
-pub const PARALLEL_CMDS: usize = 2048;
+pub(crate) const MAX_DEPTH: usize = 16;
+/// Most resident texel bytes ([`Canvas::resident_bytes`]) the canvases of
+/// fragments the last window frame did not draw keep between them: a pane
+/// switched back to finds its canvas warm. Beyond it the least recently
+/// drawn are dropped ([`Fragments::end_frame`]).
+const RETAIN_BYTES: u64 = 256 << 20;
+/// Window frames a canvas no window frame drew is kept at most (about 30 s
+/// of frames at 120 Hz; frames only count while something draws), so
+/// canvases of fragments gone for good do not hold their targets forever.
+const RETAIN_FRAMES: u64 = 3600;
+/// Estimated render cost (ms) per scene command of a canvas without a
+/// measured render to go by (never rendered, or redrawing in full).
+#[cfg(not(target_arch = "wasm32"))]
+const CMD_MS: f64 = 0.001;
+/// Cost (ms) of handing a canvas to a planning worker and taking it back
+/// (queueing, waking the thread, moving the canvas, its own command
+/// buffer): a canvas cheaper than it never leaves the caller's thread.
+#[cfg(not(target_arch = "wasm32"))]
+const HANDOFF_MS: f64 = 0.1;
 /// Most planning worker threads.
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_WORKERS: usize = 4;
@@ -97,8 +136,12 @@ pub struct Published {
 	pub(crate) size:       [f32; 2],
 	/// Texels per local px of the target.
 	pub(crate) scale:      f32,
-	/// Size of the target, device px.
+	/// Used extent of the target (what the plan drew), device px.
 	pub(crate) px:         [u32; 2],
+	/// Texture size of the target (its capacity, at least `px`): sampling
+	/// it in normalized coordinates scales by `px / dims`. Texels past `px`
+	/// are transparent.
+	pub(crate) dims:       [u32; 2],
 	/// Bumped by every plan that changed its pixels.
 	pub(crate) generation: u64,
 	/// Per damage tile of the target: hash of what it shows.
@@ -258,6 +301,8 @@ fn make_filter_bind(device: &wgpu::Device, sh: &Shared, buf: &FrameBuf) -> wgpu:
 struct Shadow {
 	view:  wgpu::TextureView,
 	size:  [u32; 2],
+	/// Texel bytes of its samples.
+	bytes: u64,
 	/// The target whose pixels its samples hold (the last pass into it
 	/// resolved them there), if they still match it.
 	holds: Option<Tex>,
@@ -302,8 +347,13 @@ pub struct Env<'a> {
 /// holds the shared rest).
 #[derive(Debug)]
 pub struct Canvas {
-	/// The persistent frame and what it was drawn for `(w, h, scale, clear)`.
+	/// The persistent frame and what it was drawn for `(w, h, scale, clear)`:
+	/// its texture is a bucket ([`bucket`]) holding the used `w x h`.
 	pub(crate) frame_target: Option<(Target, [u32; 4])>,
+	/// Frame targets replaced this frame: a parent may still sample one
+	/// through what this canvas published before, so they reach the
+	/// recycler only once the frame ends ([`Self::end_frame`]).
+	retired: Vec<Target>,
 	/// Per damage tile of the persistent frame: hash of what it shows.
 	pub(crate) tiles: Vec<u64>,
 	/// The next plan must redraw the frame in full (caches reset, resize, ...).
@@ -343,6 +393,8 @@ pub struct Canvas {
 	pub(crate) ops: Vec<Op>,
 	/// Reusable transformed path geometry, tile bins and winding sweep scratch.
 	pub(crate) path_tiles: crate::path::Tiles,
+	/// Targets by `Tex::Pool` index (`None`: taken out this frame). Free
+	/// ones idle for [`POOL_FRAMES`] move to the [`Recycler`].
 	pub(crate) pool: Vec<Option<Target>>,
 	pub(crate) cache: FxHashMap<u64, CacheEntry>,
 	/// Cached backdrop-filter results by input key.
@@ -374,6 +426,104 @@ pub struct Canvas {
 	/// Glyph commands (by content hash) the last prepass placed in full:
 	/// the atlas epoch then and their pages.
 	glyph_cmds: FxHashMap<u64, (u64, PageSet)>,
+	/// The map `glyph_cmds` was before the last prepass, emptied: kept for
+	/// its allocation.
+	glyph_scratch: FxHashMap<u64, (u64, PageSet)>,
+	/// What the last prepass derived from a fragment recording, reused
+	/// while the same recording plans again ([`Self::prepare_recording`]).
+	prepared: Option<Prepared>,
+	/// The fragment recordings this canvas plans inline ([`crate::inline`]).
+	pub(crate) inline: crate::inline::Inlines,
+}
+
+/// What a prepass derived from a fragment recording, which the next
+/// prepass of the same recording reuses instead of walking it again: an
+/// `Arc<Fragment>` never changes (the nested recordings it references
+/// included), so its content hashes hold while what they read besides it
+/// (the images' contents, `key`) holds, and its glyphs stay placed while
+/// the atlas epoch holds.
+#[derive(Debug)]
+struct Prepared {
+	/// The recording, compared by address (holding the [`Weak`] keeps the
+	/// address from being reused).
+	recording: Weak<Fragment>,
+	/// What the content hashes read besides the recording when computed.
+	key:       u64,
+	/// The recording draws SVG rasters or models.
+	uploads:   bool,
+	/// The atlas epoch under which every glyph command of the recording was
+	/// placed in full, and the pages they use; `None` when one was not (a
+	/// later prepass looks its glyphs up again).
+	glyphs:    Option<(u64, PageSet)>,
+}
+
+/// Whether `weak` is a handle to `arc`'s allocation.
+fn same_recording(weak: &Weak<Fragment>, arc: &Arc<Fragment>) -> bool {
+	std::ptr::eq(weak.as_ptr(), Arc::as_ptr(arc))
+}
+
+/// Places every glyph `scene` draws in the atlas (rasterizing misses
+/// through `glyphs`), so planning only reads it; `hashes` are the scene's
+/// command hashes. A glyph command `prev` holds as placed in full under the
+/// current atlas epoch only marks its pages used. Records in `out` (not
+/// cleared) every glyph command placed in full: the epoch then and its
+/// pages. Returns whether the scene draws SVG rasters or models, and, when
+/// every glyph command was placed in full under one atlas epoch, that epoch
+/// and the pages they use.
+pub(crate) fn place_glyphs(
+	sh: &mut Shared,
+	gpu: &Gpu,
+	scene: &Scene,
+	hashes: &[u64],
+	prev: &FxHashMap<u64, (u64, PageSet)>,
+	out: &mut FxHashMap<u64, (u64, PageSet)>,
+	glyphs: &mut dyn GlyphSource,
+) -> (bool, Option<(u64, PageSet)>) {
+	let frame = sh.frame;
+	let start = sh.atlas.epoch();
+	let mut uploads = false;
+	let mut whole: Option<PageSet> = Some(0);
+	for (at, cmd) in scene.cmds.iter().enumerate() {
+		let range = match cmd {
+			Cmd::Glyphs { range, .. } | Cmd::GlyphsEffects { range, .. } => range,
+			Cmd::SvgRaster { .. } | Cmd::Model { .. } => {
+				uploads = true;
+				continue;
+			},
+			_ => continue,
+		};
+		let hash = hashes[at];
+		let epoch = sh.atlas.epoch();
+		if let Some(&(placed, pages)) = prev.get(&hash)
+			&& placed == epoch
+		{
+			sh.atlas.touch(pages, frame);
+			out.insert(hash, (epoch, pages));
+			whole = whole.map(|w| w | pages);
+			continue;
+		}
+		let unplaced = sh.atlas.unplaced();
+		let mut pages = Some(0);
+		for g in &scene.glyphs[range.clone()] {
+			if let Some(slot) = sh.atlas.get(&gpu.queue, glyphs, g.key, frame) {
+				pages = pages.zip(slot.page_set()).map(|(a, b)| a | b);
+			}
+		}
+		// A glyph without room is looked up again next frame.
+		if let Some(pages) = pages
+			&& sh.atlas.unplaced() == unplaced
+		{
+			out.insert(hash, (sh.atlas.epoch(), pages));
+			whole = whole.map(|w| w | pages);
+		} else {
+			whole = None;
+		}
+	}
+	// A new epoch mid-walk may have moved glyphs placed before it.
+	let whole = whole
+		.filter(|_| sh.atlas.epoch() == start)
+		.map(|pages| (start, pages));
+	(uploads, whole)
 }
 
 /// Pooled texture extent for a requested extent (64 px buckets), at most
@@ -382,6 +532,110 @@ fn bucket(max_dim: u32, v: u32) -> u32 {
 	(v.max(1).div_ceil(64) * 64)
 		.min(max_dim)
 		.max(v.min(max_dim))
+}
+
+/// Window or side-render frames a free pool target stays with its canvas
+/// after its last use (or after a cache, atlas or frame gave it back)
+/// before moving to the [`Recycler`]; also how long an unused multisampled
+/// shadow is kept.
+const POOL_FRAMES: u64 = 120;
+/// Most texel bytes of free targets the [`Recycler`] keeps (the oldest
+/// arrivals are dropped beyond it).
+const RECYCLE_BYTES: u64 = 64 << 20;
+/// Frames a target stays in the [`Recycler`] at most.
+const RECYCLE_FRAMES: u64 = 1200;
+
+/// Whether target `t` can serve a `bw x bh` bucket: it is of that size
+/// class, the texture a miss would create. Pixels sampled from a target
+/// depend on its extent (normalized coordinates round by it), so serving
+/// a larger one would make what a canvas draws depend on which targets its
+/// pool, or another canvas's through the [`Recycler`], happened to hold;
+/// content of a new size within its bucket still reuses its target.
+fn fits(t: &Target, bw: u32, bh: u32) -> bool {
+	t.w == bw && t.h == bh
+}
+
+/// Free render targets any canvas of a renderer can take
+/// ([`Shared::recycler`]) when its own pool has none that fits: the targets
+/// a pool let go after [`POOL_FRAMES`] idle frames, the frame targets a
+/// canvas outgrew and every target of a dropped canvas. Targets arrive
+/// only between frames ([`Canvas::end_frame`], [`Canvas::age_pool`],
+/// [`Canvas::recycle_into`]), after their frame's work was submitted, so no
+/// operation planned later can still name them in their old canvas; they
+/// leave on a canvas's pool miss (planning threads included, hence the
+/// lock, which nothing else takes while canvases plan), each to one canvas.
+/// Every target is a [`TARGET_FORMAT`] texture of a [`bucket`] size, so a
+/// size class is its extent and a take hands out one that [`fits`].
+/// At most [`RECYCLE_BYTES`] stay, each at most [`RECYCLE_FRAMES`].
+#[derive(Debug, Default)]
+pub struct Recycler(Mutex<Recycled>);
+
+/// The [`Recycler`]'s targets.
+#[derive(Debug, Default)]
+struct Recycled {
+	/// Free targets with the frame each arrived in, oldest first.
+	free:  std::collections::VecDeque<(Target, u64)>,
+	/// Texel bytes of `free`.
+	bytes: u64,
+	/// The frame [`Recycler::age`] last advanced to: arrivals carry it.
+	now:   u64,
+}
+
+impl Recycler {
+	/// Takes the latest arrival that [`fits`] a `bw x bh` bucket.
+	fn take(&self, bw: u32, bh: u32) -> Option<Target> {
+		let mut r = self.0.lock();
+		let i = r.free.iter().rposition(|(t, _)| fits(t, bw, bh))?;
+		let (t, _) = r.free.remove(i)?;
+		r.bytes -= t.bytes();
+		drop(r);
+		Some(t)
+	}
+
+	/// Keeps `targets` for any canvas to take, dropping the oldest arrivals
+	/// beyond [`RECYCLE_BYTES`]. Only between frames: nothing planned may
+	/// still name them.
+	fn put(&self, targets: impl IntoIterator<Item = Target>) {
+		let mut targets = targets.into_iter().peekable();
+		if targets.peek().is_none() {
+			return;
+		}
+		let mut r = self.0.lock();
+		let now = r.now;
+		for mut t in targets {
+			t.busy = false;
+			r.bytes += t.bytes();
+			r.free.push_back((t, now));
+		}
+		while r.bytes > RECYCLE_BYTES {
+			let Some((old, _)) = r.free.pop_front() else {
+				break;
+			};
+			r.bytes -= old.bytes();
+		}
+	}
+
+	/// Advances to `frame` (once per frame, between frames), dropping the
+	/// targets kept [`RECYCLE_FRAMES`] or more.
+	pub(crate) fn age(&self, frame: u64) {
+		let mut r = self.0.lock();
+		r.now = frame;
+		while r
+			.free
+			.front()
+			.is_some_and(|(_, since)| frame.saturating_sub(*since) >= RECYCLE_FRAMES)
+		{
+			if let Some((old, _)) = r.free.pop_front() {
+				r.bytes -= old.bytes();
+			}
+		}
+	}
+
+	/// Free targets kept.
+	#[cfg(test)]
+	fn len(&self) -> usize {
+		self.0.lock().free.len()
+	}
 }
 
 impl Canvas {
@@ -402,6 +656,7 @@ impl Canvas {
 		let filter_bind = make_filter_bind(device, sh, &frame_buf);
 		Self {
 			frame_target: None,
+			retired: Vec::new(),
 			tiles: Vec::new(),
 			full_redraw: true,
 			redraw: None,
@@ -439,16 +694,18 @@ impl Canvas {
 			timings: crate::FrameTimings::default(),
 			missing: 0,
 			glyph_cmds: FxHashMap::default(),
+			glyph_scratch: FxHashMap::default(),
+			prepared: None,
+			inline: crate::inline::Inlines::default(),
 		}
 	}
 
-	/// The serial prepass of a canvas about to plan `scene`: computes the
-	/// scene's content hashes and places every glyph it draws in the atlas
-	/// (rasterizing misses through `glyphs`), so planning only reads the
-	/// atlas. A glyph command the last prepass placed in full, under the
-	/// current atlas epoch, only marks its pages used. Returns whether the
-	/// scene draws SVG rasters or models, which upload while planning (the
-	/// canvas then plans on the caller's thread).
+	/// The serial prepass of a canvas about to plan `scene`, a scene without
+	/// an identity to reuse a prepass by (the window's or a side render's):
+	/// computes the scene's content hashes and places every glyph it draws
+	/// in the atlas ([`Self::place_glyphs`]), so planning only reads the
+	/// atlas. Returns whether the scene draws SVG rasters or models, which
+	/// upload while planning (the canvas then plans on the caller's thread).
 	pub(crate) fn prepare(
 		&mut self,
 		sh: &mut Shared,
@@ -457,43 +714,76 @@ impl Canvas {
 		glyphs: &mut dyn GlyphSource,
 	) -> bool {
 		let _span = tracing::trace_span!("prepare", commands = scene.cmds.len()).entered();
+		self.prepared = None;
 		self.hashes.compute(scene, &sh.images);
-		let frame = sh.frame;
-		let prev = std::mem::take(&mut self.glyph_cmds);
-		let mut uploads = false;
-		for (at, cmd) in scene.cmds.iter().enumerate() {
-			let range = match cmd {
-				Cmd::Glyphs { range, .. } | Cmd::GlyphsEffects { range, .. } => range,
-				Cmd::SvgRaster { .. } | Cmd::Model { .. } => {
-					uploads = true;
-					continue;
-				},
-				_ => continue,
-			};
-			let hash = self.hashes.cmd[at];
-			let epoch = sh.atlas.epoch();
-			if let Some(&(placed, pages)) = prev.get(&hash)
-				&& placed == epoch
-			{
-				sh.atlas.touch(pages, frame);
-				self.glyph_cmds.insert(hash, (epoch, pages));
-				continue;
-			}
-			let unplaced = sh.atlas.unplaced();
-			let mut pages = Some(0);
-			for g in &scene.glyphs[range.clone()] {
-				if let Some(slot) = sh.atlas.get(&gpu.queue, glyphs, g.key, frame) {
-					pages = pages.zip(slot.page_set()).map(|(a, b)| a | b);
-				}
-			}
-			// A glyph without room is looked up again next frame.
-			if let Some(pages) = pages
-				&& sh.atlas.unplaced() == unplaced
-			{
-				self.glyph_cmds.insert(hash, (sh.atlas.epoch(), pages));
-			}
+		self.place_glyphs(sh, gpu, scene, glyphs).0
+	}
+
+	/// [`Self::prepare`] of fragment `recording`, `key` hashing what its
+	/// content hashes read besides it (the contents of the images it draws,
+	/// [`FragCanvas::image_deps`]). When the last prepass had the same
+	/// recording ([`Prepared`]) it keeps the content hashes while `key` is
+	/// unchanged, and when it placed every glyph in full under the current
+	/// atlas epoch it only marks their pages used: an unchanged recording
+	/// planned again (a new raster scale, a fragment it draws replanned) is
+	/// not walked again.
+	pub(crate) fn prepare_recording(
+		&mut self,
+		sh: &mut Shared,
+		gpu: &Gpu,
+		recording: &Arc<Fragment>,
+		key: u64,
+		glyphs: &mut dyn GlyphSource,
+	) -> bool {
+		let scene = &recording.scene;
+		let same = self
+			.prepared
+			.take()
+			.filter(|p| same_recording(&p.recording, recording));
+		let _span = tracing::trace_span!(
+			"prepare",
+			commands = scene.cmds.len(),
+			reused = same.is_some()
+		)
+		.entered();
+		let Some(mut p) = same else {
+			self.hashes.compute(scene, &sh.images);
+			let (uploads, placed) = self.place_glyphs(sh, gpu, scene, glyphs);
+			self.prepared =
+				Some(Prepared { recording: Arc::downgrade(recording), key, uploads, glyphs: placed });
+			return uploads;
+		};
+		// An image rewritten in place: the hashes that name it change.
+		if p.key != key {
+			self.hashes.compute(scene, &sh.images);
+			p.key = key;
 		}
+		match p.glyphs {
+			Some((epoch, pages)) if epoch == sh.atlas.epoch() => sh.atlas.touch(pages, sh.frame),
+			_ => p.glyphs = self.place_glyphs(sh, gpu, scene, glyphs).1,
+		}
+		let uploads = p.uploads;
+		self.prepared = Some(p);
 		uploads
+	}
+
+	/// [`place_glyphs`] of `scene`, whose command hashes are
+	/// [`Self::hashes`], with the glyph commands the last prepass placed in
+	/// full ([`Self::glyph_cmds`], refilled).
+	fn place_glyphs(
+		&mut self,
+		sh: &mut Shared,
+		gpu: &Gpu,
+		scene: &Scene,
+		glyphs: &mut dyn GlyphSource,
+	) -> (bool, Option<(u64, PageSet)>) {
+		let mut prev = std::mem::take(&mut self.glyph_scratch);
+		std::mem::swap(&mut prev, &mut self.glyph_cmds);
+		self.glyph_cmds.clear();
+		let out = place_glyphs(sh, gpu, scene, &self.hashes.cmd, &prev, &mut self.glyph_cmds, glyphs);
+		prev.clear();
+		self.glyph_scratch = prev;
+		out
 	}
 
 	/// Appends filter parameters; returns the dynamic offset.
@@ -508,8 +798,15 @@ impl Canvas {
 		((self.globals.len() - 1) as u64 * SLOT) as u32
 	}
 
-	/// Makes the persistent frame a `size` target and marks it for a full
-	/// redraw when its size, scale or clear color changed.
+	/// Makes the persistent frame hold a `size` frame and marks it for a
+	/// full redraw when its size, scale or clear color changed. The frame
+	/// target is the size's bucket ([`bucket`]): it stays while the size
+	/// stays in its bucket ([`fits`]), so a small resize allocates nothing;
+	/// else a fitting target comes from the pool or the recycler
+	/// ([`Self::take_target`]) and the old one is retired until the frame
+	/// ends. Everything reading the frame keeps to the used `size` (damage
+	/// tiles, passes, the present blit, captures; [`Published::dims`] for
+	/// parents).
 	pub(crate) fn ensure_frame(
 		&mut self,
 		sh: &Shared,
@@ -519,21 +816,22 @@ impl Canvas {
 		clear: Rgba,
 	) {
 		let key = [w, h, scale.to_bits(), crate::damage::hash_of(&clear) as u32];
-		match &mut self.frame_target {
-			Some((t, k)) if t.w == w && t.h == h => {
-				if *k != key {
-					*k = key;
-					self.full_redraw = true;
-				}
-			},
-			_ => {
-				tracing::debug!(width = w, height = h, "frame target created");
-				let t = create_target(device, &sh.pipes.tex_layout, w, h);
-				self.timings.created += 1;
-				self.frame_target = Some((t, key));
+		let (bw, bh) = (bucket(sh.max_dim, w), bucket(sh.max_dim, h));
+		if let Some((t, k)) = &mut self.frame_target
+			&& fits(t, bw, bh)
+		{
+			if *k != key {
+				*k = key;
 				self.full_redraw = true;
-			},
+			}
+			return;
 		}
+		let t = self.take_target(sh, device, w, h);
+		tracing::debug!(width = w, height = h, texture = ?[t.w, t.h], "frame target replaced");
+		if let Some((old, _)) = self.frame_target.replace((t, key)) {
+			self.retired.push(old);
+		}
+		self.full_redraw = true;
 	}
 
 	/// The persistent frame's texture, once planned.
@@ -541,9 +839,10 @@ impl Canvas {
 		self.frame_target.as_ref().map(|f| &f.0.texture)
 	}
 
-	/// Drops every cached layer raster and backdrop result and redraws the
-	/// next plan in full.
-	pub(crate) fn drop_rasters(&mut self) {
+	/// Drops every cached layer raster and backdrop result (their targets
+	/// back to the pool, free from `frame`) and redraws the next plan in
+	/// full. Between frames.
+	pub(crate) fn drop_rasters(&mut self, frame: u64) {
 		tracing::debug!(
 			layers = self.cache.len(),
 			backdrops = self.backdrops.len(),
@@ -551,12 +850,12 @@ impl Canvas {
 		);
 		let entries: Vec<CacheEntry> = self.cache.drain().map(|(_, e)| e).collect();
 		for e in entries {
-			self.give_back(e.target);
+			self.give_back(e.target, frame);
 		}
 		self.backdrops.clear();
 		let atlases: Vec<BackdropAtlas> = self.backdrop_atlases.drain().map(|(_, a)| a).collect();
 		for a in atlases {
-			self.give_back(a.target);
+			self.give_back(a.target, frame);
 		}
 		self.full_redraw = true;
 	}
@@ -566,45 +865,51 @@ impl Canvas {
 		self.shadows.clear();
 	}
 
-	/// Index of the free pool target that best fits a `bw x bh` bucket among
-	/// those `usable` allows: the smallest covering it with at most twice its
-	/// area, so content of a new size reuses a target instead of creating one.
+	/// Index of a free pool target that [`fits`] a `bw x bh` bucket among
+	/// those `usable` allows.
 	fn best_fit(&self, bw: u32, bh: u32, usable: impl Fn(&Target) -> bool) -> Option<usize> {
-		let area = |t: &Target| u64::from(t.w) * u64::from(t.h);
-		let most = 2 * u64::from(bw) * u64::from(bh);
 		self
 			.pool
 			.iter()
 			.enumerate()
 			.filter_map(|(i, slot)| slot.as_ref().map(|t| (i, t)))
-			.filter(|(_, t)| !t.busy && t.w >= bw && t.h >= bh && area(t) <= most && usable(t))
-			.min_by_key(|(_, t)| area(t))
+			.find(|(_, t)| !t.busy && fits(t, bw, bh) && usable(t))
 			.map(|(i, _)| i)
 	}
 
-	/// Pool index of a free target at least `w x h` (64 px buckets).
+	/// A `bw x bh` bucket's target for a miss of the pool: the recycler's
+	/// one that [`fits`] it, else a new one (counted in `timings.created`).
+	fn fresh_target(&mut self, sh: &Shared, device: &wgpu::Device, bw: u32, bh: u32) -> Target {
+		sh.recycler.take(bw, bh).unwrap_or_else(|| {
+			self.timings.created += 1;
+			create_target(device, &sh.pipes.tex_layout, bw, bh)
+		})
+	}
+
+	/// Pool index of a free target at least `w x h` (64 px buckets), from
+	/// the recycler or new when the pool has none that fits.
 	pub(crate) fn acquire(&mut self, sh: &Shared, device: &wgpu::Device, w: u32, h: u32) -> usize {
 		let (bw, bh) = (bucket(sh.max_dim, w), bucket(sh.max_dim, h));
 		let frame = sh.frame;
-		if let Some(i) = self.best_fit(bw, bh, |_| true)
-			&& let Some(t) = &mut self.pool[i]
-		{
+		let i = self.best_fit(bw, bh, |_| true).unwrap_or_else(|| {
+			let t = self.fresh_target(sh, device, bw, bh);
+			self.pool.push(Some(t));
+			self.pool.len() - 1
+		});
+		if let Some(t) = &mut self.pool[i] {
 			t.busy = true;
-			t.last_used = frame;
-			return i;
+			t.named = frame;
+			t.used = frame;
 		}
-		let mut t = create_target(device, &sh.pipes.tex_layout, bw, bh);
-		self.timings.created += 1;
-		t.busy = true;
-		t.last_used = frame;
-		self.pool.push(Some(t));
-		self.pool.len() - 1
+		i
 	}
 
-	/// Moves a target out of the pool (for the layer cache). Only slots not
-	/// touched this frame qualify: a slot released earlier this frame may
-	/// still be referenced as `Tex::Pool(i)` by planned operations, and taking
-	/// it would leave those operations pointing at an empty slot.
+	/// Moves a target out of the pool (for the layer cache, a backdrop atlas
+	/// or the frame), from the recycler or new when the pool has none that
+	/// fits. Only slots no operation named this frame qualify: a slot
+	/// released earlier this frame may still be referenced as `Tex::Pool(i)`
+	/// by planned operations, and taking it would leave those operations
+	/// pointing at an empty slot.
 	pub(crate) fn take_target(
 		&mut self,
 		sh: &Shared,
@@ -615,20 +920,19 @@ impl Canvas {
 		let (bw, bh) = (bucket(sh.max_dim, w), bucket(sh.max_dim, h));
 		let frame = sh.frame;
 		let free = self
-			.best_fit(bw, bh, |t| t.last_used < frame)
+			.best_fit(bw, bh, |t| t.named < frame)
 			.and_then(|i| self.pool[i].take());
-		let mut t = free.unwrap_or_else(|| {
-			self.timings.created += 1;
-			create_target(device, &sh.pipes.tex_layout, bw, bh)
-		});
+		let mut t = free.unwrap_or_else(|| self.fresh_target(sh, device, bw, bh));
 		t.busy = true;
-		t.last_used = frame;
+		t.used = frame;
 		t
 	}
 
-	/// Returns a cache target to the pool.
-	pub(crate) fn give_back(&mut self, mut t: Target) {
+	/// Returns a cache, atlas or frame target to the pool, free from `frame`
+	/// on: its idle time starts then, however long its holder kept it.
+	pub(crate) fn give_back(&mut self, mut t: Target, frame: u64) {
 		t.busy = false;
+		t.used = frame;
 		self.pool.push(Some(t));
 	}
 
@@ -722,6 +1026,12 @@ impl Canvas {
 		}
 		for i in 0..self.ops.len() {
 			let (target, pass) = match &self.ops[i] {
+				// A pass that neither clears nor draws is not encoded and
+				// leaves every shadow's pixels as they are.
+				Op::Pass { clear: None, draws, .. } if draws.is_empty() => {
+					self.msaa_ops.push(None);
+					continue;
+				},
 				Op::Pass { target, clear, .. } => (*target, Some(clear.is_some())),
 				Op::Filter { target, .. }
 				| Op::Compose { target, .. }
@@ -787,9 +1097,12 @@ impl Canvas {
 			});
 			self.timings.created += 1;
 			let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+			let bpp = TARGET_FORMAT.block_copy_size(None).unwrap_or(4);
+			let bytes =
+				u64::from(size[0]) * u64::from(size[1]) * u64::from(bpp) * u64::from(samples);
 			self
 				.shadows
-				.push(Shadow { view, size, holds: None, used: 0 });
+				.push(Shadow { view, size, bytes, holds: None, used: 0 });
 			self.shadows.len() - 1
 		});
 		self.shadows[i].used = frame;
@@ -917,7 +1230,9 @@ impl Canvas {
 						continue;
 					}
 					let partial = self.partial(*target);
-					if partial.is_some_and(<[_]>::is_empty) {
+					// Nothing to clear and nothing to draw: the pass would
+					// change no pixel (`plan_msaa` gave it no shadow).
+					if partial.is_some_and(<[_]>::is_empty) || (clear.is_none() && draws.is_empty()) {
 						continue;
 					}
 					let load = match (partial, clear) {
@@ -1132,9 +1447,11 @@ impl Canvas {
 		pass
 	}
 
-	/// Ends a plan made in `frame`: returns targets to the pool, evicts
-	/// stale cache entries and textures.
-	pub(crate) fn end_frame(&mut self, frame: u64) {
+	/// Ends a plan made in `frame`, once its work was submitted: returns
+	/// targets to the pool, evicts stale cache entries and textures, and
+	/// hands long idle pool targets and replaced frame targets to
+	/// `recycler` ([`Self::age_pool`]).
+	pub(crate) fn end_frame(&mut self, recycler: &Recycler, frame: u64) {
 		let stale: Vec<u64> = self
 			.cache
 			.iter()
@@ -1143,7 +1460,7 @@ impl Canvas {
 			.collect();
 		for k in stale {
 			if let Some(e) = self.cache.remove(&k) {
-				self.give_back(e.target);
+				self.give_back(e.target, frame);
 			}
 		}
 		self.backdrops.retain(|_, e| e.used >= frame);
@@ -1157,17 +1474,64 @@ impl Canvas {
 			.collect();
 		for k in stale {
 			if let Some(a) = self.backdrop_atlases.remove(&k) {
-				self.give_back(a.target);
+				self.give_back(a.target, frame);
 			}
 		}
 		for t in self.pool.iter_mut().flatten() {
 			t.busy = false;
 		}
-		self.pool.retain(|t| {
-			t.as_ref()
-				.is_some_and(|t| frame.saturating_sub(t.last_used) < 120)
-		});
-		self.shadows.retain(|s| frame.saturating_sub(s.used) < 120);
+		self.age_pool(recycler, frame);
+		self.shadows
+			.retain(|s| frame.saturating_sub(s.used) < POOL_FRAMES);
+	}
+
+	/// Between frames (for a canvas that did not plan in `frame`, or from
+	/// [`Self::end_frame`]): hands the free pool targets idle for
+	/// [`POOL_FRAMES`] or more and the frame targets replaced this frame to
+	/// `recycler`, where any canvas can take them. Caches and the frame
+	/// target stay.
+	pub(crate) fn age_pool(&mut self, recycler: &Recycler, frame: u64) {
+		let idle = |t: &Target| !t.busy && frame.saturating_sub(t.used) >= POOL_FRAMES;
+		recycler.put(
+			self
+				.pool
+				.extract_if(.., |slot| slot.as_ref().is_none_or(idle))
+				.flatten(),
+		);
+		recycler.put(self.retired.drain(..));
+	}
+
+	/// Hands every target of this canvas (frame, pool, layer cache,
+	/// backdrop atlases) to `recycler`, leaving it as new (the next plan
+	/// redraws in full). For a canvas about to be dropped, between frames.
+	pub(crate) fn recycle_into(&mut self, recycler: &Recycler) {
+		let frame = self.frame_target.take().map(|(t, _)| t);
+		recycler.put(
+			frame
+				.into_iter()
+				.chain(self.retired.drain(..))
+				.chain(self.pool.drain(..).flatten())
+				.chain(self.cache.drain().map(|(_, e)| e.target))
+				.chain(self.backdrop_atlases.drain().map(|(_, a)| a.target)),
+		);
+		self.backdrops.clear();
+		self.shadows.clear();
+		self.tiles.clear();
+		self.full_redraw = true;
+	}
+
+	/// Texel bytes of the textures this canvas holds: its frame, pool,
+	/// layer cache, backdrop atlases and multisampled shadows.
+	pub(crate) fn resident_bytes(&self) -> u64 {
+		let targets = self
+			.frame_target
+			.iter()
+			.map(|(t, _)| t)
+			.chain(&self.retired)
+			.chain(self.pool.iter().flatten())
+			.chain(self.cache.values().map(|e| &e.target))
+			.chain(self.backdrop_atlases.values().map(|a| &a.target));
+		targets.map(Target::bytes).sum::<u64>() + self.shadows.iter().map(|s| s.bytes).sum::<u64>()
 	}
 }
 
@@ -1185,8 +1549,11 @@ pub struct FragCanvas {
 	ideal:             f32,
 	/// Size of the canvas target, device px.
 	px:                [u32; 2],
-	/// Hash of the image contents the recording draws ([`image_deps`]).
+	/// Hash of the image contents the recording draws ([`Self::image_deps`]).
 	deps:              u64,
+	/// The recording [`Self::image_deps`] last listed the images of, and
+	/// those images (each once, nested recordings' included).
+	images:            Option<(Weak<Fragment>, Vec<ImageId>)>,
 	/// Every glyph of the last plan found atlas room (else the next frame
 	/// plans it again to draw them).
 	complete:          bool,
@@ -1202,10 +1569,13 @@ pub struct FragCanvas {
 	/// What this frame plans it for ([`Fragments::schedule`]).
 	next:              Option<View>,
 	/// Its recording draws SVG rasters or models: it plans on the caller's
-	/// thread ([`Canvas::prepare`]).
+	/// thread ([`Canvas::prepare_recording`]).
 	uploads:           bool,
 	/// Commands of the recording it plans this frame.
 	cmds:              usize,
+	/// Wall time (ms) of its last render: planning, uploading, encoding and
+	/// its share of finishing the command buffer (`None` before the first).
+	cost:              Option<f64>,
 }
 
 /// What a frame plans of the fragments its scene draws
@@ -1217,17 +1587,53 @@ pub struct Schedule {
 	/// Canvases to plan per dependency level: each canvas in a level after
 	/// every canvas it draws that plans too.
 	levels: Vec<Vec<FragmentId>>,
-	/// Every canvas to plan, children first: the submission order.
+	/// Every canvas to plan, children first: the submission order (less
+	/// the canvases [`Fragments::settle`] drops).
 	order:  Vec<FragmentId>,
+	/// Canvases scheduled only because canvases they draw plan, with those
+	/// canvases: each plans only when one of them shows something new
+	/// ([`Fragments::settle`]).
+	waits:  FxHashMap<FragmentId, Vec<FragmentId>>,
+	/// What every scheduled canvas showed parents before this frame.
+	shown:  FxHashMap<FragmentId, Option<Shown>>,
+	/// The fragments planned inline, in the canvas drawing their reference.
+	pub(crate) inline: crate::inline::Frame,
+}
+
+/// What a parent's plan reads of a fragment canvas besides its target's
+/// texels ([`Published`]): equal before and after a plan, the plan showed
+/// nothing new. The generation stands for the pixels and per-tile hashes:
+/// a plan that redraws nothing keeps both (tiles of another count damage
+/// the whole frame), and a recreated target redraws in full.
+#[derive(Copy, Clone, Debug, PartialEq)]
+struct Shown {
+	generation: u64,
+	size:       [f32; 2],
+	scale:      f32,
+	px:         [u32; 2],
+}
+
+impl Shown {
+	/// What `f` shows parents now (`None` before its first plan).
+	fn of(f: &FragCanvas) -> Option<Self> {
+		f.published.as_deref().map(|p| Self {
+			generation: p.generation,
+			size:       p.size,
+			scale:      p.scale,
+			px:         p.px,
+		})
+	}
 }
 
 /// The fragment canvases a frame planned, encoded and waiting for
 /// submission ([`Fragments::render`]).
 #[derive(Debug, Default)]
 pub struct Rendered {
-	/// Command buffers in submission order (children first).
+	/// Command buffers in submission order (children first): one per run
+	/// of canvases rendered on the caller's thread, one per canvas rendered
+	/// on a planning worker.
 	pub(crate) buffers: Vec<wgpu::CommandBuffer>,
-	/// The fragments planned, in that order.
+	/// The fragments rendered, children before their parents.
 	pub(crate) planned: Vec<FragmentId>,
 	/// Render passes they began.
 	pub(crate) passes:  u32,
@@ -1235,10 +1641,65 @@ pub struct Rendered {
 	pub(crate) stamped: bool,
 }
 
-/// The canvases of the fragments frames draw, by [`FragmentId`].
+/// The command encoder the fragment canvases rendered on the caller's
+/// thread record into in submission order, finished once per run of them
+/// ([`Fragments::render`]).
+struct Batch<'s> {
+	/// The open encoder, once a canvas recorded into it.
+	encoder: Option<wgpu::CommandEncoder>,
+	/// The canvases recorded into it and the render passes each began: they
+	/// share the cost of finishing it ([`Fragments::cut`]).
+	members: Vec<(FragmentId, u32)>,
+	/// The frame's start timestamp until a render pass takes it.
+	stamp:   Option<&'s Stamp>,
+}
+
+/// A canvas a planning worker rendered: its command buffer, the render
+/// passes it began and whether it wrote the start timestamp.
+#[cfg(not(target_arch = "wasm32"))]
+type Encoded = (wgpu::CommandBuffer, u32, bool);
+
+/// The canvases of the fragments frames draw, by [`FragmentId`]. Canvases a
+/// window frame did not draw stay, unplanned, within [`RETAIN_BYTES`] and
+/// [`RETAIN_FRAMES`] ([`Self::end_frame`]).
 #[derive(Debug, Default)]
 pub struct Fragments {
-	map: FxHashMap<FragmentId, FragCanvas>,
+	map:    FxHashMap<FragmentId, FragCanvas>,
+	/// Canvases created so far: seeds each new canvas's generations, so a
+	/// canvas made again for an id never repeats a generation of the one
+	/// dropped before it (parents key their copies by id and generation).
+	born:   u64,
+	/// Scratch of [`Self::end_frame`]: the canvases the frame did not draw.
+	hidden: Vec<Hidden>,
+	/// Which fragments plan inline instead of on a canvas.
+	inline: crate::inline::Policy,
+}
+
+/// A fragment canvas the last window frame did not draw ([`retained`]).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct Hidden {
+	/// The fragment the canvas draws.
+	id:    FragmentId,
+	/// Last frame that drew it.
+	used:  u64,
+	/// Its resident texel bytes ([`Canvas::resident_bytes`]).
+	bytes: u64,
+}
+
+/// Orders `hidden` most recently drawn first and returns how many of them
+/// window frame `frame` keeps: the longest such prefix holding at most
+/// `budget` bytes and no canvas undrawn for more than `max_age` frames. The
+/// rest, the least recently drawn, are dropped.
+fn retained(frame: u64, budget: u64, max_age: u64, hidden: &mut [Hidden]) -> usize {
+	hidden.sort_unstable_by(|a, b| b.used.cmp(&a.used).then(b.id.get().cmp(&a.id.get())));
+	let mut bytes = 0u64;
+	hidden
+		.iter()
+		.position(|h| {
+			bytes = bytes.saturating_add(h.bytes);
+			bytes > budget || frame.saturating_sub(h.used) > max_age
+		})
+		.unwrap_or(hidden.len())
 }
 
 /// Records in `latest` the newest recording of every fragment `scene`
@@ -1296,16 +1757,40 @@ fn post_order(
 	}
 }
 
-/// Hash of the content of every image `scene` draws (an image rewritten in
-/// place changes the canvas without a new recording).
-fn image_deps(scene: &Scene, images: &FxHashMap<u64, crate::renderer::ImageEntry>) -> u64 {
-	scene
-		.image_dependencies()
-		.fold(0, |h, id| crate::damage::mix(h, crate::damage::image_hash(images, id)))
-}
-
 impl FragCanvas {
-	fn new(device: &wgpu::Device, sh: &Shared) -> Self {
+	/// Hash of the content of every image `recording` draws, nested
+	/// recordings' included (an image rewritten in place changes the canvas
+	/// without a new recording). The images are listed once per recording
+	/// (an `Arc<Fragment>` never changes, nor do the recordings it
+	/// references); each frame only hashes their contents (`images`).
+	fn image_deps(
+		&mut self,
+		recording: &Arc<Fragment>,
+		images: &FxHashMap<u64, crate::renderer::ImageEntry>,
+	) -> u64 {
+		if !self
+			.images
+			.as_ref()
+			.is_some_and(|(r, _)| same_recording(r, recording))
+		{
+			let mut seen = FxHashSet::default();
+			let ids = recording
+				.scene
+				.image_dependencies()
+				.filter(|id| seen.insert(*id))
+				.collect();
+			self.images = Some((Arc::downgrade(recording), ids));
+		}
+		self.images.as_ref().map_or(0, |(_, ids)| {
+			ids.iter().fold(0, |h, &id| {
+				crate::damage::mix(h, crate::damage::image_hash(images, id))
+			})
+		})
+	}
+
+	/// A canvas never planned, the `born`-th made: its generations start at
+	/// `born << 32`, apart from every earlier canvas's.
+	fn new(device: &wgpu::Device, sh: &Shared, born: u64) -> Self {
 		Self {
 			canvas:     Canvas::new(device, sh),
 			version:    0,
@@ -1314,21 +1799,37 @@ impl FragCanvas {
 			ideal:      0.0,
 			px:         [0; 2],
 			deps:       0,
+			images:     None,
 			complete:   true,
-			generation: 0,
+			generation: born << 32,
 			used:       0,
 			planned:    0,
 			published:  None,
 			next:       None,
 			uploads:    false,
 			cmds:       0,
+			cost:       None,
+		}
+	}
+
+	/// Estimated wall time (ms) of rendering it this frame: its last
+	/// measured render, or at least [`CMD_MS`] per command of the recording
+	/// when it was never rendered or redraws in full.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn estimate(&self) -> f64 {
+		let cold = self.cmds as f64 * CMD_MS;
+		match self.cost {
+			Some(ms) if self.canvas.full_redraw => ms.max(cold),
+			Some(ms) => ms,
+			None => cold,
 		}
 	}
 
 	/// Plans this canvas for its scheduled view, uploads and encodes it into
-	/// a command buffer of its own (the first pass taking `stamp`, if
-	/// given), and publishes the result for parents. Returns the buffer, the
-	/// render passes begun and whether `stamp` was written.
+	/// `encoder` (the first pass it begins takes `stamp`, when still there),
+	/// and publishes the result for parents. Returns the render passes
+	/// begun. Sets [`Self::cost`] to the wall time this took; whoever
+	/// finishes `encoder` adds its share of that.
 	fn render(
 		&mut self,
 		sh: &mut Access<'_>,
@@ -1336,10 +1837,11 @@ impl FragCanvas {
 		frags: &FragViews,
 		id: FragmentId,
 		recording: &Fragment,
-		stamp: Option<&Stamp>,
-	) -> (wgpu::CommandBuffer, u32, bool) {
-		let _span =
-			tracing::trace_span!("fragment_canvas", commands = recording.scene.cmds.len()).entered();
+		encoder: &mut wgpu::CommandEncoder,
+		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'_>>,
+	) -> u32 {
+		let start = web_time::Instant::now();
+		let _span = tracing::trace_span!("fragment_canvas", commands = self.cmds).entered();
 		let view = self.next.take().unwrap_or_else(|| View {
 			px:     self.px,
 			scale:  self.scale,
@@ -1359,21 +1861,98 @@ impl FragCanvas {
 				size:       self.size,
 				scale:      self.scale,
 				px:         self.px,
+				dims:       [t.w, t.h],
 				generation: self.generation,
 				tiles:      canvas.tiles.clone(),
 				bind:       t.bind.clone(),
 			})
 		});
+		canvas.upload(sh, device, encoder);
+		let passes = canvas.encode(Env { sh, frags }, encoder, stamp);
+		canvas.finish_upload(encoder);
+		self.cost = Some(ms_since(start));
+		passes
+	}
+
+	/// [`Self::render`] into a command buffer of its own, finished here (its
+	/// cost included); the first pass takes `stamp`, if given. Returns the
+	/// buffer, the render passes begun and whether `stamp` was written.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn render_alone(
+		&mut self,
+		sh: &mut Access<'_>,
+		device: &wgpu::Device,
+		frags: &FragViews,
+		id: FragmentId,
+		recording: &Fragment,
+		stamp: Option<&Stamp>,
+	) -> (wgpu::CommandBuffer, u32, bool) {
+		let start = web_time::Instant::now();
 		let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
 			label: Some("stencil fragment canvas"),
 		});
-		canvas.upload(sh, device, &mut encoder);
 		let mut writes = stamp.map(Stamp::writes);
-		let passes = canvas.encode(Env { sh, frags }, &mut encoder, &mut writes);
+		let passes = self.render(sh, device, frags, id, recording, &mut encoder, &mut writes);
 		let stamped = stamp.is_some() && writes.is_none();
-		canvas.finish_upload(&encoder);
-		(encoder.finish(), passes, stamped)
+		let buffer = encoder.finish();
+		self.cost = Some(ms_since(start));
+		(buffer, passes, stamped)
 	}
+}
+
+/// Milliseconds since `start`.
+fn ms_since(start: web_time::Instant) -> f64 {
+	start.elapsed().as_secs_f64() * 1000.0
+}
+
+/// Which of a dependency level's read-only canvases, of estimated render
+/// costs `costs` (ms), go to `workers` planning threads while the caller's
+/// thread renders the others. Costliest first, each canvas goes where it
+/// would be done soonest: the caller's thread, or the least loaded worker
+/// at [`HANDOFF_MS`] more (ties stay on the caller, and so does every
+/// canvas cheaper than the handoff). All `false` when handing over gains
+/// nothing: the level then renders in turn on the caller's thread.
+#[cfg(not(target_arch = "wasm32"))]
+fn offload(costs: &[f64], workers: usize) -> Vec<bool> {
+	let mut off = vec![false; costs.len()];
+	if costs.len() < 2 || workers == 0 {
+		return off;
+	}
+	let mut by_cost: Vec<usize> = (0..costs.len()).collect();
+	by_cost.sort_by(|&a, &b| costs[b].total_cmp(&costs[a]));
+	let mut caller = 0.0;
+	let mut lanes = vec![0.0_f64; workers.min(costs.len() - 1)];
+	for i in by_cost {
+		let cost = costs[i];
+		let Some(lane) = lanes.iter_mut().min_by(|a, b| a.total_cmp(b)) else {
+			break;
+		};
+		let there = *lane + cost + HANDOFF_MS;
+		if cost >= HANDOFF_MS && there < caller + cost {
+			*lane = there;
+			off[i] = true;
+		} else {
+			caller += cost;
+		}
+	}
+	off
+}
+
+/// Planning threads a level can hand canvases to: the running pool's, or
+/// as many as [`Workers::spawn`] would start.
+#[cfg(not(target_arch = "wasm32"))]
+fn lanes(pool: &Pool) -> usize {
+	pool.as_ref().map_or_else(worker_count, |w| w.threads.len())
+}
+
+/// Planning threads [`Workers::spawn`] starts: one less than the available
+/// parallelism, at most [`MAX_WORKERS`] and at least one.
+#[cfg(not(target_arch = "wasm32"))]
+fn worker_count() -> usize {
+	std::thread::available_parallelism()
+		.map_or(1, std::num::NonZero::get)
+		.saturating_sub(1)
+		.clamp(1, MAX_WORKERS)
 }
 
 /// Raster scale and target size of a fragment canvas whose references want
@@ -1439,11 +2018,16 @@ impl Fragments {
 	/// and orders them by dependency. Only references that can show count
 	/// toward a canvas's raster scale and keep it alive ([`Self::end_frame`]).
 	/// A canvas plans when its recording (version, size), raster scale or
-	/// drawn image contents changed, a fragment it draws plans, its last
-	/// plan missed glyphs or its caches were dropped; it then redraws only
-	/// its damaged tiles. When one frame references several versions of an
-	/// id, the newest plans and every reference shows it. `scale` is the
-	/// frame's device scale, which caps every canvas's raster scale.
+	/// drawn image contents changed, its last plan missed glyphs or its
+	/// caches were dropped; it then redraws only its damaged tiles. A
+	/// canvas whose only reason is that fragments it draws plan is
+	/// scheduled too, but plans only when one of them then shows something
+	/// new ([`Self::settle`]). When one frame references several versions
+	/// of an id, the newest plans and every reference shows it. A fragment
+	/// the inline policy picks ([`crate::inline::Policy`]) gets no canvas:
+	/// the canvas drawing its reference plans it, and plans again when it
+	/// changes. `scale` is the frame's device scale, which caps every
+	/// canvas's raster scale.
 	pub(crate) fn schedule(
 		&mut self,
 		sh: &Shared,
@@ -1500,19 +2084,30 @@ impl Fragments {
 				}
 			});
 		}
+		// Fragments planned inline ([`crate::inline`]) get no canvas: their
+		// kids count as their parent's, their changes replan the parent.
+		let mut inline = self.inline.decide(scene, &latest, &wanted, scale, frame);
+		let mut inline_keys: FxHashMap<FragmentId, u64> = FxHashMap::default();
 		// Children first: a canvas plans one level above the deepest
 		// planning canvas it draws.
 		let mut levels: Vec<Vec<FragmentId>> = Vec::new();
 		let mut level_of: FxHashMap<FragmentId, usize> = FxHashMap::default();
 		let mut planned = Vec::new();
+		let mut waits: FxHashMap<FragmentId, Vec<FragmentId>> = FxHashMap::default();
+		let mut shown: FxHashMap<FragmentId, Option<Shown>> = FxHashMap::default();
 		for &id in &order {
-			// A fragment no reference shows does not plan (and its canvas is
-			// dropped at the end of a window frame).
+			// A fragment no reference shows does not plan (a canvas it has
+			// stays hidden, within the budget of [`Self::end_frame`]).
 			let Some(&(ideal, raster, px)) = views.get(&id) else {
 				continue;
 			};
 			let frag = &latest[&id];
-			let deps = image_deps(&frag.scene, &sh.images);
+			let inlined_kids = crate::inline::flatten(&mut kids, id, &inline_keys);
+			if let Some(key) = inline.key(id, &sh.images, inlined_kids) {
+				inline_keys.insert(id, key);
+				continue;
+			}
+			let inline_stale = self.inline.stale(id, inlined_kids, frame);
 			let below = kids
 				.get(&id)
 				.into_iter()
@@ -1520,23 +2115,31 @@ impl Fragments {
 				.filter_map(|k| level_of.get(k))
 				.max()
 				.copied();
-			let f = self
-				.map
-				.entry(id)
-				.or_insert_with(|| FragCanvas::new(device, sh));
+			let born = &mut self.born;
+			let f = self.map.entry(id).or_insert_with(|| {
+				*born += 1;
+				FragCanvas::new(device, sh, *born)
+			});
 			f.used = frame;
 			f.ideal = ideal;
-			let dirty = f.canvas.full_redraw
+			let deps = f.image_deps(frag, &sh.images);
+			let own = f.canvas.full_redraw
 				|| f.version != frag.version
 				|| f.size != frag.size
 				|| f.scale != raster
 				|| f.px != px
 				|| !f.complete
 				|| f.deps != deps
-				|| below.is_some();
-			if !dirty {
+				|| inline_stale;
+			if !own && below.is_none() {
 				continue;
 			}
+			if !own {
+				let drawn = kids.get(&id).into_iter().flatten();
+				let planning = drawn.filter(|k| level_of.contains_key(*k)).copied().collect();
+				waits.insert(id, planning);
+			}
+			shown.insert(id, Shown::of(f));
 			f.version = frag.version;
 			f.size = frag.size;
 			f.scale = raster;
@@ -1558,11 +2161,12 @@ impl Fragments {
 			levels[level].push(id);
 			planned.push(id);
 		}
-		Schedule { latest, levels, order: planned }
+		Schedule { latest, levels, order: planned, waits, shown, inline }
 	}
 
 	/// The serial prepass of every canvas `schedule` plans
-	/// ([`Canvas::prepare`]).
+	/// ([`Canvas::prepare_recording`]: a recording planned again unchanged
+	/// reuses its last prepass).
 	pub(crate) fn prepare(
 		&mut self,
 		sh: &mut Shared,
@@ -1572,17 +2176,50 @@ impl Fragments {
 	) {
 		for id in &schedule.order {
 			if let (Some(f), Some(recording)) = (self.map.get_mut(id), schedule.latest.get(id)) {
-				f.uploads = f.canvas.prepare(sh, gpu, &recording.scene, glyphs);
+				let inlines = f.canvas.prepare_inline(sh, gpu, &recording.scene, &schedule.inline, glyphs);
+				let key = crate::damage::mix(f.deps, f.canvas.hashes.inlined_key());
+				f.uploads = inlines | f.canvas.prepare_recording(sh, gpu, recording, key, glyphs);
 			}
 		}
 	}
 
+	/// The canvases of `level` (of `schedule`) that plan, once the levels
+	/// below it rendered: a canvas scheduled only because canvases it draws
+	/// plan ([`Schedule::waits`]) plans only when one of them now shows
+	/// something new ([`Shown`]: pixels, size, raster scale, target size;
+	/// one dropped mid-frame counts as new). The others keep their last
+	/// plan and drop the view scheduled for them. Called by
+	/// [`Self::render`] before each level.
+	pub(crate) fn settle(&mut self, schedule: &Schedule, level: &[FragmentId]) -> Vec<FragmentId> {
+		let mut out = Vec::with_capacity(level.len());
+		for &id in level {
+			let new = schedule.waits.get(&id).is_none_or(|kids| {
+				kids.iter().any(|k| {
+					let before = schedule.shown.get(k).copied().flatten();
+					self.map.get(k).is_none_or(|f| Shown::of(f) != before)
+				})
+			});
+			if new {
+				out.push(id);
+			} else if let Some(f) = self.map.get_mut(&id) {
+				tracing::trace!(?id, "fragment canvas kept: what it draws shows nothing new");
+				f.next = None;
+			}
+		}
+		out
+	}
+
 	/// Plans, uploads and encodes every canvas `schedule` plans, level by
-	/// level: a level's read-only canvases on the worker pool `pool` when
-	/// they are several and hold enough work ([`PARALLEL_CMDS`]), else in
-	/// turn on the caller's thread, then its canvases that upload while
-	/// planning on the caller's thread with write access to `sh`. The first
-	/// canvas in submission order takes the frame's start timestamp `stamp`.
+	/// level (each level [`Self::settle`]d first): the level's read-only
+	/// canvases [`offload`] picks by their cost estimates on the worker pool
+	/// `pool`, each into a command buffer of its own, while the caller's
+	/// thread renders the other ones, then the level's canvases that upload
+	/// while planning, on the caller's thread with write access to `sh`.
+	/// Every canvas the caller's thread renders records into one shared
+	/// encoder ([`Batch`]), finished before a level's worker buffers (which
+	/// must follow every level below in submission) and at the end. The
+	/// first render pass in submission order takes the frame's start
+	/// timestamp `stamp`.
 	pub(crate) fn render(
 		&mut self,
 		sh: &mut Arc<Shared>,
@@ -1591,121 +2228,166 @@ impl Fragments {
 		schedule: &Schedule,
 		stamp: Option<&Stamp>,
 	) -> Rendered {
-		let n = schedule.order.len();
-		let mut out = Rendered { planned: schedule.order.clone(), ..Rendered::default() };
-		if n == 0 {
+		let mut out = Rendered::default();
+		if schedule.order.is_empty() {
 			return out;
 		}
-		let _span = tracing::trace_span!("render_fragments", canvases = n).entered();
-		let at: FxHashMap<FragmentId, usize> = schedule
-			.order
-			.iter()
-			.enumerate()
-			.map(|(i, id)| (*id, i))
-			.collect();
-		let first = schedule.order[0];
-		let mut buffers: Vec<Option<wgpu::CommandBuffer>> =
-			std::iter::repeat_with(|| None).take(n).collect();
-		let mut keep =
-			|id: FragmentId, (buffer, passes, stamped): (wgpu::CommandBuffer, u32, bool)| {
-				if let Some(slot) = at.get(&id).and_then(|&i| buffers.get_mut(i)) {
-					*slot = Some(buffer);
-				}
-				out.passes += passes;
-				out.stamped |= stamped;
-			};
-		let stamp_of = |id: FragmentId| stamp.filter(|_| id == first);
+		let _span =
+			tracing::trace_span!("render_fragments", canvases = schedule.order.len()).entered();
+		#[cfg(target_arch = "wasm32")]
+		let _ = pool;
+		let mut batch = Batch { encoder: None, members: Vec::new(), stamp };
 		for level in &schedule.levels {
+			let level = self.settle(schedule, level);
 			let views = Arc::new(self.views());
-			let (writers, readers): (Vec<FragmentId>, Vec<FragmentId>) = level
+			let (writers, local): (Vec<FragmentId>, Vec<FragmentId>) = level
 				.iter()
 				.partition(|id| self.map.get(*id).is_some_and(|f| f.uploads));
-			let work: usize = readers
-				.iter()
-				.filter_map(|id| self.map.get(id))
-				.map(|f| f.cmds)
-				.sum();
-			let parallel = readers.len() >= 2 && work >= PARALLEL_CMDS;
 			#[cfg(not(target_arch = "wasm32"))]
-			let parallel = parallel && {
-				let workers = pool.get_or_insert_with(Workers::spawn);
-				for (id, result) in
-					self.render_parallel(sh, &gpu.device, workers, &views, schedule, &readers, stamp_of)
-				{
-					keep(id, result);
-				}
-				true
-			};
-			#[cfg(target_arch = "wasm32")]
-			let parallel = {
-				let _ = (&pool, parallel);
-				false
-			};
-			if !parallel {
-				for &id in &readers {
-					let result = self.render_one(
-						&mut Access::Read(sh),
-						&gpu.device,
-						&views,
-						schedule,
-						id,
-						stamp_of(id),
-					);
-					if let Some(result) = result {
-						keep(id, result);
-					}
-				}
+			let local = self.render_offloaded(
+				sh,
+				&gpu.device,
+				pool,
+				&views,
+				schedule,
+				local,
+				&mut batch,
+				&mut out,
+			);
+			for &id in &local {
+				let mut access = Access::Read(sh);
+				self.render_local(&mut access, &gpu.device, &views, schedule, id, &mut batch, &mut out);
 			}
 			for &id in &writers {
 				let mut access = Access::Write(shared_mut(sh), gpu);
-				let result =
-					self.render_one(&mut access, &gpu.device, &views, schedule, id, stamp_of(id));
-				if let Some(result) = result {
-					keep(id, result);
-				}
+				self.render_local(&mut access, &gpu.device, &views, schedule, id, &mut batch, &mut out);
 			}
 		}
-		out.buffers = buffers.into_iter().flatten().collect();
+		self.cut(&mut batch, &mut out);
 		out
 	}
 
 	/// [`FragCanvas::render`] of the scheduled canvas `id` on the caller's
-	/// thread.
-	fn render_one(
+	/// thread into `batch`'s encoder (opened when none is); the canvas takes
+	/// the start timestamp when no pass took it yet.
+	fn render_local(
 		&mut self,
 		sh: &mut Access<'_>,
 		device: &wgpu::Device,
 		views: &FragViews,
 		schedule: &Schedule,
 		id: FragmentId,
-		stamp: Option<&Stamp>,
-	) -> Option<(wgpu::CommandBuffer, u32, bool)> {
-		let recording = schedule.latest.get(&id)?;
-		let f = self.map.get_mut(&id)?;
-		Some(f.render(sh, device, views, id, recording, stamp))
+		batch: &mut Batch<'_>,
+		out: &mut Rendered,
+	) {
+		let (Some(recording), Some(f)) = (schedule.latest.get(&id), self.map.get_mut(&id)) else {
+			return;
+		};
+		let encoder = batch.encoder.get_or_insert_with(|| {
+			device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+				label: Some("stencil fragment canvases"),
+			})
+		});
+		let mut writes = batch.stamp.map(Stamp::writes);
+		let passes = f.render(sh, device, views, id, recording, encoder, &mut writes);
+		if batch.stamp.is_some() && writes.is_none() {
+			batch.stamp = None;
+			out.stamped = true;
+		}
+		batch.members.push((id, passes));
+		out.passes += passes;
+		out.planned.push(id);
 	}
 
-	/// Renders the read-only canvases `ids` of one level concurrently: all
-	/// but the first on `workers`, the first on the caller's thread
-	/// meanwhile. A canvas whose plan panicked on a worker is dropped (the
-	/// next frame plans it anew).
+	/// Finishes `batch`'s encoder, if open, into `out`'s next command buffer
+	/// and adds the time that took to the costs of the canvases recorded
+	/// into it, by their share of its render passes (evenly when it began
+	/// none).
+	fn cut(&mut self, batch: &mut Batch<'_>, out: &mut Rendered) {
+		let Some(encoder) = batch.encoder.take() else {
+			return;
+		};
+		let start = web_time::Instant::now();
+		out.buffers.push(encoder.finish());
+		let ms = ms_since(start);
+		let passes: u32 = batch.members.iter().map(|&(_, p)| p).sum();
+		let n = batch.members.len().max(1) as f64;
+		for (id, p) in batch.members.drain(..) {
+			let share = if passes == 0 { 1.0 / n } else { f64::from(p) / f64::from(passes) };
+			if let Some(cost) = self.map.get_mut(&id).and_then(|f| f.cost.as_mut()) {
+				*cost += ms * share;
+			}
+		}
+	}
+
+	/// Renders a level's read-only canvases `readers` concurrently when
+	/// [`offload`] sends some of them, by their cost estimates, to the
+	/// planning threads of `pool` (started then if need be): those on the
+	/// workers and the rest on the caller's thread ([`Self::render_parallel`]).
+	/// Returns the canvases left to render in turn on the caller's thread:
+	/// none when the level went parallel, else all of `readers`.
 	#[cfg(not(target_arch = "wasm32"))]
-	fn render_parallel<'s>(
+	fn render_offloaded(
+		&mut self,
+		sh: &Arc<Shared>,
+		device: &wgpu::Device,
+		pool: &mut Pool,
+		views: &Arc<FragViews>,
+		schedule: &Schedule,
+		mut readers: Vec<FragmentId>,
+		batch: &mut Batch<'_>,
+		out: &mut Rendered,
+	) -> Vec<FragmentId> {
+		if readers.len() < 2 {
+			return readers;
+		}
+		let costs: Vec<f64> = readers
+			.iter()
+			.map(|id| self.map.get(id).map_or(0.0, FragCanvas::estimate))
+			.collect();
+		let off = offload(&costs, lanes(pool));
+		if !off.contains(&true) {
+			return readers;
+		}
+		let remote: Vec<FragmentId> = readers
+			.iter()
+			.zip(&off)
+			.filter_map(|(&id, &o)| o.then_some(id))
+			.collect();
+		let mut at = off.iter();
+		readers.retain(|_| at.next() == Some(&false));
+		tracing::trace!(workers = remote.len(), caller = readers.len(), "fragment level in parallel");
+		let workers = pool.get_or_insert_with(Workers::spawn);
+		self.render_parallel(sh, device, workers, views, schedule, (&remote, &readers), batch, out);
+		Vec::new()
+	}
+
+	/// Renders one level's read-only canvases concurrently: `remote` on
+	/// `workers`, each into a command buffer of its own, and `local` on the
+	/// caller's thread meanwhile, into `batch`. `batch` is cut first: the
+	/// workers' buffers follow every level below in submission (and precede
+	/// `batch`'s next buffer, which holds this level's later canvases and
+	/// the levels above). The first canvas sent takes the start timestamp
+	/// when no pass took it yet; worker buffers go out in send order. A
+	/// canvas whose plan panicked on a worker is dropped (the next frame
+	/// plans it anew).
+	#[cfg(not(target_arch = "wasm32"))]
+	fn render_parallel(
 		&mut self,
 		sh: &Arc<Shared>,
 		device: &wgpu::Device,
 		workers: &Workers,
 		views: &Arc<FragViews>,
 		schedule: &Schedule,
-		ids: &[FragmentId],
-		stamp_of: impl Fn(FragmentId) -> Option<&'s Stamp>,
-	) -> Vec<(FragmentId, (wgpu::CommandBuffer, u32, bool))> {
-		let mut results = Vec::with_capacity(ids.len());
-		let Some((&head, rest)) = ids.split_first() else {
-			return results;
-		};
+		(remote, local): (&[FragmentId], &[FragmentId]),
+		batch: &mut Batch<'_>,
+		out: &mut Rendered,
+	) {
+		self.cut(batch, out);
+		let mut results: Vec<Option<(FragmentId, Encoded)>> =
+			std::iter::repeat_with(|| None).take(remote.len()).collect();
 		let mut sent = 0;
-		for &id in rest {
+		for (slot, &id) in remote.iter().enumerate() {
 			let Some(recording) = schedule.latest.get(&id) else {
 				continue;
 			};
@@ -1713,13 +2395,14 @@ impl Fragments {
 				continue;
 			};
 			let job = Job {
+				slot,
 				id,
 				frag,
 				recording: Arc::clone(recording),
 				sh: Arc::clone(sh),
 				views: Arc::clone(views),
 				device: device.clone(),
-				stamp: stamp_of(id).cloned(),
+				stamp: batch.stamp.take().cloned(),
 			};
 			match workers.send(job) {
 				None => sent += 1,
@@ -1727,10 +2410,8 @@ impl Fragments {
 				Some(job) => self.finish(job.run(), &mut results),
 			}
 		}
-		if let Some(result) =
-			self.render_one(&mut Access::Read(sh), device, views, schedule, head, stamp_of(head))
-		{
-			results.push((head, result));
+		for &id in local {
+			self.render_local(&mut Access::Read(sh), device, views, schedule, id, batch, out);
 		}
 		for _ in 0..sent {
 			let Some(done) = workers.recv() else {
@@ -1739,20 +2420,23 @@ impl Fragments {
 			};
 			self.finish(done, &mut results);
 		}
-		results
+		for (id, (buffer, passes, stamped)) in results.into_iter().flatten() {
+			out.buffers.push(buffer);
+			out.passes += passes;
+			out.stamped |= stamped;
+			out.planned.push(id);
+		}
 	}
 
-	/// Takes a worker's canvas back and records its result.
+	/// Takes a worker's canvas back and records its result in its slot.
 	#[cfg(not(target_arch = "wasm32"))]
-	fn finish(
-		&mut self,
-		done: Done,
-		results: &mut Vec<(FragmentId, (wgpu::CommandBuffer, u32, bool))>,
-	) {
-		let Done { id, out } = done;
+	fn finish(&mut self, done: Done, results: &mut [Option<(FragmentId, Encoded)>]) {
+		let Done { slot, id, out } = done;
 		if let Some((frag, result)) = out {
 			self.map.insert(id, frag);
-			results.push((id, result));
+			if let Some(r) = results.get_mut(slot) {
+				*r = Some((id, result));
+			}
 		} else {
 			tracing::error!(?id, "planning a fragment canvas panicked; it is dropped");
 		}
@@ -1767,16 +2451,42 @@ impl Fragments {
 			.fold((0, 0), |(c, b), f| (c + f.canvas.timings.created, b + f.canvas.timings.backdrops))
 	}
 
-	/// Ends `frame` for the canvases planned in it; with `evict` (a window
-	/// frame), drops the canvases no reference of the frame drew.
-	pub(crate) fn end_frame(&mut self, frame: u64, evict: bool) {
+	/// Ends `frame` for the canvases planned in it and ages the free pool
+	/// targets of the others. With `evict` (a window frame), the canvases no
+	/// reference of the frame drew stay unplanned, their targets and caches
+	/// kept for when they show again, but only the most recently drawn
+	/// within [`RETAIN_BYTES`] and none undrawn for more than
+	/// [`RETAIN_FRAMES`] ([`retained`]): the rest are dropped, their targets
+	/// handed to the renderer-wide recycler.
+	pub(crate) fn end_frame(&mut self, sh: &Shared, frame: u64, evict: bool) {
 		for f in self.map.values_mut() {
 			if f.planned == frame {
-				f.canvas.end_frame(frame);
+				f.canvas.end_frame(&sh.recycler, frame);
+			} else {
+				f.canvas.age_pool(&sh.recycler, frame);
 			}
 		}
-		if evict {
-			self.map.retain(|_, f| f.used == frame);
+		if !evict {
+			return;
+		}
+		let Self { map, hidden, .. } = self;
+		hidden.clear();
+		hidden.extend(map.iter().filter(|(_, f)| f.used != frame).map(|(&id, f)| Hidden {
+			id,
+			used: f.used,
+			bytes: f.canvas.resident_bytes(),
+		}));
+		let keep = retained(frame, RETAIN_BYTES, RETAIN_FRAMES, &mut hidden[..]);
+		for h in &hidden[keep..] {
+			if let Some(mut f) = map.remove(&h.id) {
+				tracing::debug!(
+					id = ?h.id,
+					bytes = h.bytes,
+					unused = frame.saturating_sub(h.used),
+					"fragment canvas dropped"
+				);
+				f.canvas.recycle_into(&sh.recycler);
+			}
 		}
 	}
 }
@@ -1793,6 +2503,8 @@ pub type Pool = ();
 /// everything it reads.
 #[cfg(not(target_arch = "wasm32"))]
 struct Job {
+	/// Its place among the level's worker buffers (submission order).
+	slot:      usize,
 	id:        FragmentId,
 	frag:      FragCanvas,
 	recording: Arc<Fragment>,
@@ -1807,23 +2519,32 @@ struct Job {
 /// panicked.
 #[cfg(not(target_arch = "wasm32"))]
 struct Done {
-	id:  FragmentId,
-	out: Option<(FragCanvas, (wgpu::CommandBuffer, u32, bool))>,
+	/// The job's [`Job::slot`].
+	slot: usize,
+	id:   FragmentId,
+	out:  Option<(FragCanvas, Encoded)>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Job {
-	/// Renders the canvas ([`FragCanvas::render`]) read-only. The shared
+	/// Renders the canvas read-only into a command buffer of its own,
+	/// finished on this thread ([`FragCanvas::render_alone`]). The shared
 	/// state and published views are dropped before this returns, so the
 	/// caller has them to itself once every result is in.
 	fn run(self) -> Done {
-		let Self { id, mut frag, recording, sh, views, device, stamp } = self;
+		let Self { slot, id, mut frag, recording, sh, views, device, stamp } = self;
 		let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-			let result =
-				frag.render(&mut Access::Read(&sh), &device, &views, id, &recording, stamp.as_ref());
+			let result = frag.render_alone(
+				&mut Access::Read(&sh),
+				&device,
+				&views,
+				id,
+				&recording,
+				stamp.as_ref(),
+			);
 			(frag, result)
 		}));
-		Done { id, out: out.ok() }
+		Done { slot, id, out: out.ok() }
 	}
 }
 
@@ -1839,14 +2560,10 @@ pub struct Workers {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Workers {
-	/// Starts `min(available parallelism - 1, MAX_WORKERS)` threads, at
-	/// least one. With none started, sending fails and jobs run on the
-	/// caller's thread.
+	/// Starts [`worker_count`] threads. With none started, sending fails and
+	/// jobs run on the caller's thread.
 	fn spawn() -> Self {
-		let n = std::thread::available_parallelism()
-			.map_or(1, std::num::NonZero::get)
-			.saturating_sub(1)
-			.clamp(1, MAX_WORKERS);
+		let n = worker_count();
 		let (jobs, rx) = crossbeam_channel::unbounded::<Job>();
 		let (tx, done) = crossbeam_channel::unbounded::<Done>();
 		let mut threads = Vec::with_capacity(n);
@@ -2016,15 +2733,16 @@ mod tests {
 		}
 	}
 
-	/// Four dirty fragment canvases with enough commands between them plan
-	/// on the worker pool and draw like their content inlined.
+	/// Four dirty fragment canvases never rendered, each with enough
+	/// commands to cost more than the handoff ([`CMD_MS`], [`HANDOFF_MS`]),
+	/// plan on the worker pool and draw like their content inlined.
 	#[cfg(not(target_arch = "wasm32"))]
 	#[test]
 	fn dirty_fragment_canvases_plan_on_workers_like_inline_content() {
 		let gpu = Gpu::new().unwrap();
 		let size = [40.0, 30.0];
 		let dots = |scene: &mut Scene, o: [f32; 2]| {
-			for i in 0..PARALLEL_CMDS / 2 {
+			for i in 0..1024 {
 				let (x, y) = ((i % 40) as f32, ((i / 40) % 30) as f32);
 				let color = Rgba::new(x / 40.0, y / 30.0, 0.5, 0.8);
 				fill(scene, Rect::new(o[0] + x, o[1] + y, 1.0, 1.0), color);
@@ -2064,6 +2782,123 @@ mod tests {
 		}
 	}
 
+	/// Cheap fragment canvases, over two dependency levels, render in turn
+	/// on the caller's thread into one shared command buffer.
+	#[test]
+	fn serial_fragment_canvases_share_one_command_buffer() {
+		let gpu = Gpu::new().unwrap();
+		let mut outer = Scene::new();
+		content(&mut outer);
+		outer.fragment(Rect::new(0.0, 0.0, 20.0, 15.0), &fragment(1, FragmentId::next()));
+		let outer = Arc::new(Fragment {
+			id:      FragmentId::next(),
+			version: 1,
+			size:    [40.0, 30.0],
+			scene:   outer,
+		});
+		let mut scene = Scene::new();
+		scene.fragment(Rect::new(0.0, 0.0, 40.0, 30.0), &fragment(1, FragmentId::next()));
+		scene.fragment(Rect::new(20.0, 30.0, 40.0, 30.0), &outer);
+		let mut renderer = Renderer::new(&gpu);
+		let (rendered, _) =
+			renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
+		assert_eq!(rendered.planned.len(), 3, "both levels rendered");
+		assert_eq!(rendered.buffers.len(), 1, "one finish for every canvas");
+		#[cfg(not(target_arch = "wasm32"))]
+		assert!(renderer.pool.is_none(), "no canvas went to a worker");
+	}
+
+	/// A lone canvas, canvases cheaper than the handoff, or no worker keep
+	/// a level on the caller's thread.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn offload_keeps_cheap_or_lone_canvases_on_the_caller() {
+		assert_eq!(offload(&[], 4), Vec::<bool>::new());
+		assert_eq!(offload(&[50.0], 4), [false]);
+		assert_eq!(offload(&[HANDOFF_MS / 2.0; 3], 4), [false; 3]);
+		assert_eq!(offload(&[5.0, 0.01, 0.01], 4), [false; 3], "cheap ones stay with the costly one");
+		assert_eq!(offload(&[5.0, 5.0], 0), [false; 2], "no worker");
+		assert_eq!(offload(&[f64::NAN, 5.0], 4), [false; 2], "an unknown cost stays");
+	}
+
+	/// Two or more costly independent canvases spread over the workers, the
+	/// costliest staying on the caller's thread, each worker taking a
+	/// canvas only while that ends the level sooner.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn offload_spreads_costly_canvases_over_the_workers() {
+		assert_eq!(offload(&[1.0, 1.0], 4), [false, true]);
+		assert_eq!(offload(&[1.0, 2.0, 1.0, 1.0], 4), [true, false, true, true]);
+		// One worker: it takes two 1 ms canvases (2.2 ms with the handoffs)
+		// while the caller renders 2 + 1 ms.
+		assert_eq!(offload(&[2.0, 1.0, 1.0, 1.0], 1), [false, true, true, false]);
+		// Just above the handoff it still pays off, below it never does.
+		let above = HANDOFF_MS * 1.5;
+		assert_eq!(offload(&[above, above], 1), [false, true]);
+		assert_eq!(offload(&[HANDOFF_MS * 0.9; 2], 1), [false; 2]);
+	}
+
+	/// A fragment layer blurring a band at its bottom (a scroll edge) filters
+	/// the band straight from the fragment's canvas: no pass copies the
+	/// band out first, and it draws like the same blur over inline content.
+	#[test]
+	fn edge_bands_blur_straight_from_the_canvas() {
+		let gpu = Gpu::new().unwrap();
+		let rect = Rect::new(10.0, 12.0, 40.0, 30.0);
+		let mut renderer = Renderer::new(&gpu);
+		// Zero over the top half, full coverage near the bottom.
+		let mask = renderer.upload_image(&gpu, &crate::ImageData {
+			width:  1,
+			height: 3,
+			format: crate::ImageFormat::A8,
+			bytes:  vec![0, 0, 255],
+		});
+		let blur = |area: Rect| crate::Filter::VariableBlur { mask, sigma: 3.0, area: Some(area) };
+		let backdrop = |scene: &mut Scene| {
+			fill(scene, Rect::new(0.0, 0.0, 64.0, 64.0), Rgba::new(0.3, 0.3, 0.3, 1.0));
+		};
+		let id = FragmentId::next();
+		let mut referenced = Scene::new();
+		backdrop(&mut referenced);
+		let mut layer = Layer::new(rect);
+		layer.filters.push(blur(Rect::new(rect.x, rect.y + 12.0, rect.w, 18.0)));
+		referenced.push_layer(layer);
+		referenced.fragment(rect, &fragment(1, id));
+		referenced.pop_layer();
+		frame(&mut renderer, &gpu, &referenced);
+		let ops = &renderer.root.ops;
+		let in_place = ops
+			.iter()
+			.filter(|op| matches!(op, Op::Filter { src, .. } if *src == Tex::Fragment(id)))
+			.count();
+		assert_eq!(in_place, 1, "the horizontal blur reads the canvas in place");
+		assert!(
+			!ops.iter().any(|op| matches!(
+				op,
+				Op::Pass { target: Tex::Pool(_), draws, .. }
+					if draws.iter().any(|d| d.tex == Tex::Fragment(id))
+			)),
+			"no pass copies the band out of the canvas"
+		);
+		let a = renderer.render_to_image(&gpu, &referenced, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+		let mut inline = Scene::new();
+		backdrop(&mut inline);
+		let local = Rect::new(0.0, 0.0, 40.0, 30.0);
+		let mut layer = Layer::new(local);
+		layer.transform = Mat4::from_translation(Vec3::new(rect.x, rect.y, 0.0));
+		layer.filters.push(blur(Rect::new(0.0, 12.0, 40.0, 18.0)));
+		inline.push_layer(layer);
+		inline.push_clip(local, Radii::ZERO);
+		content(&mut inline);
+		inline.pop_clip();
+		inline.pop_layer();
+		let b = renderer.render_to_image(&gpu, &inline, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+		for (i, (p, q)) in a.pixels.iter().zip(&b.pixels).enumerate() {
+			let off = p.0.iter().zip(q.0).map(|(x, y)| x.abs_diff(y)).max();
+			assert!(off <= Some(2), "pixel {} {}: {p:?} vs {q:?}", i % 64, i / 64);
+		}
+	}
+
 	#[test]
 	fn unchanged_fragments_replan_nothing() {
 		let gpu = Gpu::new().unwrap();
@@ -2078,15 +2913,261 @@ mod tests {
 		let mut scene = Scene::new();
 		scene.fragment(rect, &fragment(2, id));
 		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1, "a new version replans");
-		// A reference that cannot show plans nothing and drops the canvas.
+		// A reference that cannot show plans nothing and keeps the canvas.
 		let mut hidden = Scene::new();
 		let mut layer = Layer::new(Rect::new(0.0, 0.0, 64.0, 64.0));
 		layer.opacity = 0.0;
 		hidden.push_layer(layer);
-		hidden.fragment(rect, &fragment(3, id));
+		hidden.fragment(rect, &fragment(2, id));
 		hidden.pop_layer();
-		hidden.fragment(Rect::new(500.0, 8.0, 40.0, 30.0), &fragment(3, id));
+		hidden.fragment(Rect::new(500.0, 8.0, 40.0, 30.0), &fragment(2, id));
 		assert_eq!(frame(&mut renderer, &gpu, &hidden).canvases, 0);
-		assert!(renderer.fragments.get(id).is_none(), "an unshown fragment's canvas is dropped");
+		assert!(renderer.fragments.get(id).is_some(), "an unshown fragment's canvas stays warm");
+		assert_eq!(frame(&mut renderer, &gpu, &hidden).canvases, 0, "and is not planned");
+		let t = frame(&mut renderer, &gpu, &scene);
+		assert_eq!(
+			(t.canvases, t.created),
+			(0, 0),
+			"shown again unchanged, it replans nothing and needs no target"
+		);
+		let mut scene = Scene::new();
+		scene.fragment(rect, &fragment(3, id));
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1, "a new version replans");
+	}
+
+	/// Hidden canvases stay most recently drawn first while they fit the
+	/// byte budget and are young enough; the least recently drawn go first.
+	#[test]
+	fn hidden_canvases_keep_the_most_recently_drawn_within_budget_and_age() {
+		let ids: Vec<FragmentId> = (0..4).map(|_| FragmentId::next()).collect();
+		let h = |i: usize, used: u64, bytes: u64| Hidden { id: ids[i], used, bytes };
+		let mut hidden = [h(0, 99, 40), h(1, 90, 40), h(2, 95, 40), h(3, 50, 40)];
+		assert_eq!(retained(100, 100, 1000, &mut hidden), 2, "two fit 100 bytes");
+		assert_eq!(
+			hidden.map(|h| h.id),
+			[ids[0], ids[2], ids[1], ids[3]],
+			"most recently drawn first: the least recently drawn are dropped"
+		);
+		let mut hidden = [h(1, 90, 40), h(0, 99, 60)];
+		assert_eq!(retained(100, 100, 1000, &mut hidden), 2, "exactly the budget stays");
+		let mut hidden = [h(2, 10, 1), h(0, 99, 1), h(1, 90, 1)];
+		assert_eq!(retained(100, 100, 50, &mut hidden), 2, "a canvas undrawn too long goes");
+		assert_eq!(hidden[2].id, ids[2]);
+		let mut hidden = [h(0, 99, 200), h(1, 98, 1)];
+		assert_eq!(
+			retained(100, 100, 1000, &mut hidden),
+			0,
+			"one canvas beyond the budget goes with every older one"
+		);
+		assert_eq!(retained(100, 100, 1000, &mut []), 0);
+	}
+
+	/// A prepass of the recording the last prepass had keeps its content
+	/// hashes while what they read besides it (`key`) holds; new image
+	/// contents, another recording or a scene without identity hash again.
+	#[test]
+	fn unchanged_recordings_keep_their_hashes() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let sh = shared_mut(&mut renderer.sh);
+		let mut canvas = Canvas::new(&gpu.device, sh);
+		let id = FragmentId::next();
+		let recording = fragment(1, id);
+		canvas.prepare_recording(sh, &gpu, &recording, 7, &mut NoGlyphs);
+		let hashes = canvas.hashes.cmd.clone();
+		assert_eq!(hashes.len(), recording.scene.cmds.len());
+		// A prepass that hashes again overwrites the mark.
+		let mark = |canvas: &mut Canvas| canvas.hashes.cmd[0] = !hashes[0];
+		mark(&mut canvas);
+		canvas.prepare_recording(sh, &gpu, &recording, 7, &mut NoGlyphs);
+		assert_eq!(canvas.hashes.cmd[0], !hashes[0], "the same recording is not hashed again");
+		canvas.prepare_recording(sh, &gpu, &recording, 8, &mut NoGlyphs);
+		assert_eq!(canvas.hashes.cmd, hashes, "new image contents hash it again");
+		mark(&mut canvas);
+		let copy = fragment(1, id);
+		canvas.prepare_recording(sh, &gpu, &copy, 8, &mut NoGlyphs);
+		assert_eq!(canvas.hashes.cmd, hashes, "another recording of the same content is hashed");
+		mark(&mut canvas);
+		canvas.prepare(sh, &gpu, &copy.scene, &mut NoGlyphs);
+		assert_eq!(canvas.hashes.cmd, hashes, "a scene without identity is always hashed");
+	}
+
+	/// An image rewritten in place replans the unchanged recording drawing
+	/// it, which redraws the image and shows parents new pixels.
+	#[test]
+	fn images_rewritten_in_place_damage_unchanged_recordings() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let image = renderer.upload_image(&gpu, &crate::ImageData {
+			width:  2,
+			height: 2,
+			format: crate::ImageFormat::Rgba8Premul,
+			bytes:  vec![255; 16],
+		});
+		let id = FragmentId::next();
+		let mut content = Scene::new();
+		let at = Rect::new(4.0, 4.0, 16.0, 16.0);
+		content.image(at, Radii::ZERO, image, 1.0, crate::Sampling::Nearest);
+		let recording = Arc::new(Fragment { id, version: 1, size: [40.0, 30.0], scene: content });
+		let mut scene = Scene::new();
+		scene.fragment(Rect::new(8.0, 8.0, 40.0, 30.0), &recording);
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1);
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 0, "unchanged, nothing replans");
+		let generation = renderer.fragments.get(id).unwrap().generation;
+		let region = crate::ImageRegion { x: 0, y: 0, width: 1, height: 1 };
+		renderer.update_image(&gpu, image, region, &[0, 0, 0, 255], 4);
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1, "new texels replan it");
+		let f = renderer.fragments.get(id).unwrap();
+		assert!(f.canvas.redraw.as_ref().is_some_and(|r| !r.is_empty()), "and redraw the image");
+		assert!(f.generation > generation, "which parents see");
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 0, "then it rests again");
+	}
+
+	/// A parent scheduled only because a fragment it draws plans keeps its
+	/// last plan when that fragment then shows nothing new, and plans when
+	/// it does.
+	#[test]
+	fn parents_replan_only_when_children_show_something_new() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let (parent, child) = (FragmentId::next(), FragmentId::next());
+		// Version `version` of the child, drawing what `fragment(look, ..)`
+		// draws.
+		let kid = |version: u64, look: u64| {
+			let scene = fragment(look, child).scene.clone();
+			Arc::new(Fragment { id: child, version, size: [40.0, 30.0], scene })
+		};
+		let first = kid(1, 1);
+		let mut inner = Scene::new();
+		fill(&mut inner, Rect::new(0.0, 0.0, 60.0, 40.0), Rgba::new(0.2, 0.2, 0.2, 1.0));
+		inner.fragment(Rect::new(2.0, 2.0, 40.0, 30.0), &first);
+		let host = Arc::new(Fragment { id: parent, version: 1, size: [60.0, 40.0], scene: inner });
+		// The window draws the parent and, below it, the child's newest
+		// version (which the parent's reference shows too).
+		let window = |newest: &Arc<Fragment>| {
+			let mut scene = Scene::new();
+			scene.fragment(Rect::new(0.0, 0.0, 60.0, 40.0), &host);
+			scene.fragment(Rect::new(10.0, 42.0, 40.0, 30.0), newest);
+			scene
+		};
+		assert_eq!(frame(&mut renderer, &gpu, &window(&first)).canvases, 2);
+		assert_eq!(frame(&mut renderer, &gpu, &window(&first)).canvases, 0);
+		let t = frame(&mut renderer, &gpu, &window(&kid(2, 1)));
+		assert_eq!(t.canvases, 1, "a new version drawing the same replans the child only");
+		let kept = renderer.fragments.get(parent).unwrap();
+		assert!(kept.next.is_none(), "the parent drops the view it was scheduled for");
+		let t = frame(&mut renderer, &gpu, &window(&kid(3, 2)));
+		assert_eq!(t.canvases, 2, "a child showing something new replans its parent");
+	}
+
+	/// Free targets move between canvases through the recycler, and only
+	/// between frames: a target freed mid-frame stays with its canvas, a
+	/// pool's long idle targets and a dropped canvas's targets then serve
+	/// another canvas's misses (frame targets included) without creating
+	/// textures.
+	#[test]
+	fn free_targets_move_between_canvases_through_the_recycler() {
+		let gpu = Gpu::new().unwrap();
+		let device = &gpu.device;
+		let mut renderer = Renderer::new(&gpu);
+		let sh = shared_mut(&mut renderer.sh);
+		sh.frame = 1;
+		let mut a = Canvas::new(device, sh);
+		let mut b = Canvas::new(device, sh);
+		let i = a.acquire(sh, device, 100, 70);
+		a.release(Tex::Pool(i));
+		assert_eq!(a.timings.created, 1);
+		b.acquire(sh, device, 100, 70);
+		assert_eq!(b.timings.created, 1, "a target freed mid-frame stays with its canvas");
+		a.end_frame(&sh.recycler, 1);
+		assert_eq!(sh.recycler.len(), 0, "a target just used stays in its pool");
+		let late = 1 + POOL_FRAMES;
+		a.age_pool(&sh.recycler, late);
+		assert_eq!(a.pool.iter().flatten().count(), 0, "idle long, it leaves its pool");
+		assert_eq!(sh.recycler.len(), 1);
+		sh.frame = late + 1;
+		b.timings.created = 0;
+		b.acquire(sh, device, 90, 64);
+		assert_eq!(b.timings.created, 1, "a miss of another size class creates its own");
+		assert_eq!(sh.recycler.len(), 1);
+		b.timings.created = 0;
+		b.acquire(sh, device, 90, 70);
+		assert_eq!(b.timings.created, 0, "another canvas's miss of its size class takes it");
+		assert_eq!(sh.recycler.len(), 0);
+		let mut c = Canvas::new(device, sh);
+		c.ensure_frame(sh, device, [200, 100], 1.0, Rgba::TRANSPARENT);
+		assert_eq!(c.timings.created, 1);
+		c.recycle_into(&sh.recycler);
+		assert!(c.frame_target.is_none() && c.full_redraw, "a recycled canvas starts over");
+		b.ensure_frame(sh, device, [250, 90], 1.0, Rgba::TRANSPARENT);
+		assert_eq!(b.timings.created, 0, "a dropped canvas's frame serves another frame");
+		assert_eq!(b.frame_target.as_ref().map(|(t, _)| [t.w, t.h]), Some([256, 128]));
+	}
+
+	/// A cache raster sampled for longer than a free pool target lives
+	/// returns to the pool with a fresh idle time when it is no longer
+	/// sampled, so the next miss reuses it instead of a new texture.
+	#[test]
+	fn a_long_lived_cache_raster_returns_to_the_pool_alive() {
+		let gpu = Gpu::new().unwrap();
+		let device = &gpu.device;
+		let mut renderer = Renderer::new(&gpu);
+		let sh = shared_mut(&mut renderer.sh);
+		sh.frame = 1;
+		let mut c = Canvas::new(device, sh);
+		let target = c.take_target(sh, device, 64, 64);
+		c.cache.insert(7, CacheEntry {
+			target,
+			rect: [0, 0, 64, 64],
+			scale: 1.0,
+			offset: [0.0; 2],
+			factor: 1.0,
+			ext: [64, 64],
+			created: 1,
+			used: 1,
+			ordered: true,
+			complete: true,
+			items: Vec::new(),
+			nested: Vec::new(),
+			content: 0,
+		});
+		let last = 3 * POOL_FRAMES;
+		for frame in 1..=last {
+			if let Some(e) = c.cache.get_mut(&7) {
+				e.used = frame;
+			}
+			c.end_frame(&sh.recycler, frame);
+		}
+		assert_eq!(c.cache.len(), 1, "sampled every frame, it stays cached");
+		c.end_frame(&sh.recycler, last + 1);
+		assert!(c.cache.is_empty(), "unsampled, it returns to the pool");
+		assert_eq!(c.pool.iter().flatten().count(), 1, "alive, not expired at once");
+		assert_eq!(sh.recycler.len(), 0);
+		sh.frame = last + 2;
+		c.timings.created = 0;
+		c.acquire(sh, device, 64, 64);
+		assert_eq!(c.timings.created, 0, "the next miss reuses it");
+	}
+
+	/// The persistent frame target is a bucket around the frame's size: a
+	/// small resize redraws in full but allocates nothing.
+	#[test]
+	fn small_resizes_keep_the_frame_target() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let mut scene = Scene::new();
+		fill(&mut scene, Rect::new(4.0, 4.0, 20.0, 20.0), Rgba::WHITE);
+		let mut draw = |w: u32, h: u32| {
+			renderer.render_offscreen(&gpu, &scene, &mut NoGlyphs, w, h, 1.0, Rgba::BLACK);
+			renderer.frame_timings()
+		};
+		assert!(draw(60, 50).full_redraw);
+		assert!(!draw(60, 50).full_redraw);
+		for (w, h) in [(61, 50), (61, 51), (59, 49), (64, 64)] {
+			let t = draw(w, h);
+			assert!(t.full_redraw, "{w}x{h} redraws in full");
+			assert_eq!(t.created, 0, "{w}x{h} keeps the target");
+		}
+		assert_eq!(draw(65, 64).created, 1, "beyond its bucket it takes another");
 	}
 }

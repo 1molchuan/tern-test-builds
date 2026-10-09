@@ -500,17 +500,16 @@ impl<'a> Emitter<'a> {
 					state.last = Some(Arc::clone(&last));
 					Ok(last)
 				},
-				last => Err((state.id, last)),
+				last => Err((state.id, state.version + 1, last)),
 			}
 		};
-		let (id, last) = match held {
+		let (id, version, last) = match held {
 			Ok(last) => {
 				self.counts.reused += 1;
 				return last;
 			},
 			Err(stale) => stale,
 		};
-		let version = last.as_ref().map_or(1, |last| last.version + 1);
 		// The last recording's buffers, unless something still holds it.
 		let mut recording = last
 			.and_then(Arc::into_inner)
@@ -569,6 +568,7 @@ impl<'a> Emitter<'a> {
 		let fragment = Arc::new(gfx::Fragment { id, version, size, scene: recording });
 		if let Some(state) = self.doc.paint.fragments.borrow_mut().get_mut(&node) {
 			state.last = Some(Arc::clone(&fragment));
+			state.version = version;
 			state.generation = generation;
 			state.scale = self.device;
 			state.stale = false;
