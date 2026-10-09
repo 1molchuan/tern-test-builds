@@ -892,6 +892,13 @@ impl TermHost for Tern {
 		composer::takes(self, press) || keys::kept(self, press)
 	}
 
+	fn grid_pages(&self, id: u64) -> bool {
+		let term = self.session.pane(id).and_then(|p| p.term.as_ref());
+		term
+			.zip(self.stage.surfaces(id))
+			.is_some_and(|(term, views)| views.pages(&self.ui, term))
+	}
+
 	fn grid_text(&mut self, _id: u64, text: &str) -> bool {
 		composer::insert(self, text)
 	}

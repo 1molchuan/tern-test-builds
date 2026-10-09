@@ -178,7 +178,7 @@ use web_time::{Duration, Instant};
 use self::{
 	anchor::Anchor,
 	compose::Composition,
-	keys::{Press, at_prompt, press, send_key, term_mods},
+	keys::{Press, page_scrollback, press, send_key, term_mods},
 	look::cell_text,
 	paint::{Face, Frame, Row, Source, painter},
 	segments::{Layout, Pos, Span},
@@ -253,6 +253,13 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// Windows/Super key's) chords that stay with it unless the program
 	/// speaks the kitty keyboard protocol.
 	fn grid_keeps(&self, _press: &KeyPress) -> bool {
+		false
+	}
+
+	/// Whether plain `PageUp` and `PageDown` page grid `id`'s scrollback while a
+	/// program runs, as they do at a shell prompt (Tern: in a chat's
+	/// composer, whose transcript scrolls with the pane).
+	fn grid_pages(&self, _id: u64) -> bool {
 		false
 	}
 
@@ -3161,6 +3168,7 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	if app.grid_keeps(&pressed) {
 		return;
 	}
+	let pages = app.grid_pages(id);
 	let Some(GridMut { ui, grid, mut term }) = app.grid(id) else {
 		return;
 	};
@@ -3177,8 +3185,8 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	});
 	let kitty = term.as_deref().is_some_and(|t| t.screen().key_flags() != 0);
 	let press = press(grid.options.keyboard, &pressed, composing, option, kitty);
-	let press = if term.as_deref().is_some_and(|t| t.screen().at_prompt()) {
-		at_prompt(press)
+	let press = if pages || term.as_deref().is_some_and(|t| t.screen().at_prompt()) {
+		page_scrollback(press)
 	} else {
 		press
 	};

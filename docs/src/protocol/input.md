@@ -12,7 +12,11 @@ the text model is yours: you answer keys with `text` or `splice` ops and a new
 preedit at the field's caret, and is committed to the pty as typed text.
 
 The exceptions are native editing below: keys acting on Tern's selection
-become an `edit` event, and the undo key an `undo` event.
+become an `edit` event, and the undo key an `undo` event. And in an inline
+surface, while the focus is an `editor` in `dock` (a chat's composer) and no
+`overlay` is anchored at its caret, plain PgUp and PgDn page the pane, as a
+chat app's message field pages its history: `main` scrolls with the pane, so
+they never reach you there.
 
 ## Native editing
 

@@ -33,8 +33,8 @@ pub enum Press {
 	Copy,
 	/// Encoded and sent to the program.
 	Send(TermKey, Mods),
-	/// ⇧`PageUp` / ⇧`PageDown`, and plain at a shell prompt ([`at_prompt`]):
-	/// a page of scrollback (positive: back in history).
+	/// ⇧`PageUp` / ⇧`PageDown`, and plain where nothing reads them
+	/// ([`page_scrollback`]): a page of scrollback (positive: back in history).
 	Page(i32),
 }
 
@@ -250,11 +250,12 @@ pub fn press(
 	}
 }
 
-/// What `press` does at a shell prompt (main screen, no command running):
-/// plain `PageUp` and `PageDown` page the scrollback, as in Terminal.app, since
-/// nothing is running that pages; a running program (a pager, fzf, a REPL)
-/// still gets them.
-pub fn at_prompt(press: Press) -> Press {
+/// What `press` does where nothing reads page keys, at a shell prompt (main
+/// screen, no command running) or where the host says
+/// ([`crate::TermHost::grid_pages`]): plain `PageUp` and `PageDown` page the
+/// scrollback, as in Terminal.app; a running program (a pager, fzf, a REPL)
+/// still gets them elsewhere.
+pub fn page_scrollback(press: Press) -> Press {
 	match press {
 		Press::Send(TermKey::PageUp, mods) if mods == Mods::EMPTY => Press::Page(1),
 		Press::Send(TermKey::PageDown, mods) if mods == Mods::EMPTY => Press::Page(-1),
@@ -548,7 +549,7 @@ mod tests {
 
 	#[test]
 	fn page_keys_page_the_scrollback_at_a_prompt_and_reach_programs_otherwise() {
-		let prompt = |key: &Key, mods| at_prompt(typing(key, mods, false));
+		let prompt = |key: &Key, mods| page_scrollback(typing(key, mods, false));
 		assert_eq!(prompt(&Key::PageUp, NONE), Press::Page(1));
 		assert_eq!(prompt(&Key::PageDown, NONE), Press::Page(-1));
 		assert_eq!(prompt(&Key::PageUp, SHIFT), Press::Page(1));

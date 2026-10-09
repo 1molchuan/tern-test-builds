@@ -63,7 +63,7 @@
 //! | ⌘1…9, ⌥1…9 | the current session's tab by number |
 //! | ⇧⌘R | rename tab |
 //! | ⌘C / ⌘V | copy / paste (the grid's and text fields' own keys) |
-//! | ⌘⇞ ⌘⇟, ⇧⇞ ⇧⇟ | scroll a page |
+//! | ⌘⇞ ⌘⇟, ⇧⇞ ⇧⇟; ⇞ ⇟ at a shell prompt and in a chat's composer | scroll a page |
 //! | ⌘↖ ⌘↘ | scroll to the top / bottom |
 //! | ⌘↑ ⌘↓ | previous / next prompt |
 //! | ⌘F, ⌘G / ⇧⌘G | find in scrollback, older / newer match |

@@ -2106,6 +2106,27 @@ impl View {
 				})
 	}
 
+	/// Whether plain `PageUp` and `PageDown` page the pane instead of reaching the
+	/// program, as a chat app's message field pages its history: `surface`
+	/// is inline and not suspended (its `main` scrolls with the pane), the
+	/// focus is the `dock`'s editor (omp's composer) and no list is open at
+	/// its caret (omp's autocomplete, which pages with them).
+	pub fn pages_pane<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
+		if surface.mode() != SurfaceMode::Inline || surface.doc().suspended() {
+			return false;
+		}
+		let st = self.st.borrow();
+		let dock = st.regions[1];
+		let composing = st
+			.focus
+			.as_ref()
+			.and_then(|id| st.nodes.get(id))
+			.is_some_and(|m| {
+				m.kind == Kind::Editor && ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == dock)
+			});
+		composing && !list_at_caret(ui, &st)
+	}
+
 	/// Applies `op` to the focused editor natively: its selection moves, or
 	/// the host gets the `edit` event (its `sf` set) to send the program and
 	/// text for the clipboard. `None` when it does not apply
@@ -2636,11 +2657,15 @@ fn lists_at_caret<A: 'static>(ui: &Ui<A>, st: &State, op: EditOp<'_>) -> bool {
 	let EditOp::Command(cmd) = op else {
 		return false;
 	};
-	Motion::of(cmd).is_some_and(|(m, extend)| m.is_vertical() && !extend)
-		&& st
-			.nodes
-			.values()
-			.any(|m| m.kind == Kind::Overlay && ui.contains(m.el) && ui.has_class(m.el, "at-caret"))
+	Motion::of(cmd).is_some_and(|(m, extend)| m.is_vertical() && !extend) && list_at_caret(ui, st)
+}
+
+/// Whether an `overlay` anchored at an editor's caret (omp's autocomplete
+/// list) is drawn.
+fn list_at_caret<A: 'static>(ui: &Ui<A>, st: &State) -> bool {
+	st.nodes
+		.values()
+		.any(|m| m.kind == Kind::Overlay && ui.contains(m.el) && ui.has_class(m.el, "at-caret"))
 }
 
 /// How long the composer's explicit height motion takes (ms).

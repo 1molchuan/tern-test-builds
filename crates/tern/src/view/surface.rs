@@ -744,6 +744,16 @@ impl Views {
 		self.mounted.iter().find(|m| m.key == live).map(|m| &m.view)
 	}
 
+	/// Whether plain `PageUp` and `PageDown` page the pane for `term`'s live surface
+	/// ([`View::pages_pane`]).
+	pub fn pages<A: 'static>(&self, ui: &Ui<A>, term: &Terminal) -> bool {
+		let surfaces = term.screen().surfaces();
+		surfaces
+			.live()
+			.zip(self.live(term))
+			.is_some_and(|(surface, view)| view.pages_pane(ui, surface))
+	}
+
 	/// [`Views::live`], to edit through.
 	pub fn live_mut(&mut self, term: &Terminal) -> Option<&mut View> {
 		let live = term.screen().surfaces().live_id()?;
