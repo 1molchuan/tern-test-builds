@@ -110,30 +110,24 @@ fn shade_rrect(pr: Prim, p: vec2f) -> Shaded {
 	// Side ownership: the side whose width-normalized distance is smallest;
 	// equal normalized distances trace the outer->inner corner diagonal.
 	let big = 1e9;
-	var d = array<f32, 4>(
+	let d = vec4f(
 		select(big, (p.y - pr.rect.y) / w.x, w.x > 0.0),
 		select(big, (pr.rect.x + pr.rect.z - p.x) / w.y, w.y > 0.0),
 		select(big, (pr.rect.y + pr.rect.w - p.y) / w.z, w.z > 0.0),
 		select(big, (p.x - pr.rect.x) / w.w, w.w > 0.0),
 	);
-	var ws = array<f32, 4>(w.x, w.y, w.z, w.w);
-	var m1 = 0u;
-	for (var i = 1u; i < 4u; i++) {
-		if d[i] < d[m1] {
-			m1 = i;
-		}
-	}
+	var m1 = select(0u, 1u, d.y < d.x);
+	m1 = select(m1, 2u, d.z < d[m1]);
+	m1 = select(m1, 3u, d.w < d[m1]);
 	var m2 = select(0u, 1u, m1 == 0u);
-	for (var i = 0u; i < 4u; i++) {
-		if i != m1 && d[i] < d[m2] {
-			m2 = i;
-		}
-	}
+	m2 = select(m2, 1u, m1 != 1u && d.y < d[m2]);
+	m2 = select(m2, 2u, m1 != 2u && d.z < d[m2]);
+	m2 = select(m2, 3u, m1 != 3u && d.w < d[m2]);
 	let c1 = data[pr.extra + m1];
 	let c2 = data[pr.extra + m2];
 	var color = c1;
 	if d[m2] < big {
-		let s = (d[m2] - d[m1]) * min(ws[m1], ws[m2]) * g.scale * 0.70710678;
+		let s = (d[m2] - d[m1]) * min(w[m1], w[m2]) * g.scale * 0.70710678;
 		color = mix(c2, c1, edge_cov(-s));
 	}
 	return shaded_color(color * cov);
@@ -158,6 +152,11 @@ fn blurred_rrect(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, sigma: f32) -> f32
 	let tr = r0.zw;
 	let br = r1.xy;
 	let bl = r1.zw;
+	// Between the corner bands the horizontal extent is constant.
+	if lo >= top + max(tl.y, tr.y) && hi <= bottom - max(bl.y, br.y) {
+		return clamp((phi(hi - p.y, sigma) - phi(lo - p.y, sigma))
+			* (phi(p.x - left, sigma) - phi(p.x - right, sigma)), 0.0, 1.0);
+	}
 	let steps = 16u;
 	let dy = (hi - lo) / f32(steps);
 	var prev = phi(lo - p.y, sigma);
@@ -198,6 +197,9 @@ fn shade_shadow(pr: Prim, p: vec2f) -> vec4f {
 	let sigma = pr.p0.x;
 	let inset = pr.p0.y > 0.5;
 	let box_cov = rrect_cov(p, pr.p1, data[pr.extra], data[pr.extra + 1u]);
+	if (inset && box_cov <= 0.0) || (!inset && box_cov >= 1.0) {
+		return vec4f(0.0);
+	}
 	var shape: f32;
 	if sigma * g.scale < 0.1 {
 		if pr.rect.z <= 0.0 || pr.rect.w <= 0.0 {
@@ -375,9 +377,12 @@ fn shade_glyph_effect(pr: Prim, pc: vec2f) -> Shaded {
 	var sum = vec4f(0.0);
 	var weights = 0.0;
 	for (var y = -radius; y <= radius; y++) {
+		let dy = f32(y) * spacing * inv_sigma;
+		let wy = exp(-0.5 * dy * dy);
 		for (var x = -radius; x <= radius; x++) {
 			let delta = vec2f(f32(x), f32(y)) * spacing;
-			let weight = exp(-0.5 * dot(delta * inv_sigma, delta * inv_sigma));
+			let dx = f32(x) * spacing * inv_sigma;
+			let weight = wy * exp(-0.5 * dx * dx);
 			sum += glyph_sample(uv, local + delta * ratio, i32(pr.p0.x), colored) * weight;
 			weights += weight;
 		}

@@ -280,7 +280,15 @@ fn border_perimeter(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, w: vec4f) -> ve
 		}
 	}
 	var arc = array<f32, 4>(quarter_arc(r[0]), quarter_arc(r[1]), quarter_arc(r[2]), quarter_arc(r[3]));
-	var lengths = perimeter_lengths(vec4f(c0, c1 - c0), vec4f(r[0], r[1]), vec4f(r[2], r[3]), vec4f(0.0));
+	// The corner radii and arcs are already normalized above.
+	let extent = c1 - c0;
+	let arcs = vec4f(arc[0], arc[1], arc[2], arc[3]);
+	var lengths = max(vec4f(
+		extent.x - r[0].x - r[1].x,
+		extent.y - r[1].y - r[2].y,
+		extent.x - r[2].x - r[3].x,
+		extent.y - r[3].y - r[0].y,
+	) + (arcs + arcs.yzwx) * 0.5, vec4f(0.0));
 	var ws = array<f32, 4>(w.x, w.y, w.z, w.w);
 	var n = array<vec2f, 4>(vec2f(0.0, -1.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0), vec2f(-1.0, 0.0));
 	var centers = array<vec2f, 4>(
@@ -401,14 +409,13 @@ fn color_field(base: u32, p: vec2f) -> vec4f {
 	var color = vec4f(0.0);
 	var weights = 0.0;
 	for (var i = 0u; i < u32(header.y); i++) {
-		let at = base + 3u + i * 4u;
+		let at = base + 3u + i * 2u;
 		let anchor = data[at];
 		if anchor.z <= 0.0 {
 			continue;
 		}
-		let motion = data[at + 2u];
-		let angle = header.z * motion.zw + data[at + 3u].xy;
-		let center = anchor.xy + motion.xy * vec2f(sin(angle.x), cos(angle.y));
+		// Animation is constant for the draw; the encoder resolves it once.
+		let center = anchor.xy;
 		let w = smoothstep(0.0, 1.0, clamp(1.0 - length(local - center) / anchor.z, 0.0, 1.0));
 		color += data[at + 1u] * w;
 		weights += w;

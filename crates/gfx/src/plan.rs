@@ -1515,17 +1515,16 @@ impl Canvas {
 					return (NONE, PremulRgba::default());
 				}
 				let base = self.push_data(&[
-					[2.0, field.anchors.len() as f32, field.time, flag(field.tile.is_some())],
+					[2.0, field.anchors.len() as f32, 0.0, flag(field.tile.is_some())],
 					paint_tile(field.tile, origin),
 					paint_tile_meta(field.tile),
 				]);
 				for a in field.anchors.iter() {
-					self.push_data(&[
-						[a.position[0], a.position[1], a.radius.max(0.0), 0.0],
-						a.color.clamp().premultiply().0,
-						[a.amplitude[0], a.amplitude[1], a.frequency[0], a.frequency[1]],
-						[a.phase[0], a.phase[1], 0.0, 0.0],
-					]);
+					let x =
+						a.position[0] + a.amplitude[0] * (field.time * a.frequency[0] + a.phase[0]).sin();
+					let y =
+						a.position[1] + a.amplitude[1] * (field.time * a.frequency[1] + a.phase[1]).cos();
+					self.push_data(&[[x, y, a.radius.max(0.0), 0.0], a.color.clamp().premultiply().0]);
 				}
 				(base, PremulRgba::default())
 			},

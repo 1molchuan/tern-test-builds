@@ -433,7 +433,7 @@ fn shade_pbr(n: vec3<f32>, ng: vec3<f32>, v: vec3<f32>, base: vec3<f32>, t: Taps
 // A lit triangle fragment. `front`: the triangle faces the eye per the
 // pipeline's winding.
 fn shade(in: VertexOut, front: bool, coverage: bool) -> vec4<f32> {
-	// Derivatives and texture taps first, in uniform control flow.
+	// Capture derivatives before alpha resolution; taps use explicit gradients.
 	let dpx = dpdx(in.eye);
 	let dpy = dpdy(in.eye);
 	let d = derivs(in);
@@ -443,6 +443,21 @@ fn shade(in: VertexOut, front: bool, coverage: bool) -> vec4<f32> {
 		color_of(DIFFUSE, tap(diffuse_map, diffuse_sampler, diffuse_c)),
 		shows(DIFFUSE, diffuse_c.uv),
 	);
+	let opacity_c = coords(OPACITY, in, d);
+	let opacity_t = select(
+		1.0,
+		channel(OPACITY, tap(opacity_map, opacity_sampler, opacity_c)),
+		shows(OPACITY, opacity_c.uv),
+	);
+	let base = albedo(diffuse_t, in.color);
+	let alpha_in = base.a * opacity_t;
+	let alpha_width = fwidth(alpha_in);
+
+	let alpha = resolve_alpha(alpha_in, alpha_width, coverage);
+	if mat.params.z > 0.5 {
+		return premultiplied(base.rgb, alpha);
+	}
+	// Unlit materials and discarded fragments need no lighting maps.
 	let normal_c = coords(NORMAL, in, d);
 	let normal_on = shows(NORMAL, normal_c.uv);
 	let normal_t = tap(normal_map, normal_sampler, normal_c);
@@ -485,20 +500,6 @@ fn shade(in: VertexOut, front: bool, coverage: bool) -> vec4<f32> {
 		mat.maps[SPECULAR].row1.w < -0.5,
 	);
 	let specular_t = select(vec4<f32>(1.0), specular_value, shows(SPECULAR, specular_c.uv));
-	let opacity_c = coords(OPACITY, in, d);
-	let opacity_t = select(
-		1.0,
-		channel(OPACITY, tap(opacity_map, opacity_sampler, opacity_c)),
-		shows(OPACITY, opacity_c.uv),
-	);
-	let base = albedo(diffuse_t, in.color);
-	let alpha_in = base.a * opacity_t;
-	let alpha_width = fwidth(alpha_in);
-
-	let alpha = resolve_alpha(alpha_in, alpha_width, coverage);
-	if mat.params.z > 0.5 {
-		return premultiplied(base.rgb, alpha);
-	}
 	let to_eye = select(vec3<f32>(0.0, 0.0, 1.0), normalize(-in.eye), dot(in.eye, in.eye) > 1e-20);
 	// The face's outward side: toward the eye on its front.
 	let face = cross(dpx, dpy);

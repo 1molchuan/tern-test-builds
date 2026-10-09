@@ -62,8 +62,8 @@ use crate::{
 	atlas::PageSet,
 	gpu_types::{Comp, FParams, Globals, Prim, fmode},
 	renderer::{
-		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Raster, SLOT, Shared, TARGET_FORMAT,
-		Target, Tex, create_target, shared_mut,
+		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, Raster, SLOT, Shared,
+		TARGET_FORMAT, Target, Tex, create_target, shared_mut,
 	},
 	scene::{Cmd, Fragment, FragmentId, GlyphSource, ImageId, Rect, Scene},
 	timing::Stamp,
@@ -1279,11 +1279,8 @@ impl Canvas {
 					let full = [[0, 0, extent[0], extent[1]]];
 					let rects = if partial.is_some() { rects } else { &full[..] };
 					for r in rects {
-						if partial.is_some() {
-							pass.set_scissor_rect(r[0], r[1], r[2], r[3]);
-						}
 						pass.set_bind_group(0, &self.main_bind, &[*globals]);
-						self.draw_list(env, raster, &mut pass, draws);
+						self.draw_list(env, raster, &mut pass, draws, *globals, *r);
 					}
 				},
 				Op::Filter { target, extent, params, src, aux } => {
@@ -1308,9 +1305,8 @@ impl Canvas {
 					passes += 1;
 					for slot in slots {
 						let r = slot.rect;
-						pass.set_scissor_rect(r[0], r[1], r[2], r[3]);
 						pass.set_bind_group(0, &self.main_bind, &[slot.globals]);
-						self.draw_list(env, base, &mut pass, &slot.draws);
+						self.draw_list(env, base, &mut pass, &slot.draws, slot.globals, r);
 					}
 				},
 				Op::Extract { target, extent, src, slots } => {
@@ -1394,10 +1390,22 @@ impl Canvas {
 		raster: &Raster,
 		pass: &mut wgpu::RenderPass<'_>,
 		draws: &[Draw],
+		globals: u32,
+		scissor: [u32; 4],
 	) {
+		let g = &self.globals[globals as usize / SLOT as usize];
 		let mut cur_pipe = None;
 		let mut cur_tex = None;
+		let mut cur_scissor = None;
 		for d in draws {
+			let r = self.composite_scissor(d, g, scissor);
+			if r[2] == 0 || r[3] == 0 {
+				continue;
+			}
+			if cur_scissor != Some(r) {
+				pass.set_scissor_rect(r[0], r[1], r[2], r[3]);
+				cur_scissor = Some(r);
+			}
 			if cur_pipe != Some(d.pipe) {
 				pass.set_pipeline(raster.pipeline(d.pipe));
 				cur_pipe = Some(d.pipe);
@@ -1408,6 +1416,45 @@ impl Canvas {
 			}
 			pass.draw(0..4, d.range.clone());
 		}
+	}
+
+	/// Bound composites by their parent clips before fragment shading. Keep
+	/// the original quad: trimming its vertices changes interpolation rounding
+	/// at gradient-mask hard stops. Rounded edges still use shader coverage.
+	fn composite_scissor(&self, draw: &Draw, g: &Globals, scissor: [u32; 4]) -> [u32; 4] {
+		if !matches!(draw.pipe, Pipe::Comp(_)) || g.edge <= 0.0 {
+			return scissor;
+		}
+		let end = [scissor[0] + scissor[2], scissor[1] + scissor[3]];
+		let mut lo = end;
+		let mut hi = [scissor[0], scissor[1]];
+		// Cover the entire ramp and one extra pixel for float rounding and
+		// derivative helper lanes. This is in device pixels, for any MSAA rate.
+		let pad = 0.5 / g.edge + 1.0;
+		for c in &self.comps[draw.range.start as usize..draw.range.end as usize] {
+			if c.params[2] < 0.0 {
+				return scissor;
+			}
+			let clip = c.params[2] as usize;
+			if self.data[clip + 3][0] >= 0.5 {
+				// ShapeSet and retained-path records are not rounded-rect bounds.
+				return scissor;
+			}
+			let rect = self.data[clip];
+			for axis in 0..2 {
+				let a = ((rect[axis] - g.origin[axis]) * g.scale - pad)
+					.floor()
+					.clamp(scissor[axis] as f32, end[axis] as f32) as u32;
+				let b = ((rect[axis] + rect[axis + 2] - g.origin[axis]) * g.scale + pad)
+					.ceil()
+					.clamp(scissor[axis] as f32, end[axis] as f32) as u32;
+				lo[axis] = lo[axis].min(a);
+				hi[axis] = hi[axis].max(b);
+			}
+		}
+		// A batched draw needs the union of its instances' conservative bounds,
+		// intersected with the caller's damage rectangle or backdrop-atlas slot.
+		[lo[0], lo[1], hi[0].saturating_sub(lo[0]), hi[1].saturating_sub(lo[1])]
 	}
 
 	/// Begins a render pass clearing `target` to transparent, with the

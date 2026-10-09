@@ -39,6 +39,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Tab color labels sit at the end of the tab instead of before the title
 - Dragging the divider between panes keeps up with the pointer instead of stuttering, most of all beside long omp transcripts
 - Output in one pane no longer redraws the whole window, so streaming omp replies and busy splits use less power
+- Shadows, blur, rounded panels and 3D models take less GPU work to draw, so Tern uses less power
 - File editor: the pointer hides while you type (on Windows when the system's option to hide it while typing is on)
 - File editor: ⌫ in leading spaces removes a whole indent, and a closing bracket typed on an empty line lines up with the line that opened it
 - File editor: ⇧-click after a double- or triple-click extends by words or lines, four clicks select everything, and dragging past the left or right edge scrolls sideways

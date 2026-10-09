@@ -15,9 +15,8 @@ fn shape_unit(v: vec2f) -> vec2f {
 }
 
 fn shape_rrect_sample(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, exponent: f32) -> vec3f {
-	if rect.z <= 0.0 || rect.w <= 0.0 {
-		return vec3f(0.0, 0.0, 1e9);
-	}
+	// `push_shape` (plan.rs), the only writer of shape records, drops
+	// empty/nonfinite rectangles and clamps every exponent to 2..8.
 	let half_extent = rect.zw * 0.5;
 	let q = p - rect.xy - half_extent;
 	let side = vec2f(select(-1.0, 1.0, q.x >= 0.0), select(-1.0, 1.0, q.y >= 0.0));
@@ -31,7 +30,7 @@ fn shape_rrect_sample(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, exponent: f32
 	let edge = abs(q) - half_extent;
 	let d = edge + r;
 	if all(d > vec2f(0.0)) && all(r > vec2f(1e-6)) {
-		let e = clamp(exponent, 2.0, 8.0);
+		let e = exponent;
 		let u = d / r;
 		// Scaling first keeps the powers bounded even well outside the shape.
 		let largest = max(u.x, u.y);

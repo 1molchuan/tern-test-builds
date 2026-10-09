@@ -238,13 +238,18 @@ fn variable_blur(device: vec2f) -> vec4f {
 	let spacing = max(1.0, sigma * 0.25);
 	let radius = min(i32(ceil(3.0 * sigma / spacing)), 12);
 	let step = fp.v[4].zw * (spacing / axis_length);
-	var sum = vec4f(0.0);
-	var weights = 0.0;
-	for (var i = -radius; i <= radius; i++) {
-		let normalized = f32(i) * spacing / sigma;
-		let weight = exp(-0.5 * normalized * normalized);
-		sum += spatial_sample_local_at(local.xy + step * f32(i), at) * weight;
-		weights += weight;
+	var sum = spatial_sample_local_at(local.xy, at);
+	var weights = 1.0;
+	let normalized_step = spacing / sigma;
+	var ratio = exp(-0.5 * normalized_step * normalized_step);
+	let ratio_step = ratio * ratio;
+	var weight = 1.0;
+	for (var i = 1; i <= radius; i++) {
+		weight *= ratio;
+		ratio *= ratio_step;
+		let offset = step * f32(i);
+		sum += (spatial_sample_local_at(local.xy - offset, at) + spatial_sample_local_at(local.xy + offset, at)) * weight;
+		weights += 2.0 * weight;
 	}
 	return sum / max(weights, 1e-6);
 }
@@ -333,18 +338,44 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 		// BLUR: v0 = (dir.xy, used extent.xy), n = radius, weights from v1,
 		// flags bit 0 = clamp to edge (else transparent outside).
 		case 2u: {
+			if fp.n <= 1 {
+				let dir = vec2i(fp.v[0].xy);
+				let ext = vec2i(fp.v[0].zw);
+				let clamp_edges = (fp.flags & 1u) != 0u;
+				var sum = vec4f(0.0);
+				for (var i = -fp.n; i <= fp.n; i++) {
+					var s = q + dir * i;
+					if clamp_edges {
+						s = clamp(s, vec2i(0), ext - vec2i(1));
+					} else if any(s < vec2i(0)) || any(s >= ext) {
+						continue;
+					}
+					sum += textureLoad(src, s, 0) * weight(i);
+				}
+				return sum;
+			}
 			let dir = vec2i(fp.v[0].xy);
 			let ext = vec2i(fp.v[0].zw);
+			let dims = vec2f(textureDimensions(src));
 			let clamp_edges = (fp.flags & 1u) != 0u;
 			var sum = vec4f(0.0);
-			for (var i = -fp.n; i <= fp.n; i++) {
-				var s = q + dir * i;
-				if clamp_edges {
-					s = clamp(s, vec2i(0), ext - vec2i(1));
-				} else if any(s < vec2i(0)) || any(s >= ext) {
-					continue;
+			// Merge adjacent Gaussian taps with the linear sampler. Clamp to
+			// the used extent, not the potentially larger pooled allocation.
+			for (var i = -fp.n; i <= fp.n; i += 2) {
+				let a = q + dir * i;
+				let b = q + dir * (i + 1);
+				var wa = weight(i);
+				var wb = 0.0;
+				if i < fp.n { wb = weight(i + 1); }
+				if !clamp_edges {
+					wa = select(wa, 0.0, any(a < vec2i(0)) || any(a >= ext));
+					wb = select(wb, 0.0, any(b < vec2i(0)) || any(b >= ext));
 				}
-				sum += textureLoad(src, s, 0) * weight(i);
+				let w = wa + wb;
+				let ca = vec2f(clamp(a, vec2i(0), ext - vec2i(1)));
+				let cb = vec2f(clamp(b, vec2i(0), ext - vec2i(1)));
+				let uv = (mix(ca, cb, wb / max(w, 1e-20)) + vec2f(0.5)) / dims;
+				sum += textureSampleLevel(src, lin, uv, 0.0) * w;
 			}
 			return sum;
 		}
@@ -371,6 +402,27 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 			let origin = vec2i(fp.v[0].xy);
 			let size = vec2i(fp.v[0].zw);
 			let f = max(i32(fp.v[1].w), 1);
+			// A folded color matrix clamps each input separately, so only
+			// merge box taps when no matrix is present.
+			if f > 1 && (f % 2) == 0 && (fp.flags & 2u) == 0u {
+				let slot = vec2i(fp.v[1].yz);
+				let extent = vec2i(fp.v[2].xy) - vec2i(1);
+				let margin = vec2i(i32(fp.v[1].x));
+				let dims = vec2f(textureDimensions(src));
+				var box = vec4f(0.0);
+				for (var dy = 0; dy < f; dy += 2) {
+					for (var dx = 0; dx < f; dx += 2) {
+						let p = q * f + vec2i(dx, dy) - slot;
+						let a = clamp(p, vec2i(0), extent) - margin;
+						let b = clamp(p + vec2i(1), vec2i(0), extent) - margin;
+						let ma = vec2i(mirror(a.x, size.x), mirror(a.y, size.y));
+						let mb = vec2i(mirror(b.x, size.x), mirror(b.y, size.y));
+						let uv = (vec2f(origin) + vec2f(ma + mb) * 0.5 + vec2f(0.5)) / dims;
+						box += textureSampleLevel(src, lin, uv, 0.0);
+					}
+				}
+				return box * (4.0 / f32(f * f));
+			}
 			var sum = vec4f(0.0);
 			for (var dy = 0; dy < f; dy++) {
 				for (var dx = 0; dx < f; dx++) {
