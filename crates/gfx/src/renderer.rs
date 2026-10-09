@@ -162,6 +162,10 @@ pub struct CacheEntry {
 	pub items:    Vec<(crate::Rect, u64)>,
 	/// Cache entries of the layers nested in it: kept while it is reused.
 	pub nested:   Vec<u64>,
+	/// For a fragment layer's blurred band, the canvas tiles it was
+	/// filtered from (hashed): the band is filtered again into the same
+	/// target when they change. 0 for any other raster.
+	pub content:  u64,
 }
 
 /// A cached backdrop-filter result: a slot of a backdrop atlas.

@@ -15,7 +15,7 @@ use stencil_color::{PremulRgba, Rgba};
 
 use crate::{
 	atlas::Lookup,
-	canvas::{Access, Canvas, FragViews, View},
+	canvas::{Access, Canvas, FragViews, Published, View},
 	damage::{Feed, composite_params, filters_hash, hash_of, mix},
 	gpu_types::{Comp, FParams, Globals, NONE, Prim, fmode, kind},
 	raster::{axis_aligned, transform_scale},
@@ -512,6 +512,18 @@ fn expand(need: [i64; 4], full: [i64; 4], max: f32) -> [i64; 4] {
 	let (x, w) = axis(need[0], need[2], full[0], full[2]);
 	let (y, h) = axis(need[1], need[3], full[1], full[3]);
 	[x, y, w, h]
+}
+
+/// A fragment layer's blurred band as `Canvas::band_raster` left it.
+struct BandRaster {
+	/// The filtered pixels.
+	tex:   Tex,
+	/// The canvas-local rect they hold (the band and the blur's reach).
+	read:  Rect,
+	/// Its cache entry.
+	key:   u64,
+	/// What it shows: the canvas tiles it was filtered from (hashed).
+	shows: u64,
 }
 
 /// Where a layer's raster lies when planned under a surface whose visible
@@ -2171,6 +2183,9 @@ impl Canvas {
 		parent: &mut Surf,
 		layer: &Layer,
 	) {
+		if self.plan_fragment_layer(cx, sh, cursor, parent, layer) {
+			return;
+		}
 		let at = *cursor - 1;
 		let max = sh.max_dim as f32;
 		let Some(geom) = layer_geom(layer, &parent.visible(), parent.scale, cx.scale, max) else {
@@ -2486,6 +2501,7 @@ impl Canvas {
 			complete: true,
 			items: Vec::new(),
 			nested: Vec::new(),
+			content: 0,
 		};
 		if let Some(old) = self.cache.insert(key, entry) {
 			self.give_back(old.target);
@@ -2617,6 +2633,277 @@ impl Canvas {
 			let bounds = project_bounds(&m, &local).unwrap_or(surf.bounds);
 			items.push((bounds, mix(*hash, how)));
 		}
+	}
+
+	/// Plans `layer` without a raster of its own when its only content is one
+	/// fragment reference drawn 1:1 and its only effects are opacity, a mask
+	/// and blurs confined to an area ([`Filter::VariableBlur`]'s `area`): the
+	/// fragment's canvas composites straight into `parent` under the layer's
+	/// mask down to the blurred band, and only the band gets a raster,
+	/// filtered from the canvas with the blurs' reach above it and kept
+	/// while the canvas tiles it reads are unchanged. So a change elsewhere
+	/// in the fragment redraws its canvas tile and nothing more, and the
+	/// parent records the canvas per damage tile as [`Self::plan_fragment`]
+	/// does. False, with nothing planned, for any other layer, or a fragment
+	/// drawn smaller than its canvas or not yet drawn.
+	fn plan_fragment_layer(
+		&mut self,
+		cx: &Cx<'_>,
+		sh: &Shared,
+		cursor: &mut usize,
+		parent: &mut Surf,
+		layer: &Layer,
+	) -> bool {
+		let at = *cursor - 1;
+		let (Some(&end), Some(Cmd::Fragment { rect, fragment })) =
+			(self.hashes.end.get(at), cx.scene.cmds.get(at + 1))
+		else {
+			return false;
+		};
+		let plain = end == at + 3
+			&& layer.backdrop.is_empty()
+			&& layer.shape.is_none()
+			&& layer.clip.is_none()
+			&& layer.blend == BlendMode::Normal
+			&& layer.opacity.is_finite()
+			&& layer
+				.filters
+				.iter()
+				.all(|f| matches!(f, Filter::VariableBlur { area: Some(_), .. }));
+		if !plain || cx.me == Some(fragment.id) {
+			return false;
+		}
+		let Some(f) = cx.frags.get(fragment.id) else {
+			return false;
+		};
+		let (rs, px) = (f.scale, f.px);
+		if rs <= 0.0 || (rect.w - f.size[0]).abs() > 1e-3 || (rect.h - f.size[1]).abs() > 1e-3 {
+			return false;
+		}
+		// Canvas-local px: the layer's local px less the reference's origin.
+		let src = Rect::new(0.0, 0.0, px[0] as f32 / rs, px[1] as f32 / rs);
+		let placed = layer.transform * Mat4::from_translation(Vec3::new(rect.x, rect.y, 0.0));
+		let m = snap_transform(&placed, [0.0; 2], rs, parent);
+		if minify_factor(rs / (parent.scale * transform_scale(&m, &src))) > 1.0 {
+			return false;
+		}
+		*cursor = end;
+		let opacity = layer.opacity.clamp(0.0, 1.0);
+		let shown = project_bounds(&m, &src).is_some_and(|b| fragment_shows(&b, &parent.visible()));
+		if opacity <= 0.0 || !shown {
+			return true;
+		}
+		let to_canvas = |r: &Rect| r.translate(-rect.x, -rect.y);
+		// The blurred band, from its first row to the canvas's bottom and on
+		// whole texels, so the canvas above it and the band's raster meet on
+		// the texel grid.
+		let band = layer
+			.filters
+			.iter()
+			.filter_map(|f| match f {
+				Filter::VariableBlur { area: Some(area), .. } => Some(to_canvas(area)),
+				_ => None,
+			})
+			.reduce(|a, b| a.union(&b))
+			.map(|area| area.intersect(&src))
+			.filter(|area| !area.is_empty())
+			.map(|area| {
+				let top = (area.y * rs).floor() / rs;
+				Rect::new(src.x, top, src.w, src.bottom() - top)
+			});
+		let (mask_kind, mask_geo, mask_base, mask_n) =
+			self.push_mask(layer.mask.as_ref(), [layer.bounds.x - rect.x, layer.bounds.y - rect.y]);
+		let comp = |quad: Rect, src: Rect, extra: [f32; 2], clip: f32| Comp {
+			m:      m.to_cols_array(),
+			quad:   r4(&quad),
+			src:    r4(&src),
+			shape:  [0.0; 4],
+			sr0:    [0.0; 4],
+			sr1:    [0.0; 4],
+			mask:   mask_geo,
+			params: [opacity, 0.0, clip, mask_kind],
+			extra:  [extra[0], extra[1], mask_base, mask_n],
+		};
+		// Quads reach past the canvas's edges for their anti-aliasing, but
+		// the canvas and the band meet exactly at the band's top.
+		let pad = 1.5 / rs;
+		let split = band.map_or_else(|| src.bottom() + pad, |b| b.y);
+		let top = Rect::new(src.x - pad, src.y - pad, src.w + 2.0 * pad, split - src.y + pad);
+		let canvas = Tex::Fragment(fragment.id);
+		if top.h > 0.0 {
+			let c = comp(top, src, [1.0, 1.0], parent.clip_f());
+			self.push_comp(parent, c, Pipe::Comp(BlendMode::Normal), canvas);
+		}
+		let banded = band.map(|band| {
+			let b = self.band_raster(cx, sh, layer, rect, (fragment.id, f), band);
+			let dims = self.dims_of(b.tex);
+			let ext = [b.read.w * rs, b.read.h * rs];
+			let quad = Rect::new(band.x - pad, band.y, band.w + 2.0 * pad, band.h + pad);
+			let extra = [ext[0] / dims[0] as f32, ext[1] / dims[1] as f32];
+			let c = comp(quad, b.read, extra, parent.clip_f());
+			self.push_comp(parent, c, Pipe::Comp(BlendMode::Normal), b.tex);
+			if b.tex == Tex::Cache(b.key)
+				&& let Some(nested) = self.nested.get_mut(parent.depth)
+			{
+				nested.push(b.key);
+			}
+			(band, b.shows)
+		});
+		parent.pending = None;
+		let Some(items) = self.items.get_mut(parent.depth) else {
+			return true;
+		};
+		// As `plan_fragment`: one item per canvas tile above the band, and the
+		// band as one, each under where and how the whole composites.
+		let anchored =
+			Mat4::from_translation(Vec3::new(-parent.anchor[0], -parent.anchor[1], 0.0)) * m;
+		let how = mix(
+			hash_of(&(anchored, (rs, f.size))),
+			mix(composite_params(layer, &sh.images), parent.clip_hash()),
+		);
+		let above = Rect::new(src.x, src.y, src.w, split.min(src.bottom()) - src.y);
+		let tile = crate::damage::TILE;
+		let nx = px[0].div_ceil(tile).max(1);
+		let t = tile as f32 / rs;
+		for (i, hash) in f.tiles.iter().enumerate() {
+			let (tx, ty) = ((i as u32 % nx) as f32, (i as u32 / nx) as f32);
+			let local = Rect::new(tx * t, ty * t, t, t).intersect(&above);
+			if !local.is_empty() {
+				items.push((project_bounds(&m, &local).unwrap_or(parent.bounds), mix(*hash, how)));
+			}
+		}
+		if let Some((band, shows)) = banded {
+			items.push((project_bounds(&m, &band).unwrap_or(parent.bounds), mix(shows, how)));
+		}
+		true
+	}
+
+	/// The raster of `band` (canvas-local px, on whole texels) of fragment
+	/// `id`'s canvas `f`, referenced at `rect` in `layer`, put through the
+	/// layer's filters: read from the canvas with the filters' reach around
+	/// it. Cached under where it lies and the filters, it is reused while the
+	/// canvas tiles it reads are unchanged and filtered again into the same
+	/// target when they change, so a band refreshed every frame allocates
+	/// nothing.
+	fn band_raster(
+		&mut self,
+		cx: &Cx<'_>,
+		sh: &Shared,
+		layer: &Layer,
+		rect: &Rect,
+		(id, f): (FragmentId, &Published),
+		band: Rect,
+	) -> BandRaster {
+		let (rs, px) = (f.scale, f.px);
+		let reach = filter_margin(&layer.filters);
+		let texel = |v: f32, up: bool| {
+			let t = v * rs;
+			(if up { t.ceil() } else { t.floor() }) as i64
+		};
+		let read = band.outset(reach);
+		let x0 = texel(read.x, false).max(0);
+		let y0 = texel(read.y, false).max(0);
+		let x1 = texel(read.right(), true).min(i64::from(px[0]));
+		let y1 = texel(read.bottom(), true).min(i64::from(px[1]));
+		let ext = [(x1 - x0).max(1) as u32, (y1 - y0).max(1) as u32];
+		let origin = [x0 as f32 / rs, y0 as f32 / rs];
+		let read = Rect::new(origin[0], origin[1], ext[0] as f32 / rs, ext[1] as f32 / rs);
+		// The band's identity: the canvas, the texels it covers and the
+		// filters; and what it shows: the canvas tiles it reads.
+		let mut h = rustc_hash::FxHasher::default();
+		h.write_u64(id.get());
+		for v in [x0, y0, x1, y1] {
+			h.write_i64(v);
+		}
+		h.write_u64(filters_hash(&layer.filters, &sh.images));
+		[layer.bounds.x - rect.x, layer.bounds.y - rect.y, rs].feed(&mut h);
+		let key = h.finish();
+		let tile = i64::from(crate::damage::TILE);
+		let nx = i64::from(px[0].div_ceil(crate::damage::TILE).max(1));
+		let mut h = rustc_hash::FxHasher::default();
+		for ty in y0.div_euclid(tile)..=(y1 - 1).div_euclid(tile) {
+			for tx in x0.div_euclid(tile)..=(x1 - 1).div_euclid(tile) {
+				let i = usize::try_from(ty * nx + tx).unwrap_or(usize::MAX);
+				h.write_u64(f.tiles.get(i).copied().unwrap_or(0));
+			}
+		}
+		// Never 0, which marks other rasters.
+		let content = h.finish() | 1;
+		let frame = sh.frame;
+		let entry = self.cache.get(&key);
+		if entry.is_some_and(|e| {
+			e.content == content && e.ext == ext && e.complete && (e.created < frame || e.ordered)
+		}) {
+			self.keep(sh, key);
+			return BandRaster { tex: Tex::Cache(key), read, key, shows: content };
+		}
+		// A target this frame has not sampled yet takes the new pixels.
+		let refill =
+			entry.is_some_and(|e| e.used < frame && e.target.w >= ext[0] && e.target.h >= ext[1]);
+		let device = cx.device;
+		let target = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
+		let mut surf = self.new_surf(sh, target, origin, ext, rs, [0.0; 4], self.chain.len());
+		let copy = Comp {
+			m:      Mat4::IDENTITY.to_cols_array(),
+			quad:   r4(&read),
+			src:    [0.0, 0.0, px[0] as f32 / rs, px[1] as f32 / rs],
+			shape:  [0.0; 4],
+			sr0:    [0.0; 4],
+			sr1:    [0.0; 4],
+			mask:   [0.0; 4],
+			params: [1.0, 0.0, surf.clip_f(), 0.0],
+			extra:  [1.0, 1.0, 0.0, 0.0],
+		};
+		self.push_comp(&mut surf, copy, Pipe::Comp(BlendMode::Normal), Tex::Fragment(id));
+		self.emit(surf);
+		let mut ops = Vec::new();
+		let map = layer.bounds.translate(-rect.x, -rect.y);
+		let space = DispSpace::identity(map, origin);
+		let filtered = self.apply_filters(
+			device,
+			sh,
+			rs,
+			target,
+			ext,
+			&layer.filters,
+			false,
+			&space,
+			&mut ops,
+			true,
+		);
+		if filtered != target {
+			self.release(target);
+		}
+		let texels = [x0, y0, i64::from(ext[0]), i64::from(ext[1])];
+		let ordered = self.hold == 0;
+		let cached = if refill {
+			true
+		} else if self.cache.get(&key).is_none_or(|e| e.used < frame) {
+			self.insert_cache(sh, device, key, texels, rs, [0.0; 2], 1.0, ext);
+			true
+		} else {
+			false
+		};
+		let out = if cached {
+			if !retarget_last(&mut ops, filtered, Tex::Cache(key)) {
+				ops.push(Op::Copy { src: filtered, dst: Tex::Cache(key), extent: ext });
+			}
+			self.release(filtered);
+			if let Some(e) = self.cache.get_mut(&key) {
+				e.rect = texels;
+				e.ext = ext;
+				e.created = frame;
+				e.used = frame;
+				e.ordered = ordered;
+				e.complete = true;
+				e.content = content;
+			}
+			Tex::Cache(key)
+		} else {
+			filtered
+		};
+		self.ops.extend(ops);
+		BandRaster { tex: out, read, key, shows: content }
 	}
 
 	/// The backdrop root's chain index and, per surface from it up to the top
@@ -3110,7 +3397,7 @@ impl Canvas {
 					p.v[7] = [frequency, decay.max(0.0), speed, 0.0];
 					self.filter_op(sh, device, ext, p, cur, Tex::Dummy, ops)
 				},
-				Filter::VariableBlur { mask, sigma } => {
+				Filter::VariableBlur { mask, sigma, .. } => {
 					let Some(image) = sh.images.get(&mask.0) else {
 						continue;
 					};

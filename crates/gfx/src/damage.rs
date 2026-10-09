@@ -265,10 +265,11 @@ impl Feed for Filter {
 				center.feed(h);
 				[*time, *amplitude, *frequency, *decay, *speed].feed(h);
 			},
-			Self::VariableBlur { mask, sigma } => {
+			Self::VariableBlur { mask, sigma, area } => {
 				h.write_u8(10);
 				mask.0.feed(h);
 				sigma.feed(h);
+				area.feed(h);
 			},
 			Self::SnapshotWarp { progress, target, curvature } => {
 				h.write_u8(11);

@@ -301,8 +301,11 @@ pub fn filters(
 				if sigma <= 0.0 {
 					continue;
 				}
+				let area = (!luminance(style, index))
+					.then(|| blur_area(mask, w, h, style, bounds))
+					.flatten();
 				variable_mask(e, node, style, property, index, mask, w, h, bounds)
-					.map(|mask| gfx::Filter::VariableBlur { mask, sigma })
+					.map(|mask| gfx::Filter::VariableBlur { mask, sigma, area })
 			},
 			css::FilterFn::SnapshotWarp { progress, target, curvature } => {
 				let progress = progress.clamp(0.0, 1.0);
@@ -402,6 +405,66 @@ fn luminance(style: &ComputedStyle, index: usize) -> bool {
 	}
 }
 
+/// Where a variable blur's mask `image` over a `w` × `h` border box can be
+/// above zero, across `bounds` (local px): for a linear gradient down or up
+/// the box, the rows from the last transparent stop before the first one
+/// with any alpha to the first transparent stop after the last such one.
+/// `None` (anywhere) for any other mask.
+fn blur_area(
+	image: &Image,
+	w: f32,
+	h: f32,
+	style: &ComputedStyle,
+	bounds: gfx::Rect,
+) -> Option<gfx::Rect> {
+	if linear_axis(image) != Some(1) {
+		return None;
+	}
+	let gfx::Paint::Linear(g) = background::gradient_paint(image, w, h, style)? else {
+		return None;
+	};
+	let dy = g.end[1] - g.start[1];
+	if g.repeating || g.tile.is_some() || dy == 0.0 {
+		return None;
+	}
+	let lit = |s: &gfx::Stop| s.color.0[3] > 0.0;
+	let Some(first) = g.stops.iter().position(lit) else {
+		return Some(gfx::Rect::new(bounds.x, bounds.y, bounds.w, 0.0));
+	};
+	let last = g.stops.iter().rposition(lit).unwrap_or(first);
+	// Gradient offsets as y; unbounded past the stops that end the dark.
+	let y = |t: Option<f32>, past: f32| t.map_or(past, |t| t.mul_add(dy, g.start[1]));
+	let before = first.checked_sub(1).map(|i| g.stops[i].offset);
+	let after = g.stops.get(last + 1).map(|s| s.offset);
+	let (from, to) = if dy > 0.0 {
+		(y(before, f32::NEG_INFINITY), y(after, f32::INFINITY))
+	} else {
+		(y(after, f32::NEG_INFINITY), y(before, f32::INFINITY))
+	};
+	let top = from.max(bounds.y);
+	let bottom = to.min(bounds.bottom()).max(top);
+	Some(gfx::Rect::new(bounds.x, top, bounds.w, bottom - top))
+}
+
+/// The axis (0: x, 1: y) a linear gradient varies along when it is the
+/// same all across the other (`to bottom`, `90deg`, …).
+fn linear_axis(image: &Image) -> Option<usize> {
+	let Image::Linear(gradient) = image else {
+		return None;
+	};
+	let css::LinearDirection::Angle(deg) = gradient.direction else {
+		return None;
+	};
+	let turn = deg.rem_euclid(180.0);
+	if turn == 0.0 {
+		Some(1)
+	} else if turn == 90.0 {
+		Some(0)
+	} else {
+		None
+	}
+}
+
 #[expect(
 	clippy::too_many_arguments,
 	reason = "cache key includes filter slot and resolved CSS geometry"
@@ -453,6 +516,10 @@ fn variable_mask(
 		}
 		cache.masks.swap_remove(old);
 	}
+	// A linear gradient along one axis is the same all across the other: a
+	// strip one texel across holds it, and the filter stretches the mask
+	// over its bounds anyway.
+	let axis = linear_axis(image);
 	let mut scene = gfx::Scene::new();
 	if luminance {
 		let mut layer = gfx::Layer::new(gfx::Rect::new(0.0, 0.0, bounds.w, bounds.h));
@@ -470,13 +537,20 @@ fn variable_mask(
 		image.draw(&mut scene, gfx::Rect::new(-bounds.x, -bounds.y, w, h), gfx::Sampling::Linear);
 	} else {
 		let paint = background::gradient_paint(image, w, h, style)?;
-		scene.fill(gfx::Rect::new(-bounds.x, -bounds.y, w, h), gfx::Radii::ZERO, &paint);
+		// The strip along the varying axis lies at the texture's edge.
+		let rect = match axis {
+			Some(0) => gfx::Rect::new(-bounds.x, 0.0, w, bounds.h),
+			Some(_) => gfx::Rect::new(0.0, -bounds.y, bounds.w, h),
+			None => gfx::Rect::new(-bounds.x, -bounds.y, w, h),
+		};
+		scene.fill(rect, gfx::Radii::ZERO, &paint);
 	}
 	if luminance {
 		scene.pop_layer();
 	}
-	let width = (bounds.w * scale).ceil().max(1.0) as u32;
-	let height = (bounds.h * scale).ceil().max(1.0) as u32;
+	let texels = |len: f32| (len * scale).ceil().max(1.0) as u32;
+	let width = if axis == Some(1) { 1 } else { texels(bounds.w) };
+	let height = if axis == Some(0) { 1 } else { texels(bounds.h) };
 	let id = e.renderer.render_to_texture(
 		e.gpu,
 		&scene,

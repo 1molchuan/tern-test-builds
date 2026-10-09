@@ -557,6 +557,11 @@ pub enum Filter {
 		/// Maximum Gaussian sigma in local logical pixels, scaled by mask
 		/// coverage.
 		sigma: f32,
+		/// Where the mask can be above zero (local px): outside it the blur
+		/// leaves its input as is. `None`: anywhere. A layer whose only
+		/// content is a fragment reference blurs just this area of the
+		/// fragment's canvas.
+		area:  Option<Rect>,
 	},
 	/// Curved inverse-mapped contraction from layer bounds toward a local
 	/// target.

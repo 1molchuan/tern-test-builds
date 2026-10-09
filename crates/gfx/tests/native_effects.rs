@@ -384,7 +384,7 @@ fn variable_blur_samples_mask_and_invalidates_on_mask_update() {
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 64.0, 48.0));
 	layer
 		.filters
-		.push(Filter::VariableBlur { mask, sigma: 4.0 });
+		.push(Filter::VariableBlur { mask, sigma: 4.0, area: None });
 	scene.push_layer(layer);
 	for x in [8.0, 48.0] {
 		scene.fill(Rect::new(x, 20.0, 8.0, 8.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
@@ -420,7 +420,7 @@ fn variable_blur_uses_rgba_alpha_not_luminance() {
 		let mut layer = Layer::new(Rect::new(0.0, 0.0, 48.0, 48.0));
 		layer
 			.filters
-			.push(Filter::VariableBlur { mask, sigma: 3.0 });
+			.push(Filter::VariableBlur { mask, sigma: 3.0, area: None });
 		scene.push_layer(layer);
 		scene.fill(Rect::new(20.0, 20.0, 8.0, 8.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 		scene.pop_layer();
@@ -682,7 +682,7 @@ fn scene_image_revisions_track_only_sampled_resources() {
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 16.0, 16.0));
 	layer
 		.filters
-		.push(Filter::VariableBlur { mask: sampled, sigma: 2.0 });
+		.push(Filter::VariableBlur { mask: sampled, sigma: 2.0, area: None });
 	scene.push_layer(layer);
 	scene.fill(Rect::new(4.0, 4.0, 8.0, 8.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 	scene.pop_layer();
