@@ -4,9 +4,7 @@
 //! encodes what it planned. The window draws the root canvas, every side
 //! render a scratch canvas of its size, and every [`Fragment`] a canvas of its
 //! own ([`Fragments`]), planned only when the fragment changed and kept warm
-//! while no frame draws it, within a byte budget ([`Fragments::end_frame`]),
-//! except a lone 1:1 reference to a fragment changing nearly every frame,
-//! planned inline in the canvas drawing it ([`crate::inline`]).
+//! while no frame draws it, within a byte budget ([`Fragments::end_frame`]).
 //! Scene traversal (`Canvas::plan`) lives in `plan.rs`.
 //!
 //! Threading. A frame starts with a serial prepass on the caller's thread
@@ -75,7 +73,7 @@ use crate::{
 const BELT_CHUNK: u64 = 1 << 20;
 /// Most fragment levels below a scene that are planned (deeper references
 /// draw nothing).
-pub const MAX_DEPTH: usize = 16;
+const MAX_DEPTH: usize = 16;
 /// Most resident texel bytes ([`Canvas::resident_bytes`]) the canvases of
 /// fragments the last window frame did not draw keep between them: a pane
 /// switched back to finds its canvas warm. Beyond it the least recently
@@ -432,8 +430,6 @@ pub struct Canvas {
 	/// What the last prepass derived from a fragment recording, reused
 	/// while the same recording plans again ([`Self::prepare_recording`]).
 	prepared: Option<Prepared>,
-	/// The fragment recordings this canvas plans inline ([`crate::inline`]).
-	pub(crate) inline: crate::inline::Inlines,
 }
 
 /// What a prepass derived from a fragment recording, which the next
@@ -470,7 +466,7 @@ fn same_recording(weak: &Weak<Fragment>, arc: &Arc<Fragment>) -> bool {
 /// pages. Returns whether the scene draws SVG rasters or models, and, when
 /// every glyph command was placed in full under one atlas epoch, that epoch
 /// and the pages they use.
-pub fn place_glyphs(
+fn place_glyphs(
 	sh: &mut Shared,
 	gpu: &Gpu,
 	scene: &Scene,
@@ -696,7 +692,6 @@ impl Canvas {
 			glyph_cmds: FxHashMap::default(),
 			glyph_scratch: FxHashMap::default(),
 			prepared: None,
-			inline: crate::inline::Inlines::default(),
 		}
 	}
 
@@ -1580,21 +1575,19 @@ pub struct FragCanvas {
 #[derive(Debug, Default)]
 pub struct Schedule {
 	/// The newest recording of every fragment drawn.
-	latest:            FxHashMap<FragmentId, Arc<Fragment>>,
+	latest: FxHashMap<FragmentId, Arc<Fragment>>,
 	/// Canvases to plan per dependency level: each canvas in a level after
 	/// every canvas it draws that plans too.
-	levels:            Vec<Vec<FragmentId>>,
+	levels: Vec<Vec<FragmentId>>,
 	/// Every canvas to plan, children first: the submission order (less
 	/// the canvases [`Fragments::settle`] drops).
-	order:             Vec<FragmentId>,
+	order:  Vec<FragmentId>,
 	/// Canvases scheduled only because canvases they draw plan, with those
 	/// canvases: each plans only when one of them shows something new
 	/// ([`Fragments::settle`]).
-	waits:             FxHashMap<FragmentId, Vec<FragmentId>>,
+	waits:  FxHashMap<FragmentId, Vec<FragmentId>>,
 	/// What every scheduled canvas showed parents before this frame.
-	shown:             FxHashMap<FragmentId, Option<Shown>>,
-	/// The fragments planned inline, in the canvas drawing their reference.
-	pub(crate) inline: crate::inline::Frame,
+	shown:  FxHashMap<FragmentId, Option<Shown>>,
 }
 
 /// What a parent's plan reads of a fragment canvas besides its target's
@@ -1668,8 +1661,6 @@ pub struct Fragments {
 	born:   u64,
 	/// Scratch of [`Self::end_frame`]: the canvases the frame did not draw.
 	hidden: Vec<Hidden>,
-	/// Which fragments plan inline instead of on a canvas.
-	inline: crate::inline::Policy,
 }
 
 /// A fragment canvas the last window frame did not draw ([`retained`]).
@@ -2019,11 +2010,8 @@ impl Fragments {
 	/// canvas whose only reason is that fragments it draws plan is
 	/// scheduled too, but plans only when one of them then shows something
 	/// new ([`Self::settle`]). When one frame references several versions
-	/// of an id, the newest plans and every reference shows it. A fragment
-	/// the inline policy picks ([`crate::inline::Policy`]) gets no canvas:
-	/// the canvas drawing its reference plans it, and plans again when it
-	/// changes. `scale` is the frame's device scale, which caps every
-	/// canvas's raster scale.
+	/// of an id, the newest plans and every reference shows it. `scale` is
+	/// the frame's device scale, which caps every canvas's raster scale.
 	pub(crate) fn schedule(
 		&mut self,
 		sh: &Shared,
@@ -2080,10 +2068,6 @@ impl Fragments {
 				}
 			});
 		}
-		// Fragments planned inline ([`crate::inline`]) get no canvas: their
-		// kids count as their parent's, their changes replan the parent.
-		let mut inline = self.inline.decide(scene, &latest, &wanted, scale, frame);
-		let mut inline_keys: FxHashMap<FragmentId, u64> = FxHashMap::default();
 		// Children first: a canvas plans one level above the deepest
 		// planning canvas it draws.
 		let mut levels: Vec<Vec<FragmentId>> = Vec::new();
@@ -2098,12 +2082,6 @@ impl Fragments {
 				continue;
 			};
 			let frag = &latest[&id];
-			let inlined_kids = crate::inline::flatten(&mut kids, id, &inline_keys);
-			if let Some(key) = inline.key(id, &sh.images, inlined_kids) {
-				inline_keys.insert(id, key);
-				continue;
-			}
-			let inline_stale = self.inline.stale(id, inlined_kids, frame);
 			let below = kids
 				.get(&id)
 				.into_iter()
@@ -2125,8 +2103,7 @@ impl Fragments {
 				|| f.scale != raster
 				|| f.px != px
 				|| !f.complete
-				|| f.deps != deps
-				|| inline_stale;
+				|| f.deps != deps;
 			if !own && below.is_none() {
 				continue;
 			}
@@ -2160,7 +2137,7 @@ impl Fragments {
 			levels[level].push(id);
 			planned.push(id);
 		}
-		Schedule { latest, levels, order: planned, waits, shown, inline }
+		Schedule { latest, levels, order: planned, waits, shown }
 	}
 
 	/// The serial prepass of every canvas `schedule` plans
@@ -2175,11 +2152,9 @@ impl Fragments {
 	) {
 		for id in &schedule.order {
 			if let (Some(f), Some(recording)) = (self.map.get_mut(id), schedule.latest.get(id)) {
-				let inlines =
-					f.canvas
-						.prepare_inline(sh, gpu, &recording.scene, &schedule.inline, glyphs);
-				let key = crate::damage::mix(f.deps, f.canvas.hashes.inlined_key());
-				f.uploads = inlines | f.canvas.prepare_recording(sh, gpu, recording, key, glyphs);
+				f.uploads = f
+					.canvas
+					.prepare_recording(sh, gpu, recording, f.deps, glyphs);
 			}
 		}
 	}

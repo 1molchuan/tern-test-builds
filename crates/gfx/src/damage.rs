@@ -17,8 +17,8 @@ use stencil_color::Rgba;
 use crate::{
 	renderer::ImageEntry,
 	scene::{
-		BlendMode, Cmd, Dash, Filter, FragmentId, GlyphEffect, GlyphInstance, ImageId, Layer, Mask,
-		Paint, Radii, Rect, Scene, Shadow, ShapeSet, Stop, Tile,
+		BlendMode, Cmd, Dash, Filter, GlyphEffect, GlyphInstance, ImageId, Layer, Mask, Paint, Radii,
+		Rect, Scene, Shadow, ShapeSet, Stop, Tile,
 	},
 };
 
@@ -464,23 +464,9 @@ pub struct SceneHashes {
 	pub end:            Vec<usize>,
 	/// Per `PushLayer`: a descendant (not the layer itself) has a backdrop.
 	pub backdrop_below: Vec<bool>,
-	/// Content hash of every recording the scene's canvas plans inline
-	/// ([`crate::inline`]), by fragment: a reference to one hashes as its
-	/// commands, not its version. Set by the inline prepass before
-	/// [`Self::compute`], which only reads it.
-	pub inlined:        FxHashMap<FragmentId, u64>,
 }
 
 impl SceneHashes {
-	/// Order-independent hash of [`Self::inlined`] (0 when nothing is
-	/// inlined): what the command hashes read besides the scene and images.
-	pub fn inlined_key(&self) -> u64 {
-		self
-			.inlined
-			.iter()
-			.fold(0, |k, (id, content)| k.wrapping_add(mix(id.get(), *content)))
-	}
-
 	/// Recomputes the hashes of `scene`, whose images are `images`.
 	pub fn compute(&mut self, scene: &Scene, images: &FxHashMap<u64, ImageEntry>) {
 		let n = scene.cmds.len();
@@ -524,7 +510,7 @@ impl SceneHashes {
 					let at = placement(layer, parent);
 					mix(mix(composite_params(layer, images), content), at)
 				},
-				_ => cmd_hash(scene, cmd, images, &self.inlined, origin),
+				_ => cmd_hash(scene, cmd, images, origin),
 			};
 			self.cmd[i] = own;
 			let h = open.last_mut().map_or(&mut top, |o| &mut o.1);
@@ -570,13 +556,7 @@ fn glyphs_hash(run: &[GlyphInstance], o: [f32; 2]) -> u64 {
 const LANES: usize = 4;
 
 /// Hash of one non-layer command's content, its geometry relative to `o`.
-fn cmd_hash(
-	scene: &Scene,
-	cmd: &Cmd,
-	images: &FxHashMap<u64, ImageEntry>,
-	inlined: &FxHashMap<FragmentId, u64>,
-	o: [f32; 2],
-) -> u64 {
+fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f32; 2]) -> u64 {
 	let mut h = FxHasher::default();
 	match cmd {
 		Cmd::PushLayer(_) | Cmd::PopLayer => {},
@@ -696,19 +676,12 @@ fn cmd_hash(
 			dash.feed(&mut h);
 			round_caps.feed(&mut h);
 		},
-		// A leaf: the version stands for the recording, which is never walked,
-		// unless it is planned inline, whose commands then hash it.
+		// A leaf: the version stands for the recording, which is never walked.
 		Cmd::Fragment { rect, fragment } => {
 			h.write_u8(18);
 			rel(rect, o).feed(&mut h);
 			h.write_u64(fragment.id.get());
-			match inlined.get(&fragment.id) {
-				Some(content) => {
-					h.write_u8(1);
-					h.write_u64(*content);
-				},
-				None => h.write_u64(fragment.version),
-			}
+			h.write_u64(fragment.version);
 			fragment.size.feed(&mut h);
 		},
 	}

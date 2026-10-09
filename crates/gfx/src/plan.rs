@@ -1245,9 +1245,7 @@ impl Canvas {
 					self.stroke(scale, surf, pts, *width, paint, dash.as_ref(), *round_caps);
 				},
 				Cmd::Fragment { rect, fragment } => {
-					if !self.plan_inline(cx, sh, surf, *rect, fragment) {
-						self.plan_fragment(cx, sh, surf, *rect, fragment);
-					}
+					self.plan_fragment(cx, sh, surf, *rect, fragment);
 				},
 			}
 			if !matches!(cmd, Cmd::PushLayer(_) | Cmd::Fragment { .. }) {
@@ -2561,69 +2559,6 @@ impl Canvas {
 			}
 		}
 	}
-
-	// Inline fragment references ([`crate::inline`]).
-
-	/// Plans the reference at `rect` to `fragment` inline when this canvas's
-	/// prepass placed its recording for it ([`crate::inline::Placed`]): the
-	/// recording's commands, moved onto the reference, draw straight into
-	/// `surf` under a clip to the reference, with the recording's content
-	/// hashes and glyphs at the frame's device density, so the surface
-	/// records an item per command and no canvas, pass or composite is
-	/// spent on it. A reference to the canvas's own fragment or to one being
-	/// planned inline around it (a cycle), or below
-	/// [`crate::canvas::MAX_DEPTH`] inlined recordings, draws nothing. False,
-	/// with nothing planned, for a reference drawn through the fragment's
-	/// canvas ([`Self::plan_fragment`]).
-	fn plan_inline(
-		&mut self,
-		cx: &Cx<'_>,
-		sh: &mut Access<'_>,
-		surf: &mut Surf,
-		rect: Rect,
-		fragment: &Fragment,
-	) -> bool {
-		let id = fragment.id;
-		if !self
-			.inline
-			.copies
-			.get(&id)
-			.is_some_and(|p| p.reference == rect)
-		{
-			return false;
-		}
-		if cx.me == Some(id)
-			|| self.inline.stack.contains(&id)
-			|| self.inline.stack.len() >= crate::canvas::MAX_DEPTH
-		{
-			return true;
-		}
-		let Some(mut placed) = self.inline.copies.remove(&id) else {
-			return false;
-		};
-		if fragment_shows(&placed.clip, &surf.visible()) {
-			self.inline.stack.push(id);
-			let hashes = std::mem::replace(&mut self.hashes, std::mem::take(&mut placed.hashes));
-			let clips = surf.clips.len();
-			// The recording's glyphs are baked at the frame's device density.
-			let glyph_scale = std::mem::replace(&mut surf.glyph_scale, cx.scale);
-			self.push_clip(surf, placed.clip, Radii::ZERO);
-			let scene = placed.moved.as_ref().unwrap_or(&placed.fragment.scene);
-			let mut inner =
-				Cx { device: cx.device, scene, scale: cx.scale, frags: cx.frags, me: cx.me };
-			let mut cursor = 0;
-			self.plan_cmds(&mut inner, sh, &mut cursor, surf, true);
-			surf.clips.truncate(clips);
-			surf.glyph_scale = glyph_scale;
-			placed.hashes = std::mem::replace(&mut self.hashes, hashes);
-			self.inline.stack.pop();
-		}
-		surf.pending = None;
-		self.inline.copies.insert(id, placed);
-		true
-	}
-
-	// End of inline fragment references.
 
 	/// Composites the canvas of `fragment` (planned before this canvas, with
 	/// the newest version referenced this frame) with its local

@@ -913,7 +913,6 @@ fn plan_into(
 	let shared = shared_mut(sh);
 	fragments.prepare(shared, gpu, glyphs, &schedule);
 	// It plans with write access whatever it draws.
-	canvas.prepare_inline(shared, gpu, scene, &schedule.inline, glyphs);
 	canvas.prepare(shared, gpu, scene, glyphs);
 	drop(span);
 	let start = web_time::Instant::now();
