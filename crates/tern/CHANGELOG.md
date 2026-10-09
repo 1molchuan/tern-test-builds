@@ -30,6 +30,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp: the working row's spinner and timer, the welcome banner and other parts no longer stay blank after a pane was parked or Tern restarted
 - omp: timers still running when you quit Tern keep their time when it reopens instead of starting over
 - omp: PageUp and PageDown in the composer scroll the transcript, as Shift+PageUp and Shift+PageDown do, instead of doing nothing; with a completion list open they still move through it
+- omp: wide images in the transcript no longer shrink and grow while you scroll
 - F1 reaches programs in the terminal and plugin blocks instead of doing nothing
 - Notification banners no longer repeat an agent session's icon (such as ⏳) at the start of their title
 - Native prompt: powerlevel10k's separators and prompt ends (round, slanted, vertical, blurred or any other glyph) look as configured instead of turning into arrows

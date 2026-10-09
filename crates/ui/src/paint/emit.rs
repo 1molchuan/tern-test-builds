@@ -698,6 +698,7 @@ impl<'a> Emitter<'a> {
 				animate: &animate,
 				wake: &wake,
 				view: clips,
+				snap: self.snap,
 			};
 			painter(&mut cx);
 			let wake = wake.get();
@@ -1202,8 +1203,8 @@ mod tests {
 	use stencil_color::{Rgba, Rgba8};
 
 	use crate::{
-		Document, InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType, ScrollPhase,
-		Tag, Ui,
+		Document, InlineStyle, InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType,
+		ScrollPhase, Tag, Ui,
 		css::{Length, Property as P, Value},
 		gfx,
 	};
@@ -1433,6 +1434,56 @@ mod tests {
 		doc.update(200.0);
 		assert_eq!(doc.wake, None, "out of view, no wake-up is left");
 		assert!(!doc.paint.dirty);
+	}
+
+	/// Pixel snapping never bends a replaced image's ratio: as a wide image
+	/// moves by fractions of a px (a smooth scroll), `object-fit: contain`
+	/// keeps it its box's full width, the snapped height off by under a px.
+	#[test]
+	fn object_rect_keeps_the_ratio_at_fractional_positions() {
+		use std::{cell::RefCell, rc::Rc};
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			".block{position:absolute;left:0;width:800px}
+			.block img{display:block;max-width:100%;object-fit:contain}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(1000.0, 600.0, 2.0);
+		let block = doc.create(Tag::Div);
+		doc.add_class(block, "block");
+		let body = doc.body();
+		doc.append(body, block);
+		let img = doc.create(Tag::Img);
+		doc.append(block, img);
+		let natural = [1568.0, 90.0];
+		doc.set_intrinsic(img, Some(natural));
+		let rects = Rc::new(RefCell::new(Vec::new()));
+		let seen = Rc::clone(&rects);
+		doc.set_painter(
+			img,
+			Some(Rc::new(move |cx: &mut super::super::PaintCx<'_>| {
+				seen.borrow_mut().push(cx.object_rect(natural));
+			})),
+		);
+		for step in 0..16_u8 {
+			let top = 100.0 + f32::from(step) / 16.0;
+			doc.set_style(block, InlineStyle::new().with(P::Top, top));
+			doc.update(f64::from(step));
+			doc.scene(&gpu, &mut renderer);
+		}
+		let rects = rects.borrow();
+		assert_eq!(rects.len(), 16, "every move repaints");
+		let height = 800.0 * natural[1] / natural[0];
+		for r in rects.iter() {
+			assert_eq!((r.x, r.w), (0.0, 800.0), "{r:?}");
+			assert!((r.h - height).abs() < 1.0, "{r:?}");
+		}
 	}
 
 	/// Scrolling culled scrollers (trackpad and mouse wheel, `set_scroll`, a

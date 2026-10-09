@@ -143,6 +143,8 @@ pub struct PaintCx<'a> {
 	wake:        &'a Cell<Option<f64>>,
 	/// Bounds of the clips around the node in its space (`None`: unclipped).
 	view:        Option<gfx::Rect>,
+	/// The snapping origin [`Self::content`] was snapped from.
+	snap:        [f32; 2],
 }
 
 impl PaintCx<'_> {
@@ -207,10 +209,22 @@ impl PaintCx<'_> {
 
 	/// Where this node's `object-fit` puts an image of `natural` size (CSS
 	/// px) in its content box: centered (`object-position` is not
-	/// supported). The rect may overflow the box (`cover`, `none`): clip to
+	/// supported). Like Blink's replaced content rect, the image fits the
+	/// layout box and the result is pixel-snapped, so snapping never bends
+	/// its ratio: fitted to the snapped box, a wide image at a fractional
+	/// position would narrow by its ratio whenever its box snaps a px
+	/// shorter. The rect may overflow the box (`cover`, `none`): clip to
 	/// [`Self::content`].
 	pub fn object_rect(&self, natural: [f32; 2]) -> gfx::Rect {
-		object_fit(fit_keyword(self.style), self.content, natural)
+		let l = &self.doc.node(self.node).layout;
+		let layout = geometry::BoxGeom {
+			border:  gfx::Rect::new(self.origin[0], self.origin[1], l.width, l.height),
+			radii:   gfx::Radii::ZERO,
+			widths:  l.border,
+			padding: l.padding,
+		};
+		let fitted = object_fit(fit_keyword(self.style), layout.content_box(), natural);
+		geometry::snap_rect(fitted, self.snap)
 	}
 }
 
