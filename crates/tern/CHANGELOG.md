@@ -15,6 +15,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - omp: the working row's spinner and timer, the welcome banner and other parts no longer stay blank after a pane was parked or Tern restarted
+- omp: timers still running when you quit Tern keep their time when it reopens instead of starting over
 - F1 reaches programs in the terminal and plugin blocks instead of doing nothing
 - Native prompt: powerlevel10k's separators and prompt ends (round, slanted, vertical, blurred or any other glyph) look as configured instead of turning into arrows
 

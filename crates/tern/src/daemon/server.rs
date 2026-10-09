@@ -1582,6 +1582,11 @@ impl Daemon {
 		}
 	}
 
+	/// The surface clock now (ms since [`Self::started`]).
+	fn clock(&self) -> u64 {
+		u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+	}
+
 	/// Parses what pane `id`'s program wrote (queued in its terminal), tees
 	/// it to the windows and tells subscribers what it changed.
 	///
@@ -1596,11 +1601,11 @@ impl Daemon {
 	/// some window takes are made.
 	fn output(&mut self, id: u64) {
 		let _span = tracing::trace_span!("daemon_output", id).entered();
+		let clock = self.clock();
 		let Some(pane) = self.panes.get_mut(&id) else {
 			return;
 		};
 		let mut tee = output_tee(&self.clients, &pane.window);
-		let clock = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
 		pane.term.screen_mut().set_surface_clock(clock);
 		pane.term.pump_tee(&mut tee);
 		let blobs = pane.term.screen_mut().take_relayed_blobs();
@@ -2659,6 +2664,7 @@ impl Daemon {
 		};
 		let layout = self.welcome_layout(&window, kind);
 		let catalog = self.catalog_json();
+		let clock = self.clock();
 		let Some(client) = self.clients.get_mut(&id) else {
 			return;
 		};
@@ -2698,6 +2704,17 @@ impl Daemon {
 		client.next_id = ids;
 		// A script gets no screens: it asks for what it needs.
 		let screens = client.kind != ClientKind::Cli;
+		// Ages go out as they are now, not as of a quiet program's last
+		// output, so its timers go on where they are.
+		if screens {
+			for p in self
+				.panes
+				.values_mut()
+				.filter(|p| p.window == client.window)
+			{
+				p.term.screen_mut().set_surface_clock(clock);
+			}
+		}
 		let shown: Vec<(u64, &Pane)> = self
 			.panes
 			.iter()
@@ -4204,6 +4221,87 @@ mod tests {
 		run_until(&mut daemon, &wakeup, &[&window], |_, seen| {
 			seen[0].contains(&Reply::PasswordInput { pane, on: true })
 		});
+		daemon.note(Note::Request(1, Request::Kill { pane }));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_window_attaching_gets_a_quiet_programs_timers_as_they_are_now() {
+		use serde_json::Value;
+		use stencil_term::{Config, Screen};
+
+		let run = tempfile::tempdir().expect("run dir");
+		let (wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(&run.path().join("daemon.sock"), Store::new(None), notes);
+		let hello = || Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Window,
+			window:   String::new(),
+			fresh:    false,
+		};
+		let first = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello()));
+		daemon.note(Note::Request(1, Request::Surfaces {
+			enabled:       true,
+			dark:          false,
+			reduce_motion: false,
+			lenses:        false,
+			complete:      false,
+			hour12:        false,
+		}));
+		heard(&first);
+		// A program starts a timer, then prints nothing more.
+		let open = "\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\"}\x1b\\";
+		let frame = concat!(
+			"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":1,\"ops\":[",
+			"[\"add\",\"main\",\"s1\",null,{\"id\":\"main\",\"k\":\"col\"}],",
+			"[\"add\",\"t\",\"main\",null,{\"id\":\"t\",\"k\":\"elapsed\",\"p\":{\"age\":0}}]",
+			"]}\x1b\\",
+		);
+		let pane = 5;
+		let spawn = Spawn {
+			pane,
+			cwd: run.path().to_string_lossy().into_owned(),
+			program: String::from("/bin/sh"),
+			args: ["-c", r#"printf '%s%s done' "$1" "$2"; sleep 30"#, "sh", open, frame]
+				.map(String::from)
+				.to_vec(),
+			cols: 80,
+			rows: 24,
+			theme: None,
+			keep_open: false,
+			prompt: None,
+			plugin: None,
+		};
+		daemon.note(Note::Request(1, Request::Spawn(spawn)));
+		run_until(&mut daemon, &wakeup, &[&first], |_, seen| {
+			seen[0].iter().any(|r| {
+				matches!(r, Reply::Output { pane: p, bytes } if *p == pane
+					&& bytes.windows(5).any(|w| w == b" done"))
+			})
+		});
+		thread::sleep(Duration::from_millis(400));
+		// A window attaching now (Tern relaunched) gets the timer 400 ms on,
+		// not as it stood at the program's last output.
+		let second = join(&mut daemon, 2);
+		daemon.note(Note::Request(2, hello()));
+		let bytes = heard(&second)
+			.into_iter()
+			.find_map(|r| match r {
+				Reply::Snapshot { pane: p, screen, .. } if p == pane => Some(screen),
+				_ => None,
+			})
+			.expect("the pane's screen");
+		let screen = Screen::restore(&bytes, Config::default()).expect("restores");
+		let age = screen
+			.surfaces()
+			.iter()
+			.find(|s| s.id() == "s1")
+			.and_then(|s| s.doc().get("t"))
+			.and_then(|t| t.props().get("age").and_then(Value::as_f64))
+			.expect("the timer's age");
+		assert!(age >= 400.0, "the timer restarted at {age} ms");
 		daemon.note(Note::Request(1, Request::Kill { pane }));
 	}
 
