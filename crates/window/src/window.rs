@@ -570,6 +570,13 @@ impl<D: Doc> DocWindow<D> {
 	/// channel (the host can only drag from a real press), which ends it with
 	/// `drag-end`.
 	fn sync(&mut self, host: &mut Host) {
+		#[cfg(target_os = "linux")]
+		self.paste_primary(host);
+		// Elsewhere there is no primary selection to paste.
+		#[cfg(not(target_os = "linux"))]
+		{
+			self.doc.ui().input.paste_primary = false;
+		}
 		let cursor = !self.synthetic_pointer;
 		let ui = self.doc.ui();
 		if self.injecting {
@@ -589,6 +596,19 @@ impl<D: Doc> DocWindow<D> {
 			menus.push(host);
 		}
 		self.push_system(host);
+	}
+
+	/// Pastes the primary selection where the document asked for it
+	/// ([`InputState::paste_primary`](stencil_ui::input::InputState::paste_primary),
+	/// a middle click): its text goes to the focused element like a paste.
+	#[cfg(target_os = "linux")]
+	fn paste_primary(&mut self, host: &mut Host) {
+		if std::mem::take(&mut self.doc.ui().input.paste_primary)
+			&& let Some(text) = host.primary_text()
+			&& self.dispatch(InputEvent::Paste(text))
+		{
+			host.request_frame();
+		}
 	}
 
 	/// Ends the drawn context menu that closed itself (its choice and

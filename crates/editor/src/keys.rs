@@ -3,10 +3,14 @@
 //!
 //! Most text keys come from the platform's text system as editing commands
 //! (macOS `doCommandBySelector:`, so custom `DefaultKeyBinding.dict`
-//! bindings work): arrows, ⌥ word moves, ⌘←/→ row start/end, ⌘↑/↓ document
-//! ends, ⇞/⇟, ⇧ variants extending, ⌫ ⌦ ⌥⌫ ⌘⌫, ⏎, ⌘A, ⌘C ⌘X ⌘V, ⌘Z ⇧⌘Z,
-//! Esc. The chords below have no text-system command, so the view takes
-//! them from the key press itself (`EditorHost::chord`, by default
+//! bindings work): arrows, ⌥ word moves, ⌘←/→ row start/end, ⌘↑/↓ and ⇧Home
+//! / ⇧End document ends, ⇞/⇟ (and ⌥⇞/⌥⇟, ⌃V) pages, Home/End, ⇧ variants
+//! extending, ⌫ ⌦ ⌥⌫ ⌘⌫, ⏎, ⌘A, ⌘C ⌘X ⌘V, ⌘Z ⇧⌘Z, Esc. In the code view,
+//! typing and these commands hide the pointer until the mouse moves; ⌫ in a
+//! line's leading spaces deletes back to the previous indent stop, and a `)`
+//! `]` `}` typed after nothing but blanks takes its opener's indentation. The
+//! chords below have no text-system command, so the view takes them from
+//! the key press itself (`EditorHost::chord`, by default
 //! [`chord`] over [`DEFAULTS`]; a host that rebinds keys names chords by
 //! [`Chord::id`]); the host sees every key first and keeps its own chords
 //! (`EditorHost::keeps`).
@@ -16,6 +20,9 @@
 //! | ⌥↑ / ⌥↓ | move the selected lines up / down | — |
 //! | ⌥⇧↑ / ⌥⇧↓ | duplicate the selected lines (selection on the upper / lower copy) | — |
 //! | ⌃⇧↑ / ⌃⇧↓ | add a caret on the row above / below | — |
+//! | ⌃⌥← / ⌃⌥→ (⇧ extends) | previous subword start / next subword end (camelCase humps, acronyms, digits, `snake_case` and `kebab-case` parts) | — |
+//! | ⌃⌥⌫ / ⌃⌥⌦ | delete to the previous subword start / next subword end | — |
+//! | ⌃⇧→ / ⌃⇧← | expand selection (subword, word, string contents, string, bracket contents, brackets, outward, whole lines, document) / shrink it back to the previous one | — |
 //! | ⌘D | select the word, then add the next occurrence | — |
 //! | ⌥⌘D | skip to the next occurrence | — |
 //! | ⇧⌘L | select every occurrence | — |
@@ -32,18 +39,35 @@
 //! | ⌘E | use the selection for find (code blocks only; Markdown blocks toggle their mode) | — |
 //! | ⌃G | go to line (`120`, `120:8`, `-10`) | go to offset (`0x1f00`, `4096`) |
 //! | ⌘⏎ | leave an inline code block (Markdown) | — |
-//! | Esc | one layer: find bar, extra carets, the selection, an inline block | find bar, selection |
+//! | Esc | one layer: a dragged selection, find bar, extra carets, the selection, an inline block | find bar, selection |
+//! | ⌥⌘[ / ⌥⌘] | fold / unfold at the carets (the innermost range around a caret, every range starting in a multi-line selection) | — |
+//! | ⌥⌘\ | toggle the fold at the primary caret | — |
+//! | ⇧⌥⌘[ / ⇧⌥⌘] | fold all / unfold all | — |
 //! | ⌘C | copy (carets copy their lines) | copy the selected bytes as hex |
-//! | ↑ ↓ ← → ⇞ ⇟ (⇧ extends) | caret motion | byte motion |
+//! | ↑ ↓ ← → (⇧ extends) | caret motion | byte motion |
+//! | ⇞ / ⇟ (⇧ extends) | caret a viewport of rows less one up / down, the view scrolling with it (at the ends: the first / last line, then the document's start / end) | caret a page of rows up / down |
+//! | Home / End | smart line start (first non-blank, then column 0) / line end (PCs: ⌃ the document's ends) | row start / end (PCs) |
 //!
 //! Pointer: click places the caret, drag selects characters, double-click
-//! and drag words, triple-click lines, ⇧-click extends, ⌥-click adds a
-//! caret, ⌥-drag a column box, a press in the gutter selects its line,
-//! ⌘-click opens a URL or path, the secondary button opens the menu. Pinch
-//! changes the shared font size. Git changes: a press on a change's marker
-//! in the gutter shows or hides its old lines inline (the peek where the
-//! diff shows in the gutter only); the pointer over a change shows its
-//! hover bar (Show old / Hide old, Stage, Revert).
+//! and drag words, triple-click lines, four clicks everything; ⇧-click
+//! extends the selection by the last pick's unit (words after a
+//! double-click, lines after a triple-click or the gutter); ⌥-click adds a
+//! caret, ⌥-drag a column box, ⇧⌥-drag a column box from the selection's
+//! anchor, the middle button drags a column box too and a middle click
+//! pastes the primary selection there (Linux, where a selection becomes the
+//! primary selection once it stops changing); a press in the gutter
+//! selects its line (⇧ extends by lines); dragging the selection moves its
+//! text, ⌥ (PC: Ctrl) held at the drop copies it, Esc cancels; dragging
+//! past the text's edges scrolls, sideways too. ⌘ (PC: Ctrl) over a URL or
+//! path underlines it, ⌘-click opens it; the secondary button opens the
+//! menu. The pointer is the arrow over the gutter, the I-beam over the
+//! text. Pinch changes the shared font size. Git changes: a press on a
+//! change's marker in the gutter shows or hides its old lines inline (the
+//! peek where the diff shows in the gutter only); the pointer over a change
+//! shows its hover bar (Show old / Hide old, Stage, Revert). Folding: the
+//! pointer over the gutter shows ▾ beside foldable lines (folded ones keep
+//! ▸); a press on a chevron folds or unfolds, a press on a folded line's
+//! `⋯` chip unfolds it.
 
 use std::{collections::HashMap, sync::LazyLock};
 
@@ -92,6 +116,27 @@ pub enum Chord {
 	KillLine,
 	/// ⌥F5 (false) / ⇧⌥F5 (true: backwards).
 	StepChange(bool),
+	/// ⌃⌥← (false) / ⌃⌥→ (true): to the previous subword start / next
+	/// subword end.
+	SubwordMove(bool),
+	/// ⌃⌥⇧← (false) / ⌃⌥⇧→ (true): extend by a subword.
+	SubwordSelect(bool),
+	/// ⌃⌥⌫ (false) / ⌃⌥⌦ (true: forward): delete a subword.
+	SubwordDelete(bool),
+	/// ⌃⇧→.
+	Expand,
+	/// ⌃⇧←.
+	Shrink,
+	/// ⌥⌘[: fold at the carets.
+	Fold,
+	/// ⌥⌘]: unfold at the carets.
+	Unfold,
+	/// ⌥⌘\: fold or unfold at the primary caret.
+	ToggleFold,
+	/// ⇧⌥⌘[.
+	FoldAll,
+	/// ⇧⌥⌘].
+	UnfoldAll,
 }
 
 impl Chord {
@@ -125,6 +170,19 @@ impl Chord {
 			Self::KillLine => "delete_to_line_end",
 			Self::StepChange(false) => "next_change",
 			Self::StepChange(true) => "previous_change",
+			Self::SubwordMove(false) => "subword_left",
+			Self::SubwordMove(true) => "subword_right",
+			Self::SubwordSelect(false) => "select_subword_left",
+			Self::SubwordSelect(true) => "select_subword_right",
+			Self::SubwordDelete(false) => "delete_subword_backward",
+			Self::SubwordDelete(true) => "delete_subword_forward",
+			Self::Expand => "expand_selection",
+			Self::Shrink => "shrink_selection",
+			Self::Fold => "fold",
+			Self::Unfold => "unfold",
+			Self::ToggleFold => "toggle_fold",
+			Self::FoldAll => "fold_all",
+			Self::UnfoldAll => "unfold_all",
 		}
 	}
 
@@ -135,7 +193,7 @@ impl Chord {
 }
 
 /// The default keys: every chord once, as a [`Shortcut`] string.
-pub const DEFAULTS: [(&str, Chord); 27] = [
+pub const DEFAULTS: [(&str, Chord); 40] = [
 	("alt+up", Chord::MoveLines(false)),
 	("alt+down", Chord::MoveLines(true)),
 	("alt+shift+up", Chord::DuplicateLines(false)),
@@ -163,6 +221,19 @@ pub const DEFAULTS: [(&str, Chord); 27] = [
 	("ctrl+k", Chord::KillLine),
 	("alt+f5", Chord::StepChange(false)),
 	("alt+shift+f5", Chord::StepChange(true)),
+	("ctrl+alt+left", Chord::SubwordMove(false)),
+	("ctrl+alt+right", Chord::SubwordMove(true)),
+	("ctrl+alt+shift+left", Chord::SubwordSelect(false)),
+	("ctrl+alt+shift+right", Chord::SubwordSelect(true)),
+	("ctrl+alt+backspace", Chord::SubwordDelete(false)),
+	("ctrl+alt+delete", Chord::SubwordDelete(true)),
+	("ctrl+shift+right", Chord::Expand),
+	("ctrl+shift+left", Chord::Shrink),
+	("alt+cmd+[", Chord::Fold),
+	("alt+cmd+]", Chord::Unfold),
+	("alt+cmd+\\", Chord::ToggleFold),
+	("alt+shift+cmd+[", Chord::FoldAll),
+	("alt+shift+cmd+]", Chord::UnfoldAll),
 ];
 
 /// The editor chord `press` presses under [`DEFAULTS`], if any.

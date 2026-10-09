@@ -584,6 +584,10 @@ pub enum EditCommand {
 	MoveDown { extend: bool },
 	MoveDocStart { extend: bool },
 	MoveDocEnd { extend: bool },
+	PageUp { extend: bool },
+	PageDown { extend: bool },
+	ScrollToStart,
+	ScrollToEnd,
 	DeleteBackward,
 	DeleteForward,
 	DeleteWordBackward,
@@ -1006,6 +1010,17 @@ pub struct InputState {
 	/// The HTML flavor of `copied`, set with it by a rich copy (rendered
 	/// Markdown, a table); the host takes both, and drops this one alone.
 	pub copied_html:    Option<String>,
+	/// A view's selected text for the system primary selection (what a middle
+	/// click pastes in other apps); the host takes it: Linux owns `PRIMARY`
+	/// with it, other platforms drop it.
+	pub primary:        Option<String>,
+	/// A middle-click paste request: the host reads the primary selection and
+	/// delivers it to the focused edit context exactly like a paste, at its
+	/// caret (platforms without a primary selection ignore it).
+	pub paste_primary:  bool,
+	/// A view took typing: the host hides the system pointer until the mouse
+	/// moves (where the platform does so while typing), then takes this.
+	pub hide_pointer:   bool,
 	/// The drag out of the window requested with [`Document::start_drag`],
 	/// until its `DragEnd`.
 	drag_out:           Option<DragOut>,

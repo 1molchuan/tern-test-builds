@@ -20,6 +20,9 @@
 //! `menu-close` or the next input command dismisses, like a real modal
 //! menu; `menu <id>` reaches the menu bar, Dock and tray menus too. `a11y`
 //! actions go to the document as a window's assistive-technology requests do.
+//! The session keeps its own primary selection, as Linux hosts do: a
+//! document's selected text replaces it, and a paste request (a code view's
+//! middle click, `click X Y middle`) pastes it at the focused caret.
 //!
 //! A document's [`System`](crate::System) requests are recorded, not
 //! performed (`system` shows them): every call succeeds, clipboard writes
@@ -74,7 +77,7 @@ use crate::{
 	menus::{no_menus_json, swallowed_release},
 	pane::{capture, release_images},
 	perf::{self, Perf},
-	scenario::{self, ClickTarget, Command, Op, ScenarioError, Step, World as _},
+	scenario::{self, ClickButton, ClickTarget, Command, Op, ScenarioError, Step, World as _},
 	secrets::Secrets,
 	synth::{self, Script},
 	system::{self, no_system_json},
@@ -201,6 +204,9 @@ pub struct Session<A: App> {
 	/// What the app copied, every flavor (the headless clipboard), or what
 	/// the scenario's `clipboard` command put there.
 	clipboard:  ClipboardData,
+	/// The primary selection a document set (the headless one), which a
+	/// middle click pastes.
+	primary:    Option<String>,
 	/// Frames run since the documents were created.
 	frames:     u64,
 	/// Phase timings of the last frame / shot.
@@ -348,6 +354,7 @@ impl<A: App> Session<A> {
 			frozen: false,
 			main_clock: Timeline::default(),
 			clipboard: ClipboardData::default(),
+			primary: None,
 			frames: 0,
 			timings: Timings::default(),
 			perf: None,
@@ -504,6 +511,7 @@ impl<A: App> Session<A> {
 		self.frozen = false;
 		self.main_clock = Timeline::default();
 		self.clipboard = ClipboardData::default();
+		self.primary = None;
 		self.frames = 0;
 		self.target = 0;
 		self.media = SystemMedia { dark, ..SystemMedia::default() };
@@ -589,10 +597,10 @@ impl<A: App> Session<A> {
 				let mods = crate::modifiers(opts.mods);
 				self.move_to(at, 1, mods);
 				let [x, y] = at;
-				let button = if opts.right {
-					PointerButton::Secondary
-				} else {
-					PointerButton::Primary
+				let button = match opts.button {
+					ClickButton::Left => PointerButton::Primary,
+					ClickButton::Right => PointerButton::Secondary,
+					ClickButton::Middle => PointerButton::Auxiliary,
 				};
 				let pointer = Pointer::MOUSE;
 				for n in 1..=*clicks {
@@ -1480,12 +1488,25 @@ impl<A: App> Session<A> {
 		let handled = target.input(event);
 		let input = &mut target.doc().input;
 		let html = input.copied_html.take();
-		if let Some(text) = input.copied.take() {
+		let copied = input.copied.take();
+		let primary = input.primary.take();
+		let paste_primary = std::mem::take(&mut input.paste_primary);
+		// No system pointer to hide.
+		input.hide_pointer = false;
+		if let Some(text) = copied {
 			self.clipboard = ClipboardData { text: Some(text), html, ..ClipboardData::default() };
+		}
+		if primary.is_some() {
+			self.primary = primary;
 		}
 		self.wants = true;
 		self.input_ms += ms_since(start);
 		self.input_cpu += perf::thread_cpu_ms() - cpu;
+		// A middle click pastes the headless primary selection at the caret
+		// it placed, as Linux hosts do.
+		if paste_primary && let Some(text) = self.primary.clone() {
+			self.input(InputEvent::Paste(text));
+		}
 		handled
 	}
 

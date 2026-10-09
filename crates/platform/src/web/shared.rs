@@ -144,6 +144,11 @@ pub struct Shared {
 	delivered:               Cell<Option<(Size, f64)>>,
 	/// Requested cursor.
 	cursor:                  Cell<Cursor>,
+	/// Typing hid the pointer ([`Shared::hide_pointer`]) until the mouse moves.
+	typing_hidden:           Cell<bool>,
+	/// Client position (CSS px) of the last mouse `pointermove`, to tell
+	/// motion from the moves browsers repeat in place.
+	mouse_at:                Cell<Option<(i32, i32)>>,
 	/// Caret rect of the focused text field; `Some` enables text input.
 	pub caret:               Cell<Option<Rect>>,
 	/// A non-empty IME composition was reported.
@@ -263,6 +268,8 @@ impl Shared {
 			scale: Cell::new(1.0),
 			delivered: Cell::new(None),
 			cursor: Cell::new(Cursor::Arrow),
+			typing_hidden: Cell::new(false),
+			mouse_at: Cell::new(None),
 			caret: Cell::new(None),
 			marked: Cell::new(false),
 			clipboard: Clipboard::default(),
@@ -648,10 +655,32 @@ impl Shared {
 
 	/// Sets the canvas's CSS cursor.
 	pub fn set_cursor(&self, cursor: Cursor) {
-		if self.cursor.replace(cursor) == cursor {
+		if self.cursor.replace(cursor) == cursor || self.typing_hidden.get() {
 			return;
 		}
 		let _ = self.canvas.style().set_property("cursor", cursor.keyword());
+	}
+
+	/// Hides the pointer over the canvas (`cursor: none`) until the mouse
+	/// moves (typing).
+	pub fn hide_pointer(&self) {
+		if !self.typing_hidden.replace(true) {
+			let _ = self
+				.canvas
+				.style()
+				.set_property("cursor", Cursor::Hidden.keyword());
+		}
+	}
+
+	/// A mouse moved to client (`x`, `y`): shows a pointer typing hid.
+	pub fn mouse_moved(&self, x: i32, y: i32) {
+		let moved = self.mouse_at.replace(Some((x, y))) != Some((x, y));
+		if moved && self.typing_hidden.replace(false) {
+			let _ = self
+				.canvas
+				.style()
+				.set_property("cursor", self.cursor.get().keyword());
+		}
 	}
 
 	/// Enables (`Some`, caret rect in view points) or disables text input.

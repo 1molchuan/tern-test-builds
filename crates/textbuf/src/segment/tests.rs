@@ -43,6 +43,58 @@ fn words_move_like_option_arrows() {
 }
 
 #[test]
+fn subwords_split_humps_acronyms_digits_and_separators() {
+	let right = |s: &str| {
+		let mut stops = Vec::new();
+		let mut at = 0;
+		while at < s.len() {
+			at = subword_right(s, at);
+			stops.push(at);
+		}
+		stops
+	};
+	let left = |s: &str| {
+		let mut stops = Vec::new();
+		let mut at = s.len();
+		while at > 0 {
+			at = subword_left(s, at);
+			stops.push(at);
+		}
+		stops
+	};
+	assert_eq!(right("parseHTTPServer"), [5, 9, 15]);
+	assert_eq!(left("parseHTTPServer"), [9, 5, 0]);
+	assert_eq!(right("XMLHttpRequest2"), [3, 7, 14, 15]);
+	assert_eq!(right("HTTP"), [4], "an acronym alone is one subword");
+	assert_eq!(right("snake_case_name"), [5, 10, 15]);
+	assert_eq!(left("snake_case_name"), [11, 6, 0]);
+	assert_eq!(right("kebab-case"), [5, 10]);
+	assert_eq!(left("kebab-case"), [6, 0]);
+	assert_eq!(right("x86_64"), [1, 3, 6]);
+	assert_eq!(left("x86_64"), [4, 1, 0]);
+	assert_eq!(right("__init__"), [6, 8]);
+	assert_eq!(left("__init__"), [2, 0]);
+	assert_eq!(right("foo.barBaz qux"), [3, 7, 10, 14]);
+	assert_eq!(right("don'tStop"), [5, 9], "an in-word apostrophe joins");
+	assert_eq!(right("e\u{301}Xy"), [3, 5], "a mark stays with its letter");
+	// From the middle of a subword: its own end and start.
+	assert_eq!(subword_right("camelCase", 2), 5);
+	assert_eq!(subword_left("camelCase", 7), 5);
+}
+
+#[test]
+fn subword_at_prefers_the_one_starting_at_the_caret() {
+	assert_eq!(subword_at("camelCase", 2), Some((0, 5)));
+	assert_eq!(subword_at("camelCase", 5), Some((5, 9)));
+	assert_eq!(subword_at("camelCase", 9), Some((5, 9)));
+	assert_eq!(subword_at("a_b", 1), Some((0, 1)));
+	assert_eq!(subword_at("a__b", 2), Some((0, 4)), "on a separator: the word");
+	assert_eq!(subword_at("foo bar", 3), Some((0, 3)));
+	assert_eq!(subword_at("a  b", 2), None);
+	assert_eq!(subword_at("", 0), None);
+}
+
+#[test]
 fn lines_break_at_every_terminator() {
 	let s = "ab\r\ncd\ref\ngh";
 	assert_eq!(line_at(s, 0), (0, 2));
@@ -103,6 +155,8 @@ fn rope_boundaries_equal_str_boundaries_across_leaves() {
 			assert_eq!(word_left(&rope, at), word_left(s.as_str(), at), "word_left at {at}");
 			assert_eq!(word_right(&rope, at), word_right(s.as_str(), at), "word_right at {at}");
 			assert_eq!(word_at(&rope, at), word_at(s.as_str(), at), "word_at {at}");
+			assert_eq!(subword_left(&rope, at), subword_left(s.as_str(), at), "subword_left {at}");
+			assert_eq!(subword_right(&rope, at), subword_right(s.as_str(), at), "subword_right {at}");
 			assert_eq!(line_at(&rope, at), line_at(s.as_str(), at), "line_at {at}");
 		}
 		// Every seam: walking clusters forward and back visits the same stops.

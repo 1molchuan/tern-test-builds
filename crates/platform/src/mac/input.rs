@@ -265,7 +265,13 @@ pub fn edit_command(selector: &str) -> Option<EditCommand> {
 		| "moveParagraphForward" => MoveLineEnd { extend },
 		"moveToBeginningOfDocument" => MoveDocStart { extend },
 		"moveToEndOfDocument" => MoveDocEnd { extend },
+		"pageUp" => PageUp { extend },
+		"pageDown" => PageDown { extend },
 		_ if extend => return None,
+		"scrollPageUp" => PageUp { extend },
+		"scrollPageDown" => PageDown { extend },
+		"scrollToBeginningOfDocument" => ScrollToStart,
+		"scrollToEndOfDocument" => ScrollToEnd,
 		"deleteBackward" | "deleteBackwardByDecomposingPreviousCharacter" => DeleteBackward,
 		"deleteForward" => DeleteForward,
 		"deleteWordBackward" => DeleteWordBackward,
@@ -307,6 +313,14 @@ mod tests {
 		);
 		assert_eq!(edit_command("deleteBackward:"), Some(EditCommand::DeleteBackward));
 		assert_eq!(edit_command("deleteBackwardAndModifySelection:"), None);
+		assert_eq!(edit_command("scrollPageDown:"), Some(EditCommand::PageDown { extend: false }));
+		assert_eq!(edit_command("pageUp:"), Some(EditCommand::PageUp { extend: false }));
+		assert_eq!(
+			edit_command("pageDownAndModifySelection:"),
+			Some(EditCommand::PageDown { extend: true })
+		);
+		assert_eq!(edit_command("scrollToBeginningOfDocument:"), Some(EditCommand::ScrollToStart));
+		assert_eq!(edit_command("scrollToEndOfDocument:"), Some(EditCommand::ScrollToEnd));
 		assert_eq!(edit_command("noop:"), None);
 	}
 

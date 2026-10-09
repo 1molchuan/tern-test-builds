@@ -292,6 +292,22 @@ impl Server {
 		}
 	}
 
+	/// Plain text of the primary selection.
+	pub fn primary_text(&self) -> Option<String> {
+		match self {
+			Self::Wayland(wl) => wl.data.primary_text(wl),
+			Self::X11(x) => x.data.primary_text(x),
+		}
+	}
+
+	/// Makes `text` the primary selection.
+	pub fn set_primary(&self, text: String) {
+		match self {
+			Self::Wayland(wl) => wl.data.set_primary(wl, text),
+			Self::X11(x) => x.data.set_primary(x, text),
+		}
+	}
+
 	/// Tells the drag over `win` what a drop would do (`None`: rejected).
 	pub fn drop_answered(&self, win: &Win, op: Option<DropOp>) {
 		match self {

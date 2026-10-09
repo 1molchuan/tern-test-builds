@@ -71,7 +71,7 @@ use crate::{
 	dump,
 	menus::no_menus_json,
 	pane::capture,
-	scenario::{self, ClickTarget, Command, Op, World as _},
+	scenario::{self, ClickButton, ClickTarget, Command, Op, World as _},
 	session::{FRAME_MS, MOVE_STEPS, RESIZE_MS, TYPE_DELAY_MS, write_shot},
 	synth::{self, Script},
 	system::no_system_json,
@@ -727,10 +727,10 @@ impl<D: crate::Doc> DocWindow<D> {
 					},
 				};
 				self.move_to(host, at, 1, opts.mods);
-				let button = if opts.right {
-					MouseButton::Right
-				} else {
-					MouseButton::Left
+				let button = match opts.button {
+					ClickButton::Left => MouseButton::Left,
+					ClickButton::Right => MouseButton::Right,
+					ClickButton::Middle => MouseButton::Middle,
 				};
 				for n in 1..=*clicks {
 					self.button(host, true, n, button, opts.mods);

@@ -2432,6 +2432,18 @@ fn a_captured_resize_keeps_its_cursor_until_release() {
 }
 
 #[test]
+fn a_restyled_cursor_shows_under_a_still_pointer() {
+	// A view switching its cursor on a modifier (a ⌘-hovered link's hand).
+	let (mut app, grip) = grip_app(".g{height:20px;cursor:text}.g.link{cursor:pointer}");
+	send_real(&mut app, move_at(5.0, 5.0));
+	assert_eq!(app.ui.input.cursor, Cursor::Text);
+	app.ui.add_class(grip, "link");
+	app.ui.update(0.0);
+	update_hover(&mut app, ui_of, &crate::paint::hit_test);
+	assert_eq!(app.ui.input.cursor, Cursor::Pointer);
+}
+
+#[test]
 fn programmatic_scrolls_land_on_mandatory_snap_positions() {
 	let (mut app, s, items) = scroller_app(
 		".s{scroll-snap-type:y \

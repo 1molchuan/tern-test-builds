@@ -13,9 +13,9 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use stencil_textbuf::{Rope, Transaction, encoding};
+use stencil_textbuf::{Rope, Selection, Selections, Transaction, encoding};
 use stencil_ui::{
-	HasUi, InputEvent, Pointer, PointerButton, ScrollPhase, Ui,
+	EditCommand, HasUi, InputEvent, Pointer, PointerButton, ScrollPhase, Ui,
 	css::{Keyword as K, Property as P},
 };
 
@@ -301,6 +301,45 @@ fn rows_shown_follow_their_line_as_its_rows_are_measured() {
 	assert_rows_agree(view, doc, "measured");
 }
 
+/// Sets the selections to the byte ranges `ranges` (the first primary).
+fn select_ranges(app: &mut App, ranges: &[(usize, usize)]) {
+	let App { ui, view: Some(view), doc } = app else {
+		panic!("mounted");
+	};
+	let sels = ranges.iter().map(|&(a, b)| Selection::new(a, b));
+	view.set_selections(ui, doc, Selections::new(sels, 0));
+}
+
+#[test]
+fn a_focused_selection_becomes_the_primary_selection_once_it_settles() {
+	let (mut app, _) = app("alpha beta\ngamma\n", Layout::Block, 320.0, 200.0);
+	frame(&mut app, 0.0);
+	assert!(!app.view.as_ref().expect("mounted").focused(&app.ui));
+	select_ranges(&mut app, &[(0, 5)]);
+	frame(&mut app, 16.0);
+	frame(&mut app, 400.0);
+	assert_eq!(app.ui.input.primary, None, "an unfocused view offers nothing");
+	let App { ui, view: Some(view), .. } = &mut app else {
+		panic!("mounted");
+	};
+	view.focus(ui);
+	// Changing again before it settles restarts the wait: one copy, of the
+	// last selections.
+	select_ranges(&mut app, &[(0, 3)]);
+	frame(&mut app, 416.0);
+	select_ranges(&mut app, &[(0, 10), (11, 16)]);
+	frame(&mut app, 480.0);
+	frame(&mut app, 560.0);
+	assert_eq!(app.ui.input.primary, None, "not settled yet");
+	frame(&mut app, 600.0);
+	assert_eq!(app.ui.input.primary.take().as_deref(), Some("alpha beta\ngamma"));
+	// A caret leaves the primary selection as it was.
+	select_ranges(&mut app, &[(3, 3)]);
+	frame(&mut app, 616.0);
+	frame(&mut app, 900.0);
+	assert_eq!(app.ui.input.primary, None);
+}
+
 /// Runs frames until no background result has landed for half a second
 /// and none is in flight; false when that never happens within 30 s.
 fn settle(app: &mut App, wakes: &AtomicU64, now: &mut f64) -> bool {
@@ -372,5 +411,265 @@ fn an_inline_view_of_many_long_lines_goes_idle() {
 			assert!(view.map.touch_rows(line), "{w} px: line {line} shown with its row starts");
 		}
 		assert_rows_agree(view, doc, if all { "wide" } else { "narrow" });
+	}
+}
+
+/// The primary head's (line, column, screen row) after `cmd`.
+fn after(app: &mut App, cmd: EditCommand) -> (usize, u32, i64) {
+	super::command(app, 1, 0, cmd);
+	let App { view: Some(view), doc, .. } = app else {
+		panic!("mounted")
+	};
+	let (line, row, col) = view.map.point(&doc.text, view.sels.primary().head);
+	let top = (view.offset() / view.row_h()).round() as i64;
+	(line, col, row as i64 - top)
+}
+
+#[test]
+fn page_keys_move_a_viewport_of_rows_keep_the_screen_row_and_stop_at_the_ends() {
+	let text = (0..100)
+		.map(|i| format!("line {i}"))
+		.collect::<Vec<_>>()
+		.join("\n");
+	let (mut app, _) = app(&text, Layout::Block, 320.0, 200.0);
+	frame(&mut app, 0.0);
+	frame(&mut app, 16.0);
+	let rows = {
+		let App { ui, view: Some(view), doc } = &mut app else {
+			panic!("mounted")
+		};
+		view.set_caret(ui, doc, 2);
+		(f64::from(view.size[1]) / view.row_h()).floor() as usize - 1
+	};
+	assert!(rows > 3, "a viewport of several rows: {rows}");
+	let down = EditCommand::PageDown { extend: false };
+	let (line, col, screen) = after(&mut app, down);
+	assert_eq!((line, col), (rows, 2), "a page less one row of overlap, at the goal column");
+	assert_eq!(after(&mut app, down), (2 * rows, 2, screen), "the view scrolls with the caret");
+
+	let anchor = app.view.as_ref().expect("mounted").sels.primary().head;
+	let (line, ..) = after(&mut app, EditCommand::PageUp { extend: true });
+	let sel = app.view.as_ref().expect("mounted").sels.primary();
+	assert_eq!((sel.anchor, line), (anchor, rows), "⇧ keeps the anchor");
+
+	let mut presses = 0;
+	while after(&mut app, down).0 < 99 {
+		presses += 1;
+		assert!(presses < 20, "reaches the last line");
+	}
+	let head = app.view.as_ref().expect("mounted").sels.primary().head;
+	assert_eq!(head, app.doc.text.line_to_byte(99) + 2, "stops on the last line at the goal column");
+	after(&mut app, down);
+	let head = app.view.as_ref().expect("mounted").sels.primary().head;
+	assert_eq!(head, text.len(), "then goes on to the document's end");
+}
+
+/// The mouse on real layout: picks, drag-and-drop of the selection, the
+/// middle button.
+mod pointer {
+	use stencil_textbuf::{Selection, Selections};
+	use stencil_ui::Modifiers;
+
+	use super::*;
+
+	/// A laid-out block view over `text`.
+	fn mounted(text: &str) -> App {
+		let (mut app, _) = app(text, Layout::Block, 480.0, 200.0);
+		frame(&mut app, 0.0);
+		frame(&mut app, 16.0);
+		app
+	}
+
+	/// The viewport point a fifth into display cell `(row, col)` of the
+	/// text: it hits the boundary before that cell.
+	fn cell(app: &mut App, (row, col): (u32, u32)) -> (f32, f32) {
+		let view = app.view.as_ref().expect("mounted");
+		let m = view.metrics.expect("measured");
+		let rect = app.ui.rect(view.text_el);
+		let left = rect.x + view.gutter_cols(&app.doc) as f32 * m.w;
+		(left + (col as f32 + 0.2) * m.w, rect.y + (row as f32 + 0.5) * m.h)
+	}
+
+	/// Presses `button` over cell `at`.
+	fn down(app: &mut App, at: (u32, u32), button: PointerButton, clicks: u32, mods: Modifiers) {
+		let (x, y) = cell(app, at);
+		let pointer = Pointer::MOUSE;
+		let event = InputEvent::PointerDown { x, y, button, clicks, pointer, mods };
+		Ui::handle_input(app, |a| &mut a.ui, event);
+	}
+
+	/// Moves the pointer over cell `at`.
+	fn drag(app: &mut App, at: (u32, u32)) {
+		let (x, y) = cell(app, at);
+		let mods = Modifiers::default();
+		let event = InputEvent::PointerMove { x, y, pointer: Pointer::MOUSE, mods };
+		Ui::handle_input(app, |a| &mut a.ui, event);
+	}
+
+	/// Releases `button` over cell `at`.
+	fn up(app: &mut App, at: (u32, u32), button: PointerButton, mods: Modifiers) {
+		let (x, y) = cell(app, at);
+		let event = InputEvent::PointerUp { x, y, button, pointer: Pointer::MOUSE, mods };
+		Ui::handle_input(app, |a| &mut a.ui, event);
+	}
+
+	/// A primary click of `clicks` over cell `at`.
+	fn click(app: &mut App, at: (u32, u32), clicks: u32, mods: Modifiers) {
+		down(app, at, PointerButton::Primary, clicks, mods);
+		up(app, at, PointerButton::Primary, mods);
+	}
+
+	fn select(app: &mut App, anchor: usize, head: usize) {
+		let App { ui, view: Some(view), doc } = app else {
+			panic!("mounted")
+		};
+		view.set_selections(ui, doc, Selections::single(Selection::new(anchor, head)));
+	}
+
+	/// The primary selection as (anchor, head).
+	fn primary(app: &App) -> (usize, usize) {
+		let s = app.view.as_ref().expect("mounted").sels.primary();
+		(s.anchor, s.head)
+	}
+
+	fn text(app: &App) -> String {
+		app.doc.text.text(0..app.doc.text.len()).into_owned()
+	}
+
+	#[test]
+	fn shift_click_extends_by_the_last_pick() {
+		let mut app = mounted("one two three four\n");
+		let none = Modifiers::default();
+		let shift = Modifiers { shift: true, ..none };
+		click(&mut app, (0, 5), 1, none);
+		click(&mut app, (0, 5), 2, none);
+		assert_eq!(primary(&app), (4, 7), "the word");
+		click(&mut app, (0, 15), 1, shift);
+		assert_eq!(primary(&app), (4, 18), "by words from it");
+		click(&mut app, (0, 1), 1, shift);
+		assert_eq!(primary(&app), (7, 0), "back past it, keeping it");
+		// After a plain click, ⇧-double-click keeps the caret's side.
+		click(&mut app, (0, 2), 1, none);
+		click(&mut app, (0, 15), 1, shift);
+		click(&mut app, (0, 15), 2, shift);
+		assert_eq!(primary(&app), (2, 18));
+		click(&mut app, (0, 9), 4, none);
+		assert_eq!(primary(&app), (0, 19), "four clicks: everything");
+	}
+
+	#[test]
+	fn a_line_pick_on_a_folded_header_takes_the_fold_along() {
+		let mut app = mounted("fn a() {\n    one\n    two\n}\nfn b() {\n    three\n}\n");
+		{
+			let App { ui, view: Some(view), doc } = &mut app else {
+				panic!("mounted")
+			};
+			view.fold_chord(ui, doc, crate::keys::Chord::FoldAll);
+		}
+		click(&mut app, (0, 2), 3, Modifiers::default());
+		let view = app.view.as_ref().expect("mounted");
+		assert_eq!(view.map.folds(), [(0, 2), (4, 5)], "no fold opened");
+		assert_eq!(primary(&app), (0, app.doc.text.line_to_byte(3)), "through the hidden lines");
+	}
+
+	#[test]
+	fn dragging_the_selection_moves_its_text() {
+		let mut app = mounted("alpha beta gamma\n");
+		let none = Modifiers::default();
+		select(&mut app, 0, 5);
+		down(&mut app, (0, 1), PointerButton::Primary, 1, none);
+		drag(&mut app, (0, 3));
+		assert_eq!(primary(&app), (0, 5), "the selection stays while dragged");
+		drag(&mut app, (0, 16));
+		let drop = app.view.as_ref().expect("mounted").frame.borrow().drop;
+		assert_eq!(drop.map(|c| c.col), Some(16), "the drop caret follows");
+		up(&mut app, (0, 16), PointerButton::Primary, none);
+		assert_eq!(text(&app), " beta gammaalpha\n");
+		assert_eq!(primary(&app), (11, 16), "the moved text selected");
+		assert!(
+			app.view
+				.as_ref()
+				.expect("mounted")
+				.frame
+				.borrow()
+				.drop
+				.is_none()
+		);
+		// A release where it was pressed is a click: a caret there.
+		down(&mut app, (0, 13), PointerButton::Primary, 1, none);
+		up(&mut app, (0, 13), PointerButton::Primary, none);
+		assert_eq!(primary(&app), (13, 13));
+	}
+
+	#[test]
+	fn the_middle_button_boxes_on_a_drag_and_pastes_on_a_click() {
+		let mut app = mounted("abcdef\nabcdef\nabcdef\n");
+		let none = Modifiers::default();
+		down(&mut app, (1, 2), PointerButton::Auxiliary, 1, none);
+		up(&mut app, (1, 2), PointerButton::Auxiliary, none);
+		assert_eq!(primary(&app), (9, 9), "a caret at the click");
+		assert!(app.ui.input.paste_primary, "the host pastes the primary selection there");
+		app.ui.input.paste_primary = false;
+		down(&mut app, (0, 1), PointerButton::Auxiliary, 1, none);
+		drag(&mut app, (2, 4));
+		up(&mut app, (2, 4), PointerButton::Auxiliary, none);
+		let sels = &app.view.as_ref().expect("mounted").sels;
+		let boxed: Vec<_> = sels.iter().map(|s| (s.anchor, s.head)).collect();
+		assert_eq!(boxed, [(1, 4), (8, 11), (15, 18)]);
+		assert!(!app.ui.input.paste_primary, "a drag pastes nothing");
+	}
+}
+
+/// Folding on a mounted block view: the chords, carets leaving folds, edits
+/// above a fold, reveals unfolding.
+mod folding {
+	use super::*;
+	use crate::keys::Chord;
+
+	const SRC: &str = "fn a() {\n    one\n    two\n}\nfn b() {\n    three\n}\n";
+
+	#[test]
+	fn fold_chords_hide_rows_and_carets_leave_the_hidden_lines() {
+		let (mut app, _) = app(SRC, Layout::Block, 320.0, 200.0);
+		frame(&mut app, 0.0);
+		frame(&mut app, 16.0);
+		let App { ui, view: Some(view), doc } = &mut app else {
+			panic!("mounted")
+		};
+		let lines = doc.text.len_lines() as u64;
+		view.set_caret(ui, doc, doc.text.line_to_byte(2) + 4);
+		view.fold_chord(ui, doc, Chord::Fold);
+		assert_eq!(view.map.folds(), [(0, 2)], "the innermost range around the caret");
+		assert_eq!(view.sels.primary().head, doc.text.line_range(0).end, "at the header's end");
+		assert_eq!(view.map.rows(), lines - 2);
+		view.fold_chord(ui, doc, Chord::FoldAll);
+		assert_eq!(view.map.folds(), [(0, 2), (4, 5)]);
+		assert_eq!(view.map.rows(), lines - 3);
+		view.fold_chord(ui, doc, Chord::ToggleFold);
+		assert_eq!(view.map.folds(), [(4, 5)], "the caret's fold opened");
+		view.fold_chord(ui, doc, Chord::UnfoldAll);
+		assert!(view.map.folds().is_empty());
+		assert_eq!(view.map.rows(), lines);
+	}
+
+	#[test]
+	fn typing_above_keeps_a_fold_and_revealing_inside_unfolds_it() {
+		let (mut app, _) = app(SRC, Layout::Block, 320.0, 200.0);
+		frame(&mut app, 0.0);
+		frame(&mut app, 16.0);
+		let App { ui, view: Some(view), doc } = &mut app else {
+			panic!("mounted")
+		};
+		view.fold_chord(ui, doc, Chord::FoldAll);
+		view.set_caret(ui, doc, 0);
+		view.insert_text(ui, doc, "// x\n");
+		assert_eq!(view.map.folds(), [(1, 3), (5, 6)], "both moved down a line");
+		// Go to line 3 (inside the first fold): it opens, the other stays.
+		view.goto(ui, doc, 3, None);
+		assert_eq!(view.map.folds(), [(5, 6)]);
+		assert_eq!(doc.text.byte_to_line(view.sels.primary().head), 2);
+		// A caret placed inside the other (find, git changes) opens it.
+		view.set_caret(ui, doc, doc.text.line_to_byte(6) + 2);
+		assert!(view.map.folds().is_empty());
 	}
 }

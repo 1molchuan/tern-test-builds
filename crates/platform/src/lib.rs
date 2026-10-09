@@ -162,10 +162,13 @@
 //!   no Dock, tray, badge or global shortcuts, and no accessibility adapter.
 //!   The clipboard and drag and drop are the data device's on Wayland, the
 //!   `CLIPBOARD` selection and XDND on X11 (text, HTML, PNG images, files as
-//!   URI lists); dialogs, notifications, opening and revealing files, secrets
-//!   and the desktop's appearance go through the freedesktop tools (`zenity` or
-//!   `kdialog`, `notify-send`, `xdg-open`, `gdbus`, `secret-tool`); the trash
-//!   is the freedesktop.org trash specification's, implemented directly.
+//!   URI lists); the primary selection (`Host::set_primary`,
+//!   `Host::primary_text`, Linux only) is `primary-selection-unstable-v1`'s on
+//!   Wayland and `PRIMARY` on X11; dialogs, notifications, opening and
+//!   revealing files, secrets and the desktop's appearance go through the
+//!   freedesktop tools (`zenity` or `kdialog`, `notify-send`, `xdg-open`,
+//!   `gdbus`, `secret-tool`); the trash is the freedesktop.org trash
+//!   specification's, implemented directly.
 //! - wasm32: [`run`] attaches to an HTML canvas and returns a [`Mount`]; the
 //!   browser's event loop drives the [`App`] until it is unmounted. The window
 //!   menu has no visible bar (its accelerators apply), context menus are an

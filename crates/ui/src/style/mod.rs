@@ -1972,8 +1972,14 @@ fn finalize(
 		Invalidation::Composite => doc.recomposite(node),
 		Invalidation::None => {},
 	}
-	if invalidation != Invalidation::None {
+	// A `cursor` change invalidates nothing else, but a still pointer over
+	// the node must pick it up (a view toggling its cursor on a modifier).
+	if invalidation != Invalidation::None
+		|| old.keyword(Property::Cursor) != computed.keyword(Property::Cursor)
+	{
 		doc.input.moved(node);
+	}
+	if invalidation != Invalidation::None {
 		// The accessibility tree reads a few longhands; geometry (transforms,
 		// boxes) only moves bounds, and relayout records the boxes it moves.
 		if crate::a11y::reads_style(&old, &computed) {

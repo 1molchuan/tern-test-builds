@@ -543,8 +543,9 @@ pub struct HostSync {
 impl HostSync {
 	/// Pushes the document's cursor (when `cursor` is set; drivers skip it for
 	/// injected pointer events), whether the focused text input takes the
-	/// input method ([`Document::set_ime`]), its caret, copied text and
-	/// requested drag out of the window
+	/// input method ([`Document::set_ime`]), its caret, copied text, the
+	/// primary selection (Linux; dropped elsewhere), a hide of the pointer
+	/// while typing and requested drag out of the window
 	/// ([`Document::start_drag`](stencil_ui::Document::start_drag)) to the host.
 	/// Tooltips are not native: drivers draw them into the document
 	/// ([`stencil_kit::TooltipLayer`]).
@@ -582,6 +583,16 @@ impl HostSync {
 				}),
 				None => host.set_clipboard_text(&text),
 			}
+		}
+		let primary = input.primary.take();
+		#[cfg(target_os = "linux")]
+		if let Some(text) = primary {
+			host.set_primary(text);
+		}
+		#[cfg(not(target_os = "linux"))]
+		drop(primary);
+		if std::mem::take(&mut input.hide_pointer) {
+			host.hide_pointer();
 		}
 		if let Some(out) = input.start_drag_request() {
 			let data = convert::host_drag_data(&out.data);

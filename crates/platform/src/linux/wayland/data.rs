@@ -1,4 +1,6 @@
-//! The clipboard and drag and drop through the seat's data device.
+//! The clipboard and drag and drop through the seat's data device, and the
+//! primary selection (what a middle click pastes) through its
+//! `zwp_primary_selection_device_v1`.
 //!
 //! Selections and drags other clients offer are read through pipes on the
 //! main thread (bounded by [`READ_TIMEOUT`]); what this process offers is
@@ -10,7 +12,7 @@ use std::{
 	cell::{Cell, RefCell},
 	fs::File,
 	io::{Read, Write},
-	os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
+	os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
 	sync::Arc,
 	time::{Duration, Instant},
 };
@@ -26,6 +28,12 @@ use wayland_client::{
 		wl_data_source::{self, WlDataSource},
 		wl_surface::WlSurface,
 	},
+};
+use wayland_protocols::wp::primary_selection::zv1::client::{
+	zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
+	zwp_primary_selection_device_v1::{self, ZwpPrimarySelectionDeviceV1},
+	zwp_primary_selection_offer_v1::{self, ZwpPrimarySelectionOfferV1},
+	zwp_primary_selection_source_v1::{self, ZwpPrimarySelectionSourceV1},
 };
 
 use super::{Conn, dispatch::State};
@@ -43,7 +51,7 @@ use crate::{
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// What an offer from another client carries (user data of its
-/// `wl_data_offer`).
+/// `wl_data_offer` or `zwp_primary_selection_offer_v1`).
 #[derive(Debug, Default)]
 pub struct Offered {
 	/// Media types, in announcement order.
@@ -103,21 +111,25 @@ struct Flight {
 	icon:    Option<(WlSurface, WlBuffer)>,
 }
 
-/// The data device's state.
+/// The data devices' state.
 #[derive(Default)]
 pub struct Data {
 	/// The selection another client (or this one) offers.
-	selection: RefCell<Option<WlDataOffer>>,
+	selection:   RefCell<Option<WlDataOffer>>,
 	/// This process's selection source and what it serves.
-	own:       RefCell<Option<(WlDataSource, Arc<Payload>)>>,
+	own:         RefCell<Option<(WlDataSource, Arc<Payload>)>>,
+	/// The primary selection another client (or this one) offers.
+	primary:     RefCell<Option<ZwpPrimarySelectionOfferV1>>,
+	/// This process's primary selection source and what it serves.
+	own_primary: RefCell<Option<(ZwpPrimarySelectionSourceV1, Arc<Payload>)>>,
 	/// The drag over a window.
-	incoming:  RefCell<Option<Incoming>>,
+	incoming:    RefCell<Option<Incoming>>,
 	/// The drag the app asked for.
-	pending:   RefCell<Option<Pending>>,
+	pending:     RefCell<Option<Pending>>,
 	/// The drag in flight.
-	flight:    RefCell<Option<Flight>>,
+	flight:      RefCell<Option<Flight>>,
 	/// The drag in flight's payload (answers our own offers).
-	carried:   RefCell<Option<Arc<Payload>>>,
+	carried:     RefCell<Option<Arc<Payload>>>,
 }
 
 impl Data {
@@ -148,11 +160,7 @@ impl Data {
 			return payload.clip.text.clone();
 		}
 		let selection = self.selection.borrow();
-		let offer = selection.as_ref()?;
-		let mimes = offered(offer)?.mimes();
-		let mime = payload::first(mimes.iter().map(String::as_str), &TEXT)?;
-		let bytes = receive(&wl.connection, offer, mime)?;
-		Some(payload::text_of(&bytes))
+		offer_text(&wl.connection, selection.as_ref()?)
 	}
 
 	/// Every flavor of the selection.
@@ -201,6 +209,43 @@ impl Data {
 	/// The compositor announced a new selection.
 	fn set_selection(&self, offer: Option<WlDataOffer>) {
 		if let Some(old) = self.selection.replace(offer) {
+			old.destroy();
+		}
+	}
+
+	// ------------------------------------------------- primary selection
+
+	/// Makes `text` the primary selection, as of the latest key or button
+	/// press (compositors ignore clients without focus).
+	pub fn set_primary(&self, wl: &Conn, text: String) {
+		let device = wl.seat.primary.borrow();
+		let (Some(device), Some(manager)) = (device.as_ref(), &wl.globals.primary) else {
+			return;
+		};
+		if let Some((old, _)) = self.own_primary.borrow_mut().take() {
+			old.destroy();
+		}
+		let payload = Arc::new(Payload::text(text));
+		let source = manager.create_source(&wl.qh, Arc::clone(&payload));
+		for mime in payload.offered_types() {
+			source.offer(mime);
+		}
+		device.set_selection(Some(&source), wl.seat.serial.get());
+		*self.own_primary.borrow_mut() = Some((source, payload));
+	}
+
+	/// The primary selection's plain text.
+	pub fn primary_text(&self, wl: &Conn) -> Option<String> {
+		if let Some((_, payload)) = self.own_primary.borrow().as_ref() {
+			return payload.clip.text.clone();
+		}
+		let primary = self.primary.borrow();
+		offer_text(&wl.connection, primary.as_ref()?)
+	}
+
+	/// The compositor announced a new primary selection.
+	fn set_primary_offer(&self, offer: Option<ZwpPrimarySelectionOfferV1>) {
+		if let Some(old) = self.primary.replace(offer) {
 			old.destroy();
 		}
 	}
@@ -445,14 +490,41 @@ fn offer_source(
 	source
 }
 
+/// An offer of another client's data (a selection's or a drag's), read
+/// through a pipe.
+trait Offer: Proxy {
+	/// Asks its owner to write `mime` into `fd`.
+	fn ask(&self, mime: String, fd: BorrowedFd<'_>);
+}
+
+impl Offer for WlDataOffer {
+	fn ask(&self, mime: String, fd: BorrowedFd<'_>) {
+		self.receive(mime, fd);
+	}
+}
+
+impl Offer for ZwpPrimarySelectionOfferV1 {
+	fn ask(&self, mime: String, fd: BorrowedFd<'_>) {
+		self.receive(mime, fd);
+	}
+}
+
 /// The offer's announced types and actions.
-fn offered(offer: &WlDataOffer) -> Option<&Offered> {
+fn offered(offer: &impl Proxy) -> Option<&Offered> {
 	offer.data::<Offered>()
+}
+
+/// The plain text `offer` carries, read from its owner.
+fn offer_text(conn: &Connection, offer: &impl Offer) -> Option<String> {
+	let mimes = offered(offer)?.mimes();
+	let mime = payload::first(mimes.iter().map(String::as_str), &TEXT)?;
+	let bytes = receive(conn, offer, mime)?;
+	Some(payload::text_of(&bytes))
 }
 
 /// Reads `mime` of `offer` from its owner through a pipe, for at most
 /// [`READ_TIMEOUT`].
-fn receive(conn: &Connection, offer: &WlDataOffer, mime: &str) -> Option<Vec<u8>> {
+fn receive(conn: &Connection, offer: &impl Offer, mime: &str) -> Option<Vec<u8>> {
 	let mut fds = [0; 2];
 	// SAFETY: `fds` has room for the two descriptors.
 	if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
@@ -461,7 +533,7 @@ fn receive(conn: &Connection, offer: &WlDataOffer, mime: &str) -> Option<Vec<u8>
 	}
 	// SAFETY: both descriptors were just created and are owned here.
 	let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-	offer.receive(mime.to_owned(), write.as_fd());
+	offer.ask(mime.to_owned(), write.as_fd());
 	drop(write);
 	if let Err(err) = conn.flush() {
 		tracing::warn!(error = %err, "cannot flush the offer request");
@@ -563,6 +635,7 @@ fn icon(wl: &Conn, image: &Image, grab: Point) -> Option<(WlSurface, WlBuffer)> 
 }
 
 delegate_noop!(State: WlDataDeviceManager);
+delegate_noop!(State: ZwpPrimarySelectionDeviceManagerV1);
 
 impl Dispatch<WlDataDevice, ()> for State {
 	event_created_child!(State, WlDataDevice, [
@@ -652,6 +725,66 @@ impl Dispatch<WlDataSource, Arc<Payload>> for State {
 					return;
 				}
 				let mut own = data.own.borrow_mut();
+				if own.as_ref().is_some_and(|(s, _)| s == source) {
+					own.take();
+				}
+				source.destroy();
+			},
+			_ => {},
+		}
+	}
+}
+
+impl Dispatch<ZwpPrimarySelectionDeviceV1, ()> for State {
+	event_created_child!(State, ZwpPrimarySelectionDeviceV1, [
+		zwp_primary_selection_device_v1::EVT_DATA_OFFER_OPCODE =>
+			(ZwpPrimarySelectionOfferV1, Offered::default()),
+	]);
+
+	fn event(
+		state: &mut Self,
+		_: &ZwpPrimarySelectionDeviceV1,
+		event: zwp_primary_selection_device_v1::Event,
+		(): &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		if let zwp_primary_selection_device_v1::Event::Selection { id } = event {
+			state.wl.data.set_primary_offer(id);
+		}
+	}
+}
+
+impl Dispatch<ZwpPrimarySelectionOfferV1, Offered> for State {
+	fn event(
+		_: &mut Self,
+		_: &ZwpPrimarySelectionOfferV1,
+		event: zwp_primary_selection_offer_v1::Event,
+		offered: &Offered,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		if let zwp_primary_selection_offer_v1::Event::Offer { mime_type } = event {
+			offered.mimes.lock().push(mime_type);
+		}
+	}
+}
+
+impl Dispatch<ZwpPrimarySelectionSourceV1, Arc<Payload>> for State {
+	fn event(
+		state: &mut Self,
+		source: &ZwpPrimarySelectionSourceV1,
+		event: zwp_primary_selection_source_v1::Event,
+		payload: &Arc<Payload>,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		match event {
+			zwp_primary_selection_source_v1::Event::Send { mime_type, fd } => {
+				Data::send(payload, &mime_type, fd);
+			},
+			zwp_primary_selection_source_v1::Event::Cancelled => {
+				let mut own = state.wl.data.own_primary.borrow_mut();
 				if own.as_ref().is_some_and(|(s, _)| s == source) {
 					own.take();
 				}

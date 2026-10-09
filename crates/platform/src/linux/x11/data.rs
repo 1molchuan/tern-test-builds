@@ -1,11 +1,12 @@
-//! The clipboard (the `CLIPBOARD` selection) and drag and drop (XDND 5) on
+//! The clipboard (the `CLIPBOARD` selection), the primary selection
+//! (`PRIMARY`, what a middle click pastes) and drag and drop (XDND 5) on
 //! X11.
 //!
 //! A hidden input-only window owns this process's selections, receives the
 //! selections it converts and is the source window of its drags. Selections
 //! other clients own are read on the main thread, each step bounded by
 //! [`READ_TIMEOUT`] (large ones arrive in `INCR` chunks); this process's own
-//! clipboard and drag are answered from memory, since asking itself would
+//! selections and drag are answered from memory, since asking itself would
 //! wait on itself. Large flavors go out in `INCR` chunks paced by the
 //! requestor's property deletions, so a slow reader never stalls the loop.
 //!
@@ -81,6 +82,7 @@ x11rb::atom_manager! {
 	/// The atoms of selections and XDND, interned on first use.
 	Atoms: AtomsCookie {
 		CLIPBOARD,
+		PRIMARY,
 		TARGETS,
 		TIMESTAMP,
 		MULTIPLE,
@@ -253,6 +255,8 @@ pub struct Data {
 	helper:    Cell<Window>,
 	/// This process's clipboard.
 	own:       RefCell<Option<Owned>>,
+	/// This process's primary selection.
+	primary:   RefCell<Option<Owned>>,
 	/// The drag in flight's payload (`XdndSelection`).
 	carried:   RefCell<Option<Owned>>,
 	/// Large flavors going out in chunks.
@@ -318,9 +322,13 @@ impl Data {
 		match event {
 			Event::SelectionRequest(e) if ours(e.owner) => self.serve(x, e),
 			Event::SelectionClear(e) if ours(e.owner) => {
-				if e.selection == self.atoms(x).CLIPBOARD {
+				let atoms = self.atoms(x);
+				if e.selection == atoms.CLIPBOARD {
 					tracing::debug!("another client took the clipboard");
 					self.own.borrow_mut().take();
+				} else if e.selection == atoms.PRIMARY {
+					tracing::debug!("another client took the primary selection");
+					self.primary.borrow_mut().take();
 				}
 			},
 			Event::SelectionNotify(e) if ours(e.requestor) => {},
@@ -372,14 +380,7 @@ impl Data {
 
 	/// The clipboard's plain text.
 	pub fn clipboard_text(&self, x: &Conn, _shared: &Shared) -> Option<String> {
-		if let Some(own) = self.own.borrow().as_ref() {
-			return own.payload.clip.text.clone();
-		}
-		let clipboard = self.atoms(x).CLIPBOARD;
-		let targets = self.targets(x, clipboard, CURRENT_TIME);
-		let mime = payload::first(targets.iter().map(String::as_str), &TEXT)?;
-		let bytes = self.fetch(x, clipboard, mime, CURRENT_TIME)?;
-		Some(payload::text_of(&bytes))
+		self.selection_text(x, self.atoms(x).CLIPBOARD, &self.own)
 	}
 
 	/// Every flavor of the clipboard.
@@ -438,19 +439,54 @@ impl Data {
 			}
 			return;
 		}
-		let helper = self.helper(x);
-		let payload = Rc::new(Payload::clipboard(data));
-		let owned = acquire(x, helper, clipboard).map(|time| Owned { payload, time });
-		if owned.is_none() {
-			tracing::warn!("cannot own the clipboard");
+		self.claim(x, clipboard, Payload::clipboard(data), &self.own);
+	}
+
+	/// The primary selection's plain text.
+	pub fn primary_text(&self, x: &Conn) -> Option<String> {
+		self.selection_text(x, self.atoms(x).PRIMARY, &self.primary)
+	}
+
+	/// Makes `text` the primary selection.
+	pub fn set_primary(&self, x: &Conn, text: String) {
+		self.claim(x, self.atoms(x).PRIMARY, Payload::text(text), &self.primary);
+	}
+
+	/// The plain text of `selection`, from memory while this process owns it
+	/// (as `own`).
+	fn selection_text(
+		&self,
+		x: &Conn,
+		selection: Atom,
+		own: &RefCell<Option<Owned>>,
+	) -> Option<String> {
+		if let Some(own) = own.borrow().as_ref() {
+			return own.payload.clip.text.clone();
 		}
-		*self.own.borrow_mut() = owned;
+		let targets = self.targets(x, selection, CURRENT_TIME);
+		let mime = payload::first(targets.iter().map(String::as_str), &TEXT)?;
+		let bytes = self.fetch(x, selection, mime, CURRENT_TIME)?;
+		Some(payload::text_of(&bytes))
+	}
+
+	/// Makes the helper window own `selection`, serving `payload`, and
+	/// records it in `own` (empty when the server refuses).
+	fn claim(&self, x: &Conn, selection: Atom, payload: Payload, own: &RefCell<Option<Owned>>) {
+		let helper = self.helper(x);
+		let payload = Rc::new(payload);
+		let owned = acquire(x, helper, selection).map(|time| Owned { payload, time });
+		if owned.is_none() {
+			tracing::warn!(selection = ?x.atom_name(selection), "cannot own a selection");
+		}
+		*own.borrow_mut() = owned;
 	}
 
 	/// What this process serves on `selection` and since when.
 	fn served(&self, atoms: &Atoms, selection: Atom) -> Option<(Rc<Payload>, Timestamp)> {
 		let owned = if selection == atoms.CLIPBOARD {
 			&self.own
+		} else if selection == atoms.PRIMARY {
+			&self.primary
 		} else if selection == atoms.XdndSelection {
 			&self.carried
 		} else {

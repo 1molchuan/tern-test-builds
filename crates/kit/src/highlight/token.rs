@@ -9,18 +9,37 @@ use std::ops::Range;
 pub enum Token {
 	/// Comments.
 	Comment,
+	/// Documentation comments (`///`, `/** */`, docstrings).
+	DocComment,
 	/// Keywords, storage types and modifiers, diff headers.
 	Keyword,
 	/// Function names and calls.
 	Function,
+	/// Macros, attributes and decorators: code that rewrites code
+	/// (`println!`, `#[derive]`, `@decorator`).
+	Macro,
 	/// Variables and other names.
 	Variable,
+	/// Fields, properties, object and config keys, markup attribute names.
+	Property,
 	/// String and character literals.
 	String,
-	/// Numbers and constants.
+	/// Escapes and format placeholders inside strings (`\n`, `{x}`, `%d`),
+	/// markup entities (`&amp;`).
+	Escape,
+	/// Numbers.
 	Number,
+	/// Language and named constants (`true`, `None`, `nil`, `MAX`, enum
+	/// members).
+	Constant,
 	/// Type, class, struct, enum, interface and trait names.
 	Type,
+	/// Markup tag names (HTML, XML, JSX, CSS type selectors).
+	Tag,
+	/// Markup headings.
+	Heading,
+	/// Markup links: their text and target.
+	Link,
 	/// Operators and accessors.
 	Operator,
 	/// Other punctuation.
@@ -36,12 +55,20 @@ impl Token {
 	pub const fn class(self) -> &'static str {
 		match self {
 			Self::Comment => "tk-comment",
+			Self::DocComment => "tk-doc",
 			Self::Keyword => "tk-keyword",
 			Self::Function => "tk-function",
+			Self::Macro => "tk-macro",
 			Self::Variable => "tk-variable",
+			Self::Property => "tk-property",
 			Self::String => "tk-string",
+			Self::Escape => "tk-escape",
 			Self::Number => "tk-number",
+			Self::Constant => "tk-constant",
 			Self::Type => "tk-type",
+			Self::Tag => "tk-tag",
+			Self::Heading => "tk-heading",
+			Self::Link => "tk-link",
 			Self::Operator => "tk-operator",
 			Self::Punctuation => "tk-punct",
 			Self::Inserted => "tk-inserted",
@@ -54,17 +81,31 @@ impl Token {
 	pub const fn var(self) -> &'static str {
 		match self {
 			Self::Comment => "--tk-comment",
+			Self::DocComment => "--tk-doc",
 			Self::Keyword => "--tk-keyword",
 			Self::Function => "--tk-function",
+			Self::Macro => "--tk-macro",
 			Self::Variable => "--tk-variable",
+			Self::Property => "--tk-property",
 			Self::String => "--tk-string",
+			Self::Escape => "--tk-escape",
 			Self::Number => "--tk-number",
+			Self::Constant => "--tk-constant",
 			Self::Type => "--tk-type",
+			Self::Tag => "--tk-tag",
+			Self::Heading => "--tk-heading",
+			Self::Link => "--tk-link",
 			Self::Operator => "--tk-operator",
 			Self::Punctuation => "--tk-punct",
 			Self::Inserted => "--tk-inserted",
 			Self::Deleted => "--tk-deleted",
 		}
+	}
+
+	/// Whether it marks literal or prose text rather than code (strings,
+	/// their escapes, comments), where brackets don't pair with code's.
+	pub const fn is_text(self) -> bool {
+		matches!(self, Self::String | Self::Escape | Self::Comment | Self::DocComment)
 	}
 }
 

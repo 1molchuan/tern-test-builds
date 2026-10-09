@@ -369,8 +369,8 @@ fn shifted(ch: char, mods: Modifiers) -> Key {
 	}
 }
 
-/// The editing command macOS's standard key bindings map an unconsumed key
-/// to in a single-line field.
+/// The editing command macOS's standard key bindings
+/// (`StandardKeyBinding.dict`) map an unconsumed key to.
 pub const fn edit_command(key: Key, mods: Modifiers) -> Option<EditCommand> {
 	let extend = mods.shift;
 	Some(match key {
@@ -387,8 +387,12 @@ pub const fn edit_command(key: Key, mods: Modifiers) -> Option<EditCommand> {
 		Key::Right => EditCommand::MoveRight { extend },
 		Key::Up => EditCommand::MoveUp { extend },
 		Key::Down => EditCommand::MoveDown { extend },
-		Key::Home | Key::PageUp => EditCommand::MoveDocStart { extend },
-		Key::End | Key::PageDown => EditCommand::MoveDocEnd { extend },
+		Key::Home if extend => EditCommand::MoveDocStart { extend },
+		Key::End if extend => EditCommand::MoveDocEnd { extend },
+		Key::Home => EditCommand::ScrollToStart,
+		Key::End => EditCommand::ScrollToEnd,
+		Key::PageUp => EditCommand::PageUp { extend },
+		Key::PageDown => EditCommand::PageDown { extend },
 		Key::Enter => EditCommand::InsertNewline,
 		Key::Tab => EditCommand::InsertTab,
 		Key::Escape => EditCommand::Cancel,
@@ -431,6 +435,17 @@ mod tests {
 		assert_eq!(redo, Some(EditCommand::Redo));
 		assert_eq!(parse_combo("Hyper+k"), None);
 		assert_eq!(parse_combo("Escape"), Some((Key::Escape, Modifiers::default())));
+	}
+
+	#[test]
+	fn home_end_and_page_keys_follow_the_mac_bindings() {
+		let command = |combo| parse_combo(combo).and_then(|(k, m)| edit_command(k, m));
+		assert_eq!(command("Home"), Some(EditCommand::ScrollToStart));
+		assert_eq!(command("End"), Some(EditCommand::ScrollToEnd));
+		assert_eq!(command("Shift+Home"), Some(EditCommand::MoveDocStart { extend: true }));
+		assert_eq!(command("Shift+End"), Some(EditCommand::MoveDocEnd { extend: true }));
+		assert_eq!(command("PageUp"), Some(EditCommand::PageUp { extend: false }));
+		assert_eq!(command("Shift+PageDown"), Some(EditCommand::PageDown { extend: true }));
 	}
 
 	#[test]

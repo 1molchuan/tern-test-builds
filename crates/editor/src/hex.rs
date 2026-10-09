@@ -897,6 +897,11 @@ impl HexView {
 		f64::from(self.metrics.map_or(17.0, |m| m.h))
 	}
 
+	/// Bytes in a page: the viewport's rows less one of overlap.
+	fn page(&self) -> i64 {
+		((f64::from(self.size[1]) / self.row_h()).floor().max(2.0) as i64 - 1) * ROW as i64
+	}
+
 	/// Total content height (px).
 	fn total(&self) -> f64 {
 		self.rows() as f64 * self.row_h()
@@ -1407,6 +1412,8 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 					},
 					EditCommand::MoveDocStart { extend } => view.move_by(ui, i64::MIN / 2, extend),
 					EditCommand::MoveDocEnd { extend } => view.move_by(ui, i64::MAX / 2, extend),
+					EditCommand::PageUp { extend } => view.move_by(ui, -view.page(), extend),
+					EditCommand::PageDown { extend } => view.move_by(ui, view.page(), extend),
 					EditCommand::SelectAll => {
 						view.sel = (0, view.len());
 						view.layout(ui);
@@ -1432,6 +1439,8 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 					| EditCommand::Paste
 					| EditCommand::Undo
 					| EditCommand::Redo => return app.refused(id),
+					// Home / End on a Mac: unbound here (⌘↑ / ⌘↓ reach the ends).
+					EditCommand::ScrollToStart | EditCommand::ScrollToEnd => {},
 				}
 				false
 			},
@@ -1462,7 +1471,7 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
 		return;
 	};
-	let page = ((f64::from(view.size[1]) / view.row_h()).floor().max(2.0) as i64 - 1) * ROW as i64;
+	let page = view.page();
 	match key {
 		stencil_ui::Key::PageUp => view.move_by(ui, -page, ev.mods.shift),
 		stencil_ui::Key::PageDown => view.move_by(ui, page, ev.mods.shift),

@@ -13,11 +13,13 @@
 //!   caret is not inside a string or comment token and the next character is a
 //!   blank, a closer or the line's end (quotes also not after a word
 //!   character), wrap a non-empty selection, and are typed over when the next
-//!   character is the closer.
+//!   character is the closer. A `)` `]` `}` typed after nothing but blanks on
+//!   its line takes the indentation of its opener's line.
 //! - In overwrite mode ([`overwrite`]) each typed grapheme replaces the one
 //!   after the caret, never a line break; nothing auto-closes.
-//! - ⌫/⌦ delete a grapheme (⌫ inside an empty pair deletes both), ⌥ a word, ⌘⌫
-//!   to the line start (at column 0: the line break before).
+//! - ⌫/⌦ delete a grapheme (⌫ inside an empty pair deletes both; in a line's
+//!   leading spaces, back to the previous indent stop), ⌥ a word, ⌃⌥ a subword,
+//!   ⌘⌫ to the line start (at column 0: the line break before).
 //! - ⏎ keeps the indentation, adds a level after `{ ( [ :` and splits `{|}`
 //!   into three lines; it inserts the file's line ending.
 //! - Tab inserts an indent unit at a caret (to the next multiple for spaces),
@@ -27,13 +29,20 @@
 //!   only that).
 //! - Pasting N lines into N carets puts one line at each; pasted line endings
 //!   become the file's.
+//! - A dragged selection drops as one undo step, moved or copied, selected
+//!   where it landed ([`drop_text`]).
 
 use std::{ops::Range, sync::Arc};
 
 use smallvec::SmallVec;
 use stencil_textbuf::{Bias, ChangeSet, EditKind, Rope, Selection, Selections, Transaction};
 
-use super::cells::{Clusters, advance};
+use super::{
+	BRACKET_SCAN,
+	cells::{Clusters, advance},
+	select,
+};
+use crate::limits;
 
 /// What the operations need besides the text and the selections.
 pub struct Ctx<'a> {
@@ -153,9 +162,11 @@ pub fn insert(cx: &Ctx<'_>, s: &str) -> Outcome {
 	let mut b = ChangeSet::builder(cx.text.len());
 	let mut carets: SmallVec<[Selection; 1]> = SmallVec::new();
 	let mut shift = 0isize;
+	let mut last_end = 0;
 	for sel in cx.sels {
 		let r = sel.range();
 		let at = |pos: usize| (pos as isize + shift) as usize;
+		let prev_end = std::mem::replace(&mut last_end, r.end);
 		match pair {
 			// Wrap a selection in the pair.
 			Some((open, close)) if !sel.is_empty() => {
@@ -177,14 +188,45 @@ pub fn insert(cx: &Ctx<'_>, s: &str) -> Outcome {
 				shift += (open.len_utf8() + close.len_utf8()) as isize - r.len() as isize;
 			},
 			_ => {
-				b.replace(r.clone(), s.to_owned());
-				carets.push(Selection::caret(at(r.start) + s.len()));
-				shift += s.len() as isize - r.len() as isize;
+				// A closer after nothing but blanks takes its opener's indentation.
+				let lone_closer = typed
+					.filter(|_| sel.is_empty())
+					.and_then(|c| closer_indent(cx, r.start, c));
+				let (start, typed_text) = match lone_closer {
+					Some((line, mut indent)) if line >= prev_end => {
+						indent.push_str(s);
+						(line, indent)
+					},
+					_ => (r.start, s.to_owned()),
+				};
+				let len = typed_text.len();
+				b.replace(start..r.end, typed_text);
+				carets.push(Selection::caret(at(start) + len));
+				shift += len as isize - (r.end - start) as isize;
 			},
 		}
 	}
 	let changes = b.finish();
 	cx.tx(changes, Selections::new(carets, cx.primary()), EditKind::Insert)
+}
+
+/// For closer `c` typed at caret `at` after nothing but blanks on its line:
+/// the line's start and the indentation of the line holding the matching
+/// opener. `None` for other chars, inside a string or comment, when no
+/// opener is found within [`BRACKET_SCAN`] bytes, or when the indentation
+/// already matches.
+fn closer_indent(cx: &Ctx<'_>, at: usize, c: char) -> Option<(usize, String)> {
+	if !matches!(c, ')' | ']' | '}') || ((cx.quoted)(at) && at > 0 && (cx.quoted)(at - 1)) {
+		return None;
+	}
+	let blanks = indentation(cx.text, at);
+	if blanks.end != at {
+		return None;
+	}
+	let open = select::partner(c)?;
+	let o = select::open_before(cx.text, blanks.start, open, c, cx.quoted, BRACKET_SCAN)?;
+	let indent = cx.text.text(indentation(cx.text, o)).into_owned();
+	(cx.text.text(blanks.clone()) != indent.as_str()).then_some((blanks.start, indent))
 }
 
 /// Whether typing `open` at caret `at` should insert the pair.
@@ -255,6 +297,8 @@ pub enum Reach {
 	Grapheme,
 	/// A word.
 	Word,
+	/// A subword (⌃⌥⌫ / ⌃⌥⌦: camelCase humps, `snake_case` parts).
+	Subword,
 	/// To the line's start (⌘⌫).
 	LineStart,
 	/// To the line's end (⌃K).
@@ -277,7 +321,14 @@ pub fn delete(
 	for sel in cx.sels {
 		let mut r = sel.range();
 		if sel.is_empty() {
-			let to = step(sel.head, forward, reach);
+			let to = if !forward
+				&& reach == Reach::Grapheme
+				&& let Some(stop) = indent_stop(cx, sel.head)
+			{
+				stop
+			} else {
+				step(sel.head, forward, reach)
+			};
 			r = if forward {
 				sel.head..to.max(sel.head)
 			} else {
@@ -302,6 +353,33 @@ pub fn delete(
 		shift -= r.len() as isize;
 	}
 	cx.tx(b.finish(), Selections::new(carets, cx.primary()), EditKind::Delete)
+}
+
+/// Where ⌫ at caret `at` in a line's leading spaces reaches: the previous
+/// multiple of the indent width, never past a tab. `None` past the leading
+/// blanks, at column 0 or after a tab (one grapheme goes).
+fn indent_stop(cx: &Ctx<'_>, at: usize) -> Option<usize> {
+	let blanks = indentation(cx.text, at);
+	if blanks.end != at || at == blanks.start || cx.char_before(at) != Some(' ') {
+		return None;
+	}
+	let tab = cx.tab.max(1) as usize;
+	let width = if cx.unit.starts_with('\t') {
+		tab
+	} else {
+		cx.unit.len().max(1)
+	};
+	let mut col = stencil_textbuf::segment::columns(&cx.text.text(blanks), 0, tab);
+	let target = (col - 1) / width * width;
+	let mut stop = at;
+	for c in cx.text.chars_before(at) {
+		if c != ' ' || col <= target {
+			break;
+		}
+		stop -= 1;
+		col -= 1;
+	}
+	Some(stop)
 }
 
 /// The indentation (leading blanks) of the line holding `at`, up to `at`.
@@ -723,6 +801,14 @@ pub fn copied(text: &Rope, sels: &Selections) -> String {
 	out
 }
 
+/// The text the selections offer as the primary selection (what a middle
+/// click pastes): the non-empty selections as ⌘C copies them; `None` with
+/// only carets or past [`limits::PRIMARY_BYTES`] selected.
+pub fn primary(text: &Rope, sels: &Selections) -> Option<String> {
+	let bytes: usize = sels.iter().map(|s| s.range().len()).sum();
+	(bytes > 0 && bytes <= limits::PRIMARY_BYTES).then(|| copied(text, sels))
+}
+
 /// ⌘X: deletes the selections; with only carets, their whole lines.
 pub fn cut(cx: &Ctx<'_>) -> Outcome {
 	if cx.sels.iter().any(|s| !s.is_empty()) {
@@ -828,6 +914,35 @@ pub fn replace_all(cx: &Ctx<'_>, changes: ChangeSet) -> Outcome {
 	let mut after = cx.sels.clone();
 	after.map(&changes);
 	cx.tx(changes, after, EditKind::Replace)
+}
+
+/// Drops the primary selection's text at byte `to`: moved, or copied with
+/// `copy`, as one undo step.
+///
+/// The dropped text is selected after and the other selections go; a drop
+/// on the selection itself (its ends included) does nothing.
+pub fn drop_text(cx: &Ctx<'_>, to: usize, copy: bool) -> Outcome {
+	let from = cx.sels.primary().range();
+	if from.is_empty() || (from.start..=from.end).contains(&to) {
+		return Outcome::None;
+	}
+	let s = cx.text.text(from.clone()).into_owned();
+	let n = s.len();
+	let mut b = ChangeSet::builder(cx.text.len());
+	let at = if to < from.start {
+		b.insert(to, s);
+		if !copy {
+			b.delete(from);
+		}
+		to
+	} else {
+		if !copy {
+			b.delete(from);
+		}
+		b.insert(to, s);
+		if copy { to } else { to - n }
+	};
+	cx.tx(b.finish(), Selections::single(Selection::new(at, at + n)), EditKind::Paste)
 }
 
 #[cfg(test)]
@@ -984,6 +1099,82 @@ mod tests {
 	}
 
 	#[test]
+	fn backspace_in_leading_spaces_goes_to_the_previous_indent_stop() {
+		let bs = |m: &str| {
+			let (text, _) = parse(m);
+			run(m, |cx| delete(cx, false, Reach::Grapheme, &grapheme(&text)))
+		};
+		assert_eq!(bs("        |x"), "    |x");
+		assert_eq!(bs("      |x"), "    |x");
+		assert_eq!(bs("    |x"), "|x");
+		assert_eq!(bs(" |x"), "|x");
+		assert_eq!(bs("|x"), "|x");
+		// Spaces after a tab stop at it; a tab goes alone.
+		assert_eq!(bs("\t  |x"), "\t|x");
+		assert_eq!(bs("  \t|x"), "  |x");
+		// Past the leading blanks: one grapheme.
+		assert_eq!(bs("    ab  |"), "    ab |");
+		assert_eq!(bs("    a|  b"), "    |  b");
+		// Every caret.
+		assert_eq!(bs("        |a\n      |b"), "    |a\n    |b");
+	}
+
+	#[test]
+	fn closer_on_a_blank_line_takes_its_openers_indentation() {
+		let close = |m: &str, c: &str| run(m, |cx| insert(cx, c));
+		assert_eq!(close("fn f() {\n    x\n    |", "}"), "fn f() {\n    x\n}|");
+		assert_eq!(close("{\n    (\n        a\n        |", ")"), "{\n    (\n        a\n    )|");
+		assert_eq!(close("    {\n|", "}"), "    {\n    }|", "column 0 indents");
+		assert_eq!(close("{\n  {}\n  |", "}"), "{\n  {}\n}|", "inner pairs are skipped");
+		// One undo step, every caret.
+		assert_eq!(close("{\n    |\n    |", "}"), "{\n}|\n}|");
+		// Text before the caret, no opener, another kind: typed as is.
+		assert_eq!(close("{\n    x|", "}"), "{\n    x}|");
+		assert_eq!(close("    |", "}"), "    }|");
+		assert_eq!(close("{\n    |", ")"), "{\n    )|");
+		// Typing over an auto-closed closer still moves past it.
+		assert_eq!(close("{\n    |}", "}"), "{\n    }|");
+		let (text, sels) = parse("{\n    |");
+		let quoted = |_: usize| true;
+		let cx = Ctx {
+			text:     &text,
+			sels:     &sels,
+			unit:     "    ",
+			tab:      4,
+			eol:      "\n",
+			line_cmt: None,
+			block:    None,
+			quoted:   &quoted,
+			now:      0.0,
+		};
+		let Outcome::Edit(tx) = insert(&cx, "}") else {
+			panic!("an edit");
+		};
+		let mut t = text.clone();
+		tx.changes.apply(&mut t);
+		assert_eq!(show(&t, &tx.after), "{\n    }|", "inside a string or comment: as typed");
+	}
+
+	#[test]
+	fn subword_deletes_reach_the_hump() {
+		let sub = |m: &str, forward: bool| {
+			let (text, _) = parse(m);
+			run(m, |cx| {
+				delete(cx, forward, Reach::Subword, &|at, fwd, _| {
+					if fwd {
+						stencil_textbuf::segment::subword_right(&text, at)
+					} else {
+						stencil_textbuf::segment::subword_left(&text, at)
+					}
+				})
+			})
+		};
+		assert_eq!(sub("parseHttp|Server", false), "parse|Server");
+		assert_eq!(sub("parse|HttpServer", true), "parse|Server");
+		assert_eq!(sub("snake_case|", false), "snake_|");
+	}
+
+	#[test]
 	fn enter_keeps_indentation_and_splits_braces() {
 		assert_eq!(run("    let x|", newline), "    let x\n    |");
 		assert_eq!(run("fn f() {|}", newline), "fn f() {\n    |\n}");
@@ -1033,5 +1224,34 @@ mod tests {
 		assert_eq!(copied(&text, &sels), "a\nc\n");
 		assert_eq!(run("a\nb|\nc", cut), "a\n|c");
 		assert_eq!(run("a\nb|", cut), "a|");
+	}
+
+	#[test]
+	fn primary_selection_skips_carets_and_huge_selections() {
+		let (text, sels) = parse("[ab]|c [d]");
+		assert_eq!(primary(&text, &sels).as_deref(), Some("ab\nd"));
+		let (text, sels) = parse("a|\nb|");
+		assert_eq!(primary(&text, &sels), None, "carets offer nothing");
+		let mut b = Builder::new();
+		b.push(&"x".repeat(limits::PRIMARY_BYTES + 1));
+		let huge = b.finish();
+		let all = Selections::single(Selection::new(0, huge.len()));
+		assert_eq!(primary(&huge, &all), None);
+		let cap = Selections::single(Selection::new(1, huge.len()));
+		assert_eq!(primary(&huge, &cap).map(|s| s.len()), Some(limits::PRIMARY_BYTES));
+	}
+
+	#[test]
+	fn dropped_text_moves_or_copies_as_one_edit() {
+		assert_eq!(run("[ab]cd", |cx| drop_text(cx, 4, false)), "cd[ab]");
+		assert_eq!(run("ab[cd]", |cx| drop_text(cx, 0, false)), "[cd]ab");
+		assert_eq!(run("[ab]cd", |cx| drop_text(cx, 3, true)), "abc[ab]d");
+		assert_eq!(run("ab[cd]", |cx| drop_text(cx, 1, true)), "a[cd]bcd");
+		// On the selection, its ends included: nothing.
+		for to in 1..=3 {
+			assert_eq!(run("a[bc]d", |cx| drop_text(cx, to, false)), "a[bc]d");
+		}
+		// The primary selection moves; the others go.
+		assert_eq!(run("[ab] x[y]", |cx| drop_text(cx, 3, false)), " [ab]xy");
 	}
 }

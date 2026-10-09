@@ -1085,9 +1085,35 @@ mark.sf-mark {
 }
 
 /* program palette (palette.rs, .sf-pal on the regions): syntax* tokens color
-   highlighted code and markdown fences, md* tokens the prose */
+   highlighted code and markdown fences, md* tokens the prose; categories an
+   omp theme has no token for take the nearest one it has (tags as keywords,
+   properties as variables, escapes as operators) */
 .sf-pal .tk-comment {
 	color: var(--sf-p-syntaxComment, inherit);
+}
+.sf-pal .tk-doc {
+	color: var(--sf-p-syntaxComment, inherit);
+}
+.sf-pal .tk-macro {
+	color: var(--sf-p-syntaxFunction, inherit);
+}
+.sf-pal .tk-property {
+	color: var(--sf-p-syntaxVariable, inherit);
+}
+.sf-pal .tk-escape {
+	color: var(--sf-p-syntaxOperator, inherit);
+}
+.sf-pal .tk-constant {
+	color: var(--sf-p-syntaxNumber, inherit);
+}
+.sf-pal .tk-tag {
+	color: var(--sf-p-syntaxKeyword, inherit);
+}
+.sf-pal .tk-heading {
+	color: var(--sf-p-mdHeading, inherit);
+}
+.sf-pal .tk-link {
+	color: var(--sf-p-mdLink, inherit);
 }
 .sf-pal .tk-keyword {
 	color: var(--sf-p-syntaxKeyword, inherit);

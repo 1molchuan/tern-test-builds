@@ -57,6 +57,10 @@
 //! horizontal travel keeps its pixel distance. Precise trackpad deltas are
 //! direct. Caret reveals, restored anchors and scrollbar drags cancel glides.
 //!
+//! **Folding.** A block view folds code (`fold.rs`): the display map keeps
+//! the folds and hides their lines, the gutter's fold lane shows chevrons,
+//! a folded line ends in a `⋯` chip, and carets never rest inside a fold.
+//!
 //! **Motion and `PiP`.** While an ancestor has `.pip-moving` the view defers
 //! wrap re-measurement and pauses highlighting (results queue); under
 //! `.pip-glance` it hides the gutter. A wrap width change applies only once
@@ -68,6 +72,8 @@ pub mod cells;
 mod diag;
 mod display;
 pub mod edit;
+mod expand;
+mod fold;
 pub mod git;
 mod input;
 pub(crate) mod paint;
@@ -88,7 +94,7 @@ use stencil_textbuf::{
 	encoding::{Eol, Indent},
 };
 use stencil_ui::{
-	EditContext, NodeId, TimerId, Ui, WheelScroll,
+	EditContext, Modifiers, NodeId, PointerButton, TimerId, Ui, WheelScroll,
 	css::{Length, Property as P, Value},
 	gfx, ui,
 };
@@ -125,6 +131,10 @@ const BAR_HOLD_MS: f64 = 900.0;
 /// How long after the last scroll the accessibility text window refreshes
 /// (ms).
 const A11Y_MS: f64 = 150.0;
+/// Quiet time after the last selection change before it becomes the
+/// primary selection (ms): longer than key repeat, so held ⇧-arrows and
+/// drags copy once, when they stop.
+const PRIMARY_MS: f64 = 100.0;
 /// Rows a wheel notch scrolls.
 const NOTCH_ROWS: f64 = 3.0;
 /// Pixels of wheel travel one notch reports.
@@ -208,29 +218,38 @@ enum HighlightSource {
 struct Drag {
 	/// What it selects by.
 	mode:   DragMode,
-	/// The selection at the press (word or line for those modes).
+	/// The span the drag extends from: the word or line at the press (or
+	/// the one a ⇧-click extends), a caret for characters.
 	origin: Selection,
-	/// The other selections kept (⌥-click adds).
-	keep:   Selections,
-	/// Whether `keep` applies (the press added a caret).
-	adding: bool,
 	/// The pointer (viewport px).
 	at:     (f32, f32),
 	/// The auto-scroll timer while held past an edge.
 	timer:  Option<TimerId>,
+	/// Where the press was (viewport px).
+	from:   (f32, f32),
+	/// The pointer went farther than the slop from `from` (a drag, not a
+	/// click).
+	far:    bool,
+	/// The press's modifiers.
+	mods:   Modifiers,
+	/// The pressed button (a middle click pastes the primary selection).
+	button: PointerButton,
 }
 
 /// What a drag selects by.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum DragMode {
-	/// Characters.
-	Char,
-	/// Words (double-click drag).
-	Word,
-	/// Lines (triple-click drag).
-	Line,
-	/// A column box from (visual row, display column) (⌥-drag).
+	/// Characters, words, lines or everything (by the click count).
+	Pick(select::Unit),
+	/// A column box from (visual row, display column) (⌥-drag, ⇧⌥-drag
+	/// from the selection, the middle button).
 	Box(u64, f64),
+	/// A press inside the primary selection, not yet past the slop: a
+	/// release places a caret, a drag moves the text.
+	Hold,
+	/// The primary selection's text being dragged: where it drops (`None`:
+	/// off the text).
+	Move(Option<usize>),
 }
 
 /// Background wrap measurement: row counts for unmeasured lines.
@@ -402,6 +421,8 @@ pub struct CodeView {
 	numbers:         bool,
 	/// The block is a `PiP` glance (no gutter).
 	glance:          bool,
+	/// The pointer is over the gutter (foldable lines show chevrons).
+	gutter_hover:    bool,
 	/// A `PiP` morph is running (deferred work).
 	moving:          bool,
 	/// Focused in a focused window.
@@ -425,9 +446,21 @@ pub struct CodeView {
 	travel_head:     Option<usize>,
 	/// A mouse selection in progress.
 	drag:            Option<Drag>,
+	/// How the last pointer selection picked (word, line, all), the span it
+	/// started from and the selections it left: ⇧-click extends by it while
+	/// they stand.
+	pick:            Option<(select::Unit, Selection, Selections)>,
+	/// The link or path under the pointer with ⌘ (PC: Ctrl) held: its text
+	/// (underlined, the pointing hand).
+	link:            Option<Range<usize>>,
+	/// The pointer over the view (viewport px), for modifier changes while
+	/// it rests.
+	pointer:         Option<(f32, f32)>,
 	/// The selections the last ⌘D / ⌥⌘D left, and whether its run started
 	/// by expanding a caret to a word (whole-word matching).
 	word_find:       Option<(Selections, bool)>,
+	/// What expand selection replaced, for shrink.
+	expansion:       expand::History,
 	/// The find bar.
 	pub(crate) find: FindBar,
 	/// Rubber-band overscroll (`over` px).
@@ -458,6 +491,10 @@ pub struct CodeView {
 	long_rows:       Vec<LongRowsRun>,
 	/// When the accessibility window is due (0: not due).
 	a11y_due:        f64,
+	/// The selections last seen by the primary selection's settle timer.
+	primary_seen:    Selections,
+	/// When the selections become the primary selection (0: not due).
+	primary_due:     f64,
 	/// An inline view's own highlighter.
 	tracker:         Option<Tracker>,
 	/// An inline view's grammar.
@@ -560,6 +597,7 @@ impl CodeView {
 			wrap: WrapMode::Never,
 			numbers: layout == Layout::Block,
 			glance: false,
+			gutter_hover: false,
 			moving: false,
 			focused: false,
 			window: true,
@@ -569,7 +607,11 @@ impl CodeView {
 			travel_row: 0,
 			travel_head: None,
 			drag: None,
+			pick: None,
+			link: None,
+			pointer: None,
 			word_find: None,
+			expansion: expand::History::default(),
 			find,
 			band: stencil_kit::scroll::Band::default(),
 			settle: None,
@@ -585,6 +627,8 @@ impl CodeView {
 			measured_at: 0,
 			long_rows: Vec::new(),
 			a11y_due: 0.0,
+			primary_seen: Selections::caret(0),
+			primary_due: 0.0,
 			tracker: None,
 			grammar: None,
 			stale: true,
@@ -1531,6 +1575,7 @@ impl CodeView {
 		// Hunks below an edit follow it until the next diff lands, and so do
 		// their phantom rows.
 		self.git.follow(doc);
+		self.map.drop_blank_folds(&doc.text);
 		self.sync_phantoms(false);
 		self.seen = Some(doc.version);
 	}
@@ -1685,6 +1730,7 @@ impl CodeView {
 		} else if self.a11y_due > now {
 			ui.wake_at(self.a11y_due);
 		}
+		self.settle_primary(ui, doc, now);
 		let faded = self.find.tick(ui, now);
 		if self.find.pull() || faded {
 			self.sync_ticks(ui, doc);
@@ -1695,6 +1741,29 @@ impl CodeView {
 		self.report_caret(ui);
 		work::drive(ui);
 		false
+	}
+
+	/// Makes a focused view's selected text the primary selection
+	/// ([`edit::primary`]) once its selections settle, [`PRIMARY_MS`] after
+	/// their last change from any path (keys, pointer, find, edits): a held
+	/// ⇧-arrow over a huge selection copies nothing until it stops, then at
+	/// most [`limits::PRIMARY_BYTES`]. Carets leave the primary selection
+	/// as it was.
+	fn settle_primary<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, now: f64) {
+		if self.sels != self.primary_seen {
+			self.primary_seen.clone_from(&self.sels);
+			self.primary_due = now + PRIMARY_MS;
+		}
+		if self.primary_due > now {
+			ui.wake_at(self.primary_due);
+		} else if self.primary_due > 0.0 {
+			self.primary_due = 0.0;
+			if self.focused(ui)
+				&& let Some(text) = edit::primary(&doc.text, &self.sels)
+			{
+				ui.input.primary = Some(text);
+			}
+		}
 	}
 
 	/// The highlighter of the text shown and the line its line 0 is.
@@ -2023,6 +2092,7 @@ impl CodeView {
 			};
 		}
 		self.guides(doc);
+		self.fold_marks(doc);
 		let span = {
 			let frame = self.frame.borrow();
 			let first = frame
@@ -2404,8 +2474,8 @@ impl CodeView {
 		Some(col - row.col0 + row.x0)
 	}
 
-	/// Selections, carets, current lines, find marks and bracket boxes for
-	/// the rows.
+	/// Selections, carets, current lines, find marks, bracket boxes, the
+	/// ⌘-hovered link and the drop caret for the rows.
 	fn marks(&self, doc: &Document) {
 		let text = &doc.text;
 		let tab = self.map.tab();
@@ -2417,11 +2487,17 @@ impl CodeView {
 		let any_selected = self.sels.iter().any(|s| !s.is_empty());
 		let hunks = self.git.hunks();
 		let inline = self.inline_shown();
-		let Frame { rows, carets, current, lines, brackets, .. } = &mut *frame;
+		let drop_at = match self.drag.as_ref().map(|d| d.mode) {
+			Some(DragMode::Move(at)) => at,
+			_ => None,
+		};
+		let Frame { rows, carets, current, lines, brackets, link, drop, .. } = &mut *frame;
 		carets.clear();
 		current.clear();
 		lines.clear();
 		brackets.clear();
+		link.clear();
+		*drop = None;
 		let primary = self.sels.primary_index();
 		// Word marks (byte ranges of a line) as display columns of a row.
 		let word_cols = |row: &mut Row, line_start: usize, marks: Option<&git::Marks>| {
@@ -2526,6 +2602,24 @@ impl CodeView {
 					}
 				}
 			}
+			if let Some(r) = &self.link
+				&& r.start < row_end
+				&& r.end > row_start
+			{
+				let a =
+					Self::col_in_row(row, line_start, r.start.max(row_start), tab).unwrap_or(row.x0);
+				let b = Self::col_in_row(row, line_start, r.end.min(row_end), tab).unwrap_or(a);
+				if a < b {
+					link.push((vis_row, a, b));
+				}
+			}
+			if let Some(at) = drop_at
+				&& at >= row_start
+				&& (at < row_end || (at == row_end && at_end))
+				&& let Some(col) = Self::col_in_row(row, line_start, at, tab)
+			{
+				*drop = Some(Caret { row: vis_row, col });
+			}
 			// Continuation rows of a current line are current too.
 			if focused && !any_selected && current.contains(&row.line) && !lines.contains(&vis_row) {
 				lines.push(vis_row);
@@ -2597,10 +2691,73 @@ impl CodeView {
 		let line = doc.text.byte_to_line(at);
 		let local = (at - doc.text.line_to_byte(line)) as u32;
 		self.spans(doc, line).is_some_and(|(spans, _)| {
-			spans.iter().any(|(t, r)| {
-				matches!(t, Token::String | Token::Comment) && r.start <= local && local < r.end
-			})
+			spans
+				.iter()
+				.any(|(t, r)| Token::is_text(*t) && r.start <= local && local < r.end)
 		})
+	}
+
+	/// The string literal holding caret `at`, with its quotes and its
+	/// contents: from the highlighting shown, else by scanning the line's
+	/// quotes; within [`BRACKET_SCAN`] bytes of the line's start and of `at`.
+	fn string_at(&self, doc: &Document, at: usize) -> Option<(Range<usize>, Range<usize>)> {
+		let text = &doc.text;
+		let line = text.byte_to_line(at);
+		let start = text.line_to_byte(line);
+		if at - start > BRACKET_SCAN {
+			return None;
+		}
+		let end = text.line_range(line).end.min(at + BRACKET_SCAN);
+		let s = text.text(start..text.floor_char(end));
+		let (full, contents) = match self.spans(doc, line) {
+			Some((runs, _)) => expand::literal_in_runs(runs, &s, at - start),
+			None => expand::quoted_on_line(&s, at - start),
+		}?;
+		let doc_range = |r: Range<usize>| start + r.start..start + r.end;
+		Some((doc_range(full), doc_range(contents)))
+	}
+
+	/// The bytes the view shows: the document, or an inline view's lines.
+	pub(crate) fn whole(&self, doc: &Document) -> Range<usize> {
+		if self.layout == Layout::Inline {
+			let lines = self.map.lines();
+			doc.text.line_to_byte(lines.start)..doc.text.line_range(lines.end - 1).end
+		} else {
+			0..doc.text.len()
+		}
+	}
+
+	/// Expand selection (`shrink` false: every selection grows to the next
+	/// larger enclosing range, [`expand`]) or shrink selection (back to the
+	/// selections the last expand replaced).
+	pub(crate) fn expand_selection<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		shrink: bool,
+	) {
+		let sels = if shrink {
+			let Some(sels) = self.expansion.shrink(&self.sels, doc.version) else {
+				return;
+			};
+			sels
+		} else {
+			let grown = {
+				let quoted = |at: usize| self.quoted(doc, at);
+				let string = |at: usize| self.string_at(doc, at);
+				let scope = expand::Scope {
+					text:   &doc.text,
+					quoted: &quoted,
+					string: &string,
+					doc:    self.whole(doc),
+					limit:  BRACKET_SCAN,
+				};
+				expand::expand(&scope, &self.sels)
+			};
+			self.expansion.expanded(&self.sels, &grown, doc.version);
+			grown
+		};
+		self.set_selections(ui, doc, sels);
 	}
 
 	/// Sizes the scrollbar's thumb and match ticks.
@@ -2801,16 +2958,23 @@ impl CodeView {
 		let clamp = |at: usize| at.clamp(start, end) - start;
 		let m = self.metrics;
 		let line_rects = m.map_or_else(Vec::new, |m| {
-			frame
-				.rows
-				.iter()
-				.enumerate()
-				.filter(|(_, r)| r.sub == 0 && r.line != usize::MAX)
-				.map(|(i, _)| {
-					let y = (i as f64).mul_add(f64::from(m.h), frame.top) as f32;
-					gfx::Rect::new(frame.gutter as f32 * m.w, y, self.size[0], m.h)
-				})
-				.collect()
+			let x = frame.gutter as f32 * m.w;
+			let mut rects: Vec<gfx::Rect> = Vec::new();
+			let mut next = first;
+			for (i, r) in frame.rows.iter().enumerate() {
+				if r.sub != 0 || r.line == usize::MAX || r.ghost.is_some() || r.line < next {
+					continue;
+				}
+				let y = (i as f64).mul_add(f64::from(m.h), frame.top) as f32;
+				// Lines a fold hides: zero-height lines under their header.
+				let under = rects.last().map_or(y, |above| above.y + above.h);
+				for _ in next..r.line {
+					rects.push(gfx::Rect::new(x, under, self.size[0], 0.0));
+				}
+				rects.push(gfx::Rect::new(x, y, self.size[0], m.h));
+				next = r.line + 1;
+			}
+			rects
 		});
 		ui.set_edit_text(self.root, stencil_ui::AccessibleText {
 			text: window,
@@ -2828,6 +2992,11 @@ impl CodeView {
 	/// every caller reveals the primary caret.
 	pub fn reveal<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, at: usize, center: bool) {
 		self.clear_wheel();
+		// A caret revealed inside a fold unfolds it (find, go to line, git
+		// changes).
+		if self.unfold_hiding(doc.text.byte_to_line(at.min(doc.text.len()))) {
+			self.sync_ticks(ui, doc);
+		}
 		let Some(m) = self.metrics else {
 			self.reveal_due = Some(center);
 			return;
@@ -2928,6 +3097,7 @@ impl CodeView {
 		col: Option<u32>,
 	) {
 		let line = line.clamp(1, doc.text.len_lines()) - 1;
+		self.unfold_hiding(line);
 		let row = self.map.row_of(line);
 		let at = if let Some(c) = col {
 			self.map.hit(&doc.text, row, f64::from(c.saturating_sub(1)))

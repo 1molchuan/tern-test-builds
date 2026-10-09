@@ -547,6 +547,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("alt+cmd+k", "new_board_block"),
 	("alt+cmd+e", "new_canvas_block"),
 	("pc:ctrl+f2", "editor.select_all_occurrences"),
+	// Subword keys on PCs (the editor's ⌃⌥ lands on the Windows key
+	// there); Ctrl+Alt+Shift+←→ stay focus moves.
+	("pc:ctrl+alt+left", "editor.subword_left"),
+	("pc:ctrl+alt+right", "editor.subword_right"),
+	("pc:ctrl+alt+backspace", "editor.delete_subword_backward"),
 	("cmd+l", "focus_address"),
 	("pc:ctrl+shift+enter", "split_right"),
 	("cmd+d", "editor.add_next_occurrence"),
@@ -580,9 +585,13 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("apple:ctrl+cmd+right", "resize_split:right"),
 	("apple:ctrl+cmd+up", "resize_split:up"),
 	("apple:ctrl+cmd+down", "resize_split:down"),
-	// Code views keep the editor's line duplication on ⌥⇧↑↓.
+	// Code views keep the editor's line duplication on ⌥⇧↑↓, and take
+	// Alt+Shift+←→ for expand / shrink selection (the editor's ⌃⇧←→ land
+	// on the Windows key there).
 	("pc:alt+shift+up", "editor.duplicate_lines_up"),
 	("pc:alt+shift+down", "editor.duplicate_lines_down"),
+	("pc:alt+shift+left", "editor.shrink_selection"),
+	("pc:alt+shift+right", "editor.expand_selection"),
 	("pc:alt+shift+left", "resize_split:left"),
 	("pc:alt+shift+right", "resize_split:right"),
 	("pc:alt+shift+up", "resize_split:up"),
@@ -1861,9 +1870,11 @@ mod tests {
 		// ⌘V and ⌘C stay with the text input and the grid.
 		assert_eq!(cmd(Key::Char('v')), None);
 		assert_eq!(cmd(Key::Char('c')), None);
-		// ⌃⇧ chords are the program's on a Mac.
+		// ⌃⇧ chords are the program's on a Mac: at most a view's own chord
+		// (⌃⇧→ expands a code view's selection) takes one.
 		for key in [Key::Char('T'), Key::Char('V'), Key::Char('P'), Key::Enter, Key::Right] {
-			assert_eq!(first(key.clone(), true, true, false, false), None, "{key:?}");
+			let action = first(key.clone(), true, true, false, false);
+			assert!(action.as_ref().is_none_or(in_view), "{key:?}: {action:?}");
 		}
 		assert_eq!(first(Key::Home, false, false, false, true), run(Command::ScrollTop));
 	}

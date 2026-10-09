@@ -139,10 +139,14 @@ const fn apple_binding(key: Key, held: Held) -> Option<Binding> {
 		Key::Down if held.meta => MoveDocEnd { extend },
 		Key::Down if held.alt => MoveLineEnd { extend },
 		Key::Down => MoveDown { extend },
-		// Unshifted Home/End/Page keys scroll; the field has nothing to scroll.
+		// Unshifted Home/End scroll (`scrollToBeginningOfDocument:`); ⇧
+		// extends to the document's ends.
 		Key::Home if extend => MoveDocStart { extend },
 		Key::End if extend => MoveDocEnd { extend },
-		Key::Home | Key::End | Key::PageUp | Key::PageDown => return Some(Binding::Text(None)),
+		Key::Home => ScrollToStart,
+		Key::End => ScrollToEnd,
+		Key::PageUp => PageUp { extend },
+		Key::PageDown => PageDown { extend },
 		Key::Enter => InsertNewline,
 		Key::Tab if extend => return Some(Binding::Text(None)),
 		Key::Tab => InsertTab,
@@ -198,7 +202,9 @@ const fn pc_binding(key: Key, held: Held) -> Option<Binding> {
 		Key::Home => MoveLineStart { extend },
 		Key::End if held.ctrl => MoveDocEnd { extend },
 		Key::End => MoveLineEnd { extend },
-		Key::PageUp | Key::PageDown => return Some(Binding::Text(None)),
+		Key::PageUp | Key::PageDown if held.ctrl => return Some(Binding::Text(None)),
+		Key::PageUp => PageUp { extend },
+		Key::PageDown => PageDown { extend },
 		Key::Enter => InsertNewline,
 		Key::Tab if extend || held.ctrl => return None,
 		Key::Tab => InsertTab,
@@ -357,6 +363,10 @@ mod tests {
 			binding(Key::Home, CTRL, Keymap::Pc, TextInput::On),
 			Some(Binding::Text(Some(EditCommand::MoveDocStart { extend: false })))
 		);
+		assert_eq!(
+			binding(Key::PageDown, Held { shift: true, ..PLAIN }, Keymap::Pc, TextInput::On),
+			Some(Binding::Text(Some(EditCommand::PageDown { extend: true })))
+		);
 		// Ctrl+Tab and Shift+Tab leave the field to the host.
 		assert_eq!(binding(Key::Tab, CTRL, Keymap::Pc, TextInput::On), None);
 		// Typing passes through.
@@ -372,6 +382,26 @@ mod tests {
 		assert_eq!(
 			binding(Key::Char('q'), CTRL, Keymap::Apple, TextInput::On),
 			Some(Binding::Text(None))
+		);
+	}
+
+	#[test]
+	fn apple_home_and_end_scroll_unless_shifted_and_page_keys_page() {
+		let shift = Held { shift: true, ..PLAIN };
+		let apple = |key, held| binding(key, held, Keymap::Apple, TextInput::On);
+		assert_eq!(apple(Key::Home, PLAIN), Some(Binding::Text(Some(EditCommand::ScrollToStart))));
+		assert_eq!(apple(Key::End, PLAIN), Some(Binding::Text(Some(EditCommand::ScrollToEnd))));
+		assert_eq!(
+			apple(Key::End, shift),
+			Some(Binding::Text(Some(EditCommand::MoveDocEnd { extend: true })))
+		);
+		assert_eq!(
+			apple(Key::PageUp, PLAIN),
+			Some(Binding::Text(Some(EditCommand::PageUp { extend: false })))
+		);
+		assert_eq!(
+			apple(Key::PageDown, shift),
+			Some(Binding::Text(Some(EditCommand::PageDown { extend: true })))
 		);
 	}
 

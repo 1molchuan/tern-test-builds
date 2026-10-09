@@ -99,6 +99,12 @@ impl Host {
 		self.shared.set_cursor(cursor);
 	}
 
+	/// Hides the pointer over the canvas while the user types, until the
+	/// mouse moves.
+	pub fn hide_pointer(&mut self) {
+		self.shared.hide_pointer();
+	}
+
 	/// No-op: the page cannot move the browser window.
 	pub const fn begin_window_drag(&mut self) {}
 

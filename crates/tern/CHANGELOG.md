@@ -15,7 +15,14 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Added
 
 - **Program status (OSC 7501)**: programs that report what they're doing — omp, and any other tool that speaks the protocol, locally or over SSH — show it on their pane's icon, and the inbox and banners say when one waits on you (with its question), finished or failed
+- **Code folding**: fold blocks in the file editor from the arrows beside the line numbers or with ⌥⌘[ and ⌥⌘] (Ctrl+Alt+[ and ] on PCs); Fold all and Unfold all are in the palette
 - Plugin CSS: `content-visibility: auto` with `contain-intrinsic-size` lays out only the parts of a long view near what shows, and scroll containers keep what you read in place when content above it changes size (`overflow-anchor: none` opts out)
+- File editor: drag selected text to move it; hold ⌥ (Ctrl on PCs) as you drop to copy it instead
+- File editor: ⌃⇧→ grows the selection to the enclosing word, string, brackets and lines, and ⌃⇧← shrinks it back (Alt+Shift+→ and ← on PCs)
+- File editor: ⌃⌥← and ⌃⌥→ step through the parts of camelCase and snake_case names (Ctrl+Alt on PCs); add ⇧ to select, ⌃⌥⌫ deletes one
+- File editor: ⇧⌥-click or drag selects a column from the current selection, and dragging with the middle mouse button selects a column
+- Linux: text selected in the file editor becomes the primary selection, and a middle click in the file editor pastes it
+- Syntax highlighting gives constants, macros and attributes, fields and keys, escapes in strings, tags, doc comments and Markdown headings and links colors of their own
 
 ### Changed
 
@@ -26,6 +33,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Tab color labels sit at the end of the tab instead of before the title
 - Dragging the divider between panes keeps up with the pointer instead of stuttering, most of all beside long omp transcripts
 - Output in one pane no longer redraws the whole window, so streaming omp replies and busy splits use less power
+- File editor: the pointer hides while you type (on Windows when the system's option to hide it while typing is on)
+- File editor: ⌫ in leading spaces removes a whole indent, and a closing bracket typed on an empty line lines up with the line that opened it
+- File editor: ⇧-click after a double- or triple-click extends by words or lines, four clicks select everything, and dragging past the left or right edge scrolls sideways
+- File editor: holding ⌘ (Ctrl on PCs) underlines the link or path under the pointer, and the pointer is an arrow over the line numbers
 
 ### Fixed
 
@@ -38,6 +49,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - F1 reaches programs in the terminal and plugin blocks instead of doing nothing
 - Notification banners no longer repeat an agent session's icon (such as ⏳) at the start of their title
 - Native prompt: powerlevel10k's separators and prompt ends (round, slanted, vertical, blurred or any other glyph) look as configured instead of turning into arrows
+- File editor: Page Up and Page Down move the caret a page instead of doing nothing, and on macOS Home and End go to the start and end of the line
 
 ## 0.6.3
 

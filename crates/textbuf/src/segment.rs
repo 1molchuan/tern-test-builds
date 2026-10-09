@@ -15,6 +15,9 @@
 //!   combining marks and in-word apostrophes (`don't`); whitespace and
 //!   punctuation are skipped by word motion and form their own runs for
 //!   double-click.
+//! - Subwords split a word at camelCase humps, before an acronym's last capital
+//!   (`HTTP|Server`), between digits and letters and at `_`; subword motion
+//!   skips the separators between, as word motion does.
 //! - Lines break at `\n`, `\r\n` and a lone `\r` (see [`crate::lines`]).
 //! - Widths are terminal-style cells (xutf): CJK and emoji 2, combining marks
 //!   0, tabs to the next stop, other controls 1 (they are drawn as control
@@ -406,6 +409,142 @@ pub fn word_at<T: Text + ?Sized>(t: &T, at: usize) -> (usize, usize) {
 		}
 	}
 	(run_back(t, start, |c| c == cls), run_forward(t, start + width, |c| c == cls))
+}
+
+/// What a char is to subword motion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+	/// A lowercase or uncased letter.
+	Lower,
+	/// An uppercase letter.
+	Upper,
+	/// A digit.
+	Digit,
+	/// Belongs to the char before it: a combining mark, ZWJ or an in-word
+	/// apostrophe.
+	Join,
+	/// Separates subwords: `_` and every non-word char (`-`, spaces, …).
+	Sep,
+}
+
+/// The part `c` of class `cls` plays in a subword.
+fn part(c: char, cls: Class) -> Part {
+	if cls != Class::Word || c == '_' {
+		Part::Sep
+	} else if c.is_uppercase() {
+		Part::Upper
+	} else if c.is_numeric() {
+		Part::Digit
+	} else if is_mark(c) || c == ZWJ || matches!(c, '\'' | '\u{2019}') {
+		Part::Join
+	} else {
+		Part::Lower
+	}
+}
+
+/// Whether a subword starts at a char of part `b` after one of part `a`
+/// (neither a separator nor joining), `next` following `b`: a lowercase to
+/// uppercase hump (`camel|Case`), the last capital of an acronym before a
+/// lowercase letter (`HTTP|Server`), and a change between digits and
+/// letters (`utf|8|Decode`).
+fn splits(a: Part, b: Part, next: Option<char>) -> bool {
+	match (a, b) {
+		(Part::Lower, Part::Upper) => true,
+		(Part::Upper, Part::Upper) => next.is_some_and(char::is_lowercase),
+		(Part::Digit, Part::Lower | Part::Upper) | (Part::Lower | Part::Upper, Part::Digit) => true,
+		_ => false,
+	}
+}
+
+/// Calls `each(start, end)` for the subwords between char boundaries
+/// `from` and `to` in order (one cut at `to` ends there), until it returns
+/// false. Subwords are runs of word chars split by [`splits`], `_` and
+/// every non-word char.
+fn subwords<T: Text + ?Sized>(
+	t: &T,
+	from: usize,
+	to: usize,
+	mut each: impl FnMut(usize, usize) -> bool,
+) {
+	let mut prev = t.chars_until(from).next();
+	let mut it = t.chars_from(from).peekable();
+	let mut pos = from;
+	// The current subword's start and its last part that is not `Join`.
+	let mut cur: Option<(usize, Part)> = None;
+	while pos < to
+		&& let Some(c) = it.next()
+	{
+		let next = it.peek().copied();
+		let p = part(c, class(c, prev, next));
+		cur = match (cur, p) {
+			(None, Part::Sep) => None,
+			(None, Part::Join) => Some((pos, Part::Lower)),
+			(None, p) => Some((pos, p)),
+			(Some((start, _)), Part::Sep) => {
+				if !each(start, pos) {
+					return;
+				}
+				None
+			},
+			(Some(run), Part::Join) => Some(run),
+			(Some((start, last)), p) if splits(last, p, next) => {
+				if !each(start, pos) {
+					return;
+				}
+				Some((pos, p))
+			},
+			(Some((start, _)), p) => Some((start, p)),
+		};
+		pos += c.len_utf8();
+		prev = Some(c);
+	}
+	if let Some((start, _)) = cur {
+		each(start, pos);
+	}
+}
+
+/// ⌃⌥←: the start of the subword before `at` (camelCase humps, acronyms,
+/// digit runs, `snake_case` and `kebab-case` parts), skipping the
+/// separators between.
+pub fn subword_left<T: Text + ?Sized>(t: &T, at: usize) -> usize {
+	let at = ceil_char(t, at);
+	let word = word_left(t, at);
+	let mut out = word;
+	subwords(t, word, at, |start, _| {
+		out = start;
+		true
+	});
+	out
+}
+
+/// ⌃⌥→: the end of the subword after `at`, skipping the separators
+/// between (see [`subword_left`]).
+pub fn subword_right<T: Text + ?Sized>(t: &T, at: usize) -> usize {
+	let at = ceil_char(t, at);
+	let word = word_right(t, at);
+	let mut out = word;
+	subwords(t, at, word, |_, end| {
+		out = end;
+		false
+	});
+	out
+}
+
+/// The subword holding caret `at` in the run [`word_at`] picks: the one
+/// starting at the caret before the one ending there, the whole word when
+/// the caret sits on a separator; `None` when the run is not a word.
+pub fn subword_at<T: Text + ?Sized>(t: &T, at: usize) -> Option<(usize, usize)> {
+	let (a, b) = word_at(t, at);
+	t.chars_from(a).next().filter(|&c| is_word_char(c))?;
+	let at = ceil_char(t, at).clamp(a, b);
+	let mut out = None;
+	subwords(t, a, b, |start, end| {
+		if start <= at && at <= end {
+			out = Some((start, end));
+		}
+		at >= end
+	});
+	Some(out.unwrap_or((a, b)))
 }
 
 /// The line around `at` without its terminator (a textarea's triple-click

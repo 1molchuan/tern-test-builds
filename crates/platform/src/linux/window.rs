@@ -226,6 +226,8 @@ pub struct Win {
 	composing:     Cell<bool>,
 	/// The cursor the app asked for.
 	pub cursor:    Cell<Cursor>,
+	/// Typing hid the pointer ([`Win::hide_pointer`]) until the mouse moves.
+	typing_hidden: Cell<bool>,
 	/// The resize edge under the pointer.
 	edge:          Cell<Option<Edge>>,
 	/// The pointer is over the frame the host draws around the content
@@ -277,6 +279,7 @@ pub fn open(
 		ime: Cell::new(true),
 		composing: Cell::new(false),
 		cursor: Cell::new(Cursor::Arrow),
+		typing_hidden: Cell::new(false),
 		edge: Cell::new(None),
 		on_frame: Cell::new(false),
 		last_press: Cell::new(None),
@@ -1077,14 +1080,18 @@ impl Win {
 	/// former).
 	pub fn pointer_leave(&self) {
 		self.edge.set(None);
+		self.typing_hidden.set(false);
 		if !self.on_frame.replace(false) {
 			self.dispatch(Event::PointerLeave);
 		}
 	}
 
-	/// The cursor to show: a resize arrow over a resize handle, else the
-	/// app's.
+	/// The cursor to show: none while typing hides it, a resize arrow over
+	/// a resize handle, else the app's.
 	fn shown_cursor(&self) -> Cursor {
+		if self.typing_hidden.get() {
+			return Cursor::Hidden;
+		}
 		self
 			.edge
 			.get()
@@ -1094,6 +1101,14 @@ impl Win {
 	/// Shows `cursor` while the pointer is over the window.
 	pub fn apply_cursor(&self, cursor: Cursor) {
 		native!(&self.native, part => part.apply_cursor(self, cursor));
+	}
+
+	/// Hides the pointer over the window until the mouse moves (typing).
+	pub fn hide_pointer(&self) {
+		if !self.typing_hidden.replace(true) && self.shared.seat.pointer_focus.get() == Some(self.id)
+		{
+			self.apply_cursor(Cursor::Hidden);
+		}
 	}
 
 	/// Shows `cursor` over the window.
@@ -1125,9 +1140,10 @@ impl Win {
 	/// the host's frame, which the app does not hear about).
 	pub fn pointer_motion(&self, pos: Point) {
 		let seat = &self.shared.seat;
-		seat.pointer_pos.set(pos);
+		let moved = seat.pointer_pos.replace(pos) != pos;
+		let shown = moved && self.typing_hidden.replace(false);
 		let edge = self.edge_at(pos);
-		if self.edge.replace(edge) != edge {
+		if self.edge.replace(edge) != edge || shown {
 			self.apply_cursor(self.shown_cursor());
 		}
 		if edge.is_some() || self.on_frame.get() {

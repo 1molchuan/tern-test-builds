@@ -41,10 +41,10 @@ clock information and the capture's reply for its paths.
 | `move <X> <Y>` | Moves the pointer, including while a button is held. |
 | `down [X Y]` | Presses the primary button, optionally moving first. |
 | `up [X Y]` | Releases the primary button, optionally moving first. |
-| `click <X> <Y> [right] [ctrl] [meta] [alt] [shift]` | Clicks coordinates with an optional secondary button and modifiers. |
-| `click <selector> [right] [ctrl] [meta] [alt] [shift]` | Clicks the center of the first matching element. |
-| `dblclick <X> <Y> [right] [ctrl] [meta] [alt] [shift]` | Clicks twice, with the second press marked as a double-click. |
-| `dblclick <selector> [right] [ctrl] [meta] [alt] [shift]` | Double-clicks the first matching element. |
+| `click <X> <Y> [right\|middle] [ctrl] [meta] [alt] [shift]` | Clicks coordinates with an optional secondary or middle button and modifiers. A middle click that asks to paste the primary selection pastes it on Linux and from the session's own primary selection headless. |
+| `click <selector> [right\|middle] [ctrl] [meta] [alt] [shift]` | Clicks the center of the first matching element. |
+| `dblclick <X> <Y> [right\|middle] [ctrl] [meta] [alt] [shift]` | Clicks twice, with the second press marked as a double-click. |
+| `dblclick <selector> [right\|middle] [ctrl] [meta] [alt] [shift]` | Double-clicks the first matching element. |
 | `hover <selector>` | Moves to the center of the first matching element. |
 | `wheel <DX> <DY> [ctrl] [meta] [alt] [shift] [lines] [phase <phase>] [momentum <phase>]` | Scrolls at the current pointer. |
 

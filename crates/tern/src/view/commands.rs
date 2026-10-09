@@ -379,6 +379,10 @@ pub enum Command {
 	NextChange,
 	/// Go to the focused file's previous git change (wrapping).
 	PrevChange,
+	/// Fold every foldable range of the focused file block.
+	FoldAll,
+	/// Unfold everything in the focused file block.
+	UnfoldAll,
 	/// Reopen the focused file in another encoding.
 	ReopenWithEncoding,
 	/// Convert the focused file's line endings.
@@ -410,7 +414,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 198] = [
+	pub const ALL: [Self; 200] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -598,6 +602,8 @@ impl Command {
 		Self::ToggleWrap,
 		Self::NextChange,
 		Self::PrevChange,
+		Self::FoldAll,
+		Self::UnfoldAll,
 		Self::ReopenWithEncoding,
 		Self::LineEndings,
 		Self::RevealFile,
@@ -801,6 +807,8 @@ impl Command {
 			Self::ToggleWrap => "Wrap lines",
 			Self::NextChange => "Next change",
 			Self::PrevChange => "Previous change",
+			Self::FoldAll => "Fold all",
+			Self::UnfoldAll => "Unfold all",
 			Self::ReopenWithEncoding => "Reopen with encoding…",
 			Self::LineEndings => "Convert line endings…",
 			Self::RevealFile => "Reveal file in Finder",
@@ -1018,6 +1026,8 @@ impl Command {
 			Self::ToggleWrap => "toggle_wrap",
 			Self::NextChange => "next_change",
 			Self::PrevChange => "previous_change",
+			Self::FoldAll => "fold_all",
+			Self::UnfoldAll => "unfold_all",
 			Self::ReopenWithEncoding => "reopen_with_encoding",
 			Self::LineEndings => "line_endings",
 			Self::RevealFile => "reveal_file",
@@ -1229,6 +1239,8 @@ impl Command {
 			Self::GoToLine => Icon::Hash,
 			Self::ToggleWrap => Icon::CornerDownRight,
 			Self::NextChange | Self::PrevChange => Icon::Diff,
+			Self::FoldAll => Icon::ChevUp,
+			Self::UnfoldAll => Icon::Chev,
 			Self::ReopenWithEncoding | Self::LineEndings => Icon::FileCode,
 			Self::RevealFile => Icon::FolderGo,
 			Self::OpenFileOutside => Icon::Open,
@@ -1252,7 +1264,9 @@ impl Command {
 			Self::Save | Self::SaveAs | Self::Revert | Self::GoToLine | Self::ReopenWithEncoding => {
 				file.is_some_and(|b| b.mode.is_text())
 			},
-			Self::LineEndings | Self::ToggleWrap => file.is_some_and(|b| b.mode.is_code()),
+			Self::LineEndings | Self::ToggleWrap | Self::FoldAll | Self::UnfoldAll => {
+				file.is_some_and(|b| b.mode.is_code())
+			},
 			Self::ToggleSource => file.is_some_and(|b| b.kind == stencil_editor::Kind::Markdown),
 			Self::NextChange | Self::PrevChange => {
 				super::file::focused(app).is_some_and(|id| super::file::has_changes(app, id))
@@ -1982,6 +1996,8 @@ impl Command {
 			| Self::ToggleWrap
 			| Self::NextChange
 			| Self::PrevChange
+			| Self::FoldAll
+			| Self::UnfoldAll
 			| Self::ReopenWithEncoding
 			| Self::LineEndings
 			| Self::RevealFile

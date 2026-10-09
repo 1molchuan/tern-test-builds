@@ -185,20 +185,78 @@ pub fn language(path: &str) -> Option<Lang> {
 }
 
 /// Scopes each category starts with, checked in order: the first category
-/// with a prefix of a scope wins.
+/// with a prefix of a scope wins, so narrower prefixes come before the
+/// broader ones they share a start with.
 const SCOPE_TOKENS: &[(&[&str], Token)] = &[
+	(&["comment.block.documentation", "comment.line.documentation"], Token::DocComment),
 	(&["comment"], Token::Comment),
 	(&["markup.inserted"], Token::Inserted),
 	(&["markup.deleted"], Token::Deleted),
 	(&["meta.diff.header", "meta.diff.range"], Token::Keyword),
-	(&["string", "constant.character", "meta.string"], Token::String),
+	// Before `entity.name` (a Markdown heading's text) and `punctuation`.
+	(
+		&["markup.heading", "entity.name.section.markdown", "punctuation.definition.heading"],
+		Token::Heading,
+	),
+	// Before `string` (`string.other.link`); a link's text has no scope of
+	// its own inside `meta.link`.
+	(&["markup.underline.link", "meta.link", "meta.image", "string.other.link"], Token::Link),
+	// Before `string`, `constant.character` and `constant.other`.
+	(
+		&[
+			"constant.character.escape",
+			"constant.character.entity",
+			"constant.other.placeholder",
+			"constant.other.format-spec",
+		],
+		Token::Escape,
+	),
+	// Inline code reads as a literal.
+	(&["string", "constant.character", "meta.string", "markup.raw.inline"], Token::String),
 	(&["constant.numeric", "constant.integer"], Token::Number),
+	// Before `storage.modifier` (shader attributes) and `variable` (an
+	// attribute's or decorator's name; its `#`/`@` stays punctuation).
+	(
+		&["support.macro", "entity.name.macro", "variable.annotation", "storage.modifier.attribute"],
+		Token::Macro,
+	),
 	// Before `keyword`, which prefixes `keyword.operator`.
 	(&["keyword.operator", "punctuation.accessor"], Token::Operator),
 	(&["keyword", "storage.type", "storage.modifier"], Token::Keyword),
 	(
 		&["entity.name.function", "support.function", "meta.function-call", "variable.function"],
 		Token::Function,
+	),
+	// Before `entity.name.tag` (TOML and YAML keys), `support.type` and
+	// `variable`.
+	(
+		&[
+			"entity.name.tag.toml",
+			"entity.name.tag.yaml",
+			"support.type.property-name",
+			"support.variable.property",
+			"meta.object-literal.key",
+			"meta.mapping.key",
+			"entity.other.attribute-name",
+			"variable.other.member",
+			"variable.other.property",
+			"variable.other.object.property",
+			"variable.object.property",
+			"variable.other.key",
+		],
+		Token::Property,
+	),
+	(&["entity.name.tag"], Token::Tag),
+	// Before `entity.name`, `variable` and the `constant` catch-all.
+	(
+		&[
+			"constant.language",
+			"constant.other",
+			"support.constant",
+			"entity.name.constant",
+			"variable.other.enummember",
+		],
+		Token::Constant,
 	),
 	(
 		&[
@@ -652,12 +710,12 @@ mod tests {
 		let code = "; top\n[core]\nname = \"x y\" # c\nsize: 12\nbare = some value\nok=true\n";
 		assert_eq!(token_at("ini", code, 0, "top"), Some(Token::Comment));
 		assert_eq!(token_at("ini", code, 1, "core"), Some(Token::Type));
-		assert_eq!(token_at("ini", code, 2, "name"), Some(Token::Variable));
+		assert_eq!(token_at("ini", code, 2, "name"), Some(Token::Property));
 		assert_eq!(token_at("ini", code, 2, "x y"), Some(Token::String));
 		assert_eq!(token_at("ini", code, 2, "c"), Some(Token::Comment));
 		assert_eq!(token_at("ini", code, 3, "12"), Some(Token::Number));
 		assert_eq!(token_at("ini", code, 4, "some value"), Some(Token::String));
-		assert_eq!(token_at("ini", code, 5, "true"), Some(Token::Number));
+		assert_eq!(token_at("ini", code, 5, "true"), Some(Token::Constant));
 	}
 
 	#[test]
@@ -666,10 +724,10 @@ mod tests {
 		assert_eq!(token_at("toml", code, 0, "top"), Some(Token::Comment));
 		assert_eq!(token_at("toml", code, 1, "package"), Some(Token::Type));
 		assert_eq!(token_at("toml", code, 1, "["), Some(Token::Punctuation));
-		assert_eq!(token_at("toml", code, 2, "name"), Some(Token::Variable));
+		assert_eq!(token_at("toml", code, 2, "name"), Some(Token::Property));
 		assert_eq!(token_at("toml", code, 2, "stencil"), Some(Token::String));
 		assert_eq!(token_at("toml", code, 3, "3"), Some(Token::Number));
-		assert_eq!(token_at("toml", code, 4, "true"), Some(Token::Number));
+		assert_eq!(token_at("toml", code, 4, "true"), Some(Token::Constant));
 		assert_eq!(token_at("toml", code, 5, "bin"), Some(Token::Type));
 	}
 
@@ -720,7 +778,7 @@ mod tests {
 		assert_eq!(token_at("wgsl", code, 0, "still"), Some(Token::Comment));
 		assert_eq!(token_at("wgsl", code, 1, "struct"), Some(Token::Keyword));
 		assert_eq!(token_at("wgsl", code, 1, "VertexOutput"), Some(Token::Type));
-		assert_eq!(token_at("wgsl", code, 1, "@builtin"), Some(Token::Keyword));
+		assert_eq!(token_at("wgsl", code, 1, "@builtin"), Some(Token::Macro));
 		assert_eq!(token_at("wgsl", code, 1, "position"), None);
 		assert_eq!(token_at("wgsl", code, 1, "vec4f"), Some(Token::Type));
 		assert_eq!(token_at("wgsl", code, 2, "<"), Some(Token::Punctuation));
@@ -755,7 +813,7 @@ mod tests {
 		assert_eq!(token_at("hlsl", code, 1, "ViewProj"), None);
 		assert_eq!(token_at("hlsl", code, 2, "Texture2D"), Some(Token::Type));
 		assert_eq!(token_at("hlsl", code, 2, "<"), Some(Token::Punctuation));
-		assert_eq!(token_at("hlsl", code, 3, "numthreads"), Some(Token::Keyword));
+		assert_eq!(token_at("hlsl", code, 3, "numthreads"), Some(Token::Macro));
 		assert_eq!(token_at("hlsl", code, 3, "8"), Some(Token::Number));
 		assert_eq!(token_at("hlsl", code, 4, "main"), Some(Token::Function));
 		assert_eq!(token_at("hlsl", code, 4, "uint3"), Some(Token::Type));
@@ -787,19 +845,19 @@ mod tests {
 		assert_eq!(token_at("metal", code, 2, "float4"), Some(Token::Type));
 		assert_eq!(token_at("metal", code, 2, "position "), None);
 		assert_eq!(token_at("metal", code, 2, "[["), Some(Token::Punctuation));
-		assert_eq!(token_at("metal", code, 2, "position]]"), Some(Token::Keyword));
-		assert_eq!(token_at("metal", code, 2, "user"), Some(Token::Keyword));
+		assert_eq!(token_at("metal", code, 2, "position]]"), Some(Token::Macro));
+		assert_eq!(token_at("metal", code, 2, "user"), Some(Token::Macro));
 		assert_eq!(token_at("metal", code, 2, "locn0"), None);
 		assert_eq!(token_at("metal", code, 3, "fragment"), Some(Token::Keyword));
 		assert_eq!(token_at("metal", code, 3, "half4"), Some(Token::Type));
 		assert_eq!(token_at("metal", code, 3, "frag("), Some(Token::Function));
-		assert_eq!(token_at("metal", code, 3, "stage_in"), Some(Token::Keyword));
+		assert_eq!(token_at("metal", code, 3, "stage_in"), Some(Token::Macro));
 		assert_eq!(token_at("metal", code, 3, "texture2d"), Some(Token::Type));
 		assert_eq!(token_at("metal", code, 3, "half,"), Some(Token::Keyword));
 		assert_eq!(token_at("metal", code, 3, "::"), Some(Token::Operator));
-		assert_eq!(token_at("metal", code, 3, "texture("), Some(Token::Keyword));
+		assert_eq!(token_at("metal", code, 3, "texture("), Some(Token::Macro));
 		assert_eq!(token_at("metal", code, 3, "constant"), Some(Token::Keyword));
-		assert_eq!(token_at("metal", code, 3, "buffer"), Some(Token::Keyword));
+		assert_eq!(token_at("metal", code, 3, "buffer"), Some(Token::Macro));
 		assert_eq!(token_at("metal", code, 4, "'x'"), Some(Token::String));
 		assert_eq!(token_at("metal", code, 4, "1'000u"), Some(Token::Number));
 		assert_eq!(token_at("metal", code, 5, "return"), Some(Token::Keyword));
@@ -830,7 +888,8 @@ mod tests {
 		assert_eq!(token_at("astro", code, 1, "import"), Some(Token::Keyword));
 		assert_eq!(token_at("astro", code, 1, "@lucide"), Some(Token::String));
 		assert_eq!(token_at("astro", code, 2, "localeOf"), Some(Token::Function));
-		assert_eq!(token_at("astro", code, 5, "a "), Some(Token::Variable));
+		assert_eq!(token_at("astro", code, 5, "a "), Some(Token::Tag));
+		assert_eq!(token_at("astro", code, 5, "class"), Some(Token::Property));
 		assert_eq!(token_at("astro", code, 5, "tr"), Some(Token::String));
 	}
 
@@ -844,5 +903,67 @@ mod tests {
 		assert_eq!(token_at("rust", code, 1, "who"), Some(Token::String));
 		assert_eq!(token_at("rust", code, 2, "let"), Some(Token::Keyword));
 		assert_eq!(token_at("rust", code, 2, "1"), Some(Token::Number));
+	}
+
+	#[test]
+	fn rust_richer_categories() {
+		let code = "/// Docs\n#[derive(Debug)]\nstruct S { field: u8 }\nfn f() -> Option<u8> { let \
+		            t = true; println!(\"a\\n{t}\"); None }\n";
+		assert_eq!(token_at("rust", code, 0, "Docs"), Some(Token::DocComment));
+		assert_eq!(token_at("rust", code, 1, "derive"), Some(Token::Macro));
+		assert_eq!(token_at("rust", code, 1, "#"), Some(Token::Punctuation));
+		assert_eq!(token_at("rust", code, 2, "field"), Some(Token::Property));
+		assert_eq!(token_at("rust", code, 3, "Option"), Some(Token::Type));
+		assert_eq!(token_at("rust", code, 3, "true"), Some(Token::Constant));
+		assert_eq!(token_at("rust", code, 3, "println"), Some(Token::Macro));
+		assert_eq!(token_at("rust", code, 3, "a\\n"), Some(Token::String));
+		assert_eq!(token_at("rust", code, 3, "\\n"), Some(Token::Escape));
+		assert_eq!(token_at("rust", code, 3, "{t}"), Some(Token::Escape));
+		assert_eq!(token_at("rust", code, 3, "None"), Some(Token::Constant));
+	}
+
+	#[test]
+	fn typescript_richer_categories() {
+		let code = "/** Doc. */\n@sealed\nclass A {}\nconst o = { key: \"a\\tb\", on: true, off: \
+		            null };\no.key;\nenum E { Red }\n";
+		assert_eq!(token_at("ts", code, 0, "Doc"), Some(Token::DocComment));
+		assert_eq!(token_at("ts", code, 1, "@"), Some(Token::Punctuation));
+		assert_eq!(token_at("ts", code, 1, "sealed"), Some(Token::Macro));
+		assert_eq!(token_at("ts", code, 3, "key"), Some(Token::Property));
+		assert_eq!(token_at("ts", code, 3, "\\t"), Some(Token::Escape));
+		assert_eq!(token_at("ts", code, 3, "true"), Some(Token::Constant));
+		assert_eq!(token_at("ts", code, 3, "null"), Some(Token::Constant));
+		assert_eq!(token_at("ts", code, 4, "key"), Some(Token::Property));
+		assert_eq!(token_at("ts", code, 5, "Red"), Some(Token::Constant));
+	}
+
+	#[test]
+	fn markup_richer_categories() {
+		let html = "<div id=\"main\">&amp; hi</div>\n";
+		assert_eq!(token_at("html", html, 0, "div"), Some(Token::Tag));
+		assert_eq!(token_at("html", html, 0, "id"), Some(Token::Property));
+		assert_eq!(token_at("html", html, 0, "main"), Some(Token::String));
+		assert_eq!(token_at("html", html, 0, "amp"), Some(Token::Escape));
+		let md = "# Title\nSee [docs](https://x.y) and `code`.\n";
+		assert_eq!(token_at("markdown", md, 0, "#"), Some(Token::Heading));
+		assert_eq!(token_at("markdown", md, 0, "Title"), Some(Token::Heading));
+		assert_eq!(token_at("markdown", md, 1, "See"), None);
+		assert_eq!(token_at("markdown", md, 1, "docs"), Some(Token::Link));
+		assert_eq!(token_at("markdown", md, 1, "https"), Some(Token::Link));
+		assert_eq!(token_at("markdown", md, 1, "code"), Some(Token::String));
+	}
+
+	#[test]
+	fn python_go_json_richer_categories() {
+		let py = "@dataclass\nclass A:\n    \"\"\"Doc.\"\"\"\n    x = None\n";
+		assert_eq!(token_at("python", py, 0, "dataclass"), Some(Token::Macro));
+		assert_eq!(token_at("python", py, 2, "Doc"), Some(Token::DocComment));
+		assert_eq!(token_at("python", py, 3, "None"), Some(Token::Constant));
+		let go = "package main\nvar s = \"a\\n\"\nvar p = nil\n";
+		assert_eq!(token_at("go", go, 1, "\\n"), Some(Token::Escape));
+		assert_eq!(token_at("go", go, 2, "nil"), Some(Token::Constant));
+		let json = "{\"a\": true, \"b\": \"x\\ty\"}\n";
+		assert_eq!(token_at("json", json, 0, "true"), Some(Token::Constant));
+		assert_eq!(token_at("json", json, 0, "\\t"), Some(Token::Escape));
 	}
 }

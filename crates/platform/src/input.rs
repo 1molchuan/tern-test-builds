@@ -407,6 +407,22 @@ pub enum EditCommand {
 		/// Extend the selection instead of collapsing it.
 		extend: bool,
 	},
+	/// Caret a page up (AppKit `pageUp:`, `scrollPageUp:`; ⇞).
+	PageUp {
+		/// Extend the selection instead of collapsing it.
+		extend: bool,
+	},
+	/// Caret a page down (AppKit `pageDown:`, `scrollPageDown:`; ⇟).
+	PageDown {
+		/// Extend the selection instead of collapsing it.
+		extend: bool,
+	},
+	/// Scroll to the document's start (AppKit `scrollToBeginningOfDocument:`;
+	/// Home on a Mac).
+	ScrollToStart,
+	/// Scroll to the document's end (AppKit `scrollToEndOfDocument:`; End on
+	/// a Mac).
+	ScrollToEnd,
 	/// Delete the character (or selection) before the caret.
 	DeleteBackward,
 	/// Delete the character (or selection) after the caret.

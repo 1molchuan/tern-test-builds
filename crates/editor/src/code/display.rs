@@ -28,6 +28,19 @@
 //! apart, and [`DisplayMap::top_of`] / [`DisplayMap::span_of`] count a
 //! line's rows from its first phantom, which is what the scroll anchor
 //! names.
+//!
+//! **Folds.** A fold hides the lines under a shown header line (see
+//! `fold.rs` for which lines fold): folds are (header, last hidden line)
+//! pairs by header, nested ones kept, and their hidden lines merge into
+//! runs, each with the rows it hides (its lines' wrap rows and the phantom
+//! rows above them) under a Fenwick tree. A text without folds pays one
+//! emptiness check per query; with them, a row ↔ line query adds a binary
+//! search over the runs. A hidden line has no rows: [`DisplayMap::row_of`]
+//! and [`DisplayMap::point`] put it at its header's last row (its end),
+//! [`DisplayMap::slot`] never returns it. Folds follow edits by line
+//! ([`DisplayMap::splice`]): an edit above shifts them, one within the
+//! hidden lines resizes them, one of the header line alone keeps them on
+//! what is left of it, and one crossing a fold's edge drops it.
 
 use std::ops::Range;
 
@@ -156,6 +169,153 @@ impl Phantoms {
 	}
 }
 
+/// Folded lines (see the module docs).
+#[derive(Debug, Default)]
+struct Folds {
+	/// Folds as (header line, last hidden line), by header then last line;
+	/// nested folds stay listed.
+	list:  Vec<(usize, usize)>,
+	/// Hidden line runs `(first, last)`: the folds' hidden lines merged, by
+	/// line. The line above each is shown (the header).
+	runs:  Vec<(usize, usize)>,
+	/// Rows each run hides (its text rows and the phantom rows above them).
+	rows:  Vec<u64>,
+	/// Fenwick tree over `rows` (1-based).
+	tree:  Vec<u64>,
+	/// Sum of `rows`.
+	total: u64,
+	/// Headers an edit of their own line moved since the last
+	/// [`DisplayMap::drop_blank_folds`].
+	moved: Vec<usize>,
+}
+
+impl Folds {
+	/// The index of the run holding `line`.
+	fn run_of(&self, line: usize) -> Option<usize> {
+		let i = self.runs.partition_point(|&(_, last)| last < line);
+		self
+			.runs
+			.get(i)
+			.filter(|&&(first, _)| first <= line)
+			.map(|_| i)
+	}
+
+	/// Rows hidden by the first `n` runs.
+	fn prefix(&self, n: usize) -> u64 {
+		let mut i = n;
+		let mut sum = 0;
+		while i > 0 {
+			sum += self.tree[i];
+			i &= i - 1;
+		}
+		sum
+	}
+
+	/// Rows hidden by the runs ending above `line`.
+	fn before(&self, line: usize) -> u64 {
+		if self.runs.is_empty() {
+			return 0;
+		}
+		self.prefix(self.runs.partition_point(|&(_, last)| last < line))
+	}
+
+	/// Run `i` hides `delta` more rows.
+	fn add(&mut self, i: usize, delta: i64) {
+		self.rows[i] = self.rows[i].wrapping_add_signed(delta);
+		self.total = self.total.wrapping_add_signed(delta);
+		let mut k = i + 1;
+		while k < self.tree.len() {
+			self.tree[k] = self.tree[k].wrapping_add_signed(delta);
+			k += k.isolate_lowest_one();
+		}
+	}
+
+	/// Builds the tree and the total over `rows`.
+	fn build(&mut self) {
+		self.tree.clear();
+		self.tree.push(0);
+		self.tree.extend_from_slice(&self.rows);
+		for i in 1..self.tree.len() {
+			let j = i + i.isolate_lowest_one();
+			if j < self.tree.len() {
+				self.tree[j] += self.tree[i];
+			}
+		}
+		self.total = self.rows.iter().sum();
+	}
+
+	/// The runs and their rows, for [`DisplayMap::refold`] to keep.
+	fn kept(&self) -> Vec<((usize, usize), u64)> {
+		self
+			.runs
+			.iter()
+			.copied()
+			.zip(self.rows.iter().copied())
+			.collect()
+	}
+
+	/// The hidden lines of `list` merged into runs (a fold whose header is
+	/// hidden joins the run hiding it).
+	fn merge(list: &[(usize, usize)]) -> Vec<(usize, usize)> {
+		let mut runs: Vec<(usize, usize)> = Vec::new();
+		for &(header, last) in list {
+			match runs.last_mut() {
+				Some(run) if header <= run.1 => run.1 = run.1.max(last),
+				_ => runs.push((header + 1, last)),
+			}
+		}
+		runs
+	}
+
+	/// Lines `at..at + removed` became `inserted` lines: the folds follow
+	/// (see the module docs).
+	fn splice(&mut self, at: usize, removed: usize, inserted: usize) {
+		let end = at + removed;
+		let shift = |line: usize| line + inserted - removed;
+		self.moved.retain_mut(|m| {
+			if end <= *m {
+				*m = shift(*m);
+				return true;
+			}
+			*m < at
+		});
+		let mut moved = Vec::new();
+		self.list.retain_mut(|(header, last)| {
+			if end <= *header {
+				// Above the header.
+				*header = shift(*header);
+				*last = shift(*last);
+				true
+			} else if at > *last {
+				// Below the fold.
+				true
+			} else if end == *header + 1 {
+				// The header line (and lines above it): the fold stays under
+				// the last line of what replaced it.
+				if inserted == 0 {
+					return false;
+				}
+				*header = at + inserted - 1;
+				*last = shift(*last);
+				moved.push(*header);
+				true
+			} else if at > *header && end <= *last + 1 {
+				// Within the hidden lines.
+				if *last + inserted < removed + *header + 1 {
+					return false;
+				}
+				*last = shift(*last);
+				true
+			} else {
+				false
+			}
+		});
+		self.moved.extend(moved);
+		self.list.sort_unstable();
+		self.list.dedup();
+	}
+}
+
 /// What a visual row shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
@@ -192,6 +352,8 @@ pub struct DisplayMap {
 	cached:   Option<usize>,
 	/// Phantom rows.
 	phantoms: Phantoms,
+	/// Folded lines.
+	folds:    Folds,
 }
 
 impl DisplayMap {
@@ -211,6 +373,7 @@ impl DisplayMap {
 			line_buf: String::new(),
 			cached: None,
 			phantoms: Phantoms::default(),
+			folds: Folds::default(),
 		}
 	}
 
@@ -265,6 +428,7 @@ impl DisplayMap {
 	pub fn reset(&mut self, lines: Range<usize>) {
 		self.lines = lines;
 		self.phantoms = Phantoms::default();
+		self.folds = Folds::default();
 		self.columns.clear();
 		self.starts.clear();
 		self.cached = None;
@@ -309,12 +473,24 @@ impl DisplayMap {
 			(Some(wrap), _) => wrap.invalidate(),
 			(None, _) => self.wrap = Some(WrapMap::new(self.lines.len())),
 		}
+		self.refold(&[]);
 		true
 	}
 
-	/// Total visual rows (phantom rows included).
+	/// Total visual rows (phantom rows included, folded rows not).
 	pub fn rows(&self) -> u64 {
+		self.raw_rows() - self.folds.total
+	}
+
+	/// Visual rows as if nothing were folded.
+	fn raw_rows(&self) -> u64 {
 		self.text_rows() + self.phantoms.total()
+	}
+
+	/// The first row of document line `line` (in range, or the range's end)
+	/// as if nothing were folded, its phantom rows included.
+	fn raw_top(&self, line: usize) -> u64 {
+		self.text_row_of(line) + self.phantoms.upto(line).0
 	}
 
 	/// Visual rows of the text alone.
@@ -347,18 +523,25 @@ impl DisplayMap {
 	}
 
 	/// The first visual row of document line `line`'s text (clamped into
-	/// the range; its phantom rows are above it).
+	/// the range; its phantom rows are above it; a hidden line: its
+	/// header's last row).
 	pub fn row_of(&self, line: usize) -> u64 {
 		let line = self.clamp_line(line);
+		if let Some(header) = self.header_of(line) {
+			return self.row_of(header) + u64::from(self.line_rows(header)) - 1;
+		}
 		let (before, own) = self.phantoms.upto(line);
-		self.text_row_of(line) + before + u64::from(own)
+		self.text_row_of(line) + before + u64::from(own) - self.folds.before(line)
 	}
 
 	/// The first visual row of document line `line`, its phantom rows
-	/// included.
+	/// included (a hidden line: its header's last row).
 	pub fn top_of(&self, line: usize) -> u64 {
 		let line = self.clamp_line(line);
-		self.text_row_of(line) + self.phantoms.upto(line).0
+		if self.header_of(line).is_some() {
+			return self.row_of(line);
+		}
+		self.raw_top(line) - self.folds.before(line)
 	}
 
 	/// Phantom rows above document line `line`.
@@ -366,14 +549,36 @@ impl DisplayMap {
 		self.phantoms.upto(line).1
 	}
 
+	/// Visual row `row` (clamped) counted as if nothing were folded.
+	fn raw_row(&self, row: u64) -> u64 {
+		let f = &self.folds;
+		if f.runs.is_empty() {
+			return row;
+		}
+		let row = row.min(self.rows().saturating_sub(1));
+		// The runs whose hidden rows would start at or before `row` (they
+		// start further down with each run: a shown header is between).
+		let (mut lo, mut hi) = (0, f.runs.len());
+		while lo < hi {
+			let mid = lo + (hi - lo) / 2;
+			if self.raw_top(f.runs[mid].0) - f.prefix(mid) <= row {
+				lo = mid + 1;
+			} else {
+				hi = mid;
+			}
+		}
+		row + f.prefix(lo)
+	}
+
 	/// What visual row `row` shows (clamped).
 	pub fn slot(&self, row: u64) -> Slot {
+		let row = self.raw_row(row);
 		let p = &self.phantoms;
 		if p.at.is_empty() {
 			let (line, sub) = self.text_line_of(row);
 			return Slot::Text(line, sub);
 		}
-		let row = row.min(self.rows().saturating_sub(1));
+		let row = row.min(self.raw_rows().saturating_sub(1));
 		// The pairs whose first phantom row is at or before `row` (the pairs'
 		// first rows grow with the line).
 		let (mut lo, mut hi) = (0, p.at.len());
@@ -432,6 +637,7 @@ impl DisplayMap {
 			return false;
 		}
 		self.phantoms = phantoms;
+		self.refold(&[]);
 		true
 	}
 
@@ -443,9 +649,169 @@ impl DisplayMap {
 			.map_or(1, |w| w.count(line.saturating_sub(self.lines.start)))
 	}
 
+	/// The folds: (header line, last hidden line), by header.
+	pub fn folds(&self) -> &[(usize, usize)] {
+		&self.folds.list
+	}
+
+	/// Whether a fold hangs under document line `line`.
+	pub fn is_folded(&self, line: usize) -> bool {
+		!self.folds.list.is_empty()
+			&& self
+				.folds
+				.list
+				.binary_search_by(|&(header, _)| header.cmp(&line))
+				.is_ok()
+	}
+
+	/// The shown line whose folds hide document line `line`, when hidden.
+	pub fn header_of(&self, line: usize) -> Option<usize> {
+		self.folds.run_of(line).map(|i| self.folds.runs[i].0 - 1)
+	}
+
+	/// Folds `(header, last)` pairs: lines `header + 1..=last` hide (pairs
+	/// outside the range or hiding nothing are skipped); true when any is
+	/// new.
+	pub fn fold(&mut self, folds: impl IntoIterator<Item = (usize, usize)>) -> bool {
+		let lines = self.lines.clone();
+		let n = self.folds.list.len();
+		self.folds.list.extend(
+			folds
+				.into_iter()
+				.filter(|&(header, last)| header < last && lines.contains(&header) && last < lines.end),
+		);
+		if self.folds.list.len() == n {
+			return false;
+		}
+		self.folds.list.sort_unstable();
+		self.folds.list.dedup();
+		if self.folds.list.len() == n {
+			return false;
+		}
+		let keep = self.folds.kept();
+		self.refold(&keep);
+		true
+	}
+
+	/// Removes the folds `drop` picks (by header and last line); true when
+	/// any went.
+	pub fn unfold(&mut self, mut drop: impl FnMut(usize, usize) -> bool) -> bool {
+		let n = self.folds.list.len();
+		if n == 0 {
+			return false;
+		}
+		let keep = self.folds.kept();
+		self
+			.folds
+			.list
+			.retain(|&(header, last)| !drop(header, last));
+		if self.folds.list.len() == n {
+			return false;
+		}
+		self.refold(&keep);
+		true
+	}
+
+	/// Byte `at`, or, when its line is hidden, the nearest shown position on
+	/// the side a caret moving onto it came from: past the fold (`forward`,
+	/// when a line follows it), else its header's end.
+	pub fn skip_folds(&self, text: &Rope, at: usize, forward: bool) -> usize {
+		if self.folds.runs.is_empty() {
+			return at;
+		}
+		let Some(i) = self.folds.run_of(text.byte_to_line(at)) else {
+			return at;
+		};
+		let (first, last) = self.folds.runs[i];
+		if forward && last + 1 < self.lines.end {
+			text.line_to_byte(last + 1)
+		} else {
+			text.line_range(first - 1).end
+		}
+	}
+
+	/// Byte `at` moved past the fold hiding its line: the start of the first
+	/// line after the fold, or the text's end when the fold reaches it. A
+	/// line pick through a folded header so takes the hidden lines along
+	/// instead of ending inside them (which would unfold them).
+	pub fn past_folds(&self, text: &Rope, at: usize) -> usize {
+		if self.folds.runs.is_empty() {
+			return at;
+		}
+		let Some(i) = self.folds.run_of(text.byte_to_line(at)) else {
+			return at;
+		};
+		let last = self.folds.runs[i].1;
+		if last + 1 < text.len_lines() {
+			text.line_to_byte(last + 1)
+		} else {
+			text.len()
+		}
+	}
+
+	/// Drops the folds whose header an edit left blank (Enter at a header's
+	/// end moved it to the empty line); true when any went.
+	pub fn drop_blank_folds(&mut self, text: &Rope) -> bool {
+		if self.folds.moved.is_empty() {
+			return false;
+		}
+		let moved = std::mem::take(&mut self.folds.moved);
+		let blank = |line: usize| {
+			line >= text.len_lines()
+				|| text
+					.chars_at(text.line_to_byte(line))
+					.take(text.line_range(line).len())
+					.all(|c| c == ' ' || c == '\t' || c == '\r')
+		};
+		let gone: Vec<usize> = moved.into_iter().filter(|&line| blank(line)).collect();
+		!gone.is_empty() && self.unfold(|header, _| gone.contains(&header))
+	}
+
+	/// Rebuilds the hidden runs from the folds, their rows counted anew
+	/// except for the runs in `keep` (`(first, last)` → rows, by run).
+	fn refold(&mut self, keep: &[((usize, usize), u64)]) {
+		let runs = Folds::merge(&self.folds.list);
+		let rows = runs
+			.iter()
+			.map(|&(a, b)| {
+				keep
+					.binary_search_by_key(&(a, b), |&(run, _)| run)
+					.map_or_else(|_| self.raw_top(b + 1) - self.raw_top(a), |k| keep[k].1)
+			})
+			.collect();
+		self.folds.runs = runs;
+		self.folds.rows = rows;
+		self.folds.build();
+	}
+
 	/// Document lines `at..at + removed` became `inserted` lines (an edit
-	/// already applied to `text`): counts and caches follow.
+	/// already applied to `text`): counts, caches and folds follow.
 	pub fn splice(&mut self, at: usize, removed: usize, inserted: usize) {
+		if self.folds.list.is_empty() {
+			self.splice_rows(at, removed, inserted);
+			return;
+		}
+		// Runs clear of the edit keep their rows (shifted with their lines).
+		let end = at + removed;
+		let keep: Vec<((usize, usize), u64)> = self
+			.folds
+			.kept()
+			.into_iter()
+			.filter_map(|((a, b), rows)| {
+				if end < a {
+					Some(((a + inserted - removed, b + inserted - removed), rows))
+				} else {
+					(b < at).then_some(((a, b), rows))
+				}
+			})
+			.collect();
+		self.folds.splice(at, removed, inserted);
+		self.splice_rows(at, removed, inserted);
+		self.refold(&keep);
+	}
+
+	/// [`Self::splice`] for the row counts, caches and phantom rows.
+	fn splice_rows(&mut self, at: usize, removed: usize, inserted: usize) {
 		self.columns.splice(at, removed, inserted);
 		self.starts.splice(at, removed, inserted);
 		self.cached = None;
@@ -532,10 +898,16 @@ impl DisplayMap {
 
 	/// Records a measured row count (a worker's batch, or a sync measure).
 	pub fn set_count(&mut self, line: usize, rows: u32) -> i64 {
-		match &mut self.wrap {
+		let delta = match &mut self.wrap {
 			Some(w) if self.lines.contains(&line) => w.set(line - self.lines.start, rows.max(1)),
 			_ => 0,
+		};
+		if delta != 0
+			&& let Some(i) = self.folds.run_of(line)
+		{
+			self.folds.add(i, delta);
 		}
+		delta
 	}
 
 	/// The first unmeasured document line in `from..to`.
@@ -651,9 +1023,13 @@ impl DisplayMap {
 	}
 
 	/// The display position of document byte `at`: its line, visual row and
-	/// display column (continuation indent included).
+	/// display column (continuation indent included); a hidden byte is at
+	/// its header's end.
 	pub fn point(&mut self, text: &Rope, at: usize) -> (usize, u64, u32) {
 		let line = text.byte_to_line(at);
+		if let Some(header) = self.header_of(line) {
+			return self.point(text, text.line_range(header).end);
+		}
 		let byte = at - text.line_to_byte(line);
 		let col = self.col(text, line, byte);
 		let sub = self.sub_of(text, line, byte);
@@ -850,6 +1226,102 @@ mod tests {
 		assert_eq!(map.phantoms_above(2), 2);
 		assert!(map.set_phantoms([]));
 		assert_eq!(map.slot(1), Slot::Text(1, 0));
+	}
+
+	#[test]
+	fn folds_hide_their_lines_wrap_rows_and_phantom_rows() {
+		let text = rope("a\nb {\nccc ccc ccc\nd\n}\nf\n");
+		let mut map = DisplayMap::new(0..text.len_lines(), 4);
+		map.set_wrap(Some(8), WrapMode::Whitespace);
+		assert!(map.set_phantoms([(3, 2), (5, 1)]));
+		assert!(map.fold([(1, 3)]));
+		assert!(!map.fold([(1, 3)]), "already folded");
+		assert_eq!(map.rows(), 6);
+		// Line 2 measures two rows while hidden: the shown rows hold.
+		assert_eq!(map.measure(&text, 2), 1);
+		assert_eq!(map.rows(), 6);
+		let slots: Vec<Slot> = (0..6).map(|r| map.slot(r)).collect();
+		assert_eq!(slots, [
+			Slot::Text(0, 0),
+			Slot::Text(1, 0),
+			Slot::Text(4, 0),
+			Slot::Phantom(5, 0),
+			Slot::Text(5, 0),
+			Slot::Text(6, 0),
+		]);
+		assert_eq!((map.row_of(4), map.top_of(5), map.row_of(5)), (2, 3, 4));
+		assert_eq!(map.span_of(3), (5, 0));
+		// Hidden lines sit at the header's end.
+		assert_eq!(map.header_of(3), Some(1));
+		assert_eq!(map.row_of(2), 1);
+		assert_eq!(map.point(&text, text.line_to_byte(3)), (1, 1, 3));
+		assert_eq!(map.hit(&text, 2, 0.0), text.line_to_byte(4));
+		assert!(map.unfold(|header, _| header == 1));
+		assert_eq!(map.rows(), 11);
+		assert_eq!(map.slot(4), Slot::Phantom(3, 0));
+	}
+
+	#[test]
+	fn nested_and_touching_folds_merge_into_runs() {
+		let mut map = DisplayMap::new(0..10, 4);
+		assert!(map.fold([(0, 3), (1, 2), (5, 6), (6, 8)]));
+		// Lines 1–3 and 6–8 hide; (6, 8) hangs under a hidden header.
+		assert_eq!(map.rows(), 4);
+		let lines: Vec<usize> = (0..4).map(|r| map.line_of(r).0).collect();
+		assert_eq!(lines, [0, 4, 5, 9]);
+		assert_eq!(map.header_of(7), Some(5));
+		assert!(map.is_folded(6) && !map.is_folded(4));
+		// Unfolding the outer one keeps the inner one folded.
+		assert!(map.unfold(|header, last| (header, last) == (0, 3)));
+		assert_eq!(map.rows(), 6);
+		assert_eq!(map.header_of(2), Some(1));
+		assert_eq!(map.header_of(3), None);
+	}
+
+	#[test]
+	fn folds_follow_edits_and_drop_when_crossed() {
+		let mut map = DisplayMap::new(0..10, 4);
+		map.fold([(2, 5)]);
+		// An Enter above shifts it; typing in the header keeps it.
+		map.splice(0, 1, 2);
+		assert_eq!(map.folds(), [(3, 6)]);
+		map.splice(3, 1, 1);
+		assert_eq!(map.folds(), [(3, 6)]);
+		// Lines pasted inside grow it; an Enter at the header's start moves
+		// the header down with its text.
+		map.splice(4, 1, 3);
+		assert_eq!(map.folds(), [(3, 8)]);
+		map.splice(3, 1, 2);
+		assert_eq!(map.folds(), [(4, 9)]);
+		assert_eq!(map.rows(), 14 - 5);
+		assert_eq!(map.line_of(5).0, 10);
+		// Deleting the header with a hidden line drops it.
+		map.splice(4, 2, 1);
+		assert!(map.folds().is_empty());
+		assert_eq!(map.rows(), 13);
+		// An edit crossing the fold's end drops it too.
+		map.fold([(2, 4)]);
+		map.splice(4, 2, 1);
+		assert!(map.folds().is_empty());
+	}
+
+	#[test]
+	fn an_enter_at_a_headers_end_unfolds_but_one_at_its_start_keeps_it() {
+		let mut map = DisplayMap::new(0..5, 4);
+		map.fold([(0, 2)]);
+		// "f {" ⏎ at the end: the header's text is on line 0, the fold under
+		// the new blank line 1.
+		let text = rope("f {\n\n  a\n  b\n}\n");
+		map.splice(0, 1, 2);
+		assert_eq!(map.folds(), [(1, 3)]);
+		assert!(map.drop_blank_folds(&text));
+		assert!(map.folds().is_empty());
+		let mut map = DisplayMap::new(0..5, 4);
+		map.fold([(0, 2)]);
+		let text = rope("\nf {\n  a\n  b\n}\n");
+		map.splice(0, 1, 2);
+		assert!(!map.drop_blank_folds(&text));
+		assert_eq!(map.folds(), [(1, 3)]);
 	}
 
 	#[test]

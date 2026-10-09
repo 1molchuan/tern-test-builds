@@ -22,7 +22,8 @@
 //! keymap (else a fallback layout following the keys) and client-side
 //! repeat; text input through `zwp_text_input_v3`; cursors through
 //! `wp_cursor_shape_v1` or the cursor theme; the clipboard
-//! and drag and drop through the data device ([`data`]). Windows carry the
+//! and drag and drop through the data device, the primary selection through
+//! `zwp_primary_selection_device_v1` ([`data`]). Windows carry the
 //! app icon through `xdg_toplevel_icon_v1` where the compositor has it;
 //! elsewhere docks find it through the app id, the desktop entry's
 //! `StartupWMClass` and the `hicolor` theme icon registration installs. Web
@@ -85,6 +86,10 @@ use wayland_protocols::{
 			zwp_pointer_gesture_swipe_v1::ZwpPointerGestureSwipeV1,
 			zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
 		},
+		primary_selection::zv1::client::{
+			zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
+			zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1,
+		},
 		text_input::zv3::client::{
 			zwp_text_input_manager_v3::ZwpTextInputManagerV3, zwp_text_input_v3::ZwpTextInputV3,
 		},
@@ -129,6 +134,8 @@ pub struct Globals {
 	pub seat:              Option<WlSeat>,
 	/// The clipboard and drag and drop.
 	pub data:              Option<WlDataDeviceManager>,
+	/// The primary selection (`zwp_primary_selection_device_manager_v1`).
+	pub primary:           Option<ZwpPrimarySelectionDeviceManagerV1>,
 	/// Server-side decorations.
 	pub decorations:       Option<ZxdgDecorationManagerV1>,
 	/// Fractional scales.
@@ -211,6 +218,8 @@ pub struct Seat {
 	pub ime:          RefCell<Ime>,
 	/// Clipboard and drag and drop.
 	pub device:       RefCell<Option<WlDataDevice>>,
+	/// The primary selection.
+	pub primary:      RefCell<Option<ZwpPrimarySelectionDeviceV1>>,
 	/// Touchpad pinches.
 	pub pinch:        RefCell<Option<ZwpPointerGesturePinchV1>>,
 	/// Touchpad swipes.
@@ -268,6 +277,7 @@ impl Conn {
 			shm:               list.bind(&qh, 1..=1, ()).ok(),
 			seat:              list.bind(&qh, 5..=9, ()).ok(),
 			data:              list.bind(&qh, 3..=3, ()).ok(),
+			primary:           list.bind(&qh, 1..=1, ()).ok(),
 			decorations:       list.bind(&qh, 1..=1, ()).ok(),
 			fractional:        list.bind(&qh, 1..=1, ()).ok(),
 			viewporter:        list.bind(&qh, 1..=1, ()).ok(),

@@ -870,7 +870,13 @@ fn command<A: EditorHost>(
 				other => other,
 			}
 		},
-		EditCommand::Paste => Did::Nothing,
+		// Paste arrives as its text; the host's page scrolls the document,
+		// which has no page of its own.
+		EditCommand::Paste
+		| EditCommand::PageUp { .. }
+		| EditCommand::PageDown { .. }
+		| EditCommand::ScrollToStart
+		| EditCommand::ScrollToEnd => Did::Nothing,
 		EditCommand::Undo => ed.history(ui, doc, false),
 		EditCommand::Redo => ed.history(ui, doc, true),
 	}

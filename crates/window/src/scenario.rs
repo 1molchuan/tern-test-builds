@@ -46,8 +46,9 @@
 //!     pointer); each move comes a frame after the last, so the document sees
 //!     real velocities. A long press is `touch down 1 X Y`, `wait 600`, `touch
 //!     up 1 X Y`.
-//! - `click` / `dblclick` options: `right` (secondary button) and held
-//!   modifiers (`ctrl`, `meta`, `alt`, `shift`) after the target.
+//! - `click` / `dblclick` options: `right` (secondary button) or `middle`
+//!   (auxiliary button: a primary-selection paste on Linux, emulated headless)
+//!   and held modifiers (`ctrl`, `meta`, `alt`, `shift`) after the target.
 //! - `motion-at <ms>`: stops the document timeline like `freeze-anims` and puts
 //!   every running animation (CSS transitions and animations, WAAPI animations,
 //!   a playing screen effect) `ms` into its own run
@@ -197,13 +198,25 @@ pub enum ClickTarget {
 	Selector(String),
 }
 
+/// The button a `click` presses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClickButton {
+	/// The primary button (the default).
+	#[default]
+	Left,
+	/// The secondary button (`right`).
+	Right,
+	/// The auxiliary button (`middle`).
+	Middle,
+}
+
 /// Native `click` options: button and held modifiers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ClickOpts {
-	/// The secondary button (`right`).
-	pub right: bool,
+	/// The button.
+	pub button: ClickButton,
 	/// Held modifiers.
-	pub mods:  Modifiers,
+	pub mods:   Modifiers,
 }
 
 /// Native `wheel` options: modifiers, trackpad phases and line deltas.
@@ -951,8 +964,10 @@ impl fmt::Display for Op {
 					ClickTarget::At([x, y]) => write!(f, " {x} {y}")?,
 					ClickTarget::Selector(selector) => write!(f, " {selector}")?,
 				}
-				if opts.right {
-					f.write_str(" right")?;
+				match opts.button {
+					ClickButton::Left => {},
+					ClickButton::Right => f.write_str(" right")?,
+					ClickButton::Middle => f.write_str(" middle")?,
 				}
 				mod_words(f, opts.mods)
 			},
@@ -1693,7 +1708,9 @@ fn click_opts(args: &[Token]) -> (usize, ClickOpts) {
 	while end > 1 && !args[end - 1].quoted {
 		let word = args[end - 1].text.as_str();
 		if word == "right" {
-			opts.right = true;
+			opts.button = ClickButton::Right;
+		} else if word == "middle" {
+			opts.button = ClickButton::Middle;
 		} else if !modifier(word, &mut opts.mods) {
 			break;
 		}
@@ -1976,7 +1993,7 @@ mod tests {
 	fn parses_harness_grammar() {
 		let src = "size 1440 900 # boot\n\nrun \"audit \\\"auth\\\"\" 10 -2.5\nclick \
 		           .backlink.sm\nclick 3 4 right shift\nkey Meta+k\ndown 5 6\nmove 7 8\nup\nwheel 0 \
-		           -3 ctrl phase began lines\ndblclick .icon-btn.wide\nappearance \
+		           -3 ctrl phase began lines\ndblclick .icon-btn.wide middle\nappearance \
 		           dark\nreduce-motion on\ntarget popup\nmenu view.wrap\nmenu \"open \
 		           #2\"\nmenu-close\n";
 		let steps = parse::<Run>(src, "t.txt").unwrap();
@@ -1993,8 +2010,8 @@ mod tests {
 				target: ClickTarget::At([3.0, 4.0]),
 				clicks: 1,
 				opts:   ClickOpts {
-					right: true,
-					mods:  Modifiers { shift: true, ..Modifiers::default() },
+					button: ClickButton::Right,
+					mods:   Modifiers { shift: true, ..Modifiers::default() },
 				},
 			}),
 			Command::Op(Op::Key("Meta+k".to_owned())),
@@ -2014,7 +2031,7 @@ mod tests {
 			Command::Op(Op::Click {
 				target: ClickTarget::Selector(".icon-btn.wide".to_owned()),
 				clicks: 2,
-				opts:   ClickOpts::default(),
+				opts:   ClickOpts { button: ClickButton::Middle, ..ClickOpts::default() },
 			}),
 			Command::Op(Op::Appearance(true)),
 			Command::Op(Op::ReduceMotion(true)),

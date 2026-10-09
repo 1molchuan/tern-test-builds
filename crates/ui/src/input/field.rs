@@ -587,6 +587,9 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 			doc.node_mut(node).input.goal_x = goal;
 			true
 		},
+		// A textarea pages to its value's ends.
+		PageUp { extend } if textarea => move_to(doc, node, 0, extend),
+		PageDown { extend } if textarea => move_to(doc, node, len, extend),
 		// Document moves go to the value's ends, and so do an input's line and
 		// vertical moves (like `NSTextField`).
 		MoveLineStart { extend } | MoveUp { extend } | MoveDocStart { extend } => {
@@ -647,8 +650,16 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 		},
 		// Paste arrives as `InputEvent::Paste`; an input's newline, tab and
 		// cancel are the app's (KeyDown handlers) or focus navigation's
-		// business.
-		Paste | InsertNewline | InsertTab | Cancel => false,
+		// business; an input has no pages (like `NSTextField`), and a field
+		// scrolls only with its caret.
+		Paste
+		| InsertNewline
+		| InsertTab
+		| Cancel
+		| PageUp { .. }
+		| PageDown { .. }
+		| ScrollToStart
+		| ScrollToEnd => false,
 	}
 }
 

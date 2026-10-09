@@ -174,6 +174,8 @@ Every command can be overridden. The override is consulted at the top of the com
 | `toggle_wrap` | Wrap lines |  |
 | `next_change` | Next change |  |
 | `previous_change` | Previous change |  |
+| `fold_all` | Fold all | Code views (the editor's ⇧⌥⌘[) |
+| `unfold_all` | Unfold all | Code views (the editor's ⇧⌥⌘]) |
 | `reopen_with_encoding` | Reopen with encoding… |  |
 | `line_endings` | Convert line endings… |  |
 | `reveal_file` | Reveal file in Finder |  |
@@ -364,6 +366,19 @@ Run by the focused code or hex view. They act on one chord only: in `settings.js
 | editor.delete_to_line_end | Delete to the line's end | ⌃K |
 | editor.next_change | Next git change (wrapping) | ⌥F5 |
 | editor.previous_change | Previous git change (wrapping) | ⇧⌥F5 |
+| editor.subword_left | To the previous subword start (camelCase humps, acronyms, digits, `snake_case` and `kebab-case` parts; PCs: Ctrl+Alt+←) | ⌃⌥← |
+| editor.subword_right | To the next subword end (PCs: Ctrl+Alt+→) | ⌃⌥→ |
+| editor.select_subword_left | Extend to the previous subword start | ⌃⌥⇧← |
+| editor.select_subword_right | Extend to the next subword end | ⌃⌥⇧→ |
+| editor.delete_subword_backward | Delete to the previous subword start (PCs: Ctrl+Alt+Backspace) | ⌃⌥⌫ |
+| editor.delete_subword_forward | Delete to the next subword end | ⌃⌥⌦ |
+| editor.expand_selection | Grow every selection: subword, word, string contents, string, bracket contents, brackets (outward), whole lines, document (PCs: Alt+Shift+→) | ⌃⇧→ |
+| editor.shrink_selection | Back to the selections the last expand replaced (PCs: Alt+Shift+←) | ⌃⇧← |
+| editor.fold | Fold the innermost range around each caret, or every range starting in a multi-line selection | ⌥⌘[ |
+| editor.unfold | Unfold the folds on the selections' lines | ⌥⌘] |
+| editor.toggle_fold | Fold or unfold at the primary caret | ⌥⌘\ |
+| editor.fold_all | Fold every range (nested ones too) | ⇧⌥⌘[ |
+| editor.unfold_all | Unfold everything | ⇧⌥⌘] |
 
 ### Rendered Markdown: `markdown.*`
 

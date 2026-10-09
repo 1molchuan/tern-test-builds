@@ -207,12 +207,20 @@ marks tokens with `.tk-<name>` classes, and each class reads the matching variab
 | Variable | Class | Light / dark default | Stability |
 | --- | --- | --- | --- |
 | `--tk-comment` | `.tk-comment` | `var(--t3)` | stable |
+| `--tk-doc` | `.tk-doc` | `#35726b` / `#7bb9b0` | stable |
 | `--tk-keyword` | `.tk-keyword` | `#8a3fd6` / `#c29bff` | stable |
 | `--tk-function` | `.tk-function` | `#2448c4` / `#8fb6ff` | stable |
+| `--tk-macro` | `.tk-macro` | `#a52a9a` / `#f08ade` | stable |
 | `--tk-variable` | `.tk-variable` | `var(--t1)` | stable |
+| `--tk-property` | `.tk-property` | `#325a86` / `#a8d1ee` | stable |
 | `--tk-string` | `.tk-string` | `#1d7f52` / `#5fd39c` | stable |
+| `--tk-escape` | `.tk-escape` | `#055c3e` / `#a0f8c5` | stable |
 | `--tk-number` | `.tk-number` | `#b25e00` / `#f5b54a` | stable |
+| `--tk-constant` | `.tk-constant` | `#737007` / `#e0da69` | stable |
 | `--tk-type` | `.tk-type` | `#0b7894` / `#4fd2ee` | stable |
+| `--tk-tag` | `.tk-tag` | `#b63b32` / `#f8907f` | stable |
+| `--tk-heading` | `.tk-heading` | `#6744c5` / `#b6a5fd` | stable |
+| `--tk-link` | `.tk-link` | `#0070a6` / `#6fc1f6` | stable |
 | `--tk-operator` | `.tk-operator` | `#c2335f` / `#ff8db2` | stable |
 | `--tk-punct` | `.tk-punct` | `var(--t2)` | stable |
 | `--tk-inserted` | `.tk-inserted` | `var(--ok)` | stable |
@@ -230,7 +238,10 @@ To recolor highlighting in your block only, set the variables on a scoped select
 When a surface has a program palette (`.sf-pal` on the regions), `.sf-pal .tk-*` rules color tokens from
 `--sf-p-syntax*` instead (see [Program palette](#program-palette)). A `syntax*` token the palette leaves
 out draws in the surrounding text color, not in `--tk-*`; `.tk-inserted` and `.tk-deleted` read
-`--sf-c-ins` and `--sf-c-error`. Plugin surfaces don't have a palette, so the `--tk-*` colors apply.
+`--sf-c-ins` and `--sf-c-error`. Categories a palette has no token for take the nearest one:
+`.tk-doc` reads `syntaxComment`, `.tk-macro` `syntaxFunction`, `.tk-property` `syntaxVariable`,
+`.tk-escape` `syntaxOperator`, `.tk-constant` `syntaxNumber`, `.tk-tag` `syntaxKeyword`, `.tk-heading`
+`mdHeading` and `.tk-link` `mdLink`. Plugin surfaces don't have a palette, so the `--tk-*` colors apply.
 
 ## Terminal tokens
 

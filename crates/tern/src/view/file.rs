@@ -2807,6 +2807,14 @@ pub fn command(app: &mut Tern, command: super::commands::Command) {
 		Command::NextChange | Command::PrevChange => {
 			stencil_editor::file::step_change(app, id, command == Command::PrevChange);
 		},
+		Command::FoldAll | Command::UnfoldAll => {
+			let chord = if command == Command::FoldAll {
+				stencil_editor::keys::Chord::FoldAll
+			} else {
+				stencil_editor::keys::Chord::UnfoldAll
+			};
+			stencil_editor::code::run_chord(app, id, 0, chord);
+		},
 		Command::ToggleSource => {
 			let mode = app.session.pane(id).and_then(Pane::file).map(|b| b.mode);
 			let next = match mode {

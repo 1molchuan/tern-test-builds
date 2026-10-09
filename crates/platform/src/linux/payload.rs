@@ -86,6 +86,14 @@ impl Payload {
 		payload
 	}
 
+	/// The flavors of plain `text` alone (the primary selection's).
+	pub fn text(text: String) -> Self {
+		let mut payload = Self::default();
+		payload.add_text(&text);
+		payload.clip.text = Some(text);
+		payload
+	}
+
 	/// The flavors of a drag of `data`: files and URLs as a URI list, the
 	/// text (else the URLs) as text.
 	pub fn drag(data: &DragData) -> Self {

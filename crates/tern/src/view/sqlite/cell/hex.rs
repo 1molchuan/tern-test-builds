@@ -452,8 +452,12 @@ impl HexEditor {
 			EditCommand::MoveDown { extend } => self.move_to((self.caret + 16).min(len), extend),
 			EditCommand::MoveLineStart { extend } => self.move_to(row_start, extend),
 			EditCommand::MoveLineEnd { extend } => self.move_to((row_start + 15).min(len), extend),
-			EditCommand::MoveDocStart { extend } => self.move_to(0, extend),
-			EditCommand::MoveDocEnd { extend } => self.move_to(len, extend),
+			EditCommand::MoveDocStart { extend } | EditCommand::PageUp { extend } => {
+				self.move_to(0, extend);
+			},
+			EditCommand::MoveDocEnd { extend } | EditCommand::PageDown { extend } => {
+				self.move_to(len, extend);
+			},
 			EditCommand::SelectAll => {
 				self.anchor = Some(0);
 				self.caret = len;
@@ -516,7 +520,12 @@ impl HexEditor {
 					return Some(true);
 				}
 			},
-			EditCommand::InsertNewline | EditCommand::Copy | EditCommand::Cut | EditCommand::Paste => {
+			EditCommand::InsertNewline
+			| EditCommand::Copy
+			| EditCommand::Cut
+			| EditCommand::Paste
+			| EditCommand::ScrollToStart
+			| EditCommand::ScrollToEnd => {
 				return None;
 			},
 		}

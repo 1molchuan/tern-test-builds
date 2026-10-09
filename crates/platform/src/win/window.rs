@@ -299,6 +299,11 @@ pub struct Shared {
 	cursor:                  Cell<Cursor>,
 	/// `TrackMouseEvent` is armed: the pointer is over the client area.
 	tracking:                Cell<bool>,
+	/// Typing hid the pointer ([`Self::hide_pointer`]) until the mouse moves.
+	typing_hidden:           Cell<bool>,
+	/// Client position (`WM_MOUSEMOVE` `lParam`) of the last mouse move, to
+	/// tell motion from the moves Windows repeats in place.
+	mouse_at:                Cell<Option<LPARAM>>,
 	/// Mouse buttons held since a press in the client area (bit per
 	/// [`MouseButton`]); the window has mouse capture while non-zero.
 	buttons:                 Cell<u8>,
@@ -678,6 +683,8 @@ impl Shared {
 			scale: Cell::new(1.0),
 			cursor: Cell::new(Cursor::Arrow),
 			tracking: Cell::new(false),
+			typing_hidden: Cell::new(false),
+			mouse_at: Cell::new(None),
 			buttons: Cell::new(0),
 			last_press: Cell::new(None),
 			contacts: RefCell::new(Vec::new()),
@@ -1837,6 +1844,10 @@ impl Shared {
 
 	/// Hover or drag movement; arms the leave notification.
 	fn pointer_moved(&self, wparam: WPARAM, lparam: LPARAM) {
+		let moved = self.mouse_at.replace(Some(lparam)) != Some(lparam);
+		if moved && self.typing_hidden.replace(false) {
+			self.apply_cursor();
+		}
 		if !self.tracking.replace(true) {
 			let mut track = TRACKMOUSEEVENT {
 				cbSize:      mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -2037,13 +2048,26 @@ impl Shared {
 		}
 	}
 
+	/// Hides the pointer over the client area until the mouse moves, when
+	/// the system's "Hide pointer while typing" (`SPI_GETMOUSEVANISH`) is on.
+	pub fn hide_pointer(&self) {
+		if mouse_vanish() && !self.typing_hidden.replace(true) && self.tracking.get() {
+			self.apply_cursor();
+		}
+	}
+
 	/// Shows the requested cursor (`Hidden`: none). Windows has no zoom,
 	/// hand-grab, context-menu, alias, copy or cell system cursors: zoom,
 	/// context-menu, alias and copy fall back to the arrow, grab, grabbing,
 	/// move and all-scroll to the move cursor, cell to the crosshair; one-way
 	/// edge resizes use the two-way ones.
 	fn apply_cursor(&self) {
-		let name = match self.cursor.get() {
+		let cursor = if self.typing_hidden.get() {
+			Cursor::Hidden
+		} else {
+			self.cursor.get()
+		};
+		let name = match cursor {
 			Cursor::Hidden => {
 				// SAFETY: a null cursor hides it over the client area.
 				unsafe { SetCursor(ptr::null_mut()) };
@@ -2603,6 +2627,15 @@ pub fn user_dword(key: PCWSTR, name: PCWSTR) -> Option<u32> {
 		)
 	};
 	(status == 0).then_some(value)
+}
+
+/// The system's "Hide pointer while typing" mouse setting.
+fn mouse_vanish() -> bool {
+	use windows_sys::Win32::UI::WindowsAndMessaging::SPI_GETMOUSEVANISH;
+	let mut on: BOOL = 0;
+	// SAFETY: the action writes one `BOOL` to the pointer.
+	unsafe { SystemParametersInfoW(SPI_GETMOUSEVANISH, 0, (&raw mut on).cast::<c_void>(), 0) };
+	on != 0
 }
 
 /// Whether client-area animations are off, which Chrome reports as

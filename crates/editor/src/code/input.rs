@@ -1,7 +1,8 @@
 //! The code view's input: `BeforeInput` intents (typing, composition,
 //! editing commands, pastes), the editor chords the text system has no
 //! command for, the mouse (click, word and line drags, ⌥ carets and column
-//! boxes, ⌘-click links), the wheel and trackpad (pixel scrolling, rubber
+//! boxes, the middle button, ⌘-click links, dragging the selection's text,
+//! pointer shapes), the wheel and trackpad (pixel scrolling, rubber
 //! band, notches), pinch (font size) and the scrollbar. The key table is
 //! [`crate::keys`].
 //!
@@ -15,14 +16,14 @@ use stencil_kit::{
 };
 use stencil_textbuf::{Selection, Selections, Transaction};
 use stencil_ui::{
-	BeforeInput, EditCommand, Event, EventKind, NodeId, PointerButton, Ui,
+	BeforeInput, EditCommand, Event, EventKind, Modifiers, NodeId, PointerButton, Ui,
 	css::{Property as P, TransformFn},
 };
 
 use super::{
 	CodeView, Drag, DragMode, Exit, Layout, NOTCH_PX, NOTCH_ROWS,
 	edit::{self, Outcome, Reach},
-	select::{self, Motion},
+	select::{self, Motion, Unit},
 };
 use crate::{CodeMut, EditorHost, FileAction, MenuContext, OpenTarget, find, keys::Chord};
 
@@ -37,12 +38,17 @@ pub(super) fn wire<A: EditorHost>(
 ) {
 	ui.on(root, EventKind::BeforeInput, move |app: &mut A, ev| before_input(app, id, slot, ev));
 	ui.on(root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, slot, ev));
+	ui.on(root, EventKind::KeyUp, move |app: &mut A, ev| modifiers(app, id, slot, ev.mods));
 	ui.on(text, EventKind::PointerDown, move |app: &mut A, ev| pointerdown(app, id, slot, ev));
 	ui.on(root, EventKind::PointerMove, move |app: &mut A, ev| pointermove(app, id, slot, ev));
 	ui.on(root, EventKind::PointerLeave, move |app: &mut A, _| {
 		if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
 			view.close_hover(ui);
 			view.hover_diagnostic(ui, &doc, None);
+			view.pointer = None;
+			view.set_link(ui, &doc, None);
+			ui.remove_class(view.text_el, "gutter");
+			view.hover_gutter(ui, false);
 		}
 	});
 	ui.on(root, EventKind::DragOver, move |app: &mut A, ev| drag_over(app, id, slot, ev));
@@ -185,6 +191,23 @@ impl CodeView {
 		self.set_selections(ui, doc, sels);
 	}
 
+	/// ⇞/⇟ (`down`): moves the carets a viewport of rows less one of overlap
+	/// and scrolls a block view by the rows the primary caret moved, so it
+	/// keeps its screen row.
+	fn page<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, down: bool, extend: bool) {
+		let h = self.row_h();
+		let rows = ((f64::from(self.size[1]) / h).floor() as i64 - 1).max(1);
+		let motion = Motion::Page(if down { rows } else { -rows });
+		let (_, before, _) = self.map.point(&doc.text, self.sels.primary().head);
+		let sels = select::motion(&doc.text, &mut self.map, &self.sels, motion, extend);
+		let (_, after, _) = self.map.point(&doc.text, sels.primary().head);
+		if self.layout == Layout::Block {
+			self.clear_wheel();
+			self.set_offset((after as f64 - before as f64).mul_add(h, self.offset()));
+		}
+		self.set_selections(ui, doc, sels);
+	}
+
 	/// The link or path at byte `at` ([`link_at`]) with the viewport box of
 	/// its text on the row where it starts (to anchor a peek); `None` when
 	/// there is none or the cell is not measured yet.
@@ -272,8 +295,8 @@ impl CodeView {
 		)
 	}
 
-	/// Scrolls by `dx`/`dy` px (the host's ⇞/⇟ and scroll chords, scenario
-	/// wheels); the scrollbar shows.
+	/// Scrolls by `dx`/`dy` px (a host's scroll request); the scrollbar
+	/// shows.
 	pub fn scroll_by<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -283,13 +306,6 @@ impl CodeView {
 	) {
 		self.clear_wheel();
 		self.scroll_px(ui, doc, dx, dy);
-	}
-
-	/// Scrolls by `pages` viewports (less a row of overlap each).
-	pub fn scroll_pages<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, pages: f64) {
-		self.clear_wheel();
-		let page = (f64::from(self.size[1]) - self.row_h()).max(self.row_h());
-		self.scroll_px(ui, doc, 0.0, pages * page);
 	}
 
 	/// Scrolls to the document's start or `end`.
@@ -363,7 +379,8 @@ impl CodeView {
 		hit_end
 	}
 
-	/// Selects from the drag's origin to `at` by the drag's mode.
+	/// Selects from the drag's origin to `at` (visual `row`, display column
+	/// `col`) by the drag's mode.
 	fn drag_to<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -372,52 +389,197 @@ impl CodeView {
 		row: u64,
 		col: f64,
 	) {
-		let Some(drag) = self.drag.clone() else {
+		let Some((mode, origin)) = self.drag.as_ref().map(|d| (d.mode, d.origin)) else {
 			return;
 		};
-		let text = &doc.text;
-		let sel = match drag.mode {
-			DragMode::Char => Selection::new(drag.origin.anchor, at),
-			DragMode::Word => {
-				let (a, b) = stencil_textbuf::segment::word_at(text, at);
-				if at < drag.origin.start() {
-					Selection::new(drag.origin.end(), a)
+		let sels = match mode {
+			DragMode::Pick(unit) => {
+				let sel = select::pick(&doc.text, unit, origin, at);
+				let sel = if matches!(unit, Unit::Line) {
+					let past = |at| self.map.past_folds(&doc.text, at);
+					Selection::new(past(sel.anchor), past(sel.head))
 				} else {
-					Selection::new(drag.origin.start(), b.max(drag.origin.end()))
-				}
-			},
-			DragMode::Line => {
-				let line = text.byte_to_line(at);
-				let (a, b) = line_span(text, line);
-				if at < drag.origin.start() {
-					Selection::new(drag.origin.end(), a)
-				} else {
-					Selection::new(drag.origin.start(), b.max(drag.origin.end()))
-				}
+					sel
+				};
+				Selections::single(sel)
 			},
 			DragMode::Box(row0, col0) => {
-				let (lo, hi) = (row0.min(row), row0.max(row));
-				let (c0, c1) = (col0.min(col), col0.max(col));
-				let mut sels: Vec<Selection> = Vec::with_capacity((hi - lo + 1) as usize);
-				for r in lo..=hi {
-					let a = self.map.hit(text, r, c0);
-					let b = self.map.hit(text, r, c1);
-					let (anchor, head) = if col >= col0 { (a, b) } else { (b, a) };
-					sels.push(Selection::new(anchor, head));
-				}
-				let primary = if row >= row0 { sels.len() - 1 } else { 0 };
-				self.set_selections(ui, doc, Selections::new(sels, primary));
-				return;
+				select::column(&doc.text, &mut self.map, (row0, col0), (row, col))
 			},
-		};
-		let sels = if drag.adding {
-			let mut all = drag.keep;
-			all.push(sel);
-			all
-		} else {
-			Selections::single(sel)
+			DragMode::Hold | DragMode::Move(_) => return,
 		};
 		self.set_selections(ui, doc, sels);
+	}
+
+	/// A primary press `p` (or the click a press inside the selection turned
+	/// out to be): ⇧⌥ starts a column box from the primary selection's
+	/// anchor, ⌥ adds a caret (a drag makes a column box), ⇧ extends the
+	/// primary selection by the larger of the click's unit and the last
+	/// pick's, else the click's unit (one to four clicks: caret, word, line,
+	/// everything; the gutter picks lines) is picked. The drag that follows
+	/// extends it.
+	fn press<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, p: Press) {
+		let text = &doc.text;
+		let clicks = if p.gutter { 3 } else { p.clicks.max(1) };
+		let (shift, alt) = (p.mods.shift, p.mods.alt && !p.gutter);
+		let (mode, origin) = if alt && shift {
+			let (_, row0, col0) = self.map.point(text, self.sels.primary().anchor);
+			(DragMode::Box(row0, f64::from(col0)), Selection::caret(p.at))
+		} else if alt && clicks == 1 {
+			(DragMode::Box(p.row, p.col), Selection::caret(p.at))
+		} else if shift {
+			let last = self
+				.pick
+				.as_ref()
+				.filter(|(.., sels)| sels.same_ranges(&self.sels))
+				.map(|&(unit, origin, _)| (unit, origin));
+			let unit = Unit::of_clicks(clicks.max(last.map_or(1, |(u, _)| u.clicks())));
+			let origin = match last {
+				Some((Unit::Word | Unit::Line, origin)) => origin,
+				_ => Selection::caret(self.sels.primary().anchor),
+			};
+			(DragMode::Pick(unit), origin)
+		} else {
+			let unit = Unit::of_clicks(clicks);
+			let r = select::unit_at(text, unit, p.at);
+			(DragMode::Pick(unit), Selection::new(r.start, r.end))
+		};
+		self.drag = Some(Drag::new(mode, origin, p.xy, p.mods, PointerButton::Primary));
+		if matches!(mode, DragMode::Box(..)) && !shift {
+			// ⌥-click: one more caret; a drag replaces them with the box.
+			let mut sels = self.sels.clone();
+			sels.push(origin);
+			self.set_selections(ui, doc, sels);
+		} else {
+			self.drag_to(ui, doc, p.at, p.row, p.col);
+		}
+	}
+
+	/// Follows the dragging pointer at viewport (`x`, `y`): extends the
+	/// selection, or moves the drop caret of dragged text.
+	fn drag_over<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, x: f32, y: f32) {
+		let Some(mode) = self.drag.as_ref().map(|d| d.mode) else {
+			return;
+		};
+		match mode {
+			DragMode::Hold => {},
+			DragMode::Move(was) => {
+				let to = self.drop_at(ui, doc, x, y);
+				if to != was
+					&& let Some(drag) = &mut self.drag
+				{
+					drag.mode = DragMode::Move(to);
+					self.marks(doc);
+					ui.mark_paint(self.text_el);
+				}
+			},
+			DragMode::Pick(_) | DragMode::Box(..) => {
+				if let Some((at, row, col)) = self.hit_at(ui, doc, x, y) {
+					self.drag_to(ui, doc, at, row, col);
+				}
+			},
+		}
+	}
+
+	/// Ends the drag in progress (released, or Esc): its timer stops, the
+	/// drop caret and the drag cursor go. Returns it.
+	fn end_drag<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document) -> Option<Drag> {
+		let drag = self.drag.take()?;
+		if let Some(t) = drag.timer {
+			ui.cancel_timer(t);
+		}
+		if matches!(drag.mode, DragMode::Move(_)) {
+			ui.remove_class(self.text_el, "moving");
+			ui.remove_class(self.text_el, "copy");
+			self.marks(doc);
+			ui.mark_paint(self.text_el);
+		}
+		Some(drag)
+	}
+
+	/// Where dragged text would drop under viewport (`x`, `y`): `None` off
+	/// the text or on the dragged selection, where a release does nothing.
+	fn drop_at<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		x: f32,
+		y: f32,
+	) -> Option<usize> {
+		let r = ui.rect(self.text_el);
+		let inside = x >= self.text_left(ui, doc) && x <= r.x + r.w && (r.y..=r.y + r.h).contains(&y);
+		let (at, ..) = self.hit_at(ui, doc, x, y).filter(|_| inside)?;
+		let sel = self.sels.primary().range();
+		(!(sel.start..=sel.end).contains(&at)).then_some(at)
+	}
+
+	/// The viewport x where the text starts (the gutter's right edge).
+	fn text_left<A: 'static>(&self, ui: &mut Ui<A>, doc: &crate::Document) -> f32 {
+		let gutter = self
+			.metrics
+			.map_or(0.0, |m| self.gutter_cols(doc) as f32 * m.w);
+		ui.rect(self.text_el).x + gutter
+	}
+
+	/// The link or path under viewport (`x`, `y`): its text and target; none
+	/// past the line's end.
+	fn link_under<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		x: f32,
+		y: f32,
+	) -> Option<(std::ops::Range<usize>, OpenTarget)> {
+		let (at, _, col) = self.hit_at(ui, doc, x, y)?;
+		let (_, _, shown) = self.map.point(&doc.text, at);
+		if col - f64::from(shown) >= 1.0 {
+			return None;
+		}
+		link_at(&doc.text, at)
+	}
+
+	/// Pointer feedback at rest over viewport (`x`, `y`) with `mods` held:
+	/// the arrow over the gutter, and with ⌘ (PC: Ctrl) the link under the
+	/// pointer underlined with the pointing hand.
+	/// Returns whether the pointer is over the gutter.
+	fn point_at<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		x: f32,
+		y: f32,
+		mods: Modifiers,
+	) -> bool {
+		let gutter = x < self.text_left(ui, doc);
+		ui.toggle_class(self.text_el, "gutter", gutter);
+		let chip = !gutter
+			&& self
+				.hit_at(ui, doc, x, y)
+				.is_some_and(|(_, row, col)| self.chip_at(doc, row, col).is_some());
+		ui.toggle_class(self.text_el, "chip", chip);
+		let link = if mods.meta && !gutter {
+			self.link_under(ui, doc, x, y).map(|(r, _)| r)
+		} else {
+			None
+		};
+		self.set_link(ui, doc, link);
+		gutter
+	}
+
+	/// Shows `link` as the ⌘-hovered link (`None`: none).
+	fn set_link<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		link: Option<std::ops::Range<usize>>,
+	) {
+		if self.link == link {
+			return;
+		}
+		ui.toggle_class(self.text_el, "link", link.is_some());
+		self.link = link;
+		self.marks(doc);
+		ui.mark_paint(self.text_el);
 	}
 
 	/// Whether the last ⌘D run expanded a caret to a word and the
@@ -430,23 +592,83 @@ impl CodeView {
 			.is_some_and(|(sels, word)| *word && sels.same_ranges(&self.sels))
 	}
 
-	/// How far viewport y `y` is outside the text (negative: above).
-	fn beyond<A: 'static>(&self, ui: &mut Ui<A>, y: f32) -> f32 {
+	/// How far viewport point (`x`, `y`) is past the text's edges, toward
+	/// where it can still scroll (negative: left / above): the drag
+	/// auto-scroll's direction and speed. Sideways it counts from the
+	/// gutter's edge, and only while the text scrolls that way (never with
+	/// soft wrap).
+	fn beyond<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		x: f32,
+		y: f32,
+	) -> (f32, f32) {
 		let r = ui.rect(self.text_el);
-		if y < r.y {
+		let dy = if y < r.y {
 			y - r.y
 		} else if y > r.y + r.h {
 			y - (r.y + r.h)
 		} else {
 			0.0
-		}
+		};
+		let left = self.text_left(ui, doc);
+		let dx = if x < left && self.scroll_x > 0.0 {
+			x - left
+		} else if x > r.x + r.w && self.scroll_x < self.max_x(doc) {
+			x - (r.x + r.w)
+		} else {
+			0.0
+		};
+		(dx, dy)
 	}
 }
 
-/// Line `line`'s span including its terminator.
-fn line_span(text: &stencil_textbuf::Rope, line: usize) -> (usize, usize) {
-	let r = text.line_range(line);
-	(r.start, r.end + text.line_end_len(line))
+impl Drag {
+	/// A drag by `mode` from `origin`, pressed at viewport `xy` with `mods`
+	/// by `button`.
+	const fn new(
+		mode: DragMode,
+		origin: Selection,
+		xy: (f32, f32),
+		mods: Modifiers,
+		button: PointerButton,
+	) -> Self {
+		Self { mode, origin, at: xy, timer: None, from: xy, far: false, mods, button }
+	}
+}
+
+/// A primary press, as [`CodeView::press`] picks from it.
+#[derive(Clone, Copy, Debug)]
+struct Press {
+	/// The byte under the pointer.
+	at:     usize,
+	/// Its visual row.
+	row:    u64,
+	/// The pointer's display column (fractional).
+	col:    f64,
+	/// The click count.
+	clicks: u32,
+	/// Over the gutter (picks lines).
+	gutter: bool,
+	/// Held modifiers.
+	mods:   Modifiers,
+	/// The pointer (viewport px).
+	xy:     (f32, f32),
+}
+
+/// How far (px) the pointer moves before a press becomes a drag (a press
+/// inside the selection moving its text, a middle press a column box).
+const SLOP: f32 = 4.0;
+
+/// Whether a drop copies rather than moves: ⌥ on macOS, Ctrl elsewhere
+/// (`meta`: the shortcut key).
+const fn copies(mods: Modifiers) -> bool {
+	if cfg!(target_os = "macos") {
+		mods.alt
+	} else {
+		mods.meta
+	}
 }
 
 /// `BeforeInput`: typing, composition, the text system's commands, pastes,
@@ -456,6 +678,24 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) 
 		return;
 	};
 	ev.prevent();
+	// Typing and the key bindings' commands hide the pointer; pastes and the
+	// Edit menu's commands (a mouse may choose them) do not.
+	let typing = match &input {
+		BeforeInput::Insert(_) | BeforeInput::Preedit { .. } => true,
+		BeforeInput::Command(cmd) => !matches!(
+			cmd,
+			EditCommand::SelectAll
+				| EditCommand::Copy
+				| EditCommand::Cut
+				| EditCommand::Paste
+				| EditCommand::Undo
+				| EditCommand::Redo
+		),
+		BeforeInput::Paste(_) | BeforeInput::Select { .. } => false,
+	};
+	if typing {
+		hide_pointer(app, id, slot);
+	}
 	match input {
 		BeforeInput::Insert(s) => {
 			clear_preedit(app, id, slot);
@@ -518,6 +758,13 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) 
 	}
 }
 
+/// Typing: the host hides the pointer until the mouse moves.
+fn hide_pointer<A: EditorHost>(app: &mut A, id: u64, slot: u32) {
+	if let Some(CodeMut { ui, .. }) = app.code(id, slot) {
+		ui.input.hide_pointer = true;
+	}
+}
+
 /// Drops a composition in progress (a commit replaces it).
 fn clear_preedit<A: EditorHost>(app: &mut A, id: u64, slot: u32) {
 	if let Some(CodeMut { view, .. }) = app.code(id, slot)
@@ -534,12 +781,6 @@ fn clear_preedit<A: EditorHost>(app: &mut A, id: u64, slot: u32) {
 /// The text system's editing commands (also the context menu's Cut, Copy
 /// and Select all).
 pub fn command<A: EditorHost>(app: &mut A, id: u64, slot: u32, cmd: EditCommand) {
-	let word = |app: &mut A, forward: bool, reach: Reach| {
-		run(app, id, slot, |cx| {
-			let text = cx.text;
-			edit::delete(cx, forward, reach, &|at, fwd, reach| step(text, at, fwd, reach))
-		});
-	};
 	match cmd {
 		EditCommand::MoveLeft { extend } => motion(app, id, slot, Motion::Left, extend),
 		EditCommand::MoveRight { extend } => motion(app, id, slot, Motion::Right, extend),
@@ -551,11 +792,17 @@ pub fn command<A: EditorHost>(app: &mut A, id: u64, slot: u32, cmd: EditCommand)
 		EditCommand::MoveDown { extend } => vertical_or_exit(app, id, slot, true, extend),
 		EditCommand::MoveDocStart { extend } => motion(app, id, slot, Motion::DocStart, extend),
 		EditCommand::MoveDocEnd { extend } => motion(app, id, slot, Motion::DocEnd, extend),
-		EditCommand::DeleteBackward => word(app, false, Reach::Grapheme),
-		EditCommand::DeleteForward => word(app, true, Reach::Grapheme),
-		EditCommand::DeleteWordBackward => word(app, false, Reach::Word),
-		EditCommand::DeleteWordForward => word(app, true, Reach::Word),
-		EditCommand::DeleteToLineStart => word(app, false, Reach::LineStart),
+		EditCommand::PageUp { extend } => page(app, id, slot, false, extend),
+		EditCommand::PageDown { extend } => page(app, id, slot, true, extend),
+		// Home / End: the code-editor convention (smart line start, line end)
+		// over AppKit's scroll to the document's ends.
+		EditCommand::ScrollToStart => motion(app, id, slot, Motion::RowStart, false),
+		EditCommand::ScrollToEnd => motion(app, id, slot, Motion::RowEnd, false),
+		EditCommand::DeleteBackward => delete(app, id, slot, false, Reach::Grapheme),
+		EditCommand::DeleteForward => delete(app, id, slot, true, Reach::Grapheme),
+		EditCommand::DeleteWordBackward => delete(app, id, slot, false, Reach::Word),
+		EditCommand::DeleteWordForward => delete(app, id, slot, true, Reach::Word),
+		EditCommand::DeleteToLineStart => delete(app, id, slot, false, Reach::LineStart),
 		EditCommand::InsertNewline => run(app, id, slot, edit::newline),
 		EditCommand::InsertTab => run(app, id, slot, |cx| edit::indent(cx, false)),
 		EditCommand::Cancel => {
@@ -566,13 +813,8 @@ pub fn command<A: EditorHost>(app: &mut A, id: u64, slot: u32, cmd: EditCommand)
 				let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 					return;
 				};
-				let (start, end) = if view.layout == Layout::Inline {
-					let lines = view.map.lines();
-					(doc.text.line_to_byte(lines.start), doc.text.line_range(lines.end - 1).end)
-				} else {
-					(0, doc.text.len())
-				};
-				view.sels = Selections::single(Selection::new(start, end));
+				let whole = view.whole(&doc);
+				view.sels = Selections::single(Selection::new(whole.start, whole.end));
 				view.layout(ui, &doc);
 				Did::Moved
 			};
@@ -599,6 +841,14 @@ pub fn command<A: EditorHost>(app: &mut A, id: u64, slot: u32, cmd: EditCommand)
 	}
 }
 
+/// Deletes from every caret by `reach` (selections delete themselves).
+fn delete<A: EditorHost>(app: &mut A, id: u64, slot: u32, forward: bool, reach: Reach) {
+	run(app, id, slot, |cx| {
+		let text = cx.text;
+		edit::delete(cx, forward, reach, &|at, fwd, reach| step(text, at, fwd, reach))
+	});
+}
+
 /// The boundary a deletion from `at` reaches.
 fn step(text: &stencil_textbuf::Rope, at: usize, forward: bool, reach: Reach) -> usize {
 	use stencil_textbuf::segment;
@@ -607,6 +857,8 @@ fn step(text: &stencil_textbuf::Rope, at: usize, forward: bool, reach: Reach) ->
 		(Reach::Grapheme, true) => segment::next_grapheme(text, at),
 		(Reach::Word, false) => segment::word_left(text, at),
 		(Reach::Word, true) => segment::word_right(text, at),
+		(Reach::Subword, false) => segment::subword_left(text, at),
+		(Reach::Subword, true) => segment::subword_right(text, at),
 		(Reach::LineStart, _) => {
 			let line = text.byte_to_line(at);
 			let start = text.line_to_byte(line);
@@ -636,6 +888,18 @@ fn motion<A: EditorHost>(app: &mut A, id: u64, slot: u32, m: Motion, extend: boo
 			return;
 		};
 		view.motion(ui, &doc, m, extend);
+		Did::Moved
+	};
+	report(app, id, did);
+}
+
+/// ⇞/⇟ (`down`): the carets and the view move a page.
+fn page<A: EditorHost>(app: &mut A, id: u64, slot: u32, down: bool, extend: bool) {
+	let did = {
+		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+			return;
+		};
+		view.page(ui, &doc, down, extend);
 		Did::Moved
 	};
 	report(app, id, did);
@@ -764,14 +1028,23 @@ pub(super) fn toggle_key<A: EditorHost>(app: &mut A, id: u64, slot: u32, key: (u
 	}
 }
 
-/// Esc: one layer — find bar, then several carets, then a selection, then
-/// (inline views) back to the host. False when there was no layer to
-/// close (the key goes on to the app).
+/// Esc: one layer — a selection being dragged, the peek, the find bar,
+/// then several carets, then a selection, then (inline views) back to the
+/// host. False when there was no layer to close (the key goes on to the
+/// app).
 fn escape<A: EditorHost>(app: &mut A, id: u64, slot: u32) -> bool {
 	let exit = {
 		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 			return false;
 		};
+		if view
+			.drag
+			.as_ref()
+			.is_some_and(|d| matches!(d.mode, DragMode::Hold | DragMode::Move(_)))
+		{
+			view.end_drag(ui, &doc);
+			return true;
+		}
 		if view.peek.is_some() {
 			view.close_peek(ui);
 			return true;
@@ -800,6 +1073,7 @@ fn escape<A: EditorHost>(app: &mut A, id: u64, slot: u32) -> bool {
 /// Keys the text system has no command for: the editor chords of
 /// [`crate::keys`].
 fn keydown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	modifiers(app, id, slot, ev.mods);
 	let Some(press) = ev.key_press() else {
 		return;
 	};
@@ -825,6 +1099,20 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	}
 	ev.prevent();
 	ev.stop();
+	// Editing keys hide the pointer as typing does (not the menus' chords).
+	if matches!(
+		c,
+		Chord::MoveLines(_)
+			| Chord::DuplicateLines(_)
+			| Chord::Comment
+			| Chord::Indent(_)
+			| Chord::KillLine
+			| Chord::SubwordMove(_)
+			| Chord::SubwordSelect(_)
+			| Chord::SubwordDelete(_)
+	) {
+		hide_pointer(app, id, slot);
+	}
 	run_chord(app, id, slot, c);
 }
 
@@ -903,17 +1191,40 @@ pub fn run_chord<A: EditorHost>(app: &mut A, id: u64, slot: u32, c: Chord) {
 			}
 			app.selection_changed(id);
 		},
-		Chord::KillLine => run(app, id, slot, |cx| {
-			let text = cx.text;
-			edit::delete(cx, true, Reach::LineEnd, &|at, fwd, reach| step(text, at, fwd, reach))
-		}),
+		Chord::KillLine => delete(app, id, slot, true, Reach::LineEnd),
+		Chord::SubwordMove(right) | Chord::SubwordSelect(right) => {
+			let m = if right {
+				Motion::SubwordRight
+			} else {
+				Motion::SubwordLeft
+			};
+			motion(app, id, slot, m, matches!(c, Chord::SubwordSelect(_)));
+		},
+		Chord::SubwordDelete(forward) => delete(app, id, slot, forward, Reach::Subword),
+		Chord::Expand | Chord::Shrink => {
+			let did = {
+				let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+					return;
+				};
+				view.expand_selection(ui, &doc, c == Chord::Shrink);
+				Did::Moved
+			};
+			report(app, id, did);
+		},
+		Chord::Fold | Chord::Unfold | Chord::ToggleFold | Chord::FoldAll | Chord::UnfoldAll => {
+			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
+				view.fold_chord(ui, &doc, c);
+			}
+			app.selection_changed(id);
+		},
 	}
 }
 
-/// Press: focus; the gutter selects lines; ⌘-click opens a link or path;
-/// the secondary button opens the menu; otherwise the primary button places
-/// a caret (⇧ extends, ⌥ adds one, ⌥-drag makes a column box) and double /
-/// triple clicks select words / lines.
+/// Press: focus; the secondary button opens the menu; ⌘-click opens a link
+/// or path; the middle button makes a column box (a click pastes the
+/// primary selection); a primary press on a git marker shows its change,
+/// inside the primary selection holds it for a drag-and-drop, else picks
+/// ([`CodeView::press`]).
 fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	enum Then {
 		Nothing,
@@ -931,6 +1242,7 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 			return;
 		};
 		ev.prevent();
+		let in_gutter = ev.x < view.text_left(ui, &doc);
 		let secondary = ev.button == PointerButton::Secondary
 			|| (cfg!(target_os = "macos") && ev.mods.ctrl && ev.button == PointerButton::Primary);
 		let then = if secondary {
@@ -944,22 +1256,33 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 				block:     false,
 				diagram:   false,
 			})
-		} else if ev.mods.meta
-			&& let Some((_, target)) = link_at(&doc.text, at)
+		} else if ev.button == PointerButton::Primary
+			&& ev.mods.meta
+			&& !in_gutter
+			&& let Some((_, target)) = view.link_under(ui, &doc, ev.x, ev.y)
 		{
 			Then::Open(target)
+		} else if ev.button == PointerButton::Auxiliary {
+			// The middle button: a drag makes a column box; a click leaves
+			// the caret here and pastes the primary selection at release.
+			let mode = DragMode::Box(row, col);
+			let drag = Drag::new(mode, Selection::caret(at), (ev.x, ev.y), ev.mods, ev.button);
+			view.drag = Some(drag);
+			view.set_caret(ui, &doc, at);
+			Then::Moved
 		} else if ev.button == PointerButton::Primary {
 			let origin = ui.rect(view.text_el);
 			let cols = view.gutter_cols(&doc);
-			let in_gutter = view
-				.metrics
-				.is_some_and(|m| ev.x - origin.x < cols as f32 * m.w);
 			// The git lane, widened to a comfortable target.
 			let on_lane = view.metrics.is_some_and(|m| {
 				let lane = super::paint::git_lane_x(cols, m.w);
 				(ev.x - origin.x - lane).abs() <= super::paint::GIT_LANE + 3.0
 			});
 			let line = doc.text.byte_to_line(at);
+			// A press on a fold chevron folds or unfolds its line.
+			if in_gutter && view.fold_press(ui, &doc, row, ev.x - origin.x) {
+				return;
+			}
 			// A press on a git marker: inline, it shows or hides the change's
 			// old lines; in the gutter lane alone (or for added lines), it
 			// opens the peek.
@@ -974,47 +1297,40 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 				}
 				return;
 			}
-			let text = &doc.text;
-			let (mode, sel) = if in_gutter {
-				let (a, b) = line_span(text, text.byte_to_line(at));
-				(DragMode::Line, Selection::new(a, b))
-			} else if ev.mods.alt && !ev.mods.shift && ev.clicks <= 1 {
-				(DragMode::Box(row, col), Selection::caret(at))
+			// A press on a folded line's `⋯` chip unfolds it.
+			if !in_gutter && view.placeholder_press(ui, &doc, row, col) {
+				return;
+			}
+			// Drag-and-drop: a press inside the primary selection (one click,
+			// no ⇧, no ⌘ on macOS, an editable document) holds it; past the
+			// slop it drags the text, a release clicks.
+			let sel = view.sels.primary();
+			let cell = view.map.hit(&doc.text, row, col.floor());
+			let opens = cfg!(target_os = "macos") && ev.mods.meta;
+			let hold = !in_gutter
+				&& ev.clicks <= 1
+				&& !ev.mods.shift
+				&& !opens
+				&& !doc.read_only()
+				&& sel.start() <= cell
+				&& cell < sel.end();
+			if hold {
+				let drag = Drag::new(DragMode::Hold, sel, (ev.x, ev.y), ev.mods, ev.button);
+				view.drag = Some(drag);
+				Then::Nothing
 			} else {
-				match ev.clicks {
-					2 => {
-						let (a, b) = stencil_textbuf::segment::word_at(text, at);
-						(DragMode::Word, Selection::new(a, b))
-					},
-					n if n >= 3 => {
-						let (a, b) = line_span(text, text.byte_to_line(at));
-						(DragMode::Line, Selection::new(a, b))
-					},
-					_ if ev.mods.shift => {
-						(DragMode::Char, Selection::new(view.sels.primary().anchor, at))
-					},
-					_ => (DragMode::Char, Selection::caret(at)),
-				}
-			};
-			let adding = ev.mods.alt && !in_gutter && ev.clicks <= 1;
-			let keep = view.sels.clone();
-			let sels = if adding {
-				let mut all = keep.clone();
-				all.push(sel);
-				all
-			} else {
-				Selections::single(sel)
-			};
-			view.drag = Some(Drag {
-				mode,
-				origin: sel,
-				keep,
-				adding: adding && matches!(mode, DragMode::Char),
-				at: (ev.x, ev.y),
-				timer: None,
-			});
-			view.set_selections(ui, &doc, sels);
-			Then::Moved
+				let press = Press {
+					at,
+					row,
+					col,
+					clicks: ev.clicks,
+					gutter: in_gutter,
+					mods: ev.mods,
+					xy: (ev.x, ev.y),
+				};
+				view.press(ui, &doc, press);
+				Then::Moved
+			}
 		} else {
 			Then::Nothing
 		};
@@ -1116,13 +1432,17 @@ pub fn link_at(
 	looks.then(|| (from..from + token.len(), OpenTarget::Path { path: path.to_owned(), line, col }))
 }
 
-/// Motion: over a git change, its hover bar; extends a drag; past the
-/// text's edge it auto-scrolls.
+/// Motion: pointer feedback (the gutter's arrow, a ⌘-link) and, over a git
+/// change, its hover bar. A drag extends; a held selection's text goes with
+/// the pointer past the slop; past the text's edges it auto-scrolls.
 fn pointermove<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
 	};
+	view.pointer = Some((ev.x, ev.y));
 	if view.drag.is_none() {
+		let gutter = view.point_at(ui, &doc, ev.x, ev.y, ev.mods);
+		view.hover_gutter(ui, gutter);
 		if view.layout == Layout::Block && !view.git.hunks().is_empty() {
 			let hunk = view.row_at(ui, ev.y).and_then(|row| view.hunk_on_row(row));
 			view.hover_hunk(ui, &doc, hunk);
@@ -1135,15 +1455,27 @@ fn pointermove<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 		}
 		return;
 	}
-	if let Some(drag) = &mut view.drag {
-		drag.at = (ev.x, ev.y);
+	let Some(drag) = view.drag.as_mut() else {
+		return;
+	};
+	drag.at = (ev.x, ev.y);
+	drag.far |= (ev.x - drag.from.0).hypot(ev.y - drag.from.1) > SLOP;
+	if drag.mode == DragMode::Hold && drag.far {
+		// Past the slop: the drop caret follows.
+		drag.mode = DragMode::Move(None);
+		ui.add_class(view.text_el, "moving");
 	}
-	if let Some((at, row, col)) = view.hit_at(ui, &doc, ev.x, ev.y) {
-		view.drag_to(ui, &doc, at, row, col);
+	let (mode, far, button) = (drag.mode, drag.far, drag.button);
+	if matches!(mode, DragMode::Move(_)) {
+		ui.toggle_class(view.text_el, "copy", copies(ev.mods));
 	}
-	let beyond = view.beyond(ui, ev.y);
+	if !far && (mode == DragMode::Hold || button == PointerButton::Auxiliary) {
+		return;
+	}
+	view.drag_over(ui, &doc, ev.x, ev.y);
+	let beyond = view.beyond(ui, &doc, ev.x, ev.y);
 	let timer = view.drag.as_ref().and_then(|d| d.timer);
-	if beyond != 0.0 && timer.is_none() {
+	if beyond != (0.0, 0.0) && timer.is_none() {
 		let t = ui.after(AUTO_MS, move |app: &mut A| autoscroll(app, id, slot));
 		if let Some(drag) = &mut view.drag {
 			drag.timer = Some(t);
@@ -1151,7 +1483,8 @@ fn pointermove<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 	}
 }
 
-/// One auto-scroll tick of a drag held past an edge.
+/// One auto-scroll tick of a drag held past an edge: rows vertically, cells
+/// sideways, faster the farther out.
 fn autoscroll<A: EditorHost>(app: &mut A, id: u64, slot: u32) {
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
@@ -1159,43 +1492,89 @@ fn autoscroll<A: EditorHost>(app: &mut A, id: u64, slot: u32) {
 	let Some((x, y)) = view.drag.as_ref().map(|d| d.at) else {
 		return;
 	};
-	let beyond = view.beyond(ui, y);
+	let (dx, dy) = view.beyond(ui, &doc, x, y);
 	if let Some(drag) = &mut view.drag {
 		drag.timer = None;
 	}
-	if beyond == 0.0 {
+	if (dx, dy) == (0.0, 0.0) {
 		return;
 	}
 	let h = view.row_h();
-	let lines = scrollbar::auto_lines(beyond.abs(), h as f32) as f64;
-	view.scroll_px(ui, &doc, 0.0, beyond.signum() as f64 * lines * h);
-	if let Some((at, row, col)) = view.hit_at(ui, &doc, x, y) {
-		view.drag_to(ui, &doc, at, row, col);
-	}
+	let w = view.metrics.map_or(0.0, |m| m.w);
+	let rows = scrollbar::auto_lines(dy.abs(), h as f32) as f64 * f64::from(dy.signum());
+	let cells = scrollbar::auto_lines(dx.abs(), w) as f64 * f64::from(dx.signum());
+	view.scroll_px(ui, &doc, cells * f64::from(w), rows * h);
+	view.drag_over(ui, &doc, x, y);
 	let t = ui.after(AUTO_MS, move |app: &mut A| autoscroll(app, id, slot));
 	if let Some(drag) = &mut view.drag {
 		drag.timer = Some(t);
 	}
 }
 
-/// Release: ends a drag.
-fn pointerup<A: EditorHost>(app: &mut A, id: u64, slot: u32, _ev: &mut Event) {
-	let ended = {
-		let Some(CodeMut { ui, view, .. }) = app.code(id, slot) else {
+/// Release of the drag's button: a held selection never dragged clicks
+/// where it was pressed; dragged text drops where the drop caret shows,
+/// moved, or copied with ⌥ (PC: Ctrl), as one undo step; a middle click
+/// pastes the primary selection at its caret (the host reads it); a word,
+/// line or everything pick is kept for ⇧-click.
+fn pointerup<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
+	let did = {
+		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
 			return;
 		};
-		match view.drag.take() {
-			Some(drag) => {
-				if let Some(t) = drag.timer {
-					ui.cancel_timer(t);
+		if view.drag.as_ref().is_none_or(|d| d.button != ev.button) {
+			return;
+		}
+		let Some(drag) = view.end_drag(ui, &doc) else {
+			return;
+		};
+		match drag.mode {
+			DragMode::Hold => {
+				let (x, y) = drag.from;
+				if let Some((at, row, col)) = view.hit_at(ui, &doc, x, y) {
+					let press =
+						Press { at, row, col, clicks: 1, gutter: false, mods: drag.mods, xy: drag.from };
+					view.press(ui, &doc, press);
+					view.drag = None;
 				}
-				true
+				Did::Moved
 			},
-			None => false,
+			DragMode::Move(Some(to)) => {
+				let copy = copies(ev.mods);
+				view.edit(ui, &mut doc, |cx| edit::drop_text(cx, to, copy))
+			},
+			DragMode::Move(None) => Did::Nothing,
+			DragMode::Box(..) if drag.button == PointerButton::Auxiliary && !drag.far => {
+				view.set_caret(ui, &doc, drag.origin.head);
+				if !doc.read_only() {
+					ui.input.paste_primary = true;
+				}
+				Did::Moved
+			},
+			DragMode::Pick(unit) => {
+				view.pick = (unit != Unit::Char).then(|| (unit, drag.origin, view.sels.clone()));
+				Did::Moved
+			},
+			DragMode::Box(..) => Did::Moved,
 		}
 	};
-	if ended {
-		app.selection_changed(id);
+	report(app, id, did);
+}
+
+/// A modifier went down or up (or a key went down with them held): a
+/// dragged selection's cursor shows whether it would copy, and the ⌘-link
+/// under the resting pointer follows ⌘.
+fn modifiers<A: EditorHost>(app: &mut A, id: u64, slot: u32, mods: Modifiers) {
+	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+		return;
+	};
+	match view.drag.as_ref().map(|d| d.mode) {
+		Some(DragMode::Move(_)) => ui.toggle_class(view.text_el, "copy", copies(mods)),
+		Some(_) => {},
+		None => {
+			if let Some((x, y)) = view.pointer {
+				view.point_at(ui, &doc, x, y, mods);
+			}
+		},
 	}
 }
 

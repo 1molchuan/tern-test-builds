@@ -14,7 +14,7 @@ use std::{
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
-	NSApplication, NSColor, NSEventType, NSScreen, NSVisualEffectView, NSWindow,
+	NSApplication, NSColor, NSCursor, NSEventType, NSScreen, NSVisualEffectView, NSWindow,
 	NSWindowOrderingMode,
 };
 use objc2_core_graphics::CGPath;
@@ -328,6 +328,12 @@ impl Host {
 	/// Sets the mouse cursor shown over the view.
 	pub fn set_cursor(&mut self, cursor: Cursor) {
 		self.view.set_cursor(cursor);
+	}
+
+	/// Hides the pointer while the user types, until the mouse moves
+	/// (`NSCursor setHiddenUntilMouseMoves:`, as `NSTextView` does).
+	pub fn hide_pointer(&mut self) {
+		NSCursor::setHiddenUntilMouseMoves(true);
 	}
 
 	/// Starts a native window drag. Only effective while handling

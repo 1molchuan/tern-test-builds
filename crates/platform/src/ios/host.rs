@@ -132,6 +132,9 @@ impl Host {
 	/// No-op: touch screens show no cursor.
 	pub const fn set_cursor(&mut self, _cursor: Cursor) {}
 
+	/// No-op: the system decides when an iPad's pointer shows.
+	pub const fn hide_pointer(&mut self) {}
+
 	/// No-op: the system moves iOS windows.
 	pub const fn begin_window_drag(&mut self) {}
 

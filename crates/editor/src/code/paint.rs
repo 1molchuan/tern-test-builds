@@ -1,9 +1,10 @@
 //! The code painter: one painted element draws the visible rows of a
 //! [`Frame`] — row fills (current line, find marks, selections, bracket
-//! boxes, indent guides, the goto flash), glyphs pinned to the cell grid,
-//! underlines, the primary caret's trails and pulses, carets in the host's
-//! shape (the primary's box mid-glide) — and the gutter's line numbers at a
-//! fixed x.
+//! boxes, indent guides, the goto flash, fold placeholder chips), glyphs
+//! pinned to the cell grid, underlines, the primary caret's trails and
+//! pulses, carets in the host's shape (the primary's box mid-glide), the
+//! drop caret of dragged text — and the gutter (line numbers at a fixed x,
+//! the git lane, fold chevrons).
 //!
 //! Glyphs never go through per-row shaping. Each distinct grapheme cluster
 //! is laid out once at the current font ([`Clusters`]'s arena, ASCII by
@@ -53,22 +54,22 @@ pub struct Metrics {
 	pub h:    f32,
 }
 
-/// Ink slots: plain text, the eleven tokens, then the view's own.
+/// Ink slots: plain text, the nineteen tokens, then the view's own.
 pub mod ink {
 	/// Plain text (`--ed-fg`).
 	pub const FG: u8 = 0;
 	/// Control pictures and selected trailing whitespace (`--ed-dim`).
-	pub const DIM: u8 = 12;
+	pub const DIM: u8 = 20;
 	/// Line numbers (`--ed-num`).
-	pub const NUM: u8 = 13;
+	pub const NUM: u8 = 21;
 	/// The current line's number (`--ed-num-cur`).
-	pub const NUM_CUR: u8 = 14;
+	pub const NUM_CUR: u8 = 22;
 	/// Invalid-byte underlines (`--ed-bad`).
-	pub const BAD: u8 = 15;
+	pub const BAD: u8 = 23;
 	/// Deleted lines shown inline (`--ed-ghost`).
-	pub const GHOST: u8 = 16;
+	pub const GHOST: u8 = 24;
 	/// Number of ink slots.
-	pub const COUNT: usize = 17;
+	pub const COUNT: usize = 25;
 }
 
 /// The ink of a highlight token.
@@ -85,6 +86,14 @@ pub const fn token_ink(token: Token) -> u8 {
 		Token::Punctuation => 9,
 		Token::Inserted => 10,
 		Token::Deleted => 11,
+		Token::DocComment => 12,
+		Token::Macro => 13,
+		Token::Property => 14,
+		Token::Escape => 15,
+		Token::Constant => 16,
+		Token::Tag => 17,
+		Token::Heading => 18,
+		Token::Link => 19,
 	}
 }
 
@@ -102,6 +111,14 @@ const INK_VARS: [&str; ink::COUNT] = [
 	"--tk-punct",
 	"--tk-inserted",
 	"--tk-deleted",
+	"--tk-doc",
+	"--tk-macro",
+	"--tk-property",
+	"--tk-escape",
+	"--tk-constant",
+	"--tk-tag",
+	"--tk-heading",
+	"--tk-link",
 	"--ed-dim",
 	"--ed-num",
 	"--ed-num-cur",
@@ -147,8 +164,16 @@ mod fill {
 	pub const WORD_DEL: usize = 16;
 	/// Diagnostics: error squiggles (then warning, info: by severity code).
 	pub const DIAG: usize = 17;
+	/// The ⌘-hovered link's underline.
+	pub const LINK: usize = 20;
+	/// The drop caret of dragged text.
+	pub const DROP: usize = 21;
+	/// Fold chevrons and the placeholder's dots.
+	pub const FOLD: usize = 22;
+	/// The fold placeholder chip.
+	pub const FOLD_BG: usize = 23;
 	/// Number of fill slots.
-	pub const COUNT: usize = 20;
+	pub const COUNT: usize = 24;
 }
 
 /// Custom properties of the fills, by slot.
@@ -173,6 +198,10 @@ const FILL_VARS: [&str; fill::COUNT] = [
 	"--ed-diag-error",
 	"--ed-diag-warn",
 	"--ed-diag-info",
+	"--ed-link",
+	"--ed-drop",
+	"--ed-fold",
+	"--ed-fold-bg",
 ];
 
 /// Git marker: added lines.
@@ -191,6 +220,15 @@ pub const TINT_MOD: u8 = 2;
 pub const TINT_DEL: u8 = 3;
 /// Width of the git lane (px).
 pub const GIT_LANE: f32 = 3.0;
+/// Fold lane: a foldable line's ▾ (shown while the pointer is over the
+/// gutter).
+pub const FOLD_OPEN: u8 = 1;
+/// Fold lane: a folded line's ▸.
+pub const FOLD_SHUT: u8 = 2;
+/// Cells between a folded line's end and its placeholder chip.
+pub const CHIP_GAP: f32 = 0.5;
+/// Width of the placeholder chip (cells).
+pub const CHIP_COLS: f32 = 2.0;
 /// Corner radius of find marks (px).
 const MARK_RADIUS: f32 = 2.0;
 /// How long the goto flash lasts (ms).
@@ -228,6 +266,12 @@ pub const fn gutter_cols(lines: usize) -> u32 {
 /// view without a gutter has none: 0 cells).
 pub fn git_lane_x(gutter: u32, cell: f32) -> f32 {
 	gutter.saturating_sub(GUTTER_PAD) as f32 * cell + (cell * 0.5).round()
+}
+
+/// The fold lane's left edge from the gutter's left edge (px): the cell
+/// after the numbers' half cell of air and the git lane, one cell wide.
+pub fn fold_lane_x(gutter: u32, cell: f32) -> f32 {
+	gutter.saturating_sub(GUTTER_PAD - 1) as f32 * cell
 }
 
 /// A placed glyph of a row.
@@ -280,6 +324,12 @@ pub struct Row {
 	/// A phantom row: deleted line `k` shown above `line` (an inline diff),
 	/// not part of the text; `None`: the line's text.
 	pub ghost:    Option<u32>,
+	/// Fold lane: 0 none, [`FOLD_OPEN`] or [`FOLD_SHUT`] (a line's first
+	/// row).
+	pub fold:     u8,
+	/// The fold placeholder chip after a folded line's end: the display
+	/// column of the end (the line's last row).
+	pub chip:     Option<u32>,
 	/// Inline diff tint: 0 none, [`TINT_ADD`], [`TINT_MOD`], [`TINT_DEL`].
 	pub tint:     u8,
 	/// Changed words (inline diff): display-column ranges.
@@ -330,6 +380,8 @@ impl Row {
 		self.window = false;
 		self.git = 0;
 		self.ghost = None;
+		self.fold = 0;
+		self.chip = None;
 		self.tint = 0;
 		self.words.clear();
 		self.dirty = true;
@@ -407,6 +459,11 @@ pub struct Frame {
 	pub focused:       bool,
 	/// Bracket boxes: (visual row, display column, columns).
 	pub brackets:      SmallVec<[(u64, u32, u32); 2]>,
+	/// The link under the pointer with ⌘ held, underlined: (visual row,
+	/// display column, end column) per row it spans.
+	pub link:          SmallVec<[(u64, u32, u32); 2]>,
+	/// Where dragged text would drop (a steady bar in `--ed-drop`).
+	pub drop:          Option<Caret>,
 	/// Cells per indent level (indent guides).
 	pub unit:          u32,
 	/// The goto flash: document line and start time (ms).
@@ -631,6 +688,8 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		fx_row,
 		focused,
 		brackets,
+		link,
+		drop,
 		unit,
 		flash,
 		copied,
@@ -764,6 +823,28 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			);
 		}
 	}
+	// Fold placeholders: a chip of three dots after a folded line's end.
+	for (i, row) in rows.iter().enumerate() {
+		let (Some(col), Some(y)) = (row.chip, row_top(first + i as u64)) else {
+			continue;
+		};
+		let x = snap(x_of(col) + CHIP_GAP * m.w);
+		let w = snap(CHIP_COLS * m.w);
+		let inset = (m.h * 0.18).round().max(2.0);
+		let chip = gfx::Rect::new(x, y + inset, w, m.h - 2.0 * inset);
+		cx.scene
+			.fill(chip, gfx::Radii::all((chip.h * 0.35).min(4.0)), &solid(fill::FOLD_BG));
+		let r = (m.h * 0.07).clamp(1.0, 1.6);
+		let mid = chip.y + chip.h * 0.5;
+		for k in 1..=3 {
+			let dx = chip.x + chip.w * k as f32 / 4.0;
+			cx.scene.fill(
+				gfx::Rect::new(dx - r, mid - r, 2.0 * r, 2.0 * r),
+				gfx::Radii::all(r),
+				&solid(fill::FOLD),
+			);
+		}
+	}
 	// Glyphs, bucketed by ink.
 	let Some((style, ..)) = &cache.style else {
 		cx.scene.pop_clip();
@@ -873,6 +954,17 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			}
 		}
 	}
+	// The ⌘-hovered link.
+	for &(row, a, b) in link.iter() {
+		if let Some(y) = row_top(row) {
+			let x = snap(x_of(a));
+			cx.scene.fill(
+				gfx::Rect::new(x, snap(y + baseline + 2.0), snap(x_of(b)) - x, t),
+				gfx::Radii::ZERO,
+				&solid(fill::LINK),
+			);
+		}
+	}
 	// Diagnostic squiggles: a zigzag under the marked cells.
 	for (i, row) in rows.iter().enumerate() {
 		if row.diags.is_empty() {
@@ -943,6 +1035,16 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				.fill(gfx::Rect::new(b.x + b.w, b.y, t, b.h), gfx::Radii::ZERO, &ring);
 		}
 	}
+	// The drop caret: steady, in its own ink, so it never reads as a caret.
+	if let Some(c) = drop
+		&& let Some(y) = row_top(c.row)
+	{
+		cx.scene.fill(
+			gfx::Rect::new(snap(x_of(c.col) - 1.0), y, 2.0, m.h),
+			gfx::Radii::all(1.0),
+			&solid(fill::DROP),
+		);
+	}
 	cx.scene.pop_clip();
 	if flash_a.is_some_and(|(_, a)| a > 0.0) || copied_a > 0.0 || marks_a < 1.0 {
 		cx.request_frame();
@@ -983,6 +1085,27 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 						.fill(gfx::Rect::new(x, y, GIT_LANE, m.h), gfx::Radii::ZERO, &c);
 				},
 			}
+		}
+	}
+	// Fold chevrons centered in the fold lane: ▸ folded, ▾ foldable.
+	if *gutter > GUTTER_PAD {
+		let ink = gfx::Paint::Solid(cache.inks.fill[fill::FOLD]);
+		let mid_x = snap(content.x + fold_lane_x(*gutter, m.w) + m.w * 0.5);
+		let s = (m.h * 0.15).clamp(2.0, 3.5);
+		for (i, row) in rows.iter().enumerate() {
+			if row.fold == 0 {
+				continue;
+			}
+			let Some(y) = row_top(first + i as u64) else {
+				continue;
+			};
+			let mid_y = y + m.h * 0.5;
+			let points = if row.fold == FOLD_SHUT {
+				[[mid_x - s * 0.5, mid_y - s], [mid_x + s * 0.5, mid_y], [mid_x - s * 0.5, mid_y + s]]
+			} else {
+				[[mid_x - s, mid_y - s * 0.5], [mid_x, mid_y + s * 0.5], [mid_x + s, mid_y - s * 0.5]]
+			};
+			cx.scene.stroke(&points, 1.3, &ink, None, true);
 		}
 	}
 	// The gutter: line numbers right-aligned after the lead, before the gap.

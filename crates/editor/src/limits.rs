@@ -3,8 +3,8 @@
 //!
 //! | Size of the file | [`Tier`] | What it gets |
 //! |---|---|---|
-//! | ≤ [`FULL`] (64 MiB) | `Full` | everything: highlighting, wrap, bracket matching, git markers |
-//! | ≤ [`EDITABLE`] (512 MiB) | `Large` | editing; highlighting, wrap, git markers and bracket matching off |
+//! | ≤ [`FULL`] (64 MiB) | `Full` | everything: highlighting, wrap, bracket matching, git markers, folding |
+//! | ≤ [`EDITABLE`] (512 MiB) | `Large` | editing; highlighting, wrap, git markers, bracket matching and folding off |
 //! | ≤ [`TEXT`] (2 GiB) | `Paged` | read-only; the text streams in (the first screen at once, the rest in the background) |
 //! | larger | `HexPaged` | hex paging |
 //!
@@ -22,7 +22,8 @@
 //! [`HIGHLIGHT_CHARS`] characters of a line, lines longer than
 //! [`COLUMN_INDEX_BYTES`] get a column index with a checkpoint every
 //! [`COLUMN_STEP`] columns, and the accessibility text window holds at most
-//! [`A11Y_CHARS`] characters.
+//! [`A11Y_CHARS`] characters. A selection becomes the primary selection only
+//! up to [`PRIMARY_BYTES`].
 //!
 //! The inline git diff (git markers' tints, word highlights and deleted
 //! lines shown in place) degrades to the gutter lane alone past
@@ -53,6 +54,12 @@ pub const COLUMN_INDEX_BYTES: usize = 16 << 10;
 pub const COLUMN_STEP: u32 = 4_096;
 /// Characters of text around the caret exposed to assistive technology.
 pub const A11Y_CHARS: usize = 10_000;
+/// Most selected bytes a code view makes the primary selection.
+///
+/// The primary selection is what a middle click pastes on Linux, copied once
+/// the selection settles; past this it stays as it was (⌘C still copies
+/// everything).
+pub const PRIMARY_BYTES: usize = 1 << 20;
 /// Most find marks counted; the count reads `100,000+` past it.
 pub const FIND_CAP: usize = 100_000;
 /// Lines measured synchronously when the wrap width changes (the rest go
@@ -128,6 +135,11 @@ impl Tier {
 
 	/// Whether the bracket pair around the caret is boxed.
 	pub const fn brackets(self) -> bool {
+		matches!(self, Self::Full)
+	}
+
+	/// Whether code folds.
+	pub const fn folds(self) -> bool {
 		matches!(self, Self::Full)
 	}
 

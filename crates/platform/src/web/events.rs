@@ -275,6 +275,7 @@ fn pointer_move(shared: &Shared, event: &web_sys::Event) {
 		}
 		return;
 	}
+	shared.mouse_moved(event.client_x(), event.client_y());
 	let button = event.button();
 	if button >= 0 {
 		if event.buttons() & buttons_bit(button) == 0 {

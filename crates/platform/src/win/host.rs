@@ -199,6 +199,12 @@ impl Host {
 		self.shared.set_cursor(cursor);
 	}
 
+	/// Hides the pointer while the user types, until the mouse moves, when
+	/// the system's "Hide pointer while typing" is on.
+	pub fn hide_pointer(&mut self) {
+		self.shared.hide_pointer();
+	}
+
 	/// Moves the window with the pointer, like dragging its title bar. Only
 	/// effective while handling a left-button
 	/// [`Event::PointerDown`](crate::Event::PointerDown); runs after the

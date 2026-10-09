@@ -6,7 +6,8 @@
 //!
 //! Motions follow the macOS text system: ←/→ collapse a selection to its
 //! side before moving, ⌥ moves by words (the word semantics shared with
-//! every text field, `stencil_textbuf::segment`), ⌘←/→ go to the visual
+//! every text field, `stencil_textbuf::segment`), ⌃⌥ by subwords (camelCase
+//! humps, `snake_case` parts), ⌘←/→ go to the visual
 //! row's start (first non-blank first, then column 0) and end, ⌘↑/↓ to the
 //! document's ends, ⇧ extends every motion.
 //!
@@ -16,6 +17,10 @@
 //! selects every occurrence, ⌃⇧↑/↓ add a caret on the row above the
 //! topmost / below the bottommost caret, ⌥⇧I puts a caret at each line end
 //! of the selections, Esc collapses to the primary.
+//!
+//! Pointer picks: one to four clicks pick a caret, a word, a line or the
+//! text ([`Unit`]); a drag or a ⇧-click grows the picked span by whole
+//! units ([`pick`]); ⌥ drags pick a column box ([`column`]).
 
 use std::ops::Range;
 
@@ -40,6 +45,10 @@ pub enum Motion {
 	WordLeft,
 	/// ⌥→ to a word end.
 	WordRight,
+	/// ⌃⌥← to a subword start (camelCase humps, `snake_case` parts).
+	SubwordLeft,
+	/// ⌃⌥→ to a subword end.
+	SubwordRight,
 	/// ⌘← the visual row's start (smart: first non-blank, then column 0).
 	RowStart,
 	/// ⌘→ the visual row's end.
@@ -48,7 +57,8 @@ pub enum Motion {
 	Up,
 	/// ↓ one visual row.
 	Down,
-	/// ⇞/⇟ by this many rows (negative: up).
+	/// ⇞/⇟ by this many rows (negative: up), stopping on the first / last
+	/// row before going on to the document's start / end.
 	Page(i64),
 	/// ⌘↑ the document's start.
 	DocStart,
@@ -86,6 +96,8 @@ fn move_one(
 		Motion::Right => (segment::next_grapheme(text, head), None),
 		Motion::WordLeft => (segment::word_left(text, head), None),
 		Motion::WordRight => (segment::word_right(text, head), None),
+		Motion::SubwordLeft => (segment::subword_left(text, head), None),
+		Motion::SubwordRight => (segment::subword_right(text, head), None),
 		Motion::RowStart => (row_start(text, map, head), None),
 		Motion::RowEnd => (row_end(text, map, head), None),
 		Motion::Up | Motion::Down | Motion::Page(_) => {
@@ -100,15 +112,35 @@ fn move_one(
 			} else {
 				head
 			};
+			let rows = if matches!(motion, Motion::Page(_)) {
+				page_rows(text, map, from, rows)
+			} else {
+				rows
+			};
 			vertical(text, map, from, sel.goal, rows)
 		},
 		Motion::DocStart => (0, None),
 		Motion::DocEnd => (text.len(), None),
 	};
+	// A motion never rests in a fold: it steps over it the way it went.
+	let to = map.skip_folds(text, to, to > head);
 	if extend {
 		Selection { anchor: sel.anchor, head: to, goal }
 	} else {
 		Selection { anchor: to, head: to, goal }
+	}
+}
+
+/// A page of `rows` from `from`, stopping on the first or last row at the
+/// goal column; from that row it goes on to the document's start or end.
+fn page_rows(text: &Rope, map: &mut DisplayMap, from: usize, rows: i64) -> i64 {
+	let (_, row, _) = map.point(text, from);
+	let last = map.rows().saturating_sub(1) as i64;
+	let to = (row as i64 + rows).clamp(0, last);
+	if to == row as i64 {
+		rows
+	} else {
+		to - row as i64
 	}
 }
 
@@ -362,6 +394,91 @@ pub fn collapse(sels: &Selections) -> Option<Selections> {
 	(!p.is_empty()).then(|| Selections::single(Selection::caret(p.head)))
 }
 
+/// What a pointer selection selects by: its click count's unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unit {
+	/// Characters (a click).
+	Char,
+	/// Words (a double click).
+	Word,
+	/// Lines with their terminators (a triple click, the gutter).
+	Line,
+	/// The whole text (four clicks).
+	All,
+}
+
+impl Unit {
+	/// The unit of a press's `clicks`.
+	pub const fn of_clicks(clicks: u32) -> Self {
+		match clicks {
+			0 | 1 => Self::Char,
+			2 => Self::Word,
+			3 => Self::Line,
+			_ => Self::All,
+		}
+	}
+
+	/// How many clicks pick by it (a ⇧-click picks by the larger of its own
+	/// count and the last pick's unit).
+	pub const fn clicks(self) -> u32 {
+		match self {
+			Self::Char => 1,
+			Self::Word => 2,
+			Self::Line => 3,
+			Self::All => 4,
+		}
+	}
+}
+
+/// The span `unit` picks at byte `at`: a caret, the word, the line with its
+/// terminator, the text.
+pub fn unit_at(text: &Rope, unit: Unit, at: usize) -> Range<usize> {
+	match unit {
+		Unit::Char => at..at,
+		Unit::Word => {
+			let (a, b) = segment::word_at(text, at);
+			a..b
+		},
+		Unit::Line => {
+			let line = text.byte_to_line(at);
+			let r = text.line_range(line);
+			r.start..r.end + text.line_end_len(line)
+		},
+		Unit::All => 0..text.len(),
+	}
+}
+
+/// A pointer selection by `unit` from span `origin` to byte `at`.
+///
+/// For a drag, or a ⇧-click extending one: `origin` stays selected and
+/// grows by whole units toward `at`, anchored at its far side.
+pub fn pick(text: &Rope, unit: Unit, origin: Selection, at: usize) -> Selection {
+	let r = unit_at(text, unit, at);
+	if at < origin.start() {
+		Selection::new(origin.end(), r.start)
+	} else {
+		Selection::new(origin.start(), r.end.max(origin.end()))
+	}
+}
+
+/// A column box between the (visual row, display column) corners `from`
+/// and `to`: one selection per row from `from`'s column toward `to`'s, the
+/// primary on `to`'s row.
+pub fn column(text: &Rope, map: &mut DisplayMap, from: (u64, f64), to: (u64, f64)) -> Selections {
+	let ((row0, col0), (row, col)) = (from, to);
+	let (lo, hi) = (row0.min(row), row0.max(row));
+	let (c0, c1) = (col0.min(col), col0.max(col));
+	let mut sels: Vec<Selection> = Vec::with_capacity((hi - lo + 1) as usize);
+	for r in lo..=hi {
+		let a = map.hit(text, r, c0);
+		let b = map.hit(text, r, c1);
+		let (anchor, head) = if col >= col0 { (a, b) } else { (b, a) };
+		sels.push(Selection::new(anchor, head));
+	}
+	let primary = if row >= row0 { sels.len() - 1 } else { 0 };
+	Selections::new(sels, primary)
+}
+
 /// The byte range of the bracket pair around `at` (the bracket before or
 /// after the caret and its match), skipping brackets in strings and
 /// comments (`quoted`) and scanning at most `limit` bytes.
@@ -371,64 +488,99 @@ pub fn bracket_pair(
 	quoted: &dyn Fn(usize) -> bool,
 	limit: usize,
 ) -> Option<(usize, usize)> {
-	let is_open = |c: char| matches!(c, '(' | '[' | '{');
-	let is_close = |c: char| matches!(c, ')' | ']' | '}');
-	let partner = |c: char| match c {
-		'(' => ')',
-		'[' => ']',
-		'{' => '}',
-		')' => '(',
-		']' => '[',
-		_ => '{',
-	};
 	// Prefer the bracket after the caret, then the one before.
 	let candidates = [
 		text.chars_at(at).next().map(|c| (at, c)),
 		text.chars_before(at).next().map(|c| (at - c.len_utf8(), c)),
 	];
 	for (pos, c) in candidates.into_iter().flatten() {
-		if !(is_open(c) || is_close(c)) || quoted(pos) {
+		let Some(other) = partner(c).filter(|_| !quoted(pos)) else {
+			continue;
+		};
+		let found = if matches!(c, '(' | '[' | '{') {
+			close_after(text, pos + 1, c, other, quoted, limit).map(|p| (pos, p))
+		} else {
+			open_before(text, pos, other, c, quoted, limit).map(|p| (p, pos))
+		};
+		if found.is_some() {
+			return found;
+		}
+	}
+	None
+}
+
+/// The other bracket of `( [ { ) ] }`.
+pub const fn partner(c: char) -> Option<char> {
+	match c {
+		'(' => Some(')'),
+		'[' => Some(']'),
+		'{' => Some('}'),
+		')' => Some('('),
+		']' => Some('['),
+		'}' => Some('{'),
+		_ => None,
+	}
+}
+
+/// The unmatched `open` before byte `end`: nested `open`/`close` pairs
+/// are walked over, brackets in strings and comments (`quoted`) skipped,
+/// at most `limit` bytes scanned.
+pub fn open_before(
+	text: &Rope,
+	end: usize,
+	open: char,
+	close: char,
+	quoted: &dyn Fn(usize) -> bool,
+	limit: usize,
+) -> Option<usize> {
+	let mut depth = 0usize;
+	let mut p = end;
+	for ch in text.chars_before(end) {
+		p -= ch.len_utf8();
+		if end - p > limit {
+			break;
+		}
+		if quoted(p) {
 			continue;
 		}
-		let want = partner(c);
-		let mut depth = 0usize;
-		if is_open(c) {
-			let mut p = pos;
-			for ch in text.chars_at(pos) {
-				if p - pos > limit {
-					break;
-				}
-				if !quoted(p) {
-					if ch == c {
-						depth += 1;
-					} else if ch == want {
-						depth -= 1;
-						if depth == 0 {
-							return Some((pos, p));
-						}
-					}
-				}
-				p += ch.len_utf8();
+		if ch == close {
+			depth += 1;
+		} else if ch == open {
+			if depth == 0 {
+				return Some(p);
 			}
-		} else {
-			let mut p = pos + c.len_utf8();
-			for ch in text.chars_before(pos + c.len_utf8()) {
-				p -= ch.len_utf8();
-				if pos - p > limit {
-					break;
+			depth -= 1;
+		}
+	}
+	None
+}
+
+/// The unmatched `close` from byte `start` on (see [`open_before`]).
+pub fn close_after(
+	text: &Rope,
+	start: usize,
+	open: char,
+	close: char,
+	quoted: &dyn Fn(usize) -> bool,
+	limit: usize,
+) -> Option<usize> {
+	let mut depth = 0usize;
+	let mut p = start;
+	for ch in text.chars_at(start) {
+		if p - start > limit {
+			break;
+		}
+		if !quoted(p) {
+			if ch == open {
+				depth += 1;
+			} else if ch == close {
+				if depth == 0 {
+					return Some(p);
 				}
-				if !quoted(p) {
-					if ch == c {
-						depth += 1;
-					} else if ch == want {
-						depth -= 1;
-						if depth == 0 {
-							return Some((p, pos));
-						}
-					}
-				}
+				depth -= 1;
 			}
 		}
+		p += ch.len_utf8();
 	}
 	None
 }
@@ -538,5 +690,51 @@ mod tests {
 		assert_eq!(bracket_pair(&text, 17, &quoted, 10_000), Some((1, 16)));
 		assert_eq!(bracket_pair(&text, 3, &quoted, 10_000), Some((3, 5)));
 		assert_eq!(bracket_pair(&text, 0, &quoted, 10_000), None);
+	}
+
+	#[test]
+	fn picks_grow_from_their_span_by_whole_units() {
+		let text = rope("one two three\nfour five\nsix\n");
+		let span = |u, at| {
+			let r = unit_at(&text, u, at);
+			Selection::new(r.start, r.end)
+		};
+		let range = |s: Selection| (s.anchor, s.head);
+		// A word pick from `two`: forward to the end of `five`, back to the
+		// start of `one` anchored at `two`'s end.
+		let two = span(Unit::Word, 5);
+		assert_eq!(range(pick(&text, Unit::Word, two, 20)), (4, 23));
+		assert_eq!(range(pick(&text, Unit::Word, two, 1)), (7, 0));
+		assert_eq!(range(pick(&text, Unit::Word, two, 5)), (4, 7), "inside: the span");
+		// A line pick keeps whole lines, terminators included.
+		let first = span(Unit::Line, 2);
+		assert_eq!(range(pick(&text, Unit::Line, first, 16)), (0, 24));
+		let last = span(Unit::Line, 25);
+		assert_eq!(range(pick(&text, Unit::Line, last, 16)), (28, 14));
+		// From a caret (⇧-double-click after a click): the caret plus the
+		// clicked word.
+		assert_eq!(range(pick(&text, Unit::Word, Selection::caret(9), 16)), (9, 18));
+		assert_eq!(range(pick(&text, Unit::Word, Selection::caret(9), 5)), (9, 4));
+		// Characters run from the anchor; everything is everything.
+		assert_eq!(range(pick(&text, Unit::Char, Selection::caret(3), 0)), (3, 0));
+		let all = span(Unit::All, 0);
+		assert_eq!(range(pick(&text, Unit::All, all, 6)), (0, 28));
+		assert_eq!(Unit::of_clicks(0), Unit::Char);
+		assert_eq!(Unit::of_clicks(7), Unit::All, "four clicks and on");
+	}
+
+	#[test]
+	fn column_boxes_run_from_corner_to_corner() {
+		let text = rope("abcdef\nab\nabcdef\n");
+		let mut m = map(&text);
+		let heads = |s: &Selections| s.iter().map(|s| (s.anchor, s.head)).collect::<Vec<_>>();
+		// Down and right: the short middle line clamps, the primary is last.
+		let s = column(&text, &mut m, (0, 1.0), (2, 4.0));
+		assert_eq!(heads(&s), [(1, 4), (8, 9), (11, 14)]);
+		assert_eq!(s.primary_index(), 2);
+		// Up and left: heads on the left, the primary on the top row.
+		let s = column(&text, &mut m, (2, 4.0), (0, 1.0));
+		assert_eq!(heads(&s), [(4, 1), (9, 8), (14, 11)]);
+		assert_eq!(s.primary_index(), 0);
 	}
 }

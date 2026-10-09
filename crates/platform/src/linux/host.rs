@@ -148,6 +148,11 @@ impl Host {
 		self.win.set_cursor(cursor);
 	}
 
+	/// Hides the pointer while the user types, until the mouse moves.
+	pub fn hide_pointer(&mut self) {
+		self.win.hide_pointer();
+	}
+
 	/// Moves the window with the pointer, like dragging a title bar
 	/// (`xdg_toplevel.move`, X11's `_NET_WM_MOVERESIZE`). Only effective
 	/// while handling a [`Event::PointerDown`](crate::Event::PointerDown);
@@ -298,6 +303,22 @@ impl Host {
 	pub fn set_clipboard(&mut self, data: &ClipboardData) {
 		let shared = &self.win.shared;
 		shared.server.set_clipboard(shared, data);
+	}
+
+	/// Plain text of the primary selection (the seat's
+	/// `zwp_primary_selection_device_v1` selection, X11's `PRIMARY`): what a
+	/// middle click pastes. Another client's is read like the clipboard's
+	/// (bounded by the read timeout); this process's own is answered from
+	/// memory.
+	pub fn primary_text(&self) -> Option<String> {
+		self.win.shared.server.primary_text()
+	}
+
+	/// Makes `text` the primary selection, which other apps paste on a
+	/// middle click (Wayland compositors accept it only while a window has
+	/// focus).
+	pub fn set_primary(&mut self, text: String) {
+		self.win.shared.server.set_primary(text);
 	}
 
 	/// Shows an open-file (or folder) dialog (`zenity`, else `kdialog`);

@@ -592,6 +592,9 @@ impl Dispatch<WlSeat, ()> for State {
 				if let Some(manager) = &globals.data {
 					*seat.device.borrow_mut() = Some(manager.get_data_device(wl_seat, qh, ()));
 				}
+				if let Some(manager) = &globals.primary {
+					*seat.primary.borrow_mut() = Some(manager.get_device(wl_seat, qh, ()));
+				}
 			} else {
 				if let Some(text) = seat.text.borrow_mut().take() {
 					text.destroy();

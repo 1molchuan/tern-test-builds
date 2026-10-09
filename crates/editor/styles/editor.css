@@ -40,6 +40,12 @@
 	--ed-diag-error: var(--bad);
 	--ed-diag-warn: var(--warn);
 	--ed-diag-info: var(--accent);
+	--ed-link: var(--accent);
+	--ed-drop: var(--ed-fg);
+	/* Fold chevrons and the placeholder chip's dots sit between the numbers'
+  and the current number's ink; the chip is a quiet ink-alpha fill. */
+	--ed-fold: color-mix(in srgb, var(--ed-fg) 48%, var(--tv-bg, var(--card)));
+	--ed-fold-bg: var(--l2);
 }
 
 /* ---------- the view */
@@ -67,9 +73,24 @@
 		overflow-x: hidden;
 	}
 }
+/* The pointer over the text is the I-beam (inherited); the gutter takes the
+   arrow, a ⌘-hovered link and a fold's placeholder chip the hand, a dragged
+   selection the arrow (copy with the copy modifier). The view sets these
+   classes by pointer position. */
 .ed-text {
 	position: absolute;
 	inset: 0;
+	&.gutter,
+	&.moving {
+		cursor: default;
+	}
+	&.link,
+	&.chip {
+		cursor: pointer;
+	}
+	&.moving.copy {
+		cursor: copy;
+	}
 	&.settle {
 		transition: transform 0.32s var(--out);
 	}

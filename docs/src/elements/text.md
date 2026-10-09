@@ -435,12 +435,20 @@ Highlight token classes, from kit's highlighter:
 | Class | Color variable | Typical tokens |
 | --- | --- | --- |
 | `.tk-comment` | `--tk-comment` | comments |
+| `.tk-doc` | `--tk-doc` | documentation comments (`///`, `/** */`, docstrings) |
 | `.tk-keyword` | `--tk-keyword` | keywords |
 | `.tk-function` | `--tk-function` | function names |
+| `.tk-macro` | `--tk-macro` | macros, attributes, decorators (`println!`, `#[derive]`, `@sealed`) |
 | `.tk-variable` | `--tk-variable` | variables |
-| `.tk-string` | `--tk-string` | strings |
+| `.tk-property` | `--tk-property` | fields, properties, object and config keys, markup attribute names |
+| `.tk-string` | `--tk-string` | strings, inline code |
+| `.tk-escape` | `--tk-escape` | escapes and format placeholders in strings, markup entities |
 | `.tk-number` | `--tk-number` | numbers |
+| `.tk-constant` | `--tk-constant` | `true`, `None`, `nil`, named constants, enum members |
 | `.tk-type` | `--tk-type` | types |
+| `.tk-tag` | `--tk-tag` | markup tag names (HTML, JSX, XML) |
+| `.tk-heading` | `--tk-heading` | markup headings |
+| `.tk-link` | `--tk-link` | markup link text and targets |
 | `.tk-operator` | `--tk-operator` | operators |
 | `.tk-punct` | `--tk-punct` | punctuation |
 | `.tk-inserted` | `--tk-inserted` | inserted lines (diff grammar) |
