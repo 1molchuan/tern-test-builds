@@ -72,6 +72,7 @@ use stencil_ui::{
 	input::{Preedit, selection_range},
 	paint::client_rect,
 };
+use xutf::Text as _;
 
 use self::markdown::{Look, Preview};
 use super::editing::{self, Motion, Op, Plan, Sel, byte_to_utf16, len16};
@@ -130,27 +131,13 @@ pub enum Piece {
 /// an offset inside a surrogate pair rounds down to the character it
 /// splits.
 pub fn utf16_to_byte(text: &str, off: usize) -> usize {
-	let mut units = 0;
-	for (i, c) in text.char_indices() {
-		if units + c.len_utf16() > off {
-			return i;
-		}
-		units += c.len_utf16();
-	}
-	text.len()
+	text.unit_offset::<u16>(off)
 }
 
 /// The character index of UTF-16 offset `off` in `text` (see
 /// [`utf16_to_byte`]).
 pub fn utf16_to_char(text: &str, off: usize) -> usize {
-	let mut units = 0;
-	for (i, c) in text.chars().enumerate() {
-		if units + c.len_utf16() > off {
-			return i;
-		}
-		units += c.len_utf16();
-	}
-	text.chars().count()
+	text[..utf16_to_byte(text, off)].chars().count()
 }
 
 /// Splits `text` into [`Piece`]s: styled runs and the caret between them.

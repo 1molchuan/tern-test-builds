@@ -38,6 +38,7 @@
 use std::{borrow::Cow, cmp::Ordering, fmt, mem::MaybeUninit, ops::Range, sync::Arc};
 
 use smallvec::SmallVec;
+use xutf::Text as _;
 
 use crate::{
 	change::ChangeSet,
@@ -947,7 +948,7 @@ impl Rope {
 			+ if f.ascii() {
 				local
 			} else {
-				lines::char_to_byte(f.leaf.as_str(), local)
+				f.leaf.as_str().unit_offset::<u32>(local)
 			}
 	}
 
@@ -978,7 +979,7 @@ impl Rope {
 			+ if f.ascii() {
 				local
 			} else {
-				lines::utf16_to_byte(f.leaf.as_str(), local)
+				f.leaf.as_str().unit_offset::<u16>(local)
 			}
 	}
 

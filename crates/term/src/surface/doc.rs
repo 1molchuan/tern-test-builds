@@ -16,6 +16,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use serde_json::{Map, Value};
+use xutf::Text as _;
 
 /// Most nodes a surface holds; further `add`s are rejected
 /// (`docs/src/protocol/operations.md`, limits).
@@ -1363,19 +1364,11 @@ fn value_weight(value: &Value) -> usize {
 }
 
 /// The byte offset of UTF-16 offset `units` in `text`, `None` inside a
-/// surrogate pair.
+/// surrogate pair or past the end: there the offset rounds down to where the
+/// unit before it does, which never happens on a boundary.
 fn utf16_to_byte(text: &str, units: usize) -> Option<usize> {
-	let mut seen = 0;
-	for (byte, ch) in text.char_indices() {
-		if seen == units {
-			return Some(byte);
-		}
-		seen += ch.len_utf16();
-		if seen > units {
-			return None;
-		}
-	}
-	(seen == units).then_some(text.len())
+	let at = text.unit_offset::<u16>(units);
+	(units == 0 || text.unit_offset::<u16>(units - 1) != at).then_some(at)
 }
 
 /// JavaScript's `String(value)` for a JSON value, `"undefined"` for a

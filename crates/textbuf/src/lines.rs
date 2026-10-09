@@ -150,26 +150,6 @@ pub fn utf16_count(bytes: &[u8]) -> usize {
 	char_count(bytes) + bytes.iter().filter(|&&b| b >= 0xf0).count()
 }
 
-/// The byte offset of char `n` in `s` (`s.len()` past the end).
-#[must_use]
-pub fn char_to_byte(s: &str, n: usize) -> usize {
-	s.char_indices().nth(n).map_or(s.len(), |(at, _)| at)
-}
-
-/// The byte offset of the char holding UTF-16 unit `n` in `s` (the start of
-/// a surrogate pair's char for its second unit; `s.len()` past the end).
-#[must_use]
-pub fn utf16_to_byte(s: &str, n: usize) -> usize {
-	let mut units = 0;
-	for (at, c) in s.char_indices() {
-		units += c.len_utf16();
-		if units > n {
-			return at;
-		}
-	}
-	s.len()
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -198,9 +178,5 @@ mod tests {
 		let s = "aé中😀";
 		assert_eq!(char_count(s.as_bytes()), 4);
 		assert_eq!(utf16_count(s.as_bytes()), 5);
-		assert_eq!(char_to_byte(s, 3), 6);
-		assert_eq!(utf16_to_byte(s, 3), 6);
-		assert_eq!(utf16_to_byte(s, 4), 6, "the low surrogate rounds down to its char");
-		assert_eq!(utf16_to_byte(s, 5), s.len());
 	}
 }

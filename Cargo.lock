@@ -7859,6 +7859,7 @@ dependencies = [
  "tiny-skia",
  "tracing",
  "usvg",
+ "xutf",
 ]
 
 [[package]]
@@ -9969,9 +9970,9 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xutf"
-version = "2.0.1"
+version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47d94d61a7b90959f6bfc793e4d2609eb4e3bc7bb024a8a8cc76645732e07252"
+checksum = "741277dd33422c9c51a23b3a79a6ec41b53fd13f8d9042b70332986ac40e2774"
 
 [[package]]
 name = "xxhash-rust"
