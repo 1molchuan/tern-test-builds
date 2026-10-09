@@ -675,6 +675,14 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f
 			dash.feed(&mut h);
 			round_caps.feed(&mut h);
 		},
+		// A leaf: the version stands for the recording, which is never walked.
+		Cmd::Fragment { rect, fragment } => {
+			h.write_u8(18);
+			rel(rect, o).feed(&mut h);
+			h.write_u64(fragment.id.get());
+			h.write_u64(fragment.version);
+			fragment.size.feed(&mut h);
+		},
 	}
 	h.finish()
 }

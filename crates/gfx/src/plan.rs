@@ -1,5 +1,6 @@
-//! Scene traversal: turns a [`Scene`] into instances, data records and an
-//! ordered list of GPU operations (`Renderer::ops`).
+//! Scene traversal: turns a [`Scene`] into a canvas's instances, data records
+//! and ordered list of GPU operations (`Canvas::ops`), and composites the
+//! canvases of the fragments it references.
 //!
 //! Ordering: a layer's content passes and filter passes are appended to the
 //! global op list as soon as the layer is met, so they run before any pass of
@@ -13,18 +14,18 @@ use glam::{Mat2, Mat3, Mat4, Vec2, Vec3, Vec4};
 use stencil_color::{PremulRgba, Rgba};
 
 use crate::{
-	Gpu,
-	atlas::PageSet,
+	atlas::Lookup,
+	canvas::{Access, Canvas, FragViews, View},
 	damage::{Feed, composite_params, filters_hash, hash_of, mix},
 	gpu_types::{Comp, FParams, Globals, NONE, Prim, fmode, kind},
 	raster::{axis_aligned, transform_scale},
 	renderer::{
-		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, Renderer, SLOT, Slot,
-		SvgRasterCache, SvgRasterEntry, Tex,
+		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, SLOT, Shared, Slot, SvgRasterCache,
+		SvgRasterEntry, Tex,
 	},
 	scene::{
-		BlendMode, Cmd, Dash, Filter, GlyphSource, Layer, LineStyle, Mask, Paint, Radii, Rect,
-		Sampling, Scene, Shadow, ShapeSet, Stop, Tile,
+		BlendMode, Cmd, Dash, Filter, Fragment, FragmentId, Layer, LineStyle, Mask, Paint, Radii,
+		Rect, Sampling, Scene, Shadow, ShapeSet, Stop, Tile,
 	},
 };
 
@@ -41,12 +42,16 @@ const SLOT_GUARD: u32 = 3;
 /// Largest total slot area (texels) of one backdrop atlas.
 const ATLAS_BUDGET: u64 = 4096 * 4096;
 
-/// Frame-wide planning inputs.
-struct Cx<'a, 'g> {
-	gpu:    &'a Gpu,
+/// Plan-wide inputs.
+struct Cx<'a> {
+	device: &'a wgpu::Device,
 	scene:  &'a Scene,
-	glyphs: &'a mut (dyn GlyphSource + 'g),
+	/// The frame's device scale.
 	scale:  f32,
+	/// Canvases of the fragments the scene references (planned already).
+	frags:  &'a FragViews,
+	/// The fragment this canvas draws (references to it draw nothing).
+	me:     Option<FragmentId>,
 }
 
 /// A run of a surface's work: instanced draws, or operations that must run
@@ -72,24 +77,22 @@ fn append_draw(draws: &mut Vec<Draw>, pipe: Pipe, tex: Tex, range: Range<u32>) {
 	draws.push(Draw { pipe, tex, range });
 }
 
-/// A planned glyph run's instances, kept for reuse by the next frame's
-/// identical run (`Renderer::glyph_run`).
+/// A planned glyph run's instances, kept for reuse by the next plan's
+/// identical run (`Canvas::glyph_run`).
 #[derive(Clone, Debug)]
 pub struct GlyphRun {
-	/// Its instances in `Renderer::prims` (`prev_prims` once the next frame
+	/// Its instances in `Canvas::prims` (`prev_prims` once the next plan
 	/// starts).
 	prims:  Range<u32>,
 	/// Bounds of the emitted glyphs.
 	bounds: Option<Rect>,
-	/// Atlas pages its glyphs live on.
-	pages:  PageSet,
 	/// Atlas epoch its slots were read under.
 	epoch:  u64,
 }
 
 /// A backdrop filter result to recompute, waiting in its surface's batch.
 struct BackdropJob {
-	/// Result key in `Renderer::backdrops`.
+	/// Result key in `Canvas::backdrops`.
 	key:        u64,
 	/// Region read, device px of the parent target: `[x, y, w, h]`.
 	region:     [u32; 4],
@@ -99,7 +102,7 @@ struct BackdropJob {
 	ext:        [u32; 2],
 	/// Parent device px of the result's texel 0.
 	tex_origin: [f32; 2],
-	/// The composite sampling the result (`Renderer::comps`), pointed at
+	/// The composite sampling the result (`Canvas::comps`), pointed at
 	/// its atlas slot once packed.
 	comp:       usize,
 	/// In a see-through parent, the draws composing what lies under the
@@ -196,7 +199,7 @@ struct Surf {
 	/// Clip stack; each entry is the intersection of the whole chain.
 	clips:       Vec<ClipEntry>,
 	segs:        Vec<Seg>,
-	/// Index into `Renderer::items` (the chain depth), `usize::MAX` for
+	/// Index into `Canvas::items` (the chain depth), `usize::MAX` for
 	/// scratch surfaces that record no items.
 	depth:       usize,
 	/// Bounds of what the current command drew so far.
@@ -511,6 +514,195 @@ fn expand(need: [i64; 4], full: [i64; 4], max: f32) -> [i64; 4] {
 	[x, y, w, h]
 }
 
+/// Where a layer's raster lies when planned under a surface whose visible
+/// rect is `visible` at `parent` texels per logical px ([`layer_geom`]).
+struct LayerGeom {
+	opacity:        f32,
+	destination_in: bool,
+	/// Filter margin, local px.
+	margin:         f32,
+	/// Union of the layer's snapshot warp targets (local px).
+	warp_target:    Option<Rect>,
+	/// Texels per local px.
+	scale:          f32,
+	/// Producer-chosen raster translation, wrapped into one texel.
+	offset:         Option<[f32; 2]>,
+	/// Texel rect of what the parent can see.
+	need:           [i64; 4],
+	/// Texel rect of the layer's whole content.
+	full:           [i64; 4],
+}
+
+impl LayerGeom {
+	/// Phase of the texel grid: texel edges sit at local `(n - f) / scale`.
+	fn phase(&self) -> [f32; 2] {
+		self.offset.unwrap_or([0.0; 2])
+	}
+
+	/// Local px of the top-left of texel rect `r`.
+	fn origin_of(&self, r: [i64; 4]) -> [f32; 2] {
+		let [fx, fy] = self.phase();
+		[(r[0] as f32 - fx) / self.scale, (r[1] as f32 - fy) / self.scale]
+	}
+}
+
+/// The raster geometry of `layer` under a surface whose visible rect is
+/// `visible` at `parent` texels per logical px (`device` the frame's device
+/// scale, `max` the texture size limit); `None` when the layer cannot show:
+/// transparent (unless it erases its destination) or entirely outside
+/// `visible`.
+fn layer_geom(
+	layer: &Layer,
+	visible: &Rect,
+	parent: f32,
+	device: f32,
+	max: f32,
+) -> Option<LayerGeom> {
+	let opacity = if layer.opacity.is_finite() {
+		layer.opacity.clamp(0.0, 1.0)
+	} else {
+		0.0
+	};
+	let destination_in = layer.blend == BlendMode::DestinationIn;
+	let mut full = layer.bounds;
+	// A mask's transparent area still erases its destination. Its own
+	// content clips must not shrink the area the composite acts upon.
+	if !destination_in {
+		if let Some((r, _)) = &layer.clip {
+			full = full.intersect(r);
+		}
+		if let Some(shape) = &layer.shape {
+			full = full.intersect(&shape.bounds());
+		}
+	}
+	let margin = filter_margin(&layer.filters);
+	let mut content = full;
+	let warp_target = layer
+		.filters
+		.iter()
+		.filter_map(|filter| match filter {
+			Filter::SnapshotWarp { target, .. } => Some(*target),
+			_ => None,
+		})
+		.reduce(|a, b| a.union(&b));
+	if warp_target.is_none()
+		&& let Some(v) = inverse_bounds(&layer.transform, visible)
+	{
+		content = content.intersect(&v.outset(margin));
+	}
+	if content.is_empty() || (opacity <= 0.0 && !destination_in) {
+		return None;
+	}
+	let area = warp_target
+		.map_or(content, |target| content.union(&target))
+		.outset(margin);
+	let full_area = warp_target
+		.map_or(full, |target| full.union(&target))
+		.outset(margin);
+	let scale = layer_scale(layer, parent, device, &area, max);
+	let offset = layer
+		.raster_offset
+		.filter(|o| o[0].is_finite() && o[1].is_finite())
+		.map(|o| [o[0].rem_euclid(1.0), o[1].rem_euclid(1.0)]);
+	let phase = offset.unwrap_or([0.0; 2]);
+	Some(LayerGeom {
+		opacity,
+		destination_in,
+		margin,
+		warp_target,
+		scale,
+		offset,
+		need: texel_rect(&area, scale, phase, max),
+		full: texel_rect(&full_area, scale, phase, max),
+	})
+}
+
+/// Calls `f` with every fragment reference of `scene` that can show and the
+/// device scale it draws at, walking layers like planning does: the top
+/// level is `bounds` (logical px) at `base` texels per logical px, layers
+/// take their raster densities ([`layer_scale`]), transparent layers and
+/// those outside what their parent shows are skipped, and a reference
+/// counts when its rect meets the visible rect around it. Layer surfaces are
+/// taken at their cached extent (a superset of what planning sees), so
+/// every reference planning composites is reported. `device` is the
+/// frame's device scale, `max` the texture size limit.
+pub fn fragment_refs(
+	scene: &Scene,
+	bounds: Rect,
+	base: f32,
+	device: f32,
+	max: f32,
+	f: &mut dyn FnMut(&Arc<Fragment>, f32),
+) {
+	/// A surface of the walk: its density and clip stack (visible rects).
+	struct Level {
+		scale: f32,
+		clips: Vec<Rect>,
+	}
+	let mut levels = vec![Level { scale: base, clips: vec![bounds] }];
+	// Depth of nested layers inside a skipped one.
+	let mut skipped = 0_usize;
+	for cmd in &scene.cmds {
+		if skipped > 0 {
+			match cmd {
+				Cmd::PushLayer(_) => skipped += 1,
+				Cmd::PopLayer => skipped -= 1,
+				_ => {},
+			}
+			continue;
+		}
+		let Some(level) = levels.last_mut() else {
+			return;
+		};
+		let visible = level.clips.last().copied().unwrap_or(bounds);
+		match cmd {
+			Cmd::PushLayer(layer) => {
+				let Some(g) = layer_geom(layer, &visible, level.scale, device, max) else {
+					skipped = 1;
+					continue;
+				};
+				let rect = expand(g.need, g.full, max);
+				let origin = g.origin_of(rect);
+				let mut clip =
+					Rect::new(origin[0], origin[1], rect[2] as f32 / g.scale, rect[3] as f32 / g.scale);
+				if let Some((r, _)) = &layer.clip {
+					clip = clip.intersect(r);
+				}
+				if let Some(shape) = &layer.shape {
+					clip = clip.intersect(&shape.bounds());
+				}
+				levels.push(Level { scale: g.scale, clips: vec![clip] });
+			},
+			Cmd::PopLayer => {
+				if levels.len() > 1 {
+					levels.pop();
+				}
+			},
+			Cmd::PushClip(rect, _) => level.clips.push(visible.intersect(rect)),
+			// Curved clips keep what is visible (a superset).
+			Cmd::PushPathClip { .. } => level.clips.push(visible),
+			Cmd::PopClip => {
+				if level.clips.len() > 1 {
+					level.clips.pop();
+				}
+			},
+			Cmd::Fragment { rect, fragment } => {
+				let [w, h] = fragment.size;
+				let k = (rect.w / w).abs().max((rect.h / h).abs());
+				if k.is_finite() && k > 0.0 && fragment_shows(rect, &visible) {
+					f(fragment, level.scale * k);
+				}
+			},
+			_ => {},
+		}
+	}
+}
+
+/// Whether a fragment drawn over `rect` meets the `visible` rect around it.
+fn fragment_shows(rect: &Rect, visible: &Rect) -> bool {
+	!rect.is_empty() && rect.intersects(visible)
+}
+
 /// Points the last op at `to` when it is a filter pass writing `from` (so a
 /// result lands in its cache entry without a copy); false otherwise.
 fn retarget_last(ops: &mut [Op], from: Tex, to: Tex) -> bool {
@@ -536,7 +728,7 @@ fn slot_spacing(filters: &[Filter], scale: f32) -> (u32, u32) {
 			Filter::AnalyticLens(lens) => lens.pre_blur,
 			_ => continue,
 		};
-		// The halvings `Renderer::blur` does (it stops at sigma 4).
+		// The halvings `Canvas::blur` does (it stops at sigma 4).
 		let mut s = sigma * scale;
 		let mut factor = 1_u32;
 		while s > 4.0 && factor < 4096 {
@@ -667,25 +859,29 @@ const fn diag(r: f32, g: f32, b: f32, a: f32) -> [[f32; 5]; 4] {
 	]]
 }
 
-impl Renderer {
-	/// Plans a whole frame into `self.ops`; returns the root target.
-	pub(crate) fn plan_frame(
+impl Canvas {
+	/// Plans `scene` into `self.ops` for `view` after its prepass
+	/// ([`Canvas::prepare`]: content hashes, glyphs in the atlas),
+	/// compositing the canvases of the fragments it references from `frags`
+	/// (`me`: the fragment this canvas draws, if any); returns the root
+	/// target. Reads the shared state only, except where `sh` grants write
+	/// access (SVG rasters and model renders, planned on the caller's
+	/// thread).
+	pub(crate) fn plan(
 		&mut self,
-		gpu: &Gpu,
+		sh: &mut Access<'_>,
+		device: &wgpu::Device,
+		frags: &FragViews,
+		me: Option<FragmentId>,
 		scene: &Scene,
-		glyphs: &mut dyn GlyphSource,
-		w: u32,
-		h: u32,
-		scale: f32,
-		clear: Rgba,
+		view: View,
 	) -> Tex {
-		self.drain_retired_images();
-		self.retire_svg_rasters();
-		self.retire_models();
-		self.frame += 1;
-		self.atlas.begin_frame(self.frame);
+		let View { px: [w, h], scale, device: device_scale, clear, clip } = view;
+		self.timings.created = 0;
 		self.timings.backdrops = 0;
-		// Last frame's instances and glyph runs stay readable for reuse.
+		self.missing = 0;
+		self.model_passes.clear();
+		// The last plan's instances and glyph runs stay readable for reuse.
 		std::mem::swap(&mut self.prims, &mut self.prev_prims);
 		self.prims.clear();
 		std::mem::swap(&mut self.runs, &mut self.prev_runs);
@@ -695,19 +891,16 @@ impl Renderer {
 		self.globals.clear();
 		self.fparams.clear();
 		self.ops.clear();
-		let scale = if scale.is_finite() && scale > 0.0 {
-			scale
-		} else {
-			1.0
-		};
 		let root = Tex::Frame;
 		let c = clear.clamp().premultiply().0.map(f64::from);
-		self.ensure_frame(&gpu.device, [w, h], scale, clear);
+		self.ensure_frame(sh, device, [w, h], scale, clear);
 		let mut fill = FParams::new(fmode::FILL);
 		fill.v[0] = clear.clamp().premultiply().0;
 		self.clear_params = self.push_fparams(fill);
-		let mut surf = self.new_surf(root, [0.0, 0.0], [w, h], scale, c, 0);
-		self.hashes.compute(scene, &self.images);
+		let mut surf = self.new_surf(sh, root, [0.0, 0.0], [w, h], scale, c, 0);
+		// Glyph keys and bearings are baked at the frame's device density
+		// (a fragment's canvas may raster below it, like a scaled layer).
+		surf.glyph_scale = device_scale;
 		self.root_reads.clear();
 		self.read_mid.clear();
 		self.read_mid.push(false);
@@ -730,17 +923,20 @@ impl Renderer {
 			see_through: false,
 			anchor: [0.0; 2],
 		});
-		let mut cx = Cx { gpu, scene, glyphs, scale };
+		if let Some(r) = clip {
+			self.push_clip(&mut surf, r, Radii::ZERO);
+		}
+		let mut cx = Cx { device, scene, scale: device_scale, frags, me };
 		let mut cursor = 0;
 		let span = tracing::trace_span!("plan_cmds", commands = scene.cmds.len()).entered();
-		self.plan_cmds(&mut cx, &mut cursor, &mut surf, true);
-		self.flush_backdrops(gpu, &mut surf);
+		self.plan_cmds(&mut cx, sh, &mut cursor, &mut surf, true);
+		self.flush_backdrops(device, sh, &mut surf);
 		self.emit(surf);
 		drop(span);
 		let span = tracing::trace_span!("damage").entered();
 		self.damage([w, h], scale);
 		drop(span);
-		self.plan_msaa(&gpu.device);
+		self.plan_msaa(sh, device);
 		root
 	}
 
@@ -768,6 +964,7 @@ impl Renderer {
 			crate::damage::normalize(&mut rects);
 			self.redraw = Some(rects);
 		}
+		self.timings.full_redraw = self.redraw.is_none();
 		self.tiles = tiles;
 	}
 
@@ -832,6 +1029,7 @@ impl Renderer {
 
 	fn new_surf(
 		&mut self,
+		sh: &Shared,
 		target: Tex,
 		origin: [f32; 2],
 		extent: [u32; 2],
@@ -840,7 +1038,7 @@ impl Renderer {
 		depth: usize,
 	) -> Surf {
 		let size = [extent[0] as f32, extent[1] as f32];
-		let edge = self.edge;
+		let edge = sh.edge;
 		let globals = self.push_globals(Globals { origin, size, scale, edge, pad: [0.0; 2] });
 		Surf {
 			target,
@@ -913,7 +1111,14 @@ impl Renderer {
 		}
 	}
 
-	fn plan_cmds(&mut self, cx: &mut Cx<'_, '_>, cursor: &mut usize, surf: &mut Surf, top: bool) {
+	fn plan_cmds(
+		&mut self,
+		cx: &mut Cx<'_>,
+		sh: &mut Access<'_>,
+		cursor: &mut usize,
+		surf: &mut Surf,
+		top: bool,
+	) {
 		let scene = cx.scene;
 		let scale = surf.scale;
 		while *cursor < scene.cmds.len() {
@@ -927,7 +1132,7 @@ impl Renderer {
 						return;
 					}
 				},
-				Cmd::PushLayer(layer) => self.plan_layer(cx, cursor, surf, layer),
+				Cmd::PushLayer(layer) => self.plan_layer(cx, sh, cursor, surf, layer),
 				Cmd::PushClip(rect, radii) => self.push_clip(surf, *rect, *radii),
 				Cmd::PopClip => {
 					surf.clips.pop();
@@ -952,6 +1157,7 @@ impl Renderer {
 				Cmd::GlyphsEffects { range, effects, paint } => {
 					self.glyph_run(
 						cx,
+						sh,
 						surf,
 						range.clone(),
 						Some(effects.clone()),
@@ -972,25 +1178,30 @@ impl Renderer {
 				},
 				Cmd::Shadow { rect, radii, shadow } => self.shadow(scale, surf, *rect, *radii, shadow),
 				Cmd::Glyphs { range, paint } => {
-					self.glyph_run(cx, surf, range.clone(), None, paint, self.hashes.cmd[at]);
+					self.glyph_run(cx, sh, surf, range.clone(), None, paint, self.hashes.cmd[at]);
 				},
 				Cmd::SvgRaster { source, transform } => {
-					self.plan_svg_raster(cx.gpu, surf, source, *transform);
+					self.plan_svg_raster(sh, surf, source, *transform);
 				},
 				Cmd::Image { rect, radii, image, opacity, sampling } => {
-					self.image(scale, surf, *rect, *radii, image.0, *opacity, *sampling);
+					self.image(sh, scale, surf, *rect, *radii, image.0, *opacity, *sampling);
 				},
 				Cmd::Model { rect, radii, model, view } => {
-					self.plan_model(cx.gpu, surf, *rect, *radii, model, view);
+					self.plan_model(sh, surf, *rect, *radii, model, view);
 				},
-				Cmd::Mask { rect, mask, paint } => self.mask_prim(scale, surf, *rect, mask.0, paint),
+				Cmd::Mask { rect, mask, paint } => {
+					self.mask_prim(sh, scale, surf, *rect, mask.0, paint)
+				},
 				Cmd::Stroke { points, width, paint, dash, round_caps } => {
 					let pts = &scene.points[points.clone()];
 					self.stroke(scale, surf, pts, *width, paint, dash.as_ref(), *round_caps);
 				},
+				Cmd::Fragment { rect, fragment } => {
+					self.plan_fragment(cx, sh, surf, *rect, fragment);
+				},
 			}
-			if !matches!(cmd, Cmd::PushLayer(_)) {
-				self.finish_item(surf, self.hashes.cmd[at]);
+			if !matches!(cmd, Cmd::PushLayer(_) | Cmd::Fragment { .. }) {
+				self.finish_item(sh, surf, self.hashes.cmd[at]);
 			}
 		}
 	}
@@ -999,12 +1210,12 @@ impl Renderer {
 	/// `surf`: its bounds and `hash` combined with the active clip chain. A
 	/// glyph run missing glyphs gets a hash of its own this frame, so the
 	/// next frame, drawing them, redraws its pixels.
-	fn finish_item(&mut self, surf: &mut Surf, hash: u64) {
+	fn finish_item(&mut self, sh: &Shared, surf: &mut Surf, hash: u64) {
 		let missing = std::mem::take(&mut surf.missing);
 		let Some(bounds) = surf.pending.take() else {
 			return;
 		};
-		let hash = if missing { mix(hash, self.frame) } else { hash };
+		let hash = if missing { mix(hash, sh.frame) } else { hash };
 		if let Some(items) = self.items.get_mut(surf.depth) {
 			items.push((bounds, mix(hash, surf.clip_hash())));
 		}
@@ -1465,7 +1676,8 @@ impl Renderer {
 	/// glyph up again; only the clip and paint indices are this frame's.
 	fn glyph_run(
 		&mut self,
-		cx: &mut Cx<'_, '_>,
+		cx: &Cx<'_>,
+		sh: &Shared,
 		surf: &mut Surf,
 		range: Range<usize>,
 		effects: Option<Range<usize>>,
@@ -1481,7 +1693,7 @@ impl Renderer {
 		let clip = surf.clip_idx();
 		let start = self.prims.len() as u32;
 		let key = mix(hash, hash_of(&((vis, (scale, surf.glyph_scale)), surf.anchor)));
-		let epoch = self.atlas.epoch();
+		let epoch = sh.atlas.epoch();
 		if let Some(run) = self.prev_runs.get(&key).filter(|r| r.epoch == epoch) {
 			let run = run.clone();
 			self
@@ -1491,7 +1703,7 @@ impl Renderer {
 				p.clip = clip;
 				p.paint = paint_idx;
 			}
-			self.atlas.touch(run.pages, self.frame);
+			// Its pages were marked used by the prepass (`Canvas::prepare`).
 			let end = self.prims.len() as u32;
 			if let Some(bounds) = run.bounds {
 				surf.touch(bounds);
@@ -1500,22 +1712,23 @@ impl Renderer {
 			self.runs.insert(key, GlyphRun { prims: start..end, ..run });
 			return;
 		}
-		let unplaced = self.atlas.unplaced();
-		let mut pages = Some(0);
+		let missing = self.missing;
 		let mut bounds: Option<Rect> = None;
-		let span = tracing::trace_span!("rasterize_glyphs", count = range.len()).entered();
+		let span = tracing::trace_span!("place_glyphs", count = range.len()).entered();
 		for (i, g) in cx.scene.glyphs[range].iter().enumerate() {
 			let effect = effects
 				.as_ref()
 				.and_then(|r| cx.scene.glyph_effects[r.clone()].get(i))
 				.copied();
-			let Some(slot) = self
-				.atlas
-				.get(&cx.gpu.queue, &mut *cx.glyphs, g.key, self.frame)
-			else {
-				continue;
+			// The prepass placed every glyph that found room.
+			let slot = match sh.atlas.lookup(g.key) {
+				Lookup::Placed(slot) => slot,
+				Lookup::Inkless => continue,
+				Lookup::Absent => {
+					self.missing += 1;
+					continue;
+				},
 			};
-			pages = pages.zip(slot.page_set()).map(|(a, b)| a | b);
 			let mut ink = Rect::new(
 				g.x + slot.left as f32 / surf.glyph_scale,
 				g.y - slot.top as f32 / surf.glyph_scale,
@@ -1580,16 +1793,12 @@ impl Renderer {
 			surf.touch(bounds);
 			surf.add_draw(Pipe::Prim, Tex::Dummy, start..end);
 		}
-		surf.missing |= self.atlas.unplaced() != unplaced;
-		// A glyph without room is retried next frame, not frozen out; slots
-		// the atlas reads moved under a new epoch.
-		if let Some(pages) = pages
-			&& self.atlas.unplaced() == unplaced
-			&& self.atlas.epoch() == epoch
-		{
+		surf.missing |= self.missing != missing;
+		// A glyph without room is retried next frame, not frozen out.
+		if self.missing == missing {
 			self
 				.runs
-				.insert(key, GlyphRun { prims: start..end, bounds, pages, epoch });
+				.insert(key, GlyphRun { prims: start..end, bounds, epoch });
 		}
 	}
 
@@ -1597,7 +1806,7 @@ impl Renderer {
 	/// final scale. Ordinary SVG geometry never reaches this path.
 	fn plan_svg_raster(
 		&mut self,
-		gpu: &Gpu,
+		sh: &mut Access<'_>,
 		surf: &mut Surf,
 		source: &Arc<crate::svg::DeferredSvg>,
 		transform: glam::Affine2,
@@ -1625,11 +1834,16 @@ impl Renderer {
 			return;
 		}
 		let need = texel_rect(&visible, scale, [0.0; 2], f32::MAX);
+		// Canvases drawing SVG rasters are planned with write access.
+		let Some((sh, gpu)) = sh.write() else {
+			debug_assert!(false, "an SVG raster planned without write access to the shared state");
+			return;
+		};
 		// Neighboring tiles sample a shared one-texel guard, but draw disjoint
 		// quads so transformed tile boundaries never double-composite.
 		// Leave two further texels for outward float-grid rounding in the
 		// source, so upload never silently crops at the GPU dimension limit.
-		let edge = i64::from(self.max_dim.saturating_sub(4).max(1));
+		let edge = i64::from(sh.max_dim.saturating_sub(4).max(1));
 		let mut top = need[1];
 		while top < need[1] + need[3] {
 			let height = edge.min(need[1] + need[3] - top);
@@ -1637,14 +1851,14 @@ impl Renderer {
 			while left < need[0] + need[2] {
 				let width = edge.min(need[0] + need[2] - left);
 				let requested = [left - 1, top - 1, width + 2, height + 2];
-				let cached = self.svg_rasters.get_mut(&source.id()).and_then(|cache| {
+				let cached = sh.svg_rasters.get_mut(&source.id()).and_then(|cache| {
 					cache
 						.entries
 						.iter_mut()
 						.find(|entry| entry.scale == scale && contains(entry.rect, requested))
 				});
 				let raster = if let Some(entry) = cached {
-					entry.used = self.frame;
+					entry.used = sh.frame;
 					Some((entry.image, entry.bounds))
 				} else {
 					let clip = Rect::new(
@@ -1654,14 +1868,13 @@ impl Renderer {
 						requested[3] as f32 / scale,
 					);
 					source.rasterize(scale, clip).map(|(pixmap, placement)| {
-						let image = self.upload_image(gpu, &crate::ImageData {
+						let image = sh.upload_image(gpu, &crate::ImageData {
 							width:  pixmap.width(),
 							height: pixmap.height(),
 							format: crate::ImageFormat::Rgba8Premul,
 							bytes:  pixmap.take(),
 						});
-						self
-							.svg_rasters
+						sh.svg_rasters
 							.entry(source.id())
 							.or_insert_with(|| SvgRasterCache {
 								source:  Arc::downgrade(source),
@@ -1673,7 +1886,7 @@ impl Renderer {
 								scale,
 								bounds: placement,
 								image,
-								used: self.frame,
+								used: sh.frame,
 							});
 						(image, placement)
 					})
@@ -1709,7 +1922,7 @@ impl Renderer {
 	/// an image clipped to `radii`.
 	fn plan_model(
 		&mut self,
-		gpu: &Gpu,
+		sh: &mut Access<'_>,
 		surf: &mut Surf,
 		rect: Rect,
 		radii: Radii,
@@ -1724,19 +1937,25 @@ impl Renderer {
 			return;
 		}
 		let (w, h) = (rect.w * scale, rect.h * scale);
-		let fit = (self.max_dim as f32 / w.max(h)).min(1.0);
+		let fit = (sh.max_dim as f32 / w.max(h)).min(1.0);
 		let size = [
-			((w * fit).round() as u32).clamp(1, self.max_dim),
-			((h * fit).round() as u32).clamp(1, self.max_dim),
+			((w * fit).round() as u32).clamp(1, sh.max_dim),
+			((h * fit).round() as u32).clamp(1, sh.max_dim),
 		];
-		let Some(image) = self.render_model(gpu, model, view, size, scale * fit) else {
+		// Canvases drawing models are planned with write access.
+		let Some((shared, gpu)) = sh.write() else {
+			debug_assert!(false, "a model planned without write access to the shared state");
 			return;
 		};
-		self.image(scale, surf, rect, radii, image, 1.0, Sampling::Linear);
+		let Some(image) = self.render_model(shared, gpu, model, view, size, scale * fit) else {
+			return;
+		};
+		self.image(sh, scale, surf, rect, radii, image, 1.0, Sampling::Linear);
 	}
 
 	fn image(
 		&mut self,
+		sh: &Shared,
 		scale: f32,
 		surf: &mut Surf,
 		rect: Rect,
@@ -1745,7 +1964,7 @@ impl Renderer {
 		opacity: f32,
 		sampling: Sampling,
 	) {
-		let Some(a8) = self.images.get(&id).map(|e| e.a8) else {
+		let Some(a8) = sh.images.get(&id).map(|e| e.a8) else {
 			return;
 		};
 		let quad = rect.outset(1.0 / scale);
@@ -1763,8 +1982,16 @@ impl Renderer {
 		self.push_prim(surf, p, Tex::Image(id));
 	}
 
-	fn mask_prim(&mut self, scale: f32, surf: &mut Surf, rect: Rect, id: u64, paint: &Paint) {
-		let Some(a8) = self.images.get(&id).map(|e| e.a8) else {
+	fn mask_prim(
+		&mut self,
+		sh: &Shared,
+		scale: f32,
+		surf: &mut Surf,
+		rect: Rect,
+		id: u64,
+		paint: &Paint,
+	) {
+		let Some(a8) = sh.images.get(&id).map(|e| e.a8) else {
 			return;
 		};
 		let quad = rect.outset(1.0 / scale);
@@ -1938,69 +2165,28 @@ impl Renderer {
 
 	fn plan_layer(
 		&mut self,
-		cx: &mut Cx<'_, '_>,
+		cx: &mut Cx<'_>,
+		sh: &mut Access<'_>,
 		cursor: &mut usize,
 		parent: &mut Surf,
 		layer: &Layer,
 	) {
 		let at = *cursor - 1;
-		let opacity = if layer.opacity.is_finite() {
-			layer.opacity.clamp(0.0, 1.0)
-		} else {
-			0.0
-		};
-		let destination_in = layer.blend == BlendMode::DestinationIn;
-		let mut full = layer.bounds;
-		// A mask's transparent area still erases its destination. Its own
-		// content clips must not shrink the area the composite acts upon.
-		if !destination_in {
-			if let Some((r, _)) = &layer.clip {
-				full = full.intersect(r);
-			}
-			if let Some(shape) = &layer.shape {
-				full = full.intersect(&shape.bounds());
-			}
-		}
-		let margin = filter_margin(&layer.filters);
-		let mut content = full;
-		let warp_target = layer
-			.filters
-			.iter()
-			.filter_map(|filter| match filter {
-				Filter::SnapshotWarp { target, .. } => Some(*target),
-				_ => None,
-			})
-			.reduce(|a, b| a.union(&b));
-		if warp_target.is_none()
-			&& let Some(v) = inverse_bounds(&layer.transform, &parent.visible())
-		{
-			content = content.intersect(&v.outset(margin));
-		}
-		if content.is_empty() || (opacity <= 0.0 && !destination_in) {
+		let max = sh.max_dim as f32;
+		let Some(geom) = layer_geom(layer, &parent.visible(), parent.scale, cx.scale, max) else {
 			*cursor = self.hashes.end[at];
 			return;
-		}
-		let area = warp_target
-			.map_or(content, |target| content.union(&target))
-			.outset(margin);
-		let full_area = warp_target
-			.map_or(full, |target| full.union(&target))
-			.outset(margin);
-		let max = self.max_dim as f32;
-		let scale = layer_scale(layer, parent.scale, cx.scale, &area, max);
+		};
+		let LayerGeom { opacity, destination_in, margin, warp_target, scale, offset, need, .. } =
+			geom;
 		let glyph_scale = layer
 			.raster_scale
 			.filter(|s| s.is_finite() && *s > 0.0)
 			.unwrap_or(parent.glyph_scale);
-		let offset = layer
-			.raster_offset
-			.filter(|o| o[0].is_finite() && o[1].is_finite())
-			.map(|o| [o[0].rem_euclid(1.0), o[1].rem_euclid(1.0)]);
-		let [fx, fy] = offset.unwrap_or([0.0; 2]);
 		// Texel edges sit at local `(n - f) / scale`; `need` is the texel rect
 		// the parent can see.
-		let need = texel_rect(&area, scale, [fx, fy], max);
-		let origin_of = |r: [i64; 4]| [(r[0] as f32 - fx) / scale, (r[1] as f32 - fy) / scale];
+		let [fx, fy] = geom.phase();
+		let origin_of = |r: [i64; 4]| geom.origin_of(r);
 		// A producer-chosen raster translation already puts the texels on the
 		// right grid; otherwise nudge 1:1 axis-aligned layers onto it.
 		let m = if offset.is_some() {
@@ -2017,7 +2203,7 @@ impl Renderer {
 			need[3] as f32 / scale,
 		);
 		let factor = minify_factor(scale / (parent.scale * transform_scale(&m, &need_src)));
-		let frame = self.frame;
+		let frame = sh.frame;
 		// A see-through layer's raster depends on its ancestors' content (the
 		// backdrops inside read it), so it is never cached.
 		let through = see_through(layer) && self.hashes.backdrop_below[at];
@@ -2045,7 +2231,7 @@ impl Renderer {
 		// Where the layer's drawn items are read from: its cache entry, or
 		// the planning scratch of its depth.
 		let (out, rect, [uw, uh], items_at) = if hit {
-			self.keep(key);
+			self.keep(sh, key);
 			let e = &self.cache[&key];
 			let found = (Tex::Cache(key), shift(e.rect, grid), e.ext, None);
 			*cursor = self.hashes.end[at];
@@ -2058,7 +2244,7 @@ impl Renderer {
 			// Cached rasters cover more than is visible so small pans and
 			// scrolls keep hitting.
 			let rect = if cacheable {
-				expand(need, texel_rect(&full_area, scale, [fx, fy], max), max)
+				expand(need, geom.full, max)
 			} else {
 				need
 			};
@@ -2067,10 +2253,10 @@ impl Renderer {
 			let rel = shift(rect, [-grid[0], -grid[1]]);
 			let direct = cacheable && layer.filters.is_empty() && factor == 1.0;
 			let target = if direct {
-				self.insert_cache(&cx.gpu.device, key, rel, scale, [fx, fy], factor, [w, h]);
+				self.insert_cache(sh, cx.device, key, rel, scale, [fx, fy], factor, [w, h]);
 				Tex::Cache(key)
 			} else {
-				Tex::Pool(self.acquire(&cx.gpu.device, w, h))
+				Tex::Pool(self.acquire(sh, cx.device, w, h))
 			};
 			// A see-through layer's passes run inside the parent's pass stream
 			// (after the parent's content so far), so backdrops inside can read
@@ -2099,8 +2285,8 @@ impl Renderer {
 			self.nested[depth].clear();
 			self.read_mid.truncate(depth);
 			self.read_mid.resize(depth + 1, false);
-			let unplaced = self.atlas.unplaced();
-			let mut surf = self.new_surf(target, origin, [w, h], scale, [0.0; 4], depth);
+			let missing = self.missing;
+			let mut surf = self.new_surf(sh, target, origin, [w, h], scale, [0.0; 4], depth);
 			surf.glyph_scale = glyph_scale;
 			surf.through = through;
 			surf.anchor = anchor;
@@ -2110,8 +2296,8 @@ impl Renderer {
 			if let Some(shape) = &layer.shape {
 				self.push_shape_clip(&mut surf, shape);
 			}
-			self.plan_cmds(cx, cursor, &mut surf, false);
-			self.flush_backdrops(cx.gpu, &mut surf);
+			self.plan_cmds(cx, sh, cursor, &mut surf, false);
+			self.flush_backdrops(cx.device, sh, &mut surf);
 			self.emit(surf);
 			self.chain.pop();
 			if let Some(saved) = saved {
@@ -2122,7 +2308,8 @@ impl Renderer {
 			let mut ops = Vec::new();
 			let space = DispSpace::identity(layer.bounds, origin);
 			let filtered = self.apply_filters(
-				cx.gpu,
+				cx.device,
+				sh,
 				scale,
 				target,
 				[w, h],
@@ -2136,10 +2323,10 @@ impl Renderer {
 				self.release(target);
 			}
 			let (small, ext) =
-				self.minify(&cx.gpu.device, filtered, [w, h], factor, &mut ops, !through);
+				self.minify(sh, cx.device, filtered, [w, h], factor, &mut ops, !through);
 			let out = if cacheable && small != Tex::Cache(key) {
 				// The last pass writes the cache entry directly when it can.
-				self.insert_cache(&cx.gpu.device, key, rel, scale, [fx, fy], factor, ext);
+				self.insert_cache(sh, cx.device, key, rel, scale, [fx, fy], factor, ext);
 				if !retarget_last(&mut ops, small, Tex::Cache(key)) {
 					ops.push(Op::Copy { src: small, dst: Tex::Cache(key), extent: ext });
 				}
@@ -2169,7 +2356,7 @@ impl Renderer {
 				);
 				e.nested.clone_from(&self.nested[depth]);
 				// A raster missing glyphs is drawn again next frame, not reused.
-				e.complete = self.atlas.unplaced() == unplaced;
+				e.complete = self.missing == missing;
 			}
 			(out, rect, ext, Some(depth))
 		};
@@ -2189,7 +2376,7 @@ impl Renderer {
 				.map(|s| (s.bounds(), Radii::ZERO))
 				.or(layer.backdrop_shape)
 		{
-			self.plan_backdrop(cx, parent, layer, &m, shape, radii, opacity);
+			self.plan_backdrop(cx, sh, parent, layer, &m, shape, radii, opacity);
 		}
 		let (mask_kind, mask_geo, mask_base, mask_n) =
 			self.push_mask(layer.mask.as_ref(), [layer.bounds.x, layer.bounds.y]);
@@ -2226,7 +2413,7 @@ impl Renderer {
 		// not just in the raster cache key, so parents redraw those pixels.
 		let how = hash_of(&(
 			((rect.map(|v| v as f32), anchor), [scale, fx, fy, factor]),
-			(m, (composite_params(layer, &self.images), filters_hash(&layer.filters, &self.images))),
+			(m, (composite_params(layer, &sh.images), filters_hash(&layer.filters, &sh.images))),
 		));
 		let spread = margin + factor / scale;
 		let clip = parent.clip_hash();
@@ -2275,6 +2462,7 @@ impl Renderer {
 	/// previous entry's target to the pool).
 	fn insert_cache(
 		&mut self,
+		sh: &Shared,
 		device: &wgpu::Device,
 		key: u64,
 		rect: [i64; 4],
@@ -2283,8 +2471,8 @@ impl Renderer {
 		factor: f32,
 		ext: [u32; 2],
 	) {
-		let target = self.take_target(device, ext[0], ext[1]);
-		let frame = self.frame;
+		let target = self.take_target(sh, device, ext[0], ext[1]);
+		let frame = sh.frame;
 		let entry = CacheEntry {
 			target,
 			rect,
@@ -2307,8 +2495,8 @@ impl Renderer {
 	/// Marks the cache entry `key` and every entry its raster was drawn from
 	/// used this frame, so a reused raster keeps its nested layers' rasters
 	/// for when it is redrawn.
-	fn keep(&mut self, key: u64) {
-		let frame = self.frame;
+	fn keep(&mut self, sh: &Shared, key: u64) {
+		let frame = sh.frame;
 		let mut stack = vec![key];
 		while let Some(k) = stack.pop() {
 			if let Some(e) = self.cache.get_mut(&k)
@@ -2317,6 +2505,117 @@ impl Renderer {
 				e.used = frame;
 				stack.extend_from_slice(&e.nested);
 			}
+		}
+	}
+
+	/// Composites the canvas of `fragment` (planned before this canvas, with
+	/// the newest version referenced this frame) with its local
+	/// `[0, 0, size]` mapped onto `rect`, like a layer raster: snapped onto
+	/// the surface's pixel grid when drawn 1:1, minified (and kept in the
+	/// layer cache while the canvas is unchanged) when drawn smaller. The
+	/// surface records one item per damage tile of the canvas, so while the
+	/// reference stays put only the tiles the canvas redrew damage it. A
+	/// reference that cannot show, or to the canvas being planned, draws
+	/// nothing.
+	fn plan_fragment(
+		&mut self,
+		cx: &Cx<'_>,
+		sh: &Shared,
+		surf: &mut Surf,
+		rect: Rect,
+		fragment: &Fragment,
+	) {
+		if cx.me == Some(fragment.id) || !fragment_shows(&rect, &surf.visible()) {
+			return;
+		}
+		let Some(f) = cx.frags.get(fragment.id) else {
+			return;
+		};
+		let [w, h] = f.size;
+		let (sx, sy) = (rect.w / w, rect.h / h);
+		if f.scale <= 0.0 || !(sx.is_finite() && sy.is_finite() && sx != 0.0 && sy != 0.0) {
+			return;
+		}
+		let (rs, px) = (f.scale, f.px);
+		let src = Rect::new(0.0, 0.0, px[0] as f32 / rs, px[1] as f32 / rs);
+		let placed = Mat4::from_translation(Vec3::new(rect.x, rect.y, 0.0))
+			* Mat4::from_scale(Vec3::new(sx, sy, 1.0));
+		let m = snap_transform(&placed, [0.0; 2], rs, surf);
+		let factor = minify_factor(rs / (surf.scale * transform_scale(&m, &src)));
+		let canvas = Tex::Fragment(fragment.id);
+		let frame = sh.frame;
+		let key = mix(mix(fragment.id.get(), f.generation), hash_of(&(factor, rs)));
+		let (out, [uw, uh]) = if factor <= 1.0 {
+			(canvas, px)
+		} else if let Some(e) = self
+			.cache
+			.get(&key)
+			.filter(|e| (e.created < frame || e.ordered) && e.factor == factor)
+		{
+			let ext = e.ext;
+			self.keep(sh, key);
+			(Tex::Cache(key), ext)
+		} else {
+			let device = cx.device;
+			let mut ops = Vec::new();
+			let (small, ext) = self.minify(sh, device, canvas, px, factor, &mut ops, true);
+			// A key already sampled this frame keeps its raster (see
+			// `plan_layer`).
+			let out = if self.cache.get(&key).is_none_or(|e| e.used < frame) {
+				let texels = [0, 0, i64::from(px[0]), i64::from(px[1])];
+				self.insert_cache(sh, device, key, texels, rs, [0.0; 2], factor, ext);
+				if !retarget_last(&mut ops, small, Tex::Cache(key)) {
+					ops.push(Op::Copy { src: small, dst: Tex::Cache(key), extent: ext });
+				}
+				self.release(small);
+				Tex::Cache(key)
+			} else {
+				small
+			};
+			self.ops.extend(ops);
+			(out, ext)
+		};
+		if out == Tex::Cache(key)
+			&& let Some(nested) = self.nested.get_mut(surf.depth)
+		{
+			nested.push(key);
+		}
+		let dims = if out == canvas { px } else { self.dims_of(out) };
+		let used = Rect::new(0.0, 0.0, uw as f32 * factor / rs, uh as f32 * factor / rs);
+		let comp = Comp {
+			m:      m.to_cols_array(),
+			quad:   r4(&src.outset(1.5 / rs)),
+			src:    r4(&used),
+			shape:  [0.0; 4],
+			sr0:    [0.0; 4],
+			sr1:    [0.0; 4],
+			mask:   [0.0; 4],
+			params: [1.0, 0.0, surf.clip_f(), 0.0],
+			extra:  [uw as f32 / dims[0] as f32, uh as f32 / dims[1] as f32, 0.0, 0.0],
+		};
+		self.push_comp(surf, comp, Pipe::Comp(BlendMode::Normal), out);
+		surf.pending = None;
+		let Some(items) = self.items.get_mut(surf.depth) else {
+			return;
+		};
+		// Where it lands relative to the surface's anchor, how it is sampled
+		// and clipped: a change of any redraws the whole reference.
+		let anchored = Mat4::from_translation(Vec3::new(-surf.anchor[0], -surf.anchor[1], 0.0)) * m;
+		let how = mix(hash_of(&(anchored, ((rs, factor), f.size))), surf.clip_hash());
+		let spread = factor / rs;
+		let tile = crate::damage::TILE;
+		let nx = px[0].div_ceil(tile).max(1);
+		let t = tile as f32 / rs;
+		for (i, hash) in f.tiles.iter().enumerate() {
+			let (tx, ty) = ((i as u32 % nx) as f32, (i as u32 / nx) as f32);
+			let local = Rect::new(tx * t, ty * t, t, t)
+				.outset(spread)
+				.intersect(&src);
+			if local.is_empty() {
+				continue;
+			}
+			let bounds = project_bounds(&m, &local).unwrap_or(surf.bounds);
+			items.push((bounds, mix(*hash, how)));
 		}
 	}
 
@@ -2337,7 +2636,8 @@ impl Renderer {
 
 	fn plan_backdrop(
 		&mut self,
-		cx: &Cx<'_, '_>,
+		cx: &Cx<'_>,
+		sh: &Shared,
 		parent: &mut Surf,
 		layer: &Layer,
 		m: &Mat4,
@@ -2382,7 +2682,7 @@ impl Renderer {
 			.ceil()
 			.clamp(0.0, 2048.0) as u32;
 		let (align, guard) = slot_spacing(&layer.backdrop, scale);
-		let fit = self.max_dim.saturating_sub(2 * guard).max(1);
+		let fit = sh.max_dim.saturating_sub(2 * guard).max(1);
 		let tw = (rw + 2 * margin).min(fit);
 		let th = (rh + 2 * margin).min(fit);
 		let tex_origin = [rx0 - margin as f32, ry0 - margin as f32];
@@ -2398,7 +2698,7 @@ impl Renderer {
 		// the backdrop sees (up to its backdrop root).
 		let (root, maps) = self.chain_maps();
 		let mut h = rustc_hash::FxHasher::default();
-		filters_hash(&layer.backdrop, &self.images).feed(&mut h);
+		filters_hash(&layer.backdrop, &sh.images).feed(&mut h);
 		(shape, radii).feed(&mut h);
 		layer.shape.feed(&mut h);
 		(m, layer.clip).feed(&mut h);
@@ -2419,7 +2719,7 @@ impl Renderer {
 			}
 		}
 		let key = h.finish();
-		let frame = self.frame;
+		let frame = sh.frame;
 		let space = DispSpace::from_transform(&m, shape, parent.origin, tex_origin);
 		let reused = self
 			.backdrops
@@ -2448,7 +2748,7 @@ impl Renderer {
 						| Filter::SnapshotWarp { .. }
 						| Filter::Dissolve { .. }
 				)
-			}) && cell[0].max(cell[1]) <= self.max_dim / 2;
+			}) && cell[0].max(cell[1]) <= sh.max_dim / 2;
 			let sig = shares.then(|| hash_of(&layer.backdrop[..]));
 			// Something drawn since the batch began shows through this region:
 			// its passes must run later than the batch's.
@@ -2457,7 +2757,7 @@ impl Renderer {
 				.as_ref()
 				.is_some_and(|b| self.batch_conflicts(b, parent, &read))
 			{
-				self.flush_backdrops(cx.gpu, parent);
+				self.flush_backdrops(cx.device, sh, parent);
 			}
 			let draws = self.see_through_draws(parent);
 			if parent.batch.is_none() {
@@ -2556,8 +2856,8 @@ impl Renderer {
 		{
 			batch.late.push(bounds);
 		}
-		let how = composite_params(layer, &self.images);
-		self.finish_item(parent, mix(key, how));
+		let how = composite_params(layer, &sh.images);
+		self.finish_item(sh, parent, mix(key, how));
 	}
 
 	/// Composite `src` rect and texel scale (`Comp::src`, `Comp::extra.xy`)
@@ -2600,12 +2900,11 @@ impl Renderer {
 	/// surface), one extraction pass with mirrored margins, the filter chain
 	/// once over the atlas, the result kept as the group's backdrop atlas.
 	/// The passes land in the batch's placeholder segment.
-	fn flush_backdrops(&mut self, gpu: &Gpu, surf: &mut Surf) {
+	fn flush_backdrops(&mut self, device: &wgpu::Device, sh: &Shared, surf: &mut Surf) {
 		let Some(batch) = surf.batch.take() else {
 			return;
 		};
-		let device = &gpu.device;
-		let frame = self.frame;
+		let frame = sh.frame;
 		let scale = surf.scale;
 		let mut ops = Vec::new();
 		for group in batch.groups {
@@ -2619,8 +2918,8 @@ impl Renderer {
 					]
 				})
 				.collect();
-			let (cell_at, ext) = pack(&cells, self.max_dim);
-			debug_assert!(ext[0] <= self.max_dim && ext[1] <= self.max_dim, "atlas {ext:?}");
+			let (cell_at, ext) = pack(&cells, sh.max_dim);
+			debug_assert!(ext[0] <= sh.max_dim && ext[1] <= sh.max_dim, "atlas {ext:?}");
 			let slots: Vec<[u32; 2]> = cell_at
 				.iter()
 				.map(|c| [c[0] + guard, c[1] + guard])
@@ -2629,7 +2928,7 @@ impl Renderer {
 			// the same layout (each region where its slot's margin ends).
 			let see_through = jobs.iter().any(|j| j.draws.is_some());
 			let source = if see_through {
-				let target = Tex::Pool(self.acquire(device, ext[0], ext[1]));
+				let target = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
 				let mut compose = Vec::with_capacity(jobs.len());
 				for (j, slot) in jobs.iter_mut().zip(&slots) {
 					let at = [slot[0] + j.margin, slot[1] + j.margin];
@@ -2638,8 +2937,8 @@ impl Renderer {
 						surf.origin[1] + (j.region[1] as f32 - at[1] as f32) / scale,
 					];
 					let size = [ext[0] as f32, ext[1] as f32];
-					// Compose passes are single-sample (see `Renderer::encode`).
-					let edge = self.pixel_edge;
+					// Compose passes are single-sample (see `Canvas::encode`).
+					let edge = sh.pixel_edge;
 					let globals =
 						self.push_globals(Globals { origin, size, scale, edge, pad: [0.0; 2] });
 					compose.push(Slot {
@@ -2653,7 +2952,7 @@ impl Renderer {
 			} else {
 				None
 			};
-			let tmp = Tex::Pool(self.acquire(device, ext[0], ext[1]));
+			let tmp = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
 			let mut extract = Vec::with_capacity(jobs.len());
 			for ((j, slot), (cell, size)) in jobs.iter().zip(&slots).zip(cell_at.iter().zip(&cells)) {
 				let from = if see_through {
@@ -2678,7 +2977,8 @@ impl Renderer {
 			space.tex_origin =
 				[space.tex_origin[0] - slots[0][0] as f32, space.tex_origin[1] - slots[0][1] as f32];
 			let out = self.apply_filters(
-				gpu,
+				device,
+				sh,
 				scale,
 				tmp,
 				ext,
@@ -2688,7 +2988,7 @@ impl Renderer {
 				&mut ops,
 				false,
 			);
-			let target = self.take_target(device, ext[0], ext[1]);
+			let target = self.take_target(sh, device, ext[0], ext[1]);
 			self
 				.backdrop_atlases
 				.insert(atlas, BackdropAtlas { target, ext, used: frame });
@@ -2722,7 +3022,8 @@ impl Renderer {
 	/// planning order, i.e. goes straight to the global list).
 	fn apply_filters(
 		&mut self,
-		gpu: &Gpu,
+		device: &wgpu::Device,
+		sh: &Shared,
 		scale: f32,
 		input: Tex,
 		ext: [u32; 2],
@@ -2732,7 +3033,6 @@ impl Renderer {
 		ops: &mut Vec<Op>,
 		release: bool,
 	) -> Tex {
-		let device = &gpu.device;
 		let mut cur = input;
 		for f in filters {
 			// Identity steps cost a pass and change nothing.
@@ -2770,11 +3070,11 @@ impl Renderer {
 			// cheap copies without cloning a retained shape on every filter step.
 			if let Filter::AnalyticLens(lens) = f {
 				let src =
-					self.blur(device, cur, ext, lens.pre_blur.max(0.0) * scale, clamp, ops, release);
+					self.blur(sh, device, cur, ext, lens.pre_blur.max(0.0) * scale, clamp, ops, release);
 				let mut p = spatial(fmode::ANALYTIC_LENS);
 				p.n = self.push_shape(&lens.shape) as i32;
 				p.v[4] = [lens.strength[0], lens.strength[1], lens.strength[2], lens.band.max(0.0)];
-				let next = self.filter_op(device, ext, p, src, Tex::Dummy, ops);
+				let next = self.filter_op(sh, device, ext, p, src, Tex::Dummy, ops);
 				if release && src != cur {
 					self.release(src);
 				}
@@ -2786,8 +3086,9 @@ impl Renderer {
 			}
 			let next = match *f {
 				Filter::AnalyticLens(_) => unreachable!("analytic geometry handled above"),
-				Filter::ColorMatrix(rows) => self.color_matrix(device, cur, ext, rows, ops),
+				Filter::ColorMatrix(rows) => self.color_matrix(sh, device, cur, ext, rows, ops),
 				Filter::LuminanceToAlpha => self.filter_op(
+					sh,
 					device,
 					ext,
 					FParams::new(fmode::LUMINANCE_TO_ALPHA),
@@ -2801,25 +3102,25 @@ impl Renderer {
 					p.v[0] = ink.clamp().premultiply().0;
 					p.v[1][0] = knockout.clamp(0.0, 1.0);
 					p.v[2] = [ext[0] as f32, ext[1] as f32, 0.0, 0.0];
-					self.filter_op(device, ext, p, cur, Tex::Dummy, ops)
+					self.filter_op(sh, device, ext, p, cur, Tex::Dummy, ops)
 				},
 				Filter::Ripple { center, time, amplitude, frequency, decay, speed } => {
 					let mut p = spatial(fmode::RIPPLE);
 					p.v[4] = [center[0], center[1], time, amplitude];
 					p.v[7] = [frequency, decay.max(0.0), speed, 0.0];
-					self.filter_op(device, ext, p, cur, Tex::Dummy, ops)
+					self.filter_op(sh, device, ext, p, cur, Tex::Dummy, ops)
 				},
 				Filter::VariableBlur { mask, sigma } => {
-					let Some(image) = self.images.get(&mask.0) else {
+					let Some(image) = sh.images.get(&mask.0) else {
 						continue;
 					};
 					let mut p = spatial(fmode::VARIABLE_BLUR);
 					p.flags = u32::from(clamp);
 					p.v[4] = [sigma.max(0.0), flag(image.a8), 1.0, 0.0];
-					let horizontal = self.filter_op(device, ext, p, cur, Tex::Image(mask.0), ops);
+					let horizontal = self.filter_op(sh, device, ext, p, cur, Tex::Image(mask.0), ops);
 					p.v[4][2] = 0.0;
 					p.v[4][3] = 1.0;
-					let next = self.filter_op(device, ext, p, horizontal, Tex::Image(mask.0), ops);
+					let next = self.filter_op(sh, device, ext, p, horizontal, Tex::Image(mask.0), ops);
 					if release {
 						self.release(horizontal);
 					}
@@ -2834,32 +3135,34 @@ impl Renderer {
 					} else {
 						0.35
 					};
-					self.filter_op(device, ext, p, cur, Tex::Dummy, ops)
+					self.filter_op(sh, device, ext, p, cur, Tex::Dummy, ops)
 				},
 				Filter::Dissolve { progress, seed } => {
 					let mut p = spatial(fmode::DISSOLVE);
 					p.n = i32::from_ne_bytes(seed.to_ne_bytes());
 					p.v[4][0] = progress.clamp(0.0, 1.0);
-					self.filter_op(device, ext, p, cur, Tex::Dummy, ops)
+					self.filter_op(sh, device, ext, p, cur, Tex::Dummy, ops)
 				},
-				Filter::Blur(s) => self.blur(device, cur, ext, s * scale, clamp, ops, release),
-				Filter::Saturate(s) => self.color_matrix(device, cur, ext, saturate_rows(s), ops),
-				Filter::Brightness(b) => self.color_matrix(device, cur, ext, diag(b, b, b, 1.0), ops),
+				Filter::Blur(s) => self.blur(sh, device, cur, ext, s * scale, clamp, ops, release),
+				Filter::Saturate(s) => self.color_matrix(sh, device, cur, ext, saturate_rows(s), ops),
+				Filter::Brightness(b) => {
+					self.color_matrix(sh, device, cur, ext, diag(b, b, b, 1.0), ops)
+				},
 				Filter::Opacity(o) => {
-					self.color_matrix(device, cur, ext, diag(1.0, 1.0, 1.0, o.clamp(0.0, 1.0)), ops)
+					self.color_matrix(sh, device, cur, ext, diag(1.0, 1.0, 1.0, o.clamp(0.0, 1.0)), ops)
 				},
 				Filter::DropShadow { offset, sigma, color } => {
-					self.drop_shadow(device, cur, ext, offset, sigma, color, scale, ops, release)
+					self.drop_shadow(sh, device, cur, ext, offset, sigma, color, scale, ops, release)
 				},
 				Filter::Outline { radius, color } => {
-					self.outline(device, cur, ext, outline_px(radius, scale), color, ops, release)
+					self.outline(sh, device, cur, ext, outline_px(radius, scale), color, ops, release)
 				},
 				Filter::Displacement { map, scale: s, pre_blur } => {
-					if !self.images.contains_key(&map.0) {
+					if !sh.images.contains_key(&map.0) {
 						continue;
 					}
-					let src = self.blur(device, cur, ext, pre_blur * scale, clamp, ops, release);
-					let out = Tex::Pool(self.acquire(device, ext[0], ext[1]));
+					let src = self.blur(sh, device, cur, ext, pre_blur * scale, clamp, ops, release);
+					let out = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
 					let mut p = FParams::new(fmode::DISPLACE);
 					p.v[0] = space.inv;
 					p.v[1] = [space.t[0], space.t[1], 0.0, 0.0];
@@ -2885,7 +3188,7 @@ impl Renderer {
 					let mut p = FParams::new(fmode::MELT);
 					p.n = i32::from_ne_bytes(seed.to_ne_bytes());
 					p.v[0] = [progress, (column * scale).max(1.0), ext[1] as f32, 0.0];
-					self.filter_op(device, ext, p, cur, Tex::Dummy, ops)
+					self.filter_op(sh, device, ext, p, cur, Tex::Dummy, ops)
 				},
 			};
 			if release && next != cur && cur != input {
@@ -2902,6 +3205,7 @@ impl Renderer {
 	/// (only when `ops` runs in planning order).
 	fn minify(
 		&mut self,
+		sh: &Shared,
 		device: &wgpu::Device,
 		src: Tex,
 		ext: [u32; 2],
@@ -2916,7 +3220,7 @@ impl Renderer {
 			let mut p = FParams::new(fmode::RESAMPLE);
 			p.v[0] = [2.0, 2.0, 0.0, 0.0];
 			p.v[1] = [cw[0] as f32, cw[1] as f32, 0.0, 0.0];
-			let t = self.filter_op(device, nw, p, cur, Tex::Dummy, ops);
+			let t = self.filter_op(sh, device, nw, p, cur, Tex::Dummy, ops);
 			if release {
 				self.release(cur);
 			}
@@ -2928,6 +3232,7 @@ impl Renderer {
 
 	fn filter_op(
 		&mut self,
+		sh: &Shared,
 		device: &wgpu::Device,
 		ext: [u32; 2],
 		p: FParams,
@@ -2935,7 +3240,7 @@ impl Renderer {
 		aux: Tex,
 		ops: &mut Vec<Op>,
 	) -> Tex {
-		let target = Tex::Pool(self.acquire(device, ext[0], ext[1]));
+		let target = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
 		let params = self.push_fparams(p);
 		ops.push(Op::Filter { target, extent: ext, params, src, aux });
 		target
@@ -2946,6 +3251,7 @@ impl Renderer {
 	/// `src` when it can take one, else a pass of its own.
 	fn color_matrix(
 		&mut self,
+		sh: &Shared,
 		device: &wgpu::Device,
 		src: Tex,
 		ext: [u32; 2],
@@ -2969,7 +3275,7 @@ impl Renderer {
 		for (c, col) in p.v.iter_mut().take(5).enumerate() {
 			*col = [rows[0][c], rows[1][c], rows[2][c], rows[3][c]];
 		}
-		self.filter_op(device, ext, p, src, Tex::Dummy, ops)
+		self.filter_op(sh, device, ext, p, src, Tex::Dummy, ops)
 	}
 
 	/// Folds color matrix `rows` into the resample or extraction passes with
@@ -3012,6 +3318,7 @@ impl Renderer {
 	/// blur, bilinear upsample. `sigma` is in device px.
 	fn blur(
 		&mut self,
+		sh: &Shared,
 		device: &wgpu::Device,
 		src: Tex,
 		ext: [u32; 2],
@@ -3028,7 +3335,7 @@ impl Renderer {
 		let mut cw = ext;
 		let mut s = sigma;
 		let mut factor = 1.0_f32;
-		if let Some((t, w, f)) = self.fold_downsample(device, src, ext, sigma, ops) {
+		if let Some((t, w, f)) = self.fold_downsample(sh, device, src, ext, sigma, ops) {
 			cur = t;
 			cw = w;
 			factor = f as f32;
@@ -3040,7 +3347,7 @@ impl Renderer {
 			p.flags = flags;
 			p.v[0] = [2.0, 2.0, 0.0, 0.0];
 			p.v[1] = [cw[0] as f32, cw[1] as f32, 0.0, 0.0];
-			let t = self.filter_op(device, nw, p, cur, Tex::Dummy, ops);
+			let t = self.filter_op(sh, device, nw, p, cur, Tex::Dummy, ops);
 			if release && cur != src {
 				self.release(cur);
 			}
@@ -3068,11 +3375,11 @@ impl Renderer {
 			p
 		};
 		let (ph, pv) = (pass([1.0, 0.0]), pass([0.0, 1.0]));
-		let t1 = self.filter_op(device, cw, ph, cur, Tex::Dummy, ops);
+		let t1 = self.filter_op(sh, device, cw, ph, cur, Tex::Dummy, ops);
 		if release && cur != src {
 			self.release(cur);
 		}
-		let t2 = self.filter_op(device, cw, pv, t1, Tex::Dummy, ops);
+		let t2 = self.filter_op(sh, device, cw, pv, t1, Tex::Dummy, ops);
 		if release {
 			self.release(t1);
 		}
@@ -3083,7 +3390,7 @@ impl Renderer {
 		p.flags = flags;
 		p.v[0] = [1.0 / factor, 1.0 / factor, 0.0, 0.0];
 		p.v[1] = [cw[0] as f32, cw[1] as f32, 0.0, 0.0];
-		let up = self.filter_op(device, ext, p, t2, Tex::Dummy, ops);
+		let up = self.filter_op(sh, device, ext, p, t2, Tex::Dummy, ops);
 		if release {
 			self.release(t2);
 		}
@@ -3098,6 +3405,7 @@ impl Renderer {
 	/// [`slot_spacing`]). Returns the new texture, its extent and the factor.
 	fn fold_downsample(
 		&mut self,
+		sh: &Shared,
 		device: &wgpu::Device,
 		src: Tex,
 		ext: [u32; 2],
@@ -3126,7 +3434,7 @@ impl Renderer {
 		if f == 1 || !exact {
 			return None;
 		}
-		let out = Tex::Pool(self.acquire(device, cw[0], cw[1]));
+		let out = Tex::Pool(self.acquire(sh, device, cw[0], cw[1]));
 		let Some(Op::Extract { target, extent, slots, .. }) = ops.last_mut() else {
 			return None;
 		};
@@ -3145,6 +3453,7 @@ impl Renderer {
 	/// CSS `drop-shadow()`: blurred, tinted, offset alpha under the source.
 	fn drop_shadow(
 		&mut self,
+		sh: &Shared,
 		device: &wgpu::Device,
 		src: Tex,
 		ext: [u32; 2],
@@ -3157,14 +3466,14 @@ impl Renderer {
 	) -> Tex {
 		let mut p = FParams::new(fmode::TINT);
 		p.v[0] = color.clamp().premultiply().0;
-		let tint = self.filter_op(device, ext, p, src, Tex::Dummy, ops);
-		let blurred = self.blur(device, tint, ext, sigma * scale, false, ops, release);
+		let tint = self.filter_op(sh, device, ext, p, src, Tex::Dummy, ops);
+		let blurred = self.blur(sh, device, tint, ext, sigma * scale, false, ops, release);
 		if release && blurred != tint {
 			self.release(tint);
 		}
 		let mut p = FParams::new(fmode::MERGE);
 		p.v[0] = [offset[0] * scale, offset[1] * scale, 0.0, 0.0];
-		let out = self.filter_op(device, ext, p, src, blurred, ops);
+		let out = self.filter_op(sh, device, ext, p, src, blurred, ops);
 		if release {
 			self.release(blurred);
 		}
@@ -3176,6 +3485,7 @@ impl Renderer {
 	/// `src`.
 	fn outline(
 		&mut self,
+		sh: &Shared,
 		device: &wgpu::Device,
 		src: Tex,
 		ext: [u32; 2],
@@ -3187,11 +3497,11 @@ impl Renderer {
 		let mut p = FParams::new(fmode::DILATE);
 		p.n = radius;
 		p.v[0] = [1.0, 0.0, ext[0] as f32, ext[1] as f32];
-		let rows = self.filter_op(device, ext, p, src, Tex::Dummy, ops);
+		let rows = self.filter_op(sh, device, ext, p, src, Tex::Dummy, ops);
 		p.v[0][..2].copy_from_slice(&[0.0, 1.0]);
 		p.v[1] = color.clamp().premultiply().0;
 		p.flags = 4;
-		let out = self.filter_op(device, ext, p, rows, src, ops);
+		let out = self.filter_op(sh, device, ext, p, rows, src, ops);
 		if release {
 			self.release(rows);
 		}
@@ -3202,6 +3512,7 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::{GlyphSource, Gpu, Renderer};
 
 	struct NoGlyphs;
 
@@ -3229,7 +3540,7 @@ mod tests {
 		let gpu = Gpu::new().unwrap();
 		let mut renderer = Renderer::new(&gpu);
 		// Exercise tiling without requiring a huge viewport or allocation.
-		renderer.max_dim = 16;
+		crate::renderer::shared_mut(&mut renderer.sh).max_dim = 16;
 		let tree = usvg::Tree::from_str(
 			r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
 			<defs><filter id="blur"><feGaussianBlur stdDeviation="1"/></filter></defs>
@@ -3242,25 +3553,27 @@ mod tests {
 		let mut scene = Scene::new();
 		svg.draw(&mut scene, Rect::new(0.0, 0.0, 32.0, 32.0), None);
 		let mut glyphs = NoGlyphs;
-		renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT);
-		let uploaded = renderer.images.len();
+		renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT, None);
+		let uploaded = renderer.sh.images.len();
 		assert!(uploaded > 1, "visible effect output is tiled, not downscaled");
 		assert!(
 			renderer
+				.sh
 				.images
 				.values()
 				.all(|image| image.size[0] <= 16 && image.size[1] <= 16)
 		);
-		let handles: Vec<_> = renderer.images.keys().copied().collect();
-		renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT);
-		assert_eq!(renderer.images.len(), uploaded);
+		let handles: Vec<_> = renderer.sh.images.keys().copied().collect();
+		renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT, None);
+		assert_eq!(renderer.sh.images.len(), uploaded);
 		assert!(
-			handles.iter().all(|id| renderer.images.contains_key(id)),
+			handles.iter().all(|id| renderer.sh.images.contains_key(id)),
 			"identical views reuse uploads"
 		);
-		renderer.plan_frame(&gpu, &scene, &mut glyphs, 64, 64, 2.0, Rgba::TRANSPARENT);
+		renderer.plan_frame(&gpu, &scene, &mut glyphs, 64, 64, 2.0, Rgba::TRANSPARENT, None);
 		assert!(
 			renderer
+				.sh
 				.svg_rasters
 				.values()
 				.flat_map(|cache| &cache.entries)
@@ -3268,9 +3581,9 @@ mod tests {
 		);
 		scene.clear();
 		drop(svg);
-		renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT);
-		assert!(renderer.svg_rasters.is_empty());
-		assert!(renderer.images.is_empty(), "dead retained sources release GPU images");
+		renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT, None);
+		assert!(renderer.sh.svg_rasters.is_empty());
+		assert!(renderer.sh.images.is_empty(), "dead retained sources release GPU images");
 	}
 
 	#[test]

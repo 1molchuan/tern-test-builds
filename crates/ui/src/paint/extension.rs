@@ -133,7 +133,7 @@ pub(super) fn prepare(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Re
 		if mirror.key != Some(key) || images_changed {
 			mirror.snapshot = None;
 			mirror.dependencies.clear();
-			if let Ok(capture) = super::capture_in(doc, source, Some(host), None, gpu, renderer) {
+			if let Ok(capture) = super::capture_in(doc, source, Some(host), gpu, renderer) {
 				mirror.snapshot = Some(Snapshot::captured(capture.image, capture.info));
 				mirror.bounds = capture.bounds;
 				mirror.dependencies = capture.dependencies;
@@ -142,6 +142,8 @@ pub(super) fn prepare(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Re
 			// Remember failures too: empty/invisible sources retry only when
 			// content/geometry changes, not every unchanged frame.
 			mirror.key = Some(key);
+			// The host paints the new raster: recordings showing it are stale.
+			super::stale_fragments(doc, host);
 		}
 		doc.paint.extensions.entries.insert(host, mirror);
 	}

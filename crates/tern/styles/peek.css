@@ -285,8 +285,9 @@
 	}
 }
 
-/* Local captures ignore the room's opacity. No transform participates in
-   measurement, and only one tab's transient scene ever exists here. */
+/* The scene's fragment records without the room's opacity. No transform
+   participates in measurement, and only one tab's transient scene ever
+   exists here. */
 .tp-room {
 	position: absolute;
 	inset: 0;

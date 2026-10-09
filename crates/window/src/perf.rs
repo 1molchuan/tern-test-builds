@@ -39,7 +39,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::json;
-use stencil_ui::{FlushTimes, gfx::FrameTimings};
+use stencil_ui::{FlushTimes, PaintCounts, gfx::FrameTimings};
 use web_time::Instant;
 
 /// Launch marks: `main`'s instant and wall-clock time (ms since the Unix
@@ -127,6 +127,11 @@ pub struct Sample {
 	/// Style and layout passes inside the frame ([`FlushTimes::flushes`]):
 	/// one when nothing read sizes between its writes.
 	pub flushes:  u32,
+	/// Fragment roots re-recorded inside the frame ([`PaintCounts::recorded`]).
+	pub recorded: u32,
+	/// Fragment roots whose previous recording the frame reused
+	/// ([`PaintCounts::reused`]).
+	pub reused:   u32,
 	/// Display-list build (paint).
 	pub paint:    f64,
 	/// Renderer phases (plan, encode, acquire, present) and pass counts.
@@ -238,6 +243,13 @@ impl Sample {
 		self.laid_out = count(f.laid_out);
 		self.emitted = count(f.emitted);
 		self.flushes = count(f.flushes);
+	}
+
+	/// Takes the fragment recording counts of a document's paints
+	/// (`Document::paint_counts`, taken for the frame).
+	pub const fn painted(&mut self, p: PaintCounts) {
+		self.recorded = p.recorded;
+		self.reused = p.reused;
 	}
 
 	/// The app's main-thread work: input, tick, update and paint (the
@@ -376,6 +388,9 @@ impl Window {
 			"laidOut": of(|s| f64::from(s.laid_out)),
 			"emitted": of(|s| f64::from(s.emitted)),
 			"flushes": of(|s| f64::from(s.flushes)),
+			// Fragment roots re-recorded and reused per frame.
+			"fragmentsRecorded": of(|s| f64::from(s.recorded)),
+			"fragmentsReused": of(|s| f64::from(s.reused)),
 			"paint": of(|s| s.paint),
 			"plan": of(|s| s.gfx.plan_ms),
 			"encode": of(|s| s.gfx.encode_ms),
@@ -390,6 +405,13 @@ impl Window {
 			},
 			"passes": of(|s| f64::from(s.gfx.passes)),
 			"targetsCreated": self.frames.iter().map(|f| f.sample.gfx.created).sum::<u32>(),
+			// Frames that redrew the root canvas in full, side renders (and the
+			// targets they created) since the previous frame, and fragment
+			// canvases replanned per frame.
+			"fullRedraws": self.frames.iter().filter(|f| f.sample.gfx.full_redraw).count(),
+			"sideRenders": self.frames.iter().map(|f| u64::from(f.sample.gfx.side_renders)).sum::<u64>(),
+			"sideTargetsCreated": self.frames.iter().map(|f| u64::from(f.sample.gfx.side_created)).sum::<u64>(),
+			"canvases": of(|s| f64::from(s.gfx.canvases)),
 			"gpu": Self::stats(self.gpu.clone()),
 			"gap": Self::stats(gaps.clone()),
 			// Continuous frames that missed at least one refresh.
@@ -611,7 +633,8 @@ impl Perf {
 	}
 
 	/// The frames since [`Perf::mark`] (`perf since`): their summary plus
-	/// `settled`, `{frames, ms, cpu, restyled, laidOut, emitted, flushes}`
+	/// `settled`, `{frames, ms, cpu, restyled, laidOut, emitted, flushes,
+	/// fragmentsRecorded, fragmentsReused}`
 	/// of the frames up to the first that asked for no other (`null` while
 	/// none has), the work summed; with [`Perf::traces_nodes`], `nodes`: per
 	/// frame, the paths of the elements it restyled, laid out and wrote.
@@ -648,6 +671,8 @@ impl Perf {
 				"laidOut": sum(|s| s.laid_out),
 				"emitted": sum(|s| s.emitted),
 				"flushes": sum(|s| s.flushes),
+				"fragmentsRecorded": sum(|s| s.recorded),
+				"fragmentsReused": sum(|s| s.reused),
 			})
 		});
 		if let Some(map) = summary.as_object_mut() {

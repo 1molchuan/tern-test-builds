@@ -5,9 +5,9 @@
 //! [`Scene::image`](crate::Scene::image)) reused while their view and size
 //! hold, and the one set of pipelines drawing them.
 //!
-//! Planning ([`Renderer::render_model`]) records the renders a frame needs;
-//! [`Renderer::encode_models`] encodes them ahead of every planned op, so all
-//! render entry points sample finished renders in the same submission.
+//! Planning ([`Canvas::render_model`]) records the renders a canvas needs;
+//! [`Canvas::encode_models`] encodes them ahead of its planned ops, so every
+//! canvas samples finished renders in the same submission.
 
 use std::{
 	hash::Hasher,
@@ -20,12 +20,13 @@ use wgpu::util::DeviceExt;
 
 use crate::{
 	Gpu,
+	canvas::Canvas,
 	damage::Feed,
 	model::{
 		Model, ModelAlpha, ModelChannel, ModelMaterial, ModelSlot, ModelVertex, ModelView, ModelWrap,
 		Topology,
 	},
-	renderer::{Renderer, TARGET_FORMAT},
+	renderer::{Shared, TARGET_FORMAT},
 };
 
 /// Depth attachment format of model renders.
@@ -648,14 +649,14 @@ impl ModelGpu {
 	}
 }
 
-/// One offscreen render of a model: an image in `Renderer::images`.
+/// One offscreen render of a model: an image in `Shared::images`.
 #[derive(Debug)]
 pub struct ModelRender {
 	/// Device px.
 	size:      [u32; 2],
 	/// [`view_key`] of what it holds.
 	key:       u64,
-	/// Id in `Renderer::images`.
+	/// Id in `Shared::images`.
 	pub image: u64,
 	uniform:   wgpu::Buffer,
 	bind:      wgpu::BindGroup,
@@ -665,7 +666,7 @@ pub struct ModelRender {
 	pub used:  u64,
 }
 
-/// A render [`Renderer::encode_models`] draws this frame.
+/// A render [`Canvas::encode_models`] draws this frame.
 #[derive(Clone, Copy, Debug)]
 pub struct ModelPass {
 	model: u64,
@@ -709,7 +710,7 @@ fn view_uniform(view: &ModelView, size: [u32; 2], scale: f32) -> ViewUniform {
 	}
 }
 
-impl Renderer {
+impl Canvas {
 	/// The image showing `model` through `view` at `size` device px (`scale`
 	/// device px per CSS px): the last render when nothing changed, else a
 	/// render recorded for [`Self::encode_models`] into a render of that
@@ -717,6 +718,7 @@ impl Renderer {
 	/// an empty model.
 	pub(crate) fn render_model(
 		&mut self,
+		sh: &mut Shared,
 		gpu: &Gpu,
 		model: &Arc<Model>,
 		view: &ModelView,
@@ -726,9 +728,9 @@ impl Renderer {
 		if model.is_empty() || size[0] == 0 || size[1] == 0 {
 			return None;
 		}
-		let frame = self.frame;
-		let pipes = self.model_pipes.get_or_insert_with(|| ModelPipes::new(gpu));
-		let data = self
+		let frame = sh.frame;
+		let pipes = sh.model_pipes.get_or_insert_with(|| ModelPipes::new(gpu));
+		let data = sh
 			.models
 			.entry(model.id())
 			.or_insert_with(|| ModelGpu::new(gpu, pipes, model));
@@ -755,7 +757,7 @@ impl Renderer {
 			render.used = frame;
 			render.mirrored = mirrored;
 			let image = render.image;
-			if let Some(entry) = self.images.get_mut(&image) {
+			if let Some(entry) = sh.images.get_mut(&image) {
 				entry.version += 1;
 			}
 			image
@@ -772,9 +774,9 @@ impl Renderer {
 				layout:  &pipes.view_layout,
 				entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
 			});
-			let image = self.insert_render_image(&gpu.device, size);
+			let image = sh.insert_render_image(&gpu.device, size);
 			self.timings.created += 1;
-			if let Some(data) = self.models.get_mut(&model.id()) {
+			if let Some(data) = sh.models.get_mut(&model.id()) {
 				data.renders.push(ModelRender {
 					size,
 					key,
@@ -787,7 +789,7 @@ impl Renderer {
 			}
 			image
 		};
-		self.ensure_model_target(&gpu.device, size);
+		self.ensure_model_target(sh, &gpu.device, size);
 		self
 			.model_passes
 			.push(ModelPass { model: model.id(), image });
@@ -795,13 +797,13 @@ impl Renderer {
 	}
 
 	/// Marks (creating when missing) the attachments of `size` renders used.
-	fn ensure_model_target(&mut self, device: &wgpu::Device, size: [u32; 2]) {
-		let frame = self.frame;
-		if let Some(t) = self.model_targets.iter_mut().find(|t| t.size == size) {
+	fn ensure_model_target(&mut self, sh: &mut Shared, device: &wgpu::Device, size: [u32; 2]) {
+		let frame = sh.frame;
+		if let Some(t) = sh.model_targets.iter_mut().find(|t| t.size == size) {
 			t.used = frame;
 			return;
 		}
-		let Some(samples) = self.model_pipes.as_ref().map(|p| p.samples) else {
+		let Some(samples) = sh.model_pipes.as_ref().map(|p| p.samples) else {
 			return;
 		};
 		let attachment = |format, label| {
@@ -823,7 +825,7 @@ impl Renderer {
 				.create_view(&wgpu::TextureViewDescriptor::default())
 		};
 		self.timings.created += 1;
-		self.model_targets.push(ModelTarget {
+		sh.model_targets.push(ModelTarget {
 			size,
 			color: (samples > 1).then(|| attachment(TARGET_FORMAT, "stencil model msaa")),
 			depth: attachment(DEPTH_FORMAT, "stencil model depth"),
@@ -831,10 +833,44 @@ impl Renderer {
 		});
 	}
 
+	/// Encodes this canvas's model renders (one pass each: clear, opaque
+	/// parts, translucent parts, resolve); the first takes `stamp`. Returns
+	/// how many passes it began.
+	pub(crate) fn encode_models(
+		&self,
+		sh: &Shared,
+		encoder: &mut wgpu::CommandEncoder,
+		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'_>>,
+	) -> u32 {
+		let Some(pipes) = &sh.model_pipes else {
+			return 0;
+		};
+		let mut passes = 0;
+		for pass in &self.model_passes {
+			let Some(data) = sh.models.get(&pass.model) else {
+				continue;
+			};
+			let Some(render) = data.renders.iter().find(|r| r.image == pass.image) else {
+				continue;
+			};
+			let Some(image) = sh.images.get(&pass.image) else {
+				continue;
+			};
+			let Some(target) = sh.model_targets.iter().find(|t| t.size == render.size) else {
+				continue;
+			};
+			encode_render(encoder, pipes, data, render, &image.view, target, stamp);
+			passes += 1;
+		}
+		passes
+	}
+}
+
+impl Shared {
 	/// Releases models whose `Arc` died or that went undrawn for
 	/// [`IDLE_FRAMES`], renders undrawn for [`RENDER_FRAMES`] or beyond a
-	/// model's [`MAX_RENDERS`] most recently drawn, and idle attachments;
-	/// forgets the last frame's passes. Runs at the start of planning.
+	/// model's [`MAX_RENDERS`] most recently drawn, and idle attachments.
+	/// Runs at the start of every frame.
 	pub(crate) fn retire_models(&mut self) {
 		let frame = self.frame;
 		let images = &mut self.images;
@@ -859,7 +895,6 @@ impl Renderer {
 		self
 			.model_targets
 			.retain(|t| frame.saturating_sub(t.used) < ATTACHMENT_FRAMES);
-		self.model_passes.clear();
 	}
 
 	/// Drops every model's GPU data and renders.
@@ -870,96 +905,79 @@ impl Renderer {
 			}
 		}
 		self.model_targets.clear();
-		self.model_passes.clear();
 	}
+}
 
-	/// Encodes this frame's model renders (one pass each: clear, opaque
-	/// parts, translucent parts, resolve); the first takes `stamp`. Returns
-	/// how many passes it began.
-	pub(crate) fn encode_models<'s>(
-		&'s self,
-		encoder: &mut wgpu::CommandEncoder,
-		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'s>>,
-	) -> u32 {
-		let Some(pipes) = &self.model_pipes else {
-			return 0;
+/// Encodes `render` of model `data` into its image `image` with the
+/// attachments `target` (clear, opaque parts, translucent parts, resolve);
+/// the pass takes `stamp`.
+fn encode_render(
+	encoder: &mut wgpu::CommandEncoder,
+	pipes: &ModelPipes,
+	data: &ModelGpu,
+	render: &ModelRender,
+	image: &wgpu::TextureView,
+	target: &ModelTarget,
+	stamp: &mut Option<wgpu::RenderPassTimestampWrites<'_>>,
+) {
+	let (view, resolve_target, store) = match &target.color {
+		Some(color) => (color, Some(image), wgpu::StoreOp::Discard),
+		None => (image, None, wgpu::StoreOp::Store),
+	};
+	let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+		label: Some("stencil model"),
+		color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+			view,
+			depth_slice: None,
+			resolve_target,
+			ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store },
+		})],
+		depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+			view:        &target.depth,
+			depth_ops:   Some(wgpu::Operations {
+				load:  wgpu::LoadOp::Clear(1.0),
+				store: wgpu::StoreOp::Discard,
+			}),
+			stencil_ops: None,
+		}),
+		timestamp_writes: stamp.take(),
+		..Default::default()
+	});
+	rpass.set_bind_group(0, &render.bind, &[]);
+	rpass.set_index_buffer(data.indices.slice(..), wgpu::IndexFormat::Uint32);
+	let mut mesh_bound = false;
+	let culled = if render.mirrored {
+		Cull::Front
+	} else {
+		Cull::Back
+	};
+	for d in &data.draws {
+		let cull = if d.culled && d.topology == Topology::Triangles {
+			culled
+		} else {
+			Cull::None
 		};
-		let mut passes = 0;
-		for pass in &self.model_passes {
-			let Some(data) = self.models.get(&pass.model) else {
+		let pipeline = ModelPipes::index(d.topology, d.pass, cull);
+		rpass.set_pipeline(&pipes.pipelines[pipeline]);
+		rpass.set_bind_group(1, &data.materials[d.material], &[]);
+		if d.topology == Topology::Points {
+			let Some(points) = &data.points else {
 				continue;
 			};
-			let Some(render) = data.renders.iter().find(|r| r.image == pass.image) else {
-				continue;
-			};
-			let Some(image) = self.images.get(&pass.image) else {
-				continue;
-			};
-			let Some(target) = self.model_targets.iter().find(|t| t.size == render.size) else {
-				continue;
-			};
-			let (view, resolve_target, store) = match &target.color {
-				Some(color) => (color, Some(&image.view), wgpu::StoreOp::Discard),
-				None => (&image.view, None, wgpu::StoreOp::Store),
-			};
-			let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-				label: Some("stencil model"),
-				color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-					view,
-					depth_slice: None,
-					resolve_target,
-					ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store },
-				})],
-				depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-					view:        &target.depth,
-					depth_ops:   Some(wgpu::Operations {
-						load:  wgpu::LoadOp::Clear(1.0),
-						store: wgpu::StoreOp::Discard,
-					}),
-					stencil_ops: None,
-				}),
-				timestamp_writes: stamp.take(),
-				..Default::default()
-			});
-			passes += 1;
-			rpass.set_bind_group(0, &render.bind, &[]);
-			rpass.set_index_buffer(data.indices.slice(..), wgpu::IndexFormat::Uint32);
-			let mut mesh_bound = false;
-			let culled = if render.mirrored {
-				Cull::Front
-			} else {
-				Cull::Back
-			};
-			for d in &data.draws {
-				let cull = if d.culled && d.topology == Topology::Triangles {
-					culled
-				} else {
-					Cull::None
-				};
-				let pipeline = ModelPipes::index(d.topology, d.pass, cull);
-				rpass.set_pipeline(&pipes.pipelines[pipeline]);
-				rpass.set_bind_group(1, &data.materials[d.material], &[]);
-				if d.topology == Topology::Points {
-					let Some(points) = &data.points else {
-						continue;
-					};
-					// Bound at the part's first point: no first-instance
-					// offsets, which not every backend honors.
-					let stride = size_of::<ModelVertex>() as u64;
-					let bytes = u64::from(d.range.start) * stride..u64::from(d.range.end) * stride;
-					rpass.set_vertex_buffer(0, points.slice(bytes));
-					mesh_bound = false;
-					rpass.draw(0..4, 0..d.range.end - d.range.start);
-				} else {
-					if !mesh_bound {
-						rpass.set_vertex_buffer(0, data.vertices.slice(..));
-						mesh_bound = true;
-					}
-					rpass.draw_indexed(d.range.clone(), 0, 0..1);
-				}
+			// Bound at the part's first point: no first-instance offsets,
+			// which not every backend honors.
+			let stride = size_of::<ModelVertex>() as u64;
+			let bytes = u64::from(d.range.start) * stride..u64::from(d.range.end) * stride;
+			rpass.set_vertex_buffer(0, points.slice(bytes));
+			mesh_bound = false;
+			rpass.draw(0..4, 0..d.range.end - d.range.start);
+		} else {
+			if !mesh_bound {
+				rpass.set_vertex_buffer(0, data.vertices.slice(..));
+				mesh_bound = true;
 			}
+			rpass.draw_indexed(d.range.clone(), 0, 0..1);
 		}
-		passes
 	}
 }
 
@@ -968,7 +986,9 @@ mod tests {
 	use stencil_color::{Rgba, Rgba8};
 
 	use super::*;
-	use crate::{GlyphImage, GlyphKey, GlyphSource, ModelMaterial, ModelPart, Radii, Rect, Scene};
+	use crate::{
+		GlyphImage, GlyphKey, GlyphSource, ModelMaterial, ModelPart, Radii, Rect, Renderer, Scene,
+	};
 
 	struct NoGlyphs;
 
@@ -1017,42 +1037,42 @@ mod tests {
 		let mut scene = Scene::new();
 		let rect = Rect::new(0.0, 0.0, 16.0, 16.0);
 		let plan = |renderer: &mut Renderer, scene: &Scene, scale: f32| {
-			renderer.plan_frame(&gpu, scene, &mut NoGlyphs, 32, 32, scale, Rgba::TRANSPARENT);
+			renderer.plan_frame(&gpu, scene, &mut NoGlyphs, 32, 32, scale, Rgba::TRANSPARENT, None);
 		};
 		scene.model(rect, Radii::ZERO, &model, &view(0.0));
 		plan(&mut renderer, &scene, 1.0);
-		let images: Vec<u64> = renderer.images.keys().copied().collect();
+		let images: Vec<u64> = renderer.sh.images.keys().copied().collect();
 		assert_eq!(images.len(), 1);
-		assert_eq!(renderer.model_passes.len(), 1);
+		assert_eq!(renderer.root.model_passes.len(), 1);
 		plan(&mut renderer, &scene, 1.0);
-		assert!(renderer.model_passes.is_empty(), "unchanged: reused");
-		let version = renderer.images[&images[0]].version;
+		assert!(renderer.root.model_passes.is_empty(), "unchanged: reused");
+		let version = renderer.sh.images[&images[0]].version;
 		scene.clear();
 		scene.model(rect, Radii::ZERO, &model, &view(1.0));
 		plan(&mut renderer, &scene, 1.0);
-		assert_eq!(renderer.images.keys().copied().collect::<Vec<_>>(), images, "drawn in place");
-		assert_eq!(renderer.images[&images[0]].version, version + 1);
+		assert_eq!(renderer.sh.images.keys().copied().collect::<Vec<_>>(), images, "drawn in place");
+		assert_eq!(renderer.sh.images[&images[0]].version, version + 1);
 		plan(&mut renderer, &scene, 2.0);
-		assert_eq!(renderer.images.len(), 2, "a new size renders anew");
+		assert_eq!(renderer.sh.images.len(), 2, "a new size renders anew");
 		plan(&mut renderer, &scene, 1.0);
-		assert!(renderer.model_passes.is_empty(), "the other size kept its render");
+		assert!(renderer.root.model_passes.is_empty(), "the other size kept its render");
 		for _ in 0..=RENDER_FRAMES {
 			plan(&mut renderer, &scene, 2.0);
 		}
-		assert_eq!(renderer.images.len(), 1, "a size undrawn for long is released");
+		assert_eq!(renderer.sh.images.len(), 1, "a size undrawn for long is released");
 		for scale in [1.0, 1.5, 3.0, 4.0] {
 			plan(&mut renderer, &scene, scale);
 		}
 		plan(&mut renderer, &scene, 4.0);
-		assert_eq!(renderer.images.len(), MAX_RENDERS, "the least recently drawn go first");
-		let newest = renderer.images.keys().max().copied();
+		assert_eq!(renderer.sh.images.len(), MAX_RENDERS, "the least recently drawn go first");
+		let newest = renderer.sh.images.keys().max().copied();
 		plan(&mut renderer, &scene, 2.0);
-		assert_eq!(renderer.model_passes.len(), 1, "the oldest (scale 2) was the one let go");
-		assert!(renderer.images.keys().max() > newest.as_ref());
+		assert_eq!(renderer.root.model_passes.len(), 1, "the oldest (scale 2) was the one let go");
+		assert!(renderer.sh.images.keys().max() > newest.as_ref());
 		scene.clear();
 		drop(model);
 		plan(&mut renderer, &scene, 2.0);
-		assert!(renderer.models.is_empty());
-		assert!(renderer.images.is_empty(), "a dead model releases its renders");
+		assert!(renderer.sh.models.is_empty());
+		assert!(renderer.sh.images.is_empty(), "a dead model releases its renders");
 	}
 }

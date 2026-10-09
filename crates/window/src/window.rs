@@ -1226,6 +1226,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				let _paint = tracing::trace_span!("paint").entered();
 				ui.scene(&self.gpu, &mut self.renderer);
 				sample.paint = ms(start);
+				sample.painted(std::mem::take(&mut ui.paint_counts));
 			}
 			// Web view geometry goes out with this frame: inside the Core
 			// Animation transaction the frame presents in, where the host

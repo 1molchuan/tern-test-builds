@@ -649,9 +649,9 @@ pub fn is_stacking_context(doc: &Document, node: NodeId, look: &Look) -> bool {
 }
 
 /// Typed and CSS spatial effects operate in a node's border-box coordinate
-/// space.
+/// space, as does a fragment root's recording ([`Document::set_fragment`]).
 fn local_effects(doc: &Document, node: NodeId, look: &Look) -> bool {
-	look.local_space || doc.paint.has_effects(node)
+	look.local_space || doc.paint.has_effects(node) || doc.paint.is_fragment(node)
 }
 
 /// Children that may generate paint items: none for `svg`, whose content its
@@ -718,6 +718,12 @@ impl Plan {
 	/// was last brought up to date.
 	pub fn left(&mut self, parent: NodeId) {
 		self.moved(Moved::Left(parent));
+	}
+
+	/// How many items stacking context `node`'s part of the order spans from
+	/// its first (its [`Item::Push`] when layered), as the last walk left it.
+	pub fn span(&self, node: NodeId) -> Option<u32> {
+		self.recs.get(node).map(|rec| rec.len)
 	}
 
 	/// Notes child list change `m`.

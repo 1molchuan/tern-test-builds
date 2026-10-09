@@ -5,11 +5,7 @@
 //! backgrounds are absent. Ancestor transforms, clips, opacity and filters
 //! remain; backdrop filters sample only content in this isolated capture, never
 //! a viewport copy. The texture is cropped in viewport axes, with its
-//! source-local bounds and transform recorded separately. A local capture
-//! (`Document::capture_subtree_local`) instead renders the subtree alone in
-//! its own space, without ancestor transforms, clips or effects, at a chosen
-//! fraction of the device scale: a laid-out subtree out of sight still
-//! captures whole. Existing captures
+//! source-local bounds and transform recorded separately. Existing captures
 //! keep their size and scale through source removal, viewport resize and
 //! device-scale changes.
 //!
@@ -22,6 +18,7 @@
 use std::{
 	cell::{Cell, RefCell},
 	rc::{Rc, Weak},
+	sync::Arc,
 };
 
 use crate::{Document, NodeId, Ui, callbacks::HasUi, gfx, paint};
@@ -439,9 +436,6 @@ enum Request {
 	Viewport,
 	/// As [`Request::Viewport`], then its CSS snapshot transition plays.
 	Transition,
-	/// Alone, in the node's own space at this multiple of the device scale
-	/// ([`Document::capture_subtree_local`]).
-	Local(f32),
 }
 
 /// Snapshot queues owned by the document's effect state.
@@ -511,19 +505,6 @@ impl Document {
 		self.request_subtree(node, Request::Viewport)
 	}
 
-	/// Captures a laid-out subtree alone on the next scene build: in the
-	/// node's own coordinate space, without its ancestors' clips, opacity,
-	/// filters or transforms, rasterized at `zoom` times the device scale
-	/// (a thumbnail asks for less than 1). The node only needs a box in the
-	/// paint plan: scrolled, clipped or moved out of sight, or under a
-	/// transparent ancestor, it still captures. [`SnapshotInfo::local_bounds`]
-	/// are the image's pixel-aligned bounds in the node's CSS px;
-	/// `viewport_bounds` and `to_viewport` describe where it was when
-	/// captured.
-	pub fn capture_subtree_local(&mut self, node: NodeId, zoom: f32) -> Snapshot {
-		self.request_subtree(node, Request::Local(zoom))
-	}
-
 	/// Captures `node` and plays the transition described by its computed
 	/// `-stencil-snapshot-transition`, `-stencil-snapshot-duration` and
 	/// `-stencil-snapshot-target` at capture time. Target coordinates are
@@ -558,8 +539,18 @@ impl Document {
 	}
 
 	/// Whether the next paint has any queued subtree captures to complete.
+	/// Fragment recordings do not count ([`Self::fragment_record_pending`]).
 	pub const fn subtree_capture_pending(&self) -> bool {
 		self.effect.snapshots.pending()
+	}
+
+	/// Whether fragment recordings ([`Ui::record_fragment_then`]) wait for
+	/// the next paint. Unlike captures they need no paint of their own: the
+	/// window's next one records them as it goes ([`Self::needs_paint`] and
+	/// [`Self::update`] ask for it). Drivers that paint only for captures
+	/// (untimed headless ones) paint for these too.
+	pub const fn fragment_record_pending(&self) -> bool {
+		!self.paint.fragment_requests.is_empty()
 	}
 
 	/// Plays an outgoing retained subtree over the document in its original
@@ -655,12 +646,7 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 		let configured = matches!(request, Request::Transition)
 			.then(|| css_transition(doc, node))
 			.flatten();
-		let result = match request {
-			Request::Local(zoom) => paint::capture_subtree_local(doc, node, zoom, gpu, renderer),
-			Request::Viewport | Request::Transition => {
-				paint::capture_subtree(doc, node, gpu, renderer)
-			},
-		};
+		let result = paint::capture_subtree(doc, node, gpu, renderer);
 		let shared = capture;
 		let mut capture = shared.borrow_mut();
 		// A custom painter can release a handle while its capture is being
@@ -713,20 +699,25 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 
 type CaptureCallback<A> = Box<dyn FnOnce(&mut A, Snapshot)>;
 
+/// A callback taking a fragment recording ([`Ui::record_fragment_then`]).
+type FragmentCallback<A> = Box<dyn FnOnce(&mut A, Result<Arc<gfx::Fragment>, SnapshotError>)>;
+
 /// App callbacks kept separately from renderer-time capture work.
 pub(crate) struct SnapshotCallbacks<A> {
-	pending: Vec<(Snapshot, CaptureCallback<A>)>,
+	pending:   Vec<(Snapshot, CaptureCallback<A>)>,
+	/// Fragment recording callbacks by request ticket.
+	fragments: Vec<(u64, FragmentCallback<A>)>,
 }
 
 impl<A> Default for SnapshotCallbacks<A> {
 	fn default() -> Self {
-		Self { pending: Vec::new() }
+		Self { pending: Vec::new(), fragments: Vec::new() }
 	}
 }
 
 impl<A> SnapshotCallbacks<A> {
 	pub(crate) fn pending(&self) -> bool {
-		!self.pending.is_empty()
+		!self.pending.is_empty() || !self.fragments.is_empty()
 	}
 }
 
@@ -740,23 +731,6 @@ impl<A: 'static> Ui<A> {
 		then: impl FnOnce(&mut A, Snapshot) + 'static,
 	) -> Snapshot {
 		let snapshot = self.doc.capture_subtree(node);
-		self
-			.snapshot_callbacks
-			.pending
-			.push((snapshot.clone(), Box::new(then)));
-		snapshot
-	}
-
-	/// [`Document::capture_subtree_local`], running `then` once after the
-	/// next paint completes it (including failure). Releasing the returned
-	/// handle cancels the callback.
-	pub fn capture_subtree_local_then(
-		&mut self,
-		node: NodeId,
-		zoom: f32,
-		then: impl FnOnce(&mut A, Snapshot) + 'static,
-	) -> Snapshot {
-		let snapshot = self.doc.capture_subtree_local(node, zoom);
 		self
 			.snapshot_callbacks
 			.pending
@@ -780,6 +754,25 @@ impl<A: 'static> Ui<A> {
 			.push((snapshot.clone(), Box::new(then)));
 		snapshot
 	}
+
+	/// Records `node`'s subtree into its fragment at the next paint, even
+	/// when the window scene does not show it (hidden panes for previews),
+	/// and runs `then` once with the recording (in the following
+	/// [`crate::run_callbacks`]); reuses the last recording when nothing
+	/// inside changed. Makes `node` a fragment root
+	/// ([`Document::set_fragment`]). Err when the node is gone or paints
+	/// nothing.
+	pub fn record_fragment_then(
+		&mut self,
+		node: NodeId,
+		then: impl FnOnce(&mut A, Result<Arc<gfx::Fragment>, SnapshotError>) + 'static,
+	) {
+		let ticket = self.doc.request_fragment(node);
+		self
+			.snapshot_callbacks
+			.fragments
+			.push((ticket, Box::new(then)));
+	}
 }
 
 pub(crate) fn run_callbacks<A: HasUi>(app: &mut A) {
@@ -789,6 +782,13 @@ pub(crate) fn run_callbacks<A: HasUi>(app: &mut A) {
 			SnapshotStatus::Pending => app.ui().snapshot_callbacks.pending.push((snapshot, then)),
 			SnapshotStatus::Released => {},
 			SnapshotStatus::Ready | SnapshotStatus::Failed(_) => then(app, snapshot),
+		}
+	}
+	let batch = std::mem::take(&mut app.ui().snapshot_callbacks.fragments);
+	for (ticket, then) in batch {
+		match app.ui().doc.take_fragment_result(ticket) {
+			Some(result) => then(app, result),
+			None => app.ui().snapshot_callbacks.fragments.push((ticket, then)),
 		}
 	}
 }

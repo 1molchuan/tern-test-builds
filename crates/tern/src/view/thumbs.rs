@@ -5,22 +5,26 @@
 //! ([`Thumbs::pane_painter`]). A tab's image is a still
 //! of the stage whenever one can be had: as a tab leaves the stage, and for
 //! the shown tab as the overlay opens, [`take`] keeps its panes painted one
-//! more frame, out of sight (`.still`), and the next paint captures each
-//! pane as it showed; cards draw them at their places. The panes stay laid
-//! out until a frame draws anyway ([`retire`]), so a switch still settles
-//! in one drawn frame. A still lasts until the stage's size, the settings,
-//! the appearance or the tab's layout change: output arriving out of sight
-//! does not redraw it. A tab with pictures in picture or a browser page, or
-//! without a fresh still, goes to the darkroom.
+//! more frame, out of sight (`.still`), and the next paint records each
+//! pane's fragment as it showed; cards draw them at their places. The
+//! panes stay laid out until a frame draws anyway ([`retire`]), so a
+//! switch still settles in one drawn frame. A still lasts until the
+//! stage's size, the settings, the appearance or the tab's layout change:
+//! output arriving out of sight does not redraw it. A tab with pictures in
+//! picture or a browser page, or without a fresh still, goes to the
+//! darkroom.
 //!
 //! The darkroom draws a tab out of sight. At rest, one dirty tab
 //! starts per 100 ms; a fair round prioritizes the selection, then visible
 //! missing cards, visible dirty cards, and older offscreen frames. A single
 //! darkroom scene owns mirrors/copies and native stills until their actual
-//! virtualized windows are ready and the GPU capture completes. Motion
-//! cancels this work. Closing tears it down and thaws pages, but retains up
-//! to 48 successful images. Old images are dropped, never `release()`d:
-//! strip and grid painters can still own their shared GPU lease.
+//! virtualized windows are ready and the scene's fragment is recorded.
+//! Motion cancels this work. Closing tears it down and thaws pages, but
+//! retains up to 48 successful images.
+//!
+//! Every image is a recorded fragment (a pane's kept as a still copy,
+//! [`keep`]), never an offscreen render: cards reference it and the
+//! renderer rasterizes it at the scale the card draws it.
 //!
 //! Capture tokens guard every completion and timer. The committed stamp is
 //! taken with the content prepared for that capture, not in its callback;
@@ -32,6 +36,7 @@ use std::{
 	fmt::Write as _,
 	hash::{Hash, Hasher},
 	rc::Rc,
+	sync::Arc,
 };
 
 use stencil_term::SurfaceId;
@@ -39,7 +44,7 @@ use stencil_ui::{
 	InlineStyle, NodeId, PaintCx, Painter,
 	css::{Length, Property as P},
 	gfx,
-	snapshot::{Snapshot, SnapshotStatus},
+	snapshot::SnapshotError,
 	ui,
 };
 
@@ -74,7 +79,7 @@ struct Frame {
 /// A tab's retained image, shared by its cards' painters.
 #[derive(Clone)]
 enum Image {
-	/// The darkroom's capture of the whole tab.
+	/// The darkroom's recording of the whole tab.
 	Scene(Rc<Capture>),
 	/// Its panes as the stage last showed them ([`take`]).
 	Still(Rc<Still>),
@@ -84,9 +89,7 @@ impl Image {
 	/// Draws it scaled into `rect`, a card's content box.
 	fn draw(&self, scene: &mut gfx::Scene, rect: gfx::Rect) {
 		match self {
-			Self::Scene(capture) => {
-				capture.shot.draw(scene, rect, 1.0);
-			},
+			Self::Scene(capture) => scene.fragment(rect, &capture.fragment),
 			Self::Still(still) => still.draw(scene, rect),
 		}
 	}
@@ -129,45 +132,43 @@ impl Image {
 	}
 }
 
-/// The darkroom's capture of a tab.
+/// The darkroom's recording of a tab.
 struct Capture {
-	shot:  Snapshot,
+	/// The darkroom scene's fragment: the whole stage.
+	fragment: Arc<gfx::Fragment>,
 	/// The stage's size it was drawn at (px).
-	size:  [f32; 2],
+	size:     [f32; 2],
 	/// Each pane's place in it (fractions of the stage).
-	panes: Vec<(u64, Rect)>,
+	panes:    Vec<(u64, Rect)>,
 }
 
-/// A tab's panes captured from the stage.
+/// A tab's panes recorded from the stage.
 struct Still {
 	/// The stage's size (px).
 	size:  [f32; 2],
-	/// Each pane, its box on the stage (px) and its capture.
-	panes: Vec<(u64, gfx::Rect, Snapshot)>,
+	/// Each pane, its box on the stage (px) and its recording ([`keep`]).
+	panes: Vec<(u64, gfx::Rect, Arc<gfx::Fragment>)>,
 }
 
 impl Still {
-	/// Draws each pane at its place on the stage scaled into `rect`, its
-	/// ink clipped to its box.
+	/// Draws each pane at its place on the stage scaled into `rect`,
+	/// clipped to its box.
 	fn draw(&self, scene: &mut gfx::Scene, rect: gfx::Rect) {
 		let [kx, ky] = [rect.w / self.size[0], rect.h / self.size[1]];
-		for (_, place, shot) in &self.panes {
-			let Some(ink) = shot.info().map(|info| info.local_bounds) else {
-				continue;
-			};
+		for (_, place, fragment) in &self.panes {
 			let (x, y) = (rect.x + place.x * kx, rect.y + place.y * ky);
+			let [w, h] = fragment.size;
 			scene.push_clip(gfx::Rect::new(x, y, place.w * kx, place.h * ky), gfx::Radii::ZERO);
-			shot.draw(
-				scene,
-				gfx::Rect::new(x + ink.x * kx, y + ink.y * ky, ink.w * kx, ink.h * ky),
-				1.0,
-			);
+			scene.fragment(gfx::Rect::new(x, y, w * kx, h * ky), fragment);
 			scene.pop_clip();
 		}
 	}
 }
 
-/// A still the next paint captures ([`take`], [`develop`]).
+/// A pane's recording as it arrived.
+type Recorded = Result<Arc<gfx::Fragment>, SnapshotError>;
+
+/// A still the next paint records ([`take`], [`develop`]).
 struct Take {
 	tab:   u64,
 	token: u64,
@@ -175,8 +176,9 @@ struct Take {
 	stamp: u64,
 	/// The stage's size (px).
 	size:  [f32; 2],
-	/// Each pane's `.tn-pane`, id, box on the stage (px) and capture.
-	panes: Vec<(NodeId, u64, gfx::Rect, Snapshot)>,
+	/// Each pane's `.tn-pane`, id, box on the stage (px) and recording,
+	/// once it came.
+	panes: Vec<(NodeId, u64, gfx::Rect, Option<Recorded>)>,
 }
 
 /// The bounded cache; owned by Tern, not by an overlay card.
@@ -250,15 +252,29 @@ struct Frozen {
 	waiting: bool,
 }
 
+/// Where a native body's recording for the darkroom stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shot {
+	/// Not asked for yet.
+	Unasked,
+	/// Recorded at the next paint.
+	Pending,
+	/// Drawn in its place in the scene.
+	Ready,
+	/// Recorded nothing.
+	Failed,
+}
+
 struct Native {
 	pane:    u64,
 	body:    NodeId,
-	shot:    Option<Snapshot>,
+	shot:    Shot,
 	waiting: bool,
 	asked:   f64,
 }
 
-/// The sole live work scene. Pending Snapshot handles are canceled on drop.
+/// The sole live work scene. Recordings in flight answer by its token, so
+/// they are ignored once it ends.
 struct Job {
 	tab:          u64,
 	token:        u64,
@@ -266,7 +282,8 @@ struct Job {
 	mirrors:      Vec<(u64, NodeId)>,
 	natives:      Vec<Native>,
 	hidden:       Vec<(u64, NodeId, Option<Box<InlineStyle>>, bool)>,
-	capture:      Option<Snapshot>,
+	/// The scene's recording is under way.
+	recording:    bool,
 	stamp:        u64,
 	geometry:     u64,
 	native:       (u64, u64),
@@ -302,9 +319,7 @@ pub fn ready(app: &Tern, tab: u64) -> bool {
 	app.thumbs.frames.iter().any(|f| {
 		f.tab == tab
 			&& match &f.image {
-				Some(Image::Scene(capture)) => {
-					f.geometry == app.thumbs.geometry && capture.shot.status() == SnapshotStatus::Ready
-				},
+				Some(Image::Scene(_)) => f.geometry == app.thumbs.geometry,
 				Some(Image::Still(_)) => fresh(app, f),
 				None => false,
 			}
@@ -316,13 +331,25 @@ pub const fn mount(app: &mut Tern, room: NodeId) {
 	app.thumbs.room = room;
 }
 
-/// Draws a native body's image at its captured layout size inside the scene.
-fn native_painter(shot: Snapshot) -> Painter {
+/// A still copy of `fragment` under an id of its own: a preview draws it
+/// from a canvas of its own, rasterized at the scale it shows, which the
+/// live pane's later recordings never replace.
+pub fn keep(fragment: &gfx::Fragment) -> Arc<gfx::Fragment> {
+	Arc::new(gfx::Fragment {
+		id:      gfx::FragmentId::next(),
+		version: 1,
+		size:    fragment.size,
+		scene:   fragment.scene.clone(),
+	})
+}
+
+/// Draws a native body's recording at its recorded layout size inside the
+/// scene.
+fn native_painter(fragment: Arc<gfx::Fragment>) -> Painter {
 	Rc::new(move |cx: &mut PaintCx<'_>| {
-		if let Some(info) = shot.info() {
-			let r = info.local_bounds;
-			shot.draw(cx.scene, gfx::Rect::new(cx.origin[0] + r.x, cx.origin[1] + r.y, r.w, r.h), 1.0);
-		}
+		let [w, h] = fragment.size;
+		cx.scene
+			.fragment(gfx::Rect::new(cx.origin[0], cx.origin[1], w, h), &fragment);
 	})
 }
 
@@ -369,7 +396,7 @@ pub fn sync(app: &mut Tern) {
 	app.thumbs
 		.frames
 		.retain(|f| app.session.tabs.iter().any(|t| t.id == f.tab));
-	let (size, _) = peek::capture_geometry(app);
+	let size = peek::stage_size(app);
 	let mut cancel_job = false;
 	for tab in &app.session.tabs {
 		let mut panes = if tab.zoomed {
@@ -433,8 +460,7 @@ fn fresh(app: &Tern, f: &Frame) -> bool {
 	match &f.image {
 		Some(Image::Scene(_)) => f.stamp == stamp(app, f),
 		Some(Image::Still(_)) => {
-			let (size, _) = peek::capture_geometry(app);
-			f.stamp == still_stamp(app.thumbs.look, size, f.shape)
+			f.stamp == still_stamp(app.thumbs.look, peek::stage_size(app), f.shape)
 		},
 		None => false,
 	}
@@ -587,7 +613,7 @@ fn start(app: &mut Tern, tab: u64) {
 	};
 	let (panes, pips, focus, native) =
 		(f.panes.clone(), f.pips.clone(), f.focus, (f.native, f.native_revision));
-	let (size, _) = peek::capture_geometry(app);
+	let size = peek::stage_size(app);
 	if size[0] <= 0.0 || size[1] <= 0.0 {
 		return;
 	}
@@ -610,7 +636,7 @@ fn start(app: &mut Tern, tab: u64) {
 		mirrors: Vec::new(),
 		natives: Vec::new(),
 		hidden: Vec::new(),
-		capture: None,
+		recording: false,
 		stamp: 0,
 		geometry: app.thumbs.geometry,
 		native,
@@ -646,7 +672,7 @@ fn start(app: &mut Tern, tab: u64) {
 			job.natives.push(Native {
 				pane: id,
 				body: pane.body,
-				shot: None,
+				shot: Shot::Unasked,
 				waiting,
 				asked: app
 					.thumbs
@@ -681,7 +707,7 @@ pub fn open(app: &mut Tern) {
 /// Takes tab `tab`'s still from the stage as it shows now.
 ///
 /// `panes` are each pane and its place (fractions of the stage). They paint
-/// once more, out of sight, and the next paint captures each ([`develop`]).
+/// once more, out of sight, and the next paint records each ([`develop`]).
 /// The stage calls it as the tab leaves; [`open`] for the tab the overlay
 /// covers. A tab with pictures in picture or a browser page is left to the
 /// darkroom, which draws those; a newer take of the tab replaces one in
@@ -715,12 +741,10 @@ pub fn take(app: &mut Tern, tab: u64, panes: &[(u64, Rect)]) {
 	if size[0] <= 0.0 || size[1] <= 0.0 {
 		return;
 	}
+	// A newer take replaces one in flight: its recordings find no take.
 	if let Some(at) = app.thumbs.takes.iter().position(|t| t.tab == tab) {
 		let old = app.thumbs.takes.swap_remove(at);
-		for (root, _, _, shot) in old.panes {
-			if shot.status() == SnapshotStatus::Pending {
-				shot.release();
-			}
+		for (root, ..) in old.panes {
 			if app.ui.contains(root) {
 				app.ui.remove_class(root, "still");
 			}
@@ -728,32 +752,36 @@ pub fn take(app: &mut Tern, tab: u64, panes: &[(u64, Rect)]) {
 	}
 	app.thumbs.taking = app.thumbs.taking.wrapping_add(1);
 	let token = app.thumbs.taking;
-	let zoom = peek::still_zoom(app, size[0]);
-	let last = roots.len() - 1;
-	let mut shots = Vec::with_capacity(roots.len());
-	for (i, ((root, r), &(id, _))) in roots.into_iter().zip(panes).enumerate() {
+	let mut recordings = Vec::with_capacity(roots.len());
+	for (at, ((root, r), &(id, _))) in roots.into_iter().zip(panes).enumerate() {
 		app.ui.add_class(root, "still");
-		// One paint completes every capture before any callback runs: the
-		// last one's develops them all.
-		let shot = if i == last {
-			app.ui
-				.capture_subtree_local_then(root, zoom, move |app: &mut Tern, _| {
-					develop(app, tab, token);
-				})
-		} else {
-			app.ui.capture_subtree_local(root, zoom)
-		};
+		app.ui
+			.record_fragment_then(root, move |app: &mut Tern, recorded| {
+				arrived(app, tab, token, at, recorded);
+			});
 		let place = gfx::Rect::new(r.x * size[0], r.y * size[1], r.w * size[0], r.h * size[1]);
-		shots.push((root, id, place, shot));
+		recordings.push((root, id, place, None));
 	}
 	let stamp = still_stamp(app.thumbs.look, size, shape);
 	app.thumbs
 		.takes
-		.push(Take { tab, token, stamp, size, panes: shots });
+		.push(Take { tab, token, stamp, size, panes: recordings });
 }
 
-/// Installs take `token` of tab `tab` once its paint captured every pane;
-/// any capture failing leaves the tab's image as it was.
+/// Keeps pane number `at`'s recording for take `token` of tab `tab`, and
+/// develops the take once every pane's came.
+fn arrived(app: &mut Tern, tab: u64, token: u64, at: usize, recorded: Recorded) {
+	let Some(take) = app.thumbs.takes.iter_mut().find(|t| t.token == token) else {
+		return;
+	};
+	take.panes[at].3 = Some(recorded);
+	if take.panes.iter().all(|p| p.3.is_some()) {
+		develop(app, tab, token);
+	}
+}
+
+/// Installs take `token` of tab `tab` once its paint recorded every pane;
+/// any recording failing leaves the tab's image as it was.
 fn develop(app: &mut Tern, tab: u64, token: u64) {
 	let Some(at) = app.thumbs.takes.iter().position(|t| t.token == token) else {
 		return;
@@ -762,17 +790,20 @@ fn develop(app: &mut Tern, tab: u64, token: u64) {
 	app.thumbs
 		.spent
 		.extend(take.panes.iter().map(|&(root, ..)| root));
-	if take
+	let recorded = take
 		.panes
-		.iter()
-		.any(|(.., shot)| shot.status() != SnapshotStatus::Ready)
-	{
+		.into_iter()
+		.map(|(_, id, place, recorded)| Some((id, place, recorded?.ok()?)))
+		.collect::<Option<Vec<_>>>();
+	let Some(recorded) = recorded else {
 		tracing::debug!(tab, "stage still failed");
-	} else if let Some(f) = app.thumbs.frames.iter_mut().find(|f| f.tab == tab) {
-		let panes = take
-			.panes
+		schedule(app);
+		return;
+	};
+	if let Some(f) = app.thumbs.frames.iter_mut().find(|f| f.tab == tab) {
+		let panes = recorded
 			.into_iter()
-			.map(|(_, id, place, shot)| (id, place, shot))
+			.map(|(id, place, fragment)| (id, place, keep(&fragment)))
 			.collect();
 		f.image = Some(Image::Still(Rc::new(Still { size: take.size, panes })));
 		f.stamp = take.stamp;
@@ -846,7 +877,7 @@ pub fn page_still(app: &mut Tern, id: u64) {
 		for native in &mut job.natives {
 			if native.pane == id {
 				native.waiting = false;
-				job.native_stale |= native.shot.is_some();
+				job.native_stale |= native.shot != Shot::Unasked;
 			}
 		}
 		if !job.native_stale
@@ -880,7 +911,7 @@ pub fn fit(app: &mut Tern) {
 		schedule(app);
 		return;
 	};
-	if job.capture.is_some() {
+	if job.recording {
 		app.thumbs.job = Some(job);
 		return;
 	}
@@ -916,7 +947,6 @@ pub fn fit(app: &mut Tern) {
 		ready &= surface::sync_copies(ui, grid, views, term, &me, &cx);
 	}
 	let copies_ready = ready;
-	let (_, zoom) = peek::capture_geometry(app);
 	for native in &mut job.natives {
 		if native.waiting && app.ui.now - native.asked >= PAGE_STILL_MS {
 			native.waiting = false;
@@ -925,37 +955,20 @@ pub fn fit(app: &mut Tern) {
 			ready = false;
 			continue;
 		}
-		if native.shot.is_none() {
+		if native.shot == Shot::Unasked {
 			let Some((_, body)) = app.stage.native_body(native.pane) else {
 				continue;
 			};
 			let (token, id, node) = (job.token, native.pane, native.body);
-			let shot = app
-				.ui
-				.capture_subtree_local_then(body, zoom, move |app: &mut Tern, shot| {
-					if app.thumbs.job.as_ref().is_none_or(|job| job.token != token) {
-						return;
-					}
-					if shot.status() == SnapshotStatus::Ready && app.ui.contains(node) {
-						app.ui.set_painter(node, Some(native_painter(shot)));
-					} else {
-						tracing::debug!(id, status = ?shot.status(), "native thumbnail capture failed");
-					}
-					let now = app.ui.now;
-					app.ui.wake_at(now);
+			app.ui
+				.record_fragment_then(body, move |app: &mut Tern, recorded| {
+					native_recorded(app, token, id, body, node, recorded);
 				});
-			native.shot = Some(shot);
+			native.shot = Shot::Pending;
 		}
-		ready &= native
-			.shot
-			.as_ref()
-			.is_some_and(|s| s.status() == SnapshotStatus::Ready);
+		ready &= native.shot == Shot::Ready;
 	}
-	if job.natives.iter().any(|n| {
-		n.shot
-			.as_ref()
-			.is_some_and(|s| !matches!(s.status(), SnapshotStatus::Pending | SnapshotStatus::Ready))
-	}) {
+	if job.natives.iter().any(|n| n.shot == Shot::Failed) {
 		cleanup(app, job);
 		schedule(app);
 		return;
@@ -980,29 +993,28 @@ pub fn fit(app: &mut Tern) {
 			}
 		}
 		let token = job.token;
-		job.capture = Some(app.ui.capture_subtree_local_then(
-			job.scene,
-			zoom,
-			move |app: &mut Tern, shot| complete(app, token, shot),
-		));
+		job.recording = true;
+		app.ui
+			.record_fragment_then(job.scene, move |app: &mut Tern, recorded| {
+				complete(app, token, recorded);
+			});
 	} else if !copies_ready && app.session.files.headless {
 		// Virtual windows prefetch after their first paint. Untimed headless
-		// sessions paint only requested captures, so merely waking another
-		// fit would wait forever. This discarded capture advances that paint
-		// barrier without publishing placeholders or acknowledging a frame.
+		// sessions paint only requested recordings, so merely waking another
+		// fit would wait forever. This discarded recording advances that
+		// paint barrier without publishing placeholders or acknowledging a
+		// frame.
 		let token = job.token;
-		job.capture = Some(app.ui.capture_subtree_local_then(
-			job.scene,
-			zoom,
-			move |app: &mut Tern, _shot| {
+		job.recording = true;
+		app.ui
+			.record_fragment_then(job.scene, move |app: &mut Tern, _| {
 				let Some(job) = app.thumbs.job.as_mut().filter(|job| job.token == token) else {
 					return;
 				};
-				job.capture = None;
+				job.recording = false;
 				let now = app.ui.now;
 				app.ui.wake_at(now);
-			},
-		));
+			});
 	}
 	app.thumbs.job = Some(job);
 	if !ready {
@@ -1011,19 +1023,58 @@ pub fn fit(app: &mut Tern) {
 	}
 }
 
-fn complete(app: &mut Tern, token: u64, shot: Snapshot) {
+/// Installs native body `body`'s recording for job `token`'s pane `pane`
+/// in its place `node` in the darkroom scene. The body was a fragment root
+/// for this recording alone: it paints inline in its pane again.
+fn native_recorded(
+	app: &mut Tern,
+	token: u64,
+	pane: u64,
+	body: NodeId,
+	node: NodeId,
+	recorded: Recorded,
+) {
+	if app.ui.contains(body) {
+		app.ui.set_fragment(body, false);
+	}
+	let Some(native) = app
+		.thumbs
+		.job
+		.as_mut()
+		.filter(|job| job.token == token)
+		.and_then(|job| job.natives.iter_mut().find(|n| n.pane == pane))
+	else {
+		return;
+	};
+	match recorded {
+		Ok(fragment) if app.ui.contains(node) => {
+			native.shot = Shot::Ready;
+			app.ui
+				.set_painter(node, Some(native_painter(keep(&fragment))));
+		},
+		recorded => {
+			native.shot = Shot::Failed;
+			tracing::debug!(pane, error = ?recorded.err(), "native thumbnail recording failed");
+		},
+	}
+	let now = app.ui.now;
+	app.ui.wake_at(now);
+}
+
+/// Installs job `token`'s recording of its scene as its tab's image.
+fn complete(app: &mut Tern, token: u64, recorded: Recorded) {
 	if app.thumbs.job.as_ref().is_none_or(|j| j.token != token) {
 		return;
 	}
 	let mut job = app.thumbs.job.take().expect("matched capture job");
 	let tab = job.tab;
-	if shot.status() == SnapshotStatus::Ready
+	if let Ok(fragment) = recorded
 		&& peek::resting(app)
 		&& job.geometry == app.thumbs.geometry
 		&& let Some(f) = app.thumbs.frames.iter_mut().find(|f| f.tab == tab)
 	{
 		let panes = std::mem::take(&mut job.panes);
-		f.image = Some(Image::Scene(Rc::new(Capture { shot, size: job.size, panes })));
+		f.image = Some(Image::Scene(Rc::new(Capture { fragment, size: job.size, panes })));
 		f.stamp = job.stamp;
 		f.geometry = job.geometry;
 		f.taken = app.ui.now;
@@ -1072,23 +1123,7 @@ fn evict(app: &mut Tern) {
 	}
 }
 
-fn cleanup(app: &mut Tern, mut job: Job) {
-	// Cancel pending operations only. Releasing a Ready snapshot would
-	// invalidate cache/card clones, so successful images are simply dropped.
-	if let Some(shot) = job
-		.capture
-		.take()
-		.filter(|s| s.status() == SnapshotStatus::Pending)
-	{
-		shot.release();
-	}
-	for native in &job.natives {
-		if let Some(shot) = &native.shot
-			&& shot.status() == SnapshotStatus::Pending
-		{
-			shot.release();
-		}
-	}
+fn cleanup(app: &mut Tern, job: Job) {
 	for (id, mirror) in job.mirrors {
 		surface::unmirror(app, id, mirror);
 		if let Some(grid) = app.stage.grid_mut(id) {

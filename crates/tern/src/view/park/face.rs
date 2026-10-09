@@ -1,8 +1,13 @@
 //! Cards' faces: each parked pane as it last looked.
 //!
+//! A face is a recording of its pane's fragment (its `.tn-pane` paints into
+//! one, `stage`), kept as a still copy ([`thumbs::keep`]) that the card's
+//! painter draws at the card's scale: the renderer rasterizes it there, so
+//! a face costs no offscreen render.
+//!
 //! A pane parked from the stage is captured as it leaves: it paints once
 //! more out of sight (`.still`, as tab stills do in `thumbs`) and the next
-//! paint captures it. Later captures lay a parked pane out out of sight at
+//! paint records it. Later captures lay a parked pane out out of sight at
 //! the size of its last capture, draw its grid there without resizing its
 //! program ([`surface::refresh_hidden`]) and capture that; while its views
 //! are still settling (a pane this window never showed, such as one parked
@@ -23,36 +28,33 @@
 //! a terminal's rows at its left edge, omp's chat on the measure it
 //! centers in a wide pane.
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use stencil_termview::Grid;
 use stencil_ui::{
-	InlineStyle, NodeId, PaintCx, Painter,
-	css::Property as P,
-	gfx,
-	snapshot::{Snapshot, SnapshotStatus},
+	InlineStyle, NodeId, PaintCx, Painter, css::Property as P, gfx, snapshot::SnapshotError,
 };
 
-use super::{Parts, Tern, card_size, paint, pile};
-use crate::view::surface;
+use super::{Parts, Tern, paint, pile};
+use crate::view::{surface, thumbs};
 
-/// A pane's last captured image.
+/// A pane's last captured recording.
 pub(super) struct Face {
 	/// The pane.
-	pub pane: u64,
+	pub pane:     u64,
 	/// Its box when captured (px).
-	size:     [f32; 2],
+	size:         [f32; 2],
 	/// How far into the box its content started (px, [`content_left`]):
 	/// the face shows it from there.
-	left:     f32,
+	left:         f32,
 	/// How far down the box its caret's row ended (px): the face shows the
 	/// rows up to there, where a terminal's latest output is.
-	caret:    Option<f32>,
-	/// The capture, once one succeeded.
-	pub shot: Option<Snapshot>,
+	caret:        Option<f32>,
+	/// The recording, once one succeeded.
+	pub fragment: Option<Arc<gfx::Fragment>>,
 	/// The screen version it shows, or a failed capture last tried (none:
 	/// no grid).
-	version:  Option<u64>,
+	version:      Option<u64>,
 }
 
 impl Face {
@@ -60,10 +62,10 @@ impl Face {
 	/// where its content starts, down to its caret's row (else from its
 	/// top).
 	pub fn painter(&self) -> Option<Painter> {
-		let shot = self.shot.clone()?;
-		let (size, left, caret) = (self.size, self.left, self.caret);
+		let fragment = self.fragment.clone()?;
+		let (left, caret) = (self.left, self.caret);
 		Some(Rc::new(move |cx: &mut PaintCx<'_>| {
-			cover(&shot, size, left, caret, cx.scene, cx.content);
+			cover(&fragment, left, caret, cx.scene, cx.content);
 		}))
 	}
 }
@@ -100,19 +102,16 @@ fn left_shown(size: [f32; 2], left: f32, shown: f32) -> f32 {
 	(left - BESIDE_CONTENT).clamp(0.0, (size[0] - shown).max(0.0))
 }
 
-/// Draws capture `shot` of a `size` px box over `rect`, covering it from
+/// Draws recording `fragment` of a pane over `rect`, covering it from
 /// `left` ([`left_shown`]) down to `caret` ([`top_shown`]).
 fn cover(
-	shot: &Snapshot,
-	size: [f32; 2],
+	fragment: &Arc<gfx::Fragment>,
 	left: f32,
 	caret: Option<f32>,
 	scene: &mut gfx::Scene,
 	rect: gfx::Rect,
 ) {
-	let Some(ink) = shot.info().map(|info| info.local_bounds) else {
-		return;
-	};
+	let size = fragment.size;
 	if size[0] <= 0.0 || size[1] <= 0.0 {
 		return;
 	}
@@ -120,7 +119,7 @@ fn cover(
 	let x = rect.x - left_shown(size, left, rect.w / k) * k;
 	let y = rect.y - top_shown(size, caret, rect.h / k) * k;
 	scene.push_clip(rect, gfx::Radii::ZERO);
-	shot.draw(scene, gfx::Rect::new(x + ink.x * k, y + ink.y * k, ink.w * k, ink.h * k), 1.0);
+	scene.fragment(gfx::Rect::new(x, y, size[0] * k, size[1] * k), fragment);
 	scene.pop_clip();
 }
 
@@ -266,12 +265,9 @@ fn shoot(app: &mut Tern, pane: u64, tries: u8) {
 	let caret = caret_end(app, pane, root);
 	app.park.token = app.park.token.wrapping_add(1);
 	let token = app.park.token;
-	// Captures resolve twice the hand's card, the largest a face is drawn.
-	let card = card_size(app.ui.box_size(app.stage.root()));
-	let zoom = (2.0 * scale(size, card)).clamp(0.05, 1.0);
 	app.ui
-		.capture_subtree_local_then(root, zoom, move |app: &mut Tern, shot| {
-			develop(app, token, &shot);
+		.record_fragment_then(root, move |app: &mut Tern, recorded| {
+			develop(app, token, recorded);
 		});
 	app.park.taking.push(Taking {
 		pane,
@@ -344,48 +340,53 @@ fn restore(app: &mut Tern, root: NodeId, hidden: Option<(Option<Box<InlineStyle>
 	}
 }
 
-/// Keeps capture `token`'s image as its pane's face when it succeeded (one
-/// taken before its views settled is taken again first), and wakes the
-/// next capture waiting.
-fn develop(app: &mut Tern, token: u64, shot: &Snapshot) {
+/// Keeps capture `token`'s recording as its pane's face when it succeeded
+/// (one taken before its views settled is taken again first), and wakes
+/// the next capture waiting.
+fn develop(app: &mut Tern, token: u64, recorded: Result<Arc<gfx::Fragment>, SnapshotError>) {
 	let Some(at) = app.park.taking.iter().position(|t| t.token == token) else {
 		return;
 	};
 	let t = app.park.taking.swap_remove(at);
 	restore(app, t.root, t.hidden);
-	let ready = shot.status() == SnapshotStatus::Ready && app.session.parked(t.pane);
-	if ready && !t.settled && t.tries < SETTLE_TRIES {
-		shoot(app, t.pane, t.tries + 1);
-	} else if ready {
-		let face = Face {
-			pane:    t.pane,
-			size:    t.size,
-			left:    t.left,
-			caret:   t.caret,
-			shot:    Some(shot.clone()),
-			version: t.version,
-		};
-		match app.park.faces.iter_mut().find(|f| f.pane == t.pane) {
-			Some(f) => *f = face,
-			None => app.park.faces.push(face),
-		}
-		repaint(app, t.pane);
-	} else {
-		tracing::debug!(pane = t.pane, status = ?shot.status(), "parked face not captured");
-		if app.session.parked(t.pane) {
-			// Tried at this screen: kept until the pane changes.
+	let parked = app.session.parked(t.pane);
+	match recorded {
+		Ok(_) if parked && !t.settled && t.tries < SETTLE_TRIES => {
+			shoot(app, t.pane, t.tries + 1);
+		},
+		Ok(fragment) if parked => {
+			let face = Face {
+				pane:     t.pane,
+				size:     t.size,
+				left:     t.left,
+				caret:    t.caret,
+				fragment: Some(thumbs::keep(&fragment)),
+				version:  t.version,
+			};
 			match app.park.faces.iter_mut().find(|f| f.pane == t.pane) {
-				Some(f) => f.version = t.version,
-				None => app.park.faces.push(Face {
-					pane:    t.pane,
-					size:    t.size,
-					left:    t.left,
-					caret:   t.caret,
-					shot:    None,
-					version: t.version,
-				}),
+				Some(f) => *f = face,
+				None => app.park.faces.push(face),
 			}
-		}
+			repaint(app, t.pane);
+		},
+		Ok(_) => {},
+		Err(error) => {
+			tracing::debug!(pane = t.pane, ?error, "parked face not captured");
+			if parked {
+				// Tried at this screen: kept until the pane changes.
+				match app.park.faces.iter_mut().find(|f| f.pane == t.pane) {
+					Some(f) => f.version = t.version,
+					None => app.park.faces.push(Face {
+						pane:     t.pane,
+						size:     t.size,
+						left:     t.left,
+						caret:    t.caret,
+						fragment: None,
+						version:  t.version,
+					}),
+				}
+			}
+		},
 	}
 	if !app.park.due.is_empty() {
 		let now = app.ui.now;

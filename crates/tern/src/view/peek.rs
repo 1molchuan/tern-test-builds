@@ -29,15 +29,16 @@
 //! actions of the selected card's tab without activating it. Color labels
 //! match the tab list, with a dot and a tinted thumbnail rim.
 //!
-//! Cards draw one retained GPU frame per tab, shared by the strip and
-//! Mission Control, whose blocks each draw their own place in it.
+//! Cards draw one retained frame per tab (recorded fragments the renderer
+//! rasterizes at the card's scale), shared by the strip and Mission
+//! Control, whose blocks each draw their own place in it.
 //! [`super::thumbs`] owns the bounded cache: a tab's frame is the stage's
 //! still of it as it last showed (taken as it left the stage, or as the
 //! overlay opened over it), else one darkroom refresh job draws it: dirty
 //! tabs rotate at 100 ms intervals while the overlay is still. Copies
-//! and mirrors exist only while that tab settles and captures; warm reopen
+//! and mirrors exist only while that tab settles and records; warm reopen
 //! shows the previous frames immediately. Native bodies and frozen browser
-//! pages use the same capture path. Closing drops the work scene and thaws
+//! pages use the same recording path. Closing drops the work scene and thaws
 //! pages, but keeps the last successful images until replacement or eviction.
 //! Strip cards draw splits as the tab lays them out, with the tab's Deck
 //! icon, title and alert or busy state under each thumbnail; Mission
@@ -963,36 +964,14 @@ pub fn candidates(app: &Tern) -> (Option<u64>, Vec<(u64, bool)>) {
 	(selected, tabs)
 }
 
-/// The stage's size as the levels last measured it and the darkroom's
-/// capture zoom for the cards laid out now ([`zoom`]).
-pub fn capture_geometry(app: &Tern) -> ([f32; 2], f32) {
-	let g = app.peek.geometry;
-	(g.stage, zoom(app, g.stage[0], g.strip.max(g.grid)))
-}
-
-/// The capture zoom of a still of a `width` px stage: for the widest card
-/// either level draws, as the levels may lay out other cards by the time
-/// it shows.
-pub fn still_zoom(app: &Tern, width: f32) -> f32 {
-	zoom(app, width, GRID_W.1.max(STRIP_W.1))
-}
-
-/// Captures a `width` px stage at twice a `card` px thumbnail's physical
-/// resolution, capped at native stage resolution. Whole-pixel capture
-/// widths avoid rounding down before the retained image is filtered into
-/// either level's card.
-fn zoom(app: &Tern, width: f32, card: f32) -> f32 {
-	if width <= 0.0 {
-		return 1.0;
-	}
-	let scale = app.ui.scale;
-	let pixels = (card * scale * 2.0).ceil();
-	(pixels / (width * scale)).clamp(0.05, 1.0)
+/// The stage's size as the levels last measured it: the size the
+/// darkroom draws a tab at.
+pub const fn stage_size(app: &Tern) -> [f32; 2] {
+	app.peek.geometry.stage
 }
 
 /// Installs tab `tab`'s retained image on its strip card and its blocks
-/// (each its place in it), retaining old leases until every painter that
-/// used them has been replaced.
+/// (each its place in it).
 pub fn paint_tab(app: &mut Tern, tab: u64) {
 	let Tern { ui, peek, thumbs, .. } = app;
 	let painter = thumbs.painter(tab);
@@ -1576,13 +1555,13 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 	card.key = Some(key);
 }
 
-/// Removes a chrome-only card; image leases remain in the shared cache.
+/// Removes a chrome-only card; images remain in the shared cache.
 fn drop_card(app: &mut Tern, card: Card) {
 	app.ui.remove(card.node);
 }
 
-/// Removes Mission Control's groups with their tabs and blocks; image
-/// leases remain in the shared cache.
+/// Removes Mission Control's groups with their tabs and blocks; images
+/// remain in the shared cache.
 fn clear_grid(app: &mut Tern) {
 	app.peek.clusters.clear();
 	app.peek.blocks.clear();

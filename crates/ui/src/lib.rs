@@ -97,7 +97,7 @@ pub use input::{
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
 pub use items::{ItemExtent, Items, MAX_EXTENT, Mount, Unmount, settle_items};
-pub use paint::{PaintCx, Painter, WindowCorners};
+pub use paint::{PaintCounts, PaintCx, Painter, WindowCorners};
 pub use painter_animation::PainterTimeline;
 pub use screenshot::Framing;
 pub use stencil_color as color;

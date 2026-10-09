@@ -25,6 +25,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - The Go icon (tabs, prompt, .go files) is a gopher, as easy to make out as the other program icons
 - Tab color labels sit at the end of the tab instead of before the title
 - Dragging the divider between panes keeps up with the pointer instead of stuttering, most of all beside long omp transcripts
+- Output in one pane no longer redraws the whole window, so streaming omp replies and busy splits use less power
 
 ### Fixed
 

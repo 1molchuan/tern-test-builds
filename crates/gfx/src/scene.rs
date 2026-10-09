@@ -3,7 +3,10 @@
 
 use std::{
 	ops::Range,
-	sync::{Arc, Weak},
+	sync::{
+		Arc, Weak,
+		atomic::{AtomicU64, Ordering},
+	},
 };
 
 use parking_lot::Mutex;
@@ -758,6 +761,38 @@ impl Layer {
 	}
 }
 
+/// Identity of a [`Fragment`]: the renderer keeps one canvas per id.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FragmentId(u64);
+
+impl FragmentId {
+	/// A process-unique id (global `AtomicU64`, never 0).
+	pub fn next() -> Self {
+		static NEXT: AtomicU64 = AtomicU64::new(1);
+		Self(NEXT.fetch_add(1, Ordering::Relaxed))
+	}
+
+	/// The raw id, for hashing and diagnostics.
+	pub(crate) const fn get(self) -> u64 {
+		self.0
+	}
+}
+
+/// A display list recorded on its own, drawn by the renderer into a retained
+/// canvas and composited wherever a scene references it (`Scene::fragment`).
+#[derive(Debug)]
+pub struct Fragment {
+	/// The canvas identity this recording belongs to.
+	pub id:      FragmentId,
+	/// Bumped by the recorder whenever `scene` or `size` changes; equal
+	/// versions of one id promise identical content.
+	pub version: u64,
+	/// Logical size; the recording is clipped to `[0, 0, size[0], size[1]]`.
+	pub size:    [f32; 2],
+	/// The recording, in fragment-local logical px (origin = top-left).
+	pub scene:   Scene,
+}
+
 /// One recorded display-list entry.
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -853,6 +888,12 @@ pub enum Cmd {
 		dash:       Option<Dash>,
 		round_caps: bool,
 	},
+	/// A retained recording's local `[0, 0, size]` mapped onto `rect`; its
+	/// scene (and the image leases it holds) live as long as the `Arc`.
+	Fragment {
+		rect:     Rect,
+		fragment: Arc<Fragment>,
+	},
 }
 
 /// A display list in logical px, replayed by the renderer in order.
@@ -886,37 +927,22 @@ impl Scene {
 	}
 
 	/// Images actually sampled by recorded draws and layer filters, in
-	/// recording order. Handles can repeat; iteration does not allocate.
-	/// Immutable deferred SVG sources own their renderer-local uploads;
-	/// they have no externally mutable image revision to track here.
+	/// recording order, referenced fragments' scenes included (at the point
+	/// of reference). Handles can repeat; iteration allocates only to descend
+	/// into fragments. Immutable deferred SVG sources own their
+	/// renderer-local uploads; they have no externally mutable image revision
+	/// to track here.
 	pub fn image_dependencies(&self) -> impl Iterator<Item = ImageId> + '_ {
-		self.cmds.iter().flat_map(|cmd| {
-			let direct = match cmd {
-				Cmd::Image { image, .. } => Some(*image),
-				Cmd::Mask { mask, .. } => Some(*mask),
-				_ => None,
-			};
-			let (filters, backdrop): (&[Filter], &[Filter]) = match cmd {
-				Cmd::PushLayer(layer) => (&layer.filters, &layer.backdrop),
-				_ => (&[], &[]),
-			};
-			direct
-				.into_iter()
-				.chain(
-					filters
-						.iter()
-						.chain(backdrop)
-						.filter_map(|filter| match filter {
-							Filter::Displacement { map, .. } => Some(*map),
-							Filter::VariableBlur { mask, .. } => Some(*mask),
-							_ => None,
-						}),
-				)
-		})
+		ImageDependencies {
+			cmds:    self.cmds.iter(),
+			outer:   Vec::new(),
+			filters: std::slice::Iter::default().chain(std::slice::Iter::default()),
+		}
 	}
 
 	/// Every layer in recording order with its nesting depth (0 = top level),
-	/// for inspection tools.
+	/// for inspection tools. Referenced fragments are separate recordings in
+	/// their own space and are not entered.
 	pub fn layers(&self) -> impl Iterator<Item = (usize, &Layer)> {
 		let mut depth = 0_usize;
 		self.cmds.iter().filter_map(move |cmd| match cmd {
@@ -951,6 +977,14 @@ impl Scene {
 	/// Restores the clip before the matching [`Self::push_clip`].
 	pub fn pop_clip(&mut self) {
 		self.cmds.push(Cmd::PopClip);
+	}
+
+	/// Draws `fragment`'s local `[0, 0, size]` mapped onto `rect` (current
+	/// space: transforms, clips and layers around it apply as for any draw).
+	pub fn fragment(&mut self, rect: Rect, fragment: &Arc<Fragment>) {
+		self
+			.cmds
+			.push(Cmd::Fragment { rect, fragment: fragment.clone() });
 	}
 
 	/// Keeps an image alive for all recorded draws until this scene is cleared.
@@ -1170,6 +1204,47 @@ impl Scene {
 			dash,
 			round_caps,
 		});
+	}
+}
+
+/// [`Scene::image_dependencies`]: a depth-first walk over a scene's commands
+/// and, at each reference, the referenced fragment's commands.
+struct ImageDependencies<'a> {
+	/// Commands still to visit at the current depth.
+	cmds:    std::slice::Iter<'a, Cmd>,
+	/// Suspended command iterators of the enclosing scenes.
+	outer:   Vec<std::slice::Iter<'a, Cmd>>,
+	/// Filters and backdrop filters of the last visited layer.
+	filters: std::iter::Chain<std::slice::Iter<'a, Filter>, std::slice::Iter<'a, Filter>>,
+}
+
+impl Iterator for ImageDependencies<'_> {
+	type Item = ImageId;
+
+	fn next(&mut self) -> Option<ImageId> {
+		loop {
+			for filter in self.filters.by_ref() {
+				match filter {
+					Filter::Displacement { map, .. } => return Some(*map),
+					Filter::VariableBlur { mask, .. } => return Some(*mask),
+					_ => {},
+				}
+			}
+			let Some(cmd) = self.cmds.next() else {
+				self.cmds = self.outer.pop()?;
+				continue;
+			};
+			match cmd {
+				Cmd::Image { image, .. } => return Some(*image),
+				Cmd::Mask { mask, .. } => return Some(*mask),
+				Cmd::PushLayer(layer) => self.filters = layer.filters.iter().chain(&layer.backdrop),
+				Cmd::Fragment { fragment, .. } => {
+					let inner = fragment.scene.cmds.iter();
+					self.outer.push(std::mem::replace(&mut self.cmds, inner));
+				},
+				_ => {},
+			}
+		}
 	}
 }
 

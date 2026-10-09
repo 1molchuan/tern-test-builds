@@ -3,7 +3,9 @@
 //! Every pane of every tab keeps one mounted `.tn-pane` (a header shown
 //! once a tab has several panes, a `stencil_termview::Grid`, a progress
 //! bar and the exit/error card), so switching tabs never rebuilds a grid;
-//! panes outside the active tab are hidden. Panes sit at percentages of the
+//! panes outside the active tab are hidden. Each `.tn-pane` paints into its
+//! own retained fragment (`Document::set_fragment`): a frame re-records only
+//! the panes something changed in. Panes sit at percentages of the
 //! stage, so the panel's resizes need no layout pass here; dividers are
 //! 7 px grips over the split lines, dragged to change a split's ratio
 //! (double-click: back to even). A drag takes the ratio once per frame
@@ -1127,6 +1129,9 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	);
 	// Retained tabs need no descendant style work until they are shown.
 	ui.set_hidden_styles(r.root, HiddenStyles::Deferred);
+	// Its own retained fragment: output in one pane re-records that pane
+	// alone, and previews draw its recordings.
+	ui.set_fragment(r.root, true);
 	// The grid (or page, or file) first: the card and the veil stack over
 	// it.
 	let body = if let Some(page) = page {

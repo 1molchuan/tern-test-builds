@@ -801,6 +801,9 @@ pub struct Document {
 	pub layout: layout::LayoutState,
 	/// Display list and layer caches.
 	pub paint: paint::PaintState,
+	/// Fragment work of the paints since the last take (`std::mem::take`),
+	/// read by the window's perf sampler.
+	pub paint_counts: paint::PaintCounts,
 	/// Pointer, focus and scroll state.
 	pub input: input::InputState,
 	/// Accessibility tree bookkeeping.
@@ -874,6 +877,7 @@ impl Document {
 			anim: anim::AnimState::default(),
 			layout: layout::LayoutState::default(),
 			paint,
+			paint_counts: paint::PaintCounts::default(),
 			input: input::InputState::default(),
 			a11y: a11y::A11yState::default(),
 			flush_times: crate::FlushTimes::default(),

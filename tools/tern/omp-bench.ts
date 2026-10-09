@@ -1,10 +1,11 @@
-// Tern's omp benchmark: a dozen real omp sessions resumed in four tabs of three panes, then a
-// seeded walk that moves between tabs and panes, scrolls them and types a prompt into each
-// while the turns it started earlier still stream in, timed frame by frame.
+// Tern's omp benchmark: a dozen real omp sessions resumed in tabs of a few panes each (four
+// tabs of three by default), then a seeded walk that moves between tabs and panes, scrolls them
+// and types a prompt into each while the turns it started earlier still stream in, timed frame
+// by frame.
 //
 //   bun tools/tern/omp-bench.ts record [--bin PATH] [--omp CMD] [--keep] SESSION...
-//   bun tools/tern/omp-bench.ts scenario [--seed N] [--steps N]
-//   bun tools/tern/omp-bench.ts run [--live] [--profile] [--bin PATH]
+//   bun tools/tern/omp-bench.ts scenario [--seed N] [--steps N] [--panes-per-tab N] [--mission-control] [--out FILE]
+//   bun tools/tern/omp-bench.ts run [--live] [--profile] [--bin PATH] [--scenario FILE]
 //
 // record captures each omp session file (in order: pane NN) as two TSP recordings under
 // crates/tern/bench/omp/, replacing what is there: NN-resume.jsonl, omp resuming the session
@@ -16,15 +17,20 @@
 // The recordings hold everything they show, images included, so the benchmark needs neither
 // omp nor the sessions. They hold the sessions' content too: review before committing.
 //
-// scenario writes crates/tern/bench/omp/bench.txt: each resume played into its own pane
-// (three per tab), then, timed from `perf on`, a walk of --steps steps (default 80) seeded by
-// --seed (default 1): switching tabs, moving focus, jumping to a transcript's top or bottom,
-// wheel scrolling, and every pane's turn played at its recorded pace (`surface-play … paced`),
-// overlapping the steps after it. It ends once the last turn has streamed.
+// scenario writes crates/tern/bench/omp/bench.txt (--out FILE: elsewhere): each resume played
+// into its own pane (--panes-per-tab, 2 to 8, default 3, per tab: each new pane halves the
+// largest one, as Tern picks a split's target), then, timed from `perf on`, a walk of --steps
+// steps (default 80) seeded by --seed (default 1): switching tabs, moving focus, jumping to a
+// transcript's top or bottom, wheel scrolling, and every pane's turn played at its recorded pace
+// (`surface-play … paced`), overlapping the steps after it. --mission-control also opens Mission
+// Control a few times while the turns stream (`peek mission`) and closes it again. It ends once
+// the last turn has streamed. crates/tern/bench/omp/grid.txt is `--panes-per-tab 6`,
+// mission.txt `--mission-control`.
 //
-// run plays bench.txt in a Tern (--bin, default target/release/tern) on a private daemon with
-// default settings and prints the frame timing (`perf`; the whole summary goes to
-// target/bench/): headless by default (`tern serve`: CPU phases of offscreen frames on a
+// run plays bench.txt (--scenario FILE: another) in a Tern (--bin, default
+// target/release/tern) on a private daemon with default settings and prints the frame timing
+// (`perf`; the whole summary goes to target/bench/), fragment and side render counts included:
+// headless by default (`tern serve`: CPU phases of offscreen frames on a
 // virtual 120 Hz clock, so runs draw nearly the same frames) or, with --live, in a window (GPU
 // time, presents and dropped frames on the real display). The work per frame (elements
 // restyled, boxes laid out and written, style and layout passes) does not depend on what else
@@ -33,7 +39,7 @@
 // functions of Tern's own code found running most often.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import type { Subprocess } from 'bun';
 import { copyBlobs, cutAt, field, type Recipe, type Reply, record, recorded, ROOT, SCRATCH, TERN_DIR, trim } from './omp-rig';
 
@@ -53,13 +59,11 @@ const ANSWER = 4000;
 const READERS: Record<string, true> = { read: true, grep: true, glob: true };
 /** What a streamed reply's shell commands run instead: it only reads, and prints a screenful. */
 const SHELL = 'git log --oneline -n 40';
-/** Panes per tab, and where each one's middle is in the 1440×900 window (left, right top, right bottom). */
-const PANES_PER_TAB = 3;
-const MIDDLES: [number, number][] = [
-   [360, 470],
-   [1080, 260],
-   [1080, 690],
-];
+/** Where a tab's panes are in the 1440×900 window: all of it below the tab bar. */
+const STAGE: Rect = { x: 0, y: 40, w: 1440, h: 860 };
+/** How many times --mission-control opens Mission Control, and how long it stays open (ms). */
+const MISSIONS = 4;
+const MISSION_MS = 1500;
 
 const [command = '', ...args] = process.argv.slice(2);
 const option = (flag: string, fallback: string) => {
@@ -200,10 +204,65 @@ function random(seed: number) {
    };
 }
 
+/** A rectangle in window px. */
+interface Rect {
+   x: number;
+   y: number;
+   w: number;
+   h: number;
+}
+
+/** A tab of panes as `tiling` builds it. */
+interface Tiling {
+   /** Per pane in creation order, the commands before its `surface-play` (focus, split). */
+   steps: string[][];
+   /** The panes (creation indices) in reading order: what `focus next|prev` walks. */
+   order: number[];
+   /** Per pane in creation order, where it is in the window. */
+   rects: Rect[];
+}
+
+/**
+ * A tab of `n` panes split the way Tern picks a split's target: each new pane halves the
+ * largest pane (the focused one on ties, else the first in reading order) along its longer
+ * side (`split right` when square), reached with `focus next|prev`; the new pane comes right
+ * after it in reading order and takes the focus.
+ */
+function tiling(n: number): Tiling {
+   const rects: Rect[] = [STAGE];
+   const order = [0];
+   const steps: string[][] = [[]];
+   let focus = 0;
+   const area = (pane: number) => (rects[pane]?.w ?? 0) * (rects[pane]?.h ?? 0);
+   for (let pane = 1; pane < n; pane++) {
+      const largest = Math.max(...order.map(area));
+      const target = area(focus) === largest ? focus : (order.find(p => area(p) === largest) ?? focus);
+      const from = order.indexOf(focus);
+      const at = order.indexOf(target);
+      const ahead = (at - from + order.length) % order.length;
+      const commands: string[] = [];
+      if (ahead * 2 <= order.length) for (let i = 0; i < ahead; i++) commands.push('focus next');
+      else for (let i = ahead; i < order.length; i++) commands.push('focus prev');
+      const r = rects[target] ?? STAGE;
+      const right = r.w >= r.h;
+      commands.push(right ? 'split right' : 'split down');
+      rects[target] = right ? { ...r, w: r.w / 2 } : { ...r, h: r.h / 2 };
+      rects[pane] = right ? { ...r, x: r.x + r.w / 2, w: r.w / 2 } : { ...r, y: r.y + r.h / 2, h: r.h / 2 };
+      order.splice(at + 1, 0, pane);
+      steps.push(commands);
+      focus = pane;
+   }
+   return { steps, order, rects };
+}
+
 function writeScenario() {
    const seed = Number(option('--seed', '1'));
    const steps = Number(option('--steps', '80'));
+   const perTab = Number(option('--panes-per-tab', '3'));
+   const missions = args.includes('--mission-control');
+   const file = resolve(option('--out', SCENARIO));
    if (!Number.isInteger(seed) || !(steps > 0)) throw new Error('--seed and --steps take whole numbers');
+   if (!Number.isInteger(perTab) || perTab < 2 || perTab > 8) throw new Error('--panes-per-tab takes 2 to 8');
    const panes = readdirSync(BENCH)
       .filter(file => /^\d+-resume\.jsonl$/.test(file))
       .sort()
@@ -217,27 +276,33 @@ function writeScenario() {
       });
    if (panes.length === 0) throw new Error(`no recordings in ${BENCH}: run record first`);
    if (steps * 0.75 < panes.length) throw new Error(`--steps: at least ${Math.ceil(panes.length / 0.75)} for ${panes.length} turns`);
-   const tabs = Math.ceil(panes.length / PANES_PER_TAB);
-   const panesIn = (tab: number) => Math.min(PANES_PER_TAB, panes.length - tab * PANES_PER_TAB);
+   const tabs = Math.ceil(panes.length / perTab);
+   const panesIn = (tab: number) => Math.min(perTab, panes.length - tab * perTab);
+   const tilings = Array.from({ length: tabs }, (_, tab) => tiling(panesIn(tab)));
    const roll = random(seed);
    const pick = (n: number) => Math.floor(roll() * n);
 
+   const flags = [`--seed ${seed}`, `--steps ${steps}`];
+   if (perTab !== 3) flags.push(`--panes-per-tab ${perTab}`);
+   if (missions) flags.push('--mission-control');
+   const shown = relative(ROOT, file);
+   if (file !== SCENARIO) flags.push(`--out ${shown}`);
+   const run = file === SCENARIO ? '' : ` --scenario ${shown}`;
    const out = [
-      `# Generated by \`bun tools/tern/omp-bench.ts scenario --seed ${seed} --steps ${steps}\`: ${panes.length} omp`,
-      `# sessions in ${tabs} tabs; frames are timed from \`perf on\`. Run it with \`bun tools/tern/omp-bench.ts run\`.`,
+      `# Generated by \`bun tools/tern/omp-bench.ts scenario ${flags.join(' ')}\`: ${panes.length} omp`,
+      `# sessions in ${tabs} tabs; frames are timed from \`perf on\`. Run it with \`bun tools/tern/omp-bench.ts run${run}\`.`,
       'ready',
       'size 1440 900',
    ];
-   for (let tab = 0; tab < tabs; tab++) {
+   for (const [tab, { steps: before }] of tilings.entries()) {
       if (tab > 0) out.push('tab new');
-      for (let i = 0; i < panesIn(tab); i++) {
-         if (i === 1) out.push('split right');
-         if (i === 2) out.push('split down');
-         out.push(`surface-play "${panes[tab * PANES_PER_TAB + i]?.resume}"`);
+      for (const [i, commands] of before.entries()) {
+         out.push(...commands);
+         out.push(`surface-play "${panes[tab * perTab + i]?.resume}"`);
       }
    }
-   // Each tab's focus: the pane it split last.
-   const focus = Array.from({ length: tabs }, (_, tab) => panesIn(tab) - 1);
+   // Each tab's focus (a position in reading order): the pane it split last.
+   const focus = tilings.map(({ order }) => order.indexOf(order.length - 1));
    let tab = tabs - 1;
    let clock = 0;
    const wait = (ms: number) => {
@@ -258,15 +323,26 @@ function writeScenario() {
       .sort((a, b) => a.key - b.key)
       .map(({ pane }) => pane);
    const starts = new Map(order.map((pane, i) => [Math.floor(((i + 0.5) * steps * 0.75) / panes.length), pane]));
+   // Mission Control opens on steps spread over the walk, none of them starting a turn.
+   const opens = new Set<number>();
+   for (let k = 0; missions && k < MISSIONS; k++) {
+      let step = Math.floor(steps * (0.2 + (0.7 * k) / MISSIONS));
+      while (starts.has(step) || opens.has(step)) step++;
+      opens.add(step);
+   }
    let end = 0;
    for (let step = 0; step < steps; step++) {
       const turn = starts.get(step);
       if (turn !== undefined) {
-         goTab(Math.floor(turn / PANES_PER_TAB));
-         const target = turn % PANES_PER_TAB;
+         goTab(Math.floor(turn / perTab));
+         const target = tilings[tab]?.order.indexOf(turn % perTab) ?? 0;
          for (; (focus[tab] ?? 0) !== target; focus[tab] = ((focus[tab] ?? 0) + 1) % panesIn(tab)) out.push('focus next');
          out.push(`surface-play "${panes[turn]?.turn}" paced`);
          end = Math.max(end, clock + (panes[turn]?.ms ?? 0));
+      } else if (opens.has(step)) {
+         out.push('peek mission');
+         wait(MISSION_MS);
+         out.push('peek close');
       } else {
          const action = roll();
          if (action < 0.25 && tabs > 1) {
@@ -278,8 +354,8 @@ function writeScenario() {
          } else if (action < 0.6) {
             out.push(`scroll ${roll() < 0.5 ? -1_000_000 : 1_000_000}`);
          } else {
-            const [x, y] = MIDDLES[pick(panesIn(tab))] ?? [720, 450];
-            out.push(`move ${x} ${y}`);
+            const { x, y, w, h } = tilings[tab]?.rects[pick(panesIn(tab))] ?? STAGE;
+            out.push(`move ${Math.round(x + w / 2)} ${Math.round(y + h / 2)}`);
             const dy = roll() < 0.5 ? -40 : 40;
             for (let n = 6 + pick(13); n > 0; n--) {
                out.push(`wheel 0 ${dy}`);
@@ -290,8 +366,8 @@ function writeScenario() {
       wait(150 + pick(750));
    }
    wait(Math.max(0, Math.ceil(end - clock)) + 1500);
-   writeFileSync(SCENARIO, `${out.join('\n')}\n`);
-   console.log(`${SCENARIO}: ${out.length} lines, ${panes.length} panes, walk ${Math.round(clock / 1000)} s`);
+   writeFileSync(file, `${out.join('\n')}\n`);
+   console.log(`${file}: ${out.length} lines, ${panes.length} panes, walk ${Math.round(clock / 1000)} s`);
 }
 
 /** The p50/p95/max of perf summary stat `stat`, as a table row's cells. */
@@ -310,7 +386,8 @@ async function runScenario() {
    // Absolute: Tern runs in the crate's directory.
    const bin = resolve(option('--bin', join(ROOT, 'target', 'release', 'tern')));
    if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build --release -p stencil-tern) or pass --bin`);
-   if (!existsSync(SCENARIO)) throw new Error(`no ${SCENARIO}: run scenario first`);
+   const scenario = resolve(option('--scenario', SCENARIO));
+   if (!existsSync(scenario)) throw new Error(`no ${scenario}: run scenario first`);
    const dir = mkdtempSync(join(tmpdir(), 'tern-omp-bench-'));
    const control = join(dir, 'control.sock');
    const daemon = join(dir, 'daemon.sock');
@@ -333,7 +410,7 @@ async function runScenario() {
       const started = performance.now();
       // The scenario, each line after the previous reply; `sample` (--profile) starts once its
       // `perf on` is answered and stops when it ends.
-      const played = Bun.spawn([bin, 'ctl', '--control', control, '--file', SCENARIO], { env, stdout: 'pipe', stderr: 'inherit' });
+      const played = Bun.spawn([bin, 'ctl', '--control', control, '--file', scenario], { env, stdout: 'pipe', stderr: 'inherit' });
       let output = '';
       let sampler: Subprocess | undefined;
       for await (const chunk of played.stdout.pipeThrough(new TextDecoderStream())) {
@@ -355,16 +432,20 @@ async function runScenario() {
       if (field(summary, 'ok') !== true) throw new Error(`perf: ${JSON.stringify(summary)}`);
       const file = `${stem}.json`;
       writeFileSync(file, `${JSON.stringify(summary, null, 2)}\n`);
-      const count = (key: string) => String(field(summary, key));
-      console.log(`${mode}: ${count('frames')} frames in ${count('seconds')} s (scenario ${seconds.toFixed(1)} s)`);
+      const count = (key: string) => {
+         const value = field(summary, key);
+         return value === undefined ? '-' : String(value);
+      };
+      console.log(`${basename(scenario)} ${mode}: ${count('frames')} frames in ${count('seconds')} s (scenario ${seconds.toFixed(1)} s)`);
       console.log(`dropped ${count('dropped')}, cpu > 8 ms ${count('over8ms')}, gpu > 8 ms ${count('gpuOver8ms')}`);
+      console.log(`full redraws ${count('fullRedraws')}, side renders ${count('sideRenders')} (targets created ${count('sideTargetsCreated')})`);
       const tables: [string, string[]][] = [
          ['ms', ['cpu', 'app', 'input', 'tick', 'update', 'style', 'layout', 'paint', 'plan', 'encode', 'present', 'gpu', 'gap']],
-         ['per frame', ['restyled', 'laidOut', 'emitted', 'flushes']],
+         ['per frame', ['restyled', 'laidOut', 'emitted', 'flushes', 'canvases', 'fragmentsRecorded', 'fragmentsReused']],
       ];
       for (const [unit, stats] of tables) {
-         console.log(`${''.padEnd(9)}${'p50'.padStart(7)} ${'p95'.padStart(7)} ${'max'.padStart(7)}  (${unit})`);
-         for (const stat of stats) console.log(`${stat.padEnd(9)}${cells(field(summary, stat))}`);
+         console.log(`${''.padEnd(18)}${'p50'.padStart(7)} ${'p95'.padStart(7)} ${'max'.padStart(7)}  (${unit})`);
+         for (const stat of stats) console.log(`${stat.padEnd(18)}${cells(field(summary, stat))}`);
       }
       console.log(file);
       if (sampler) {

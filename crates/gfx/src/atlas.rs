@@ -202,6 +202,17 @@ pub struct Atlas {
 	unplaced: u64,
 }
 
+/// A glyph key as the frame's prepass left it ([`Atlas::lookup`]).
+#[derive(Copy, Clone, Debug)]
+pub enum Lookup {
+	/// Placed in this slot.
+	Placed(GlyphSlot),
+	/// No ink: nothing to draw.
+	Inkless,
+	/// Found no room (or was never looked up).
+	Absent,
+}
+
 /// Pages per atlas a [`PageSet`] can name.
 const SET_PAGES: u32 = 32;
 
@@ -317,6 +328,16 @@ impl Atlas {
 	/// The RGBA array view (binding 5).
 	pub const fn color_view(&self) -> &wgpu::TextureView {
 		&self.color.view
+	}
+
+	/// What [`Self::get`] did with `key`, read-only (planning after the
+	/// frame's glyph prepass).
+	pub fn lookup(&self, key: GlyphKey) -> Lookup {
+		match self.glyphs.get(&key.0) {
+			Some(Some(slot)) => Lookup::Placed(*slot),
+			Some(None) => Lookup::Inkless,
+			None => Lookup::Absent,
+		}
 	}
 
 	/// Looks up (rasterizing and uploading on a miss) the slot for `key`.

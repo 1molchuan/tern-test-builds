@@ -225,6 +225,7 @@ impl Document {
 			|| self.layout.dirty
 			|| self.effect.active()
 			|| self.capture_pending()
+			|| self.fragment_record_pending()
 	}
 
 	/// Uploads pending images, brings the display list up to date and returns

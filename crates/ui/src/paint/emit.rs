@@ -11,8 +11,17 @@
 //! emits the whole plan at its current geometry. Culling tests conservative
 //! ink bounds against the clips' bounding rect in the same space, grown by
 //! [`CULL_SLACK`].
+//!
+//! A fragment root ([`Document::set_fragment`]) paints its border-box
+//! content and descendants into its own [`gfx::Fragment`], in border-box
+//! local coordinates, recorded again only when something inside changed
+//! (its content generation, size, the device scale or an image it samples)
+//! and otherwise referenced as last recorded. Its own layer (opacity,
+//! transform, filters) and what it paints outside its border box (outer
+//! shadows, outline) stay in the parent. Inside a recording culling stops at
+//! the fragment's own box, never the clips around it.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
 
 use glam::Mat4;
 use rustc_hash::FxHashMap;
@@ -111,6 +120,25 @@ pub struct Emitter<'a> {
 	/// Bounds of the clips pushed in the current layer with the space they
 	/// are in ([`clip_bounds`]); `None` when it pushed none.
 	view:               Option<(gfx::Rect, u32)>,
+	/// The fragment being recorded: its border box grown by the culling
+	/// slack, the space it is in and the [`Clips::layers`] depth of its top
+	/// level, where culling goes no further than it.
+	bound:              Option<(gfx::Rect, u32, usize)>,
+	/// Viewport to the local space of the fragment being recorded: layers
+	/// inside settle their rasters on its texel grid, wherever it shows.
+	local:              Option<Mat4>,
+	/// Fragment roots recorded and reused so far.
+	pub counts:         super::PaintCounts,
+}
+
+/// What of a box [`Emitter::paint_box`] paints.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+	/// All of it.
+	Whole,
+	/// What lies inside its border box: all but its outer shadows and
+	/// outline (a fragment root's recording; the parent paints the rest).
+	Inside,
 }
 
 /// Clip bookkeeping of an [`Emitter`], kept in [`Caches`] so a build
@@ -176,6 +204,9 @@ impl<'a> Emitter<'a> {
 			capture_viewport: None,
 			capture_omit_clips: Vec::new(),
 			view: None,
+			bound: None,
+			local: None,
+			counts: super::PaintCounts::default(),
 		}
 	}
 
@@ -227,8 +258,24 @@ impl<'a> Emitter<'a> {
 		}
 		self.clips.active.clear();
 		self.clips.layers.clear();
-		let mut at = 0;
-		while let Some(&item) = plan.items.get(at) {
+		self.items(plan, 0..plan.items.len(), root, inline_owner);
+		self.sync(plan, self.base);
+	}
+
+	/// Paints the items of `plan` in `range` (whole layers), only `root`'s
+	/// subtree when selected (`inline_owner` its paragraph's box, for an
+	/// inline-only root). Without a selection, fragment roots paint through
+	/// their recordings ([`Self::fragment_root`]).
+	fn items(
+		&mut self,
+		plan: &Plan,
+		range: Range<usize>,
+		root: Option<NodeId>,
+		inline_owner: Option<NodeId>,
+	) {
+		let mut at = range.start;
+		while at < range.end {
+			let item = plan.items[at];
 			at += 1;
 			if let Some(root) = root {
 				match item {
@@ -264,6 +311,13 @@ impl<'a> Emitter<'a> {
 			}
 			match item {
 				Item::Push { node, geo, space } => {
+					if root.is_none()
+						&& let Some(end) = self.fragment_end(plan, at - 1)
+					{
+						self.fragment_root(plan, at - 1, end);
+						at = end + 1;
+						continue;
+					}
 					let geo = plan.geos[geo as usize];
 					let transform = space.map(|s| plan.spaces[s as usize].transform);
 					self.sync(plan, geo.clip);
@@ -272,36 +326,11 @@ impl<'a> Emitter<'a> {
 					} else {
 						geo.snap
 					};
-					let mut layer = self.layer(node, geo.origin, transform);
+					let layer = self.layer(node, geo.origin, transform);
 					let to_screen = space.map(|s| plan.spaces[s as usize].to_viewport);
-					let (scale, offset) = self.raster(node, &layer, to_screen);
-					layer.raster_scale = Some(scale);
-					layer.raster_offset = Some(offset);
-					self.scene.push_layer(layer);
-					self
-						.clips
-						.layers
-						.push((self.base, self.start, self.scale, self.offset));
-					self.start = self.clips.active.len();
-					self.scale = scale;
-					self.offset = offset;
-					self.base = geo.clip;
-					// No clips pushed in the new layer yet: its boundary chain.
-					self.synced = Some(geo.clip);
-					self.view = None;
+					self.open(node, layer, to_screen, geo.clip);
 				},
-				Item::Pop => {
-					// Pops the layer's own clips: `active` ends at `start`.
-					self.sync(plan, self.base);
-					self.scene.pop_layer();
-					if let Some((base, start, scale, offset)) = self.clips.layers.pop() {
-						self.base = base;
-						self.start = start;
-						self.scale = scale;
-						self.offset = offset;
-					}
-					self.synced = None;
-				},
+				Item::Pop => self.close(plan),
 				Item::Box { node, geo, run } => {
 					let geo = plan.geos[geo as usize];
 					self.sync(plan, geo.clip);
@@ -320,7 +349,7 @@ impl<'a> Emitter<'a> {
 						at += run as usize;
 						continue;
 					}
-					self.paint_box(node, geo.origin, view);
+					self.paint_box(node, geo.origin, view, Part::Whole);
 				},
 				Item::Scrollbar { node, geo } => {
 					let geo = plan.geos[geo as usize];
@@ -330,7 +359,297 @@ impl<'a> Emitter<'a> {
 				},
 			}
 		}
+	}
+
+	/// Pushes `layer` of stacking context `node` (raster settled through
+	/// `to_screen`, its local → viewport transform, see [`Self::raster`]),
+	/// whose outer clip is `clip`.
+	fn open(&mut self, node: NodeId, mut layer: gfx::Layer, to_screen: Option<Mat4>, clip: u32) {
+		let to_screen = to_screen.map(|m| self.local.map_or(m, |local| local * m));
+		let (scale, offset) = self.raster(node, &layer, to_screen);
+		layer.raster_scale = Some(scale);
+		layer.raster_offset = Some(offset);
+		self.scene.push_layer(layer);
+		self
+			.clips
+			.layers
+			.push((self.base, self.start, self.scale, self.offset));
+		self.start = self.clips.active.len();
+		self.scale = scale;
+		self.offset = offset;
+		self.base = clip;
+		// No clips pushed in the new layer yet: its boundary chain.
+		self.synced = Some(clip);
+		self.view = None;
+	}
+
+	/// Pops the layer [`Self::open`] pushed last.
+	fn close(&mut self, plan: &Plan) {
+		// Pops the layer's own clips: `active` ends at `start`.
 		self.sync(plan, self.base);
+		self.scene.pop_layer();
+		if let Some((base, start, scale, offset)) = self.clips.layers.pop() {
+			self.base = base;
+			self.start = start;
+			self.scale = scale;
+			self.offset = offset;
+		}
+		self.synced = None;
+	}
+
+	/// The index of the [`Item::Pop`] closing the [`Item::Push`] at `push`
+	/// when it opens a fragment root ([`Document::set_fragment`]) that paints
+	/// through a recording: its own space with its box at the local origin
+	/// and a border box of some size. `None` paints it inline.
+	fn fragment_end(&self, plan: &Plan, push: usize) -> Option<usize> {
+		let Item::Push { node, space: Some(_), .. } = plan.items[push] else {
+			return None;
+		};
+		if !self.doc.paint.is_fragment(node) {
+			return None;
+		}
+		let l = &self.doc.node(node).layout;
+		if !(l.width > 0.0 && l.height > 0.0 && l.width.is_finite() && l.height.is_finite()) {
+			return None;
+		}
+		let end = push + (plan.span(node)? as usize).checked_sub(1)?;
+		let framed = matches!(plan.items.get(push + 1), Some(&Item::Box { node: b, .. }) if b == node)
+			&& matches!(plan.items.get(end), Some(Item::Pop));
+		debug_assert!(framed, "a fragment root's part of the order is its layer");
+		framed.then_some(end)
+	}
+
+	/// Paints fragment root context `plan.items[push..=end]` (see
+	/// [`Self::fragment_end`]): its layer when it has effects or more than a
+	/// translation (else the fragment lands at the translation in the current
+	/// layer), its outer shadows, its recording ([`Self::record`]) over its
+	/// border box and its outline.
+	fn fragment_root(&mut self, plan: &Plan, push: usize, end: usize) {
+		let (Item::Push { node, geo, space }, Item::Box { geo: inner, .. }) =
+			(plan.items[push], plan.items[push + 1])
+		else {
+			unreachable!("fragment_end checked the items");
+		};
+		let outer = plan.geos[geo as usize];
+		let inner = plan.geos[inner as usize];
+		let transform = space.map(|s| plan.spaces[s as usize].transform);
+		self.sync(plan, outer.clip);
+		self.snap = [0.0, 0.0];
+		let layer = self.layer(node, outer.origin, transform);
+		let plain = inner.clip == outer.clip
+			&& layer.opacity >= 1.0
+			&& layer.filters.is_empty()
+			&& layer.backdrop.is_empty()
+			&& layer.shape.is_none()
+			&& layer.clip.is_none()
+			&& layer.mask.is_none()
+			&& layer.blend == gfx::BlendMode::Normal;
+		let translation = plain
+			.then(|| geometry::as_translation(&layer.transform))
+			.flatten();
+		let (origin, space) = if let Some(t) = translation {
+			// Nothing to composite: the fragment lands at the translation,
+			// its box snapping from there as from a layer's local origin.
+			self.raster.remove(&node);
+			self.snap = t;
+			(t, outer.space)
+		} else {
+			let to_screen = space.map(|s| plan.spaces[s as usize].to_viewport);
+			self.open(node, layer, to_screen, outer.clip);
+			self.sync(plan, inner.clip);
+			self.snap = inner.snap;
+			(inner.origin, inner.space)
+		};
+		let view = self.view.and_then(|(rect, s)| (s == space).then_some(rect));
+		self.outer_ink(node, origin, view, false);
+		let l = &self.doc.node(node).layout;
+		let size = [l.width, l.height];
+		let fragment = self.record(plan, push, end);
+		self
+			.scene
+			.fragment(gfx::Rect::new(origin[0], origin[1], size[0], size[1]), &fragment);
+		self.outer_ink(node, origin, view, true);
+		if translation.is_none() {
+			self.close(plan);
+		}
+	}
+
+	/// The recording of fragment root context `plan.items[push..=end]` (see
+	/// [`Self::fragment_end`]): the last one while it holds, else its
+	/// border-box content and descendants recorded afresh at the device scale
+	/// into a new version. Clips around the root are left to where the
+	/// fragment is referenced; culling inside stops at its border box.
+	fn record(&mut self, plan: &Plan, push: usize, end: usize) -> Arc<gfx::Fragment> {
+		let (Item::Push { node, geo, .. }, Item::Box { geo: inner, .. }) =
+			(plan.items[push], plan.items[push + 1])
+		else {
+			unreachable!("fragment_end checked the items");
+		};
+		let n = self.doc.node(node);
+		let size = [n.layout.width, n.layout.height];
+		let generation = n.paint.generation;
+		let held = {
+			let mut fragments = self.doc.paint.fragments.borrow_mut();
+			let state = fragments
+				.get_mut(&node)
+				.expect("fragment roots keep their state");
+			state.used = self.frame;
+			let holds = !state.stale && state.generation == generation && state.scale == self.device;
+			match state.last.take() {
+				Some(last) if holds && last.size == size => {
+					state.last = Some(Arc::clone(&last));
+					Ok(last)
+				},
+				last => Err((state.id, last)),
+			}
+		};
+		let (id, last) = match held {
+			Ok(last) => {
+				self.counts.reused += 1;
+				return last;
+			},
+			Err(stale) => stale,
+		};
+		let version = last.as_ref().map_or(1, |last| last.version + 1);
+		// The last recording's buffers, unless something still holds it.
+		let mut recording = last
+			.and_then(Arc::into_inner)
+			.map_or_else(gfx::Scene::default, |last| last.scene);
+		recording.clear();
+		std::mem::swap(self.scene, &mut recording);
+		let outer = plan.geos[geo as usize];
+		let inner = plan.geos[inner as usize];
+		let saved = (self.synced, self.view, self.snap, self.bound, self.local);
+		self.local =
+			Some(plan.spaces[inner.space as usize].to_viewport.inverse()).filter(Mat4::is_finite);
+		let omitted = self.capture_omit_clips.len();
+		// The clips around the root apply where the fragment is referenced
+		// (positioned descendants placed past the root never reach them).
+		let mut at = outer.clip;
+		while at != NO_CLIP {
+			self.capture_omit_clips.push(at);
+			at = plan.clips[at as usize].parent;
+		}
+		self
+			.clips
+			.layers
+			.push((self.base, self.start, self.scale, self.offset));
+		self.start = self.clips.active.len();
+		self.base = outer.clip;
+		self.synced = Some(outer.clip);
+		self.scale = self.device;
+		self.offset = [0.0; 2];
+		let bound = gfx::Rect::new(0.0, 0.0, size[0], size[1]).outset(self.slack());
+		self.bound = Some((bound, inner.space, self.clips.layers.len()));
+		self.view = self.cull.then_some((bound, inner.space));
+		self.sync(plan, inner.clip);
+		self.snap = inner.snap;
+		let view = self
+			.view
+			.and_then(|(rect, s)| (s == inner.space).then_some(rect));
+		self.paint_box(node, inner.origin, view, Part::Inside);
+		self.items(plan, push + 2..end, None, None);
+		// Pops the recording's clips, as the end of a layer.
+		self.sync(plan, self.base);
+		if let Some((base, start, scale, offset)) = self.clips.layers.pop() {
+			self.base = base;
+			self.start = start;
+			self.scale = scale;
+			self.offset = offset;
+		}
+		(self.synced, self.view, self.snap, self.bound, self.local) = saved;
+		self.capture_omit_clips.truncate(omitted);
+		std::mem::swap(self.scene, &mut recording);
+		let mut images: Vec<(gfx::ImageId, Option<u64>)> = Vec::new();
+		for image in recording.image_dependencies() {
+			if !images.iter().any(|&(known, _)| known == image) {
+				images.push((image, self.renderer.image_version(image)));
+			}
+		}
+		let fragment = Arc::new(gfx::Fragment { id, version, size, scene: recording });
+		if let Some(state) = self.doc.paint.fragments.borrow_mut().get_mut(&node) {
+			state.last = Some(Arc::clone(&fragment));
+			state.generation = generation;
+			state.scale = self.device;
+			state.stale = false;
+			state.images = images;
+		}
+		self.counts.recorded += 1;
+		fragment
+	}
+
+	/// The recording of fragment root `node` for
+	/// [`crate::Ui::record_fragment_then`]: the one this build referenced,
+	/// else recorded (or reused) on its own, wherever it shows.
+	pub fn fragment_of(
+		&mut self,
+		plan: &Plan,
+		node: NodeId,
+	) -> Result<Arc<gfx::Fragment>, crate::snapshot::SnapshotError> {
+		use crate::snapshot::SnapshotError;
+		if !self.doc.contains(node) {
+			return Err(SnapshotError::SourceRemoved);
+		}
+		let referenced = self
+			.doc
+			.paint
+			.fragments
+			.borrow()
+			.get(&node)
+			.filter(|state| state.used == self.frame)
+			.and_then(|state| state.last.clone());
+		if let Some(fragment) = referenced {
+			return Ok(fragment);
+		}
+		let push = plan
+			.items
+			.iter()
+			.position(|item| matches!(*item, Item::Push { node: n, .. } if n == node))
+			.ok_or(SnapshotError::NoPaintBox)?;
+		let end = self.fragment_end(plan, push).ok_or_else(|| {
+			if self.doc.paint.is_fragment(node) {
+				SnapshotError::InvalidBounds
+			} else {
+				SnapshotError::NoPaintBox
+			}
+		})?;
+		self.capture_root = None;
+		self.capture_local = false;
+		self.clips.active.clear();
+		self.clips.layers.clear();
+		self.start = 0;
+		self.base = NO_CLIP;
+		self.synced = None;
+		self.view = None;
+		self.scale = self.device;
+		self.offset = [0.0; 2];
+		Ok(self.record(plan, push, end))
+	}
+
+	/// Paints what of fragment root `node` (box at `origin`) lies outside its
+	/// border box, in the parent: its outer shadows (under the fragment) or,
+	/// `after` it, its outline. Culled like the box ([`Self::paint_box`]).
+	fn outer_ink(&mut self, node: NodeId, origin: [f32; 2], view: Option<gfx::Rect>, after: bool) {
+		let doc = self.doc;
+		let n = doc.node(node);
+		let look = Look::of_node(n);
+		if look.hidden || !(if after { look.outline } else { look.decorated }) {
+			return;
+		}
+		let cull = self.cull && !doc.paint.has_effects(node) && cullable(doc, node, n);
+		if let Some(v) = view.filter(|_| cull) {
+			let border = gfx::Rect::new(origin[0], origin[1], n.layout.width, n.layout.height);
+			if outside(&border.outset(look.spill as f32), &v) {
+				return;
+			}
+		}
+		let style = &*n.style.computed;
+		let g = BoxGeom::of(doc, node, origin, self.snap);
+		if after {
+			paint_outline(self, style, &g);
+		} else {
+			paint_outer_shadows(self, style, &g);
+		}
 	}
 
 	/// Makes the pushed clips of the current layer equal the chain of `target`
@@ -366,7 +685,16 @@ impl<'a> Emitter<'a> {
 			active.push(c);
 		}
 		self.view = if self.cull {
-			clip_bounds(plan, chain, slack)
+			let view = clip_bounds(plan, chain, slack);
+			match self.bound {
+				// A recording's top level culls at its border box too.
+				Some((bound, space, depth)) if depth == self.clips.layers.len() => match view {
+					Some((rect, s)) if s == space => Some((rect.intersect(&bound), s)),
+					Some(view) => Some(view),
+					None => Some((bound, space)),
+				},
+				_ => view,
+			}
 		} else {
 			None
 		};
@@ -564,10 +892,10 @@ impl<'a> Emitter<'a> {
 	}
 
 	/// Paints one box: outer shadows, backgrounds (or the gradient rim),
-	/// inset shadows, borders, custom painter and inline content. What of it
-	/// lies wholly outside `view` (clip bounds in its space) is culled when
-	/// the box [`cullable`].
-	fn paint_box(&mut self, node: NodeId, origin: [f32; 2], view: Option<gfx::Rect>) {
+	/// inset shadows, borders, custom painter and inline content, of which
+	/// `part`. What of it lies wholly outside `view` (clip bounds in its
+	/// space) is culled when the box [`cullable`].
+	fn paint_box(&mut self, node: NodeId, origin: [f32; 2], view: Option<gfx::Rect>, part: Part) {
 		let doc = self.doc;
 		let n = doc.node(node);
 		let look = Look::of_node(n);
@@ -643,13 +971,17 @@ impl<'a> Emitter<'a> {
 			background::paint_background(self, &doc.node(source).style.computed, &canvas);
 		}
 		if own && look.decorated {
-			paint_decorations(self, style, &g, !(propagated && node == source));
+			if part == Part::Whole {
+				paint_outer_shadows(self, style, &g);
+			}
+			paint_inner_decorations(self, style, &g, !(propagated && node == source));
 		}
 		if let Some(symbol) = n.layout.symbol {
 			self.marker_symbol(style, &g, symbol);
 		}
+		let outline = own && look.outline && part == Part::Whole;
 		if !content {
-			if own && look.outline {
+			if outline {
 				paint_outline(self, style, &g);
 			}
 			return;
@@ -718,7 +1050,7 @@ impl<'a> Emitter<'a> {
 		if clipped {
 			self.scene.pop_clip();
 		}
-		if own && look.outline {
+		if outline {
 			paint_outline(self, style, &g);
 		}
 	}
@@ -967,13 +1299,30 @@ pub fn paint_decorations(
 	g: &BoxGeom,
 	background: bool,
 ) {
-	let shadows = convert::shadows(style);
-	for s in shadows.iter().rev().filter(|s| !s.inset) {
+	paint_outer_shadows(e, style, g);
+	paint_inner_decorations(e, style, g, background);
+}
+
+/// Paints the outer box shadows of `style` around `g`.
+fn paint_outer_shadows(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
+	for s in convert::shadows(style).iter().rev().filter(|s| !s.inset) {
 		let s = convert::shadow(style, s);
 		if s.color.a() > 0.0 {
 			e.scene.shadow(g.border, g.radii, &s);
 		}
 	}
+}
+
+/// Paints the decorations of `style` over `g` inside its border box:
+/// background (unless `background` is false, see [`paint_decorations`]),
+/// inset shadows and borders.
+fn paint_inner_decorations(
+	e: &mut Emitter<'_>,
+	style: &ComputedStyle,
+	g: &BoxGeom,
+	background: bool,
+) {
+	let shadows = convert::shadows(style);
 	if background {
 		if background::is_ring_mask(style) {
 			background::paint_ring(e, style, g);

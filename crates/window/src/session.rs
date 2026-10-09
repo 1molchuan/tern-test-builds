@@ -403,12 +403,15 @@ impl<A: App> Session<A> {
 	/// the deterministic dictionary, synchronously), then its tooltip
 	/// overlay. A requested screen transition or screenshot captures its
 	/// frame here, as the window's next paint would (headless frames do not
-	/// paint otherwise). Returns whether another frame is needed.
-	fn update_pane(&mut self, i: usize, now: f64) -> bool {
+	/// paint otherwise), and so do requested fragment recordings unless
+	/// `drawn`: a timed frame drawing the document right after records them
+	/// there, as the window does. Returns whether another frame is needed.
+	fn update_pane(&mut self, i: usize, now: f64, drawn: bool) -> bool {
 		let (pane, slot, gpu) = self.parts(i);
 		let more = pane.update(now);
-		if pane.doc().capture_pending() {
-			pane.doc().scene(gpu, &mut slot.renderer);
+		let doc = pane.doc();
+		if doc.capture_pending() || (!drawn && doc.fragment_record_pending()) {
+			doc.scene(gpu, &mut slot.renderer);
 		}
 		pane.doc().check_spelling_now();
 		slot.tooltip.sync(pane.doc()) || more
@@ -1338,10 +1341,10 @@ impl<A: App> Session<A> {
 		let mut i = 0;
 		while i < self.slots.len() {
 			let now = self.time_of(i);
-			more |= self.update_pane(i, now);
+			more |= self.update_pane(i, now, false);
 			// The agent's requests and overlay apply before the frame shows.
 			if i == 0 && self.serve_devtools() {
-				more |= self.update_pane(0, now);
+				more |= self.update_pane(0, now, false);
 			}
 			i += 1;
 		}
@@ -1366,7 +1369,7 @@ impl<A: App> Session<A> {
 			let pane = self.pane(i);
 			pane.doc().set_time(doc_now);
 			pane.tick(now);
-			self.update_pane(i, doc_now);
+			self.update_pane(i, doc_now, false);
 		}
 		let main_now = self.time_of(0);
 		let timer_due = self.app.next_timer_due().is_some_and(|due| due <= main_now);
@@ -1388,8 +1391,8 @@ impl<A: App> Session<A> {
 		sample.tick = ms_since(start);
 		let start = Instant::now();
 		let span = tracing::trace_span!("update").entered();
-		let more = self.update_pane(0, main_now) || ticking;
-		let more = (self.serve_devtools() && self.update_pane(0, main_now)) || more;
+		let more = self.update_pane(0, main_now, true) || ticking;
+		let more = (self.serve_devtools() && self.update_pane(0, main_now, true)) || more;
 		drop(span);
 		self.frames += 1;
 		sample.update = ms_since(start);
@@ -1406,6 +1409,9 @@ impl<A: App> Session<A> {
 			None
 		};
 		self.wants = more;
+		// Fragment recordings the update asked for paint with this frame, as
+		// in the window (which paints whenever its document needs it).
+		let draw = draw || self.app.doc().fragment_record_pending();
 		// The window keeps presenting its last frame while nothing changed.
 		if !draw || !self.app.doc().needs_paint() {
 			if let Some(perf) = &mut self.perf {
@@ -1431,6 +1437,7 @@ impl<A: App> Session<A> {
 			.renderer
 			.render_offscreen(&self.gpu, scene, &mut glyphs, w, h, scale, clear);
 		drop(span);
+		sample.painted(std::mem::take(&mut self.app.doc().paint_counts));
 		sample.gfx = slot.renderer.frame_timings();
 		sample.thread = perf::thread_cpu_ms() - cpu;
 		sample.why = perf::Why::of(self.app.doc(), ticking, more);

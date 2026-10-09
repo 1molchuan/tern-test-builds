@@ -29,6 +29,12 @@
 //! as a ring), a blend mode, or `will-change: transform/opacity`. Transformed
 //! layers are rasterized at their screen scale and translation once those
 //! settle (see `Emitter::raster`).
+//!
+//! Fragment roots ([`Document::set_fragment`]) paint their subtree into a
+//! retained [`gfx::Fragment`] recorded again only when something inside
+//! changed (see `emit`); the paint order makes each one a stacking context in
+//! its own border-box space (like typed effects), so its part of the order
+//! is its layer's.
 
 mod background;
 mod convert;
@@ -49,6 +55,7 @@ pub(crate) mod web;
 use std::{
 	cell::{Cell, Ref, RefCell},
 	rc::Rc,
+	sync::Arc,
 };
 
 use rustc_hash::FxHashMap;
@@ -346,41 +353,99 @@ pub struct Caches {
 #[derive(Default)]
 pub struct PaintState {
 	/// Something needs repainting.
-	pub dirty:        bool,
+	pub dirty: bool,
 	/// The last built display list.
-	pub scene:        gfx::Scene,
+	pub scene: gfx::Scene,
 	/// The window's rounded corners ([`Document::set_window_corners`]).
-	corners:          Option<WindowCorners>,
+	corners: Option<WindowCorners>,
+	/// Fragment roots ([`Document::set_fragment`]) with their recordings,
+	/// updated by the emitter while it reads the document.
+	fragments: RefCell<FxHashMap<NodeId, Fragmented>>,
+	/// Recordings [`crate::Ui::record_fragment_then`] asked the next build
+	/// for, by ticket.
+	pub(crate) fragment_requests: Vec<(u64, NodeId)>,
+	/// Finished requests waiting for their callbacks, by ticket.
+	fragment_results: Vec<(u64, FragmentResult)>,
+	/// The next request's ticket.
+	next_request: u64,
 	/// SVG filters referenced by `backdrop-filter: url(#id)` / `filter:
 	/// url(#id)`, keyed by id without `#`: displacement lenses the app
 	/// registers (the page's `#lens` / `#xlens`). Unregistered or not yet
 	/// uploaded lenses are skipped.
-	pub lens:         FxHashMap<String, Lens>,
+	pub lens: FxHashMap<String, Lens>,
 	/// Explicit node-local effect layers, applied after their CSS filters.
-	effects:          FxHashMap<NodeId, NodeEffects>,
+	effects: FxHashMap<NodeId, NodeEffects>,
 	/// CSS mirror extensions: retained source rasters, never viewport copies.
-	extensions:       extension::Extensions,
+	extensions: extension::Extensions,
 	/// Whether the last build painted something time-based (caret, scrollbar
 	/// fade, animating painters) and wants another frame.
-	pub animating:    bool,
-	order:            Order,
+	pub animating: bool,
+	order: Order,
 	/// Buffers of [`Document::web_layers`](crate::Document::web_layers).
-	web:              web::Scratch,
-	caches:           Caches,
+	web: web::Scratch,
+	caches: Caches,
 	/// Builds so far.
 	pub(crate) frame: u64,
-	timed:            Vec<NodeId>,
+	timed: Vec<NodeId>,
 	/// Painters' repaint times ([`PaintCx::request_frame_at`]) from the last
 	/// build, until [`wake_due`] flags them.
-	wakes:            Vec<(NodeId, f64)>,
+	wakes: Vec<(NodeId, f64)>,
 	/// Nodes flagged [`Dirty::PAINT`] since the last build, each listed once
 	/// (removed ones may linger).
-	flagged:          Vec<NodeId>,
+	flagged: Vec<NodeId>,
 	/// The live nodes the last build found flagged.
-	dirty_nodes:      Vec<NodeId>,
+	dirty_nodes: Vec<NodeId>,
 	/// Paints what builds cull outside the clips too (tests compare both).
 	#[cfg(test)]
-	pub unculled:     bool,
+	pub unculled: bool,
+}
+
+/// What a fragment recording request yields.
+type FragmentResult = Result<Arc<gfx::Fragment>, crate::snapshot::SnapshotError>;
+
+/// Fragment recording counts ([`Document::paint_counts`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PaintCounts {
+	/// Fragment roots whose subtree was re-recorded.
+	pub recorded: u32,
+	/// Fragment roots referenced with their previous recording.
+	pub reused:   u32,
+}
+
+/// A fragment root's recording state ([`Document::set_fragment`]).
+#[derive(Debug)]
+struct Fragmented {
+	/// The renderer canvas its recordings draw into.
+	id:         gfx::FragmentId,
+	/// The last recording.
+	last:       Option<Arc<gfx::Fragment>>,
+	/// The root's content generation `last` was recorded at: every change
+	/// in the subtree bumps it.
+	generation: u64,
+	/// The device scale `last` was recorded at.
+	scale:      f32,
+	/// Something `last` shows changed without a repaint in the subtree (an
+	/// image it samples, a mirror extension's source raster).
+	stale:      bool,
+	/// The images `last` samples, with their versions then.
+	images:     Vec<(gfx::ImageId, Option<u64>)>,
+	/// The build that last referenced or recorded it.
+	used:       u64,
+}
+
+impl Fragmented {
+	/// A root never recorded.
+	fn new() -> Self {
+		Self {
+			id:         gfx::FragmentId::next(),
+			last:       None,
+			generation: 0,
+			scale:      0.0,
+			stale:      false,
+			images:     Vec::new(),
+			used:       0,
+		}
+	}
 }
 
 /// Extra typed effects in border-box-local CSS pixels.
@@ -408,10 +473,18 @@ impl PaintState {
 			.is_some_and(|effects| !effects.empty())
 	}
 
-	/// Drops a removed node's typed effects and owned image leases.
+	/// Drops a removed node's typed effects, owned image leases and
+	/// fragment state.
 	pub(crate) fn remove_effects(&mut self, node: NodeId) {
 		self.effects.remove(&node);
 		self.extensions.remove(node);
+		self.fragments.get_mut().remove(&node);
+	}
+
+	/// Whether `node` is a fragment root ([`Document::set_fragment`]).
+	pub(crate) fn is_fragment(&self, node: NodeId) -> bool {
+		let fragments = self.fragments.borrow();
+		!fragments.is_empty() && fragments.contains_key(&node)
 	}
 
 	/// Lists node `id`, created flagged [`Dirty::PAINT`], for the next build.
@@ -499,6 +572,107 @@ impl Document {
 		}
 		self.changed(node);
 		self.flag_paint(node, Dirty::PAINT | Dirty::CONTENT);
+	}
+
+	/// Makes `node`'s subtree paint into its own retained [`gfx::Fragment`]
+	/// (on), or inline again (off). The window scene then references the last
+	/// recording until something inside changes. The root paints as a
+	/// stacking context in its own border-box space; its own opacity,
+	/// transform and filters, and what it paints outside its border box
+	/// (outer shadows, outline), stay in the parent; its content is clipped
+	/// to its border box.
+	pub fn set_fragment(&mut self, node: NodeId, on: bool) {
+		if !self.contains(node) {
+			return;
+		}
+		let fragments = self.paint.fragments.get_mut();
+		let changed = if on {
+			let fresh = !fragments.contains_key(&node);
+			fragments.entry(node).or_insert_with(Fragmented::new);
+			fresh
+		} else {
+			fragments.remove(&node).is_some()
+		};
+		if changed {
+			self.changed(node);
+			self.flag_paint(node, Dirty::PAINT | Dirty::CONTENT);
+		}
+	}
+
+	/// The latest recording of `node`'s fragment (`None` when `node` is not a
+	/// fragment root or never recorded).
+	pub fn fragment(&self, node: NodeId) -> Option<Arc<gfx::Fragment>> {
+		self
+			.paint
+			.fragments
+			.borrow()
+			.get(&node)
+			.and_then(|state| state.last.clone())
+	}
+
+	/// Asks the next build for `node`'s recording, making it a fragment root;
+	/// returns the ticket [`Self::take_fragment_result`] answers to.
+	pub(crate) fn request_fragment(&mut self, node: NodeId) -> u64 {
+		let ticket = self.paint.next_request;
+		self.paint.next_request += 1;
+		if self.contains(node) {
+			self.set_fragment(node, true);
+			self.paint.fragment_requests.push((ticket, node));
+			self.paint.dirty = true;
+		} else {
+			self
+				.paint
+				.fragment_results
+				.push((ticket, Err(crate::snapshot::SnapshotError::SourceRemoved)));
+		}
+		ticket
+	}
+
+	/// The answer to request `ticket` ([`Self::request_fragment`]), once a
+	/// build gave it.
+	pub(crate) fn take_fragment_result(&mut self, ticket: u64) -> Option<FragmentResult> {
+		let results = &mut self.paint.fragment_results;
+		let at = results.iter().position(|&(t, _)| t == ticket)?;
+		Some(results.swap_remove(at).1)
+	}
+}
+
+/// Marks the recordings of the fragment roots containing `node` (itself
+/// included) stale: something it paints changed without a repaint.
+fn stale_fragments(doc: &Document, node: NodeId) {
+	let mut fragments = doc.paint.fragments.borrow_mut();
+	if fragments.is_empty() {
+		return;
+	}
+	for at in doc.inclusive_ancestors(node) {
+		if let Some(state) = fragments.get_mut(&at) {
+			state.stale = true;
+		}
+	}
+}
+
+/// Drops the state of removed fragment roots and marks stale the recordings
+/// whose sampled images changed since (and those containing them, which
+/// reference them).
+fn refresh_fragments(doc: &mut Document, renderer: &gfx::Renderer) {
+	let fragments = doc.paint.fragments.get_mut();
+	if fragments.is_empty() {
+		return;
+	}
+	let nodes = &doc.nodes;
+	fragments.retain(|id, _| nodes.contains_key(*id));
+	let changed: smallvec::SmallVec<[NodeId; 4]> = fragments
+		.iter()
+		.filter(|(_, state)| {
+			state
+				.images
+				.iter()
+				.any(|&(image, version)| renderer.image_version(image) != version)
+		})
+		.map(|(&node, _)| node)
+		.collect();
+	for node in changed {
+		stale_fragments(doc, node);
 	}
 }
 
@@ -774,23 +948,7 @@ pub(crate) fn capture_subtree(
 	gpu: &gfx::Gpu,
 	renderer: &mut gfx::Renderer,
 ) -> Result<(gfx::ImageLease, crate::snapshot::SnapshotInfo), crate::snapshot::SnapshotError> {
-	capture_in(doc, node, None, None, gpu, renderer).map(|capture| (capture.image, capture.info))
-}
-
-/// Renders just the selected subtree alone, in its own space (no ancestor
-/// clips or effects), at `zoom` times the device scale; the info's
-/// `local_bounds` are the image's bounds in that space.
-pub(crate) fn capture_subtree_local(
-	doc: &mut Document,
-	node: NodeId,
-	zoom: f32,
-	gpu: &gfx::Gpu,
-	renderer: &mut gfx::Renderer,
-) -> Result<(gfx::ImageLease, crate::snapshot::SnapshotInfo), crate::snapshot::SnapshotError> {
-	capture_in(doc, node, Some(node), Some(zoom), gpu, renderer).map(|capture| {
-		let info = crate::snapshot::SnapshotInfo { local_bounds: capture.bounds, ..capture.info };
-		(capture.image, info)
-	})
+	capture_in(doc, node, None, gpu, renderer).map(|capture| (capture.image, capture.info))
 }
 
 struct SubtreeRaster {
@@ -800,14 +958,12 @@ struct SubtreeRaster {
 	dependencies: Vec<(gfx::ImageId, Option<u64>)>,
 }
 
-/// Optional destination-local capture space for CSS background extensions
-/// and local captures; `zoom` rasterizes a local capture at that multiple of
-/// the device scale instead of the space's scale on screen.
+/// Optional destination-local capture space for CSS background extensions,
+/// rasterized at the space's scale on screen.
 fn capture_in(
 	doc: &mut Document,
 	node: NodeId,
 	space: Option<NodeId>,
-	zoom: Option<f32>,
 	gpu: &gfx::Gpu,
 	renderer: &mut gfx::Renderer,
 ) -> Result<SubtreeRaster, crate::snapshot::SnapshotError> {
@@ -932,12 +1088,10 @@ fn capture_in(
 		let inverse = transform.inverse();
 		let node = doc.node(space);
 		let scale = doc.scale
-			* zoom.unwrap_or_else(|| {
-				gfx::transform_scale(
-					&transform,
-					&gfx::Rect::new(0.0, 0.0, node.layout.width, node.layout.height),
-				)
-			});
+			* gfx::transform_scale(
+				&transform,
+				&gfx::Rect::new(0.0, 0.0, node.layout.width, node.layout.height),
+			);
 		let bounds = geometry::map_rect(&(inverse * to_viewport), &local_bounds);
 		(inverse, scale, align(bounds, scale))
 	} else {
@@ -1034,6 +1188,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	let frame = doc.paint.frame;
 	invalidate(doc, frame);
 	extension::prepare(doc, gpu, renderer);
+	refresh_fragments(doc, renderer);
 	doc.paint.dirty = false;
 	let built = doc.paint.order.built.get();
 	let mut scene = std::mem::take(&mut doc.paint.scene);
@@ -1054,7 +1209,9 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	let key = update(doc, &mut plan, built);
 	let mut wakes = std::mem::take(&mut doc.paint.wakes);
 	wakes.clear();
-	let (animating, wakes) = {
+	let mut requests = std::mem::take(&mut doc.paint.fragment_requests);
+	let mut results = std::mem::take(&mut doc.paint.fragment_results);
+	let (animating, wakes, counts) = {
 		let mut e = emit::Emitter::new(
 			doc,
 			&mut scene,
@@ -1067,8 +1224,18 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 		);
 		e.wakes = wakes;
 		e.run(&plan);
-		(e.animating, std::mem::take(&mut e.wakes))
+		// Requested recordings the window scene did not reference (shown
+		// nowhere, or inside a reused recording).
+		for &(ticket, node) in &requests {
+			results.push((ticket, e.fragment_of(&plan, node)));
+		}
+		(e.animating, std::mem::take(&mut e.wakes), e.counts)
 	};
+	requests.clear();
+	doc.paint.fragment_requests = requests;
+	doc.paint.fragment_results = results;
+	doc.paint_counts.recorded = doc.paint_counts.recorded.saturating_add(counts.recorded);
+	doc.paint_counts.reused = doc.paint_counts.reused.saturating_add(counts.reused);
 	if let Some(at) = wakes.iter().map(|&(_, at)| at).reduce(f64::min) {
 		doc.wake_at(at);
 	}
@@ -1120,6 +1287,136 @@ mod tests {
 		assert_eq!(fit(K::ScaleDown, [600.0, 600.0]), fit(K::Contain, [600.0, 600.0]));
 		// No natural size: the box.
 		assert_eq!(fit(K::Contain, [0.0, 10.0]), bounds);
+	}
+
+	/// A pane holding a row of text and a box beside it; returns the pane,
+	/// its row and the box.
+	fn fragment_page(doc: &mut Document) -> [NodeId; 3] {
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0;font:14px/20px sans-serif}
+			.pane{position:absolute;left:10px;top:20px;width:200px;height:100px;overflow:hidden;
+				background:#eee;box-shadow:0 2px 8px #0004}
+			.side{position:absolute;left:250px;top:20px;width:100px;height:100px;background:#abc}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(400.0, 300.0, 2.0);
+		let body = doc.body();
+		let pane = doc.create(Tag::Div);
+		doc.add_class(pane, "pane");
+		doc.append(body, pane);
+		let row = doc.create(Tag::Div);
+		doc.append_text(row, "inside");
+		doc.append(pane, row);
+		let side = doc.create(Tag::Div);
+		doc.add_class(side, "side");
+		doc.append(body, side);
+		[pane, row, side]
+	}
+
+	/// Fragment references at the top of the scene `doc` built last.
+	fn references(doc: &Document) -> usize {
+		format!("{:?}", doc.paint.scene)
+			.matches("Fragment { rect")
+			.count()
+	}
+
+	/// A fragment root records its subtree on its first paint, references
+	/// that recording while only things outside it change, records a new
+	/// version of the same canvas once something inside changes, and paints
+	/// inline again once turned off.
+	#[test]
+	fn fragment_roots_record_again_only_when_something_inside_changes() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [pane, row, side] = fragment_page(&mut doc);
+		doc.set_fragment(pane, true);
+		let mut paint = |doc: &mut Document, t: f64| {
+			doc.update(t);
+			doc.scene(&gpu, &mut renderer);
+			let counts = std::mem::take(&mut doc.paint_counts);
+			(counts.recorded, counts.reused)
+		};
+		assert_eq!(paint(&mut doc, 0.0), (1, 0));
+		let first = doc
+			.fragment(pane)
+			.expect("the first paint records the pane");
+		assert_eq!(first.size, [200.0, 100.0]);
+		assert_eq!(references(&doc), 1);
+		assert_eq!(paint(&mut doc, 16.0), (0, 1), "nothing changed");
+		doc.style(side).text(Property::BackgroundColor, "#f00");
+		assert_eq!(paint(&mut doc, 32.0), (0, 1), "only a box outside the pane changed");
+		let reused = doc.fragment(pane).expect("still recorded");
+		assert!(std::sync::Arc::ptr_eq(&first, &reused));
+		doc.set_text(row, "changed");
+		assert_eq!(paint(&mut doc, 48.0), (1, 0), "a row inside the pane changed");
+		let second = doc.fragment(pane).expect("recorded again");
+		assert_eq!((second.id, second.version), (first.id, first.version + 1));
+		assert_eq!(references(&doc), 1);
+		doc.set_fragment(pane, false);
+		assert_eq!(paint(&mut doc, 64.0), (0, 0));
+		assert!(doc.fragment(pane).is_none());
+		assert_eq!(references(&doc), 0, "the pane paints inline again");
+	}
+
+	/// `record_fragment_then` answers a removed node at once and the others
+	/// after the next paint: a pane its own transform moves out of the window
+	/// with its recording, a node without a box with `NoPaintBox`.
+	#[test]
+	fn requested_recordings_reach_their_callbacks() {
+		use std::sync::Arc;
+
+		use crate::{HasUi, Ui, snapshot::SnapshotError};
+
+		struct App {
+			ui:  Ui<Self>,
+			got: Vec<Result<Arc<gfx::Fragment>, SnapshotError>>,
+		}
+		impl HasUi for App {
+			fn ui(&mut self) -> &mut Ui<Self> {
+				&mut self.ui
+			}
+		}
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut app = App { ui: Ui::new(), got: Vec::new() };
+		let [pane, _, side] = fragment_page(&mut app.ui);
+		app.ui
+			.style(pane)
+			.text(Property::Transform, "translateX(-30000px)");
+		let boxless = app.ui.create(Tag::Div);
+		app.ui.style(boxless).text(Property::Display, "none");
+		let body = app.ui.body();
+		app.ui.append(body, boxless);
+		for node in [pane, boxless] {
+			app.ui
+				.record_fragment_then(node, |app: &mut App, result| app.got.push(result));
+		}
+		app.ui.remove(side);
+		app.ui
+			.record_fragment_then(side, |app: &mut App, result| app.got.push(result));
+		assert!(app.ui.has_callbacks() && app.ui.needs_paint());
+		assert!(!app.ui.capture_pending(), "the window's next paint records them");
+		app.ui.update(0.0);
+		crate::run_callbacks(&mut app);
+		assert!(matches!(app.got.as_slice(), [Err(SnapshotError::SourceRemoved)]), "{:?}", app.got);
+		app.ui.scene(&gpu, &mut renderer);
+		crate::run_callbacks(&mut app);
+		let [_, Ok(fragment), Err(SnapshotError::NoPaintBox)] = app.got.as_slice() else {
+			panic!("{:?}", app.got);
+		};
+		assert_eq!(fragment.size, [200.0, 100.0]);
+		let latest = app
+			.ui
+			.fragment(pane)
+			.expect("the pane is a fragment root now");
+		assert!(Arc::ptr_eq(fragment, &latest));
+		assert!(!app.ui.has_callbacks());
 	}
 
 	/// A deterministic xorshift generator.

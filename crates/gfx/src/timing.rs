@@ -11,24 +11,38 @@ use std::sync::{
 
 use crate::Gpu;
 
-/// CPU time of the last [`Renderer::render`](crate::Renderer::render), in ms.
+/// CPU time (ms) and counters of the last render
+/// ([`Renderer::frame_timings`](crate::Renderer::frame_timings)).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameTimings {
 	/// Waiting for the next drawable (swapchain back-pressure).
-	pub acquire_ms: f64,
-	/// Planning the frame: layer cache, targets, glyph rasterization and
+	pub acquire_ms:   f64,
+	/// Planning the frame (wall time): the serial prepass (glyph
+	/// rasterization), every fragment canvas planned (each also uploaded and
+	/// encoded, possibly on planning threads), then the root canvas with its
 	/// instance data upload.
-	pub plan_ms:    f64,
-	/// Encoding the passes and submitting them.
-	pub encode_ms:  f64,
+	pub plan_ms:      f64,
+	/// Encoding the root canvas's passes and the blit, and submitting every
+	/// command buffer (wall time).
+	pub encode_ms:    f64,
 	/// `present` (includes the Core Animation commit during live resize).
-	pub present_ms: f64,
+	pub present_ms:   f64,
 	/// Render passes encoded (including the present blit).
-	pub passes:     u32,
+	pub passes:       u32,
 	/// Offscreen targets created (texture allocations) while planning.
-	pub created:    u32,
+	pub created:      u32,
 	/// Backdrop-filter results recomputed (the rest were reused).
-	pub backdrops:  u32,
+	pub backdrops:    u32,
+	/// This frame redrew the root canvas in full (resize, scale, caches reset,
+	/// ...).
+	pub full_redraw:  bool,
+	/// Offscreen side renders (`render_to_texture` / `render_to_image`) since
+	/// the previous frame.
+	pub side_renders: u32,
+	/// Render targets those side renders created.
+	pub side_created: u32,
+	/// Fragment canvases replanned this frame.
+	pub canvases:     u32,
 }
 
 /// Readback slots in flight; a frame is skipped when every slot is busy.
@@ -122,13 +136,12 @@ impl GpuTimer {
 		self.cur = self.slots.iter().position(|s| !s.busy);
 	}
 
-	/// Timestamp writes for the frame's first render pass (the start).
-	pub fn first_pass(&self) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
-		self.cur.map(|i| wgpu::RenderPassTimestampWrites {
-			query_set:                     &self.set,
-			beginning_of_pass_write_index: Some(query(i)),
-			end_of_pass_write_index:       None,
-		})
+	/// The frame's start timestamp, for its first render pass: owned, so
+	/// the canvas encoding it may be on a planning worker.
+	pub fn first_stamp(&self) -> Option<Stamp> {
+		self
+			.cur
+			.map(|i| Stamp { set: self.set.clone(), index: query(i) })
 	}
 
 	/// Timestamp writes for the frame's last render pass (the end; also the
@@ -190,6 +203,24 @@ impl GpuTimer {
 	/// Takes the GPU times (ms) of frames that completed since the last call.
 	pub fn take(&mut self) -> Vec<f64> {
 		std::mem::take(&mut self.done)
+	}
+}
+
+/// The start timestamp of a timed frame ([`GpuTimer::first_stamp`]).
+#[derive(Clone, Debug)]
+pub struct Stamp {
+	set:   wgpu::QuerySet,
+	index: u32,
+}
+
+impl Stamp {
+	/// Timestamp writes for the render pass that starts the frame.
+	pub const fn writes(&self) -> wgpu::RenderPassTimestampWrites<'_> {
+		wgpu::RenderPassTimestampWrites {
+			query_set:                     &self.set,
+			beginning_of_pass_write_index: Some(self.index),
+			end_of_pass_write_index:       None,
+		}
 	}
 }
 

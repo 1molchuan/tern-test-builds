@@ -1030,7 +1030,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				"label": look.label,
 				"stack": if park.calls(pane) { "calling" } else { "quiet" },
 				"suit": look.suit.class(),
-				"face": app.park.face(pane).is_some_and(|f| f.shot.is_some()),
+				"face": app.park.face(pane).is_some_and(|f| f.fragment.is_some()),
 			}))
 		})
 		.collect();
