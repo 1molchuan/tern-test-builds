@@ -394,7 +394,7 @@ impl Views {
 			.iter()
 			.rfind(|surface| surface.mode() != SurfaceMode::Screen)
 			.map(|surface| surface.key());
-		let mut floor = None;
+		let (mut floor, mut bare) = (None, None);
 		for surface in surfaces.iter() {
 			let key = surface.key();
 			let cover = surface.mode() == SurfaceMode::Screen;
@@ -438,11 +438,13 @@ impl Views {
 			// The live inline surface's composer floors the pane's dock.
 			if tail == Some(key) {
 				floor = m.view.floor(ui, surface);
+				bare = floor.and_then(|f| m.view.bare(ui, f));
 			}
 			m.remark |= drawn;
 			changed |= drawn;
 		}
 		grid.set_floor(floor);
+		grid.set_bare(bare);
 		// The IME composition in the grid's field draws in the live view's
 		// focused editor, at the caret the field sits at ([`Self::place_caret`]).
 		let live = surfaces.live_id();

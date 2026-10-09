@@ -117,10 +117,12 @@
 //! rows floating over its floor, and fade out at that floor, or under all
 //! of a floating dock ([`Grid::set_underlap`], [`Grid::set_floor`]). As
 //! Apple's soft scroll edge effect does, what runs on under the dock (the
-//! view scrolled back from the end) sinks into the background and blurs,
-//! deeper and deeper toward the floor ([`Docked::edge`]: the blocks' own
-//! mask and filter, so nothing paints over the background), following
-//! rows coming or going over [`RISE_MS`]. At the end nothing runs on under
+//! view scrolled back from the end) sinks into the background and blurs
+//! from the top of the first row floating bare ([`Grid::set_bare`]),
+//! deeper and deeper toward the floor
+//! ([`Docked::edge`]: the blocks' own mask and filter, so nothing paints
+//! over the background), following rows coming or going over
+//! [`RISE_MS`]. At the end nothing runs on under
 //! the dock and the edge is dropped, so the blocks draw without a layer
 //! ([`Grid::sync_edge`]); under Reduce Transparency the blocks end at the
 //! dock's top.
@@ -224,8 +226,6 @@ const SINK_ROW: f32 = 0.48;
 const SINK_FLOOR: f32 = 0.18;
 /// The scroll edge's blur at its deepest (CSS px).
 const EDGE_BLUR: f32 = 8.0;
-/// The share of that blur at the first floating row.
-const BLUR_ROW: f32 = 0.45;
 /// Room a mark glided to keeps above it at the viewport's top (px).
 const MARK_LEAD: f64 = 12.0;
 /// How far down the viewport a mark may start and still be the one being
@@ -660,6 +660,10 @@ pub struct Grid {
 	/// The dock element whose top the underlapping blocks end at
 	/// ([`Grid::set_floor`]).
 	floor:         Option<NodeId>,
+	/// The first of the dock's rows floating over its floor drawn without
+	/// a fill of its own, which the scroll edge blurs behind
+	/// ([`Grid::set_bare`]).
+	bare:          Option<NodeId>,
 	/// The dock the dock's styles were last set for ([`Grid::dock_styles`]).
 	docked:        Option<Docked>,
 	/// How the dock sits in the pane ([`Grid::set_docking`]).
@@ -814,6 +818,9 @@ struct Docked {
 	fade:    f32,
 	/// Its floor's top below its top edge (px; `under` without a floor).
 	floor:   f32,
+	/// Its first bare row's top below its top edge (px, [`Grid::set_bare`];
+	/// `floor` without one).
+	bare:    f32,
 	/// How it sits in the pane.
 	docking: Docking,
 }
@@ -842,12 +849,13 @@ impl Docked {
 	/// a mask (`mask-image`) sinking them into the background from the
 	/// dock's top, [`SINK_ROW`] left at the first row, none at a flush
 	/// dock's floor or [`SINK_FLOOR`] at a floating one's, fading out past
-	/// it; and a blur (`filter`) from nothing at the dock's top to
-	/// [`BLUR_ROW`] at the first row and whole at the floor. Without
-	/// floating rows they only fade across the dock's clear top, the blur
-	/// starting at the floor. Both draw on the blocks themselves, so they
-	/// show on what runs on under the dock and on nothing else; empty
-	/// without an underlap.
+	/// it; and a blur (`filter`) from nothing at the first bare row's top to
+	/// whole at the floor, so what runs on above that row (the dock's clear
+	/// top, beside pills on fills of their own) stays sharp. Without bare
+	/// rows the blur starts at the floor; without floating rows the blocks
+	/// only fade across the dock's clear top. Both draw on the blocks
+	/// themselves, so they show on what runs on under the dock and on
+	/// nothing else; empty without an underlap.
 	///
 	/// Only the mask eases: it applies as the blocks' canvas composites
 	/// ([`Grid::edge_styles`]). The blur takes the rows' new height at once,
@@ -871,22 +879,26 @@ impl Docked {
 			sunk * 100.0,
 			above(floor),
 		);
-		let (row, risen) = self.risen(self.rows());
+		let (row, risen) = self.risen(self.bare_rows());
 		let mix = |idle: f32, rows: f32| (rows - idle).mul_add(risen, idle);
-		let start = mix(floor, row + self.fade);
+		let start = mix(floor, row);
 		let filter = if start > 0.0 {
 			format!(
-				"variable-blur({EDGE_BLUR}px,linear-gradient(180deg,transparent {},rgb(0 0 0/{}%) \
-				 {},#000 {}))",
+				"variable-blur({EDGE_BLUR}px,linear-gradient(180deg,transparent {},#000 {}))",
 				above(start),
-				BLUR_ROW * 100.0,
-				above(mix(floor - self.fade, row)),
 				above(mix(2.0f32.mul_add(-self.fade, floor), floor)),
 			)
 		} else {
 			String::new()
 		};
 		(mask, filter)
+	}
+
+	/// How tall the rows from the first bare one down to the floor are (0:
+	/// none floats bare).
+	fn bare_rows(self) -> f32 {
+		let rows = self.floor - self.bare;
+		if rows >= 0.5 { rows } else { 0.0 }
 	}
 
 	/// Where the first of rows `rows` px tall over the floor starts (px
@@ -1359,10 +1371,22 @@ impl Grid {
 	/// Sets the dock element whose top underlapping blocks end at under a
 	/// flush dock (a chat's composer; [`Grid::set_underlap`]): what the dock
 	/// shows above it floats over the blocks, which sink into the
-	/// background and blur behind it, deepest from its top down. Applies
-	/// from the next [`Grid::draw`].
+	/// background behind it and blur behind its bare rows
+	/// ([`Grid::set_bare`]), deepest from its top down. Applies from the
+	/// next [`Grid::draw`].
 	pub const fn set_floor(&mut self, floor: Option<NodeId>) {
 		self.floor = floor;
+	}
+
+	/// Sets the first of the dock's rows floating over its floor drawn
+	/// bare, without a fill of its own (a chat's activity line;
+	/// [`Grid::set_floor`]): the scroll edge's blur grows in from its top
+	/// down to the floor, keeping it legible over what runs on behind it,
+	/// while what runs on above it (the dock's clear top, beside pills on
+	/// fills of their own) stays sharp. `None`: the blur starts at the
+	/// floor. Applies from the next [`Grid::draw`].
+	pub const fn set_bare(&mut self, bare: Option<NodeId>) {
+		self.bare = bare;
 	}
 
 	/// Sets how the dock sits in the pane ([`Docking`]): where the
@@ -2269,17 +2293,21 @@ impl Grid {
 			.underlap
 			.filter(|_| dock > 0.0 && !ui.reduced_transparency)
 		else {
-			return Docked { h: dock, under: 0.0, fade: 0.0, floor: 0.0, docking };
+			return Docked { h: dock, under: 0.0, fade: 0.0, floor: 0.0, bare: 0.0, docking };
 		};
-		let floor = self
-			.floor
-			.filter(|&f| ui.contains(f) && ui.node(f).layout.has_box)
-			.map(|f| ui.offset_in(f, self.dock)[1].clamp(0.0, dock));
+		let drawn = |&e: &NodeId| ui.contains(e) && ui.node(e).layout.has_box;
+		let top = |e: NodeId| ui.offset_in(e, self.dock)[1];
+		let floor = self.floor.filter(drawn).map(|f| top(f).clamp(0.0, dock));
 		let under = match docking {
 			Docking::Floating => dock,
 			Docking::Flush => floor.unwrap_or(fade),
 		};
-		Docked { h: dock, under, fade: fade.min(under), floor: floor.unwrap_or(under), docking }
+		let floor = floor.unwrap_or(under);
+		let bare = self
+			.bare
+			.filter(drawn)
+			.map_or(floor, |b| top(b).clamp(0.0, floor));
+		Docked { h: dock, under, fade: fade.min(under), floor, bare, docking }
 	}
 
 	/// Ends the blocks `docked.under` px under the dock's top edge, draws
