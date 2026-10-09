@@ -1101,10 +1101,8 @@ impl<'a> Ssh<'a> {
 	/// Windows without a console window unless it may ask.
 	fn bare(&self) -> Command {
 		let mut command = Command::new("ssh");
-		#[cfg(windows)]
 		if !self.interactive {
-			use std::os::windows::process::CommandExt as _;
-			command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+			stencil_platform::console::windowless(&mut command);
 		}
 		if let Some(port) = self.destination.port {
 			command.arg("-p").arg(port.to_string());

@@ -348,12 +348,24 @@ fn emit_segs(
 				if draws.is_empty() {
 					continue;
 				}
-				out.push(Op::Pass { target, extent, globals, clear: (!cleared).then_some(clear), draws });
+				out.push(Op::Pass {
+					target,
+					extent,
+					globals,
+					clear: (!cleared).then_some(clear),
+					draws,
+				});
 				cleared = true;
 			},
 			Seg::Ops(ops) => {
 				if !cleared && ops.iter().any(|op| op_touches(op, target)) {
-					out.push(Op::Pass { target, extent, globals, clear: Some(clear), draws: Vec::new() });
+					out.push(Op::Pass {
+						target,
+						extent,
+						globals,
+						clear: Some(clear),
+						draws: Vec::new(),
+					});
 					cleared = true;
 				}
 				out.extend(ops);
@@ -2565,7 +2577,7 @@ impl Canvas {
 	/// canvas ([`Self::plan_fragment`]).
 	fn plan_inline(
 		&mut self,
-		cx: &mut Cx<'_>,
+		cx: &Cx<'_>,
 		sh: &mut Access<'_>,
 		surf: &mut Surf,
 		rect: Rect,
@@ -2597,7 +2609,8 @@ impl Canvas {
 			let glyph_scale = std::mem::replace(&mut surf.glyph_scale, cx.scale);
 			self.push_clip(surf, placed.clip, Radii::ZERO);
 			let scene = placed.moved.as_ref().unwrap_or(&placed.fragment.scene);
-			let mut inner = Cx { device: cx.device, scene, scale: cx.scale, frags: cx.frags, me: cx.me };
+			let mut inner =
+				Cx { device: cx.device, scene, scale: cx.scale, frags: cx.frags, me: cx.me };
 			let mut cursor = 0;
 			self.plan_cmds(&mut inner, sh, &mut cursor, surf, true);
 			surf.clips.truncate(clips);
@@ -2685,7 +2698,11 @@ impl Canvas {
 			nested.push(key);
 		}
 		// The canvas's frame target is a bucket holding `px`.
-		let dims = if out == canvas { f.dims } else { self.dims_of(out) };
+		let dims = if out == canvas {
+			f.dims
+		} else {
+			self.dims_of(out)
+		};
 		let used = Rect::new(0.0, 0.0, uw as f32 * factor / rs, uh as f32 * factor / rs);
 		let comp = Comp {
 			m:      m.to_cols_array(),
@@ -4012,13 +4029,8 @@ mod tests {
 	#[test]
 	fn surfaces_keep_every_needed_clear() {
 		let target = Tex::Pool(0);
-		let filter = |src| Op::Filter {
-			target: Tex::Pool(3),
-			extent: [4, 4],
-			params: 0,
-			src,
-			aux: Tex::Dummy,
-		};
+		let filter =
+			|src| Op::Filter { target: Tex::Pool(3), extent: [4, 4], params: 0, src, aux: Tex::Dummy };
 		// Backdrop work reading the target first: the clear runs before it.
 		let mut ops = Vec::new();
 		let segs = vec![Seg::Ops(vec![filter(target)]), Seg::Draws(draws(Tex::Dummy))];

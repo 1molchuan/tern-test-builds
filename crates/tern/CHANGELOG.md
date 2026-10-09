@@ -14,6 +14,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Enabled the devtools window on Windows
 - **Program status (OSC 7501)**: programs that report what they're doing — omp, and any other tool that speaks the protocol, locally or over SSH — show it on their pane's icon, and the inbox and banners say when one waits on you (with its question), finished or failed
 - **Code folding**: fold blocks in the file editor from the arrows beside the line numbers or with ⌥⌘[ and ⌥⌘] (Ctrl+Alt+[ and ] on PCs); Fold all and Unfold all are in the palette
 - Plugin CSS: `content-visibility: auto` with `contain-intrinsic-size` lays out only the parts of a long view near what shows, and scroll containers keep what you read in place when content above it changes size (`overflow-anchor: none` opts out)
@@ -26,6 +27,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Unified console window suppression on Windows to prevent flash-on-launch for sub-processes
 - Optimized UI rendering performance by inlining frequently used fragment layers and improving pass emission logic
 - Updates download only what changed since the version you have instead of the whole app, so they arrive in a fraction of the time (`tern remote update` too)
 - Commands that don't report their status now show a working indicator on their tab icon while they run
@@ -39,6 +41,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - File editor: ⌫ in leading spaces removes a whole indent, and a closing bracket typed on an empty line lines up with the line that opened it
 - File editor: ⇧-click after a double- or triple-click extends by words or lines, four clicks select everything, and dragging past the left or right edge scrolls sideways
 - File editor: holding ⌘ (Ctrl on PCs) underlines the link or path under the pointer, and the pointer is an arrow over the line numbers
+- `tern` typed in a shell opens a tab in the current directory, as `tern .` does, even when Tern keeps other sessions; on Windows typing it in Explorer's address bar or Run does the same
 
 ### Fixed
 
@@ -53,6 +56,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Notification banners no longer repeat an agent session's icon (such as ⏳) at the start of their title
 - Native prompt: powerlevel10k's separators and prompt ends (round, slanted, vertical, blurred or any other glyph) look as configured instead of turning into arrows
 - File editor: Page Up and Page Down move the caret a page instead of doing nothing, and on macOS Home and End go to the start and end of the line
+- Typing `tern` in Explorer's address bar or Run opens Tern sooner and no longer leaves a console window up while it starts (Windows; Windows 11 24H2 and later show none at all)
+- The external editor set in Settings › Git no longer opens a console window beside it (Windows)
 
 ## 0.6.3
 

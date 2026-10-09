@@ -1,6 +1,6 @@
 [package]
 name = "stencil-tern-console"
-description = "Tern's Windows console launcher, installed as `tern.com` beside the GUI-subsystem `tern.exe`: a `tern` typed in a console runs it, and it runs `tern.exe` in that console and waits."
+description = "Tern's Windows console launcher, installed as `tern.com` beside the GUI-subsystem `tern.exe`: a `tern` typed in a console runs it, and it runs `tern.exe` in that console and waits; typed anywhere else, it starts `tern.exe` without a console."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -15,6 +15,10 @@ path = "src/main.rs"
 # Empty elsewhere: the launcher only exists on Windows.
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
+
+# Embeds the manifest (build.rs); a no-op on other targets.
+[build-dependencies]
+embed-resource.workspace = true
 
 [lints]
 workspace = true

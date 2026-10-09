@@ -75,7 +75,7 @@ use crate::{
 const BELT_CHUNK: u64 = 1 << 20;
 /// Most fragment levels below a scene that are planned (deeper references
 /// draw nothing).
-pub(crate) const MAX_DEPTH: usize = 16;
+pub const MAX_DEPTH: usize = 16;
 /// Most resident texel bytes ([`Canvas::resident_bytes`]) the canvases of
 /// fragments the last window frame did not draw keep between them: a pane
 /// switched back to finds its canvas warm. Beyond it the least recently
@@ -470,7 +470,7 @@ fn same_recording(weak: &Weak<Fragment>, arc: &Arc<Fragment>) -> bool {
 /// pages. Returns whether the scene draws SVG rasters or models, and, when
 /// every glyph command was placed in full under one atlas epoch, that epoch
 /// and the pages they use.
-pub(crate) fn place_glyphs(
+pub fn place_glyphs(
 	sh: &mut Shared,
 	gpu: &Gpu,
 	scene: &Scene,
@@ -551,7 +551,7 @@ const RECYCLE_FRAMES: u64 = 1200;
 /// a larger one would make what a canvas draws depend on which targets its
 /// pool, or another canvas's through the [`Recycler`], happened to hold;
 /// content of a new size within its bucket still reuses its target.
-fn fits(t: &Target, bw: u32, bh: u32) -> bool {
+const fn fits(t: &Target, bw: u32, bh: u32) -> bool {
 	t.w == bw && t.h == bh
 }
 
@@ -740,12 +740,9 @@ impl Canvas {
 			.prepared
 			.take()
 			.filter(|p| same_recording(&p.recording, recording));
-		let _span = tracing::trace_span!(
-			"prepare",
-			commands = scene.cmds.len(),
-			reused = same.is_some()
-		)
-		.entered();
+		let _span =
+			tracing::trace_span!("prepare", commands = scene.cmds.len(), reused = same.is_some())
+				.entered();
 		let Some(mut p) = same else {
 			self.hashes.compute(scene, &sh.images);
 			let (uploads, placed) = self.place_glyphs(sh, gpu, scene, glyphs);
@@ -1098,8 +1095,7 @@ impl Canvas {
 			self.timings.created += 1;
 			let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 			let bpp = TARGET_FORMAT.block_copy_size(None).unwrap_or(4);
-			let bytes =
-				u64::from(size[0]) * u64::from(size[1]) * u64::from(bpp) * u64::from(samples);
+			let bytes = u64::from(size[0]) * u64::from(size[1]) * u64::from(bpp) * u64::from(samples);
 			self
 				.shadows
 				.push(Shadow { view, size, bytes, holds: None, used: 0 });
@@ -1481,7 +1477,8 @@ impl Canvas {
 			t.busy = false;
 		}
 		self.age_pool(recycler, frame);
-		self.shadows
+		self
+			.shadows
 			.retain(|s| frame.saturating_sub(s.used) < POOL_FRAMES);
 	}
 
@@ -1583,19 +1580,19 @@ pub struct FragCanvas {
 #[derive(Debug, Default)]
 pub struct Schedule {
 	/// The newest recording of every fragment drawn.
-	latest: FxHashMap<FragmentId, Arc<Fragment>>,
+	latest:            FxHashMap<FragmentId, Arc<Fragment>>,
 	/// Canvases to plan per dependency level: each canvas in a level after
 	/// every canvas it draws that plans too.
-	levels: Vec<Vec<FragmentId>>,
+	levels:            Vec<Vec<FragmentId>>,
 	/// Every canvas to plan, children first: the submission order (less
 	/// the canvases [`Fragments::settle`] drops).
-	order:  Vec<FragmentId>,
+	order:             Vec<FragmentId>,
 	/// Canvases scheduled only because canvases they draw plan, with those
 	/// canvases: each plans only when one of them shows something new
 	/// ([`Fragments::settle`]).
-	waits:  FxHashMap<FragmentId, Vec<FragmentId>>,
+	waits:             FxHashMap<FragmentId, Vec<FragmentId>>,
 	/// What every scheduled canvas showed parents before this frame.
-	shown:  FxHashMap<FragmentId, Option<Shown>>,
+	shown:             FxHashMap<FragmentId, Option<Shown>>,
 	/// The fragments planned inline, in the canvas drawing their reference.
 	pub(crate) inline: crate::inline::Frame,
 }
@@ -1782,9 +1779,8 @@ impl FragCanvas {
 			self.images = Some((Arc::downgrade(recording), ids));
 		}
 		self.images.as_ref().map_or(0, |(_, ids)| {
-			ids.iter().fold(0, |h, &id| {
-				crate::damage::mix(h, crate::damage::image_hash(images, id))
-			})
+			ids.iter()
+				.fold(0, |h, &id| crate::damage::mix(h, crate::damage::image_hash(images, id)))
 		})
 	}
 
@@ -2136,7 +2132,10 @@ impl Fragments {
 			}
 			if !own {
 				let drawn = kids.get(&id).into_iter().flatten();
-				let planning = drawn.filter(|k| level_of.contains_key(*k)).copied().collect();
+				let planning = drawn
+					.filter(|k| level_of.contains_key(*k))
+					.copied()
+					.collect();
 				waits.insert(id, planning);
 			}
 			shown.insert(id, Shown::of(f));
@@ -2176,7 +2175,9 @@ impl Fragments {
 	) {
 		for id in &schedule.order {
 			if let (Some(f), Some(recording)) = (self.map.get_mut(id), schedule.latest.get(id)) {
-				let inlines = f.canvas.prepare_inline(sh, gpu, &recording.scene, &schedule.inline, glyphs);
+				let inlines =
+					f.canvas
+						.prepare_inline(sh, gpu, &recording.scene, &schedule.inline, glyphs);
 				let key = crate::damage::mix(f.deps, f.canvas.hashes.inlined_key());
 				f.uploads = inlines | f.canvas.prepare_recording(sh, gpu, recording, key, glyphs);
 			}
@@ -2313,7 +2314,11 @@ impl Fragments {
 		let passes: u32 = batch.members.iter().map(|&(_, p)| p).sum();
 		let n = batch.members.len().max(1) as f64;
 		for (id, p) in batch.members.drain(..) {
-			let share = if passes == 0 { 1.0 / n } else { f64::from(p) / f64::from(passes) };
+			let share = if passes == 0 {
+				1.0 / n
+			} else {
+				f64::from(p) / f64::from(passes)
+			};
 			if let Some(cost) = self.map.get_mut(&id).and_then(|f| f.cost.as_mut()) {
 				*cost += ms * share;
 			}
@@ -2471,11 +2476,11 @@ impl Fragments {
 		}
 		let Self { map, hidden, .. } = self;
 		hidden.clear();
-		hidden.extend(map.iter().filter(|(_, f)| f.used != frame).map(|(&id, f)| Hidden {
-			id,
-			used: f.used,
-			bytes: f.canvas.resident_bytes(),
-		}));
+		hidden.extend(
+			map.iter()
+				.filter(|(_, f)| f.used != frame)
+				.map(|(&id, f)| Hidden { id, used: f.used, bytes: f.canvas.resident_bytes() }),
+		);
 		let keep = retained(frame, RETAIN_BYTES, RETAIN_FRAMES, &mut hidden[..]);
 		for h in &hidden[keep..] {
 			if let Some(mut f) = map.remove(&h.id) {
@@ -2861,7 +2866,9 @@ mod tests {
 		let mut referenced = Scene::new();
 		backdrop(&mut referenced);
 		let mut layer = Layer::new(rect);
-		layer.filters.push(blur(Rect::new(rect.x, rect.y + 12.0, rect.w, 18.0)));
+		layer
+			.filters
+			.push(blur(Rect::new(rect.x, rect.y + 12.0, rect.w, 18.0)));
 		referenced.push_layer(layer);
 		referenced.fragment(rect, &fragment(1, id));
 		referenced.pop_layer();
@@ -3041,7 +3048,8 @@ mod tests {
 		let mut inner = Scene::new();
 		fill(&mut inner, Rect::new(0.0, 0.0, 60.0, 40.0), Rgba::new(0.2, 0.2, 0.2, 1.0));
 		inner.fragment(Rect::new(2.0, 2.0, 40.0, 30.0), &first);
-		let host = Arc::new(Fragment { id: parent, version: 1, size: [60.0, 40.0], scene: inner });
+		let host =
+			Arc::new(Fragment { id: parent, version: 1, size: [60.0, 40.0], scene: inner });
 		// The window draws the parent and, below it, the child's newest
 		// version (which the parent's reference shows too).
 		let window = |newest: &Arc<Fragment>| {

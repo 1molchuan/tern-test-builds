@@ -597,6 +597,23 @@ pub fn default_for(dir: &Path, env: Option<&[(String, String)]>) -> Option<PathB
 	which(env, names)
 }
 
+/// Sets `command` to start without a console window: `CREATE_NO_WINDOW` on
+/// Windows, where a GUI-subsystem app (`tern.exe`) would otherwise flash one
+/// for the interpreter; nothing elsewhere. What
+/// `stencil_platform::console::windowless` does, here since this crate does
+/// not depend on stencil-platform. Replaces any other creation flags.
+#[cfg_attr(not(windows), expect(clippy::missing_const_for_fn, reason = "no-op off Windows"))]
+pub(crate) fn windowless(command: &mut Command) -> &mut Command {
+	#[cfg(windows)]
+	{
+		use std::os::windows::process::CommandExt;
+		/// `CREATE_NO_WINDOW`.
+		const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+		command.creation_flags(CREATE_NO_WINDOW);
+	}
+	command
+}
+
 /// Runs the interpreter to learn its version and environment. Blocks for
 /// as long as the interpreter takes to start (call it off the UI thread);
 /// fails for interpreters older than 3.8.
@@ -612,13 +629,7 @@ pub fn probe(path: &Path, env: Option<&[(String, String)]>) -> Result<Probe, Err
 		command.env_clear();
 		command.envs(env.iter().map(|(key, value)| (key, value)));
 	}
-	#[cfg(windows)]
-	{
-		use std::os::windows::process::CommandExt;
-		/// `CREATE_NO_WINDOW`: no console window flashes up.
-		const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-		command.creation_flags(CREATE_NO_WINDOW);
-	}
+	windowless(&mut command);
 	let mut child = command
 		.spawn()
 		.map_err(|source| Error::Spawn { python: path.to_path_buf(), source })?;

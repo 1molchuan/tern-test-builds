@@ -161,10 +161,9 @@ impl Host {
 		self.shared.defer(Deferred::ToggleFullScreen);
 	}
 
-	/// Closes the window after the current callback returns, like its
-	/// caption's close button (no
-	/// [`Event::CloseRequested`](crate::Event::CloseRequested)), dropping
-	/// its app; the last window closing ends [`run`](crate::run).
+	/// Closes the window after the current callback returns, without asking
+	/// its app ([`Event::CloseRequested`](crate::Event::CloseRequested)),
+	/// dropping it; the last window closing ends [`run`](crate::run).
 	pub fn close(&mut self) {
 		self.shared.defer(Deferred::Close);
 	}
@@ -987,9 +986,8 @@ impl Window {
 		self.shared.request_frame();
 	}
 
-	/// Asks the window to close as its close button would, which closes it
-	/// without asking its app (no
-	/// [`Event::CloseRequested`](crate::Event::CloseRequested)).
+	/// Asks the window to close as its close button would: its app may keep
+	/// it open ([`Event::CloseRequested`](crate::Event::CloseRequested)).
 	pub fn request_close(&self) {
 		if self.is_open() {
 			// SAFETY: posting to this thread's window.

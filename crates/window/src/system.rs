@@ -502,8 +502,7 @@ impl System {
 	/// runtime's ⌥⌘I / F12 does, for an app whose own keymap binds the
 	/// toggle ([`Doc::devtools_shortcut`](crate::Doc::devtools_shortcut)).
 	/// Headless, it opens the companion `devtools` as the scenario's
-	/// `devtools` does; windows without a devtools window (Windows, iOS) log
-	/// why.
+	/// `devtools` does; windows without a devtools window (iOS) log why.
 	#[cfg_attr(
 		target_arch = "wasm32",
 		expect(clippy::missing_const_for_fn, reason = "native windows record the request")

@@ -1140,9 +1140,14 @@ impl Shared {
 				self.end_composition();
 				return None;
 			},
-			// The close button, Alt+F4, the Close role: not default processing,
+			// The close button, Alt+F4, the taskbar's Close window, the Close
+			// role: the app may keep the window open. Not default processing,
 			// which would destroy the window under a running callback.
-			WM_CLOSE => self.close(),
+			WM_CLOSE => {
+				if !self.dispatch(Event::CloseRequested) {
+					self.close();
+				}
+			},
 			WM_DESTROY => self.detach(),
 			_ => return None,
 		}

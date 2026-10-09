@@ -148,16 +148,7 @@ pub fn run_sync_bytes(
 		.stdout(Stdio::piped())
 		.stderr(Stdio::null());
 	apply_env(&mut cmd);
-	// No console window from a GUI-subsystem app (`tern.exe`): what
-	// `stencil_platform::console::windowless` does, inline since this crate
-	// doesn't depend on stencil-platform.
-	#[cfg(windows)]
-	{
-		use std::os::windows::process::CommandExt as _;
-		/// `CREATE_NO_WINDOW`.
-		const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-		cmd.creation_flags(CREATE_NO_WINDOW);
-	}
+	super::program::windowless(&mut cmd);
 	let mut child = cmd.spawn().map_err(|err| spawn_error(cwd, err))?;
 	let stdout = spawn_sync_reader("git-cli-stdout", child.stdout.take(), limit);
 

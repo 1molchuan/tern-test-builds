@@ -12,16 +12,16 @@
 //! inlines while
 //! - it has exactly one reference this frame (the window's scene and every
 //!   newest recording counted),
-//! - that reference draws it 1:1 at the frame's device density (its rect is
-//!   the recording's size, and the density planning wants for it is the
-//!   device scale: no minification, no scaling layer),
-//! - the reference is not the only content of a layer (a layer composites
-//!   such a fragment's canvas directly, the scroll edge's masked fast path)
-//!   nor inside a layer with filters, backdrop filters or a mask,
-//! - and its recording changed (a new version) in a large share of the
-//!   frames that drew it lately: at least [`ENTER`] of the last [`WINDOW`]
-//!   to start, more than [`LEAVE`] to stay (hysteresis, so a fragment does
-//!   not flip every frame). A new fragment starts with a canvas.
+//! - that reference draws it 1:1 at the frame's device density (its rect is the
+//!   recording's size, and the density planning wants for it is the device
+//!   scale: no minification, no scaling layer),
+//! - the reference is not the only content of a layer (a layer composites such
+//!   a fragment's canvas directly, the scroll edge's masked fast path) nor
+//!   inside a layer with filters, backdrop filters or a mask,
+//! - and its recording changed (a new version) in a large share of the frames
+//!   that drew it lately: at least [`ENTER`] of the last [`WINDOW`] to start,
+//!   more than [`LEAVE`] to stay (hysteresis, so a fragment does not flip every
+//!   frame). A new fragment starts with a canvas.
 //!
 //! An inlined fragment has no canvas this frame ([`Frame`]). The canvas
 //! drawing the reference prepares it in its prepass
@@ -46,7 +46,7 @@ use crate::{
 	damage::{SceneHashes, image_hash, mix},
 	renderer::{ImageEntry, Shared},
 	scene::{
-		ColorAnchor, Cmd, Fragment, FragmentId, GlyphSource, Layer, MeshVertex, Paint, Rect, Scene,
+		Cmd, ColorAnchor, Fragment, FragmentId, GlyphSource, Layer, MeshVertex, Paint, Rect, Scene,
 		Shape, ShapeSet, Tile,
 	},
 };
@@ -101,7 +101,12 @@ impl Track {
 /// decision, `eligible` whether this frame's reference allows it, `changed`
 /// of the last `seen` frames (at most [`WINDOW`]) brought a new version.
 const fn hysteresis(inline: bool, eligible: bool, changed: u32, seen: u32) -> bool {
-	eligible && if inline { changed > LEAVE } else { seen >= WINDOW && changed >= ENTER }
+	eligible
+		&& if inline {
+			changed > LEAVE
+		} else {
+			seen >= WINDOW && changed >= ENTER
+		}
 }
 
 /// A fragment's references in one frame.
@@ -167,8 +172,7 @@ impl Policy {
 					.is_some_and(|&w| (w - scale).abs() <= scale * 1e-4);
 			track.inline = hysteresis(track.inline, eligible, track.changed(), track.seen);
 			if track.inline {
-				out
-					.fragments
+				out.fragments
 					.insert(id, Inlined { fragment: Arc::clone(fragment), deps: 0 });
 			}
 		}
@@ -193,7 +197,7 @@ impl Policy {
 
 /// An inlined fragment of a [`Frame`].
 #[derive(Debug)]
-pub(crate) struct Inlined {
+pub struct Inlined {
 	/// Its newest recording, the one drawn.
 	pub(crate) fragment: Arc<Fragment>,
 	/// Hash of the contents of the images it draws ([`image_deps`]), set by
@@ -224,10 +228,7 @@ impl Frame {
 	) -> Option<u64> {
 		let inlined = self.fragments.get_mut(&id)?;
 		inlined.deps = image_deps(&inlined.fragment.scene, images);
-		Some(mix(
-			mix(id.get(), inlined.fragment.version),
-			mix(inlined.deps, kids),
-		))
+		Some(mix(mix(id.get(), inlined.fragment.version), mix(inlined.deps, kids)))
 	}
 }
 
@@ -236,7 +237,7 @@ impl Frame {
 /// before parents), so `id` counts the canvases it composites through them.
 /// Returns the order-independent fold of the inlined ones' `keys`
 /// ([`Frame::key`]; 0: none).
-pub(crate) fn flatten(
+pub fn flatten(
 	kids: &mut FxHashMap<FragmentId, Vec<FragmentId>>,
 	id: FragmentId,
 	keys: &FxHashMap<FragmentId, u64>,
@@ -268,7 +269,7 @@ pub(crate) fn flatten(
 
 /// Hash of the contents of every image `scene` draws ([`image_hash`]),
 /// referenced recordings included.
-pub(crate) fn image_deps(scene: &Scene, images: &FxHashMap<u64, ImageEntry>) -> u64 {
+pub fn image_deps(scene: &Scene, images: &FxHashMap<u64, ImageEntry>) -> u64 {
 	scene
 		.image_dependencies()
 		.fold(0, |h, id| mix(h, image_hash(images, id)))
@@ -307,7 +308,7 @@ fn references(scene: &Scene, f: &mut dyn FnMut(&Arc<Fragment>, Rect, bool)) {
 
 /// Whether `layer` reads its content's texels (filters, backdrop filters,
 /// a mask).
-fn has_effects(layer: &Layer) -> bool {
+const fn has_effects(layer: &Layer) -> bool {
 	!layer.filters.is_empty() || !layer.backdrop.is_empty() || layer.mask.is_some()
 }
 
@@ -327,7 +328,7 @@ fn snap(v: f32, scale: f32) -> f32 {
 
 /// An inlined recording prepared for the canvas drawing its reference.
 #[derive(Debug)]
-pub(crate) struct Placed {
+pub struct Placed {
 	/// The recording.
 	pub(crate) fragment:  Arc<Fragment>,
 	/// The reference's rect it was placed for.
@@ -506,7 +507,8 @@ impl Canvas {
 			self.hashes.inlined.clear();
 			return false;
 		}
-		let _span = tracing::trace_span!("prepare_inline", fragments = frame.fragments.len()).entered();
+		let _span =
+			tracing::trace_span!("prepare_inline", fragments = frame.fragments.len()).entered();
 		let mut build = Build {
 			sh,
 			gpu,
@@ -661,7 +663,9 @@ mod tests {
 	use stencil_color::Rgba;
 
 	use super::*;
-	use crate::{Filter, GlyphImage, GlyphInstance, GlyphKey, ImageId, LinearGradient, Radii, Renderer, Stop};
+	use crate::{
+		Filter, GlyphImage, GlyphInstance, GlyphKey, ImageId, LinearGradient, Radii, Renderer, Stop,
+	};
 
 	struct NoGlyphs;
 
@@ -681,15 +685,33 @@ mod tests {
 			&Paint::Solid(Rgba::new(0.2, 0.4, 0.9, 1.0)),
 		);
 		// Runs past the right edge: the clip to the reference cuts it.
-		let x = if version % 2 == 0 { 20.0 } else { 14.0 };
-		scene.fill(Rect::new(x, 10.0, 40.0, 6.0), Radii::ZERO, &Paint::Solid(Rgba::new(0.9, 0.1, 0.1, 1.0)));
-		scene.fill(Rect::new(5.0, 5.0, 12.0, 12.0), Radii::ZERO, &Paint::Solid(Rgba::new(0.1, 0.8, 0.2, 0.5)));
+		let x = if version.is_multiple_of(2) {
+			20.0
+		} else {
+			14.0
+		};
+		scene.fill(
+			Rect::new(x, 10.0, 40.0, 6.0),
+			Radii::ZERO,
+			&Paint::Solid(Rgba::new(0.9, 0.1, 0.1, 1.0)),
+		);
+		scene.fill(
+			Rect::new(5.0, 5.0, 12.0, 12.0),
+			Radii::ZERO,
+			&Paint::Solid(Rgba::new(0.1, 0.8, 0.2, 0.5)),
+		);
 		Arc::new(Fragment { id, version, size: [40.0, 30.0], scene })
 	}
 
 	/// What [`Policy::decide`] inlines of `scene` (drawing `fragment` at
 	/// density 1 unless `wanted` says otherwise) in frame `frame`.
-	fn decide(policy: &mut Policy, scene: &Scene, fragment: &Arc<Fragment>, wanted: f32, frame: u64) -> bool {
+	fn decide(
+		policy: &mut Policy,
+		scene: &Scene,
+		fragment: &Arc<Fragment>,
+		wanted: f32,
+		frame: u64,
+	) -> bool {
 		let latest: FxHashMap<FragmentId, Arc<Fragment>> =
 			std::iter::once((fragment.id, Arc::clone(fragment))).collect();
 		let wanted = std::iter::once((fragment.id, wanted)).collect();
@@ -704,9 +726,15 @@ mod tests {
 		assert!(!hysteresis(false, true, WINDOW, WINDOW - 1), "a short history keeps the canvas");
 		assert!(!hysteresis(false, true, ENTER - 1, WINDOW));
 		assert!(hysteresis(false, true, ENTER, WINDOW));
-		assert!(hysteresis(true, true, LEAVE + 1, WINDOW), "inlined stays well below the entry share");
+		assert!(
+			hysteresis(true, true, LEAVE + 1, WINDOW),
+			"inlined stays well below the entry share"
+		);
 		assert!(!hysteresis(true, true, LEAVE, WINDOW));
-		assert!(!hysteresis(true, false, WINDOW, WINDOW), "an ineligible reference always materializes");
+		assert!(
+			!hysteresis(true, false, WINDOW, WINDOW),
+			"an ineligible reference always materializes"
+		);
 	}
 
 	#[test]
@@ -831,16 +859,26 @@ mod tests {
 		scene.pop_layer();
 		let mut out = Scene::new();
 		translate_into(&scene, [10.0, 20.0], &mut out);
-		let Cmd::PushClip(clip, _) = &out.cmds[0] else { panic!("{:?}", out.cmds[0]) };
+		let Cmd::PushClip(clip, _) = &out.cmds[0] else {
+			panic!("{:?}", out.cmds[0])
+		};
 		assert_eq!(*clip, Rect::new(11.0, 22.0, 3.0, 4.0));
 		let Cmd::Glyphs { range, paint: Paint::Linear(g) } = &out.cmds[1] else {
 			panic!("{:?}", out.cmds[1])
 		};
 		assert_eq!((out.glyphs[range.clone()][0].x, out.glyphs[range.clone()][0].y), (15.0, 26.0));
-		assert_eq!((g.start, g.end), ([10.0, 20.0], [20.0, 20.0]), "glyph paints are in the current space");
-		let Cmd::PushLayer(l) = &out.cmds[3] else { panic!("{:?}", out.cmds[3]) };
+		assert_eq!(
+			(g.start, g.end),
+			([10.0, 20.0], [20.0, 20.0]),
+			"glyph paints are in the current space"
+		);
+		let Cmd::PushLayer(l) = &out.cmds[3] else {
+			panic!("{:?}", out.cmds[3])
+		};
 		assert_eq!(l.transform, Mat4::from_translation(Vec3::new(13.0, 20.0, 0.0)));
-		let Cmd::Fill { rect, .. } = &out.cmds[4] else { panic!("{:?}", out.cmds[4]) };
+		let Cmd::Fill { rect, .. } = &out.cmds[4] else {
+			panic!("{:?}", out.cmds[4])
+		};
 		assert_eq!(*rect, Rect::new(1.0, 1.0, 2.0, 2.0), "a layer's content stays in its space");
 		assert_eq!(scene.cmds.len(), out.cmds.len());
 	}
@@ -854,21 +892,34 @@ mod tests {
 		let id = FragmentId::next();
 		let scene_of = |version: u64| {
 			let mut scene = Scene::new();
-			scene.fill(Rect::new(0.0, 0.0, 64.0, 64.0), Radii::ZERO, &Paint::Solid(Rgba::new(0.3, 0.3, 0.3, 1.0)));
+			scene.fill(
+				Rect::new(0.0, 0.0, 64.0, 64.0),
+				Radii::ZERO,
+				&Paint::Solid(Rgba::new(0.3, 0.3, 0.3, 1.0)),
+			);
 			scene.fragment(Rect::new(10.0, 12.0, 40.0, 30.0), &pane(id, version));
 			scene
 		};
 		let mut renderer = Renderer::new(&gpu);
 		let mut canvases = Vec::new();
 		for version in 1..=2 * u64::from(WINDOW) {
-			renderer.render_offscreen(&gpu, &scene_of(version), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+			renderer.render_offscreen(
+				&gpu,
+				&scene_of(version),
+				&mut NoGlyphs,
+				64,
+				64,
+				1.0,
+				Rgba::BLACK,
+			);
 			canvases.push(renderer.frame_timings().canvases);
 		}
 		assert_eq!(canvases[0], 1, "a new fragment draws through its canvas");
 		assert_eq!(*canvases.last().unwrap(), 0, "a pane changing every frame plans inline");
 		let last = scene_of(2 * u64::from(WINDOW) + 1);
 		let a = renderer.render_to_image(&gpu, &last, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
-		let b = Renderer::new(&gpu).render_to_image(&gpu, &last, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+		let b =
+			Renderer::new(&gpu).render_to_image(&gpu, &last, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
 		for (i, (p, q)) in a.pixels.iter().zip(&b.pixels).enumerate() {
 			let off = p.0.iter().zip(q.0).map(|(x, y)| x.abs_diff(y)).max();
 			assert!(off <= Some(1), "pixel {} {}: {p:?} vs {q:?}", i % 64, i / 64);

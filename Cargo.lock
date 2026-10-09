@@ -8018,6 +8018,7 @@ dependencies = [
 name = "stencil-tern-console"
 version = "0.1.0"
 dependencies = [
+ "embed-resource",
  "windows-sys 0.61.2",
 ]
 

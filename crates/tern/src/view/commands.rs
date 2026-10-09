@@ -1347,7 +1347,7 @@ impl Command {
 			// Builds with the pet, on hosts that open its window.
 			Self::Clawdi => cfg!(clawdi),
 			// Only hosts with a devtools window.
-			Self::Devtools => cfg!(any(target_os = "macos", target_os = "linux")),
+			Self::Devtools => cfg!(any(target_os = "macos", target_os = "linux", windows)),
 			// Carly runs omp: desktop windows only.
 			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks | Self::NewCarlyBlock => {
 				cfg!(not(any(target_arch = "wasm32", target_os = "ios")))

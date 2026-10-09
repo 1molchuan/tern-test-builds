@@ -13,6 +13,8 @@
 //! to the checkout. Shipping builds require this override only for built-in
 //! fixtures; explicit file paths and ordinary commands work without it.
 
+#[cfg(windows)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
 	fmt,
 	io::IsTerminal as _,
@@ -715,8 +717,9 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		(
 			"tern [DIR]",
 			"open a window with a tab in DIR, beside the sessions the daemon keeps (also --dir DIR, \
-			 which only a fresh session starts in; default: the current directory from a shell or, \
-			 on Linux, a file manager, else home)",
+			 which only a fresh session starts in; default: the current directory when typed in a \
+			 shell, on Windows also Explorer's address bar or Run, or the folder a Linux file \
+			 manager starts it in; else no tab, a fresh session at home)",
 		),
 		("tern FILE[:LINE[:COL]]", "open a window in FILE's directory, FILE in a tab"),
 		(
@@ -888,9 +891,9 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 			},
 		}
 	}
-	// A directory argument asks for a tab there, unlike `--dir` (where a
-	// shell's `tern open` or Windows' console launcher starts a fresh
-	// session) and `tern FILE`, whose file opens in a tab of its own.
+	// A directory argument asks for a tab there, unlike `--dir` (where
+	// `tern open` starts a fresh session) and `tern FILE`, whose file opens
+	// in a tab of its own.
 	let (dir, asked) = match (target, dir) {
 		(Some(target), _) => (target, file.is_none()),
 		(None, Some(dir)) => (dir, false),
@@ -1024,24 +1027,50 @@ fn exec_argv(args: Vec<String>) -> Vec<String> {
 /// Where a window opened without a directory starts, and whether the
 /// launch asked for it ([`Session::launch_in`]).
 ///
-/// A shell's current directory (its standard input a terminal; on Windows
-/// `tern.com` hands the console's down as `--dir`) and a headless run's
-/// start a fresh session. On Linux a file manager's "Open Terminal Here"
-/// (Dolphin, Nemo, Thunar, `xdg-terminal-exec`) starts Tern in the folder
-/// without a terminal: any directory but `/` and home ([`file_manager_dir`])
-/// asks for a tab there. Else home: the Dock, Finder, the Start menu and
-/// desktop launchers start apps in `/`, home, `System32` or the app's own
-/// folder.
+/// A typed `tern` ([`typed`]) asks for a tab in the current directory, as
+/// `tern .` does; a headless run starts a fresh session there. On Linux a
+/// file manager's "Open Terminal Here" (Dolphin, Nemo, Thunar,
+/// `xdg-terminal-exec`) starts Tern in the folder without a terminal: any
+/// directory but `/` and home ([`file_manager_dir`]) asks for a tab there.
+/// Else home: the Dock, Finder, the Start menu and desktop launchers start
+/// apps in `/`, home, `System32` or the app's own folder.
 fn launch_dir(headless: bool) -> (PathBuf, bool) {
 	let cwd = std::env::current_dir().ok();
 	let home = crate::session::home_dir();
-	if headless || std::io::stdin().is_terminal() {
+	if headless {
 		return (cwd.unwrap_or(home), false);
 	}
-	match cwd.filter(|cwd| cfg!(target_os = "linux") && file_manager_dir(cwd, &home)) {
+	let asked =
+		|cwd: &PathBuf| typed() || (cfg!(target_os = "linux") && file_manager_dir(cwd, &home));
+	match cwd.filter(asked) {
 		Some(cwd) => (cwd, true),
 		None => (home, false),
 	}
+}
+
+/// Set by [`mark_typed`].
+#[cfg(windows)]
+static TYPED: AtomicBool = AtomicBool::new(false);
+
+/// Marks this window launch as a typed `tern` ([`typed`]).
+///
+/// On Windows `main` calls it for a launch `tern.com` started: a
+/// GUI-subsystem program has no terminal for standard input, whether
+/// started from a console, Explorer's address bar or Run.
+#[cfg(windows)]
+pub fn mark_typed() {
+	TYPED.store(true, Ordering::Relaxed);
+}
+
+/// Whether a person typed the `tern` launching this window, in a shell (its
+/// standard input a terminal) or, on Windows, anywhere `tern.com` runs
+/// ([`mark_typed`]).
+fn typed() -> bool {
+	#[cfg(windows)]
+	if TYPED.load(Ordering::Relaxed) {
+		return true;
+	}
+	std::io::stdin().is_terminal()
 }
 
 /// Whether `cwd` (canonical, as the current directory is) is a folder a

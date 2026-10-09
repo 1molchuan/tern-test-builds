@@ -1,8 +1,10 @@
 //! `tern [DIR]`: the terminal, with a tab in `DIR` beside the sessions the
-//! daemon keeps. Without `DIR` a fresh session starts in the current
-//! directory when a shell starts Tern, else home, and on Linux the folder a
-//! file manager starts it in counts as `DIR`. `tern -e COMMAND [ARGS…]` runs
-//! `COMMAND` in that tab. On the generic runtime (`stencil_window::cli`):
+//! daemon keeps. Without `DIR` a `tern` typed in a shell (on Windows also in
+//! Explorer's address bar or Run) takes the current directory as `DIR`, and
+//! on Linux so does the folder a file manager starts it in; started any
+//! other way the window shows the kept sessions, a fresh one at home.
+//! `tern -e COMMAND [ARGS…]` runs `COMMAND` in that tab. On the generic
+//! runtime (`stencil_window::cli`):
 //!
 //! - `tern --control EP [DIR]` also serves the automation endpoint (a socket
 //!   path or a TCP port; 0 = any, printed as
@@ -48,8 +50,10 @@
 //! `crates/tern-console` that a typed `tern` runs, which waits for them);
 //! run as `tern.exe` from a console without any, they borrow that console
 //! (`stencil_platform::console::attach_parent`). A window opened through
-//! `tern.com` is handed to a fresh `tern.exe` (`hand_off`), so the
-//! console gets its prompt back and closing it leaves the window open. With
+//! `tern.com` in a console is handed to a fresh `tern.exe` (`hand_off`), so
+//! the console gets its prompt back and closing it leaves the window open;
+//! typed anywhere else, `tern.com` waits for nothing and the `tern.exe` it
+//! starts opens the window itself. With
 //! no console to print to, a panic goes to `crash.log` in
 //! `%LOCALAPPDATA%\Tern` (`stencil_tern::crashlog`), and a window launch
 //! that cannot start says why in a message box.
@@ -86,14 +90,17 @@ fn main() -> ExitCode {
 	stencil_vcs::git::program::set_login_path(stencil_login::env::shell_path);
 	#[cfg(windows)]
 	{
-		let launched = std::env::var_os(LAUNCHER_ENV).is_some();
+		let launcher = std::env::var_os(LAUNCHER_ENV);
 		// SAFETY: no other thread runs yet. The marker is for this process
 		// alone, not the daemon, windows and shells it starts.
 		unsafe { std::env::remove_var(LAUNCHER_ENV) };
 		if command.as_deref().is_some_and(is_command_line) {
 			stencil_platform::console::attach_parent();
-		} else if launched && hand_off() {
-			return ExitCode::SUCCESS;
+		} else if let Some(launcher) = launcher {
+			if launcher != DETACHED && hand_off() {
+				return ExitCode::SUCCESS;
+			}
+			stencil_tern::view::world::mark_typed();
 		}
 	}
 	// The runtime's `serve` is a headless dev session on a local control
@@ -192,30 +199,35 @@ fn trace(command: Option<&str>) {
 	}
 }
 
-/// Set by `tern.com` (`crates/tern-console`, which names it too) on the
-/// `tern.exe` it runs and waits for.
+/// Set by `tern.com` (`crates/tern-console`, which names it and its values
+/// too) on the `tern.exe` it starts for a typed `tern`: `waited` when it
+/// waits for it in a console, [`DETACHED`] when nobody does. A window
+/// launch it starts is a typed `tern`
+/// ([`stencil_tern::view::world::mark_typed`]); a waited one restarts first
+/// ([`hand_off`]).
 #[cfg(windows)]
 const LAUNCHER_ENV: &str = "TERN_CONSOLE_LAUNCHER";
+/// [`LAUNCHER_ENV`] on a `tern.exe` nobody waits for: `tern.com` typed
+/// outside a console, or the window [`hand_off`] starts.
+#[cfg(windows)]
+const DETACHED: &str = "detached";
 
-/// Restarts a window launch that came through `tern.com` as a `tern.exe` of
-/// its own and says whether it did: the launcher waits for its child and
-/// ends it with the console, which suits commands but not windows. The new
-/// process leaves the launcher's job (`SILENT_BREAKAWAY_OK`). When it can't
-/// start, this process opens the window itself. The console's directory
-/// goes along as `--dir` (a path argument still wins): without a terminal
-/// for standard input the window would take itself for a Start-menu launch
-/// and open at home.
+/// Restarts a window launch `tern.com` waits for as a `tern.exe` of its own
+/// and says whether it did: the launcher waits for its child and ends it
+/// with the console, which suits commands but not windows. The new process
+/// leaves the launcher's job (`SILENT_BREAKAWAY_OK`), starts in this one's
+/// directory and gets [`LAUNCHER_ENV`] as [`DETACHED`], so it opens the
+/// window of a typed `tern`. When it can't start, this process opens the
+/// window itself.
 #[cfg(windows)]
 fn hand_off() -> bool {
 	let Ok(exe) = std::env::current_exe() else {
 		return false;
 	};
 	let mut command = std::process::Command::new(exe);
-	if let Ok(dir) = std::env::current_dir() {
-		command.arg("--dir").arg(dir);
-	}
 	command
 		.args(std::env::args_os().skip(1))
+		.env(LAUNCHER_ENV, DETACHED)
 		.stdin(std::process::Stdio::null())
 		.stdout(std::process::Stdio::null())
 		.stderr(std::process::Stdio::null());

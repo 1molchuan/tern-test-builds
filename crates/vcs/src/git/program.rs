@@ -156,6 +156,23 @@ fn probe(path: &Path) -> Result<(), String> {
 	probe_within(path, PROBE_TIMEOUT)
 }
 
+/// Sets `command` to start without a console window: `CREATE_NO_WINDOW` on
+/// Windows, where a GUI-subsystem app (`tern.exe`) would otherwise flash one
+/// for every `git`; nothing elsewhere. What
+/// `stencil_platform::console::windowless` does, here since this crate does
+/// not depend on stencil-platform. Replaces any other creation flags.
+#[cfg_attr(not(windows), expect(clippy::missing_const_for_fn, reason = "no-op off Windows"))]
+pub(crate) fn windowless(command: &mut Command) -> &mut Command {
+	#[cfg(windows)]
+	{
+		use std::os::windows::process::CommandExt as _;
+		/// `CREATE_NO_WINDOW`.
+		const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+		command.creation_flags(CREATE_NO_WINDOW);
+	}
+	command
+}
+
 /// [`probe`] bounded by `timeout` as a whole: the run and its output, which
 /// a process the program leaves behind may hold open long after it exits.
 fn probe_within(path: &Path, timeout: Duration) -> Result<(), String> {
@@ -166,13 +183,7 @@ fn probe_within(path: &Path, timeout: Duration) -> Result<(), String> {
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());
-	#[cfg(windows)]
-	{
-		use std::os::windows::process::CommandExt as _;
-		/// `CREATE_NO_WINDOW`.
-		const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-		command.creation_flags(CREATE_NO_WINDOW);
-	}
+	windowless(&mut command);
 	let mut child = command.spawn().map_err(|e| e.to_string())?;
 	let deadline = Instant::now() + timeout;
 	let (stdout, stderr) = (Drain::spawn(child.stdout.take()), Drain::spawn(child.stderr.take()));

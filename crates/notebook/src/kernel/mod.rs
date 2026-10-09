@@ -719,13 +719,7 @@ fn command(spec: &Spec, root: &Path) -> Command {
 		use std::os::unix::process::CommandExt;
 		command.process_group(0);
 	}
-	#[cfg(windows)]
-	{
-		use std::os::windows::process::CommandExt;
-		/// `CREATE_NO_WINDOW`: no console window flashes up.
-		const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-		command.creation_flags(CREATE_NO_WINDOW);
-	}
+	crate::python::windowless(&mut command);
 	command
 }
 

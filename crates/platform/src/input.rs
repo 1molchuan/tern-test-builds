@@ -658,9 +658,10 @@ pub enum Event {
 	WindowMoved,
 	/// The user asked to close the window: the compositor's close button or
 	/// shortcut, or the Close role (Linux), the close button or `performClose:`
-	/// (macOS `windowShouldClose:`). Unconsumed, the window closes after the
-	/// event; consume it to keep the window open. The other hosts close their
-	/// windows without asking.
+	/// (macOS `windowShouldClose:`), the close button, Alt+F4, the taskbar's
+	/// Close window or the Close role (Windows `WM_CLOSE`). Unconsumed, the
+	/// window closes after the event; consume it to keep the window open. The
+	/// other hosts close their windows without asking.
 	CloseRequested,
 	/// A menu [`Action`](crate::Action) was chosen (from the window's menu
 	/// bar, a context menu, the Dock or tray menu, or by its accelerator):

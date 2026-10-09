@@ -85,22 +85,24 @@
 //!   touchpad (wheel steps; pinches as phaseless Ctrl+wheel magnify steps) plus
 //!   pen and touch contacts from `WM_POINTER*` messages (pressure, pen tilt);
 //!   touch pinch and rotate are the document's to recognize from the touches.
-//!   Its accessibility tree is exposed to Narrator and other UI Automation
-//!   clients through AccessKit's Windows adapter. Drag and drop goes through
-//!   OLE: the window is a drop target for files, text and URLs from other apps,
-//!   and `Host::start_drag` runs `DoDragDrop` with a shell data object and drag
-//!   image. Dialogs are modal, owned by the window (`IFileOpenDialog`,
-//!   `IFileSaveDialog`, task dialogs); the shell opens, reveals and recycles
-//!   files; notifications are `WinRT` toasts under an `AppUserModelID` derived
-//!   from the executable's name; the clipboard carries text, HTML (`CF_HTML`),
-//!   images (PNG and DIBs) and files (`CF_HDROP`). The taskbar button shows
-//!   progress and a drawn badge overlay (`ITaskbarList3`) and flashes for
-//!   attention; recent documents feed the Jump List; global shortcuts are hot
-//!   keys (`RegisterHotKey`); sleep, wake, lock and unlock, accent-color and
-//!   display changes come from window messages. There is no represented file or
-//!   edited dot, and files and URLs the system opens the app with arrive on the
-//!   command line (with [`single_instance`], as `Event::SecondInstance`), not
-//!   as `Event::OpenFiles`/`Event::OpenUrl`.
+//!   The close button, Alt+F4 and the taskbar's Close window arrive as
+//!   `Event::CloseRequested` first. Its accessibility tree is exposed to
+//!   Narrator and other UI Automation clients through AccessKit's Windows
+//!   adapter. Drag and drop goes through OLE: the window is a drop target for
+//!   files, text and URLs from other apps, and `Host::start_drag` runs
+//!   `DoDragDrop` with a shell data object and drag image. Dialogs are modal,
+//!   owned by the window (`IFileOpenDialog`, `IFileSaveDialog`, task dialogs);
+//!   the shell opens, reveals and recycles files; notifications are `WinRT`
+//!   toasts under an `AppUserModelID` derived from the executable's name; the
+//!   clipboard carries text, HTML (`CF_HTML`), images (PNG and DIBs) and files
+//!   (`CF_HDROP`). The taskbar button shows progress and a drawn badge overlay
+//!   (`ITaskbarList3`) and flashes for attention; recent documents feed the
+//!   Jump List; global shortcuts are hot keys (`RegisterHotKey`); sleep, wake,
+//!   lock and unlock, accent-color and display changes come from window
+//!   messages. There is no represented file or edited dot, and files and URLs
+//!   the system opens the app with arrive on the command line (with
+//!   [`single_instance`], as `Event::SecondInstance`), not as
+//!   `Event::OpenFiles`/`Event::OpenUrl`.
 //! - Linux: [`run`] connects to the Wayland compositor (`$WAYLAND_DISPLAY`) or,
 //!   without one, the X server (`$DISPLAY`; `STENCIL_DISPLAY_SERVER` picks
 //!   either), through the system libwayland or libxcb loaded at run time

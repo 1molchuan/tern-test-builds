@@ -11,6 +11,8 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use stencil_platform::console::windowless;
+
 /// Bytes kept of each stream: a version or a status line is far shorter.
 const OUTPUT_LIMIT: u64 = 1 << 20;
 
@@ -49,13 +51,7 @@ pub(crate) fn run(
 		// Its own group, so a timeout kills what it started too.
 		cmd.process_group(0);
 	}
-	#[cfg(windows)]
-	{
-		use std::os::windows::process::CommandExt;
-		/// `CREATE_NO_WINDOW`: no console flashes up for a console program.
-		const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-		cmd.creation_flags(CREATE_NO_WINDOW);
-	}
+	windowless(&mut cmd);
 	let mut child = match cmd.spawn() {
 		Ok(child) => child,
 		Err(error) => {

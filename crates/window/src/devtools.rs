@@ -16,12 +16,10 @@
 //! inspected window: the agent first undoes what it changed in the
 //! document, then the devtools window closes itself.
 //!
-//! The devtools open on macOS and Linux. The iOS host cannot open a second
-//! window (`Host::open_window`), and the Windows host closes windows without
-//! [`Event::CloseRequested`], which the devtools window needs to detach the
-//! agent when the user closes it; so there they do not open (the shortcut
-//! logs why, `devtools` fails with it). Headless sessions have them
-//! everywhere.
+//! The devtools open on macOS, Linux and Windows. The iOS host cannot open
+//! a second window (`Host::open_window`), so there they do not open (the
+//! shortcut logs why, `devtools` fails with it). Headless sessions have
+//! them everywhere.
 
 use serde_json::Value as Json;
 use stencil_devtools::{Clock, Devtools, Effect, FrameStats, Inspector, Media, Target};
@@ -172,7 +170,7 @@ pub(crate) struct Attached {
 	/// The agent.
 	inspector: Inspector,
 	/// The devtools window.
-	#[cfg(any(target_os = "macos", target_os = "linux"))]
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	window:    stencil_platform::Window,
 }
 
@@ -218,7 +216,7 @@ impl<D: Doc> DocWindow<D> {
 	/// The host has no devtools window (see the [module docs](self)), or the
 	/// agent is busy.
 	#[cfg_attr(
-		not(any(target_os = "macos", target_os = "linux")),
+		not(any(target_os = "macos", target_os = "linux", windows)),
 		expect(
 			clippy::unused_self,
 			clippy::needless_pass_by_ref_mut,
@@ -226,7 +224,7 @@ impl<D: Doc> DocWindow<D> {
 		)
 	)]
 	pub(crate) fn open_devtools(&mut self, host: &mut Host) -> Result<(), String> {
-		#[cfg(any(target_os = "macos", target_os = "linux"))]
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 		match &self.devtools {
 			State::Open(attached) => {
 				attached.window.show(true);
@@ -244,7 +242,7 @@ impl<D: Doc> DocWindow<D> {
 				Ok(())
 			},
 		}
-		#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 		{
 			let _ = host;
 			Err("devtools: this host has no devtools window".to_owned())

@@ -8,9 +8,20 @@
 //! so `tern ls` prints where it was typed and `tern open --wait` blocks.
 //! `tern.exe` runs in a job that ends it when the launcher ends (Ctrl+C, the
 //! console closing); what it starts itself (the session daemon, windows)
-//! leaves the job and keeps running. It also gets `TERN_CONSOLE_LAUNCHER`
-//! (named again in `crates/tern/src/main.rs`), on which a window launch
-//! (`tern`, `tern DIR`) restarts itself outside the job and returns at once.
+//! leaves the job and keeps running.
+//!
+//! A `tern` typed outside a console (Explorer's address bar, Run) gets no
+//! console to wait in (`alone`): Windows 11 24H2 and later start the
+//! launcher without one (its manifest's `detached` console allocation
+//! policy, `build.rs`), older Windows open one for it alone, which it lets
+//! go of at once so the window closes. It then starts `tern.exe` and
+//! returns without waiting.
+//!
+//! `tern.exe` learns how it was started from `TERN_CONSOLE_LAUNCHER` (named
+//! again in `crates/tern/src/main.rs`): either way a window launch (`tern`,
+//! `tern DIR`) is a typed `tern`, which opens a tab in the current
+//! directory; one the launcher waits for first restarts itself outside the
+//! job and returns at once.
 //!
 //! On other platforms `tern` is a console program already and this
 //! launcher only says so.
@@ -24,28 +35,93 @@ fn main() {
 	std::process::exit(code);
 }
 
+/// Set on the `tern.exe` the launcher starts: [`WAITED`] or [`DETACHED`].
+#[cfg(windows)]
+const LAUNCHER_ENV: &str = "TERN_CONSOLE_LAUNCHER";
+/// [`LAUNCHER_ENV`] on a `tern.exe` the launcher waits for in its console.
+#[cfg(windows)]
+const WAITED: &str = "waited";
+/// [`LAUNCHER_ENV`] on a `tern.exe` nobody waits for.
+#[cfg(windows)]
+const DETACHED: &str = "detached";
+
 #[cfg(not(windows))]
 fn main() -> std::process::ExitCode {
 	eprintln!("tern-console is Tern's Windows console launcher (tern.com); run tern itself here");
 	std::process::ExitCode::FAILURE
 }
 
-/// Runs the `tern.exe` beside this launcher with its arguments and
-/// standard handles; its exit code.
+/// Runs the `tern.exe` beside this launcher with its arguments: in a
+/// console with its standard handles, waiting for its exit code; [`alone`],
+/// without the console (closing it) and without waiting (0).
 ///
 /// # Errors
 /// Finding this launcher, starting `tern.exe` or waiting for it failed.
 #[cfg(windows)]
 fn run() -> std::io::Result<i32> {
+	use std::process::{Command, Stdio};
+
+	use windows_sys::Win32::System::Console::FreeConsole;
+
 	let exe = std::env::current_exe()?.with_file_name("tern.exe");
-	let mut child = std::process::Command::new(&exe)
-		.args(std::env::args_os().skip(1))
-		.env("TERN_CONSOLE_LAUNCHER", "1")
-		.spawn()
-		.map_err(|error| std::io::Error::new(error.kind(), format!("{}: {error}", exe.display())))?;
+	let named = |error: std::io::Error| {
+		std::io::Error::new(error.kind(), format!("{}: {error}", exe.display()))
+	};
+	let mut command = Command::new(&exe);
+	command.args(std::env::args_os().skip(1));
+	if alone() {
+		// First, so a console Windows opened for this launcher closes before
+		// `tern.exe` (a far larger image) starts.
+		// SAFETY: no arguments; fails harmlessly without a console.
+		unsafe { FreeConsole() };
+		command
+			.env(LAUNCHER_ENV, DETACHED)
+			.stdin(Stdio::null())
+			.stdout(Stdio::null())
+			.stderr(Stdio::null())
+			.spawn()
+			.map_err(named)?;
+		return Ok(0);
+	}
+	let mut child = command.env(LAUNCHER_ENV, WAITED).spawn().map_err(named)?;
 	let _job = kill_on_close(&child);
 	// `code` is always there on Windows.
 	Ok(child.wait()?.code().unwrap_or(1))
+}
+
+/// Whether nobody waits on this launcher in its console: no other process
+/// is attached to it (Explorer's address bar, Run or a shortcut started the
+/// launcher, which then has no console or one Windows opened for it alone)
+/// and every standard handle is that console's or missing. A pipe, a file
+/// or `NUL` there means a caller collects the output or waits for the exit
+/// code (a program starting `tern` with a hidden console of its own).
+#[cfg(windows)]
+fn alone() -> bool {
+	use windows_sys::Win32::{
+		Foundation::INVALID_HANDLE_VALUE,
+		System::Console::{
+			GetConsoleMode, GetConsoleProcessList, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
+			STD_OUTPUT_HANDLE,
+		},
+	};
+
+	let mut attached = [0_u32; 2];
+	// SAFETY: a buffer of `attached.len()` process ids; 0 without a console,
+	// the number attached (which may exceed the buffer) otherwise.
+	let count = unsafe { GetConsoleProcessList(attached.as_mut_ptr(), attached.len() as u32) };
+	count <= 1
+		&& [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+			.into_iter()
+			.all(|which| {
+				// SAFETY: one of the three standard handle ids.
+				let handle = unsafe { GetStdHandle(which) };
+				let mut mode = 0;
+				handle.is_null()
+					|| handle == INVALID_HANDLE_VALUE
+					// SAFETY: a handle this process holds and an out-parameter;
+					// fails for anything but a console handle.
+					|| unsafe { GetConsoleMode(handle, &raw mut mode) } != 0
+			})
 }
 
 /// A job holding `child` that ends it when the job's last handle (the one
