@@ -941,10 +941,3 @@
 		background: rgb(from var(--accent) r g b/28%);
 	}
 }
-/* reduced transparency: the scroll edge only sinks the content, unblurred (over the
-   grid's inline filter) */
-@media (prefers-reduced-transparency: reduce) {
-	.tv-blocks {
-		filter: none !important;
-	}
-}

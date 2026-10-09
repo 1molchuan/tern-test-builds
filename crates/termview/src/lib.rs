@@ -121,7 +121,9 @@
 //! deeper and deeper toward the floor ([`Docked::edge`]: the blocks' own
 //! mask and filter, so nothing paints over the background), following
 //! rows coming or going over [`RISE_MS`]. At the end nothing runs on under
-//! the dock, and it shows on nothing.
+//! the dock and the edge is dropped, so the blocks draw without a layer
+//! ([`Grid::sync_edge`]); under Reduce Transparency the blocks end at the
+//! dock's top.
 //!
 //! A shell prompt's bar ([`stencil_term::PromptBar`]) is a gap of one row's
 //! height the layout inserts above the prompt's first row (no grid row, no
@@ -702,6 +704,8 @@ pub struct Grid {
 	/// The scroll edge's `mask-image` and `filter` as last written on the
 	/// blocks ([`Grid::edge_styles`]).
 	edge:          (String, String),
+	/// Content runs on under the dock: the edge shows ([`Grid::sync_edge`]).
+	edged:         bool,
 	/// The shown kitty graphics frames on the GPU.
 	uploads:       images::Uploads,
 	/// Document time the next animated image frame is due (0: none).
@@ -834,7 +838,7 @@ impl Docked {
 	}
 
 	/// The scroll edge on the blocks running on under the dock, with the
-	/// rows floating over its floor `rows` px tall (as they ease, [`Rise`]):
+	/// rows floating over its floor `rows` px tall as they ease ([`Rise`]):
 	/// a mask (`mask-image`) sinking them into the background from the
 	/// dock's top, [`SINK_ROW`] left at the first row, none at a flush
 	/// dock's floor or [`SINK_FLOOR`] at a floating one's, fading out past
@@ -844,51 +848,61 @@ impl Docked {
 	/// starting at the floor. Both draw on the blocks themselves, so they
 	/// show on what runs on under the dock and on nothing else; empty
 	/// without an underlap.
+	///
+	/// Only the mask eases: it applies as the blocks' canvas composites
+	/// ([`Grid::edge_styles`]). The blur takes the rows' new height at once,
+	/// as a new one filters its band of the canvas again.
 	fn edge(self, rows: f32) -> (String, String) {
 		if self.fade <= 0.0 {
 			return (String::new(), String::new());
 		}
-		// Stops by how far above the blocks' end they lie.
-		let at = |up: f32| {
-			if up > 0.0 {
-				format!("calc(100% - {up}px)")
-			} else {
-				String::from("100%")
-			}
-		};
 		let floor = self.under - self.floor;
-		let row = floor + rows;
-		let top = row + self.fade;
 		let sunk = if self.docking == Docking::Floating {
 			SINK_FLOOR
 		} else {
 			0.0
 		};
-		// How far the rows have risen, from none to a full row's fade.
-		let risen = (rows / self.fade).min(1.0);
+		let (row, risen) = self.risen(rows);
 		let kept = (SINK_ROW - sunk).mul_add(risen, sunk) * 100.0;
 		let mask = format!(
 			"linear-gradient(180deg,#000 {},rgb(0 0 0/{kept}%) {},rgb(0 0 0/{}%) {},transparent)",
-			at(top),
-			at(row),
+			above(row + self.fade),
+			above(row),
 			sunk * 100.0,
-			at(floor),
+			above(floor),
 		);
+		let (row, risen) = self.risen(self.rows());
 		let mix = |idle: f32, rows: f32| (rows - idle).mul_add(risen, idle);
-		let start = mix(floor, top);
+		let start = mix(floor, row + self.fade);
 		let filter = if start > 0.0 {
 			format!(
 				"variable-blur({EDGE_BLUR}px,linear-gradient(180deg,transparent {},rgb(0 0 0/{}%) \
 				 {},#000 {}))",
-				at(start),
+				above(start),
 				BLUR_ROW * 100.0,
-				at(mix(floor - self.fade, row)),
-				at(mix(2.0f32.mul_add(-self.fade, floor), floor)),
+				above(mix(floor - self.fade, row)),
+				above(mix(2.0f32.mul_add(-self.fade, floor), floor)),
 			)
 		} else {
 			String::new()
 		};
 		(mask, filter)
+	}
+
+	/// Where the first of rows `rows` px tall over the floor starts (px
+	/// above the blocks' end) and how far they have risen, from none to a
+	/// full fade's height (0 to 1).
+	fn risen(self, rows: f32) -> (f32, f32) {
+		(self.under - self.floor + rows, (rows / self.fade).min(1.0))
+	}
+}
+
+/// A gradient stop `up` px above the end of the box it spans.
+fn above(up: f32) -> String {
+	if up > 0.0 {
+		format!("calc(100% - {up}px)")
+	} else {
+		String::from("100%")
 	}
 }
 
@@ -1335,8 +1349,9 @@ impl Grid {
 	/// or under all of a floating one ([`Docking::Floating`]), fading out
 	/// across the `fade` px above their end (a chat: messages slide behind
 	/// the rows floating over the composer), or ends them at the dock's top
-	/// edge with `None`. The viewport (tail lock, reveals) still ends above
-	/// the dock. Applies from the next [`Grid::draw`].
+	/// edge with `None`, as Reduce Transparency does too. The viewport (tail
+	/// lock, reveals) still ends above the dock. Applies from the next
+	/// [`Grid::draw`].
 	pub const fn set_underlap(&mut self, fade: Option<f32>) {
 		self.underlap = fade;
 	}
@@ -1993,6 +2008,7 @@ impl Grid {
 			}
 			self.up = up;
 		}
+		self.sync_edge(ui);
 		self.sync_bar(ui, term.screen(), docked);
 		let rows = i64::from(term.screen().rows());
 		let shown = self.hit.and_then(|(r, c, n)| {
@@ -2245,10 +2261,14 @@ impl Grid {
 	/// How the blocks lie under a dock `dock` px tall: under all of a
 	/// floating one, else down to its floor's top ([`Grid::set_floor`]), else
 	/// the underlap's own band under its top edge, fading out across that
-	/// band above their end; none without an underlap or a dock.
+	/// band above their end; none without an underlap or a dock, or under
+	/// Reduce Transparency, which ends them at the dock's top.
 	fn docked_for<A: 'static>(&self, ui: &Ui<A>, dock: f32) -> Docked {
 		let docking = self.docking;
-		let Some(fade) = self.underlap.filter(|_| dock > 0.0) else {
+		let Some(fade) = self
+			.underlap
+			.filter(|_| dock > 0.0 && !ui.reduced_transparency)
+		else {
 			return Docked { h: dock, under: 0.0, fade: 0.0, floor: 0.0, docking };
 		};
 		let floor = self
@@ -2285,16 +2305,44 @@ impl Grid {
 	}
 
 	/// Draws the scroll edge on the blocks for dock `docked`, its rows as
-	/// risen by now ([`Docked::edge`]).
+	/// risen by now ([`Docked::edge`]), while content runs on under the dock
+	/// ([`Grid::sync_edge`]); clears it otherwise.
 	fn edge_styles<A: 'static>(&mut self, ui: &mut Ui<A>, docked: Docked) {
-		let edge = docked.edge(self.rise.at(ui.now));
+		let edge = if self.edged {
+			docked.edge(self.rise.at(ui.now))
+		} else {
+			<(String, String)>::default()
+		};
 		if edge == self.edge {
 			return;
 		}
 		ui.style(self.blocks_el)
 			.text(P::MaskImage, &edge.0)
 			.text(P::Filter, &edge.1);
+		// Recorded as a fragment the blocks draw into a canvas of their own,
+		// which the edge's mask and blur apply to as it composites: a change
+		// redraws its tile there instead of the whole edge layer.
+		let fragment = !edge.0.is_empty() || !edge.1.is_empty();
+		ui.set_fragment(self.blocks_el, fragment);
 		self.edge = edge;
+	}
+
+	/// Shows the scroll edge while content runs on under the dock (the view
+	/// short of its end) and drops it at the end, where the content ends at
+	/// the dock's top: the effect would change nothing there, and without a
+	/// mask and filter the blocks draw without an offscreen layer, so a
+	/// view following streamed output redraws only what changed. The edge
+	/// leaves the content above the dock as it is, so it comes and goes
+	/// unseen.
+	fn sync_edge<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		let edged = self.layout.max_scroll(self.view_h) - self.scroll >= 0.5;
+		if edged == self.edged {
+			return;
+		}
+		self.edged = edged;
+		if let Some(docked) = self.docked {
+			self.edge_styles(ui, docked);
+		}
 	}
 
 	/// One frame of the scroll edge following rows coming or going; true
