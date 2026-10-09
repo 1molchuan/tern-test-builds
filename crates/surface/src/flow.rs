@@ -4,10 +4,10 @@
 //! A column holding many children, or children tall enough together, mounts
 //! only those near the viewport between two spacers. Its children's extents
 //! are an [`Extents`] by child id: laid out whenever a child is mounted
-//! ([`measure`], every fit pass), else estimated from its content rows, and
-//! kept while the column itself is unmounted ([`Retained::Flow`]), so the
-//! column is as tall, and its children where they were, however often a
-//! window mounted it.
+//! ([`measure`], every fit pass), else estimated from its content rows
+//! ([`Wraps`]), and kept while the column itself is unmounted
+//! ([`Retained::Flow`]), so the column is as tall, and its children where
+//! they were, however often a window mounted it.
 
 use std::{ops::Range, sync::Arc};
 
@@ -17,7 +17,7 @@ use stencil_ui::{Extents, HasUi, InlineStyle, NodeId, Tag, Ui, css::Property};
 
 use crate::{
 	props::Props,
-	view::{self, Cx, FitWhen, Mounted, Retained, State, Viewport},
+	view::{self, Cx, FitWhen, Mounted, Retained, State, Viewport, Wraps},
 };
 
 /// A column's window: its children's extents and the rows it has shown.
@@ -25,6 +25,8 @@ use crate::{
 struct Flow {
 	/// Each child's extent by id (see the module docs).
 	extents:     Extents<Arc<str>>,
+	/// The children's content as their estimates count it.
+	wraps:       Wraps,
 	/// The column's `version` and `subtree` the extents were taken at.
 	taken:       Option<(u64, u64)>,
 	pads:        Option<[NodeId; 2]>,
@@ -82,20 +84,22 @@ fn take<A: HasUi>(cx: &Cx<'_, A>, flow: &mut Flow, node: &Node, width: f32) {
 	let doc = cx.doc();
 	let line = cx.st.line;
 	let cols = cx.cols(width);
-	let estimate = |id: &str| {
+	let wraps = &mut flow.wraps;
+	let mut estimate = |id: &Arc<str>| {
 		doc.get(id).map_or(0.0, |child| {
 			if Props(child.props()).flag("hidden") {
 				0.0
 			} else {
 				cx.st
 					.laid_out(&*cx.ui, id)
-					.unwrap_or_else(|| view::content_rows(doc, child, cols).max(1.0) * line)
+					.unwrap_or_else(|| wraps.rows(doc, id, cols).max(1.0) * line)
 			}
 		})
 	};
 	let rewrapped = flow.extents.constrain(width, line);
 	let stamps = (node.version(), node.subtree());
-	if flow.taken != Some(stamps) {
+	let retaken = flow.taken != Some(stamps);
+	if retaken {
 		flow.taken = Some(stamps);
 		flow.extents.sync(
 			node
@@ -111,6 +115,10 @@ fn take<A: HasUi>(cx: &Cx<'_, A>, flow: &mut Flow, node: &Node, width: f32) {
 				flow.extents.set_estimate_at(index, estimate(id));
 			}
 		}
+	}
+	if retaken {
+		let extents = &flow.extents;
+		flow.wraps.retain(|id| extents.index(id).is_some());
 	}
 }
 

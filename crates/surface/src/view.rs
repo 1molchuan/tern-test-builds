@@ -976,6 +976,8 @@ struct Window {
 	/// the block is drawn ([`measure_main`]), else estimated from its
 	/// content rows.
 	extents:     Extents<Arc<str>>,
+	/// The blocks' content as their estimates count it.
+	wraps:       Wraps,
 	/// The extents as the host's ruler ([`View::ruler`]), from `main`'s
 	/// content top.
 	ruler:       Ruler,
@@ -1015,6 +1017,7 @@ impl Window {
 			version:     u64::MAX,
 			subtree:     0,
 			extents:     Extents::default(),
+			wraps:       Wraps::default(),
 			ruler:       Ruler { top: 0.0, children: Vec::new() },
 			published:   (u64::MAX, 0, 0),
 			sigs:        Vec::new(),
@@ -1430,7 +1433,7 @@ impl<'a, A: HasUi> Cx<'a, A> {
 	}
 
 	/// The text columns `width` px holds at the terminal's cell width, for
-	/// wrapped-height estimates ([`content_rows`], [`text_rows`]): at least
+	/// wrapped-height estimates ([`Wraps`], [`text_rows`]): at least
 	/// [`ESTIMATE_COLS`]; the viewport's width stands in before layout, and
 	/// without a cell nothing wraps.
 	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a column count")]
@@ -3152,8 +3155,8 @@ fn decor_sig(doc: &Document, block: &Node) -> u64 {
 /// returns whether it virtualizes: it holds more than [`VIRTUAL_MIN`]
 /// blocks or they add up to more than [`VIRTUAL_LINES`] lines. A block
 /// keeps its laid-out extent by id whatever moves around it; one not laid
-/// out yet stands in by its content rows ([`content_rows`]), counted again
-/// when its content changes or a `rebuild` (a reflow) rewraps it. Takes
+/// out yet stands in by its content rows ([`Wraps`]), counted again when
+/// its content changes or a `rebuild` (a reflow) rewraps it. Takes
 /// every block again after a change to `main`'s child list, else only
 /// those stamped since the last call; sets `decor` when a block's
 /// [`decor_sig`] changed (or all were taken).
@@ -3163,14 +3166,15 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mu
 	let ids = node.children();
 	let st = &mut *cx.st;
 	let (line, gap) = (st.line, st.spacing.0);
-	let estimate = |id: &str| {
-		doc.get(id)
-			.map_or(0.0, |block| content_rows(doc, block, cols))
+	let stamp = |id: &str| doc.get(id).map_or(0, Node::subtree);
+	let window = &mut st.window;
+	let wraps = &mut window.wraps;
+	let mut estimate = |id: &Arc<str>| {
+		wraps
+			.rows(doc, id, cols)
 			.max(ESTIMATE_LINES)
 			.mul_add(line, gap)
 	};
-	let stamp = |id: &str| doc.get(id).map_or(0, Node::subtree);
-	let window = &mut st.window;
 	// A new child list (or a redraw of everything) takes every mark again.
 	let fresh = st.force || window.version != node.version() || window.extents.len() != ids.len();
 	if fresh {
@@ -3213,6 +3217,10 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mu
 			}
 		}
 	}
+	if fresh {
+		let extents = &window.extents;
+		window.wraps.retain(|id| extents.index(id).is_some());
+	}
 	window.subtree = node.subtree();
 	let total = window.total();
 	// The sight reads the ruler as the extents now stand.
@@ -3220,15 +3228,90 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mu
 	cx.env.viewport == Viewport::Hidden || ids.len() > VIRTUAL_MIN || total > line * VIRTUAL_LINES
 }
 
-/// The rows `block`'s content takes wrapped at `cols` columns, roughly: the
-/// text, terminal lines and diff lines of its subtree.
-#[expect(clippy::cast_precision_loss, reason = "a row count")]
-pub(crate) fn content_rows(doc: &Document, block: &Node, cols: usize) -> f32 {
-	let mut rows = Wrapped { cols, rows: 0, col: 0 };
+/// Blocks' content as their wrapped-height estimates count it, by block id:
+/// a reflow estimates the blocks never laid out at its new width from
+/// these, reading a block's content again only once its `subtree` stamp
+/// moved.
+#[derive(Default)]
+pub(crate) struct Wraps(FxHashMap<Arc<str>, Wrap>);
+
+impl Wraps {
+	/// The rows block `id`'s content takes wrapped at `cols` columns,
+	/// roughly: the text, terminal lines and diff lines of its subtree. 0
+	/// for a block not in `doc`.
+	pub(crate) fn rows(&mut self, doc: &Document, id: &Arc<str>, cols: usize) -> f32 {
+		let Some(block) = doc.get(id) else {
+			return 0.0;
+		};
+		if let Some(wrap) = self.0.get_mut(&**id) {
+			if wrap.stamp != block.subtree() {
+				*wrap = Wrap::of(doc, block);
+			}
+			return wrap.rows(cols);
+		}
+		let wrap = Wrap::of(doc, block);
+		let rows = wrap.rows(cols);
+		self.0.insert(Arc::clone(id), wrap);
+		rows
+	}
+
+	/// Forgets the blocks `keep` turns down.
+	pub(crate) fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
+		self.0.retain(|id, _| keep(id));
+	}
+}
+
+/// One block's content counted for [`Wraps`]: the lines that wrap kept by
+/// width, the rest as rows.
+struct Wrap {
+	/// The block's `subtree` stamp when counted.
+	stamp: u64,
+	/// Rows at any width an estimate wraps at (at least [`ESTIMATE_COLS`]):
+	/// the lines no wider, terminal lines and diff hunk heads.
+	fixed: usize,
+	/// The cells of each line wider than [`ESTIMATE_COLS`].
+	wide:  Vec<u32>,
+}
+
+impl Wrap {
+	/// Counts `block`'s subtree ([`content_lines`]).
+	fn of(doc: &Document, block: &Node) -> Self {
+		let mut fixed = 0;
+		let mut wide = Vec::new();
+		content_lines(doc, block, |cells, filled| {
+			if cells > ESTIMATE_COLS {
+				wide.push(u32::try_from(cells).unwrap_or(u32::MAX));
+			} else if cells > 0 || filled {
+				fixed += 1;
+			}
+		});
+		Self { stamp: block.subtree(), fixed, wide }
+	}
+
+	/// The rows it takes wrapped at `cols` columns.
+	#[expect(clippy::cast_precision_loss, reason = "a row count")]
+	fn rows(&self, cols: usize) -> f32 {
+		debug_assert!(cols >= ESTIMATE_COLS, "estimates wrap at {ESTIMATE_COLS} columns or more");
+		let wrapped: usize = self
+			.wide
+			.iter()
+			.map(|&cells| (cells as usize).div_ceil(cols))
+			.sum();
+		(self.fixed + wrapped) as f32
+	}
+}
+
+/// Walks the lines of `block`'s subtree as wrapped-height estimates count
+/// them: its texts split at newlines, terminal lines (a row each) and diff
+/// lines. `line` takes each line's cells (a wide character, CJK or emoji,
+/// takes two) and whether it takes a row even when empty: every line but a
+/// text's last.
+fn content_lines(doc: &Document, block: &Node, line: impl FnMut(usize, bool)) {
+	let mut lines = Lines { col: 0, line };
 	let mut stack = vec![block];
 	while let Some(node) = stack.pop() {
 		match node.prop("text") {
-			Some(Value::String(s)) => rows.text(s),
+			Some(Value::String(s)) => lines.text(s),
 			Some(Value::Array(spans)) => {
 				for span in spans {
 					let text = match span {
@@ -3236,74 +3319,80 @@ pub(crate) fn content_rows(doc: &Document, block: &Node, cols: usize) -> f32 {
 						Value::Object(o) => o.get("t").and_then(Value::as_str).unwrap_or_default(),
 						_ => "",
 					};
-					rows.push(text);
+					lines.push(text);
 				}
-				rows.end();
+				lines.end();
 			},
 			_ => {},
 		}
-		if let Some(Value::Array(lines)) = node.prop("lines") {
-			rows.rows += lines.len();
+		if let Some(Value::Array(rows)) = node.prop("lines") {
+			for _ in rows {
+				(lines.line)(0, true);
+			}
 		}
 		if let Some(Value::Array(hunks)) = node.prop("hunks") {
 			// A diff's lines wrap: one row each at least.
 			for hunk in hunks {
-				rows.rows += 1;
-				for line in hunk
+				(lines.line)(0, true);
+				for diff_line in hunk
 					.get("lines")
 					.and_then(Value::as_array)
 					.into_iter()
 					.flatten()
 				{
-					let cells = line.as_str().map_or(0, stencil_textbuf::segment::width);
-					rows.rows += cells.div_ceil(cols).max(1);
+					let cells = diff_line
+						.as_str()
+						.map_or(0, stencil_textbuf::segment::width);
+					(lines.line)(cells, true);
 				}
 			}
 		}
 		stack.extend(doc.children(node));
 	}
-	rows.rows as f32
 }
 
 /// The rows text `s` takes wrapped at `cols` columns, every line at least
 /// one (a blank line stands in for the margin between Markdown blocks).
 #[expect(clippy::cast_precision_loss, reason = "a row count")]
 pub(crate) fn text_rows(s: &str, cols: usize) -> f32 {
-	let mut rows = Wrapped { cols, rows: 0, col: 0 };
-	rows.text(s);
-	rows.rows as f32
+	let mut rows = 0;
+	let line = |cells: usize, filled: bool| {
+		let wrapped = cells.div_ceil(cols);
+		rows += if filled { wrapped.max(1) } else { wrapped };
+	};
+	Lines { col: 0, line }.text(s);
+	rows as f32
 }
 
-/// Counts the rows of text wrapped at `cols` cells (a wide character, CJK or
-/// emoji, takes two).
-struct Wrapped {
-	/// The wrap width.
-	cols: usize,
-	/// Rows ended so far.
-	rows: usize,
-	/// Cells on the open row.
+/// Splits texts into lines for `line` ([`content_lines`]), the open line
+/// carried across the runs of one text.
+struct Lines<F> {
+	/// Cells on the open line.
 	col:  usize,
+	/// Takes each line ended: its cells and whether it takes a row even
+	/// when empty.
+	line: F,
 }
 
-impl Wrapped {
-	/// Adds `s` to the open row, ending a row at each newline.
+impl<F: FnMut(usize, bool)> Lines<F> {
+	/// Adds `s` to the open line, ending a line at each newline.
 	fn push(&mut self, s: &str) {
-		for (i, line) in s.split('\n').enumerate() {
+		for (i, piece) in s.split('\n').enumerate() {
 			if i > 0 {
-				self.rows += self.col.div_ceil(self.cols).max(1);
+				(self.line)(self.col, true);
 				self.col = 0;
 			}
-			self.col += stencil_textbuf::segment::width(line);
+			self.col += stencil_textbuf::segment::width(piece);
 		}
 	}
 
-	/// Ends the open row, if it holds anything.
-	const fn end(&mut self) {
-		self.rows += self.col.div_ceil(self.cols);
+	/// Ends the open line, which takes no row when empty.
+	fn end(&mut self) {
+		(self.line)(self.col, false);
 		self.col = 0;
 	}
 
-	/// Counts the rows of one text.
+	/// The lines of one text.
 	fn text(&mut self, s: &str) {
 		self.push(s);
 		self.end();
