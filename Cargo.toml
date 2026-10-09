@@ -914,10 +914,14 @@ strip = "none"
 # only past a sub-pixel overshoot. Drop once upstream ships them.
 # tracing-core 0.1.36 removes automatic source metadata only under
 # stencil_shipping; normal builds keep upstream diagnostics. See its CHANGELOG.
-# wgpu-hal 30.0.1 with a `// stencil patch:` that takes the newest MSL version
-# the Metal device's compiler accepts instead of the OS's newest: OpenCore
+# wgpu-hal 30.0.1 with `// stencil patch:` changes. Metal takes the newest MSL
+# version the device's compiler accepts instead of the OS's newest: OpenCore
 # Legacy Patcher Macs run older GPU drivers that reject it and failed device
-# creation. Upstream (trunk) still picks it by OS version alone. The change is
+# creation; upstream (trunk) still picks it by OS version alone. DX12 exposes
+# Resource Binding Tier 1 adapters without shader model 6 (Parallels' virtual
+# GPU, Direct3D 11 class GPUs), which upstream drops so they rendered on WARP,
+# through a sampler table per pipeline layout instead of the bindless sampler
+# heap and FXC; drop that once upstream supports Tier 1 again. The changes are
 # also kept as vendor/wgpu-hal.patch, to reapply on an upgrade.
 [patch.crates-io]
 merman-render = { path = "vendor/merman-render" }

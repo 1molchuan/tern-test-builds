@@ -52,6 +52,17 @@ Without this transform we would need separate set of sampler descriptors for eac
 in a bind group. This results in a lot of duplication and makes it easy to hit the 2048 limit. With the transform
 the limit is merely 2048 unique samplers in existence, which is much more reasonable.
 
+stencil patch: Resource Binding Tier 1 hardware (D3D12 on Direct3D 11 class GPUs and
+virtual adapters such as Parallels') sees at most 16 samplers per stage, so the
+heap above can't be bound there. On those adapters a pipeline layout has one sampler
+table instead, of every group's samplers in consecutive `s` registers of space 0
+(group by group, as wgpu 24 numbered them). Before a draw, the samplers of the bound
+groups are copied into a small shader-visible heap of their own, cached by sequence
+(`sampler::SamplerTableHeap`), which the pass binds with the table at its start:
+Parallels' driver reads sampler tables from the start of the bound heap whatever their
+handle says. naga still writes the heap form, which `sampler::bind_sampler_registers`
+turns into plain `register(sN)` declarations.
+
 ## Resource binding
 
 See [`crate::Device::create_pipeline_layout`] documentation for the structure
@@ -680,6 +691,10 @@ struct PrivateCapabilities {
     shader_model: naga::back::hlsl::ShaderModel,
     max_sampler_descriptor_heap_size: u32,
     unrestricted_buffer_texture_copy_pitch_supported: bool,
+    /// stencil patch: samplers live in the global heap and shaders index it
+    /// (Resource Binding Tier 2 and up). Otherwise pipeline layouts have a
+    /// sampler table (see the module docs).
+    bindless_samplers: bool,
 }
 
 impl PrivateCapabilities {
@@ -861,12 +876,15 @@ unsafe impl Sync for Queue {}
 struct Temp {
     marker: Vec<u16>,
     barriers: Vec<Direct3D12::D3D12_RESOURCE_BARRIER>,
+    /// stencil patch: the samplers of a draw's sampler table.
+    samplers: Vec<sampler::SamplerIndex>,
 }
 
 impl Temp {
     fn clear(&mut self) {
         self.marker.clear();
         self.barriers.clear();
+        self.samplers.clear();
     }
 }
 
@@ -944,6 +962,13 @@ struct PassState {
     vertex_buffers: [Direct3D12::D3D12_VERTEX_BUFFER_VIEW; crate::MAX_VERTEX_BUFFERS],
     dirty_vertex_buffers: usize,
     kind: PassKind,
+    /// stencil patch: the samplers of each bound group (no bindless samplers).
+    sampler_groups: [Option<Arc<[sampler::SamplerIndex]>>; crate::MAX_BIND_GROUPS],
+    /// stencil patch: the sampler table must be looked up again before the
+    /// next draw or dispatch.
+    dirty_sampler_table: bool,
+    /// stencil patch: the sampler table heap the pass has bound, if any.
+    sampler_heap: Option<Direct3D12::ID3D12DescriptorHeap>,
 }
 
 // `root_elements` size must match `dirty_root_elements` bit size
@@ -960,6 +985,7 @@ impl PassState {
                 special_constants: None,
                 immediates_info: None,
                 sampler_heap_root_index: None,
+                sampler_table: None, // stencil patch
             },
             root_elements: [RootElement::Empty; MAX_ROOT_ELEMENTS],
             immediates: [0; MAX_IMMEDIATES],
@@ -968,6 +994,10 @@ impl PassState {
             vertex_buffers: [Default::default(); crate::MAX_VERTEX_BUFFERS],
             dirty_vertex_buffers: 0,
             kind: PassKind::Transfer,
+            // stencil patch
+            sampler_groups: [const { None }; crate::MAX_BIND_GROUPS],
+            dirty_sampler_table: false,
+            sampler_heap: None,
         }
     }
 
@@ -989,6 +1019,9 @@ pub struct CommandEncoder {
     temp_rtv_handles: Vec<descriptor::Handle>,
 
     intermediate_copy_bufs: Vec<Buffer>,
+    /// stencil patch: the sampler table heaps recorded commands use, kept
+    /// until they ran (`reset_all`).
+    sampler_table_heaps: Vec<Direct3D12::ID3D12DescriptorHeap>,
 
     null_rtv_handle: descriptor::Handle,
     list: Option<Direct3D12::ID3D12GraphicsCommandList>,
@@ -1248,6 +1281,9 @@ struct SamplerIndexBuffer {
 pub struct BindGroup {
     handle_views: Option<descriptor::DualHandle>,
     sampler_index_buffer: Option<SamplerIndexBuffer>,
+    /// stencil patch: the group's samplers in binding order, without bindless
+    /// samplers.
+    samplers: Option<Arc<[sampler::SamplerIndex]>>,
     dynamic_buffers: Vec<DynamicBuffer>,
 }
 
@@ -1290,6 +1326,18 @@ struct PipelineLayoutShared {
     special_constants: Option<PipelineLayoutSpecialConstants>,
     immediates_info: Option<ImmediatesInfo>,
     sampler_heap_root_index: Option<RootIndex>,
+    /// stencil patch: the sampler table, without bindless samplers.
+    sampler_table: Option<SamplerTableLayout>,
+}
+
+/// stencil patch: where a pipeline layout without bindless samplers has its
+/// sampler table and which bind groups fill it.
+#[derive(Debug, Clone, Copy)]
+struct SamplerTableLayout {
+    root_index: RootIndex,
+    /// A bit per bind group with samplers; the table holds their samplers in
+    /// group order.
+    groups: u8,
 }
 
 unsafe impl Send for PipelineLayoutShared {}

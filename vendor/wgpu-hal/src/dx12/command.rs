@@ -97,12 +97,64 @@ impl super::CommandEncoder {
         }
         self.pass.dirty_root_elements = 0;
         self.pass.dirty_vertex_buffers = 0;
-        unsafe {
-            list.SetDescriptorHeaps(&[
-                Some(self.shared.heap_views.raw.clone()),
-                Some(self.shared.sampler_heap.heap().clone()),
-            ])
+        // stencil patch: without bindless samplers, draws bind their sampler
+        // table's heap (`prepare_sampler_table`).
+        match self.shared.sampler_heap.heap() {
+            Some(sampler_heap) => unsafe {
+                list.SetDescriptorHeaps(&[
+                    Some(self.shared.heap_views.raw.clone()),
+                    Some(sampler_heap.clone()),
+                ])
+            },
+            None => unsafe { list.SetDescriptorHeaps(&[Some(self.shared.heap_views.raw.clone())]) },
+        }
+    }
+
+    /// stencil patch: points the pipeline layout's sampler table (no bindless
+    /// samplers) at the samplers of the bound groups, binding the heap that
+    /// holds them first. A heap switch re-sets every root parameter.
+    fn prepare_sampler_table(&mut self) {
+        let Some(table) = self.pass.layout.sampler_table else {
+            return;
         };
+        if !self.pass.dirty_sampler_table {
+            return;
+        }
+        self.pass.dirty_sampler_table = false;
+        let samplers = &mut self.temp.samplers;
+        samplers.clear();
+        for (index, group) in self.pass.sampler_groups.iter().enumerate() {
+            if table.groups & (1 << index) != 0 {
+                samplers.extend_from_slice(group.as_deref().unwrap_or_default());
+            }
+        }
+        let root_index = table.root_index as usize;
+        let heap = match self.shared.sampler_heap.table_heap(&self.device, samplers) {
+            Ok(heap) => heap,
+            Err(err) => {
+                log::error!("Sampler table heap: {err}");
+                if let super::RootElement::Empty = self.pass.root_elements[root_index] {
+                    self.pass.dirty_root_elements &= !(1 << root_index);
+                }
+                return;
+            }
+        };
+        if self.pass.sampler_heap.as_ref() != Some(&heap.heap) {
+            let list = self.list.as_ref().unwrap();
+            unsafe {
+                list.SetDescriptorHeaps(&[
+                    Some(self.shared.heap_views.raw.clone()),
+                    Some(heap.heap.clone()),
+                ])
+            };
+            self.pass.dirty_root_elements = (1 << self.pass.layout.total_root_elements) - 1;
+            if !self.sampler_table_heaps.contains(&heap.heap) {
+                self.sampler_table_heaps.push(heap.heap.clone());
+            }
+            self.pass.sampler_heap = Some(heap.heap);
+        }
+        self.pass.root_elements[root_index] = super::RootElement::DescriptorTable(heap.gpu);
+        self.pass.dirty_root_elements |= 1 << root_index;
     }
 
     unsafe fn end_pass(&mut self) {
@@ -187,6 +239,8 @@ impl super::CommandEncoder {
     // about the root parameters being incompatible with root signature.
     fn update_root_elements(&mut self) {
         use super::PassKind as Pk;
+
+        self.prepare_sampler_table();
 
         while self.pass.dirty_root_elements != 0 {
             let list = self.list.as_ref().unwrap();
@@ -293,6 +347,8 @@ impl super::CommandEncoder {
             self.pass.root_elements[root_index as usize] =
                 super::RootElement::SamplerHeapDescriptorTable;
         }
+        // stencil patch: the new layout's sampler table may sit elsewhere.
+        self.pass.dirty_sampler_table = layout.sampler_table.is_some();
         self.pass.layout = layout.clone();
         self.pass.dirty_root_elements = (1 << layout.total_root_elements) - 1;
     }
@@ -441,6 +497,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
     unsafe fn reset_all<I: Iterator<Item = super::CommandBuffer>>(&mut self, command_buffers: I) {
         self.intermediate_copy_bufs.clear();
+        self.sampler_table_heaps.clear();
         for cmd_buf in command_buffers {
             self.free_lists.push(cmd_buf.raw);
         }
@@ -1129,6 +1186,12 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) {
         let info = layout.bind_group_infos[index as usize].as_ref().unwrap();
         let mut root_index = info.base_root_index as usize;
+
+        // stencil patch: the group's samplers go into the sampler table.
+        if self.pass.sampler_groups[index as usize] != group.samplers {
+            self.pass.sampler_groups[index as usize] = group.samplers.clone();
+            self.pass.dirty_sampler_table = true;
+        }
 
         // Bind CBV/SRC/UAV descriptor tables
         if info.tables.contains(super::TableTypes::SRV_CBV_UAV) {

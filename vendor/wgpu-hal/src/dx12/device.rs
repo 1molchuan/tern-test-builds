@@ -381,6 +381,14 @@ impl super::Device {
                         .unwrap()
                         .map_err(|e| crate::PipelineError::Linkage(stage_bit, format!("{e}")))?;
 
+                    // stencil patch: sampler tables bind samplers to registers.
+                    let source = if self.shared.private_caps.bindless_samplers {
+                        source
+                    } else {
+                        super::sampler::bind_sampler_registers(&source)
+                            .map_err(|e| crate::PipelineError::Linkage(stage_bit, e))?
+                    };
+
                     (source, entry_point)
                 };
                 log::debug!(
@@ -824,6 +832,7 @@ impl crate::Device for super::Device {
             rtv_pool: Arc::clone(&self.rtv_pool),
             temp_rtv_handles: Vec::new(),
             intermediate_copy_bufs: Vec::new(),
+            sampler_table_heaps: Vec::new(),
             null_rtv_handle: self.null_rtv_handle,
             list: None,
             free_lists: Vec::new(),
@@ -858,7 +867,8 @@ impl crate::Device for super::Device {
             }
         }
 
-        if has_sampler_in_group {
+        // stencil patch: the index buffer's SRV is for bindless samplers only.
+        if has_sampler_in_group && self.shared.private_caps.bindless_samplers {
             num_views += 1;
         }
 
@@ -928,12 +938,23 @@ impl crate::Device for super::Device {
         // Sampler descriptor tables: Space=0
         //   SamplerState Array: Space=0, Register=0-2047
         //   SamplerComparisonState Array: Space=0, Register=2048-4095
+        //
+        // stencil patch: without bindless samplers (Resource Binding Tier 1),
+        // bind groups have no sampler index buffer, and the sampler descriptor
+        // table is one range of every group's samplers instead, group by group:
+        //   SamplerState / SamplerComparisonState: Space=0, Register=0-(n-1)
 
         //TODO: put lower bind group indices further down the root signature. See:
         // https://microsoft.github.io/DirectX-Specs/d3d/ResourceBinding.html#binding-model
         // Currently impossible because wgpu-core only re-binds the descriptor sets based
         // on Vulkan-like layout compatibility rules.
 
+        // stencil patch: without bindless samplers, the sampler table's next
+        // register, the groups that fill it and the stages that see it.
+        let bindless_samplers = self.shared.private_caps.bindless_samplers;
+        let mut bind_sampler = hlsl::BindTarget::default();
+        let mut sampler_table_groups = 0u8;
+        let mut visibility_sampler = wgt::ShaderStages::empty();
         let mut binding_map = hlsl::BindingMap::default();
         let mut sampler_buffer_binding_map = hlsl::SamplerIndexBufferBindingMap::default();
         let mut external_texture_binding_map = hlsl::ExternalTextureBindingMap::default();
@@ -998,16 +1019,18 @@ impl crate::Device for super::Device {
                 }
             }
 
-            if sampler_in_bind_group {
+            // stencil patch: bindless samplers only.
+            if sampler_in_bind_group && bindless_samplers {
                 // One for the sampler buffer
                 total_non_dynamic_entries += 1;
-                sampler_in_any_bind_group = true;
             }
+            sampler_in_any_bind_group |= sampler_in_bind_group;
         }
 
         if sampler_in_any_bind_group {
             // Two for the sampler arrays themselves
-            total_non_dynamic_entries += 2;
+            // (stencil patch: one for the sampler table)
+            total_non_dynamic_entries += if bindless_samplers { 2 } else { 1 };
         }
 
         let mut ranges = Vec::with_capacity(total_non_dynamic_entries);
@@ -1029,6 +1052,11 @@ impl crate::Device for super::Device {
             let mut visibility_view_dynamic_storage = wgt::ShaderStages::empty();
             for entry in bgl.entries.iter() {
                 match entry.ty {
+                    // stencil patch: the sampler table is a root parameter
+                    // of its own.
+                    wgt::BindingType::Sampler { .. } if !bindless_samplers => {
+                        visibility_sampler |= entry.visibility
+                    }
                     wgt::BindingType::Sampler { .. } => {
                         visibility_view_static |= wgt::ShaderStages::all()
                     }
@@ -1168,13 +1196,21 @@ impl crate::Device for super::Device {
                         hlsl::BindTarget {
                             // Naga does not use the space field for samplers
                             space: 255,
-                            register: sampler_index_within_bind_group,
+                            // stencil patch: with a sampler table, the
+                            // sampler's register in it, where
+                            // `sampler::bind_sampler_registers` declares it.
+                            register: if bindless_samplers {
+                                sampler_index_within_bind_group
+                            } else {
+                                bind_sampler.register
+                            },
                             binding_array_size: None,
                             dynamic_storage_buffer_offsets_index: None,
                             restrict_indexing: false,
                         },
                     );
                     sampler_index_within_bind_group += 1;
+                    bind_sampler.register += entry.count.map_or(1, NonZeroU32::get);
                 }
             }
 
@@ -1185,15 +1221,22 @@ impl crate::Device for super::Device {
                     },
                     bind_srv,
                 );
-                ranges.push(Direct3D12::D3D12_DESCRIPTOR_RANGE {
-                    RangeType: Direct3D12::D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                    NumDescriptors: 1,
-                    BaseShaderRegister: bind_srv.register,
-                    RegisterSpace: bind_srv.space as u32,
-                    OffsetInDescriptorsFromTableStart:
-                        Direct3D12::D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND,
-                });
-                bind_srv.register += 1;
+                // stencil patch: naga declares the index buffer either way, but
+                // only bindless samplers bind it; `bind_sampler_registers` drops
+                // the declaration.
+                if bindless_samplers {
+                    ranges.push(Direct3D12::D3D12_DESCRIPTOR_RANGE {
+                        RangeType: Direct3D12::D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                        NumDescriptors: 1,
+                        BaseShaderRegister: bind_srv.register,
+                        RegisterSpace: bind_srv.space as u32,
+                        OffsetInDescriptorsFromTableStart:
+                            Direct3D12::D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND,
+                    });
+                    bind_srv.register += 1;
+                } else {
+                    sampler_table_groups |= 1 << index;
+                }
             }
 
             if ranges.len() > range_base {
@@ -1303,7 +1346,34 @@ impl crate::Device for super::Device {
         };
 
         let mut sampler_heap_root_index = None;
-        if sampler_in_any_bind_group {
+        // stencil patch: the sampler table, filled before each draw (see
+        // `CommandEncoder::prepare_sampler_table`).
+        let mut sampler_table = None;
+        if sampler_in_any_bind_group && !bindless_samplers {
+            let range_base = ranges.len();
+            ranges.push(Direct3D12::D3D12_DESCRIPTOR_RANGE {
+                RangeType: Direct3D12::D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER,
+                NumDescriptors: bind_sampler.register,
+                BaseShaderRegister: 0,
+                RegisterSpace: bind_sampler.space as u32,
+                OffsetInDescriptorsFromTableStart: 0,
+            });
+            let range = &ranges[range_base..];
+            sampler_table = Some(super::SamplerTableLayout {
+                root_index: parameters.len() as super::RootIndex,
+                groups: sampler_table_groups,
+            });
+            parameters.push(Direct3D12::D3D12_ROOT_PARAMETER {
+                ParameterType: Direct3D12::D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+                Anonymous: Direct3D12::D3D12_ROOT_PARAMETER_0 {
+                    DescriptorTable: Direct3D12::D3D12_ROOT_DESCRIPTOR_TABLE {
+                        NumDescriptorRanges: range.len() as u32,
+                        pDescriptorRanges: range.as_ptr(),
+                    },
+                },
+                ShaderVisibility: conv::map_visibility(visibility_sampler),
+            });
+        } else if sampler_in_any_bind_group {
             // Sampler descriptor tables
             //
             // We bind two sampler ranges pointing to the same descriptor heap, using two different register ranges.
@@ -1476,6 +1546,7 @@ impl crate::Device for super::Device {
                 special_constants,
                 immediates_info,
                 sampler_heap_root_index,
+                sampler_table,
             },
             bind_group_infos,
             naga_options: hlsl::Options {
@@ -1759,7 +1830,11 @@ impl crate::Device for super::Device {
             }
         }
 
-        let sampler_index_buffer = if !sampler_indexes.is_empty() {
+        // stencil patch: without bindless samplers the group keeps its sampler
+        // list for the sampler table instead (`set_bind_group`).
+        let samplers = (!sampler_indexes.is_empty() && !self.shared.private_caps.bindless_samplers)
+            .then(|| Arc::from(&*sampler_indexes));
+        let sampler_index_buffer = if !sampler_indexes.is_empty() && samplers.is_none() {
             let buffer_size = (sampler_indexes.len() * size_of::<u32>()) as u64;
 
             let label = if let Some(label) = desc.label {
@@ -1846,6 +1921,7 @@ impl crate::Device for super::Device {
         Ok(super::BindGroup {
             handle_views,
             sampler_index_buffer,
+            samplers,
             dynamic_buffers,
         })
     }

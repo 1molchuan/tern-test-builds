@@ -69,7 +69,7 @@ impl super::Adapter {
         dcomp_lib: &Arc<DCompLib>,
         instance_flags: wgt::InstanceFlags,
         memory_budget_thresholds: wgt::MemoryBudgetThresholds,
-        compiler_container: Arc<shader_compilation::CompilerContainer>,
+        mut compiler_container: Arc<shader_compilation::CompilerContainer>,
         backend_options: wgt::Dx12BackendOptions,
         telemetry: Option<crate::Telemetry>,
     ) -> Option<crate::ExposedAdapter<super::Api>> {
@@ -240,17 +240,9 @@ impl super::Adapter {
             }
         };
 
-        if rbt == ResourceBindingTier::T1 {
-            if let Some(telemetry) = telemetry {
-                (telemetry.d3d12_expose_adapter)(
-                    &desc,
-                    driver_version,
-                    crate::D3D12ExposeAdapterResult::ResourceBindingTier2Requirement,
-                );
-            }
-            // We require Tier 2 or higher for the ability to make samplers bindless in all cases.
-            return None;
-        }
+        // stencil patch: upstream drops Tier 1 adapters, since bindless samplers
+        // need Tier 2. They bind sampler tables instead (see the module docs).
+        let bindless_samplers = rbt >= ResourceBindingTier::T2;
 
         let _depth_bounds_test_supported = {
             let mut features2 = Direct3D12::D3D12_FEATURE_DATA_D3D12_OPTIONS2::default();
@@ -410,17 +402,27 @@ impl super::Adapter {
             let shader_model = max_device_shader_model.min(max_dxc_shader_model);
 
             match shader_model {
-                ShaderModel::V5_1 => {
-                    if let Some(telemetry) = telemetry {
-                        (telemetry.d3d12_expose_adapter)(
-                            &desc,
-                            driver_version,
-                            crate::D3D12ExposeAdapterResult::ShaderModel6Requirement,
-                        );
+                // stencil patch: upstream drops adapters without DXIL (shader
+                // model 6.0), which is all DXC emits. FXC (d3dcompiler_47.dll,
+                // part of Windows) compiles naga's shader model 5.1 HLSL to DXBC
+                // for them instead.
+                ShaderModel::V5_1 => match shader_compilation::CompilerContainer::new_fxc() {
+                    Ok(fxc) => {
+                        compiler_container = Arc::new(fxc);
+                        naga::back::hlsl::ShaderModel::V5_1
                     }
-                    // don't expose this adapter if it doesn't support DXIL
-                    return None;
-                }
+                    Err(err) => {
+                        if let Some(telemetry) = telemetry {
+                            (telemetry.d3d12_expose_adapter)(
+                                &desc,
+                                driver_version,
+                                crate::D3D12ExposeAdapterResult::ShaderModel6Requirement,
+                            );
+                        }
+                        log::warn!("{}: no shader model 6.0 and no FXC: {err}", info.name);
+                        return None;
+                    }
+                },
                 ShaderModel::V6_0 => naga::back::hlsl::ShaderModel::V6_0,
                 ShaderModel::V6_1 => naga::back::hlsl::ShaderModel::V6_1,
                 ShaderModel::V6_2 => naga::back::hlsl::ShaderModel::V6_2,
@@ -454,6 +456,7 @@ impl super::Adapter {
             shader_model,
             max_sampler_descriptor_heap_size,
             unrestricted_buffer_texture_copy_pitch_supported,
+            bindless_samplers,
         };
 
         // these should always be available on d3d12
@@ -764,6 +767,9 @@ impl super::Adapter {
         //
         // Total: 128 + 4 + 12 + 16 + 64 + 32 = 256 bytes
         //
+        // stencil patch: without bindless samplers, the sampler table takes the
+        // sampler heap table's place.
+        //
         let max_immediate_size = super::MAX_IMMEDIATE_SIZE;
         let max_bind_groups = 8;
         let max_dynamic_uniform_buffers_per_pipeline_layout = 8;
@@ -793,7 +799,10 @@ impl super::Adapter {
 
         // We use an extra SRV for all samplers in a bind group.
         // See comment in `create_pipeline_layout`.
-        max_srv_per_shader_stage -= max_bind_groups;
+        // stencil patch: sampler tables need none.
+        if bindless_samplers {
+            max_srv_per_shader_stage -= max_bind_groups;
+        }
 
         // If we also support acceleration structures these are shared so we must halve it.
         // It's unlikely that this affects anything because most devices that support ray tracing

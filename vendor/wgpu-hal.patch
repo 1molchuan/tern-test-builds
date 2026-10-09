@@ -4,8 +4,829 @@ Takes the newest MSL version the Metal device's compiler accepts instead of
 the OS's newest: OpenCore Legacy Patcher Macs run older GPU drivers whose
 compiler rejects it ("invalid value 'metal3.2'"), which failed device creation.
 
+Exposes Direct3D 12 adapters with Resource Binding Tier 1 and without shader
+model 6.0 (Direct3D 11 class GPUs, Parallels' virtual GPU), which upstream drops
+so such machines rendered on WARP: a pipeline layout there gets one sampler
+table instead of the bindless sampler heap, filled before each draw from a small
+heap per sequence of samplers (Parallels' driver reads sampler tables from the
+start of the bound heap), naga's heap-indexed HLSL is rewritten to plain sampler
+registers, and FXC compiles shader model 5.1 when the device runs no DXIL.
+
 Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < vendor/wgpu-hal.patch`.
 
+--- a/src/dx12/adapter.rs
++++ b/src/dx12/adapter.rs
+@@ -69,7 +69,7 @@
+         dcomp_lib: &Arc<DCompLib>,
+         instance_flags: wgt::InstanceFlags,
+         memory_budget_thresholds: wgt::MemoryBudgetThresholds,
+-        compiler_container: Arc<shader_compilation::CompilerContainer>,
++        mut compiler_container: Arc<shader_compilation::CompilerContainer>,
+         backend_options: wgt::Dx12BackendOptions,
+         telemetry: Option<crate::Telemetry>,
+     ) -> Option<crate::ExposedAdapter<super::Api>> {
+@@ -240,17 +240,9 @@
+             }
+         };
+ 
+-        if rbt == ResourceBindingTier::T1 {
+-            if let Some(telemetry) = telemetry {
+-                (telemetry.d3d12_expose_adapter)(
+-                    &desc,
+-                    driver_version,
+-                    crate::D3D12ExposeAdapterResult::ResourceBindingTier2Requirement,
+-                );
+-            }
+-            // We require Tier 2 or higher for the ability to make samplers bindless in all cases.
+-            return None;
+-        }
++        // stencil patch: upstream drops Tier 1 adapters, since bindless samplers
++        // need Tier 2. They bind sampler tables instead (see the module docs).
++        let bindless_samplers = rbt >= ResourceBindingTier::T2;
+ 
+         let _depth_bounds_test_supported = {
+             let mut features2 = Direct3D12::D3D12_FEATURE_DATA_D3D12_OPTIONS2::default();
+@@ -410,17 +402,27 @@
+             let shader_model = max_device_shader_model.min(max_dxc_shader_model);
+ 
+             match shader_model {
+-                ShaderModel::V5_1 => {
+-                    if let Some(telemetry) = telemetry {
+-                        (telemetry.d3d12_expose_adapter)(
+-                            &desc,
+-                            driver_version,
+-                            crate::D3D12ExposeAdapterResult::ShaderModel6Requirement,
+-                        );
++                // stencil patch: upstream drops adapters without DXIL (shader
++                // model 6.0), which is all DXC emits. FXC (d3dcompiler_47.dll,
++                // part of Windows) compiles naga's shader model 5.1 HLSL to DXBC
++                // for them instead.
++                ShaderModel::V5_1 => match shader_compilation::CompilerContainer::new_fxc() {
++                    Ok(fxc) => {
++                        compiler_container = Arc::new(fxc);
++                        naga::back::hlsl::ShaderModel::V5_1
+                     }
+-                    // don't expose this adapter if it doesn't support DXIL
+-                    return None;
+-                }
++                    Err(err) => {
++                        if let Some(telemetry) = telemetry {
++                            (telemetry.d3d12_expose_adapter)(
++                                &desc,
++                                driver_version,
++                                crate::D3D12ExposeAdapterResult::ShaderModel6Requirement,
++                            );
++                        }
++                        log::warn!("{}: no shader model 6.0 and no FXC: {err}", info.name);
++                        return None;
++                    }
++                },
+                 ShaderModel::V6_0 => naga::back::hlsl::ShaderModel::V6_0,
+                 ShaderModel::V6_1 => naga::back::hlsl::ShaderModel::V6_1,
+                 ShaderModel::V6_2 => naga::back::hlsl::ShaderModel::V6_2,
+@@ -454,6 +456,7 @@
+             shader_model,
+             max_sampler_descriptor_heap_size,
+             unrestricted_buffer_texture_copy_pitch_supported,
++            bindless_samplers,
+         };
+ 
+         // these should always be available on d3d12
+@@ -764,6 +767,9 @@
+         //
+         // Total: 128 + 4 + 12 + 16 + 64 + 32 = 256 bytes
+         //
++        // stencil patch: without bindless samplers, the sampler table takes the
++        // sampler heap table's place.
++        //
+         let max_immediate_size = super::MAX_IMMEDIATE_SIZE;
+         let max_bind_groups = 8;
+         let max_dynamic_uniform_buffers_per_pipeline_layout = 8;
+@@ -793,7 +799,10 @@
+ 
+         // We use an extra SRV for all samplers in a bind group.
+         // See comment in `create_pipeline_layout`.
+-        max_srv_per_shader_stage -= max_bind_groups;
++        // stencil patch: sampler tables need none.
++        if bindless_samplers {
++            max_srv_per_shader_stage -= max_bind_groups;
++        }
+ 
+         // If we also support acceleration structures these are shared so we must halve it.
+         // It's unlikely that this affects anything because most devices that support ray tracing
+--- a/src/dx12/command.rs
++++ b/src/dx12/command.rs
+@@ -97,12 +97,64 @@
+         }
+         self.pass.dirty_root_elements = 0;
+         self.pass.dirty_vertex_buffers = 0;
+-        unsafe {
+-            list.SetDescriptorHeaps(&[
+-                Some(self.shared.heap_views.raw.clone()),
+-                Some(self.shared.sampler_heap.heap().clone()),
+-            ])
++        // stencil patch: without bindless samplers, draws bind their sampler
++        // table's heap (`prepare_sampler_table`).
++        match self.shared.sampler_heap.heap() {
++            Some(sampler_heap) => unsafe {
++                list.SetDescriptorHeaps(&[
++                    Some(self.shared.heap_views.raw.clone()),
++                    Some(sampler_heap.clone()),
++                ])
++            },
++            None => unsafe { list.SetDescriptorHeaps(&[Some(self.shared.heap_views.raw.clone())]) },
++        }
++    }
++
++    /// stencil patch: points the pipeline layout's sampler table (no bindless
++    /// samplers) at the samplers of the bound groups, binding the heap that
++    /// holds them first. A heap switch re-sets every root parameter.
++    fn prepare_sampler_table(&mut self) {
++        let Some(table) = self.pass.layout.sampler_table else {
++            return;
+         };
++        if !self.pass.dirty_sampler_table {
++            return;
++        }
++        self.pass.dirty_sampler_table = false;
++        let samplers = &mut self.temp.samplers;
++        samplers.clear();
++        for (index, group) in self.pass.sampler_groups.iter().enumerate() {
++            if table.groups & (1 << index) != 0 {
++                samplers.extend_from_slice(group.as_deref().unwrap_or_default());
++            }
++        }
++        let root_index = table.root_index as usize;
++        let heap = match self.shared.sampler_heap.table_heap(&self.device, samplers) {
++            Ok(heap) => heap,
++            Err(err) => {
++                log::error!("Sampler table heap: {err}");
++                if let super::RootElement::Empty = self.pass.root_elements[root_index] {
++                    self.pass.dirty_root_elements &= !(1 << root_index);
++                }
++                return;
++            }
++        };
++        if self.pass.sampler_heap.as_ref() != Some(&heap.heap) {
++            let list = self.list.as_ref().unwrap();
++            unsafe {
++                list.SetDescriptorHeaps(&[
++                    Some(self.shared.heap_views.raw.clone()),
++                    Some(heap.heap.clone()),
++                ])
++            };
++            self.pass.dirty_root_elements = (1 << self.pass.layout.total_root_elements) - 1;
++            if !self.sampler_table_heaps.contains(&heap.heap) {
++                self.sampler_table_heaps.push(heap.heap.clone());
++            }
++            self.pass.sampler_heap = Some(heap.heap);
++        }
++        self.pass.root_elements[root_index] = super::RootElement::DescriptorTable(heap.gpu);
++        self.pass.dirty_root_elements |= 1 << root_index;
+     }
+ 
+     unsafe fn end_pass(&mut self) {
+@@ -188,6 +240,8 @@
+     fn update_root_elements(&mut self) {
+         use super::PassKind as Pk;
+ 
++        self.prepare_sampler_table();
++
+         while self.pass.dirty_root_elements != 0 {
+             let list = self.list.as_ref().unwrap();
+             let index = self.pass.dirty_root_elements.trailing_zeros();
+@@ -293,6 +347,8 @@
+             self.pass.root_elements[root_index as usize] =
+                 super::RootElement::SamplerHeapDescriptorTable;
+         }
++        // stencil patch: the new layout's sampler table may sit elsewhere.
++        self.pass.dirty_sampler_table = layout.sampler_table.is_some();
+         self.pass.layout = layout.clone();
+         self.pass.dirty_root_elements = (1 << layout.total_root_elements) - 1;
+     }
+@@ -441,6 +497,7 @@
+     }
+     unsafe fn reset_all<I: Iterator<Item = super::CommandBuffer>>(&mut self, command_buffers: I) {
+         self.intermediate_copy_bufs.clear();
++        self.sampler_table_heaps.clear();
+         for cmd_buf in command_buffers {
+             self.free_lists.push(cmd_buf.raw);
+         }
+@@ -1130,6 +1187,12 @@
+         let info = layout.bind_group_infos[index as usize].as_ref().unwrap();
+         let mut root_index = info.base_root_index as usize;
+ 
++        // stencil patch: the group's samplers go into the sampler table.
++        if self.pass.sampler_groups[index as usize] != group.samplers {
++            self.pass.sampler_groups[index as usize] = group.samplers.clone();
++            self.pass.dirty_sampler_table = true;
++        }
++
+         // Bind CBV/SRC/UAV descriptor tables
+         if info.tables.contains(super::TableTypes::SRV_CBV_UAV) {
+             self.pass.root_elements[root_index] =
+--- a/src/dx12/device.rs
++++ b/src/dx12/device.rs
+@@ -381,6 +381,14 @@
+                         .unwrap()
+                         .map_err(|e| crate::PipelineError::Linkage(stage_bit, format!("{e}")))?;
+ 
++                    // stencil patch: sampler tables bind samplers to registers.
++                    let source = if self.shared.private_caps.bindless_samplers {
++                        source
++                    } else {
++                        super::sampler::bind_sampler_registers(&source)
++                            .map_err(|e| crate::PipelineError::Linkage(stage_bit, e))?
++                    };
++
+                     (source, entry_point)
+                 };
+                 log::debug!(
+@@ -824,6 +832,7 @@
+             rtv_pool: Arc::clone(&self.rtv_pool),
+             temp_rtv_handles: Vec::new(),
+             intermediate_copy_bufs: Vec::new(),
++            sampler_table_heaps: Vec::new(),
+             null_rtv_handle: self.null_rtv_handle,
+             list: None,
+             free_lists: Vec::new(),
+@@ -858,7 +867,8 @@
+             }
+         }
+ 
+-        if has_sampler_in_group {
++        // stencil patch: the index buffer's SRV is for bindless samplers only.
++        if has_sampler_in_group && self.shared.private_caps.bindless_samplers {
+             num_views += 1;
+         }
+ 
+@@ -928,12 +938,23 @@
+         // Sampler descriptor tables: Space=0
+         //   SamplerState Array: Space=0, Register=0-2047
+         //   SamplerComparisonState Array: Space=0, Register=2048-4095
++        //
++        // stencil patch: without bindless samplers (Resource Binding Tier 1),
++        // bind groups have no sampler index buffer, and the sampler descriptor
++        // table is one range of every group's samplers instead, group by group:
++        //   SamplerState / SamplerComparisonState: Space=0, Register=0-(n-1)
+ 
+         //TODO: put lower bind group indices further down the root signature. See:
+         // https://microsoft.github.io/DirectX-Specs/d3d/ResourceBinding.html#binding-model
+         // Currently impossible because wgpu-core only re-binds the descriptor sets based
+         // on Vulkan-like layout compatibility rules.
+ 
++        // stencil patch: without bindless samplers, the sampler table's next
++        // register, the groups that fill it and the stages that see it.
++        let bindless_samplers = self.shared.private_caps.bindless_samplers;
++        let mut bind_sampler = hlsl::BindTarget::default();
++        let mut sampler_table_groups = 0u8;
++        let mut visibility_sampler = wgt::ShaderStages::empty();
+         let mut binding_map = hlsl::BindingMap::default();
+         let mut sampler_buffer_binding_map = hlsl::SamplerIndexBufferBindingMap::default();
+         let mut external_texture_binding_map = hlsl::ExternalTextureBindingMap::default();
+@@ -998,16 +1019,18 @@
+                 }
+             }
+ 
+-            if sampler_in_bind_group {
++            // stencil patch: bindless samplers only.
++            if sampler_in_bind_group && bindless_samplers {
+                 // One for the sampler buffer
+                 total_non_dynamic_entries += 1;
+-                sampler_in_any_bind_group = true;
+             }
++            sampler_in_any_bind_group |= sampler_in_bind_group;
+         }
+ 
+         if sampler_in_any_bind_group {
+             // Two for the sampler arrays themselves
+-            total_non_dynamic_entries += 2;
++            // (stencil patch: one for the sampler table)
++            total_non_dynamic_entries += if bindless_samplers { 2 } else { 1 };
+         }
+ 
+         let mut ranges = Vec::with_capacity(total_non_dynamic_entries);
+@@ -1029,6 +1052,11 @@
+             let mut visibility_view_dynamic_storage = wgt::ShaderStages::empty();
+             for entry in bgl.entries.iter() {
+                 match entry.ty {
++                    // stencil patch: the sampler table is a root parameter
++                    // of its own.
++                    wgt::BindingType::Sampler { .. } if !bindless_samplers => {
++                        visibility_sampler |= entry.visibility
++                    }
+                     wgt::BindingType::Sampler { .. } => {
+                         visibility_view_static |= wgt::ShaderStages::all()
+                     }
+@@ -1168,13 +1196,21 @@
+                         hlsl::BindTarget {
+                             // Naga does not use the space field for samplers
+                             space: 255,
+-                            register: sampler_index_within_bind_group,
++                            // stencil patch: with a sampler table, the
++                            // sampler's register in it, where
++                            // `sampler::bind_sampler_registers` declares it.
++                            register: if bindless_samplers {
++                                sampler_index_within_bind_group
++                            } else {
++                                bind_sampler.register
++                            },
+                             binding_array_size: None,
+                             dynamic_storage_buffer_offsets_index: None,
+                             restrict_indexing: false,
+                         },
+                     );
+                     sampler_index_within_bind_group += 1;
++                    bind_sampler.register += entry.count.map_or(1, NonZeroU32::get);
+                 }
+             }
+ 
+@@ -1185,15 +1221,22 @@
+                     },
+                     bind_srv,
+                 );
+-                ranges.push(Direct3D12::D3D12_DESCRIPTOR_RANGE {
+-                    RangeType: Direct3D12::D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+-                    NumDescriptors: 1,
+-                    BaseShaderRegister: bind_srv.register,
+-                    RegisterSpace: bind_srv.space as u32,
+-                    OffsetInDescriptorsFromTableStart:
+-                        Direct3D12::D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND,
+-                });
+-                bind_srv.register += 1;
++                // stencil patch: naga declares the index buffer either way, but
++                // only bindless samplers bind it; `bind_sampler_registers` drops
++                // the declaration.
++                if bindless_samplers {
++                    ranges.push(Direct3D12::D3D12_DESCRIPTOR_RANGE {
++                        RangeType: Direct3D12::D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
++                        NumDescriptors: 1,
++                        BaseShaderRegister: bind_srv.register,
++                        RegisterSpace: bind_srv.space as u32,
++                        OffsetInDescriptorsFromTableStart:
++                            Direct3D12::D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND,
++                    });
++                    bind_srv.register += 1;
++                } else {
++                    sampler_table_groups |= 1 << index;
++                }
+             }
+ 
+             if ranges.len() > range_base {
+@@ -1303,7 +1346,34 @@
+         };
+ 
+         let mut sampler_heap_root_index = None;
+-        if sampler_in_any_bind_group {
++        // stencil patch: the sampler table, filled before each draw (see
++        // `CommandEncoder::prepare_sampler_table`).
++        let mut sampler_table = None;
++        if sampler_in_any_bind_group && !bindless_samplers {
++            let range_base = ranges.len();
++            ranges.push(Direct3D12::D3D12_DESCRIPTOR_RANGE {
++                RangeType: Direct3D12::D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER,
++                NumDescriptors: bind_sampler.register,
++                BaseShaderRegister: 0,
++                RegisterSpace: bind_sampler.space as u32,
++                OffsetInDescriptorsFromTableStart: 0,
++            });
++            let range = &ranges[range_base..];
++            sampler_table = Some(super::SamplerTableLayout {
++                root_index: parameters.len() as super::RootIndex,
++                groups: sampler_table_groups,
++            });
++            parameters.push(Direct3D12::D3D12_ROOT_PARAMETER {
++                ParameterType: Direct3D12::D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
++                Anonymous: Direct3D12::D3D12_ROOT_PARAMETER_0 {
++                    DescriptorTable: Direct3D12::D3D12_ROOT_DESCRIPTOR_TABLE {
++                        NumDescriptorRanges: range.len() as u32,
++                        pDescriptorRanges: range.as_ptr(),
++                    },
++                },
++                ShaderVisibility: conv::map_visibility(visibility_sampler),
++            });
++        } else if sampler_in_any_bind_group {
+             // Sampler descriptor tables
+             //
+             // We bind two sampler ranges pointing to the same descriptor heap, using two different register ranges.
+@@ -1476,6 +1546,7 @@
+                 special_constants,
+                 immediates_info,
+                 sampler_heap_root_index,
++                sampler_table,
+             },
+             bind_group_infos,
+             naga_options: hlsl::Options {
+@@ -1759,7 +1830,11 @@
+             }
+         }
+ 
+-        let sampler_index_buffer = if !sampler_indexes.is_empty() {
++        // stencil patch: without bindless samplers the group keeps its sampler
++        // list for the sampler table instead (`set_bind_group`).
++        let samplers = (!sampler_indexes.is_empty() && !self.shared.private_caps.bindless_samplers)
++            .then(|| Arc::from(&*sampler_indexes));
++        let sampler_index_buffer = if !sampler_indexes.is_empty() && samplers.is_none() {
+             let buffer_size = (sampler_indexes.len() * size_of::<u32>()) as u64;
+ 
+             let label = if let Some(label) = desc.label {
+@@ -1846,6 +1921,7 @@
+         Ok(super::BindGroup {
+             handle_views,
+             sampler_index_buffer,
++            samplers,
+             dynamic_buffers,
+         })
+     }
+--- a/src/dx12/mod.rs
++++ b/src/dx12/mod.rs
+@@ -52,6 +52,17 @@
+ in a bind group. This results in a lot of duplication and makes it easy to hit the 2048 limit. With the transform
+ the limit is merely 2048 unique samplers in existence, which is much more reasonable.
+ 
++stencil patch: Resource Binding Tier 1 hardware (D3D12 on Direct3D 11 class GPUs and
++virtual adapters such as Parallels') sees at most 16 samplers per stage, so the
++heap above can't be bound there. On those adapters a pipeline layout has one sampler
++table instead, of every group's samplers in consecutive `s` registers of space 0
++(group by group, as wgpu 24 numbered them). Before a draw, the samplers of the bound
++groups are copied into a small shader-visible heap of their own, cached by sequence
++(`sampler::SamplerTableHeap`), which the pass binds with the table at its start:
++Parallels' driver reads sampler tables from the start of the bound heap whatever their
++handle says. naga still writes the heap form, which `sampler::bind_sampler_registers`
++turns into plain `register(sN)` declarations.
++
+ ## Resource binding
+ 
+ See [`crate::Device::create_pipeline_layout`] documentation for the structure
+@@ -680,6 +691,10 @@
+     shader_model: naga::back::hlsl::ShaderModel,
+     max_sampler_descriptor_heap_size: u32,
+     unrestricted_buffer_texture_copy_pitch_supported: bool,
++    /// stencil patch: samplers live in the global heap and shaders index it
++    /// (Resource Binding Tier 2 and up). Otherwise pipeline layouts have a
++    /// sampler table (see the module docs).
++    bindless_samplers: bool,
+ }
+ 
+ impl PrivateCapabilities {
+@@ -861,12 +876,15 @@
+ struct Temp {
+     marker: Vec<u16>,
+     barriers: Vec<Direct3D12::D3D12_RESOURCE_BARRIER>,
++    /// stencil patch: the samplers of a draw's sampler table.
++    samplers: Vec<sampler::SamplerIndex>,
+ }
+ 
+ impl Temp {
+     fn clear(&mut self) {
+         self.marker.clear();
+         self.barriers.clear();
++        self.samplers.clear();
+     }
+ }
+ 
+@@ -944,6 +962,13 @@
+     vertex_buffers: [Direct3D12::D3D12_VERTEX_BUFFER_VIEW; crate::MAX_VERTEX_BUFFERS],
+     dirty_vertex_buffers: usize,
+     kind: PassKind,
++    /// stencil patch: the samplers of each bound group (no bindless samplers).
++    sampler_groups: [Option<Arc<[sampler::SamplerIndex]>>; crate::MAX_BIND_GROUPS],
++    /// stencil patch: the sampler table must be looked up again before the
++    /// next draw or dispatch.
++    dirty_sampler_table: bool,
++    /// stencil patch: the sampler table heap the pass has bound, if any.
++    sampler_heap: Option<Direct3D12::ID3D12DescriptorHeap>,
+ }
+ 
+ // `root_elements` size must match `dirty_root_elements` bit size
+@@ -960,6 +985,7 @@
+                 special_constants: None,
+                 immediates_info: None,
+                 sampler_heap_root_index: None,
++                sampler_table: None, // stencil patch
+             },
+             root_elements: [RootElement::Empty; MAX_ROOT_ELEMENTS],
+             immediates: [0; MAX_IMMEDIATES],
+@@ -968,6 +994,10 @@
+             vertex_buffers: [Default::default(); crate::MAX_VERTEX_BUFFERS],
+             dirty_vertex_buffers: 0,
+             kind: PassKind::Transfer,
++            // stencil patch
++            sampler_groups: [const { None }; crate::MAX_BIND_GROUPS],
++            dirty_sampler_table: false,
++            sampler_heap: None,
+         }
+     }
+ 
+@@ -989,6 +1019,9 @@
+     temp_rtv_handles: Vec<descriptor::Handle>,
+ 
+     intermediate_copy_bufs: Vec<Buffer>,
++    /// stencil patch: the sampler table heaps recorded commands use, kept
++    /// until they ran (`reset_all`).
++    sampler_table_heaps: Vec<Direct3D12::ID3D12DescriptorHeap>,
+ 
+     null_rtv_handle: descriptor::Handle,
+     list: Option<Direct3D12::ID3D12GraphicsCommandList>,
+@@ -1248,6 +1281,9 @@
+ pub struct BindGroup {
+     handle_views: Option<descriptor::DualHandle>,
+     sampler_index_buffer: Option<SamplerIndexBuffer>,
++    /// stencil patch: the group's samplers in binding order, without bindless
++    /// samplers.
++    samplers: Option<Arc<[sampler::SamplerIndex]>>,
+     dynamic_buffers: Vec<DynamicBuffer>,
+ }
+ 
+@@ -1290,6 +1326,18 @@
+     special_constants: Option<PipelineLayoutSpecialConstants>,
+     immediates_info: Option<ImmediatesInfo>,
+     sampler_heap_root_index: Option<RootIndex>,
++    /// stencil patch: the sampler table, without bindless samplers.
++    sampler_table: Option<SamplerTableLayout>,
++}
++
++/// stencil patch: where a pipeline layout without bindless samplers has its
++/// sampler table and which bind groups fill it.
++#[derive(Debug, Clone, Copy)]
++struct SamplerTableLayout {
++    root_index: RootIndex,
++    /// A bit per bind group with samplers; the table holds their samplers in
++    /// group order.
++    groups: u8,
+ }
+ 
+ unsafe impl Send for PipelineLayoutShared {}
+--- a/src/dx12/sampler.rs
++++ b/src/dx12/sampler.rs
+@@ -1,8 +1,12 @@
+ //! Sampler management for DX12.
+ //!
+ //! Nearly identical to the Vulkan sampler cache, with added descriptor heap management.
++//!
++//! stencil patch: adapters without bindless samplers (Resource Binding Tier 1)
++//! keep the cache in a CPU-only heap and copy the samplers a draw binds into a
++//! small shader-visible heap of their own ([`SamplerTableHeap`]).
+ 
+-use alloc::vec::Vec;
++use alloc::{boxed::Box, string::String, vec::Vec};
+ 
+ use hashbrown::{hash_map::Entry, HashMap};
+ 
+@@ -64,6 +68,20 @@
+     ref_count: u32,
+ }
+ 
++/// stencil patch: a shader-visible sampler heap holding exactly the samplers
++/// of one sampler table, from its first descriptor on.
++///
++/// Every table starts at the start of its own heap because Parallels' D3D12
++/// driver (Resource Binding Tier 1) reads sampler tables from the start of
++/// the bound sampler heap whatever the table's handle says.
++#[derive(Clone, Debug)]
++pub(crate) struct SamplerTableHeap {
++    /// The heap, to bind with `SetDescriptorHeaps`.
++    pub heap: ID3D12DescriptorHeap,
++    /// The table: the heap's first descriptor.
++    pub gpu: D3D12_GPU_DESCRIPTOR_HANDLE,
++}
++
+ /// Container for the mutable management state of the sampler heap.
+ ///
+ /// We have this separated, using interior mutability, to allow for the outside world
+@@ -84,6 +102,9 @@
+     state: Mutex<SamplerHeapState>,
+ 
+     /// The heap itself.
++    ///
++    /// stencil patch: shader-visible with bindless samplers. Without, a
++    /// CPU-only heap the [`SamplerTableHeap`]s copy their samplers from.
+     heap: ID3D12DescriptorHeap,
+     /// The CPU-side handle to the first descriptor in the heap.
+     ///
+@@ -98,6 +119,10 @@
+ 
+     /// This is the device-specific size of sampler descriptors.
+     descriptor_stride: u32,
++
++    /// stencil patch: the [`SamplerTableHeap`] of each sequence of samplers
++    /// a draw has bound; `None` with bindless samplers.
++    tables: Option<Mutex<HashMap<Box<[SamplerIndex]>, SamplerTableHeap>>>,
+ }
+ 
+ impl SamplerHeap {
+@@ -114,17 +139,29 @@
+             .max_sampler_descriptor_heap_size
+             .min(SAMPLER_HEAP_SIZE_CLAMP);
+ 
++        // stencil patch: sampler tables copy from the cache, and copies want a
++        // CPU-only source heap.
++        let bindless = private_caps.bindless_samplers;
+         let desc = D3D12_DESCRIPTOR_HEAP_DESC {
+             Type: D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
+             NumDescriptors: max_unique_samplers,
+-            Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
++            Flags: if bindless {
++                D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE
++            } else {
++                D3D12_DESCRIPTOR_HEAP_FLAG_NONE
++            },
+             NodeMask: 0,
+         };
+         let heap = unsafe { device.CreateDescriptorHeap::<ID3D12DescriptorHeap>(&desc) }
+             .into_device_result("Failed to create global GPU-Visible Sampler Descriptor Heap")?;
+ 
+         let heap_cpu_start_handle = unsafe { heap.GetCPUDescriptorHandleForHeapStart() };
+-        let heap_gpu_start_handle = unsafe { heap.GetGPUDescriptorHandleForHeapStart() };
++        // stencil patch: only shader-visible heaps have GPU handles.
++        let heap_gpu_start_handle = if bindless {
++            unsafe { heap.GetGPUDescriptorHandleForHeapStart() }
++        } else {
++            D3D12_GPU_DESCRIPTOR_HANDLE::default()
++        };
+ 
+         let descriptor_stride =
+             unsafe { device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER) };
+@@ -139,15 +176,21 @@
+             heap_cpu_start_handle,
+             heap_gpu_start_handle,
+             descriptor_stride,
++            tables: (!bindless).then(|| Mutex::new(HashMap::new())),
+         })
+     }
+ 
+     /// Returns a reference to the raw descriptor heap.
+-    pub fn heap(&self) -> &ID3D12DescriptorHeap {
+-        &self.heap
++    ///
++    /// stencil patch: `None` without bindless samplers, whose passes bind a
++    /// [`SamplerTableHeap`] per draw instead.
++    pub fn heap(&self) -> Option<&ID3D12DescriptorHeap> {
++        self.tables.is_none().then_some(&self.heap)
+     }
+ 
+     /// Returns a reference the handle to be bound to the descriptor table.
++    ///
++    /// stencil patch: bindless samplers only.
+     pub fn gpu_descriptor_table(&self) -> D3D12_GPU_DESCRIPTOR_HANDLE {
+         self.heap_gpu_start_handle
+     }
+@@ -245,8 +288,155 @@
+         //
+         // As samplers only exist as descriptors in the heap, there is nothing needed to be done to destroy the sampler.
+         if cache_entry.ref_count == 0 {
++            // stencil patch: the index may come back as another sampler, so
++            // the table heaps holding this one go.
++            if let Some(tables) = &self.tables {
++                let index = cache_entry.index;
++                tables
++                    .lock()
++                    .retain(|samplers, _| !samplers.contains(&index));
++            }
+             state.freelist.push(cache_entry.index);
+             hash_map_entry.remove();
+         }
+     }
++
++    /// stencil patch: the heap of the sampler table holding `samplers` (the
++    /// samplers of a draw's bind groups, in register order), made on first use
++    /// and kept while all of them live.
++    ///
++    /// Its descriptors are copies, so heaps a command list holds stay valid
++    /// after the cache lets go of them.
++    pub fn table_heap(
++        &self,
++        device: &ID3D12Device,
++        samplers: &[SamplerIndex],
++    ) -> Result<SamplerTableHeap, crate::DeviceError> {
++        let tables = self
++            .tables
++            .as_ref()
++            .expect("sampler table heaps exist only without bindless samplers");
++        let mut tables = tables.lock();
++        if let Some(table) = tables.get(samplers) {
++            return Ok(table.clone());
++        }
++        profiling::scope!("SamplerHeap::table_heap");
++        let desc = D3D12_DESCRIPTOR_HEAP_DESC {
++            Type: D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
++            NumDescriptors: samplers.len() as u32,
++            Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
++            NodeMask: 0,
++        };
++        let heap = unsafe { device.CreateDescriptorHeap::<ID3D12DescriptorHeap>(&desc) }
++            .into_device_result("Sampler table heap creation")?;
++        let start = unsafe { heap.GetCPUDescriptorHandleForHeapStart() };
++        let stride = self.descriptor_stride as usize;
++        for (slot, index) in samplers.iter().enumerate() {
++            let src = D3D12_CPU_DESCRIPTOR_HANDLE {
++                ptr: self.heap_cpu_start_handle.ptr + stride * index.0 as usize,
++            };
++            let dst = D3D12_CPU_DESCRIPTOR_HANDLE {
++                ptr: start.ptr + stride * slot,
++            };
++            unsafe {
++                device.CopyDescriptorsSimple(1, dst, src, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)
++            };
++        }
++        let table = SamplerTableHeap {
++            gpu: unsafe { heap.GetGPUDescriptorHandleForHeapStart() },
++            heap,
++        };
++        tables.insert(samplers.into(), table.clone());
++        Ok(table)
++    }
++}
++
++/// stencil patch: turns the HLSL naga writes for bindless samplers into
++/// samplers in registers of their own, for pipeline layouts that bind a
++/// sampler table. naga 30 always declares both sampler heaps and an index
++/// buffer per group, and initializes each sampler from them:
++///
++/// ```hlsl
++/// SamplerState nagaSamplerHeap[2048]: register(s0, space0);
++/// SamplerComparisonState nagaComparisonSamplerHeap[2048]: register(s2048, space0);
++/// StructuredBuffer<uint> nagaGroup1SamplerIndexArray : register(t3, space0);
++/// static const SamplerState s = nagaSamplerHeap[nagaGroup1SamplerIndexArray[4]];
++/// ```
++///
++/// Those layouts give each sampler its table register as its index (4 here),
++/// so this drops the heaps and index buffers and declares
++/// `SamplerState s : register(s4);`. Fails when the heaps or index buffers
++/// are still used afterwards: binding arrays of samplers index them in
++/// expressions, and those need bindless samplers.
++pub(super) fn bind_sampler_registers(source: &str) -> Result<String, String> {
++    /// Sampler type and the heap naga reads it from.
++    const HEAPS: [(&str, &str); 2] = [
++        ("SamplerState", "nagaSamplerHeap"),
++        ("SamplerComparisonState", "nagaComparisonSamplerHeap"),
++    ];
++    const INDEX_BUFFER: &str = "StructuredBuffer<uint> ";
++    let mut out = String::with_capacity(source.len());
++    let mut index_buffers = Vec::new();
++    'lines: for line in source.split_inclusive('\n') {
++        let text = line.trim_end();
++        if let Some(name) = text.strip_prefix(INDEX_BUFFER) {
++            if let Some((name, _)) = name.split_once(" : register(") {
++                if name.contains("SamplerIndexArray") {
++                    index_buffers.push(name);
++                    continue;
++                }
++            }
++        }
++        for (ty, heap) in HEAPS {
++            let Some(rest) = text
++                .strip_prefix(ty)
++                .and_then(|rest| rest.strip_prefix(' '))
++            else {
++                continue;
++            };
++            if rest.starts_with(heap) && rest[heap.len()..].starts_with('[') {
++                continue 'lines;
++            }
++        }
++        if let Some(global) = text.strip_prefix("static const ") {
++            for (ty, heap) in HEAPS {
++                let Some((name, index)) = global
++                    .strip_prefix(ty)
++                    .and_then(|rest| rest.strip_prefix(' '))
++                    .and_then(|rest| rest.split_once(" = "))
++                else {
++                    continue;
++                };
++                let Some(register) = index
++                    .strip_prefix(heap)
++                    .and_then(|rest| rest.strip_prefix('['))
++                    .and_then(|rest| rest.strip_suffix("]];"))
++                    .and_then(|rest| rest.rsplit_once('['))
++                    .map(|(_, register)| register)
++                    .filter(|register| register.bytes().all(|byte| byte.is_ascii_digit()))
++                else {
++                    continue;
++                };
++                out.push_str(ty);
++                out.push(' ');
++                out.push_str(name);
++                out.push_str(" : register(s");
++                out.push_str(register);
++                out.push_str(");\n");
++                continue 'lines;
++            }
++        }
++        out.push_str(line);
++    }
++    let leftover = HEAPS
++        .iter()
++        .map(|&(_, heap)| heap)
++        .chain(index_buffers)
++        .find(|name| out.contains(name));
++    match leftover {
++        Some(name) => Err(format!(
++            "HLSL: {name} is used beyond sampler declarations (binding arrays of samplers need Resource Binding Tier 2)"
++        )),
++        None => Ok(out),
++    }
+ }
 --- a/src/metal/adapter.rs
 +++ b/src/metal/adapter.rs
 @@ -1,11 +1,11 @@
@@ -24,12 +845,10 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
  };
  use wgt::{AstcBlock, AstcChannel};
  
-@@ -26,6 +26,59 @@
- /// at runtime but doesn't declare the methods in its class.
- fn device_class_responds_to(device: &ProtocolObject<dyn MTLDevice>, sel: Sel) -> bool {
+@@ -28,6 +28,59 @@
      AnyObject::class(device.as_ref()).responds_to(sel)
-+}
-+
+ }
+ 
 +/// stencil patch: the newest MSL version up to `ceiling` that `device`'s
 +/// compiler accepts, found by compiling an empty kernel with each in turn.
 +/// `ceiling` when none compiles, so pipelines still report the compiler's own
@@ -81,9 +900,11 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +        );
 +    }
 +    version
- }
- 
++}
++
  /// Maximum number of command buffers for `MTLCommandQueue`s that we create.
+ ///
+ /// If a [new command buffer] is requested when Metal has run out of command
 @@ -729,6 +782,7 @@
          } else {
              MTLLanguageVersion::Version1_0

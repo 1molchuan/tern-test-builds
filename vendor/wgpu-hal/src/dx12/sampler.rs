@@ -1,8 +1,12 @@
 //! Sampler management for DX12.
 //!
 //! Nearly identical to the Vulkan sampler cache, with added descriptor heap management.
+//!
+//! stencil patch: adapters without bindless samplers (Resource Binding Tier 1)
+//! keep the cache in a CPU-only heap and copy the samplers a draw binds into a
+//! small shader-visible heap of their own ([`SamplerTableHeap`]).
 
-use alloc::vec::Vec;
+use alloc::{boxed::Box, string::String, vec::Vec};
 
 use hashbrown::{hash_map::Entry, HashMap};
 
@@ -64,6 +68,20 @@ struct CacheEntry {
     ref_count: u32,
 }
 
+/// stencil patch: a shader-visible sampler heap holding exactly the samplers
+/// of one sampler table, from its first descriptor on.
+///
+/// Every table starts at the start of its own heap because Parallels' D3D12
+/// driver (Resource Binding Tier 1) reads sampler tables from the start of
+/// the bound sampler heap whatever the table's handle says.
+#[derive(Clone, Debug)]
+pub(crate) struct SamplerTableHeap {
+    /// The heap, to bind with `SetDescriptorHeaps`.
+    pub heap: ID3D12DescriptorHeap,
+    /// The table: the heap's first descriptor.
+    pub gpu: D3D12_GPU_DESCRIPTOR_HANDLE,
+}
+
 /// Container for the mutable management state of the sampler heap.
 ///
 /// We have this separated, using interior mutability, to allow for the outside world
@@ -84,6 +102,9 @@ pub(crate) struct SamplerHeap {
     state: Mutex<SamplerHeapState>,
 
     /// The heap itself.
+    ///
+    /// stencil patch: shader-visible with bindless samplers. Without, a
+    /// CPU-only heap the [`SamplerTableHeap`]s copy their samplers from.
     heap: ID3D12DescriptorHeap,
     /// The CPU-side handle to the first descriptor in the heap.
     ///
@@ -98,6 +119,10 @@ pub(crate) struct SamplerHeap {
 
     /// This is the device-specific size of sampler descriptors.
     descriptor_stride: u32,
+
+    /// stencil patch: the [`SamplerTableHeap`] of each sequence of samplers
+    /// a draw has bound; `None` with bindless samplers.
+    tables: Option<Mutex<HashMap<Box<[SamplerIndex]>, SamplerTableHeap>>>,
 }
 
 impl SamplerHeap {
@@ -114,17 +139,29 @@ impl SamplerHeap {
             .max_sampler_descriptor_heap_size
             .min(SAMPLER_HEAP_SIZE_CLAMP);
 
+        // stencil patch: sampler tables copy from the cache, and copies want a
+        // CPU-only source heap.
+        let bindless = private_caps.bindless_samplers;
         let desc = D3D12_DESCRIPTOR_HEAP_DESC {
             Type: D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
             NumDescriptors: max_unique_samplers,
-            Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+            Flags: if bindless {
+                D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE
+            } else {
+                D3D12_DESCRIPTOR_HEAP_FLAG_NONE
+            },
             NodeMask: 0,
         };
         let heap = unsafe { device.CreateDescriptorHeap::<ID3D12DescriptorHeap>(&desc) }
             .into_device_result("Failed to create global GPU-Visible Sampler Descriptor Heap")?;
 
         let heap_cpu_start_handle = unsafe { heap.GetCPUDescriptorHandleForHeapStart() };
-        let heap_gpu_start_handle = unsafe { heap.GetGPUDescriptorHandleForHeapStart() };
+        // stencil patch: only shader-visible heaps have GPU handles.
+        let heap_gpu_start_handle = if bindless {
+            unsafe { heap.GetGPUDescriptorHandleForHeapStart() }
+        } else {
+            D3D12_GPU_DESCRIPTOR_HANDLE::default()
+        };
 
         let descriptor_stride =
             unsafe { device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER) };
@@ -139,15 +176,21 @@ impl SamplerHeap {
             heap_cpu_start_handle,
             heap_gpu_start_handle,
             descriptor_stride,
+            tables: (!bindless).then(|| Mutex::new(HashMap::new())),
         })
     }
 
     /// Returns a reference to the raw descriptor heap.
-    pub fn heap(&self) -> &ID3D12DescriptorHeap {
-        &self.heap
+    ///
+    /// stencil patch: `None` without bindless samplers, whose passes bind a
+    /// [`SamplerTableHeap`] per draw instead.
+    pub fn heap(&self) -> Option<&ID3D12DescriptorHeap> {
+        self.tables.is_none().then_some(&self.heap)
     }
 
     /// Returns a reference the handle to be bound to the descriptor table.
+    ///
+    /// stencil patch: bindless samplers only.
     pub fn gpu_descriptor_table(&self) -> D3D12_GPU_DESCRIPTOR_HANDLE {
         self.heap_gpu_start_handle
     }
@@ -245,8 +288,155 @@ impl SamplerHeap {
         //
         // As samplers only exist as descriptors in the heap, there is nothing needed to be done to destroy the sampler.
         if cache_entry.ref_count == 0 {
+            // stencil patch: the index may come back as another sampler, so
+            // the table heaps holding this one go.
+            if let Some(tables) = &self.tables {
+                let index = cache_entry.index;
+                tables
+                    .lock()
+                    .retain(|samplers, _| !samplers.contains(&index));
+            }
             state.freelist.push(cache_entry.index);
             hash_map_entry.remove();
         }
+    }
+
+    /// stencil patch: the heap of the sampler table holding `samplers` (the
+    /// samplers of a draw's bind groups, in register order), made on first use
+    /// and kept while all of them live.
+    ///
+    /// Its descriptors are copies, so heaps a command list holds stay valid
+    /// after the cache lets go of them.
+    pub fn table_heap(
+        &self,
+        device: &ID3D12Device,
+        samplers: &[SamplerIndex],
+    ) -> Result<SamplerTableHeap, crate::DeviceError> {
+        let tables = self
+            .tables
+            .as_ref()
+            .expect("sampler table heaps exist only without bindless samplers");
+        let mut tables = tables.lock();
+        if let Some(table) = tables.get(samplers) {
+            return Ok(table.clone());
+        }
+        profiling::scope!("SamplerHeap::table_heap");
+        let desc = D3D12_DESCRIPTOR_HEAP_DESC {
+            Type: D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
+            NumDescriptors: samplers.len() as u32,
+            Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+            NodeMask: 0,
+        };
+        let heap = unsafe { device.CreateDescriptorHeap::<ID3D12DescriptorHeap>(&desc) }
+            .into_device_result("Sampler table heap creation")?;
+        let start = unsafe { heap.GetCPUDescriptorHandleForHeapStart() };
+        let stride = self.descriptor_stride as usize;
+        for (slot, index) in samplers.iter().enumerate() {
+            let src = D3D12_CPU_DESCRIPTOR_HANDLE {
+                ptr: self.heap_cpu_start_handle.ptr + stride * index.0 as usize,
+            };
+            let dst = D3D12_CPU_DESCRIPTOR_HANDLE {
+                ptr: start.ptr + stride * slot,
+            };
+            unsafe {
+                device.CopyDescriptorsSimple(1, dst, src, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)
+            };
+        }
+        let table = SamplerTableHeap {
+            gpu: unsafe { heap.GetGPUDescriptorHandleForHeapStart() },
+            heap,
+        };
+        tables.insert(samplers.into(), table.clone());
+        Ok(table)
+    }
+}
+
+/// stencil patch: turns the HLSL naga writes for bindless samplers into
+/// samplers in registers of their own, for pipeline layouts that bind a
+/// sampler table. naga 30 always declares both sampler heaps and an index
+/// buffer per group, and initializes each sampler from them:
+///
+/// ```hlsl
+/// SamplerState nagaSamplerHeap[2048]: register(s0, space0);
+/// SamplerComparisonState nagaComparisonSamplerHeap[2048]: register(s2048, space0);
+/// StructuredBuffer<uint> nagaGroup1SamplerIndexArray : register(t3, space0);
+/// static const SamplerState s = nagaSamplerHeap[nagaGroup1SamplerIndexArray[4]];
+/// ```
+///
+/// Those layouts give each sampler its table register as its index (4 here),
+/// so this drops the heaps and index buffers and declares
+/// `SamplerState s : register(s4);`. Fails when the heaps or index buffers
+/// are still used afterwards: binding arrays of samplers index them in
+/// expressions, and those need bindless samplers.
+pub(super) fn bind_sampler_registers(source: &str) -> Result<String, String> {
+    /// Sampler type and the heap naga reads it from.
+    const HEAPS: [(&str, &str); 2] = [
+        ("SamplerState", "nagaSamplerHeap"),
+        ("SamplerComparisonState", "nagaComparisonSamplerHeap"),
+    ];
+    const INDEX_BUFFER: &str = "StructuredBuffer<uint> ";
+    let mut out = String::with_capacity(source.len());
+    let mut index_buffers = Vec::new();
+    'lines: for line in source.split_inclusive('\n') {
+        let text = line.trim_end();
+        if let Some(name) = text.strip_prefix(INDEX_BUFFER) {
+            if let Some((name, _)) = name.split_once(" : register(") {
+                if name.contains("SamplerIndexArray") {
+                    index_buffers.push(name);
+                    continue;
+                }
+            }
+        }
+        for (ty, heap) in HEAPS {
+            let Some(rest) = text
+                .strip_prefix(ty)
+                .and_then(|rest| rest.strip_prefix(' '))
+            else {
+                continue;
+            };
+            if rest.starts_with(heap) && rest[heap.len()..].starts_with('[') {
+                continue 'lines;
+            }
+        }
+        if let Some(global) = text.strip_prefix("static const ") {
+            for (ty, heap) in HEAPS {
+                let Some((name, index)) = global
+                    .strip_prefix(ty)
+                    .and_then(|rest| rest.strip_prefix(' '))
+                    .and_then(|rest| rest.split_once(" = "))
+                else {
+                    continue;
+                };
+                let Some(register) = index
+                    .strip_prefix(heap)
+                    .and_then(|rest| rest.strip_prefix('['))
+                    .and_then(|rest| rest.strip_suffix("]];"))
+                    .and_then(|rest| rest.rsplit_once('['))
+                    .map(|(_, register)| register)
+                    .filter(|register| register.bytes().all(|byte| byte.is_ascii_digit()))
+                else {
+                    continue;
+                };
+                out.push_str(ty);
+                out.push(' ');
+                out.push_str(name);
+                out.push_str(" : register(s");
+                out.push_str(register);
+                out.push_str(");\n");
+                continue 'lines;
+            }
+        }
+        out.push_str(line);
+    }
+    let leftover = HEAPS
+        .iter()
+        .map(|&(_, heap)| heap)
+        .chain(index_buffers)
+        .find(|name| out.contains(name));
+    match leftover {
+        Some(name) => Err(format!(
+            "HLSL: {name} is used beyond sampler declarations (binding arrays of samplers need Resource Binding Tier 2)"
+        )),
+        None => Ok(out),
     }
 }
