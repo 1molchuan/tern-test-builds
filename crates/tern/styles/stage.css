@@ -771,6 +771,13 @@ html.tn-status .tn-head .tn-git {
 	&.dragging::before {
 		background: rgb(from var(--accent) r g b/55%);
 	}
+	/* dragged, it covers the window: the divider follows the pointer a frame behind (stage.rs drag_move), and
+	   nothing the pointer crosses meanwhile hovers */
+	&.dragging::after {
+		content: '';
+		position: fixed;
+		inset: 0;
+	}
 }
 
 /* ---------- empty state */

@@ -6,10 +6,12 @@
 //! panes outside the active tab are hidden. Panes sit at percentages of the
 //! stage, so the panel's resizes need no layout pass here; dividers are
 //! 7 px grips over the split lines, dragged to change a split's ratio
-//! (double-click: back to even). Unfocused panes are veiled, and a
-//! headerless split marks its focused pane with a line along the top; the
-//! zoomed pane fills the stage. With no tab open the stage shows the empty
-//! state.
+//! (double-click: back to even). A drag takes the ratio once per frame
+//! ([`tick`]), where the pointer last was: the panes it resizes lay out at
+//! one width per frame, however many moves arrived since the last.
+//! Unfocused panes are veiled, and a headerless split marks its focused
+//! pane with a line along the top; the zoomed pane fills the stage. With no
+//! tab open the stage shows the empty state.
 //!
 //! **Motion.** When the active tab's arrangement changes (a split, a closed
 //! pane, a moved or swapped pane, zoom, evening out; not a divider drag,
@@ -46,7 +48,9 @@ use stencil_ui::{
 	Component, Event, EventKind, HiddenStyles, InlineStyle, NodeId, TimerId, WebEvent,
 	anim::{AnimId, Fill, Timing},
 	css::{Length, Property},
-	gfx, ui,
+	gfx,
+	paint::client_rect,
+	ui,
 };
 
 use super::{Tern, commands::Command, find, menus, palette};
@@ -532,6 +536,9 @@ pub struct Drag {
 	axis:  Axis,
 	/// Its area (fractions of the stage).
 	area:  Rect,
+	/// The ratio the pointer moved it to since the last frame, which
+	/// [`tick`] takes.
+	to:    Option<f32>,
 }
 
 /// The mounted stage.
@@ -2205,6 +2212,7 @@ fn sync_dividers(
 					on:pointerdown={move |app: &mut Tern, ev| drag_start(app, split, ev)}
 					on:pointermove={drag_move}
 					on:pointerup={drag_end}
+					on:pointercancel={drag_end}
 					on:dblclick={move |app: &mut Tern, _| { app.session.set_ratio(split, 0.5, floor(app)); sync(app); }}/>
 			);
 			ui.add_class(r.root, if d.axis == Axis::Row { "row" } else { "col" });
@@ -2271,28 +2279,45 @@ fn drag_start(app: &mut Tern, split: u64, ev: &mut Event) {
 	ev.stop();
 	app.ui.set_pointer_capture(ev.current);
 	app.ui.add_class(ev.current, "dragging");
-	app.stage.drag = Some(Drag { split, axis: d.axis, area: d.area });
+	app.stage.drag = Some(Drag { split, axis: d.axis, area: d.area, to: None });
 }
 
-/// Follows the pointer with the dragged divider.
+/// Follows the pointer with the dragged divider: notes the ratio for the
+/// next frame ([`drag_apply`]). Reads the stage's box as last laid out, so
+/// the moves queued between frames lay nothing out.
 fn drag_move(app: &mut Tern, ev: &mut Event) {
-	let Some(d) = app.stage.drag else {
+	let Some(d) = app.stage.drag.as_mut() else {
 		return;
 	};
-	let r = app.ui.rect(app.stage.root);
+	let r = client_rect(&app.ui, app.stage.root);
 	if r.w <= 0.0 || r.h <= 0.0 {
 		return;
 	}
-	let ratio = match d.axis {
+	d.to = Some(match d.axis {
 		Axis::Row => ((ev.x - r.x) / r.w - d.area.x) / d.area.w,
 		Axis::Column => ((ev.y - r.y) / r.h - d.area.y) / d.area.h,
+	});
+}
+
+/// Moves the dragged divider to the ratio its pointer last asked for.
+fn drag_apply(app: &mut Tern) {
+	let Some((split, ratio)) = app
+		.stage
+		.drag
+		.as_mut()
+		.and_then(|d| Some((d.split, d.to.take()?)))
+	else {
+		return;
 	};
-	app.session.set_ratio(d.split, ratio, floor(app));
+	app.session.set_ratio(split, ratio, floor(app));
 	sync(app);
 }
 
-/// Ends a divider drag.
+/// Ends a divider drag (released or canceled) where the pointer last took
+/// it.
 fn drag_end(app: &mut Tern, ev: &mut Event) {
+	// Still dragging: the last move lands without the arrangement's motion.
+	drag_apply(app);
 	if app.stage.drag.take().is_some() {
 		app.ui.remove_class(ev.current, "dragging");
 		app.render();
@@ -2827,6 +2852,7 @@ pub fn fit(app: &mut Tern) {
 /// views; returns whether frames are needed.
 pub fn tick(app: &mut Tern) -> bool {
 	let _span = tracing::trace_span!("stage_tick").entered();
+	drag_apply(app);
 	// The document clock reads the frame's time already.
 	if app
 		.stage

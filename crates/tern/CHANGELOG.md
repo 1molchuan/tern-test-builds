@@ -12,6 +12,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Dragging the divider between panes keeps up with the pointer instead of stuttering, most of all beside long omp transcripts
+
 ### Fixed
 
 - omp: the working row's spinner and timer, the welcome banner and other parts no longer stay blank after a pane was parked or Tern restarted
