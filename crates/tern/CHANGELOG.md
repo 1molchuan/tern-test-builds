@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.7.1
+
 ### Added
 
 - File editor: selecting text highlights its other occurrences, with marks on the scrollbar
