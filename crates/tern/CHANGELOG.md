@@ -14,40 +14,32 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
-- Added 'Waiting' state for pending patches, scheduling full downloads only after a grace period
-- Added UI status indicator for updates waiting on patch availability
-- Enabled multi‑line input in Carly block with auto‑expanding height
-- Added `css reload` to hot-reload application stylesheets from their source files without requiring a rebuild
-- File editor: selecting text highlights where else it appears, with marks on the scrollbar
-- File editor: ⌃K keeps what it deletes (presses in a row add up) and ⌃Y puts it back; ⌘⌦ deletes to the end of the line (Ctrl+Shift+Delete on PCs)
-- File editor: ⌘L selects the line (again for the next), ⌃J joins lines, and ⌘⏎ and ⌥⌘⏎ open a new line below or above (Ctrl+L, Ctrl+J, Ctrl+Enter and Ctrl+Alt+Enter on PCs)
-- Plugins: `cx:pick` and `cx:prompt` ask you to choose from a list or type a line in a picker over the focused pane, so a plugin command can ask for a branch name without opening a split
+- File editor: selecting text highlights its other occurrences, with marks on the scrollbar
+- File editor: ⌘L selects the line, ⌃J joins lines, and ⌘⏎ and ⌥⌘⏎ open a line below or above (Ctrl+L, Ctrl+J, Ctrl+Enter and Ctrl+Alt+Enter on PCs)
+- File editor: ⌃K cuts to the end of the line and ⌃Y pastes it back; ⌘⌦ deletes to the end of the line (Ctrl+Shift+Delete on PCs)
+- Plugins: `cx:pick` and `cx:prompt` ask for a choice from a list or a line of text over the focused pane
 
 ### Changed
 
-- Shift+Enter now inserts a new line instead of sending the message
-- omp: tool output lines up with the tool's icon instead of its name, and diffs (plugin `diff` elements too) show one column of line numbers instead of two, leaving more room for the code
-- omp and agent chats: each shell command and eval cell shows as one box, with the command or code on top, its output below and a last line saying how it ended and how long it took; images it returns follow the box
-- omp: the Usage sheet shows each limit's full name with its reset time beside it and the meter and what's left below, instead of cutting names short
-- File editor: a folded block shows its closing bracket on the same line (`{⋯}`), and the brackets around the caret are highlighted, not only one right next to it
-- File editor: to drag selected text, press it a moment before you move; a quick drag selects instead
+- Carly blocks: Shift+Enter starts a new line instead of sending, and the message box grows to fit
+- omp and agent chats: each shell command or eval cell is one box with its output, exit status and duration
+- omp: tool output lines up with the tool's icon, and diffs (plugin `diff` too) use one line-number column
+- omp: the Usage sheet shows full limit names and their reset times
+- File editor: folds show their closing bracket (`{⋯}`), and the brackets around the caret are highlighted
+- File editor: dragging selected text takes a brief press first; a quick drag selects instead
 
 ### Fixed
 
-- Corrected URL encoding of build metadata in update queries
-- Resolved Windows symlink targeting issues for folder references
-- Images a program sends as SVG, such as omp's table charts, keep every attribute they set instead of a fixed list, so their text draws in the font they name rather than the terminal font and labels no longer run into the bars beside them
-- QR codes printed with block characters (`npx expo start`) draw without gaps between cells and scan
-- Notification banners show above a browser block's page instead of under it, and clicking or swiping them works there
-- Linux (Wayland): pressing a key once while Tern is busy, such as typing in Settings search on a slower machine, no longer types a burst of extra letters
-- Settings search keeps up with typing instead of pausing on each letter, most of all the first one on slower machines
-- Settings search results show the prompt style previews (Terminal › Prompt) instead of empty boxes
-- File editor: Fold all and hovering the line numbers no longer freeze on files with unclosed or far-apart brackets, and typing stays fast with many blocks folded
-- File editor: an indented block no longer folds short at a line inside a multi-line string or comment
-- Search results (`rg`, `grep`) with a megabyte-long line no longer freeze Tern, even after reopening it; lines past 4,096 bytes (in plugin `code` and `diff` too) end in how much is left out
+- Text in SVG images, such as omp's charts, uses the font they ask for, so labels no longer overlap or run off the edge
+- QR codes drawn with block characters (`npx expo start`) no longer have gaps and scan
+- Notification banners show above browser blocks and take clicks and swipes there
+- Settings search keeps up with typing and shows the prompt style previews
+- Search results with megabyte-long lines (`rg`, `grep`) no longer freeze Tern; lines past 4,096 bytes are cut short
 - Check for Updates right after a release says an update is on its way instead of up to date, and it arrives even with Update automatically off
-- omp: text in SVG figures and table charts uses the font the figure asks for instead of Tern's monospace font, so chart labels no longer run off the edge or overlap their numbers
-- omp: double-clicking a word in the composer selects the whole word instead of only the part before where the first click put the caret, and dragging on after the double-click extends the selection by words
+- File editor: folding no longer freezes or slows typing on files with unclosed or far-apart brackets
+- File editor: indented blocks no longer fold short at a multi-line string or comment
+- omp: double-clicking a word in the composer selects all of it, and dragging on extends by words
+- Linux (Wayland): a key pressed while Tern is busy no longer types a burst of extra letters
 
 ## 0.7.0
 
