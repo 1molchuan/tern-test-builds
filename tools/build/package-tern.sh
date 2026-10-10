@@ -7,8 +7,8 @@
 #
 # TARGET is one of macos-arm64, macos-x86_64, linux-x86_64, linux-arm64,
 # linux-musl-x86_64, linux-musl-arm64, windows-x86_64, windows-arm64. The
-# host is Linux of either arch for macOS and Windows targets, which are
-# cross-compiled, and of the target's arch for Linux ones:
+# host is Linux of either arch for macOS, Windows and musl targets, which are
+# cross-compiled, and of the target's arch for glibc ones:
 #   macOS    clang and LLVM's ld64.lld link against the macOS SDK (pinned
 #            below); a host build of Tern packages the executable
 #            (`tern bundle --exe`), rcodesign signs and notarizes, and
@@ -23,16 +23,18 @@
 #            AlmaLinux the script reruns itself in an almalinux:8 container
 #            of the host's arch (Docker required), with its Cargo target
 #            under target/almalinux
-#   musl     on Alpine, linked dynamically so Wayland, xkbcommon and Vulkan
-#            can be dlopened: off Alpine the script reruns itself in an
-#            alpine container of the host's arch (Docker required), with its
-#            Cargo target under target/alpine
+#   musl     clang and LLVM's lld against Alpine's musl, libstdc++ and libgcc
+#            for the target's arch, linked dynamically so Wayland, xkbcommon
+#            and Vulkan can be dlopened; apk installs the packages (checked
+#            against Alpine's signing keys) once under target/cross, in an
+#            alpine container (Docker required)
 # Pinned downloads (SDK, cargo-xwin, rcodesign, ConPTY) are SHA-256 checked;
 # the tools are kept under target/cross. The host provides curl, git, zip,
 # unzip, clang, lld and llvm (ld64.lld, lld-link, llvm-ar, llvm-rc on PATH
 # or in llvm-config's bindir), and for macOS targets cmake, zlib and bzip2
 # headers and mkfs.hfsplus (Ubuntu: clang lld llvm cmake zlib1g-dev
-# libbz2-dev hfsprogs zip unzip); Linux legs use their container's objcopy.
+# libbz2-dev hfsprogs zip unzip); glibc legs use their container's objcopy,
+# musl legs llvm-objcopy.
 # It writes into OUT_DIR, printing each file's path on a line of its own:
 #   macOS    Tern-VERSION-TARGET.zip: Tern.app, signed (below), zipped, what
 #            installed Terns update from; Tern-VERSION-TARGET.dmg: the disk
@@ -156,13 +158,7 @@ in_container() {
 }
 
 case $target in
-linux-musl-*)
-	if [[ ! -e /etc/alpine-release ]]; then
-		in_container alpine:3.22 alpine 'apk add --no-cache bash build-base curl git linux-headers >/dev/null'
-	fi
-	export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=-crt-static"
-	;;
-linux-*)
+linux-x86_64 | linux-arm64)
 	if [[ ! -e /etc/almalinux-release ]]; then
 		in_container almalinux:8 almalinux 'dnf install -qy gcc gcc-c++ git tar gzip >/dev/null'
 	fi
@@ -270,9 +266,40 @@ windows-*)
 	cross=(env PATH="$tools/clang:$xwin:$PATH")
 	build=(cargo xwin build)
 	;;
+linux-musl-*)
+	# The sysroot: Alpine's headers and libraries (musl, libstdc++ for Luau,
+	# libgcc and GCC's crt files) for the target's arch, which apk in an
+	# alpine container of the host's arch installs; only /lib, /usr/include
+	# and /usr/lib are kept.
+	arch=${triple%%-*}
+	sysroot=$tools/alpine-3.22-$arch
+	if [[ ! -d $sysroot ]]; then
+		mkdir -p "$tools"
+		docker run --rm -v "$tools:/cross" alpine:3.22 sh -euc '
+			apk add -q --root /sysroot --initdb --arch "$1" --keys-dir "/usr/share/apk/keys/$1" \
+				--repositories-file /etc/apk/repositories --no-scripts --no-cache \
+				gcc libstdc++-dev linux-headers musl-dev
+			rm -rf "$2" && mkdir -p "$2/usr"
+			cp -a /sysroot/lib "$2/"
+			cp -a /sysroot/usr/include /sysroot/usr/lib "$2/usr/"
+			chown -R "$3" "$2"' sh "$arch" "/cross/${sysroot##*/}.part" "$(id -u):$(id -g)" >&2
+		mv "$sysroot.part" "$sysroot"
+	fi
+	# Clang compiles (cc-rs) and links (rustc) against the sysroot, through
+	# its GCC for the C++ headers, crt files and libgcc. Without crt-static
+	# rustc links musl dynamically, as Alpine's own toolchain would.
+	musl=(--target="$triple" --sysroot="$sysroot" --gcc-install-dir="$(echo "$sysroot"/usr/lib/gcc/*/*)")
+	env=${triple//-/_}
+	declare -x "CARGO_TARGET_${env^^}_LINKER=clang" "CC_$env=clang" "CXX_$env=clang++" "AR_$env=llvm-ar" \
+		"CFLAGS_$env=${musl[*]}" "CXXFLAGS_$env=${musl[*]}"
+	cross=(env RUSTFLAGS="-Ctarget-feature=-crt-static ${musl[*]/#/-Clink-arg=} -Clink-arg=-fuse-ld=lld")
+	build=(cargo build)
+	objcopy=llvm-objcopy
+	;;
 *)
 	cross=()
 	build=(cargo build)
+	objcopy=objcopy
 	;;
 esac
 # Release builds carry Luau's native code generator for plugins; dev builds
@@ -387,8 +414,8 @@ macos-*)
 	;;
 linux-*)
 	mkdir -p "$stage/tern" "$stage/symbols/tern"
-	objcopy --only-keep-debug "$bin" "$stage/symbols/tern/tern.debug"
-	objcopy --strip-all --add-gnu-debuglink="$stage/symbols/tern/tern.debug" "$bin" "$stage/tern/tern"
+	"$objcopy" --only-keep-debug "$bin" "$stage/symbols/tern/tern.debug"
+	"$objcopy" --strip-all --add-gnu-debuglink="$stage/symbols/tern/tern.debug" "$bin" "$stage/tern/tern"
 	artifact=$out/$name.tar.gz
 	symbols=$out/$name-symbols.tar.gz
 	tar -C "$stage" -czf "$artifact" tern

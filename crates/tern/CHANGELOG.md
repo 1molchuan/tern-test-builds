@@ -12,6 +12,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Linux on ARM with musl (Alpine and others): Tern builds for it, and `tern remote setup` installs Tern on such hosts
+
 ### Changed
 
 - "Also attached here" and the avatars in the tab bar show only people connected from other machines, no longer your own windows and scripts
