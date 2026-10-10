@@ -47,6 +47,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Search results (`rg`, `grep`) with a megabyte-long line no longer freeze Tern, even after reopening it; lines past 4,096 bytes (in plugin `code` and `diff` too) end in how much is left out
 - Check for Updates right after a release says an update is on its way instead of up to date, and it arrives even with Update automatically off
 - omp: text in SVG figures and table charts uses the font the figure asks for instead of Tern's monospace font, so chart labels no longer run off the edge or overlap their numbers
+- omp: double-clicking a word in the composer selects the whole word instead of only the part before where the first click put the caret, and dragging on after the double-click extends the selection by words
 
 ## 0.7.0
 

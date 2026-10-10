@@ -39,8 +39,10 @@
 //! by dragging in the text (`.selecting` while one shows, drawn as the
 //! program's selection is). A click places the program's caret; on a field
 //! without the focus (and not `readonly`) it asks the program for the keys
-//! with a `focus` event instead. Undo goes to the program as an `undo`
-//! event: the text's history is the program's.
+//! with a `focus` event instead. A double click selects the word under it
+//! in the text itself, whole wherever the caret or a decoration splits its
+//! drawing, and dragging on extends that selection by words. Undo goes to
+//! the program as an `undo` event: the text's history is the program's.
 //!
 //! An IME composition under way in the focused field ([`compose`]: the
 //! host's input field holds it, keys and the commit still go to the
@@ -66,7 +68,8 @@ use stencil_kit::highlight::{Grammar, Spans, Token};
 use stencil_term::{Document, Kind, Node};
 use stencil_textbuf::segment;
 use stencil_ui::{
-	Event, EventKind, HasUi, InlineStyle, NodeId, NodeKind, PointerButton, Tag, TextPos, Ui,
+	Event, EventKind, HasUi, InlineStyle, NodeId, NodeKind, PointerButton, PointerType, Tag,
+	TextPos, Ui,
 	css::{Property as P, TransformFn},
 	gfx,
 	input::{Preedit, selection_range},
@@ -322,6 +325,9 @@ struct Ed {
 	/// The native selection, drawn instead of the program's caret and
 	/// anchor; dropped when the text changes.
 	sel:     Option<Sel>,
+	/// The word (text bytes) a double click selected, while its button
+	/// stays down: moves extend the selection from it by words.
+	word:    Option<(usize, usize)>,
 	/// The x (viewport px) a run of ↑/↓ keeps to.
 	goal:    Option<f32>,
 	/// How far the caret is drawn from where it is laid out (px,
@@ -386,6 +392,29 @@ impl Ed {
 			a.min(b)..a.max(b)
 		});
 		preview.looks(text.len(), caret)
+	}
+
+	/// The text byte drawn under viewport point `at`; `None` off the text
+	/// (on its prompt, ghost or placeholder) or before it is drawn.
+	fn byte_under<A: 'static>(&self, ui: &Ui<A>, at: [f32; 2]) -> Option<usize> {
+		let d = self.drawn.as_ref()?;
+		let runs = runs(ui, self.text?, d.text.len())?;
+		byte_at(&runs, ui.text_position_at(at)?)
+	}
+
+	/// Selects from the double-clicked word `origin` through the word at
+	/// text byte `at`, either way, as a text field's double-click drag does.
+	fn select_words(&mut self, origin: (usize, usize), at: usize) {
+		let Some(d) = &self.drawn else { return };
+		let (a, b) = segment::word_at(d.text.as_str(), at);
+		let (anchor, head) = if a < origin.0 {
+			(origin.1, a)
+		} else {
+			(origin.0, b.max(origin.1))
+		};
+		self.sel =
+			Some(Sel { anchor: byte_to_utf16(&d.text, anchor), head: byte_to_utf16(&d.text, head) });
+		self.goal = None;
 	}
 
 	/// Redraws the text after the native selection or the caret changed
@@ -502,6 +531,14 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let el = m.el;
 	if pass.first {
 		let id = node.id().to_owned();
+		let (down, moved, canceled) = (id.clone(), id.clone(), id.clone());
+		cx.on(el, EventKind::PointerDown, move |st, ui, ev| pointer_down(st, ui, ev, &down));
+		cx.on(el, EventKind::PointerMove, move |st, ui, ev| pointer_move(st, ui, ev, &moved));
+		cx.on(el, EventKind::PointerCancel, move |st, _, _| {
+			if let Some(m) = st.nodes.get_mut(&canceled) {
+				m.state::<Ed>().word = None;
+			}
+		});
 		cx.on(el, EventKind::PointerUp, move |st, ui, ev| pointer_up(st, ui, ev, &id));
 	}
 	let ui = &mut *cx.ui;
@@ -565,6 +602,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ed.focused = focused;
 	if edited || mode.is_some() || readonly {
 		ed.sel = None;
+		ed.word = None;
 		ed.goal = None;
 	}
 	// The program moved its caret itself (←/→, typing): a run of ↑/↓
@@ -812,12 +850,72 @@ fn edit_event(
 	})
 }
 
+/// A primary press in editor `id`: a double click on the focused one
+/// selects the word under it in the editor's own text, not the document's
+/// word (which stops at every text node, and the caret its first click
+/// placed splits the word into two), and holds it for [`pointer_move`] to
+/// extend until the release.
+fn pointer_down<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
+	if ev.button != PointerButton::Primary {
+		return;
+	}
+	let native = st.native_edit && st.focus.as_deref() == Some(id);
+	let Some(m) = st.nodes.get_mut(id) else {
+		return;
+	};
+	let el = m.el;
+	let ed = m.state::<Ed>();
+	ed.word = None;
+	if ev.clicks != 2 || ev.pointer.kind == PointerType::Touch || !native || ed.modal {
+		return;
+	}
+	let Some(at) = ed.byte_under(ui, [ev.x, ev.y]) else {
+		return;
+	};
+	let Some(d) = &ed.drawn else {
+		return;
+	};
+	let word = segment::word_at(d.text.as_str(), at);
+	// No document selection starts under the press: this one is.
+	ev.prevent();
+	ui.clear_selection();
+	ed.word = Some(word);
+	ed.select_words(word, at);
+	ed.reselect(ui, el);
+}
+
+/// The pointer moved over editor `id`: while a double click's button stays
+/// down, the selection runs from its word through the word under the
+/// pointer.
+fn pointer_move<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) {
+	let Some(m) = st.nodes.get_mut(id) else {
+		return;
+	};
+	let el = m.el;
+	let Some(word) = m.get::<Ed>().and_then(|ed| ed.word) else {
+		return;
+	};
+	let ed = m.state::<Ed>();
+	if let Some(at) = ed.byte_under(ui, [ev.x, ev.y]) {
+		ed.select_words(word, at);
+		ed.reselect(ui, el);
+	}
+}
+
 /// A primary press ending in editor `id`: on a field without the focus it
 /// asks the program for it (the `focus` event); on the focused one, text
-/// selected by dragging (or a double or triple click) inside it becomes its
-/// native selection and a plain click places the program's caret.
+/// selected by dragging (or a triple click) inside it becomes its native
+/// selection, a double click keeps the words it selected ([`pointer_down`])
+/// and a plain click places the program's caret.
 fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) {
 	if ev.button != PointerButton::Primary {
+		return;
+	}
+	if st
+		.nodes
+		.get_mut(id)
+		.is_some_and(|m| m.state::<Ed>().word.take().is_some())
+	{
 		return;
 	}
 	if st.focus.as_deref() != Some(id) {

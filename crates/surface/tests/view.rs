@@ -264,6 +264,55 @@ impl Pane {
 			.collect()
 	}
 
+	/// The text editor `id` draws selected (its `.sf-ed-sel` runs).
+	fn selected(&self, id: &str) -> String {
+		let ui = &self.app.ui;
+		let mut sel = String::new();
+		let mut stack = vec![self.el(id).expect("editor drawn")];
+		while let Some(n) = stack.pop() {
+			if ui.has_class(n, "sf-ed-sel") {
+				sel.push_str(&ui.text_content(n));
+			} else {
+				stack.extend(ui.children(n).iter().rev());
+			}
+		}
+		sel
+	}
+
+	/// Presses the primary button at `(x, y)` as press number `clicks` of a
+	/// multi-click.
+	fn press(&mut self, (x, y): (f32, f32), clicks: u32) {
+		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerDown {
+			x,
+			y,
+			button: PointerButton::Primary,
+			clicks,
+			pointer: Pointer::default(),
+			mods: Modifiers::default(),
+		});
+	}
+
+	/// Moves the pointer to `(x, y)`.
+	fn move_to(&mut self, (x, y): (f32, f32)) {
+		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerMove {
+			x,
+			y,
+			pointer: Pointer::default(),
+			mods: Modifiers::default(),
+		});
+	}
+
+	/// Releases the primary button at `(x, y)`.
+	fn release(&mut self, (x, y): (f32, f32)) {
+		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerUp {
+			x,
+			y,
+			button: PointerButton::Primary,
+			pointer: Pointer::default(),
+			mods: Modifiers::default(),
+		});
+	}
+
 	fn click(&mut self, el: NodeId) {
 		self.click_with(el, Modifiers::default());
 	}
@@ -2278,18 +2327,7 @@ fn line_ends_reach_past_an_image_chip() {
 		.view
 		.edit(&mut pane.app.ui, shift_end)
 		.expect("selecting applies");
-	let ed = pane.el("ed").expect("editor drawn");
-	let ui = &pane.app.ui;
-	let mut sel = String::new();
-	let mut stack = vec![ed];
-	while let Some(n) = stack.pop() {
-		if ui.has_class(n, "sf-ed-sel") {
-			sel.push_str(&ui.text_content(n));
-		} else {
-			stack.extend(ui.children(n).iter().rev());
-		}
-	}
-	assert_eq!(sel, text["\u{f03e}".len()..]);
+	assert_eq!(pane.selected("ed"), text["\u{f03e}".len()..]);
 }
 
 #[test]
@@ -2302,20 +2340,6 @@ fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 		["focus", "ed"],
 	]));
 	pane.sync();
-	let selected = |pane: &Pane| {
-		let ui = &pane.app.ui;
-		let ed = pane.el("ed").expect("editor drawn");
-		let mut sel = String::new();
-		let mut stack = vec![ed];
-		while let Some(n) = stack.pop() {
-			if ui.has_class(n, "sf-ed-sel") {
-				sel.push_str(&ui.text_content(n));
-			} else {
-				stack.extend(ui.children(n).iter().rev());
-			}
-		}
-		sel
-	};
 	let up = EditOp::Command(EditCommand::MoveUp { extend: true });
 	// ⇧↑ from the end of the second line reaches the first line's end (its
 	// x is past it): a local selection, nothing for the program yet.
@@ -2324,13 +2348,13 @@ fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 		.edit(&mut pane.app.ui, up)
 		.expect("selecting applies");
 	assert_eq!(edited.event, None);
-	assert_eq!(selected(&pane), "\ngamma delta");
+	assert_eq!(pane.selected("ed"), "\ngamma delta");
 	// Nothing left above: the text's start.
 	pane
 		.view
 		.edit(&mut pane.app.ui, up)
 		.expect("selecting applies");
-	assert_eq!(selected(&pane), "alpha beta\ngamma delta");
+	assert_eq!(pane.selected("ed"), "alpha beta\ngamma delta");
 	// ⌘X: the clipboard gets the text, the program one replacement.
 	let cut = pane
 		.view
@@ -2343,7 +2367,7 @@ fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 			json!({"ev": "edit", "sf": "s1", "id": "ed", "from": 0, "to": 22, "text": "", "cursor": 0, "len": 22})
 		)
 	);
-	assert_eq!(selected(&pane), "");
+	assert_eq!(pane.selected("ed"), "");
 	// Without a selection, deleting is the program's own key.
 	assert!(
 		!pane
@@ -2354,6 +2378,44 @@ fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 	pane.frame(json!([["set", "ed", {"mode": "NORMAL"}]]));
 	pane.sync();
 	assert!(!pane.view.accepts(&pane.app.ui, up));
+}
+
+/// A double click selects the whole word under it, though the caret its
+/// first click placed splits the word's text in two; dragging on extends the
+/// selection by whole words either way.
+#[test]
+fn a_double_click_selects_the_whole_word_and_drags_by_words() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "alpha beta gamma", "cursor": 8}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	let caret = pane.app.ui.query_all(".sf-caret").expect("selector")[0];
+	let c = pane.app.ui.rect(caret);
+	// Just left of the caret, on the `e` of `be|ta`.
+	let on_beta = (c.x - 2.0, c.y + c.h / 2.0);
+	let ed = pane.el("ed").expect("editor drawn");
+	let ed = pane.app.ui.rect(ed);
+	let (before, past) = ((ed.x + 1.0, on_beta.1), (ed.x + ed.w - 1.0, on_beta.1));
+	let double_click = |pane: &mut Pane| {
+		pane.press(on_beta, 1);
+		pane.release(on_beta);
+		pane.press(on_beta, 2);
+	};
+	double_click(&mut pane);
+	pane.release(on_beta);
+	assert_eq!(pane.selected("ed"), "beta");
+	double_click(&mut pane);
+	pane.move_to(past);
+	pane.release(past);
+	assert_eq!(pane.selected("ed"), "beta gamma");
+	double_click(&mut pane);
+	pane.move_to(before);
+	pane.release(before);
+	assert_eq!(pane.selected("ed"), "alpha beta");
 }
 
 #[test]
