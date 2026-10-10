@@ -855,9 +855,9 @@ const SVG_MIME: &str = "image/svg+xml";
 /// The largest SVG blob mounted inline; bigger ones show the placeholder.
 const SVG_MAX_BYTES: usize = 256 * 1024;
 
-/// The SVG element tags an inline image keeps (the painted subset, see
-/// stencil-ui's SVG module); every other element (`script`, `foreignObject`,
-/// `image`, `use`, `title`, …) is dropped with its subtree.
+/// The SVG element tags an inline image mounts: the ones stencil-ui's SVG
+/// module draws. Every other element (`script`, `foreignObject`, `image`,
+/// `use`, `title`, …) has nothing to draw it and is dropped with its subtree.
 const SVG_TAGS: [Tag; 10] = [
 	Tag::G,
 	Tag::Defs,
@@ -871,69 +871,18 @@ const SVG_TAGS: [Tag; 10] = [
 	Tag::Text,
 ];
 
-/// The attributes an inline SVG keeps: geometry and presentation only (no
-/// `style`, `on*`, `href`). A `url(…)` value survives only as a local
-/// `url(#id)`, rewritten to the prefixed id.
-const SVG_ATTRS: &[&str] = &[
-	"id",
-	"class",
-	"viewBox",
-	"preserveAspectRatio",
-	"d",
-	"x",
-	"y",
-	"x1",
-	"y1",
-	"x2",
-	"y2",
-	"cx",
-	"cy",
-	"r",
-	"rx",
-	"ry",
-	"width",
-	"height",
-	"pathLength",
-	"transform",
-	"offset",
-	"fill",
-	"fill-opacity",
-	"fill-rule",
-	"stroke",
-	"stroke-width",
-	"stroke-opacity",
-	"stroke-linecap",
-	"stroke-linejoin",
-	"stroke-dasharray",
-	"stroke-dashoffset",
-	"opacity",
-	"stop-color",
-	"stop-opacity",
-	"gradientUnits",
-	"gradientTransform",
-	"mask",
-	"maskUnits",
-	"maskContentUnits",
-	"text-anchor",
-	"font-family",
-	"font-size",
-	"font-weight",
-	"display",
-	"visibility",
-];
-
-/// A sanitized SVG element: its tag, kept attributes and children.
+/// An SVG element to mount: its tag, attributes and children.
 #[derive(Debug, PartialEq)]
 struct SvgEl {
 	/// The element (`Tag::Svg` at the root).
 	tag:      Tag,
-	/// Kept attributes, ids and local references prefixed.
-	attrs:    Vec<(&'static str, String)>,
+	/// Attributes as written, ids and local references prefixed.
+	attrs:    Vec<(String, String)>,
 	/// Child elements, or the text of a `text` element.
 	children: Vec<SvgChild>,
 }
 
-/// A child of a sanitized SVG element.
+/// A child of an SVG element to mount.
 #[derive(Debug, PartialEq)]
 enum SvgChild {
 	/// An element.
@@ -942,7 +891,7 @@ enum SvgChild {
 	Text(String),
 }
 
-/// A sanitized SVG document and its `viewBox` size (else `width`/`height`).
+/// An SVG document to mount and its `viewBox` size (else `width`/`height`).
 #[derive(Debug, PartialEq)]
 struct Svg {
 	/// The root `svg` element.
@@ -951,11 +900,15 @@ struct Svg {
 	size: (f32, f32),
 }
 
-/// Parses and sanitizes SVG `bytes` (see [`SVG_TAGS`], [`SVG_ATTRS`]):
-/// every `id` and local `url(#id)` gets `prefix`, so two mounted copies
-/// never share ids. `None` for a non-`svg` document, one without a size, or
-/// one over [`SVG_MAX_BYTES`].
-fn sanitize_svg(bytes: &[u8], prefix: &str) -> Option<Svg> {
+/// Parses SVG `bytes` into the elements Tern draws ([`SVG_TAGS`]).
+/// Attributes pass through as written: nothing in an SVG runs or loads, and
+/// the cascade reads only presentation attributes (inline `style` and event
+/// handlers do nothing). Two are rewritten: every `id` and local `url(#id)`
+/// gets `prefix`, so two mounted copies never share ids, and the root drops
+/// `width`/`height`, so CSS sizes it. `tabindex` is dropped: it would let the
+/// drawing take keyboard focus from the pane. `None` for a non-`svg`
+/// document, one without a size, or one over [`SVG_MAX_BYTES`].
+fn parse_svg(bytes: &[u8], prefix: &str) -> Option<Svg> {
 	if bytes.len() > SVG_MAX_BYTES {
 		return None;
 	}
@@ -978,29 +931,22 @@ fn sanitize_svg(bytes: &[u8], prefix: &str) -> Option<Svg> {
 	};
 	let mut el = svg_el(Tag::Svg, root, prefix);
 	el.attrs
-		.retain(|(name, _)| !matches!(*name, "width" | "height"));
+		.retain(|(name, _)| !matches!(name.as_str(), "width" | "height"));
 	Some(Svg { root: el, size })
 }
 
-/// Sanitizes one element and its subtree.
+/// Parses one element and its subtree (see [`parse_svg`]).
 fn svg_el(tag: Tag, node: usvg::roxmltree::Node<'_, '_>, prefix: &str) -> SvgEl {
 	let attrs = node
 		.attributes()
-		.filter(|a| a.namespace().is_none())
-		.filter_map(|a| {
-			let name = *SVG_ATTRS.iter().find(|n| **n == a.name())?;
-			let value = a.value();
-			let value = if name == "id" {
-				format!("{prefix}-{value}")
-			} else if let Some(rest) = value.trim().strip_prefix("url(") {
-				let id = rest.strip_suffix(')')?.trim().strip_prefix('#')?;
-				format!("url(#{prefix}-{id})")
-			} else if value.contains("url(") {
-				return None;
+		.filter(|a| a.namespace().is_none() && a.name() != "tabindex")
+		.map(|a| {
+			let value = if a.name() == "id" {
+				format!("{prefix}-{}", a.value())
 			} else {
-				value.to_owned()
+				prefix_refs(a.value(), prefix)
 			};
-			Some((name, value))
+			(a.name().to_owned(), value)
 		})
 		.collect();
 	let children = node
@@ -1019,10 +965,34 @@ fn svg_el(tag: Tag, node: usvg::roxmltree::Node<'_, '_>, prefix: &str) -> SvgEl 
 	SvgEl { tag, attrs, children }
 }
 
+/// `value` with every local `url(#id)` (quoted or not) pointing at the
+/// `prefix`ed id; other references stay as written.
+fn prefix_refs(value: &str, prefix: &str) -> String {
+	let mut out = String::with_capacity(value.len());
+	let mut rest = value;
+	while let Some(at) = rest.find("url(") {
+		let (head, tail) = rest.split_at(at + "url(".len());
+		out.push_str(head);
+		let inner = tail.trim_start_matches([' ', '"', '\'']);
+		out.push_str(&tail[..tail.len() - inner.len()]);
+		rest = match inner.strip_prefix('#') {
+			Some(id) => {
+				out.push('#');
+				out.push_str(prefix);
+				out.push('-');
+				id
+			},
+			None => inner,
+		};
+	}
+	out.push_str(rest);
+	out
+}
+
 /// Mounts SVG `bytes` into `el` (before `over`) as `svg.sf-img-svg[role=img]`
 /// DOM, so the cascade styles and animates it (gradients, strokes, keyframes);
 /// ids are prefixed with `prefix`. Returns the natural size, or `None` when the
-/// bytes do not sanitize ([`sanitize_svg`]).
+/// bytes do not parse as a sized SVG ([`parse_svg`]).
 fn mount_svg<A: 'static>(
 	ui: &mut Ui<A>,
 	el: NodeId,
@@ -1030,7 +1000,7 @@ fn mount_svg<A: 'static>(
 	bytes: &[u8],
 	prefix: &str,
 ) -> Option<(u32, u32)> {
-	let svg = sanitize_svg(bytes, prefix)?;
+	let svg = parse_svg(bytes, prefix)?;
 	let root = build_svg(ui, &svg.root);
 	ui.add_class(root, "sf-img-svg");
 	ui.set_attr(root, "role", "img");
@@ -1043,11 +1013,11 @@ fn mount_svg<A: 'static>(
 	Some((svg.size.0.max(1.0).round() as u32, svg.size.1.max(1.0).round() as u32))
 }
 
-/// Creates the DOM of a sanitized element.
+/// Creates the DOM of a parsed element.
 fn build_svg<A: 'static>(ui: &mut Ui<A>, svg: &SvgEl) -> NodeId {
 	let el = ui.create(svg.tag);
 	for (name, value) in &svg.attrs {
-		if *name == "class" {
+		if name == "class" {
 			for class in value.split_ascii_whitespace() {
 				ui.add_class(el, class);
 			}
@@ -1366,43 +1336,39 @@ mod tests {
 	}
 
 	#[test]
-	fn svg_sanitizer_drops_unsafe_content_and_prefixes_ids() {
-		let src = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32" onload="x()"><script>x()</script><linearGradient id="g"><stop offset="0"/></linearGradient><path d="M0 0h1" fill="url(#g)" stroke="url(http://evil/x)" style="fill:red" onclick="x()"/><foreignObject/></svg>"#;
-		let svg = sanitize_svg(src, "n1").expect("sanitizes");
+	fn svg_parser_keeps_attributes_drops_undrawn_elements_and_prefixes_ids() {
+		let attr = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+		let src = br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32" viewBox="0 0 64 32" font-family="Geist, sans-serif" letter-spacing="1"><script>x()</script><linearGradient id="g"><stop offset="0"/></linearGradient><path d="M0 0h1" fill="url(#g)" mask="url( '#m')" stroke="url(other.svg#g)" tabindex="0"/><foreignObject/></svg>"#;
+		let svg = parse_svg(src, "n1").expect("parses");
 		assert_eq!(svg.size, (64.0, 32.0));
-		assert_eq!(svg.root.attrs, [("viewBox", "0 0 64 32".to_owned())]);
+		// No fixed list to fall off: an attribute the drawing relies on (its
+		// font) reaches the cascade; only the root's size goes to CSS.
+		assert_eq!(svg.root.attrs, [
+			attr("viewBox", "0 0 64 32"),
+			attr("font-family", "Geist, sans-serif"),
+			attr("letter-spacing", "1"),
+		]);
 		let [SvgChild::El(grad), SvgChild::El(path)] = &svg.root.children[..] else {
 			panic!("{:?}", svg.root.children)
 		};
-		assert_eq!(
-			(grad.tag, &grad.attrs[..]),
-			(Tag::LinearGradient, &[("id", "n1-g".to_owned())][..])
-		);
-		assert_eq!(path.attrs, [("d", "M0 0h1".to_owned()), ("fill", "url(#n1-g)".to_owned())]);
-		assert!(sanitize_svg(b"<html/>", "n1").is_none());
-		assert!(sanitize_svg(&vec![b' '; SVG_MAX_BYTES + 1], "n1").is_none());
-	}
-
-	#[test]
-	fn svg_sanitizer_keeps_the_text_face() {
-		// Dropping `font-family` set the text in the pane's terminal font,
-		// wider than the face the drawing was laid out for.
-		let src = br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32" viewBox="0 0 64 32" font-family="Geist, sans-serif" font-size="13"><text x="1" y="2" font-weight="600">a</text></svg>"#;
-		let svg = sanitize_svg(src, "n1").expect("sanitizes");
-		assert_eq!(svg.root.attrs, [
-			("viewBox", "0 0 64 32".to_owned()),
-			("font-family", "Geist, sans-serif".to_owned()),
-			("font-size", "13".to_owned()),
+		assert_eq!((grad.tag, &grad.attrs[..]), (Tag::LinearGradient, &[attr("id", "n1-g")][..]));
+		assert_eq!(path.attrs, [
+			attr("d", "M0 0h1"),
+			attr("fill", "url(#n1-g)"),
+			attr("mask", "url( '#n1-m')"),
+			attr("stroke", "url(other.svg#g)"),
 		]);
+		assert!(parse_svg(b"<html/>", "n1").is_none());
+		assert!(parse_svg(&vec![b' '; SVG_MAX_BYTES + 1], "n1").is_none());
 	}
 
 	#[test]
 	fn builtin_images_keep_their_animation_hooks() {
 		for (name, svg) in BUILTIN_IMAGES {
-			let svg = sanitize_svg(svg, "b").unwrap_or_else(|| panic!("{name} sanitizes"));
+			let svg = parse_svg(svg, "b").unwrap_or_else(|| panic!("{name} parses"));
 			assert!(svg.size.0 > 0.0 && svg.size.1 > 0.0, "{name}");
 		}
-		let omp = sanitize_svg(BUILTIN_IMAGES[0].1, "b").expect("omp");
+		let omp = parse_svg(BUILTIN_IMAGES[0].1, "b").expect("omp");
 		let mut classes = Vec::new();
 		let mut stack = vec![&omp.root];
 		while let Some(el) = stack.pop() {

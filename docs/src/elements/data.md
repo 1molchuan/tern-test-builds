@@ -638,12 +638,13 @@ image's parent holds other blob images (a message's attachments), the viewer ste
 this one. The viewer title is `alt` (else `title`). A node with its own `click` action runs that instead. `builtin`
 images never zoom.
 
-**SVG sanitizing.** An SVG keeps only `svg`, `g`, `defs`, `linearGradient`, `stop`, `path`, `circle`, `line`, `rect`,
-`mask` and `text` elements, and only geometry and presentation attributes (`id`, `class`, `viewBox`, `d`, `x`/`y`,
-`cx`/`cy`/`r`, `fill*`, `stroke*`, `opacity`, `transform`, `mask`, gradient and text attributes, …). `script`,
-`foreignObject`, `image`, `use`, `title`, `style` attributes, event handlers and `href` are dropped. A `url(…)` value
-survives only as a local `url(#id)`. Every `id` is prefixed per node so two copies never clash; `class` values are
-kept, so `.sf-image .my-class` selectors work. The root needs a `viewBox` (or `width` and `height`).
+**SVG.** Tern draws the `svg`, `g`, `defs`, `linearGradient`, `stop`, `path`, `circle`, `line`, `rect`, `mask` and
+`text` elements; any other element (`script`, `foreignObject`, `image`, `use`, `title`, …) is dropped with its subtree.
+Attributes pass through as written, since nothing in an SVG runs or loads: presentation attributes (`fill`,
+`font-family`, `letter-spacing`, …) style the drawing, and inline `style`, event handlers and external `url(…)`
+references do nothing. Every `id` and local `url(#id)` is prefixed per node so two copies never clash; `class` values
+are kept, so `.sf-image .my-class` selectors work; `tabindex` is dropped so a drawing never takes keyboard focus. The
+root's `width` and `height` give its natural size only, and it needs a `viewBox` (or both of them).
 
 **Canvas.** `tern.canvas` rejects `image` nodes (`canvas kind "image" is not supported`): use images in block and lens
 views only.
