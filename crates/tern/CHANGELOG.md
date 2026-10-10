@@ -14,6 +14,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Enabled multi‑line input in Carly block with auto‑expanding height
 - Added `css reload` to hot-reload application stylesheets from their source files without requiring a rebuild
 - File editor: selecting text highlights where else it appears, with marks on the scrollbar
 - File editor: ⌃K keeps what it deletes (presses in a row add up) and ⌃Y puts it back; ⌘⌦ deletes to the end of the line (Ctrl+Shift+Delete on PCs)
@@ -22,6 +23,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Shift+Enter now inserts a new line instead of sending the message
 - omp: tool output lines up with the tool's icon instead of its name, and diffs (plugin `diff` elements too) show one column of line numbers instead of two, leaving more room for the code
 - omp and agent chats: each shell command and eval cell shows as one box, with the command or code on top, its output below and a last line saying how it ended and how long it took; images it returns follow the box
 - omp: the Usage sheet shows each limit's full name with its reset time beside it and the meter and what's left below, instead of cutting names short

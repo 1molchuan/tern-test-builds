@@ -676,8 +676,7 @@
 		display: flex;
 		align-items: center;
 		gap: 4px;
-		height: 38px;
-		padding: 0 5px 0 15px;
+		padding: 5px 5px 5px 15px;
 		border-radius: 19px;
 		pointer-events: auto;
 		background: light-dark(rgba(255, 255, 255, 0.46), rgba(255, 255, 255, 0.08));
@@ -711,14 +710,21 @@
 		--input-atom-color: var(--accent-ink);
 		flex: 1;
 		min-width: 0;
-		height: 100%;
+		height: calc(var(--cb-lines, 1) * 20px);
+		margin: 0;
 		padding: 0;
 		border: 0;
+		overflow-y: auto;
+		scrollbar-width: thin;
 		background: none;
 		font:
-			14px/1 var(--sans),
+			14px/20px var(--sans),
 			'Berkeley Mono';
 		color: var(--t1);
+
+		&:focus-visible {
+			box-shadow: none;
+		}
 
 		&::placeholder {
 			color: var(--t3);

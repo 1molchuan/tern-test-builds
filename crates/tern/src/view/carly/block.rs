@@ -46,6 +46,9 @@ use crate::view::{Tern, lightbox, read::Caps};
 /// The class of a Carly block's field ([`super::attach`] pastes into it).
 pub const INPUT: &str = "cb-input";
 
+/// Lines the field grows to before it scrolls.
+const MAX_LINES: usize = 8;
+
 /// Exchanges further apart than this get a time between them.
 const GAP: SignedDuration = SignedDuration::from_mins(15);
 
@@ -209,7 +212,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
 			</div>
 			<div class="cb-bar">
 				<div class="cb-field">
-					<input ref=input class="cb-input" autocomplete="off" spellcheck="true"
+					<textarea ref=input class="cb-input" autocomplete="off" spellcheck="true"
 						placeholder="Message Carly" aria-label="Message Carly"
 						on:keydown={move |app: &mut Tern, ev| keydown(app, id, ev)}
 						on:input={move |app: &mut Tern, _| refresh(app, id)}/>
@@ -392,7 +395,10 @@ fn sync_view(ui: &mut Ui<Tern>, view: &mut CarlyView, carly: &Carly, working: bo
 			place(ui, drawn, turn, laid);
 		}
 	}
-	let typed = !ui.input_value(view.input).trim().is_empty();
+	let text = ui.input_value(view.input);
+	let typed = !text.trim().is_empty();
+	let lines = text.split('\n').count().min(MAX_LINES);
+	ui.style(view.input).var("--cb-lines", lines);
 	let chrome = Chrome {
 		past:   carly.past.clone(),
 		empty:  turns.is_empty(),
@@ -758,7 +764,7 @@ fn toggle(app: &mut Tern, id: u64, what: Fold) {
 	super::sync(app);
 }
 
-/// The field's keys: ↵ sends.
+/// The field's keys: ↵ sends, ⇧↵ starts a new line.
 fn keydown(app: &mut Tern, id: u64, ev: &mut UiEvent) {
 	if ev.key == Some(Key::Enter) && !ev.mods.shift {
 		submit(app, id);
