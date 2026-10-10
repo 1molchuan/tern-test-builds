@@ -50,7 +50,7 @@ pub mod canvas;
 pub mod caret_list;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod carly;
-#[cfg(clawdi)]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod clawdi;
 pub mod commands;
 pub mod complete;
@@ -398,7 +398,7 @@ pub struct Tern {
 	/// This window among the process's windows.
 	pub windows:        windows::Window,
 	/// The desktop pet's setting as this window last saw it.
-	#[cfg(clawdi)]
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	pub clawdi:         clawdi::Seen,
 	/// Auto update: the updater, where it stands, the Restart pills.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -521,7 +521,7 @@ impl Tern {
 			gate: gate::Gate::default(),
 			picture: picture::Picture::default(),
 			windows: windows::Window::default(),
-			#[cfg(clawdi)]
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			clawdi: clawdi::Seen::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			update: update::View::default(),

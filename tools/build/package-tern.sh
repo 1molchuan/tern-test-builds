@@ -276,11 +276,9 @@ windows-*)
 	;;
 esac
 # Release builds carry Luau's native code generator for plugins; dev builds
-# leave it out (`luau-jit`, crates/tern/Cargo.toml). Every `ci` profile build
-# leaves out Tern's default features: Clawdi, the desktop pet (`clawdi`),
-# ships in none.
-${cross[@]+"${cross[@]}"} "${build[@]}" "${packages[@]}" --no-default-features \
-	--features stencil-tern/luau-jit --profile ci --locked --target "$triple" >&2
+# leave it out (`luau-jit`, crates/tern/Cargo.toml).
+${cross[@]+"${cross[@]}"} "${build[@]}" "${packages[@]}" --features stencil-tern/luau-jit \
+	--profile ci --locked --target "$triple" >&2
 bin=$target_dir/$triple/ci/tern
 
 # Signs with rcodesign, as the Developer ID identity when one is set (else
@@ -352,7 +350,7 @@ macos-*)
 		dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002 \
 		4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f 1)/rcodesign
 	# The bundle's Info.plist and icon come from this host's own Tern build.
-	cargo build -p stencil-tern --no-default-features --profile ci --locked >&2
+	cargo build -p stencil-tern --profile ci --locked >&2
 	"$target_dir/ci/tern" bundle --exe "$bin" --icns crates/tern/assets/icon/tern.icns \
 		--out "$stage/bundle" --version "$version" >&2
 	app=$stage/bundle/Tern.app

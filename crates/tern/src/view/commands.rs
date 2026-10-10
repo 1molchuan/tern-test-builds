@@ -1375,10 +1375,10 @@ impl Command {
 				.is_some_and(stencil_termview::Grid::has_marks),
 			// Only macOS keeps other apps from reading the keys.
 			Self::SecureKeyboardEntry => cfg!(target_os = "macos"),
-			// Builds with the pet, on hosts that open its window.
-			Self::Clawdi => cfg!(clawdi),
-			// Only hosts with a devtools window.
-			Self::Devtools => cfg!(any(target_os = "macos", target_os = "linux", windows)),
+			// Only hosts that open the pet's or devtools' window.
+			Self::Clawdi | Self::Devtools => {
+				cfg!(any(target_os = "macos", target_os = "linux", windows))
+			},
 			// Carly runs omp: desktop windows only.
 			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks | Self::NewCarlyBlock => {
 				cfg!(not(any(target_arch = "wasm32", target_os = "ios")))

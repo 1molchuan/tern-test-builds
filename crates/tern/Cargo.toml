@@ -113,9 +113,11 @@ stencil-acpchat.workspace = true
 # Notebook blocks: the nbformat model and the Python kernel (it runs a
 # `python` executable).
 stencil-notebook.workspace = true
-# The desktop pet (Clawdi) the palette turns on: its window, agent hooks and
-# usage limits (the `clawdi` feature).
-stencil-clawdi = { workspace = true, optional = true }
+
+# The desktop pet (Clawdi) the palette turns on (`view::clawdi`): its window,
+# agent hooks and usage limits, on the hosts that open its window.
+[target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
+stencil-clawdi.workspace = true
 
 # The session daemon's named pipe, its DACL and user checks on Windows.
 [target.'cfg(windows)'.dependencies]
@@ -143,12 +145,6 @@ protox.workspace = true
 data-encoding.workspace = true
 
 [features]
-default = ["clawdi"]
-# Clawdi, the desktop pet (`view::clawdi`), on macOS, Linux and Windows. On
-# everywhere but in what CI ships: tools/build/package-tern.sh builds the `ci`
-# profile with `--no-default-features`, so released Tern has no pet (its
-# palette command is hidden and the setting does nothing).
-clawdi = ["dep:stencil-clawdi"]
 # Luau's native code generator for plugins: release builds turn it on
 # (tools/build/package-tern.sh, the justfile's `tern_release`); dev builds
 # interpret plugins and skip compiling it.

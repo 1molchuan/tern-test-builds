@@ -285,7 +285,7 @@ pub(super) fn quit(app: &mut Tern, last: bool) {
 	crate::filetree::save_state(&mut app.session);
 	// The pet goes with the last window (its window would keep the app
 	// running): its socket goes and its workers stop.
-	#[cfg(clawdi)]
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	if last {
 		super::clawdi::quit();
 	}
@@ -727,7 +727,7 @@ impl Doc for Tern {
 		super::browser::sync(self);
 		super::automation::sync(self, host);
 		super::windows::sync(self, host);
-		#[cfg(clawdi)]
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 		super::clawdi::sync(self, host);
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 		if super::csd::apply(self, host) {
