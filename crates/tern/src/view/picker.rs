@@ -25,10 +25,18 @@
 //!   pane on a session).
 //! - **Picture in picture over…**: every split block of every tab on the
 //!   focused block's host; ↵ floats the focused block over it (bottom right).
+//! - **Plugin questions** ([`ask`], a plugin's `cx:pick` and `cx:prompt`): the
+//!   plugin's items to choose from, or a line to type, over the focused pane
+//!   without dimming the window. The answer goes back to the plugin; closing
+//!   the picker any other way answers `None`.
 //!
 //! Paths are mono: the parent dim, the name strong.
 
-use std::path::{Path, PathBuf};
+use std::{
+	borrow::Cow,
+	path::{Path, PathBuf},
+	rc::Rc,
+};
 
 use stencil_icons::Icon;
 use stencil_kit::{Kbd, Theme, fuzzy::fuzzy};
@@ -106,6 +114,54 @@ pub enum Browse {
 	Insert,
 }
 
+/// A plugin's question ([`ask`]).
+pub struct Ask {
+	/// The empty field's hint, also the card's accessible name.
+	pub placeholder: String,
+	/// The field's leading icon.
+	pub icon:        Icon,
+	/// What ↵ does, in the key legend (`create branch`).
+	pub action:      String,
+	/// What it asks for.
+	pub question:    Question,
+}
+
+/// What a plugin asks for.
+pub enum Question {
+	/// One of these items, filtered by what is typed.
+	Items(Vec<Item>),
+	/// A line of text, starting as this (selected).
+	Text(String),
+}
+
+/// One choice of a plugin's picker.
+#[derive(Clone, Debug)]
+pub struct Item {
+	/// What the row says; the query filters on it.
+	pub label:   String,
+	/// Dim text after the label.
+	pub detail:  String,
+	/// The heading over a run of items in the same group (empty: none).
+	pub group:   String,
+	/// The row's icon.
+	pub icon:    Icon,
+	/// Checked as the current choice.
+	pub current: bool,
+}
+
+/// What the user answered a plugin's question with.
+pub enum Answer {
+	/// The item at this index of [`Question::Items`].
+	Item(usize),
+	/// The text typed for [`Question::Text`].
+	Text(String),
+}
+
+/// Takes the answer to a plugin's question once its picker closes: `None`
+/// when it was dismissed (Esc, a press outside, another picker or the
+/// palette taking its place).
+pub type Reply = Box<dyn FnOnce(Option<Answer>)>;
+
 /// What the open picker picks.
 #[derive(Clone, Debug)]
 enum Mode {
@@ -129,6 +185,10 @@ enum Mode {
 	MoveToSession(u64),
 	/// Float pane `0` over a block.
 	PipOver(u64),
+	/// A plugin's items ([`Question::Items`]).
+	Items(Rc<[Item]>),
+	/// A plugin's line of text ([`Question::Text`]): the field, no list.
+	Text,
 }
 
 /// What a row does.
@@ -150,6 +210,8 @@ enum Pick {
 	Space(u64),
 	/// Block `0` (a split pane of some tab).
 	Block(u64),
+	/// A plugin's item `0` (an index into [`Mode::Items`]).
+	Item(usize),
 }
 
 /// One listed row.
@@ -157,7 +219,7 @@ struct Row {
 	/// What choosing it does.
 	pick:  Pick,
 	/// Group heading it lists under (empty: none).
-	group: &'static str,
+	group: Cow<'static, str>,
 	/// Leading icon.
 	icon:  Icon,
 	/// Dim leading part of the label (a path's parent).
@@ -220,6 +282,8 @@ pub struct Picker {
 	glass:    bool,
 	/// The opacity and appearance the glass alpha was set for.
 	alpha:    Option<(u8, bool)>,
+	/// Takes the answer to a plugin's question ([`ask`]).
+	reply:    Option<Reply>,
 }
 
 /// Mounts the hidden picker into `<body>`.
@@ -345,7 +409,7 @@ pub fn open_browse(app: &mut Tern, kind: Browse) {
 	app.picker.host = host.map_or_default(|h| format!("{h}:"));
 	let root = app.picker.root;
 	app.ui
-		.toggle_class(root, "at-cursor", kind == Browse::Insert);
+		.toggle_class(root, "anchored", kind == Browse::Insert);
 	match kind {
 		Browse::Goto => legend(app, &[
 			(&["/"], "open folder"),
@@ -389,6 +453,44 @@ pub fn open_pip_over(app: &mut Tern) {
 	legend(app, &[(&["↑", "↓"], "choose"), (&["↵"], "float"), (&["esc"], "cancel")]);
 }
 
+/// Asks a plugin's question over the focused pane; `reply` takes the answer
+/// once the picker closes.
+///
+/// The card sits across the pane near its top and the window stays
+/// undimmed; without a pane on screen it is centered over the dimmed window.
+pub fn ask(app: &mut Tern, ask: Ask, reply: Reply) {
+	let Ask { placeholder, icon, action, question } = ask;
+	let (mode, value) = match question {
+		Question::Items(items) => (Mode::Items(items.into()), None),
+		Question::Text(value) => (Mode::Text, Some(value)),
+	};
+	let label = match (&value, placeholder.is_empty()) {
+		(_, false) => placeholder.as_str(),
+		(None, true) => "Choose",
+		(Some(_), true) => "Enter text",
+	};
+	open(app, mode, icon, label, &placeholder);
+	app.picker.reply = Some(reply);
+	let (root, input, list) = (app.picker.root, app.picker.input, app.picker.list);
+	match value {
+		Some(value) => {
+			app.ui.set_attr(list, "hidden", true);
+			app.ui.set_input_value(input, &value);
+			app.ui.select_input(input);
+			legend(app, &[(&["↵"], &action), (&["esc"], "cancel")]);
+		},
+		None => legend(app, &[(&["↑", "↓"], "choose"), (&["↵"], &action), (&["esc"], "cancel")]),
+	}
+	app.ui.add_class(root, "anchored");
+	if !app
+		.session
+		.focus_id()
+		.is_some_and(|pane| place_over(app, pane))
+	{
+		app.ui.remove_class(root, "anchored");
+	}
+}
+
 /// Shows the picker for `mode`.
 fn open(app: &mut Tern, mode: Mode, icon: Icon, label: &str, placeholder: &str) {
 	super::palette::close(app);
@@ -410,7 +512,8 @@ fn open(app: &mut Tern, mode: Mode, icon: Icon, label: &str, placeholder: &str) 
 	p.walking = false;
 	let ui = &mut app.ui;
 	ui.remove_attr(root, "hidden");
-	ui.remove_class(root, "at-cursor");
+	ui.remove_class(root, "anchored");
+	ui.remove_attr(list, "hidden");
 	ui.set_style(card, "");
 	ui.set_attr(card, "aria-label", label.to_owned());
 	ui.clear_children(icon_host);
@@ -472,6 +575,18 @@ fn dismiss(app: &mut Tern) {
 	app.picker.walked.clear();
 	app.ui.set_attr(root, "hidden", true);
 	app.ui.blur();
+	if let Some(reply) = app.picker.reply.take() {
+		reply(None);
+	}
+}
+
+/// Closes a plugin's picker with `answer` ([`ask`]).
+fn answer(app: &mut Tern, answer: Answer) {
+	let reply = app.picker.reply.take();
+	close(app);
+	if let Some(reply) = reply {
+		reply(Some(answer));
+	}
 }
 
 /// Types `query` into the open picker (automation): `/`-separated
@@ -502,8 +617,14 @@ pub fn step(app: &mut Tern, step: isize) {
 	}
 }
 
-/// Chooses the highlighted row (automation).
+/// Chooses the highlighted row, or answers a plugin's line of text with
+/// what was typed.
 pub fn choose_selected(app: &mut Tern, split: bool) {
+	if matches!(app.picker.mode, Some(Mode::Text)) {
+		let text = app.ui.input_value(app.picker.input).to_owned();
+		answer(app, Answer::Text(text));
+		return;
+	}
 	let sel = app.picker.sel;
 	choose(app, sel, split);
 }
@@ -526,6 +647,8 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 		Mode::MoveTo(_) => ("move", None),
 		Mode::MoveToSession(_) => ("move-session", None),
 		Mode::PipOver(_) => ("pip-over", None),
+		Mode::Items(_) => ("pick", None),
+		Mode::Text => ("prompt", None),
 	};
 	let selected = p.rows.get(p.sel).map(|&r| app.ui.text_content(r));
 	Some(serde_json::json!({
@@ -691,7 +814,7 @@ fn browse_rows(p: &Picker, kind: Browse, dir: &Path, query: &str) -> Vec<Row> {
 		let label = if e.dir { format!("{label}/") } else { label };
 		Row {
 			pick: Pick::Entry(e.clone()),
-			group: "",
+			group: Cow::Borrowed(""),
 			icon: if e.dir { Icon::Folder } else { Icon::File },
 			dim,
 			label,
@@ -708,7 +831,7 @@ fn browse_rows(p: &Picker, kind: Browse, dir: &Path, query: &str) -> Vec<Row> {
 		};
 		let mut rows = vec![Row {
 			pick:  Pick::Here,
-			group: "",
+			group: Cow::Borrowed(""),
 			icon:  Icon::Check,
 			dim:   String::new(),
 			label: String::from(here),
@@ -720,7 +843,7 @@ fn browse_rows(p: &Picker, kind: Browse, dir: &Path, query: &str) -> Vec<Row> {
 		if let Some(parent) = dir.parent() {
 			rows.push(Row {
 				pick:  Pick::Up,
-				group: "",
+				group: Cow::Borrowed(""),
 				icon:  Icon::Back,
 				dim:   String::new(),
 				label: String::from(".."),
@@ -760,9 +883,7 @@ fn browse_rows(p: &Picker, kind: Browse, dir: &Path, query: &str) -> Vec<Row> {
 }
 
 /// Places the Insert path card under the focused pane's cursor (kept on
-/// screen); without a visible cursor it stays centered. The card follows
-/// the font size: its corner, measured in window px, is written over its
-/// zoom.
+/// screen); without a visible cursor it stays centered.
 fn place_at_cursor(app: &mut Tern) {
 	let cursor = app
 		.ui
@@ -776,8 +897,7 @@ fn place_at_cursor(app: &mut Tern) {
 	if r.w <= 0.0 && r.h <= 0.0 {
 		return;
 	}
-	let card = app.picker.card;
-	let size = app.ui.rect(card);
+	let size = app.ui.rect(app.picker.card);
 	let [vw, vh] = app.ui.viewport;
 	let left = r.x.min(vw - size.w - 12.0).max(12.0);
 	let below = r.y + r.h + 6.0;
@@ -786,13 +906,41 @@ fn place_at_cursor(app: &mut Tern) {
 	} else {
 		below
 	};
+	place(app, left, top);
+}
+
+/// Places a plugin's question over pane `pane`: centered across it, a
+/// little below its top, kept on screen. False when the pane isn't shown.
+fn place_over(app: &mut Tern, pane: u64) -> bool {
+	let Some(node) = app.stage.pane_root(pane) else {
+		return false;
+	};
+	let r = app.ui.rect(node);
+	if r.w <= 0.0 || r.h <= 0.0 {
+		return false;
+	}
+	let size = app.ui.rect(app.picker.card);
+	let [vw, vh] = app.ui.viewport;
+	let left = (r.x + (r.w - size.w) / 2.0)
+		.min(vw - size.w - 12.0)
+		.max(12.0);
+	let top = (r.y + (r.h * 0.12).min(64.0))
+		.min(vh - size.h - 12.0)
+		.max(12.0);
+	place(app, left, top);
+	true
+}
+
+/// Puts the card's corner at `left`, `top` (window px). The card follows the
+/// font size, so the corner is written over its zoom.
+fn place(app: &mut Tern, left: f32, top: f32) {
+	let card = app.picker.card;
 	let zoom = app.ui.current_zoom(card);
-	let (left, top) = (left / zoom, top / zoom);
 	app.ui.set_style(
 		card,
 		InlineStyle::new()
-			.with(P::Left, left)
-			.with(P::Top, top)
+			.with(P::Left, left / zoom)
+			.with(P::Top, top / zoom)
 			.with(P::Transform, Vec::<TransformFn>::new()),
 	);
 }
@@ -818,7 +966,7 @@ fn style_rows(current: Style, query: &str) -> Vec<Row> {
 			let hits = fuzzy(query, label)?.hits;
 			Some(Row {
 				pick: Pick::Style(option),
-				group,
+				group: Cow::Borrowed(group),
 				icon,
 				dim: String::new(),
 				label: label.to_owned(),
@@ -868,7 +1016,32 @@ fn rows(app: &Tern, query: &str) -> Vec<Row> {
 		Some(Mode::MoveTo(pane)) => move_rows(app, *pane, query),
 		Some(Mode::MoveToSession(pane)) => session_rows(app, *pane, query),
 		Some(Mode::PipOver(pane)) => owner_rows(app, *pane, query),
+		Some(Mode::Items(items)) => item_rows(items, query),
+		Some(Mode::Text) => Vec::new(),
 	}
+}
+
+/// The rows of a plugin's items matching `query`, in the plugin's order.
+fn item_rows(items: &[Item], query: &str) -> Vec<Row> {
+	items
+		.iter()
+		.enumerate()
+		.filter_map(|(i, item)| {
+			let hits = fuzzy(query, &item.label)?.hits;
+			Some(Row {
+				pick: Pick::Item(i),
+				group: Cow::Owned(item.group.clone()),
+				icon: item.icon,
+				dim: String::new(),
+				label: item.label.clone(),
+				hits,
+				sub: item.detail.clone(),
+				check: item.current,
+				deck: None,
+			})
+		})
+		.take(LIMIT)
+		.collect()
 }
 
 /// The rows of Picture in picture over…: every split block of every tab on
@@ -897,11 +1070,11 @@ fn owner_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 			let icon = p.icon();
 			out.push(Row {
 				pick: Pick::Block(id),
-				group: if Some(i) == own {
+				group: Cow::Borrowed(if Some(i) == own {
 					"This tab"
 				} else {
 					"Other tabs"
-				},
+				}),
 				icon,
 				dim: String::new(),
 				label,
@@ -928,7 +1101,7 @@ fn move_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 		let sub = s.pane(tab.focus).map_or_default(|p| s.place(p).label);
 		Some(Row {
 			pick: Pick::Tab(i),
-			group,
+			group: Cow::Borrowed(group),
 			icon: Icon::Terminal,
 			dim,
 			label,
@@ -948,7 +1121,7 @@ fn move_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 	if !alone && let Some(m) = fuzzy(query, "New tab") {
 		out.push(Row {
 			pick:  Pick::NewTab,
-			group: "Tabs",
+			group: Cow::Borrowed("Tabs"),
 			icon:  Icon::Plus,
 			dim:   String::new(),
 			label: String::from("New tab"),
@@ -980,7 +1153,7 @@ fn session_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 			let tabs = s.space_tabs(space.id).len();
 			Some(Row {
 				pick: Pick::Space(space.id),
-				group: "Sessions",
+				group: Cow::Borrowed("Sessions"),
 				icon: Icon::Layers,
 				dim: String::new(),
 				label: space.name.clone(),
@@ -1012,9 +1185,8 @@ fn render(app: &mut Tern) {
 	app.ui.clear_children(list);
 	let sel = app.picker.sel.min(rows.len().saturating_sub(1));
 	app.picker.sel = sel;
-	let mut picks = Vec::with_capacity(rows.len());
 	let mut nodes = Vec::with_capacity(rows.len());
-	if rows.is_empty() {
+	if rows.is_empty() && !matches!(app.picker.mode, Some(Mode::Text)) {
 		let text = if app.picker.walking {
 			"Looking…"
 		} else {
@@ -1024,17 +1196,16 @@ fn render(app: &mut Tern) {
 		ui!(ui, list => <div class="ck-empty tn-pk-empty">{text}</div>);
 	}
 	let mut group = "";
-	for row in rows {
+	for row in &rows {
 		if row.group != group && !row.group.is_empty() {
-			group = row.group;
+			group = &row.group;
 			let ui = &mut app.ui;
-			ui!(ui, list => <div class="ck-group">{group}</div>);
+			ui!(ui, list => <div class="ck-group">{group.to_owned()}</div>);
 		}
 		let i = nodes.len();
-		nodes.push(mount_row(app, list, &row, i == sel));
-		picks.push(row.pick);
+		nodes.push(mount_row(app, list, row, i == sel));
 	}
-	app.picker.picks = picks;
+	app.picker.picks = rows.into_iter().map(|row| row.pick).collect();
 	app.picker.rows = nodes;
 	app.ui.clamp_scroll(list);
 	if let Some(&row) = app.picker.rows.get(sel) {
@@ -1165,6 +1336,7 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 			}
 			app.render();
 		},
+		(Mode::Items(_), Pick::Item(i)) => answer(app, Answer::Item(i)),
 		(Mode::PipOver(pane), Pick::Block(owner)) => {
 			close(app);
 			let corner = app

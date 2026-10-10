@@ -644,6 +644,8 @@ declare extern type WindowCx with
 	function command(self, id: string): ()
 	function action(self, name: string): ()
 	function ask_carly(self, text: string): ()
+	function pick(self, opts: PickOptions): Awaitable<PickItem?>
+	function prompt(self, opts: PromptOptions?): Awaitable<string?>
 	function toast(self, level: ToastLevel, text: string, sub: string?): ()
 	function copy(self, text: string): ()
 end
@@ -682,6 +684,8 @@ running raises `cx is already in use`.
 | `cx:command(id)` | Runs built-in command `id`; overrides don't run | ``unknown command `<id>` `` |
 | `cx:action(name)` | Runs any keymap action, including `plugin.<id>.<command>`, with ordinary window-plugin capabilities for Carly too | Unknown action or plugin handler |
 | `cx:ask_carly(text)` | Opens Carly and asks a shown question from any window-plugin context, including callbacks, exports and Carly itself | Empty question |
+| `cx:pick(opts)` | [Asks the user](#asking-the-user) to choose one of `opts.items` in a picker over the focused pane; resolves with the chosen item, `nil` when dismissed | `cx:pick: items is missing`, `cx:pick: items is empty`, `cx:pick: item <n> is not a table`, `cx:pick: item <n> has no label` |
+| `cx:prompt(opts?)` | [Asks the user](#asking-the-user) to type a line in a field over the focused pane; resolves with the text, `nil` when dismissed | |
 | `cx:toast(level, text, sub?)` | Shows a toast in this window; `sub` is a second line | ``unknown toast level `<level>` (success, info or error)`` |
 | `cx:copy(text)` | Puts `text` on the clipboard | |
 
@@ -691,6 +695,88 @@ focus), `preview`.
 
 Layout and session changes replicate to the other windows of the session;
 focus stays this window's own.
+
+### Asking the user
+
+`cx:pick` and `cx:prompt` ask the person at the window a question in
+Tern's own picker, drawn over the focused pane without dimming the rest of
+the window (centered over the dimmed window when no pane shows). They
+return at once with an [awaitable](api-shared.md#awaitables-and-ternsleep); the answer arrives in
+`:next(function(answer, err, cx) … end)` with a fresh `cx`, or through
+`await` in Carly's Lua.
+
+```lua
+type PickItem = {
+	label: string, detail: string?, group: string?, icon: string?, current: boolean?,
+	[string]: any,
+}
+type PickOptions = { items: { PickItem }, placeholder: string?, icon: string?, action: string? }
+type PromptOptions = { value: string?, placeholder: string?, icon: string?, action: string? }
+```
+
+| Option | Meaning |
+| --- | --- |
+| `items` | `cx:pick` only, required: the rows, in this order. Typing filters them on `label`; the first 200 matches show |
+| `value` | `cx:prompt` only: the text the field starts with, selected so typing replaces it |
+| `placeholder` | The empty field's hint, also the picker's accessible name |
+| `icon` | The field's Tern icon; unknown or absent shows `puzzle` |
+| `action` | What ↵ does, shown in the key legend: `select` (pick) or `confirm` (prompt) unless given |
+
+| Item field | Meaning |
+| --- | --- |
+| `label` | What the row says |
+| `detail` | Dim text after the label |
+| `group` | A heading over a run of consecutive items with the same group |
+| `icon` | The row's Tern icon (default: the field's) |
+| `current` | Shows a check, marking the current choice |
+
+↑/↓ move, ↵ answers, Esc or a press outside the picker dismisses it.
+`cx:pick` resolves with the chosen item: the very table passed in, so
+any other fields it carries (a path, an id) come back with it.
+`cx:prompt` resolves with the text as typed, which may be empty. Both
+resolve with `nil` when the user dismissed the picker, or when another
+picker, the palette or another plugin's question took its place: one
+question shows at a time. The awaitable never fails.
+
+```lua
+local function quote(s: string): string
+	return "'" .. s:gsub("'", "'\\''") .. "'"
+end
+
+tern.command({
+	id = "branch",
+	title = "New branch…",
+	icon = "branch",
+	run = function(cx)
+		local pane = cx.session:focused()
+		cx:prompt({ placeholder = "Branch name", icon = "branch", action = "create branch" })
+			:next(function(name, _err, cx)
+				if name and name ~= "" and pane and cx then
+					cx:run(pane, "git switch -c " .. quote(name) .. "\r")
+				end
+			end)
+	end,
+})
+
+tern.command({
+	id = "deploy",
+	title = "Deploy to…",
+	run = function(cx)
+		cx:pick({
+			placeholder = "Deploy to…",
+			action = "deploy",
+			items = {
+				{ label = "staging", detail = "eu-west-1", group = "Pre-production", url = "https://staging.example.com" },
+				{ label = "production", detail = "eu-west-1", group = "Live", url = "https://example.com" },
+			},
+		}):next(function(target, _err, cx)
+			if target and cx then
+				cx:toast("info", "Deploying to " .. target.label, target.url)
+			end
+		end)
+	end,
+})
+```
 
 ### Documents cx
 

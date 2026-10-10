@@ -1,5 +1,5 @@
 -- The window half of the hello fixture: a command, a key bind, an override,
--- routes, chrome formatters, CSS and a workspace.
+-- routes, chrome formatters, CSS, a workspace and questions to the user.
 
 local tern = require("tern")
 
@@ -47,6 +47,46 @@ tern.command({
 	icon = "sparkle",
 	run = function(cx)
 		cx:toast("info", "Hello from a plugin", "hello.say_hi")
+	end,
+})
+
+tern.command({
+	id = "branch",
+	title = "Hello branch",
+	icon = "branch",
+	run = function(cx)
+		cx:prompt({
+			value = "feature/",
+			placeholder = "Branch name",
+			icon = "branch",
+			action = "create branch",
+		}):next(function(name, _err, cx)
+			if cx then
+				cx:toast("info", "Branch", name or "dismissed")
+			end
+		end)
+	end,
+})
+
+tern.command({
+	id = "remote",
+	title = "Hello remote",
+	icon = "branch",
+	run = function(cx)
+		cx:pick({
+			placeholder = "Push to…",
+			icon = "branch",
+			action = "push",
+			items = {
+				{ label = "origin", detail = "your fork", group = "Remotes", current = true },
+				{ label = "upstream", detail = "stencil-hq/stencil", group = "Remotes", url = "upstream.git" },
+				{ label = "New remote…", icon = "plus", group = "Other" },
+			},
+		}):next(function(item, _err, cx)
+			if cx then
+				cx:toast("info", "Remote", item and (item.url or item.label) or "dismissed")
+			end
+		end)
 	end,
 })
 

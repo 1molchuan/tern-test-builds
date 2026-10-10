@@ -483,7 +483,6 @@ impl PrefsApp for Tern {
 	}
 
 	fn build(&mut self, page: Page) {
-		self.prefs.prompt = prompt::Picker::default();
 		match page {
 			Page::General => pages::general(self),
 			Page::Agents => agents::build(self),
@@ -511,8 +510,12 @@ impl PrefsApp for Tern {
 		}
 	}
 
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	/// Forgets the prompt pickers here rather than in each page's build: the
+	/// search results build every page, and the pages after Terminal would
+	/// drop its pickers before they drew.
 	fn clearing(&mut self) {
+		self.prefs.prompt = prompt::Picker::default();
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		git::clearing(self);
 	}
 
@@ -646,7 +649,7 @@ fn grip_key(app: &mut Tern, ev: &mut Event) {
 	};
 	ev.prevent();
 	ev.stop();
-	app.session.settings.prefs_width = fit(app, want);
+	app.session.settings.prefs_width = clamp(app, want);
 	app.session.save_settings();
 	app.render();
 }
@@ -668,7 +671,7 @@ fn grip_move(app: &mut Tern, ev: &mut Event) {
 	let Some((x0, w0)) = app.prefs.grip else {
 		return;
 	};
-	app.session.settings.prefs_width = fit(app, w0 + x0 - ev.x);
+	app.session.settings.prefs_width = clamp(app, w0 + x0 - ev.x);
 	sync_width(app);
 }
 
@@ -681,9 +684,9 @@ fn grip_up(app: &mut Tern, ev: &mut Event) {
 	}
 }
 
-/// The sheet's width: the setting, [`fit`] to the panel.
+/// The sheet's width: the setting, [`clamp`]ed to the panel.
 fn width(app: &mut Tern) -> u16 {
-	fit(app, f32::from(app.session.settings.prefs_width))
+	clamp(app, f32::from(app.session.settings.prefs_width))
 }
 
 /// `want` px kept within [`MAX_WIDTH`] of the panel, never under
@@ -693,7 +696,7 @@ fn width(app: &mut Tern) -> u16 {
 	clippy::cast_sign_loss,
 	reason = "clamped to MIN_PREFS_WIDTH..=u16::MAX"
 )]
-fn fit(app: &mut Tern, want: f32) -> u16 {
+fn clamp(app: &mut Tern, want: f32) -> u16 {
 	let min = f32::from(MIN_PREFS_WIDTH);
 	let max = (app.ui.rect(app.regions.panel).w * MAX_WIDTH).clamp(min, f32::from(u16::MAX));
 	want.clamp(min, max).round() as u16
@@ -749,6 +752,16 @@ pub fn sync(app: &mut Tern) {
 		if let Some(focused) = focused {
 			app.ui.scroll_into_view(focused, ScrollBlock::Nearest);
 		}
+	}
+}
+
+/// Fits the prompt samples to the frame's layout
+/// ([`stencil_window::Doc::fit`]); every frame while the sheet shows, cheap
+/// once each sample drew at the sheet's width.
+pub fn fit(app: &mut Tern) {
+	if is_open(app) {
+		prompt::fit(app);
+		segments::fit(app);
 	}
 }
 

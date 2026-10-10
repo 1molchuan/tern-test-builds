@@ -1,9 +1,10 @@
 /* Quick pickers (view/picker.rs) on the palette's glass: Change interface
    style, Go to directory, Insert path (anchored under the terminal cursor,
-   the window not dimmed), Move pane to tab. Paths are mono: the parent dim,
-   the name strong; fuzzy hits are tinted, not heavier. The card is the
-   palette's .tn-cmdk and follows the font size with it (overlays.css);
-   picker.rs places Insert path's over its zoom. */
+   the window not dimmed), Move pane to tab, and plugins' questions
+   (anchored over the focused pane, the window not dimmed). Paths are mono:
+   the parent dim, the name strong; fuzzy hits are tinted, not heavier. The
+   card is the palette's .tn-cmdk and follows the font size with it
+   (overlays.css); picker.rs places an anchored card over its zoom. */
 
 #pick {
 	position: fixed;
@@ -14,11 +15,15 @@
 	&[hidden] {
 		display: none;
 	}
-	&.at-cursor {
+	&.anchored {
 		background: transparent;
 		animation: none;
+		/* placed by picker.rs without the centering translate the palette's
+		   cmdkIn slides from: it arrives like a popover */
 		.tn-pk {
 			width: min(540px, calc(100vw - 24px));
+			animation: popIn 0.22s var(--out);
+			transform-origin: 50% 0;
 			.ck-list {
 				max-height: min(320px, 44vh);
 			}

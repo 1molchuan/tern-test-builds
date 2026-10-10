@@ -31,6 +31,7 @@ use crate::{
 
 pub mod actions;
 pub mod agents;
+mod ask;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod board;
 mod browser;
@@ -273,6 +274,7 @@ struct Cx<'a> {
 impl UserData for Cx<'_> {
 	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
 		carly::methods(methods);
+		ask::methods(methods);
 		methods.add_meta_method(MetaMethod::ToString, |_, _, ()| Ok("<cx>"));
 		// Methods win; any other key is a namespace or nil.
 		methods.add_meta_method(MetaMethod::Index, |_, cx, key: LuaString| {

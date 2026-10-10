@@ -18,6 +18,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - File editor: selecting text highlights where else it appears, with marks on the scrollbar
 - File editor: ⌃K keeps what it deletes (presses in a row add up) and ⌃Y puts it back; ⌘⌦ deletes to the end of the line (Ctrl+Shift+Delete on PCs)
 - File editor: ⌘L selects the line (again for the next), ⌃J joins lines, and ⌘⏎ and ⌥⌘⏎ open a new line below or above (Ctrl+L, Ctrl+J, Ctrl+Enter and Ctrl+Alt+Enter on PCs)
+- Plugins: `cx:pick` and `cx:prompt` ask you to choose from a list or type a line in a picker over the focused pane, so a plugin command can ask for a branch name without opening a split
 
 ### Changed
 
@@ -33,6 +34,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Notification banners show above a browser block's page instead of under it, and clicking or swiping them works there
 - Linux (Wayland): pressing a key once while Tern is busy, such as typing in Settings search on a slower machine, no longer types a burst of extra letters
 - Settings search keeps up with typing instead of pausing on each letter, most of all the first one on slower machines
+- Settings search results show the prompt style previews (Terminal › Prompt) instead of empty boxes
 - File editor: Fold all and hovering the line numbers no longer freeze on files with unclosed or far-apart brackets, and typing stays fast with many blocks folded
 - File editor: an indented block no longer folds short at a line inside a multi-line string or comment
 - Search results (`rg`, `grep`) with a megabyte-long line no longer freeze Tern, even after reopening it; lines past 4,096 bytes (in plugin `code` and `diff` too) end in how much is left out

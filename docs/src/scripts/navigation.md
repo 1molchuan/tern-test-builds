@@ -33,9 +33,9 @@ autohide or cross-session-click setting; inspect the visible list with
 | --- | --- |
 | `interface-style` | Opens Change interface style. |
 | `picker up\|down [<n>]` | Moves the open picker's highlight by a count of rows, previewing style choices. |
-| `picker enter` | Chooses the highlighted row. |
+| `picker enter` | Chooses the highlighted row; in a plugin's `cx:prompt`, answers with the field's text. |
 | `picker split` | Chooses with the split action, like Command–Enter. |
-| `picker esc` | Cancels the picker, restoring an uncommitted style preview. |
+| `picker esc` | Cancels the picker, restoring an uncommitted style preview; a plugin's question answers `nil`. |
 | `goto ["<path/query>"]` | Opens Go to directory at the focused pane's directory. |
 | `insert-path ["<path/query>"]` | Opens Insert path at the focused pane's directory. |
 
@@ -60,8 +60,9 @@ also browse on remote hosts; they are not desktop-only.
 
 State's `picker` is null when closed. When open it reports `mode`, `query`,
 `dir`, `rows`, `walked` and `selected`. A style picker uses mode `style`;
-path pickers use `goto` and `insert`. Style previews also appear in
-`layout`, `material` and `density`.
+path pickers use `goto` and `insert`; a plugin's `cx:pick` and `cx:prompt`
+use `pick` and `prompt`. Style previews also appear in `layout`,
+`material` and `density`.
 
 ```text
 ready

@@ -209,6 +209,8 @@ Every window handler receives a `cx` that is valid only for that call (see
 | `cx:open(target, how?)` | Tern's own open of a path or URL; routes don't run. With `how`, a path opens in a file block placed by `how`. Without it, the target opens as a link clicked in the focused pane would. |
 | `cx:new_block(kind, args?, how?)` | Opens plugin block `kind` (`"<plugin>.<block>"`) on the current host; returns its pane, or `nil` when no Ready plugin there defines the kind. |
 | `cx:command(id)` | Runs a built-in command by id; overrides don't run. |
+| `cx:pick(opts)` | Asks the user to choose one of `opts.items` over the focused pane; an awaitable of the chosen item, `nil` when dismissed ([Asking the user](../reference/api-window.md#asking-the-user)). |
+| `cx:prompt(opts?)` | Asks the user to type a line over the focused pane; an awaitable of the text, `nil` when dismissed. |
 | `cx:toast(level, text, sub?)` | Shows a toast; `level` is `"success"`, `"info"` or `"error"`. |
 | `cx:copy(text)` | Puts `text` on the clipboard. |
 | `cx.session` | The window's panes and tabs ([Layout and Workspaces](layout.md#reading-the-session)). |
@@ -312,6 +314,54 @@ end)
 Returning `false` hands the command back. Calling `cx:command("new_tab")`
 and returning `true` would do the same, with the chance to act before and
 after.
+
+### Asking for a name, then a remote
+
+A command that needs input asks for it in place, over the pane it acts on,
+instead of opening a split to read it. `cx:prompt` and `cx:pick` return
+awaitables; each answer arrives with a fresh `cx`, and `nil` means the user
+dismissed the question:
+
+```lua
+local function quote(s: string): string
+	return "'" .. s:gsub("'", "'\\''") .. "'"
+end
+
+tern.command({
+	id = "push_branch",
+	title = "Push a new branch…",
+	icon = "branch",
+	run = function(cx)
+		local pane = cx.session:focused()
+		if not pane then
+			return
+		end
+		cx:prompt({ placeholder = "Branch name", icon = "branch", action = "next" })
+			:next(function(name, _err, cx)
+				if not name or name == "" or not cx then
+					return
+				end
+				cx:pick({
+					placeholder = "Push " .. name .. " to…",
+					icon = "branch",
+					action = "push",
+					items = {
+						{ label = "origin", detail = "your fork", remote = "origin" },
+						{ label = "upstream", detail = "the main repository", remote = "upstream" },
+					},
+				}):next(function(item, _err, cx)
+					if item and cx then
+						cx:run(pane, "git switch -c " .. quote(name) .. " && git push -u "
+							.. item.remote .. " HEAD\r")
+					end
+				end)
+			end)
+	end,
+})
+```
+
+The second question opens from the first one's answer: the picker closes
+before the answer arrives, so a chain of questions reads as one flow.
 
 ## See also
 

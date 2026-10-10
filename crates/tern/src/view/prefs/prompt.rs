@@ -26,8 +26,9 @@
 //!
 //! Each list is one Tab stop (its chosen option): ↑↓ ←→ Home End move
 //! between options, ⏎ or Space picks one; ↑ on the first and ↓ on the last
-//! go on to the page's rows around it. The samples lay out again when the
-//! sheet changes width; a new font size or theme rebuilds the page.
+//! go on to the page's rows around it. The samples lay out after the
+//! frame's layout ([`fit`]), again when the sheet changes width; a new font
+//! size or theme rebuilds the page.
 //!
 //! [`Session::set_prompt_style`]: crate::session::Session::set_prompt_style
 //! [`Session::preview_prompt`]: crate::session::Session::preview_prompt
@@ -498,25 +499,27 @@ fn refresh(app: &mut Tern) {
 	picker.fitted = None;
 }
 
-/// Lays the samples out for the sheet's width; a new font size or theme
-/// rebuilds the page (every sample draws at the new size, in the palettes'
-/// variant for the new background).
+/// A new font size or theme rebuilds the page: every sample draws at the
+/// new size, in the palettes' variant for the new background.
 pub fn sync(app: &mut Tern) {
 	let (zoom, dark) = (zoom::factor(app), look(app));
-	let picker = &mut app.prefs.prompt;
-	if picker.presets.is_none() {
-		return;
-	}
-	if (picker.zoom - zoom).abs() > f32::EPSILON || picker.dark != dark {
+	let picker = &app.prefs.prompt;
+	if picker.presets.is_some() && ((picker.zoom - zoom).abs() > f32::EPSILON || picker.dark != dark)
+	{
 		kit::refresh(app);
-		return;
 	}
-	if picker.fitted.is_some() && picker.fitted == app.prefs.width {
+}
+
+/// Lays the samples out for the sheet's width once the frame is laid out
+/// ([`super::fit`]). A sample without a box (in a search result section
+/// far from view, or a row the search hides) draws in the first frame
+/// that gives it one.
+pub fn fit(app: &mut Tern) {
+	let picker = &mut app.prefs.prompt;
+	if picker.presets.is_none() || (picker.fitted.is_some() && picker.fitted == app.prefs.width) {
 		return;
 	}
 	let ui = &mut app.ui;
-	// One layout for every sample: fitting one doesn't resize the others.
-	ui.flush();
 	let mut laid = true;
 	let samples = picker.styles.iter_mut().map(|(_, s)| s).chain(
 		picker
@@ -774,9 +777,10 @@ fn key(app: &mut Tern, ev: &mut Event) {
 #[cfg(test)]
 mod tests {
 	use stencil_term::prompt_bar::design::Palette;
+	use stencil_window::Doc;
 
 	use super::*;
-	use crate::session::Session;
+	use crate::{session::Session, view::prefs};
 
 	fn app() -> Tern {
 		Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true))
@@ -809,6 +813,24 @@ mod tests {
 		assert_eq!(app.session.settings.prompt_style, PromptStyle::Lean);
 		assert!(app.session.settings.prompt_parts.is_preset());
 		assert!(!app.session.settings.prompt_parts.collapse, "collapse is kept");
+	}
+
+	#[test]
+	fn search_results_draw_the_preset_samples() {
+		let mut app = app();
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		prefs::open(&mut app, Some(prefs::Page::Terminal));
+		// The results build every page; those after Terminal keep its pickers.
+		kit::set_query(&mut app, "lean");
+		Doc::update(&mut app, 0.0);
+		let rows = app
+			.ui
+			.query_all(".tn-ps-o[data-style] .tv-mini-rows")
+			.unwrap();
+		assert_eq!(rows.len(), PromptStyle::ALL.len());
+		for row in rows {
+			assert!(app.ui.box_size(row)[1] > 0.0, "every preset's sample drew");
+		}
 	}
 
 	#[test]

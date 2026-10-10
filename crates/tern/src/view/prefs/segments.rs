@@ -720,21 +720,28 @@ fn items(ui: &Ui<Tern>, list: NodeId) -> Vec<NodeId> {
 		.collect()
 }
 
-/// Lays the preview out for the sheet's width (as wide as its bar needs,
-/// scrolling sideways when that is wider), and draws it again at a new
-/// font size.
+/// Draws the preview again at a new font size or theme.
 pub fn sync(app: &mut Tern) {
-	let zoom = zoom::factor(app);
-	let width = app.prefs.width;
 	if app.prefs.segments.row.is_none() {
 		return;
 	}
-	let dark = prompt::look(app);
+	let (zoom, dark) = (zoom::factor(app), prompt::look(app));
 	let d = &app.prefs.segments;
 	if (d.zoom - zoom).abs() > f32::EPSILON || d.dark != dark {
 		refresh(app, None);
 	}
+}
+
+/// Lays the preview out for the sheet's width once the frame is laid out
+/// ([`super::fit`]): as wide as its bar needs, scrolling sideways when
+/// that is wider. Without a box (a search result section far from view) it
+/// draws in the first frame that gives it one.
+pub fn fit(app: &mut Tern) {
+	let width = app.prefs.width;
 	let d = &mut app.prefs.segments;
+	if d.row.is_none() {
+		return;
+	}
 	let Some(preview) = &mut d.preview else {
 		return;
 	};
@@ -742,7 +749,6 @@ pub fn sync(app: &mut Tern) {
 		return;
 	}
 	let ui = &mut app.ui;
-	ui.flush();
 	if !preview.sample.fit(ui) {
 		return;
 	}
