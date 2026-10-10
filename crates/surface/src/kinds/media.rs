@@ -915,6 +915,7 @@ const SVG_ATTRS: &[&str] = &[
 	"maskUnits",
 	"maskContentUnits",
 	"text-anchor",
+	"font-family",
 	"font-size",
 	"font-weight",
 	"display",
@@ -1380,6 +1381,19 @@ mod tests {
 		assert_eq!(path.attrs, [("d", "M0 0h1".to_owned()), ("fill", "url(#n1-g)".to_owned())]);
 		assert!(sanitize_svg(b"<html/>", "n1").is_none());
 		assert!(sanitize_svg(&vec![b' '; SVG_MAX_BYTES + 1], "n1").is_none());
+	}
+
+	#[test]
+	fn svg_sanitizer_keeps_the_text_face() {
+		// Dropping `font-family` set the text in the pane's terminal font,
+		// wider than the face the drawing was laid out for.
+		let src = br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32" viewBox="0 0 64 32" font-family="Geist, sans-serif" font-size="13"><text x="1" y="2" font-weight="600">a</text></svg>"#;
+		let svg = sanitize_svg(src, "n1").expect("sanitizes");
+		assert_eq!(svg.root.attrs, [
+			("viewBox", "0 0 64 32".to_owned()),
+			("font-family", "Geist, sans-serif".to_owned()),
+			("font-size", "13".to_owned()),
+		]);
 	}
 
 	#[test]

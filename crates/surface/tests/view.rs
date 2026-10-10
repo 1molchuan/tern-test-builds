@@ -12,7 +12,7 @@ use stencil_term::{Config, Screen};
 use stencil_ui::{
 	EditCommand, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag,
 	TextPos, Ui,
-	css::{Keyword, Property},
+	css::{self, FontFamily, GenericFamily, Keyword, Property},
 	paint::client_rect,
 };
 
@@ -674,6 +674,40 @@ fn image_previews_scale_both_axes_under_height_and_width_limits() {
 		pane.sync();
 		assert_eq!(pane.app.ui.box_size(frame), [34.0, 68.0]);
 	}
+}
+
+// Regression: the sanitizer dropped `font-family`, so figure text took the
+// pane's monospace font and overflowed layouts measured in the figure's own
+// font (table-chart labels ran off the left edge).
+#[test]
+fn svg_image_text_draws_in_the_figure_font() {
+	let svg = br#"<svg viewBox="0 0 80 20" font-family="Geist, sans-serif"><text y="14">48x less</text></svg>"#;
+	let mut pane = Pane::new();
+	let (blob, wire) = image_blob(svg, "image/svg+xml");
+	pane.screen.feed(&wire);
+	pane.frame(json!([["add", "main", "s1", null, {
+		"id": "main", "k": "col", "c": [{"id": "chart", "k": "image", "p": {"blob": blob, "w": 80, "h": 20}}]
+	}]]));
+	pane.sync();
+	image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "chart"));
+	pane.app.ui.flush();
+	let ui = &pane.app.ui;
+	let mut stack = vec![pane.el("chart").expect("drawn image")];
+	let text = std::iter::from_fn(|| {
+		let node = stack.pop()?;
+		stack.extend(ui.node(node).children.iter().copied());
+		Some(node)
+	})
+	.find(|&node| ui.node(node).tag() == Some(Tag::Text))
+	.expect("mounted text");
+	let css::Value::FontFamilies(families) = ui.node(text).style.computed.get(Property::FontFamily)
+	else {
+		panic!("text has a family list");
+	};
+	assert_eq!(families[..], [
+		FontFamily::Named("Geist".into()),
+		FontFamily::Generic(GenericFamily::SansSerif)
+	]);
 }
 
 #[test]
