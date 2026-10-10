@@ -70,7 +70,7 @@ use super::{view::StencilView, webcall::Driver, webinput, webstore};
 use crate::{
 	Event, Rect, WebNav, WebViewEvent, WebViewId, WebViewLook,
 	layers::{
-		even_corners, holes_mask, intersect, layer_transform, pixels, raster_scale, rounded,
+		even_corners, holes_mask, in_hole, intersect, layer_transform, pixels, raster_scale, rounded,
 		set_mask, set_raster,
 	},
 };
@@ -544,6 +544,8 @@ pub struct FrameIvars {
 	wheel:       Cell<bool>,
 	/// Its place in the stacking order (higher: in front).
 	rank:        Cell<usize>,
+	/// Its layer mask while holes cut it.
+	holes:       RefCell<Option<Retained<CAShapeLayer>>>,
 }
 
 define_class!(
@@ -563,10 +565,12 @@ define_class!(
 		}
 
 		/// The page is hit only while it takes pointer input, or for the
-		/// wheel while it takes that: otherwise the event goes on to the
-		/// app's view under it, which hit-tests its own document there. The
-		/// mouse's side buttons always go on: the app moves pages through
-		/// their history with them, as browsers do (`WebKit` does not).
+		/// wheel while it takes that, and never in a hole (the layer mask
+		/// does not stop `AppKit`'s hit-testing): otherwise the event goes on
+		/// to the app's view under it, which hit-tests its own document
+		/// there. The mouse's side buttons always go on: the app moves pages
+		/// through their history with them, as browsers do (`WebKit` does
+		/// not).
 		#[unsafe(method(hitTest:))]
 		fn hit_test(&self, point: NSPoint) -> *mut NSView {
 			let iv = self.ivars();
@@ -585,7 +589,11 @@ define_class!(
 			let takes = !side
 				&& (iv.interactive.get()
 					|| (iv.wheel.get() && kind == Some(NSEventType::ScrollWheel)));
-			if !takes {
+			// `point` is in the app's view; both views are flipped and the
+			// frame's bounds start at its origin.
+			let at = self.frame().origin;
+			let local = NSPoint::new(point.x - at.x, point.y - at.y);
+			if !takes || in_hole(&iv.holes, local) {
 				return std::ptr::null_mut();
 			}
 			// SAFETY: forwarding the same selector to NSView.
@@ -602,6 +610,7 @@ impl WebFrame {
 			interactive: Cell::new(true),
 			wheel:       Cell::new(true),
 			rank:        Cell::new(0),
+			holes:       RefCell::new(None),
 		});
 		// SAFETY: `initWithFrame:` is NSView's designated initializer.
 		let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
@@ -635,7 +644,7 @@ unsafe extern "C-unwind" fn by_rank(
 struct Entry {
 	/// The container: shows the part of the page its clip leaves (view
 	/// axes), with its opacity and holes, and passes pointer input on when
-	/// the page takes none.
+	/// the page takes none or it lands in a hole.
 	frame:   Retained<WebFrame>,
 	/// The page's box in `frame`: offset by plain frames, or carrying the
 	/// layer transform of a transformed page (anchored at its top-left).
@@ -649,8 +658,6 @@ struct Entry {
 	rect:    Cell<Rect>,
 	/// How it shows.
 	look:    RefCell<WebViewLook>,
-	/// `frame`'s layer mask while holes cut it.
-	holes:   RefCell<Option<Retained<CAShapeLayer>>>,
 	/// `tilt`'s layer mask while its corners are uneven.
 	corners: RefCell<Option<Retained<CAShapeLayer>>>,
 	/// The page shows its scrollbars (as last applied).
@@ -818,12 +825,13 @@ impl Entry {
 			return;
 		};
 		let look = self.look.borrow();
+		let slot = &self.frame.ivars().holes;
 		if look.holes.is_empty() {
-			set_mask(&layer, &self.holes, None);
+			set_mask(&layer, slot, None);
 			return;
 		}
 		let path = holes_mask(self.shown(), &look.holes);
-		set_mask(&layer, &self.holes, Some(&path));
+		set_mask(&layer, slot, Some(&path));
 	}
 
 	/// Puts the scripts every document of the page runs at its start in
@@ -933,7 +941,6 @@ impl WebViews {
 			watcher,
 			rect: Cell::new(rect),
 			look: RefCell::new(WebViewLook::default()),
-			holes: RefCell::new(None),
 			corners: RefCell::new(None),
 			bars: Cell::new(true),
 			raster: Cell::new(None),

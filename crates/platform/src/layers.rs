@@ -168,6 +168,18 @@ pub fn holes_mask(shown: Rect, holes: &[WebViewHole]) -> CFRetained<CGPath> {
 	})
 }
 
+/// Whether `point` (the masked layer's coordinates) is outside the mask
+/// [`holes_mask`] left in `slot` ([`set_mask`]), in a hole or past the
+/// container: input there is the app's, whose view shows there. `false`
+/// without holes.
+pub fn in_hole(slot: &RefCell<Option<Retained<CAShapeLayer>>>, point: CGPoint) -> bool {
+	let Some(path) = slot.borrow().as_ref().and_then(|mask| mask.path()) else {
+		return false;
+	};
+	// SAFETY: no transform; `path` lives through the call.
+	!unsafe { CGPath::contains_point(Some(&path), std::ptr::null(), point, false) }
+}
+
 /// Adds `rect` with corner radii `radius` (clamped to fit) to `path`.
 pub fn add_rounded(path: &CGMutablePath, rect: Rect, radius: [f64; 4]) {
 	let (x0, y0) = (rect.x, rect.y);

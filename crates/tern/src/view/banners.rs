@@ -9,7 +9,8 @@
 //! app icon wearing the alert's badge, the pane's label (and its session when
 //! it is another one) and what happened. A newer entry for a pane whose card
 //! is up shows on that card, which nudges. A card is never wider than the
-//! stack: long labels ellipsize.
+//! stack: long labels ellipsize. A card over a web page cuts through it
+//! (`data-web-hole`): the native page draws above the document.
 //!
 //! A card leaves one of four ways:
 //! - **Seen**: its entries went (a click on it goes to the pane, focusing it
@@ -359,7 +360,7 @@ fn create(app: &mut Tern, e: &Entry) -> NodeId {
 	let r = ui!(ui, stack =>
 		<div class="tn-bn">
 			<div class="tn-bn-in">
-				<div ref=card class="tn-bn-card" role="group">
+				<div ref=card class="tn-bn-card" role="group" data-web-hole>
 					<span ref=icon class="tn-bn-ic" aria-hidden="true"/>
 					<div class="tn-bn-tx">
 						<div class="tn-bn-hd">
@@ -376,9 +377,9 @@ fn create(app: &mut Tern, e: &Entry) -> NodeId {
 	if top.is_some() {
 		ui.insert_before(stack, r.root, top);
 	}
-	let (slot, card) = (r.root, r.card);
+	let (slot, card, x) = (r.root, r.card, r.x);
 	ui.on(card, EventKind::Click, move |app: &mut Tern, _| click(app, slot));
-	ui.on(r.x, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
+	ui.on(x, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
 		ev.stop();
 		dismiss(app, slot);
 	});
@@ -386,12 +387,16 @@ fn create(app: &mut Tern, e: &Entry) -> NodeId {
 		if let Some(b) = banner_mut(app, slot) {
 			b.hover = true;
 		}
+		// The × overhangs the card while it shows; a hole ignores opacity,
+		// so it cuts through a page only then.
+		app.ui.set_attr(x, "data-web-hole", true);
 		disarm(app, slot);
 	});
 	ui.on(card, EventKind::PointerLeave, move |app: &mut Tern, _| {
 		if let Some(b) = banner_mut(app, slot) {
 			b.hover = false;
 		}
+		app.ui.set_attr(x, "data-web-hole", false);
 		arm(app, slot);
 	});
 	ui.on(card, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| press(app, slot, ev));

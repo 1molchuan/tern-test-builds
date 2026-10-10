@@ -953,8 +953,9 @@ impl Host {
 	/// macOS: the web view sits in a container view clipped to
 	/// `look.clip` with `alphaValue`, whose `hitTest:` passes clicks (and,
 	/// unless `look.wheel`, the wheel) to the app's view while the page is
-	/// not interactive; even corner radii round the web view's layer, uneven
-	/// ones and holes become the container's `CAShapeLayer` mask.
+	/// not interactive, and all input in its holes; even corner radii round
+	/// the web view's layer, uneven ones and holes become the container's
+	/// `CAShapeLayer` mask.
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
 		self.webviews.update(id, rect, look);
 	}

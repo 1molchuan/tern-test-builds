@@ -19,6 +19,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - QR codes printed with block characters (`npx expo start`) draw without gaps between cells and scan
+- Notification banners show above a browser block's page instead of under it, and clicking or swiping them works there
 
 ## 0.7.0
 

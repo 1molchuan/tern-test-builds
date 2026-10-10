@@ -35,7 +35,7 @@ use super::{
 use crate::{
 	Event, Rect, WebNav, WebViewEvent, WebViewId, WebViewLook,
 	layers::{
-		even_corners, holes_mask, intersect, layer_transform, pixels, raster_scale, rounded,
+		even_corners, holes_mask, in_hole, intersect, layer_transform, pixels, raster_scale, rounded,
 		set_mask, set_raster,
 	},
 };
@@ -123,6 +123,49 @@ define_class!(
 		}
 	}
 );
+
+/// Instance variables of [`WebFrame`].
+pub struct FrameIvars {
+	/// Its layer mask while holes cut it.
+	holes: RefCell<Option<Retained<CAShapeLayer>>>,
+}
+
+define_class!(
+	// SAFETY:
+	// - UIView may be subclassed; it is main-thread-only, declared below.
+	// - `WebFrame` does not implement `Drop`.
+	#[unsafe(super(UIView, UIResponder, NSObject))]
+	#[thread_kind = MainThreadOnly]
+	#[ivars = FrameIvars]
+	pub struct WebFrame;
+
+	// SAFETY: the method signature matches `UIView`'s.
+	impl WebFrame {
+		/// Not in a hole: the layer mask does not stop `UIKit`'s hit-testing,
+		/// and touches there are the app's view's, under it.
+		#[unsafe(method(pointInside:withEvent:))]
+		fn point_inside(&self, point: CGPoint, event: Option<&AnyObject>) -> bool {
+			// `define_class!` converts the body's value: no early `return`.
+			!in_hole(&self.ivars().holes, point)
+				// SAFETY: forwarding the same selector and arguments to UIView.
+				&& unsafe { msg_send![super(self), pointInside: point, withEvent: event] }
+		}
+	}
+);
+
+impl WebFrame {
+	/// A container at `rect`, clipping what it holds.
+	fn open(mtm: MainThreadMarker, rect: CGRect) -> Retained<Self> {
+		let this = Self::alloc(mtm).set_ivars(FrameIvars { holes: RefCell::new(None) });
+		// SAFETY: `initWithFrame:` is UIView's designated initializer;
+		// `setClipsToBounds:` takes a BOOL.
+		unsafe {
+			let this: Retained<Self> = msg_send![super(this), initWithFrame: rect];
+			let _: () = msg_send![&*this, setClipsToBounds: true];
+			this
+		}
+	}
+}
 
 /// Instance variables of [`Watcher`].
 pub struct WatcherIvars {
@@ -437,8 +480,8 @@ fn layer_of(view: &UIView) -> Retained<CALayer> {
 struct Entry {
 	/// The container: shows the part of the page its clip leaves (view
 	/// axes), with its opacity and holes; takes no touches while the page
-	/// takes none (they reach the app's view under it).
-	frame:   Retained<UIView>,
+	/// takes none, nor in its holes (they reach the app's view under it).
+	frame:   Retained<WebFrame>,
 	/// The page's box in `frame`, anchored at its top-left: offset for a
 	/// plain page, carrying the layer transform of a transformed one.
 	tilt:    Retained<UIView>,
@@ -451,8 +494,6 @@ struct Entry {
 	rect:    Cell<Rect>,
 	/// How it shows.
 	look:    RefCell<WebViewLook>,
-	/// `frame`'s layer mask while holes cut it.
-	holes:   RefCell<Option<Retained<CAShapeLayer>>>,
 	/// `tilt`'s layer mask while its corners are uneven.
 	corners: RefCell<Option<Retained<CAShapeLayer>>>,
 	/// The page shows its scrollbars (as last applied).
@@ -574,10 +615,11 @@ impl Entry {
 	fn cut_holes(&self) {
 		let layer = layer_of(&self.frame);
 		let look = self.look.borrow();
+		let slot = &self.frame.ivars().holes;
 		if look.holes.is_empty() {
-			set_mask(&layer, &self.holes, None);
+			set_mask(&layer, slot, None);
 		} else {
-			set_mask(&layer, &self.holes, Some(&holes_mask(self.shown(), &look.holes)));
+			set_mask(&layer, slot, Some(&holes_mask(self.shown(), &look.holes)));
 		}
 	}
 
@@ -617,13 +659,12 @@ impl WebViews {
 	pub fn create(&mut self, view: &StencilView, url: &str, rect: Rect) -> WebViewId {
 		let id = WebViewId::next();
 		let mtm = view.mtm();
-		let container = plain_view(mtm, frame(rect));
+		let container = WebFrame::open(mtm, frame(rect));
 		let tilt = plain_view(mtm, frame(rect));
 		tracing::debug!(id = ?id, "web view created");
 		let (web, watcher) = WebView::open(view, id, url, rect);
-		// SAFETY: `setClipsToBounds:` takes a BOOL, `addSubview:` a view.
+		// SAFETY: `addSubview:` takes a view.
 		unsafe {
-			let _: () = msg_send![&*container, setClipsToBounds: true];
 			let _: () = msg_send![&*tilt, addSubview: &*web];
 			let _: () = msg_send![&*container, addSubview: &*tilt];
 			let _: () = msg_send![view, addSubview: &*container];
@@ -635,7 +676,6 @@ impl WebViews {
 			watcher,
 			rect: Cell::new(rect),
 			look: RefCell::new(WebViewLook::default()),
-			holes: RefCell::new(None),
 			corners: RefCell::new(None),
 			bars: Cell::new(true),
 			raster: Cell::new(None),
