@@ -7,18 +7,18 @@
 //!   Retry), the identity chain `tern whoami` prints there (who you are, how
 //!   you proved it, from where, acting as which user), and the host's actions
 //!   with their keycaps: new session there, switch host, disconnect; and who
-//!   else is attached there (presence): each other window, script or remote
-//!   client with its identity chain, its kind and since when. This machine's
-//!   popover leaves out its name, who acts there and New session while every
-//!   session runs here ([`Session::named`](crate::session::Session::named)).
+//!   else is attached there from another machine (presence), each with its
+//!   identity chain and since when (windows and scripts on the host itself are
+//!   left out: they are its own user's). This machine's popover leaves out its
+//!   name, who acts there and New session while every session runs here
+//!   ([`Session::named`](crate::session::Session::named)).
 //! - **The peer stack** beside the host button: the signed-in Stencil account's
 //!   picture or initial first ([`gate::signed_in_as`], [`super::picture`]),
-//!   then the initials of the other windows and remote clients attached to the
-//!   current session's host (scripts come and go too fast to show there); shown
-//!   while either is there. Rail's column gives it a row of its own, where the
-//!   account's name follows its picture. A press opens the host popover, which
-//!   leads with the account (Go to Stencil, Settings…, Sign out) while signed
-//!   in.
+//!   then the initials of the clients attached to the current session's host
+//!   from other machines; shown while either is there. Rail's column gives it a
+//!   row of its own, where the account's name follows its picture. A press
+//!   opens the host popover, which leads with the account (Go to Stencil,
+//!   Settings…, Sign out) while signed in.
 //! - **Add remote host** (⌃⌘N): a dialog taking an address, an iroh endpoint id
 //!   or a peer found on the tailnet
 //!   ([`remote::discover`](crate::daemon::remote::discover)), and the user to
@@ -378,8 +378,6 @@ struct Other {
 	conn:    u64,
 	/// Who it is: its origin's principal.
 	name:    String,
-	/// What it is (`window`, `script`, `remote`).
-	kind:    &'static str,
 	/// Its identity chain as `tern whoami` prints it.
 	chain:   String,
 	/// Since when, relative (`just now`, `5 min`, `2 h`, `3 d`).
@@ -388,7 +386,9 @@ struct Other {
 	editing: bool,
 }
 
-/// The others attached to host `host`, in the order they came.
+/// The others attached to host `host` from other machines, in the order
+/// they came. Windows and scripts on the host itself are its own user's, not
+/// someone else's presence: the daemon gives them its local identity.
 fn others(app: &Tern, host: HostId) -> Vec<Other> {
 	use crate::daemon::wire::ClientKind;
 
@@ -399,6 +399,7 @@ fn others(app: &Tern, host: HostId) -> Vec<Other> {
 	app.session
 		.peers(host)
 		.iter()
+		.filter(|c| c.kind == ClientKind::Remote)
 		.map(|c| Other {
 			conn:    c.conn,
 			name:    c
@@ -406,11 +407,6 @@ fn others(app: &Tern, host: HostId) -> Vec<Other> {
 				.hops
 				.first()
 				.map_or_default(|h| peer_name(&h.principal)),
-			kind:    match c.kind {
-				ClientKind::Window => "window",
-				ClientKind::Cli => "script",
-				ClientKind::Remote => "remote",
-			},
 			chain:   c.identity.to_string(),
 			since:   ago(now.saturating_sub(c.since) / 1000),
 			editing: editor == Some(c.conn),
@@ -468,16 +464,13 @@ fn initial(name: &str) -> String {
 /// Most initials a peer stack shows before `+N`.
 const STACK: usize = 3;
 
-/// Shows the signed-in account, then the other windows and remote clients
-/// on the current session's host, as the peer stack (hidden when there is
+/// Shows the signed-in account, then the others attached to the current
+/// session's host ([`others`]), as the peer stack (hidden when there is
 /// neither).
 fn sync_stack(app: &mut Tern) {
 	let me = gate::signed_in_as(app).map(str::to_owned);
 	let pictured = app.picture.shown();
-	let next: Vec<Other> = others(app, app.session.current_host())
-		.into_iter()
-		.filter(|o| o.kind != "script")
-		.collect();
+	let next = others(app, app.session.current_host());
 	if app
 		.hosts
 		.stacked
@@ -557,7 +550,7 @@ fn render_others(ui: &mut stencil_ui::Ui<Tern>, card: NodeId, others: Vec<Other>
 	if others.is_empty() {
 		return;
 	}
-	ui!(ui, card => <div class="tn-hp-sec" title="Other windows, scripts and remote clients attached to this host, each named by the SSH key it signed in with">"Also attached here"</div>);
+	ui!(ui, card => <div class="tn-hp-sec" title="Clients attached to this host from other machines, each named by the SSH key or Tailscale login it signed in with">"Also attached here"</div>);
 	let list = ui!(ui, card => <ul class="tn-hp-peers" aria-label="Also attached"/>).root;
 	for other in others {
 		let when = if other.editing {
@@ -572,7 +565,6 @@ fn render_others(ui: &mut stencil_ui::Ui<Tern>, card: NodeId, others: Vec<Other>
 					<span class="tn-hp-who">{other.name.clone()}</span>
 					<span class="tn-hp-where">{short_prints(&other.chain)}</span>
 				</span>
-				<span class="tn-hp-how">{other.kind.to_owned()}</span>
 				<span class="tn-hp-since">{when}</span>
 			</li>
 		);

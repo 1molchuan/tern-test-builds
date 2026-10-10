@@ -12,6 +12,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- "Also attached here" and the avatars in the tab bar show only people connected from other machines, no longer your own windows and scripts
+
 ### Fixed
 
 - Files: clicking a file no longer scrolls the list somewhere else when the font size isn't the default
