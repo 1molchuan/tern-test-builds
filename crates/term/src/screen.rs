@@ -50,6 +50,7 @@ pub use self::{
 	pack::Corrupt,
 	reports::ExtraCursor,
 	selection::SelectionMode,
+	snapshot::{HistoryParts, join_history, split_history},
 	sync::Shown,
 	url::CellUrl,
 };

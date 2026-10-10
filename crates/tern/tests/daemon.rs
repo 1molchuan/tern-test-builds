@@ -992,10 +992,7 @@ fn a_window_closed_for_good_stays_closed_after_a_crash() {
 	window.publish(format!(r#"{{"panes":[{{"id":{id}}}]}}"#));
 	let state = d.state();
 	let saved = |what: &str, done: &dyn Fn(&wire::State) -> bool| {
-		eventually(what, || {
-			let bytes = std::fs::read(&state).ok()?;
-			wire::State::decode(&bytes).ok().filter(done)
-		})
+		eventually(what, || stencil_tern::daemon::read_state(&state).ok().filter(done))
 	};
 	saved("the structure saved", &|s| !s.layouts.is_empty() && !s.panes.is_empty());
 	// Its last structure gone, the state file no longer holds it…

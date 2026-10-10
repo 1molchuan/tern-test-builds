@@ -3,10 +3,12 @@
 //!
 //! The file is `daemon.state` in the user's state directory ([`path`];
 //! `%LOCALAPPDATA%\Tern` on Windows, whose profile ACL keeps it the user's),
-//! `0600`, replaced atomically (a temporary file renamed over it). The loop
+//! `0600`: a log each save is appended to with what changed since the one
+//! before, written anew (a temporary file renamed over it) by a daemon's
+//! first save and once it holds too much no save uses ([`file`]). The loop
 //! captures the state right after a window sends its structure and, while
-//! panes write output, every [`SAVE_EVERY`]; the [`Store`]'s thread caps,
-//! encodes and writes it, so the loop never waits on the disk. A daemon that
+//! panes write output, every [`SAVE_EVERY`]; the [`Store`]'s thread caps
+//! and saves it, so the loop never waits on the disk. A daemon that
 //! exits cleanly (no window and nothing running) deletes the file; one
 //! told to stop (on Unix SIGTERM, SIGHUP or SIGINT, or a window's
 //! [`Request::Stop`](super::wire::Request::Stop)) writes it one last time
@@ -40,6 +42,8 @@
 //! The same relaunch starts the pane a chat forks into, with `--fork` in
 //! place of `--resume` ([`Reopen`]).
 
+mod file;
+
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::{
@@ -55,6 +59,7 @@ use crossbeam_channel::{Receiver, Sender};
 use stencil_platform::user::Env;
 use stencil_term::{Config, Prompt, Screen};
 
+use self::file::Log;
 use super::wire::{PaneState, State};
 
 /// How often output is saved at most (a new structure is saved at once).
@@ -66,7 +71,7 @@ pub(super) const LAYOUT_GAP: Duration = Duration::from_secs(1);
 /// daemon snapshots no more than this ([`Screen::save_history_within`]),
 /// so a save costs the same however long the scrollback.
 pub(super) const PANE_HISTORY_CAP: usize = 2 << 20;
-/// Most bytes in the file; past it the biggest scrollbacks lose their
+/// Most bytes a save keeps; past it the biggest scrollbacks lose their
 /// oldest lines first.
 const STATE_CAP: usize = 64 << 20;
 /// The file's name in the state directory.
@@ -595,22 +600,15 @@ impl Store {
 	pub(super) fn load(&self) -> Option<State> {
 		let path = self.path.as_ref()?;
 		let _span = tracing::debug_span!("daemon_state_load", path = %path.display()).entered();
-		let bytes = match std::fs::read(path) {
-			Ok(bytes) => bytes,
-			Err(error) => {
-				if error.kind() != io::ErrorKind::NotFound {
-					tracing::warn!(path = %path.display(), error = %error, "cannot read daemon state");
-				}
-				return None;
-			},
-		};
-		match State::decode(&bytes) {
+		match read_state(path) {
 			Ok(state) => {
-				tracing::info!(bytes = bytes.len(), count = state.panes.len(), "daemon state loaded");
+				tracing::info!(count = state.panes.len(), "daemon state loaded");
 				Some(state)
 			},
 			Err(error) => {
-				tracing::warn!(path = %path.display(), error = %error, "cannot decode daemon state");
+				if error.kind() != io::ErrorKind::NotFound {
+					tracing::warn!(path = %path.display(), error = %error, "cannot load daemon state");
+				}
 				None
 			},
 		}
@@ -663,18 +661,29 @@ impl Store {
 	}
 }
 
-/// The writing thread: caps and writes each state that arrives, skipping
+/// The state the daemon left in its state file at `path`, whichever build
+/// wrote it.
+///
+/// # Errors
+/// When the file cannot be read, or holds no state
+/// ([`io::ErrorKind::InvalidData`]).
+pub fn read_state(path: &Path) -> io::Result<State> {
+	let bytes = Bytes::from(std::fs::read(path)?);
+	file::decode(&bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+/// The writing thread: caps and saves each state that arrives, skipping
 /// to the newest when several queued up.
 fn write_all(path: &Path, rx: &Receiver<State>) {
+	let mut log = Log::new(path);
 	while let Ok(mut state) = rx.recv() {
 		while let Ok(newer) = rx.try_recv() {
 			state = newer;
 		}
 		let _span = tracing::debug_span!("daemon_state_save", count = state.panes.len()).entered();
 		fit(&mut state, PANE_HISTORY_CAP, STATE_CAP);
-		let bytes = state.encode();
-		match write(path, &bytes) {
-			Ok(()) => tracing::debug!(bytes = bytes.len(), "daemon state saved"),
+		match log.save(&state) {
+			Ok(bytes) => tracing::debug!(bytes, "daemon state saved"),
 			Err(error) => {
 				tracing::error!(path = %path.display(), error = %error, "cannot save daemon state");
 			},
@@ -860,7 +869,7 @@ mod tests {
 	use crate::daemon::identity::Identity;
 
 	/// Pane `id` with `lines` numbered lines of scrollback at 80 columns.
-	fn pane(id: u64, lines: usize) -> PaneState {
+	pub(super) fn pane(id: u64, lines: usize) -> PaneState {
 		let config = Config { scrollback_lines: lines + 10, ..Config::default() };
 		let mut screen = Screen::with_config(80, 5, config);
 		for n in 0..lines {
@@ -872,7 +881,7 @@ mod tests {
 	}
 
 	/// Pane `id` as the daemon saves it with `screen`.
-	fn saved(id: u64, screen: &Screen) -> PaneState {
+	pub(super) fn saved(id: u64, screen: &Screen) -> PaneState {
 		PaneState {
 			pane:             id,
 			program:          String::from("/bin/sh"),

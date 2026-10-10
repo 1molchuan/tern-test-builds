@@ -8224,6 +8224,7 @@ dependencies = [
  "web-sys",
  "web-time",
  "windows-sys 0.61.2",
+ "xxhash-rust",
  "yaml-rust",
 ]
 

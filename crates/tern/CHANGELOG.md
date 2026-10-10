@@ -15,6 +15,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - Files: clicking a file no longer scrolls the list somewhere else when the font size isn't the default
+- Tern no longer rewrites every pane's whole scrollback to disk every 10 seconds while something prints; it saves only the new output
 
 ## 0.7.1
 

@@ -1012,7 +1012,9 @@ message PaneState {
 }
 
 // What the daemon keeps on disk so that a daemon started after it crashed
-// can offer its sessions again (after the file's magic, `TDS8`).
+// can offer its sessions again, in each `Saved` record of its state file
+// with the panes' screens and scrollbacks in chunks beside it (builds
+// before wrote it whole, after the magic `TDS8`).
 message State {
   // The next window's id block (past every saved id).
   uint64 next_block = 1;
@@ -1025,6 +1027,38 @@ message State {
   // restored panes' environment. Unset: no window said.
   SurfaceEnv surfaces = 4;
   repeated PaneState panes = 5;
+}
+
+// `len` bytes at `at` in the daemon's state file.
+message Chunk {
+  uint64 at = 1;
+  uint64 len = 2;
+}
+
+// A pane's scrollback in the state file (`stencil_term::split_history`):
+// each cold page a chunk of its own, which every save holding the page
+// shares.
+message SavedHistory {
+  // Everything but the cold pages.
+  bytes rest = 1;
+  // The cold pages, oldest first.
+  repeated Chunk pages = 2;
+}
+
+// Where a pane of `Saved.state` keeps its screen and scrollback.
+message SavedPane {
+  // `PaneState.screen`.
+  Chunk screen = 1;
+  // A `SavedHistory`.
+  Chunk history = 2;
+}
+
+// One save in the daemon's state file (`TDS9`).
+message Saved {
+  // The state, without the panes' screens and scrollbacks.
+  State state = 1;
+  // One per pane of `state`, in its order.
+  repeated SavedPane panes = 2;
 }
 
 // What a daemon replacing itself in place (`Request.Upgrade`) leaves its

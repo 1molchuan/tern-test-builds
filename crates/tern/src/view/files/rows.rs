@@ -103,10 +103,11 @@ const INDENT: f32 = 14.0;
 /// Folders past this many entries show their count.
 const HUGE: usize = 20_000;
 
-/// The rows' stride for their virtual container: [`stencil_kit::TREE_ROW`]
-/// at the font size's zoom. The engine places, reveals and hit-tests items
-/// in window px, while the pane's own row math (pinned stack, scroll
-/// offsets over the zoom) runs in the sheet's px.
+/// The rows' stride: [`stencil_kit::TREE_ROW`] at the font size's zoom.
+///
+/// The engine places, reveals and hit-tests items in window px, while the
+/// pane's own row math (pinned stack, scroll offsets over the zoom) runs in
+/// the sheet's px.
 pub fn stride(app: &Tern) -> f32 {
 	stencil_kit::TREE_ROW * super::zoom::factor(app)
 }

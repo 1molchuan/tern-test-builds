@@ -1254,8 +1254,8 @@ pub enum Reply {
 	},
 }
 
-/// The first bytes of a daemon state file ([`State::encode`]), with its
-/// format version.
+/// The first bytes of a daemon state file a build before the log wrote
+/// ([`State::decode`]).
 const STATE_MAGIC: &[u8; 4] = b"TDS8";
 
 /// The first bytes of a handoff file ([`Handoff::encode`]).
@@ -1359,9 +1359,11 @@ const PANE_FRAMING: usize = 256;
 /// What the daemon keeps on disk so that a daemon started after it crashed
 /// can offer its sessions again.
 ///
-/// The file is the magic `TDS8`, then a `tern.daemon.State`: the next id
-/// block, each window key's structure, the theme, the surface settings and
-/// every pane with its screen and scrollback as a welcome would send them.
+/// The next id block, each window key's structure, the theme, the surface
+/// settings and every pane with its screen and scrollback as a welcome
+/// would send them. The state file (`daemon/state/file.rs`) appends each
+/// save to a log; builds before wrote it whole, as the magic `TDS8` and
+/// then a `tern.daemon.State` ([`State::decode`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
 	/// The next window's id block (past every saved id).
@@ -1425,22 +1427,11 @@ pub struct PaneState {
 }
 
 impl State {
-	/// The state file's bytes.
-	pub fn encode(&self) -> Vec<u8> {
-		let _span = tracing::debug_span!("daemon_state_encode", count = self.panes.len()).entered();
-		let mut out = Vec::with_capacity(self.size());
-		out.extend_from_slice(STATE_MAGIC);
-		pb::State::from(self)
-			.encode(&mut out)
-			.expect("a Vec has room for any message");
-		out
-	}
-
-	/// Reads a state file's bytes.
+	/// Reads a state file a build before the log wrote whole: `TDS8`, or
+	/// the encoding before it (`legacy::state_v7`).
 	///
 	/// # Errors
-	/// When they are not a state file of this format version or the one
-	/// before (`legacy::state_v7`).
+	/// When they are not a state file of either format.
 	pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
 		let _span = tracing::debug_span!("daemon_state_decode", bytes = bytes.len()).entered();
 		match bytes.split_first_chunk::<4>() {
@@ -1452,7 +1443,7 @@ impl State {
 		}
 	}
 
-	/// About how many bytes [`State::encode`] writes (for caps and
+	/// About how many bytes the state takes encoded whole (for caps and
 	/// capacity).
 	pub fn size(&self) -> usize {
 		let panes: usize = self
@@ -3648,11 +3639,15 @@ mod tests {
 		}
 	}
 
+	/// `state` as a build before the log wrote its state file.
+	fn tds8(state: &State) -> Vec<u8> {
+		[&STATE_MAGIC[..], &pb::State::from(state).encode_to_vec()].concat()
+	}
+
 	#[test]
-	fn a_state_file_round_trips() {
+	fn a_state_file_a_build_before_the_log_wrote_reads() {
 		let state = state();
-		let bytes = state.encode();
-		assert_eq!(&bytes[..4], b"TDS8");
+		let bytes = tds8(&state);
 		assert!(bytes.len() <= state.size() + 64, "{} within {}", bytes.len(), state.size());
 		assert_eq!(State::decode(&bytes), Ok(state));
 		let bare = State {
@@ -3662,7 +3657,7 @@ mod tests {
 			surfaces:   None,
 			panes:      Vec::new(),
 		};
-		assert_eq!(State::decode(&bare.encode()), Ok(bare));
+		assert_eq!(State::decode(&tds8(&bare)), Ok(bare));
 		assert_eq!(State::decode(b"TDS6\0\0\0\0"), Err(DecodeError::Malformed));
 		assert_eq!(State::decode(b"TDS8\xff\xff"), Err(DecodeError::Malformed));
 		assert_eq!(State::decode(b""), Err(DecodeError::Malformed));
@@ -3685,7 +3680,7 @@ mod tests {
 		assert_eq!(&bytes[..4], b"TDH1");
 		assert_eq!(Handoff::decode(&bytes), Ok(handoff));
 		// A state file is no handoff.
-		assert_eq!(Handoff::decode(&state().encode()), Err(DecodeError::Malformed));
+		assert_eq!(Handoff::decode(&tds8(&state())), Err(DecodeError::Malformed));
 		assert_eq!(Handoff::decode(b"TDH1\xff\xff"), Err(DecodeError::Malformed));
 	}
 

@@ -34,6 +34,11 @@
 //! frames read them back from [`Config::blob_cache`], and a mirror asks its
 //! host for the rest ([`Screen::take_missing_blobs`]).
 //!
+//! A store keeping snapshots one after another takes a scrollback apart
+//! ([`split_history`]): each cold page keeps its bytes from one snapshot to
+//! the next until it changes or leaves, so the store writes each page once
+//! and [`join_history`] puts the snapshot back together.
+//!
 //! Lines use the packing in [`super::pack`]. Not carried: images, user
 //! marks, program palette overrides, pushed titles, the viewport's scroll
 //! position (each mirror keeps its own) and the pager history past the
@@ -41,7 +46,10 @@
 
 use std::{collections::VecDeque, sync::Arc};
 
-use prost::{Message, encoding::encoded_len_varint};
+use prost::{
+	Message,
+	encoding::{WireType, decode_key, decode_varint, encoded_len_varint},
+};
 use stencil_color::Rgb8;
 
 use super::{
@@ -345,6 +353,76 @@ fn grid_of(packed: &[u8], rows: usize, cols: usize) -> Result<VecDeque<Line>, Co
 		line.fit(cols);
 	}
 	Ok(lines.into())
+}
+
+/// `History.pages`' field number (`proto/term.proto`).
+const PAGES: u32 = 3;
+
+/// A scrollback snapshot ([`Screen::save_history`]) taken apart by
+/// [`split_history`].
+#[derive(Debug)]
+pub struct HistoryParts<'a> {
+	/// Each cold page, oldest first, as the snapshot holds it: the same
+	/// bytes in every snapshot until the page changes (a resize rewraps it)
+	/// or leaves the scrollback.
+	pub pages: Vec<&'a [u8]>,
+	/// Everything else: the width, the hot tail and the pages' landmarks.
+	pub rest:  Vec<u8>,
+}
+
+/// `history` (a [`Screen::save_history`] snapshot) as its cold pages and the
+/// rest.
+///
+/// For a store that keeps each page once however many snapshots hold it.
+/// Bytes that are not a protobuf snapshot (a legacy one, a corrupt one) are
+/// all rest.
+#[must_use]
+pub fn split_history(history: &[u8]) -> HistoryParts<'_> {
+	let mut parts = HistoryParts { pages: Vec::new(), rest: Vec::new() };
+	let mut buf = history;
+	while !buf.is_empty() {
+		let field = buf;
+		let Some(page) = skip_field(&mut buf) else {
+			return HistoryParts { pages: Vec::new(), rest: history.to_vec() };
+		};
+		let field = &field[..field.len() - buf.len()];
+		if page {
+			parts.pages.push(field);
+		} else {
+			parts.rest.extend_from_slice(field);
+		}
+	}
+	parts
+}
+
+/// The snapshot [`split_history`] took apart into `rest` and `pages`.
+/// Protobuf appends a repeated field's values in the order they come, so
+/// the pages may follow the rest.
+#[must_use]
+pub fn join_history<'a>(rest: &[u8], pages: impl IntoIterator<Item = &'a [u8]>) -> Vec<u8> {
+	let mut out = rest.to_vec();
+	for page in pages {
+		out.extend_from_slice(page);
+	}
+	out
+}
+
+/// Moves `buf` past its first field; whether that is a cold page. `None`
+/// when it is not a protobuf field.
+fn skip_field(buf: &mut &[u8]) -> Option<bool> {
+	let (tag, wire) = decode_key(buf).ok()?;
+	let len = match wire {
+		WireType::Varint => {
+			decode_varint(buf).ok()?;
+			0
+		},
+		WireType::SixtyFourBit => 8,
+		WireType::ThirtyTwoBit => 4,
+		WireType::LengthDelimited => usize::try_from(decode_varint(buf).ok()?).ok()?,
+		WireType::StartGroup | WireType::EndGroup => return None,
+	};
+	*buf = buf.get(len..)?;
+	Some(tag == PAGES && wire == WireType::LengthDelimited)
 }
 
 /// A `usize` on the wire.
@@ -785,6 +863,39 @@ mod tests {
 		let kept = copy.history_len();
 		assert!(kept > 128 && kept < s.history_len());
 		assert!(s.scrollback_text().ends_with(&copy.scrollback_text()));
+	}
+
+	#[test]
+	fn a_split_history_keeps_its_pages_in_the_next_snapshot_and_joins_back_whole() {
+		let feed = |s: &mut Screen, lines: std::ops::Range<u64>| {
+			for i in lines {
+				// Varied text, so pages do not deflate to the same bytes.
+				s.feed(format!("line {i} {:x}\r\n", i * 2_654_435_761 % 1_000_003).as_bytes());
+			}
+		};
+		let mut s = Screen::new(40, 4);
+		feed(&mut s, 0..1000);
+		let before = s.save_history();
+		feed(&mut s, 1000..1300);
+		let after = s.save_history();
+		let (old, new) = (split_history(&before), split_history(&after));
+		assert!(old.pages.len() > 4, "{} pages", old.pages.len());
+		// The pages already there come again unchanged, the new ones after.
+		assert!(new.pages.len() > old.pages.len());
+		assert!(new.pages.starts_with(&old.pages));
+		let mut whole = Screen::new(40, 4);
+		whole.restore_history(&after).expect("restores");
+		let mut joined = Screen::new(40, 4);
+		joined
+			.restore_history(&join_history(&new.rest, new.pages.iter().copied()))
+			.expect("restores");
+		assert_eq!(joined.scrollback_text(), whole.scrollback_text());
+		// Bytes that are no protobuf snapshot come back as they were.
+		for bytes in [&b"TSH3\x01\x02"[..], b"", &after[..after.len() - 1]] {
+			let parts = split_history(bytes);
+			assert!(parts.pages.is_empty());
+			assert_eq!(join_history(&parts.rest, parts.pages), bytes);
+		}
 	}
 
 	#[test]

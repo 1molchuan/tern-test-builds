@@ -57,9 +57,10 @@
 //! The daemon also keeps that structure, every pane's program and
 //! arguments, size, directory, screen and (capped) scrollback, and the omp
 //! session file the omp it runs reported (its agent, or the command its
-//! shell runs), in a state file ([`wire::State`]),
-//! written off its loop after each structure change and every few seconds
-//! of output, once more when SIGTERM, SIGHUP or SIGINT (Unix) or a window's
+//! shell runs), in a state file ([`wire::State`]), written off its loop
+//! (each save appending what changed since the one before) after each
+//! structure change and every few seconds of output, once more when
+//! SIGTERM, SIGHUP or SIGINT (Unix) or a window's
 //! [`Request::Stop`](wire::Request::Stop) stops it, and deleted when it
 //! exits cleanly. A daemon that starts and finds one left
 //! by a daemon that crashed or was stopped restarts each pane in its
@@ -325,7 +326,7 @@ use std::process::ExitCode;
 #[cfg(not(target_arch = "wasm32"))]
 pub use server::serve;
 #[cfg(not(target_arch = "wasm32"))]
-pub use state::{handoff_token, own_acp, state_dir, window_journals};
+pub use state::{handoff_token, own_acp, read_state, state_dir, window_journals};
 use stencil_platform::{Agent, user::Env};
 #[cfg(not(target_arch = "wasm32"))]
 pub use whoami::main as whoami;

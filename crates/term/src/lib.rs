@@ -88,7 +88,8 @@ pub use self::{
 	pty::{Inbox, Link, SYNC_TIMEOUT, Tee, Terminal},
 	screen::{
 		Capture, CaptureFormat, CellUrl, CommandOutput, Corrupt, CursorShape, ExtraCursor,
-		MAX_MARK_GROUP, Marker, Run, Screen, SelectionMode, Shown,
+		HistoryParts, MAX_MARK_GROUP, Marker, Run, Screen, SelectionMode, Shown, join_history,
+		split_history,
 	},
 	surface::{
 		Blob, Document, Kind, Node, ProgramFeatures, ProgramPalette, ProgramSheet, RelayedBlob,
