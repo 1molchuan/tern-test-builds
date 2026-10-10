@@ -377,6 +377,8 @@ pub const fn edit_command(key: Key, mods: Modifiers) -> Option<EditCommand> {
 		Key::Backspace if mods.cmd => EditCommand::DeleteToLineStart,
 		Key::Backspace if mods.alt => EditCommand::DeleteWordBackward,
 		Key::Backspace => EditCommand::DeleteBackward,
+		// AppKit sends `noop:` for ⌘⌦; the macOS host reads it as this.
+		Key::Delete if mods.cmd => EditCommand::DeleteToLineEnd,
 		Key::Delete if mods.alt => EditCommand::DeleteWordForward,
 		Key::Delete => EditCommand::DeleteForward,
 		Key::Left if mods.cmd => EditCommand::MoveLineStart { extend },
@@ -446,6 +448,8 @@ mod tests {
 		assert_eq!(command("Shift+End"), Some(EditCommand::MoveDocEnd { extend: true }));
 		assert_eq!(command("PageUp"), Some(EditCommand::PageUp { extend: false }));
 		assert_eq!(command("Shift+PageDown"), Some(EditCommand::PageDown { extend: true }));
+		assert_eq!(command("Meta+Delete"), Some(EditCommand::DeleteToLineEnd));
+		assert_eq!(command("Meta+Backspace"), Some(EditCommand::DeleteToLineStart));
 	}
 
 	#[test]

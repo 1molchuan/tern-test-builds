@@ -351,6 +351,7 @@ Run by the focused code or hex view. They act on one chord only: in `settings.js
 | editor.add_next_occurrence | Select the word, then add the next occurrence | ⌘D |
 | editor.skip_occurrence | Skip to the next occurrence | ⌥⌘D |
 | editor.select_all_occurrences | Select every occurrence | ⇧⌘L |
+| editor.select_line | Select the carets' whole lines, line breaks included; again, one more line (Tern on PCs: Ctrl+L) | ⌘L |
 | editor.carets_at_line_ends | A caret at each line end of the selections | ⌥⇧I |
 | editor.toggle_comment | Toggle line comments | ⌘/ |
 | editor.indent | Indent | Tab |
@@ -358,7 +359,9 @@ Run by the focused code or hex view. They act on one chord only: in `settings.js
 | editor.undo | Undo | ⌘Z |
 | editor.redo | Redo | ⇧⌘Z |
 | editor.escape | One layer: find bar, extra carets, selection, inline block | Esc |
-| editor.leave_inline_block | Leave an inline code block (Markdown) | ⌘⏎ |
+| editor.leave_inline_block | Leave an inline code block (Markdown); in a block view the key opens a line below | ⌘⏎ |
+| editor.newline_below | A new line below each caret's line without splitting it, indented as ⏎ at its end would (file code views) | ⌘⏎ |
+| editor.newline_above | A new line above each caret's line, with its indentation (a level more before a closer) | ⌥⌘⏎ |
 | editor.toggle_wrap | Toggle soft wrap | ⌥Z |
 | editor.find | Find | ⌘F |
 | editor.find_replace | Find and replace | ⌥⌘F |
@@ -366,7 +369,9 @@ Run by the focused code or hex view. They act on one chord only: in `settings.js
 | editor.find_next | Next match | ⌘G |
 | editor.find_previous | Previous match | ⇧⌘G |
 | editor.use_selection_for_find | Use the selection for find | ⌘E |
-| editor.delete_to_line_end | Delete to the line's end | ⌃K |
+| editor.delete_to_line_end | Delete to the line's end (at its end: the line break) into the kill buffer, which every code view shares apart from the clipboard; presses with no other edit or caret move between them add to it | ⌃K |
+| editor.yank | Insert the kill buffer at every caret (one piece per caret when as many carets killed them) | ⌃Y |
+| editor.join_lines | Join each selection's lines (a caret's line with the next): each line break and the blanks around it become one space, none before `)` `]` `}` or a blank line (Tern on PCs: Ctrl+J) | ⌃J |
 | editor.next_change | Next git change (wrapping) | ⌥F5 |
 | editor.previous_change | Previous git change (wrapping) | ⇧⌥F5 |
 | editor.subword_left | To the previous subword start (camelCase humps, acronyms, digits, `snake_case` and `kebab-case` parts; PCs: Ctrl+Alt+←) | ⌃⌥← |

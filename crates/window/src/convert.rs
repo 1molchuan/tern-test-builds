@@ -266,6 +266,7 @@ pub const fn edit_command(c: platform::EditCommand) -> EditCommand {
 		P::DeleteWordBackward => EditCommand::DeleteWordBackward,
 		P::DeleteWordForward => EditCommand::DeleteWordForward,
 		P::DeleteToLineStart => EditCommand::DeleteToLineStart,
+		P::DeleteToLineEnd => EditCommand::DeleteToLineEnd,
 		P::InsertNewline => EditCommand::InsertNewline,
 		P::InsertTab => EditCommand::InsertTab,
 		P::Cancel => EditCommand::Cancel,
@@ -273,6 +274,7 @@ pub const fn edit_command(c: platform::EditCommand) -> EditCommand {
 		P::Copy => EditCommand::Copy,
 		P::Cut => EditCommand::Cut,
 		P::Paste => EditCommand::Paste,
+		P::Yank => EditCommand::Yank,
 		P::Undo => EditCommand::Undo,
 		P::Redo => EditCommand::Redo,
 	}

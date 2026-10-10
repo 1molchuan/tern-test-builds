@@ -1,7 +1,9 @@
 //! The code painter: one painted element draws the visible rows of a
-//! [`Frame`] — row fills (current line, find marks, selections, bracket
+//! [`Frame`] — row fills (current line, find marks, the selection's
+//! other occurrences, selections, bracket
 //! boxes, indent guides, the goto flash, fold placeholder chips), glyphs
-//! pinned to the cell grid, underlines, the primary caret's trails and
+//! pinned to the cell grid (a bracket fold's closer text after its chip
+//! too), underlines, the primary caret's trails and
 //! pulses, carets in the host's shape (the primary's box mid-glide), the
 //! drop caret of dragged text — and the gutter (line numbers at a fixed x,
 //! the git lane, fold chevrons).
@@ -172,8 +174,10 @@ mod fill {
 	pub const FOLD: usize = 22;
 	/// The fold placeholder chip.
 	pub const FOLD_BG: usize = 23;
+	/// The selection's other occurrences.
+	pub const OCCUR: usize = 24;
 	/// Number of fill slots.
-	pub const COUNT: usize = 24;
+	pub const COUNT: usize = 25;
 }
 
 /// Custom properties of the fills, by slot.
@@ -202,6 +206,7 @@ const FILL_VARS: [&str; fill::COUNT] = [
 	"--ed-drop",
 	"--ed-fold",
 	"--ed-fold-bg",
+	"--ed-occur",
 ];
 
 /// Git marker: added lines.
@@ -229,6 +234,9 @@ pub const FOLD_SHUT: u8 = 2;
 pub const CHIP_GAP: f32 = 0.5;
 /// Width of the placeholder chip (cells).
 pub const CHIP_COLS: f32 = 2.0;
+/// Display columns from a folded line's end to the closer text after its
+/// chip: the chip's gap, the chip, and a gap again.
+pub const CLOSER_COL: u32 = 3;
 /// Corner radius of find marks (px).
 const MARK_RADIUS: f32 = 2.0;
 /// How long the goto flash lasts (ms).
@@ -292,62 +300,69 @@ struct Placed {
 #[derive(Debug, Default)]
 pub struct Row {
 	/// Document line.
-	pub line:     usize,
+	pub line:         usize,
 	/// Row within the line (wrap).
-	pub sub:      u32,
+	pub sub:          u32,
 	/// First byte of `text` in the line.
-	pub byte0:    usize,
+	pub byte0:        usize,
 	/// Logical column of `byte0` (tab stops count from the line's start).
-	pub col0:     u32,
+	pub col0:         u32,
 	/// Display column `text` starts at (continuation indent, or the
 	/// window's start for long lines).
-	pub x0:       u32,
+	pub x0:           u32,
 	/// The row's text (a window of it for long lines), IME composition
 	/// spliced in.
-	pub text:     String,
+	pub text:         String,
 	/// Token spans `(ink, start, end)` in `text`, in order.
-	pub spans:    SmallVec<[(u8, u32, u32); 16]>,
+	pub spans:        SmallVec<[(u8, u32, u32); 16]>,
 	/// Bytes of `text` from which the line's trailing whitespace starts.
-	pub trailing: u32,
+	pub trailing:     u32,
 	/// An IME composition in `text`: its byte range (underlined).
-	pub preedit:  Option<(u32, u32)>,
+	pub preedit:      Option<(u32, u32)>,
 	/// U+FFFD in `text` marks invalid bytes (underlined).
-	pub lossy:    bool,
+	pub lossy:        bool,
 	/// Indent guide levels to draw.
-	pub guides:   u16,
+	pub guides:       u16,
 	/// The text is a window of a long line around the horizontal scroll
 	/// (refilled when the scroll leaves it).
-	pub window:   bool,
+	pub window:       bool,
 	/// Git marker: 0 none, [`GIT_ADD`], [`GIT_MOD`], [`GIT_DEL`] (lines
 	/// were deleted above this row) or [`GIT_PHANTOM`].
-	pub git:      u8,
+	pub git:          u8,
 	/// A phantom row: deleted line `k` shown above `line` (an inline diff),
 	/// not part of the text; `None`: the line's text.
-	pub ghost:    Option<u32>,
+	pub ghost:        Option<u32>,
 	/// Fold lane: 0 none, [`FOLD_OPEN`] or [`FOLD_SHUT`] (a line's first
 	/// row).
-	pub fold:     u8,
+	pub fold:         u8,
 	/// The fold placeholder chip after a folded line's end: the display
 	/// column of the end (the line's last row).
-	pub chip:     Option<u32>,
+	pub chip:         Option<u32>,
+	/// A bracket fold's closer line, trimmed, painted after the chip (from
+	/// [`CLOSER_COL`] past the end); empty for none.
+	pub closer:       String,
+	/// Token spans `(ink, start, end)` in `closer`, in order.
+	pub closer_spans: SmallVec<[(u8, u32, u32); 4]>,
 	/// Inline diff tint: 0 none, [`TINT_ADD`], [`TINT_MOD`], [`TINT_DEL`].
-	pub tint:     u8,
+	pub tint:         u8,
 	/// Changed words (inline diff): display-column ranges.
-	pub words:    SmallVec<[(u32, u32); 2]>,
+	pub words:        SmallVec<[(u32, u32); 2]>,
 	/// Selected display-column ranges; `true`: runs past the line's end.
-	pub sel:      SmallVec<[(u32, u32, bool); 2]>,
+	pub sel:          SmallVec<[(u32, u32, bool); 2]>,
 	/// Find marks: display-column ranges; `true`: the current match.
-	pub marks:    SmallVec<[(u32, u32, bool); 4]>,
+	pub marks:        SmallVec<[(u32, u32, bool); 4]>,
+	/// The selection's other occurrences: display-column ranges.
+	pub occur:        SmallVec<[(u32, u32); 2]>,
 	/// Diagnostic squiggles: display-column ranges and the severity code
 	/// ([`super::Severity`]).
-	pub diags:    SmallVec<[(u32, u32, u8); 1]>,
+	pub diags:        SmallVec<[(u32, u32, u8); 1]>,
 	/// Whether the text changed since the glyphs were placed.
-	pub dirty:    bool,
+	pub dirty:        bool,
 	/// Placed glyphs.
-	glyphs:       Vec<Placed>,
+	glyphs:           Vec<Placed>,
 	/// What the glyphs were placed for: (scale, origin phase, epoch, pen
 	/// snapping).
-	placed:       Option<(u32, u32, u64, TextSnap)>,
+	placed:           Option<(u32, u32, u64, TextSnap)>,
 }
 
 /// Text bytes a new row reserves: rows are pooled and refilled with
@@ -372,6 +387,7 @@ impl Row {
 		self.spans.clear();
 		self.sel.clear();
 		self.marks.clear();
+		self.occur.clear();
 		self.diags.clear();
 		self.preedit = None;
 		self.lossy = false;
@@ -382,24 +398,27 @@ impl Row {
 		self.ghost = None;
 		self.fold = 0;
 		self.chip = None;
+		self.closer.clear();
+		self.closer_spans.clear();
 		self.tint = 0;
 		self.words.clear();
 		self.dirty = true;
 		self.placed = None;
 	}
+}
 
-	/// The ink of byte `at` of the text, advancing `span` through the spans.
-	fn ink_at(&self, at: u32, span: &mut usize) -> u8 {
-		while let Some(&(_, _, end)) = self.spans.get(*span) {
-			if end > at {
-				break;
-			}
-			*span += 1;
+/// The ink of byte `at` of a text with token spans `spans` (in order),
+/// advancing `span` through them.
+fn ink_in(spans: &[(u8, u32, u32)], at: u32, span: &mut usize) -> u8 {
+	while let Some(&(_, _, end)) = spans.get(*span) {
+		if end > at {
+			break;
 		}
-		match self.spans.get(*span) {
-			Some(&(ink, start, _)) if start <= at => ink,
-			_ => ink::FG,
-		}
+		*span += 1;
+	}
+	match spans.get(*span) {
+		Some(&(ink, start, _)) if start <= at => ink,
+		_ => ink::FG,
 	}
 }
 
@@ -769,10 +788,12 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		} else {
 			fill::WORD_MOD
 		};
-		for &(a, b) in &row.words {
+		let words = row.words.iter().map(|&(a, b)| (a, b, word));
+		let occur = row.occur.iter().map(|&(a, b)| (a, b, fill::OCCUR));
+		for (a, b, slot) in words.chain(occur) {
 			let rect = gfx::Rect::new(snap(x_of(a)), y, snap(x_of(b)) - snap(x_of(a)), m.h);
 			cx.scene
-				.fill(rect, gfx::Radii::all(MARK_RADIUS), &solid(word));
+				.fill(rect, gfx::Radii::all(MARK_RADIUS), &solid(slot));
 		}
 		for &(a, b, current) in &row.marks {
 			let rect = gfx::Rect::new(snap(x_of(a)), y, snap(x_of(b)) - snap(x_of(a)), m.h);
@@ -884,6 +905,16 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				y:   snap(base + g.y),
 			});
 		}
+		let pen = Pen {
+			style,
+			para: &cache.para,
+			masks: &cache.inks.masks,
+			snap: snapping,
+			scale,
+			origin: (origin_floor, origin_dev - origin_floor),
+			cell: m.w,
+			base,
+		};
 		// Selected trailing whitespace shows as `·` and `→`.
 		if !row.sel.is_empty() && (row.trailing as usize) < row.text.len() {
 			let mut col = row.col0;
@@ -893,25 +924,20 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				if at >= row.trailing as usize && row.sel.iter().any(|&(a, b, _)| dcol >= a && dcol < b)
 				{
 					let mark = if cluster == "\t" { "→" } else { "·" };
-					let idx = cache.clusters.get(cx.fonts, style, mark);
-					for run in &cache.clusters.arena[idx] {
-						let run_glyphs = cache.para.run_glyphs(
-							cx.fonts,
-							run,
-							cache.inks.masks[ink::DIM as usize],
-							snapping,
-							scale,
-						);
-						for g in &run.glyphs {
-							let dx = (dcol as f32).mul_add(m.w, g.x) * scale;
-							let (k, pen) = run_glyphs.key(g, (origin_dev - origin_floor) + dx);
-							cache.buckets[ink::DIM as usize].push(gfx::GlyphInstance {
-								key: gfx::GlyphKey(k.0),
-								x:   (origin_floor + pen) / scale,
-								y:   snap(base + g.y),
-							});
-						}
-					}
+					stamp(&pen, &mut cache.clusters, &mut cache.buckets, cx.fonts, mark, ink::DIM, dcol);
+				}
+				col += w;
+			}
+		}
+		// A bracket fold's closer after its chip, in its tokens' inks.
+		if let Some(end) = row.chip {
+			let (mut col, mut span) = (0, 0);
+			for (at, cluster) in Clusters::from(&row.closer, 0) {
+				let w = advance(cluster, col, tab);
+				if !is_blank(cluster) {
+					let ink = ink_in(&row.closer_spans, at as u32, &mut span);
+					let dcol = end + CLOSER_COL + col;
+					stamp(&pen, &mut cache.clusters, &mut cache.buckets, cx.fonts, cluster, ink, dcol);
 				}
 				col += w;
 			}
@@ -1167,6 +1193,55 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	}
 }
 
+/// Where and how [`stamp`] draws on a row.
+struct Pen<'a> {
+	/// The base text style.
+	style:  &'a TextStyle,
+	/// A paragraph to call `glyph_key` on.
+	para:   &'a Paragraph,
+	/// Glyph masks by ink slot.
+	masks:  &'a [GlyphMask; ink::COUNT],
+	/// Pen snapping.
+	snap:   TextSnap,
+	/// Device scale.
+	scale:  f32,
+	/// The row origin in device px: its integer part and its fraction.
+	origin: (f32, f32),
+	/// Cell width (px).
+	cell:   f32,
+	/// The row's baseline (px, snapped).
+	base:   f32,
+}
+
+/// Queues `cluster`'s glyphs in ink `ink` at display column `col` of
+/// `pen`'s row: what the row's placed glyphs don't hold (selected blanks'
+/// marks, a fold's closer).
+fn stamp(
+	pen: &Pen<'_>,
+	clusters: &mut ClusterCache,
+	buckets: &mut [Vec<gfx::GlyphInstance>; ink::COUNT],
+	fonts: &mut text::FontSystem,
+	cluster: &str,
+	ink: u8,
+	col: u32,
+) {
+	let idx = clusters.get(fonts, pen.style, cluster);
+	for run in &clusters.arena[idx] {
+		let run_glyphs =
+			pen.para
+				.run_glyphs(fonts, run, pen.masks[ink as usize], pen.snap, pen.scale);
+		for g in &run.glyphs {
+			let dx = (col as f32).mul_add(pen.cell, g.x) * pen.scale;
+			let (key, x) = run_glyphs.key(g, pen.origin.1 + dx);
+			buckets[ink as usize].push(gfx::GlyphInstance {
+				key: gfx::GlyphKey(key.0),
+				x:   (pen.origin.0 + x) / pen.scale,
+				y:   ((pen.base + g.y) * pen.scale).round() / pen.scale,
+			});
+		}
+	}
+}
+
 /// Places `row`'s glyphs on its cells (see the module docs).
 fn place(
 	row: &mut Row,
@@ -1197,7 +1272,7 @@ fn place(
 		let (draw, ink) = match control_picture(first) {
 			Some(p) => (&*p.encode_utf8(&mut picture), ink::DIM),
 			None if row.ghost.is_some() => (cluster, ink::GHOST),
-			None => (cluster, row.ink_at(at as u32, &mut span)),
+			None => (cluster, ink_in(&row.spans, at as u32, &mut span)),
 		};
 		let idx = clusters.get(fonts, style, draw);
 		for run in &clusters.arena[idx] {

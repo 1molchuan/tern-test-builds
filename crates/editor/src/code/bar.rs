@@ -1,9 +1,10 @@
 //! The code view's overlay scrollbar: kit's geometry
 //! ([`stencil_kit::scrollbar`], `f64` content) drawn by a painter, so a
 //! scroll frame only repaints the bar — no inline style is rewritten. The
-//! thumb and the find-match ticks share the track; CSS styles the track
-//! (fade in/out, widening under the pointer and while dragged) through the
-//! bar element's classes and `--ed-thumb` / `--ed-tick`.
+//! thumb and the ticks (find matches, or the selection's occurrences) share
+//! the track; CSS styles the track (fade in/out, widening under the pointer
+//! and while dragged) through the bar element's classes and `--ed-thumb` /
+//! `--ed-tick` / `--ed-occur-tick`.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -26,10 +27,13 @@ pub struct BarFrame {
 	rows:    u64,
 	/// Match ticks as visual rows, sorted.
 	ticks:   Vec<u64>,
+	/// The ticks are the selection's occurrences, not find matches.
+	occur:   bool,
 	/// Ticks changed since the last check.
 	changed: bool,
-	/// Thumb and tick colors, read from their properties when they change.
-	colors:  [VarColor; 2],
+	/// Thumb, find tick and occurrence tick colors, read from their
+	/// properties when they change.
+	colors:  [VarColor; 3],
 }
 
 /// Thumb and tick color while their property is unset.
@@ -43,11 +47,12 @@ impl BarFrame {
 		changed
 	}
 
-	/// Replaces the match ticks (visual rows, sorted); at most [`TICKS`]
-	/// are kept, evenly.
-	pub fn set_ticks(&mut self, rows: impl Iterator<Item = u64>) {
+	/// Replaces the ticks (visual rows, sorted; `occur`: the selection's
+	/// occurrences); at most [`TICKS`] are kept, evenly.
+	pub fn set_ticks(&mut self, rows: impl Iterator<Item = u64>, occur: bool) {
 		let before = self.ticks.len();
-		let mut same = true;
+		let mut same = self.occur == occur;
+		self.occur = occur;
 		let mut n = 0;
 		for (i, row) in rows.take(TICKS).enumerate() {
 			if self.ticks.get(i) != Some(&row) {
@@ -82,8 +87,9 @@ pub fn painter(frame: Rc<RefCell<BarFrame>>) -> Painter {
 		let track = cx.content;
 		f.colors[0].sync(cx.style, "--ed-thumb");
 		f.colors[1].sync(cx.style, "--ed-tick");
+		f.colors[2].sync(cx.style, "--ed-occur-tick");
 		let thumb = f.colors[0].get(PLAIN);
-		let tick = f.colors[1].get(PLAIN);
+		let tick = f.colors[if f.occur { 2 } else { 1 }].get(PLAIN);
 		if !f.ticks.is_empty() && f.rows > 0 {
 			let tick = gfx::Paint::Solid(tick);
 			let mut last = -1.0f32;

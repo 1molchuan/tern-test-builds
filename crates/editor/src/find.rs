@@ -154,6 +154,19 @@ impl Task for Count {
 	}
 }
 
+/// Counts `matcher`'s matches in `range` of `text` on a worker (find, the
+/// selection's occurrences), streaming their starts: batches and whether
+/// the count stopped at [`limits::FIND_CAP`].
+pub(crate) fn count(
+	text: &Rope,
+	matcher: Matcher,
+	range: Range<usize>,
+	wake: Waker,
+) -> Handle<(Vec<usize>, bool)> {
+	let task = Count { text: text.snapshot(), matcher, at: range.start, end: range.end, found: 0 };
+	work::spawn(task, wake)
+}
+
 impl Count {
 	/// One slice of the count; whether the text is done.
 	fn pass(&mut self, budget: &Budget, out: &mut Vec<<Self as Task>::Out>) -> bool {
@@ -295,6 +308,12 @@ impl FindBar {
 		} else {
 			&[]
 		}
+	}
+
+	/// Whether a query's matches are marked (the bar open with one, fading,
+	/// or the host marking): the selection's occurrences step aside.
+	pub const fn marks_shown(&self) -> bool {
+		(self.open || self.fade > 0.0 || self.marking) && self.matcher.is_some()
 	}
 
 	/// The current match.
@@ -832,11 +851,10 @@ impl CodeView {
 			self.layout(ui, doc);
 			return;
 		};
-		if let Ok(count) = Matcher::new(&query) {
+		if let Ok(count_matcher) = Matcher::new(&query) {
 			let end = query.within.as_ref().map_or(doc.text.len(), |r| r.end);
 			let start = query.within.as_ref().map_or(0, |r| r.start);
-			let task = Count { text: doc.text.snapshot(), matcher: count, at: start, end, found: 0 };
-			self.find.counting = Some(work::spawn(task, waker(doc)));
+			self.find.counting = Some(count(&doc.text, count_matcher, start..end, waker(doc)));
 		}
 		let from = self.selections().primary().start();
 		if let Some(r) = matcher.find_next(&doc.text, from, false) {

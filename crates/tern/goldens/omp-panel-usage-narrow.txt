@@ -1,4 +1,4 @@
-# Usage sheet in a narrow pane: provider frames stack in one column, the heatmap keeps its 53 weeks (scrolls or shrinks cells).
+# Usage sheet in a narrow pane: provider frames stack in one column with their window labels uncut, the heatmap keeps its 53 weeks (scrolls or shrinks cells).
 size 600 800
 ready
 surface-play "goldens/fixtures/omp-panel-usage.jsonl" until 2

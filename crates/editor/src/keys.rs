@@ -5,7 +5,8 @@
 //! (macOS `doCommandBySelector:`, so custom `DefaultKeyBinding.dict`
 //! bindings work): arrows, ⌥ word moves, ⌘←/→ row start/end, ⌘↑/↓ and ⇧Home
 //! / ⇧End document ends, ⇞/⇟ (and ⌥⇞/⌥⇟, ⌃V) pages, Home/End, ⇧ variants
-//! extending, ⌫ ⌦ ⌥⌫ ⌘⌫, ⏎, ⌘A, ⌘C ⌘X ⌘V, ⌘Z ⇧⌘Z, Esc. In the code view,
+//! extending, ⌫ ⌦ ⌥⌫ ⌘⌫ ⌘⌦ (to the row's end; at its end, as ⌃K), ⏎, ⌘A,
+//! ⌘C ⌘X ⌘V, ⌘Z ⇧⌘Z, Esc (PCs: Ctrl+Shift+Delete for ⌘⌦). In the code view,
 //! typing and these commands hide the pointer until the mouse moves; ⌫ in a
 //! line's leading spaces deletes back to the previous indent stop, and a `)`
 //! `]` `}` typed after nothing but blanks takes its opener's indentation. The
@@ -23,6 +24,8 @@
 //! | ⌃⌥← / ⌃⌥→ (⇧ extends) | previous subword start / next subword end (camelCase humps, acronyms, digits, `snake_case` and `kebab-case` parts) | — |
 //! | ⌃⌥⌫ / ⌃⌥⌦ | delete to the previous subword start / next subword end | — |
 //! | ⌃⇧→ / ⌃⇧← | expand selection (subword, word, string contents, string, bracket contents, brackets, outward, whole lines, document) / shrink it back to the previous one | — |
+//! | ⌘L | select the carets' whole lines, line breaks included (again: one more line; code views take it from Tern's location field) | — |
+//! | ⌃J (Tern on PCs: Ctrl+J) | join each selection's lines (a caret's line with the next): each line break and the blanks around it become one space (none before `)` `]` `}` or a blank line); the carets go to the last join | — |
 //! | ⌘D | select the word, then add the next occurrence | — |
 //! | ⌥⌘D | skip to the next occurrence | — |
 //! | ⇧⌘L | select every occurrence | — |
@@ -30,7 +33,8 @@
 //! | ⌘/ | toggle line comments | — |
 //! | Tab / ⇧Tab | indent / outdent (a caret inserts one indent unit) | — |
 //! | ⌘Z / ⇧⌘Z | undo / redo | — |
-//! | ⌃K | delete to the line's end | — |
+//! | ⌃K | delete to the line's end (at its end: the line break) into the kill buffer, shared by every code view and apart from the clipboard; presses with no other edit or caret move between them add to it | — |
+//! | ⌃Y | insert the kill buffer at every caret (one piece per caret when the carets that killed them were as many) | — |
 //! | ⌥F5 / ⇧⌥F5 | next / previous git change (wrapping) | — |
 //! | ⌥Z | toggle soft wrap (persisted per kind by the host) | — |
 //! | ⌘F / ⌥⌘F | find / find and replace | find (hex bytes `48 65` or text) |
@@ -38,7 +42,7 @@
 //! | ⌥⌘⏎ in the find field | replace all (one undo step) | — |
 //! | ⌘E | use the selection for find (code blocks only; Markdown blocks toggle their mode) | — |
 //! | ⌃G | go to line (`120`, `120:8`, `-10`) | go to offset (`0x1f00`, `4096`) |
-//! | ⌘⏎ | leave an inline code block (Markdown) | — |
+//! | ⌘⏎ / ⌥⌘⏎ | a new line below / above each caret's line, the line itself unsplit: below indented as ⏎ at its end would (a level more after an opener), above as the line (a level more before a closer); ⌘⏎ leaves an inline code block (Markdown) instead | — |
 //! | Esc | one layer: a dragged selection, find bar, extra carets, the selection, an inline block | find bar, selection |
 //! | ⌥⌘[ / ⌥⌘] | fold / unfold at the carets (the innermost range around a caret, every range starting in a multi-line selection) | — |
 //! | ⌥⌘\ | toggle the fold at the primary caret | — |
@@ -56,8 +60,10 @@
 //! anchor, the middle button drags a column box too and a middle click
 //! pastes the primary selection there (Linux, where a selection becomes the
 //! primary selection once it stops changing); a press in the gutter
-//! selects its line (⇧ extends by lines); dragging the selection moves its
-//! text, ⌥ (PC: Ctrl) held at the drop copies it, Esc cancels; dragging
+//! selects its line (⇧ extends by lines); pressing in the selection and
+//! resting 300 ms before dragging moves its text (a quicker drag selects
+//! from the press), ⌥ (PC: Ctrl) held at the drop copies it, Esc cancels;
+//! dragging
 //! past the text's edges scrolls, sideways too. ⌘ (PC: Ctrl) over a URL or
 //! path underlines it, ⌘-click opens it; the secondary button opens the
 //! menu. The pointer is the arrow over the gutter, the I-beam over the
@@ -67,7 +73,14 @@
 //! shows its hover bar (Show old / Hide old, Stage, Revert). Folding: the
 //! pointer over the gutter shows ▾ beside foldable lines (folded ones keep
 //! ▸); a press on a chevron folds or unfolds, a press on a folded line's
-//! `⋯` chip unfolds it.
+//! `⋯` chip (or on the closer a folded block shows after it, `fn x() {⋯}`)
+//! unfolds it.
+//!
+//! However it is made, a lone selection on one line (not only blanks, at
+//! most 1,000 bytes) tints the other places its exact text appears — whole
+//! words only when it is a whole word — and, once it rests 100 ms, ticks
+//! them on the scrollbar; find's marks replace them while it has a query,
+//! and several selections show none.
 
 use std::{collections::HashMap, sync::LazyLock};
 
@@ -100,7 +113,8 @@ pub enum Chord {
 	Redo,
 	/// Esc.
 	Escape,
-	/// ⌘⏎ (inline views).
+	/// ⌘⏎ in inline views (block views open a line below on it,
+	/// [`Chord::NewLine`]).
 	Leave,
 	/// ⌥Z.
 	Wrap,
@@ -112,8 +126,16 @@ pub enum Chord {
 	FindStep(bool),
 	/// ⌘E.
 	UseSelection,
-	/// ⌃K.
+	/// ⌃K: delete to the line's end into the kill buffer.
 	KillLine,
+	/// ⌃Y: insert the kill buffer.
+	Yank,
+	/// ⌘L: select the carets' lines (again: one more).
+	SelectLine,
+	/// ⌃J.
+	JoinLines,
+	/// ⌘⏎ (false: below; block views) / ⌥⌘⏎ (true: above): a new line.
+	NewLine(bool),
 	/// ⌥F5 (false) / ⇧⌥F5 (true: backwards).
 	StepChange(bool),
 	/// ⌃⌥← (false) / ⌃⌥→ (true): to the previous subword start / next
@@ -168,6 +190,11 @@ impl Chord {
 			Self::FindStep(true) => "find_previous",
 			Self::UseSelection => "use_selection_for_find",
 			Self::KillLine => "delete_to_line_end",
+			Self::Yank => "yank",
+			Self::SelectLine => "select_line",
+			Self::JoinLines => "join_lines",
+			Self::NewLine(false) => "newline_below",
+			Self::NewLine(true) => "newline_above",
 			Self::StepChange(false) => "next_change",
 			Self::StepChange(true) => "previous_change",
 			Self::SubwordMove(false) => "subword_left",
@@ -193,7 +220,11 @@ impl Chord {
 }
 
 /// The default keys: every chord once, as a [`Shortcut`] string.
-pub const DEFAULTS: [(&str, Chord); 40] = [
+///
+/// One key binds two chords only where the view picks one by its layout: ⌘⏎
+/// leaves an inline view and opens a line below in a block view ([`chord`]
+/// gives the first).
+pub const DEFAULTS: [(&str, Chord); 45] = [
 	("alt+up", Chord::MoveLines(false)),
 	("alt+down", Chord::MoveLines(true)),
 	("alt+shift+up", Chord::DuplicateLines(false)),
@@ -203,6 +234,7 @@ pub const DEFAULTS: [(&str, Chord); 40] = [
 	("cmd+d", Chord::AddNext),
 	("alt+cmd+d", Chord::SkipNext),
 	("shift+cmd+l", Chord::SelectAllMatches),
+	("cmd+l", Chord::SelectLine),
 	("alt+shift+i", Chord::LineEnds),
 	("cmd+/", Chord::Comment),
 	("tab", Chord::Indent(false)),
@@ -211,6 +243,8 @@ pub const DEFAULTS: [(&str, Chord); 40] = [
 	("shift+cmd+z", Chord::Redo),
 	("escape", Chord::Escape),
 	("cmd+enter", Chord::Leave),
+	("cmd+enter", Chord::NewLine(false)),
+	("alt+cmd+enter", Chord::NewLine(true)),
 	("alt+z", Chord::Wrap),
 	("cmd+f", Chord::Find(false)),
 	("alt+cmd+f", Chord::Find(true)),
@@ -219,6 +253,8 @@ pub const DEFAULTS: [(&str, Chord); 40] = [
 	("shift+cmd+g", Chord::FindStep(true)),
 	("cmd+e", Chord::UseSelection),
 	("ctrl+k", Chord::KillLine),
+	("ctrl+y", Chord::Yank),
+	("ctrl+j", Chord::JoinLines),
 	("alt+f5", Chord::StepChange(false)),
 	("alt+shift+f5", Chord::StepChange(true)),
 	("ctrl+alt+left", Chord::SubwordMove(false)),
@@ -236,13 +272,17 @@ pub const DEFAULTS: [(&str, Chord); 40] = [
 	("alt+shift+cmd+]", Chord::UnfoldAll),
 ];
 
-/// The editor chord `press` presses under [`DEFAULTS`], if any.
+/// The editor chord `press` presses under [`DEFAULTS`] (a key's first), if
+/// any.
 pub fn chord(press: &KeyPress) -> Option<Chord> {
 	static KEYS: LazyLock<HashMap<Shortcut, Chord>> = LazyLock::new(|| {
-		DEFAULTS
-			.iter()
-			.map(|&(keys, c)| (keys.parse().expect("default editor chords parse"), c))
-			.collect()
+		let mut keys: HashMap<Shortcut, Chord> = HashMap::with_capacity(DEFAULTS.len());
+		for &(spelled, c) in &DEFAULTS {
+			keys
+				.entry(spelled.parse().expect("default editor chords parse"))
+				.or_insert(c);
+		}
+		keys
 	});
 	Shortcut::pressed(press).find_map(|chord| KEYS.get(&chord).copied())
 }
@@ -283,9 +323,16 @@ mod tests {
 		let mut seen = Vec::new();
 		for (keys, c) in DEFAULTS {
 			let shortcut: Shortcut = keys.parse().expect(keys);
-			assert!(!seen.contains(&shortcut), "{keys} is bound twice");
+			let shared = c == Chord::NewLine(false);
+			assert!(shared || !seen.contains(&shortcut), "{keys} is bound twice");
 			seen.push(shortcut);
 			assert_eq!(Chord::from_id(c.id()), Some(c));
 		}
+		// ⌘⏎ presses the inline views' chord; block views open a line below.
+		let enter = KeyPress::new(Key::Enter, m("m"));
+		assert_eq!(chord(&enter), Some(Chord::Leave));
+		assert_eq!(chord(&KeyPress::new(Key::Enter, m("am"))), Some(Chord::NewLine(true)));
+		assert_eq!(chord(&KeyPress::new(Key::Char('l'), m("m"))), Some(Chord::SelectLine));
+		assert_eq!(chord(&KeyPress::new(Key::Char('l'), m("sm"))), Some(Chord::SelectAllMatches));
 	}
 }

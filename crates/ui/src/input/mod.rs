@@ -593,6 +593,7 @@ pub enum EditCommand {
 	DeleteWordBackward,
 	DeleteWordForward,
 	DeleteToLineStart,
+	DeleteToLineEnd,
 	InsertNewline,
 	InsertTab,
 	Cancel,
@@ -600,6 +601,7 @@ pub enum EditCommand {
 	Copy,
 	Cut,
 	Paste,
+	Yank,
 	Undo,
 	Redo,
 }

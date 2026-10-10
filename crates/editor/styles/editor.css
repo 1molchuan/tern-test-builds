@@ -7,7 +7,9 @@
    so terminals and files read as one surface, falling back to the kit's
    mono and ink in hosts without terminals; the size comes from the view
    (--ed-fs, --ed-lh). Find marks take the terminal's --tv-m1 (all) and
-   --tv-m2 (current). */
+   --tv-m2 (current); the selection's other occurrences are a quiet wash of
+   the text's own ink, so they read under find marks and the accent
+   selection without competing with either. */
 
 :root {
 	--ed-fg: var(--tv-fg, var(--t1));
@@ -26,6 +28,8 @@
 	--ed-copied: light-dark(rgb(from var(--accent) r g b/22%), rgb(from var(--accent) r g b/30%));
 	--ed-thumb: light-dark(rgba(0, 0, 0, 0.28), rgba(255, 255, 255, 0.3));
 	--ed-tick: rgba(245, 177, 61, 0.9);
+	--ed-occur: light-dark(rgb(from var(--ed-fg) r g b/10%), rgb(from var(--ed-fg) r g b/14%));
+	--ed-occur-tick: light-dark(rgb(from var(--accent) r g b/70%), rgb(from var(--accent) r g b/80%));
 	--ed-git-add: var(--ok);
 	--ed-git-mod: var(--warn);
 	--ed-git-del: var(--bad);

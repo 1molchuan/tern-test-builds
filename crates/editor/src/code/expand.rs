@@ -67,7 +67,7 @@ pub fn grow(s: &Scope<'_>, r: Range<usize>) -> Range<usize> {
 			return full;
 		}
 	}
-	if let Some((open, close)) = enclosing_pair(s, &r) {
+	if let Some((open, close)) = select::enclosing_pair(text, r.clone(), s.quoted, s.limit) {
 		let contents = open + 1..close;
 		return if holds(&contents) {
 			contents
@@ -88,40 +88,6 @@ pub fn grow(s: &Scope<'_>, r: Range<usize>) -> Range<usize> {
 		return lines;
 	}
 	if holds(&s.doc) { s.doc.clone() } else { r }
-}
-
-/// The innermost bracket pair (opener and closer bytes) whose opener is
-/// before `r` and whose closer is at or after its last byte, skipping
-/// brackets in strings and comments and scanning at most `limit` bytes
-/// each way.
-fn enclosing_pair(s: &Scope<'_>, r: &Range<usize>) -> Option<(usize, usize)> {
-	const OPENERS: [char; 3] = ['(', '[', '{'];
-	let mut depth = [0usize; 3];
-	let mut p = r.start;
-	for ch in s.text.chars_before(r.start) {
-		p -= ch.len_utf8();
-		if r.start - p > s.limit {
-			break;
-		}
-		let Some(other) = select::partner(ch).filter(|_| !(s.quoted)(p)) else {
-			continue;
-		};
-		if let Some(k) = OPENERS.iter().position(|&o| o == other) {
-			depth[k] += 1;
-			continue;
-		}
-		let Some(k) = OPENERS.iter().position(|&o| o == ch) else {
-			continue;
-		};
-		if depth[k] > 0 {
-			depth[k] -= 1;
-		} else if let Some(close) = select::close_after(s.text, p + 1, ch, other, s.quoted, s.limit)
-			&& close + 1 >= r.end
-		{
-			return Some((p, close));
-		}
-	}
-	None
 }
 
 /// Whether `c` delimits string literals.

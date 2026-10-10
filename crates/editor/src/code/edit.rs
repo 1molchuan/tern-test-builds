@@ -20,6 +20,19 @@
 //! - ⌫/⌦ delete a grapheme (⌫ inside an empty pair deletes both; in a line's
 //!   leading spaces, back to the previous indent stop), ⌥ a word, ⌃⌥ a subword,
 //!   ⌘⌫ to the line start (at column 0: the line break before).
+//! - ⌃K deletes to the line's end (at its end: the line break) and returns what
+//!   it deleted, one piece per selection ([`kill`]); presses that follow each
+//!   other append to those pieces ([`append_kill`]). ⌃Y inserts them, one per
+//!   selection when the counts match, else all of them joined with newlines at
+//!   each ([`yank`]).
+//! - ⌃J joins each selection's lines (a caret's line with the next): each line
+//!   break with the blanks around it becomes one space, none before `)` `]` `}`
+//!   or a blank line or after nothing but blanks; the carets go to the last
+//!   join of their block ([`join_lines`]).
+//! - ⌘⏎ / ⌥⌘⏎ open a line below / above each selection's last / first line,
+//!   leaving the line itself whole: below indented as ⏎ at the line's end
+//!   would, above as the line (a level more before a closer); the carets go to
+//!   the new lines ([`open_line`]).
 //! - ⏎ keeps the indentation, adds a level after `{ ( [ :` and splits `{|}`
 //!   into three lines; it inserts the file's line ending.
 //! - Tab inserts an indent unit at a caret (to the next multiple for spaces),
@@ -314,9 +327,86 @@ pub fn delete(
 	reach: Reach,
 	step: &dyn Fn(usize, bool, Reach) -> usize,
 ) -> Outcome {
+	remove(cx, &deletions(cx, forward, reach, step))
+}
+
+/// ⌃K: deletes forward to every caret's line end ([`Reach::LineEnd`] by
+/// `step`, as [`delete`]) and returns what each selection lost, in order.
+pub fn kill(
+	cx: &Ctx<'_>,
+	step: &dyn Fn(usize, bool, Reach) -> usize,
+) -> (Outcome, SmallVec<[String; 1]>) {
+	let ranges = deletions(cx, true, Reach::LineEnd, step);
+	let pieces = ranges
+		.iter()
+		.map(|r| cx.text.text(r.clone()).into_owned())
+		.collect();
+	(remove(cx, &ranges), pieces)
+}
+
+/// The kill buffer after `killed` follows the kill that left `pieces`:
+/// piece by piece when both came from as many carets, else everything
+/// killed, in order, as one piece.
+pub fn append_kill(
+	mut pieces: SmallVec<[String; 1]>,
+	killed: SmallVec<[String; 1]>,
+) -> SmallVec<[String; 1]> {
+	if pieces.len() == killed.len() {
+		for (piece, more) in pieces.iter_mut().zip(&killed) {
+			piece.push_str(more);
+		}
+		return pieces;
+	}
+	let mut one = pieces.join("\n");
+	one.push_str(&killed.join("\n"));
+	smallvec::smallvec![one]
+}
+
+/// ⌃Y: inserts the kill buffer's `pieces` over every selection, one each
+/// when there are as many, else all of them joined with newlines at each;
+/// line endings become the file's.
+pub fn yank(cx: &Ctx<'_>, pieces: &[String]) -> Outcome {
+	if pieces.is_empty() {
+		return Outcome::None;
+	}
+	if pieces.len() == cx.sels.len() {
+		return replace_each(cx, EditKind::Paste, |i| normalize_eol(&pieces[i], cx.eol));
+	}
+	let whole: Arc<str> = Arc::from(normalize_eol(&pieces.join("\n"), cx.eol));
+	replace_each(cx, EditKind::Paste, |_| Arc::clone(&whole))
+}
+
+/// Replaces each selection `i` by `text(i)`, a caret after each insertion,
+/// as one edit of `kind`.
+fn replace_each<T: AsRef<str> + Into<Arc<str>>>(
+	cx: &Ctx<'_>,
+	kind: EditKind,
+	text: impl Fn(usize) -> T,
+) -> Outcome {
 	let mut b = ChangeSet::builder(cx.text.len());
 	let mut carets: SmallVec<[Selection; 1]> = SmallVec::new();
 	let mut shift = 0isize;
+	for (i, sel) in cx.sels.iter().enumerate() {
+		let r = sel.range();
+		let s = text(i);
+		let len = s.as_ref().len();
+		b.replace(r.clone(), s);
+		carets.push(Selection::caret((r.start as isize + shift) as usize + len));
+		shift += len as isize - r.len() as isize;
+	}
+	cx.tx(b.finish(), Selections::new(carets, cx.primary()), kind)
+}
+
+/// The range each selection's deletion takes ([`delete`]): the selection
+/// itself, else from its caret by `reach`; neighbors clipped so none
+/// overlap.
+fn deletions(
+	cx: &Ctx<'_>,
+	forward: bool,
+	reach: Reach,
+	step: &dyn Fn(usize, bool, Reach) -> usize,
+) -> SmallVec<[Range<usize>; 1]> {
+	let mut out = SmallVec::new();
 	let mut last_end = 0;
 	for sel in cx.sels {
 		let mut r = sel.range();
@@ -348,6 +438,18 @@ pub fn delete(
 		r.start = r.start.max(last_end);
 		r.end = r.end.max(r.start);
 		last_end = r.end;
+		out.push(r);
+	}
+	out
+}
+
+/// Deletes `ranges` (ascending and disjoint, one per selection), a caret
+/// where each was.
+fn remove(cx: &Ctx<'_>, ranges: &[Range<usize>]) -> Outcome {
+	let mut b = ChangeSet::builder(cx.text.len());
+	let mut carets: SmallVec<[Selection; 1]> = SmallVec::new();
+	let mut shift = 0isize;
+	for r in ranges {
 		b.delete(r.clone());
 		carets.push(Selection::caret((r.start as isize + shift) as usize));
 		shift -= r.len() as isize;
@@ -410,7 +512,7 @@ pub fn newline(cx: &Ctx<'_>) -> Outcome {
 			.chars_before(r.start)
 			.find(|&c| c != ' ' && c != '\t');
 		let before = before.filter(|&c| c != '\n' && c != '\r');
-		let opens = before.is_some_and(|c| matches!(c, '{' | '(' | '[' | ':'));
+		let opens = before.is_some_and(opens_block);
 		let after = cx.char_at(r.end);
 		let splits = opens && before.and_then(closer).is_some() && after == before.and_then(closer);
 		let mut s = String::with_capacity(cx.eol.len() * 2 + indent.len() * 2 + cx.unit.len());
@@ -430,6 +532,147 @@ pub fn newline(cx: &Ctx<'_>) -> Outcome {
 		shift += len as isize - r.len() as isize;
 	}
 	cx.tx(b.finish(), Selections::new(carets, cx.primary()), EditKind::Insert)
+}
+
+/// Whether ⏎ after `c` (the last non-blank before the caret) indents a level.
+const fn opens_block(c: char) -> bool {
+	matches!(c, '{' | '(' | '[' | ':')
+}
+
+/// The indentation ⏎ at the end of line `line` gives the line after it:
+/// the line's own, a level more after an opener.
+fn indent_after(cx: &Ctx<'_>, line: usize) -> String {
+	let text = cx.text;
+	let last = text
+		.chars_before(text.line_range(line).end)
+		.find(|&c| c != ' ' && c != '\t')
+		.filter(|&c| c != '\n' && c != '\r');
+	let mut indent = text.text(leading(text, line)).into_owned();
+	if last.is_some_and(opens_block) {
+		indent.push_str(cx.unit);
+	}
+	indent
+}
+
+/// ⌘⏎ (`above` false) / ⌥⌘⏎: opens a line below each selection's last line
+/// (above its first), leaving that line whole.
+///
+/// The carets go to the new lines. Below takes the indentation ⏎ at the
+/// line's end would; above, the line's own, a level more when it starts with
+/// a closer.
+pub fn open_line(cx: &Ctx<'_>, above: bool) -> Outcome {
+	let text = cx.text;
+	let mut b = ChangeSet::builder(text.len());
+	let mut carets: SmallVec<[Selection; 1]> = SmallVec::new();
+	let mut shift = 0isize;
+	// The last insertion point and the caret it got (selections on one line
+	// share a new line).
+	let mut opened: Option<(usize, usize)> = None;
+	for sel in cx.sels {
+		let lines = touched(text, sel);
+		let at = if above {
+			text.line_to_byte(lines.start)
+		} else {
+			text.line_range(lines.end - 1).end
+		};
+		if let Some((prev, caret)) = opened
+			&& prev == at
+		{
+			carets.push(Selection::caret(caret));
+			continue;
+		}
+		let mut s = String::with_capacity(cx.eol.len() + cx.unit.len() * 4);
+		let offset = if above {
+			let lead = leading(text, lines.start);
+			s.push_str(&text.text(lead.clone()));
+			if matches!(text.chars_at(lead.end).next(), Some(')' | ']' | '}')) {
+				s.push_str(cx.unit);
+			}
+			let offset = s.len();
+			s.push_str(cx.eol);
+			offset
+		} else {
+			s.push_str(cx.eol);
+			s.push_str(&indent_after(cx, lines.end - 1));
+			s.len()
+		};
+		let caret = (at as isize + shift) as usize + offset;
+		shift += s.len() as isize;
+		b.insert(at, s);
+		carets.push(Selection::caret(caret));
+		opened = Some((at, caret));
+	}
+	cx.tx(b.finish(), Selections::new(carets, cx.primary()), EditKind::Insert)
+}
+
+/// ⌃J: joins each selection's lines, a caret's line with the next (see the
+/// module docs).
+pub fn join_lines(cx: &Ctx<'_>) -> Outcome {
+	let text = cx.text;
+	let last = text.len_lines() - 1;
+	// Lines `first..=end` joining into one, merged where they meet.
+	let mut blocks: SmallVec<[(usize, usize); 4]> = SmallVec::new();
+	for sel in cx.sels {
+		let lines = touched(text, sel);
+		let end = (lines.end - 1).max(lines.start + 1).min(last);
+		match blocks.last_mut() {
+			Some(block) if lines.start <= block.1 => block.1 = block.1.max(end),
+			_ => blocks.push((lines.start, end)),
+		}
+	}
+	let mut b = ChangeSet::builder(text.len());
+	// Each block's last join: where its line was cut.
+	let mut joins: SmallVec<[Option<usize>; 4]> = SmallVec::new();
+	for &(first, end) in &blocks {
+		// Whether the joined line has anything but blanks so far.
+		let mut words = false;
+		let mut join = None;
+		for line in first..end {
+			let range = text.line_range(line);
+			let blank = leading(text, line).end == range.end;
+			words |= !blank;
+			// After the line's last non-blank; a blank line keeps its blanks
+			// (the join before took them, or they are the first line's).
+			let mut cut = range.end;
+			if !blank {
+				for c in text.chars_before(range.end) {
+					if c != ' ' && c != '\t' {
+						break;
+					}
+					cut -= 1;
+				}
+			}
+			let next = leading(text, line + 1);
+			let next_blank = next.end == text.line_range(line + 1).end;
+			let closes = matches!(text.chars_at(next.end).next(), Some(')' | ']' | '}'));
+			let space = if words && !next_blank && !closes {
+				" "
+			} else {
+				""
+			};
+			b.replace(cut..next.end, space);
+			join = Some(cut);
+		}
+		joins.push(join);
+	}
+	let changes = b.finish();
+	let mut after = cx.sels.clone();
+	let mut block = 0;
+	after.transform(|sel| {
+		let line = text.byte_to_line(sel.start());
+		while blocks[block].1 < line {
+			block += 1;
+		}
+		match joins[block] {
+			Some(cut) => Selection::caret(changes.map(cut, Bias::Before)),
+			None => Selection {
+				anchor: changes.map(sel.anchor, Bias::After),
+				head:   changes.map(sel.head, Bias::After),
+				goal:   None,
+			},
+		}
+	});
+	cx.tx(changes, after, EditKind::Replace)
 }
 
 /// The document lines a selection touches (a selection ending at a line's
@@ -752,24 +995,11 @@ pub fn paste(cx: &Ctx<'_>, s: &str) -> Outcome {
 	} else {
 		SmallVec::new()
 	};
-	let distribute = n > 1 && lines.len() == n;
-	let mut b = ChangeSet::builder(cx.text.len());
-	let mut carets: SmallVec<[Selection; 1]> = SmallVec::new();
-	let mut shift = 0isize;
-	let piece: Arc<str> = Arc::from(s.as_str());
-	for (i, sel) in cx.sels.iter().enumerate() {
-		let r = sel.range();
-		let len = if distribute {
-			b.replace(r.clone(), lines[i].to_owned());
-			lines[i].len()
-		} else {
-			b.replace(r.clone(), Arc::clone(&piece));
-			piece.len()
-		};
-		carets.push(Selection::caret((r.start as isize + shift) as usize + len));
-		shift += len as isize - r.len() as isize;
+	if n > 1 && lines.len() == n {
+		return replace_each(cx, EditKind::Paste, |i| lines[i]);
 	}
-	cx.tx(b.finish(), Selections::new(carets, cx.primary()), EditKind::Paste)
+	let piece: Arc<str> = Arc::from(s.as_str());
+	replace_each(cx, EditKind::Paste, |_| Arc::clone(&piece))
 }
 
 /// The text ⌘C copies: the selections joined with newlines; with only
@@ -1253,5 +1483,86 @@ mod tests {
 		}
 		// The primary selection moves; the others go.
 		assert_eq!(run("[ab] x[y]", |cx| drop_text(cx, 3, false)), " [ab]xy");
+	}
+
+	/// ⌃K's reach: the line's end, at the end its break.
+	fn line_end(text: &Rope) -> impl Fn(usize, bool, Reach) -> usize + '_ {
+		move |at, _, _| {
+			let line = text.byte_to_line(at);
+			let end = text.line_range(line).end;
+			if at == end {
+				end + text.line_end_len(line)
+			} else {
+				end
+			}
+		}
+	}
+
+	#[test]
+	fn kill_keeps_one_piece_per_caret_and_presses_append() {
+		let killed = std::cell::RefCell::new(SmallVec::<[String; 1]>::new());
+		let kill_in = |m: &str| {
+			let (text, _) = parse(m);
+			run(m, |cx| {
+				let (outcome, pieces) = kill(cx, &line_end(&text));
+				*killed.borrow_mut() = pieces;
+				outcome
+			})
+		};
+		assert_eq!(kill_in("a|bc\nd|e\nf"), "a|\nd|\nf");
+		assert_eq!(killed.borrow().as_slice(), ["bc", "e"]);
+		// At the line's end: the line break.
+		assert_eq!(kill_in("ab|\r\ncd"), "ab|cd");
+		assert_eq!(killed.borrow().as_slice(), ["\r\n"]);
+		// A selection kills itself.
+		assert_eq!(kill_in("a[bc]d"), "a|d");
+		assert_eq!(killed.borrow().as_slice(), ["bc"]);
+		// Following presses add to each caret's piece; another caret count
+		// makes one piece of everything, in order.
+		let first: SmallVec<[String; 1]> = smallvec::smallvec!["bc".into(), "e".into()];
+		let more: SmallVec<[String; 1]> = smallvec::smallvec!["\n".into(), "\n".into()];
+		assert_eq!(append_kill(first.clone(), more).as_slice(), ["bc\n", "e\n"]);
+		let one: SmallVec<[String; 1]> = smallvec::smallvec!["x".into()];
+		assert_eq!(append_kill(first, one).as_slice(), ["bc\nex"]);
+	}
+
+	#[test]
+	fn yank_distributes_pieces_over_as_many_carets() {
+		let pieces = |p: &[&str]| p.iter().map(|&s| s.to_owned()).collect::<Vec<_>>();
+		let two = pieces(&["1", "2\r\n"]);
+		assert_eq!(run("x|\ny|", |cx| yank(cx, &two)), "x1|\ny2\n|");
+		// Other counts: everything at every caret.
+		assert_eq!(run("x|", |cx| yank(cx, &two)), "x1\n2\n|");
+		assert_eq!(run("[ab]c", |cx| yank(cx, &pieces(&["z"]))), "z|c");
+		assert_eq!(run("a|", |cx| yank(cx, &[])), "a|", "an empty buffer yanks nothing");
+	}
+
+	#[test]
+	fn join_lines_leaves_one_space_where_each_break_was() {
+		assert_eq!(run("a|\n    b", join_lines), "a| b");
+		assert_eq!(run("a  |\n\t b c", join_lines), "a| b c");
+		// None before a closer or a blank line.
+		assert_eq!(run("foo(|\n)", join_lines), "foo(|)");
+		assert_eq!(run("x|\n\ny", join_lines), "x|\ny");
+		// A selection joins every line it touches; the caret goes to the
+		// last join.
+		assert_eq!(run("[a\n  b\n  c]", join_lines), "a b| c");
+		assert_eq!(run("[a\n\nb]", join_lines), "a| b");
+		assert_eq!(run("[a\n]b\nc", join_lines), "a| b\nc", "a selection ending at a line's start");
+		// Every caret, one undo step; the last line has nothing to join.
+		assert_eq!(run("a|\nb\nc|\nd", join_lines), "a| b\nc| d");
+		assert_eq!(run("a\nb|", join_lines), "a\nb|");
+	}
+
+	#[test]
+	fn open_line_indents_like_enter_without_splitting() {
+		let below = |m: &str| run(m, |cx| open_line(cx, false));
+		let above = |m: &str| run(m, |cx| open_line(cx, true));
+		assert_eq!(below("    let| x"), "    let x\n    |");
+		assert_eq!(below("i|f x {\n}"), "if x {\n    |\n}");
+		assert_eq!(below("a|b|"), "ab\n|", "carets on one line share it");
+		assert_eq!(above("fn f() {\n    x|\n}"), "fn f() {\n    |\n    x\n}");
+		assert_eq!(above("{\n}|"), "{\n    |\n}", "a level more above a closer");
+		assert_eq!(above("|a\nb|"), "|\na\n|\nb");
 	}
 }

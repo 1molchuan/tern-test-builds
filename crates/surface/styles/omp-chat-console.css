@@ -3277,7 +3277,7 @@
 	align-self: flex-start;
 }
 
-/* usage: provider boxes, labeled cell meters, the reset time under the meter */
+/* usage: provider boxes, windows of label and reset time over a cell meter */
 .sf-chat-console [data-role='omp.usage.provider.head'] {
 	gap: var(--sf-cw);
 	font-weight: 600;
@@ -3287,14 +3287,12 @@
 	column-gap: var(--sf-cw);
 }
 .sf-chat-console [data-role='omp.usage.label'] {
-	width: calc(13 * var(--sf-cw));
 	color: var(--t2);
 }
 .sf-chat-console [data-role='omp.usage.reset'] {
-	padding-left: calc(14 * var(--sf-cw));
 	color: var(--t4);
 }
-.sf-chat-console [data-role='omp.usage.untouched'] {
+.sf-chat-console [data-role='omp.usage.footnote'] {
 	color: var(--t3);
 }
 .sf-chat-console [data-role='omp.usage.head'] {

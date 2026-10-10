@@ -46,7 +46,7 @@ use super::{
 	host::Host,
 	input::{
 		self, edit_command, key_event, modifier_key_down, modifiers, scroll_delta, scroll_phase,
-		swipe_direction, utf16_len,
+		swipe_direction, unbound_command, utf16_len,
 	},
 	menu::{self, Built, Mode},
 	window,
@@ -890,7 +890,14 @@ define_class!(
 				}
 				return;
 			}
-			if let Some(command) = selector.name().to_str().ok().and_then(edit_command) {
+			let name = selector.name().to_str().ok();
+			let command = if name == Some("noop:") {
+				// The key being interpreted, which AppKit leaves unbound.
+				self.current_event().and_then(|event| unbound_command(&event))
+			} else {
+				name.and_then(edit_command)
+			};
+			if let Some(command) = command {
 				self.dispatch(Event::Command(command));
 			}
 		}

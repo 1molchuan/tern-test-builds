@@ -15,11 +15,17 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Added
 
 - Added `css reload` to hot-reload application stylesheets from their source files without requiring a rebuild
+- File editor: selecting text highlights where else it appears, with marks on the scrollbar
+- File editor: ⌃K keeps what it deletes (presses in a row add up) and ⌃Y puts it back; ⌘⌦ deletes to the end of the line (Ctrl+Shift+Delete on PCs)
+- File editor: ⌘L selects the line (again for the next), ⌃J joins lines, and ⌘⏎ and ⌥⌘⏎ open a new line below or above (Ctrl+L, Ctrl+J, Ctrl+Enter and Ctrl+Alt+Enter on PCs)
 
 ### Changed
 
 - omp: tool output lines up with the tool's icon instead of its name, and diffs (plugin `diff` elements too) show one column of line numbers instead of two, leaving more room for the code
 - omp and agent chats: each shell command and eval cell shows as one box, with the command or code on top, its output below and a last line saying how it ended and how long it took; images it returns follow the box
+- omp: the Usage sheet shows each limit's full name with its reset time beside it and the meter and what's left below, instead of cutting names short
+- File editor: a folded block shows its closing bracket on the same line (`{⋯}`), and the brackets around the caret are highlighted, not only one right next to it
+- File editor: to drag selected text, press it a moment before you move; a quick drag selects instead
 
 ### Fixed
 
@@ -27,6 +33,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Notification banners show above a browser block's page instead of under it, and clicking or swiping them works there
 - Linux (Wayland): pressing a key once while Tern is busy, such as typing in Settings search on a slower machine, no longer types a burst of extra letters
 - Settings search keeps up with typing instead of pausing on each letter, most of all the first one on slower machines
+- File editor: Fold all and hovering the line numbers no longer freeze on files with unclosed or far-apart brackets, and typing stays fast with many blocks folded
+- File editor: an indented block no longer folds short at a line inside a multi-line string or comment
 
 ## 0.7.0
 

@@ -499,6 +499,7 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 				| MoveLineStart { .. }
 				| MoveLineEnd { .. }
 				| DeleteToLineStart
+				| DeleteToLineEnd
 		) {
 		// Visual lines come from the current layout.
 		doc.flush();
@@ -625,6 +626,17 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 			delete(doc, node, from, caret, Group::None)
 		},
 		DeleteToLineStart => delete(doc, node, 0, caret, Group::None),
+		DeleteToLineEnd if textarea => {
+			// At a line end it joins the next line to it.
+			let (_, to) = visual_line(doc, node, caret);
+			let to = if to == caret {
+				segment::next_grapheme(value, caret)
+			} else {
+				to
+			};
+			delete(doc, node, caret, to, Group::None)
+		},
+		DeleteToLineEnd => delete(doc, node, caret, len, Group::None),
 		InsertNewline if textarea => {
 			insert(doc, node, "\n", Group::Typing);
 			true
@@ -650,9 +662,11 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 		},
 		// Paste arrives as `InputEvent::Paste`; an input's newline, tab and
 		// cancel are the app's (KeyDown handlers) or focus navigation's
-		// business; an input has no pages (like `NSTextField`), and a field
-		// scrolls only with its caret.
+		// business; an input has no pages (like `NSTextField`), a field
+		// scrolls only with its caret, and the kill buffer is the code
+		// view's.
 		Paste
+		| Yank
 		| InsertNewline
 		| InsertTab
 		| Cancel

@@ -433,6 +433,9 @@ pub enum EditCommand {
 	DeleteWordForward,
 	/// Delete back to the start of the line (⌘⌫).
 	DeleteToLineStart,
+	/// Delete forward to the end of the line (AppKit `deleteToEndOfLine:`,
+	/// `deleteToEndOfParagraph:`; ⌘⌦).
+	DeleteToLineEnd,
 	/// Insert a line break / submit.
 	InsertNewline,
 	/// Insert a tab / move focus.
@@ -447,6 +450,8 @@ pub enum EditCommand {
 	Cut,
 	/// Paste the clipboard.
 	Paste,
+	/// Insert what the last line kills deleted (AppKit `yank:`, ⌃Y).
+	Yank,
 	/// Undo.
 	Undo,
 	/// Redo.

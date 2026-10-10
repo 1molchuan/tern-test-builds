@@ -138,7 +138,8 @@
 //! keys (the table in `stencil_editor::keys`): copy/paste/cut, find and its
 //! steps, ⌃⇧↑↓ (add a caret above/below in text), page and document
 //! scrolling, ⌘↑↓ (document start/end), ⌘D (add the next occurrence in
-//! text; split right stays on the header and the palette),
+//! text; split right stays on the header and the palette), ⌘L (select
+//! lines in code; PCs: Ctrl+L), ⌘⏎ (a new line below in code),
 //! ⌘+/−/0 in images (zoom; in text the shared font size, as in terminals).
 //! Tern's chords that apply there:
 //!
@@ -150,7 +151,7 @@
 //! | ⌃G | go to line (the location field with `:`) |
 //! | ⌥Z | wrap lines on or off (per kind, saved) |
 //! | ⌥F5 / ⇧⌥F5 | next / previous git change (Rendered Markdown; code views take them themselves) |
-//! | ⌘L | the location field (a path, or `:line[:col]`) |
+//! | ⌘L (PCs: Ctrl+Shift+L) | the location field (a path, or `:line[:col]`); on a Mac code views take ⌘L to select lines (the palette's Focus address field still opens it there) |
 //! | ⌥⌘P | insert a path at the caret |
 //! | ⌘W | close the block (asks first with unsaved changes) |
 //! | Esc | close the open menu, rename field, preferences, find bar or glass HUD |
@@ -440,7 +441,12 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		.focused()
 		.is_some_and(|n| app.ui.has_class(n, "tv-input"));
 	match action {
-		Action::Code(CodeChord::Leave) => file.is_some_and(|m| m.is_code() || m == Mode::Hex),
+		// ⌘⏎ stays a SQL editor's Execute (a cell editor's Run comes first).
+		Action::Code(CodeChord::Leave | CodeChord::NewLine(false)) => {
+			file.is_some_and(|m| m.is_code() || m == Mode::Hex)
+		},
+		// ⌘L stays a SQLite block's log.
+		Action::Code(CodeChord::SelectLine) if sql_editor => false,
 		// The notebook's find bar searches every cell: a cell editor's own
 		// find chords (⌥⌘F) give way to it.
 		Action::Code(CodeChord::Find(_)) if cell_editor => false,

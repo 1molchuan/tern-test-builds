@@ -1187,7 +1187,7 @@ impl HexView {
 		ui.toggle_class(self.bar_el, "has", total > f64::from(self.size[1]));
 		{
 			let mut bar = self.bar.borrow_mut();
-			bar.set_ticks(self.find.tick_starts(bar::TICKS).map(|s| (s / ROW) as u64));
+			bar.set_ticks(self.find.tick_starts(bar::TICKS).map(|s| (s / ROW) as u64), false);
 			if bar.set(f64::from(self.size[1]), total, self.offset, rows) | bar.ticks_changed() {
 				ui.mark_paint(self.bar_el);
 			}
@@ -1436,7 +1436,9 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 					| EditCommand::DeleteWordBackward
 					| EditCommand::DeleteWordForward
 					| EditCommand::DeleteToLineStart
+					| EditCommand::DeleteToLineEnd
 					| EditCommand::Paste
+					| EditCommand::Yank
 					| EditCommand::Undo
 					| EditCommand::Redo => return app.refused(id),
 					// Home / End on a Mac: unbound here (⌘↑ / ⌘↓ reach the ends).

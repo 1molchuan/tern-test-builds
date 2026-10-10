@@ -277,6 +277,7 @@ pub fn edit_command(selector: &str) -> Option<EditCommand> {
 		"deleteWordBackward" => DeleteWordBackward,
 		"deleteWordForward" => DeleteWordForward,
 		"deleteToBeginningOfLine" | "deleteToBeginningOfParagraph" => DeleteToLineStart,
+		"deleteToEndOfLine" | "deleteToEndOfParagraph" => DeleteToLineEnd,
 		"insertNewline" | "insertLineBreak" | "insertNewlineIgnoringFieldEditor" => InsertNewline,
 		"insertTab" | "insertTabIgnoringFieldEditor" => InsertTab,
 		"cancelOperation" => Cancel,
@@ -284,11 +285,32 @@ pub fn edit_command(selector: &str) -> Option<EditCommand> {
 		"copy" => Copy,
 		"cut" => Cut,
 		"paste" => Paste,
+		"yank" => Yank,
 		"undo" => Undo,
 		"redo" => Redo,
 		_ => return None,
 	};
 	Some(command)
+}
+
+/// The editing command of a key AppKit's standard bindings leave unbound
+/// (it sends `noop:` while interpreting `event`): ⌘⌦ deletes to the line's
+/// end, the counterpart of ⌘⌫'s `deleteToBeginningOfLine:`.
+pub fn unbound_command(event: &NSEvent) -> Option<EditCommand> {
+	// `keyCode` raises on other events.
+	if event.r#type() != NSEventType::KeyDown {
+		return None;
+	}
+	unbound(event.keyCode(), modifiers(event.modifierFlags()))
+}
+
+/// [`unbound_command`] of key code `code` with `mods` held.
+const fn unbound(code: u16, mods: Modifiers) -> Option<EditCommand> {
+	if code == vk::FORWARD_DELETE && mods.cmd && !mods.alt && !mods.ctrl {
+		Some(EditCommand::DeleteToLineEnd)
+	} else {
+		None
+	}
 }
 
 /// Length of `text` in UTF-16 code units (`NSString.length`).
@@ -322,6 +344,18 @@ mod tests {
 		assert_eq!(edit_command("scrollToBeginningOfDocument:"), Some(EditCommand::ScrollToStart));
 		assert_eq!(edit_command("scrollToEndOfDocument:"), Some(EditCommand::ScrollToEnd));
 		assert_eq!(edit_command("noop:"), None);
+		assert_eq!(edit_command("deleteToEndOfParagraph:"), Some(EditCommand::DeleteToLineEnd));
+		assert_eq!(edit_command("deleteToEndOfLine:"), Some(EditCommand::DeleteToLineEnd));
+		assert_eq!(edit_command("yank:"), Some(EditCommand::Yank));
+	}
+
+	#[test]
+	fn command_forward_delete_deletes_to_the_line_end() {
+		let cmd = Modifiers { cmd: true, ..Modifiers::default() };
+		assert_eq!(unbound(vk::FORWARD_DELETE, cmd), Some(EditCommand::DeleteToLineEnd));
+		let alt_cmd = Modifiers { alt: true, ..cmd };
+		assert_eq!(unbound(vk::FORWARD_DELETE, alt_cmd), None);
+		assert_eq!(unbound(vk::DELETE, cmd), None);
 	}
 
 	#[test]

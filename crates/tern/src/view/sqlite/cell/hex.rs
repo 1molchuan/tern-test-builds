@@ -489,7 +489,9 @@ impl HexEditor {
 				self.low = false;
 				return Some(true);
 			},
-			EditCommand::DeleteForward | EditCommand::DeleteWordForward => {
+			EditCommand::DeleteForward
+			| EditCommand::DeleteWordForward
+			| EditCommand::DeleteToLineEnd => {
 				if self.read_only {
 					return Some(false);
 				}
@@ -524,6 +526,7 @@ impl HexEditor {
 			| EditCommand::Copy
 			| EditCommand::Cut
 			| EditCommand::Paste
+			| EditCommand::Yank
 			| EditCommand::ScrollToStart
 			| EditCommand::ScrollToEnd => {
 				return None;

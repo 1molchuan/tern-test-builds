@@ -552,6 +552,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("pc:ctrl+alt+left", "editor.subword_left"),
 	("pc:ctrl+alt+right", "editor.subword_right"),
 	("pc:ctrl+alt+backspace", "editor.delete_subword_backward"),
+	// Joining lines on PCs: the editor's ⌃J lands on the Windows key there.
+	("pc:ctrl+j", "editor.join_lines"),
+	// Code views take ⌘L for selecting lines; elsewhere it focuses the
+	// location field. (PCs: the editor's Ctrl+L, the field's Ctrl+Shift+L.)
+	("apple:cmd+l", "editor.select_line"),
 	("cmd+l", "focus_address"),
 	("pc:ctrl+shift+enter", "split_right"),
 	("cmd+d", "editor.add_next_occurrence"),
@@ -1984,6 +1989,13 @@ mod tests {
 			Action::Markdown(MarkdownChord::Duplicate),
 			Action::Run(Command::SplitRight),
 		]);
+		// Code views select lines; elsewhere ⌘L focuses the location field
+		// (a SQLite block's log).
+		assert_eq!(map.get(&keys("cmd+l")), [
+			Action::Code(CodeChord::SelectLine),
+			Action::Run(Command::FocusAddress),
+			Action::Sqlite(SqliteChord::Log),
+		]);
 		// A git block's find first, then Tern's scrollback find; in files
 		// neither applies and the editor's find bar opens.
 		assert_eq!(map.get(&keys("cmd+f")), [
@@ -2328,12 +2340,20 @@ mod tests {
 			Action::Resize(Dir::Up)
 		]);
 		assert_eq!(get("ctrl+f2"), [Action::Code(CodeChord::SelectAllMatches)]);
+		// Lines join on Ctrl+J and select on the editor's Ctrl+L.
+		assert_eq!(get("ctrl+j"), [Action::Code(CodeChord::JoinLines)]);
+		assert_eq!(get("ctrl+l"), [
+			Action::Code(CodeChord::SelectLine),
+			Action::Sqlite(SqliteChord::Log)
+		]);
 		// Ctrl+Enter runs a notebook cell (its editor too), leaves an inline
-		// block in other code views, else is the program's.
+		// block or opens a line below in other code views, else is the
+		// program's.
 		assert_eq!(get("ctrl+enter"), [
 			Action::Notebook(NotebookChord::Run),
 			Action::Notebook(NotebookChord::ApplyMetadata),
 			Action::Code(CodeChord::Leave),
+			Action::Code(CodeChord::NewLine(false)),
 			Action::Sqlite(SqliteChord::Structure(sqlite::structure::Key::Refresh)),
 			Action::Sqlite(SqliteChord::Execute(sqlite::execute::Key::Execute)),
 			Action::Sqlite(SqliteChord::Pragmas(sqlite::pragmas::Key::Save)),
@@ -2414,12 +2434,13 @@ mod tests {
 	fn a_preset_takes_its_keys_and_leaves_the_editors_chords_ahead() {
 		let kitty = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Kitty, DEFAULT_PREFIX), &[]).0;
 		assert_eq!(kitty.get(&keys("cmd+w")), [Action::Run(Command::CloseTab)]);
-		// Notebook cells still run on ⌘↵ and inline code blocks leave; SQLite
-		// blocks keep theirs.
+		// Notebook cells still run on ⌘↵, inline code blocks leave and code
+		// views open a line below; SQLite blocks keep theirs.
 		assert_eq!(kitty.get(&keys("cmd+enter")), [
 			Action::Notebook(NotebookChord::Run),
 			Action::Notebook(NotebookChord::ApplyMetadata),
 			Action::Code(CodeChord::Leave),
+			Action::Code(CodeChord::NewLine(false)),
 			Action::Sqlite(SqliteChord::Structure(sqlite::structure::Key::Refresh)),
 			Action::Sqlite(SqliteChord::Execute(sqlite::execute::Key::Execute)),
 			Action::Sqlite(SqliteChord::Pragmas(sqlite::pragmas::Key::Save)),

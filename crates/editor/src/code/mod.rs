@@ -49,7 +49,10 @@
 //! behind it while the view has focus and motion is not reduced: a
 //! [`caret::Motion`] fed its box in text px (x from column 0, y from a
 //! visual row re-based near the caret, so scrolling moves nothing and
-//! `f32` stays exact), drawn by the painter under the carets.
+//! `f32` stays exact), drawn by the painter under the carets. A lone caret
+//! boxes the bracket pair beside it, else the innermost pair around it
+//! (strings and comments skipped, [`BRACKET_SCAN`] bytes each way), found
+//! once per text version and caret.
 //!
 //! **Wheel scrolling.** Discrete wheels glide through the shared
 //! [`WheelScroll`] spring when [`stencil_ui::Document::smooth_scroll`] is on
@@ -59,7 +62,16 @@
 //!
 //! **Folding.** A block view folds code (`fold.rs`): the display map keeps
 //! the folds and hides their lines, the gutter's fold lane shows chevrons,
-//! a folded line ends in a `⋯` chip, and carets never rest inside a fold.
+//! a folded line ends in a `⋯` chip (a block's then shows its closer line,
+//! `fn x() {⋯}`), and carets never rest inside a fold.
+//!
+//! **Occurrences.** A lone selection on one line tints the other places
+//! its text appears (`occur.rs`; whole words when it is a whole word) while
+//! find marks nothing; once it rests, the scrollbar ticks every one.
+//!
+//! **Kill buffer.** What ⌃K deletes goes to one buffer every code view on
+//! the UI thread shares, apart from the clipboard (`kill.rs`); ⌃Y inserts
+//! it.
 //!
 //! **Motion and `PiP`.** While an ancestor has `.pip-moving` the view defers
 //! wrap re-measurement and pauses highlighting (results queue); under
@@ -76,7 +88,10 @@ mod expand;
 mod fold;
 pub mod git;
 mod input;
+mod kill;
+mod occur;
 pub(crate) mod paint;
+mod quote;
 pub mod select;
 #[cfg(test)]
 mod tests;
@@ -87,7 +102,7 @@ use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 use smallvec::SmallVec;
 use stencil_kit::{
 	caret::{self, CursorStyle},
-	highlight::{Exact, Grammar, Lines, Run, Token, Tracker},
+	highlight::{Exact, Grammar, Lines, Run, Tracker},
 };
 use stencil_textbuf::{
 	ChangeSet, EditKind, Rope, Selection, Selections, Transaction,
@@ -143,7 +158,11 @@ const NOTCH_PX: f64 = 40.0;
 const MARGIN_ROWS: f64 = 2.0;
 /// Columns of context kept left and right of the caret when revealing it.
 const MARGIN_COLS: f32 = 4.0;
-/// Bytes the bracket matcher scans at most.
+/// How long (ms) a press inside the selection rests before a drag moves its
+/// text: quicker drags select from the press, as outside it.
+const HOLD_MS: f64 = 300.0;
+/// Bytes the bracket matcher scans at most (each way, looking for a pair
+/// around the caret).
 const BRACKET_SCAN: usize = 20_000;
 
 /// Where a code view lives.
@@ -244,9 +263,10 @@ enum DragMode {
 	/// A column box from (visual row, display column) (⌥-drag, ⇧⌥-drag
 	/// from the selection, the middle button).
 	Box(u64, f64),
-	/// A press inside the primary selection, not yet past the slop: a
-	/// release places a caret, a drag moves the text.
-	Hold,
+	/// A press inside the primary selection at this time (ms), not yet past
+	/// the slop: a release places a caret; a drag after [`HOLD_MS`] moves
+	/// the text, a quicker one selects from the press instead.
+	Hold(f64),
 	/// The primary selection's text being dragged: where it drops (`None`:
 	/// off the text).
 	Move(Option<usize>),
@@ -358,6 +378,19 @@ impl Lines for RangeLines {
 	}
 }
 
+/// The bracket pair a lone caret shows, kept until the text, the caret or
+/// the highlighting of the lines its scan read changes.
+struct PairCache {
+	/// The document version it was found in.
+	version: u64,
+	/// The caret.
+	at:      usize,
+	/// The lines the scan could read (their strings and comments decide).
+	lines:   Range<usize>,
+	/// The pair's opener and closer bytes.
+	pair:    Option<(usize, usize)>,
+}
+
 /// One mounted code view (see the module docs).
 pub struct CodeView {
 	/// The host's block id.
@@ -463,6 +496,8 @@ pub struct CodeView {
 	expansion:       expand::History,
 	/// The find bar.
 	pub(crate) find: FindBar,
+	/// The selection's other occurrences.
+	occur:           occur::Occur,
 	/// Rubber-band overscroll (`over` px).
 	band:            stencil_kit::scroll::Band,
 	/// The spring-back timer.
@@ -499,6 +534,11 @@ pub struct CodeView {
 	tracker:         Option<Tracker>,
 	/// An inline view's grammar.
 	grammar:         Option<Grammar>,
+	/// The bracket pair the lone caret last showed (`marks` reruns on
+	/// every scroll and blink).
+	pair:            RefCell<Option<PairCache>>,
+	/// The line [`Self::quoted`] last answered for.
+	quotes:          quote::Quotes,
 	/// The rows need rebuilding from the document.
 	stale:           bool,
 	/// Waker for background work.
@@ -613,6 +653,7 @@ impl CodeView {
 			word_find: None,
 			expansion: expand::History::default(),
 			find,
+			occur: occur::Occur::default(),
 			band: stencil_kit::scroll::Band::default(),
 			settle: None,
 			wheel: 0.0,
@@ -631,6 +672,8 @@ impl CodeView {
 			primary_due: 0.0,
 			tracker: None,
 			grammar: None,
+			pair: RefCell::new(None),
+			quotes: quote::Quotes::default(),
 			stale: true,
 			waker: None,
 			caret_rect: None,
@@ -1553,12 +1596,10 @@ impl CodeView {
 						Change::Edit(cs, splices) => {
 							self.sels.map(cs);
 							self.diags.map(cs);
-							for s in splices {
-								self.splice(*s);
-							}
+							self.splice(splices);
 							self.edit_inline_tracker(doc, splices);
 						},
-						Change::Append { splice, .. } => self.splice(*splice),
+						Change::Append { splice, .. } => self.splice(std::slice::from_ref(splice)),
 						Change::Reset => {
 							self.diags.list.clear();
 							self.reset(doc);
@@ -1627,26 +1668,29 @@ impl CodeView {
 		}
 	}
 
-	/// Lines `s` changed: the map splices, the anchor stays on its line (or
-	/// the first line of what replaced it), rows below shift, rows inside
-	/// re-mark.
-	fn splice(&mut self, s: Splice) {
-		self.map.splice(s.at, s.removed, s.inserted);
-		let a = &mut self.anchor;
-		if a.line >= s.at + s.removed {
-			a.line = a.line + s.inserted - s.removed;
-		} else if a.line >= s.at {
-			a.line = a.line.min((s.at + s.inserted).saturating_sub(1));
-			a.sub = 0;
-		}
+	/// An edit's lines changed (`splices` in order, each in the lines the
+	/// ones before left): the map splices them all at once, the anchor stays
+	/// on its line (or the first line of what replaced it), rows below
+	/// shift, rows inside re-mark.
+	fn splice(&mut self, splices: &[Splice]) {
+		self.map.splice_all(splices);
 		let mut frame = self.frame.borrow_mut();
-		for row in &mut frame.rows {
-			if row.line == usize::MAX {
-				// Already invalidated by an earlier splice.
-			} else if row.line >= s.at + s.removed {
-				row.line = row.line + s.inserted - s.removed;
-			} else if row.line >= s.at {
-				row.line = usize::MAX;
+		for s in splices {
+			let a = &mut self.anchor;
+			if a.line >= s.at + s.removed {
+				a.line = a.line + s.inserted - s.removed;
+			} else if a.line >= s.at {
+				a.line = a.line.min((s.at + s.inserted).saturating_sub(1));
+				a.sub = 0;
+			}
+			for row in &mut frame.rows {
+				if row.line == usize::MAX {
+					// Already invalidated by an earlier splice.
+				} else if row.line >= s.at + s.removed {
+					row.line = row.line + s.inserted - s.removed;
+				} else if row.line >= s.at {
+					row.line = usize::MAX;
+				}
 			}
 		}
 	}
@@ -1738,6 +1782,7 @@ impl CodeView {
 				self.layout(ui, doc);
 			}
 		}
+		self.step_occur(ui, doc, now);
 		self.report_caret(ui);
 		work::drive(ui);
 		false
@@ -1787,6 +1832,13 @@ impl CodeView {
 			return false;
 		};
 		let changed = changed.start + base..changed.end + base;
+		let pair = self.pair.get_mut();
+		if pair
+			.as_ref()
+			.is_some_and(|c| c.lines.start < changed.end && changed.start < c.lines.end)
+		{
+			*pair = None;
+		}
 		let mut any = false;
 		for row in &mut self.frame.borrow_mut().rows {
 			if changed.contains(&row.line) {
@@ -2111,7 +2163,8 @@ impl CodeView {
 				.map(|(a, b)| doc.text.line_to_byte(a)..doc.text.line_range(b).end)
 		};
 		if let Some(span) = span {
-			self.scan_find(&doc.text, span);
+			self.scan_find(&doc.text, span.clone());
+			self.scan_occur(ui, doc, span);
 		}
 		self.frame.borrow_mut().marks_fade = self.find.fade();
 		self.marks(doc);
@@ -2474,8 +2527,9 @@ impl CodeView {
 		Some(col - row.col0 + row.x0)
 	}
 
-	/// Selections, carets, current lines, find marks, bracket boxes, the
-	/// ⌘-hovered link and the drop caret for the rows.
+	/// Selections, carets, current lines, find marks, the selection's
+	/// occurrences, bracket boxes, the ⌘-hovered link and the drop caret
+	/// for the rows.
 	fn marks(&self, doc: &Document) {
 		let text = &doc.text;
 		let tab = self.map.tab();
@@ -2484,6 +2538,8 @@ impl CodeView {
 		let first = frame.first;
 		let visible = self.find.visible();
 		let current_hit = self.find.current();
+		let occur = self.occur.visible();
+		let own = self.sels.primary().range();
 		let any_selected = self.sels.iter().any(|s| !s.is_empty());
 		let hunks = self.git.hunks();
 		let inline = self.inline_shown();
@@ -2518,6 +2574,7 @@ impl CodeView {
 		for (i, row) in rows.iter_mut().enumerate() {
 			row.sel.clear();
 			row.marks.clear();
+			row.occur.clear();
 			row.diags.clear();
 			if row.line == usize::MAX {
 				continue;
@@ -2636,39 +2693,67 @@ impl CodeView {
 				let b = Self::col_in_row(row, line_start, end.min(row_end), tab).unwrap_or(a);
 				row.diags.push((a, b.max(a + 1), d.severity.code()));
 			}
-			for m in visible {
+			// A mark's display columns on the row, when it shows there.
+			let cols = |row: &Row, m: &Range<usize>| {
 				if m.end < row_start || m.start > row_end {
-					continue;
+					return None;
 				}
 				let a =
 					Self::col_in_row(row, line_start, m.start.max(row_start), tab).unwrap_or(row.x0);
 				let b = Self::col_in_row(row, line_start, m.end.min(row_end), tab).unwrap_or(a);
-				if a < b {
+				(a < b).then_some((a, b))
+			};
+			for m in visible {
+				if let Some((a, b)) = cols(row, m) {
 					row.marks.push((a, b, current_hit.as_ref() == Some(m)));
 				}
 			}
+			for m in occur {
+				if *m != own
+					&& let Some(span) = cols(row, m)
+				{
+					row.occur.push(span);
+				}
+			}
 		}
-		// The bracket pair around a lone caret.
-		if self.sels.len() == 1 && !any_selected && doc.meta.tier().brackets() {
-			let quoted = |at: usize| self.quoted(doc, at);
-			if let Some((a, b)) =
-				select::bracket_pair(text, self.sels.primary().head, &quoted, BRACKET_SCAN)
-			{
-				for at in [a, b] {
-					let line = text.byte_to_line(at);
-					for (i, row) in rows.iter().enumerate() {
-						if row.line == line
-							&& let Some(col) = Self::col_in_row(row, text.line_to_byte(line), at, tab)
-							&& at < text.line_to_byte(line) + row.byte0 + row.text.len()
-						{
-							brackets.push((first + i as u64, col, 1));
-							break;
-						}
+		// The bracket pair at or around a lone caret.
+		if self.sels.len() == 1
+			&& !any_selected
+			&& doc.meta.tier().brackets()
+			&& let Some((a, b)) = self.caret_pair(doc, self.sels.primary().head)
+		{
+			for at in [a, b] {
+				let line = text.byte_to_line(at);
+				for (i, row) in rows.iter().enumerate() {
+					if row.line == line
+						&& let Some(col) = Self::col_in_row(row, text.line_to_byte(line), at, tab)
+						&& at < text.line_to_byte(line) + row.byte0 + row.text.len()
+					{
+						brackets.push((first + i as u64, col, 1));
+						break;
 					}
 				}
 			}
 		}
 		frame.focused = focused;
+	}
+
+	/// The bracket pair a lone caret at `at` shows ([`select::caret_pair`]),
+	/// scanned once per text version and caret.
+	fn caret_pair(&self, doc: &Document, at: usize) -> Option<(usize, usize)> {
+		if let Some(c) = &*self.pair.borrow()
+			&& c.version == doc.version
+			&& c.at == at
+		{
+			return c.pair;
+		}
+		let text = &doc.text;
+		let quoted = |at: usize| self.quoted(doc, at);
+		let pair = select::caret_pair(text, at, &quoted, BRACKET_SCAN);
+		let lines = text.byte_to_line(at.saturating_sub(BRACKET_SCAN))
+			..text.byte_to_line((at + BRACKET_SCAN).min(text.len())) + 1;
+		*self.pair.borrow_mut() = Some(PairCache { version: doc.version, at, lines, pair });
+		pair
 	}
 
 	/// Display columns of the composition before its caret (the IME's own
@@ -2686,15 +2771,12 @@ impl CodeView {
 		col
 	}
 
-	/// Whether byte `at` sits in a string or comment token.
+	/// Whether byte `at` sits in a string or comment token; cheap for the
+	/// next byte of the same line ([`quote::Quotes`]).
 	fn quoted(&self, doc: &Document, at: usize) -> bool {
-		let line = doc.text.byte_to_line(at);
-		let local = (at - doc.text.line_to_byte(line)) as u32;
-		self.spans(doc, line).is_some_and(|(spans, _)| {
-			spans
-				.iter()
-				.any(|(t, r)| Token::is_text(*t) && r.start <= local && local < r.end)
-		})
+		self
+			.quotes
+			.get(&doc.text, doc.version, at, |line| self.spans(doc, line).map(|(runs, _)| runs))
 	}
 
 	/// The string literal holding caret `at`, with its quotes and its
@@ -2775,16 +2857,19 @@ impl CodeView {
 		}
 	}
 
-	/// Puts the find matches on the scrollbar as ticks (visual rows).
+	/// Puts the find matches, else the selection's counted occurrences, on
+	/// the scrollbar as ticks (visual rows).
 	fn sync_ticks<A: 'static>(&self, ui: &mut Ui<A>, doc: &Document) {
 		let text = &doc.text;
 		let map = &self.map;
-		self.bar.borrow_mut().set_ticks(
-			self
-				.find
-				.tick_starts(bar::TICKS)
-				.map(|b| map.row_of(text.byte_to_line(b.min(text.len())))),
-		);
+		let row = |b: usize| map.row_of(text.byte_to_line(b.min(text.len())));
+		let mut finds = self.find.tick_starts(bar::TICKS).peekable();
+		if finds.peek().is_some() {
+			self.bar.borrow_mut().set_ticks(finds.map(row), false);
+		} else {
+			let occur = self.occur.tick_starts(bar::TICKS).map(row);
+			self.bar.borrow_mut().set_ticks(occur, true);
+		}
 		if self.bar.borrow_mut().ticks_changed() {
 			ui.mark_paint(self.bar_el);
 		}

@@ -23,7 +23,9 @@
 //! [`COLUMN_INDEX_BYTES`] get a column index with a checkpoint every
 //! [`COLUMN_STEP`] columns, and the accessibility text window holds at most
 //! [`A11Y_CHARS`] characters. A selection becomes the primary selection only
-//! up to [`PRIMARY_BYTES`].
+//! up to [`PRIMARY_BYTES`]; its other occurrences are marked only up to
+//! [`OCCUR_BYTES`], counted (scrollbar ticks) up to [`FIND_CAP`] and only
+//! at the `Full` tier.
 //!
 //! The inline git diff (git markers' tints, word highlights and deleted
 //! lines shown in place) degrades to the gutter lane alone past
@@ -62,6 +64,8 @@ pub const A11Y_CHARS: usize = 10_000;
 pub const PRIMARY_BYTES: usize = 1 << 20;
 /// Most find marks counted; the count reads `100,000+` past it.
 pub const FIND_CAP: usize = 100_000;
+/// Longest selection (bytes) whose other occurrences a code view marks.
+pub const OCCUR_BYTES: usize = 1_000;
 /// Lines measured synchronously when the wrap width changes (the rest go
 /// to a worker, viewport outward).
 pub const WRAP_SYNC_LINES: usize = 200;
@@ -140,6 +144,12 @@ impl Tier {
 
 	/// Whether code folds.
 	pub const fn folds(self) -> bool {
+		matches!(self, Self::Full)
+	}
+
+	/// Whether every occurrence of the selection is counted (scrollbar
+	/// ticks); smaller tiers mark the visible ones only.
+	pub const fn occurrences(self) -> bool {
 		matches!(self, Self::Full)
 	}
 

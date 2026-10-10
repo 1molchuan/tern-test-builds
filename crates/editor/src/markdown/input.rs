@@ -496,6 +496,27 @@ impl MarkdownEditor {
 		did
 	}
 
+	/// ⌘⌦: block selection, selection, or to the visual line's end (at the
+	/// end: the character after, as ⌦).
+	fn delete_to_line_end<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document) -> Did {
+		if !self.picked.is_empty() {
+			return self.delete_picked(ui, doc);
+		}
+		let head = self.sel.head;
+		let end = self
+			.line_edge(ui, true)
+			.filter(|&end| self.sel.is_empty() && end > head);
+		match end {
+			Some(end) => self.edit(ui, doc, |ctx, sel| {
+				ops::delete(ctx, Selection::new(head, end)).map(|mut t| {
+					t.before = stencil_textbuf::Selections::single(sel);
+					t
+				})
+			}),
+			None => self.edit(ui, doc, |ctx, sel| block::delete_forward(ctx, sel, Unit::Char)),
+		}
+	}
+
 	/// Deletes the selected blocks.
 	fn delete_picked<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document) -> Did {
 		let picked = std::mem::take(&mut self.picked);
@@ -830,6 +851,7 @@ fn command<A: EditorHost>(
 		EditCommand::DeleteBackward => ed.backspace(ui, doc, Unit::Char),
 		EditCommand::DeleteWordBackward => ed.backspace(ui, doc, Unit::Word),
 		EditCommand::DeleteToLineStart => ed.backspace(ui, doc, Unit::Line),
+		EditCommand::DeleteToLineEnd => ed.delete_to_line_end(ui, doc),
 		EditCommand::DeleteForward | EditCommand::DeleteWordForward => {
 			if !ed.picked.is_empty() {
 				return ed.delete_picked(ui, doc);
@@ -871,8 +893,9 @@ fn command<A: EditorHost>(
 			}
 		},
 		// Paste arrives as its text; the host's page scrolls the document,
-		// which has no page of its own.
+		// which has no page of its own; the kill buffer is the code view's.
 		EditCommand::Paste
+		| EditCommand::Yank
 		| EditCommand::PageUp { .. }
 		| EditCommand::PageDown { .. }
 		| EditCommand::ScrollToStart

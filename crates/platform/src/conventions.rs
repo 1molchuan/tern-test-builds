@@ -125,6 +125,9 @@ const fn apple_binding(key: Key, held: Held) -> Option<Binding> {
 		Key::Backspace if held.meta => DeleteToLineStart,
 		Key::Backspace if held.alt => DeleteWordBackward,
 		Key::Backspace => DeleteBackward,
+		// ⌘⌦ is unbound in AppKit (`noop:`); the macOS host deletes to the
+		// line's end, as here.
+		Key::Delete if held.meta => DeleteToLineEnd,
 		Key::Delete if held.alt => DeleteWordForward,
 		Key::Delete => DeleteForward,
 		Key::Left if held.meta => MoveLineStart { extend },
@@ -173,6 +176,8 @@ const fn emacs_binding(key: Key) -> Option<EditCommand> {
 		'n' => MoveDown { extend },
 		'h' => DeleteBackward,
 		'd' => DeleteForward,
+		'k' => DeleteToLineEnd,
+		'y' => Yank,
 		_ => return None,
 	})
 }
@@ -188,6 +193,7 @@ const fn pc_binding(key: Key, held: Held) -> Option<Binding> {
 	let command = match key {
 		Key::Backspace if held.ctrl => DeleteWordBackward,
 		Key::Backspace => DeleteBackward,
+		Key::Delete if held.ctrl && extend => DeleteToLineEnd,
 		Key::Delete if held.ctrl => DeleteWordForward,
 		Key::Delete => DeleteForward,
 		Key::Left if held.ctrl => MoveWordLeft { extend },
@@ -383,6 +389,24 @@ mod tests {
 			binding(Key::Char('q'), CTRL, Keymap::Apple, TextInput::On),
 			Some(Binding::Text(None))
 		);
+		let text = |key| binding(key, CTRL, Keymap::Apple, TextInput::On);
+		assert_eq!(text(Key::Char('k')), Some(Binding::Text(Some(EditCommand::DeleteToLineEnd))));
+		assert_eq!(text(Key::Char('y')), Some(Binding::Text(Some(EditCommand::Yank))));
+	}
+
+	#[test]
+	fn delete_to_the_line_end_is_command_forward_delete_or_ctrl_shift_delete() {
+		let apple = Held { meta: true, ..PLAIN };
+		assert_eq!(
+			binding(Key::Delete, apple, Keymap::Apple, TextInput::On),
+			Some(Binding::Text(Some(EditCommand::DeleteToLineEnd)))
+		);
+		let pc = |held| binding(Key::Delete, held, Keymap::Pc, TextInput::On);
+		assert_eq!(
+			pc(Held { shift: true, ..CTRL }),
+			Some(Binding::Text(Some(EditCommand::DeleteToLineEnd)))
+		);
+		assert_eq!(pc(CTRL), Some(Binding::Text(Some(EditCommand::DeleteWordForward))));
 	}
 
 	#[test]

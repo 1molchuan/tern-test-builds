@@ -308,6 +308,31 @@ fn select_ranges(app: &mut App, ranges: &[(usize, usize)]) {
 }
 
 #[test]
+fn a_lone_caret_boxes_the_pair_beside_or_around_it_and_several_carets_none() {
+	// `{` at byte 7, `(` 12, `)` 14, `}` 17.
+	let (mut app, _) = app("fn f() {\n  x(1);\n}\n", Layout::Block, 320.0, 200.0);
+	let boxes = |app: &mut App, ranges: &[(usize, usize)], now: f64| {
+		select_ranges(app, ranges);
+		frame(app, now);
+		app.view
+			.as_ref()
+			.expect("mounted")
+			.frame
+			.borrow()
+			.brackets
+			.to_vec()
+	};
+	frame(&mut app, 0.0);
+	// Inside the body, beside no bracket: the braces around it.
+	assert_eq!(boxes(&mut app, &[(11, 11)], 16.0), [(0, 7, 1), (2, 0, 1)]);
+	// Beside `(`: its pair wins over the braces.
+	assert_eq!(boxes(&mut app, &[(13, 13)], 32.0), [(1, 3, 1), (1, 5, 1)]);
+	// A selection, or more than one caret: nothing.
+	assert!(boxes(&mut app, &[(11, 12)], 48.0).is_empty());
+	assert!(boxes(&mut app, &[(11, 11), (13, 13)], 64.0).is_empty());
+}
+
+#[test]
 fn a_focused_selection_becomes_the_primary_selection_once_it_settles() {
 	let (mut app, _) = app("alpha beta\ngamma\n", Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);
@@ -565,8 +590,8 @@ mod pointer {
 		}
 		click(&mut app, (0, 2), 3, Modifiers::default());
 		let view = app.view.as_ref().expect("mounted");
-		assert_eq!(view.map.folds(), [(0, 2), (4, 5)], "no fold opened");
-		assert_eq!(primary(&app), (0, app.doc.text.line_to_byte(3)), "through the hidden lines");
+		assert_eq!(view.map.folds(), [(0, 3), (4, 6)], "no fold opened");
+		assert_eq!(primary(&app), (0, app.doc.text.line_to_byte(4)), "through the hidden lines");
 	}
 
 	#[test]
@@ -575,6 +600,8 @@ mod pointer {
 		let none = Modifiers::default();
 		select(&mut app, 0, 5);
 		down(&mut app, (0, 1), PointerButton::Primary, 1, none);
+		// Resting past the hold delay arms the drag.
+		frame(&mut app, 16.0 + super::super::HOLD_MS);
 		drag(&mut app, (0, 3));
 		assert_eq!(primary(&app), (0, 5), "the selection stays while dragged");
 		drag(&mut app, (0, 16));
@@ -596,6 +623,36 @@ mod pointer {
 		down(&mut app, (0, 13), PointerButton::Primary, 1, none);
 		up(&mut app, (0, 13), PointerButton::Primary, none);
 		assert_eq!(primary(&app), (13, 13));
+	}
+
+	#[test]
+	fn a_quick_drag_in_the_selection_selects_from_the_press() {
+		let mut app = mounted("alpha beta gamma\n");
+		let none = Modifiers::default();
+		select(&mut app, 0, 10);
+		down(&mut app, (0, 2), PointerButton::Primary, 1, none);
+		frame(&mut app, 16.0 + super::super::HOLD_MS - 50.0);
+		drag(&mut app, (0, 14));
+		assert_eq!(primary(&app), (2, 14), "a new selection from the press");
+		assert!(
+			app.view
+				.as_ref()
+				.expect("mounted")
+				.frame
+				.borrow()
+				.drop
+				.is_none(),
+			"no drop caret"
+		);
+		up(&mut app, (0, 14), PointerButton::Primary, none);
+		assert_eq!(text(&app), "alpha beta gamma\n", "nothing moved");
+		assert_eq!(primary(&app), (2, 14));
+		// Held, but released without motion: a caret at the press.
+		select(&mut app, 0, 10);
+		down(&mut app, (0, 4), PointerButton::Primary, 1, none);
+		frame(&mut app, 1000.0);
+		up(&mut app, (0, 4), PointerButton::Primary, none);
+		assert_eq!(primary(&app), (4, 4));
 	}
 
 	#[test]
@@ -636,14 +693,14 @@ mod folding {
 		let lines = doc.text.len_lines() as u64;
 		view.set_caret(ui, doc, doc.text.line_to_byte(2) + 4);
 		view.fold_chord(ui, doc, Chord::Fold);
-		assert_eq!(view.map.folds(), [(0, 2)], "the innermost range around the caret");
+		assert_eq!(view.map.folds(), [(0, 3)], "the innermost range around the caret");
 		assert_eq!(view.sels.primary().head, doc.text.line_range(0).end, "at the header's end");
-		assert_eq!(view.map.rows(), lines - 2);
-		view.fold_chord(ui, doc, Chord::FoldAll);
-		assert_eq!(view.map.folds(), [(0, 2), (4, 5)]);
 		assert_eq!(view.map.rows(), lines - 3);
+		view.fold_chord(ui, doc, Chord::FoldAll);
+		assert_eq!(view.map.folds(), [(0, 3), (4, 6)]);
+		assert_eq!(view.map.rows(), lines - 5);
 		view.fold_chord(ui, doc, Chord::ToggleFold);
-		assert_eq!(view.map.folds(), [(4, 5)], "the caret's fold opened");
+		assert_eq!(view.map.folds(), [(4, 6)], "the caret's fold opened");
 		view.fold_chord(ui, doc, Chord::UnfoldAll);
 		assert!(view.map.folds().is_empty());
 		assert_eq!(view.map.rows(), lines);
@@ -660,13 +717,189 @@ mod folding {
 		view.fold_chord(ui, doc, Chord::FoldAll);
 		view.set_caret(ui, doc, 0);
 		view.insert_text(ui, doc, "// x\n");
-		assert_eq!(view.map.folds(), [(1, 3), (5, 6)], "both moved down a line");
+		assert_eq!(view.map.folds(), [(1, 4), (5, 7)], "both moved down a line");
 		// Go to line 3 (inside the first fold): it opens, the other stays.
 		view.goto(ui, doc, 3, None);
-		assert_eq!(view.map.folds(), [(5, 6)]);
+		assert_eq!(view.map.folds(), [(5, 7)]);
 		assert_eq!(doc.text.byte_to_line(view.sels.primary().head), 2);
 		// A caret placed inside the other (find, git changes) opens it.
 		view.set_caret(ui, doc, doc.text.line_to_byte(6) + 2);
 		assert!(view.map.folds().is_empty());
+	}
+
+	#[test]
+	fn a_folded_bracket_shows_its_closer_after_the_chip_and_both_unfold() {
+		let (mut app, _) = app(SRC, Layout::Block, 320.0, 200.0);
+		frame(&mut app, 0.0);
+		frame(&mut app, 16.0);
+		let App { ui, view: Some(view), doc } = &mut app else {
+			panic!("mounted")
+		};
+		view.set_caret(ui, doc, doc.text.line_to_byte(1) + 4);
+		view.fold_chord(ui, doc, Chord::Fold);
+		assert_eq!(view.map.folds(), [(0, 3)], "through the closer's line");
+		frame(&mut app, 32.0);
+		let App { view: Some(view), doc, .. } = &mut app else {
+			panic!("mounted")
+		};
+		{
+			let frame = view.frame.borrow();
+			let rows = frame.rows.iter().filter(|r| r.line != usize::MAX);
+			let shown: Vec<_> = rows.map(|r| (r.line, r.chip, r.closer.as_str())).collect();
+			assert_eq!(shown[..2], [(0, Some(8), "}"), (4, None, "")], "`fn a() {{⋯}}`");
+		}
+		// `fn a() {` ends at column 8: the chip, then the closer at 11.
+		let row = view.map.row_of(0);
+		assert_eq!(view.chip_at(doc, row, 9.5), Some(0), "on the chip");
+		assert_eq!(view.chip_at(doc, row, 11.5), Some(0), "on the closer");
+		assert_eq!(view.chip_at(doc, row, 12.5), None, "past it");
+		assert_eq!(view.chip_at(doc, view.map.row_of(4), 9.5), None, "an unfolded line");
+	}
+}
+
+/// The selection's other occurrences on a mounted block view: tinted rows
+/// at once, scrollbar ticks once the selection rests, nothing under find.
+mod occurrences {
+	use super::*;
+
+	const SRC: &str = "let tags = 1;\nfn tags() {}\nlet tagsx = tags;\n";
+
+	/// (line, start column, end column) of every tinted occurrence shown.
+	fn tinted(app: &App) -> Vec<(usize, u32, u32)> {
+		let frame = app.view.as_ref().expect("mounted").frame.borrow();
+		let rows = frame.rows.iter().filter(|r| r.line != usize::MAX);
+		rows
+			.flat_map(|r| r.occur.iter().map(|&(a, b)| (r.line, a, b)))
+			.collect()
+	}
+
+	/// Runs frames until the selection's occurrences are counted; false when
+	/// that takes over 30 s.
+	fn counted(app: &mut App, now: &mut f64) -> bool {
+		let start = Instant::now();
+		while start.elapsed() < Duration::from_secs(30) {
+			*now += 16.0;
+			frame(app, *now);
+			if app
+				.view
+				.as_ref()
+				.expect("mounted")
+				.occur
+				.tick_starts(64)
+				.next()
+				.is_some()
+			{
+				return true;
+			}
+			std::thread::sleep(Duration::from_millis(1));
+		}
+		false
+	}
+
+	#[test]
+	fn a_word_tints_whole_words_and_part_of_one_tints_substrings() {
+		let (mut app, _) = app(SRC, Layout::Block, 320.0, 200.0);
+		frame(&mut app, 0.0);
+		select_ranges(&mut app, &[(4, 8)]);
+		frame(&mut app, 16.0);
+		assert_eq!(tinted(&app), [(1, 3, 7), (2, 12, 16)], "not itself, not `tagsx`");
+		select_ranges(&mut app, &[(5, 7)]);
+		frame(&mut app, 32.0);
+		assert_eq!(tinted(&app), [(1, 4, 6), (2, 5, 7), (2, 13, 15)]);
+		select_ranges(&mut app, &[(4, 8), (18, 22)]);
+		frame(&mut app, 48.0);
+		assert!(tinted(&app).is_empty(), "several selections");
+	}
+
+	#[test]
+	fn a_resting_selection_ticks_the_scrollbar_and_typing_starts_over() {
+		let (mut app, _) = app(SRC, Layout::Block, 320.0, 200.0);
+		let mut now = 0.0;
+		frame(&mut app, now);
+		select_ranges(&mut app, &[(4, 8)]);
+		frame(&mut app, 16.0);
+		let view = app.view.as_ref().expect("mounted");
+		assert_eq!(view.occur.tick_starts(64).count(), 0, "nothing counted before the pause");
+		now = 16.0;
+		assert!(counted(&mut app, &mut now), "the count lands");
+		let starts: Vec<_> = app
+			.view
+			.as_ref()
+			.expect("mounted")
+			.occur
+			.tick_starts(64)
+			.collect();
+		assert_eq!(starts, [4, 17, 39], "every whole-word occurrence, its own included");
+		let App { ui, view: Some(view), doc } = &mut app else {
+			panic!("mounted")
+		};
+		view.insert_text(ui, doc, "x");
+		now += 16.0;
+		frame(&mut app, now);
+		let view = app.view.as_ref().expect("mounted");
+		assert!(tinted(&app).is_empty() && view.occur.tick_starts(64).next().is_none(), "a caret");
+		// `let x = 1;` now: the third line starts three bytes earlier.
+		select_ranges(&mut app, &[(0, 3)]);
+		now += 16.0;
+		frame(&mut app, now);
+		assert_eq!(tinted(&app), [(2, 0, 3)], "`let` in the edited text");
+		assert!(counted(&mut app, &mut now), "counted again");
+		let starts: Vec<_> = app
+			.view
+			.as_ref()
+			.expect("mounted")
+			.occur
+			.tick_starts(64)
+			.collect();
+		assert_eq!(starts, [0, 24]);
+	}
+
+	#[test]
+	fn find_marks_take_over_from_the_occurrences() {
+		let (mut app, _) = app(SRC, Layout::Block, 320.0, 200.0);
+		let mut now = 0.0;
+		frame(&mut app, now);
+		select_ranges(&mut app, &[(4, 8)]);
+		frame(&mut app, 16.0);
+		now = 16.0;
+		assert!(counted(&mut app, &mut now));
+		let App { ui, view: Some(view), doc } = &mut app else {
+			panic!("mounted")
+		};
+		view.search(ui, doc, "tags", true, false);
+		now += 16.0;
+		frame(&mut app, now);
+		let view = app.view.as_ref().expect("mounted");
+		assert!(tinted(&app).is_empty(), "find marks the matches instead");
+		assert!(view.occur.tick_starts(64).next().is_none(), "and ticks them");
+	}
+}
+
+mod kill_buffer {
+	use super::*;
+	use crate::keys::Chord;
+
+	/// The document's text.
+	fn text(app: &App) -> String {
+		app.doc.text.text(0..app.doc.text.len()).into_owned()
+	}
+
+	#[test]
+	fn kills_in_a_row_add_up_and_a_caret_move_starts_over() {
+		let (mut app, _) = app("one\ntwo\nthree\n", Layout::Block, 320.0, 200.0);
+		frame(&mut app, 0.0);
+		for _ in 0..3 {
+			super::super::run_chord(&mut app, 1, 0, Chord::KillLine);
+		}
+		assert_eq!(text(&app), "\nthree\n");
+		super::super::run_chord(&mut app, 1, 0, Chord::Yank);
+		assert_eq!(text(&app), "one\ntwo\nthree\n", "one piece: what all three took");
+		// The caret moved: the next kill replaces the buffer.
+		super::super::command(&mut app, 1, 0, EditCommand::MoveDown { extend: false });
+		super::super::run_chord(&mut app, 1, 0, Chord::KillLine);
+		assert_eq!(text(&app), "one\ntwo\nthr\n");
+		super::super::command(&mut app, 1, 0, EditCommand::Yank);
+		super::super::command(&mut app, 1, 0, EditCommand::Yank);
+		assert_eq!(text(&app), "one\ntwo\nthreeee\n");
 	}
 }

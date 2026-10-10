@@ -1,4 +1,4 @@
-# Usage sheet: head (checked ago, Overview/Details tabs, Refresh r), a grid of 3 provider frames (Anthropic 2 accounts with window meters in accent/warning/error tones, % left, reset times and a '2 resets banked' badge; OpenAI Codex; GitHub Copilot 'No limits'), 'Untouched: Kimi Code, Zai', then a year of activity as a 53×7 heatmap with month labels and an M/W/F row gutter.
+# Usage sheet: head (checked ago, Overview/Details tabs, Refresh r), a grid of 3 provider frames (GitHub Copilot with a 'No data' window and an exhausted one in the error tone; Anthropic 4 accounts with a '1 reset banked' badge and accent/warning meters; OpenAI Codex 5 accounts), each window its full label and reset time over its meter and % left, footnotes for Untouched, No usage data and No quotas reported providers, then a year of activity as a 53×7 heatmap with month labels and an M/W/F row gutter.
 ready
 surface-play "goldens/fixtures/omp-panel-usage.jsonl" until 2
 freeze-anims

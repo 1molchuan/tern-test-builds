@@ -32,15 +32,21 @@
 //! **Folds.** A fold hides the lines under a shown header line (see
 //! `fold.rs` for which lines fold): folds are (header, last hidden line)
 //! pairs by header, nested ones kept, and their hidden lines merge into
-//! runs, each with the rows it hides (its lines' wrap rows and the phantom
-//! rows above them) under a Fenwick tree. A text without folds pays one
-//! emptiness check per query; with them, a row ↔ line query adds a binary
-//! search over the runs. A hidden line has no rows: [`DisplayMap::row_of`]
-//! and [`DisplayMap::point`] put it at its header's last row (its end),
-//! [`DisplayMap::slot`] never returns it. Folds follow edits by line
-//! ([`DisplayMap::splice`]): an edit above shifts them, one within the
-//! hidden lines resizes them, one of the header line alone keeps them on
-//! what is left of it, and one crossing a fold's edge drops it.
+//! runs. One Fenwick tree over the runs sums, per run, the lines from the
+//! previous run's first line to its own, the rows it hides (its lines'
+//! wrap rows and the phantom rows above them) and the folds hanging in
+//! it, which are kept relative to its first line: finding a line's run is
+//! one walk down the tree, and the runs below an edit move with one
+//! update, however many there are. A text without folds pays one
+//! emptiness check per query. A hidden line has no rows:
+//! [`DisplayMap::row_of`] and [`DisplayMap::point`] put it at its header's
+//! last row (its end), [`DisplayMap::slot`] never returns it. Folds follow
+//! edits by line ([`DisplayMap::splice`]): an edit above shifts them, one
+//! within the hidden lines resizes them, one of the header line alone
+//! keeps them on what is left of it, and one crossing a fold's edge drops
+//! it. An edit's runs and folds change in place while none comes or goes;
+//! from the first splice of an edit that adds or drops one, the index is
+//! rebuilt once for all of the edit's splices ([`DisplayMap::splice_all`]).
 
 use std::ops::Range;
 
@@ -50,7 +56,7 @@ use super::{
 	cells::{self, ColumnIndex},
 	wrap::{self, RowStart, WrapMap, WrapMode},
 };
-use crate::limits;
+use crate::{document::Splice, limits};
 
 /// Long lines whose column index or wrap rows are kept (at least).
 const KEEP: usize = 16;
@@ -169,150 +175,359 @@ impl Phantoms {
 	}
 }
 
+/// What fold runs add up to (a node of the [`Folds`] tree).
+#[derive(Clone, Copy, Debug, Default)]
+struct Sum {
+	/// Lines from line 0 to the last run's first line (the runs' gaps).
+	lines: usize,
+	/// Rows hidden.
+	rows:  u64,
+	/// Folds hanging in the runs.
+	folds: usize,
+}
+
+impl Sum {
+	/// `self + other`, wrapping (the tree adds a change as a difference).
+	const fn plus(self, other: Self) -> Self {
+		Self {
+			lines: self.lines.wrapping_add(other.lines),
+			rows:  self.rows.wrapping_add(other.rows),
+			folds: self.folds.wrapping_add(other.folds),
+		}
+	}
+
+	/// `self − other`, wrapping.
+	const fn minus(self, other: Self) -> Self {
+		Self {
+			lines: self.lines.wrapping_sub(other.lines),
+			rows:  self.rows.wrapping_sub(other.rows),
+			folds: self.folds.wrapping_sub(other.folds),
+		}
+	}
+}
+
+/// One run of hidden lines in the [`Folds`] index.
+#[derive(Clone, Copy, Debug)]
+struct Run {
+	/// Its part of the sums: the lines from the previous run's first line
+	/// (line 0 for the first run) to its own, the rows it hides (its text
+	/// rows and the phantom rows above them), the folds hanging in it.
+	sum:  Sum,
+	/// Hidden lines past its first (it hides `first..=first + span`).
+	span: usize,
+}
+
+impl Run {
+	/// The run `span` lays out, after a run starting at line `prev` (0:
+	/// none).
+	const fn of(span: Span, prev: usize) -> Self {
+		Self {
+			sum:  Sum { lines: span.first - prev, rows: span.rows, folds: span.folds },
+			span: span.last - span.first,
+		}
+	}
+}
+
+/// A run in lines: what [`merge`] makes of folds before it is placed.
+#[derive(Clone, Copy, Debug)]
+struct Span {
+	/// First hidden line.
+	first: usize,
+	/// Last hidden line.
+	last:  usize,
+	/// Rows hidden.
+	rows:  u64,
+	/// Folds hanging in it.
+	folds: usize,
+}
+
+/// Fold `(header, last)` as kept, relative to its run's first line `first`.
+const fn relative(first: usize, (header, last): (usize, usize)) -> (usize, usize) {
+	(header + 1 - first, last - first)
+}
+
+/// A fold kept relative to its run's first line `first`, in lines.
+const fn absolute(first: usize, (header, last): (usize, usize)) -> (usize, usize) {
+	(first + header - 1, first + last)
+}
+
+/// Merges the hidden lines of folds `list` (by header) into the runs `out`
+/// gets (a fold whose header is hidden joins the run hiding it), their
+/// rows not counted.
+fn merge(list: &[(usize, usize)], out: &mut Vec<Span>) {
+	for &(header, last) in list {
+		match out.last_mut() {
+			Some(run) if header <= run.last => {
+				run.last = run.last.max(last);
+				run.folds += 1;
+			},
+			_ => out.push(Span { first: header + 1, last, rows: 0, folds: 1 }),
+		}
+	}
+}
+
+/// Fold `(header, last)` after splice `s` (see the module docs): where it
+/// went and whether `s` replaced its header line (the fold then hangs
+/// under the last line of what replaced it); `None` when `s` dropped it.
+const fn fold_after((header, last): (usize, usize), s: Splice) -> Option<((usize, usize), bool)> {
+	let Splice { at, removed, inserted } = s;
+	let end = at + removed;
+	if end <= header {
+		// Above the header.
+		Some(((header + inserted - removed, last + inserted - removed), false))
+	} else if at > last {
+		// Below the fold.
+		Some(((header, last), false))
+	} else if end == header + 1 {
+		// The header line (and lines above it).
+		if inserted == 0 {
+			return None;
+		}
+		Some(((at + inserted - 1, last + inserted - removed), true))
+	} else if at > header && end <= last + 1 {
+		// Within the hidden lines.
+		if last + inserted < removed + header + 1 {
+			return None;
+		}
+		Some(((header, last + inserted - removed), false))
+	} else {
+		None
+	}
+}
+
 /// Folded lines (see the module docs).
 #[derive(Debug, Default)]
 struct Folds {
-	/// Folds as (header line, last hidden line), by header then last line;
-	/// nested folds stay listed.
-	list:  Vec<(usize, usize)>,
-	/// Hidden line runs `(first, last)`: the folds' hidden lines merged, by
-	/// line. The line above each is shown (the header).
-	runs:  Vec<(usize, usize)>,
-	/// Rows each run hides (its text rows and the phantom rows above them).
-	rows:  Vec<u64>,
-	/// Fenwick tree over `rows` (1-based).
-	tree:  Vec<u64>,
-	/// Sum of `rows`.
-	total: u64,
+	/// Hidden line runs, by line: the folds' hidden lines merged. The line
+	/// above each is shown (the header).
+	runs:    Vec<Run>,
+	/// Fenwick tree over the runs' sums (1-based).
+	tree:    Vec<Sum>,
+	/// Rows all runs hide.
+	total:   u64,
+	/// The folds run by run, by header then last line, each relative to its
+	/// run's first line ([`relative`]); nested folds stay listed.
+	list:    Vec<(usize, usize)>,
 	/// Headers an edit of their own line moved since the last
 	/// [`DisplayMap::drop_blank_folds`].
-	moved: Vec<usize>,
+	moved:   Vec<usize>,
+	/// The folds a splice touches (kept for the next).
+	touched: Vec<(usize, usize)>,
+	/// The runs they merge into (kept for the next).
+	spans:   Vec<Span>,
 }
 
 impl Folds {
-	/// The index of the run holding `line`.
-	fn run_of(&self, line: usize) -> Option<usize> {
-		let i = self.runs.partition_point(|&(_, last)| last < line);
-		self
-			.runs
-			.get(i)
-			.filter(|&&(first, _)| first <= line)
-			.map(|_| i)
+	/// The most runs `0..n` that `keep(i, through)` holds for, each run `i`
+	/// with the runs `0..=i` summed (`keep` holds for the runs up to some
+	/// point and not after), and their sum: one walk down the tree.
+	fn find(&self, mut keep: impl FnMut(usize, Sum) -> bool) -> (usize, Sum) {
+		let n = self.runs.len();
+		let (mut pos, mut acc) = (0, Sum::default());
+		if n == 0 {
+			return (pos, acc);
+		}
+		let mut step = 1 << n.ilog2();
+		while step > 0 {
+			let next = pos + step;
+			if next <= n {
+				let through = acc.plus(self.tree[next]);
+				if keep(next - 1, through) {
+					pos = next;
+					acc = through;
+				}
+			}
+			step >>= 1;
+		}
+		(pos, acc)
 	}
 
-	/// Rows hidden by the first `n` runs.
-	fn prefix(&self, n: usize) -> u64 {
-		let mut i = n;
-		let mut sum = 0;
-		while i > 0 {
-			sum += self.tree[i];
-			i &= i - 1;
-		}
-		sum
+	/// The runs starting at or above `line`, summed (`lines`: the last
+	/// one's first line).
+	fn upto(&self, line: usize) -> (usize, Sum) {
+		self.find(|_, through| through.lines <= line)
+	}
+
+	/// The run hiding `line`: its index, first and last line.
+	fn hiding(&self, line: usize) -> Option<(usize, usize, usize)> {
+		let (n, sum) = self.upto(line);
+		let i = n.checked_sub(1)?;
+		let last = sum.lines + self.runs[i].span;
+		(line <= last).then_some((i, sum.lines, last))
 	}
 
 	/// Rows hidden by the runs ending above `line`.
 	fn before(&self, line: usize) -> u64 {
-		if self.runs.is_empty() {
-			return 0;
+		let (n, sum) = self.upto(line);
+		match n.checked_sub(1) {
+			Some(i) if line <= sum.lines + self.runs[i].span => sum.rows - self.runs[i].sum.rows,
+			_ => sum.rows,
 		}
-		self.prefix(self.runs.partition_point(|&(_, last)| last < line))
 	}
 
-	/// Run `i` hides `delta` more rows.
-	fn add(&mut self, i: usize, delta: i64) {
-		self.rows[i] = self.rows[i].wrapping_add_signed(delta);
-		self.total = self.total.wrapping_add_signed(delta);
+	/// Run `i` becomes `run`.
+	fn set(&mut self, i: usize, run: Run) {
+		let delta = run.sum.minus(self.runs[i].sum);
+		self.runs[i] = run;
+		self.total = self.total.wrapping_add(delta.rows);
 		let mut k = i + 1;
 		while k < self.tree.len() {
-			self.tree[k] = self.tree[k].wrapping_add_signed(delta);
+			self.tree[k] = self.tree[k].plus(delta);
 			k += k.isolate_lowest_one();
 		}
 	}
 
-	/// Builds the tree and the total over `rows`.
+	/// Run `i` starts `lines` lines below the run before it.
+	fn regap(&mut self, i: usize, lines: usize) {
+		let mut run = self.runs[i];
+		run.sum.lines = lines;
+		self.set(i, run);
+	}
+
+	/// Builds the tree and the total over the runs.
 	fn build(&mut self) {
 		self.tree.clear();
-		self.tree.push(0);
-		self.tree.extend_from_slice(&self.rows);
+		self.tree.push(Sum::default());
+		self.tree.extend(self.runs.iter().map(|run| run.sum));
 		for i in 1..self.tree.len() {
 			let j = i + i.isolate_lowest_one();
 			if j < self.tree.len() {
-				self.tree[j] += self.tree[i];
+				self.tree[j] = self.tree[j].plus(self.tree[i]);
 			}
 		}
-		self.total = self.rows.iter().sum();
+		self.total = self.runs.iter().map(|run| run.sum.rows).sum();
 	}
 
-	/// The runs and their rows, for [`DisplayMap::refold`] to keep.
-	fn kept(&self) -> Vec<((usize, usize), u64)> {
+	/// Makes the runs and folds `w` placed the index.
+	fn install(&mut self, w: Rebuild) {
+		self.runs = w.runs;
+		self.list = w.list;
+		self.build();
+	}
+
+	/// The folds: (header line, last hidden line), by header.
+	fn listed(&self) -> Vec<(usize, usize)> {
+		let mut out = Vec::with_capacity(self.list.len());
+		let (mut first, mut k) = (0, 0);
+		for run in &self.runs {
+			first += run.sum.lines;
+			let n = run.sum.folds;
+			out.extend(
+				self.list[k..k + n]
+					.iter()
+					.map(|&fold| absolute(first, fold)),
+			);
+			k += n;
+		}
+		out
+	}
+
+	/// The runs in lines, by line.
+	fn spans(&self) -> Vec<Span> {
+		let mut first = 0;
 		self
 			.runs
 			.iter()
-			.copied()
-			.zip(self.rows.iter().copied())
+			.map(|run| {
+				first += run.sum.lines;
+				Span { first, last: first + run.span, rows: run.sum.rows, folds: run.sum.folds }
+			})
 			.collect()
 	}
 
-	/// The hidden lines of `list` merged into runs (a fold whose header is
-	/// hidden joins the run hiding it).
-	fn merge(list: &[(usize, usize)]) -> Vec<(usize, usize)> {
-		let mut runs: Vec<(usize, usize)> = Vec::new();
-		for &(header, last) in list {
-			match runs.last_mut() {
-				Some(run) if header <= run.1 => run.1 = run.1.max(last),
-				_ => runs.push((header + 1, last)),
-			}
-		}
-		runs
-	}
-
-	/// Lines `at..at + removed` became `inserted` lines: the folds follow
-	/// (see the module docs).
-	fn splice(&mut self, at: usize, removed: usize, inserted: usize) {
-		let end = at + removed;
-		let shift = |line: usize| line + inserted - removed;
+	/// Moved headers follow splice `s`: the ones below shift, the ones it
+	/// replaced go.
+	fn shift_moved(&mut self, s: Splice) {
+		let end = s.at + s.removed;
 		self.moved.retain_mut(|m| {
 			if end <= *m {
-				*m = shift(*m);
+				*m = *m + s.inserted - s.removed;
 				return true;
 			}
-			*m < at
+			*m < s.at
 		});
-		let mut moved = Vec::new();
-		self.list.retain_mut(|(header, last)| {
-			if end <= *header {
-				// Above the header.
-				*header = shift(*header);
-				*last = shift(*last);
-				true
-			} else if at > *last {
-				// Below the fold.
-				true
-			} else if end == *header + 1 {
-				// The header line (and lines above it): the fold stays under
-				// the last line of what replaced it.
-				if inserted == 0 {
-					return false;
-				}
-				*header = at + inserted - 1;
-				*last = shift(*last);
-				moved.push(*header);
-				true
-			} else if at > *header && end <= *last + 1 {
-				// Within the hidden lines.
-				if *last + inserted < removed + *header + 1 {
-					return false;
-				}
-				*last = shift(*last);
-				true
-			} else {
-				false
-			}
-		});
-		self.moved.extend(moved);
-		self.list.sort_unstable();
-		self.list.dedup();
+	}
+}
+
+/// Fold runs placed anew in line order: from scratch, or through the rest
+/// of an edit's splices once one adds or drops a run or a fold
+/// ([`DisplayMap::splice_all`]) — the runs placed so far, then the old
+/// runs still to come, moved by `shift`.
+#[derive(Debug, Default)]
+struct Rebuild {
+	/// Runs placed.
+	runs:  Vec<Run>,
+	/// Their folds (as [`Folds::list`]).
+	list:  Vec<(usize, usize)>,
+	/// The last placed run's first line (0: none yet).
+	first: usize,
+	/// The next old run.
+	next:  usize,
+	/// The old runs before it summed (in the old lines).
+	done:  Sum,
+	/// Lines the splices so far moved the old runs still to come by.
+	shift: isize,
+}
+
+impl Rebuild {
+	/// The first line old run `run` (the next) starts at now.
+	const fn first_of(&self, run: &Run) -> usize {
+		(self.done.lines + run.sum.lines).wrapping_add_signed(self.shift)
+	}
+
+	/// Steps past the next old run: the first line it starts at now, the
+	/// run and its folds (as kept).
+	fn advance<'a>(&mut self, old: &'a Folds) -> (usize, Run, &'a [(usize, usize)]) {
+		let run = old.runs[self.next];
+		let first = self.first_of(&run);
+		let k = self.done.folds;
+		self.done = self.done.plus(run.sum);
+		self.next += 1;
+		(first, run, &old.list[k..k + run.sum.folds])
+	}
+
+	/// Places the next old run as it is.
+	fn copy(&mut self, old: &Folds) {
+		let (first, run, folds) = self.advance(old);
+		self.list.extend_from_slice(folds);
+		self
+			.runs
+			.push(Run { sum: Sum { lines: first - self.first, ..run.sum }, span: run.span });
+		self.first = first;
+	}
+
+	/// Passes the next old run, its folds (in lines) into `out`.
+	fn take(&mut self, old: &Folds, out: &mut Vec<(usize, usize)>) {
+		let (first, _, folds) = self.advance(old);
+		out.extend(folds.iter().map(|&fold| absolute(first, fold)));
+	}
+
+	/// Takes the last placed run back, its folds (in lines) into `out`.
+	fn pop(&mut self, out: &mut Vec<(usize, usize)>) {
+		let Some(run) = self.runs.pop() else {
+			return;
+		};
+		let k = self.list.len() - run.sum.folds;
+		let first = self.first;
+		out.extend(self.list[k..].iter().map(|&fold| absolute(first, fold)));
+		self.list.truncate(k);
+		self.first -= run.sum.lines;
+	}
+
+	/// Places runs `spans` and their folds `folds` (in lines, by header).
+	fn push(&mut self, spans: &[Span], folds: &[(usize, usize)]) {
+		let mut k = 0;
+		for &span in spans {
+			self.runs.push(Run::of(span, self.first));
+			let n = span.folds;
+			self.list.extend(
+				folds[k..k + n]
+					.iter()
+					.map(|&fold| relative(span.first, fold)),
+			);
+			self.first = span.first;
+			k += n;
+		}
 	}
 }
 
@@ -473,7 +688,7 @@ impl DisplayMap {
 			(Some(wrap), _) => wrap.invalidate(),
 			(None, _) => self.wrap = Some(WrapMap::new(self.lines.len())),
 		}
-		self.refold(&[]);
+		self.recount();
 		true
 	}
 
@@ -558,16 +773,10 @@ impl DisplayMap {
 		let row = row.min(self.rows().saturating_sub(1));
 		// The runs whose hidden rows would start at or before `row` (they
 		// start further down with each run: a shown header is between).
-		let (mut lo, mut hi) = (0, f.runs.len());
-		while lo < hi {
-			let mid = lo + (hi - lo) / 2;
-			if self.raw_top(f.runs[mid].0) - f.prefix(mid) <= row {
-				lo = mid + 1;
-			} else {
-				hi = mid;
-			}
-		}
-		row + f.prefix(lo)
+		let (_, hidden) = f.find(|i, through| {
+			self.raw_top(through.lines) - (through.rows - f.runs[i].sum.rows) <= row
+		});
+		row + hidden.rows
 	}
 
 	/// What visual row `row` shows (clamped).
@@ -637,7 +846,7 @@ impl DisplayMap {
 			return false;
 		}
 		self.phantoms = phantoms;
-		self.refold(&[]);
+		self.recount();
 		true
 	}
 
@@ -649,24 +858,49 @@ impl DisplayMap {
 			.map_or(1, |w| w.count(line.saturating_sub(self.lines.start)))
 	}
 
-	/// The folds: (header line, last hidden line), by header.
-	pub fn folds(&self) -> &[(usize, usize)] {
-		&self.folds.list
+	/// The folds: (header line, last hidden line), by header (collected:
+	/// O(folds)).
+	pub fn folds(&self) -> Vec<(usize, usize)> {
+		self.folds.listed()
+	}
+
+	/// Whether any line is folded.
+	pub const fn has_folds(&self) -> bool {
+		!self.folds.runs.is_empty()
 	}
 
 	/// Whether a fold hangs under document line `line`.
 	pub fn is_folded(&self, line: usize) -> bool {
-		!self.folds.list.is_empty()
-			&& self
-				.folds
-				.list
-				.binary_search_by(|&(header, _)| header.cmp(&line))
-				.is_ok()
+		let f = &self.folds;
+		// The run hiding the line below (a shown header's) or the line itself
+		// (a hidden header's).
+		let (n, sum) = f.upto(line.saturating_add(1));
+		let Some(i) = n.checked_sub(1) else {
+			return false;
+		};
+		let first = sum.lines;
+		if line > first + f.runs[i].span {
+			return false;
+		}
+		let folds = &f.list[sum.folds - f.runs[i].sum.folds..sum.folds];
+		let header = line + 1 - first;
+		let k = folds.partition_point(|&(h, _)| h < header);
+		folds.get(k).is_some_and(|&(h, _)| h == header)
 	}
 
 	/// The shown line whose folds hide document line `line`, when hidden.
 	pub fn header_of(&self, line: usize) -> Option<usize> {
-		self.folds.run_of(line).map(|i| self.folds.runs[i].0 - 1)
+		self.folds.hiding(line).map(|(_, first, _)| first - 1)
+	}
+
+	/// The last line the folds under shown line `header` hide, when it is a
+	/// folded header.
+	pub fn fold_end(&self, header: usize) -> Option<usize> {
+		self
+			.folds
+			.hiding(header.saturating_add(1))
+			.filter(|&(_, first, _)| first == header + 1)
+			.map(|(.., last)| last)
 	}
 
 	/// Folds `(header, last)` pairs: lines `header + 1..=last` hide (pairs
@@ -674,41 +908,40 @@ impl DisplayMap {
 	/// new.
 	pub fn fold(&mut self, folds: impl IntoIterator<Item = (usize, usize)>) -> bool {
 		let lines = self.lines.clone();
-		let n = self.folds.list.len();
-		self.folds.list.extend(
+		let mut list = self.folds.listed();
+		let n = list.len();
+		list.extend(
 			folds
 				.into_iter()
 				.filter(|&(header, last)| header < last && lines.contains(&header) && last < lines.end),
 		);
-		if self.folds.list.len() == n {
+		if list.len() == n {
 			return false;
 		}
-		self.folds.list.sort_unstable();
-		self.folds.list.dedup();
-		if self.folds.list.len() == n {
+		list.sort_unstable();
+		list.dedup();
+		if list.len() == n {
 			return false;
 		}
-		let keep = self.folds.kept();
-		self.refold(&keep);
+		let keep = self.folds.spans();
+		self.refold(&list, &keep);
 		true
 	}
 
 	/// Removes the folds `drop` picks (by header and last line); true when
 	/// any went.
 	pub fn unfold(&mut self, mut drop: impl FnMut(usize, usize) -> bool) -> bool {
-		let n = self.folds.list.len();
-		if n == 0 {
+		if self.folds.runs.is_empty() {
 			return false;
 		}
-		let keep = self.folds.kept();
-		self
-			.folds
-			.list
-			.retain(|&(header, last)| !drop(header, last));
-		if self.folds.list.len() == n {
+		let mut list = self.folds.listed();
+		let n = list.len();
+		list.retain(|&(header, last)| !drop(header, last));
+		if list.len() == n {
 			return false;
 		}
-		self.refold(&keep);
+		let keep = self.folds.spans();
+		self.refold(&list, &keep);
 		true
 	}
 
@@ -719,10 +952,9 @@ impl DisplayMap {
 		if self.folds.runs.is_empty() {
 			return at;
 		}
-		let Some(i) = self.folds.run_of(text.byte_to_line(at)) else {
+		let Some((_, first, last)) = self.folds.hiding(text.byte_to_line(at)) else {
 			return at;
 		};
-		let (first, last) = self.folds.runs[i];
 		if forward && last + 1 < self.lines.end {
 			text.line_to_byte(last + 1)
 		} else {
@@ -738,10 +970,9 @@ impl DisplayMap {
 		if self.folds.runs.is_empty() {
 			return at;
 		}
-		let Some(i) = self.folds.run_of(text.byte_to_line(at)) else {
+		let Some((.., last)) = self.folds.hiding(text.byte_to_line(at)) else {
 			return at;
 		};
-		let last = self.folds.runs[i].1;
 		if last + 1 < text.len_lines() {
 			text.line_to_byte(last + 1)
 		} else {
@@ -767,47 +998,215 @@ impl DisplayMap {
 		!gone.is_empty() && self.unfold(|header, _| gone.contains(&header))
 	}
 
-	/// Rebuilds the hidden runs from the folds, their rows counted anew
-	/// except for the runs in `keep` (`(first, last)` → rows, by run).
-	fn refold(&mut self, keep: &[((usize, usize), u64)]) {
-		let runs = Folds::merge(&self.folds.list);
-		let rows = runs
-			.iter()
-			.map(|&(a, b)| {
-				keep
-					.binary_search_by_key(&(a, b), |&(run, _)| run)
-					.map_or_else(|_| self.raw_top(b + 1) - self.raw_top(a), |k| keep[k].1)
-			})
-			.collect();
+	/// Rows lines `first..=last` take as if nothing were folded, the phantom
+	/// rows above them included.
+	fn hidden_rows(&self, first: usize, last: usize) -> u64 {
+		self.raw_top(last + 1) - self.raw_top(first)
+	}
+
+	/// Lays the runs of folds `list` (by header, none twice) out anew, their
+	/// rows counted except for the runs `keep` (by line) has.
+	fn refold(&mut self, list: &[(usize, usize)], keep: &[Span]) {
+		let mut spans = Vec::new();
+		merge(list, &mut spans);
+		let mut k = 0;
+		for span in &mut spans {
+			while keep.get(k).is_some_and(|old| old.first < span.first) {
+				k += 1;
+			}
+			span.rows = match keep.get(k) {
+				Some(old) if (old.first, old.last) == (span.first, span.last) => old.rows,
+				_ => self.hidden_rows(span.first, span.last),
+			};
+		}
+		let mut w = Rebuild::default();
+		w.push(&spans, list);
+		self.folds.install(w);
+	}
+
+	/// Counts every run's rows anew (its lines' rows changed).
+	fn recount(&mut self) {
+		let mut runs = std::mem::take(&mut self.folds.runs);
+		let mut first = 0;
+		for run in &mut runs {
+			first += run.sum.lines;
+			run.sum.rows = self.hidden_rows(first, first + run.span);
+		}
 		self.folds.runs = runs;
-		self.folds.rows = rows;
 		self.folds.build();
 	}
 
 	/// Document lines `at..at + removed` became `inserted` lines (an edit
 	/// already applied to `text`): counts, caches and folds follow.
 	pub fn splice(&mut self, at: usize, removed: usize, inserted: usize) {
-		if self.folds.list.is_empty() {
-			self.splice_rows(at, removed, inserted);
+		self.splice_all(&[Splice { at, removed, inserted }]);
+	}
+
+	/// [`Self::splice`] for each of an edit's splices in order (each in the
+	/// lines the ones before left). The fold runs below a splice move with
+	/// one tree update and the ones it touches change in place; from the
+	/// first splice that adds or drops a run or a fold, the index is rebuilt
+	/// once for all the rest.
+	pub fn splice_all(&mut self, splices: &[Splice]) {
+		if self.folds.runs.is_empty() {
+			for s in splices {
+				self.splice_rows(s.at, s.removed, s.inserted);
+			}
 			return;
 		}
-		// Runs clear of the edit keep their rows (shifted with their lines).
-		let end = at + removed;
-		let keep: Vec<((usize, usize), u64)> = self
-			.folds
-			.kept()
-			.into_iter()
-			.filter_map(|((a, b), rows)| {
-				if end < a {
-					Some(((a + inserted - removed, b + inserted - removed), rows))
-				} else {
-					(b < at).then_some(((a, b), rows))
+		let mut rebuild: Option<Rebuild> = None;
+		for &s in splices {
+			self.folds.shift_moved(s);
+			match &mut rebuild {
+				Some(w) => self.splice_rebuilding(w, s),
+				None => rebuild = self.splice_in_place(s),
+			}
+		}
+		if let Some(mut w) = rebuild {
+			// The old runs left, as they are.
+			let old = &self.folds;
+			if w.next < old.runs.len() {
+				w.copy(old);
+				w.runs.extend_from_slice(&old.runs[w.next..]);
+				w.list.extend_from_slice(&old.list[w.done.folds..]);
+			}
+			self.folds.install(w);
+		}
+	}
+
+	/// Splice `s` applied to the folds' index in place; when it adds or
+	/// drops a run or a fold, the rebuild it starts instead (see
+	/// [`Self::splice_all`]).
+	fn splice_in_place(&mut self, s: Splice) -> Option<Rebuild> {
+		let Splice { at, removed, inserted } = s;
+		let f = &self.folds;
+		// The runs it touches, `i..j`: from the one holding line `at` (or the
+		// next) through the last whose header line or lines it replaces.
+		let (p, above) = f.upto(at);
+		let (i, before) = match p.checked_sub(1) {
+			Some(h) if at <= above.lines + f.runs[h].span => (h, above.minus(f.runs[h].sum)),
+			_ => (p, above),
+		};
+		let (j, through) = f.upto(at + removed);
+		// Where the first run below starts, before the splice.
+		let below = f.runs.get(j).map(|run| through.lines + run.sum.lines);
+		if i == j {
+			// Clear of every fold: the runs below move with their lines.
+			self.splice_rows(at, removed, inserted);
+			if let Some(first) = below {
+				self
+					.folds
+					.regap(j, first + inserted - removed - before.lines);
+			}
+			return None;
+		}
+		let mut touched = std::mem::take(&mut self.folds.touched);
+		touched.clear();
+		let (mut first, mut k) = (before.lines, before.folds);
+		for run in &self.folds.runs[i..j] {
+			first += run.sum.lines;
+			let n = run.sum.folds;
+			touched.extend(
+				self.folds.list[k..k + n]
+					.iter()
+					.map(|&fold| absolute(first, fold)),
+			);
+			k += n;
+		}
+		let n = touched.len();
+		self.respan(&mut touched, s);
+		let spans = std::mem::take(&mut self.folds.spans);
+		let rebuild = if spans.len() == j - i && touched.len() == n {
+			// The same runs and folds: their entries change in place.
+			let (mut prev, mut k) = (before.lines, before.folds);
+			for (t, &span) in spans.iter().enumerate() {
+				self.folds.set(i + t, Run::of(span, prev));
+				let to = k + span.folds;
+				let new = &touched[k - before.folds..to - before.folds];
+				for (kept, &fold) in self.folds.list[k..to].iter_mut().zip(new) {
+					*kept = relative(span.first, fold);
 				}
-			})
-			.collect();
-		self.folds.splice(at, removed, inserted);
-		self.splice_rows(at, removed, inserted);
-		self.refold(&keep);
+				prev = span.first;
+				k = to;
+			}
+			if let Some(first) = below {
+				self.folds.regap(j, first + inserted - removed - prev);
+			}
+			None
+		} else {
+			let f = &self.folds;
+			let mut w = Rebuild {
+				runs:  f.runs[..i].to_vec(),
+				list:  f.list[..before.folds].to_vec(),
+				first: before.lines,
+				next:  j,
+				done:  through,
+				shift: inserted as isize - removed as isize,
+			};
+			w.push(&spans, &touched);
+			Some(w)
+		};
+		self.folds.spans = spans;
+		self.folds.touched = touched;
+		rebuild
+	}
+
+	/// Splice `s` applied while the folds' index is rebuilt (see
+	/// [`Self::splice_all`]): the old runs above it are placed as they are,
+	/// and the runs it touches (old ones, or ones the splices before placed)
+	/// are placed anew.
+	fn splice_rebuilding(&mut self, w: &mut Rebuild, s: Splice) {
+		let Splice { at, removed, inserted } = s;
+		let mut touched = std::mem::take(&mut self.folds.touched);
+		touched.clear();
+		let old = &self.folds;
+		while let Some(run) = old.runs.get(w.next) {
+			if w.first_of(run) + run.span >= at {
+				break;
+			}
+			w.copy(old);
+		}
+		while w.runs.last().is_some_and(|run| w.first + run.span >= at) {
+			w.pop(&mut touched);
+		}
+		while let Some(run) = old.runs.get(w.next) {
+			if w.first_of(run) > at + removed {
+				break;
+			}
+			w.take(old, &mut touched);
+		}
+		self.respan(&mut touched, s);
+		w.push(&self.folds.spans, &touched);
+		w.shift += inserted as isize - removed as isize;
+		self.folds.touched = touched;
+	}
+
+	/// The folds `touched` (in the lines before splice `s`) after it, by
+	/// header (the headers it moved noted), merged into runs in
+	/// `self.folds.spans` with the rows they hide once the rows follow `s`
+	/// too.
+	fn respan(&mut self, touched: &mut Vec<(usize, usize)>, s: Splice) {
+		let moved = &mut self.folds.moved;
+		touched.retain_mut(|fold| match fold_after(*fold, s) {
+			Some((after, by_header)) => {
+				if by_header {
+					moved.push(after.0);
+				}
+				*fold = after;
+				true
+			},
+			None => false,
+		});
+		touched.sort_unstable();
+		touched.dedup();
+		let mut spans = std::mem::take(&mut self.folds.spans);
+		spans.clear();
+		merge(touched, &mut spans);
+		self.splice_rows(s.at, s.removed, s.inserted);
+		for span in &mut spans {
+			span.rows = self.hidden_rows(span.first, span.last);
+		}
+		self.folds.spans = spans;
 	}
 
 	/// [`Self::splice`] for the row counts, caches and phantom rows.
@@ -903,9 +1302,11 @@ impl DisplayMap {
 			_ => 0,
 		};
 		if delta != 0
-			&& let Some(i) = self.folds.run_of(line)
+			&& let Some((i, ..)) = self.folds.hiding(line)
 		{
-			self.folds.add(i, delta);
+			let mut run = self.folds.runs[i];
+			run.sum.rows = run.sum.rows.wrapping_add_signed(delta);
+			self.folds.set(i, run);
 		}
 		delta
 	}
@@ -1322,6 +1723,114 @@ mod tests {
 		map.splice(0, 1, 2);
 		assert!(!map.drop_blank_folds(&text));
 		assert_eq!(map.folds(), [(1, 3)]);
+	}
+
+	/// The map's folds and rows against a model: `model` the folds (by
+	/// header), `counts` each line's rows.
+	fn check(map: &DisplayMap, model: &[(usize, usize)], counts: &[u32]) {
+		assert_eq!(map.folds(), model);
+		let n = counts.len();
+		let mut shown = vec![true; n];
+		for &(header, last) in model {
+			shown[header + 1..=last].fill(false);
+		}
+		let (mut row, mut header) = (0u64, 0);
+		for line in 0..n {
+			let folded = model.binary_search_by(|&(h, _)| h.cmp(&line)).is_ok();
+			assert_eq!(map.is_folded(line), folded, "is_folded {line}");
+			if shown[line] {
+				header = line;
+				assert_eq!(map.header_of(line), None, "header_of {line}");
+				assert_eq!(map.row_of(line), row, "row_of {line}");
+				let mut end = line;
+				while end + 1 < n && !shown[end + 1] {
+					end += 1;
+				}
+				assert_eq!(map.fold_end(line), (end > line).then_some(end), "fold_end {line}");
+				for sub in 0..counts[line] {
+					assert_eq!(map.slot(row + u64::from(sub)), Slot::Text(line, sub), "slot");
+				}
+				row += u64::from(counts[line]);
+			} else {
+				assert_eq!(map.header_of(line), Some(header), "header_of {line}");
+				let end = map.row_of(header) + u64::from(counts[header]) - 1;
+				assert_eq!(map.row_of(line), end, "row_of {line}");
+				assert_eq!(map.fold_end(line), None, "fold_end {line}");
+			}
+		}
+		assert_eq!(map.rows(), row);
+	}
+
+	#[test]
+	fn folds_follow_random_folds_counts_and_multi_splice_edits_like_a_plain_list() {
+		let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+		let mut next = move |n: usize| {
+			seed ^= seed << 13;
+			seed ^= seed >> 7;
+			seed ^= seed << 17;
+			(seed % n as u64) as usize
+		};
+		for _ in 0..20 {
+			let mut counts = vec![1u32; 50 + next(200)];
+			let mut map = DisplayMap::new(0..counts.len(), 4);
+			map.set_wrap(Some(8), WrapMode::Whitespace);
+			let mut model: Vec<(usize, usize)> = Vec::new();
+			for _ in 0..60 {
+				let lines = counts.len();
+				match next(8) {
+					0 | 1 if lines > 1 => {
+						let mut folds = Vec::new();
+						for _ in 0..=next(6) {
+							let header = next(lines - 1);
+							folds.push((header, header + 1 + next((lines - header - 1).min(12))));
+						}
+						let n = model.len();
+						model.extend(&folds);
+						model.sort_unstable();
+						model.dedup();
+						assert_eq!(map.fold(folds), model.len() > n);
+					},
+					2 if !model.is_empty() => {
+						let header = model[next(model.len())].0;
+						model.retain(|&(h, _)| h != header);
+						assert!(map.unfold(|h, _| h == header));
+					},
+					3 => {
+						let line = next(lines);
+						let rows = 1 + next(3) as u32;
+						map.set_count(line, rows);
+						counts[line] = rows;
+					},
+					_ => {
+						// One edit: up to six splices down the text, each from the
+						// last line of what the one before inserted on.
+						let mut splices = Vec::new();
+						let mut from = next(lines);
+						for _ in 0..=next(6) {
+							let lines = counts.len();
+							if from >= lines {
+								break;
+							}
+							let at = from + next((lines - from).min(20));
+							let removed = 1 + next((lines - at).min(4));
+							let inserted = next(5).max(usize::from(lines == removed));
+							let s = Splice { at, removed, inserted };
+							model = model
+								.iter()
+								.filter_map(|&fold| fold_after(fold, s).map(|(fold, _)| fold))
+								.collect();
+							model.sort_unstable();
+							model.dedup();
+							counts.splice(at..at + removed, std::iter::repeat_n(1, inserted));
+							splices.push(s);
+							from = at + inserted.saturating_sub(1);
+						}
+						map.splice_all(&splices);
+					},
+				}
+				check(&map, &model, &counts);
+			}
+		}
 	}
 
 	#[test]

@@ -10,6 +10,7 @@
 //! [`EditorHost::code`] and returns the borrow before calling back into the
 //! host (`edited`, `selection_changed`, `refused`, `open`, `menu`).
 
+use smallvec::SmallVec;
 use stencil_kit::{
 	scroll::{self, AUTO_MS, Pull, SETTLE_MS},
 	scrollbar,
@@ -406,7 +407,7 @@ impl CodeView {
 			DragMode::Box(row0, col0) => {
 				select::column(&doc.text, &mut self.map, (row0, col0), (row, col))
 			},
-			DragMode::Hold | DragMode::Move(_) => return,
+			DragMode::Hold(_) | DragMode::Move(_) => return,
 		};
 		self.set_selections(ui, doc, sels);
 	}
@@ -462,7 +463,7 @@ impl CodeView {
 			return;
 		};
 		match mode {
-			DragMode::Hold => {},
+			DragMode::Hold(_) => {},
 			DragMode::Move(was) => {
 				let to = self.drop_at(ui, doc, x, y);
 				if to != was
@@ -803,6 +804,7 @@ pub fn command<A: EditorHost>(app: &mut A, id: u64, slot: u32, cmd: EditCommand)
 		EditCommand::DeleteWordBackward => delete(app, id, slot, false, Reach::Word),
 		EditCommand::DeleteWordForward => delete(app, id, slot, true, Reach::Word),
 		EditCommand::DeleteToLineStart => delete(app, id, slot, false, Reach::LineStart),
+		EditCommand::DeleteToLineEnd => delete_to_row_end(app, id, slot),
 		EditCommand::InsertNewline => run(app, id, slot, edit::newline),
 		EditCommand::InsertTab => run(app, id, slot, |cx| edit::indent(cx, false)),
 		EditCommand::Cancel => {
@@ -836,6 +838,7 @@ pub fn command<A: EditorHost>(app: &mut A, id: u64, slot: u32, cmd: EditCommand)
 			run(app, id, slot, edit::cut);
 		},
 		EditCommand::Paste => {},
+		EditCommand::Yank => yank(app, id, slot),
 		EditCommand::Undo => history(app, id, slot, false),
 		EditCommand::Redo => history(app, id, slot, true),
 	}
@@ -847,6 +850,65 @@ fn delete<A: EditorHost>(app: &mut A, id: u64, slot: u32, forward: bool, reach: 
 		let text = cx.text;
 		edit::delete(cx, forward, reach, &|at, fwd, reach| step(text, at, fwd, reach))
 	});
+}
+
+/// ⌘⌦: deletes from every caret to its visual row's end; at the end, on as
+/// ⌃K does (the rest of a wrapped line, else the line break).
+fn delete_to_row_end<A: EditorHost>(app: &mut A, id: u64, slot: u32) {
+	// Each caret's row end, by caret (ascending).
+	let ends: SmallVec<[(usize, usize); 1]> = {
+		let Some(CodeMut { view, doc, .. }) = app.code(id, slot) else {
+			return;
+		};
+		let carets = view.sels.iter().filter(|s| s.is_empty());
+		carets
+			.map(|s| (s.head, select::row_end(&doc.text, &mut view.map, s.head)))
+			.collect()
+	};
+	run(app, id, slot, |cx| {
+		let text = cx.text;
+		edit::delete(cx, true, Reach::LineEnd, &|at, fwd, reach| match ends
+			.binary_search_by_key(&at, |&(head, _)| head)
+		{
+			Ok(i) if ends[i].1 > at => ends[i].1,
+			_ => step(text, at, fwd, reach),
+		})
+	});
+}
+
+/// ⌃K: deletes to every caret's line end, keeping what went in the kill
+/// buffer ([`kill`](super::kill)).
+fn kill<A: EditorHost>(app: &mut A, id: u64, slot: u32) {
+	let did = {
+		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
+			return;
+		};
+		let spot = |version: u64, sels: &Selections| super::kill::Spot {
+			id,
+			slot,
+			version,
+			sels: sels.clone(),
+		};
+		let before = spot(doc.version, &view.sels);
+		let mut killed = SmallVec::new();
+		let did = view.edit(ui, &mut doc, |cx| {
+			let text = cx.text;
+			let (outcome, pieces) = edit::kill(cx, &|at, fwd, reach| step(text, at, fwd, reach));
+			killed = pieces;
+			outcome
+		});
+		if matches!(did, Did::Edited(_)) {
+			super::kill::store(&before, killed, spot(doc.version, &view.sels));
+		}
+		did
+	};
+	report(app, id, did);
+}
+
+/// ⌃Y: inserts the kill buffer at every caret.
+fn yank<A: EditorHost>(app: &mut A, id: u64, slot: u32) {
+	let pieces = super::kill::pieces();
+	run(app, id, slot, |cx| edit::yank(cx, &pieces));
 }
 
 /// The boundary a deletion from `at` reaches.
@@ -1040,7 +1102,7 @@ fn escape<A: EditorHost>(app: &mut A, id: u64, slot: u32) -> bool {
 		if view
 			.drag
 			.as_ref()
-			.is_some_and(|d| matches!(d.mode, DragMode::Hold | DragMode::Move(_)))
+			.is_some_and(|d| matches!(d.mode, DragMode::Hold(_) | DragMode::Move(_)))
 		{
 			view.end_drag(ui, &doc);
 			return true;
@@ -1074,6 +1136,10 @@ fn escape<A: EditorHost>(app: &mut A, id: u64, slot: u32) -> bool {
 /// [`crate::keys`].
 fn keydown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	modifiers(app, id, slot, ev.mods);
+	// A field inside the view took the key (the find bar's ⏎, ⌥⌘⏎, ⌘G).
+	if ev.is_prevented() {
+		return;
+	}
 	let Some(press) = ev.key_press() else {
 		return;
 	};
@@ -1090,13 +1156,13 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		}
 		return;
 	}
-	if c == Chord::Leave
-		&& app
-			.code(id, slot)
-			.is_none_or(|v| v.view.layout != Layout::Inline)
-	{
-		return;
-	}
+	// ⌘⏎ leaves an inline view; a block view opens a line below.
+	let inline = app.code(id, slot).map(|v| v.view.layout == Layout::Inline);
+	let c = match (c, inline) {
+		(Chord::Leave, None) => return,
+		(Chord::Leave, Some(false)) => Chord::NewLine(false),
+		_ => c,
+	};
 	ev.prevent();
 	ev.stop();
 	// Editing keys hide the pointer as typing does (not the menus' chords).
@@ -1107,6 +1173,9 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 			| Chord::Comment
 			| Chord::Indent(_)
 			| Chord::KillLine
+			| Chord::Yank
+			| Chord::JoinLines
+			| Chord::NewLine(_)
 			| Chord::SubwordMove(_)
 			| Chord::SubwordSelect(_)
 			| Chord::SubwordDelete(_)
@@ -1191,7 +1260,21 @@ pub fn run_chord<A: EditorHost>(app: &mut A, id: u64, slot: u32, c: Chord) {
 			}
 			app.selection_changed(id);
 		},
-		Chord::KillLine => delete(app, id, slot, true, Reach::LineEnd),
+		Chord::KillLine => kill(app, id, slot),
+		Chord::Yank => yank(app, id, slot),
+		Chord::SelectLine => {
+			let did = {
+				let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+					return;
+				};
+				let sels = select::select_lines(&doc.text, &view.sels);
+				view.set_selections(ui, &doc, sels);
+				Did::Moved
+			};
+			report(app, id, did);
+		},
+		Chord::JoinLines => run(app, id, slot, edit::join_lines),
+		Chord::NewLine(above) => run(app, id, slot, |cx| edit::open_line(cx, above)),
 		Chord::SubwordMove(right) | Chord::SubwordSelect(right) => {
 			let m = if right {
 				Motion::SubwordRight
@@ -1303,7 +1386,8 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 			}
 			// Drag-and-drop: a press inside the primary selection (one click,
 			// no ⇧, no ⌘ on macOS, an editable document) holds it; past the
-			// slop it drags the text, a release clicks.
+			// slop after `HOLD_MS` it drags the text, sooner it selects from
+			// the press; a release clicks.
 			let sel = view.sels.primary();
 			let cell = view.map.hit(&doc.text, row, col.floor());
 			let opens = cfg!(target_os = "macos") && ev.mods.meta;
@@ -1315,7 +1399,8 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 				&& sel.start() <= cell
 				&& cell < sel.end();
 			if hold {
-				let drag = Drag::new(DragMode::Hold, sel, (ev.x, ev.y), ev.mods, ev.button);
+				let mode = DragMode::Hold(ui.now);
+				let drag = Drag::new(mode, sel, (ev.x, ev.y), ev.mods, ev.button);
 				view.drag = Some(drag);
 				Then::Nothing
 			} else {
@@ -1460,16 +1545,38 @@ fn pointermove<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 	};
 	drag.at = (ev.x, ev.y);
 	drag.far |= (ev.x - drag.from.0).hypot(ev.y - drag.from.1) > SLOP;
-	if drag.mode == DragMode::Hold && drag.far {
-		// Past the slop: the drop caret follows.
-		drag.mode = DragMode::Move(None);
-		ui.add_class(view.text_el, "moving");
+	if let DragMode::Hold(since) = drag.mode
+		&& drag.far
+	{
+		if ui.now - since >= super::HOLD_MS {
+			// Past the slop after the rest: the drop caret follows.
+			drag.mode = DragMode::Move(None);
+			ui.add_class(view.text_el, "moving");
+		} else {
+			// Too quick to mean the text: a character selection from the
+			// press, as a press outside the selection makes.
+			let (from, mods) = (drag.from, drag.mods);
+			view.drag = None;
+			let Some((at, row, col)) = view.hit_at(ui, &doc, from.0, from.1) else {
+				return;
+			};
+			let press = Press { at, row, col, clicks: 1, gutter: false, mods, xy: from };
+			view.press(ui, &doc, press);
+			let Some(drag) = view.drag.as_mut() else {
+				return;
+			};
+			drag.at = (ev.x, ev.y);
+			drag.far = true;
+		}
 	}
+	let Some(drag) = view.drag.as_ref() else {
+		return;
+	};
 	let (mode, far, button) = (drag.mode, drag.far, drag.button);
 	if matches!(mode, DragMode::Move(_)) {
 		ui.toggle_class(view.text_el, "copy", copies(ev.mods));
 	}
-	if !far && (mode == DragMode::Hold || button == PointerButton::Auxiliary) {
+	if !far && (matches!(mode, DragMode::Hold(_)) || button == PointerButton::Auxiliary) {
 		return;
 	}
 	view.drag_over(ui, &doc, ev.x, ev.y);
@@ -1528,7 +1635,7 @@ fn pointerup<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 			return;
 		};
 		match drag.mode {
-			DragMode::Hold => {
+			DragMode::Hold(_) => {
 				let (x, y) = drag.from;
 				if let Some((at, row, col)) = view.hit_at(ui, &doc, x, y) {
 					let press =

@@ -873,6 +873,18 @@ fn caret(app: &App, input: NodeId) -> (usize, usize) {
 }
 
 #[test]
+fn an_input_deletes_to_its_end_and_ignores_yank() {
+	let (mut app, input) = field_app();
+	send(&mut app, InputEvent::Text("hello world".into()), None);
+	command(&mut app, EditCommand::MoveWordLeft { extend: false });
+	command(&mut app, EditCommand::DeleteToLineEnd);
+	assert_eq!(app.ui.input_value(input), "hello ");
+	assert_eq!(caret(&app, input), (6, 6));
+	assert!(!command(&mut app, EditCommand::Yank), "the kill buffer is the code view's");
+	assert_eq!(app.ui.input_value(input), "hello ");
+}
+
+#[test]
 fn field_typing_word_motion_and_grapheme_deletion() {
 	let (mut app, input) = field_app();
 	assert!(send(&mut app, InputEvent::Text("hello world".into()), None));

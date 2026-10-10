@@ -195,7 +195,7 @@ fn row_start(text: &Rope, map: &mut DisplayMap, at: usize) -> usize {
 }
 
 /// ⌘→: the row's end (before a wrapped row's break).
-fn row_end(text: &Rope, map: &mut DisplayMap, at: usize) -> usize {
+pub(super) fn row_end(text: &Rope, map: &mut DisplayMap, at: usize) -> usize {
 	let (line, row, _) = map.point(text, at);
 	let (_, sub) = map.line_of(row);
 	let line_start = text.line_to_byte(line);
@@ -381,6 +381,34 @@ pub fn line_ends(text: &Rope, sels: &Selections) -> Selections {
 	Selections::new(out, n)
 }
 
+/// ⌘L: each selection becomes the whole lines it touches, line breaks
+/// included (a selection ending at a line's start leaves that line out);
+/// one that is whole lines already takes the next line too.
+pub fn select_lines(text: &Rope, sels: &Selections) -> Selections {
+	let start_of = |line: usize| {
+		if line < text.len_lines() {
+			text.line_to_byte(line)
+		} else {
+			text.len()
+		}
+	};
+	let mut out = sels.clone();
+	out.transform(|sel| {
+		let first = text.byte_to_line(sel.start());
+		let mut last = text.byte_to_line(sel.end());
+		if last > first && text.line_to_byte(last) == sel.end() {
+			last -= 1;
+		}
+		let start = text.line_to_byte(first);
+		let mut end = start_of(last + 1);
+		if !sel.is_empty() && sel.range() == (start..end) {
+			end = start_of(last + 2);
+		}
+		Selection::new(start, end)
+	});
+	out
+}
+
 /// Esc: several carets collapse to the primary, a selection to its caret;
 /// `None` when there was nothing to collapse (Esc goes on to the next
 /// layer).
@@ -509,6 +537,99 @@ pub fn bracket_pair(
 	None
 }
 
+/// The bracket pair a lone caret at `at` shows: the adjacent bracket's
+/// ([`bracket_pair`]), else the innermost one around it
+/// ([`enclosing_pair`]).
+pub fn caret_pair(
+	text: &Rope,
+	at: usize,
+	quoted: &dyn Fn(usize) -> bool,
+	limit: usize,
+) -> Option<(usize, usize)> {
+	bracket_pair(text, at, quoted, limit).or_else(|| enclosing_pair(text, at..at, quoted, limit))
+}
+
+/// The innermost bracket pair (opener and closer bytes) around `r`.
+///
+/// The opener is before `r` and the closer at or after its last byte;
+/// brackets in strings and comments (`quoted`) are skipped and at most
+/// `limit` bytes are scanned each way from `r.start`.
+///
+/// One pass each way: walking back, an opener no closer before `r.start`
+/// matched is the `n`th unmatched one of its kind, and pairs with the
+/// `n`th closer of its kind from `r.start` on that no opener there
+/// matched; the forward walk goes only as far as the openers found ask.
+pub fn enclosing_pair(
+	text: &Rope,
+	r: Range<usize>,
+	quoted: &dyn Fn(usize) -> bool,
+	limit: usize,
+) -> Option<(usize, usize)> {
+	const OPENERS: [char; 3] = ['(', '[', '{'];
+	let kind = |c: char| OPENERS.iter().position(|&o| o == c);
+	// Walking back: closers awaiting their opener, and unmatched openers
+	// found, by kind.
+	let mut depth = [0usize; 3];
+	let mut opened = [0usize; 3];
+	// Walking forward: openers awaiting their closer, and the unmatched
+	// closers found, by kind.
+	let mut ahead = [0usize; 3];
+	let mut closers: [Vec<usize>; 3] = Default::default();
+	let mut forward = text.chars_at(r.start);
+	let (mut q, mut ended) = (r.start, false);
+	let mut p = r.start;
+	for ch in text.chars_before(r.start) {
+		p -= ch.len_utf8();
+		if r.start - p > limit {
+			break;
+		}
+		let Some(other) = partner(ch).filter(|_| !quoted(p)) else {
+			continue;
+		};
+		if let Some(k) = kind(other) {
+			depth[k] += 1;
+			continue;
+		}
+		let Some(k) = kind(ch) else {
+			continue;
+		};
+		if depth[k] > 0 {
+			depth[k] -= 1;
+			continue;
+		}
+		let n = opened[k];
+		opened[k] += 1;
+		while closers[k].len() <= n && !ended {
+			let Some(c) = forward.next().filter(|_| q - r.start <= limit) else {
+				ended = true;
+				break;
+			};
+			if let Some(o) = partner(c).filter(|_| !quoted(q)) {
+				if let Some(j) = kind(c) {
+					ahead[j] += 1;
+				} else if let Some(j) = kind(o) {
+					if ahead[j] > 0 {
+						ahead[j] -= 1;
+					} else {
+						closers[j].push(q);
+					}
+				}
+			}
+			q += c.len_utf8();
+		}
+		if let Some(&close) = closers[k].get(n)
+			&& close + 1 >= r.end
+		{
+			return Some((p, close));
+		}
+		// No closer left for any opener further out.
+		if ended && closers.iter().zip(opened).all(|(c, n)| c.len() <= n) {
+			return None;
+		}
+	}
+	None
+}
+
 /// The other bracket of `( [ { ) ] }`.
 pub const fn partner(c: char) -> Option<char> {
 	match c {
@@ -540,12 +661,12 @@ pub fn open_before(
 		if end - p > limit {
 			break;
 		}
-		if quoted(p) {
+		if (ch != close && ch != open) || quoted(p) {
 			continue;
 		}
 		if ch == close {
 			depth += 1;
-		} else if ch == open {
+		} else {
 			if depth == 0 {
 				return Some(p);
 			}
@@ -570,13 +691,12 @@ pub fn close_after(
 		if p - start > limit {
 			break;
 		}
-		if !quoted(p) {
+		if (ch == open || ch == close) && !quoted(p) {
 			if ch == open {
 				depth += 1;
-			} else if ch == close {
-				if depth == 0 {
-					return Some(p);
-				}
+			} else if depth == 0 {
+				return Some(p);
+			} else {
 				depth -= 1;
 			}
 		}
@@ -586,6 +706,7 @@ pub fn close_after(
 }
 
 #[cfg(test)]
+#[expect(clippy::single_range_in_vec_init, reason = "lists of one range are the expected values")]
 mod tests {
 	use stencil_textbuf::Builder;
 
@@ -670,6 +791,27 @@ mod tests {
 	}
 
 	#[test]
+	fn select_lines_takes_whole_lines_then_one_more() {
+		let text = rope("ab\ncd\nef");
+		let ranges = |s: &Selections| s.iter().map(Selection::range).collect::<Vec<_>>();
+		let s = select_lines(&text, &Selections::single(Selection::caret(1)));
+		assert_eq!(ranges(&s), [0..3]);
+		let s = select_lines(&text, &s);
+		assert_eq!(ranges(&s), [0..6], "again: one more line");
+		let s = select_lines(&text, &s);
+		assert_eq!(ranges(&s), [0..8], "the last line has no break");
+		assert_eq!(ranges(&select_lines(&text, &s)), [0..8], "nothing past the end");
+		// A selection ending at a line's start leaves that line out.
+		let s = select_lines(&text, &Selections::single(Selection::new(1, 3)));
+		assert_eq!(ranges(&s), [0..3]);
+		// Every caret; lines that meet stay separate selections.
+		let two = Selections::new([Selection::caret(0), Selection::caret(4)], 1);
+		let s = select_lines(&text, &two);
+		assert_eq!(ranges(&s), [0..3, 3..6]);
+		assert_eq!(s.primary_index(), 1);
+	}
+
+	#[test]
 	fn carets_above_and_below_and_escape() {
 		let text = rope("abc\nabc\nabc\n");
 		let mut m = map(&text);
@@ -690,6 +832,59 @@ mod tests {
 		assert_eq!(bracket_pair(&text, 17, &quoted, 10_000), Some((1, 16)));
 		assert_eq!(bracket_pair(&text, 3, &quoted, 10_000), Some((3, 5)));
 		assert_eq!(bracket_pair(&text, 0, &quoted, 10_000), None);
+	}
+
+	#[test]
+	fn a_lone_caret_shows_the_adjacent_pair_else_the_innermost_around_it() {
+		let none = |_: usize| false;
+		//                0123456789012345678901
+		let text = rope("f { a(b, [c]) d } (e");
+		// Adjacent wins: after `(`, before `[`, after `}`.
+		assert_eq!(caret_pair(&text, 6, &none, 10_000), Some((5, 12)));
+		assert_eq!(caret_pair(&text, 9, &none, 10_000), Some((9, 11)));
+		assert_eq!(caret_pair(&text, 17, &none, 10_000), Some((2, 16)));
+		// Enclosing: the innermost pair, nested or not.
+		assert_eq!(caret_pair(&text, 7, &none, 10_000), Some((5, 12)));
+		assert_eq!(caret_pair(&text, 4, &none, 10_000), Some((2, 16)));
+		assert_eq!(caret_pair(&text, 14, &none, 10_000), Some((2, 16)));
+		// Outside every pair; after an opener that never closes.
+		assert_eq!(caret_pair(&text, 1, &none, 10_000), None);
+		assert_eq!(caret_pair(&text, 20, &none, 10_000), None);
+	}
+
+	#[test]
+	fn the_enclosing_pair_skips_quoted_and_unbalanced_brackets() {
+		// Brackets inside a string (bytes 4..9) don't pair.
+		let text = rope("f(a \"(}]\" b)");
+		let quoted = |at: usize| (4..9).contains(&at);
+		assert_eq!(enclosing_pair(&text, 10..10, &quoted, 10_000), Some((1, 11)));
+		assert_eq!(enclosing_pair(&text, 6..6, &quoted, 10_000), Some((1, 11)));
+		// An opener that never closes is passed over for the pair around it.
+		let text = rope("{ g( x }");
+		let none = |_: usize| false;
+		assert_eq!(enclosing_pair(&text, 5..5, &none, 10_000), Some((0, 7)));
+		// A stray closer of another kind doesn't end the pair.
+		let text = rope("[ ) x ]");
+		assert_eq!(enclosing_pair(&text, 4..4, &none, 10_000), Some((0, 6)));
+		// Pairs match per kind, as the adjacent bracket's do: brackets of
+		// another kind between don't count.
+		let text = rope("(x [ y ) z ]");
+		assert_eq!(enclosing_pair(&text, 5..5, &none, 10_000), Some((3, 11)));
+	}
+
+	#[test]
+	fn the_enclosing_pair_is_found_within_the_scan_bound_only() {
+		let none = |_: usize| false;
+		let text = rope(&format!("({})", "a".repeat(200)));
+		assert_eq!(enclosing_pair(&text, 101..101, &none, 200), Some((0, 201)));
+		// The opener is out of reach behind, or the closer ahead.
+		assert_eq!(enclosing_pair(&text, 101..101, &none, 99), None);
+		assert_eq!(enclosing_pair(&text, 50..50, &none, 120), None);
+		assert_eq!(enclosing_pair(&text, 150..150, &none, 120), None);
+		// A range: the closer may be its last byte, never before it.
+		let text = rope("(ab)c");
+		assert_eq!(enclosing_pair(&text, 1..4, &none, 10_000), Some((0, 3)));
+		assert_eq!(enclosing_pair(&text, 1..5, &none, 10_000), None);
 	}
 
 	#[test]
