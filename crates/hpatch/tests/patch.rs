@@ -189,6 +189,21 @@ fn distinguishes_unsupported_compression_and_corrupt_compressed_data() {
 }
 
 #[test]
+fn a_short_payload_declaring_a_huge_step_is_corrupt_not_out_of_memory() {
+	// One raw zstd block holding only the step's two lengths, under a header
+	// claiming sizes the payload never fills.
+	let declared = 1 << 62;
+	let mut lengths = Vec::new();
+	uint(declared / 2, &mut lengths);
+	uint(0, &mut lengths);
+	let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0x20, lengths.len() as u8];
+	frame.extend_from_slice(&(((lengths.len() as u32) << 3) | 1).to_le_bytes()[..3]);
+	frame.extend_from_slice(&lengths);
+	let header = [declared, 0, 1, declared, declared, frame.len() as u64];
+	assert!(matches!(run(&[], &patch(header, b"zstd", &frame)), Err(Error::Corrupt)));
+}
+
+#[test]
 fn concatenated_checksummed_frames_and_skippable_frames() {
 	// The raw payload of the upstream residual fixture, split at 1,000 and
 	// 30,000 bytes, independently compressed with libzstd 1.5.7, level 3,

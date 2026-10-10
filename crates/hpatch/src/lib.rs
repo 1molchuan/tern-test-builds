@@ -220,6 +220,25 @@ impl<R: Read> Reader<R> {
 		Ok(())
 	}
 
+	/// Reads the next `size` bytes into `step`, reusing its capacity and
+	/// growing it only a chunk ahead of the bytes that arrived: a damaged
+	/// patch that declares a huge step over a short compressed payload is
+	/// corrupt before it can claim memory it never fills.
+	fn step(&mut self, step: &mut Vec<u8>, size: usize) -> Result<(), Error> {
+		step.clear();
+		let mut len = size.min(step.capacity());
+		step.resize(len, 0);
+		self.read(step)?;
+		while len < size {
+			let chunk = (size - len).min(CACHE_SIZE);
+			step.try_reserve(chunk).map_err(|_| Error::NoMemory)?;
+			step.resize(len + chunk, 0);
+			self.read(&mut step[len..])?;
+			len += chunk;
+		}
+		Ok(())
+	}
+
 	fn byte(&mut self) -> Result<u8, Error> {
 		let mut byte = [0];
 		self.read(&mut byte)?;
@@ -286,15 +305,9 @@ fn patch_data<R: Read, O: Read + Seek, W: Write>(
 			return Err(Error::Corrupt);
 		}
 		let size = usize::try_from(size).map_err(|_| Error::NoMemory)?;
-		if size > step.len() {
-			step
-				.try_reserve_exact(size - step.len())
-				.map_err(|_| Error::NoMemory)?;
-			step.resize(size, 0);
-		}
-		data.read(&mut step[..size])?;
+		data.step(&mut step, size)?;
 		// Both sizes fit usize because their sum does.
-		let (covers, residuals) = step[..size].split_at(covers_size as usize);
+		let (covers, residuals) = step.split_at(covers_size as usize);
 		let mut covers = Reader::new(covers, covers_size);
 		let mut rle =
 			Rle { code: Reader::new(residuals, rle_size), remaining: 0, zeros: false };
