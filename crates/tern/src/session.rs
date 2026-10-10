@@ -1572,7 +1572,12 @@ impl Session {
 		let lenses = self.lenses_here(id);
 		let (program, cwd) = (program.as_str(), cwd.as_path());
 		let run = crate::daemon::own_acp(program, &args);
-		let args: Vec<&str> = run.as_ref().unwrap_or(&args).iter().map(String::as_str).collect();
+		let args: Vec<&str> = run
+			.as_ref()
+			.unwrap_or(&args)
+			.iter()
+			.map(String::as_str)
+			.collect();
 		let base_env = stencil_login::env::pane(program, &args);
 		// Tern's omp, once installed, is the `omp` every pane runs.
 		#[cfg(not(target_os = "ios"))]

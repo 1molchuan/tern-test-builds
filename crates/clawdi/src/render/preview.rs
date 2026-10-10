@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use stencil_platform::Point;
+use stencil_ui::gfx;
 
 use crate::{
 	pattern::PatternModel,
@@ -14,8 +15,7 @@ use crate::{
 	state::{PetPose, RenderState, TrackingOffsets},
 };
 
-/// Renders preset thumbnails with the cat rig, whatever the active skin.
-/// Frames are cached by pattern.
+/// Records preset thumbnails with the cat rig, whatever the active skin.
 pub struct PresetPreview {
 	compositor: Compositor,
 }
@@ -27,20 +27,26 @@ impl Default for PresetPreview {
 }
 
 impl PresetPreview {
-	/// A preview renderer over the bundled cat poses.
+	/// A preview recorder over the bundled cat poses.
 	pub fn new() -> Self {
 		let mut compositor = Compositor::new(PetSkin::Cat);
 		compositor.set_skip_user_patches(false);
 		Self { compositor }
 	}
 
-	/// The idle cat wearing `pattern`, supersampled so the pose's longer side
-	/// is about `size_px` pixels (never below the pose's native size); the
-	/// painter draws its [`Frame::outline`] around it.
-	pub fn image(&mut self, pattern: &PatternModel, size_px: u32) -> Arc<Frame> {
+	/// The idle cat wearing `pattern`, its longer side `side` logical px,
+	/// recorded into a canvas of its own (the renderer keeps one per frame,
+	/// so callers keep the frames they show).
+	pub fn frame(&self, pattern: &PatternModel, side: f32) -> Arc<Frame> {
 		let view_box = self.compositor.view_box(PetPose::Idle);
-		let scale = f64::from(size_px) / view_box.width.max(view_box.height);
-		self.compositor.render(&preview_state(pattern), scale)
+		let unit = side / view_box.width.max(view_box.height) as f32;
+		let size = [view_box.width as f32 * unit, view_box.height as f32 * unit];
+		let state = preview_state(pattern);
+		Arc::new(
+			self
+				.compositor
+				.record(&state, size, gfx::FragmentId::next(), 1),
+		)
 	}
 }
 

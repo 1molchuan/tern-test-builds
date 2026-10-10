@@ -1,117 +1,68 @@
-//! Preset thumbnails: the idle cat wearing each preset, rendered once per
-//! look and uploaded as a document image, drawn with its sticker outline on
-//! the GPU.
+//! Preset thumbnails: the idle cat wearing each preset, recorded once per
+//! look into a canvas the renderer keeps, drawn with its sticker outline.
 
-use std::{collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
-use stencil_ui::{
-	ImageKey, PaintCx, Painter, Ui,
-	gfx::{ImageData, ImageFormat, Layer, Radii, Rect, Sampling},
-};
+use glam::Mat4;
+use stencil_ui::{PaintCx, Painter, gfx::Rect};
 
 use crate::{
 	pattern::PatternPreset,
-	render::{Outline, PresetPreview},
+	render::{Frame, PresetPreview},
 };
 
 /// Padding inside the thumbnail box (`.ed-thumb`, 52 px).
 const PAD: f32 = 4.0;
-/// Rendered size: the cat's longer side in device px (a 2× screen).
-const RENDER_PX: u32 = 96;
+/// The cat's longer side as recorded, logical px: the box less its padding.
+const SIDE: f32 = 52.0 - 2.0 * PAD;
 
-/// An uploaded thumbnail.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Thumb {
-	/// The document image.
-	key:     ImageKey,
-	/// Its width in px.
-	width:   u32,
-	/// Its height in px.
-	height:  u32,
-	/// The cat's sticker outline.
-	outline: Outline,
+/// A painter drawing `frame` aspect-fit inside its node, inset by the box
+/// padding, with its outline.
+pub fn painter(frame: Arc<Frame>) -> Painter {
+	Rc::new(move |cx: &mut PaintCx<'_>| {
+		let area = cx.content;
+		let (w, h) = (area.w - 2.0 * PAD, area.h - 2.0 * PAD);
+		let [fw, fh] = frame.size();
+		if w <= 0.0 || h <= 0.0 || fw <= 0.0 || fh <= 0.0 {
+			return;
+		}
+		let fit = (w / fw).min(h / fh);
+		let (iw, ih) = (fw * fit, fh * fit);
+		let rect =
+			Rect { x: area.x + PAD + (w - iw) / 2.0, y: area.y + PAD + (h - ih) / 2.0, w: iw, h: ih };
+		frame.draw(cx.scene, rect, Mat4::IDENTITY);
+	})
 }
 
-impl Thumb {
-	/// A painter drawing the image aspect-fit inside its node, inset by the
-	/// box padding, in a layer drawing its outline.
-	pub fn painter(self) -> Painter {
-		Rc::new(move |cx: &mut PaintCx<'_>| {
-			let Some(id) = cx.image(self.key) else {
-				return;
-			};
-			let area = cx.content;
-			let (w, h) = (area.w - 2.0 * PAD, area.h - 2.0 * PAD);
-			if w <= 0.0 || h <= 0.0 || self.width == 0 || self.height == 0 {
-				return;
-			}
-			let fit = (w / self.width as f32).min(h / self.height as f32);
-			let (iw, ih) = (self.width as f32 * fit, self.height as f32 * fit);
-			let rect = Rect {
-				x: area.x + PAD + (w - iw) / 2.0,
-				y: area.y + PAD + (h - ih) / 2.0,
-				w: iw,
-				h: ih,
-			};
-			let mut layer = Layer::new(rect);
-			layer.filters = vec![self.outline.filter(iw)];
-			cx.scene.push_layer(layer);
-			cx.scene.image(rect, Radii::ZERO, id, 1.0, Sampling::Linear);
-			cx.scene.pop_layer();
-		})
-	}
-}
-
-/// Renders and caches thumbnails by look.
+/// Records and keeps thumbnails by look.
 pub struct Thumbs {
-	/// The renderer.
+	/// The recorder.
 	preview: PresetPreview,
-	/// Uploaded images by [`look_key`].
-	images:  HashMap<String, Thumb>,
+	/// Recorded frames by [`look_key`].
+	frames:  HashMap<String, Arc<Frame>>,
 }
 
 impl Thumbs {
 	/// No thumbnails yet.
 	pub fn new() -> Self {
-		Self { preview: PresetPreview::new(), images: HashMap::new() }
+		Self { preview: PresetPreview::new(), frames: HashMap::new() }
 	}
 
-	/// `preset`'s thumbnail, rendered and uploaded on first use.
-	pub fn get<A: 'static>(&mut self, ui: &mut Ui<A>, preset: &PatternPreset) -> Thumb {
-		let key = look_key(preset);
-		if let Some(thumb) = self.images.get(&key) {
-			return *thumb;
-		}
-		let frame = self.preview.image(&preset.pattern, RENDER_PX);
-		let thumb = Thumb {
-			key:     ui.add_image(ImageData {
-				width:  frame.width(),
-				height: frame.height(),
-				format: ImageFormat::Rgba8Premul,
-				bytes:  frame.pixels().to_vec(),
-			}),
-			width:   frame.width(),
-			height:  frame.height(),
-			outline: frame.outline(),
-		};
-		self.images.insert(key, thumb);
-		thumb
+	/// `preset`'s thumbnail, recorded on first use.
+	pub fn get(&mut self, preset: &PatternPreset) -> Arc<Frame> {
+		let preview = &self.preview;
+		Arc::clone(
+			self
+				.frames
+				.entry(look_key(preset))
+				.or_insert_with(|| preview.frame(&preset.pattern, SIDE)),
+		)
 	}
 
-	/// Frees the thumbnails of looks no preset in `presets` has any more.
-	pub fn retain<'a, A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		presets: impl IntoIterator<Item = &'a PatternPreset>,
-	) {
+	/// Drops the thumbnails of looks no preset in `presets` has any more.
+	pub fn retain<'a>(&mut self, presets: impl IntoIterator<Item = &'a PatternPreset>) {
 		let live: std::collections::HashSet<String> = presets.into_iter().map(look_key).collect();
-		self.images.retain(|key, thumb| {
-			let keep = live.contains(key);
-			if !keep {
-				ui.remove_image(thumb.key);
-			}
-			keep
-		});
+		self.frames.retain(|key, _| live.contains(key));
 	}
 }
 

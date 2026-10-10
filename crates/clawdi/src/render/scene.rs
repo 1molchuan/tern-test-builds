@@ -1,16 +1,20 @@
 //! Pose libraries: SVG-like node trees decoded from protobuf.
 //!
 //! The values the compositor queries every frame (ids, transforms, class
-//! tokens, styles, path geometry) are parsed once at load.
+//! tokens, styles, path geometry, clip shapes) are parsed once at load, the
+//! geometry retained as [`gfx::Path`]s so the renderer flattens it once per
+//! scale, not once per frame.
 
 use std::collections::HashMap;
 
 use prost::Message as _;
 use stencil_color::Rgb8;
-use tiny_skia::{LineCap, LineJoin, Path, Transform};
+use stencil_ui::gfx;
+use tiny_skia::{LineCap, LineJoin, Path, PathBuilder, Rect, Transform};
 
 use crate::{
 	assets::pb,
+	motion::ScrollReaction,
 	pattern::model::parse_hex_rgb,
 	render::path::{PathError, numbers, parse_path, parse_transform},
 };
@@ -88,9 +92,9 @@ pub struct PoseComponents {
 /// The parsed procedural component paths.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ComponentPaths {
-	pub(crate) ear_left:  Option<Path>,
-	pub(crate) ear_right: Option<Path>,
-	pub(crate) tail:      Option<Path>,
+	pub(crate) ear_left:  Option<gfx::Path>,
+	pub(crate) ear_right: Option<gfx::Path>,
+	pub(crate) tail:      Option<gfx::Path>,
 }
 
 /// A set of named poses plus the procedural components they share.
@@ -126,9 +130,9 @@ impl PoseLibrary {
 	/// A library of `poses`; one must be the idle pose.
 	pub fn new(components: PoseComponents, poses: Vec<Pose>) -> Result<Self, PoseLibraryError> {
 		let component_paths = ComponentPaths {
-			ear_left:  parse_path(&components.ear_left_path_d)?,
-			ear_right: parse_path(&components.ear_right_path_d)?,
-			tail:      parse_path(&components.tail_path_d)?,
+			ear_left:  parse_path(&components.ear_left_path_d)?.map(gfx::Path::new),
+			ear_right: parse_path(&components.ear_right_path_d)?.map(gfx::Path::new),
+			tail:      parse_path(&components.tail_path_d)?.map(gfx::Path::new),
 		};
 		let poses: HashMap<String, Pose> = poses
 			.into_iter()
@@ -168,38 +172,114 @@ impl PoseLibrary {
 #[derive(Clone, Debug)]
 pub struct Pose {
 	/// The pose name (`cat-idle-follow-v2`, `jump-ing`, …).
-	pub name:              String,
+	pub name:         String,
 	/// The source SVG the tree was extracted from.
-	pub file:              String,
+	pub file:         String,
 	/// The raw `viewBox` attribute.
-	pub view_box:          String,
+	pub view_box:     String,
 	/// The node tree.
-	pub root:              SceneNode,
-	rect:                  ViewBox,
-	/// `clipPath` nodes by id.
-	pub(crate) clip_paths: HashMap<String, SceneNode>,
+	pub root:         SceneNode,
+	rect:             ViewBox,
+	/// `clipPath`s by id.
+	pub(crate) clips: HashMap<String, Clip>,
 }
 
 impl Pose {
-	/// A pose; `view_box` is parsed once here.
+	/// A pose; `view_box` and the clip paths are prepared once here.
 	pub fn new(name: String, file: String, view_box: String, root: SceneNode) -> Self {
-		fn collect(node: &SceneNode, clips: &mut HashMap<String, SceneNode>) {
+		fn collect(node: &SceneNode, clips: &mut HashMap<String, Clip>) {
 			if node.tag == "clipPath"
 				&& let Some(id) = &node.id
 			{
-				clips.insert(id.clone(), node.clone());
+				clips.insert(id.clone(), Clip::new(node));
 			}
 			node.children.iter().for_each(|child| collect(child, clips));
 		}
 		let rect = ViewBox::parse(&view_box);
-		let mut clip_paths = HashMap::new();
-		collect(&root, &mut clip_paths);
-		Self { name, file, view_box, root, rect, clip_paths }
+		let mut clips = HashMap::new();
+		collect(&root, &mut clips);
+		Self { name, file, view_box, root, rect, clips }
 	}
 
 	/// The parsed view box.
 	pub const fn view_box_rect(&self) -> ViewBox {
 		self.rect
+	}
+}
+
+/// A `clipPath`: the union of its shapes in its own space, built at load.
+/// Only the toilet-paper strip (`paper-strip-mask`) moves: its height follows
+/// the unroll.
+#[derive(Clone, Debug)]
+pub(crate) struct Clip {
+	/// The shapes that never move.
+	fixed:    Option<Path>,
+	/// `fixed` retained for the renderer, when no strip joins it.
+	retained: Option<gfx::Path>,
+	/// The paper strips and their transforms in clip space.
+	strips:   Vec<(RectGeometry, Transform)>,
+}
+
+impl Clip {
+	fn new(clip: &SceneNode) -> Self {
+		// Swift composes `transform.concatenating(node.transform)`.
+		fn add(
+			node: &SceneNode,
+			transform: Transform,
+			fixed: &mut PathBuilder,
+			strips: &mut Vec<(RectGeometry, Transform)>,
+		) {
+			let transform = transform.post_concat(node.transform);
+			if node.tag == "path" {
+				let path = node.attr("d").and_then(|d| parse_path(d).ok().flatten());
+				if let Some(path) = path.and_then(|path| path.transform(transform)) {
+					fixed.push_path(&path);
+				}
+			} else if node.tag == "rect"
+				&& let Some(geometry) = node.rect(false)
+			{
+				if node.is("paper-strip-mask") {
+					strips.push((geometry, transform));
+				} else if let Some(path) = geometry.path().and_then(|path| path.transform(transform)) {
+					fixed.push_path(&path);
+				}
+			}
+			for child in &node.children {
+				add(child, transform, fixed, strips);
+			}
+		}
+		let mut fixed = PathBuilder::new();
+		let mut strips = Vec::new();
+		for child in &clip.children {
+			add(child, Transform::identity(), &mut fixed, &mut strips);
+		}
+		let fixed = fixed.finish();
+		let retained = if strips.is_empty() {
+			fixed.clone().map(gfx::Path::new)
+		} else {
+			None
+		};
+		Self { fixed, retained, strips }
+	}
+
+	/// The clip with the paper unrolled to `scroll_progress`; `None` when it
+	/// has no area (it clips everything away).
+	pub(crate) fn path(&self, scroll_progress: f64) -> Option<gfx::Path> {
+		if self.strips.is_empty() {
+			return self.retained.clone();
+		}
+		let mut builder = PathBuilder::new();
+		if let Some(fixed) = &self.fixed {
+			builder.push_path(fixed);
+		}
+		let height = ScrollReaction::paper_height(scroll_progress);
+		for (geometry, transform) in &self.strips {
+			let strip = RectGeometry { height, ..*geometry };
+			if let Some(path) = strip.path().and_then(|path| path.transform(*transform)) {
+				builder.push_path(&path);
+			}
+		}
+		builder.finish().map(gfx::Path::new)
 	}
 }
 
@@ -385,6 +465,18 @@ pub struct RectGeometry {
 	pub height: f64,
 }
 
+impl RectGeometry {
+	/// The rectangle in drawing units; `None` when inverted or not finite.
+	pub(crate) fn to_rect(self) -> Option<Rect> {
+		Rect::from_xywh(self.x as f32, self.y as f32, self.width as f32, self.height as f32)
+	}
+
+	/// The rectangle as a closed path.
+	fn path(self) -> Option<Path> {
+		self.to_rect().map(PathBuilder::from_rect)
+	}
+}
+
 /// One SVG element of a pose.
 #[derive(Clone, Debug)]
 pub struct SceneNode {
@@ -403,7 +495,9 @@ pub struct SceneNode {
 	/// Drawing attributes.
 	pub style:           NodeStyle,
 	classes:             Vec<String>,
-	pub(crate) geometry: Option<Path>,
+	/// The outline it fills and strokes: the path data of a `path`, the
+	/// rectangle of a `rect`.
+	pub(crate) geometry: Option<gfx::Path>,
 	pub(crate) clip_id:  Option<String>,
 }
 
@@ -421,22 +515,35 @@ impl SceneNode {
 		});
 		let motion = MotionClasses::from_classes(classes.iter().map(String::as_str));
 		let style = NodeStyle::parse(&attrs);
-		let geometry = if tag == "path" {
-			attrs.get("d").and_then(|d| match parse_path(d) {
+		let clip_id = attrs.get("clip-path").and_then(|raw| {
+			let rest = &raw[raw.find('#')? + 1..];
+			Some(rest[..rest.find(')').unwrap_or(rest.len())].to_owned())
+		});
+		let mut node = Self {
+			tag,
+			attrs,
+			children,
+			id,
+			transform,
+			motion,
+			style,
+			classes,
+			geometry: None,
+			clip_id,
+		};
+		node.geometry = match node.tag.as_str() {
+			"path" => node.attr("d").and_then(|d| match parse_path(d) {
 				Ok(path) => path,
 				Err(error) => {
 					tracing::warn!(%error, d, "skipping unparsable pose path");
 					None
 				},
-			})
-		} else {
-			None
-		};
-		let clip_id = attrs.get("clip-path").and_then(|raw| {
-			let rest = &raw[raw.find('#')? + 1..];
-			Some(rest[..rest.find(')').unwrap_or(rest.len())].to_owned())
-		});
-		Self { tag, attrs, children, id, transform, motion, style, classes, geometry, clip_id }
+			}),
+			"rect" => node.rect(false).and_then(RectGeometry::path),
+			_ => None,
+		}
+		.map(gfx::Path::new);
+		node
 	}
 
 	fn from_pb(node: pb::Node) -> Self {

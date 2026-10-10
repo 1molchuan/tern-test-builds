@@ -6,17 +6,17 @@
 //! Each tick the pet computes a [`PaintFrame`]; the painters read it, and the
 //! pet marks their nodes for repaint only when it changed.
 
-use std::{cell::RefCell, f32::consts::PI, rc::Rc};
+use std::{cell::RefCell, f32::consts::PI, rc::Rc, sync::Arc};
 
 use glam::{Affine2, Mat4, Vec3};
 use stencil_color::Rgba;
 use stencil_ui::{
-	ImageKey, PaintCx, Painter,
-	gfx::{self, Layer, Paint, Radii, Sampling},
+	PaintCx, Painter,
+	gfx::{self, Paint, Radii},
 };
 use tiny_skia::{FillRule, LineCap, LineJoin, PathBuilder, Stroke};
 
-use crate::{render::Outline, state::ReactionBadge};
+use crate::{render::Frame, state::ReactionBadge};
 
 /// Chrome animates at this rate (Swift's `animatedChromeFramesPerSecond`).
 pub const CHROME_FPS: f64 = 24.0;
@@ -24,7 +24,7 @@ pub const CHROME_FPS: f64 = 24.0;
 /// What the painters draw this frame, in view points (top-left, y down).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PaintFrame {
-	/// The cat image, when one is uploaded.
+	/// The cat frame, once one is recorded.
 	pub cat:     Option<CatDraw>,
 	/// Particles over the cat.
 	pub effects: Effects,
@@ -33,18 +33,16 @@ pub struct PaintFrame {
 }
 
 /// The cat frame's placement.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CatDraw {
-	/// The uploaded frame.
-	pub image:   ImageKey,
+	/// The recorded frame.
+	pub frame: Arc<Frame>,
 	/// Where it is drawn, `[x, y, w, h]`.
-	pub rect:    [f32; 4],
+	pub rect:  [f32; 4],
 	/// Head tilt in radians (positive clockwise on screen), about `pivot`.
-	pub tilt:    f32,
+	pub tilt:  f32,
 	/// The feet: the bottom center of the shaken and jumped body.
-	pub pivot:   [f32; 2],
-	/// The frame's sticker outline, drawn around it on the GPU.
-	pub outline: Outline,
+	pub pivot: [f32; 2],
 }
 
 /// Particle chrome around the resting cat square.
@@ -86,8 +84,8 @@ pub fn cat_painter(cell: PaintCell) -> Painter {
 	Rc::new(move |cx: &mut PaintCx<'_>| {
 		let frame = cell.borrow();
 		let origin = [cx.content.x, cx.content.y];
-		if let Some(cat) = frame.cat {
-			draw_cat(cx, cat, origin);
+		if let Some(cat) = &frame.cat {
+			draw_cat(cx.scene, cat, origin);
 		}
 		let fx = frame.effects;
 		if fx.steam > 0.0 {
@@ -114,27 +112,20 @@ pub fn badge_painter(cell: PaintCell) -> Painter {
 	})
 }
 
-/// The frame with nearest sampling at its rect in a layer drawing its
-/// sticker outline (the GPU dilates the frame's alpha every frame), rotated
-/// about the feet while the head tilts.
-fn draw_cat(cx: &mut PaintCx<'_>, cat: CatDraw, origin: [f32; 2]) {
-	let Some(image) = cx.image(cat.image) else {
-		return;
-	};
+/// The frame at its rect with its sticker outline, rotated about the feet
+/// while the head tilts.
+fn draw_cat(scene: &mut gfx::Scene, cat: &CatDraw, origin: [f32; 2]) {
 	let [x, y, w, h] = cat.rect;
 	let rect = gfx::Rect::new(origin[0] + x, origin[1] + y, w, h);
-	let mut layer = Layer::new(rect);
-	layer.filters = vec![cat.outline.filter(w)];
-	if cat.tilt != 0.0 {
+	let tilt = if cat.tilt == 0.0 {
+		Mat4::IDENTITY
+	} else {
 		let pivot = Vec3::new(origin[0] + cat.pivot[0], origin[1] + cat.pivot[1], 0.0);
-		layer.transform = Mat4::from_translation(pivot)
+		Mat4::from_translation(pivot)
 			* Mat4::from_rotation_z(cat.tilt)
-			* Mat4::from_translation(-pivot);
-	}
-	cx.scene.push_layer(layer);
-	cx.scene
-		.image(rect, Radii::ZERO, image, 1.0, Sampling::Nearest);
-	cx.scene.pop_layer();
+			* Mat4::from_translation(-pivot)
+	};
+	cat.frame.draw(scene, rect, tilt);
 }
 
 /// Phase 0…1 of a looping particle with `delay` and `period` at `time`.

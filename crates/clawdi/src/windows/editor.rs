@@ -351,7 +351,7 @@ impl PatternEditor {
 		self.ui.clear_children(self.refs.list);
 		self.rows.clear();
 		for preset in presets.all() {
-			let thumb = self.thumbs.get(&mut self.ui, preset);
+			let thumb = self.thumbs.get(preset);
 			let kind = if preset.built_in {
 				"Built-in"
 			} else {
@@ -368,7 +368,7 @@ impl PatternEditor {
 			let image = self.ui.create(Tag::Span);
 			self.ui.add_class(image, "ed-thumb");
 			self.ui.set_attr(image, "aria-hidden", "true");
-			self.ui.set_painter(image, Some(thumb.painter()));
+			self.ui.set_painter(image, Some(thumbs::painter(thumb)));
 			self.ui.append(button, image);
 			let text = self.ui.create(Tag::Span);
 			self.ui.add_class(text, "ed-pre-t");
@@ -388,7 +388,7 @@ impl PatternEditor {
 				.on(button, EventKind::Click, move |app: &mut Self, _| app.apply_preset(&id));
 			self.rows.push(PresetRow { id: preset.id.clone(), button });
 		}
-		self.thumbs.retain(&mut self.ui, presets.all());
+		self.thumbs.retain(presets.all());
 		self.shown_list = Some(revision);
 	}
 

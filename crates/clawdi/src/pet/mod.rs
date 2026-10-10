@@ -7,10 +7,10 @@
 //! menu, [`Pet::on_hide`]); closing drops it, which saves where it sat.
 //! Tern also sends it news of the agents in its panes ([`Pet::feed`]).
 //! Every frame [`Doc::tick`] folds input, time and that news into the
-//! [`RenderState`] ([`tick`]), rasterizes it with
-//! the [`Compositor`] (uploaded only when the frame changes), places the DOM
-//! chrome ([`chrome`]) and the painted layers ([`paint`]), and picks how soon
-//! the next frame is needed (the [`FrameRateTier`]). [`Doc::sync`] follows
+//! [`RenderState`] ([`tick`]), records it with the [`Compositor`] (only when
+//! its look changes; the GPU keeps the last recording rasterized), places the
+//! DOM chrome ([`chrome`]) and the painted layers ([`paint`]), and picks how
+//! soon the next frame is needed (the [`FrameRateTier`]). [`Doc::sync`] follows
 //! the system cursor, moves the window and keeps clicks passing through
 //! everywhere but the cat and its buttons.
 //!
@@ -32,14 +32,14 @@ mod tick;
 pub mod windows;
 pub mod world;
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc};
 
 use serde_json::json;
 use stencil_color::Rgba;
 use stencil_platform::{Chrome as WindowChrome, Level, Point, Rect, Size};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use stencil_platform::{Display, Host};
-use stencil_ui::{HasUi, ImageKey, Sheet, Ui, gfx, sheet};
+use stencil_ui::{HasUi, Sheet, Ui, sheet};
 use stencil_window::{Doc, GlobalInput, Menus, Mode, System, SystemEvent, WindowOptions};
 
 pub use self::{agents::Agents, chrome::Chrome, sound::SoundPlayer, tick::Motion, world::World};
@@ -50,7 +50,7 @@ use self::{
 };
 use crate::{
 	motion::{FrameRateTier, layout::CatLayout},
-	render::{Compositor, Frame, render_scale},
+	render::Compositor,
 	shared::Shared,
 	state::{PetPose, RenderState},
 };
@@ -103,7 +103,7 @@ pub struct Pet {
 	pub system:         System,
 	/// The context menu.
 	pub menus:          Menus,
-	/// Rasterizes the pet.
+	/// Records the pet's frames.
 	compositor:         Compositor,
 	/// Behavior models.
 	pub motion:         Motion,
@@ -141,10 +141,6 @@ pub struct Pet {
 	pub chrome:         Chrome,
 	/// What the painters draw.
 	paint:              PaintCell,
-	/// The uploaded cat frame and its size.
-	cat_image:          Option<(ImageKey, [u32; 2])>,
-	/// The frame last uploaded.
-	last_frame:         Option<Arc<Frame>>,
 	/// Sound state.
 	pub sound:          SoundPlayer,
 	/// Settings applied so far.
@@ -236,8 +232,6 @@ impl Pet {
 			agents: Agents::default(),
 			chrome,
 			paint,
-			cat_image: None,
-			last_frame: None,
 			sound: SoundPlayer::default(),
 			applied: Applied { revision: shared.revision(), pet_size: settings.pet_size },
 			hide_requested: false,
@@ -327,7 +321,6 @@ impl Pet {
 		}
 		if skin != self.compositor.skin() {
 			self.compositor = Compositor::new(skin);
-			self.last_frame = None;
 		}
 		if pet_size != self.applied.pet_size {
 			self.applied.pet_size = pet_size;
@@ -360,34 +353,18 @@ impl Pet {
 			&& self.compositor.skin().uses_procedural_rig()
 	}
 
-	/// Rasterizes the frame (uploading it only when it changed) and places
-	/// the painted layers and DOM chrome.
+	/// Records the frame (only when its look or size changed) and places the
+	/// painted layers and DOM chrome.
 	fn render(&mut self) {
 		let cat = self.cat_rect();
 		let lifting = self.lifting();
 		let view_box = self.compositor.view_box(self.state.pose);
-		let on_screen = if lifting {
-			CatLayout::lift_scale(cat.height)
-		} else {
-			let fitted = CatLayout::fitted_rect(
-				view_box.width.round() as u32,
-				view_box.height.round() as u32,
-				cat,
-			);
-			fitted.height / view_box.height.max(f64::EPSILON)
-		};
-		let scale = render_scale(on_screen, f64::from(self.ui.scale.max(1.0)), view_box);
-		let frame = self.compositor.render(&self.state, scale);
-		let image = self.upload(&frame);
-
+		let (pose_w, pose_h) = (view_box.width.round() as u32, view_box.height.round() as u32);
 		let s = &self.state;
 		let draw = if lifting {
-			let rect = CatLayout::lifted_rect(
-				view_box.width.round() as u32,
-				view_box.height.round() as u32,
-				cat,
-			);
-			CatDraw { image, rect: rect4(rect), tilt: 0.0, pivot: [0.0; 2], outline: frame.outline() }
+			let rect = CatLayout::lifted_rect(pose_w, pose_h, cat);
+			let frame = self.compositor.frame(s, size2(rect));
+			CatDraw { frame, rect: rect4(rect), tilt: 0.0, pivot: [0.0; 2] }
 		} else {
 			// Whole-body effects: shake and jump offset the resting square,
 			// pop inflates it about its center, tilt turns it about the feet.
@@ -400,13 +377,16 @@ impl Pet {
 				width:  body.width * (1.0 + pop),
 				height: body.height * (1.0 + pop),
 			};
-			let fitted = CatLayout::fitted_rect(frame.width(), frame.height(), inflated);
+			// Recorded at the resting size, so shake, jump, pop and tilt only
+			// move, scale and turn the GPU's raster of it.
+			let frame = self
+				.compositor
+				.frame(s, size2(CatLayout::fitted_rect(pose_w, pose_h, cat)));
 			CatDraw {
-				image,
-				rect: rect4(fitted),
+				frame,
+				rect: rect4(CatLayout::fitted_rect(pose_w, pose_h, inflated)),
 				tilt: s.tilt_angle as f32,
 				pivot: [(body.x + body.width / 2.0) as f32, (body.y + body.height) as f32],
-				outline: frame.outline(),
 			}
 		};
 		let stretching = s.mochi_stretch_active
@@ -453,43 +433,6 @@ impl Pet {
 		}
 		let view = self.view_size();
 		self.chrome.update(&mut self.ui, &self.state, cat, view);
-	}
-
-	/// Uploads `frame` unless it is the one shown; returns its image.
-	fn upload(&mut self, frame: &Arc<Frame>) -> ImageKey {
-		let size = [frame.width(), frame.height()];
-		if let Some((key, shown)) = self.cat_image
-			&& self
-				.last_frame
-				.as_ref()
-				.is_some_and(|last| Arc::ptr_eq(last, frame))
-		{
-			debug_assert_eq!(shown, size);
-			return key;
-		}
-		self.last_frame = Some(Arc::clone(frame));
-		let stride = frame.width() as usize * 4;
-		match self.cat_image {
-			Some((key, shown)) if shown == size => {
-				let region =
-					gfx::ImageRegion { x: 0, y: 0, width: size[0], height: size[1] };
-				self.ui.update_image(key, region, frame.pixels(), stride);
-				key
-			},
-			previous => {
-				if let Some((key, _)) = previous {
-					self.ui.remove_image(key);
-				}
-				let key = self.ui.add_image(gfx::ImageData {
-					width:  size[0],
-					height: size[1],
-					format: gfx::ImageFormat::Rgba8Premul,
-					bytes:  frame.pixels().to_vec(),
-				});
-				self.cat_image = Some((key, size));
-				key
-			},
-		}
 	}
 
 	/// Re-reads the window's display: work area, height, primary height.
@@ -578,7 +521,7 @@ impl Pet {
 			"skin": crate::pet::menu::skin_key(self.compositor.skin()),
 			"petSize": self.applied.pet_size,
 			"stretchIntervalMin": self.stretch_interval,
-			"cache": { "frameHits": stats.frame_hits, "frameMisses": stats.frame_misses },
+			"frames": { "reused": stats.reused, "recorded": stats.recorded },
 		})
 	}
 }
@@ -586,6 +529,11 @@ impl Pet {
 /// `rect` as `[x, y, w, h]` in `f32`.
 const fn rect4(rect: Rect) -> [f32; 4] {
 	[rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32]
+}
+
+/// `rect`'s size as `[w, h]` in `f32`.
+const fn size2(rect: Rect) -> [f32; 2] {
+	[rect.width as f32, rect.height as f32]
 }
 
 /// Closing the window (Hide Clawdi, or Tern turning the pet off or quitting)

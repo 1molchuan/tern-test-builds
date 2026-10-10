@@ -826,8 +826,7 @@ pub fn named(app: &mut Tern, name: &str) -> Result<(), String> {
 /// close it instead, wherever focus is: a close meant for the sheet never
 /// ends the block behind it.
 fn pressed(app: &mut Tern, action: Action) {
-	if prefs::is_open(app) && matches!(action, Action::Run(Command::ClosePane | Command::CloseTab))
-	{
+	if prefs::is_open(app) && matches!(action, Action::Run(Command::ClosePane | Command::CloseTab)) {
 		prefs::close(app);
 	} else {
 		run(app, action);

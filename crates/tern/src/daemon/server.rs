@@ -2896,7 +2896,12 @@ impl Daemon {
 		self.filter_spawn(&mut program, &mut args, &mut cwd, &mut env);
 		// The pane keeps `args` as written: a restore reads them back.
 		let run = state::own_acp(&program, &args);
-		let argv: Vec<&str> = run.as_ref().unwrap_or(&args).iter().map(String::as_str).collect();
+		let argv: Vec<&str> = run
+			.as_ref()
+			.unwrap_or(&args)
+			.iter()
+			.map(String::as_str)
+			.collect();
 		let base_env = stencil_login::env::pane(&program, &argv);
 		// Tern's omp, once installed, is the `omp` every pane runs.
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

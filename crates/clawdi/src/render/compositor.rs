@@ -1,30 +1,29 @@
-//! The compositor: rasterizes a pose for a [`RenderState`] into a crisp
-//! frame, and caches frames so steady states reuse their pixels.
+//! The compositor: records a pose for a [`RenderState`] as a vector display
+//! list the renderer rasterizes on the GPU, and keeps the recording while the
+//! frame's look holds.
 //!
-//! This is the Swift `PixelCompositor`'s monolithic path on tiny-skia:
-//! anti-aliased fills, strokes and clips like Core Graphics' defaults (the
-//! pixel-art rects sit on the integer grid, so they stay crisp; rotated and
-//! sub-pixel parts get smooth edges), fill then stroke, CSS-variable
-//! colors from the pattern, clip paths, procedural ear/tail components,
-//! pattern spots stamped through the cell mappings, heat tint and every
-//! dynamic transform. The sticker outline is not in the frame: the painters
-//! draw it on the GPU ([`Frame::outline`]).
+//! This is the Swift `PixelCompositor`'s monolithic path as GPU geometry:
+//! anti-aliased fills, strokes and clips rasterized at the final device
+//! scale, fill then stroke, CSS-variable colors from the pattern, clip paths,
+//! procedural ear/tail components, pattern spots stamped through the cell
+//! mappings, heat tint and every dynamic transform. A [`Frame`] is a retained
+//! [`gfx::Fragment`]: the renderer draws it into a canvas once per recorded
+//! version and composites that canvas every frame, under the sticker outline
+//! ([`Frame::draw`]).
 
 use std::{f64::consts::PI, sync::Arc};
 
+use glam::{Affine2, Mat4};
 use stencil_color::Rgb8;
 use stencil_ui::gfx;
-use tiny_skia::{
-	FillRule, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform,
-};
+use tiny_skia::{FillRule, LineCap, LineJoin, PathBuilder, Stroke, Transform};
 
 use crate::{
 	assets,
-	motion::{ScrollReaction, StretchChain},
+	motion::StretchChain,
 	pattern::{PatternModel, PatternPart, model::parse_hex_rgb},
 	render::{
 		PetSkin,
-		cache::GenerationalCache,
 		cells::{CellMappings, CellPixelMapping},
 		dynamic::{dynamic_transform, hunting_amount, stretch_pose_peak},
 		path::numbers,
@@ -35,48 +34,25 @@ use crate::{
 	state::{PetPose, RenderState},
 };
 
-/// Largest supersampled frame dimension, device pixels.
-pub const MAX_RENDER_DIMENSION: f64 = 768.0;
-/// Hot-generation budget of the frame cache, bytes.
-const FRAME_CACHE_BUDGET: usize = 16 << 20;
 /// Cursor-tracking buckets per pose unit in the frame keys.
 const TRACKING_BUCKETS_PER_UNIT: f64 = 4.0;
+/// Purr face-offset buckets per pose unit in the frame keys: under a device
+/// pixel at the default pet size.
+const PURR_FACE_BUCKETS_PER_UNIT: f64 = 16.0;
 
-/// The supersample scale for a pet drawn at `on_screen` points per pose unit
-/// on a `backing_scale` display: at least 1, capped so the frame's longer
-/// side stays within [`MAX_RENDER_DIMENSION`].
-pub fn render_scale(on_screen: f64, backing_scale: f64, view_box: ViewBox) -> f64 {
-	if view_box.width <= 0.0 || view_box.height <= 0.0 {
-		return backing_scale;
-	}
-	let cap = MAX_RENDER_DIMENSION / view_box.width.max(view_box.height);
-	(on_screen * backing_scale).min(cap).max(1.0)
-}
-
-/// A rendered pet frame: premultiplied RGBA, rows top-down, the fill only
-/// (the sticker outline is drawn around it by the painter).
-#[derive(Clone, Debug)]
+/// A recorded pose: the fill only, in logical px, which the renderer
+/// rasterizes into a retained canvas ([`Self::draw`] adds the outline).
+#[derive(Debug)]
 pub struct Frame {
-	pixmap:        Pixmap,
-	view_box:      ViewBox,
-	outline_color: Rgb8,
-	scale:         f64,
+	fragment: Arc<gfx::Fragment>,
+	view_box: ViewBox,
+	outline:  Rgb8,
 }
 
 impl Frame {
-	/// Width in device pixels.
-	pub fn width(&self) -> u32 {
-		self.pixmap.width()
-	}
-
-	/// Height in device pixels.
-	pub fn height(&self) -> u32 {
-		self.pixmap.height()
-	}
-
-	/// Premultiplied RGBA bytes, `width * 4` per row, top row first.
-	pub fn pixels(&self) -> &[u8] {
-		self.pixmap.data()
+	/// The recorded size, logical px.
+	pub fn size(&self) -> [f32; 2] {
+		self.fragment.size
 	}
 
 	/// The pose rectangle the frame covers, in pose units.
@@ -84,81 +60,65 @@ impl Frame {
 		self.view_box
 	}
 
-	/// Device pixels per pose unit.
-	pub const fn scale(&self) -> f64 {
-		self.scale
-	}
-
-	/// The frame as a tiny-skia pixmap.
-	pub const fn pixmap(&self) -> &Pixmap {
-		&self.pixmap
-	}
-
-	/// The sticker outline to draw around the frame.
-	pub fn outline(&self) -> Outline {
-		Outline {
-			// One pose unit, `scale.rounded()` like Swift's dilation.
-			radius:      (self.scale.round() as u32).max(1),
-			frame_width: self.width(),
-			color:       self.outline_color,
-		}
-	}
-}
-
-/// A frame's sticker outline: its silhouette dilated by about one pose unit.
-///
-/// It is the pattern's outline color, under the fill. The painters draw it
-/// as a [`gfx::Filter::Outline`] on the layer holding the frame image.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Outline {
-	/// Thickness in frame pixels.
-	pub radius:      u32,
-	/// The frame's width in pixels, relating the radius to the drawn size.
-	pub frame_width: u32,
 	/// The pattern's resolved outline color.
-	pub color:       Rgb8,
-}
+	pub const fn outline_color(&self) -> Rgb8 {
+		self.outline
+	}
 
-impl Outline {
-	/// The filter for the frame drawn `width` logical px wide: the radius
-	/// scales with the frame's pixels.
-	pub fn filter(self, width: f32) -> gfx::Filter {
-		gfx::Filter::Outline {
-			radius: self.radius as f32 * width / self.frame_width.max(1) as f32,
-			color:  self.color.into(),
-		}
+	/// Draws the frame onto `rect` over its sticker outline (the silhouette
+	/// dilated by one pose unit), in a layer `transform` maps into the
+	/// parent. The renderer reuses the frame's canvas and draws it again only
+	/// for a new recording.
+	pub fn draw(&self, scene: &mut gfx::Scene, rect: gfx::Rect, transform: Mat4) {
+		let mut layer = gfx::Layer::new(rect);
+		layer.transform = transform;
+		layer.filters = vec![gfx::Filter::Outline {
+			radius: rect.w / self.view_box.width.max(f64::EPSILON) as f32,
+			color:  self.outline.into(),
+		}];
+		scene.push_layer(layer);
+		scene.fragment(rect, &self.fragment);
+		scene.pop_layer();
 	}
 }
 
-/// Hit/miss counters of the compositor's frame cache.
+/// One version of one recording: equal versions of a fragment promise
+/// identical content.
+impl PartialEq for Frame {
+	fn eq(&self, other: &Self) -> bool {
+		self.fragment.id == other.fragment.id && self.fragment.version == other.fragment.version
+	}
+}
+
+/// Counters of [`Compositor::frame`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CacheStats {
-	/// Frames served from the frame cache.
-	pub frame_hits:   u64,
-	/// Frames rasterized.
-	pub frame_misses: u64,
+	/// Frames that reused the last recording.
+	pub reused:   u64,
+	/// Frames recorded anew.
+	pub recorded: u64,
 }
 
-/// Everything that distinguishes one frame's pixels from another's.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// Everything that distinguishes one frame's look from another's.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameKey {
 	pose:              PetPose,
-	scale_bucket:      i64,
-	width:             u32,
-	height:            u32,
 	pattern_signature: Arc<str>,
 	visual_signature:  VisualSignature,
 }
 
-/// Rasterizes poses of one skin, with a frame cache.
+/// Records poses of one skin into one retained canvas.
 pub struct Compositor {
 	skin:              PetSkin,
 	library:           Arc<PoseLibrary>,
 	mappings:          Arc<CellMappings>,
 	skip_user_patches: bool,
-	frame_cache:       GenerationalCache<FrameKey, Arc<Frame>>,
 	pattern_signature: Option<(PatternModel, Arc<str>)>,
 	stretch_morph:     Option<StretchMorph>,
+	/// The canvas [`Self::frame`] records into.
+	canvas:            gfx::FragmentId,
+	/// The last frame and the key and size it was recorded for.
+	last:              Option<(FrameKey, [f32; 2], Arc<Frame>)>,
 	stats:             CacheStats,
 }
 
@@ -181,8 +141,9 @@ impl Compositor {
 			library,
 			mappings,
 			skip_user_patches: false,
-			frame_cache: GenerationalCache::new(FRAME_CACHE_BUDGET, |frame| frame.pixels().len()),
 			pattern_signature: None,
+			canvas: gfx::FragmentId::next(),
+			last: None,
 			stats: CacheStats::default(),
 		}
 	}
@@ -202,11 +163,11 @@ impl Compositor {
 	pub fn set_skip_user_patches(&mut self, skip: bool) {
 		if self.skip_user_patches != skip {
 			self.skip_user_patches = skip;
-			self.frame_cache.clear();
+			self.last = None;
 		}
 	}
 
-	/// Frame-cache hit/miss counters.
+	/// [`Self::frame`]'s counters.
 	pub const fn cache_stats(&self) -> CacheStats {
 		self.stats
 	}
@@ -221,35 +182,13 @@ impl Compositor {
 		self.library.pose(pose.name()).view_box_rect()
 	}
 
-	/// The frame-cache key of `state` at `scale`: equal keys render
-	/// identical pixels, so a host can skip work while the key is stable.
-	pub fn frame_key(&mut self, state: &RenderState, scale: f64) -> FrameKey {
-		let (scale, width, height) = self.canvas(state.pose, scale);
-		self.frame_key_for(state, scale, width, height)
-	}
-
-	fn canvas(&self, pose: PetPose, scale: f64) -> (f64, u32, u32) {
-		let view_box = self.view_box(pose);
-		let scale = scale.max(1.0);
-		let width = ((view_box.width * scale).ceil() as u32).max(1);
-		let height = ((view_box.height * scale).ceil() as u32).max(1);
-		(scale, width, height)
-	}
-
-	fn frame_key_for(
-		&mut self,
-		state: &RenderState,
-		scale: f64,
-		width: u32,
-		height: u32,
-	) -> FrameKey {
+	/// The key of `state`'s look: equal keys draw identical frames, so a
+	/// host can skip work while the key is stable.
+	pub fn frame_key(&mut self, state: &RenderState) -> FrameKey {
 		FrameKey {
-			pose: state.pose,
-			scale_bucket: scale_bucket(scale),
-			width,
-			height,
+			pose:              state.pose,
 			pattern_signature: self.cached_pattern_signature(&state.pattern),
-			visual_signature: visual_signature(state, scale),
+			visual_signature:  visual_signature(state),
 		}
 	}
 
@@ -264,49 +203,57 @@ impl Compositor {
 		signature
 	}
 
-	/// Renders `state` supersampled at `scale` (at least 1): the frame is
-	/// `ceil(view_box * scale)` pixels, carrying the sticker outline the
-	/// painter draws around it.
-	pub fn render(&mut self, state: &RenderState, scale: f64) -> Arc<Frame> {
-		let (scale, width, height) = self.canvas(state.pose, scale);
-		let key = self.frame_key_for(state, scale, width, height);
-		if let Some(frame) = self.frame_cache.get(&key) {
-			self.stats.frame_hits += 1;
+	/// `state` drawn `size` logical px: the last frame while its key and size
+	/// hold, else a new version of the compositor's canvas.
+	pub fn frame(&mut self, state: &RenderState, size: [f32; 2]) -> Arc<Frame> {
+		let key = self.frame_key(state);
+		if let Some((last_key, last_size, frame)) = &self.last
+			&& *last_key == key
+			&& *last_size == size
+		{
+			self.stats.reused += 1;
 			return Arc::clone(frame);
 		}
-		self.stats.frame_misses += 1;
-		let _span =
-			tracing::trace_span!("clawdi_rasterize", pose = state.pose.name(), scale).entered();
+		self.stats.recorded += 1;
+		let version = self
+			.last
+			.as_ref()
+			.map_or(1, |(_, _, frame)| frame.fragment.version + 1);
+		let frame = Arc::new(self.record(state, size, self.canvas, version));
+		self.last = Some((key, size, Arc::clone(&frame)));
+		frame
+	}
 
-		let library = Arc::clone(&self.library);
-		let pose = library.pose(state.pose.name());
-		let mut pixmap = Pixmap::new(width, height).expect("frame size is non-zero");
-		Raster {
-			library: &library,
+	/// `state` drawn `size` logical px, recorded as `version` of `canvas`.
+	pub(crate) fn record(
+		&self,
+		state: &RenderState,
+		size: [f32; 2],
+		canvas: gfx::FragmentId,
+		version: u64,
+	) -> Frame {
+		let _span = tracing::trace_span!("clawdi_record", pose = state.pose.name()).entered();
+		let pose = self.library.pose(state.pose.name());
+		let mut scene = gfx::Scene::new();
+		Recorder {
+			library: &self.library,
 			mappings: &self.mappings,
 			pose,
 			state,
 			skip_user_patches: self.skip_user_patches,
 			morph: self.stretch_morph.as_ref(),
 			colors: Colors::new(&state.pattern, state),
-			pixmap: &mut pixmap,
+			scene: &mut scene,
 		}
-		.draw_pose(scale);
-		let outline_color =
+		.draw_pose(size);
+		let outline =
 			parse_hex_rgb(&state.pattern.resolved_outline_color()).unwrap_or(Rgb8([255, 255, 255]));
-		let frame = Arc::new(Frame { pixmap, view_box: pose.view_box_rect(), scale, outline_color });
-		self.frame_cache.insert(key, Arc::clone(&frame));
-		frame
+		Frame {
+			fragment: Arc::new(gfx::Fragment { id: canvas, version, size, scene }),
+			view_box: pose.view_box_rect(),
+			outline,
+		}
 	}
-
-	/// Drops every cached frame.
-	pub fn clear_caches(&mut self) {
-		self.frame_cache.clear();
-	}
-}
-
-fn scale_bucket(scale: f64) -> i64 {
-	(scale * 1000.0).round() as i64
 }
 
 fn quantized(value: f64, scale: f64) -> i64 {
@@ -332,8 +279,8 @@ fn hunting_signature(state: &RenderState) -> (bool, bool, i64) {
 }
 
 /// The quantized pose inputs that decide a frame's pixels. Fixed-size and
-/// allocation-free so a cache hit costs no heap work.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// allocation-free so a reused frame costs no heap work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct VisualSignature {
 	/// Body, face, eyes and pupils tracking (idle only).
 	tracking:  Option<[QPoint; 4]>,
@@ -345,7 +292,7 @@ struct VisualSignature {
 	animation: AnimationSignature,
 }
 
-fn visual_signature(state: &RenderState, scale: f64) -> VisualSignature {
+fn visual_signature(state: &RenderState) -> VisualSignature {
 	let tracking = (state.pose == PetPose::Idle).then(|| {
 		let t = &state.tracking;
 		[t.body, t.face, t.eyes, t.pupils].map(|p| point_signature(p, TRACKING_BUCKETS_PER_UNIT))
@@ -356,14 +303,14 @@ fn visual_signature(state: &RenderState, scale: f64) -> VisualSignature {
 		sleeping: state.sleeping,
 		hunting: hunting_signature(state),
 		heat: heat_bucket(state),
-		purr_face: point_signature(state.purr_face_offset, scale),
+		purr_face: point_signature(state.purr_face_offset, PURR_FACE_BUCKETS_PER_UNIT),
 		animation: animation_signature(state),
 	}
 }
 
 /// The animation inputs of a pose, quantized so steady motion maps onto a
 /// bounded set of frames.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AnimationSignature {
 	Idle {
 		tail:     i64,
@@ -587,21 +534,14 @@ impl Colors {
 	}
 }
 
-fn paint(color: Rgb8) -> Paint<'static> {
-	let [r, g, b] = color.0;
-	let mut paint = Paint::default();
-	paint.set_color_rgba8(r, g, b, 255);
-	paint.anti_alias = true;
-	paint
+fn solid(color: Rgb8) -> gfx::Paint {
+	gfx::Paint::Solid(color.into())
 }
 
-fn rect(geometry: &RectGeometry) -> Option<Rect> {
-	Rect::from_xywh(
-		geometry.x as f32,
-		geometry.y as f32,
-		geometry.width as f32,
-		geometry.height as f32,
-	)
+/// `t` as the renderer's affine: tiny-skia maps `x' = sx·x + kx·y + tx` and
+/// `y' = ky·x + sy·y + ty`.
+fn affine(t: Transform) -> Affine2 {
+	Affine2::from_cols_array(&[t.sx, t.ky, t.kx, t.sy, t.tx, t.ty])
 }
 
 /// Drawing attributes in effect at a node.
@@ -628,8 +568,8 @@ impl Inherited {
 	}
 }
 
-/// One frame's rasterization.
-struct Raster<'a> {
+/// One frame's recording.
+struct Recorder<'a> {
 	library:           &'a PoseLibrary,
 	mappings:          &'a CellMappings,
 	pose:              &'a Pose,
@@ -637,14 +577,17 @@ struct Raster<'a> {
 	skip_user_patches: bool,
 	morph:             Option<&'a StretchMorph>,
 	colors:            Colors,
-	pixmap:            &'a mut Pixmap,
+	scene:             &'a mut gfx::Scene,
 }
 
-impl Raster<'_> {
-	fn draw_pose(&mut self, scale: f64) {
+impl Recorder<'_> {
+	/// Draws the pose's view box onto `[0, 0, size]`.
+	fn draw_pose(&mut self, size: [f32; 2]) {
 		let view_box = self.pose.view_box_rect();
-		let mut ctm = Transform::from_scale(scale as f32, scale as f32)
-			.pre_translate(-view_box.x as f32, -view_box.y as f32);
+		let sx = size[0] / view_box.width.max(f64::EPSILON) as f32;
+		let sy = size[1] / view_box.height.max(f64::EPSILON) as f32;
+		let mut ctm =
+			Transform::from_scale(sx, sy).pre_translate(-view_box.x as f32, -view_box.y as f32);
 		if matches!(self.state.pose, PetPose::JumpStart | PetPose::JumpIng) {
 			let (mx, my) = (view_box.mid_x() as f32, view_box.mid_y() as f32);
 			ctm = ctm
@@ -653,10 +596,10 @@ impl Raster<'_> {
 				.pre_translate(-mx, -my);
 		}
 		let root = &self.pose.root;
-		self.draw(root, ctm, None, Inherited::default());
+		self.draw(root, ctm, Inherited::default());
 	}
 
-	fn draw(&mut self, node: &SceneNode, ctm: Transform, clip: Option<&Mask>, inherited: Inherited) {
+	fn draw(&mut self, node: &SceneNode, ctm: Transform, inherited: Inherited) {
 		let state = self.state;
 		if node.tag == "defs" || node.tag == "clipPath" {
 			return;
@@ -676,91 +619,69 @@ impl Raster<'_> {
 		let ctm = ctm
 			.pre_concat(node.transform)
 			.pre_concat(dynamic_transform(node, state, self.morph));
-		let own_clip = self.clip_mask(node, ctm, clip);
-		let clip = own_clip.as_ref().or(clip);
-		let style = inherited.merge(&node.style);
-		if node.tag == "path"
-			&& let Some(path) = &node.geometry
+		// A `clip-path` clips the node and everything under it; one with no
+		// area shows nothing.
+		let clipped = match node
+			.clip_id
+			.as_deref()
+			.and_then(|id| self.pose.clips.get(id))
 		{
-			self.draw_path(path, ctm, clip, style);
+			Some(clip) => {
+				let Some(path) = clip.path(state.scroll_progress) else {
+					return;
+				};
+				self
+					.scene
+					.push_path_clip(&path, FillRule::Winding, affine(ctm));
+				true
+			},
+			None => false,
+		};
+		let style = inherited.merge(&node.style);
+		if let Some(path) = &node.geometry
+			&& !self.is_morphed_body_rect(node)
+		{
+			self.draw_path(path, ctm, style);
 		}
-		if node.tag == "rect" {
-			self.draw_rect(node, ctm, clip, style);
-		}
-		self.draw_generated_component(node, ctm, clip, style);
+		self.draw_generated_component(node, ctm, style);
 		let draws_mochi_body =
 			state.mochi_stretch_active && self.pose.name == "stretch-end" && node.is("cat-content");
 		let mut drew_mochi_body = false;
 		for child in &node.children {
 			if draws_mochi_body && !drew_mochi_body && child.is("head") {
-				self.draw_mochi_body_and_pattern(ctm, clip);
+				self.draw_mochi_body_and_pattern(ctm);
 				drew_mochi_body = true;
 			}
-			self.draw(child, ctm, clip, style);
+			self.draw(child, ctm, style);
 		}
 		if draws_mochi_body && !drew_mochi_body {
-			self.draw_mochi_body_and_pattern(ctm, clip);
+			self.draw_mochi_body_and_pattern(ctm);
 		}
-		self.draw_pattern(node, ctm, clip);
-	}
-
-	/// The clip `node`'s `clip-path` adds, intersected with the current one.
-	fn clip_mask(&self, node: &SceneNode, ctm: Transform, clip: Option<&Mask>) -> Option<Mask> {
-		let clip_node = self.pose.clip_paths.get(node.clip_id.as_deref()?)?;
-		let mut builder = PathBuilder::new();
-		for child in &clip_node.children {
-			self.add_clip_shape(child, &mut builder, Transform::identity());
-		}
-		let mut mask = if let Some(current) = clip {
-			current.clone()
-		} else {
-			let mut mask = Mask::new(self.pixmap.width(), self.pixmap.height())?;
-			mask.invert();
-			mask
-		};
-		match builder.finish() {
-			Some(path) => mask.intersect_path(&path, FillRule::Winding, true, ctm),
-			None => mask.clear(),
-		}
-		Some(mask)
-	}
-
-	fn add_clip_shape(&self, node: &SceneNode, builder: &mut PathBuilder, transform: Transform) {
-		// Swift composes `transform.concatenating(node.transform)`.
-		let transform = transform.post_concat(node.transform);
-		if node.tag == "path" {
-			if let Some(path) = node
-				.geometry
-				.clone()
-				.and_then(|path| path.transform(transform))
-			{
-				builder.push_path(&path);
-			}
-		} else if node.tag == "rect"
-			&& let Some(mut geometry) = node.rect(false)
-		{
-			if node.is("paper-strip-mask") {
-				geometry.height = ScrollReaction::paper_height(self.state.scroll_progress);
-			}
-			if let Some(path) = rect(&geometry)
-				.map(PathBuilder::from_rect)
-				.and_then(|path| path.transform(transform))
-			{
-				builder.push_path(&path);
-			}
-		}
-		for child in &node.children {
-			self.add_clip_shape(child, builder, transform);
+		self.draw_pattern(node, ctm);
+		if clipped {
+			self.scene.pop_clip();
 		}
 	}
 
-	fn fill(&mut self, path: &Path, color: Rgb8, ctm: Transform, clip: Option<&Mask>) {
+	/// A `stretch-end` body rect the mochi stretch replaces with its morphed
+	/// body ([`Self::draw_mochi_body_and_pattern`]).
+	fn is_morphed_body_rect(&self, node: &SceneNode) -> bool {
+		node.tag == "rect"
+			&& self.state.mochi_stretch_active
+			&& self.pose.name == "stretch-end"
+			&& self
+				.morph
+				.zip(node.rect(false))
+				.is_some_and(|(morph, geometry)| morph.is_body_rect(&geometry))
+	}
+
+	fn fill(&mut self, path: &gfx::Path, color: Rgb8, ctm: Transform) {
 		self
-			.pixmap
-			.fill_path(path, &paint(color), FillRule::Winding, ctm, clip);
+			.scene
+			.fill_path(path, FillRule::Winding, affine(ctm), &solid(color));
 	}
 
-	fn stroke(&mut self, path: &Path, style: Inherited, ctm: Transform, clip: Option<&Mask>) {
+	fn stroke(&mut self, path: &gfx::Path, style: Inherited, ctm: Transform) {
 		let Some(color) = style
 			.stroke
 			.and_then(|s| self.colors.resolve(Some(s), style.heat_overlay))
@@ -780,51 +701,18 @@ impl Raster<'_> {
 			dash: None,
 		};
 		self
-			.pixmap
-			.stroke_path(path, &paint(color), &stroke, ctm, clip);
+			.scene
+			.stroke_path(path, &stroke, affine(ctm), &solid(color));
 	}
 
-	fn draw_path(&mut self, path: &Path, ctm: Transform, clip: Option<&Mask>, style: Inherited) {
+	fn draw_path(&mut self, path: &gfx::Path, ctm: Transform, style: Inherited) {
 		if let Some(color) = self.colors.resolve(style.fill, style.heat_overlay) {
-			self.fill(path, color, ctm, clip);
+			self.fill(path, color, ctm);
 		}
-		self.stroke(path, style, ctm, clip);
+		self.stroke(path, style, ctm);
 	}
 
-	fn draw_rect(
-		&mut self,
-		node: &SceneNode,
-		ctm: Transform,
-		clip: Option<&Mask>,
-		style: Inherited,
-	) {
-		let Some(geometry) = node.rect(false) else {
-			return;
-		};
-		if self.state.mochi_stretch_active
-			&& self.pose.name == "stretch-end"
-			&& self
-				.morph
-				.is_some_and(|morph| morph.is_body_rect(&geometry))
-		{
-			return;
-		}
-		let Some(bounds) = rect(&geometry) else {
-			return;
-		};
-		if let Some(color) = self.colors.resolve(style.fill, style.heat_overlay) {
-			self.pixmap.fill_rect(bounds, &paint(color), ctm, clip);
-		}
-		self.stroke(&PathBuilder::from_rect(bounds), style, ctm, clip);
-	}
-
-	fn draw_generated_component(
-		&mut self,
-		node: &SceneNode,
-		ctm: Transform,
-		clip: Option<&Mask>,
-		style: Inherited,
-	) {
+	fn draw_generated_component(&mut self, node: &SceneNode, ctm: Transform, style: Inherited) {
 		if !node.children.is_empty() {
 			return;
 		}
@@ -841,7 +729,7 @@ impl Raster<'_> {
 					.colors
 					.resolve(style.fill.or(Some(ColorRef::Fur)), style.heat_overlay)
 				{
-					self.fill(path, color, ctm, clip);
+					self.fill(path, color, ctm);
 				}
 			},
 			Some(id @ ("ear-left" | "ear-right")) => {
@@ -857,14 +745,14 @@ impl Raster<'_> {
 				};
 				let Some(path) = path else { return };
 				if let Some(color) = self.colors.resolve(Some(ColorRef::Fur), style.heat_overlay) {
-					self.fill(path, color, ctm.pre_translate(x, y), clip);
+					self.fill(path, color, ctm.pre_translate(x, y));
 				}
 			},
 			_ => {},
 		}
 	}
 
-	fn draw_pattern(&mut self, node: &SceneNode, ctm: Transform, clip: Option<&Mask>) {
+	fn draw_pattern(&mut self, node: &SceneNode, ctm: Transform) {
 		let Some(element) = node.id.as_deref() else {
 			return;
 		};
@@ -901,7 +789,7 @@ impl Raster<'_> {
 			// Consecutive spots of one color fill as one path; paint order
 			// across colors is kept.
 			if color.is_some_and(|c| c != spot_color) {
-				self.flush_spots(&mut builder, color, ctm, clip);
+				self.flush_spots(&mut builder, color, ctm);
 			}
 			color = Some(spot_color);
 			let cell_x = if mirror_x_cells > 0 {
@@ -911,19 +799,13 @@ impl Raster<'_> {
 			};
 			self.add_spot(&target, cell_x, spot.y, &mut builder);
 		}
-		self.flush_spots(&mut builder, color, ctm, clip);
+		self.flush_spots(&mut builder, color, ctm);
 	}
 
-	fn flush_spots(
-		&mut self,
-		builder: &mut PathBuilder,
-		color: Option<Rgb8>,
-		ctm: Transform,
-		clip: Option<&Mask>,
-	) {
+	fn flush_spots(&mut self, builder: &mut PathBuilder, color: Option<Rgb8>, ctm: Transform) {
 		let path = std::mem::take(builder).finish();
 		if let (Some(path), Some(color)) = (path, color) {
-			self.fill(&path, color, ctm, clip);
+			self.fill(&gfx::Path::new(path), color, ctm);
 		}
 	}
 
@@ -935,7 +817,7 @@ impl Raster<'_> {
 		builder: &mut PathBuilder,
 	) {
 		let push = |builder: &mut PathBuilder, geometry: RectGeometry| {
-			if let Some(r) = rect(&geometry) {
+			if let Some(r) = geometry.to_rect() {
 				builder.push_rect(r);
 			}
 		};
@@ -987,23 +869,23 @@ impl Raster<'_> {
 		let Some(block) = morph.block(block_x, block_y) else {
 			return;
 		};
-		if let Some(r) = rect(&block.morphed(self.state)) {
+		if let Some(r) = block.morphed(self.state).to_rect() {
 			builder.push_rect(r);
 		}
 	}
 
-	fn draw_mochi_body_and_pattern(&mut self, ctm: Transform, clip: Option<&Mask>) {
+	fn draw_mochi_body_and_pattern(&mut self, ctm: Transform) {
 		let Some(morph) = self.morph else { return };
 		let Some(body) = self.colors.resolve(Some(ColorRef::Fur), false) else {
 			return;
 		};
 		let mut builder = PathBuilder::new();
 		for stretch_rect in &morph.paint_order {
-			if let Some(r) = rect(&stretch_rect.morphed(self.state)) {
+			if let Some(r) = stretch_rect.morphed(self.state).to_rect() {
 				builder.push_rect(r);
 			}
 		}
-		self.flush_spots(&mut builder, Some(body), ctm, clip);
+		self.flush_spots(&mut builder, Some(body), ctm);
 		if self.skip_user_patches {
 			return;
 		}
@@ -1017,12 +899,12 @@ impl Raster<'_> {
 		for spot in &self.state.pattern.body {
 			let spot_color = self.colors.spot(&spot.color);
 			if color.is_some_and(|c| c != spot_color) {
-				self.flush_spots(&mut builder, color, ctm, clip);
+				self.flush_spots(&mut builder, color, ctm);
 			}
 			color = Some(spot_color);
 			self.add_spot(&target, spot.x, spot.y, &mut builder);
 		}
-		self.flush_spots(&mut builder, color, ctm, clip);
+		self.flush_spots(&mut builder, color, ctm);
 	}
 }
 
@@ -1043,12 +925,53 @@ mod tests {
 
 	use super::*;
 	use crate::{
+		motion::ScrollReaction,
 		pattern::{PresetStore, Spot},
-		render::{
-			rhythm::KNEAD_PERIOD,
-			scene::{PoseComponents, SceneNode},
-		},
+		render::scene::{PoseComponents, SceneNode},
 	};
+
+	struct NoGlyphs;
+
+	impl gfx::GlyphSource for NoGlyphs {
+		fn rasterize(&mut self, _key: gfx::GlyphKey) -> Option<gfx::GlyphImage> {
+			None
+		}
+	}
+
+	/// Renders frames on the GPU, one device px per logical px.
+	struct Offscreen {
+		gpu:      gfx::Gpu,
+		renderer: gfx::Renderer,
+	}
+
+	impl Offscreen {
+		/// `None` without a GPU, leaving the test nothing to look at.
+		fn new() -> Option<Self> {
+			let gpu = gfx::Gpu::new().ok()?;
+			let renderer = gfx::Renderer::new(&gpu);
+			Some(Self { gpu, renderer })
+		}
+
+		fn render(&mut self, scene: &gfx::Scene, [width, height]: [u32; 2]) -> gfx::Image {
+			self.renderer.render_to_image(
+				&self.gpu,
+				scene,
+				&mut NoGlyphs,
+				width,
+				height,
+				1.0,
+				Rgba::TRANSPARENT,
+			)
+		}
+
+		/// `frame`'s fill at its recorded size.
+		fn fill(&mut self, frame: &Frame) -> gfx::Image {
+			let [w, h] = frame.size();
+			let mut scene = gfx::Scene::new();
+			scene.fragment(gfx::Rect::new(0.0, 0.0, w, h), &frame.fragment);
+			self.render(&scene, [w.ceil() as u32, h.ceil() as u32])
+		}
+	}
 
 	fn cat() -> Compositor {
 		Compositor::new(PetSkin::Cat)
@@ -1062,18 +985,18 @@ mod tests {
 		RenderState { time, ..RenderState::default() }
 	}
 
-	fn count(frame: &Frame, predicate: impl Fn([u8; 4]) -> bool) -> usize {
-		frame
-			.pixels()
-			.as_chunks::<4>()
-			.0
-			.iter()
-			.filter(|p| predicate(**p))
-			.count()
+	/// `state` drawn `scale` logical px per pose unit.
+	fn frame_at(compositor: &mut Compositor, state: &RenderState, scale: f32) -> Arc<Frame> {
+		let view_box = compositor.view_box(state.pose);
+		compositor.frame(state, [view_box.width as f32 * scale, view_box.height as f32 * scale])
 	}
 
-	fn count_rgb(frame: &Frame, rgb: [u8; 3]) -> usize {
-		count(frame, |p| p[..3] == rgb && p[3] > 0)
+	fn count(image: &gfx::Image, predicate: impl Fn([u8; 4]) -> bool) -> usize {
+		image.pixels.iter().filter(|p| predicate(p.0)).count()
+	}
+
+	fn count_rgb(image: &gfx::Image, rgb: [u8; 3]) -> usize {
+		count(image, |p| p[..3] == rgb && p[3] > 0)
 	}
 
 	fn inline_compositor(root: SceneNode) -> Compositor {
@@ -1096,42 +1019,51 @@ mod tests {
 	}
 
 	#[test]
-	fn frame_cache_reuses_stable_images() {
+	fn frame_reuses_stable_recordings() {
 		let mut compositor = cat();
 		let mut state = at(0.2);
-		let first = compositor.render(&state, 8.0);
-		let second = compositor.render(&state, 8.0);
-		assert!(Arc::ptr_eq(&first, &second));
-		assert_eq!(compositor.cache_stats().frame_hits, 1);
+		let first = compositor.frame(&state, [400.0, 400.0]);
+		assert!(Arc::ptr_eq(&first, &compositor.frame(&state, [400.0, 400.0])));
+		assert_eq!(compositor.cache_stats().reused, 1);
+		let resized = compositor.frame(&state, [200.0, 200.0]);
+		assert_ne!(first, resized, "a new size records anew");
 		state.pattern.eye_color = "#333333".into();
-		assert!(!Arc::ptr_eq(&first, &compositor.render(&state, 8.0)), "a new look redraws");
-		assert_eq!(compositor.cache_stats().frame_misses, 2);
+		let restyled = compositor.frame(&state, [200.0, 200.0]);
+		assert_ne!(resized, restyled, "a new look records anew");
+		assert_eq!(compositor.cache_stats().recorded, 3);
+		// Each recording is a newer version of one canvas, which the renderer
+		// redraws in place.
+		assert_eq!(restyled.fragment.id, first.fragment.id);
+		assert_eq!(restyled.fragment.version, first.fragment.version + 2);
 	}
 
 	#[test]
-	fn frame_cache_tracks_flower_face_movement() {
+	fn frame_tracks_flower_face_movement() {
 		let mut compositor = flower();
 		let mut state = at(0.2);
-		let still = compositor.render(&state, 8.0);
+		let still = frame_at(&mut compositor, &state, 8.0);
 		state.tracking.face = Point { x: 2.0, y: 0.0 };
-		let moved = compositor.render(&state, 8.0);
-		assert_eq!(compositor.cache_stats().frame_misses, 2);
-		assert_ne!(still.pixels(), moved.pixels(), "the face moved");
+		let moved = frame_at(&mut compositor, &state, 8.0);
+		assert_eq!(compositor.cache_stats().recorded, 2);
+		let Some(mut gpu) = Offscreen::new() else {
+			return;
+		};
+		assert_ne!(gpu.fill(&still), gpu.fill(&moved), "the face moved");
 	}
 
 	#[test]
-	fn frame_cache_coalesces_subpixel_cursor_tracking() {
+	fn frame_coalesces_subpixel_cursor_tracking() {
 		let mut compositor = flower();
 		let mut state = at(0.2);
-		compositor.render(&state, 8.0);
+		frame_at(&mut compositor, &state, 8.0);
 		state.tracking.face = Point { x: 0.1, y: 0.0 };
 		state.tracking.body = Point { x: 0.05, y: 0.1 };
-		compositor.render(&state, 8.0);
-		assert_eq!(compositor.cache_stats().frame_hits, 1);
+		frame_at(&mut compositor, &state, 8.0);
+		assert_eq!(compositor.cache_stats().reused, 1);
 	}
 
 	#[test]
-	fn scroll_unroll_reuses_cached_frames_without_freezing_the_animation() {
+	fn scroll_unroll_reuses_frames_without_freezing_the_animation() {
 		let mut compositor = cat();
 		let mut state = RenderState {
 			pose: PetPose::Scroll,
@@ -1139,16 +1071,19 @@ mod tests {
 			scroll_progress: ScrollReaction::progress(Some(0.0), 0.05),
 			..RenderState::default()
 		};
-		let early = compositor.render(&state, 8.0);
+		let early = frame_at(&mut compositor, &state, 8.0);
 		state.time = 7.3;
-		assert!(Arc::ptr_eq(&early, &compositor.render(&state, 8.0)));
+		assert!(Arc::ptr_eq(&early, &frame_at(&mut compositor, &state, 8.0)));
 		state.scroll_progress = ScrollReaction::progress(Some(0.0), 0.2);
-		let late = compositor.render(&state, 8.0);
-		assert_ne!(early.pixels(), late.pixels(), "the paper must keep unrolling");
+		let late = frame_at(&mut compositor, &state, 8.0);
+		let Some(mut gpu) = Offscreen::new() else {
+			return;
+		};
+		assert_ne!(gpu.fill(&early), gpu.fill(&late), "the paper must keep unrolling");
 	}
 
 	#[test]
-	fn stretch_default_frame_cache_ignores_cursor_tracking() {
+	fn stretch_default_frame_ignores_cursor_tracking() {
 		let mut compositor = flower();
 		let mut state = RenderState {
 			pose: PetPose::StretchDefault,
@@ -1156,64 +1091,70 @@ mod tests {
 			stretch_pose_progress: 0.6,
 			..RenderState::default()
 		};
-		compositor.render(&state, 8.0);
+		frame_at(&mut compositor, &state, 8.0);
 		state.tracking.face = Point { x: 2.0, y: 1.0 };
 		state.tracking.eyes = Point { x: 1.0, y: 0.5 };
 		state.tracking.pupils = Point { x: 1.5, y: 1.0 };
-		compositor.render(&state, 8.0);
-		assert_eq!(compositor.cache_stats().frame_hits, 1);
+		frame_at(&mut compositor, &state, 8.0);
+		assert_eq!(compositor.cache_stats().reused, 1);
 	}
 
 	#[test]
-	fn idle_frame_key_is_plain_data_and_repeats_hit_the_cache() {
+	fn idle_frame_key_is_plain_data_and_repeats_reuse_the_frame() {
 		// The key is fixed-size data (plus the shared pattern `Arc`), so
-		// building it for a cache hit allocates nothing.
+		// building it for a reused frame allocates nothing.
 		const { assert!(!std::mem::needs_drop::<VisualSignature>()) };
 		let mut compositor = cat();
 		let mut state = at(0.25);
 		state.tracking.eyes = Point { x: 1.0, y: 0.5 };
 		state.knead_phase = 0.3;
-		let first = compositor.render(&state, 8.0);
-		let second = compositor.render(&state, 8.0);
-		assert!(Arc::ptr_eq(&first, &second));
-		assert_eq!(compositor.cache_stats().frame_hits, 1);
-		assert_eq!(compositor.frame_key(&state, 8.0), compositor.frame_key(&state, 8.0));
+		let first = frame_at(&mut compositor, &state, 8.0);
+		assert!(Arc::ptr_eq(&first, &frame_at(&mut compositor, &state, 8.0)));
+		assert_eq!(compositor.cache_stats().reused, 1);
+		assert_eq!(compositor.frame_key(&state), compositor.frame_key(&state));
 		state.tracking.eyes = Point { x: -1.0, y: 0.5 };
-		assert_ne!(compositor.frame_key(&state, 8.0), compositor.frame_key(&at(0.25), 8.0));
+		assert_ne!(compositor.frame_key(&state), compositor.frame_key(&at(0.25)));
 	}
 
 	#[test]
-	fn idle_animation_frame_cache_quantizes_120hz_ticks() {
+	fn idle_animation_frames_quantize_120hz_ticks() {
 		let mut compositor = cat();
 		for index in 0..120 {
-			compositor.render(&at(f64::from(index) / 120.0), 8.0);
+			frame_at(&mut compositor, &at(f64::from(index) / 120.0), 8.0);
 		}
-		assert!(compositor.cache_stats().frame_hits > 80, "{:?}", compositor.cache_stats());
+		assert!(compositor.cache_stats().reused > 80, "{:?}", compositor.cache_stats());
 	}
 
 	#[test]
 	fn idle_compositor_renders_pixels() {
 		let mut state = RenderState::default();
 		state.pattern.head = vec![Spot { x: 1, y: 1, color: "#FF0000".into() }];
-		let frame = cat().render(&state, 1.0);
-		assert_eq!((frame.width(), frame.height()), (50, 50));
-		assert!(count(&frame, |p| p[3] > 0) > 80);
+		let frame = frame_at(&mut cat(), &state, 1.0);
+		assert_eq!(frame.size(), [50.0, 50.0]);
+		let Some(mut gpu) = Offscreen::new() else {
+			return;
+		};
+		assert!(count(&gpu.fill(&frame), |p| p[3] > 0) > 80);
 	}
 
 	#[test]
 	fn flower_rig_renders_every_pose() {
+		let Some(mut gpu) = Offscreen::new() else {
+			return;
+		};
 		let mut compositor = flower();
 		for pose in PetPose::ALL {
 			let state = RenderState { pose, ..RenderState::default() };
-			let view_box = compositor.view_box(pose);
-			let frame = compositor.render(&state, 6.0);
-			assert_eq!(frame.width(), (view_box.width * 6.0).ceil() as u32, "{pose:?}");
-			assert!(count(&frame, |p| p[3] > 0) > 500, "{pose:?} drew too few pixels");
+			let image = gpu.fill(&frame_at(&mut compositor, &state, 6.0));
+			assert!(count(&image, |p| p[3] > 0) > 500, "{pose:?} drew too few pixels");
 		}
 	}
 
 	#[test]
 	fn flower_skin_ignores_user_cat_pattern() {
+		let Some(mut gpu) = Offscreen::new() else {
+			return;
+		};
 		let state = RenderState {
 			pattern: PatternModel {
 				base_color: "#b35a2a".into(),
@@ -1225,43 +1166,30 @@ mod tests {
 			},
 			..RenderState::default()
 		};
-		let frame = flower().render(&state, 6.0);
+		let image = gpu.fill(&frame_at(&mut flower(), &state, 6.0));
 		let near = |p: [u8; 4], rgb: [i32; 3]| {
 			p[3] > 200 && (0..3).all(|i| (i32::from(p[i]) - rgb[i]).abs() < 18)
 		};
-		assert!(count(&frame, |p| near(p, [0x9b, 0x7c, 0xb8])) > 200, "purple shirt");
-		assert!(count(&frame, |p| near(p, [0xc8, 0x55, 0x2f])) > 200, "terracotta petals and tail");
-	}
-
-	#[test]
-	fn render_scale_supersamples_and_caps() {
-		let view_box = cat().view_box(PetPose::Idle);
-		assert!((render_scale(5.0, 2.0, view_box) - 10.0).abs() < 1e-3);
-		assert!(render_scale(20.0, 2.0, view_box) * 50.0 <= 768.1);
-		assert_eq!(render_scale(0.1, 1.0, view_box), 1.0);
-	}
-
-	#[test]
-	fn render_supersamples_bitmap_to_requested_scale() {
-		let mut compositor = cat();
-		let base = compositor.render(&RenderState::default(), 1.0);
-		let hi = compositor.render(&RenderState::default(), 4.0);
-		assert_eq!((hi.width(), hi.height()), (base.width() * 4, base.height() * 4));
+		assert!(count(&image, |p| near(p, [0x9b, 0x7c, 0xb8])) > 200, "purple shirt");
+		assert!(count(&image, |p| near(p, [0xc8, 0x55, 0x2f])) > 200, "terracotta petals and tail");
 	}
 
 	#[test]
 	fn renders_stroke_only_svg_paths() {
+		let Some(mut gpu) = Offscreen::new() else {
+			return;
+		};
 		let root = node("svg", &[("fill", "none")], vec![node(
 			"path",
 			&[("d", "M1 4H7"), ("fill", "none"), ("stroke", "#FF0000"), ("stroke-width", "1")],
 			vec![],
 		)]);
-		let frame = inline_compositor(root).render(&RenderState::default(), 1.0);
-		assert!(count(&frame, |p| p[3] > 0 && p[0] > p[1] && p[0] > p[2]) > 0);
+		let image = gpu.fill(&frame_at(&mut inline_compositor(root), &RenderState::default(), 4.0));
+		assert!(count(&image, |p| p[3] > 0 && p[0] > p[1] && p[0] > p[2]) > 0);
 	}
 
 	#[test]
-	fn uses_pattern_outline_color() {
+	fn draws_the_pattern_outline_one_pose_unit_around_the_fill() {
 		let root = node("svg", &[], vec![node(
 			"rect",
 			&[("x", "2"), ("y", "2"), ("width", "4"), ("height", "4"), ("fill", "var(--cat-color)")],
@@ -1270,62 +1198,73 @@ mod tests {
 		let mut state = RenderState::default();
 		state.pattern.outline_color = "#00FF00".into();
 		let mut compositor = inline_compositor(root);
-		let frame = compositor.render(&state, 3.4);
-		let outline = frame.outline();
-		assert_eq!(outline, Outline {
-			radius:      3,
-			frame_width: 28,
-			color:       Rgb8([0, 255, 0]),
-		});
-		assert_eq!(count_rgb(&frame, [0, 255, 0]), 0, "the frame is the fill only");
-		// Drawn at half the frame's pixels the outline thins with it.
-		assert_eq!(outline.filter(14.0), gfx::Filter::Outline {
-			radius: 1.5,
-			color:  Rgba::new(0.0, 1.0, 0.0, 1.0),
-		});
+		// 4 px per pose unit: the fill covers 8..24 of the 32 px frame.
+		let frame = compositor.frame(&state, [32.0, 32.0]);
+		assert_eq!(frame.outline_color(), Rgb8([0, 255, 0]));
 		state.pattern.outline_color = "nope".into();
-		assert_eq!(compositor.render(&state, 1.0).outline().color, Rgb8([255, 255, 255]));
+		assert_eq!(compositor.frame(&state, [32.0, 32.0]).outline_color(), Rgb8([255, 255, 255]));
+		let Some(mut gpu) = Offscreen::new() else {
+			return;
+		};
+		assert_eq!(count_rgb(&gpu.fill(&frame), [0, 255, 0]), 0, "the fill has no outline");
+		let mut scene = gfx::Scene::new();
+		frame.draw(&mut scene, gfx::Rect::new(8.0, 8.0, 32.0, 32.0), Mat4::IDENTITY);
+		let image = gpu.render(&scene, [48, 48]);
+		let green = |x: u32| image.pixel(x, 24).0 == [0, 255, 0, 255];
+		assert!(green(13) && green(14), "the outline hugs the fill");
+		assert!(!green(24), "under the fill");
+		assert_eq!(image.pixel(10, 24).0[3], 0, "past one pose unit");
 	}
 
 	#[test]
 	fn renders_pattern_spot_and_odd_eye_colors() {
+		let Some(mut gpu) = Offscreen::new() else {
+			return;
+		};
 		let mut state = RenderState::default();
 		state.pattern.odd_eye = true;
 		state.pattern.eye_color_left = "#00FF00".into();
 		state.pattern.eye_color_right = "#0000FF".into();
 		state.pattern.head = vec![Spot { x: 1, y: 1, color: "#FF0000".into() }];
-		let frame = cat().render(&state, 1.0);
-		assert!(count_rgb(&frame, [255, 0, 0]) > 0);
-		assert!(count_rgb(&frame, [0, 255, 0]) > 0);
-		assert!(count_rgb(&frame, [0, 0, 255]) > 0);
+		let image = gpu.fill(&frame_at(&mut cat(), &state, 1.0));
+		assert!(count_rgb(&image, [255, 0, 0]) > 0);
+		assert!(count_rgb(&image, [0, 255, 0]) > 0);
+		assert!(count_rgb(&image, [0, 0, 255]) > 0);
 	}
 
 	#[test]
 	fn built_in_preset_renders_from_mapped_cells() {
+		let Some(mut gpu) = Offscreen::new() else {
+			return;
+		};
 		let store = PresetStore::new();
 		let state = RenderState {
 			pattern: store.get("mackerel-tabby").unwrap().pattern.clone(),
 			..RenderState::default()
 		};
-		assert!(count_rgb(&cat().render(&state, 1.0), [136, 105, 67]) > 0);
+		assert!(count_rgb(&gpu.fill(&frame_at(&mut cat(), &state, 1.0)), [136, 105, 67]) > 0);
 	}
 
 	/// Rows are top-down here (Swift's `CGImage` bytes were bottom-up), so the
 	/// Swift row bounds are mirrored: `row' = 49 - row`.
 	#[test]
 	fn hunting_pupil_tracking_stays_in_crouched_eyes() {
+		let Some(mut gpu) = Offscreen::new() else {
+			return;
+		};
 		let mut state = RenderState { hunting: true, hunting_enter: 1.0, ..RenderState::default() };
 		state.pattern.base_color = "#C8A66E".into();
 		state.pattern.eye_bg_color = "#FF0000".into();
 		state.pattern.eye_color = "#000000".into();
 		state.tracking.pupils = Point { x: 1.625, y: 1.625 };
-		let frame = cat().render(&state, 1.0);
-		let width = frame.width() as usize;
-		let (mut min_x, mut max_x, mut min_y, mut max_y) = (usize::MAX, 0, usize::MAX, 0);
-		for (i, p) in frame.pixels().as_chunks::<4>().0.iter().enumerate() {
-			if *p == [0, 0, 0, 255] {
-				let (x, y) = (i % width, i / width);
-				(min_x, max_x, min_y, max_y) = (min_x.min(x), max_x.max(x), min_y.min(y), max_y.max(y));
+		let image = gpu.fill(&frame_at(&mut cat(), &state, 1.0));
+		let (mut min_x, mut max_x, mut min_y, mut max_y) = (u32::MAX, 0, u32::MAX, 0);
+		for y in 0..image.height {
+			for x in 0..image.width {
+				if image.pixel(x, y).0 == [0, 0, 0, 255] {
+					(min_x, max_x, min_y, max_y) =
+						(min_x.min(x), max_x.max(x), min_y.min(y), max_y.max(y));
+				}
 			}
 		}
 		assert!(min_x >= 15 && max_x <= 30, "{min_x}..{max_x}");
@@ -1334,21 +1273,22 @@ mod tests {
 
 	#[test]
 	fn kneading_lifts_alternating_front_paws() {
+		let Some(mut gpu) = Offscreen::new() else {
+			return;
+		};
 		let mut compositor = cat();
 		let mut render = |time: f64, knead_phase: f64| {
 			let mut state = RenderState { time, knead_phase, ..RenderState::default() };
 			state.pattern.base_color = "#C8A66E".into();
-			compositor.render(&state, 4.0)
+			gpu.fill(&frame_at(&mut compositor, &state, 4.0))
 		};
-		let alpha = |frame: &Frame, x: usize, y: usize| {
-			frame.pixels()[(y * frame.width() as usize + x) * 4 + 3]
-		};
+		let alpha = |image: &gfx::Image, x: u32, y: u32| image.pixel(x, y).0[3];
 		// The paws' ground edge: the lowest row with alpha in the band.
-		let mut ground = |time: f64, knead: f64, band: std::ops::RangeInclusive<usize>| {
-			let frame = render(time, knead);
-			(0..frame.height() as usize)
+		let mut ground = |time: f64, knead: f64, band: std::ops::RangeInclusive<u32>| {
+			let image = render(time, knead);
+			(0..image.height)
 				.rev()
-				.find(|&y| band.clone().any(|x| alpha(&frame, x, y) > 0))
+				.find(|&y| band.clone().any(|x| alpha(&image, x, y) > 0))
 				.unwrap() as i64
 		};
 		let left = 66..=86;
@@ -1361,9 +1301,9 @@ mod tests {
 		assert!(ground(lift_right, 0.0, right.clone()) - ground(lift_right, 1.0, right) >= 4);
 		// The arch: the head's dome dips while kneading.
 		let mut dome = |knead: f64| {
-			let frame = render(lift_left, knead);
-			(0..frame.height() as usize)
-				.find(|&y| (82..=98).any(|x| alpha(&frame, x, y) > 0))
+			let image = render(lift_left, knead);
+			(0..image.height)
+				.find(|&y| (82..=98).any(|x| alpha(&image, x, y) > 0))
 				.unwrap() as i64
 		};
 		assert!(dome(1.0) - dome(0.0) >= 3);
@@ -1371,6 +1311,9 @@ mod tests {
 
 	#[test]
 	fn sleep_curl_pose_renders_curled_nap() {
+		let Some(mut gpu) = Offscreen::new() else {
+			return;
+		};
 		let mut compositor = cat();
 		let nap = RenderState {
 			pose: PetPose::SleepCurl,
@@ -1379,11 +1322,10 @@ mod tests {
 			pattern: PresetStore::new().default_pattern(),
 			..RenderState::default()
 		};
-		let nap_frame = compositor.render(&nap, 8.0);
+		let nap_image = gpu.fill(&frame_at(&mut compositor, &nap, 8.0));
 		let idle = RenderState { pose: PetPose::Idle, sleeping: false, ..nap.clone() };
-		let idle_frame = compositor.render(&idle, 8.0);
-		assert_eq!(nap_frame.width(), idle_frame.width());
-		assert_ne!(nap_frame.pixels(), idle_frame.pixels());
-		assert_eq!(flower().render(&nap, 8.0).width(), nap_frame.width());
+		let idle_image = gpu.fill(&frame_at(&mut compositor, &idle, 8.0));
+		assert_eq!(nap_image.width, idle_image.width);
+		assert_ne!(nap_image, idle_image);
 	}
 }
