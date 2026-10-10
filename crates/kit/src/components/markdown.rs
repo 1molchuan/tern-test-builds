@@ -85,10 +85,11 @@ use stencil_markdown::{
 use stencil_math::{Paint, Style};
 use stencil_ui::{
 	Component, EventKind, Handle, HasUi, ImageKey, InlineStyle, Key, NodeId, PaintCx, Tag, Ui,
-	css::{Keyword, Length, Property as P, Value},
+	css::{Length, Property as P, Value},
 	gfx,
 };
 
+use super::lazy_box;
 use crate::{
 	Button, ButtonHandle, DiagramFit, DiagramHandle, DiagramView,
 	highlight::{self, Grammar},
@@ -1741,14 +1742,6 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			}
 		}
 	}
-}
-
-/// Makes `el` a `content-visibility: auto` box standing in by `height` px
-/// until it is first laid out.
-fn lazy_box<A: 'static>(ui: &mut Ui<A>, el: NodeId, height: f32) {
-	ui.style(el)
-		.set(P::ContentVisibility, Keyword::Auto)
-		.text(P::ContainIntrinsicHeight, &format!("auto {height}px"));
 }
 
 /// The last path segment of an image source (its accessible name when it

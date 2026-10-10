@@ -37,7 +37,10 @@ mod tooltip;
 mod tree;
 
 use stencil_icons::Icon;
-use stencil_ui::{Component, NodeId, Ui};
+use stencil_ui::{
+	Component, NodeId, Ui,
+	css::{Keyword, Property as P},
+};
 
 pub use self::{
 	avatar::*,
@@ -74,4 +77,13 @@ fn decorative_icon<A: 'static>(ui: &mut Ui<A>, icon: Icon, parent: NodeId) -> No
 	let svg = Component::<A>::mount(icon, ui, parent).root;
 	ui.set_attr(svg, "aria-hidden", "true");
 	svg
+}
+
+/// Makes `el` a `content-visibility: auto` box standing in by `height` px
+/// until it is first laid out: while far from view its contents skip
+/// style, layout and paint (long Markdown documents, search results).
+fn lazy_box<A: 'static>(ui: &mut Ui<A>, el: NodeId, height: f32) {
+	ui.style(el)
+		.set(P::ContentVisibility, Keyword::Auto)
+		.text(P::ContainIntrinsicHeight, &format!("auto {height}px"));
 }

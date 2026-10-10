@@ -26,6 +26,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - QR codes printed with block characters (`npx expo start`) draw without gaps between cells and scan
 - Notification banners show above a browser block's page instead of under it, and clicking or swiping them works there
 - Linux (Wayland): pressing a key once while Tern is busy, such as typing in Settings search on a slower machine, no longer types a burst of extra letters
+- Settings search keeps up with typing instead of pausing on each letter, most of all the first one on slower machines
 
 ## 0.7.0
 

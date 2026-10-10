@@ -462,6 +462,15 @@ impl Document {
 		Some([top, (clip.bottom() - place.origin[1]).clamp(top, h)])
 	}
 
+	/// Whether `content-visibility` skips `node`'s contents (`hidden`, or
+	/// `auto` while not relevant to the user): its descendants have no
+	/// boxes, though they show once it is relevant
+	/// ([`Self::focus`] or [`Self::scroll_into_view`] on one makes it so).
+	/// Reads the layout as it stands (call after [`Self::flush`]).
+	pub fn skips_contents(&self, node: NodeId) -> bool {
+		skips(&self.nodes[node])
+	}
+
 	/// Sets whether `content-visibility: auto` and engine virtual containers
 	/// follow the clip viewport (`true`, the default) or lay out everything
 	/// (`false`: every element relevant, every container wanting all its

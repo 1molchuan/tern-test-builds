@@ -18,12 +18,17 @@
 //!
 //! Search lists every page's rows whose label, hint (or keys) contain each
 //! word of the query, under their page's heading (a click or ⏎ opens that
-//! page); a section whose title matches shows whole.
+//! page); a section whose title matches shows whole. Every page is built
+//! once when a search starts, and each new query hides and shows what was
+//! built; a result section far from view skips its style and layout
+//! (`content-visibility: auto`) until scrolled near or focused.
 //!
-//! The page rebuilds only when its structure changes: the page, the query,
-//! the app's [`PrefsApp::Key`] or an explicit [`refresh`]; controls update in
-//! place, and a rebuild of the same page keeps the scroll position and puts
-//! focus back on the same row and control.
+//! The page rebuilds only when its structure changes: the page, a search
+//! starting or ending, the app's [`PrefsApp::Key`] or an explicit
+//! [`refresh`]. The key is read after the build, so what building itself
+//! opened (a repository a page reads) doesn't rebuild the page again.
+//! Controls update in place, and a rebuild of the same page keeps the
+//! scroll position and puts focus back on the same row and control.
 //!
 //! Keys (omp's settings, natively). The page holds focus: Tab and ⇧Tab
 //! cycle through its controls and never leave it. The page tabs are one Tab
@@ -77,6 +82,10 @@ const SAVE_DELAY_MS: f64 = 450.0;
 /// How long a sequence recorder ([`KeyEdit::then`]) waits after a chord for
 /// the next before it adds what it has (ms).
 pub const THEN_MS: f64 = 1_000.0;
+
+/// Height a search result section stands in by until first laid out (px;
+/// about the median section).
+const RESULT_SECTION_PX: f32 = 280.0;
 
 /// A preferences page of an app: its nav row and document header.
 pub trait Page: Copy + Eq + 'static {
@@ -169,8 +178,24 @@ pub struct Options {
 	pub form:   Form,
 }
 
-/// What the document last showed: page, key, query, revision.
-type Shown<A> = (<A as PrefsApp>::Page, <A as PrefsApp>::Key, String, u64);
+/// What the document last showed: page, key (as the build left it),
+/// whether it lists search results, revision.
+type Shown<A> = (<A as PrefsApp>::Page, <A as PrefsApp>::Key, bool, u64);
+
+/// The search results' parts that follow the query, and the query they
+/// show ([`show_matches`]).
+struct Found {
+	/// `Search · n settings`.
+	eyebrow:    NodeId,
+	/// `Settings matching “…”`.
+	title:      NodeId,
+	/// The note shown when nothing matches.
+	none:       NodeId,
+	/// Its title.
+	none_title: NodeId,
+	/// The query the results show.
+	query:      String,
+}
 
 /// The mounted page and its state (a field of the app, [`PrefsApp::prefs`]).
 pub struct Prefs<A: PrefsApp> {
@@ -194,6 +219,8 @@ pub struct Prefs<A: PrefsApp> {
 	query:     String,
 	/// What the document last showed.
 	shown:     Option<Shown<A>>,
+	/// The search results, while the document lists them.
+	found:     Option<Found>,
 	/// Bumped to force a rebuild.
 	rev:       u64,
 	/// Debounced saves: the latest request.
@@ -223,6 +250,7 @@ impl<A: PrefsApp> Default for Prefs<A> {
 			into:      NodeId::default(),
 			query:     String::new(),
 			shown:     None,
+			found:     None,
 			rev:       0,
 			save_seq:  0,
 			dirty:     false,
@@ -377,7 +405,7 @@ fn search_key<A: PrefsApp>(app: &mut A, ev: &mut Event) {
 				.children(doc)
 				.iter()
 				.copied()
-				.find(|&n| ui.has_class(n, "pf-part"));
+				.find(|&n| ui.has_class(n, "pf-part") && ui.attr(n, "hidden").is_none());
 			let heading = part.and_then(|p| ui.children(p).first().copied());
 			if let Some(page) = heading.and_then(|h| part_page(app, h)) {
 				show(app, page);
@@ -477,15 +505,18 @@ pub fn sync<A: PrefsApp>(app: &mut A) {
 	app.ui().add_class(root, "on");
 	let key = app.key();
 	let p = app.prefs();
-	let next = (page, key, p.query.clone(), p.rev);
-	if p.shown.as_ref() == Some(&next) {
+	let searching = !p.query.is_empty();
+	let rev = p.rev;
+	if p.shown.as_ref() == Some(&(page, key, searching, rev)) {
+		if searching {
+			show_matches(app);
+		}
 		return;
 	}
-	let searching = !next.2.is_empty();
 	let same_page = p
 		.shown
 		.as_ref()
-		.is_some_and(|s| s.0 == page && s.2.is_empty() != searching);
+		.is_some_and(|s| s.0 == page && s.2 == searching);
 	let (scroll, doc, root) = (p.scroll, p.doc, p.root);
 	let focused = app.ui().focused().filter(|&f| within(app.ui(), f, root));
 	let spot = same_page.then(|| spot(app.ui(), doc)).flatten();
@@ -500,14 +531,16 @@ pub fn sync<A: PrefsApp>(app: &mut A) {
 	ui.clear_children(doc);
 	ui.toggle_class(doc, "arrive", !same_page);
 	if searching {
-		results(app, &next.2);
+		results(app);
 	} else {
+		app.prefs().found = None;
 		header(app, page);
 		app.build(page);
 	}
 	app.ui()
 		.scroll_to(scroll, 0.0, top, ScrollBehavior::Instant);
-	app.prefs().shown = Some(next);
+	let key = app.key();
+	app.prefs().shown = Some((page, key, searching, rev));
 	if focused.is_some_and(|f| !app.ui().contains(f)) {
 		match spot {
 			Some(spot) => restore(app, &spot),
@@ -544,30 +577,47 @@ fn holds<A: 'static>(ui: &Ui<A>, n: NodeId) -> bool {
 /// The document's stops in order (see the module docs): rows, list items
 /// with controls, search result headings, and the other children of a
 /// section's rows that hold controls. Unrendered ones are left out.
+///
+/// A search result section far from view has no boxes inside: its rows
+/// count unless the search hid them (landing on one lays it out), its
+/// other stops only once it is laid out.
 fn stops<A: 'static>(ui: &mut Ui<A>, doc: NodeId) -> Vec<NodeId> {
-	fn walk<A: 'static>(ui: &mut Ui<A>, node: NodeId, rows: bool, out: &mut Vec<NodeId>) {
+	/// `skipped`: under an element whose contents skip layout.
+	fn walk<A: 'static>(
+		ui: &mut Ui<A>,
+		node: NodeId,
+		rows: bool,
+		skipped: bool,
+		out: &mut Vec<NodeId>,
+	) {
 		for n in ui.children(node).to_vec() {
 			if ui.node(n).tag().is_none() {
 				continue;
 			}
-			let r = ui.rect(n);
-			if r.w <= 0.0 && r.h <= 0.0 {
+			let shown = if skipped {
+				ui.attr(n, "hidden").is_none()
+			} else {
+				let r = ui.rect(n);
+				r.w > 0.0 || r.h > 0.0
+			};
+			if !shown {
 				continue;
 			}
 			if ui.has_class(n, "pf-row") || ui.has_class(n, "pf-part-h") {
 				out.push(n);
 			} else if ui.has_class(n, "pf-item") || (rows && !ui.has_class(n, "pf-list")) {
-				if !focus::focusables(ui, n).is_empty() {
+				if !skipped && !focus::focusables(ui, n).is_empty() {
 					out.push(n);
 				}
 			} else {
 				let rows = ui.has_class(n, "pf-rows");
-				walk(ui, n, rows, out);
+				let skipped = skipped || ui.skips_contents(n);
+				walk(ui, n, rows, skipped, out);
 			}
 		}
 	}
 	let mut out = Vec::new();
-	walk(ui, doc, false, &mut out);
+	walk(ui, doc, false, false, &mut out);
 	out
 }
 
@@ -899,15 +949,16 @@ fn header<A: PrefsApp>(app: &mut A, page: A::Page) {
 
 // ----------------------------------------------------------------- search
 
-/// Builds every page into the document and keeps the rows matching
-/// `query`, each page under its heading; says so when nothing matches.
-fn results<A: PrefsApp>(app: &mut A, query: &str) {
+/// Builds every page into the document, each under its heading, and shows
+/// what matches the query ([`show_matches`]). Each section stands in by
+/// [`RESULT_SECTION_PX`] until it comes near the view.
+fn results<A: PrefsApp>(app: &mut A) {
 	let doc = app.prefs().doc;
 	let ui = app.ui();
 	let head = ui!(ui, doc =>
 		<header class="pf-head pf-found">
 			<div ref=eyebrow class="pf-eyebrow mono"/>
-			<h1 class="pf-title">{format!("Settings matching “{query}”")}</h1>
+			<h1 ref=title class="pf-title"/>
 		</header>
 	);
 	for (i, page) in pages(app).into_iter().enumerate() {
@@ -922,21 +973,50 @@ fn results<A: PrefsApp>(app: &mut A, query: &str) {
 		);
 		app.prefs().into = r.body;
 		app.build(page);
+		let ui = app.ui();
+		for sec in ui.children(r.body).to_vec() {
+			if ui.has_class(sec, "pf-sec") {
+				super::lazy_box(ui, sec, RESULT_SECTION_PX);
+			}
+		}
 	}
 	app.prefs().into = doc;
-	let terms = terms(query);
 	let ui = app.ui();
-	let hits = filter(ui, doc, &terms);
-	ui.set_text(head.eyebrow, &format!("Search · {}", count(hits)));
-	if hits == 0 {
-		ui!(ui, doc =>
-			<div class="pf-none">
-				<span class="pf-none-ic"><i:search/></span>
-				<div class="t">{format!("No settings match “{query}”")}</div>
-				<div class="s">"Try a shorter word, or the name of a page."</div>
-			</div>
-		);
-	}
+	let none = ui!(ui, doc =>
+		<div class="pf-none">
+			<span class="pf-none-ic"><i:search/></span>
+			<div ref=title class="t"/>
+			<div class="s">"Try a shorter word, or the name of a page."</div>
+		</div>
+	);
+	app.prefs().found = Some(Found {
+		eyebrow:    head.eyebrow,
+		title:      head.title,
+		none:       none.root,
+		none_title: none.title,
+		query:      String::new(),
+	});
+	show_matches(app);
+}
+
+/// Shows the search results matching the query and hides the rest
+/// ([`filter`]), heading them with the query and their count; nothing to
+/// do while they show this query already.
+fn show_matches<A: PrefsApp>(app: &mut A) {
+	let p = app.prefs();
+	let doc = p.doc;
+	let Some(found) = p.found.as_mut().filter(|f| f.query != p.query) else {
+		return;
+	};
+	found.query.clone_from(&p.query);
+	let &mut Found { eyebrow, title, none, none_title, .. } = found;
+	let query = p.query.clone();
+	let ui = app.ui();
+	let hits = filter(ui, doc, &terms(&query));
+	ui.set_text(eyebrow, &format!("Search · {}", count(hits)));
+	ui.set_text(title, &format!("Settings matching “{query}”"));
+	ui.set_text(none_title, &format!("No settings match “{query}”"));
+	ui.set_attr(none, "hidden", hits > 0);
 }
 
 /// `n settings` / `1 setting`.
@@ -965,10 +1045,11 @@ fn search_text<A: 'static>(ui: &stencil_ui::Ui<A>, node: NodeId) -> String {
 		.map_or_default(|t| t.into_owned())
 }
 
-/// Removes what doesn't match `terms` from the search results in `doc`:
-/// rows (and anything else in a section) unless the section's title
-/// matches, sections left empty, pages left empty. Returns the rows kept
-/// (a whole section counts its rows, at least one).
+/// Hides what doesn't match `terms` in the search results in `doc` and
+/// shows what does, whatever an earlier query hid: rows (and anything else
+/// in a section) unless the section's title matches, sections left empty,
+/// pages left empty. Returns the rows shown (a whole section counts its
+/// rows, at least one).
 fn filter<A: 'static>(ui: &mut stencil_ui::Ui<A>, doc: NodeId, terms: &[String]) -> usize {
 	let mut total = 0;
 	for part in ui.children(doc).to_vec() {
@@ -990,34 +1071,24 @@ fn filter<A: 'static>(ui: &mut stencil_ui::Ui<A>, doc: NodeId, terms: &[String])
 				.copied()
 				.find(|&n| ui.has_class(n, "pf-rows"));
 			let Some(rows) = rows.filter(|_| ui.has_class(sec, "pf-sec")) else {
-				ui.remove(sec);
+				ui.set_attr(sec, "hidden", true);
 				continue;
 			};
-			let items = ui.children(rows).to_vec();
-			if matches(&search_text(ui, sec), terms) {
-				kept += items
-					.iter()
-					.filter(|&&n| ui.has_class(n, "pf-row"))
-					.count()
-					.max(1);
-				continue;
-			}
+			let whole = matches(&search_text(ui, sec), terms);
 			let mut hits = 0;
-			for item in items {
-				if ui.has_class(item, "pf-row") && matches(&search_text(ui, item), terms) {
-					hits += 1;
-				} else {
-					ui.remove(item);
-				}
+			for item in ui.children(rows).to_vec() {
+				let row = ui.has_class(item, "pf-row");
+				let shown = whole || (row && matches(&search_text(ui, item), terms));
+				ui.set_attr(item, "hidden", !shown);
+				hits += usize::from(shown && row);
 			}
-			if hits == 0 {
-				ui.remove(sec);
+			if whole {
+				hits = hits.max(1);
 			}
+			ui.set_attr(sec, "hidden", hits == 0);
 			kept += hits;
 		}
-		if kept == 0 {
-			ui.remove(part);
-		}
+		ui.set_attr(part, "hidden", kept == 0);
 		total += kept;
 	}
 	total
@@ -1650,8 +1721,22 @@ mod tests {
 		}
 	}
 
+	/// The `data-q` of every row under `node` no `hidden` hides.
+	fn shown(ui: &Ui<()>, node: stencil_ui::NodeId) -> Vec<String> {
+		if ui.attr(node, "hidden").is_some() {
+			return Vec::new();
+		}
+		if ui.has_class(node, "pf-row") {
+			return vec![super::search_text(ui, node)];
+		}
+		ui.children(node)
+			.iter()
+			.flat_map(|&n| shown(ui, n))
+			.collect()
+	}
+
 	#[test]
-	fn search_keeps_matching_rows_whole_matching_sections_and_drops_empty_pages() {
+	fn search_shows_matching_rows_whole_matching_sections_and_hides_empty_pages() {
 		let mut ui = Ui::<()>::new();
 		let doc = ui.body();
 		page(&mut ui, doc, &[
@@ -1659,22 +1744,25 @@ mod tests {
 			("Interface", &["Layout", "Tab orientation"][..]),
 		]);
 		page(&mut ui, doc, &[("Shell", &["Agent command"][..])]);
+		let shell = ui.children(doc)[1];
 		assert_eq!(filter(&mut ui, doc, &terms("tab")), 1);
-		assert_eq!(ui.children(doc).len(), 1, "the page without hits goes");
-		assert_eq!(
-			filter(&mut ui, doc, &terms("interface")),
-			1,
-			"a matching section keeps what is left of it"
-		);
-		let mut ui = Ui::<()>::new();
-		let doc = ui.body();
-		page(&mut ui, doc, &[
-			("Theme", &["Appearance"][..]),
-			("Interface", &["Layout", "Density"][..]),
-		]);
+		assert_eq!(shown(&ui, doc), ["tab orientation"]);
+		assert!(ui.attr(shell, "hidden").is_some(), "the page without hits hides");
 		assert_eq!(filter(&mut ui, doc, &terms("interface")), 2, "a whole section counts its rows");
+		assert_eq!(
+			shown(&ui, doc),
+			["layout", "tab orientation"],
+			"a matching section shows whole, rows the last query hid too"
+		);
 		assert_eq!(filter(&mut ui, doc, &terms("nothing here")), 0);
-		assert!(ui.children(doc).is_empty());
+		assert!(shown(&ui, doc).is_empty());
+		assert_eq!(filter(&mut ui, doc, &terms("a")), 4, "a broader query shows what was hidden");
+		assert_eq!(shown(&ui, doc), [
+			"appearance system light dark",
+			"layout",
+			"tab orientation",
+			"agent command"
+		]);
 	}
 
 	/// The keyboard model (module docs) on a sheet with two pages.
@@ -1683,7 +1771,8 @@ mod tests {
 		use stencil_ui::{HasUi, InputEvent, Key, Modifiers, NodeId, Ui};
 
 		use super::super::{
-			Form, Group, Options, Page, Prefs, PrefsApp, mount, section, segmented, show, switch,
+			Form, Group, Options, Page, Prefs, PrefsApp, find, mount, section, segmented, set_query,
+			show, switch,
 		};
 
 		#[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1724,6 +1813,9 @@ mod tests {
 			ui:       Ui<Self>,
 			prefs:    Prefs<Self>,
 			settings: Settings,
+			/// Something building page Two opens that the key reads (a
+			/// repository a page shows).
+			opened:   bool,
 		}
 
 		impl HasUi for App {
@@ -1733,7 +1825,7 @@ mod tests {
 		}
 
 		impl PrefsApp for App {
-			type Key = bool;
+			type Key = (bool, bool);
 			type Page = P;
 			type Settings = Settings;
 
@@ -1753,8 +1845,8 @@ mod tests {
 			}
 
 			// Turning Wrap on adds a row: the page rebuilds.
-			fn key(&self) -> bool {
-				self.settings.wrap
+			fn key(&self) -> (bool, bool) {
+				(self.settings.wrap, self.opened)
 			}
 
 			fn groups(&self) -> Vec<Group<P>> {
@@ -1764,7 +1856,14 @@ mod tests {
 			fn build(&mut self, page: P) {
 				let sec = section(self, "Text");
 				if page == P::Two {
+					self.opened = true;
 					switch(self, sec, "Extra", "", |s| s.extra, |s, v| s.extra = v);
+					// Sections enough to reach far past the view.
+					for i in 0..40 {
+						let sec = section(self, &format!("Block {i}"));
+						let label = format!("Row {i}");
+						switch(self, sec, &label, "", |s| s.extra, |s, v| s.extra = v);
+					}
 					return;
 				}
 				if self.settings.wrap {
@@ -1796,8 +1895,12 @@ mod tests {
 		}
 
 		fn open() -> (App, NodeId) {
-			let mut app =
-				App { ui: Ui::new(), prefs: Prefs::default(), settings: Settings::default() };
+			let mut app = App {
+				ui:       Ui::new(),
+				prefs:    Prefs::default(),
+				settings: Settings::default(),
+				opened:   false,
+			};
 			crate::install(&mut app.ui);
 			app.ui.set_viewport(500.0, 700.0, 1.0);
 			let body = app.ui.body();
@@ -1847,6 +1950,32 @@ mod tests {
 			app.ui.focus(app.prefs.search.expect("a search field"));
 			key(&mut app, Key::Escape);
 			assert!(!app.prefs.is_open(), "Esc on an empty search closes");
+		}
+
+		#[test]
+		fn a_page_opening_what_its_key_reads_is_built_once() {
+			let (mut app, _) = open();
+			show(&mut app, P::Two);
+			let doc = app.prefs.doc();
+			let row = find(&app.ui, doc, "pf-row").expect("page Two's first row");
+			app.render();
+			assert!(app.ui.contains(row), "the next render keeps the page it just built");
+		}
+
+		#[test]
+		fn end_reaches_the_last_search_result_however_far() {
+			let (mut app, _) = open();
+			set_query(&mut app, "row 1");
+			set_query(&mut app, "row");
+			key(&mut app, Key::Down);
+			let sections = app.ui.query_all(".pf-part .pf-sec").expect("a valid selector");
+			let &last = sections.last().expect("results");
+			app.ui.flush();
+			assert!(app.ui.skips_contents(last), "the last result section is far from view");
+			key(&mut app, Key::End);
+			assert_eq!(at(&app), "row 39", "End: the last result, which the last query showed");
+			key(&mut app, Key::Up);
+			assert_eq!(at(&app), "row 38");
 		}
 
 		#[test]
