@@ -1968,7 +1968,10 @@ mod tests {
 			set_query(&mut app, "row 1");
 			set_query(&mut app, "row");
 			key(&mut app, Key::Down);
-			let sections = app.ui.query_all(".pf-part .pf-sec").expect("a valid selector");
+			let sections = app
+				.ui
+				.query_all(".pf-part .pf-sec")
+				.expect("a valid selector");
 			let &last = sections.last().expect("results");
 			app.ui.flush();
 			assert!(app.ui.skips_contents(last), "the last result section is far from view");

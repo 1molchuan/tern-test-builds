@@ -130,7 +130,11 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 	let started = tool.status != ToolStatus::Pending || !output.is_empty();
 	if started {
 		let state = if !settled {
-			if job.is_some() { ("In background".to_owned(), "pending") } else { ("Running".to_owned(), "pending") }
+			if job.is_some() {
+				("In background".to_owned(), "pending")
+			} else {
+				("Running".to_owned(), "pending")
+			}
 		} else if timed_out {
 			("Timed out".to_owned(), "warning")
 		} else if tool.status == ToolStatus::Cancelled {

@@ -1284,6 +1284,51 @@ fn textarea_app(css: &str) -> (App, NodeId) {
 	(app, area)
 }
 
+#[test]
+fn zz_repro_double_click_word() {
+	let (mut app, area) = textarea_app("width:600px");
+	let text = "I believe they should get back to you";
+	app.ui.set_input_value(area, text);
+	app.ui.update(16.0);
+	let (origin, carets): ([f32; 2], Vec<(f32, f32)>) = {
+		let n = app.ui.node(area);
+		let inline = n.layout.inline.as_ref().unwrap();
+		let para = &inline.paragraph;
+		(
+			inline.origin,
+			(0..=text.len()).map(|i| (para.caret(0, i).0, para.caret(0, i).1)).collect(),
+		)
+	};
+	eprintln!("origin {origin:?} carets {carets:?}");
+	let at = |x: f32, y: f32, clicks: u32| InputEvent::PointerDown {
+		x,
+		y,
+		button: PointerButton::Primary,
+		clicks,
+		pointer: Pointer::MOUSE,
+		mods: Modifiers::default(),
+	};
+	let up_at = |x: f32, y: f32| InputEvent::PointerUp {
+		x,
+		y,
+		button: PointerButton::Primary,
+		pointer: Pointer::MOUSE,
+		mods: Modifiers::default(),
+	};
+	for i in 15..21 {
+		let x = origin[0] + (carets[i].0 + carets[i + 1].0) / 2.0;
+		let y = origin[1] + carets[i].1 + 5.0;
+		send(&mut app, at(x, y, 1), Some(area));
+		send(&mut app, up_at(x, y), Some(area));
+		let one = caret(&app, area);
+		send(&mut app, at(x, y, 2), Some(area));
+		let two = caret(&app, area);
+		send(&mut app, up_at(x, y), Some(area));
+		app.ui.update(32.0);
+		eprintln!("char {i} x {x}: one {one:?} two {two:?} after-up {:?}", caret(&app, area));
+	}
+}
+
 /// Index of the visual line textarea `area`'s caret is on.
 fn caret_line(app: &App, area: NodeId) -> usize {
 	let n = app.ui.node(area);

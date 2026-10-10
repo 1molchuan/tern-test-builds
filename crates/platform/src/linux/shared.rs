@@ -45,7 +45,14 @@ impl Repeat {
 	/// up.
 	fn after(self, now: f64) -> Self {
 		let next = self.due + self.interval;
-		Self { due: if next > now { next } else { now + self.interval }, ..self }
+		Self {
+			due: if next > now {
+				next
+			} else {
+				now + self.interval
+			},
+			..self
+		}
 	}
 }
 
