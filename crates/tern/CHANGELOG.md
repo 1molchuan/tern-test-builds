@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.7.2
+
 ### Added
 
 - **Desktop pet**: Desktop pet (Clawdi) in the palette puts Clawdi on your desktop, a cat that reacts to your typing and keeps track of your Claude Code and omp sessions
