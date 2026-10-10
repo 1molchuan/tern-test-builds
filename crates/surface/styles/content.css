@@ -564,6 +564,13 @@
 	background: light-dark(rgb(from var(--tc) r g b/24%), rgb(from var(--tc) r g b/30%));
 	border-radius: 3px;
 }
+/* a line cut at its drawn length: what was left out (code and diff rows) */
+.sf-elided {
+	margin-left: 8px;
+	color: var(--t4);
+	user-select: none;
+	-webkit-user-select: none;
+}
 
 /* ---------- diff */
 /* inside a card the card is the frame: the diff sits flush in its body */

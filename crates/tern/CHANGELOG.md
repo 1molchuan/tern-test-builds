@@ -35,6 +35,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Settings search keeps up with typing instead of pausing on each letter, most of all the first one on slower machines
 - File editor: Fold all and hovering the line numbers no longer freeze on files with unclosed or far-apart brackets, and typing stays fast with many blocks folded
 - File editor: an indented block no longer folds short at a line inside a multi-line string or comment
+- Search results (`rg`, `grep`) with a megabyte-long line no longer freeze Tern, even after reopening it; lines past 4,096 bytes (in plugin `code` and `diff` too) end in how much is left out
 
 ## 0.7.0
 

@@ -415,7 +415,8 @@ Draws a code block with Tern's highlighter, optional line numbers and marked lin
 background over the whole text, so multi-line strings and comments color right; lines show plain until their
 colors land. Unwrapped lines scroll sideways inside the block. The code block always has its full source height,
 but only the rows near the viewport are mounted. Without `wrap` the rows are one line tall; with `wrap` they keep
-their wrapped heights.
+their wrapped heights. A line longer than 4,096 bytes draws only its first 4,096 (cut at a character boundary),
+then a dim "… N more characters" (`span.sf-elided`); only the drawn part is highlighted and marked.
 
 **Preview.** `preview = { lines = N }` clamps a block taller than N drawn lines (a wrapped line counts as many) to
 its first N under a bottom fade (class `clamped`), with a `button.sf-code-more` after the body reading "K more
@@ -499,6 +500,7 @@ everything at once.
 | A line | `.sf-ln` (inner) |
 | A marked line | `.sf-ln.mk`, `.sf-ln[data-tone="error"]` |
 | Gutter, line text | `.sf-gut`, `.sf-lt` (inner) |
+| A cut line's note | `.sf-elided` (inner) |
 | A mark's range | `.sf-ln.mk .sf-em` |
 | Tokens | `.tk-*` |
 
@@ -544,6 +546,8 @@ diff with no changes shows "No changes".
 **The Edits setting.** For any `mode` but `unified` and `split`, Tern's "Edits" setting decides: Inline (the default) draws
 unified; Split draws side by side when the block is wider than 112 cells and unified otherwise, re-deciding as
 the width changes. An explicit `mode` wins over the setting.
+
+A line longer than 4,096 bytes is cut as in [`code`](#code), its note included.
 
 Paired lines (the i-th `-` and the i-th `+` of one change) get word-level emphasis (`.sf-em`) on the words that
 changed, unless either line is over 1000 bytes or both sides are mostly rewritten. Between hunks a fold row says

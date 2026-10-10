@@ -12,8 +12,8 @@
 //! DOM: `div.sf-code[.numbers][.wrap][.clamped] > div.sf-code-head (file
 //! icon + dim directory + file name; hidden without `path`) +
 //! div.sf-code-body (scrolls sideways unless wrapping) > div.sf-code-lines >
-//! div.sf-ln[.mk][data-tone] > (span.sf-gut + span.sf-lt)…, then
-//! button.sf-code-more[.open][.sf-hidden]`.
+//! div.sf-ln[.mk][data-tone] > (span.sf-gut + span.sf-lt[> span.sf-elided])…,
+//! then button.sf-code-more[.open][.sf-hidden]`.
 //!
 //! A preview clamps the body to N drawn lines (a wrapped line counts as
 //! many) under a bottom fade when the code is taller, decided in [`clamp`]
@@ -29,6 +29,10 @@
 //! its highlighted spans, so rows mounted later, rows re-shown after
 //! scrolling, and unchanged lines of a streaming text paint at once without
 //! waiting for the next job.
+//!
+//! A row draws at most [`LINE_BYTES`] of its line ([`drawn`]); a longer
+//! line ends in `span.sf-elided` counting the characters left out, and is
+//! highlighted only as far as it is drawn.
 //!
 //! Every code block is virtual: `div.sf-code-lines` is an engine virtual
 //! container keyed by line index (stamped with the line's revision). The
@@ -63,6 +67,18 @@ use crate::{
 	tokens::TONES,
 	view::{Cx, FitWhen, Mounted, Pass, State},
 };
+
+/// Most bytes of a line a row draws.
+///
+/// Past it the line is cut at a character boundary. A row is a DOM run per
+/// token and match, so a megabyte on one line (minified JSON in search
+/// results) would otherwise stall the UI thread styling and laying it out.
+pub const LINE_BYTES: usize = 4_096;
+
+/// The part of `line` a row draws (see [`LINE_BYTES`]).
+pub fn drawn(line: &str) -> &str {
+	&line[..line.floor_char_boundary(LINE_BYTES)]
+}
 
 /// Job generations: a poll only drives the job it was started for.
 static GENERATION: AtomicU64 = AtomicU64::new(1);
@@ -180,9 +196,12 @@ fn step<A: 'static, S: Lit>(ui: &mut Ui<A>, s: &mut S, epoch: u64) -> bool {
 	true
 }
 
-/// Replaces `el`'s children with `line`: highlighted runs (`span.tk-*`)
-/// from `spans`, the byte ranges `emph` wrapped in `span.sf-em` (word-level
-/// diff emphasis). Ranges off char boundaries are skipped.
+/// Replaces `el`'s children with the [`drawn`] part of `line`.
+///
+/// Highlighted runs (`span.tk-*`) from `spans`, the byte ranges `emph`
+/// (sorted) wrapped in `span.sf-em` (word-level diff emphasis, search
+/// matches), then for a cut line a `span.sf-elided` counting the characters
+/// left out. Ranges off char boundaries are skipped.
 pub fn paint_line<A: 'static>(
 	ui: &mut Ui<A>,
 	el: NodeId,
@@ -191,19 +210,29 @@ pub fn paint_line<A: 'static>(
 	emph: &[Range<usize>],
 ) {
 	ui.clear_children(el);
+	let shown = drawn(line);
 	let mut at = 0;
 	for r in emph {
-		if r.start < at || line.get(r.clone()).is_none_or(str::is_empty) {
+		let r = r.start..r.end.min(shown.len());
+		if r.start < at || shown.get(r.clone()).is_none_or(str::is_empty) {
 			continue;
 		}
-		runs(ui, el, line, at..r.start, spans);
+		runs(ui, el, shown, at..r.start, spans);
 		let em = ui.create(Tag::Span);
 		ui.add_class(em, "sf-em");
 		ui.append(el, em);
-		runs(ui, em, line, r.clone(), spans);
+		runs(ui, em, shown, r.clone(), spans);
 		at = r.end;
 	}
-	runs(ui, el, line, at..line.len(), spans);
+	runs(ui, el, shown, at..shown.len(), spans);
+	if shown.len() < line.len() {
+		let left = line[shown.len()..].chars().count();
+		let cut = ui.create(Tag::Span);
+		ui.add_class(cut, "sf-elided");
+		let s = if left == 1 { "" } else { "s" };
+		ui.append_text(cut, &format!("… {left} more character{s}"));
+		ui.append(el, cut);
+	}
 }
 
 /// Appends `line[range]` to `parent`, split into plain text and token runs.
@@ -217,8 +246,15 @@ fn runs<A: 'static>(
 	if range.is_empty() {
 		return;
 	}
+	let spans = spans.map_or(&[][..], Vec::as_slice);
+	// Spans are sorted and disjoint: start at the first one reaching into
+	// `range`, so painting a line's many `emph` ranges stays linear.
+	let first = spans.partition_point(|(_, r)| r.end <= range.start);
 	let mut at = range.start;
-	for (token, r) in spans.into_iter().flatten() {
+	for (token, r) in &spans[first..] {
+		if r.start >= range.end {
+			break;
+		}
 		let (start, end) = (r.start.max(at), r.end.min(range.end));
 		if start >= end {
 			continue;
@@ -486,7 +522,7 @@ impl CodeState {
 			if !wrap {
 				return line;
 			}
-			let rows = text[ranges[index].clone()]
+			let rows = drawn(&text[ranges[index].clone()])
 				.chars()
 				.count()
 				.div_ceil(cols)
@@ -510,6 +546,19 @@ impl CodeState {
 				ui.set_item_estimate(lines, index as u64, estimate(index));
 			}
 		}
+	}
+
+	/// The line ranges cut to what rows draw ([`drawn`]), all the highlighter
+	/// needs; shared as they are when no line is cut.
+	fn drawn_ranges(&self) -> Arc<[Range<usize>]> {
+		if self.ranges.iter().all(|r| r.len() <= LINE_BYTES) {
+			return Arc::clone(&self.ranges);
+		}
+		self
+			.ranges
+			.iter()
+			.map(|r| r.start..r.start + drawn(&self.text[r.clone()]).len())
+			.collect()
 	}
 
 	/// The lines to mount: a held find target's, else the engine's wanted
@@ -707,7 +756,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if changed || grammar != s.grammar {
 		s.hl = None;
 		if let Some(g) = &grammar {
-			let hl = Hl::source(g.clone(), Arc::clone(&s.text), Arc::clone(&s.ranges));
+			let hl = Hl::source(g.clone(), Arc::clone(&s.text), s.drawn_ranges());
 			started = Some(hl.generation());
 			s.hl = Some(hl);
 		} else if grammar != s.grammar {

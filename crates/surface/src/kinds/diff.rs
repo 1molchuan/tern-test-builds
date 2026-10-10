@@ -695,7 +695,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 					.map(|r| {
 						s.model.sides[side][r.clone()]
 							.iter()
-							.map(|l| l.text.clone())
+							.map(|l| code::drawn(&l.text).to_owned())
 							.collect()
 					})
 					.collect()

@@ -1594,6 +1594,32 @@ fn a_clamped_code_preview_mounts_only_its_rows_and_still_scrolls_sideways() {
 }
 
 #[test]
+fn a_megabyte_line_draws_its_first_bytes_and_counts_the_rest() {
+	use stencil_surface::kinds::code::LINE_BYTES;
+	// A search lens's view of a minified JSON match: one long line, a match
+	// every 77 bytes, each a DOM run when drawn.
+	let line = format!("{{\"name\":\"needle\",\"desc\":\"{}\"}},", "x".repeat(49)).repeat(16_000);
+	let ranges: Vec<[usize; 2]> = line
+		.match_indices("needle")
+		.map(|(at, m)| [at, at + m.len()])
+		.collect();
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "c", "k": "code",
+		"p": {"text": line, "numbers": true, "marks": [{"line": 1, "ranges": ranges}]}})]);
+	pane.sync();
+	let text = all(&pane, "[data-id='c'] .sf-lt");
+	assert_eq!(text.len(), 1);
+	let drawn = pane.app.ui.text_content(text[0]);
+	let left = line.len() - LINE_BYTES;
+	assert_eq!(drawn, format!("{}… {left} more characters", &line[..LINE_BYTES]));
+	assert_eq!(
+		all(&pane, "[data-id='c'] .sf-em").len(),
+		line[..LINE_BYTES].matches("needle").count(),
+		"only the drawn part's matches are marked"
+	);
+}
+
+#[test]
 fn a_code_preview_button_expands_and_folds_the_block_locally() {
 	let mut pane = Pane::new();
 	pane.main(&[
