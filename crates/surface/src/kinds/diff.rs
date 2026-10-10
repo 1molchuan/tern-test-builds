@@ -24,10 +24,10 @@
 //! DOM: `div.sf-diff[.split] > div.sf-diff-body > rows`. Rows: `div.sf-dsep`
 //! (between hunks: `⋯ N unchanged lines`, then `span.fn` with the enclosing
 //! function the `@@` header names) and, unified,
-//! `div.sf-dl.{ctx|add|del} > span.sf-dg (old number) + span.sf-dg (new
-//! number) + span.sf-dm (marker) + span.sf-dt (text, `span.sf-em` for
-//! emphasis)`; split, `div.sf-dr > div.sf-dl.half` ×2 with one number
-//! column each (`.nil` for the blank side).
+//! `div.sf-dl.{ctx|add|del} > span.sf-dg (number: the old one on a removed
+//! line, the new one otherwise) + span.sf-dm (marker) + span.sf-dt (text,
+//! `span.sf-em` for emphasis)`; split, `div.sf-dr > div.sf-dl.half` ×2, the
+//! same cells per side (`.nil` for the blank side).
 
 use std::{ops::Range, rc::Rc};
 
@@ -477,20 +477,10 @@ fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Dom {
 
 /// Draws a line's number, marker and text into `row`; returns the text
 /// element.
-fn cells<A: 'static>(
-	ui: &mut Ui<A>,
-	row: NodeId,
-	nums: &[Option<usize>],
-	marker: &str,
-	line: &SideLine,
-) -> NodeId {
-	for num in nums {
-		let g = el(ui, row, Tag::Span, "sf-dg");
-		ui.set_attr(g, "aria-hidden", "true");
-		if let Some(n) = num {
-			ui.append_text(g, &n.to_string());
-		}
-	}
+fn cells<A: 'static>(ui: &mut Ui<A>, row: NodeId, marker: &str, line: &SideLine) -> NodeId {
+	let g = el(ui, row, Tag::Span, "sf-dg");
+	ui.set_attr(g, "aria-hidden", "true");
+	ui.append_text(g, &line.num.to_string());
 	let m = el(ui, row, Tag::Span, "sf-dm");
 	ui.set_attr(m, "aria-hidden", "true");
 	ui.append_text(m, marker);
@@ -565,7 +555,7 @@ fn half<A: 'static>(
 		"del" => "−",
 		_ => " ",
 	};
-	let t = cells(ui, h, &[Some(line.num)], marker, line);
+	let t = cells(ui, h, marker, line);
 	model.sides[side][i].el = Some(t);
 }
 
@@ -616,25 +606,24 @@ fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
 				}
 				i = end;
 			},
-			Row::Ctx(o, n) => {
+			Row::Ctx(_, n) => {
 				let row = el(ui, dom.body, Tag::Div, "sf-dl");
 				ui.add_class(row, "ctx");
-				let nums = [Some(m.sides[0][o].num), Some(m.sides[1][n].num)];
-				let t = cells(ui, row, &nums, " ", &m.sides[1][n]);
+				let t = cells(ui, row, " ", &m.sides[1][n]);
 				m.sides[1][n].el = Some(t);
 				i += 1;
 			},
 			Row::Del(o) => {
 				let row = el(ui, dom.body, Tag::Div, "sf-dl");
 				ui.add_class(row, "del");
-				let t = cells(ui, row, &[Some(m.sides[0][o].num), None], "−", &m.sides[0][o]);
+				let t = cells(ui, row, "−", &m.sides[0][o]);
 				m.sides[0][o].el = Some(t);
 				i += 1;
 			},
 			Row::Add(n) => {
 				let row = el(ui, dom.body, Tag::Div, "sf-dl");
 				ui.add_class(row, "add");
-				let t = cells(ui, row, &[None, Some(m.sides[1][n].num)], "+", &m.sides[1][n]);
+				let t = cells(ui, row, "+", &m.sides[1][n]);
 				m.sides[1][n].el = Some(t);
 				i += 1;
 			},

@@ -566,10 +566,10 @@
 		color-mix(in srgb, var(--sf-p-toolDiffRemoved, var(--bad)) 10%, transparent)
 	);
 }
-.sf-tool-body .sf-dl.add > .sf-dg:first-child {
+.sf-tool-body .sf-dl.add > .sf-dg {
 	box-shadow: inset 2px 0 0 var(--sf-p-toolDiffAdded, var(--ok));
 }
-.sf-tool-body .sf-dl.del > .sf-dg:first-child {
+.sf-tool-body .sf-dl.del > .sf-dg {
 	box-shadow: inset 2px 0 0 var(--sf-p-toolDiffRemoved, var(--bad));
 }
 .sf-tool-body .sf-dl.add .sf-dm {

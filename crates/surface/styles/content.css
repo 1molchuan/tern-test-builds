@@ -601,7 +601,7 @@
 .sf-dl.add {
 	background: rgb(from var(--ok) r g b/7%);
 }
-.sf-dl.add > .sf-dg:first-child {
+.sf-dl.add > .sf-dg {
 	box-shadow: inset 2px 0 0 rgb(from var(--ok) r g b/60%);
 }
 .sf-dl.add .sf-dm {
@@ -614,7 +614,7 @@
 .sf-dl.del {
 	background: light-dark(rgb(from var(--bad) r g b/7%), rgb(from var(--bad) r g b/8%));
 }
-.sf-dl.del > .sf-dg:first-child {
+.sf-dl.del > .sf-dg {
 	box-shadow: inset 2px 0 0 rgb(from var(--bad) r g b/60%);
 }
 .sf-dl.del .sf-dm {

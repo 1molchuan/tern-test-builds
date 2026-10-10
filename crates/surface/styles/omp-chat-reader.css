@@ -303,7 +303,7 @@
 	margin-top: 3px;
 }
 
-/* ---------- tools: no frame, a quiet head row, the body indented under the title */
+/* ---------- tools: no frame, a quiet head row, the body flush with its icon */
 .sf-chat-reader .sf-tool.card {
 	border-radius: 0;
 	background: none;
@@ -366,7 +366,7 @@
 }
 .sf-chat-reader .sf-tool > .sf-tool-body {
 	margin: 6px 0 0;
-	padding: 0 0 0 22px;
+	padding: 0;
 	box-shadow: none;
 	gap: 8px;
 }
@@ -374,12 +374,12 @@
 	max-height: calc(var(--sf-clamp) + 6px);
 }
 .sf-chat-reader .sf-tool > .sf-tool-more {
-	margin: 4px 0 0 16px;
+	margin: 4px 0 0 -6px;
 	font: 12px/1 var(--sans);
 	color: var(--t3);
 }
 .sf-chat-reader .sf-tool.clamped.tail > .sf-tool-more {
-	margin: 4px 0 0 16px;
+	margin: 4px 0 0 -6px;
 }
 /* tools drawn as generic cards (card kind, role omp.tool.*): the same quiet row */
 .sf-chat-reader.sf-main > .sf-card[data-role^='omp.tool'] {
@@ -397,10 +397,10 @@
 	color: var(--t3);
 }
 .sf-chat-reader.sf-main > .sf-card[data-role^='omp.tool'] > .sf-card-body {
-	padding: 6px 0 0 24px;
+	padding: 6px 0 0;
 }
 .sf-chat-reader.sf-main > .sf-card[data-role^='omp.tool'] > .sf-more {
-	margin: 4px 0 0 18px;
+	margin: 4px 0 0 -8px;
 }
 /* raw bodies (a search's text, an answer): quiet small prose */
 .sf-chat-reader .sf-tool-body > .sf-md {
@@ -445,16 +445,6 @@
 }
 .sf-chat-reader .sf-tool-body > .sf-ansi {
 	padding: 8px 12px;
-}
-/* eval: a cell hangs left by the body's indent, so its gutter mark sits in the head's icon column and
-   the input well lines up with every other tool's body; the body reaches out under the mark so a
-   clamp never clips it */
-.sf-chat-reader .sf-tool[data-role='omp.tool.eval'] > .sf-tool-body {
-	margin-left: -22px;
-	padding-left: 44px;
-}
-.sf-chat-reader .sf-tool [data-role='omp.tool.eval.cell'] {
-	margin-left: -22px;
 }
 
 /* web search sources: cards in a wrapping row — chip + host on top, the title (2 lines) below */
