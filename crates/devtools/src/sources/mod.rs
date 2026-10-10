@@ -56,7 +56,7 @@ impl Group {
 			Self::UserAgent
 		} else if name == "inspector.css" {
 			Self::Devtools
-		} else if stencil_kit::SHEETS.iter().any(|(kit, _)| *kit == name) {
+		} else if stencil_kit::SHEETS.iter().any(|kit| kit.name == name) {
 			Self::Kit
 		} else {
 			Self::App

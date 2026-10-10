@@ -313,7 +313,8 @@ fn draw(
 	stencil_kit::install(ui);
 	stencil_kit::add_sheets(ui, &[stencil_termview::SHEET]);
 	stencil_kit::add_sheets(ui, stencil_surface::SHEETS);
-	stencil_kit::add_sheets(ui, &[("surface-render.css", PAGE_CSS)]);
+	let errors = ui.add_sheet("surface-render.css", PAGE_CSS);
+	debug_assert!(errors.is_empty(), "surface-render.css: {errors:?}");
 	let mut sheet_errors = Vec::new();
 	for (sheet, css) in &figure.globals {
 		sheet_errors.extend(

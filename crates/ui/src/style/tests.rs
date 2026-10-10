@@ -5,7 +5,11 @@
 	reason = "tests round colors to channels, compare exact px values and embed CSS blocks"
 )]
 
-use std::rc::Rc;
+use std::{
+	collections::HashMap,
+	path::{Path, PathBuf},
+	rc::Rc,
+};
 
 use stencil_color::Rgba;
 
@@ -152,6 +156,47 @@ fn later_sheets_win_ties_wherever_their_rules_sit() {
 	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 4);
 	doc.replace_sheet("first.css", "div.a{color:rgb(5,0,0)}");
 	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 5);
+}
+
+#[test]
+fn reload_swaps_changed_files_in_place_and_keeps_unreadable_ones() {
+	let mut doc = Document::new();
+	doc.load_sheet("first.css", ".a{color:rgb(1,0,0)}", "first.css".into());
+	doc.load_sheet("second.css", ".a{color:rgb(2,0,0)}", "second.css".into());
+	doc.load_sheet("gone.css", ".b{color:rgb(9,0,0)}", "gone.css".into());
+	doc.add_sheet("inline.css", ".c{color:rgb(9,0,0)}");
+	let body = doc.body();
+	let a = el(&mut doc, body, Tag::Div, "a");
+	let b = el(&mut doc, body, Tag::Div, "b");
+	// On disk: every file as loaded, but first.css edited and gone.css deleted.
+	let mut disk: HashMap<PathBuf, String> = doc
+		.sheets()
+		.into_iter()
+		.filter_map(|s| Some((s.file?.to_owned(), s.source.to_owned())))
+		.collect();
+	disk.remove(Path::new("gone.css"));
+	let mut reload = |doc: &mut Document, first: &str| {
+		disk.insert("first.css".into(), first.to_owned());
+		doc.reload_sheets(|file| disk.get(file).cloned().ok_or(()))
+			.into_iter()
+			.map(|r| (r.name, r.outcome.is_ok()))
+			.collect::<Vec<_>>()
+	};
+
+	// The edited sheet keeps its place: the later sheet still wins the tie.
+	let changed = reload(&mut doc, ".a{color:rgb(3,0,0)}");
+	assert_eq!(changed, [("first.css".to_owned(), true), ("gone.css".to_owned(), false)]);
+	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 2);
+	assert_eq!(rgba(style(&mut doc, b).color(Property::Color))[0], 9, "unreadable stays");
+	let names: Vec<_> = doc.sheets().into_iter().map(|s| s.name).collect();
+	assert_eq!(names, ["ua.css", "first.css", "second.css", "gone.css", "inline.css"]);
+
+	// Its new rules apply; an unchanged file is not reported again.
+	let changed = reload(&mut doc, "div.a{color:rgb(4,0,0)}");
+	assert_eq!(changed, [("first.css".to_owned(), true), ("gone.css".to_owned(), false)]);
+	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 4);
+	let changed = reload(&mut doc, "div.a{color:rgb(4,0,0)}");
+	assert_eq!(changed, [("gone.css".to_owned(), false)]);
 }
 
 #[test]

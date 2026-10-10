@@ -39,7 +39,7 @@ use stencil_color::Rgba;
 use stencil_platform::{Chrome as WindowChrome, Level, Point, Rect, Size};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use stencil_platform::{Display, Host};
-use stencil_ui::{HasUi, ImageKey, Ui, gfx};
+use stencil_ui::{HasUi, ImageKey, Sheet, Ui, gfx, sheet};
 use stencil_window::{Doc, GlobalInput, Menus, Mode, System, SystemEvent, WindowOptions};
 
 pub use self::{agents::Agents, chrome::Chrome, sound::SoundPlayer, tick::Motion, world::World};
@@ -56,7 +56,7 @@ use crate::{
 };
 
 /// The pet's style sheet.
-const CLAWDI_CSS: &str = include_str!("../../styles/clawdi.css");
+const SHEET: Sheet = sheet!("clawdi.css", "../../styles/clawdi.css");
 /// Edit-pop randomness of headless sessions (deterministic goldens).
 const HEADLESS_SEED: u64 = 0x00c1_a7d1;
 
@@ -180,7 +180,7 @@ impl Pet {
 	pub fn new(shared: Rc<Shared>, mode: Mode) -> Self {
 		let mut ui = Ui::<Self>::new();
 		stencil_kit::install(&mut ui);
-		stencil_kit::add_sheets(&mut ui, &[("clawdi.css", CLAWDI_CSS)]);
+		stencil_kit::add_sheets(&mut ui, &[SHEET]);
 		let chrome = Chrome::mount(&mut ui);
 		let paint: PaintCell = Rc::new(RefCell::new(PaintFrame::default()));
 		ui.set_painter(chrome.cat_canvas, Some(paint::cat_painter(Rc::clone(&paint))));

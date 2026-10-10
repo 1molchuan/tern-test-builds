@@ -147,8 +147,9 @@ use stencil_kit::Theme;
 use stencil_platform::Backdrop;
 use stencil_termview::{GridMenu, GridMut, TermHost};
 use stencil_ui::{
-	HasUi, NodeId, Ui,
+	HasUi, NodeId, Sheet, Ui,
 	css::{Keyword, Property},
+	sheet,
 };
 use web_time::Instant;
 
@@ -161,57 +162,57 @@ use crate::{
 /// the surfaces', before the file views'. `shell.css` and `prefs.css` are
 /// registered as `tern-*` so a `css` control command names one sheet, not
 /// kit's namesake too.
-const SHEETS: &[(&str, &str)] = &[
-	("tern-shell.css", include_str!("../../styles/shell.css")),
-	("stage.css", include_str!("../../styles/stage.css")),
-	("place.css", include_str!("../../styles/place.css")),
-	("overlays.css", include_str!("../../styles/overlays.css")),
-	("layouts.css", include_str!("../../styles/layouts.css")),
-	("themes.css", include_str!("../../styles/themes.css")),
-	("inbox.css", include_str!("../../styles/inbox.css")),
-	("banners.css", include_str!("../../styles/banners.css")),
-	("peek.css", include_str!("../../styles/peek.css")),
-	("park.css", include_str!("../../styles/park.css")),
-	("tabswipe.css", include_str!("../../styles/tabswipe.css")),
-	("deck.css", include_str!("../../styles/deck.css")),
-	("tabs.css", include_str!("../../styles/tabs.css")),
-	("picker.css", include_str!("../../styles/picker.css")),
-	("sessions.css", include_str!("../../styles/sessions.css")),
-	("hosts.css", include_str!("../../styles/hosts.css")),
-	("style.css", include_str!("../../styles/style.css")),
-	("tern-prefs.css", include_str!("../../styles/prefs.css")),
-	("files.css", include_str!("../../styles/files.css")),
-	("procs.css", include_str!("../../styles/procs.css")),
-	("profiler.css", include_str!("../../styles/profiler.css")),
-	("screen.css", include_str!("../../styles/screen.css")),
-	("sqlite.css", include_str!("../../styles/sqlite.css")),
-	("sqlite-browse.css", include_str!("../../styles/sqlite-browse.css")),
-	("sqlite-cell.css", include_str!("../../styles/sqlite-cell.css")),
-	("sqlite-plot.css", include_str!("../../styles/sqlite-plot.css")),
-	("sqlite-columns.css", include_str!("../../styles/sqlite-columns.css")),
-	("sqlite-dialogs.css", include_str!("../../styles/sqlite-dialogs.css")),
-	("sqlite-execute.css", include_str!("../../styles/sqlite-execute.css")),
-	("sqlite-structure.css", include_str!("../../styles/sqlite-structure.css")),
-	("notebook.css", include_str!("../../styles/notebook.css")),
-	("notebook-output.css", include_str!("../../styles/notebook-output.css")),
-	("board.css", include_str!("../../styles/board.css")),
-	("canvas.css", stencil_canvas::view::SHEET),
-	("canvas-block.css", include_str!("../../styles/canvas-block.css")),
-	("studio.css", include_str!("../../styles/studio.css")),
-	("pip.css", include_str!("../../styles/pip.css")),
-	("complete.css", include_str!("../../styles/complete.css")),
-	("gate.css", include_str!("../../styles/gate.css")),
-	("update.css", include_str!("../../styles/update.css")),
-	("kickoff.css", include_str!("../../styles/kickoff.css")),
-	("git.css", include_str!("../../styles/git.css")),
-	("git-graph.css", include_str!("../../styles/git-graph.css")),
-	("git-inspector.css", include_str!("../../styles/git-inspector.css")),
-	("git-diff.css", include_str!("../../styles/git-diff.css")),
-	("git-refs.css", include_str!("../../styles/git-refs.css")),
-	("git-dialog.css", include_str!("../../styles/git-dialog.css")),
-	("git-prefs.css", include_str!("../../styles/git-prefs.css")),
-	("carly.css", include_str!("../../styles/carly.css")),
-	("carly-block.css", include_str!("../../styles/carly-block.css")),
+const SHEETS: &[Sheet] = &[
+	sheet!("tern-shell.css", "../../styles/shell.css"),
+	sheet!("stage.css", "../../styles/stage.css"),
+	sheet!("place.css", "../../styles/place.css"),
+	sheet!("overlays.css", "../../styles/overlays.css"),
+	sheet!("layouts.css", "../../styles/layouts.css"),
+	sheet!("themes.css", "../../styles/themes.css"),
+	sheet!("inbox.css", "../../styles/inbox.css"),
+	sheet!("banners.css", "../../styles/banners.css"),
+	sheet!("peek.css", "../../styles/peek.css"),
+	sheet!("park.css", "../../styles/park.css"),
+	sheet!("tabswipe.css", "../../styles/tabswipe.css"),
+	sheet!("deck.css", "../../styles/deck.css"),
+	sheet!("tabs.css", "../../styles/tabs.css"),
+	sheet!("picker.css", "../../styles/picker.css"),
+	sheet!("sessions.css", "../../styles/sessions.css"),
+	sheet!("hosts.css", "../../styles/hosts.css"),
+	sheet!("style.css", "../../styles/style.css"),
+	sheet!("tern-prefs.css", "../../styles/prefs.css"),
+	sheet!("files.css", "../../styles/files.css"),
+	sheet!("procs.css", "../../styles/procs.css"),
+	sheet!("profiler.css", "../../styles/profiler.css"),
+	sheet!("screen.css", "../../styles/screen.css"),
+	sheet!("sqlite.css", "../../styles/sqlite.css"),
+	sheet!("sqlite-browse.css", "../../styles/sqlite-browse.css"),
+	sheet!("sqlite-cell.css", "../../styles/sqlite-cell.css"),
+	sheet!("sqlite-plot.css", "../../styles/sqlite-plot.css"),
+	sheet!("sqlite-columns.css", "../../styles/sqlite-columns.css"),
+	sheet!("sqlite-dialogs.css", "../../styles/sqlite-dialogs.css"),
+	sheet!("sqlite-execute.css", "../../styles/sqlite-execute.css"),
+	sheet!("sqlite-structure.css", "../../styles/sqlite-structure.css"),
+	sheet!("notebook.css", "../../styles/notebook.css"),
+	sheet!("notebook-output.css", "../../styles/notebook-output.css"),
+	sheet!("board.css", "../../styles/board.css"),
+	stencil_canvas::view::SHEET,
+	sheet!("canvas-block.css", "../../styles/canvas-block.css"),
+	sheet!("studio.css", "../../styles/studio.css"),
+	sheet!("pip.css", "../../styles/pip.css"),
+	sheet!("complete.css", "../../styles/complete.css"),
+	sheet!("gate.css", "../../styles/gate.css"),
+	sheet!("update.css", "../../styles/update.css"),
+	sheet!("kickoff.css", "../../styles/kickoff.css"),
+	sheet!("git.css", "../../styles/git.css"),
+	sheet!("git-graph.css", "../../styles/git-graph.css"),
+	sheet!("git-inspector.css", "../../styles/git-inspector.css"),
+	sheet!("git-diff.css", "../../styles/git-diff.css"),
+	sheet!("git-refs.css", "../../styles/git-refs.css"),
+	sheet!("git-dialog.css", "../../styles/git-dialog.css"),
+	sheet!("git-prefs.css", "../../styles/git-prefs.css"),
+	sheet!("carly.css", "../../styles/carly.css"),
+	sheet!("carly-block.css", "../../styles/carly-block.css"),
 ];
 
 /// Where a clipboard paste waiting for the host goes ([`Tern::paste`]).
@@ -1079,9 +1080,9 @@ pub(crate) fn follow_link(
 mod tests {
 	#[test]
 	fn stylesheets_parse() {
-		for (name, css) in super::SHEETS.iter().chain(stencil_editor::SHEETS) {
-			let (_, errors) = stencil_ui::css::parse_stylesheet(css, name);
-			assert!(errors.is_empty(), "{name}: {errors:?}");
+		for sheet in super::SHEETS.iter().chain(stencil_editor::SHEETS) {
+			let (_, errors) = stencil_ui::css::parse_stylesheet(sheet.css, sheet.name);
+			assert!(errors.is_empty(), "{}: {errors:?}", sheet.name);
 		}
 	}
 }

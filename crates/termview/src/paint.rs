@@ -1098,8 +1098,7 @@ mod tests {
 	fn a_new_weight_or_family_drops_the_shaping() {
 		use stencil_ui::{Tag, Ui};
 		let mut ui = Ui::<()>::new();
-		let (name, css) = crate::SHEET;
-		assert!(ui.add_sheet(name, css).is_empty());
+		assert!(ui.add_compiled(&crate::SHEET).is_empty());
 		let body = ui.body();
 		let mini = ui.create(Tag::Div);
 		ui.add_class(mini, "tv-mini");

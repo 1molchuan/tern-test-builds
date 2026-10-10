@@ -20,7 +20,9 @@
 use std::{cell::Ref, path::PathBuf};
 
 use stencil_kit::{Axis, Menu, MenuItem, Split, SplitHandle, Theme};
-use stencil_ui::{Component, Event, EventKind, HasUi, Key, NodeId, ScrollBlock, Tag, Ui, ui};
+use stencil_ui::{
+	Component, Event, EventKind, HasUi, Key, NodeId, ScrollBlock, Sheet, Tag, Ui, sheet, ui,
+};
 
 use crate::{
 	a11y, animations, application, audits, console, device, elements, layers,
@@ -28,20 +30,18 @@ use crate::{
 	memory, perf, recorder, rendering, sources, styles,
 };
 
-/// The shell's stylesheet.
-const SHELL_CSS: &str = include_str!("../../styles/devtools.css");
-
-/// Every devtools stylesheet, in cascade order after kit's.
-const SHEETS: &[(&str, &str)] = &[
-	("devtools.css", SHELL_CSS),
-	("elements.css", include_str!("../../styles/elements.css")),
-	("styles.css", include_str!("../../styles/styles.css")),
-	("console.css", include_str!("../../styles/console.css")),
-	("sources.css", include_str!("../../styles/sources.css")),
-	("perf.css", include_str!("../../styles/perf.css")),
-	("application.css", include_str!("../../styles/application.css")),
-	("recorder.css", include_str!("../../styles/recorder.css")),
-	("animations.css", include_str!("../../styles/animations.css")),
+/// Every devtools stylesheet, in cascade order after kit's: the shell's,
+/// then the panels'.
+const SHEETS: &[Sheet] = &[
+	sheet!("devtools.css", "../../styles/devtools.css"),
+	sheet!("elements.css", "../../styles/elements.css"),
+	sheet!("styles.css", "../../styles/styles.css"),
+	sheet!("console.css", "../../styles/console.css"),
+	sheet!("sources.css", "../../styles/sources.css"),
+	sheet!("perf.css", "../../styles/perf.css"),
+	sheet!("application.css", "../../styles/application.css"),
+	sheet!("recorder.css", "../../styles/recorder.css"),
+	sheet!("animations.css", "../../styles/animations.css"),
 ];
 
 /// Something the devtools window asks of its host (applied by the window

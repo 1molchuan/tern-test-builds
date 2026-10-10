@@ -1665,9 +1665,7 @@ mod tests {
 	fn app() -> App {
 		let mut ui = Ui::new();
 		stencil_kit::install(&mut ui);
-		for (name, css) in crate::SHEETS {
-			assert!(ui.add_sheet(name, css).is_empty(), "{name}");
-		}
+		stencil_kit::add_sheets(&mut ui, crate::SHEETS);
 		ui.set_viewport(320.0, 200.0, 1.0);
 		let body = ui.body();
 		ui.style(body)

@@ -188,12 +188,17 @@ export function commands(z: Zod): Command[] {
          name: 'css',
          tier: 'write',
          description:
-            'Restyle the running app without a rebuild. No arguments: list sheets in cascade order with rule counts. `name` alone: drop that sheet. `name` + `path`: replace sheet `name` with the CSS file (read relative to the app cwd; no whitespace in name/path) in its place in the cascade (a built-in name re-styles it); a new `name` goes after every sheet, so the patch overrides equal-specificity rules. Parse errors are reported and dropped.',
+            "Restyle the running app without a rebuild. `reload`: read every sheet's file again (the workspace's CSS files, found from the app cwd up, and files loaded with `path`) and swap in those that changed, in place; edit the real CSS file, then reload. No arguments: list sheets in cascade order with rule counts and files. `name` alone: drop that sheet. `name` + `path`: replace sheet `name` with the CSS file (read relative to the app cwd; no whitespace in name/path) in its place in the cascade (a built-in name re-styles it); a new `name` goes after every sheet, so the patch overrides equal-specificity rules. Parse errors are reported and dropped.",
          params: params({
+            reload: z.boolean().optional().describe('Reload every sheet whose file changed'),
             name: z.string().optional().describe('Sheet name'),
             path: z.string().optional().describe('CSS file to load'),
          }),
          line(p) {
+            if (p.reload) {
+               if (p.name !== undefined || p.path !== undefined) throw new Error('css: reload takes no name or path');
+               return 'css reload';
+            }
             if (p.path !== undefined && p.name === undefined) throw new Error('css: path needs a sheet name');
             for (const part of [p.name, p.path]) {
                if (part !== undefined && /\s/.test(part)) throw new Error(`css: no whitespace allowed in ${JSON.stringify(part)}`);

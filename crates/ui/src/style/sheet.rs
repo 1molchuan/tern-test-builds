@@ -1,6 +1,9 @@
 //! Stylesheet registry and the rule index.
 
-use std::rc::Rc;
+use std::{
+	path::{Component, Path, PathBuf},
+	rc::Rc,
+};
 
 use rustc_hash::FxHashMap;
 
@@ -14,7 +17,71 @@ use crate::{
 };
 
 /// The built-in user-agent stylesheet.
-const UA_CSS: &str = include_str!("ua.css");
+const UA: Sheet = crate::sheet!("ua.css", "ua.css");
+
+/// A stylesheet compiled into the binary with [`sheet!`](crate::sheet!).
+///
+/// Apps register theirs with [`Document::add_compiled`]. It remembers the
+/// file its CSS came from, so the `css reload` control command
+/// ([`Document::reload_sheets`]) can read it again after an edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sheet {
+	/// Its name in the cascade, as `css` and devtools show it.
+	pub name:    &'static str,
+	/// The CSS.
+	pub css:     &'static str,
+	/// The Rust file that included `css` (`file!()`, relative to the
+	/// workspace root) and the CSS file's path relative to that file's
+	/// directory; `None` in shipping builds, which embed no source paths.
+	pub include: Option<(&'static str, &'static str)>,
+}
+
+impl Sheet {
+	/// The CSS file relative to the workspace root, such as
+	/// `crates/kit/styles/shell.css`.
+	#[must_use]
+	pub fn file(&self) -> Option<PathBuf> {
+		let (rust, css) = self.include?;
+		let mut file = PathBuf::new();
+		for part in Path::new(rust).parent()?.join(css).components() {
+			match part {
+				Component::ParentDir
+					if matches!(file.components().next_back(), Some(Component::Normal(_))) =>
+				{
+					file.pop();
+				},
+				Component::CurDir => {},
+				part => file.push(part),
+			}
+		}
+		Some(file)
+	}
+}
+
+/// A [`Sheet`] named `$name` holding the CSS file at `$path`, which is
+/// relative to the invoking file as `include_str!`'s is.
+///
+/// # Example
+///
+/// ```ignore
+/// pub const SHEETS: &[Sheet] = &[sheet!("tern-shell.css", "../../styles/shell.css")];
+/// ```
+#[macro_export]
+macro_rules! sheet {
+	($name:literal, $path:literal) => {
+		$crate::Sheet {
+			name:    $name,
+			css:     include_str!($path),
+			include: {
+				#[cfg(not(stencil_shipping))]
+				let include = Some((file!(), $path));
+				#[cfg(stencil_shipping)]
+				let include = None;
+				include
+			},
+		}
+	};
+}
 
 /// The attribute a scoped sheet's root carries: rules of
 /// [`Document::replace_scoped_sheet`] match only strict descendants of an
@@ -108,6 +175,8 @@ struct Entry {
 pub(super) struct SheetRecord {
 	/// File name, as passed to [`Document::add_sheet`].
 	pub name:      Box<str>,
+	/// The file [`Document::reload_sheets`] reads it from again.
+	pub file:      Option<PathBuf>,
 	/// Cascade slot: registration order, kept by [`Document::replace_sheet`].
 	pub slot:      u32,
 	/// Origin of its rules.
@@ -131,8 +200,25 @@ pub struct SheetInfo<'a> {
 	pub rules:      usize,
 	/// The text it was parsed from: rule lines and columns point into it.
 	pub source:     &'a str,
+	/// The file `css reload` reads it from again: a compiled sheet's
+	/// ([`Sheet::file`], relative to the workspace root) or the one `css NAME
+	/// PATH` loaded.
+	pub file:       Option<&'a Path>,
 	/// The built-in user-agent sheet.
 	pub user_agent: bool,
+}
+
+/// A sheet [`Document::reload_sheets`] found changed on disk or could not
+/// read.
+#[derive(Debug)]
+pub struct Reload<E> {
+	/// The sheet's name.
+	pub name:    String,
+	/// The file it was read from.
+	pub file:    PathBuf,
+	/// The parse errors of the new text (invalid rules are dropped, the
+	/// rest applies), or why reading failed (the sheet stays as it was).
+	pub outcome: Result<Vec<css::ParseError>, E>,
 }
 
 /// Entries filed by the features of one element ([`BucketKey`]).
@@ -274,13 +360,14 @@ impl RuleIndex {
 
 /// Parses the UA sheet into `styles`.
 pub(super) fn load_user_agent(styles: &mut Styles) {
-	let (sheet, errors) = css::parse_stylesheet(UA_CSS, "ua.css");
+	let (sheet, errors) = css::parse_stylesheet(UA.css, UA.name);
 	debug_assert!(errors.is_empty(), "UA stylesheet errors: {errors:?}");
-	add_parsed(styles, "ua.css", UA_CSS, sheet, Origin::UserAgent, None);
+	add_parsed(styles, UA.name, UA.css, sheet, Origin::UserAgent, None, UA.file());
 }
 
 /// Registers a sheet parsed from `source` (its rules and keyframes) as the
-/// record `name` in cascade slot `slot` (`None`: after every sheet so far).
+/// record `name` in cascade slot `slot` (`None`: after every sheet so far),
+/// read from `file`.
 fn add_parsed(
 	styles: &mut Styles,
 	name: &str,
@@ -288,6 +375,7 @@ fn add_parsed(
 	sheet: css::Stylesheet,
 	origin: Origin,
 	slot: Option<u32>,
+	file: Option<PathBuf>,
 ) {
 	let slot = slot.unwrap_or_else(|| {
 		styles.sheet_count += 1;
@@ -295,6 +383,7 @@ fn add_parsed(
 	});
 	let mut record = SheetRecord {
 		name: name.into(),
+		file,
 		slot,
 		origin,
 		source: source.into(),
@@ -479,21 +568,85 @@ impl Document {
 	/// `@keyframes` become available to animations. Returns the parse errors
 	/// (invalid rules and declarations are dropped, the rest applies).
 	pub fn add_sheet(&mut self, name: &str, src: &str) -> Vec<css::ParseError> {
+		self.add(name, src, None)
+	}
+
+	/// [`Document::add_sheet`] for a sheet compiled into the binary,
+	/// remembering its file for [`Document::reload_sheets`].
+	pub fn add_compiled(&mut self, sheet: &Sheet) -> Vec<css::ParseError> {
+		self.add(sheet.name, sheet.css, sheet.file())
+	}
+
+	/// Registers `src` as the sheet `name` read from `file`, after every
+	/// sheet so far.
+	fn add(&mut self, name: &str, src: &str, file: Option<PathBuf>) -> Vec<css::ParseError> {
 		let (sheet, errors) = css::parse_stylesheet(src, name);
-		add_parsed(&mut self.styles, name, src, sheet, Origin::Author, None);
+		add_parsed(&mut self.styles, name, src, sheet, Origin::Author, None, file);
 		self.style_dirty();
 		errors
 	}
 
 	/// Replaces every author sheet named `name` (a built-in or an earlier
-	/// call) with one parsed from `src`, as the control protocol's `css`
-	/// command does. The new sheet takes the first replaced one's place in
-	/// the cascade (a restyled built-in keeps its order); a new `name` is
-	/// added last, as [`Document::add_sheet`] does. Returns the parse errors.
+	/// call) with one parsed from `src`, as devtools' edits do. The new sheet
+	/// takes the first replaced one's place in the cascade (a restyled
+	/// built-in keeps its order) and its file; a new `name` is added last, as
+	/// [`Document::add_sheet`] does. Returns the parse errors.
 	pub fn replace_sheet(&mut self, name: &str, src: &str) -> Vec<css::ParseError> {
+		let file = self
+			.styles
+			.sheets
+			.iter()
+			.find(|s| &*s.name == name)
+			.and_then(|s| s.file.clone());
 		let (sheet, errors) = css::parse_stylesheet(src, name);
-		self.replace_parsed(name, src, sheet);
+		self.replace_parsed(name, src, sheet, file);
 		errors
+	}
+
+	/// [`Document::replace_sheet`] with CSS read from `file`, which
+	/// [`Document::reload_sheets`] reads again from then on: the control
+	/// protocol's `css NAME PATH`.
+	pub fn load_sheet(&mut self, name: &str, src: &str, file: PathBuf) -> Vec<css::ParseError> {
+		let (sheet, errors) = css::parse_stylesheet(src, name);
+		self.replace_parsed(name, src, sheet, Some(file));
+		errors
+	}
+
+	/// Reads every sheet that has a file ([`SheetInfo::file`]) again through
+	/// `read` and re-parses each whose text changed in its place in the
+	/// cascade, keeping its name, origin and file: the control protocol's
+	/// `css reload`, which restyles a running app from CSS edited after it
+	/// was built. Returns the sheets that changed or could not be read; the
+	/// rest stay as they were.
+	pub fn reload_sheets<E>(
+		&mut self,
+		mut read: impl FnMut(&Path) -> Result<String, E>,
+	) -> Vec<Reload<E>> {
+		let mut reloads = Vec::new();
+		for at in 0..self.styles.sheets.len() {
+			let record = &self.styles.sheets[at];
+			let Some(file) = record.file.clone() else {
+				continue;
+			};
+			let name = record.name.to_string();
+			let src = match read(&file) {
+				Ok(src) if *src == *record.source => continue,
+				Ok(src) => src,
+				Err(e) => {
+					reloads.push(Reload { name, file, outcome: Err(e) });
+					continue;
+				},
+			};
+			let old = self.styles.remove_sheet_at(at);
+			let (sheet, errors) = css::parse_stylesheet(&src, &name);
+			let slot = Some(old.slot);
+			add_parsed(&mut self.styles, &name, &src, sheet, old.origin, slot, old.file);
+			reloads.push(Reload { name, file, outcome: Ok(errors) });
+		}
+		if reloads.iter().any(|r| r.outcome.is_ok()) {
+			self.style_dirty();
+		}
+		reloads
 	}
 
 	/// [`Document::replace_sheet`] for a sheet confined to `scope`, as TSP
@@ -511,13 +664,19 @@ impl Document {
 	) -> Vec<css::ParseError> {
 		let (mut sheet, mut errors) = css::parse_stylesheet(src, name);
 		confine(&mut sheet, name, scope, &mut errors);
-		self.replace_parsed(name, src, sheet);
+		self.replace_parsed(name, src, sheet, None);
 		errors
 	}
 
-	/// Swaps the sheets named `name` for `sheet` (parsed from `source`), in
-	/// the first one's slot.
-	fn replace_parsed(&mut self, name: &str, source: &str, sheet: css::Stylesheet) {
+	/// Swaps the sheets named `name` for `sheet` (parsed from `source`, read
+	/// from `file`), in the first one's slot.
+	fn replace_parsed(
+		&mut self,
+		name: &str,
+		source: &str,
+		sheet: css::Stylesheet,
+		file: Option<PathBuf>,
+	) {
 		let slot = self
 			.styles
 			.sheets
@@ -525,7 +684,7 @@ impl Document {
 			.find(|s| &*s.name == name)
 			.map(|s| s.slot);
 		self.styles.remove_sheets(name);
-		add_parsed(&mut self.styles, name, source, sheet, Origin::Author, slot);
+		add_parsed(&mut self.styles, name, source, sheet, Origin::Author, slot, file);
 		self.style_dirty();
 	}
 
@@ -549,6 +708,7 @@ impl Document {
 				name:       &s.name,
 				rules:      s.rules.len(),
 				source:     &s.source,
+				file:       s.file.as_deref(),
 				user_agent: s.origin == Origin::UserAgent,
 			})
 			.collect()

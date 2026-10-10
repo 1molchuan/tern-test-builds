@@ -12,12 +12,12 @@
 //! inspection commands. `a11y` is both: bare, the accessibility tree
 //! ([`Control::A11y`]); with arguments, the scenario's assistive-technology
 //! action. `css` ([`Control::Css`]) injects or replaces a stylesheet from a
-//! file on disk, so a running app (or a headless session) can be restyled
-//! and shot without a rebuild. `webcall` ([`Control::WebCall`]) drives an
-//! element's page and `webreports` ([`Control::WebReports`]) shows what
-//! driven pages reported. `trace` ([`Control::Trace`]) records a profile of
-//! the process ([`stencil_trace::profile`]) between `trace start` and
-//! `trace stop`.
+//! file on disk, or reloads every sheet whose file changed, so a running app
+//! (or a headless session) can be restyled and shot without a rebuild.
+//! `webcall` ([`Control::WebCall`]) drives an element's page and
+//! `webreports` ([`Control::WebReports`]) shows what driven pages reported.
+//! `trace` ([`Control::Trace`]) records a profile of the process
+//! ([`stencil_trace::profile`]) between `trace start` and `trace stop`.
 
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -396,7 +396,7 @@ pub fn ctl_file(endpoint: &Endpoint, path: &Path) -> io::Result<bool> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CssCmd {
 	/// `css NAME PATH`: replace the author sheet `name` with the CSS read
-	/// from `path`.
+	/// from `path`, which `css reload` reads again.
 	Load {
 		/// The sheet to replace (a built-in's name re-styles it in place).
 		name: String,
@@ -405,6 +405,10 @@ pub enum CssCmd {
 	},
 	/// `css NAME`: drop every sheet named `name` (a built-in counts).
 	Drop(String),
+	/// `css reload`: read every sheet's file again
+	/// ([`stencil_ui::Document::reload_sheets`]), restyling with those that
+	/// changed.
+	Reload,
 	/// `css`: list the registered sheets.
 	List,
 }
@@ -478,13 +482,17 @@ pub enum Control {
 	/// and `displays` snapshots, and a `log` of the latest one-shot
 	/// requests (dialogs, shell calls, notifications, clipboard writes, …).
 	System,
-	/// `css [NAME [PATH]]`: restyles a running app without rebuilding. With
-	/// a `PATH`, the file's CSS replaces the author sheet `NAME` in its place
-	/// in the cascade (a built-in's name re-styles it; an earlier `css` swaps
-	/// the patch); a new `NAME` goes after every sheet, so the patch overrides
-	/// the page's own rules of equal specificity. `NAME` alone drops the
-	/// sheet. Bare, lists the sheets (name and rule count) in cascade order.
-	/// Parse errors are dropped and reported.
+	/// `css [reload|NAME [PATH]]`: restyles a running app without
+	/// rebuilding. `reload` reads every sheet's file again (a compiled
+	/// sheet's source in the workspace, found from the app's cwd or a
+	/// parent, or the file `css NAME PATH` loaded) and swaps in those that
+	/// changed, in place. With a `PATH`, the file's CSS replaces the author
+	/// sheet `NAME` in its place in the cascade (a built-in's name re-styles
+	/// it; an earlier `css` swaps the patch); a new `NAME` goes after every
+	/// sheet, so the patch overrides the page's own rules of equal
+	/// specificity. `NAME` alone drops the sheet. Bare, lists the sheets
+	/// (name, rule count and file) in cascade order. Parse errors are dropped
+	/// and reported.
 	Css(CssCmd),
 	/// `perf [on|off|reset|mark|since]`: frame timing.
 	Perf(PerfCmd),
@@ -552,12 +560,13 @@ impl Control {
 				let parts: Vec<&str> = rest.split_whitespace().collect();
 				match parts.as_slice() {
 					[] => Ok(Self::Css(CssCmd::List)),
+					["reload"] => Ok(Self::Css(CssCmd::Reload)),
 					[name] => Ok(Self::Css(CssCmd::Drop((*name).to_owned()))),
 					[name, path] => Ok(Self::Css(CssCmd::Load {
 						name: (*name).to_owned(),
 						path: PathBuf::from(path),
 					})),
-					_ => Err("css: expected [NAME [PATH]]".to_owned()),
+					_ => Err("css: expected [reload|NAME [PATH]]".to_owned()),
 				}
 			},
 			"quit" => bare(Self::Quit),
@@ -826,45 +835,89 @@ pub fn drag_json(doc: &stencil_ui::Document) -> Value {
 	})
 }
 
-/// Runs a `css` command against `doc`: loads/replaces or drops a sheet,
-/// schedules the restyle, and reports the parse errors (invalid rules are
-/// dropped, the rest applies).
+/// Runs a `css` command against `doc`: loads/replaces, drops or reloads
+/// sheets, schedules the restyle, and reports the parse errors (invalid
+/// rules are dropped, the rest applies).
+///
+/// `reload` replies with the sheets whose file changed (`reloaded`, each
+/// with its parse errors), those it could not read (`failed`: a compiled
+/// sheet's file is looked up from the app's cwd and its parents, so a
+/// window started outside the workspace finds none) and how many matched
+/// their file (`unchanged`).
 ///
 /// # Errors
-/// Reading `path` failed.
+/// Reading `path` or the cwd failed.
 pub fn css_json(doc: &mut stencil_ui::Document, cmd: &CssCmd) -> Result<Value, String> {
 	match cmd {
 		CssCmd::Load { name, path } => {
 			let src = fs::read_to_string(path).map_err(|e| format!("css: {}: {e}", path.display()))?;
-			let errors = doc.replace_sheet(name, &src);
+			let file =
+				std::path::absolute(path).map_err(|e| format!("css: {}: {e}", path.display()))?;
+			let errors = doc.load_sheet(name, &src, file);
 			let rules = doc
 				.sheets()
 				.into_iter()
 				.filter(|s| s.name == name)
 				.map(|s| s.rules)
 				.sum::<usize>();
-			let errors: Vec<Value> = errors
-				.iter()
-				.map(|e| {
-					json!({
-						"file": e.file,
-						"line": e.line,
-						"column": e.column,
-						"message": e.message,
-					})
-				})
-				.collect();
-			Ok(json!({ "sheet": name, "rules": rules, "errors": errors }))
+			Ok(json!({ "sheet": name, "rules": rules, "errors": parse_errors_json(&errors) }))
 		},
 		CssCmd::Drop(name) => Ok(json!({ "dropped": doc.remove_sheet(name) })),
+		CssCmd::Reload => {
+			let cwd = std::env::current_dir().map_err(|e| format!("css: cwd: {e}"))?;
+			let files = doc.sheets().iter().filter(|s| s.file.is_some()).count();
+			let reloads = doc.reload_sheets(|file| {
+				let found = cwd
+					.ancestors()
+					.map(|dir| dir.join(file))
+					.find(|path| path.is_file())
+					.ok_or_else(|| format!("not found from {}", cwd.display()))?;
+				fs::read_to_string(&found).map_err(|e| format!("{}: {e}", found.display()))
+			});
+			let (mut reloaded, mut failed) = (Vec::new(), Vec::new());
+			for reload in &reloads {
+				match &reload.outcome {
+					Ok(errors) => reloaded.push(json!({
+						"sheet": reload.name,
+						"file": reload.file,
+						"errors": parse_errors_json(errors),
+					})),
+					Err(error) => failed.push(json!({
+						"sheet": reload.name,
+						"file": reload.file,
+						"error": error,
+					})),
+				}
+			}
+			Ok(json!({
+				"reloaded": reloaded,
+				"failed": failed,
+				"unchanged": files - reloads.len(),
+			}))
+		},
 		CssCmd::List => Ok(json!({
 			"sheets": doc
 				.sheets()
 				.into_iter()
-				.map(|s| json!({ "name": s.name, "rules": s.rules }))
+				.map(|s| json!({ "name": s.name, "rules": s.rules, "file": s.file }))
 				.collect::<Vec<_>>(),
 		})),
 	}
+}
+
+/// `errors` as the `css` replies list them.
+fn parse_errors_json(errors: &[stencil_ui::css::ParseError]) -> Vec<Value> {
+	errors
+		.iter()
+		.map(|e| {
+			json!({
+				"file": e.file,
+				"line": e.line,
+				"column": e.column,
+				"message": e.message,
+			})
+		})
+		.collect()
 }
 
 #[cfg(test)]
@@ -922,9 +975,10 @@ mod tests {
 				path: PathBuf::from("/tmp/p.css"),
 			})))
 		);
+		assert_eq!(Control::parse("css reload"), Some(Ok(Control::Css(CssCmd::Reload))));
 		assert_eq!(
 			Control::parse("css patch /tmp/p.css 900"),
-			Some(Err("css: expected [NAME [PATH]]".to_owned()))
+			Some(Err("css: expected [reload|NAME [PATH]]".to_owned()))
 		);
 		assert_eq!(Control::parse("click .x"), None);
 		// Bare `a11y` inspects; with arguments it is the scenario command.

@@ -73,6 +73,8 @@ pub mod thoughts;
 pub mod tokens;
 pub mod view;
 
+use stencil_ui::{Sheet, sheet};
+
 pub use self::{
 	kinds::{
 		editing::Op as EditOp,
@@ -82,29 +84,29 @@ pub use self::{
 	view::{Chat, CopiedTable, Env, Hosts, MarkdownAt, MenuItem, Output, Place, View, Zoomed},
 };
 
-/// The stylesheets (`name`, source) in cascade order, which hosts add once
+/// The stylesheets in cascade order, which hosts add once
 /// ([`stencil_kit::add_sheets`]) after kit's and termview's, before their own.
 ///
 /// The kinds in both themes come first, then the `omp.*` role sheets, then
 /// one sheet per [`Chat`] style (each scoped to its region class), so a later
 /// sheet's rule beats an earlier one's of equal specificity.
-pub const SHEETS: &[(&str, &str)] = &[
-	("surface.css", include_str!("../styles/surface.css")),
-	("surface-content.css", include_str!("../styles/content.css")),
-	("surface-data.css", include_str!("../styles/data.css")),
-	("surface-list.css", include_str!("../styles/list.css")),
-	("surface-input.css", include_str!("../styles/input.css")),
-	("surface-lens.css", include_str!("../styles/lens.css")),
-	("surface-el.css", include_str!("../styles/el.css")),
-	("omp.css", include_str!("../styles/omp.css")),
-	("omp-pickers.css", include_str!("../styles/omp-pickers.css")),
-	("omp-prefs.css", include_str!("../styles/omp-prefs.css")),
-	("omp-transcript.css", include_str!("../styles/omp-transcript.css")),
-	("omp-tools.css", include_str!("../styles/omp-tools.css")),
-	("omp-composer.css", include_str!("../styles/omp-composer.css")),
-	("omp-panels.css", include_str!("../styles/omp-panels.css")),
-	("omp-apps.css", include_str!("../styles/omp-apps.css")),
-	("omp-chat-reader.css", include_str!("../styles/omp-chat-reader.css")),
-	("omp-chat-spine.css", include_str!("../styles/omp-chat-spine.css")),
-	("omp-chat-console.css", include_str!("../styles/omp-chat-console.css")),
+pub const SHEETS: &[Sheet] = &[
+	sheet!("surface.css", "../styles/surface.css"),
+	sheet!("surface-content.css", "../styles/content.css"),
+	sheet!("surface-data.css", "../styles/data.css"),
+	sheet!("surface-list.css", "../styles/list.css"),
+	sheet!("surface-input.css", "../styles/input.css"),
+	sheet!("surface-lens.css", "../styles/lens.css"),
+	sheet!("surface-el.css", "../styles/el.css"),
+	sheet!("omp.css", "../styles/omp.css"),
+	sheet!("omp-pickers.css", "../styles/omp-pickers.css"),
+	sheet!("omp-prefs.css", "../styles/omp-prefs.css"),
+	sheet!("omp-transcript.css", "../styles/omp-transcript.css"),
+	sheet!("omp-tools.css", "../styles/omp-tools.css"),
+	sheet!("omp-composer.css", "../styles/omp-composer.css"),
+	sheet!("omp-panels.css", "../styles/omp-panels.css"),
+	sheet!("omp-apps.css", "../styles/omp-apps.css"),
+	sheet!("omp-chat-reader.css", "../styles/omp-chat-reader.css"),
+	sheet!("omp-chat-spine.css", "../styles/omp-chat-spine.css"),
+	sheet!("omp-chat-console.css", "../styles/omp-chat-console.css"),
 ];

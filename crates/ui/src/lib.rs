@@ -106,8 +106,9 @@ pub use stencil_gfx as gfx;
 pub use stencil_macros::ui;
 pub use stencil_text as text;
 pub use style::{
-	Cascade, ComputedStyle, DeclStatus, HiddenStyles, InheritedTrace, InlineStyle, SCOPE_ATTR,
-	SheetInfo, Style, TracedBlock, TracedDeclaration, TracedRule, VarColor, VarValue,
+	Cascade, ComputedStyle, DeclStatus, HiddenStyles, InheritedTrace, InlineStyle, Reload,
+	SCOPE_ATTR, Sheet, SheetInfo, Style, TracedBlock, TracedDeclaration, TracedRule, VarColor,
+	VarValue,
 };
 pub use tree::{
 	AttrValue, Dirty, Document, ElementState, ImageKey, Node, NodeId, NodeKind, Nodes, Tag, Ui,

@@ -9,9 +9,8 @@
 //! # Hosting a canvas
 //!
 //! 1. Register the stylesheet once, after kit's sheets:
-//!    `ui.add_sheet("canvas.css", stencil_canvas::view::SHEET)`. The fonts the
-//!    looks use (Geist, Berkeley Mono, Excalifont) come with
-//!    `stencil_kit::install`.
+//!    `ui.add_compiled(&stencil_canvas::view::SHEET)`. The fonts the looks use
+//!    (Geist, Berkeley Mono, Excalifont) come with `stencil_kit::install`.
 //! 2. Implement [`CanvasHost`] on the app (once; route by key): give the
 //!    handlers the [`CanvasView`] mounted under `key`, and take its
 //!    [`CanvasEvent`]s:
@@ -75,9 +74,9 @@ use std::{
 use glam::DVec2;
 use stencil_kit::{Menu, MenuItem};
 use stencil_ui::{
-	Cursor, DropOp, Event, EventKind, HasUi, Key, Modifiers, NodeId, PaintCx, Painter, Ui,
+	Cursor, DropOp, Event, EventKind, HasUi, Key, Modifiers, NodeId, PaintCx, Painter, Sheet, Ui,
 	css::{Property as P, Scheme},
-	ui,
+	sheet, ui,
 };
 
 pub use self::{
@@ -92,7 +91,7 @@ use crate::{
 };
 
 /// The canvas stylesheet: register it after kit's sheets.
-pub const SHEET: &str = include_str!("../../styles/canvas.css");
+pub const SHEET: Sheet = sheet!("canvas.css", "../../styles/canvas.css");
 
 /// How often the view polls a busy editor (a press held, the camera
 /// gliding) for timed requests and changes, ms.

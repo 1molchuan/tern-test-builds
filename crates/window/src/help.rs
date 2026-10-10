@@ -221,9 +221,10 @@ const CONTROL: &[(&str, &str)] = &[
 		 permission, share-finish, …)",
 	),
 	(
-		"css [NAME [PATH]]",
-		"restyle without a rebuild: PATH's CSS replaces sheet NAME in place (a new NAME goes last), \
-		 NAME alone drops it, bare lists the sheets",
+		"css [reload|NAME [PATH]]",
+		"restyle without a rebuild: reload reads every sheet's file again (the workspace's CSS, \
+		 found from the cwd up) and swaps in those that changed; PATH's CSS replaces sheet NAME in \
+		 place (a new NAME goes last), NAME alone drops it, bare lists the sheets and their files",
 	),
 	(
 		"perf [on|off|reset|mark|since]",

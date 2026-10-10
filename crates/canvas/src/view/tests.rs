@@ -56,7 +56,7 @@ impl App {
 	/// A 1000×600 window (the wide layout) holding canvas 1 over `snapshot`.
 	fn new(snapshot: Snapshot, options: Options) -> Self {
 		let mut ui = Ui::new();
-		ui.add_sheet("canvas.css", SHEET);
+		ui.add_compiled(&SHEET);
 		ui.set_viewport(1000.0, 600.0, 1.0);
 		let body = ui.body();
 		ui.set_style(body, "margin:0;width:1000px;height:600px;position:relative");
@@ -163,7 +163,7 @@ const MOUSE: UiPointer = UiPointer { pressure: 0.5, ..UiPointer::MOUSE };
 
 #[test]
 fn stylesheet_parses() {
-	let (_, errors) = stencil_ui::css::parse_stylesheet(SHEET, "canvas.css");
+	let (_, errors) = stencil_ui::css::parse_stylesheet(SHEET.css, SHEET.name);
 	assert!(errors.is_empty(), "canvas.css: {errors:?}");
 }
 

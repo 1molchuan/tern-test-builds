@@ -177,12 +177,12 @@ use stencil_term::{
 };
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, InlineStyle, KeyPress, Modifiers, NodeId, PointerButton,
-	PointerType, TimerId, Ui, WheelScroll,
+	PointerType, Sheet, TimerId, Ui, WheelScroll,
 	css::{Length, Property as P, TransformFn},
 	gfx,
 	input::Preedit,
 	paint::client_rect,
-	ui,
+	sheet, ui,
 };
 use web_time::{Duration, Instant};
 
@@ -200,10 +200,9 @@ pub use self::{
 	ruler::{Child, Ruler, Spot},
 };
 
-/// The grid stylesheet (`name`, source): palette tokens for both themes,
-/// rows, runs, cursor, IME field and the back-to-live pill. Apps add it after
-/// kit's sheets.
-pub const SHEET: (&str, &str) = ("termview.css", include_str!("../styles/termview.css"));
+/// The grid stylesheet: palette tokens for both themes, rows, runs, cursor,
+/// IME field and the back-to-live pill. Apps add it after kit's sheets.
+pub const SHEET: Sheet = sheet!("termview.css", "../styles/termview.css");
 
 /// Cursor blink half-period (ms).
 const BLINK_MS: f64 = 530.0;
@@ -4260,9 +4259,8 @@ mod tests {
 
 	#[test]
 	fn stylesheet_parses() {
-		let (name, css) = SHEET;
-		let (_, errors) = stencil_ui::css::parse_stylesheet(css, name);
-		assert!(errors.is_empty(), "{name}: {errors:?}");
+		let (_, errors) = stencil_ui::css::parse_stylesheet(SHEET.css, SHEET.name);
+		assert!(errors.is_empty(), "{errors:?}");
 	}
 
 	struct BarApp {
@@ -4293,7 +4291,7 @@ mod tests {
 	fn minimap_and_thumb_reset_when_overflow_ends_or_alt_screen_starts() {
 		for alternate in [false, true] {
 			let mut ui = Ui::<BarApp>::new();
-			ui.add_sheet(SHEET.0, SHEET.1);
+			ui.add_compiled(&SHEET);
 			ui.set_viewport(800.0, 600.0, 1.0);
 			let body = ui.body();
 			let mut grid = Grid::mount(&mut ui, body, 1);
@@ -4360,7 +4358,7 @@ mod tests {
 	#[test]
 	fn a_bar_stays_live_through_its_command_and_the_next_prompt_supersedes_it_in_one_draw() {
 		let mut ui = Ui::<BarApp>::new();
-		ui.add_sheet(SHEET.0, SHEET.1);
+		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
 		let body = ui.body();
 		let mut grid = Grid::mount(&mut ui, body, 1);
@@ -4452,7 +4450,7 @@ mod tests {
 	#[test]
 	fn a_shaped_bar_draws_its_blocks_as_shapes_without_powerline_glyphs() {
 		let mut ui = Ui::<BarApp>::new();
-		ui.add_sheet(SHEET.0, SHEET.1);
+		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
 		let body = ui.body();
 		let mut grid = Grid::mount(&mut ui, body, 1);
@@ -4498,7 +4496,7 @@ mod tests {
 	#[test]
 	fn prompt_jumps_move_a_smooth_view_to_the_marks_and_hold_there() {
 		let mut ui = Ui::<BarApp>::new();
-		ui.add_sheet(SHEET.0, SHEET.1);
+		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
 		let body = ui.body();
 		let mut grid = Grid::mount(&mut ui, body, 1);
@@ -4552,7 +4550,7 @@ mod tests {
 	fn pointer_option_picks_the_cells_cursor_and_links_keep_the_hand() {
 		use stencil_ui::css::Keyword;
 		let mut ui = Ui::<BarApp>::new();
-		ui.add_sheet(SHEET.0, SHEET.1);
+		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
 		let body = ui.body();
 		let mut grid = Grid::mount(&mut ui, body, 1);
@@ -4635,7 +4633,7 @@ mod tests {
 		/// top of child 10, as the user scrolled there.
 		fn new() -> Self {
 			let mut ui = Ui::<BarApp>::new();
-			ui.add_sheet(SHEET.0, SHEET.1);
+			ui.add_compiled(&SHEET);
 			ui.set_viewport(800.0, 600.0, 1.0);
 			let body = ui.body();
 			let mut grid = Grid::mount(&mut ui, body, 1);

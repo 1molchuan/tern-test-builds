@@ -297,9 +297,9 @@ fn apc(verb: &str, body: &Value) -> Vec<u8> {
 
 #[test]
 fn stylesheets_parse() {
-	for &(name, css) in stencil_surface::SHEETS {
-		let (_, errors) = stencil_ui::css::parse_stylesheet(css, name);
-		assert!(errors.is_empty(), "{name}: {errors:?}");
+	for sheet in stencil_surface::SHEETS {
+		let (_, errors) = stencil_ui::css::parse_stylesheet(sheet.css, sheet.name);
+		assert!(errors.is_empty(), "{}: {errors:?}", sheet.name);
 	}
 }
 

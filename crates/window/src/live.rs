@@ -39,8 +39,9 @@
 //! the document's
 //! [`System`](crate::System) state (`secrets` is `null`: the system's store
 //! is never listed). `css NAME PATH` restyles the window from a file on
-//! disk (replacing the sheet named `NAME`), bringing it up to date at once,
-//! so styles can be iterated on without a rebuild. `webcall SELECTOR JSON`
+//! disk (replacing the sheet named `NAME`) and `css reload` from every
+//! sheet's edited file, bringing it up to date at once, so styles can be
+//! iterated on without a rebuild. `webcall SELECTOR JSON`
 //! runs a web call on an element's native page under a driver call id
 //! ([`DRIVER_CALLS`] up), replying with the answer once it arrives (or after
 //! the channel's timeout); `webreports SELECTOR` lists what the element's

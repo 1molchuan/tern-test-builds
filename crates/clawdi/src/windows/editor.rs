@@ -29,8 +29,8 @@ use stencil_kit::{
 };
 use stencil_platform::{Chrome, Size, WindowOptions};
 use stencil_ui::{
-	Component, Event, EventKind, Handle, HasUi, Key, NodeId, PointerButton, ScrollBlock, Tag, Ui,
-	css::Property as P,
+	Component, Event, EventKind, Handle, HasUi, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag,
+	Ui, css::Property as P, sheet,
 };
 use stencil_window::{
 	DialogId, DialogResult, Doc, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog,
@@ -48,7 +48,7 @@ use crate::{
 };
 
 /// The editor's stylesheet.
-const EDITOR_CSS: &str = include_str!("../../styles/editor.css");
+const SHEET: Sheet = sheet!("editor.css", "../../styles/editor.css");
 /// The window title.
 const TITLE: &str = "Clawdi Pattern Editor";
 /// Longest preset name the name field accepts, in characters.
@@ -259,7 +259,7 @@ impl PatternEditor {
 		};
 		let mut ui = Ui::<Self>::new();
 		stencil_kit::install(&mut ui);
-		stencil_kit::add_sheets(&mut ui, &[("editor.css", EDITOR_CSS)]);
+		stencil_kit::add_sheets(&mut ui, &[SHEET]);
 		let refs = mount(&mut ui);
 		let mut editor = Self {
 			ui,

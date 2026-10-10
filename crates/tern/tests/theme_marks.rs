@@ -3,7 +3,7 @@
 //! live color, so groups 2 and 3 never read as one.
 
 use stencil_tern::themes::Themes;
-use stencil_ui::Ui;
+use stencil_ui::{Ui, sheet};
 
 #[test]
 fn themed_mark_groups_take_the_accent_and_the_live_color() {
@@ -11,7 +11,7 @@ fn themed_mark_groups_take_the_accent_and_the_live_color() {
 	stencil_kit::install(&mut ui);
 	stencil_kit::add_sheets(&mut ui, &[
 		stencil_termview::SHEET,
-		("themes.css", include_str!("../styles/themes.css")),
+		sheet!("themes.css", "../styles/themes.css"),
 	]);
 	let root = ui.root();
 	ui.add_class(root, "tn-themed");

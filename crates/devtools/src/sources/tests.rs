@@ -17,9 +17,8 @@ const APP: &str = ".card {\n\tcolor: red;\n\tpadding: 4px;\n}\n";
 /// devtools' own, with the Sources panel shown.
 fn pair() -> Pair {
 	let mut p = Pair::default();
-	let (kit, kit_css) = stencil_kit::SHEETS[0];
 	let doc = p.target.document();
-	doc.add_sheet(kit, kit_css);
+	doc.add_compiled(&stencil_kit::SHEETS[0]);
 	doc.add_sheet("app.css", APP);
 	doc.add_sheet("inspector.css", ".x { color: blue; }");
 	p.front.show(Tab::Sources);
@@ -40,7 +39,7 @@ fn texts(p: &Pair, selector: &str) -> Vec<String> {
 #[test]
 fn navigator_groups_sheets_by_origin() {
 	let p = pair();
-	let kit = stencil_kit::SHEETS[0].0;
+	let kit = stencil_kit::SHEETS[0].name;
 	let model = p.front.model();
 	let group = |name: &str| model.sources.sheet(name).map(|s| s.group);
 	assert_eq!(group(kit), Some(Group::Kit));

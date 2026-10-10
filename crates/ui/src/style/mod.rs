@@ -71,7 +71,7 @@ use self::{
 };
 pub use self::{
 	inline::{InlineStyle, Style, VarValue},
-	sheet::{SCOPE_ATTR, SheetInfo},
+	sheet::{Reload, SCOPE_ATTR, Sheet, SheetInfo},
 	trace::{Cascade, DeclStatus, InheritedTrace, TracedBlock, TracedDeclaration, TracedRule},
 };
 use crate::{
@@ -647,8 +647,23 @@ impl Styles {
 		let (removed, kept): (Vec<SheetRecord>, Vec<SheetRecord>) =
 			sheets.into_iter().partition(|s| &*s.name == name);
 		self.sheets = kept;
+		self.forget(&removed);
+		removed.len()
+	}
+
+	/// Drops the sheet at `at` in cascade order, as
+	/// [`Styles::remove_sheets`] drops sheets by name.
+	fn remove_sheet_at(&mut self, at: usize) -> SheetRecord {
+		let removed = self.sheets.remove(at);
+		self.forget(std::slice::from_ref(&removed));
+		removed
+	}
+
+	/// Drops the rules of `removed` sheets from the index and the
+	/// `@keyframes` they introduced.
+	fn forget(&mut self, removed: &[SheetRecord]) {
 		if removed.is_empty() {
-			return 0;
+			return;
 		}
 		let rules: Vec<Rc<Rule>> = removed
 			.iter()
@@ -658,7 +673,6 @@ impl Styles {
 			self.keyframes.remove(keyframes);
 		}
 		self.index.remove_rules(&rules);
-		removed.len()
 	}
 }
 

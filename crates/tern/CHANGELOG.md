@@ -12,6 +12,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Added `css reload` to hot-reload application stylesheets from their source files without requiring a rebuild
+
 ### Changed
 
 - omp: tool output lines up with the tool's icon instead of its name, and diffs (plugin `diff` elements too) show one column of line numbers instead of two, leaving more room for the code

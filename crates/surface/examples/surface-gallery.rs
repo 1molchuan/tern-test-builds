@@ -67,7 +67,8 @@ fn main() {
 	stencil_kit::install(ui);
 	stencil_kit::add_sheets(ui, &[stencil_termview::SHEET]);
 	stencil_kit::add_sheets(ui, stencil_surface::SHEETS);
-	stencil_kit::add_sheets(ui, &[("gallery.css", PAGE_CSS)]);
+	let errors = ui.add_sheet("gallery.css", PAGE_CSS);
+	debug_assert!(errors.is_empty(), "gallery.css: {errors:?}");
 	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
 	ui.set_viewport(WIDTH as f32, 2400.0, SCALE);
 	// A full-content capture: every block laid out, wherever it falls.

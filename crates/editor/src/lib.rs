@@ -28,12 +28,13 @@ pub use host::{
 };
 pub use kind::{Kind, Mode, SNIFF_LEN};
 pub use media::{ImageFacts, ImageView, ModelFacts, ModelView, Zoom};
+use stencil_ui::{Sheet, sheet};
 
-/// The views' stylesheets `(name, css)`, in cascade order; hosts add them
-/// after kit's (Tern: after its own).
-pub const SHEETS: &[(&str, &str)] = &[
-	("file.css", include_str!("../styles/file.css")),
-	("media.css", include_str!("../styles/media.css")),
-	("mdedit.css", include_str!("../styles/mdedit.css")),
-	("editor.css", include_str!("../styles/editor.css")),
+/// The views' stylesheets in cascade order; hosts add them after kit's
+/// (Tern: after its own).
+pub const SHEETS: &[Sheet] = &[
+	sheet!("file.css", "../styles/file.css"),
+	sheet!("media.css", "../styles/media.css"),
+	sheet!("mdedit.css", "../styles/mdedit.css"),
+	sheet!("editor.css", "../styles/editor.css"),
 ];

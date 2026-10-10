@@ -270,7 +270,7 @@ fn options() -> WindowOptions {
 pub fn boot(_args: &[String], mode: Mode) -> Result<App, String> {
 	let mut ui = Ui::new();
 	stencil_kit::install(&mut ui);
-	ui.add_sheet("canvas.css", view::SHEET);
+	ui.add_compiled(&view::SHEET);
 	ui.add_sheet("canvas_app.css", "body{margin:0;overflow:hidden;background:var(--page)}");
 	let seed = match mode {
 		Mode::Headless => 7,

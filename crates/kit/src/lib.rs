@@ -33,7 +33,7 @@ mod theme;
 pub use components::*;
 pub use fonts::register as register_fonts;
 pub use sheets::{SHEETS, add_sheets};
-use stencil_ui::Ui;
+use stencil_ui::{Sheet, Ui};
 pub use theme::Theme;
 
 /// Registers fonts, adds the design-system stylesheets ([`SHEETS`]) and
@@ -50,7 +50,7 @@ pub fn install<A: 'static>(ui: &mut Ui<A>) {
 ///
 /// # Panics
 /// If a compiled-in font does not parse (see [`register_fonts`]).
-pub fn install_with<A: 'static>(ui: &mut Ui<A>, sheets: &[(&str, &str)]) {
+pub fn install_with<A: 'static>(ui: &mut Ui<A>, sheets: &[Sheet]) {
 	let _span = tracing::debug_span!("install_kit").entered();
 	if let Err(err) = fonts::register(&mut ui.fonts) {
 		panic!("stencil-kit: cannot load the page fonts (run `git lfs pull`): {err}");

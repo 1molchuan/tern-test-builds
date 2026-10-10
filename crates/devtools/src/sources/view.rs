@@ -124,7 +124,7 @@ impl Panel {
 			let editor: Vec<_> = stencil_editor::SHEETS
 				.iter()
 				.copied()
-				.filter(|&(name, _)| name == "editor.css")
+				.filter(|sheet| sheet.name == "editor.css")
 				.collect();
 			stencil_kit::add_sheets(ui, &editor);
 		}
