@@ -1,4 +1,4 @@
-# Bash running: command in the head, live tail of output, age ticking, intent in working row.
+# Bash running: intent in the head; the command and the live output tail in the run box over a Running foot with a ticking clock.
 ready
 surface-play "goldens/fixtures/omp-tool-bash-running.jsonl" until 5
 shot omp-tool-bash-running

@@ -431,7 +431,7 @@
 	color: var(--t2);
 }
 .sf-chat-console
-	.sf-tool:not([data-role='omp.tool.eval'])
+	.sf-tool:not([data-role='omp.tool.eval']):not(.clamp-children)
 	> .sf-tool-body
 	> :not([data-role='omp.tool.file']):not([data-role='omp.tool.sources']):not(
 		[data-role='omp.tool.source']
@@ -443,6 +443,55 @@
 }
 .sf-chat-console .sf-tool-body > .sf-tool-hr::before {
 	display: none;
+}
+/* runs read as a fence after Run: ```bash, the input behind a rule, ```, the output, the foot */
+.sf-chat-console .sf-tool [data-role='omp.run'] {
+	--run-px: 0px;
+	--run-py: 0px;
+	overflow: visible;
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
+}
+.sf-chat-console .sf-tool [data-role='omp.run'] > * + * {
+	box-shadow: none;
+}
+.sf-chat-console .sf-tool [data-role='omp.run'] > .sf-code::before,
+.sf-chat-console .sf-tool [data-role='omp.run'] > .sf-code::after {
+	content: '```';
+	display: block;
+	height: var(--sf-lh);
+	color: var(--t4);
+	user-select: none;
+	-webkit-user-select: none;
+}
+.sf-chat-console .sf-tool [data-role='omp.run'] > .sf-code[data-role='omp.tool.bash.command']::before {
+	content: '```bash';
+}
+.sf-chat-console .sf-tool [data-role='omp.run'] > .sf-code > .sf-code-body {
+	margin-left: calc(0.5 * var(--sf-cw));
+	padding-left: calc(1.5 * var(--sf-cw));
+	box-shadow: inset 1px 0 0 var(--l3);
+}
+.sf-chat-console .sf-tool [data-role='omp.run'][data-tone='error'] > .sf-code > .sf-code-body {
+	box-shadow: inset 1px 0 0 var(--sf-p-error, var(--bad));
+}
+.sf-chat-console .sf-tool [data-role='omp.run'][data-tone='warning'] > .sf-code > .sf-code-body {
+	box-shadow: inset 1px 0 0 var(--warn);
+}
+.sf-chat-console .sf-tool [data-role='omp.run'] :is(.sf-ansi-more, .sf-code-more) {
+	height: var(--sf-lh);
+	margin: 0 0 0 -8px;
+	font:
+		11.5px/1 var(--tv-font, var(--mono)),
+		monospace;
+}
+.sf-chat-console .sf-tool .sf-row[data-role='omp.run.foot'] {
+	min-height: var(--sf-lh);
+	gap: var(--sf-cw);
+	font:
+		11.5px/1 var(--tv-font, var(--mono)),
+		monospace;
 }
 .sf-chat-console .sf-tool-body .sf-md .md {
 	color: var(--t3);

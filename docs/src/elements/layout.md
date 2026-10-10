@@ -304,9 +304,11 @@ state. The `collapsed` prop sets
 the starting state; once the user flips it, the local state wins until your view sends a *different* `collapsed`
 value, which resets it (sending the same value again changes nothing). The program hears a `toggle` event.
 
-**Previews inside.** Kinds with their own `preview` (`ansi`, `code`, `text`, …) apply it only while collapsed:
-inside an open collapsible card or section (the nearest one up the tree) their previews give way and they show in
-full.
+**Previews inside.** Kinds with their own `preview` (`ansi`, `code`) apply it only while collapsed: inside an open
+collapsible card, section or [`tool`](work.md#tool) (the nearest one up the tree) their previews give way and they
+show in full, and they clamp again once it folds (by a click or the program's `collapsed`). While that disclosure is
+folded, their "N more lines" / "N earlier lines" buttons open it (the `toggle` event, as a head click) rather than
+expanding only their own block.
 
 **Build it:** `tern.ui.card(head, children)` (see [UI Builders](../reference/ui.md#layout)), then set props on `p`,
 or `tern.ui.node("card", { head = …, status = "running", collapsible = true }, children)`.

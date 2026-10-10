@@ -1,4 +1,4 @@
-# Python notebook cell: title and language badge, ← gutter beside shaded code, → beside bare output.
+# Python notebook cell: title and language badge in the head; the code, its output and a Done foot in one run box.
 ready
 surface-play "goldens/fixtures/omp-tool-eval-py.jsonl" until 4
 shot omp-tool-eval-py

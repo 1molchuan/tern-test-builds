@@ -8,11 +8,11 @@
 //! what it wrote and how it ended ([`View::ran`]). While it runs the button
 //! is Stop, which asks the host to interrupt it ([`Output::Stop`]). Under the
 //! code a mini terminal ([`Panel`]) shows the tail of the output (the last
-//! [`PREVIEW`] lines, "N more lines" shows all of it) over a foot line:
-//! running and for how long, then how it ended (Done, `exit 1`, Stopped) and
-//! its duration, with a Clear button once it is over. Running it again
-//! replaces the output. Not offered while the fence's message still streams
-//! in, nor in a copy of the view (a thumbnail).
+//! [`PREVIEW`] lines; "N earlier lines" above them shows all of it) over a
+//! foot line: running and for how long, then how it ended (Done, `exit 1`,
+//! Stopped) and its duration, with a Clear button once it is over. Running it
+//! again replaces the output. Not offered while the fence's message still
+//! streams in, nor in a copy of the view (a thumbnail).
 //!
 //! Runs live in the view's state ([`Runs`]), not in the DOM: a code block a
 //! window or a re-render draws anew shows its run again, found by its place
@@ -21,7 +21,8 @@
 //! still runs ([`Output::Forget`]).
 //!
 //! DOM: `button.btn.sm.quiet.code-run` before Copy in `div.code-head`;
-//! `div.code-out` after the `pre`: the panel, then `div.code-out-foot >
+//! `div.code-out` after the `pre`: the panel (its `button.sf-ansi-more.tail`
+//! before the clip while it clamps), then `div.code-out-foot >
 //! span.code-out-state[data-tone] + span.code-out-time +
 //! button.code-out-clear`. The card is `.runnable` with a Run button, `.ran`
 //! with output under it, `.running` while it runs and `.failed` after a
@@ -43,7 +44,7 @@ use crate::{
 	view::{Cx, Output, State},
 };
 
-/// Lines of the output's tail the panel shows before "N more lines".
+/// Lines of the output's tail the panel shows under "N earlier lines".
 const PREVIEW: usize = 16;
 /// Output a run keeps (bytes); older output gives way a line at a time.
 const KEPT: usize = 4 << 20;

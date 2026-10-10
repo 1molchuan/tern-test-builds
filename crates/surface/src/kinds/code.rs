@@ -6,12 +6,23 @@
 //! (`[{line, tone, ranges}]`: `line` in the gutter's numbering; the row gets
 //! a tone bar and tint, and the optional byte `ranges` (`[[start, end]…]`,
 //! e.g. search matches) a stronger tint), `wrap` (soft-wrap instead of
-//! scrolling sideways).
+//! scrolling sideways), `preview` (`{lines:N}`: clamp to the first N drawn
+//! lines).
 //!
-//! DOM: `div.sf-code[.numbers][.wrap] > div.sf-code-head (file
+//! DOM: `div.sf-code[.numbers][.wrap][.clamped] > div.sf-code-head (file
 //! icon + dim directory + file name; hidden without `path`) +
 //! div.sf-code-body (scrolls sideways unless wrapping) > div.sf-code-lines >
-//! div.sf-ln[.mk][data-tone] > (span.sf-gut + span.sf-lt)…`.
+//! div.sf-ln[.mk][data-tone] > (span.sf-gut + span.sf-lt)…, then
+//! button.sf-code-more[.open][.sf-hidden]`.
+//!
+//! A preview clamps the body to N drawn lines (a wrapped line counts as
+//! many) under a bottom fade when the code is taller, decided in [`clamp`]
+//! from the engine's line extents: the clamped body is the line container's
+//! clip, so the engine mounts only the rows it reaches, and mounts the rest
+//! once the clamp lifts. "N more lines" expands the block locally ("Show
+//! less" folds it again); inside a folded disclosure (card, section or tool)
+//! it opens that instead, and inside an open one the preview gives way
+//! ([`Cx::opened`]).
 //!
 //! Highlighting runs on kit's background [`Job`] over the whole text (so
 //! multi-line constructs color right) and lands per line: every line keeps
@@ -44,10 +55,10 @@ use rustc_hash::FxHashMap;
 use stencil_icons::Icon;
 use stencil_kit::highlight::{Grammar, Job, Spans};
 use stencil_term::Node;
-use stencil_ui::{HasUi, NodeId, Tag, Ui, css::Length};
+use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui, css::Length};
 
 use crate::{
-	kinds::chips,
+	kinds::{chips, layout},
 	props::Props,
 	tokens::TONES,
 	view::{Cx, FitWhen, Mounted, Pass, State},
@@ -279,8 +290,12 @@ struct Dom {
 	head:  NodeId,
 	/// The path label in it.
 	path:  NodeId,
+	/// The body: the rows' clip, clamped by a preview.
+	body:  NodeId,
 	/// The row container (the engine virtual container).
 	lines: NodeId,
+	/// The preview's "N more lines" button.
+	more:  NodeId,
 }
 
 /// One source line.
@@ -353,6 +368,16 @@ struct CodeState {
 	/// estimates.
 	wrap:     bool,
 	geometry: (f32, f32, f32),
+	/// Drawn lines a clamped preview shows; `None`: every line.
+	preview:  Option<usize>,
+	/// The user expanded a clamped preview.
+	expanded: bool,
+	/// The folded disclosure the preview's button opens (last fit).
+	fold:     Option<String>,
+	/// The button drawn: hidden lines, 0 for "Show less", `None` hidden.
+	note:     Option<usize>,
+	/// The clamp height (CSS px) last written on the body.
+	clamp_px: Option<f32>,
 }
 
 impl Lit for CodeState {
@@ -585,9 +610,33 @@ fn build<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Dom {
 	let lines = ui.create(Tag::Div);
 	ui.add_class(lines, "sf-code-lines");
 	ui.append(body, lines);
+	let more = ui.create(Tag::Button);
+	ui.add_class(more, "sf-code-more");
+	ui.add_class(more, "sf-hidden");
 	ui.append(el, head);
 	ui.append(el, body);
-	Dom { head, path, lines }
+	ui.append(el, more);
+	Dom { head, path, body, lines, more }
+}
+
+/// Hooks the preview button of code node `id`: it opens the folded
+/// disclosure around the block, else expands or folds the block.
+fn hook_more<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, more: NodeId) {
+	let key = id.to_owned();
+	cx.on(more, EventKind::Click, move |st: &mut State, ui, ev| {
+		ev.stop();
+		let Some(m) = st.nodes.get_mut(&key) else {
+			return;
+		};
+		let s = m.state::<CodeState>();
+		if let Some(fold) = s.fold.clone() {
+			st.toggle(ui, &fold);
+			return;
+		}
+		s.expanded = !s.expanded;
+		st.refit.push(key.clone());
+		st.dirty = true;
+	});
 }
 
 /// Marks by line index: `[{line, tone, ranges}]` with `line` counted from
@@ -626,8 +675,17 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let el = m.el;
 	let ui = &mut *cx.ui;
 	let s = m.state::<CodeState>();
+	let fresh = s.dom.is_none();
 	let dom = *s.dom.get_or_insert_with(|| build(ui, el));
 	cx.st.track_items(dom.lines);
+	let preview = p
+		.obj("preview")
+		.and_then(|v| v.count("lines"))
+		.filter(|&n| n > 0);
+	if preview != s.preview {
+		s.preview = preview;
+		s.expanded = false;
+	}
 	let path = p.str("path").filter(|x| !x.is_empty());
 	if s.path.as_deref() != path {
 		if let Some(path) = path {
@@ -678,9 +736,72 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let window = s.window_wanted(ui, dom.lines);
 	s.sync_rows(ui, dom, window);
 	m.fit = Some(FitWhen { resize: true, scroll: true, always: true, ..FitWhen::default() });
+	if fresh {
+		hook_more(cx, node.id(), dom.more);
+	}
 	if let Some(epoch) = started {
 		poll::<A, CodeState>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
 	}
+}
+
+/// Clamps the body to the preview (see the module docs) before [`fit`]
+/// mounts the rows the clamped body reaches.
+pub fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let opened = cx.opened(node);
+	let fold = cx.folded(node);
+	let line = cx.st.line;
+	let zoom = cx.st.zoom;
+	let el = m.el;
+	let s = m.state::<CodeState>();
+	let Some(dom) = s.dom else {
+		return;
+	};
+	s.fold = fold;
+	// The lines' drawn height: measured rows, estimated ones unmounted; it
+	// does not change with the clamp.
+	let natural = cx.ui.items_total(dom.lines);
+	let preview = s.preview.filter(|_| !opened).and_then(|n| {
+		#[expect(clippy::cast_precision_loss, reason = "a small line count")]
+		let px = n as f32 * line;
+		layout::clamp_state(natural, px, line).map(|hidden| (px, hidden))
+	});
+	// Inside a folded disclosure the button opens it: the block stays clamped.
+	let shut = preview.filter(|_| !s.expanded || s.fold.is_some());
+	cx.ui.toggle_class(el, "clamped", shut.is_some());
+	if let Some((px, _)) = shut {
+		let css = px / zoom;
+		if s.clamp_px != Some(css) {
+			s.clamp_px = Some(css);
+			cx.ui.style(dom.body).var("--sf-clamp", Length::Px(css));
+		}
+	}
+	let note = preview.map(|(_, hidden)| if shut.is_some() { hidden } else { 0 });
+	if note != s.note {
+		s.note = note;
+		more_note(cx.ui, dom.more, note);
+	}
+}
+
+/// Draws the preview button: `Some(0)` offers to fold again, `None` hides
+/// it.
+fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<usize>) {
+	ui.clear_children(more);
+	let Some(hidden) = note else {
+		ui.add_class(more, "sf-hidden");
+		return;
+	};
+	ui.remove_class(more, "sf-hidden");
+	let (label, title) = match hidden {
+		0 => ("Show less".to_owned(), "Show fewer lines"),
+		1 => ("1 more line".to_owned(), "Show all lines"),
+		n => (format!("{n} more lines"), "Show all lines"),
+	};
+	ui.append_text(more, &label);
+	let chev = chips::append_icon(ui, more, Icon::Chev);
+	ui.add_class(chev, "chev");
+	ui.toggle_class(more, "open", hidden == 0);
+	ui.set_attr(more, "title", title);
+	ui.set_attr(more, "aria-expanded", if hidden == 0 { "true" } else { "false" });
 }
 
 /// Mounts the lines the engine wants for the block's line container (a

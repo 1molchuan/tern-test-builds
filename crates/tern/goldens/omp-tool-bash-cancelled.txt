@@ -1,4 +1,4 @@
-# Bash canceled: aborted status, note 'cancelled', output kept, quiet notice line.
+# Bash cancelled: the run box keeps the command and its output; the foot reads Cancelled.
 ready
 surface-play "goldens/fixtures/omp-tool-bash-cancelled.jsonl" until 6
 shot omp-tool-bash-cancelled

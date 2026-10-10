@@ -8,7 +8,8 @@
 //! `omp-tools.css` strips their rings), so a call never shows a frame inside
 //! a frame.
 //!
-//! DOM: `div.sf-tool.{card|inline}.st-<status>[data-tk=<targetKind>] >
+//! DOM: `div.sf-tool.{card|inline}.st-<status>[.clamp-children]
+//! [data-tk=<targetKind>] >
 //! [i.sf-tool-bar, div.sf-tool-head(role=button when collapsible) >
 //! [span.sf-tool-ic, span.sf-tool-title, span.sf-tool-target.<kind>,
 //! span.sf-tool-meta…, span.sf-badge…, span.sf-tool-sp, span.sf-tool-note,
@@ -16,14 +17,17 @@
 //! span.sf-chev, button.sf-tool-copy, span.sf-tool-acts > button…],
 //! div.sf-tool-body, button.sf-tool-more]`.
 //!
-//! A `command` target gets a Copy command button (shown on hover, like the
-//! actions) that copies the raw command line.
+//! A `command` prop (else a `command` target) gets a Copy command button
+//! (shown on hover, like the actions) that copies the raw command line.
 //!
 //! Collapse is the same local, sibling-key-remembered state as cards:
 //! collapsed with `preview:{lines}` the body is clamped to its first lines
 //! under a bottom fade ("N more lines"); with `preview:{tail}` to its last
-//! lines under a top fade ("N earlier lines · Show all ⌃O"); with none it
-//! hides. The clamp is decided in [`fit`].
+//! lines under a top fade ("N earlier lines · Show all ⌃O"); with
+//! `preview:"children"` it stays whole (class `clamp-children`) and the
+//! children's own previews clamp instead; with none it hides. The clamp is
+//! decided in [`fit`]. A collapsible tool is a disclosure for the previews
+//! inside it ([`Cx::opened`]): whenever its open state flips they refit.
 
 use serde_json::Value;
 use stencil_icons::Icon;
@@ -49,6 +53,8 @@ enum Preview {
 	Lines(usize),
 	/// The last N lines.
 	Tail(usize),
+	/// Whole: the children's own previews clamp.
+	Children,
 }
 
 /// A drawn tool.
@@ -68,7 +74,8 @@ struct Tool {
 	acts:        Option<NodeId>,
 	/// The Copy command button.
 	copy:        Option<NodeId>,
-	/// The raw command line a `command` target shows.
+	/// The raw command line Copy command copies (`command`, else a
+	/// `command` target).
 	cmd:         Option<String>,
 	/// The body (children slot).
 	body:        Option<NodeId>,
@@ -106,12 +113,17 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		props(cx, node, m, pass.first);
 	}
 	let collapsed = m.get::<Tool>().is_some_and(|s| s.collapsible) && cx.collapsed(node);
+	let flipped = !pass.first && m.get::<Tool>().is_some_and(|s| s.collapsed != collapsed);
 	apply_collapsed(cx.ui, m, collapsed);
 	let body = m.state::<Tool>().body;
 	let ids: Vec<&str> = node.children().iter().map(|id| &**id).collect();
 	if let Some(body) = body {
 		m.kids = cx.place_children(body, &ids);
 		divide(cx, &m.kids);
+	}
+	if flipped {
+		// Previews below follow the open state (the program set `collapsed`).
+		cx.st.refit_below(&m.kids);
 	}
 	m.slot = body;
 	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
@@ -276,6 +288,7 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		}
 	}
 	s.preview = match p.get("preview") {
+		Some(Value::String(v)) if v == "children" => Preview::Children,
 		Some(Value::Object(o)) => {
 			let o = Props(o);
 			if let Some(n) = o.count("tail").filter(|&n| n > 0) {
@@ -290,14 +303,16 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	};
 	ui.toggle_class(el_, "collapsible", s.collapsible);
 	ui.toggle_class(el_, "tail", matches!(s.preview, Preview::Tail(_)));
+	ui.toggle_class(el_, "clamp-children", s.preview == Preview::Children);
 	let (Some(head), Some(line), Some(icon_el), Some(time), Some(glyph), Some(acts)) =
 		(s.head, s.line, s.icon, s.time, s.glyph, s.acts)
 	else {
 		return;
 	};
 	// Copy command: the raw command line, whole however the head shows it.
-	s.cmd = match (p.get("target"), tk) {
-		(Some(Value::String(raw)), "command") if !raw.is_empty() => Some(raw.clone()),
+	s.cmd = match (p.str("command"), p.get("target"), tk) {
+		(Some(cmd), ..) if !cmd.is_empty() => Some(cmd.to_owned()),
+		(_, Some(Value::String(raw)), "command") if !raw.is_empty() => Some(raw.clone()),
 		_ => None,
 	};
 	if let Some(copy) = s.copy {

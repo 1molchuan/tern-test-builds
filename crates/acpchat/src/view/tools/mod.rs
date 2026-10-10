@@ -90,8 +90,9 @@ impl<'a> Cx<'a> {
 enum Clamp {
 	/// The first lines.
 	Lines(u32),
-	/// The last lines.
-	Tail(u32),
+	/// The body stays whole; its own `ansi` / `code` previews clamp
+	/// (`preview: "children"`).
+	Children,
 	/// Nothing shows.
 	None,
 }
@@ -113,6 +114,8 @@ struct Card {
 	meta:        Vec<Text>,
 	/// Head chips (`badges`, with tones).
 	badges:      Vec<BadgeSpec>,
+	/// The raw command line the head's Copy command copies (`command`).
+	command:     Option<String>,
 	/// The grammar of the target (`lang`).
 	lang:        Option<&'static str>,
 	/// A short state note (`note`: `timed out`; `node` sets `cancelled`).
@@ -146,6 +149,7 @@ impl Card {
 			href: None,
 			meta: Vec::new(),
 			badges: Vec::new(),
+			command: None,
 			lang: None,
 			note: None,
 			intent: None,
@@ -297,6 +301,9 @@ fn finish(card: Card, head: &Head<'_>, cx: &Cx<'_>) -> Node<Msg> {
 	if !card.badges.is_empty() {
 		n = n.badges(card.badges);
 	}
+	if let Some(command) = card.command {
+		n = n.prop("command", command);
+	}
 	if let Some(lang) = card.lang {
 		n = n.prop("lang", lang);
 	}
@@ -321,7 +328,7 @@ fn finish(card: Card, head: &Head<'_>, cx: &Cx<'_>) -> Node<Msg> {
 		});
 		n = match preview {
 			Clamp::Lines(lines) => n.preview(ToolPreview::Lines(lines)),
-			Clamp::Tail(lines) => n.preview(ToolPreview::Tail(lines)),
+			Clamp::Children => n.prop("preview", "children"),
 			Clamp::None => n.prop("preview", "none"),
 		};
 	}

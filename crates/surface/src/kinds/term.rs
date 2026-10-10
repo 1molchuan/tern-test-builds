@@ -6,11 +6,13 @@
 //!   changes (the `cols` prop caps the width). Text that only grew (a `text
 //!   append`) feeds just its tail; any other change starts over. Bare `\n`
 //!   moves to the next line's start, as a pty's `onlcr` would.
-//!   `preview:{lines:N}` clamps the block to N lines under a fade (the last N
-//!   when `follow`, else the first N) with an "N more lines" button that
-//!   expands it locally. With its own max height (`max.h`) the block scrolls,
-//!   and `follow` keeps the tail in view until the user scrolls away from it.
-//!   ⌘-click on an OSC 8 link opens it.
+//!   `preview:{lines:N}` clamps the block to N lines under a fade: the first N
+//!   with an "N more lines" button under them, or the last N when `follow` with
+//!   an "N earlier lines" button above them. The button expands the block
+//!   locally; inside a folded disclosure (card, section or tool) it opens that
+//!   instead, and inside an open one the preview gives way. With its own max
+//!   height (`max.h`) the block scrolls, and `follow` keeps the tail in view
+//!   until the user scrolls away from it. ⌘-click on an OSC 8 link opens it.
 //! - `rows`: pre-rendered rows at exactly `cols` columns (no rewrap), every
 //!   line shown, with a dim `fallback` marker for debugging.
 //!
@@ -22,7 +24,8 @@
 //!
 //! DOM: `div.sf-ansi|sf-rows > [span.sf-rows-mark (rows)] +
 //! div.sf-term-clip(.clamped.fade-top|fade-bottom) > div.tv-mini (the mini
-//! terminal) + button.sf-ansi-more (ansi)`.
+//! terminal) + button.sf-ansi-more (ansi)`; a tail preview's
+//! `button.sf-ansi-more.tail` comes before the clip instead.
 
 use std::borrow::Cow;
 
@@ -46,12 +49,13 @@ const OVERSCAN: usize = 24;
 const PIN_SLACK: f32 = 2.0;
 
 /// A mini terminal in a clip, clamped to a preview of its lines with an
-/// "N more lines" note: an `ansi` block's output, and a code block's run
-/// output ([`super::run`]).
+/// "N more lines" note (a tail preview's "N earlier lines"): an `ansi`
+/// block's output, and a code block's run output ([`super::run`]).
 ///
 /// DOM, appended to its parent: `div.sf-term-clip(.clamped.fade-top|
 /// fade-bottom) > div.tv-mini`, then `button.sf-ansi-more` when it offers
-/// one. Its owner hooks the note's clicks ([`Panel::more`]) and has it fit
+/// one; a following panel's note (`.tail`) moves before the clip while it
+/// shows. Its owner hooks the note's clicks ([`Panel::more`]) and has it fit
 /// ([`Panel::fit`]) and paint ([`Panel::settle`]) after layout.
 pub(crate) struct Panel {
 	/// The mini terminal.
@@ -72,8 +76,9 @@ pub(crate) struct Panel {
 	pub expanded: bool,
 	/// The user scrolled a following block that scrolls away from its tail.
 	pub unpinned: bool,
-	/// The note drawn (hidden lines, or 0 for "Show less").
-	more_at:      Option<usize>,
+	/// The note drawn (hidden lines, or 0 for "Show less") and whether it
+	/// named earlier lines.
+	more_at:      Option<(usize, bool)>,
 	/// Clip height, full height and tail offset last written by the fit.
 	geometry:     Option<[f32; 3]>,
 }
@@ -166,11 +171,13 @@ impl Panel {
 			self.geometry = Some(geometry);
 		}
 		if let Some(more) = self.more {
-			let note = clamp.map(|n| if self.expanded { 0 } else { lines - n });
+			let note = clamp.map(|n| (if self.expanded { 0 } else { lines - n }, self.follow));
 			if note != self.more_at {
 				self.more_at = note;
 				more_note(ui, more, note);
 			}
+			// A tail preview's note sits over the lines it leaves out.
+			place_note(ui, clip, more, note.is_some_and(|(_, tail)| tail));
 		}
 		moved
 	}
@@ -217,6 +224,8 @@ impl Panel {
 struct Term {
 	/// The output.
 	panel:  Option<Panel>,
+	/// The folded disclosure the preview's button opens (last fit).
+	fold:   Option<String>,
 	/// The `fallback` marker (rows).
 	mark:   Option<NodeId>,
 	/// The text fed so far (ansi text, or rows lines joined).
@@ -293,12 +302,17 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, rows: bool) {
 	panel.wraps = !rows;
 	if let Some(more) = panel.more {
 		let key = id.to_owned();
-		cx.on(more, EventKind::Click, move |st: &mut State, _ui, ev| {
+		cx.on(more, EventKind::Click, move |st: &mut State, ui, ev| {
 			ev.stop();
 			let Some(m) = st.nodes.get_mut(&key) else {
 				return;
 			};
-			let Some(panel) = m.state::<Term>().panel.as_mut() else {
+			let t = m.state::<Term>();
+			if let Some(fold) = t.fold.clone() {
+				st.toggle(ui, &fold);
+				return;
+			}
+			let Some(panel) = t.panel.as_mut() else {
 				return;
 			};
 			panel.expanded = !panel.expanded;
@@ -394,8 +408,11 @@ const fn font_px(font: f32) -> u16 {
 /// Fits columns and preview height; [`settle`] paints the resulting viewport.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let opened = cx.opened(node);
+	let fold = cx.folded(node);
 	let zoom = cx.st.zoom;
-	if let Some(panel) = m.state::<Term>().panel.as_mut() {
+	let t = m.state::<Term>();
+	t.fold = fold;
+	if let Some(panel) = t.panel.as_mut() {
 		panel.fit(cx.ui, opened, zoom);
 	}
 }
@@ -410,23 +427,54 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 	}
 }
 
-/// Draws the "N more lines" button: `Some(0)` offers to collapse again,
-/// `None` hides it.
-fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<usize>) {
+/// Moves `more` right before `clip` (`above`) or right after it, when it is
+/// not there already.
+fn place_note<A: 'static>(ui: &mut Ui<A>, clip: NodeId, more: NodeId, above: bool) {
+	let Some(parent) = ui.parent(clip) else {
+		return;
+	};
+	let kids = ui.children(parent);
+	let Some(at) = kids.iter().position(|&k| k == clip) else {
+		return;
+	};
+	if above {
+		if at.checked_sub(1).and_then(|i| kids.get(i)) != Some(&more) {
+			ui.insert_before(parent, more, Some(clip));
+		}
+	} else {
+		let next = kids.get(at + 1).copied();
+		if next != Some(more) {
+			ui.insert_before(parent, more, next);
+		}
+	}
+}
+
+/// Draws the "N more lines" button (`(hidden, tail)`; a tail preview's
+/// reads "N earlier lines"): `(0, _)` offers to collapse again, `None`
+/// hides it.
+fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<(usize, bool)>) {
 	ui.clear_children(more);
-	let Some(hidden) = note else {
+	let Some((hidden, tail)) = note else {
 		ui.add_class(more, "sf-hidden");
 		return;
 	};
 	ui.remove_class(more, "sf-hidden");
-	let (label, title) = match hidden {
-		0 => ("Show less".to_owned(), "Collapse the output"),
-		1 => ("1 more line".to_owned(), "Show all output"),
-		n => (format!("{n} more lines"), "Show all output"),
+	let label = match (hidden, tail) {
+		(0, _) => "Show less".to_owned(),
+		(1, true) => "1 earlier line".to_owned(),
+		(n, true) => format!("{n} earlier lines"),
+		(1, false) => "1 more line".to_owned(),
+		(n, false) => format!("{n} more lines"),
+	};
+	let title = if hidden == 0 {
+		"Collapse the output"
+	} else {
+		"Show all output"
 	};
 	ui.append_text(more, &label);
 	let chev = chips::append_icon(ui, more, Icon::Chev);
 	ui.toggle_class(more, "open", hidden == 0);
+	ui.toggle_class(more, "tail", tail);
 	ui.add_class(chev, "chev");
 	ui.set_attr(more, "title", title);
 	ui.set_attr(more, "aria-expanded", if hidden == 0 { "true" } else { "false" });

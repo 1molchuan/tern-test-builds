@@ -157,6 +157,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Card => layout::fit(cx, node, m),
 		Kind::Text => text::fit(cx, node, m),
 		Kind::Diff => diff::fit(cx, node, m),
+		Kind::Code => code::clamp(cx, node, m),
 		Kind::Ansi | Kind::Rows => term::fit(cx, node, m),
 		Kind::Kv | Kind::Table | Kind::Tree => data::fit(cx, node, m),
 		Kind::Md => md::fit(cx, node, m),

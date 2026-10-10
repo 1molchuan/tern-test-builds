@@ -1,4 +1,4 @@
-# Tool cards: bash running with streamed output, then the finished turn (bash collapsed to its preview, an edit's diff, a read), then Ctrl+O expanding the bash output.
+# Tool cards: bash running with streamed output, then the finished turn (bash's run box clamped to its output tail, an edit's diff, a read), then Ctrl+O expanding the bash output.
 ready
 surface-play "goldens/fixtures/omp-tools.jsonl" until 24
 shot omp-tools-running

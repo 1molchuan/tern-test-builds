@@ -1501,6 +1501,254 @@ fn a_clamped_code_tool_stays_clamped_across_resizes() {
 	}
 }
 
+/// `n` numbered lines of Rust.
+fn rust_lines(n: usize) -> String {
+	(1..=n)
+		.map(|i| format!("let x{i} = {i};"))
+		.collect::<Vec<_>>()
+		.join("\n")
+}
+
+impl Pane {
+	/// Whether `el` is laid out (not `display:none`).
+	fn shown(&self, el: NodeId) -> bool {
+		self.app.ui.node(el).layout.has_box
+	}
+
+	/// Node `id`'s `.sf-code-more` text, `None` while hidden.
+	fn code_more(&self, id: &str) -> Option<String> {
+		let more = self.child(self.el(id).expect("code drawn"), "sf-code-more");
+		self.shown(more).then(|| self.app.ui.text_content(more))
+	}
+
+	/// Whether code node `id` is clamped to its preview.
+	fn code_clamped(&self, id: &str) -> bool {
+		self
+			.app
+			.ui
+			.has_class(self.el(id).expect("code drawn"), "clamped")
+	}
+
+	/// Node `id`'s `.sf-ansi-more` text, `None` while hidden.
+	fn ansi_more(&self, id: &str) -> Option<String> {
+		let more = self.child(self.el(id).expect("ansi drawn"), "sf-ansi-more");
+		self.shown(more).then(|| self.app.ui.text_content(more))
+	}
+}
+
+#[test]
+fn a_code_preview_clamps_only_a_block_taller_than_it() {
+	let mut pane = Pane::new();
+	let code = |id: &str, n: usize| json!({"id": id, "k": "code", "p": {"text": rust_lines(n), "lang": "rust", "preview": {"lines": 6}}});
+	pane.main(&[code("six", 6), code("seven", 7), code("forty", 40)]);
+	pane.sync();
+	assert!(!pane.code_clamped("six") && pane.code_more("six").is_none(), "six lines fit");
+	assert!(pane.code_clamped("seven"));
+	assert_eq!(pane.code_more("seven").as_deref(), Some("1 more line"));
+	assert_eq!(pane.code_more("forty").as_deref(), Some("34 more lines"));
+	let body = |pane: &Pane, id: &str| pane.child(pane.el(id).expect("code"), "sf-code-body");
+	let (six, forty) = (body(&pane, "six"), body(&pane, "forty"));
+	let (six_h, forty_h) = (pane.app.ui.rect(six).h, pane.app.ui.rect(forty).h);
+	assert!((forty_h - six_h).abs() < 1.0, "clamped to six lines: {forty_h} vs {six_h}");
+	let more = pane.child(pane.el("forty").expect("code"), "sf-code-more");
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.attr(more, "aria-expanded")
+			.and_then(|v| v.text())
+			.as_deref(),
+		Some("false")
+	);
+}
+
+#[test]
+fn a_clamped_code_preview_mounts_only_its_rows_and_still_scrolls_sideways() {
+	let mut pane = Pane::new();
+	let wide = format!("let wide = \"{}\";\n", "x".repeat(400));
+	pane.clip(600.0);
+	pane.main(&[json!({"id": "c", "k": "code",
+		"p": {"text": format!("{wide}{}", rust_lines(2000)), "preview": {"lines": 6}}})]);
+	pane.sync();
+	pane.sync();
+	let rows = |pane: &Pane| all(pane, "[data-id='c'] .sf-ln").len();
+	let clamped = rows(&pane);
+	assert!(pane.code_clamped("c"));
+	// Six rows, plus the engine's overscan (320px) below them.
+	assert!((6..30).contains(&clamped), "the clamp's rows (and overscan) mount: {clamped}");
+	let body = pane.child(pane.el("c").expect("code"), "sf-code-body");
+	let ui = &pane.app.ui;
+	assert!(
+		ui.scroll_size(body)[0] > ui.client_size(body)[0] + 100.0,
+		"a long line scrolls sideways"
+	);
+	pane.click(pane.child(pane.el("c").expect("code"), "sf-code-more"));
+	pane.sync();
+	pane.sync();
+	assert!(!pane.code_clamped("c"));
+	assert!(
+		rows(&pane) > clamped,
+		"the viewport's rows mount once the clamp lifts: {}",
+		rows(&pane)
+	);
+}
+
+#[test]
+fn a_code_preview_button_expands_and_folds_the_block_locally() {
+	let mut pane = Pane::new();
+	pane.main(&[
+		json!({"id": "c", "k": "code", "p": {"text": rust_lines(20), "preview": {"lines": 6}}}),
+	]);
+	pane.sync();
+	let more = pane.child(pane.el("c").expect("code"), "sf-code-more");
+	pane.click(more);
+	pane.sync();
+	assert!(!pane.code_clamped("c"), "the button expands the block");
+	assert_eq!(pane.code_more("c").as_deref(), Some("Show less"));
+	assert!(pane.events().is_empty(), "a local expansion tells the program nothing");
+	pane.click(more);
+	pane.sync();
+	assert!(pane.code_clamped("c"));
+	assert_eq!(pane.code_more("c").as_deref(), Some("14 more lines"));
+	// Expanded, then a new preview: clamped again.
+	pane.click(more);
+	pane.sync();
+	pane.frame(json!([["set", "c", {"preview": {"lines": 4}}]]));
+	pane.sync();
+	assert!(pane.code_clamped("c"));
+	assert_eq!(pane.code_more("c").as_deref(), Some("16 more lines"));
+}
+
+/// A collapsed run tool whose children clamp themselves: code and output.
+fn run_tool(collapsed: bool) -> Value {
+	let out: Vec<String> = (1..=12).map(|i| format!("out {i}")).collect();
+	json!({"id": "t", "k": "tool", "p": {"name": "bash", "title": "Bash", "status": "done",
+		"collapsible": true, "collapsed": collapsed, "preview": "children", "key": "call-1"}, "c": [
+		{"id": "t.in", "k": "code", "p": {"text": rust_lines(20), "preview": {"lines": 6}}},
+		{"id": "t.out", "k": "ansi", "p": {"text": out.join("\n"), "follow": true, "preview": {"lines": 4}}},
+	]})
+}
+
+#[test]
+fn a_children_preview_keeps_a_collapsed_tools_body_whole() {
+	let mut pane = Pane::new();
+	pane.main(&[run_tool(true)]);
+	pane.sync();
+	let tool = pane.el("t").expect("tool drawn");
+	let ui = &pane.app.ui;
+	assert!(ui.has_class(tool, "collapsed") && ui.has_class(tool, "clamp-children"));
+	assert!(!ui.has_class(tool, "clamped") && !ui.has_class(tool, "nopreview"));
+	assert!(pane.shown(pane.child(tool, "sf-tool-body")), "the body shows");
+	assert!(!pane.shown(pane.child(tool, "sf-tool-more")), "no Show all");
+	assert!(pane.code_clamped("t.in"), "the children clamp instead");
+	assert_eq!(pane.ansi_more("t.out").as_deref(), Some("8 earlier lines"));
+	pane.frame(json!([["set", "t", {"preview": {"lines": 3}}]]));
+	pane.sync();
+	assert!(!pane.app.ui.has_class(tool, "clamp-children"));
+}
+
+#[test]
+fn previews_give_way_inside_an_open_tool_and_clamp_again_when_it_folds() {
+	let mut pane = Pane::new();
+	pane.main(&[run_tool(true)]);
+	pane.sync();
+	let tool = pane.el("t").expect("tool drawn");
+	let folded = |pane: &Pane| {
+		pane.app.ui.has_class(tool, "collapsed")
+			&& pane.code_clamped("t.in")
+			&& pane.ansi_more("t.out").is_some()
+	};
+	let open = |pane: &Pane| {
+		!pane.app.ui.has_class(tool, "collapsed")
+			&& !pane.code_clamped("t.in")
+			&& pane.code_more("t.in").is_none()
+			&& pane.ansi_more("t.out").is_none()
+	};
+	assert!(folded(&pane));
+	// The local toggle: the head.
+	let head = pane.child(tool, "sf-tool-head");
+	pane.click(head);
+	pane.sync();
+	assert!(open(&pane), "open, the previews give way");
+	pane.click(head);
+	pane.sync();
+	assert!(folded(&pane), "folded, they clamp again");
+	pane.events();
+	// The program's `collapsed`.
+	pane.frame(json!([["set", "t", {"collapsed": false}]]));
+	pane.sync();
+	assert!(open(&pane), "the program opened it");
+	pane.frame(json!([["set", "t", {"collapsed": true}]]));
+	pane.sync();
+	assert!(folded(&pane), "the program folded it");
+}
+
+#[test]
+fn a_preview_button_inside_a_folded_tool_opens_the_tool() {
+	for (child, class) in [("t.in", "sf-code-more"), ("t.out", "sf-ansi-more")] {
+		let mut pane = Pane::new();
+		pane.main(&[run_tool(true)]);
+		pane.sync();
+		let more = pane.child(pane.el(child).expect("child drawn"), class);
+		pane.click(more);
+		let tool = pane.el("t").expect("tool drawn");
+		assert!(!pane.app.ui.has_class(tool, "collapsed"), "{child}: the tool opens");
+		assert_eq!(pane.events(), [
+			json!({"ev": "toggle", "id": "t", "key": "call-1", "collapsed": false, "sf": "s1"})
+		]);
+		pane.sync();
+		assert!(!pane.code_clamped("t.in") && pane.ansi_more("t.out").is_none(), "{child}");
+	}
+}
+
+#[test]
+fn a_tail_preview_names_earlier_lines_above_the_output() {
+	let mut pane = Pane::new();
+	let ansi = |id: &str, n: usize, follow: bool| {
+		let out: Vec<String> = (1..=n).map(|i| format!("out {i}")).collect();
+		json!({"id": id, "k": "ansi", "p": {"text": out.join("\n"), "follow": follow, "preview": {"lines": 3}}})
+	};
+	pane.main(&[ansi("tail", 10, true), ansi("one", 4, true), ansi("head", 10, false)]);
+	pane.sync();
+	assert_eq!(pane.ansi_more("tail").as_deref(), Some("7 earlier lines"));
+	assert_eq!(pane.ansi_more("one").as_deref(), Some("1 earlier line"));
+	assert_eq!(pane.ansi_more("head").as_deref(), Some("7 more lines"));
+	let order = |pane: &Pane, id: &str| -> Vec<&'static str> {
+		let ui = &pane.app.ui;
+		ui.children(pane.el(id).expect("ansi drawn"))
+			.iter()
+			.map(|&k| {
+				if ui.has_class(k, "sf-ansi-more") {
+					"more"
+				} else {
+					"clip"
+				}
+			})
+			.collect()
+	};
+	assert_eq!(order(&pane, "tail"), ["more", "clip"], "a tail preview's button precedes the lines");
+	assert_eq!(order(&pane, "head"), ["clip", "more"]);
+}
+
+#[test]
+fn a_command_prop_feeds_copy_command() {
+	let mut pane = Pane::new();
+	pane.main(&[
+		json!({"id": "t", "k": "tool", "p": {"name": "bash", "title": "Bash", "target": "List files",
+			"command": "ls -la"}}),
+		json!({"id": "u", "k": "tool", "p": {"name": "bash", "title": "Bash", "target": "List files"}}),
+	]);
+	let copy = |pane: &Pane, id: &str| {
+		let head = pane.child(pane.el(id).expect("tool drawn"), "sf-tool-head");
+		pane.child(head, "sf-tool-copy")
+	};
+	assert!(pane.app.ui.has_class(copy(&pane, "u"), "sf-hidden"), "nothing to copy");
+	let button = copy(&pane, "t");
+	assert!(!pane.app.ui.has_class(button, "sf-hidden"));
+	pane.click(button);
+	assert_eq!(pane.view.take(), [Output::Copy { text: "ls -la".into(), node: Some("t".into()) }]);
+}
+
 #[test]
 fn selecting_an_open_tools_command_keeps_it_open_and_a_click_still_folds() {
 	// An agent's heredoc command: open, the head shows it whole to read and
@@ -5401,9 +5649,20 @@ fn a_run_streams_its_output_under_the_code_and_says_how_it_ended() {
 		.ran(&mut pane.app.ui, id, Ran::Output(tail.join("\n").as_bytes()));
 	pane.sync();
 	assert!(
-		only_text(&pane, ".code-out .sf-ansi-more").starts_with("4 more lines"),
+		only_text(&pane, ".code-out .sf-ansi-more").starts_with("4 earlier lines"),
 		"the tail shows; the rest waits behind the note"
 	);
+	let more = all(&pane, ".code-out .sf-ansi-more")[0];
+	let clip = all(&pane, ".code-out .sf-term-clip")[0];
+	let out = pane.app.ui.parent(clip).expect("in the output");
+	let kids = pane.app.ui.children(out);
+	let at = |el| {
+		kids
+			.iter()
+			.position(|&k| k == el)
+			.expect("a child of the output")
+	};
+	assert_eq!(at(more) + 1, at(clip), "the note sits over the tail it leaves out");
 	pane
 		.view
 		.ran(&mut pane.app.ui, id, Ran::Exited { code: Some(2), ms: 1500.0 });

@@ -1,4 +1,4 @@
-# JavaScript notebook cell: input well and its ← gutter mark, then console.table preserved as native output.
+# JavaScript notebook cell as a run box: the source, then console.table as a native table, then a Done foot.
 ready
 surface-play "goldens/fixtures/omp-tool-eval-js-table.jsonl" until 4
 shot omp-tool-eval-js-table

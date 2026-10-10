@@ -15,8 +15,8 @@ use stencil_acp::acp;
 use tern_sdk::ui::{self, BadgeSpec, Node, Span};
 
 use super::{
-	Card, Clamp, Cx, absolute, content_body, display_path, error_message, input, input_bool,
-	input_value, note_text, output_text, plain_title, stats_text, texts, tool_response,
+	Card, Clamp, Cx, absolute, content_body, display_path, error_message, error_text, input,
+	input_bool, input_value, note_text, output_text, plain_title, texts, tool_response,
 };
 use crate::{
 	model::{Tool, ToolStatus},
@@ -27,25 +27,38 @@ use crate::{
 /// stub, Codex's permission title).
 const STUB_TITLES: [&str; 2] = ["Terminal", "Run command"];
 
-/// omp's bash (`createShellRenderer`): head `Bash` · the command (`cd <dir>
-/// &&` when it runs outside the session's directory, `lang bash`), the
-/// description as `intent`, `exit` when non-zero, `timed out` note, a
-/// `background` badge; body the output as `ansi` (`omp.tool.bash.output`,
-/// following while it runs) and one quiet footnote; tail-clamped to 10
-/// lines.
+/// The input section's collapsed clamp (omp's `RUN_INPUT_PREVIEW_LINES`).
+const INPUT_PREVIEW_LINES: u32 = 6;
+
+/// The output section's collapsed tail clamp (omp's `previewLines`).
+const OUTPUT_PREVIEW_LINES: u32 = 10;
+
+/// omp's bash (`createShellRenderer`): head `Bash` with the description as
+/// a text `target` (and `intent`), the command line as `command` (`cd <dir>
+/// &&` when it runs outside the session's directory), `exit` when non-zero,
+/// `timed out` note, a `background` badge; body one run box
+/// (`col` role `omp.run`, key `run`, `tone` error / warning): the command
+/// as `code` (`omp.tool.bash.command`, key `input`, 6-line preview), the
+/// output as `ansi` (`omp.tool.bash.output`, key `output`, following its
+/// 10-line tail) and the foot row (`omp.run.foot`: state word, elapsed
+/// time, facts); result images and a failure's message after the box. The
+/// tool previews its children (`preview: "children"`).
 pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 	let powershell = tool
 		.given
 		.as_deref()
 		.is_some_and(|g| g.eq_ignore_ascii_case("powershell"));
-	let mut card = Card::new(if powershell { "PowerShell" } else { "Bash" }, "command");
-	card.target = Some(command_line(tool, cx));
-	card.lang = (!powershell).then_some("bash");
-	card.intent = input(tool, "description").map(str::to_owned);
-	card.preview = Some(Clamp::Tail(10));
+	let mut card = Card::new(if powershell { "PowerShell" } else { "Bash" }, "text");
+	let description = input(tool, "description").map(str::to_owned);
+	card.target.clone_from(&description);
+	card.intent = description;
+	let command = command_line(tool, cx);
+	card.command = Some(command.clone());
+	card.preview = Some(Clamp::Children);
 	let response = tool_response(tool);
 	let field = |key: &str| response.and_then(|r| r.get(key));
-	if let Some(job) = field("backgroundTaskId").and_then(Value::as_str) {
+	let job = field("backgroundTaskId").and_then(Value::as_str);
+	if let Some(job) = job {
 		card.badges.push(BadgeSpec {
 			text:  "background".into(),
 			tone:  None,
@@ -59,22 +72,27 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 		});
 	}
 	let settled = tool.status.settled();
-	if settled && field("timedOutAfterMs").is_some_and(|v| !v.is_null()) {
+	let timed_out = settled && field("timedOutAfterMs").is_some_and(|v| !v.is_null());
+	if timed_out {
 		card.note = Some("timed out".into());
 		if tool.status == ToolStatus::Error {
 			card.tone = Some("warning");
 		}
 	}
+	// Before the command is known there is nothing to box.
+	if input_value(tool, "command").is_none() {
+		return card;
+	}
 	let run = run(tool, cx);
 	card.exit = run.exit;
 	let mut output = run.output.as_str();
-	// Claude leads a failure's output with `Exit code N`; the head chip says it.
+	// Claude leads a failure's output with `Exit code N`; the foot says it.
 	if let Some(code) = run.exit.filter(|&c| c != 0)
 		&& let Some(rest) = output.strip_prefix(&format!("Exit code {code}"))
 	{
 		output = rest.trim_start_matches(['\r', '\n']);
 	}
-	// Claude's persisted-output notice moves to the footnote.
+	// Claude's persisted-output notice moves to the foot facts.
 	let mut notice = None;
 	let trimmed = output.trim_end();
 	let (head, last) = trimmed.rsplit_once('\n').unwrap_or(("", trimmed));
@@ -86,31 +104,106 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 		output = head;
 	}
 	let output = output.trim_end();
+	let failed = run.exit.is_some_and(|c| c != 0) || tool.status == ToolStatus::Error;
+	let mut code = ui::code(command.trim_end())
+		.key("input")
+		.role("omp.tool.bash.command")
+		.wrap(true);
+	if !powershell {
+		code = code.lang("bash");
+	}
+	let mut boxed: Vec<Node<Msg>> = vec![
+		code
+			.prop("preview", serde_json::json!({ "lines": INPUT_PREVIEW_LINES }))
+			.into(),
+	];
 	if !output.trim().is_empty() {
-		card.body.push(
+		boxed.push(
 			ui::ansi(output)
 				.key("output")
 				.role("omp.tool.bash.output")
-				.follow(run.running)
+				.follow(true)
+				.preview(OUTPUT_PREVIEW_LINES)
 				.into(),
 		);
-	} else if run.images {
-		card.body = content_body(tool);
-	} else if settled
-		&& tool.status != ToolStatus::Cancelled
-		&& !(tool.status == ToolStatus::Error && error_message(tool).is_some())
-	{
-		card.body.push(note_text("(no output)"));
 	}
-	let truncated = notice.is_some();
-	let parts: Vec<String> = field("returnCodeInterpretation")
-		.and_then(Value::as_str)
-		.map(str::to_owned)
-		.into_iter()
-		.chain(notice)
-		.collect();
-	if let Some(foot) = footnote(&parts, truncated) {
-		card.body.push(foot);
+	let started = tool.status != ToolStatus::Pending || !output.is_empty();
+	if started {
+		let state = if !settled {
+			if job.is_some() { ("In background".to_owned(), "pending") } else { ("Running".to_owned(), "pending") }
+		} else if timed_out {
+			("Timed out".to_owned(), "warning")
+		} else if tool.status == ToolStatus::Cancelled {
+			("Cancelled".to_owned(), "muted")
+		} else if let Some(code) = run.exit.filter(|&c| c != 0) {
+			(format!("exit {code}"), "error")
+		} else if tool.status == ToolStatus::Error {
+			("Failed".to_owned(), "error")
+		} else if job.is_some() {
+			("In background".to_owned(), "pending")
+		} else {
+			("Done".to_owned(), "success")
+		};
+		let mut foot: Vec<Node<Msg>> = vec![
+			ui::text(vec![Span::new(state.0)])
+				.role("omp.run.state")
+				.prop("tone", state.1)
+				.into(),
+		];
+		if !settled {
+			let age = i64::try_from(cx.now.saturating_sub(tool.started)).unwrap_or(i64::MAX);
+			foot.push(ui::elapsed().role("omp.run.time").age(age).into());
+		} else if let Some(took) = tool.took {
+			foot.push(
+				ui::elapsed()
+					.role("omp.run.time")
+					.age(i64::try_from(took).unwrap_or(i64::MAX))
+					.stopped(took)
+					.into(),
+			);
+		}
+		let mut facts: Vec<Span> = Vec::new();
+		let interpretation = field("returnCodeInterpretation").and_then(Value::as_str);
+		for (text, style) in job
+			.map(|j| (format!("job {j}"), "muted"))
+			.into_iter()
+			.chain(interpretation.map(|t| (t.to_owned(), "muted")))
+			.chain(notice.map(|t| (t, "warning")))
+		{
+			if !facts.is_empty() {
+				facts.push(Span::new(" · ").style("muted"));
+			}
+			facts.push(Span::new(text).style(style));
+		}
+		if !facts.is_empty() {
+			foot.push(ui::text(facts).role("omp.run.facts").into());
+		}
+		boxed.push(
+			ui::row()
+				.key("foot")
+				.role("omp.run.foot")
+				.prop("gap", "sm")
+				.prop("align", "center")
+				.children(foot)
+				.into(),
+		);
+	}
+	let mut run_box = ui::col().key("run").role("omp.run").prop("gap", "none");
+	if timed_out {
+		run_box = run_box.prop("tone", "warning");
+	} else if failed {
+		run_box = run_box.prop("tone", "error");
+	}
+	card.body.push(run_box.children(boxed).into());
+	if run.images {
+		card.body.extend(content_body(tool));
+	}
+	if tool.status == ToolStatus::Error
+		&& output.trim().is_empty()
+		&& let Some(message) = error_message(tool)
+	{
+		card.tone = Some("error");
+		card.body.push(error_text(&message));
 	}
 	card
 }
@@ -333,18 +426,6 @@ fn preview(text: &str) -> Node<Msg> {
 		.into()
 }
 
-/// omp's `footnoteText`: one quiet final line (key `foot`), role
-/// `omp.tool.notice` when it carries a truncation notice, else
-/// `omp.tool.stats`.
-fn footnote(parts: &[String], notice: bool) -> Option<Node<Msg>> {
-	let foot = stats_text(parts)?.key("foot");
-	Some(if notice {
-		foot.role("omp.tool.notice")
-	} else {
-		foot
-	})
-}
-
 /// What a shell call printed, how it exited, whether it still runs, and
 /// whether its result is images instead (Claude's image output).
 struct Run {
@@ -528,34 +609,34 @@ mod tests {
 					("role", json!("omp.tool.bash")),
 					("name", json!("bash")),
 					("title", json!("Bash")),
-					("target", json!("npm test")),
-					("targetKind", json!("command")),
-					("lang", json!("bash")),
+					("target", json!("Run unit tests")),
+					("targetKind", json!("text")),
+					("command", json!("npm test")),
 					("intent", json!("Run unit tests")),
 					("status", json!("done")),
 					("frame", json!("card")),
 					("collapsed", json!(true)),
-					("preview", json!({"tail": 10})),
+					("preview", json!("children")),
 				],
-				absent:  vec!["exit", "note", "badges", "age"],
-				body:    Some(("ansi", "omp.tool.bash.output", Some(false))),
+				absent:  vec!["exit", "note", "badges", "age", "lang"],
+				body:    Some(("col", "omp.run", None)),
 				output:  Some("PASS src/a.test.ts\nTests: 3 passed"),
 			},
 			Case {
 				name:    "claude bash running follows",
 				updates: bash[..3].to_vec(),
 				id:      "toolu_01B",
-				props:   vec![("status", json!("pending")), ("target", json!("npm test"))],
+				props:   vec![("status", json!("pending")), ("command", json!("npm test"))],
 				absent:  vec!["took"],
-				body:    Some(("ansi", "omp.tool.bash.output", Some(true))),
+				body:    Some(("col", "omp.run", None)),
 				output:  None,
 			},
 			Case {
 				name:    "claude bash stub before input",
 				updates: bash[..1].to_vec(),
 				id:      "toolu_01B",
-				props:   vec![("target", json!("…")), ("collapsible", json!(false))],
-				absent:  vec!["intent"],
+				props:   vec![("command", json!("…")), ("collapsible", json!(false))],
+				absent:  vec!["intent", "target"],
 				body:    None,
 				output:  None,
 			},
@@ -573,7 +654,7 @@ mod tests {
 				id:      "toolu_01B",
 				props:   vec![("status", json!("error")), ("exit", json!(1))],
 				absent:  vec!["tone"],
-				body:    Some(("ansi", "omp.tool.bash.output", Some(false))),
+				body:    Some(("col", "omp.run", None)),
 				output:  Some("FAIL src/a.test.ts"),
 			},
 			Case {
@@ -591,7 +672,7 @@ mod tests {
 					("badges", json!([{"text":"background","title":"Backgrounded as job b7x"}])),
 				],
 				absent:  vec!["exit"],
-				body:    Some(("text", "", None)),
+				body:    Some(("col", "omp.run", None)),
 				output:  None,
 			},
 			Case {
@@ -608,10 +689,11 @@ mod tests {
 				props:   vec![
 					("status", json!("error")),
 					("tone", json!("error")),
-					("target", json!("rm -rf *")),
+					("command", json!("rm -rf *")),
+					("target", json!("Clean")),
 				],
 				absent:  vec!["exit"],
-				body:    Some(("text", "omp.tool.error", None)),
+				body:    Some(("col", "omp.run", None)),
 				output:  None,
 			},
 			Case {
@@ -621,13 +703,12 @@ mod tests {
 				props:   vec![
 					("role", json!("omp.tool.bash")),
 					("title", json!("Bash")),
-					("target", json!("cd /work/repo && npm test")),
-					("lang", json!("bash")),
+					("command", json!("cd /work/repo && npm test")),
 					("status", json!("done")),
-					("preview", json!({"tail": 10})),
+					("preview", json!("children")),
 				],
-				absent:  vec!["exit", "intent"],
-				body:    Some(("ansi", "omp.tool.bash.output", Some(false))),
+				absent:  vec!["exit", "intent", "target"],
+				body:    Some(("col", "omp.run", None)),
 				output:  Some("> repo@1.0.0 test\n> vitest\n\nPASS  src/a.test.ts"),
 			},
 			Case {
@@ -637,9 +718,9 @@ mod tests {
 					json!({"sessionUpdate":"tool_call_update","toolCallId":"item_0009","_meta":{"terminal_output":{"data":"Compiling app\n","terminal_id":"item_0009"}}}),
 				],
 				id:      "item_0009",
-				props:   vec![("target", json!("cargo build")), ("status", json!("running"))],
+				props:   vec![("command", json!("cargo build")), ("status", json!("running"))],
 				absent:  vec!["took"],
-				body:    Some(("ansi", "omp.tool.bash.output", Some(true))),
+				body:    Some(("col", "omp.run", None)),
 				output:  Some("Compiling app"),
 			},
 			Case {
@@ -655,7 +736,7 @@ mod tests {
 					("status", json!("error")),
 				],
 				absent:  vec!["tone"],
-				body:    Some(("text", "", None)),
+				body:    Some(("col", "omp.run", None)),
 				output:  None,
 			},
 			Case {
@@ -737,6 +818,103 @@ mod tests {
 				output:  None,
 			},
 		]
+	}
+
+	/// `node` as JSON: its kind, props and children (closures dropped).
+	fn shape(node: &tern_sdk::ui::Node<crate::msg::Msg>) -> Value {
+		let mut out = serde_json::Map::new();
+		out.insert("kind".into(), json!(node.kind()));
+		for (k, v) in node.props() {
+			out.insert(k.clone(), v.clone());
+		}
+		let children: Vec<Value> = node.child_nodes().iter().map(shape).collect();
+		if !children.is_empty() {
+			out.insert("children".into(), json!(children));
+		}
+		Value::Object(out)
+	}
+
+	/// The `omp.run` box of call `id` after `updates`, and what follows it.
+	fn run_box(updates: &[Value], id: &str) -> Vec<Value> {
+		let mut t = live();
+		apply(&mut t, updates);
+		let nodes = render(&t);
+		let n = tool(&nodes, id);
+		n.child_nodes().iter().map(shape).collect()
+	}
+
+	#[test]
+	fn finished_run_box() {
+		let body = run_box(&claude_bash(), "toolu_01B");
+		assert_eq!(body.len(), 1, "{body:?}");
+		let b = &body[0];
+		assert_eq!(b["key"], json!("run"));
+		assert_eq!(b["gap"], json!("none"));
+		assert!(b.get("tone").is_none());
+		let parts = b["children"].as_array().cloned().unwrap_or_default();
+		assert_eq!(parts.len(), 3, "{parts:?}");
+		assert_eq!(parts[0]["kind"], json!("code"));
+		assert_eq!(parts[0]["key"], json!("input"));
+		assert_eq!(parts[0]["role"], json!("omp.tool.bash.command"));
+		assert_eq!(parts[0]["text"], json!("npm test"));
+		assert_eq!(parts[0]["lang"], json!("bash"));
+		assert_eq!(parts[0]["wrap"], json!(true));
+		assert_eq!(parts[0]["preview"], json!({"lines": 6}));
+		assert_eq!(parts[1]["key"], json!("output"));
+		assert_eq!(parts[1]["follow"], json!(true));
+		assert_eq!(parts[1]["preview"], json!({"lines": 10}));
+		let foot = &parts[2];
+		assert_eq!(foot["role"], json!("omp.run.foot"));
+		let foot = foot["children"].as_array().cloned().unwrap_or_default();
+		assert_eq!(foot[0]["role"], json!("omp.run.state"));
+		assert_eq!(foot[0]["tone"], json!("success"));
+		assert_eq!(foot[0]["spans"][0]["t"], json!("Done"));
+		assert_eq!(foot[1]["role"], json!("omp.run.time"));
+		assert_eq!(foot[1]["age"], foot[1]["stopped"]);
+	}
+
+	#[test]
+	fn failed_run_box() {
+		let bash = claude_bash();
+		let updates = [
+			bash[0].clone(),
+			bash[1].clone(),
+			json!({"_meta":{"terminal_output":{"terminal_id":"toolu_01B","data":"Exit code 1\nFAIL src/a.test.ts\n[Output truncated: 2KB]"}},
+				"toolCallId":"toolu_01B","sessionUpdate":"tool_call_update"}),
+			json!({"_meta":{"claudeCode":{"toolName":"Bash"},"terminal_exit":{"terminal_id":"toolu_01B","exit_code":1,"signal":null}},
+				"toolCallId":"toolu_01B","sessionUpdate":"tool_call_update","status":"failed",
+				"content":[{"type":"terminal","terminalId":"toolu_01B"}]}),
+		];
+		let body = run_box(&updates, "toolu_01B");
+		let b = &body[0];
+		assert_eq!(b["tone"], json!("error"));
+		let parts = b["children"].as_array().cloned().unwrap_or_default();
+		assert_eq!(parts[1]["text"], json!("FAIL src/a.test.ts"));
+		let foot = parts[2]["children"].as_array().cloned().unwrap_or_default();
+		assert_eq!(foot[0]["spans"][0]["t"], json!("exit 1"));
+		assert_eq!(foot[0]["tone"], json!("error"));
+		let facts = foot.last().cloned().unwrap_or_default();
+		assert_eq!(facts["role"], json!("omp.run.facts"));
+		assert_eq!(facts["spans"][0]["t"], json!("Output truncated: 2KB"));
+	}
+
+	#[test]
+	fn timed_out_box_warns_and_names_job() {
+		let bash = claude_bash();
+		let updates = [
+			bash[0].clone(),
+			bash[1].clone(),
+			json!({"_meta":{"claudeCode":{"toolName":"Bash","toolResponse":{"stdout":"","stderr":"","backgroundTaskId":"b7x","timedOutAfterMs":120000}},"terminal_exit":{"terminal_id":"toolu_01B","exit_code":null,"signal":null}},
+				"toolCallId":"toolu_01B","sessionUpdate":"tool_call_update","status":"failed"}),
+		];
+		let body = run_box(&updates, "toolu_01B");
+		let b = &body[0];
+		assert_eq!(b["tone"], json!("warning"));
+		let parts = b["children"].as_array().cloned().unwrap_or_default();
+		assert_eq!(parts.len(), 2, "no output section: {parts:?}");
+		let foot = parts[1]["children"].as_array().cloned().unwrap_or_default();
+		assert_eq!(foot[0]["spans"][0]["t"], json!("Timed out"));
+		assert_eq!(foot.last().map(|f| f["spans"][0]["t"].clone()), Some(json!("job b7x")));
 	}
 
 	#[test]

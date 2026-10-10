@@ -1,4 +1,4 @@
-# Bash done: quiet success, collapsed to a 10-line tail preview, took timer frozen.
+# Bash done: intent in the head; one run box with the command, a 10-line output tail under "N earlier lines", and a Done foot with the frozen time.
 ready
 surface-play "goldens/fixtures/omp-tool-bash-done.jsonl" until 7
 shot omp-tool-bash-done

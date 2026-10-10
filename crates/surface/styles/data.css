@@ -37,7 +37,9 @@
 	mask-image: linear-gradient(0deg, #000 calc(100% - 2.2 * var(--sf-lh)), transparent);
 	-webkit-mask-image: linear-gradient(0deg, #000 calc(100% - 2.2 * var(--sf-lh)), transparent);
 }
-.sf-ansi-more {
+/* the preview button; code's .sf-code-more shares its look */
+.sf-ansi-more,
+.sf-code-more {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
@@ -56,23 +58,38 @@
 		background 0.15s,
 		color 0.15s;
 }
-.sf-ansi-more:hover {
+.sf-ansi-more:hover,
+.sf-code-more:hover {
 	background: var(--l1);
 	color: var(--t1);
 }
-.sf-ansi-more:focus-visible {
+.sf-ansi-more:focus-visible,
+.sf-code-more:focus-visible {
 	box-shadow: 0 0 0 2px rgb(from var(--accent) r g b/45%);
 }
-.sf-ansi-more .ico {
+.sf-ansi-more .ico,
+.sf-code-more .ico {
 	width: 12px;
 	height: 12px;
 	transition: transform 0.2s var(--out);
 }
-.sf-ansi-more.open .ico {
+.sf-ansi-more.open .ico,
+.sf-code-more.open .ico {
 	transform: rotate(180deg);
 }
-.sf-ansi-more.sf-hidden {
+.sf-ansi-more.sf-hidden,
+.sf-code-more.sf-hidden {
 	display: none;
+}
+/* a tail preview's button sits above the clip, pointing at the earlier lines */
+.sf-ansi-more.tail {
+	margin: 0 0 2px -8px;
+}
+.sf-ansi-more.tail .ico {
+	transform: rotate(180deg);
+}
+.sf-ansi-more.tail.open .ico {
+	transform: none;
 }
 .sf-rows-mark {
 	position: absolute;
@@ -374,6 +391,7 @@
 .sf-still .sf-tree-kids > div,
 .sf-still .sf-tree-tw .ico,
 .sf-still .sf-ansi-more .ico,
+.sf-still .sf-code-more .ico,
 .sf-still .sf-tree-row {
 	transition: none;
 }
@@ -382,6 +400,7 @@
 	.sf-tree-kids > div,
 	.sf-tree-tw .ico,
 	.sf-ansi-more .ico,
+	.sf-code-more .ico,
 	.sf-tree-row {
 		transition: none !important;
 	}

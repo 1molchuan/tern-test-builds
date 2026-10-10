@@ -443,6 +443,15 @@
 .sf-chat-reader .sf-tool-body > .sf-diff > .sf-diff-body {
 	padding: 4px 0;
 }
+/* runs: the fence card's look (omp-tools.css draws the box) */
+.sf-chat-reader .sf-tool [data-role='omp.run'] {
+	--run-r: 12px;
+	--run-px: 14px;
+	--run-py: 10px;
+}
+.sf-chat-reader .sf-tool .sf-row[data-role='omp.run.foot'] {
+	min-height: 30px;
+}
 .sf-chat-reader .sf-tool-body > .sf-ansi {
 	padding: 8px 12px;
 }

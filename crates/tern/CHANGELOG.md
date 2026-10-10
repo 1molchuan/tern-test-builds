@@ -19,6 +19,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Changed
 
 - omp: tool output lines up with the tool's icon instead of its name, and diffs (plugin `diff` elements too) show one column of line numbers instead of two, leaving more room for the code
+- omp and agent chats: each shell command and eval cell shows as one box, with the command or code on top, its output below and a last line saying how it ended and how long it took; images it returns follow the box
 
 ### Fixed
 

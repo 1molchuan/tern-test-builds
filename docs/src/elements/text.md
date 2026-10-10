@@ -324,7 +324,7 @@ copies as Markdown-backed text, with math as its TeX.
 can run the program's commands: a program on this machine, not one reached over `ssh`, on macOS and Linux.
 Run starts the code with that shell (`sh -c …`) in the pane's directory, its input empty and its output
 through a pipe (no pager, no terminal prompts), and the output streams in under the code: a mini terminal
-showing the last 16 lines ("N more lines" shows the rest) over a foot line with the state and time. While it
+showing the last 16 lines ("N earlier lines" above them shows the rest) over a foot line with the state and time. While it
 runs the button is Stop, which interrupts the command (`SIGINT`, then a kill if it does not end within two
 seconds). Once it ends the foot says how (Done, `exit N`, Stopped) with its duration and a Clear button; Run
 runs it again in place of the old output. A fence still arriving (the streamed tail) offers no Run yet. The
@@ -417,6 +417,14 @@ colors land. Unwrapped lines scroll sideways inside the block. The code block al
 but only the rows near the viewport are mounted. Without `wrap` the rows are one line tall; with `wrap` they keep
 their wrapped heights.
 
+**Preview.** `preview = { lines = N }` clamps a block taller than N drawn lines (a wrapped line counts as many) to
+its first N under a bottom fade (class `clamped`), with a `button.sf-code-more` after the body reading "K more
+lines" ("1 more line"). Only the rows inside the clamp are mounted (with the usual overscan); the rest mount once
+it lifts, and unwrapped lines still scroll sideways. The button expands the block in place ("Show less" folds it
+again); a new `preview` value resets that. Inside a collapsible card, section or tool, the preview applies only
+while that disclosure is folded: open, the block shows whole and the button hides; folded, the button opens the
+disclosure (the `toggle` event, as a head click) rather than expanding only the block.
+
 **Build it:** `tern.ui.code(text, lang, start)` (see [UI Builders](../reference/ui.md#text-and-code)); with
 `start` it also sets `numbers = true`. Or `tern.ui.node("code", { text = src, path = "src/main.rs", wrap = true })`.
 
@@ -429,6 +437,7 @@ their wrapped heights.
 | `start` | integer | `1` | The first line's number |
 | `marks` | list of `{line, tone?, ranges?}` | none | Marked lines. `line` counts in the gutter's numbering (from `start`); lines before `start` are ignored. `tone` is one of the [tones](index.md) (default `accent`; unknown tones read as `accent`); the row gets a tone bar and tint. `ranges` is `{{start, end}, …}` byte ranges in that line (end exclusive) drawn with a stronger tint, e.g. search matches |
 | `wrap` | bool | `false` | Soft-wrap long lines instead of scrolling sideways |
+| `preview` | `{lines = N}` | none | Clamp to the first N drawn lines under a fade, with a "K more lines" button (see Preview). A fractional `lines` is truncated; anything below 1 or of another shape means no preview |
 
 Highlight token classes, from kit's highlighter:
 
@@ -459,12 +468,12 @@ everything at once.
 
 **Children:** none (ignored).
 
-**Events:** none of its own; `actions` work as on any node.
+**Events:** none of its own; `actions` work as on any node. The preview's expansion is Tern's local state.
 
 **Styling:**
 
 ```html
-<div class="sf sf-code numbers wrap" data-id="…" style="--sf-gw:…">
+<div class="sf sf-code numbers wrap clamped" data-id="…" style="--sf-gw:…">
 	<div class="sf-code-head"><svg class="ico">…</svg><span class="sf-code-path" title="src/main.rs"><span class="dir">src/</span><span class="name">main.rs</span></span></div>
 	<div class="sf-code-body">
 		<div class="sf-code-lines">                   <!-- the mounted lines only -->
@@ -474,6 +483,7 @@ everything at once.
 			</div>
 		</div>
 	</div>
+	<button class="sf-code-more" title="Show all lines" aria-expanded="false">14 more lines<svg class="ico chev">…</svg></button>
 </div>
 ```
 
@@ -484,13 +494,16 @@ everything at once.
 | Header (hidden without `path`) | `.sf-code-head`, `.sf-code-head.sf-hidden` (inner, may change) |
 | Path in the header | `.sf-code-path`, `.sf-code-path .dir`, `.sf-code-path .name` (inner) |
 | Scroll body, lines | `.sf-code-body`, `.sf-code-lines` (inner) |
+| Preview clamp | `.sf-code.clamped > .sf-code-body` (`max-height: var(--sf-clamp)`, content-box, bottom fade) |
+| More/less button | `.sf-code-more`, `.sf-code-more.open` (expanded), `.sf-code-more.sf-hidden` (inner) |
 | A line | `.sf-ln` (inner) |
 | A marked line | `.sf-ln.mk`, `.sf-ln[data-tone="error"]` |
 | Gutter, line text | `.sf-gut`, `.sf-lt` (inner) |
 | A mark's range | `.sf-ln.mk .sf-em` |
 | Tokens | `.tk-*` |
 
-Variables: `--sf-gw` (gutter width, set inline from the digit count), `--tc` (the tone color, from `data-tone`),
+Variables: `--sf-gw` (gutter width, set inline from the digit count), `--sf-clamp` (the clamped lines' height, set
+inline on `.sf-code-body`), `--tc` (the tone color, from `data-tone`),
 `--code-bg` (the block background), `--l1` (ring and header rule), `--t3`/`--t4`, `--sf-lh`, `--tk-*`.
 
 ```lua
@@ -625,7 +638,7 @@ change starts the terminal over.
 | --- | --- | --- | --- |
 | `text` | string | `""` | The output, with escape sequences |
 | `cols` | integer | none | The most columns: wrap at this width when the block is wider |
-| `preview` | `{lines = N}` | none | Clamp to N lines under a fade, with an "N more lines" button that expands it in place ("Show less" folds it again). The last N lines when `follow`, else the first N. A new `preview` value resets the expansion |
+| `preview` | `{lines = N}` | none | Clamp to N lines under a fade, with a button that expands it in place ("Show less" folds it again). The first N lines with "K more lines" under them, or with `follow` the last N with "K earlier lines" ("1 earlier line") above them. A new `preview` value resets the expansion. Inside a collapsible card, section or tool it applies only while that is folded, and the button opens it instead (see below) |
 | `follow` | bool | `false` | Keep the tail in view. With `preview`, the clamp shows the tail. With a `max.h` bound, the block keeps scrolled to the bottom until the user scrolls away from it, and follows again once they scroll back to the bottom |
 | `max` | `{h = …}` | none | The common size bound. On `ansi`, a `max.h` (`"10lines"`) makes the block scroll vertically (`.scroll`) instead of clipping |
 
@@ -639,6 +652,10 @@ cells past a line's text left out. A press anywhere else ends the selection.
 
 **Children:** none (ignored).
 
+Inside a collapsible card, section or tool (the nearest one up the tree), the preview gives way while that
+disclosure is open: the block shows whole and the button hides. While it is folded, the button opens it (the
+`toggle` event, as a head click) rather than expanding only the block.
+
 **Events:** none of its own; `actions` work as on any node. The more button is Tern's local state.
 
 **Styling:**
@@ -650,6 +667,11 @@ cells past a line's text left out. A press anywhere else ends the selection.
 	</div>
 	<button class="sf-ansi-more" title="Show all output" aria-expanded="false">12 more lines<svg class="ico chev">…</svg></button>
 </div>
+<!-- a tail preview (`follow`): the button, with .tail, comes before the clip -->
+<div class="sf sf-ansi" data-id="…">
+	<button class="sf-ansi-more tail" title="Show all output" aria-expanded="false">12 earlier lines<svg class="ico chev">…</svg></button>
+	<div class="sf-term-clip clamped fade-top" style="--sf-clip:…">…</div>
+</div>
 ```
 
 | Target | Selector |
@@ -658,7 +680,7 @@ cells past a line's text left out. A press anywhere else ends the selection.
 | Scrolling (`max.h`) | `.sf-ansi.scroll` |
 | Clip | `.sf-term-clip`, `.sf-term-clip.clamped`, `.fade-top` (following), `.fade-bottom` (inner, may change) |
 | The terminal | `.tv-mini` (inner) |
-| More/less button | `.sf-ansi-more`, `.sf-ansi-more.open` (expanded), `.sf-ansi-more.sf-hidden` (inner) |
+| More/less button | `.sf-ansi-more`, `.sf-ansi-more.open` (expanded), `.sf-ansi-more.tail` (a tail preview's, before the clip), `.sf-ansi-more.sf-hidden` (inner) |
 
 Variables: `--sf-clip` (the clamped height), `--sf-lh`, `--ansi0`…`--ansi15` from the terminal theme.
 

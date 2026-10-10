@@ -1182,8 +1182,9 @@ impl State {
 		self.dirty = true;
 	}
 
-	/// Flips the local collapse state of card/section `id` (the `toggle`
-	/// action): updates the DOM, tells the program and asks for a refit.
+	/// Flips the local collapse state of disclosure `id` (card, section,
+	/// tool, agent; the `toggle` action, a head click or a preview button in
+	/// it): updates the DOM, tells the program and asks for a refit.
 	pub fn toggle<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str) {
 		let Some(m) = self.nodes.get_mut(id) else {
 			return;
@@ -1303,23 +1304,41 @@ impl<'a, A: HasUi> Cx<'a, A> {
 		}
 	}
 
-	/// Whether `node` sits inside a collapsible card or section that is
-	/// open: its own previews give way then (a `preview` applies while
-	/// collapsed).
-	pub fn opened(&self, node: &Node) -> bool {
+	/// The disclosure `node` sits in: its nearest collapsible card,
+	/// section or tool ancestor; `None` outside any.
+	pub fn disclosure(&self, node: &Node) -> Option<&'a Node> {
 		let doc = self.doc();
 		let mut at = node.parent().and_then(|p| doc.get(p));
 		while let Some(n) = at {
-			if matches!(n.kind(), Kind::Card | Kind::Section) && Props(n.props()).flag("collapsible") {
-				return !self.collapsed(n);
+			if matches!(n.kind(), Kind::Card | Kind::Section | Kind::Tool)
+				&& Props(n.props()).flag("collapsible")
+			{
+				return Some(n);
 			}
 			at = n.parent().and_then(|p| doc.get(p));
 		}
-		false
+		None
 	}
 
-	/// Whether node `id`'s card or section is collapsed: the local state by
-	/// sibling-scoped `key` (else id) when toggled, else the `collapsed` prop.
+	/// Whether `node`'s disclosure ([`Self::disclosure`]) is open: its own
+	/// previews give way then (a `preview` applies while collapsed).
+	pub fn opened(&self, node: &Node) -> bool {
+		self.disclosure(node).is_some_and(|d| !self.collapsed(d))
+	}
+
+	/// The id of `node`'s disclosure ([`Self::disclosure`]) while it is
+	/// folded: a preview's button opens it ([`State::toggle`]) rather than
+	/// expanding only its own block.
+	pub fn folded(&self, node: &Node) -> Option<String> {
+		self
+			.disclosure(node)
+			.filter(|d| self.collapsed(d))
+			.map(|d| d.id().to_owned())
+	}
+
+	/// Whether node `id`'s card, section or tool is collapsed: the local state
+	/// by sibling-scoped `key` (else id) when toggled, else the `collapsed`
+	/// prop.
 	pub fn collapsed(&self, node: &Node) -> bool {
 		let p = Props(node.props());
 		self

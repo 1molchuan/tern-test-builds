@@ -503,6 +503,13 @@
 	.sf-col[data-role='omp.tool.eval.cell'] {
 	margin-left: -22px;
 }
+/* runs: the fence well of a message (omp-tools.css draws the box) */
+.sf-chat-spine .sf-tool [data-role='omp.run'] {
+	--run-r: 10px;
+	--run-ring: var(--l1);
+	--run-px: 14px;
+	--run-py: 10px;
+}
 .sf-chat-spine.sf-main > .sf-tool > .sf-tool-more {
 	margin: 2px 0 0 -6px;
 	font: 12px/1 var(--sans);

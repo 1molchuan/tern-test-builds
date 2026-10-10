@@ -120,6 +120,9 @@ prop later resets the remembered state to it. While collapsed:
   bottom fade, with a "`K more lines · Show all ⌃O`" button below;
 - with `preview: { tail = N }` the body is clamped to its last N lines under a top
   fade, with "`K earlier lines · Show all ⌃O`" (the tail wins when both are given);
+- with `preview = "children"` the body stays whole: no clamp, no Show all button
+  (class `clamp-children`). The children's own previews (`ansi`, `code`) clamp
+  instead, so each section of the body shows its own few lines;
 - with no preview the body hides.
 
 Lines are drawn lines (a wrapped line counts as many), measured from the body's
@@ -127,6 +130,19 @@ height. The clamp only applies when the body is taller than the preview. The
 Show all button sits below the clamped body for `lines` and between the head and
 the body for `tail`; it flips the tool open. The `⌃O` keycap is a label only: keys
 reach your block's `key` handler, not the tool.
+
+A collapsible tool is a disclosure for the previews inside it, like a card: while
+it is open, the `preview` of an `ansi` or `code` in its body gives way and they
+show whole; folded (by the head, the program's `collapsed` or a Show all button)
+they clamp again. While it is folded, their "N more lines" / "N earlier lines"
+buttons open the whole tool (the `toggle` event, as a head click) rather than
+expanding only their own block.
+
+**Copy command.** With a `command` prop, or a string `target` of `targetKind =
+"command"` when `command` is absent, the head offers a Copy command button (on
+hover, like the actions) that copies that raw command line whole, however the head
+shows it. `command` lets a tool copy its command while its `target` shows
+something else (the intent).
 
 ```lua
 ui.node("tool", {
@@ -179,7 +195,8 @@ the button. A click runs `id` as an action on the tool node: the built-ins
 | `frame` | `"card"` \| `"inline"` | `"card"` | Ring or no ring. |
 | `collapsible` | boolean | `false` | Head toggles the body. |
 | `collapsed` | boolean | none | Initial collapse state (only with `collapsible`). |
-| `preview` | `{ lines = N }` \| `{ tail = N }` | none | Clamp of the collapsed body. |
+| `preview` | `{ lines = N }` \| `{ tail = N }` \| `"children"` | none | Clamp of the collapsed body; `"children"` keeps it whole and leaves the clamping to the children's own previews. |
+| `command` | string | none | The raw command line the head's Copy command button copies (else a `command` target's). |
 | `tools` | array of `{ id, label?, keys? }` | `[]` | Hover action buttons. |
 | `key` | string | node id | Identity among siblings; collapse is remembered by this key under the same parent. |
 
@@ -193,7 +210,7 @@ common `actions` on the node.
 **Styling:**
 
 ```html
-<div class="sf sf-tool card st-running collapsible [collapsed] [nopreview] [clamped] [tail] [inline]"
+<div class="sf sf-tool card st-running collapsible [collapsed] [nopreview] [clamped] [tail] [clamp-children] [inline]"
 	data-id="…" data-tk="command">
 	<i class="sf-tool-bar"></i>
 	<div class="sf-tool-head" role="button" tabindex="0" aria-expanded="true">
@@ -210,6 +227,7 @@ common `actions` on the node.
 		<span class="sf-tool-time [fast]" role="timer">1.2s</span>
 		<span class="sf-tool-st"><i class="sf-tool-spin"></i></span>
 		<span class="sf-chev"><!-- chevron --></span>
+		<button class="sf-tool-copy [sf-hidden]" title="Copy command"><svg class="ico">…</svg></button>
 		<span class="sf-tool-acts"><button class="sf-tool-act">Copy<span class="kbd">⌘C</span></button></span>
 	</div>
 	<div class="sf-tool-body"><!-- children; a child whose kind changes gets .sf-tool-hr --></div>
@@ -223,13 +241,14 @@ common `actions` on the node.
 | Framed / unframed | `.sf-tool.card` / `.sf-tool.inline` |
 | A status | `.sf-tool.st-pending`, `.st-running`, `.st-done`, `.st-error`, `.st-cancelled` |
 | Target kind | `.sf-tool[data-tk='path']` |
-| Collapse states | `.sf-tool.collapsible`, `.collapsed`, `.nopreview` (collapsed without preview), `.clamped` (preview clamp active), `.tail` (tail preview) |
+| Collapse states | `.sf-tool.collapsible`, `.collapsed`, `.nopreview` (collapsed without preview), `.clamped` (preview clamp active), `.tail` (tail preview), `.clamp-children` (`preview = "children"`) |
 | Left status bar | `.sf-tool-bar` (inner, may change) |
 | Head, icon, line | `.sf-tool-head`, `.sf-tool-ic`, `.sf-tool-line` (inner, may change) |
 | Verb, target, meta | `.sf-tool-title`, `.sf-tool-target.<kind>` with `.cmd .flag .str .var .op` / `.dir .name .ln` / `.q`, `.sf-tool-meta .add` / `.del` (inner, may change) |
 | Note, exit, timer, glyph | `.sf-tool-note`, `.sf-tool-exit`, `.sf-tool-time` (`.fast`), `.sf-tool-st`, `.sf-tool-spin` (inner, may change) |
 | Chevron | `.sf-tool-head > .sf-chev` (inner, may change) |
 | Action buttons | `.sf-tool-acts`, `.sf-tool-act`, `.sf-tool-act .kbd` (inner, may change) |
+| Copy command | `.sf-tool-copy`, `.sf-tool-copy.sf-hidden` (nothing to copy) (inner, may change) |
 | Body, divider | `.sf-tool-body`, `.sf-tool-body > .sf-tool-hr` (inner, may change) |
 | Show all button | `.sf-tool-more` with `.n`, `.dot`, `.kbd` (inner, may change) |
 

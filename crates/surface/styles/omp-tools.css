@@ -672,6 +672,124 @@
 	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 35%, transparent);
 }
 
+/* ---------- runs (bash, eval, the user's ! and $): one box per run, as a markdown fence after Run:
+   the input, the output under a hairline, status lines, then a foot (state · time · facts). Its tool
+   hands the clamps to the box's sections (preview "children"), so the head drops the facts the foot
+   carries; images follow the box. The chat styles set the --run-* look. */
+.sf-tool.clamp-children > .sf-tool-head :is(.sf-tool-time, .sf-tool-st, .sf-tool-exit, .sf-tool-note) {
+	display: none;
+}
+.sf-tool.clamp-children > .sf-tool-body > .sf-tool-hr::before {
+	display: none;
+}
+.sf-tool .sf-col[data-role='omp.run'] {
+	gap: 0;
+	min-width: 0;
+	overflow: hidden;
+	border-radius: var(--run-r, 10px);
+	background: var(--run-bg, var(--code-bg));
+	box-shadow: inset 0 0 0 1px var(--run-ring, var(--l2));
+}
+.sf-tool .sf-col[data-role='omp.run'][data-tone='error'] {
+	box-shadow: inset 0 0 0 1px rgb(from var(--sf-p-error, var(--bad)) r g b/45%);
+}
+.sf-tool .sf-col[data-role='omp.run'][data-tone='warning'] {
+	box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/45%);
+}
+.sf-tool [data-role='omp.run'] > * {
+	padding: var(--run-py, 8px) var(--run-px, 12px);
+}
+.sf-tool [data-role='omp.run'] > * + * {
+	box-shadow: inset 0 1px 0 var(--l1);
+}
+.sf-tool [data-role='omp.run'] > .sf-ansi {
+	color: var(--sf-p-toolOutput, var(--t2));
+}
+.sf-tool [data-role='omp.run'] > .sf-ansi > .sf-ansi-more:first-child {
+	margin: -2px 0 4px -8px;
+}
+.sf-tool [data-role='omp.run'] > [data-role='omp.run.caption'] {
+	padding-top: 6px;
+	padding-bottom: 6px;
+	font: 12px/1.3 var(--sans);
+	color: var(--t3);
+}
+.sf-tool [data-role='omp.run'] > [data-role='omp.run.status'] {
+	gap: 0;
+	font:
+		11.5px/1.5 var(--tv-font, var(--mono)),
+		monospace;
+	color: var(--t3);
+}
+.sf-tool .sf-row[data-role='omp.run.foot'] {
+	align-items: center;
+	gap: 8px;
+	min-height: 28px;
+	padding-top: 0;
+	padding-bottom: 0;
+	font: 500 11.5px/1 var(--sans);
+	color: var(--t3);
+	user-select: none;
+	-webkit-user-select: none;
+}
+.sf-tool [data-role='omp.run.state'] {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 5px;
+	color: var(--t3);
+}
+.sf-tool [data-role='omp.run.state'][data-tone='success'] {
+	color: var(--sf-p-success, var(--ok));
+}
+.sf-tool [data-role='omp.run.state'][data-tone='error'] {
+	color: var(--sf-p-error, var(--bad));
+}
+.sf-tool [data-role='omp.run.state'][data-tone='warning'] {
+	color: var(--sf-p-warning, var(--warn));
+}
+.sf-tool [data-role='omp.run.state'][data-tone='pending'] {
+	color: var(--live);
+}
+.sf-tool [data-role='omp.run.state'][data-tone='success']::before {
+	content: '✓';
+}
+.sf-tool [data-role='omp.run.state']:is([data-tone='error'], [data-tone='warning'])::before {
+	content: '✕';
+}
+.sf-tool [data-role='omp.run.state'][data-tone='pending']::before {
+	content: '';
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--live);
+	animation: sf-pulse 1.2s steps(6) infinite;
+}
+.sf-tool [data-role='omp.run.time'] {
+	flex: none;
+	font:
+		11.5px/1 var(--tv-font, var(--mono)),
+		monospace;
+	color: var(--t4);
+}
+.sf-tool [data-role='omp.run.facts'] {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 400;
+	color: var(--t4);
+}
+.sf-still .sf-tool [data-role='omp.run.state']::before {
+	animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+	.sf-tool [data-role='omp.run.state']::before {
+		animation: none;
+	}
+}
+
 /* ---------- checklist */
 .sf-checklist {
 	display: flex;
