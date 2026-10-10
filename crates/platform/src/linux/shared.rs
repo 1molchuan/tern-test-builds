@@ -38,6 +38,17 @@ pub struct Repeat {
 	pub interval: f64,
 }
 
+impl Repeat {
+	/// The repeat after this one, fired at `now`: on its cadence, or an
+	/// interval from `now` when the loop fell behind. Repeats missed while
+	/// the app was busy are dropped, not typed in a burst once it catches
+	/// up.
+	fn after(self, now: f64) -> Self {
+		let next = self.due + self.interval;
+		Self { due: if next > now { next } else { now + self.interval }, ..self }
+	}
+}
+
 /// Scroll deltas of one pointer frame.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Axes {
@@ -564,17 +575,21 @@ impl Shared {
 		}
 	}
 
-	/// Runs due timers, frames and key repeats.
+	/// Whether the held key's next client-side repeat is due: the loop
+	/// reads the server first, so a release that arrived while the app was
+	/// busy cancels it.
+	pub fn repeat_due(&self) -> bool {
+		self.seat.repeat.get().is_some_and(|r| r.due <= now())
+	}
+
+	/// Runs due timers, frames and at most one key repeat ([`Repeat::after`]).
 	pub fn service(&self) {
 		let now = now();
 		for win in self.all_windows() {
 			win.service(now);
 		}
-		while let Some(repeat) = self.seat.repeat.get().filter(|r| r.due <= now) {
-			self
-				.seat
-				.repeat
-				.set(Some(Repeat { due: repeat.due + repeat.interval, ..repeat }));
+		if let Some(repeat) = self.seat.repeat.get().filter(|r| r.due <= now) {
+			self.seat.repeat.set(Some(repeat.after(now)));
 			match self.window(repeat.window) {
 				Some(win) => win.key(repeat.code, true, true),
 				None => self.seat.repeat.set(None),
@@ -641,5 +656,29 @@ impl Shared {
 		for win in self.all_windows() {
 			win.destroy();
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	const fn repeat(due: f64) -> Repeat {
+		Repeat { code: 30, window: 1, due, interval: 0.025 }
+	}
+
+	#[test]
+	fn repeat_keeps_its_cadence_when_the_loop_is_on_time() {
+		let next = repeat(1.0).after(1.004);
+		assert!((next.due - 1.025).abs() < 1e-9, "no drift from a late wake: {}", next.due);
+	}
+
+	#[test]
+	fn repeats_missed_during_a_stall_are_dropped() {
+		// Half a second busy (as a slow Settings search was): one repeat
+		// fires, and the next is an interval away instead of already due.
+		let next = repeat(1.0).after(1.5);
+		assert!(next.due > 1.5, "the next repeat would fire at once: {}", next.due);
+		assert!((next.due - 1.525).abs() < 1e-9);
 	}
 }

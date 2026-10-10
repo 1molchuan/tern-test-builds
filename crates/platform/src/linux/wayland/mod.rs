@@ -53,7 +53,7 @@ pub use conn::{connection, gpu_display};
 use stencil_color::Rgba8;
 pub use toplevel::Toplevel;
 use wayland_client::{
-	Connection, QueueHandle,
+	Connection, EventQueue, QueueHandle,
 	backend::WaylandError,
 	globals::{GlobalList, registry_queue_init},
 	protocol::{
@@ -456,13 +456,26 @@ impl Conn {
 
 	/// Sends what the loop queued; exits on a broken connection.
 	fn flush(&self) {
-		match self.connection.flush() {
-			Err(WaylandError::Io(err)) if err.kind() != io::ErrorKind::WouldBlock => {
-				fail(&format!("the Wayland connection broke: {err}"));
-			},
-			Err(WaylandError::Protocol(err)) => fail(&format!("Wayland protocol error: {err}")),
-			_ => {},
-		}
+		alive(self.connection.flush());
+	}
+}
+
+/// Exits when a call on the connection failed for good: it broke, or the
+/// compositor reported a protocol error (`WouldBlock` is no failure).
+fn alive<T>(result: Result<T, WaylandError>) {
+	match result {
+		Err(WaylandError::Io(err)) if err.kind() != io::ErrorKind::WouldBlock => {
+			fail(&format!("the Wayland connection broke: {err}"));
+		},
+		Err(WaylandError::Protocol(err)) => fail(&format!("Wayland protocol error: {err}")),
+		_ => {},
+	}
+}
+
+/// Runs the handlers of the events read; exits when dispatching fails.
+fn dispatch(queue: &mut EventQueue<State>, state: &mut State) {
+	if let Err(err) = queue.dispatch_pending(state) {
+		fail(&format!("Wayland dispatch failed: {err}"));
 	}
 }
 
@@ -489,8 +502,15 @@ pub fn run(options: &WindowOptions, app: Box<dyn App>) -> ! {
 	shared.server.open(&shared, options, app);
 	loop {
 		let span = tracing::trace_span!("dispatch").entered();
-		if let Err(err) = queue.dispatch_pending(&mut state) {
-			fail(&format!("Wayland dispatch failed: {err}"));
+		dispatch(&mut queue, &mut state);
+		// Key repeat is the client's: a repeat that came due while a handler
+		// was busy waits for what arrived meanwhile (a read never blocks),
+		// whose key release cancels it.
+		if shared.repeat_due()
+			&& let Some(guard) = queue.prepare_read()
+		{
+			alive(guard.read());
+			dispatch(&mut queue, &mut state);
 		}
 		for win in shared.all_windows() {
 			if let Some(toplevel) = win.wayland() {
@@ -508,13 +528,7 @@ pub fn run(options: &WindowOptions, app: Box<dyn App>) -> ! {
 		};
 		let polled = shared.poll(guard.connection_fd());
 		if polled.conn {
-			match guard.read() {
-				Err(WaylandError::Io(err)) if err.kind() != io::ErrorKind::WouldBlock => {
-					fail(&format!("the Wayland connection broke: {err}"));
-				},
-				Err(WaylandError::Protocol(err)) => fail(&format!("Wayland protocol error: {err}")),
-				_ => {},
-			}
+			alive(guard.read());
 		} else {
 			drop(guard);
 		}
