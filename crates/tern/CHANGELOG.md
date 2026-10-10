@@ -14,6 +14,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- **Desktop pet**: Desktop pet (Clawdi) in the palette puts Clawdi on your desktop, a cat that reacts to your typing and keeps track of your Claude Code and omp sessions
 - Linux on ARM with musl (Alpine and others): Tern builds for it, and `tern remote setup` installs Tern on such hosts
 
 ### Changed
