@@ -1,4 +1,12 @@
 fn main() {
+    // stencil patch: rerun on nothing but an edit to this script. With no
+    // `rerun-if` line Cargo reruns it whenever a file in the package gets a
+    // newer mtime, which a fresh checkout of this path dependency always
+    // does, and the rerun rebuilds wgpu and everything on it. Any
+    // `rerun-if-changed` is compared by mtime too, even with checksum
+    // freshness; the aliases read only the target and features, which Cargo
+    // tracks itself. The variable is never set.
+    println!("cargo::rerun-if-env-changed=STENCIL_WGPU_HAL_BUILD");
     cfg_aliases::cfg_aliases! {
         native: { not(target_arch = "wasm32") },
         send_sync: { any(

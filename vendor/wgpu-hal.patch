@@ -12,8 +12,27 @@ heap per sequence of samplers (Parallels' driver reads sampler tables from the
 start of the bound heap), naga's heap-indexed HLSL is rewritten to plain sampler
 registers, and FXC compiles shader model 5.1 when the device runs no DXIL.
 
+Reruns the build script only when it changes: as a path dependency, its
+default (rerun when any file in the package gets a newer mtime) fired on every
+fresh checkout and rebuilt wgpu and everything on it.
+
 Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < vendor/wgpu-hal.patch`.
 
+--- a/build.rs
++++ b/build.rs
+@@ -1,4 +1,12 @@
+ fn main() {
++    // stencil patch: rerun on nothing but an edit to this script. With no
++    // `rerun-if` line Cargo reruns it whenever a file in the package gets a
++    // newer mtime, which a fresh checkout of this path dependency always
++    // does, and the rerun rebuilds wgpu and everything on it. Any
++    // `rerun-if-changed` is compared by mtime too, even with checksum
++    // freshness; the aliases read only the target and features, which Cargo
++    // tracks itself. The variable is never set.
++    println!("cargo::rerun-if-env-changed=STENCIL_WGPU_HAL_BUILD");
+     cfg_aliases::cfg_aliases! {
+         native: { not(target_arch = "wasm32") },
+         send_sync: { any(
 --- a/src/dx12/adapter.rs
 +++ b/src/dx12/adapter.rs
 @@ -69,7 +69,7 @@
