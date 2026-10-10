@@ -620,12 +620,12 @@ pub(crate) fn latest(
 	target: &str,
 	from_version: Option<&str>,
 ) -> Result<Option<Offer>, String> {
-	let mut url = format!("{base}/api/products/{PRODUCT}/latest/{target}?channel={CHANNEL}");
-	if let Some(version) = from_version.filter(|v| plain(v)) {
-		url.push_str("&from_version=");
-		url.push_str(version);
+	let url = format!("{base}/api/products/{PRODUCT}/latest/{target}");
+	let channel = ("channel", CHANNEL);
+	match from_version.filter(|v| plain(v)) {
+		Some(version) => ask(base, &url, &[channel, ("from_version", version)]),
+		None => ask(base, &url, &[channel]),
 	}
-	ask(base, &url)
 }
 
 /// Asks `base` for omp `version`'s build for `target`; `None` when it has
@@ -634,14 +634,16 @@ fn published(base: &str, target: &str, version: &str) -> Result<Option<Offer>, S
 	if !plain(version) {
 		return Ok(None);
 	}
-	ask(base, &format!("{base}/api/products/{PRODUCT}/versions/{version}/{target}"))
+	ask(base, &format!("{base}/api/products/{PRODUCT}/versions/{version}/{target}"), &[])
 }
 
-/// `GET url` of the build service at `base`: its build, or `None` for `404
-/// no_build`.
-fn ask(base: &str, url: &str) -> Result<Option<Offer>, String> {
+/// `GET url` with `query` (each value percent-encoded: a version's `+`
+/// would read as a space) of the build service at `base`: its build, or
+/// `None` for `404 no_build`.
+fn ask(base: &str, url: &str, query: &[(&str, &str)]) -> Result<Option<Offer>, String> {
 	let mut response = account::http_agent(Some(API_TIMEOUT))
 		.get(url)
+		.query_pairs(query.iter().copied())
 		.header("Accept", "application/json")
 		.call()
 		.map_err(|e| format!("Could not reach {base}: {e}"))?;

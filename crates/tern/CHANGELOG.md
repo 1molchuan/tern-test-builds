@@ -14,6 +14,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added 'Waiting' state for pending patches, scheduling full downloads only after a grace period
+- Added UI status indicator for updates waiting on patch availability
 - Enabled multi‑line input in Carly block with auto‑expanding height
 - Added `css reload` to hot-reload application stylesheets from their source files without requiring a rebuild
 - File editor: selecting text highlights where else it appears, with marks on the scrollbar
@@ -32,6 +34,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Corrected URL encoding of build metadata in update queries
+- Resolved Windows symlink targeting issues for folder references
+- Images a program sends as SVG, such as omp's table charts, draw their text in the font they name instead of the terminal font, so labels no longer run into the bars beside them
 - QR codes printed with block characters (`npx expo start`) draw without gaps between cells and scan
 - Notification banners show above a browser block's page instead of under it, and clicking or swiping them works there
 - Linux (Wayland): pressing a key once while Tern is busy, such as typing in Settings search on a slower machine, no longer types a burst of extra letters
@@ -40,6 +45,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - File editor: Fold all and hovering the line numbers no longer freeze on files with unclosed or far-apart brackets, and typing stays fast with many blocks folded
 - File editor: an indented block no longer folds short at a line inside a multi-line string or comment
 - Search results (`rg`, `grep`) with a megabyte-long line no longer freeze Tern, even after reopening it; lines past 4,096 bytes (in plugin `code` and `diff` too) end in how much is left out
+- Check for Updates right after a release says an update is on its way instead of up to date, and it arrives even with Update automatically off
+- omp: text in SVG figures and table charts uses the font the figure asks for instead of Tern's monospace font, so chart labels no longer run off the edge or overlap their numbers
 
 ## 0.7.0
 

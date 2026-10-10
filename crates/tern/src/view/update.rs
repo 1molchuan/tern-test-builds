@@ -181,6 +181,11 @@ fn answer(app: &mut Tern) {
 			String::from("Updates are off in this window"),
 		),
 		Some(Status::Idle { .. }) => (ToastLevel::Info, "Tern is up to date", this_build()),
+		Some(Status::Waiting) => (
+			ToastLevel::Info,
+			"An update is on its way",
+			String::from("Tern downloads it in a few minutes"),
+		),
 		Some(Status::Failed(message)) => (ToastLevel::Error, "Couldn't check for updates", message),
 		Some(Status::Unsupported(message)) => (ToastLevel::Info, "Updates aren't available", message),
 		Some(Status::Ready(release) | Status::Installed(release)) => {
@@ -371,6 +376,9 @@ fn describe(app: &Tern) -> (&'static str, Icon, String) {
 			format!("Up to date · checked {}", ago(crate::account::now(), *checked)),
 		),
 		Some(Status::Checking) => ("", Icon::Fetch, String::from("Checking for updates…")),
+		Some(Status::Waiting) => {
+			("", Icon::Clock, String::from("An update is on its way · downloading in a few minutes"))
+		},
 		Some(Status::Downloading { release, received, total }) => {
 			let words = match received.saturating_mul(100).checked_div(*total) {
 				Some(percent) => format!("Downloading {} · {}%", release.label(), percent.min(100)),
@@ -477,6 +485,7 @@ pub fn state(app: &Tern) -> Value {
 		None => ("idle", None, None, None, None),
 		Some(Status::Idle { .. }) => ("idle", None, None, None, None),
 		Some(Status::Checking) => ("checking", None, None, None, None),
+		Some(Status::Waiting) => ("waiting", None, None, None, None),
 		Some(Status::Downloading { release, received, total }) => {
 			("downloading", Some(release), Some(*received), Some(*total), None)
 		},
@@ -509,6 +518,9 @@ pub enum Script {
 	/// Shows the auto update downloading, this far along.
 	#[op("update downloading {percent}")]
 	Downloading(Percent),
+	/// Shows a newer build waiting for its patch from the build service.
+	#[op("update waiting")]
+	Waiting,
 	/// Shows the auto update downloaded; the toast announces it.
 	#[op("update ready")]
 	Ready,
@@ -571,6 +583,7 @@ impl Script {
 			Self::Downloading(Percent(percent)) => {
 				Status::Downloading { release, received: size / 100 * u64::from(*percent), total: size }
 			},
+			Self::Waiting => Status::Waiting,
 			Self::Ready => Status::Ready(release),
 			Self::Installed => Status::Installed(release),
 			Self::Failed(message) => Status::Failed(message.clone()),

@@ -233,6 +233,19 @@ fn a_first_install_lays_out_the_root_as_omp_expects() {
 }
 
 #[test]
+fn a_version_with_build_metadata_is_named_intact() {
+	// Unencoded, the build service would read the `+` as a space and find no
+	// build to patch from.
+	let stub = Stub::start();
+	stub.publish("18.9.1", &build(1, 64), None);
+	latest(&stub.base, update::target(), Some("18.9.0+b5")).expect("latest");
+	assert_eq!(
+		stub.asked.lock().last().cloned(),
+		Some(format!("{}?channel=stable&from_version=18.9.0%2Bb5", latest_path()))
+	);
+}
+
+#[test]
 fn an_update_comes_from_its_patch_when_the_installed_build_is_its_base() {
 	let stub = Stub::start();
 	let (_tmp, root) = managed();

@@ -55,6 +55,7 @@ shot account-picture
 | `update idle` | Shows an up-to-date status, checked just now. |
 | `update checking` | Shows a check in progress. |
 | `update downloading <percent>[%]` | Shows download progress from 0 to 100 percent. |
+| `update waiting` | Shows a newer build waiting for its patch from the build service. |
 | `update ready` | Shows a downloaded build ready to install. |
 | `update installed` | Shows a build already installed by another window. |
 | `update failed <message>` | Shows an update failure. |
@@ -69,7 +70,7 @@ The sample release is `0.2.0 (abcdef0)` with a download size of 48,000,000
 bytes. Download progress takes an integer from 0 to 100, optionally followed
 by `%`; missing, nonnumeric or out-of-range progress fails. `failed` and
 `unsupported` require a nonblank message and join remaining words with spaces.
-`idle`, `checking`, `ready` and `installed` ignore trailing words.
+`idle`, `checking`, `waiting`, `ready` and `installed` ignore trailing words.
 
 A newly pending release announces an "Update ready" toast and exposes the
 "Restart to update" pill and palette action. The pill is hidden while the
@@ -92,6 +93,8 @@ prefs search "update"
 shot update-prefs-idle
 update failed "Could not reach https://build.stencil.so: connection refused"
 shot update-prefs-failed
+update waiting
+shot update-prefs-waiting
 update downloading 42
 shot update-prefs-downloading
 update ready

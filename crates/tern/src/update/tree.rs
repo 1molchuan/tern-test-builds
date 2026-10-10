@@ -33,7 +33,8 @@ use super::is_sha256;
 /// The container's first bytes.
 const MAGIC: &[u8; 8] = b"TREEPAT1";
 
-/// The largest manifest read (a package lists a few hundred entries).
+/// The largest manifest read (a package lists a few hundred entries); the
+/// build service makes none larger (`treeManifestMaxLen`, apps/build).
 const MANIFEST_MAX: u32 = 16 << 20;
 
 /// The manifest.
@@ -115,7 +116,8 @@ pub fn reconstruct(
 			},
 			Entry::Symlink { path, target } => {
 				let dest = root.join(path);
-				symlink(target, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+				let folder = cfg!(windows) && names_folder(&entries, path, target);
+				symlink(target, &dest, folder).map_err(|e| format!("{}: {e}", dest.display()))?;
 			},
 			Entry::File { path, mode, size, sha256, from, patch: blob } => {
 				let dest = root.join(path);
@@ -369,12 +371,48 @@ impl Seek for Section<'_> {
 	}
 }
 
-/// Creates the symlink `dest` to `target`.
-fn symlink(target: &str, dest: &Path) -> io::Result<()> {
+/// Whether symlink `path`'s `target`, resolved from the link's folder, is one
+/// of the package's folders in `entries`; an absolute target, or one that
+/// leaves the package, is none of them.
+fn names_folder(entries: &[Entry], path: &str, target: &str) -> bool {
+	if target.starts_with(['/', '\\']) || target.contains(':') {
+		return false;
+	}
+	let mut parts: Vec<&str> = path.split('/').collect();
+	parts.pop();
+	for part in target.split(['/', '\\']) {
+		match part {
+			"" | "." => {},
+			".." => {
+				if parts.pop().is_none() {
+					return false;
+				}
+			},
+			part => parts.push(part),
+		}
+	}
+	let resolved = parts.join("/");
+	entries
+		.iter()
+		.any(|entry| matches!(entry, Entry::Dir { path, .. } if *path == resolved))
+}
+
+/// Creates the symlink `dest` to `target`; on Windows a directory link when
+/// it points at a `folder` (a file link to one doesn't open).
+fn symlink(target: &str, dest: &Path, folder: bool) -> io::Result<()> {
 	#[cfg(unix)]
-	return std::os::unix::fs::symlink(target, dest);
+	{
+		let _ = folder;
+		std::os::unix::fs::symlink(target, dest)
+	}
 	#[cfg(windows)]
-	return std::os::windows::fs::symlink_file(target, dest);
+	{
+		if folder {
+			std::os::windows::fs::symlink_dir(target, dest)
+		} else {
+			std::os::windows::fs::symlink_file(target, dest)
+		}
+	}
 }
 
 /// Gives `path` the permission bits of `mode` (Unix; elsewhere nothing).
@@ -509,6 +547,26 @@ pub mod tests {
 		}
 		// The old package is untouched.
 		assert_eq!(fs::read(case.old.join("pkg/tern")).expect("old"), A);
+	}
+
+	#[test]
+	fn a_link_names_a_folder_only_when_its_target_resolves_to_one() {
+		let entries: Vec<Entry> = serde_json::from_value(json!([
+			{ "path": "pkg", "type": "dir", "mode": 0o755 },
+			{ "path": "pkg/lib", "type": "dir", "mode": 0o755 },
+			file("pkg/lib/x.dll", b"x", None, Some((0, 1))),
+		]))
+		.expect("entries");
+		let folder = |path, target| names_folder(&entries, path, target);
+		assert!(folder("pkg/link", "lib"));
+		assert!(folder("pkg/sub/link", "../lib"));
+		assert!(folder("pkg/sub/link", "..\\.\\lib\\"));
+		assert!(folder("top", "pkg"));
+		assert!(!folder("pkg/link", "lib/x.dll"), "a file");
+		assert!(!folder("pkg/link", "../../pkg/lib"), "leaves the package");
+		assert!(!folder("pkg/link", "/pkg/lib"), "absolute");
+		assert!(!folder("pkg/link", "C:\\pkg\\lib"), "a drive");
+		assert!(!folder("pkg/link", "missing"));
 	}
 
 	#[test]

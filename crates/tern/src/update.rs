@@ -23,7 +23,9 @@
 //! archive instead, in the same check. An answer without a patch that says
 //! one is being made (`"patch_pending": true`) downloads nothing: the
 //! windows ask again every [`PATCH_RETRY`], and download the whole archive
-//! only once the patch has been pending for [`PATCH_WAIT`].
+//! only once the patch has been pending for [`PATCH_WAIT`]. Meanwhile the
+//! update is [`Status::Waiting`]; a window whose check found the patch
+//! pending sees the wait through even with automatic checks off.
 //!
 //! What is installed where ([`Install`]): on macOS the `.app` bundle the
 //! executable runs from; elsewhere the entries of the package's `tern/`
@@ -172,7 +174,9 @@ pub(crate) struct PatchWait {
 /// Whether the update to `build` waits for its patch at `now`, given the
 /// wait so far (`waiting`, for whichever build): the wait, or `None` to go
 /// ahead. It waits while the answer has no patch but says one is pending
-/// (`pending`), for [`PATCH_WAIT`] from the first such answer for `build`.
+/// (`pending`), for [`PATCH_WAIT`] from the first such answer for `build`;
+/// a first answer later than `now` (the clock went back) starts the wait
+/// again rather than stretch it by as much.
 pub(crate) fn patch_wait(
 	waiting: Option<&PatchWait>,
 	build: &str,
@@ -183,7 +187,7 @@ pub(crate) fn patch_wait(
 		return None;
 	}
 	let since = waiting
-		.filter(|wait| wait.build == build)
+		.filter(|wait| wait.build == build && wait.since <= now)
 		.map_or(now, |wait| wait.since);
 	(now.saturating_sub(since) < PATCH_WAIT.as_secs())
 		.then(|| PatchWait { build: build.to_owned(), since })
@@ -1087,6 +1091,9 @@ pub enum Status {
 		/// Bytes in all.
 		total:    u64,
 	},
+	/// A newer build waits for its patch from the build service: it
+	/// downloads within [`PATCH_WAIT`], whole if the patch doesn't come.
+	Waiting,
 	/// Downloaded and verified: installs when the window quits, or on
 	/// Restart to Update.
 	Ready(Release),
@@ -1113,6 +1120,15 @@ fn settled(store: &Store, install: &Install, shared: &Shared) -> Status {
 	}
 	match &shared.ready {
 		Some(release) if store.root(&release.id).is_dir() => Status::Ready(release.clone()),
+		// A wait past its bound is over: the next check downloads the build
+		// whole (unless no one checks, automatic checks off).
+		_ if shared
+			.waiting
+			.as_ref()
+			.is_some_and(|wait| now().saturating_sub(wait.since) < PATCH_WAIT.as_secs()) =>
+		{
+			Status::Waiting
+		},
 		_ => Status::Idle { checked: shared.checked },
 	}
 }
@@ -1204,6 +1220,10 @@ fn run(
 	install.sweep();
 	let base = build_url();
 	let mut next_try = Instant::now() + FIRST_CHECK;
+	// This window's last check found the patch of a newer build pending: it
+	// asks again on the wait's schedule even with automatic checks off, as
+	// it would finish a download it started.
+	let mut following = false;
 	loop {
 		let manual = match jobs.recv_timeout(POLL) {
 			Ok(Job::Check) => true,
@@ -1215,9 +1235,11 @@ fn run(
 			Err(RecvTimeoutError::Disconnected) => return,
 		};
 		let shared = store.load();
-		if manual || (auto && shared.due(now()) && Instant::now() >= next_try) {
+		if manual || ((auto || following) && shared.due(now()) && Instant::now() >= next_try) {
 			let status = check(&base, access, install, &store, &mut emit);
-			next_try = Instant::now() + store.load().retry();
+			let shared = store.load();
+			next_try = Instant::now() + shared.retry();
+			following = shared.waiting.is_some();
 			emit(status);
 		} else {
 			emit(settled(&store, install, &shared));
@@ -1261,7 +1283,7 @@ fn check(
 			let shared = store.load();
 			tracing::warn!("update check failed");
 			match settled(store, install, &shared) {
-				Status::Idle { .. } => Status::Failed(why),
+				Status::Idle { .. } | Status::Waiting => Status::Failed(why),
 				pending => pending,
 			}
 		},
@@ -2278,7 +2300,7 @@ pub(crate) mod tests {
 		// this one just answered.
 		index.pending.store(true, Ordering::SeqCst);
 		let status = check(&index.base, &access, &install, &store, &mut drop);
-		assert!(matches!(status, Status::Idle { .. }), "{status:?}");
+		assert_eq!(status, Status::Waiting);
 		assert_eq!(index.downloads.load(Ordering::SeqCst), 0);
 		assert_eq!(index.patches.load(Ordering::SeqCst), 0);
 		let shared = store.load();
@@ -2344,6 +2366,7 @@ pub(crate) mod tests {
 		let other = PatchWait { build: String::from("a"), since: 0 };
 		assert_eq!(patch_wait(Some(&other), "b", true, bound), Some(wait(bound)));
 		assert_eq!(patch_wait(Some(&wait(0)), "b", false, 1), None, "the patch came");
+		assert_eq!(patch_wait(Some(&wait(500)), "b", true, 100), Some(wait(100)), "clock went back");
 	}
 
 	/// Checks a broken patch from `serve_index`'s answer leaves the update to
