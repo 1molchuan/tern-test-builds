@@ -754,6 +754,14 @@
 .pf-part .pf-sec {
 	margin-top: 10px;
 }
+/* what a query doesn't match is [hidden] (prefs.rs `filter`): pages, their sections, and the rows and blocks in them,
+   which set a display of their own */
+.pf-part[hidden],
+.pf-part-b > [hidden],
+.pf-part .pf-rows > [hidden],
+.pf-none[hidden] {
+	display: none !important;
+}
 .pf-none {
 	display: flex;
 	flex-direction: column;
