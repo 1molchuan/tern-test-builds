@@ -103,6 +103,14 @@ const INDENT: f32 = 14.0;
 /// Folders past this many entries show their count.
 const HUGE: usize = 20_000;
 
+/// The rows' stride for their virtual container: [`stencil_kit::TREE_ROW`]
+/// at the font size's zoom. The engine places, reveals and hit-tests items
+/// in window px, while the pane's own row math (pinned stack, scroll
+/// offsets over the zoom) runs in the sheet's px.
+pub fn stride(app: &Tern) -> f32 {
+	stencil_kit::TREE_ROW * super::zoom::factor(app)
+}
+
 /// How the rows moved since they were last drawn, played by the next fill.
 ///
 /// A row that was there slides from its old place (a fold opening pushes
@@ -886,10 +894,11 @@ fn run(app: &mut Tern, step: Step) {
 	let nav = app.tree.root;
 	app.ui.toggle_class(nav, "focus", focused);
 	let zoom = super::zoom::factor(app);
+	let stride = stride(app);
 	let Tern { ui, session, tree: view, .. } = app;
 	let Some(root) = session.files.root() else {
 		if let Some(items) = view.items {
-			ui.set_uniform_items(items, 0, stencil_kit::TREE_ROW);
+			ui.set_uniform_items(items, 0, stride);
 		}
 		return;
 	};
@@ -989,7 +998,7 @@ fn run(app: &mut Tern, step: Step) {
 		Step::Sync { all, layout } => {
 			ui.pin_item(items, sel.cursor().filter(|_| focused));
 			if layout {
-				ui.set_uniform_items(items, flat.len(), stencil_kit::TREE_ROW);
+				ui.set_uniform_items(items, flat.len(), stride);
 			}
 			if all || layout {
 				for (&node, slot) in &mut view.slots {

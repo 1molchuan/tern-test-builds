@@ -17,6 +17,9 @@ use stencil_ui::{NodeId, Tag, Ui};
 
 /// Appends an empty `div.rows` container to `scroller` with `len` rows
 /// `stride` px apart; the caller adds its [`stencil_ui::Items`].
+///
+/// `stride` is window px, as `stencil_ui::Document::set_uniform_items`
+/// takes it: the sheet's row height times the zoom.
 pub fn container<A: 'static>(ui: &mut Ui<A>, scroller: NodeId, len: usize, stride: f32) -> NodeId {
 	let rows = ui.create(Tag::Div);
 	ui.add_class(rows, "rows");

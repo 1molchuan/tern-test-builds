@@ -362,6 +362,7 @@ fn focus_tab(app: &mut Tern) {
 /// Mounts the pane beside the stage (first show only).
 fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
+	let stride = rows::stride(app);
 	let ui = &mut app.ui;
 	let r = ui!(ui, stage =>
 		<nav class="ft" aria-label="Files">
@@ -415,7 +416,7 @@ fn mount(app: &mut Tern) {
 				on:dblclick={|app: &mut Tern, _| set_width(app, DEFAULT_TREE_WIDTH)}/>
 		</nav>
 	);
-	let items = vrows::container(ui, r.body, 0, stencil_kit::TREE_ROW);
+	let items = vrows::container(ui, r.body, 0, stride);
 	ui.set_items(items, Items {
 		mount:   Box::new(rows::mount),
 		unmount: Box::new(|app: &mut Tern, _, node| rows::unmount(app, node)),
@@ -622,10 +623,7 @@ pub fn sync(app: &mut Tern) {
 	// A pending scroll (a filter's best match, a reveal) goes first, over
 	// the new row count, so the rows fill once, where they land.
 	if let Some(i) = app.session.files.pending_scroll.take() {
-		let rows = app.session.files.root().map_or(0, |r| r.shown().1.len());
-		if let Some(items) = app.tree.items {
-			app.ui.set_uniform_items(items, rows, stencil_kit::TREE_ROW);
-		}
+		set_rows_len(app);
 		bring_into_view(app, i, true);
 	}
 	sync_rows(app, rezoomed);
@@ -662,11 +660,23 @@ fn rezoom(app: &mut Tern) -> bool {
 	}
 	let (body, top) = (app.tree.body, app.tree.top);
 	app.tree.zoom = z;
+	set_rows_len(app);
 	app.ui.flush();
 	if was > 0.0 {
 		app.ui.set_scroll(body, 0.0, top * z);
 	}
 	true
+}
+
+/// Gives the rows' virtual container the shown row count at the zoom's
+/// [`rows::stride`] (a pending scroll reveals over the new count; a new zoom
+/// moves every row).
+fn set_rows_len(app: &mut Tern) {
+	let len = app.session.files.root().map_or(0, |r| r.shown().1.len());
+	let stride = rows::stride(app);
+	if let Some(items) = app.tree.items {
+		app.ui.set_uniform_items(items, len, stride);
+	}
 }
 
 /// Keeps the scroll offset per root: saved when another root shows, put

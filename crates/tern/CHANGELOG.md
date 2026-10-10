@@ -12,6 +12,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Files: clicking a file no longer scrolls the list somewhere else when the font size isn't the default
+
 ## 0.7.1
 
 ### Added
