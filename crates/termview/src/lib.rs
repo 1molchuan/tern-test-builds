@@ -145,6 +145,7 @@
 //! input; hosts scale them with a CSS `transform`.
 
 mod anchor;
+mod blocks;
 mod boxdraw;
 mod compose;
 pub mod contrast;

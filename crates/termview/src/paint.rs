@@ -41,7 +41,7 @@ use stencil_ui::{
 };
 
 use crate::{
-	Metrics, boxdraw,
+	Metrics, blocks, boxdraw,
 	contrast::{Corrector, selection_tint},
 	images::Picture,
 	look::{Back, Inks, Look, Tone, cell_starts, char_cols, look},
@@ -273,6 +273,8 @@ struct Stroke {
 enum Sprite {
 	/// A box-drawing character ([`boxdraw`]).
 	Box(boxdraw::Shape),
+	/// A block element or sextant ([`blocks`]).
+	Block(blocks::Shape),
 	/// A powerline separator ([`powerline`]).
 	Powerline(powerline::Shape),
 }
@@ -280,28 +282,32 @@ enum Sprite {
 impl Sprite {
 	/// The sprite `c` draws as, if any.
 	fn of(c: char) -> Option<Self> {
-		match boxdraw::shape(c) {
-			Some(shape) => Some(Self::Box(shape)),
-			None => powerline::shape(c).map(Self::Powerline),
-		}
+		boxdraw::shape(c)
+			.map(Self::Box)
+			.or_else(|| blocks::shape(c).map(Self::Block))
+			.or_else(|| powerline::shape(c).map(Self::Powerline))
 	}
 
-	/// Draws it filling `rect` in `paint`.
-	fn draw(self, cx: &mut PaintCx<'_>, rect: gfx::Rect, scale: f32, paint: &gfx::Paint) {
+	/// Draws it filling `rect` in `ink`.
+	fn draw(self, cx: &mut PaintCx<'_>, rect: gfx::Rect, scale: f32, ink: Rgba) {
 		match self {
-			Self::Box(shape) => boxdraw::draw(cx, shape, rect, scale, paint),
-			Self::Powerline(shape) => powerline::draw(cx, shape, rect, scale, paint),
+			Self::Box(shape) => boxdraw::draw(cx, shape, rect, scale, &gfx::Paint::Solid(ink)),
+			Self::Block(shape) => blocks::draw(cx, shape, rect, scale, ink),
+			Self::Powerline(shape) => {
+				powerline::draw(cx, shape, rect, scale, &gfx::Paint::Solid(ink));
+			},
 		}
 	}
 }
 
 /// The cells of `run`, `pitch` px wide and starting at bytes `starts`,
-/// drawn as sprites, in order. Box-drawing characters and powerline
-/// separators are drawn on the cell grid, not shaped: a face's glyphs
-/// overshoot the cell and bead into a dashed line (see [`boxdraw`]) or fall
-/// short of the row (see [`powerline`]). Only one `line` shaped as a cluster
-/// of its own: one a ligature or a combining mark fused with its neighbours
-/// stays with the font, which draws them all.
+/// drawn as sprites, in order. Box-drawing characters, block elements,
+/// sextants and powerline separators are drawn on the cell grid, not
+/// shaped: a face's glyphs overshoot the cell and bead into a dashed line
+/// (see [`boxdraw`]) or fall short of the row (see [`blocks`],
+/// [`powerline`]). Only one `line` shaped as a cluster of its own: one a
+/// ligature or a combining mark fused with its neighbours stays with the
+/// font, which draws them all.
 fn strokes(run: &Run, line: &text::Line, starts: &[usize], pitch: f32) -> Vec<Stroke> {
 	if !run.text.chars().any(|c| Sprite::of(c).is_some()) {
 		return Vec::new();
@@ -649,12 +655,9 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				look.attrs.contains(Attrs::HIDDEN) || (*blink_off && look.attrs.contains(Attrs::BLINK));
 			if !hidden {
 				let mask = GlyphMask::new(smoothing, fg.to_rgba8().rgb());
-				if !shaped.strokes.is_empty() {
-					let paint = gfx::Paint::Solid(fg);
-					for stroke in &shaped.strokes {
-						let rect = gfx::Rect::new(left + stroke.x, top, stroke.w, m.h);
-						stroke.sprite.draw(cx, rect, scale, &paint);
-					}
+				for stroke in &shaped.strokes {
+					let rect = gfx::Rect::new(left + stroke.x, top, stroke.w, m.h);
+					stroke.sprite.draw(cx, rect, scale, fg);
 				}
 				// Each cell's glyphs are pinned to its columns so fallback
 				// and wide glyphs never drift off the grid (screen runs never

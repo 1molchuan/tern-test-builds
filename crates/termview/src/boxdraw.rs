@@ -6,8 +6,8 @@
 //! double-inks every cell seam into a dark bead, and a ~0.7 px stroke reads
 //! as a dashed line. One arm per cell edge, snapped to device pixels, tiles
 //! exactly: neighbours abut without overlap, so a border is a continuous
-//! crisp line whatever the face. Block elements (U+2580–U+259F) tile flush
-//! and stay on the font path.
+//! crisp line whatever the face. Block elements are filled parts of the cell
+//! instead ([`crate::blocks`]).
 
 use std::f32::consts::FRAC_PI_2;
 
