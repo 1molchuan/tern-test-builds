@@ -1241,7 +1241,8 @@ impl Screen {
 	/// stylesheets (`s`), one `f` adding the document with its settle hints,
 	/// focus and suspension, and `x` for closed ones. Closed surfaces come
 	/// first so the open ones end up open.
-	/// Clocked ages are advanced to the current clock. A listening
+	/// Clocked ages are advanced to the current clock (a stopped `elapsed`
+	/// keeps the age it was sent, as it no longer counts). A listening
 	/// program's `hello` goes first, so the restored screen knows its name
 	/// and features ([`Surfaces::app`], [`Surfaces::features`]; the restore
 	/// drops the reply).

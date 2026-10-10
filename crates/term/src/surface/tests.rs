@@ -1866,6 +1866,33 @@ fn a_snapshot_advances_the_ages_in_blocks_an_earlier_one_wrote() {
 	assert_eq!(props("t")["age"], 3500);
 }
 
+#[test]
+fn a_stopped_timer_leaves_later_snapshots_unchanged() {
+	let mut s = screen(40, 8, 100, crate::SURFACE_BUDGET);
+	s.set_surface_clock(1000);
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+				{"id": "run", "k": "elapsed", "p": {"age": 1479, "format": "short", "stopped": 1479}},
+			]}],
+		]}),
+	));
+	s.set_surface_clock(2000);
+	let early = s.save();
+	s.set_surface_clock(60_000);
+	assert_eq!(s.save(), early, "only the clock moved");
+	let copy = Screen::restore(&early, Config::default()).expect("restores");
+	let props = doc_of(&copy).get("run").expect("restored").props().clone();
+	assert_eq!(props["age"], 1479);
+	assert_eq!(props["stopped"], 1479);
+	// Started again, it counts from when its age arrived.
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 2, "ops": [["set", "run", {"stopped": null}]]})));
+	let copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+	assert_eq!(doc_of(&copy).get("run").expect("restored").props()["age"], 60_479);
+}
+
 /// The bodies of the `f` messages in `bytes`, in order.
 fn frame_pieces(bytes: &[u8]) -> Vec<Vec<u8>> {
 	let text = std::str::from_utf8(bytes).expect("utf-8");

@@ -8,13 +8,15 @@
 //! little-endian, and the magic again. The last record whose trailer checks
 //! out is the state, so a save a crash cut short leaves the one before it.
 //!
-//! A chunk is bytes a record names by place: a pane's screen, its scrollback
-//! but the cold pages, and each cold page ([`stencil_term::split_history`]).
-//! The file keeps each once however many saves use it, so a pane printing
-//! adds the pages it filled and the screen it changed, and one printing
-//! nothing adds nothing. Once the bytes no save uses pass those the last
-//! one uses by [`SLACK`], the next save writes the file anew (a temporary
-//! file renamed over it), as a daemon's first save does.
+//! A chunk is bytes a record names by place: a piece of a pane's screen
+//! ([`pieces`]), its scrollback but the cold pages, and each cold page
+//! ([`stencil_term::split_history`]). The file keeps each once however many
+//! saves use it, so a pane printing adds the pages it filled and the pieces
+//! of its screen it changed (an agent's transcript growing at its end adds
+//! its last pieces, not the transcript again), and one printing nothing adds
+//! nothing. Once the bytes no save uses pass those the last one uses by
+//! [`SLACK`], the next save writes the file anew (a temporary file renamed
+//! over it), as a daemon's first save does.
 
 use std::{
 	fs::{File, OpenOptions},
@@ -39,6 +41,16 @@ const TRAILER: usize = 4 + 8 + MAGIC.len();
 /// Bytes no save uses that the file may hold past those the last save
 /// uses before the next save writes it anew.
 const SLACK: u64 = 4 << 20;
+/// Least bytes in a piece of a screen ([`pieces`]) but its last.
+const PIECE_MIN: usize = 2 << 10;
+/// Most bytes in a piece of a screen.
+const PIECE_MAX: usize = 64 << 10;
+/// The bits of the rolling hash that cut a piece where all of them are zero:
+/// 12, so a piece runs about 4 KiB past [`PIECE_MIN`].
+const PIECE_CUT: u64 = !(u64::MAX >> 12);
+/// The rolling hash's value for each byte: splitmix64's sequence, fixed, so
+/// every build cuts the same bytes in the same places.
+const GEAR: [u64; 256] = gear();
 
 /// The state file at a path, as the daemon's writer saves to it.
 pub(super) struct Log<'a> {
@@ -160,13 +172,13 @@ fn lay_out(
 		.panes
 		.iter()
 		.map(|pane| {
-			let screen = put(&pane.screen);
+			let screen = pieces(&pane.screen).map(&mut put).collect();
 			let parts = stencil_term::split_history(&pane.history);
 			let history = pb::SavedHistory {
 				rest:  Bytes::from(parts.rest),
 				pages: parts.pages.into_iter().map(&mut put).collect(),
 			};
-			pb::SavedPane { screen: Some(screen), history: Some(put(&history.encode_to_vec())) }
+			pb::SavedPane { screen, history: Some(put(&history.encode_to_vec())) }
 		})
 		.collect();
 	let fresh = out.len() - start;
@@ -183,6 +195,57 @@ fn lay_out(
 	out.extend_from_slice(MAGIC);
 	let live = chunks.values().map(|chunk| chunk.len).sum();
 	Laid { chunks, live, fresh, sum }
+}
+
+/// `bytes` cut where their content says: after each point past [`PIECE_MIN`]
+/// where a hash of the 64 bytes before it has the [`PIECE_CUT`] bits clear,
+/// else at [`PIECE_MAX`]. An edit or a shift (a number growing a digit)
+/// changes only the pieces around it; the rest keep their bytes, and so the
+/// chunks a save before wrote.
+fn pieces(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+	let mut rest = bytes;
+	std::iter::from_fn(move || {
+		if rest.is_empty() {
+			return None;
+		}
+		let (piece, after) = rest.split_at(piece_end(rest));
+		rest = after;
+		Some(piece)
+	})
+}
+
+/// Where the first of `bytes`' [`pieces`] ends.
+fn piece_end(bytes: &[u8]) -> usize {
+	let most = bytes.len().min(PIECE_MAX);
+	if most <= PIECE_MIN {
+		return most;
+	}
+	// The hash holds the last 64 bytes: start it that far before the first
+	// point it may cut at.
+	let mut hash = 0_u64;
+	for (i, &byte) in bytes.iter().enumerate().take(most).skip(PIECE_MIN - 64) {
+		hash = (hash << 1).wrapping_add(GEAR[usize::from(byte)]);
+		if i >= PIECE_MIN && hash & PIECE_CUT == 0 {
+			return i + 1;
+		}
+	}
+	most
+}
+
+/// [`GEAR`]: the first 256 outputs of splitmix64 from zero.
+const fn gear() -> [u64; 256] {
+	let mut table = [0; 256];
+	let mut x = 0_u64;
+	let mut i = 0;
+	while i < table.len() {
+		x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+		let mut z = x;
+		z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+		z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+		table[i] = z ^ (z >> 31);
+		i += 1;
+	}
+	table
 }
 
 /// The state in the file `bytes`: its last whole save, or the whole file a
@@ -202,7 +265,16 @@ pub(super) fn decode(bytes: &Bytes) -> Result<State, DecodeError> {
 	}
 	let chunk = |chunk: Option<pb::Chunk>| chunk.and_then(|c| slice(bytes, at, c));
 	for (pane, saved) in state.panes.iter_mut().zip(saved.panes) {
-		pane.screen = chunk(saved.screen).ok_or(DecodeError::Malformed)?;
+		let screen = saved
+			.screen
+			.into_iter()
+			.map(|piece| slice(bytes, at, piece))
+			.collect::<Option<Vec<_>>>()
+			.ok_or(DecodeError::Malformed)?;
+		pane.screen = match &screen[..] {
+			[whole] => whole.clone(),
+			parts => Bytes::from(parts.concat()),
+		};
 		let history = chunk(saved.history).ok_or(DecodeError::Malformed)?;
 		let history = pb::SavedHistory::decode(history).map_err(|_| DecodeError::Malformed)?;
 		let pages = history
@@ -297,6 +369,19 @@ mod tests {
 		}
 	}
 
+	/// `len` bytes of xorshift noise from `x`, which nothing compresses or
+	/// shares.
+	fn noise(x: &mut u64, len: usize) -> Vec<u8> {
+		(0..len)
+			.map(|_| {
+				*x ^= *x << 13;
+				*x ^= *x >> 7;
+				*x ^= *x << 17;
+				*x as u8
+			})
+			.collect()
+	}
+
 	/// The length of the file at `path`.
 	fn len(path: &Path) -> u64 {
 		std::fs::metadata(path).expect("stat").len()
@@ -373,19 +458,31 @@ mod tests {
 		let mut x = 0x9e37_79b9_7f4a_7c15_u64;
 		let mut most = 0;
 		for _ in 0..24 {
-			state.panes[0].screen = (0..screen)
-				.map(|_| {
-					x ^= x << 13;
-					x ^= x >> 7;
-					x ^= x << 17;
-					x as u8
-				})
-				.collect();
+			state.panes[0].screen = noise(&mut x, screen).into();
 			log.save(&state).expect("saves");
 			most = most.max(len(&path));
 		}
 		// 12 MiB went through; the file held little past `SLACK`.
-		assert!(most < SLACK + 4 * screen, "{most} bytes");
+		assert!(most < SLACK + 4 * screen as u64, "{most} bytes");
+		assert_eq!(read_state(&path).expect("reads"), as_read(state));
+	}
+
+	#[test]
+	fn a_screen_changed_in_one_place_appends_only_the_pieces_around_it() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let path = dir.path().join("daemon.state");
+		let mut log = Log::new(&path);
+		let mut screen = noise(&mut 0x2545_f491_4f6c_dd1d, 1 << 20);
+		let mut state = state(vec![pane(1, 10)]);
+		state.panes[0].screen = Bytes::from(screen.clone());
+		log.save(&state).expect("saves");
+		// A byte changed and a digit more in the middle: everything after it
+		// shifts.
+		screen[1 << 18] ^= 1;
+		screen.insert(1 << 19, b'7');
+		state.panes[0].screen = Bytes::from(screen.clone());
+		let appended = log.save(&state).expect("saves");
+		assert!(appended < 4 * PIECE_MAX, "{appended} of {} bytes", screen.len());
 		assert_eq!(read_state(&path).expect("reads"), as_read(state));
 	}
 }

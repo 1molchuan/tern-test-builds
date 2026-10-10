@@ -1277,7 +1277,8 @@ struct Hole {
 
 /// Writes `node`'s wire object up to its children into `w`:
 /// `{"id":…,"k":…,"p":{…}` (props left out when empty), its clocked ages as
-/// holes.
+/// holes. A stopped `elapsed` shows `stopped` whatever its age, so its age
+/// goes as sent: the snapshot stays the same bytes while the clock runs.
 fn write_head(node: &Node, w: &mut Written) {
 	w.text.extend_from_slice(b"{\"id\":");
 	write_str(&mut w.text, &node.id);
@@ -1287,6 +1288,8 @@ fn write_head(node: &Node, w: &mut Written) {
 		return;
 	}
 	w.text.extend_from_slice(b",\"p\":{");
+	let stopped =
+		node.kind == Kind::Elapsed && node.props.get("stopped").is_some_and(Value::is_number);
 	for (i, (key, value)) in node.props.iter().enumerate() {
 		if i > 0 {
 			w.text.push(b',');
@@ -1298,7 +1301,7 @@ fn write_head(node: &Node, w: &mut Written) {
 			.flatten()
 			.zip(value.as_object())
 			.filter(|(_, inner)| inner.get("age").is_some_and(Value::is_number));
-		if key == "age" && node.kind.clocks_age() && value.is_number() {
+		if key == "age" && node.kind.clocks_age() && !stopped && value.is_number() {
 			w.ages
 				.push(Hole { at: w.text.len(), node: Arc::clone(&node.id), key: None });
 		} else if let Some((key, inner)) = nested {

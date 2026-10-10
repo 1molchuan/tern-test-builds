@@ -1047,8 +1047,9 @@ message SavedHistory {
 
 // Where a pane of `Saved.state` keeps its screen and scrollback.
 message SavedPane {
-  // `PaneState.screen`.
-  Chunk screen = 1;
+  // `PaneState.screen` in pieces its content cuts, in order (a build before
+  // wrote it as one).
+  repeated Chunk screen = 1;
   // A `SavedHistory`.
   Chunk history = 2;
 }
