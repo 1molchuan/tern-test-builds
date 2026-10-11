@@ -19,6 +19,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - 3D models: the ⓘ card shows a VRML world's title and its viewpoints (click one, or press Page Up or Page Down, to go there), and says what Tern doesn't play, such as scripts, sound and video
 - 3D models: VRML skies, ground colors, panoramas, fog and 3D text
 - Gleam highlighting for `.gleam` files and `gleam` code blocks in Markdown
+- omp's browser follows you: while you look at another tab, the page omp works in shows as a card in the corner, without taking focus or clicks; click it to go to omp, or hide it with ⌃⌥⌘P
+- omp can list and work in the browser blocks you already have open, such as a site you're signed in to, and hands them back when it's done
+- Plugins: the browser `blocks` op lists every browser block in the window, with whether it is on screen and whether scripts drive it, and `release` hands a driven block back
 
 ### Changed
 
@@ -32,6 +35,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp: with parked panes, Esc-Esc rewind no longer shifts the panes up and leaves an empty strip along the bottom of the window
 - omp: resuming a long session no longer shows only the header with a blank transcript, and the transcript no longer goes blank when a window reattaches to it
 - Syntax highlighting no longer colors code inside string interpolations as part of the string, such as `{name}` in a Python f-string, `$(…)` in Julia and `#{…}` in Elixir
+- Pages omp works in out of your sight (hidden with ⌃⌥⌘P, or your own browser block in another tab) no longer shrink to nothing or freeze, so omp no longer reads empty pages or misses clicks there
+- Browser blocks: entering the address the page already shows reloads it instead of leaving it loading forever, and omp opening a blank page no longer hangs
 
 ## 0.7.2
 

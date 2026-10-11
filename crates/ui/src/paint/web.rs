@@ -11,7 +11,7 @@ use super::{
 	plan,
 };
 use crate::{
-	Atom, Document, NodeId, WebHole, WebLayer,
+	Atom, Document, NodeId, WebHole, WebLayer, WebSlot,
 	css::{Keyword, Property},
 	gfx,
 };
@@ -111,17 +111,19 @@ fn fill(
 			.iter()
 			.any(|&(_, node, hole)| !hole && node == slot.node)
 		{
-			layers.push(hidden(slot.node));
+			layers.push(hidden(slot));
 		}
 	}
 	for &(at, node, is_hole) in &*marks {
 		if is_hole {
 			continue;
 		}
-		let slot = doc.web.iter().find(|s| s.node == node);
-		let page_zoom = slot.map_or(1.0, |s| s.page_zoom);
-		let placed = slot.is_some_and(|s| !s.hidden) && doc.is_attached(node);
-		let frozen = slot.is_some_and(|s| s.frozen);
+		let Some(slot) = doc.web.iter().find(|s| s.node == node) else {
+			continue;
+		};
+		let page_zoom = slot.page_zoom;
+		let placed = !slot.hidden && doc.is_attached(node);
+		let frozen = slot.frozen;
 		let style = &doc.node(node).style.computed;
 		let showing = placed && !convert::hidden(style);
 		let Some((rect, cut)) = shown(doc, plan, at)
@@ -131,7 +133,7 @@ fn fill(
 				visible(rect, cut).map(|seen| (rect, (seen != rect).then_some(seen)))
 			})
 		else {
-			layers.push(hidden(node));
+			layers.push(hidden(slot));
 			continue;
 		};
 		let interactive = !convert::no_pointer(style);
@@ -159,27 +161,34 @@ fn fill(
 			wheel: interactive || doc.node(node).attr(wheel).is_some(),
 			scrollbars: !style.is(Property::ScrollbarWidth, Keyword::None),
 			frozen,
+			offstage: false,
 			holes: start..holes.len(),
 		});
 	}
 }
 
-/// A slot that does not show this frame.
-const fn hidden(node: NodeId) -> WebLayer {
+/// Slot `slot`, which does not show this frame: hidden, or live out of
+/// sight at its [`WebSlot::offstage`] size (invisible, taking no input).
+const fn hidden(slot: &WebSlot) -> WebLayer {
+	let (size, offstage) = match slot.offstage {
+		Some(size) => (size, true),
+		None => ([0.0; 2], false),
+	};
 	WebLayer {
-		node,
+		node: slot.node,
 		rect: None,
-		size: [0.0; 2],
+		size,
 		transform: None,
 		zoom: 1.0,
-		page_zoom: 1.0,
+		page_zoom: slot.page_zoom,
 		radius: [0.0; 4],
 		clip: None,
-		alpha: 1.0,
-		interactive: true,
-		wheel: true,
+		alpha: if offstage { 0.0 } else { 1.0 },
+		interactive: !offstage,
+		wheel: !offstage,
 		scrollbars: true,
 		frozen: false,
+		offstage,
 		holes: 0..0,
 	}
 }

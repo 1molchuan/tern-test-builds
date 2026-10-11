@@ -69,17 +69,17 @@ impl BrowserHost for Tern {
 		}
 	}
 
-	/// The session's page goes there, and every window's web view with it.
+	/// The session's page goes there, and every window's web view with it
+	/// ([`load`]).
 	fn navigate(&mut self, id: u64, url: &str) {
-		navigating(id, url);
 		if id == super::quicklook::BLOCK {
+			navigating(id, url);
 			if let Some(mut view) = self.browser(id) {
 				view.navigate(url);
 			}
 			return;
 		}
-		self.session.navigate(id, url);
-		self.render();
+		load(self, id, url);
 	}
 
 	/// A browser block beside block `id` (beside its owner when it floats);
@@ -239,10 +239,12 @@ const fn git_covers(_app: &Tern) -> bool {
 /// syncs them.
 ///
 /// Every one (browser pages, files in the platform's reader, notebooks'
-/// interactive outputs) hides while an overlay covers the stage. Keyboard
-/// focus goes to the focused browser block's page unless its address field
-/// holds it, else back to the document. Browser pages zoom by the font
-/// size's `--tn-zoom` times the block's own page zoom.
+/// interactive outputs) hides while an overlay covers the stage, or another
+/// tab shows, except pages scripts drive, which stay live out of sight
+/// ([`super::automation::keep_live`]). Keyboard focus goes to the focused
+/// browser block's page unless its address field holds it, else back to
+/// the document. Browser pages zoom by the font size's `--tn-zoom` times
+/// the block's own page zoom.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("browser_sync").entered();
 	let covered = covered(app);
@@ -277,6 +279,7 @@ pub fn sync(app: &mut Tern) {
 			ui.web_focus(external.page(), want);
 		}
 	}
+	super::automation::keep_live(app);
 }
 
 /// A `browser` world command.

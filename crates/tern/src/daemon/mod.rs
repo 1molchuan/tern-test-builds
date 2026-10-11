@@ -211,7 +211,8 @@
 //! an op out: callers do. What the ops do is the window's
 //! (`crate::view::automation`): `open` floats a browser picture in picture
 //! over the block `owner` names (as `TERN_PANE` does) without taking focus,
-//! the rest drive its page.
+//! `blocks` lists every browser block of the window (the user's too), and
+//! the rest drive the page of the `block` they name, any browser block.
 //!
 //! A program that does not link Tern (omp's `browser` tool, which finds the
 //! socket in `TERN_PANE_SOCKET`) sends the same ops in JSON frames instead

@@ -364,7 +364,14 @@ fn a_headless_snapshot_fails_without_driving_and_keeps_the_sync_page_read() {
 	assert_eq!(value["title"], "Snapshot fixture");
 	let (blocks, ok) = run(&mut session, &d.socket, &json!({ "op": "blocks" }));
 	assert!(ok, "{blocks}");
-	assert_eq!(blocks["ok"]["blocks"], json!([]));
+	assert_eq!(
+		blocks["ok"]["blocks"],
+		json!([{
+			"block": block, "url": url, "title": "Snapshot fixture", "owner": null, "shown": true,
+			"driven": false,
+		}]),
+		"the user's own browser block is listed, undriven"
+	);
 
 	// The same executor settles the original VM's awaitable, not a callback-only
 	// API.
@@ -499,6 +506,14 @@ fn a_headless_window_opens_a_browser_over_the_owner_and_answers_its_ops() {
 		(Some(1024.0), Some(700.0))
 	);
 	assert_eq!(state["ok"]["shown"], true);
+	let (listed, _) = run(&mut session, &d.socket, &json!({ "op": "blocks" }));
+	assert_eq!(
+		listed["ok"]["blocks"],
+		json!([{
+			"block": block, "url": "https://example.com", "title": "", "owner": shell,
+			"shown": true, "driven": true,
+		}])
+	);
 	let (events, _) =
 		run(&mut session, &d.socket, &json!({ "op": "events", "block": block, "after": 0 }));
 	assert!(events["ok"]["events"].is_array(), "{events}");
@@ -538,6 +553,12 @@ fn a_headless_window_opens_a_browser_over_the_owner_and_answers_its_ops() {
 	assert_eq!(eval["error"]["kind"], "failed", "{eval}");
 	assert_eq!(eval["error"]["message"], "a headless session shows no pages");
 
+	// Release hands the block back to the user: it stays, undriven.
+	let (released, ok) = run(&mut session, &d.socket, &json!({ "op": "release", "block": block }));
+	assert!(ok, "{released}");
+	let app = session.app();
+	assert!(!app.automation.drives(block) && app.session.pane(block).is_some());
+
 	// Close takes the block away; a block the user closes is gone too.
 	let (closed, ok) = run(&mut session, &d.socket, &json!({ "op": "close", "block": block }));
 	assert!(ok, "{closed}");
@@ -555,14 +576,21 @@ fn a_headless_window_opens_a_browser_over_the_owner_and_answers_its_ops() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn a_goto_points_the_web_view_of_a_browser_whose_tab_is_not_shown() {
+fn a_driven_browser_follows_the_user_to_other_tabs_unless_they_hide_it() {
+	use stencil_tern::view::{automation, pip};
+
 	let d = daemon("hidden");
 	let (mut session, shell) = window(&d.socket);
 	let (answer, ok) = run(&mut session, &d.socket, &json!({ "op": "open", "owner": shell }));
 	assert!(ok, "{answer}");
 	let block = answer["ok"]["block"].as_u64().expect("the new block");
+	let shown = |session: &mut stencil_window::Session<stencil_tern::view::Tern>| {
+		let (state, _) = run(session, &d.socket, &json!({ "op": "state", "block": block }));
+		state["ok"]["shown"].clone()
+	};
 
-	// The user moves to another tab: the browser's owner leaves the stage.
+	// The user moves to another tab: the agent's page comes along as a
+	// passive card, the focus staying in the tab shown.
 	let app = session.app();
 	app.session.new_tab();
 	app.render();
@@ -570,11 +598,63 @@ fn a_goto_points_the_web_view_of_a_browser_whose_tab_is_not_shown() {
 	let goto = json!({ "op": "goto", "block": block, "url": "https://example.com/next" });
 	let (answer, ok) = run(&mut session, &d.socket, &goto);
 	assert!(ok, "{answer}");
-	let (state, _) = run(&mut session, &d.socket, &json!({ "op": "state", "block": block }));
-	assert_eq!(state["ok"]["shown"], false, "{state}");
+	assert_eq!(shown(&mut session), true, "it shows over the tab the user looks at");
 	let app = session.app();
+	let root = app.stage.pane_root(block).expect("the block's view");
+	assert!(app.ui.has_class(root, "pip-guest") && !app.ui.has_class(root, "off"));
 	let page = app.stage.web(block).expect("the block's view").page();
 	let slot = app.ui.web_slot(page).expect("its web view");
 	assert_eq!(slot.url, "https://example.com/next", "the web view loads the new address");
 	assert_ne!(app.session.focus_id(), Some(block), "the focus stays in the tab shown");
+
+	// ⌃⌥⌘P hides it with the tab's own: out of sight, it stays live.
+	pip::stash_all(app);
+	assert_eq!(shown(&mut session), false);
+	let app = session.app();
+	// What a window does before it syncs its web views (headless has none).
+	automation::keep_live(app);
+	let slot = app.ui.web_slot(page).expect("its web view");
+	assert_eq!(slot.offstage, Some([1280.0, 800.0]), "out of sight, it stays live at its size");
+	pip::stash_all(app);
+	assert_eq!(shown(&mut session), true, "brought back");
+
+	// Released, it is the user's again: only in its own tab, and it hides.
+	let (released, ok) = run(&mut session, &d.socket, &json!({ "op": "release", "block": block }));
+	assert!(ok, "{released}");
+	assert_eq!(shown(&mut session), false);
+	let app = session.app();
+	assert_eq!(app.ui.web_slot(page).and_then(|s| s.offstage), None, "released, it hides");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_goto_to_the_address_the_page_shows_reloads_it() {
+	use stencil_ui::WebNav;
+
+	let d = daemon("reload");
+	let (mut session, shell) = window(&d.socket);
+	let url = "https://example.com/";
+	let (answer, ok) =
+		run(&mut session, &d.socket, &json!({ "op": "open", "owner": shell, "url": url }));
+	assert!(ok, "{answer}");
+	let block = answer["ok"]["block"].as_u64().expect("the new block");
+	let page = session
+		.app()
+		.stage
+		.web(block)
+		.expect("the block's view")
+		.page();
+	session.app().ui.take_web_requests(page);
+
+	let (answer, ok) =
+		run(&mut session, &d.socket, &json!({ "op": "goto", "block": block, "url": url }));
+	assert!(ok, "{answer}");
+	let asked = session.app().ui.take_web_requests(page);
+	assert_eq!((asked.load, asked.navs), (false, vec![WebNav::Reload]), "a reload, not a no-op");
+
+	let next = json!({ "op": "goto", "block": block, "url": "https://example.com/next" });
+	let (answer, ok) = run(&mut session, &d.socket, &next);
+	assert!(ok, "{answer}");
+	let asked = session.app().ui.take_web_requests(page);
+	assert_eq!((asked.load, asked.navs), (true, vec![]), "another address loads");
 }

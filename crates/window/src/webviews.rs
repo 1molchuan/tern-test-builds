@@ -18,6 +18,11 @@
 //! a page shows as a still the driver refreshes every
 //! [`STAND_IN_REFRESH_MS`] while it lasts
 //! ([`WebSlot::stand_in`](stencil_ui::WebSlot)).
+//!
+//! A page the app keeps live while its element does not show
+//! ([`Document::set_web_offstage`]) lays out at its size at the window's
+//! origin, invisible and taking no input, behind the shown ones, where the
+//! host can show pages translucent; elsewhere it hides as any other.
 
 use stencil_platform::{Host, Rect, Size, WebViewHole, WebViewId, WebViewLook};
 use stencil_ui::{
@@ -261,7 +266,9 @@ impl WebViews {
 				// document draws there.
 				None if slot.url.is_empty() => {},
 				None => {
-					let rect = place(doc, node).unwrap_or_default();
+					let rect = place(doc, node)
+						.or_else(|| offstage(doc, node))
+						.unwrap_or_default();
 					let slot = &doc.web_slots()[at];
 					let id = host.create_webview(&slot.url, host_rect(rect), slot.profile.as_deref());
 					tracing::debug!(id = id.0, profile = slot.profile.is_some(), "created a web view");
@@ -331,6 +338,11 @@ impl WebViews {
 			let unshowable = (!caps.transforms && layer.transform.is_some())
 				|| (!caps.alpha && layer.alpha < 1.0 && !layer.frozen);
 			let stand_in = unshowable && layer.rect.is_some();
+			// Out of sight but live: invisible at the window's origin, which
+			// only a host showing pages translucent can do (else it hides).
+			let rect = layer.rect.or_else(|| {
+				(layer.offstage && caps.alpha).then_some([0.0, 0.0, layer.size[0], layer.size[1]])
+			});
 			if stand_in != live.stand_in.is_some() {
 				live.stand_in = stand_in.then_some(now);
 				doc.set_web_stand_in(live.node, stand_in);
@@ -341,9 +353,9 @@ impl WebViews {
 				doc.web_snapshot(live.node);
 				live.stand_in = Some(now + STAND_IN_REFRESH_MS);
 			}
-			live.show = layer.rect.is_some() && !stand_in;
+			live.show = rect.is_some() && !stand_in;
 			live.freeze = layer.frozen;
-			if let Some(rect) = layer.rect.filter(|_| live.show) {
+			if let Some(rect) = rect.filter(|_| live.show) {
 				if layer.frozen && live.shown {
 					// Where it was: the still moves instead.
 					live.next.clone_from(&live.look);
@@ -496,6 +508,14 @@ pub fn place(doc: &mut Document, node: NodeId) -> Option<[f32; 4]> {
 	let invisible = style.is(Property::Visibility, Keyword::Hidden)
 		|| style.is(Property::Visibility, Keyword::Collapse);
 	(!invisible && r.w > 0.0 && r.h > 0.0).then_some([r.x, r.y, r.w, r.h])
+}
+
+/// Where element `node`'s web view stays live out of sight while the
+/// element does not show ([`Document::set_web_offstage`]): its page size at
+/// the window's origin.
+fn offstage(doc: &Document, node: NodeId) -> Option<[f32; 4]> {
+	let [w, h] = doc.web_slot(node)?.offstage?;
+	Some([0.0, 0.0, w, h])
 }
 
 /// `[x, y, w, h]` in CSS px as the host's rectangle (view points).

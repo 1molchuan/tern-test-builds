@@ -12,6 +12,8 @@
 //! ([`Document::web_nav`]) and keyboard focus ([`Document::web_focus`]),
 //! zooming the page as the app asks ([`Document::set_web_page_zoom`]), and
 //! gone with the slot ([`Document::unembed_web`], or removing the element).
+//! A page the app keeps working with while its element does not show stays
+//! live out of sight instead of hiding ([`Document::set_web_offstage`]).
 //!
 //! What the page reports reaches the element as [`EventKind::WebView`]
 //! (with [`Event::web`]) through [`Ui::web_event`], bubbling like other
@@ -104,8 +106,14 @@ pub struct WebLayer {
 	/// element is detached, undisplayed, invisible, empty or clipped away).
 	pub rect:        Option<[f32; 4]>,
 	/// The element's own box size (`[w, h]`, before transforms): the size the
-	/// page lays out at.
+	/// page lays out at; while it does not show, the size it stays live at
+	/// when [`Self::offstage`].
 	pub size:        [f32; 2],
+	/// It does not show, yet the app keeps its page live out of sight at
+	/// `size` ([`Document::set_web_offstage`]): drivers that can show a page
+	/// translucent keep the native view laid out at `size`, invisible
+	/// (`alpha` 0) and taking no input, behind the shown ones; else it hides.
+	pub offstage:    bool,
 	/// The element's box-to-viewport matrix (column-major, mapping `(0, 0)
 	/// … size` onto the viewport) when it is more than a translation and a
 	/// uniform scale (rotated, tilted in perspective, scaled unevenly);
@@ -192,6 +200,10 @@ pub struct WebSlot {
 	pub profile:   Option<String>,
 	/// The page zoom asked for ([`Document::set_web_page_zoom`]; 1: none).
 	pub page_zoom: f32,
+	/// While the element does not show, the size (CSS px) its page stays
+	/// live at out of sight ([`Document::set_web_offstage`]); `None`: it
+	/// hides.
+	pub offstage:  Option<[f32; 2]>,
 	/// `url` changed since the driver last took the slot's requests.
 	load:          bool,
 	/// History and loading commands for the driver.
@@ -252,6 +264,22 @@ impl Document {
 		}
 	}
 
+	/// Keeps element `node`'s page live while the element does not show:
+	/// laid out at `size` (CSS px), painting and running its timers as a
+	/// shown page does, but invisible and taking no input
+	/// ([`WebLayer::offstage`]), for a page something still works with out of
+	/// the user's sight (a browser automation drives it). `None` (the
+	/// default): the page hides while the element does not show, as a
+	/// background tab does. Ignored without a web view.
+	pub fn set_web_offstage(&mut self, node: NodeId, size: Option<[f32; 2]>) {
+		if let Some(slot) = self.web_slot_mut(node)
+			&& slot.offstage != size
+		{
+			slot.offstage = size;
+			self.mark_paint(node);
+		}
+	}
+
 	/// Element `node`'s web view slot, made (without an address) when it has
 	/// none.
 	fn web_slot_or_new(&mut self, node: NodeId) -> &mut WebSlot {
@@ -269,6 +297,7 @@ impl Document {
 				focused: false,
 				profile: None,
 				page_zoom: 1.0,
+				offstage: None,
 				load: false,
 				navs: Vec::new(),
 				focus: None,
@@ -612,6 +641,22 @@ mod tests {
 		let (layers, _) = derive(&mut doc);
 		assert_eq!(layers[0].node, back, "hidden pages come first");
 		assert_eq!(layers[0].rect, None);
+	}
+
+	#[test]
+	fn an_offstage_page_stays_live_out_of_sight_only_while_its_element_does_not_show() {
+		let (mut doc, _, page) = scene("position:absolute;width:300px;height:200px");
+		doc.set_web_offstage(page, Some([1280.0, 800.0]));
+		let shown = derive(&mut doc).0.remove(0);
+		assert_eq!(shown.rect, Some([0.0, 0.0, 300.0, 200.0]), "shown, it is where it shows");
+		assert_eq!((shown.offstage, shown.interactive, shown.alpha), (false, true, 1.0));
+		doc.set_style(page, "display:none");
+		let off = derive(&mut doc).0.remove(0);
+		assert_eq!((off.rect, off.offstage, off.size), (None, true, [1280.0, 800.0]));
+		assert_eq!((off.alpha, off.interactive, off.wheel), (0.0, false, false), "invisible, inert");
+		doc.set_web_offstage(page, None);
+		let hidden = derive(&mut doc).0.remove(0);
+		assert!(!hidden.offstage && hidden.rect.is_none(), "without a size it hides");
 	}
 
 	#[test]

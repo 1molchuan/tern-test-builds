@@ -68,6 +68,13 @@
 	&.pip-focus {
 		cursor: default;
 	}
+	/* an agent's page from another tab: a click goes to the agent */
+	&.pip-guest {
+		cursor: pointer;
+		.tn-pip-grip {
+			display: none;
+		}
+	}
 	&.pip-lift {
 		will-change: transform;
 	}

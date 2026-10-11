@@ -1411,6 +1411,14 @@ vocabulary. Plugins use `:next(function(result, err, cx) ... end)`; Carly uses
 `await`. Answers are `{ok = answer}` or `{error = {kind, message}}`.
 Resetting the conversation drops outstanding Carly answers.
 
+`blocks` lists every browser block of the window, the user's included, as
+`{block, url, title, owner, shown, driven}`: `owner` is the block a picture
+in picture floats over (`nil` when docked), `shown` whether it is on screen,
+`driven` whether scripts drive it. Every op that takes `block` takes any of
+them. A driven page stays live at its page size while it is out of sight;
+`release` hands a block back to the user (the settings scripts gave its page
+reset, the block stays).
+
 `snapshot` takes `block`, optional `root` (ref or CSS selector), `depth`, `nodes`
 (400, max 3000), `mode = "outline" | "text"`, and `format = "tree" | "text"`.
 It returns URL/title, tree or text, omitted nodes and iframe metadata. Interactive

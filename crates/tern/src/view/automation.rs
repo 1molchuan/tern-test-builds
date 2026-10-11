@@ -13,7 +13,10 @@
 //! block over `owner` (a `PiP`'s owner when `owner` floats) without taking
 //! focus, in its own website data store (`profile`, default `agent`) at a
 //! page layout size of its own, and answers once the page takes calls;
-//! `close`, `blocks`, `state`, `goto`, `nav`, `viewport`, `dialogs` (the
+//! `blocks` lists every browser block of the window (the user's too: any
+//! of them takes the ops below), `close`, `release` (scripts stop driving
+//! the block, which stays), `state`, `goto` (the address the page shows
+//! reloads it), `nav`, `viewport`, `dialogs` (the
 //! policy this window applies to dialogs as they open), `dialog`, `files`
 //! (answers a held chooser, else presets the next; `null` then drops the
 //! preset), `events` and
@@ -36,7 +39,10 @@
 //! (first made, or made again) the executor turns dialog reports on and
 //! replays the settings ops scripts sent (`scripts`, `agent`,
 //! `appearance`, `media`, `downloads`, `allow`, `credentials`,
-//! `insecure`), in order, the last of each kind.
+//! `insecure`), in order, the last of each kind. While a driven block is not
+//! on screen (another tab shows, an overlay covers it) its page stays live
+//! out of sight at its page size ([`keep_live`]), so scripts see the page
+//! laid out and running as the user would; `release` ends all of this.
 //!
 //! Only macOS and Linux drive pages: elsewhere every op answers
 //! `unsupported`. A headless session shows no pages: `open` answers as soon
@@ -185,6 +191,8 @@ struct Driven {
 	ring:     Ring,
 	/// A native view shows the page (it reported [`WebReport::Opened`]).
 	opened:   bool,
+	/// The size (CSS px) its page last laid out at on screen, docked.
+	size:     Option<(f32, f32)>,
 }
 
 /// What a script's answer to a held dialog or file chooser consumed: held
@@ -493,6 +501,7 @@ fn on_block(app: &mut Tern, to: &To, block: u64, name: &str, op: &Json) -> Optio
 	let target = Target { to, block, node };
 	match name {
 		"close" => Some(Ok(close(app, block))),
+		"release" => Some(Ok(release(app, block, node))),
 		"state" => Some(Ok(state(app, block, node))),
 		"snapshot" => snapshot(app, &target, op).err().map(Err),
 		"act" => act(app, &target, op).err().map(Err),
@@ -844,6 +853,8 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 		return Err(Fail::new("failed", "the browser block did not mount"));
 	};
 	app.automation.blocks.push(Driven::new(block, false));
+	// Driven, it shows wherever the user looks (`super::pip`'s guests).
+	app.render();
 	let arm = app.automation.web.call(node, WebCall::Dialogs(true));
 	app.automation.waiting.insert(arm, Waiting::Arm { block });
 	app.automation
@@ -935,6 +946,9 @@ fn driven(app: &mut Tern, block: u64, node: NodeId) -> &mut Driven {
 	let own = app.automation.web.call(node, WebCall::Dialogs(true));
 	app.automation.waiting.insert(own, Waiting::Own { block });
 	app.automation.blocks.push(Driven::new(block, opened));
+	// Driven, a picture in picture shows wherever the user looks
+	// (`super::pip`'s guests).
+	app.render();
 	let at = app.automation.blocks.len() - 1;
 	&mut app.automation.blocks[at]
 }
@@ -951,7 +965,34 @@ impl Driven {
 			preset: None,
 			ring: Ring::new(),
 			opened,
+			size: None,
 		}
+	}
+}
+
+/// Keeps the pages scripts drive live while their block is not on screen
+/// (run before the window syncs its web views).
+///
+/// Each lays out out of sight ([`stencil_ui::Document::set_web_offstage`])
+/// at a picture in picture's page size, else the size the block last showed
+/// at, else [`DEFAULT_SIZE`]. Undriven pages hide as background tabs do.
+pub fn keep_live(app: &mut Tern) {
+	let Tern { automation, stage, session, ui, .. } = app;
+	for driven in &mut automation.blocks {
+		let Some(node) = stage.web(driven.block).map(BrowserView::page) else {
+			continue;
+		};
+		let natural = session.pip(driven.block).and_then(|p| p.natural);
+		if natural.is_none() {
+			let rect = ui.rect(node);
+			if rect.w > 0.0 && rect.h > 0.0 {
+				driven.size = Some((rect.w, rect.h));
+			}
+		}
+		#[expect(clippy::cast_possible_truncation, reason = "page sizes are small")]
+		let fallback = (DEFAULT_SIZE.0 as f32, DEFAULT_SIZE.1 as f32);
+		let (w, h) = natural.or(driven.size).unwrap_or(fallback);
+		ui.set_web_offstage(node, Some([w, h]));
 	}
 }
 
@@ -999,23 +1040,36 @@ pub fn forget_gone(app: &mut Tern) {
 	}
 }
 
-/// `blocks`: the browser blocks this window drives.
+/// `blocks`: every browser block of this window, docked or floating, the
+/// user's and scripts': its address and title, the block it floats over
+/// (`null` docked), whether it is on screen and whether scripts drive it.
 fn blocks(app: &Tern) -> Json {
+	let visible = app.session.tab().map_or_default(|t| t.visible());
 	let blocks: Vec<Json> = app
-		.automation
-		.blocks
-		.iter()
-		.filter_map(|d| {
-			let page = app.session.pane(d.block)?.page()?;
+		.stage
+		.webs()
+		.filter(|&(block, _)| hosts::host_of(block) == LOCAL)
+		.filter_map(|(block, view)| {
+			let page = app.session.pane(block)?.page()?;
 			Some(json!({
-				"block": d.block,
+				"block": block,
 				"url": shown_url(page),
 				"title": page.title,
-				"owner": app.session.pip(d.block).map(|p| p.owner),
+				"owner": app.session.pip(block).map(|p| p.owner),
+				"shown": shown(app, &visible, block, view.page()),
+				"driven": app.automation.drives(block),
 			}))
 		})
 		.collect();
 	json!({ "blocks": blocks })
+}
+
+/// Whether block `block`'s page (element `node`) is on screen: among the
+/// `visible` blocks of the tab shown or a picture in picture shown there (an
+/// agent's from another tab too), and no overlay hides it.
+fn shown(app: &Tern, visible: &[u64], block: u64, node: NodeId) -> bool {
+	(visible.contains(&block) || app.pip.on_screen(block))
+		&& app.ui.web_slot(node).is_some_and(|s| !s.hidden)
 }
 
 /// The address `page` shows (`about:blank` while blank).
@@ -1035,6 +1089,55 @@ fn close(app: &mut Tern, block: u64) -> Json {
 	json!({})
 }
 
+/// `release`: scripts stop driving block `block` (page element `node`),
+/// which stays: a dialog or file chooser held for them is dismissed, the
+/// page settings they gave go back to the defaults, its dialogs and new
+/// windows are the user's again and its events go. Nothing for a block
+/// scripts do not drive.
+fn release(app: &mut Tern, block: u64, node: NodeId) -> Json {
+	let Some(at) = app.automation.blocks.iter().position(|d| d.block == block) else {
+		return json!({});
+	};
+	let driven = app.automation.blocks.swap_remove(at);
+	let mut calls = Vec::new();
+	if driven.dialog {
+		calls.push(WebCall::Dialog { accept: false, text: None });
+	}
+	if driven.chooser {
+		calls.push(WebCall::Files(None));
+	}
+	calls.extend(
+		driven
+			.settings
+			.iter()
+			.filter_map(|(name, _)| default_setting(name)),
+	);
+	calls.push(WebCall::Dialogs(false));
+	for call in calls {
+		let id = app.automation.web.call(node, call);
+		app.automation.waiting.insert(id, Waiting::Own { block });
+	}
+	app.ui.set_web_offstage(node, None);
+	// Undriven, it shows only in its own tab again.
+	app.render();
+	json!({})
+}
+
+/// The call putting settings op `name` ([`SETTINGS`]) back to its default.
+fn default_setting(name: &str) -> Option<WebCall> {
+	Some(match name {
+		"scripts" => WebCall::Scripts(Vec::new()),
+		"agent" => WebCall::Agent(None),
+		"appearance" => WebCall::Appearance(None),
+		"media" => WebCall::Media(None),
+		"downloads" => WebCall::Downloads(None),
+		"allow" => WebCall::Allow(None),
+		"credentials" => WebCall::Credentials(None),
+		"insecure" => WebCall::Insecure(false),
+		_ => return None,
+	})
+}
+
 /// `state`: what block `block`'s page (element `node`) shows.
 fn state(app: &mut Tern, block: u64, node: NodeId) -> Json {
 	let (w, h) = app
@@ -1046,13 +1149,9 @@ fn state(app: &mut Tern, block: u64, node: NodeId) -> Json {
 			(rect.w, rect.h)
 		});
 	let (width, height) = (f64::from(w), f64::from(h));
-	let slot = app.ui.web_slot(node);
-	let shown = app
-		.session
-		.tab()
-		.is_some_and(|t| t.visible().contains(&block))
-		&& slot.is_some_and(|s| !s.hidden);
-	let focused = slot.is_some_and(|s| s.focused);
+	let visible = app.session.tab().map_or_default(|t| t.visible());
+	let shown = shown(app, &visible, block, node);
+	let focused = app.ui.web_slot(node).is_some_and(|s| s.focused);
 	let Some(page) = app.session.pane(block).and_then(Pane::page) else {
 		return json!({});
 	};
@@ -1071,16 +1170,15 @@ fn state(app: &mut Tern, block: u64, node: NodeId) -> Json {
 	})
 }
 
-/// `goto`: block `block`'s page loads `url`.
+/// `goto`: block `block`'s page loads `url` ([`super::browser::load`]: it
+/// reloads when it shows `url` already).
 fn goto(app: &mut Tern, block: u64, op: &Json) -> Answer {
 	let url = op
 		.get("url")
 		.and_then(Json::as_str)
 		.filter(|u| !u.is_empty())
 		.ok_or_else(|| Fail::invalid("goto: `url` is the address to load"))?;
-	super::browser::navigating(block, url);
-	app.session.navigate(block, url);
-	app.render();
+	super::browser::load(app, block, url);
 	Ok(json!({}))
 }
 

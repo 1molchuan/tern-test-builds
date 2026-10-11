@@ -153,8 +153,12 @@ already showing the database the same way takes the request instead.",
 prints its answer: {\"ok\": …}, or {\"error\": {\"kind\", \"message\"}} and exit
 1; 124 when --timeout runs out. '{\"op\":\"open\",\"owner\":BLOCK,\"url\":URL}'
 opens a browser picture in picture over BLOCK and answers its block;
-state, goto, nav, events, close, eval, capture, input … take that
-block. snapshot reads its DOM without enabling Tern's dialog policy:
+{\"op\":\"blocks\"} lists every browser block of the window, the user's
+too ({block,url,title,owner,shown,driven}). state, goto, nav, events,
+close, eval, capture, input … take any of them; release hands one back
+(its settings reset, the block stays). A driven page out of sight stays
+live at its page size. snapshot reads its DOM without enabling Tern's
+dialog policy:
 {op:\"snapshot\",block,root?:REF_OR_CSS,depth?,nodes?:400,mode?:\"outline\",
 format?:\"tree\"}; mode also accepts \"text\", format also accepts \"text\".
 It returns URL/title, tree or text, omitted-node count and iframe addresses;

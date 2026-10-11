@@ -18,6 +18,11 @@
 //! `calc(<owner edge>% + <px>)`, so window resizes, the settings sheet and
 //! divider drags move `PiPs` through CSS alone.
 //!
+//! **Guests.** An agent's page (a browser `PiP` scripts drive) floating in
+//! a tab not shown also shows in the tab shown, stacked behind its own
+//! `PiPs` in its corner of the stage: a passive card that never takes focus,
+//! input or the page's wheel, whose click goes to the agent ([`guests`]).
+//!
 //! **Motion.** A drag moves the card 1:1 on `transform` alone (one style
 //! write per pointer event, no layout, no render); releasing projects the
 //! velocity (`UIScrollView`'s deceleration) to the nearest corner, a side
@@ -44,7 +49,7 @@
 //! per axis stepped each frame, and eases back when the pointer leaves or
 //! presses. Any motion that carries the card drops its lean first.
 
-use std::{fmt::Write as _, num::NonZero, str::FromStr};
+use std::{borrow::Cow, fmt::Write as _, num::NonZero, str::FromStr};
 
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -207,8 +212,11 @@ struct Framing {
 struct Placed {
 	/// The `PiP`'s pane.
 	pane:   u64,
-	/// Its owner.
+	/// Its owner (for a guest, the leaf it shows over in this tab).
 	owner:  u64,
+	/// A guest's own owner: the block it floats over in a tab not shown
+	/// ([`guests`]); `None` for the tab's own `PiPs`.
+	guest:  Option<u64>,
 	/// Its corner.
 	corner: Corner,
 	/// How it is used.
@@ -375,72 +383,74 @@ struct Landing {
 #[derive(Default)]
 pub struct Pips {
 	/// `.tn-pip-guides`.
-	guides:     NodeId,
+	guides:        NodeId,
 	/// The accent bracket over the corner a throw would pick.
-	hot:        NodeId,
+	hot:           NodeId,
 	/// The corner `hot` marks (its `data-c`).
-	hot_corner: Option<Corner>,
+	hot_corner:    Option<Corner>,
 	/// `.tn-pip-tabs`, the stash tabs' host.
-	tabs:       NodeId,
+	tabs:          NodeId,
 	/// Pooled stash tabs and the `PiP` each shows.
-	tab_pool:   Vec<(NodeId, Option<u64>)>,
+	tab_pool:      Vec<(NodeId, Option<u64>)>,
 	/// Pooled deck chips.
-	chip_pool:  Vec<NodeId>,
+	chip_pool:     Vec<NodeId>,
 	/// The placement being applied this sync.
-	next:       Vec<Placed>,
+	next:          Vec<Placed>,
 	/// Stash tabs being applied this sync.
-	next_tabs:  Vec<Stashed>,
+	next_tabs:     Vec<Stashed>,
 	/// The placement applied last.
-	laid:       Vec<Placed>,
+	laid:          Vec<Placed>,
 	/// The stash tabs shown last.
-	tabs_laid:  Vec<Stashed>,
+	tabs_laid:     Vec<Stashed>,
 	/// The stage size being laid out against.
-	stage:      [f32; 2],
+	stage:         [f32; 2],
 	/// The stage size the last applied layout was written against.
-	stage_seen: [f32; 2],
+	stage_seen:    [f32; 2],
 	/// What each `PiP`'s style says (the key it was written from) and the
 	/// resting transform it shows (`None`: unknown, the next one is written).
-	styles:     Vec<(u64, InlineStyle, Option<Vec<TransformFn>>)>,
+	styles:        Vec<(u64, InlineStyle, Option<Vec<TransformFn>>)>,
 	/// Cards in flight.
-	flights:    Vec<Flight>,
+	flights:       Vec<Flight>,
 	/// A card being dragged.
-	drag:       Option<Drag>,
+	drag:          Option<Drag>,
 	/// A fling's landing, for the next sync.
-	landing:    Option<Landing>,
+	landing:       Option<Landing>,
 	/// A `PiP` coming back from its stash tab.
-	unstash:    Option<u64>,
+	unstash:       Option<u64>,
 	/// Size changes on show.
-	morphs:     Vec<Morph>,
+	morphs:        Vec<Morph>,
 	/// Cards leaving.
-	exits:      Vec<Exit>,
+	exits:         Vec<Exit>,
 	/// The focused `PiP` fills its frame.
-	expanded:   Option<u64>,
+	expanded:      Option<u64>,
 	/// The fanned deck: owner, corner, and the pointer left it at (ms).
-	fan:        Option<(u64, Corner, Option<f64>)>,
+	fan:           Option<(u64, Corner, Option<f64>)>,
 	/// `PiPs` out of room this window (shown as tabs, never saved).
-	crowded:    Vec<u64>,
+	crowded:       Vec<u64>,
 	/// The `PiP` under the pointer.
-	hover:      Option<u64>,
+	hover:         Option<u64>,
 	/// The pane wearing the owner ring (`.pip-owner`).
-	ring:       Option<u64>,
+	ring:          Option<u64>,
 	/// ⌥ held over this glance `PiP`: see-through.
-	see:        Option<u64>,
+	see:           Option<u64>,
 	/// Typing under this glance `PiP`: it fades aside, until (ms).
-	dodge:      Option<(u64, f64)>,
+	dodge:         Option<(u64, f64)>,
 	/// A grip or pinch resize.
-	sizing:     Option<Sizing>,
+	sizing:        Option<Sizing>,
 	/// Tree panes that just popped out: their old rect (fractions).
-	popped:     Vec<(u64, Rect)>,
+	popped:        Vec<(u64, Rect)>,
 	/// The layout's float strip is hidden while typing.
-	typing:     bool,
+	typing:        bool,
 	/// Landings committed (one session change and publish per gesture).
-	commits:    u64,
+	commits:       u64,
 	/// Nothing laid out yet (boot): `PiPs` show without arriving.
-	booted:     bool,
+	booted:        bool,
 	/// Wheel travel not yet a whole line (glance terminal scrolling).
-	wheel:      f32,
+	wheel:         f32,
 	/// Cards leaning toward the pointer, or easing back.
-	leans:      Vec<Lean>,
+	leans:         Vec<Lean>,
+	/// ⌃⌥⌘P hid the guests ([`guests`]) with the tab's own `PiPs`.
+	guests_hidden: bool,
 }
 
 impl Pips {
@@ -467,6 +477,24 @@ impl Pips {
 	pub fn floats(&self, id: u64) -> bool {
 		self.next.iter().chain(&self.laid).any(|p| p.pane == id)
 			|| self.exits.iter().any(|e| e.pane == id)
+	}
+
+	/// Whether `PiP` `id` was on screen at the last layout: placed and not
+	/// behind a deck (over its owner, or as a guest of the tab shown).
+	pub fn on_screen(&self, id: u64) -> bool {
+		self
+			.laid
+			.iter()
+			.any(|p| p.pane == id && p.deck != Deck::Hidden)
+	}
+
+	/// Whether `PiP` `id` shows as a guest of the tab shown ([`guests`]).
+	fn guest(&self, id: u64) -> Option<u64> {
+		self
+			.laid
+			.iter()
+			.find(|p| p.pane == id)
+			.and_then(|p| p.guest)
 	}
 }
 
@@ -836,15 +864,32 @@ pub fn plan(app: &mut Tern) {
 
 /// [`plan`]'s layout on a stage of `size` px.
 fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
-	let Some(tab) = app.session.tab().filter(|t| !t.pips.is_empty()) else {
+	let Some(tab) = app.session.tab() else {
 		return (Vec::new(), Vec::new());
 	};
 	// Not laid out yet (the first frame): nothing to place against.
 	if size[0] <= 0.0 || size[1] <= 0.0 {
 		return (Vec::new(), Vec::new());
 	}
-	let l = looks(app);
 	let rects = laid_rects(tab);
+	let guests = guests(app, tab, &rects);
+	if tab.pips.is_empty() && guests.is_empty() {
+		return (Vec::new(), Vec::new());
+	}
+	// The tab's own `PiPs`, then the guests bound to the leaves they show over.
+	let pips: Cow<'_, [crate::layout::Pip]> = if guests.is_empty() {
+		Cow::Borrowed(&tab.pips)
+	} else {
+		Cow::Owned(
+			tab.pips
+				.iter()
+				.cloned()
+				.chain(guests.iter().map(|(pip, _)| pip.clone()))
+				.collect(),
+		)
+	};
+	let guest_of = |pane: u64| guests.iter().find(|(p, _)| p.pane == pane).map(|&(_, o)| o);
+	let l = looks(app);
 	let head = heads(app, rects.len() > 1);
 	let focus = tab.focus;
 	let dragged = app.pip.drag.as_ref().filter(|d| d.lifted).map(|d| d.pane);
@@ -869,7 +914,7 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 			clamp_size(want, &f, mode, aspect(app, pip.pane, mode))
 		};
 		let recency = |c: Corner| {
-			tab.pips
+			pips
 				.iter()
 				.filter(|p| p.owner == owner && p.corner == c && p.stashed.is_none())
 				.map(|p| p.raised)
@@ -882,10 +927,13 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 			let bottom = Corner::of(side_right, true);
 			// Each column: its cards (newest first) with their sizes.
 			let column = |c: Corner| -> Vec<(u64, Mode, (f32, f32))> {
-				crate::layout::stack(&tab.pips, owner, c)
+				crate::layout::stack(&pips, owner, c)
 					.into_iter()
 					.map(|pane| {
-						let pip = tab.pip(pane).expect("stacked PiPs exist");
+						let pip = pips
+							.iter()
+							.find(|p| p.pane == pane)
+							.expect("stacked PiPs exist");
 						let mode = mode_of(app, pane);
 						(pane, mode, size_of(app, pip, mode))
 					})
@@ -977,6 +1025,7 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 					placed.push(Placed {
 						pane,
 						owner,
+						guest: guest_of(pane),
 						corner: *corner,
 						mode,
 						frame: f,
@@ -1048,8 +1097,52 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 			});
 		}
 	}
+	// A guest out of room just doesn't show here: its stash tab would be its
+	// own tab's.
+	crowded.retain(|&pane| guest_of(pane).is_none());
 	app.pip.crowded = crowded;
 	(placed, tabs)
+}
+
+/// The guests of `tab` (laid out as `rects`): browser `PiPs` scripts drive
+/// (an agent's page) floating in another tab or session, shown here too so
+/// the user sees what the agent does wherever they look. Each is bound to
+/// the leaf at its corner of the stage and stacked behind the tab's own
+/// `PiPs`; it stays a passive card ([`press`] takes the user to its owner).
+/// Returned with the block each floats over in its own tab; none while
+/// ⌃⌥⌘P hides them.
+fn guests(
+	app: &Tern,
+	tab: &crate::session::Tab,
+	rects: &[(u64, Rect)],
+) -> Vec<(crate::layout::Pip, u64)> {
+	if app.pip.guests_hidden {
+		return Vec::new();
+	}
+	app.session
+		.tabs
+		.iter()
+		.filter(|t| t.id != tab.id)
+		.flat_map(|t| &t.pips)
+		.filter(|p| {
+			p.stashed.is_none() && app.stage.web(p.pane).is_some() && app.automation.drives(p.pane)
+		})
+		.filter_map(|p| {
+			let host = leaf_at(rects, p.corner)?;
+			Some((crate::layout::Pip { owner: host, raised: 0, ..p.clone() }, p.owner))
+		})
+		.collect()
+}
+
+/// The leaf of `rects` (stage fractions) at the stage's `corner`.
+fn leaf_at(rects: &[(u64, Rect)], corner: Corner) -> Option<u64> {
+	let x = if corner.right() { 0.999 } else { 0.001 };
+	let y = if corner.bottom() { 0.999 } else { 0.001 };
+	rects
+		.iter()
+		.find(|(_, r)| (r.x..=r.x + r.w).contains(&x) && (r.y..=r.y + r.h).contains(&y))
+		.or_else(|| rects.first())
+		.map(|&(id, _)| id)
 }
 
 // ------------------------------------------------------------ applying
@@ -1346,6 +1439,7 @@ fn classes(app: &mut Tern, root: NodeId, p: &Placed) {
 	ui.toggle_class(root, "pip-peek", matches!(p.deck, Deck::Peek(_)));
 	ui.toggle_class(root, "pip-hidden", p.deck == Deck::Hidden);
 	ui.toggle_class(root, "pip-stage", p.frame.stage);
+	ui.toggle_class(root, "pip-guest", p.guest.is_some());
 	let see = app.pip.see == Some(p.pane);
 	let dodge = app.pip.dodge.is_some_and(|(d, _)| d == p.pane);
 	ui.toggle_class(root, "pip-see", see);
@@ -1357,18 +1451,28 @@ fn classes(app: &mut Tern, root: NodeId, p: &Placed) {
 	// is not cut). Faded to see through (⌥ or typing), it leaves the page
 	// under it whole.
 	app.ui.set_attr(root, "data-web-hole", !see && !dodge);
-	// A glance page keeps the wheel (Q11) while clicks fall to the card.
+	// A glance page keeps the wheel (Q11) while clicks fall to the card; a
+	// guest's page is the agent's to scroll.
 	if let Some(page) = app
 		.stage
 		.web(p.pane)
 		.map(stencil_kit::browser::BrowserView::page)
 	{
 		app.ui
-			.set_attr(page, "data-web-wheel", p.mode == Mode::Glance);
+			.set_attr(page, "data-web-wheel", p.mode == Mode::Glance && p.guest.is_none());
 	}
 	let name = app.session.pane(p.pane).map_or_default(|x| x.label());
-	let owner = app.session.pane(p.owner).map_or_default(|x| x.label());
-	let label = format!("{name}, {}, over {owner}", p.corner.label());
+	let owner = app
+		.session
+		.pane(p.guest.unwrap_or(p.owner))
+		.map_or_default(|x| x.label());
+	let place = if p.guest.is_some() { "from" } else { "over" };
+	let away = if p.guest.is_some() {
+		" in another tab"
+	} else {
+		""
+	};
+	let label = format!("{name}, {}, {place} {owner}{away}", p.corner.label());
 	let ui = &mut app.ui;
 	ui.set_attr(root, "role", "group");
 	ui.set_attr(root, "aria-roledescription", "picture in picture");
@@ -2229,6 +2333,15 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event, head: bool) {
 	if !app.session.is_pip(id) {
 		return;
 	}
+	// A guest is an agent's page shown away from its tab: a click goes there.
+	if let Some(owner) = app.pip.guest(id) {
+		ev.stop();
+		if ev.button == PointerButton::Primary {
+			app.session.focus(owner);
+			app.render();
+		}
+		return;
+	}
 	let mode = mode_of(app, id);
 	if mode != Mode::Glance && !head {
 		return;
@@ -2693,7 +2806,7 @@ fn cancel(app: &mut Tern, id: u64) {
 /// A double-click: a glance card takes focus (interactive, grown); on a
 /// focused card's strip it expands or restores.
 fn dblclick(app: &mut Tern, id: u64, ev: &mut Event) {
-	if !app.session.is_pip(id) {
+	if !app.session.is_pip(id) || app.pip.guest(id).is_some() {
 		return;
 	}
 	ev.stop();
@@ -2863,7 +2976,7 @@ fn set_typing(app: &mut Tern, on: bool) {
 /// A pinch over `PiP` `id`: its size scales around its anchored corner (the
 /// font zoom never sees it).
 fn pinch(app: &mut Tern, id: u64, ev: &mut Event) {
-	if !app.session.is_pip(id) {
+	if !app.session.is_pip(id) || app.pip.guest(id).is_some() {
 		return;
 	}
 	ev.prevent();
@@ -2898,7 +3011,8 @@ fn pinch(app: &mut Tern, id: u64, ev: &mut Event) {
 
 /// A press on one of `PiP` `id`'s resize grips.
 fn grip_press(app: &mut Tern, id: u64, axes: (bool, bool), ev: &mut Event) {
-	if !app.session.is_pip(id) || ev.button != PointerButton::Primary {
+	if !app.session.is_pip(id) || app.pip.guest(id).is_some() || ev.button != PointerButton::Primary
+	{
 		return;
 	}
 	ev.stop();
@@ -3123,10 +3237,12 @@ pub fn focused(app: &Tern) -> bool {
 		.is_some_and(|id| app.session.is_pip(id))
 }
 
-/// ⌃⌥⌘P: hides every `PiP` of the tab against its side, or brings them back.
+/// ⌃⌥⌘P: hides every `PiP` of the tab against its side, and the agents'
+/// pages shown from other tabs ([`guests`]), or brings them all back.
 pub fn stash_all(app: &mut Tern) {
-	let hide = !app.session.pips_hidden();
+	let hide = !(app.session.pips_hidden() || app.pip.guests_hidden);
 	app.session.stash_all(hide);
+	app.pip.guests_hidden = hide;
 	app.render();
 }
 
@@ -3183,7 +3299,7 @@ pub fn tick(app: &mut Tern) -> bool {
 	tidy(app);
 	let leaning = step_leans(app);
 	let size = app.ui.box_size(app.stage.root());
-	let floating = app.session.tab().is_some_and(|t| !t.pips.is_empty());
+	let floating = !app.pip.laid.is_empty() || app.session.tab().is_some_and(|t| !t.pips.is_empty());
 	if floating && size != app.pip.stage && app.pip.drag.is_none() {
 		app.render();
 	}
