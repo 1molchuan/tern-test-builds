@@ -156,10 +156,12 @@ pub fn dev<A: App>(color: bool) -> String {
 	w.section("usage", &rows, Ink::Grammar);
 	w.out.push('\n');
 	w.paragraph(&format!(
-		"EP is a Unix-domain socket path or a TCP port on 127.0.0.1 (0: any free port); serve and \
-		 ctl default to {}. Shots go to target/shots/{name} unless --out says otherwise. ARGS go to \
-		 the app. The window, shot and serve take --open-url URL and --open-file PATH, delivered to \
-		 the app as system events once it runs: how registered links and files launch it.",
+		"EP is a Unix-domain socket path or a TCP port on 127.0.0.1 (0: any free port); serve \
+		 defaults to {}, and so does ctl unless the app routes it elsewhere (`{name} help` says \
+		 where). ctl sends css paths absolute, against the directory it runs in. Shots go to \
+		 target/shots/{name} unless --out says otherwise. ARGS go to the app. The window, shot and \
+		 serve take --open-url URL and --open-file PATH, delivered to the app as system events \
+		 once it runs: how registered links and files launch it.",
 		Endpoint::socket(name)
 	));
 	w.out.push('\n');
@@ -229,10 +231,11 @@ const CONTROL: &[(&str, &str)] = &[
 		 permission, share-finish, …)",
 	),
 	(
-		"css [reload|NAME [PATH]]",
+		"css [reload [DIR]|NAME [PATH]]",
 		"restyle without a rebuild: reload reads every sheet's file again (the workspace's CSS, \
-		 found from the cwd up) and swaps in those that changed; PATH's CSS replaces sheet NAME in \
-		 place (a new NAME goes last), NAME alone drops it, bare lists the sheets and their files",
+		 found from DIR up, by default the app's cwd) and swaps in those that changed; PATH's CSS \
+		 replaces sheet NAME in place (a new NAME goes last), NAME alone drops it, bare lists the \
+		 sheets and their files",
 	),
 	(
 		"perf [on|off|reset|mark|since]",

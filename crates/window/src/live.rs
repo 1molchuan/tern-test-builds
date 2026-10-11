@@ -7,7 +7,11 @@
 //! <name>` switches), world commands and `state` to the main window. A
 //! window runs its requests in [`DocWindow::pump`]; commands that take time
 //! (`wait`, typing delays, settles) reply when it has passed, without
-//! blocking the UI thread, and later requests queue behind them.
+//! blocking the UI thread, and later requests queue behind them. The hub
+//! runs without an endpoint too: a document hands its window lines of its
+//! own ([`Doc::control`](crate::Doc::control): Tern's `tern ctl` in one of
+//! its panes), which run on that window, whatever `target` names, before
+//! the endpoint's next.
 //!
 //! Input commands synthesize the platform events AppKit would deliver and
 //! feed them through the window's `App::event`, the path real `NSEvent`s take,
@@ -114,19 +118,21 @@ struct Hub {
 }
 
 thread_local! {
-	/// The control hub, when the app runs with `--control`.
+	/// The control hub of a process running windows ([`run`]).
 	static HUB: RefCell<Option<Hub>> = const { RefCell::new(None) };
 }
 
-/// Serves `listener` to the windows of this process (call before the
-/// platform runs), writing shots to `out`.
-pub fn install(listener: Listener, page: &'static str, out: PathBuf) {
+/// Starts the hub of this process's windows (call before the platform
+/// runs), serving `listener` when there is one; shots go to `out`.
+pub fn install(listener: Option<Listener>, page: &'static str, out: PathBuf) {
 	let main: Arc<OnceLock<Proxy>> = Arc::new(OnceLock::new());
 	let wake = Arc::clone(&main);
-	let rx = listener.spawn(move || {
-		if let Some(proxy) = wake.get() {
-			proxy.wake();
-		}
+	let rx = listener.map_or_else(crossbeam_channel::never, |listener| {
+		listener.spawn(move || {
+			if let Some(proxy) = wake.get() {
+				proxy.wake();
+			}
+		})
 	});
 	let hub = Hub {
 		page,
@@ -328,6 +334,11 @@ pub struct Live<D> {
 	answer:                  Option<(u64, Result<WebAnswer, String>)>,
 	/// The latest reports of the window's driven pages, oldest first.
 	reports:                 VecDeque<(NodeId, Value)>,
+	/// Lines the document handed its window ([`Doc::control`]), not run
+	/// yet.
+	///
+	/// [`Doc::control`]: crate::Doc::control
+	own:                     VecDeque<Request>,
 	/// The window among those requests reach, until it closes (drops this).
 	pub(crate) registration: Option<Registration>,
 }
@@ -346,6 +357,7 @@ impl<D> Default for Live<D> {
 			calls:        DRIVER_CALLS,
 			answer:       None,
 			reports:      VecDeque::new(),
+			own:          VecDeque::new(),
 			registration: None,
 		}
 	}
@@ -439,8 +451,10 @@ type Done<D> = (Result<Option<Value>, String>, Option<Wait<D>>);
 
 impl<D: crate::Doc> DocWindow<D> {
 	/// Runs this window's queued control requests until one has to wait (it
-	/// then schedules a frame to check again) or none are left.
+	/// then schedules a frame to check again) or none are left: the
+	/// document's own first ([`crate::Doc::control`]), then the endpoint's.
 	pub(crate) fn pump(&mut self, host: &mut Host) {
+		self.live.own.extend(self.doc.control());
 		if let Some(at) = self.live.quit_at {
 			if host.now() >= at {
 				host.quit();
@@ -459,7 +473,7 @@ impl<D: crate::Doc> DocWindow<D> {
 					None => hold(None),
 				}
 			}
-			let Some(request) = next(self.name) else {
+			let Some(request) = self.live.own.pop_front().or_else(|| next(self.name)) else {
 				return;
 			};
 			let (result, wait) = self.run(host, &request.line);
@@ -1261,23 +1275,24 @@ pub fn open_gpu(choice: fn() -> GpuChoice) -> std::io::Result<GpuOpening> {
 		})
 }
 
-/// Starts the app's main window, with the control endpoint when given,
-/// delivering the launch's open requests `opens` once it attached; never
-/// returns. The window waits for `gpu` only when it attaches, except on
-/// Windows: a window with a material has no redirection surface, which only
-/// Direct3D 12's swapchains draw in ([`Gpu::direct_composition`]), so the
-/// device opens first and a window on the Vulkan or OpenGL fallback goes
-/// without its material.
+/// Starts the app's main window and the control hub, serving the control
+/// endpoint when given (shots to `out`), delivering the launch's open
+/// requests `opens` once it attached; never returns. The window waits for
+/// `gpu` only when it attaches, except on Windows: a window with a material
+/// has no redirection surface, which only Direct3D 12's swapchains draw in
+/// ([`Gpu::direct_composition`]), so the device opens first and a window on
+/// the Vulkan or OpenGL fallback goes without its material.
 pub fn run<A: App>(
 	app: A,
 	gpu: GpuOpening,
-	listener: Option<(Listener, PathBuf)>,
+	listener: Option<Listener>,
+	out: PathBuf,
 	opens: Vec<crate::SystemEvent>,
 ) -> ! {
-	if let Some((listener, out)) = listener {
+	if let Some(listener) = &listener {
 		listener.announce(A::NAME);
-		install(listener, A::NAME, out);
 	}
+	install(listener, A::NAME, out);
 	let options = A::window();
 	#[cfg(windows)]
 	let (gpu, options) = {

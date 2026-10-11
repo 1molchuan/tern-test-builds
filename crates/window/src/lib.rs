@@ -263,7 +263,7 @@ pub use system::{Call, HapticId, System, SystemEvent, associations, set_associat
 pub use webcall::{WebCalls, WebReport};
 pub use window::DocWindow;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-pub use window::open;
+pub use window::{open, open_app};
 
 /// The first document's name for the control protocol's `target` command.
 pub const MAIN: &str = "main";
@@ -326,6 +326,16 @@ pub trait Doc: HasUi + 'static {
 	/// A [`Wake`] arrived: applies background results and changes made by
 	/// other documents.
 	fn refresh(&mut self) {}
+
+	/// Control lines the document took for its own window (Tern's `tern ctl`
+	/// in one of its panes, relayed by its session daemon): the window runs
+	/// each as a `--control` client's line, on itself whatever `target`
+	/// names, and sends the reply line on the request's channel. Taken after
+	/// every [`Doc::refresh`] and frame (windows only).
+	#[cfg(not(target_arch = "wasm32"))]
+	fn control(&mut self) -> Vec<control::Request> {
+		Vec::new()
+	}
 
 	/// The system appearance is (now) dark or light; called at start and on
 	/// every change (the `appearance` scenario command headless).

@@ -15,7 +15,9 @@
 //!
 //! World words (`sqlite dialogs …` while it is open) are `Verb`'s.
 
-use std::{num::NonZero, sync::Arc};
+#[cfg(not(target_arch = "wasm32"))]
+use std::num::NonZero;
+use std::sync::Arc;
 
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -29,8 +31,10 @@ use stencil_sqlite::{
 	schema::{Create, Field, Index, IndexedColumn, Order, Schema, Table},
 };
 use stencil_ui::{Component, Event, Key, NodeId, Tag, Ui, ui};
+#[cfg(not(target_arch = "wasm32"))]
 use stencil_window::grammar::{Grammar, OnOff};
 
+#[cfg(not(target_arch = "wasm32"))]
 use super::Words;
 use crate::view::Tern;
 
@@ -205,6 +209,7 @@ fn shift(columns: &mut [IndexedColumn], row: usize, down: bool) -> Option<usize>
 }
 
 /// An index column's order as world words name it.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 enum Sort {
 	/// `ASC`.
@@ -218,6 +223,7 @@ enum Sort {
 	None,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Sort {
 	/// The order it names.
 	const fn order(self) -> Option<Order> {
@@ -893,6 +899,7 @@ pub(super) fn cancelled(app: &mut Tern, id: u64, d: &EditIndex) {
 // World commands and state.
 
 /// A `sqlite dialogs …` verb for the open dialog (module docs).
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
 	let verb: Verb = words.read()?;
 	let done = super::with::<EditIndex, _>(app, id, |ui, d| -> Result<(), String> {
@@ -959,6 +966,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 
 /// The dialog's world words: the words after `sqlite dialogs` while it is
 /// open. Index columns are numbered from 1.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 enum Verb {
 	/// Names the index (the rest of the line).

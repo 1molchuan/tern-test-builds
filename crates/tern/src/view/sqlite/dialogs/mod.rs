@@ -21,7 +21,9 @@ mod import_csv;
 mod import_sql;
 mod select_items;
 
-use std::{fmt, num::NonZero, path::PathBuf, str::FromStr, sync::Arc};
+#[cfg(not(target_arch = "wasm32"))]
+use std::num::NonZero;
+use std::{fmt, path::PathBuf, str::FromStr, sync::Arc};
 
 pub use export_data::DataKind;
 use stencil_icons::Icon;
@@ -1124,6 +1126,7 @@ pub struct Words(Vec<String>);
 
 impl Words {
 	/// The words read as grammar `T`'s command (a dialog's own words).
+	#[cfg(not(target_arch = "wasm32"))]
 	fn read<T: FromStr<Err = String>>(&self) -> Result<T, String> {
 		self.to_string().parse()
 	}
@@ -1286,6 +1289,7 @@ impl Script {
 }
 
 /// `n` (from 1) as an index into `rows` for world commands.
+#[cfg(not(target_arch = "wasm32"))]
 fn row(n: NonZero<usize>, rows: usize) -> Result<usize, String> {
 	(n.get() <= rows)
 		.then(|| n.get() - 1)

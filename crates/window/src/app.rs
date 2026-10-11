@@ -243,6 +243,18 @@ pub trait App: Doc + Sized {
 		args
 	}
 
+	/// Where `<app> ctl` sends commands without `--control`
+	/// (`#[app(ctl_channel = …)]`): `None` for the `serve` socket
+	/// ([`Endpoint::socket`]), else the connected channel or why it could
+	/// not connect. Tern's, in one of its panes, reaches the window showing
+	/// that pane.
+	///
+	/// [`Endpoint::socket`]: crate::control::Endpoint::socket
+	#[cfg(not(target_arch = "wasm32"))]
+	fn ctl_channel() -> Option<std::io::Result<Box<dyn crate::control::Channel>>> {
+		None
+	}
+
 	/// Documents headless sessions run next to this one.
 	fn companions(&mut self) -> Vec<Companion> {
 		Vec::new()

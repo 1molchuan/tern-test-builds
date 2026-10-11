@@ -1236,6 +1236,7 @@ pub fn set_text(app: &mut Tern, id: u64, key: u32, text: &str) {
 }
 
 /// Types `text` over the current tab's selection, as keys would.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn type_text(app: &mut Tern, id: u64, text: &str) {
 	let Some(key) = app
 		.stage
@@ -1252,6 +1253,7 @@ pub fn type_text(app: &mut Tern, id: u64, text: &str) {
 }
 
 /// Selects bytes `from..to` of the current tab (a caret when equal).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn select_range(app: &mut Tern, id: u64, from: usize, to: usize) {
 	let key = {
 		let Tern { ui, stage, .. } = app;

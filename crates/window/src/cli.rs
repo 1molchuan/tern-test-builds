@@ -17,8 +17,10 @@
 //! tooling to `help dev` ([`crate::help`]); a usage error names the page.
 //!
 //! `EP` is a Unix-domain socket path or a loopback TCP port (0: any free
-//! port, printed as `{"control":{"host":…,"port":…}}`); `serve` and `ctl`
-//! default to `/tmp/<app>.sock`. Shots go to `target/shots/<app>` by
+//! port, printed as `{"control":{"host":…,"port":…}}`); `serve` defaults
+//! to `/tmp/<app>.sock`, and so does `ctl` unless the app routes it
+//! elsewhere ([`App::ctl_channel`]: Tern's, in one of its panes, to the window
+//! showing it). Shots go to `target/shots/<app>` by
 //! default: `<out>/<scenario>/<shot>.png` plus `<shot>.layout.json`
 //! (`--flat`: straight into `<out>`; `--theme both` runs each scenario light,
 //! then dark with `-dark` shot names). Arguments the runtime does not take
@@ -43,7 +45,7 @@
 //! it reads from `--icns FILE`: only macOS builds embed the `.icns`.
 
 use std::{
-	path::{Path, PathBuf},
+	path::PathBuf,
 	process::ExitCode,
 	time::Duration,
 };
@@ -243,20 +245,16 @@ fn window<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		Usage(message)
 	})?;
 	crate::perf::launch_mark("boot");
-	let listener = match opts.control {
-		Some(ep) => match Listener::bind(&ep) {
-			Ok(listener) => {
-				let out = opts
-					.out
-					.unwrap_or_else(|| default_out(A::NAME))
-					.join("live");
-				Some((listener, out))
-			},
-			Err(err) => return Ok(fail_window::<A>(err)),
-		},
+	let listener = match opts.control.as_ref().map(Listener::bind) {
+		Some(Ok(listener)) => Some(listener),
+		Some(Err(err)) => return Ok(fail_window::<A>(err)),
 		None => None,
 	};
-	live::run(app, gpu, listener, opens)
+	let out = opts
+		.out
+		.unwrap_or_else(|| default_out(A::NAME))
+		.join("live");
+	live::run(app, gpu, listener, out, opens)
 }
 
 /// `args` with each open request as one `--open-url=URL` /
@@ -506,9 +504,10 @@ fn serve<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	Ok(ExitCode::SUCCESS)
 }
 
-/// `ctl`: commands to a running `serve` or window.
+/// `ctl`: commands to a running `serve` or window: `--control`'s, else
+/// where the app routes it ([`App::ctl_channel`]), else the default socket.
 fn ctl<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
-	let mut endpoint = Endpoint::socket(A::NAME);
+	let mut endpoint: Option<Endpoint> = None;
 	let mut file: Option<PathBuf> = None;
 	let mut words = Vec::new();
 	let mut it = args.into_iter();
@@ -519,7 +518,7 @@ fn ctl<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 					.next()
 					.ok_or_else(|| Usage("--control needs a value".to_owned()))?
 					.parse();
-				endpoint = ep;
+				endpoint = Some(ep);
 			},
 			"--file" if words.is_empty() => {
 				file = Some(PathBuf::from(
@@ -530,16 +529,38 @@ fn ctl<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 			_ => words.push(arg),
 		}
 	}
-	let sent = match (file, words.is_empty()) {
-		(Some(file), true) => control::ctl_file(&endpoint, Path::new(&file)),
-		(None, false) => control::ctl(&endpoint, &words.join(" ")),
+	let script = match (file, words.is_empty()) {
+		(Some(file), true) => match std::fs::read_to_string(&file) {
+			Ok(source) => Some(source),
+			Err(err) => return Ok(fail::<A>(format!("{}: {err}", file.display()))),
+		},
+		(None, false) => None,
 		(Some(_), false) => return Err(Usage("ctl: --file takes no command".to_owned())),
 		(None, true) => return Err(Usage("ctl: missing command".to_owned())),
+	};
+	let routed = if endpoint.is_none() { A::ctl_channel() } else { None };
+	let mut channel = match routed {
+		Some(Ok(channel)) => channel,
+		Some(Err(err)) => return Ok(fail::<A>(err)),
+		None => {
+			let endpoint = endpoint.unwrap_or_else(|| Endpoint::socket(A::NAME));
+			match control::connect(&endpoint) {
+				Ok(channel) => channel,
+				Err(err) => {
+					let hint = format!("is `{} serve` running?", A::NAME);
+					return Ok(fail::<A>(format!("{endpoint}: {err} ({hint})")));
+				},
+			}
+		},
+	};
+	let sent = match &script {
+		Some(source) => control::ctl_file(&mut *channel, source),
+		None => control::ctl(&mut *channel, &words.join(" ")),
 	};
 	Ok(match sent {
 		Ok(true) => ExitCode::SUCCESS,
 		Ok(false) => ExitCode::FAILURE,
-		Err(err) => fail::<A>(format!("{endpoint}: {err} (is `{} serve` running?)", A::NAME)),
+		Err(err) => fail::<A>(format!("{channel}: {err}")),
 	})
 }
 

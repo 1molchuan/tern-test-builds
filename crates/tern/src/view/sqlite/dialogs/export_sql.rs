@@ -39,14 +39,15 @@ use stencil_sqlite::{
 	schema::Schema,
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
-use stencil_window::{
-	DialogResult, FileFilter, SaveDialog,
-	grammar::{Grammar, OnOff},
-};
+use stencil_window::{DialogResult, FileFilter, SaveDialog};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_window::grammar::{Grammar, OnOff};
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::{Words, export_data::Check};
 use super::{
-	Open, Words,
-	export_data::{Check, Picker, Picks},
+	Open,
+	export_data::{Picker, Picks},
 };
 use crate::{settings::sqlite::DialogMemory, view::Tern};
 
@@ -583,6 +584,7 @@ fn landed(app: &mut Tern, id: u64, path: &Path, result: Result<u64, Option<Strin
 }
 
 /// The dialog's world words (see the module docs).
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
 	let change: Box<dyn FnOnce(&mut DumpChoices)> = match words.read::<Verb>()? {
 		Verb::Check(check) => {
@@ -612,6 +614,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 
 /// The dialog's world words: the words after `sqlite dialogs` while it is
 /// open.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 enum Verb {
 	/// The table list's words.

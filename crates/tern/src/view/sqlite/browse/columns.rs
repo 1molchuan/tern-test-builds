@@ -1244,6 +1244,7 @@ pub struct Col(pub String);
 
 impl Col {
 	/// The grid column it names in block `id`'s current tab.
+	#[cfg(not(target_arch = "wasm32"))]
 	fn resolve(&self, app: &Tern, id: u64) -> Result<usize, String> {
 		let tab = app
 			.stage

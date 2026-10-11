@@ -206,6 +206,7 @@ impl HexEditor {
 	}
 
 	/// Puts the caret at byte `offset` in the hex side and shows it.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn goto(&mut self, ui: &mut Ui<Tern>, offset: usize) {
 		self.side = Side::Hex;
 		self.move_to(offset, false);
@@ -215,6 +216,7 @@ impl HexEditor {
 
 	/// Types `text` at the caret as the keyboard would (hex digits in the
 	/// hex side).
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn type_text(&mut self, ui: &mut Ui<Tern>, text: &str) {
 		if !self.read_only && self.typed(text) {
 			self.reveal(ui);

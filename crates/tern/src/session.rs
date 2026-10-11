@@ -836,6 +836,14 @@ pub struct Session {
 	/// The owning view consumes relayed opens ([`Self::enable_open_routes`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	open_routes:           bool,
+	/// The owning view runs relayed control lines
+	/// ([`Self::enable_control_routes`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	control_routes:        bool,
+	/// Control lines this machine's daemon relayed, oldest first, for the
+	/// view to run ([`Self::take_control_calls`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	control_calls:         Vec<stencil_window::control::Request>,
 	/// The window has key focus.
 	pub window_focused:    bool,
 	/// The colors programs see ([`Session::set_colors`]).
@@ -1023,6 +1031,10 @@ impl Session {
 			relayed_opens: Vec::new(),
 			#[cfg(not(target_arch = "wasm32"))]
 			open_routes: false,
+			#[cfg(not(target_arch = "wasm32"))]
+			control_routes: false,
+			#[cfg(not(target_arch = "wasm32"))]
+			control_calls: Vec::new(),
 			window_focused: true,
 			colors: stencil_term::Theme::default(),
 			scrollback,
@@ -3681,6 +3693,8 @@ pub(crate) mod attach;
 pub mod board;
 pub mod canvas;
 pub mod carly;
+#[cfg(not(target_arch = "wasm32"))]
+mod control;
 pub mod file;
 pub mod git;
 pub mod hosts;

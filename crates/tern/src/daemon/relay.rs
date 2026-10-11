@@ -21,10 +21,18 @@
 //! `wait`. A window leaving ends its calls as `failed`; with no window to
 //! take it, the CLI hears `{"unrouted":true}` at once and opens itself.
 //!
+//! And the control relay: a CLI's [`Request::Control`] (`tern ctl` in a
+//! daemon pane) goes to the local window showing that pane as
+//! [`Reply::ControlCall`], and that window's one [`Request::ControlAnswer`]
+//! goes back verbatim as [`Reply::Control`]. With no such window, or when it
+//! leaves, the CLI hears a control-protocol error line.
+//!
 //! [`Request::Browser`]: super::wire::Request::Browser
 //! [`Request::BrowserAnswer`]: super::wire::Request::BrowserAnswer
 //! [`Request::Open`]: super::wire::Request::Open
 //! [`Request::OpenAnswer`]: super::wire::Request::OpenAnswer
+//! [`Request::Control`]: super::wire::Request::Control
+//! [`Request::ControlAnswer`]: super::wire::Request::ControlAnswer
 
 use std::collections::HashMap;
 
@@ -69,17 +77,31 @@ struct Opening {
 	wait:   bool,
 }
 
-/// The relay's state: ops and opens in flight and pinned blocks.
+/// A control line relayed to a window and not answered yet.
+#[derive(Debug)]
+struct Controlling {
+	/// The CLI's connection.
+	cli:    u64,
+	/// The CLI's id for the answer.
+	id:     u64,
+	/// The window it went to.
+	window: u64,
+}
+
+/// The relay's state: ops, opens and control lines in flight and pinned
+/// blocks.
 #[derive(Debug, Default)]
 pub(super) struct Relay {
 	/// Ops relayed and not answered, by call id.
-	calls: HashMap<u64, Relayed>,
+	calls:    HashMap<u64, Relayed>,
 	/// Opens relayed and not ended, by call id.
-	opens: HashMap<u64, Opening>,
-	/// The last call id given out (ops and opens share them).
-	last:  u64,
+	opens:    HashMap<u64, Opening>,
+	/// Control lines relayed and not answered, by call id.
+	controls: HashMap<u64, Controlling>,
+	/// The last call id given out (ops, opens and control lines share them).
+	last:     u64,
 	/// The window each automated block lives in, by block.
-	pins:  HashMap<u64, u64>,
+	pins:     HashMap<u64, u64>,
 }
 
 /// The answer a CLI's open gets when no window takes it.
@@ -214,13 +236,48 @@ impl Relay {
 		Some((cli, Reply::Open { id, reply }))
 	}
 
+	/// CLI `cli`'s control line `id` (`line`): the frame to send, a
+	/// [`Reply::ControlCall`] to `window`, or with no window at once a
+	/// [`Reply::Control`] error to the CLI.
+	pub(super) fn control(&mut self, cli: u64, id: u64, line: String, window: Option<u64>) -> Frame {
+		let _span = tracing::trace_span!("control_relay", id, bytes = line.len()).entered();
+		let Some(window) = window else {
+			let reply = control_failed("no Tern window on this machine shows this pane");
+			return (cli, Reply::Control { id, reply });
+		};
+		self.last += 1;
+		let call = self.last;
+		self.controls.insert(call, Controlling { cli, id, window });
+		(window, Reply::ControlCall { call, line })
+	}
+
+	/// Client `from`'s reply line `reply` to control call `call`: the frame
+	/// for the CLI that asked, once, and only from the window the call went
+	/// to (anything else is dropped). The line passes through verbatim.
+	pub(super) fn control_answer(&mut self, from: u64, call: u64, reply: String) -> Option<Frame> {
+		let _span = tracing::trace_span!("control_reply", id = call, bytes = reply.len()).entered();
+		if self.controls.get(&call)?.window != from {
+			return None;
+		}
+		let controlling = self.controls.remove(&call)?;
+		Some((controlling.cli, Reply::Control { id: controlling.id, reply }))
+	}
+
 	/// Client `client` left: the calls a window held fail as
-	/// `window_closed` and its opens as `failed` (frames for their scripts
-	/// and CLIs) and its pins go; a script's or CLI's calls are forgotten
-	/// (late answers are dropped).
+	/// `window_closed`, its opens as `failed` and its control lines with an
+	/// error line (frames for their scripts and CLIs) and its pins go; a
+	/// script's or CLI's calls are forgotten (late answers are dropped).
 	pub(super) fn left(&mut self, client: u64) -> Vec<Frame> {
 		self.pins.retain(|_, window| *window != client);
 		let mut frames = Vec::new();
+		self.controls.retain(|_, controlling| {
+			if controlling.window == client {
+				let reply = control_failed("the Tern window left");
+				frames.push((controlling.cli, Reply::Control { id: controlling.id, reply }));
+				return false;
+			}
+			controlling.cli != client
+		});
 		self.opens.retain(|_, opening| {
 			if opening.window == client {
 				let reply = open_failed("the window left");
@@ -245,6 +302,11 @@ impl Relay {
 /// An `open::Reply` `failed` with `error`, as JSON.
 fn open_failed(error: &str) -> String {
 	serde_json::json!({ "reply": "failed", "error": error }).to_string()
+}
+
+/// A control-protocol error line with `error`.
+fn control_failed(error: &str) -> String {
+	serde_json::json!({ "ok": false, "error": error }).to_string()
 }
 
 #[cfg(test)]
@@ -351,6 +413,61 @@ mod tests {
 		let late = call(relay.ask(script, 6, String::from(r#"{"op":"blocks"}"#), |_| Some(3)), 3);
 		assert!(relay.left(script).is_empty());
 		assert_eq!(relay.answer(3, late, String::from(r#"{"ok":{}}"#)), None, "its script is gone");
+	}
+
+	/// The call id of a [`Reply::ControlCall`] to `to`, else a panic.
+	fn control_call(frame: Frame, to: u64) -> u64 {
+		match frame {
+			(conn, Reply::ControlCall { call, .. }) if conn == to => call,
+			other => panic!("not a control call to {to}: {other:?}"),
+		}
+	}
+
+	/// The `error` of a failed [`Reply::Control`] to `to` answering `id`,
+	/// else a panic.
+	fn control_error(frame: Frame, to: u64, id: u64) -> String {
+		match frame {
+			(conn, Reply::Control { id: answered, reply }) if conn == to && answered == id => {
+				let reply: Json = serde_json::from_str(&reply).expect("replies are JSON");
+				assert_eq!(reply["ok"], false);
+				reply["error"].as_str().expect("an error").to_owned()
+			},
+			other => panic!("not a control answer {id} to {to}: {other:?}"),
+		}
+	}
+
+	#[test]
+	fn a_control_line_without_a_window_fails_at_once() {
+		let mut relay = Relay::default();
+		let error = control_error(relay.control(1, 4, String::from("tree"), None), 1, 4);
+		assert_eq!(error, "no Tern window on this machine shows this pane");
+	}
+
+	#[test]
+	fn control_answers_come_from_the_callee_only_once_and_verbatim() {
+		let mut relay = Relay::default();
+		let (cli, window, other) = (1, 2, 3);
+		let call = control_call(relay.control(cli, 5, String::from("tree"), Some(window)), window);
+		assert_eq!(relay.control_answer(other, call, String::from(r#"{"ok":true}"#)), None);
+		assert_eq!(
+			relay.control_answer(window, call, String::from("not json")),
+			Some((cli, Reply::Control { id: 5, reply: String::from("not json") }))
+		);
+		assert_eq!(relay.control_answer(window, call, String::from(r#"{"ok":true}"#)), None);
+	}
+
+	#[test]
+	fn a_window_leaving_fails_its_control_lines_and_a_cli_leaving_forgets_its_own() {
+		let mut relay = Relay::default();
+		let (cli, window, other) = (1, 2, 3);
+		control_call(relay.control(cli, 6, String::from("tree"), Some(window)), window);
+		let frames = relay.left(window);
+		assert_eq!(frames.len(), 1);
+		let frame = frames.into_iter().next().expect("one");
+		assert_eq!(control_error(frame, cli, 6), "the Tern window left");
+		let late = control_call(relay.control(cli, 7, String::from("tree"), Some(other)), other);
+		assert!(relay.left(cli).is_empty());
+		assert_eq!(relay.control_answer(other, late, String::from(r#"{"ok":true}"#)), None);
 	}
 
 	/// The call id of a [`Reply::OpenCall`] to `to`, else a panic.

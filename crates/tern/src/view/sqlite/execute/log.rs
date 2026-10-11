@@ -346,6 +346,7 @@ pub fn find(app: &mut Tern, id: u64) -> bool {
 
 /// Opens block `id`'s log find bar searching for `query` (world
 /// commands); false when the log isn't open.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn search(app: &mut Tern, id: u64, query: &str) -> bool {
 	if !log_open(app, id) {
 		return false;
@@ -362,6 +363,7 @@ pub fn search(app: &mut Tern, id: u64, query: &str) -> bool {
 }
 
 /// Shows `source`'s entries in block `id`'s log (world commands).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn set_source(app: &mut Tern, id: u64, source: Source) {
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.log.source = source;

@@ -194,15 +194,42 @@ pub fn open<D: Doc>(
 	options: &WindowOptions,
 	name: &'static str,
 ) -> stencil_platform::Window {
+	let (gpu, options) = shared_gpu(options);
+	let window = DocWindow::new(gpu, doc, &options).named(name);
+	host.open_window(options, window)
+}
+
+/// [`open`] for another window of the app itself (Tern's New Window): its
+/// world commands and `state` run on it, as on the main window, when its
+/// document hands it a control line ([`Doc::control`]).
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub fn open_app<A: crate::App>(
+	host: &mut Host,
+	app: A,
+	options: &WindowOptions,
+	name: &'static str,
+) -> stencil_platform::Window {
+	let (gpu, options) = shared_gpu(options);
+	let window = DocWindow::app(gpu, app, &options).named(name);
+	host.open_window(options, window)
+}
+
+/// The GPU device of the process's windows, for another one, and `options`
+/// as it draws them: on Windows a `material` applies only where that device
+/// presents through `DirectComposition`.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn shared_gpu(options: &WindowOptions) -> (Rc<Gpu>, WindowOptions) {
 	let gpu = GPU
 		.with_borrow(std::rc::Weak::upgrade)
 		.expect("a window exists");
 	#[cfg(windows)]
-	let options = &WindowOptions {
+	let options = WindowOptions {
 		material: options.material.filter(|_| gpu.direct_composition()),
 		..options.clone()
 	};
-	host.open_window(options.clone(), DocWindow::new(gpu, doc, options).named(name))
+	#[cfg(not(windows))]
+	let options = options.clone();
+	(gpu, options)
 }
 
 /// The document timeline over app time (ms): `freeze-anims` stops it, the

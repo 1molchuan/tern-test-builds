@@ -293,6 +293,7 @@ struct External {
 enum Job {
 	/// A cell read by `sqlite cell load`: the cell, its value and row to
 	/// come.
+	#[cfg(not(target_arch = "wasm32"))]
 	Load(Ticket, CellRef),
 	/// An evaluation for `cell`.
 	Eval(Ticket, CellRef),
@@ -1813,21 +1814,26 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return false;
 	};
-	let mut landed = Vec::new();
+	let mut landed: Vec<Result<Result<CellRef, String>, _>> = Vec::new();
 	let mut i = 0;
 	while i < view.cell.jobs.len() {
+		#[cfg(not(target_arch = "wasm32"))]
 		let (Job::Load(ticket, _) | Job::Eval(ticket, _)) = view.cell.jobs[i];
+		#[cfg(target_arch = "wasm32")]
+		let Job::Eval(ticket, _) = view.cell.jobs[i];
 		let Some(reply) = view.inbox.take_ticket(ticket) else {
 			i += 1;
 			continue;
 		};
 		landed.push(match (view.cell.jobs.remove(i), reply) {
+			#[cfg(not(target_arch = "wasm32"))]
 			(Job::Load(_, cell), Reply::Cell(read)) => Ok(read.map(|read| CellRef {
 				value: read.value,
 				row: usize::try_from(read.row).unwrap_or(usize::MAX),
 				..cell
 			})),
 			(Job::Eval(_, cell), Reply::Value(value)) => Err(Box::new((cell, value))),
+			#[cfg(not(target_arch = "wasm32"))]
 			(Job::Load(..), other) => Ok(Err(format!("unexpected reply: {other:?}"))),
 			(Job::Eval(_, cell), other) => {
 				Err(Box::new((cell, Err(format!("unexpected reply: {other:?}")))))
@@ -1881,6 +1887,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 
 /// Reads `column` of the row with rowid `rowid` in `table` into the sheet
 /// (`sqlite cell load`), as Browse Data's grid would hand it over.
+#[cfg(not(target_arch = "wasm32"))]
 fn load_cell(
 	app: &mut Tern,
 	id: u64,

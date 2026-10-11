@@ -152,6 +152,7 @@ impl Notebooks {
 	}
 
 	/// The wake for worker threads (a no-op before the window gave one).
+	#[cfg(not(target_arch = "wasm32"))]
 	fn wake(&self) -> stencil_window::Wake {
 		self.wake.clone().unwrap_or_else(|| Arc::new(|| {}))
 	}

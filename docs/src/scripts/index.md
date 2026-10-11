@@ -25,13 +25,13 @@ shot split-status
 | `tern shot [SCENARIO...] [--out DIR] [--size WxH[@S]] [--scale S] [--theme light\|dark\|both] [--flat]` | Runs scenarios offscreen and writes a PNG plus its layout JSON for every `shot` command, into `DIR/<scenario>/` (default `target/shots/tern`). `SCENARIO` is a `.txt` file, a directory of them or the name of a Tern golden. |
 | `tern serve [--control EP] [--out DIR]` | A headless window on a control endpoint, until `quit`. |
 | `tern --control EP [ARGS]` | An ordinary window that also listens on a control endpoint. |
-| `tern ctl [--control EP] COMMAND...` | Sends one command to `serve` or a window and prints its JSON reply. |
+| `tern ctl [--control EP] COMMAND...` | Sends one command to `serve` or a window and prints its JSON reply. In a Tern pane, without `--control`: to the window showing the pane. |
 | `tern ctl [--control EP] --file SCENARIO` | Sends a script's commands one by one, each after the last one's reply. |
 
 `EP` is a Unix-domain socket path or a TCP port on 127.0.0.1 (`0`: any free
-port); `serve` and `ctl` default to `/tmp/tern.sock` (on Windows, `tern.sock`
-in the temporary directory). `tern help dev` prints
-the same summary with every command family. Every reply is one JSON line:
+port); `serve` defaults to `/tmp/tern.sock` (on Windows, `tern.sock` in the
+temporary directory), and so does `ctl` outside a Tern pane. `tern help dev`
+prints the same summary with every command family. Every reply is one JSON line:
 `{"ok":true,…}` or `{"ok":false,"error":"…"}`.
 
 Headless runs (`shot`, `serve`) are deterministic: default settings that are

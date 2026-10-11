@@ -620,6 +620,9 @@ struct Client {
 	browsers:  bool,
 	/// A window that takes relayed opens ([`Request::Opens`]).
 	opens:     bool,
+	/// A local window that runs relayed control lines
+	/// ([`Request::Controls`]).
+	controls:  bool,
 	/// The window key it shows or scripts (empty: the first window).
 	window:    String,
 	/// The next id of the block its welcome gave it, for what the daemon
@@ -2147,6 +2150,7 @@ impl Daemon {
 					sqlites: HashMap::new(),
 					browsers: false,
 					opens: false,
+					controls: false,
 					window: String::new(),
 					next_id: 0,
 					json: false,
@@ -2258,7 +2262,9 @@ impl Daemon {
 				| Request::BrowserAnswer { json, .. }
 				| Request::BlockEvent { event: json, .. }
 				| Request::Open { request: json, .. }
-				| Request::OpenAnswer { reply: json, .. } => json.len(),
+				| Request::OpenAnswer { reply: json, .. }
+				| Request::Control { line: json, .. }
+				| Request::ControlAnswer { reply: json, .. } => json.len(),
 				Request::Paste { text, flavors, .. } => {
 					text.len() + flavors.iter().map(|(_, data)| data.len()).sum::<usize>()
 				},
@@ -2538,6 +2544,31 @@ impl Daemon {
 			Request::BrowserAnswer { call, json } => {
 				if let Some((to, reply)) = self.relay.answer(from, call, json) {
 					self.send(to, &reply);
+				}
+			},
+			// CLIs in panes drive windows' controls; nothing else does.
+			Request::Control { id, line } => {
+				if self
+					.clients
+					.get(&from)
+					.is_some_and(|c| c.kind == ClientKind::Cli)
+				{
+					let window = self.window_of(from);
+					let to = control_window(&self.clients, &window, self.focused);
+					let (to, reply) = self.relay.control(from, id, line, to);
+					self.send(to, &reply);
+				}
+			},
+			Request::ControlAnswer { call, reply } => {
+				if let Some((to, reply)) = self.relay.control_answer(from, call, reply) {
+					self.send(to, &reply);
+				}
+			},
+			Request::Controls => {
+				if let Some(client) = self.clients.get_mut(&from)
+					&& client.kind == ClientKind::Window
+				{
+					client.controls = true;
 				}
 			},
 			Request::TmuxWindow { pane, window } => self.tmux_select_window(pane, window),
@@ -3787,6 +3818,9 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Open { .. } => "open",
 		Request::OpenAnswer { .. } => "open_answer",
 		Request::Opens => "opens",
+		Request::Control { .. } => "control",
+		Request::ControlAnswer { .. } => "control_answer",
+		Request::Controls => "controls",
 		Request::Blobs { .. } => "blobs",
 		Request::TmuxWindow { .. } => "tmux_window",
 		Request::TmuxPane { .. } => "tmux_pane",
@@ -3833,18 +3867,42 @@ impl AsRef<[u8]> for Pixels {
 /// `clients`: `focused` when it takes relayed opens ([`Request::Opens`])
 /// and shows that key, else the one of them that said hello last.
 fn open_window(clients: &HashMap<u64, Client>, window: &str, focused: Option<u64>) -> Option<u64> {
-	let takes = |id: &u64| {
-		clients
-			.get(id)
-			.is_some_and(|c| c.ready && c.kind != ClientKind::Cli && c.opens && c.window == window)
-	};
-	focused.filter(takes).or_else(|| {
-		clients
-			.iter()
-			.filter(|&(id, _)| takes(id))
-			.max_by_key(|&(&id, c)| (c.since, id))
-			.map(|(&id, _)| id)
+	pick_window(clients, focused, |c| {
+		c.ready && c.kind != ClientKind::Cli && c.opens && c.window == window
 	})
+}
+
+/// The window a CLI of window key `window` has run its control lines among
+/// `clients`: `focused` when it is a local window ([`ClientKind::Window`],
+/// never a remote client) of that key that runs them
+/// ([`Request::Controls`]), else the one of them that said hello last.
+fn control_window(
+	clients: &HashMap<u64, Client>,
+	window: &str,
+	focused: Option<u64>,
+) -> Option<u64> {
+	pick_window(clients, focused, |c| {
+		c.ready && c.kind == ClientKind::Window && c.controls && c.window == window
+	})
+}
+
+/// The relay target among `clients` for which `qualifies`: `focused` when
+/// it does, else the qualifying one that said hello last. Shared by
+/// [`open_window`], [`control_window`] and [`browser_window`].
+fn pick_window(
+	clients: &HashMap<u64, Client>,
+	focused: Option<u64>,
+	qualifies: impl Fn(&Client) -> bool,
+) -> Option<u64> {
+	focused
+		.filter(|id| clients.get(id).is_some_and(&qualifies))
+		.or_else(|| {
+			clients
+				.iter()
+				.filter(|&(_, c)| qualifies(c))
+				.max_by_key(|&(&id, c)| (c.since, id))
+				.map(|(&id, _)| id)
+		})
 }
 
 /// The window a browser op of window key `window`'s script goes to among
@@ -3859,21 +3917,11 @@ fn browser_window(
 	focused: Option<u64>,
 	pinned: Option<u64>,
 ) -> Option<u64> {
-	let local = |id: &u64| {
-		clients.get(id).is_some_and(|c| {
-			c.ready && c.kind == ClientKind::Window && c.browsers && c.window == window
-		})
-	};
+	let local =
+		|c: &Client| c.ready && c.kind == ClientKind::Window && c.browsers && c.window == window;
 	pinned
-		.filter(local)
-		.or_else(|| focused.filter(local))
-		.or_else(|| {
-			clients
-				.iter()
-				.filter(|&(id, _)| local(id))
-				.max_by_key(|&(&id, c)| (c.since, id))
-				.map(|(&id, _)| id)
-		})
+		.filter(|id| clients.get(id).is_some_and(local))
+		.or_else(|| pick_window(clients, focused, local))
 }
 
 /// Pane `pane`'s processes for [`Request::Process`]: the program it

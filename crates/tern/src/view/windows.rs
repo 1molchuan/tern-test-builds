@@ -450,7 +450,8 @@ fn open(
 	let key = session.window_key().to_owned();
 	let mut app = Tern::new(session);
 	stencil_kit::set_glass(&mut app.ui);
-	let _ = stencil_window::open(host, app, &super::window::options(), TARGET);
+	// World commands and `state` from `tern ctl` in its panes run on it.
+	let _ = stencil_window::open_app(host, app, &super::window::options(), TARGET);
 	Ok(key)
 }
 

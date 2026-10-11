@@ -442,6 +442,24 @@ message Request {
   // This window takes relayed opens: only windows that said so get
   // `Reply.OpenCall`s.
   message Opens {}
+  // A control-protocol command line from a CLI client for the window
+  // showing its window key (level 34): relayed to a local window that said
+  // `Controls` as `Reply.ControlCall`, answered by `Reply.Control`.
+  message Control {
+    uint64 id = 1;
+    // The command line.
+    string line = 2;
+  }
+  // A window's reply line to `Reply.ControlCall`.
+  message ControlAnswer {
+    // The daemon's call id.
+    uint64 call = 1;
+    // The reply line (control-protocol JSON).
+    string reply = 2;
+  }
+  // This window runs relayed control lines: only windows that said so get
+  // `Reply.ControlCall`s.
+  message Controls {}
   // Write bytes into a file on the daemon's host (level 15): offset 0
   // starts `<path>.part` afresh, later chunks continue it at `offset`,
   // `done` moves it to `path`; files are the daemon user's alone (0600).
@@ -591,6 +609,10 @@ message Request {
     TmuxPane tmux_pane = 51;
     // Level 33.
     Sqlite sqlite = 52;
+    // Level 34.
+    Control control = 53;
+    ControlAnswer control_answer = 54;
+    Controls controls = 55;
   }
   reserved 23, 29;
 }
@@ -898,6 +920,19 @@ message Reply {
     // The answer (`open::Reply` JSON).
     string reply = 2;
   }
+  // A control line for this window to run and answer with
+  // `Request.ControlAnswer` carrying `call`.
+  message ControlCall {
+    uint64 call = 1;
+    // The command line.
+    string line = 2;
+  }
+  // The answer to `Request.Control`.
+  message Control {
+    uint64 id = 1;
+    // The reply line (control-protocol JSON).
+    string reply = 2;
+  }
   // The answer to `Request.Put`: the chunk is written; with `done` the
   // file is in place.
   message Put {
@@ -1091,6 +1126,9 @@ message Reply {
     Tmux tmux = 41;
     // Level 33.
     Sqlite sqlite = 42;
+    // Level 34.
+    ControlCall control_call = 43;
+    Control control = 44;
   }
   reserved 17, 21;
 }

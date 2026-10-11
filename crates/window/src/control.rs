@@ -18,6 +18,12 @@
 //! `webreports` ([`Control::WebReports`]) shows what driven pages reported.
 //! `trace` ([`Control::Trace`]) records a profile of the process
 //! ([`stencil_trace::profile`]) between `trace start` and `trace stop`.
+//!
+//! `ctl` ([`ctl`], [`ctl_file`]) sends lines over a [`Channel`]: an
+//! endpoint's connection ([`connect`]), or the route an app takes without
+//! `--control` ([`App::ctl_channel`](crate::App::ctl_channel)). It anchors the paths
+//! a `css` line names to its own working directory first, so a command
+//! means what it says where it was typed, wherever the app runs.
 
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -27,7 +33,7 @@ use std::{
 	collections::HashMap,
 	fmt, fs,
 	io::{self, BufRead, BufReader, Read, Write},
-	net::{Shutdown, TcpListener, TcpStream},
+	net::{TcpListener, TcpStream},
 	path::{Path, PathBuf},
 	str::FromStr,
 	thread,
@@ -94,14 +100,6 @@ impl Conn {
 			Self::Unix(s) => Self::Unix(s.try_clone()?),
 			Self::Tcp(s) => Self::Tcp(s.try_clone()?),
 		})
-	}
-
-	/// Closes the writing half.
-	fn shutdown_write(&self) -> io::Result<()> {
-		match self {
-			Self::Unix(s) => s.shutdown(Shutdown::Write),
-			Self::Tcp(s) => s.shutdown(Shutdown::Write),
-		}
 	}
 }
 
@@ -338,54 +336,109 @@ fn is_ok(reply: &str) -> bool {
 	serde_json::from_str::<Value>(reply).is_ok_and(|v| v["ok"] == Value::Bool(true))
 }
 
-/// Connects to `endpoint`.
-fn connect(endpoint: &Endpoint) -> io::Result<Conn> {
-	Ok(match endpoint {
-		Endpoint::Unix(path) => Conn::Unix(UnixStream::connect(path)?),
-		Endpoint::Tcp(port) => Conn::Tcp(TcpStream::connect(("127.0.0.1", *port))?),
-	})
+/// Where `ctl` sends command lines, one reply line back for each: an
+/// [`Endpoint`]'s connection ([`connect`]), or the route an app takes
+/// without `--control` ([`App::ctl_channel`](crate::App::ctl_channel)).
+/// Displays as what it reaches, for error messages.
+pub trait Channel: fmt::Display {
+	/// Sends `line`, one command, and waits for its reply line.
+	///
+	/// # Errors
+	/// The exchange failed.
+	fn send(&mut self, line: &str) -> io::Result<String>;
 }
 
-/// Sends `command` to `endpoint` and prints the reply. Returns whether it
+/// An endpoint's connection as a [`Channel`].
+struct Socket {
+	/// Where it is connected.
+	endpoint: Endpoint,
+	/// Lines go out here.
+	write:    Conn,
+	/// Replies come in here.
+	read:     BufReader<Conn>,
+}
+
+impl fmt::Display for Socket {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		self.endpoint.fmt(f)
+	}
+}
+
+impl Channel for Socket {
+	fn send(&mut self, line: &str) -> io::Result<String> {
+		writeln!(self.write, "{line}")?;
+		let mut reply = String::new();
+		if self.read.read_line(&mut reply)? == 0 {
+			return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "closed without a reply"));
+		}
+		Ok(reply.trim_end().to_owned())
+	}
+}
+
+/// Connects to `endpoint`, for [`ctl`] and [`ctl_file`].
+///
+/// # Errors
+/// Nothing listens there.
+pub fn connect(endpoint: &Endpoint) -> io::Result<Box<dyn Channel>> {
+	let write = match endpoint {
+		Endpoint::Unix(path) => Conn::Unix(UnixStream::connect(path)?),
+		Endpoint::Tcp(port) => Conn::Tcp(TcpStream::connect(("127.0.0.1", *port))?),
+	};
+	let read = BufReader::new(write.try_clone()?);
+	Ok(Box::new(Socket { endpoint: endpoint.clone(), write, read }))
+}
+
+/// `line` with the paths of a `css` command made absolute against `cwd`:
+/// `css NAME PATH`'s file, and the directory `css reload` looks for sheet
+/// files from (`cwd` itself when the line names none). Every other line
+/// stays as it is.
+fn anchored(line: &str, cwd: &Path) -> String {
+	match Control::parse(line) {
+		Some(Ok(Control::Css(CssCmd::Reload(from)))) => {
+			let from = from.map_or_else(|| cwd.to_path_buf(), |dir| cwd.join(dir));
+			format!("css reload {}", from.display())
+		},
+		Some(Ok(Control::Css(CssCmd::Load { name, path }))) => {
+			format!("css {name} {}", cwd.join(path).display())
+		},
+		_ => line.to_owned(),
+	}
+}
+
+/// [`anchored`] against this process's working directory (unchanged when it
+/// has none).
+fn here(line: &str) -> String {
+	std::env::current_dir().map_or_else(|_| line.to_owned(), |cwd| anchored(line, &cwd))
+}
+
+/// Sends `command` over `channel` and prints the reply. Returns whether it
 /// succeeded.
 ///
 /// # Errors
-/// Connecting or the exchange failed.
-pub fn ctl(endpoint: &Endpoint, command: &str) -> io::Result<bool> {
-	let mut conn = connect(endpoint)?;
-	writeln!(conn, "{}", command.replace('\n', " "))?;
-	conn.shutdown_write()?;
-	let mut reply = String::new();
-	BufReader::new(conn).read_line(&mut reply)?;
-	let reply = reply.trim_end();
+/// The exchange failed.
+pub fn ctl(channel: &mut dyn Channel, command: &str) -> io::Result<bool> {
+	let reply = channel.send(&here(&command.replace('\n', " ")))?;
 	println!("{reply}");
-	Ok(is_ok(reply))
+	Ok(is_ok(&reply))
 }
 
-/// Sends every command line of the scenario file at `path` over one
-/// connection; returns whether every command succeeded.
+/// Sends every command line of the scenario `source` over `channel`;
+/// returns whether every command succeeded.
 ///
 /// Each line goes after the previous reply (so `wait` and settles pace the
 /// run); commands and replies are printed, and the first error stops it.
 ///
 /// # Errors
-/// Reading the file, connecting or the exchange failed.
-pub fn ctl_file(endpoint: &Endpoint, path: &Path) -> io::Result<bool> {
-	let source = fs::read_to_string(path)?;
-	let conn = connect(endpoint)?;
-	let mut write = conn.try_clone()?;
-	let mut read = BufReader::new(conn);
+/// The exchange failed.
+pub fn ctl_file(channel: &mut dyn Channel, source: &str) -> io::Result<bool> {
 	for line in source.lines() {
 		if scenario::is_blank(line) {
 			continue;
 		}
 		let line = line.trim();
-		writeln!(write, "{line}")?;
-		let mut reply = String::new();
-		read.read_line(&mut reply)?;
-		let reply = reply.trim_end();
+		let reply = channel.send(&here(line))?;
 		println!("> {line}\n< {}", reply.chars().take(400).collect::<String>());
-		if !is_ok(reply) {
+		if !is_ok(&reply) {
 			return Ok(false);
 		}
 	}
@@ -405,10 +458,11 @@ pub enum CssCmd {
 	},
 	/// `css NAME`: drop every sheet named `name` (a built-in counts).
 	Drop(String),
-	/// `css reload`: read every sheet's file again
+	/// `css reload [DIR]`: read every sheet's file again
 	/// ([`stencil_ui::Document::reload_sheets`]), restyling with those that
-	/// changed.
-	Reload,
+	/// changed. A compiled sheet's file (relative to the workspace) is looked
+	/// up from `DIR` and its parents (`None`: the app's cwd).
+	Reload(Option<PathBuf>),
 	/// `css`: list the registered sheets.
 	List,
 }
@@ -482,17 +536,18 @@ pub enum Control {
 	/// and `displays` snapshots, and a `log` of the latest one-shot
 	/// requests (dialogs, shell calls, notifications, clipboard writes, …).
 	System,
-	/// `css [reload|NAME [PATH]]`: restyles a running app without
+	/// `css [reload [DIR]|NAME [PATH]]`: restyles a running app without
 	/// rebuilding. `reload` reads every sheet's file again (a compiled
-	/// sheet's source in the workspace, found from the app's cwd or a
-	/// parent, or the file `css NAME PATH` loaded) and swaps in those that
-	/// changed, in place. With a `PATH`, the file's CSS replaces the author
-	/// sheet `NAME` in its place in the cascade (a built-in's name re-styles
-	/// it; an earlier `css` swaps the patch); a new `NAME` goes after every
-	/// sheet, so the patch overrides the page's own rules of equal
-	/// specificity. `NAME` alone drops the sheet. Bare, lists the sheets
-	/// (name, rule count and file) in cascade order. Parse errors are dropped
-	/// and reported.
+	/// sheet's source in the workspace, found from `DIR` or a parent, by
+	/// default the app's cwd, or the file `css NAME PATH` loaded) and swaps
+	/// in those that changed, in place. With a `PATH`, the file's CSS
+	/// replaces the author sheet `NAME` in its place in the cascade (a
+	/// built-in's name re-styles it; an earlier `css` swaps the patch); a new
+	/// `NAME` goes after every sheet, so the patch overrides the page's own
+	/// rules of equal specificity. `NAME` alone drops the sheet. Bare, lists
+	/// the sheets (name, rule count and file) in cascade order. Parse errors
+	/// are dropped and reported. `ctl` sends `reload` and `PATH` absolute,
+	/// against the directory it runs in.
 	Css(CssCmd),
 	/// `perf [on|off|reset|mark|since]`: frame timing.
 	Perf(PerfCmd),
@@ -556,19 +611,19 @@ impl Control {
 			"a11y" if rest.is_empty() => Ok(Self::A11y),
 			"menus" => bare(Self::Menus),
 			"system" => bare(Self::System),
-			"css" => {
-				let parts: Vec<&str> = rest.split_whitespace().collect();
-				match parts.as_slice() {
-					[] => Ok(Self::Css(CssCmd::List)),
-					["reload"] => Ok(Self::Css(CssCmd::Reload)),
-					[name] => Ok(Self::Css(CssCmd::Drop((*name).to_owned()))),
-					[name, path] => Ok(Self::Css(CssCmd::Load {
-						name: (*name).to_owned(),
-						path: PathBuf::from(path),
-					})),
-					_ => Err("css: expected [reload|NAME [PATH]]".to_owned()),
-				}
-			},
+			// The path is the rest of the line: it may hold spaces.
+			"css" => Ok(Self::Css(
+				match rest
+					.split_once(char::is_whitespace)
+					.map_or((rest, ""), |(word, path)| (word, path.trim()))
+				{
+					("", _) => CssCmd::List,
+					("reload", "") => CssCmd::Reload(None),
+					("reload", dir) => CssCmd::Reload(Some(PathBuf::from(dir))),
+					(name, "") => CssCmd::Drop(name.to_owned()),
+					(name, path) => CssCmd::Load { name: name.to_owned(), path: PathBuf::from(path) },
+				},
+			)),
 			"quit" => bare(Self::Quit),
 			"webcall" => match rest.find('{') {
 				Some(at) if !rest[..at].trim().is_empty() => serde_json::from_str::<Value>(&rest[at..])
@@ -841,9 +896,9 @@ pub fn drag_json(doc: &stencil_ui::Document) -> Value {
 ///
 /// `reload` replies with the sheets whose file changed (`reloaded`, each
 /// with its parse errors), those it could not read (`failed`: a compiled
-/// sheet's file is looked up from the app's cwd and its parents, so a
-/// window started outside the workspace finds none) and how many matched
-/// their file (`unchanged`).
+/// sheet's file is looked up from the command's directory, else the app's
+/// cwd, and their parents, so one outside the workspace finds none) and
+/// how many matched their file (`unchanged`).
 ///
 /// # Errors
 /// Reading `path` or the cwd failed.
@@ -863,15 +918,18 @@ pub fn css_json(doc: &mut stencil_ui::Document, cmd: &CssCmd) -> Result<Value, S
 			Ok(json!({ "sheet": name, "rules": rules, "errors": parse_errors_json(&errors) }))
 		},
 		CssCmd::Drop(name) => Ok(json!({ "dropped": doc.remove_sheet(name) })),
-		CssCmd::Reload => {
-			let cwd = std::env::current_dir().map_err(|e| format!("css: cwd: {e}"))?;
+		CssCmd::Reload(from) => {
+			let from = match from {
+				Some(dir) => dir.clone(),
+				None => std::env::current_dir().map_err(|e| format!("css: cwd: {e}"))?,
+			};
 			let files = doc.sheets().iter().filter(|s| s.file.is_some()).count();
 			let reloads = doc.reload_sheets(|file| {
-				let found = cwd
+				let found = from
 					.ancestors()
 					.map(|dir| dir.join(file))
 					.find(|path| path.is_file())
-					.ok_or_else(|| format!("not found from {}", cwd.display()))?;
+					.ok_or_else(|| format!("not found from {}", from.display()))?;
 				fs::read_to_string(&found).map_err(|e| format!("{}: {e}", found.display()))
 			});
 			let (mut reloaded, mut failed) = (Vec::new(), Vec::new());
@@ -975,10 +1033,17 @@ mod tests {
 				path: PathBuf::from("/tmp/p.css"),
 			})))
 		);
-		assert_eq!(Control::parse("css reload"), Some(Ok(Control::Css(CssCmd::Reload))));
 		assert_eq!(
-			Control::parse("css patch /tmp/p.css 900"),
-			Some(Err("css: expected [reload|NAME [PATH]]".to_owned()))
+			Control::parse("css patch /tmp/my styles/p.css"),
+			Some(Ok(Control::Css(CssCmd::Load {
+				name: "patch".to_owned(),
+				path: PathBuf::from("/tmp/my styles/p.css"),
+			})))
+		);
+		assert_eq!(Control::parse("css reload"), Some(Ok(Control::Css(CssCmd::Reload(None)))));
+		assert_eq!(
+			Control::parse("css reload  /src/my repo "),
+			Some(Ok(Control::Css(CssCmd::Reload(Some(PathBuf::from("/src/my repo"))))))
 		);
 		assert_eq!(Control::parse("click .x"), None);
 		// Bare `a11y` inspects; with arguments it is the scenario command.
@@ -996,5 +1061,20 @@ mod tests {
 		);
 		assert!(matches!(Control::parse(r#"webcall .p {"op":"fly"}"#), Some(Err(_))));
 		assert_eq!(Control::parse("a11y click .x"), None);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn ctl_anchors_css_paths_where_it_runs() {
+		let cwd = Path::new("/src/my repo");
+		assert_eq!(anchored("css reload", cwd), "css reload /src/my repo");
+		assert_eq!(anchored("css reload crates", cwd), "css reload /src/my repo/crates");
+		assert_eq!(anchored("css reload /elsewhere", cwd), "css reload /elsewhere");
+		assert_eq!(anchored("css patch p.css", cwd), "css patch /src/my repo/p.css");
+		assert_eq!(anchored("css patch /tmp/p.css", cwd), "css patch /tmp/p.css");
+		// Dropping a sheet, listing them and other commands name no path.
+		for kept in ["css patch", "css", "shot reload", "tree #x"] {
+			assert_eq!(anchored(kept, cwd), kept);
+		}
 	}
 }

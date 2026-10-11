@@ -222,6 +222,20 @@
 //! `{"id":N,"browser":ANSWER}`. The relay serves it as any other script,
 //! and it depends on no protocol level.
 //!
+//! # Control relay
+//!
+//! `tern ctl` in a pane sends a control-protocol command line as a CLI's
+//! [`Request::Control`](wire::Request::Control) (level 34); the daemon
+//! relays it as [`Reply::ControlCall`](wire::Reply::ControlCall) to the
+//! local window showing the CLI's window key that runs control lines (it
+//! said [`Request::Controls`](wire::Request::Controls); never a remote
+//! client or a `tern web serve` tab): the focused one, else the one that
+//! said hello last. The window's one
+//! [`Request::ControlAnswer`](wire::Request::ControlAnswer) line goes back
+//! verbatim as [`Reply::Control`](wire::Reply::Control); with no such
+//! window, or when it leaves, the CLI hears an `{"ok":false,"error":…}`
+//! line.
+//!
 //! # Forks
 //!
 //! omp's `/fork` in a pane, and an ACP chat's (`tern acp`), ask over the
@@ -302,6 +316,8 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
 pub mod client;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ctl;
 pub mod git;
 pub mod identity;
 #[cfg(not(target_arch = "wasm32"))]
@@ -342,13 +358,13 @@ use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::process::ExitCode;
 
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
+pub(crate) use server::carly_for_tests;
 /// Runs a session daemon on `socket` in this process until it idles out
 /// (`tern daemon`, and in-process stand-ins for hosts in goldens and
 /// tests); returns at once when another daemon holds the socket's lock.
 #[cfg(not(target_arch = "wasm32"))]
 pub use server::serve;
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
-pub(crate) use server::carly_for_tests;
 #[cfg(not(target_arch = "wasm32"))]
 pub use state::{handoff_token, own_acp, read_state, state_dir, window_journals};
 use stencil_platform::{Agent, user::Env};

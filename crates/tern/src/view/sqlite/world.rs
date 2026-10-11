@@ -30,6 +30,7 @@ use crate::{
 pub const SETTLE_MS: f64 = 300.0;
 
 /// Where the committed SQL fixtures live, under the crate.
+#[cfg(not(target_arch = "wasm32"))]
 const FIXTURES: &str = "goldens/fixtures/sqlite";
 
 /// A `sqlite` world command.

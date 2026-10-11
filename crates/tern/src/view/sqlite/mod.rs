@@ -3801,15 +3801,19 @@ mod host_tests {
 		assert_eq!(block.target.path(), Some(db.as_path()), "the project named the database");
 		let view = app.stage.sqlite(id).expect("the view");
 		assert!(view.hosted.is_some(), "the host's engine runs it");
-		assert_eq!(view.project.as_ref().map(|(p, _)| p.clone()), Some(file.clone()));
+		// The open took the project it applied ([`SqliteView::project`]);
+		// the block keeps its file.
+		assert_eq!(block.project_file.as_ref(), Some(&file), "the block knows its project file");
 
 		// Saving writes through the block's document on the host.
 		std::fs::remove_file(&file).expect("the old project goes");
 		super::project::save_to(&mut app, id, &file, false);
+		// The engine builds the XML first (a tools job), then the block's
+		// document writes it; the open's read already set `project_disk`.
 		until(&mut app, "the project to save", |app| {
-			app.stage
-				.sqlite(id)
-				.is_some_and(|v| v.project_io.is_none() && v.project_disk.is_some())
+			app.stage.sqlite(id).is_some_and(|v| {
+				!v.structure.tools.busy() && v.project_io.is_none() && v.project_disk.is_some()
+			})
 		});
 		let written = std::fs::read_to_string(&file).expect("the project was written on the host");
 		let head = sqbpro::head(&written, &file).expect("a project");

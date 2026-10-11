@@ -444,10 +444,13 @@ impl Doc for Tern {
 	}
 
 	// Before the first configure (Linux) and before the window shows (macOS,
-	// Windows): it opens with the window controls the settings pick.
+	// Windows): it opens with the window controls the settings pick. A
+	// window runs the control lines `tern ctl` in its panes sends; headless
+	// sessions never attach.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn attached(&mut self, host: &mut Host) {
 		super::csd::request(self, host);
+		self.session.enable_control_routes();
 	}
 
 	fn gpu(&mut self, info: &stencil_ui::gfx::GpuInfo) {
@@ -497,6 +500,11 @@ impl Doc for Tern {
 
 	fn refresh(&mut self) {
 		self.poll_deferred();
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	fn control(&mut self) -> Vec<stencil_window::control::Request> {
+		self.session.take_control_calls()
 	}
 
 	fn host_event(&mut self, host: &mut Host, event: &Event) -> bool {

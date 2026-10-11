@@ -228,6 +228,10 @@ tern ctl --control /tmp/tern-ctl.sock css
 tern ctl --control /tmp/tern-ctl.sock tree "[data-surface='plugin.counter.counter']"
 ```
 
+In a Tern pane, `tern ctl` without `--control` drives the window you type it
+in, with no endpoint to set up: `tern ctl css` there lists that window's
+sheets.
+
 [Scripts](../scripts/index.md) documents every command a script or `ctl` can
 send.
 

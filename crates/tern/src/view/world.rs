@@ -751,6 +751,12 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		),
 		("tern whoami [--json]", "the identity chain of the pane it runs in"),
 		(
+			"tern ctl COMMAND...",
+			"in a Tern pane, a control command (`tern help dev`) for the window showing it, such as \
+			 css reload after editing Tern's CSS, state or shot NAME (--control EP: a window or \
+			 serve started with that endpoint)",
+		),
+		(
 			"tern ssh [SSH ARGUMENTS...]",
 			"ssh as Tern's shells run it, copying Tern's terminfo entry to a host that lacks it \
 			 (else TERM=xterm-256color there), for scripts, tmux bindings and `command ssh`",
@@ -809,6 +815,7 @@ const HELP: stencil_window::Help = stencil_window::Help {
 	goldens = "goldens",
 	state = Tern::state,
 	gpu_choice = crate::gpu::choice,
+	ctl_channel = crate::daemon::ctl::channel,
 	associations = super::file::associations,
 	agents = [crate::daemon::AGENT],
 	// Every program in a pane asks macOS as Tern (its responsible process), so

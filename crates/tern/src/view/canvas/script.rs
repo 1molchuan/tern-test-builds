@@ -838,13 +838,14 @@ impl Script {
 					.and_then(Value::as_str)
 					.ok_or("image takes a `path`")?;
 				#[cfg(not(target_arch = "wasm32"))]
-				let bytes =
-					std::fs::read(expand_home(path)).map_err(|e| format!("can't read {path}: {e}"))?;
+				{
+					let bytes = std::fs::read(expand_home(path))
+						.map_err(|e| format!("can't read {path}: {e}"))?;
+					Make::Image { bytes, at: at()?, width: number(edit, "w")? }
+				}
 				// A browser tab reads no files of its own.
 				#[cfg(target_arch = "wasm32")]
-				let bytes: Vec<u8> =
-					return Err(format!("can't read {path}: a browser tab has no files"));
-				Make::Image { bytes, at: at()?, width: number(edit, "w")? }
+				return Err(format!("can't read {path}: a browser tab has no files"));
 			},
 		})
 	}

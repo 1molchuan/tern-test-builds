@@ -356,6 +356,7 @@ mod tests {
 		let mut app = remote(dir.path(), wire::SQLITE_LEVEL);
 		let vm = vm(dir.path());
 		let path = dir.path().join("a.db");
+		std::fs::write(&path, b"").expect("empty database file");
 		let open = format!("return cx.db:open({:?}, {{read_only = false}})", path.to_string_lossy());
 		let Value::Integer(id) = call(&vm, &mut app, &open).expect("opens on the host") else {
 			panic!("a connection id");
@@ -378,7 +379,7 @@ mod tests {
 			.get(1)
 			.expect("row");
 		assert_eq!(first.get::<i64>(1).expect("cell"), 7);
-		assert!(path.exists(), "the host's daemon made the file");
+		assert!(path.metadata().expect("db file").len() > 0, "the host wrote the database");
 	}
 
 	/// A host too old for SQLite sessions fails with the too-old text.

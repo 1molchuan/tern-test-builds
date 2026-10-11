@@ -17,13 +17,16 @@
 //!
 //! World words (`sqlite dialogs …` while it is open) are `Verb`'s.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::{convert::Infallible, fmt, num::NonZero, str::FromStr};
 
 use stencil_icons::Icon;
 use stencil_kit::{
-	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, FieldHandle, Select,
-	SelectHandle, SelectOption, TextField, ToastLevel, form,
+	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, Select, SelectHandle,
+	SelectOption, TextField, ToastLevel, form,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_kit::FieldHandle;
 use stencil_sqlite::{
 	alter::{Altered, Track},
 	conn::generate_savepoint_name,
@@ -35,12 +38,13 @@ use stencil_sqlite::{
 	},
 };
 use stencil_ui::{Component, Event, Key, NodeId, Tag, Ui, ui};
-use stencil_window::{
-	DialogResult, MessageBox, MessageKind,
-	grammar::{Arg, Grammar, OnOff},
-};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_window::grammar::{Arg, OnOff};
+use stencil_window::{DialogResult, MessageBox, MessageKind, grammar::Grammar};
 
-use super::{Words, select_items};
+#[cfg(not(target_arch = "wasm32"))]
+use super::Words;
+use super::select_items;
 use crate::view::Tern;
 
 // The model: DB4S's rules, without UI.
@@ -723,6 +727,7 @@ pub(super) enum Picked {
 /// The dialog's controls.
 struct Nodes {
 	/// Table name.
+	#[cfg(not(target_arch = "wasm32"))]
 	name:     FieldHandle,
 	/// Schema.
 	schema:   SelectHandle<Tern, String>,
@@ -765,6 +770,7 @@ pub(super) struct EditTable {
 	/// Foreign keys were on and turned off for the dialog.
 	fk_restore:        bool,
 	/// Schemata to choose from.
+	#[cfg(not(target_arch = "wasm32"))]
 	schemata:          Vec<String>,
 	/// Collations (`PRAGMA collation_list`, with none).
 	collations:        Vec<String>,
@@ -949,6 +955,7 @@ fn build(
 		original,
 		savepoint,
 		fk_restore,
+		#[cfg(not(target_arch = "wasm32"))]
 		schemata,
 		collations,
 		tables,
@@ -986,6 +993,8 @@ fn mount_body(
 		ui,
 		name_row.control,
 	);
+	#[cfg(target_arch = "wasm32")]
+	let _ = name;
 	let schema_row = form::row(ui, left, "Schema");
 	let schema = Component::mount(
 		Select::<Tern, String>::default()
@@ -1121,6 +1130,7 @@ fn mount_body(
 		</div>
 	);
 	Nodes {
+		#[cfg(not(target_arch = "wasm32"))]
 		name,
 		schema,
 		rowid,
@@ -2123,9 +2133,11 @@ pub(super) fn state(d: &EditTable) -> serde_json::Value {
 
 /// Column names as one comma-separated word (`a,b`); empty names are left
 /// out.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Columns(Vec<String>);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl FromStr for Columns {
 	type Err = Infallible;
 
@@ -2140,15 +2152,18 @@ impl FromStr for Columns {
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl fmt::Display for Columns {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.write_str(&self.0.join(","))
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Arg for Columns {}
 
 /// A foreign key's target as world words name it.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 enum FkTarget {
 	/// No foreign key.
@@ -2169,6 +2184,7 @@ enum FkTarget {
 	},
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl FkTarget {
 	/// The table, column and clauses it names, or none.
 	fn key(self) -> Option<(String, String, String)> {
@@ -2181,6 +2197,7 @@ impl FkTarget {
 }
 
 /// A primary key's `ON CONFLICT` action as world words name it.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 enum Resolution {
 	/// None given.
@@ -2203,6 +2220,7 @@ enum Resolution {
 	Replace,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Resolution {
 	/// The action it names.
 	const fn conflict(self) -> Option<Conflict> {
@@ -2220,6 +2238,7 @@ impl Resolution {
 /// The dialog's world words: the words after `sqlite dialogs` while it is
 /// open. Fields, keys, foreign keys and checks are numbered from 1, each in
 /// its own list.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 enum Verb {
 	/// Names the table (the rest of the line).
@@ -2327,6 +2346,7 @@ enum Verb {
 }
 
 /// A `sqlite dialogs …` command while Edit Table is open.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
 	let verb: Verb = words.read()?;
 	let d = super::get::<EditTable>(app, id).ok_or("Edit Table isn't open")?;
@@ -2472,6 +2492,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 }
 
 /// The node marked `data-k=key` under `root`.
+#[cfg(not(target_arch = "wasm32"))]
 fn find_key(ui: &Ui<Tern>, root: NodeId, key: &str) -> Option<NodeId> {
 	let mut stack = vec![root];
 	while let Some(n) = stack.pop() {

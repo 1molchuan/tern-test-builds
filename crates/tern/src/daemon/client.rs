@@ -270,6 +270,17 @@ pub enum Update {
 		/// The connection it came over ([`Client::conn_id`]).
 		conn: u64,
 	},
+	/// A CLI's control line for this window ([`wire::Reply::ControlCall`]):
+	/// answer it with [`Client::answer_control`] under `call` while
+	/// [`Client::conn_id`] is still `conn`.
+	ControlCall {
+		/// The daemon's call id.
+		call: u64,
+		/// The command line.
+		line: String,
+		/// The connection it came over ([`Client::conn_id`]).
+		conn: u64,
+	},
 	/// The daemon's plugin catalog (JSON) after a reload.
 	Plugins(String),
 	/// A lens block's native view after a block event
@@ -1748,6 +1759,7 @@ impl Shared {
 			| Reply::Waited { id, .. }
 			| Reply::Error { id, .. }
 			| Reply::Browser { id, .. }
+			| Reply::Control { id, .. }
 			| Reply::Plugins { id, .. } => {
 				let answer = self.answers.lock().remove(&id);
 				if let Some(answer) = answer {
@@ -1830,6 +1842,10 @@ impl Shared {
 			Reply::BrowserCall { call, json } => {
 				let conn = self.conn.load(Ordering::Relaxed);
 				self.push(Update::BrowserCall { call, json, conn });
+			},
+			Reply::ControlCall { call, line } => {
+				let conn = self.conn.load(Ordering::Relaxed);
+				self.push(Update::ControlCall { call, line, conn });
 			},
 			Reply::LensView { pane, block, view } => self.push(Update::LensView { pane, block, view }),
 			Reply::Effects { effects } => self.push(Update::Effects(effects)),
@@ -2784,6 +2800,32 @@ impl Client {
 	/// only then does it get [`Update::BrowserCall`]s.
 	pub fn offer_browsers(&self) {
 		self.shared.send(&Request::Browsers);
+	}
+
+	/// Runs the control-protocol command line `line` in the window showing
+	/// this client's window key (see the [module docs](super#control-relay)),
+	/// as long as it takes; the window's reply line. `tern ctl` calls it.
+	///
+	/// # Errors
+	/// When the daemon refuses it or the connection drops.
+	pub fn control(&self, line: &str) -> io::Result<String> {
+		match self.ask(|id| Request::Control { id, line: line.to_owned() }, None)? {
+			Reply::Control { reply, .. } => Ok(reply),
+			_ => Err(unexpected()),
+		}
+	}
+
+	/// Answers the control line the daemon relayed as call `call`
+	/// ([`Update::ControlCall`]) with the reply line `reply`.
+	pub fn answer_control(&self, call: u64, reply: String) {
+		self.shared.send(&Request::ControlAnswer { call, reply });
+	}
+
+	/// Tells the daemon this window runs relayed control lines
+	/// ([`Request::Controls`]): only then does it get
+	/// [`Update::ControlCall`]s.
+	pub fn take_controls(&self) {
+		self.shared.send(&Request::Controls);
 	}
 
 	/// Sends pane `pane`'s lens block `block` the event `event` (JSON) from

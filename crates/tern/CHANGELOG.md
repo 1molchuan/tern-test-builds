@@ -30,6 +30,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Browser tabs (`tern web serve`) show profile blocks' flame graphs
 - Profile a process on a remote host or from a browser tab: its host samples it and the flame graph opens beside the task manager
 - Board blocks on remote hosts and in the web client: New board block, Open board… and Open as board work on the focused pane's host, and Open as Markdown opens the file there
+- `tern ctl` in a Tern pane drives the window it runs in, with no `--control` endpoint: `tern ctl "css reload"` in a checkout restyles a developer build from the edited CSS
 
 ### Changed
 

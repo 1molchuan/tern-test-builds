@@ -2239,6 +2239,7 @@ pub enum TabOp {
 
 /// The grid column `name` names in `tab` (a column name, `rowid`, or a
 /// 1-based number).
+#[cfg(not(target_arch = "wasm32"))]
 fn column_index(tab: &Tab, name: &str) -> Option<usize> {
 	if name == "rowid" {
 		return Some(0);

@@ -638,6 +638,7 @@ fn view_name_dialog(app: &mut Tern, id: u64, name: String, error: Option<&str>) 
 
 /// Saves the results as view `name` without asking (world commands); an
 /// existing name opens the dialog with DB4S's error.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn save_view_named(app: &mut Tern, id: u64, name: &str) {
 	let taken = app.stage.sqlite(id).is_some_and(|v| {
 		v.schema.objects("main").is_some_and(|o| {
@@ -662,6 +663,7 @@ pub fn save_view_named(app: &mut Tern, id: u64, name: &str) {
 }
 
 /// Selects results cell (`row`, `col`) of block `id`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn select_cell(app: &mut Tern, id: u64, row: usize, col: usize) {
 	{
 		let Tern { ui, stage, .. } = &mut *app;

@@ -56,9 +56,10 @@ mod ui;
 /// commands), `window` (`fn() -> WindowOptions`) are required; `help` (a
 /// `stencil_window::Help`: what `<app> help` says about the app),
 /// `value_flags`, `default_shots`, `appearances`, `timeout` (seconds),
-/// `goldens` (directory under the crate), `argv`, `companions`, `state` and
+/// `goldens` (directory under the crate), `argv`, `companions`, `state`,
 /// `gpu_choice` (functions; `gpu_choice` a `fn() -> GpuChoice` picking the
-/// window's device) override the `App` defaults. `goldens` resolves beneath
+/// window's device) and `ctl_channel` (where a bare `ctl` goes,
+/// `App::ctl_channel`) override the `App` defaults. `goldens` resolves beneath
 /// `STENCIL_FIXTURE_ROOT` (the app crate directory), defaulting to the checkout
 /// only outside `cfg(stencil_shipping)`. Explicit scenario paths need no root.
 /// `id = "so.stencil.example"`

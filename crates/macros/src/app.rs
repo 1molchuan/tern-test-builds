@@ -37,6 +37,9 @@ struct Args {
 	state:         Option<Path>,
 	/// `gpu_choice = crate::gpu::choice` (a `fn() -> GpuChoice`).
 	gpu_choice:    Option<Path>,
+	/// `ctl_channel = crate::ctl::channel` (a `fn() -> Option<io::Result<Box<dyn
+	/// Channel>>>`).
+	ctl_channel:   Option<Path>,
 	/// `id = "so.stencil.example"`.
 	id:            Option<LitStr>,
 	/// `display_name = "Example"`.
@@ -149,6 +152,7 @@ impl Args {
 				"companions" => args.companions = Some(path(value)?),
 				"state" => args.state = Some(path(value)?),
 				"gpu_choice" => args.gpu_choice = Some(path(value)?),
+				"ctl_channel" => args.ctl_channel = Some(path(value)?),
 				"id" => args.id = Some(string(value)?),
 				"display_name" => args.display_name = Some(string(value)?),
 				"associations" => args.associations = Some(path(value)?),
@@ -170,7 +174,8 @@ impl Args {
 						nv.path.span(),
 						"unknown key; expected name, id, display_name, icon, world, window, help, \
 						 value_flags, default_shots, appearances, timeout, goldens, argv, companions, \
-						 state, gpu_choice, associations, usage, agents or single_instance",
+						 state, gpu_choice, ctl_channel, associations, usage, agents or \
+						 single_instance",
 					));
 				},
 			}
@@ -315,6 +320,17 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			}
 		}
 	});
+	// The control channel exists off the web only, as the runtime's hook.
+	let ctl_channel = args.ctl_channel.map(|f| {
+		quote! {
+			#[cfg(not(target_arch = "wasm32"))]
+			fn ctl_channel() -> ::std::option::Option<
+				::std::io::Result<::std::boxed::Box<dyn #rt::control::Channel>>,
+			> {
+				#f()
+			}
+		}
+	});
 	let vis = &item.vis;
 	let main = format_ident!("main");
 	Ok(quote! {
@@ -353,6 +369,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			#companions
 			#state
 			#gpu_choice
+			#ctl_channel
 		}
 
 		/// The app binary's entry point: the runtime's command line

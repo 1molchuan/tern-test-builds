@@ -20,6 +20,14 @@ Unix and `tern.sock` in the user's temporary directory on Windows. Windows
 socket endpoints require Windows 10 1803 or later. Several clients may
 connect; commands run one at a time.
 
+In a Tern pane, `tern ctl` without `--control` needs no endpoint: the session
+daemon relays each line to the Tern window on this machine showing the pane,
+which runs it on itself (`state`, world commands and `quit` included) and
+answers as an endpoint would. With no such window (the pane is shown only by
+a window on another machine, or its window is closed), the reply is
+`{"ok":false,"error":"…"}`. `tern ctl --control <endpoint>` in a pane still
+goes to that endpoint.
+
 The wire protocol is one command line followed by one JSON reply line:
 
 - No result: `{"ok":true}`.
@@ -35,9 +43,9 @@ not add a wait. Control-only commands are not accepted by `tern shot`.
 Control syntax differs from the [scenario syntax](index.md#syntax):
 `dump`, `tree` and `webreports` take the entire remaining line as a selector,
 without removing quotes. `webcall` takes everything before the first `{` as
-its selector and parses the remainder as JSON. `css` splits on whitespace;
-its names and paths cannot contain spaces. Do not add script quotes or
-trailing comments to these arguments.
+its selector and parses the remainder as JSON. `css` takes the first word as
+the sheet name and the rest of the line as the path, which may contain
+spaces. Do not add script quotes or trailing comments to these arguments.
 
 ## Inspecting a window
 
@@ -102,8 +110,16 @@ profiling and web calls have no dedicated Tern state field.
 | `css` | Lists `sheets` with `name` and `rules`, in cascade order. |
 | `css <name> <path>` | Reads a CSS file and replaces the named sheet, or appends a new patch. |
 | `css <name>` | Drops every sheet with that name, including a built-in. |
+| `css reload [<dir>]` | Reads every sheet's file again and swaps in those that changed. |
 
-Paths are relative to the running app's working directory, not the client's.
+`tern ctl` sends paths absolute, resolved against the directory it runs in;
+over a raw connection a relative path resolves against the running app's
+working directory. `css reload` finds a built-in sheet's file (its path in
+Tern's source tree, which only a developer build records) from `<dir>` or a
+parent directory, so run `tern ctl css reload` inside the checkout. It replies
+with `reloaded` (each sheet with its `errors`), `failed` (files it could not
+read) and the `unchanged` count.
+
 Replacing a sheet keeps its cascade position; a new sheet goes last and wins
 against equal-specificity earlier rules. Loading replies with `sheet`,
 `rules` and `errors` (`file`, `line`, `column`, `message`). Invalid CSS rules

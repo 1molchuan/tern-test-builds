@@ -19,6 +19,7 @@
 //! World words (`sqlite dialogs …` while it is open) are `Verb`'s;
 //! `restore` asks no confirmation.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::num::NonZero;
 
 use stencil_icons::Icon;
@@ -29,8 +30,11 @@ use stencil_sqlite::{
 	schema::{Affinity, Relation},
 };
 use stencil_ui::{Component, Event, NodeId, PointerButton, Shortcut, Ui, ui};
-use stencil_window::{DialogResult, MessageBox, MessageKind, grammar::Grammar};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_window::grammar::Grammar;
+use stencil_window::{DialogResult, MessageBox, MessageKind};
 
+#[cfg(not(target_arch = "wasm32"))]
 use super::Words;
 use crate::view::{
 	Tern,
@@ -649,6 +653,7 @@ pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResul
 // World commands and state.
 
 /// A `sqlite dialogs …` verb for the open dialog (module docs).
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
 	let verb: Verb = words.read()?;
 	let d = super::get::<AddRecord>(app, id).ok_or_else(|| String::from("Add Record isn't open"))?;
@@ -673,6 +678,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 
 /// The dialog's world words: the words after `sqlite dialogs` while it is
 /// open. Fields are numbered from 1.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 enum Verb {
 	/// Sets every field back to its default entry.

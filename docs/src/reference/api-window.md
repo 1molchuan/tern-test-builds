@@ -1063,7 +1063,7 @@ and one-based file `from` (default follows the view).
 | `board` | `path`, `phase`, `view`, `filter`, `hide_done`, `lanes` with title, complete/folded and cards containing text, done, tags, due, subtasks and cursor |
 | `canvas` | `canvas`, `phase`, `shapes`, `selected`, `tool`, `look`, `paper`; `error` when it failed |
 | `procs` | `sampled`, `totals`, `sort`, `descending`, `tree`, `filter`, `rows`, `selected` |
-| `profile` | `process`, `pid`, `take`, `show`, `samples`, `functions` with name/self/total, `focus`, `thread`, `query` |
+| `profile` | `process`, `pid`, `take` (a recording has `hosted = true` while the host's session daemon samples it), `show`, `samples`, `functions` with name/self/total, `focus`, `thread`, `query` |
 | `screen` | `host`, `display`, `phase`, `failure`, `control`, `frame = {w, h}`; pixels are not text |
 
 Row-shaped lists carry `more` (or `<list>_more`) when capped; where supported,
