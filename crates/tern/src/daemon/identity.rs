@@ -108,6 +108,18 @@ impl fmt::Display for Hop {
 	}
 }
 
+/// The acting principal, verification method and local user of an
+/// [`Identity`]: what parked state is bound to.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Actor {
+	/// Who (see [`Hop::principal`]).
+	pub principal: String,
+	/// How it was verified.
+	pub method:    Method,
+	/// The local user it acts as.
+	pub user:      String,
+}
+
 /// The chain, origin first; the last hop is the one acting here.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Identity {
@@ -128,6 +140,14 @@ impl Identity {
 	/// Never for chains built here: they always have a hop.
 	pub fn acting(&self) -> &Hop {
 		self.hops.last().expect("an identity chain has a hop")
+	}
+
+	/// Who acts here, for keying parked state: the acting hop without its
+	/// `from` (the peer address changes when a client reconnects over a new
+	/// path, yet it is the same principal) or `host` (always this one).
+	pub fn actor(&self) -> Actor {
+		let hop = self.acting();
+		Actor { principal: hop.principal.clone(), method: hop.method, user: hop.user.clone() }
 	}
 
 	/// `prior` (what a client claims about how it got where it connects
@@ -197,6 +217,15 @@ mod tests {
 	/// A remote hop.
 	fn hop(principal: &str, host: &str) -> Hop {
 		Hop::new(principal, Method::Tailscale, "100.64.0.9", host, "me")
+	}
+
+	#[test]
+	fn actors_ignore_the_peer_address() {
+		let at = |from: &str| Hop::new("me@github", Method::Tailscale, from, "h", "me");
+		let a = Identity::chain(vec![], at("100.64.0.9"));
+		let b = Identity::chain(vec![], at("100.64.0.7"));
+		assert_ne!(a, b);
+		assert_eq!(a.actor(), b.actor());
 	}
 
 	#[test]

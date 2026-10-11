@@ -142,9 +142,12 @@ embed-resource.workspace = true
 # schema in pure Rust (no `protoc`), prost-build writes the Rust.
 prost-build.workspace = true
 protox.workspace = true
-# Unused: the runtime features of iroh's proc-macro dependency, so it builds
-# once ("One build", workspace manifest).
+# The web client's Subresource Integrity (`TERN_WEB_PKG`): sha384 in
+# standard base64. data-encoding is here anyway (its runtime features, so
+# iroh's proc-macro dependency builds once: "One build", workspace manifest);
+# sha2 is the runtime's build of it.
 data-encoding.workspace = true
+sha2.workspace = true
 
 [features]
 # Luau's native code generator for plugins: release builds turn it on

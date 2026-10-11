@@ -32,6 +32,36 @@ use super::{
 	wire::{self, ClientKind, DecodeError, Reply, Request},
 };
 
+/// The tab's client nonce: `tern.nonce` (hex) in the page's session
+/// storage, created from the browser's randomness when absent; a random
+/// value for this page when storage is unavailable.
+pub(super) fn nonce() -> u128 {
+	thread_local! {
+		static NONCE: u128 = {
+			const KEY: &str = "tern.nonce";
+			let storage = web_sys::window().and_then(|w| w.session_storage().ok().flatten());
+			let stored = storage
+				.as_ref()
+				.and_then(|s| s.get_item(KEY).ok().flatten())
+				.and_then(|hex| u128::from_str_radix(&hex, 16).ok());
+			stored.unwrap_or_else(|| {
+				let mut bytes = [0u8; 16];
+				if let Some(crypto) = web_sys::window().and_then(|w| w.crypto().ok()) {
+					if let Err(error) = crypto.get_random_values_with_u8_array(&mut bytes) {
+						tracing::warn!(?error, "no randomness for the client nonce");
+					}
+				}
+				let nonce = u128::from_le_bytes(bytes);
+				if let Some(storage) = &storage {
+					let _ = storage.set_item(KEY, &format!("{nonce:032x}"));
+				}
+				nonce
+			})
+		};
+	}
+	NONCE.with(|nonce| *nonce)
+}
+
 /// How long the handshake may take (the welcome and every pane's screen,
 /// over the network) before the tab gives up on the daemon.
 const HANDSHAKE: Duration = Duration::from_secs(10);

@@ -86,6 +86,8 @@ pub struct WebLook {
 	pub wheel:       bool,
 	/// Shows the page's scrollbars.
 	pub scrollbars:  bool,
+	/// The page is isolated (a sandboxed frame on the web platform).
+	pub isolated:    bool,
 	/// What floats above it.
 	pub holes:       Vec<WebHole>,
 }
@@ -104,6 +106,7 @@ impl WebLook {
 			&& self.interactive == layer.interactive
 			&& self.wheel == layer.wheel
 			&& self.scrollbars == layer.scrollbars
+			&& self.isolated == layer.isolated
 			&& self.holes == holes
 	}
 
@@ -120,6 +123,7 @@ impl WebLook {
 		self.interactive = layer.interactive;
 		self.wheel = layer.wheel;
 		self.scrollbars = layer.scrollbars;
+		self.isolated = layer.isolated;
 		self.holes.clear();
 		self.holes.extend_from_slice(holes);
 	}
@@ -136,6 +140,7 @@ impl WebLook {
 			|| self.interactive != other.interactive
 			|| self.wheel != other.wheel
 			|| self.scrollbars != other.scrollbars
+			|| self.isolated != other.isolated
 			|| self.holes != other.holes
 	}
 }
@@ -294,6 +299,7 @@ impl WebViews {
 						interactive: true,
 						wheel: true,
 						scrollbars: true,
+						isolated: slot.isolated,
 						holes: Vec::new(),
 					};
 					self.live.push(Live {
@@ -486,6 +492,7 @@ fn host_look(look: &WebLook, out: &mut WebViewLook) {
 	out.interactive = look.interactive;
 	out.wheel = look.wheel;
 	out.scrollbars = look.scrollbars;
+	out.isolated = look.isolated;
 	out.holes.clear();
 	out.holes.extend(
 		look

@@ -105,6 +105,7 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 mod fork;
 #[cfg(unix)]
 mod handoff;
+pub(crate) mod park;
 mod plugins;
 mod prompt;
 mod put;

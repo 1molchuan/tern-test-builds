@@ -1,7 +1,12 @@
 <!doctype html>
-<!-- Tern's web client, as `tern web serve` serves it from target/tern-web
-     (`just tern-web`): the terminal filling the page, attached to the daemon
-     over /wire with the token the page's own address carries (?token=…). -->
+<!-- Tern's web client: the terminal filling the page, attached to the daemon
+     over /wire with the token the page's own address carries (?token=…).
+     `tern web serve` serves it two ways. In development (`just tern-web`)
+     every file comes from target/tern-web, the wasm from pkg/ beside the
+     page. A release build embeds this page, the JS glue, the manifest and the
+     icons; it points the #wasm link at that release's wasm on
+     build.stencil.so and pins it with the link's integrity (sha384), so the
+     page runs no code the release did not build. -->
 <html lang="en">
 <head>
 	<meta charset="utf-8">
@@ -12,6 +17,7 @@
 	<link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
 	<link rel="apple-touch-icon" href="apple-touch-icon.png">
 	<link rel="manifest" href="manifest.webmanifest">
+	<link id="wasm" rel="preload" as="fetch" crossorigin href="pkg/stencil_tern_web_bg.wasm">
 	<style>
 		html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1b1f; }
 		canvas { display: block; width: 100vw; height: 100vh; outline: none; }
@@ -25,6 +31,7 @@
 	<script type="module">
 		import init, { mount } from "./pkg/stencil_tern_web.js";
 
+		const wasm = document.getElementById("wasm");
 		const status = document.getElementById("status");
 		const token = new URLSearchParams(location.search).get("token");
 		const scheme = location.protocol === "https:" ? "wss" : "ws";
@@ -32,7 +39,8 @@
 		if (token) wire.searchParams.set("token", token);
 
 		try {
-			await init();
+			// The preload's request (same credentials and mode), reused.
+			await init({ module_or_path: fetch(wasm.href, { integrity: wasm.integrity }) });
 			const canvas = document.getElementById("tern");
 			window.tern = await mount(canvas, wire.href);
 			status.remove();

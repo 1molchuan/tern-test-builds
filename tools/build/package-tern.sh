@@ -93,6 +93,16 @@
 # build of another commit (crates/tern/src/update.rs). Unset outside CI, the
 # package never updates itself.
 #
+# The web client (crates/tern-web) is not packaged: `tern web serve` pages
+# load its wasm from build.stencil.so, where CI publishes it beside the
+# packages. $TERN_WEB_PKG names the directory of its release wasm-pack output
+# (`just tern-web`'s target/tern-web/pkg: stencil_tern_web.js,
+# stencil_tern_web_bg.wasm); the binary embeds the JS glue and the wasm's
+# Subresource Integrity hash from it (crates/tern/build.rs). Unset, `tern web
+# serve` serves a local build directory instead, which no installed Tern has,
+# so CI ($CI set) requires it. For glibc targets built off AlmaLinux it must
+# lie inside the repository, which the container mounts at /src.
+#
 # macOS signing: with $MACOS_SIGN_P12 (a Developer ID Application identity
 # exported as PKCS #12, its password in $MACOS_SIGN_P12_PASSWORD) the bundle
 # is signed with the hardened runtime and a secure timestamp, and with
@@ -138,6 +148,19 @@ export TERN_VERSION=$version
 # than editing in place, so incremental would only add to the cache.
 # .cargo/config.toml turns it on for every profile; the variable outranks it.
 export CARGO_INCREMENTAL=0
+if [[ -n ${TERN_WEB_PKG:-} ]]; then
+	TERN_WEB_PKG=$(cd "$TERN_WEB_PKG" && pwd)
+	for file in stencil_tern_web.js stencil_tern_web_bg.wasm; do
+		if [[ ! -f $TERN_WEB_PKG/$file ]]; then
+			echo "$0: TERN_WEB_PKG $TERN_WEB_PKG holds no $file" >&2
+			exit 2
+		fi
+	done
+	export TERN_WEB_PKG
+elif [[ -n ${CI:-} ]]; then
+	echo "$0: TERN_WEB_PKG unset: a CI build would ship a Tern whose web client cannot load" >&2
+	exit 2
+fi
 
 # Reruns this script in a container of image $1 (the host's arch), after
 # the shell command $3 installs the build tools, with its Cargo target
@@ -145,8 +168,16 @@ export CARGO_INCREMENTAL=0
 # (registry, git checkouts) sits beside the target directory so one cache
 # of target/$2 keeps both.
 in_container() {
+	local web=()
+	if [[ -n ${TERN_WEB_PKG:-} ]]; then
+		if [[ $TERN_WEB_PKG != "$root"/* ]]; then
+			echo "$0: TERN_WEB_PKG $TERN_WEB_PKG lies outside $root, which the container mounts" >&2
+			exit 2
+		fi
+		web=(-e "TERN_WEB_PKG=/src/${TERN_WEB_PKG#"$root"/}")
+	fi
 	docker run --rm -v "$root:/src" -v "$out:/out" -w /src -e CARGO_TARGET_DIR="/src/target/$2" \
-		-e CARGO_HOME="/src/target/$2/cargo" -e TERN_BUILD_COMMIT \
+		-e CARGO_HOME="/src/target/$2/cargo" -e TERN_BUILD_COMMIT -e CI ${web[@]+"${web[@]}"} \
 		"$1" sh -euc "$3"'
 			curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain none
 			. "$CARGO_HOME/env"

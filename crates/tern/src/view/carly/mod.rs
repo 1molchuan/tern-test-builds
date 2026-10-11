@@ -858,6 +858,7 @@ fn apply(app: &mut Tern, event: Event) {
 				end(app, at, true, String::new(), Some(why));
 			}
 		},
+		Event::Skipped(id) => tasks::skipped(app, id),
 		Event::Voice(voice) => apply_voice(app, voice),
 		Event::Failed(why) => {
 			if let Some(turn) = settling(app, true).and_then(|at| app.carly.turns.get_mut(at)) {

@@ -15,6 +15,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - Windows: closing and reopening Tern brings your sessions back again on PCs where the first window takes over ten seconds to appear
+- `tern web serve` works from installed Tern; the browser downloads the web client from build.stencil.so the first time
 
 ## 0.7.3
 

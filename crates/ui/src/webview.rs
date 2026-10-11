@@ -147,6 +147,9 @@ pub struct WebLayer {
 	/// The page shows its scrollbars: the element's `scrollbar-width` is not
 	/// `none` (hosts hide them without changing the page's layout).
 	pub scrollbars:  bool,
+	/// The page is isolated ([`Document::set_web_isolated`]): the web
+	/// platform gives its frame an opaque origin; native hosts ignore it.
+	pub isolated:    bool,
 	/// The document draws a still in its place ([`Document::set_web_frozen`]):
 	/// drivers keep the native view where it was, invisible and taking no
 	/// input (so it stays live and can still take a snapshot).
@@ -200,6 +203,8 @@ pub struct WebSlot {
 	pub profile:   Option<String>,
 	/// The page zoom asked for ([`Document::set_web_page_zoom`]; 1: none).
 	pub page_zoom: f32,
+	/// The page is isolated ([`Document::set_web_isolated`]).
+	pub isolated:  bool,
 	/// While the element does not show, the size (CSS px) its page stays
 	/// live at out of sight ([`Document::set_web_offstage`]); `None`: it
 	/// hides.
@@ -264,6 +269,19 @@ impl Document {
 		}
 	}
 
+	/// Isolates element `node`'s page from the app: the web platform loads
+	/// it in a sandboxed frame with an opaque origin (scripts run, no
+	/// same-origin access, no referrer); native hosts ignore it. Gives the
+	/// element a slot with no address yet when it has none
+	/// ([`WebLayer::isolated`]).
+	pub fn set_web_isolated(&mut self, node: NodeId, isolated: bool) {
+		let slot = self.web_slot_or_new(node);
+		if slot.isolated != isolated {
+			slot.isolated = isolated;
+			self.mark_paint(node);
+		}
+	}
+
 	/// Keeps element `node`'s page live while the element does not show:
 	/// laid out at `size` (CSS px), painting and running its timers as a
 	/// shown page does, but invisible and taking no input
@@ -297,6 +315,7 @@ impl Document {
 				focused: false,
 				profile: None,
 				page_zoom: 1.0,
+				isolated: false,
 				offstage: None,
 				load: false,
 				navs: Vec::new(),
@@ -572,6 +591,16 @@ mod tests {
 		assert!(layer.scrollbars);
 		doc.set_style(page, "position:absolute;width:100px;height:100px;scrollbar-width:none");
 		assert!(!derive(&mut doc).0[0].scrollbars, "scrollbar-width:none hides the page's bars");
+	}
+
+	#[test]
+	fn isolation_reaches_the_layer() {
+		let (mut doc, _, page) = scene("width:100px;height:100px");
+		assert!(!derive(&mut doc).0[0].isolated, "pages share the app's origin by default");
+		doc.set_web_isolated(page, true);
+		assert!(derive(&mut doc).0[0].isolated);
+		doc.set_web_isolated(page, false);
+		assert!(!derive(&mut doc).0[0].isolated);
 	}
 
 	#[test]

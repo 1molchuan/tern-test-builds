@@ -2,10 +2,15 @@
 //! listener (loopback port [`DEFAULT_PORT`] unless `--listen` says
 //! otherwise).
 //!
-//! - `GET /` and the files under it: the web client, served from `--assets
-//!   DIR`, by default `tern-web/` beside the directory holding this executable
-//!   — `target/tern-web/`, where `just tern-web` builds it, for a `tern` built
-//!   in the workspace. Nothing there is secret.
+//! - `GET /` and the files under it: the web client. A release build serves a
+//!   shell built into it (its page, JS glue, web manifest and icons) whose page
+//!   loads this release's wasm from the build service
+//!   (`{build_url}/web/tern/{version}/stencil_tern_web_bg.wasm`), pinned by
+//!   its Subresource Integrity, so a tampered download does not run with the
+//!   page's token. A development build serves `tern-web/` beside the directory
+//!   holding this executable — `target/tern-web/`, where `just tern-web` builds
+//!   it, for a `tern` built in the workspace. `--assets DIR` serves `DIR` in
+//!   either. Nothing there is secret.
 //! - `GET /wire`: a WebSocket carrying the daemon's [`wire`] protocol verbatim
 //!   to the user's daemon (started when none runs, as a window does): each
 //!   binary message is exactly one frame, length prefix included, as on the
@@ -94,6 +99,32 @@ const USAGE: &str = "usage: tern web serve [--listen ADDR:PORT] [--token FILE] [
 /// What `/` answers when there is no web client to serve.
 const NO_CLIENT: &str =
 	"No web client here: build it with `just tern-web`, or pass --assets DIR.\n";
+/// The web client's page.
+#[cfg_attr(
+	not(any(tern_web_cdn, test)),
+	expect(dead_code, reason = "the built-in shell's; tested in every build")
+)]
+const INDEX: &str = include_str!("../../../tern-web/index.html");
+/// The page's link to the wasm beside it, which the built-in shell points at
+/// the build service.
+#[cfg_attr(
+	not(any(tern_web_cdn, test)),
+	expect(dead_code, reason = "the built-in shell's; tested in every build")
+)]
+const WASM_LINK: &str = r#"href="pkg/stencil_tern_web_bg.wasm""#;
+/// The built-in shell's files beside its page (`/` and `/index.html`), by
+/// path.
+#[cfg(tern_web_cdn)]
+const SHELL: [(&str, &[u8]); 8] = [
+	("/pkg/stencil_tern_web.js", include_bytes!(concat!(env!("OUT_DIR"), "/stencil_tern_web.js"))),
+	("/manifest.webmanifest", include_bytes!("../../../tern-web/manifest.webmanifest")),
+	("/apple-touch-icon.png", include_bytes!("../../assets/icon/web/apple-touch-icon.png")),
+	("/favicon-32.png", include_bytes!("../../assets/icon/web/favicon-32.png")),
+	("/favicon.svg", include_bytes!("../../assets/icon/web/favicon.svg")),
+	("/icon-192.png", include_bytes!("../../assets/icon/web/icon-192.png")),
+	("/icon-512.png", include_bytes!("../../assets/icon/web/icon-512.png")),
+	("/icon-maskable-512.png", include_bytes!("../../assets/icon/web/icon-maskable-512.png")),
+];
 
 /// `tern web SUBCOMMAND …`.
 pub fn main() -> ExitCode {
@@ -157,7 +188,7 @@ struct Server {
 	/// What `?token=` must say.
 	token:        String,
 	/// The web client's files.
-	assets:       PathBuf,
+	client:       Client,
 	/// Origins other than this server's own that may upgrade.
 	allow_origin: Vec<String>,
 	/// The access policy admitting Tailscale peers without a token.
@@ -197,7 +228,7 @@ fn serve_main(args: &[String]) -> ExitCode {
 		Ok(token) => token,
 		Err(error) => return fail(&format!("token {}: {error}", token_path.display())),
 	};
-	let assets = args.assets.clone().unwrap_or_else(default_assets);
+	let client = args.assets.clone().map_or_else(Client::builtin, Client::Dir);
 	let listener = match TcpListener::bind(args.listen) {
 		Ok(listener) => listener,
 		Err(error) => return fail(&format!("listen on {}: {error}", args.listen)),
@@ -206,12 +237,13 @@ fn serve_main(args: &[String]) -> ExitCode {
 	let url = format!("http://{local}/?token={token}");
 	println!("{}", serde_json::json!({ "listening": local, "url": url }));
 	let _ = io::stdout().flush();
-	eprintln!("tern web serve: open {url} (web client from {})", assets.display());
-	tracing::info!(address = %local, path = %assets.display(), "web server started");
+	let source = client.source();
+	eprintln!("tern web serve: open {url} (web client from {source})");
+	tracing::info!(address = %local, source = %source, "web server started");
 	let server = Arc::new(Server {
 		socket,
 		token,
-		assets,
+		client,
 		allow_origin: args.allow_origin,
 		access: args.access,
 		pending: AtomicUsize::new(0),
@@ -246,8 +278,71 @@ fn serve_main(args: &[String]) -> ExitCode {
 	ExitCode::SUCCESS
 }
 
-/// Where the web client is by default: `tern-web/` beside this
+/// Where the web client's files come from.
+enum Client {
+	/// A directory: `--assets DIR`, else (a development build) `tern-web/`
+	/// beside this executable's directory.
+	Dir(PathBuf),
+	/// The shell built into this executable.
+	#[cfg(tern_web_cdn)]
+	Shell {
+		/// The page, its wasm link pinned to `wasm`.
+		index: String,
+		/// This release's wasm on the build service.
+		wasm:  String,
+	},
+}
+
+impl Client {
+	/// The client without `--assets`: the built-in shell, its wasm this
+	/// release's on the build service.
+	#[cfg(tern_web_cdn)]
+	fn builtin() -> Self {
+		let wasm = wasm_url(&crate::update::build_url(), crate::VERSION);
+		let index = pin_wasm(INDEX, &wasm, env!("TERN_WEB_INTEGRITY"));
+		Self::Shell { index, wasm }
+	}
+
+	/// The client without `--assets` in a development build: the directory
+	/// `just tern-web` builds.
+	#[cfg(not(tern_web_cdn))]
+	fn builtin() -> Self {
+		Self::Dir(default_assets())
+	}
+
+	/// Where the client comes from, for the operator: its directory, or the
+	/// wasm's address.
+	fn source(&self) -> String {
+		match self {
+			Self::Dir(dir) => dir.display().to_string(),
+			#[cfg(tern_web_cdn)]
+			Self::Shell { wasm, .. } => wasm.clone(),
+		}
+	}
+}
+
+/// The address of Tern `version`'s wasm on the build service at `base`.
+#[cfg_attr(
+	not(any(tern_web_cdn, test)),
+	expect(dead_code, reason = "the built-in shell's; tested in every build")
+)]
+fn wasm_url(base: &str, version: &str) -> String {
+	format!("{base}/web/tern/{version}/stencil_tern_web_bg.wasm")
+}
+
+/// The page `index` loading its wasm from `url`, which the browser runs only
+/// when its digest is `integrity` (`sha384-<base64>`).
+#[cfg_attr(
+	not(any(tern_web_cdn, test)),
+	expect(dead_code, reason = "the built-in shell's; tested in every build")
+)]
+fn pin_wasm(index: &str, url: &str, integrity: &str) -> String {
+	index.replacen(WASM_LINK, &format!(r#"href="{url}" integrity="{integrity}""#), 1)
+}
+
+/// Where the web client is in a development build: `tern-web/` beside this
 /// executable's directory (`target/tern-web/` for `target/*/tern`).
+#[cfg(not(tern_web_cdn))]
 fn default_assets() -> PathBuf {
 	std::env::current_exe()
 		.ok()
@@ -450,7 +545,11 @@ fn handle(server: &Server, stream: TcpStream, pending: Pending) -> io::Result<()
 		("GET", "/wire" | "/api") => upgrade(server, &head, reader, out, peer, local, pending),
 		("GET" | "HEAD", _) => {
 			drop(pending);
-			serve_file(&server.assets, &head, &mut out)
+			match &server.client {
+				Client::Dir(root) => serve_file(root, &head, &mut out),
+				#[cfg(tern_web_cdn)]
+				Client::Shell { index, .. } => serve_shell(index, &head, &mut out),
+			}
 		},
 		_ => respond(&mut out, "405 Method Not Allowed", "Allow: GET, HEAD\r\n", "GET only\n"),
 	}
@@ -477,7 +576,7 @@ fn serve_file(root: &Path, head: &Head, out: &mut TcpStream) -> io::Result<()> {
 		.ok()
 		.filter(|p| p.starts_with(&root))
 		.and_then(|p| File::open(p).ok());
-	let Some(mut file) = file else {
+	let Some(file) = file else {
 		let body = if head.path == "/" {
 			NO_CLIENT
 		} else {
@@ -486,15 +585,41 @@ fn serve_file(root: &Path, head: &Head, out: &mut TcpStream) -> io::Result<()> {
 		return respond(out, "404 Not Found", "", body);
 	};
 	let len = file.metadata()?.len();
+	send(&path, len, file, head, out)
+}
+
+/// Serves the built-in shell's file `head` names: `index` at `/` and
+/// `/index.html`, else one [`SHELL`] lists.
+#[cfg(tern_web_cdn)]
+fn serve_shell(index: &str, head: &Head, out: &mut TcpStream) -> io::Result<()> {
+	let (name, body) = match head.path.as_str() {
+		"/" | "/index.html" => ("/index.html", index.as_bytes()),
+		path => match SHELL.iter().find(|(name, _)| *name == path) {
+			Some(&file) => file,
+			None => return respond(out, "404 Not Found", "", "Not found\n"),
+		},
+	};
+	send(Path::new(name), body.len() as u64, body, head, out)
+}
+
+/// Answers `head` with the web client's file at `path`: `len` bytes of
+/// `body` (none for `HEAD`).
+fn send(
+	path: &Path,
+	len: u64,
+	mut body: impl io::Read,
+	head: &Head,
+	out: &mut TcpStream,
+) -> io::Result<()> {
 	write!(
 		out,
 		"HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {len}\r\nCache-Control: \
 		 no-cache\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: \
 		 close\r\n\r\n",
-		content_type(&path)
+		content_type(path)
 	)?;
 	if head.method != "HEAD" {
-		io::copy(&mut file, out)?;
+		io::copy(&mut body, out)?;
 	}
 	Ok(())
 }
@@ -807,6 +932,18 @@ mod tests {
 		assert!(read_head(&mut huge.as_bytes()).is_err());
 		assert!(read_head(&mut b"GET / SPDY/3\r\n\r\n".as_slice()).is_err());
 		assert!(read_head(&mut b"GET / HTTP/1.1\r\nno colon\r\n\r\n".as_slice()).is_err());
+	}
+
+	#[test]
+	fn the_built_in_shell_pins_the_pages_wasm_link_to_the_build_service() {
+		assert_eq!(INDEX.matches(WASM_LINK).count(), 1, "index.html links its wasm once");
+		let url = wasm_url("https://build.stencil.so", "1.2.3");
+		assert_eq!(url, "https://build.stencil.so/web/tern/1.2.3/stencil_tern_web_bg.wasm");
+		let page = pin_wasm(INDEX, &url, "sha384-abc");
+		assert!(!page.contains(WASM_LINK));
+		assert!(page.contains(
+			r#"<link id="wasm" rel="preload" as="fetch" crossorigin href="https://build.stencil.so/web/tern/1.2.3/stencil_tern_web_bg.wasm" integrity="sha384-abc">"#
+		));
 	}
 
 	#[test]

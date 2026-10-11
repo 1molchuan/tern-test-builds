@@ -805,11 +805,8 @@ fn connect(app: &mut Tern, host: HostId) {
 			if !matches!(feed.source, Source::None) {
 				feed.switch(Source::None);
 			}
-			let name = name();
-			feed.note = Some(format!(
-				"{name} runs a Tern too old to list its processes: update Tern on {name} (`tern \
-				 remote update` there) to see them here."
-			));
+			let old = super::hosts::too_old(&name(), "see its processes here");
+			feed.note = Some(format!("{}. {}", old.title, old.detail));
 		},
 		// Out of reach: a session keeps its last sample until the link is
 		// back.

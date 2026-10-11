@@ -11,14 +11,15 @@
 # `permissions: id-token: write`) for audience $BUILD_AUDIENCE (default
 # build.stencil.so), declares the build with each file's name, size and
 # sha256, PUTs every file straight to R2 through the presigned URL the service
-# returns, then publishes the build. PLATFORM is macos, linux, linux-musl or
-# windows; ARCH is arm64, x86_64 or universal; KIND is archive (the default:
-# the portable package the app updates itself from), installer (what people
-# download and run) or symbols (the target's debug symbols, for admins, kept
-# after the build is gone). $BUILD_URL (default https://build.stencil.so)
-# selects the service. $BUILD_NOTES, when set, names a Markdown file
-# published as the build's release notes (the version's CHANGELOG.md
-# section).
+# returns, then publishes the build. PLATFORM is macos, linux, linux-musl,
+# windows or web; ARCH is arm64, x86_64, universal or wasm32; KIND is archive
+# (the default: the portable package the app updates itself from), installer
+# (what people download and run), symbols (the target's debug symbols, for
+# admins, kept after the build is gone) or web (a file of the product's web
+# client, served to anyone at /web/PRODUCT/VERSION/NAME). $BUILD_URL
+# (default https://build.stencil.so) selects the service. $BUILD_NOTES, when
+# set, names a Markdown file published as the build's release notes (the
+# version's CHANGELOG.md section).
 set -euo pipefail
 
 if (($# < 3)); then
@@ -50,12 +51,13 @@ token=$(jq -r .value <<<"$token")
 
 # Splits FILE:PLATFORM:ARCH[:KIND] into $file, $platform, $arch and $kind,
 # from the right, so FILE may hold `:`. A last field naming a kind is KIND
-# (no arch is named archive, installer or symbols); otherwise KIND is archive.
+# (no arch is named archive, installer, symbols or web); otherwise KIND is
+# archive.
 parse() {
 	local spec=$1
 	kind=${spec##*:}
 	case $kind in
-	archive | installer | symbols) spec=${spec%:*} ;;
+	archive | installer | symbols | web) spec=${spec%:*} ;;
 	*) kind=archive ;;
 	esac
 	arch=${spec##*:}

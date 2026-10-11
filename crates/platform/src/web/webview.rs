@@ -209,7 +209,9 @@ fn rounded(rect: Rect, radius: [f64; 4]) -> String {
 /// Moves frame `id` to `rect` and, with `look`, gives it its corners,
 /// transform, opacity, pointer input, clip and holes, placing it once for
 /// both. `look.scrollbars` is not applied: the embedding page cannot style
-/// a cross-origin frame's document.
+/// a cross-origin frame's document. `look.isolated` sandboxes the frame
+/// (`allow-scripts` only: an opaque origin) with no referrer; a change
+/// reloads the page, as a sandbox only applies to the next navigation.
 pub fn update(shared: &Shared, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
 	let mut frames = shared.webviews.0.borrow_mut();
 	let Some(frame) = frames.iter_mut().find(|f| f.id == id) else {
@@ -217,8 +219,12 @@ pub fn update(shared: &Shared, id: WebViewId, rect: Rect, look: Option<&WebViewL
 	};
 	frame.rect = rect;
 	if let Some(look) = look {
+		let isolated = frame.look.isolated;
 		frame.look.clone_from(look);
 		restyle(frame);
+		if isolated != look.isolated && !frame.url.is_empty() {
+			frame.element.set_src(&frame.url);
+		}
 	}
 	place(shared, frame);
 }
@@ -226,6 +232,13 @@ pub fn update(shared: &Shared, id: WebViewId, rect: Rect, look: Option<&WebViewL
 /// Applies `frame`'s look as CSS on its element.
 fn restyle(frame: &Frame) {
 	let look = &frame.look;
+	if look.isolated {
+		let _ = frame.element.set_attribute("sandbox", "allow-scripts");
+		let _ = frame.element.set_attribute("referrerpolicy", "no-referrer");
+	} else {
+		let _ = frame.element.remove_attribute("sandbox");
+		let _ = frame.element.remove_attribute("referrerpolicy");
+	}
 	let style = frame.element.style();
 	let [tl, tr, br, bl] = look.radius;
 	let _ = style.set_property("border-radius", &format!("{tl}px {tr}px {br}px {bl}px"));

@@ -275,6 +275,24 @@ pub struct Hosts {
 	updates:   update::Updates,
 }
 
+/// The note shown when a host's Tern predates a feature.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TooOld {
+	/// The headline: who runs an older Tern.
+	pub title:  String,
+	/// What to do about it, and what it gets you.
+	pub detail: String,
+}
+
+/// The too-old note for host `name`, updating which lets the user `to`
+/// (a phrase such as "see its processes here").
+pub fn too_old(name: &str, to: &str) -> TooOld {
+	TooOld {
+		title:  format!("{name} runs an older Tern"),
+		detail: format!("Update Tern on {name} (`tern remote update` there) to {to}."),
+	}
+}
+
 /// Mounts the host button (before the session button) and the hidden
 /// dialog.
 pub fn mount(app: &mut Tern) {

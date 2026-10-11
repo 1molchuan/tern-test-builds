@@ -1179,6 +1179,26 @@ impl Client {
 		Self { shared }
 	}
 
+	/// The window's client nonce, keying state the daemon parks for it:
+	/// one random value per process (per tab session in a browser).
+	pub fn nonce(&self) -> u128 {
+		#[cfg(target_arch = "wasm32")]
+		{
+			super::websocket::nonce()
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			static NONCE: std::sync::LazyLock<u128> = std::sync::LazyLock::new(|| {
+				let mut bytes = [0u8; 16];
+				if let Err(error) = getrandom::fill(&mut bytes) {
+					tracing::warn!(%error, "no randomness for the client nonce");
+				}
+				u128::from_le_bytes(bytes)
+			});
+			*NONCE
+		}
+	}
+
 	/// Connects window key `window` to the user's daemon
 	/// ([`super::socket_path`]) if one runs, taking the key as `attach`
 	/// says.

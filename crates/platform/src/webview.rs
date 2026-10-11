@@ -157,6 +157,10 @@ pub struct WebViewLook {
 	/// The page shows its scrollbars; hosts that can hide them do so
 	/// without changing its layout (the scrollbar gutter stays).
 	pub scrollbars:  bool,
+	/// The page is isolated from the app: the web platform sandboxes its
+	/// frame (`allow-scripts` only, so an opaque origin) and sends no
+	/// referrer; native hosts ignore it.
+	pub isolated:    bool,
 	/// Areas the view does not cover: what the app draws above it there
 	/// shows through.
 	pub holes:       Vec<WebViewHole>,
@@ -176,6 +180,7 @@ impl Default for WebViewLook {
 			interactive: true,
 			wheel:       true,
 			scrollbars:  true,
+			isolated:    false,
 			holes:       Vec::new(),
 		}
 	}

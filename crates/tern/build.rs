@@ -18,12 +18,24 @@
 //! table leaves in place. It goes to this package's binaries alone; as a
 //! global link argument it reached dependencies' cdylibs too, where ld64.lld
 //! refuses it beside rustc's export list.
+//!
+//! With `TERN_WEB_PKG` set (release packaging: the directory wasm-pack built
+//! `crates/tern-web` into) `tern web serve` serves a shell built into the
+//! executable and the browser loads the wasm from build.stencil.so: this
+//! copies the JS glue (`stencil_tern_web.js`) to `OUT_DIR` for
+//! `include_bytes!`, sets `TERN_WEB_INTEGRITY` to the wasm's Subresource
+//! Integrity (`sha384-<base64>`) the page pins it with, and sets
+//! `cfg(tern_web_cdn)`. Without it `serve` serves a directory.
 
-use std::{env, fs, path::PathBuf};
+use std::{
+	env,
+	fs::{self, File},
+	io::Read as _,
+	path::PathBuf,
+};
 
-// Listed only for its features ("One build" in the workspace manifest).
-use data_encoding as _;
 use embed_resource::CompilationResult;
+use sha2::{Digest as _, Sha384};
 
 /// The protocol schema: the daemon's file importing the file hub's and the
 /// canvas hub's, and the network service's handshake importing the
@@ -35,6 +47,49 @@ fn main() {
 	protocol();
 	icon();
 	exports();
+	web_shell();
+}
+
+/// Embeds the web client's glue and the wasm's integrity when
+/// `TERN_WEB_PKG` names wasm-pack's output; nothing otherwise.
+fn web_shell() {
+	println!("cargo::rustc-check-cfg=cfg(tern_web_cdn)");
+	println!("cargo::rerun-if-env-changed=TERN_WEB_PKG");
+	let Some(pkg) = env::var_os("TERN_WEB_PKG").filter(|pkg| !pkg.is_empty()) else {
+		return;
+	};
+	let pkg = PathBuf::from(pkg);
+	let glue = pkg.join("stencil_tern_web.js");
+	let wasm = pkg.join("stencil_tern_web_bg.wasm");
+	for file in [&glue, &wasm] {
+		println!("cargo::rerun-if-changed={}", file.display());
+		assert!(
+			file.is_file(),
+			"TERN_WEB_PKG is {} but {} is not a file: build the web client there with `wasm-pack build \
+			 crates/tern-web --release --target web --no-pack --out-dir DIR`",
+			pkg.display(),
+			file.display(),
+		);
+	}
+	let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+	fs::copy(&glue, out.join("stencil_tern_web.js"))
+		.unwrap_or_else(|error| panic!("copying {}: {error}", glue.display()));
+	// Streamed: the wasm is tens of megabytes.
+	let mut file =
+		File::open(&wasm).unwrap_or_else(|error| panic!("opening {}: {error}", wasm.display()));
+	let mut hasher = Sha384::new();
+	let mut buf = vec![0; 1 << 20];
+	loop {
+		match file.read(&mut buf) {
+			Ok(0) => break,
+			Ok(n) => hasher.update(&buf[..n]),
+			Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {},
+			Err(error) => panic!("reading {}: {error}", wasm.display()),
+		}
+	}
+	let integrity = data_encoding::BASE64.encode(&hasher.finalize());
+	println!("cargo::rustc-env=TERN_WEB_INTEGRITY=sha384-{integrity}");
+	println!("cargo::rustc-cfg=tern_web_cdn");
 }
 
 /// Links Tern's executables without dyld exports when packaging for Apple

@@ -561,6 +561,16 @@ pub fn cancel(app: &mut Tern, id: TaskId) -> bool {
 	removed
 }
 
+/// Records a heartbeat skipped for an empty checklist ([`stencil_carly::Event::Skipped`]).
+pub fn skipped(app: &mut Tern, id: TaskId) {
+	app.carly.tasks.running.remove(&id);
+	let _ = store(app).record(id, Run {
+		at:      Timestamp::now(),
+		outcome: Outcome::Skipped,
+		text:    None,
+	});
+}
+
 /// Finishes a model task and records its outcome.
 pub fn finished(app: &mut Tern, id: TaskId, text: &str, error: Option<&str>) {
 	app.carly.tasks.running.remove(&id);
@@ -675,26 +685,14 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 		});
 		return;
 	}
-	let prompt = if id == TaskId(0) {
-		let checklist = app
-			.carly
-			.agent
-			.as_ref()
-			.and_then(|a| a.workspace().checklist());
-		match checklist {
-			Some(checklist) => stencil_carly::heartbeat::prompt(&checklist),
-			None if app.session.ephemeral() => String::from("Run the heartbeat checklist."),
-			None => {
-				let _ = store(app).record(id, Run {
-					at:      Timestamp::now(),
-					outcome: Outcome::Skipped,
-					text:    None,
-				});
-				return;
-			},
-		}
-	} else {
+	// The agent builds the heartbeat's prompt from its checklist and puts this
+	// text after it ([`stencil_carly::Agent::run_task`]).
+	let prompt = if id != TaskId(0) {
 		task.prompt.clone().unwrap_or_else(|| task.title.clone())
+	} else if app.session.ephemeral() {
+		String::from("Run the heartbeat checklist.")
+	} else {
+		String::new()
 	};
 	let mut text = prompt;
 	if let Some(result) = &result {
