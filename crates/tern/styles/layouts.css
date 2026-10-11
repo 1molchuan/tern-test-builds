@@ -205,9 +205,11 @@ html.lay-studio {
 
 /* motion (tabbar.rs): the active fill flowing to another tab is a
    .tb-pill laid over both tabs and shaped on its way (an animated
-   -stencil-shape: the tab it leaves stretching toward the new one), the
-   tabs' own fill hidden meanwhile and handed over without a fade; a closed
-   tab's button fades out at its last place */
+   -stencil-shape: the tab it leaves stretching toward the new one), its
+   .tb-fill layers the old tab's fill and the new one's (data-tc, tabs.css)
+   crossfading. The tabs' own fill hides meanwhile and comes back without a
+   fade, but for the ring the liquid shape can't trace, which fades in; a
+   closed tab's button fades out at its last place */
 .tb-tabs {
 	position: relative;
 	z-index: 0;
@@ -218,12 +220,17 @@ html.lay-studio {
 	display: none;
 	pointer-events: none;
 	border-radius: 8px;
-	background: var(--l1);
 	html.lay-float &,
 	html.lay-tiles &,
 	html.lay-studio & {
 		display: block;
 	}
+}
+.tb-fill {
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	background: var(--l1);
 }
 #tabbar .tb-tabs.flying .tt {
 	transition: none;
@@ -236,7 +243,7 @@ html.lay-float,
 html.lay-tiles,
 html.lay-studio {
 	#tabbar .tt.on {
-		transition: none;
+		transition: box-shadow 0.12s var(--ease);
 	}
 }
 .tt.leaving {
@@ -569,7 +576,7 @@ html.lay-float {
 			background: var(--l2);
 		}
 	}
-	.tb-pill {
+	.tb-fill {
 		background: var(--l2);
 	}
 	.tb-sp {

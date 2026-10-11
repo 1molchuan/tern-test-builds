@@ -69,7 +69,11 @@ impl Ai {
 	/// Asks `model` ([`DEFAULT_MODEL`] when blank) within [`TIMEOUT`].
 	pub fn new(model: &str) -> Self {
 		let model = model.trim();
-		let model = if model.is_empty() { DEFAULT_MODEL } else { model };
+		let model = if model.is_empty() {
+			DEFAULT_MODEL
+		} else {
+			model
+		};
 		Self { model: model.to_owned(), timeout: TIMEOUT }
 	}
 

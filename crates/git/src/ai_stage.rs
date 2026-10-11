@@ -505,7 +505,9 @@ impl Judge {
 			self.next += 1;
 			let prompt = unit_prompt(&self.instruction, &self.paths, &self.units[at]);
 			let ticket = take_ticket(tickets);
-			self.ai.post(gateway, ticket, &self.ai.chat(UNIT_SYSTEM, &prompt));
+			self
+				.ai
+				.post(gateway, ticket, &self.ai.chat(UNIT_SYSTEM, &prompt));
 			self.in_flight.insert(ticket, Slot::Unit(at));
 		}
 		self.progress = format!("Judging {}/{total} changes…", self.settled);
@@ -528,7 +530,9 @@ impl Judge {
 		let picked: Vec<&Unit> = ranked.iter().map(|&at| &self.units[at]).collect();
 		let prompt = verify_prompt(&self.instruction, &picked);
 		let ticket = take_ticket(tickets);
-		self.ai.post(gateway, ticket, &self.ai.chat(UNIT_SYSTEM, &prompt));
+		self
+			.ai
+			.post(gateway, ticket, &self.ai.chat(UNIT_SYSTEM, &prompt));
 		self.in_flight.insert(ticket, Slot::Verify);
 		self.scores = Some(scores);
 		self.progress = String::from("Verifying…");
