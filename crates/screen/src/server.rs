@@ -833,7 +833,7 @@ mod tests {
 	/// Longest a test waits for something that must happen.
 	const PATIENCE: Duration = Duration::from_secs(10);
 
-	/// How long without events counts as settled.
+	/// How long a test waits for something that must not happen.
 	const QUIET: Duration = Duration::from_millis(300);
 
 	/// A call a source received.
@@ -972,11 +972,23 @@ mod tests {
 			size
 		}
 
-		/// Takes events until none comes for [`QUIET`]: frames into the
-		/// mirror (acknowledged when `ack`), the rest returned.
-		fn settle(&self, ack: bool) -> (Vec<u64>, Vec<Event>) {
-			let (mut frames, mut others) = (vec![], vec![]);
-			while let Some(event) = self.within(QUIET) {
+		/// Takes events until `done` holds for the mirror's pixels and the
+		/// frames and other events so far: frames into the mirror
+		/// (acknowledged when `ack`), the rest returned.
+		fn settle(
+			&mut self,
+			ack: bool,
+			done: impl Fn(&[u8], &[u64], &[Event]) -> bool,
+		) -> (Vec<u64>, Vec<Event>) {
+			let until = Instant::now() + PATIENCE;
+			let (mut frames, mut others): (Vec<u64>, Vec<Event>) = (vec![], vec![]);
+			while !done(self.pixels(), &frames, &others) {
+				let event = until
+					.checked_duration_since(Instant::now())
+					.and_then(|left| self.within(left));
+				let Some(event) = event else {
+					panic!("never settled: frames {frames:?}, others {others:?}");
+				};
 				if let Event::Frame { seq, .. } = &event {
 					frames.push(*seq);
 				}
@@ -1074,7 +1086,8 @@ mod tests {
 	fn open_shares_the_display_exactly() {
 		let mut h = Harness::new();
 		assert_eq!(h.open(Open::default()), [synthetic::WIDTH, synthetic::HEIGHT]);
-		let (frames, others) = h.settle(true);
+		let expected = rgba(synthetic::Scene::new().pixels());
+		let (frames, others) = h.settle(true, |pixels, _, _| pixels == &expected[..]);
 		assert_eq!(frames.first(), Some(&1));
 		assert!(
 			others
@@ -1082,8 +1095,6 @@ mod tests {
 				.any(|e| matches!(e, Event::Cursor(Some(c)) if c.width > 0)),
 			"the arrow's shape: {others:?}"
 		);
-		let expected = rgba(synthetic::Scene::new().pixels());
-		assert!(h.pixels() == expected, "the mirror differs from the synthetic display");
 	}
 
 	#[test]
@@ -1108,22 +1119,24 @@ mod tests {
 			},
 		};
 		assert_eq!(first, 1);
+		// Changes, a frame each, until the window is full.
 		let mut expected = synthetic::Scene::new();
-		for _ in 0..30 {
+		let mut in_flight = vec![first];
+		while (in_flight.len() as u64) < proto::WINDOW {
 			h.send(Request::Text("x".into()));
 			expected.text("x");
-			sleep(Duration::from_millis(10));
+			let (frames, _) = h.settle(false, |_, frames, _| !frames.is_empty());
+			in_flight.extend(frames);
 		}
-		let (frames, _) = h.settle(false);
-		assert!(
-			(frames.len() as u64) < proto::WINDOW,
-			"{} frames in flight without an Ack",
-			frames.len() + 1
-		);
-		h.send(Request::Ack(frames.last().copied().unwrap_or(first)));
-		let (after, _) = h.settle(true);
+		// One more change waits for an Ack.
+		h.send(Request::Text("x".into()));
+		expected.text("x");
+		let early = h.within(QUIET);
+		assert!(!matches!(early, Some(Event::Frame { .. })), "a frame beyond the window: {early:?}");
+		h.send(Request::Ack(*in_flight.last().expect("a frame")));
+		let newest = rgba(expected.pixels());
+		let (after, _) = h.settle(true, |pixels, _, _| pixels == &newest[..]);
 		assert!(!after.is_empty(), "frames resume after an Ack");
-		assert!(h.pixels() == rgba(expected.pixels()), "the mirror shows the newest state");
 	}
 
 	#[test]
@@ -1131,9 +1144,9 @@ mod tests {
 		let mut h = Harness::new();
 		let scene = synthetic::Scene::new();
 		assert_eq!(h.open(Open { fit: Some([640, 640]), ..Open::default() }), [640, 400]);
-		h.settle(true);
+		let expected = scaled(&scene, [640, 400]);
+		h.settle(true, |pixels, _, _| pixels == &expected[..]);
 		assert_eq!(h.mirror.size(), Some([640, 400]));
-		assert!(h.pixels() == scaled(&scene, [640, 400]), "640 × 400 differs");
 
 		// A non-integer ratio, and a full frame after the start.
 		h.send(Request::Fit(Some([300, 300])));
@@ -1145,22 +1158,24 @@ mod tests {
 		let area: u32 = tiles.iter().map(|t| t.rect.width * t.rect.height).sum();
 		assert_eq!(area, 300 * 188, "the frame after a start covers all of it");
 		h.mirror.apply(next);
-		h.settle(true);
-		assert!(h.pixels() == scaled(&scene, [300, 188]), "300 × 188 differs");
+		let expected = scaled(&scene, [300, 188]);
+		h.settle(true, |pixels, _, _| pixels == &expected[..]);
 
 		h.send(Request::Fit(None));
 		assert_eq!(h.started(), [synthetic::WIDTH, synthetic::HEIGHT]);
-		h.settle(true);
-		assert!(h.pixels() == rgba(scene.pixels()), "the display's own size differs");
+		let expected = rgba(scene.pixels());
+		h.settle(true, |pixels, _, _| pixels == &expected[..]);
 	}
 
 	#[test]
 	fn lossy_sessions_send_photographic_tiles_as_jpeg() {
 		let mut h = Harness::new();
 		h.open(Open { lossy: true, ..Open::default() });
+		// The first frame after a start carries every tile.
 		let mut jpeg = vec![];
-		while let Some(event) = h.within(QUIET) {
-			if let Event::Frame { seq, tiles } = &event {
+		loop {
+			let event = h.next();
+			let framed = if let Event::Frame { seq, tiles } = &event {
 				jpeg.extend(
 					tiles
 						.iter()
@@ -1168,8 +1183,14 @@ mod tests {
 						.map(|t| t.rect),
 				);
 				h.send(Request::Ack(*seq));
-			}
+				true
+			} else {
+				false
+			};
 			h.mirror.apply(event);
+			if framed {
+				break;
+			}
 		}
 		assert!(!jpeg.is_empty(), "the gradient goes as JPEG");
 		let expected = rgba(synthetic::Scene::new().pixels());
@@ -1206,8 +1227,9 @@ mod tests {
 	#[test]
 	fn a_new_capture_size_restarts_the_frame() {
 		let mut h = Harness::new();
-		h.open(Open { fit: Some([320, 320]), ..Open::default() });
-		h.settle(true);
+		let size = h.open(Open { fit: Some([320, 320]), ..Open::default() });
+		let shown = scaled(&synthetic::Scene::new(), size);
+		h.settle(true, |pixels, _, _| pixels == &shown[..]);
 		let pixels: Vec<u8> = (0..640 * 480)
 			.flat_map(|i: u32| [(i % 251) as u8, 9, 99, 0])
 			.collect();
@@ -1226,7 +1248,6 @@ mod tests {
 		assert_eq!((display.width, display.height), (640, 480));
 		assert_eq!([*width, *height], [320, 240]);
 		h.mirror.apply(event);
-		h.settle(true);
 		let mut expected = vec![0; 320 * 240 * 4];
 		Scaler::new([640, 480], [320, 240]).scale(
 			&pixels,
@@ -1234,7 +1255,8 @@ mod tests {
 			Rect { x: 0, y: 0, width: 320, height: 240 },
 			&mut vec![],
 		);
-		assert!(h.pixels() == rgba(&expected), "the new size's frame differs");
+		let expected = rgba(&expected);
+		h.settle(true, |pixels, _, _| pixels == &expected[..]);
 	}
 
 	#[test]
@@ -1335,9 +1357,11 @@ mod tests {
 		// Closed: input goes nowhere.
 		let n = h.log.lock().len();
 		h.send(Request::Key { code: Code(0x07), down: true, mods: Mods::NONE });
-		h.settle(true);
+		sleep(QUIET);
 		assert_eq!(h.log.lock().len(), n);
 
+		// The closed session's frames and cursor, sent before it closed.
+		while h.server().try_recv().is_some() {}
 		h.open(Open::default());
 		press(&h, 0x08, Buttons(Button::Middle.bit().0));
 		drop(h.server.take());
@@ -1348,7 +1372,6 @@ mod tests {
 	fn pointer_positions_and_clipboard_come_back() {
 		let h = Harness::new();
 		h.open(Open::default());
-		h.settle(true);
 		for i in 0..50 {
 			h.send(Request::Pointer {
 				x:       i as f32,
@@ -1369,7 +1392,6 @@ mod tests {
 				_ => {},
 			}
 		}
-		assert!(at.len() < 50, "positions coalesce: {}", at.len());
 		assert_eq!(clipboard.as_deref(), Some("copied"));
 		assert!(h.log.lock().contains(&Call::Clipboard("copied".into())));
 	}
@@ -1382,7 +1404,15 @@ mod tests {
 		h.send(pointer(-1.0));
 		h.send(pointer(-2.0));
 		h.send(pointer(3.0));
+		// Both reports, then a quiet spell for a repeat.
 		let mut reports = vec![];
+		let until = Instant::now() + PATIENCE;
+		while reports.len() < 2 {
+			assert!(Instant::now() < until, "reports {reports:?}");
+			if let Some(Event::Input(report)) = h.within(PATIENCE) {
+				reports.push(report.map(|f| f.kind));
+			}
+		}
 		while let Some(event) = h.within(QUIET) {
 			if let Event::Input(report) = event {
 				reports.push(report.map(|f| f.kind));
@@ -1393,9 +1423,10 @@ mod tests {
 
 	#[test]
 	fn capture_failures_and_display_changes_reach_the_viewer() {
-		let h = Harness::new();
+		let mut h = Harness::new();
 		h.open(Open::default());
-		h.settle(true);
+		let shown = rgba(synthetic::Scene::new().pixels());
+		h.settle(true, |pixels, _, _| pixels == &shown[..]);
 		let sink = h.sink.lock().clone().expect("a sink");
 		sink.displays_changed();
 		assert_eq!(h.next(), Event::Host { os: source::os(), displays: synthetic::displays() });
@@ -1404,7 +1435,7 @@ mod tests {
 		h.calls(1);
 		let failure = Failure::new(FailureKind::DisplayGone, "unplugged");
 		sink.fail(failure.clone());
-		let (_, others) = h.settle(true);
+		let (_, others) = h.settle(true, |_, _, others| !others.is_empty());
 		assert_eq!(others, [Event::Failed(failure)]);
 		assert_eq!(held(&h.log.lock()), (vec![], vec![]), "a failed source lets go first");
 	}

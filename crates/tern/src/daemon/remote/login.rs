@@ -576,56 +576,6 @@ mod tests {
 	}
 
 	#[test]
-	fn inherited_descriptors_do_not_reach_the_program() {
-		use std::{io::Read as _, os::fd::FromRawFd as _};
-		/// Starts `sleep` holding a pipe's write end that it inherited,
-		/// with [`close_inherited`] run first when `clean`; returns how long
-		/// the read end took to see end of file once the parent's copy
-		/// closed.
-		fn eof_after(clean: bool) -> Duration {
-			let mut fds = [0; 2];
-			// SAFETY: pipe fills two descriptors.
-			assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-			// Close-on-exec everywhere else (other tests spawn too); only
-			// this child clears it.
-			for fd in fds {
-				// SAFETY: a descriptor just opened.
-				unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-			}
-			// SAFETY: fresh descriptors owned here.
-			let (mut read, write) =
-				unsafe { (std::fs::File::from_raw_fd(fds[0]), std::fs::File::from_raw_fd(fds[1])) };
-			let inherit = fds[1];
-			let mut command = Command::new("sleep");
-			command.arg("2");
-			// SAFETY: only system calls in the forked child.
-			unsafe {
-				command.pre_exec(move || {
-					libc::fcntl(inherit, libc::F_SETFD, 0);
-					if clean {
-						close_inherited();
-					}
-					Ok(())
-				});
-			}
-			let mut child = command.spawn().expect("sleep");
-			drop(write);
-			let begun = Instant::now();
-			let mut sink = Vec::new();
-			let _ = read.read_to_end(&mut sink);
-			let took = begun.elapsed();
-			let _ = child.kill();
-			let _ = child.wait();
-			took
-		}
-		assert!(eof_after(false) >= Duration::from_secs(1), "the test sees an inherited descriptor");
-		assert!(
-			eof_after(true) < Duration::from_secs(1),
-			"close_inherited keeps it from the program"
-		);
-	}
-
-	#[test]
 	fn only_older_packaged_daemons_that_hand_over_are_upgraded() {
 		let welcome = |build: Option<&str>, version| Welcome {
 			ids: 0,

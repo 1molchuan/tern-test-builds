@@ -301,7 +301,10 @@ fn a_program_keeps_running_while_detached_and_reattaching_restores_it() {
 	client.publish(String::from("{\"layout\":1}"));
 	client.detach();
 	drop(term);
-	thread::sleep(Duration::from_millis(600));
+	// With no window attached, a script sees the counter run on.
+	let (script, _) = connect_cli(&d.socket);
+	capture_until(&script, pane, "the counter running detached", |t| last_tick(t) > before + 10);
+	script.detach();
 
 	let (client, welcome) = connect(&d.socket);
 	assert_eq!(welcome.layout.as_deref(), Some("{\"layout\":1}"), "the structure is kept");
@@ -1486,18 +1489,27 @@ fn two_windows_showing_different_tabs_do_not_echo_each_others_structure() {
 		(b.tabs.len() == 2).then_some(())
 	});
 	b.publish();
-	let deadline = Instant::now() + Duration::from_millis(500);
-	let mut layouts = 0;
-	while Instant::now() < deadline {
+	// Both windows go on polling and publishing: the watcher hears A's two
+	// structures, then nothing more for a while.
+	let mut exchange = || {
 		a.poll();
 		b.poll();
 		a.publish();
 		b.publish();
-		layouts += watcher
+		watcher
 			.updates()
 			.iter()
 			.filter(|u| matches!(u, Update::Layout(_)))
-			.count();
+			.count()
+	};
+	let mut layouts = 0;
+	eventually("A's two structures at the watcher", || {
+		layouts += exchange();
+		(layouts >= 2).then_some(())
+	});
+	let deadline = Instant::now() + Duration::from_millis(500);
+	while Instant::now() < deadline {
+		layouts += exchange();
 		thread::sleep(Duration::from_millis(10));
 	}
 	assert_eq!(layouts, 2, "A's two structures, and nothing echoed between the windows");

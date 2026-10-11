@@ -15,7 +15,9 @@ use stencil_term::{
 	prompt_bar::{BarLook, BarState, StyledRun},
 };
 
-use crate::support::{Home, PATIENCE, bars, columns, dump, live_bar, run, screen_text, which};
+use crate::support::{
+	Home, PATIENCE, bars, columns, dump, fifo, live_bar, run, screen_text, which,
+};
 
 /// Where fish reads its configuration from below a [`Home`].
 const CONFIG_PATH: &str = ".config/fish/config.fish";
@@ -397,12 +399,16 @@ fn fish_keeps_one_current_bar_that_follows_the_prompt() {
 	// While a command runs, its prompt's bar stays current; the next prompt
 	// takes over from it.
 	let row = rows[3];
-	run(&mut session.term, "sleep 1");
+	// The `read` runs until the test opens the gate.
+	let gate = home.dir.join("gate");
+	fifo(&gate);
+	run(&mut session.term, "read v <gate");
 	let running = session.wait(|term| {
 		!term.screen().prompt_bar_up() && term.screen().cursor_cell() == Some((row + 1, 0))
 	});
 	assert!(running, "{}", dump(&session.term));
 	assert_eq!(live_bar(&session.term).map(|(at, _)| at), Some(row), "{}", dump(&session.term));
+	std::fs::write(&gate, "\n").expect("opens the gate");
 	let next = session.prompt(5);
 	assert_eq!(next, row + 1, "{}", dump(&session.term));
 	let states = bar_states(&session.term);

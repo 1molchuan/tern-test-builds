@@ -120,7 +120,9 @@ mod tests {
 	use mlua::{AnyUserData, Value};
 	use stencil_plugins::vm::{Awaitable, Context, Owner, Profile, Setup, Vm};
 
-	use super::super::CALL;
+	/// The budget of the tests' calls into a VM: the window's 50 ms
+	/// ([`Context::budget`]) would trip on a loaded run.
+	const BUDGET: Duration = Duration::from_secs(10);
 
 	/// A window VM of plugin `id` with `tern.secrets`.
 	fn plugin(dir: &tempfile::TempDir, id: &str) -> Vm {
@@ -139,7 +141,9 @@ mod tests {
 	/// Runs `code`, which returns an awaitable, and waits for its result: the
 	/// bytes of a string, `None` for nil.
 	fn run(vm: &Vm, code: &str) -> Result<Option<Vec<u8>>, String> {
-		let data: AnyUserData = vm.call("test", CALL, |lua| lua.load(code).eval()).unwrap();
+		let data: AnyUserData = vm
+			.call("test", BUDGET, |lua| lua.load(code).eval())
+			.unwrap();
 		let id = data.borrow::<Awaitable>().unwrap().id;
 		let deadline = Instant::now() + Duration::from_secs(10);
 		loop {

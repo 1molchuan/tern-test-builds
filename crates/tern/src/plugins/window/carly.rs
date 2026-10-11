@@ -538,6 +538,10 @@ mod tests {
 	use super::*;
 	use crate::{session::Session, settings::Settings};
 
+	/// The budget of the tests' own calls into a VM: the window's 50 ms
+	/// ([`Context::budget`]) would trip on a loaded run.
+	const BUDGET: Duration = Duration::from_secs(10);
+
 	static NEXT: AtomicU64 = AtomicU64::new(0);
 
 	struct TestDir(PathBuf);
@@ -575,7 +579,7 @@ mod tests {
 		let handlers = Rc::new(RefCell::new(Handlers::default()));
 		super::super::install(&plugin, &handlers, std::sync::Arc::new(|| {})).unwrap();
 		plugin
-			.call("entry", CALL, |lua| lua.load(source).exec())
+			.call("entry", BUDGET, |lua| lua.load(source).exec())
 			.unwrap();
 		let mut app = Tern::new(Session::new(Settings::default(), dir.0.clone(), true));
 		app.plugins = Window::default();
@@ -608,7 +612,7 @@ mod tests {
 		tern.carly.export("later", {sig="() -> string", doc="A delayed greeting."},
 			function(cx, call)
 				tern.timer(0, function() call:reply("later") end)
-				return call:wait(1000)
+				return call:wait(10000)
 			end)
 		tern.carly.export("optional", {sig="(name: string?) -> string", doc="An optional argument."},
 			function(name, cx, call) return name or "default" end)
@@ -732,7 +736,7 @@ mod tests {
 		assert_eq!(context(&mut h.app), "");
 		let p = &h.app.plugins.plugins[0];
 		p.vm
-			.call("replace context", CALL, |lua| {
+			.call("replace context", BUDGET, |lua| {
 				lua.load("tern.carly.context(function() return string.rep('x', 1000) end)")
 					.exec()
 			})
@@ -802,7 +806,7 @@ mod tests {
 			tern.carly.export("quotes", {sig="() -> string", doc="A long escaped reply."},
 				function(cx, call)
 					tern.timer(0, function() call:reply(string.rep('"', 600000)) end)
-					return call:wait(1000)
+					return call:wait(10000)
 				end)
 			tern.carly.export("fits", {sig="() -> string", doc="An answer at the cap."},
 				function() return string.rep("x", 1024 * 1024 - 2) end)
@@ -859,7 +863,7 @@ mod tests {
 		for hook in ["timer", "window_start", "carly context", "export value"] {
 			with(&mut h.app, false, |window, app| {
 				let p = &window.plugins[0];
-				p.vm.call(hook, CALL, |lua| {
+				p.vm.call(hook, BUDGET, |lua| {
 					cx::scoped(lua, app, &cx::Caller::Plugin(String::from("hello")), |cx| {
 						cx.call_method::<()>("ask_carly", hook)
 					})
@@ -872,7 +876,7 @@ mod tests {
 		with(&mut h.app, false, |window, app| {
 			let p = &window.plugins[0];
 			p.vm
-				.call("command ask", CALL, |lua| {
+				.call("command ask", BUDGET, |lua| {
 					cx::scoped(lua, app, &cx::Caller::Plugin(String::from("hello")), |cx| {
 						cx.call_method::<()>("ask_carly", "a user question")
 					})
@@ -906,7 +910,7 @@ mod tests {
 		let mut h = harness(EXPORTS);
 		h.app.plugins.plugins[0]
 			.vm
-			.call("replace export", CALL, |lua| {
+			.call("replace export", BUDGET, |lua| {
 				lua.load(
 					r#"
 			tern.carly.export("greet", {sig="() -> string", doc="New version."},

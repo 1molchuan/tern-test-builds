@@ -732,11 +732,10 @@ fn restored_screens_reload_blobs_from_the_blob_cache() {
 			image("corrupt", &corrupt_id),
 		]}),
 	));
-	// The writes run in the background.
-	for _ in 0..200 {
-		if dir.join(&png_id).exists() && dir.join(&svg_id).exists() {
-			break;
-		}
+	// The writes run in the background (10 s: a loaded run can be slow).
+	let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+	while !(dir.join(&png_id).exists() && dir.join(&svg_id).exists()) {
+		assert!(std::time::Instant::now() < deadline, "the blob cache writes never landed");
 		std::thread::sleep(std::time::Duration::from_millis(5));
 	}
 	std::fs::write(dir.join(&corrupt_id), b"damaged on disk").expect("writes");

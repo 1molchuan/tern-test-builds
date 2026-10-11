@@ -2608,14 +2608,27 @@ mod tests {
 
 	#[test]
 	fn interrupting_a_query_reports_interrupted() {
+		use std::sync::{
+			Arc,
+			atomic::{AtomicBool, Ordering},
+		};
 		let conn = memory("");
 		let handle = conn.interrupt_handle().unwrap();
-		let stopper = std::thread::spawn(move || {
-			std::thread::sleep(std::time::Duration::from_millis(100));
-			handle.interrupt();
+		let stopped = Arc::new(AtomicBool::new(false));
+		// An interrupt before the statement starts is lost: repeat until it
+		// stops.
+		let stopper = std::thread::spawn({
+			let stopped = Arc::clone(&stopped);
+			move || {
+				while !stopped.load(Ordering::Acquire) {
+					handle.interrupt();
+					std::thread::sleep(std::time::Duration::from_millis(10));
+				}
+			}
 		});
 		let result = conn
 			.count("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c) SELECT i FROM c");
+		stopped.store(true, Ordering::Release);
 		stopper.join().unwrap();
 		assert!(matches!(result, Err(crate::Error::Interrupted)));
 	}

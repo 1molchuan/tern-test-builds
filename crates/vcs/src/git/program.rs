@@ -408,13 +408,15 @@ mod tests {
 		);
 		std::fs::write(&git, script).expect("wrapper");
 		std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-		let started = Instant::now();
-		let probed = probe_within(&git, Duration::from_secs(1));
-		let took = started.elapsed();
-		if let Ok(pid) = std::fs::read_to_string(&pid) {
-			let _ = Command::new("kill").arg(pid.trim()).status();
-		}
+		let probed = probe(&git);
+		// The leftover is still there to kill: the probe didn't wait for it.
+		let alive = std::fs::read_to_string(&pid).is_ok_and(|pid| {
+			Command::new("kill")
+				.arg(pid.trim())
+				.status()
+				.is_ok_and(|s| s.success())
+		});
 		assert_eq!(probed, Ok(()));
-		assert!(took < Duration::from_secs(30), "waited for the leftover process: {took:?}");
+		assert!(alive, "waited for the leftover process");
 	}
 }

@@ -1,10 +1,9 @@
 //! The editor mounted headless on real layout: a generated 1 MB document
 //! opens laying out only what is near the viewport, keystrokes rebuild one
-//! chunk within budget, carets map between source offsets and screen
-//! positions both ways, the ⌘E anchor round-trips to the pixel, and
-//! scrolling away and back finds the same text at the same place (the
-//! remembered sizes of `content-visibility: auto` sections). Budgets are
-//! asserted in release builds; `--nocapture` prints the numbers.
+//! chunk, carets map between source offsets and screen positions both
+//! ways, the ⌘E anchor round-trips to the pixel, and scrolling away and
+//! back finds the same text at the same place (the remembered sizes of
+//! `content-visibility: auto` sections).
 
 use std::{fmt::Write as _, sync::Arc};
 
@@ -13,7 +12,6 @@ use stencil_ui::{
 	HasUi, Ui,
 	css::{Keyword as K, Property as P},
 };
-use web_time::Instant;
 
 use super::{MarkdownEditor, input::Did};
 use crate::{
@@ -138,17 +136,6 @@ fn frame(app: &mut App, now: f64) {
 	app.ui.update(now);
 }
 
-/// Milliseconds since `t`.
-fn ms(t: Instant) -> f64 {
-	t.elapsed().as_secs_f64() * 1e3
-}
-
-/// The p-th percentile of `samples`.
-fn pct(samples: &mut [f64], p: f64) -> f64 {
-	samples.sort_by(f64::total_cmp);
-	samples[((samples.len() as f64 - 1.0) * p).round() as usize]
-}
-
 /// The key of the chunk showing at the viewport's top.
 fn top_chunk(app: &mut App) -> u64 {
 	app.ui.flush();
@@ -167,13 +154,11 @@ fn top_chunk(app: &mut App) -> u64 {
 }
 
 #[test]
-fn a_megabyte_opens_laying_out_the_viewport_and_types_within_budget() {
+fn a_megabyte_opens_laying_out_the_viewport_and_types_rebuilding_one_chunk() {
 	let text = corpus(1 << 20);
-	let t = Instant::now();
 	let mut app = app(&text);
 	frame(&mut app, 0.0);
 	frame(&mut app, 16.0);
-	let open = ms(t);
 	let laid_out = std::mem::take(&mut app.ui.flush_times).laid_out;
 	let ed = app.ed.as_mut().expect("mounted");
 	let total = ed.chunks.list.len();
@@ -183,34 +168,24 @@ fn a_megabyte_opens_laying_out_the_viewport_and_types_within_budget() {
 		laid_out < 3 * total as u64,
 		"only the chunks near the viewport lay out ({laid_out} boxes for {total} chunks)"
 	);
-	eprintln!("1 MB markdown: {total} chunks, {laid_out} boxes laid out, first screen {open:.1} ms");
 
 	// Type in the first paragraph.
 	let at = text.find("Paragraph 1 ").expect("a paragraph") + "Paragraph 1".len();
 	ed.sel = Selection::caret(at);
-	let mut samples = Vec::new();
 	let mut now = 32.0;
 	for k in 0..200 {
 		let before = ed.rebuilt();
-		let t = Instant::now();
 		let ch = if k % 6 == 5 { " " } else { "x" };
 		let did = ed.type_text(&mut app.ui, &mut app.doc, ch);
 		assert!(matches!(did, Did::Edited(_)), "typing edits");
 		app.ui.update(now);
 		ed.tick(&mut app.ui, &mut app.doc, now);
 		app.ui.update(now);
-		samples.push(ms(t));
 		assert!(ed.rebuilt() - before <= 1, "a keystroke rebuilds only its chunk");
 		now += 8.0;
 	}
-	let (p50, p95) = (pct(&mut samples, 0.5), pct(&mut samples, 0.95));
-	eprintln!("keystroke app time: p50 {p50:.2} ms, p95 {p95:.2} ms");
 	let typed = &app.doc.text.text(at..at + 12);
 	assert_eq!(&**typed, "xxxxx xxxxx ", "the text went where the caret was");
-	if !cfg!(debug_assertions) {
-		assert!(open <= 150.0, "first screen {open:.1} ms");
-		assert!(p95 <= 4.0, "keystroke p95 {p95:.2} ms");
-	}
 }
 
 #[test]

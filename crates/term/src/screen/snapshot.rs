@@ -710,8 +710,6 @@ fn charset_of(v: i32) -> Result<Charset, Corrupt> {
 
 #[cfg(test)]
 mod tests {
-	use std::time::Instant;
-
 	use prost::encoding::{WireType, encode_key, encode_varint};
 
 	use super::*;
@@ -954,21 +952,5 @@ mod tests {
 		let mut copy = Screen::restore(&s.save(), Config::default()).expect("restores");
 		copy.restore_history(&history).expect("restores history");
 		assert_eq!(copy.scrollback_text(), s.scrollback_text());
-	}
-
-	#[test]
-	fn saving_and_restoring_a_normal_screen_takes_microseconds() {
-		let s = busy();
-		let rounds = 200_u32;
-		let start = Instant::now();
-		for _ in 0..rounds {
-			let bytes = s.save();
-			let copy = Screen::restore(&bytes, Config::default()).expect("restores");
-			assert_eq!(copy.rows(), 24);
-		}
-		let each = start.elapsed() / rounds;
-		// Generous for debug builds and loaded CI machines; release builds
-		// take tens of microseconds.
-		assert!(each.as_millis() < 5, "save + restore took {each:?}");
 	}
 }

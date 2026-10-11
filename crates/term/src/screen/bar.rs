@@ -1273,8 +1273,10 @@ mod tests {
 		assert_eq!(all(term.screen()), [at(0, "~/a", Past), at(1, "~/a", Live)]);
 		assert_eq!(term.screen().cursor(), Some((1, 2)), "where the next input starts");
 		let due = term.sync_deadline().expect("the prediction has a deadline");
-		assert!(due > std::time::Instant::now());
-		std::thread::sleep(due - std::time::Instant::now() + std::time::Duration::from_millis(20));
+		std::thread::sleep(
+			due.saturating_duration_since(std::time::Instant::now())
+				+ std::time::Duration::from_millis(20),
+		);
 		assert!(term.pump(), "the restored bar is new to draw");
 		assert_eq!(all(term.screen()), [at(0, "~/a", Live)]);
 		assert_eq!(term.screen().cursor(), Some((1, 0)), "the real cursor again");

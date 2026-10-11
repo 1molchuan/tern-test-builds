@@ -4,7 +4,8 @@
 //! (`TERN_PROMPT_ENV`, `TERN_PROMPT_FILE`) as the daemon passes it.
 
 use std::{
-	path::PathBuf,
+	path::{Path, PathBuf},
+	process::Command,
 	thread,
 	time::{Duration, Instant},
 };
@@ -120,6 +121,27 @@ pub fn bars(term: &Terminal) -> Vec<(u16, RowBar)> {
 /// The live bar's row, if a prompt with a bar is up.
 pub fn live_bar(term: &Terminal) -> Option<(u16, RowBar)> {
 	bars(term).into_iter().find(|(_, bar)| bar.live())
+}
+
+/// Whether `PSReadLine` reads the line of the last prompt in `raw`: it starts
+/// by asking where the cursor is, which [`Terminal::pump`] answers, and drops
+/// what was typed before the answer.
+pub fn reading(raw: &[u8]) -> bool {
+	let last = |needle: &[u8]| {
+		raw.windows(needle.len())
+			.rposition(|window| window == needle)
+	};
+	last(b"\x1b[6n") > last(b"\x1b]133;B\x07")
+}
+
+/// Makes a named pipe at `path`: a command that reads it runs until the test
+/// writes it, however long the test takes to look.
+pub fn fifo(path: &Path) {
+	let made = Command::new("mkfifo")
+		.arg(path)
+		.status()
+		.expect("runs mkfifo");
+	assert!(made.success(), "mkfifo {}", path.display());
 }
 
 /// Types `line` and Enter.

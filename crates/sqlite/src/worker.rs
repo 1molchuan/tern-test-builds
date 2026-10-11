@@ -162,7 +162,10 @@ impl<T> Pending<T> {
 
 #[cfg(test)]
 mod tests {
-	use std::sync::Arc;
+	use std::{
+		sync::Arc,
+		time::{Duration, Instant},
+	};
 
 	use super::Db;
 	use crate::conn::{OpenOptions, Target};
@@ -183,13 +186,22 @@ mod tests {
 			.wait()
 			.unwrap()
 			.unwrap();
-		let running = db.call(|c| {
+		let mut running = db.call(|c| {
 			c.count("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c) SELECT i FROM c")
 		});
-		std::thread::sleep(std::time::Duration::from_millis(100));
 		assert!(db.busy());
-		db.interrupt();
-		assert!(matches!(running.wait(), Some(Err(crate::Error::Interrupted))));
+		// An interrupt before the statement starts is lost: repeat until one
+		// lands while it runs.
+		let deadline = Instant::now() + Duration::from_secs(10);
+		let stopped = loop {
+			db.interrupt();
+			if let Some(result) = running.take() {
+				break result;
+			}
+			assert!(Instant::now() < deadline, "the job never stopped");
+			std::thread::sleep(Duration::from_millis(10));
+		};
+		assert!(matches!(stopped, Err(crate::Error::Interrupted)));
 		assert_eq!(
 			db.call(|c| c.query_value("SELECT 1").unwrap()).wait(),
 			Some(crate::Value::Integer(1))

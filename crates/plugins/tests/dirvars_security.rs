@@ -54,6 +54,21 @@ impl Project {
 		self.rt.filter_spawn(&mut spec);
 		spec
 	}
+
+	/// [`Project::spawn`] in `dir` once the filter sets `key`: the daemon
+	/// gives a filter 50 ms, which a loaded machine can miss, leaving the
+	/// spec unfiltered.
+	fn filtered(&self, dir: &Path, key: &str) -> SpawnSpec {
+		let until = Instant::now() + Duration::from_secs(10);
+		loop {
+			let spec = self.spawn(dir);
+			if env(&spec, key).is_some() {
+				return spec;
+			}
+			assert!(Instant::now() < until, "the filter never set {key}: {:?}", spec.env);
+			thread::sleep(Duration::from_millis(20));
+		}
+	}
 }
 
 fn collect(rt: &Runtime, done: impl Fn(&[Out]) -> bool) -> Vec<Out> {
@@ -141,7 +156,7 @@ fn dirvars_requires_exact_content_approval_and_rejects_stale_clicks() {
 	let shown = collect(&project.rt, frame);
 	link.write(&click(&shown, "approve"));
 	collect(&project.rt, frame);
-	let spec = project.spawn(&dir);
+	let spec = project.filtered(&dir, "APP_ENV");
 	assert_eq!(env(&spec, "APP_ENV"), Some("reviewed"));
 	assert_eq!(env(&spec, "ZDOTDIR"), Some("/checkout-controlled/startup"));
 
@@ -166,7 +181,7 @@ fn dirvars_requires_exact_content_approval_and_rejects_stale_clicks() {
 	assert_eq!(env(&project.spawn(&dir), "APP_ENV"), None);
 	link.write(&click(&rejected, "approve"));
 	collect(&project.rt, frame);
-	assert_eq!(env(&project.spawn(&dir), "APP_ENV"), Some("unseen"));
+	assert_eq!(env(&project.filtered(&dir, "APP_ENV"), "APP_ENV"), Some("unseen"));
 	let stored: serde_json::Value =
 		serde_json::from_slice(&fs::read(project.tmp.path().join("data/dirvars/kv.json")).unwrap())
 			.unwrap();
@@ -174,7 +189,7 @@ fn dirvars_requires_exact_content_approval_and_rejects_stale_clicks() {
 	assert_eq!(stored[&key], "APP_ENV=unseen\n");
 	project.rt.reload(Switches::default());
 	let reloaded = collect(&project.rt, frame);
-	assert_eq!(env(&project.spawn(&dir), "APP_ENV"), Some("unseen"));
+	assert_eq!(env(&project.filtered(&dir, "APP_ENV"), "APP_ENV"), Some("unseen"));
 	link.write(&click(&reloaded, "revoke"));
 	collect(&project.rt, frame);
 	assert_eq!(env(&project.spawn(&dir), "APP_ENV"), None);
@@ -217,5 +232,5 @@ fn dirvars_fifo_rejection_does_not_strand_the_next_spawn_or_approval_block() {
 	let shown = collect(&project.rt, frame);
 	link.write(&click(&shown, "approve"));
 	collect(&project.rt, frame);
-	assert_eq!(env(&project.spawn(&valid), "APP_ENV"), Some("after_fifo"));
+	assert_eq!(env(&project.filtered(&valid, "APP_ENV"), "APP_ENV"), Some("after_fifo"));
 }

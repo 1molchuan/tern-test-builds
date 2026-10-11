@@ -391,7 +391,8 @@ mod tests {
 			origin: stencil_carly::Origin::User,
 			args:   json!({ "code": code }),
 		};
-		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+		// A hang guard: a loaded run can take seconds.
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
 		let mut outcome = lua::run(app, &call);
 		let answer = loop {
 			assert!(std::time::Instant::now() < deadline, "the Lua call settles");
@@ -452,7 +453,7 @@ mod tests {
 				.map(|v| v["c"][0]["p"]["text"].clone())
 		};
 		let heard = |app: &mut crate::view::Tern, want: &str| {
-			let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+			let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
 			while status(&*app) != Some(json!(want)) {
 				assert!(
 					std::time::Instant::now() < deadline,

@@ -16,7 +16,9 @@ use stencil_term::{
 	prompt_bar::{BarLook, BarState, StyledRun},
 };
 
-use crate::support::{Home, PATIENCE, bars, columns, dump, live_bar, run, screen_text, which};
+use crate::support::{
+	Home, PATIENCE, bars, columns, dump, fifo, live_bar, reading, run, screen_text, which,
+};
 
 /// Where pwsh reads the profile from below a [`Home`].
 const PROFILE_PATH: &str = ".config/powershell/Microsoft.PowerShell_profile.ps1";
@@ -170,17 +172,6 @@ fn count_of(raw: &[u8], needle: &[u8]) -> usize {
 		.count()
 }
 
-/// Whether `PSReadLine` reads the line of the last prompt in `raw`: it starts
-/// by asking where the cursor is, which [`Terminal::pump`] answers, and drops
-/// what was typed before the answer.
-fn reading(raw: &[u8]) -> bool {
-	let last = |needle: &[u8]| {
-		raw.windows(needle.len())
-			.rposition(|window| window == needle)
-	};
-	last(b"\x1b[6n") > last(b"\x1b]133;B\x07")
-}
-
 /// The row of the prompt the cursor is on, when the live bar stands above it
 /// and the prompt is out.
 fn prompt_row(term: &Terminal) -> Option<u16> {
@@ -298,9 +289,13 @@ fn a_prompt_the_profile_defines_once_idle_does_not_take_over() {
 	// Profiles put off loading a prompt framework until PowerShell is idle,
 	// when the integration has long taken over the prompt.
 	let home = Home::new("pwsh-idle");
+	// The action leaves a file once it has run, for the test to wait on.
+	let ran = home.dir.join("idle-ran");
 	let profile = format!(
 		"{PROFILE}$null = Register-EngineEvent -SourceIdentifier PowerShell.OnIdle -MaxTriggerCount \
-		 1 -Action {{ $global:idle = 'ran'; function global:prompt {{ 'IDLE> ' }} }}\n"
+		 1 -Action {{ $global:idle = 'ran'; function global:prompt {{ 'IDLE> ' }}; Set-Content \
+		 -LiteralPath '{}' -Value ran }}\n",
+		ran.display()
 	);
 	home.write(PROFILE_PATH, &profile);
 	let Some(mut session) = Session::start(&home, &home.dir, PromptStyle::Lean) else {
@@ -309,8 +304,7 @@ fn a_prompt_the_profile_defines_once_idle_does_not_take_over() {
 	session.prompt(1);
 	// PSReadLine raises OnIdle once nothing was typed for 300 ms (answered,
 	// it asks where the cursor is first).
-	let idle = Instant::now() + Duration::from_secs(2);
-	session.wait(|_| Instant::now() >= idle);
+	assert!(session.wait(|_| ran.exists()), "OnIdle never ran:\n{}", dump(&session.term));
 	session.run(r#"Write-Output "IDLE-$idle""#);
 	session.run("Write-Output again");
 	let text = screen_text(&session.term);
@@ -423,7 +417,10 @@ fn the_bar_stays_while_the_command_runs_and_collapses_at_the_next_prompt() {
 	};
 	let first = session.prompt(1);
 	assert!(session.term.screen().prompt_bar_up());
-	run(&mut session.term, "Start-Sleep -Milliseconds 1500");
+	// The read runs until the test opens the gate.
+	let gate = home.dir.join("gate");
+	fifo(&gate);
+	run(&mut session.term, "$null = [IO.File]::ReadAllText('gate')");
 	let started = session.wait_raw(|_, raw| count_of(raw, b"\x1b]133;C") == 1);
 	assert!(started, "{}", dump(&session.term));
 	// The command runs under its prompt's bar, in full.
@@ -431,6 +428,7 @@ fn the_bar_stays_while_the_command_runs_and_collapses_at_the_next_prompt() {
 	assert_eq!(row, first, "{}", dump(&session.term));
 	assert_eq!(bar.state, BarState::Live);
 	assert!(!session.term.screen().prompt_bar_up());
+	std::fs::write(&gate, "\n").expect("opens the gate");
 	let next = session.prompt(2);
 	assert!(next > first, "{}", dump(&session.term));
 	assert_eq!(rows_in(&session.term, BarState::Live), [next], "{}", dump(&session.term));

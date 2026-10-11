@@ -113,7 +113,7 @@ fn named(name: Option<String>) -> Option<Icon> {
 
 #[cfg(test)]
 mod tests {
-	use std::path::PathBuf;
+	use std::{path::PathBuf, time::Duration};
 
 	use mlua::{AnyUserData, Value};
 	use stencil_plugins::vm::{Awaitable, Context, Owner, Profile, Setup, Vm};
@@ -124,6 +124,12 @@ mod tests {
 		settings::Settings,
 		view::{Tern, picker},
 	};
+
+	/// The handlers' budget. Not the window's 50 ms
+	/// ([`Context::budget`]): the first question lays out the never-drawn
+	/// headless window (~25 ms idle), which a loaded test run pushes past
+	/// it, failing the call with "exceeded 50 ms".
+	const BUDGET: Duration = Duration::from_secs(10);
 
 	struct Dir(PathBuf);
 	impl Drop for Dir {
@@ -148,9 +154,9 @@ mod tests {
 		(dir, vm, app)
 	}
 
-	/// Runs `code` as a plugin handler with `cx` in scope.
+	/// Runs `code` as a plugin handler with `cx` in scope, under [`BUDGET`].
 	fn run<R: mlua::FromLuaMulti>(vm: &Vm, app: &mut Tern, code: &str) -> Result<R, String> {
-		vm.call("test", Context::Window.budget(), |lua| {
+		vm.call("test", BUDGET, |lua| {
 			scoped(lua, app, &Caller::Plugin(String::from("test")), |cx| {
 				lua.globals().set("cx", cx)?;
 				lua.load(code).eval::<R>()

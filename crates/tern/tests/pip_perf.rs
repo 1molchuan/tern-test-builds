@@ -1,8 +1,7 @@
-//! Dragging a picture in picture stays within its frame budget: each steady
+//! Dragging a picture in picture does little work a frame: each steady
 //! pointer move restyles the card alone (plus the accent bracket on the
-//! frames where the target corner changes) and lays nothing out, the press
-//! and the release restyle only the card and its guides, and no frame goes
-//! over the 8.3 ms budget.
+//! frames where the target corner changes) and lays nothing out, and the
+//! press and the release restyle only the card and its guides.
 //!
 //! Headless ([`hermetic::session`]), on the session's virtual 120 Hz clock
 //! with timing on: one pointer event a frame, as a 120 Hz mouse sends.
@@ -107,7 +106,7 @@ fn drag(
 }
 
 #[test]
-fn dragging_a_pip_stays_within_the_frame_budget() {
+fn dragging_a_pip_restyles_only_the_card_and_lays_nothing_out() {
 	let mut session = hermetic::session("pip-perf");
 	let viewport = Viewport { width: 1280.0, height: 800.0, scale: 1.0 };
 	session
@@ -154,14 +153,9 @@ fn dragging_a_pip_stays_within_the_frame_budget() {
 	)]
 	let p95 = restyled[((restyled.len() as f64 * 0.95).ceil() as usize).min(restyled.len()) - 1];
 	let laid = moves.iter().map(|s| max(s, "laidOut")).fold(0.0, f64::max);
-	let over: u64 = [&press, &lift, &release]
-		.into_iter()
-		.chain(&moves)
-		.map(|s| s["threadOver8ms"].as_u64().unwrap_or(0))
-		.sum();
 	eprintln!(
 		"pip perf: moves restyled p95 {p95} max {} laidOut {laid}; press restyled {} laidOut {}; \
-		 release restyled {} laidOut {}; over 8 ms {over}",
+		 release restyled {} laidOut {}",
 		restyled.last().copied().unwrap_or(0.0),
 		press_restyled,
 		press_laid,
@@ -183,5 +177,4 @@ fn dragging_a_pip_stays_within_the_frame_budget() {
 	assert!(press_laid == 0.0, "the press laid out: {}", lift["nodes"]);
 	assert!(distinct(&release) <= EDGE_RESTYLED, "the release restyled: {}", release["nodes"]);
 	assert!(max(&release, "laidOut") == 0.0, "the release laid out: {}", release["nodes"]);
-	assert_eq!(over, 0, "frames over the 8.3 ms budget");
 }

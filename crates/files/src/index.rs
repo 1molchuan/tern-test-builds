@@ -1707,9 +1707,12 @@ mod tests {
 
 		indexer.insert(b"src/new.rs".to_vec(), false);
 		indexer.remove(b"src/view".to_vec());
-		let found = wait_done(3);
-		assert!(names(&found).contains(&"src/new.rs".to_owned()));
-		assert!(!names(&found).iter().any(|n| n.starts_with("src/view")));
+		// The thread may answer between the two patches: wait for both.
+		let patched = |found: &Found| {
+			names(found).contains(&"src/new.rs".to_owned())
+				&& !names(found).iter().any(|n| n.starts_with("src/view"))
+		};
+		while !patched(&wait_done(3)) {}
 
 		indexer.query(4, String::new());
 		indexer.insert(b"other.rs".to_vec(), false);

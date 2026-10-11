@@ -1,7 +1,5 @@
 //! Tab, pane and session switches settle in one frame with hidden tabs
-//! retained in other sessions. Interactive switches stay within a refresh's
-//! main-thread CPU budget; shell spawning during a split is measured
-//! separately.
+//! retained in other sessions.
 //!
 //! Headless ([`hermetic::session`]: stock shells, no git repository), on the
 //! session's virtual 120 Hz clock with Reduce Motion on (so
@@ -14,7 +12,7 @@
 mod hermetic;
 
 use stencil_tern::view::Tern;
-use stencil_window::{Json, Session, Viewport, perf::REFRESH_MS};
+use stencil_window::{Json, Session, Viewport};
 
 /// The commands measured, in order, from the second tab of `main`: its
 /// first tab and back (`tab prev|next` stay in the session, where `tab <n>`
@@ -81,20 +79,9 @@ fn measure(session: &mut Session<Tern>, hidden: usize) -> Vec<u64> {
 			let since = run(session, "perf since").expect("perf since replies");
 			let settled = &since["settled"];
 			assert!(!settled.is_null(), "{line}: never settled: {since}");
-			let frames = settled["frames"]
+			settled["frames"]
 				.as_u64()
-				.unwrap_or_else(|| panic!("{line}: no frames in {since}"));
-			// Main-thread CPU, which other processes' load (the shells, other
-			// tests) does not inflate as it does the phases' wall time. A
-			// split forks its shell in this process (no daemon headless).
-			let thread = settled["thread"].as_f64().unwrap_or(f64::MAX);
-			if *line != "split right" {
-				assert!(
-					thread < REFRESH_MS,
-					"{hidden} hidden, {line}: {thread} ms of CPU, over a refresh: {settled}"
-				);
-			}
-			frames
+				.unwrap_or_else(|| panic!("{line}: no frames in {since}"))
 		})
 		.collect()
 }

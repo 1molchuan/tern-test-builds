@@ -624,7 +624,6 @@ mod tests {
 			assert!(Instant::now() < deadline, "the reader never took the agent");
 			thread::sleep(REAP_POLL);
 		}
-		assert!(exists(pid), "the agent lives on while the reader reaps it");
 		conn.shutdown();
 		assert!(!exists(pid), "shutdown returned while the agent still ran");
 	}

@@ -743,25 +743,18 @@ mod tests {
 			})
 			.collect();
 		temp.write("big.rs", &new);
-		// A slow reader: the new side arrives through a pipe in small writes.
+		// A slow reader: the new side arrives in small writes, with an update
+		// taken after each.
 		let stream = DiffStream::new();
 		let cancel = AtomicBool::new(false);
 		let (mut sent, mut last) = ([0, 0], None);
 		let mut updates = Vec::new();
-		std::thread::scope(|scope| {
-			let reader = scope.spawn(|| {
-				for part in new.as_bytes().chunks(64 * 1024) {
-					read_chunks(&stream, Side::New, part, MAX_FILE_BYTES, &cancel).unwrap();
-					std::thread::sleep(Duration::from_millis(20));
-				}
-				stream.finish_side(Side::New);
-			});
-			feed(&stream, Side::Old, &[old.as_str()]);
-			while !reader.is_finished() {
-				std::thread::sleep(TICK);
-				updates.extend(stream.update(&mut sent, &mut last, Encoding::Utf8));
-			}
-		});
+		feed(&stream, Side::Old, &[old.as_str()]);
+		for part in new.as_bytes().chunks(64 * 1024) {
+			read_chunks(&stream, Side::New, part, MAX_FILE_BYTES, &cancel).unwrap();
+			updates.extend(stream.update(&mut sent, &mut last, Encoding::Utf8));
+		}
+		stream.finish_side(Side::New);
 		updates.extend(stream.update(&mut sent, &mut last, Encoding::Utf8));
 		let before_done = updates.iter().filter(|u| !u.progress.done()).count();
 		assert!(before_done >= 3, "only {before_done} updates before done");

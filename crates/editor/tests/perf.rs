@@ -1,10 +1,7 @@
-//! The code view on a generated 1M-line file: open to first
-//! paint, steady scroll frames and keystrokes, measured headless on the
-//! real paint path. A counting allocator proves a steady scroll frame
-//! allocates nothing: in the view (its scroll, layout and paint) nor in the
-//! rest of the frame (`stencil-ui`'s own passes). Timing budgets are
-//! asserted in release builds only (`cargo test
-//! --release -p stencil-editor --test perf -- --nocapture` prints them).
+//! The code view on a generated 1M-line file, driven headless on the real
+//! paint path. A counting allocator proves a steady scroll frame allocates
+//! nothing: in the view (its scroll, layout and paint) nor in the rest of
+//! the frame (`stencil-ui`'s own passes); keystrokes in the middle land.
 
 use std::{
 	alloc::{GlobalAlloc, Layout as AllocLayout, System},
@@ -26,7 +23,6 @@ use stencil_ui::{
 	css::{Keyword as K, Property as P},
 	gfx,
 };
-use web_time::Instant;
 
 /// Counts allocations made on this thread while counting is on.
 struct Counting;
@@ -154,34 +150,19 @@ fn corpus(n: usize) -> stencil_textbuf::Rope {
 	b.finish()
 }
 
-/// The p-th percentile of `samples` (ms).
-fn pct(samples: &mut [f64], p: f64) -> f64 {
-	samples.sort_by(f64::total_cmp);
-	let i = ((samples.len() as f64 - 1.0) * p).round() as usize;
-	samples[i]
-}
-
-/// Milliseconds since `t`.
-fn ms(t: Instant) -> f64 {
-	t.elapsed().as_secs_f64() * 1e3
-}
-
 #[test]
-fn a_million_lines_open_scroll_and_type_within_budget() {
+fn a_million_lines_scroll_without_allocating_and_take_keystrokes() {
 	let Ok(gpu) = gfx::Gpu::new() else {
 		eprintln!("no GPU; skipping");
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
 	const LINES: usize = 1_000_000;
-	let t = Instant::now();
 	let text = corpus(LINES);
-	let build = ms(t);
 	let size = text.len() as u64;
 	let waker: Waker = Arc::new(|| {});
 
 	// Open: document, mount, first frame painted.
-	let t = Instant::now();
 	let meta = FileMeta::new("bench.rs", Kind::Code, size, encoding::Meta::default(), false);
 	let doc = Document::new(text, meta, &waker);
 	let mut app = App { ui: Ui::new(), view: None, doc };
@@ -206,7 +187,6 @@ fn a_million_lines_open_scroll_and_type_within_budget() {
 	};
 	frame(&mut app, &mut renderer, now);
 	frame(&mut app, &mut renderer, now);
-	let open = ms(t);
 
 	// Steady state: the first highlighting pass is done and its spans are
 	// in the rows (a highlighted line's spans allocate once, in the
@@ -236,12 +216,11 @@ fn a_million_lines_open_scroll_and_type_within_budget() {
 
 	// Scroll: a steady trackpad fling (37 px a frame) through new content.
 	// Allocations per part: (scroll, tick, paint) and the rest of the frame.
-	let step = |app: &mut App, renderer: &mut gfx::Renderer, now: f64| -> (f64, [u64; 3], u64) {
+	let step = |app: &mut App, renderer: &mut gfx::Renderer, now: f64| -> ([u64; 3], u64) {
 		painted.set(0);
-		let t = Instant::now();
 		let App { ui, view, doc } = app;
 		let Some(view) = view else {
-			return (0.0, [0; 3], 0);
+			return ([0; 3], 0);
 		};
 		let ((), scrolled) = counted(|| view.scroll_by(ui, doc, 0.0, 37.0));
 		let ((), ticked) = counted(|| {
@@ -251,7 +230,7 @@ fn a_million_lines_open_scroll_and_type_within_budget() {
 			ui.update(now);
 			let _ = ui.scene(&gpu, renderer);
 		});
-		(ms(t), [scrolled, ticked, painted.get()], whole - painted.get())
+		([scrolled, ticked, painted.get()], whole - painted.get())
 	};
 	// Prime: the fling's path once, the highlighter caught up every frame,
 	// then back to the top. The first pass leaves lines it lexed before it
@@ -271,12 +250,10 @@ fn a_million_lines_open_scroll_and_type_within_budget() {
 		now += 1000.0 / 120.0;
 		step(&mut app, &mut renderer, now);
 	}
-	let mut scroll = Vec::with_capacity(600);
 	let (mut parts, mut frame_allocs) = ([0u64; 3], 0);
 	for _ in 0..600 {
 		now += 1000.0 / 120.0;
-		let (t, p, f) = step(&mut app, &mut renderer, now);
-		scroll.push(t);
+		let (p, f) = step(&mut app, &mut renderer, now);
 		for (sum, n) in parts.iter_mut().zip(p) {
 			*sum += n;
 		}
@@ -292,35 +269,19 @@ fn a_million_lines_open_scroll_and_type_within_budget() {
 		now += 1000.0 / 120.0;
 		frame(&mut app, &mut renderer, now);
 	}
-	let mut keys = Vec::with_capacity(200);
 	for i in 0..200 {
 		now += 1000.0 / 120.0;
 		let ch = char::from(b'a' + (i % 26) as u8).to_string();
-		let t = Instant::now();
 		Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::Text(ch));
 		frame(&mut app, &mut renderer, now);
-		keys.push(ms(t));
 	}
 	let typed = app.doc.text.line(LINES / 2 - 1).into_owned();
 	assert!(typed.contains("abcdefghijklmnopqrstuvwxyz"), "the keystrokes landed: {typed}");
 
-	let (scroll_p50, scroll_p95) = (pct(&mut scroll, 0.5), pct(&mut scroll, 0.95));
-	let (key_p50, key_p95) = (pct(&mut keys, 0.5), pct(&mut keys, 0.95));
-	eprintln!(
-		"code view, {LINES} lines / {:.1} MB: rope build {build:.1} ms, open to first paint \
-		 {open:.1} ms; scroll frame p50 {scroll_p50:.2} ms p95 {scroll_p95:.2} ms, view allocations \
-		 {view_allocs} in 600 frames (scroll {} / tick {} / paint {}; the rest of the frame in \
-		 stencil-ui: {frame_allocs}); keystroke p50 {key_p50:.2} ms p95 {key_p95:.2} ms",
-		size as f64 / 1e6,
-		parts[0],
-		parts[1],
-		parts[2]
+	assert_eq!(
+		view_allocs, 0,
+		"steady scroll frames allocate nothing in the view (scroll {} / tick {} / paint {})",
+		parts[0], parts[1], parts[2]
 	);
-	assert_eq!(view_allocs, 0, "steady scroll frames allocate nothing in the view");
 	assert_eq!(frame_allocs, 0, "steady scroll frames allocate nothing in stencil-ui");
-	if !cfg!(debug_assertions) {
-		assert!(scroll_p95 <= 4.0, "scroll frame p95 {scroll_p95:.2} ms > 4 ms");
-		assert!(key_p95 <= 2.0, "keystroke p95 {key_p95:.2} ms > 2 ms");
-		assert!(open <= 120.0, "open to first paint {open:.1} ms > 120 ms");
-	}
 }

@@ -971,15 +971,28 @@ mod tests {
 
 	#[test]
 	fn interrupting_stops_the_run() {
+		use std::sync::{
+			Arc,
+			atomic::{AtomicBool, Ordering},
+		};
 		let mut conn = memory("CREATE TABLE t(v);");
 		let handle = conn.interrupt_handle().unwrap();
-		let stopper = std::thread::spawn(move || {
-			std::thread::sleep(Duration::from_millis(100));
-			handle.interrupt();
+		let stopped = Arc::new(AtomicBool::new(false));
+		// An interrupt before the statement starts is lost: repeat until the
+		// run stops.
+		let stopper = std::thread::spawn({
+			let stopped = Arc::clone(&stopped);
+			move || {
+				while !stopped.load(Ordering::Acquire) {
+					handle.interrupt();
+					std::thread::sleep(Duration::from_millis(10));
+				}
+			}
 		});
 		let text = "INSERT INTO t WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c) \
 		            SELECT i FROM c; INSERT INTO t VALUES (1);";
 		let done = all(&mut conn, |c| Run::all(c, text));
+		stopped.store(true, Ordering::Release);
 		stopper.join().unwrap();
 		assert_eq!(done.len(), 1);
 		assert_eq!(done[0].outcome, Outcome::Interrupted);

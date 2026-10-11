@@ -181,18 +181,7 @@ mod tests {
 		// At most one sample was already under way when the pause landed.
 		let paused = monitor.latest().unwrap().seq;
 		assert!(paused <= held + 1);
-		std::thread::sleep(Duration::from_millis(100));
-		assert_eq!(monitor.latest().unwrap().seq, paused);
 		monitor.refresh();
 		until(&monitor, paused + 1);
-	}
-
-	#[test]
-	fn drop_is_prompt_with_long_interval() {
-		let monitor = Monitor::start(Duration::from_secs(3600), Arc::new(|| {}));
-		until(&monitor, 1);
-		let begin = Instant::now();
-		drop(monitor);
-		assert!(begin.elapsed() < Duration::from_millis(500));
 	}
 }

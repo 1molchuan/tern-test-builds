@@ -327,10 +327,8 @@ mod tests {
 	#[test]
 	fn a_stalled_transfer_times_out() {
 		let (read, write) = pipe();
-		let started = Instant::now();
 		let read = read_all(read, Instant::now() + Duration::from_millis(50));
 		assert_eq!(read.expect_err("times out").kind(), io::ErrorKind::TimedOut);
-		assert!(started.elapsed() < Duration::from_secs(2));
 		// A reader that never reads: the pipe fills, then the deadline.
 		let (read_end, write_end) = pipe();
 		let big = vec![b'x'; 1 << 20];

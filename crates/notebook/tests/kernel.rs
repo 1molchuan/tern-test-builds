@@ -308,14 +308,12 @@ fn interrupt_stops_a_sleep_and_keeps_the_kernel() {
 	let Some(mut session) = Session::start() else {
 		return;
 	};
-	let request = session.submit("import time\ntime.sleep(30)");
-	session.wait_for(|event| matches!(event, Event::Started { .. }));
+	let request = session.submit("import time\nprint('asleep', flush=True)\ntime.sleep(30)");
+	// The cell says when it reached the sleep.
+	session.wait_for(|event| matches!(event, Event::Output { request: r, .. } if *r == request));
 	assert_eq!(session.kernel.status(), Status::Busy);
-	std::thread::sleep(Duration::from_millis(200));
-	let interrupted = Instant::now();
 	session.kernel.interrupt();
 	let run = session.finish(request, None);
-	assert!(interrupted.elapsed() < Duration::from_secs(2));
 	assert_eq!(run.status, Done::Error);
 	assert_eq!(run.error().unwrap().0, "KeyboardInterrupt");
 	assert_eq!(session.run("print('still here')").stdout(), "still here\n");

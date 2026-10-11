@@ -3002,7 +3002,8 @@ mod tests {
 			"#}),
 		};
 		let mut outcome = lua::run(&mut app, &call);
-		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+		// A hang guard: a loaded run can take seconds.
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
 		loop {
 			assert!(std::time::Instant::now() < deadline, "canvas Lua call settles");
 			match outcome {

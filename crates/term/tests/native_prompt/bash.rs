@@ -15,7 +15,7 @@ use stencil_term::{
 };
 
 use crate::support::{
-	Home, PATIENCE, bars, columns, dump, live_bar, run, screen_text, wait_until, which,
+	Home, PATIENCE, bars, columns, dump, fifo, live_bar, run, screen_text, wait_until, which,
 };
 
 /// Every bash there is to test, each binary once.
@@ -358,12 +358,17 @@ fn bash_keeps_the_bar_current_while_its_command_runs_and_sends_one_per_prompt() 
 			bash.display(),
 			dump(&term)
 		);
-		let lines = ["true", "echo one", "false", "cd /", "", "sleep 1"];
+		// The `read` runs until the test opens the gate (by its full path:
+		// `cd /` runs first).
+		let gate = home.dir.join("gate");
+		fifo(&gate);
+		let read = format!("read <'{}'", gate.display());
+		let lines = ["true", "echo one", "false", "cd /", "", &read];
 		for line in lines {
 			let (row, _) = live_bar(&term).unwrap();
 			let before = bars(&term).len();
 			run(&mut term, line);
-			if line.starts_with("sleep") {
+			if line.starts_with("read") {
 				// While the command runs its prompt's bar stays current.
 				let running = wait_until(&mut term, PATIENCE, |term| !term.screen().prompt_bar_up());
 				assert!(running, "{}: {line:?} did not start: {}", bash.display(), dump(&term));
@@ -374,6 +379,7 @@ fn bash_keeps_the_bar_current_while_its_command_runs_and_sends_one_per_prompt() 
 					bash.display(),
 					dump(&term)
 				);
+				std::fs::write(&gate, "\n").expect("opens the gate");
 			}
 			// The next prompt's bar takes over; the earlier one collapses.
 			let next = wait_until(&mut term, PATIENCE, |term| {

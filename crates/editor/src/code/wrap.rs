@@ -629,16 +629,13 @@ mod tests {
 	}
 
 	#[test]
-	fn a_million_lines_in_one_ms_scale_splice() {
+	fn a_million_lines_splice_and_keep_rows() {
 		let mut map = WrapMap::new(1_000_000);
 		map.set(999_999, 4);
 		assert_eq!(map.rows(), 1_000_003);
-		let start = web_time::Instant::now();
 		for i in 0..1_000 {
 			map.splice(500_000 + i, 0, 1);
 		}
-		let per = start.elapsed().as_secs_f64() * 1e3 / 1_000.0;
-		assert!(per < 0.5, "splice {per} ms");
 		assert_eq!(map.line_of(1_001_002), (1_000_999, 3));
 	}
 

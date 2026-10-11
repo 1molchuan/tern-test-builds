@@ -1886,11 +1886,9 @@ mod tests {
 			.unwrap();
 		assert!(init.status.success());
 		std::fs::create_dir(root.join("logs")).unwrap();
-		let (tx, woke) = crossbeam_channel::unbounded();
 		// Spelled as given (`/var/…` on macOS, not the root's `/private/var/…`);
 		// the root itself and its parent are quiet too, which silences nothing.
 		let config = Config {
-			latency: Duration::from_millis(5),
 			quiet: vec![
 				dir.path().join("logs"),
 				dir.path().to_path_buf(),
@@ -1898,45 +1896,24 @@ mod tests {
 			],
 			..Config::default()
 		};
-		let w = Worker::start(
-			config,
-			Arc::new(move || {
-				let _ = tx.send(());
-			}),
-		)
-		.unwrap();
-		// Whether a status run reports within `wait`; folders whose deltas
-		// arrive meanwhile go to `deltas`.
-		let status_within = |wait: Duration, deltas: &mut Vec<RelPath>| {
-			let end = Instant::now() + wait;
-			while Instant::now() < end {
-				while let Some(ev) = w.try_recv() {
-					match ev {
-						Event::Status { .. } => return true,
-						Event::Delta { dir, .. } => deltas.push(dir),
-						_ => {},
-					}
-				}
-				let _ = woke.recv_timeout(Duration::from_millis(50));
-			}
-			false
-		};
-		w.send(Request::Open { root: root.clone(), opts: Opts::default() });
-		w.send(Request::List { dir: Vec::new(), prio: Prio::Visible });
-		w.send(Request::List { dir: b"logs".to_vec(), prio: Prio::Visible });
-		wait_for(&w, &woke, |e| matches!(e, Event::Listed { dir, .. } if dir == b"logs"));
-		// The opening run (and any its own `.git` writes cause) passes.
-		let mut deltas = Vec::new();
-		let mut runs = 0;
-		while status_within(Duration::from_secs(2), &mut deltas) {
-			runs += 1;
-			assert!(runs < 5, "status never settled");
-		}
-		std::fs::write(root.join("logs/tern.log"), "line").unwrap();
-		deltas.clear();
-		assert!(!status_within(Duration::from_secs(2), &mut deltas), "a quiet write ran status");
-		assert!(deltas.iter().any(|d| d == b"logs"), "the listed quiet folder was not re-read");
-		std::fs::write(root.join("new.txt"), "").unwrap();
-		assert!(status_within(Duration::from_secs(5), &mut deltas), "a worktree write ran no status");
+		let (tx, _) = crossbeam_channel::unbounded();
+		let (out, _events) = crossbeam_channel::unbounded();
+		let mut main = Main::new(config, tx, out, Arc::new(|| {}));
+		main.open(root.clone(), Opts::default());
+		let session = main.root.as_ref().unwrap().session;
+		main.listed(session, b"logs".to_vec(), Ok(Listing::default()));
+		// The opening run is not what this is about.
+		main.root.as_mut().unwrap().status_due = None;
+		main.root.as_mut().unwrap().status_first = None;
+		// A write in `logs`, then one in the worktree, as the tree watch
+		// reports them.
+		let logs = root.join("logs");
+		main.handle(Msg::Watch { session, events: vec![watch::Event::Dir(logs)] });
+		let quiet = main.root.as_ref().unwrap();
+		assert!(quiet.status_due.is_none(), "a quiet write ran status");
+		assert!(quiet.due.contains_key(&b"logs"[..]), "the listed quiet folder was not re-read");
+		main.handle(Msg::Watch { session, events: vec![watch::Event::Dir(root)] });
+		assert!(main.root.as_ref().unwrap().status_due.is_some(), "a worktree write ran no status");
+		main.stop();
 	}
 }

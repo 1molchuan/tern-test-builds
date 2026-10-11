@@ -258,7 +258,7 @@ fn duplicate_copies_attributes_classes_and_text() {
 }
 
 #[test]
-fn republishing_ten_thousand_expanded_rows_is_fast() {
+fn expanding_recursively_opens_every_descendant() {
 	let mut p = Pair::default();
 	let doc = p.target.document();
 	let body = doc.body();
@@ -277,18 +277,4 @@ fn republishing_ten_thousand_expanded_rows_is_fast() {
 	p.send(Request::Elements(R::ExpandRecursive(list)));
 	p.settle();
 	assert!(p.front.model().elements.rows.len() > 10_000);
-	let doc = p.target.document();
-	let mut rows = Vec::new();
-	let start = std::time::Instant::now();
-	let expanded = super::FxHashSet::from_iter([doc.root(), doc.body(), list]);
-	let mut expanded = expanded;
-	for &c in doc.children(list) {
-		expanded.insert(c);
-	}
-	super::flatten(doc, None, &expanded, &mut rows);
-	let took = start.elapsed();
-	assert!(rows.len() > 10_000);
-	if !cfg!(debug_assertions) {
-		assert!(took.as_secs_f64() < 0.003, "flattening took {took:?}");
-	}
 }

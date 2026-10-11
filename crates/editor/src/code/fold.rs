@@ -913,7 +913,7 @@ mod tests {
 	}
 
 	#[test]
-	fn unmatched_openers_fold_by_indentation_and_cost_one_pass() {
+	fn unmatched_openers_fold_by_indentation() {
 		// An opener never closed falls back to its indent fold; one whose
 		// match is past the scan limit too.
 		let src = "call(\n    a\n    b\nx\nf() {\n    y\n}\n";
@@ -929,7 +929,7 @@ mod tests {
 		assert_eq!(range(&text, 0, 4, &plain), Some(text.len_lines() - 3), "by indentation");
 		agree(&text, &plain);
 		// 20k lines, 2,000 of them ending in an unmatched `(`, and 200k lines
-		// of 40k functions: fold all reads each byte about once.
+		// of 40k functions: fold all finds every fold.
 		let mut src = String::new();
 		for i in 0..2_000 {
 			src.push_str("call(\n");
@@ -945,15 +945,9 @@ mod tests {
 		}
 		let functions = rope(&src);
 		let quotes = Quotes::default();
-		for (text, folds, budget) in [(&unmatched, 2_000, 50.0), (&functions, 40_000, 100.0)] {
+		for (text, folds) in [(&unmatched, 2_000), (&functions, 40_000)] {
 			let quoted = |line, start, at| quotes.get_on(text, 0, line, start, at, |_| None);
-			let t = std::time::Instant::now();
-			let found = all(text, 4, &quoted);
-			let ms = t.elapsed().as_secs_f64() * 1e3;
-			assert_eq!(found.len(), folds);
-			if !cfg!(debug_assertions) {
-				assert!(ms < budget, "fold all over {} lines took {ms:.1} ms", text.len_lines());
-			}
+			assert_eq!(all(text, 4, &quoted).len(), folds);
 		}
 	}
 

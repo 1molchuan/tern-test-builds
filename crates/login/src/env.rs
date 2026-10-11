@@ -809,12 +809,11 @@ mod tests {
 		let Some((home, env)) = zsh_home("job", &[(".zshrc", "sleep 30 &\n")]) else {
 			return;
 		};
-		let started = Instant::now();
+		// The job holds the output past the timeout: an answer at all means
+		// the capture didn't wait for it.
 		let path = login_vars("/bin/zsh", &env, Duration::from_secs(10));
-		let took = started.elapsed();
 		std::fs::remove_dir_all(&home).unwrap();
 		assert!(path.is_some());
-		assert!(took < Duration::from_secs(5), "took {took:?}");
 	}
 
 	#[test]

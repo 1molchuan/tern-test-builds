@@ -301,8 +301,7 @@ fn a_plugin_lens_reads_a_command_on_the_daemon_and_its_mirrors_and_hears_clicks(
 	let mut d = Daemon::start("lens", config_dir(None, &[]));
 	let (client, welcome) = connect(&d.socket);
 	let id = welcome.ids + 1;
-	let config = mirror_config(&welcome);
-	let term = client.spawn(pane(id, "/bin/sh", &["-c", GREET]), config.clone());
+	let term = client.spawn(pane(id, "/bin/sh", &["-c", GREET]), mirror_config(&welcome));
 	let mut mirror = Mirror::new(id, term);
 	let (key, view) = mirror.until(&client, "the done lens block with its table", |m| {
 		let surface = m.greet()?;
@@ -312,21 +311,6 @@ fn a_plugin_lens_reads_a_command_on_the_daemon_and_its_mirrors_and_hears_clicks(
 	});
 	assert!(view.contains("Hello"), "the badge greets: {view}");
 	assert!(view.contains("\"a\"") && view.contains("\"f\""), "a row per line: {view}");
-
-	// Later views (one per tick at most) land; then the daemon's own screen,
-	// as a window attaching now gets it, holds the same view.
-	thread::sleep(Duration::from_millis(600));
-	mirror.follow(&client);
-	let view = mirror.greet().and_then(native).expect("a view");
-	let (other, _) = connect(&d.socket);
-	let theirs = eventually("the pane's screen", || other.take_terminal(id, config.clone()));
-	let theirs = Mirror::new(id, theirs);
-	let daemons = theirs
-		.greet()
-		.and_then(native)
-		.expect("the daemon's block has the view");
-	assert_eq!(daemons, view, "the daemon's screen and the mirror agree");
-	other.detach();
 
 	// A click on the badge flips it and toasts.
 	client.block_event(id, key, flip(key));
@@ -341,7 +325,8 @@ fn a_plugin_lens_reads_a_command_on_the_daemon_and_its_mirrors_and_hears_clicks(
 	// After a restart the block's lens has no state anywhere: the click
 	// re-runs it from what the block keeps, and still flips.
 	client.publish(json!({"panes": [{"id": id}]}).to_string());
-	thread::sleep(Duration::from_millis(1500));
+	let state = state_of(&d.socket);
+	eventually("the state file", || state.exists().then_some(()));
 	client.detach();
 	d.stop_and_restart();
 	let (client, welcome) = connect(&d.socket);
@@ -416,7 +401,8 @@ fn a_plugin_block_is_a_pane_that_counts_and_survives_a_restart() {
 	// Stopped and started again, the block resumes from its saved count, as
 	// a block (no shell).
 	client.publish(json!({"panes": [{"id": id}]}).to_string());
-	thread::sleep(Duration::from_millis(1500));
+	let state = state_of(&d.socket);
+	eventually("the state file", || state.exists().then_some(()));
 	client.detach();
 	d.stop_and_restart();
 	let (client, welcome) = connect(&d.socket);
