@@ -265,6 +265,9 @@ pub struct Pane {
 	/// The plugin block it runs in place of a program ([`Body::Program`]
 	/// still: its host runs the block like a program).
 	pub plugin:              Option<PluginPane>,
+	/// What the tmux client running in it shows, as its daemon reports
+	/// ([`tmux`]); `None` while none runs there.
+	pub tmux:                Option<tmux::Tmux>,
 }
 
 impl Pane {
@@ -300,6 +303,7 @@ impl Pane {
 			body: Body::Program,
 			note: None,
 			plugin: None,
+			tmux: None,
 		}
 	}
 
@@ -3246,11 +3250,15 @@ impl Session {
 	/// held-back hosts are left out: [`Self::poll`] does not pump them.
 	pub fn sync_deadline(&self) -> Option<Instant> {
 		let held = self.held_hosts();
-		self
+		let panes = self
 			.panes
 			.iter()
 			.filter(|p| !held.contains(&hosts::host_of(p.id)))
 			.filter_map(|p| p.term.as_ref()?.sync_deadline())
+			.min();
+		panes
+			.into_iter()
+			.chain(self.mirrors_sync_deadline(&held))
 			.min()
 	}
 
@@ -3262,6 +3270,7 @@ impl Session {
 			.panes
 			.iter()
 			.any(|p| p.term.as_ref().is_some_and(Terminal::backlogged))
+			|| self.mirrors_backlogged()
 	}
 
 	/// Parses queued output of every pane, handles what the programs asked
@@ -3534,6 +3543,7 @@ impl Session {
 				changed = true;
 			}
 		}
+		screens |= self.pump_mirrors(&visible, &held, clock);
 		changed |= crate::plugins::ops::agents::poll(self);
 		self.hook_here(heard, &exits);
 		screens |= self.retry_lens_views(Instant::now());
@@ -3685,6 +3695,7 @@ pub mod profiler;
 pub(crate) mod prompt;
 pub mod screen;
 pub mod sqlite;
+pub mod tmux;
 mod web;
 
 pub use board::BoardBlock;

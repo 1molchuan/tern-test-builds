@@ -290,6 +290,14 @@ pub enum Update {
 		/// The pane.
 		pane: u64,
 	},
+	/// What the tmux client running in pane `pane` shows changed
+	/// ([`wire::Reply::Tmux`]); `None`: no tmux client runs there any more.
+	Tmux {
+		/// The pane the tmux client runs in.
+		pane: u64,
+		/// What it shows.
+		view: Option<wire::TmuxView>,
+	},
 	/// An open for this window to run ([`Client::take_opens`]): answer it
 	/// with [`Client::answer_open`] under `call`.
 	OpenCall {
@@ -1485,6 +1493,7 @@ impl Shared {
 			},
 			Reply::KeepOpen { pane, on } => mark(&self.kept, pane, on),
 			Reply::PasswordInput { pane, on } => mark(&self.passwords, pane, on),
+			Reply::Tmux { pane, view } => self.push(Update::Tmux { pane, view }),
 			Reply::PromptValues { pane, values } => {
 				self.prompts.lock().entry(pane).or_default().values = Some(values);
 				self.push(Update::Prompt { pane });
@@ -2335,6 +2344,23 @@ impl Client {
 	/// until it is killed), or lets it go as usual.
 	pub fn set_keep_open(&self, pane: u64, on: bool) {
 		self.shared.send(&Request::SetKeepOpen { pane, on });
+	}
+
+	/// Shows window `@window` of the tmux session the tmux client in pane
+	/// `pane` shows (a click on its native status line); a daemon before
+	/// [`wire::TMUX_LEVEL`] never told the window about it.
+	pub fn tmux_window(&self, pane: u64, window: u32) {
+		if self.shared.level.load(Ordering::Relaxed) >= wire::TMUX_LEVEL {
+			self.shared.send(&Request::TmuxWindow { pane, window });
+		}
+	}
+
+	/// Makes the tmux pane daemon pane `pane` mirrors the active pane of its
+	/// window (a click into its overlay), so typing reaches its program.
+	pub fn tmux_pane(&self, pane: u64) {
+		if self.shared.level.load(Ordering::Relaxed) >= wire::TMUX_LEVEL {
+			self.shared.send(&Request::TmuxPane { pane });
+		}
 	}
 
 	/// Whether pane `pane` stays after its program exits: a window keeps

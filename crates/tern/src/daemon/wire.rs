@@ -71,6 +71,8 @@ use crate::{
 /// 30: notebook sessions ([`Request::Notebook`], [`Reply::Notebook`],
 /// [`NOTEBOOK_LEVEL`]).
 /// 31: hosted Carly (`daemon::omp::OmpRequest::Agent`, [`CARLY_LEVEL`]).
+/// 32: tmux clients in panes ([`Reply::Tmux`], [`Request::TmuxWindow`],
+/// [`Request::TmuxPane`], [`TMUX_LEVEL`]).
 /// 33: SQLite sessions ([`Request::Sqlite`], [`Reply::Sqlite`],
 /// [`SQLITE_LEVEL`]).
 ///
@@ -119,6 +121,11 @@ pub const NOTEBOOK_LEVEL: u32 = 30;
 /// The first level whose daemons host Carly for a window
 /// (`daemon::omp::OmpRequest::Agent` on [`Request::Omp`]).
 pub const CARLY_LEVEL: u32 = 31;
+
+/// The first level whose daemons tell a window what the tmux clients in its
+/// panes show ([`Reply::Tmux`]) and switch their windows and panes
+/// ([`Request::TmuxWindow`], [`Request::TmuxPane`]).
+pub const TMUX_LEVEL: u32 = 32;
 
 /// The first level whose daemons run SQLite engines for a window
 /// ([`Request::Sqlite`]).
@@ -234,6 +241,20 @@ pub enum Request {
 	/// the output before it.
 	Clear {
 		/// The pane.
+		pane: u64,
+	},
+	/// Show window `@window` of the tmux session the tmux client running in
+	/// pane `pane` shows, as a click on its status line would (level 32).
+	TmuxWindow {
+		/// The pane the tmux client runs in.
+		pane:   u64,
+		/// The tmux window's `@` number.
+		window: u32,
+	},
+	/// Make the tmux pane daemon pane `pane` mirrors ([`TmuxOverlay`]) the
+	/// active pane of its window, as a click into it would (level 32).
+	TmuxPane {
+		/// The daemon pane mirroring the tmux pane.
 		pane: u64,
 	},
 	/// The sessions, tabs and splits as the window now has them (opaque to
@@ -805,6 +826,72 @@ pub struct PaneInfo {
 	pub followed:  bool,
 }
 
+/// What a tmux client running in a pane shows ([`Reply::Tmux`]).
+///
+/// Its tmux server told the daemon: the session's windows for a native
+/// status line, and where the visible tmux panes whose programs speak TSP
+/// sit in the client. Each of those is mirrored by a daemon pane of its own,
+/// which the window draws over the tmux client's grid.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TmuxView {
+	/// The session's name.
+	pub session:     String,
+	/// The session's windows, in index order.
+	pub windows:     Vec<TmuxWindow>,
+	/// The client's width in cells.
+	pub cols:        u16,
+	/// The client's height in cells, the status line included: while the
+	/// pane's grid has another size (a resize on its way), nothing lines up.
+	pub rows:        u16,
+	/// Rows tmux's status line takes (0: `status off`).
+	pub status_rows: u16,
+	/// The status line is at the top (`status-position top`).
+	pub status_top:  bool,
+	/// The visible tmux panes of the current window whose programs speak
+	/// TSP.
+	pub overlays:    Vec<TmuxOverlay>,
+	/// Every daemon pane mirroring a TSP program's tmux pane in the session,
+	/// shown or not (another window, a zoom, copy mode): a window keeps its
+	/// mirror of each while it is listed, so showing it again needs no new
+	/// snapshot. [`Self::overlays`] name only these.
+	pub mirrors:     Vec<u64>,
+}
+
+/// A tmux window as a status line lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TmuxWindow {
+	/// Its `@` number.
+	pub id:     u32,
+	/// Its index in the session.
+	pub index:  u32,
+	/// Its name.
+	pub name:   String,
+	/// It is the session's current window.
+	pub active: bool,
+	/// tmux's `window_flags` (`*` current, `-` last, `#` activity, `!`
+	/// bell, `~` silence, `M` marked, `Z` zoomed).
+	pub flags:  String,
+}
+
+/// A tmux pane mirrored by daemon pane [`Self::pane`]: where it sits in the
+/// tmux client's grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TmuxOverlay {
+	/// The daemon pane mirroring it.
+	pub pane:   u64,
+	/// Its first column in the client.
+	pub col:    u16,
+	/// Its first row in the client (the status line above counted).
+	pub row:    u16,
+	/// Its width in cells.
+	pub cols:   u16,
+	/// Its height in cells.
+	pub rows:   u16,
+	/// It is its window's active pane: the tmux client's keys reach its
+	/// program.
+	pub active: bool,
+}
+
 /// One client in an [`Inspect`] or a client [`Event`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ClientInfo {
@@ -1171,6 +1258,14 @@ pub enum Reply {
 		pane: u64,
 		/// It waits for one.
 		on:   bool,
+	},
+	/// What the tmux client running in pane `pane` shows, for the window to
+	/// draw over it; `None` once no tmux client runs there (level 32).
+	Tmux {
+		/// The pane the tmux client runs in.
+		pane: u64,
+		/// What it shows.
+		view: Option<TmuxView>,
 	},
 	/// What the daemon's prompt engine computed for pane `pane`'s bar
 	/// (level 20), for windows to apply to their mirror of its screen.
@@ -1625,6 +1720,82 @@ fn enum_of<E: TryFrom<i32> + PartialEq>(v: i32, unspecified: E) -> Result<E, Dec
 		return Err(DecodeError::Malformed);
 	}
 	Ok(value)
+}
+
+impl From<&TmuxView> for reply::TmuxView {
+	fn from(view: &TmuxView) -> Self {
+		Self {
+			session:     view.session.clone(),
+			windows:     view
+				.windows
+				.iter()
+				.map(|w| reply::TmuxWindow {
+					id:     w.id,
+					index:  w.index,
+					name:   w.name.clone(),
+					active: w.active,
+					flags:  w.flags.clone(),
+				})
+				.collect(),
+			cols:        u32::from(view.cols),
+			rows:        u32::from(view.rows),
+			status_rows: u32::from(view.status_rows),
+			status_top:  view.status_top,
+			overlays:    view
+				.overlays
+				.iter()
+				.map(|o| reply::TmuxOverlay {
+					pane:   o.pane,
+					col:    u32::from(o.col),
+					row:    u32::from(o.row),
+					cols:   u32::from(o.cols),
+					rows:   u32::from(o.rows),
+					active: o.active,
+				})
+				.collect(),
+			mirrors:     view.mirrors.clone(),
+		}
+	}
+}
+
+impl TryFrom<reply::TmuxView> for TmuxView {
+	type Error = DecodeError;
+
+	fn try_from(m: reply::TmuxView) -> Result<Self, DecodeError> {
+		Ok(Self {
+			session:     m.session,
+			windows:     m
+				.windows
+				.into_iter()
+				.map(|w| TmuxWindow {
+					id:     w.id,
+					index:  w.index,
+					name:   w.name,
+					active: w.active,
+					flags:  w.flags,
+				})
+				.collect(),
+			cols:        u16_of(m.cols)?,
+			rows:        u16_of(m.rows)?,
+			status_rows: u16_of(m.status_rows)?,
+			status_top:  m.status_top,
+			overlays:    m
+				.overlays
+				.into_iter()
+				.map(|o| {
+					Ok(TmuxOverlay {
+						pane:   o.pane,
+						col:    u16_of(o.col)?,
+						row:    u16_of(o.row)?,
+						cols:   u16_of(o.cols)?,
+						rows:   u16_of(o.rows)?,
+						active: o.active,
+					})
+				})
+				.collect::<Result<_, DecodeError>>()?,
+			mirrors:     m.mirrors,
+		})
+	}
 }
 
 /// A `u32` the schema carries for a domain `u16`.
@@ -2118,6 +2289,10 @@ impl From<&Request> for pb::Request {
 			}),
 			&Request::Kill { pane } => Kind::Kill(request::Kill { pane }),
 			&Request::Clear { pane } => Kind::Clear(request::Clear { pane }),
+			&Request::TmuxWindow { pane, window } => {
+				Kind::TmuxWindow(request::TmuxWindow { pane, window })
+			},
+			&Request::TmuxPane { pane } => Kind::TmuxPane(request::TmuxPane { pane }),
 			Request::Layout(json) => Kind::Layout(request::Layout { json: json.clone() }),
 			Request::Theme(theme) => Kind::Theme(pb::Theme::from(&**theme)),
 			Request::Focus => Kind::Focus(request::Focus {}),
@@ -2292,6 +2467,8 @@ impl TryFrom<pb::Request> for Request {
 			},
 			Kind::Kill(m) => Self::Kill { pane: m.pane },
 			Kind::Clear(m) => Self::Clear { pane: m.pane },
+			Kind::TmuxWindow(m) => Self::TmuxWindow { pane: m.pane, window: m.window },
+			Kind::TmuxPane(m) => Self::TmuxPane { pane: m.pane },
 			Kind::Layout(m) => Self::Layout(m.json),
 			Kind::Theme(m) => Self::Theme(Box::new(m.try_into()?)),
 			Kind::Focus(_) => Self::Focus,
@@ -2513,6 +2690,9 @@ impl From<&Reply> for pb::Reply {
 			&Reply::PasswordInput { pane, on } => {
 				Kind::PasswordInput(reply::PasswordInput { pane, on })
 			},
+			Reply::Tmux { pane, view } => {
+				Kind::Tmux(reply::Tmux { pane: *pane, view: view.as_ref().map(reply::TmuxView::from) })
+			},
 			Reply::PromptValues { pane, values } => {
 				Kind::PromptValues(reply::PromptValues { pane: *pane, values: json_of(&**values) })
 			},
@@ -2622,6 +2802,9 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::Identity(m) => Self::Identity(m.try_into()?),
 			Kind::KeepOpen(m) => Self::KeepOpen { pane: m.pane, on: m.on },
 			Kind::PasswordInput(m) => Self::PasswordInput { pane: m.pane, on: m.on },
+			Kind::Tmux(m) => {
+				Self::Tmux { pane: m.pane, view: m.view.map(TmuxView::try_from).transpose()? }
+			},
 			Kind::PromptValues(m) => {
 				Self::PromptValues { pane: m.pane, values: Arc::new(from_json(&m.values)?) }
 			},
@@ -2718,6 +2901,7 @@ impl Reply {
 			| Self::Failed { pane, .. }
 			| Self::KeepOpen { pane, .. }
 			| Self::PasswordInput { pane, .. }
+			| Self::Tmux { pane, .. }
 			| Self::PromptValues { pane, .. }
 			| Self::PromptConfig { pane, .. }
 			| Self::LensView { pane, .. } => Some(Route::Pane(*pane)),
@@ -3103,6 +3287,8 @@ mod tests {
 			Request::Opens,
 			Request::Blobs { pane: 7, ids: vec![String::from("ab12"), String::new()] },
 			Request::Blobs { pane: 7, ids: Vec::new() },
+			Request::TmuxWindow { pane: 7, window: 3 },
+			Request::TmuxPane { pane: 9 },
 		];
 		for message in requests {
 			let mut stream = Vec::new();
@@ -3200,6 +3386,33 @@ mod tests {
 			Reply::KeepOpen { pane: 2, on: true },
 			Reply::PasswordInput { pane: 2, on: true },
 			Reply::PasswordInput { pane: 2, on: false },
+			Reply::Tmux { pane: 2, view: None },
+			Reply::Tmux {
+				pane: 2,
+				view: Some(TmuxView {
+					session:     String::from("main"),
+					windows:     vec![TmuxWindow {
+						id:     4,
+						index:  1,
+						name:   String::from("omp"),
+						active: true,
+						flags:  String::from("*Z"),
+					}],
+					cols:        120,
+					rows:        40,
+					status_rows: 1,
+					status_top:  false,
+					overlays:    vec![TmuxOverlay {
+						pane:   9,
+						col:    61,
+						row:    0,
+						cols:   59,
+						rows:   39,
+						active: true,
+					}],
+					mirrors:     vec![9, 12],
+				}),
+			},
 			Reply::Inspect {
 				id:      1,
 				inspect: Inspect {
@@ -3318,6 +3531,7 @@ mod tests {
 				| Reply::Failed { pane, .. }
 				| Reply::KeepOpen { pane, .. }
 				| Reply::PasswordInput { pane, .. }
+				| Reply::Tmux { pane, .. }
 				| Reply::LensView { pane, .. } => Some(Route::Pane(*pane)),
 				_ => None,
 			};

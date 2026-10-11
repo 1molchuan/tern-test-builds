@@ -116,6 +116,7 @@ mod prompt;
 mod put;
 mod recordings;
 mod sqlite;
+mod watch;
 
 use plugins::Hook;
 use put::PutJob;
@@ -329,12 +330,23 @@ enum Note {
 		feed: u64,
 	},
 	/// The server of the tmux client in front of a pane said where the tmux
-	/// pane it shows works (`None`: it did not answer).
+	/// pane it shows works and which session it shows (`None`: it did not
+	/// answer).
 	Tmux {
 		/// The pane.
-		pane: u64,
-		/// The directory.
-		dir:  Option<String>,
+		pane:   u64,
+		/// The client.
+		client: tmux::Client,
+		/// What its server said.
+		answer: Option<tmux::Answer>,
+	},
+	/// A watched tmux session's control client heard something
+	/// ([`Daemon::tmux_control`]).
+	TmuxControl {
+		/// The helper.
+		helper: u64,
+		/// What it heard, in order.
+		events: Vec<tmux::control::Event>,
 	},
 }
 
@@ -456,6 +468,10 @@ struct Pane {
 	/// Whether its windows were last told its program waits for a password
 	/// ([`Reply::PasswordInput`]); `None` until they were told at all.
 	password:  Option<bool>,
+	/// The tmux pane it mirrors ([`watch`]): no user's pane, so no
+	/// structure, state file, plugin or event names it, and only windows
+	/// at [`wire::TMUX_LEVEL`] get it.
+	shadow:    Option<watch::Shadow>,
 }
 
 /// What the daemon knows of a tmux client in front of a pane's shell,
@@ -772,6 +788,8 @@ struct Daemon {
 	sqlites:        sqlite::Feeds,
 	/// The profiles this daemon records for windows, which outlive them.
 	recordings:     recordings::Recordings,
+	/// The tmux sessions panes' tmux clients show, and their mirrors.
+	watch:          watch::Watch,
 }
 
 /// Why the loop ended.
@@ -926,6 +944,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	}
 	let end = daemon.run(wakeup, &claim);
 	daemon.stop_plugins();
+	daemon.tmux_stop();
 	// What the programs showed last is saved for the next daemon to restore:
 	// stopped, they die with this one; idle, they ended while no window
 	// watched. An orphaned daemon's socket, and so its state file, may be
@@ -1140,6 +1159,7 @@ impl Daemon {
 			kernels: notebooks::Kernels::default(),
 			sqlites: sqlite::Feeds::default(),
 			recordings: recordings::Recordings::default(),
+			watch: watch::Watch::default(),
 		}
 	}
 
@@ -1337,7 +1357,7 @@ impl Daemon {
 	/// ([`Reply::PasswordInput`]) when that changed since they were last
 	/// told, so they protect the keystrokes typed into it.
 	fn check_password(&mut self, id: u64) {
-		let Some(pane) = self.panes.get_mut(&id) else {
+		let Some(pane) = self.panes.get_mut(&id).filter(|p| p.shadow.is_none()) else {
 			return;
 		};
 		let on = pane.password_input();
@@ -1354,7 +1374,7 @@ impl Daemon {
 		let changed: Vec<u64> = self
 			.panes
 			.iter()
-			.filter(|(_, p)| p.password != Some(p.password_input()))
+			.filter(|(_, p)| p.shadow.is_none() && p.password != Some(p.password_input()))
 			.map(|(&id, _)| id)
 			.collect();
 		for id in changed {
@@ -1457,7 +1477,7 @@ impl Daemon {
 			&& self
 				.panes
 				.values()
-				.all(|p| p.exited.is_some() && !p.keep_open);
+				.all(|p| p.shadow.is_some() || (p.exited.is_some() && !p.keep_open));
 		if !idle {
 			self.idle_since = None;
 			return false;
@@ -1624,9 +1644,11 @@ impl Daemon {
 	/// `history_cap` bytes (`usize::MAX`: whole), structure or not.
 	fn snapshot(&self, history_cap: usize) -> State {
 		let _span = tracing::debug_span!("daemon_snapshot", count = self.panes.len()).entered();
+		// Mirrors of tmux panes are made again from tmux's output.
 		let panes = self
 			.panes
 			.iter()
+			.filter(|(_, p)| p.shadow.is_none())
 			.map(|(&pane, p)| {
 				let screen = p.term.screen();
 				PaneState {
@@ -1825,7 +1847,10 @@ impl Daemon {
 		let Some(pane) = self.panes.get_mut(&id) else {
 			return;
 		};
-		let mut tee = output_tee(&self.clients, &pane.window);
+		// A tmux pane's mirror reaches only the windows that know them.
+		let shadow = pane.shadow.is_some();
+		let floor = if shadow { wire::TMUX_LEVEL } else { 0 };
+		let mut tee = output_tee(&self.clients, &pane.window, floor);
 		pane.term.screen_mut().set_surface_clock(clock);
 		pane.term.pump_tee(&mut tee);
 		let blobs = pane.term.screen_mut().take_relayed_blobs();
@@ -1836,6 +1861,12 @@ impl Daemon {
 		self.dirty = true;
 		pane.wrote_at = Instant::now();
 		let (events, hooks, observed) = answer(id, pane);
+		// Nobody hears of a mirror: its program is the tmux pane's.
+		let (events, hooks, observed) = if shadow {
+			(Vec::new(), Vec::new(), None)
+		} else {
+			(events, hooks, observed)
+		};
 		if let Some((state, new_prompt)) = observed {
 			self.prompt_observe(id, state, new_prompt);
 		}
@@ -1849,8 +1880,8 @@ impl Daemon {
 			tracing::debug!(id, "shell opening an omp session");
 			pane.term.write(format!("{line}\r").as_bytes());
 		}
-		let blobbed = |level: u32| level >= wire::BLOB_LEVEL;
-		let imaged = |level: u32| level >= wire::IMAGE_LEVEL;
+		let blobbed = |level: u32| level >= floor && level >= wire::BLOB_LEVEL;
+		let imaged = |level: u32| level >= floor && level >= wire::IMAGE_LEVEL;
 		for RelayedBlob { id: blob, mime, bytes } in blobs {
 			let bytes = Bytes::from_owner(bytes);
 			self.tell_pane_at(id, &Reply::Blob { pane: id, id: blob, mime, bytes }, blobbed);
@@ -1872,7 +1903,7 @@ impl Daemon {
 			self.tell_pane_at(id, &blobless, |level| blobbed(level) && !imaged(level));
 		}
 		if let Some(raw) = output(tee.raw) {
-			self.tell_pane_at(id, &raw, |level| !blobbed(level));
+			self.tell_pane_at(id, &raw, |level| level >= floor && !blobbed(level));
 		}
 		for event in events {
 			self.emit(&event);
@@ -1906,12 +1937,13 @@ impl Daemon {
 
 	/// Follows tmux clients in front of the panes' shells
 	/// ([`Daemon::follow_tmux`]), and where the programs of the panes
-	/// running a command work ([`Daemon::follow_dir`]).
+	/// running a command work ([`Daemon::follow_dir`]); the tmux sessions
+	/// watched are queried again ([`Daemon::tmux_sweep`]).
 	fn follow_dirs(&mut self) {
 		let ids: Vec<u64> = self
 			.panes
 			.iter()
-			.filter(|(_, p)| p.plugin.is_none() && p.exited.is_none())
+			.filter(|(_, p)| p.plugin.is_none() && p.shadow.is_none() && p.exited.is_none())
 			.map(|(&id, _)| id)
 			.collect();
 		for id in ids {
@@ -1919,12 +1951,14 @@ impl Daemon {
 				self.follow_dir(id);
 			}
 		}
+		self.tmux_sweep();
 	}
 
 	/// Follows a tmux client in front of pane `id`'s shell into the
 	/// directory of the tmux pane it shows, asking its server on a thread of
 	/// its own ([`Note::Tmux`], [`Daemon::tmux_answered`]); once it left,
-	/// tells the shell's own directory again. True while one is in front.
+	/// tells the shell's own directory again and stops watching for it
+	/// ([`Daemon::tmux_unhost`]). True while one is in front.
 	fn follow_tmux(&mut self, id: u64) -> bool {
 		let Some(pane) = self.panes.get_mut(&id) else {
 			return false;
@@ -1941,6 +1975,7 @@ impl Daemon {
 				tracing::debug!(id, dir = %dir, "tmux left the pane; back to its shell's directory");
 				self.moved(id, dir, true);
 			}
+			self.tmux_unhost(id);
 			return false;
 		};
 		if !pane.tmux.asking {
@@ -1949,8 +1984,8 @@ impl Daemon {
 			let asked = thread::Builder::new()
 				.name("tern-daemon-tmux".into())
 				.spawn(move || {
-					let dir = tmux::ask(&client);
-					notes.send(Note::Tmux { pane: id, dir });
+					let answer = tmux::ask(&client);
+					notes.send(Note::Tmux { pane: id, client, answer });
 				});
 			if let Err(error) = asked {
 				tracing::warn!(id, error = %error, "cannot ask tmux where its pane works");
@@ -1960,15 +1995,26 @@ impl Daemon {
 		true
 	}
 
-	/// Pane `id`'s tmux server said where the tmux pane its client shows
-	/// works: when that moved, tells subscribers ([`Event::CwdChanged`],
-	/// `followed`), the plugins' hooks and their pane list.
-	fn tmux_answered(&mut self, id: u64, dir: Option<String>) {
+	/// Pane `id`'s tmux server said where the tmux pane its client
+	/// (`client`) shows works and which session it shows: the session is
+	/// watched ([`Daemon::tmux_host`]), and when the directory moved,
+	/// subscribers hear ([`Event::CwdChanged`], `followed`), as do the
+	/// plugins' hooks and their pane list.
+	fn tmux_answered(&mut self, id: u64, client: &tmux::Client, answer: Option<tmux::Answer>) {
 		let Some(pane) = self.panes.get_mut(&id) else {
 			return;
 		};
 		pane.tmux.asking = false;
-		let Some(dir) = dir else {
+		let Some(answer) = answer else {
+			return;
+		};
+		if pane.exited.is_none() {
+			self.tmux_host(id, client, answer.session);
+		}
+		let Some(dir) = answer.dir else {
+			return;
+		};
+		let Some(pane) = self.panes.get_mut(&id) else {
 			return;
 		};
 		if pane.tmux.dir.as_deref() == Some(Path::new(&dir)) {
@@ -2026,7 +2072,14 @@ impl Daemon {
 	/// Notices programs that exited and tells every window.
 	fn reap(&mut self) {
 		let mut exits = Vec::new();
+		let mut mirrors = Vec::new();
 		for (&id, pane) in &mut self.panes {
+			if pane.shadow.is_some() {
+				if let Some(status) = pane.term.exit_status() {
+					mirrors.push((id, status));
+				}
+				continue;
+			}
 			if pane.exited.is_none()
 				&& let Some(status) = pane.term.exit_status()
 			{
@@ -2041,6 +2094,9 @@ impl Daemon {
 				pane.open = false;
 				exits.push((id, status));
 			}
+		}
+		for (pane, status) in mirrors {
+			self.tmux_shadow_ended(pane, status);
 		}
 		if exits.is_empty() {
 			return;
@@ -2173,7 +2229,8 @@ impl Daemon {
 			},
 			Note::Pane(id) => self.pane_wrote(id),
 			Note::Plugins => self.plugins_ready(),
-			Note::Tmux { pane, dir } => self.tmux_answered(pane, dir),
+			Note::Tmux { pane, client, answer } => self.tmux_answered(pane, &client, answer),
+			Note::TmuxControl { helper, events } => self.tmux_control(helper, events),
 			Note::Prompt => self.prompt_values(),
 			#[cfg(not(target_os = "ios"))]
 			Note::Carly(key) => self.carly_events(&key),
@@ -2231,6 +2288,12 @@ impl Daemon {
 				let Some(p) = self.panes.get_mut(&pane) else {
 					return;
 				};
+				// tmux sizes its panes: a mirror takes only the pixels.
+				let (cols, rows) = if p.shadow.is_some() {
+					(p.term.screen().cols(), p.term.screen().rows())
+				} else {
+					(cols, rows)
+				};
 				self.dirty = true;
 				if p.resize(cols, rows, width, height) {
 					let (cols, rows) = (p.term.screen().cols(), p.term.screen().rows());
@@ -2243,6 +2306,8 @@ impl Daemon {
 					self.output(pane);
 				}
 			},
+			// A mirror ends with its tmux pane.
+			Request::Kill { pane } if self.is_shadow(pane) => {},
 			Request::Kill { pane } => {
 				if self.panes.remove(&pane).is_some() {
 					self.prompts.close(pane);
@@ -2355,7 +2420,7 @@ impl Daemon {
 					panes:   self
 						.panes
 						.iter()
-						.filter(|(_, p)| p.window == window)
+						.filter(|(_, p)| p.window == window && p.shadow.is_none())
 						.map(|(&pane, p)| p.info(pane))
 						.collect(),
 					clients: self
@@ -2470,6 +2535,8 @@ impl Daemon {
 					self.send(to, &reply);
 				}
 			},
+			Request::TmuxWindow { pane, window } => self.tmux_select_window(pane, window),
+			Request::TmuxPane { pane } => self.tmux_select_pane(pane),
 		}
 	}
 
@@ -3361,6 +3428,14 @@ impl Daemon {
 		};
 		let layout = self.welcome_layout(&window, kind);
 		let catalog = self.catalog_json();
+		// Mirrors of tmux panes and tmux views go only to windows that know
+		// them (and no script).
+		let tmux = watch::takes_tmux(version);
+		let tmux_views = if tmux {
+			self.tmux_views_of(&window)
+		} else {
+			Vec::new()
+		};
 		let clock = self.clock();
 		let Some(client) = self.clients.get_mut(&id) else {
 			return;
@@ -3415,7 +3490,7 @@ impl Daemon {
 		let shown: Vec<(u64, &Pane)> = self
 			.panes
 			.iter()
-			.filter(|(_, p)| screens && p.window == client.window)
+			.filter(|(_, p)| screens && p.window == client.window && (tmux || p.shadow.is_none()))
 			.map(|(&pane, p)| (pane, p))
 			.collect();
 		let count = u32::try_from(shown.len()).unwrap_or(u32::MAX);
@@ -3454,6 +3529,8 @@ impl Daemon {
 			for &(pane, p) in &shown {
 				frames.push(Reply::PasswordInput { pane, on: p.password_input() });
 			}
+			// After the mirrors' snapshots: what the key's tmux clients show.
+			frames.extend(tmux_views);
 		}
 		for frame in frames.iter().filter_map(|frame| client.frame(frame)) {
 			let _ = client.tx.send(frame);
@@ -3647,6 +3724,7 @@ impl Daemon {
 			moved_to: None,
 			tmux: FollowedTmux::default(),
 			password: None,
+			shadow: None,
 		});
 		self.prompt_open(spawn.pane);
 		self.sync_panes();
@@ -3705,17 +3783,24 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::OpenAnswer { .. } => "open_answer",
 		Request::Opens => "opens",
 		Request::Blobs { .. } => "blobs",
+		Request::TmuxWindow { .. } => "tmux_window",
+		Request::TmuxPane { .. } => "tmux_pane",
 	}
 }
 
 /// The forms of a pane's output the windows of window key `window` among
 /// `clients` take (those [`Daemon::broadcast_at`] reaches): raw below
 /// [`wire::BLOB_LEVEL`], blobless below [`wire::IMAGE_LEVEL`], imageless
-/// from there; none without windows.
-fn output_tee(clients: &HashMap<u64, Client>, window: &str) -> Tee {
+/// from there; none without windows. Windows below protocol level `floor`
+/// get none.
+fn output_tee(clients: &HashMap<u64, Client>, window: &str, floor: u32) -> Tee {
 	let mut tee = Tee::default();
 	for client in clients.values() {
-		if client.ready && client.kind != ClientKind::Cli && client.window == window {
+		if client.ready
+			&& client.kind != ClientKind::Cli
+			&& client.window == window
+			&& client.version >= floor
+		{
 			let form = if client.version >= wire::IMAGE_LEVEL {
 				&mut tee.imageless
 			} else if client.version >= wire::BLOB_LEVEL {

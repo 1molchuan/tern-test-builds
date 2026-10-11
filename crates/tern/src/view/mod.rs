@@ -131,6 +131,7 @@ pub mod tabswipe;
 pub mod termlinks;
 pub mod theme_picker;
 pub mod thumbs;
+pub mod tmux;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod update;
 pub mod vrows;
@@ -164,6 +165,7 @@ use crate::{
 const SHEETS: &[Sheet] = &[
 	sheet!("tern-shell.css", "../../styles/shell.css"),
 	sheet!("stage.css", "../../styles/stage.css"),
+	sheet!("tmux.css", "../../styles/tmux.css"),
 	sheet!("place.css", "../../styles/place.css"),
 	sheet!("overlays.css", "../../styles/overlays.css"),
 	sheet!("layouts.css", "../../styles/layouts.css"),
@@ -872,11 +874,13 @@ impl TermHost for Tern {
 	fn grid(&mut self, id: u64) -> Option<GridMut<'_, Self>> {
 		let Self { ui, session, stage, .. } = self;
 		let grid = stage.grid_mut(id)?;
-		let term = session.pane_mut(id).and_then(|p| p.term.as_mut());
+		let term = session.term_or_mirror_mut(id);
 		Some(GridMut { ui, grid, term })
 	}
 
+	/// A tmux pane mirror's overlay grid opens its host pane's menu.
 	fn grid_menu(&mut self, id: u64, mut menu: GridMenu) {
+		let id = self.session.mirror_host(id).unwrap_or(id);
 		let copy = stencil_surface::EditOp::Command(stencil_ui::EditCommand::Copy);
 		menu.selected = menu.selected || composer::accepts(self, copy);
 		menus::pane_menu(self, id, menu);
@@ -921,6 +925,8 @@ impl TermHost for Tern {
 	/// ([`routed_link`]), and their `tern.route.open` handlers see the
 	/// files.
 	fn open_url(&mut self, id: u64, url: &str, mods: stencil_ui::Modifiers) {
+		// A link in a tmux pane mirror's overlay opens from its host pane.
+		let id = self.session.mirror_host(id).unwrap_or(id);
 		if !routed_link(self, id, url, mods) {
 			follow_link(self, id, url, mods, true);
 		}
@@ -940,7 +946,7 @@ impl TermHost for Tern {
 	/// pill does.
 	fn grid_back(&mut self, id: u64) {
 		let Self { ui, session, stage, .. } = self;
-		let Some(term) = session.pane(id).and_then(|p| p.term.as_ref()) else {
+		let Some(term) = session.term_or_mirror_mut(id) else {
 			return;
 		};
 		let Some(view) = stage.surfaces_mut(id).and_then(|(_, v)| v.live_mut(term)) else {

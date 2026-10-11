@@ -7,6 +7,15 @@
 //! itself knows where each of its panes works (`pane_current_path`): the
 //! daemon asks the client's server ([`ask`]), through the client's own
 //! executable, socket and `TMUX_TMPDIR` ([`client`]).
+//!
+//! The same answer names the session the client shows, which the daemon
+//! watches through a control-mode client of its own ([`control`]): what
+//! that session's windows and panes look like ([`view`]), and the raw
+//! output of its panes, where programs speaking TSP are found and mirrored.
+
+pub(super) mod control;
+pub(super) mod tsp;
+pub(super) mod view;
 
 use std::{
 	io::Read as _,
@@ -33,6 +42,57 @@ pub(super) struct Client {
 	pub socket:  Option<[String; 2]>,
 	/// Its `TMUX_TMPDIR`, where named sockets live.
 	pub tmp_dir: Option<String>,
+}
+
+impl Client {
+	/// The server it talks to.
+	pub(super) fn server(&self) -> Server {
+		Server {
+			exe:     self.exe.clone(),
+			socket:  self.socket.clone(),
+			tmp_dir: self.tmp_dir.clone(),
+		}
+	}
+}
+
+/// A tmux server, as a client reaches it: one per executable, socket and
+/// `TMUX_TMPDIR`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Server {
+	/// The executable that speaks its version.
+	pub exe:     PathBuf,
+	/// Its socket (`-S path` or `-L name`; none: the default).
+	pub socket:  Option<[String; 2]>,
+	/// The `TMUX_TMPDIR` named sockets live in.
+	pub tmp_dir: Option<String>,
+}
+
+impl Server {
+	/// A command running `exe` against this server: its socket in front,
+	/// `TMUX` removed (not a tmux started inside another) and
+	/// `TMUX_TMPDIR` as the client had it; stdio left to the caller.
+	pub(super) fn command(&self) -> Command {
+		let mut command = Command::new(&self.exe);
+		if let Some(socket) = &self.socket {
+			command.args(socket);
+		}
+		command.env_remove("TMUX");
+		match &self.tmp_dir {
+			Some(dir) => command.env("TMUX_TMPDIR", dir),
+			None => command.env_remove("TMUX_TMPDIR"),
+		};
+		command
+	}
+}
+
+/// What a client's server says of it ([`ask`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Answer {
+	/// The directory of the tmux pane it shows (`pane_current_path`), when
+	/// known.
+	pub dir:     Option<String>,
+	/// The session it shows (`$N`'s number).
+	pub session: u32,
 }
 
 /// The tmux client process `pid` runs, if it runs one: its executable is
@@ -109,25 +169,17 @@ fn socket(argv: &[String], tmux: Option<&str>) -> Option<[String; 2]> {
 	Some([String::from("-S"), outer.to_owned()])
 }
 
-/// The directory of the tmux pane `client` shows (`pane_current_path`), as
-/// its server answers; `None` when it does not (gone, busy, no such
-/// client yet).
-pub(super) fn ask(client: &Client) -> Option<String> {
+/// The directory of the tmux pane `client` shows (`pane_current_path`) and
+/// the session it shows, as its server answers; `None` when it does not
+/// (gone, busy, no such client yet).
+pub(super) fn ask(client: &Client) -> Option<Answer> {
 	let _span = tracing::debug_span!("tmux_dir", pid = client.pid).entered();
-	let mut command = Command::new(&client.exe);
-	if let Some(socket) = &client.socket {
-		command.args(socket);
-	}
+	let mut command = client.server().command();
 	command
-		.args(["list-clients", "-F", "#{client_pid}\t#{pane_current_path}"])
-		.env_remove("TMUX")
+		.args(["list-clients", "-F", "#{client_pid}\t#{session_id}\t#{pane_current_path}"])
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::null());
-	match &client.tmp_dir {
-		Some(dir) => command.env("TMUX_TMPDIR", dir),
-		None => command.env_remove("TMUX_TMPDIR"),
-	};
 	let mut child = command
 		.spawn()
 		.inspect_err(|error| tracing::debug!(error = %error, "cannot ask tmux"))
@@ -152,15 +204,20 @@ pub(super) fn ask(client: &Client) -> Option<String> {
 		tracing::debug!(%status, "tmux did not list its clients");
 		return None;
 	}
-	dir_of(&out, client.pid)
+	answer_of(&out, client.pid)
 }
 
-/// The directory `list-clients` output (`pid<TAB>path` lines) gives client
-/// `pid`.
-fn dir_of(listing: &str, pid: u32) -> Option<String> {
+/// What `list-clients` output (`pid<TAB>$session<TAB>path` lines) says of
+/// client `pid`.
+fn answer_of(listing: &str, pid: u32) -> Option<Answer> {
 	listing.lines().find_map(|line| {
-		let (who, dir) = line.split_once('\t')?;
-		(who.parse() == Ok(pid) && !dir.is_empty()).then(|| dir.to_owned())
+		let mut fields = line.splitn(3, '\t');
+		if fields.next()?.parse() != Ok(pid) {
+			return None;
+		}
+		let session = view::id(fields.next()?, '$')?;
+		let dir = fields.next().filter(|d| !d.is_empty()).map(str::to_owned);
+		Some(Answer { dir, session })
 	})
 }
 
@@ -207,10 +264,14 @@ mod tests {
 	}
 
 	#[test]
-	fn the_listing_gives_the_clients_pane_directory() {
-		let listing = "17\t/home/me\n42\t/home/me/src/repo with space\n";
-		assert_eq!(dir_of(listing, 42).as_deref(), Some("/home/me/src/repo with space"));
-		assert_eq!(dir_of(listing, 7), None);
-		assert_eq!(dir_of("42\t\n", 42), None, "no directory");
+	fn the_listing_gives_the_clients_pane_directory_and_session() {
+		let listing = "17\t$0\t/home/me\n42\t$3\t/home/me/src/repo\twith tab\n";
+		assert_eq!(
+			answer_of(listing, 42),
+			Some(Answer { dir: Some(String::from("/home/me/src/repo\twith tab")), session: 3 })
+		);
+		assert_eq!(answer_of(listing, 7), None);
+		assert_eq!(answer_of("42\t$1\t\n", 42), Some(Answer { dir: None, session: 1 }), "no dir");
+		assert_eq!(answer_of("42\t\t/x\n", 42), None, "no session");
 	}
 }

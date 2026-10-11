@@ -201,6 +201,7 @@ impl Daemon {
 				moved_to: None,
 				tmux: super::FollowedTmux::default(),
 				password: None,
+				shadow: None,
 			});
 			self.sync_panes();
 			Ok(())
@@ -271,13 +272,14 @@ impl Daemon {
 		}
 	}
 
-	/// Every pane whose program has not exited, as `tern.pane.list()` shows it.
+	/// Every pane whose program has not exited, as `tern.pane.list()` shows it
+	/// (no mirror of a tmux pane: the user's pane runs tmux).
 	#[cfg(not(target_os = "ios"))]
 	fn pane_infos(&self) -> Vec<PaneInfo> {
 		self
 			.panes
 			.iter()
-			.filter(|(_, p)| p.exited.is_none())
+			.filter(|(_, p)| p.exited.is_none() && p.shadow.is_none())
 			.map(|(&pane, p)| {
 				let screen = p.term.screen();
 				PaneInfo {

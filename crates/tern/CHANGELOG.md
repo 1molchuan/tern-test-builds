@@ -20,6 +20,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Carly in the browser and on iOS**: ⌘ tapped twice asks Carly in a `tern web serve` tab or the iOS app; she runs on that host's omp with its memory, tasks and heartbeat (voice stays on the desktop)
 - Carly in the browser switches tabs, opens links and files, starts coding agents and schedules reminders
 - **Git in the browser and on iPhone and iPad**: git blocks, the Files pane's Changes and Refs tabs, git keys and Settings › Git work in `tern web serve` tabs and on hosts attached from iOS
+- **omp in tmux**: omp in tmux inside a Tern pane shows its native view in its tmux pane, while tmux keeps its splits, copy mode and key bindings; so do programs built on the Tern SDKs
+- tmux's status line is drawn like Tern's pane headers, with its windows a click away (Settings › Appearance › Panes › tmux status line)
 - Files pane: the Changes and Refs tabs follow a remote host pane's repository without opening a git block first
 - Git blocks: Clone repository… and Create repository… work on remote hosts, with the path picker listing the host's folders
 - Git blocks: Stage with AI… works in repositories on remote hosts

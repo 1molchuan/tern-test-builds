@@ -274,6 +274,22 @@
 //! verbatim (a browser tab is a window of the same sessions) and the
 //! scripting commands as JSON requests, behind a token.
 //!
+//! # tmux
+//!
+//! A pane whose foreground job is a tmux client gets the directory of the
+//! tmux pane that client shows, and the daemon watches the session it shows
+//! through a control-mode client of its own (`tmux -C attach-session -f
+//! ignore-size`, which never sizes the session), setting the session's user
+//! option `@tern-tsp` meanwhile: programs inside read it to know a terminal
+//! speaking TSP is behind tmux. A tmux pane whose output starts a TSP
+//! message gets a mirror pane of the daemon's, fed that pane's raw output,
+//! whose screen answers the program through `send-keys`; windows at
+//! [`wire::TMUX_LEVEL`] get mirrors like panes (no structure names them,
+//! the state file keeps none) and, per pane a tmux client runs in,
+//! [`Reply::Tmux`](wire::Reply::Tmux): the session's windows, the client's
+//! status line, and where the visible mirrored panes sit, to draw natively
+//! over tmux's own drawing.
+//!
 //! # Identity
 //!
 //! Every connection has an [identity chain](identity): the daemon's own user

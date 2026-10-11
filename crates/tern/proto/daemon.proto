@@ -191,6 +191,17 @@ message Request {
   message Clear {
     uint64 pane = 1;
   }
+  // Show window `@window` of the tmux session the tmux client running in
+  // pane `pane` shows, as a click on its status line would (level 32).
+  message TmuxWindow {
+    uint64 pane = 1;
+    uint32 window = 2;
+  }
+  // Make the tmux pane daemon pane `pane` mirrors (a `Reply.TmuxOverlay`)
+  // the active pane of its window, as a click into it would (level 32).
+  message TmuxPane {
+    uint64 pane = 1;
+  }
   // The sessions, tabs and splits as the window now has them (JSON,
   // opaque to the daemon but for its `panes` ids).
   message Layout {
@@ -575,6 +586,9 @@ message Request {
     Omp omp = 48;
     // Level 30.
     Notebook notebook = 49;
+    // Level 32.
+    TmuxWindow tmux_window = 50;
+    TmuxPane tmux_pane = 51;
     // Level 33.
     Sqlite sqlite = 52;
   }
@@ -901,6 +915,47 @@ message Reply {
     uint64 pane = 1;
     bool on = 2;
   }
+  // What the tmux client running in pane `pane` shows (level 32); without a
+  // `view`, no tmux client runs there any more.
+  message Tmux {
+    uint64 pane = 1;
+    TmuxView view = 2;
+  }
+  // The session a tmux client shows: its windows, the client's size and
+  // status line, and where the visible tmux panes whose programs speak TSP
+  // sit in the client, each mirrored by a daemon pane of its own.
+  message TmuxView {
+    string session = 1;
+    repeated TmuxWindow windows = 2;
+    uint32 cols = 3;
+    uint32 rows = 4;
+    uint32 status_rows = 5;
+    bool status_top = 6;
+    repeated TmuxOverlay overlays = 7;
+    // Every daemon pane mirroring a TSP program's tmux pane in the session,
+    // shown or not: windows keep their mirrors while they are listed.
+    repeated uint64 mirrors = 8;
+  }
+  // A tmux window as a status line lists it: `id` is its `@` number,
+  // `flags` tmux's `window_flags`.
+  message TmuxWindow {
+    uint32 id = 1;
+    uint32 index = 2;
+    string name = 3;
+    bool active = 4;
+    string flags = 5;
+  }
+  // A tmux pane mirrored by daemon pane `pane`, at cell `col`,`row` of the
+  // client, `cols`×`rows` cells; `active`: its window's active pane, where
+  // the client's keys go.
+  message TmuxOverlay {
+    uint64 pane = 1;
+    uint32 col = 2;
+    uint32 row = 3;
+    uint32 cols = 4;
+    uint32 rows = 5;
+    bool active = 6;
+  }
   // What the daemon's prompt engine computed for a pane's bar (level 20):
   // `values` is a `stencil_term::Values` (JSON); windows apply it to their
   // mirror of the pane's screen. Snapshots already carry the values the
@@ -1032,6 +1087,8 @@ message Reply {
     Omp omp = 39;
     // Level 30.
     Notebook notebook = 40;
+    // Level 32.
+    Tmux tmux = 41;
     // Level 33.
     Sqlite sqlite = 42;
   }

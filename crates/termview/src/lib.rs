@@ -558,6 +558,9 @@ pub struct Grid {
 	epoch:         f64,
 	/// The window has key focus (last [`Grid::tick`]).
 	window:        bool,
+	/// The grid never takes keyboard focus nor reports focus to its
+	/// program ([`Grid::set_keyless`]).
+	keyless:       bool,
 	/// Where a selection drag started while the primary button is down.
 	press:         Option<(u16, u16)>,
 	/// A primary press on surface content is down (its release may finish
@@ -1623,8 +1626,20 @@ impl Grid {
 		ui.focused() == Some(self.input)
 	}
 
-	/// Gives the grid keyboard focus.
+	/// Makes the grid one that never takes keyboard focus (a press leaves
+	/// focus where it is) nor reports focus changes to its program: keys
+	/// for its program reach it some other way (Tern's overlays over a tmux
+	/// client, whose keys go to the client).
+	pub const fn set_keyless(&mut self, on: bool) {
+		self.keyless = on;
+	}
+
+	/// Gives the grid keyboard focus (none for a keyless grid,
+	/// [`Grid::set_keyless`]).
 	pub fn focus<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if self.keyless {
+			return;
+		}
 		if ui.focused() != Some(self.input) {
 			ui.focus(self.input);
 		}
@@ -3044,7 +3059,9 @@ impl Grid {
 			self.animate(ui, term);
 			self.step_glide(ui, term);
 			self.step_wheel(ui, term);
-			let _ = term.focus(window && self.focused(ui));
+			if !self.keyless {
+				let _ = term.focus(window && self.focused(ui));
+			}
 		} else {
 			self.motion.clear();
 			if recomposed {

@@ -216,6 +216,7 @@ impl Daemon {
 				moved_to: None,
 				tmux: super::FollowedTmux::default(),
 				password: None,
+				shadow: None,
 			});
 			// The engine starts over; the shell's state comes with its
 			// next prompt.

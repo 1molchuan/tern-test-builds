@@ -281,6 +281,15 @@ pub fn build(app: &mut Tern) {
 		|s| s.status_bar,
 		|s, v| s.status_bar = v,
 	);
+	switch(
+		app,
+		sec,
+		"tmux status line",
+		"Draw the status line of tmux running in a pane as Tern's own: the session and its windows \
+		 in the pane headers' look, a click switching windows.",
+		|s| s.tmux_status,
+		|s, v| s.tmux_status = v,
+	);
 
 	let sec = section(app, "Programs");
 	switch(

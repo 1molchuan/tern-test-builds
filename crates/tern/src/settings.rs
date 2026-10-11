@@ -1209,6 +1209,9 @@ pub struct Settings {
 	/// the pane headers drop the directory and branch.
 	#[serde(deserialize_with = "status_bar_lenient")]
 	pub status_bar:              bool,
+	/// tmux running in a pane has its status line drawn as Tern's own, in
+	/// the pane headers' look (`view::tmux`).
+	pub tmux_status:             bool,
 	/// Glass, clear or solid surfaces.
 	pub material:                Material,
 	/// How much of the terminal's background covers the desktop through
@@ -1587,6 +1590,7 @@ impl Default for Settings {
 			system_traffic_lights: true,
 			pane_headers: PaneHeaders::default(),
 			status_bar: false,
+			tmux_status: true,
 			material: Material::default(),
 			opacity: DEFAULT_OPACITY,
 			blur: DEFAULT_BLUR,

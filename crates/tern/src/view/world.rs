@@ -1251,6 +1251,7 @@ impl Tern {
 		let face =
 			crate::profile::Face::resolve(&mut self.ui.fonts, &self.session.settings.font_family);
 		// Past `json!`'s recursion limit: set on its own.
+		state["tmux_status"] = json!(self.session.settings.tmux_status);
 		state["quicklook"] = super::quicklook::state(self);
 		state["lightbox"] = super::lightbox::state(self);
 		state["park"] = super::park::state(self);

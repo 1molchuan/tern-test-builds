@@ -1281,6 +1281,20 @@ impl Session {
 				changed = true;
 			}
 		}
+		// tmux pane mirrors whose screen arrived after the view named them.
+		for mirror in self
+			.panes
+			.iter_mut()
+			.filter(|p| host_of(p.id) == host)
+			.filter_map(|p| p.tmux.as_mut())
+			.flat_map(|t| &mut t.mirrors)
+			.filter(|m| m.term.is_none())
+		{
+			if let Some(term) = daemon.take_terminal(native(mirror.id), config.clone()) {
+				mirror.term = Some(term);
+				changed = true;
+			}
+		}
 		for update in updates {
 			tracing::trace!(
 				host,
@@ -1297,12 +1311,13 @@ impl Session {
 					Update::Effects(_) => "effects",
 					Update::Prompt { .. } => "prompt",
 					Update::OpenCall { .. } => "open_call",
+					Update::Tmux { .. } => "tmux",
 				},
 				"daemon message received"
 			);
 			match update {
 				Update::History { pane, bytes } => {
-					if let Some(term) = self.pane_mut(tag(pane)).and_then(|p| p.term.as_mut())
+					if let Some(term) = self.term_or_mirror_mut(tag(pane))
 						&& let Err(error) = term.screen_mut().restore_history(&bytes)
 					{
 						tracing::warn!(host, id = pane, error = %error, "cannot restore pane history");
@@ -1355,7 +1370,17 @@ impl Session {
 				},
 				Update::Resync { pane } => {
 					// The link came back: the daemon re-sent the screen.
-					if let Some(term) = daemon.take_terminal(pane, config.clone())
+					if self.mirror_host(tag(pane)).is_some() {
+						let term = daemon.take_terminal(pane, config.clone());
+						if let Some(mirror) = self
+							.panes
+							.iter_mut()
+							.filter_map(|p| p.tmux.as_mut())
+							.find_map(|t| t.mirror_mut(tag(pane)))
+						{
+							mirror.term = term;
+						}
+					} else if let Some(term) = daemon.take_terminal(pane, config.clone())
 						&& let Some(p) = self.pane_mut(tag(pane))
 					{
 						p.term = Some(term);
@@ -1392,6 +1417,10 @@ impl Session {
 				},
 				#[cfg(target_arch = "wasm32")]
 				Update::OpenCall { .. } => {},
+				Update::Tmux { pane, view } => {
+					let view = view.map(|v| super::tmux::tagged(host, v));
+					self.hear_tmux(&daemon, tag(pane), view, &config);
+				},
 			}
 		}
 		changed | self.hear_host(host)
@@ -1463,6 +1492,8 @@ impl Session {
 				pane.running = None;
 				pane.error = Some(error.to_owned());
 			}
+			// The daemon watching its tmux client is gone with its mirrors.
+			pane.tmux = None;
 		}
 	}
 

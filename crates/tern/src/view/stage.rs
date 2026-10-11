@@ -281,6 +281,8 @@ struct PaneView {
 	shown:    Option<Card>,
 	/// Progress last shown (the bar mounts hidden: none).
 	prog:     Option<(ProgressState, u8)>,
+	/// What it draws over its grid for a tmux client in it.
+	tmux:     super::tmux::Layer,
 }
 
 /// The view of a pane's body, by its [`Body`](crate::session::Body).
@@ -566,22 +568,21 @@ impl Stage {
 		self.drag.is_some()
 	}
 
-	/// Pane `id`'s grid.
+	/// Pane `id`'s grid, or tmux pane mirror `id`'s overlay grid
+	/// ([`super::tmux`]).
 	pub fn grid_mut(&mut self, id: u64) -> Option<&mut Grid> {
-		self
-			.panes
-			.iter_mut()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.grid_mut())
+		match self.panes.iter().position(|v| v.id == id) {
+			Some(at) => self.panes[at].body.grid_mut(),
+			None => self.panes.iter_mut().find_map(|v| v.tmux.grid_mut(id)),
+		}
 	}
 
-	/// Pane `id`'s grid.
+	/// Pane `id`'s grid, or tmux pane mirror `id`'s overlay grid.
 	pub fn grid(&self, id: u64) -> Option<&Grid> {
-		self
-			.panes
-			.iter()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.grid())
+		match self.panes.iter().find(|v| v.id == id) {
+			Some(v) => v.body.grid(),
+			None => self.panes.iter().find_map(|v| v.tmux.grid(id)),
+		}
 	}
 
 	/// Browser block `id`'s view.
@@ -894,18 +895,24 @@ impl Stage {
 		self.panes.iter().filter_map(|v| v.body.profiler())
 	}
 
-	/// Pane `id`'s surface views.
+	/// Pane `id`'s surface views, or tmux pane mirror `id`'s overlay's.
 	pub fn surfaces(&self, id: u64) -> Option<&super::surface::Views> {
-		self.panes.iter().find(|v| v.id == id).map(|v| &v.surfaces)
+		match self.panes.iter().find(|v| v.id == id) {
+			Some(v) => Some(&v.surfaces),
+			None => self.panes.iter().find_map(|v| v.tmux.surfaces(id)),
+		}
 	}
 
-	/// Pane `id`'s grid with its surface views.
+	/// Pane `id`'s grid with its surface views, or tmux pane mirror `id`'s
+	/// overlay's.
 	pub fn surfaces_mut(&mut self, id: u64) -> Option<(&mut Grid, &mut super::surface::Views)> {
-		self
-			.panes
-			.iter_mut()
-			.find(|v| v.id == id)
-			.and_then(|v| Some((v.body.grid_mut()?, &mut v.surfaces)))
+		match self.panes.iter().position(|v| v.id == id) {
+			Some(at) => {
+				let v = &mut self.panes[at];
+				Some((v.body.grid_mut()?, &mut v.surfaces))
+			},
+			None => self.panes.iter_mut().find_map(|v| v.tmux.surfaces_mut(id)),
+		}
 	}
 
 	/// The tab the stage shows and its panes' places (fractions of the
@@ -1242,6 +1249,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		head: None,
 		shown: None,
 		prog: None,
+		tmux: super::tmux::Layer::default(),
 	});
 }
 
@@ -1535,6 +1543,7 @@ pub fn sync(app: &mut Tern) {
 		..profile::GRID
 	};
 	let studio = app.session.settings.layout == crate::settings::Layout::Studio;
+	let tmux_status = app.session.settings.tmux_status;
 	// Whether a tree pane wears its header (Preferences › Panes).
 	let headed = app.session.settings.pane_headers.shows(multi);
 	let shown = super::surface::Cx::of(app, true);
@@ -1570,6 +1579,7 @@ pub fn sync(app: &mut Tern) {
 				if let Some(term) = pane.term.as_mut() {
 					super::surface::hide(&mut view.surfaces, term);
 				}
+				super::tmux::hide(&mut view.tmux, pane);
 			}
 			continue;
 		};
@@ -1621,6 +1631,17 @@ pub fn sync(app: &mut Tern) {
 			if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
 				super::surface::sync(ui, grid, &mut view.surfaces, term, &me, &shown);
 			}
+			super::tmux::sync(
+				ui,
+				&mut view.tmux,
+				view.inner,
+				pane,
+				grid_options,
+				font,
+				on,
+				tmux_status,
+				&shown,
+			);
 		}
 		let float = session_pip.then_some(pip.expanded_is(me));
 		let zoomed = zoomed && on && !session_pip;
@@ -2728,6 +2749,8 @@ pub fn fit(app: &mut Tern) {
 			resized |=
 				super::surface::fit(ui, grid, &mut view.surfaces, term, &me, &shown, live, &mut asks);
 		}
+		let focused = me.focused;
+		super::tmux::fit(ui, &mut view.tmux, view.inner, grid, pane, focused, &shown, &mut asks);
 	}
 	super::surface::answer(app, asks);
 	if resized {
@@ -2788,6 +2811,10 @@ pub fn tick(app: &mut Tern) -> bool {
 		grid.set_password_input(ui, password);
 		let term = session.pane_mut(view.id).and_then(|p| p.term.as_mut());
 		frames |= grid.tick(ui, term, window);
+		if let Some(pane) = session.pane_mut(view.id) {
+			let focused = focus == Some(view.id) && folded != Some(view.id);
+			frames |= super::tmux::tick(ui, &mut view.tmux, pane, focused, window, &shown);
+		}
 		// A pane that never had a surface, or whose last one is dropped, has
 		// nothing to sync.
 		if view.surfaces.is_empty()
