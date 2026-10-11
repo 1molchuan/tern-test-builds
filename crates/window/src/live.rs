@@ -71,7 +71,7 @@ use crate::{
 	control::{self, Control, Listener, PerfCmd, Request},
 	dump,
 	menus::no_menus_json,
-	pane::capture,
+	pane::{Caret, capture},
 	scenario::{self, ClickButton, ClickTarget, Command, Op, World as _},
 	session::{FRAME_MS, MOVE_STEPS, RESIZE_MS, TYPE_DELAY_MS, write_shot},
 	synth::{self, Script},
@@ -973,6 +973,11 @@ impl<D: crate::Doc> DocWindow<D> {
 				done(Ok(None))
 			},
 			Op::Shot(name) => done(self.shot(name)),
+			Op::Record(_) => done(Err(
+				"record: headless only (`shot` and `serve` film on their virtual clock); film a \
+				 window with the system's screen recording"
+					.to_owned(),
+			)),
 			// Routed to the hub, never here.
 			Op::Target(_) => done(Ok(None)),
 			Op::HapticReply { .. } => done(Err(
@@ -1174,7 +1179,8 @@ impl<D: crate::Doc> DocWindow<D> {
 		let (out, page) = shot_target().ok_or("no control hub")?;
 		let now = self.doc_now();
 		self.update_doc(now);
-		let image = capture(&mut self.doc, &self.gpu, &mut self.renderer, self.transparent, self.now);
+		let (gpu, renderer) = (&self.gpu, &mut self.renderer);
+		let image = capture(&mut self.doc, gpu, renderer, self.transparent, self.now, Caret::Hidden);
 		self.stale = true;
 		write_shot(self.doc.ui(), &image, &out, page, "live", name).map(Some)
 	}

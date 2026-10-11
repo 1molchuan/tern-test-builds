@@ -57,6 +57,15 @@
 //!   fires no timers, so an app's end-of-motion timer never runs; put a
 //!   `freeze-anims` before the trigger when waiting for something (a shell's
 //!   prompt) in between would otherwise let the motion finish first.
+//! - `record start NAME [fps N] [speed X]`, `record speed X`, `record stop`:
+//!   films the target document into `NAME.mp4` beside the shots (headless only;
+//!   `ffmpeg` encodes it): a frame every `X × 1000 / N` ms of app time
+//!   (defaults: [`RECORD_FPS`], speed 1, real time; `speed 20` is a time-lapse,
+//!   `speed 0.25` slow motion), the caret shown. Each frame shows its own
+//!   moment: time advances to it, through `wait`s, typing, gestures and settles
+//!   alike. `record speed X` changes the pace from the next frame on, `record
+//!   stop` finishes the file (so does the scenario's end). Stretches a served
+//!   session passes without frames (quiet time between commands) are left out.
 //! - `appearance light|dark`: the system appearance every document follows
 //!   ([`Doc::appearance`](crate::Doc::appearance)).
 //! - `reduce-motion on|off`: the system Reduce Motion setting every document
@@ -449,6 +458,8 @@ pub enum Op {
 	MotionAt(f64),
 	/// `shot <name>`: capture `<name>.png` + `<name>.layout.json`.
 	Shot(String),
+	/// `record start|speed|stop`: film the target document (headless).
+	Record(Record),
 	/// `target <name>`: send later commands to the named document.
 	Target(String),
 	/// `menu <id>`: choose an enabled menu action of the target document.
@@ -548,6 +559,31 @@ pub enum Op {
 	Clipboard(ClipboardFill),
 }
 
+/// Frames per second of a `record start` without `fps`.
+pub const RECORD_FPS: u32 = 60;
+
+/// Most frames per second `record start` takes.
+pub const RECORD_FPS_MAX: u32 = 240;
+
+/// What the `record` command does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Record {
+	/// `start NAME [fps N] [speed X]`: starts filming the target document
+	/// into `NAME.mp4`.
+	Start {
+		/// The video's file stem.
+		name:  String,
+		/// Frames per second of video.
+		fps:   u32,
+		/// App time per video time: above 1 a time-lapse, below slow motion.
+		speed: f64,
+	},
+	/// `speed X`: films at another pace from the next frame on.
+	Speed(f64),
+	/// `stop`: finishes the video.
+	Stop,
+}
+
 /// What the `clipboard` command puts on the clipboard.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClipboardFill {
@@ -621,6 +657,7 @@ impl Op {
 			Self::Thaw => "thaw",
 			Self::MotionAt(_) => "motion-at",
 			Self::Shot(_) => "shot",
+			Self::Record(_) => "record",
 			Self::Target(_) => "target",
 			Self::Menu(_) => "menu",
 			Self::MenuClose => "menu-close",
@@ -801,17 +838,8 @@ impl Op {
 				}
 				Self::MotionAt(ms)
 			},
-			"shot" => {
-				let name = a.text()?;
-				let valid = !name.is_empty()
-					&& name
-						.chars()
-						.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
-				if !valid {
-					return Err(format!("shot: name must match [A-Za-z0-9_.-]+, got {name:?}"));
-				}
-				Self::Shot(name)
-			},
+			"shot" => Self::Shot(file_stem("shot", a.text()?)?),
+			"record" => Self::Record(parse_record(a)?),
 			"target" => Self::Target(a.text()?),
 			"menu" => Self::Menu(a.text()?),
 			"menu-close" => {
@@ -945,6 +973,18 @@ impl fmt::Display for Op {
 			Self::FreezeAnims | Self::Thaw | Self::MenuClose | Self::Devtools(true) => Ok(()),
 			Self::Devtools(false) => f.write_str(" close"),
 			Self::Wait(ms) | Self::MotionAt(ms) => write!(f, " {ms}"),
+			Self::Record(Record::Start { name, fps, speed }) => {
+				write!(f, " start {name}")?;
+				if *fps != RECORD_FPS {
+					write!(f, " fps {fps}")?;
+				}
+				if *speed != 1.0 {
+					write!(f, " speed {speed}")?;
+				}
+				Ok(())
+			},
+			Self::Record(Record::Speed(speed)) => write!(f, " speed {speed}"),
+			Self::Record(Record::Stop) => f.write_str(" stop"),
 			Self::WindowFocus(on)
 			| Self::ReduceMotion(on)
 			| Self::ReduceTransparency(on)
@@ -1234,6 +1274,59 @@ impl fmt::Display for Op {
 			},
 		}
 	}
+}
+
+/// `name` when it can name an output file (`[A-Za-z0-9_.-]+`); `head` is the
+/// command the error names.
+fn file_stem(head: &str, name: String) -> Result<String, String> {
+	let valid = !name.is_empty()
+		&& name
+			.chars()
+			.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+	if valid {
+		Ok(name)
+	} else {
+		Err(format!("{head}: name must match [A-Za-z0-9_.-]+, got {name:?}"))
+	}
+}
+
+/// Parses `record start NAME [fps N] [speed X]`, `record speed X` and
+/// `record stop`.
+fn parse_record(a: &Args<'_>) -> Result<Record, String> {
+	const USAGE: &str = "record: expected start NAME [fps N] [speed X], speed X or stop";
+	let speed = |i: usize| match a.num(i, "speed")? {
+		x if x > 0.0 && x.is_finite() => Ok(x),
+		x => Err(format!("record: speed must be positive, got {x}")),
+	};
+	let Some((word, rest)) = a.args.split_first() else {
+		return Err(USAGE.to_owned());
+	};
+	Ok(match (word.text.as_str(), rest) {
+		("stop", []) => Record::Stop,
+		("speed", [_]) => Record::Speed(speed(1)?),
+		("start", [name, options @ ..]) => {
+			let name = file_stem("record", name.text.clone())?;
+			let (mut fps, mut pace) = (RECORD_FPS, 1.0);
+			for (i, option) in options.iter().enumerate().step_by(2) {
+				let at = i + 3;
+				match option.text.as_str() {
+					"fps" => {
+						let n = a.num(at, "fps")?;
+						if !(1.0..=f64::from(RECORD_FPS_MAX)).contains(&n) || n.fract() != 0.0 {
+							return Err(format!(
+								"record: fps must be a whole number from 1 to {RECORD_FPS_MAX}, got {n}"
+							));
+						}
+						fps = n as u32;
+					},
+					"speed" => pace = speed(at)?,
+					other => return Err(format!("record: unknown option {other:?}; {USAGE}")),
+				}
+			}
+			Record::Start { name, fps, speed: pace }
+		},
+		_ => return Err(USAGE.to_owned()),
+	})
 }
 
 /// Parses `clipboard [text "T"] [html "H"] [file PATH]... [flavor TYPE
@@ -2362,6 +2455,41 @@ mod tests {
 		assert!(line("clipboard").starts_with("clipboard: expected clear"));
 		assert_eq!(line("clipboard flavor a"), "clipboard: flavor a needs a PATH");
 		assert_eq!(line("clipboard text a text b"), "clipboard: more than one text");
+	}
+
+	#[test]
+	fn record_commands_parse_and_print_back() {
+		let src = "record start demo\nrecord start lapse fps 30 speed 20\nrecord start slow speed \
+		           0.25\nrecord speed 4\nrecord stop\n";
+		let cmds: Vec<_> = parse::<Run>(src, "r.txt")
+			.unwrap()
+			.into_iter()
+			.map(|s| s.cmd)
+			.collect();
+		let start = |name: &str, fps, speed| {
+			Command::Op(Op::Record(Record::Start { name: name.to_owned(), fps, speed }))
+		};
+		assert_eq!(cmds, [
+			start("demo", RECORD_FPS, 1.0),
+			start("lapse", 30, 20.0),
+			start("slow", RECORD_FPS, 0.25),
+			Command::Op(Op::Record(Record::Speed(4.0))),
+			Command::Op(Op::Record(Record::Stop)),
+		]);
+		for cmd in cmds {
+			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
+		}
+		let line = |src| parse_line::<Run>(src).unwrap_err();
+		for bad in ["record", "record start", "record stop now", "record pause"] {
+			assert!(line(bad).starts_with("record: expected start NAME"), "{bad}");
+		}
+		assert!(line("record start a/b").starts_with("record: name must match"));
+		assert!(line("record speed 0").starts_with("record: speed must be positive"));
+		assert!(line("record start a fps 0").starts_with("record: fps must be a whole number"));
+		assert!(line("record start a fps 241").starts_with("record: fps must be a whole number"));
+		assert!(line("record start a fps 2.5").starts_with("record: fps must be a whole number"));
+		assert!(line("record start a fps").starts_with("record: expected number for fps"));
+		assert!(line("record start a loop 1").starts_with("record: unknown option \"loop\""));
 	}
 
 	#[test]

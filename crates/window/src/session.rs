@@ -12,7 +12,8 @@
 //! `rotate`, `smart-magnify`, `swipe`, `force-click`, `touch`) send the
 //! platform events a host would, through the window driver's translation,
 //! their steps one frame apart on the virtual clock. `shot` renders the
-//! target document to a PNG plus a layout dump.
+//! target document to a PNG plus a layout dump; `record` films it
+//! ([`crate::record`]), time stepping onto each of its frames.
 //!
 //! Native menus ([`Menus`]) are not drawn (shots never show them): after
 //! every command and frame, a document's context-menu requests open (or
@@ -75,9 +76,12 @@ use crate::{
 	control::{self, Control, PerfCmd},
 	devtools, dump,
 	menus::{no_menus_json, swallowed_release},
-	pane::{capture, release_images},
+	pane::{Caret, capture, release_images},
 	perf::{self, Perf},
-	scenario::{self, ClickButton, ClickTarget, Command, Op, ScenarioError, Step, World as _},
+	record::Recording,
+	scenario::{
+		self, ClickButton, ClickTarget, Command, Op, Record, ScenarioError, Step, World as _,
+	},
 	secrets::Secrets,
 	synth::{self, Script},
 	system::{self, no_system_json},
@@ -225,6 +229,8 @@ pub struct Session<A: App> {
 	idle_at:    Option<Instant>,
 	/// The last idle frame animated.
 	idle_more:  bool,
+	/// The video `record` is filming.
+	recording:  Option<Recording>,
 }
 
 /// Why a scenario run failed.
@@ -363,6 +369,7 @@ impl<A: App> Session<A> {
 			idle_more: false,
 			input_ms: 0.0,
 			input_cpu: 0.0,
+			recording: None,
 		};
 		session.attach();
 		Ok(session)
@@ -491,6 +498,8 @@ impl<A: App> Session<A> {
 		dark: bool,
 		suffix: &'static str,
 	) -> Result<(), String> {
+		// A recording the last scenario left running ends with it.
+		self.recording = None;
 		if self.frames > 0 {
 			for i in 0..self.slots.len() {
 				let (pane, slot, _) = self.parts(i);
@@ -551,13 +560,17 @@ impl<A: App> Session<A> {
 	/// # Errors
 	/// The command failed or is unsupported.
 	pub fn exec(&mut self, cmd: &Command<A::World>) -> Result<Option<Value>, ExecError> {
-		match cmd {
+		let result = match cmd {
 			Command::Op(op) => self.op(op).map_err(ExecError::Failed),
-			Command::World(world) => {
-				self.world(world)?;
-				Ok(None)
-			},
+			Command::World(world) => self.world(world).map(|()| None),
+		};
+		// A recording that failed during the command fails it.
+		if self.recording.as_ref().is_some_and(Recording::failed)
+			&& let Some(Err(message)) = self.stop_recording()
+		{
+			return Err(ExecError::Failed(message));
 		}
+		result
 	}
 
 	/// Runs one harness command.
@@ -760,6 +773,7 @@ impl<A: App> Session<A> {
 			Op::Devtools(true) => self.open_devtools(),
 			Op::Devtools(false) => self.close_devtools(),
 			Op::Shot(name) => return self.shot(name).map(Some),
+			Op::Record(cmd) => return self.record(cmd),
 			Op::Target(name) => {
 				self.target = self
 					.slots
@@ -1295,12 +1309,18 @@ impl<A: App> Session<A> {
 		self.frozen = false;
 	}
 
-	/// Advances virtual time by `ms` in 120 Hz frames (at least one frame).
-	/// Returns whether the last frame animated.
+	/// Advances virtual time by `ms` in 120 Hz frames (at least one frame),
+	/// shortened to land on each frame a recording is due. Returns whether
+	/// the last frame animated.
 	fn advance(&mut self, ms: f64) -> bool {
 		let target = self.now + ms.max(0.0);
 		loop {
-			let next = (self.now + FRAME_MS).min(target);
+			let mut next = (self.now + FRAME_MS).min(target);
+			if let Some(due) = self.recording.as_ref().and_then(Recording::due)
+				&& due > self.now
+			{
+				next = next.min(due);
+			}
 			if !self.frozen {
 				self.doc_now += next - self.now;
 			}
@@ -1331,10 +1351,78 @@ impl<A: App> Session<A> {
 				}
 				more
 			};
+			self.film();
 			if self.now >= target {
 				return more;
 			}
 		}
+	}
+
+	/// Captures the recording's frame when it is due. Past a stretch that
+	/// passed without frames (`serve`'s quiet time) it takes one and goes on
+	/// from there, so the video skips the stretch.
+	fn film(&mut self) {
+		let Some(rec) = &mut self.recording else {
+			return;
+		};
+		if rec.due().is_none_or(|due| self.now < due) {
+			return;
+		}
+		let Some(i) = self.slots.iter().position(|slot| slot.name == rec.doc) else {
+			rec.fail(format!("the document `{}` closed", rec.doc));
+			return;
+		};
+		let now = self.now;
+		let (pane, slot, gpu) = self.parts(i);
+		let image = capture(pane, gpu, &mut slot.renderer, slot.transparent, now, Caret::Shown);
+		if let Some(rec) = &mut self.recording {
+			rec.push(image, now);
+		}
+	}
+
+	/// `record start|speed|stop`.
+	fn record(&mut self, cmd: &Record) -> Result<Option<Value>, String> {
+		match cmd {
+			Record::Start { name, fps, speed } => {
+				if let Some(rec) = &self.recording {
+					return Err(format!("record: already recording {} (`record stop` first)", rec.name));
+				}
+				self.frame();
+				let name = format!("{name}{}", self.suffix);
+				let path = self.out_dir.join(format!("{name}.mp4"));
+				let (now, doc) = (self.now, self.slots[self.target].name);
+				let (pane, slot, gpu) = self.parts(self.target);
+				let first = capture(pane, gpu, &mut slot.renderer, slot.transparent, now, Caret::Shown);
+				let rec = Recording::start(name, doc, path, *fps, *speed, first, now)?;
+				println!("  record {}", rec.name);
+				let reply = json!({ "video": rec.path() });
+				self.recording = Some(rec);
+				Ok(Some(reply))
+			},
+			Record::Speed(speed) => {
+				let rec = self.recording.as_mut().ok_or("record: not recording")?;
+				rec.set_speed(*speed);
+				Ok(None)
+			},
+			Record::Stop => self
+				.stop_recording()
+				.unwrap_or_else(|| Err("record: not recording".to_owned()))
+				.map(Some),
+		}
+	}
+
+	/// Ends the running recording, waiting for its file: what `record stop`
+	/// replies, `None` when nothing records.
+	pub fn stop_recording(&mut self) -> Option<Result<Value, String>> {
+		let rec = self.recording.take()?;
+		let name = rec.name.clone();
+		let done = rec.finish();
+		if let Ok(video) = &done {
+			let seconds = video["seconds"].as_f64().unwrap_or_default();
+			let (frames, encoded) = (&video["frames"], &video["encoded"]);
+			println!("  video {name}  ({frames} frames, {encoded} encoded, {seconds:.2}s)");
+		}
+		Some(done)
 	}
 
 	/// Brings every document up to date at the current time (a display
@@ -1625,7 +1713,7 @@ impl<A: App> Session<A> {
 		let start = Instant::now();
 		let now = self.now;
 		let (pane, slot, gpu) = self.parts(self.target);
-		let image = capture(pane, gpu, &mut slot.renderer, slot.transparent, now);
+		let image = capture(pane, gpu, &mut slot.renderer, slot.transparent, now, Caret::Hidden);
 		self.timings.render = ms_since(start);
 		let name = format!("{name}{}", self.suffix);
 		let (scenario, out_dir) = (self.scenario.clone(), self.out_dir.clone());
@@ -2022,6 +2110,10 @@ pub fn run_file_observed<A: App>(
 			seen(session, shot);
 			shots.push(format!("{shot}{suffix}"));
 		}
+	}
+	if let Some(Err(message)) = session.stop_recording() {
+		let src = String::from("record stop");
+		return Err(RunError::Step { file, line: steps.last().map_or(0, |s| s.line), src, message });
 	}
 	seen(session, "end");
 	Ok(shots)

@@ -15,6 +15,9 @@ cannot receive from the operating system.
 | `thaw` | Resumes the stopped timeline. |
 | `motion-at <MS>` | Stops time and seeks every running animation to that many milliseconds into its own run. |
 | `shot <name>` | Writes a PNG and matching layout JSON. |
+| `record start <name> [fps N] [speed X]` | Starts filming the window into `<name>.mp4`. |
+| `record speed <X>` | Films at another pace from the next frame on. |
+| `record stop` | Finishes the video and reports its path, frame count, how many frames changed (`encoded`), length and size. |
 
 Omitting `scale` preserves the current scale. It must be positive; live
 windows ignore it. `size` settles the resize; the control command `resize`
@@ -28,6 +31,36 @@ that starts a motion if an intervening wait would otherwise finish it.
 Frozen time does not fire end-of-motion timers. `shot` names may contain only
 ASCII letters, digits, `_`, `.` and `-`, and must not be empty. Captures go to
 the runner's output directory.
+
+`record` films headless runs (`shot`, `serve`) and needs `ffmpeg` on the
+`PATH`. It takes a frame every `X × 1000 / N` milliseconds of the script's
+time, so every `wait`, typed key, gesture and settle shows as it happened:
+`fps` defaults to 60 (a whole number up to 240) and `speed` to 1, real time.
+A higher speed makes a time-lapse (`speed 20` plays 20 seconds as one), a
+lower one slow motion (`speed 0.25`). Commands that wait for real work, such
+as `run` followed by `expect`, film it at its real pace. The video goes
+beside the shots, named like them (`-dark` in a dark run), and shows the
+focused text field's caret. A frame identical to the one before is not
+encoded again: the earlier one stays on screen, so a still window costs
+almost nothing and the `.mp4` has a variable frame rate. A script's end
+stops a recording still running.
+In `serve`, the quiet time between commands is left out. Resizing the window
+while recording fails the recording; one recording runs at a time.
+
+```text
+size 1280 800
+ready
+record start palette-demo
+palette theme
+wait 600
+key Escape
+wait 400
+record stop
+record start steps fps 30 speed 10
+run "for i in $(seq 1 20); do echo step $i; sleep 0.5; done"
+expect "step 20"
+record stop
+```
 
 State: `viewport` reports size and scale; `panes` reports terminal dimensions.
 `melt` reports a playing screen effect and its progress. There is no general

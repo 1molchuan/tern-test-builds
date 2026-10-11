@@ -483,6 +483,27 @@ export function commands(z: Zod): Command[] {
          line: p => `shot ${quote(p.name)}`,
       }),
       def({
+         name: 'record',
+         tier: 'write',
+         description:
+            "Film the target document into a video (headless `serve` only; needs ffmpeg). `start` begins <out>/<name>.mp4 and replies its path: from then on a frame every speed×1000/fps ms of app time (speed 1 real time, 20 a time-lapse, 0.25 slow motion), through waits, typing and gestures alike; quiet time between your calls is left out. `speed` changes the pace mid-recording; `stop` finishes the file (frames, encoded: those that changed, seconds, size). View the result with `read <path>`.",
+         params: params({
+            action: z.enum(['start', 'speed', 'stop']),
+            name: z.string().optional().describe('Video file stem, [A-Za-z0-9_.-]+ (start)'),
+            fps: z.number().int().min(1).max(240).optional().describe('Frames per second of video (start; default 60)'),
+            speed: z.number().positive().optional().describe('App time per video time (start, speed; default 1)'),
+         }),
+         line(p) {
+            if (p.action === 'stop') return 'record stop';
+            if (p.action === 'speed') {
+               if (p.speed === undefined) throw new Error('record speed: give speed');
+               return `record speed ${p.speed}`;
+            }
+            if (p.name === undefined) throw new Error('record start: give name');
+            return words('record start', quote(p.name), p.fps !== undefined && `fps ${p.fps}`, p.speed !== undefined && `speed ${p.speed}`);
+         },
+      }),
+      def({
          name: 'target',
          tier: 'write',
          description: "Send later input and inspection commands to another of the app's documents (Reel: `popup`); `main` is the first.",

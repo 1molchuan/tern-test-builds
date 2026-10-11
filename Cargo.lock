@@ -8369,6 +8369,7 @@ dependencies = [
 name = "stencil-window"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "crossbeam-channel",
  "parking_lot",
  "serde",

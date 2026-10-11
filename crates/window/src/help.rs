@@ -167,8 +167,16 @@ pub fn dev<A: App>(color: bool) -> String {
 	w.out.push('\n');
 	w.paragraph(
 		"Scenarios hold one command per line (`#` comments, \"quoted\" strings). Every app takes \
-		 the harness's own (size, wait, click, key, type, shot, swipe, drop, dialog, … documented \
-		 in crates/window/src/scenario.rs) plus its world commands.",
+		 the harness's own (size, wait, click, key, type, shot, record, swipe, drop, dialog, … \
+		 documented in crates/window/src/scenario.rs) plus its world commands.",
+	);
+	w.out.push('\n');
+	w.paragraph(
+		"`record start NAME [fps N] [speed X]` films the target document into NAME.mp4 beside the \
+		 shots (shot and serve; ffmpeg encodes it): a frame every X × 1000 / N ms of app time \
+		 (default 60 fps at speed 1, real time; speed 20 is a time-lapse, 0.25 slow motion). \
+		 `record speed X` changes the pace, `record stop` (or the scenario's end) finishes the \
+		 file. A served session leaves its quiet time between commands out.",
 	);
 	w.out.push('\n');
 	w.paragraph(

@@ -177,18 +177,29 @@ impl<D: Doc> Pane for D {
 	}
 }
 
+/// Whether [`capture`] draws the focused field's text caret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caret {
+	/// Hidden, like Playwright's `caret: "hide"`: a shot does not depend on
+	/// the blink's phase.
+	Hidden,
+	/// As the window shows it (a video's frames).
+	Shown,
+}
+
 /// Renders `pane` offscreen at its viewport's device size as a window
 /// showing it idle would: waits for the code highlighting, diagram rasters
 /// and streamed models worker threads are producing (ticking the app at
 /// `now_ms`, app time, while editable views have highlighting to pull), paints
 /// again while layers settle, renders again when the glyph atlas ran out of
-/// room, hides the text caret (like Playwright's `caret: "hide"`).
+/// room.
 pub fn capture(
 	pane: &mut dyn Pane,
 	gpu: &gfx::Gpu,
 	renderer: &mut gfx::Renderer,
 	transparent: bool,
 	now_ms: f64,
+	caret: Caret,
 ) -> gfx::Image {
 	let clear = clear_color(pane.background(), transparent);
 	renderer.set_options(gpu, &pane.render_options());
@@ -214,7 +225,10 @@ pub fn capture(
 	}
 	let doc = pane.doc();
 	doc.flush();
-	doc.set_caret_hidden(true);
+	let hide = caret == Caret::Hidden;
+	if hide {
+		doc.set_caret_hidden(true);
+	}
 	doc.scene(gpu, renderer);
 	while stencil_kit::settle_diagrams() | stencil_kit::figure::settle_figures() {
 		doc.scene(gpu, renderer);
@@ -233,7 +247,9 @@ pub fn capture(
 	} else {
 		first
 	};
-	doc.set_caret_hidden(false);
+	if hide {
+		doc.set_caret_hidden(false);
+	}
 	image
 }
 
