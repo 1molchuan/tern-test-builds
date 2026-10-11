@@ -40,6 +40,22 @@ Program features:
 A snapshot replays the hello first, so the `app` name and features survive a
 window restart.
 
+### Inside tmux
+
+tmux answers DA1 from its panes itself, at once, and by default makes every
+APC body the pane's title, so the probe above can't work there. Tern draws
+the TSP programs of plain tmux running in a Tern pane, and sets the tmux
+session option `@tern-tsp` while it does. Inside tmux (`TMUX` set):
+
+1. Run `tmux show-options -qv @tern-tsp`. No output, or a failure, means no
+   TSP: Tern isn't drawing this session.
+2. Run `tmux set-option -p -t "$TMUX_PANE" allow-set-title off` before your
+   first TSP byte.
+3. Send `hello` without `ESC [ c`, and wait up to a second for the reply;
+   none means no TSP.
+4. Whenever you stop speaking TSP (on exit, or when no reply came), give the
+   pane its titles back: `tmux set-option -pu -t "$TMUX_PANE" allow-set-title`.
+
 ## Reply
 
 ```json
@@ -106,8 +122,8 @@ message) whose body isn't valid JSON gets an `error` event, like
 
 Waiting for the reply delays the first paint by a round trip. When the
 environment names Tern (`TERM_PROGRAM=tern`) and you aren't inside a
-multiplexer, you may send `o` and your first `f` at once, on assumed v1
-capabilities: every kind, `apc` 65536 and `credits` 2, `cols` from the
+multiplexer (tmux included), you may send `o` and your first `f` at once,
+on assumed v1 capabilities: every kind, `apc` 65536 and `credits` 2, `cols` from the
 terminal size, `reduceMotion` and `hour12` false. Switch the tty to raw input before the
 query goes out, so Tern's events aren't echoed by a cooked tty. The reply
 still decides when it arrives: its `kinds`, `apc`, `credits` and appearance
@@ -126,6 +142,8 @@ own renderer. omp starts this way.
 - `TERN_BLOB_DIR` names Tern's blob cache folder on the machine your program
   runs on, for handing blobs over without the pty
   ([Through Tern's blob cache](transport.md#through-terns-blob-cache)).
-- tmux, screen and zellij swallow APC strings. Inside one, don't probe.
+- screen and zellij swallow APC strings. Inside one, don't probe.
+- Inside tmux, probe only when the session's `@tern-tsp` option is set
+  ([Inside tmux](#inside-tmux)).
 - Give your users a switch of their own to force your ANSI renderer (omp has
   `PI_TUI_NATIVE=0`).
