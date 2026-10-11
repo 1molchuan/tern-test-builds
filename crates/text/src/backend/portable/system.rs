@@ -60,7 +60,7 @@ impl Index {
 	/// Indexes the font files under `dirs` (recursively).
 	fn scan(dirs: &[PathBuf]) -> Self {
 		let _span = tracing::debug_span!("font_discovery", count = dirs.len()).entered();
-		let start = std::time::Instant::now();
+		let start = web_time::Instant::now();
 		let mut db = Database::new();
 		for dir in dirs {
 			db.load_fonts_dir(dir);

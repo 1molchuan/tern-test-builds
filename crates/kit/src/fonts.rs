@@ -19,14 +19,27 @@ const FACES: [(&str, &[u8], (f32, f32)); 4] = [
 	("Excalifont", include_bytes!("../../../assets/fonts/Excalifont-Regular.ttf"), (400.0, 400.0)),
 ];
 
+/// `(name, font file)` of the faces the cascade tries, in order, for what the
+/// page fonts lack on the web, where no installed font backs them: Inter's
+/// symbols and scripts, then the remaining symbol blocks, then emoji.
+/// `crates/kit/tools/web-fonts.py` (`just web-fonts`) builds them.
+#[cfg(target_arch = "wasm32")]
+const FALLBACKS: [(&str, &[u8]); 3] = [
+	("Inter", include_bytes!("../../../assets/fonts/web/Inter-Fallback.ttf")),
+	("DejaVu Sans", include_bytes!("../../../assets/fonts/web/DejaVuSans-Fallback.ttf")),
+	("Twemoji Mozilla", include_bytes!("../../../assets/fonts/web/Twemoji.ttf")),
+];
+
 /// The page fonts' files, for rasterizers outside the text stack (diagrams).
 pub fn files() -> impl Iterator<Item = &'static [u8]> {
 	FACES.iter().map(|&(_, data, _)| data)
 }
 
 /// Registers Geist, Berkeley Mono and Excalifont, and maps the generic
-/// families onto them for hosts without system fonts (the system's own
-/// families win where they exist).
+/// families onto them for hosts without system fonts.
+///
+/// The system's own families win where they exist. On the web it also
+/// registers fallback faces for the cascade (symbols, Greek, Cyrillic, emoji).
 ///
 /// # Errors
 /// The first font that does not parse (a Git LFS pointer when the checkout
@@ -37,6 +50,12 @@ pub fn register(fonts: &mut FontSystem) -> Result<(), Error> {
 		fonts
 			.add_face_data(family, data, weight, false)
 			.inspect_err(|e| tracing::warn!(family, error = %e, "cannot parse a font"))?;
+	}
+	#[cfg(target_arch = "wasm32")]
+	for (name, data) in FALLBACKS {
+		fonts
+			.add_fallback_data(name, data)
+			.inspect_err(|e| tracing::warn!(name, error = %e, "cannot parse a font"))?;
 	}
 	fonts.alias(Family::SystemUi, "Geist");
 	fonts.alias(Family::Named("sans-serif".to_owned()), "Geist");

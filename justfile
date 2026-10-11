@@ -385,6 +385,12 @@ tern-web:
     wasm-pack build crates/tern-web --release --target web --no-pack --out-dir ../../target/tern-web/pkg
     cp crates/tern-web/index.html crates/tern-web/manifest.webmanifest crates/tern/assets/icon/web/* target/tern-web/
 
+# Rebuild the fallback faces web builds register for what the page fonts lack
+# (assets/fonts/web: Inter and DejaVu Sans symbol subsets, Twemoji).
+[group('web')]
+web-fonts:
+    uv run crates/kit/tools/web-fonts.py
+
 # Typecheck Tern's web client for wasm32 (the tern library and its web entry).
 [group('web')]
 check-tern-web:

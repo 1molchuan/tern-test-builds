@@ -400,6 +400,29 @@ fn light_hinting_lands_flat_edges_on_whole_rows() {
 	}
 }
 
+/// Cascade-only faces (the web build's fallbacks) draw what the registered
+/// families lack, in registration order, emoji from the color one whatever
+/// its place; the families keep what they map.
+#[cfg(portable)]
+#[test]
+fn fallback_faces_draw_what_the_families_lack() {
+	let mut fonts = fonts();
+	let dir = Path::new(FONTS).join("web");
+	for name in ["Inter-Fallback.ttf", "DejaVuSans-Fallback.ttf", "Twemoji.ttf"] {
+		fonts
+			.add_fallback_data(name, std::fs::read(dir.join(name)).unwrap())
+			.unwrap();
+	}
+	// After Geist, Berkeley Mono (two faces) and Excalifont.
+	let (inter, dejavu, twemoji) = (4, 5, 6);
+	let mut face = |ch| fonts.face_for_char(&sans(13.0), ch).map(|(id, _)| id);
+	assert_eq!(face('a'), Some(0));
+	assert_eq!(face('█'), Some(1), "Berkeley Mono before the fallbacks");
+	assert_eq!(face('⌘'), Some(inter));
+	assert_eq!(face('✻'), Some(dejavu), "Inter lacks it");
+	assert_eq!(face('✨'), Some(twemoji), "emoji presentation takes the color face");
+}
+
 /// Vietnamese `đ` and `Đ` draw their crossbar in the bundled code font, in
 /// both weights: some row of each carries at least a pixel more ink than the
 /// same row of `d` or `D` (upstream Berkeley Mono draws `đ` as a plain `d`).

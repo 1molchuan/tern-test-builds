@@ -8276,6 +8276,7 @@ dependencies = [
  "tracing",
  "unicode-bidi",
  "unicode-linebreak",
+ "web-time",
  "windows",
  "windows-core",
  "xutf",

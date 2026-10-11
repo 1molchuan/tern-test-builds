@@ -9,7 +9,7 @@ authors.workspace = true
 [features]
 # Pure-Rust font backend (installed fonts from the font directories, skrifa +
 # tiny-skia) on macOS, iOS and Windows too, instead of CoreText or DirectWrite.
-portable = ["dep:tiny-skia", "dep:fontdb", "dep:stencil-image"]
+portable = ["dep:tiny-skia", "dep:fontdb", "dep:stencil-image", "dep:web-time"]
 
 [dependencies]
 fontdb = { workspace = true, optional = true }
@@ -25,6 +25,8 @@ tiny-skia = { workspace = true, optional = true }
 tracing.workspace = true
 unicode-bidi.workspace = true
 unicode-linebreak.workspace = true
+# The portable backend's font indexing time (`Instant` on the web too).
+web-time = { workspace = true, optional = true }
 xutf.workspace = true
 
 [target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
@@ -34,6 +36,7 @@ tiny-skia.workspace = true
 # The portable backend's index of the font directories.
 [target.'cfg(not(any(target_os = "macos", target_os = "ios", windows)))'.dependencies]
 fontdb.workspace = true
+web-time.workspace = true
 
 # DirectWrite: the system's faces, fallback and glyph rasterization; the
 # ClearType tuner's text settings (registry, primary display). `implement`

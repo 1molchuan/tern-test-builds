@@ -11,6 +11,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 use stencil_platform::console::windowless;
 
 /// Bytes kept of each stream: a version or a status line is far shorter.
@@ -51,6 +52,7 @@ pub(crate) fn run(
 		// Its own group, so a timeout kills what it started too.
 		cmd.process_group(0);
 	}
+	#[cfg(not(target_arch = "wasm32"))]
 	windowless(&mut cmd);
 	let mut child = match cmd.spawn() {
 		Ok(child) => child,

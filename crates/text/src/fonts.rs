@@ -709,6 +709,21 @@ impl FontSystem {
 		self.fallbacks.clear();
 	}
 
+	/// Registers a face no family names, for the cascade alone: a character
+	/// no family of a run maps tries the registered faces in order, this one
+	/// after those before it, then the installed fonts. For hosts without
+	/// installed fonts (the web). `name` labels a parse error.
+	#[cfg(portable)]
+	pub fn add_fallback_data(&mut self, name: &str, data: impl Into<FaceData>) -> Result<(), Error> {
+		let data = data.into();
+		let _span = tracing::debug_span!("font_register", bytes = data.len()).entered();
+		let face = Face::new(data, 0, None, false, false, None, FaceHandle::default())
+			.map_err(|message| Error::Parse { family: name.to_owned(), message })?;
+		self.push_face(face);
+		self.fallbacks.clear();
+		Ok(())
+	}
+
 	/// Appends `face` to the registry.
 	pub(crate) fn push_face(&mut self, face: Face) -> FaceId {
 		let id = self.faces.len() as FaceId;
