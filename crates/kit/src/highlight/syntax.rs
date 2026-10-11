@@ -81,7 +81,7 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["java"], "Java"),
 	(&["kt", "kts", "kotlin"], "Kotlin"),
 	(&["swift"], "Swift"),
-	(&["c", "h"], "C"),
+	(&["c"], "C"),
 	(&["cpp", "cc", "cxx", "c++", "hpp", "hxx", "hh"], "C++"),
 	(&["cs", "csharp"], "C#"),
 	(&["wgsl"], "WGSL"),
@@ -121,7 +121,7 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["dockerfile", "docker", "containerfile"], "Dockerfile"),
 	(&["makefile", "make", "just", "justfile"], "Makefile"),
 	(&["cmake", "cmakelists"], "CMake"),
-	(&["ini", "cfg", "conf", "config", "properties"], "INI"),
+	(&["ini", "cfg", "conf", "config"], "INI"),
 	(&["diff", "patch"], "Diff"),
 	(&["gitignore", "gitattributes", "gitmodules"], "Git Ignore"),
 ];
@@ -211,8 +211,10 @@ const SCOPE_TOKENS: &[(&[&str], Token)] = &[
 		],
 		Token::Escape,
 	),
-	// Inline code reads as a literal.
-	(&["string", "constant.character", "meta.string", "markup.raw.inline"], Token::String),
+	// Inline code reads as a literal. Not `meta.string`: it spans a whole
+	// string, interpolations included, and grammars clear only `string.*`
+	// inside `{x}`, `#{x}` or `$(x)`.
+	(&["string", "constant.character", "markup.raw.inline"], Token::String),
 	(&["constant.numeric", "constant.integer"], Token::Number),
 	// Before `storage.modifier` (shader attributes) and `variable` (an
 	// attribute's or decorator's name; its `#`/`@` stays punctuation).
@@ -659,20 +661,37 @@ mod tests {
 		assert_eq!(token_at("rust", code, 1, "let"), Some(Token::Keyword));
 	}
 
-	/// An alias whose target resolves to nothing leaves its language plain
-	/// without any error (TOML did, before its grammar was vendored).
+	/// Every alias must reach its own target grammar: a target with no grammar
+	/// leaves its language plain without any error (TOML did, before its
+	/// grammar was vendored), and a syntax name or extension an earlier lookup
+	/// step matches shadows the alias (`h` reached Objective-C).
 	#[test]
-	fn every_alias_target_resolves() {
+	fn every_alias_resolves_to_its_target() {
 		let ss = syntax_set();
-		for (aliases, target) in LANG_ALIASES {
-			let found = ss
-				.find_syntax_by_name(target)
-				.or_else(|| ss.find_syntax_by_token(target));
-			assert!(found.is_some(), "alias target {target} ({aliases:?}) has no grammar");
-			for alias in *aliases {
-				assert!(lookup(alias).is_some(), "{alias} resolves to no grammar");
-			}
-		}
+		let wrong: Vec<_> = LANG_ALIASES
+			.iter()
+			.flat_map(|(aliases, target)| aliases.iter().map(move |alias| (*alias, *target)))
+			.filter_map(|(alias, target)| {
+				let want = ss
+					.find_syntax_by_name(target)
+					.or_else(|| ss.find_syntax_by_token(target))
+					.map(Lang);
+				let found = lookup(alias);
+				(want.is_none() || found != want).then_some((alias, target, found))
+			})
+			.collect();
+		assert!(wrong.is_empty(), "aliases missing their target (alias, target, found): {wrong:?}");
+	}
+
+	/// Code inside a Python f-string's `{…}` painted as string: the grammar
+	/// clears `string` there but keeps `meta.string` around the whole literal,
+	/// which counted as string.
+	#[test]
+	fn interpolated_code_is_not_string() {
+		let code = "s = f\"a {b} c\"\n";
+		assert_eq!(token_at("python", code, 0, "a "), Some(Token::String));
+		assert_eq!(token_at("python", code, 0, "b}"), None);
+		assert_eq!(token_at("python", code, 0, " c"), Some(Token::String));
 	}
 
 	/// Every vendored grammar parses a representative line without a parse
