@@ -19,7 +19,10 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use super::{Alert, Session, Tab, hosts, pip};
-use crate::layout::{self, Dir, Node, Place};
+use crate::{
+	layout::{self, Dir, Node, Place},
+	limits::Limits,
+};
 
 /// A session's parked panes (the deck): panes out of every tab whose
 /// programs keep running, quiet ones first, then those calling for
@@ -241,6 +244,7 @@ impl Session {
 				space,
 				name: None,
 				color: None,
+				limits: Limits::NONE,
 				root: Node::Leaf(pane),
 				focus: pane,
 				zoomed: false,

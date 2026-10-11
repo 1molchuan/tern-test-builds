@@ -7,8 +7,10 @@
 //! ones, separators, titles and control rows), Home/End jump, ⏎/Space choose,
 //! → opens a submenu (and ⏎ on its item), ← or Esc closes the submenu, Esc
 //! on the top level closes the menu, typed letters jump to the next item
-//! starting with them. The pointer selects what it rests on; a submenu opens
-//! after the pointer rests on its item for [`SUBMENU_DELAY_MS`].
+//! starting with them, Tab/⇧Tab go through the control rows' controls (a
+//! slider, swatches). The pointer selects what it rests on; a submenu opens
+//! after the pointer rests on its item for [`SUBMENU_DELAY_MS`]; a control
+//! row under the pointer or focus takes the highlight away.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -51,6 +53,8 @@ pub struct MenuItem<A: 'static> {
 	pub on_click: Option<Callback<A>>,
 	/// What the row is.
 	kind:         Kind<A>,
+	/// Tooltip.
+	title:        Option<String>,
 	/// Check state: `Some` makes the item a checkbox (or radio) item.
 	check:        Option<Check>,
 	/// Shown dimmed and skipped by the keys; clicks do nothing.
@@ -91,6 +95,7 @@ impl<A: 'static> MenuItem<A> {
 			sub:      None,
 			on_click: None,
 			kind:     Kind::Item,
+			title:    None,
 			check:    None,
 			disabled: false,
 			danger:   false,
@@ -162,8 +167,16 @@ impl<A: 'static> MenuItem<A> {
 		self
 	}
 
+	/// Sets the tooltip (`title`) of an item or control row.
+	#[must_use]
+	pub fn title(mut self, title: impl Into<String>) -> Self {
+		self.title = Some(title.into());
+		self
+	}
+
 	/// Disables the item: dimmed (`.dis`, `aria-disabled`), skipped by the
-	/// keys and the pointer, its click ignored.
+	/// keys and the pointer, its click ignored. A control row only dims; its
+	/// controls disable themselves.
 	#[must_use]
 	pub const fn disabled(mut self, disabled: bool) -> Self {
 		self.disabled = disabled;
@@ -482,8 +495,9 @@ fn build<A: HasUi>(
 	let leads = items.iter().any(|i| i.lead.is_some());
 	let mut entries = Vec::new();
 	let mut subs = Vec::new();
+	let mut rows = Vec::new();
 	for item in items {
-		let MenuItem { lead, label, sub, on_click, kind, check, disabled, danger } = item;
+		let MenuItem { lead, label, sub, on_click, kind, title, check, disabled, danger } = item;
 		let row = match kind {
 			Kind::Separator => {
 				let sep = ui.create(Tag::Div);
@@ -522,9 +536,13 @@ fn build<A: HasUi>(
 				ui.add_class(row, "mi-row");
 				ui.set_attr(row, "role", "group");
 				ui.set_attr(row, "aria-label", label.clone());
+				rows.push(row);
 				row
 			},
 		};
+		if let Some(title) = title {
+			ui.set_attr(row, "title", title);
+		}
 		ui.append(root, row);
 		let item_row = ui.has_class(row, "mi");
 		if item_row && checks {
@@ -565,12 +583,12 @@ fn build<A: HasUi>(
 		if danger {
 			ui.add_class(row, "danger");
 		}
-		if !item_row {
-			continue;
-		}
 		if disabled {
 			ui.add_class(row, "dis");
 			ui.set_attr(row, "aria-disabled", "true");
+		}
+		if !item_row {
+			continue;
 		}
 		let index = entries.len();
 		let child = match kind {
@@ -616,12 +634,18 @@ fn build<A: HasUi>(
 	for (sub, index) in subs {
 		*sub.parent.borrow_mut() = Some((Rc::downgrade(&level), index));
 	}
-	wire(ui, &level);
+	wire(ui, &level, &rows);
 	level
 }
 
-/// Installs a level's pointer and key handlers.
-fn wire<A: HasUi>(ui: &mut Ui<A>, level: &Rc<Level<A>>) {
+/// Installs a level's pointer and key handlers (`rows`: its control rows).
+fn wire<A: HasUi>(ui: &mut Ui<A>, level: &Rc<Level<A>>, rows: &[NodeId]) {
+	for &row in rows {
+		for kind in [EventKind::PointerEnter, EventKind::FocusIn] {
+			let l = Rc::clone(level);
+			ui.on(row, kind, move |app: &mut A, _| unhighlight(app.ui(), &l));
+		}
+	}
 	for (i, entry) in level.entries.iter().enumerate() {
 		let node = entry.node;
 		if !entry.enabled {
@@ -650,6 +674,16 @@ fn wire<A: HasUi>(ui: &mut Ui<A>, level: &Rc<Level<A>>) {
 		let Some(key) = ev.key.clone() else {
 			return;
 		};
+		if key == Key::Tab {
+			// Focus stays in the menu, going through its rows' controls.
+			ev.prevent();
+			ev.stop();
+			let ui = app.ui();
+			if !crate::focus::focusables(ui, l.root).is_empty() {
+				crate::focus::cycle(ui, l.root, !ev.mods.shift);
+			}
+			return;
+		}
 		if key_down(app, &l, &key) {
 			ev.prevent();
 			ev.stop();
@@ -691,8 +725,6 @@ fn key_down<A: HasUi>(app: &mut A, level: &Rc<Level<A>>, key: &Key) -> bool {
 				choose(app, level, i);
 			}
 		},
-		// Focus stays in the menu.
-		Key::Tab => {},
 		Key::Char(c) => {
 			let now = ui.now;
 			let found = {
@@ -789,6 +821,15 @@ fn highlight<A: 'static>(ui: &mut Ui<A>, level: &Level<A>, to: Option<usize>) {
 			ui.scroll_into_view(node, stencil_ui::ScrollBlock::Nearest);
 		},
 		None => ui.focus(level.root),
+	}
+}
+
+/// Takes the highlight off `level`'s entries, leaving focus where it is (a
+/// control row's control, or the item it was on, which ⏎ then leaves
+/// alone).
+fn unhighlight<A: 'static>(ui: &mut Ui<A>, level: &Level<A>) {
+	if let Some(old) = level.sel.take() {
+		ui.remove_class(level.entries[old].node, "sel");
 	}
 }
 

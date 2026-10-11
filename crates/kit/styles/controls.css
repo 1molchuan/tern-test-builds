@@ -1,4 +1,4 @@
-/* form controls — menu extras (sections, checks, disabled, danger, submenus, keyboard highlight), select, combo, checkbox, text/number/search fields, color picker and well, kit-only */
+/* form controls — menu extras (sections, checks, disabled, danger, submenus, keyboard highlight), select, combo, checkbox, slider, text/number/search fields, color picker and well, kit-only */
 
 /* menus: the keyboard (and pointer) highlight is .sel; focus moves with it, so the ring stays off */
 .pop {
@@ -75,6 +75,12 @@
 		&.open .mi-arrow,
 		&.sel .mi-arrow {
 			color: var(--t2);
+		}
+	}
+	.mi-row.dis {
+		color: var(--t4);
+		.ico {
+			color: var(--t4);
 		}
 	}
 	.mi-sec {
@@ -292,6 +298,87 @@
 	}
 	.lbl {
 		min-width: 0;
+	}
+}
+
+/* slider: a thin bar filled to a white knob, the step's text beside it in mono; the knob swells a little while held and
+   carries the focus ring */
+.sld {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	.sld-track {
+		width: 112px;
+		height: 20px;
+		padding: 0 7px;
+		display: flex;
+		align-items: center;
+		flex: none;
+		cursor: default;
+		&:focus-visible {
+			box-shadow: none;
+		}
+	}
+	.sld-bar {
+		position: relative;
+		flex: 1;
+		height: 4px;
+		border-radius: 999px;
+		background: var(--l2);
+	}
+	.sld-fill {
+		position: absolute;
+		left: 0;
+		top: 0;
+		bottom: 0;
+		border-radius: 999px;
+		background: var(--t3);
+		transition: width 0.14s var(--ease);
+	}
+	.sld-thumb {
+		position: absolute;
+		top: -5px;
+		width: 14px;
+		height: 14px;
+		margin-left: -7px;
+		border-radius: 999px;
+		background: light-dark(#fff, #e4e4e8);
+		box-shadow:
+			0 0 0 0.5px rgba(0, 0, 0, 0.2),
+			0 1px 3px rgba(0, 0, 0, 0.18);
+		transition:
+			left 0.14s var(--ease),
+			transform 0.15s var(--ease),
+			box-shadow 0.15s;
+	}
+	.sld-track:focus-visible .sld-thumb {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
+	}
+	&.drag {
+		.sld-fill,
+		.sld-thumb {
+			transition: transform 0.1s var(--ease);
+		}
+		.sld-thumb {
+			transform: scale(1.14);
+		}
+	}
+	.sld-v {
+		min-width: 38px;
+		font: 12px var(--mono);
+		font-variant-numeric: tabular-nums;
+		letter-spacing: 0;
+		text-align: right;
+		color: var(--t2);
+	}
+	&.min .sld-v {
+		color: var(--t3);
+	}
+	&.dis {
+		opacity: 0.45;
+		pointer-events: none;
 	}
 }
 

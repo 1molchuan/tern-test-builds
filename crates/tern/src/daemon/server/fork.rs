@@ -150,6 +150,8 @@ impl Daemon {
 			keep_open: false,
 			prompt: source.prompt,
 			plugin: None,
+			// The fork shares its source's tab, and so its sandbox.
+			limits: source.limits,
 		};
 		let identity = source.identity.clone();
 		self

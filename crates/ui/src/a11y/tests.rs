@@ -827,6 +827,34 @@ fn context_menu_sends_a_secondary_press() {
 	assert_eq!(app.ui.input.pressed(), None, "no button stays down");
 }
 
+/// Increment and Decrement press the arrow keys that step a control along
+/// its axis: →/← on a slider (horizontal unless it says otherwise), ↑/↓ on
+/// a vertical slider and a spin button.
+#[test]
+fn increment_presses_the_arrow_along_the_controls_axis() {
+	let mut app = app();
+	let body = app.ui.body();
+	let controls = [
+		&[("role", "slider"), ("tabindex", "0")][..],
+		&[("role", "slider"), ("aria-orientation", "vertical"), ("tabindex", "0")],
+		&[("role", "spinbutton"), ("tabindex", "0")],
+	];
+	let mut pressed = Vec::new();
+	for attrs in controls {
+		let control = el(&mut app, body, Tag::Div, attrs);
+		app.ui.append_text(control, "5");
+		app.ui
+			.on(control, EventKind::KeyDown, |app: &mut App, event: &mut Event| {
+				app.log.push(format!("{:?}", event.key));
+			});
+		app.log.clear();
+		assert!(act(&mut app, control, Action::Increment, None));
+		assert!(act(&mut app, control, Action::Decrement, None));
+		pressed.push(app.log.join(" "));
+	}
+	assert_eq!(pressed, ["Some(Right) Some(Left)", "Some(Up) Some(Down)", "Some(Up) Some(Down)"]);
+}
+
 #[test]
 fn scroll_containers_scroll() {
 	let mut app = app();

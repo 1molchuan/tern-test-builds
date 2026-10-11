@@ -1,4 +1,5 @@
-# Right-clicking a tab opens its menu (rename, tidy, color swatches, new, move, close); a swatch
+# Right-clicking a tab opens its menu (rename, tidy, color swatches, vCPU and RAM limits, new, move,
+# close; the limits: tab-limits.txt); a swatch
 # labels the tab: a dot ending its row, and the active tab's fill takes the color.
 layout tiles
 ready

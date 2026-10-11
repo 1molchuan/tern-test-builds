@@ -1479,11 +1479,23 @@ async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome
 	let mut snapshots = 0;
 	let (welcome, panes) = loop {
 		match session.replies.recv().await.ok_or_else(closed)? {
-			Reply::Welcome { ids, layout, panes, identity, conn, build, version, plugins, window } => {
+			Reply::Welcome {
+				ids,
+				layout,
+				panes,
+				identity,
+				conn,
+				build,
+				version,
+				plugins,
+				window,
+				room,
+			} => {
 				let state = shared.upgrade().ok_or_else(closed)?;
 				// Each welcome (a reconnect may reach another build) says
-				// what runs there: git sessions among the rest.
-				state.welcomed(conn, version);
+				// what runs there: git sessions and resource ceilings among
+				// the rest.
+				state.welcomed(conn, version, room);
 				let welcome = Welcome { ids, layout, identity, conn, build, version, plugins, window };
 				break (welcome, panes);
 			},
@@ -1541,7 +1553,7 @@ mod tests {
 		let (tx, mut rx) = mpsc::unbounded_channel();
 		let rtt = Arc::new(AtomicU64::new(0));
 		let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt })));
-		shared.welcomed(0, wire::GIT_LEVEL);
+		shared.welcomed(0, wire::GIT_LEVEL, None);
 		let client = Client::from_shared(Arc::clone(&shared));
 		let engine = client
 			.git_link("box")

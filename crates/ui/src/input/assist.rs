@@ -97,10 +97,20 @@ pub fn perform<A: 'static>(app: &mut A, ui_of: UiOf<A>, request: &ActionRequest)
 			context_menu(app, ui_of, target, center, Pointer::MOUSE)
 		},
 		Action::Increment if !disabled && a11y::adjustable(doc, target) => {
-			key(app, ui_of, target, Key::Up)
+			let up = if a11y::horizontal(doc, target) {
+				Key::Right
+			} else {
+				Key::Up
+			};
+			key(app, ui_of, target, up)
 		},
 		Action::Decrement if !disabled && a11y::adjustable(doc, target) => {
-			key(app, ui_of, target, Key::Down)
+			let down = if a11y::horizontal(doc, target) {
+				Key::Left
+			} else {
+				Key::Down
+			};
+			key(app, ui_of, target, down)
 		},
 		_ => false,
 	};

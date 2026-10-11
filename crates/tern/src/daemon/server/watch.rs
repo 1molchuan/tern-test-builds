@@ -609,6 +609,7 @@ impl Daemon {
 			tmux: FollowedTmux::default(),
 			password: None,
 			shadow: Some(Shadow { helper: id, tmux, probe: Some(Probe::default()), gone, writer }),
+			limits: None,
 		});
 		if let Some(p) = self.panes.get(&pane) {
 			let screen = p.term.screen();

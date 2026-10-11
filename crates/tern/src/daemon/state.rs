@@ -893,6 +893,7 @@ mod tests {
 			screen:           Bytes::from(screen.save()),
 			history:          Bytes::from(screen.save_history()),
 			plugin:           None,
+			limits:           None,
 		}
 	}
 

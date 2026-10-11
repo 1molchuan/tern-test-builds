@@ -84,6 +84,7 @@ use crate::{
 		self,
 		hub::{Access, Hub, Sink, expand_home},
 	},
+	limits::TabLimits,
 	profile,
 	settings::Settings,
 };
@@ -472,6 +473,9 @@ struct Pane {
 	/// structure, state file, plugin or event names it, and only windows
 	/// at [`wire::TMUX_LEVEL`] get it.
 	shadow:    Option<watch::Shadow>,
+	/// Its tab's resource ceilings, whose sandbox its program runs in
+	/// ([`Spawn::limits`]).
+	limits:    Option<TabLimits>,
 }
 
 /// What the daemon knows of a tmux client in front of a pane's shell,
@@ -1686,6 +1690,7 @@ impl Daemon {
 					screen: Bytes::from(screen.save()),
 					history: Bytes::from(screen.save_history_within(history_cap)),
 					plugin: p.plugin.clone(),
+					limits: p.limits,
 				}
 			})
 			.collect();
@@ -1763,6 +1768,7 @@ impl Daemon {
 				keep_open: pane.keep_open,
 				prompt: pane.prompt,
 				plugin: None,
+				limits: pane.limits,
 			};
 			if let Err(error) = self.start(&spawn, pane.identity, window) {
 				tracing::warn!(id = spawn.pane, error = %error, "cannot restore daemon pane");
@@ -1811,6 +1817,7 @@ impl Daemon {
 			keep_open: pane.keep_open,
 			prompt:    None,
 			plugin:    pane.plugin,
+			limits:    None,
 		};
 		if let Err(error) = self.start(&spawn, pane.identity, window) {
 			tracing::warn!(id = spawn.pane, error = %error, "cannot restore plugin block");
@@ -3543,6 +3550,7 @@ impl Daemon {
 			version: wire::VERSION,
 			plugins: catalog,
 			window: Some(client.window.clone()),
+			room: crate::limits::this_room(),
 		}];
 		if screens {
 			for &(pane, p) in &shown {
@@ -3666,6 +3674,11 @@ impl Daemon {
 		} else {
 			(spawn.program.clone(), spawn.args.clone())
 		};
+		let sandbox = crate::limits::confine(
+			&mut program,
+			spawn.limits.as_ref(),
+			&self.socket.to_string_lossy(),
+		)?;
 		// A window cannot know a remote home: `~` expands here, and a
 		// directory that is gone starts the program at home.
 		let mut cwd = Some(expand_home(&spawn.cwd))
@@ -3707,9 +3720,11 @@ impl Daemon {
 		// Tern's omp, once installed, is the `omp` every pane runs.
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		crate::omp::pane_path(&mut env, base_env);
+		let launcher: Vec<&str> = sandbox.iter().map(String::as_str).collect();
 		let options = SpawnOptions {
 			program: &program,
 			args: &argv,
+			launcher: &launcher,
 			cwd: &cwd,
 			cols: spawn.cols,
 			rows: spawn.rows,
@@ -3764,6 +3779,7 @@ impl Daemon {
 			tmux: FollowedTmux::default(),
 			password: None,
 			shadow: None,
+			limits: spawn.limits,
 		});
 		self.prompt_open(spawn.pane);
 		self.sync_panes();
@@ -5606,6 +5622,7 @@ done
 			keep_open: false,
 			prompt:    None,
 			plugin:    None,
+			limits:    None,
 		};
 		wire::write_frame(&mut early, &Request::Spawn(spawn).frame().expect("frame")).expect("write");
 		assert!(wire::read_frame(&mut early).is_err(), "dropped without an answer");
@@ -5727,6 +5744,7 @@ done
 			keep_open: false,
 			prompt: None,
 			plugin: None,
+			limits: None,
 		};
 		daemon.note(Note::Request(1, Request::Spawn(spawn)));
 		let has = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).any(|w| w == needle);
@@ -5858,6 +5876,7 @@ done
 			keep_open: false,
 			prompt: None,
 			plugin: None,
+			limits: None,
 		};
 		daemon.note(Note::Request(1, Request::Spawn(spawn)));
 		// `run_until` skips the loop's periodic poll: only the batch that
@@ -5917,6 +5936,7 @@ done
 			keep_open: false,
 			prompt: None,
 			plugin: None,
+			limits: None,
 		};
 		daemon.note(Note::Request(1, Request::Spawn(spawn)));
 		run_until(&mut daemon, &wakeup, &[&first], |_, seen| {
@@ -6009,6 +6029,7 @@ done
 			keep_open: false,
 			prompt: Some(PromptStyle::Lean),
 			plugin: None,
+			limits: None,
 		};
 		daemon.note(Note::Request(1, Request::Spawn(spawn)));
 		assert!(daemon.prompts.tracks(pane), "a preset's pane is computed");

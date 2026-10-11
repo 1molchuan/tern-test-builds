@@ -74,6 +74,7 @@ impl Session {
 			SpawnOptions {
 				program: &pwsh,
 				args: &["-NoLogo"],
+				launcher: &[],
 				cwd,
 				cols: 100,
 				rows: 24,

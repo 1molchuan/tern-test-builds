@@ -68,6 +68,7 @@ use super::{
 	tabdrag::{self, List},
 };
 use crate::{
+	limits::Limits,
 	session::{
 		Session, TabColor,
 		hosts::{self, HostId, HostState, host_of},
@@ -91,25 +92,27 @@ const FADE_IN_MS: f64 = 120.0;
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Row {
 	/// Index into the session's tabs.
-	index: usize,
+	index:  usize,
 	/// Tab id.
-	tab:   u64,
+	tab:    u64,
 	/// Title.
-	title: String,
+	title:  String,
 	/// Its color label.
-	color: Option<TabColor>,
+	color:  Option<TabColor>,
+	/// Its resource limits (a gauge shows while it has any).
+	limits: Limits,
 	/// Filter hits in the title.
-	hits:  Vec<usize>,
+	hits:   Vec<usize>,
 	/// The active tab of the current session.
-	on:    bool,
+	on:     bool,
 	/// Its deck.
-	deck:  Deck,
+	deck:   Deck,
 	/// The labels of the blocks its title leaves out
 	/// ([`Session::tab_rest`]): its tooltip's lines.
-	rest:  Vec<String>,
+	rest:   Vec<String>,
 	/// Its place among the current session's tabs (what its shortcut and
 	/// number pick); `None` in other sessions.
-	nth:   Option<usize>,
+	nth:    Option<usize>,
 }
 
 /// One host's head ([`heads`]).
@@ -285,6 +288,7 @@ fn groups(s: &Session, query: &str) -> Vec<Group> {
 						tab: tab.id,
 						title,
 						color: tab.color,
+						limits: tab.limits,
 						hits,
 						on: current && i == s.active,
 						deck,
@@ -498,12 +502,17 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 			mark_hits(ui, r.label, &row.title, &row.hits);
 			let keys = row.nth.map_or_default(hint);
 			meta(ui, r.meta, &keys);
+			let limited = tabbar::limits_text(&row.limits);
+			if let Some(l) = &limited {
+				tabbar::limits_gauge(ui, r.root, r.meta, l);
+			}
 			ui!(ui, r.root => <span class="tn-tc" aria-hidden="true"/>);
 			if let Some(nth) = row.nth {
 				number(ui, r.root, Some(r.meta), nth);
 			}
 			ui.set_attr(r.root, "title", tooltip(&row.title, &keys, &row.rest));
 			let spoken = deck::spoken(&row.deck.cards);
+			let spoken = format!("{spoken}{}", tabbar::spoken_limits(limited.as_deref()));
 			ui.set_attr(r.root, "aria-label", format!("{}{spoken}", row.title));
 			let (index, tab) = (row.index, row.tab);
 			ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {

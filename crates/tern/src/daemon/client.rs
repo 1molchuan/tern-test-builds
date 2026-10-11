@@ -53,7 +53,7 @@ use super::{
 	omp::OmpFailure,
 	wire::{self, Event, Events, Inspect, ProcessInfo, Reply, Request, Spawn, Until},
 };
-use crate::browse::Entry;
+use crate::{browse::Entry, limits::Room};
 
 /// How long the handshake may take before the window gives up on the
 /// daemon.
@@ -1521,6 +1521,9 @@ pub(super) struct Shared {
 	sqlite_down:   AtomicBool,
 	/// The daemon's protocol level as its last welcome said.
 	level:         AtomicU32,
+	/// The daemon's machine as its last welcome said: the most a tab's
+	/// resource ceilings can be there.
+	room:          Mutex<Option<Room>>,
 	/// Where file hub replies and link news go (`crate::files::client`).
 	files:         Mutex<Option<crate::files::client::LinkSink>>,
 	/// Where canvas hub replies and link news go (`crate::canvas::client`).
@@ -1585,6 +1588,7 @@ impl Shared {
 			next_sqlite: AtomicU64::new(1),
 			sqlite_down: AtomicBool::new(false),
 			level: AtomicU32::new(0),
+			room: Mutex::new(None),
 			files: Mutex::new(None),
 			canvases: Mutex::new(None),
 			stalled: AtomicBool::new(false),
@@ -1600,11 +1604,13 @@ impl Shared {
 		*self.service.lock() = Some(service);
 	}
 
-	/// Notes the connection id and the daemon's protocol level a welcome
-	/// gave (a reconnected link gets a new id, and may reach another build).
-	pub(super) fn welcomed(&self, conn: u64, version: u32) {
+	/// Notes the connection id, the daemon's protocol level and its
+	/// machine's room a welcome gave (a reconnected link gets a new id, and
+	/// may reach another build).
+	pub(super) fn welcomed(&self, conn: u64, version: u32, room: Option<Room>) {
 		self.conn.store(conn, Ordering::Relaxed);
 		self.level.store(version, Ordering::Relaxed);
+		*self.room.lock() = room;
 	}
 
 	/// Sends a request.
@@ -2420,13 +2426,23 @@ impl Client {
 			Err(error) => return Err(error),
 		};
 		let first = Reply::decode(Bytes::from(first)).map_err(malformed)?;
-		let Reply::Welcome { ids, layout, panes, identity, conn, build, version, plugins, window } =
-			first
+		let Reply::Welcome {
+			ids,
+			layout,
+			panes,
+			identity,
+			conn,
+			build,
+			version,
+			plugins,
+			window,
+			room,
+		} = first
 		else {
 			return Err(io::Error::new(io::ErrorKind::InvalidData, "the daemon did not say hello"));
 		};
 		let shared = Arc::new(Shared::new(Box::new(Socket(Mutex::new(stream.try_clone()?)))));
-		shared.welcomed(conn, version);
+		shared.welcomed(conn, version, room);
 		#[cfg(target_os = "macos")]
 		if let Some(pid) = peer {
 			let _ = shared.daemon_pid.set(pid);
@@ -3110,6 +3126,19 @@ impl Client {
 	/// ([`Client::sqlite_session`]).
 	pub fn runs_sqlite(&self) -> bool {
 		self.shared.level.load(Ordering::Relaxed) >= wire::SQLITE_LEVEL
+	}
+
+	/// Whether the daemon starts panes under their tab's resource ceilings
+	/// ([`wire::LIMITS_LEVEL`]): an older one would start them unconfined.
+	pub fn runs_limits(&self) -> bool {
+		self.shared.level.load(Ordering::Relaxed) >= wire::LIMITS_LEVEL
+	}
+
+	/// The daemon's machine as its welcome said: the most a tab's resource
+	/// ceilings can be there; `None` from a daemon before
+	/// [`wire::LIMITS_LEVEL`].
+	pub fn room(&self) -> Option<Room> {
+		*self.shared.room.lock()
 	}
 
 	/// A session for block `block`'s database on the daemon's machine:
@@ -4657,6 +4686,33 @@ fn mark(set: &Mutex<HashSet<u64>>, pane: u64, on: bool) {
 	}
 }
 
+/// Keeps what a client would send (tests).
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
+struct Recorder(Arc<Mutex<Vec<Request>>>);
+
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
+impl Transport for Recorder {
+	fn send(&self, request: &Request) {
+		self.0.lock().push(request.clone());
+	}
+
+	fn close(&self) {}
+
+	fn rtt(&self) -> Option<Duration> {
+		None
+	}
+}
+
+/// A client of a daemon at protocol `level` on a machine with `room`, which
+/// records what it would send instead (window tests).
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
+pub(crate) fn recording(level: u32, room: Option<Room>) -> (Client, Arc<Mutex<Vec<Request>>>) {
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+	shared.welcomed(0, level, room);
+	(Client::from_shared(shared), sent)
+}
+
 #[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
 mod tests {
 	use stencil_git::{
@@ -4688,21 +4744,6 @@ mod tests {
 		let mut keys: Vec<Option<&str>> = attached.iter().map(|(_, w)| w.window.as_deref()).collect();
 		keys.sort_unstable();
 		assert_eq!(keys, [Some(""), Some("2")]);
-	}
-
-	/// Keeps what is sent.
-	struct Recorder(Arc<Mutex<Vec<Request>>>);
-
-	impl Transport for Recorder {
-		fn send(&self, request: &Request) {
-			self.0.lock().push(request.clone());
-		}
-
-		fn close(&self) {}
-
-		fn rtt(&self) -> Option<Duration> {
-			None
-		}
 	}
 
 	/// An omp session's answers come by ticket; a cancelled post's and
@@ -5146,6 +5187,7 @@ mod tests {
 			keep_open: false,
 			prompt:    Some(PromptStyle::Lean),
 			plugin:    None,
+			limits:    None,
 		};
 		// While a preview shows, a new pane takes it; a commit ends it.
 		let rainbow = PromptConfig { style: PromptStyle::Rainbow, ..config.clone() };
@@ -5206,7 +5248,7 @@ mod tests {
 
 		let sent = Arc::new(Mutex::new(Vec::new()));
 		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
-		shared.welcomed(0, super::super::wire::GIT_LEVEL);
+		shared.welcomed(0, super::super::wire::GIT_LEVEL, None);
 		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
 		let found = Arc::new(Mutex::new(None));
 		let into = Arc::clone(&found);
@@ -5282,7 +5324,7 @@ mod tests {
 
 		let sent = Arc::new(Mutex::new(Vec::new()));
 		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
-		shared.welcomed(0, super::super::wire::GIT_LEVEL);
+		shared.welcomed(0, super::super::wire::GIT_LEVEL, None);
 		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
 		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
 		let open = engine.submit(Job::Open);
@@ -5325,13 +5367,13 @@ mod tests {
 	fn a_reconnect_to_a_daemon_without_git_sends_it_none() {
 		let sent = Arc::new(Mutex::new(Vec::new()));
 		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
-		shared.welcomed(0, super::super::wire::GIT_LEVEL);
+		shared.welcomed(0, super::super::wire::GIT_LEVEL, None);
 		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
 		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
 		engine.submit(Job::Open);
 		shared.end_pending("gone");
 		sent.lock().clear();
-		shared.welcomed(0, super::super::wire::GIT_LEVEL - 1);
+		shared.welcomed(0, super::super::wire::GIT_LEVEL - 1, None);
 		shared.reopen_gits();
 		assert!(!shared.runs_git());
 		assert!(git_sent(&sent).is_empty());
@@ -5346,7 +5388,7 @@ mod tests {
 
 		let sent = Arc::new(Mutex::new(Vec::new()));
 		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
-		shared.welcomed(0, super::super::wire::GIT_HOST_LEVEL - 1);
+		shared.welcomed(0, super::super::wire::GIT_HOST_LEVEL - 1, None);
 		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
 		let created = Arc::new(Mutex::new(None));
 		let into = Arc::clone(&created);
@@ -5386,7 +5428,7 @@ mod tests {
 
 		let sent = Arc::new(Mutex::new(Vec::new()));
 		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
-		shared.welcomed(0, super::super::wire::GIT_HOST_LEVEL);
+		shared.welcomed(0, super::super::wire::GIT_HOST_LEVEL, None);
 		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
 		link.avatar("a@example.com", None);
 		link.avatar("a@example.com", None);
@@ -5444,7 +5486,7 @@ mod tests {
 
 		let old_sent = Arc::new(Mutex::new(Vec::new()));
 		let old = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&old_sent)))));
-		old.welcomed(0, super::super::wire::GIT_HOST_LEVEL);
+		old.welcomed(0, super::super::wire::GIT_HOST_LEVEL, None);
 		let link = Client::from_shared(Arc::clone(&old)).git_link("box");
 		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
 		let open = engine.submit(Job::Open);
@@ -5456,7 +5498,7 @@ mod tests {
 
 		let sent = Arc::new(Mutex::new(Vec::new()));
 		let new = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
-		new.welcomed(0, super::super::wire::GIT_HOST_LEVEL);
+		new.welcomed(0, super::super::wire::GIT_HOST_LEVEL, None);
 		assert!(link.reattach(&Client::from_shared(Arc::clone(&new))));
 		let again = git_sent(&sent);
 		assert!(matches!(again[0], GitRequest::Open { ticket, .. } if ticket == open), "{again:?}");

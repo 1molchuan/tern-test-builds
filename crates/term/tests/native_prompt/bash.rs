@@ -67,6 +67,7 @@ fn start_with(
 		SpawnOptions {
 			program: &program,
 			args: &[],
+			launcher: &[],
 			cwd,
 			cols: 100,
 			rows: 24,

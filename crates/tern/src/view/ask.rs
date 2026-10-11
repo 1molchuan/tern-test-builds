@@ -4,7 +4,8 @@
 //! hyperlink under [`Settings::hyperlinks`] Ask, a paste [`crate::paste`]
 //! holds back, quitting processes from a task-manager block
 //! ([`super::procs`]), closing or quitting what [`super::guard`] asks about,
-//! and releasing a cloud machine or stopping a kick off ([`super::kickoff`]).
+//! restarting a tab's programs under new resource limits ([`limit`]), and
+//! releasing a cloud machine or stopping a kick off ([`super::kickoff`]).
 //! Answers come back through [`dialog`].
 //!
 //! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
@@ -14,6 +15,7 @@ use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind};
 
 use super::{Tern, guard};
 use crate::{
+	limits::Limits,
 	paste::{self, Paste, Target},
 	session::{
 		Pane,
@@ -70,6 +72,14 @@ enum Ask {
 	},
 	/// Closing `target`: button 0 closes it.
 	Close(guard::Target),
+	/// Giving tab `tab` limits `limits`, which restarts its programs:
+	/// button 0 does.
+	Limit {
+		/// The tab.
+		tab:    u64,
+		/// Its new limits.
+		limits: Limits,
+	},
 	/// Quitting Tern: button 0 quits.
 	QuitTern,
 	/// Disconnecting from cloud host `host` releases machine `machine`:
@@ -267,6 +277,38 @@ pub fn close(app: &mut Tern, target: guard::Target, running: &[String]) {
 	app.asks.open.push((id, Ask::Close(target)));
 }
 
+/// Asks whether to give tab `tab` resource limits `limits`, which restarts
+/// its `running` programs (labels, at least one): Restart or Cancel.
+pub fn limit(app: &mut Tern, tab: u64, limits: Limits, running: &[String]) {
+	let goal = if limits.is_none() {
+		"remove the limits"
+	} else {
+		"apply the limits"
+	};
+	let (message, ends) = match running {
+		[one] => (format!("Restart “{one}” to {goal}?"), "It ends"),
+		many => (format!("Restart {} programs to {goal}?", many.len()), "They end"),
+	};
+	let list = if running.len() > 1 {
+		format!("{}\n\n", running.join("\n"))
+	} else {
+		String::new()
+	};
+	let id = app.system.message_box(MessageBox {
+		kind: MessageKind::Warning,
+		title: Some(String::from("Restart programs?")),
+		message,
+		detail: Some(format!(
+			"{list}{ends} at once, without saving anything, and the tab's blocks start again."
+		)),
+		buttons: vec![String::from("Restart"), String::from("Cancel")],
+		default: 0,
+		cancel: Some(1),
+		checkbox: None,
+	});
+	app.asks.open.push((id, Ask::Limit { tab, limits }));
+}
+
 /// Asks whether to quit Tern while the window's `running` programs (labels)
 /// are busy ([`guard::quit`]): Quit or Cancel. Programs on this machine
 /// keep running in its daemon, unless it runs them itself.
@@ -355,6 +397,7 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 			super::procs::signal(app, host, targets, signal);
 		},
 		Ask::Close(target) if button == 0 => guard::perform(app, target),
+		Ask::Limit { tab, limits } if button == 0 => app.session.limit_tab(tab, limits),
 		Ask::QuitTern if button == 0 => app.quit = true,
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Ask::Release { host, machine } if button == 0 => {

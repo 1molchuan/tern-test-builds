@@ -67,8 +67,9 @@ use std::process::ExitCode;
 
 /// `tern daemon`, `tern remote …`, `tern whoami` and the scripting
 /// commands serve, inspect and drive sessions ([`stencil_tern::daemon`]),
-/// `tern kickoff` applies a kicked-off checkout ([`stencil_tern::kickoff`]);
-/// everything else is the app's command line.
+/// `tern kickoff` applies a kicked-off checkout ([`stencil_tern::kickoff`]),
+/// `tern sandbox` holds a pane to its tab's limits
+/// ([`stencil_tern::sandbox`]); everything else is the app's command line.
 fn main() -> ExitCode {
 	let command = std::env::args().nth(1);
 	#[cfg(windows)]
@@ -153,6 +154,8 @@ fn main() -> ExitCode {
 		Some("kickoff") => stencil_tern::kickoff::main(),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Some("acp") => stencil_tern::acp::main(),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Some("sandbox") => stencil_tern::sandbox::main(),
 		#[cfg(not(target_arch = "wasm32"))]
 		Some(command) if stencil_tern::daemon::cli::handles(command) => stencil_tern::daemon::cli::main(),
 		_ => {
@@ -183,7 +186,8 @@ fn main() -> ExitCode {
 /// `tern web serve` to `tern-remote.log` and `tern-web.log` (their
 /// operator's lines, which they print themselves, included), the PAM helper
 /// `tern remote login` to `tern-login.log`, `tern acp` (whose chat owns the
-/// terminal) to `tern-acp.log` alone; the other remote tools and the
+/// terminal) to `tern-acp.log` alone, `tern sandbox` (a pane's launcher)
+/// nowhere; the other remote tools and the
 /// scripting commands to standard error only. The window and the runtime's
 /// commands start theirs in `stencil_window::cli::run`.
 #[cfg(not(target_arch = "wasm32"))]
@@ -201,6 +205,9 @@ fn trace(command: Option<&str>) {
 		Some("kickoff" | "ssh") => init(Config::new("Tern", "tern").without_file()),
 		// The chat owns the terminal: its diagnostics go to the file only.
 		Some("acp") => init(Config::new("Tern", "tern-acp").without_stderr()),
+		// A pane's sandbox launcher prints only its own messages on the pane;
+		// its siblings of every pane would share one log file.
+		Some("sandbox") => {},
 		Some(command) if command == "whoami" || stencil_tern::daemon::cli::handles(command) => {
 			init(Config::new("Tern", "tern").without_file());
 		},
@@ -259,6 +266,7 @@ fn is_command_line(command: &str) -> bool {
 			| "whoami"
 			| "kickoff"
 			| "acp"
+			| "sandbox"
 			| "shot"
 			| "serve"
 			| "ctl"

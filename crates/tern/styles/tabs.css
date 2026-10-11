@@ -626,6 +626,33 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 	background-image: none;
 }
 
+/* a tab with resource limits: a quiet gauge after its title (tabbar.rs,
+   vtabs.rs), titled with them */
+.tn-lim {
+	display: grid;
+	place-items: center;
+	flex: none;
+	color: var(--t4);
+	&[hidden] {
+		display: none;
+	}
+	.ico {
+		width: 12px;
+		height: 12px;
+	}
+	.tt:hover &,
+	.tt.on &,
+	.nav-row:hover &,
+	.nav-row.on & {
+		color: var(--t3);
+	}
+	/* the vertical list's current row strokes its icons with the accent
+	   gradient; the gauge stays plain */
+	.nav-row.on & .ico {
+		stroke: currentColor;
+	}
+}
+
 /* the tab menu's swatches: none (a slashed ring), then the colors; the
    current one ringed over a gap */
 .tn-tc-sws {

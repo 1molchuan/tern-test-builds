@@ -119,6 +119,18 @@ message PluginLaunch {
   optional string state = 3;
 }
 
+// A tab's resource ceilings for a pane it starts (protocol 35): the pane
+// runs under `tern sandbox`, in the sandbox the tab's panes share. Zero:
+// no ceiling of that kind.
+message TabLimits {
+  // The tab (its id on the daemon's host).
+  uint64 tab = 1;
+  // Logical CPUs.
+  uint32 cpus = 2;
+  // Memory in MiB.
+  uint32 memory_mib = 3;
+}
+
 // How to start a pane's program.
 message Spawn {
   // The pane id (the window allocates it from its id block).
@@ -144,6 +156,10 @@ message Spawn {
   // A plugin block type to run instead of a program; when set, `program`
   // and `args` are ignored.
   PluginLaunch plugin = 10;
+  // Its tab's resource ceilings (protocol 35); unset: none. A daemon
+  // before level 35 skips it and starts the program unconfined, so a window
+  // sends it only to one at that level or later.
+  TabLimits limits = 11;
 }
 
 // What a window asks the daemon.
@@ -760,6 +776,11 @@ message Reply {
     // The window key the window attached as (`Hello.fresh` may give another
     // than it asked for); unset from a daemon before level 16.
     optional string window = 9;
+    // The daemon's machine: its logical CPUs and physical memory in MiB,
+    // the most a tab's resource ceilings can be (unset from a daemon before
+    // level 35).
+    optional uint32 cpus = 10;
+    optional uint32 memory_mib = 11;
   }
   // A pane's screen for a fresh `cols`×`rows` screen.
   message Snapshot {
@@ -1173,6 +1194,8 @@ message PaneState {
   // The `<agent>:<session>` the `tern acp` chat it runs reported, which a
   // restart resumes with `tern acp`.
   optional string acp_session = 17;
+  // Its tab's resource ceilings it was started with, kept when it restarts.
+  TabLimits limits = 18;
 }
 
 // What the daemon keeps on disk so that a daemon started after it crashed

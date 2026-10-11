@@ -53,12 +53,17 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::{
 	layout::{Axis, Dir, Floor, Node, Place},
+	limits::{Limits, Room, TabLimits},
 	profile, program,
 	settings::{
 		AgentPlacement, BlockKind, CrossSessionClick, Headings, Layout, PaneHeaders, Permission,
 		Settings, TabDir, TabOrientation, ThemePref,
 	},
 };
+
+/// The room for tab resource limits a headless session offers on any
+/// machine ([`Session::limits_room`]).
+const HEADLESS_ROOM: Room = Room { cpus: 8, memory_mib: 32 * 1024 };
 
 /// A command running at least this long is announced when it finishes
 /// while its pane is out of sight.
@@ -660,6 +665,9 @@ pub struct Tab {
 	pub name:   Option<String>,
 	/// The color the user labeled it with (the tab menu's swatches).
 	pub color:  Option<TabColor>,
+	/// The resource ceilings its panes start under (the tab menu's
+	/// sliders): each runs in the tab's sandbox ([`crate::limits`]).
+	pub limits: Limits,
 	/// The split tree.
 	pub root:   Node,
 	/// The focused pane.
@@ -1418,26 +1426,36 @@ impl Session {
 		}
 	}
 
-	/// Adds a block in `cwd` running `command` (`None`: the shell) and
-	/// starts it (once the wake exists).
-	fn add_block(&mut self, cwd: PathBuf, command: Option<String>) -> u64 {
-		self.add_block_on(self.current_host(), cwd, command)
+	/// Adds a block in `cwd` running `command` (`None`: the shell), bound
+	/// for tab `into` ([`Self::add_pane_on`]), and starts it (once the wake
+	/// exists).
+	fn add_block(&mut self, cwd: PathBuf, command: Option<String>, into: Option<usize>) -> u64 {
+		self.add_block_on(self.current_host(), cwd, command, into)
 	}
 
 	/// [`Self::add_block`] on host `host`.
-	fn add_block_on(&mut self, host: hosts::HostId, cwd: PathBuf, command: Option<String>) -> u64 {
-		self.add_pane_on(host, cwd, command, None)
+	fn add_block_on(
+		&mut self,
+		host: hosts::HostId,
+		cwd: PathBuf,
+		command: Option<String>,
+		into: Option<usize>,
+	) -> u64 {
+		self.add_pane_on(host, cwd, command, None, into)
 	}
 
 	/// Adds a block on host `host` in `cwd` running `command` (`None`: the
 	/// shell), or plugin block `plugin` when given, and starts it (once the
-	/// wake exists).
+	/// wake exists) under the resource ceilings of tab `into` (an index),
+	/// where the caller puts it next; `None`: a tab of its own, which has
+	/// none.
 	fn add_pane_on(
 		&mut self,
 		host: hosts::HostId,
 		cwd: PathBuf,
 		command: Option<String>,
 		plugin: Option<PluginPane>,
+		into: Option<usize>,
 	) -> u64 {
 		let id = self.id_on(host);
 		tracing::debug!(id, host, path = %cwd.display(), "pane created");
@@ -1448,15 +1466,33 @@ impl Session {
 			.plugin_events
 			.push(crate::plugins::Event::PaneCreated { pane: id });
 		if self.wake.is_some() {
-			self.start(id);
+			let limits = into.and_then(|at| self.tab_limits(at));
+			self.start_in(id, limits);
 		}
 		id
 	}
 
+	/// The resource ceilings tab `at`'s panes start under, as its host
+	/// knows the tab; `None` when it has none.
+	fn tab_limits(&self, at: usize) -> Option<TabLimits> {
+		let tab = self.tabs.get(at)?;
+		tab.limits.of_tab(hosts::native(tab.id))
+	}
+
+	/// Starts pane `id`'s program as [`Self::start_in`] does, under the
+	/// resource ceilings of the tab holding it.
+	fn start(&mut self, id: u64) {
+		let limits = self.tab_of(id).and_then(|at| self.tab_limits(at));
+		self.start_in(id, limits);
+	}
+
 	/// Starts pane `id`'s program in its directory: in its host's daemon
 	/// when attached, else here (a remote host's pane waits for its host;
-	/// a browser tab runs nothing of its own).
-	fn start(&mut self, id: u64) {
+	/// a browser tab runs nothing of its own); in the sandbox `limits`
+	/// names, when it names one. A daemon that would start it unconfined
+	/// (one before [`crate::daemon::wire::LIMITS_LEVEL`]) starts nothing:
+	/// the pane says why.
+	fn start_in(&mut self, id: u64, limits: Option<TabLimits>) {
 		if self.wake.is_none() {
 			return;
 		}
@@ -1497,6 +1533,22 @@ impl Session {
 			pane.error = Some(format!("Not connected to {name}"));
 			return;
 		}
+		// A block runs no program to confine.
+		let limits = limits.filter(|_| pane.plugin.is_none());
+		if limits.is_some()
+			&& let Some(daemon) = daemon
+			&& !daemon.runs_limits()
+		{
+			pane.error = Some(if here {
+				String::from(
+					"This tab's resource limits need a newer session daemon: run Restart session daemon",
+				)
+			} else {
+				let old = crate::view::hosts::too_old(&name, "run this tab under its resource limits");
+				format!("{}. {}", old.title, old.detail)
+			});
+			return;
+		}
 		// A remote directory is the remote daemon's to resolve.
 		let cwd = if !here || pane.cwd.is_dir() {
 			pane.cwd.clone()
@@ -1530,6 +1582,7 @@ impl Session {
 						args:  p.args.clone(),
 						state: None,
 					}),
+				limits,
 			};
 			daemon.surfaces(surfaces);
 			let mut term = daemon.spawn(spawn, profile::config(colors, scrollback, lenses));
@@ -1544,14 +1597,21 @@ impl Session {
 			return;
 		}
 		#[cfg(not(target_arch = "wasm32"))]
-		self.spawn_here(id, &program, &args, &cwd);
+		self.spawn_here(id, &program, &args, &cwd, limits);
 	}
 
 	/// Starts pane `id`'s `program` with `args` in `cwd` on a pseudoterminal
 	/// of this process (no daemon: headless sessions, a window whose daemon
-	/// is unavailable).
+	/// is unavailable), in its tab's sandbox when `limits` names one.
 	#[cfg(not(target_arch = "wasm32"))]
-	fn spawn_here(&mut self, id: u64, program: &str, args: &[String], cwd: &Path) {
+	fn spawn_here(
+		&mut self,
+		id: u64,
+		program: &str,
+		args: &[String],
+		cwd: &Path,
+		limits: Option<TabLimits>,
+	) {
 		let _span = tracing::debug_span!("pane_spawn", id, program, path = %cwd.display()).entered();
 		let Some(wake) = self.wake.clone() else {
 			return;
@@ -1578,6 +1638,17 @@ impl Session {
 			env.extend(self.prompts.prepare(id, config));
 		}
 		let (mut program, mut args, mut cwd) = (program.to_owned(), args.to_vec(), cwd.to_path_buf());
+		// This process's panes share each tab's sandbox.
+		let scope = format!("window-{}", std::process::id());
+		let sandbox = match crate::limits::confine(&mut program, limits.as_ref(), &scope) {
+			Ok(sandbox) => sandbox,
+			Err(error) => {
+				if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) {
+					pane.error = Some(error);
+				}
+				return;
+			},
+		};
 		self.filter_spawn_here(&mut program, &mut args, &mut cwd, &mut env);
 		let lenses = self.lenses_here(id);
 		let (program, cwd) = (program.as_str(), cwd.as_path());
@@ -1592,9 +1663,11 @@ impl Session {
 		// Tern's omp, once installed, is the `omp` every pane runs.
 		#[cfg(not(target_os = "ios"))]
 		crate::omp::pane_path(&mut env, base_env);
+		let launcher: Vec<&str> = sandbox.iter().map(String::as_str).collect();
 		let options = SpawnOptions {
 			program,
 			args: &args,
+			launcher: &launcher,
 			cwd,
 			cols: 80,
 			rows: 24,
@@ -1669,7 +1742,7 @@ impl Session {
 			None => None,
 		};
 		let cwd = launch.cwd.unwrap_or_else(|| self.tab_dir());
-		let pane = self.add_pane_on(host, cwd, launch.command, plugin);
+		let pane = self.add_pane_on(host, cwd, launch.command, plugin, None);
 		self.open_split(None, pane, Axis::Row);
 		Some(pane)
 	}
@@ -1691,7 +1764,7 @@ impl Session {
 			Some(b) => Some(self.plugin_pane(host, &b.kind, b.args)?),
 			None => None,
 		};
-		let pane = self.add_pane_on(host, cwd, launch.command, plugin);
+		let pane = self.add_pane_on(host, cwd, launch.command, plugin, Some(at));
 		let split = self.id_on(host);
 		let tab = &mut self.tabs[at];
 		tab.root.insert(target, pane, split, dir);
@@ -1796,7 +1869,7 @@ impl Session {
 	/// [`Self::open_tab`] with a block running `command` (`None`: the shell).
 	fn open_tab_running(&mut self, space: u64, cwd: PathBuf, command: Option<String>) {
 		let host = hosts::host_of(space);
-		let pane = self.add_block_on(host, cwd, command);
+		let pane = self.add_block_on(host, cwd, command, None);
 		let id = self.id_on(host);
 		tracing::debug!(id, host, pane, "tab created");
 		self
@@ -1807,6 +1880,7 @@ impl Session {
 			space,
 			name: None,
 			color: None,
+			limits: Limits::NONE,
 			root: Node::Leaf(pane),
 			focus: pane,
 			zoomed: false,
@@ -1831,7 +1905,7 @@ impl Session {
 			self.new_tab_in(cwd);
 			return;
 		};
-		let pane = self.add_block(cwd, self.command(self.settings.new_blocks));
+		let pane = self.add_block(cwd, self.command(self.settings.new_blocks), Some(self.active));
 		let split = self.id();
 		if let Some(tab) = self.tab_mut() {
 			tab.root.split(focus, pane, split, axis);
@@ -1934,7 +2008,11 @@ impl Session {
 		placement: AgentPlacement,
 	) -> u64 {
 		let focus = self.focus_id();
-		let pane = self.add_block(cwd, command);
+		// The block joins the active tab unless it opens a tab of its own.
+		let into = focus
+			.filter(|_| !matches!(placement, AgentPlacement::NewTab))
+			.map(|_| self.active);
+		let pane = self.add_block(cwd, command, into);
 		match placement {
 			AgentPlacement::NewTab if focus.is_some() => {
 				self.open_beside(None, pane);
@@ -2008,6 +2086,7 @@ impl Session {
 				space,
 				name: None,
 				color: None,
+				limits: Limits::NONE,
 				root: Node::Leaf(pane),
 				focus: pane,
 				zoomed: false,
@@ -2596,6 +2675,52 @@ impl Session {
 		self.touch();
 	}
 
+	/// Holds tab `id` to `limits` (none: lifts them): its programs restart,
+	/// each in the tab's sandbox with the new ceilings, or outside any. Asks
+	/// nothing; `view::guard::limit` confirms first.
+	pub fn limit_tab(&mut self, id: u64, limits: Limits) {
+		let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+			return;
+		};
+		if tab.limits == limits {
+			return;
+		}
+		tracing::debug!(id, ?limits, "tab limits changed");
+		tab.limits = limits;
+		let blocks = tab.blocks();
+		for pane in blocks {
+			self.restart(pane);
+		}
+		self.touch();
+	}
+
+	/// The most tab `id`'s resource ceilings can be on its host, or why they
+	/// cannot be set there (phrased for the tab menu): a host not connected,
+	/// or whose Tern predates them.
+	pub fn limits_room(&self, id: u64) -> Result<Room, String> {
+		let host = hosts::host_of(id);
+		let name = self.host(host).map_or_default(|h| h.name.clone());
+		match self.host(host).and_then(|h| h.client.as_ref()) {
+			Some(client) if client.runs_limits() => client
+				.room()
+				.ok_or_else(|| format!("{name} runs no programs")),
+			Some(_) if hosts::on_this_machine(host) => {
+				Err(String::from("Needs a newer session daemon: run Restart session daemon"))
+			},
+			Some(_) => {
+				let old = crate::view::hosts::too_old(&name, "limit its tabs");
+				Err(format!("{}. {}", old.title, old.detail))
+			},
+			// Headless sessions offer every machine the same, so their output
+			// does not depend on this one.
+			None if hosts::on_this_machine(host) && self.ephemeral => Ok(HEADLESS_ROOM),
+			None if hosts::on_this_machine(host) => {
+				crate::limits::this_room().ok_or_else(|| String::from("Tern runs no programs here"))
+			},
+			None => Err(format!("Not connected to {name}")),
+		}
+	}
+
 	/// Names the active tab after its panes (Tidy tab title): the focused
 	/// pane's [`program::tidy`] label, then another pane's when it differs
 	/// (`nvim notes.md · btop`). Returns the name and the title it replaced;
@@ -2868,6 +2993,7 @@ impl Session {
 			space,
 			name: None,
 			color: None,
+			limits: Limits::NONE,
 			root: Node::Leaf(pane),
 			focus: pane,
 			zoomed: false,
@@ -4212,6 +4338,7 @@ mod tests {
 			space:  remote,
 			name:   None,
 			color:  None,
+			limits: Limits::NONE,
 			root:   Node::Leaf(hosts::tagged(1, 52)),
 			focus:  hosts::tagged(1, 52),
 			zoomed: false,
@@ -4591,6 +4718,79 @@ mod tests {
 			assert_eq!(name.split(' ').count(), 2, "{name}");
 			assert!(!first[..i].contains(name), "{name} repeats");
 		}
+	}
+
+	/// A limited tab's programs start in its sandbox: its restarted pane
+	/// and a split into it do, a new tab's pane doesn't, and lifting the
+	/// limits restarts them unconfined. A daemon that would ignore the
+	/// limits starts nothing there and the pane says why.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[test]
+	fn a_limited_tabs_panes_start_in_its_sandbox() {
+		use std::num::{NonZeroU16, NonZeroU32};
+
+		use crate::daemon::{
+			client::{self, Welcome},
+			identity::Identity,
+			wire::{LIMITS_LEVEL, Request},
+		};
+
+		let attached = |level| {
+			let room = Room { cpus: 8, memory_mib: 16_384 };
+			let (client, sent) = client::recording(level, Some(room));
+			let welcome = Welcome {
+				ids:      1 << 20,
+				layout:   None,
+				identity: Identity::local(),
+				conn:     1,
+				build:    None,
+				version:  level,
+				plugins:  None,
+				window:   Some(String::new()),
+			};
+			let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+			let mut s = Session::new(settings, std::env::temp_dir(), true);
+			s.attach(client, welcome);
+			s.set_wake(std::sync::Arc::new(|| {}));
+			(s, sent)
+		};
+		let spawns = |sent: &parking_lot::Mutex<Vec<Request>>| -> Vec<(u64, Option<TabLimits>)> {
+			let sent = sent.lock();
+			let spawns = sent.iter().filter_map(|r| match r {
+				Request::Spawn(spawn) => Some((spawn.pane, spawn.limits)),
+				_ => None,
+			});
+			spawns.collect()
+		};
+		let limits = Limits { cpus: NonZeroU16::new(2), memory_mib: NonZeroU32::new(4096) };
+
+		let (mut s, sent) = attached(LIMITS_LEVEL);
+		let (tab, first) = s.tab().map(|t| (t.id, t.focus)).expect("a tab");
+		assert_eq!(s.limits_room(tab), Ok(Room { cpus: 8, memory_mib: 16_384 }));
+		sent.lock().clear();
+		s.limit_tab(tab, limits);
+		s.split(Axis::Row);
+		let split = s.focus_id().expect("a split");
+		s.new_tab_in(std::env::temp_dir());
+		let other = s.focus_id().expect("a new tab's pane");
+		let confined = Some(TabLimits { tab: hosts::native(tab), limits });
+		assert_eq!(spawns(&sent), [
+			(hosts::native(first), confined),
+			(hosts::native(split), confined),
+			(hosts::native(other), None),
+		]);
+		sent.lock().clear();
+		s.limit_tab(tab, Limits::NONE);
+		let lifted = spawns(&sent);
+		assert_eq!(lifted, [(hosts::native(first), None), (hosts::native(split), None)]);
+
+		let (mut s, sent) = attached(LIMITS_LEVEL - 1);
+		let (tab, first) = s.tab().map(|t| (t.id, t.focus)).expect("a tab");
+		assert!(s.limits_room(tab).is_err(), "an older daemon has no room to give");
+		sent.lock().clear();
+		s.limit_tab(tab, limits);
+		assert!(spawns(&sent).is_empty(), "nothing starts unconfined");
+		assert!(s.pane(first).is_some_and(|p| p.error.is_some()), "the pane says why");
 	}
 
 	#[test]

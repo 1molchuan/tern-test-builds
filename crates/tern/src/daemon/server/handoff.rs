@@ -217,6 +217,7 @@ impl Daemon {
 				tmux: super::FollowedTmux::default(),
 				password: None,
 				shadow: None,
+				limits: saved.limits,
 			});
 			// The engine starts over; the shell's state comes with its
 			// next prompt.

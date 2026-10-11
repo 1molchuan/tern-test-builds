@@ -12,6 +12,7 @@
 use std::{
 	collections::BTreeMap,
 	io::{self, Read, Write},
+	num::{NonZeroU16, NonZeroU32},
 	sync::Arc,
 };
 
@@ -30,6 +31,7 @@ use super::{
 };
 use crate::{
 	browse::Entry,
+	limits::{Limits, Room, TabLimits},
 	pb::{
 		daemon as pb,
 		daemon::{event, reply, request},
@@ -77,13 +79,15 @@ use crate::{
 /// [`SQLITE_LEVEL`]).
 /// 34: relayed control lines ([`Request::Control`], [`Reply::ControlCall`],
 /// [`CONTROL_LEVEL`]).
+/// 35: tab resource ceilings ([`Spawn::limits`], [`PaneState::limits`],
+/// [`Reply::Welcome`]'s `room`, [`LIMITS_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 34;
+pub const VERSION: u32 = 35;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -136,6 +140,10 @@ pub const SQLITE_LEVEL: u32 = 33;
 /// The first level whose daemons relay control lines to windows
 /// ([`Request::Control`]).
 pub const CONTROL_LEVEL: u32 = 34;
+
+/// The first level whose daemons start a pane under its tab's resource
+/// ceilings ([`Spawn::limits`]); an older one would start it unconfined.
+pub const LIMITS_LEVEL: u32 = 35;
 
 /// The first level whose windows take a pane's surface images as
 /// [`Reply::Blob`]s and its [`Reply::Output`] without the TSP `b` messages
@@ -1129,6 +1137,9 @@ pub struct Spawn {
 	/// A plugin block type to run instead of a program; when set,
 	/// `program` and `args` are ignored.
 	pub plugin:    Option<PluginLaunch>,
+	/// Its tab's resource ceilings: the program runs in the tab's sandbox
+	/// ([`crate::limits`]); `None`: unconfined.
+	pub limits:    Option<TabLimits>,
 }
 
 /// What the daemon tells a window (not `Eq`: [`Reply::Fs`] events carry
@@ -1165,6 +1176,9 @@ pub enum Reply {
 		/// `fresh` may give another than it asked for); `None` from a daemon
 		/// before level 16.
 		window:   Option<String>,
+		/// The daemon's machine, the most a tab's resource ceilings can be
+		/// there; `None` from a daemon before level 35.
+		room:     Option<Room>,
 	},
 	/// Pane `pane`'s screen for a fresh `cols`×`rows` screen
 	/// (`stencil_term::Screen::save`).
@@ -1658,6 +1672,9 @@ pub struct PaneState {
 	pub history:          Bytes,
 	/// The plugin block type it runs instead of a program, with its state.
 	pub plugin:           Option<PluginLaunch>,
+	/// Its tab's resource ceilings it was started with ([`Spawn::limits`]),
+	/// kept when it restarts.
+	pub limits:           Option<TabLimits>,
 }
 
 impl State {
@@ -2057,6 +2074,32 @@ impl From<pb::PluginLaunch> for PluginLaunch {
 	}
 }
 
+impl From<&TabLimits> for pb::TabLimits {
+	fn from(limits: &TabLimits) -> Self {
+		let Limits { cpus, memory_mib } = limits.limits;
+		Self {
+			tab:        limits.tab,
+			cpus:       cpus.map_or(0, |n| u32::from(n.get())),
+			memory_mib: memory_mib.map_or(0, NonZeroU32::get),
+		}
+	}
+}
+
+/// Ceilings `pb` asks for; `None` when it asks for none.
+///
+/// # Errors
+/// [`DecodeError::Malformed`] when its CPU count is past `u16`.
+fn limits_of(pb: Option<pb::TabLimits>) -> Result<Option<TabLimits>, DecodeError> {
+	let Some(pb) = pb else {
+		return Ok(None);
+	};
+	let limits = Limits {
+		cpus:       NonZeroU16::new(u16_of(pb.cpus)?),
+		memory_mib: NonZeroU32::new(pb.memory_mib),
+	};
+	Ok((!limits.is_none()).then_some(TabLimits { tab: pb.tab, limits }))
+}
+
 impl From<&Spawn> for pb::Spawn {
 	fn from(spawn: &Spawn) -> Self {
 		Self {
@@ -2070,6 +2113,7 @@ impl From<&Spawn> for pb::Spawn {
 			keep_open: spawn.keep_open,
 			prompt:    spawn.prompt.map(prompt_code),
 			plugin:    spawn.plugin.as_ref().map(pb::PluginLaunch::from),
+			limits:    spawn.limits.as_ref().map(pb::TabLimits::from),
 		}
 	}
 }
@@ -2092,6 +2136,7 @@ impl TryFrom<pb::Spawn> for Spawn {
 			keep_open: pb.keep_open,
 			prompt:    pb.prompt.as_deref().map(prompt_of),
 			plugin:    pb.plugin.map(PluginLaunch::from),
+			limits:    limits_of(pb.limits)?,
 		})
 	}
 }
@@ -2676,19 +2721,30 @@ impl From<&Reply> for pb::Reply {
 	fn from(reply: &Reply) -> Self {
 		use reply::Kind;
 		let kind = match reply {
-			Reply::Welcome { ids, layout, panes, identity, conn, build, version, plugins, window } => {
-				Kind::Welcome(reply::Welcome {
-					ids:      *ids,
-					layout:   layout.clone(),
-					panes:    *panes,
-					identity: Some(pb::Identity::from(identity)),
-					conn:     *conn,
-					build:    build.clone(),
-					version:  *version,
-					plugins:  plugins.clone(),
-					window:   window.clone(),
-				})
-			},
+			Reply::Welcome {
+				ids,
+				layout,
+				panes,
+				identity,
+				conn,
+				build,
+				version,
+				plugins,
+				window,
+				room,
+			} => Kind::Welcome(reply::Welcome {
+				ids:        *ids,
+				layout:     layout.clone(),
+				panes:      *panes,
+				identity:   Some(pb::Identity::from(identity)),
+				conn:       *conn,
+				build:      build.clone(),
+				version:    *version,
+				plugins:    plugins.clone(),
+				window:     window.clone(),
+				cpus:       room.map(|r| u32::from(r.cpus)),
+				memory_mib: room.map(|r| r.memory_mib),
+			}),
 			Reply::Snapshot { pane, cols, rows, exited, keep_open, screen } => {
 				Kind::Snapshot(reply::Snapshot {
 					pane:      *pane,
@@ -2825,6 +2881,10 @@ impl TryFrom<pb::Reply> for Reply {
 				version:  m.version,
 				plugins:  m.plugins,
 				window:   m.window,
+				room:     match (m.cpus, m.memory_mib) {
+					(Some(cpus), Some(memory_mib)) => Some(Room { cpus: u16_of(cpus)?, memory_mib }),
+					_ => None,
+				},
 			},
 			Kind::Snapshot(m) => Self::Snapshot {
 				pane:      m.pane,
@@ -2992,6 +3052,7 @@ impl From<&PaneState> for pb::PaneState {
 			screen:           pane.screen.clone(),
 			history:          pane.history.clone(),
 			plugin:           pane.plugin.as_ref().map(pb::PluginLaunch::from),
+			limits:           pane.limits.as_ref().map(pb::TabLimits::from),
 		}
 	}
 }
@@ -3018,6 +3079,7 @@ impl TryFrom<pb::PaneState> for PaneState {
 			screen:           pb.screen,
 			history:          pb.history,
 			plugin:           pb.plugin.map(PluginLaunch::from),
+			limits:           limits_of(pb.limits)?,
 		})
 	}
 }
@@ -3177,6 +3239,10 @@ mod tests {
 				keep_open: true,
 				prompt:    None,
 				plugin:    None,
+				limits:    Some(TabLimits {
+					tab:    5,
+					limits: Limits { cpus: NonZeroU16::new(3), memory_mib: NonZeroU32::new(4096) },
+				}),
 			}),
 			Request::Spawn(Spawn {
 				pane:      8,
@@ -3193,6 +3259,10 @@ mod tests {
 					args:  vec![String::from("Oslo ü")],
 					state: Some(String::from("{\"n\":1}")),
 				}),
+				limits:    Some(TabLimits {
+					tab:    6,
+					limits: Limits { cpus: None, memory_mib: NonZeroU32::new(512) },
+				}),
 			}),
 			Request::Spawn(Spawn {
 				pane:      9,
@@ -3205,6 +3275,7 @@ mod tests {
 				keep_open: false,
 				prompt:    Some(PromptStyle::Starship),
 				plugin:    Some(PluginLaunch::default()),
+				limits:    None,
 			}),
 			Request::Input { pane: 7, bytes: Bytes::from_static(b"ls\r\x1b[A") },
 			Request::Resize { pane: 7, cols: 120, rows: 40, width: 960, height: 640 },
@@ -3372,6 +3443,7 @@ mod tests {
 				version:  VERSION,
 				plugins:  Some(String::from("{\"blocks\":[]}")),
 				window:   Some(String::from("2")),
+				room:     Some(Room { cpus: 16, memory_mib: 131_072 }),
 			},
 			Reply::Welcome {
 				ids:      1,
@@ -3383,6 +3455,7 @@ mod tests {
 				version:  0,
 				plugins:  None,
 				window:   None,
+				room:     None,
 			},
 			Reply::Snapshot {
 				pane:      2,
@@ -3971,15 +4044,17 @@ mod tests {
 		assert_eq!(Reply::decode(Reply::Identity(long).encode().into()), Err(DecodeError::Malformed));
 		let missing = pb::Reply {
 			kind: Some(reply::Kind::Welcome(reply::Welcome {
-				ids:      1,
-				layout:   None,
-				panes:    0,
-				identity: None,
-				conn:     1,
-				build:    None,
-				version:  VERSION,
-				plugins:  None,
-				window:   None,
+				ids:        1,
+				layout:     None,
+				panes:      0,
+				identity:   None,
+				conn:       1,
+				build:      None,
+				version:    VERSION,
+				plugins:    None,
+				window:     None,
+				cpus:       None,
+				memory_mib: None,
 			})),
 		};
 		assert_eq!(Reply::decode(missing.encode_to_vec().into()), Err(DecodeError::Malformed));
@@ -4094,6 +4169,10 @@ mod tests {
 				kind:  String::from("notes.pad"),
 				args:  vec![String::from("a")],
 				state: Some(String::from("{\"text\":\"ü\"}")),
+			}),
+			limits: (pane == 1).then_some(TabLimits {
+				tab:    4,
+				limits: Limits { cpus: NonZeroU16::new(2), memory_mib: None },
 			}),
 		}
 	}
@@ -4298,11 +4377,12 @@ mod tests {
 
 	#[test]
 	fn a_state_file_of_the_previous_encoding_still_reads() {
-		// That encoding predates plugin panes and ACP chats.
+		// That encoding predates plugin panes, ACP chats and tab limits.
 		let mut state = state();
 		for pane in &mut state.panes {
 			pane.plugin = None;
 			pane.acp_session = None;
+			pane.limits = None;
 		}
 		let v7 = V7::state(&state);
 		assert_eq!(State::decode(&v7), Ok(state.clone()));

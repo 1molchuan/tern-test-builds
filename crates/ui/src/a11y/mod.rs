@@ -200,6 +200,24 @@ pub(crate) fn adjustable(doc: &Document, node: NodeId) -> bool {
 		.is_some_and(|role| matches!(role, roles::Explicit::Role(role) if roles::adjustable(role)))
 }
 
+/// Whether adjustable element `node` ([`adjustable`]) runs left to right:
+/// a slider unless `aria-orientation` says `vertical`, a scroll bar only
+/// when it says `horizontal` (ARIA's defaults). Its arrow keys along that
+/// axis step it, so `Increment` presses → there and ↑ elsewhere.
+pub(crate) fn horizontal(doc: &Document, node: NodeId) -> bool {
+	let text = |name| {
+		doc.attr(node, name)
+			.and_then(crate::AttrValue::text)
+			.map(|value| value.trim().to_ascii_lowercase())
+	};
+	let orientation = text("aria-orientation");
+	match text("role").as_deref() {
+		Some("slider") => orientation.as_deref() != Some("vertical"),
+		Some("scrollbar") => orientation.as_deref() == Some("horizontal"),
+		_ => false,
+	}
+}
+
 /// The event subscriptions of an element that make it actionable for
 /// assistive technologies (kept by [`Ui::on`] / [`Ui::off`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

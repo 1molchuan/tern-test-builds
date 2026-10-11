@@ -66,6 +66,7 @@ impl Session {
 			SpawnOptions {
 				program: &program,
 				args: &["-i"],
+				launcher: &[],
 				cwd,
 				cols: 100,
 				rows: 24,

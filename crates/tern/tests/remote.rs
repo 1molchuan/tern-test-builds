@@ -488,6 +488,7 @@ fn spawn(pane: u64, cwd: &Path, program: &str, args: &[&str]) -> Spawn {
 		keep_open: false,
 		prompt: None,
 		plugin: None,
+		limits: None,
 	}
 }
 

@@ -19,11 +19,15 @@
 //! any of these, the window and quitting included
 //! (`super::sqlite::guard_close`); notebooks with unsaved changes ask Save
 //! / Don't Save / Cancel the same way (`super::notebook::guard_close`).
+//!
+//! New resource limits for a tab restart its programs ([`limit`]): the same
+//! setting decides whether a message box ([`super::ask::limit`]) asks first
+//! when busy programs would end.
 
 use stencil_kit::ToastLevel;
 
 use super::Tern;
-use crate::{session::Pane, settings::ConfirmClose};
+use crate::{limits::Limits, session::Pane, settings::ConfirmClose};
 
 /// What is being closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +145,20 @@ pub fn quit(app: &mut Tern) -> bool {
 	}
 	super::ask::quit_tern(app, &running);
 	true
+}
+
+/// Gives tab `tab` resource limits `limits`, which restarts its programs
+/// in a sandbox held to them: first asking, when busy programs would end
+/// and [`Settings::confirm_close`](crate::settings::Settings::confirm_close)
+/// asks about them.
+pub fn limit(app: &mut Tern, tab: u64, limits: Limits) {
+	let running = running(app, Target::Tab(tab));
+	if !running.is_empty() && asks(app.session.settings.confirm_close, running.len()) {
+		super::ask::limit(app, tab, limits, &running);
+	} else {
+		app.session.limit_tab(tab, limits);
+		app.render();
+	}
 }
 
 /// Says that locked session `space` refuses to close.

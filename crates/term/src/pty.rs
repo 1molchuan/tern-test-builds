@@ -159,6 +159,10 @@ pub struct SpawnOptions<'a> {
 	pub program:           &'a str,
 	/// The program's arguments, without the program itself.
 	pub args:              &'a [&'a str],
+	/// A command line the program runs under (a sandbox), its program
+	/// first: the pseudoterminal runs `launcher… program args…`, the shell
+	/// integration still going to `program`. Empty: `program` runs itself.
+	pub launcher:          &'a [&'a str],
 	/// The working directory.
 	pub cwd:               &'a Path,
 	/// The initial grid width in cells.
@@ -436,6 +440,7 @@ impl Terminal {
 			SpawnOptions {
 				program: &program,
 				args: &args,
+				launcher: &[],
 				cwd,
 				cols,
 				rows,
@@ -465,6 +470,7 @@ impl Terminal {
 			SpawnOptions {
 				program,
 				args,
+				launcher: &[],
 				cwd,
 				cols,
 				rows,
@@ -558,6 +564,7 @@ impl Terminal {
 		let SpawnOptions {
 			program,
 			args,
+			launcher,
 			cwd,
 			cols,
 			rows,
@@ -573,6 +580,13 @@ impl Terminal {
 		if let Some(dir) = shell_dir() {
 			shell::inject(program, &mut args, &mut env, dir);
 		}
+		let (program, args) = match launcher.split_first() {
+			Some((first, rest)) => {
+				let line = rest.iter().map(|arg| (*arg).to_owned());
+				(*first, line.chain([program.to_owned()]).chain(args).collect())
+			},
+			None => (program, args),
+		};
 		let inbox = Inbox::new();
 		let spawn =
 			Spawn { program, args: &args, cwd, env: &env, inherit: base_env.is_none(), cols, rows };

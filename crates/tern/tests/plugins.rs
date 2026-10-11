@@ -188,6 +188,7 @@ fn pane(pane: u64, program: &str, args: &[&str]) -> Spawn {
 		keep_open: false,
 		prompt: None,
 		plugin: None,
+		limits: None,
 	}
 }
 

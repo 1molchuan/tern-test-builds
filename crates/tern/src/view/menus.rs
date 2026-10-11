@@ -1,20 +1,33 @@
 //! Context menus as kit popovers (pane and tab menus) and the rename
 //! field. One is open at a time; a press outside or Esc closes it.
+//!
+//! The tab menus' vCPU and RAM sliders ([`limit_rows`]) edit a draft of the
+//! tab's resource limits; the draft applies when the menu closes, through
+//! [`guard::limit`].
+
+use std::num::{NonZeroU16, NonZeroU32};
 
 use stencil_icons::Icon;
-use stencil_kit::{Menu, MenuHandle, MenuItem, place_at};
+use stencil_kit::{Menu, MenuHandle, MenuItem, Slider, place_at};
 use stencil_surface::Misspelling;
 use stencil_termview::{GridMenu, TermHost};
 use stencil_ui::{Event, Key, Modifiers, NodeId, Tag, Ui, ui};
 
-use super::{Tern, ask, browser, commands::Command, file, tabbar};
+use super::{Tern, ask, browser, commands::Command, file, guard, tabbar};
 use crate::{
-	session::{TabColor, hosts::host_of},
+	limits::{Limits, Room},
+	session::{
+		TabColor,
+		hosts::{LOCAL, host_of},
+	},
 	settings::LinkTarget,
 };
 
 /// Most spelling guesses the pane menu offers (as text fields do).
 const MAX_GUESSES: usize = 5;
+
+/// The RAM slider's steps after Off, in GiB (those the host has room for).
+const RAM_GIB: [u32; 16] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256];
 
 /// The open menu or rename field.
 #[derive(Clone, Debug, Default)]
@@ -28,6 +41,22 @@ pub struct Menus {
 	/// Where focus was when the popover opened (outside any popover): the
 	/// rename field returns focus there ([`super::stage::return_focus`]).
 	opener: Option<NodeId>,
+	/// The open tab menu's limit sliders' values.
+	draft:  Option<Draft>,
+}
+
+/// What a tab menu's limit sliders ([`limit_rows`]) moved to, applied when
+/// the menu closes ([`settle`]).
+#[derive(Clone, Copy, Debug)]
+struct Draft {
+	/// The menu's `.pop`.
+	menu: NodeId,
+	/// The tab.
+	tab:  u64,
+	/// Its limits when the menu opened.
+	was:  Limits,
+	/// The sliders' values.
+	now:  Limits,
 }
 
 /// Copies SVG figure `source` as an image (Copy Image on a figure): drawn
@@ -102,10 +131,25 @@ pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem<Tern>>) -> Me
 	let handle = menu
 		// An item may have opened the next menu (a submenu) before this
 		// one closed: that one stays tracked.
-		.on_close(|app: &mut Tern| app.menus.open = app.menus.open.filter(|m| m.is_open(&app.ui)))
+		.on_close(|app: &mut Tern| {
+			app.menus.open = app.menus.open.filter(|m| m.is_open(&app.ui));
+			settle(app);
+		})
 		.open_at(&mut app.ui, x, y);
 	app.menus.open = Some(handle);
 	handle
+}
+
+/// Applies the limit sliders' draft once its menu is gone, when they moved
+/// ([`guard::limit`]).
+fn settle(app: &mut Tern) {
+	let Some(draft) = app.menus.draft.filter(|d| !app.ui.contains(d.menu)) else {
+		return;
+	};
+	app.menus.draft = None;
+	if draft.now != draft.was {
+		guard::limit(app, draft.tab, draft.now);
+	}
 }
 
 /// Closes the open menu or rename field; returns whether one was open.
@@ -121,6 +165,7 @@ pub fn close(app: &mut Tern) -> bool {
 		}
 		closed = true;
 	}
+	settle(app);
 	closed
 }
 
@@ -409,11 +454,11 @@ fn copy_item(label: &str, text: String) -> MenuItem<Tern> {
 }
 
 /// The tab menu, about the active tab (a secondary press on a tab selects
-/// it first): rename, tidy title, color label, then new, move, lock its
-/// session and close.
+/// it first): rename, tidy title, color label, resource limits, then new,
+/// move, lock its session and close.
 pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 	let s = &app.session;
-	let Some(color) = s.tab().map(|t| t.color) else {
+	let Some((id, color)) = s.tab().map(|t| (t.id, t.color)) else {
 		open_at(app, x, y, vec![item(Command::NewTab)]);
 		return;
 	};
@@ -425,8 +470,9 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 		item(Command::TidyTabTitle),
 		MenuItem::row("Color", swatches).lead(Icon::Palette),
 		MenuItem::separator(),
-		item(Command::NewTab),
 	];
+	items.extend(limit_rows(app, id));
+	items.extend([MenuItem::separator(), item(Command::NewTab)]);
 	if others {
 		items.push(item(Command::MoveTabLeft));
 		items.push(item(Command::MoveTabRight));
@@ -443,7 +489,122 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 			.on_click(|app: &mut Tern| Command::LockSession.run(app)),
 	);
 	items.push(item(Command::CloseTab));
-	open_at(app, x, y, items);
+	let menu = open_at(app, x, y, items);
+	draft(app, menu, id);
+}
+
+/// The tab menus' resource limit rows for tab `id`: a vCPU slider (Off,
+/// then 1 up to the host's logical CPUs) and a RAM slider (Off, then
+/// [`RAM_GIB`] up to its memory), both disabled with the reason as their
+/// tooltip where the tab's host cannot limit it. On a Mac, a dim note says
+/// a limited tab runs in a Linux VM. The sliders move the menu's draft
+/// ([`draft`]).
+fn limit_rows(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
+	let s = &app.session;
+	let Some(tab) = s.tabs.iter().find(|t| t.id == id) else {
+		return Vec::new();
+	};
+	let (limits, local) = (tab.limits, host_of(tab.space) == LOCAL);
+	let room = s.limits_room(id);
+	let (cpus, ram) = match room {
+		Ok(room) => (cpu_steps(room), ram_steps(room)),
+		// Only what it is now, which cannot change.
+		Err(_) => (vec![limits.cpus], vec![limits.memory_mib]),
+	};
+	let why = room.err();
+	let cpu = limit_slider("vCPU", cpus, limits.cpus, why.as_deref(), cpu_text, |l, v| l.cpus = v);
+	let ram = limit_slider("RAM", ram, limits.memory_mib, why.as_deref(), ram_text, |l, v| {
+		l.memory_mib = v;
+	});
+	let mut rows = vec![
+		limit_row("vCPU", Icon::Cpu, cpu, why.as_deref()),
+		limit_row("RAM", Icon::Memory, ram, why.as_deref()),
+	];
+	if cfg!(target_os = "macos") && local && why.is_none() {
+		rows.push(MenuItem::section("A limited tab runs in a Linux VM"));
+	}
+	rows
+}
+
+/// A limit slider's row, disabled with `why` as its tooltip.
+fn limit_row(label: &str, icon: Icon, slider: Slider<Tern>, why: Option<&str>) -> MenuItem<Tern> {
+	let row = MenuItem::row(label, slider).lead(icon);
+	match why {
+		Some(why) => row.disabled(true).title(why),
+		None => row,
+	}
+}
+
+/// A slider named `label` over `steps` (`None`: Off), on the last one not
+/// over `now`, labeling each with `text`; it writes the step into the
+/// draft with `set`. `why`: why it is disabled.
+fn limit_slider<T: Copy + Ord + 'static>(
+	label: &str,
+	steps: Vec<Option<T>>,
+	now: Option<T>,
+	why: Option<&str>,
+	text: fn(T) -> String,
+	set: fn(&mut Limits, Option<T>),
+) -> Slider<Tern> {
+	let value = steps.iter().rposition(|&s| s <= now).unwrap_or(0);
+	let texts = steps
+		.iter()
+		.map(|s| s.map_or_else(|| String::from("Off"), text))
+		.collect();
+	Slider::new(label, texts)
+		.value(value)
+		.disabled(why.is_some())
+		.on_input(move |app: &mut Tern, i| {
+			if let (Some(d), Some(&v)) = (app.menus.draft.as_mut(), steps.get(i)) {
+				set(&mut d.now, v);
+			}
+		})
+}
+
+/// The vCPU slider's steps: Off, then 1 up to the host's logical CPUs.
+fn cpu_steps(room: Room) -> Vec<Option<NonZeroU16>> {
+	std::iter::once(None)
+		.chain((1..=room.cpus).filter_map(NonZeroU16::new).map(Some))
+		.collect()
+}
+
+/// The RAM slider's steps: Off, then each of [`RAM_GIB`] the host's
+/// memory holds, in MiB.
+fn ram_steps(room: Room) -> Vec<Option<NonZeroU32>> {
+	std::iter::once(None)
+		.chain(
+			RAM_GIB
+				.iter()
+				.map(|gib| gib * 1024)
+				.take_while(|&mib| mib <= room.memory_mib)
+				.filter_map(NonZeroU32::new)
+				.map(Some),
+		)
+		.collect()
+}
+
+/// A vCPU step's text: the count.
+fn cpu_text(cpus: NonZeroU16) -> String {
+	cpus.to_string()
+}
+
+/// A RAM step's text: `8 GB`.
+fn ram_text(mib: NonZeroU32) -> String {
+	tabbar::memory_text(mib.get())
+}
+
+/// Starts the limit sliders' draft for tab `id` in open menu `menu`.
+fn draft(app: &mut Tern, menu: MenuHandle, id: u64) {
+	let Some(was) = app
+		.session
+		.tabs
+		.iter()
+		.find(|t| t.id == id)
+		.map(|t| t.limits)
+	else {
+		return;
+	};
+	app.menus.draft = Some(Draft { menu: menu.root, tab: id, was, now: was });
 }
 
 /// Opens an overview card's menu without activating its tab or session.
@@ -465,11 +626,15 @@ pub fn overview_tab(app: &mut Tern, id: u64, anchor: NodeId, x: f32, y: f32) {
 		})
 		.collect();
 	let no_destination = destinations.is_empty();
-	open_at(app, x, y, vec![
+	let mut items = vec![
 		MenuItem::new("Rename tab…")
 			.lead(Icon::Pen)
 			.on_click(move |app: &mut Tern| rename_tab(app, id, anchor)),
 		MenuItem::submenu("Move tab to session", destinations).disabled(no_destination),
+		MenuItem::separator(),
+	];
+	items.extend(limit_rows(app, id));
+	items.extend([
 		MenuItem::separator(),
 		MenuItem::new("Close tab")
 			.lead(Command::CloseTab.icon())
@@ -477,6 +642,8 @@ pub fn overview_tab(app: &mut Tern, id: u64, anchor: NodeId, x: f32, y: f32) {
 				super::guard::close(app, super::guard::Target::Tab(id));
 			}),
 	]);
+	let menu = open_at(app, x, y, items);
+	draft(app, menu, id);
 }
 
 /// The tab menu's color swatches (`.tn-tc-sws`, detached): none, then

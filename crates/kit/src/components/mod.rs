@@ -29,6 +29,7 @@ mod search;
 mod segmented;
 mod select;
 mod selection;
+mod slider;
 mod split;
 mod status;
 mod statusbar;
@@ -62,6 +63,7 @@ pub use self::{
 	segmented::*,
 	select::*,
 	selection::*,
+	slider::*,
 	split::*,
 	status::*,
 	statusbar::*,

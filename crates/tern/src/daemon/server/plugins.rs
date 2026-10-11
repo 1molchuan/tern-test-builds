@@ -196,6 +196,7 @@ impl Daemon {
 				handle: None,
 				typed: None,
 				plugin: Some(launch.clone()),
+				limits: None,
 				inbox: Some(inbox),
 				running: None,
 				moved_to: None,

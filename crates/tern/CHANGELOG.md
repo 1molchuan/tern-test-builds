@@ -12,6 +12,14 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Tab resource limits**: the tab menu's vCPU and RAM sliders cap what a tab's programs use together; on macOS a limited tab runs in a Linux VM (Apple's `container`, `brew install container`)
+
+### Fixed
+
+- VoiceOver's increment and decrement now change the glass HUD's Opacity and Blur instead of moving between them
+
 ## 0.8.0
 
 ### Added

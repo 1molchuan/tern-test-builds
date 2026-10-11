@@ -139,6 +139,7 @@ fn an_adopted_program_runs_on_with_its_input_output_size_and_exit() {
 		SpawnOptions {
 			program:           "/bin/sh",
 			args:              &["-c", script],
+			launcher:          &[],
 			cwd:               &dir,
 			cols:              40,
 			rows:              8,
@@ -470,6 +471,7 @@ fn a_named_host_sets_term_program() {
 	let options = SpawnOptions {
 		program: "/bin/sh",
 		args: &["-c", script],
+		launcher: &[],
 		cwd: &dir,
 		cols: 80,
 		rows: 5,
@@ -505,6 +507,7 @@ fn the_hello_reply_reaches_the_program_without_further_input() {
 	let options = SpawnOptions {
 		program: "/bin/sh",
 		args: &["-c", HELLO_PROBE],
+		launcher: &[],
 		cwd: &dir,
 		cols: 80,
 		rows: 5,
@@ -833,6 +836,7 @@ fn zsh_shell_integration_is_sourced_when_spawned() {
 		SpawnOptions {
 			program:           "/bin/zsh",
 			args:              &["-l"],
+			launcher:          &[],
 			cwd:               &dir,
 			cols:              80,
 			rows:              24,
@@ -980,6 +984,7 @@ fn spawn_native_prompt_zsh(fixture: &Path, style: crate::PromptStyle, cols: u16)
 		SpawnOptions {
 			program: "/bin/zsh",
 			args: &["-i"],
+			launcher: &[],
 			cwd: fixture,
 			cols,
 			rows: 24,
@@ -1764,6 +1769,7 @@ fn the_first_prompt_is_native_and_marked_when_a_zshrc_hook_sets_ps1_after_ours()
 		SpawnOptions {
 			program:           "/bin/zsh",
 			args:              &["-i"],
+			launcher:          &[],
 			cwd:               &fixture,
 			cols:              100,
 			rows:              24,
@@ -1869,6 +1875,7 @@ fn shell_integration_can_be_declined() {
 		SpawnOptions {
 			program:           "/bin/sh",
 			args:              &["-c", "printf 'KSI=%s\\n' \"${KITTY_SHELL_INTEGRATION-unset}\""],
+			launcher:          &[],
 			cwd:               &dir,
 			cols:              80,
 			rows:              5,
@@ -1885,6 +1892,44 @@ fn shell_integration_can_be_declined() {
 		"{}",
 		screen_text(&term)
 	);
+}
+
+/// A program run under a launcher (a sandbox) still gets its shell
+/// integration: the launcher receives the program with the arguments and
+/// environment the integration rewrote, as it would have started.
+#[test]
+fn a_launcher_runs_the_program_with_its_shell_integration() {
+	let dir = std::env::temp_dir();
+	let mut term = Terminal::spawn_with(
+		SpawnOptions {
+			program:           "bash",
+			args:              &["-l"],
+			launcher:          &["/bin/sh", "-c", "printf 'RAN[%s] ENV[%s]\\n' \"$*\" \"$ENV\"", "sh"],
+			cwd:               &dir,
+			cols:              200,
+			rows:              5,
+			config:            Config::default(),
+			shell_integration: ShellIntegration::Enabled,
+			base_env:          None,
+			env:               &[],
+		},
+		|| {},
+	)
+	.unwrap();
+	assert!(
+		wait_for_text(&mut term, "/shell-integration/", Duration::from_secs(10)),
+		"the integration's ENV reaches the launcher: {}",
+		screen_text(&term)
+	);
+	let text = screen_text(&term);
+	let ran = text
+		.split("RAN[")
+		.nth(1)
+		.and_then(|rest| rest.split(']').next())
+		.unwrap_or_default();
+	let args: Vec<&str> = ran.split(' ').collect();
+	assert_eq!(args.first(), Some(&"bash"), "{text}");
+	assert!(args.contains(&"--posix") && args.contains(&"-l"), "{text}");
 }
 
 #[test]

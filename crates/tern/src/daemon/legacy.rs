@@ -95,6 +95,7 @@ pub fn state_v7(bytes: &[u8]) -> Result<State, DecodeError> {
 				screen,
 				history,
 				plugin: None,
+				limits: None,
 			})
 		})
 		.collect::<Result<_, _>>()?;

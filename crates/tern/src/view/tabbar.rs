@@ -5,7 +5,8 @@
 //! its Deck icon (`deck`; where tabs are text alone, one flat icon per
 //! block before the title instead, the focused leaf's last), each icon
 //! wearing its own pane's state ([`deck::Mark`]), title, the focused leaf's
-//! directory, pane count, then the tab's shortcut where a layout shows it
+//! directory, pane count, a gauge while the tab has resource limits
+//! ([`limits_text`]), then the tab's shortcut where a layout shows it
 //! and its color label ([`meta`], [`color`]); while ⌥ alone is held, its
 //! number instead, the digit ⌥N
 //! picks it by ([`number`], [`show_numbers`]); its tooltip lists the blocks
@@ -69,6 +70,7 @@ use super::{
 	tabdrag::{self, List},
 };
 use crate::{
+	limits::Limits,
 	session::{Session, TabColor, duration, place::Place},
 	settings::Layout,
 };
@@ -108,31 +110,33 @@ const SWAP_IN_MS: f64 = 160.0;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabRow {
 	/// Its tab's id (stable across closes and moves, unlike `index`).
-	pub id:    u64,
+	pub id:     u64,
 	/// Its index into [`Session::tabs`] (what selecting it passes).
-	pub index: usize,
+	pub index:  usize,
 	/// Title, without the session icon its focused leaf's icon wears
 	/// ([`Deck::beside`]).
-	pub title: String,
+	pub title:  String,
 	/// Its color label.
-	pub color: Option<TabColor>,
+	pub color:  Option<TabColor>,
+	/// Its resource limits (a gauge shows while it has any).
+	pub limits: Limits,
 	/// The focused leaf's directory, and the pane count when split.
-	pub sub:   String,
+	pub sub:    String,
 	/// Pane count.
-	pub panes: usize,
+	pub panes:  usize,
 	/// Active.
-	pub on:    bool,
+	pub on:     bool,
 	/// Its Deck icon.
-	pub deck:  Deck,
+	pub deck:   Deck,
 	/// The labels of the blocks its title leaves out
 	/// ([`Session::tab_rest`]): its tooltip's lines ([`tooltip`]).
-	pub rest:  Vec<String>,
+	pub rest:   Vec<String>,
 	/// Where tabs are text alone ([`Layout::tab_icons`]): its blocks
 	/// (leaves and `PiPs`) whose icons lead the title, the others in
 	/// reading order, then the focused leaf the title names.
-	pub faces: Vec<Card>,
+	pub faces:  Vec<Card>,
 	/// How often another client changed it (each change flashes it).
-	pub peer:  u32,
+	pub peer:   u32,
 }
 
 /// What the status line shows about the focused pane.
@@ -169,6 +173,8 @@ struct Item {
 	sub:  NodeId,
 	/// `.mk`, the shortcut and the color label.
 	mk:   NodeId,
+	/// `.tn-lim`, the resource limits' gauge.
+	lim:  NodeId,
 	/// `.fc`, the blocks' icons ([`TabRow::faces`]).
 	fc:   NodeId,
 	/// Its Deck icon.
@@ -278,6 +284,7 @@ pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
 				index: i,
 				title: deck.beside(title),
 				color: t.color,
+				limits: t.limits,
 				sub: if panes > 1 {
 					format!("{cwd} · {panes} panes")
 				} else {
@@ -387,6 +394,47 @@ pub fn meta(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, hint: &str) {
 	if !hint.is_empty() {
 		ui!(ui, host => <span class="hint">{hint.to_owned()}</span>);
 	}
+}
+
+/// Memory of `mib` MiB as the tab menu and tooltips show it: `8 GB` for
+/// whole GiB, else `512 MB`.
+pub fn memory_text(mib: u32) -> String {
+	if mib.is_multiple_of(1024) {
+		format!("{} GB", mib / 1024)
+	} else {
+		format!("{mib} MB")
+	}
+}
+
+/// What `limits` hold a tab to (`4 vCPU · 8 GB`); `None` without any.
+pub fn limits_text(limits: &Limits) -> Option<String> {
+	let cpus = limits.cpus.map(|n| format!("{n} vCPU"));
+	let memory = limits.memory_mib.map(|m| memory_text(m.get()));
+	match (cpus, memory) {
+		(Some(c), Some(m)) => Some(format!("{c} · {m}")),
+		(one, other) => one.or(other),
+	}
+}
+
+/// What a tab row's accessible name adds for its [`limits_text`]
+/// (`, limited to 4 vCPU`); nothing without limits.
+pub fn spoken_limits(limited: Option<&str>) -> String {
+	limited.map_or_default(|l| format!(", limited to {l}"))
+}
+
+/// Mounts the gauge a limited tab row shows (`.tn-lim`, titled with its
+/// [`limits_text`] `limited`) in `row`, before `before`: the vertical
+/// list's rows, which are built afresh.
+pub fn limits_gauge(ui: &mut stencil_ui::Ui<Tern>, row: NodeId, before: NodeId, limited: &str) {
+	let title = gauge_title(limited);
+	let gauge =
+		ui!(ui, row => <span class="tn-lim" aria-hidden="true" title={title}><i:gauge/></span>).root;
+	ui.insert_before(row, gauge, Some(before));
+}
+
+/// A limited tab's gauge's tooltip.
+fn gauge_title(limited: &str) -> String {
+	format!("Limited to {limited}")
 }
 
 /// Labels tab node `root` with `color` (`data-tc`, which tints the `.tn-tc`
@@ -931,6 +979,7 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 				on:click={move |app: &mut Tern, _| select(app, index)}>
 				<span ref=fc class="fc" aria-hidden="true"/>
 				<span class="tx"><span ref=nm class="nm"/><span ref=sub class="sub"/></span>
+				<span ref=lim class="tn-lim" aria-hidden="true" hidden><i:gauge/></span>
 				<span ref=mk class="mk"/>
 				<span class="tn-tc" aria-hidden="true"/>
 			</button>
@@ -946,8 +995,15 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 				tabdrag::arm(app, List::Bar, id, ev);
 			}
 		});
-		let mut item =
-			Item { root: r.root, nm: r.nm, sub: r.sub, mk: r.mk, fc: r.fc, dk: None };
+		let mut item = Item {
+			root: r.root,
+			nm:   r.nm,
+			sub:  r.sub,
+			mk:   r.mk,
+			lim:  r.lim,
+			fc:   r.fc,
+			dk:   None,
+		};
 		let old = before.and_then(|b| b.iter().find(|p| p.id == row.id));
 		fill(ui, &mut item, row, i, i > 0 && rows[i - 1].on, old, true);
 		app.tabbar.items.push(item);
@@ -990,7 +1046,16 @@ fn fill(
 	} else {
 		&row.faces
 	};
-	ui.set_attr(root, "aria-label", format!("{}{}", row.title, deck::spoken(cards)));
+	let limited = limits_text(&row.limits);
+	let spoken = format!("{}{}", deck::spoken(cards), spoken_limits(limited.as_deref()));
+	ui.set_attr(root, "aria-label", format!("{}{spoken}", row.title));
+	match &limited {
+		Some(l) => {
+			ui.remove_attr(item.lim, "hidden");
+			ui.set_attr(item.lim, "title", gauge_title(l));
+		},
+		None => ui.set_attr(item.lim, "hidden", true),
+	}
 	color(ui, root, row.color);
 	ui.set_attr(root, "title", tooltip(&row.title, &keys, &row.rest));
 	ui.set_text(item.nm, &row.title);

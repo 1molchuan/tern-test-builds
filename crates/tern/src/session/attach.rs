@@ -55,9 +55,12 @@ use crate::daemon::{
 	client::{Attach, ConnectError, Restart},
 	wire,
 };
-use crate::daemon::{
-	client::{Client, EventFeed, Update, Welcome},
-	wire::{ClientInfo, Event, Events, Inspect},
+use crate::{
+	daemon::{
+		client::{Client, EventFeed, Update, Welcome},
+		wire::{ClientInfo, Event, Events, Inspect},
+	},
+	limits::Limits,
 };
 
 /// The smallest content size (points) the structure keeps for the window to
@@ -213,6 +216,9 @@ pub struct SavedTab {
 	/// Its color label.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) color:  Option<TabColor>,
+	/// Its resource ceilings ([`Tab::limits`]; older structures have none).
+	#[serde(default, skip_serializing_if = "Limits::is_none")]
+	pub(crate) limits: Limits,
 	/// The split tree.
 	pub(crate) root:   Node,
 	/// The focused pane.
@@ -925,6 +931,7 @@ impl Session {
 						space: native(t.space),
 						name: t.name.clone(),
 						color: t.color,
+						limits: t.limits,
 						root,
 						focus: native(t.focus),
 						zoomed: t.zoomed,
@@ -1203,6 +1210,7 @@ impl Session {
 				space: tag(t.space),
 				name: t.name,
 				color: t.color,
+				limits: t.limits,
 				root,
 				focus: tag(t.focus),
 				zoomed: t.zoomed,
@@ -2257,6 +2265,27 @@ mod tests {
 		let old = r#"{"id":1,"space":1,"name":null,"root":{"Leaf":1},"focus":1,"zoomed":false}"#;
 		let tab: SavedTab = serde_json::from_str(old).expect("an older tab parses");
 		assert_eq!(tab.color, None);
+	}
+
+	/// A tab's resource ceilings outlive the window in its structure (the
+	/// daemon's scripts split under them); an unlimited tab writes none, and
+	/// older tabs read unlimited.
+	#[test]
+	fn tab_limits_round_trip_and_older_tabs_read_unlimited() {
+		use std::num::NonZeroU32;
+
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let limits = Limits { cpus: None, memory_mib: NonZeroU32::new(2048) };
+		s.limit_tab(s.tabs[0].id, limits);
+		s.new_tab();
+		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
+		assert_eq!(json.matches(r#""limits""#).count(), 1, "{json}");
+		let back: Structure = serde_json::from_str(&json).expect("structure parses");
+		let saved: Vec<Limits> = back.tabs.iter().map(|t| t.limits).collect();
+		assert_eq!(saved, [limits, Limits::NONE]);
+		let old = r#"{"id":1,"space":1,"name":null,"root":{"Leaf":1},"focus":1,"zoomed":false}"#;
+		let tab: SavedTab = serde_json::from_str(old).expect("an older tab parses");
+		assert!(tab.limits.is_none());
 	}
 
 	#[test]

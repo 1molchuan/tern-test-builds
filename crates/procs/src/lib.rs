@@ -56,6 +56,28 @@ pub use signal::signal;
 /// [`signal`] exist).
 pub const SUPPORTED: bool = cfg!(not(any(target_arch = "wasm32", target_os = "ios")));
 
+/// The most a group of processes could be given on this machine
+/// ([`capacity`]; Tern's tab resource limits).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capacity {
+	/// Logical CPUs available to this process.
+	pub cpus:   usize,
+	/// Physical memory in bytes.
+	pub memory: u64,
+}
+
+/// This machine's [`Capacity`].
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn capacity() -> Capacity {
+	use sysinfo::{MemoryRefreshKind, RefreshKind, System};
+
+	let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+	let sys = System::new_with_specifics(
+		RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()),
+	);
+	Capacity { cpus, memory: sys.total_memory() }
+}
+
 /// Wakes the front end after a new snapshot landed.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 

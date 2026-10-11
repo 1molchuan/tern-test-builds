@@ -222,6 +222,7 @@ fn commands_edit_the_structure_every_window_follows_and_drive_blocks() {
 		keep_open: false,
 		prompt:    None,
 		plugin:    None,
+		limits:    None,
 	});
 	window.publish(
 		json!({

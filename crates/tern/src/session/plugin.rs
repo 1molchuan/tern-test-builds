@@ -156,7 +156,8 @@ impl Session {
 		// placement only after restoring that host's current session.
 		self.switch_host(host);
 		let focus = self.focus_id();
-		let id = self.add_pane_on(host, cwd, None, Some(plugin));
+		// A plugin block runs no program to confine.
+		let id = self.add_pane_on(host, cwd, None, Some(plugin), None);
 		match how {
 			Where::Tab => self.open_beside(None, id),
 			Where::Pip => {

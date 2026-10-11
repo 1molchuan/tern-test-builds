@@ -6,7 +6,10 @@ use std::{
 };
 
 use super::{Launch, Park, Session, Tab, TabColor, hosts};
-use crate::layout::{Axis, Corner, Dir, Floor, Node, Split};
+use crate::{
+	layout::{Axis, Corner, Dir, Floor, Node, Split},
+	limits::Limits,
+};
 
 /// A declarative tab tree, with launch descriptions at its leaves.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -756,6 +759,7 @@ const fn empty_tab(id: u64, space: u64) -> Tab {
 		space,
 		name: None,
 		color: None,
+		limits: Limits::NONE,
 		root: Node::Leaf(0),
 		focus: 0,
 		zoomed: false,
@@ -1067,6 +1071,7 @@ mod tests {
 			focus:  pane,
 			name:   None,
 			color:  None,
+			limits: Limits::NONE,
 			zoomed: false,
 			pips:   Vec::new(),
 		});

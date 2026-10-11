@@ -45,6 +45,7 @@ use super::{
 };
 use crate::{
 	layout::{self, Axis, Corner, Dir, Node, Pip, Place, Removed, Side},
+	limits::{Limits, TabLimits},
 	session::{
 		DEFAULT_SPACE, Park,
 		attach::{SavedPane, SavedSpace, SavedTab, Structure},
@@ -678,9 +679,10 @@ impl Script {
 		id
 	}
 
-	/// Starts a block as `launch` says (in `cwd` unless it names one) and
-	/// returns it as the structure keeps it.
-	fn start(&mut self, launch: &Launch, cwd: String) -> SavedPane {
+	/// Starts a block as `launch` says (in `cwd` unless it names one), in
+	/// its tab's sandbox when the tab has `limits`, and returns it as the
+	/// structure keeps it.
+	fn start(&mut self, launch: &Launch, cwd: String, limits: Option<TabLimits>) -> SavedPane {
 		let id = self.id();
 		let cwd = launch.cwd.clone().unwrap_or(cwd);
 		let args = launch
@@ -701,6 +703,7 @@ impl Script {
 			keep_open: launch.keep_open,
 			prompt: crate::settings::Settings::load().prompt(),
 			plugin: None,
+			limits,
 		});
 		SavedPane {
 			id,
@@ -779,7 +782,7 @@ impl Script {
 		}
 		let session = self.id();
 		let tab = self.id();
-		let pane = self.start(launch, String::from("~"));
+		let pane = self.start(launch, String::from("~"), None);
 		let block = pane.id;
 		self.structure.spaces.push(SavedSpace {
 			id:     session,
@@ -836,7 +839,7 @@ impl Script {
 			.shown_tab_of(session)
 			.map_or_else(|| String::from("~"), |at| self.cwd_of(self.structure.tabs[at].focus));
 		let tab = self.id();
-		let pane = self.start(launch, cwd);
+		let pane = self.start(launch, cwd, None);
 		let block = pane.id;
 		self.structure.open_tab(session, tab, pane);
 		self.commit(true, &[])?;
@@ -858,8 +861,15 @@ impl Script {
 			return Err(invalid("a picture in picture does not split; dock it first"));
 		}
 		let (session, tab) = (self.structure.tabs[at].space, self.structure.tabs[at].id);
+		let limits = self.structure.tabs[at].limits.of_tab(tab);
+		if limits.is_some() && !self.client.runs_limits() {
+			return Err(invalid(
+				"this tab has resource limits, which the session daemon predates: restart it (Restart \
+				 session daemon) first",
+			));
+		}
 		let cwd = self.cwd_of(pane);
-		let new = self.start(launch, cwd);
+		let new = self.start(launch, cwd, limits);
 		let block = new.id;
 		let split = self.id();
 		self.structure.split(pane, new, split, axis);
@@ -1747,6 +1757,7 @@ impl Structure {
 			space,
 			name: None,
 			color: None,
+			limits: Limits::NONE,
 			root: Node::Leaf(root),
 			focus: root,
 			zoomed: false,
@@ -1973,6 +1984,7 @@ impl Structure {
 			space,
 			name: None,
 			color: None,
+			limits: Limits::NONE,
 			root: Node::Leaf(pane),
 			focus: pane,
 			zoomed: false,

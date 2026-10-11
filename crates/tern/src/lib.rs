@@ -66,6 +66,7 @@ pub mod inbox;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod kickoff;
 pub mod layout;
+pub mod limits;
 pub mod notebook;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod omp;
@@ -75,6 +76,8 @@ mod pb;
 pub mod plugins;
 pub mod profile;
 pub mod program;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod sandbox;
 pub mod session;
 pub mod settings;
 #[cfg(all(unix, not(target_os = "ios")))]

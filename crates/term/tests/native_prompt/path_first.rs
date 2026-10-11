@@ -109,6 +109,7 @@ fn the_prepended_directories_are_first_once_the_startup_files_have_run() {
 			SpawnOptions {
 				program:           &program,
 				args:              shell.args,
+				launcher:          &[],
 				cwd:               &home.dir,
 				cols:              240,
 				rows:              24,
