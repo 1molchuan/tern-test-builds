@@ -903,7 +903,7 @@ pub fn for_each_var(raw: &str, mut f: impl FnMut(&str)) {
 }
 
 /// Whether a byte can continue an identifier.
-const fn is_ident_byte(b: u8) -> bool {
+pub(crate) const fn is_ident_byte(b: u8) -> bool {
 	b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b >= 0x80
 }
 
@@ -913,7 +913,7 @@ fn var_at(bytes: &[u8], i: usize) -> bool {
 }
 
 /// Index just past the end of the quoted string starting at `i`.
-const fn skip_string(bytes: &[u8], i: usize) -> usize {
+pub(crate) const fn skip_string(bytes: &[u8], i: usize) -> usize {
 	let quote = bytes[i];
 	let mut j = i + 1;
 	while j < bytes.len() {
@@ -927,7 +927,7 @@ const fn skip_string(bytes: &[u8], i: usize) -> usize {
 }
 
 /// Index just past the end of the comment starting at `i`.
-const fn skip_comment(bytes: &[u8], i: usize) -> usize {
+pub(crate) const fn skip_comment(bytes: &[u8], i: usize) -> usize {
 	let mut j = i + 2;
 	while j + 1 < bytes.len() {
 		if bytes[j] == b'*' && bytes[j + 1] == b'/' {

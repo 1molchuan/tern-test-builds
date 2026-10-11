@@ -28,7 +28,7 @@ const UA: Sheet = crate::sheet!("ua.css", "ua.css");
 pub struct Sheet {
 	/// Its name in the cascade, as `css` and devtools show it.
 	pub name:    &'static str,
-	/// The CSS.
+	/// The CSS; without comments in shipping builds ([`sheet!`](crate::sheet!)).
 	pub css:     &'static str,
 	/// The Rust file that included `css` (`file!()`, relative to the
 	/// workspace root) and the CSS file's path relative to that file's
@@ -61,6 +61,11 @@ impl Sheet {
 /// A [`Sheet`] named `$name` holding the CSS file at `$path`, which is
 /// relative to the invoking file as `include_str!`'s is.
 ///
+/// Shipping builds (`cfg(stencil_shipping)`) embed it without comments
+/// ([`css::uncomment`]). Developer builds embed it verbatim: devtools finds
+/// a sheet's file by its text to save edits there, and `css reload` swaps in
+/// only the files whose text differs from the build's.
+///
 /// # Example
 ///
 /// ```ignore
@@ -71,7 +76,20 @@ macro_rules! sheet {
 	($name:literal, $path:literal) => {
 		$crate::Sheet {
 			name:    $name,
-			css:     include_str!($path),
+			css:     {
+				#[cfg(not(stencil_shipping))]
+				let css = include_str!($path);
+				#[cfg(stencil_shipping)]
+				let css = const {
+					const SRC: &str = include_str!($path);
+					const CSS: [u8; $crate::css::uncommented_len(SRC)] = $crate::css::uncomment(SRC);
+					match ::core::str::from_utf8(&CSS) {
+						Ok(css) => css,
+						Err(_) => panic!("uncommented CSS is not UTF-8"),
+					}
+				};
+				css
+			},
 			include: {
 				#[cfg(not(stencil_shipping))]
 				let include = Some((file!(), $path));

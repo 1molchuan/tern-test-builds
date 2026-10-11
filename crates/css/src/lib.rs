@@ -30,6 +30,7 @@ mod properties;
 mod selectors;
 mod serialize;
 mod timing;
+mod uncomment;
 mod urls;
 mod values;
 
@@ -54,6 +55,7 @@ pub use crate::{
 	},
 	serialize::CssColor,
 	timing::{StepPosition, TimingFunction},
+	uncomment::{uncomment, uncommented_len},
 	urls::rewrite_urls,
 	values::{
 		BgRepeat, BgSize, Calc, ColorStop, ContentItem, CssWide, FilterFn, FontFamily, GenericFamily,
