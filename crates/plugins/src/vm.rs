@@ -2,6 +2,8 @@
 //! memory-limited, interrupted at a per-call deadline, with `require` confined
 //! to its module directory and the shared `tern` API installed.
 //!
+//! Its `os.time` reads a date table as local time, not as Luau's UTC.
+//!
 //! Plugin entries go through [`Vm::call`], which sets the call's
 //! budget; a call that runs past it errors with `tern: <hook> exceeded <n>
 //! ms`, and its hook stays disabled until the VM is dropped. Timer, process
@@ -31,6 +33,8 @@ use crate::{
 	api::{self, Finished, timer::Timer},
 	manifest::Package,
 };
+
+mod os_time;
 
 /// Wakes a VM's owner when a timer, process or fetch callback may be ready
 /// (called from any thread).
@@ -430,6 +434,7 @@ impl Vm {
 
 		let lua = Lua::new();
 		lua.set_app_data(Rc::downgrade(&state));
+		os_time::install(&lua).map_err(lua_error)?;
 		lua.sandbox(true).map_err(lua_error)?;
 		let memory = match setup.profile {
 			Profile::Plugin => MEMORY_LIMIT,

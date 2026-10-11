@@ -143,8 +143,8 @@ only the space the label leaves, so a long title would hide anything
 placed there. Drafts start with a `draft` marker and the muted tone.
 
 The `age` column needs the pull request's creation time as a Unix time.
-`gh` prints ISO 8601 in UTC, and Luau's `os.time` with a table reads local
-time, so `epoch` converts the date with the days-from-civil algorithm.
+`gh` prints ISO 8601 in UTC, and `os.time` with a table reads local time,
+so `epoch` converts the date with the days-from-civil algorithm.
 
 ### Keys and saved state
 

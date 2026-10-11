@@ -31,6 +31,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Board blocks show edits to their file in an editor as you type, keep changes other programs make while you edit or drag a card, and open files in any text encoding
 - Git blocks: AI help for a remote host's repository runs omp on that host (sign in to omp there)
+- Plugins: `os.time` reads a date table as local time, as standard Lua does, so `os.time(os.date("*t"))` round-trips and "today at 9:00" no longer lands hours off; Luau's `os.time` read it as UTC
 
 ### Fixed
 

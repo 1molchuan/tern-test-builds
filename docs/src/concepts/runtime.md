@@ -22,6 +22,17 @@ before any plugin code runs:
 | `print`, which is `tern.log.info` | Changing the built-in libraries: they are read-only (`string.upper = nil` raises) |
 | The global `tern` ([API Reference](../reference/api.md)) | |
 
+`os.time` with a date table reads it as local time, as in standard Lua, so
+it undoes `os.date("*t")`: `os.time(os.date("*t", t)) == t`. Luau's own
+`os.time` reads the table as UTC; Tern's does not. The local zone is the one
+of the machine the half runs on: a host half on a remote host uses that
+host's. Fields out of range carry over (`day = 32` is the next month's
+first), a time that a daylight-saving change skips moves forward an hour,
+and one that it repeats is the first unless the table says `isdst = false`.
+For a time given in UTC (`os.date("!*t")`, a `Z` timestamp), convert the
+date yourself, as the [Review Queue](../examples/review-queue.md) example
+does.
+
 Globals a plugin defines are ordinary: they live in a writable layer over
 the read-only libraries and are shared by the entry and every module it
 loads, within that one VM.
