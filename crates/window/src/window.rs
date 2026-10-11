@@ -93,6 +93,9 @@ pub struct DocWindow<D: Doc> {
 	pub(crate) stale:       bool,
 	/// The render options and clear color of the last frame rendered.
 	look:                   Option<(stencil_ui::gfx::RenderOptions, stencil_ui::color::Rgba)>,
+	/// The device's hung command buffers ([`Gpu::hangs`]) as of the last
+	/// frame rendered: more after a frame reach [`Doc::gpu_hung`].
+	hangs:                  u64,
 	/// The app.
 	pub(crate) doc:         D,
 	/// Name for the control protocol's `target` (`main` for the first).
@@ -381,6 +384,7 @@ impl<D: Doc> DocWindow<D> {
 			}
 		});
 		let mut renderer = Renderer::new(&gpu);
+		let hangs = gpu.hangs();
 		tracing::info!(gpu = %gpu.info, "rendering");
 		let perf = perf::Perf::from_env();
 		if perf.printing() {
@@ -395,6 +399,7 @@ impl<D: Doc> DocWindow<D> {
 			surface: None,
 			stale: true,
 			look: None,
+			hangs,
 			doc,
 			name: crate::MAIN,
 			title: options.title.clone(),
@@ -1300,6 +1305,15 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				}
 				sample.web = web;
 				sample.gfx = self.renderer.frame_timings();
+			}
+		}
+		// Command buffers that hung since the last frame (the GPU was
+		// reset): the app may move off the device.
+		if drawn {
+			let hangs = self.gpu.hangs();
+			if hangs > self.hangs {
+				self.hangs = hangs;
+				self.doc.gpu_hung(&self.gpu.info, hangs);
 			}
 		}
 		sample.thread = perf::thread_cpu_ms() - cpu;

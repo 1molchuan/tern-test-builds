@@ -5,6 +5,7 @@
 use std::{path::PathBuf, time::Duration};
 
 use stencil_platform::{Agent, AppIcon, AppIdentity, Associations, WindowOptions};
+use stencil_ui::gfx::GpuChoice;
 
 use crate::{Doc, Help, Pane, scenario::World};
 
@@ -226,6 +227,14 @@ pub trait App: Doc + Sized {
 	/// A declared fixture directory has no runtime root in a shipping build.
 	fn goldens() -> std::io::Result<Option<PathBuf>> {
 		Ok(None)
+	}
+
+	/// Which device the window draws with (`#[app(gpu_choice = …)]`): the
+	/// app's renderer setting and its record of GPUs that hung. Called once,
+	/// on the thread that opens the window's device while the app boots;
+	/// `STENCIL_GPU` overrides it. Headless sessions always use the default.
+	fn gpu_choice() -> GpuChoice {
+		GpuChoice::default()
 	}
 
 	/// Rewrites the command line (without the program name) before parsing:

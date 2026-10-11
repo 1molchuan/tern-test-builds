@@ -925,14 +925,17 @@ strip = "none"
 # wgpu-hal 30.0.1 with `// stencil patch:` changes. Metal takes the newest MSL
 # version the device's compiler accepts instead of the OS's newest: OpenCore
 # Legacy Patcher Macs run older GPU drivers that reject it and failed device
-# creation; upstream (trunk) still picks it by OS version alone. DX12 exposes
-# Resource Binding Tier 1 adapters without shader model 6 (Parallels' virtual
-# GPU, Direct3D 11 class GPUs), which upstream drops so they rendered on WARP,
-# through a sampler table per pipeline layout instead of the bindless sampler
-# heap and FXC; drop that once upstream supports Tier 1 again. Its build script
-# reruns only when it changes, not on every fresh checkout's mtimes (which
-# rebuilt wgpu and everything on it). The changes are also kept as
-# vendor/wgpu-hal.patch, to reapply on an upgrade.
+# creation; upstream (trunk) still picks it by OS version alone. Metal also logs
+# command buffers that fail on the GPU (hangs, resets, work macOS ignores),
+# which upstream never checks, and counts the hangs for
+# `wgpu::hal::metal::command_buffer_hangs()`. DX12 exposes Resource Binding
+# Tier 1 adapters without shader model 6 (Parallels' virtual GPU, Direct3D 11
+# class GPUs), which upstream drops so they rendered on WARP, through a sampler
+# table per pipeline layout instead of the bindless sampler heap and FXC; drop
+# that once upstream supports Tier 1 again. Its build script reruns only when it
+# changes, not on every fresh checkout's mtimes (which rebuilt wgpu and
+# everything on it). The changes are also kept as vendor/wgpu-hal.patch, to
+# reapply on an upgrade.
 [patch.crates-io]
 merman-render = { path = "vendor/merman-render" }
 noq-proto = { path = "vendor/noq-proto" }

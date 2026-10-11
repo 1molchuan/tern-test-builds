@@ -24,6 +24,8 @@ mod adapter;
 mod command;
 mod conv;
 mod device;
+// stencil patch: reports command buffers that fail on the GPU.
+mod fault;
 mod library_from_metallib;
 mod surface;
 mod time;
@@ -57,6 +59,10 @@ use objc2_metal::{
 };
 use objc2_quartz_core::CAMetalLayer;
 use parking_lot::{Condvar, Mutex, RwLock};
+
+// stencil patch: how many command buffers hung the GPU (see `fault`).
+pub use fault::command_buffer_hangs;
+
 
 #[derive(Clone, Debug)]
 pub struct Api;
@@ -730,6 +736,7 @@ impl crate::Queue for Queue {
                             .fetch_add(1, atomic::Ordering::AcqRel);
                         wait_cb.encodeSignalEvent_value(relay.event.as_ref(), release);
                     }
+                    fault::watch(&wait_cb); // stencil patch
                     wait_cb.commit();
                 }
             }
@@ -782,6 +789,7 @@ impl crate::Queue for Queue {
             };
 
             for cmd_buffer in command_buffers {
+                fault::watch(&cmd_buffer.raw); // stencil patch
                 cmd_buffer.raw.commit();
                 // One command buffer per `end_encoding` call moves from the
                 // "created but not yet submitted" bucket into the submitted
@@ -794,6 +802,7 @@ impl crate::Queue for Queue {
             }
 
             if let Some(raw) = extra_command_buffer {
+                fault::watch(&raw); // stencil patch
                 raw.commit();
             }
             Ok(())
@@ -815,6 +824,7 @@ impl crate::Queue for Queue {
                 command_buffer.presentDrawable(&texture.drawable);
             }
 
+            fault::watch(&command_buffer); // stencil patch
             command_buffer.commit();
 
             if texture.present_with_transaction {
@@ -833,6 +843,7 @@ impl crate::Queue for Queue {
         autoreleasepool(|_| {
             let command_buffer = self.shared.raw.commandBuffer().unwrap();
             command_buffer.setLabel(Some(ns_string!("(wgpu internal) wait_for_idle")));
+            fault::watch(&command_buffer); // stencil patch
             command_buffer.commit();
             command_buffer.waitUntilCompleted();
         });

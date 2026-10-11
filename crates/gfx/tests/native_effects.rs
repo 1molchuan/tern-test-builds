@@ -39,7 +39,7 @@ fn near(actual: u8, expected: u8) {
 }
 
 #[test]
-fn smooth_shape_neck_and_unbounded_shape_count_reach_gpu() {
+fn smooth_shape_neck_and_shapes_within_the_cap_reach_gpu() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let shapes: Arc<[Shape]> = (0..10)
@@ -55,6 +55,132 @@ fn smooth_shape_neck_and_unbounded_shape_count_reach_gpu() {
 	assert!(hard.pixel(12, 28).0[3] < 10);
 	assert!(soft.pixel(12, 28).0[3] > 240, "smooth union fills neck");
 	assert!(hard.pixel(88, 28).0[3] > 240, "tenth shape is not truncated");
+}
+
+#[test]
+fn shapes_past_the_cap_neither_draw_nor_bound() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let square = |x: f32, y: f32| Shape {
+		rect:     Rect::new(x, y, 4.0, 4.0),
+		radii:    Radii::ZERO,
+		exponent: 2.0,
+	};
+	// The cap's 64 shapes fill rows 0 to 5 of an 8 px grid; the rest sit in
+	// row 7.
+	let shapes: Vec<Shape> = (0..64)
+		.map(|i| square((i % 12) as f32 * 8.0 + 2.0, (i / 12) as f32 * 8.0 + 2.0))
+		.chain((0..6).map(|i| square(i as f32 * 8.0 + 2.0, 58.0)))
+		.collect();
+	let set = ShapeSet::new(shapes, 0.0);
+	assert_eq!(set.bounds(), Rect::new(2.0, 2.0, 92.0, 44.0));
+	let mut scene = Scene::new();
+	scene.fill_shape(&set, &Paint::Solid(Rgba::WHITE));
+	let image = draw(&gpu, &mut renderer, &scene);
+	assert!(image.pixel(28, 44).0[3] > 240, "the 64th shape draws");
+	for i in 0..6 {
+		assert_eq!(image.pixel(i * 8 + 4, 60).0[3], 0, "shape {} is past the cap", 64 + i);
+	}
+}
+
+#[test]
+fn hundreds_of_stops_with_hard_edges_keep_every_band() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	// 100 solid bands of 0.8 px between x = 8 and 88: 200 stops, each band
+	// boundary a pair at one offset.
+	let band = |k: u32| [(k * 37) % 256, (k * 91) % 256, k * 2];
+	let stops: Vec<Stop> = (0..100u32)
+		.flat_map(|k| {
+			let [r, g, b] = band(k).map(|v| v as f32 / 255.0);
+			let color = Rgba::new(r, g, b, 1.0);
+			[k, k + 1].map(|at| Stop { offset: at as f32 / 100.0, color })
+		})
+		.collect();
+	assert_eq!(stops.len(), 200);
+	let alphas: Vec<(f32, f32)> = (0..100u32)
+		.flat_map(|k| {
+			let alpha = ((k * 53) % 256) as f32 / 255.0;
+			[k, k + 1].map(|at| (at as f32 / 100.0, alpha))
+		})
+		.collect();
+	let bounds = Rect::new(0.0, 0.0, 96.0, 64.0);
+	let mut scene = Scene::new();
+	scene.fill(
+		Rect::new(0.0, 0.0, 96.0, 32.0),
+		Radii::ZERO,
+		&Paint::Linear(LinearGradient {
+			start: [8.0, 0.0],
+			end: [88.0, 0.0],
+			stops,
+			repeating: false,
+			tile: None,
+		}),
+	);
+	let mut layer = Layer::new(bounds);
+	layer.mask = Some(Mask::Linear {
+		start:     [8.0, 0.0],
+		end:       [88.0, 0.0],
+		stops:     alphas,
+		repeating: false,
+	});
+	scene.push_layer(layer);
+	scene.fill(Rect::new(0.0, 32.0, 96.0, 32.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+	scene.pop_layer();
+	let image = draw(&gpu, &mut renderer, &scene);
+	for x in 0..96u32 {
+		// Pixel centers fall at least 1/8 band from any band edge.
+		let k = (((x as f32 + 0.5 - 8.0) * 1.25).floor() as i32).clamp(0, 99) as u32;
+		let p = image.pixel(x, 16).0;
+		for (actual, expected) in p.into_iter().zip(band(k)) {
+			assert!(actual.abs_diff(expected as u8) <= 2, "x {x}: {p:?} is not band {k}");
+		}
+		let alpha = image.pixel(x, 48).0[3];
+		let expected = ((k * 53) % 256) as u8;
+		assert!(alpha.abs_diff(expected) <= 2, "x {x}: mask alpha {alpha} is not band {k}");
+	}
+}
+
+#[test]
+fn dense_mesh_interpolates_every_small_triangle() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let (cols, rows) = (64u32, 48u32);
+	let color = |x: f32, y: f32| Rgba::new(x / 64.0, y / 48.0, 0.5, 1.0);
+	let vertices: Arc<[MeshVertex]> = (0..=rows)
+		.flat_map(|y| {
+			(0..=cols).map(move |x| MeshVertex {
+				position: [x as f32, y as f32],
+				color:    color(x as f32, y as f32),
+			})
+		})
+		.collect();
+	let at = |x: u32, y: u32| y * (cols + 1) + x;
+	let triangles: Arc<[[u32; 3]]> = (0..rows)
+		.flat_map(|y| (0..cols).map(move |x| (x, y)))
+		.flat_map(|(x, y)| {
+			[[at(x, y), at(x + 1, y), at(x + 1, y + 1)], [at(x, y), at(x + 1, y + 1), at(x, y + 1)]]
+		})
+		.collect();
+	assert_eq!(triangles.len(), 6144);
+	let mut scene = Scene::new();
+	scene.fill(
+		Rect::new(0.0, 0.0, 64.0, 48.0),
+		Radii::ZERO,
+		&Paint::Mesh(Mesh { vertices, triangles, tile: None }),
+	);
+	let image = draw(&gpu, &mut renderer, &scene);
+	for (x, y) in [(1, 1), (10, 20), (40, 7), (33, 33), (62, 46)] {
+		let expected = color(x as f32 + 0.5, y as f32 + 0.5);
+		let p = image.pixel(x, y).0;
+		for (channel, value) in [expected.r(), expected.g(), expected.b(), 1.0]
+			.into_iter()
+			.enumerate()
+		{
+			near(p[channel], (value * 255.0).round() as u8);
+		}
+	}
+	assert_eq!(image.pixel(70, 20).0[3], 0);
 }
 
 #[test]
@@ -669,6 +795,35 @@ fn monochrome_inks_dark_parts_knocks_out_light_ones_and_keeps_edge_weight() {
 	assert_eq!(image.pixel(28, 32).0[3], 255, "the white shape's left edge");
 	assert_eq!(image.pixel(36, 32).0[3], 0, "its middle drops out");
 	assert_eq!(image.pixel(36, 8).0[3], 255, "its top edge");
+}
+
+#[test]
+fn monochrome_stroke_keeps_full_ink_within_its_square_window_of_the_edge() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let ink = Rgba::new(0.0, 1.0, 0.0, 1.0);
+	let mut scene = Scene::new();
+	let mut layer = Layer::new(Rect::new(0.0, 0.0, 256.0, 256.0));
+	layer
+		.filters
+		.push(Filter::Monochrome { ink, knockout: 1.0, stroke: 40.0 });
+	scene.push_layer(layer);
+	// A white L from the extent's left edge, its top-right quadrant cut out
+	// (a concave corner at 128, 128).
+	let white = Paint::Solid(Rgba::WHITE);
+	scene.fill(Rect::new(0.0, 20.0, 128.0, 216.0), Radii::ZERO, &white);
+	scene.fill(Rect::new(128.0, 128.0, 108.0, 108.0), Radii::ZERO, &white);
+	scene.pop_layer();
+	let image =
+		renderer.render_to_image(&gpu, &scene, &mut Blocks, 256, 256, 1.0, Rgba::TRANSPARENT);
+	let alpha = |x, y| image.pixel(x, y).0[3];
+	assert_eq!(alpha(60, 59), 255, "39 px below the top edge");
+	assert_eq!(alpha(60, 60), 0, "40 px below it drops out");
+	assert_eq!(alpha(39, 180), 255, "past the extent's left border counts as transparent");
+	assert_eq!(alpha(40, 180), 0, "40 px from that border drops out");
+	assert_eq!(alpha(98, 158), 255, "diagonal to the corner: square window, not round");
+	assert_eq!(alpha(87, 169), 0, "farther along the diagonal drops out");
+	assert_eq!(image.pixel(98, 158).0[1], 255, "full ink");
 }
 
 #[test]

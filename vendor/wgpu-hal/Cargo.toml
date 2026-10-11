@@ -416,6 +416,8 @@ default-features = false
 version = "0.3.2"
 features = [
     "std",
+    # stencil patch: `NSError::userInfo`, for src/metal/fault.rs.
+    "NSDictionary",
     "NSError",
     "NSProcessInfo",
     "NSRange",

@@ -893,6 +893,24 @@ impl Msaa {
 	}
 }
 
+/// What draws Tern's windows ([`Settings::renderer`]); read once per start
+/// (`crate::gpu::choice`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Renderer {
+	/// The system's GPU, moving off one that stopped responding while Tern
+	/// drew (to the integrated GPU, else the CPU off macOS).
+	#[default]
+	Auto,
+	/// The high-performance GPU, even one that stopped responding before.
+	Gpu,
+	/// The low-power (integrated) GPU, also one that drives no display.
+	Integrated,
+	/// The CPU: slower, but independent of the GPU and its driver. Windows
+	/// and Linux only; macOS draws as on `Auto`.
+	Cpu,
+}
+
 /// Where a new tab starts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TabDir {
@@ -1337,6 +1355,8 @@ pub struct Settings {
 	/// Frames the GPU may queue ahead of the display (1–
 	/// [`MAX_FRAMES_QUEUED`]).
 	pub frames_queued:           u8,
+	/// What draws the windows, from the next start (`crate::gpu::choice`).
+	pub renderer:                Renderer,
 	/// File blocks: how Markdown opens, wrapping, line numbers, tabs,
 	/// auto-save.
 	pub files:                   FileSettings,
@@ -1606,6 +1626,7 @@ impl Default for Settings {
 			msaa: Msaa::default(),
 			sync_to_display: true,
 			frames_queued: MAX_FRAMES_QUEUED,
+			renderer: Renderer::default(),
 			files: FileSettings::default(),
 			file_tree: FileTreeSettings::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -1721,6 +1742,27 @@ impl Settings {
 	pub fn load() -> Self {
 		flush();
 		config_dir().map_or_else(Self::default, |dir| Self::load_from(&dir))
+	}
+
+	/// The saved [`Settings::renderer`] alone, or the default: read while the
+	/// app boots, before its device opens, without building every setting.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn saved_renderer() -> Renderer {
+		/// The one field read of `settings.json`.
+		#[derive(Default, Deserialize)]
+		#[serde(default)]
+		struct Saved {
+			/// [`Settings::renderer`].
+			renderer: Renderer,
+		}
+		let Some(path) = config_dir().map(|dir| dir.join(FILE)) else {
+			return Renderer::default();
+		};
+		std::fs::read(&path)
+			.ok()
+			.and_then(|text| serde_json::from_slice::<Saved>(&text).ok())
+			.unwrap_or_default()
+			.renderer
 	}
 
 	/// The settings the page's local storage keeps, or the defaults.

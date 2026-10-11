@@ -1,0 +1,79 @@
+//! Caps on the per-fragment loops of the 2D shaders.
+//!
+//! Every shader loop whose trip count comes from scene data stops at one of
+//! these, and the planner keeps what it encodes within them, so no draw can
+//! keep a GPU busy for seconds: a hung command buffer on the AMD GPUs of
+//! Intel Macs takes the window server down with it until the driver resets
+//! the GPU.
+//!
+//! The shaders declare each cap as a pipeline-overridable constant
+//! (`shaders/limits.wgsl`, without a default) and [`CONSTANTS`] supplies the
+//! values to every pipeline built from them, so the two cannot disagree: a
+//! cap missing on either side fails pipeline creation.
+
+/// Records of a clip chain one fragment walks (`clip_cov_at_scale`). Each
+/// record is already intersected with the rectangles above it, so a deeper
+/// chain only loses the rounded corners and curves of its outermost clips.
+pub const MAX_CLIP_DEPTH: u32 = 64;
+
+/// Radius in device px of the outline's and monochrome stroke's separable
+/// window passes (`DILATE`, `MONOCHROME`): each pass takes `2 * MAX_DILATE + 1`
+/// taps per pixel. Larger radii are drawn at this one.
+pub const MAX_DILATE: u32 = 256;
+
+/// Gaussian blur radius in taps per side: the most weights `FParams` holds
+/// after its first row (`v[1..15]`, 56 floats). Wider blurs downsample first.
+pub const MAX_TAPS: u32 = 55;
+
+/// Edges in one path bin (`path_cov`), which every fragment of the bin
+/// tests 17 times in one pass (its center and a 4x4 supersample). The tiler
+/// splits a fuller 32 device px bin into up to 8x8 sub-bins; a sub-bin of
+/// 4 device px still over the cap is drawn solid at the winding of its
+/// reference point near its center. 64 edges fit any curve flattened to
+/// 1/8 px and the outlines of a few small glyphs per bin.
+pub const MAX_BIN_EDGES: u32 = 64;
+
+/// Polyline segments in one stroke tile (`shade_stroke`). The planner halves
+/// fuller tiles while they stay at least 4 device px wide; a tile that
+/// small still over the cap keeps the segments nearest its center, which
+/// are the ones its pixels show unless more than this many overlap within a
+/// few pixels.
+pub const MAX_TILE_SEGMENTS: u32 = 64;
+
+/// Shapes one `ShapeSet` unions (`shape_sample`): a smooth union needs every
+/// shape at every fragment, so a set draws, bounds and clips with its first
+/// this many valid shapes and ignores the rest. Far above any CSS
+/// `stencil-shape` union.
+pub const MAX_SHAPES: u32 = 64;
+
+/// Triangles one mesh paint bin lists (`mesh_paint`). The planner bins a
+/// mesh's triangles into a quadtree over its local plane and splits fuller
+/// cells down to half a device px; a cell that small still over the cap
+/// keeps the triangles reaching deepest into it, so only pixels where more
+/// than this many triangles meet within half a pixel lose any.
+pub const MAX_MESH_TRIANGLES: u32 = 64;
+
+/// Anchors one color field bin lists (`color_field`), binned like mesh
+/// triangles by each anchor's support disc. A half device px cell still
+/// over the cap keeps the anchors weighing most in it (nearest relative to
+/// their radius), so only pixels inside more than this many discs lose any.
+pub const MAX_FIELD_ANCHORS: u32 = 32;
+
+/// Quadtree levels below a paint bin's top grid cell (`bin_list`). Splitting
+/// stops here even above half a device px; the cell's list is then capped
+/// like a minimum-size one.
+pub const MAX_PAINT_BIN_DEPTH: u32 = 12;
+
+/// Every cap above by its WGSL name, for
+/// [`wgpu::PipelineCompilationOptions::constants`].
+pub const CONSTANTS: &[(&str, f64)] = &[
+	("MAX_CLIP_DEPTH", MAX_CLIP_DEPTH as f64),
+	("MAX_DILATE", MAX_DILATE as f64),
+	("MAX_TAPS", MAX_TAPS as f64),
+	("MAX_BIN_EDGES", MAX_BIN_EDGES as f64),
+	("MAX_TILE_SEGMENTS", MAX_TILE_SEGMENTS as f64),
+	("MAX_SHAPES", MAX_SHAPES as f64),
+	("MAX_MESH_TRIANGLES", MAX_MESH_TRIANGLES as f64),
+	("MAX_FIELD_ANCHORS", MAX_FIELD_ANCHORS as f64),
+	("MAX_PAINT_BIN_DEPTH", MAX_PAINT_BIN_DEPTH as f64),
+];

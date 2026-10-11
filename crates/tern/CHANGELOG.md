@@ -14,6 +14,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- **Renderer setting**: choose what draws Tern's windows in Settings › Advanced › Rendering: Automatic, GPU, Integrated GPU, or CPU on Windows and Linux
+- When the graphics card stops responding while Tern draws, Tern says so and offers to restart without it: on Automatic it moves to the integrated graphics (or, on Windows and Linux, to the CPU), and Settings › Advanced › Rendering lists the cards it now avoids, with Forget to try them again
 - 3D models: VRML and X3D worlds play their animations and react to clicks, drags and your approach, and their links open the file or viewpoint they point to
 - 3D models: walk, fly or examine a VRML world the way it asks, bumping into walls and following the ground; switch modes in the toolbar or with N when the world lets you
 - 3D models: the ⓘ card shows a VRML world's title and its viewpoints (click one, or press Page Up or Page Down, to go there), and says what Tern doesn't play, such as scripts, sound and video
@@ -38,6 +40,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Syntax highlighting no longer colors code inside string interpolations as part of the string, such as `{name}` in a Python f-string, `$(…)` in Julia and `#{…}` in Elixir
 - Pages omp works in out of your sight (hidden with ⌃⌥⌘P, or your own browser block in another tab) no longer shrink to nothing or freeze, so omp no longer reads empty pages or misses clicks there
 - Browser blocks: entering the address the page already shows reloads it instead of leaving it loading forever, and omp opening a blank page no longer hangs
+- Complex shapes, long dashed lines, many-color gradients and thick outlines no longer keep the graphics card busy for seconds, which could freeze the whole screen on Intel Macs with AMD graphics
 
 ## 0.7.2
 

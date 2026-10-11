@@ -4,6 +4,14 @@ Takes the newest MSL version the Metal device's compiler accepts instead of
 the OS's newest: OpenCore Legacy Patcher Macs run older GPU drivers whose
 compiler rejects it ("invalid value 'metal3.2'"), which failed device creation.
 
+Reports Metal command buffers that fail on the GPU, which upstream never checks,
+so GPU hangs, resets and macOS ignoring the process's work after too many GPU
+errors left no trace: every command buffer the queue commits gets one global
+completion block that logs failures at error level (domain, code, description
+and the underlying IOGPU error) on the 1st, 2nd, 4th, ... failure per error
+code, and counts those that hung the GPU (timeouts, and work macOS ignores for
+them) for `wgpu_hal::metal::command_buffer_hangs()`.
+
 Exposes Direct3D 12 adapters with Resource Binding Tier 1 and without shader
 model 6.0 (Direct3D 11 class GPUs, Parallels' virtual GPU), which upstream drops
 so such machines rendered on WARP: a pipeline layout there gets one sampler
@@ -18,6 +26,17 @@ fresh checkout and rebuilt wgpu and everything on it.
 
 Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < vendor/wgpu-hal.patch`.
 
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -416,6 +416,8 @@
+ version = "0.3.2"
+ features = [
+     "std",
++    # stencil patch: `NSError::userInfo`, for src/metal/fault.rs.
++    "NSDictionary",
+     "NSError",
+     "NSProcessInfo",
+     "NSRange",
 --- a/build.rs
 +++ b/build.rs
 @@ -1,4 +1,12 @@
@@ -231,19 +250,19 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          for cmd_buf in command_buffers {
              self.free_lists.push(cmd_buf.raw);
          }
-@@ -1130,6 +1187,12 @@
+@@ -1129,6 +1186,12 @@
+     ) {
          let info = layout.bind_group_infos[index as usize].as_ref().unwrap();
          let mut root_index = info.base_root_index as usize;
- 
++
 +        // stencil patch: the group's samplers go into the sampler table.
 +        if self.pass.sampler_groups[index as usize] != group.samplers {
 +            self.pass.sampler_groups[index as usize] = group.samplers.clone();
 +            self.pass.dirty_sampler_table = true;
 +        }
-+
+ 
          // Bind CBV/SRC/UAV descriptor tables
          if info.tables.contains(super::TableTypes::SRV_CBV_UAV) {
-             self.pass.root_elements[root_index] =
 --- a/src/dx12/device.rs
 +++ b/src/dx12/device.rs
 @@ -381,6 +381,14 @@
@@ -459,10 +478,11 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
      }
 --- a/src/dx12/mod.rs
 +++ b/src/dx12/mod.rs
-@@ -52,6 +52,17 @@
+@@ -51,6 +51,17 @@
+ Without this transform we would need separate set of sampler descriptors for each unique combination of samplers
  in a bind group. This results in a lot of duplication and makes it easy to hit the 2048 limit. With the transform
  the limit is merely 2048 unique samplers in existence, which is much more reasonable.
- 
++
 +stencil patch: Resource Binding Tier 1 hardware (D3D12 on Direct3D 11 class GPUs and
 +virtual adapters such as Parallels') sees at most 16 samplers per stage, so the
 +heap above can't be bound there. On those adapters a pipeline layout has one sampler
@@ -473,10 +493,9 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +Parallels' driver reads sampler tables from the start of the bound heap whatever their
 +handle says. naga still writes the heap form, which `sampler::bind_sampler_registers`
 +turns into plain `register(sN)` declarations.
-+
+ 
  ## Resource binding
  
- See [`crate::Device::create_pipeline_layout`] documentation for the structure
 @@ -680,6 +691,10 @@
      shader_model: naga::back::hlsl::ShaderModel,
      max_sampler_descriptor_heap_size: u32,
@@ -557,14 +576,14 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
      dynamic_buffers: Vec<DynamicBuffer>,
  }
  
-@@ -1290,6 +1326,18 @@
+@@ -1290,8 +1326,20 @@
      special_constants: Option<PipelineLayoutSpecialConstants>,
      immediates_info: Option<ImmediatesInfo>,
      sampler_heap_root_index: Option<RootIndex>,
 +    /// stencil patch: the sampler table, without bindless samplers.
 +    sampler_table: Option<SamplerTableLayout>,
-+}
-+
+ }
+ 
 +/// stencil patch: where a pipeline layout without bindless samplers has its
 +/// sampler table and which bind groups fill it.
 +#[derive(Debug, Clone, Copy)]
@@ -573,9 +592,11 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +    /// A bit per bind group with samplers; the table holds their samplers in
 +    /// group order.
 +    groups: u8,
- }
- 
++}
++
  unsafe impl Send for PipelineLayoutShared {}
+ unsafe impl Sync for PipelineLayoutShared {}
+ 
 --- a/src/dx12/sampler.rs
 +++ b/src/dx12/sampler.rs
 @@ -1,8 +1,12 @@
@@ -704,8 +725,8 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +            }
              state.freelist.push(cache_entry.index);
              hash_map_entry.remove();
-         }
-     }
++        }
++    }
 +
 +    /// stencil patch: the heap of the sampler table holding `samplers` (the
 +    /// samplers of a draw's bind groups, in register order), made on first use
@@ -747,15 +768,15 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +            unsafe {
 +                device.CopyDescriptorsSimple(1, dst, src, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)
 +            };
-+        }
+         }
 +        let table = SamplerTableHeap {
 +            gpu: unsafe { heap.GetGPUDescriptorHandleForHeapStart() },
 +            heap,
 +        };
 +        tables.insert(samplers.into(), table.clone());
 +        Ok(table)
-+    }
-+}
+     }
+ }
 +
 +/// stencil patch: turns the HLSL naga writes for bindless samplers into
 +/// samplers in registers of their own, for pipeline layouts that bind a
@@ -845,7 +866,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +        )),
 +        None => Ok(out),
 +    }
- }
++}
 --- a/src/metal/adapter.rs
 +++ b/src/metal/adapter.rs
 @@ -1,11 +1,11 @@
@@ -864,10 +885,12 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
  };
  use wgt::{AstcBlock, AstcChannel};
  
-@@ -28,6 +28,59 @@
+@@ -26,6 +26,59 @@
+ /// at runtime but doesn't declare the methods in its class.
+ fn device_class_responds_to(device: &ProtocolObject<dyn MTLDevice>, sel: Sel) -> bool {
      AnyObject::class(device.as_ref()).responds_to(sel)
- }
- 
++}
++
 +/// stencil patch: the newest MSL version up to `ceiling` that `device`'s
 +/// compiler accepts, found by compiling an empty kernel with each in turn.
 +/// `ceiling` when none compiles, so pipelines still report the compiler's own
@@ -919,11 +942,9 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +        );
 +    }
 +    version
-+}
-+
+ }
+ 
  /// Maximum number of command buffers for `MTLCommandQueue`s that we create.
- ///
- /// If a [new command buffer] is requested when Metal has run out of command
 @@ -729,6 +782,7 @@
          } else {
              MTLLanguageVersion::Version1_0
@@ -932,3 +953,201 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
  
          Self {
              msl_version,
+--- a/src/metal/fault.rs
++++ b/src/metal/fault.rs
+@@ -0,0 +1,133 @@
++//! stencil patch: reports command buffers that fail on the GPU.
++//!
++//! Upstream never reads a committed command buffer's `status` or `error`, so a
++//! GPU hang, a driver reset or macOS refusing the process's work (after it
++//! caused too many GPU errors) left no trace. Every command buffer the queue
++//! commits gets [`HANDLER`] as a completion handler, which logs a failure at
++//! error level and counts the hangs among them for [`command_buffer_hangs`].
++
++use core::{
++    fmt,
++    ptr::NonNull,
++    sync::atomic::{AtomicU64, Ordering},
++};
++
++use objc2::{rc::autoreleasepool, runtime::ProtocolObject};
++use objc2_foundation::{NSError, NSUnderlyingErrorKey};
++use objc2_metal::{
++    MTLCommandBuffer, MTLCommandBufferErrorDomain, MTLCommandBufferHandler,
++    MTLCommandBufferStatus,
++};
++
++/// Command buffers of this process that completed with an error, on any queue.
++static FAILURES: AtomicU64 = AtomicU64::new(0);
++
++/// Those of [`FAILURES`] that hung the GPU or that macOS ignored for it
++/// ([`command_buffer_hangs`]).
++static HANGS: AtomicU64 = AtomicU64::new(0);
++
++/// `MTLCommandBufferErrorTimeout`: the command buffer ran past the GPU
++/// watchdog ("Caused GPU Hang Error").
++const TIMEOUT: isize = 2;
++
++/// `MTLCommandBufferErrorAccessRevoked`: macOS ignores the process's GPU
++/// work after it caused too many errors ("Ignored (for causing prior/excessive
++/// GPU errors)").
++const ACCESS_REVOKED: isize = 4;
++
++/// Failed command buffers per error code, for the log's rate limit: slot
++/// `code`, with the last slot shared by every larger or negative code
++/// (`MTLCommandBufferError` codes end at 12).
++static BY_CODE: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
++
++/// How many command buffers of this process hung the GPU (ran past its
++/// watchdog, `MTLCommandBufferErrorTimeout`) or were ignored once macOS
++/// stopped running the process's GPU work for that
++/// (`MTLCommandBufferErrorAccessRevoked`). Not other failures: a command
++/// buffer discarded while another process's hang was recovered, running out
++/// of memory, or the device going away. A relaxed atomic load, cheap enough
++/// to poll every frame.
++pub fn command_buffer_hangs() -> u64 {
++    HANGS.load(Ordering::Relaxed)
++}
++
++block2::global_block! {
++    /// The completion handler of every command buffer a queue commits. A global
++    /// block: adding it copies nothing, so watching a command buffer allocates
++    /// no block.
++    static HANDLER = |command_buffer: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
++        // SAFETY: Metal passes the completed command buffer, alive for the call.
++        let command_buffer = unsafe { command_buffer.as_ref() };
++        if command_buffer.status() == MTLCommandBufferStatus::Error {
++            autoreleasepool(|_| report(command_buffer));
++        }
++    };
++}
++
++/// Adds [`HANDLER`] to `command_buffer`, which must not be committed yet.
++pub(super) fn watch(command_buffer: &ProtocolObject<dyn MTLCommandBuffer>) {
++    let handler: MTLCommandBufferHandler =
++        core::ptr::from_ref::<block2::Block<_>>(&HANDLER).cast_mut();
++    // SAFETY: a global block lives for the whole process, and Metal only copies
++    // (a no-op for a global block) and calls it.
++    unsafe { command_buffer.addCompletedHandler(handler) };
++}
++
++/// Counts the failure of `command_buffer` and logs it on the 1st, 2nd, 4th,
++/// 8th, ... failure with its error code, so a process whose every submission
++/// fails logs a line per doubling instead of one per frame.
++fn report(command_buffer: &ProtocolObject<dyn MTLCommandBuffer>) {
++    let failures = FAILURES.fetch_add(1, Ordering::Relaxed) + 1;
++    let error = command_buffer.error();
++    let code = error.as_ref().map_or(0, |error| error.code());
++    // SAFETY: `MTLCommandBufferErrorDomain` is an immutable string Metal
++    // exports.
++    let metal = error
++        .as_ref()
++        .is_some_and(|error| &*error.domain() == unsafe { MTLCommandBufferErrorDomain });
++    if metal && matches!(code, TIMEOUT | ACCESS_REVOKED) {
++        HANGS.fetch_add(1, Ordering::Relaxed);
++    }
++    let last = BY_CODE.len() - 1;
++    let slot = usize::try_from(code).map_or(last, |code| code.min(last));
++    let count = BY_CODE[slot].fetch_add(1, Ordering::Relaxed) + 1;
++    if !count.is_power_of_two() {
++        return;
++    }
++    let label = command_buffer.label();
++    let label: &dyn fmt::Display = match &label {
++        Some(label) => &**label,
++        None => &"",
++    };
++    log::error!(
++        "Metal command buffer \"{label}\" failed: {}; failure {count} with code {code}, {failures} \
++         in all",
++        Described(error.as_deref()),
++    );
++}
++
++/// Writes a command buffer's error as `domain code: localized description`,
++/// followed by the domain and code of the error under it (IOGPU's, whose own
++/// description only repeats them) when it has one.
++struct Described<'a>(Option<&'a NSError>);
++
++impl fmt::Display for Described<'_> {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        let Some(error) = self.0 else {
++            return f.write_str("no error");
++        };
++        write!(f, "{} {}: {}", error.domain(), error.code(), error.localizedDescription())?;
++        // SAFETY: `NSUnderlyingErrorKey` is an immutable string Foundation
++        // exports.
++        let underlying = error
++            .userInfo()
++            .objectForKey(unsafe { NSUnderlyingErrorKey })
++            .and_then(|underlying| underlying.downcast::<NSError>().ok());
++        match underlying {
++            Some(underlying) => {
++                write!(f, " (underlying {} {})", underlying.domain(), underlying.code())
++            }
++            None => Ok(()),
++        }
++    }
++}
+--- a/src/metal/mod.rs
++++ b/src/metal/mod.rs
+@@ -24,6 +24,8 @@
+ mod command;
+ mod conv;
+ mod device;
++// stencil patch: reports command buffers that fail on the GPU.
++mod fault;
+ mod library_from_metallib;
+ mod surface;
+ mod time;
+@@ -58,6 +60,10 @@
+ use objc2_quartz_core::CAMetalLayer;
+ use parking_lot::{Condvar, Mutex, RwLock};
+ 
++// stencil patch: how many command buffers hung the GPU (see `fault`).
++pub use fault::command_buffer_hangs;
++
++
+ #[derive(Clone, Debug)]
+ pub struct Api;
+ 
+@@ -730,6 +736,7 @@
+                             .fetch_add(1, atomic::Ordering::AcqRel);
+                         wait_cb.encodeSignalEvent_value(relay.event.as_ref(), release);
+                     }
++                    fault::watch(&wait_cb); // stencil patch
+                     wait_cb.commit();
+                 }
+             }
+@@ -782,6 +789,7 @@
+             };
+ 
+             for cmd_buffer in command_buffers {
++                fault::watch(&cmd_buffer.raw); // stencil patch
+                 cmd_buffer.raw.commit();
+                 // One command buffer per `end_encoding` call moves from the
+                 // "created but not yet submitted" bucket into the submitted
+@@ -794,6 +802,7 @@
+             }
+ 
+             if let Some(raw) = extra_command_buffer {
++                fault::watch(&raw); // stencil patch
+                 raw.commit();
+             }
+             Ok(())
+@@ -815,6 +824,7 @@
+                 command_buffer.presentDrawable(&texture.drawable);
+             }
+ 
++            fault::watch(&command_buffer); // stencil patch
+             command_buffer.commit();
+ 
+             if texture.present_with_transaction {
+@@ -833,6 +843,7 @@
+         autoreleasepool(|_| {
+             let command_buffer = self.shared.raw.commandBuffer().unwrap();
+             command_buffer.setLabel(Some(ns_string!("(wgpu internal) wait_for_idle")));
++            fault::watch(&command_buffer); // stencil patch
+             command_buffer.commit();
+             command_buffer.waitUntilCompleted();
+         });

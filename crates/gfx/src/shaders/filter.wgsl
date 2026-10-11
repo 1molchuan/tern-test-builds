@@ -338,12 +338,13 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 		// BLUR: v0 = (dir.xy, used extent.xy), n = radius, weights from v1,
 		// flags bit 0 = clamp to edge (else transparent outside).
 		case 2u: {
-			if fp.n <= 1 {
+			let n = min(fp.n, i32(MAX_TAPS));
+			if n <= 1 {
 				let dir = vec2i(fp.v[0].xy);
 				let ext = vec2i(fp.v[0].zw);
 				let clamp_edges = (fp.flags & 1u) != 0u;
 				var sum = vec4f(0.0);
-				for (var i = -fp.n; i <= fp.n; i++) {
+				for (var i = -n; i <= n; i++) {
 					var s = q + dir * i;
 					if clamp_edges {
 						s = clamp(s, vec2i(0), ext - vec2i(1));
@@ -361,12 +362,12 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 			var sum = vec4f(0.0);
 			// Merge adjacent Gaussian taps with the linear sampler. Clamp to
 			// the used extent, not the potentially larger pooled allocation.
-			for (var i = -fp.n; i <= fp.n; i += 2) {
+			for (var i = -n; i <= n; i += 2) {
 				let a = q + dir * i;
 				let b = q + dir * (i + 1);
 				var wa = weight(i);
 				var wb = 0.0;
-				if i < fp.n { wb = weight(i + 1); }
+				if i < n { wb = weight(i + 1); }
 				if !clamp_edges {
 					wa = select(wa, 0.0, any(a < vec2i(0)) || any(a >= ext));
 					wb = select(wb, 0.0, any(b < vec2i(0)) || any(b >= ext));
@@ -503,12 +504,27 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 		// the extent are transparent. Without flags bit 2 every channel
 		// holds the window's max alpha; with it (the second pass) that alpha
 		// is filled with v1 (premultiplied color) and aux, the filter's
-		// source, is drawn over it.
+		// source, is drawn over it. Flags bit 3 takes the window's least
+		// alpha instead (MONOCHROME's first pass), taps past the extent
+		// counting as 0.
 		case 16u: {
 			let dir = vec2i(fp.v[0].xy);
 			let ext = vec2i(fp.v[0].zw);
+			let n = i32(min(u32(max(fp.n, 0)), MAX_DILATE));
+			if (fp.flags & 8u) != 0u {
+				var least = 1.0;
+				for (var i = -n; i <= n; i++) {
+					let s = q + dir * i;
+					var a = 0.0;
+					if all(s >= vec2i(0)) && all(s < ext) {
+						a = textureLoad(src, s, 0).a;
+					}
+					least = min(least, a);
+				}
+				return vec4f(least);
+			}
 			var m = 0.0;
-			for (var i = -fp.n; i <= fp.n; i++) {
+			for (var i = -n; i <= n; i++) {
 				let s = q + dir * i;
 				if any(s < vec2i(0)) || any(s >= ext) {
 					continue;
@@ -526,23 +542,24 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 		// knockout times the (unpremultiplied) luminance, so antialiased edges
 		// keep their weight, dark parts take the full ink and light ones lose
 		// that share of it; within n px of the silhouette's edge (alpha above
-		// its neighborhood's least) the ink stays full.
+		// its neighborhood's least) the ink stays full. With a stroke, aux
+		// holds each pixel's least alpha along its row (DILATE with flags
+		// bit 3) and this pass takes the least of its column of those.
 		case 17u: {
 			let s = textureLoad(src, q, 0);
 			let light = select(0.0, dot(s.rgb, vec3f(0.2126, 0.7152, 0.0722)) / s.a, s.a > 0.0);
 			var cover = s.a * (1.0 - fp.v[1].x * clamp(light, 0.0, 1.0));
-			if fp.n > 0 {
+			let n = i32(min(u32(max(fp.n, 0)), MAX_DILATE));
+			if n > 0 {
 				let ext = vec2i(fp.v[2].xy);
 				var least = s.a;
-				for (var dy = -fp.n; dy <= fp.n; dy++) {
-					for (var dx = -fp.n; dx <= fp.n; dx++) {
-						let p = q + vec2i(dx, dy);
-						var a = 0.0;
-						if all(p >= vec2i(0)) && all(p < ext) {
-							a = textureLoad(src, p, 0).a;
-						}
-						least = min(least, a);
+				for (var dy = -n; dy <= n; dy++) {
+					let p = q + vec2i(0, dy);
+					var a = 0.0;
+					if all(p >= vec2i(0)) && all(p < ext) {
+						a = textureLoad(aux, p, 0).a;
 					}
+					least = min(least, a);
 				}
 				cover = max(cover, s.a - least);
 			}

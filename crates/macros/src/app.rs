@@ -35,6 +35,8 @@ struct Args {
 	companions:    Option<Path>,
 	/// `state = Example::state` (a `fn(&mut App) -> serde_json::Value`).
 	state:         Option<Path>,
+	/// `gpu_choice = crate::gpu::choice` (a `fn() -> GpuChoice`).
+	gpu_choice:    Option<Path>,
 	/// `id = "so.stencil.example"`.
 	id:            Option<LitStr>,
 	/// `display_name = "Example"`.
@@ -146,6 +148,7 @@ impl Args {
 				"argv" => args.argv = Some(path(value)?),
 				"companions" => args.companions = Some(path(value)?),
 				"state" => args.state = Some(path(value)?),
+				"gpu_choice" => args.gpu_choice = Some(path(value)?),
 				"id" => args.id = Some(string(value)?),
 				"display_name" => args.display_name = Some(string(value)?),
 				"associations" => args.associations = Some(path(value)?),
@@ -167,7 +170,7 @@ impl Args {
 						nv.path.span(),
 						"unknown key; expected name, id, display_name, icon, world, window, help, \
 						 value_flags, default_shots, appearances, timeout, goldens, argv, companions, \
-						 state, associations, usage, agents or single_instance",
+						 state, gpu_choice, associations, usage, agents or single_instance",
 					));
 				},
 			}
@@ -305,6 +308,13 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			}
 		}
 	});
+	let gpu_choice = args.gpu_choice.map(|f| {
+		quote! {
+			fn gpu_choice() -> #rt::GpuChoice {
+				#f()
+			}
+		}
+	});
 	let vis = &item.vis;
 	let main = format_ident!("main");
 	Ok(quote! {
@@ -342,6 +352,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			#argv
 			#companions
 			#state
+			#gpu_choice
 		}
 
 		/// The app binary's entry point: the runtime's command line

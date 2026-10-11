@@ -121,27 +121,19 @@ fn cross2(a: vec2f, b: vec2f) -> f32 {
 	return a.x * b.y - a.y * b.x;
 }
 
-// Change in winding along a finite reference-to-fragment ray. Half-open
-// endpoint tests count a shared contour vertex exactly once.
-fn path_winding(record: vec4f, initial: f32, p: vec2f) -> i32 {
-	let reference = record.zw;
-	let ray = p - reference;
-	var winding = i32(initial);
-	for (var i = 0u; i < u32(record.y); i++) {
-		let index = u32(data[u32(record.x) + i / 4u][i % 4u]);
-		let e = data[index];
-		let a = e.xy - reference;
-		let b = e.zw - reference;
-		let na = cross2(ray, a);
-		let nb = cross2(ray, b);
-		if (na <= 0.0 && nb > 0.0) || (nb <= 0.0 && na > 0.0) {
-			let t = cross2(a, b - a) / (nb - na);
-			if t > 0.0 && t <= 1.0 {
-				winding += select(1, -1, nb > na);
-			}
+// Change in winding where the edge a-b crosses the finite ray from the
+// reference (the origin of a, b and ray) to the fragment. Half-open endpoint
+// tests count a shared contour vertex exactly once.
+fn edge_crossing(a: vec2f, b: vec2f, ray: vec2f) -> i32 {
+	let na = cross2(ray, a);
+	let nb = cross2(ray, b);
+	if (na <= 0.0 && nb > 0.0) || (nb <= 0.0 && na > 0.0) {
+		let t = cross2(a, b - a) / (nb - na);
+		if t > 0.0 && t <= 1.0 {
+			return select(1, -1, nb > na);
 		}
 	}
-	return winding;
+	return 0;
 }
 
 fn path_inside(winding: i32, evenodd: bool) -> f32 {
@@ -151,6 +143,10 @@ fn path_inside(winding: i32, evenodd: bool) -> f32 {
 // Fixed-size spatial bins bound fragment work to nearby geometry. Empty
 // interior bins require no edge reads at all. Near edges, integrate winding
 // rather than distance: intersecting/overlapping contours have no fake seams.
+// A crowded bin is split into k x k sub-bins (record [first sub-bin, 0, 0, 0],
+// [0, k, 0, 0]); no bin holds more than MAX_BIN_EDGES edges, each read once:
+// one pass finds the nearest edge and the windings at the fragment and at
+// its 4x4 supersample.
 fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 	let grid = data[base];
 	let info = data[base + 1u];
@@ -158,46 +154,75 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 	if any(cell < vec2i(0)) || cell.x >= i32(grid.w) || cell.y >= i32(info.x) {
 		return 0.0;
 	}
-	let at = base + 2u + 2u * (u32(cell.y) * u32(grid.w) + u32(cell.x));
-	let record = data[at];
-	let initial = data[at + 1u].x;
-	let evenodd = info.y > 0.5;
-	let local = p - grid.xy - vec2f(cell) * grid.z;
-	if record.y == 0.0 {
-		return path_inside(i32(initial), evenodd);
+	var at = base + 2u + 2u * (u32(cell.y) * u32(grid.w) + u32(cell.x));
+	var local = p - grid.xy - vec2f(cell) * grid.z;
+	let split = u32(data[at + 1u].y);
+	if split > 0u {
+		let size = grid.z / f32(split);
+		let sub = min(vec2u(max(floor(local / size), vec2f(0.0))), vec2u(split - 1u));
+		at = u32(data[at].x) + 2u * (sub.y * split + sub.x);
+		local -= vec2f(sub) * size;
 	}
+	let record = data[at];
+	let initial = i32(data[at + 1u].x);
+	let evenodd = info.y > 0.5;
+	if record.y == 0.0 {
+		return path_inside(initial, evenodd);
+	}
+	let list = u32(record.x);
+	let count = min(u32(record.y), MAX_BIN_EDGES);
+	let reference = record.zw;
 	if info.z < 0.5 {
 		let center = g.origin + (floor((p - g.origin) * scale) + 0.5) / scale;
-		return path_inside(path_winding(record, initial, local + (center - p)), evenodd);
+		let ray = local + (center - p) - reference;
+		var winding = initial;
+		for (var i = 0u; i < count; i++) {
+			let e = data[u32(data[list + i / 4u][i % 4u])];
+			winding += edge_crossing(e.xy - reference, e.zw - reference, ray);
+		}
+		return path_inside(winding, evenodd);
 	}
+	let radius = 0.5 / (scale * g.edge);
+	var rays: array<vec2f, 16>;
+	var windings: array<i32, 16>;
+	for (var s = 0u; s < 16u; s++) {
+		let offset = (vec2f(f32(s % 4u), f32(s / 4u)) * 0.5 - 0.75) * radius;
+		rays[s] = local + offset - reference;
+		windings[s] = initial;
+	}
+	let ray = local - reference;
+	var winding = initial;
 	var distance2 = 1e30;
-	for (var i = 0u; i < u32(record.y); i++) {
-		let e = data[u32(data[u32(record.x) + i / 4u][i % 4u])];
+	for (var i = 0u; i < count; i++) {
+		let e = data[u32(data[list + i / 4u][i % 4u])];
 		let delta = e.zw - e.xy;
 		let t = clamp(dot(local - e.xy, delta) / max(dot(delta, delta), 1e-30), 0.0, 1.0);
 		let d = local - (e.xy + t * delta);
 		distance2 = min(distance2, dot(d, d));
+		let a = e.xy - reference;
+		let b = e.zw - reference;
+		winding += edge_crossing(a, b, ray);
+		for (var s = 0u; s < 16u; s++) {
+			windings[s] += edge_crossing(a, b, rays[s]);
+		}
 	}
-	let radius = 0.5 / (scale * g.edge);
 	if distance2 > 2.0 * radius * radius {
-		return path_inside(path_winding(record, initial, local), evenodd);
+		return path_inside(winding, evenodd);
 	}
 	var coverage = 0.0;
-	for (var y = 0u; y < 4u; y++) {
-		for (var x = 0u; x < 4u; x++) {
-			let offset = (vec2f(f32(x), f32(y)) * 0.5 - 0.75) * radius;
-			coverage += path_inside(path_winding(record, initial, local + offset), evenodd);
-		}
+	for (var s = 0u; s < 16u; s++) {
+		coverage += path_inside(windings[s], evenodd);
 	}
 	return coverage / 16.0;
 }
 
-// Mixed rounded-rect/ShapeSet clip chain. Indices always refer to earlier
-// records, so traversal is bounded by the actual retained clip depth.
+// Mixed rounded-rect/ShapeSet clip chain, innermost first. Parents are
+// earlier records: a link that does not point back, or a chain past
+// MAX_CLIP_DEPTH, ends the walk, whatever the data holds.
 fn clip_cov_at_scale(idx: u32, p: vec2f, scale: f32) -> f32 {
 	var cursor = idx;
 	var coverage = 1.0;
-	loop {
+	for (var depth = 0u; depth < MAX_CLIP_DEPTH; depth++) {
 		let record = data[cursor + 3u];
 		var current: f32;
 		if record.x > 1.5 {
@@ -211,7 +236,7 @@ fn clip_cov_at_scale(idx: u32, p: vec2f, scale: f32) -> f32 {
 			current = edge_cov(rrect_sd(p, data[cursor], data[cursor + 1u], data[cursor + 2u]) * scale);
 		}
 		coverage = min(coverage, current);
-		if coverage <= 0.0 || record.y < 0.0 {
+		if coverage <= 0.0 || !(record.y >= 0.0) || u32(record.y) >= cursor {
 			break;
 		}
 		cursor = u32(record.y);
@@ -337,7 +362,26 @@ fn paint_dither(c: vec4f, fp: vec2f) -> vec4f {
 	return vec4f(clamp(c.rgb + vec3f(dither), vec3f(0.0), vec3f(c.a)), c.a);
 }
 
+// Index in [1, count] of the first of the ordered stop offsets (rows `base`,
+// `base + stride`, ...) after `t`, or at it unless `after`; `count` when there
+// is none. Binary search: 32 halvings exhaust any u32 count.
+fn stop_search(base: u32, stride: u32, count: u32, t: f32, after: bool) -> u32 {
+	var lo = 1u;
+	var hi = count;
+	for (var step = 0u; step < 32u && lo < hi; step++) {
+		let mid = lo + (hi - lo) / 2u;
+		let offset = data[base + stride * mid].x;
+		if offset > t || (!after && offset == t) {
+			hi = mid;
+		} else {
+			lo = mid + 1u;
+		}
+	}
+	return lo;
+}
+
 // Shared ordered stops: offset row followed by a premultiplied color row.
+// Equal offsets are a hard stop: t at it takes the earlier color.
 fn paint_stops(base: u32, count: u32, t: f32) -> vec4f {
 	if count == 0u {
 		return vec4f(0.0);
@@ -345,19 +389,18 @@ fn paint_stops(base: u32, count: u32, t: f32) -> vec4f {
 	if t <= data[base].x {
 		return data[base + 1u];
 	}
-	for (var i = 1u; i < count; i++) {
-		let at = base + 2u * i;
-		let next = data[at].x;
-		if t <= next {
-			let previous = data[at - 2u].x;
-			var f = 1.0;
-			if next > previous {
-				f = clamp((t - previous) / (next - previous), 0.0, 1.0);
-			}
-			return mix(data[at - 1u], data[at + 1u], f);
-		}
+	let i = stop_search(base, 2u, count, t, false);
+	if i >= count {
+		return data[base + 2u * (count - 1u) + 1u];
 	}
-	return data[base + 2u * (count - 1u) + 1u];
+	let at = base + 2u * i;
+	let next = data[at].x;
+	let previous = data[at - 2u].x;
+	var f = 1.0;
+	if next > previous {
+		f = clamp((t - previous) / (next - previous), 0.0, 1.0);
+	}
+	return mix(data[at - 1u], data[at + 1u], f);
 }
 
 // One axis of a tile: (coordinate within the tile, 1), or zero when the point
@@ -399,6 +442,35 @@ fn paint_tile_local(p: vec2f, tile: vec4f, metadata: vec4f, tiled: bool) -> vec3
 	return vec3f(x.x, y.x, 1.0);
 }
 
+// Quadtree bins over a paint's local plane at `at` (`crates/gfx/src/bins.rs`):
+// the data row and length of p's item list, the length at most `cap`. A
+// point outside the grid, or still at a split after MAX_PAINT_BIN_DEPTH
+// levels, has no items.
+fn bin_list(at: u32, p: vec2f, cap: u32) -> vec2u {
+	let grid = data[at];
+	let cell = floor((p - grid.xy) / grid.z);
+	if !all(cell >= vec2f(0.0)) || !(cell.x < grid.w) || !(cell.y < data[at + 1u].x) {
+		return vec2u(0u);
+	}
+	var node = data[at + 2u + u32(cell.y) * u32(grid.w) + u32(cell.x)];
+	var lo = grid.xy + cell * grid.z;
+	var size = grid.z;
+	for (var depth = 0u; depth < MAX_PAINT_BIN_DEPTH && node.y < 0.0; depth++) {
+		size *= 0.5;
+		let right = p.x >= lo.x + size;
+		let below = p.y >= lo.y + size;
+		lo += vec2f(select(0.0, size, right), select(0.0, size, below));
+		node = data[u32(node.x) + select(0u, 1u, right) + select(0u, 2u, below)];
+	}
+	if !(node.y >= 0.0) {
+		return vec2u(0u);
+	}
+	return vec2u(u32(node.x), min(u32(node.y), cap));
+}
+
+// Header: kind, anchor count, bins row, tiled. Anchors are center and radius
+// rows followed by a premultiplied color row; a fragment weighs only those
+// its bin lists.
 fn color_field(base: u32, p: vec2f) -> vec4f {
 	let header = data[base];
 	let tile = paint_tile_local(p, data[base + 1u], data[base + 2u], header.w > 0.5);
@@ -406,10 +478,11 @@ fn color_field(base: u32, p: vec2f) -> vec4f {
 		return vec4f(0.0);
 	}
 	let local = tile.xy;
+	let list = bin_list(u32(header.z), local, MAX_FIELD_ANCHORS);
 	var color = vec4f(0.0);
 	var weights = 0.0;
-	for (var i = 0u; i < u32(header.y); i++) {
-		let at = base + 3u + i * 2u;
+	for (var i = 0u; i < list.y; i++) {
+		let at = u32(data[list.x + i / 4u][i % 4u]);
 		let anchor = data[at];
 		if anchor.z <= 0.0 {
 			continue;
@@ -428,6 +501,9 @@ fn cross_2d(a: vec2f, b: vec2f) -> f32 {
 	return a.x * b.y - a.y * b.x;
 }
 
+// Header: kind, triangle count, bins row, tiled. Triangles are position and
+// premultiplied color rows for a, b and c; a fragment tests only those its
+// bin lists, in draw order.
 fn mesh_paint(base: u32, p: vec2f) -> vec4f {
 	let header = data[base];
 	let tile = paint_tile_local(p, data[base + 1u], data[base + 2u], header.w > 0.5);
@@ -435,10 +511,11 @@ fn mesh_paint(base: u32, p: vec2f) -> vec4f {
 		return vec4f(0.0);
 	}
 	let local = tile.xy;
+	let list = bin_list(u32(header.z), local, MAX_MESH_TRIANGLES);
 	var color = vec4f(0.0);
 	var coverage_sum = 0.0;
-	for (var i = 0u; i < u32(header.y); i++) {
-		let at = base + 3u + i * 6u;
+	for (var i = 0u; i < list.y; i++) {
+		let at = u32(data[list.x + i / 4u][i % 4u]);
 		let a = data[at].xy;
 		let ab = data[at + 2u].xy - a;
 		let ac = data[at + 4u].xy - a;
@@ -502,16 +579,14 @@ fn perimeter_paint(base: u32, p: vec2f) -> vec4f {
 fn svg_stops(base: u32, count: u32, t: f32) -> vec4f {
 	if count == 0u { return vec4f(0.0); }
 	if t < data[base].x { return data[base + 1u]; }
-	for (var i = 1u; i < count; i++) {
-		let at = base + 2u * i;
-		let next = data[at].x;
-		if t < next {
-			let previous = data[at - 2u].x;
-			let f = clamp((t - previous) / max(next - previous, 1e-20), 0.0, 1.0);
-			return mix(data[at - 1u], data[at + 1u], f);
-		}
+	let i = stop_search(base, 2u, count, t, true);
+	if i >= count {
+		return data[base + 2u * (count - 1u) + 1u];
 	}
-	return data[base + 2u * (count - 1u) + 1u];
+	let at = base + 2u * i;
+	let previous = data[at - 2u].x;
+	let f = clamp((t - previous) / max(data[at].x - previous, 1e-20), 0.0, 1.0);
+	return mix(data[at - 1u], data[at + 1u], f);
 }
 
 // SVG uses two-circle radial gradients and straight-alpha stop interpolation.

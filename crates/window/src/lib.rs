@@ -257,7 +257,7 @@ pub use stencil_platform::{
 	Role, RoleItem, SaveDialog, ShareData, ShareMenu, Sound, Submenu, SubmenuKind, Tray, UrlScheme,
 	WindowOptions,
 };
-pub use stencil_ui::gfx::RenderOptions;
+pub use stencil_ui::gfx::{GpuChoice, RenderOptions};
 use stencil_ui::{Document, HasUi, Ui, color::Rgba, paint};
 pub use system::{Call, HapticId, System, SystemEvent, associations, set_associations};
 pub use webcall::{WebCalls, WebReport};
@@ -283,6 +283,12 @@ pub trait Doc: HasUi + 'static {
 	/// [`GpuInfo::software`](stencil_ui::gfx::GpuInfo::software) warns of
 	/// CPU rendering). Called once, right before [`Doc::waker`].
 	fn gpu(&mut self, _info: &stencil_ui::gfx::GpuInfo) {}
+
+	/// The device `info` names hung on command buffers since the window's
+	/// last frame (the GPU's watchdog reset it): `hangs` is the process's
+	/// count so far ([`Gpu::hangs`](stencil_ui::gfx::Gpu::hangs)). Checked
+	/// after every frame a window renders; never headless.
+	fn gpu_hung(&mut self, _info: &stencil_ui::gfx::GpuInfo, _hangs: u64) {}
 
 	/// How to wake the driver from worker threads or other windows. Called
 	/// once, before the first frame.

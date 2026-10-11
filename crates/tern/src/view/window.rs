@@ -471,7 +471,14 @@ impl Doc for Tern {
 	}
 
 	fn gpu(&mut self, info: &stencil_ui::gfx::GpuInfo) {
+		#[cfg(not(target_arch = "wasm32"))]
+		super::hangs::attach(self);
 		super::prefs::set_gpu(self, info);
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	fn gpu_hung(&mut self, info: &stencil_ui::gfx::GpuInfo, hangs: u64) {
+		super::hangs::stopped(self, info, hangs);
 	}
 
 	fn waker(&mut self, wake: Wake) {
@@ -793,6 +800,10 @@ impl Doc for Tern {
 				}
 				#[cfg(not(target_arch = "wasm32"))]
 				if super::daemon::dialog(self, *id, result) {
+					return;
+				}
+				#[cfg(not(target_arch = "wasm32"))]
+				if super::hangs::dialog(self, *id, result) {
 					return;
 				}
 				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

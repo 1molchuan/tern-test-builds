@@ -25,7 +25,7 @@ wgpu.workspace = true
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2-quartz-core.workspace = true
 
-# Whether the integrated GPU drives displays (`integrated_over_amd`).
+# Whether a GPU is low-power and drives displays (`metal_kind`).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-metal.workspace = true
 

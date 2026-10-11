@@ -182,6 +182,11 @@ pub enum World {
 	/// `freeze-anims` after it holds the frame mid-melt.
 	#[op("melt [{progress}]")]
 	Melt(Option<super::melt::Progress>),
+	/// Plays a GPU hang: the window's device, renamed to the adapter given,
+	/// hung on a command buffer (`Doc::gpu_hung`). Headless sessions keep
+	/// the record in memory.
+	#[op("gpu-hang {adapter...}")]
+	GpuHang(String),
 	/// Themes, scrolling and copying ([`super::qol`]).
 	#[op(flatten)]
 	Qol(super::qol::Qol),
@@ -511,6 +516,16 @@ impl scenario::World for World {
 			Self::Melt(progress) => {
 				return Ok(super::melt::run(app, progress.unwrap_or(super::melt::Progress::END)));
 			},
+			Self::GpuHang(adapter) => {
+				let mut info = super::prefs::gpu(app).cloned().ok_or_else(|| {
+					CommandError::Failed(String::from("gpu-hang: no device reported yet"))
+				})?;
+				info.name.clone_from(adapter);
+				info.software = false;
+				info.cpu = false;
+				stencil_window::Doc::gpu_hung(app, &info, 1);
+				return Ok(Settle::After(SETTLED_MS));
+			},
 			Self::Qol(command) => {
 				command.run(app)?;
 				return Ok(Settle::After(SETTLED_MS));
@@ -797,6 +812,7 @@ const HELP: stencil_window::Help = stencil_window::Help {
 	appearances = [false, true],
 	goldens = "goldens",
 	state = Tern::state,
+	gpu_choice = crate::gpu::choice,
 	associations = super::file::associations,
 	agents = [crate::daemon::AGENT],
 	// Every program in a pane asks macOS as Tern (its responsible process), so

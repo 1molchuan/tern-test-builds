@@ -12,6 +12,8 @@ use std::{
 use parking_lot::Mutex;
 use stencil_color::Rgba;
 
+use crate::limits::MAX_SHAPES;
+
 /// Axis-aligned rectangle in logical px.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -228,9 +230,14 @@ pub struct Shape {
 }
 
 /// Retained analytic geometry, smoothly unioned in recording order.
+///
+/// A smooth union evaluates every shape at every pixel, so a set draws,
+/// clips and bounds with its first 64 valid shapes only; later ones are
+/// ignored.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShapeSet {
-	/// Retained shapes; empty and nonfinite rectangles are ignored.
+	/// Retained shapes; empty and nonfinite rectangles, and every shape
+	/// after the first 64 valid ones, are ignored.
 	pub shapes:     Arc<[Shape]>,
 	/// Smooth-min blend width in local px; zero is an ordinary union.
 	pub smoothness: f32,
@@ -242,11 +249,20 @@ impl ShapeSet {
 		Self { shapes: shapes.into(), smoothness }
 	}
 
+	/// The shapes that draw: the first [`MAX_SHAPES`] valid ones.
+	pub(crate) fn drawn(&self) -> impl Iterator<Item = &Shape> {
+		self
+			.shapes
+			.iter()
+			.filter(|s| s.valid())
+			.take(MAX_SHAPES as usize)
+	}
+
 	/// Conservative local bounds, including every smooth-min bulge.
 	pub fn bounds(&self) -> Rect {
 		let mut bounds: Option<Rect> = None;
 		let mut count = 0;
-		for shape in self.shapes.iter().filter(|s| s.valid()) {
+		for shape in self.drawn() {
 			bounds = Some(bounds.map_or(shape.rect, |b| b.union(&shape.rect)));
 			count += 1;
 		}
@@ -287,9 +303,14 @@ pub struct ColorAnchor {
 
 /// Smooth normalized blend of moving radial anchors. Coverage is multiplied
 /// by the clamped total anchor weight, fading to transparency at their edges.
+///
+/// Each pixel weighs only the anchors whose support disc contains it, at most
+/// 32: where more overlap within half a device px, the ones nearest
+/// relative to their radius count.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ColorField {
-	/// Retained field anchors.
+	/// Retained field anchors; those with a nonfinite center or a radius
+	/// that is not positive and finite are ignored.
 	pub anchors: Arc<[ColorAnchor]>,
 	/// Animation time in seconds.
 	pub time:    f32,
@@ -308,6 +329,11 @@ pub struct MeshVertex {
 
 /// Premultiplied barycentric color interpolation. Invalid triangles are
 /// skipped.
+///
+/// Each pixel tests only the triangles whose antialiased edges reach it, at
+/// most 64: where more meet within half a device px, the ones reaching
+/// deepest count. Coverage past half a device px beyond the vertices' bounds
+/// (the fringe of a needle-sharp corner) is dropped.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mesh {
 	/// Shared vertex storage.

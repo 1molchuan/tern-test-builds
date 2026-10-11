@@ -6,13 +6,15 @@
 //! Metal, DX12 and Vulkan can still fail pipeline creation there.
 
 use naga::{
-	back::glsl,
+	back::{glsl, pipeline_constants},
 	front::wgsl,
 	proc::BoundsCheckPolicies,
 	valid::{Capabilities, ValidationFlags, Validator},
 };
 
 const SHAPES: &str = concat!(
+	include_str!("../src/shaders/limits.wgsl"),
+	"\n",
 	include_str!("../src/shaders/shape_math.wgsl"),
 	"\n",
 	include_str!("../src/shaders/shape_data.wgsl"),
@@ -45,7 +47,21 @@ fn every_entry_point_translates_to_glsl() {
 			let info = Validator::new(ValidationFlags::all(), Capabilities::all())
 				.validate(&module)
 				.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+			// The loop caps' values do not matter to the translation.
+			let caps = module
+				.overrides
+				.iter()
+				.filter_map(|(_, o)| o.name.clone())
+				.map(|name| (name, 64.0))
+				.collect();
 			for ep in &module.entry_points {
+				let (module, info) = pipeline_constants::process_overrides(
+					&module,
+					&info,
+					Some((ep.stage, &ep.name)),
+					&caps,
+				)
+				.unwrap_or_else(|e| panic!("{name} {}: {e}", ep.name));
 				let pipeline = glsl::PipelineOptions {
 					shader_stage: ep.stage,
 					entry_point:  ep.name.clone(),

@@ -1,10 +1,10 @@
 // Shared storage-buffer ShapeSet decoder. `data` is declared by the caller.
 // Header = count, smoothness; each shape = rect, TL/TR radii, BR/BL radii,
-// exponent. Work scales with this set's actual retained shape count, not a
-// fixed tiny array limit. The CPU omits invalid/empty geometry.
+// exponent. Work scales with this set's retained shape count, which the CPU
+// keeps within MAX_SHAPES, omitting invalid/empty geometry.
 fn shape_sample(base: u32, p: vec2f) -> vec3f {
 	let header = data[base];
-	let count = u32(header.x);
+	let count = min(u32(header.x), MAX_SHAPES);
 	if count == 0u {
 		return vec3f(0.0, 0.0, 1e9);
 	}

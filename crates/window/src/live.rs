@@ -64,7 +64,10 @@ use stencil_platform::{
 	self as platform, EditCommand, Event, Host, MouseButton, Point, Pointer, Proxy, Size, WebAnswer,
 	WindowOptions,
 };
-use stencil_ui::{NodeId, Ui, gfx::Gpu};
+use stencil_ui::{
+	NodeId, Ui,
+	gfx::{Gpu, GpuChoice},
+};
 
 use crate::{
 	App, DocWindow, MAIN, Settle,
@@ -1225,31 +1228,33 @@ impl<D: crate::Doc> DocWindow<D> {
 /// The GPU device opening on a worker thread (its error as text).
 pub type GpuOpening = std::thread::JoinHandle<Result<Gpu, String>>;
 
-/// Starts opening the GPU device on a worker thread, so it overlaps the
-/// app's boot and the platform's launch instead of preceding them.
+/// Starts opening the GPU device `choice` picks ([`App::gpu_choice`], called
+/// on the worker) on a worker thread, so it overlaps the app's boot and the
+/// platform's launch instead of preceding them.
 ///
 /// # Errors
 /// The thread could not be spawned.
-pub fn open_gpu() -> std::io::Result<GpuOpening> {
+pub fn open_gpu(choice: fn() -> GpuChoice) -> std::io::Result<GpuOpening> {
 	std::thread::Builder::new()
 		.name(String::from("stencil-gpu-open"))
-		.spawn(|| {
+		.spawn(move || {
+			let choice = choice();
 			// Linux: on the display server connection the window presents to
 			// (GL binds its EGL display to it); Vulkan alone would not need it.
 			#[cfg(target_os = "linux")]
 			let gpu = match stencil_platform::gpu_display() {
 				// SAFETY: the platform's connection lives for the process.
 				Ok(stencil_platform::GpuDisplay::Wayland(display)) => unsafe {
-					Gpu::new_on_wayland(display)
+					Gpu::new_on_wayland(display, choice)
 				},
 				// SAFETY: as above.
 				Ok(stencil_platform::GpuDisplay::Xcb { connection, screen }) => unsafe {
-					Gpu::new_on_xcb(connection, screen)
+					Gpu::new_on_xcb(connection, screen, choice)
 				},
-				Err(_) => Gpu::new(),
+				Err(_) => Gpu::with_choice(choice),
 			};
 			#[cfg(not(target_os = "linux"))]
-			let gpu = Gpu::new();
+			let gpu = Gpu::with_choice(choice);
 			let gpu = gpu.map_err(|err| err.to_string());
 			crate::perf::launch_mark("gpu");
 			gpu

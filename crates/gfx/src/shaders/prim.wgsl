@@ -264,14 +264,16 @@ fn dash_sd(
 	return interval_sd(p, a.xy, dir, u0, u1, c0, c1, hw);
 }
 
-// One stroke tile: p0 = (half width, header index, segment list index, count).
+// One stroke tile: p0 = (half width, header index, segment list index, count),
+// at most MAX_TILE_SEGMENTS segments.
 // Header: [pts, npts, dash, ndash], [dash total, dash offset, round caps, 0].
 // Points: (x, y, cumulative length, 0). Segment list: 4 indices per vec4.
+// Dash rows: (length, running sum before, running sum after, 0).
 fn shade_stroke(pr: Prim, p: vec2f) -> f32 {
 	let hw = pr.p0.x;
 	let hdr = u32(pr.p0.y);
 	let list = u32(pr.p0.z);
-	let count = u32(pr.p0.w);
+	let count = min(u32(pr.p0.w), MAX_TILE_SEGMENTS);
 	let h0 = data[hdr];
 	let h1 = data[hdr + 1u];
 	let pts = u32(h0.x);
@@ -305,15 +307,26 @@ fn shade_stroke(pr: Prim, p: vec2f) -> f32 {
 		let s = a.z + u;
 		let x = s + offset;
 		let local = x - floor(x / total) * total;
-		var acc = 0.0;
-		var j = ndash - 1u;
-		for (var i = 0u; i < ndash; i++) {
-			let l = data[dash + i].x;
-			if local < acc + l {
-				j = i;
-				break;
+		// The first interval ending past `local`: a binary search over the
+		// running sums, at most 32 halvings of a u32 range. Past the last
+		// interval (rounding), the last one, measured from the pattern's end.
+		var lo = 0u;
+		var hi = ndash;
+		for (var step = 0u; step < 32u && lo < hi; step++) {
+			let mid = (lo + hi) / 2u;
+			if local < data[dash + mid].z {
+				hi = mid;
+			} else {
+				lo = mid + 1u;
 			}
-			acc += l;
+		}
+		var j = lo;
+		var acc: f32;
+		if j < ndash {
+			acc = data[dash + j].y;
+		} else {
+			j = ndash - 1u;
+			acc = data[dash + j].z;
 		}
 		let start = s - (local - acc);
 		let lj = data[dash + j].x;

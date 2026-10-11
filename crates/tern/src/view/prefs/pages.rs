@@ -17,6 +17,8 @@ use crate::{
 		keymap::{self, chord_label, command_label as key},
 	},
 };
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+use crate::{settings::Renderer, view::hangs};
 
 /// Modifier `pick` alone as this keyboard labels it (`⌘`, `Ctrl`).
 fn modifier(pick: fn(&mut Modifiers) -> &mut bool) -> String {
@@ -643,27 +645,43 @@ pub fn advanced(app: &mut Tern) {
 	}
 }
 
-/// Rendering: the adapter the window draws with (warning when it is a CPU
-/// rasterizer), then anti-aliasing, MSAA, vsync and frame queueing
-/// ([`settings::Settings::render_options`]), applied from the next frame.
-/// Snapping text to pixels sits with the fonts ([`super::appearance`]).
+/// Rendering: what draws the windows from the next start (desktop), the
+/// adapter the window draws with now (warning when it fell back to a CPU
+/// rasterizer) and the GPUs that hung, then anti-aliasing, MSAA, vsync and
+/// frame queueing ([`settings::Settings::render_options`]), applied from the
+/// next frame. Snapping text to pixels sits with the fonts
+/// ([`super::appearance`]).
 fn rendering(app: &mut Tern) {
 	let sec = section(app, "Rendering");
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	renderer(app, sec);
 	if let Some(gpu) = super::gpu(app).cloned() {
-		if gpu.software {
+		// The CPU renderer the Renderer setting chose is no fallback.
+		let fallback = gpu.software && !gpu.cpu;
+		if fallback {
 			let ui = &mut app.ui;
 			ui!(ui, sec =>
 				<div class="pf-status warn">{Icon::Warn}<span>"Software rendering: no usable GPU driver, so every frame is drawn on the CPU"</span></div>
 			);
 		}
-		let hint = if gpu.software {
-			"Glass, blurs and animation cost CPU time. On Linux, install Mesa's Vulkan driver for the \
-			 GPU; the Solid material spares the window's blur."
+		let (hint, text) = if gpu.cpu {
+			(
+				"Tern draws on the CPU: glass, blurs and animation cost CPU time.",
+				format!("CPU renderer: {gpu}"),
+			)
+		} else if fallback {
+			(
+				"Glass, blurs and animation cost CPU time. On Linux, install Mesa's Vulkan driver for \
+				 the GPU; the Solid material spares the window's blur.",
+				gpu.to_string(),
+			)
 		} else {
-			"The GPU and graphics API the window draws with."
+			("The GPU and graphics API the window draws with.", gpu.to_string())
 		};
-		value(app, sec, "Renderer", hint, &gpu.to_string());
+		value(app, sec, "Drawing with", hint, &text);
 	}
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	hung_gpus(app, sec);
 	switch(
 		app,
 		sec,
@@ -700,6 +718,68 @@ fn rendering(app: &mut Tern) {
 		&[(1, "1"), (2, "2"), (3, "3")],
 		|s| s.frames_queued,
 		|s, v| s.frames_queued = v,
+	);
+}
+
+/// The Renderer choice (no CPU renderer on macOS), and once it changed, a
+/// Restart button to apply it.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn renderer(app: &mut Tern, sec: NodeId) {
+	segmented(
+		app,
+		sec,
+		"Renderer",
+		"What draws Tern's windows. Automatic uses the graphics card and stops using one that stops \
+		 responding. Applies after a restart.",
+		&[
+			(Renderer::Auto, "Automatic"),
+			(Renderer::Gpu, "GPU"),
+			(Renderer::Integrated, "Integrated GPU"),
+			#[cfg(not(target_os = "macos"))]
+			(Renderer::Cpu, "CPU"),
+		],
+		|s| s.renderer,
+		|s, v| s.renderer = v,
+	);
+	if !hangs::restart_pending(app) {
+		return;
+	}
+	let ctl = actions(
+		app,
+		sec,
+		"Restart to switch renderers",
+		"Tern draws with the new renderer once it starts again; your programs keep running.",
+	);
+	let ui = &mut app.ui;
+	ui!(ui, ctl =>
+		<div class="pf-btns">
+			<button class="btn sm" title={Command::RestartTern.title()}
+				on:click={|app: &mut Tern, _| Command::RestartTern.run(app)}><i:repeat/>"Restart Tern"</button>
+		</div>
+	);
+}
+
+/// The GPUs that stopped responding while Tern drew, with a button to
+/// forget them ([`hangs`]).
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn hung_gpus(app: &mut Tern, sec: NodeId) {
+	let hung = hangs::hung(app);
+	if hung.is_empty() {
+		return;
+	}
+	let them = if hung.len() == 1 { "it" } else { "them" };
+	let hint = format!(
+		"{} stopped responding while Tern drew, so Automatic draws without {them}. Forget {them} to \
+		 try again from the next start.",
+		hung.join(", "),
+	);
+	let ctl = actions(app, sec, "Graphics cards that stopped responding", &hint);
+	let ui = &mut app.ui;
+	ui!(ui, ctl =>
+		<div class="pf-btns">
+			<button class="btn sm" title="Forget the graphics cards that stopped responding"
+				on:click={|app: &mut Tern, _| hangs::forget(app)}><i:trash/>"Forget"</button>
+		</div>
 	);
 }
 

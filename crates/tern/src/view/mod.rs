@@ -75,6 +75,8 @@ pub mod git;
 pub mod gitworld;
 pub mod glass;
 pub mod guard;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod hangs;
 pub mod hosts;
 pub mod inbox;
 pub(crate) mod keymap;
@@ -383,6 +385,9 @@ pub struct Tern {
 	/// ([`daemon::offer`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub daemon_offered: bool,
+	/// The GPUs that stopped responding while windows drew ([`hangs`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub hangs:          hangs::Hangs,
 	/// The open question whether to move to Applications
 	/// ([`relocate::ask`]).
 	#[cfg(target_os = "macos")]
@@ -515,6 +520,8 @@ impl Tern {
 			daemon_ask: None,
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_offered: false,
+			#[cfg(not(target_arch = "wasm32"))]
+			hangs: hangs::Hangs::default(),
 			#[cfg(target_os = "macos")]
 			relocate: None,
 			whats_new: None,

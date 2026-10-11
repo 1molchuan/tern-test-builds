@@ -15,9 +15,11 @@ use stencil_color::{PremulRgba, Rgba};
 
 use crate::{
 	atlas::Lookup,
+	bins,
 	canvas::{Access, Canvas, FragViews, Published, View},
 	damage::{Feed, composite_params, filters_hash, hash_of, mix},
 	gpu_types::{Comp, FParams, Globals, NONE, Prim, fmode, kind},
+	limits::{MAX_DILATE, MAX_TAPS, MAX_TILE_SEGMENTS},
 	raster::{axis_aligned, transform_scale},
 	renderer::{
 		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, SLOT, Shared, Slot, SvgRasterCache,
@@ -29,12 +31,10 @@ use crate::{
 	},
 };
 
-/// Largest blur radius (taps per side) the filter uniform can hold.
-const MAX_TAPS: usize = 55;
-/// Largest outline radius, device px (taps per side of each dilation pass).
-const MAX_DILATE: f32 = 256.0;
 /// Stroke tile edge, logical px.
 const STROKE_TILE: f32 = 48.0;
+/// Smallest stroke tile edge a crowded tile is halved to, device px.
+const STROKE_MIN_TILE: f32 = 4.0;
 /// Guard band around each backdrop atlas slot, in texels of the blur's
 /// deepest downsampling level: a region's blur taps reach at most two such
 /// texels past its margin, so neighbors never bleed in.
@@ -474,6 +474,90 @@ fn seg_dist(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
 	};
 	let (dx, dy) = (apx - t * abx, apy - t * aby);
 	(dx * dx + dy * dy).sqrt()
+}
+
+/// Stroke tiles covering `area`, each with the polyline segments (indices of
+/// their first point in `pts`) within `pad` of it: a grid of [`STROKE_TILE`]
+/// tiles (coarser over huge areas) whose tiles holding more than
+/// [`MAX_TILE_SEGMENTS`] segments are halved while at least `min_tile`
+/// remains. A tile that small still over the cap keeps the segments nearest
+/// its center.
+fn stroke_tiles(pts: &[[f32; 2]], area: Rect, pad: f32, min_tile: f32) -> Vec<(Rect, Vec<u32>)> {
+	let cap = MAX_TILE_SEGMENTS as usize;
+	let mut tile = STROKE_TILE;
+	for _ in 0..24 {
+		if (area.w / tile).ceil() * (area.h / tile).ceil() <= 16384.0 {
+			break;
+		}
+		tile *= 2.0;
+	}
+	let nx = ((area.w / tile).ceil() as usize).max(1);
+	let ny = ((area.h / tile).ceil() as usize).max(1);
+	let mut lists: Vec<Vec<u32>> = vec![Vec::new(); nx * ny];
+	let reach = pad + tile * std::f32::consts::FRAC_1_SQRT_2;
+	for (s, pair) in pts.windows(2).enumerate() {
+		let (a, b) = (pair[0], pair[1]);
+		let sb = Rect::new(a[0].min(b[0]), a[1].min(b[1]), (a[0] - b[0]).abs(), (a[1] - b[1]).abs())
+			.outset(pad);
+		let fx0 = ((sb.x - area.x) / tile).floor();
+		let fx1 = ((sb.right() - area.x) / tile).floor();
+		let fy0 = ((sb.y - area.y) / tile).floor();
+		let fy1 = ((sb.bottom() - area.y) / tile).floor();
+		if fx1 < 0.0 || fy1 < 0.0 || fx0 >= nx as f32 || fy0 >= ny as f32 {
+			continue;
+		}
+		let (tx0, tx1) = (fx0.max(0.0) as usize, (fx1 as usize).min(nx - 1));
+		let (ty0, ty1) = (fy0.max(0.0) as usize, (fy1 as usize).min(ny - 1));
+		for ty in ty0..=ty1 {
+			for tx in tx0..=tx1 {
+				let c = [area.x + (tx as f32 + 0.5) * tile, area.y + (ty as f32 + 0.5) * tile];
+				if seg_dist(c, a, b) <= reach {
+					lists[ty * nx + tx].push(s as u32);
+				}
+			}
+		}
+	}
+	let dist = |c: [f32; 2], s: u32| seg_dist(c, pts[s as usize], pts[s as usize + 1]);
+	let mut tiles = Vec::new();
+	let mut pending = Vec::new();
+	for (i, list) in lists.into_iter().enumerate() {
+		if list.is_empty() {
+			continue;
+		}
+		let corner = [area.x + (i % nx) as f32 * tile, area.y + (i / nx) as f32 * tile];
+		pending.push((corner, tile, list));
+		while let Some((corner, size, mut list)) = pending.pop() {
+			let rect = Rect::new(corner[0], corner[1], size, size).intersect(&area);
+			if rect.is_empty() {
+				continue;
+			}
+			let half = size * 0.5;
+			let center = [corner[0] + half, corner[1] + half];
+			if list.len() > cap && half >= min_tile {
+				let reach = pad + half * std::f32::consts::FRAC_1_SQRT_2;
+				for q in 0..4 {
+					let x = corner[0] + (q % 2) as f32 * half;
+					let y = corner[1] + (q / 2) as f32 * half;
+					let c = [x + half * 0.5, y + half * 0.5];
+					let part: Vec<u32> = list
+						.iter()
+						.copied()
+						.filter(|&s| dist(c, s) <= reach)
+						.collect();
+					if !part.is_empty() {
+						pending.push(([x, y], half, part));
+					}
+				}
+				continue;
+			}
+			if list.len() > cap {
+				list.sort_by(|&a, &b| dist(center, a).total_cmp(&dist(center, b)));
+				list.truncate(cap);
+			}
+			tiles.push((rect, list));
+		}
+	}
+	tiles
 }
 
 /// Local-space bounds of the parent rect `r` under the inverse of `m`
@@ -930,7 +1014,7 @@ fn outline_px(radius: f32, scale: f32) -> i32 {
 	if px.is_nan() {
 		return 0;
 	}
-	px.clamp(0.0, MAX_DILATE) as i32
+	px.clamp(0.0, MAX_DILATE as f32) as i32
 }
 
 const fn diag(r: f32, g: f32, b: f32, a: f32) -> [[f32; 5]; 4] {
@@ -1308,6 +1392,11 @@ impl Canvas {
 
 	/// Encodes a bounded grid of tile-local edges. Interior tiles carry only
 	/// a winding number; no edges, textures or per-pixel whole-path traversal.
+	/// Each bin is two rows: `[edge list, count, reference.xy]`,
+	/// `[winding, 0, 0, 0]`, or for a bin split into `k`x`k` sub-bins (whose
+	/// records follow the grid's), `[first sub-bin record, 0, 0, 0]`,
+	/// `[0, k, 0, 0]`. No list holds more than
+	/// [`MAX_BIN_EDGES`](crate::limits::MAX_BIN_EDGES) edges.
 	fn push_path(
 		&mut self,
 		surf: &Surf,
@@ -1343,11 +1432,19 @@ impl Canvas {
 				0.0,
 			]]);
 		let records = self.data.len();
-		self
-			.data
-			.resize(records + tiles.references.len() * 2, [0.0; 4]);
+		self.data.resize(records + tiles.count * 2, [0.0; 4]);
 		let edge_base = self.push_data(&tiles.tile_edges);
-		for (i, (bin, reference)) in tiles.bins.iter().zip(&tiles.references).enumerate() {
+		for (i, (bin, reference)) in tiles.bins[..tiles.count]
+			.iter()
+			.zip(&tiles.references)
+			.enumerate()
+		{
+			let [factor, first] = tiles.splits[i];
+			if factor > 0 {
+				self.data[records + 2 * i] = [(records + 2 * first as usize) as f32, 0.0, 0.0, 0.0];
+				self.data[records + 2 * i + 1] = [0.0, factor as f32, 0.0, 0.0];
+				continue;
+			}
 			let indices = self.data.len();
 			// Four indices per row; endpoints are clipped and tile-relative.
 			for chunk in bin.chunks(4) {
@@ -1375,7 +1472,7 @@ impl Canvas {
 		transform: glam::Affine2,
 		paint: &Paint,
 	) {
-		let (paint, color) = self.push_paint(paint, [0.0; 2]);
+		let (paint, color) = self.push_paint(paint, [0.0; 2], surf.scale);
 		if paint == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -1428,7 +1525,7 @@ impl Canvas {
 		};
 		let base = self.push_data(&[[0.0, smoothness, 0.0, 0.0]]);
 		let mut count = 0;
-		for s in shape.shapes.iter().filter(|s| s.valid()) {
+		for s in shape.drawn() {
 			let (r0, r1) = radii4(&s.radii.clamped(&s.rect));
 			let exponent = if s.exponent.is_finite() {
 				s.exponent.clamp(2.0, 8.0)
@@ -1463,7 +1560,7 @@ impl Canvas {
 		if rect.is_empty() || !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let (paint, color) = self.push_paint(paint, [rect.x, rect.y]);
+		let (paint, color) = self.push_paint(paint, [rect.x, rect.y], surf.scale);
 		if paint == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -1476,9 +1573,10 @@ impl Canvas {
 		self.push_prim(surf, p, Tex::Dummy);
 	}
 
-	/// Data index and solid color for a paint; gradient geometry is offset by
-	/// `origin` (the primitive's rect origin) unless tiled.
-	fn push_paint(&mut self, paint: &Paint, origin: [f32; 2]) -> (u32, PremulRgba) {
+	/// Data index and solid color for a paint drawn at `scale` device px per
+	/// logical px; gradient geometry is offset by `origin` (the primitive's
+	/// rect origin) unless tiled.
+	fn push_paint(&mut self, paint: &Paint, origin: [f32; 2], scale: f32) -> (u32, PremulRgba) {
 		match paint {
 			Paint::Solid(c) => (NONE, c.clamp().premultiply()),
 			Paint::Linear(g) => {
@@ -1503,29 +1601,28 @@ impl Canvas {
 					[inv.matrix2.x_axis.x, inv.matrix2.y_axis.x, inv.translation.x, 0.0],
 					[inv.matrix2.x_axis.y, inv.matrix2.y_axis.y, inv.translation.y, 0.0],
 				]);
+				// The shader binary-searches the offsets: keep them ordered.
+				let mut previous = f32::NEG_INFINITY;
 				for stop in g.stops.iter() {
+					previous = stop.offset.max(previous);
 					// SVG interpolates straight colors, then premultiplies the
 					// result.
-					self.push_data(&[[stop.offset, 0.0, 0.0, 0.0], stop.color.clamp().0]);
+					self.push_data(&[[previous, 0.0, 0.0, 0.0], stop.color.clamp().0]);
 				}
 				(base, PremulRgba::default())
 			},
 			Paint::ColorField(field) => {
-				if field.anchors.is_empty() {
-					return (NONE, PremulRgba::default());
-				}
 				let base = self.push_data(&[
-					[2.0, field.anchors.len() as f32, 0.0, flag(field.tile.is_some())],
+					[2.0, 0.0, 0.0, flag(field.tile.is_some())],
 					paint_tile(field.tile, origin),
 					paint_tile_meta(field.tile),
 				]);
-				for a in field.anchors.iter() {
-					let x =
-						a.position[0] + a.amplitude[0] * (field.time * a.frequency[0] + a.phase[0]).sin();
-					let y =
-						a.position[1] + a.amplitude[1] * (field.time * a.frequency[1] + a.phase[1]).cos();
-					self.push_data(&[[x, y, a.radius.max(0.0), 0.0], a.color.clamp().premultiply().0]);
-				}
+				let Some((count, bins)) = bins::push_field(&mut self.data, field, scale) else {
+					self.data.truncate(base as usize);
+					return (NONE, PremulRgba::default());
+				};
+				self.data[base as usize][1] = count as f32;
+				self.data[base as usize][2] = bins as f32;
 				(base, PremulRgba::default())
 			},
 			Paint::Mesh(mesh) => {
@@ -1534,21 +1631,12 @@ impl Canvas {
 					paint_tile(mesh.tile, origin),
 					paint_tile_meta(mesh.tile),
 				]);
-				let mut count = 0;
-				for triangle in mesh.triangles.iter() {
-					if triangle.iter().any(|&i| i as usize >= mesh.vertices.len()) {
-						continue;
-					}
-					for &i in triangle {
-						let v = mesh.vertices[i as usize];
-						self.push_data(&[
-							[v.position[0], v.position[1], 0.0, 0.0],
-							v.color.clamp().premultiply().0,
-						]);
-					}
-					count += 1;
-				}
+				let Some((count, bins)) = bins::push_mesh(&mut self.data, mesh, scale) else {
+					self.data.truncate(base as usize);
+					return (NONE, PremulRgba::default());
+				};
 				self.data[base as usize][1] = count as f32;
+				self.data[base as usize][2] = bins as f32;
 				(base, PremulRgba::default())
 			},
 			Paint::Perimeter(perimeter) => {
@@ -1637,7 +1725,7 @@ impl Canvas {
 		if rect.is_empty() || !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let (paint_idx, color) = self.push_paint(paint, [rect.x, rect.y]);
+		let (paint_idx, color) = self.push_paint(paint, [rect.x, rect.y], surf.scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -1732,7 +1820,7 @@ impl Canvas {
 		hash: u64,
 	) {
 		let scale = surf.scale;
-		let (paint_idx, color) = self.push_paint(paint, [0.0, 0.0]);
+		let (paint_idx, color) = self.push_paint(paint, [0.0, 0.0], scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -2047,7 +2135,7 @@ impl Canvas {
 		if rect.is_empty() || !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let (paint_idx, color) = self.push_paint(paint, [rect.x, rect.y]);
+		let (paint_idx, color) = self.push_paint(paint, [rect.x, rect.y], surf.scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -2084,7 +2172,7 @@ impl Canvas {
 		if area.is_empty() {
 			return;
 		}
-		let (paint_idx, color) = self.push_paint(paint, [0.0, 0.0]);
+		let (paint_idx, color) = self.push_paint(paint, [0.0, 0.0], surf.scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -2103,9 +2191,13 @@ impl Canvas {
 			if valid && sum > 0.0 {
 				let reps = if d.pattern.len() % 2 == 1 { 2 } else { 1 };
 				dash_base = self.data.len() as u32;
+				// Lengths with their running sums before and after, which
+				// the shader binary-searches.
+				let mut acc = 0.0_f32;
 				for _ in 0..reps {
 					for v in &d.pattern {
-						self.data.push([*v, 0.0, 0.0, 0.0]);
+						self.data.push([*v, acc, acc + *v, 0.0]);
+						acc += *v;
 					}
 				}
 				ndash = (d.pattern.len() * reps) as u32;
@@ -2117,44 +2209,7 @@ impl Canvas {
 			[pts_base as f32, pts.len() as f32, dash_base as f32, ndash as f32],
 			[total, offset, flag(round_caps), 0.0],
 		]);
-		let mut tile = STROKE_TILE;
-		for _ in 0..24 {
-			if (area.w / tile).ceil() * (area.h / tile).ceil() <= 16384.0 {
-				break;
-			}
-			tile *= 2.0;
-		}
-		let nx = ((area.w / tile).ceil() as usize).max(1);
-		let ny = ((area.h / tile).ceil() as usize).max(1);
-		let mut lists: Vec<Vec<u32>> = vec![Vec::new(); nx * ny];
-		let reach = pad + tile * std::f32::consts::FRAC_1_SQRT_2;
-		for (s, pair) in pts.windows(2).enumerate() {
-			let (a, b) = (pair[0], pair[1]);
-			let sb =
-				Rect::new(a[0].min(b[0]), a[1].min(b[1]), (a[0] - b[0]).abs(), (a[1] - b[1]).abs())
-					.outset(pad);
-			let fx0 = ((sb.x - area.x) / tile).floor();
-			let fx1 = ((sb.right() - area.x) / tile).floor();
-			let fy0 = ((sb.y - area.y) / tile).floor();
-			let fy1 = ((sb.bottom() - area.y) / tile).floor();
-			if fx1 < 0.0 || fy1 < 0.0 || fx0 >= nx as f32 || fy0 >= ny as f32 {
-				continue;
-			}
-			let (tx0, tx1) = (fx0.max(0.0) as usize, (fx1 as usize).min(nx - 1));
-			let (ty0, ty1) = (fy0.max(0.0) as usize, (fy1 as usize).min(ny - 1));
-			for ty in ty0..=ty1 {
-				for tx in tx0..=tx1 {
-					let c = [area.x + (tx as f32 + 0.5) * tile, area.y + (ty as f32 + 0.5) * tile];
-					if seg_dist(c, a, b) <= reach {
-						lists[ty * nx + tx].push(s as u32);
-					}
-				}
-			}
-		}
-		for (i, list) in lists.iter().enumerate() {
-			if list.is_empty() {
-				continue;
-			}
+		for (t, list) in stroke_tiles(pts, area, pad, STROKE_MIN_TILE / scale) {
 			let base = self.data.len() as u32;
 			for chunk in list.chunks(4) {
 				let mut v = [0.0_f32; 4];
@@ -2162,12 +2217,6 @@ impl Canvas {
 					v[k] = *s as f32;
 				}
 				self.data.push(v);
-			}
-			let (tx, ty) = (i % nx, i / nx);
-			let t = Rect::new(area.x + tx as f32 * tile, area.y + ty as f32 * tile, tile, tile)
-				.intersect(&area);
-			if t.is_empty() {
-				continue;
 			}
 			let mut p = prim(kind::STROKE);
 			p.quad = r4(&t);
@@ -3440,7 +3489,22 @@ impl Canvas {
 					p.v[0] = ink.clamp().premultiply().0;
 					p.v[1][0] = knockout.clamp(0.0, 1.0);
 					p.v[2] = [ext[0] as f32, ext[1] as f32, 0.0, 0.0];
-					self.filter_op(sh, device, ext, p, cur, Tex::Dummy, ops)
+					if p.n == 0 {
+						self.filter_op(sh, device, ext, p, cur, Tex::Dummy, ops)
+					} else {
+						// The square window's least alpha, separably: each
+						// row's least first, then MONOCHROME's column of them.
+						let mut h = FParams::new(fmode::DILATE);
+						h.n = p.n;
+						h.v[0] = [1.0, 0.0, ext[0] as f32, ext[1] as f32];
+						h.flags = 8;
+						let rows = self.filter_op(sh, device, ext, h, cur, Tex::Dummy, ops);
+						let out = self.filter_op(sh, device, ext, p, cur, rows, ops);
+						if release {
+							self.release(rows);
+						}
+						out
+					}
 				},
 				Filter::Ripple { center, time, amplitude, frequency, decay, speed } => {
 					let mut p = spatial(fmode::RIPPLE);
@@ -3700,8 +3764,8 @@ impl Canvas {
 			s *= 0.5;
 			factor *= 2.0;
 		}
-		let r = ((3.0 * s).ceil() as usize).clamp(1, MAX_TAPS);
-		let mut weights = [0.0_f32; MAX_TAPS + 1];
+		let r = ((3.0 * s).ceil() as usize).clamp(1, MAX_TAPS as usize);
+		let mut weights = [0.0_f32; MAX_TAPS as usize + 1];
 		let mut sum = 0.0;
 		for (i, w) in weights.iter_mut().enumerate().take(r + 1) {
 			let x = i as f32;
@@ -4003,5 +4067,68 @@ mod tests {
 		// Coincident corners take the larger radius.
 		let (_, radii) = intersect_rounded(border, (border.0, Radii::all(10.0)));
 		assert_eq!(radii, Radii::all(29.0));
+	}
+
+	#[test]
+	fn crowded_stroke_tiles_split_and_keep_every_nearby_segment() {
+		let cap = MAX_TILE_SEGMENTS as usize;
+		// A zigzag of 500 steep segments, 0.2 px apart: about 58 of them
+		// reach a 6 px tile, the smallest a 48 px tile halves to.
+		let pts: Vec<[f32; 2]> = (0..501)
+			.map(|i| [10.0 + i as f32 * 0.2, if i % 2 == 0 { 10.0 } else { 90.0 }])
+			.collect();
+		let (area, pad) = (Rect::new(0.0, 0.0, 120.0, 100.0), 1.5);
+		let tiles = stroke_tiles(&pts, area, pad, STROKE_MIN_TILE);
+		assert!(tiles.iter().all(|(_, list)| list.len() <= cap));
+		assert!(tiles.iter().any(|(t, _)| t.w == 6.0), "split down to the minimum");
+		for y in 0..200 {
+			for x in 0..240 {
+				let p = [x as f32 * 0.5 + 0.25, y as f32 * 0.5 + 0.25];
+				let near: Vec<u32> = (0..pts.len() as u32 - 1)
+					.filter(|&s| seg_dist(p, pts[s as usize], pts[s as usize + 1]) <= pad)
+					.collect();
+				let tile = tiles.iter().find(|(t, _)| {
+					(t.x..t.right()).contains(&p[0]) && (t.y..t.bottom()).contains(&p[1])
+				});
+				match tile {
+					Some((_, list)) => {
+						assert!(near.iter().all(|s| list.contains(s)), "segments near {p:?}");
+					},
+					None => assert!(near.is_empty(), "no tile at {p:?}"),
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn stroke_tiles_past_the_minimum_keep_the_nearest_segments() {
+		let cap = MAX_TILE_SEGMENTS as usize;
+		// 500 segments scribbled inside a 2 px square around (50, 50).
+		let pts: Vec<[f32; 2]> = (0..501)
+			.map(|i| {
+				let t = i as f32 * 2.399;
+				[50.0 + t.cos(), 50.0 + (t * 1.7).sin()]
+			})
+			.collect();
+		let tiles = stroke_tiles(&pts, Rect::new(0.0, 0.0, 100.0, 100.0), 1.5, STROKE_MIN_TILE);
+		assert!(
+			tiles
+				.iter()
+				.all(|(t, list)| list.len() <= cap && t.w >= STROKE_MIN_TILE)
+		);
+		let (tile, list) = tiles
+			.iter()
+			.find(|(t, _)| (t.x..t.right()).contains(&50.5) && (t.y..t.bottom()).contains(&50.5))
+			.unwrap();
+		assert_eq!(list.len(), cap);
+		let center = [tile.x + tile.w * 0.5, tile.y + tile.h * 0.5];
+		let dist = |s: u32| seg_dist(center, pts[s as usize], pts[s as usize + 1]);
+		let farthest_kept = list.iter().map(|&s| dist(s)).fold(0.0, f32::max);
+		assert!(
+			(0..500)
+				.filter(|s| !list.contains(s))
+				.all(|s| dist(s) >= farthest_kept),
+			"the dropped segments are the farthest"
+		);
 	}
 }

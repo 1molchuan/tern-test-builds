@@ -59,15 +59,14 @@ fn mask_alpha(c: Comp, lp: vec2f) -> f32 {
 	if t <= data[base].x {
 		return data[base].y;
 	}
-	for (var i = 1u; i < n; i++) {
-		let s1 = data[base + i];
-		if t <= s1.x {
-			let s0 = data[base + i - 1u];
-			let f = select(1.0, (t - s0.x) / (s1.x - s0.x), s1.x > s0.x);
-			return mix(s0.y, s1.y, clamp(f, 0.0, 1.0));
-		}
+	let i = stop_search(base, 1u, n, t, false);
+	if i >= n {
+		return data[base + n - 1u].y;
 	}
-	return data[base + n - 1u].y;
+	let s0 = data[base + i - 1u];
+	let s1 = data[base + i];
+	let f = select(1.0, (t - s0.x) / (s1.x - s0.x), s1.x > s0.x);
+	return mix(s0.y, s1.y, clamp(f, 0.0, 1.0));
 }
 
 @fragment

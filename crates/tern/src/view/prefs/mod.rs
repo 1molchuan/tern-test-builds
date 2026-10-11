@@ -412,6 +412,12 @@ impl PrefsApp for Tern {
 			.seen
 			.as_ref()
 			.is_some_and(|seen| switches(seen) != switches(&self.session.settings));
+		// Another renderer shows (or hides) the Restart row.
+		let renderer = self
+			.prefs
+			.seen
+			.as_ref()
+			.is_some_and(|seen| seen.renderer != self.session.settings.renderer);
 		seen(self);
 		self.session.save_settings();
 		if keys {
@@ -421,7 +427,7 @@ impl PrefsApp for Tern {
 			self.session.reload_plugins();
 			crate::plugins::reload(self);
 		}
-		if rows || keys || plugins {
+		if rows || keys || plugins || renderer {
 			kit::refresh(self);
 		}
 	}

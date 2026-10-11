@@ -9,12 +9,12 @@ use std::{
 	},
 };
 
-use glam::{Affine2, Vec2};
+use glam::{Affine2, DVec2, Vec2};
 use parking_lot::Mutex;
 use rustc_hash::FxHasher;
 use tiny_skia::{PathSegment, Stroke};
 
-use crate::{Rect, damage::Feed};
+use crate::{Rect, damage::Feed, limits::MAX_BIN_EDGES};
 
 /// A cheap-clone immutable path, including its quadratic/cubic curves and
 /// contours.
@@ -225,18 +225,64 @@ fn flatten(path: &tiny_skia::Path, tolerance: f32) -> Vec<[f32; 4]> {
 
 /// A tile-local edge index plus reference winding. The shader traces a finite
 /// ray from the reference to the fragment, never a ray across the whole path.
+/// A grid bin holding more than [`MAX_BIN_EDGES`] edges is split into a finer
+/// grid of sub-bins (see [`Tiles::split`]), so no bin's list exceeds the cap.
 #[derive(Debug, Default)]
 pub struct Tiles {
 	pub bounds:     Rect,
 	pub size:       f32,
 	pub width:      usize,
 	pub height:     usize,
+	/// Bins in use: the `width * height` grid row by row, then the sub-bins
+	/// of each split grid bin, row by row.
+	pub count:      usize,
 	pub edges:      Vec<[f64; 4]>,
 	pub tile_edges: Vec<[f32; 4]>,
+	/// Indices into `tile_edges` by bin; lists past `count` are scratch kept
+	/// for their allocations.
 	pub bins:       Vec<Vec<u32>>,
+	/// Bin-local reference point and its winding, by bin.
 	pub references: Vec<[f32; 3]>,
+	/// Subdivision factor (0: not split) and first sub-bin, by bin.
+	pub splits:     Vec<[u32; 2]>,
+	/// Index into `edges` of each tile edge's source.
+	sources:        Vec<u32>,
 	rows:           Vec<Vec<usize>>,
 	crossings:      Vec<(f64, i32)>,
+	/// Candidate sub-bin lists (indices into `edges`) of the bin being split.
+	parts:          Vec<Vec<u32>>,
+	/// Indices into `edges` of the bin being split.
+	parent:         Vec<u32>,
+}
+
+/// Distance from `p` to the segment `e`.
+fn seg_dist(p: DVec2, e: [f64; 4]) -> f64 {
+	let a = DVec2::new(e[0], e[1]);
+	let ab = DVec2::new(e[2], e[3]) - a;
+	let t = ((p - a).dot(ab) / ab.length_squared().max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
+	(p - (a + t * ab)).length()
+}
+
+/// Winding change from `from` to `to` across `list` (indices into `edges`),
+/// by the half-open rules of the shader's `edge_crossing`: chained segments
+/// count every crossing once.
+fn trace(edges: &[[f64; 4]], list: &[u32], from: DVec2, to: DVec2) -> i32 {
+	let ray = to - from;
+	let mut winding = 0;
+	for &i in list {
+		let e = edges[i as usize];
+		let a = DVec2::new(e[0], e[1]) - from;
+		let b = DVec2::new(e[2], e[3]) - from;
+		let na = ray.perp_dot(a);
+		let nb = ray.perp_dot(b);
+		if (na <= 0.0 && nb > 0.0) || (nb <= 0.0 && na > 0.0) {
+			let t = a.perp_dot(b - a) / (nb - na);
+			if t > 0.0 && t <= 1.0 {
+				winding += if nb > na { -1 } else { 1 };
+			}
+		}
+	}
+	winding
 }
 
 /// Clip before narrowing to f32: subtracting huge unbounded endpoints in a
@@ -290,9 +336,11 @@ impl Tiles {
 	) -> bool {
 		self.edges.clear();
 		self.tile_edges.clear();
+		self.sources.clear();
 		self.references.clear();
 		let transformed = &mut self.edges;
 		let tile_edges = &mut self.tile_edges;
+		let sources = &mut self.sources;
 		let mut min = glam::DVec2::splat(f64::INFINITY);
 		let mut max = glam::DVec2::splat(f64::NEG_INFINITY);
 		let m = transform.to_cols_array().map(f64::from);
@@ -374,6 +422,7 @@ impl Tiles {
 						{
 							bins[y * width + x].push(tile_edges.len() as u32);
 							tile_edges.push(edge);
+							sources.push(i as u32);
 						}
 					}
 				}
@@ -424,7 +473,130 @@ impl Tiles {
 		self.size = size;
 		self.width = width;
 		self.height = height;
+		self.count = width * height;
+		self.splits.clear();
+		self.splits.resize(self.count, [0, 0]);
+		for i in 0..width * height {
+			if self.bins[i].len() > MAX_BIN_EDGES as usize {
+				let origin = [bx + (i % width) as f64 * size64, by + (i / width) as f64 * size64];
+				self.split(i, origin, pad);
+			}
+		}
 		true
+	}
+
+	/// Splits grid bin `bin`, whose corner is `origin`, into the coarsest
+	/// grid of 2x2, 4x4 or 8x8 sub-bins holding at most [`MAX_BIN_EDGES`]
+	/// edges each, appended after the bins in use. Each sub-bin's reference
+	/// winding is the parent's plus the crossings on the way from the
+	/// parent's reference. An 8x8 sub-bin still over the cap keeps no edges:
+	/// it is solid at the winding of its reference point, near its center.
+	fn split(&mut self, bin: usize, origin: [f64; 2], pad: f64) {
+		let cap = MAX_BIN_EDGES as usize;
+		let sources = &self.sources;
+		self.parent.clear();
+		self
+			.parent
+			.extend(self.bins[bin].iter().map(|&t| sources[t as usize]));
+		self.bins[bin].clear();
+		if self.parts.len() < 64 {
+			self.parts.resize_with(64, Vec::new);
+		}
+		let mut factor = 1;
+		let mut size = self.size;
+		while factor < 8 {
+			factor *= 2;
+			size *= 0.5;
+			let sub = f64::from(size);
+			let cell = |v: f64| ((v / sub).floor().max(0.0) as usize).min(factor - 1);
+			let parts = &mut self.parts[..factor * factor];
+			for part in parts.iter_mut() {
+				part.clear();
+			}
+			for &i in &self.parent {
+				let e = self.edges[i as usize];
+				let x0 = cell(e[0].min(e[2]) - pad - origin[0]);
+				let x1 = cell(e[0].max(e[2]) + pad - origin[0]);
+				let y0 = cell(e[1].min(e[3]) - pad - origin[1]);
+				let y1 = cell(e[1].max(e[3]) + pad - origin[1]);
+				for y in y0..=y1 {
+					for x in x0..=x1 {
+						let corner = [origin[0] + x as f64 * sub, origin[1] + y as f64 * sub];
+						if tile_edge(e, corner, sub, pad).is_some() {
+							parts[y * factor + x].push(i);
+						}
+					}
+				}
+			}
+			if parts.iter().all(|part| part.len() <= cap) {
+				break;
+			}
+		}
+		let first = self.count;
+		self.count += factor * factor;
+		if self.bins.len() < self.count {
+			self.bins.resize_with(self.count, Vec::new);
+		}
+		self.references.resize(self.count, [0.0; 3]);
+		self.splits.resize(self.count, [0, 0]);
+		self.splits[bin] = [factor as u32, first as u32];
+		let [rx, ry, winding] = self.references[bin];
+		let from = DVec2::new(origin[0] + f64::from(rx), origin[1] + f64::from(ry));
+		let sub = f64::from(size);
+		for (j, part) in self.parts[..factor * factor].iter().enumerate() {
+			let corner =
+				[origin[0] + (j % factor) as f64 * sub, origin[1] + (j / factor) as f64 * sub];
+			let at = |local: Vec2| {
+				DVec2::new(corner[0] + f64::from(local.x), corner[1] + f64::from(local.y))
+			};
+			// Keep the reference off every edge, where the shader's f32 test
+			// could put it on the other side.
+			let mut local = Vec2::new(0.381966 * size, 0.618034 * size);
+			for _ in 0..16 {
+				if self
+					.parent
+					.iter()
+					.all(|&i| seg_dist(at(local), self.edges[i as usize]) > sub * 1e-4)
+				{
+					break;
+				}
+				local.x += 0.01 * size;
+			}
+			let crossed = trace(&self.edges, &self.parent, from, at(local));
+			self.references[first + j] = [local.x, local.y, winding + crossed as f32];
+			let list = &mut self.bins[first + j];
+			list.clear();
+			if part.len() > cap {
+				continue;
+			}
+			for &i in part {
+				if let Some(edge) = tile_edge(self.edges[i as usize], corner, sub, pad) {
+					list.push(self.tile_edges.len() as u32);
+					self.tile_edges.push(edge);
+					self.sources.push(i);
+				}
+			}
+		}
+	}
+
+	/// The bin holding `p` and `p` relative to that bin's corner, found as
+	/// `path_cov` finds them.
+	#[cfg(test)]
+	fn leaf(&self, p: Vec2) -> (usize, Vec2) {
+		let rel = p - Vec2::new(self.bounds.x, self.bounds.y);
+		let cell = (rel / self.size).floor();
+		let mut bin = cell.y as usize * self.width + cell.x as usize;
+		let mut local = rel - cell * self.size;
+		let [factor, first] = self.splits[bin];
+		if factor > 0 {
+			let size = self.size / factor as f32;
+			let sub = (local / size)
+				.floor()
+				.clamp(Vec2::ZERO, Vec2::splat(factor as f32 - 1.0));
+			bin = first as usize + sub.y as usize * factor as usize + sub.x as usize;
+			local -= sub * size;
+		}
+		(bin, local)
 	}
 }
 
@@ -449,6 +621,46 @@ mod tests {
 		assert!(!fine.contains(&[10.0, 0.0, 20.0, 0.0]));
 	}
 
+	/// Winding at `p` from a horizontal ray to the right across every edge.
+	fn exact_winding(tiles: &Tiles, p: Vec2) -> i32 {
+		let mut winding = 0;
+		let py = f64::from(p.y);
+		for e in &tiles.edges {
+			if (e[1] <= py && py < e[3]) || (e[3] <= py && py < e[1]) {
+				let at = e[0] + (py - e[1]) / (e[3] - e[1]) * (e[2] - e[0]);
+				if at > f64::from(p.x) {
+					winding += if e[3] > e[1] { 1 } else { -1 };
+				}
+			}
+		}
+		winding
+	}
+
+	/// Winding at `p` as `path_cov` finds it: its bin's reference winding
+	/// plus the crossings of the bin's edges from the reference to `p`.
+	fn bin_winding(tiles: &Tiles, p: Vec2) -> i32 {
+		let cross = |a: Vec2, b: Vec2| a.x * b.y - a.y * b.x;
+		let (cell, local) = tiles.leaf(p);
+		let reference = tiles.references[cell];
+		let r = Vec2::new(reference[0], reference[1]);
+		let ray = local - r;
+		let mut winding = reference[2] as i32;
+		for &index in &tiles.bins[cell] {
+			let e = tiles.tile_edges[index as usize];
+			let a = Vec2::new(e[0], e[1]) - r;
+			let b = Vec2::new(e[2], e[3]) - r;
+			let na = cross(ray, a);
+			let nb = cross(ray, b);
+			if (na <= 0.0 && nb > 0.0) || (nb <= 0.0 && na > 0.0) {
+				let t = cross(a, b - a) / (nb - na);
+				if t > 0.0 && t <= 1.0 {
+					winding += if nb > na { -1 } else { 1 };
+				}
+			}
+		}
+		winding
+	}
+
 	#[test]
 	fn tile_reference_winding_matches_full_self_intersecting_contours() {
 		let mut b = tiny_skia::PathBuilder::new();
@@ -462,43 +674,57 @@ mod tests {
 		let edges = p.edges(1.0, None);
 		let tiles =
 			Tiles::new(&edges, Affine2::IDENTITY, Rect::new(0.0, 0.0, 96.0, 96.0), 1.0).unwrap();
-		let cross = |a: Vec2, b: Vec2| a.x * b.y - a.y * b.x;
 		for y in 0..24 {
 			for x in 0..24 {
 				let p = Vec2::new(x as f32 * 4.0 + 0.3, y as f32 * 4.0 + 0.7);
-				let mut expected = 0;
-				let py = f64::from(p.y);
-				for e in &tiles.edges {
-					if (e[1] <= py && py < e[3]) || (e[3] <= py && py < e[1]) {
-						let at = e[0] + (py - e[1]) / (e[3] - e[1]) * (e[2] - e[0]);
-						if at > f64::from(p.x) {
-							expected += if e[3] > e[1] { 1 } else { -1 };
-						}
-					}
-				}
-				let tile = (p / tiles.size).floor();
-				let cell = tile.y as usize * tiles.width + tile.x as usize;
-				let local = p - tile * tiles.size;
-				let reference = tiles.references[cell];
-				let r = Vec2::new(reference[0], reference[1]);
-				let ray = local - r;
-				let mut actual = reference[2] as i32;
-				for &index in &tiles.bins[cell] {
-					let e = tiles.tile_edges[index as usize];
-					let a = Vec2::new(e[0], e[1]) - r;
-					let b = Vec2::new(e[2], e[3]) - r;
-					let na = cross(ray, a);
-					let nb = cross(ray, b);
-					if (na <= 0.0 && nb > 0.0) || (nb <= 0.0 && na > 0.0) {
-						let t = cross(a, b - a) / (nb - na);
-						if t > 0.0 && t <= 1.0 {
-							actual += if nb > na { -1 } else { 1 };
-						}
-					}
-				}
-				assert_eq!(actual, expected, "point {p:?}");
+				assert_eq!(bin_winding(&tiles, p), exact_winding(&tiles, p), "point {p:?}");
 			}
 		}
+	}
+
+	#[test]
+	fn crowded_bins_split_within_the_edge_cap_and_keep_their_winding() {
+		// 200 wedges meeting at (64, 64): 400 edges through one point.
+		let mut b = tiny_skia::PathBuilder::new();
+		let wedges = 200;
+		for i in 0..wedges {
+			let angle = |k: f32| (i as f32 + k) * std::f32::consts::TAU / wedges as f32;
+			b.move_to(64.0, 64.0);
+			b.line_to(64.0 + 60.0 * angle(0.0).cos(), 64.0 + 60.0 * angle(0.0).sin());
+			b.line_to(64.0 + 60.0 * angle(0.5).cos(), 64.0 + 60.0 * angle(0.5).sin());
+			b.close();
+		}
+		let p = Path::new(b.finish().unwrap());
+		let edges = p.edges(1.0, None);
+		let tiles =
+			Tiles::new(&edges, Affine2::IDENTITY, Rect::new(0.0, 0.0, 128.0, 128.0), 1.0).unwrap();
+		let fullest = tiles.bins[..tiles.count]
+			.iter()
+			.map(Vec::len)
+			.max()
+			.unwrap();
+		assert!(fullest <= MAX_BIN_EDGES as usize, "{fullest} edges in one bin");
+		assert!(tiles.splits.iter().any(|s| s[0] == 8), "the center bins split to 4 px");
+		let mut checked = 0;
+		for y in 0..128 {
+			for x in 0..128 {
+				let p = Vec2::new(x as f32 + 0.3, y as f32 + 0.7);
+				// Within a few px of the center, sub-bins over the cap are
+				// solid; past the bounds, the shader draws nothing.
+				let b = tiles.bounds;
+				if p.distance(Vec2::splat(64.0)) < 10.0
+					|| p.x < b.x
+					|| p.y < b.y
+					|| p.x >= b.right()
+					|| p.y >= b.bottom()
+				{
+					continue;
+				}
+				assert_eq!(bin_winding(&tiles, p), exact_winding(&tiles, p), "point {p:?}");
+				checked += 1;
+			}
+		}
+		assert!(checked > 14000, "{checked} points");
 	}
 
 	#[test]

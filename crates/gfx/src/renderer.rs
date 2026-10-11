@@ -32,6 +32,7 @@ use crate::{
 	canvas::{Access, Canvas, Env, FragViews, Fragments, Pool, Recycler, Rendered, View},
 	gpu_types::{FParams, Globals, fmode},
 	image::{ImageData, ImageFormat, ImageRegion},
+	limits,
 	scene::{BlendMode, FragmentId, GlyphSource, ImageId, ImageLease, ImageRetirement, Scene},
 	surface::Acquired,
 	timing::Stamp,
@@ -538,7 +539,7 @@ fn pipeline(device: &wgpu::Device, d: &PipelineDesc<'_>) -> wgpu::RenderPipeline
 		vertex:         wgpu::VertexState {
 			module:              d.module,
 			entry_point:         Some(d.vs),
-			compilation_options: wgpu::PipelineCompilationOptions::default(),
+			compilation_options: loop_caps(),
 			buffers:             &[],
 		},
 		primitive:      wgpu::PrimitiveState { topology: d.topology, ..Default::default() },
@@ -547,7 +548,7 @@ fn pipeline(device: &wgpu::Device, d: &PipelineDesc<'_>) -> wgpu::RenderPipeline
 		fragment:       Some(wgpu::FragmentState {
 			module:              d.module,
 			entry_point:         Some(d.fs),
-			compilation_options: wgpu::PipelineCompilationOptions::default(),
+			compilation_options: loop_caps(),
 			targets:             &[Some(wgpu::ColorTargetState {
 				format:     d.format,
 				blend:      d.blend,
@@ -557,6 +558,12 @@ fn pipeline(device: &wgpu::Device, d: &PipelineDesc<'_>) -> wgpu::RenderPipeline
 		multiview_mask: None,
 		cache:          None,
 	})
+}
+
+/// Compilation options supplying the loop caps every 2D shader module
+/// declares ([`crate::limits`]).
+fn loop_caps() -> wgpu::PipelineCompilationOptions<'static> {
+	wgpu::PipelineCompilationOptions { constants: limits::CONSTANTS, ..Default::default() }
 }
 
 fn tex_bind(
@@ -615,6 +622,8 @@ impl Pipelines {
 			device,
 			"stencil filter",
 			Cow::Borrowed(concat!(
+				include_str!("shaders/limits.wgsl"),
+				"\n",
 				include_str!("shaders/shape_math.wgsl"),
 				"\n",
 				include_str!("shaders/shape_data.wgsl"),
@@ -684,6 +693,8 @@ impl Raster {
 			device,
 			"stencil prim",
 			concat!(
+				include_str!("shaders/limits.wgsl"),
+				"\n",
 				include_str!("shaders/shape_math.wgsl"),
 				"\n",
 				include_str!("shaders/shape_data.wgsl"),
@@ -698,6 +709,8 @@ impl Raster {
 			device,
 			"stencil composite",
 			concat!(
+				include_str!("shaders/limits.wgsl"),
+				"\n",
 				include_str!("shaders/shape_math.wgsl"),
 				"\n",
 				include_str!("shaders/shape_data.wgsl"),

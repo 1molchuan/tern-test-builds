@@ -60,6 +60,8 @@ pub mod filetree;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod firstrun;
 pub mod gitinfo;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod gpu;
 pub mod inbox;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod kickoff;

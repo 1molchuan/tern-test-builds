@@ -231,8 +231,9 @@ fn window<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	let opens = system::opens(launch.urls, launch.files, &cwd);
 	let mut app_args = opts.positional;
 	app_args.extend(opts.app);
-	// The device opens while the app boots and the platform launches.
-	let gpu = match live::open_gpu() {
+	// The device the app picks opens while the app boots and the platform
+	// launches.
+	let gpu = match live::open_gpu(A::gpu_choice) {
 		Ok(gpu) => gpu,
 		Err(err) => return Ok(fail_window::<A>(format!("no GPU: {err}"))),
 	};
