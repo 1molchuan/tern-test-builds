@@ -1492,7 +1492,8 @@ pub fn sync(app: &mut Tern) {
 		app.ui.set_text(n.link_t, &link.text());
 	}
 	// Only an in-process Carly has the realtime voice.
-	app.ui.set_attr(n.mic, "hidden", !thinks_here(app));
+	let hidden = !thinks_here(app);
+	app.ui.set_attr(n.mic, "hidden", hidden);
 	// The card shows the last turn this window had, never one omp kept from
 	// before.
 	let last = app.carly.turns.len().checked_sub(1).filter(|&i| {
@@ -2037,7 +2038,7 @@ done
 		assert!(!hosted(&second).leased());
 
 		// A task due in a second, scheduled by the first, which then waits.
-		tasks::add(
+		let stretch = tasks::add(
 			&mut first,
 			json!({ "title": "Stretch", "when": "in 1s", "prompt": "Time to stretch." }),
 			By::Carly,
@@ -2050,18 +2051,19 @@ done
 			poll(&mut second);
 		}
 		assert!(
-			second.carly.turns.iter().all(|t| t.kind != Kind::Task),
+			second.carly.turns.iter().all(|t| t.task.is_none()),
 			"a window without her lease fires nothing"
 		);
 
 		// Use here: the second window takes her, adopts her host's schedule
 		// and fires the due task; the first lets go without firing it.
 		take(&mut second);
+		// Her reply ("Hello there") turns the task's turn into an alert.
 		until(&mut second, "the task to run", |app| {
 			app.carly
 				.turns
 				.iter()
-				.any(|t| t.kind == Kind::Task && t.asked == "Stretch")
+				.any(|t| t.task == Some(stretch) && t.asked == "Stretch" && t.done)
 		});
 		assert!(hosted(&second).leased());
 		let deadline = Instant::now() + Duration::from_secs(10);
@@ -2083,7 +2085,7 @@ done
 		}
 		poll(&mut first);
 		assert!(!hosted(&first).leased());
-		assert!(first.carly.turns.iter().all(|t| t.kind != Kind::Task));
+		assert!(first.carly.turns.iter().all(|t| t.task.is_none()));
 	}
 
 	#[test]

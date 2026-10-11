@@ -35,7 +35,7 @@ use stencil_kit::{
 use stencil_sqlite::{
 	export::{DumpOptions, DumpWhat},
 	ident::{self, ObjectId},
-	ops::{Dest, Op, Reply},
+	ops::{Op, Reply},
 	schema::Schema,
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
@@ -490,6 +490,11 @@ pub(super) fn accept(app: &mut Tern, id: u64, path: Option<PathBuf>) {
 		),
 		_ => (None, None),
 	};
+	// A browser tab downloads the dump under that name.
+	if cfg!(target_arch = "wasm32") {
+		start(app, id, PathBuf::from(name.unwrap_or_else(|| String::from("dump.sql"))));
+		return;
+	}
 	let filter = |name: &str, ext: &str| FileFilter {
 		name:       name.to_owned(),
 		extensions: vec![ext.to_owned()],
@@ -535,13 +540,15 @@ fn start(app: &mut Tern, id: u64, path: PathBuf) {
 	let file = path
 		.file_name()
 		.map_or_default(|n| n.to_string_lossy().into_owned());
-	let op = Op::Dump { options, dest: Dest::File(path.clone()) };
+	let (dest, transfer) = super::export_dest(app, id, &path);
+	let op = Op::Dump { options, dest };
 	super::job(app, id, &format!("Exporting {file}…"), op, move |app: &mut Tern, id, reply| {
 		let result = match reply {
 			Reply::Exported(results) => results.into_iter().next(),
 			_ => None,
 		};
 		let result = result.unwrap_or_else(|| Err(Some(String::from("The export didn't run"))));
+		let result = super::deliver(app, id, transfer, &path, result);
 		landed(app, id, &path, result);
 	});
 }

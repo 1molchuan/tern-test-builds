@@ -25,7 +25,7 @@ use stencil_sqlite::{
 	conn::coerce_edit,
 	filter::CellFilter,
 	ident,
-	ops::{Engine as _, Op, Reply, Ticket},
+	ops::{Op, Reply, Ticket},
 	query::rowid_value,
 };
 use stencil_ui::{DragData, EventKind, Key, NodeId, Ui, ui};
@@ -898,17 +898,28 @@ pub fn dropped(app: &mut Tern, id: u64, row: usize, col: usize, data: &DragData)
 	let Some(rowid) = rowid_of(app, id, row) else {
 		return;
 	};
-	if let Some(path) = data.files.first() {
-		if path
+	// A path on this machine, or (a browser tab) a file's contents.
+	let file = data
+		.files
+		.first()
+		.map(|path| (path.to_string_lossy().into_owned(), None))
+		.or_else(|| data.blobs.first().map(|b| (b.name.clone(), Some(&b.bytes))));
+	if let Some((shown, contents)) = file {
+		let csv = std::path::Path::new(&shown)
 			.extension()
-			.is_some_and(|e| e.eq_ignore_ascii_case("csv"))
-			&& data.files.len() == 1
-			&& col == 0
-		{
-			super::dialogs::import_csv_paths(app, id, data.files.clone());
+			.is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+		if csv && data.files.len() + data.blobs.len() == 1 && col == 0 {
+			let contents = data.blobs.iter().map(|b| (b.name.clone(), std::sync::Arc::clone(&b.bytes)));
+			let files = super::dialogs::ImportFile::window(&data.files, contents);
+			super::dialogs::import_csv_window(app, id, files);
 			return;
 		}
-		match std::fs::read(path) {
+		let read = match (contents, data.files.first()) {
+			(Some(bytes), _) => Ok(bytes.to_vec()),
+			(None, Some(path)) => std::fs::read(path).map_err(|e| e.to_string()),
+			(None, None) => Err(String::from("Nothing was dropped")),
+		};
+		match read {
 			Ok(bytes) => {
 				let value = match String::from_utf8(bytes) {
 					Ok(text) if !stencil_sqlite::data::is_binary(text.as_bytes(), None) => {
@@ -917,7 +928,7 @@ pub fn dropped(app: &mut Tern, id: u64, row: usize, col: usize, data: &DragData)
 					Ok(text) => Value::Blob(text.into_bytes()),
 					Err(e) => Value::Blob(e.into_bytes()),
 				};
-				let name = path
+				let name = std::path::Path::new(&shown)
 					.file_name()
 					.map_or_default(|n| n.to_string_lossy().into_owned());
 				write_many(
@@ -927,12 +938,9 @@ pub fn dropped(app: &mut Tern, id: u64, row: usize, col: usize, data: &DragData)
 					Some(format!("Put {name} in the cell")),
 				);
 			},
-			Err(e) => stencil_kit::toast_level(
-				&mut app.ui,
-				ToastLevel::Error,
-				"Couldn't read the file",
-				&e.to_string(),
-			),
+			Err(e) => {
+				stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't read the file", &e);
+			},
 		}
 		return;
 	}

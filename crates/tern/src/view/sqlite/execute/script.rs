@@ -5,12 +5,17 @@
 
 use std::{convert::Infallible, fmt, str::FromStr};
 
-use stencil_sqlite::{conn::Source, run::Scope};
+use stencil_sqlite::conn::Source;
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_sqlite::run::Scope;
 use stencil_window::grammar::{self, Arg, Grammar, OnOff, Token};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
-use super::{Chord, complete, log, results, run, tabs};
+use super::{Chord, results};
+#[cfg(not(target_arch = "wasm32"))]
+use super::{complete, log, run, tabs};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::view::Tern;
 
 /// A `sqlite execute …` world command.
@@ -234,7 +239,7 @@ impl Script {
 			tabs::load(app, id);
 		}
 		match self {
-			Self::New(title) => tabs::new_tab(app, id, title.clone(), String::new(), None),
+			Self::New(title) => tabs::new_tab(app, id, title.clone(), String::new()),
 			Self::Text(Text(text)) => {
 				let key = current_key(app, id)?;
 				tabs::set_text(app, id, key, text);

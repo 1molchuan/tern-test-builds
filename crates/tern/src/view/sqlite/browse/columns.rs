@@ -29,7 +29,7 @@ use stencil_kit::{
 use stencil_sqlite::{
 	conn::Source,
 	ident::{self, ObjectId},
-	ops::{Engine as _, Op, Points, Reply, Ticket},
+	ops::{Op, Points, Reply, Ticket},
 	project::BrowseSettings,
 	query::{self, Additive, Direction, Query},
 };
@@ -558,21 +558,14 @@ fn save_menu(app: &mut Tern, id: u64, ev: &Event) {
 	let r = app.ui.rect(ev.current);
 	let item = |chord: Chord| MenuItem::new(chord.label()).sub(caps(chord));
 	let writable = app.stage.sqlite(id).is_some_and(SqliteView::writable);
-	let mut items = Vec::with_capacity(4);
-	if dialogs::WINDOW_FILES {
-		items.extend([
-			item(Chord::ExportCsv)
-				.on_click(move |app: &mut Tern| export(app, id, dialogs::DataKind::Csv)),
-			item(Chord::ExportJson)
-				.on_click(move |app: &mut Tern| export(app, id, dialogs::DataKind::Json)),
-			MenuItem::separator(),
-		]);
-	}
-	items.push(
+	let items = vec![
+		item(Chord::ExportCsv).on_click(move |app: &mut Tern| export(app, id, dialogs::DataKind::Csv)),
+		item(Chord::ExportJson).on_click(move |app: &mut Tern| export(app, id, dialogs::DataKind::Json)),
+		MenuItem::separator(),
 		item(Chord::SaveAsView)
 			.disabled(!writable)
 			.on_click(move |app: &mut Tern| ask_view(app, id)),
-	);
+	];
 	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
 }
 
@@ -1125,7 +1118,7 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 		Chord::UnlockView => tab.query.is_view,
 		Chord::EditDisplayFormat => tab.grid.current().is_none_or(|p| p.col > 0),
 		Chord::SaveAsView => view.writable(),
-		Chord::ExportCsv | Chord::ExportJson => dialogs::WINDOW_FILES,
+		Chord::ExportCsv | Chord::ExportJson => true,
 		Chord::Bold
 		| Chord::Italic
 		| Chord::Underline

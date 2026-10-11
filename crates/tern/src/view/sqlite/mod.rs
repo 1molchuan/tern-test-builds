@@ -81,19 +81,20 @@ use stencil_sqlite::{
 };
 use stencil_ui::{Component, Event, Key, NodeId, PointerButton, Ui, css::Length, ui};
 use stencil_window::{
-	DialogId, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick, SaveDialog,
+	DialogId, DialogResult, FileFilter, MessageBox, MessageKind,
 };
 
 use super::{
 	Tern, guard,
 	keymap::{SqliteChord, sqlite::tools::Key as ToolsKey},
 	menus,
+	pathask::{self, PathAsk, PathKind},
 };
 use crate::{
 	daemon::client::SqliteSession,
 	session::{
 		Pane, Session,
-		file::Where,
+		file::{FileRef, Where},
 		hosts,
 		sqlite::{
 			Area, MAX_SHEET_WIDTH, MEMORY_TITLE, MIN_SHEET_WIDTH, Sheet, SqliteBlock, Start, Target,
@@ -153,13 +154,6 @@ impl Sqlite {
 
 /// What a native dialog asks.
 enum Ask {
-	/// New database…: where to create it.
-	Create,
-	/// Open database…: which file (read-only or not).
-	Open {
-		/// Open it read-only.
-		read_only: bool,
-	},
 	/// Revert block `id`'s changes: button 0 reverts.
 	Revert(u64),
 	/// Closing blocks with unwritten changes (or in-memory data): button 0
@@ -187,8 +181,6 @@ enum Ask {
 		/// The collation.
 		name: String,
 	},
-	/// Save Database As…: where block `id`'s database goes.
-	SaveAs(u64),
 }
 
 /// A step of a block's close sequence before its database's own question
@@ -412,6 +404,15 @@ pub struct SqliteView {
 	/// The project to apply once the database opened (a `.sqbpro`): its
 	/// path and XML.
 	project:          Option<(PathBuf, String)>,
+	/// The project file read or written as the block's document, if one
+	/// is.
+	project_io:       Option<project::Io>,
+	/// The command-line startup going on: what is left, and the document
+	/// of the SQL file being read.
+	startup:          Option<(crate::session::sqlite::Startup, Option<super::file::DocHandle>)>,
+	/// The project file's path and XML as last read or written (what
+	/// [`project::modified`] compares with).
+	project_disk:     Option<(PathBuf, String)>,
 	/// Closing it was settled (written, or its loss accepted): the guard
 	/// lets it go.
 	settled:          bool,
@@ -784,6 +785,9 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 		inbox: Inbox::default(),
 		jobs: Vec::new(),
 		project: None,
+		project_io: None,
+		project_disk: None,
+		startup: None,
 		settled: false,
 		then: None,
 		closing: None,
@@ -831,24 +835,21 @@ pub fn start(app: &mut Tern, id: u64) {
 	let Some(block) = app.session.pane(id).and_then(Pane::sqlite).cloned() else {
 		return;
 	};
-	let mut project = app.sqlite.projects.remove(&id);
-	// A project opened from the command line: its file, read here.
+	let project = app.sqlite.projects.remove(&id);
+	if let Some((path, xml)) = &project
+		&& let Some(view) = app.stage.sqlite_mut(id)
+	{
+		view.project_disk = Some((path.clone(), xml.clone()));
+	}
+	// A project opened from the command line or on another host: its file,
+	// read through the block's document first; the open waits for it.
 	if project.is_none()
 		&& block.startup.as_ref().is_some_and(|s| s.project)
 		&& let Some(file) = &block.project_file
 	{
-		match std::fs::read_to_string(file) {
-			Ok(xml) => project = Some((file.clone(), xml)),
-			Err(e) => {
-				tracing::warn!(id, path = %file.display(), error = %e, "couldn't read the project");
-				stencil_kit::toast_level(
-					&mut app.ui,
-					ToastLevel::Error,
-					"Couldn't read the project",
-					&e.to_string(),
-				);
-			},
-		}
+		project::read(app, id, file.clone());
+		app.session.sqlite_started(id);
+		return;
 	}
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.project = project;
@@ -858,6 +859,45 @@ pub fn start(app: &mut Tern, id: u64) {
 		begin_open(app, id);
 	}
 	app.session.sqlite_started(id);
+}
+
+/// Block `id`'s project file `path` was read for its open ([`start`]):
+/// the database opens with it applied (a block still holding the project
+/// file itself as its database, an open on another host, takes the
+/// project's database first), or without it when it didn't read.
+pub(crate) fn project_read(app: &mut Tern, id: u64, path: &Path, read: Result<String, String>) {
+	let Some(block) = app.session.pane(id).and_then(Pane::sqlite).cloned() else {
+		return;
+	};
+	let placeholder = block.target.path() == Some(path);
+	let head = read.and_then(|xml| {
+		stencil_sqlite::project::head(&xml, path)
+			.map(|head| (head, xml))
+			.map_err(|e| e.to_string())
+	});
+	match head {
+		Ok((head, xml)) => {
+			if placeholder {
+				let read_only = head.read_only || block.target.read_only();
+				app.session
+					.set_sqlite_target(id, Target::File { path: head.db, read_only });
+			}
+			if let Some(view) = app.stage.sqlite_mut(id) {
+				view.project = Some((path.to_path_buf(), xml));
+			}
+		},
+		Err(e) => {
+			tracing::warn!(id, path = %path.display(), error = %e, "couldn't read the project");
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't read the project", &e);
+			if placeholder {
+				if let Some(view) = app.stage.sqlite_mut(id) {
+					view.phase = Phase::Failed(format!("Couldn't read the project: {e}"));
+				}
+				return;
+			}
+		},
+	}
+	begin_open(app, id);
 }
 
 /// Opens (or creates) block `id`'s database on its connection (one is
@@ -997,10 +1037,12 @@ pub fn poll(app: &mut Tern) {
 	let mut landed = false;
 	for id in ids {
 		if let Some(view) = app.stage.sqlite_mut(id)
-			&& let Some(db) = &view.db
+			&& let Some(db) = view.db.as_deref()
 		{
 			view.inbox.fill(db);
 		}
+		landed |= project::poll(app, id);
+		landed |= poll_startup(app, id);
 		landed |= poll_open(app, id);
 		landed |= poll_jobs(app, id);
 		landed |= area_poll(app, id);
@@ -1057,11 +1099,11 @@ fn poll_file(app: &mut Tern, id: u64) -> bool {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return false;
 	};
-	if !view
+	let on_host = view.hosted.as_ref().is_some_and(|h| h.take_changed());
+	let here = view
 		.file_changed
-		.swap(false, std::sync::atomic::Ordering::Relaxed)
-		|| !view.is_open()
-	{
+		.swap(false, std::sync::atomic::Ordering::Relaxed);
+	if !(here || on_host) || !view.is_open() {
 		return false;
 	}
 	tracing::debug!(id, "database file changed on disk, refreshing");
@@ -1071,53 +1113,59 @@ fn poll_file(app: &mut Tern, id: u64) -> bool {
 
 /// Keeps a watch on each read-only database's file while the Databases
 /// preference "Refresh read-only databases" is on (DB4S `db/watcher`),
-/// and none otherwise.
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+/// and none otherwise: here on this machine, by the host's daemon on
+/// another host ([`SqliteSession::watch`]).
 fn sync_watches(app: &mut Tern) {
 	let on = app.session.settings.sqlite.watch_read_only;
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	let wake = app.sqlite.wake();
 	let Tern { session, stage, .. } = app;
 	for view in stage.sqlite_views() {
-		let path = session
-			.pane(view.id)
-			.and_then(Pane::sqlite)
-			.and_then(|b| b.target.path().map(Path::to_path_buf));
-		// Another host's file isn't this machine's to watch.
-		let want = on
-			&& view.is_open()
-			&& view.status.read_only
-			&& hosts::on_this_machine(hosts::host_of(view.id));
-		match (want, path, view.watch.is_some()) {
-			(true, Some(path), false) => {
-				let changed = Arc::clone(&view.file_changed);
-				let wake = wake.clone();
-				let sink: stencil_platform::watch::Sink = Box::new(move |_events| {
-					changed.store(true, std::sync::atomic::Ordering::Relaxed);
-					wake();
-				});
-				match stencil_platform::watch::files(WATCH_LATENCY, sink) {
-					Ok(watch) => {
-						watch.add(&path);
-						tracing::debug!(id = view.id, path = %path.display(), "watching database file");
-						view.watch = Some(watch);
-					},
-					Err(e) => {
-						tracing::warn!(id = view.id, path = %path.display(), error = %e, "can't watch database file");
-					},
-				}
-			},
-			(false, _, true) | (_, None, true) => {
-				tracing::debug!(id = view.id, "stopped watching database file");
-				view.watch = None;
-			},
-			_ => {},
+		let want = on && view.is_open() && view.status.read_only;
+		if let Some(hosted) = &view.hosted {
+			hosted.watch(want);
+			continue;
 		}
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		watch_here(view, session, want, &wake);
+		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+		let _ = (&session, want);
 	}
 }
 
-/// No file watching on this platform.
-#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-const fn sync_watches(_app: &mut Tern) {}
+/// Keeps `view`'s watch on its file on this machine while `want`.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn watch_here(view: &mut SqliteView, session: &Session, want: bool, wake: &stencil_sqlite::Wake) {
+	let path = session
+		.pane(view.id)
+		.and_then(Pane::sqlite)
+		.and_then(|b| b.target.path().map(Path::to_path_buf));
+	match (want, path, view.watch.is_some()) {
+		(true, Some(path), false) => {
+			let changed = Arc::clone(&view.file_changed);
+			let wake = Arc::clone(wake);
+			let sink: stencil_platform::watch::Sink = Box::new(move |_events| {
+				changed.store(true, std::sync::atomic::Ordering::Relaxed);
+				wake();
+			});
+			match stencil_platform::watch::files(WATCH_LATENCY, sink) {
+				Ok(watch) => {
+					watch.add(&path);
+					tracing::debug!(id = view.id, path = %path.display(), "watching database file");
+					view.watch = Some(watch);
+				},
+				Err(e) => {
+					tracing::warn!(id = view.id, path = %path.display(), error = %e, "can't watch database file");
+				},
+			}
+		},
+		(false, _, true) | (_, None, true) => {
+			tracing::debug!(id = view.id, "stopped watching database file");
+			view.watch = None;
+		},
+		_ => {},
+	}
+}
 
 /// How long the database watch gathers changes before it reports (a
 /// writer's burst refreshes once).
@@ -1199,46 +1247,92 @@ fn answer_collation(app: &mut Tern, id: u64, name: String, button: usize) {
 }
 
 /// Runs what the command line asked of block `id` once its database
-/// opened (DB4S `Application`): each SQL file as it comes, then Browse
-/// Data on the table, then Import CSV with the files.
+/// opened (DB4S `Application`): each SQL file as it comes (read on the
+/// block's host as its document, in order), then Browse Data on the
+/// table, then Import CSV with the files (the host's: the engine reads
+/// them).
 fn run_startup(app: &mut Tern, id: u64) {
 	let Some(startup) = app.session.take_sqlite_startup(id) else {
 		return;
 	};
-	let _span =
-		tracing::debug_span!("startup", id, sql = startup.sql.len(), csv = startup.import_csv.len())
-			.entered();
-	for path in &startup.sql {
+	tracing::debug!(id, sql = startup.sql.len(), csv = startup.import_csv.len(), "startup");
+	if let Some(view) = app.stage.sqlite_mut(id) {
+		view.startup = Some((startup, None));
+	}
+	poll_startup(app, id);
+}
+
+/// Goes on with block `id`'s command-line startup: the next SQL file once
+/// it read, then the rest; whether anything happened.
+fn poll_startup(app: &mut Tern, id: u64) -> bool {
+	let mut moved = false;
+	loop {
+		let Some((startup, reading)) = app.stage.sqlite_mut(id).and_then(|v| v.startup.take()) else {
+			return moved;
+		};
+		let Some(path) = startup.sql.first().cloned() else {
+			if let Some(table) = &startup.table {
+				browse::show_table(app, id, &stencil_sqlite::ObjectId::main(table.clone()));
+				show_area(app, id, Area::Browse);
+			}
+			if !startup.import_csv.is_empty() {
+				dialogs::import_csv_host(app, id, startup.import_csv);
+			}
+			return true;
+		};
+		let Some(handle) = reading else {
+			let file = FileRef { host: hosts::host_of(id), path };
+			let handle = super::file::open_document(app, id, &file, false);
+			if let Some(view) = app.stage.sqlite_mut(id) {
+				view.startup = Some((startup, Some(handle)));
+			}
+			moved = true;
+			continue;
+		};
+		let read = match super::file::document(app, handle) {
+			None => Err(String::from("The file closed")),
+			Some(state) => match (&state.load, &state.text) {
+				(stencil_editor::Load::Opening | stencil_editor::Load::Loading { .. }, _) => {
+					if let Some(view) = app.stage.sqlite_mut(id) {
+						view.startup = Some((startup, Some(handle)));
+					}
+					return moved;
+				},
+				(stencil_editor::Load::Failed(failure), _) => Err(
+					state
+						.failed
+						.as_ref()
+						.map_or_else(|| failure.detail.clone(), ToString::to_string),
+				),
+				(_, None) => Err(String::from("The file isn't text.")),
+				(_, Some(text)) => Ok(text.to_string()),
+			},
+		};
+		super::file::close_document(app, handle);
+		let mut startup = startup;
+		startup.sql.remove(0);
 		let name = path
 			.file_name()
 			.map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-		let sql = match std::fs::read_to_string(path) {
-			Ok(sql) => sql,
+		match read {
+			Ok(sql) => {
+				if let Some(view) = app.stage.sqlite_mut(id) {
+					view.submit(format!("Ran {name}"), true, Op::Batch {
+						sql,
+						mode: stencil_sqlite::run::Batch::Clean,
+						undo_point: false,
+					});
+				}
+			},
 			Err(e) => {
 				tracing::warn!(id, path = %path.display(), error = %e, "couldn't read startup SQL");
-				stencil_kit::toast_level(
-					&mut app.ui,
-					ToastLevel::Error,
-					&format!("Couldn't read {name}"),
-					&e.to_string(),
-				);
-				continue;
+				stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &format!("Couldn't read {name}"), &e);
 			},
-		};
-		if let Some(view) = app.stage.sqlite_mut(id) {
-			view.submit(format!("Ran {name}"), true, Op::Batch {
-				sql,
-				mode: stencil_sqlite::run::Batch::Clean,
-				undo_point: false,
-			});
 		}
-	}
-	if let Some(table) = &startup.table {
-		browse::show_table(app, id, &stencil_sqlite::ObjectId::main(table.clone()));
-		show_area(app, id, Area::Browse);
-	}
-	if !startup.import_csv.is_empty() {
-		dialogs::import_csv_paths(app, id, startup.import_csv);
+		if let Some(view) = app.stage.sqlite_mut(id) {
+			view.startup = Some((startup, None));
+		}
+		moved = true;
 	}
 }
 
@@ -2025,18 +2119,26 @@ pub fn ask_save_as(app: &mut Tern, id: u64) {
 		.and_then(|b| b.target.path())
 		.and_then(Path::file_name)
 		.map_or_else(|| String::from("database.db"), |n| n.to_string_lossy().into_owned());
-	let dialog = app.system.save_dialog(SaveDialog {
-		title: Some(String::from("Save database as")),
+	let host = hosts::host_of(id);
+	let ask = PathAsk {
+		host,
+		dir: host_dialog_dir(app, host),
+		title: String::from("Save database as"),
+		kind: PathKind::Save { name, exts: database_exts(&app.session.settings.sqlite) },
 		button: Some(String::from("Save")),
-		directory: dialog_dir(app),
-		name: Some(name),
-		filters: filters(&app.session.settings.sqlite)
-			.into_iter()
-			.filter(|f| !f.extensions.iter().any(|e| e == prefs::PROJECT_EXTENSION))
-			.collect(),
-		..SaveDialog::default()
-	});
-	app.sqlite.asks.push((dialog, Ask::SaveAs(id)));
+		filters: database_filters(&app.session.settings.sqlite),
+	};
+	pathask::ask(
+		app,
+		ask,
+		Box::new(move |app: &mut Tern, file: Option<FileRef>| {
+			if let Some(file) = file {
+				note_host_dir(app, &file);
+				save_as(app, id, &file.path);
+				app.render();
+			}
+		}),
+	);
 }
 
 /// Copies block `id`'s database to `path` (replacing a file there, which
@@ -2427,21 +2529,6 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 	};
 	let (_, ask) = app.sqlite.asks.remove(at);
 	match (ask, result) {
-		(Ask::Create, DialogResult::Save(Some(path))) => {
-			note_dir(app, path);
-			let _ = std::fs::remove_file(path);
-			app.session.new_sqlite(
-				Target::File { path: path.clone(), read_only: false },
-				Start::Create,
-				Where::Beside,
-			);
-		},
-		(Ask::Open { read_only }, DialogResult::Open { files, .. }) => {
-			if let Some(path) = files.first() {
-				note_dir(app, path);
-				open_path(app, path, read_only, Where::Default);
-			}
-		},
 		(Ask::Revert(block), DialogResult::Message { button: 0, .. }) => revert(app, block),
 		(Ask::Close { blocks, writes, then }, DialogResult::Message { button, .. }) => {
 			answer_close(app, &blocks, writes, then, *button);
@@ -2454,10 +2541,6 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 			answer_collation(app, block, name, *button);
 		},
 		(Ask::Collation { id: block, name }, _) => answer_collation(app, block, name, 2),
-		(Ask::SaveAs(block), DialogResult::Save(Some(path))) => {
-			note_dir(app, path);
-			save_as(app, block, path);
-		},
 		(Ask::Area(block, AreaAsk::Dialogs(asked)), result) => {
 			dialogs::answer(app, block, asked, result);
 		},
@@ -2499,6 +2582,45 @@ fn dialog_dir(app: &Tern) -> Option<PathBuf> {
 		.map(PathBuf::from)
 }
 
+/// The folder a path ask on `host` starts in: [`dialog_dir`] on this
+/// machine (the location policy names its folders), the picker's own
+/// elsewhere.
+pub(crate) fn host_dialog_dir(app: &Tern, host: hosts::HostId) -> Option<PathBuf> {
+	if hosts::on_this_machine(host) {
+		dialog_dir(app)
+	} else {
+		None
+	}
+}
+
+/// Remembers the folder of `file` for the next dialog when it is on this
+/// machine ([`note_dir`]).
+pub(crate) fn note_host_dir(app: &mut Tern, file: &FileRef) {
+	if hosts::on_this_machine(file.host) {
+		note_dir(app, &file.path);
+	}
+}
+
+/// The database file extensions the settings name (without dots, no
+/// wildcard), for a host path ask.
+fn database_exts(settings: &SqliteSettings) -> Vec<String> {
+	settings
+		.file_types
+		.iter()
+		.flat_map(|t| t.extensions())
+		.filter(|e| *e != "*")
+		.map(str::to_owned)
+		.collect()
+}
+
+/// [`filters`] without projects (where a database is written).
+fn database_filters(settings: &SqliteSettings) -> Vec<FileFilter> {
+	filters(settings)
+		.into_iter()
+		.filter(|f| !f.extensions.iter().any(|e| e == prefs::PROJECT_EXTENSION))
+		.collect()
+}
+
 /// The database file types the dialogs offer (the settings' DB file
 /// extensions), then all files.
 fn filters(settings: &SqliteSettings) -> Vec<FileFilter> {
@@ -2522,20 +2644,43 @@ fn filters(settings: &SqliteSettings) -> Vec<FileFilter> {
 	filters
 }
 
-/// New database…: asks where to create it (DB4S's Ctrl+N).
+/// New database…: asks where to create it on the current host (DB4S's
+/// Ctrl+N).
 pub fn new_database(app: &mut Tern) {
-	let dialog = app.system.save_dialog(SaveDialog {
-		title: Some(String::from("New database")),
+	let host = app.session.current_host();
+	let ask = PathAsk {
+		host,
+		dir: host_dialog_dir(app, host),
+		title: String::from("New database"),
+		kind: PathKind::Save {
+			name: String::from("database.db"),
+			exts: database_exts(&app.session.settings.sqlite),
+		},
 		button: Some(String::from("Create")),
-		directory: dialog_dir(app),
-		name: Some(String::from("database.db")),
-		filters: filters(&app.session.settings.sqlite)
-			.into_iter()
-			.filter(|f| !f.extensions.iter().any(|e| e == prefs::PROJECT_EXTENSION))
-			.collect(),
-		..SaveDialog::default()
-	});
-	app.sqlite.asks.push((dialog, Ask::Create));
+		filters: database_filters(&app.session.settings.sqlite),
+	};
+	pathask::ask(app, ask, Box::new(created));
+}
+
+/// New database's answer: a block creating `file` (replacing a file there,
+/// which the ask confirmed), in its host.
+fn created(app: &mut Tern, file: Option<FileRef>) {
+	let Some(file) = file else {
+		return;
+	};
+	note_host_dir(app, &file);
+	// The engine creates the file; on this machine an old one goes first
+	// (another host's engine opens over it).
+	if hosts::on_this_machine(file.host) {
+		let _ = std::fs::remove_file(&file.path);
+	}
+	app.session.switch_host(file.host);
+	app.session.new_sqlite(
+		Target::File { path: file.path, read_only: false },
+		Start::Create,
+		Where::Beside,
+	);
+	app.render();
 }
 
 /// New in-memory database: a block holding `:memory:`.
@@ -2548,19 +2693,34 @@ pub fn new_memory(app: &mut Tern) {
 /// Open database… (read-only with `read_only`, DB4S's ⇧⌘O): asks which
 /// file.
 pub fn open_dialog(app: &mut Tern, read_only: bool) {
-	let dialog = app.system.open_dialog(OpenDialog {
-		title: Some(String::from(if read_only {
+	let host = app.session.current_host();
+	let settings = &app.session.settings.sqlite;
+	let mut exts = database_exts(settings);
+	exts.push(String::from(prefs::PROJECT_EXTENSION));
+	let ask = PathAsk {
+		host,
+		dir: host_dialog_dir(app, host),
+		title: String::from(if read_only {
 			"Open database read-only"
 		} else {
 			"Open database"
-		})),
+		}),
+		kind: PathKind::Open { exts },
 		button: Some(String::from("Open")),
-		directory: dialog_dir(app),
-		pick: Pick::Files,
-		filters: filters(&app.session.settings.sqlite),
-		..OpenDialog::default()
-	});
-	app.sqlite.asks.push((dialog, Ask::Open { read_only }));
+		filters: filters(settings),
+	};
+	pathask::ask(
+		app,
+		ask,
+		Box::new(move |app: &mut Tern, file: Option<FileRef>| {
+			let Some(file) = file else {
+				return;
+			};
+			note_host_dir(app, &file);
+			app.session.switch_host(file.host);
+			open_path(app, &file.path, read_only, Where::Default);
+		}),
+	);
 }
 
 /// The recent databases as menu items (newest first).
@@ -2677,13 +2837,13 @@ pub fn opens(settings: &SqliteSettings, path: &Path) -> bool {
 
 /// Whether `file` opens in a SQLite block: on this machine as [`opens`]
 /// says (its header sniffed too); on another host by its name, a database
-/// extension (its projects, read through this machine's files, stay text).
-pub fn opens_on(app: &Tern, file: &crate::session::file::FileRef) -> bool {
+/// extension or a project.
+pub fn opens_on(app: &Tern, file: &FileRef) -> bool {
 	let settings = &app.session.settings.sqlite;
 	if hosts::on_this_machine(file.host) {
 		opens(settings, &file.path)
 	} else {
-		settings.is_database_name(&file.path)
+		prefs::is_project(&file.path) || settings.is_database_name(&file.path)
 	}
 }
 
@@ -2718,7 +2878,11 @@ pub fn open_with(
 		app.session
 			.new_sqlite(Target::File { path, read_only }, Start::Open, how)
 	};
-	if let Some(startup) = startup {
+	if let Some(mut startup) = startup {
+		// Another host's project waits to be read with the block's open.
+		startup.project |= block_of(&app.session, id)
+			.and_then(|b| b.startup.as_ref())
+			.is_some_and(|s| s.project);
 		app.session.set_sqlite_startup(id, startup);
 		// A block already open (reused) runs it at once; a new one once
 		// its database opened.
@@ -2734,6 +2898,21 @@ pub fn open_with(
 /// when the project or `read_only` says), then the project's pragmas,
 /// attachments and settings.
 fn open_project(app: &mut Tern, path: &Path, read_only: bool, how: Where) -> Option<u64> {
+	if !hosts::on_this_machine(app.session.current_host()) {
+		// Another host's project is read through the block's document: the
+		// block holds the project file until it names its database
+		// ([`project_read`]).
+		let target = Target::File { path: path.to_path_buf(), read_only };
+		let id = app.session.new_sqlite(target, Start::Open, how);
+		app.session
+			.set_sqlite_project_file(id, Some(path.to_path_buf()));
+		app.session.set_sqlite_startup(id, crate::session::sqlite::Startup {
+			project: true,
+			..crate::session::sqlite::Startup::default()
+		});
+		app.render();
+		return Some(id);
+	}
 	let xml = match std::fs::read_to_string(path) {
 		Ok(xml) => xml,
 		Err(e) => {
@@ -3535,16 +3714,14 @@ mod host_tests {
 		view::Tern,
 	};
 
-	/// A database on a host whose daemon predates SQLite sessions shows the
-	/// too-old card and gets no engine.
-	#[test]
-	fn a_database_on_a_host_too_old_for_sqlite_shows_the_too_old_card() {
-		let dir = tempfile::tempdir().expect("tmp");
-		let socket = crate::daemon::private_socket(dir.path());
+	/// A daemon serving in `dir` (another host to the window), and a
+	/// window connection to it.
+	fn host_daemon(dir: &Path) -> (Client, crate::daemon::client::Welcome) {
+		let socket = crate::daemon::private_socket(dir);
 		let path = socket.clone();
 		std::thread::spawn(move || crate::daemon::serve(&path));
 		let deadline = web_time::Instant::now() + Duration::from_secs(5);
-		let (client, welcome) = loop {
+		loop {
 			match Client::connect_to(&socket) {
 				Ok(attached) => break attached,
 				Err(error) => {
@@ -3552,7 +3729,96 @@ mod host_tests {
 					std::thread::sleep(Duration::from_millis(5));
 				},
 			}
+		}
+	}
+
+	/// Polls `app` until `done` holds.
+	fn until(app: &mut Tern, what: &str, done: impl Fn(&Tern) -> bool) {
+		let deadline = web_time::Instant::now() + Duration::from_secs(20);
+		while !done(app) {
+			assert!(web_time::Instant::now() < deadline, "gave up waiting for {what}");
+			app.poll();
+			app.render();
+			std::thread::sleep(Duration::from_millis(5));
+		}
+	}
+
+	/// A project on another host opens through the block's document (its
+	/// database taken from it, then opened by the host's engine) and saves
+	/// back through it: the file on the host holds what the block wrote.
+	#[test]
+	fn a_project_on_another_host_round_trips_through_block_documents() {
+		use std::sync::Arc;
+
+		use stencil_sqlite::{
+			conn::{OpenOptions, Target},
+			ident::Quotes,
+			ops::{Engine as _, Op},
+			project::{self as sqbpro, Project},
 		};
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let root = dir.path().canonicalize().expect("canonical");
+		let db = root.join("data.db");
+		let made = stencil_sqlite::Db::spawn(Arc::new(|| {}));
+		made.submit(Op::Open {
+			target:  Target::Create(db.clone()),
+			options: OpenOptions::default(),
+			quotes:  Quotes::Double,
+			project: None,
+		});
+		made.settle();
+		drop(made);
+		let file = root.join("data.sqbpro");
+		let project = Project { db: Some(db.clone()), ..Project::default() };
+		std::fs::write(&file, sqbpro::write(&project, &file, |_| None)).expect("the project");
+
+		let (client, welcome) = host_daemon(dir.path());
+		let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.session.set_wake(Arc::new(|| {}));
+		let host = app
+			.session
+			.attach_client("box", client, welcome)
+			.expect("the host attaches");
+		app.session.switch_host(host);
+		let id = super::open_path(&mut app, &file, false, Where::Default).expect("the block opens");
+		app.render();
+		until(&mut app, "the project's database to open", |app| {
+			app.stage.sqlite(id).is_some_and(super::SqliteView::is_open)
+		});
+		let block = super::block_of(&app.session, id).expect("the block");
+		assert_eq!(block.target.path(), Some(db.as_path()), "the project named the database");
+		let view = app.stage.sqlite(id).expect("the view");
+		assert!(view.hosted.is_some(), "the host's engine runs it");
+		assert_eq!(view.project.as_ref().map(|(p, _)| p.clone()), Some(file.clone()));
+
+		// Saving writes through the block's document on the host.
+		std::fs::remove_file(&file).expect("the old project goes");
+		super::project::save_to(&mut app, id, &file, false);
+		until(&mut app, "the project to save", |app| {
+			app.stage
+				.sqlite(id)
+				.is_some_and(|v| v.project_io.is_none() && v.project_disk.is_some())
+		});
+		let written = std::fs::read_to_string(&file).expect("the project was written on the host");
+		let head = sqbpro::head(&written, &file).expect("a project");
+		assert_eq!(head.db, db);
+		let view = app.stage.sqlite(id).expect("the view");
+		assert_eq!(view.project_disk.as_ref().map(|(_, xml)| xml.as_str()), Some(written.as_str()));
+		assert_eq!(
+			super::block_of(&app.session, id).and_then(|b| b.project_file.clone()),
+			Some(file.clone())
+		);
+		assert!(!super::project::modified(&app, id), "the file holds what the block saved");
+	}
+
+	/// A database on a host whose daemon predates SQLite sessions shows the
+	/// too-old card and gets no engine.
+	#[test]
+	fn a_database_on_a_host_too_old_for_sqlite_shows_the_too_old_card() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let (client, welcome) = host_daemon(dir.path());
 		client.pretend_level(wire::SQLITE_LEVEL - 1);
 		let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_path_buf(), true));
 		app.ui.set_viewport(1280.0, 800.0, 1.0);

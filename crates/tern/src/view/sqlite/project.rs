@@ -5,31 +5,195 @@
 //! areas as they change (browse tabs and table settings, SQL tabs, plot
 //! settings); saving adds what DB4S reads live (the database path,
 //! read-only, the five pragmas, attached databases) on the connection and
-//! the Structure area's expanded rows, then writes it through
-//! `stencil_sqlite::project::write` atomically. Opening hands the file to
-//! the block's opening path, which applies it. Close Project asks to save
+//! the Structure area's expanded rows, and the engine builds its XML,
+//! written to the file on the block's host as the block's document
+//! ([`file::open_document`]; on every host). Opening hands the file to
+//! the block's opening path, which applies it (another host's is read
+//! the same way first). Where to open or save one is a path ask on the
+//! block's host ([`pathask`]). Close Project asks to save
 //! when saving now would write something other than the file holds (DB4S
 //! "Do you want to save the changes made to the project file?").
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use stencil_editor::Load;
 use stencil_icons::Icon;
-use stencil_kit::MenuItem;
+use stencil_kit::{MenuItem, ToastLevel};
 use stencil_sqlite::{
 	ops::Op,
 	project::{self as sqbpro, Project},
 };
-use stencil_window::{FileFilter, MessageBox, MessageKind, OpenDialog, Pick, SaveDialog};
+use stencil_window::{FileFilter, MessageBox, MessageKind};
 
 use super::{Reload, SqliteView, execute, structure, tools};
 use crate::{
-	session::{Pane, file::Where, sqlite::Target},
+	session::{
+		Pane,
+		file::{FileRef, Where},
+		hosts,
+		sqlite::Target,
+	},
 	settings::sqlite::PROJECT_EXTENSION,
 	view::{
-		Tern, guard,
+		Tern,
+		file::{self, DocHandle, SaveState},
+		guard,
 		keymap::{self, SqliteChord, sqlite::tools::Key as Chord},
+		pathask::{self, PathAsk, PathKind},
 	},
 };
+
+/// A project file read or written as its block's document.
+pub struct Io {
+	/// The block's document on it.
+	handle: DocHandle,
+	/// The file's path on the block's host.
+	path:   PathBuf,
+	/// What for.
+	job:    Job,
+}
+
+/// What an [`Io`] does.
+enum Job {
+	/// Reads the file: for the block's open (`open`), else only to know
+	/// what it holds ([`modified`]).
+	Read {
+		/// The open waits for it.
+		open: bool,
+	},
+	/// Writes `xml`; closes the project after (`close`).
+	Write {
+		/// The project's XML.
+		xml:   String,
+		/// Close the project once saved.
+		close: bool,
+	},
+}
+
+/// `path` on block `id`'s host.
+fn host_file(id: u64, path: &Path) -> FileRef {
+	FileRef { host: hosts::host_of(id), path: path.to_path_buf() }
+}
+
+/// Reads project `path` for block `id`'s open ([`super::project_read`]
+/// takes it).
+pub fn read(app: &mut Tern, id: u64, path: PathBuf) {
+	start_io(app, id, path, Job::Read { open: true });
+}
+
+/// Writes block `id`'s project `xml` to `path` (its document on the
+/// block's host); once written it is the block's project file ([`saved`]).
+pub fn write(app: &mut Tern, id: u64, path: PathBuf, xml: String, close: bool) {
+	start_io(app, id, path, Job::Write { xml, close });
+}
+
+/// Starts `job` on `path` as block `id`'s document, replacing any it had
+/// (a read for [`modified`] only gives way).
+fn start_io(app: &mut Tern, id: u64, path: PathBuf, job: Job) {
+	let file = host_file(id, &path);
+	let create = matches!(job, Job::Write { .. });
+	let handle = file::open_document(app, id, &file, create);
+	if let Job::Write { xml, .. } = &job {
+		file::replace_document(app, handle, xml);
+		file::save_document(app, handle, None, None, false);
+	}
+	tracing::debug!(id, path = %path.display(), write = create, "project file as a document");
+	let old = app
+		.stage
+		.sqlite_mut(id)
+		.and_then(|v| v.project_io.replace(Io { handle, path, job }));
+	if let Some(old) = old.filter(|o| o.handle != handle) {
+		file::close_document(app, old.handle);
+	}
+}
+
+/// Takes block `id`'s project file read or write once it ended, and reads
+/// the project file for [`modified`] when its contents aren't known;
+/// whether anything landed.
+pub fn poll(app: &mut Tern, id: u64) -> bool {
+	let Some(view) = app.stage.sqlite(id) else {
+		return false;
+	};
+	let Some(io) = &view.project_io else {
+		let file = app
+			.session
+			.pane(id)
+			.and_then(Pane::sqlite)
+			.and_then(|b| b.project_file.clone());
+		if let Some(path) = file
+			&& view.is_open()
+			&& view.project_disk.as_ref().is_none_or(|(p, _)| *p != path)
+		{
+			start_io(app, id, path, Job::Read { open: false });
+		}
+		return false;
+	};
+	let (handle, reads) = (io.handle, matches!(io.job, Job::Read { .. }));
+	let ended = if reads {
+		let Some(state) = file::document(app, handle) else {
+			return false;
+		};
+		match (&state.load, &state.text) {
+			(Load::Opening | Load::Loading { .. }, _) => return false,
+			(Load::Failed(failure), _) => Err(
+				state
+					.failed
+					.as_ref()
+					.map_or_else(|| failure.detail.clone(), ToString::to_string),
+			),
+			(_, None) => Err(String::from("The project file isn't text.")),
+			(_, Some(text)) => Ok(text.to_string()),
+		}
+	} else {
+		match file::document_save_state(app, handle) {
+			SaveState::Saved { .. } => Ok(String::new()),
+			SaveState::Failed(why) => Err(why),
+			// Saving the project replaces what the file holds.
+			SaveState::Changed(disk) => {
+				file::save_document(app, handle, None, Some(disk.hash), false);
+				return false;
+			},
+			SaveState::Idle | SaveState::Saving => return false,
+		}
+	};
+	let Some(Io { path, job, .. }) = app.stage.sqlite_mut(id).and_then(|v| v.project_io.take())
+	else {
+		return false;
+	};
+	file::close_document(app, handle);
+	match job {
+		Job::Read { open } => {
+			if let Some(view) = app.stage.sqlite_mut(id) {
+				// Unreadable: what it holds differs from any project.
+				let xml = ended.clone().unwrap_or_default();
+				view.project_disk = Some((path.clone(), xml));
+			}
+			if open {
+				super::project_read(app, id, &path, ended);
+			}
+		},
+		Job::Write { xml, close } => match ended {
+			Ok(_) => {
+				if let Some(view) = app.stage.sqlite_mut(id) {
+					view.project_disk = Some((path.clone(), xml));
+				}
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Success,
+					"Saved the project",
+					&crate::session::display_path(&path),
+				);
+				saved(app, id, &path, close);
+			},
+			Err(why) => {
+				tracing::warn!(id, path = %path.display(), error = %why, "couldn't save the project");
+				stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't save the project", &why);
+				execute::project_unsaved(app, id);
+			},
+		},
+	}
+	true
+}
 
 /// The project file type the dialogs offer.
 fn filters() -> Vec<FileFilter> {
@@ -42,17 +206,28 @@ fn filters() -> Vec<FileFilter> {
 	]
 }
 
-/// Open Project…: asks which file.
+/// Open Project…: asks which file on block `id`'s host.
 pub fn ask_open(app: &mut Tern, id: u64) {
-	let dialog = app.system.open_dialog(OpenDialog {
-		title: Some(String::from("Open project")),
+	let host = hosts::host_of(id);
+	let ask = PathAsk {
+		host,
+		dir: super::host_dialog_dir(app, host),
+		title: String::from("Open project"),
+		kind: PathKind::Open { exts: vec![PROJECT_EXTENSION.to_owned()] },
 		button: Some(String::from("Open")),
-		directory: super::dialog_dir(app),
-		pick: Pick::Files,
 		filters: filters(),
-		..OpenDialog::default()
-	});
-	tools::track(app, dialog, id, tools::Asked::OpenProject);
+	};
+	pathask::ask(
+		app,
+		ask,
+		Box::new(|app: &mut Tern, file: Option<FileRef>| {
+			if let Some(file) = file {
+				super::note_host_dir(app, &file);
+				app.session.switch_host(file.host);
+				open_path(app, &file.path);
+			}
+		}),
+	);
 }
 
 /// Opens project `path`: its database in a block with the project applied.
@@ -99,19 +274,35 @@ pub fn ask_save_as(app: &mut Tern, id: u64, close: bool) {
 	let name = base
 		.and_then(Path::file_stem)
 		.map(|s| format!("{}.{PROJECT_EXTENSION}", s.to_string_lossy()));
-	let directory = base
+	let host = hosts::host_of(id);
+	let dir = base
 		.and_then(Path::parent)
 		.map(Path::to_path_buf)
-		.or_else(|| super::dialog_dir(app));
-	let dialog = app.system.save_dialog(SaveDialog {
-		title: Some(String::from("Save project")),
+		.or_else(|| super::host_dialog_dir(app, host));
+	let ask = PathAsk {
+		host,
+		dir,
+		title: String::from("Save project"),
+		kind: PathKind::Save {
+			name: name.unwrap_or_else(|| format!("project.{PROJECT_EXTENSION}")),
+			exts: vec![PROJECT_EXTENSION.to_owned()],
+		},
 		button: Some(String::from("Save")),
-		directory,
-		name,
 		filters: filters(),
-		..SaveDialog::default()
-	});
-	tools::track(app, dialog, id, tools::Asked::SaveProjectAs { close });
+	};
+	pathask::ask(
+		app,
+		ask,
+		Box::new(move |app: &mut Tern, file: Option<FileRef>| {
+			if let Some(file) = file {
+				super::note_host_dir(app, &file);
+				save_to(app, id, &sqbpro::with_extension(&file.path), close);
+			} else {
+				execute::project_unsaved(app, id);
+			}
+			app.render();
+		}),
+	);
 }
 
 /// The block's project as saving it now writes it, before what the
@@ -205,10 +396,12 @@ pub fn modified(app: &Tern, id: u64) -> bool {
 		return false;
 	};
 	let columns = |t: &stencil_sqlite::ident::ObjectId| sqbpro::schema_columns(&view.schema, t);
-	let Some(disk) = std::fs::read_to_string(&path)
-		.ok()
-		.and_then(|xml| sqbpro::read(&xml, &path, columns).ok())
-	else {
+	// What the file held when last read or written (not known yet: a read
+	// is on its way, nothing to ask about).
+	let Some((_, xml)) = view.project_disk.as_ref().filter(|(p, _)| *p == path) else {
+		return false;
+	};
+	let Some(disk) = sqbpro::read(xml, &path, columns).ok() else {
 		return true;
 	};
 	// The database is the block's own: it can't have changed under it. The

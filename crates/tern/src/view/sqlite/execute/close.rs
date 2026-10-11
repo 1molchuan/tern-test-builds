@@ -32,6 +32,8 @@ enum Step {
 /// What a close waits for after an answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Wait {
+	/// Tab `key`'s file save the answer started.
+	File(u32),
 	/// The project save the answer started.
 	Project,
 	/// The running statements to stop.
@@ -248,7 +250,8 @@ pub fn cancel(app: &mut Tern, id: u64) {
 }
 
 /// Tab `key`'s unsaved-file question answered with `button`: Save writes
-/// the file (a failed write stops the close), Don't Save goes on.
+/// the file and the close goes on once it is written (a failed write
+/// stops it), Don't Save goes on.
 pub fn answer_file(app: &mut Tern, id: u64, key: u32, button: usize) {
 	match button {
 		0 => {
@@ -257,19 +260,19 @@ pub fn answer_file(app: &mut Tern, id: u64, key: u32, button: usize) {
 				.sqlite(id)
 				.and_then(|v| v.execute.index(key).map(|i| v.execute.tabs[i].file.clone()))
 				.flatten();
-			if let Some(path) = path {
-				tabs::save_to(app, id, key, path);
-			}
-			let saved = app
+			let Some(path) = path else {
+				// Closed since: nothing to save.
+				return next(app, id);
+			};
+			if let Some(guard) = app
 				.stage
-				.sqlite(id)
-				.and_then(|v| v.execute.index(key).map(|i| !v.execute.tabs[i].modified))
-				.unwrap_or(true);
-			if saved {
-				next(app, id);
-			} else {
-				tracing::warn!(block = id, "sql file not saved; close stopped");
-				cancel(app, id);
+				.sqlite_mut(id)
+				.and_then(|v| v.execute.guard.as_mut())
+			{
+				guard.waiting = Some(Wait::File(key));
+			}
+			if !tabs::save_to(app, id, key, path) {
+				file_unsaved(app, id, key);
 			}
 		},
 		1 => next(app, id),
@@ -343,6 +346,25 @@ fn resume(app: &mut Tern, id: u64, wait: Wait) {
 /// Block `id`'s run ended: a close waiting for it to stop goes on.
 pub fn stopped(app: &mut Tern, id: u64) {
 	resume(app, id, Wait::Stop);
+}
+
+/// Tab `key`'s file was saved: a close waiting for it goes on.
+pub fn file_saved(app: &mut Tern, id: u64, key: u32) {
+	resume(app, id, Wait::File(key));
+}
+
+/// Tab `key`'s file save failed: a close waiting for it stops (the
+/// changes would be lost).
+pub fn file_unsaved(app: &mut Tern, id: u64, key: u32) {
+	let waiting = app
+		.stage
+		.sqlite(id)
+		.and_then(|v| v.execute.guard.as_ref())
+		.is_some_and(|g| g.waiting == Some(Wait::File(key)));
+	if waiting {
+		tracing::warn!(block = id, "sql file not saved; close stopped");
+		cancel(app, id);
+	}
 }
 
 /// Block `id`'s project was saved: the SQL tabs without a file are saved

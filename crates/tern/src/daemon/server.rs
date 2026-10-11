@@ -921,6 +921,11 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 		daemon.carly_launcher = launcher;
 		daemon.carly_dirs = Some(dirs);
 	}
+	// SQLite sessions stage their windows' files in the cache, where an
+	// earlier daemon's leftovers go now.
+	if process {
+		daemon.sqlites.stage_in_cache();
+	}
 	// Panes started before any window says (restored ones, scripts') follow
 	// the settings.
 	let settings = Settings::load();

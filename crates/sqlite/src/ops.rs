@@ -667,6 +667,23 @@ pub enum Given {
 pub enum Dest {
 	/// A file on the engine's host.
 	File(PathBuf),
+	/// The window, by transfer id: the host's daemon has the engine write a
+	/// staged file and streams it back.
+	Window(u64),
+}
+
+impl Dest {
+	/// The file the engine writes; `Err` for a [`Self::Window`] its host
+	/// didn't resolve to one.
+	///
+	/// # Errors
+	/// For [`Self::Window`].
+	pub fn path(&self) -> Result<&std::path::Path, String> {
+		match self {
+			Self::File(path) => Ok(path),
+			Self::Window(_) => Err(String::from("The export's destination isn't on this host.")),
+		}
+	}
 }
 
 /// Where an Execute SQL run paused.

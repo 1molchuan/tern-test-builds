@@ -15,7 +15,7 @@ use std::{cell::RefCell, path::PathBuf};
 
 use stencil_kit::ToastLevel;
 use stencil_sqlite::{
-	import::{ImportOutcome, Source},
+	import::ImportOutcome,
 	ops::{Op, Reply},
 	run::Batch,
 };
@@ -23,7 +23,7 @@ use stencil_window::{
 	DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick, SaveDialog,
 };
 
-use super::super::Phase;
+use super::{super::Phase, ImportFile};
 use crate::{
 	session::{
 		file::Where,
@@ -46,7 +46,7 @@ pub enum Asked {
 thread_local! {
 	/// Scripts waiting for the new database block they go into to open:
 	/// (its pane id, the script).
-	static PENDING: RefCell<Vec<(u64, PathBuf)>> = const { RefCell::new(Vec::new()) };
+	static PENDING: RefCell<Vec<(u64, ImportFile)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Import ▸ Database from SQL file…: asks for the script.
@@ -72,12 +72,28 @@ pub(super) fn ask_file(app: &mut Tern, id: u64) {
 /// A native dialog answered.
 pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 	match (asked, result) {
-		(Asked::File, DialogResult::Open { files, .. }) => {
+		(Asked::File, DialogResult::Open { files, blobs }) => {
+			// A browser tab's file, or one for a database on another host,
+			// goes into this database: a new database's path would be the
+			// window's.
+			let hosted = app.stage.sqlite(id).is_some_and(|v| v.hosted.is_some());
+			if let Some(blob) = blobs.first() {
+				let script = ImportFile::Contents {
+					name:  blob.name.clone(),
+					bytes: std::sync::Arc::clone(&blob.bytes),
+				};
+				start(app, id, script, None);
+				return;
+			}
 			// A file that isn't there cancels (DB4S).
 			let Some(script) = files.first().filter(|p| p.is_file()).cloned() else {
 				return;
 			};
 			super::note_dir(app, &script);
+			if hosted {
+				start(app, id, ImportFile::Window(script), None);
+				return;
+			}
 			let message = MessageBox {
 				kind:     MessageKind::Question,
 				title:    Some(String::from("Import SQL")),
@@ -117,11 +133,11 @@ pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResul
 			super::ask_save(app, id, dialog, super::Asked::Sql(Asked::Save(script)));
 		},
 		(Asked::NewDatabase(script), DialogResult::Message { button: 1, .. }) => {
-			start(app, id, script, None);
+			start(app, id, ImportFile::Window(script), None);
 		},
 		(Asked::Save(script), DialogResult::Save(Some(db))) => {
 			super::note_dir(app, db);
-			start(app, id, script, Some(db.clone()));
+			start(app, id, ImportFile::Window(script), Some(db.clone()));
 		},
 		_ => {},
 	}
@@ -130,9 +146,11 @@ pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResul
 /// Imports `script` into block `id`'s database, or (`new`) into a new
 /// database file created as a block beside it; an existing `new` file is
 /// refused (DB4S).
-pub(super) fn start(app: &mut Tern, id: u64, script: PathBuf, new: Option<PathBuf>) {
-	if !script.is_file() {
-		let detail = script.to_string_lossy().into_owned();
+pub(super) fn start(app: &mut Tern, id: u64, script: ImportFile, new: Option<PathBuf>) {
+	if let ImportFile::Window(path) = &script
+		&& !path.is_file()
+	{
+		let detail = path.to_string_lossy().into_owned();
 		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "No such file to import", &detail);
 		return;
 	}
@@ -203,13 +221,22 @@ pub(super) fn pending(app: &mut Tern, id: u64) -> bool {
 }
 
 /// Runs `script` on block `id`'s engine as a job (the engine reads the
-/// file: a byte-order mark picks its encoding).
-fn run_script(app: &mut Tern, id: u64, script: PathBuf, mode: Batch) -> bool {
+/// file, uploaded to its host first when that's another: a byte-order
+/// mark picks its encoding).
+fn run_script(app: &mut Tern, id: u64, script: ImportFile, mode: Batch) -> bool {
 	let name = script
+		.shown()
 		.file_name()
 		.map_or_default(|n| n.to_string_lossy().into_owned());
+	let source = match super::engine_source(app, id, &script) {
+		Ok(source) => source,
+		Err(why) => {
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't read the file", &why);
+			return false;
+		},
+	};
 	let title = format!("Importing {name}\u{2026}");
-	let op = Op::SqlImport { source: Source::File(script), mode };
+	let op = Op::SqlImport { source, mode };
 	super::job(app, id, &title, op, move |app: &mut Tern, id: u64, reply: Reply| {
 		let outcome = match reply {
 			Reply::Imported(outcome) => outcome,

@@ -381,15 +381,17 @@ impl Session {
 			},
 			Op::ExportTables { files, format } => {
 				let mut meter = Meter::new(ticket, &self.canceled, out);
-				Reply::Exported(export_tables(c, files, &format, &mut meter))
+				Reply::Exported(export_tables(c, &files, &format, &mut meter))
 			},
 			Op::Dump { options, dest } => {
 				let _span = tracing::debug_span!("sqlite.export_sql").entered();
 				let mut meter = Meter::new(ticket, &self.canceled, out);
-				let Dest::File(path) = &dest;
-				let result = export::dump_to_file(c, &options, path, &mut |p| meter.tick(p))
-					.map(|()| 0)
-					.map_err(failure);
+				let result = match dest.path() {
+					Ok(path) => export::dump_to_file(c, &options, path, &mut |p| meter.tick(p))
+						.map(|()| 0)
+						.map_err(failure),
+					Err(why) => Err(Some(why)),
+				};
 				Reply::Exported(vec![result])
 			},
 		}
@@ -1174,7 +1176,7 @@ fn export_given(
 	meter: &mut Meter<'_>,
 ) -> Result<u64, Option<String>> {
 	let _span = tracing::debug_span!("sqlite.export_data").entered();
-	let Dest::File(path) = dest;
+	let path = dest.path().map_err(Some)?;
 	let tick = &mut |p| meter.tick(p);
 	let result = match given {
 		Given::Sql(sql) => export::export_to_file(c, sql, path, format, tick),
@@ -1188,15 +1190,19 @@ fn export_given(
 /// [`Op::ExportTables`]: each table into its file, until a stop.
 fn export_tables(
 	c: &Conn,
-	files: Vec<(ObjectId, Dest)>,
+	files: &[(ObjectId, Dest)],
 	format: &DataFormat,
 	meter: &mut Meter<'_>,
 ) -> Vec<Result<u64, Option<String>>> {
 	let _span = tracing::debug_span!("sqlite.export_tables", files = files.len()).entered();
-	let files: Vec<(ObjectId, PathBuf)> = files
-		.into_iter()
-		.map(|(table, Dest::File(path))| (table, path))
+	let resolved: Result<Vec<(ObjectId, PathBuf)>, String> = files
+		.iter()
+		.map(|(table, dest)| dest.path().map(|path| (table.clone(), path.to_owned())))
 		.collect();
+	let files = match resolved {
+		Ok(files) => files,
+		Err(why) => return files.iter().map(|_| Err(Some(why.clone()))).collect(),
+	};
 	export::export_tables(c, &files, format, &mut |p| meter.tick(p))
 		.into_iter()
 		.map(|done| done.result.map_err(failure))

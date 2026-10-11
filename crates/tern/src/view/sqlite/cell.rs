@@ -60,7 +60,7 @@ use stencil_kit::{Kbds, MenuItem, Select, SelectHandle, SelectOption, ToastLevel
 use stencil_sqlite::{
 	ObjectId, Value,
 	data::{self, Kind, json, xml},
-	ops::{Engine as _, Op, Reply, Ticket},
+	ops::{Op, Reply, Ticket},
 };
 use stencil_textbuf::{Rope, Transaction};
 use stencil_ui::{Component, Event, Key, NodeId, Ui, css::Length, ui};
@@ -87,9 +87,10 @@ use crate::{
 pub const SLOT: u32 = 0xffff;
 /// How often an externally edited file is checked (ms).
 const WATCH_MS: f64 = 1000.0;
-/// Whether the sheet reads and writes this window's files (import, export,
-/// the external editor): not in a browser tab, whose pages name no paths.
-const WINDOW_FILES: bool = cfg!(not(target_arch = "wasm32"));
+/// Whether the sheet names this window's paths (a file reference, the
+/// external editor): not in a browser tab, whose pages name none (import
+/// and export go through the browser's chooser and downloads there).
+const WINDOW_PATHS: bool = cfg!(not(target_arch = "wasm32"));
 
 /// The grid a cell comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -272,6 +273,8 @@ pub enum Asked {
 		/// A hex dump.
 		dump: bool,
 	},
+	/// The buffer offered as a download (a browser tab).
+	Saved,
 }
 
 /// A cell open in another application.
@@ -518,10 +521,6 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 		ui.set_attr(node, "title", title(chord));
 	}
 	ui.set_attr(r.apply, "title", "Apply data to cell  ⌘⏎");
-	if !WINDOW_FILES {
-		ui.set_attr(r.import, "hidden", "");
-		ui.set_attr(r.export, "hidden", "");
-	}
 	CellView {
 		root: r.root,
 		empty: r.empty,
@@ -1356,14 +1355,16 @@ fn cell_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		item(Chord::Discard, Icon::Revert, !cv.modified),
 		MenuItem::separator(),
 	];
-	if WINDOW_FILES {
-		items.extend([
-			item(Chord::Import, Icon::Download, ro),
-			item(Chord::ImportReference, Icon::Link, ro),
-			item(Chord::Export, Icon::Share, cv.null),
-			item(Chord::ExportDump, Icon::Binary, cv.null || !hex),
-			item(Chord::OpenExternal, Icon::Open, cv.null),
-		]);
+	items.push(item(Chord::Import, Icon::Download, ro));
+	if WINDOW_PATHS {
+		items.push(item(Chord::ImportReference, Icon::Link, ro));
+	}
+	items.extend([
+		item(Chord::Export, Icon::Share, cv.null),
+		item(Chord::ExportDump, Icon::Binary, cv.null || !hex),
+	]);
+	if WINDOW_PATHS {
+		items.push(item(Chord::OpenExternal, Icon::Open, cv.null));
 	}
 	items.extend([
 		item(
@@ -1988,16 +1989,7 @@ pub fn import(app: &mut Tern, id: u64, path: &Path, reference: bool) {
 	}
 	let _span = tracing::debug_span!("sqlite.cell_import", path = %path.display()).entered();
 	match std::fs::read(path) {
-		Ok(bytes) => {
-			tracing::info!(block = id, path = %path.display(), bytes = bytes.len(), "cell imported a file");
-			let size = data::human_size(bytes.len() as u64);
-			take_bytes(app, id, bytes);
-			stencil_kit::toast(
-				&mut app.ui,
-				"Imported into the cell",
-				&format!("{} · {size} · Apply to write it", path.display()),
-			);
-		},
+		Ok(bytes) => take_contents(app, id, &path.display().to_string(), bytes),
 		Err(e) => {
 			tracing::warn!(block = id, path = %path.display(), error = %e, "cell import failed");
 			stencil_kit::toast_level(
@@ -2008,6 +2000,19 @@ pub fn import(app: &mut Tern, id: u64, path: &Path, reference: bool) {
 			);
 		},
 	}
+	app.render();
+}
+
+/// Puts `bytes` of the file shown as `shown` into the buffer.
+fn take_contents(app: &mut Tern, id: u64, shown: &str, bytes: Vec<u8>) {
+	tracing::info!(block = id, file = shown, bytes = bytes.len(), "cell imported a file");
+	let size = data::human_size(bytes.len() as u64);
+	take_bytes(app, id, bytes);
+	stencil_kit::toast(
+		&mut app.ui,
+		"Imported into the cell",
+		&format!("{shown} · {size} · Apply to write it"),
+	);
 	app.render();
 }
 
@@ -2069,26 +2074,31 @@ pub fn ask_export(app: &mut Tern, id: u64, dump: bool) {
 		.cell
 		.as_ref()
 		.map_or_else(|| String::from("cell"), |c| c.name.clone());
-	let dialog = app.system.save_dialog(SaveDialog {
+	let dialog = SaveDialog {
 		title: Some(String::from("Choose a filename to export data")),
 		button: Some(String::from("Export")),
 		name: Some(format!("{name}.{ext}")),
 		filters,
 		..SaveDialog::default()
-	});
+	};
+	// A browser tab downloads what the buffer holds now.
+	if !WINDOW_PATHS {
+		let Some(out) = export_bytes(app, id, dump) else {
+			return;
+		};
+		let dialog = app.system.save_file(dialog, std::sync::Arc::from(out));
+		super::track(app, dialog, id, AreaAsk::Cell(Asked::Saved));
+		return;
+	}
+	let dialog = app.system.save_dialog(dialog);
 	super::track(app, dialog, id, AreaAsk::Cell(Asked::Export { dump }));
 }
 
-/// Writes the buffer (or its hex dump) to `path`.
-pub fn export(app: &mut Tern, id: u64, path: &Path, dump: bool) {
-	let Some(view) = app.stage.sqlite(id) else {
-		return;
-	};
-	let cv = &view.cell;
-	let Some(bytes) = cv.bytes(&app.ui) else {
-		return;
-	};
-	let out = if dump {
+/// What exporting block `id`'s buffer writes (`dump`: its hex dump).
+fn export_bytes(app: &Tern, id: u64, dump: bool) -> Option<Vec<u8>> {
+	let cv = &app.stage.sqlite(id)?.cell;
+	let bytes = cv.bytes(&app.ui)?;
+	Some(if dump {
 		let sel = cv.hex.selection();
 		if cv.mode == Mode::Binary && !sel.is_empty() {
 			cv.hex.dump()
@@ -2098,6 +2108,13 @@ pub fn export(app: &mut Tern, id: u64, path: &Path, dump: bool) {
 		.into_bytes()
 	} else {
 		bytes
+	})
+}
+
+/// Writes the buffer (or its hex dump) to `path`.
+pub fn export(app: &mut Tern, id: u64, path: &Path, dump: bool) {
+	let Some(out) = export_bytes(app, id, dump) else {
+		return;
 	};
 	let _span = tracing::debug_span!("sqlite.cell_export", path = %path.display(), dump).entered();
 	match std::fs::write(path, &out) {
@@ -2395,12 +2412,21 @@ pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 			}
 		},
 		(Asked::Unsaved | Asked::Invalid(_), _) => cancel_resolving(app, id),
-		(Asked::Import { reference }, DialogResult::Open { files, .. }) => {
+		(Asked::Import { reference }, DialogResult::Open { files, blobs }) => {
 			if let Some(path) = files.first() {
 				import(app, id, path, reference);
+			} else if let Some(blob) = blobs.first() {
+				take_contents(app, id, &blob.name, blob.bytes.to_vec());
 			}
 		},
 		(Asked::Export { dump }, DialogResult::Save(Some(path))) => export(app, id, path, dump),
+		(Asked::Saved, DialogResult::Written(Ok(true))) => {
+			stencil_kit::toast(&mut app.ui, "Exported the cell", "");
+		},
+		(Asked::Saved, DialogResult::Written(Err(e))) => {
+			tracing::warn!(block = id, error = %e, "cell export failed");
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't export the cell", e);
+		},
 		_ => {},
 	}
 	app.render();
@@ -2423,10 +2449,11 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 		Chord::Apply => inside && !cv.read_only,
 		Chord::Discard => inside && cv.modified,
 		Chord::CopyHexAscii => inside && hex,
-		Chord::SetNull | Chord::Overwrite => !cv.read_only,
-		Chord::Import | Chord::ImportReference => WINDOW_FILES && !cv.read_only,
-		Chord::Export | Chord::OpenExternal => WINDOW_FILES && !cv.null,
-		Chord::ExportDump => WINDOW_FILES && hex && !cv.null,
+		Chord::SetNull | Chord::Overwrite | Chord::Import => !cv.read_only,
+		Chord::ImportReference => WINDOW_PATHS && !cv.read_only,
+		Chord::Export => !cv.null,
+		Chord::OpenExternal => WINDOW_PATHS && !cv.null,
+		Chord::ExportDump => hex && !cv.null,
 		Chord::OpenDefault => !cv.null && matches!(cv.mode, Mode::Text | Mode::RtlText),
 		Chord::WordWrap | Chord::AutoFormat | Chord::AutoSwitch | Chord::Focus => true,
 		Chord::SortKeys => app.session.settings.sqlite.indent_compact,

@@ -13,10 +13,19 @@
 //! feed closes without writing after [`PARK_GRACE`], or when newer parked
 //! feeds push it out ([`MAX_PARKED`], those without unwritten changes
 //! first).
+//!
+//! The window's own files reach an engine through the feed's staging
+//! folder ([`stage`]): uploads ([`SqliteRequest::Upload`]) an import reads,
+//! and exports to the window streamed back ([`SqliteReply::Chunk`]) before
+//! their op's end. The folder goes with the feed.
 
 use std::{
 	collections::{HashMap, VecDeque, hash_map},
-	sync::Arc,
+	path::PathBuf,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
 	time::{Duration, Instant},
 };
 
@@ -24,10 +33,11 @@ use bytes::Bytes;
 use crossbeam_channel::Sender;
 use stencil_sqlite::{
 	Db, Wake,
-	conn::Entry,
+	conn::{Entry, Target},
 	ops::{Engine as _, Event, Op, PageCaps, Reply as OpReply, Status, Ticket},
 };
 
+use self::stage::Staging;
 use super::{Daemon, Note, park, queue};
 use crate::daemon::{
 	identity::Actor,
@@ -56,6 +66,10 @@ const LOG_SQL_MAX: usize = 64 << 10;
 const LOG_BATCH: usize = 1 << 20;
 /// Why an op whose event is past [`EVENT_MAX`] failed.
 const TOO_LARGE: &str = "The result is too large to send from the host";
+/// How long a database file's watch gathers changes before it reports (a
+/// writer's burst answers once).
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+const WATCH_LATENCY: Duration = Duration::from_millis(250);
 /// Why an op past [`MAX_QUEUED`] failed.
 const QUEUE_FULL: &str = "Too many operations are waiting on the host";
 /// Why a session past [`MAX_SQLITES`] was refused.
@@ -63,9 +77,22 @@ const TOO_MANY: &str = "Too many databases open";
 /// Why an op without an engine was refused.
 const NO_DATABASE: &str = "No database is open";
 
+mod stage;
+
 /// What a parked feed waits under: the acting hop's actor, the window key,
 /// the client nonce and the block.
 type ParkKey = (Actor, String, u128, u64);
+
+/// An op's last event, held until the files it exported to the window
+/// went.
+struct Held {
+	/// The window's ticket.
+	ticket:    Ticket,
+	/// The event.
+	event:     Event,
+	/// The transfers it waits for.
+	transfers: Vec<u64>,
+}
 
 /// An op a feed's engine runs or holds.
 struct Pending {
@@ -76,7 +103,9 @@ struct Pending {
 	/// The op, to fail it with when its result can't go.
 	op:       Op,
 	/// Its failure went in place of one of its events: the rest is dropped.
-	answered: bool,
+	answered:  bool,
+	/// The transfers it exports to the window.
+	transfers: Vec<u64>,
 }
 
 /// A SQLite session's engine and what it reported.
@@ -103,13 +132,34 @@ pub(super) struct Feed {
 	logged_at: Instant,
 	/// The events sent while it is live, for a resume after a drop.
 	backlog:   park::Backlog,
+	/// Wakes the loop for it ([`Note::Sqlite`]).
+	#[cfg_attr(
+		not(any(target_os = "macos", target_os = "linux", windows)),
+		expect(dead_code, reason = "only file watches wake through it")
+	)]
+	wake:      Wake,
+	/// The database file the last open named (`None`: in memory).
+	path:      Option<PathBuf>,
+	/// Its window asked to watch the file ([`SqliteRequest::Watch`]).
+	watching:  bool,
+	/// The watch saw the file change since the last [`SqliteReply::Changed`].
+	changed:   Arc<AtomicBool>,
+	/// The watch on [`Self::path`] while [`Self::watching`].
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	watch:     Option<stencil_platform::watch::FileWatch>,
+	/// Its window's uploads and the exports going back (removed with it).
+	staging:   Staging,
+	/// Ops' last events waiting for their exports to go, in order.
+	held:      Vec<Held>,
 }
 
 impl Feed {
 	/// Feed `id` of client `owner`'s session on engine `db`, parking under
 	/// `key`.
-	fn new(id: u64, owner: (u64, u64), key: ParkKey, db: Db) -> Self {
+	fn new(id: u64, owner: (u64, u64), key: ParkKey, db: Db, wake: Wake, staging: Staging) -> Self {
 		Self {
+			staging,
+			held: Vec::new(),
 			id,
 			db,
 			owner,
@@ -121,8 +171,44 @@ impl Feed {
 			logged: 0,
 			logged_at: Instant::now(),
 			backlog: park::Backlog::new(BACKLOG_BYTES),
+			wake,
+			path: None,
+			watching: false,
+			changed: Arc::default(),
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			watch: None,
 		}
 	}
+
+	/// Watches [`Self::path`] while [`Self::watching`], else nothing; a
+	/// change wakes the loop to send [`SqliteReply::Changed`].
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	fn sync_watch(&mut self) {
+		self.watch = None;
+		let Some(path) = self.path.as_deref().filter(|_| self.watching) else {
+			return;
+		};
+		let changed = Arc::clone(&self.changed);
+		let wake = Arc::clone(&self.wake);
+		let sink: stencil_platform::watch::Sink = Box::new(move |_events| {
+			changed.store(true, Ordering::Relaxed);
+			wake();
+		});
+		match stencil_platform::watch::files(WATCH_LATENCY, sink) {
+			Ok(watch) => {
+				watch.add(path);
+				tracing::debug!(feed = self.id, path = %path.display(), "watching a SQLite database file");
+				self.watch = Some(watch);
+			},
+			Err(error) => {
+				tracing::warn!(feed = self.id, path = %path.display(), %error, "can't watch a SQLite database file");
+			},
+		}
+	}
+
+	/// No file watching on this platform.
+	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+	const fn sync_watch(&mut self) {}
 
 	/// Swaps in engine `db` parking under `key`: the old one closes
 	/// without writing, the numbering goes on.
@@ -130,23 +216,44 @@ impl Feed {
 		self.db = db;
 		self.key = key;
 		self.pending.clear();
+		self.held.clear();
+		self.staging.abort_sends();
 		self.status = Status::default();
 		self.logged = 0;
 		self.logged_at = Instant::now();
 	}
 
-	/// Hands the engine `op` under the window's `ticket`; past
-	/// [`MAX_QUEUED`] its failure instead, numbered and encoded.
-	fn submit(&mut self, ticket: Ticket, op: Op) -> Option<(u64, String)> {
+	/// Hands the engine `op` under the window's `ticket`, its window files
+	/// pointed at their staged files; past [`MAX_QUEUED`] (or naming an
+	/// upload not staged) its failure instead, numbered and encoded.
+	fn submit(&mut self, ticket: Ticket, mut op: Op) -> Option<(u64, String)> {
 		self.received = self.received.max(ticket);
-		if self.pending.len() >= MAX_QUEUED {
-			let reply = op.failed(String::from(QUEUE_FULL), self.status.clone());
-			let json = event_json(self.seq + 1, ticket, Event::Done(Box::new(reply)))?;
-			self.seq += 1;
-			return Some((self.seq, json));
+		if let Op::Open { target, .. } = &op {
+			let path = match target {
+				Target::File { path, .. } | Target::Create(path) => Some(path.clone()),
+				Target::Memory => None,
+			};
+			if path != self.path {
+				self.path = path;
+				self.sync_watch();
+			}
 		}
+		let staged = if self.pending.len() >= MAX_QUEUED {
+			Err(String::from(QUEUE_FULL))
+		} else {
+			self.staging.resolve(&mut op)
+		};
+		let transfers = match staged {
+			Ok(transfers) => transfers,
+			Err(why) => {
+				let reply = op.failed(why, self.status.clone());
+				let json = event_json(self.seq + 1, ticket, Event::Done(Box::new(reply)))?;
+				self.seq += 1;
+				return Some((self.seq, json));
+			},
+		};
 		let local = self.db.submit(op.clone());
-		self.pending.push_back(Pending { ticket, local, op, answered: false });
+		self.pending.push_back(Pending { ticket, local, op, answered: false, transfers });
 		None
 	}
 
@@ -167,6 +274,19 @@ impl Feed {
 				self.status = status;
 			}
 			let ticket = self.pending[at].ticket;
+			if done && !self.pending[at].transfers.is_empty() {
+				// It goes once its files did.
+				let transfers = std::mem::take(&mut self.pending[at].transfers);
+				for &transfer in &transfers {
+					self.staging.start(transfer);
+				}
+				if !self.pending[at].answered {
+					self.held.push(Held { ticket, event, transfers });
+				}
+				finished = true;
+				self.pending.remove(at);
+				continue;
+			}
 			if !self.pending[at].answered
 				&& let Some(json) = event_json(self.seq + 1, ticket, event)
 			{
@@ -200,6 +320,45 @@ impl Feed {
 		if let Some(tx) = tx {
 			queue(tx, &Reply::Sqlite { id: self.owner.1, json });
 		}
+	}
+
+	/// Sends the exported files' chunks the window's credit allows to the
+	/// holding session on `tx` (none: its window is gone, and so are the
+	/// files), then the held events whose files all went.
+	fn stream(&mut self, tx: Option<&Sender<Bytes>>) {
+		match tx {
+			Some(tx) => {
+				for chunk in self.staging.chunks() {
+					send_sqlite(tx, self.owner.1, &chunk);
+				}
+			},
+			None => self.staging.abort_sends(),
+		}
+		for numbered in self.release() {
+			self.emit(tx, numbered);
+		}
+	}
+
+	/// The held events whose files all went, numbered and encoded.
+	fn release(&mut self) -> Vec<(u64, String)> {
+		let mut out = Vec::new();
+		let mut i = 0;
+		while i < self.held.len() {
+			if self.held[i]
+				.transfers
+				.iter()
+				.any(|&t| self.staging.busy(t))
+			{
+				i += 1;
+				continue;
+			}
+			let held = self.held.remove(i);
+			if let Some(json) = event_json(self.seq + 1, held.ticket, held.event) {
+				self.seq += 1;
+				out.push((self.seq, json));
+			}
+		}
+		out
 	}
 
 	/// The log entries its window lacks as [`SqliteReply::Log`] replies'
@@ -290,22 +449,44 @@ pub(super) struct Feeds {
 	ids:    HashMap<u64, ParkKey>,
 	/// The last id given out.
 	last:   u64,
+	/// Where feeds stage their windows' files (a folder per feed id).
+	root:   PathBuf,
+	/// How much a feed may stage.
+	caps:   stage::Caps,
 }
 
 impl Default for Feeds {
+	/// Staging in a folder of this process's own under the temporary
+	/// folder; the `tern daemon` process stages in its cache instead
+	/// ([`Feeds::stage_in_cache`]).
 	fn default() -> Self {
+		static DAEMONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+		let n = DAEMONS.fetch_add(1, Ordering::Relaxed);
 		Self {
 			live:   HashMap::new(),
 			parked: park::Parked::new(PARK_GRACE, MAX_PARKED),
 			ids:    HashMap::new(),
 			last:   0,
+			root:   std::env::temp_dir().join(format!("tern-sqlite-{}-{n}", std::process::id())),
+			caps:   stage::Caps::default(),
 		}
 	}
 }
 
 impl Feeds {
-	/// Parks `feed`, closing what that pushes out (without writing).
+	/// Stages in the user's cache (`Tern/sqlite`), emptied of what an
+	/// earlier daemon left there.
+	pub(super) fn stage_in_cache(&mut self) {
+		if let Some(cache) = stencil_platform::user::Env::current().cache_dir("Tern") {
+			self.root = cache.join("sqlite");
+			stage::sweep(&self.root);
+		}
+	}
+
+	/// Parks `feed`, closing what that pushes out (without writing); its
+	/// exports to the window are dropped, their ops' events kept.
 	fn park(&mut self, mut feed: Feed) {
+		feed.stream(None);
 		let backlog = std::mem::replace(&mut feed.backlog, park::Backlog::new(0));
 		self.ids.insert(feed.id, feed.key.clone());
 		let key = feed.key.clone();
@@ -387,6 +568,35 @@ impl Daemon {
 					feed.db.stale(model, generation);
 				}
 			},
+			SqliteRequest::Watch { on } => {
+				if let Some(feed) = held.and_then(|feed| self.sqlites.live.get_mut(&feed))
+					&& feed.watching != on
+				{
+					feed.watching = on;
+					feed.changed.store(false, Ordering::Relaxed);
+					feed.sync_watch();
+				}
+			},
+			SqliteRequest::Upload { upload, offset, data, done } => {
+				let caps = self.sqlites.caps;
+				let Some(feed) = held.and_then(|feed| self.sqlites.live.get_mut(&feed)) else {
+					send_sqlite(&tx, id, &SqliteReply::Failed(String::from(NO_DATABASE)));
+					return;
+				};
+				match feed.staging.upload(caps, upload, offset, &data, done) {
+					Ok(offset) => send_sqlite(&tx, id, &SqliteReply::Uploaded { upload, offset }),
+					Err(why) => {
+						tracing::info!(from, id, upload, %why, "a SQLite upload failed");
+						send_sqlite(&tx, id, &SqliteReply::Failed(why));
+					},
+				}
+			},
+			SqliteRequest::Credit { transfer, chunks } => {
+				if let Some(feed) = held.and_then(|feed| self.sqlites.live.get_mut(&feed)) {
+					feed.staging.credit(transfer, chunks);
+					feed.stream(Some(&tx));
+				}
+			},
 		}
 	}
 
@@ -415,7 +625,7 @@ impl Daemon {
 		let wake: Wake = Arc::new(move || {
 			notes.send(Note::Sqlite { feed: feed_id });
 		});
-		let db = Db::spawn_with(wake, caps);
+		let db = Db::spawn_with(Arc::clone(&wake), caps);
 		tracing::info!(client = from, id, feed = feed_id, "SQLite engine started");
 		let feed = match self.sqlites.live.entry(feed_id) {
 			hash_map::Entry::Occupied(entry) => {
@@ -423,7 +633,10 @@ impl Daemon {
 				feed.reopen(db, key);
 				feed
 			},
-			hash_map::Entry::Vacant(entry) => entry.insert(Feed::new(feed_id, (from, id), key, db)),
+			hash_map::Entry::Vacant(entry) => {
+				let staging = Staging::new(self.sqlites.root.join(feed_id.to_string()));
+				entry.insert(Feed::new(feed_id, (from, id), key, db, wake, staging))
+			},
 		};
 		if let Some(numbered) = feed.submit(ticket, op) {
 			feed.emit(Some(&tx), numbered);
@@ -507,9 +720,13 @@ impl Daemon {
 			for numbered in drained {
 				live.emit(tx.as_ref(), numbered);
 			}
+			live.stream(tx.as_ref());
 			if let Some(tx) = &tx {
 				for json in live.logs(finished) {
 					queue(tx, &Reply::Sqlite { id: live.owner.1, json });
+				}
+				if live.changed.swap(false, Ordering::Relaxed) {
+					send_sqlite(tx, live.owner.1, &SqliteReply::Changed);
 				}
 			}
 			return;
@@ -519,6 +736,11 @@ impl Daemon {
 		};
 		if let Some((parked, backlog)) = self.sqlites.parked.get_mut(&key) {
 			for (seq, json) in parked.drain().0 {
+				backlog.push(seq, Bytes::from(json));
+			}
+			// Its exports have no window to go to.
+			parked.staging.abort_sends();
+			for (seq, json) in parked.release() {
 				backlog.push(seq, Bytes::from(json));
 			}
 		}
@@ -935,6 +1157,55 @@ mod tests {
 		assert_eq!(value(&path, "SELECT count(*) FROM t"), Value::Integer(2));
 	}
 
+	/// A watched database file another connection writes answers
+	/// `Changed`; nothing comes once the watch is off.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	#[test]
+	fn a_watched_file_answers_changed_when_touched() {
+		let dir = tempfile::tempdir().expect("a temporary directory");
+		let path = dir.path().join("watched.db");
+		let (wakeup, mut daemon) = daemon();
+		let rx = window(&mut daemon, 1, None);
+		let mut rig = Rig { wakeup: &wakeup, daemon: &mut daemon };
+		rig.open(1, &rx, Target::Create(path.clone()), PageCaps::default(), 5);
+		send(rig.daemon, 1, 1, &SqliteRequest::Watch { on: true });
+		let deadline = Instant::now() + TIMEOUT;
+		let mut n = 0;
+		'touched: loop {
+			assert!(Instant::now() < deadline, "no Changed after touching the file");
+			// The OS watch may start a moment late: touch until it reports.
+			n += 1;
+			let replies_on_disk = on_disk(&path, false, vec![
+				exec(&format!("CREATE TABLE t{n}(x)"), Points::None),
+				Op::Write,
+			]);
+			assert!(matches!(replies_on_disk.first(), Some(OpReply::Opened(Ok(_)))));
+			let wait = Instant::now() + Duration::from_secs(2);
+			while Instant::now() < wait {
+				if replies(&rx).iter().any(|r| matches!(r, SqliteReply::Changed)) {
+					break 'touched;
+				}
+				if let Ok(note) = wakeup.rx.recv_timeout(Duration::from_millis(50)) {
+					rig.daemon.note(note);
+				}
+			}
+		}
+		send(rig.daemon, 1, 1, &SqliteRequest::Watch { on: false });
+		on_disk(&path, false, vec![exec("CREATE TABLE after(x)", Points::None), Op::Write]);
+		let quiet = Instant::now() + Duration::from_millis(800);
+		while Instant::now() < quiet {
+			if let Ok(note) = wakeup.rx.recv_timeout(Duration::from_millis(50)) {
+				rig.daemon.note(note);
+			}
+		}
+		assert!(
+			!replies(&rx)
+				.iter()
+				.any(|r| matches!(r, SqliteReply::Changed)),
+			"a stopped watch is quiet"
+		);
+	}
+
 	#[test]
 	fn opens_past_the_cap_are_refused() {
 		let (_wakeup, mut daemon) = daemon();
@@ -967,5 +1238,147 @@ mod tests {
 				.any(|r| matches!(r, SqliteReply::Failed(_)))
 		);
 		assert_eq!(daemon.sqlites.live.len(), MAX_SQLITES);
+	}
+
+	/// Uploads `bytes` as upload `upload` of client 1's session 1 in
+	/// [`crate::daemon::sqlite::TRANSFER_CHUNK`]s: what the daemon answered.
+	fn upload(daemon: &mut Daemon, rx: &Receiver<Bytes>, upload: u64, bytes: &[u8]) -> Vec<SqliteReply> {
+		use stencil_encoding::base64::{Engine as _, STANDARD};
+		let chunks: Vec<&[u8]> = bytes
+			.chunks(crate::daemon::sqlite::TRANSFER_CHUNK)
+			.collect();
+		let mut offset = 0;
+		for (i, chunk) in chunks.iter().enumerate() {
+			send(daemon, 1, 1, &SqliteRequest::Upload {
+				upload,
+				offset,
+				data: STANDARD.encode(chunk),
+				done: i + 1 == chunks.len(),
+			});
+			offset += u64::try_from(chunk.len()).expect("fits");
+		}
+		replies(rx)
+	}
+
+	#[test]
+	fn a_window_file_goes_up_imports_and_comes_back_exported() {
+		use stencil_encoding::base64::{Engine as _, STANDARD};
+		use stencil_sqlite::{
+			csv::CsvOptions,
+			export::DataFormat,
+			import::{ImportOptions, ImportOutcome, Imported, Source as CsvSource},
+			ops::{Dest, Given},
+		};
+
+		let (wakeup, mut daemon) = daemon();
+		let rx = window(&mut daemon, 1, None);
+		let mut rig = Rig { wakeup: &wakeup, daemon: &mut daemon };
+		rig.open(1, &rx, Target::Memory, PageCaps::default(), 5);
+		let mut csv = String::from("a,b\n");
+		let mut rows = 0_u64;
+		while csv.len() < 3 << 20 {
+			rows += 1;
+			csv.push_str(&format!("r{rows:07},v{rows:07}\n"));
+		}
+		let acks = upload(rig.daemon, &rx, 1, csv.as_bytes());
+		let staged: Vec<u64> = acks
+			.iter()
+			.filter_map(|r| match r {
+				SqliteReply::Uploaded { upload: 1, offset } => Some(*offset),
+				_ => None,
+			})
+			.collect();
+		assert_eq!(staged.len(), 4, "a chunk each: {acks:?}");
+		assert_eq!(staged.last(), Some(&u64::try_from(csv.len()).expect("fits")));
+		let feed = rig.daemon.clients[&1].sqlites[&1];
+		let dir = rig.daemon.sqlites.live[&feed].staging.dir().to_owned();
+		assert!(dir.is_dir(), "staged in {}", dir.display());
+
+		let opts = ImportOptions { header: true, ..ImportOptions::default() };
+		let (imported, _) = rig.run(1, &rx, 2, Op::CsvImport {
+			source: CsvSource::Staged(1),
+			table: String::from("t"),
+			opts,
+		});
+		assert!(
+			matches!(&imported, OpReply::Imported(Ok(ImportOutcome::Csv(Imported { rows: r, .. }))) if *r == rows),
+			"{imported:?}"
+		);
+
+		let format =
+			DataFormat::Csv(CsvOptions { header: true, newline: String::from("\n"), ..CsvOptions::default() });
+		send(rig.daemon, 1, 1, &SqliteRequest::Op {
+			ticket: 3,
+			op:     Box::new(Op::Export {
+				given: Given::Sql(String::from("SELECT a, b FROM t")),
+				format,
+				dest: Dest::Window(9),
+			}),
+		});
+		// Credit goes back for every chunk, as a window's would.
+		let mut log = Vec::new();
+		let deadline = Instant::now() + TIMEOUT;
+		while done(&log, 3).is_none() {
+			let heard = replies(&rx);
+			for reply in &heard {
+				if matches!(reply, SqliteReply::Chunk { transfer: 9, .. }) {
+					send(rig.daemon, 1, 1, &SqliteRequest::Credit { transfer: 9, chunks: 1 });
+				}
+			}
+			log.extend(heard);
+			assert!(Instant::now() < deadline, "timed out; heard {log:?}");
+			if let Ok(note) = wakeup.rx.recv_timeout(Duration::from_millis(50)) {
+				rig.daemon.note(note);
+			}
+		}
+		let (exported, _) = done(&log, 3).expect("answered");
+		assert!(matches!(exported, OpReply::Exported(r) if r[..] == [Ok(rows)]), "{exported:?}");
+		let at = log
+			.iter()
+			.position(|r| matches!(r, SqliteReply::Event { ticket: 3, event: Event::Done(_), .. }))
+			.expect("done");
+		let mut back = Vec::new();
+		let mut last = false;
+		for reply in &log[..at] {
+			if let SqliteReply::Chunk { transfer: 9, offset, data, done } = reply {
+				assert!(!last, "nothing after the last chunk");
+				assert_eq!(*offset, u64::try_from(back.len()).expect("fits"));
+				back.extend(STANDARD.decode(data).expect("base64"));
+				last = *done;
+			}
+		}
+		assert!(last, "every chunk came before the op's end");
+		assert!(back == csv.as_bytes(), "the export is the upload's bytes");
+		assert_eq!(
+			std::fs::read_dir(&dir).expect("staging").count(),
+			1,
+			"only the upload stays while the session lives"
+		);
+
+		send(rig.daemon, 1, 1, &SqliteRequest::Close);
+		assert!(!dir.exists(), "staging goes with the session");
+	}
+
+	#[test]
+	fn an_upload_past_the_cap_fails() {
+		let (wakeup, mut daemon) = daemon();
+		daemon.sqlites.caps = super::stage::Caps { upload: 1000, session: 1 << 20 };
+		let rx = window(&mut daemon, 1, None);
+		let mut rig = Rig { wakeup: &wakeup, daemon: &mut daemon };
+		rig.open(1, &rx, Target::Memory, PageCaps::default(), 5);
+		let heard = upload(rig.daemon, &rx, 1, &[b'x'; 2000]);
+		assert!(
+			matches!(heard.as_slice(), [SqliteReply::Failed(why)] if why.contains("too large")),
+			"{heard:?}"
+		);
+		let feed = rig.daemon.clients[&1].sqlites[&1];
+		let dir = rig.daemon.sqlites.live[&feed].staging.dir().to_owned();
+		assert!(!dir.join("upload-1").exists(), "the partial upload is gone");
+		// An import of it fails at once.
+		let (imported, _) = rig.run(1, &rx, 2, Op::SqlImport {
+			source: stencil_sqlite::import::Source::Staged(1),
+			mode:   stencil_sqlite::run::Batch::Clean,
+		});
+		assert!(matches!(imported, OpReply::Imported(Err(Some(_)))), "{imported:?}");
 	}
 }

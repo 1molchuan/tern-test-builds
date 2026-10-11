@@ -472,7 +472,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			&& model.poll(inbox)
 		{
 			landed = true;
-			if let Some(db) = db.as_ref() {
+			if let Some(db) = db.as_deref() {
 				model.follow_up(db);
 			}
 		}
@@ -753,15 +753,11 @@ fn save_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			.disabled(!super::applies(app, view, k))
 			.on_click(move |app: &mut Tern| super::chord(app, id, k))
 	};
-	let mut items = Vec::with_capacity(3);
-	if crate::view::sqlite::dialogs::WINDOW_FILES {
-		items.extend([
-			row(Chord::ExportCsv, "Export to CSV…"),
-			row(Chord::ExportJson, "Export to JSON…"),
-		]);
-	}
-	items.push(row(Chord::SaveView, "Save as view…"));
-	items
+	vec![
+		row(Chord::ExportCsv, "Export to CSV…"),
+		row(Chord::ExportJson, "Export to JSON…"),
+		row(Chord::SaveView, "Save as view…"),
+	]
 }
 
 /// The results grid's menu: copy (plain, with headers, as SQL), then
@@ -825,7 +821,7 @@ pub fn load_all(app: &mut Tern, id: u64) {
 	let SqliteView { db, execute, .. } = view;
 	let current = execute.current;
 	if let (Some(db), Some(Results::Query { model, .. })) =
-		(db.as_ref(), execute.tabs.get_mut(current).map(|t| &mut t.results))
+		(db.as_deref(), execute.tabs.get_mut(current).map(|t| &mut t.results))
 	{
 		model.load_all(db);
 	}

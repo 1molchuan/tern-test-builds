@@ -373,7 +373,14 @@ fn open_memory(app: &mut Tern) {
 		}
 		return;
 	}
-	let Some(dir) = carly::workspace() else {
+	#[cfg(not(target_arch = "wasm32"))]
+	open_local_memory(app);
+}
+
+/// Opens this machine's memory folder, seeded first so it is never empty.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_local_memory(app: &mut Tern) {
+	let Some(dir) = super::super::carly::workspace() else {
 		return;
 	};
 	let seeded = stencil_carly::memory::Workspace::new(dir.clone()).ensure();

@@ -23,7 +23,7 @@ use stencil_kit::{
 use stencil_sqlite::{
 	Value,
 	conn::{JOURNAL_MODES, LOCKING_MODES},
-	ops::{Engine as _, Op, Reply, Ticket},
+	ops::{Op, Reply, Ticket},
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]

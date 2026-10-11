@@ -32,7 +32,7 @@ use stencil_sqlite::{
 	csv::CsvOptions,
 	export::{self, DataFormat},
 	ident::ObjectId,
-	ops::{self, Dest, Op, Reply},
+	ops::{self, Op, Reply},
 	schema::Schema,
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
@@ -1050,6 +1050,16 @@ pub(super) fn accept(app: &mut Tern, id: u64, path: Option<PathBuf>) {
 		start(app, id, path);
 		return;
 	}
+	// A browser tab downloads each file under its name.
+	if cfg!(target_arch = "wasm32") {
+		let path = if many {
+			PathBuf::new()
+		} else {
+			names.into_iter().next().map(PathBuf::from).unwrap_or_default()
+		};
+		start(app, id, path);
+		return;
+	}
 	if many {
 		let dialog = OpenDialog {
 			title: Some(String::from("Choose a directory")),
@@ -1150,31 +1160,44 @@ fn start(app: &mut Tern, id: u64, path: PathBuf) {
 				ops::Given::Rows { columns, rows }
 			},
 		};
-		let op = Op::Export { given, format, dest: Dest::File(path.clone()) };
+		let (dest, transfer) = super::export_dest(app, id, &path);
+		let op = Op::Export { given, format, dest };
 		super::job(app, id, &title, op, move |app: &mut Tern, id: u64, reply: Reply| {
 			let result = match reply {
 				Reply::Exported(results) => results.into_iter().next(),
 				_ => None,
 			};
 			let result = result.unwrap_or_else(|| Err(Some(String::from("The export didn't run"))));
+			let result = super::deliver(app, id, transfer, &path, result);
 			landed_one(app, id, &path, result);
 		});
 	} else {
 		let files = files(&path, &tables, &format);
 		let title = format!("Exporting {} tables…", files.len());
-		let op = Op::ExportTables {
-			files: files
-				.into_iter()
-				.map(|(table, file)| (table, Dest::File(file)))
-				.collect(),
-			format,
-		};
+		let (dests, delivers): (Vec<_>, Vec<_>) = files
+			.into_iter()
+			.map(|(table, file)| {
+				let (dest, transfer) = super::export_dest(app, id, &file);
+				((table, dest), (transfer, file))
+			})
+			.unzip();
+		let op = Op::ExportTables { files: dests, format };
 		super::job(app, id, &title, op, move |app: &mut Tern, id: u64, reply: Reply| {
 			let results = match reply {
 				Reply::Exported(results) => results,
 				_ => Vec::new(),
 			};
-			landed_many(app, id, &path, &tables, &results);
+			// One file (a browser tab: one download) per table.
+			let mut results = results.into_iter();
+			let mut delivered = Vec::with_capacity(delivers.len());
+			for (transfer, file) in &delivers {
+				match results.next() {
+					Some(result) => delivered.push(super::deliver(app, id, *transfer, file, result)),
+					// Not reached before the stop: nothing came back.
+					None => drop(super::deliver(app, id, *transfer, file, Err(None))),
+				}
+			}
+			landed_many(app, id, &path, &tables, &delivered);
 		});
 	}
 }

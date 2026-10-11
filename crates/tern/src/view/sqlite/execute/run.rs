@@ -22,7 +22,7 @@ use std::time::Duration;
 use stencil_editor::Diagnostic;
 use stencil_sqlite::{
 	conn::Source as LogSource,
-	ops::{Engine as _, Op, Paused, Reply, Ticket},
+	ops::{Op, Paused, Reply, Ticket},
 	run::{self, Outcome, Scope, Statement, Step},
 };
 use stencil_window::{MessageBox, MessageKind};
@@ -127,7 +127,7 @@ pub fn execute(app: &mut Tern, id: u64, scope: Scope) {
 	let Some(view) = stage.sqlite_mut(id) else {
 		return;
 	};
-	let Some(db) = view.db.as_ref() else {
+	let Some(db) = view.db.as_deref() else {
 		return;
 	};
 	let x = &mut view.execute;
@@ -214,7 +214,7 @@ pub fn commit_answer(app: &mut Tern, id: u64, allow: bool) {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return;
 	};
-	let Some(db) = view.db.as_ref() else {
+	let Some(db) = view.db.as_deref() else {
 		return;
 	};
 	let Some(r) = view.execute.running.as_mut() else {
@@ -320,7 +320,7 @@ fn show(app: &mut Tern, id: u64, statement: Statement) -> bool {
 	let Some(view) = stage.sqlite_mut(id) else {
 		return false;
 	};
-	let Some(db) = view.db.as_ref() else {
+	let Some(db) = view.db.as_deref() else {
 		return false;
 	};
 	let x = &mut view.execute;
@@ -455,7 +455,7 @@ fn next(app: &mut Tern, id: u64) {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return;
 	};
-	let Some(db) = view.db.as_ref() else {
+	let Some(db) = view.db.as_deref() else {
 		return;
 	};
 	let Some(r) = view.execute.running.as_mut() else {

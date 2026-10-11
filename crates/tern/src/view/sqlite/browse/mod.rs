@@ -2002,7 +2002,7 @@ pub fn load_all(app: &mut Tern, id: u64) {
 		return;
 	};
 	let SqliteView { browse, db, .. } = view;
-	if let (Some(tab), Some(db)) = (browse.tab_mut(), db.as_ref()) {
+	if let (Some(tab), Some(db)) = (browse.tab_mut(), db.as_deref()) {
 		tab.model.load_all(db);
 	}
 }

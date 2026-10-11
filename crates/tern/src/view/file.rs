@@ -518,9 +518,9 @@ const fn how_name(how: Where) -> &'static str {
 pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	let _span = tracing::debug_span!("file_open", path = %open.file.path.display()).entered();
 	open.file.path = resolve(app, &open.file);
-	// Databases (and this machine's DB4S projects) open in a SQLite block on
-	// the file's host (every route lands here: Finder, `tern open`, the
-	// Files pane, drops, the palette).
+	// Databases and DB4S projects open in a SQLite block on the file's host
+	// (every route lands here: Finder, `tern open`, the Files pane, drops,
+	// the palette).
 	if super::sqlite::opens_on(app, &open.file) {
 		let how = match open.how {
 			// A preview never takes over a database.

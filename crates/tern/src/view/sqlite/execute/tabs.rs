@@ -2,38 +2,67 @@
 //! its own document, titled `SQL n` or after the file it edits, kept in
 //! the block's project (`sql_tabs`, written a moment after typing stops).
 //!
-//! New (⌃T), open files (⌃⇧T: the current tab is reused when it is empty
+//! New (⌃T), open a file (⌃⇧T: the current tab is reused when it is empty
 //! and shows no results), save and save as (a tab takes its file's name),
 //! close (⌃W; asks to save changes, to stop statements still running; the
 //! last one closing opens a fresh `SQL 1`), rename (double-click),
 //! duplicate (`<base> (k)`, the lowest free k), reorder (drag a chip),
-//! cycle (⌃⇥). A file-linked tab watches its file: a change on disk
-//! reloads it silently when the tab follows the file and holds no edits,
-//! else asks (Yes / Yes to All / No / No to All, as DB4S).
+//! cycle (⌃⇥). A file-linked tab reads and writes its file on the block's
+//! host through a block document ([`file::open_document`]), so it works
+//! on remote hosts and in the browser alike: it fills once the document
+//! loaded, and a change on disk reloads it silently when the tab follows
+//! the file and holds no edits, else asks (Yes / Yes to All / No / No to
+//! All, as DB4S).
 
-use std::{
-	path::{Path, PathBuf},
-	time::SystemTime,
-};
+use std::path::{Path, PathBuf};
 
-use stencil_editor::{CodeView, Document, FileMeta, Kind, Layout};
+use stencil_editor::{CodeView, Document, FileMeta, Kind, Layout, Load};
 use stencil_kit::ToastLevel;
 use stencil_sqlite::project::{SqlSource, SqlTab};
 use stencil_textbuf::{ChangeSet, EditKind, Rope, Selections, Transaction, encoding};
 use stencil_ui::{Event, NodeId, PointerButton, Ui, ui};
-use stencil_window::{FileFilter, MessageBox, MessageKind, OpenDialog, Pick, SaveDialog};
+use stencil_window::{FileFilter, MessageBox, MessageKind};
 
 use super::{Applied, Asked, complete, results};
 use crate::{
-	session::{Pane, sqlite::SqliteBlock},
+	session::{
+		Pane,
+		file::FileRef,
+		hosts::{host_of, on_this_machine},
+		sqlite::SqliteBlock,
+	},
 	settings::sqlite::SqliteSettings,
-	view::{Tern, sqlite::SqliteView},
+	view::{
+		Tern,
+		file::{self, DocHandle, SaveState},
+		pathask::{self, PathAsk, PathKind},
+		sqlite::SqliteView,
+	},
 };
 
 /// How long after the last keystroke the tabs go into the project (ms).
 const PERSIST_MS: f64 = 600.0;
-/// How often linked files are checked for changes on disk (ms).
-const WATCH_MS: f64 = 1000.0;
+
+/// What a file-linked tab waits for its document's text for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Loading {
+	/// A tab of the project, its caret going back to this byte.
+	Project(usize),
+	/// Open SQL file….
+	Open,
+	/// A reload after a change on disk.
+	Reload,
+}
+
+/// A save of a tab's SQL under way.
+struct Saving {
+	/// The document written: the tab's own, or the new file's (Save As).
+	handle: DocHandle,
+	/// The file written.
+	path:   PathBuf,
+	/// The text written.
+	text:   String,
+}
 
 /// One SQL tab.
 pub struct Tab {
@@ -41,7 +70,7 @@ pub struct Tab {
 	pub key:      u32,
 	/// Its title, without the modified marker.
 	pub title:    String,
-	/// The file it edits.
+	/// The file it edits, on the block's host.
 	pub file:     Option<PathBuf>,
 	/// The SQL.
 	pub doc:      Document,
@@ -55,8 +84,14 @@ pub struct Tab {
 	pub results:  results::Results,
 	/// The message pane's text after its last run.
 	pub message:  results::Message,
-	/// The linked file's modification time last seen.
-	mtime:        Option<SystemTime>,
+	/// The block document on its file.
+	handle:       Option<DocHandle>,
+	/// The document's `disk_seq` last seen.
+	disk_seq:     u64,
+	/// Waits for the document's text (edits are refused meanwhile).
+	loading:      Option<Loading>,
+	/// A save under way.
+	saving:       Option<Saving>,
 	/// Reload changes on disk without asking (Yes to All).
 	follow:       bool,
 	/// Changes on disk are ignored until the next save (No to All).
@@ -109,16 +144,8 @@ fn document(app: &Tern, text: &str) -> Document {
 
 /// Mounts a tab for `text` into block `id`'s editors; `None` when the
 /// block is gone.
-fn make(
-	app: &mut Tern,
-	id: u64,
-	title: String,
-	text: &str,
-	file: Option<PathBuf>,
-	cursor: usize,
-) -> Option<u32> {
+fn make(app: &mut Tern, id: u64, title: String, text: &str, cursor: usize) -> Option<u32> {
 	let doc = document(app, text);
-	let mtime = file.as_deref().and_then(modified_time);
 	let Tern { ui, stage, .. } = app;
 	let x = &mut stage.sqlite_mut(id)?.execute;
 	let key = x.next_key;
@@ -130,14 +157,17 @@ fn make(
 	let mut tab = Tab {
 		key,
 		title,
-		file,
+		file: None,
 		doc,
 		code,
 		host,
 		modified: false,
 		results: results::Results::default(),
 		message: results::Message::default(),
-		mtime,
+		handle: None,
+		disk_seq: 0,
+		loading: None,
+		saving: None,
 		follow: false,
 		unwatched: false,
 		asking: false,
@@ -148,6 +178,28 @@ fn make(
 	x.tabs.push(tab);
 	x.strip_shown = None;
 	Some(key)
+}
+
+/// Links empty, fileless tab `key` of block `id` to `path` on the block's
+/// host: it edits that file, refusing edits until its document's text
+/// fills it (as `loading`).
+fn link(app: &mut Tern, id: u64, key: u32, path: PathBuf, loading: Loading) {
+	if find(app, id, key).is_none() {
+		return;
+	}
+	let at = FileRef { host: host_of(id), path };
+	let h = file::open_document(app, id, &at, false);
+	if let Some(tab) = find_mut(app, id, key) {
+		tab.file = Some(at.path);
+		tab.handle = Some(h);
+		tab.modified = false;
+		tab.loading = Some(loading);
+		tab.doc.meta.read_only = Some(String::from("Loading the file…"));
+	}
+	if let Some(view) = app.stage.sqlite_mut(id) {
+		view.execute.strip_shown = None;
+	}
+	poll_load(app, id, key);
 }
 
 /// Applies the editor settings to `tab`.
@@ -164,16 +216,38 @@ pub fn apply_to(ui: &mut Ui<Tern>, tab: &mut Tab, applied: &Applied) {
 	tab.code.set_wrap(ui, &tab.doc, applied.wrap);
 }
 
-/// The file's modification time.
-fn modified_time(path: &Path) -> Option<SystemTime> {
-	std::fs::metadata(path).and_then(|m| m.modified()).ok()
-}
-
-/// A file's text (UTF-8, invalid bytes replaced).
+/// A file on this machine's text (UTF-8, invalid bytes replaced).
 fn read_file(path: &Path) -> Result<String, String> {
 	std::fs::read(path)
 		.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 		.map_err(|e| e.to_string())
+}
+
+/// Tab `key` of block `id`.
+fn find(app: &Tern, id: u64, key: u32) -> Option<&Tab> {
+	let x = &app.stage.sqlite(id)?.execute;
+	x.tabs.get(x.index(key)?)
+}
+
+/// Tab `key` of block `id`, mutably.
+fn find_mut(app: &mut Tern, id: u64, key: u32) -> Option<&mut Tab> {
+	let x = &mut app.stage.sqlite_mut(id)?.execute;
+	let i = x.index(key)?;
+	x.tabs.get_mut(i)
+}
+
+/// Closes document `h` of block `id` unless a tab still reads or writes
+/// it (tabs on the same file share it).
+fn release(app: &mut Tern, id: u64, h: DocHandle) {
+	let used = app.stage.sqlite(id).is_some_and(|v| {
+		v.execute
+			.tabs
+			.iter()
+			.any(|t| t.handle == Some(h) || t.saving.as_ref().is_some_and(|s| s.handle == h))
+	});
+	if !used {
+		file::close_document(app, h);
+	}
 }
 
 /// A file's name for a tab title.
@@ -184,7 +258,7 @@ fn file_title(path: &Path) -> String {
 }
 
 /// Reads block `id`'s tabs from its project (a first `SQL 1` when it has
-/// none) and starts watching their files.
+/// none); file tabs fill once their documents loaded.
 pub fn load(app: &mut Tern, id: u64) {
 	let (tabs, current) = app
 		.session
@@ -195,25 +269,22 @@ pub fn load(app: &mut Tern, id: u64) {
 		view.execute.loaded = true;
 	}
 	let _span = tracing::debug_span!("sql_tabs_load", block = id, tabs = tabs.len()).entered();
-	let mut failures = Vec::new();
+	let mut linked = Vec::new();
 	for tab in &tabs {
 		let (text, file) = match &tab.source {
-			SqlSource::Text(text) => (text.clone(), None),
-			SqlSource::File(path) => match read_file(path) {
-				Ok(text) => (text, Some(path.clone())),
-				Err(e) => {
-					tracing::warn!(path = %path.display(), error = %e, "cannot read a project's SQL file");
-					failures.push(format!("Couldn't read file \"{}\": {e}.", path.display()));
-					(String::new(), Some(path.clone()))
-				},
-			},
+			SqlSource::Text(text) => (text.as_str(), None),
+			SqlSource::File(path) => ("", Some(path.as_path())),
 		};
 		let title = if tab.title.is_empty() {
-			file.as_deref().map_or_default(file_title)
+			file.map_or_default(file_title)
 		} else {
 			tab.title.clone()
 		};
-		make(app, id, title, &text, file, tab.cursor);
+		if let Some(key) = make(app, id, title, text, tab.cursor)
+			&& let Some(path) = file
+		{
+			linked.push((key, path.to_path_buf(), tab.cursor));
+		}
 	}
 	let empty = app
 		.stage
@@ -221,7 +292,7 @@ pub fn load(app: &mut Tern, id: u64) {
 		.is_none_or(|v| v.execute.tabs.is_empty());
 	if empty {
 		let title = next_title(app, id);
-		make(app, id, title, "", None, 0);
+		make(app, id, title, "", 0);
 	}
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		let x = &mut view.execute;
@@ -229,28 +300,9 @@ pub fn load(app: &mut Tern, id: u64) {
 		x.current = current.min(x.tabs.len().saturating_sub(1));
 	}
 	show_current(app, id, false);
-	if let Some(first) = failures.first() {
-		stencil_kit::toast_level(
-			&mut app.ui,
-			ToastLevel::Error,
-			"Couldn't open an SQL tab's file",
-			first,
-		);
+	for (key, path, cursor) in linked {
+		link(app, id, key, path, Loading::Project(cursor));
 	}
-	arm_watch(app, id);
-}
-
-/// Checks linked files every [`WATCH_MS`] while block `id`'s view lives.
-fn arm_watch(app: &mut Tern, id: u64) {
-	app.ui.after(WATCH_MS, move |app: &mut Tern| {
-		if app.stage.sqlite(id).is_none() {
-			return;
-		}
-		if watch(app, id) {
-			app.render();
-		}
-		arm_watch(app, id);
-	});
 }
 
 /// `SQL n` for the next new tab of block `id`.
@@ -264,23 +316,21 @@ fn next_title(app: &mut Tern, id: u64) -> String {
 }
 
 /// A new tab in block `id` titled `title` (`SQL n` when `None`) holding
-/// `text`, linked to `file`; it shows and its editor takes focus.
-pub fn new_tab(
-	app: &mut Tern,
-	id: u64,
-	title: Option<String>,
-	text: String,
-	file: Option<PathBuf>,
-) {
+/// `text`; it shows and its editor takes focus.
+pub fn new_tab(app: &mut Tern, id: u64, title: Option<String>, text: String) {
+	add(app, id, title, &text);
+}
+
+/// [`new_tab`]; its key.
+fn add(app: &mut Tern, id: u64, title: Option<String>, text: &str) -> Option<u32> {
 	if app.stage.sqlite(id).is_none_or(|v| !v.execute.loaded) {
-		return;
+		return None;
 	}
 	let title = title.unwrap_or_else(|| next_title(app, id));
-	let Some(key) = make(app, id, title, &text, file, 0) else {
-		return;
-	};
+	let key = make(app, id, title, text, 0)?;
 	select_key(app, id, key);
 	persist(app, id);
+	Some(key)
 }
 
 /// Opens a new SQL tab titled `title` holding `sql` in block `id`, shows
@@ -302,7 +352,7 @@ pub fn open_sql(app: &mut Tern, id: u64, title: &str, sql: String, run: bool) {
 	{
 		load(app, id);
 	}
-	new_tab(app, id, Some(title.to_owned()), sql, None);
+	new_tab(app, id, Some(title.to_owned()), sql);
 	if run {
 		super::run::execute(app, id, stencil_sqlite::run::Scope::All);
 	}
@@ -428,7 +478,7 @@ pub fn duplicate(app: &mut Tern, id: u64, key: Option<u32>) {
 	}) else {
 		return;
 	};
-	new_tab(app, id, Some(title), text, None);
+	new_tab(app, id, Some(title), text);
 }
 
 /// DB4S's title for a duplicate of `title` among `taken`: `&`, `*` and an
@@ -593,7 +643,7 @@ pub fn close_after_stop(app: &mut Tern, id: u64, key: u32) {
 /// fresh `SQL 1`.
 pub fn close(app: &mut Tern, id: u64, key: u32) {
 	complete::close(app, id);
-	let last = {
+	let (last, docs) = {
 		let Tern { ui, stage, .. } = app;
 		let Some(view) = stage.sqlite_mut(id) else {
 			return;
@@ -609,32 +659,58 @@ pub fn close(app: &mut Tern, id: u64, key: u32) {
 		}
 		x.strip_shown = None;
 		x.res.shown = None;
-		x.tabs.is_empty()
+		(x.tabs.is_empty(), [tab.handle, tab.saving.map(|s| s.handle)])
 	};
+	for h in docs.into_iter().flatten() {
+		release(app, id, h);
+	}
 	if last {
 		if let Some(view) = app.stage.sqlite_mut(id) {
 			view.execute.counter = 1;
 		}
 		let title = next_title(app, id);
-		make(app, id, title, "", None, 0);
+		make(app, id, title, "", 0);
 	}
 	show_current(app, id, true);
 	persist(app, id);
 	app.render();
 }
 
-/// Open SQL file…: asks for files (DB4S's "Select SQL file to open").
+/// Open SQL file…: asks for a file on the block's host (DB4S's "Select SQL
+/// file to open").
 pub fn open_dialog(app: &mut Tern, id: u64) {
-	let dialog = app.system.open_dialog(OpenDialog {
-		title: Some(String::from("Select SQL file to open")),
-		button: Some(String::from("Open")),
-		directory: super::super::dialog_dir(app),
-		pick: Pick::Files,
-		multiple: true,
+	let near = app
+		.stage
+		.sqlite(id)
+		.and_then(|v| v.execute.tab())
+		.and_then(|t| t.file.clone());
+	let ask = PathAsk {
+		host:    host_of(id),
+		dir:     ask_dir(app, id, near.as_deref()),
+		title:   String::from("Select SQL file to open"),
+		kind:    PathKind::Open { exts: vec![String::from("sql"), String::from("txt")] },
+		button:  Some(String::from("Open")),
 		filters: sql_filters(),
-		..OpenDialog::default()
-	});
-	super::super::track(app, dialog, id, super::super::AreaAsk::Execute(Asked::Open));
+	};
+	pathask::ask(
+		app,
+		ask,
+		Box::new(move |app: &mut Tern, file: Option<FileRef>| {
+			if let Some(file) = file {
+				open_files(app, id, &[file.path]);
+			}
+		}),
+	);
+}
+
+/// Where block `id`'s SQL file asks start: the dialogs' folder on this
+/// machine, `near`'s folder elsewhere.
+fn ask_dir(app: &Tern, id: u64, near: Option<&Path>) -> Option<PathBuf> {
+	if on_this_machine(host_of(id)) {
+		super::super::dialog_dir(app)
+	} else {
+		near.and_then(Path::parent).map(Path::to_path_buf)
+	}
 }
 
 /// The SQL file dialogs' filters (DB4S: SQL files, text files, all).
@@ -652,48 +728,34 @@ fn sql_filters() -> Vec<FileFilter> {
 	]
 }
 
-/// Opens `files` into tabs: the first into the current tab when it is
-/// empty and shows no results, the rest into new ones.
+/// Opens `files` of the block's host into tabs: the first into the current
+/// tab when it is empty and shows no results, the rest into new ones. Each
+/// fills once its document loaded.
 pub fn open_files(app: &mut Tern, id: u64, files: &[PathBuf]) {
 	for path in files {
-		super::super::note_dir(app, path);
-		let text = match read_file(path) {
-			Ok(text) => {
-				tracing::info!(block = id, path = %path.display(), "SQL file opened");
-				text
-			},
-			Err(e) => {
-				tracing::warn!(path = %path.display(), error = %e, "cannot open the SQL file");
-				stencil_kit::toast_level(
-					&mut app.ui,
-					ToastLevel::Error,
-					"Couldn't open the SQL file",
-					&format!("Couldn't read file \"{}\": {e}.", path.display()),
-				);
-				continue;
-			},
-		};
+		if on_this_machine(host_of(id)) {
+			super::super::note_dir(app, path);
+		}
 		let reuse = app
 			.stage
 			.sqlite(id)
 			.and_then(|v| v.execute.tab())
-			.filter(|t| t.doc.text.is_empty() && t.file.is_none() && !t.results.has_rows());
-		match reuse.map(|t| t.key) {
+			.filter(|t| t.doc.text.is_empty() && t.file.is_none() && !t.results.has_rows())
+			.map(|t| t.key);
+		let key = match reuse {
 			Some(key) => {
-				replace_text(app, id, key, &text);
-				if let Some(tab) = app.stage.sqlite_mut(id).and_then(|v| v.execute.tab_mut()) {
-					tab.file = Some(path.clone());
+				if let Some(tab) = find_mut(app, id, key) {
 					tab.title = file_title(path);
-					tab.modified = false;
-					tab.mtime = modified_time(path);
 				}
-				if let Some(view) = app.stage.sqlite_mut(id) {
-					view.execute.strip_shown = None;
-				}
-				persist(app, id);
+				Some(key)
 			},
-			None => new_tab(app, id, Some(file_title(path)), text, Some(path.clone())),
-		}
+			None => add(app, id, Some(file_title(path)), ""),
+		};
+		let Some(key) = key else {
+			continue;
+		};
+		link(app, id, key, path.clone(), Loading::Open);
+		persist(app, id);
 	}
 	app.render();
 }
@@ -726,8 +788,8 @@ pub fn drop_file(app: &mut Tern, id: u64, path: &Path) {
 }
 
 /// Replaces tab `key`'s whole text with `text` (a file opened into it, a
-/// reload): one fresh document state, the caret at the start.
-fn replace_text(app: &mut Tern, id: u64, key: u32, text: &str) {
+/// reload): one fresh document state, the caret at byte `caret`.
+fn replace_text(app: &mut Tern, id: u64, key: u32, text: &str, caret: usize) {
 	let Tern { ui, stage, .. } = app;
 	let Some(x) = stage.sqlite_mut(id).map(|v| &mut v.execute) else {
 		return;
@@ -738,7 +800,8 @@ fn replace_text(app: &mut Tern, id: u64, key: u32, text: &str) {
 	let tab = &mut x.tabs[i];
 	tab.doc.reset(Rope::from(text));
 	tab.code.show(ui, &tab.doc);
-	tab.code.set_caret(ui, &tab.doc, 0);
+	tab.code
+		.set_caret(ui, &tab.doc, caret.min(tab.doc.text.len()));
 }
 
 /// Save SQL file (`as_new`: Save SQL file as…) of tab `key` (the current
@@ -755,86 +818,157 @@ pub fn save(app: &mut Tern, id: u64, key: Option<u32>, as_new: bool) {
 	else {
 		return;
 	};
-	if let Some(path) = file.filter(|_| !as_new) {
+	if !as_new && let Some(path) = file {
 		save_to(app, id, key, path);
-	} else {
-		let is_sql = Path::new(&title)
-			.extension()
-			.is_some_and(|e| e.eq_ignore_ascii_case("sql"));
-		let name = if is_sql {
-			title
-		} else {
-			format!("{title}.sql")
-		};
-		let dialog = app.system.save_dialog(SaveDialog {
-			title: Some(String::from("Select file name")),
-			button: Some(String::from("Save")),
-			directory: super::super::dialog_dir(app),
-			name: Some(name),
-			filters: sql_filters(),
-			..SaveDialog::default()
-		});
-		super::super::track(app, dialog, id, super::super::AreaAsk::Execute(Asked::SaveAs(key)));
+		return;
 	}
+	let is_sql = Path::new(&title)
+		.extension()
+		.is_some_and(|e| e.eq_ignore_ascii_case("sql"));
+	let name = if is_sql {
+		title
+	} else {
+		format!("{title}.sql")
+	};
+	let ask = PathAsk {
+		host:    host_of(id),
+		dir:     ask_dir(app, id, file.as_deref()),
+		title:   String::from("Select file name"),
+		kind:    PathKind::Save { name, exts: vec![String::from("sql")] },
+		button:  Some(String::from("Save")),
+		filters: sql_filters(),
+	};
+	pathask::ask(
+		app,
+		ask,
+		Box::new(move |app: &mut Tern, to: Option<FileRef>| {
+			if let Some(to) = to {
+				save_to(app, id, key, to.path);
+			} else if let Some(x) = app.stage.sqlite_mut(id).map(|v| &mut v.execute)
+				&& x.close_after_save == Some(key)
+			{
+				// Dismissed: the unsaved-tab question's close is off.
+				x.close_after_save = None;
+			}
+			app.render();
+		}),
+	);
 }
 
-/// Writes tab `key`'s SQL to `path` (UTF-8); the tab then edits that file
-/// and takes its name.
-pub fn save_to(app: &mut Tern, id: u64, key: u32, path: PathBuf) {
-	let Some(text) = app.stage.sqlite(id).and_then(|v| {
-		v.execute
-			.index(key)
-			.map(|i| v.execute.tabs[i].doc.text.to_string())
-	}) else {
+/// Saves tab `key`'s SQL to `path` on the block's host through a block
+/// document (the tab's own for its file, a new one for another file);
+/// [`poll`] takes how it went, and once written the tab edits that file
+/// and takes its name. False when the save couldn't start (the tab is
+/// gone, or its file is still loading).
+pub fn save_to(app: &mut Tern, id: u64, key: u32, path: PathBuf) -> bool {
+	let Some((text, own, pending)) = find(app, id, key)
+		.filter(|t| t.loading.is_none())
+		.map(|t| {
+			let own = t.handle.filter(|_| t.file.as_ref() == Some(&path));
+			(t.doc.text.to_string(), own, t.saving.as_ref().map(|s| s.handle))
+		})
+	else {
+		return false;
+	};
+	let h = own.unwrap_or_else(|| {
+		file::open_document(app, id, &FileRef { host: host_of(id), path: path.clone() }, true)
+	});
+	tracing::debug!(block = id, path = %path.display(), "SQL file saving");
+	file::replace_document(app, h, &text);
+	file::save_document(app, h, None, None, false);
+	if let Some(tab) = find_mut(app, id, key) {
+		tab.saving = Some(Saving { handle: h, path, text });
+	}
+	if let Some(old) = pending.filter(|old| *old != h) {
+		release(app, id, old);
+	}
+	app.render();
+	true
+}
+
+/// Tab `key`'s save ended as `state`: written, the tab edits the file
+/// (its own write no change on disk to react to); refused over a change on
+/// disk, it saves again over it (the user asked to save); failed, it
+/// toasts. A close waiting for the save goes on, or stops.
+fn saved(app: &mut Tern, id: u64, key: u32, state: SaveState) {
+	let Some(s) = find_mut(app, id, key).and_then(|t| t.saving.take()) else {
 		return;
 	};
-	match std::fs::write(&path, text.as_bytes()) {
-		Ok(()) => {
-			tracing::info!(block = id, path = %path.display(), "SQL file saved");
-			super::super::note_dir(app, &path);
-			let close_now = app.stage.sqlite_mut(id).is_some_and(|view| {
+	match state {
+		SaveState::Idle | SaveState::Saving => {
+			if let Some(tab) = find_mut(app, id, key) {
+				tab.saving = Some(s);
+			}
+		},
+		SaveState::Changed(disk) => {
+			tracing::info!(block = id, path = %s.path.display(), "SQL file changed on disk; saving over it");
+			file::save_document(app, s.handle, None, Some(disk.hash), false);
+			if let Some(tab) = find_mut(app, id, key) {
+				tab.saving = Some(s);
+			}
+		},
+		SaveState::Saved { .. } => {
+			tracing::info!(block = id, path = %s.path.display(), "SQL file saved");
+			if on_this_machine(host_of(id)) {
+				super::super::note_dir(app, &s.path);
+			}
+			let seq = file::document(app, s.handle).map_or(0, |d| d.disk_seq);
+			let (close_now, old) = app.stage.sqlite_mut(id).map_or((false, None), |view| {
 				let x = &mut view.execute;
-				let close = x.close_after_save.take() == Some(key);
-				if let Some(i) = x.index(key) {
-					let tab = &mut x.tabs[i];
-					tab.title = file_title(&path);
-					tab.mtime = modified_time(&path);
-					tab.file = Some(path.clone());
-					tab.modified = false;
-					tab.unwatched = false;
+				let close = x.close_after_save == Some(key);
+				if close {
+					x.close_after_save = None;
 				}
 				x.strip_shown = None;
-				close
+				let old = x.index(key).and_then(|i| {
+					let tab = &mut x.tabs[i];
+					tab.title = file_title(&s.path);
+					tab.file = Some(s.path.clone());
+					// Typing while it saved keeps the tab modified.
+					tab.modified = tab.doc.text != s.text.as_str();
+					tab.unwatched = false;
+					tab.disk_seq = seq;
+					tab.handle.replace(s.handle).filter(|h| *h != s.handle)
+				});
+				(close, old)
 			});
+			if let Some(old) = old {
+				release(app, id, old);
+			}
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Success,
-				&format!("Saved {}", file_title(&path)),
-				&path.to_string_lossy(),
+				&format!("Saved {}", file_title(&s.path)),
+				&s.path.to_string_lossy(),
 			);
 			persist(app, id);
+			super::close::file_saved(app, id, key);
 			if close_now {
 				close(app, id, key);
 			}
 		},
-		Err(e) => {
-			tracing::error!(path = %path.display(), error = %e, "cannot save the SQL file");
-			if let Some(view) = app.stage.sqlite_mut(id) {
-				view.execute.close_after_save = None;
+		SaveState::Failed(message) => {
+			tracing::error!(path = %s.path.display(), error = %message, "cannot save the SQL file");
+			if let Some(x) = app.stage.sqlite_mut(id).map(|v| &mut v.execute)
+				&& x.close_after_save == Some(key)
+			{
+				x.close_after_save = None;
 			}
+			release(app, id, s.handle);
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
 				"Couldn't save the SQL file",
-				&format!("Couldn't save file: {e}."),
+				&format!("Couldn't save file: {message}."),
 			);
+			super::close::file_unsaved(app, id, key);
 		},
 	}
-	app.render();
 }
 
-/// Saves every modified file-linked tab of block `id` (Save All); false
-/// when one couldn't be written.
+/// Saves every modified file-linked tab of block `id` (Save All): the
+/// saves start now and land later through [`poll`] (a failed one toasts);
+/// false when one couldn't start.
 pub fn save_files(app: &mut Tern, id: u64) -> bool {
 	let todo: Vec<(u32, PathBuf)> = app.stage.sqlite(id).map_or_default(|v| {
 		v.execute
@@ -846,12 +980,7 @@ pub fn save_files(app: &mut Tern, id: u64) -> bool {
 	});
 	let mut ok = true;
 	for (key, path) in todo {
-		save_to(app, id, key, path);
-		ok &= app
-			.stage
-			.sqlite(id)
-			.and_then(|v| v.execute.index(key).map(|i| !v.execute.tabs[i].modified))
-			.unwrap_or(false);
+		ok &= save_to(app, id, key, path);
 	}
 	ok
 }
@@ -1373,124 +1502,187 @@ fn chip_menu(app: &mut Tern, id: u64, key: u32, x: f32, y: f32) {
 	super::super::super::menus::open_at(app, x, y, items);
 }
 
-/// Checks block `id`'s linked files for changes on disk (at most every
-/// [`WATCH_MS`]); whether anything changed.
-pub fn watch(app: &mut Tern, id: u64) -> bool {
-	let now = app.ui.now;
-	let due: Vec<(u32, PathBuf, bool)> = {
-		let Some(view) = app.stage.sqlite_mut(id) else {
-			return false;
-		};
-		let x = &mut view.execute;
-		if now - x.watched_at < WATCH_MS * 0.9 {
-			return false;
-		}
-		x.watched_at = now;
-		x.tabs
-			.iter_mut()
-			.filter(|t| !t.unwatched && !t.asking)
-			.filter_map(|t| {
-				let path = t.file.clone()?;
-				let seen = modified_time(&path);
-				(seen.is_some() && seen != t.mtime).then(|| {
-					t.mtime = seen;
-					(t.key, path, t.follow && !t.modified)
-				})
-			})
+/// Takes what block `id`'s tab documents did since the last poll (saves
+/// that landed, files that loaded or changed on disk); whether anything
+/// did.
+pub fn poll(app: &mut Tern, id: u64) -> bool {
+	let keys: Vec<u32> = app.stage.sqlite(id).map_or_default(|v| {
+		v.execute
+			.tabs
+			.iter()
+			.filter(|t| t.handle.is_some() || t.saving.is_some())
+			.map(|t| t.key)
 			.collect()
-	};
-	let changed = !due.is_empty();
-	for (key, path, silent) in due {
-		if silent {
-			reload(app, id, key, &path);
-			continue;
+	});
+	let mut landed = false;
+	for key in keys {
+		if let Some(h) = find(app, id, key).and_then(|t| t.saving.as_ref().map(|s| s.handle)) {
+			let state = file::document_save_state(app, h);
+			if !matches!(state, SaveState::Idle | SaveState::Saving) {
+				saved(app, id, key, state);
+				landed = true;
+			}
 		}
-		let modified = app
-			.stage
-			.sqlite(id)
-			.and_then(|v| v.execute.index(key).map(|i| v.execute.tabs[i].modified))
-			.unwrap_or(false);
-		if let Some(tab) = app.stage.sqlite_mut(id).and_then(|v| {
-			let i = v.execute.index(key)?;
-			v.execute.tabs.get_mut(i)
-		}) {
-			tab.asking = true;
-		}
-		let lost = if modified {
-			" Your changes will be lost when reloading it!"
-		} else {
-			""
-		};
-		super::ask(
-			app,
-			id,
-			MessageBox {
-				kind:     MessageKind::Question,
-				title:    Some(String::from("File changed")),
-				message:  format!(
-					"The file \"{}\" was modified by another program. Do you want to reload it?{lost}",
-					path.display()
-				),
-				detail:   Some(String::from(
-					"Answer \"Yes to All\" to reload the file on any external update without further \
-					 prompting.\nAnswer \"No to All\" to ignore any external update without further \
-					 prompting.\nModifying and saving the file will restore prompting.",
-				)),
-				buttons:  vec![
-					String::from("Yes"),
-					String::from("Yes to All"),
-					String::from("No"),
-					String::from("No to All"),
-				],
-				default:  0,
-				cancel:   Some(2),
-				checkbox: None,
-			},
-			Asked::Reload(key),
-		);
+		landed |= poll_load(app, id, key);
+		landed |= poll_disk(app, id, key);
 	}
-	changed
+	landed
 }
 
-/// Reloads tab `key` from `path`.
-fn reload(app: &mut Tern, id: u64, key: u32, path: &Path) {
-	match read_file(path) {
+/// Tab `key`'s document loaded: its text fills the tab, or why it
+/// couldn't toasts (the tab stays linked, empty); whether either happened.
+fn poll_load(app: &mut Tern, id: u64, key: u32) -> bool {
+	let Some((h, loading, path)) =
+		find(app, id, key).and_then(|t| Some((t.handle?, t.loading?, t.file.clone()?)))
+	else {
+		return false;
+	};
+	let Some(state) = file::document(app, h) else {
+		return false;
+	};
+	let text = match (&state.load, &state.text) {
+		(Load::Opening | Load::Loading { .. }, _) => return false,
+		(Load::Failed(failure), _) => Err(
+			state
+				.failed
+				.as_ref()
+				.map_or_else(|| failure.detail.clone(), ToString::to_string),
+		),
+		(Load::Ready, None) => Err(
+			state
+				.failed
+				.as_ref()
+				.map_or_else(|| String::from("it isn't text"), ToString::to_string),
+		),
+		(Load::Ready, Some(text)) => Ok(text.to_string()),
+	};
+	if let Some(view) = app.stage.sqlite_mut(id) {
+		view.execute.strip_shown = None;
+	}
+	if let Some(tab) = find_mut(app, id, key) {
+		tab.loading = None;
+		tab.doc.meta.read_only = None;
+		tab.disk_seq = state.disk_seq;
+	}
+	match text {
 		Ok(text) => {
-			replace_text(app, id, key, &text);
-			if let Some(tab) = app.stage.sqlite_mut(id).and_then(|v| {
-				let i = v.execute.index(key)?;
-				v.execute.strip_shown = None;
-				v.execute.tabs.get_mut(i)
-			}) {
+			tracing::info!(block = id, path = %path.display(), ?loading, "SQL file read");
+			let caret = match loading {
+				Loading::Project(at) => at,
+				Loading::Open | Loading::Reload => 0,
+			};
+			replace_text(app, id, key, &text, caret);
+			if let Some(tab) = find_mut(app, id, key) {
 				tab.modified = false;
 			}
 		},
 		Err(e) => {
-			tracing::warn!(path = %path.display(), error = %e, "cannot reload the SQL file");
+			tracing::warn!(path = %path.display(), error = %e, ?loading, "cannot read the SQL file");
+			let title = match loading {
+				Loading::Project(_) => "Couldn't open an SQL tab's file",
+				Loading::Open => "Couldn't open the SQL file",
+				Loading::Reload => "Couldn't reload the SQL file",
+			};
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Couldn't reload the SQL file",
+				title,
 				&format!("Couldn't read file \"{}\": {e}.", path.display()),
 			);
 		},
 	}
+	true
+}
+
+/// Tab `key`'s file changed on disk since it was last seen (its
+/// document's `disk_seq` moved): it reloads silently when the tab follows
+/// the file and holds no edits, else asks; whether it changed.
+fn poll_disk(app: &mut Tern, id: u64, key: u32) -> bool {
+	let Some((h, seen, path)) = find(app, id, key)
+		.filter(|t| t.loading.is_none() && t.saving.is_none() && !t.unwatched && !t.asking)
+		.and_then(|t| Some((t.handle?, t.disk_seq, t.file.clone()?)))
+	else {
+		return false;
+	};
+	let Some(seq) = file::document(app, h)
+		.filter(|d| d.load == Load::Ready)
+		.map(|d| d.disk_seq)
+		.filter(|seq| *seq != seen)
+	else {
+		return false;
+	};
+	let Some((silent, modified)) = find_mut(app, id, key).map(|tab| {
+		tab.disk_seq = seq;
+		(tab.follow && !tab.modified, tab.modified)
+	}) else {
+		return false;
+	};
+	if silent {
+		reload(app, id, key);
+		return true;
+	}
+	if let Some(tab) = find_mut(app, id, key) {
+		tab.asking = true;
+	}
+	let lost = if modified {
+		" Your changes will be lost when reloading it!"
+	} else {
+		""
+	};
+	super::ask(
+		app,
+		id,
+		MessageBox {
+			kind:     MessageKind::Question,
+			title:    Some(String::from("File changed")),
+			message:  format!(
+				"The file \"{}\" was modified by another program. Do you want to reload it?{lost}",
+				path.display()
+			),
+			detail:   Some(String::from(
+				"Answer \"Yes to All\" to reload the file on any external update without further \
+				 prompting.\nAnswer \"No to All\" to ignore any external update without further \
+				 prompting.\nModifying and saving the file will restore prompting.",
+			)),
+			buttons:  vec![
+				String::from("Yes"),
+				String::from("Yes to All"),
+				String::from("No"),
+				String::from("No to All"),
+			],
+			default:  0,
+			cancel:   Some(2),
+			checkbox: None,
+		},
+		Asked::Reload(key),
+	);
+	true
+}
+
+/// Reloads tab `key` from its document (the file's text as on disk).
+fn reload(app: &mut Tern, id: u64, key: u32) {
+	if let Some(tab) = find_mut(app, id, key)
+		&& tab.handle.is_some()
+	{
+		tab.loading = Some(Loading::Reload);
+		tab.doc.meta.read_only = Some(String::from("Loading the file…"));
+	}
+	poll_load(app, id, key);
 }
 
 /// The reload question's answer: Yes (0), Yes to All (1), No (2), No to
 /// All (3).
 pub fn reload_answer(app: &mut Tern, id: u64, key: u32, button: usize) {
-	let Some(path) = app.stage.sqlite_mut(id).and_then(|v| {
-		let i = v.execute.index(key)?;
-		let tab = &mut v.execute.tabs[i];
+	let linked = find_mut(app, id, key).is_some_and(|tab| {
 		tab.asking = false;
-		tab.file.clone()
-	}) else {
+		tab.file.is_some()
+	});
+	if !linked {
 		return;
-	};
+	}
 	match button {
 		0 | 1 => {
-			reload(app, id, key, &path);
+			reload(app, id, key);
 			if button == 1
 				&& let Some(tab) = app.stage.sqlite_mut(id).and_then(|v| {
 					let i = v.execute.index(key)?;

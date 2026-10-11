@@ -20,7 +20,7 @@
 //!
 //! World words (`sqlite dialogs …` while it is open) are `Verb`'s.
 
-use std::{collections::VecDeque, num::NonZero, path::PathBuf};
+use std::{collections::VecDeque, num::NonZero, sync::Arc};
 
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -44,7 +44,7 @@ use stencil_window::{
 
 use super::{
 	super::grid::{GridArea, key as grid_key},
-	Words,
+	ImportFile, Words,
 };
 use crate::{settings::sqlite::DialogMemory, view::Tern};
 
@@ -300,6 +300,7 @@ fn default_table(source: &Source) -> String {
 	match source {
 		Source::File(path) => import::table_name(path),
 		Source::Text(_) => String::from(CLIPBOARD_TABLE),
+		Source::Staged(_) => String::new(),
 	}
 }
 
@@ -378,8 +379,11 @@ struct FileRow {
 
 /// One file (or the clipboard's text) to import.
 struct Entry {
-	/// What is read.
+	/// What is read, as shown (a window file's path or name).
 	source:  Source,
+	/// What the engine reads: the same, or the upload of a window file to
+	/// the engine's host.
+	read:    Source,
 	/// Its name (the file's, `Clipboard`).
 	label:   String,
 	/// The table it goes into with Separate tables (empty: its base name).
@@ -682,9 +686,12 @@ pub(super) fn ask_files(app: &mut Tern, id: u64) {
 /// A native dialog answered.
 pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 	match (asked, result) {
-		(Asked::Files, DialogResult::Open { files, .. }) if !files.is_empty() => {
-			super::note_dir(app, &files[0]);
-			open_files(app, id, files.clone());
+		(Asked::Files, DialogResult::Open { files, blobs }) if !files.is_empty() || !blobs.is_empty() => {
+			if let Some(first) = files.first() {
+				super::note_dir(app, first);
+			}
+			let blobs = blobs.iter().map(|b| (b.name.clone(), Arc::clone(&b.bytes)));
+			open_files(app, id, ImportFile::window(files, blobs));
 		},
 		_ => {},
 	}
@@ -708,39 +715,48 @@ fn writable(app: &mut Tern, id: u64) -> bool {
 	ok
 }
 
-/// Opens the dialog on `paths` (files that don't exist are left out, as
-/// DB4S does).
-pub(super) fn open_files(app: &mut Tern, id: u64, paths: Vec<PathBuf>) {
+/// Opens the dialog on `files` (window files that don't exist are left
+/// out, as DB4S does; those for an engine on another host start
+/// uploading).
+pub(super) fn open_files(app: &mut Tern, id: u64, files: Vec<ImportFile>) {
 	if !writable(app, id) {
 		return;
 	}
-	let (found, missing): (Vec<PathBuf>, Vec<PathBuf>) =
-		paths.into_iter().partition(|p| p.is_file());
-	if found.is_empty() {
-		let detail = missing
-			.first()
-			.map_or_default(|p| p.to_string_lossy().into_owned());
+	let mut missing = None;
+	let mut entries = Vec::with_capacity(files.len());
+	for file in files {
+		let shown = file.shown();
+		if matches!(file, ImportFile::Window(_)) && !shown.is_file() {
+			missing.get_or_insert_with(|| shown.to_string_lossy().into_owned());
+			continue;
+		}
+		let read = match super::engine_source(app, id, &file) {
+			Ok(read) => read,
+			Err(why) => {
+				missing.get_or_insert(why);
+				continue;
+			},
+		};
+		let label = shown
+			.file_name()
+			.map_or_default(|n| n.to_string_lossy().into_owned());
+		let source = Source::File(shown);
+		entries.push(Entry {
+			table: default_table(&source),
+			source,
+			read,
+			label,
+			checked: true,
+			state: FileState::Waiting,
+			row: None,
+		});
+	}
+	if entries.is_empty() {
+		let detail = missing.unwrap_or_default();
 		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "No such file to import", &detail);
 		return;
 	}
-	let files = found
-		.into_iter()
-		.map(|path| {
-			let label = path
-				.file_name()
-				.map_or_default(|n| n.to_string_lossy().into_owned());
-			let source = Source::File(path);
-			Entry {
-				table: default_table(&source),
-				source,
-				label,
-				checked: true,
-				state: FileState::Waiting,
-				row: None,
-			}
-		})
-		.collect();
-	open(app, id, files);
+	open(app, id, entries);
 }
 
 /// Opens the dialog on clipboard `text` (DB4S writes it to a temporary
@@ -761,6 +777,7 @@ pub(super) fn open_text(app: &mut Tern, id: u64, text: String) {
 	let source = Source::Text(text);
 	let entry = Entry {
 		table: default_table(&source),
+		read: source.clone(),
 		source,
 		label: String::from("Clipboard"),
 		checked: true,
@@ -779,6 +796,7 @@ fn subtitle(files: &[Entry]) -> String {
 			format!("Clipboard text \u{b7} {} line{}", lines, if lines == 1 { "" } else { "s" })
 		},
 		[Entry { source: Source::File(path), .. }] => path.to_string_lossy().into_owned(),
+		[Entry { label, .. }] => label.clone(),
 		_ => format!("{} files", files.len()),
 	}
 }
@@ -1150,7 +1168,7 @@ fn file_row(ui: &mut Ui<Tern>, id: u64, list: NodeId, i: usize, e: &Entry) -> Fi
 				.map_or_default(|p| format!("{}/", crate::session::display_path(p))),
 			path.to_string_lossy().into_owned(),
 		),
-		Source::Text(_) => (String::new(), e.label.clone()),
+		Source::Text(_) | Source::Staged(_) => (String::new(), e.label.clone()),
 	};
 	let r = ui!(ui, list =>
 		<div class="sq-lt-row sq-ic-file" role="listitem" on:pointerdown={move |app: &mut Tern, _| choose(app, id, i)}>
@@ -1460,7 +1478,7 @@ fn preview(app: &mut Tern, id: u64) {
 		d.preview_seq += 1;
 		d.previewing = true;
 		show_preview(ui, d);
-		(d.preview_seq, d.files[d.selected].source.clone(), d.opts.clone())
+		(d.preview_seq, d.files[d.selected].read.clone(), d.opts.clone())
 	});
 	let Some((seq, source, opts)) = asked else {
 		return;
@@ -1522,7 +1540,7 @@ fn previewed(app: &mut Tern, id: u64, seq: u64, result: Result<Preview, String>)
 /// the selected file's are checked and marked, the others unchecked.
 fn match_similar(app: &mut Tern, id: u64) {
 	let Some((sources, opts, selected)) = get(app, id).filter(|d| d.run.is_none()).map(|d| {
-		let sources: Vec<Source> = d.files.iter().map(|e| e.source.clone()).collect();
+		let sources: Vec<Source> = d.files.iter().map(|e| e.read.clone()).collect();
 		(sources, d.opts.clone(), d.selected)
 	}) else {
 		return;
@@ -1604,7 +1622,7 @@ fn next(app: &mut Tern, id: u64) {
 			Some(i) => Step::Decide(
 				i,
 				d.table_of(i),
-				d.files[i].source.clone(),
+				d.files[i].read.clone(),
 				d.opts.clone(),
 				d.asked.clone(),
 			),
@@ -1693,7 +1711,7 @@ fn answer_question(app: &mut Tern, id: u64, answer: Answer) {
 /// Imports file `i` into `table` as a job with progress and Stop.
 fn start(app: &mut Tern, id: u64, i: usize, table: String) {
 	let Some((source, opts, label)) =
-		get(app, id).map(|d| (d.files[i].source.clone(), d.opts.clone(), d.files[i].label.clone()))
+		get(app, id).map(|d| (d.files[i].read.clone(), d.opts.clone(), d.files[i].label.clone()))
 	else {
 		return;
 	};
@@ -1809,6 +1827,7 @@ pub(super) fn state(d: &ImportCsv) -> serde_json::Value {
 			let (path, text) = match &e.source {
 				Source::File(p) => (Some(p.to_string_lossy().into_owned()), None),
 				Source::Text(t) => (None, Some(t.len())),
+				Source::Staged(_) => (None, None),
 			};
 			serde_json::json!({
 				"label": e.label,

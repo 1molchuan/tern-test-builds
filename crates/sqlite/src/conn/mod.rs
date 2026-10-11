@@ -60,6 +60,12 @@ pub struct Entry {
 #[derive(Clone, Default)]
 pub struct Log(Arc<Mutex<LogInner>>);
 
+impl std::fmt::Debug for Log {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Log").field("seq", &self.0.lock().seq).finish_non_exhaustive()
+	}
+}
+
 #[derive(Default)]
 struct LogInner {
 	entries: Vec<Entry>,

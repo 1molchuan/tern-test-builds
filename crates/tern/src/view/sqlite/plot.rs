@@ -36,7 +36,13 @@
 pub mod chart;
 pub mod pdf;
 
-use std::{fmt, num::NonZero, ops::Range as Span, path::PathBuf, str::FromStr};
+use std::{
+	fmt,
+	num::NonZero,
+	ops::Range as Span,
+	path::{Path, PathBuf},
+	str::FromStr,
+};
 
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -263,6 +269,8 @@ pub struct PlotView {
 pub enum Asked {
 	/// Save the plot: where.
 	Save,
+	/// The plot offered as a download (a browser tab).
+	Saved,
 }
 
 /// Mounts block `id`'s Plot sheet into `parent`.
@@ -348,9 +356,6 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PlotView {
 	ui.set_attr(r.list, "role", "radiogroup");
 	ui.set_attr(r.list, "aria-label", "X axis");
 	stencil_kit::focus::roving(ui, r.list, stencil_kit::focus::Axis::Column);
-	if !SAVES {
-		ui.set_attr(r.save, "hidden", "");
-	}
 	PlotView {
 		root: r.root,
 		id,
@@ -1601,16 +1606,12 @@ fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			.sub(caps(Chord::Copy))
 			.disabled(!drawn)
 			.on_click(move |app: &mut Tern| copy_image(app, id)),
+		MenuItem::new("Save plot…")
+			.lead(Icon::Save)
+			.sub(caps(Chord::Save))
+			.disabled(!drawn)
+			.on_click(move |app: &mut Tern| ask_save(app, id)),
 	];
-	if SAVES {
-		items.push(
-			MenuItem::new("Save plot…")
-				.lead(Icon::Save)
-				.sub(caps(Chord::Save))
-				.disabled(!drawn)
-				.on_click(move |app: &mut Tern| ask_save(app, id)),
-		);
-	}
 	items.extend([
 		MenuItem::new("Load all data")
 			.lead(Icon::Download)
@@ -1641,12 +1642,8 @@ fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	items
 }
 
-/// Whether Save plot… writes this window's files: not in a browser tab,
-/// whose pages name no paths.
-const SAVES: bool = cfg!(not(target_arch = "wasm32"));
-
 /// Save plot…: asks where (PNG, JPG, PDF, BMP or SVG by extension; DB4S's
-/// dialog).
+/// dialog); a browser tab downloads it as PNG.
 pub fn ask_save(app: &mut Tern, id: u64) {
 	if app.stage.sqlite(id).is_none_or(|v| v.plot.scene.is_none()) {
 		return;
@@ -1659,6 +1656,27 @@ pub fn ask_save(app: &mut Tern, id: u64) {
 			_ => None,
 		})
 		.unwrap_or_else(|| String::from("plot.png"));
+	if cfg!(target_arch = "wasm32") {
+		render(app, id, Format::Png, move |app, bytes| match bytes {
+			Ok(bytes) => {
+				let dialog = app.system.save_file(
+					SaveDialog {
+						title: Some(String::from("Save the plot")),
+						name: Some(name),
+						filters: vec![FileFilter {
+							name:       String::from("PNG (*.png)"),
+							extensions: vec![String::from("png")],
+						}],
+						..SaveDialog::default()
+					},
+					std::sync::Arc::from(bytes),
+				);
+				super::track(app, dialog, id, AreaAsk::Plot(Asked::Saved));
+			},
+			Err(e) => saved(app, Path::new(&name), Err(e)),
+		});
+		return;
+	}
 	let filter = |name: &str, ext: &[&str]| FileFilter {
 		name:       name.to_owned(),
 		extensions: ext.iter().map(|e| (*e).to_owned()).collect(),
@@ -1684,7 +1702,13 @@ pub fn ask_save(app: &mut Tern, id: u64) {
 pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 	match (asked, result) {
 		(Asked::Save, DialogResult::Save(Some(path))) => save(app, id, path.clone()),
-		(Asked::Save, _) => {},
+		(Asked::Saved, DialogResult::Written(Ok(true))) => {
+			stencil_kit::toast(&mut app.ui, "Saved the plot", "");
+		},
+		(Asked::Saved, DialogResult::Written(Err(e))) => {
+			saved(app, Path::new("plot.png"), Err(e.clone()));
+		},
+		(Asked::Save | Asked::Saved, _) => {},
 	}
 }
 
@@ -1742,6 +1766,19 @@ fn palette(app: &Tern) -> chart::Palette {
 pub fn save(app: &mut Tern, id: u64, path: PathBuf) {
 	let (format, path) = format_of(path);
 	tracing::info!(path = %path.display(), format = ?format, "saving the plot");
+	render(app, id, format, move |app, bytes| {
+		let result = bytes.and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string()));
+		saved(app, &path, result);
+	});
+}
+
+/// Block `id`'s plot as `format`'s bytes, handed to `then`.
+fn render(
+	app: &mut Tern,
+	id: u64,
+	format: Format,
+	then: impl FnOnce(&mut Tern, Result<Vec<u8>, String>) + 'static,
+) {
 	if matches!(format, Format::Svg | Format::Pdf) {
 		// Vector formats draw the laid-out scene.
 		let colors = palette(app);
@@ -1757,28 +1794,23 @@ pub fn save(app: &mut Tern, id: u64, path: PathBuf) {
 		} else {
 			chart::svg(scene, data, &colors, legend).into_bytes()
 		};
-		saved(app, &path, std::fs::write(&path, doc).map_err(|e| e.to_string()));
+		then(app, Ok(doc));
 		return;
 	}
 	capture(app, id, move |app, bitmap| {
-		let result = (|| -> std::io::Result<()> {
-			use std::io::Write as _;
-			let file = std::fs::File::create(&path)?;
-			let mut out = std::io::BufWriter::new(file);
-			let (w, h, px) = (bitmap.width, bitmap.height, &bitmap.pixels);
-			match format {
-				Format::Jpg => stencil_image::encode_jpeg(w, h, px, 92, &mut out),
-				Format::Bmp => stencil_image::encode_bmp(w, h, px, &mut out),
-				_ => stencil_image::encode_png(w, h, px, &mut out),
-			}?;
-			out.flush()
-		})();
-		saved(app, &path, result.map_err(|e| e.to_string()));
+		let mut out = Vec::new();
+		let (w, h, px) = (bitmap.width, bitmap.height, &bitmap.pixels);
+		let result = match format {
+			Format::Jpg => stencil_image::encode_jpeg(w, h, px, 92, &mut out),
+			Format::Bmp => stencil_image::encode_bmp(w, h, px, &mut out),
+			_ => stencil_image::encode_png(w, h, px, &mut out),
+		};
+		then(app, result.map(|()| out).map_err(|e| e.to_string()));
 	});
 }
 
 /// Toasts how saving to `path` went.
-fn saved(app: &mut Tern, path: &std::path::Path, result: Result<(), String>) {
+fn saved(app: &mut Tern, path: &Path, result: Result<(), String>) {
 	match result {
 		Ok(()) => {
 			tracing::debug!(path = %path.display(), "plot saved");
@@ -1886,8 +1918,7 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 	let plot = &view.plot;
 	shown
 		&& match chord {
-			Chord::Copy => plot.scene.is_some(),
-			Chord::Save => SAVES && plot.scene.is_some(),
+			Chord::Copy | Chord::Save => plot.scene.is_some(),
 			Chord::LoadAll => plot.loaded.1.is_some_and(|t| t > plot.loaded.0),
 			Chord::Reset => plot.zoom != Zoom::default(),
 			Chord::Legend | Chord::Stacked | Chord::Fixed | Chord::LogX | Chord::LogY => {

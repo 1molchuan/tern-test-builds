@@ -16,6 +16,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - **Notebooks on remote hosts**: notebooks on a remote host open in a notebook block and run on that host's Python; a running kernel survives a dropped connection
 - **Databases on remote hosts and in the browser**: SQLite blocks open databases on the block's host (from `tern db` or the Files pane) to browse, query and edit them; unwritten changes survive a dropped connection
+- SQLite blocks on remote hosts and in the browser: New database, Open database, Save as, projects and SQL files work with the host's files
+- SQLite blocks on remote hosts and in the browser: import CSV and SQL files from this computer and export tables and queries to it
 - **Notebooks in the browser and on iPhone and iPad**: open and run notebooks in `tern web serve`'s browser tab and on iOS on a remote host's Python; a reloaded tab keeps its kernel
 - **Carly in the browser and on iOS**: ⌘ tapped twice asks Carly in a `tern web serve` tab or the iOS app; she runs on that host's omp with its memory, tasks and heartbeat (voice stays on the desktop)
 - Carly in the browser switches tabs, opens links and files, starts coding agents and schedules reminders
@@ -33,6 +35,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Board blocks show edits to their file in an editor as you type, keep changes other programs make while you edit or drag a card, and open files in any text encoding
 - Git blocks: AI help for a remote host's repository runs omp on that host (sign in to omp there)
+- Plugins: `cx.db.open` opens databases on the focused pane's host, remote hosts included
 - Plugins: `os.time` reads a date table as local time, as standard Lua does, so `os.time(os.date("*t"))` round-trips and "today at 9:00" no longer lands hours off; Luau's `os.time` read it as UTC
 
 ### Fixed

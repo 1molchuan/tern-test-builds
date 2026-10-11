@@ -21,7 +21,7 @@ use stencil_sqlite::{
 };
 use stencil_sqlite::{
 	find::{Options, Search},
-	ops::{Engine as _, Op, Reply, Ticket},
+	ops::{Op, Reply, Ticket},
 };
 use stencil_ui::{Component as _, EventKind, Key, NodeId, Ui, ui};
 

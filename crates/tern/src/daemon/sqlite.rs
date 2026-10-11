@@ -28,6 +28,17 @@ pub const REMOTE_CELL_BYTES: usize = 64 << 10;
 /// Rows per page at most from another host.
 pub const REMOTE_CHUNK: usize = 1000;
 
+/// Bytes of a window file one [`SqliteRequest::Upload`] or
+/// [`SqliteReply::Chunk`] carries at most.
+pub const TRANSFER_CHUNK: usize = 1 << 20;
+
+/// Bytes of an upload the window keeps unacknowledged at most.
+pub const UPLOAD_IN_FLIGHT: u64 = 4 << 20;
+
+/// [`SqliteReply::Chunk`]s a transfer may send before the window's first
+/// [`SqliteRequest::Credit`].
+pub const FIRST_CREDIT: u32 = 4;
+
 /// What a window asks a SQLite session.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum SqliteRequest {
@@ -68,6 +79,12 @@ pub enum SqliteRequest {
 		/// Its current generation.
 		generation: u64,
 	},
+	/// Watch the open database's file on the host (`on`), or stop: changes
+	/// answer [`SqliteReply::Changed`] (the read-only refresh).
+	Watch {
+		/// Watch it.
+		on: bool,
+	},
 	/// Adopt block `block`'s parked engine, keyed by this client's actor,
 	/// its window key, `nonce` and `block`, replaying the events after
 	/// `seen`. Live engines are never adopted. Answered by
@@ -82,6 +99,26 @@ pub enum SqliteRequest {
 	},
 	/// End the session; its engine closes without writing (not parked).
 	Close,
+	/// Bytes of window file `upload` (base64) from `offset`, `done` on the
+	/// last: the host stages them for [`stencil_sqlite::import::Source::Staged`],
+	/// acknowledging each with [`SqliteReply::Uploaded`].
+	Upload {
+		/// The upload's id (the window's).
+		upload: u64,
+		/// Where the bytes go in the file.
+		offset: u64,
+		/// The bytes, base64.
+		data:   String,
+		/// The file ends with them.
+		done:   bool,
+	},
+	/// The window takes `chunks` more [`SqliteReply::Chunk`]s of `transfer`.
+	Credit {
+		/// The transfer ([`stencil_sqlite::ops::Dest::Window`]).
+		transfer: u64,
+		/// How many more.
+		chunks:   u32,
+	},
 }
 
 /// What a SQLite session reports.
@@ -98,6 +135,9 @@ pub enum SqliteReply {
 	},
 	/// Statement log entries since the last.
 	Log(Vec<Entry>),
+	/// The watched database file changed on the host
+	/// ([`SqliteRequest::Watch`]).
+	Changed,
 	/// The parked engine was adopted and what the window missed replayed;
 	/// `ticket` is the last op it received (later ones never reached it and
 	/// go again).
@@ -111,6 +151,27 @@ pub enum SqliteReply {
 	/// No engine for this session (too many open, too many ops queued, a
 	/// malformed request), and why; its ops in flight are lost.
 	Failed(String),
+	/// Upload `upload` is staged up to `offset`.
+	Uploaded {
+		/// The upload.
+		upload: u64,
+		/// Bytes staged.
+		offset: u64,
+	},
+	/// Bytes of the file an op exported to
+	/// [`stencil_sqlite::ops::Dest::Window`] `transfer` (base64) from
+	/// `offset`, `done` on the last; all of them arrive before the op's
+	/// [`Event::Done`].
+	Chunk {
+		/// The transfer.
+		transfer: u64,
+		/// Where the bytes are in the file.
+		offset:   u64,
+		/// The bytes, base64.
+		data:     String,
+		/// The file ends with them.
+		done:     bool,
+	},
 }
 
 #[cfg(test)]

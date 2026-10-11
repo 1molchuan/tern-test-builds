@@ -8,11 +8,15 @@ use serde_json::{Value as Json, json};
 use stencil_sqlite::{
 	Db,
 	conn::{OpenOptions, Rows, Source, Target},
-	ops::{Engine as _, Event, Op, Reply, Ticket},
+	ops::{Engine, Event, Op, Reply, Ticket},
 };
 
 use super::{Shared, borrow};
-use crate::{plugins::pending, view::Tern};
+use crate::{
+	plugins::pending,
+	session::hosts,
+	view::{self, Tern},
+};
 
 /// The scoped database namespace exposed as `cx.db`.
 pub(super) struct DbCx<'a> {
@@ -22,8 +26,8 @@ pub(super) struct DbCx<'a> {
 
 /// A connection's explicit write opt-in, not a caller-controlled handle field.
 struct Database {
-	/// The connection's ordered background worker.
-	db:       Db,
+	/// The connection's ordered engine: in process, or the host's session.
+	db:       Box<dyn Engine>,
 	/// True only when `open` explicitly received `read_only = false`.
 	writable: bool,
 	/// Replies drained from the worker that their calls haven't taken yet.
@@ -96,8 +100,34 @@ impl UserData for DbCx<'_> {
 					.map_or_else(crate::session::home_dir, |p| p.cwd.clone())
 					.join(path)
 			};
+			let host = app.session.focused().map_or(hosts::LOCAL, |p| hosts::host_of(p.id));
+			let dbs = databases(lua);
+			let id = {
+				let mut connections = dbs.0.borrow_mut();
+				if connections.next >= (1_u64 << 53) - 1 {
+					return Err(mlua::Error::runtime("db: connection ids exhausted"));
+				}
+				connections.next += 1;
+				connections.next
+			};
+			let engine: Box<dyn Engine> = if hosts::on_this_machine(host) {
+				Box::new(Db::spawn(app.sqlite.wake()))
+			} else {
+				let name = app.session.host(host).map_or("The host", |h| h.name.as_str());
+				match app.session.screen_client(host) {
+					Some(client) if client.runs_sqlite() => {
+						// A block id of its own, clear of any database block's.
+						Box::new(client.sqlite_session(u64::MAX - id))
+					},
+					Some(_) => {
+						let old = view::hosts::too_old(name, "open databases there");
+						return Err(mlua::Error::runtime(format!("{}. {}", old.title, old.detail)));
+					},
+					None => return Err(mlua::Error::runtime(format!("db: {name} isn't connected"))),
+				}
+			};
 			let db = Rc::new(Database {
-				db:       Db::spawn(app.sqlite.wake()),
+				db:       engine,
 				writable: !read_only,
 				replies:  RefCell::default(),
 			});
@@ -108,15 +138,6 @@ impl UserData for DbCx<'_> {
 				quotes:  app.session.settings.sqlite.quotes,
 				project: None,
 			});
-			let dbs = databases(lua);
-			let id = {
-				let mut connections = dbs.0.borrow_mut();
-				if connections.next >= (1_u64 << 53) - 1 {
-					return Err(mlua::Error::runtime("db: connection ids exhausted"));
-				}
-				connections.next += 1;
-				connections.next
-			};
 			pending::hold(
 				lua,
 				&mut app,
@@ -239,4 +260,119 @@ fn result(rows: Rows) -> Json {
 		"rows": rows.rows.into_iter().map(|row| row.into_iter().map(cell).collect::<Vec<_>>())
 			.collect::<Vec<_>>(),
 	})
+}
+
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
+mod tests {
+	use std::time::Duration;
+
+	use mlua::{AnyUserData, Value};
+	use stencil_plugins::vm::{Awaitable, Context, Owner, Profile, Setup, Vm};
+
+	use crate::{
+		daemon::{client::Client, wire},
+		plugins::cx::{self, Caller},
+		session::Session,
+		settings::Settings,
+		view::Tern,
+	};
+
+	/// A window with the host `box` over an in-process daemon (at `level`)
+	/// and its focused pane.
+	fn remote(dir: &std::path::Path, level: u32) -> Tern {
+		let socket = crate::daemon::private_socket(dir);
+		let path = socket.clone();
+		std::thread::spawn(move || crate::daemon::serve(&path));
+		let deadline = web_time::Instant::now() + Duration::from_secs(5);
+		let (client, welcome) = loop {
+			match Client::connect_to(&socket) {
+				Ok(attached) => break attached,
+				Err(error) => {
+					assert!(web_time::Instant::now() < deadline, "no daemon: {error}");
+					std::thread::sleep(Duration::from_millis(5));
+				},
+			}
+		};
+		client.pretend_level(level);
+		let mut app = Tern::new(Session::new(Settings::default(), dir.to_path_buf(), true));
+		let host = app
+			.session
+			.attach_client("box", client, welcome)
+			.expect("the host attaches");
+		app.session.switch_host(host);
+		app
+	}
+
+	/// Runs `code` in `vm` (it returns the call's awaitable) and waits for
+	/// its outcome.
+	fn call(vm: &Vm, app: &mut Tern, code: &str) -> Result<Value, String> {
+		let caller = Caller::Plugin(String::from("test"));
+		let awaited = cx::scoped(vm.lua(), app, &caller, |cx| {
+			vm.lua().globals().set("cx", cx)?;
+			vm.lua().load(code).eval::<AnyUserData>()
+		});
+		let data = match awaited {
+			Ok(data) => data,
+			Err(error) => return Err(error.to_string()),
+		};
+		let id = data.borrow::<Awaitable>().expect("awaitable").id;
+		let deadline = web_time::Instant::now() + Duration::from_secs(10);
+		loop {
+			crate::plugins::pending::poll(app);
+			if let Some(outcome) = vm.outcome(id) {
+				return outcome.map_err(|e| e.to_string());
+			}
+			assert!(web_time::Instant::now() < deadline, "`{code}` never settled");
+			std::thread::sleep(Duration::from_millis(5));
+		}
+	}
+
+	fn vm(dir: &std::path::Path) -> Vm {
+		Vm::new(Setup {
+			context: Context::Window,
+			owner:   Owner {
+				id:   String::from("test"),
+				name: String::from("Test"),
+				dir:  dir.to_path_buf(),
+			},
+			data:    dir.join("data"),
+			wake:    std::sync::Arc::new(|| {}),
+			profile: Profile::Plugin,
+		})
+		.expect("VM")
+	}
+
+	/// With the focused pane on a host, `cx.db.open` opens there through
+	/// the host's session and queries it.
+	#[test]
+	fn db_open_uses_the_focused_panes_host() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let mut app = remote(dir.path(), wire::SQLITE_LEVEL);
+		let vm = vm(dir.path());
+		let path = dir.path().join("a.db");
+		let open = format!("return cx.db:open({:?}, {{read_only = false}})", path.to_string_lossy());
+		let Value::Integer(id) = call(&vm, &mut app, &open).expect("opens on the host") else {
+			panic!("a connection id");
+		};
+		call(&vm, &mut app, &format!("return cx.db:exec({id}, 'CREATE TABLE t(a); INSERT INTO t VALUES (7)')"))
+			.expect("writes");
+		let Value::Table(rows) =
+			call(&vm, &mut app, &format!("return cx.db:query({id}, 'SELECT a FROM t')")).expect("queries")
+		else {
+			panic!("a result table");
+		};
+		let first: mlua::Table = rows.get::<mlua::Table>("rows").expect("rows").get(1).expect("row");
+		assert_eq!(first.get::<i64>(1).expect("cell"), 7);
+		assert!(path.exists(), "the host's daemon made the file");
+	}
+
+	/// A host too old for SQLite sessions fails with the too-old text.
+	#[test]
+	fn db_open_on_a_host_too_old_says_so() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let mut app = remote(dir.path(), wire::SQLITE_LEVEL - 1);
+		let vm = vm(dir.path());
+		let error = call(&vm, &mut app, "return cx.db:open('/srv/a.db')").expect_err("too old");
+		assert!(error.contains("runs an older Tern") && error.contains("open databases there"), "{error}");
+	}
 }

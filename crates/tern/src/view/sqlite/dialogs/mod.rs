@@ -28,7 +28,8 @@ use stencil_icons::Icon;
 use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem};
 use stencil_sqlite::{
 	ident::ObjectId,
-	ops::{Engine as _, Op, Reply, Ticket},
+	import::Source,
+	ops::{Dest, Op, Reply, Ticket},
 };
 use stencil_ui::{
 	Event, EventKind, NodeId, Ui,
@@ -496,13 +497,24 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, id: u64) -> DialogsView {
 		});
 	}
 	ui.on(root, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| {
-		let files: Vec<PathBuf> = ev.data.as_ref().map_or_default(|d| d.files.clone());
-		if files.is_empty() || !app.stage.sqlite(id).is_some_and(SqliteView::is_open) {
+		let (files, blobs) = ev
+			.data
+			.as_ref()
+			.map_or_default(|d| (d.files.clone(), d.blobs.clone()));
+		if (files.is_empty() && blobs.is_empty())
+			|| !app.stage.sqlite(id).is_some_and(SqliteView::is_open)
+		{
 			return;
 		}
 		ev.prevent();
 		ev.stop();
-		dropped(app, id, files);
+		if files.is_empty() {
+			// A browser tab's files can only be imported.
+			let contents = blobs.into_iter().map(|b| (b.name, b.bytes));
+			import_csv::open_files(app, id, ImportFile::window(&[], contents));
+		} else {
+			dropped(app, id, files);
+		}
 	});
 	DialogsView {
 		root:      r.root,
@@ -583,6 +595,117 @@ pub enum Asked {
 	Dump(export_sql::Asked),
 	/// What to do with files dropped on the block.
 	Drop(Vec<PathBuf>),
+	/// An export offered as a download (a browser tab).
+	Saved,
+}
+
+/// A file to import: on the block's host (`tern db --import-csv`), or
+/// on the window's machine, by path or (a browser tab's) by contents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImportFile {
+	/// A path on the block's host.
+	Host(PathBuf),
+	/// A path on the window's machine.
+	Window(PathBuf),
+	/// A window file a browser tab read.
+	Contents {
+		/// Its name.
+		name:  String,
+		/// Its bytes.
+		bytes: Arc<[u8]>,
+	},
+}
+
+impl ImportFile {
+	/// The window files a dialog chose or a drop carried: `paths`, then
+	/// `contents` (name, bytes).
+	pub fn window(paths: &[PathBuf], contents: impl IntoIterator<Item = (String, Arc<[u8]>)>) -> Vec<Self> {
+		paths
+			.iter()
+			.cloned()
+			.map(Self::Window)
+			.chain(contents.into_iter().map(|(name, bytes)| Self::Contents { name, bytes }))
+			.collect()
+	}
+
+	/// Its path, as shown (contents: the name).
+	pub fn shown(&self) -> PathBuf {
+		match self {
+			Self::Host(path) | Self::Window(path) => path.clone(),
+			Self::Contents { name, .. } => PathBuf::from(name),
+		}
+	}
+}
+
+/// What block `id`'s engine reads `file` through: a path it opens, or for
+/// an engine on another host the window file uploaded there (it starts
+/// now).
+///
+/// # Errors
+/// When the window file can't be opened.
+fn engine_source(app: &Tern, id: u64, file: &ImportFile) -> Result<Source, String> {
+	let hosted = app.stage.sqlite(id).and_then(|v| v.hosted.as_ref());
+	match (file, hosted) {
+		(ImportFile::Host(path), _) | (ImportFile::Window(path), None) => Ok(Source::File(path.clone())),
+		(ImportFile::Window(path), Some(session)) => {
+			let opened = std::fs::File::open(path)
+				.map_err(|e| format!("{}: {e}", path.display()))?;
+			Ok(Source::Staged(session.upload(Box::new(opened))))
+		},
+		(ImportFile::Contents { bytes, .. }, Some(session)) => {
+			Ok(Source::Staged(session.upload(Box::new(std::io::Cursor::new(Arc::clone(bytes))))))
+		},
+		// No window file has contents only for an engine here.
+		(ImportFile::Contents { bytes, .. }, None) => {
+			Ok(Source::Text(String::from_utf8_lossy(bytes).into_owned()))
+		},
+	}
+}
+
+/// Where block `id`'s engine exports window file `path` to: the file
+/// itself for an engine here, else a transfer back from its host (the
+/// id [`deliver`] takes).
+fn export_dest(app: &Tern, id: u64, path: &std::path::Path) -> (Dest, Option<u64>) {
+	match app.stage.sqlite(id).and_then(|v| v.hosted.as_ref()) {
+		Some(session) => {
+			let transfer = session.download();
+			(Dest::Window(transfer), Some(transfer))
+		},
+		None => (Dest::File(path.to_owned()), None),
+	}
+}
+
+/// Lands an export to window file `path` that went through `transfer`
+/// (none: the engine wrote the file): its bytes written there, or in a
+/// browser tab offered as a download of that name. `result` is the
+/// engine's; a delivery that fails turns it into the failure.
+fn deliver(
+	app: &mut Tern,
+	id: u64,
+	transfer: Option<u64>,
+	path: &std::path::Path,
+	result: Result<u64, Option<String>>,
+) -> Result<u64, Option<String>> {
+	let Some(transfer) = transfer else {
+		return result;
+	};
+	let Some(session) = app.stage.sqlite(id).and_then(|v| v.hosted.clone()) else {
+		return result.and(Err(Some(String::from("The database closed"))));
+	};
+	let bytes = session.take_download(transfer);
+	let rows = result?;
+	let bytes = bytes.map_err(Some)?;
+	#[cfg(not(target_arch = "wasm32"))]
+	std::fs::write(path, bytes).map_err(|e| Some(e.to_string()))?;
+	#[cfg(target_arch = "wasm32")]
+	{
+		let name = path
+			.file_name()
+			.map_or_else(|| String::from("export"), |n| n.to_string_lossy().into_owned());
+		let dialog = app.system.save_file(SaveDialog { name: Some(name), ..SaveDialog::default() }, Arc::from(bytes));
+		super::track(app, dialog, id, AreaAsk::Dialogs(Asked::Saved));
+	}
+	Ok(rows)
 }
 
 /// Opens native open dialog `dialog` for block `id`; `asked` routes the
@@ -629,7 +752,7 @@ pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 				return;
 			};
 			match button {
-				0 => import_csv::open_files(app, id, files),
+				0 => import_csv::open_files(app, id, ImportFile::window(&files, [])),
 				1 => {
 					if let Some(path) = files.first() {
 						super::open_path(app, path, false, crate::session::file::Where::Default);
@@ -641,6 +764,17 @@ pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 					}
 				},
 				_ => {},
+			}
+		},
+		Asked::Saved => {
+			if let DialogResult::Written(Err(why)) = result {
+				tracing::warn!(block = id, %why, "an export download failed");
+				stencil_kit::toast_level(
+					&mut app.ui,
+					stencil_kit::ToastLevel::Error,
+					"Couldn't save the export",
+					why,
+				);
 			}
 		},
 	}
@@ -684,9 +818,14 @@ pub fn import_csv_clipboard(app: &mut Tern, id: u64) {
 	}
 }
 
-/// Import CSV with `paths` (a drop on the grid, a world command).
-pub fn import_csv_paths(app: &mut Tern, id: u64, paths: Vec<PathBuf>) {
-	import_csv::open_files(app, id, paths);
+/// Import CSV with window files `files` (a drop on the grid).
+pub fn import_csv_window(app: &mut Tern, id: u64, files: Vec<ImportFile>) {
+	import_csv::open_files(app, id, files);
+}
+
+/// Import CSV with `paths` on the block's host (`tern db --import-csv`).
+pub fn import_csv_host(app: &mut Tern, id: u64, paths: Vec<PathBuf>) {
+	import_csv::open_files(app, id, paths.into_iter().map(ImportFile::Host).collect());
 }
 
 /// Import ▸ Database from SQL file…
@@ -806,32 +945,22 @@ pub fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		super::tools::detach_item(app, id),
 		MenuItem::separator(),
 	];
-	let clipboard =
-		chord_item(app, id, "Table from CSV data in Clipboard…", Chord::ImportCsvClipboard);
-	if WINDOW_FILES {
-		items.extend([
-			MenuItem::submenu("Import", vec![
-				chord_item(app, id, "Database from SQL file…", Chord::ImportSql),
-				chord_item(app, id, "Table from CSV file…", Chord::ImportCsv),
-				clipboard,
-			]),
-			MenuItem::submenu("Export", vec![
-				chord_item(app, id, "Database to SQL file…", Chord::ExportSql),
-				chord_item(app, id, "Table(s) as CSV file…", Chord::ExportCsv),
-				chord_item(app, id, "Table(s) to JSON…", Chord::ExportJson),
-			]),
-		]);
-	} else {
-		items.push(MenuItem::submenu("Import", vec![clipboard]));
-	}
+	items.extend([
+		MenuItem::submenu("Import", vec![
+			chord_item(app, id, "Database from SQL file…", Chord::ImportSql),
+			chord_item(app, id, "Table from CSV file…", Chord::ImportCsv),
+			chord_item(app, id, "Table from CSV data in Clipboard…", Chord::ImportCsvClipboard),
+		]),
+		MenuItem::submenu("Export", vec![
+			chord_item(app, id, "Database to SQL file…", Chord::ExportSql),
+			chord_item(app, id, "Table(s) as CSV file…", Chord::ExportCsv),
+			chord_item(app, id, "Table(s) to JSON…", Chord::ExportJson),
+		]),
+	]);
 	items.push(super::tools::tools_menu(app, id));
 	items.push(super::project::project_menu(app, id));
 	items
 }
-
-/// Whether the import and export dialogs read and write this window's
-/// files: not in a browser tab, whose pages name no paths.
-pub const WINDOW_FILES: bool = cfg!(not(target_arch = "wasm32"));
 
 /// Whether `chord` can run in `view` now.
 fn ready(view: &SqliteView, chord: Chord) -> bool {
@@ -840,13 +969,9 @@ fn ready(view: &SqliteView, chord: Chord) -> bool {
 		Chord::CreateTable | Chord::ModifyTable | Chord::CreateIndex | Chord::ImportCsvClipboard => {
 			view.writable() && open.is_none()
 		},
-		Chord::ImportCsv => WINDOW_FILES && view.writable() && open.is_none(),
-		Chord::ImportSql => {
-			WINDOW_FILES && view.is_open() && open.is_none() && view.dialogs.job.is_none()
-		},
-		Chord::ExportCsv | Chord::ExportJson | Chord::ExportSql => {
-			WINDOW_FILES && view.is_open() && open.is_none()
-		},
+		Chord::ImportCsv => view.writable() && open.is_none(),
+		Chord::ImportSql => view.is_open() && open.is_none() && view.dialogs.job.is_none(),
+		Chord::ExportCsv | Chord::ExportJson | Chord::ExportSql => view.is_open() && open.is_none(),
 		Chord::SetNull => matches!(open, Some(Open::Record(_))),
 	}
 }
@@ -1070,15 +1195,16 @@ impl Script {
 				add_record::open(app, id, &t);
 			},
 			Self::ImportCsv { path, more } => {
-				let paths = std::iter::once(path)
+				let files = std::iter::once(path)
 					.chain(&more.0)
-					.map(PathBuf::from)
+					.map(|p| ImportFile::Window(PathBuf::from(p)))
 					.collect();
-				import_csv::open_files(app, id, paths);
+				import_csv::open_files(app, id, files);
 			},
 			Self::ImportCsvText(text) => import_csv::open_text(app, id, text.clone()),
 			Self::ImportSql { path, new } => {
-				import_sql::start(app, id, PathBuf::from(path), new.as_ref().map(PathBuf::from));
+				let script = ImportFile::Window(PathBuf::from(path));
+				import_sql::start(app, id, script, new.as_ref().map(PathBuf::from));
 			},
 			Self::ExportCsv(tables) | Self::ExportJson(tables) => {
 				let kind = match self {

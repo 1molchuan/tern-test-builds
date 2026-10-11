@@ -7,6 +7,7 @@
 //! …), flattened in. Every command waits until the focused block's jobs
 //! settled ([`super::settled`]).
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
 use stencil_window::grammar::{Grammar, OnOff};
@@ -14,10 +15,12 @@ use stencil_window::grammar::{Grammar, OnOff};
 use stencil_window::{CommandError, Settle};
 
 use super::{browse, cell, dialogs, execute, plot, pragmas, structure, tools};
+use crate::session::sqlite::{Area, Sheet};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{
 	session::{
 		file::Where,
-		sqlite::{Area, Sheet, Start, Target},
+		sqlite::{Start, Target},
 	},
 	view::{Tern, guard},
 };

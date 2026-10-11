@@ -3,9 +3,10 @@
 //! Compact Database (a dialog choosing the schemas to `VACUUM`), Integrity
 //! Check, Quick Integrity Check, Foreign-Key Check and Optimize (each runs
 //! its `PRAGMA` in a new Execute tab, as DB4S does), Show Row Counts (the
-//! `UNION` of counts in a new tab), Load Extension… (native open dialog
-//! with extension filters), Attach Database… (native open dialog, then the
-//! name to attach it under, its base name by default) and Detach, and the
+//! `UNION` of counts in a new tab), Load Extension… (a path ask on the
+//! block's host with extension filters), Attach Database… (a path ask on
+//! the block's host, then the name to attach it under, its base name by
+//! default) and Detach, and the
 //! Schema sheet's Clipboard/Drop options (persisted in settings).
 //!
 //! The area's mutations run through [`run`]: a job on the connection that
@@ -23,23 +24,24 @@ use stencil_kit::{
 use stencil_sqlite::{
 	conn::default_alias,
 	ident::ObjectId,
-	ops::{Engine as _, Op, Reply, Ticket},
+	ops::{Op, Reply, Ticket},
 };
 use stencil_ui::{Component, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 use stencil_window::{
-	DialogId, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick,
+	DialogId, DialogResult, FileFilter, MessageBox, MessageKind,
 	grammar::{Grammar, OnOff},
 };
 
 use super::{AreaAsk, Reload, SqliteView, execute, project, structure};
 use crate::{
-	session::{Pane, sqlite::Target},
+	session::{Pane, file::FileRef, hosts, sqlite::Target},
 	settings::sqlite::DropSettings,
 	view::{
 		Tern,
 		keymap::{self, SqliteChord, sqlite::tools::Key as Chord},
+		pathask::{self, PathAsk, PathKind},
 	},
 };
 
@@ -121,17 +123,6 @@ pub enum Asked {
 	Delete(structure::Kind, ObjectId),
 	/// Write changes and detach this database (button 0).
 	Detach(String),
-	/// Which extension library to load.
-	LoadExtension,
-	/// Which database file to attach.
-	AttachFile,
-	/// Which project to open.
-	OpenProject,
-	/// Where to save the project; close it after (`close`).
-	SaveProjectAs {
-		/// Close the project once saved.
-		close: bool,
-	},
 	/// Saving pragmas commits the pending changes (button 0 goes on).
 	CommitPragmas,
 }
@@ -147,40 +138,9 @@ pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 		DialogResult::Message { button, .. } => Some(*button),
 		_ => None,
 	};
-	let file = match result {
-		DialogResult::Open { files, .. } => files.first().cloned(),
-		DialogResult::Save(Some(path)) => Some(path.clone()),
-		_ => None,
-	};
 	match asked {
 		Asked::Delete(kind, oid) if button == Some(0) => structure::drop_object(app, id, kind, &oid),
 		Asked::Detach(alias) if button == Some(0) => detach_now(app, id, &alias),
-		Asked::LoadExtension => {
-			if let Some(path) = file {
-				super::note_dir(app, &path);
-				load_extension(app, id, &path);
-			}
-		},
-		Asked::AttachFile => {
-			if let Some(path) = file {
-				super::note_dir(app, &path);
-				attach_path(app, id, &path);
-			}
-		},
-		Asked::OpenProject => {
-			if let Some(path) = file {
-				super::note_dir(app, &path);
-				project::open_path(app, &path);
-			}
-		},
-		Asked::SaveProjectAs { close } => {
-			if let Some(path) = file {
-				super::note_dir(app, &path);
-				project::save_to(app, id, &stencil_sqlite::project::with_extension(&path), close);
-			} else {
-				execute::project_unsaved(app, id);
-			}
-		},
 		Asked::CommitPragmas if button == Some(0) => super::pragmas::save_now(app, id),
 		_ => {},
 	}
@@ -241,6 +201,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 		return false;
 	};
 	let mut landed = Vec::new();
+	let mut writes = Vec::new();
 	let mut i = 0;
 	while i < view.structure.tools.tasks.len() {
 		let Some(reply) = view.inbox.take_ticket(view.structure.tools.tasks[i].ticket) else {
@@ -248,6 +209,15 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			continue;
 		};
 		let task = view.structure.tools.tasks.remove(i);
+		// The project's XML goes to its file as the block's document; that
+		// write says how it went.
+		let reply = match (reply, &task.then) {
+			(Reply::Text(Ok(xml)), Then::ProjectSaved { path, close }) => {
+				writes.push((path.clone(), xml, *close));
+				continue;
+			},
+			(reply, _) => reply,
+		};
 		let result = match (reply, &task.then) {
 			(Reply::Landed(done), _) => {
 				view.status = done.status;
@@ -256,11 +226,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 				}
 				done.result
 			},
-			(Reply::Text(xml), Then::ProjectSaved { path, .. }) => xml.and_then(|xml| {
-				std::fs::write(path, xml)
-					.map(|()| String::new())
-					.map_err(|e| e.to_string())
-			}),
+			(Reply::Text(xml), Then::ProjectSaved { .. }) => xml,
 			(other, _) => {
 				tracing::warn!(id, ?other, "a tools job got an unexpected reply");
 				Err(String::from("The engine answered something else"))
@@ -275,7 +241,10 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 		};
 		landed.push((task, result));
 	}
-	let any = !landed.is_empty();
+	let any = !landed.is_empty() || !writes.is_empty();
+	for (path, xml, close) in writes {
+		project::write(app, id, path, xml, close);
+	}
 	for (task, result) in landed {
 		match result {
 			Ok(detail) => {
@@ -501,11 +470,13 @@ pub fn ask_extension(app: &mut Tern, id: u64) {
 	if open_view(app, id).is_none() {
 		return;
 	}
-	let dialog = app.system.open_dialog(OpenDialog {
-		title: Some(String::from("Load extension")),
+	let host = hosts::host_of(id);
+	let ask = PathAsk {
+		host,
+		dir: super::host_dialog_dir(app, host),
+		title: String::from("Load extension"),
+		kind: PathKind::Open { exts: ["so", "dylib", "dll"].map(String::from).to_vec() },
 		button: Some(String::from("Load")),
-		directory: super::dialog_dir(app),
-		pick: Pick::Files,
 		filters: vec![
 			FileFilter {
 				name:       String::from("Extensions (*.so *.dylib *.dll)"),
@@ -513,9 +484,17 @@ pub fn ask_extension(app: &mut Tern, id: u64) {
 			},
 			FileFilter { name: String::from("All files"), extensions: vec![String::from("*")] },
 		],
-		..OpenDialog::default()
-	});
-	track(app, dialog, id, Asked::LoadExtension);
+	};
+	pathask::ask(
+		app,
+		ask,
+		Box::new(move |app: &mut Tern, file: Option<FileRef>| {
+			if let Some(file) = file {
+				super::note_host_dir(app, &file);
+				load_extension(app, id, &file.path);
+			}
+		}),
+	);
 }
 
 /// Loads the extension library at `path` (SQL's own `load_extension()`
@@ -543,15 +522,26 @@ pub fn ask_attach(app: &mut Tern, id: u64) {
 	if open_view(app, id).is_none() {
 		return;
 	}
-	let dialog = app.system.open_dialog(OpenDialog {
-		title: Some(String::from("Attach database")),
+	let host = hosts::host_of(id);
+	let ask = PathAsk {
+		host,
+		dir: super::host_dialog_dir(app, host),
+		title: String::from("Attach database"),
+		kind: PathKind::Open { exts: super::database_exts(&app.session.settings.sqlite) },
 		button: Some(String::from("Choose")),
-		directory: super::dialog_dir(app),
-		pick: Pick::Files,
 		filters: super::filters(&app.session.settings.sqlite),
-		..OpenDialog::default()
-	});
-	track(app, dialog, id, Asked::AttachFile);
+	};
+	pathask::ask(
+		app,
+		ask,
+		Box::new(move |app: &mut Tern, file: Option<FileRef>| {
+			if let Some(file) = file {
+				super::note_host_dir(app, &file);
+				attach_path(app, id, &file.path);
+				app.render();
+			}
+		}),
+	);
 }
 
 /// Attach Database… with `path` chosen: asks the name to attach it under

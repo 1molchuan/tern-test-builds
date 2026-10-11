@@ -1360,13 +1360,13 @@ impl Command {
 				stencil_git::IN_PROCESS
 					|| !crate::session::hosts::on_this_machine(app.session.current_host())
 			},
-			// An in-memory database opens on any host; files only on this
-			// machine's, which its dialogs and recent list name.
-			Self::NewMemoryDatabase => true,
-			Self::NewDatabase
+			// Databases open on any host: new and opened ones ask for a path
+			// on the current host; the recent list names this machine's.
+			Self::NewMemoryDatabase
+			| Self::NewDatabase
 			| Self::OpenDatabase
-			| Self::OpenDatabaseReadOnly
-			| Self::OpenRecentDatabase => {
+			| Self::OpenDatabaseReadOnly => true,
+			Self::OpenRecentDatabase => {
 				crate::session::hosts::on_this_machine(app.session.current_host())
 			},
 			// A Markdown file block has focus (on any host).

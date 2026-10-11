@@ -165,7 +165,13 @@ pub enum Source {
 	File(PathBuf),
 	/// Text already in memory (Import from clipboard), read as is.
 	Text(String),
+	/// A file the window uploaded to the engine's host (by upload id); the
+	/// host's daemon hands the engine its staged file instead.
+	Staged(u64),
 }
+
+/// Why an engine got an upload its host didn't resolve.
+const UNSTAGED: &str = "The uploaded file isn't on this host.";
 
 impl Source {
 	/// The name DB4S proposes for the table: a file's name up to its first
@@ -173,7 +179,7 @@ impl Source {
 	pub fn table_name(&self) -> String {
 		match self {
 			Self::File(path) => table_name(path),
-			Self::Text(_) => String::new(),
+			Self::Text(_) | Self::Staged(_) => String::new(),
 		}
 	}
 }
@@ -308,6 +314,7 @@ fn open(source: &Source, encoding: &str) -> Result<Opened> {
 				Counting { inner: io::Cursor::new(text.as_bytes().to_vec()), count: Rc::clone(&read) };
 			Ok(Opened { reader: Box::new(inner), total, read })
 		},
+		Source::Staged(_) => Err(Error::Message(String::from(UNSTAGED))),
 	}
 }
 
@@ -817,6 +824,7 @@ pub fn import_sql(
 	let sql: std::borrow::Cow<'_, str> = match source {
 		Source::File(path) => script_text(&std::fs::read(path)?).into(),
 		Source::Text(text) => text.into(),
+		Source::Staged(_) => return Err(Error::Message(String::from(UNSTAGED))),
 	};
 	let deferred = conn
 		.pragma("main", "defer_foreign_keys")

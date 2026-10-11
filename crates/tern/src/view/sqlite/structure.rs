@@ -39,7 +39,7 @@ use stencil_kit::{MenuItem, ToastLevel};
 use stencil_sqlite::{
 	conn::ObjectKind,
 	ident::{self, ObjectId},
-	ops::{Engine as _, Op, Reply, Ticket},
+	ops::{Op, Reply, Ticket},
 	project::ExpandedItem,
 	schema::{Objects, Schema},
 };
@@ -1908,7 +1908,6 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 	if let Some(oid) = current
 		.as_ref()
 		.and_then(Item::browsable)
-		.filter(|_| dialogs::WINDOW_FILES)
 		.cloned()
 	{
 		items.push(MenuItem::separator());

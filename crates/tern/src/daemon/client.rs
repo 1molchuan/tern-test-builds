@@ -720,6 +720,64 @@ const fn request_of(event: &stencil_notebook::kernel::Event) -> Option<u64> {
 /// Why a SQLite op submitted while the link is down fails at once.
 const SQLITE_UNREACHABLE: &str = "The host is unreachable";
 
+/// A window file going up to the host ([`SqliteSession::upload`]).
+struct SqliteUpload {
+	/// What's left to read (`None` once all went).
+	reader: Option<Box<dyn std::io::Read + Send>>,
+	/// Bytes sent.
+	sent:   u64,
+	/// Bytes the host staged.
+	acked:  u64,
+}
+
+impl std::fmt::Debug for SqliteUpload {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("SqliteUpload")
+			.field("reading", &self.reader.is_some())
+			.field("sent", &self.sent)
+			.field("acked", &self.acked)
+			.finish()
+	}
+}
+
+impl SqliteUpload {
+	/// The host staged all of it.
+	const fn staged(&self) -> bool {
+		self.reader.is_none() && self.acked == self.sent
+	}
+}
+
+/// A file an export streams back from the host ([`SqliteSession::download`]).
+#[derive(Debug, Default)]
+struct SqliteDownload {
+	/// The bytes so far.
+	bytes: Vec<u8>,
+	/// The last arrived.
+	done:  bool,
+	/// Why it can't finish.
+	error: Option<String>,
+}
+
+/// Why a transfer stopped when its connection dropped.
+const SQLITE_TRANSFER_DROPPED: &str = "The connection to the host dropped during the transfer";
+
+/// The uploads `op` reads ([`stencil_sqlite::import::Source::Staged`]).
+fn staged_uploads(op: &stencil_sqlite::ops::Op) -> Vec<u64> {
+	use stencil_sqlite::{import::Source, ops::Op};
+	let staged = |source: &Source| match source {
+		Source::Staged(upload) => Some(*upload),
+		Source::File(_) | Source::Text(_) => None,
+	};
+	match op {
+		Op::CsvPreview { source, .. }
+		| Op::CsvDecide { source, .. }
+		| Op::CsvImport { source, .. }
+		| Op::SqlImport { source, .. } => staged(source).into_iter().collect(),
+		Op::CsvSimilar { sources, .. } => sources.iter().filter_map(staged).collect(),
+		_ => Vec::new(),
+	}
+}
+
 /// What a [`SqliteSession`] shares with the reader.
 #[derive(Debug, Default)]
 struct SqliteTrack {
@@ -744,6 +802,18 @@ struct SqliteTrack {
 	/// Why the host lost its engine (and its unwritten changes), not taken
 	/// yet.
 	lost:   Mutex<Option<String>>,
+	/// The window watches the database file ([`SqliteSession::watch`]).
+	watching: AtomicBool,
+	/// The watched file changed on the host, not taken yet.
+	changed: AtomicBool,
+	/// The last upload or download id given out.
+	transfers: AtomicU64,
+	/// Uploads by id, until the session ends.
+	uploads: Mutex<HashMap<u64, SqliteUpload>>,
+	/// Downloads by id, until taken.
+	downloads: Mutex<HashMap<u64, SqliteDownload>>,
+	/// Held ops not sent yet, in order: the first waits for its uploads.
+	deferred: Mutex<VecDeque<stencil_sqlite::ops::Ticket>>,
 }
 
 impl SqliteTrack {
@@ -796,6 +866,117 @@ impl SqliteTrack {
 			let reply = op.failed(why.to_owned(), status.clone());
 			events.push_back((ticket, stencil_sqlite::ops::Event::Done(Box::new(reply))));
 		}
+		drop(events);
+		self.deferred.lock().clear();
+		self.uploads.lock().clear();
+		self.fail_downloads(why);
+	}
+
+	/// Marks the downloads still coming failed for `why`.
+	fn fail_downloads(&self, why: &str) {
+		for download in self.downloads.lock().values_mut() {
+			if !download.done && download.error.is_none() {
+				download.error = Some(why.to_owned());
+			}
+		}
+	}
+
+	/// Whether `op` waits to be sent: an op before it waits, or an upload
+	/// it reads isn't staged yet.
+	fn defers(&self, op: &stencil_sqlite::ops::Op) -> bool {
+		if !self.deferred.lock().is_empty() {
+			return true;
+		}
+		let uploads = self.uploads.lock();
+		staged_uploads(op)
+			.iter()
+			.any(|u| uploads.get(u).is_some_and(|up| !up.staged()))
+	}
+
+	/// Sends upload `upload`'s next chunks while less than
+	/// [`super::sqlite::UPLOAD_IN_FLIGHT`] is unacknowledged; a file that
+	/// can't be read fails the upload (and the ops waiting for it).
+	fn pump(&self, upload: u64, send: &dyn Fn(&super::sqlite::SqliteRequest)) {
+		use std::io::Read as _;
+
+		use stencil_encoding::base64::{Engine as _, STANDARD};
+
+		use super::sqlite::{SqliteRequest, TRANSFER_CHUNK, UPLOAD_IN_FLIGHT};
+		let failed = {
+			let mut uploads = self.uploads.lock();
+			let Some(up) = uploads.get_mut(&upload) else {
+				return;
+			};
+			let mut buf = Vec::new();
+			let mut failed = None;
+			while let Some(reader) = &mut up.reader
+				&& up.sent - up.acked < UPLOAD_IN_FLIGHT
+			{
+				buf.resize(TRANSFER_CHUNK, 0);
+				let mut n = 0;
+				while n < buf.len() {
+					match reader.read(&mut buf[n..]) {
+						Ok(0) => break,
+						Ok(k) => n += k,
+						Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
+						Err(e) => {
+							failed = Some(e.to_string());
+							break;
+						},
+					}
+				}
+				if failed.is_some() {
+					break;
+				}
+				let done = n < TRANSFER_CHUNK;
+				send(&SqliteRequest::Upload {
+					upload,
+					offset: up.sent,
+					data: STANDARD.encode(&buf[..n]),
+					done,
+				});
+				up.sent += u64::try_from(n).unwrap_or(u64::MAX);
+				if done {
+					up.reader = None;
+				}
+			}
+			if failed.is_some() {
+				uploads.remove(&upload);
+			}
+			failed
+		};
+		if let Some(why) = failed {
+			tracing::warn!(upload, %why, "can't read a file to upload");
+			self.release(send, &format!("Couldn't read the file: {why}"));
+		}
+	}
+
+	/// Sends the deferred ops whose uploads are staged, in order; those
+	/// naming an upload that's gone fail for `why`.
+	fn release(&self, send: &dyn Fn(&super::sqlite::SqliteRequest), why: &str) {
+		let mut held = self.held.lock();
+		let mut deferred = self.deferred.lock();
+		let uploads = self.uploads.lock();
+		while let Some(&ticket) = deferred.front() {
+			let Some(op) = held.get(&ticket) else {
+				deferred.pop_front();
+				continue;
+			};
+			let needs = staged_uploads(op);
+			if needs.iter().any(|u| uploads.get(u).is_some_and(|up| !up.staged())) {
+				break;
+			}
+			deferred.pop_front();
+			if needs.iter().all(|u| uploads.contains_key(u)) {
+				send(&self.request(ticket, op));
+			} else if let Some(op) = held.remove(&ticket) {
+				let reply = op.failed(why.to_owned(), self.status.lock().clone());
+				self
+					.events
+					.lock()
+					.push_back((ticket, stencil_sqlite::ops::Event::Done(Box::new(reply))));
+			}
+		}
 	}
 
 	/// Files a reply ([`super::sqlite::SqliteReply`] JSON); `resend` sends
@@ -838,10 +1019,59 @@ impl SqliteTrack {
 				self.events.lock().push_back((ticket, event));
 			},
 			SqliteReply::Log(entries) => self.log.extend(entries),
+			SqliteReply::Changed => self.changed.store(true, Ordering::Relaxed),
 			SqliteReply::Resumed { ticket } => {
-				let held = self.held.lock();
-				for (&t, op) in held.range(ticket.saturating_add(1)..) {
-					resend(&self.request(t, op));
+				// Transfers under way went with the old connection.
+				self.uploads.lock().retain(|_, up| up.staged());
+				self.fail_downloads(SQLITE_TRANSFER_DROPPED);
+				{
+					let held = self.held.lock();
+					let deferred = self.deferred.lock();
+					for (&t, op) in held.range(ticket.saturating_add(1)..) {
+						if !deferred.contains(&t) {
+							resend(&self.request(t, op));
+						}
+					}
+				}
+				self.release(&resend, SQLITE_TRANSFER_DROPPED);
+			},
+			SqliteReply::Uploaded { upload, offset } => {
+				let staged = {
+					let mut uploads = self.uploads.lock();
+					let Some(up) = uploads.get_mut(&upload) else {
+						return;
+					};
+					up.acked = up.acked.max(offset);
+					up.staged()
+				};
+				if staged {
+					self.release(&resend, SQLITE_TRANSFER_DROPPED);
+				} else {
+					self.pump(upload, &resend);
+				}
+			},
+			SqliteReply::Chunk { transfer, offset, data, done } => {
+				use stencil_encoding::base64::{Engine as _, STANDARD};
+				let more = {
+					let mut downloads = self.downloads.lock();
+					let Some(download) = downloads.get_mut(&transfer) else {
+						return;
+					};
+					if download.error.is_some() || download.done {
+						return;
+					}
+					match STANDARD.decode(&data) {
+						Ok(bytes) if u64::try_from(download.bytes.len()).ok() == Some(offset) => {
+							download.bytes.extend_from_slice(&bytes);
+							download.done = done;
+						},
+						Ok(_) => download.error = Some(String::from("The file arrived out of order")),
+						Err(error) => download.error = Some(format!("The file arrived damaged: {error}")),
+					}
+					!download.done && download.error.is_none()
+				};
+				if more {
+					resend(&super::sqlite::SqliteRequest::Credit { transfer, chunks: 1 });
 				}
 			},
 			SqliteReply::Lost(why) => {
@@ -3736,6 +3966,19 @@ impl SqliteSession {
 		self.track.lost.lock().take()
 	}
 
+	/// Watches the open database's file on the host (`on`), or stops: a
+	/// change shows in [`Self::take_changed`]. Kept across reopens.
+	pub fn watch(&self, on: bool) {
+		if self.track.watching.swap(on, Ordering::Relaxed) != on {
+			self.send(&super::sqlite::SqliteRequest::Watch { on });
+		}
+	}
+
+	/// Whether the watched file changed on the host since the last call.
+	pub fn take_changed(&self) -> bool {
+		self.track.changed.swap(false, Ordering::Relaxed)
+	}
+
 	/// Moves the session to `client`, a new connection to the same daemon
 	/// (after [`Update::Lost`], a redial reached it again): an open engine
 	/// is resumed after the last event applied (parking).
@@ -3757,6 +4000,50 @@ impl SqliteSession {
 	fn send(&self, request: &super::sqlite::SqliteRequest) {
 		let (id, shared) = &*self.link.lock();
 		send_sqlite(shared, *id, request);
+	}
+
+	/// Starts uploading a window file read from `reader` to the host:
+	/// [`stencil_sqlite::import::Source::Staged`] with the id returned reads
+	/// it there (ops naming it go once it's staged). It stays staged until
+	/// the session ends.
+	pub fn upload(&self, reader: Box<dyn std::io::Read + Send>) -> u64 {
+		let upload = self.track.transfers.fetch_add(1, Ordering::Relaxed) + 1;
+		self
+			.track
+			.uploads
+			.lock()
+			.insert(upload, SqliteUpload { reader: Some(reader), sent: 0, acked: 0 });
+		self
+			.track
+			.pump(upload, &|request: &super::sqlite::SqliteRequest| self.send(request));
+		upload
+	}
+
+	/// A transfer for [`stencil_sqlite::ops::Dest::Window`]: the file the
+	/// op exports streams back, taken with [`Self::take_download`] once the
+	/// op is done.
+	pub fn download(&self) -> u64 {
+		let transfer = self.track.transfers.fetch_add(1, Ordering::Relaxed) + 1;
+		self
+			.track
+			.downloads
+			.lock()
+			.insert(transfer, SqliteDownload::default());
+		transfer
+	}
+
+	/// Download `transfer`'s bytes (forgetting it), or why they didn't all
+	/// arrive.
+	///
+	/// # Errors
+	/// When the file didn't all arrive (the export failed, the connection
+	/// dropped).
+	pub fn take_download(&self, transfer: u64) -> Result<Vec<u8>, String> {
+		match self.track.downloads.lock().remove(&transfer) {
+			Some(SqliteDownload { bytes, done: true, error: None }) => Ok(bytes),
+			Some(SqliteDownload { error: Some(why), .. }) => Err(why),
+			_ => Err(String::from("The file didn't arrive from the host")),
+		}
 	}
 }
 
@@ -3789,7 +4076,16 @@ impl stencil_sqlite::ops::Engine for SqliteSession {
 		// Held while sending, so a resend after `Resumed` keeps the order.
 		let mut held = self.track.held.lock();
 		let op = held.entry(ticket).or_insert(op);
+		if !matches!(op, stencil_sqlite::ops::Op::Open { .. }) && self.track.defers(op) {
+			// It goes once the uploads it reads are staged.
+			self.track.deferred.lock().push_back(ticket);
+			return ticket;
+		}
 		send_sqlite(shared, *id, &self.track.request(ticket, op));
+		// A new engine on the host watches as the old one did.
+		if matches!(op, stencil_sqlite::ops::Op::Open { .. }) && self.track.watching.load(Ordering::Relaxed) {
+			send_sqlite(shared, *id, &super::sqlite::SqliteRequest::Watch { on: true });
+		}
 		ticket
 	}
 
@@ -4644,7 +4940,7 @@ mod tests {
 		let drained = session.drain();
 		assert_eq!(drained.len(), 2);
 		assert!(matches!(&drained[1], (ticket, Event::Done(reply))
-			if *ticket == write && matches!(&**reply, OpReply::Landed(l) if l.result.as_deref() == Err("expired"))));
+			if *ticket == write && matches!(&**reply, OpReply::Landed(l) if l.result.as_ref().err().map(String::as_str) == Some("expired"))));
 		assert!(!session.busy());
 		assert_eq!(session.take_lost().as_deref(), Some("expired"));
 		assert_eq!(session.take_lost(), None);
@@ -4652,7 +4948,7 @@ mod tests {
 		client.shared.end_pending("the connection dropped");
 		let undo = session.submit(Op::Undo);
 		assert!(matches!(&session.drain()[..], [(ticket, Event::Done(reply))]
-			if *ticket == undo && matches!(&**reply, OpReply::Landed(l) if l.result.as_deref() == Err(SQLITE_UNREACHABLE))));
+			if *ticket == undo && matches!(&**reply, OpReply::Landed(l) if l.result.as_ref().err().map(String::as_str) == Some(SQLITE_UNREACHABLE))));
 	}
 
 	/// Events reach `drain` under their tickets once (a replay is dropped),

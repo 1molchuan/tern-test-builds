@@ -97,9 +97,7 @@ pub struct ExecuteView {
 	persist_due:      bool,
 	/// The tab being renamed inline: its key.
 	renaming:         Option<u32>,
-	/// Files' modification times last checked (app ms).
-	watched_at:       f64,
-	/// Close this tab once its Save As lands (the unsaved-tab question).
+	/// Close this tab once its save lands (the unsaved-tab question).
 	close_after_save: Option<u32>,
 	/// A tab chip being dragged.
 	chip_drag:        Option<tabs::ChipDrag>,
@@ -159,7 +157,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> ExecuteView {
 			<div class="sq-x-bar">
 				<div ref=strip class="sq-x-tabs" role="tablist" aria-label="SQL tabs"/>
 				<button class="icon-btn sq-hb sq-x-add" aria-label="New SQL tab"
-					on:click={move |app: &mut Tern, _| tabs::new_tab(app, id, None, String::new(), None)}><i:plus/></button>
+					on:click={move |app: &mut Tern, _| tabs::new_tab(app, id, None, String::new())}><i:plus/></button>
 				<span class="sq-sp"/>
 				<span class="sq-x-acts" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
 					<button ref=run class="btn sm sq-x-run"
@@ -209,7 +207,6 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> ExecuteView {
 		strip_shown: None,
 		persist_due: false,
 		renaming: None,
-		watched_at: 0.0,
 		close_after_save: None,
 		chip_drag: None,
 		view_dialog: None,
@@ -456,13 +453,15 @@ fn retile(
 	let _ = id;
 }
 
-/// Takes the area's job results (statements, result pages) for block
-/// `id`; whether any landed.
+/// Takes the area's job results (statements, result pages) and its SQL
+/// tabs' file documents (loads, saves, changes on disk) for block `id`;
+/// whether any landed.
 pub fn poll(app: &mut Tern, id: u64) -> bool {
 	// Pages first: a run waiting for its statement's first page goes on in
 	// the same poll.
 	let mut landed = results::poll(app, id);
 	landed |= run::poll(app, id);
+	landed |= tabs::poll(app, id);
 	landed
 }
 
@@ -533,7 +532,7 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 		Chord::ZoomIn | Chord::ZoomOut | Chord::ZoomReset => editor,
 		Chord::CopyHeaders | Chord::CopySql => results::focused(app, view) && has_rows,
 		// A query exports through its SQL, `… RETURNING` rows as captured.
-		Chord::ExportCsv | Chord::ExportJson => super::dialogs::WINDOW_FILES && has_rows,
+		Chord::ExportCsv | Chord::ExportJson => has_rows,
 		Chord::SaveView => view.writable() && x.tab().is_some_and(|t| t.results.query().is_some()),
 	}
 }
@@ -544,7 +543,7 @@ pub fn chord(app: &mut Tern, id: u64, chord: Chord) {
 		Chord::Execute => run::execute(app, id, Scope::All),
 		Chord::ExecuteLine => run::execute(app, id, Scope::Line),
 		Chord::Stop => run::stop(app, id),
-		Chord::NewTab => tabs::new_tab(app, id, None, String::new(), None),
+		Chord::NewTab => tabs::new_tab(app, id, None, String::new()),
 		Chord::OpenFile => tabs::open_dialog(app, id),
 		Chord::SaveFile => tabs::save(app, id, None, false),
 		Chord::SaveFileAs => tabs::save(app, id, None, true),
@@ -942,11 +941,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 		item
 	};
 	let tiling = app.session.settings.sqlite.horizontal_tiling;
-	let mut saves = Vec::with_capacity(3);
-	if super::dialogs::WINDOW_FILES {
-		saves.extend([row(Chord::ExportCsv, None), row(Chord::ExportJson, None)]);
-	}
-	saves.push(row(Chord::SaveView, None));
+	let saves = vec![row(Chord::ExportCsv, None), row(Chord::ExportJson, None), row(Chord::SaveView, None)];
 	let items = vec![
 		row(Chord::NewTab, Some(stencil_icons::Icon::Plus)),
 		row(Chord::OpenFile, Some(stencil_icons::Icon::Open)),
@@ -974,10 +969,6 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 
 /// A native dialog an Execute area opened.
 pub enum Asked {
-	/// Open SQL file…: the files to open.
-	Open,
-	/// Save SQL file as…: tab `key`'s new file.
-	SaveAs(u32),
 	/// Close tab `key` with unsaved changes: Save / Discard / Cancel.
 	CloseUnsaved(u32),
 	/// Close tab `key` while its statements run: Close / Cancel.
@@ -999,10 +990,6 @@ pub enum Asked {
 /// Answers a native dialog the area of block `id` opened.
 pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 	match (asked, result) {
-		(Asked::Open, DialogResult::Open { files, .. }) => tabs::open_files(app, id, files),
-		(Asked::SaveAs(key), DialogResult::Save(Some(path))) => {
-			tabs::save_to(app, id, key, path.clone());
-		},
 		(Asked::CloseUnsaved(key), DialogResult::Message { button, .. }) => {
 			tabs::answer_unsaved(app, id, key, *button);
 		},

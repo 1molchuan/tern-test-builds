@@ -25,7 +25,6 @@
 //! reopens it, as a closed note), then deletes it; an empty one goes at
 //! once.
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod script;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod world;
