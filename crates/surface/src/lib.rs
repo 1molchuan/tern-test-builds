@@ -18,9 +18,10 @@
 //! // every frame:
 //! let env = Env { surfaces: screen.surfaces(), dark, reduce_motion, program_colors: false,
 //!     font: 13.0, cell: (7.8, 17.0), now: ui.now, visible: true,
-//!     sized_headings: false, split_diffs: false, fold_work: false, chat: Chat::Reader,
-//!     focused: true, caption: "", place: Place::default(), native_editing: true,
-//!     markdown_composer: false, plain_links: false, run_code: true, native_output: true };
+//!     sized_headings: false, split_diffs: false, fold_work: false, expand_thoughts: false,
+//!     chat: Chat::Reader, focused: true, caption: "", place: Place::default(),
+//!     native_editing: true, markdown_composer: false, plain_links: false, run_code: true,
+//!     native_output: true };
 //! let synced = view.sync(ui, surface, &env);
 //! ui.update(now); // the frame's style and layout
 //! if view.fit(ui, surface, &env) || synced {
@@ -54,7 +55,8 @@
 //! `omp-chat-*.css` sheet, loaded after the `omp.*` role sheets, restyles
 //! the one DOM those sheets style. Any skin can fold runs of tool calls and
 //! thoughts under one "Worked · …" head ([`fold`], [`Env::fold_work`]), and
-//! consecutive thoughts read as one disclosure ([`thoughts`]).
+//! consecutive thoughts read as one disclosure ([`thoughts`]), or as plain
+//! open text that never folds ([`Env::expand_thoughts`]).
 //!
 //! A host's find shows its current match in surface text through the view
 //! ([`find`]): opened if folded away, marked and measured for scrolling.

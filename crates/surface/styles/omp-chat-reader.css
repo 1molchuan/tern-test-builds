@@ -275,7 +275,7 @@
 	letter-spacing: -0.003em;
 	color: var(--t3);
 }
-.sf-chat-reader .sf-section[data-role^='omp.thinking'] > .sf-section-head:hover {
+.sf-chat-reader .sf-section[data-role^='omp.thinking'].collapsible > .sf-section-head:hover {
 	color: var(--t1);
 }
 .sf-chat-reader .sf-section[data-role^='omp.thinking'].collapsed > .sf-section-head .sf-chev {

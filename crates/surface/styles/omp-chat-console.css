@@ -134,11 +134,19 @@
 	font-size: inherit;
 	color: var(--t4);
 }
-.sf-chat-console .sf-section[data-role^='omp.thinking'] > .sf-section-head:hover {
+.sf-chat-console .sf-section[data-role^='omp.thinking'].collapsible > .sf-section-head:hover {
 	background: none;
 	color: var(--t3);
 }
-.sf-chat-console .sf-section[data-role^='omp.thinking'] > .sf-section-head::before {
+/* Expand thoughts (omp-transcript.css): a finished thought has no head, so the section carries
+   the ✻ on its first line; a chain shows one */
+.sf-chat-console.sf-thoughts-open .sf-section[data-role='omp.thinking'] {
+	position: relative;
+	row-gap: 0;
+}
+.sf-chat-console .sf-section[data-role^='omp.thinking'] > .sf-section-head::before,
+.sf-chat-console.sf-thoughts-open
+	.sf-section[data-role='omp.thinking']:not(.sf-thought-more)::before {
 	content: '✻';
 	position: absolute;
 	left: calc(0px - var(--cn-gut));

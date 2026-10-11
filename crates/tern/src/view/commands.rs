@@ -207,6 +207,8 @@ pub enum Command {
 	SurfaceDiffs,
 	/// Fold runs of tool calls and thoughts in chat transcripts, or show them.
 	SurfaceFold,
+	/// Hold omp's thoughts open without their heads, or let them fold.
+	ExpandThoughts,
 	/// omp's composer: plain text or Markdown.
 	ComposerText,
 	/// Draw chat transcripts in this style.
@@ -421,7 +423,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 203] = [
+	pub const ALL: [Self; 204] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -513,6 +515,7 @@ impl Command {
 		Self::SurfaceHeadings(Some(Headings::Sized)),
 		Self::SurfaceDiffs,
 		Self::SurfaceFold,
+		Self::ExpandThoughts,
 		Self::ComposerText,
 		Self::Chat(Chat::Reader),
 		Self::Chat(Chat::Spine),
@@ -711,6 +714,7 @@ impl Command {
 			Self::SurfaceHeadings(Some(Headings::Sized)) => "Markdown headings: Sized",
 			Self::SurfaceDiffs => "Edits: inline or split",
 			Self::SurfaceFold => "Fold tool calls",
+			Self::ExpandThoughts => "Expand thoughts",
 			Self::ComposerText => "Composer: plain text or Markdown",
 			Self::Chat(Chat::Reader) => "Chat style: Reader",
 			Self::Chat(Chat::Spine) => "Chat style: Spine",
@@ -936,6 +940,7 @@ impl Command {
 			Self::SurfaceHeadings(Some(Headings::Sized)) => "surface_headings:sized",
 			Self::SurfaceDiffs => "surface_diffs",
 			Self::SurfaceFold => "surface_fold",
+			Self::ExpandThoughts => "expand_thoughts",
 			Self::ComposerText => "composer_text",
 			Self::Chat(Chat::Reader) => "chat:reader",
 			Self::Chat(Chat::Spine) => "chat:spine",
@@ -1202,6 +1207,7 @@ impl Command {
 			Self::SurfaceHeadings(_) => Icon::Type,
 			Self::SurfaceDiffs => Icon::Diff,
 			Self::SurfaceFold => Icon::Wrench,
+			Self::ExpandThoughts => Icon::Brain,
 			Self::ComposerText => Icon::Type,
 			Self::Chat(_) => Icon::Message,
 			Self::NativePrompt | Self::PromptCollapse => Icon::Terminal,
@@ -1759,6 +1765,7 @@ impl Command {
 			Self::SurfaceHeadings(headings) => s.set_surface_headings(headings),
 			Self::SurfaceDiffs => s.toggle_surface_diffs(),
 			Self::SurfaceFold => s.toggle_surface_fold(),
+			Self::ExpandThoughts => s.toggle_expand_thoughts(),
 			Self::ComposerText => s.toggle_composer_text(),
 			Self::Chat(chat) => s.set_surface_chat(chat),
 			Self::NativePrompt => s.toggle_native_prompt(),

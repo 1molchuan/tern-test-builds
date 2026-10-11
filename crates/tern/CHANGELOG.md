@@ -19,6 +19,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - 3D models: the ⓘ card shows a VRML world's title and its viewpoints (click one, or press Page Up or Page Down, to go there), and says what Tern doesn't play, such as scripts, sound and video
 - 3D models: VRML skies, ground colors, panoramas, fog and 3D text
 - Gleam highlighting for `.gleam` files and `gleam` code blocks in Markdown
+- omp: Expand thoughts (Settings › Appearance › Programs) keeps omp's thoughts open in full, in line with the answer, without the "Thought" row; the one in progress keeps its spinner
 - omp's browser follows you: while you look at another tab, the page omp works in shows as a card in the corner, without taking focus or clicks; click it to go to omp, or hide it with ⌃⌥⌘P
 - omp can list and work in the browser blocks you already have open, such as a site you're signed in to, and hands them back when it's done
 - Plugins: the browser `blocks` op lists every browser block in the window, with whether it is on screen and whether scripts drive it, and `release` hands a driven block back

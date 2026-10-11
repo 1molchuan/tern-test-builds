@@ -220,6 +220,13 @@ pub struct Env<'a> {
 	/// `main` fold under one "Worked · …" head ([`crate::fold`]), in every
 	/// chat style; off (the default), every block shows.
 	pub fold_work:         bool,
+	/// Tern's "Expand thoughts" setting: omp's thoughts (`omp.thinking…`
+	/// sections) never fold, whatever their `collapsed` prop says
+	/// ([`Cx::held_open`]); `.sf-thoughts-open` on the regions drops a
+	/// finished thought's head and sets its text flush with the answer, the
+	/// live one keeping its spinner and timer. Off (the default), they fold as
+	/// the program says.
+	pub expand_thoughts:   bool,
 	/// Tern's "Chat style": how a transcript reads (the regions' `sf-chat-*`
 	/// class; `omp-chat-*.css` draw each). Command blocks take none.
 	pub chat:              Chat,
@@ -815,6 +822,8 @@ pub struct State {
 	split_diffs:        bool,
 	/// [`Env::fold_work`] the DOM was drawn with.
 	fold_work:          bool,
+	/// [`Env::expand_thoughts`] the DOM was drawn with.
+	expand_thoughts:    bool,
 	/// [`Env::markdown_composer`] the DOM was drawn with.
 	markdown:           bool,
 	/// [`Env::chat`] the DOM was drawn with.
@@ -1083,6 +1092,7 @@ impl State {
 			&& self.palette == palette
 			&& self.split_diffs == env.split_diffs
 			&& self.fold_work == env.fold_work
+			&& self.expand_thoughts == env.expand_thoughts
 			&& self.markdown == env.markdown_composer
 			&& self.chat == env.chat
 			&& self.run_code == env.run_code
@@ -1338,8 +1348,11 @@ impl<'a, A: HasUi> Cx<'a, A> {
 
 	/// Whether node `id`'s card, section or tool is collapsed: the local state
 	/// by sibling-scoped `key` (else id) when toggled, else the `collapsed`
-	/// prop.
+	/// prop; never for a thought [`Self::held_open`].
 	pub fn collapsed(&self, node: &Node) -> bool {
+		if self.held_open(node) {
+			return false;
+		}
 		let p = Props(node.props());
 		self
 			.st
@@ -1347,6 +1360,16 @@ impl<'a, A: HasUi> Cx<'a, A> {
 			.get(&local_key(node))
 			.copied()
 			.unwrap_or_else(|| p.flag("collapsed"))
+	}
+
+	/// Whether `node` is one of omp's thoughts (an `omp.thinking…` section)
+	/// with [`Env::expand_thoughts`] on: it stays open and offers no toggle.
+	pub fn held_open(&self, node: &Node) -> bool {
+		self.env.expand_thoughts
+			&& node.kind() == Kind::Section
+			&& Props(node.props())
+				.str("role")
+				.is_some_and(|r| r.starts_with("omp.thinking"))
 	}
 }
 
@@ -1430,6 +1453,7 @@ impl View {
 			force: true,
 			split_diffs: false,
 			fold_work: false,
+			expand_thoughts: false,
 			markdown: false,
 			chat: Chat::default(),
 			line: 17.0,
@@ -1565,6 +1589,13 @@ impl View {
 			st.force = true;
 			changed = true;
 		}
+		// Thoughts take their foldability while rendering: a new choice
+		// redraws them.
+		if st.expand_thoughts != env.expand_thoughts {
+			st.expand_thoughts = env.expand_thoughts;
+			st.force = true;
+			changed = true;
+		}
 		// The composer draws its text while rendering: a new choice redraws it.
 		if st.markdown != env.markdown_composer {
 			st.markdown = env.markdown_composer;
@@ -1596,6 +1627,7 @@ impl View {
 			ui.toggle_class(el, "sf-paused", !env.visible);
 			ui.toggle_class(el, "sf-unfocused", !env.focused);
 			ui.toggle_class(el, "sf-h-annotated", !env.sized_headings);
+			ui.toggle_class(el, "sf-thoughts-open", env.expand_thoughts);
 			for chat in Chat::ALL {
 				ui.toggle_class(el, chat.class(), !output && chat == env.chat);
 			}

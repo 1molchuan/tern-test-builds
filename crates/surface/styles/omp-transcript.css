@@ -232,7 +232,7 @@
 	user-select: none;
 	-webkit-user-select: none;
 }
-.sf-section[data-role^='omp.thinking'] > .sf-section-head:hover {
+.sf-section[data-role^='omp.thinking'].collapsible > .sf-section-head:hover {
 	background: none;
 	color: var(--t2);
 }
@@ -292,6 +292,20 @@
 }
 .sf-main > .sf-thought-tail {
 	margin-top: calc(0px - var(--sf-block-gap));
+}
+/* Tern's "Expand thoughts" (.sf-thoughts-open): no thought folds and each sits flush with the
+   answer; a finished one drops its head, the live one keeps its spinner and timer. `.sf-region`
+   outranks the chat sheets' body insets. */
+.sf-region.sf-thoughts-open .sf-section[data-role='omp.thinking'] > .sf-section-head {
+	display: none;
+}
+.sf-region.sf-thoughts-open .sf-section[data-role^='omp.thinking'] > .sf-section-body {
+	margin-left: 0;
+	padding-left: 0;
+	box-shadow: none;
+}
+.sf-region.sf-thoughts-open .sf-section[data-role='omp.thinking'] > .sf-section-body {
+	margin-top: 0;
 }
 
 /* ---------- idle recap: a thought's face (italic, thinkingText) behind a history icon */

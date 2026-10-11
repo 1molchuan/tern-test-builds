@@ -311,6 +311,15 @@ pub fn build(app: &mut Tern) {
 		|s| s.surface_fold,
 		|s, v| s.surface_fold = v,
 	);
+	switch(
+		app,
+		sec,
+		"Expand thoughts",
+		"omp's thoughts stay open in full, in line with the answer, without the \"Thought\" row \
+		 that folds them. The one in progress keeps its spinner and timer.",
+		|s| s.expand_thoughts,
+		|s, v| s.expand_thoughts = v,
+	);
 	segmented(
 		app,
 		sec,

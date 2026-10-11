@@ -1235,6 +1235,9 @@ pub struct Settings {
 	/// Runs of tool calls and thoughts in chat transcripts on surfaces fold
 	/// under one "Worked · …" head, in every chat style.
 	pub surface_fold:            bool,
+	/// omp's thoughts on surfaces stay open, flush with the answer, without
+	/// the "Thought" head that folds them; the live one keeps its spinner.
+	pub expand_thoughts:         bool,
 	/// How omp's composer shows its draft: plain text or rendered Markdown.
 	pub composer_text:           ComposerText,
 	/// How chat transcripts on surfaces (omp's) read: Reader, Spine or
@@ -1579,6 +1582,7 @@ impl Default for Settings {
 			surface_headings: None,
 			surface_diffs: DiffLayout::default(),
 			surface_fold: false,
+			expand_thoughts: false,
 			composer_text: ComposerText::default(),
 			surface_chat: Chat::default(),
 			shell: String::new(),

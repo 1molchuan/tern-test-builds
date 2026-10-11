@@ -3001,6 +3001,12 @@ impl Session {
 		self.save_settings();
 	}
 
+	/// Turns holding omp's thoughts open on surfaces on or off and saves it.
+	pub fn toggle_expand_thoughts(&mut self) {
+		self.settings.expand_thoughts = !self.settings.expand_thoughts;
+		self.save_settings();
+	}
+
 	/// Switches omp's composer between plain text and Markdown and saves it.
 	pub fn toggle_composer_text(&mut self) {
 		self.settings.composer_text = self.settings.composer_text.next();

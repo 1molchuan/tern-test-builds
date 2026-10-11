@@ -221,6 +221,13 @@
 .sf-chat-spine.sf-main > .sf-thought-tail {
 	margin-top: -18px;
 }
+/* Expand thoughts (omp-transcript.css): a finished thought has no head row, so its dot centers
+   on the first line */
+.sf-chat-spine.sf-thoughts-open.sf-main
+	> [data-role^='omp.assistant']
+	> .sf-section[data-role='omp.thinking']::before {
+	top: 3px;
+}
 /* the idle recap: the thought's face; its history icon covers the dot on the rail, the first line centered on it */
 .sf-chat-spine .sf-row[data-role='omp.recap'] {
 	padding-top: 4px;

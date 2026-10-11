@@ -24,6 +24,8 @@
 //! sibling-scoped `key` so it survives rebuilds under the same parent with
 //! new ids, and the program hears a
 //! `toggle` event. A later `collapsed` prop from the program wins again.
+//! omp's thoughts under Tern's "Expand thoughts" never collapse
+//! ([`Cx::held_open`]).
 
 use stencil_icons::Icon;
 use stencil_term::{Kind, Node};
@@ -174,11 +176,12 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 		} else {
 			p.text("head")
 		};
+		let held_open = cx.held_open(node);
 		let ui = &mut *cx.ui;
 		let el = m.el;
 		let s = m.state::<Fold>();
 		s.key = local_key(node).into_owned();
-		s.collapsible = p.flag("collapsible");
+		s.collapsible = p.flag("collapsible") && !held_open;
 		let prop = p.bool("collapsed");
 		if prop != s.prop {
 			s.prop = prop;

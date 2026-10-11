@@ -144,6 +144,8 @@ pub struct Cx {
 	pub split_diffs:       bool,
 	/// Runs of tool calls and thoughts fold under one head.
 	pub fold_work:         bool,
+	/// omp's thoughts stay open without their heads.
+	pub expand_thoughts:   bool,
 	/// omp's composer draws its Markdown.
 	pub markdown_composer: bool,
 	/// How chat transcripts read.
@@ -174,6 +176,7 @@ impl Cx {
 			sized_headings: app.session.settings.headings() == crate::settings::Headings::Sized,
 			split_diffs: app.session.settings.surface_diffs == crate::settings::DiffLayout::Split,
 			fold_work: app.session.settings.surface_fold,
+			expand_thoughts: app.session.settings.expand_thoughts,
 			markdown_composer: app.session.settings.composer_text
 				== crate::settings::ComposerText::Markdown,
 			chat: app.session.settings.surface_chat,
@@ -330,6 +333,7 @@ fn env<'a>(
 		sized_headings: cx.sized_headings,
 		split_diffs: cx.split_diffs,
 		fold_work: cx.fold_work,
+		expand_thoughts: cx.expand_thoughts,
 		chat: cx.chat,
 		focused: pane.focused,
 		caption: pane.caption,

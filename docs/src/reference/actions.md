@@ -218,6 +218,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `surface_headings:sized` | Markdown headings: Sized |  |
 | `surface_diffs` | Edits: inline or split |  |
 | `surface_fold` | Fold tool calls |  |
+| `expand_thoughts` | Expand thoughts |  |
 | `composer_text` | Composer: plain text or Markdown |  |
 | `chat:reader` | Chat style: Reader |  |
 | `chat:spine` | Chat style: Spine |  |

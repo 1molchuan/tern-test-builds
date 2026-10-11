@@ -40,6 +40,8 @@ struct Pane {
 	now:      f64,
 	/// The surface's reduced-motion preference.
 	still:    bool,
+	/// Thoughts stay open (Tern's "Expand thoughts").
+	thoughts: bool,
 	/// The host pane is its tab's focus.
 	focused:  bool,
 	/// The host's caption for the composer.
@@ -99,6 +101,7 @@ impl Pane {
 			cell: (7.2, 17.0),
 			now: 0.0,
 			still: false,
+			thoughts: false,
 			focused: true,
 			caption: String::new(),
 			place: (String::new(), String::new()),
@@ -192,6 +195,7 @@ impl Pane {
 			sized_headings:    false,
 			split_diffs:       false,
 			fold_work:         false,
+			expand_thoughts:   self.thoughts,
 			chat:              self.chat,
 			focused:           self.focused,
 			caption:           &self.caption,
@@ -560,6 +564,60 @@ fn consecutive_thoughts_read_as_one_disclosure() {
 	assert_eq!(pane.shown_head(lead), "Thought for 1s");
 	let second = pane.el("b.k0").expect("second thought");
 	assert!(pane.app.ui.rect(second).h > 0.0);
+}
+
+#[test]
+fn expanded_thoughts_stay_open_flush_and_headless_until_turned_off() {
+	// The height section `id` gives its thought.
+	let shown = |pane: &mut Pane, id: &str| {
+		let section = pane.el(id).expect("thought drawn");
+		let body = pane.child(section, "sf-section-body");
+		pane.app.ui.rect(body).h
+	};
+	for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
+		let mut pane = Pane::new();
+		pane.chat = chat;
+		pane.still = true;
+		pane.thoughts = true;
+		pane.frame(two_thoughts("omp.thinking.live"));
+		pane.sync();
+		let (done, live) =
+			(pane.el("a.k0").expect("finished thought"), pane.el("b.k0").expect("live thought"));
+		for (id, section) in [("a.k0", done), ("b.k0", live)] {
+			assert!(shown(&mut pane, id) > 0.0, "{chat:?}: {id} shows although omp folded it");
+			let text = pane.el(&format!("{id}/body")).expect("thought drawn");
+			let inset = pane.app.ui.rect(text).x - pane.app.ui.rect(section).x;
+			assert!(inset.abs() < 0.5, "{chat:?}: {id} sits flush ({inset}px in)");
+		}
+		let done_head = pane.child(done, "sf-section-head");
+		assert!(pane.app.ui.rect(done_head).h < 0.1, "{chat:?}: a finished thought has no head");
+		// The live head keeps its spinner and timer but folds nothing.
+		let live_head = pane.child(live, "sf-section-head");
+		assert!(pane.app.ui.rect(live_head).h > 0.0, "{chat:?}: the live thought keeps its head");
+		pane.view.take();
+		pane.click(live_head);
+		pane.sync();
+		assert!(
+			!pane
+				.view
+				.take()
+				.iter()
+				.any(|o| matches!(o, Output::Event(e) if e["ev"] == "toggle")),
+			"{chat:?}: the live head toggles nothing"
+		);
+		// Finished, it joins the chain and stays open, its message with it.
+		pane.frame(json!([["set", "b.k0", {"role": "omp.thinking", "collapsed": true}]]));
+		pane.sync();
+		assert!(shown(&mut pane, "b.k0") > 0.0, "{chat:?}: a finished thought stays open");
+		let b = pane.el("b").expect("second thought's message");
+		assert!(pane.app.ui.rect(b).h > 0.0, "{chat:?}: the chain's message shows");
+		// Off, omp's word folds them again.
+		pane.thoughts = false;
+		pane.sync();
+		let lead = pane.el("a.k0").expect("lead drawn");
+		assert_eq!(pane.shown_head(lead), "Thought for 3s", "{chat:?}: the lead heads the chain");
+		assert!(shown(&mut pane, "a.k0") < 0.1, "{chat:?}: the thought folds as omp says");
+	}
 }
 
 #[test]
@@ -3203,6 +3261,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		sized_headings:    false,
 		split_diffs:       false,
 		fold_work:         false,
+		expand_thoughts:   pane.thoughts,
 		chat:              pane.chat,
 		focused:           true,
 		caption:           "",

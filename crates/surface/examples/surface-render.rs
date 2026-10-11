@@ -363,6 +363,7 @@ fn draw(
 		sized_headings: false,
 		split_diffs: false,
 		fold_work: false,
+		expand_thoughts: false,
 		chat: Chat::Reader,
 		focused: true,
 		caption: "",

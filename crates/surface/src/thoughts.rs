@@ -19,6 +19,10 @@
 //! - a message whose first child follows the lead (`sf-thought-tail`) closes
 //!   the gap to it while the chain is open; one holding nothing else hides
 //!   while it is folded (`sf-thought-gone`).
+//!
+//! Under Tern's "Expand thoughts" ([`crate::Env::expand_thoughts`]) no
+//! thought folds, so every chain stays open: its messages sit against one
+//! another and its heads hide.
 
 use rustc_hash::FxHashSet;
 use stencil_term::{Document, Kind, Node};
