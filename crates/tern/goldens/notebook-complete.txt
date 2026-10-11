@@ -1,11 +1,10 @@
 # Notebook kernel completion: `import o` typed into a new notebook's code
-# cell, then ⇥ asks the real kernel (started by the request) and the list
-# opens at the caret — module glyphs, the typed `o` marked, kinds on the
-# right.
+# cell (a new notebook opens editing it, no `notebook edit`), then ⇥ asks the
+# real kernel (started by the request) and the list opens at the caret —
+# module glyphs, the typed `o` marked, kinds on the right.
 ready
 notebook new
 zoom
-notebook edit
 notebook type import o
 notebook complete
 shot notebook-complete

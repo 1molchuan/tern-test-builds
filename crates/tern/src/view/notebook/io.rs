@@ -156,10 +156,16 @@ pub fn load(app: &mut Tern, id: u64) {
 	match result {
 		Ok(nb) => {
 			tracing::info!(id, path = %path.display(), cells = nb.cells.len(), "notebook opened");
-			view.model = Some(Model::new(nb, &waker));
+			let model = Model::new(nb, &waker);
+			// A new notebook is there to be written in: its empty cell takes
+			// the keys (edit mode); a file opens in command mode.
+			view.refocus = Some(match model.cells.first() {
+				Some(cell) if untitled => super::Focus::Editor(cell.key, super::Caret::Start),
+				_ => super::Focus::List,
+			});
+			view.model = Some(model);
 			view.phase = Phase::Ready;
 			view.stamp = if untitled { None } else { Stamp::of(&path) };
-			view.refocus = Some(super::Focus::List);
 		},
 		Err(message) => {
 			tracing::warn!(id, path = %path.display(), error = %message, "notebook didn't open");

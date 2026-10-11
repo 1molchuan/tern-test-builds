@@ -35,6 +35,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- New notebook opens with its first cell ready to type in, so typing right away no longer runs cell commands (turning the cell Raw, hiding its output)
 - omp: with parked panes, Esc-Esc rewind no longer shifts the panes up and leaves an empty strip along the bottom of the window
 - omp: resuming a long session no longer shows only the header with a blank transcript, and the transcript no longer goes blank when a window reattaches to it
 - Syntax highlighting no longer colors code inside string interpolations as part of the string, such as `{name}` in a Python f-string, `$(…)` in Julia and `#{…}` in Elixir
