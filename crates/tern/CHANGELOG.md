@@ -42,6 +42,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Improved error handling for control command routing to ensure windows receive a failure notification if command processing fails to initialize
 - Linux: Tern no longer asks you to sign in to Stencil again whenever your keyring is locked; it waits while you unlock it, and says so if it stays locked
 - Tabs and panes no longer disappear when their programs all ended while no window was attached (such as a remote host shutting down): they come back with fresh shells
 

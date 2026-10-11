@@ -1,5 +1,6 @@
-//! Agent blocks as Carly's `inspect agents` and `cx.agents:list()` see
-//! them, and the prompts Carly and plugins give them: an agent started with
+//! Agent blocks as Carly's `inspect agents` and `cx.agents:list()` see them.
+//!
+//! Also the prompts Carly and plugins give them: an agent started with
 //! its first prompt (`cx.agents:start`, Carly's `agents` tool), a prompt for
 //! one running (`cx.agents:ask`), each delivered once the program is ready
 //! for it.
@@ -73,9 +74,10 @@ pub fn placement(how: &str) -> Result<AgentPlacement, String> {
 	}
 }
 
-/// Starts an agent block running `command` (Settings' agent command when
-/// `None`) in `cwd` on the current session's host, placed as `placement`
-/// says (Settings' when `None`), its first prompt `prompt` delivered once
+/// Starts an agent block running `command` in `cwd` on the current host.
+///
+/// `command` is Settings' agent command when `None`; the block is placed as
+/// `placement` says (Settings' when `None`), its first prompt `prompt` delivered once
 /// it is ready; `carly` marks Carly's turn ([`Pane::carly_turn`]). Its pane
 /// id.
 ///

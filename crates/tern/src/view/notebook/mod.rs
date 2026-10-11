@@ -1587,8 +1587,9 @@ pub fn opens(path: &Path) -> bool {
 		.is_some_and(|e| e.eq_ignore_ascii_case("ipynb"))
 }
 
-/// Opens notebook `file` in a notebook block on its host where `how` says
-/// (a block already showing it takes focus); returns the block, `None`
+/// Opens notebook `file` in a notebook block on its host where `how` says.
+///
+/// A block already showing it takes focus; returns the block, `None`
 /// when the host is not attached. Only this machine's paths are made
 /// canonical here: a host's hub names its own.
 pub fn open_file(app: &mut Tern, file: FileRef, how: Where) -> Option<u64> {

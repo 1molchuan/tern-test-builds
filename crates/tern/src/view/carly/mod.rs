@@ -620,8 +620,9 @@ pub fn toggle(app: &mut Tern) {
 	}
 }
 
-/// Opens Carly with the keys at the user's call (⌘ twice, the palette): a
-/// hosted Carly another window holds comes here, the first summon asks for
+/// Opens Carly with the keys at the user's call (⌘ twice, the palette).
+///
+/// A hosted Carly another window holds comes here, the first summon asks for
 /// permission to post her alerts (a browser asks only from a user
 /// gesture), and when that shows her (she was closed or only peeking),
 /// Settings › Carly › Start with voice turns the microphone on.

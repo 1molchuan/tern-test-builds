@@ -2,8 +2,7 @@
 //! drives the window showing it. The daemon relays each line
 //! ([`crate::daemon::client::Update::ControlCall`]) only to windows that
 //! said they run them ([`Session::enable_control_routes`]); the session
-//! queues it as a
-//! [`stencil_window::control::Request`] for the view
+//! queues it as a [`stencil_window::control::Request`] for the view
 //! ([`Session::take_control_calls`]) and sends the view's reply line back.
 
 use super::{
@@ -51,18 +50,20 @@ impl Session {
 			return;
 		}
 		let (reply, answer) = crossbeam_channel::bounded::<String>(1);
-		let client = client.clone();
+		let answering = client.clone();
 		let spawned = std::thread::Builder::new()
 			.name(String::from("tern-control-answer"))
 			.spawn(move || {
 				if let Ok(reply) = answer.recv()
-					&& client.conn_id() == conn
+					&& answering.conn_id() == conn
 				{
-					client.answer_control(call, reply);
+					answering.answer_control(call, reply);
 				}
 			});
 		if let Err(error) = spawned {
 			tracing::warn!(%error, call, "could not start a control answer thread");
+			let why = format!("the window could not take the command: {error}");
+			client.answer_control(call, stencil_window::control::reply(Err(why)));
 			return;
 		}
 		self.control_calls.push(stencil_window::control::Request { line, reply });
