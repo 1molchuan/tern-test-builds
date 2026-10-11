@@ -989,6 +989,7 @@ mod tests {
 			range:     0..6,
 			material:  None,
 			mapped:    false,
+			scope:     0,
 		}]);
 		assert!(mesh.colors.is_none());
 		assert!(mesh.uvs.is_none());
@@ -1102,6 +1103,7 @@ mod tests {
 			range:     4..6,
 			material:  None,
 			mapped:    false,
+			scope:     0,
 		});
 	}
 
@@ -1123,6 +1125,7 @@ mod tests {
 			range:     0..6,
 			material:  Some(0),
 			mapped:    false,
+			scope:     0,
 		});
 		assert_eq!(mesh.parts[1].range, 6..12);
 		assert_eq!(mesh.parts[1].material, Some(1));

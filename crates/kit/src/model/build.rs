@@ -6,11 +6,14 @@ use bevy_mikktspace::{Geometry, StdOps, TangentSpace};
 use rustc_hash::FxHashMap;
 use stencil_color::{Rgba, Rgba8, css};
 use stencil_mesh::{
-	AlphaMode, Blend, Channel, Map, MapSource, Material, Mesh, Pbr, Pixels, Primitive, Slot, Wrap,
+	AlphaMode, Blend, Channel, Environment, Light, LightKind, Map, MapSource, Material, Mesh, Pbr,
+	Pixels, Primitive, Slot, Wrap,
+	vrml::{Patch, Pose},
 };
 use stencil_ui::gfx::{
-	ImageData, ImageFormat, Model, ModelAlpha, ModelChannel, ModelMap, ModelMaterial, ModelPart,
-	ModelPbr, ModelSlot, ModelVertex, ModelWrap, Topology,
+	ImageData, ImageFormat, Model, ModelAlpha, ModelBackground, ModelChannel, ModelFog, ModelLight,
+	ModelLightKind, ModelLighting, ModelMap, ModelMaterial, ModelPart, ModelPbr, ModelSlot,
+	ModelState, ModelVertex, ModelWrap, Topology,
 };
 
 /// Colors of undefined materials (a `usemtl` whose library is missing or
@@ -94,7 +97,9 @@ impl Texture {
 	}
 
 	/// An image file's `bytes` decoded premultiplied, halved until neither
-	/// side exceeds `max_px`. Its format is sniffed, else told by `name` (the
+	/// side exceeds `max_px`. Its channels come from the file's stored color
+	/// model ([`stencil_image::components`]), by its pixels only when the
+	/// headers do not say. Its format is sniffed, else told by `name` (the
 	/// path or URI the model gives, `tex\wood.TGA`, `data:image/x-tga;…`, or
 	/// a bare MIME type `image/ktx2`) for formats without a signature.
 	///
@@ -112,12 +117,16 @@ impl Texture {
 		while bitmap.width.max(bitmap.height) > max_px.max(1) {
 			bitmap = stencil_image::halve(&bitmap);
 		}
-		Ok(Self::new(ImageData {
+		let image = ImageData {
 			width:  bitmap.width,
 			height: bitmap.height,
 			format: ImageFormat::Rgba8Premul,
 			bytes:  bytemuck::allocation::cast_vec(bitmap.pixels),
-		}))
+		};
+		Ok(match stencil_image::components(format, bytes) {
+			Some(components) => Self { image: Arc::new(image), components },
+			None => Self::new(image),
+		})
 	}
 }
 
@@ -133,11 +142,12 @@ fn hint(name: &str) -> Option<String> {
 	Some(file.rsplit_once('.')?.1.to_ascii_lowercase())
 }
 
-/// The decoded images of a mesh's maps, by material and slot, for
-/// [`build`]. One [`Texture`] may serve any number of maps.
+/// The decoded images of a mesh's maps for [`build`], by material and slot
+/// or by the url a map names. One [`Texture`] may serve any number of maps.
 #[derive(Clone, Debug, Default)]
 pub struct Textures {
-	by_map: FxHashMap<(usize, Slot), Texture>,
+	by_map:  FxHashMap<(usize, Slot), Texture>,
+	by_file: FxHashMap<String, Texture>,
 }
 
 impl Textures {
@@ -149,6 +159,34 @@ impl Textures {
 	/// The image of `material`'s map in `slot`, when it loaded.
 	pub fn get(&self, material: usize, slot: Slot) -> Option<&Texture> {
 		self.by_map.get(&(material, slot))
+	}
+
+	/// Sets the image of the file `url` (as a [`MapSource::Files`] list
+	/// writes it): every map naming it, material maps without an image by
+	/// material and slot and VRML `Background` panoramas, shows it. A VRML
+	/// scene's images go here: urls stay put when its mesh is derived again
+	/// and material indices move.
+	pub fn insert_file(&mut self, url: &str, texture: Texture) {
+		self.by_file.insert(url.to_owned(), texture);
+	}
+
+	/// The image of the file `url`, when it loaded.
+	pub fn file(&self, url: &str) -> Option<&Texture> {
+		self.by_file.get(url)
+	}
+
+	/// The image of `map` (of material `material`, in `slot`): by material
+	/// and slot, else by the first of its urls that has one.
+	fn of(&self, material: usize, slot: Slot, map: &Map) -> Option<&Texture> {
+		self.get(material, slot).or_else(|| self.named(map))
+	}
+
+	/// The image of the first of `map`'s urls that has one.
+	fn named(&self, map: &Map) -> Option<&Texture> {
+		match &map.source {
+			MapSource::Files(urls) => urls.iter().find_map(|url| self.file(url)),
+			MapSource::Pixels(_) | MapSource::Encoded { .. } => None,
+		}
 	}
 }
 
@@ -221,8 +259,21 @@ impl Images {
 /// ([`stencil_mesh::Part::mapped`] false) draw their material without its
 /// maps. Normal-mapped triangles of a mesh without tangents get `MikkTSpace`
 /// ones (vertices whose corners need different tangents split).
-pub fn build(mesh: &Mesh, textures: &Textures) -> Model {
+///
+/// Vertices hang from their [`Mesh::nodes`] rig node, the model placed by
+/// the rig at load ([`Model::with_nodes`]). A VRML scene (one with a
+/// [`Mesh::navigation`]) draws under VRML97's lighting with its own lights
+/// (each material lit by the unscoped lights and the scoped ones of its
+/// parts' [`Mesh::scopes`] entry: a material shared across scopes is drawn
+/// as one copy per scope), fog and background (opaque black without a
+/// `Background`, panoramas from the images [`Textures::insert_file`] holds
+/// for their urls); its specular exponents go to the GPU as written (0
+/// included) and its lines and points are opaque. Other formats draw under
+/// the studio, on a transparent backdrop.
+pub fn build(mesh: &Mesh, textures: &Textures) -> Built {
 	let _span = tracing::trace_span!("model_build", vertices = mesh.positions.len()).entered();
+	let vrml = mesh.navigation.is_some() || mesh.environment.lighting.is_some();
+	let nodes = mesh.nodes.as_deref();
 	let mut vertices: Vec<ModelVertex> = (0..mesh.positions.len())
 		.map(|at| ModelVertex {
 			position: mesh.positions[at],
@@ -235,17 +286,26 @@ pub fn build(mesh: &Mesh, textures: &Textures) -> Model {
 				.as_ref()
 				.and_then(|colors| colors.get(at).copied())
 				.unwrap_or(Rgba8::new(255, 255, 255, 255)),
+			node:     attribute(nodes, at),
 		})
 		.collect();
 	let several = mesh.materials.len() > 1;
 	let mut images = Images::default();
 	let mut hues = 0;
-	let mut fallbacks = Vec::with_capacity(mesh.materials.len());
+	let masks = masks(mesh);
+	let mut look = Look {
+		vrml,
+		copies: Vec::with_capacity(mesh.materials.len()),
+		loaded: Vec::with_capacity(mesh.materials.len()),
+		fallbacks: Vec::with_capacity(mesh.materials.len()),
+		masks,
+		panoramas: FxHashMap::default(),
+	};
 	let mut materials: Vec<ModelMaterial> = Vec::with_capacity(mesh.materials.len() + 1);
 	for (at, m) in mesh.materials.iter().enumerate() {
 		let loaded = ModelSlot::ALL.map(|slot| {
 			let map = m.map(source(slot))?;
-			match textures.get(at, source(slot)) {
+			match textures.of(at, source(slot), map) {
 				Some(texture) => Some(images.intern(texture)),
 				None => images.embedded(map),
 			}
@@ -256,27 +316,45 @@ pub fn build(mesh: &Mesh, textures: &Textures) -> Model {
 				Rgba::from_u32(HUES[(hues - 1) % HUES.len()])
 			})
 		});
-		fallbacks.push(fallback);
-		materials.push(material(m, &loaded, fallback));
+		let gpu = u32::try_from(at).unwrap_or(u32::MAX);
+		let base = Variant { gpu, maps: true, scope: 0, wire: false };
+		look.copies.push(vec![base]);
+		look.loaded.push(loaded);
+		look.fallbacks.push(fallback);
+		materials.push(look.material(at, m, base));
 	}
 	// Primitives outside any material share one plain material at the end.
 	let plain = u32::try_from(materials.len()).unwrap_or(u32::MAX);
-	materials.push(ModelMaterial {
-		specular: SHEEN,
-		shininess: SHININESS,
-		..ModelMaterial::default()
-	});
-	// Materials drawn without their maps (parts lacking texture
-	// coordinates), made when a part needs one.
-	let mut unmapped: Vec<Option<u32>> = vec![None; mesh.materials.len()];
+	materials.push(look.plain(0, false));
+	// Copies of materials drawn without their maps (parts lacking texture
+	// coordinates), lit by another scope's lights, or drawing lines and
+	// points, made when a part needs one.
+	let mut variants: FxHashMap<(Option<usize>, bool, u32, bool), u32> = FxHashMap::default();
 	let mut parts = Vec::with_capacity(mesh.parts.len());
 	for part in &mesh.parts {
 		let source = part.material.filter(|&m| m < mesh.materials.len());
+		let maps =
+			source.is_none_or(|m| part.mapped || materials[m].maps.iter().all(Option::is_none));
+		let scope = if (part.scope as usize) < look.masks.len() {
+			part.scope
+		} else {
+			0
+		};
+		let wire = vrml && part.primitive != Primitive::Triangles;
 		let gpu = match source {
-			Some(m) if !part.mapped && materials[m].maps.iter().any(Option::is_some) => *unmapped[m]
-				.get_or_insert_with(|| {
-					materials.push(material(&mesh.materials[m], &[None; 9], fallbacks[m]));
-					u32::try_from(materials.len() - 1).unwrap_or(u32::MAX)
+			_ if !maps || scope != 0 || wire => *variants
+				.entry((source, maps, scope, wire))
+				.or_insert_with(|| {
+					let gpu = u32::try_from(materials.len()).unwrap_or(u32::MAX);
+					let copy = Variant { gpu, maps, scope, wire };
+					materials.push(match source {
+						Some(m) => {
+							look.copies[m].push(copy);
+							look.material(m, &mesh.materials[m], copy)
+						},
+						None => look.plain(scope, wire),
+					});
+					gpu
 				}),
 			Some(m) => u32::try_from(m).unwrap_or(u32::MAX),
 			None => plain,
@@ -291,11 +369,264 @@ pub fn build(mesh: &Mesh, textures: &Textures) -> Model {
 			material: gpu,
 		});
 	}
+	// Every Background's panoramas, so a later binding shows its faces.
+	let faces = mesh.environment.background.iter().map(|b| &b.faces);
+	for face in faces.chain(&mesh.backgrounds).flatten().flatten() {
+		let MapSource::Files(urls) = &face.source else {
+			continue;
+		};
+		for url in urls {
+			if let Some(texture) = textures.file(url)
+				&& !look.panoramas.contains_key(url)
+			{
+				let at = images.intern(texture).texture;
+				look.panoramas.insert(url.clone(), at);
+			}
+		}
+	}
 	let mut indices = mesh.indices.clone();
 	if mesh.tangents.is_none() {
 		tangents(&mut vertices, &mut indices, &parts, &materials);
 	}
-	Model::new(vertices, indices, parts, materials, images.list)
+	let mut model = Model::new(vertices, indices, parts, materials, images.list);
+	if !mesh.rig.is_empty() {
+		model = model.with_nodes(mesh.rig.iter().map(|n| n.matrix).collect());
+	}
+	let (lighting, fog, background) = look.environment(&mesh.environment);
+	let state = ModelState { lighting, fog, background, ..ModelState::default() };
+	Built { model: Arc::new(model), dropped: state.lighting.dropped(), state: Arc::new(state), look }
+}
+
+/// A mesh built for the GPU ([`build`]): the model, what it draws under at
+/// load, and how a VRML scene's later poses reach it.
+#[derive(Clone, Debug)]
+pub struct Built {
+	/// The GPU model.
+	pub model:   Arc<Model>,
+	/// What it draws under at load: the studio for most formats; a VRML
+	/// scene's lights, fog and backdrop.
+	pub state:   Arc<ModelState>,
+	/// How many of a VRML scene's lights do not shine: those past
+	/// [`stencil_ui::gfx::MAX_MODEL_LIGHTS`], headlight included.
+	pub dropped: usize,
+	/// How pose values map onto the model.
+	look:        Look,
+}
+
+impl Built {
+	/// The state `pose` (of the scene this was built from) draws under,
+	/// numbered `version`; `vertices` are the vertex edits in force
+	/// ([`Self::patch`]).
+	pub(super) fn state(
+		&self,
+		pose: &Pose,
+		vertices: Vec<(u32, Vec<ModelVertex>)>,
+		version: u64,
+	) -> ModelState {
+		let (lighting, fog, background) = self.look.environment(&pose.environment);
+		let materials = pose
+			.materials
+			.iter()
+			.filter(|(at, _)| *at < self.look.copies.len())
+			.flat_map(|(at, m)| {
+				self.look.copies[*at]
+					.iter()
+					.map(|&copy| (copy.gpu, self.look.material(*at, m, copy)))
+			})
+			.collect();
+		ModelState {
+			version,
+			nodes: pose.nodes.clone(),
+			materials,
+			vertices,
+			lighting,
+			fog,
+			background,
+		}
+	}
+
+	/// `patch`'s vertices as the model's, the rest of each vertex (node,
+	/// second coordinates, tangent) kept; None past the model's vertices.
+	pub(super) fn patch(&self, patch: &Patch) -> Option<(u32, Vec<ModelVertex>)> {
+		let first = patch.first as usize;
+		let old = self
+			.model
+			.vertices()
+			.get(first..first.checked_add(patch.positions.len())?)?;
+		let vertices = old
+			.iter()
+			.enumerate()
+			.map(|(k, v)| ModelVertex {
+				position: patch.positions[k],
+				normal: patch.normals.get(k).copied().unwrap_or(v.normal),
+				color: patch
+					.colors
+					.as_ref()
+					.and_then(|c| c.get(k).copied())
+					.unwrap_or(v.color),
+				uv: patch
+					.uvs
+					.as_ref()
+					.and_then(|u| u.get(k).copied())
+					.unwrap_or(v.uv),
+				..*v
+			})
+			.collect();
+		Some((patch.first, vertices))
+	}
+}
+
+/// One GPU material drawing a mesh material.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Variant {
+	/// Its index in the model.
+	gpu:   u32,
+	/// It draws the material's maps (its parts have texture coordinates).
+	maps:  bool,
+	/// The [`Mesh::scopes`] entry whose lights light it.
+	scope: u32,
+	/// It draws VRML lines or points: opaque.
+	wire:  bool,
+}
+
+/// How a scene's values become GPU materials and state.
+#[derive(Clone, Debug, Default)]
+struct Look {
+	/// A VRML scene: VRML97 lighting, a black sky without a background,
+	/// exponents as written, opaque lines and points.
+	vrml:      bool,
+	/// Per mesh material: the GPU materials drawing it.
+	copies:    Vec<Vec<Variant>>,
+	/// Per mesh material: its maps' images, in [`ModelSlot::ALL`] order.
+	loaded:    Vec<[Option<Loaded>; 9]>,
+	/// Per mesh material: its color when the file never defined it.
+	fallbacks: Vec<Option<Rgba>>,
+	/// Per [`Mesh::scopes`] entry: the lights of its parts' materials.
+	masks:     Vec<[u32; 4]>,
+	/// Panorama images by url.
+	panoramas: FxHashMap<String, u32>,
+}
+
+impl Look {
+	/// GPU material `copy` of mesh material `at`, whose values are `m`.
+	fn material(&self, at: usize, m: &Material, copy: Variant) -> ModelMaterial {
+		let loaded = if copy.maps {
+			self.loaded.get(at).unwrap_or(&[None; 9])
+		} else {
+			&[None; 9]
+		};
+		let fallback = self.fallbacks.get(at).copied().flatten();
+		self.finish(material(m, loaded, fallback, self.vrml), copy.scope, copy.wire)
+	}
+
+	/// The material of primitives outside any, lit by `scope`'s lights.
+	fn plain(&self, scope: u32, wire: bool) -> ModelMaterial {
+		let plain =
+			ModelMaterial { specular: SHEEN, shininess: SHININESS, ..ModelMaterial::default() };
+		self.finish(plain, scope, wire)
+	}
+
+	/// `m` lit by `scope`'s lights; opaque for lines and points.
+	fn finish(&self, mut m: ModelMaterial, scope: u32, wire: bool) -> ModelMaterial {
+		if let Some(&mask) = self.masks.get(scope as usize) {
+			m.lights = mask;
+		}
+		if wire {
+			m.opacity = 1.0;
+			if m.alpha == ModelAlpha::Blend {
+				m.alpha = ModelAlpha::Auto;
+			}
+		}
+		m
+	}
+
+	/// The lighting, fog and backdrop `environment` gives.
+	fn environment(
+		&self,
+		environment: &Environment,
+	) -> (ModelLighting, Option<ModelFog>, Option<ModelBackground>) {
+		let lighting = match &environment.lighting {
+			Some(l) => ModelLighting::Vrml {
+				lights:    l.lights.iter().map(model_light).collect(),
+				headlight: l.headlight,
+			},
+			None => ModelLighting::Studio,
+		};
+		let fog = environment.fog.map(|f| ModelFog {
+			color:       f.color,
+			exponential: f.exponential,
+			range:       f.range,
+			frame:       f.frame,
+		});
+		let background = match &environment.background {
+			Some(b) => Some(ModelBackground {
+				sky_colors:    b.sky_colors.clone(),
+				sky_angles:    b.sky_angles.clone(),
+				ground_colors: b.ground_colors.clone(),
+				ground_angles: b.ground_angles.clone(),
+				faces:         b.faces.each_ref().map(|face| self.panorama(face.as_ref()?)),
+				rotation:      b.rotation,
+			}),
+			None => self.vrml.then(ModelBackground::default),
+		};
+		(lighting, fog, background)
+	}
+
+	/// The model texture of the first of `face`'s urls that loaded.
+	fn panorama(&self, face: &Map) -> Option<u32> {
+		match &face.source {
+			MapSource::Files(urls) => urls.iter().find_map(|url| self.panoramas.get(url).copied()),
+			MapSource::Pixels(_) | MapSource::Encoded { .. } => None,
+		}
+	}
+}
+
+/// Per [`Mesh::scopes`] entry: the GPU lights mask of its parts (every
+/// unscoped light, and the scoped ones it lists); one all-lights mask when
+/// the mesh brings no lights.
+fn masks(mesh: &Mesh) -> Vec<[u32; 4]> {
+	let Some(lighting) = &mesh.environment.lighting else {
+		return vec![[u32::MAX; 4]];
+	};
+	let set = |mask: &mut [u32; 4], light: usize| {
+		if light < 128 {
+			mask[light / 32] |= 1 << (light % 32);
+		}
+	};
+	let mut unscoped = [0; 4];
+	for (at, light) in lighting.lights.iter().enumerate() {
+		if !light.scoped {
+			set(&mut unscoped, at);
+		}
+	}
+	let mut masks = vec![unscoped];
+	for scope in mesh.scopes.iter().skip(1) {
+		let mut mask = unscoped;
+		for &light in scope {
+			set(&mut mask, light as usize);
+		}
+		masks.push(mask);
+	}
+	masks
+}
+
+/// The GPU light of `light`.
+const fn model_light(light: &Light) -> ModelLight {
+	ModelLight {
+		color:     light.color,
+		intensity: light.intensity,
+		ambient:   light.ambient,
+		kind:      match light.kind {
+			LightKind::Directional { direction } => ModelLightKind::Directional { direction },
+			LightKind::Point { position, radius, attenuation } => {
+				ModelLightKind::Point { position, radius, attenuation }
+			},
+			LightKind::Spot { position, radius, attenuation, direction, beam, cutoff } => {
+				ModelLightKind::Spot { position, radius, attenuation, direction, beam, cutoff }
+			},
+		},
+		frame:     light.frame,
+	}
 }
 
 /// Vertex `at`'s value of a per-vertex attribute, zero without one.
@@ -449,8 +780,14 @@ const fn source(slot: ModelSlot) -> Slot {
 
 /// The GPU material of `m`; `loaded` its maps' images by slot (in
 /// [`ModelSlot::ALL`] order), `fallback` its color when the file never
-/// defined it.
-fn material(m: &Material, loaded: &[Option<Loaded>; 9], fallback: Option<Rgba>) -> ModelMaterial {
+/// defined it. A VRML `scene`'s exponent goes as written (VRML97 allows 0);
+/// the studio's is at least 1.
+fn material(
+	m: &Material,
+	loaded: &[Option<Loaded>; 9],
+	fallback: Option<Rgba>,
+	scene: bool,
+) -> ModelMaterial {
 	let diffuse_map = loaded[0].and(m.diffuse_map.as_ref());
 	let vrml = diffuse_map.is_some_and(|map| map.blend == Blend::Vrml);
 	let components = loaded[0].map_or(0, |l| l.components);
@@ -485,7 +822,10 @@ fn material(m: &Material, loaded: &[Option<Loaded>; 9], fallback: Option<Rgba>) 
 	ModelMaterial {
 		diffuse,
 		specular,
-		shininess: m.shininess.unwrap_or(SHININESS).max(1.0),
+		shininess: match m.shininess.unwrap_or(SHININESS) {
+			s if scene => s.max(0.0),
+			s => s.max(1.0),
+		},
 		opacity: if alpha {
 			1.0
 		} else {
@@ -506,6 +846,8 @@ fn material(m: &Material, loaded: &[Option<Loaded>; 9], fallback: Option<Rgba>) 
 		normal_scale: m.normal_scale,
 		bump_scale: m.bump_scale,
 		occlusion_strength: m.occlusion_strength,
+		ambient: m.ambient,
+		lights: [u32::MAX; 4],
 	}
 }
 
@@ -590,6 +932,11 @@ mod tests {
 	use stencil_mesh::{Files, Format, Input, Part, parse};
 
 	use super::*;
+
+	/// The GPU model [`super::build`] makes of `mesh`.
+	fn build(mesh: &Mesh, textures: &Textures) -> Arc<Model> {
+		super::build(mesh, textures).model
+	}
 
 	/// The diffuse colors of the parts of `model`, by first index.
 	fn diffuse(model: &Model) -> Vec<(Range<u32>, Option<Rgba>)> {
@@ -697,7 +1044,7 @@ mod tests {
 	}
 
 	fn part(range: Range<u32>, material: Option<usize>, mapped: bool) -> Part {
-		Part { primitive: Primitive::Triangles, range, material, mapped }
+		Part { primitive: Primitive::Triangles, range, material, mapped, scope: 0 }
 	}
 
 	#[test]
@@ -877,6 +1224,45 @@ mod tests {
 		assert_eq!(texel([40, 20, 10, 128]).components, 4);
 	}
 
+	/// A 1×1 PNG of `color` holding `pixel`, decoded.
+	fn png_texture(color: png::ColorType, pixel: &[u8]) -> Texture {
+		let mut bytes = Vec::new();
+		let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+		encoder.set_color(color);
+		let mut writer = encoder.write_header().unwrap();
+		writer.write_image_data(pixel).unwrap();
+		writer.finish().unwrap();
+		Texture::decode(&bytes, "t.png", 64).unwrap()
+	}
+
+	#[test]
+	fn file_textures_take_their_class_from_the_stored_color_model() {
+		let authored = Some(Rgba::new(0.2, 0.4, 0.6, 1.0));
+		let look = |m: ModelMaterial| (m.diffuse, m.vertex_colors, m.opacity);
+		// Gray values stored as RGB: class 3 replaces the colors.
+		let rgb = png_texture(png::ColorType::Rgb, &[90, 90, 90]);
+		assert_eq!(rgb.components, 3);
+		assert_eq!(look(vrml(Some(rgb))), (Some(WHITE), false, 0.5));
+		// Opaque RGBA: class 4 replaces the transparency with its alpha.
+		let rgba = png_texture(png::ColorType::Rgba, &[90, 50, 20, 255]);
+		assert_eq!(rgba.components, 4);
+		assert_eq!(look(vrml(Some(rgba))), (Some(WHITE), false, 1.0));
+		let gray_alpha = png_texture(png::ColorType::GrayscaleAlpha, &[90, 255]);
+		assert_eq!(gray_alpha.components, 2);
+		assert_eq!(look(vrml(Some(gray_alpha))), (authored, true, 1.0));
+		// A baseline 8×8 one-component JPEG, every coefficient zero.
+		let mut jpeg = vec![0xff, 0xd8, 0xff, 0xdb, 0, 67, 0];
+		jpeg.extend([1; 64]);
+		jpeg.extend([0xff, 0xc0, 0, 11, 8, 0, 8, 0, 8, 1, 1, 0x11, 0]);
+		for class in [0x00, 0x10] {
+			jpeg.extend([0xff, 0xc4, 0, 20, class, 1]);
+			jpeg.extend([0; 15]);
+			jpeg.push(0);
+		}
+		jpeg.extend([0xff, 0xda, 0, 8, 1, 1, 0x00, 0, 63, 0, 0x3f, 0xff, 0xd9]);
+		assert_eq!(Texture::decode(&jpeg, "t.jpg", 64).unwrap().components, 1);
+	}
+
 	#[test]
 	fn names_hint_formats_without_a_signature() {
 		assert_eq!(hint("tex\\wood.TGA").as_deref(), Some("tga"));
@@ -944,5 +1330,180 @@ mod tests {
 				.iter()
 				.all(|v| v.tangent == [0.0, 1.0, 0.0, 1.0])
 		);
+	}
+
+	/// The mesh of the VRML scene `body`.
+	fn wrl(body: &str) -> Mesh {
+		let source = format!("#VRML V2.0 utf8\n{body}\n");
+		parse(Format::Vrml, source.as_bytes(), Input::Complete, &Files::default()).expect("parses")
+	}
+
+	/// The light masks of the GPU materials `built`'s parts draw with.
+	fn masks(built: &Built) -> Vec<[u32; 4]> {
+		(0..built.model.parts().len())
+			.map(|at| part_material(&built.model, at).lights)
+			.collect()
+	}
+
+	#[test]
+	fn scoped_lights_light_their_group_and_a_shared_material_splits_per_scope() {
+		let mesh = wrl(
+			"DEF A Appearance { material Material { diffuseColor 1 0 0 } }\nGroup { children \
+			 [\nDirectionalLight { direction 0 -1 0 }\nShape { appearance USE A geometry Box {} }\n] \
+			 }\nTransform { translation 4 0 0 children Shape { appearance USE A geometry Box {} } \
+			 }\nPointLight { location 0 5 0 }",
+		);
+		let lights = &mesh
+			.environment
+			.lighting
+			.as_ref()
+			.expect("VRML lights")
+			.lights;
+		assert_eq!(lights.iter().map(|l| l.scoped).collect::<Vec<_>>(), [true, false]);
+		let built = super::build(&mesh, &Textures::default());
+		let mut seen = masks(&built);
+		seen.sort_unstable();
+		seen.dedup();
+		// The group's box sees both lights, the other only the point light.
+		assert_eq!(seen, [[0b10, 0, 0, 0], [0b11, 0, 0, 0]]);
+		let gpu: Vec<u32> = built.model.parts().iter().map(|p| p.material).collect();
+		let diffuse: Vec<_> = gpu
+			.iter()
+			.map(|&m| built.model.materials()[m as usize].diffuse)
+			.collect();
+		assert!(
+			diffuse
+				.iter()
+				.all(|d| *d == Some(Rgba::new(1.0, 0.0, 0.0, 1.0)))
+		);
+		// A material changed at runtime reaches every copy, each keeping its
+		// lights.
+		let mut red = mesh.materials[mesh.parts[0].material.expect("material")].clone();
+		red.diffuse = Some([0.0, 1.0, 0.0]);
+		let at = mesh.parts[0].material.expect("material");
+		let pose = Pose { materials: vec![(at, red)], ..Pose::default() };
+		let state = built.state(&pose, Vec::new(), 7);
+		assert_eq!(state.version, 7);
+		let mut copies: Vec<(u32, [u32; 4])> = state
+			.materials
+			.iter()
+			.map(|(gpu, m)| {
+				assert_eq!(m.diffuse, Some(Rgba::new(0.0, 1.0, 0.0, 1.0)));
+				(*gpu, m.lights)
+			})
+			.collect();
+		copies.sort_unstable();
+		let mut drawn: Vec<(u32, [u32; 4])> = gpu.iter().copied().zip(masks(&built)).collect();
+		drawn.sort_unstable();
+		drawn.dedup();
+		assert!(drawn.iter().all(|d| copies.contains(d)), "{drawn:?} in {copies:?}");
+	}
+
+	#[test]
+	fn vrml_scenes_bring_their_environment_and_a_black_sky_without_a_background() {
+		let bare = super::build(&wrl("Shape { geometry Box {} }"), &Textures::default());
+		assert_eq!(bare.state.background, Some(ModelBackground::default()));
+		assert_eq!(bare.state.lighting, ModelLighting::Vrml {
+			lights:    Vec::new(),
+			headlight: true,
+		});
+		assert_eq!(bare.state.fog, None);
+		assert_eq!(bare.dropped, 0);
+
+		let mesh = wrl(
+			"Background { skyColor [0 0 1] frontUrl \"front.png\" backUrl \"gone.png\" }\nFog { \
+			 visibilityRange 10 fogType \"EXPONENTIAL\" }\nNavigationInfo { headlight FALSE }\nShape \
+			 { geometry Box {} }",
+		);
+		let mut textures = Textures::default();
+		let front = texel([10, 20, 30, 255]);
+		textures.insert_file("front.png", front.clone());
+		let built = super::build(&mesh, &textures);
+		let background = built.state.background.as_ref().expect("background");
+		assert_eq!(background.sky_colors, [[0.0, 0.0, 1.0]]);
+		let face = background.faces[0].expect("front face");
+		assert_eq!(built.model.textures()[face as usize].bytes, front.image.bytes);
+		assert_eq!(background.faces[1..], [None; 5], "unloaded and unnamed faces are empty");
+		let fog = built.state.fog.expect("fog");
+		assert!(fog.exponential && (fog.range - 10.0).abs() < 1e-6);
+		assert_eq!(built.state.lighting, ModelLighting::Vrml {
+			lights:    Vec::new(),
+			headlight: false,
+		});
+
+		// Other formats: the studio, nothing behind.
+		let obj = super::build(&obj(b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"), &Textures::default());
+		assert_eq!(obj.state.lighting, ModelLighting::Studio);
+		assert_eq!((obj.state.background.as_ref(), obj.state.fog), (None, None));
+	}
+
+	#[test]
+	fn vrml_exponents_go_as_written_and_lines_draw_opaque() {
+		let mesh = wrl(
+			"Shape { appearance Appearance { material Material { shininess 0 transparency 0.5 } } \
+			 geometry Box {} }\nShape { appearance Appearance { material Material { emissiveColor 1 \
+			 1 1 transparency 0.5 } } geometry IndexedLineSet { coord Coordinate { point [0 0 0, 1 0 \
+			 0] } coordIndex [0 1] } }",
+		);
+		let built = super::build(&mesh, &Textures::default());
+		let parts = built.model.parts();
+		let triangles = parts
+			.iter()
+			.position(|p| p.topology == Topology::Triangles)
+			.expect("box");
+		let lines = parts
+			.iter()
+			.position(|p| p.topology == Topology::Lines)
+			.expect("lines");
+		let solid = part_material(&built.model, triangles);
+		assert_eq!(solid.shininess, 0.0);
+		assert_eq!(solid.opacity, 0.5);
+		assert_eq!(part_material(&built.model, lines).opacity, 1.0);
+		assert!(!built.model.translucent(lines));
+		// The studio keeps its exponent at least 1.
+		let mut m = plain("dull");
+		m.shininess = Some(0.0);
+		let mut flat = shared_edge(Map::file(String::new()), Map::file(String::new()));
+		flat.materials = vec![m.clone(), m];
+		assert_eq!(part_material(&build(&flat, &Textures::default()), 0).shininess, 1.0);
+	}
+
+	#[test]
+	fn rig_nodes_reach_vertices_and_place_the_model_at_load() {
+		let mesh = wrl(
+			"DEF T Transform { translation 5 0 0 children Shape { geometry Box {} } }\nShape { \
+			 geometry Sphere {} }\nDEF C TimeSensor { loop TRUE }\nDEF P PositionInterpolator { key \
+			 [0 1] keyValue [5 0 0, 6 0 0] }\nROUTE C.fraction_changed TO P.set_fraction\nROUTE \
+			 P.value_changed TO T.set_translation",
+		);
+		assert!(mesh.rig.len() >= 2, "the routed transform is a rig node");
+		let built = super::build(&mesh, &Textures::default());
+		let model = &built.model;
+		assert_eq!(model.nodes().len(), mesh.rig.len());
+		let nodes = mesh.nodes.as_ref().expect("per-vertex nodes");
+		assert!(
+			model
+				.vertices()
+				.iter()
+				.zip(nodes)
+				.all(|(v, n)| v.node == *n)
+		);
+		assert!(model.vertices().iter().any(|v| v.node != 0));
+		// Bounds cover the box where its node puts it (x up to 6).
+		let [_, max] = model.bounds().expect("bounds");
+		assert!((max[0] - 6.0).abs() < 1e-4, "{max:?}");
+		// A pose's patch replaces positions, keeping the rest of each vertex.
+		let patch = Patch {
+			first:     0,
+			positions: vec![[9.0, 9.0, 9.0]],
+			normals:   vec![[0.0, 1.0, 0.0]],
+			colors:    None,
+			uvs:       None,
+		};
+		let (first, vertices) = built.patch(&patch).expect("in range");
+		assert_eq!((first, vertices[0].position), (0, [9.0, 9.0, 9.0]));
+		assert_eq!(vertices[0].node, model.vertices()[0].node);
+		let far = Patch { first: u32::MAX, ..patch };
+		assert_eq!(built.patch(&far), None);
 	}
 }

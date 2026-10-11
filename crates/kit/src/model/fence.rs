@@ -4,8 +4,14 @@
 //! (kit markdown's `figure.m3d`). Images the source embeds (VRML
 //! `PixelTexture`, glTF `data:` URI images) texture the model, decoded on the
 //! worker; a fence loads no files, so maps naming image files leave their
-//! materials untextured and the files a model names beside itself (glTF
-//! buffers, USD layers) stay missing.
+//! materials untextured, the files a model names beside itself (glTF
+//! buffers, USD layers, VRML `EXTERNPROTO`s and `Inline`s) stay missing and
+//! VRML `Anchor`s open nothing. VRML `Text` draws with the app's fonts
+//! ([`ModelFonts`]).
+//!
+//! A VRML fence runs its world on the stage ([`ModelStage::show_world`]):
+//! it animates, navigates and answers its sensors like a model file does;
+//! each streamed model that lands starts its world afresh.
 //!
 //! A fence's state outlives the DOM rebuilt on each append: it is kept per
 //! markdown view root and fence position, like an SVG figure's
@@ -39,10 +45,10 @@ use std::{
 };
 
 use rustc_hash::FxHashMap;
-use stencil_mesh::{Files, Format, Input, MapSource, Mesh, Stats, Viewpoint};
-use stencil_ui::{HasUi, NodeId, Ui, gfx};
+use stencil_mesh::{Files, Format, Input, MapSource, Mesh, Stats, Viewpoint, vrml::World};
+use stencil_ui::{HasUi, NodeId, Ui};
 
-use super::{ModelStage, Texture, Textures, Wheel, build};
+use super::{Built, ModelFonts, ModelStage, Texture, Textures, Wheel, build};
 use crate::figure::{STREAM_MS, hash};
 
 /// Height of a model fence's stage, CSS px: `.md .m3d-stage` in
@@ -59,8 +65,12 @@ const TEXTURE_MAX_PX: u32 = 2048;
 /// A model ready to show: its GPU model and what it holds.
 #[derive(Clone)]
 struct Shape {
-	/// The GPU model.
-	model:     Arc<gfx::Model>,
+	/// The GPU model and its state.
+	built:     Built,
+	/// The images it was built with.
+	textures:  Textures,
+	/// A VRML scene's world, which the stage runs.
+	world:     Option<World>,
 	/// Its primitive counts.
 	stats:     Stats,
 	/// The author's camera, when the source names one.
@@ -69,20 +79,39 @@ struct Shape {
 	undecoded: bool,
 }
 
-/// The model of `text` parsed as `format`, textured by the images it
-/// embeds — encoded ones (glTF `data:` URIs) only with `decode`; `None` when
-/// it does not parse or holds no geometry.
+/// The model of `text` parsed as `format` (a VRML scene's world too),
+/// textured by the images it embeds — encoded ones (glTF `data:` URIs) only
+/// with `decode`; `None` when it does not parse or holds no geometry.
 fn shape(format: Format, text: &str, input: Input, decode: bool) -> Option<Shape> {
-	let mesh = stencil_mesh::parse(format, text.as_bytes(), input, &Files::default())
-		.inspect_err(
-			|e| tracing::debug!(error = %e, bytes = text.len(), "a model fence does not parse"),
+	let mut files = Files::default();
+	files.set_fonts(ModelFonts::shared());
+	let fails = |e: stencil_mesh::Error| {
+		tracing::debug!(error = %e, bytes = text.len(), "a model fence does not parse");
+	};
+	let world = if format == Format::Vrml {
+		Some(
+			World::parse(text.as_bytes(), input, &files)
+				.map_err(fails)
+				.ok()?,
 		)
-		.ok()?;
-	if mesh.is_empty() {
+	} else {
+		None
+	};
+	let parsed;
+	let mesh = if let Some(world) = &world {
+		world.mesh()
+	} else {
+		parsed = stencil_mesh::parse(format, text.as_bytes(), input, &files)
+			.map_err(fails)
+			.ok()?;
+		&parsed
+	};
+	// A bound Background draws without geometry.
+	if mesh.is_empty() && mesh.environment.background.is_none() {
 		return None;
 	}
 	let (textures, undecoded) = if decode {
-		(decoded(&mesh), false)
+		(decoded(mesh), false)
 	} else {
 		let encoded = mesh.materials.iter().any(|m| {
 			m.maps()
@@ -91,10 +120,12 @@ fn shape(format: Format, text: &str, input: Input, decode: bool) -> Option<Shape
 		(Textures::default(), encoded)
 	};
 	Some(Shape {
-		model: Arc::new(build(&mesh, &textures)),
+		built: build(mesh, &textures),
+		textures,
 		stats: mesh.stats,
-		viewpoint: mesh.viewpoint,
+		viewpoint: mesh.viewpoint.clone(),
 		undecoded,
+		world,
 	})
 }
 
@@ -186,7 +217,12 @@ impl State {
 	/// Shows `shape`, the model of source `key`, on the stage and its counts
 	/// in the facts.
 	fn show<A: 'static>(&mut self, ui: &mut Ui<A>, key: u64, shape: Shape) {
-		self.stage.show(ui, Some(shape.model), shape.viewpoint);
+		match shape.world {
+			Some(world) => self
+				.stage
+				.show_world(ui, world, shape.textures, shape.built),
+			None => self.stage.show(ui, Some(shape.built), shape.viewpoint),
+		}
 		self.stats = shape.stats;
 		self.undecoded = shape.undecoded;
 		self.shown = Some(key);
@@ -579,6 +615,52 @@ fn facts_text(stats: &Stats) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// A host of markdown fences.
+	struct App {
+		/// The UI.
+		ui: Ui<Self>,
+	}
+
+	impl HasUi for App {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	#[test]
+	fn vrml_fences_run_their_world_and_draw_text() {
+		let mut app = App { ui: Ui::new() };
+		let root = app.ui.body();
+		let wrl = "#VRML V2.0 utf8\nViewpoint { description \"Front\" }\nShape { geometry Box {} }\n";
+		let Fence::Model(state) = fence(&mut app.ui, root, 0, Format::Vrml, wrl, false) else {
+			panic!("a model");
+		};
+		let live = stage(&state);
+		assert_eq!(live.viewpoints(), [(0, String::from("Front"))], "the stage runs the world");
+		assert!(live.modes().len() > 1, "no NavigationInfo: WALK, then any mode");
+		// Text alone is a model: the app's fonts draw it.
+		let wrl = "#VRML V2.0 utf8\nShape { geometry Text { string \"Hi\" } }\n";
+		let Fence::Model(state) = fence(&mut app.ui, root, 1, Format::Vrml, wrl, false) else {
+			panic!("text draws");
+		};
+		assert!(state.borrow().stats.triangles > 0);
+		// A fence still being written shows what has arrived.
+		let partial = "#VRML V2.0 utf8\nShape { geometry Box {} }\nShape { geometry Sph";
+		assert!(
+			shape(Format::Vrml, partial, Input::Partial, true).is_some_and(|s| s.world.is_some())
+		);
+	}
+
+	#[test]
+	fn a_vrml_fence_of_a_background_alone_shows() {
+		let sky = "#VRML V2.0 utf8\nBackground { skyColor 0 0 1 }\n";
+		let shown = shape(Format::Vrml, sky, Input::Complete, true).expect("a sky shows");
+		assert!(shown.built.model.is_empty());
+		assert!(shown.built.state.background.is_some());
+		let nothing = "#VRML V2.0 utf8\nWorldInfo { title \"x\" }\n";
+		assert!(shape(Format::Vrml, nothing, Input::Complete, true).is_none());
+	}
 
 	#[test]
 	fn facts_name_the_most_numerous_kind() {

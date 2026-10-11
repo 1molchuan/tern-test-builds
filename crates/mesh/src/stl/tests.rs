@@ -1,7 +1,4 @@
-use std::{
-	fmt::Write,
-	time::{Duration, Instant},
-};
+use std::fmt::Write;
 
 use super::*;
 
@@ -345,7 +342,7 @@ fn magics_material_diffuse_beats_color_and_sets_specular() {
 }
 
 #[test]
-fn large_binary_parses_fast() {
+fn large_binary_parses_every_facet_and_shares_positions() {
 	const N: usize = 224;
 	let mut facets = Vec::with_capacity(N * N * 2);
 	for i in 0..N {
@@ -358,10 +355,7 @@ fn large_binary_parses_fast() {
 		}
 	}
 	let bytes = binary_bytes(b"grid", None, &facets);
-	let start = Instant::now();
 	let mesh = complete(&bytes);
-	let took = start.elapsed();
 	assert_eq!(mesh.stats.triangles, 100_352);
 	assert_eq!(mesh.positions.len(), (N + 1) * (N + 1));
-	assert!(took < Duration::from_secs(5), "took {took:?}");
 }

@@ -1211,7 +1211,7 @@ pub fn target_of(href: &str) -> OpenTarget {
 		return OpenTarget::Url(href.to_owned());
 	}
 	let (path, line, col) = crate::file::path_link(href);
-	OpenTarget::Path { path, line, col }
+	OpenTarget::Path { path, line, col, fragment: None }
 }
 
 /// A task box asked to change: its one-byte edit.

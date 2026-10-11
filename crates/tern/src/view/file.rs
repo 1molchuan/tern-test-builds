@@ -595,6 +595,7 @@ pub fn sync(app: &mut Tern) {
 	let now = app.ui.now;
 	let Tern { ui, stage, files, session, system, .. } = app;
 	let mut placed = Vec::new();
+	let mut viewed = Vec::new();
 	let mut want_hex = Vec::new();
 	for shown in &files.blocks {
 		let Some(block) = session.pane(shown.id).and_then(Pane::file) else {
@@ -661,9 +662,20 @@ pub fn sync(app: &mut Tern) {
 		{
 			view.goto(ui, &text.borrow(), line, col);
 		}
+		if let (Some(name), Some(model)) = (&block.viewpoint, view.model_mut()) {
+			model.show_viewpoint(ui, name);
+			viewed.push(shown.id);
+		}
 	}
 	for shown in &mut files.blocks {
 		shown.placed |= placed.contains(&shown.id);
+	}
+	// Viewpoint targets went to their model views, which bind them once
+	// their scene parsed.
+	for id in viewed {
+		if let Some(block) = session.pane_mut(id).and_then(Pane::file_mut) {
+			block.viewpoint = None;
+		}
 	}
 	// Pending caret targets were applied once their text arrived.
 	for shown in files.blocks.clone() {
@@ -3358,12 +3370,12 @@ impl EditorHost for Tern {
 			id
 		};
 		match target {
-			OpenTarget::Path { path, line, col } if path.is_empty() => {
+			OpenTarget::Path { path, line, col, .. } if path.is_empty() => {
 				if let Some(line) = line {
 					goto(self, id, line.saturating_sub(1), col.unwrap_or(1).saturating_sub(1));
 				}
 			},
-			OpenTarget::Path { path, line, col } => {
+			OpenTarget::Path { path, line, col, fragment } => {
 				let Some(file) = linked_file(self, id, path) else {
 					return;
 				};
@@ -3372,7 +3384,18 @@ impl EditorHost for Tern {
 				} else {
 					Where::Replace(id)
 				};
-				open_from(self, Open { file, line: *line, col: *col, how }, plugins::Origin::Link);
+				let open = Open { file, line: *line, col: *col, how };
+				let opened = open_from(self, open, plugins::Origin::Link);
+				// A scene's viewpoint binds once its model view parsed it.
+				if let (Some(name), Some(block)) = (
+					fragment,
+					opened
+						.and_then(|b| self.session.pane_mut(b))
+						.and_then(Pane::file_mut),
+				) {
+					block.viewpoint = Some(name.clone());
+					self.render();
+				}
 			},
 			OpenTarget::Url(url) => {
 				if super::routed_link(self, id, url, mods) {

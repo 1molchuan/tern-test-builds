@@ -1,10 +1,11 @@
 //! The parsed model: shared vertex arrays, index runs per (primitive,
-//! material), materials and statistics, plus the helpers every parser shares
-//! (part merging, smooth normals) and [`Mesh::merge`] for inlined scenes.
+//! material), materials and statistics, a scene's own environment (lights,
+//! fog, background), cameras and the frames its geometry hangs from, plus
+//! the helpers every parser shares (part merging, smooth normals).
 
 use std::{ops::Range, sync::Arc};
 
-use glam::{Mat3, Mat4, Vec3};
+use glam::{Mat3, Mat4};
 use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_color::Rgba8;
 
@@ -16,58 +17,92 @@ use crate::obj;
 pub struct Mesh {
 	/// Vertex positions. OBJ corners are de-indexed per distinct (v, vt, vn,
 	/// smoothing) combination.
-	pub positions: Vec<[f32; 3]>,
+	pub positions:     Vec<[f32; 3]>,
 	/// One per vertex. Unit length, or `[0.0; 3]`: shade flat (face normal) —
 	/// OBJ faces without `vn` outside a smoothing group (`s off`/`s 0`/none) —
 	/// and for points/lines. OBJ faces without `vn` inside a smoothing group
 	/// and PLY meshes without `nx/ny/nz` get smooth area-weighted normals.
-	pub normals:   Vec<[f32; 3]>,
+	pub normals:       Vec<[f32; 3]>,
 	/// One per vertex when the file has any (PLY red/green/blue[/alpha] as
 	/// uchar or float, OBJ `v x y z r g b`); straight sRGB; vertices without
 	/// one are opaque white.
-	pub colors:    Option<Vec<Rgba8>>,
+	pub colors:        Option<Vec<Rgba8>>,
 	/// One per vertex when the file has any (OBJ `vt`, PLY s/t, u/v,
 	/// `texture_u`/`texture_v`, glTF `TEXCOORD_0`, USD `st`); origin
 	/// bottom-left (formats whose origin is top-left, like glTF, flip v).
-	pub uvs:       Option<Vec<[f32; 2]>>,
+	pub uvs:           Option<Vec<[f32; 2]>>,
 	/// A second texture coordinate set (glTF `TEXCOORD_1`, FBX and USD
 	/// second UV sets), origin bottom-left: maps with [`Map::uv_set`] 1 read
 	/// it.
-	pub uvs1:      Option<Vec<[f32; 2]>>,
+	pub uvs1:          Option<Vec<[f32; 2]>>,
 	/// One per vertex when the file has them (glTF `TANGENT`): unit xyz along
 	/// +u, w ±1 the bitangent's handedness. None: the build derives them
 	/// where a normal or bump map needs them.
-	pub tangents:  Option<Vec<[f32; 4]>>,
+	pub tangents:      Option<Vec<[f32; 4]>>,
 	/// Indices into the vertex arrays, grouped into `parts`.
-	pub indices:   Vec<u32>,
+	pub indices:       Vec<u32>,
 	/// Runs of `indices`, merged per (primitive, material) — few draw calls
 	/// even when `usemtl` alternates.
-	pub parts:     Vec<Part>,
+	pub parts:         Vec<Part>,
 	/// Materials in first-use order (`usemtl`), defined by inline `newmtl`
 	/// blocks or by [`Mesh::apply_library`].
-	pub materials: Vec<Material>,
+	pub materials:     Vec<Material>,
 	/// OBJ `mtllib` names as written (relative paths), in order,
 	/// deduplicated. A line naming several libraries is split at spaces only
 	/// when every word ends in `.mtl`; otherwise the rest of the line is one
 	/// name (names may contain spaces).
-	pub libraries: Vec<String>,
-	/// The author's camera: the first VRML `Viewpoint` (None for OBJ and
-	/// PLY); the viewer's orbit starts there.
-	pub viewpoint: Option<Viewpoint>,
+	pub libraries:     Vec<String>,
+	/// The author's camera, where the viewer's orbit starts: the VRML
+	/// `Viewpoint` bound at load (the spec's default viewpoint when the file
+	/// has none), a glTF, FBX, USD or 3DS camera; None for OBJ and PLY.
+	pub viewpoint:     Option<Viewpoint>,
+	/// Every VRML `Viewpoint` in read order, the bound one included: the
+	/// viewer lists them and binds them by index.
+	pub viewpoints:    Vec<Viewpoint>,
+	/// How the viewer moves: the VRML `NavigationInfo` bound at load (the
+	/// spec's default when the file has none); None for other formats.
+	pub navigation:    Option<Navigation>,
+	/// The VRML `WorldInfo` read first: the scene's title and notes.
+	pub info:          Option<WorldInfo>,
+	/// What a VRML scene asks for that the viewer does not do (remote urls,
+	/// scripts, movies, sounds), attached inlines' included: the viewer
+	/// says so.
+	pub unsupported:   Unsupported,
+	/// The scene's own lights, fog and background.
+	pub environment:   Environment,
+	/// The panorama faces (front, back, left, right, top, bottom) of every
+	/// VRML `Background` in the scene graph, read order, as
+	/// [`Background::faces`] gives them: the viewer loads them up front, so a
+	/// `Background` bound later shows its faces at once.
+	pub backgrounds:   Vec<[Option<Map>; 6]>,
+	/// Per vertex: the index into `rig` of the frame its position, normal
+	/// and tangent are in. None: every vertex is in node 0, the model frame.
+	pub nodes:         Option<Vec<u32>>,
+	/// The frames geometry hangs from (VRML transforms, billboards, switch
+	/// choices and LOD levels that change at runtime); node 0 is the model
+	/// frame. Empty for static meshes.
+	pub rig:           Vec<RigNode>,
+	/// Per [`Part::scope`]: the scoped lights (indices into
+	/// `environment.lighting.lights`) that light its parts. Entry 0 is `[]`
+	/// (parts no scoped light reaches); empty when nothing is scoped.
+	pub scopes:        Vec<Vec<u32>>,
+	/// A VRML `Text` drew nothing for want of a font (none given, or none
+	/// with its characters): the viewer says why the text is missing.
+	pub fonts_missing: bool,
 	/// Where model space's origin sits in the file's coordinates: positions
 	/// are relative to it, so far-off coordinates (georeferenced scans in
 	/// doubles) keep their precision as f32. Zero unless a parser rebased.
-	pub origin:    [f64; 3],
+	pub origin:        [f64; 3],
 	/// Scene files VRML `Inline` nodes pull in, for the viewer to load and
-	/// [`Mesh::merge`]; empty for OBJ and PLY.
-	pub inlines:   Vec<Inline>,
+	/// attach to the scene's `World`; empty for other formats.
+	pub inlines:       Vec<Inline>,
 	/// Files the parse needed that its [`Files`] did not answer for (glTF
 	/// buffers, USD sublayers, references and payloads), as [`resolve`]d
 	/// paths relative to the model's folder, deduplicated: the viewer fetches
 	/// them and parses again with them. What they hold is missing until then.
-	pub requires:  Vec<String>,
+	pub requires:      Vec<String>,
 	/// What was read and skipped.
-	pub stats:     Stats,
+	pub stats:         Stats,
 }
 
 /// Files a model names beside itself (glTF buffers, USD layers, a package's
@@ -76,12 +111,97 @@ pub struct Mesh {
 ///
 /// Parsers look a file up with [`Files::get`]: [`Lookup::Unknown`] lists it
 /// in [`Mesh::requires`], so the viewer fetches it and parses again.
-#[derive(Clone, Debug, Default)]
+///
+/// It also carries the host's fonts ([`Files::set_fonts`]): VRML `Text`
+/// draws glyph outlines from them, and draws nothing without them.
+#[derive(Clone, Default)]
 pub struct Files {
 	/// Files read, by path.
 	found:  FxHashMap<String, Arc<[u8]>>,
 	/// Files looked for that could not be read.
 	absent: FxHashSet<String>,
+	/// Where text glyphs come from; None: text draws nothing.
+	fonts:  Option<Arc<dyn FontSource>>,
+}
+
+impl std::fmt::Debug for Files {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Files")
+			.field("found", &self.found.keys().collect::<Vec<_>>())
+			.field("absent", &self.absent)
+			.field("fonts", &self.fonts.is_some())
+			.finish()
+	}
+}
+
+/// The host's fonts, for text in models (VRML97 `Text`, §6.47).
+///
+/// The mesh crate has no font discovery of its own: the viewer answers from
+/// its text stack, so models draw with the faces the rest of the app uses.
+pub trait FontSource: Send + Sync {
+	/// The face that draws `ch` for `query`: the first of `query.families`
+	/// that the host supports and that maps `ch`, else the host's fallback
+	/// for `ch` (any face that maps it). None when no face maps `ch`; the
+	/// character then takes no room.
+	fn face(&self, query: &FontQuery<'_>, ch: char) -> Option<Face>;
+}
+
+/// What a text node asks the [`FontSource`] for (VRML97 `FontStyle`, §6.20.2
+/// and §6.20.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FontQuery<'a> {
+	/// Families in preference order, as the file names them; ends with
+	/// [`FontFamily::Serif`] when the file names no generic family (the
+	/// spec's fallback for unmatched names).
+	pub families: &'a [FontFamily],
+	/// A bold face (`BOLD`, `BOLDITALIC`).
+	pub bold:     bool,
+	/// An italic face (`ITALIC`, `BOLDITALIC`); a face without one may be
+	/// slanted ([`Face::oblique`]).
+	pub italic:   bool,
+	/// The text's language (RFC 1766 `language[_territory]`, e.g. `zh_TW`);
+	/// empty: the host's own. Picks among faces for the same characters.
+	pub language: &'a str,
+}
+
+/// A font family a [`FontQuery`] names.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum FontFamily {
+	/// A family by name (case-sensitive, as written).
+	Named(String),
+	/// `SERIF`: a serif face such as Times Roman.
+	Serif,
+	/// `SANS`: a sans-serif face such as Helvetica.
+	Sans,
+	/// `TYPEWRITER`: a fixed-pitch face such as Courier.
+	Typewriter,
+}
+
+/// A font face a [`FontSource`] answers with: sfnt bytes (TrueType or
+/// OpenType, collections too) and how to instance them.
+#[derive(Clone)]
+pub struct Face {
+	/// The font file's bytes (shared, not copied per query).
+	pub data:       Arc<dyn AsRef<[u8]> + Send + Sync>,
+	/// The face's index inside a collection (0 for a single face).
+	pub index:      u32,
+	/// Variation axis positions in user units (tag, value), e.g. `wght`
+	/// 700 for bold from a variable face; empty: the default instance.
+	pub variations: Vec<([u8; 4], f32)>,
+	/// Slant the outlines (a synthetic italic: the family has no italic
+	/// face).
+	pub oblique:    bool,
+}
+
+impl std::fmt::Debug for Face {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Face")
+			.field("bytes", &(*self.data).as_ref().len())
+			.field("index", &self.index)
+			.field("variations", &self.variations)
+			.field("oblique", &self.oblique)
+			.finish()
+	}
 }
 
 /// What [`Files::get`] knows of a path.
@@ -121,6 +241,16 @@ impl Files {
 		} else {
 			Lookup::Unknown
 		}
+	}
+
+	/// Sets the fonts text in models draws with.
+	pub fn set_fonts(&mut self, fonts: Arc<dyn FontSource>) {
+		self.fonts = Some(fonts);
+	}
+
+	/// The fonts text in models draws with; None: text draws nothing.
+	pub fn fonts(&self) -> Option<&dyn FontSource> {
+		self.fonts.as_deref()
 	}
 
 	/// The paths read, with their bytes (USDZ packages hand their entries
@@ -190,34 +320,270 @@ pub fn resolve(dir: &str, path: &str) -> String {
 	format!("{root}{}", parts.join("/"))
 }
 
-/// A scene file a VRML `Inline` pulls in; the viewer loads it and
-/// [`Mesh::merge`]s it under `transform`.
+/// A scene file a VRML `Inline` pulls in; the viewer loads it and attaches
+/// it to the scene's `World` (`World::attach`) under the `Inline` node.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Inline {
-	/// Candidate URLs as written (relative to the file naming them), in
-	/// preference order; remote (`http:`, `https:`) ones are not listed.
+	/// Candidate URLs relative to the model's folder (rebased from the file
+	/// naming them), in preference order; remote (`http:`, `https:`) ones
+	/// are not listed.
 	pub urls:      Vec<String>,
-	/// Model-space transform of the inlined scene.
+	/// Model-space transform of the inlined scene where it first appears.
 	pub transform: Mat4,
 }
 
 /// A camera the file defines (VRML `Viewpoint`, glTF/FBX/USD/3DS cameras),
 /// in model space; the [`crate::Orbit`] home pose reproduces it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Viewpoint {
 	/// Where the eye is.
-	pub position:  [f32; 3],
+	pub position:    [f32; 3],
 	/// Unit vector the eye looks along (the orientation applied to −Z).
-	pub direction: [f32; 3],
+	pub direction:   [f32; 3],
 	/// Unit up vector (the orientation applied to +Y).
-	pub up:        [f32; 3],
+	pub up:          [f32; 3],
 	/// Field of view in radians across the viewport's smaller dimension
 	/// (perspective cameras).
-	pub fov:       f32,
+	pub fov:         f32,
 	/// An orthographic camera: half the extent of the viewport's smaller
 	/// dimension, in model units (glTF `ymag`/`xmag`, USD aperture, FBX
 	/// `OrthoZoom`); `fov` is unused then.
-	pub ortho:     Option<f32>,
+	pub ortho:       Option<f32>,
+	/// The VRML `DEF` name: `Anchor` urls (`#name`) bind it by name.
+	pub name:        Option<String>,
+	/// The VRML `description` the viewer lists it by; empty: not listed.
+	pub description: String,
+	/// Binding it moves the view there (VRML `jump`); false keeps the view
+	/// where it is.
+	pub jump:        bool,
+}
+
+impl Default for Viewpoint {
+	/// VRML97's default viewpoint (§6.53): at (0, 0, 10) looking along −Z,
+	/// +Y up, a quarter turn wide.
+	fn default() -> Self {
+		Self {
+			position:    [0.0, 0.0, 10.0],
+			direction:   [0.0, 0.0, -1.0],
+			up:          [0.0, 1.0, 0.0],
+			fov:         std::f32::consts::FRAC_PI_4,
+			ortho:       None,
+			name:        None,
+			description: String::new(),
+			jump:        true,
+		}
+	}
+}
+
+/// How a VRML scene lets the viewer move (`NavigationInfo`, §6.29); sizes
+/// are in model units (scaled by the bound viewpoint's ancestors).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Navigation {
+	/// Navigation types in preference order (`EXAMINE`, `WALK`, `FLY`,
+	/// `NONE`, `ANY` lets the user switch; others are the browser's own).
+	pub types:            Vec<String>,
+	/// Travel speed, model units per second; 0 stands still.
+	pub speed:            f32,
+	/// The avatar: collision distance, height above the terrain, highest
+	/// step it climbs.
+	pub avatar:           [f32; 3],
+	/// Geometry farther than this need not draw (the far clip); 0: no
+	/// limit.
+	pub visibility_limit: f32,
+	/// A white light at the eye shines along the view.
+	pub headlight:        bool,
+}
+
+impl Default for Navigation {
+	/// The spec's defaults: WALK (any type allowed), 1 unit per second, a
+	/// 0.25 × 1.6 × 0.75 avatar, no visibility limit, headlight on.
+	fn default() -> Self {
+		Self {
+			types:            vec!["WALK".to_owned(), "ANY".to_owned()],
+			speed:            1.0,
+			avatar:           [0.25, 1.6, 0.75],
+			visibility_limit: 0.0,
+			headlight:        true,
+		}
+	}
+}
+
+/// A VRML `WorldInfo`: what the scene calls itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorldInfo {
+	/// The scene's name (the viewer's title).
+	pub title: String,
+	/// Notes: author, copyright, anything else.
+	pub info:  Vec<String>,
+}
+
+/// What a VRML scene asks of the viewer that it does not do, for the viewer
+/// to say.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Unsupported {
+	/// Per url list with no local url (`ImageTexture` and `MovieTexture`
+	/// `url`, `Inline` `url`, a `Background` face, an `EXTERNPROTO`'s urls,
+	/// `Anchor` `url`): its first url and what named it; read order,
+	/// deduplicated.
+	pub remote:  Vec<(Resource, String)>,
+	/// `Script` nodes (never run).
+	pub scripts: usize,
+	/// `MovieTexture` nodes (not decoded).
+	pub movies:  usize,
+	/// `Sound` nodes (no audio).
+	pub sounds:  usize,
+}
+
+/// What named a remote url ([`Unsupported::remote`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Resource {
+	/// An `ImageTexture` or `MovieTexture`.
+	Texture,
+	/// An `Inline` scene.
+	Scene,
+	/// An `EXTERNPROTO` implementation.
+	Prototype,
+	/// An `Anchor` link.
+	Anchor,
+	/// A `Background` panorama face.
+	Background,
+}
+
+/// A frame geometry hangs from ([`Mesh::rig`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RigNode {
+	/// Model space ← the node's frame at load; None: hidden at load.
+	pub matrix: Option<Mat4>,
+}
+
+/// What surrounds a scene: its lights, fog and background. Every field
+/// None: the viewer's own (studio lights, no fog, its backdrop).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Environment {
+	/// The scene's own lights (VRML); None: the viewer's studio.
+	pub lighting:   Option<Lighting>,
+	/// The bound VRML `Fog`.
+	pub fog:        Option<Fog>,
+	/// The bound VRML `Background`.
+	pub background: Option<Background>,
+}
+
+/// How a scene lights itself ([`Environment::lighting`]) with VRML97's
+/// lighting model (§4.14.4): its lights replace the viewer's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lighting {
+	/// In walk order. A light that can switch on at runtime is listed while
+	/// off, with no intensity, so indices stay put.
+	pub lights:    Vec<Light>,
+	/// A white light at the eye also shines along the view (VRML
+	/// `NavigationInfo.headlight`).
+	pub headlight: bool,
+}
+
+impl Default for Lighting {
+	/// No lights, the headlight on (VRML's defaults).
+	fn default() -> Self {
+		Self { lights: Vec::new(), headlight: true }
+	}
+}
+
+/// A light a scene places (VRML `DirectionalLight`, `PointLight`,
+/// `SpotLight`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Light {
+	/// RGB 0..=1, as written.
+	pub color:     [f32; 3],
+	/// Strength of its direct light (diffuse and highlights), 0..=1.
+	pub intensity: f32,
+	/// Strength of the light it gives every surface it reaches whichever way
+	/// they face, 0..=1; each surface reflects its [`Material::ambient`]
+	/// share.
+	pub ambient:   f32,
+	/// Where it shines from, in its own frame (`frame`).
+	pub kind:      LightKind,
+	/// It lights only the parts whose [`Mesh::scopes`] entry lists it (a
+	/// VRML `DirectionalLight` lights its parent group's descendants); false
+	/// lights every part.
+	pub scoped:    bool,
+	/// Model space ← the light's own frame, where its position, direction,
+	/// reach and falloff are measured (exact under non-uniform scale);
+	/// identity for directional lights, whose direction is in model space.
+	pub frame:     Mat4,
+}
+
+/// Where a [`Light`] shines from, in its own frame ([`Light::frame`]).
+///
+/// Point and spot lights reach surfaces within `radius`; at distance d
+/// their light divides by max(a₀ + a₁·d + a₂·d², 1), `[a₀, a₁, a₂]` the
+/// `attenuation`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LightKind {
+	/// Parallel rays reaching everything.
+	Directional {
+		/// Unit vector the rays travel along.
+		direction: [f32; 3],
+	},
+	/// Rays from a point every way.
+	Point {
+		/// Where it sits.
+		position:    [f32; 3],
+		/// Farthest surface it lights.
+		radius:      f32,
+		/// Falloff with distance.
+		attenuation: [f32; 3],
+	},
+	/// Rays from a point within a cone.
+	Spot {
+		/// Where it sits.
+		position:    [f32; 3],
+		/// Farthest surface it lights.
+		radius:      f32,
+		/// Falloff with distance.
+		attenuation: [f32; 3],
+		/// Unit vector of the cone's axis, the way it shines.
+		direction:   [f32; 3],
+		/// Angle from the axis lit at full strength, radians.
+		beam:        f32,
+		/// Angle from the axis where the light fades to none, radians.
+		cutoff:      f32,
+	},
+}
+
+/// A VRML `Fog` (§6.19): what lies farther blends into its color.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fog {
+	/// The color geometry fades to, RGB 0..=1.
+	pub color:       [f32; 3],
+	/// `EXPONENTIAL` (else `LINEAR`) fading.
+	pub exponential: bool,
+	/// Distance at which everything is fog color (`visibilityRange`), in
+	/// the fog's own frame; positive.
+	pub range:       f32,
+	/// Model space ← the fog's own frame, where distance from the viewer
+	/// is measured.
+	pub frame:       Mat4,
+}
+
+/// A VRML `Background` (§6.5): sky and ground gradients and a panorama on
+/// a cube around the viewer, turned by its ancestors' rotations only.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Background {
+	/// Sky colors from the zenith down, RGB 0..=1; one more than
+	/// `sky_angles` (a single color fills the sky).
+	pub sky_colors:    Vec<[f32; 3]>,
+	/// Angles from the zenith, radians, non-decreasing up to π, where each
+	/// next sky color is reached.
+	pub sky_angles:    Vec<f32>,
+	/// Ground colors from the nadir up; none: no ground.
+	pub ground_colors: Vec<[f32; 3]>,
+	/// Angles from the nadir, radians, non-decreasing up to π/2.
+	pub ground_angles: Vec<f32>,
+	/// Panorama faces: front (−Z), back (+Z), left (−X), right (+X), top
+	/// (+Y), bottom (−Y), each from local image files; alpha shows the
+	/// gradients behind.
+	pub faces:         [Option<Map>; 6],
+	/// Model space ← the background's frame, rotation only.
+	pub rotation:      Mat3,
 }
 
 /// A run of [`Mesh::indices`] drawn with one primitive and material.
@@ -233,6 +599,8 @@ pub struct Part {
 	/// Its vertices carry texture coordinates. False (OBJ faces without
 	/// `vt`) draws the material without its map.
 	pub mapped:    bool,
+	/// Index into [`Mesh::scopes`]: which scoped lights light it (0: none).
+	pub scope:     u32,
 }
 
 /// How a [`Part`]'s indices are assembled.
@@ -265,6 +633,10 @@ pub struct Material {
 	pub specular: Option<[f32; 3]>,
 	/// `Ns`, the specular exponent.
 	pub shininess: Option<f32>,
+	/// Share of the scene's own lights' [`Light::ambient`] light it
+	/// reflects (VRML `ambientIntensity`), 0..=1; 1 for formats without
+	/// one.
+	pub ambient: f32,
 	/// `d`, or 1 − `Tr`; default 1.
 	pub opacity: f32,
 	/// Light the surface gives off (MTL `Ke`, VRML `emissiveColor`, glTF
@@ -279,6 +651,11 @@ pub struct Material {
 	/// Back faces are not drawn (VRML `solid TRUE`); false draws both sides
 	/// (OBJ, PLY).
 	pub one_sided: bool,
+	/// Its values change at runtime (a VRML `Material` or `TextureTransform`
+	/// an event reaches): never shared with a material that looks the same,
+	/// and drawn translucent from the start when its transparency can
+	/// change.
+	pub dynamic: bool,
 	/// The diffuse (base color) texture (MTL `map_Kd`, PLY `TextureFile`,
 	/// VRML `ImageTexture`/`PixelTexture`, glTF `baseColorTexture`).
 	pub diffuse_map: Option<Map>,
@@ -722,10 +1099,12 @@ impl Material {
 			diffuse: None,
 			specular: None,
 			shininess: None,
+			ambient: 1.0,
 			opacity: 1.0,
 			emissive: None,
 			unlit: false,
 			one_sided: false,
+			dynamic: false,
 			diffuse_map: None,
 			alpha_mode: AlphaMode::Auto,
 			pbr: None,
@@ -783,10 +1162,12 @@ impl Material {
 			diffuse,
 			specular,
 			shininess,
+			ambient,
 			opacity,
 			emissive,
 			unlit,
 			one_sided,
+			dynamic,
 			diffuse_map,
 			alpha_mode,
 			pbr,
@@ -820,10 +1201,12 @@ impl Material {
 			&& *diffuse == other.diffuse
 			&& *specular == other.specular
 			&& *shininess == other.shininess
+			&& *ambient == other.ambient
 			&& *opacity == other.opacity
 			&& *emissive == other.emissive
 			&& *unlit == other.unlit
 			&& *one_sided == other.one_sided
+			&& *dynamic == other.dynamic
 			&& *diffuse_map == other.diffuse_map
 			&& *alpha_mode == other.alpha_mode
 			&& *pbr == other.pbr
@@ -1011,145 +1394,6 @@ impl Mesh {
 			}
 		}
 	}
-
-	/// Appends `other` (a scene an [`Inline`] of this one pulled in) under
-	/// `transform`: positions and normals transformed (normals by the
-	/// inverse transpose, mirrored triangles rewound), indices, parts and
-	/// materials renumbered, stats summed. `base` is the folder of `other`'s
-	/// file relative to this one's (empty: the same folder); `other`'s
-	/// relative map paths, libraries and inline URLs are rebased onto it,
-	/// and its inlines' transforms composed with `transform`. This mesh's
-	/// viewpoint stays (VRML binds the world file's first `Viewpoint`).
-	pub fn merge(&mut self, other: &Self, transform: Mat4, base: &str) {
-		let first = u32::try_from(self.positions.len()).unwrap_or(u32::MAX);
-		let shift = std::array::from_fn::<f32, 3, _>(|k| (other.origin[k] - self.origin[k]) as f32);
-		self.positions.extend(other.positions.iter().map(|p| {
-			let local = Vec3::new(p[0] + shift[0], p[1] + shift[1], p[2] + shift[2]);
-			transform.transform_point3(local).to_array()
-		}));
-		let linear = Mat3::from_mat4(transform);
-		let to_world = if linear.determinant() == 0.0 {
-			Mat3::ZERO
-		} else {
-			linear.inverse().transpose()
-		};
-		self.normals.extend(
-			other
-				.normals
-				.iter()
-				.map(|&n| (to_world * Vec3::from(n)).normalize_or_zero().to_array()),
-		);
-		let (old, added) = (first as usize, other.positions.len());
-		merge_attribute(&mut self.colors, other.colors.as_deref(), old, added, Rgba8([255; 4]));
-		merge_attribute(&mut self.uvs, other.uvs.as_deref(), old, added, [0.0; 2]);
-		merge_attribute(&mut self.uvs1, other.uvs1.as_deref(), old, added, [0.0; 2]);
-		let mirrored = linear.determinant() < 0.0;
-		let tangents = other.tangents.as_ref().map(|tangents| {
-			tangents
-				.iter()
-				.map(|t| {
-					let along = (linear * Vec3::new(t[0], t[1], t[2])).normalize_or_zero();
-					let w = if mirrored { -t[3] } else { t[3] };
-					[along.x, along.y, along.z, w]
-				})
-				.collect::<Vec<_>>()
-		});
-		merge_attribute(&mut self.tangents, tangents.as_deref(), old, added, [1.0, 0.0, 0.0, 1.0]);
-		let start = u32::try_from(self.indices.len()).unwrap_or(u32::MAX);
-		for part in &other.parts {
-			let run = &other.indices[part.range.start as usize..part.range.end as usize];
-			if mirrored && part.primitive == Primitive::Triangles {
-				for tri in run.as_chunks::<3>().0 {
-					self
-						.indices
-						.extend([tri[0], tri[2], tri[1]].map(|i| first + i));
-				}
-			} else {
-				self.indices.extend(run.iter().map(|&i| first + i));
-			}
-		}
-		let materials = self.materials.len();
-		self.parts.extend(other.parts.iter().map(|part| Part {
-			range: start + part.range.start..start + part.range.end,
-			material: part.material.map(|m| materials + m),
-			..part.clone()
-		}));
-		self.materials.extend(other.materials.iter().map(|m| {
-			let mut m = m.clone();
-			for slot in Slot::ALL {
-				if let Some(Map { source: MapSource::Files(paths), .. }) = m.map_mut(slot) {
-					for path in paths {
-						*path = rebase(base, path);
-					}
-				}
-			}
-			m
-		}));
-		for path in &other.requires {
-			let path = rebase(base, path);
-			if !self.requires.contains(&path) {
-				self.requires.push(path);
-			}
-		}
-		for library in &other.libraries {
-			let library = rebase(base, library);
-			if !self.libraries.contains(&library) {
-				self.libraries.push(library);
-			}
-		}
-		self
-			.inlines
-			.extend(other.inlines.iter().map(|inline| Inline {
-				urls:      inline.urls.iter().map(|url| rebase(base, url)).collect(),
-				transform: transform * inline.transform,
-			}));
-		let (s, o) = (&mut self.stats, other.stats);
-		s.vertices += o.vertices;
-		s.faces += o.faces;
-		s.triangles += o.triangles;
-		s.lines += o.lines;
-		s.points += o.points;
-		s.skipped += o.skipped;
-	}
-}
-
-/// Appends `added` values of a per-vertex attribute after `old` vertices:
-/// `other`'s when it has them, else `fill`; materializes `ours` (with
-/// `fill`) when only `other` has the attribute.
-fn merge_attribute<T: Copy>(
-	ours: &mut Option<Vec<T>>,
-	other: Option<&[T]>,
-	old: usize,
-	added: usize,
-	fill: T,
-) {
-	match (ours.as_mut(), other) {
-		(Some(ours), Some(other)) => ours.extend_from_slice(other),
-		(Some(ours), None) => ours.resize(old + added, fill),
-		(None, Some(other)) => {
-			let mut all = vec![fill; old];
-			all.extend_from_slice(other);
-			*ours = Some(all);
-		},
-		(None, None) => {},
-	}
-}
-
-/// `path` (relative to a file in folder `base`) relative to the folder
-/// `base` is relative to; absolute paths and URLs with a scheme stay.
-fn rebase(base: &str, path: &str) -> String {
-	let base = base.trim_end_matches(['/', '\\']);
-	let bytes = path.as_bytes();
-	let absolute = bytes.first().is_some_and(|&b| b == b'/' || b == b'\\')
-		|| bytes.get(1) == Some(&b':')
-		|| path.split_once(':').is_some_and(|(scheme, _)| {
-			scheme.len() > 1 && scheme.bytes().all(|b| b.is_ascii_alphabetic())
-		});
-	if base.is_empty() || absolute {
-		path.to_owned()
-	} else {
-		format!("{base}/{path}")
-	}
 }
 
 /// Index runs collected per (primitive, material) while parsing, concatenated
@@ -1165,9 +1409,9 @@ pub struct Groups {
 	index: FxHashMap<Key, usize>,
 }
 
-/// What a [`Group`] collects: a part's primitive, material and whether its
-/// vertices carry texture coordinates.
-type Key = (Primitive, Option<usize>, bool);
+/// What a [`Group`] collects: a part's primitive, material, whether its
+/// vertices carry texture coordinates, and its light scope.
+type Key = (Primitive, Option<usize>, bool, u32);
 
 /// One (primitive, material) run being collected.
 struct Group {
@@ -1181,7 +1425,18 @@ impl Groups {
 	/// The index list for (`primitive`, `material`) with texture
 	/// coordinates, created on first use.
 	pub fn target(&mut self, primitive: Primitive, material: Option<usize>) -> &mut Vec<u32> {
-		self.group((primitive, material, true))
+		self.group((primitive, material, true, 0))
+	}
+
+	/// [`Groups::target`] for primitives lit by the scoped lights of
+	/// [`Mesh::scopes`] entry `scope` (VRML `DirectionalLight`s).
+	pub fn target_scoped(
+		&mut self,
+		primitive: Primitive,
+		material: Option<usize>,
+		scope: u32,
+	) -> &mut Vec<u32> {
+		self.group((primitive, material, true, scope))
 	}
 
 	/// [`Groups::target`] for primitives without texture coordinates (OBJ
@@ -1191,7 +1446,7 @@ impl Groups {
 		primitive: Primitive,
 		material: Option<usize>,
 	) -> &mut Vec<u32> {
-		self.group((primitive, material, false))
+		self.group((primitive, material, false, 0))
 	}
 
 	/// The index list of `key`, created on first use.
@@ -1254,8 +1509,9 @@ impl Groups {
 			.collect();
 		if groups.len() == 1 {
 			let group = groups.pop().unwrap_or_else(|| unreachable!());
-			let (primitive, material, mapped) = group.key;
-			let part = Part { primitive, range: 0..group.indices.len() as u32, material, mapped };
+			let (primitive, material, mapped, scope) = group.key;
+			let range = 0..group.indices.len() as u32;
+			let part = Part { primitive, range, material, mapped, scope };
 			return (group.indices, vec![part]);
 		}
 		let total = groups.iter().map(|g| g.indices.len()).sum();
@@ -1264,8 +1520,9 @@ impl Groups {
 		for group in groups {
 			let start = indices.len() as u32;
 			indices.extend_from_slice(&group.indices);
-			let (primitive, material, mapped) = group.key;
-			parts.push(Part { primitive, range: start..indices.len() as u32, material, mapped });
+			let (primitive, material, mapped, scope) = group.key;
+			let range = start..indices.len() as u32;
+			parts.push(Part { primitive, range, material, mapped, scope });
 		}
 		(indices, parts)
 	}
@@ -1336,6 +1593,7 @@ mod tests {
 			range:     9..11,
 			material:  Some(1),
 			mapped:    true,
+			scope:     0,
 		});
 	}
 
@@ -1354,64 +1612,6 @@ mod tests {
 		let (indices, parts) = groups.finish();
 		assert_eq!(indices, [0, 1, 2, 6, 7, 8, 3, 4, 5]);
 		assert_eq!(parts.iter().map(|p| p.mapped).collect::<Vec<_>>(), [true, false]);
-	}
-
-	#[test]
-	fn merge_transforms_renumbers_and_rebases() {
-		let mut world = Mesh {
-			positions: vec![[0.0; 3]; 3],
-			normals: vec![[0.0, 0.0, 1.0]; 3],
-			indices: vec![0, 1, 2],
-			parts: vec![Part {
-				primitive: Primitive::Triangles,
-				range:     0..3,
-				material:  Some(0),
-				mapped:    true,
-			}],
-			materials: vec![Material::named("a".into())],
-			stats: Stats { vertices: 3, triangles: 1, ..Stats::default() },
-			..Mesh::default()
-		};
-		let mut paint = Material::named("b".into());
-		paint.diffuse_map = Some(Map::file("tex/b.png".into()));
-		let inlined = Mesh {
-			positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-			normals: vec![[0.0, 0.0, 1.0]; 3],
-			uvs: Some(vec![[0.5; 2]; 3]),
-			indices: vec![0, 1, 2],
-			parts: vec![Part {
-				primitive: Primitive::Triangles,
-				range:     0..3,
-				material:  Some(0),
-				mapped:    true,
-			}],
-			materials: vec![paint],
-			inlines: vec![Inline {
-				urls:      vec!["deeper.wrl".into(), "/abs.wrl".into()],
-				transform: Mat4::IDENTITY,
-			}],
-			stats: Stats { vertices: 3, triangles: 1, ..Stats::default() },
-			..Mesh::default()
-		};
-		// Mirrored in x and moved up by 10.
-		let m = Mat4::from_translation(Vec3::new(0.0, 10.0, 0.0))
-			* Mat4::from_scale(Vec3::new(-2.0, 1.0, 1.0));
-		world.merge(&inlined, m, "parts/");
-		assert_eq!(world.positions[3..], [[0.0, 10.0, 0.0], [-2.0, 10.0, 0.0], [0.0, 11.0, 0.0]]);
-		assert_eq!(world.indices, [0, 1, 2, 3, 5, 4], "mirrored triangles rewind");
-		assert_eq!(world.normals[3], [0.0, 0.0, 1.0]);
-		assert_eq!(world.uvs.as_ref().map(Vec::len), Some(6), "uvs fill in for the world");
-		assert_eq!(world.parts[1].range, 3..6);
-		assert_eq!(world.parts[1].material, Some(1));
-		let Some(Map { source: MapSource::Files(paths), .. }) = &world.materials[1].diffuse_map
-		else {
-			panic!("the inlined map stays");
-		};
-		assert_eq!(paths, &["parts/tex/b.png"]);
-		assert_eq!(world.inlines[0].urls, ["parts/deeper.wrl", "/abs.wrl"]);
-		assert_eq!(world.inlines[0].transform, m);
-		assert_eq!(world.stats.triangles, 2);
-		assert_eq!(world.stats.vertices, 6);
 	}
 
 	#[test]

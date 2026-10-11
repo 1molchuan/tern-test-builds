@@ -320,11 +320,14 @@ pub enum OpenTarget {
 	/// at a 1-based line and column.
 	Path {
 		/// The path as written.
-		path: String,
+		path:     String,
 		/// 1-based line.
-		line: Option<u32>,
+		line:     Option<u32>,
 		/// 1-based column.
-		col:  Option<u32>,
+		col:      Option<u32>,
+		/// A named place to show it at: the viewpoint of a 3D scene (a VRML
+		/// `Anchor` to `world.wrl#Entry`).
+		fragment: Option<String>,
 	},
 	/// A URL (`https:`, `mailto:`, …).
 	Url(String),

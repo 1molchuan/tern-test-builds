@@ -1,30 +1,83 @@
 // 3D models (`Scene::model`): depth-tested triangles lit in eye space (two-
 // sided unless the material is one-sided, whose back faces the pipeline
-// culls), unlit 1 px lines and camera-facing square point splats. Inputs are
-// straight sRGB; lighting runs in linear light; the output is sRGB-encoded
-// and premultiplied, like everything else the renderer blends.
+// culls, or this shader when a node frame mirrors), unlit 1 px lines and
+// camera-facing square point splats. The output is premultiplied, like
+// everything else the renderer blends.
 //
-// Materials shade Blinn-Phong, or metallic-roughness (Cook-Torrance GGX,
-// Smith height-correlated visibility, Schlick Fresnel, a clear coat lobe and
-// Charlie sheen) when `pbr_color.w` is set, under a fixed rig: key and fill
-// lights, a sky/ground hemisphere for ambient light and a procedural studio
-// environment for reflections. Nine maps (`maps`, by slot) each have their
-// own texture coordinates (either vertex set through a 2×3 transform),
-// sampler (wrap), channel and mip chain.
+// Every vertex hangs from a node (`nodes`: four RGBA32F texels per node,
+// the columns of its frame → model space, the last texel's w 0 when the
+// node is hidden); hidden nodes' primitives land outside the clip volume.
+// Normals take the frame's cofactor matrix times its determinant's sign.
+//
+// Under the studio (`lighting.y` 0) colors are straight sRGB, lighting runs
+// in linear light and the output is sRGB-encoded. Materials shade
+// Blinn-Phong, or metallic-roughness (Cook-Torrance GGX, Smith
+// height-correlated visibility, Schlick Fresnel, a clear coat lobe and
+// Charlie sheen) when `pbr_color.w` is set, under key and fill lights, a
+// sky/ground hemisphere for ambient light and a procedural studio
+// environment for reflections.
+//
+// Under VRML (`lighting.y` 1) every lit material follows the VRML97
+// lighting equation (ISO/IEC 14772-1 4.14.4) on colors as written: no sRGB
+// decode or encode, the result clamped. `lights` (a storage buffer, the
+// headlight first when `lighting.z` is 1) are directional, point and spot
+// lights whose radius, attenuation and cone are measured in their own
+// frames; each material's `lights` mask picks which reach it. Specular
+// light has no N·L gate and exponent 0 is allowed. Lines and points ignore
+// the material's opacity (Table 4.5).
+//
+// Fog (`fog_color.w` > 0, Table 4.8) mixes every fragment toward its color
+// by the distance to the eye in the fog's frame. Nine maps (`maps`, by slot)
+// each have their own texture coordinates (either vertex set through a 2×3
+// transform), sampler (wrap), channel and mip chain.
+
+// A light of the state's, in eye space and its own frame.
+struct Light {
+	// Rows of eye space -> the light's frame (affine).
+	frame_x: vec4<f32>,
+	frame_y: vec4<f32>,
+	frame_z: vec4<f32>,
+	// xyz: eye-space unit direction toward a directional light, else its
+	// eye-space position; w: kind (0 directional, 1 point, 2 spot).
+	place:   vec4<f32>,
+	// xyz: position in its frame; w: radius.
+	local:   vec4<f32>,
+	// xyz: a spot's unit axis in its frame, the way it shines; w: its beam
+	// angle.
+	axis:    vec4<f32>,
+	// rgb: color × intensity; w: a spot's cutoff angle.
+	direct:  vec4<f32>,
+	// rgb: color × ambient intensity.
+	ambient: vec4<f32>,
+	// xyz: constant, linear and quadratic attenuation in its frame's units.
+	falloff: vec4<f32>,
+}
 
 struct View {
-	// Object -> clip space.
-	clip:   mat4x4<f32>,
-	// Object -> eye space (rigid, uniform scale).
-	view:   mat4x4<f32>,
+	// Model -> clip space.
+	clip:      mat4x4<f32>,
+	// Model -> eye space (rigid, uniform scale).
+	view:      mat4x4<f32>,
 	// Diffuse of materials without one, straight sRGB.
-	base:   vec4<f32>,
+	base:      vec4<f32>,
 	// Render target size, device px.
-	size:   vec2<f32>,
+	size:      vec2<f32>,
 	// Point splat width, device px.
-	point:  f32,
+	point:     f32,
 	// -1 when `view` mirrors (bitangents flip in eye space), else 1.
-	mirror: f32,
+	mirror:    f32,
+	// x: `lights` in use; y: 1 under VRML, 0 under the studio; z: 1 when
+	// the first light is the headlight; w: nodes in `nodes` (0: every node
+	// is the model frame).
+	lighting:  vec4<f32>,
+	// Rows of eye space -> the fog's frame (linear part).
+	fog_x:     vec4<f32>,
+	fog_y:     vec4<f32>,
+	fog_z:     vec4<f32>,
+	// rgb: the fog's color; w: its range (0: no fog).
+	fog_color: vec4<f32>,
+	// x: exponential fog; y: one-sided triangles cull here, per vertex.
+	flags:     vec4<f32>,
 }
 
 struct MapInfo {
@@ -61,9 +114,11 @@ struct Material {
 	sheen:     vec4<f32>,
 	// x: bump height of the map's full range in units of the vertex
 	// coordinates it reads, y: occlusion strength, z: normal map scale
-	// along y.
+	// along y, w: share of the VRML lights' ambient light reflected.
 	scales:    vec4<f32>,
 	maps:      array<MapInfo, 9>,
+	// Bit i % 32 of word i / 32: light i (after the headlight) reaches it.
+	lights:    vec4<u32>,
 }
 
 // Map slots, in `Material.maps` order.
@@ -83,6 +138,8 @@ const PI: f32 = 3.14159265;
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 
 @group(0) @binding(0) var<uniform> u: View;
+@group(0) @binding(1) var<storage, read> lights: array<Light>;
+@group(0) @binding(2) var nodes: texture_2d<f32>;
 @group(1) @binding(0) var<uniform> mat: Material;
 @group(1) @binding(1) var diffuse_map: texture_2d<f32>;
 @group(1) @binding(2) var normal_map: texture_2d<f32>;
@@ -110,6 +167,7 @@ struct VertexIn {
 	@location(3) uv1:      vec2<f32>,
 	@location(4) tangent:  vec4<f32>,
 	@location(5) color:    vec4<f32>,
+	@location(6) node:     u32,
 }
 
 struct VertexOut {
@@ -121,18 +179,55 @@ struct VertexOut {
 	// xyz eye space; w the bitangent sign (0: no tangent).
 	@location(4) tangent: vec4<f32>,
 	@location(5) color:   vec4<f32>,
+	// -1 when the view or the node frame (not both) mirrors, else 1: which
+	// screen winding is the front.
+	@location(6) @interpolate(flat) facing: f32,
 }
+
+// A vertex in model space through its node's frame.
+struct Placed {
+	position: vec3<f32>,
+	normal:   vec3<f32>,
+	tangent:  vec4<f32>,
+	// 1, or -1 when the frame mirrors.
+	flip:     f32,
+	shown:    bool,
+}
+
+fn place(v: VertexIn) -> Placed {
+	if v.node >= u32(u.lighting.w) {
+		return Placed(v.position, v.normal, v.tangent, 1.0, true);
+	}
+	let at = vec2<i32>(i32((v.node % 256u) * 4u), i32(v.node / 256u));
+	let c0 = textureLoad(nodes, at, 0);
+	let c1 = textureLoad(nodes, at + vec2<i32>(1, 0), 0);
+	let c2 = textureLoad(nodes, at + vec2<i32>(2, 0), 0);
+	let c3 = textureLoad(nodes, at + vec2<i32>(3, 0), 0);
+	let m = mat3x3<f32>(c0.xyz, c1.xyz, c2.xyz);
+	// Cofactors: the inverse transpose times the determinant.
+	let cofactor = mat3x3<f32>(cross(c1.xyz, c2.xyz), cross(c2.xyz, c0.xyz), cross(c0.xyz, c1.xyz));
+	let flip = select(1.0, -1.0, dot(c0.xyz, cross(c1.xyz, c2.xyz)) < 0.0);
+	let n = cofactor * v.normal * flip;
+	let normal = select(vec3<f32>(0.0), normalize(n), dot(n, n) > 1e-30);
+	let tangent = vec4<f32>(m * v.tangent.xyz, v.tangent.w * flip);
+	return Placed(m * v.position + c3.xyz, normal, tangent, flip, c3.w > 0.5);
+}
+
+// Where hidden nodes' vertices go: beyond the far plane, clipped.
+const HIDDEN: vec4<f32> = vec4<f32>(0.0, 0.0, 2.0, 1.0);
 
 @vertex
 fn vs_mesh(v: VertexIn) -> VertexOut {
+	let p = place(v);
 	var out: VertexOut;
-	out.position = u.clip * vec4<f32>(v.position, 1.0);
-	out.eye = (u.view * vec4<f32>(v.position, 1.0)).xyz;
-	out.normal = (u.view * vec4<f32>(v.normal, 0.0)).xyz;
+	out.position = select(HIDDEN, u.clip * vec4<f32>(p.position, 1.0), p.shown);
+	out.eye = (u.view * vec4<f32>(p.position, 1.0)).xyz;
+	out.normal = (u.view * vec4<f32>(p.normal, 0.0)).xyz;
 	out.uv = v.uv;
 	out.uv1 = v.uv1;
-	out.tangent = vec4<f32>((u.view * vec4<f32>(v.tangent.xyz, 0.0)).xyz, v.tangent.w);
+	out.tangent = vec4<f32>((u.view * vec4<f32>(p.tangent.xyz, 0.0)).xyz, p.tangent.w);
 	out.color = v.color;
+	out.facing = u.mirror * p.flip;
 	return out;
 }
 
@@ -140,16 +235,19 @@ fn vs_mesh(v: VertexIn) -> VertexOut {
 // around the projected center.
 @vertex
 fn vs_point(v: VertexIn, @builtin(vertex_index) corner: u32) -> VertexOut {
+	let p = place(v);
 	let c = vec2<f32>(f32(corner & 1u), f32(corner >> 1u)) * 2.0 - 1.0;
-	let center = u.clip * vec4<f32>(v.position, 1.0);
+	let center = u.clip * vec4<f32>(p.position, 1.0);
 	var out: VertexOut;
-	out.position = center + vec4<f32>(c * u.point / max(u.size, vec2<f32>(1.0)) * center.w, 0.0, 0.0);
-	out.eye = (u.view * vec4<f32>(v.position, 1.0)).xyz;
+	let splat = center + vec4<f32>(c * u.point / max(u.size, vec2<f32>(1.0)) * center.w, 0.0, 0.0);
+	out.position = select(HIDDEN, splat, p.shown);
+	out.eye = (u.view * vec4<f32>(p.position, 1.0)).xyz;
 	out.normal = vec3<f32>(0.0);
 	out.uv = v.uv;
 	out.uv1 = v.uv1;
 	out.tangent = vec4<f32>(0.0);
 	out.color = v.color;
+	out.facing = u.mirror * p.flip;
 	return out;
 }
 
@@ -244,15 +342,56 @@ fn to_srgb(c: vec3<f32>) -> vec3<f32> {
 	return select(1.055 * pow(l, vec3<f32>(1.0 / 2.4)) - 0.055, l * 12.92, l <= vec3<f32>(0.0031308));
 }
 
-// Linear albedo and alpha: diffuse (or base) x vertex color (white when the
-// material ignores them) x straight texel (opaque white without a map) x
-// opacity.
-fn albedo(texel: vec4<f32>, vertex: vec4<f32>) -> vec4<f32> {
+fn vrml() -> bool {
+	return u.lighting.y > 0.5;
+}
+
+// A color as lighting reads it: linear light under the studio, as written
+// under VRML.
+fn decode(c: vec3<f32>) -> vec3<f32> {
+	if vrml() {
+		return c;
+	}
+	return to_linear(c);
+}
+
+// Lit light as the target stores it: sRGB-encoded under the studio, the
+// clamped value under VRML.
+fn encode(c: vec3<f32>) -> vec3<f32> {
+	if vrml() {
+		return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+	}
+	return to_srgb(c);
+}
+
+// Albedo (decoded) and alpha: diffuse (or base) x vertex color (white when
+// the material ignores them) x straight texel (opaque white without a map)
+// x `opacity`.
+fn albedo(texel: vec4<f32>, vertex: vec4<f32>, opacity: f32) -> vec4<f32> {
 	let d = select(u.base, mat.diffuse, mat.params.w > 0.5);
 	let color = select(vec4<f32>(1.0), vertex, mat.options.x > 0.5);
-	let rgb = to_linear(d.rgb) * to_linear(color.rgb) * to_linear(texel.rgb);
-	let a = clamp(d.a * color.a * texel.a * mat.params.y, 0.0, 1.0);
+	let rgb = decode(d.rgb) * decode(color.rgb) * decode(texel.rgb);
+	let a = clamp(d.a * color.a * texel.a * opacity, 0.0, 1.0);
 	return vec4<f32>(rgb, a);
+}
+
+// `c` (decoded) mixed toward the fog by eye-space point `eye`'s distance
+// from the eye in the fog's frame (ISO/IEC 14772-1 Table 4.8).
+fn fogged(c: vec3<f32>, eye: vec3<f32>) -> vec3<f32> {
+	let range = u.fog_color.w;
+	if range <= 0.0 {
+		return c;
+	}
+	let d = length(vec3<f32>(dot(u.fog_x.xyz, eye), dot(u.fog_y.xyz, eye), dot(u.fog_z.xyz, eye)));
+	var f = 0.0;
+	if d < range {
+		if u.flags.x > 0.5 {
+			f = exp(-d / (range - d));
+		} else {
+			f = (range - d) / range;
+		}
+	}
+	return mix(decode(u.fog_color.rgb), c, f);
 }
 
 // The alpha a fragment of alpha `a` (screen-space change `width`) shows
@@ -284,8 +423,10 @@ fn resolve_alpha(a: f32, width: f32, coverage: bool) -> f32 {
 	return a;
 }
 
-fn premultiplied(linear: vec3<f32>, a: f32) -> vec4<f32> {
-	return vec4<f32>(to_srgb(linear) * a, a);
+// Decoded light `c` at eye-space point `eye`, fogged, encoded and
+// premultiplied by `a`.
+fn finish(c: vec3<f32>, a: f32, eye: vec3<f32>) -> vec4<f32> {
+	return vec4<f32>(encode(fogged(c, eye)) * a, a);
 }
 
 // Key light (upper left, in front), dimmer fill (lower right), toward the
@@ -307,6 +448,63 @@ const BEHIND: f32 = 0.8;
 // Ambient light reaching a surface facing `n`.
 fn hemisphere(n: vec3<f32>) -> f32 {
 	return mix(GROUND, SKY, n.y * 0.5 + 0.5);
+}
+
+// Light arriving at a point.
+struct Incoming {
+	// Unit direction toward the light.
+	l:       vec3<f32>,
+	// Direct light arriving.
+	direct:  vec3<f32>,
+	// Ambient light it adds.
+	ambient: vec3<f32>,
+}
+
+// The studio's key (`i` 0) or fill light.
+fn studio_light(i: u32) -> Incoming {
+	let key = i == 0u;
+	return Incoming(select(FILL, KEY, key), vec3<f32>(select(FILL_LIGHT, KEY_LIGHT, key)), vec3<f32>(0.0));
+}
+
+// Whether VRML light `i` (of `lights`) reaches the material: the headlight
+// always does, the rest per its mask.
+fn reaches(i: u32) -> bool {
+	let head = u32(u.lighting.z > 0.5);
+	if i < head {
+		return true;
+	}
+	let j = i - head;
+	return ((mat.lights[j / 32u] >> (j % 32u)) & 1u) != 0u;
+}
+
+// VRML light `i` reaching eye-space point `p`: attenuation, radius and
+// cone measured in the light's frame (ISO/IEC 14772-1 4.14.4, Table 4.7).
+fn vrml_light(i: u32, p: vec3<f32>) -> Incoming {
+	let light = lights[i];
+	if light.place.w < 0.5 {
+		return Incoming(light.place.xyz, light.direct.rgb, light.ambient.rgb);
+	}
+	let to = light.place.xyz - p;
+	let l = select(vec3<f32>(0.0, 0.0, 1.0), normalize(to), dot(to, to) > 1e-12);
+	let q = vec4<f32>(p, 1.0);
+	let at = vec3<f32>(dot(light.frame_x, q), dot(light.frame_y, q), dot(light.frame_z, q));
+	let rel = light.local.xyz - at;
+	let d = length(rel);
+	let c = light.falloff.xyz;
+	var k = select(0.0, 1.0 / max(c.x + c.y * d + c.z * d * d, 1.0), d <= light.local.w);
+	if light.place.w > 1.5 {
+		// Full within the beam, fading linearly in angle to none at the cutoff.
+		let toward = select(vec3<f32>(0.0, 0.0, 1.0), rel / d, d > 1e-6);
+		let angle = acos(clamp(dot(-toward, light.axis.xyz), -1.0, 1.0));
+		let beam = light.axis.w;
+		let cutoff = light.direct.w;
+		if angle >= cutoff {
+			k = 0.0;
+		} else if angle > beam {
+			k *= (angle - cutoff) / (beam - cutoff);
+		}
+	}
+	return Incoming(l, light.direct.rgb * k, light.ambient.rgb * k);
 }
 
 // The studio's light from direction `d`, blurred by `roughness` toward the
@@ -365,9 +563,9 @@ struct Taps {
 	specular:  vec4<f32>,
 }
 
-// Metallic-roughness light leaving the surface toward `v` (rgb, linear)
-// and the fraction of what is behind showing through (a). `n` the shaded
-// normal, `ng` the surface's own (the clear coat's).
+// Metallic-roughness light leaving a point toward `v` under the studio (rgb,
+// linear) and the fraction of what is behind showing through (a). `n` the
+// shaded normal, `ng` the surface's own (the clear coat's).
 fn shade_pbr(n: vec3<f32>, ng: vec3<f32>, v: vec3<f32>, base: vec3<f32>, t: Taps) -> vec4<f32> {
 	let metallic = clamp(mat.pbr.x * t.metallic, 0.0, 1.0);
 	let roughness = clamp(mat.pbr.y * t.roughness, 0.03, 1.0);
@@ -393,9 +591,10 @@ fn shade_pbr(n: vec3<f32>, ng: vec3<f32>, v: vec3<f32>, base: vec3<f32>, t: Taps
 	let gv = max(dot(ng, v), 1e-4);
 	let below = 1.0 - coat * schlick(vec3<f32>(0.04), vec3<f32>(1.0), gv).x;
 	var light = vec3<f32>(0.0);
-	for (var i = 0; i < 2; i++) {
-		let l = select(FILL, KEY, i == 0);
-		let intensity = select(FILL_LIGHT, KEY_LIGHT, i == 0);
+	for (var i = 0u; i < 2u; i++) {
+		let arrival = studio_light(i);
+		let l = arrival.l;
+		let direct = arrival.direct;
 		let h = normalize(l + v);
 		let vh = max(dot(v, h), 0.0);
 		let nl = dot(n, l);
@@ -405,18 +604,18 @@ fn shade_pbr(n: vec3<f32>, ng: vec3<f32>, v: vec3<f32>, base: vec3<f32>, t: Taps
 			let spec = f * (ggx(nh, a2) * smith(nl, nv, a2) * PI);
 			let diffuse = c_diff * (vec3<f32>(1.0) - schlick(f0_d, f90_d, vh));
 			let sheen_l = sheen * (charlie(nh, sheen_rough) * neubelt(nl, nv) * PI);
-			light += intensity * nl * ((diffuse + spec) * sheen_scale + sheen_l) * below;
+			light += direct * nl * ((diffuse + spec) * sheen_scale + sheen_l) * below;
 		}
 		let gl = dot(ng, l);
 		if coat > 0.0 && gl > 0.0 {
 			let gh = max(dot(ng, h), 0.0);
 			let fc = schlick(vec3<f32>(0.04), vec3<f32>(1.0), vh).x;
 			let coat_spec = fc * ggx(gh, coat_a2) * smith(gl, gv, coat_a2) * PI;
-			light += vec3<f32>(intensity * gl * coat * coat_spec);
+			light += direct * (gl * coat * coat_spec);
 		}
 	}
 	let ab = env_brdf(nv, roughness);
-	let hemi = hemisphere(n);
+	let hemi = vec3<f32>(hemisphere(n));
 	let spec_amb = environment(reflect(-v, n), roughness) * (f0 * ab.x + f90 * ab.y);
 	let diff_amb = c_diff * hemi * (vec3<f32>(1.0) - (f0_d * ab.x + f90_d * ab.y));
 	let sheen_amb = sheen * hemi * (1.0 - 0.5 * sheen_rough) * 0.25;
@@ -449,13 +648,18 @@ fn shade(in: VertexOut, front: bool, coverage: bool) -> vec4<f32> {
 		channel(OPACITY, tap(opacity_map, opacity_sampler, opacity_c)),
 		shows(OPACITY, opacity_c.uv),
 	);
-	let base = albedo(diffuse_t, in.color);
+	let base = albedo(diffuse_t, in.color, mat.params.y);
 	let alpha_in = base.a * opacity_t;
 	let alpha_width = fwidth(alpha_in);
 
+	// The fronts of this triangle's node wind as `facing` says.
+	let fronted = front == (in.facing > 0.0);
+	if u.flags.y > 0.5 && mat.options.y > 0.5 && !fronted {
+		discard;
+	}
 	let alpha = resolve_alpha(alpha_in, alpha_width, coverage);
 	if mat.params.z > 0.5 {
-		return premultiplied(base.rgb, alpha);
+		return finish(base.rgb, alpha, in.eye);
 	}
 	// Unlit materials and discarded fragments need no lighting maps.
 	let normal_c = coords(NORMAL, in, d);
@@ -508,8 +712,9 @@ fn shade(in: VertexOut, front: bool, coverage: bool) -> vec4<f32> {
 	// A normal the vertices carry has a side; the face's has its winding's.
 	var authored = true;
 	if dot(n0, n0) < 1e-12 {
-		// A mirroring view's fronts wind clockwise on screen.
-		n0 = select(-toward, toward, front == (u.mirror > 0.0));
+		// A mirroring view's (or node frame's) fronts wind clockwise on
+		// screen.
+		n0 = select(-toward, toward, fronted);
 		authored = false;
 	}
 	if dot(n0, n0) < 1e-24 {
@@ -587,32 +792,56 @@ fn shade(in: VertexOut, front: bool, coverage: bool) -> vec4<f32> {
 		}
 	}
 	let occlusion = 1.0 + mat.scales.y * (occlusion_t - 1.0);
-	let glow = to_linear_hdr(mat.emissive.rgb) * clamp(mat.emissive.a, 0.0, 1.0);
-	let emissive = glow * to_linear(emissive_t.rgb);
+	let emission = select(to_linear_hdr(mat.emissive.rgb), mat.emissive.rgb, vrml());
+	let emissive = emission * clamp(mat.emissive.a, 0.0, 1.0) * decode(emissive_t.rgb);
+	let spec_map = decode(specular_t.rgb) * specular_t.a;
+	let spec_color = decode(mat.specular.rgb) * clamp(mat.specular.a, 0.0, 1.0) * spec_map;
+	if vrml() {
+		// ISO/IEC 14772-1 4.14.4: per light, ambient Iia·OD·Oa, diffuse
+		// Ii·OD·(N·L) and specular Ii·OS·(N·H)^exponent (no N·L gate,
+		// exponent 0 allowed), times its color, attenuation and spot factor.
+		let exponent = max(mat.params.x, 0.0);
+		var light = emissive;
+		for (var i = 0u; i < u32(u.lighting.x); i++) {
+			if !reaches(i) {
+				continue;
+			}
+			let arrival = vrml_light(i, in.eye);
+			let nl = max(dot(n, arrival.l), 0.0);
+			let h = arrival.l + to_eye;
+			let nh = select(0.0, max(dot(n, normalize(h)), 0.0), dot(h, h) > 1e-12);
+			let highlight = select(pow(nh, exponent), 1.0, exponent <= 0.0);
+			let ambient = arrival.ambient * base.rgb * mat.scales.w * occlusion;
+			light += ambient + arrival.direct * (base.rgb * nl + spec_color * highlight);
+		}
+		return finish(light, alpha, in.eye);
+	}
 	if mat.pbr_color.w > 0.5 {
 		let taps = Taps(occlusion, metallic_t, roughness_t, specular_t);
 		let lit = shade_pbr(n, ng, to_eye, base.rgb, taps);
-		let light = lit.rgb + emissive;
+		let light = fogged(lit.rgb + emissive, in.eye);
 		if lit.a > 0.0 {
 			// Light added over what shows through, which dims by the
 			// transmitted share of the coverage.
 			return vec4<f32>(to_srgb(light * alpha), alpha * (1.0 - lit.a));
 		}
-		return premultiplied(light, alpha);
+		return vec4<f32>(to_srgb(light) * alpha, alpha);
 	}
-	let ambient = hemisphere(n) * occlusion;
-	let key = max(dot(n, KEY), 0.0);
-	let fill = max(dot(n, FILL), 0.0);
-	var light = base.rgb * (ambient + KEY_LIGHT * key + FILL_LIGHT * fill);
 	let shininess = max(mat.params.x, 1.0);
-	let spec_map = to_linear(specular_t.rgb) * specular_t.a;
-	let spec_color = to_linear(mat.specular.rgb) * clamp(mat.specular.a, 0.0, 1.0) * spec_map;
-	let key_spec = select(0.0, pow(max(dot(n, normalize(KEY + to_eye)), 0.0), shininess), key > 0.0);
-	let fill_spec =
-		select(0.0, pow(max(dot(n, normalize(FILL + to_eye)), 0.0), shininess), fill > 0.0);
-	light += spec_color * (KEY_LIGHT * key_spec + FILL_LIGHT * fill_spec);
-	light += emissive;
-	return premultiplied(light, alpha);
+	var diffuse = vec3<f32>(0.0);
+	var highlight = vec3<f32>(0.0);
+	for (var i = 0u; i < 2u; i++) {
+		let arrival = studio_light(i);
+		let nl = dot(n, arrival.l);
+		if nl > 0.0 {
+			diffuse += arrival.direct * nl;
+			let nh = max(dot(n, normalize(arrival.l + to_eye)), 0.0);
+			highlight += arrival.direct * pow(nh, shininess);
+		}
+	}
+	let ambient = vec3<f32>(hemisphere(n)) * occlusion;
+	let light = base.rgb * (ambient + diffuse) + spec_color * highlight + emissive;
+	return finish(light, alpha, in.eye);
 }
 
 @fragment
@@ -642,7 +871,8 @@ fn fs_unlit(in: VertexOut) -> @location(0) vec4<f32> {
 		channel(OPACITY, tap(opacity_map, opacity_sampler, opacity_c)),
 		shows(OPACITY, opacity_c.uv),
 	);
-	let base = albedo(diffuse_t, in.color);
+	// VRML lines and points take no transparency (Table 4.5).
+	let base = albedo(diffuse_t, in.color, select(mat.params.y, 1.0, vrml()));
 	let alpha = resolve_alpha(base.a * opacity_t, 0.0, false);
-	return premultiplied(base.rgb, alpha);
+	return finish(base.rgb, alpha, in.eye);
 }

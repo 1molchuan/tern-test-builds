@@ -648,11 +648,12 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f
 			opacity.feed(&mut h);
 			h.write_u8(*sampling as u8);
 		},
-		Cmd::Model { rect, radii, model, view } => {
+		Cmd::Model { rect, radii, model, view, state } => {
 			h.write_u8(17);
 			rel(rect, o).feed(&mut h);
 			radii.feed(&mut h);
 			h.write_u64(model.id());
+			h.write_u64(state.version);
 			view.clip.to_cols_array().feed(&mut h);
 			view.view.to_cols_array().feed(&mut h);
 			view.base.feed(&mut h);

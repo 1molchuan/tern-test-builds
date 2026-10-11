@@ -533,6 +533,7 @@ impl Scene<'_, '_, '_> {
 				up: up.as_vec3().to_array(),
 				fov,
 				ortho: None,
+				..Viewpoint::default()
 			}
 		});
 		let (indices, parts) = geo.groups.finish();

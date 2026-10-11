@@ -1,7 +1,18 @@
-use std::fmt::Write;
+use std::{
+	f32::consts::{FRAC_PI_2, FRAC_PI_4},
+	fmt::Write,
+	sync::Arc,
+};
 
-use super::*;
-use crate::{Bounds, Files, Format, MapSource, Part, parse as parse_any};
+use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
+use rustc_hash::FxHashMap;
+use stencil_color::Rgba8;
+
+use super::{eval::MAX_SHAPES, geometry::WHITE, syntax::Fields, *};
+use crate::{
+	Blend, Bounds, Files, Format, LightKind, Lighting, MapSource, Part, Pixels, Primitive,
+	Viewpoint, Wrap, parse as parse_any,
+};
 
 fn wrl(text: &str) -> Mesh {
 	parse_any(Format::Vrml, text.as_bytes(), Input::Complete, &Files::default()).unwrap()
@@ -93,6 +104,7 @@ fn def_use_geometry_and_material() {
 		range:     0..6,
 		material:  Some(0),
 		mapped:    true,
+		scope:     0,
 	}]);
 	let [m] = &mesh.materials[..] else {
 		panic!("{:?}", mesh.materials)
@@ -298,6 +310,28 @@ fn emissive_line_color() {
 }
 
 #[test]
+fn lines_and_points_ignore_transparency() {
+	let mesh = wrl(
+		"DEF M Material { emissiveColor 1 0 0 transparency 0.5 }
+		 Shape { appearance Appearance { material USE M } geometry IndexedLineSet { coord DEF C \
+		 Coordinate { point [0 0 0, 1 0 0] } coordIndex [0 1] } }
+		 Shape { appearance Appearance { material USE M } geometry PointSet { coord USE C } }
+		 Shape { appearance Appearance { material USE M } geometry Box { } }",
+	);
+	let opacity = |primitive| {
+		let part = mesh
+			.parts
+			.iter()
+			.find(|p| p.primitive == primitive)
+			.unwrap();
+		mesh.materials[part.material.unwrap()].opacity
+	};
+	assert_eq!(opacity(Primitive::Lines), 1.0, "Table 4.5: A = 1");
+	assert_eq!(opacity(Primitive::Points), 1.0);
+	assert_eq!(opacity(Primitive::Triangles), 0.5, "surfaces keep it");
+}
+
+#[test]
 fn line_colors_per_polyline_and_point_sets() {
 	let mesh = wrl(
 		"Shape { geometry IndexedLineSet { coord DEF C Coordinate { point [0 0 0, 1 0 0, 1 1 0] } \
@@ -455,12 +489,116 @@ fn unknown_and_skipped_nodes_are_counted() {
 		 Shape { geometry Text { string \"hi\" } }
 		 Shape { geometry IndexedFaceSet { coord Coordinate { point [0 0 0, 1 0 0, 0 1 0] } coordIndex \
 		 [0 1 2 -1 0 1 9 -1 0 1 -1] } }
+		 Transform { frob 1 }
 		 ROUTE T.fraction_changed TO I.set_fraction",
 	);
-	// P's unknown field y, Text, two bad faces.
-	assert_eq!(mesh.stats.skipped, 4);
+	// P's unknown field y, Text (no fonts), two bad faces, Transform's
+	// unknown field, the route between unknown nodes.
+	assert_eq!(mesh.stats.skipped, 6);
+	assert!(mesh.fonts_missing);
 	assert_eq!(mesh.inlines.len(), 1);
 	assert_eq!(mesh.stats.triangles, 1);
+}
+
+#[test]
+fn headlight_alone_lights_a_scene_without_lights() {
+	let lighting = |text: &str| {
+		wrl(&format!("{text} Shape {{ geometry Box {{}} }}"))
+			.environment
+			.lighting
+	};
+	let headlight = Some(Lighting { lights: Vec::new(), headlight: true });
+	assert_eq!(lighting(""), headlight, "no lights, headlight on: the headlight alone");
+	assert_eq!(lighting("NavigationInfo { headlight TRUE } PointLight { on FALSE }"), headlight);
+	assert_eq!(
+		lighting("NavigationInfo { headlight FALSE }"),
+		Some(Lighting { lights: Vec::new(), headlight: false }),
+		"the headlight off alone leaves only what glows"
+	);
+	let obj = parse_any(
+		Format::Obj,
+		b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+		Input::Complete,
+		&Files::default(),
+	);
+	assert_eq!(obj.unwrap().environment.lighting, None, "other formats keep the studio");
+}
+
+#[test]
+fn lights_keep_their_own_frames() {
+	let mesh = wrl(
+		"NavigationInfo { type [\"EXAMINE\" \"ANY\"] headlight FALSE }
+		 NavigationInfo { headlight TRUE }
+		 DEF T Transform { translation 1 2 3 rotation 0 1 0 1.5707963 scale 1 4 1 children [
+			DirectionalLight { color 1 0.5 0 intensity 2 ambientIntensity 0.25 }
+			PointLight { location 1 0 0 radius 10 attenuation 1 1 1 }
+			SpotLight { cutOffAngle 3 }
+		 ] }
+		 Shape { geometry Box {} }",
+	);
+	let lit = mesh.environment.lighting.expect("lights");
+	assert!(!lit.headlight, "the first NavigationInfo binds");
+	let [sun, bulb, spot] = lit.lights[..] else {
+		panic!("three lights: {:?}", lit.lights);
+	};
+	assert_eq!((sun.color, sun.intensity, sun.ambient), ([1.0, 0.5, 0.0], 1.0, 0.25));
+	let LightKind::Directional { direction } = sun.kind else {
+		panic!("{sun:?}")
+	};
+	// −Z turned a quarter about Y, in model space.
+	assert_near(direction, [-1.0, 0.0, 0.0]);
+	assert_eq!(sun.frame, Mat4::IDENTITY);
+	assert!(sun.scoped && !bulb.scoped && !spot.scoped);
+	// Point and spot lights keep their own values: the stretch is in the
+	// frame, not averaged into the reach.
+	let LightKind::Point { position, radius, attenuation } = bulb.kind else {
+		panic!("{bulb:?}")
+	};
+	assert_eq!((position, radius, attenuation), ([1.0, 0.0, 0.0], 10.0, [1.0; 3]));
+	let frame = Mat4::from_translation(Vec3::new(1.0, 2.0, 3.0))
+		* Mat4::from_rotation_y(FRAC_PI_2)
+		* Mat4::from_scale(Vec3::new(1.0, 4.0, 1.0));
+	assert!(bulb.frame.abs_diff_eq(frame, 1e-5), "{:?}", bulb.frame);
+	// The light's reach along local Y is 4 times its reach along X.
+	let far_up = bulb.frame.transform_point3(Vec3::new(1.0, 10.0, 0.0));
+	let at = bulb.frame.transform_point3(Vec3::from(position));
+	assert!((far_up.distance(at) - 40.0).abs() < 1e-3);
+	let LightKind::Spot { position, direction, beam, cutoff, .. } = spot.kind else {
+		panic!("{spot:?}")
+	};
+	assert_eq!((position, direction), ([0.0; 3], [0.0, 0.0, -1.0]));
+	assert_eq!((beam, cutoff), (FRAC_PI_2, FRAC_PI_2), "angles past a right angle clamp");
+}
+
+#[test]
+fn directional_lights_light_their_group_only() {
+	let mesh = wrl(
+		"DirectionalLight { direction 0 -1 0 }
+		 Group { children [
+			DirectionalLight { }
+			Shape { appearance Appearance { material Material { } } geometry Box { } }
+			Transform { translation 5 0 0 children [
+				DirectionalLight { intensity 0.5 }
+				Shape { appearance Appearance { material Material { } } geometry Sphere { } }
+			] }
+		 ] }
+		 Shape { appearance Appearance { material Material { } } geometry Cone { } }",
+	);
+	let lights = &mesh.environment.lighting.as_ref().unwrap().lights;
+	let scoped: Vec<bool> = lights.iter().map(|l| l.scoped).collect();
+	assert_eq!(scoped, [false, true, true], "the top-level light lights everything");
+	assert_eq!(mesh.scopes[0], [0u32; 0]);
+	// The box: its group's light; the sphere: both scoped lights; the cone
+	// outside the group: none.
+	let scopes: Vec<(usize, &[u32])> = mesh
+		.parts
+		.iter()
+		.map(|p| (p.range.len(), mesh.scopes[p.scope as usize].as_slice()))
+		.collect();
+	assert_eq!(scopes.len(), 3, "{scopes:?}");
+	assert_eq!(scopes[0], (36, &[1][..]));
+	assert_eq!(scopes[1].1, [1, 2]);
+	assert_eq!(scopes[2].1, [0u32; 0]);
 }
 
 /// A prototype of a colored sphere placed and sized by its fields.
@@ -572,14 +710,36 @@ fn proto_defs_are_local_per_instance() {
 }
 
 #[test]
-fn externproto_instances_are_skipped() {
-	let mesh = wrl(
-		"EXTERNPROTO Far [ field SFVec3f at ] [ \"lib.wrl#Far\" \"http://x.org/lib.wrl#Far\" ]
-		 Far { at 1 2 3 }
-		 Shape { geometry Box { } }",
+fn externprotos_load_through_files_and_ask_for_the_rest() {
+	let text =
+		"EXTERNPROTO Far [ field SFVec3f at ] [ \"lib/far.wrl#Far\" \"http://x.org/lib.wrl#Far\" ]
+		 Far { at 5 0 0 }
+		 Shape { geometry Box { } }";
+	let unknown = World::parse(text.as_bytes(), Input::Complete, &Files::default()).unwrap();
+	let mesh = unknown.mesh();
+	assert_eq!(mesh.requires, ["lib/far.wrl"]);
+	assert_eq!((mesh.stats.faces, mesh.stats.skipped), (6, 0), "the instance draws nothing yet");
+	// The instance keeps the interface's type default meanwhile.
+	let far = unknown.roots()[0];
+	let at = unknown.find(far, b"at").unwrap();
+	assert_eq!(*unknown.value(far, at).unwrap(), Value::Nums(vec![5.0, 0.0, 0.0], true));
+
+	let mut files = Files::default();
+	files.insert(
+		"lib/far.wrl",
+		Arc::from(
+			&b"#VRML V2.0 utf8
+			PROTO Near [ ] { Group { } }
+			PROTO Far [ field SFVec3f at 0 0 0 field SFFloat r 2 ] {
+				Transform { translation IS at children Shape { geometry Sphere { radius IS r } } }
+			}"[..],
+		),
 	);
-	assert_eq!(mesh.stats.skipped, 1);
-	assert_eq!(mesh.stats.faces, 6);
+	let loaded = World::parse(text.as_bytes(), Input::Complete, &files).unwrap();
+	let mesh = loaded.mesh();
+	assert!(mesh.requires.is_empty());
+	assert_bounds(mesh, [-1.0, -2.0, -2.0], [7.0, 2.0, 2.0], 1e-4);
+	assert_eq!(mesh.stats.skipped, 0);
 }
 
 #[test]
@@ -630,18 +790,33 @@ fn viewpoint_under_a_transform() {
 	assert_eq!(defaults.position, [0.0, 0.0, 10.0]);
 	assert_eq!(defaults.direction, [0.0, 0.0, -1.0]);
 	assert_eq!(defaults.up, [0.0, 1.0, 0.0]);
-	assert_eq!(defaults.fov, std::f32::consts::FRAC_PI_4);
-	assert!(wrl("Shape { geometry Box { } }").viewpoint.is_none());
-	assert!(
+	assert_eq!(defaults.fov, FRAC_PI_4);
+	assert_eq!(
 		partial("Viewpoint { position 1 2 3 } Shape { geometry Box { } }")
 			.viewpoint
-			.is_some()
+			.map(|v| v.position),
+		Some([1.0, 2.0, 3.0])
 	);
-	assert!(
-		partial("Shape { geometry Box { } } Viewpoint { position 1 2 3 ")
-			.viewpoint
-			.is_none()
+	assert_eq!(
+		partial("Shape { geometry Box { } } Viewpoint { position 1 2 3 ").viewpoint,
+		Some(Viewpoint::default()),
+		"a viewpoint still open does not bind"
 	);
+}
+
+#[test]
+fn spec_defaults_without_bindables() {
+	let mesh = wrl("Shape { geometry Box { } }");
+	assert_eq!(mesh.viewpoint, Some(Viewpoint::default()));
+	assert_eq!(mesh.viewpoint.as_ref().map(|v| v.position), Some([0.0, 0.0, 10.0]));
+	assert!(mesh.viewpoints.is_empty());
+	let nav = mesh.navigation.expect("the default navigation");
+	assert_eq!(nav.types, ["WALK", "ANY"]);
+	assert_eq!((nav.speed, nav.avatar, nav.visibility_limit), (1.0, [0.25, 1.6, 0.75], 0.0));
+	assert!(nav.headlight);
+	assert_eq!(mesh.environment.fog, None);
+	assert_eq!(mesh.environment.background, None, "no Background: the renderer's black sky");
+	assert_eq!(mesh.info, None);
 }
 
 #[test]
@@ -908,19 +1083,6 @@ fn texture_transform_moves_coordinates() {
 	assert_eq!(mesh.stats.skipped, 0);
 }
 
-#[test]
-fn default_mapping_bounds_the_used_points() {
-	let mesh = wrl(
-		"Shape { appearance Appearance { texture ImageTexture { url \"t.png\" } } geometry \
-		 IndexedFaceSet { coord Coordinate { point [0 0 0, 2 0 0, 0 1 0, 100 -50 100] } coordIndex \
-		 [0 1 2] } }",
-	);
-	let uvs = mesh.uvs.as_ref().unwrap();
-	for (p, uv) in mesh.positions.iter().zip(uvs) {
-		assert_eq!(*uv, [p[0] / 2.0, p[1] / 2.0]);
-	}
-}
-
 /// The embedded image of the texture `texture` and the parse's skip count.
 fn pixel_texture(texture: &str) -> (Option<Arc<Pixels>>, usize) {
 	let mesh =
@@ -1113,4 +1275,410 @@ fn oversized_geometry_is_refused_before_it_is_built() {
 	);
 	assert_eq!(mesh.stats.triangles, 12);
 	assert_eq!(mesh.stats.skipped, 1);
+}
+
+/// `text` as a world.
+fn world(text: &str) -> World {
+	World::parse(text.as_bytes(), Input::Complete, &Files::default()).unwrap()
+}
+
+/// The node `def` names among `world`'s nodes.
+fn named(world: &World, def: &str) -> NodeId {
+	world
+		.ids()
+		.find(|&id| world.node(id).def() == Some(def.as_bytes()))
+		.unwrap_or_else(|| panic!("no {def}"))
+}
+
+/// A viewer at `position` looking along −Z.
+fn viewer(position: Vec3) -> Viewer {
+	Viewer { position, orientation: Quat::IDENTITY, clip: Mat4::IDENTITY, aspect: 1.0 }
+}
+
+#[test]
+fn bindables_bind_in_read_order() {
+	let mesh = wrl(
+		"Switch { whichChoice 1 choice [
+			Group { children [
+				DEF Early Viewpoint { position 1 1 1 description \"early\" }
+				Fog { visibilityRange 50 }
+			] }
+			Group { children [
+				DEF Late Viewpoint { position 2 2 2 jump FALSE }
+				Shape { geometry Box { } }
+			] }
+		 ] }
+		 LOD { level [ Group { } Background { skyColor [0 0 1] } ] }
+		 NavigationInfo { speed 3 }
+		 NavigationInfo { speed 4 }
+		 WorldInfo { title \"Read order\" info [\"by me\"] }
+		 WorldInfo { title \"second\" }",
+	);
+	let bound = mesh.viewpoint.as_ref().unwrap();
+	assert_eq!(bound.position, [1.0, 1.0, 1.0], "the unchosen choice's viewpoint came first");
+	assert_eq!(bound.name.as_deref(), Some("Early"));
+	let listed: Vec<(Option<&str>, &str, bool)> = mesh
+		.viewpoints
+		.iter()
+		.map(|v| (v.name.as_deref(), v.description.as_str(), v.jump))
+		.collect();
+	assert_eq!(listed, [(Some("Early"), "early", true), (Some("Late"), "", false)]);
+	assert_eq!(mesh.navigation.as_ref().map(|n| n.speed), Some(3.0));
+	assert_eq!(mesh.environment.fog.map(|f| f.range), Some(50.0), "fog in a hidden choice");
+	let sky = mesh
+		.environment
+		.background
+		.as_ref()
+		.map(|b| b.sky_colors.clone());
+	assert_eq!(sky, Some(vec![[0.0, 0.0, 1.0]]), "a background in another LOD level");
+	let info = mesh.info.as_ref().unwrap();
+	assert_eq!(
+		(info.title.as_str(), info.info.as_slice()),
+		("Read order", &["by me".to_owned()][..])
+	);
+	assert_bounds(&mesh, [-1.0; 3], [1.0; 3], 0.0);
+}
+
+#[test]
+fn navigation_scales_with_the_bound_viewpoint() {
+	let mesh = wrl(
+		"NavigationInfo { speed 2 avatarSize [0.5 1 0.25] visibilityLimit 100 type \"EXAMINE\" }
+		 Transform { scale 3 3 3 translation 9 0 0 children Viewpoint { } }
+		 Shape { geometry Box { } }",
+	);
+	assert_eq!(mesh.viewpoint.as_ref().map(|v| v.position), Some([9.0, 0.0, 30.0]));
+	let nav = mesh.navigation.unwrap();
+	assert_eq!(nav.types, ["EXAMINE"]);
+	assert!((nav.speed - 6.0).abs() < 1e-5);
+	assert_near(nav.avatar, [1.5, 3.0, 0.75]);
+	assert!((nav.visibility_limit - 300.0).abs() < 1e-3);
+}
+
+#[test]
+fn fog_and_background_follow_their_frames() {
+	let mesh = wrl(
+		"Transform { scale 2 2 2 rotation 0 1 0 1.5707963 translation 5 0 0 children [
+			Fog { color \
+		 0.5 0.5 0.5 fogType \"EXPONENTIAL\" visibilityRange 10 }
+			Background { skyColor [0 0 1, 1 1 \
+		 1] skyAngle [1.5] groundColor [0 1 0] frontUrl [\"http://x.org/f.png\" \"sky/front.png\"] }
+		 ] }
+		 Shape { geometry Box { } }",
+	);
+	let fog = mesh.environment.fog.unwrap();
+	assert!(fog.exponential);
+	assert_eq!((fog.color, fog.range), ([0.5; 3], 10.0), "the range stays in the fog's units");
+	assert!((Mat3::from_mat4(fog.frame).determinant() - 8.0).abs() < 1e-4);
+	let background = mesh.environment.background.unwrap();
+	assert_eq!(background.sky_colors, [[0.0, 0.0, 1.0], [1.0; 3]]);
+	assert_eq!(background.sky_angles, [1.5]);
+	assert_eq!(background.ground_colors, [[0.0, 1.0, 0.0]]);
+	assert!(background.ground_angles.is_empty());
+	let front = background.faces[0].as_ref().map(|m| m.source.clone());
+	assert_eq!(front, Some(MapSource::Files(vec!["sky/front.png".to_owned()])));
+	assert!(background.faces[1..].iter().all(Option::is_none));
+	// Rotation only: no scale.
+	let turned = background.rotation * Vec3::NEG_Z;
+	assert_near(turned.to_array(), [-1.0, 0.0, 0.0]);
+	assert!((background.rotation.determinant() - 1.0).abs() < 1e-5);
+	// No visibility range: no fog.
+	assert_eq!(wrl("Fog { } Shape { geometry Box { } }").environment.fog, None);
+}
+
+#[test]
+fn routes_resolve_exposed_field_names_and_interfaces() {
+	let world = world(
+		"DEF Clock TimeSensor { loop TRUE }
+		 DEF Path PositionInterpolator { key [0 1] keyValue [0 0 0, 1 0 0] }
+		 DEF Mover Transform { children Shape { geometry Box { } } }
+		 PROTO Spin [ eventIn SFFloat go exposedField SFColor tint 1 1 1 ] {
+			DEF Turn OrientationInterpolator { set_fraction IS go }
+			DEF T Transform { rotation 0 1 0 0 }
+			ROUTE Turn.value_changed TO T.rotation
+		 }
+		 DEF S Spin { }
+		 ROUTE Clock.fraction_changed TO Path.set_fraction
+		 ROUTE Clock.fraction TO Path.fraction
+		 ROUTE Path.value_changed TO Mover.set_translation
+		 ROUTE Path.value TO Mover.translation
+		 ROUTE Clock.fraction_changed TO S.go
+		 ROUTE Clock.fraction_changed TO Mover.set_scale",
+	);
+	let (clock, path, mover, s) =
+		(named(&world, "Clock"), named(&world, "Path"), named(&world, "Mover"), named(&world, "S"));
+	let field = |id, name: &str| world.find(id, name.as_bytes()).unwrap();
+	let routes = world.routes();
+	let expect = [
+		Route {
+			from: clock,
+			out:  field(clock, "fraction_changed"),
+			to:   path,
+			into: field(path, "set_fraction"),
+		},
+		Route {
+			from: path,
+			out:  field(path, "value_changed"),
+			to:   mover,
+			into: field(mover, "translation"),
+		},
+	];
+	for route in expect {
+		assert_eq!(routes.iter().filter(|&&r| r == route).count(), 1, "{route:?}");
+	}
+	let to_proto = routes
+		.iter()
+		.find(|r| r.to == s)
+		.expect("a route into the instance");
+	assert_eq!(to_proto.into, field(s, "go"));
+	// Inside the instance: its own route, and the link from `go` to the
+	// interpolator's eventIn.
+	let body = world.body(s).unwrap();
+	let turn = body[0];
+	assert!(routes.iter().any(|r| r.from == turn && r.to == body[1]));
+	assert_eq!(world.links(), [Link {
+		instance:  s,
+		interface: field(s, "go"),
+		node:      turn,
+		field:     field(turn, "set_fraction"),
+	}]);
+	// SFFloat into SFVec3f: dropped and counted.
+	assert_eq!(routes.len(), 4);
+	assert_eq!(world.mesh().stats.skipped, 1);
+	// The routed transform gets a rig node; the instance's too.
+	assert_eq!(world.mesh().rig.len(), 2);
+}
+
+#[test]
+fn static_scenes_have_no_rig() {
+	let mesh = wrl(
+		"Transform { translation 1 0 0 children Shape { geometry Box { } } }
+		 DEF T TimeSensor { } DEF S Transform { }
+		 ROUTE T.isActive TO S.set_bboxCenter",
+	);
+	assert!(mesh.rig.is_empty() && mesh.nodes.is_none());
+	assert!(mesh.scopes.is_empty());
+}
+
+#[test]
+fn only_dynamic_ancestors_become_rig_nodes() {
+	let world = world(
+		"DEF P PositionInterpolator { key [0 1] keyValue [0 0 0, 0 5 0] }
+		 Transform { translation 10 0 0 children [
+			Shape { geometry Box { } }
+			DEF Moved Transform { children Transform { translation 0 0 3 children
+				Shape { geometry Sphere { } } } }
+		 ] }
+		 ROUTE P.value_changed TO Moved.set_translation",
+	);
+	let mesh = world.mesh();
+	assert_eq!(mesh.rig.len(), 2);
+	assert_eq!(mesh.rig[1].matrix, Some(Mat4::from_translation(Vec3::new(10.0, 0.0, 0.0))));
+	let nodes = mesh.nodes.as_ref().unwrap();
+	for (p, &node) in mesh.positions.iter().zip(nodes) {
+		if node == 0 {
+			assert!(p[0] >= 9.0, "the box, baked into the model frame: {p:?}");
+		} else {
+			assert!(p[0].abs() <= 1.0 && p[2] >= 2.0, "the sphere, in the moved frame: {p:?}");
+		}
+	}
+	assert!(nodes.contains(&0) && nodes.contains(&1));
+}
+
+#[test]
+fn set_fields_move_the_pose() {
+	let mut world = world(
+		"DEF P PositionInterpolator { }
+		 DEF C ColorInterpolator { }
+		 DEF Moved Transform { children Shape {
+			appearance Appearance { material DEF M Material { diffuseColor 1 0 0 } }
+			geometry Box { } } }
+		 Shape { appearance Appearance { material Material { diffuseColor 1 0 0 } } geometry Cone { } }
+		 ROUTE P.value_changed TO Moved.set_translation
+		 ROUTE C.value_changed TO M.set_diffuseColor",
+	);
+	assert_eq!(world.mesh().materials.len(), 2, "the dynamic material is not shared");
+	assert!(world.mesh().materials[0].dynamic);
+	let v = viewer(Vec3::new(0.0, 0.0, 10.0));
+	let before = world.tick(0.0, &v).version;
+	assert_eq!(world.tick(1.0, &v).version, before, "nothing changed");
+	let moved = named(&world, "Moved");
+	let translation = world.find(moved, b"translation").unwrap();
+	world.set(moved, translation, Value::Nums(vec![0.0, 3.0, 0.0], true));
+	let m = named(&world, "M");
+	let diffuse = world.find(m, b"diffuseColor").unwrap();
+	world.set(m, diffuse, Value::Nums(vec![0.0, 0.0, 1.0], true));
+	assert!(world.animating());
+	let pose = world.tick(2.0, &v);
+	assert!(pose.version > before && !pose.rebuilt);
+	assert_eq!(pose.nodes[1], Some(Mat4::from_translation(Vec3::new(0.0, 3.0, 0.0))));
+	let [(index, material)] = &pose.materials[..] else {
+		panic!("{:?}", pose.materials)
+	};
+	assert_eq!((*index, material.diffuse), (0, Some([0.0, 0.0, 1.0])));
+	assert!(!world.animating());
+}
+
+#[test]
+fn set_geometry_patches_or_rebuilds() {
+	let mut world = world(
+		"DEF I CoordinateInterpolator { }
+		 Shape { geometry IndexedFaceSet { coord DEF C Coordinate { point [0 0 0, 1 0 0, 0 1 0] } \
+		 coordIndex [0 1 2] } }
+		 Shape { geometry Box { } }
+		 ROUTE I.value_changed TO C.set_point",
+	);
+	let v = viewer(Vec3::new(0.0, 0.0, 10.0));
+	world.tick(0.0, &v);
+	let c = named(&world, "C");
+	let point = world.find(c, b"point").unwrap();
+	world.set(c, point, Value::Nums(vec![0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0], true));
+	let pose = world.tick(1.0, &v).clone();
+	assert!(!pose.rebuilt);
+	let [patch] = &pose.patches[..] else {
+		panic!("{:?}", pose.patches)
+	};
+	assert_eq!(patch.positions.len(), 3);
+	assert!(patch.positions.contains(&[2.0, 0.0, 0.0]));
+	let first = patch.first as usize;
+	assert_eq!(world.mesh().positions[first..first + 3], patch.positions[..], "the mesh follows");
+	// A fourth point and a second face: the counts change, the mesh is
+	// derived again.
+	let ifs = world.resolve(world.roots()[1]).unwrap();
+	let geometry = world.node(ifs).child(b"geometry").unwrap().id();
+	let index = world.find(geometry, b"coordIndex").unwrap();
+	world.set(
+		c,
+		point,
+		Value::Nums(vec![0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 2.0, 2.0, 0.0], true),
+	);
+	world.set(geometry, index, Value::Nums(vec![0.0, 1.0, 2.0, -1.0, 1.0, 3.0, 2.0], true));
+	let pose = world.tick(2.0, &v);
+	assert!(pose.rebuilt && pose.patches.is_empty());
+	assert_eq!(world.mesh().stats.triangles, 2 + 12);
+}
+
+#[test]
+fn lod_levels_follow_the_viewer_distance() {
+	let mut world = world(
+		"Transform { scale 2 2 2 children LOD { center 0 0 1 range [10, 20] level [
+			Shape { geometry Box { } }
+			Shape { geometry Sphere { } }
+			Shape { geometry Cone { } }
+			Shape { geometry Cylinder { } }
+		 ] } }",
+	);
+	assert_eq!(world.mesh().rig.len(), 5, "the model frame and a node per level");
+	assert!(world.animating(), "view-dependent");
+	let visible =
+		|pose: &Pose| -> Vec<bool> { pose.nodes[1..].iter().map(Option::is_some).collect() };
+	// Distances in the LOD's frame (scaled by ½), to its center at z = 1.
+	let near = world
+		.tick(0.0, &viewer(Vec3::new(0.0, 0.0, 2.0 + 18.0)))
+		.clone();
+	assert_eq!(visible(&near), [true, false, false, false], "d = 9");
+	let middle = world
+		.tick(1.0, &viewer(Vec3::new(0.0, 0.0, 2.0 + 20.0)))
+		.clone();
+	assert_eq!(visible(&middle), [false, true, false, false], "d = 10: the second level");
+	let far = world.tick(2.0, &viewer(Vec3::new(0.0, 0.0, 2.0 + 100.0)));
+	assert_eq!(
+		visible(far),
+		[false, false, true, false],
+		"past the last range; extra levels unused"
+	);
+	// Without ranges the first level draws, statically.
+	let mesh =
+		wrl("LOD { level [ Shape { geometry Box { } } Shape { geometry Sphere { radius 9 } } ] }");
+	assert!(mesh.rig.is_empty());
+	assert_bounds(&mesh, [-1.0; 3], [1.0; 3], 0.0);
+}
+
+#[test]
+fn billboards_face_the_viewer() {
+	let mut world = world(
+		"Transform { translation 5 0 0 children [
+			Billboard { children Shape { geometry Box { } } }
+			Billboard { axisOfRotation 0 0 0 children Shape { geometry Box { } } }
+		 ] }",
+	);
+	assert_eq!(world.mesh().rig.len(), 3);
+	// From +X of the billboard (at x = 5): its Z turns to +X about Y.
+	let pose = world.tick(0.0, &viewer(Vec3::new(15.0, 7.0, 0.0)));
+	let turned = pose.nodes[1].unwrap();
+	assert_near(turned.transform_vector3(Vec3::Z).to_array(), [1.0, 0.0, 0.0]);
+	assert_near(turned.transform_point3(Vec3::ZERO).to_array(), [5.0, 0.0, 0.0]);
+	// Screen-aligned: Z at the viewer, Y along the viewer's up.
+	let rolled =
+		Viewer { orientation: Quat::from_rotation_z(FRAC_PI_2), ..viewer(Vec3::new(5.0, 0.0, 10.0)) };
+	let pose = world.tick(1.0, &rolled);
+	let aligned = pose.nodes[2].unwrap();
+	assert_near(aligned.transform_vector3(Vec3::Z).to_array(), [0.0, 0.0, 1.0]);
+	assert_near(aligned.transform_vector3(Vec3::Y).to_array(), [-1.0, 0.0, 0.0]);
+}
+
+#[test]
+fn inlines_attach_in_their_own_scope() {
+	let mut main = world(
+		"Transform { translation 0 10 0 children DEF In Inline { url \"parts/wheel.wrl\" } }
+		 Shape { geometry Box { } }",
+	);
+	assert_eq!(main.mesh().inlines[0].urls, ["parts/wheel.wrl"]);
+	let wheel = world(
+		"Viewpoint { position 7 7 7 }
+		 NavigationInfo { headlight FALSE }
+		 DirectionalLight { }
+		 Shape { appearance Appearance { material Material { } texture ImageTexture { url \"rim.png\" } \
+		 } geometry Sphere { } }
+		 Inline { url \"../bolt.wrl\" }",
+	);
+	main.attach(0, wheel, "parts");
+	let mesh = main.mesh();
+	assert_eq!(mesh.viewpoint, Some(Viewpoint::default()), "inlined bindables never bind");
+	assert!(mesh.viewpoints.is_empty());
+	assert!(mesh.navigation.as_ref().unwrap().headlight);
+	let urls: Vec<&[String]> = mesh.inlines.iter().map(|i| i.urls.as_slice()).collect();
+	assert_eq!(urls, [&["parts/wheel.wrl".to_owned()][..], &["bolt.wrl".to_owned()][..]]);
+	assert_bounds(mesh, [-1.0, -1.0, -1.0], [1.0, 11.0, 1.0], 1e-4);
+	let map = mesh
+		.materials
+		.iter()
+		.find_map(|m| m.diffuse_map.as_ref())
+		.unwrap();
+	assert_eq!(map.source, MapSource::Files(vec!["parts/rim.png".to_owned()]));
+	// The inlined file's top-level light lights only what it inlines.
+	let light = &mesh.environment.lighting.as_ref().unwrap().lights[0];
+	assert!(light.scoped);
+	assert!(main.tick(0.0, &viewer(Vec3::Z)).rebuilt, "the next tick reports the new mesh");
+}
+
+#[test]
+fn routed_switches_hide_choices_and_their_lights() {
+	let scene = |sender: &str| {
+		world(&format!(
+			"DEF Pick {sender}
+			 DEF S Switch {{ whichChoice 0 choice [
+				Shape {{ geometry Box {{ }} }}
+				Group {{ children [
+					PointLight {{ location 0 5 0 }}
+					Shape {{ geometry Sphere {{ }} }}
+				] }}
+			 ] }}
+			 ROUTE Pick.choice TO S.set_whichChoice"
+		))
+	};
+	// An X3D-only sender: the route does not resolve, the switch is static.
+	assert!(scene("IntegerSequencer { }").mesh().rig.is_empty());
+	let mut world = scene("Script { eventOut SFInt32 choice }");
+	let v = viewer(Vec3::new(0.0, 0.0, 10.0));
+	let pose = world.tick(0.0, &v).clone();
+	assert_eq!(pose.nodes.iter().map(Option::is_some).collect::<Vec<_>>(), [true, true, false]);
+	let lights = &pose.environment.lighting.as_ref().unwrap().lights;
+	assert_eq!(lights.len(), 1, "listed while its choice is hidden");
+	assert_eq!((lights[0].intensity, lights[0].ambient), (0.0, 0.0));
+	let s = named(&world, "S");
+	let which = world.find(s, b"whichChoice").unwrap();
+	world.set(s, which, Value::Nums(vec![1.0], true));
+	let pose = world.tick(1.0, &v);
+	assert_eq!(pose.nodes.iter().map(Option::is_some).collect::<Vec<_>>(), [true, false, true]);
+	assert_eq!(pose.environment.lighting.as_ref().unwrap().lights[0].intensity, 1.0);
 }

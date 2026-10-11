@@ -1514,7 +1514,10 @@ pub fn link_at(
 				&& ext.len() <= 8
 				&& ext.chars().all(char::is_alphanumeric)
 		});
-	looks.then(|| (from..from + token.len(), OpenTarget::Path { path: path.to_owned(), line, col }))
+	looks.then(|| {
+		let target = OpenTarget::Path { path: path.to_owned(), line, col, fragment: None };
+		(from..from + token.len(), target)
+	})
 }
 
 /// Motion: pointer feedback (the gutter's arrow, a ⌘-link) and, over a git
@@ -1910,14 +1913,20 @@ mod tests {
 		assert_eq!(
 			link_at(&text, 34),
 			Some((32..47, OpenTarget::Path {
-				path: "src/lib.rs".into(),
-				line: Some(12),
-				col:  Some(4),
+				path:     "src/lib.rs".into(),
+				line:     Some(12),
+				col:      Some(4),
+				fragment: None,
 			}))
 		);
 		assert_eq!(
 			link_at(&text, 55),
-			Some((53..57, OpenTarget::Path { path: "x.py".into(), line: None, col: None }))
+			Some((53..57, OpenTarget::Path {
+				path:     "x.py".into(),
+				line:     None,
+				col:      None,
+				fragment: None,
+			}))
 		);
 		assert_eq!(link_at(&text, 62), None);
 	}

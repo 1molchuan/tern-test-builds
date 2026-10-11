@@ -631,11 +631,12 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 			up = DQuat::from_axis_angle(direction, roll.to_radians()) * up;
 		}
 		Some(Viewpoint {
-			position:  position.as_vec3().to_array(),
+			position: position.as_vec3().to_array(),
 			direction: direction.as_vec3().to_array(),
-			up:        up.as_vec3().to_array(),
-			fov:       self.field_of_view(attribute) as f32,
-			ortho:     None,
+			up: up.as_vec3().to_array(),
+			fov: self.field_of_view(attribute) as f32,
+			ortho: None,
+			..Viewpoint::default()
 		})
 	}
 

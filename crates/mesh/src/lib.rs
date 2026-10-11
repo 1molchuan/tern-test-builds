@@ -38,13 +38,15 @@ mod stl;
 mod tds;
 mod usd;
 mod usdz;
-mod vrml;
+pub mod vrml;
 mod zip;
 
 pub use gzip::{MAX_INFLATED, inflate};
 pub use mesh::{
-	AlphaMode, Blend, Bounds, Channel, Files, Inline, Lookup, Map, MapSource, Material, Mesh, Part,
-	Pbr, Pixels, Primitive, Slot, Stats, Viewpoint, Wrap, resolve,
+	AlphaMode, Background, Blend, Bounds, Channel, Environment, Face, Files, Fog, FontFamily,
+	FontQuery, FontSource, Inline, Light, LightKind, Lighting, Lookup, Map, MapSource, Material,
+	Mesh, Navigation, Part, Pbr, Pixels, Primitive, Resource, RigNode, Slot, Stats, Unsupported,
+	Viewpoint, WorldInfo, Wrap, resolve,
 };
 pub use orbit::{Matrices, Orbit};
 
@@ -235,7 +237,7 @@ pub fn parse(format: Format, bytes: &[u8], input: Input, files: &Files) -> Resul
 	let mesh = match format {
 		Format::Obj => obj::parse(bytes, input),
 		Format::Ply => ply::parse(bytes, input)?,
-		Format::Vrml => vrml::parse(bytes, input)?,
+		Format::Vrml => vrml::parse(bytes, input, files)?,
 		Format::Stl => stl::parse(bytes, input)?,
 		Format::Gltf => gltf::parse(bytes, input, files)?,
 		Format::Fbx => fbx::parse(bytes, input, files)?,

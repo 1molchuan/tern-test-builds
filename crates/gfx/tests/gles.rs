@@ -27,6 +27,7 @@ fn every_entry_point_translates_to_glsl() {
 		("composite", format!("{SHAPES}{COMMON}\n{}", include_str!("../src/shaders/composite.wgsl"))),
 		("filter", format!("{SHAPES}{}", include_str!("../src/shaders/filter.wgsl"))),
 		("model", include_str!("../src/shaders/model.wgsl").to_owned()),
+		("background", include_str!("../src/shaders/background.wgsl").to_owned()),
 	];
 	let versions =
 		[glsl::Version::Embedded { version: 320, is_webgl: false }, glsl::Version::Desktop(430)];

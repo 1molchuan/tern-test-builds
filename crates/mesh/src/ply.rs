@@ -1708,6 +1708,7 @@ mod tests {
 				range:     0..3,
 				material:  None,
 				mapped:    true,
+				scope:     0,
 			}]);
 		}
 	}
@@ -2160,6 +2161,7 @@ mod tests {
 			range:     0..3,
 			material:  None,
 			mapped:    true,
+			scope:     0,
 		}]);
 		assert_eq!(mesh.indices, [0, 1, 2]);
 		assert_eq!(mesh.normals[0], [0.0, 0.0, 1.0]);

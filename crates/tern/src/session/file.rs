@@ -283,6 +283,9 @@ pub struct FileBlock {
 	pub view:       ViewState,
 	/// A caret target the view applies once (line and column, 0-based).
 	pub goto:       Option<(u32, u32)>,
+	/// A 3D scene's viewpoint, by name, the view binds once (an `Anchor`
+	/// to `world.wrl#Entry` opened the file).
+	pub viewpoint:  Option<String>,
 	/// Files it showed before, oldest first (toolbar ‹).
 	pub back:       Vec<FileRef>,
 	/// Files it went back from, nearest first (toolbar ›).
@@ -354,6 +357,7 @@ impl FileBlock {
 			restored: false,
 			view: ViewState::default(),
 			goto: None,
+			viewpoint: None,
 			back: Vec::new(),
 			forward: Vec::new(),
 			focused_at: 0,
@@ -474,6 +478,7 @@ impl FileBlock {
 		self.restored = false;
 		self.view = ViewState::default();
 		self.goto = None;
+		self.viewpoint = None;
 		self.epoch += 1;
 	}
 

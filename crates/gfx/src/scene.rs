@@ -885,6 +885,7 @@ pub enum Cmd {
 		radii: Radii,
 		model: Arc<crate::Model>,
 		view:  crate::ModelView,
+		state: Arc<crate::ModelState>,
 	},
 	Stroke {
 		points:     Range<usize>,
@@ -1167,20 +1168,25 @@ impl Scene {
 			.push(Cmd::Image { rect, radii, image, opacity, sampling });
 	}
 
-	/// `model` seen through `view`, rendered over `rect` (clip space spans
-	/// the rect) and clipped to `radii`. 3D figures and model viewers call it;
-	/// the renderer keeps the model's GPU data and its last render while the
-	/// model, view and size hold.
+	/// `model` seen through `view` as `state` has it now, rendered over
+	/// `rect` (clip space spans the rect) and clipped to `radii`. 3D figures
+	/// and model viewers call it; the renderer keeps the model's GPU data and
+	/// its last render while the model, view, state version and size hold.
 	pub fn model(
 		&mut self,
 		rect: Rect,
 		radii: Radii,
 		model: &Arc<crate::Model>,
 		view: &crate::ModelView,
+		state: &Arc<crate::ModelState>,
 	) {
-		self
-			.cmds
-			.push(Cmd::Model { rect, radii, model: model.clone(), view: *view });
+		self.cmds.push(Cmd::Model {
+			rect,
+			radii,
+			model: model.clone(),
+			view: *view,
+			state: state.clone(),
+		});
 	}
 
 	/// Coverage from an A8 image stretched over `rect`, times `paint`.

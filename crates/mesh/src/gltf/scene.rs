@@ -551,6 +551,7 @@ impl<'a, 'd> Builder<'a, 'd> {
 			up: up.as_vec3().to_array(),
 			fov,
 			ortho: None,
+			..Viewpoint::default()
 		};
 		if let Some(o) = camera
 			.orthographic

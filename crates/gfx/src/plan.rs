@@ -1234,11 +1234,11 @@ impl Canvas {
 				Cmd::Image { rect, radii, image, opacity, sampling } => {
 					self.image(sh, scale, surf, *rect, *radii, image.0, *opacity, *sampling);
 				},
-				Cmd::Model { rect, radii, model, view } => {
-					self.plan_model(sh, surf, *rect, *radii, model, view);
+				Cmd::Model { rect, radii, model, view, state } => {
+					self.plan_model(sh, surf, *rect, *radii, model, view, state);
 				},
 				Cmd::Mask { rect, mask, paint } => {
-					self.mask_prim(sh, scale, surf, *rect, mask.0, paint)
+					self.mask_prim(sh, scale, surf, *rect, mask.0, paint);
 				},
 				Cmd::Stroke { points, width, paint, dash, round_caps } => {
 					let pts = &scene.points[points.clone()];
@@ -1975,9 +1975,10 @@ impl Canvas {
 		radii: Radii,
 		model: &Arc<crate::Model>,
 		view: &crate::ModelView,
+		state: &crate::ModelState,
 	) {
 		let scale = surf.scale;
-		if model.is_empty()
+		if (model.is_empty() && state.background.is_none())
 			|| !(rect.w.is_finite() && rect.h.is_finite() && rect.w > 0.0 && rect.h > 0.0)
 			|| !rect.outset(1.0 / scale).intersects(&surf.visible())
 		{
@@ -1994,7 +1995,8 @@ impl Canvas {
 			debug_assert!(false, "a model planned without write access to the shared state");
 			return;
 		};
-		let Some(image) = self.render_model(shared, gpu, model, view, size, scale * fit) else {
+		let Some(image) = self.render_model(shared, gpu, model, view, state, size, scale * fit)
+		else {
 			return;
 		};
 		self.image(sh, scale, surf, rect, radii, image, 1.0, Sampling::Linear);

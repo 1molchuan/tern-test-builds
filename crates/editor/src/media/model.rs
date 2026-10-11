@@ -6,55 +6,82 @@
 //! [`ModelStage`] capturing the wheel: `role=img`, focusable), the loading
 //! placeholder `.ed-mdl-ph` (after 50 ms), the error line `.ed-mdl-err` and
 //! the `ⓘ` popover `.ed-info.ed-mdl-info` when open. Its toolbar controls
-//! (`.ed-mdl-tools`: Reset view and `ⓘ`) sit in the file view's tools slot.
+//! (`.ed-mdl-tools`: the navigation mode control `.ed-mdl-nav` when a VRML
+//! world allows several modes, Reset view and `ⓘ`) sit in the file view's
+//! tools slot.
 //!
 //! Loading: the file inflates (gzip) and parses on a worker
 //! ([`stencil_mesh::inflate`], then [`stencil_mesh::parse`] in the format its
 //! first bytes prove, else its extension says, else OBJ; then [`build`]) and
-//! shows at once in the stage's base color, with any pixels it embeds. Then
-//! what it names loads through the host's assets ([`EditorHost::asset`],
-//! paths relative to the file's folder, `\` read as `/`):
+//! shows at once in the stage's base color, with any pixels it embeds. A
+//! VRML scene parses into a [`World`] the stage runs
+//! ([`ModelStage::show_world`]: time, sensors, `Anchor`s, navigation and
+//! viewpoint binding), `Text` drawn with the app's fonts ([`ModelFonts`]).
+//! Then what it names loads through the host's assets
+//! ([`EditorHost::asset`], paths relative to the file's folder, `\` read as
+//! `/`):
 //!
 //! - each file the parse needs beside the model ([`Mesh::requires`]: glTF
-//!   buffers, USD layers), read into its [`Files`] (or marked absent) and the
-//!   model parsed again on a worker with them once every one asked is answered,
-//!   until a parse needs nothing new: at most [`MAX_FILES`] files,
-//!   [`MAX_FILE_BYTES`] together, [`MAX_ROUNDS`] parses; reloading the same
-//!   file keeps those read;
+//!   buffers, USD layers, VRML `EXTERNPROTO` files, an inlined scene's too),
+//!   read into its [`Files`] (or marked absent) and the model parsed again on a
+//!   worker with them once every one asked is answered, until a parse needs
+//!   nothing new: at most [`MAX_FILES`] files, [`MAX_FILE_BYTES`] together,
+//!   [`MAX_ROUNDS`] parses; reloading the same file keeps those read;
 //! - each MTL library, applied in the order the file names them whatever order
 //!   they arrive in ([`Mesh::apply_library`]: the first definition of a
 //!   material wins; a library that cannot be read is passed over);
-//! - each VRML `Inline` scene, parsed on a worker and merged under its
-//!   transform ([`Mesh::merge`]), then its own inlines: at most [`MAX_INLINES`]
-//!   files, [`MAX_DEPTH`] deep, never a file inside itself;
+//! - each VRML `Inline` scene, parsed on a worker and attached under its
+//!   `Inline` node ([`World::attach`]), then its own inlines: at most
+//!   [`MAX_INLINES`] files, [`MAX_DEPTH`] deep, never a file inside itself;
 //! - each map a material names, in every slot (relative to the library that
-//!   defined it), its candidate files tried in order until one loads and
-//!   decodes (premultiplied, on a worker; formats without a signature, like
-//!   TGA, by extension), then the file name alone in the model's folder,
-//!   lowercased and in a `textures` folder there (tools write paths of the
-//!   author's disk); `http:` and other URLs are not fetched. Images the model
-//!   carries encoded (GLB, `data:` URIs, USDZ entries) decode on a worker too;
-//!   one image serves every slot and material naming it.
+//!   defined it), and each face of a VRML `Background` panorama, its candidate
+//!   files tried in order until one loads and decodes (premultiplied, on a
+//!   worker; formats without a signature, like TGA, by extension), then the
+//!   file name alone in the model's folder, lowercased and in a `textures`
+//!   folder there (tools write paths of the author's disk); `http:` and other
+//!   URLs are not fetched. Images the model carries encoded (GLB, `data:` URIs,
+//!   USDZ entries) decode on a worker too; one image serves every slot and
+//!   material naming it.
 //!
-//! Every arrival rebuilds the model on a worker and the stage shows it;
-//! files that cannot be read are facts in the popover, never errors — those
-//! parts keep fallback colors. A reload keeps the camera: the stage reframes
-//! only when the bounds change.
+//! Every arrival rebuilds the model (on a worker; a VRML scene on its stage,
+//! its images by url) and the stage shows it; files that cannot be read are
+//! facts in the popover, never errors — those parts keep fallback colors.
+//! Remote urls are never fetched. A reload keeps the camera: the stage
+//! reframes only when the bounds change.
+//!
+//! The popover: the `WorldInfo` title (else the file's name) and notes, the
+//! counts, the navigation mode, the viewpoints a person can pick (those
+//! with a description; a click binds one), the materials, what did not load
+//! (remote urls among them) and what is not shown (scripts, movies, sound,
+//! text without a font, lights past the GPU's).
+//!
+//! An activated `Anchor` opens its file through the host
+//! ([`EditorHost::open`], relative to the model's folder, carrying the
+//! viewpoint `file.wrl#name` names); [`ModelView::show_viewpoint`] binds
+//! such a viewpoint in the file it opened.
 //!
 //! Keys, while the model has focus: the stage's (drag or arrows orbit,
-//! ⇧ pans, `+`/`−` zoom, `0`/Home or a double-click flies home), `i` for the
-//! popover and Esc to close it.
+//! ⇧ pans, `+`/`−` zoom, `0`/Home or a double-click flies home, `N` the
+//! navigation mode), `i` for the popover and Esc to close it.
 
 use std::{fmt::Write as _, path::Path, sync::Arc};
 
 use rustc_hash::FxHashSet;
 use stencil_color::Rgba;
-use stencil_kit::model::{ModelStage, Texture, Textures, Wheel, build};
-use stencil_mesh::{Files, Format, Input, Map, MapSource, Mesh, Slot};
-use stencil_ui::{Event, InlineStyle, Key, NodeId, Ui, css::Property as P, gfx, ui};
+use stencil_kit::{
+	Segmented, SegmentedHandle,
+	model::{Built, ModelFonts, ModelStage, Navigate, Texture, Textures, Wheel, build},
+};
+use stencil_mesh::{
+	Files, Format, Input, Map, MapSource, Mesh, Resource, Slot,
+	vrml::{Action, World},
+};
+use stencil_ui::{
+	Component, Event, InlineStyle, Key, Modifiers, NodeId, Ui, css::Property as P, gfx, ui,
+};
 
 use crate::{
-	EditorHost, EditorMut, Waker, human_size,
+	EditorHost, EditorMut, OpenTarget, Waker, human_size,
 	work::{self, Budget, Handle, Task},
 };
 
@@ -133,9 +160,10 @@ fn count(n: usize, one: &str, many: &str) -> String {
 	format!("{} {}", crate::find::thousands(n), if n == 1 { one } else { many })
 }
 
-/// The worker's parse: the format it read, the mesh, and its model drawn
+/// The worker's parse: the format it read, the mesh, the VRML scene it
+/// came from (the stage runs it; inlines attach to it), and its model drawn
 /// without libraries, inlines or image files yet.
-type Parsed = Result<(Format, Mesh, gfx::Model), String>;
+type Parsed = Result<(Format, Mesh, Option<World>, Built), String>;
 
 /// Inflates, parses and builds a model file on a worker.
 struct Parse {
@@ -152,47 +180,65 @@ impl Task for Parse {
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Parsed>) -> bool {
 		let _span = tracing::debug_span!("model_parse", bytes = self.bytes.len()).entered();
-		out.push(read(&self.name, &self.bytes, Format::Obj, &self.files).map(|(format, mesh)| {
-			let model = build(&mesh, &Textures::default());
-			(format, mesh, model)
-		}));
+		out.push(read(&self.name, &self.bytes, Format::Obj, &self.files).map(
+			|(format, mesh, world)| {
+				let built = build(&mesh, &Textures::default());
+				(format, mesh, world, built)
+			},
+		));
 		true
 	}
 }
 
 /// Inflates and parses an inlined scene file on a worker.
 struct ParseInline {
-	/// Its path, relative to the model's folder.
-	path:  String,
 	/// The file.
 	bytes: Arc<[u8]>,
+	/// The files read beside the model, by path relative to the inlined
+	/// file's folder ([`inline_files`]), and the fonts.
+	files: Files,
 }
 
 impl Task for ParseInline {
-	type Out = Result<Mesh, String>;
+	type Out = Result<World, String>;
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
 		let _span = tracing::debug_span!("model_inline", bytes = self.bytes.len()).entered();
-		let files = Files::default();
-		out.push(read(&self.path, &self.bytes, Format::Vrml, &files).map(|(_, mesh)| mesh));
+		let parsed = stencil_mesh::inflate(&self.bytes).map_err(|e| e.to_string());
+		out.push(parsed.and_then(|bytes| {
+			World::parse(&bytes, Input::Complete, &self.files).map_err(|e| e.to_string())
+		}));
 		true
 	}
 }
 
 /// Model file `name`'s `bytes` inflated (when gzip) and parsed whole with
 /// the `files` beside it, in the format [`format_of`] tells, else
-/// `fallback`.
+/// `fallback`; a VRML file gives its scene too.
 fn read(
 	name: &str,
 	bytes: &[u8],
 	fallback: Format,
 	files: &Files,
-) -> Result<(Format, Mesh), String> {
+) -> Result<(Format, Mesh, Option<World>), String> {
 	let bytes = stencil_mesh::inflate(bytes).map_err(|e| e.to_string())?;
 	let format = format_of(name, &bytes).unwrap_or(fallback);
+	if format == Format::Vrml {
+		let world = World::parse(&bytes, Input::Complete, files).map_err(|e| e.to_string())?;
+		let mesh = world.mesh().clone();
+		// A bound Background draws without geometry.
+		if mesh.is_empty()
+			&& mesh.environment.background.is_none()
+			&& mesh.inlines.is_empty()
+			&& mesh.requires.is_empty()
+		{
+			return Err(stencil_mesh::Error::Empty.to_string());
+		}
+		return Ok((format, mesh, Some(world)));
+	}
 	let mesh =
 		stencil_mesh::parse(format, &bytes, Input::Complete, files).map_err(|e| e.to_string())?;
-	Ok((format, mesh))
+	Ok((format, mesh, None))
 }
 
 /// The format of model file `name` holding `bytes` (inflated): the one its
@@ -224,9 +270,9 @@ struct Rebuild {
 }
 
 impl Task for Rebuild {
-	type Out = gfx::Model;
+	type Out = Built;
 
-	fn run(&mut self, _budget: &Budget, out: &mut Vec<gfx::Model>) -> bool {
+	fn run(&mut self, _budget: &Budget, out: &mut Vec<Built>) -> bool {
 		out.push(build(&self.mesh, &self.textures));
 		true
 	}
@@ -355,6 +401,10 @@ enum Source {
 struct TextureFile {
 	/// Where it comes from.
 	source: Source,
+	/// The urls of the maps naming it, as the mesh names them: a VRML
+	/// scene's images go to the build by url ([`Textures::insert_file`]),
+	/// which outlives the scene re-deriving its materials.
+	urls:   Vec<String>,
 	/// The candidate asked, or loaded.
 	at:     usize,
 	/// Its state.
@@ -398,7 +448,7 @@ enum InlineState {
 	/// Its current candidate is asked, not answered yet.
 	Waiting,
 	/// Its current candidate is being parsed.
-	Parsing(Handle<Result<Mesh, String>>),
+	Parsing(Handle<Result<World, String>>),
 	/// Merged into the mesh.
 	Merged,
 	/// Not loaded.
@@ -450,6 +500,16 @@ pub struct ModelView {
 	info_btn:     NodeId,
 	/// The open popover.
 	popover:      Option<NodeId>,
+	/// The popover's viewpoint buttons: index into the scene's viewpoints,
+	/// and the button.
+	vp_buttons:   Vec<(usize, NodeId)>,
+	/// The viewpoint the popover marks bound.
+	bound:        Option<usize>,
+	/// `.ed-mdl-nav`: the navigation mode control's slot.
+	nav_el:       NodeId,
+	/// The navigation mode control, when the scene allows several modes,
+	/// and the modes it offers.
+	nav:          Option<(SegmentedHandle, Vec<Navigate>)>,
 	/// The stage: camera, input and painter.
 	stage:        ModelStage,
 	/// The file's name (its path).
@@ -472,11 +532,13 @@ pub struct ModelView {
 	rounds:       usize,
 	/// A needed file was read since the last parse started.
 	grown:        bool,
-	/// The rebuild running.
-	build:        Option<Handle<gfx::Model>>,
+	/// The rebuild running (models other than VRML scenes, which the stage
+	/// rebuilds itself).
+	build:        Option<Handle<Built>>,
 	/// Materials, textures or inlines changed since the last build started.
 	stale:        bool,
-	/// The mesh, its loaded libraries applied and inlines merged.
+	/// The mesh, its loaded libraries applied and inlines merged (a VRML
+	/// scene's as its world derived it at load and at each attach).
 	mesh:         Option<Arc<Mesh>>,
 	/// The libraries the mesh names, in its order.
 	libraries:    Vec<Library>,
@@ -491,6 +553,9 @@ pub struct ModelView {
 	/// Per material: the folder its map paths are relative to (that of the
 	/// library defining it; empty: the model's).
 	bases:        Vec<String>,
+	/// Per panorama face of each VRML `Background` ([`Mesh::backgrounds`],
+	/// six apiece): its entry in `textures`.
+	face_of:      Vec<Option<usize>>,
 	/// The inlined scenes, in the order they were found.
 	inlines:      Vec<InlineFile>,
 	/// Inlined files asked for so far (at most [`MAX_INLINES`]).
@@ -505,6 +570,9 @@ pub struct ModelView {
 	wake:         Option<Waker>,
 	/// When the load started (ms), until something shows.
 	opened:       Option<f64>,
+	/// The viewpoint to bind, by name, once the scene parsed (an `Anchor`
+	/// to `file.wrl#name` opened this file).
+	viewpoint:    Option<String>,
 	/// The view's size last tick.
 	view:         [f32; 2],
 	/// In a picture-in-picture glance: home, no input.
@@ -548,6 +616,7 @@ impl ModelView {
 		);
 		let t = ui!(ui, tools =>
 			<span class="ed-mdl-tools">
+				<span ref=nav class="ed-mdl-nav"/>
 				<button class="icon-btn ed-mdl-reset" title="Reset view  0 · Double-click" aria-label="Reset view"
 					on:pointerdown={|_app: &mut A, ev| ev.stop()}
 					on:click={move |app: &mut A, _| reset(app, id)}><i:home/></button>
@@ -567,6 +636,10 @@ impl ModelView {
 			tools: t.root,
 			info_btn: t.info_btn,
 			popover: None,
+			vp_buttons: Vec::new(),
+			bound: None,
+			nav_el: t.nav,
+			nav: None,
 			stage,
 			name: String::new(),
 			bytes: 0,
@@ -586,6 +659,7 @@ impl ModelView {
 			textures: Vec::new(),
 			texture_of: Vec::new(),
 			bases: Vec::new(),
+			face_of: Vec::new(),
 			inlines: Vec::new(),
 			inline_count: 0,
 			requests: Requests::default(),
@@ -593,6 +667,7 @@ impl ModelView {
 			hollow: false,
 			wake: None,
 			opened: None,
+			viewpoint: None,
 			view: [0.0, 0.0],
 			glance: false,
 		}
@@ -627,6 +702,7 @@ impl ModelView {
 		let _span = tracing::debug_span!("model_load", name, bytes = bytes.len()).entered();
 		self.wake = Some(Arc::clone(waker));
 		let mut kept = Files::default();
+		kept.set_fonts(ModelFonts::shared());
 		if self.name == name {
 			for (path, bytes) in self.files.iter() {
 				kept.insert(path, Arc::clone(bytes));
@@ -648,6 +724,7 @@ impl ModelView {
 		self.textures.clear();
 		self.texture_of.clear();
 		self.bases.clear();
+		self.face_of.clear();
 		self.inlines.clear();
 		self.inline_count = 0;
 		self.requests.clear();
@@ -740,7 +817,8 @@ impl ModelView {
 			}
 			match (&bytes, &self.wake) {
 				(Ok(bytes), Some(wake)) => {
-					let task = ParseInline { path: path.to_owned(), bytes: Arc::clone(bytes) };
+					let files = inline_files(&self.files, &self.required, &folder(path));
+					let task = ParseInline { bytes: Arc::clone(bytes), files };
 					load.state = InlineState::Parsing(work::spawn(task, Arc::clone(wake)));
 				},
 				(Ok(_), None) => inline_failures.push((at, String::from("no worker"))),
@@ -879,13 +957,14 @@ impl ModelView {
 		self.ask_textures();
 	}
 
-	/// Starts loading the maps of materials, in every slot, not started yet:
-	/// a map naming files asks for its first local candidate (relative to
-	/// the folder of the library that defined the material), an encoded
-	/// image decodes. Maps naming the same files or image share one texture;
-	/// embedded pixels need nothing ([`build`] draws them).
+	/// Starts loading the maps of materials, in every slot, and the panorama
+	/// faces of every VRML `Background`, not started yet: a map naming files
+	/// asks for its first local candidate (relative to the folder of the
+	/// library that defined the material), an encoded image decodes. Maps
+	/// naming the same files or image share one texture; embedded pixels
+	/// need nothing ([`build`] draws them).
 	fn ask_textures(&mut self) {
-		let Some(mesh) = &self.mesh else {
+		let Some(mesh) = self.mesh.clone() else {
 			return;
 		};
 		if self.texture_of.len() < mesh.materials.len() {
@@ -893,58 +972,87 @@ impl ModelView {
 		}
 		for (at, m) in mesh.materials.iter().enumerate() {
 			for (slot, map) in m.maps() {
-				if self.texture_of[at][slot as usize].is_some() {
-					continue;
+				if self.texture_of[at][slot as usize].is_none() {
+					let base = self.bases.get(at).cloned().unwrap_or_default();
+					self.texture_of[at][slot as usize] = self.texture(map, &base);
 				}
-				let (source, remote) = match &map.source {
-					MapSource::Files(paths) => {
-						let base = self.bases.get(at).map_or("", String::as_str);
-						let mut candidates: Vec<String> = Vec::with_capacity(paths.len());
-						for path in paths.iter().filter(|p| !is_url(p)) {
-							let path = resolve(base, path);
-							if !candidates.contains(&path) {
-								candidates.push(path);
-							}
-						}
-						let given = candidates.len();
-						fallbacks(&mut candidates);
-						(Source::Files { candidates, given }, paths.first())
-					},
-					MapSource::Encoded { name, bytes } => {
-						let source = Source::Encoded { name: name.clone(), bytes: Arc::clone(bytes) };
-						(source, None)
-					},
-					MapSource::Pixels(_) => continue,
-				};
-				if let Some(shared) = self.textures.iter().position(|t| t.source == source) {
-					self.texture_of[at][slot as usize] = Some(shared);
-					continue;
-				}
-				let mut tex =
-					TextureFile { source, at: 0, state: TextureState::Waiting, failed: Vec::new() };
-				match (&tex.source, &self.wake) {
-					(Source::Files { candidates, .. }, _) => {
-						if let Some(path) = candidates.first() {
-							self.requests.ask(path);
-						} else {
-							let why = String::from("remote images are not loaded");
-							tex.failed.push((remote.cloned().unwrap_or_default(), why));
-							tex.state = TextureState::Missing;
-						}
-					},
-					(Source::Encoded { name, bytes }, Some(wake)) => {
-						let task = Decode { bytes: Arc::clone(bytes), name: name.clone() };
-						tex.state = TextureState::Decoding(work::spawn(task, Arc::clone(wake)));
-					},
-					(Source::Encoded { name, .. }, None) => {
-						tex.failed.push((name.clone(), String::from("no worker")));
-						tex.state = TextureState::Missing;
-					},
-				}
-				self.texture_of[at][slot as usize] = Some(self.textures.len());
-				self.textures.push(tex);
 			}
 		}
+		let faces = mesh.backgrounds.iter().flatten();
+		self.face_of.resize(mesh.backgrounds.len() * 6, None);
+		for (at, map) in faces.enumerate() {
+			if let Some(map) = map
+				&& self.face_of[at].is_none()
+			{
+				self.face_of[at] = self.texture(map, "");
+			}
+		}
+	}
+
+	/// The entry in `textures` of `map` (its paths relative to folder
+	/// `base`), started now unless a map naming the same files or image
+	/// started it; None for embedded pixels.
+	fn texture(&mut self, map: &Map, base: &str) -> Option<usize> {
+		let (source, remote) = match &map.source {
+			MapSource::Files(paths) => {
+				let mut candidates: Vec<String> = Vec::with_capacity(paths.len());
+				for path in paths.iter().filter(|p| !is_url(p)) {
+					let path = resolve(base, path);
+					if !candidates.contains(&path) {
+						candidates.push(path);
+					}
+				}
+				let given = candidates.len();
+				fallbacks(&mut candidates);
+				(Source::Files { candidates, given }, paths.first())
+			},
+			MapSource::Encoded { name, bytes } => {
+				let source = Source::Encoded { name: name.clone(), bytes: Arc::clone(bytes) };
+				(source, None)
+			},
+			MapSource::Pixels(_) => return None,
+		};
+		let urls = match &map.source {
+			MapSource::Files(paths) => paths.as_slice(),
+			_ => &[],
+		};
+		if let Some(shared) = self.textures.iter().position(|t| t.source == source) {
+			let known = &mut self.textures[shared].urls;
+			for url in urls {
+				if !known.contains(url) {
+					known.push(url.clone());
+				}
+			}
+			return Some(shared);
+		}
+		let mut tex = TextureFile {
+			source,
+			urls: urls.to_vec(),
+			at: 0,
+			state: TextureState::Waiting,
+			failed: Vec::new(),
+		};
+		match (&tex.source, &self.wake) {
+			(Source::Files { candidates, .. }, _) => {
+				if let Some(path) = candidates.first() {
+					self.requests.ask(path);
+				} else {
+					let why = String::from("remote images are not loaded");
+					tex.failed.push((remote.cloned().unwrap_or_default(), why));
+					tex.state = TextureState::Missing;
+				}
+			},
+			(Source::Encoded { name, bytes }, Some(wake)) => {
+				let task = Decode { bytes: Arc::clone(bytes), name: name.clone() };
+				tex.state = TextureState::Decoding(work::spawn(task, Arc::clone(wake)));
+			},
+			(Source::Encoded { name, .. }, None) => {
+				tex.failed.push((name.clone(), String::from("no worker")));
+				tex.state = TextureState::Missing;
+			},
+		}
+		self.textures.push(tex);
+		Some(self.textures.len() - 1)
 	}
 
 	/// Texture `at`'s current candidate could not be read or decoded
@@ -1062,10 +1170,10 @@ impl ModelView {
 		self.try_inline(k);
 	}
 
-	/// Merges `inlined`, the scene inline `k` loaded, into the mesh under
-	/// the inline's transform (its paths rebased from its folder), then
-	/// starts on what it names: its own inlines, libraries and maps.
-	fn merge_inline(&mut self, k: usize, inlined: &Mesh) {
+	/// Attaches `inlined`, the scene inline `k` loaded, under its `Inline`
+	/// (its paths rebased from its folder), then starts on what it names:
+	/// its own inlines, libraries and maps.
+	fn merge_inline<A: 'static>(&mut self, ui: &mut Ui<A>, k: usize, inlined: World) {
 		let Some(load) = self.inlines.get_mut(k) else {
 			return;
 		};
@@ -1076,20 +1184,25 @@ impl ModelView {
 		let (index, depth) = (load.index, load.depth);
 		let mut chain = load.chain.clone();
 		chain.push(path.clone());
-		let Some(mesh) = self.mesh.as_mut() else {
+		let triangles = inlined.mesh().stats.triangles;
+		let base = folder(&path);
+		// The stage runs the scene: it rebuilds what it draws itself.
+		let Some((mesh, before)) = self.stage.world(ui, |world| {
+			let before = world.mesh().inlines.len();
+			world.attach(index, inlined, &base);
+			(world.mesh().clone(), before)
+		}) else {
 			return;
 		};
-		let mesh = Arc::make_mut(mesh);
-		let Some(transform) = mesh.inlines.get(index).map(|inline| inline.transform) else {
-			return;
-		};
-		let before = mesh.inlines.len();
-		mesh.merge(inlined, transform, &folder(&path));
 		let after = mesh.inlines.len();
+		// Prototype files the inlined scene names: once read, the model
+		// parses again and its inlines with them.
+		self.ask_files(&mesh.requires);
+		self.mesh = Some(Arc::new(mesh));
 		tracing::debug!(
 			name = %self.name,
 			inline = %path,
-			triangles = inlined.stats.triangles,
+			triangles,
 			inlines = after - before,
 			"inline merged"
 		);
@@ -1098,7 +1211,12 @@ impl ModelView {
 		}
 		self.ask_libraries();
 		self.ask_textures();
-		self.stale = true;
+		// Images already in may texture the inlined scene's maps too (by
+		// urls the stage does not have yet).
+		self.stale |= self
+			.textures
+			.iter()
+			.any(|t| matches!(t.state, TextureState::Ready(_)));
 	}
 
 	/// Sends the queued asset requests to the host.
@@ -1168,7 +1286,11 @@ impl ModelView {
 	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>, now: f64) -> bool {
 		work::drive(ui);
 		self.land(ui);
-		if self.stale
+		if self.stale && self.format == Some(Format::Vrml) {
+			// The stage runs the scene and rebuilds it with the images.
+			self.stale = false;
+			self.stage.set_textures(ui, self.decoded());
+		} else if self.stale
 			&& self.build.is_none()
 			&& let (Some(mesh), Some(wake)) = (&self.mesh, &self.wake)
 		{
@@ -1176,6 +1298,11 @@ impl ModelView {
 			let textures = self.decoded();
 			let task = Rebuild { mesh: Arc::clone(mesh), textures };
 			self.build = Some(work::spawn(task, Arc::clone(wake)));
+		}
+		self.open_anchors(ui);
+		self.sync_nav(ui);
+		if self.popover.is_some() {
+			self.mark_bound(ui);
 		}
 		self.flush(ui);
 		let size = ui.box_size(self.stage_el);
@@ -1197,9 +1324,20 @@ impl ModelView {
 		false
 	}
 
-	/// The maps decoded so far, by material and slot.
+	/// The maps decoded so far: a VRML scene's by the urls naming them
+	/// (background faces too), other models' by material and slot.
 	fn decoded(&self) -> Textures {
 		let mut textures = Textures::default();
+		if self.format == Some(Format::Vrml) {
+			for tex in &self.textures {
+				if let TextureState::Ready(texture) = &tex.state {
+					for url in &tex.urls {
+						textures.insert_file(url, texture.clone());
+					}
+				}
+			}
+			return textures;
+		}
 		for (at, slots) in self.texture_of.iter().enumerate() {
 			for (slot, tex) in Slot::ALL.into_iter().zip(slots) {
 				if let Some(TextureState::Ready(texture)) =
@@ -1222,7 +1360,7 @@ impl ModelView {
 			self.parse = None;
 		}
 		match parsed {
-			Some(Ok((format, mesh, model))) => {
+			Some(Ok((format, mesh, world, built))) => {
 				tracing::debug!(
 					name = %self.name,
 					format = format.label(),
@@ -1236,7 +1374,7 @@ impl ModelView {
 					"model parsed"
 				);
 				self.format = Some(format);
-				let viewpoint = mesh.viewpoint;
+				let viewpoint = mesh.viewpoint.clone();
 				let inlines = mesh.inlines.len();
 				// A parse again (with more files) replaces the mesh: what its
 				// materials and inlines named starts over, the images loaded
@@ -1245,6 +1383,7 @@ impl ModelView {
 				self.applied = 0;
 				self.bases.clear();
 				self.texture_of.clear();
+				self.face_of.clear();
 				self.inlines.clear();
 				self.inline_count = 0;
 				self.build = None;
@@ -1259,6 +1398,7 @@ impl ModelView {
 					.texture_of
 					.iter()
 					.flatten()
+					.chain(&self.face_of)
 					.flatten()
 					.filter_map(|&t| self.textures.get(t))
 					.any(|t| matches!(t.state, TextureState::Ready(_)));
@@ -1266,7 +1406,12 @@ impl ModelView {
 				for index in 0..inlines {
 					self.queue_inline(index, 1, top.clone());
 				}
-				self.stage.show(ui, Some(Arc::new(model)), viewpoint);
+				match world {
+					// The stage runs a VRML scene: time, sensors, navigation.
+					Some(world) => self.stage.show_world(ui, world, Textures::default(), built),
+					None => self.stage.show(ui, Some(built), viewpoint),
+				}
+				self.bind_named(ui);
 				let label = format!("{}, 3D model, {}", self.name, self.facts().vertex_count());
 				ui.set_attr(self.stage_el, "aria-label", label);
 				self.shown(ui);
@@ -1275,6 +1420,7 @@ impl ModelView {
 				tracing::warn!(name = %self.name, error = %why, "cannot read a model");
 				self.failure = Some(why.clone());
 				self.mesh = None;
+				self.viewpoint = None;
 				self.stage.show(ui, None, None);
 				ui.set_text(self.err, &format!("Cannot read this model: {why}"));
 				ui.add_class(self.err, "on");
@@ -1289,7 +1435,7 @@ impl ModelView {
 			let mut out = None;
 			let done = handle.drain(|r| out = Some(r));
 			match out {
-				Some(Ok(inlined)) => self.merge_inline(k, &inlined),
+				Some(Ok(inlined)) => self.merge_inline(ui, k, inlined),
 				Some(Err(why)) => self.inline_failed(k, why),
 				None if done => self.inline_failed(k, String::from("not parsed")),
 				None => {},
@@ -1317,13 +1463,17 @@ impl ModelView {
 		{
 			self.build = None;
 		}
-		if let Some(model) = built {
-			let viewpoint = self.mesh.as_ref().and_then(|m| m.viewpoint);
-			self.stage.show(ui, Some(Arc::new(model)), viewpoint);
+		if let Some(built) = built {
+			let viewpoint = self.mesh.as_ref().and_then(|m| m.viewpoint.clone());
+			self.stage.show(ui, Some(built), viewpoint);
 		}
 		// A scene of inlines only, or a model whose geometry is in files
-		// beside it, none of which loaded, shows nothing.
-		let hollow = self.mesh.as_ref().is_some_and(|m| m.is_empty())
+		// beside it, none of which loaded, shows nothing (a bound Background
+		// alone is something).
+		let hollow = self
+			.mesh
+			.as_ref()
+			.is_some_and(|m| m.is_empty() && m.environment.background.is_none())
 			&& self.parse.is_none()
 			&& !self.inlines.iter().any(InlineFile::pending)
 			&& !self
@@ -1346,30 +1496,72 @@ impl ModelView {
 	}
 
 	/// Opens or closes the popover.
-	fn toggle_info<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn toggle_info<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
 		if let Some(pop) = self.popover.take() {
 			if ui.contains(pop) {
 				ui.remove(pop);
 			}
+			self.vp_buttons.clear();
 			ui.set_attr(self.info_btn, "aria-expanded", "false");
 			ui.remove_class(self.info_btn, "on");
 			return;
 		}
-		let Some(mesh) = &self.mesh else {
+		let Some(mesh) = self.mesh.clone() else {
 			return;
 		};
-		let title = Path::new(&self.name)
-			.file_name()
-			.map_or_else(|| self.name.clone(), |n| n.to_string_lossy().into_owned());
+		let mesh = &*mesh;
+		// A VRML world's `WorldInfo` title names it (§6.55), else its file.
+		let title = mesh
+			.info
+			.as_ref()
+			.map(|i| i.title.trim())
+			.filter(|t| !t.is_empty())
+			.map_or_else(|| file_name(&self.name), str::to_owned);
 		let r = ui!(ui, self.root =>
 			<div class="ed-info ed-mdl-info" role="dialog" aria-label="Model info">
-				<div class="ed-info-t">{title}</div>
+				<div class="ed-info-t" title={title.clone()}>{title}</div>
+				<div ref=about class="ed-mdl-about"/>
 				<dl ref=dl class="ed-info-dl"/>
 			</div>
 		);
-		for (label, value) in rows(self.format.unwrap_or(Format::Obj), mesh, self.bytes) {
+		for line in mesh.info.iter().flat_map(|i| &i.info) {
+			let line = line.trim();
+			if !line.is_empty() {
+				ui!(ui, r.about => <p>{line.to_owned()}</p>);
+			}
+		}
+		let mut rows = rows(self.format.unwrap_or(Format::Obj), mesh, self.bytes);
+		if mesh.navigation.is_some() {
+			rows.push(("Navigation", self.stage.mode().label().to_owned()));
+		}
+		for (label, value) in rows {
 			ui!(ui, r.dl => <dt>{label.to_owned()}</dt>);
 			ui!(ui, r.dl => <dd>{value}</dd>);
+		}
+		// The viewpoints a person can pick: those with a description (§6.53
+		// recommends not presenting the others).
+		self.vp_buttons.clear();
+		let viewpoints = self.stage.viewpoints();
+		if !viewpoints.is_empty() {
+			let v = ui!(ui, r.root =>
+				<div class="ed-mdl-sec">
+					<div class="ed-mdl-h">"Viewpoints"</div>
+					<ul ref=list class="ed-mdl-list"/>
+				</div>
+			);
+			let id = self.id;
+			for (index, description) in viewpoints {
+				let li = ui!(ui, v.list =>
+					<li>
+						<button ref=btn class="ed-mdl-vp" aria-pressed="false" title={description.clone()}
+							on:pointerdown={|_app: &mut A, ev| ev.stop()}
+							on:click={move |app: &mut A, _| view_from(app, id, index)}>{description}</button>
+					</li>
+				);
+				self.vp_buttons.push((index, li.btn));
+			}
+			self.bound = None;
+			self.mark_bound(ui);
 		}
 		if !mesh.materials.is_empty() {
 			let m = ui!(ui, r.root =>
@@ -1422,47 +1614,25 @@ impl ModelView {
 				}
 			}
 		}
-		// What did not load: files the parse needed, libraries, inlined
-		// scenes, and maps none of whose candidates loaded.
-		let missing: Vec<(&str, &str)> = self
-			.required
-			.iter()
-			.filter_map(|r| match &r.state {
-				FileState::Missing(why) => Some((r.path.as_str(), why.as_str())),
-				_ => None,
-			})
-			.chain(self.libraries.iter().filter_map(|l| match &l.state {
-				LibraryState::Missing(why) => Some((l.path.as_str(), why.as_str())),
-				_ => None,
-			}))
-			.chain(
-				self
-					.inlines
-					.iter()
-					.flat_map(|i| &i.failed)
-					.map(|(p, w)| (p.as_str(), w.as_str())),
-			)
-			.chain(
-				self
-					.textures
-					.iter()
-					.filter(|t| matches!(t.state, TextureState::Missing))
-					.flat_map(|t| &t.failed)
-					.map(|(p, w)| (display(p), w.as_str())),
-			)
-			.collect();
-		if !missing.is_empty() {
+		let sections = [
+			("Not loaded", self.not_loaded(mesh)),
+			("Not shown", not_shown(mesh, self.stage.lights_dropped())),
+		];
+		for (heading, facts) in sections {
+			if facts.is_empty() {
+				continue;
+			}
 			let m = ui!(ui, r.root =>
 				<div class="ed-mdl-sec">
-					<div class="ed-mdl-h">"Not loaded"</div>
+					<div class="ed-mdl-h">{heading}</div>
 					<ul ref=list class="ed-mdl-list"/>
 				</div>
 			);
-			for (path, why) in missing {
+			for (what, why) in facts {
 				ui!(ui, m.list =>
-					<li class="ed-mdl-miss" title={why.to_owned()}>
-						<span class="ed-mdl-mn">{path.to_owned()}</span>
-						<span class="ed-mdl-mx">{why.to_owned()}</span>
+					<li class="ed-mdl-miss" title={why.clone()}>
+						<span class="ed-mdl-mn">{what}</span>
+						<span class="ed-mdl-mx">{why}</span>
 					</li>
 				);
 			}
@@ -1472,8 +1642,45 @@ impl ModelView {
 		ui.add_class(self.info_btn, "on");
 	}
 
+	/// What did not load, and why: files the parse needed, libraries,
+	/// inlined scenes, maps none of whose candidates loaded, and what a
+	/// VRML scene names remotely (never fetched).
+	fn not_loaded(&self, mesh: &Mesh) -> Vec<(String, String)> {
+		let required = self.required.iter().filter_map(|r| match &r.state {
+			FileState::Missing(why) => Some((r.path.as_str(), why.as_str())),
+			_ => None,
+		});
+		let libraries = self.libraries.iter().filter_map(|l| match &l.state {
+			LibraryState::Missing(why) => Some((l.path.as_str(), why.as_str())),
+			_ => None,
+		});
+		let inlines = self
+			.inlines
+			.iter()
+			.flat_map(|i| &i.failed)
+			.map(|(p, w)| (p.as_str(), w.as_str()));
+		let textures = self
+			.textures
+			.iter()
+			.filter(|t| matches!(t.state, TextureState::Missing))
+			.flat_map(|t| &t.failed)
+			.map(|(p, w)| (display(p), w.as_str()));
+		let remote = mesh
+			.unsupported
+			.remote
+			.iter()
+			.map(|(resource, url)| (url.as_str(), remote_why(*resource)));
+		required
+			.chain(libraries)
+			.chain(inlines)
+			.chain(textures)
+			.chain(remote)
+			.map(|(what, why)| (what.to_owned(), why.to_owned()))
+			.collect()
+	}
+
 	/// Closes the popover; true when it was open.
-	fn close_info<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+	fn close_info<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
 		if self.popover.is_some() {
 			self.toggle_info(ui);
 			true
@@ -1481,6 +1688,182 @@ impl ModelView {
 			false
 		}
 	}
+
+	/// Marks the popover's button of the viewpoint bound now (a click, an
+	/// `Anchor` or the scene's own events bind them).
+	fn mark_bound<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		let bound = self.stage.bound_viewpoint();
+		if bound == self.bound {
+			return;
+		}
+		self.bound = bound;
+		for &(index, btn) in &self.vp_buttons {
+			let on = Some(index) == bound;
+			ui.toggle_class(btn, "on", on);
+			ui.set_attr(btn, "aria-pressed", if on { "true" } else { "false" });
+		}
+	}
+
+	/// Binds viewpoint `index` of the scene (the popover's list): the view
+	/// goes there.
+	pub fn bind_viewpoint<A: 'static>(&mut self, ui: &mut Ui<A>, index: usize) {
+		self.stage.bind_viewpoint(ui, index);
+		self.mark_bound(ui);
+	}
+
+	/// Binds the scene's viewpoint named `name` (an `Anchor` to
+	/// `file.wrl#name` opened this file): now when a scene shows and no
+	/// parse runs, else once the next parse lands. Nothing happens when the
+	/// scene has no viewpoint by that name.
+	pub fn show_viewpoint<A: 'static>(&mut self, ui: &mut Ui<A>, name: &str) {
+		self.viewpoint = Some(name.to_owned());
+		self.bind_named(ui);
+	}
+
+	/// Binds the viewpoint [`Self::show_viewpoint`] named, once a scene is
+	/// shown and no parse runs.
+	fn bind_named<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if self.parse.is_some() || self.mesh.is_none() {
+			return;
+		}
+		let Some(name) = self.viewpoint.take() else {
+			return;
+		};
+		let found = self.mesh.as_ref().and_then(|m| {
+			m.viewpoints
+				.iter()
+				.position(|v| v.name.as_deref() == Some(name.as_str()))
+		});
+		if let Some(index) = found {
+			self.bind_viewpoint(ui, index);
+		} else {
+			tracing::debug!(name = %self.name, viewpoint = %name, "no such viewpoint");
+		}
+	}
+
+	/// Shows the navigation mode control when the scene allows several
+	/// modes, pressing the mode in effect (a key, or the scene binding
+	/// another `NavigationInfo`, may change either).
+	fn sync_nav<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		let modes = self.stage.modes();
+		let mode = self.stage.mode();
+		if let Some((seg, shown)) = &self.nav
+			&& *shown == modes
+		{
+			seg.set_value(ui, navigate_name(mode));
+			return;
+		}
+		self.nav = None;
+		ui.clear_children(self.nav_el);
+		if modes.len() < 2 {
+			return;
+		}
+		let id = self.id;
+		let mut seg = Segmented::<A>::default()
+			.value(navigate_name(mode))
+			.on_change(move |app: &mut A, value: &str| navigate(app, id, value));
+		for &m in &modes {
+			seg = seg.option(navigate_name(m), m.label());
+		}
+		let handle = seg.mount(ui, self.nav_el);
+		ui.add_class(handle.root, "mode-seg");
+		ui.set_attr(handle.root, "aria-label", "Navigation");
+		ui.set_attr(handle.root, "title", "Navigation  N");
+		self.nav = Some((handle, modes));
+	}
+
+	/// Opens what the scene's `Anchor`s ask for: the file, relative to the
+	/// model's folder, through the host (seen from its viewpoint when the
+	/// url names one); beside this view when the `Anchor`'s `parameter`
+	/// names a new target (`target=_blank`), else in its place (§6.2).
+	fn open_anchors<A: EditorHost>(&self, ui: &mut Ui<A>) {
+		for action in self.stage.actions() {
+			let Action::Open { url, viewpoint, parameter } = action;
+			let path = resolve("", &url);
+			if path.is_empty() {
+				continue;
+			}
+			tracing::debug!(name = %self.name, url, ?viewpoint, "anchor opens a file");
+			let beside = parameter.iter().any(|p| new_target(p));
+			let target = OpenTarget::Path { path, line: None, col: None, fragment: viewpoint };
+			let mods = Modifiers { alt: beside, ..Modifiers::default() };
+			let id = self.id;
+			ui.after(0.0, move |app: &mut A| app.open(id, &target, mods));
+		}
+	}
+}
+
+/// Whether `Anchor` parameter `p` names a target other than the current
+/// world's place (`target=_blank`, a frame name): the file opens beside.
+fn new_target(p: &str) -> bool {
+	p.split_once('=').is_some_and(|(key, value)| {
+		key.trim().eq_ignore_ascii_case("target")
+			&& !matches!(value.trim(), "" | "_self" | "_top" | "_parent")
+	})
+}
+
+/// A navigation mode as the mode control's value.
+const fn navigate_name(mode: Navigate) -> &'static str {
+	match mode {
+		Navigate::Examine => "examine",
+		Navigate::Walk => "walk",
+		Navigate::Fly => "fly",
+		Navigate::None => "none",
+	}
+}
+
+/// The navigation mode control: the stage moves the way picked.
+fn navigate<A: EditorHost>(app: &mut A, id: u64, value: &str) {
+	let Some(mode) = Navigate::ALL
+		.into_iter()
+		.find(|&m| navigate_name(m) == value)
+	else {
+		return;
+	};
+	with(app, id, |ui, v| {
+		v.stage.set_mode(ui, mode);
+		v.focus(ui);
+	});
+}
+
+/// A viewpoint button of the popover: the view goes there.
+fn view_from<A: EditorHost>(app: &mut A, id: u64, index: usize) {
+	with(app, id, |ui, v| v.bind_viewpoint(ui, index));
+}
+
+/// Why a remote url a VRML scene names did not load ([`Resource`]).
+const fn remote_why(resource: Resource) -> &'static str {
+	match resource {
+		Resource::Texture | Resource::Background => "remote images are not loaded",
+		Resource::Scene => "remote scenes are not loaded",
+		Resource::Prototype => "remote files are not loaded",
+		Resource::Anchor => "remote links are not opened",
+	}
+}
+
+/// What a scene holds that Tern does not play or draw, and why: VRML
+/// scripts (never run), movie textures and sound (§6.28, §6.3, §6.42),
+/// text no font draws, and lights past the GPU's (`dropped` of them).
+fn not_shown(mesh: &Mesh, dropped: usize) -> Vec<(String, String)> {
+	let u = &mesh.unsupported;
+	let mut out = Vec::new();
+	for (n, one, many, why) in [
+		(u.scripts, "script", "scripts", "not run"),
+		(u.movies, "movie texture", "movie textures", "not played"),
+		(u.sounds, "sound", "sounds", "no audio"),
+	] {
+		if n > 0 {
+			out.push((count(n, one, many), why.to_owned()));
+		}
+	}
+	if mesh.fonts_missing {
+		out.push((String::from("Text"), String::from("no font has its characters")));
+	}
+	if dropped > 0 {
+		let why = format!("more than {} lights", gfx::MAX_MODEL_LIGHTS);
+		out.push((count(dropped, "light", "lights"), why));
+	}
+	out
 }
 
 /// The last component of `path`.
@@ -1669,6 +2052,56 @@ fn folder(path: &str) -> String {
 	}
 }
 
+/// The files read beside the model (`files`) and those that could not be
+/// read (the `required` ones missing) as a file in folder `base` names them,
+/// with the fonts: what an inlined scene there parses with (its
+/// `EXTERNPROTO`s). Files outside `base`'s reach (above a folder outside
+/// the model's) are left out: the inline lists them again.
+fn inline_files(files: &Files, required: &[Required], base: &str) -> Files {
+	let mut out = Files::default();
+	out.set_fonts(ModelFonts::shared());
+	for (path, bytes) in files.iter() {
+		if let Some(path) = relative(base, path) {
+			out.insert(&path, Arc::clone(bytes));
+		}
+	}
+	for file in required {
+		if matches!(file.state, FileState::Missing(_))
+			&& let Some(path) = relative(base, &file.path)
+		{
+			out.mark_absent(&path);
+		}
+	}
+	out
+}
+
+/// `path` (relative to the model's folder) as a file in folder `base` (a
+/// [`folder`] of a [`resolve`]d path) names it: `sub/a.wrl` from `sub` is
+/// `a.wrl`, `a.wrl` from `sub` is `../a.wrl`. Absolute paths stay as they
+/// are. None when `base` climbs above the model's folder and `path` is not
+/// inside it (the way back down is not known).
+fn relative(base: &str, path: &str) -> Option<String> {
+	let absolute =
+		|p: &str| p.starts_with('/') || p.starts_with('~') || p.as_bytes().get(1) == Some(&b':');
+	if base.is_empty() || absolute(path) {
+		return Some(path.to_owned());
+	}
+	if absolute(base) {
+		return None;
+	}
+	let mut from: Vec<&str> = base.split('/').collect();
+	let mut to: Vec<&str> = path.split('/').collect();
+	let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+	if from[common..].contains(&"..") {
+		return None;
+	}
+	from.drain(..common);
+	to.drain(..common);
+	let mut out: Vec<&str> = vec![".."; from.len()];
+	out.extend(to);
+	Some(out.join("/"))
+}
+
 /// Whether `url` names a URL with a scheme (`http:`, `https:`, `data:`, …)
 /// rather than a file: those are not fetched (`C:` is a drive).
 fn is_url(url: &str) -> bool {
@@ -1772,13 +2205,15 @@ mod tests {
 	/// A host holding one model view: records what it is asked for.
 	struct App {
 		/// The UI.
-		ui:    Ui<Self>,
+		ui:     Ui<Self>,
 		/// The view.
-		model: ModelView,
+		model:  ModelView,
 		/// Assets asked, oldest first.
-		asked: Vec<String>,
+		asked:  Vec<String>,
+		/// Links opened, oldest first.
+		opened: Vec<(OpenTarget, Modifiers)>,
 		/// Document time (ms).
-		now:   f64,
+		now:    f64,
 	}
 
 	impl HasUi for App {
@@ -1809,6 +2244,10 @@ mod tests {
 		fn asset(&mut self, _id: u64, path: &str) {
 			self.asked.push(path.to_owned());
 		}
+
+		fn open(&mut self, _id: u64, target: &OpenTarget, mods: Modifiers) {
+			self.opened.push((target.clone(), mods));
+		}
 	}
 
 	impl App {
@@ -1819,7 +2258,7 @@ mod tests {
 			let tools = ui.create(Tag::Div);
 			ui.append(body, tools);
 			let model = ModelView::mount(&mut ui, body, tools, 1);
-			let mut app = Self { ui, model, asked: Vec::new(), now: 0.0 };
+			let mut app = Self { ui, model, asked: Vec::new(), opened: Vec::new(), now: 0.0 };
 			let waker: Waker = Arc::new(|| {});
 			let Self { ui, model, .. } = &mut app;
 			model.load(ui, Arc::from(bytes), name, &waker);
@@ -2056,6 +2495,23 @@ mod tests {
 	}
 
 	#[test]
+	fn a_world_of_a_background_alone_shows_its_sky() {
+		let mut app = App::open(b"#VRML V2.0 utf8\nBackground { skyColor 0 0 1 }\n", "sky.wrl");
+		app.settle();
+		assert!(app.model.failure.is_none(), "{:?}", app.model.failure);
+		assert!(!app.model.hollow);
+		assert!(app.shown().is_empty());
+		let sky = app
+			.model
+			.stage
+			.look()
+			.background
+			.clone()
+			.expect("a backdrop");
+		assert_eq!(sky.sky_colors, [[0.0, 0.0, 1.0]]);
+	}
+
+	#[test]
 	fn a_scene_whose_inlines_all_fail_says_it_shows_nothing() {
 		let top = b"#VRML V2.0 utf8\nInline { url \"gone.wrl\" }\n";
 		let mut app = App::open(top, "top.wrl");
@@ -2265,5 +2721,194 @@ mod tests {
 		assert_eq!(display(app.failed()[0]), "data:image/png", "the popover hides the payload");
 		assert_eq!(image_name("image/png"), "image/png");
 		assert_eq!(image_name("tex/wood.png"), "wood.png");
+	}
+
+	/// `lib/thing.wrl`: the prototype `Thing`, a box.
+	const THING: &[u8] = b"#VRML V2.0 utf8\nPROTO Thing [] { Shape { geometry Box {} } }\n";
+
+	#[test]
+	fn externproto_files_are_asked_and_used() {
+		let top = b"#VRML V2.0 utf8\n\
+			EXTERNPROTO Thing [] [\"http://example.com/t.wrl\" \"lib/thing.wrl\"]\nThing {}\n";
+		let mut app = App::open(top, "models/top.wrl");
+		assert!(app.mesh().is_empty(), "the instance waits for its prototype");
+		assert_eq!(app.asks(), ["lib/thing.wrl"], "the remote url is passed over");
+		app.answer("lib/thing.wrl", Ok(THING));
+		app.until("the parse again", |app| {
+			app.model.parse.is_none() && app.mesh().stats.triangles == 12
+		});
+		app.settle();
+		assert_eq!(app.model.rounds, 2);
+		assert!(!app.model.hollow);
+
+		// An inlined scene's prototype file is relative to the inline's
+		// folder; once read, the scene parses again with it.
+		let top = b"#VRML V2.0 utf8\nInline { url \"sub/a.wrl\" }\n";
+		let a = b"#VRML V2.0 utf8\nEXTERNPROTO Thing [] \"lib/thing.wrl\"\nThing {}\n";
+		let mut app = App::open(top, "top.wrl");
+		assert_eq!(app.asks(), ["sub/a.wrl"]);
+		app.answer("sub/a.wrl", Ok(a));
+		app.until("its prototype asked", |app| app.asked.iter().any(|p| p == "sub/lib/thing.wrl"));
+		app.asked.clear();
+		app.answer("sub/lib/thing.wrl", Ok(THING));
+		app.until("the inline asked again", |app| app.asked.iter().any(|p| p == "sub/a.wrl"));
+		app.asked.clear();
+		app.answer("sub/a.wrl", Ok(a));
+		app.until("the instance drawn", |app| app.mesh().stats.triangles == 12);
+		app.settle();
+		assert!(app.asks().is_empty(), "nothing more is needed");
+	}
+
+	#[test]
+	fn inline_files_name_the_model_files_from_the_inline_folder() {
+		assert_eq!(relative("sub", "sub/lib/a.wrl").as_deref(), Some("lib/a.wrl"));
+		assert_eq!(relative("sub/deep", "a.wrl").as_deref(), Some("../../a.wrl"));
+		assert_eq!(relative("sub/x", "sub/y/a.wrl").as_deref(), Some("../y/a.wrl"));
+		assert_eq!(relative("", "a.wrl").as_deref(), Some("a.wrl"));
+		assert_eq!(relative("sub", "/abs/a.wrl").as_deref(), Some("/abs/a.wrl"));
+		assert_eq!(relative("../up", "a.wrl"), None, "no way back down from above");
+		assert_eq!(relative("../up", "../up/a.wrl").as_deref(), Some("a.wrl"));
+		assert_eq!(relative("/abs", "a.wrl"), None);
+		let mut files = Files::default();
+		files.insert("sub/lib/a.wrl", Arc::from(&b"x"[..]));
+		files.insert("b.wrl", Arc::from(&b"y"[..]));
+		let gone =
+			Required { path: String::from("sub/gone.wrl"), state: FileState::Missing(String::new()) };
+		let rebased = inline_files(&files, &[gone], "sub");
+		assert_eq!(rebased.get("lib/a.wrl"), stencil_mesh::Lookup::Found(b"x"));
+		assert_eq!(rebased.get("../b.wrl"), stencil_mesh::Lookup::Found(b"y"));
+		assert_eq!(rebased.get("gone.wrl"), stencil_mesh::Lookup::Absent);
+		assert_eq!(rebased.get("sub/lib/a.wrl"), stencil_mesh::Lookup::Unknown);
+		assert!(rebased.fonts().is_some(), "inlined text draws too");
+	}
+
+	#[test]
+	fn panorama_faces_load_like_maps() {
+		let wrl = b"#VRML V2.0 utf8\nBackground { skyColor 0 0 1 frontUrl \"sky/front.png\"\n\
+			backUrl \"http://example.com/back.png\" topUrl [\"missing.png\" \"sky/top.png\"] }\n\
+			Shape { geometry Box {} }\n";
+		let mut app = App::open(wrl, "harbour.wrl");
+		assert_eq!(app.asks(), ["sky/front.png", "missing.png"], "front, then top");
+		app.answer("sky/front.png", Ok(&png(&[Rgba8::new(0, 0, 255, 255)])));
+		app.answer("missing.png", Err("no such file"));
+		assert_eq!(app.asks(), ["sky/top.png"]);
+		app.answer("sky/top.png", Ok(&png(&[Rgba8::new(255, 255, 255, 255)])));
+		app.settle();
+		assert_eq!(app.failed(), ["missing.png"]);
+		let textures = app.model.decoded();
+		assert!(textures.file("sky/front.png").is_some() && textures.file("sky/top.png").is_some());
+		assert!(textures.file("missing.png").is_some(), "by every url the face names");
+		let mesh = app.mesh().clone();
+		let not_loaded = app.model.not_loaded(&mesh);
+		assert!(not_loaded.contains(&(
+			String::from("http://example.com/back.png"),
+			String::from(remote_why(Resource::Background))
+		)));
+		assert_eq!(app.shown().textures().len(), 2, "both faces reach the model");
+	}
+
+	/// The texts of the elements matching `selector`.
+	fn texts(app: &App, selector: &str) -> Vec<String> {
+		app.ui
+			.query_all(selector)
+			.expect("a selector")
+			.into_iter()
+			.map(|n| app.ui.text_content(n))
+			.collect()
+	}
+
+	#[test]
+	fn the_popover_names_the_world_its_viewpoints_and_what_is_not_shown() {
+		let wrl = b"#VRML V2.0 utf8\n\
+			WorldInfo { title \"Harbour\" info [\"Built in 1997\" \"\"] }\n\
+			Viewpoint { description \"Pier\" }\n\
+			Viewpoint { description \"\" }\n\
+			DEF Tower Viewpoint { position 0 50 0 description \"Tower\" }\n\
+			Script { url \"javascript: function f() {}\" }\n\
+			Sound { source AudioClip { url \"horn.wav\" } }\n\
+			Shape { appearance Appearance { texture MovieTexture { url \"http://example.com/m.mpg\" } }\n\
+				geometry Box {} }\n\
+			Inline { url \"http://example.com/far.wrl\" }\n\
+			Anchor { url \"https://example.com/\" children Shape { geometry Sphere {} } }\n";
+		let mut app = App::open(wrl, "models/harbour.wrl");
+		app.settle();
+		let App { ui, model, .. } = &mut app;
+		model.toggle_info(ui);
+		assert_eq!(texts(&app, ".ed-mdl-info .ed-info-t"), ["Harbour"], "WorldInfo names it");
+		assert_eq!(texts(&app, ".ed-mdl-about p"), ["Built in 1997"]);
+		assert_eq!(texts(&app, ".ed-mdl-vp"), ["Pier", "Tower"], "no description: not listed");
+		assert_eq!(texts(&app, ".ed-mdl-vp.on"), ["Pier"], "the first is bound at load");
+		let App { ui, model, .. } = &mut app;
+		model.bind_viewpoint(ui, 2);
+		app.frame();
+		assert_eq!(texts(&app, ".ed-mdl-vp.on"), ["Tower"]);
+		let missing = texts(&app, ".ed-mdl-miss .ed-mdl-mn");
+		for url in ["http://example.com/m.mpg", "http://example.com/far.wrl", "https://example.com/"]
+		{
+			assert!(missing.iter().any(|m| m == url), "{url} in {missing:?}");
+		}
+		for fact in ["1 script", "1 movie texture", "1 sound"] {
+			assert!(missing.iter().any(|m| m == fact), "{fact} in {missing:?}");
+		}
+		assert!(!missing.iter().any(|m| m == "horn.wav"), "audio is not asked for at all");
+
+		let mut mesh = app.mesh().clone();
+		mesh.fonts_missing = true;
+		let shown = not_shown(&mesh, 3);
+		assert!(shown.iter().any(|(what, _)| what == "Text"));
+		assert!(shown.iter().any(|(what, _)| what == "3 lights"));
+		mesh.unsupported = stencil_mesh::Unsupported::default();
+		mesh.fonts_missing = false;
+		assert!(not_shown(&mesh, 0).is_empty());
+	}
+
+	#[test]
+	fn a_named_viewpoint_binds_once_the_scene_parsed() {
+		let wrl = b"#VRML V2.0 utf8\nViewpoint { description \"Pier\" }\n\
+			DEF Tower Viewpoint { position 0 50 0 description \"Tower\" }\nShape { geometry Box {} }\n";
+		let mut ui = Ui::<App>::new();
+		let body = ui.body();
+		let tools = ui.create(Tag::Div);
+		ui.append(body, tools);
+		let mut model = ModelView::mount(&mut ui, body, tools, 1);
+		model.show_viewpoint(&mut ui, "Tower");
+		let mut app = App { ui, model, asked: Vec::new(), opened: Vec::new(), now: 0.0 };
+		let waker: Waker = Arc::new(|| {});
+		let App { ui, model, .. } = &mut app;
+		model.load(ui, Arc::from(&wrl[..]), "harbour.wrl", &waker);
+		app.settle();
+		assert_eq!(app.model.stage.bound_viewpoint(), Some(1));
+		let App { ui, model, .. } = &mut app;
+		model.show_viewpoint(ui, "Nowhere");
+		assert_eq!(app.model.stage.bound_viewpoint(), Some(1), "an unknown name changes nothing");
+	}
+
+	#[test]
+	fn an_anchor_click_opens_its_file_from_the_model_folder() {
+		let wrl = b"#VRML V2.0 utf8\n\
+			Anchor { url \"../next/b.wrl#Tower\" parameter \"target=_blank\"\n\
+				children Shape { geometry Box {} } }\n";
+		let mut app = App::open(wrl, "models/a.wrl");
+		app.settle();
+		let click = |down| stencil_mesh::vrml::Pointer {
+			origin: [0.0, 0.0, 10.0].into(),
+			direction: [0.0, 0.0, -1.0].into(),
+			down,
+			over_stage: true,
+		};
+		for down in [true, false] {
+			let App { ui, model, .. } = &mut app;
+			model.stage.world(ui, |w| w.pointer(w.now(), &click(down)));
+		}
+		app.until("the open", |app| !app.opened.is_empty());
+		let (target, mods) = &app.opened[0];
+		assert_eq!(target, &OpenTarget::Path {
+			path:     String::from("../next/b.wrl"),
+			line:     None,
+			col:      None,
+			fragment: Some(String::from("Tower")),
+		});
+		assert!(mods.alt, "target=_blank opens beside");
+		assert!(new_target("target=frame2") && !new_target("target=_self") && !new_target("x=1"));
 	}
 }

@@ -119,6 +119,51 @@ pub fn read(format: Format, bytes: &[u8]) -> Result<Info, Error> {
 	Ok(info)
 }
 
+/// The VRML97 texture component class of `bytes` (4.6.11.2).
+///
+/// 1 intensity, 2 intensity and alpha, 3 RGB, 4 RGBA, told by the file's
+/// stored color model rather than its pixel values, so a gray-valued RGB
+/// image is still 3 and an opaque RGBA one still 4. A PNG `tRNS` chunk or a
+/// GIF transparent index adds alpha. `None` when the headers do not say
+/// (broken headers, or a palette whose entries may carry alpha), leaving the
+/// caller to judge by the pixels.
+pub fn components(format: Format, bytes: &[u8]) -> Option<u8> {
+	let (color, keyed) = match format {
+		Format::Png => (read(format, bytes).ok()?.color, png_keyed(bytes)),
+		Format::Gif => gif_keyed(bytes)
+			.map(|(info, keyed)| (info.color, keyed))
+			.ok()?,
+		_ => (read(format, bytes).ok()?.color, false),
+	};
+	let palette_alpha = matches!(format, Format::Png | Format::Gif | Format::Bmp);
+	Some(match (color, keyed) {
+		(ColorType::Gray, false) => 1,
+		(ColorType::Gray, true) | (ColorType::GrayAlpha, _) => 2,
+		(ColorType::Rgb | ColorType::YCbCr | ColorType::Cmyk | ColorType::Ycck, false) => 3,
+		(ColorType::Indexed, false) if palette_alpha => 3,
+		(ColorType::Rgb | ColorType::YCbCr | ColorType::Cmyk | ColorType::Ycck, true)
+		| (ColorType::Rgba, _) => 4,
+		(ColorType::Indexed, true) if palette_alpha => 4,
+		(ColorType::Indexed, _) => return None,
+	})
+}
+
+/// Whether a PNG has a `tRNS` chunk before its image data: a transparent
+/// gray or RGB key, or alpha for palette entries.
+fn png_keyed(bytes: &[u8]) -> bool {
+	let mut at = 8;
+	while let Some(head) = bytes.get(at..at + 8) {
+		match &head[4..8] {
+			b"tRNS" => return true,
+			b"IDAT" | b"IEND" => return false,
+			_ => {},
+		}
+		let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+		at = at.saturating_add(12).saturating_add(len);
+	}
+	false
+}
+
 /// An [`Info`] for a `width × height` still of `format` with nothing else
 /// known yet.
 pub const fn still(format: Format, width: u32, height: u32, depth: u8, color: ColorType) -> Info {
@@ -306,6 +351,13 @@ fn jpeg(bytes: &[u8]) -> Result<Info, Error> {
 /// (delays), the Netscape looping extension, and image descriptors whose
 /// LZW data is skipped sub-block by sub-block. Only complete frames count.
 fn gif(bytes: &[u8]) -> Result<Info, Error> {
+	gif_keyed(bytes).map(|(info, _)| info)
+}
+
+/// [`gif`] and whether any graphic control extension names a transparent
+/// index.
+fn gif_keyed(bytes: &[u8]) -> Result<(Info, bool), Error> {
+	let mut keyed = false;
 	let le16 = |at: usize| {
 		bytes
 			.get(at..at + 2)
@@ -341,6 +393,7 @@ fn gif(bytes: &[u8]) -> Result<Info, Error> {
 					break;
 				};
 				if label == 0xf9 && bytes.get(at + 2) == Some(&4) {
+					keyed |= bytes.get(at + 3).is_some_and(|&flags| flags & 1 != 0);
 					delay = le16(at + 4).unwrap_or(0);
 				}
 				if label == 0xff
@@ -373,7 +426,7 @@ fn gif(bytes: &[u8]) -> Result<Info, Error> {
 	}
 	info.frames = frames;
 	info.duration_ms = duration;
-	Ok(info)
+	Ok((info, keyed))
 }
 
 /// One `ANMF` frame header of an animated WebP.
@@ -497,6 +550,50 @@ mod tests {
 			.unwrap();
 		writer.finish().unwrap();
 		out
+	}
+
+	/// A 1×1 PNG of `color` with `pixel`, plus a `tRNS` chunk when given.
+	fn png_of(color: png::ColorType, pixel: &[u8], trns: Option<&[u8]>) -> Vec<u8> {
+		let mut out = Vec::new();
+		let mut encoder = png::Encoder::new(&mut out, 1, 1);
+		encoder.set_color(color);
+		if color == png::ColorType::Indexed {
+			encoder.set_palette(vec![10, 20, 30]);
+		}
+		if let Some(trns) = trns {
+			encoder.set_trns(trns.to_vec());
+		}
+		let mut writer = encoder.write_header().unwrap();
+		writer.write_image_data(pixel).unwrap();
+		writer.finish().unwrap();
+		out
+	}
+
+	#[test]
+	fn components_follow_the_stored_color_model_not_the_pixels() {
+		use png::ColorType as C;
+		let class = |bytes: Vec<u8>| components(Format::sniff(&bytes).unwrap(), &bytes);
+		assert_eq!(class(png_of(C::Grayscale, &[80], None)), Some(1));
+		assert_eq!(class(png_of(C::Grayscale, &[80], Some(&[0, 9]))), Some(2));
+		// Opaque, yet the file stores alpha.
+		assert_eq!(class(png_of(C::GrayscaleAlpha, &[80, 255], None)), Some(2));
+		// Gray values, yet the file stores color.
+		assert_eq!(class(png_of(C::Rgb, &[80, 80, 80], None)), Some(3));
+		assert_eq!(class(png_of(C::Rgb, &[80, 80, 80], Some(&[0, 1, 0, 2, 0, 3]))), Some(4));
+		assert_eq!(class(png_of(C::Rgba, &[80, 80, 80, 255], None)), Some(4));
+		assert_eq!(class(png_of(C::Indexed, &[0], None)), Some(3));
+		assert_eq!(class(png_of(C::Indexed, &[0], Some(&[255]))), Some(4));
+		assert_eq!(class(jpeg_with(&[], 1, 1, &[1])), Some(1));
+		assert_eq!(class(jpeg_with(&[], 1, 1, &[1, 2, 3])), Some(3));
+		assert_eq!(class(gif_with(&[0], None)), Some(3));
+		let mut keyed = Vec::new();
+		{
+			let mut encoder = gif::Encoder::new(&mut keyed, 1, 1, &[0, 0, 0, 9, 9, 9]).unwrap();
+			let frame = gif::Frame::from_indexed_pixels(1, 1, vec![0], Some(1));
+			encoder.write_frame(&frame).unwrap();
+		}
+		assert_eq!(class(keyed), Some(4));
+		assert_eq!(components(Format::Png, b"broken"), None);
 	}
 
 	#[test]

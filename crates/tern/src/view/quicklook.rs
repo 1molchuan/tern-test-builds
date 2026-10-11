@@ -134,7 +134,7 @@ pub fn browser(app: &mut Tern) -> Option<BrowserMut<'_, Tern>> {
 /// nothing to peek at (a link within the document).
 pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 	let target = match target {
-		OpenTarget::Path { path, line, col } if !path.is_empty() => {
+		OpenTarget::Path { path, line, col, .. } if !path.is_empty() => {
 			let Some(file) = file::linked_file(app, owner, path) else {
 				return false;
 			};

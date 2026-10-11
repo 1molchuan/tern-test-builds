@@ -226,7 +226,7 @@
 }
 /* the mode control: the kit's sliding-thumb segmented pill at bar scale;
    the pressed segment sits on a lifted card in --t1, the others in --t3 */
-.ed-modes .seg {
+:is(.ed-modes, .ed-mdl-nav) .seg {
 	&.mode-seg {
 		height: 24px;
 		margin: 0;

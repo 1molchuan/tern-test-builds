@@ -2310,7 +2310,7 @@ pub fn location_target(text: &str) -> Option<OpenTarget> {
 		return None;
 	}
 	let (path, line, col) = split_position(text);
-	Some(OpenTarget::Path { path: path.to_owned(), line, col })
+	Some(OpenTarget::Path { path: path.to_owned(), line, col, fragment: None })
 }
 
 /// Splits `path[:line[:col]]` or `path:start-end` (a range names its first

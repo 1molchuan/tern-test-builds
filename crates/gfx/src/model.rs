@@ -1,20 +1,27 @@
 //! 3D models for [`Scene::model`](crate::Scene::model): vertices, indexed
 //! triangle/line/point parts and their materials, validated once so the GPU
-//! never reads out of bounds, plus how a draw sees them ([`ModelView`]).
+//! never reads out of bounds, plus how a draw sees them ([`ModelView`]) and
+//! what changes between draws without re-uploading it ([`ModelState`]).
 //!
-//! Materials shade Blinn-Phong or metallic-roughness ([`ModelPbr`]) under a
-//! fixed light rig, with up to one texture per [`ModelSlot`]; [`Model::new`]
-//! builds every texture's mip chain once (off the render thread when the
-//! model is built on a worker).
+//! Vertices hang from nodes ([`ModelVertex::node`]): frames a state moves or
+//! hides per draw ([`ModelState::nodes`]). Materials shade Blinn-Phong or
+//! metallic-roughness ([`ModelPbr`]) under a studio rig, or the VRML97
+//! lighting model with the state's lights ([`ModelLighting::Vrml`]), with up
+//! to one texture per [`ModelSlot`]; a state also brings fog ([`ModelFog`])
+//! and a backdrop ([`ModelBackground`]). [`Model::new`] builds every
+//! texture's mip chain once (off the render thread when the model is built
+//! on a worker); renderers upload each image once however many models share
+//! it.
 
 use std::{
 	ops::Range,
 	sync::{
-		Arc, LazyLock,
+		Arc, LazyLock, Weak,
 		atomic::{AtomicU64, Ordering},
 	},
 };
 
+use glam::{Mat3, Mat4, Vec3};
 use stencil_color::{Rgba, Rgba8};
 
 use crate::image::{ImageData, ImageFormat};
@@ -44,6 +51,9 @@ pub struct ModelVertex {
 	/// Straight sRGB, multiplied into the material's diffuse (unless the
 	/// material ignores vertex colors); alpha below 255 blends the part.
 	pub color:    Rgba8,
+	/// The node whose frame `position`, `normal` and `tangent` are in: an
+	/// index into [`ModelState::nodes`]; 0 is the model frame.
+	pub node:     u32,
 }
 
 /// The primitive a [`ModelPart`]'s indices form.
@@ -270,7 +280,9 @@ pub struct ModelMaterial {
 	/// Straight sRGB Blinn-Phong highlight color (transparent black: none;
 	/// alpha scales it). Unused with `pbr`.
 	pub specular:           Rgba,
-	/// Blinn-Phong exponent.
+	/// Blinn-Phong exponent: at least 1 under the studio, any non-negative
+	/// value under [`ModelLighting::Vrml`] (0 lights every face it reaches
+	/// at full highlight).
 	pub shininess:          f32,
 	/// 0..=1, multiplied into the alpha (see [`ModelAlpha`]).
 	pub opacity:            f32,
@@ -303,6 +315,13 @@ pub struct ModelMaterial {
 	pub bump_scale:         f32,
 	/// How much of the occlusion map applies, 0..=1.
 	pub occlusion_strength: f32,
+	/// Share of [`ModelLighting::Vrml`] lights' [`ModelLight::ambient`]
+	/// light it reflects (VRML `ambientIntensity`); the studio ignores it.
+	pub ambient:            f32,
+	/// Which of [`ModelLighting::Vrml`]'s lights reach it: bit `i % 32` of
+	/// word `i / 32` for light `i` (the headlight always does). A VRML
+	/// `DirectionalLight` lights only its group. Default: all.
+	pub lights:             [u32; 4],
 }
 
 impl Default for ModelMaterial {
@@ -324,6 +343,8 @@ impl Default for ModelMaterial {
 			normal_scale:       [1.0; 2],
 			bump_scale:         1.0,
 			occlusion_strength: 1.0,
+			ambient:            1.0,
+			lights:             [u32::MAX; 4],
 		}
 	}
 }
@@ -373,9 +394,16 @@ pub struct Model {
 	textures:    Vec<Arc<ImageData>>,
 	/// Parallel to `textures`.
 	mips:        Vec<Mips>,
+	/// Per texture: the image [`Model::new`] was given, whose identity
+	/// renderers share uploads by.
+	sources:     Vec<Weak<ImageData>>,
+	/// Per texture: a color map reads it (its mips average in linear light).
+	color:       Vec<bool>,
 	/// Per kept part: it blends (see [`Model::translucent`]).
 	translucent: Vec<bool>,
 	bounds:      Option<[[f32; 3]; 2]>,
+	/// Node frames at load (see [`Model::with_nodes`]).
+	nodes:       Vec<Option<Mat4>>,
 }
 
 impl std::fmt::Debug for Model {
@@ -388,6 +416,7 @@ impl std::fmt::Debug for Model {
 			.field("materials", &self.materials.len())
 			.field("textures", &self.textures.len())
 			.field("bounds", &self.bounds)
+			.field("nodes", &self.nodes.len())
 			.finish()
 	}
 }
@@ -422,6 +451,7 @@ impl Model {
 				}
 			}
 		}
+		let sources = textures.iter().map(Arc::downgrade).collect();
 		let textures: Vec<Arc<ImageData>> = textures.into_iter().map(rgba).collect();
 		let mips: Vec<Mips> = textures
 			.iter()
@@ -480,9 +510,44 @@ impl Model {
 			materials,
 			textures,
 			mips,
+			sources,
+			color,
 			translucent,
 			bounds,
+			nodes: Vec::new(),
 		}
+	}
+
+	/// This model with its nodes' frames at load: `nodes[i]` maps node `i`
+	/// to model space, None hides it. [`Self::bounds`] then covers the
+	/// vertices of visible nodes where these put them; draws whose state
+	/// lists no nodes use these. Nodes past the list are the model frame.
+	#[must_use]
+	pub fn with_nodes(mut self, nodes: Vec<Option<Mat4>>) -> Self {
+		let mut lo = Vec3::INFINITY;
+		let mut hi = Vec3::NEG_INFINITY;
+		for &i in &self.indices {
+			let vertex = &self.vertices[i as usize];
+			let p = Vec3::from(vertex.position);
+			let at = match nodes.get(vertex.node as usize) {
+				Some(Some(m)) => m.transform_point3(p),
+				Some(None) => continue,
+				None => p,
+			};
+			if at.is_finite() {
+				lo = lo.min(at);
+				hi = hi.max(at);
+			}
+		}
+		self.bounds = lo.cmple(hi).all().then_some([lo.to_array(), hi.to_array()]);
+		self.nodes = nodes;
+		self
+	}
+
+	/// Node frames at load ([`Self::with_nodes`]); empty: every node is the
+	/// model frame.
+	pub fn nodes(&self) -> &[Option<Mat4>] {
+		&self.nodes
 	}
 
 	/// Whether part `part` (of [`Self::parts`]) blends over the opaque ones
@@ -530,6 +595,12 @@ impl Model {
 		&self.textures
 	}
 
+	/// What a renderer shares texture `texture`'s upload by: the image
+	/// [`Self::new`] was given and whether its mips average colors.
+	pub(crate) fn texture_identity(&self, texture: usize) -> Option<(&Weak<ImageData>, bool)> {
+		Some((self.sources.get(texture)?, *self.color.get(texture)?))
+	}
+
 	/// Texture `texture`'s mip levels from the largest: size and tightly
 	/// packed premultiplied RGBA rows.
 	pub(crate) fn levels(&self, texture: usize) -> impl Iterator<Item = ([u32; 2], &[u8])> {
@@ -549,10 +620,203 @@ impl Model {
 		}))
 	}
 
-	/// `[min, max]` over the (finite) positions the parts' indices reference;
-	/// None when empty. Cameras frame the model from it.
+	/// `[min, max]` over the (finite) positions the parts' indices reference,
+	/// where [`Self::with_nodes`] puts them; None when empty. Cameras frame
+	/// the model from it.
 	pub const fn bounds(&self) -> Option<[[f32; 3]; 2]> {
 		self.bounds
+	}
+}
+
+/// Everything about a [`Model`] that changes between draws without
+/// re-uploading it: node frames, material and vertex edits, lights, fog and
+/// backdrop. One per [`Scene::model`](crate::Scene::model) draw.
+///
+/// Material and vertex edits are written into the model's own GPU buffers
+/// when a draw with a new `version` renders, and stay there until a later
+/// state overwrites them: a state lists every edit in force, and a model
+/// is drawn with one state per frame (draws of it in one frame with
+/// different states all show the last one's edits).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModelState {
+	/// Renders are reused while it and the view hold: bump it on any change.
+	pub version:    u64,
+	/// Per [`ModelVertex::node`]: node frame → model space now (affine; the
+	/// bottom row is ignored), None hides the node's primitives. Empty:
+	/// [`Model::nodes`]. Nodes past the list are the model frame.
+	pub nodes:      Vec<Option<Mat4>>,
+	/// `(i, m)`: `m` replaces material `i` of [`Model::materials`]; its maps
+	/// keep material `i`'s textures and wraps (the rest of them applies).
+	pub materials:  Vec<(u32, ModelMaterial)>,
+	/// `(first, v)`: `v` replaces [`Model::vertices`] from `first` on (cut
+	/// at the end); bounds and translucency stay the model's.
+	pub vertices:   Vec<(u32, Vec<ModelVertex>)>,
+	/// How lit materials are lit.
+	pub lighting:   ModelLighting,
+	/// Fog over every primitive (not the backdrop).
+	pub fog:        Option<ModelFog>,
+	/// The backdrop behind the model; None leaves the render transparent
+	/// around it.
+	pub background: Option<ModelBackground>,
+}
+
+/// Most lights [`ModelLighting::Vrml`] shines, its headlight included.
+pub const MAX_MODEL_LIGHTS: usize = 128;
+
+/// How a [`ModelState`] lights its model.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum ModelLighting {
+	/// The renderer's studio: key and fill lights, a sky/ground hemisphere
+	/// of ambient light and a studio's reflections, in linear light.
+	#[default]
+	Studio,
+	/// VRML97's lighting model (ISO/IEC 14772-1 4.14.4) with these lights
+	/// and nothing else, every lit material shading Blinn-Phong (`pbr`
+	/// ignored). Arithmetic runs on colors as written (material, vertex,
+	/// texel, light and fog colors are not decoded from sRGB) and the
+	/// clamped result is the sRGB value drawn; unlit materials, lines and
+	/// points show their colors as written, lines and points opaque but for
+	/// texel and vertex alpha (Table 4.5). The headlight comes first, then
+	/// `lights` in order, [`MAX_MODEL_LIGHTS`] in all (see
+	/// [`Self::dropped`]); a light with a non-finite value is dark.
+	Vrml {
+		/// In model space through their frames.
+		lights:    Vec<ModelLight>,
+		/// A white light of intensity 1 and no ambient light shines along
+		/// the view (VRML `NavigationInfo.headlight`).
+		headlight: bool,
+	},
+}
+
+impl ModelLighting {
+	/// How many of the lights the renderer leaves out past
+	/// [`MAX_MODEL_LIGHTS`] (the last ones).
+	pub fn dropped(&self) -> usize {
+		match self {
+			Self::Studio => 0,
+			Self::Vrml { lights, headlight } => {
+				(lights.len() + usize::from(*headlight)).saturating_sub(MAX_MODEL_LIGHTS)
+			},
+		}
+	}
+}
+
+/// A light of [`ModelLighting::Vrml`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModelLight {
+	/// Its color, as written.
+	pub color:     [f32; 3],
+	/// Strength of its direct light (diffuse and highlights).
+	pub intensity: f32,
+	/// Strength of the light it gives every surface it reaches whichever way
+	/// they face; each reflects its [`ModelMaterial::ambient`] share.
+	pub ambient:   f32,
+	/// Where it shines from, in its own frame.
+	pub kind:      ModelLightKind,
+	/// Its frame → model space (affine). Distances to it (radius,
+	/// attenuation) and its cone are measured in its frame, exactly under
+	/// any scale.
+	pub frame:     Mat4,
+}
+
+/// Where a [`ModelLight`] shines from, in its frame. Point and spot lights
+/// reach surfaces within `radius`; at distance d their light divides by
+/// max(a₀ + a₁·d + a₂·d², 1), `[a₀, a₁, a₂]` the `attenuation`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ModelLightKind {
+	/// Parallel rays reaching everything.
+	Directional {
+		/// The way the rays travel.
+		direction: [f32; 3],
+	},
+	/// Rays from a point every way.
+	Point {
+		/// Where it sits.
+		position:    [f32; 3],
+		/// Farthest surface it lights.
+		radius:      f32,
+		/// Falloff with distance.
+		attenuation: [f32; 3],
+	},
+	/// Rays from a point within a cone, at full strength within `beam`
+	/// radians of its axis, fading linearly in angle to none at `cutoff`.
+	Spot {
+		/// Where it sits.
+		position:    [f32; 3],
+		/// Farthest surface it lights.
+		radius:      f32,
+		/// Falloff with distance.
+		attenuation: [f32; 3],
+		/// The cone's axis, the way it shines.
+		direction:   [f32; 3],
+		/// Angle from the axis lit at full strength, radians.
+		beam:        f32,
+		/// Angle from the axis where the light fades to none, radians.
+		cutoff:      f32,
+	},
+}
+
+/// Fog of a [`ModelState`] (VRML Fog, ISO/IEC 14772-1 6.19 and Table 4.8).
+///
+/// Every fragment's color mixes toward `color` by its distance d from the
+/// viewer, measured in the fog's frame. Linear: `(range − d) / range` of
+/// the fragment stays; exponential: `exp(−d / (range − d))`; none from
+/// `range` on. Under [`ModelLighting::Vrml`] it mixes colors as written,
+/// else in linear light.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModelFog {
+	/// The fog's color.
+	pub color:       [f32; 3],
+	/// Exponential rather than linear.
+	pub exponential: bool,
+	/// Distance at which the fog hides everything, in its frame's units;
+	/// 0: no fog.
+	pub range:       f32,
+	/// Its frame → model space (affine).
+	pub frame:       Mat4,
+}
+
+/// The backdrop of a [`ModelState`] (VRML Background, ISO/IEC 14772-1 6.5).
+///
+/// A sky sphere, a ground partial sphere in front of it and a panorama cube
+/// in front of both, all infinitely far (turning with the view, never
+/// nearer), opaque, unlit and unfogged, drawn behind every primitive.
+/// Colors are as written (the sRGB values drawn).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelBackground {
+	/// Sky colors from the zenith down: the first at the zenith, each next
+	/// at the next of `sky_angles`; linear between, the last below the last
+	/// angle. None: black.
+	pub sky_colors:    Vec<[f32; 3]>,
+	/// Angles from the zenith (+y), radians, non-decreasing in 0..=π.
+	pub sky_angles:    Vec<f32>,
+	/// Ground colors from the nadir up: the first at the nadir, each next at
+	/// the next of `ground_angles`; linear between. The ground ends at the
+	/// last angle (no angles: no ground).
+	pub ground_colors: Vec<[f32; 3]>,
+	/// Angles from the nadir (−y), radians, non-decreasing in 0..=π/2.
+	pub ground_angles: Vec<f32>,
+	/// Panorama images (indices into [`Model::textures`]) on the faces of a
+	/// cube around the viewer: front (−z), back (+z), left (−x), right
+	/// (+x), top (+y), bottom (−y), each upright as seen from the center
+	/// (the top with +z up, the bottom with −z up); their alpha shows the
+	/// spheres behind.
+	pub faces:         [Option<u32>; 6],
+	/// The backdrop's frame → model space; a rotation.
+	pub rotation:      Mat3,
+}
+
+impl Default for ModelBackground {
+	/// VRML's default: an opaque black sky.
+	fn default() -> Self {
+		Self {
+			sky_colors:    vec![[0.0; 3]],
+			sky_angles:    Vec::new(),
+			ground_colors: Vec::new(),
+			ground_angles: Vec::new(),
+			faces:         [None; 6],
+			rotation:      Mat3::IDENTITY,
+		}
 	}
 }
 
@@ -922,6 +1186,47 @@ mod tests {
 			bytes:  Vec::new(),
 		}));
 		assert_eq!((empty.width, empty.height, empty.bytes.len()), (1, 1, 4));
+	}
+
+	#[test]
+	fn bounds_cover_visible_nodes_where_they_stand() {
+		let on = |node: u32, position: [f32; 3]| ModelVertex { node, ..vertex(position) };
+		let vertices = vec![
+			on(0, [0.0, 0.0, 0.0]),
+			on(1, [1.0, 0.0, 0.0]),
+			on(2, [50.0, 50.0, 50.0]),
+			// Past the nodes listed: the model frame.
+			on(7, [0.0, -1.0, 0.0]),
+		];
+		let point =
+			|at: u32| ModelPart { topology: Topology::Points, range: at..at + 1, material: 0 };
+		let parts = (0..4).map(point).collect();
+		let model = Model::new(vertices, vec![0, 1, 2, 3], parts, vec![material()], Vec::new());
+		assert_eq!(model.bounds(), Some([[0.0, -1.0, 0.0], [50.0, 50.0, 50.0]]));
+		let up = Mat4::from_translation(Vec3::new(0.0, 0.0, 3.0));
+		let posed = model.with_nodes(vec![Some(Mat4::IDENTITY), Some(up), None]);
+		assert_eq!(posed.bounds(), Some([[0.0, -1.0, 0.0], [1.0, 0.0, 3.0]]), "node 2 hidden");
+		assert_eq!(posed.nodes().len(), 3);
+		let gone = posed.with_nodes(vec![None, None, None, None, None, None, None, None]);
+		assert_eq!(gone.bounds(), None, "every node hidden");
+	}
+
+	#[test]
+	fn lights_past_the_cap_are_counted() {
+		let light = ModelLight {
+			color:     [1.0; 3],
+			intensity: 1.0,
+			ambient:   0.0,
+			kind:      ModelLightKind::Directional { direction: [0.0, 0.0, -1.0] },
+			frame:     Mat4::IDENTITY,
+		};
+		let vrml = |count: usize, headlight: bool| {
+			ModelLighting::Vrml { lights: vec![light; count], headlight }.dropped()
+		};
+		assert_eq!(ModelLighting::Studio.dropped(), 0);
+		assert_eq!(vrml(MAX_MODEL_LIGHTS, false), 0);
+		assert_eq!(vrml(MAX_MODEL_LIGHTS, true), 1, "the headlight takes a slot");
+		assert_eq!(vrml(MAX_MODEL_LIGHTS + 5, true), 6);
 	}
 
 	#[test]

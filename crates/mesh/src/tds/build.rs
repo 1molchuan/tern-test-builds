@@ -402,12 +402,13 @@ fn viewpoint(scene: &Scene, worlds: &[Mat4], base: Mat4) -> Option<Viewpoint> {
 	let axes = keyframer::look_at(target - position, roll)?;
 	let to_model = Mat3::from_mat4(base);
 	Some(Viewpoint {
-		position:  base.transform_point3(position).to_array(),
+		position: base.transform_point3(position).to_array(),
 		direction: (to_model * -axes.z_axis).normalize_or_zero().to_array(),
-		up:        (to_model * axes.y_axis).normalize_or_zero().to_array(),
+		up: (to_model * axes.y_axis).normalize_or_zero().to_array(),
 		// The field spans the width; a 4:3 frame's height is the smaller
 		// side.
-		fov:       2.0 * ((fov * 0.5).tan() * 0.75).atan(),
-		ortho:     None,
+		fov: 2.0 * ((fov * 0.5).tan() * 0.75).atan(),
+		ortho: None,
+		..Viewpoint::default()
 	})
 }

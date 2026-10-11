@@ -37,8 +37,9 @@ mod timing;
 pub use atlas::AtlasGeometry;
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
 pub use model::{
-	Model, ModelAlpha, ModelChannel, ModelMap, ModelMaterial, ModelPart, ModelPbr, ModelSlot,
-	ModelVertex, ModelView, ModelWrap, Topology,
+	MAX_MODEL_LIGHTS, Model, ModelAlpha, ModelBackground, ModelChannel, ModelFog, ModelLight,
+	ModelLightKind, ModelLighting, ModelMap, ModelMaterial, ModelPart, ModelPbr, ModelSlot,
+	ModelState, ModelVertex, ModelView, ModelWrap, Topology,
 };
 pub use options::RenderOptions;
 pub use path::Path;

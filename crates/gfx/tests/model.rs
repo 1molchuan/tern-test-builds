@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
-use glam::{Mat4, Vec3};
+use glam::{Mat3, Mat4, Vec3};
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
 	GlyphImage, GlyphKey, GlyphSource, Gpu, Image, ImageData, ImageFormat, Model, ModelAlpha,
-	ModelChannel, ModelMap, ModelMaterial, ModelPart, ModelPbr, ModelSlot, ModelVertex, ModelView,
-	ModelWrap, Radii, Rect, Renderer, Scene, Topology,
+	ModelBackground, ModelChannel, ModelFog, ModelLight, ModelLightKind, ModelLighting, ModelMap,
+	ModelMaterial, ModelPart, ModelPbr, ModelSlot, ModelState, ModelVertex, ModelView, ModelWrap,
+	Radii, Rect, Renderer, Scene, Topology,
 };
 
 struct NoGlyphs;
@@ -52,6 +53,14 @@ fn textured(
 	parts: &[(Topology, Vec<ModelVertex>, ModelMaterial)],
 	textures: Vec<ImageData>,
 ) -> Arc<Model> {
+	Arc::new(assemble(parts, textures))
+}
+
+/// The model [`textured`] shares.
+fn assemble(
+	parts: &[(Topology, Vec<ModelVertex>, ModelMaterial)],
+	textures: Vec<ImageData>,
+) -> Model {
 	let (mut vertices, mut indices, mut out, mut materials) =
 		(Vec::new(), Vec::new(), Vec::new(), Vec::new());
 	for (topology, verts, material) in parts {
@@ -67,13 +76,7 @@ fn textured(
 		});
 		materials.push(material.clone());
 	}
-	Arc::new(Model::new(
-		vertices,
-		indices,
-		out,
-		materials,
-		textures.into_iter().map(Arc::new).collect(),
-	))
+	Model::new(vertices, indices, out, materials, textures.into_iter().map(Arc::new).collect())
 }
 
 /// Premultiplied texels in a row.
@@ -105,8 +108,13 @@ fn triangle(z: f32, normal: [f32; 3]) -> Vec<ModelVertex> {
 }
 
 fn scene(model: &Arc<Model>, view: &ModelView, rect: Rect) -> Scene {
+	staged(model, view, &Arc::default(), rect)
+}
+
+/// [`scene`] under `state`.
+fn staged(model: &Arc<Model>, view: &ModelView, state: &Arc<ModelState>, rect: Rect) -> Scene {
 	let mut scene = Scene::new();
-	scene.model(rect, Radii::ZERO, model, view);
+	scene.model(rect, Radii::ZERO, model, view, state);
 	scene
 }
 
@@ -116,10 +124,37 @@ fn draw(renderer: &mut Renderer, gpu: &Gpu, scene: &Scene, scale: f32) -> Image 
 }
 
 fn render(model: &Arc<Model>, view: &ModelView) -> Image {
+	render_in(model, view, ModelState::default())
+}
+
+/// [`render`] under `state`.
+fn render_in(model: &Arc<Model>, view: &ModelView, state: ModelState) -> Image {
 	let gpu = Gpu::new().expect("GPU");
 	let mut renderer = Renderer::new(&gpu);
 	let full = Rect::new(0.0, 0.0, SIZE as f32, SIZE as f32);
-	draw(&mut renderer, &gpu, &scene(model, view, full), 1.0)
+	draw(&mut renderer, &gpu, &staged(model, view, &Arc::new(state), full), 1.0)
+}
+
+/// A state lit by VRML's model with `lights` (and the headlight when
+/// `headlight`).
+fn vrml(lights: Vec<ModelLight>, headlight: bool) -> ModelState {
+	ModelState { lighting: ModelLighting::Vrml { lights, headlight }, ..ModelState::default() }
+}
+
+/// A white light of `intensity` at `kind`, in model space.
+const fn lamp(intensity: f32, kind: ModelLightKind) -> ModelLight {
+	ModelLight { color: [1.0; 3], intensity, ambient: 0.0, kind, frame: Mat4::IDENTITY }
+}
+
+/// A light shining along `direction` (the way its rays travel).
+const fn sun(intensity: f32, direction: [f32; 3]) -> ModelLight {
+	lamp(intensity, ModelLightKind::Directional { direction })
+}
+
+/// The opaque gray whose channels hold `value` (0..=1) as written.
+fn value(v: f32) -> Rgba8 {
+	let c = (v * 255.0).round() as u8;
+	Rgba8::new(c, c, c, 255)
 }
 
 fn center(image: &Image) -> Rgba8 {
@@ -183,6 +218,60 @@ fn emissive_materials_brighten_ambient_only_triangles() {
 	assert!(glowing.0[0] > dark.0[0] + 60, "red glows: {dark:?} → {glowing:?}");
 	assert!(glowing.0[1] > dark.0[1] + 20, "green glows less: {dark:?} → {glowing:?}");
 	assert!(close(Rgba8([glowing.0[2], 0, 0, 0]), Rgba8([dark.0[2], 0, 0, 0]), 1), "no blue added");
+}
+
+#[test]
+fn vrml_lights_replace_the_studio_with_vrml_falloff_and_cones() {
+	// A white triangle facing the eye through the origin; its material
+	// reflects `ambient` of the lights' ambient light.
+	let lit = |lights: Vec<ModelLight>, headlight: bool, ambient: f32| {
+		let m = ModelMaterial { ambient, ..material(Rgba::WHITE, 1.0) };
+		let model = model(&[tri(triangle(0.0, [0.0, 0.0, 1.0]), m)]);
+		center(&render_in(&model, &view(), vrml(lights, headlight)))
+	};
+	let light = |kind: ModelLightKind| lamp(1.0, kind);
+	let bulb = |radius: f32| {
+		light(ModelLightKind::Point {
+			position: [0.0, 0.0, 1.0],
+			radius,
+			attenuation: [0.0, 0.0, 4.0],
+		})
+	};
+	// A spot far above the origin, its axis 60° off it.
+	let spot = |beam: f32, cutoff: f32| {
+		let tilt = 60f32.to_radians();
+		light(ModelLightKind::Spot {
+			position:    [0.0, 0.0, 10.0],
+			radius:      100.0,
+			attenuation: [1.0, 0.0, 0.0],
+			direction:   [tilt.sin(), 0.0, -tilt.cos()],
+			beam:        beam.to_radians(),
+			cutoff:      cutoff.to_radians(),
+		})
+	};
+	let cases = [
+		(lit(Vec::new(), true, 1.0), value(1.0), "the headlight alone: the diffuse as is"),
+		(lit(Vec::new(), false, 1.0), value(0.0), "no light: black"),
+		(lit(vec![bulb(0.9)], false, 1.0), value(0.0), "out of a point light's reach"),
+		(lit(vec![bulb(1.5)], false, 1.0), value(0.25), "1 / (4 d²) at d = 1"),
+		(lit(vec![spot(30.0, 45.0)], false, 1.0), value(0.0), "outside the cone"),
+		(lit(vec![spot(30.0, 90.0)], false, 1.0), value(0.5), "halfway from beam to cutoff"),
+		(
+			lit(
+				vec![ModelLight {
+					ambient: 1.0,
+					..light(ModelLightKind::Directional { direction: [0.0, 0.0, 1.0] })
+				}],
+				false,
+				0.5,
+			),
+			value(0.5),
+			"a light from behind gives only its ambient share",
+		),
+	];
+	for (got, want, case) in cases {
+		assert!(close(got, want, 2), "{case}: got {got:?}, want {want:?}");
+	}
 }
 
 #[test]
@@ -385,8 +474,9 @@ fn one_model_drawn_twice_in_a_frame_keeps_both_views() {
 	flipped.clip *= flip;
 	let (left, right) = (Rect::new(0.0, 0.0, 32.0, 32.0), Rect::new(32.0, 0.0, 32.0, 32.0));
 	let mut both = Scene::new();
-	both.model(left, Radii::ZERO, &model, &view());
-	both.model(right, Radii::ZERO, &model, &flipped);
+	let studio = Arc::default();
+	both.model(left, Radii::ZERO, &model, &view(), &studio);
+	both.model(right, Radii::ZERO, &model, &flipped, &studio);
 	let mut renderer = Renderer::new(&gpu);
 	let together = draw(&mut renderer, &gpu, &both, 1.0);
 	for (rect, view) in [(left, view()), (right, flipped)] {
@@ -443,7 +533,7 @@ fn a_model_streaming_inside_an_opacity_layer_never_blanks() {
 		scene.push_layer(tail);
 		let paint = stencil_gfx::Paint::Solid(Rgba::new(0.2, 0.2, 0.2, 1.0));
 		scene.fill(Rect::new(4.0, 10.0, 4.0 + text % 50.0, 8.0), Radii::ZERO, &paint);
-		scene.model(figure, Radii::all(6.0), &current, &view());
+		scene.model(figure, Radii::all(6.0), &current, &view(), &Arc::default());
 		scene.pop_layer();
 		if frame % 3 == 1 {
 			let snapshot = renderer.render_to_texture(
@@ -528,7 +618,8 @@ fn renders_clip_to_their_radii_inside_offset_rects() {
 	let gpu = Gpu::new().expect("GPU");
 	let mut renderer = Renderer::new(&gpu);
 	let mut scene = Scene::new();
-	scene.model(Rect::new(16.0, 16.0, 32.0, 32.0), Radii::all(12.0), &model, &view());
+	let rect = Rect::new(16.0, 16.0, 32.0, 32.0);
+	scene.model(rect, Radii::all(12.0), &model, &view(), &Arc::default());
 	let image = draw(&mut renderer, &gpu, &scene, 1.0);
 	assert_eq!(image.pixel(32, 32).0[3], 255, "the rect is filled");
 	assert_eq!(image.pixel(17, 17).0[3], 0, "rounded corner clipped");
@@ -889,4 +980,438 @@ fn mirroring_views_keep_one_sided_fronts_and_their_lighting() {
 		.collect();
 	let lit = with(flat);
 	assert!(close(lit, front, 3), "a flat front is lit from its side: {lit:?} vs {front:?}");
+}
+
+/// `verts` hung from node `node`.
+fn on(node: u32, verts: Vec<ModelVertex>) -> Vec<ModelVertex> {
+	verts
+		.into_iter()
+		.map(|v| ModelVertex { node, ..v })
+		.collect()
+}
+
+/// A state with `nodes` and nothing else.
+fn posed(nodes: Vec<Option<Mat4>>) -> ModelState {
+	ModelState { nodes, ..ModelState::default() }
+}
+
+#[test]
+fn hidden_nodes_vanish_and_moved_nodes_move() {
+	let shell = |verts: Vec<ModelVertex>| on(1, verts);
+	// A pixel center: the point covers pixel (57, 57) whole.
+	let corner = 57.5 / 32.0 - 1.0;
+	let parts = [
+		// A blue wall on node 0, behind node 1's triangle.
+		tri(quad(-0.5, |_, _| [0.0; 2]), unlit(BLUE)),
+		tri(shell(triangle(0.0, [0.0, 0.0, 1.0])), unlit(RED)),
+		(
+			Topology::Lines,
+			shell(vec![vertex([-0.9, 0.8, 0.0], [0.0; 3]), vertex([0.9, 0.8, 0.0], [0.0; 3])]),
+			unlit(GREEN),
+		),
+		(Topology::Points, shell(vec![vertex([corner, -corner, 0.0], [0.0; 3])]), unlit(GREEN)),
+	];
+	let model = model(&parts);
+	let red = |p: Rgba8| close(p, Rgba8::new(255, 0, 0, 255), 2);
+	let blue = |p: Rgba8| close(p, Rgba8::new(0, 0, 255, 255), 2);
+	let green = |p: Rgba8| p.0[1] > 200 && p.0[2] < 60;
+	// Row 6 holds the line (y = 0.8), the point sits at column 57, row 57.
+	let line = |image: &Image| (0..SIZE).any(|y| (4..9).contains(&y) && green(image.pixel(32, y)));
+	let shown = render_in(&model, &view(), posed(Vec::new()));
+	assert!(red(center(&shown)) && line(&shown) && green(shown.pixel(57, 57)), "every node shows");
+	let hidden = render_in(&model, &view(), posed(vec![Some(Mat4::IDENTITY), None]));
+	assert!(blue(center(&hidden)), "a hidden node's triangle is gone: {:?}", center(&hidden));
+	assert!(!line(&hidden), "and its line");
+	assert!(blue(hidden.pixel(57, 57)), "and its point: {:?}", hidden.pixel(57, 57));
+	let left = Mat4::from_translation(Vec3::new(-0.5, 0.0, 0.0));
+	let moved = render_in(&model, &view(), posed(vec![Some(Mat4::IDENTITY), Some(left)]));
+	assert!(red(moved.pixel(16, 32)), "moved left: {:?}", moved.pixel(16, 32));
+	assert!(blue(center(&moved)), "off the center: {:?}", center(&moved));
+	// Half a unit is 16 px.
+	assert!(green(moved.pixel(41, 57)), "the point moved too: {:?}", moved.pixel(41, 57));
+	let alone = render_in(&model, &view(), posed(vec![None]));
+	assert_eq!(alone.pixel(2, 2).0[3], 0, "node 0 hidden: the wall is gone");
+	assert!(red(center(&alone)), "nodes past the list stay in place");
+	// Without nodes in the state, the model's own (from load) apply.
+	let loaded = Arc::new(assemble(&parts, Vec::new()).with_nodes(vec![Some(Mat4::IDENTITY), None]));
+	assert!(blue(center(&render(&loaded, &view()))), "nodes at load hide too");
+}
+
+#[test]
+fn node_normals_turn_by_the_inverse_transpose() {
+	let tilted = Vec3::new(1.0, 0.0, 1.0).normalize().to_array();
+	let m = material(Rgba::WHITE, 1.0);
+	let model = model(&[tri(on(1, triangle(0.0, tilted)), m)]);
+	let stretched = Mat4::from_scale(Vec3::new(2.0, 1.0, 1.0));
+	let state = ModelState { nodes: vec![None, Some(stretched)], ..vrml(Vec::new(), true) };
+	// The surface's normal ∝ (1/2, 0, 1): its z is 2/√5 (not the stretched
+	// normal's 1/√5), all the headlight gives.
+	let want = value(2.0 / 5f32.sqrt());
+	let got = center(&render_in(&model, &view(), state));
+	assert!(close(got, want, 2), "got {got:?}, want {want:?}");
+}
+
+#[test]
+fn mirroring_nodes_keep_one_sided_fronts() {
+	let facing = triangle(0.0, [0.0, 0.0, 1.0]);
+	let mut away = facing.clone();
+	away.swap(1, 2);
+	let mirror = Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0));
+	let with = |verts: Vec<ModelVertex>| {
+		let m = ModelMaterial { one_sided: true, ..unlit(RED) };
+		let model = model(&[tri(on(1, verts), m)]);
+		center(&render_in(&model, &view(), posed(vec![None, Some(mirror)])))
+	};
+	assert_eq!(with(facing).0[3], 255, "the mirrored front still shows");
+	assert_eq!(with(away).0[3], 0, "the mirrored back is still culled");
+}
+
+#[test]
+fn vrml_lighting_works_on_colors_as_written() {
+	let lit = |m: ModelMaterial, lights: Vec<ModelLight>| {
+		let model = model(&[tri(triangle(0.0, [0.0, 0.0, 1.0]), m)]);
+		center(&render_in(&model, &view(), vrml(lights, false)))
+	};
+	let gray = |v: f32| Rgba::new(v, v, v, 1.0);
+	let toward = |intensity| sun(intensity, [0.0, 0.0, -1.0]);
+	let cases = [
+		// 0.8 × 0.5 at normal incidence: 0.40, 102/255 (not 0.59 in linear light).
+		(lit(material(gray(0.8), 1.0), vec![toward(0.5)]), value(0.4), "diffuse"),
+		// Ambient only: 1 × 0.8 × 0.2.
+		(
+			lit(ModelMaterial { ambient: 0.2, ..material(gray(0.8), 1.0) }, vec![ModelLight {
+				ambient: 1.0,
+				..toward(0.0)
+			}]),
+			value(0.16),
+			"ambient",
+		),
+		// Emissive 0.5 plus diffuse 0.5 × 1: clamped at 1.
+		(
+			lit(ModelMaterial { emissive: gray(0.5), ..material(gray(0.5), 1.0) }, vec![toward(1.0)]),
+			value(1.0),
+			"emissive adds before the clamp",
+		),
+	];
+	for (got, want, case) in cases {
+		assert!(close(got, want, 1), "{case}: got {got:?}, want {want:?}");
+	}
+}
+
+#[test]
+fn vrml_highlights_need_no_direct_light_and_take_exponent_zero() {
+	// Black diffuse, white highlights: only the specular term shows.
+	let shiny = |exponent: f32| ModelMaterial {
+		specular: Rgba::WHITE,
+		shininess: exponent,
+		..material(Rgba::new(0.0, 0.0, 0.0, 1.0), 1.0)
+	};
+	let lit = |exponent: f32, toward: Vec3, intensity: f32| {
+		let model = model(&[tri(triangle(0.0, [0.0, 0.0, 1.0]), shiny(exponent))]);
+		let light = sun(intensity, (-toward).to_array());
+		center(&render_in(&model, &view(), vrml(vec![light], false)))
+	};
+	let at = |degrees: f32| {
+		let a = degrees.to_radians();
+		Vec3::new(a.sin(), 0.0, a.cos())
+	};
+	// 100° from the normal: N·L < 0, yet N·H > 0 toward the eye at +z.
+	let behind = at(100.0);
+	let nh = (behind + Vec3::Z).normalize().z;
+	let got = lit(2.0, behind, 1.0);
+	assert!(close(got, value(nh * nh), 2), "turned from the light: {got:?} vs {nh}²");
+	// Exponent 0: (N·H)⁰ = 1, the light's full intensity, at any angle.
+	for degrees in [0.0, 60.0] {
+		let got = lit(0.0, at(degrees), 0.5);
+		assert!(close(got, value(0.5), 1), "exponent 0 at {degrees}°: {got:?}");
+	}
+	let narrower = lit(1.0, at(60.0), 0.5);
+	assert!(close(narrower, value(0.5 * 30f32.to_radians().cos()), 2), "exponent 1: {narrower:?}");
+}
+
+#[test]
+fn scoped_lights_light_only_the_materials_that_name_them() {
+	// 36 lights, all dark but number 35 (word 1, bit 3 of a mask).
+	let lights: Vec<ModelLight> = (0..36)
+		.map(|i| sun(if i == 35 { 1.0 } else { 0.0 }, [0.0, 0.0, -1.0]))
+		.collect();
+	let named = ModelMaterial { lights: [0, 1 << 3, 0, 0], ..material(Rgba::WHITE, 1.0) };
+	let others = ModelMaterial { lights: [u32::MAX, !(1 << 3), 0, 0], ..material(Rgba::WHITE, 1.0) };
+	// The quad squeezed into x0..x0 + 1.
+	let half = |x0: f32| -> Vec<ModelVertex> {
+		quad(0.0, |_, _| [0.0; 2])
+			.into_iter()
+			.map(|v| {
+				let [x, y, _] = v.position;
+				ModelVertex { position: [x0 + f32::midpoint(x, 1.0), y, 0.0], ..v }
+			})
+			.collect()
+	};
+	let model = model(&[tri(half(-1.0), named), tri(half(0.0), others)]);
+	let image = render_in(&model, &view(), vrml(lights.clone(), false));
+	let (left, right) = (image.pixel(16, 32), image.pixel(48, 32));
+	assert!(close(left, value(1.0), 1), "light 35 reaches the material naming it: {left:?}");
+	assert!(close(right, value(0.0), 1), "and not the other: {right:?}");
+	// The headlight reaches both, masks or not.
+	let image = render_in(&model, &view(), vrml(lights, true));
+	assert!(close(image.pixel(48, 32), value(1.0), 1), "{:?}", image.pixel(48, 32));
+}
+
+#[test]
+fn more_than_eight_lights_all_shine() {
+	let model = model(&[tri(triangle(0.0, [0.0, 0.0, 1.0]), material(Rgba::WHITE, 1.0))]);
+	let lights = vec![sun(0.05, [0.0, 0.0, -1.0]); 12];
+	let got = center(&render_in(&model, &view(), vrml(lights, false)));
+	assert!(close(got, value(0.6), 1), "12 × 0.05: {got:?}");
+}
+
+#[test]
+fn light_reach_and_falloff_are_measured_in_the_light_frame() {
+	let model = model(&[tri(triangle(0.0, [0.0, 0.0, 1.0]), material(Rgba::WHITE, 1.0))]);
+	// A point light at its frame's origin, the frame 1 unit in front of the
+	// triangle and scaled per axis.
+	let lit = |scale: Vec3, radius: f32, attenuation: [f32; 3]| {
+		let frame = Mat4::from_translation(Vec3::Z) * Mat4::from_scale(scale);
+		let kind = ModelLightKind::Point { position: [0.0; 3], radius, attenuation };
+		let light = ModelLight { frame, ..lamp(1.0, kind) };
+		center(&render_in(&model, &view(), vrml(vec![light], false)))
+	};
+	let cases = [
+		// Widened along x: still 1 away in its frame, out of reach.
+		(lit(Vec3::new(3.0, 1.0, 1.0), 0.9, [1.0, 0.0, 0.0]), value(0.0), "beyond the radius"),
+		// Stretched along z: ⅓ away in its frame, within reach.
+		(lit(Vec3::new(1.0, 1.0, 3.0), 0.5, [1.0, 0.0, 0.0]), value(1.0), "within the radius"),
+		// 1 / (36 d²) at d = ⅓: a quarter.
+		(lit(Vec3::new(1.0, 1.0, 3.0), 10.0, [0.0, 0.0, 36.0]), value(0.25), "falloff"),
+	];
+	for (got, want, case) in cases {
+		assert!(close(got, want, 1), "{case}: got {got:?}, want {want:?}");
+	}
+}
+
+#[test]
+fn fog_mixes_by_distance_in_its_frame_and_spares_the_backdrop() {
+	// An unlit red triangle 2 units from the eye and a green line across
+	// the top, 2 units away too.
+	let line = vec![vertex([-0.9, 0.2, 0.0], [0.0; 3]), vertex([0.9, 0.2, 0.0], [0.0; 3])];
+	let model = model(&[
+		tri(triangle(0.0, [0.0, 0.0, 1.0]), unlit(RED)),
+		(Topology::Lines, line, unlit(GREEN)),
+	]);
+	let fogged = |exponential: bool, range: f32, scale: f32| {
+		let fog = ModelFog {
+			color: [1.0; 3],
+			exponential,
+			range,
+			frame: Mat4::from_scale(Vec3::splat(scale)),
+		};
+		let state = ModelState {
+			fog: Some(fog),
+			background: Some(ModelBackground::default()),
+			..vrml(Vec::new(), false)
+		};
+		render_in(&model, &view(), state)
+	};
+	// `f` of the way from red to the fog's white.
+	let red_toward_white = |f: f32| {
+		let c = (f * 255.0).round() as u8;
+		Rgba8::new(255, c, c, 255)
+	};
+	// Near the triangle's center: 2 units from the eye.
+	let at = |image: &Image| image.pixel(32, 34);
+	let cases = [
+		(at(&fogged(false, 0.0, 1.0)), red_toward_white(0.0), "range 0: no fog"),
+		(at(&fogged(false, 4.0, 1.0)), red_toward_white(0.5), "linear: (4 − 2) / 4 stays"),
+		(at(&fogged(false, 1.9, 1.0)), red_toward_white(1.0), "beyond the range: the fog's color"),
+		(at(&fogged(true, 4.0, 1.0)), red_toward_white(1.0 - (-1.0f32).exp()), "exp(−2 / (4 − 2))"),
+		(at(&fogged(false, 4.0, 2.0)), red_toward_white(0.25), "1 unit away in the fog's frame"),
+		(at(&fogged(true, 1.9, 1.0)), red_toward_white(1.0), "exponential beyond the range"),
+	];
+	for (got, want, case) in cases {
+		assert!(close(got, want, 2), "{case}: got {got:?}, want {want:?}");
+	}
+	// The line's most covered pixel over the black backdrop, d from the eye
+	// (column 48 at x ≈ 0.52, y 0.2): d / 4 of its green in red and blue,
+	// whatever its coverage.
+	let image = fogged(false, 4.0, 1.0);
+	let line = (20..32)
+		.map(|y| image.pixel(48, y))
+		.max_by_key(|p| p.0[1])
+		.unwrap_or_default();
+	let d = Vec3::new(48.5 / 32.0 - 1.0, 0.2, 2.0).length();
+	let fog = f32::from(line.0[1]) * d / 4.0;
+	assert!(
+		line.0[1] > 100 && (f32::from(line.0[0]) - fog).abs() <= 3.0 && line.0[0] == line.0[2],
+		"lines fog too: {line:?}, want {fog} in red and blue"
+	);
+	assert!(close(image.pixel(0, 0), Rgba8::new(0, 0, 0, 255), 0), "the backdrop stays black");
+}
+
+/// A 90° perspective from the origin through `view`, square.
+fn looking(view: Mat4) -> ModelView {
+	let clip = glam::camera::rh::proj::directx::perspective(90f32.to_radians(), 1.0, 0.1, 100.0);
+	ModelView { clip: clip * view, view, base: Rgba::WHITE, point_size: 1.0 }
+}
+
+/// A model that never shows in [`looking`] views (behind the eye), for the
+/// backdrop to stand alone, with `textures` for faces.
+fn backdrop_only(textures: Vec<ImageData>) -> Arc<Model> {
+	textured(&[tri(triangle(5.0, [0.0, 0.0, 1.0]), unlit(RED))], textures)
+}
+
+#[test]
+fn backdrops_band_sky_and_ground_by_angle() {
+	let sky = [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+	let background = ModelBackground {
+		sky_colors: sky.to_vec(),
+		sky_angles: vec![1.0, 1.2],
+		ground_colors: vec![[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]],
+		ground_angles: vec![0.9],
+		..ModelBackground::default()
+	};
+	let state = ModelState { background: Some(background), ..ModelState::default() };
+	let image = render_in(&backdrop_only(Vec::new()), &looking(Mat4::IDENTITY), state);
+	// Row y looks along (0, 1 − (2y + 1) / 64, −1): this far from the zenith.
+	let zenith = |y: u32| {
+		let up = 1.0 - (2.0 * y as f32 + 1.0) / SIZE as f32;
+		(up / (1.0 + up * up).sqrt()).acos()
+	};
+	let rgb = |r: f32, g: f32, b: f32| {
+		let c = |v: f32| (v * 255.0).round() as u8;
+		Rgba8::new(c(r), c(g), c(b), 255)
+	};
+	let row = |y: u32| image.pixel(32, y);
+	assert!(close(row(0), rgb(1.0, 0.0, 0.0), 1), "the zenith's band: {:?}", row(0));
+	let t = (zenith(15) - 1.0) / 0.2;
+	assert!(close(row(15), rgb(1.0 - t, t, 0.0), 3), "between two angles: {:?} vs {t}", row(15));
+	assert!(close(row(32), rgb(0.0, 1.0, 0.0), 1), "below the last angle: {:?}", row(32));
+	assert!(std::f32::consts::PI - zenith(55) > 0.9, "row 55 is above the ground's edge");
+	assert!(close(row(55), rgb(0.0, 1.0, 0.0), 1), "sky above the ground: {:?}", row(55));
+	assert!(close(row(60), rgb(0.0, 0.0, 1.0), 1), "the ground over the sky: {:?}", row(60));
+}
+
+#[test]
+fn a_model_without_primitives_draws_its_backdrop_with_equal_angle_runs() {
+	// Bands at 1.0: red, blue, yellow; only the run's first and last show.
+	let background = ModelBackground {
+		sky_colors: vec![[1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0, 0.0], [
+			0.0, 1.0, 0.0,
+		]],
+		sky_angles: vec![1.0, 1.0, 1.0, 1.2],
+		..ModelBackground::default()
+	};
+	let state = ModelState { background: Some(background), ..ModelState::default() };
+	let empty = Arc::new(Model::new(Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()));
+	assert!(empty.is_empty());
+	let image = render_in(&empty, &looking(Mat4::IDENTITY), state);
+	let zenith = |y: u32| {
+		let up = 1.0 - (2.0 * y as f32 + 1.0) / SIZE as f32;
+		(up / (1.0 + up * up).sqrt()).acos()
+	};
+	let rgb = |r: f32, g: f32, b: f32| {
+		let c = |v: f32| (v * 255.0).round() as u8;
+		Rgba8::new(c(r), c(g), c(b), 255)
+	};
+	let row = |y: u32| image.pixel(32, y);
+	assert!(close(row(0), rgb(1.0, 0.0, 0.0), 1), "the zenith's band: {:?}", row(0));
+	let t = (zenith(15) - 1.0) / 0.2;
+	assert!(close(row(15), rgb(1.0 - t, 1.0, 0.0), 3), "from the run's last: {:?} vs {t}", row(15));
+	assert!(close(row(32), rgb(0.0, 1.0, 0.0), 1), "below the last angle: {:?}", row(32));
+}
+
+#[test]
+fn panorama_faces_stand_upright_as_seen_from_the_center() {
+	// Top left red, top right green, bottom left blue, bottom right clear.
+	let image = ImageData {
+		width:  2,
+		height: 2,
+		format: ImageFormat::Rgba8Premul,
+		bytes:  [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [0, 0, 0, 0]].concat(),
+	};
+	let shot = |face: usize, view: Mat4, rotation: Mat3| {
+		let mut faces = [None; 6];
+		faces[face] = Some(0);
+		let background = ModelBackground {
+			sky_colors: vec![[1.0, 1.0, 1.0]],
+			faces,
+			rotation,
+			..ModelBackground::default()
+		};
+		let state = ModelState { background: Some(background), ..ModelState::default() };
+		render_in(&backdrop_only(vec![image.clone()]), &looking(view), state)
+	};
+	let quadrants = |image: &Image| {
+		[image.pixel(16, 16), image.pixel(48, 16), image.pixel(16, 48), image.pixel(48, 48)]
+	};
+	let want = [
+		Rgba8::new(255, 0, 0, 255),
+		Rgba8::new(0, 255, 0, 255),
+		Rgba8::new(0, 0, 255, 255),
+		Rgba8::new(255, 255, 255, 255),
+	];
+	// Quadrant centers sit a hair off texel centers: filtering bleeds a
+	// little of the neighbors in.
+	let upright = |name: &str, image: &Image| {
+		let got = quadrants(image);
+		for (got, want) in got.into_iter().zip(want) {
+			assert!(close(got, want, 10), "{name}: {got:?} vs {want:?} (clear shows the sky)");
+		}
+	};
+	upright("front, looking down −z", &shot(0, Mat4::IDENTITY, Mat3::IDENTITY));
+	// Looking up +y with +z up the screen.
+	let up = Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+	upright("top, looking up", &shot(4, up, Mat3::IDENTITY));
+	// The backdrop turned half way round: looking down −z meets its back.
+	let turned = Mat3::from_rotation_y(std::f32::consts::PI);
+	upright("back, turned to face the view", &shot(1, Mat4::IDENTITY, turned));
+}
+
+#[test]
+fn renders_follow_the_state_version() {
+	let gpu = Gpu::new().expect("GPU");
+	let mut renderer = Renderer::new(&gpu);
+	let model = model(&[tri(triangle(0.0, [0.0, 0.0, 1.0]), material(RED, 1.0))]);
+	let rect = Rect::new(0.0, 0.0, SIZE as f32, SIZE as f32);
+	let studio = Arc::new(ModelState { version: 1, ..ModelState::default() });
+	let first = draw(&mut renderer, &gpu, &staged(&model, &view(), &studio, rect), 1.0);
+	let again = draw(&mut renderer, &gpu, &staged(&model, &view(), &studio, rect), 1.0);
+	assert_eq!((renderer.frame_timings().passes, &again), (0, &first), "same state: reused");
+	// Dark, but under the same version: still the render drawn before.
+	let dark = ModelState { version: 1, ..vrml(Vec::new(), false) };
+	let stale =
+		draw(&mut renderer, &gpu, &staged(&model, &view(), &Arc::new(dark.clone()), rect), 1.0);
+	assert_eq!((renderer.frame_timings().passes, &stale), (0, &first), "the version keys renders");
+	let bumped = Arc::new(ModelState { version: 2, ..dark });
+	let redrawn = draw(&mut renderer, &gpu, &staged(&model, &view(), &bumped, rect), 1.0);
+	assert!(close(center(&redrawn), value(0.0), 0), "a new version redraws: {:?}", center(&redrawn));
+}
+
+#[test]
+fn states_edit_materials_and_vertices() {
+	// Pixel centers: (48, 48), and (48, 15) once moved.
+	let at = 48.5 / 32.0 - 1.0;
+	let points = vec![vertex([at, -at, 0.0], [0.0; 3])];
+	let model = model(&[
+		tri(triangle(0.0, [0.0, 0.0, 1.0]), unlit(RED)),
+		(Topology::Points, points, unlit(GREEN)),
+	]);
+	// Material 0 turns blue; the triangle's vertices move left, the point
+	// (vertex 3) up.
+	let left: Vec<ModelVertex> = triangle(0.0, [0.0, 0.0, 1.0])
+		.into_iter()
+		.map(|v| ModelVertex { position: [v.position[0] - 0.5, v.position[1], 0.0], ..v })
+		.collect();
+	let state = ModelState {
+		version: 1,
+		materials: vec![(0, unlit(BLUE)), (9, unlit(GREEN))],
+		vertices: vec![(0, left), (3, vec![vertex([at, at, 0.0], [0.0; 3]); 2])],
+		..ModelState::default()
+	};
+	let image = render_in(&model, &view(), state);
+	let blue = Rgba8::new(0, 0, 255, 255);
+	assert!(close(image.pixel(16, 32), blue, 2), "recolored, moved left: {:?}", image.pixel(16, 32));
+	assert_eq!(image.pixel(44, 40).0[3], 0, "gone from where it was");
+	let green = |p: Rgba8| p.0[1] > 200;
+	assert!(green(image.pixel(48, 15)), "the point moved up: {:?}", image.pixel(48, 15));
+	assert!(!green(image.pixel(48, 48)), "and left its old place");
 }

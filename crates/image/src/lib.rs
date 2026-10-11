@@ -90,7 +90,7 @@ mod tile;
 pub use decode::decode;
 pub use encode::{encode_bmp, encode_jpeg, encode_png};
 pub use frames::{Blend, Dispose, Frame, Frames, decode_frames};
-pub use info::{ColorType, Info, info};
+pub use info::{ColorType, Info, components, info};
 pub use jpeg::{Reduced, decode_reduced, thumbnail};
 pub use mips::{halve, halve_premul, mips};
 pub use orient::{Orientation, orient};

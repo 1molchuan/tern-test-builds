@@ -1,14 +1,24 @@
 //! VRML97 geometry nodes in local coordinates: indexed sets resolved per
 //! corner (colors, normals, texture coordinates), primitives tessellated,
-//! `ElevationGrid` and `Extrusion` built per the VRML97 algorithms. The scene
-//! transforms and emits them.
+//! `ElevationGrid` and `Extrusion` built per the VRML97 algorithms, `Text`
+//! from font outlines ([`super::text`]). The scene transforms and emits them,
+//! cutting faces into triangles with [`Polys::triangulate`] and generating
+//! missing normals with [`Polys::crease_normals`].
+//!
+//! Field values outside their spec ranges that leave no defined shape
+//! (non-positive primitive sizes and grid spacings, negative dimensions or
+//! extrusion scales) draw nothing and count a skip.
+//!
+//! Collision is the caller's concern: `Text` (§6.47.3), `IndexedLineSet`
+//! and `PointSet` never collide, whatever they build into here.
 
 use std::{f32::consts::TAU, ops::Range};
 
 use glam::{Mat3, Quat, Vec2, Vec3};
 use stencil_color::Rgba8;
 
-use super::syntax::Node;
+use super::{syntax::Fields, text};
+use crate::{Files, polygon::Triangulator};
 
 /// Segments around a curved primitive.
 const SEGMENTS: usize = 32;
@@ -38,8 +48,8 @@ pub struct Polys {
 	pub crease:  f32,
 	/// Faces wind counterclockwise seen from their front.
 	pub ccw:     bool,
-	/// Every face is convex (`convex`): fanned from its first corner; false
-	/// triangulates each (concave ones ear-clipped).
+	/// The `convex` hint (§4.6.3.4); [`Polys::triangulate`] says what it
+	/// changes.
 	pub convex:  bool,
 	/// Back faces are not drawn (`solid`, closed primitives).
 	pub solid:   bool,
@@ -94,37 +104,208 @@ impl Geometry {
 	}
 }
 
-/// Builds geometry `node` (`textured`: compute texture coordinates).
-/// Returns the geometry (None: nothing to draw yet or at all) and how many
-/// faces, lines or nodes were skipped. Partial: primitives, `ElevationGrid`
-/// and `Extrusion` wait for their `}`.
-pub fn build(node: &Node, textured: bool, partial: bool) -> (Option<Geometry>, usize) {
-	let waiting = partial && !node.closed;
-	match node.kind {
+/// What [`build`] made of a geometry node.
+#[derive(Debug, Default)]
+pub struct Built {
+	/// The geometry; None: nothing to draw (yet, or at all).
+	pub geometry:      Option<Geometry>,
+	/// Faces, lines, glyphs or whole nodes skipped (malformed, or field
+	/// values outside their spec ranges).
+	pub skipped:       usize,
+	/// A `Text` node drew nothing for want of fonts: [`Files`] has no
+	/// [`crate::FontSource`], or no face maps any of its characters. The
+	/// viewer says so (it is also counted in `skipped`).
+	pub fonts_missing: bool,
+}
+
+impl Built {
+	/// Geometry built with `skipped` parts left out.
+	const fn some(geometry: Geometry, skipped: usize) -> Self {
+		Self { geometry: Some(geometry), skipped, fonts_missing: false }
+	}
+
+	/// Nothing to draw; `skipped` counted.
+	const fn none(skipped: usize) -> Self {
+		Self { geometry: None, skipped, fonts_missing: false }
+	}
+}
+
+/// Why a node built no faces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Nothing {
+	/// It has none, legitimately (an `ElevationGrid` under 2 × 2 points).
+	Empty,
+	/// It is malformed or a field is outside its spec range: one skip.
+	Invalid,
+}
+
+impl From<Result<Polys, Nothing>> for Built {
+	fn from(made: Result<Polys, Nothing>) -> Self {
+		match made {
+			Ok(polys) => Self::some(Geometry::Polys(polys), 0),
+			Err(Nothing::Empty) => Self::none(0),
+			Err(Nothing::Invalid) => Self::none(1),
+		}
+	}
+}
+
+/// Builds geometry `node` (`textured`: compute texture coordinates; `files`
+/// carries the fonts `Text` draws with). Partial: primitives,
+/// `ElevationGrid`, `Extrusion` and `Text` wait for their `}`.
+pub fn build<'a>(node: impl Fields<'a>, textured: bool, partial: bool, files: &Files) -> Built {
+	let waiting = partial && !node.closed();
+	match node.kind() {
 		b"IndexedFaceSet" => {
 			let (polys, skipped) = indexed_faces(node, textured, partial);
-			(Some(Geometry::Polys(polys)), skipped)
+			Built::some(Geometry::Polys(polys), skipped)
 		},
 		b"IndexedLineSet" => {
 			let (strokes, skipped) = indexed_lines(node, partial);
-			(Some(Geometry::Strokes(strokes)), skipped)
+			Built::some(Geometry::Strokes(strokes), skipped)
 		},
-		b"PointSet" => (Some(Geometry::Dots(point_set(node))), 0),
-		_ if waiting => (None, 0),
-		b"Box" => (Some(Geometry::Polys(cuboid(node, textured))), 0),
-		b"Sphere" => (Some(Geometry::Polys(sphere(node, textured))), 0),
-		b"Cylinder" => (Some(Geometry::Polys(cylinder(node, textured))), 0),
-		b"Cone" => (Some(Geometry::Polys(cone(node, textured))), 0),
-		b"ElevationGrid" => match elevation_grid(node, textured) {
-			Some(polys) => (Some(Geometry::Polys(polys)), 0),
-			None => (None, 1),
-		},
-		b"Extrusion" => match extrusion(node, textured) {
-			Some(polys) => (Some(Geometry::Polys(polys)), 0),
-			None => (None, 1),
-		},
-		_ => (None, 0),
+		b"PointSet" => Built::some(Geometry::Dots(point_set(node)), 0),
+		_ if waiting => Built::none(0),
+		b"Box" => cuboid(node, textured).into(),
+		b"Sphere" => sphere(node, textured).into(),
+		b"Cylinder" => cylinder(node, textured).into(),
+		b"Cone" => cone(node, textured).into(),
+		b"ElevationGrid" => elevation_grid(node, textured).into(),
+		b"Extrusion" => extrusion(node, textured).into(),
+		b"Text" => text::build(node, textured, files.fonts()),
+		_ => Built::none(0),
 	}
+}
+
+impl Polys {
+	/// Appends the triangles of one face whose corners (in order) sit at
+	/// `corners` to `out`, as positions in `corners` wound like the face;
+	/// returns how many (0: nothing to draw).
+	///
+	/// In `convex` sets a quadrilateral splits along its shorter diagonal,
+	/// the flatter split of a non-planar grid, extrusion side or face
+	/// (§4.6.3.4 leaves non-planar faces undefined), unless that split folds
+	/// (a concave quadrilateral: the diagonal outside it). Every other face,
+	/// and every face of a set that is not `convex`, goes through the
+	/// [`Triangulator`]: convex ones fan, concave ones are ear-clipped, so an
+	/// extrusion cap with a concave cross-section fills only its inside.
+	pub fn triangulate(
+		&self,
+		corners: &[[f32; 3]],
+		triangulator: &mut Triangulator,
+		out: &mut Vec<u32>,
+	) -> usize {
+		if !self.convex || corners.len() != 4 {
+			return triangulator.run(corners, out);
+		}
+		let p = |k: usize| Vec3::from(corners[k]);
+		let normal = |a: usize, b: usize, c: usize| (p(b) - p(a)).cross(p(c) - p(a));
+		let unfolded = |[a, b, c, d]: [usize; 4]| normal(a, b, c).dot(normal(a, c, d)) > 0.0;
+		let along_13 = [1, 2, 3, 0];
+		let shorter_13 = p(1).distance_squared(p(3)) < p(0).distance_squared(p(2));
+		let use_13 = if shorter_13 {
+			unfolded(along_13) || !unfolded([0, 1, 2, 3])
+		} else {
+			unfolded(along_13) && !unfolded([0, 1, 2, 3])
+		};
+		if use_13 {
+			out.extend([0, 1, 3, 1, 2, 3]);
+		} else {
+			out.extend([0, 1, 2, 0, 2, 3]);
+		}
+		2
+	}
+
+	/// Normals per corner for faces without given ones (§4.6.3.5), in the
+	/// points' own coordinates: faces sharing an edge (its ends the same
+	/// points after `weld`) whose normals form an angle less than `crease`
+	/// (any, from π) smooth together, transitively around each point; each
+	/// corner averages (area-weighted) the faces it smooths with. Faces
+	/// meeting only at a point stay apart.
+	///
+	/// Every pair of faces on an edge is compared, so faces around a
+	/// non-manifold edge join whichever of them lie within the angle. Past
+	/// [`MAX_EDGE_FAN`] faces on one edge, the later ones are compared with
+	/// the first [`MAX_EDGE_FAN`] only, which keeps hostile input linear in
+	/// the corners (after a sort of the edges).
+	pub fn crease_normals(&self) -> Vec<Vec3> {
+		let (points, corners, weld) = (&self.points, &self.corners, self.weld.as_deref());
+		let canon = |k: usize| weld.map_or(corners[k], |w| w[corners[k] as usize]);
+		let mut area = Vec::with_capacity(self.sizes.len());
+		let mut face_of = Vec::with_capacity(corners.len());
+		// (edge key, corner, the next corner around its face).
+		let mut edges: Vec<(u64, u32, u32)> = Vec::with_capacity(corners.len());
+		let mut start = 0;
+		for (f, &size) in self.sizes.iter().enumerate() {
+			let end = start + size as usize;
+			let c = &corners[start..end];
+			let a = points[c[0] as usize];
+			let n = c[1..]
+				.windows(2)
+				.map(|w| (points[w[0] as usize] - a).cross(points[w[1] as usize] - a))
+				.sum::<Vec3>();
+			area.push(n);
+			face_of.extend(std::iter::repeat_n(f as u32, c.len()));
+			for k in start..end {
+				let next = if k + 1 == end { start } else { k + 1 };
+				let (p, q) = (canon(k), canon(next));
+				if p != q {
+					let key = (u64::from(p.min(q)) << 32) | u64::from(p.max(q));
+					edges.push((key, k as u32, next as u32));
+				}
+			}
+			start = end;
+		}
+		edges.sort_unstable();
+		let dir: Vec<Vec3> = area.iter().map(|n| n.normalize_or_zero()).collect();
+		let all = self.crease >= std::f32::consts::PI;
+		let crease = self.crease;
+		let mut parent: Vec<u32> = (0..corners.len() as u32).collect();
+		let mut join = |a: u32, b: u32| {
+			let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+			if ra != rb {
+				parent[ra.max(rb) as usize] = ra.min(rb);
+			}
+		};
+		for group in edges.chunk_by(|a, b| a.0 == b.0) {
+			for (i, y) in group.iter().enumerate().skip(1) {
+				for x in &group[..i.min(MAX_EDGE_FAN)] {
+					let (fx, fy) = (face_of[x.1 as usize] as usize, face_of[y.1 as usize] as usize);
+					if fx == fy || !(all || dir[fx].dot(dir[fy]).clamp(-1.0, 1.0).acos() < crease) {
+						continue;
+					}
+					if canon(x.1 as usize) == canon(y.1 as usize) {
+						join(x.1, y.1);
+						join(x.2, y.2);
+					} else {
+						join(x.1, y.2);
+						join(x.2, y.1);
+					}
+				}
+			}
+		}
+		let mut sum = vec![Vec3::ZERO; corners.len()];
+		for k in 0..corners.len() {
+			let r = root(&mut parent, k as u32);
+			sum[r as usize] += area[face_of[k] as usize];
+		}
+		(0..corners.len())
+			.map(|k| sum[root(&mut parent, k as u32) as usize].normalize_or_zero())
+			.collect()
+	}
+}
+
+/// Faces on one edge each compared with this many before it for crease
+/// smoothing ([`Polys::crease_normals`]): every pair up to this many faces.
+pub const MAX_EDGE_FAN: usize = 64;
+
+/// The representative of `x`'s set (halving the path on the way).
+const fn root(parent: &mut [u32], mut x: u32) -> u32 {
+	while parent[x as usize] != x {
+		let up = parent[parent[x as usize] as usize];
+		parent[x as usize] = up;
+		x = up;
+	}
+	x
 }
 
 /// Corners and indices a curved primitive emits at most.
@@ -133,7 +314,7 @@ const PRIMITIVE_BUDGET: (usize, usize) = (8 * (RINGS + 2) * SEGMENTS, 12 * (RING
 /// At most how many vertices and indices geometry `node` emits, from its
 /// field sizes, before anything is built: the scene checks its budgets
 /// with it.
-pub fn estimate(node: &Node) -> (usize, usize) {
+pub fn estimate<'a>(node: impl Fields<'a>) -> (usize, usize) {
 	let dimension =
 		|name: &[u8], default: i64| usize::try_from(node.int(name, default)).unwrap_or(0);
 	let count = |name: &[u8], per: usize, default: usize| {
@@ -143,7 +324,7 @@ pub fn estimate(node: &Node) -> (usize, usize) {
 			default
 		}
 	};
-	match node.kind {
+	match node.kind() {
 		b"IndexedFaceSet" => {
 			// A face of k corners has k − 2 triangles.
 			let (mut corners, mut triangles, mut run) = (0usize, 0usize, 0usize);
@@ -187,6 +368,7 @@ pub fn estimate(node: &Node) -> (usize, usize) {
 			)
 		},
 		b"Box" | b"Sphere" | b"Cylinder" | b"Cone" => PRIMITIVE_BUDGET,
+		b"Text" => text::estimate(node),
 		_ => (0, 0),
 	}
 }
@@ -218,7 +400,7 @@ fn rgba(c: &[f64; 3]) -> Rgba8 {
 }
 
 /// The colors of a `Color` node.
-fn colors_of(node: Option<&Node>) -> Option<Vec<Rgba8>> {
+fn colors_of<'a>(node: Option<impl Fields<'a>>) -> Option<Vec<Rgba8>> {
 	let node = node.filter(|n| n.is(b"Color"))?;
 	Some(
 		node
@@ -233,7 +415,7 @@ fn colors_of(node: Option<&Node>) -> Option<Vec<Rgba8>> {
 }
 
 /// The points of a `Coordinate` node.
-fn points_of(node: Option<&Node>) -> Vec<Vec3> {
+fn points_of<'a>(node: Option<impl Fields<'a>>) -> Vec<Vec3> {
 	node
 		.filter(|n| n.is(b"Coordinate"))
 		.map_or_else(Vec::new, |n| vec3s(n.nums(b"point").0))
@@ -254,16 +436,17 @@ fn slot(v: f64, len: usize) -> Option<usize> {
 	(v >= 0.0 && v.fract() == 0.0 && v < len as f64).then_some(v as usize)
 }
 
-/// The runs of `index` between −1 separators (empty ones dropped); the last
-/// one without a separator only when `take_open`.
+/// The faces (or polylines) of `index`: each −1 ends one, so `-1 -1` holds
+/// an empty one, which takes its ordinal for per-face attributes (§6.23,
+/// §6.24: "−1 indicates that the current face has ended and the next one
+/// begins"); a trailing −1 begins none. The last run without a separator
+/// only when `take_open`.
 fn runs(index: &[f64], take_open: bool) -> Vec<Range<usize>> {
 	let mut runs = Vec::new();
 	let mut start = 0;
 	for (pos, &v) in index.iter().enumerate() {
 		if v < 0.0 {
-			if pos > start {
-				runs.push(start..pos);
-			}
+			runs.push(start..pos);
 			start = pos + 1;
 		}
 	}
@@ -293,8 +476,8 @@ fn pick(
 }
 
 /// The VRML97 default texture mapping of an indexed face set over `points`
-/// (those its faces use): the largest bounding-box extent runs along s, the
-/// second along t, both scaled by the largest.
+/// (every point of its `Coordinate` node, §6.23): the largest bounding-box
+/// extent runs along s, the second along t, both scaled by the largest.
 fn default_mapping(points: impl Iterator<Item = Vec3>) -> Mapping {
 	let (min, max) = points
 		.filter(|p| p.is_finite())
@@ -331,7 +514,7 @@ impl Mapping {
 }
 
 /// `IndexedFaceSet`.
-fn indexed_faces(node: &Node, textured: bool, partial: bool) -> (Polys, usize) {
+fn indexed_faces<'a>(node: impl Fields<'a>, textured: bool, partial: bool) -> (Polys, usize) {
 	let points = points_of(node.child(b"coord"));
 	let (index, closed) = node.nums(b"coordIndex");
 	let colors = colors_of(node.child(b"color"));
@@ -358,9 +541,10 @@ fn indexed_faces(node: &Node, textured: bool, partial: bool) -> (Polys, usize) {
 		solid: node.flag(b"solid", true),
 		..Polys::default()
 	};
-	// Faces naming at least three existing points, with their ordinals.
+	// Faces naming at least three existing points, with their ordinals;
+	// empty faces take an ordinal without counting as skipped.
 	let all = runs(index, closed || !partial);
-	let count = all.len();
+	let count = all.iter().filter(|run| !run.is_empty()).count();
 	let faces: Vec<(usize, Range<usize>)> = all
 		.into_iter()
 		.enumerate()
@@ -370,10 +554,10 @@ fn indexed_faces(node: &Node, textured: bool, partial: bool) -> (Polys, usize) {
 		})
 		.collect();
 	let skipped = count - faces.len();
-	let mapping = (textured && tex.is_none()).then(|| {
-		let used = faces.iter().flat_map(|(_, run)| run.clone());
-		default_mapping(used.map(|pos| points[index[pos] as usize]))
-	});
+	// "The local coordinate system bounding box of the shape" (§6.23): the
+	// shape is its Coordinate node's points, so ones no face uses still
+	// count (and a shared Coordinate maps the same for each set using it).
+	let mapping = (textured && tex.is_none()).then(|| default_mapping(points.iter().copied()));
 	for (face, run) in faces {
 		for pos in run.clone() {
 			let point = index[pos] as usize;
@@ -407,7 +591,7 @@ fn indexed_faces(node: &Node, textured: bool, partial: bool) -> (Polys, usize) {
 }
 
 /// `IndexedLineSet`.
-fn indexed_lines(node: &Node, partial: bool) -> (Strokes, usize) {
+fn indexed_lines<'a>(node: impl Fields<'a>, partial: bool) -> (Strokes, usize) {
 	let points = points_of(node.child(b"coord"));
 	let (index, closed) = node.nums(b"coordIndex");
 	let colors = colors_of(node.child(b"color"));
@@ -418,7 +602,7 @@ fn indexed_lines(node: &Node, partial: bool) -> (Strokes, usize) {
 	for (line, run) in runs(index, closed || !partial).into_iter().enumerate() {
 		let ids = &index[run.clone()];
 		if ids.len() < 2 || ids.iter().any(|&v| slot(v, points.len()).is_none()) {
-			skipped += 1;
+			skipped += usize::from(!ids.is_empty());
 			continue;
 		}
 		for pos in run.clone() {
@@ -436,7 +620,7 @@ fn indexed_lines(node: &Node, partial: bool) -> (Strokes, usize) {
 }
 
 /// `PointSet`.
-fn point_set(node: &Node) -> Dots {
+fn point_set<'a>(node: impl Fields<'a>) -> Dots {
 	let points = points_of(node.child(b"coord"));
 	let colors = colors_of(node.child(b"color")).map(|c| {
 		(0..points.len())
@@ -523,11 +707,15 @@ impl Solid {
 	}
 
 	/// A cap of radius `r` at height `y`, facing up or down; textured as seen
-	/// from outside with −Z (top) or +Z (bottom) up.
+	/// from outside with −Z (top) or +Z (bottom) up, +X right.
+	///
+	/// That is §6.14's "the top texture appears right side up when the top
+	/// of the cylinder is tilted toward the +Z-axis": tilting the top toward
+	/// +Z (a quarter turn about +X) faces the cap to the default viewer and
+	/// turns its −Z edge up, +X staying right. Tilting toward −Z instead
+	/// shows the bottom cap with its +Z edge up (§6.14 bottom, §6.11 Cone
+	/// bottom). Figures 6.3 and 6.4 do not show cap textures.
 	fn disc(&mut self, r: f32, y: f32, up: bool) {
-		if r <= 0.0 {
-			return;
-		}
 		let normal = if up { Vec3::Y } else { Vec3::NEG_Y };
 		let mut ids: Vec<u32> = (0..SEGMENTS)
 			.map(|i| {
@@ -548,9 +736,20 @@ impl Solid {
 	}
 }
 
-/// `Box`.
-fn cuboid(node: &Node, textured: bool) -> Polys {
-	let half = Vec3::from(node.floats(b"size", [2.0; 3])) * 0.5;
+/// Whether every one of `values` is in (0, ∞), the range of primitive sizes.
+fn positive(values: &[f32]) -> Result<(), Nothing> {
+	if values.iter().all(|&v| v > 0.0 && v.is_finite()) {
+		Ok(())
+	} else {
+		Err(Nothing::Invalid)
+	}
+}
+
+/// `Box`; its size components in (0, ∞) (§6.7).
+fn cuboid<'a>(node: impl Fields<'a>, textured: bool) -> Result<Polys, Nothing> {
+	let size = node.floats(b"size", [2.0; 3]);
+	positive(&size)?;
+	let half = Vec3::from(size) * 0.5;
 	let mut solid = Solid::new(textured);
 	// (outward normal, texture right, texture up), each seen from outside.
 	let sides = [
@@ -570,12 +769,13 @@ fn cuboid(node: &Node, textured: bool) -> Polys {
 		});
 		solid.face(&ids);
 	}
-	solid.polys
+	Ok(solid.polys)
 }
 
-/// `Sphere`.
-fn sphere(node: &Node, textured: bool) -> Polys {
+/// `Sphere`; its radius in (0, ∞) (§6.43).
+fn sphere<'a>(node: impl Fields<'a>, textured: bool) -> Result<Polys, Nothing> {
 	let radius = node.float(b"radius", 1.0);
+	positive(&[radius])?;
 	let mut solid = Solid::new(textured);
 	let rings: Vec<(f32, f32, f32, Vec2)> = (0..=RINGS)
 		.map(|k| {
@@ -586,13 +786,15 @@ fn sphere(node: &Node, textured: bool) -> Polys {
 		})
 		.collect();
 	solid.lathe(&rings);
-	solid.polys
+	Ok(solid.polys)
 }
 
-/// `Cylinder`.
-fn cylinder(node: &Node, textured: bool) -> Polys {
+/// `Cylinder`; its radius and height in (0, ∞) (§6.14).
+fn cylinder<'a>(node: impl Fields<'a>, textured: bool) -> Result<Polys, Nothing> {
 	let r = node.float(b"radius", 1.0);
-	let h = node.float(b"height", 2.0) * 0.5;
+	let height = node.float(b"height", 2.0);
+	positive(&[r, height])?;
+	let h = height * 0.5;
 	let mut solid = Solid::new(textured);
 	if node.flag(b"side", true) {
 		solid.lathe(&[(r, -h, 0.0, Vec2::X), (r, h, 1.0, Vec2::X)]);
@@ -603,13 +805,14 @@ fn cylinder(node: &Node, textured: bool) -> Polys {
 	if node.flag(b"bottom", true) {
 		solid.disc(r, -h, false);
 	}
-	solid.polys
+	Ok(solid.polys)
 }
 
-/// `Cone`.
-fn cone(node: &Node, textured: bool) -> Polys {
+/// `Cone`; its bottomRadius and height in (0, ∞) (§6.11).
+fn cone<'a>(node: impl Fields<'a>, textured: bool) -> Result<Polys, Nothing> {
 	let r = node.float(b"bottomRadius", 1.0);
 	let height = node.float(b"height", 2.0);
+	positive(&[r, height])?;
 	let h = height * 0.5;
 	let mut solid = Solid::new(textured);
 	if node.flag(b"side", true) {
@@ -619,18 +822,24 @@ fn cone(node: &Node, textured: bool) -> Polys {
 	if node.flag(b"bottom", true) {
 		solid.disc(r, -h, false);
 	}
-	solid.polys
+	Ok(solid.polys)
 }
 
-/// `ElevationGrid`: heights over an x/z grid, None when malformed.
-fn elevation_grid(node: &Node, textured: bool) -> Option<Polys> {
-	let xd = usize::try_from(node.int(b"xDimension", 0)).ok()?;
-	let zd = usize::try_from(node.int(b"zDimension", 0)).ok()?;
-	let heights = node.nums(b"height").0;
-	if xd < 2 || zd < 2 || xd.checked_mul(zd)? > MAX_POINTS || heights.len() < xd * zd {
-		return None;
-	}
+/// `ElevationGrid`: heights over an x/z grid. Fewer than 2 points along an
+/// axis is a grid without quadrilaterals (§6.17), not an error; negative
+/// dimensions, spacings outside (0, ∞) and too few heights are.
+fn elevation_grid<'a>(node: impl Fields<'a>, textured: bool) -> Result<Polys, Nothing> {
+	let dimension = |name: &[u8]| usize::try_from(node.int(name, 0)).map_err(|_| Nothing::Invalid);
+	let (xd, zd) = (dimension(b"xDimension")?, dimension(b"zDimension")?);
 	let (xs, zs) = (node.float(b"xSpacing", 1.0), node.float(b"zSpacing", 1.0));
+	positive(&[xs, zs])?;
+	if xd < 2 || zd < 2 {
+		return Err(Nothing::Empty);
+	}
+	let heights = node.nums(b"height").0;
+	if xd.checked_mul(zd).is_none_or(|n| n > MAX_POINTS) || heights.len() < xd * zd {
+		return Err(Nothing::Invalid);
+	}
 	let colors = colors_of(node.child(b"color"));
 	let color_per_vertex = node.flag(b"colorPerVertex", true);
 	let normals = node
@@ -682,7 +891,7 @@ fn elevation_grid(node: &Node, textured: bool) -> Option<Polys> {
 			polys.sizes.push(4);
 		}
 	}
-	Some(polys)
+	Ok(polys)
 }
 
 /// Fractions of the cumulative length along `points` (by index when it has
@@ -701,84 +910,121 @@ fn arc_fractions<T: Copy>(points: &[T], distance: impl Fn(T, T) -> f32) -> Vec<f
 		.collect()
 }
 
-/// The spine-aligned cross-section planes of an extrusion (VRML97): columns
-/// X, Y (along the spine), Z (the spine's bend normal).
+/// Whether spine points `a` and `b` are the same point.
+fn coincident(a: Vec3, b: Vec3) -> bool {
+	a.distance(b) <= 1e-6 * (1.0 + a.length().max(b.length()))
+}
+
+/// The spine-aligned cross-section planes (SCPs) of an extrusion, §6.18.2
+/// and §6.18.3: columns X, Y (along the spine), Z (the spine's bend
+/// normal). `closed`: the spine's ends coincide.
+///
+/// - Coincident neighbouring points share one SCP, computed over the distinct
+///   points.
+/// - A spine that is entirely collinear (tested over all its points) turns the
+///   Y = 0 plane from +Y to the spine's direction, from its first point to its
+///   last (its first segment's when those coincide).
+/// - Otherwise a point whose Z-axis is undefined (its neighbours collinear with
+///   it, or an open end) takes the previous point's Z; the points before the
+///   first defined Z take that one. Each Z is flipped when it points against
+///   the previous one.
 fn spine_frames(spine: &[Vec3], closed: bool) -> Vec<Mat3> {
 	let n = spine.len();
-	let mut y: Vec<Vec3> = (0..n)
-		.map(|i| {
-			let d = if closed && (i == 0 || i == n - 1) {
-				spine[1] - spine[n - 2]
-			} else if i == 0 {
-				spine[1] - spine[0]
-			} else if i == n - 1 {
-				spine[n - 1] - spine[n - 2]
-			} else {
-				spine[i + 1] - spine[i - 1]
-			};
-			d.normalize_or_zero()
-		})
-		.collect();
-	let mut z: Vec<Vec3> = (0..n)
-		.map(|i| {
-			let v = if i == 0 || i == n - 1 {
-				if closed && n > 2 {
-					(spine[1] - spine[0]).cross(spine[n - 2] - spine[0])
-				} else {
-					Vec3::ZERO
-				}
-			} else {
-				(spine[i + 1] - spine[i]).cross(spine[i - 1] - spine[i])
-			};
-			v.normalize_or_zero()
-		})
-		.collect();
-	if z.iter().all(|v| *v == Vec3::ZERO) {
-		// A collinear spine: the Y = 0 plane turned from +Y to the spine.
-		let dir = spine
-			.windows(2)
-			.map(|w| (w[1] - w[0]).normalize_or_zero())
-			.find(|d| *d != Vec3::ZERO)
-			.unwrap_or(Vec3::Y);
+	let mut points: Vec<Vec3> = Vec::with_capacity(n);
+	let mut at = Vec::with_capacity(n);
+	for &p in spine {
+		if points.last().is_none_or(|&q| !coincident(p, q)) {
+			points.push(p);
+		}
+		at.push(points.len() - 1);
+	}
+	let m = points.len();
+	let origin = points[0];
+	let reach = points
+		.iter()
+		.map(|p| p.distance(origin))
+		.fold(0.0f32, f32::max);
+	let first_dir = points.get(1).map_or(Vec3::Y, |&p| (p - origin).normalize());
+	let collinear = points
+		.iter()
+		.all(|&p| (p - origin).cross(first_dir).length() <= 1e-6 * reach);
+	if collinear {
+		let span = spine[n - 1] - spine[0];
+		let dir = if span.length() > 1e-6 * reach {
+			span.normalize()
+		} else {
+			first_dir
+		};
 		return vec![Mat3::from_quat(Quat::from_rotation_arc(Vec3::Y, dir)); n];
 	}
-	fill_gaps(&mut z);
-	fill_gaps(&mut y);
-	for i in 1..n {
-		if z[i].dot(z[i - 1]) < 0.0 {
-			z[i] = -z[i];
-		}
-	}
-	y.iter()
-		.zip(&z)
-		.map(|(&y, &z)| {
-			let y = if y == Vec3::ZERO { Vec3::Y } else { y };
+	let end = |i: usize| i == 0 || i == m - 1;
+	let y_axis = |i: usize| {
+		let d = if closed && end(i) {
+			points[1] - points[m - 2]
+		} else if i == 0 {
+			points[1] - points[0]
+		} else if i == m - 1 {
+			points[m - 1] - points[m - 2]
+		} else {
+			points[i + 1] - points[i - 1]
+		};
+		// A spine folding straight back: along the next segment.
+		d.try_normalize()
+			.or_else(|| {
+				points
+					.get(i + 1)
+					.and_then(|&q| (q - points[i]).try_normalize())
+			})
+			.unwrap_or(Vec3::Y)
+	};
+	let z_axis = |i: usize| {
+		let (a, b) = if closed && end(i) {
+			(points[1] - points[0], points[m - 2] - points[0])
+		} else if end(i) {
+			return None;
+		} else {
+			(points[i + 1] - points[i], points[i - 1] - points[i])
+		};
+		let z = a.cross(b);
+		(z.length() > 1e-6 * a.length() * b.length()).then(|| z.normalize())
+	};
+	let first_z = (0..m).find_map(z_axis).unwrap_or(Vec3::Z);
+	let mut previous: Option<Vec3> = None;
+	let mut frames: Vec<Mat3> = (0..m)
+		.map(|i| {
+			let mut z = z_axis(i).or(previous).unwrap_or(first_z);
+			if previous.is_some_and(|p| z.dot(p) < 0.0) {
+				z = -z;
+			}
+			previous = Some(z);
+			let y = y_axis(i);
 			let x = y.cross(z).normalize_or(y.any_orthonormal_vector());
 			Mat3::from_cols(x, y, x.cross(y))
 		})
-		.collect()
-}
-
-/// Zero vectors take the previous non-zero one (leading ones the next).
-fn fill_gaps(v: &mut [Vec3]) {
-	for i in 1..v.len() {
-		if v[i] == Vec3::ZERO {
-			v[i] = v[i - 1];
-		}
+		.collect();
+	if closed {
+		// "The SCP for the first and last points is the same."
+		frames[m - 1] = frames[0];
 	}
-	for i in (0..v.len().saturating_sub(1)).rev() {
-		if v[i] == Vec3::ZERO {
-			v[i] = v[i + 1];
-		}
-	}
+	at.into_iter().map(|k| frames[k]).collect()
 }
 
 /// `Extrusion`: the cross-section swept along the spine, scaled and
 /// oriented per spine point, with caps (also on a closed spine, VRML97
-/// §6.18.5; triangulated as possibly concave); None when malformed. A
-/// closed cross-section's last point and a closed spine's last ring weld to
-/// the first ones for smoothing, keeping their own texture coordinates.
-fn extrusion(node: &Node, textured: bool) -> Option<Polys> {
+/// §6.18.5). A closed cross-section's last point and a closed spine's last
+/// ring weld to the first ones for smoothing, keeping their own texture
+/// coordinates.
+///
+/// `convex` (§4.6.3.4) is read: TRUE splits each side quadrilateral along
+/// its shorter (unfolded) diagonal, FALSE triangulates every face as
+/// possibly concave (a twisting or scaling sweep can fold a side). The caps
+/// are the cross-section itself, often concave even when `convex` is left
+/// TRUE; as faces of more than four corners they are ear-clipped when
+/// concave either way ([`Polys::triangulate`]). A scale of 0 (outside the
+/// spec's (0, ∞)) still has a defined shape, the cross-section shrunk to
+/// the spine point, and is drawn: files use it for pointed ends; negative
+/// scales are invalid.
+fn extrusion<'a>(node: impl Fields<'a>, textured: bool) -> Result<Polys, Nothing> {
 	let cross = if node.has(b"crossSection") {
 		vec2s(node.nums(b"crossSection").0)
 	} else {
@@ -792,10 +1038,16 @@ fn extrusion(node: &Node, textured: bool) -> Option<Polys> {
 		vec![Vec3::ZERO, Vec3::Y]
 	};
 	let (nc, ns) = (cross.len(), spine.len());
-	if nc < 2 || ns < 2 || nc.checked_mul(ns)? > MAX_POINTS {
-		return None;
+	if nc < 2 || ns < 2 || nc.checked_mul(ns).is_none_or(|n| n > MAX_POINTS) {
+		return Err(Nothing::Invalid);
 	}
 	let scales = vec2s(node.nums(b"scale").0);
+	if scales[..scales.len().min(ns)]
+		.iter()
+		.any(|k| !(k.cmpge(Vec2::ZERO).all() && k.is_finite()))
+	{
+		return Err(Nothing::Invalid);
+	}
 	let orientations: Vec<Quat> = node
 		.nums(b"orientation")
 		.0
@@ -818,7 +1070,7 @@ fn extrusion(node: &Node, textured: bool) -> Option<Polys> {
 			.copied()
 			.unwrap_or(Quat::IDENTITY)
 	};
-	let closed_spine = spine[0].distance(spine[ns - 1]) <= 1e-6 * (1.0 + spine[0].length());
+	let closed_spine = coincident(spine[0], spine[ns - 1]);
 	let closed_cross = cross[0].distance(cross[nc - 1]) <= 1e-6 * (1.0 + cross[0].length());
 	let frames = spine_frames(&spine, closed_spine);
 	let mut polys = Polys {
@@ -826,7 +1078,7 @@ fn extrusion(node: &Node, textured: bool) -> Option<Polys> {
 		uvs: textured.then(Vec::new),
 		crease: node.float(b"creaseAngle", 0.0),
 		ccw: node.flag(b"ccw", true),
-		convex: false,
+		convex: node.flag(b"convex", true),
 		solid: node.flag(b"solid", true),
 		..Polys::default()
 	};
@@ -904,5 +1156,202 @@ fn extrusion(node: &Node, textured: bool) -> Option<Polys> {
 			face(&mut polys, &corners);
 		}
 	}
-	Some(polys)
+	Ok(polys)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{super::syntax, *};
+	use crate::Input;
+
+	/// Builds (textured) the geometry node written in `text`.
+	fn built(text: &str) -> Built {
+		let files = Files::default();
+		let parsed = syntax::parse(text.as_bytes(), Input::Complete, &files);
+		build(&*parsed.roots[0], true, false, &files)
+	}
+
+	fn polys(text: &str) -> Polys {
+		match built(text).geometry {
+			Some(Geometry::Polys(p)) => p,
+			other => panic!("{text}: {other:?}"),
+		}
+	}
+
+	#[test]
+	fn default_mapping_spans_every_coordinate() {
+		// Point 3 is in no face but widens the box along x (s), and t
+		// scales by that width too.
+		let p = polys(
+			"IndexedFaceSet { coord Coordinate { point [0 0 0, 1 0 0, 1 1 0, 10 0 0] } coordIndex [0 \
+			 1 2] }",
+		);
+		assert_eq!(p.uvs.unwrap(), [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1]]);
+	}
+
+	#[test]
+	fn empty_faces_take_their_ordinal() {
+		let text = "IndexedFaceSet { coord Coordinate { point [0 0 0, 1 0 0, 1 1 0, 0 1 0] } \
+		            coordIndex [0 1 2 -1 -1 0 2 3 -1] colorPerVertex FALSE color Color { color [1 0 \
+		            0, 0 1 0, 0 0 1] } }";
+		let b = built(text);
+		assert_eq!(b.skipped, 0, "an empty face is no loss");
+		let Some(Geometry::Polys(p)) = b.geometry else {
+			panic!()
+		};
+		let [red, blue] =
+			[[255, 0, 0, 255], [0, 0, 255, 255]].map(|c| Rgba8::new(c[0], c[1], c[2], c[3]));
+		assert_eq!(p.colors.unwrap(), [red, red, red, blue, blue, blue]);
+		// Polylines count the same way.
+		let files = Files::default();
+		let parsed = syntax::parse(
+			b"IndexedLineSet { coord Coordinate { point [0 0 0, 1 0 0] } coordIndex [-1 0 1] \
+			  colorPerVertex FALSE color Color { color [1 0 0, 0 0 1] } }",
+			Input::Complete,
+			&files,
+		);
+		let b = build(&*parsed.roots[0], false, false, &files);
+		let Some(Geometry::Strokes(s)) = b.geometry else {
+			panic!()
+		};
+		assert_eq!((s.colors.unwrap(), b.skipped), (vec![blue, blue], 0));
+	}
+
+	#[test]
+	fn sizes_outside_their_ranges_draw_nothing() {
+		for text in [
+			"Box { size 1 0 1 }",
+			"Box { size -1 1 1 }",
+			"Sphere { radius 0 }",
+			"Cylinder { radius -1 }",
+			"Cylinder { height 0 }",
+			"Cone { bottomRadius 0 }",
+			"Cone { height -2 }",
+			"ElevationGrid { xDimension 2 zDimension 2 xSpacing 0 height [0 0 0 0] }",
+			"ElevationGrid { xDimension -1 zDimension 2 }",
+			"Extrusion { scale [1 1, -1 1] }",
+		] {
+			let b = built(text);
+			assert!(b.geometry.is_none() && b.skipped == 1, "{text}: {b:?}");
+		}
+		// A zero extrusion scale is a pointed end: drawn, the last ring at
+		// the spine point.
+		let p = polys("Extrusion { scale [1 1, 0 0] }");
+		assert!(p.points[5..].iter().all(|&q| q == Vec3::Y));
+	}
+
+	#[test]
+	fn thin_elevation_grids_are_empty_not_skipped() {
+		for text in
+			["ElevationGrid { xDimension 1 zDimension 3 height [0 0 0] }", "ElevationGrid { }"]
+		{
+			let b = built(text);
+			assert!(b.geometry.is_none() && b.skipped == 0, "{text}: {b:?}");
+		}
+	}
+
+	#[test]
+	fn extrusion_caps_fill_concave_cross_sections() {
+		// An L of area 3, `convex` left TRUE: six side quads, then the caps,
+		// each cut into four triangles over the L only.
+		let l = "crossSection [0 0, 2 0, 2 1, 1 1, 1 2, 0 2, 0 0]";
+		let p = polys(&format!("Extrusion {{ {l} }}"));
+		assert!(p.convex);
+		assert_eq!(p.sizes[6..], [6, 6]);
+		let (mut tri, mut out) = (Triangulator::default(), Vec::new());
+		let mut start = 6 * 4;
+		for &size in &p.sizes[6..] {
+			let run = start..start + size as usize;
+			let corners: Vec<[f32; 3]> = p.corners[run.clone()]
+				.iter()
+				.map(|&k| p.points[k as usize].to_array())
+				.collect();
+			out.clear();
+			assert_eq!(p.triangulate(&corners, &mut tri, &mut out), 4);
+			let area: f32 = out
+				.as_chunks::<3>()
+				.0
+				.iter()
+				.map(|t| {
+					let [a, b, c] = t.map(|k| Vec3::from(corners[k as usize]));
+					(b - a).cross(c - a).length() * 0.5
+				})
+				.sum();
+			assert!((area - 3.0).abs() < 1e-5, "{area}");
+			start = run.end;
+		}
+		assert!(!polys(&format!("Extrusion {{ convex FALSE {l} }}")).convex);
+	}
+
+	#[test]
+	fn extrusion_spine_frames_follow_6_18_3() {
+		let ring = |p: &Polys, i: usize| p.points[i * 5..i * 5 + 5].to_vec();
+		// A bend after a doubled point: the last cross-section stands across
+		// the last segment (+x); the doubled points share their plane.
+		let bent = polys("Extrusion { spine [0 0 0, 0 1 0, 0 1 0, 1 1 0] }");
+		assert!(ring(&bent, 3).iter().all(|q| (q.x - 1.0).abs() < 1e-6), "{:?}", ring(&bent, 3));
+		assert_eq!(ring(&bent, 1), ring(&bent, 2));
+		// An entirely collinear spine turns +y toward its first-to-last
+		// direction (up here, though it starts downwards): the cross-section
+		// stays as written.
+		let straight = polys("Extrusion { spine [0 0 0, 0 -1 0, 0 2 0] }");
+		assert_eq!(ring(&straight, 0)[0], Vec3::new(1.0, 0.0, 1.0));
+	}
+
+	#[test]
+	fn crease_smoothing_joins_faces_across_busy_edges() {
+		// Six fins on the edge (0,0,0)–(0,0,1) at 0°, 60°, 120°, 180°, 240°
+		// and 10° around it: only the first and last lie within the crease
+		// angle of each other.
+		let mut points = vec![Vec3::ZERO, Vec3::Z];
+		let mut corners = Vec::new();
+		for (i, degrees) in [0.0f32, 60.0, 120.0, 180.0, 240.0, 10.0]
+			.into_iter()
+			.enumerate()
+		{
+			let (sin, cos) = degrees.to_radians().sin_cos();
+			points.push(Vec3::new(cos, sin, 0.5));
+			corners.extend([0, 1, 2 + i as u32]);
+		}
+		let p = Polys { points, corners, sizes: vec![3; 6], crease: 0.5, ..Polys::default() };
+		let n = p.crease_normals();
+		let (sin, cos) = 5f32.to_radians().sin_cos();
+		let between = Vec3::new(-sin, cos, 0.0);
+		assert!(n[0].distance(between) < 1e-5 && n[15].distance(between) < 1e-5, "{n:?}");
+		let (sin, cos) = 60f32.to_radians().sin_cos();
+		assert!(n[3].distance(Vec3::new(-sin, cos, 0.0)) < 1e-5, "the others stay flat");
+		// Exactly at the crease angle is not "less than" it (§4.6.3.5).
+		let square = |crease| {
+			let points =
+				vec![Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y, Vec3::new(1.0, 0.0, 1.0)];
+			let p = Polys {
+				points,
+				corners: vec![0, 1, 2, 3, 1, 0, 4],
+				sizes: vec![4, 3],
+				crease,
+				..Polys::default()
+			};
+			p.crease_normals()[0]
+		};
+		assert_eq!(square(std::f32::consts::FRAC_PI_2), Vec3::Z);
+		assert_ne!(square(1.6), Vec3::Z);
+	}
+
+	#[test]
+	fn convex_quads_split_along_their_shorter_diagonal() {
+		let convex = Polys { convex: true, ..Polys::default() };
+		let (mut out, mut tri) = (Vec::new(), Triangulator::default());
+		let kite = [[0.0, 0.0, 0.0], [2.0, -0.5, 0.0], [4.0, 0.0, 0.0], [2.0, 0.5, 0.0]];
+		assert_eq!(convex.triangulate(&kite, &mut tri, &mut out), 2);
+		assert_eq!(out, [0, 1, 3, 1, 2, 3]);
+		out.clear();
+		let wide = [[0.0, 0.0, 0.0], [1.0, -2.0, 0.0], [2.0, 0.0, 0.0], [1.0, 2.0, 0.0]];
+		convex.triangulate(&wide, &mut tri, &mut out);
+		assert_eq!(out, [0, 1, 2, 0, 2, 3]);
+		// A dart whose shorter diagonal runs outside it: the other one.
+		out.clear();
+		let dart = [[0.0, 0.0, 0.0], [10.0, 1.0, 0.0], [0.0, 2.0, 0.0], [1.0, 1.0, 0.0]];
+		convex.triangulate(&dart, &mut tri, &mut out);
+		assert_eq!(out, [0, 1, 3, 1, 2, 3]);
+	}
 }

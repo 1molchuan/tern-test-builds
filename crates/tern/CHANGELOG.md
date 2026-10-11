@@ -14,11 +14,18 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- 3D models: VRML and X3D worlds play their animations and react to clicks, drags and your approach, and their links open the file or viewpoint they point to
+- 3D models: walk, fly or examine a VRML world the way it asks, bumping into walls and following the ground; switch modes in the toolbar or with N when the world lets you
+- 3D models: the ⓘ card shows a VRML world's title and its viewpoints (click one, or press Page Up or Page Down, to go there), and says what Tern doesn't play, such as scripts, sound and video
+- 3D models: VRML skies, ground colors, panoramas, fog and 3D text
 - Gleam highlighting for `.gleam` files and `gleam` code blocks in Markdown
 
 ### Changed
 
 - Links to HTML files on your machine, in Markdown and everywhere else, open the page in a browser block instead of its source, with its stylesheets, scripts and images; a link to a line still opens the source
+- 3D models: VRML and X3D scenes are lit the way the VRML standard says, by their own lights and headlight instead of Tern's studio lighting
+- 3D models: VRML worlds that set no camera, sky or navigation of their own get the standard's: seen from 10 units in front, on a black backdrop, in walk mode
+- 3D models: orbiting, panning and zooming glide to where you put the camera instead of jumping, and the home button flies back more slowly the farther away you are (both are instant with Reduce Motion)
 
 ### Fixed
 

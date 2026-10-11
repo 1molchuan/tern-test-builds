@@ -963,6 +963,9 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if !headless {
 		session.remote_only();
 	}
+	// VRML worlds keep real time in windows; headless runs keep a fixed
+	// epoch, so their shots are the same every run.
+	stencil_kit::model::set_wall_clock(!headless);
 	let mut app = Tern::new(session);
 	// Offscreen frames have no desktop behind them to show through (nor do
 	// iOS windows).
