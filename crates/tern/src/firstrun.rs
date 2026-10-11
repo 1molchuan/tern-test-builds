@@ -10,7 +10,8 @@
 //! older Tern already there in the Trash (never anything else) and
 //! renames the copy into place as [`BUNDLE`]; a bundle that was in
 //! Downloads goes to the Trash after. [`open`] starts the moved copy. A
-//! packaged bundle that stays where it runs [`integrate`]s at each launch,
+//! bundle that stays where it runs (a development one too: the bundle, not a
+//! baked commit, marks an installed Tern) [`integrate`]s at each launch,
 //! off the UI thread: unless `tern` is on the login shell's `PATH`, it links
 //! itself as `tern` in the first of `~/.local/bin`, `~/bin`, `/usr/local/bin`
 //! and `/opt/homebrew/bin` on that `PATH` that takes the link.
@@ -292,14 +293,11 @@ fn writable(dir: &Path) -> bool {
 	unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
 }
 
-/// Links a packaged Tern (a baked commit) as `tern` on the login shell's
-/// `PATH` ([`command_line`]) on a worker thread, unless it runs from where
-/// [`Relocation::current`] would move it; failures are logged.
+/// Links a Tern bundle, a development one too, as `tern` on the login
+/// shell's `PATH` ([`command_line`]) on a worker thread, unless it runs from
+/// where [`Relocation::current`] would move it; failures are logged.
 #[cfg(target_os = "macos")]
 pub fn integrate() {
-	if crate::commit().is_none() {
-		return;
-	}
 	let Some(home) = stencil_platform::user::home() else {
 		return;
 	};

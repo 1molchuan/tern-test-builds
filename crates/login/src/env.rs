@@ -25,7 +25,7 @@
 //! twice); omp, for one, keeps its data under `$XDG_DATA_HOME/omp` when that
 //! is set. It is asked for once, and again until it answers ([`direct`]).
 //!
-//! On macOS a packaged app that asks for it ([`App::own_bin`]) has its
+//! On macOS an app bundle that asks for it ([`App::own_bin`]) has its
 //! bundle's `Contents/MacOS` at the end of its programs' `PATH` ([`own_bin`]),
 //! so its command-line tool runs in them even when no folder on the login
 //! shell's `PATH` took the command-line link; the login shell asked for its
@@ -61,8 +61,8 @@ pub struct App {
 	/// socket), so its command-line tool run by one of its programs finds the
 	/// same ones.
 	pub kept:    &'static [&'static str],
-	/// Whether a packaged macOS app's `Contents/MacOS` ends its programs'
-	/// `PATH` ([`own_bin`]); a development build leaves it off.
+	/// Whether a macOS app bundle's `Contents/MacOS` ends its programs'
+	/// `PATH` ([`own_bin`]).
 	pub own_bin: bool,
 }
 
@@ -282,9 +282,9 @@ fn with_own_bin(env: &'static [(String, String)]) -> &'static [(String, String)]
 	CAPTURED_OWN.get_or_init(|| path_ending(env, dir))
 }
 
-/// The folder of a packaged macOS app's executable (`…/App.app/Contents/
-/// MacOS`); `None` unless the app asks for it ([`App::own_bin`]: not a
-/// development build) or outside a bundle.
+/// The folder of a macOS app bundle's executable (`…/App.app/Contents/
+/// MacOS`); `None` unless the app asks for it ([`App::own_bin`]) or outside
+/// a bundle.
 #[cfg(target_os = "macos")]
 fn own_bin() -> Option<&'static str> {
 	static DIR: LazyLock<Option<String>> = LazyLock::new(|| {

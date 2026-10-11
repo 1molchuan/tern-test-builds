@@ -951,7 +951,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if !headless {
 		session.attach_daemon();
 	}
-	// A packaged macOS Tern links itself onto the shell's PATH; a packaged
+	// A macOS Tern bundle links itself onto the shell's PATH; a packaged
 	// Linux Tern runs wherever its tarball was extracted; a packaged
 	// Windows Tern's updates skip the installer's registration. The
 	// `desktop_integration` setting turns all of it off.
