@@ -4089,7 +4089,8 @@ impl SqliteSession {
 	/// When the file didn't all arrive (the export failed, the connection
 	/// dropped).
 	pub fn take_download(&self, transfer: u64) -> Result<Vec<u8>, String> {
-		match self.track.downloads.lock().remove(&transfer) {
+		let taken = self.track.downloads.lock().remove(&transfer);
+		match taken {
 			Some(SqliteDownload { bytes, done: true, error: None }) => Ok(bytes),
 			Some(SqliteDownload { error: Some(why), .. }) => Err(why),
 			_ => Err(String::from("The file didn't arrive from the host")),

@@ -847,7 +847,7 @@ static CARLY_FOR_TESTS: parking_lot::Mutex<
 /// with `launcher`, keeping their memory in `workspace` and their state in
 /// `cache`.
 #[cfg(all(test, not(target_os = "ios")))]
-pub(crate) fn carly_for_tests(
+pub fn carly_for_tests(
 	socket: &Path,
 	launcher: stencil_carly::Launcher,
 	workspace: PathBuf,
@@ -920,7 +920,8 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 		daemon.held = held;
 	}
 	#[cfg(all(test, not(target_os = "ios")))]
-	if let Some((launcher, dirs)) = CARLY_FOR_TESTS.lock().remove(socket) {
+	let hosted = CARLY_FOR_TESTS.lock().remove(socket);
+	if let Some((launcher, dirs)) = hosted {
 		daemon.carly_launcher = launcher;
 		daemon.carly_dirs = Some(dirs);
 	}
