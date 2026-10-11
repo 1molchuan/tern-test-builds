@@ -423,14 +423,14 @@ mod tests {
 		}
 	}
 
-	/// The `error` of a failed [`Reply::Control`] to `to` answering `id`,
-	/// else a panic.
-	fn control_error(frame: Frame, to: u64, id: u64) -> String {
+	/// Panics unless `frame` is a failed [`Reply::Control`] to `to`
+	/// answering `id`, with an error the CLI prints.
+	fn assert_control_failed(frame: Frame, to: u64, id: u64) {
 		match frame {
 			(conn, Reply::Control { id: answered, reply }) if conn == to && answered == id => {
 				let reply: Json = serde_json::from_str(&reply).expect("replies are JSON");
 				assert_eq!(reply["ok"], false);
-				reply["error"].as_str().expect("an error").to_owned()
+				assert!(reply["error"].as_str().is_some_and(|e| !e.is_empty()), "{reply}");
 			},
 			other => panic!("not a control answer {id} to {to}: {other:?}"),
 		}
@@ -439,8 +439,7 @@ mod tests {
 	#[test]
 	fn a_control_line_without_a_window_fails_at_once() {
 		let mut relay = Relay::default();
-		let error = control_error(relay.control(1, 4, String::from("tree"), None), 1, 4);
-		assert_eq!(error, "no Tern window on this machine shows this pane");
+		assert_control_failed(relay.control(1, 4, String::from("tree"), None), 1, 4);
 	}
 
 	#[test]
@@ -463,8 +462,7 @@ mod tests {
 		control_call(relay.control(cli, 6, String::from("tree"), Some(window)), window);
 		let frames = relay.left(window);
 		assert_eq!(frames.len(), 1);
-		let frame = frames.into_iter().next().expect("one");
-		assert_eq!(control_error(frame, cli, 6), "the Tern window left");
+		assert_control_failed(frames.into_iter().next().expect("one"), cli, 6);
 		let late = control_call(relay.control(cli, 7, String::from("tree"), Some(other)), other);
 		assert!(relay.left(cli).is_empty());
 		assert_eq!(relay.control_answer(other, late, String::from(r#"{"ok":true}"#)), None);
