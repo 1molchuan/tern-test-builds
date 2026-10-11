@@ -9,7 +9,10 @@
 //!   Secret Service or `secret-tool` on Linux, a locked keychain the user would
 //!   not unlock, a secret too large for Credential Manager), so a secret is
 //!   never lost to a missing keyring, and a deletion the failing system missed
-//!   never brings its stale copy back once the system answers again;
+//!   never brings its stale copy back once the system answers again; reading a
+//!   secret the system holds but keeps locked ([`HostError::Locked`]) fails
+//!   rather than finding nothing, while other failures of the system read as
+//!   nothing (without a keyring the files hold everything);
 //! - a window of a development build the system cannot recognize across
 //!   rebuilds (ad-hoc signed or unsigned on macOS, see
 //!   [`stencil_platform::secrets::stable_identity`]): the same files under
@@ -73,7 +76,8 @@ enum Store {
 	/// file is newer than the system's (a successful system write deletes
 	/// the file), so reads try the file first; a deletion the system missed
 	/// leaves a marker file that hides the system's stale copy until the
-	/// system deletes it too.
+	/// system deletes it too. A secret the system keeps locked is an error,
+	/// not missing.
 	#[cfg(not(target_arch = "wasm32"))]
 	Fallback(Files),
 	/// These files alone (development builds).
@@ -121,9 +125,11 @@ impl Secrets {
 	/// The secret stored for `account`, `None` when there is none.
 	///
 	/// # Errors
-	/// The system store is unavailable or locked (and the user refused to
-	/// unlock it) with no files to fall back to, the platform has none (the
-	/// web), or a file cannot be read.
+	/// [`HostError::Locked`]: the system store holds it but keeps it locked
+	/// (the user did not unlock it) and no file holds a newer copy; any
+	/// failure of a system store without files to fall back to (a window's
+	/// reads other failures as nothing); the platform has none (the web); a
+	/// file cannot be read.
 	pub fn get(&self, account: &str) -> Result<Option<Vec<u8>>, HostError> {
 		match &self.0 {
 			Store::Platform => stencil_platform::secrets::get(Self::service(), account),
@@ -357,7 +363,9 @@ impl Files {
 
 	/// [`Store::Fallback`]'s read: `account`'s file (newer than the
 	/// system's copy), else nothing when a deletion the system missed is
-	/// pending (finished now if the system answers), else the system's.
+	/// pending (finished now if the system answers), else the system's: a
+	/// copy it keeps locked is an error (a caller taking it for missing would
+	/// sign out, or replace a key), any other failure reads as nothing.
 	fn get_over(&self, system: &impl System, account: &str) -> Result<Option<Vec<u8>>, HostError> {
 		if let Some(secret) = self.get(account)? {
 			return Ok(Some(secret));
@@ -368,7 +376,10 @@ impl Files {
 			}
 			return Ok(None);
 		}
-		Ok(self.recover(system.get(account)).flatten())
+		match system.get(account) {
+			Err(locked @ HostError::Locked(_)) => Err(locked),
+			read => Ok(self.recover(read).flatten()),
+		}
 	}
 
 	/// [`Store::Fallback`]'s write: into the system, dropping the file and
@@ -500,28 +511,37 @@ pub fn headless() -> Secrets {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-	use std::sync::atomic::{AtomicBool, Ordering};
-
 	use super::*;
 
-	/// A system store that fails while `down`.
+	/// A system store whose every call fails while it has a failure.
 	#[derive(Default)]
 	struct Flaky {
 		/// Accounts and their secrets.
 		secrets: Mutex<BTreeMap<String, Vec<u8>>>,
-		/// Every call fails.
-		down:    AtomicBool,
+		/// What every call fails with.
+		failure: Mutex<Option<HostError>>,
 	}
 
 	impl Flaky {
-		/// Fails while `down`.
-		fn up(&self) -> Result<(), HostError> {
-			if self.down.load(Ordering::Relaxed) {
-				Err(HostError::Failed("no Secret Service".to_owned()))
-			} else {
-				Ok(())
-			}
+		/// Every call fails with `failure` from now on (`None`: they work).
+		fn fail(&self, failure: Option<HostError>) {
+			*self.failure.lock() = failure;
 		}
+
+		/// Fails while it has a failure.
+		fn up(&self) -> Result<(), HostError> {
+			self.failure.lock().clone().map_or(Ok(()), Err)
+		}
+	}
+
+	/// No Secret Service at all.
+	fn down() -> HostError {
+		HostError::Failed("no Secret Service".to_owned())
+	}
+
+	/// A keyring that stayed locked over the secret.
+	fn locked() -> HostError {
+		HostError::Locked("the keyring holding it is locked".to_owned())
 	}
 
 	impl System for Flaky {
@@ -557,11 +577,11 @@ mod tests {
 		let (_dir, files) = files();
 		let system = Flaky::default();
 		files.set_over(&system, "session", b"old").expect("set");
-		system.down.store(true, Ordering::Relaxed);
+		system.fail(Some(down()));
 		files
 			.set_over(&system, "session", b"new")
 			.expect("set to the file");
-		system.down.store(false, Ordering::Relaxed);
+		system.fail(None);
 		assert_eq!(
 			files.get_over(&system, "session"),
 			Ok(Some(b"new".to_vec())),
@@ -578,23 +598,44 @@ mod tests {
 		let (_dir, files) = files();
 		let system = Flaky::default();
 		files.set_over(&system, "session", b"old").expect("set");
-		system.down.store(true, Ordering::Relaxed);
+		system.fail(Some(down()));
 		files.delete_over(&system, "session").expect("delete");
 		assert_eq!(files.get_over(&system, "session"), Ok(None));
 
-		system.down.store(false, Ordering::Relaxed);
+		system.fail(None);
 		assert_eq!(files.get_over(&system, "session"), Ok(None), "the stale copy stays hidden");
 		assert_eq!(system.secrets.lock().get("session"), None, "and is deleted once it answers");
 		assert!(!files.is_deleted("session"));
 		assert_eq!(files.accounts(), Vec::<String>::new(), "marks are not accounts");
 
-		system.down.store(true, Ordering::Relaxed);
+		system.fail(Some(down()));
 		files.delete_over(&system, "session").expect("delete");
 		files
 			.set_over(&system, "session", b"again")
 			.expect("set to the file");
 		assert!(!files.is_deleted("session"), "a write clears the mark");
-		system.down.store(false, Ordering::Relaxed);
+		system.fail(None);
 		assert_eq!(files.get_over(&system, "session"), Ok(Some(b"again".to_vec())));
+	}
+
+	#[test]
+	fn a_secret_the_system_keeps_locked_is_an_error_not_missing() {
+		let (_dir, files) = files();
+		let system = Flaky::default();
+		files.set_over(&system, "session", b"kept").expect("set");
+		system.fail(Some(locked()));
+		assert_eq!(files.get_over(&system, "session"), Err(locked()));
+		system.fail(Some(down()));
+		assert_eq!(files.get_over(&system, "session"), Ok(None), "no keyring holds nothing");
+
+		system.fail(Some(locked()));
+		files
+			.set_over(&system, "session", b"newer")
+			.expect("set to the file");
+		assert_eq!(
+			files.get_over(&system, "session"),
+			Ok(Some(b"newer".to_vec())),
+			"a copy the locked keyring would not take reads from the file"
+		);
 	}
 }

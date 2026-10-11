@@ -13,7 +13,8 @@
 //!   (items with `service` and `account` attributes); [`encrypt`] as on macOS,
 //!   its key kept in the Secret Service; [`HostError::Unsupported`] without
 //!   `secret-tool`; a Secret Service that does not answer within 15 seconds
-//!   fails that call and every later one in the process.
+//!   fails that call and every later one in the process (once it answered, an
+//!   unlock prompt gets two minutes).
 //! - The web: [`HostError::Unsupported`] (browsers offer no synchronous secret
 //!   store).
 //!
@@ -36,8 +37,9 @@ use crate::win::secrets as imp;
 /// The secret stored for `service` + `account`, `None` when there is none.
 ///
 /// # Errors
-/// The store is unavailable, locked and the user refused to unlock it, or
-/// the platform has none.
+/// [`HostError::Locked`]: the store holds it but is locked and was not
+/// unlocked, or denied access; [`HostError::Failed`]: the store is
+/// unavailable; [`HostError::Unsupported`]: the platform has none.
 pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, HostError> {
 	let _span = tracing::debug_span!("secret_get").entered();
 	imp::get(service, account)

@@ -6,11 +6,22 @@
 //! writes text); an item without the marker, stored by something else, is
 //! returned as its raw bytes.
 //!
+//! `secret-tool lookup` exits 1 without a word both when nothing matches and
+//! when the matching item's keyring stayed locked (its unlock prompt
+//! dismissed or never shown), so [`get`] asks `secret-tool search`, which
+//! lists locked items without prompting, which of the two it was: a locked
+//! item is [`HostError::Locked`], not missing.
+//!
 //! A run of the tool that takes longer than [`TIMEOUT`] is killed and fails,
 //! and so does every later call in the process without running it: an
 //! activatable Secret Service that never claims its bus name (`KWallet` with
 //! its Secret Service API off, a crashing keyring daemon) otherwise holds
-//! every call for D-Bus's 25-second timeout, once per round trip.
+//! every call for D-Bus's 25-second timeout, once per round trip. Once the
+//! service answered in the process, a `lookup` or `store` (either can wait
+//! on an unlock prompt) gets [`PROMPT_TIMEOUT`] instead, and outliving it is
+//! [`HostError::Locked`] alone: nobody unlocked the keyring in time. Until
+//! then [`get`] asks with `search` first, so a prompt never runs against
+//! the short limit.
 //!
 //! [`encrypt`] seals with AES-256-GCM under a random 32-byte key kept as the
 //! secret of account [`KEY_ACCOUNT`] under the service (created by the
@@ -52,15 +63,24 @@ const TAG_LEN: usize = 16;
 const OVERHEAD: usize = 1 + NONCE_LEN + TAG_LEN;
 /// What [`decrypt`] reports for input [`encrypt`] did not produce.
 const FOREIGN: &str = "not encrypted by this app";
-/// How long one `secret-tool` run may take: well past a responsive
-/// service's answer and time to type a keyring password into an unlock
-/// prompt, short of D-Bus's 25-second timeout an unresponsive service
-/// costs per round trip.
+/// How long one `secret-tool` run may take before the Secret Service
+/// answered in this process, or when it cannot prompt: well past a
+/// responsive service's answer, short of D-Bus's 25-second timeout an
+/// unresponsive service costs per round trip.
 const TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a `lookup` or `store` may take once the service answered in
+/// this process: time to notice its unlock prompt and type the keyring's
+/// password.
+const PROMPT_TIMEOUT: Duration = Duration::from_mins(2);
 
 /// A `secret-tool` run outlived [`TIMEOUT`]: the Secret Service does not
 /// answer, so later calls fail at once.
 static UNRESPONSIVE: AtomicBool = AtomicBool::new(false);
+
+/// The Secret Service answered a `secret-tool` run in this process: a later
+/// slow `lookup` or `store` waits on its unlock prompt, not on a service
+/// that never answers.
+static ANSWERED: AtomicBool = AtomicBool::new(false);
 
 /// An AES-256 key.
 type Key = [u8; 32];
@@ -71,7 +91,7 @@ type Key = [u8; 32];
 static KEYS: LazyLock<Mutex<HashMap<String, Key>>> = LazyLock::new(Mutex::default);
 
 /// Runs `secret-tool` with `args`, feeding it `input`: its exit status and
-/// output, within [`TIMEOUT`].
+/// output, within [`TIMEOUT`] (or [`PROMPT_TIMEOUT`]).
 fn secret_tool(args: &[&str], input: Option<&[u8]>) -> Result<(bool, Vec<u8>, String), HostError> {
 	let unresponsive = || {
 		HostError::Failed(format!(
@@ -79,9 +99,8 @@ fn secret_tool(args: &[&str], input: Option<&[u8]>) -> Result<(bool, Vec<u8>, St
 			TIMEOUT.as_secs()
 		))
 	};
-	let _span =
-		tracing::debug_span!("secret_tool", operation = args.first().copied().unwrap_or_default())
-			.entered();
+	let operation = args.first().copied().unwrap_or_default();
+	let _span = tracing::debug_span!("secret_tool", operation).entered();
 	if UNRESPONSIVE.load(Ordering::Relaxed) {
 		tracing::debug!("skipping secret-tool: the Secret Service did not answer before");
 		return Err(unresponsive());
@@ -130,13 +149,23 @@ fn secret_tool(args: &[&str], input: Option<&[u8]>) -> Result<(bool, Vec<u8>, St
 		let _ = child.wait();
 		return Err(HostError::Failed(format!("secret-tool: {err}")));
 	}
-	let Ok(piped) = rx.recv_timeout(TIMEOUT) else {
-		tracing::warn!(timeout = ?TIMEOUT, "secret-tool timed out, the service is unresponsive");
-		UNRESPONSIVE.store(true, Ordering::Relaxed);
+	let prompts = ANSWERED.load(Ordering::Relaxed) && matches!(operation, "lookup" | "store");
+	let timeout = if prompts { PROMPT_TIMEOUT } else { TIMEOUT };
+	let Ok(piped) = rx.recv_timeout(timeout) else {
 		let _ = child.kill();
 		let _ = child.wait();
+		if prompts {
+			tracing::warn!(?timeout, "secret-tool timed out, the keyring was not unlocked");
+			return Err(HostError::Locked(format!(
+				"the keyring was not unlocked within {} s",
+				timeout.as_secs()
+			)));
+		}
+		tracing::warn!(?timeout, "secret-tool timed out, the service is unresponsive");
+		UNRESPONSIVE.store(true, Ordering::Relaxed);
 		return Err(unresponsive());
 	};
+	ANSWERED.store(true, Ordering::Relaxed);
 	let status = child.wait();
 	let (out, err) = piped.map_err(|err| {
 		tracing::warn!(error = %err, "cannot talk to secret-tool");
@@ -153,14 +182,20 @@ fn secret_tool(args: &[&str], input: Option<&[u8]>) -> Result<(bool, Vec<u8>, St
 
 /// The secret stored for `service` + `account`, `None` when there is none.
 pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, HostError> {
+	if !ANSWERED.load(Ordering::Relaxed) && !exists(service, account)? {
+		return Ok(None);
+	}
 	let (found, stored, error) =
 		secret_tool(&["lookup", "service", service, "account", account], None)?;
 	if !found {
-		// The tool exits 1 without a message when nothing matches.
-		return if error.is_empty() {
-			Ok(None)
+		if !error.is_empty() {
+			return Err(HostError::Failed(error));
+		}
+		// Nothing matches, or the item's keyring stayed locked.
+		return if exists(service, account)? {
+			Err(HostError::Locked(String::from("the keyring holding it is locked")))
 		} else {
-			Err(HostError::Failed(error))
+			Ok(None)
 		};
 	}
 	Ok(Some(match stored.strip_prefix(MARKER.as_bytes()) {
@@ -170,6 +205,18 @@ pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, HostError> {
 		})?,
 		None => stored,
 	}))
+}
+
+/// Whether the Secret Service holds an item for `service` + `account`,
+/// locked or not, asked without prompting to unlock it.
+fn exists(service: &str, account: &str) -> Result<bool, HostError> {
+	let (listed, items, error) =
+		secret_tool(&["search", "service", service, "account", account], None)?;
+	if listed {
+		Ok(!items.is_empty())
+	} else {
+		Err(HostError::Failed(error))
+	}
 }
 
 /// Stores `secret` for `service` + `account`, replacing any.

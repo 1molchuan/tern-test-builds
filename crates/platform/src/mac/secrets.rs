@@ -29,7 +29,8 @@ use objc2_security::{
 };
 use objc2_security::{
 	SecCopyErrorMessageString, SecItemAdd, SecItemCopyMatching, SecItemDelete, SecItemUpdate,
-	SecRandomCopyBytes, errSecDuplicateItem, errSecItemNotFound, errSecSuccess, kSecAttrAccessible,
+	SecRandomCopyBytes, errSecAuthFailed, errSecDuplicateItem, errSecInteractionNotAllowed,
+	errSecItemNotFound, errSecSuccess, errSecUserCanceled, kSecAttrAccessible,
 	kSecAttrAccessibleAfterFirstUnlock, kSecAttrAccount, kSecAttrService, kSecClass,
 	kSecClassGenericPassword, kSecMatchLimit, kSecMatchLimitOne, kSecRandomDefault, kSecReturnData,
 	kSecValueData,
@@ -67,6 +68,13 @@ const SUCCESS: OSStatus = errSecSuccess;
 const NOT_FOUND: OSStatus = errSecItemNotFound;
 /// `errSecDuplicateItem`: the item exists.
 const DUPLICATE: OSStatus = errSecDuplicateItem;
+/// `errSecUserCanceled`: the user canceled the keychain's prompt.
+const CANCELED: OSStatus = errSecUserCanceled;
+/// `errSecAuthFailed`: the password typed into the keychain's prompt was
+/// wrong.
+const AUTH_FAILED: OSStatus = errSecAuthFailed;
+/// `errSecInteractionNotAllowed`: the keychain is locked and may not prompt.
+const NO_PROMPT: OSStatus = errSecInteractionNotAllowed;
 
 /// A keychain query dictionary.
 type Query = CFRetained<CFDictionary<CFString, CFType>>;
@@ -90,12 +98,15 @@ fn query(service: &str, account: &str, extra: &[(&CFString, &CFType)]) -> Query 
 
 /// `status` as an error, with the Security framework's message for it.
 fn failure(status: OSStatus) -> HostError {
+	HostError::Failed(message(status))
+}
+
+/// The Security framework's message for failed `status`.
+fn message(status: OSStatus) -> String {
 	tracing::warn!(status, "keychain operation failed");
 	// SAFETY: `reserved` must be null; the function accepts any status.
 	let message = unsafe { SecCopyErrorMessageString(status, ptr::null_mut()) };
-	HostError::Failed(
-		message.map_or_else(|| format!("keychain error {status}"), |message| message.to_string()),
-	)
+	message.map_or_else(|| format!("keychain error {status}"), |message| message.to_string())
 }
 
 /// Adds the item for `service` + `account` holding `secret`.
@@ -134,6 +145,9 @@ pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, HostError> {
 				.map_err(|_| HostError::Failed("the keychain returned no data".into()))
 		},
 		NOT_FOUND => Ok(None),
+		// The keychain would not hand it over: the user canceled or failed its
+		// unlock or access prompt, or it is locked with no prompt allowed.
+		CANCELED | AUTH_FAILED | NO_PROMPT => Err(HostError::Locked(message(status))),
 		status => Err(failure(status)),
 	}
 }

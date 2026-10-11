@@ -590,7 +590,9 @@ calls run off the UI thread and return awaitables: plugins use
 `:next(function(value, err, cx) … end)`. A bad name, a value over 64 KiB
 (checked before the store is touched) and a store failure fail the
 awaitable with `tern.secrets.get: <reason>` or `tern.secrets.set: <reason>`;
-nothing raises at the call except a non-string argument.
+nothing raises at the call except a non-string argument. A secret whose
+keychain stays locked (the user dismissed the unlock prompt) fails `get`
+rather than resolving `nil`: it is there, just out of reach.
 
 Window plugin halves only: host halves and Carly's own Lua VM don't have
 `tern.secrets`. Carly reaches a plugin's credentials only through the
