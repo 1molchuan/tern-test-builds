@@ -14,38 +14,26 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
-- **Notebooks on remote hosts**: notebooks on a remote host open in a notebook block and run on that host's Python; a running kernel survives a dropped connection
-- **Databases on remote hosts and in the browser**: SQLite blocks open databases on the block's host (from `tern db` or the Files pane) to browse, query and edit them; unwritten changes survive a dropped connection
-- SQLite blocks on remote hosts and in the browser: New database, Open database, Save as, projects and SQL files work with the host's files
-- SQLite blocks on remote hosts and in the browser: import CSV and SQL files from this computer and export tables and queries to it
-- **Notebooks in the browser and on iPhone and iPad**: open and run notebooks in `tern web serve`'s browser tab and on iOS on a remote host's Python; a reloaded tab keeps its kernel
-- **Carly in the browser and on iOS**: ⌘ tapped twice asks Carly in a `tern web serve` tab or the iOS app; she runs on that host's omp with its memory, tasks and heartbeat (voice stays on the desktop)
-- Carly in the browser switches tabs, opens links and files, starts coding agents and schedules reminders
-- **Git in the browser and on iPhone and iPad**: git blocks, the Files pane's Changes and Refs tabs, git keys and Settings › Git work in `tern web serve` tabs and on hosts attached from iOS
-- **omp in tmux**: omp in tmux inside a Tern pane shows its native view in its tmux pane, while tmux keeps its splits, copy mode and key bindings; so do programs built on the Tern SDKs
-- tmux's status line is drawn like Tern's pane headers, with its windows a click away (Settings › Appearance › Panes › tmux status line)
-- Files pane: the Changes and Refs tabs follow a remote host pane's repository without opening a git block first
-- Git blocks: Clone repository… and Create repository… work on remote hosts, with the path picker listing the host's folders
-- Git blocks: Stage with AI… works in repositories on remote hosts
-- Browser tabs (`tern web serve`) show profile blocks' flame graphs
-- Profile a process on a remote host or from a browser tab: its host samples it and the flame graph opens beside the task manager
-- Board blocks on remote hosts and in the web client: New board block, Open board… and Open as board work on the focused pane's host, and Open as Markdown opens the file there
-- `tern ctl` in a Tern pane drives the window it runs in, with no `--control` endpoint: `tern ctl "css reload"` in a checkout restyles a developer build from the edited CSS
+- **Tern in the browser**: `tern web serve` opens your sessions in a browser tab
+- **Remote blocks**: notebooks, SQLite, git, boards and profiling work on remote hosts and in browser tabs; notebooks and git on iPhone and iPad too
+- **Carly in the browser and on iOS**: tap ⌘ twice to ask her; she runs on the host's omp and can switch tabs, open files and start agents
+- **omp in tmux**: omp inside tmux in a Tern pane shows its native view; tmux's status line matches Tern's pane headers (Settings › Appearance › Panes › tmux status line)
+- Remote notebooks keep their kernel, and remote databases their unsaved edits, through a dropped connection or a reloaded tab
+- SQLite: import and export CSV and SQL files between a remote database and this computer
 
 ### Changed
 
-- Updated unknown key error message formatting
-- Board blocks show edits to their file in an editor as you type, keep changes other programs make while you edit or drag a card, and open files in any text encoding
-- Float, Tiles and Studio layouts: switching tabs carries a tab's color label along with the highlight, which turns into the next tab's color on the way instead of going gray and popping in at the end
-- Git blocks: AI help for a remote host's repository runs omp on that host (sign in to omp there)
-- Plugins: `cx.db.open` opens databases on the focused pane's host, remote hosts included
-- Plugins: `os.time` reads a date table as local time, as standard Lua does, so `os.time(os.date("*t"))` round-trips and "today at 9:00" no longer lands hours off; Luau's `os.time` read it as UTC
+- Git: AI help in a remote repository runs omp on that host (sign in to omp there)
+- Board blocks follow edits to their file as you type, keep changes other programs make, and open files in any text encoding
+- Float, Tiles and Studio layouts: a tab's color label moves with the highlight when you switch tabs
+- Plugins: `cx.db.open` opens databases on the focused pane's host
+- Plugins: `os.time` reads date tables as local time, as standard Lua does
 
 ### Fixed
 
-- Improved error handling for control command routing to ensure windows receive a failure notification if command processing fails to initialize
-- Linux: Tern no longer asks you to sign in to Stencil again whenever your keyring is locked; it waits while you unlock it, and says so if it stays locked
-- Tabs and panes no longer disappear when their programs all ended while no window was attached (such as a remote host shutting down): they come back with fresh shells
+- Windows: closing and reopening Tern restores your sessions again on PCs that are slow to open the first window
+- Linux: a locked keyring no longer signs you out of Stencil; Tern waits for you to unlock it
+- Tabs and panes no longer disappear when all their programs end while no window is attached; they come back with fresh shells
 
 ## 0.7.3
 
