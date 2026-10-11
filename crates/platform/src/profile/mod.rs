@@ -13,7 +13,8 @@
 //!
 //! Linux and Windows write the stacks as folded text ([`folded`]: one
 //! `thread;outer;…;inner count` line per distinct stack after a `# key: value`
-//! header). [`load`] reads either form back. Rust symbols are demangled
+//! header). [`load`] reads either form back, and [`Parser`] reads it as its
+//! text arrives in pieces (a file hub's, a pipe's). Rust symbols are demangled
 //! (legacy and v0, hashes dropped); the platform tools demangle C++ and
 //! Swift themselves.
 //!
@@ -140,7 +141,7 @@ impl From<io::Error> for Error {
 }
 
 /// Reads the profile at `path`: a macOS `sample` report or folded stacks
-/// ([`sample::parse`], [`folded::parse`]).
+/// ([`sample`], [`folded`]).
 ///
 /// # Errors
 /// [`Error::Unreadable`] when the file cannot be read or is neither form;
@@ -148,7 +149,9 @@ impl From<io::Error> for Error {
 pub fn load(path: &Path) -> Result<Profile, Error> {
 	let bytes =
 		std::fs::read(path).map_err(|err| Error::Unreadable(format!("{}: {err}", path.display())))?;
-	parse(&String::from_utf8_lossy(&bytes))
+	let mut parser = Parser::new();
+	parser.feed(&bytes)?;
+	parser.finish()
 }
 
 /// Reads a profile from its text ([`load`] without the file).
@@ -156,13 +159,133 @@ pub fn load(path: &Path) -> Result<Profile, Error> {
 /// # Errors
 /// As [`load`].
 pub fn parse(text: &str) -> Result<Profile, Error> {
-	let profile = if sample::is_report(text) {
-		sample::parse(text)?
-	} else {
-		folded::parse(text)?
-	};
-	if profile.stacks.is_empty() {
-		return Err(Error::Empty);
+	let mut parser = Parser::new();
+	parser.feed(text.as_bytes())?;
+	parser.finish()
+}
+
+/// Reads a profile as its text arrives in pieces of any size (a file hub's,
+/// a pipe's): lines may straddle pieces; each line is read as UTF-8 lossily.
+///
+/// The first non-blank line tells a `sample` report from folded stacks.
+pub struct Parser {
+	/// What the text is, once its first non-blank line said.
+	form:    Form,
+	/// The line the last piece ended inside.
+	partial: Vec<u8>,
+	/// Why the text is unreadable, once a line said.
+	failed:  Option<Error>,
+}
+
+/// What a [`Parser`] reads.
+enum Form {
+	/// Nothing but blank lines yet: how many.
+	Undecided(usize),
+	/// A `sample` report.
+	Sample(sample::Reader),
+	/// Folded stacks.
+	Folded(folded::Reader),
+}
+
+impl Form {
+	/// Reads one line's bytes (`ended`: a line break followed them, which
+	/// takes a `\r` before it along).
+	fn line(&mut self, bytes: &[u8], ended: bool) -> Result<(), Error> {
+		let bytes = if ended {
+			bytes.strip_suffix(b"\r").unwrap_or(bytes)
+		} else {
+			bytes
+		};
+		let line = String::from_utf8_lossy(bytes);
+		if let Self::Undecided(blank) = self {
+			if line.trim().is_empty() {
+				*blank += 1;
+				return Ok(());
+			}
+			let blank = *blank;
+			*self = if sample::is_report(&line) {
+				Self::Sample(sample::Reader::new())
+			} else {
+				Self::Folded(folded::Reader::new(blank, &line))
+			};
+		}
+		match self {
+			Self::Undecided(_) => Ok(()),
+			Self::Sample(reader) => {
+				reader.line(&line);
+				Ok(())
+			},
+			Self::Folded(reader) => reader.line(&line),
+		}
 	}
-	Ok(profile)
+}
+
+impl Default for Parser {
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
+impl Parser {
+	/// Nothing read yet.
+	pub const fn new() -> Self {
+		Self { form: Form::Undecided(0), partial: Vec::new(), failed: None }
+	}
+
+	/// Reads `bytes`.
+	///
+	/// # Errors
+	/// [`Error::Unreadable`] as soon as a folded line is malformed (and from
+	/// then on).
+	pub fn feed(&mut self, bytes: &[u8]) -> Result<(), Error> {
+		let _span = tracing::debug_span!("profile_parse", bytes = bytes.len()).entered();
+		let Self { form, partial, failed } = self;
+		if let Some(error) = failed {
+			return Err(error.clone());
+		}
+		let mut rest = bytes;
+		while let Some(at) = rest.iter().position(|&b| b == b'\n') {
+			let line = &rest[..at];
+			rest = &rest[at + 1..];
+			let read = if partial.is_empty() {
+				form.line(line, true)
+			} else {
+				partial.extend_from_slice(line);
+				let read = form.line(partial, true);
+				partial.clear();
+				read
+			};
+			if let Err(error) = read {
+				*failed = Some(error.clone());
+				return Err(error);
+			}
+		}
+		partial.extend_from_slice(rest);
+		Ok(())
+	}
+
+	/// The profile.
+	///
+	/// # Errors
+	/// [`Error::Unreadable`] when a folded line was malformed or a `sample`
+	/// report has no call graph; [`Error::Empty`] when the text holds no
+	/// stack.
+	pub fn finish(self) -> Result<Profile, Error> {
+		let Self { mut form, partial, failed } = self;
+		if let Some(error) = failed {
+			return Err(error);
+		}
+		if !partial.is_empty() {
+			form.line(&partial, false)?;
+		}
+		let profile = match form {
+			Form::Undecided(_) => return Err(Error::Empty),
+			Form::Sample(reader) => reader.finish()?,
+			Form::Folded(reader) => reader.finish(),
+		};
+		if profile.stacks.is_empty() {
+			return Err(Error::Empty);
+		}
+		Ok(profile)
+	}
 }

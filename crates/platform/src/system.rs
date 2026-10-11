@@ -25,13 +25,18 @@ pub enum HostError {
 	Unsupported,
 	/// The system refused; its message.
 	Failed(String),
+	/// A secret store is locked and was not unlocked (its prompt dismissed,
+	/// never shown or left unanswered), or it denied access; its message. A
+	/// read failing so found the item: it exists, unlike after
+	/// [`Self::Failed`].
+	Locked(String),
 }
 
 impl fmt::Display for HostError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
 			Self::Unsupported => f.write_str("not supported on this platform"),
-			Self::Failed(message) => f.write_str(message),
+			Self::Failed(message) | Self::Locked(message) => f.write_str(message),
 		}
 	}
 }

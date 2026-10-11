@@ -14,11 +14,13 @@
 //! ```
 //!
 //! A frame's samples less its children's are samples that ended in it; each
-//! becomes a [`Profile`] stack.
+//! becomes a [`Profile`] stack. [`super::Parser`] reads a report a line at a
+//! time, however its text arrives.
 
 use super::{Builder, Error, Meta, Profile};
 
-/// Whether `text` is a `sample` report.
+/// Whether `text` (a report, or its first non-blank line) is a `sample`
+/// report.
 pub fn is_report(text: &str) -> bool {
 	text.trim_start().starts_with("Analysis of sampling ")
 }
@@ -36,58 +38,98 @@ struct Open {
 	children: u64,
 }
 
-/// Reads a `sample` report.
-///
-/// # Errors
-/// [`Error::Unreadable`] when it has no call graph.
-pub fn parse(text: &str) -> Result<Profile, Error> {
-	let _span = tracing::debug_span!("profile_parse_sample", bytes = text.len()).entered();
-	let mut builder = Builder::new(Meta { tool: String::from("sample"), ..Meta::default() });
-	let mut lines = text.lines();
-	let mut graph = false;
-	for line in lines.by_ref() {
-		if line.starts_with("Call graph:") {
-			graph = true;
-			break;
+/// Where in a report a [`Reader`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+	/// The header, up to `Call graph:`.
+	Header,
+	/// The call graph's indented lines.
+	Graph,
+	/// Past the call graph: the rest is not read.
+	After,
+}
+
+/// A `sample` report being read a line at a time.
+pub(super) struct Reader {
+	/// The profile so far.
+	builder: Builder,
+	/// Where in the report it is.
+	part:    Part,
+	/// The nodes from the current thread down to the last frame read.
+	open:    Vec<Open>,
+	/// The current thread.
+	thread:  u32,
+	/// Scratch for a stack's frames.
+	calls:   Vec<u32>,
+}
+
+impl Reader {
+	/// Nothing read yet.
+	pub(super) fn new() -> Self {
+		Self {
+			builder: Builder::new(Meta { tool: String::from("sample"), ..Meta::default() }),
+			part:    Part::Header,
+			open:    Vec::new(),
+			thread:  0,
+			calls:   Vec::new(),
 		}
-		header(builder.meta_mut(), line);
 	}
-	if !graph {
-		return Err(Error::Unreadable(String::from("The sample report has no call graph.")));
-	}
-	let mut open: Vec<Open> = Vec::new();
-	let mut thread = 0;
-	let mut calls: Vec<u32> = Vec::new();
-	for line in lines {
-		let Some(body) = line.strip_prefix("    ") else {
-			break;
-		};
-		let marks = body
-			.bytes()
-			.take_while(|b| matches!(b, b' ' | b'+' | b'!' | b':' | b'|'))
-			.count();
-		let rest = &body[marks..];
-		let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-		let Ok(count) = rest[..digits].parse::<u64>() else {
-			continue;
-		};
-		let what = rest[digits..].trim_start();
-		let depth = marks / 2;
-		close(&mut builder, &mut open, &mut calls, thread, depth);
-		if depth == 0 {
-			thread = builder.thread(&thread_name(what));
-			open.push(Open { depth, frame: None, count, children: 0 });
-			continue;
+
+	/// Reads the report's next line.
+	pub(super) fn line(&mut self, line: &str) {
+		let Self { builder, part, open, thread, calls } = self;
+		match *part {
+			Part::Header => {
+				if line.starts_with("Call graph:") {
+					*part = Part::Graph;
+				} else {
+					header(builder.meta_mut(), line);
+				}
+			},
+			Part::Graph => {
+				let Some(body) = line.strip_prefix("    ") else {
+					*part = Part::After;
+					return;
+				};
+				let marks = body
+					.bytes()
+					.take_while(|b| matches!(b, b' ' | b'+' | b'!' | b':' | b'|'))
+					.count();
+				let rest = &body[marks..];
+				let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+				let Ok(count) = rest[..digits].parse::<u64>() else {
+					return;
+				};
+				let what = rest[digits..].trim_start();
+				let depth = marks / 2;
+				close(builder, open, calls, *thread, depth);
+				if depth == 0 {
+					*thread = builder.thread(&thread_name(what));
+					open.push(Open { depth, frame: None, count, children: 0 });
+					return;
+				}
+				let (symbol, module) = frame(what);
+				let frame = builder.frame(&symbol, module);
+				if let Some(parent) = open.last_mut() {
+					parent.children += count;
+				}
+				open.push(Open { depth, frame: Some(frame), count, children: 0 });
+			},
+			Part::After => {},
 		}
-		let (symbol, module) = frame(what);
-		let frame = builder.frame(&symbol, module);
-		if let Some(parent) = open.last_mut() {
-			parent.children += count;
-		}
-		open.push(Open { depth, frame: Some(frame), count, children: 0 });
 	}
-	close(&mut builder, &mut open, &mut calls, thread, 0);
-	Ok(builder.finish())
+
+	/// The profile read.
+	///
+	/// # Errors
+	/// [`Error::Unreadable`] when the report had no call graph.
+	pub(super) fn finish(mut self) -> Result<Profile, Error> {
+		if self.part == Part::Header {
+			return Err(Error::Unreadable(String::from("The sample report has no call graph.")));
+		}
+		close(&mut self.builder, &mut self.open, &mut self.calls, self.thread, 0);
+		Ok(self.builder.finish())
+	}
 }
 
 /// Closes the open nodes at `depth` and deeper: the samples that ended in

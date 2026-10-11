@@ -1063,6 +1063,7 @@ impl Link {
 					state.reopen_gits();
 					state.reopen_screens();
 					state.reopen_procs();
+					state.reopen_omps();
 					tracing::info!("remote client reconnected");
 					state.push(Update::Link(LinkState::Connected));
 					state.wake();

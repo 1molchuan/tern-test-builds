@@ -42,8 +42,8 @@ use crate::{
 	GitError, Repo, graph,
 	model::{
 		Branch, Change, Commit, CommitDetail, Conflict, FileChange, Head, Operation, OperationKind,
-		RangeDetail, RefKind, RefLabel, Remote, Scope, Snapshot, Stash, Submodule, SubmoduleState,
-		Tag, Working, WorkingFile, Worktree,
+		RangeDetail, RefKind, RefLabel, Remote, RepoPrefs, Scope, Snapshot, Stash, Submodule,
+		SubmoduleState, Tag, Working, WorkingFile, Worktree,
 	},
 	ops::Gitflow,
 };
@@ -82,20 +82,6 @@ const STASH_FORMAT: &str = "--format=%H%x00%P%x00%ct%x00%gs";
 
 /// Fields per [`STASH_FORMAT`] record.
 const STASH_FIELDS: usize = 4;
-
-/// Repository preferences the settings pages show.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct RepoPrefs {
-	/// Patterns `.gitattributes` routes through `filter=lfs`.
-	pub lfs_patterns:  Vec<String>,
-	/// `git lfs install` has configured the LFS filter.
-	pub lfs_installed: bool,
-	/// Sparse-checkout paths, one per line (`None` when sparse checkout is
-	/// disabled).
-	pub sparse:        Option<String>,
-	/// git-flow names from `gitflow.*` config (`None` when not initialized).
-	pub gitflow:       Option<Gitflow>,
-}
 
 /// Reads everything the graph, sidebar and status views show, with history
 /// cut at `limit` commits.

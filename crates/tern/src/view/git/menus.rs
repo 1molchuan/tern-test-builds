@@ -757,7 +757,7 @@ pub fn copy(app: &mut Tern, text: &str) {
 /// said in a note, for a remote host's repository, whose files other apps
 /// here cannot open.
 fn absolute(app: &mut Tern, origin: &Origin, path: Option<&str>) -> Option<PathBuf> {
-	if !origin.root.is_local() {
+	if !crate::session::hosts::on_this_machine(origin.root.host) {
 		app.session.repos.notes.push(
 			Level::Info,
 			"The repository is on a remote host",

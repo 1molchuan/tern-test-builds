@@ -897,9 +897,9 @@ fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 	if sheet == Sheet::Changes {
 		let path = stencil_files::proto::join(&root.root, request.path.as_bytes());
 		let block = git::block_for(app, &root);
-		// A remote host's disk is not here to ask: its working tree says
+		// Another host's disk is not here to ask: its working tree says
 		// whether the file is gone.
-		let on_disk = if root.is_local() {
+		let on_disk = if crate::session::hosts::on_this_machine(root.host) {
 			path.is_file()
 		} else {
 			app.session.repos.get(&root).is_some_and(|repo| {

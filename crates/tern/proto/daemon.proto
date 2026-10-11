@@ -472,6 +472,13 @@ message Request {
     uint64 id = 1;
     string request = 2;
   }
+  // A message for omp session `id` of this client (level 29): `request` is
+  // `daemon::omp::OmpRequest` JSON (post to the host's omp gateway, cancel a
+  // post, end).
+  message Omp {
+    uint64 id = 1;
+    string request = 2;
+  }
   // Pane `pane`'s mirror names blobs `ids` (sha256, lowercase hex) in its
   // `image` nodes but neither holds them nor finds them in the window
   // machine's blob cache (level 25): the daemon answers each it holds or
@@ -540,6 +547,8 @@ message Request {
     tern.canvas.Request canvas = 45;
     // Level 25.
     Blobs blobs = 46;
+    // Level 29.
+    Omp omp = 48;
   }
   reserved 23, 29;
 }
@@ -886,6 +895,12 @@ message Reply {
     uint64 id = 1;
     string reply = 2;
   }
+  // What omp session `id` (`Request.Omp`) reports (level 29): `reply` is
+  // `daemon::omp::OmpReply` JSON.
+  message Omp {
+    uint64 id = 1;
+    string reply = 2;
+  }
   // A surface image pane `pane`'s program handed the daemon (a TSP `b`
   // message, or one a `blobs` query or an `image` node loaded from the blob
   // cache), sent to windows at level 23 or later ahead of the `Output` that
@@ -965,6 +980,8 @@ message Reply {
     Blob blob = 36;
     // Level 24.
     Image image = 37;
+    // Level 29.
+    Omp omp = 39;
   }
   reserved 17, 21;
 }

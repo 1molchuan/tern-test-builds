@@ -15,81 +15,9 @@ use std::fmt::Write as _;
 
 use crate::{
 	GitError, Repo,
-	model::{Oid, ResetMode},
+	model::{Record, ResetMode},
 	ops::{current_branch, delete_branches, git, git_input, rev, switch_to},
 };
-
-/// One undoable change.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Record {
-	/// `HEAD` (and its branch) moved.
-	Head {
-		/// Commit before.
-		before: Oid,
-		/// Commit after.
-		after:  Oid,
-		/// `soft`, `mixed` or `hard`.
-		mode:   crate::model::ResetMode,
-		/// What moved it (`commit`, `merge`, …) for toasts.
-		label:  String,
-	},
-	/// `HEAD` switched branches or detached.
-	Checkout {
-		/// Branch name or commit id before.
-		previous: String,
-		/// Branch name or commit id after.
-		target:   String,
-	},
-	/// A branch was created (and checked out).
-	BranchCreate {
-		/// Its name.
-		branch:   String,
-		/// Its commit.
-		target:   Oid,
-		/// What was checked out before (branch name or commit id).
-		previous: String,
-	},
-	/// Branches were deleted.
-	BranchDelete {
-		/// Each one's name and tip.
-		branches: Vec<(String, Oid)>,
-	},
-	/// A branch was renamed.
-	BranchRename {
-		/// Old name.
-		from: String,
-		/// New name.
-		to:   String,
-	},
-}
-
-impl Record {
-	/// Toast text for undoing (`Undid commit`).
-	pub fn undo_label(&self) -> String {
-		format!("Undid {}", self.noun())
-	}
-
-	/// Toast text for redoing (`Redid commit`).
-	pub fn redo_label(&self) -> String {
-		format!("Redid {}", self.noun())
-	}
-
-	/// What the record changed, as a noun phrase.
-	fn noun(&self) -> String {
-		match self {
-			Self::Head { label, .. } => label.clone(),
-			Self::Checkout { target, .. } => {
-				format!("checkout of {}", crate::model::short(target))
-			},
-			Self::BranchCreate { branch, .. } => format!("create branch {branch}"),
-			Self::BranchDelete { branches } => match branches.as_slice() {
-				[(branch, _)] => format!("delete branch {branch}"),
-				all => format!("delete {} branches", all.len()),
-			},
-			Self::BranchRename { from, to } => format!("rename {from} → {to}"),
-		}
-	}
-}
 
 /// Reverses `record`.
 ///

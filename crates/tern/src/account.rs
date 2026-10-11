@@ -18,6 +18,9 @@
 //!
 //! The session ([`Stored`]): one JSON blob under [`SECRET_ACCOUNT`] with
 //! the refresh token, the account's claims and when it last checked out.
+//! A window reads it on the worker ([`Worker::load`]), as the system may
+//! first ask to unlock the keyring holding it, and a keyring left locked
+//! is an error rather than no session.
 //! Launch refreshes it in the background once it is [`CHECK_EVERY`] old
 //! ([`Worker::check`]): refresh tokens rotate and are single-use, so the
 //! new one is stored before anything else. `access_denied` keeps the
@@ -963,6 +966,8 @@ fn no_token(check: &Check) -> String {
 /// What the worker reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
+	/// The stored session as [`Stored::load`] read it ([`Worker::load`]).
+	Loaded(Result<Option<Stored>, String>),
 	/// The launch check's result.
 	Checked(Check),
 	/// Sign-in `flow` ended.
@@ -976,6 +981,8 @@ pub enum Event {
 
 /// Work for the worker, done in order.
 enum Job {
+	/// Read the stored session.
+	Load,
 	/// Refresh the stored session if no process did for [`CHECK_EVERY`].
 	Check,
 	/// Refresh the stored session and send the access token it brings.
@@ -1050,6 +1057,12 @@ impl Worker {
 		Ok(Self { jobs, events })
 	}
 
+	/// Reads the stored session ([`Event::Loaded`]), waiting while the
+	/// system asks to unlock the keyring holding it.
+	pub fn load(&self) {
+		let _ = self.jobs.send(Job::Load);
+	}
+
 	/// Refreshes the stored session unless another window did within
 	/// [`CHECK_EVERY`] (the launch check).
 	pub fn check(&self) {
@@ -1086,6 +1099,7 @@ fn work(jobs: &Receiver<Job>, events: &Sender<Event>, secrets: &Secrets, wake: &
 	tracing::debug!("account worker started");
 	while let Ok(job) = jobs.recv() {
 		let event = match job {
+			Job::Load => Event::Loaded(Stored::load(secrets)),
 			Job::Check => Event::Checked(check(&origin(), secrets, false).0),
 			Job::Token(reply) => {
 				let (check, token) = check(&origin(), secrets, true);

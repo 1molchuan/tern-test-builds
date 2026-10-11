@@ -58,7 +58,7 @@ use stencil_git::{
 	notes::Notes,
 	ops::Op,
 	repo::{RepoSession, Selection},
-	repos::{Opening, Place},
+	repos::{Located, Opening, Place},
 	settings::GitSettings,
 };
 use stencil_kit::{Theme, ToastLevel};
@@ -703,7 +703,7 @@ pub fn open(app: &mut Tern) {
 	// reported missing.
 	app.git.root.take();
 	let found = dir.and_then(|dir| {
-		let dir = if dir.is_local() && !is_block {
+		let dir = if crate::session::hosts::on_this_machine(dir.host) && !is_block {
 			focused_root(app)
 				.ok_or_else(|| format!("{} is not inside a git repository", dir.root.display()))?
 		} else {
@@ -806,17 +806,21 @@ pub fn run(app: &mut Tern, origin: &Origin, op: Op) {
 /// The repository the Files pane's Changes and Refs tabs follow.
 ///
 /// The focused git block's, else the checkout holding the focused pane's
-/// directory (on a remote host, once a git block found it there). The
-/// checkout lookup is reused for the same directory for [`ROOT_TTL`], until
-/// Tern runs a command or creates a repository.
+/// directory (on another host, once that host found it: asked there the
+/// first time). The checkout lookup on this machine is reused for the same
+/// directory for [`ROOT_TTL`], until Tern runs a command or creates a
+/// repository.
 pub fn focused_root(app: &Tern) -> Option<Place> {
 	let pane = app.session.focused()?;
 	if pane.git().is_some() {
 		return root(app, pane.id);
 	}
 	let dir = pane_dir(app).ok()?;
-	if !dir.is_local() {
-		return app.session.repos.holding(&dir).map(RepoSession::location);
+	if !crate::session::hosts::on_this_machine(dir.host) {
+		return match app.session.repos.locate(&dir) {
+			Located::At(root) => Some(root),
+			Located::Finding | Located::Outside(_) => None,
+		};
 	}
 	let epoch = app.session.checkout_epoch();
 	let fresh = |l: &&RootLookup| l.epoch == epoch && l.cwd == dir.root && l.at.elapsed() < ROOT_TTL;

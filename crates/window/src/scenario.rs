@@ -1163,7 +1163,7 @@ impl fmt::Display for Op {
 				match result {
 					Ok(HapticOutcome::Submitted) => f.write_str(" submitted"),
 					Err(HostError::Unsupported) => f.write_str(" unsupported"),
-					Err(HostError::Failed(message)) => {
+					Err(HostError::Failed(message) | HostError::Locked(message)) => {
 						f.write_str(" failed ")?;
 						quoted(f, message)
 					},

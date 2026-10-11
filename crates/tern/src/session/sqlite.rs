@@ -11,19 +11,10 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use stencil_sqlite::project::Project;
 use stencil_window::grammar::Grammar;
 
 use super::{Body, Pane, Session, file::Where, hosts};
-
-/// The project state DB4S keeps in `.sqbpro` files. The web client can't
-/// link the engine; it carries the state through untouched.
-#[cfg(not(target_arch = "wasm32"))]
-pub type Project = stencil_sqlite::project::Project;
-
-/// The project state DB4S keeps in `.sqbpro` files. The web client can't
-/// link the engine; it carries the state through untouched.
-#[cfg(target_arch = "wasm32")]
-pub type Project = serde_json::Value;
 
 /// Whether this build can open databases (the web client can't).
 pub const SUPPORTED: bool = cfg!(not(target_arch = "wasm32"));
@@ -222,13 +213,6 @@ pub const MAX_SHEET_WIDTH: u16 = 900;
 
 /// A SQLite block: its database and how it is arranged.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(
-	target_arch = "wasm32",
-	expect(
-		clippy::derive_partial_eq_without_eq,
-		reason = "only the web's stand-in `Project` is `Eq`; the engine's is not"
-	)
-)]
 pub struct SqliteBlock {
 	/// The database.
 	pub target:       Target,

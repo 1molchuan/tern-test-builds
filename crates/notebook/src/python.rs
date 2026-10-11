@@ -1,4 +1,5 @@
-//! Python interpreters on this machine: discovery (filesystem only), the
+//! Python interpreters: their types on every target; on process targets
+//! (not wasm32 or iOS) discovery on this machine (filesystem only), the
 //! default for a folder, and probing one by running it.
 //!
 //! Discovery looks at virtual environments in the folder and its parents,
@@ -7,23 +8,26 @@
 //! `PATH` and, on Windows, the `py` launcher. Interpreters are deduplicated
 //! by environment (a venv's directory) or canonical executable.
 
+use std::path::PathBuf;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use std::{
 	collections::HashSet,
 	ffi::OsString,
 	fs,
 	io::Read,
-	path::{Path, PathBuf},
+	path::Path,
 	process::{Command, Stdio},
 	thread,
 	time::{Duration, Instant},
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use crate::kernel::Error;
 
 /// Where an interpreter was found.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Source {
 	/// A virtual environment (folder `.venv`/`venv`, `$VIRTUAL_ENV`).
 	Venv,
@@ -42,7 +46,7 @@ pub enum Source {
 }
 
 /// A Python interpreter.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Interpreter {
 	/// The executable.
 	pub path:   PathBuf,
@@ -54,7 +58,7 @@ pub struct Interpreter {
 }
 
 /// What running an interpreter told.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Probe {
 	/// `3.14.7`.
 	pub version:        String,
@@ -76,14 +80,18 @@ impl Probe {
 }
 
 /// Folder environments looked for in the folder and its parents.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 const FOLDER_ENVS: &[&str] = &[".venv", "venv", "env", ".env"];
 /// How many parents up folder environments are looked for.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 const MAX_DEPTH: usize = 32;
 /// How long [`probe`] lets the interpreter run.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Prints what [`Probe`] holds as JSON (valid Python 2 too, so old
 /// interpreters are reported rather than failing to parse).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 const PROBE_SCRIPT: &str = r#"
 import json, os, platform, sys
 p = sys.prefix
@@ -101,6 +109,7 @@ sys.stdout.write(json.dumps({"version": platform.python_version(), "implementati
 "#;
 
 #[derive(Deserialize)]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 struct ProbeOutput {
 	version:        String,
 	implementation: String,
@@ -111,6 +120,7 @@ struct ProbeOutput {
 }
 
 /// A variable from `env`, or this process's environment when `None`.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn var(env: Option<&[(String, String)]>, key: &str) -> Option<OsString> {
 	let value = match env {
 		Some(env) => env
@@ -129,6 +139,7 @@ fn var(env: Option<&[(String, String)]>, key: &str) -> Option<OsString> {
 	value.filter(|value| !value.is_empty())
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn home(env: Option<&[(String, String)]>) -> Option<PathBuf> {
 	var(env, "HOME")
 		.or_else(|| var(env, "USERPROFILE"))
@@ -136,6 +147,7 @@ fn home(env: Option<&[(String, String)]>) -> Option<PathBuf> {
 }
 
 /// The interpreter inside an environment directory (venv or conda).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn env_python(dir: &Path) -> Option<PathBuf> {
 	let candidates: &[&str] = if cfg!(windows) {
 		&["Scripts\\python.exe", "python.exe"]
@@ -149,11 +161,13 @@ fn env_python(dir: &Path) -> Option<PathBuf> {
 }
 
 /// Whether `dir` is a virtual or conda environment.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn is_env(dir: &Path) -> bool {
 	dir.join("pyvenv.cfg").is_file() || dir.join("conda-meta").is_dir()
 }
 
 /// The environment directory an executable belongs to, if any.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn env_of(exe: &Path) -> Option<&Path> {
 	let parent = exe.parent()?;
 	if is_env(parent) {
@@ -164,11 +178,13 @@ fn env_of(exe: &Path) -> Option<&Path> {
 }
 
 /// Collects interpreters, dropping ones already listed.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 struct List {
 	seen:  HashSet<PathBuf>,
 	items: Vec<Interpreter>,
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 impl List {
 	fn new() -> Self {
 		Self { seen: HashSet::new(), items: Vec::new() }
@@ -188,6 +204,7 @@ impl List {
 }
 
 /// Folder environments from `dir` up: `(python, label)`.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn folder_envs(dir: &Path) -> Vec<(PathBuf, String)> {
 	let mut found = Vec::new();
 	for (depth, ancestor) in dir.ancestors().take(MAX_DEPTH).enumerate() {
@@ -209,6 +226,7 @@ fn folder_envs(dir: &Path) -> Vec<(PathBuf, String)> {
 	found
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn dir_name(path: &Path) -> String {
 	path
 		.file_name()
@@ -216,6 +234,7 @@ fn dir_name(path: &Path) -> String {
 }
 
 /// `conda: name` for an environment directory.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn conda_label(prefix: &Path, env: Option<&[(String, String)]>) -> String {
 	if var(env, "CONDA_PREFIX").is_some_and(|p| Path::new(&p) == prefix)
 		&& let Some(name) = var(env, "CONDA_DEFAULT_ENV")
@@ -231,6 +250,7 @@ fn conda_label(prefix: &Path, env: Option<&[(String, String)]>) -> String {
 }
 
 /// Conda installations: roots holding `envs/`.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn conda_roots(env: Option<&[(String, String)]>) -> Vec<PathBuf> {
 	let mut roots = Vec::new();
 	if let Some(exe) = var(env, "CONDA_EXE") {
@@ -286,6 +306,7 @@ fn conda_roots(env: Option<&[(String, String)]>) -> Vec<PathBuf> {
 	roots
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn conda_envs(env: Option<&[(String, String)]>, list: &mut List) {
 	let mut prefixes = Vec::new();
 	for root in conda_roots(env) {
@@ -317,6 +338,7 @@ fn conda_envs(env: Option<&[(String, String)]>, list: &mut List) {
 	}
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
 	let Ok(entries) = fs::read_dir(dir) else {
 		return Vec::new();
@@ -330,6 +352,7 @@ fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
 	dirs
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn pyenv(env: Option<&[(String, String)]>, list: &mut List) {
 	let root = var(env, "PYENV_ROOT")
 		.map(PathBuf::from)
@@ -356,6 +379,7 @@ fn pyenv(env: Option<&[(String, String)]>, list: &mut List) {
 
 /// `uv 3.13.1` from an install directory like
 /// `cpython-3.13.1-macos-aarch64-none`.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn uv_label(dir: &Path) -> String {
 	let name = dir_name(dir);
 	let mut parts = name.split('-');
@@ -368,6 +392,7 @@ fn uv_label(dir: &Path) -> String {
 	}
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn uv(env: Option<&[(String, String)]>, list: &mut List) {
 	let root = var(env, "UV_PYTHON_INSTALL_DIR")
 		.map(PathBuf::from)
@@ -400,6 +425,7 @@ fn uv(env: Option<&[(String, String)]>, list: &mut List) {
 }
 
 /// `3.14` from `.../python@3.14/...` or a `python3.14` file name.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn version_in(path: &Path) -> Option<String> {
 	let text = path.to_string_lossy();
 	if let Some(at) = text.find("python@") {
@@ -419,6 +445,7 @@ fn version_in(path: &Path) -> Option<String> {
 
 /// The uv install directory (`…/uv/python/cpython-3.13.1-…`) holding a
 /// canonical executable path.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn uv_install(canonical: &Path) -> Option<&Path> {
 	canonical.ancestors().find(|dir| {
 		dir.parent()
@@ -427,6 +454,7 @@ fn uv_install(canonical: &Path) -> Option<&Path> {
 }
 
 /// The label and source of an interpreter found on `PATH`.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn path_label(path: &Path) -> (String, Source) {
 	let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
 	if let Some(install) = uv_install(&canonical) {
@@ -435,6 +463,7 @@ fn path_label(path: &Path) -> (String, Source) {
 	(system_label(path, &canonical), Source::Path)
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn system_label(path: &Path, canonical: &Path) -> String {
 	let text = canonical.to_string_lossy();
 	let homebrew = ["/opt/homebrew/", "/usr/local/Cellar/", "/home/linuxbrew/.linuxbrew/"];
@@ -453,6 +482,7 @@ fn system_label(path: &Path, canonical: &Path) -> String {
 }
 
 /// Whether a file name on `PATH` is a Python interpreter worth listing.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn is_python_name(name: &str) -> bool {
 	if cfg!(windows) {
 		let name = name.to_ascii_lowercase();
@@ -466,10 +496,12 @@ fn is_python_name(name: &str) -> bool {
 		.is_some_and(|minor| !minor.is_empty() && minor.chars().all(|c| c.is_ascii_digit()))
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn path_dirs(env: Option<&[(String, String)]>) -> Vec<PathBuf> {
 	var(env, "PATH").map_or_default(|path| std::env::split_paths(&path).collect())
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn on_path(env: Option<&[(String, String)]>, list: &mut List) {
 	for dir in path_dirs(env) {
 		// The Microsoft Store's `python.exe` stubs open the Store instead.
@@ -501,6 +533,7 @@ fn on_path(env: Option<&[(String, String)]>, list: &mut List) {
 	}
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn installs(env: Option<&[(String, String)]>, list: &mut List) {
 	if cfg!(windows) {
 		if let Some(local) = var(env, "LOCALAPPDATA") {
@@ -543,6 +576,7 @@ fn installs(env: Option<&[(String, String)]>, list: &mut List) {
 /// The order: folder environments, `$VIRTUAL_ENV`, `$CONDA_PREFIX`, conda
 /// environments, `PATH`, pyenv, uv, python.org installs and the `py`
 /// launcher. Reads the filesystem only; runs nothing.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub fn discover(dir: &Path, env: Option<&[(String, String)]>) -> Vec<Interpreter> {
 	let mut list = List::new();
 	for (python, label) in folder_envs(dir) {
@@ -568,6 +602,7 @@ pub fn discover(dir: &Path, env: Option<&[(String, String)]>) -> Vec<Interpreter
 }
 
 /// The first of `names` found in a `PATH` directory.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn which(env: Option<&[(String, String)]>, names: &[&str]) -> Option<PathBuf> {
 	names.iter().find_map(|name| {
 		path_dirs(env)
@@ -580,6 +615,7 @@ fn which(env: Option<&[(String, String)]>, names: &[&str]) -> Option<PathBuf> {
 /// The interpreter a notebook in `dir` uses unless one was chosen: a folder
 /// environment up the tree, `$VIRTUAL_ENV`, `$CONDA_PREFIX`, then `python3`
 /// or `python` on `PATH` (the `py` launcher on Windows).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub fn default_for(dir: &Path, env: Option<&[(String, String)]>) -> Option<PathBuf> {
 	if let Some((python, _)) = folder_envs(dir).into_iter().next() {
 		return Some(python);
@@ -603,6 +639,7 @@ pub fn default_for(dir: &Path, env: Option<&[(String, String)]>) -> Option<PathB
 /// `stencil_platform::console::windowless` does, here since this crate does
 /// not depend on stencil-platform. Replaces any other creation flags.
 #[cfg_attr(not(windows), expect(clippy::missing_const_for_fn, reason = "no-op off Windows"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub(crate) fn windowless(command: &mut Command) -> &mut Command {
 	#[cfg(windows)]
 	{
@@ -617,6 +654,7 @@ pub(crate) fn windowless(command: &mut Command) -> &mut Command {
 /// Runs the interpreter to learn its version and environment. Blocks for
 /// as long as the interpreter takes to start (call it off the UI thread);
 /// fails for interpreters older than 3.8.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub fn probe(path: &Path, env: Option<&[(String, String)]>) -> Result<Probe, Error> {
 	let failed = |message: String| Error::Probe { python: path.to_path_buf(), message };
 	let mut command = Command::new(path);
@@ -690,6 +728,7 @@ pub fn probe(path: &Path, env: Option<&[(String, String)]>) -> Result<Probe, Err
 }
 
 #[cfg(test)]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod tests {
 	use super::*;
 

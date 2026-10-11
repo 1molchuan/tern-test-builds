@@ -39,6 +39,10 @@ stencil-kit.workspace = true
 stencil-platform.workspace = true
 stencil-lens.workspace = true
 stencil-markdown.workspace = true
+# Notebook blocks: the nbformat model, outputs and kernel requests on every
+# target; the Python kernel (it runs a `python` executable) on process
+# targets.
+stencil-notebook.workspace = true
 stencil-plugins.workspace = true
 stencil-procs.workspace = true
 # The prompt bar's segments (the catalog everywhere; the engine runs next to
@@ -47,6 +51,12 @@ stencil-prompt.workspace = true
 # Screen blocks: the screen sharing protocol and the viewer's mirror (every
 # target); the daemon hosts sessions where the platform can capture.
 stencil-screen.workspace = true
+# SQLite blocks: the engine's data types and settings on every target; the
+# engine itself (bundled SQLite on a worker thread) on process targets.
+stencil-sqlite.workspace = true
+# Carly, the assistant: her window types everywhere; her omp agent, memory and
+# heartbeat engine where processes run.
+stencil-carly.workspace = true
 stencil-surface.workspace = true
 stencil-term.workspace = true
 stencil-termview.workspace = true
@@ -55,7 +65,10 @@ stencil-trace.workspace = true
 stencil-ui.workspace = true
 stencil-vcs.workspace = true
 stencil-window.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
+# Content identity (FxHash): the file hub, notebook output images and pages.
+rustc-hash.workspace = true
 web-time.workspace = true
 yaml-rust.workspace = true
 
@@ -72,7 +85,7 @@ libc.workspace = true
 stencil-login.workspace = true
 # Plugins' window half: Luau handlers on the UI thread (`plugins::window`).
 mlua.workspace = true
-# The file hub: hot-exit journals (deflate) and content identity (FxHash).
+# The file hub: hot-exit journals (deflate).
 miniz_oxide.workspace = true
 n0-error.workspace = true
 noq.workspace = true
@@ -80,11 +93,8 @@ p256.workspace = true
 p384.workspace = true
 p521.workspace = true
 rsa.workspace = true
-rustc-hash.workspace = true
 rustls.workspace = true
 sha1.workspace = true
-# SQLite blocks' database engine (bundled SQLite on a worker thread).
-stencil-sqlite.workspace = true
 # Browse Data: conditional formats' `/regex/` conditions and table encodings.
 encoding_rs.workspace = true
 regex.workspace = true
@@ -107,14 +117,8 @@ ureq.workspace = true
 stencil-hpatch.workspace = true
 # Git blocks: the git client core (it runs the `git` executable).
 stencil-git.workspace = true
-# Carly, the assistant: her omp agent, memory and heartbeat (she runs the
-# `omp` executable).
-stencil-carly.workspace = true
 stencil-acp.workspace = true
 stencil-acpchat.workspace = true
-# Notebook blocks: the nbformat model and the Python kernel (it runs a
-# `python` executable).
-stencil-notebook.workspace = true
 
 # The desktop pet (Clawdi) the palette turns on (`view::clawdi`): its window,
 # agent hooks and usage limits, on the hosts that open its window.

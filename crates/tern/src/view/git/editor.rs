@@ -575,9 +575,9 @@ pub fn can_edit(app: &Tern, origin: &Origin, path: &str) -> bool {
 				.filter(|o| o.request.path == path)
 				.and_then(|o| o.doc.as_deref())
 				.is_none_or(|d| !d.binary && d.assets.is_none())
-			// A remote host's disk is not here to ask: its working tree
+			// Another host's disk is not here to ask: its working tree
 			// said the file is there.
-			&& (r.host != stencil_git::repos::LOCAL
+			&& (!crate::session::hosts::on_this_machine(r.host)
 				|| r.root.join(path).symlink_metadata().is_ok_and(|m| m.is_file()))
 	})
 }

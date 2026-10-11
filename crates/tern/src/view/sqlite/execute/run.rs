@@ -22,6 +22,7 @@ use stencil_editor::Diagnostic;
 use stencil_sqlite::{
 	Pending,
 	conn::{Conn, Source as LogSource},
+	ops::{Engine as _, Status},
 	run::{self, Outcome, Run, Scope, Statement, Step},
 	schema::Schema,
 };
@@ -30,10 +31,7 @@ use stencil_window::{MessageBox, MessageKind};
 use super::{Asked, results};
 use crate::view::{
 	Tern,
-	sqlite::{
-		Status,
-		browse::model::{RowCount, Source},
-	},
+	sqlite::browse::model::{RowCount, Source},
 };
 
 /// A run's statements under way.
@@ -103,7 +101,7 @@ fn step(c: &mut Conn, mut run: Run) -> Landed {
 /// The report after a step.
 fn finish_landed(c: &Conn, run: Run, step: Result<Option<Step>, String>) -> Landed {
 	let schema = (run.done() && run.structure_changed()).then(|| c.schema().clone());
-	Landed { run, step, status: Status::of(c), schema }
+	Landed { run, step, status: stencil_sqlite::engine::status(c), schema }
 }
 
 /// The byte range DB4S executes for `scope` in `text` with the primary

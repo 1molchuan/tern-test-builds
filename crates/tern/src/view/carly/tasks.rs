@@ -561,7 +561,8 @@ pub fn cancel(app: &mut Tern, id: TaskId) -> bool {
 	removed
 }
 
-/// Records a heartbeat skipped for an empty checklist ([`stencil_carly::Event::Skipped`]).
+/// Records a heartbeat skipped for an empty checklist
+/// ([`stencil_carly::Event::Skipped`]).
 pub fn skipped(app: &mut Tern, id: TaskId) {
 	app.carly.tasks.running.remove(&id);
 	let _ = store(app).record(id, Run {
@@ -691,6 +692,10 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 		task.prompt.clone().unwrap_or_else(|| task.title.clone())
 	} else if app.session.ephemeral() {
 		String::from("Run the heartbeat checklist.")
+	} else if app.carly.agent.is_none() {
+		// No agent, so no checklist to run.
+		skipped(app, id);
+		return;
 	} else {
 		String::new()
 	};

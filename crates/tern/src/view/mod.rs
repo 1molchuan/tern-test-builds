@@ -97,6 +97,7 @@ pub mod open;
 pub mod palette;
 pub mod panedrag;
 pub mod park;
+pub mod pathask;
 pub mod peek;
 pub mod picker;
 pub mod picture;
@@ -376,6 +377,8 @@ pub struct Tern {
 	pub links:          termlinks::TermLinks,
 	/// Confirmations of programs' requests and pastes, waiting for answers.
 	pub asks:           ask::Asks,
+	/// Host path asks waiting on their native dialogs ([`pathask`]).
+	pub path_asks:      pathask::Asks,
 	/// Closing the window was confirmed ([`guard`]): the next sync closes it.
 	pub close_window:   bool,
 	/// The open question whether to replace a stale daemon ([`daemon::ask`]).
@@ -515,6 +518,7 @@ impl Tern {
 			opens: open::Opens::default(),
 			links: termlinks::TermLinks::default(),
 			asks: ask::Asks::default(),
+			path_asks: pathask::Asks::default(),
 			close_window: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_ask: None,

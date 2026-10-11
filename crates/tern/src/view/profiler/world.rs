@@ -9,6 +9,8 @@ use stencil_window::{CommandError, Settle};
 use super::Sort;
 #[cfg(not(target_arch = "wasm32"))]
 use super::{Show, Tern, input};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::session::file::FileRef;
 use crate::view::fixture::Fixture;
 
 /// Where the committed profile fixtures live, under the crate.
@@ -27,7 +29,8 @@ pub enum Script {
 	/// `.folded`); settles once it is read.
 	#[op("profile fixture {name}")]
 	Fixture(String),
-	/// Opens a profile block showing the profile file at a path.
+	/// Opens a profile block showing the profile file at a path on the
+	/// current host.
 	#[op("profile open {path}")]
 	Open(Fixture),
 	/// Records the focused task-manager block's selected process into a new
@@ -99,11 +102,13 @@ impl Script {
 					.ok_or_else(|| {
 						CommandError::Failed(format!("no profile fixture is called {name:?}"))
 					})?;
-				super::open_path(app, &path);
+				super::open_path(app, FileRef::local(path));
 				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
 			},
 			Self::Open(path) => {
-				super::open_path(app, path.path());
+				let file =
+					FileRef { host: app.session.current_host(), path: path.path().to_path_buf() };
+				super::open_path(app, file);
 				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
 			},
 			Self::Record => {

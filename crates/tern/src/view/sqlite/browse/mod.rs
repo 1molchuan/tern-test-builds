@@ -48,8 +48,9 @@ use stencil_kit::{
 	},
 };
 use stencil_sqlite::{
-	Class, Db, ObjectId, Value,
+	Class, ObjectId, Value,
 	conn::EditColumn,
+	ops::Engine,
 	project::{BrowseSettings, BrowseTab, Project},
 	query::Query,
 	schema::{Relation, Schema},
@@ -581,8 +582,8 @@ pub(crate) struct Cells<'a> {
 	pub display:  &'a Display,
 	/// Settings colors: regular, NULL, binary, formatted.
 	pub colors:   &'a [Option<CellStyle>; 4],
-	/// The connection pages load through.
-	pub db:       Option<&'a Db>,
+	/// The engine pages load through.
+	pub db:       Option<&'a dyn Engine>,
 	/// Cells may change (writable, an editable relation, rows counted).
 	pub editable: bool,
 }
@@ -755,8 +756,16 @@ pub fn with_grid(app: &mut Tern, id: u64, slot: u32, f: &mut dyn FnMut(GridCtx<'
 	let can =
 		writable && tab.meta.editable && tab.model.count() != RowCount::Unknown && !tab.missing;
 	let Tab { grid, model, query, meta, styles, .. } = tab;
-	let mut cells =
-		Cells { model, query, meta, styles, display, colors, db: db.as_ref(), editable: can };
+	let mut cells = Cells {
+		model,
+		query,
+		meta,
+		styles,
+		display,
+		colors,
+		db: super::engine_of(db.as_ref()),
+		editable: can,
+	};
 	f(GridCtx { ui, grid, model: &mut cells });
 }
 
@@ -936,7 +945,7 @@ pub fn sync(
 				}
 			} else {
 				tab.missing = true;
-				tab.model.clear();
+				tab.model.clear(Some(db));
 			}
 			tab.seen = seen;
 			tab.styles = formats::Styles::new(&table_settings, escape);
@@ -1047,7 +1056,7 @@ fn reconcile(ui: &mut Ui<Tern>, browse: &mut BrowseView, wanted: &[BrowseTab], i
 		if let Some(tab) = browse.tabs.get_mut(i) {
 			if tab.table != want.table {
 				tab.table = want.table.clone();
-				tab.model.clear();
+				tab.model.clear(None);
 				tab.settings = BrowseSettings::default();
 				tab.grid.set_selection(ui, GridSelection::new());
 				tab.fitted = false;
@@ -1344,15 +1353,15 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return false;
 	};
-	let mut landed = view.browse.columns.poll();
+	let mut landed = view.browse.columns.poll(&mut view.inbox);
 	let current = view.browse.current;
 	let mut follow = false;
 	for (i, tab) in view.browse.tabs.iter_mut().enumerate() {
-		if tab.model.poll() {
+		if tab.model.poll(&mut view.inbox) {
 			landed = true;
 			follow |= i == current;
 		}
-		if tab.styles.poll() {
+		if tab.styles.poll(&mut view.inbox) {
 			// SQLite decided conditions: repaint with them.
 			tab.model_seq = u64::MAX;
 			landed = true;
@@ -1927,7 +1936,7 @@ fn run(app: &mut Tern, id: u64, chord: Chord) {
 /// Refresh (F5, ⌘R): reads the schema's rows again from the database.
 pub fn refresh(app: &mut Tern, id: u64) {
 	if let Some(tab) = app.stage.sqlite_mut(id).and_then(tab_mut) {
-		tab.model.clear();
+		tab.model.clear(None);
 		tab.fitted = false;
 	}
 	app.render();
@@ -2413,7 +2422,8 @@ impl Script {
 				paste(app, id, text);
 			},
 			Self::Find { text, case, whole, regex } => {
-				let options = find::Options { case: *case, whole: *whole, regex: *regex };
+				let options =
+					stencil_sqlite::find::Options { case: *case, whole: *whole, regex: *regex };
 				find::run(app, id, text, options);
 			},
 			Self::Replace(with, all) => find::run_replace(app, id, with, *all),

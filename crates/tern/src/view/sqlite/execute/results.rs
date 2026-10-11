@@ -31,7 +31,7 @@ use crate::view::{
 			clipboard,
 			model::{Display, Plain, QueryModel, RowCount, Source},
 		},
-		cell, grid as sqlite_grid, plot,
+		cell, engine_of, grid as sqlite_grid, plot,
 	},
 };
 
@@ -307,7 +307,7 @@ pub fn with_grid(app: &mut Tern, id: u64, _slot: u32, f: &mut dyn FnMut(GridCtx<
 	let results = tabs.get_mut(*current).map(|t| &mut t.results);
 	match results {
 		Some(Results::Query { model, .. }) => {
-			let mut m = Plain { model, db: db.as_ref(), display: &display };
+			let mut m = Plain { model, db: engine_of(db.as_ref()), display: &display };
 			f(GridCtx { ui, grid: &mut res.grid, model: &mut m });
 		},
 		Some(Results::Rows(rows)) => {
@@ -436,7 +436,7 @@ pub fn sync(
 	match &mut tab.results {
 		Results::Query { model, .. } => {
 			model.take_thumbs(ui);
-			let mut m = Plain { model, db: db.as_ref(), display: &display };
+			let mut m = Plain { model, db: engine_of(db.as_ref()), display: &display };
 			res.grid.refresh(ui, &mut m);
 			if fit && m.model.first_page().is_some() {
 				res.grid.fit_all(ui, &mut m);
@@ -465,11 +465,11 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return false;
 	};
-	let SqliteView { db, execute, .. } = view;
+	let SqliteView { db, execute, inbox, .. } = view;
 	let mut landed = false;
 	for tab in &mut execute.tabs {
 		if let Results::Query { model, .. } = &mut tab.results
-			&& model.poll()
+			&& model.poll(inbox)
 		{
 			landed = true;
 			if let Some(db) = db.as_ref() {

@@ -22,9 +22,13 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-	Error, ObjectId, Result, Value,
-	conn::{Conn, Source as LogSource, generate_savepoint_name},
+	Error, Result,
 	csv::{self, Outcome, ParseOptions, Progress, Row},
+};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{
+	ObjectId, Value,
+	conn::{Conn, Source as LogSource, generate_savepoint_name},
 	ident,
 	schema::{Create, Field, Table},
 };
@@ -514,11 +518,13 @@ impl Asked {
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The existing relation named `table` in `main`, if any.
 fn existing<'a>(conn: &'a Conn, table: &str) -> Option<crate::schema::Relation<'a>> {
 	conn.schema().relation(&ObjectId::main(table))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Decides how a file with `fields` goes into `table` (DB4S `importCsv`'s
 /// checks before it writes anything).
 pub fn decide(conn: &Conn, table: &str, fields: &[ImportField], asked: &Asked) -> Decision {
@@ -546,6 +552,7 @@ pub struct Imported {
 	pub created: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// How an empty field is stored in an existing table's column (DB4S's
 /// rules): its default unless defaults are ignored; else `0` in an
 /// integer `NOT NULL` column, `''` in another `NOT NULL` column (or the
@@ -556,6 +563,7 @@ enum Empty {
 	Fail(String),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn empty_rules(conn: &Conn, table: &str, options: &ImportOptions) -> Vec<Empty> {
 	let Some(relation) = existing(conn, table) else {
 		return Vec::new();
@@ -582,6 +590,7 @@ fn empty_rules(conn: &Conn, table: &str, options: &ImportOptions) -> Vec<Empty> 
 	rules
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A column default's value. DB4S binds the default's SQL text itself
 /// (`'abc'` with its quotes); evaluating it stores what the column would
 /// get from SQLite. Expressions that can't be evaluated alone are bound as
@@ -594,6 +603,7 @@ fn default_value(conn: &Conn, default: &str) -> Value {
 		.unwrap_or_else(|_| Value::Text(default.to_owned()))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Imports `source` into `table` in `main` (DB4S `importCsv` after [`decide`]).
 ///
 /// Creates the table from [`fields`] unless it
@@ -643,6 +653,7 @@ pub fn import(
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Creates the table if needed and inserts the rows; errors carry DB4S's
 /// wording.
 fn insert_all(
@@ -731,6 +742,7 @@ fn insert_all(
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Binds one row and runs the `INSERT`. Missing fields stay `NULL`, extra
 /// fields are dropped.
 fn insert_row(
@@ -764,6 +776,7 @@ fn insert_row(
 	stmt.raw_execute().map(drop).map_err(|e| e.to_string())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A value read with local conventions: an integer, else a real.
 fn number(text: &str, locale: NumberLocale) -> Option<Value> {
 	parse_integer(text, locale)

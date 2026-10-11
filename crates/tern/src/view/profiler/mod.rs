@@ -8,7 +8,10 @@
 //! process) opens a block beside it that records the selected process for
 //! up to [`SECONDS`]: a dial counts the time, Stop ends early and keeps what
 //! was sampled. The recording runs in this window ([`Profiles`]); the block
-//! says when it ends ([`Take`]), so every window loads the file then.
+//! says when it ends ([`Take`]), so every window reads the file then: through
+//! the file hub of the block's host ([`crate::files`], this machine's too),
+//! parsing each piece as it arrives ([`profile::Parser`]), so a browser tab
+//! shows what a desktop window on its serving machine recorded.
 //!
 //! The graph ([`flame`]) is an icicle of the call tree, callers above their
 //! callees, each box as wide as its share of the samples, siblings heaviest
@@ -38,12 +41,7 @@ mod functions;
 mod input;
 pub mod world;
 
-use std::{
-	cell::RefCell,
-	collections::HashMap,
-	path::{Path, PathBuf},
-	rc::Rc,
-};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
 
 use stencil_kit::{Kbds, Segmented, SegmentedHandle, ToastLevel};
 use stencil_platform::profile::{self, Function, Label, Profile, Shape, Tree};
@@ -55,14 +53,23 @@ use self::{
 	functions::{Fill, Sort},
 };
 use super::{Tern, vrows};
-use crate::session::{
-	Pane,
-	profiler::{ProfileBlock, Take},
+use crate::{
+	files::wire,
+	session::{
+		Pane,
+		file::{FileRef, Open, Where},
+		hosts,
+		profiler::{ProfileBlock, Take},
+	},
 };
 
 /// The default duration of a process recording (s).
 pub const SECONDS: u32 = 20;
-/// How often the recording dials tick (ms).
+/// The largest profile file a block reads (bytes): a larger one fails before
+/// any of it is parsed.
+pub const MAX_PROFILE_BYTES: u64 = 256 << 20;
+/// How often the recording dials tick, and a read waiting for its host's
+/// hub looks again (ms).
 const TICK_MS: f64 = 100.0;
 /// Below this width (the sheet's px) the functions sheet and the facts go.
 const NARROW: f32 = 760.0;
@@ -74,36 +81,52 @@ const STALE_MS: u64 = 60_000;
 /// The dial's ring circumference (its `r` is 40).
 const RING: f32 = 251.327;
 
-/// The window's recordings and file loads, shared by its profile blocks.
+/// The window's recordings and file reads, shared by its profile blocks.
 #[derive(Default)]
 pub struct Profiles {
 	/// The recordings this window runs.
 	live:  live::Live,
-	/// Files being read, by block.
-	loads: HashMap<u64, live::Load>,
+	/// Files being read through their host's hub, by block.
+	reads: HashMap<u64, Read>,
 	/// The dials' next tick.
 	timer: Option<TimerId>,
 }
 
 impl Profiles {
-	/// Hands the recordings and loads the window's wake (`Doc::waker`).
+	/// Hands the recordings the window's wake (`Doc::waker`).
 	pub fn set_wake(&mut self, wake: stencil_window::Wake) {
 		self.live.set_wake(wake);
 	}
 }
 
-/// Where the recorder runs: desktop builds sample processes and read
-/// profiles; the web client can do neither (its blocks say so).
+/// A profile file being read through its host's hub ([`piece`]).
+struct Read {
+	/// The read's ticket (`file::read_profile`).
+	ticket: u64,
+	/// The file, on the block's host.
+	path:   PathBuf,
+	/// What was read so far.
+	parser: profile::Parser,
+}
+
+/// Now, in Unix ms.
+fn now_ms() -> u64 {
+	web_time::SystemTime::now()
+		.duration_since(web_time::UNIX_EPOCH)
+		.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Where the recorder runs: desktop builds sample processes; the web client
+/// samples none.
 #[cfg(not(target_arch = "wasm32"))]
 mod live {
 	use std::{
 		collections::HashMap,
 		path::{Path, PathBuf},
 		sync::Arc,
-		time::{Duration, SystemTime, UNIX_EPOCH},
+		time::Duration,
 	};
 
-	use parking_lot::Mutex;
 	use stencil_platform::profile::{self, Error, Phase, Profile, Recording};
 	use stencil_window::Wake;
 
@@ -205,49 +228,6 @@ mod live {
 			});
 			done
 		}
-
-		/// A file being read on a thread of its own.
-		pub fn load(&self, path: &Path) -> Load {
-			let slot = Arc::new(Mutex::new(None));
-			let wake = self.wake();
-			let thread = std::thread::Builder::new()
-				.name(String::from("profile-load"))
-				.spawn({
-					let slot = Arc::clone(&slot);
-					let path = path.to_path_buf();
-					move || {
-						let result = profile::load(&path);
-						*slot.lock() = Some(result);
-						wake();
-					}
-				});
-			if let Err(err) = thread {
-				*slot.lock() = Some(Err(Error::Failed(format!("Cannot read the profile: {err}"))));
-			}
-			Load { path: path.to_path_buf(), slot }
-		}
-	}
-
-	/// A profile file being read.
-	pub struct Load {
-		/// The file.
-		pub path: PathBuf,
-		/// The result, once read.
-		slot:     Arc<Mutex<Option<Result<Profile, Error>>>>,
-	}
-
-	impl Load {
-		/// The result, once read.
-		pub fn take(&self) -> Option<Result<Profile, Error>> {
-			self.slot.lock().take()
-		}
-	}
-
-	/// Now, in Unix ms.
-	pub fn now_ms() -> u64 {
-		SystemTime::now()
-			.duration_since(UNIX_EPOCH)
-			.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 	}
 
 	/// Where a profile of `process` (`pid`) recorded at `since` goes:
@@ -285,8 +265,8 @@ mod live {
 	}
 }
 
-/// Where the recorder runs: desktop builds sample processes and read
-/// profiles; the web client can do neither (its blocks say so).
+/// Where the recorder runs: desktop builds sample processes; the web client
+/// samples none.
 #[cfg(target_arch = "wasm32")]
 mod live {
 	use std::{
@@ -345,36 +325,6 @@ mod live {
 		pub const fn finished(&mut self) -> Vec<(u64, Result<Profile, Error>, u64)> {
 			Vec::new()
 		}
-
-		/// This window has no files to read.
-		pub fn load(&self, path: &Path) -> Load {
-			Load { path: path.to_path_buf() }
-		}
-	}
-
-	/// A profile this window cannot read.
-	pub struct Load {
-		/// The file.
-		pub path: PathBuf,
-	}
-
-	impl Load {
-		/// Always the same answer.
-		#[expect(
-			clippy::unused_self,
-			clippy::unnecessary_wraps,
-			reason = "the desktop loader's signature, whose answer may not be in yet"
-		)]
-		pub fn take(&self) -> Option<Result<Profile, Error>> {
-			Some(Err(Error::Unreadable(String::from(
-				"Profiles open in the desktop app; this window can't reach the file.",
-			))))
-		}
-	}
-
-	/// The clock isn't read here: recordings elsewhere never look stale.
-	pub const fn now_ms() -> u64 {
-		0
 	}
 
 	/// No files here.
@@ -780,12 +730,12 @@ pub fn record(app: &mut Tern, pid: u32, process: &str) {
 
 /// Opens a profile block recording local `pid` for `seconds`; returns its pane.
 pub fn record_for(app: &mut Tern, pid: u32, process: &str, seconds: u32) -> Result<u64, String> {
-	let since = live::now_ms();
+	let since = now_ms();
 	let path = live::path(process, pid, since)
 		.ok_or_else(|| String::from("Tern has no cache folder to keep the profile in."))?;
 	tracing::debug!(pid, "profile recording");
 	let block = ProfileBlock::recording(path.clone(), process.to_owned(), pid, since, seconds);
-	let id = app.session.new_profile(block);
+	let id = app.session.new_profile(hosts::LOCAL, block);
 	app.profiles
 		.live
 		.start(id, pid, path, std::time::Duration::from_secs(u64::from(seconds)));
@@ -798,11 +748,11 @@ pub fn again(app: &mut Tern, id: u64) {
 	let Some(block) = app.session.pane(id).and_then(Pane::profile).cloned() else {
 		return;
 	};
-	let since = live::now_ms();
+	let since = now_ms();
 	let Some(path) = live::path(&block.process, block.pid, since) else {
 		return;
 	};
-	app.profiles.loads.remove(&id);
+	app.profiles.reads.remove(&id);
 	app.profiles.live.start(
 		id,
 		block.pid,
@@ -840,7 +790,8 @@ fn cancel(app: &mut Tern, id: u64) {
 	super::guard::close(app, super::guard::Target::Pane(id));
 }
 
-/// Opens block `id`'s file (the profiler's report) in a file block.
+/// Opens block `id`'s file (the profiler's report) in a file block, from
+/// the block's host.
 fn open_report(app: &mut Tern, id: u64) {
 	let Some(path) = app
 		.session
@@ -850,27 +801,30 @@ fn open_report(app: &mut Tern, id: u64) {
 	else {
 		return;
 	};
-	super::file::open_files(app, &[path]);
+	let file = FileRef { host: hosts::host_of(id), path };
+	super::file::open_from(app, Open::new(file, Where::Tab), crate::plugins::Origin::System);
+	app.render();
 }
 
-/// Opens the profile at `path` (a `sample` report or folded stacks) in a
-/// block beside the focused pane.
-pub fn open_path(app: &mut Tern, path: &Path) -> u64 {
-	let process = path
+/// Opens the profile `file` (a `sample` report or folded stacks) in a block
+/// on its host, beside the focused pane.
+pub fn open_path(app: &mut Tern, file: FileRef) -> u64 {
+	let process = file
+		.path
 		.file_name()
 		.and_then(|n| n.to_str())
 		.and_then(|n| n.split(['.', '-']).next())
 		.unwrap_or(crate::session::profiler::TITLE)
 		.to_owned();
 	let block = ProfileBlock {
-		path: path.to_path_buf(),
+		path: file.path,
 		process,
 		pid: 0,
 		take: Take::Recorded { ms: 0 },
 		inverted: false,
 		show_idle: false,
 	};
-	let id = app.session.new_profile(block);
+	let id = app.session.new_profile(file.host, block);
 	app.render();
 	id
 }
@@ -880,8 +834,8 @@ pub fn focused(app: &Tern) -> bool {
 	app.session.focused().is_some_and(|p| p.profile().is_some())
 }
 
-/// Takes recordings and file reads that ended since the last sync (the
-/// wake) and brings the blocks up to date.
+/// Takes recordings that ended since the last sync (the wake) and brings
+/// the blocks up to date.
 pub fn poll(app: &mut Tern) {
 	let mut changed = false;
 	for (id, result, ms) in app.profiles.live.finished() {
@@ -908,27 +862,6 @@ pub fn poll(app: &mut Tern) {
 			},
 		}
 	}
-	let read: Vec<u64> = app.profiles.loads.keys().copied().collect();
-	for id in read {
-		let Some(result) = app.profiles.loads.get(&id).and_then(live::Load::take) else {
-			continue;
-		};
-		let Some(load) = app.profiles.loads.remove(&id) else {
-			continue;
-		};
-		changed = true;
-		if let Some(view) = app.stage.profiler_mut(id) {
-			match result {
-				Ok(profile) => {
-					view.profile = Some(Rc::new(profile));
-					view.source = Some(load.path);
-					view.error = None;
-					view.shape = None;
-				},
-				Err(err) => view.error = Some((load.path, err)),
-			}
-		}
-	}
 	// A recording that stopped sampling shows it at once.
 	let reading = app.stage.profiler_views_ref().any(|v| {
 		v.show == Show::Sampling
@@ -936,6 +869,75 @@ pub fn poll(app: &mut Tern) {
 	});
 	if changed || reading {
 		app.render();
+	}
+}
+
+/// A piece of block `block`'s profile file came: read `ticket`'s `bytes` of
+/// a file `size` bytes long (`last`: the read is done). A stale ticket (the
+/// block recorded again since) is dropped. Whether the block's view changed.
+pub(super) fn piece(
+	app: &mut Tern,
+	block: u64,
+	ticket: u64,
+	bytes: &[u8],
+	size: u64,
+	last: bool,
+) -> bool {
+	let Some(read) = app
+		.profiles
+		.reads
+		.get_mut(&block)
+		.filter(|r| r.ticket == ticket)
+	else {
+		return false;
+	};
+	let fed = if size > MAX_PROFILE_BYTES {
+		Err(profile::Error::Unreadable(format!(
+			"The profile is too large to show ({} MiB; at most {} MiB).",
+			size >> 20,
+			MAX_PROFILE_BYTES >> 20
+		)))
+	} else {
+		read.parser.feed(bytes)
+	};
+	if fed.is_ok() && !last {
+		return false;
+	}
+	let Some(Read { path, parser, .. }) = app.profiles.reads.remove(&block) else {
+		return false;
+	};
+	let read = fed.and_then(|()| parser.finish());
+	if let Some(view) = app.stage.profiler_mut(block) {
+		match read {
+			Ok(profile) => {
+				view.profile = Some(Rc::new(profile));
+				view.source = Some(path);
+				view.error = None;
+				view.shape = None;
+			},
+			Err(err) => view.error = Some((path, err)),
+		}
+	}
+	true
+}
+
+/// Block `block`'s profile file couldn't be read (`ticket`'s read failed
+/// with `error`): its view says why.
+pub(super) fn unread(app: &mut Tern, block: u64, ticket: u64, error: &wire::Error) {
+	if app
+		.profiles
+		.reads
+		.get(&block)
+		.is_none_or(|r| r.ticket != ticket)
+	{
+		return;
+	}
+	let Some(read) = app.profiles.reads.remove(&block) else {
+		return;
+	};
+	if let Some(view) = app.stage.profiler_mut(block) {
+		let why = profile::Error::Unreadable(format!("{}: {error}", read.path.display()));
+		view.error = Some((read.path, why));
 	}
 }
 
@@ -952,13 +954,24 @@ pub fn sync(app: &mut Tern) {
 			continue;
 		};
 		let show = show_of(app, id, &block);
-		// A file to read that no one reads yet.
+		// A file to read that no one reads yet, once its host's hub is
+		// reached (until then the tick looks again).
 		if show == Show::Reading
 			&& matches!(block.take, Take::Recorded { .. })
-			&& !app.profiles.loads.contains_key(&id)
+			&& app
+				.profiles
+				.reads
+				.get(&id)
+				.is_none_or(|r| r.path != block.path)
 		{
-			let load = app.profiles.live.load(&block.path);
-			app.profiles.loads.insert(id, load);
+			let file = FileRef { host: hosts::host_of(id), path: block.path.clone() };
+			match super::file::read_profile(app, id, &file) {
+				Some(ticket) => {
+					let read = Read { ticket, path: file.path, parser: profile::Parser::new() };
+					app.profiles.reads.insert(id, read);
+				},
+				None => ticking = true,
+			}
 		}
 		ticking |= matches!(show, Show::Sampling | Show::Elsewhere);
 		let Tern { ui, stage, profiles, .. } = app;
@@ -991,7 +1004,7 @@ fn show_of(app: &Tern, id: u64, block: &ProfileBlock) -> Show {
 			Some(live::Local::Sampling { .. }) => Show::Sampling,
 			Some(live::Local::Reading) => Show::Reading,
 			None => {
-				let now = live::now_ms();
+				let now = now_ms();
 				let end = since + u64::from(*secs) * 1000 + STALE_MS;
 				if now > end {
 					Show::Interrupted
@@ -1516,7 +1529,7 @@ fn tick_dial(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock, profi
 		Some(live::Local::Sampling { elapsed, stopping }) => {
 			(u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX), stopping)
 		},
-		_ => (live::now_ms().saturating_sub(since), false),
+		_ => (now_ms().saturating_sub(since), false),
 	};
 	let ms = ms.min(cap);
 	ui.set_text(dial.time, &clock(ms));

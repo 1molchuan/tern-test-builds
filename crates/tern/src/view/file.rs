@@ -20,6 +20,13 @@
 //! window's copy in step. Text files load as text chunks (the view paints
 //! the first screen before the load ends); binaries and images load as
 //! bytes.
+//!
+//! Other blocks (notebooks, boards, databases) read and write their files
+//! through the same documents, with a [`DocHandle`] per block and file
+//! ([`open_document`]): their changes come in as changes from elsewhere
+//! (no editor undo entry, no auto-save), and their saves report to them
+//! alone ([`document_save_state`]). [`stat`] and [`fetch_bytes`] ask a
+//! host's hub about other files for them.
 
 use std::{
 	cell::RefCell,
@@ -91,6 +98,89 @@ pub struct Files {
 	recording:   bool,
 	/// The auto-save delay's timer is set ([`arm_auto_save`]).
 	auto_timer:  bool,
+	/// Blocks' own documents ([`open_document`]).
+	handles:     Vec<Bound>,
+	/// The last [`DocHandle`] given out.
+	last_handle: u64,
+	/// Stats [`stat`] asked, by ticket, and where each answer goes.
+	stats:       Vec<(u64, StatReply)>,
+	/// Byte fetches of blocks that ended ([`fetch_bytes`]): block, key,
+	/// bytes or why not.
+	arrived:     Vec<(u64, String, Result<Arc<[u8]>, String>)>,
+}
+
+/// Where a [`stat`] answer goes.
+type StatReply = Box<dyn FnOnce(&mut Tern, Result<wire::Stat, wire::Error>)>;
+
+/// A block's own document on a file ([`open_document`]): what a notebook,
+/// board or database block reads and writes its file through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DocHandle(u64);
+
+/// A [`DocHandle`]: its block, its file and the document it binds.
+struct Bound {
+	/// The handle.
+	handle:  DocHandle,
+	/// The block it belongs to (it goes with the block).
+	block:   u64,
+	/// The file.
+	file:    FileRef,
+	/// A missing file opens as a new, empty one.
+	create:  bool,
+	/// The document (client id) once its host's hub is linked.
+	doc:     Option<u64>,
+	/// Where its last save stands.
+	save:    SaveState,
+	/// Text [`replace_document`] gave before the document loaded.
+	text:    Option<String>,
+	/// A save [`save_document`] asked before the document loaded: to, over,
+	/// create folders.
+	saving:  Option<(Option<PathBuf>, Option<u64>, bool)>,
+	/// [`close_document`] ran: it goes once what waits above is sent.
+	closing: bool,
+}
+
+/// A block document as its block reads it ([`document`]).
+#[derive(Clone, Debug)]
+pub struct DocState {
+	/// Where the load stands.
+	pub load:      Load,
+	/// The text (while it loads, what arrived; `None` for a binary).
+	pub text:      Option<Rope>,
+	/// The text's version: any change from anywhere bumps it.
+	pub version:   u64,
+	/// Bumped when the text changes from the disk (a reload, a revert, a
+	/// hub that reopened it) or a save no handle asked for wrote it
+	/// (another window's, a file block's).
+	pub disk_seq:  u64,
+	/// The text matches the disk.
+	pub clean:     bool,
+	/// The file does not exist (yet, or any more): a save creates it.
+	pub missing:   bool,
+	/// Why changes are refused.
+	pub read_only: Option<String>,
+	/// Why the hub could not open it as text.
+	pub failed:    Option<wire::Error>,
+}
+
+/// Where a block document's last save stands ([`document_save_state`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SaveState {
+	/// None asked.
+	#[default]
+	Idle,
+	/// Asked, not written yet.
+	Saving,
+	/// Written (`created`: the file did not exist before).
+	Saved {
+		/// The save created the file.
+		created: bool,
+	},
+	/// It failed, for this reason.
+	Failed(String),
+	/// The file changed on disk since the document last matched it: the
+	/// disk as it is now (save with its hash as `over` to overwrite).
+	Changed(wire::Disk),
 }
 
 /// A note closed whose Undo has not run out: what brings it back as it
@@ -138,6 +228,11 @@ enum Fetching {
 	Copy(u64, std::fs::File, LocalCopy),
 	/// The file force-click peek `n` shows ([`super::quicklook`]).
 	Peek(u64),
+	/// Bytes block `block` asked for under a key ([`fetch_bytes`]).
+	Block(u64, String),
+	/// Profile block `block`'s file, parsed as its pieces come
+	/// ([`read_profile`]).
+	Profile(u64),
 }
 
 /// A remote file's copy in this session's temporary directory, removed
@@ -260,6 +355,13 @@ struct Doc {
 	/// The save in flight is an auto-save: a disk change it runs into
 	/// raises the conflict bar instead of asking.
 	auto:        bool,
+	/// Bumped as [`DocState::disk_seq`] says.
+	disk_seq:    u64,
+	/// Why the hub could not open it ([`DocState::failed`]).
+	error:       Option<wire::Error>,
+	/// Who asked each save in flight, oldest first: a block (`None`), or
+	/// a handle and whether the file was missing then.
+	savers:      std::collections::VecDeque<Option<(DocHandle, bool)>>,
 }
 
 impl Doc {
@@ -294,6 +396,9 @@ impl Doc {
 			edited: false,
 			auto_at: None,
 			auto: false,
+			disk_seq: 0,
+			error: None,
+			savers: std::collections::VecDeque::new(),
 		}
 	}
 }
@@ -514,9 +619,16 @@ pub fn open_files(app: &mut Tern, paths: &[PathBuf]) {
 /// blocks showing it follow to `to`, keeping their text, dirty state and
 /// view; the hub learns the new path at the next save.
 pub fn moved(app: &mut Tern, from: &FileRef, to: &FileRef) {
+	if follow(app, from, to) {
+		app.render();
+	}
+}
+
+/// [`moved`] without the render: whether any block followed.
+fn follow(app: &mut Tern, from: &FileRef, to: &FileRef) -> bool {
 	let moved = app.session.file_moved(from, to);
 	if moved.is_empty() {
-		return;
+		return false;
 	}
 	for doc in &mut app.files.docs {
 		if doc.file.host != from.host {
@@ -538,7 +650,7 @@ pub fn moved(app: &mut Tern, from: &FileRef, to: &FileRef) {
 			shown.epoch = block.epoch;
 		}
 	}
-	app.render();
+	true
 }
 
 /// A file the tree trashed (or a directory holding open files): clean
@@ -889,6 +1001,8 @@ pub fn poll(app: &mut Tern) {
 	for event in events {
 		render |= apply(app, event, now);
 	}
+	// Loads that ended let the handles' waiting text and saves go.
+	render |= flush_handles(app);
 	if render {
 		app.render();
 	}
@@ -996,6 +1110,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			// text becomes the conflict's "mine".
 			if let Some(d) = app.files.doc_mut(doc) {
 				d.bar = Bar::Conflict;
+				d.disk_seq += 1;
 			}
 			true
 		},
@@ -1003,6 +1118,13 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			if let Some(at) = app.files.fetches.iter().position(|f| f.ticket == ticket) {
 				let fetch = &mut app.files.fetches[at];
 				fetch.size = size;
+				// A profile parses each piece as it comes.
+				if let Fetching::Profile(block) = fetch.what {
+					if last {
+						app.files.fetches.remove(at);
+					}
+					return super::profiler::piece(app, block, ticket, &bytes, size, last);
+				}
 				if let Fetching::Copy(doc, file, _) = &mut fetch.what {
 					let doc = *doc;
 					if let Err(error) = std::io::Write::write_all(file, &bytes) {
@@ -1024,7 +1146,10 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				}
 				if last {
 					let fetch = app.files.fetches.remove(at);
+					// A block reads its bytes when it next renders.
+					let block = matches!(fetch.what, Fetching::Block(..));
 					fetched(app, fetch);
+					return block;
 				}
 				return false;
 			}
@@ -1062,6 +1187,11 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			true
 		},
 		FileEvent::Stat { ticket, stat, .. } => {
+			if let Some(at) = app.files.stats.iter().position(|(t, _)| *t == ticket) {
+				let (_, reply) = app.files.stats.swap_remove(at);
+				reply(app, stat);
+				return true;
+			}
 			super::termlinks::answer(app, ticket, stat.ok().map(|s| s.kind))
 		},
 		FileEvent::Edited { doc, changes, origin, ack } => {
@@ -1073,6 +1203,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			}
 			if origin == Origin::Disk {
 				d.updated = Some(now);
+				d.disk_seq += 1;
 			}
 			let dirty = app.files.client.dirty(doc);
 			mark_dirty(app, doc, dirty);
@@ -1082,6 +1213,17 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			let Some(d) = app.files.doc_mut(doc) else {
 				return false;
 			};
+			// Whose save it is: a clean one wrote what every save asked so
+			// far would have.
+			let savers: Vec<Option<(DocHandle, bool)>> = if clean {
+				d.savers.drain(..).collect()
+			} else {
+				d.savers.pop_front().into_iter().collect()
+			};
+			let handles: Vec<(DocHandle, bool)> = savers.into_iter().flatten().collect();
+			if handles.is_empty() {
+				d.disk_seq += 1;
+			}
 			d.saving = None;
 			d.save_failed = None;
 			tracing::debug!(id = doc, path = %d.file.path.display(), clean, "file saved");
@@ -1102,12 +1244,34 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			if later && let AutoSave::AfterDelay(ms) = app.session.settings.files.auto_save {
 				auto_save_later(app, doc, ms);
 			}
+			for (handle, created) in handles {
+				if let Some(b) = app.files.handles.iter_mut().find(|b| b.handle == handle) {
+					b.save = SaveState::Saved { created };
+				}
+			}
 			true
 		},
 		FileEvent::SaveFailed { doc, failure } => {
 			let Some(d) = app.files.doc_mut(doc) else {
 				return false;
 			};
+			// A handle's save tells its handle only: no box, no bar.
+			if let Some((handle, _)) = d.savers.pop_front().flatten() {
+				let state = match failure {
+					wire::SaveFailure::Changed(disk) => SaveState::Changed(disk),
+					wire::SaveFailure::Error(error) => {
+						tracing::warn!(
+							id = doc, path = %d.file.path.display(), error = %error,
+							"cannot save block document"
+						);
+						SaveState::Failed(error.to_string())
+					},
+				};
+				if let Some(b) = app.files.handles.iter_mut().find(|b| b.handle == handle) {
+					b.save = state;
+				}
+				return true;
+			}
 			d.saving = None;
 			d.close.clear();
 			let auto = std::mem::take(&mut d.auto);
@@ -1189,8 +1353,15 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				return false;
 			};
 			d.read_only = Some(reason.clone());
+			// The client dropped the saves it held: the handles' end here.
+			let savers: Vec<(DocHandle, bool)> = d.savers.drain(..).flatten().collect();
 			if let Some(text) = &d.text {
-				text.borrow_mut().meta.read_only = Some(reason);
+				text.borrow_mut().meta.read_only = Some(reason.clone());
+			}
+			for (handle, _) in savers {
+				if let Some(b) = app.files.handles.iter_mut().find(|b| b.handle == handle) {
+					b.save = SaveState::Failed(reason.clone());
+				}
 			}
 			true
 		},
@@ -1231,6 +1402,11 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			true
 		},
 		FileEvent::Failed { ticket, error } => {
+			if let Some(at) = app.files.stats.iter().position(|(t, _)| *t == ticket) {
+				let (_, reply) = app.files.stats.swap_remove(at);
+				reply(app, Err(error));
+				return true;
+			}
 			if super::termlinks::answer(app, ticket, None) {
 				return true;
 			}
@@ -1248,6 +1424,10 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					},
 					Fetching::Peek(n) => super::quicklook::failed(app, n, failure(&error)),
 					Fetching::Disk(_) => {},
+					Fetching::Block(block, key) => {
+						app.files.arrived.push((block, key, Err(error.to_string())));
+					},
+					Fetching::Profile(block) => super::profiler::unread(app, block, ticket, &error),
 				}
 				return true;
 			}
@@ -1259,6 +1439,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			else {
 				return false;
 			};
+			d.error = Some(error.clone());
 			match error {
 				wire::Error::Binary(size) if d.kind == Kind::External => {
 					// The platform's reader or player shows it from disk:
@@ -1512,8 +1693,9 @@ fn fetch_hex(app: &mut Tern, id: u64) {
 	}
 }
 
-/// A byte fetch finished: hands an asset to its view, opens Compare, or
-/// shows a remote External file's local copy.
+/// A byte fetch finished: hands an asset to its view, opens Compare,
+/// shows a remote External file's local copy, or keeps a block's bytes
+/// for [`fetched_bytes`].
 fn fetched(app: &mut Tern, fetch: Fetch) {
 	match fetch.what {
 		Fetching::Peek(n) => super::quicklook::fetched(app, n, fetch.bytes, fetch.size),
@@ -1542,6 +1724,13 @@ fn fetched(app: &mut Tern, fetch: Fetch) {
 			let disk = stencil_textbuf::encoding::decode_as(&fetch.bytes, text.meta.stored.encoding);
 			view.compare(ui, &text, &disk.rope);
 		},
+		Fetching::Block(block, key) => {
+			app.files
+				.arrived
+				.push((block, key, Ok(Arc::from(fetch.bytes))));
+		},
+		// Parsed as its pieces came (`profiler::piece`).
+		Fetching::Profile(_) => {},
 	}
 }
 
@@ -1650,9 +1839,10 @@ fn local_hub(ephemeral: bool) -> Option<Arc<crate::files::hub::Hub>> {
 	Some(hub)
 }
 
-/// Binds each file block to its file's document (opening documents as
-/// needed) and closes documents no block shows. A block whose host has no
-/// hub linked yet waits for it.
+/// Binds each file block and each block document handle to its file's
+/// document (opening documents as needed) and closes documents none binds.
+/// A block whose host has no hub linked yet waits for it; handles go with
+/// their block.
 fn bind_blocks(app: &mut Tern) {
 	let Tern { session, files, stage, ui, .. } = app;
 	let blocks: Vec<(u64, u64, FileRef, Kind)> = session
@@ -1663,6 +1853,8 @@ fn bind_blocks(app: &mut Tern) {
 	files
 		.blocks
 		.retain(|s| blocks.iter().any(|(id, ..)| *id == s.id));
+	files.handles.retain(|b| session.pane(b.block).is_some());
+	files.arrived.retain(|(b, ..)| session.pane(*b).is_some());
 	for (id, epoch, file, kind) in blocks {
 		let bound = files.blocks.iter().find(|s| s.id == id).copied();
 		if bound.is_some_and(|s| s.epoch == epoch) || !files.is_linked(file.host) {
@@ -1688,15 +1880,8 @@ fn bind_blocks(app: &mut Tern) {
 			None => files.blocks.push(shown),
 		}
 	}
-	let client = &mut files.client;
-	let blocks = &files.blocks;
-	files.docs.retain(|d| {
-		let used = blocks.iter().any(|s| s.doc == d.id);
-		if !used {
-			client.close(d.id);
-		}
-		used
-	});
+	files.bind_handles();
+	files.close_unused();
 }
 
 /// Shows every bound block as its document's kind ([`Doc::kind`]): the one
@@ -1760,6 +1945,62 @@ impl Files {
 		self.docs.retain(|d| d.id != doc);
 		self.client.close(doc);
 		self.blocks.retain(|s| s.doc != doc);
+		for b in &mut self.handles {
+			if b.doc == Some(doc) {
+				b.doc = None;
+			}
+		}
+	}
+
+	/// Binds every handle whose host's hub is linked to its file's document,
+	/// opening it as needed.
+	fn bind_handles(&mut self) {
+		let Self { client, linked, docs, handles, .. } = self;
+		let waiting = handles
+			.iter_mut()
+			.filter(|b| b.doc.is_none() && linked.iter().any(|(h, _)| *h == b.file.host));
+		for b in waiting {
+			let doc = if let Some(d) = docs.iter().find(|d| d.file == b.file) {
+				d.id
+			} else {
+				let doc = client.open(&b.file, b.create);
+				docs.push(Doc::new(doc, b.file.clone(), Kind::guess(&b.file.path)));
+				doc
+			};
+			b.doc = Some(doc);
+		}
+	}
+
+	/// Closes the documents no block shows and no handle binds.
+	fn close_unused(&mut self) {
+		let Self { client, blocks, handles, docs, .. } = self;
+		docs.retain(|d| {
+			let used =
+				blocks.iter().any(|s| s.doc == d.id) || handles.iter().any(|b| b.doc == Some(d.id));
+			if !used {
+				client.close(d.id);
+			}
+			used
+		});
+	}
+
+	/// Handle `h`'s binding, unless it was closed.
+	fn bound(&self, h: DocHandle) -> Option<&Bound> {
+		self.handles.iter().find(|b| b.handle == h && !b.closing)
+	}
+
+	/// Handle `h`'s binding, mutably, unless it was closed.
+	fn bound_mut(&mut self, h: DocHandle) -> Option<&mut Bound> {
+		self
+			.handles
+			.iter_mut()
+			.find(|b| b.handle == h && !b.closing)
+	}
+
+	/// The document handle `h` binds.
+	fn doc_of_handle(&self, h: DocHandle) -> Option<&Doc> {
+		let doc = self.bound(h)?.doc?;
+		self.docs.iter().find(|d| d.id == doc)
 	}
 
 	/// The document block `id` shows.
@@ -1948,6 +2189,7 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 				app.files.client.save(doc, Some(to.clone()), None);
 				if let Some(d) = app.files.doc_mut(doc) {
 					d.saving = Some(app.ui.now);
+					d.savers.push_back(None);
 				}
 				let host = app
 					.session
@@ -1978,6 +2220,7 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 					app.files.client.save(doc, None, None);
 					if let Some(d) = app.files.doc_mut(doc) {
 						d.saving = Some(app.ui.now);
+						d.savers.push_back(None);
 						d.close.push(block);
 					}
 				}
@@ -1995,6 +2238,7 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 				app.files.client.save(doc, None, Some(hash));
 				if let Some(d) = app.files.doc_mut(doc) {
 					d.saving = Some(app.ui.now);
+					d.savers.push_back(None);
 				}
 			}
 		},
@@ -2315,17 +2559,15 @@ pub(crate) fn document_snapshot(app: &Tern, id: u64) -> Result<Option<(Rope, u64
 	let Some(doc) = app.files.doc_of_block(id) else {
 		return Ok(None);
 	};
-	match &doc.load {
-		Load::Opening | Load::Loading { .. } => return Ok(None),
-		Load::Failed(failure) => return Err(format!("{failure:?}")),
-		Load::Ready => {},
+	let state = state_of(doc, &app.files.client);
+	match state.load {
+		Load::Opening | Load::Loading { .. } => Ok(None),
+		Load::Failed(failure) => Err(format!("{failure:?}")),
+		Load::Ready => state
+			.text
+			.map(|text| Some((text, state.version)))
+			.ok_or_else(|| String::from("document is not editable text")),
 	}
-	let text = doc
-		.text
-		.as_ref()
-		.ok_or("document is not editable text")?
-		.borrow();
-	Ok(Some((text.text.clone(), text.version)))
 }
 
 /// Applies an API edit through the document's undo, hub and autosave machinery.
@@ -2339,13 +2581,7 @@ pub(crate) fn document_edit(
 	let doc = app.files.doc_of_block(id).ok_or("document was closed")?;
 	let text = doc.text.as_ref().ok_or("document is not text")?.clone();
 	let mut text = text.borrow_mut();
-	if text.version != version {
-		return Err(String::from("document changed while the edit was prepared; retry the edit"));
-	}
-	if let Some(reason) = &text.meta.read_only {
-		return Err(reason.clone());
-	}
-	changes.check(&text.text).map_err(|e| e.to_string())?;
+	check_change(&text, version, &changes)?;
 	let before = {
 		let Tern { ui, stage, .. } = app;
 		stage.file_mut(id).and_then(|view| view.position(ui, &text))
@@ -2379,13 +2615,355 @@ pub(crate) fn document_edit(
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn document_saved(app: &Tern, id: u64) -> Result<bool, String> {
 	let doc = app.files.doc_of_block(id).ok_or("document was closed")?;
+	match block_save_state(doc) {
+		SaveState::Saving => Ok(false),
+		SaveState::Idle | SaveState::Saved { .. } => Ok(true),
+		SaveState::Failed(why) => Err(why),
+		SaveState::Changed(_) => {
+			Err(String::from("document has a disk conflict; resolve it before saving"))
+		},
+	}
+}
+
+/// Where the file blocks' last save of `doc` stands, as a handle's reads:
+/// a disk bar fails it until the block resolves it.
+#[cfg(not(target_arch = "wasm32"))]
+fn block_save_state(doc: &Doc) -> SaveState {
 	if let Some(failure) = &doc.save_failed {
-		return Err(format!("{failure:?}"));
+		SaveState::Failed(format!("{failure:?}"))
+	} else if doc.bar != Bar::None {
+		SaveState::Failed(String::from("document has a disk conflict; resolve it before saving"))
+	} else if doc.saving.is_some() {
+		SaveState::Saving
+	} else {
+		SaveState::Idle
 	}
-	if doc.bar != Bar::None {
-		return Err(String::from("document has a disk conflict; resolve it before saving"));
+}
+
+/// Whether `changes` may go into `text` as made against `version`.
+fn check_change(text: &Document, version: u64, changes: &ChangeSet) -> Result<(), String> {
+	if text.version != version {
+		return Err(String::from("document changed while the edit was prepared; retry the edit"));
 	}
-	Ok(doc.saving.is_none())
+	if let Some(reason) = &text.meta.read_only {
+		return Err(reason.clone());
+	}
+	changes.check(&text.text).map_err(|e| e.to_string())
+}
+
+/// Document `doc` as a block reads it.
+fn state_of(doc: &Doc, client: &client::Files) -> DocState {
+	let text = doc.text.as_ref().map(|t| t.borrow());
+	DocState {
+		load:      doc.load.clone(),
+		version:   text.as_ref().map_or(0, |t| t.version),
+		text:      text.as_ref().map(|t| t.text.clone()),
+		disk_seq:  doc.disk_seq,
+		clean:     !client.dirty(doc.id),
+		missing:   doc.text.is_some() && doc.disk.is_none(),
+		read_only: doc.read_only.clone(),
+		failed:    doc.error.clone(),
+	}
+}
+
+/// Opens block `block`'s own document on `file` (`create`: a missing file
+/// opens as a new, empty one) and returns its handle: the same one again
+/// for the same block and file. The window's one document per file is
+/// shared with the file blocks and other handles on it; it stays open
+/// until [`close_document`] or the block goes.
+pub fn open_document(app: &mut Tern, block: u64, file: &FileRef, create: bool) -> DocHandle {
+	let files = &mut app.files;
+	if let Some(b) = files
+		.handles
+		.iter()
+		.find(|b| b.block == block && b.file == *file && !b.closing)
+	{
+		return b.handle;
+	}
+	files.last_handle += 1;
+	let handle = DocHandle(files.last_handle);
+	tracing::debug!(
+		handle = handle.0, block, path = %file.path.display(), "block document opened"
+	);
+	files.handles.push(Bound {
+		handle,
+		block,
+		file: file.clone(),
+		create,
+		doc: None,
+		save: SaveState::Idle,
+		text: None,
+		saving: None,
+		closing: false,
+	});
+	files.bind_handles();
+	handle
+}
+
+/// Handle `h`'s document as it stands (`None`: the handle was closed or
+/// went with its block); [`Load::Opening`] until its host's hub is linked.
+pub fn document(app: &Tern, h: DocHandle) -> Option<DocState> {
+	app.files.bound(h)?;
+	let Some(doc) = app.files.doc_of_handle(h) else {
+		return Some(DocState {
+			load:      Load::Opening,
+			text:      None,
+			version:   0,
+			disk_seq:  0,
+			clean:     true,
+			missing:   false,
+			read_only: None,
+			failed:    None,
+		});
+	};
+	Some(state_of(doc, &app.files.client))
+}
+
+/// Puts `changes`, made against version `version` of handle `h`'s text,
+/// into its document as a change from elsewhere: the editors showing it
+/// record no undo entry for it, and nothing auto-saves it. The caller
+/// renders.
+///
+/// # Errors
+///
+/// The document has not loaded or is not text, its text moved past
+/// `version`, it refuses changes, or `changes` do not fit its text.
+pub fn change_document(
+	app: &mut Tern,
+	h: DocHandle,
+	version: u64,
+	changes: &ChangeSet,
+) -> Result<(), String> {
+	let doc = app
+		.files
+		.doc_of_handle(h)
+		.filter(|d| d.load == Load::Ready)
+		.ok_or("document is not loaded")?;
+	let id = doc.id;
+	let text = doc.text.clone().ok_or("document is not text")?;
+	{
+		let mut text = text.borrow_mut();
+		check_change(&text, version, changes)?;
+		text.apply_remote(changes);
+	}
+	remote_edit(app, id, changes);
+	Ok(())
+}
+
+/// Makes handle `h`'s text `text`, as one [`change_document`] of the lines
+/// that differ; given before the document loaded, once it has.
+pub fn replace_document(app: &mut Tern, h: DocHandle, text: &str) {
+	if let Some(b) = app.files.bound_mut(h) {
+		b.text = Some(text.to_owned());
+	}
+	flush_handles(app);
+}
+
+/// Saves handle `h`'s document, after any text [`replace_document`] gave:
+/// to `to` for Save As (the handle, and the blocks showing the file, move
+/// there), over the disk content hash `over` a [`SaveState::Changed`]
+/// reported, and creating missing folders when `create_dirs`. Only
+/// [`document_save_state`] tells how it went: no file block asks or shows
+/// a bar about it.
+pub fn save_document(
+	app: &mut Tern,
+	h: DocHandle,
+	to: Option<PathBuf>,
+	over: Option<u64>,
+	create_dirs: bool,
+) {
+	if let Some(b) = app.files.bound_mut(h) {
+		b.saving = Some((to, over, create_dirs));
+		b.save = SaveState::Saving;
+	}
+	flush_handles(app);
+}
+
+/// Where handle `h`'s last save stands ([`SaveState::Idle`] for a handle
+/// that never saved, or is gone).
+pub fn document_save_state(app: &Tern, h: DocHandle) -> SaveState {
+	app.files
+		.handles
+		.iter()
+		.find(|b| b.handle == h)
+		.map_or(SaveState::Idle, |b| b.save.clone())
+}
+
+/// Drops the unsaved changes of handle `h`'s document (every window's):
+/// its text becomes the disk's, as a change from the disk
+/// ([`DocState::disk_seq`]).
+pub fn revert_document(app: &mut Tern, h: DocHandle) {
+	if let Some(b) = app.files.bound_mut(h) {
+		b.text = None;
+	}
+	if let Some(doc) = app.files.doc_of_handle(h).map(|d| d.id) {
+		app.files.client.revert(doc);
+	}
+}
+
+/// Closes handle `h` once the text and save it gave before the document
+/// loaded are sent; the document closes when no file block shows it and
+/// no other handle binds it.
+pub fn close_document(app: &mut Tern, h: DocHandle) {
+	let Some(at) = app.files.handles.iter().position(|b| b.handle == h) else {
+		return;
+	};
+	let b = &mut app.files.handles[at];
+	if b.text.is_some() || b.saving.is_some() {
+		b.closing = true;
+	} else {
+		app.files.handles.remove(at);
+	}
+	app.files.close_unused();
+}
+
+/// Asks `file`'s hub what it is; `reply` gets the answer.
+pub fn stat(
+	app: &mut Tern,
+	file: &FileRef,
+	reply: impl FnOnce(&mut Tern, Result<wire::Stat, wire::Error>) + 'static,
+) {
+	let ticket = app.files.client.stat(file);
+	let reply: StatReply = Box::new(reply);
+	app.files.stats.push((ticket, reply));
+}
+
+/// Reads `file` whole through its host's hub for block `block`: the bytes,
+/// or why not, come from [`fetched_bytes`] under `key`.
+pub fn fetch_bytes(app: &mut Tern, block: u64, file: &FileRef, key: String) {
+	let ticket = app.files.client.bytes(file, 0..u64::MAX);
+	app.files.fetches.push(Fetch {
+		ticket,
+		what: Fetching::Block(block, key),
+		bytes: Vec::new(),
+		size: 0,
+	});
+}
+
+/// Block `block`'s [`fetch_bytes`] that ended since the last call: key,
+/// and the bytes or why not.
+pub fn fetched_bytes(app: &mut Tern, block: u64) -> Vec<(String, Result<Arc<[u8]>, String>)> {
+	let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut app.files.arrived)
+		.into_iter()
+		.partition(|(b, ..)| *b == block);
+	app.files.arrived = rest;
+	mine
+		.into_iter()
+		.map(|(_, key, bytes)| (key, bytes))
+		.collect()
+}
+
+/// Hands a change already in document `doc`'s text to its hub and marks
+/// the blocks showing it.
+fn remote_edit(app: &mut Tern, doc: u64, changes: &ChangeSet) {
+	app.files.client.edit(doc, changes);
+	let dirty = app.files.client.dirty(doc);
+	mark_dirty(app, doc, dirty);
+}
+
+/// Sends the text and saves handles gave before their document loaded
+/// once it has, fails them on a document that cannot take them, and lets
+/// closed handles with nothing left to send go; whether any document
+/// changed.
+fn flush_handles(app: &mut Tern) -> bool {
+	let mut changed = false;
+	for at in 0..app.files.handles.len() {
+		let b = &app.files.handles[at];
+		if b.text.is_none() && b.saving.is_none() {
+			continue;
+		}
+		let Some(doc) = b
+			.doc
+			.and_then(|id| app.files.docs.iter().find(|d| d.id == id))
+		else {
+			continue;
+		};
+		let id = doc.id;
+		// Why it cannot take them, if it cannot.
+		let refused = match &doc.load {
+			Load::Opening | Load::Loading { .. } => continue,
+			Load::Failed(_) => Some(
+				doc.error
+					.as_ref()
+					.map_or_else(|| String::from("The file could not be read"), ToString::to_string),
+			),
+			Load::Ready if doc.text.is_none() => Some(String::from("The file is not text")),
+			Load::Ready => doc.read_only.clone(),
+		};
+		let text = doc.text.clone();
+		if let Some(why) = refused {
+			let b = &mut app.files.handles[at];
+			b.text = None;
+			if b.saving.take().is_some() {
+				b.save = SaveState::Failed(why);
+			}
+			changed = true;
+			continue;
+		}
+		if let (Some(new), Some(text)) = (app.files.handles[at].text.take(), text) {
+			let changes = {
+				let mut text = text.borrow_mut();
+				let changes = crate::files::diff::line_changes(&text.text, &Rope::from(new.as_str()));
+				if !changes.is_empty() {
+					text.apply_remote(&changes);
+				}
+				changes
+			};
+			if !changes.is_empty() {
+				remote_edit(app, id, &changes);
+				changed = true;
+			}
+		}
+		if let Some((to, over, create_dirs)) = app.files.handles[at].saving.take() {
+			save_handle(app, at, id, to, over, create_dirs);
+			changed = true;
+		}
+	}
+	let before = app.files.handles.len();
+	app.files
+		.handles
+		.retain(|b| !b.closing || b.text.is_some() || b.saving.is_some());
+	if app.files.handles.len() != before {
+		app.files.close_unused();
+	}
+	changed
+}
+
+/// Saves document `doc` for the handle at `at` in [`Files::handles`]
+/// (moving it, the other handles on the document and the blocks showing
+/// it to `to` for Save As).
+fn save_handle(
+	app: &mut Tern,
+	at: usize,
+	doc: u64,
+	to: Option<PathBuf>,
+	over: Option<u64>,
+	create_dirs: bool,
+) {
+	let handle = app.files.handles[at].handle;
+	if let Some(d) = app.files.doc_mut(doc) {
+		let created = d.disk.is_none();
+		d.savers.push_back(Some((handle, created)));
+	}
+	if create_dirs {
+		app.files.client.save_creating(doc, to.clone(), over);
+	} else {
+		app.files.client.save(doc, to.clone(), over);
+	}
+	let Some(path) = to else {
+		return;
+	};
+	let from = app.files.handles[at].file.clone();
+	let to = FileRef { host: from.host, path };
+	follow(app, &from, &to);
+	if let Some(d) = app.files.doc_mut(doc) {
+		d.file = to.clone();
+	}
+	for b in &mut app.files.handles {
+		if b.doc == Some(doc) {
+			b.file = to.clone();
+		}
+	}
 }
 
 /// Reads `range` of `file`'s bytes through its host's hub for force-click
@@ -2395,6 +2973,27 @@ pub(super) fn fetch_peek(app: &mut Tern, n: u64, file: &FileRef, range: std::ops
 	app.files
 		.fetches
 		.push(Fetch { ticket, what: Fetching::Peek(n), bytes: Vec::new(), size: 0 });
+}
+
+/// Reads profile block `block`'s `file` through its host's hub, at most
+/// [`super::profiler::MAX_PROFILE_BYTES`] of it, when that hub is reached
+/// (`None`: not now). Its pieces go to [`super::profiler::piece`] by the
+/// returned ticket, a failure to [`super::profiler::unread`].
+pub(super) fn read_profile(app: &mut Tern, block: u64, file: &FileRef) -> Option<u64> {
+	if !app.files.client.reaches(file.host) {
+		return None;
+	}
+	let ticket = app
+		.files
+		.client
+		.bytes(file, 0..super::profiler::MAX_PROFILE_BYTES);
+	app.files.fetches.push(Fetch {
+		ticket,
+		what: Fetching::Profile(block),
+		bytes: Vec::new(),
+		size: 0,
+	});
+	Some(ticket)
 }
 
 /// Whether no save is under way and no auto-save delay is pending (what
@@ -2565,6 +3164,7 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 			if let Some(doc) = doc {
 				let over = app.files.doc_mut(doc).and_then(|d| {
 					d.saving = Some(app.ui.now);
+					d.savers.push_back(None);
 					d.save_failed = None;
 					d.over.take()
 				});
@@ -3328,6 +3928,7 @@ impl EditorHost for Tern {
 		let now = self.ui.now;
 		let over = self.files.doc_mut(doc).and_then(|d| {
 			d.saving = Some(now);
+			d.savers.push_back(None);
 			d.save_failed = None;
 			d.over.take()
 		});
@@ -3899,6 +4500,226 @@ mod tests {
 		app.render();
 		assert_ne!(second, first);
 		assert_eq!(shown(&app, second), Some((Kind::Hex, Mode::Hex)));
+	}
+
+	/// A file `name` holding `text` in `dir`, by its canonical path.
+	fn file_in(dir: &Path, name: &str, text: &str) -> FileRef {
+		let path = dir.join(name);
+		std::fs::write(&path, text).expect("fixture");
+		FileRef::local(path.canonicalize().expect("canonical"))
+	}
+
+	/// A window whose files on this machine go to `hub` in process, and a
+	/// file block in it (on `block.md`) for documents to belong to.
+	fn window_on(hub: &Arc<crate::files::hub::Hub>, dir: &Path) -> (Tern, u64) {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, dir.to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.files.client.in_process(LOCAL, hub);
+		app.files.linked.push((LOCAL, None));
+		app.files.local = true;
+		app.session.set_wake(Arc::new(|| {}));
+		app.render();
+		let file = file_in(dir, "block.md", "");
+		let block = open(&mut app, Open::new(file, Where::Default)).expect("a block");
+		app.render();
+		(app, block)
+	}
+
+	/// A hub without journals.
+	fn hub() -> Arc<crate::files::hub::Hub> {
+		Arc::new(crate::files::hub::Hub::start(None).expect("hub"))
+	}
+
+	/// Polls `app` until `done` holds.
+	fn until(app: &mut Tern, what: &str, done: impl Fn(&Tern) -> bool) {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		while !done(app) {
+			assert!(Instant::now() < deadline, "gave up waiting for {what}");
+			poll(app);
+			app.render();
+			thread::sleep(Duration::from_millis(5));
+		}
+	}
+
+	/// Polls another window's `files` until it hears an event `done` accepts.
+	fn hear(files: &mut client::Files, what: &str, done: impl Fn(&FileEvent) -> bool) {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		loop {
+			let heard: Vec<FileEvent> = files.poll().collect();
+			if heard.iter().any(&done) {
+				return;
+			}
+			assert!(Instant::now() < deadline, "gave up waiting for {what}");
+			thread::sleep(Duration::from_millis(5));
+		}
+	}
+
+	/// Whether handle `h`'s document loaded.
+	fn loaded(app: &Tern, h: DocHandle) -> bool {
+		document(app, h).is_some_and(|s| s.load == Load::Ready)
+	}
+
+	/// Handle `h`'s text.
+	fn text_of(app: &Tern, h: DocHandle) -> Option<String> {
+		document(app, h)?.text.map(|t| t.to_string())
+	}
+
+	/// One block holds a document on each of two files, each saving its
+	/// own file.
+	#[test]
+	fn a_block_holds_documents_on_two_files() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let hub = hub();
+		let (mut app, block) = window_on(&hub, dir.path());
+		let a = file_in(dir.path(), "a.md", "alpha\n");
+		let b = file_in(dir.path(), "b.md", "beta\n");
+		let ha = open_document(&mut app, block, &a, false);
+		let hb = open_document(&mut app, block, &b, false);
+		assert_ne!(ha, hb);
+		assert_eq!(open_document(&mut app, block, &a, false), ha);
+		until(&mut app, "both loads", |app| loaded(app, ha) && loaded(app, hb));
+		assert_eq!(text_of(&app, ha).as_deref(), Some("alpha\n"));
+		assert_eq!(text_of(&app, hb).as_deref(), Some("beta\n"));
+
+		replace_document(&mut app, ha, "alpha 2\n");
+		save_document(&mut app, ha, None, None, false);
+		until(&mut app, "the save", |app| {
+			document_save_state(app, ha) == SaveState::Saved { created: false }
+		});
+		assert_eq!(std::fs::read_to_string(&a.path).expect("a"), "alpha 2\n");
+		assert_eq!(std::fs::read_to_string(&b.path).expect("b"), "beta\n");
+		assert_eq!(document_save_state(&app, hb), SaveState::Idle);
+		assert!(document(&app, ha).is_some_and(|s| s.clean));
+	}
+
+	/// A handle and a file block on one file share its document: the
+	/// handle's change shows in the block, without an undo entry there.
+	#[test]
+	fn a_handle_and_a_file_block_share_one_document() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let hub = hub();
+		let (mut app, block) = window_on(&hub, dir.path());
+		let file = file_in(dir.path(), "shared.md", "one\n");
+		let shown = open(&mut app, Open::new(file.clone(), Where::Beside)).expect("a file block");
+		let h = open_document(&mut app, block, &file, true);
+		until(&mut app, "the load", |app| loaded(app, h));
+		let doc = app.files.doc_of_handle(h).map(|d| d.id);
+		assert!(doc.is_some());
+		assert_eq!(app.files.doc_of_block(shown).map(|d| d.id), doc);
+
+		let state = document(&app, h).expect("open");
+		let changes = ChangeSet::insert(state.text.as_ref().map_or(0, Rope::len), 0, "zero\n");
+		change_document(&mut app, h, state.version, &changes).expect("the change");
+		assert!(
+			change_document(&mut app, h, state.version, &changes).is_err(),
+			"a change against an old version is refused"
+		);
+		let text = app
+			.files
+			.doc_of_block(shown)
+			.and_then(|d| d.text.clone())
+			.expect("the block's text");
+		assert_eq!(text.borrow().text.to_string(), "zero\none\n");
+		assert!(text.borrow_mut().undo().is_none(), "no undo entry in the block");
+		assert!(!document(&app, h).expect("open").clean);
+		assert!(
+			app.session
+				.pane(shown)
+				.and_then(Pane::file)
+				.is_some_and(|b| b.dirty)
+		);
+	}
+
+	/// A handle's save over a change on disk reports `Changed` to the
+	/// handle alone (no Overwrite? box), and overwrites with its hash.
+	#[test]
+	fn a_save_over_an_outside_change_reports_changed() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let hub = hub();
+		let (mut app, block) = window_on(&hub, dir.path());
+		let file = file_in(dir.path(), "c.md", "x\n");
+		let h = open_document(&mut app, block, &file, false);
+		until(&mut app, "the load", |app| loaded(app, h));
+		replace_document(&mut app, h, "mine\nx\n");
+		std::fs::write(&file.path, "theirs\n").expect("outside write");
+		save_document(&mut app, h, None, None, false);
+		assert_eq!(document_save_state(&app, h), SaveState::Saving);
+		until(&mut app, "the save's answer", |app| document_save_state(app, h) != SaveState::Saving);
+		let SaveState::Changed(disk) = document_save_state(&app, h) else {
+			panic!("not a conflict: {:?}", document_save_state(&app, h));
+		};
+		assert!(app.files.dialogs.is_empty(), "no Overwrite? box for a handle's save");
+		assert!(
+			app.files
+				.doc_of_handle(h)
+				.is_some_and(|d| d.save_failed.is_none())
+		);
+
+		save_document(&mut app, h, None, Some(disk.hash), false);
+		until(&mut app, "the overwrite", |app| {
+			matches!(document_save_state(app, h), SaveState::Saved { .. })
+		});
+		assert_eq!(std::fs::read_to_string(&file.path).expect("read"), "mine\nx\n");
+	}
+
+	/// Another window's save reaches a handle as a disk change.
+	#[test]
+	fn another_windows_save_moves_the_disk_sequence() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let hub = hub();
+		let (mut app, block) = window_on(&hub, dir.path());
+		let file = file_in(dir.path(), "notes.md", "one\n");
+		let h = open_document(&mut app, block, &file, false);
+		until(&mut app, "the load", |app| loaded(app, h));
+		let seq = document(&app, h).expect("open").disk_seq;
+
+		let mut other = client::Files::new();
+		other.in_process(LOCAL, &hub);
+		let doc = other.open(&file, false);
+		hear(&mut other, "the other window's load", |e| matches!(e, FileEvent::Loaded { .. }));
+		other.edit(doc, &ChangeSet::insert(4, 4, "two\n"));
+		other.save(doc, None, None);
+		hear(&mut other, "the other window's save", |e| matches!(e, FileEvent::Saved { .. }));
+
+		until(&mut app, "the save here", |app| document(app, h).is_some_and(|s| s.disk_seq > seq));
+		let state = document(&app, h).expect("open");
+		assert_eq!(state.text.map(|t| t.to_string()).as_deref(), Some("one\ntwo\n"));
+		assert!(state.clean);
+		assert_eq!(document_save_state(&app, h), SaveState::Idle);
+	}
+
+	/// A document stays open while a file block or a handle binds it, and
+	/// closes with the last; a handle goes with its block.
+	#[test]
+	fn closing_the_last_binder_closes_the_document() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let hub = hub();
+		let (mut app, block) = window_on(&hub, dir.path());
+		let file = file_in(dir.path(), "kept.md", "kept\n");
+		let shown = open(&mut app, Open::new(file.clone(), Where::Beside)).expect("a file block");
+		// A block that stays, so the window keeps a pane.
+		let rest = file_in(dir.path(), "rest.md", "");
+		open(&mut app, Open::new(rest, Where::Beside)).expect("another block");
+		let h = open_document(&mut app, block, &file, false);
+		until(&mut app, "the load", |app| loaded(app, h));
+		let doc = app.files.doc_of_handle(h).map(|d| d.id).expect("bound");
+		assert_eq!(app.files.doc_of_block(shown).map(|d| d.id), Some(doc));
+		let open_doc = |app: &Tern| app.files.docs.iter().any(|d| d.id == doc);
+
+		app.session.close_pane(shown);
+		app.render();
+		assert!(open_doc(&app), "the handle keeps it open");
+		close_document(&mut app, h);
+		assert!(!open_doc(&app), "closed with its last binder");
+		assert!(document(&app, h).is_none());
+
+		let again = open_document(&mut app, block, &file, false);
+		until(&mut app, "the load again", |app| loaded(app, again));
+		app.session.close_pane(block);
+		app.render();
+		assert!(document(&app, again).is_none(), "gone with its block");
+		assert!(app.files.docs.iter().all(|d| d.file != file));
 	}
 
 	/// A Linux host's path a Windows client folded keeps `/`, so the host

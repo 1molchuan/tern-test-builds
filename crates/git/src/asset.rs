@@ -17,6 +17,7 @@ use std::{
 
 use stencil_image::Format;
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use crate::{
 	GitError, Repo,
 	diff::{EMPTY_TREE, first_parent},
@@ -182,6 +183,7 @@ pub enum Source {
 	Worktree(String),
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// The old and new sources of `req`'s sides.
 pub fn sources(repo: &Repo, req: &DiffRequest) -> Result<(Source, Source), GitError> {
 	let old_path = req.old_path.as_deref().unwrap_or(&req.path);
@@ -210,6 +212,7 @@ pub fn sources(repo: &Repo, req: &DiffRequest) -> Result<(Source, Source), GitEr
 	})
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// The size of a source (`None` when it does not exist).
 fn size_of(repo: &Repo, source: &Source) -> Option<u64> {
 	match source {
@@ -224,6 +227,7 @@ fn size_of(repo: &Repo, source: &Source) -> Option<u64> {
 	}
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// The bytes of a source (`None` when it does not exist).
 fn bytes_of(repo: &Repo, source: &Source) -> Option<Vec<u8>> {
 	match source {
@@ -233,6 +237,7 @@ fn bytes_of(repo: &Repo, source: &Source) -> Option<Vec<u8>> {
 	}
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// The size guard: both sides' placeholders when either exceeds
 /// [`MAX_FILE_BYTES`] (the other side is sized only), else `None`.
 pub fn sizes_exceed(repo: &Repo, req: &DiffRequest) -> Result<Option<Assets>, GitError> {
@@ -249,6 +254,7 @@ pub fn sizes_exceed(repo: &Repo, req: &DiffRequest) -> Result<Option<Assets>, Gi
 	Ok(Some(Assets { old: side(old_size), new: side(new_size) }))
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// Both sides of `req` classified (LFS pointers resolved, images decoded),
 /// or `None` when both are diffable text.
 pub fn load(repo: &Repo, req: &DiffRequest) -> Result<Option<Assets>, GitError> {
@@ -268,6 +274,7 @@ pub fn load(repo: &Repo, req: &DiffRequest) -> Result<Option<Assets>, GitError> 
 	Ok((!assets.is_text()).then_some(assets))
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// The local LFS object directory: `lfs.storage` (relative to the common
 /// git dir) or `<common-dir>/lfs`, plus `objects`.
 fn lfs_store(repo: &Repo) -> Option<PathBuf> {

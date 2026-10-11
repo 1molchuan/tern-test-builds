@@ -1364,7 +1364,9 @@ fn haptic_result_json(result: &Result<HapticOutcome, HostError>) -> Value {
 	match result {
 		Ok(HapticOutcome::Submitted) => json!({ "status": "submitted" }),
 		Err(HostError::Unsupported) => json!({ "status": "unsupported" }),
-		Err(HostError::Failed(message)) => json!({ "status": "failed", "message": message }),
+		Err(HostError::Failed(message) | HostError::Locked(message)) => {
+			json!({ "status": "failed", "message": message })
+		},
 	}
 }
 

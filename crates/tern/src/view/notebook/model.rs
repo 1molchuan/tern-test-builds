@@ -28,7 +28,7 @@ pub enum Run {
 	/// Waiting for the kernel (or for the cells before it).
 	Queued,
 	/// Running since the instant the kernel started it.
-	Running(std::time::Instant),
+	Running(web_time::Instant),
 }
 
 /// Counts cells made from snapshots, so views tell a rebuilt cell (a new

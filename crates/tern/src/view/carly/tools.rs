@@ -91,8 +91,8 @@ fn build_registry() -> Vec<Builtin> {
 				}
 			},
 			tool: Tool {
-				name:        "inspect",
-				label:       "Inspect Tern objects",
+				name:        "inspect".into(),
+				label:       "Inspect Tern objects".into(),
 				description: String::from(
 					"Inspect structured Tern objects without moving focus: window/current session or \
 					 all sessions, hosts with identity and connection state, tabs with split layouts, \
@@ -121,8 +121,8 @@ fn build_registry() -> Vec<Builtin> {
 		Builtin {
 			run:  |app, call| configure(app, &call.args).into(),
 			tool: Tool {
-				name:        "configure",
-				label:       "Configure preferences",
+				name:        "configure".into(),
+				label:       "Configure preferences".into(),
 				description: String::from(
 					"Change persisted settings in one patch. Keys and values are the ones inspect \
 					 object=settings lists: dotted keys (nested objects work too), each value of its \
@@ -147,8 +147,8 @@ fn build_registry() -> Vec<Builtin> {
 		Builtin {
 			run:  |app, call| actions(app, &call.args).into(),
 			tool: Tool {
-				name:        "actions",
-				label:       "Discover or run actions",
+				name:        "actions".into(),
+				label:       "Discover or run actions".into(),
 				description: String::from(
 					"Discover every built-in and registered plugin palette action by id, label and \
 					 group, including currently hidden palette rows and function keybind actions. With \
@@ -180,8 +180,8 @@ fn build_registry() -> Vec<Builtin> {
 				.into(),
 			},
 			tool: Tool {
-				name:        "processes",
-				label:       "Manage processes",
+				name:        "processes".into(),
+				label:       "Manage processes".into(),
 				description: String::from(
 					"List this machine's processes (PID, name, command and usage) through the cached \
 					 background sampler, or signal one positive PID directly. Remote hosts are not \
@@ -204,8 +204,8 @@ fn build_registry() -> Vec<Builtin> {
 		Builtin {
 			run:  |app, call| session(app, &call.args).into(),
 			tool: Tool {
-				name:        "session",
-				label:       "Manage sessions",
+				name:        "session".into(),
+				label:       "Manage sessions".into(),
 				description: String::from(
 					"List, switch, create, rename or close Tern sessions directly, without a picker. A \
 					 session is its numeric id or exact name (default current). Create switches to the \
@@ -224,8 +224,8 @@ fn build_registry() -> Vec<Builtin> {
 		Builtin {
 			run:  arrange,
 			tool: Tool {
-				name:        "arrange",
-				label:       "Arrange tabs",
+				name:        "arrange".into(),
+				label:       "Arrange tabs".into(),
 				description: String::from(
 					"Rename, recolor, reorder and regroup tabs in one call without opening a picker. \
 					 Blocks move between tabs (parked ones leave the deck); tabs left empty close \
@@ -258,8 +258,8 @@ fn build_registry() -> Vec<Builtin> {
 		Builtin {
 			run:  |app, call| read_block(app, &call.args).into(),
 			tool: Tool {
-				name:        "read_block",
-				label:       "Read block",
+				name:        "read_block".into(),
+				label:       "Read block".into(),
 				description: String::from(
 					"Read what a block shows: a terminal's screen (its last lines, optionally with \
 					 scrollback), a file's text (unsaved edits included), a browser's address and \
@@ -281,8 +281,8 @@ fn build_registry() -> Vec<Builtin> {
 		Builtin {
 			run:  |app, call| send_input(app, &call.args),
 			tool: Tool {
-				name:        "send_input",
-				label:       "Type",
+				name:        "send_input".into(),
+				label:       "Type".into(),
 				description: String::from(
 					"Type into a terminal block: keys first (each like ctrl+c, up, enter, tab, \
 					 escape), then text, then Enter when submit is set. With wait_ms, wait for the \
@@ -304,8 +304,8 @@ fn build_registry() -> Vec<Builtin> {
 		Builtin {
 			run:  |app, call| run_command(app, arg(call, "command")).into(),
 			tool: Tool {
-				name:        "run_command",
-				label:       "Run command",
+				name:        "run_command".into(),
+				label:       "Run command".into(),
 				description: String::from(
 					"Run one of Tern's own commands by id (zoom, split_right, split_down, \
 					 new_git_block, new_browser_block, next_layout, preferences, files, find, …). \
@@ -1300,7 +1300,7 @@ mod tests {
 	#[test]
 	fn every_tool_has_an_object_schema_and_a_unique_name() {
 		let tools = definitions();
-		let mut names: Vec<&str> = tools.iter().map(|t| t.name).collect();
+		let mut names: Vec<&str> = tools.iter().map(|t| &*t.name).collect();
 		names.sort_unstable();
 		names.dedup();
 		assert_eq!(names.len(), tools.len());

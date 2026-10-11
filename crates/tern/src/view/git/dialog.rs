@@ -374,7 +374,7 @@ fn start_dir(app: &Tern) -> String {
 		.dialog
 		.origin
 		.as_ref()
-		.filter(|o| o.root.is_local())
+		.filter(|o| crate::session::hosts::on_this_machine(o.root.host))
 		.and_then(|o| {
 			let root = &o.root.root;
 			if pathpick::is_repo(root) {

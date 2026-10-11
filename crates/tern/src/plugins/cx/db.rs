@@ -82,7 +82,10 @@ impl UserData for DbCx<'_> {
 			};
 			let db =
 				Rc::new(Database { db: Db::spawn(app.sqlite.wake()), writable: !read_only });
+			// Each engine quotes on its own thread: this one as the settings say.
+			let quotes = app.session.settings.sqlite.quotes;
 			let mut opened = db.db.call(move |c| {
+				stencil_sqlite::ident::set_quotes(quotes);
 				c.open(Target::File { path, read_only }, &OpenOptions::default())
 					.map(drop)
 			});

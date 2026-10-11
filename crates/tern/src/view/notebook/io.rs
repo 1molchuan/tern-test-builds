@@ -1,7 +1,8 @@
 //! A notebook block's file: loading, saving (atomically, with the Jupyter
 //! checkpoint on explicit saves), Save As and Rename, Revert to checkpoint,
 //! Reload, exports, the watch for changes on disk, New and Open, the
-//! close guard, and every native dialog these ask through.
+//! close guard, and the message boxes these ask through. Where to open,
+//! save or export is a host path ask ([`crate::view::pathask`]).
 //!
 //! A save refuses to silently overwrite a file another program changed
 //! since it was loaded or saved (its modification time and size differ
@@ -15,15 +16,23 @@ use std::{
 };
 
 use stencil_kit::ToastLevel;
-use stencil_notebook::Notebook;
-use stencil_window::{
-	DialogId, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog,
+use stencil_notebook::{
+	Notebook,
+	store::{self, Export},
 };
+use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind};
 
 use super::{Phase, kernel, model::Model};
 use crate::{
-	session::{Pane, file::Where},
-	view::{Tern, guard},
+	session::{
+		Pane,
+		file::Where,
+		hosts::{self, host_of},
+	},
+	view::{
+		Tern, guard,
+		pathask::{self, PathAsk, PathKind},
+	},
 };
 
 /// A file's modification time and size, to tell another program's write
@@ -44,28 +53,6 @@ impl Stamp {
 	}
 }
 
-/// What an export writes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Export {
-	/// A Python script.
-	Python,
-	/// Markdown, images beside it.
-	Markdown,
-	/// A static HTML page.
-	Html,
-}
-
-impl Export {
-	/// The file extension.
-	const fn extension(self) -> &'static str {
-		match self {
-			Self::Python => "py",
-			Self::Markdown => "md",
-			Self::Html => "html",
-		}
-	}
-}
-
 /// What a close question goes on with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Then {
@@ -77,14 +64,6 @@ pub enum Then {
 
 /// What a native dialog asks.
 pub enum Ask {
-	/// Open notebook….
-	Open,
-	/// Save As (`rename`: Rename, the old file goes).
-	SaveAs(u64, bool),
-	/// Where to export.
-	Export(u64, Export),
-	/// The interpreter file (Choose…).
-	Interpreter(u64),
 	/// Restart then go on.
 	Restart(u64, kernel::After),
 	/// The file changed on disk since it was loaded: overwrite it with this
@@ -326,33 +305,29 @@ fn note_dir(app: &mut Tern, path: &Path) {
 	app.notebooks.last_dir = path.parent().map(Path::to_path_buf);
 }
 
-/// The notebook file filter.
-fn filters() -> Vec<FileFilter> {
-	vec![
-		FileFilter {
-			name:       String::from("Jupyter notebooks (*.ipynb)"),
-			extensions: vec![String::from("ipynb")],
-		},
-		FileFilter { name: String::from("All files (*)"), extensions: vec![String::from("*")] },
-	]
-}
-
-/// Save As… (`rename`: Rename…): asks where.
+/// Save As… (`rename`: Rename…): asks where, on the block's host.
 pub fn ask_save_as(app: &mut Tern, id: u64, rename: bool) {
 	let name = name_of(app, id);
-	let dialog = app.system.save_dialog(SaveDialog {
-		title: Some(String::from(if rename {
+	let ask = PathAsk {
+		host:  host_of(id),
+		dir:   dialog_dir(app, Some(id)),
+		title: String::from(if rename {
 			"Rename notebook"
 		} else {
 			"Save notebook as"
-		})),
-		button: Some(String::from(if rename { "Rename" } else { "Save" })),
-		directory: dialog_dir(app, Some(id)),
-		name: Some(name),
-		filters: filters(),
-		..SaveDialog::default()
-	});
-	app.notebooks.asks.push((dialog, Ask::SaveAs(id, rename)));
+		}),
+		kind:  PathKind::Save { name, exts: vec![String::from("ipynb")] },
+	};
+	pathask::ask(
+		app,
+		ask,
+		Box::new(move |app, file| {
+			if let Some(file) = file {
+				note_dir(app, &file.path);
+				save_as(app, id, &file.path, rename);
+			}
+		}),
+	);
 }
 
 /// Saves block `id` to `path` and goes on there; `rename` moves the old
@@ -503,7 +478,7 @@ fn reload(app: &mut Tern, id: u64) {
 	app.render();
 }
 
-/// Export as…: asks where.
+/// Export as…: asks where, on the block's host.
 pub fn ask_export(app: &mut Tern, id: u64, what: Export) {
 	let name = app
 		.session
@@ -511,51 +486,75 @@ pub fn ask_export(app: &mut Tern, id: u64, what: Export) {
 		.and_then(Pane::notebook)
 		.and_then(|b| b.path.file_stem().map(|s| s.to_string_lossy().into_owned()))
 		.unwrap_or_else(|| String::from("notebook"));
-	let (title, filter) = match what {
-		Export::Python => ("Export as Python", "Python scripts (*.py)"),
-		Export::Markdown => ("Export as Markdown", "Markdown (*.md)"),
-		Export::Html => ("Export as HTML", "HTML pages (*.html)"),
+	let title = match what {
+		Export::Python => "Export as Python",
+		Export::Markdown => "Export as Markdown",
+		Export::Html => "Export as HTML",
 	};
-	let dialog = app.system.save_dialog(SaveDialog {
-		title: Some(String::from(title)),
-		button: Some(String::from("Export")),
-		directory: dialog_dir(app, Some(id)),
-		name: Some(format!("{name}.{}", what.extension())),
-		filters: vec![FileFilter {
-			name:       String::from(filter),
-			extensions: vec![String::from(what.extension())],
-		}],
-		..SaveDialog::default()
-	});
-	app.notebooks.asks.push((dialog, Ask::Export(id, what)));
+	let ask = PathAsk {
+		host:  host_of(id),
+		dir:   dialog_dir(app, Some(id)),
+		title: String::from(title),
+		kind:  PathKind::Save {
+			name: format!("{name}.{}", what.extension()),
+			exts: vec![String::from(what.extension())],
+		},
+	};
+	pathask::ask(
+		app,
+		ask,
+		Box::new(move |app, file| {
+			if let Some(file) = file {
+				note_dir(app, &file.path);
+				export(app, id, what, &file.path);
+			}
+		}),
+	);
 }
 
-/// Writes block `id`'s export to `path`.
+/// Writes block `id`'s export to `path` on a worker; [`poll_exports`]
+/// reports how it went.
 fn export(app: &mut Tern, id: u64, what: Export, path: &Path) {
 	let Some(nb) = notebook_of(app, id) else {
 		return;
 	};
-	let stem = path
-		.file_stem()
-		.map_or_else(|| String::from("notebook"), |s| s.to_string_lossy().into_owned());
-	let result = match what {
-		Export::Python => std::fs::write(path, stencil_notebook::export::python(&nb)),
-		Export::Html => std::fs::write(path, stencil_notebook::export::html(&nb, &stem)),
-		Export::Markdown => {
-			let (text, files) = stencil_notebook::export::markdown(&nb, &stem);
-			let dir = path.parent().unwrap_or_else(|| Path::new("."));
-			files
-				.into_iter()
-				.try_for_each(|(name, bytes)| {
-					let file = dir.join(name);
-					if let Some(parent) = file.parent() {
-						std::fs::create_dir_all(parent)?;
-					}
-					std::fs::write(file, bytes)
-				})
-				.and_then(|()| std::fs::write(path, text))
-		},
-	};
+	let (tx, rx) = crossbeam_channel::bounded(1);
+	let wake = app.notebooks.wake();
+	let target = path.to_path_buf();
+	let spawned = std::thread::Builder::new()
+		.name(String::from("notebook-export"))
+		.spawn(move || {
+			let _ = tx.send(store::export_to(&nb, what, &target));
+			wake();
+		});
+	match spawned {
+		Ok(_) => app.notebooks.exports.push((path.to_path_buf(), rx)),
+		Err(e) => exported(app, path, Err(e)),
+	}
+}
+
+/// Reports the exports that finished; whether any did.
+pub fn poll_exports(app: &mut Tern) -> bool {
+	let mut done = Vec::new();
+	app.notebooks
+		.exports
+		.retain(|(path, rx)| match rx.try_recv() {
+			Ok(result) => {
+				done.push((path.clone(), result));
+				false
+			},
+			Err(crossbeam_channel::TryRecvError::Empty) => true,
+			Err(crossbeam_channel::TryRecvError::Disconnected) => false,
+		});
+	let landed = !done.is_empty();
+	for (path, result) in done {
+		exported(app, &path, result);
+	}
+	landed
+}
+
+/// Toasts how the export to `path` went.
+fn exported(app: &mut Tern, path: &Path, result: std::io::Result<()>) {
 	match result {
 		Ok(()) => stencil_kit::toast_level(
 			&mut app.ui,
@@ -611,16 +610,24 @@ pub fn create_in(app: &mut Tern, dir: &Path) {
 	app.render();
 }
 
-/// Open notebook…: asks which.
+/// Open notebook…: asks which, on this machine (where notebooks open).
 pub fn open_dialog(app: &mut Tern) {
-	let dialog = app.system.open_dialog(OpenDialog {
-		title: Some(String::from("Open notebook")),
-		button: Some(String::from("Open")),
-		directory: dialog_dir(app, super::focused(app)),
-		filters: filters(),
-		..OpenDialog::default()
-	});
-	app.notebooks.asks.push((dialog, Ask::Open));
+	let ask = PathAsk {
+		host:  hosts::LOCAL,
+		dir:   dialog_dir(app, super::focused(app)),
+		title: String::from("Open notebook"),
+		kind:  PathKind::Open { exts: vec![String::from("ipynb")] },
+	};
+	pathask::ask(
+		app,
+		ask,
+		Box::new(|app, file| {
+			if let Some(file) = file {
+				note_dir(app, &file.path);
+				super::open_path(app, &file.path, Where::Default);
+			}
+		}),
+	);
 }
 
 /// Keeps a watch on every loaded notebook's file.
@@ -848,25 +855,6 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 	};
 	let (_, ask) = app.notebooks.asks.remove(at);
 	match (ask, result) {
-		(Ask::Open, DialogResult::Open { files, .. }) => {
-			for path in files {
-				note_dir(app, path);
-				super::open_path(app, path, Where::Default);
-			}
-		},
-		(Ask::SaveAs(block, rename), DialogResult::Save(Some(path))) => {
-			note_dir(app, path);
-			save_as(app, block, path, rename);
-		},
-		(Ask::Export(block, what), DialogResult::Save(Some(path))) => {
-			note_dir(app, path);
-			export(app, block, what, path);
-		},
-		(Ask::Interpreter(block), DialogResult::Open { files, .. }) => {
-			if let Some(path) = files.first() {
-				kernel::set_python(app, block, Some(path.clone()));
-			}
-		},
 		(Ask::Restart(block, after), DialogResult::Message { button: 0, checked }) => {
 			if *checked {
 				app.session.settings.notebook.ask_restart = false;

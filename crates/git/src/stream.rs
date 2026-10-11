@@ -24,7 +24,7 @@ use crate::{
 	Encoding, GitError, Repo,
 	asset::{self, MAX_FILE_BYTES, Source},
 	diff,
-	model::{DiffDoc, DiffRequest, Scope, Whitespace, short},
+	model::{DiffDoc, DiffRequest, Progress, Scope, Side, Update, Whitespace, short},
 };
 
 /// Bytes read per chunk.
@@ -45,57 +45,6 @@ const CONTEXT: u32 = 3;
 
 /// Changed lines past which the in-process differ hands over to git.
 const MAX_EDIT: usize = 20_000;
-
-/// One side of a streamed diff.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Side {
-	/// The original (base) text.
-	Old,
-	/// The updated (target) text.
-	New,
-}
-
-/// Observable ingestion state of a [`DiffStream`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Progress {
-	/// Complete old-side lines.
-	pub old_lines:           usize,
-	/// Complete new-side lines.
-	pub new_lines:           usize,
-	/// Leading complete lines equal on both sides.
-	pub stable_common_lines: usize,
-	/// The old side finished loading.
-	pub old_done:            bool,
-	/// The new side finished loading.
-	pub new_done:            bool,
-	/// Either side has a NUL in its first 8000 bytes.
-	pub binary:              bool,
-	/// Either side exceeds [`MAX_FILE_BYTES`].
-	pub too_large:           bool,
-}
-
-impl Progress {
-	/// Both sides finished loading.
-	pub const fn done(&self) -> bool {
-		self.old_done && self.new_done
-	}
-}
-
-/// Lines that completed since the last update, as display text (decoded,
-/// CR dropped, tabs expanded — the text of the final [`DiffDoc`]'s lines).
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Update {
-	/// Index of the first old line in `old_lines`.
-	pub old_offset: usize,
-	/// New complete old-side lines.
-	pub old_lines:  Vec<String>,
-	/// Index of the first new line in `new_lines`.
-	pub new_offset: usize,
-	/// New complete new-side lines.
-	pub new_lines:  Vec<String>,
-	/// State after these lines.
-	pub progress:   Progress,
-}
 
 /// One side's bytes and where its complete lines end.
 #[derive(Debug, Default)]

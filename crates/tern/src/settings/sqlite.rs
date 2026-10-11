@@ -11,6 +11,7 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use stencil_sqlite::ident::Quotes;
 
 /// Where New database… and Open database… start (DB4S
 /// `db/savedefaultlocation`).
@@ -87,44 +88,6 @@ impl Wrap {
 			Self::Word => "word",
 			Self::Character => "character",
 			Self::Whitespace => "whitespace",
-		}
-	}
-}
-
-/// How generated SQL quotes identifiers (DB4S `editor/identifier_quotes`);
-/// mirrors `stencil_sqlite::ident::Quotes`, which the web client can't
-/// name.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum IdentQuotes {
-	/// `"name"`, standard SQL (DB4S's default).
-	#[default]
-	Double,
-	/// `` `name` `` (MySQL).
-	Grave,
-	/// `[name]` (SQL Server).
-	Square,
-}
-
-impl IdentQuotes {
-	/// Every style, in the preferences' order.
-	pub const ALL: [Self; 3] = [Self::Double, Self::Grave, Self::Square];
-
-	/// Its label on the preferences page.
-	pub const fn label(self) -> &'static str {
-		match self {
-			Self::Double => "\"Double quotes\" — standard SQL",
-			Self::Grave => "`Grave accents` — MySQL",
-			Self::Square => "[Square brackets] — SQL Server",
-		}
-	}
-
-	/// Its name in `settings.json`.
-	pub const fn code(self) -> &'static str {
-		match self {
-			Self::Double => "double",
-			Self::Grave => "grave",
-			Self::Square => "square",
 		}
 	}
 }
@@ -319,7 +282,7 @@ pub struct SqliteSettings {
 	/// How long lines wrap.
 	pub wrap:               Wrap,
 	/// How generated SQL quotes identifiers.
-	pub quotes:             IdentQuotes,
+	pub quotes:             Quotes,
 	/// The editor completes keywords, tables and columns.
 	pub completion:         bool,
 	/// Completion's keyword case.
@@ -498,7 +461,7 @@ impl Default for SqliteSettings {
 			tab_size:           4,
 			indent_tabs:        true,
 			wrap:               Wrap::Never,
-			quotes:             IdentQuotes::Double,
+			quotes:             Quotes::Double,
 			completion:         true,
 			keyword_case:       KeywordCase::Upper,
 			error_indicators:   true,
@@ -628,6 +591,17 @@ pub fn is_database_header(head: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
 	use super::{Recent, SqliteSettings};
+
+	#[test]
+	fn square_quotes_load_and_save_unchanged() {
+		let text = r#"{"sqlite":{"quotes":"square"}}"#;
+		let settings = crate::settings::Settings::parse(text.as_bytes());
+		assert_eq!(settings.sqlite.quotes, stencil_sqlite::ident::Quotes::Brackets);
+		assert_eq!(
+			settings.changes().expect("json"),
+			serde_json::from_str::<serde_json::Value>(text).expect("json")
+		);
+	}
 
 	#[test]
 	fn recent_moves_reopened_files_to_the_front_and_keeps_the_maximum() {

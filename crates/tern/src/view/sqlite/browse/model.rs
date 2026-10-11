@@ -1,47 +1,48 @@
 //! A lazy model over one query's rows (DB4S `SqliteTableModel` with its
 //! `RowLoader`): the Browse Data grid's and the Execute SQL results'.
 //!
-//! [`QueryModel::start`] runs a query on the block's [`Db`]: the first
+//! [`QueryModel::start`] runs a query on the block's engine: the first
 //! page, then the row count. The grid asks for the rows it mounts
 //! ([`QueryModel::need`]); pages of `chunk` rows centered on them load
 //! in the background (DB4S `triggerCacheLoad`), so a table of millions
 //! of rows costs what is on screen. The count goes Unknown → Partial
 //! (rows seen so far) → Complete, clipped at the rows limit. Starting
-//! again bumps a generation every queued job checks first, so stale
-//! fetches give up without touching the database; with `keep` the old
+//! again bumps the model's generation and tells the engine
+//! ([`Engine::stale`]), so stale fetches give up without touching the
+//! database; with `keep` the old
 //! rows stay on screen until the new first page replaces them (a refetch
 //! after an edit does not flash skeletons).
 //!
 //! [`QueryModel::cell`] shows a value the DB4S way: `NULL`/`BLOB` text
 //! from the settings, text past the symbol limit cut with ` ...`, numbers
 //! right-aligned by column affinity, image thumbnails when the preview
-//! setting is on (decoded on the worker, registered with the UI by
+//! setting is on (decoded by the engine, registered with the UI by
 //! [`QueryModel::take_thumbs`]).
 
 use std::{
 	borrow::Cow,
-	collections::{HashMap, hash_map::DefaultHasher},
-	hash::{Hash, Hasher},
+	collections::HashMap,
 	ops::Range,
-	sync::{
-		Arc,
-		atomic::{AtomicU64, Ordering},
-	},
+	sync::atomic::{AtomicU32, Ordering},
 	time::{Duration, Instant},
 };
 
 use stencil_kit::grid::{Cell, CellKind, GridModel, Header};
-use stencil_sqlite::{Class, Db, Pending, Value, conn::Conn, data, rows::RowCache};
+use stencil_sqlite::{
+	Class, Value, data,
+	ops::{Engine, Failed, Op, Page, Reply, Thumb, Ticket},
+	rows::RowCache,
+};
 use stencil_ui::{
 	ImageKey, Ui,
 	gfx::{ImageData, ImageFormat},
 };
 
+use super::super::Inbox;
 use crate::settings::sqlite::SqliteSettings;
 
-/// Longest side a cell thumbnail keeps, in px (the row is ~26px; this
-/// leaves room for taller rows and the backing scale).
-const THUMB_SIDE: u32 = 96;
+/// The next model's id (the engine tells models' paged reads apart by it).
+static NEXT_MODEL: AtomicU32 = AtomicU32::new(1);
 
 /// How sure the model is of its row count (DB4S `RowCount`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,61 +136,30 @@ impl Source {
 	}
 }
 
-/// A decoded thumbnail (premultiplied RGBA8).
-struct Thumb {
-	/// Width in px.
-	width:  u32,
-	/// Height in px.
-	height: u32,
-	/// Pixels.
-	bytes:  Vec<u8>,
-}
-
-/// A page as the worker returns it.
-struct Page {
-	/// Its first row.
-	start:     usize,
-	/// How many rows were asked for.
-	asked:     usize,
-	/// The columns.
-	columns:   Vec<String>,
-	/// Their declared types.
-	decltypes: Vec<Option<String>>,
-	/// The rows.
-	rows:      Vec<Vec<Value>>,
-	/// Thumbnails of image blobs, by content hash.
-	thumbs:    Vec<(u64, Thumb)>,
-}
-
-/// Why a job brought no page.
-enum Failed {
-	/// A newer start made it pointless.
-	Stale,
-	/// SQLite's message.
-	Sql(String),
-}
-
 /// A page on its way.
 struct Fetch {
 	/// The rows asked for.
-	range:   Range<usize>,
-	/// Its result.
-	pending: Pending<Result<Page, Failed>>,
+	range:  Range<usize>,
+	/// Its op.
+	ticket: Ticket,
 }
 
 /// One query's rows for a grid; see the module docs.
-#[derive(Default)]
 pub struct QueryModel {
+	/// Its id with the engine.
+	model:      u32,
 	/// What it shows.
 	source:     Option<Source>,
-	/// The current generation, shared with queued jobs.
-	generation: Arc<AtomicU64>,
+	/// The current generation (older paged reads are stale).
+	generation: u64,
 	/// Column names (from the first page).
 	columns:    Vec<String>,
 	/// Declared types.
 	decltypes:  Vec<Option<String>>,
 	/// Loaded rows (each with `source.offset` leading values).
 	cache:      RowCache<Vec<Value>>,
+	/// The thumbnails of each loaded row's cells: (value in row, key).
+	thumb_of:   RowCache<Vec<(usize, u64)>>,
 	/// The old rows stay until the first page of a restart lands.
 	replace:    bool,
 	/// The row count.
@@ -197,14 +167,14 @@ pub struct QueryModel {
 	/// Pages in flight.
 	fetches:    Vec<Fetch>,
 	/// The count in flight.
-	counting:   Option<Pending<Result<u64, Failed>>>,
+	counting:   Option<Ticket>,
 	/// Every row is wanted once the count is known.
 	want_all:   bool,
 	/// The last failure.
 	error:      Option<String>,
 	/// Thumbnails decoded, waiting for the UI.
 	new_thumbs: Vec<(u64, Thumb)>,
-	/// Registered thumbnails by content hash.
+	/// Registered thumbnails by key.
 	thumbs:     HashMap<u64, ImageKey>,
 	/// When the query started.
 	started:    Option<Instant>,
@@ -214,17 +184,45 @@ pub struct QueryModel {
 	seq:        u64,
 }
 
+impl Default for QueryModel {
+	fn default() -> Self {
+		Self {
+			model:      NEXT_MODEL.fetch_add(1, Ordering::Relaxed),
+			source:     None,
+			generation: 0,
+			columns:    Vec::new(),
+			decltypes:  Vec::new(),
+			cache:      RowCache::default(),
+			thumb_of:   RowCache::default(),
+			replace:    false,
+			count:      None,
+			fetches:    Vec::new(),
+			counting:   None,
+			want_all:   false,
+			error:      None,
+			new_thumbs: Vec::new(),
+			thumbs:     HashMap::new(),
+			started:    None,
+			first_page: None,
+			seq:        0,
+		}
+	}
+}
+
 impl QueryModel {
 	/// An empty model (no query).
 	pub fn new() -> Self {
 		Self::default()
 	}
 
-	/// Shows `source`'s rows: drops what is in flight (queued jobs see a
-	/// newer generation and give up), then loads the first page and counts.
-	/// With `keep`, the rows shown stay until the first page arrives.
-	pub fn start(&mut self, db: &Db, source: Source, keep: bool) {
-		let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+	/// Shows `source`'s rows: drops what is in flight (the engine skips
+	/// the older generation's queued reads), then loads the first page and
+	/// counts. With `keep`, the rows shown stay until the first page
+	/// arrives.
+	pub fn start(&mut self, db: &dyn Engine, source: Source, keep: bool) {
+		self.generation += 1;
+		let generation = self.generation;
+		db.stale(self.model, generation);
 		self.fetches.clear();
 		self.counting = None;
 		self.want_all = false;
@@ -240,96 +238,93 @@ impl QueryModel {
 			self.replace = true;
 		} else {
 			self.cache.clear();
+			self.thumb_of.clear();
 			self.replace = false;
 			self.count = Some(RowCount::Unknown);
 			self.columns.clear();
 			self.decltypes.clear();
 		}
-		let first = 0..source.chunk;
-		tracing::debug!(generation, keep, chunk = source.chunk, "browse query started");
+		let first = 0..db.chunk(source.chunk);
+		tracing::debug!(generation, keep, chunk = first.end, "browse query started");
 		self.source = Some(source);
-		self.fetch(db, first, generation);
-		self.count_rows(db, generation);
+		self.fetch(db, first);
+		self.count_rows(db);
 		self.seq += 1;
 	}
 
-	/// Forgets the query (nothing shows).
-	pub fn clear(&mut self) {
-		self.generation.fetch_add(1, Ordering::AcqRel);
-		*self =
-			Self { generation: Arc::clone(&self.generation), seq: self.seq + 1, ..Self::default() };
+	/// Forgets the query (nothing shows); `db`, when given, skips its
+	/// queued reads.
+	pub fn clear(&mut self, db: Option<&dyn Engine>) {
+		let generation = self.generation + 1;
+		if let Some(db) = db {
+			db.stale(self.model, generation);
+		}
+		*self = Self { model: self.model, generation, seq: self.seq + 1, ..Self::default() };
 	}
 
-	/// Queues the count job.
-	fn count_rows(&mut self, db: &Db, generation: u64) {
+	/// Queues the count.
+	fn count_rows(&mut self, db: &dyn Engine) {
 		let Some(source) = &self.source else {
 			return;
 		};
-		let current = Arc::clone(&self.generation);
-		let (sql, count_sql) = (source.sql.clone(), source.count_sql.clone());
-		self.counting = Some(db.call(move |c| {
-			if current.load(Ordering::Acquire) != generation {
-				return Err(Failed::Stale);
-			}
-			let _span = tracing::debug_span!("browse count", generation).entered();
-			let n = match count_sql {
-				Some(sql) => c.query_value(&sql).map(|v| match v {
-					Value::Integer(i) => u64::try_from(i).unwrap_or(0),
-					other => other.text().trim().parse().unwrap_or(0),
-				}),
-				None => c.count(&sql),
-			};
-			n.map_err(|e| Failed::Sql(e.to_string()))
+		self.counting = Some(db.submit(Op::Count {
+			model:      self.model,
+			generation: self.generation,
+			sql:        source.sql.clone(),
+			count_sql:  source.count_sql.clone(),
 		}));
 	}
 
 	/// Queues a page of `range`.
-	fn fetch(&mut self, db: &Db, range: Range<usize>, generation: u64) {
+	fn fetch(&mut self, db: &dyn Engine, range: Range<usize>) {
 		let Some(source) = &self.source else {
 			return;
 		};
 		if range.is_empty() {
 			return;
 		}
-		let current = Arc::clone(&self.generation);
-		let sql = source.sql.clone();
-		let encoding = source.encoding;
-		let thumbs = source.thumbs;
-		let (start, asked) = (range.start, range.len());
-		let pending = db.call(move |c| {
-			if current.load(Ordering::Acquire) != generation {
-				return Err(Failed::Stale);
-			}
-			let _span = tracing::debug_span!("browse page", start, rows = asked).entered();
-			page(c, &sql, start, asked, encoding, thumbs)
+		let ticket = db.submit(Op::Page {
+			model:      self.model,
+			generation: self.generation,
+			sql:        source.sql.clone(),
+			start:      u64::try_from(range.start).unwrap_or(u64::MAX),
+			asked:      u64::try_from(range.len()).unwrap_or(u64::MAX),
+			lead:       u32::try_from(source.offset).unwrap_or(u32::MAX),
+			encoding:   source.encoding.map(|e| e.name().to_owned()),
+			thumbs:     source.thumbs,
 		});
-		tracing::debug!(start, rows = asked, "browse page queued");
-		self.fetches.push(Fetch { range, pending });
+		tracing::debug!(start = range.start, rows = range.len(), "browse page queued");
+		self.fetches.push(Fetch { range, ticket });
 	}
 
-	/// Takes landed pages and the count; whether anything changed.
-	pub fn poll(&mut self) -> bool {
+	/// Takes landed pages and the count from `inbox`; whether anything
+	/// changed.
+	pub fn poll(&mut self, inbox: &mut Inbox) -> bool {
 		let mut changed = false;
 		let mut i = 0;
 		while i < self.fetches.len() {
-			let Some(result) = self.fetches[i].pending.take() else {
+			let Some(reply) = inbox.take_ticket(self.fetches[i].ticket) else {
 				i += 1;
 				continue;
 			};
 			self.fetches.remove(i);
 			changed = true;
-			match result {
-				Ok(page) => self.land(page),
-				Err(Failed::Sql(message)) => {
+			match reply {
+				Reply::Paged(Ok(page)) => self.land(page),
+				Reply::Paged(Err(Failed::Sql(message))) => {
 					tracing::warn!("browse page failed");
 					self.error = Some(message);
 				},
-				Err(Failed::Stale) => {},
+				Reply::Paged(Err(Failed::Stale)) => {},
+				other => tracing::warn!(?other, "a page got an unexpected reply"),
 			}
 		}
-		if let Some(result) = self.counting.as_mut().and_then(Pending::take) {
-			self.counting = None;
+		if let Some(reply) = inbox.take(&mut self.counting) {
 			changed = true;
+			let Reply::Counted(result) = reply else {
+				tracing::warn!(?reply, "the count got an unexpected reply");
+				return changed;
+			};
 			match result {
 				Ok(n) => {
 					tracing::debug!(rows = n, "browse count landed");
@@ -351,6 +346,7 @@ impl QueryModel {
 		if self.replace {
 			self.replace = false;
 			self.cache.clear();
+			self.thumb_of.clear();
 			self.count = None;
 		}
 		if self.first_page.is_none() {
@@ -360,15 +356,25 @@ impl QueryModel {
 			self.columns = page.columns;
 			self.decltypes = page.decltypes;
 		}
-		let end = page.start + page.rows.len();
-		let short = page.rows.len() < page.asked;
-		for (i, row) in page.rows.into_iter().enumerate() {
-			self.cache.set(page.start + i, row);
+		let start = usize::try_from(page.start).unwrap_or(usize::MAX);
+		let end = start + page.rows.len();
+		let mut thumb_of: Vec<Vec<(usize, u64)>> = vec![Vec::new(); page.rows.len()];
+		for (row, col, key) in page.thumb_of {
+			let (row, col) = (usize::try_from(row), usize::try_from(col));
+			if let (Ok(row), Ok(col)) = (row, col)
+				&& let Some(cells) = thumb_of.get_mut(row)
+			{
+				cells.push((col, key));
+			}
+		}
+		for (i, (row, thumbs)) in page.rows.into_iter().zip(thumb_of).enumerate() {
+			self.cache.set(start + i, row);
+			self.thumb_of.set(start + i, thumbs);
 		}
 		self.new_thumbs.extend(page.thumbs);
 		self.count = Some(match self.count {
-			// A short page ends the rows, whatever an older count said.
-			_ if short => RowCount::Complete(end),
+			// The data ended in this page, whatever an older count said.
+			_ if page.end => RowCount::Complete(end),
 			Some(RowCount::Complete(n)) => RowCount::Complete(n),
 			Some(RowCount::Partial(n)) => RowCount::Partial(n.max(end)),
 			Some(RowCount::Unknown) | None => RowCount::Partial(end),
@@ -396,7 +402,7 @@ impl QueryModel {
 	}
 
 	/// Loads what is missing around `rows` (the rows a grid mounts).
-	pub fn need(&mut self, db: &Db, rows: Range<usize>) {
+	pub fn need(&mut self, db: &dyn Engine, rows: Range<usize>) {
 		let Some(source) = &self.source else {
 			return;
 		};
@@ -407,7 +413,7 @@ impl QueryModel {
 			Some(RowCount::Complete(n)) => Some(n.min(source.limit)),
 			_ => None,
 		};
-		let chunk = source.chunk;
+		let chunk = db.chunk(source.chunk);
 		let Some(page) = self.cache.needed(rows, chunk, total) else {
 			return;
 		};
@@ -418,12 +424,11 @@ impl QueryModel {
 		{
 			return;
 		}
-		let generation = self.generation.load(Ordering::Acquire);
-		self.fetch(db, page, generation);
+		self.fetch(db, page);
 	}
 
 	/// Loads every row (DB4S `completeCache`): select all, copy all, plot.
-	pub fn load_all(&mut self, db: &Db) {
+	pub fn load_all(&mut self, db: &dyn Engine) {
 		let Some(source) = &self.source else {
 			return;
 		};
@@ -443,20 +448,26 @@ impl QueryModel {
 		if at < total {
 			gaps.push(at..total);
 		}
-		let generation = self.generation.load(Ordering::Acquire);
+		let chunk = db.chunk(total.max(1));
 		for gap in gaps.into_iter().filter(|g| !g.is_empty()) {
-			if !self
+			if self
 				.fetches
 				.iter()
 				.any(|f| f.range.start <= gap.start && gap.end <= f.range.end)
 			{
-				self.fetch(db, gap, generation);
+				continue;
+			}
+			let mut at = gap.start;
+			while at < gap.end {
+				let end = gap.end.min(at + chunk);
+				self.fetch(db, at..end);
+				at = end;
 			}
 		}
 	}
 
 	/// After [`QueryModel::poll`]: starts what waited for the count.
-	pub fn follow_up(&mut self, db: &Db) {
+	pub fn follow_up(&mut self, db: &dyn Engine) {
 		if self.want_all && matches!(self.count, Some(RowCount::Complete(_))) {
 			self.want_all = false;
 			self.load_all(db);
@@ -580,6 +591,7 @@ impl QueryModel {
 	/// Inserts `row` at `r` (a new record), counting it.
 	pub fn insert_row(&mut self, r: usize, row: Vec<Value>) {
 		self.cache.insert(r, row);
+		self.thumb_of.insert(r, Vec::new());
 		self.count = Some(match self.count() {
 			RowCount::Complete(n) => RowCount::Complete(n + 1),
 			RowCount::Partial(n) => RowCount::Partial(n + 1),
@@ -591,6 +603,7 @@ impl QueryModel {
 	/// Removes row `r` (a deleted record), uncounting it.
 	pub fn erase_row(&mut self, r: usize) {
 		self.cache.erase(r);
+		self.thumb_of.erase(r);
 		self.count = Some(match self.count() {
 			RowCount::Complete(n) => RowCount::Complete(n.saturating_sub(1)),
 			RowCount::Partial(n) => RowCount::Partial(n.saturating_sub(1)),
@@ -625,10 +638,14 @@ impl QueryModel {
 			Value::Null => Cell::new(display.null_text.clone(), CellKind::Null),
 			v if data::value_is_binary(v, encoding) => {
 				let mut cell = Cell::new(display.blob_text.clone(), CellKind::Blob);
-				if display.image_preview
-					&& let Value::Blob(bytes) = v
-				{
-					cell.image = self.thumbs.get(&content_hash(bytes)).copied();
+				if display.image_preview {
+					let at = self.offset() + c;
+					cell.image = self
+						.thumb_of
+						.get(r)
+						.and_then(|cells| cells.iter().find(|(col, _)| *col == at))
+						.and_then(|(_, key)| self.thumbs.get(key))
+						.copied();
 				}
 				cell
 			},
@@ -661,83 +678,12 @@ pub fn truncated(text: Cow<'_, str>, limit: usize) -> Cow<'_, str> {
 	}
 }
 
-/// A blob's thumbnail key.
-fn content_hash(bytes: &[u8]) -> u64 {
-	let mut h = DefaultHasher::new();
-	bytes.hash(&mut h);
-	h.finish()
-}
-
-/// Reads a page on the worker, decoding image thumbnails when asked.
-fn page(
-	c: &Conn,
-	sql: &str,
-	start: usize,
-	asked: usize,
-	encoding: Option<&'static encoding_rs::Encoding>,
-	thumbs: bool,
-) -> Result<Page, Failed> {
-	let rows = c
-		.fetch(
-			sql,
-			u64::try_from(start).unwrap_or(u64::MAX),
-			u64::try_from(asked).unwrap_or(u64::MAX),
-			encoding,
-		)
-		.map_err(|e| Failed::Sql(e.to_string()))?;
-	let mut decoded = Vec::new();
-	if thumbs {
-		let mut seen = std::collections::HashSet::new();
-		for value in rows.rows.iter().flatten() {
-			if let Value::Blob(bytes) = value {
-				let hash = content_hash(bytes);
-				if seen.insert(hash)
-					&& let Some(thumb) = thumbnail(bytes)
-				{
-					decoded.push((hash, thumb));
-				}
-			}
-		}
-	}
-	Ok(Page {
-		start,
-		asked,
-		columns: rows.columns,
-		decltypes: rows.decltypes,
-		rows: rows.rows,
-		thumbs: decoded,
-	})
-}
-
-/// A small premultiplied rendition of image `bytes` (DB4S's preview).
-fn thumbnail(bytes: &[u8]) -> Option<Thumb> {
-	let format = stencil_image::Format::sniff(bytes)?;
-	let limits = stencil_image::Limits { side: 8192, pixels: 32 * 1024 * 1024 };
-	let bitmap = stencil_image::decode(format, bytes, limits)
-		.ok()?
-		.premultiply();
-	let mut levels = vec![bitmap];
-	while levels
-		.last()
-		.is_some_and(|b| b.width.max(b.height) > THUMB_SIDE)
-	{
-		let next = stencil_image::halve(levels.last()?);
-		levels = vec![next];
-	}
-	let small = levels.pop()?;
-	Some(Thumb {
-		width:  small.width,
-		height: small.height,
-		bytes:  small.pixels.iter().flat_map(|px| px.0).collect(),
-	})
-}
-
 /// A read-only grid model over a [`QueryModel`] (the Execute SQL results).
 pub struct Plain<'a> {
 	/// The rows.
 	pub model:   &'a mut QueryModel,
-	/// The connection pages load through.
-	pub db:      Option<&'a Db>,
+	/// The engine pages load through.
+	pub db:      Option<&'a dyn Engine>,
 	/// How cells read.
 	pub display: &'a Display,
 }
@@ -784,6 +730,7 @@ mod tests {
 	};
 
 	use super::{QueryModel, RowCount, Source, truncated};
+	use crate::view::sqlite::Inbox;
 
 	/// A memory database with `n` rows in `t(a)`.
 	fn db(n: usize) -> Db {
@@ -818,9 +765,11 @@ mod tests {
 
 	/// Polls until nothing is in flight.
 	fn settle(m: &mut QueryModel, db: &Db) {
+		let mut inbox = Inbox::default();
 		while m.busy() {
 			db.call(|_| ()).wait();
-			m.poll();
+			inbox.fill(db);
+			m.poll(&mut inbox);
 			m.follow_up(db);
 		}
 	}

@@ -3,16 +3,14 @@
 //! ([`prompt::parse`]) and what she did and said back.
 
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{
-	agent::{ToolState, reply, str_of, visible_text},
-	prompt,
-};
+use crate::{event::ToolState, prompt};
 
 /// One exchange of Carly's conversation as omp keeps it: a request and what
 /// she did and said back.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Exchange {
 	/// What was asked, split back into what the host wrapped around it.
 	pub asked: prompt::Request,
@@ -28,7 +26,7 @@ pub struct Exchange {
 }
 
 /// A tool call of an exchange.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
 	/// The call's id.
 	pub id:    String,
@@ -130,6 +128,41 @@ fn finish(exchanges: &mut [Exchange], texts: &mut Vec<String>) {
 		exchange.reply = reply(texts.iter().map(String::as_str));
 	}
 	texts.clear();
+}
+
+/// A reply from its assistant messages' `texts`: each trimmed, the empty
+/// ones dropped, a blank line apart (a turn's, and a history exchange's).
+pub(crate) fn reply<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
+	texts
+		.into_iter()
+		.map(str::trim)
+		.filter(|text| !text.is_empty())
+		.collect::<Vec<_>>()
+		.join("\n\n")
+}
+
+/// A message's visible text: its text blocks, joined.
+pub(crate) fn visible_text(message: &Value) -> String {
+	message
+		.get("content")
+		.and_then(Value::as_array)
+		.map_or_default(|blocks| {
+			blocks
+				.iter()
+				.filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+				.filter_map(|b| b.get("text").and_then(Value::as_str))
+				.collect::<Vec<_>>()
+				.join("")
+		})
+}
+
+/// String field `key` of `value` (empty when missing).
+pub(crate) fn str_of(value: &Value, key: &str) -> String {
+	value
+		.get(key)
+		.and_then(Value::as_str)
+		.unwrap_or_default()
+		.to_owned()
 }
 
 #[cfg(test)]

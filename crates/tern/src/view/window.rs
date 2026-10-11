@@ -780,6 +780,9 @@ impl Doc for Tern {
 				if super::ask::dialog(self, *id, result) {
 					return;
 				}
+				if super::pathask::dialog(self, *id, result) {
+					return;
+				}
 				#[cfg(not(target_arch = "wasm32"))]
 				if super::sqlite::dialog(self, *id, result) {
 					return;

@@ -70,19 +70,25 @@ impl Pane {
 	}
 }
 
-/// The window's repositories over `settings`, caching snapshots under
-/// Tern's cache directory unless `ephemeral` (headless sessions cache
-/// nothing). Their AI help runs the user's omp ([`stencil_login::omp`]).
+/// The window's repositories over `settings`. When this machine runs git
+/// ([`super::hosts::runs_git_here`]), its own run in process, caching
+/// snapshots under Tern's cache directory unless `ephemeral` (headless
+/// sessions cache nothing), with AI help from the user's omp
+/// ([`stencil_login::omp`]); every other host's run through its link.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub(super) fn repos(settings: &GitSettings, ephemeral: bool) -> Repos {
-	let cache = if ephemeral {
-		None
-	} else {
-		stencil_platform::user::Env::current()
-			.cache_dir("Tern")
-			.map(|dir| dir.join("git"))
-	};
-	Repos::new(settings, stencil_git::Waker::default(), cache, stencil_login::omp::command)
+	let mut repos = Repos::new(settings, stencil_git::Waker::default());
+	if super::hosts::runs_git_here(super::hosts::LOCAL) {
+		let cache = if ephemeral {
+			None
+		} else {
+			stencil_platform::user::Env::current()
+				.cache_dir("Tern")
+				.map(|dir| dir.join("git"))
+		};
+		repos.run_here(cache, stencil_login::omp::command);
+	}
+	repos
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

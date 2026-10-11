@@ -7708,6 +7708,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "ureq",
+ "web-time",
 ]
 
 [[package]]
@@ -7874,6 +7875,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "web-time",
 ]
 
 [[package]]
@@ -8219,6 +8221,7 @@ dependencies = [
  "stencil-vcs",
  "stencil-window",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "toml",
  "tracing",

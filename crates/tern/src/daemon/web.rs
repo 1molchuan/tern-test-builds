@@ -5,12 +5,12 @@
 //! - `GET /` and the files under it: the web client. A release build serves a
 //!   shell built into it (its page, JS glue, web manifest and icons) whose page
 //!   loads this release's wasm from the build service
-//!   (`{build_url}/web/tern/{version}/stencil_tern_web_bg.wasm`), pinned by
-//!   its Subresource Integrity, so a tampered download does not run with the
-//!   page's token. A development build serves `tern-web/` beside the directory
-//!   holding this executable — `target/tern-web/`, where `just tern-web` builds
-//!   it, for a `tern` built in the workspace. `--assets DIR` serves `DIR` in
-//!   either. Nothing there is secret.
+//!   (`{build_url}/web/tern/{version}/stencil_tern_web_bg.wasm`), pinned by its
+//!   Subresource Integrity, so a tampered download does not run with the page's
+//!   token. A development build serves `tern-web/` beside the directory holding
+//!   this executable — `target/tern-web/`, where `just tern-web` builds it, for
+//!   a `tern` built in the workspace. `--assets DIR` serves `DIR` in either.
+//!   Nothing there is secret.
 //! - `GET /wire`: a WebSocket carrying the daemon's [`wire`] protocol verbatim
 //!   to the user's daemon (started when none runs, as a window does): each
 //!   binary message is exactly one frame, length prefix included, as on the
@@ -228,7 +228,10 @@ fn serve_main(args: &[String]) -> ExitCode {
 		Ok(token) => token,
 		Err(error) => return fail(&format!("token {}: {error}", token_path.display())),
 	};
-	let client = args.assets.clone().map_or_else(Client::builtin, Client::Dir);
+	let client = args
+		.assets
+		.clone()
+		.map_or_else(Client::builtin, Client::Dir);
 	let listener = match TcpListener::bind(args.listen) {
 		Ok(listener) => listener,
 		Err(error) => return fail(&format!("listen on {}: {error}", args.listen)),

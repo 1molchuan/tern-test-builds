@@ -1405,13 +1405,13 @@ pub fn choose(app: &mut Tern, action: Action) {
 	match action {
 		Action::CloneRepo | Action::InitRepo => {
 			// Repositories are made on this machine.
-			let local = crate::session::hosts::LOCAL;
+			use crate::session::hosts;
 			let dir = super::focused_root(app)
-				.filter(Place::is_local)
+				.filter(|p| hosts::on_this_machine(p.host))
 				.map(|p| p.root)
 				.or_else(|| {
 					let pane = app.session.focused()?;
-					(crate::session::hosts::host_of(pane.id) == local).then(|| pane.cwd.clone())
+					hosts::on_this_machine(hosts::host_of(pane.id)).then(|| pane.cwd.clone())
 				})
 				.unwrap_or_else(crate::session::home_dir);
 			let form = if action == Action::CloneRepo {

@@ -1,13 +1,10 @@
 //! Quoting identifiers and literals into SQL, and naming objects by schema.
 //!
 //! Every statement the engine generates quotes names through [`quote`],
-//! whose style follows the user's preference ([`set_quotes`]: double quotes
-//! by default).
+//! whose style follows the user's preference ([`set_quotes`], per thread:
+//! double quotes by default).
 
-use std::{
-	fmt,
-	sync::atomic::{AtomicU8, Ordering},
-};
+use std::{cell::Cell, fmt};
 
 use serde::{Deserialize, Serialize};
 use stencil_encoding::hex;
@@ -21,24 +18,30 @@ pub enum Quotes {
 	Double,
 	/// `` `name` `` (MySQL).
 	Grave,
-	/// `[name]` (MS Access, SQL Server).
+	/// `[name]` (MS Access, SQL Server); `square` in settings.
+	#[serde(rename = "square", alias = "brackets")]
 	Brackets,
 }
 
-static QUOTES: AtomicU8 = AtomicU8::new(0);
-
-/// Sets how [`quote`] quotes identifiers from now on.
-pub fn set_quotes(quotes: Quotes) {
-	QUOTES.store(quotes as u8, Ordering::Relaxed);
+impl Quotes {
+	/// Every style, in the preferences' order.
+	pub const ALL: [Self; 3] = [Self::Double, Self::Grave, Self::Brackets];
 }
 
-/// How [`quote`] quotes identifiers.
+thread_local! {
+	/// This thread's style: each engine session (and the UI, for the SQL it
+	/// builds) quotes its own way.
+	static QUOTES: Cell<Quotes> = const { Cell::new(Quotes::Double) };
+}
+
+/// Sets how [`quote`] quotes identifiers on this thread from now on.
+pub fn set_quotes(quotes: Quotes) {
+	QUOTES.with(|q| q.set(quotes));
+}
+
+/// How [`quote`] quotes identifiers on this thread.
 pub fn quotes() -> Quotes {
-	match QUOTES.load(Ordering::Relaxed) {
-		1 => Quotes::Grave,
-		2 => Quotes::Brackets,
-		_ => Quotes::Double,
-	}
+	QUOTES.with(Cell::get)
 }
 
 /// An identifier quoted for SQL in the current [`quotes`] style, the

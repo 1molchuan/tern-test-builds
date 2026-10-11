@@ -29,6 +29,13 @@
 //!   plugin's items to choose from, or a line to type, over the focused pane
 //!   without dimming the window. The answer goes back to the plugin; closing
 //!   the picker any other way answers `None`.
+//! - **Host path asks** ([`pick_path`], [`super::pathask`] off this machine):
+//!   the file browser over the asked host's files ([`Browse::Pick`]), the host
+//!   named on the path line. Open lists directories and the files with the
+//!   asked extensions and ↵ on a file answers it; Save starts with the proposed
+//!   name in the field, lists the folder beside it, appends the first extension
+//!   to a name without one and asks (a second ↵) before replacing an existing
+//!   file. Closing the picker any other way answers `None`.
 //!
 //! Paths are mono: the parent dim, the name strong.
 
@@ -47,11 +54,15 @@ use stencil_ui::{
 };
 use stencil_window::grammar::Grammar;
 
-use super::{Tern, deck, palette::mark_hits};
+use super::{
+	Tern, deck,
+	palette::mark_hits,
+	pathask::{PathAsk, PathKind, PathReply},
+};
 use crate::{
 	browse::{self, Entry, Listing, Source},
 	layout::Axis,
-	session::display_path,
+	session::{display_path, file::FileRef, hosts::HostId},
 	settings::{Density, Layout, Material},
 };
 
@@ -112,6 +123,22 @@ pub enum Browse {
 	Goto,
 	/// Insert path: files and directories; ↵ types the path.
 	Insert,
+	/// A host path ask ([`pick_path`]): directories and the asked files; ↵
+	/// answers the ask.
+	Pick,
+}
+
+/// The open host path ask ([`pick_path`]).
+struct PathPick {
+	/// What it picks.
+	kind:    PathKind,
+	/// The host browsed.
+	host:    HostId,
+	/// Takes the answer.
+	reply:   PathReply,
+	/// The existing file a Save was asked to replace once: the next ↵ on
+	/// it replaces it.
+	replace: Option<PathBuf>,
 }
 
 /// A plugin's question ([`ask`]).
@@ -202,6 +229,8 @@ enum Pick {
 	Up,
 	/// A file or directory under it.
 	Entry(Entry),
+	/// Save under the typed name in the browsed directory.
+	Save,
 	/// Tab `0` (an index into the session's tabs).
 	Tab(usize),
 	/// A new tab.
@@ -284,6 +313,8 @@ pub struct Picker {
 	alpha:    Option<(u8, bool)>,
 	/// Takes the answer to a plugin's question ([`ask`]).
 	reply:    Option<Reply>,
+	/// The open host path ask.
+	asked:    Option<PathPick>,
 }
 
 /// Mounts the hidden picker into `<body>`.
@@ -398,6 +429,8 @@ pub fn open_browse(app: &mut Tern, kind: Browse) {
 	let (icon, label, placeholder) = match kind {
 		Browse::Goto => (Icon::Folder, "Go to directory", "Go to a directory"),
 		Browse::Insert => (Icon::File, "Insert path", "Insert a path"),
+		// Host path asks open through `pick_path`.
+		Browse::Pick => return,
 	};
 	let placeholder = match &host {
 		Some(host) => format!("{placeholder} on {host}…"),
@@ -418,6 +451,7 @@ pub fn open_browse(app: &mut Tern, kind: Browse) {
 			(&["⌘", "↵"], "split"),
 		]),
 		Browse::Insert => legend(app, &[(&["/"], "open folder"), (&["⌫"], "up"), (&["↵"], "insert")]),
+		Browse::Pick => {},
 	}
 	enter_dir(app, None);
 	if kind == Browse::Insert {
@@ -488,6 +522,64 @@ pub fn ask(app: &mut Tern, ask: Ask, reply: Reply) {
 		.is_some_and(|pane| place_over(app, pane))
 	{
 		app.ui.remove_class(root, "anchored");
+	}
+}
+
+/// Asks host path ask `ask` in the file browser over its host's files
+/// (through its daemon); `reply` takes the answer once the picker closes.
+/// A host that isn't connected answers `None` at once.
+pub fn pick_path(app: &mut Tern, ask: PathAsk, reply: PathReply) {
+	let PathAsk { host, dir, title, kind } = ask;
+	let Some(client) = app.session.files_client(host) else {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Error,
+			"Couldn't browse the host",
+			"It isn't connected.",
+		);
+		reply(app, None);
+		return;
+	};
+	let source = Source::Remote(client);
+	let name = app
+		.session
+		.host(host)
+		.filter(|h| !h.is_local())
+		.map(|h| h.name.clone());
+	let dir = dir.unwrap_or_else(|| source.home());
+	let saving = match &kind {
+		PathKind::Save { name, .. } => Some(name.clone()),
+		PathKind::Open { .. } | PathKind::File => None,
+	};
+	let placeholder = match (&saving, &name) {
+		(Some(_), _) => String::from("File name"),
+		(None, Some(host)) => format!("Find a file on {host}…"),
+		(None, None) => String::from("Find a file…"),
+	};
+	let mode = Mode::Browse { kind: Browse::Pick, dir: dir.clone(), origin: dir, pane: 0 };
+	open(app, mode, Icon::File, &title, &placeholder);
+	app.picker.source = source;
+	app.picker.host = name.map_or_default(|h| format!("{h}:"));
+	app.picker.asked = Some(PathPick { kind, host, reply, replace: None });
+	let input = app.picker.input;
+	match &saving {
+		Some(name) => {
+			app.ui.set_input_value(input, name);
+			legend(app, &[(&["/"], "open folder"), (&["↵"], "save"), (&["esc"], "cancel")]);
+		},
+		None => legend(app, &[(&["/"], "open folder"), (&["⌫"], "up"), (&["↵"], "open")]),
+	}
+	enter_dir(app, None);
+	if saving.is_some() {
+		app.ui.select_input(input);
+	}
+}
+
+/// The proposed name of the open Save ask.
+fn saving_name(p: &Picker) -> Option<&str> {
+	match &p.asked.as_ref()?.kind {
+		PathKind::Save { name, .. } => Some(name),
+		PathKind::Open { .. } | PathKind::File => None,
 	}
 }
 
@@ -578,6 +670,18 @@ fn dismiss(app: &mut Tern) {
 	if let Some(reply) = app.picker.reply.take() {
 		reply(None);
 	}
+	if let Some(ask) = app.picker.asked.take() {
+		(ask.reply)(app, None);
+	}
+}
+
+/// Closes a host path ask's picker with `path` on its host ([`pick_path`]).
+fn answer_path(app: &mut Tern, path: PathBuf) {
+	let Some(ask) = app.picker.asked.take() else {
+		return;
+	};
+	close(app);
+	(ask.reply)(app, Some(FileRef { host: ask.host, path }));
 }
 
 /// Closes a plugin's picker with `answer` ([`ask`]).
@@ -644,6 +748,7 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 		Mode::Style(_) => ("style", None),
 		Mode::Browse { kind: Browse::Goto, dir, .. } => ("goto", Some(display_path(dir))),
 		Mode::Browse { kind: Browse::Insert, dir, .. } => ("insert", Some(display_path(dir))),
+		Mode::Browse { kind: Browse::Pick, dir, .. } => ("path", Some(display_path(dir))),
 		Mode::MoveTo(_) => ("move", None),
 		Mode::MoveToSession(_) => ("move-session", None),
 		Mode::PipOver(_) => ("pip-over", None),
@@ -723,7 +828,9 @@ fn resolve_dir(app: &mut Tern, root: PathBuf) {
 // ---------------------------------------------------------------- browse
 
 /// Starts browsing `to` (`None`: the current directory again): lists its
-/// children and walks the tree under it; the query clears.
+/// children and walks the tree under it; the query clears. A Save ask
+/// keeps the typed name (the proposed one again after `..` or `~`) and
+/// walks nothing.
 fn enter_dir(app: &mut Tern, to: Option<PathBuf>) {
 	let wake = app.session.waker();
 	let Some(Mode::Browse { kind, dir, .. }) = &mut app.picker.mode else {
@@ -734,15 +841,26 @@ fn enter_dir(app: &mut Tern, to: Option<PathBuf>) {
 	}
 	let (kind, dir) = (*kind, dir.clone());
 	let dirs_only = kind == Browse::Goto;
+	let saving = saving_name(&app.picker).map(str::to_owned);
+	if let Some(ask) = &mut app.picker.asked {
+		ask.replace = None;
+	}
 	let source = &app.picker.source;
 	app.picker.children.clear();
 	app.picker.listing = Some(source.children(&dir, dirs_only));
 	app.picker.walked.clear();
-	app.picker.walking = true;
-	app.picker.walk = Some(source.walk(&dir, dirs_only, wake));
+	app.picker.walking = saving.is_none();
+	app.picker.walk = saving.is_none().then(|| source.walk(&dir, dirs_only, wake));
 	app.picker.sel = 0;
 	let (input, path, host) = (app.picker.input, app.picker.path, app.picker.host.clone());
-	app.ui.set_input_value(input, "");
+	match saving {
+		Some(name) => {
+			if matches!(app.ui.input_value(input), ".." | "../" | "~" | "~/") {
+				app.ui.set_input_value(input, &name);
+			}
+		},
+		None => app.ui.set_input_value(input, ""),
+	}
 	fill_path(&mut app.ui, path, &host, &dir);
 	take_listed(app);
 	render(app);
@@ -753,14 +871,21 @@ fn enter_dir(app: &mut Tern, to: Option<PathBuf>) {
 fn fill_path(ui: &mut Ui<Tern>, line: NodeId, host: &str, dir: &Path) {
 	ui.clear_children(line);
 	ui.remove_attr(line, "hidden");
+	let (parent, name, title) = path_line(host, dir);
+	ui!(ui, line => <span class="dim">{parent}</span>);
+	ui!(ui, line => <span class="nm">{name}</span>);
+	ui.set_attr(line, "title", title);
+}
+
+/// Directory `dir` on the path line: the dim part (the host, `host:` or
+/// empty, and the parent), the strong name, and the whole as its tooltip.
+fn path_line(host: &str, dir: &Path) -> (String, String, String) {
 	let shown = display_path(dir);
 	let (parent, name) = match shown.rsplit_once('/') {
 		Some((parent, name)) if !name.is_empty() => (format!("{host}{parent}/"), name.to_owned()),
 		_ => (host.to_owned(), shown.clone()),
 	};
-	ui!(ui, line => <span class="dim">{parent}</span>);
-	ui!(ui, line => <span class="nm">{name}</span>);
-	ui.set_attr(line, "title", format!("{host}{shown}"));
+	(parent, name, format!("{host}{shown}"))
 }
 
 /// Descends into the highlighted directory; false when it is not one.
@@ -798,13 +923,19 @@ fn query_changed(app: &mut Tern) {
 			_ => {},
 		}
 	}
+	if let Some(ask) = &mut app.picker.asked {
+		ask.replace = None;
+	}
 	app.picker.sel = 0;
 	render(app);
 }
 
 /// The browser's rows for `query`: without one, the directory itself, its
 /// parent and its children; with one, fuzzy hits across the walked tree
-/// (the children until the walk delivers), best first.
+/// (the children until the walk delivers), best first. A host path ask
+/// lists no directory row, and only directories and the files it asks for;
+/// a Save ask's query is the name, so its rows are always the Save row, the
+/// parent and the children.
 fn browse_rows(p: &Picker, kind: Browse, dir: &Path, query: &str) -> Vec<Row> {
 	let entry_row = |e: &Entry, hits: Vec<usize>| {
 		let (dim, label) = match e.rel.rsplit_once('/') {
@@ -824,22 +955,35 @@ fn browse_rows(p: &Picker, kind: Browse, dir: &Path, query: &str) -> Vec<Row> {
 			deck: None,
 		}
 	};
-	if query.is_empty() {
+	let ask = p.asked.as_ref().filter(|_| kind == Browse::Pick);
+	let listed = |e: &&Entry| ask.is_none_or(|a| lists(&a.kind, e));
+	let save = ask.and_then(|a| match &a.kind {
+		PathKind::Save { exts, .. } => Some((a, exts)),
+		PathKind::Open { .. } | PathKind::File => None,
+	});
+	if query.is_empty() || save.is_some() {
 		let here = match kind {
-			Browse::Goto => "Open here",
-			Browse::Insert => "This directory",
+			Browse::Goto => Some("Open here"),
+			Browse::Insert => Some("This directory"),
+			Browse::Pick => None,
 		};
-		let mut rows = vec![Row {
-			pick:  Pick::Here,
-			group: Cow::Borrowed(""),
-			icon:  Icon::Check,
-			dim:   String::new(),
-			label: String::from(here),
-			hits:  Vec::new(),
-			sub:   display_path(dir),
-			check: false,
-			deck:  None,
-		}];
+		let mut rows: Vec<Row> = here
+			.map(|here| Row {
+				pick:  Pick::Here,
+				group: Cow::Borrowed(""),
+				icon:  Icon::Check,
+				dim:   String::new(),
+				label: String::from(here),
+				hits:  Vec::new(),
+				sub:   display_path(dir),
+				check: false,
+				deck:  None,
+			})
+			.into_iter()
+			.collect();
+		if let Some((ask, exts)) = save {
+			rows.extend(save_row(&p.host, ask, exts, dir, query));
+		}
 		if let Some(parent) = dir.parent() {
 			rows.push(Row {
 				pick:  Pick::Up,
@@ -856,6 +1000,7 @@ fn browse_rows(p: &Picker, kind: Browse, dir: &Path, query: &str) -> Vec<Row> {
 		rows.extend(
 			p.children
 				.iter()
+				.filter(listed)
 				.take(LIMIT)
 				.map(|e| entry_row(e, Vec::new())),
 		);
@@ -868,6 +1013,7 @@ fn browse_rows(p: &Picker, kind: Browse, dir: &Path, query: &str) -> Vec<Row> {
 	};
 	let mut hits: Vec<(&Entry, Vec<usize>, f64)> = pool
 		.iter()
+		.filter(listed)
 		.filter_map(|e| fuzzy(query, &e.rel).map(|m| (e, m.hits, m.score)))
 		.collect();
 	hits.sort_by(|a, b| {
@@ -880,6 +1026,66 @@ fn browse_rows(p: &Picker, kind: Browse, dir: &Path, query: &str) -> Vec<Row> {
 		.take(LIMIT)
 		.map(|(e, hits, _)| entry_row(e, hits))
 		.collect()
+}
+
+/// Whether a host path ask for `kind` lists `entry`: directories always,
+/// files when they have one of its extensions (any file without them).
+fn lists(kind: &PathKind, entry: &Entry) -> bool {
+	let exts = match kind {
+		PathKind::Open { exts } | PathKind::Save { exts, .. } => exts,
+		PathKind::File => return true,
+	};
+	entry.dir || has_ext(entry.name(), exts)
+}
+
+/// Whether file `name` has one of `exts` (case-insensitive; empty or `*`:
+/// any).
+fn has_ext(name: &str, exts: &[String]) -> bool {
+	if exts.is_empty() || exts.iter().any(|e| e == "*") {
+		return true;
+	}
+	Path::new(name)
+		.extension()
+		.and_then(|e| e.to_str())
+		.is_some_and(|ext| exts.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+}
+
+/// The name a Save ask saves under for what was `typed`: trimmed, with the
+/// first of `exts` appended when it has no extension; `None` for no name,
+/// `.`, `..` or one holding a `/`.
+fn save_name(typed: &str, exts: &[String]) -> Option<String> {
+	let typed = typed.trim();
+	if matches!(typed, "" | "." | "..") || typed.contains('/') {
+		return None;
+	}
+	match exts.first().filter(|e| *e != "*") {
+		Some(ext) if Path::new(typed).extension().is_none() => Some(format!("{typed}.{ext}")),
+		_ => Some(typed.to_owned()),
+	}
+}
+
+/// A Save ask's first row: Save under the typed name in `dir`, or Replace
+/// once a save was asked over an existing file of that name; none without
+/// a name. `host` (`host:` or empty) leads the folder it names.
+fn save_row(host: &str, ask: &PathPick, exts: &[String], dir: &Path, typed: &str) -> Option<Row> {
+	let name = save_name(typed, exts)?;
+	let replacing = ask.replace.as_deref() == Some(dir.join(&name).as_path());
+	let (label, sub) = if replacing {
+		(format!("Replace “{name}”"), String::from("it already exists; ↵ replaces it"))
+	} else {
+		(format!("Save “{name}”"), format!("in {host}{}", display_path(dir)))
+	};
+	Some(Row {
+		pick: Pick::Save,
+		group: Cow::Borrowed(""),
+		icon: Icon::Check,
+		dim: String::new(),
+		label,
+		hits: Vec::new(),
+		sub,
+		check: false,
+		deck: None,
+	})
 }
 
 /// Places the Insert path card under the focused pane's cursor (kept on
@@ -1295,6 +1501,7 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 			close(app);
 		},
 		(Mode::Browse { .. }, Pick::Up) => up(app),
+		(Mode::Browse { kind: Browse::Pick, dir, .. }, pick) => choose_path(app, &dir, pick),
 		(Mode::Browse { kind, dir, origin, pane }, pick) => {
 			let (target, folder) = match &pick {
 				Pick::Entry(e) if e.dir => (dir.join(&e.rel), dir.join(&e.rel)),
@@ -1309,6 +1516,8 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 			match kind {
 				Browse::Goto => open_dir(app, folder, split),
 				Browse::Insert => insert(app, pane, &origin, target),
+				// Answered by `choose_path`.
+				Browse::Pick => {},
 			}
 			app.render();
 			super::stage::focus_grid(app);
@@ -1349,6 +1558,57 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 			{
 				app.session.focus(owner);
 				app.render();
+			}
+		},
+		_ => {},
+	}
+}
+
+/// Runs row `pick` of a host path ask browsing `dir`: a directory opens;
+/// Open answers a file; Save takes a file's name to replace it, and saves
+/// under the typed name, asking first (a second ↵) when that names an
+/// existing file. A directory's name opens it.
+fn choose_path(app: &mut Tern, dir: &Path, pick: Pick) {
+	let Some(ask) = &mut app.picker.asked else {
+		return;
+	};
+	let exts = match &ask.kind {
+		PathKind::Save { exts, .. } => Some(exts.clone()),
+		PathKind::Open { .. } | PathKind::File => None,
+	};
+	match (pick, exts) {
+		(Pick::Entry(e), _) if e.dir => enter_dir(app, Some(dir.join(&e.rel))),
+		(Pick::Entry(e), None) => answer_path(app, dir.join(&e.rel)),
+		(Pick::Entry(e), Some(_)) => {
+			ask.replace = Some(dir.join(&e.rel));
+			let input = app.picker.input;
+			app.ui.set_input_value(input, e.name());
+			app.picker.sel = 0;
+			render(app);
+		},
+		(Pick::Save, Some(exts)) => {
+			// The listing names what exists; a save waits for it.
+			if app.picker.listing.is_some() {
+				return;
+			}
+			let typed = app.ui.input_value(app.picker.input).to_owned();
+			let Some(name) = save_name(&typed, &exts) else {
+				return;
+			};
+			let target = dir.join(&name);
+			match app.picker.children.iter().find(|e| e.rel == name) {
+				Some(e) if e.dir => {
+					if let Some(proposed) = saving_name(&app.picker).map(str::to_owned) {
+						let input = app.picker.input;
+						app.ui.set_input_value(input, &proposed);
+					}
+					enter_dir(app, Some(target));
+				},
+				Some(_) if ask.replace.as_ref() != Some(&target) => {
+					ask.replace = Some(target);
+					render(app);
+				},
+				_ => answer_path(app, target),
 			}
 		},
 		_ => {},
@@ -1415,7 +1675,85 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 
 #[cfg(test)]
 mod tests {
-	use super::glass_alpha;
+	use std::path::{Path, PathBuf};
+
+	use super::{
+		Browse, Entry, PathKind, PathPick, Pick, Picker, browse_rows, glass_alpha, path_line,
+		save_name,
+	};
+
+	/// A picker answering a host path ask of `kind`, browsing `children`
+	/// on host `devbox`.
+	fn picking(kind: PathKind, children: &[(&str, bool)]) -> Picker {
+		Picker {
+			children: children
+				.iter()
+				.map(|&(rel, dir)| Entry { rel: rel.to_owned(), dir })
+				.collect(),
+			host: String::from("devbox:"),
+			asked: Some(PathPick {
+				kind,
+				host: 1,
+				reply: Box::new(|_: &mut super::super::Tern, _| {}),
+				replace: None,
+			}),
+			..Picker::default()
+		}
+	}
+
+	/// The rows' labels for `query` in `dir`.
+	fn labels(p: &Picker, dir: &str, query: &str) -> Vec<String> {
+		browse_rows(p, Browse::Pick, Path::new(dir), query)
+			.into_iter()
+			.map(|r| format!("{}{}", r.dim, r.label))
+			.collect()
+	}
+
+	#[test]
+	fn open_lists_folders_and_the_asked_extensions() {
+		let kind = PathKind::Open { exts: vec![String::from("ipynb")] };
+		let children = [("sub", true), ("a.ipynb", false), ("b.py", false), ("C.IPYNB", false)];
+		let p = picking(kind, &children);
+		assert_eq!(labels(&p, "/srv/nb", ""), ["..", "sub/", "a.ipynb", "C.IPYNB"]);
+		assert!(labels(&p, "/srv/nb", "b").iter().all(|l| l != "b.py"));
+		let any = picking(PathKind::File, &children);
+		assert_eq!(labels(&any, "/srv/nb", "").len(), 5);
+	}
+
+	#[test]
+	fn save_takes_the_typed_name() {
+		let exts = vec![String::from("ipynb")];
+		assert_eq!(save_name(" report ", &exts).as_deref(), Some("report.ipynb"));
+		assert_eq!(save_name("data.json", &exts).as_deref(), Some("data.json"));
+		assert_eq!(save_name("", &exts), None);
+		assert_eq!(save_name("a/b", &exts), None);
+		let kind = PathKind::Save { name: String::from("old.ipynb"), exts };
+		let mut p = picking(kind, &[("report.ipynb", false), ("notes.txt", false)]);
+		let rows = browse_rows(&p, Browse::Pick, Path::new("/srv/nb"), "report");
+		assert_eq!(rows[0].pick, Pick::Save);
+		assert_eq!(rows[0].label, "Save “report.ipynb”");
+		assert_eq!(labels(&p, "/srv/nb", "report")[1..], ["..", "report.ipynb"]);
+		if let Some(ask) = &mut p.asked {
+			ask.replace = Some(PathBuf::from("/srv/nb/report.ipynb"));
+		}
+		assert_eq!(labels(&p, "/srv/nb", "report")[0], "Replace “report.ipynb”");
+		assert!(
+			labels(&p, "/srv/nb", "")
+				.iter()
+				.all(|l| !l.starts_with("Save"))
+		);
+	}
+
+	#[test]
+	fn the_host_leads_the_path() {
+		let (parent, name, title) = path_line("devbox:", Path::new("/srv/data"));
+		assert_eq!((parent.as_str(), name.as_str()), ("devbox:/srv/", "data"));
+		assert_eq!(title, "devbox:/srv/data");
+		let kind = PathKind::Save { name: String::from("x.ipynb"), exts: Vec::new() };
+		let p = picking(kind, &[]);
+		let rows = browse_rows(&p, Browse::Pick, Path::new("/srv/data"), "x.ipynb");
+		assert_eq!(rows[0].sub, "in devbox:/srv/data");
+	}
 
 	/// Rounded to the three decimals the CSS gets.
 	fn at(opacity: u8, dark: bool) -> (String, String) {

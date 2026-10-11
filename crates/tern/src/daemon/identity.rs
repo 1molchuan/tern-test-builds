@@ -44,7 +44,7 @@ const MAX_LEN: usize = 128;
 pub const MAX_HOPS: usize = 8;
 
 /// How a hop's principal proved who it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Method {
 	/// The local user at a window on the machine itself.

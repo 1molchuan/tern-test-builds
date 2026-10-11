@@ -12,10 +12,9 @@ use std::rc::Rc;
 use stencil_git::{
 	Encoding, Identity,
 	ai::DEFAULT_MODEL,
-	model::{LfsOp, PullMode},
+	model::{LfsOp, PullMode, RepoPrefs},
 	notes::Level,
 	ops::{Gitflow, Op},
-	read::RepoPrefs,
 	repos::Opening,
 	settings::{GitSettings, MIN_INITIAL_COMMITS, Profile},
 };

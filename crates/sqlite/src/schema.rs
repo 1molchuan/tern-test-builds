@@ -19,6 +19,8 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::{ObjectId, ident::quote};
 
 /// The types the Edit Table dialog offers for columns of ordinary tables.
@@ -29,7 +31,7 @@ pub const DATATYPES: [&str; 5] = ["INTEGER", "TEXT", "BLOB", "REAL", "NUMERIC"];
 pub const DATATYPES_STRICT: [&str; 6] = ["INT", "INTEGER", "TEXT", "BLOB", "REAL", "ANY"];
 
 /// Whether generated `CREATE` statements say `IF NOT EXISTS`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Create {
 	/// `CREATE TABLE "t" …`.
 	#[default]
@@ -48,7 +50,7 @@ impl Create {
 }
 
 /// What SQLite does when a constraint fails (`ON CONFLICT …`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Conflict {
 	/// `ROLLBACK`.
 	Rollback,
@@ -112,7 +114,7 @@ fn bare_name(name: &str) -> String {
 }
 
 /// A sort direction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Order {
 	/// `ASC`.
 	Asc,
@@ -131,7 +133,7 @@ impl Order {
 }
 
 /// How a generated column is kept.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Storage {
 	/// Computed when read (SQLite's default).
 	#[default]
@@ -151,7 +153,7 @@ impl Storage {
 }
 
 /// A column's `NOT NULL` constraint.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct NotNull {
 	/// The constraint's name (`CONSTRAINT name`), empty when unnamed.
 	pub name:     String,
@@ -167,7 +169,7 @@ impl NotNull {
 }
 
 /// A column's own `UNIQUE` constraint.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Unique {
 	/// The constraint's name, empty when unnamed.
 	pub name:     String,
@@ -183,7 +185,7 @@ impl Unique {
 }
 
 /// A column's `DEFAULT` value.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DefaultValue {
 	/// The constraint's name, empty when unnamed.
 	pub name:  String,
@@ -199,7 +201,7 @@ impl DefaultValue {
 }
 
 /// A `CHECK` constraint, on a column or the table.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Check {
 	/// The constraint's name, empty when unnamed.
 	pub name: String,
@@ -215,7 +217,7 @@ impl Check {
 }
 
 /// A column's `COLLATE` constraint.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Collate {
 	/// The constraint's name, empty when unnamed.
 	pub name:      String,
@@ -231,7 +233,7 @@ impl Collate {
 }
 
 /// A generated column's definition.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Generated {
 	/// The constraint's name, empty when unnamed.
 	pub name:    String,
@@ -254,7 +256,7 @@ impl Generated {
 }
 
 /// A column's type affinity, by SQLite's rules on its declared type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Affinity {
 	/// The type contains `INT`.
 	Integer,
@@ -294,7 +296,7 @@ fn starts_with_ci(text: &str, prefix: &str) -> bool {
 }
 
 /// One column of a table or view.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Field {
 	/// The column name.
 	pub name:      String,
@@ -433,7 +435,7 @@ impl Field {
 
 /// One column of an index or of a `PRIMARY KEY`/`UNIQUE` constraint: a
 /// column name or an expression, with its collation and order.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct IndexedColumn {
 	/// The column name (unquoted), or the expression as written.
 	pub name_or_expr: String,
@@ -485,7 +487,7 @@ fn columns_sql(columns: &[IndexedColumn]) -> String {
 }
 
 /// A table's `PRIMARY KEY`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PrimaryKey {
 	/// The constraint's name, empty when unnamed.
 	pub name:          String,
@@ -498,7 +500,7 @@ pub struct PrimaryKey {
 }
 
 /// A table's `UNIQUE (…)` constraint.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct UniqueKey {
 	/// The constraint's name, empty when unnamed.
 	pub name:     String,
@@ -509,7 +511,7 @@ pub struct UniqueKey {
 }
 
 /// A foreign key: `FOREIGN KEY (columns) REFERENCES table (target) …`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ForeignKey {
 	/// The constraint's name, empty when unnamed.
 	pub name:           String,
@@ -552,7 +554,7 @@ impl ForeignKey {
 }
 
 /// A table constraint.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Constraint {
 	/// `PRIMARY KEY (…)`.
 	PrimaryKey(PrimaryKey),
@@ -635,7 +637,7 @@ impl Constraint {
 }
 
 /// A virtual table's module: `USING fts5(title, body)`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Module {
 	/// The module name (`fts5`, `rtree`, …).
 	pub name: String,
@@ -644,7 +646,7 @@ pub struct Module {
 }
 
 /// A table: its columns, constraints and options.
-#[derive(Clone, Debug, Default, Eq)]
+#[derive(Clone, Debug, Default, Eq, Serialize, Deserialize)]
 pub struct Table {
 	/// The table name.
 	pub name:          String,
@@ -953,7 +955,7 @@ impl Table {
 }
 
 /// An index.
-#[derive(Clone, Debug, Default, Eq)]
+#[derive(Clone, Debug, Default, Eq, Serialize, Deserialize)]
 pub struct Index {
 	/// The index name.
 	pub name:         String,
@@ -1026,7 +1028,7 @@ impl Index {
 }
 
 /// A view.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct View {
 	/// The view name.
 	pub name:         String,
@@ -1045,7 +1047,7 @@ impl View {
 }
 
 /// A trigger.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Trigger {
 	/// The trigger name.
 	pub name:         String,
@@ -1112,7 +1114,7 @@ impl<'a> Relation<'a> {
 
 /// The objects of one schema (`main`, `temp` or an attached database),
 /// each kind by name.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Objects {
 	/// Tables (virtual ones included).
 	pub tables:   BTreeMap<String, Table>,
@@ -1151,7 +1153,7 @@ impl Objects {
 }
 
 /// One row of `sqlite_master`, what [`Schema::insert`] reads.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MasterRow {
 	/// The schema it was read from.
 	pub schema: String,
@@ -1166,7 +1168,7 @@ pub struct MasterRow {
 }
 
 /// The objects of every database open on a connection, by schema name.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Schema {
 	/// Schema name (`main`, `temp`, attached aliases) to its objects.
 	pub schemata: BTreeMap<String, Objects>,
@@ -1367,6 +1369,47 @@ impl Schema {
 mod tests {
 	use super::{Affinity, Field, MasterRow, Schema, Table};
 	use crate::ObjectId;
+
+	#[test]
+	fn schemas_round_trip_through_json() {
+		let mut schema = Schema::new();
+		for (kind, name, table, sql) in [
+			(
+				"table",
+				"t",
+				"t",
+				"CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT NOT NULL DEFAULT 'x' COLLATE \
+				 NOCASE, parent INTEGER REFERENCES t(id) ON DELETE CASCADE, CHECK(length(name) > 0))",
+			),
+			(
+				"index",
+				"t_name",
+				"t",
+				"CREATE UNIQUE INDEX t_name ON t(name DESC) WHERE parent IS NULL",
+			),
+			("view", "v", "v", "CREATE VIEW v AS SELECT name FROM t"),
+			("trigger", "tr", "t", "CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; END"),
+		] {
+			schema.insert(MasterRow {
+				schema: "main".to_owned(),
+				kind:   kind.to_owned(),
+				name:   name.to_owned(),
+				table:  table.to_owned(),
+				sql:    Some(sql.to_owned()),
+			});
+		}
+		let json = serde_json::to_string(&schema).unwrap();
+		let back: Schema = serde_json::from_str(&json).unwrap();
+		assert_eq!(back, schema);
+		let table = back.table(&ObjectId::new("main", "t")).unwrap();
+		assert_eq!(
+			table.original_sql,
+			schema
+				.table(&ObjectId::new("main", "t"))
+				.unwrap()
+				.original_sql
+		);
+	}
 
 	#[test]
 	fn affinity_follows_sqlite_rule_order() {

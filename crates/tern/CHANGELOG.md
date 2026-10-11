@@ -12,10 +12,14 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Files pane: the Changes and Refs tabs follow a remote host pane's repository without opening a git block first
+- Browser tabs (`tern web serve`) show profile blocks' flame graphs
+
 ### Fixed
 
-- Windows: closing and reopening Tern brings your sessions back again on PCs where the first window takes over ten seconds to appear
-- `tern web serve` works from installed Tern; the browser downloads the web client from build.stencil.so the first time
+- Linux: Tern no longer asks you to sign in to Stencil again whenever your keyring is locked; it waits while you unlock it, and says so if it stays locked
 
 ## 0.7.3
 

@@ -11,6 +11,9 @@
 //! in a savepoint that is rolled back on any failure, inside the
 //! [`RESTOREPOINT`] so Write or Revert decides in the end.
 
+use serde::{Deserialize, Serialize};
+
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{
 	Error, ObjectId, Result,
 	conn::{Conn, RESTOREPOINT, Source, generate_savepoint_name},
@@ -21,7 +24,7 @@ use crate::{
 /// How one column of the old table relates to the new one (an entry of
 /// DB4S's `AlterTableTrackColumns`). Old columns without an entry keep
 /// their name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Track {
 	/// The column's name in the old table; `None` for a new column.
 	pub old: Option<String>,
@@ -47,7 +50,7 @@ impl Track {
 }
 
 /// What a successful rebuild could not restore.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Altered {
 	/// Index and trigger statements that failed to run again (most likely
 	/// because they name a renamed or dropped column), for the user to fix
@@ -75,6 +78,7 @@ impl Altered {
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Changes table `table` into `new_table` (DB4S `alterTable`).
 ///
 /// Moves it to `new_schema` when given. `track` says which old column
@@ -158,6 +162,7 @@ pub fn alter_table(
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Parts 2 and 3 of [`alter_table`], inside its savepoint (rolled back by
 /// the caller on error).
 fn rebuild(
@@ -299,6 +304,7 @@ fn rebuild(
 	Ok(altered)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The statements that recreate the indices and triggers of table `name`
 /// in `schema` after it is dropped (DB4S `saveRelatedObjects`): indices
 /// with renamed columns renamed and dropped ones removed (an index left

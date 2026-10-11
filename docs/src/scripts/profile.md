@@ -10,7 +10,7 @@ process to inspect where it spends its time.
 | Command | Does |
 | --- | --- |
 | `profile fixture <name>` | Opens the committed profile named `<name>` in a new block beside the focused pane. |
-| `profile open <path>` | Opens a sample report or folded stacks file in a new profile block. |
+| `profile open <path>` | Opens a sample report or folded stacks file on the current host in a new profile block. |
 | `profile record` | Opens a new block recording the focused task-manager block's selected process. |
 | `profile stop` | Ends the focused profile block's recording early and keeps the samples. |
 
@@ -34,8 +34,12 @@ block completes the wait; it is not itself a command failure. `stop`
 requires a focused profile block, but need not be called if recording has
 already ended.
 
-These commands work in headless runs and native windows. The web client
-cannot read local profiles or sample processes.
+These commands work in headless runs and native windows; the web client
+runs no scripts. A profile block reads its file through its host's file hub,
+as file blocks do, so a browser tab shows the graph of a profile a desktop
+window on its serving machine recorded. A file over 256 MiB shows an error
+instead of a graph. Only desktop windows sample processes, on their own
+machine.
 
 ## Navigate and highlight
 

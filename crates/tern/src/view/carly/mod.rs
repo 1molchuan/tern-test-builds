@@ -667,7 +667,7 @@ fn tool_label(name: &str) -> String {
 		.map(|b| &b.tool)
 		.chain(stencil_carly::agent::memory_tools())
 		.find(|t| t.name == name)
-		.map_or_else(|| name.to_owned(), |t| t.label.to_owned())
+		.map_or_else(|| name.to_owned(), |t| t.label.clone().into_owned())
 }
 
 /// How a Carly block lists attachment `body`, numbered `n`.

@@ -62,14 +62,15 @@ use crate::{
 /// ([`BLOB_LEVEL`]). 24: [`Reply::Image`], and a [`Reply::Output`] with a
 /// reference in place of each kitty graphics upload relayed so for windows
 /// at this level ([`IMAGE_LEVEL`]). 25: [`Request::Blobs`]
-/// ([`BLOBS_LEVEL`]). 26: [`Request::Paste`]'s `flavors`.
+/// ([`BLOBS_LEVEL`]). 26: [`Request::Paste`]'s `flavors`. 29: omp sessions'
+/// gateway posts ([`Request::Omp`], [`Reply::Omp`], [`OMP_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 26;
+pub const VERSION: u32 = 29;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -89,6 +90,10 @@ pub const PROCS_LEVEL: u32 = 21;
 
 /// The first level whose daemons keep canvases ([`Request::Canvas`]).
 pub const CANVAS_LEVEL: u32 = 22;
+
+/// The first level whose daemons run omp sessions' gateway posts
+/// ([`Request::Omp`]).
+pub const OMP_LEVEL: u32 = 29;
 
 /// The first level whose windows take a pane's surface images as
 /// [`Reply::Blob`]s and its [`Reply::Output`] without the TSP `b` messages
@@ -381,6 +386,14 @@ pub enum Request {
 	/// A message for process session `id` of this client (level 21): a
 	/// `daemon::procs::ProcsRequest` as JSON.
 	Procs {
+		/// The session (the client allocates it).
+		id:   u64,
+		/// The request (JSON).
+		json: String,
+	},
+	/// A message for omp session `id` of this client (level 29): a
+	/// `daemon::omp::OmpRequest` as JSON.
+	Omp {
 		/// The session (the client allocates it).
 		id:   u64,
 		/// The request (JSON).
@@ -1184,6 +1197,14 @@ pub enum Reply {
 	/// What process session `id` ([`Request::Procs`]) reports: a
 	/// `daemon::procs::ProcsReply` as JSON.
 	Procs {
+		/// The session.
+		id:   u64,
+		/// The reply (JSON).
+		json: String,
+	},
+	/// What omp session `id` ([`Request::Omp`]) reports: a
+	/// `daemon::omp::OmpReply` as JSON.
+	Omp {
 		/// The session.
 		id:   u64,
 		/// The reply (JSON).
@@ -2113,6 +2134,9 @@ impl From<&Request> for pb::Request {
 			Request::Procs { id, json } => {
 				Kind::Procs(request::Procs { id: *id, request: json.clone() })
 			},
+			Request::Omp { id, json } => {
+				Kind::Omp(request::Omp { id: *id, request: json.clone() })
+			},
 			Request::PromptConfig(config) => {
 				Kind::PromptConfig(request::PromptConfig { json: json_of(config) })
 			},
@@ -2262,6 +2286,7 @@ impl TryFrom<pb::Request> for Request {
 			},
 			Kind::Git(m) => Self::Git { id: m.id, json: m.request },
 			Kind::Procs(m) => Self::Procs { id: m.id, json: m.request },
+			Kind::Omp(m) => Self::Omp { id: m.id, json: m.request },
 			Kind::PromptConfig(m) => Self::PromptConfig(from_json(&m.json)?),
 			Kind::PromptPreview(m) => Self::PromptPreview(match m.json {
 				Some(json) => Some(from_json(&json)?),
@@ -2421,6 +2446,7 @@ impl From<&Reply> for pb::Reply {
 			},
 			Reply::Git { id, json } => Kind::Git(reply::Git { id: *id, reply: json.clone() }),
 			Reply::Procs { id, json } => Kind::Procs(reply::Procs { id: *id, reply: json.clone() }),
+			Reply::Omp { id, json } => Kind::Omp(reply::Omp { id: *id, reply: json.clone() }),
 			Reply::File(reply) => Kind::File(crate::pb::files::Reply::from(reply)),
 			Reply::Canvas(reply) => Kind::Canvas(crate::pb::canvas::Reply::from(reply)),
 			Reply::Browser { id, json } => {
@@ -2525,6 +2551,7 @@ impl TryFrom<pb::Reply> for Reply {
 			},
 			Kind::Git(m) => Self::Git { id: m.id, json: m.reply },
 			Kind::Procs(m) => Self::Procs { id: m.id, json: m.reply },
+			Kind::Omp(m) => Self::Omp { id: m.id, json: m.reply },
 			Kind::File(m) => Self::File(m.try_into()?),
 			Kind::Canvas(m) => Self::Canvas(m.try_into()?),
 			Kind::Browser(m) => Self::Browser { id: m.id, json: m.json },
@@ -3305,6 +3332,45 @@ mod tests {
 			assert_eq!(message.route(), None);
 			assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
 			let message = Reply::Procs { id, json };
+			assert_eq!(message.route(), None);
+			assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
+		}
+	}
+
+	#[test]
+	fn omp_messages_round_trip_as_control_traffic() {
+		use crate::daemon::omp::{OmpFailure, OmpReply, OmpRequest};
+		let requests = [
+			OmpRequest::Post {
+				ticket:     7,
+				path:       String::from("/v1/chat/completions"),
+				body:       serde_json::json!({ "model": "@smol", "messages": [] }),
+				timeout_ms: 60_000,
+			},
+			OmpRequest::Cancel { ticket: 7 },
+			OmpRequest::Close,
+		];
+		for (id, request) in (0..).zip(requests) {
+			let json = serde_json::to_string(&request).unwrap();
+			assert_eq!(serde_json::from_str::<OmpRequest>(&json).unwrap(), request);
+			let message = Request::Omp { id, json };
+			assert_eq!(Request::decode(Bytes::from(message.encode())), Ok(message));
+		}
+		let results = [
+			Ok(serde_json::json!({ "choices": [] })),
+			Err(OmpFailure::Missing),
+			Err(OmpFailure::Start(String::from("denied"))),
+			Err(OmpFailure::Exited(String::from("killed"))),
+			Err(OmpFailure::Timeout { ms: 5 }),
+			Err(OmpFailure::Status { status: 429, message: String::from("slow down") }),
+			Err(OmpFailure::Lost),
+			Err(OmpFailure::Refused(String::from("too many"))),
+		];
+		for (ticket, result) in (0..).zip(results) {
+			let reply = OmpReply::Posted { ticket, result };
+			let json = serde_json::to_string(&reply).unwrap();
+			assert_eq!(serde_json::from_str::<OmpReply>(&json).unwrap(), reply);
+			let message = Reply::Omp { id: u64::MAX, json };
 			assert_eq!(message.route(), None);
 			assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
 		}

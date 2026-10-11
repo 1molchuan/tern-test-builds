@@ -1,4 +1,4 @@
-use super::{Label, Meta, Shape, folded::Folder, parse};
+use super::{Label, Meta, Parser, Profile, Shape, folded::Folder, parse};
 
 /// A trimmed `sample` report: a main thread mostly parked in `mach_msg2_trap`
 /// with some work in a Rust function (v0-mangled, as `sample` leaves it),
@@ -169,4 +169,66 @@ fn foreign_folded_stacks_are_one_thread_and_a_bad_line_is_an_error() {
 	assert_eq!(profile.threads, ["All threads"]);
 	assert_eq!(profile.tree(Shape::default()).nodes[0].total, 4);
 	assert!(parse("a;b three\n").is_err());
+}
+
+/// `text` fed to a [`Parser`] `piece` bytes at a time.
+fn fed(text: &[u8], piece: usize) -> Profile {
+	let mut parser = Parser::new();
+	for bytes in text.chunks(piece) {
+		parser.feed(bytes).expect("a piece");
+	}
+	parser.finish().expect("profile")
+}
+
+/// Asserts `a` and `b` hold the same profile.
+fn same(a: &Profile, b: &Profile, what: &str) {
+	assert_eq!(a.meta, b.meta, "{what}: meta");
+	assert_eq!(a.modules, b.modules, "{what}: modules");
+	assert_eq!(a.frames, b.frames, "{what}: frames");
+	assert_eq!(a.threads, b.threads, "{what}: threads");
+	let stacks = |p: &Profile| -> Vec<(u32, Vec<u32>, u64)> {
+		p.stacks
+			.iter()
+			.map(|s| (s.thread, p.calls(s).to_vec(), s.weight))
+			.collect()
+	};
+	assert_eq!(stacks(a), stacks(b), "{what}: stacks");
+}
+
+#[test]
+fn a_profile_fed_in_pieces_of_any_size_reads_as_it_does_whole() {
+	let report = include_str!("../../../tern/goldens/fixtures/profile/tern.sample.txt");
+	let mut folder = Folder::new();
+	folder.add("main", [("_start", Some("tern")), ("tern::main", Some("tern"))], 3);
+	folder.add("main", [("_start", Some("tern")), ("größe→ƒ", Some("libü"))], 2);
+	folder.add("worker", [("thread_start", None), ("epoll_wait", None)], 7);
+	let meta = Meta {
+		process: String::from("tern"),
+		pid: 7,
+		tool: String::from("perf"),
+		interval_us: 1001,
+		duration_ms: 5000,
+		..Meta::default()
+	};
+	let folded = folder.text(&meta).replace('\n', "\r\n");
+	for (what, text) in [("sample report", report), ("folded stacks", folded.as_str())] {
+		let whole = parse(text).expect(what);
+		assert!(whole.samples() > 0, "{what}: something was read");
+		for piece in [1, 7, 4096] {
+			same(&fed(text.as_bytes(), piece), &whole, &format!("{what} in {piece}-byte pieces"));
+		}
+	}
+}
+
+#[test]
+fn a_line_split_inside_a_multibyte_character_reads_whole() {
+	let text = "a;größe 3\n";
+	let at = text.find('ö').expect("ö") + 1;
+	let mut parser = Parser::new();
+	parser.feed(&text.as_bytes()[..at]).expect("first piece");
+	parser.feed(&text.as_bytes()[at..]).expect("second piece");
+	let profile = parser.finish().expect("folded");
+	let names: Vec<&str> = profile.frames.iter().map(|f| f.name.as_str()).collect();
+	assert_eq!(names, ["a", "größe"]);
+	assert_eq!(profile.samples(), 3);
 }

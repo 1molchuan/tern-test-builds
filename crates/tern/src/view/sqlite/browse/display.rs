@@ -6,7 +6,10 @@ use stencil_kit::{
 	Dialog, DialogHandle, DialogSize, FieldHandle, Select, SelectHandle, SelectOption, TextField,
 	form,
 };
-use stencil_sqlite::format;
+use stencil_sqlite::{
+	format,
+	ops::{Op, Reply},
+};
 use stencil_ui::Component;
 
 use crate::view::Tern;
@@ -180,21 +183,17 @@ fn apply(app: &mut Tern, id: u64) {
 		return;
 	}
 	dialog.set_busy(&mut app.ui, true);
-	let job_expr = expr.clone();
-	super::columns::spawn(
-		view,
-		move |c| format::check_custom(c, &table, &name, &job_expr).map_err(|e| e.to_string()),
-		move |app: &mut Tern, result: Result<(), String>| {
-			dialog.set_busy(&mut app.ui, false);
-			match result {
-				Ok(()) => store(app, id, col, &expr),
-				Err(message) => {
-					dialog.set_error(&mut app.ui, Some(&message));
-					dialog.shake(&mut app.ui);
-				},
-			}
-		},
-	);
+	let op = Op::CheckFormat { table, column: name, expr: expr.clone() };
+	super::columns::submit(view, op, move |app: &mut Tern, reply| {
+		dialog.set_busy(&mut app.ui, false);
+		let message = match reply {
+			Reply::Text(Ok(_)) => return store(app, id, col, &expr),
+			Reply::Text(Err(message)) => message,
+			other => format!("unexpected reply: {other:?}"),
+		};
+		dialog.set_error(&mut app.ui, Some(&message));
+		dialog.shake(&mut app.ui);
+	});
 }
 
 /// Stores `expr` (empty: Default) as grid column `col`'s display format

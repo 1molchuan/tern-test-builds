@@ -10,8 +10,13 @@
 //! - [`export`] writes notebooks as Python scripts, Markdown and HTML pages.
 //! - [`kernel`] runs code in a plain `python` process with the crate's own
 //!   stdlib-only kernel (`IPython` syntax, magics, rich display, completion,
-//!   inspection) over pipes.
+//!   inspection) over pipes; its request bookkeeping ([`kernel::Driver`]) and
+//!   types build on every target.
 //! - [`python`] finds the interpreters on this machine and probes them.
+//! - [`store`] writes exports to disk.
+//!
+//! The kernel process, Python discovery and file writing are built on
+//! process targets only (not wasm32 or iOS).
 
 pub mod ansi;
 pub mod export;
@@ -20,6 +25,8 @@ pub mod kernel;
 pub mod nbformat;
 pub mod outputs;
 pub mod python;
+pub mod store;
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub use kernel::Kernel;
 pub use nbformat::{Cell, CellKind, MimeBundle, Notebook, Output, Stream};

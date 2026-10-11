@@ -16,6 +16,7 @@
 //! the window to show it ([`Event::History`]).
 
 use std::{
+	borrow::Cow,
 	collections::VecDeque,
 	fmt::Write as _,
 	fs,
@@ -28,7 +29,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-	heartbeat, history,
+	event::{Answer, Attachment, Call, Event, Image, Origin, Tool, ToolState, Voice},
+	heartbeat,
+	history::{self, reply, str_of, visible_text},
 	memory::{self, Workspace},
 	prompt,
 	rpc::{Launcher, Process, Wake},
@@ -76,168 +79,6 @@ pub struct Config {
 	pub tools:     Vec<Tool>,
 	/// How long an idle child lives.
 	pub idle:      Duration,
-}
-
-/// A tool the host runs: what omp shows the model.
-#[derive(Clone, Debug)]
-pub struct Tool {
-	/// Its name (`read_block`).
-	pub name:        &'static str,
-	/// A short human label (`Read block`).
-	pub label:       &'static str,
-	/// What it does, for the model.
-	pub description: String,
-	/// Its arguments' JSON schema.
-	pub parameters:  Value,
-}
-
-/// Where a turn came from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Origin {
-	/// Typed into the popup.
-	User,
-	/// Delegated by the realtime voice.
-	Voice,
-	/// A user clicked an action in a Carly-owned canvas.
-	Action,
-	/// A scheduled task (id zero is the heartbeat).
-	Task(TaskId),
-	/// The memory flush before a new conversation (silent).
-	Flush,
-}
-
-impl Origin {
-	/// Whether the window shows the turn as it happens.
-	pub const fn shown(self) -> bool {
-		matches!(self, Self::User | Self::Voice | Self::Action | Self::Task(_))
-	}
-}
-
-/// Where a tool call of the shown turn is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToolState {
-	/// Running.
-	Running,
-	/// Finished.
-	Done,
-	/// Failed.
-	Failed,
-}
-
-/// A host tool call to run and [answer](Agent::answer).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Call {
-	/// The call's id (what the answer names).
-	pub id:     String,
-	/// The tool.
-	pub name:   String,
-	/// Its arguments.
-	pub args:   Value,
-	/// What started the turn that requested this call.
-	pub origin: Origin,
-}
-
-/// A tool's answer.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Answer {
-	/// What the model reads.
-	pub text:   String,
-	/// Pictures the model sees after the text (a canvas region).
-	pub images: Vec<Image>,
-	/// The call failed (`text` says why).
-	pub error:  bool,
-}
-
-impl Answer {
-	/// A successful answer.
-	pub fn ok(text: impl Into<String>) -> Self {
-		Self { text: text.into(), images: Vec::new(), error: false }
-	}
-
-	/// A failure.
-	pub fn err(text: impl Into<String>) -> Self {
-		Self { text: text.into(), images: Vec::new(), error: true }
-	}
-
-	/// The answer with `image` shown after its text.
-	#[must_use]
-	pub fn with_image(mut self, image: Image) -> Self {
-		self.images.push(image);
-		self
-	}
-}
-
-/// Something the user attached to a question (a paste into the host's
-/// field); [`prompt::attached`] says how the message carries it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Attachment {
-	/// Pasted text, quoted in the message.
-	Text(String),
-	/// An image omp sends beside the message for the model to see.
-	Image(Image),
-	/// A file she reaches by its path (a video, a document).
-	File(PathBuf),
-}
-
-/// An image for the model, as omp's RPC `images` carry it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Image {
-	/// Its MIME type (`image/png`).
-	pub mime: String,
-	/// Its bytes, base64.
-	pub data: String,
-}
-
-impl Image {
-	/// The image as an omp content block (a prompt's `images`, a tool
-	/// result's `content`).
-	fn content(self) -> Value {
-		json!({ "type": "image", "data": self.data, "mimeType": self.mime })
-	}
-}
-
-/// The realtime voice's state.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Voice {
-	/// Connecting, listening, speaking, working, muted or error.
-	Phase(String),
-	/// Microphone and speaker levels (0–1).
-	Levels(f32, f32),
-	/// What the user is saying (final once the turn ends).
-	Heard(String, bool),
-	/// What Carly is saying.
-	Said(String, bool),
-	/// The voice stopped, with why when it failed.
-	Ended(Option<String>),
-}
-
-/// What the window hears from [`Agent::poll`].
-#[derive(Clone, Debug, PartialEq)]
-pub enum Event {
-	/// A shown turn started.
-	Started(Origin),
-	/// The shown turn's reply so far (Markdown, whole).
-	Reply(String),
-	/// A tool of the shown turn started or ended: its call id and label.
-	Tool(String, String, ToolState),
-	/// A host tool to run.
-	Call(Call),
-	/// omp gave up on a call the host has not answered yet.
-	Cancel(String),
-	/// A shown turn ended: its reply, and the error when it failed.
-	Done(Origin, String, Option<String>),
-	/// A shown prompt ended before omp got it (stopped, or omp failed to
-	/// start or died first), with why. Each [`Agent::poll`] gives its drops
-	/// newest first, so a dropped question or action is the newest one still
-	/// waiting; the turn under way ends with its own [`Event::Done`].
-	Dropped(Origin, String),
-	/// The realtime voice.
-	Voice(Voice),
-	/// omp could not start or stopped with work in flight.
-	Failed(String),
-	/// The conversation so far, oldest exchange first, for the window to show
-	/// ([`Agent::history`]), or why omp could not tell.
-	History(Result<Vec<history::Exchange>, String>),
 }
 
 /// A prompt's message: its text and the images omp sends with it (taken
@@ -458,11 +299,23 @@ impl Agent {
 		self.pump();
 	}
 
-	/// Runs task `id` unless Carly is busy or the voice is on.
+	/// Runs task `id` unless Carly is busy or the voice is on. The heartbeat
+	/// (id zero) runs the workspace's checklist with `text` after it; an
+	/// empty checklist sends no prompt and reports [`Event::Skipped`].
 	pub fn run_task(&mut self, id: TaskId, title: &str, text: &str, context: &str) -> bool {
+		let heartbeat = if id == TaskId(0) {
+			let Some(checklist) = self.workspace.checklist() else {
+				self.events.push(Event::Skipped(id));
+				return true;
+			};
+			Some(heartbeat::prompt(&checklist) + text)
+		} else {
+			None
+		};
 		if self.busy() || self.voice {
 			return false;
 		}
+		let text = heartbeat.as_deref().unwrap_or(text);
 		self.rollover();
 		self
 			.queue
@@ -1398,7 +1251,7 @@ impl Agent {
 			.iter()
 			.chain(memory_tools().iter())
 			.find(|t| t.name == name)
-			.map_or_else(|| name.to_owned(), |t| t.label.to_owned())
+			.map_or_else(|| name.to_owned(), |t| t.label.clone().into_owned())
 	}
 
 	/// The conversation's day.
@@ -1432,8 +1285,8 @@ pub fn memory_tools() -> &'static [Tool] {
 	static TOOLS: std::sync::LazyLock<Vec<Tool>> = std::sync::LazyLock::new(|| {
 		vec![
 			Tool {
-				name:        "memory_search",
-				label:       "Search memory",
+				name:        Cow::Borrowed("memory_search"),
+				label:       Cow::Borrowed("Search memory"),
 				description: String::from(
 					"Search Carly's memory (MEMORY.md, USER.md, SOUL.md, HEARTBEAT.md and the daily \
 					 notes, newest first) for lines holding every word of the query, any case.",
@@ -1448,8 +1301,8 @@ pub fn memory_tools() -> &'static [Tool] {
 				}),
 			},
 			Tool {
-				name:        "memory_get",
-				label:       "Read memory",
+				name:        Cow::Borrowed("memory_get"),
+				label:       Cow::Borrowed("Read memory"),
 				description: String::from(
 					"Read a file of Carly's workspace by its relative path (MEMORY.md, \
 					 memory/2026-10-03.md), with line numbers.",
@@ -1465,8 +1318,8 @@ pub fn memory_tools() -> &'static [Tool] {
 				}),
 			},
 			Tool {
-				name:        "memory_write",
-				label:       "Remember",
+				name:        Cow::Borrowed("memory_write"),
+				label:       Cow::Borrowed("Remember"),
 				description: String::from(
 					"Save to Carly's memory. file: daily (today's notes; appends a timed bullet), \
 					 MEMORY.md (durable facts and decisions), USER.md (the user's preferences), \
@@ -1497,41 +1350,6 @@ fn definition(tool: &Tool) -> Value {
 		"parameters": tool.parameters,
 		"loadMode": "essential",
 	})
-}
-
-/// A reply from its assistant messages' `texts`: each trimmed, the empty
-/// ones dropped, a blank line apart (a turn's, and a history exchange's).
-pub(crate) fn reply<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
-	texts
-		.into_iter()
-		.map(str::trim)
-		.filter(|text| !text.is_empty())
-		.collect::<Vec<_>>()
-		.join("\n\n")
-}
-
-/// A message's visible text: its text blocks, joined.
-pub(crate) fn visible_text(message: &Value) -> String {
-	message
-		.get("content")
-		.and_then(Value::as_array)
-		.map_or_default(|blocks| {
-			blocks
-				.iter()
-				.filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
-				.filter_map(|b| b.get("text").and_then(Value::as_str))
-				.collect::<Vec<_>>()
-				.join("")
-		})
-}
-
-/// String field `key` of `value` (empty when missing).
-pub(crate) fn str_of(value: &Value, key: &str) -> String {
-	value
-		.get(key)
-		.and_then(Value::as_str)
-		.unwrap_or_default()
-		.to_owned()
 }
 
 /// Writes `text` to `file` readable by its owner alone (it holds memory).
@@ -1685,8 +1503,8 @@ done
 					guide: String::from("Blocks in tabs."),
 				},
 				tools: vec![Tool {
-					name:        "read_block",
-					label:       "Read block",
+					name:        Cow::Borrowed("read_block"),
+					label:       Cow::Borrowed("Read block"),
 					description: String::from("Reads a block."),
 					parameters:  json!({ "type": "object", "properties": {} }),
 				}],
@@ -1724,6 +1542,13 @@ done
 
 		fn log(&self) -> String {
 			fs::read_to_string(&self.log).unwrap_or_default()
+		}
+
+		/// Writes the heartbeat's checklist (`HEARTBEAT.md`).
+		fn checklist(&self, text: &str) {
+			let workspace = self.carly.workspace();
+			workspace.ensure().unwrap();
+			fs::write(workspace.root().join(memory::HEARTBEAT), text).unwrap();
 		}
 	}
 
@@ -1804,7 +1629,8 @@ done
 	#[test]
 	fn host_calls_keep_unattended_and_voice_origins() {
 		let mut fake = Fake::new();
-		assert!(fake.carly.run_task(TaskId(0), "Heartbeat", "use-tool", ""));
+		fake.checklist("- use-tool");
+		assert!(fake.carly.run_task(TaskId(0), "Heartbeat", "", ""));
 		let events = fake.until(|_, events| events.iter().any(|e| matches!(e, Event::Call(_))));
 		assert!(events.iter().any(|event| {
 			matches!(event, Event::Call(call) if call.origin == Origin::Task(TaskId(0)))
@@ -1938,14 +1764,18 @@ done
 	fn quiet_tasks_settle_visibly_but_only_said_tasks_count_for_resume() {
 		let mut fake = Fake::new();
 		let origin = Origin::Task(TaskId(0));
-		let quiet = heartbeat::prompt("- check the builds");
-		assert!(fake.carly.run_task(TaskId(0), "Heartbeat", &quiet, ""));
+		fake.checklist("- check the builds");
+		assert!(fake.carly.run_task(TaskId(0), "Heartbeat", "", ""));
 		let events = fake.settled();
 		assert!(events.contains(&Event::Started(origin)));
 		assert_eq!(events.last(), Some(&Event::Done(origin, String::from("HEARTBEAT_OK"), None)));
 		assert_eq!(fake.carly.load_day().turns, 0);
 
-		assert!(fake.carly.run_task(TaskId(0), "Heartbeat", "alert-me", ""));
+		assert!(
+			fake
+				.carly
+				.run_task(TaskId(0), "Heartbeat", "\nalert-me", "")
+		);
 		let events = fake.settled();
 		assert_eq!(events.last(), Some(&Event::Done(origin, String::from("Build failed"), None)));
 		assert_eq!(fake.carly.load_day().turns, 1);
@@ -1953,6 +1783,17 @@ done
 		fake.carly.ask("follow up", Vec::new(), "");
 		fake.settled();
 		assert!(fake.log().contains("--continue"));
+	}
+
+	#[test]
+	fn an_empty_checklist_skips_the_heartbeat_without_a_prompt() {
+		let mut fake = Fake::new();
+		fake.checklist("# Heartbeat\n\n<!-- nothing to check -->\n");
+		assert!(fake.carly.run_task(TaskId(0), "Heartbeat", "", ""));
+		assert_eq!(fake.carly.poll(Instant::now()), vec![Event::Skipped(TaskId(0))]);
+		assert!(!fake.carly.busy());
+		assert!(!fake.carly.running());
+		assert!(!fake.log().contains(r#""type":"prompt""#), "{}", fake.log());
 	}
 
 	#[test]

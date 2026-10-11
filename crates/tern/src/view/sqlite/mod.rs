@@ -71,6 +71,8 @@ use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel};
 use stencil_sqlite::{
 	Db, Pending,
 	conn::{Conn, OpenOptions},
+	ident::Quotes,
+	ops::{self, Engine, Landed, Op, Reply, Status, Ticket},
 	project::Project,
 	schema::Schema,
 };
@@ -113,8 +115,8 @@ pub struct Sqlite {
 	/// Project files waiting for their block to mount: block id → the
 	/// project's path and XML.
 	projects:    HashMap<u64, (PathBuf, String)>,
-	/// The identifier quotes last handed to the engine.
-	quotes:      Option<prefs::IdentQuotes>,
+	/// The identifier quotes last handed to the engines.
+	quotes:      Option<Quotes>,
 	/// A close goes on after a question it asked was answered: the guard
 	/// keeps what the sequence settled so far ([`guard_close`]).
 	continuing:  bool,
@@ -241,49 +243,6 @@ pub enum Phase {
 	Failed(String),
 }
 
-/// What the connection reports after each job.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Status {
-	/// Edits wait for Write Changes.
-	pub dirty:      bool,
-	/// Undo has a change to go back.
-	pub can_undo:   bool,
-	/// Opened read-only (asked for, or a file Tern can't write).
-	pub read_only:  bool,
-	/// An in-memory database.
-	pub memory:     bool,
-	/// The database's text encoding (`UTF-8`, …).
-	pub encoding:   String,
-	/// The live values of the pragmas a project stores (DB4S counts a
-	/// change to them as a project change).
-	pub pragmas:    stencil_sqlite::project::Pragmas,
-	/// The attached databases, as a project stores them.
-	pub attached:   Vec<stencil_sqlite::project::Attached>,
-	/// Collations the database asked for that SQLite doesn't know and the
-	/// user hasn't allowed yet (DB4S's "Collation needed! Proceed?").
-	pub collations: Vec<String>,
-}
-
-impl Status {
-	/// `conn`'s status.
-	fn of(conn: &Conn) -> Self {
-		let mut live = Project::default();
-		if let Err(e) = live.sync_from(conn) {
-			tracing::warn!(error = %e, "couldn't read the project's live state");
-		}
-		Self {
-			dirty:      conn.dirty(),
-			can_undo:   conn.can_undo(),
-			read_only:  conn.read_only(),
-			memory:     conn.is_memory(),
-			encoding:   conn.encoding().unwrap_or_default(),
-			pragmas:    live.pragmas,
-			attached:   live.attached,
-			collations: conn.pending_collations(),
-		}
-	}
-}
-
 /// What reloads after a job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reload {
@@ -293,16 +252,6 @@ pub enum Reload {
 	Schema,
 }
 
-/// A job's result as the view applies it.
-struct Landed {
-	/// What the job reports: a detail for its toast, or SQLite's message.
-	result: Result<String, String>,
-	/// The connection's status after it.
-	status: Status,
-	/// The schema after it, when reloaded.
-	schema: Option<Schema>,
-}
-
 /// A lifecycle or area job in flight.
 struct Job {
 	/// The toast once it worked (`Wrote changes`); empty: none.
@@ -310,20 +259,48 @@ struct Job {
 	/// Whether it changed data the areas show (all but writes).
 	changes: bool,
 	/// Its result.
-	pending: Pending<Landed>,
+	waiting: Waiting,
 }
 
-/// An open job's result.
-struct Opened {
-	/// The status.
-	status:   Status,
-	/// The schema.
-	schema:   Schema,
-	/// Problems that didn't stop the open (an extension that failed to
-	/// load, the startup SQL failing, a project's attachment).
-	warnings: Vec<String>,
-	/// The project read with the database's columns, when one was applied.
-	project:  Option<Project>,
+/// Where a [`Job`]'s result comes from.
+enum Waiting {
+	/// A closure's ([`SqliteView::exec`]).
+	Call(Pending<Landed>),
+	/// An op's ([`SqliteView::submit`]).
+	Op(Ticket),
+}
+
+/// The replies of a block's engine since the last poll, by ticket: each
+/// area takes its own while the poll lasts, and what nobody took then is
+/// dropped (its asker gave up on it).
+#[derive(Default)]
+pub struct Inbox(HashMap<Ticket, Reply>);
+
+impl Inbox {
+	/// Takes in what `engine` produced since the last fill.
+	pub fn fill(&mut self, engine: &dyn Engine) {
+		for (ticket, event) in engine.drain() {
+			let ops::Event::Done(reply) = event;
+			self.0.insert(ticket, reply);
+		}
+	}
+
+	/// The reply to `ticket` when it landed; clears `ticket` then.
+	pub fn take(&mut self, ticket: &mut Option<Ticket>) -> Option<Reply> {
+		let reply = self.0.remove(ticket.as_ref()?)?;
+		*ticket = None;
+		Some(reply)
+	}
+
+	/// The reply to `ticket` when it landed.
+	pub fn take_ticket(&mut self, ticket: Ticket) -> Option<Reply> {
+		self.0.remove(&ticket)
+	}
+
+	/// Drops what nobody took.
+	pub fn clear(&mut self) {
+		self.0.clear();
+	}
 }
 
 /// One SQLite block's mounted view.
@@ -385,8 +362,10 @@ pub struct SqliteView {
 	/// Bumped whenever a job changed data (edits, revert, undo, scripts):
 	/// shown rows fetch again.
 	pub data_seq:     u64,
-	/// The open job.
-	opening:          Option<Pending<Result<Opened, String>>>,
+	/// The open op.
+	opening:          Option<Ticket>,
+	/// The engine's replies since the last poll.
+	pub inbox:        Inbox,
 	/// Jobs in flight.
 	jobs:             Vec<Job>,
 	/// The project to apply once the database opened (a `.sqbpro`): its
@@ -529,12 +508,27 @@ impl SqliteView {
 		let pending = db.call(move |c| {
 			let _span = tracing::debug_span!("block_job").entered();
 			let result = job(c).map_err(|e| e.to_string());
-			let schema = (reload == Reload::Schema)
-				.then(|| c.reload_schema().ok().map(|()| c.schema().clone()))
-				.flatten();
-			Landed { result, status: Status::of(c), schema }
+			stencil_sqlite::engine::land(c, result, reload == Reload::Schema)
 		});
-		self.jobs.push(Job { done, changes: true, pending });
+		self
+			.jobs
+			.push(Job { done, changes: true, waiting: Waiting::Call(pending) });
+	}
+
+	/// Sends `op` (one answered with [`Reply::Landed`]) to the engine; once
+	/// it lands, toasts `done` like [`SqliteView::exec`], refreshes the
+	/// status (and the schema when it came back) and, with `changes`,
+	/// bumps [`SqliteView::data_seq`].
+	pub fn submit(&mut self, done: impl Into<String>, changes: bool, op: Op) {
+		let Some(db) = &self.db else {
+			return;
+		};
+		let done = done.into();
+		tracing::debug!(id = self.id, job = %done, "op queued");
+		let ticket = db.submit(op);
+		self
+			.jobs
+			.push(Job { done, changes, waiting: Waiting::Op(ticket) });
 	}
 
 	/// Puts a schema read just now in place.
@@ -542,6 +536,11 @@ impl SqliteView {
 		self.schema = Arc::new(schema);
 		self.schema_seq += 1;
 	}
+}
+
+/// `db` as the engine it is.
+pub fn engine_of(db: Option<&Db>) -> Option<&dyn Engine> {
+	db.map(|db| db as &dyn Engine)
 }
 
 /// The connection settings `settings` ask for (DB4S's preferences).
@@ -734,6 +733,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 		schema_seq: 0,
 		data_seq: 0,
 		opening: None,
+		inbox: Inbox::default(),
 		jobs: Vec::new(),
 		project: None,
 		settled: false,
@@ -831,11 +831,9 @@ fn begin_open(app: &mut Tern, id: u64) {
 		project = project.is_some(),
 		"opening database"
 	);
+	let quotes = app.session.settings.sqlite.quotes;
 	let db = view.db.get_or_insert_with(|| Db::spawn(wake));
-	view.opening = Some(db.call(move |c| {
-		let _span = tracing::debug_span!("open_database", id).entered();
-		open_job(c, target, &options, project)
-	}));
+	view.opening = Some(db.submit(Op::Open { target, options, quotes, project }));
 	view.phase = Phase::Opening;
 	view.settled = false;
 }
@@ -846,70 +844,25 @@ fn reopen(app: &mut Tern, id: u64) {
 	app.render();
 }
 
-/// The open job: open, apply a project's pragmas and attachments and read
-/// its settings against the schema.
-fn open_job(
-	c: &mut Conn,
-	target: stencil_sqlite::conn::Target,
-	options: &OpenOptions,
-	project: Option<(PathBuf, String)>,
-) -> Result<Opened, String> {
-	let report = c.open(target, options).map_err(|e| e.to_string())?;
-	let mut warnings: Vec<String> = report
-		.extension_errors
-		.iter()
-		.map(|(path, error)| format!("{}: {error}", path.display()))
-		.collect();
-	warnings.extend(
-		report
-			.startup_sql_error
-			.map(|e| format!("Startup SQL: {e}")),
-	);
-	let mut read = None;
-	if let Some((path, xml)) = project {
-		match stencil_sqlite::project::head(&xml, &path) {
-			Ok(head) => {
-				for attached in &head.attached {
-					if let Err(e) = c.attach(&attached.path, &attached.schema) {
-						warnings.push(format!("Attaching {}: {e}", attached.path.display()));
-					}
-				}
-				for (name, value) in head.pragmas.pairs() {
-					if let Err(e) = c.set_pragma("main", name, &value) {
-						warnings.push(format!("PRAGMA {name}: {e}"));
-					}
-				}
-				let _ = c.reload_schema();
-			},
-			Err(e) => warnings.push(format!("Project: {e}")),
-		}
-		let schema = c.schema().clone();
-		let mut columns = |id: &stencil_sqlite::ObjectId| {
-			schema
-				.relation(id)
-				.map(|r| r.fields().iter().map(|f| f.name.clone()).collect())
-		};
-		match stencil_sqlite::project::read(&xml, &path, &mut columns) {
-			Ok(project) => read = Some(project),
-			Err(e) => warnings.push(format!("Project: {e}")),
-		}
-	}
-	Ok(Opened { status: Status::of(c), schema: c.schema().clone(), warnings, project: read })
-}
-
-/// Hands the engine the identifier quotes the settings name, when they
-/// changed (a process-wide choice, like DB4S's).
+/// Hands the UI thread and every open engine the identifier quotes the
+/// settings name, when they changed (one choice for every block, like
+/// DB4S's; each engine quotes on its own thread).
 fn sync_quotes(app: &mut Tern) {
 	let quotes = app.session.settings.sqlite.quotes;
 	if app.sqlite.quotes == Some(quotes) {
 		return;
 	}
+	let first = app.sqlite.quotes.is_none();
 	app.sqlite.quotes = Some(quotes);
-	stencil_sqlite::ident::set_quotes(match quotes {
-		prefs::IdentQuotes::Double => stencil_sqlite::ident::Quotes::Double,
-		prefs::IdentQuotes::Grave => stencil_sqlite::ident::Quotes::Grave,
-		prefs::IdentQuotes::Square => stencil_sqlite::ident::Quotes::Brackets,
-	});
+	stencil_sqlite::ident::set_quotes(quotes);
+	if first {
+		return;
+	}
+	for view in app.stage.sqlite_views() {
+		if let Some(db) = &view.db {
+			db.submit(Op::Configure { quotes });
+		}
+	}
 }
 
 /// Applies what landed since the last poll (the connections' wake): opens,
@@ -918,6 +871,11 @@ pub fn poll(app: &mut Tern) {
 	let ids: Vec<u64> = app.stage.sqlite_views_ref().map(|v| v.id).collect();
 	let mut landed = false;
 	for id in ids {
+		if let Some(view) = app.stage.sqlite_mut(id)
+			&& let Some(db) = &view.db
+		{
+			view.inbox.fill(db);
+		}
 		landed |= poll_open(app, id);
 		landed |= poll_jobs(app, id);
 		landed |= area_poll(app, id);
@@ -925,6 +883,9 @@ pub fn poll(app: &mut Tern) {
 		landed |= cell::poll(app, id);
 		landed |= poll_file(app, id);
 		ask_collation(app, id);
+		if let Some(view) = app.stage.sqlite_mut(id) {
+			view.inbox.clear();
+		}
 	}
 	if landed {
 		app.render();
@@ -946,7 +907,7 @@ fn poll_file(app: &mut Tern, id: u64) -> bool {
 		return false;
 	}
 	tracing::debug!(id, "database file changed on disk, refreshing");
-	view.exec("", Reload::Schema, |_| Ok(String::new()));
+	view.submit("", true, Op::Refresh { schema: true });
 	true
 }
 
@@ -1052,13 +1013,7 @@ fn ask_collation(app: &mut Tern, id: u64) {
 /// connection; the schema and the shown rows read again, so what failed
 /// for want of it runs again.
 fn allow_collation(view: &mut SqliteView, name: Option<String>) {
-	view.exec("", Reload::Schema, move |c| {
-		match name {
-			Some(name) => c.allow_collation(&name)?,
-			None => c.set_collation_policy(stencil_sqlite::conn::Collations::Fallback)?,
-		}
-		Ok(String::new())
-	});
+	view.submit("", true, Op::AllowCollation(name));
 }
 
 /// The collation question answered with `button`.
@@ -1150,10 +1105,13 @@ fn poll_open(app: &mut Tern, id: u64) -> bool {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return false;
 	};
-	let Some(result) = view.opening.as_mut().and_then(Pending::take) else {
+	let Some(reply) = view.inbox.take(&mut view.opening) else {
 		return false;
 	};
-	view.opening = None;
+	let Reply::Opened(result) = reply else {
+		tracing::warn!(id, "the open got an unexpected reply");
+		return false;
+	};
 	match result {
 		Ok(opened) => {
 			view.phase = Phase::Open;
@@ -1247,7 +1205,19 @@ fn poll_jobs(app: &mut Tern, id: u64) -> bool {
 	let mut landed = false;
 	let mut i = 0;
 	while i < view.jobs.len() {
-		let Some(done) = view.jobs[i].pending.take() else {
+		let done = match &mut view.jobs[i].waiting {
+			Waiting::Call(pending) => pending.take(),
+			Waiting::Op(ticket) => match view.inbox.take_ticket(*ticket) {
+				Some(Reply::Landed(landed)) => Some(landed),
+				Some(other) => {
+					tracing::warn!(id, ?other, "a job got an unexpected reply");
+					view.jobs.remove(i);
+					continue;
+				},
+				None => None,
+			},
+		};
+		let Some(done) = done else {
 			i += 1;
 			continue;
 		};
@@ -1317,10 +1287,11 @@ fn area_poll(app: &mut Tern, id: u64) -> bool {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return tools;
 	};
-	let SqliteView { pragmas, structure, log, db, .. } = view;
-	let mut landed = pragmas.poll();
-	landed |= structure.poll();
-	landed |= log.poll(db.as_ref());
+	let SqliteView { pragmas, structure, schema_tree, log, db, inbox, .. } = view;
+	let mut landed = pragmas.poll(inbox);
+	landed |= structure.poll(inbox);
+	landed |= schema_tree.poll(inbox);
+	landed |= log.poll(engine_of(db.as_ref()));
 	landed || tools
 }
 
@@ -1849,20 +1820,7 @@ pub fn write(app: &mut Tern, id: u64) {
 	if !view.writable() || !view.status.dirty {
 		return;
 	}
-	view.jobs.push(Job {
-		done:    String::from(WROTE),
-		changes: false,
-		pending: match &view.db {
-			Some(db) => db.call(|c| {
-				let result = c
-					.release_all()
-					.map(|()| String::new())
-					.map_err(|e| e.to_string());
-				Landed { result, status: Status::of(c), schema: None }
-			}),
-			None => return,
-		},
-	});
+	view.submit(WROTE, false, Op::Write);
 	app.render();
 }
 
@@ -1980,7 +1938,7 @@ pub fn ask_revert(app: &mut Tern, id: u64) {
 /// Reverts block `id`'s changes without asking.
 pub fn revert(app: &mut Tern, id: u64) {
 	if let Some(view) = app.stage.sqlite_mut(id).filter(|v| v.is_open()) {
-		view.exec(REVERTED, Reload::Schema, |c| c.revert_all().map(|()| String::new()));
+		view.submit(REVERTED, true, Op::Revert);
 	}
 	app.render();
 }
@@ -1992,7 +1950,7 @@ pub fn undo(app: &mut Tern, id: u64) {
 		.sqlite_mut(id)
 		.filter(|v| v.is_open() && v.status.can_undo)
 	{
-		view.exec(UNDID, Reload::Schema, |c| c.undo().map(|()| String::new()));
+		view.submit(UNDID, true, Op::Undo);
 	}
 	app.render();
 }
@@ -3354,6 +3312,7 @@ mod read_tests {
 	};
 
 	use super::{
+		Inbox,
 		browse::model::{QueryModel, Source},
 		read_cell, read_query,
 	};
@@ -3393,9 +3352,11 @@ mod read_tests {
 		source.chunk = 2;
 		source.thumbs = false;
 		model.start(&db, source, false);
+		let mut inbox = Inbox::default();
 		while model.busy() {
 			db.call(|_| ()).wait();
-			model.poll();
+			inbox.fill(&db);
+			model.poll(&mut inbox);
 			model.follow_up(&db);
 		}
 		let caps = Caps { rows: 1, chars: 2, ..Caps::default() };

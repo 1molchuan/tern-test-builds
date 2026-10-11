@@ -10,233 +10,17 @@
 //! matching cell once (a cell whose new value still matches is not
 //! visited again, so "1" → "10" ends) and says "N replacement(s) made."
 
-use std::borrow::Cow;
-
 use stencil_kit::{FieldHandle, TextField};
 use stencil_sqlite::{
-	Pending, Value,
+	Value,
 	conn::coerce_edit,
-	regex::{Flags, Regex},
+	find::{Matcher, Options, Pages, Search, order, searchable},
+	ops::{Engine as _, Op, Reply, Ticket},
 };
 use stencil_ui::{Component as _, EventKind, Key, NodeId, Ui, ui};
 
 use super::{Chord, SqliteView, tab, title, with_current};
 use crate::view::{Tern, sqlite::Reload};
-
-/// Rows a search reads per page.
-const PAGE: usize = 2000;
-
-/// The find options.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Options {
-	/// Match case.
-	pub case:  bool,
-	/// The whole cell must match.
-	pub whole: bool,
-	/// The text is a regular expression.
-	pub regex: bool,
-}
-
-/// What a search looks for, compiled with the engine's regex (the one
-/// SQL `REGEXP` runs, Perl syntax as DB4S's `QRegularExpression`).
-pub struct Matcher {
-	/// The pattern (escaped text unless a regular expression), anchored
-	/// for whole cells.
-	find:    Regex,
-	/// Replacements expand Qt's `\N` groups (regular expressions only).
-	expands: bool,
-}
-
-impl Matcher {
-	/// Compiles `text` under `options`; a bad regular expression fails
-	/// with its message.
-	pub fn new(text: &str, options: Options) -> Result<Self, String> {
-		let pattern = if options.regex {
-			text.to_owned()
-		} else {
-			escape(text)
-		};
-		let flags = Flags { ignore_case: !options.case, anchored: options.whole };
-		let find = Regex::with_flags(&pattern, flags).map_err(|e| e.to_string())?;
-		Ok(Self { find, expands: options.regex })
-	}
-
-	/// Whether `text` matches.
-	pub fn matches(&self, text: &str) -> bool {
-		self.find.is_match(text)
-	}
-
-	/// `text` with every match replaced by `with` (DB4S `replaceInValue`):
-	/// a regular expression expands Qt's `\N` back references and keeps
-	/// `$` literal; plain text replaces literally.
-	pub fn replace<'a>(&self, text: &'a str, with: &str) -> Cow<'a, str> {
-		if self.expands {
-			Cow::Owned(self.find.replace_all(text, with))
-		} else {
-			literal_replace(&self.find, text, with)
-		}
-	}
-}
-
-/// `text` as a pattern matching it literally: ASCII punctuation escaped.
-fn escape(text: &str) -> String {
-	let mut out = String::with_capacity(text.len() * 2);
-	for c in text.chars() {
-		if c.is_ascii_punctuation() {
-			out.push('\\');
-		}
-		out.push(c);
-	}
-	out
-}
-
-/// Every match of `find` in `text` replaced by `with`, taken literally.
-fn literal_replace<'a>(find: &Regex, text: &'a str, with: &str) -> Cow<'a, str> {
-	let mut out = String::new();
-	let mut done = 0;
-	let mut at = 0;
-	let mut replaced = false;
-	while at <= text.len() {
-		let Some(m) = find.find(&text[at..]) else {
-			break;
-		};
-		replaced = true;
-		let (start, end) = (at + m.start, at + m.end);
-		out.push_str(&text[done..start]);
-		out.push_str(with);
-		done = end;
-		at = if end > start {
-			end
-		} else {
-			// An empty match: step over one character.
-			end + text[end..].chars().next().map_or(1, char::len_utf8)
-		};
-	}
-	if !replaced {
-		return Cow::Borrowed(text);
-	}
-	out.push_str(&text[done..]);
-	Cow::Owned(out)
-}
-
-/// Where to look: the query, its shown columns, the start and direction.
-#[derive(Clone, Debug)]
-struct Search {
-	/// The browse query (rowid first).
-	sql:      String,
-	/// Its text encoding.
-	encoding: Option<&'static encoding_rs::Encoding>,
-	/// Row values searched, in order (0 is the rowid).
-	cols:     Vec<usize>,
-	/// Rows in the query.
-	rows:     usize,
-	/// The cell to start from (row, index into `cols`).
-	start:    (usize, usize),
-	/// Whether the start cell itself counts.
-	include:  bool,
-	/// Search backwards.
-	back:     bool,
-}
-
-/// A value as find reads it (`None`: `NULL` or binary, never matched).
-fn searchable<'a>(
-	value: &'a Value,
-	encoding: Option<&'static encoding_rs::Encoding>,
-) -> Option<Cow<'a, str>> {
-	match value {
-		Value::Null => None,
-		v if stencil_sqlite::data::value_is_binary(v, encoding) => None,
-		v => Some(v.text()),
-	}
-}
-
-/// The cells in search order from `search.start`, wrapping once
-/// (row-major over `cols`; the start cell last unless `include`).
-fn order(search: &Search) -> impl Iterator<Item = (usize, usize)> + '_ {
-	let width = search.cols.len();
-	let total = search.rows * width;
-	let at = search.start.0 * width + search.start.1;
-	let (first, steps) = if search.include {
-		(0, total)
-	} else {
-		(1, total)
-	};
-	(first..first + steps).map(move |k| {
-		let i = if search.back {
-			(at + total * 2 - k) % total
-		} else {
-			(at + k) % total
-		};
-		(i / width, i % width)
-	})
-}
-
-/// Pages of the query read lazily on the worker.
-struct Pages<'a> {
-	/// The connection.
-	conn:   &'a stencil_sqlite::conn::Conn,
-	/// What is searched.
-	search: &'a Search,
-	/// The page held: its first row and rows.
-	page:   Option<(usize, Vec<Vec<Value>>)>,
-}
-
-impl Pages<'_> {
-	/// Row `r`'s values.
-	fn row(&mut self, r: usize) -> stencil_sqlite::Result<Option<&[Value]>> {
-		let held = self
-			.page
-			.as_ref()
-			.is_some_and(|(s, rows)| r >= *s && r < s + rows.len());
-		if !held {
-			let start = if self.search.back {
-				(r + 1).saturating_sub(PAGE)
-			} else {
-				r
-			};
-			let (offset, limit) =
-				(u64::try_from(start).unwrap_or(u64::MAX), u64::try_from(PAGE).unwrap_or(u64::MAX));
-			let rows = self
-				.conn
-				.fetch(&self.search.sql, offset, limit, self.search.encoding)?;
-			self.page = Some((start, rows.rows));
-		}
-		Ok(self
-			.page
-			.as_ref()
-			.and_then(|(s, rows)| rows.get(r - s))
-			.map(Vec::as_slice))
-	}
-}
-
-/// The first match in search order: (row, grid column).
-fn find_next(
-	conn: &stencil_sqlite::conn::Conn,
-	search: &Search,
-	matcher: &Matcher,
-) -> stencil_sqlite::Result<Option<(usize, usize)>> {
-	if search.cols.is_empty() || search.rows == 0 {
-		return Ok(None);
-	}
-	let mut pages = Pages { conn, search, page: None };
-	for (row, i) in order(search) {
-		let col = search.cols[i];
-		let Some(values) = pages.row(row)? else {
-			continue;
-		};
-		if values
-			.get(col)
-			.and_then(|v| searchable(v, search.encoding))
-			.is_some_and(|t| matcher.matches(&t))
-		{
-			return Ok(Some((row, col)));
-		}
-	}
-	Ok(None)
-}
-
-/// A search's result: the match, or none, or SQLite's message.
-type Found = Result<Option<(usize, usize)>, String>;
 
 /// The find & replace bar.
 pub struct FindBar {
@@ -262,7 +46,7 @@ pub struct FindBar {
 	/// turns red.
 	failed:      Option<String>,
 	/// The search in flight.
-	pending:     Option<Pending<Found>>,
+	pending:     Option<Ticket>,
 	/// What was shown, to skip unchanged syncs.
 	shown:       Option<(bool, bool, Options, Option<String>)>,
 }
@@ -466,7 +250,7 @@ fn prepare(app: &Tern, id: u64, back: bool, include: bool) -> Option<Search> {
 	let start_col = cols.iter().position(|&c| c >= current.col).unwrap_or(0);
 	Some(Search {
 		sql: source.sql.clone(),
-		encoding: source.encoding,
+		encoding: source.encoding.map(|e| e.name().to_owned()),
 		cols,
 		rows: tab.model.rows(),
 		start: (current.row.min(tab.model.rows().saturating_sub(1)), start_col),
@@ -475,19 +259,18 @@ fn prepare(app: &Tern, id: u64, back: bool, include: bool) -> Option<Search> {
 	})
 }
 
-/// Starts a search; its match is selected when it lands.
+/// Starts a search; its match is selected when it lands (the engine
+/// compiles the pattern: a bad one comes back as the failure).
 fn search(app: &mut Tern, id: u64, back: bool, include: bool) {
-	let Some(matcher) = matcher(app, id) else {
-		set_failed(app, id, None);
+	let Some(view) = app.stage.sqlite(id) else {
 		return;
 	};
-	let matcher = match matcher {
-		Ok(m) => m,
-		Err(e) => {
-			set_failed(app, id, Some(format!("Bad pattern: {e}")));
-			return;
-		},
-	};
+	let pattern = view.browse.find.field.value(&app.ui);
+	if pattern.is_empty() {
+		set_failed(app, id, None);
+		return;
+	}
+	let options = view.browse.find.options;
 	let Some(search) = prepare(app, id, back, include) else {
 		return;
 	};
@@ -497,11 +280,8 @@ fn search(app: &mut Tern, id: u64, back: bool, include: bool) {
 	let Some(db) = &view.db else {
 		return;
 	};
-	let pending = db.call(move |c| {
-		let _span = tracing::debug_span!("find", back = search.back, rows = search.rows).entered();
-		find_next(c, &search, &matcher).map_err(|e| e.to_string())
-	});
-	view.browse.find.pending = Some(pending);
+	let ticket = db.submit(Op::Find { search, pattern, options });
+	view.browse.find.pending = Some(ticket);
 	app.render();
 }
 
@@ -518,10 +298,13 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return false;
 	};
-	let Some(found) = view.browse.find.pending.as_mut().and_then(Pending::take) else {
+	let Some(reply) = view.inbox.take(&mut view.browse.find.pending) else {
 		return false;
 	};
-	view.browse.find.pending = None;
+	let found = match reply {
+		Reply::Found(found) => found,
+		other => Err(format!("unexpected reply: {other:?}")),
+	};
 	match found {
 		Ok(Some((row, col))) => {
 			view.browse.find.failed = None;
@@ -625,14 +408,15 @@ pub fn replace_all(app: &mut Tern, id: u64) {
 	view.exec("Replace All", Reload::Status, move |c| {
 		let _span = tracing::debug_span!("replace all", rows = search.rows).entered();
 		let mut writes = Vec::new();
+		let encoding = search.encoding();
 		{
-			let mut pages = Pages { conn: c, search: &search, page: None };
+			let mut pages = Pages::new(c, &search);
 			for (row, i) in order(&search) {
 				let col = search.cols[i];
 				let Some(values) = pages.row(row)? else {
 					continue;
 				};
-				let Some(text) = values.get(col).and_then(|v| searchable(v, search.encoding)) else {
+				let Some(text) = values.get(col).and_then(|v| searchable(v, encoding)) else {
 					continue;
 				};
 				if !matcher.matches(&text) {
@@ -648,7 +432,7 @@ pub fn replace_all(app: &mut Tern, id: u64) {
 			return Err(stencil_sqlite::Error::Message(String::from("No match")));
 		}
 		for (rowid, column, value) in &writes {
-			c.update_record(&table, column, rowid, value, &pseudo, search.encoding)?;
+			c.update_record(&table, column, rowid, value, &pseudo, encoding)?;
 		}
 		tracing::debug!(writes = writes.len(), "replace all done");
 		Ok(format!("{} replacement(s) made.", writes.len()))
@@ -679,66 +463,5 @@ pub fn run_replace(app: &mut Tern, id: u64, with: &str, all: bool) {
 		replace_all(app, id);
 	} else {
 		replace(app, id);
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::{Matcher, Options, Search, order};
-
-	fn opts(case: bool, whole: bool, regex: bool) -> Options {
-		Options { case, whole, regex }
-	}
-
-	#[test]
-	fn matching_follows_case_whole_cell_and_regex() {
-		let m = Matcher::new("rock", opts(false, false, false)).unwrap();
-		assert!(m.matches("Hard Rock"));
-		let m = Matcher::new("rock", opts(true, false, false)).unwrap();
-		assert!(!m.matches("Hard Rock"));
-		let m = Matcher::new("rock", opts(false, true, false)).unwrap();
-		assert!(!m.matches("Hard Rock") && m.matches("ROCK"));
-		let m = Matcher::new("a.c", opts(false, false, false)).unwrap();
-		assert!(!m.matches("abc"), "plain text escapes regex syntax");
-		let m = Matcher::new("^a.c$", opts(false, false, true)).unwrap();
-		assert!(m.matches("abc"));
-		assert!(Matcher::new("(", opts(false, false, true)).is_err());
-	}
-
-	#[test]
-	fn replacing_covers_every_occurrence_and_qt_groups() {
-		let m = Matcher::new("o", opts(false, false, false)).unwrap();
-		assert_eq!(m.replace("Foo Bar", "0"), "F00 Bar");
-		let m = Matcher::new("$", opts(false, false, false)).unwrap();
-		assert_eq!(m.replace("a$b", "$1"), "a$1b", "plain text replacements are literal");
-		let m = Matcher::new("(\\w+)@(\\w+)", opts(false, false, true)).unwrap();
-		assert_eq!(m.replace("me@host", "\\2 at \\1"), "host at me");
-		let m = Matcher::new("foo", opts(false, false, true)).unwrap();
-		assert_eq!(m.replace("a foo", "$5"), "a $5", "a regex replacement keeps `$` literal");
-		let m = Matcher::new("a.b", opts(false, false, false)).unwrap();
-		assert_eq!(m.replace("a.b axb", "\\0"), "\\0 axb", "plain text replaces literally");
-		let m = Matcher::new("x", opts(false, true, false)).unwrap();
-		assert_eq!(m.replace("X", "y"), "y", "a whole-cell match replaces the cell");
-		assert_eq!(m.replace("xx", "y"), "xx");
-	}
-
-	#[test]
-	fn search_order_wraps_from_the_start_cell() {
-		let s = |start, include, back| Search {
-			sql: String::new(),
-			encoding: None,
-			cols: vec![1, 2],
-			rows: 2,
-			start,
-			include,
-			back,
-		};
-		let next: Vec<_> = order(&s((0, 1), false, false)).collect();
-		assert_eq!(next, [(1, 0), (1, 1), (0, 0), (0, 1)]);
-		let with: Vec<_> = order(&s((0, 1), true, false)).collect();
-		assert_eq!(with[0], (0, 1));
-		assert_eq!(with.len(), 4);
-		let back: Vec<_> = order(&s((0, 1), false, true)).collect();
-		assert_eq!(back, [(0, 0), (1, 1), (1, 0), (0, 1)]);
 	}
 }

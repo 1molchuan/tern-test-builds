@@ -2,7 +2,10 @@
 
 use std::fmt;
 
+#[cfg(not(target_arch = "wasm32"))]
 use rusqlite::types::{ToSqlOutput, ValueRef};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use stencil_encoding::base64::{Engine as _, STANDARD};
 
 /// One SQLite value. Text that is not valid UTF-8 is read as
 /// [`Value::Text`] decoded lossily unless the caller decodes the bytes
@@ -23,7 +26,7 @@ pub enum Value {
 }
 
 /// A value's storage class, the `typeof()` of SQL.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Class {
 	/// `null`.
 	Null,
@@ -64,6 +67,7 @@ impl Value {
 	}
 
 	/// Reads a column of a row as SQLite returned it.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn from_ref(value: ValueRef<'_>, encoding: Option<&'static encoding_rs::Encoding>) -> Self {
 		match value {
 			ValueRef::Null => Self::Null,
@@ -103,6 +107,7 @@ impl Value {
 	/// any text without an encoding (or UTF-8), binds as is. Record edits
 	/// bind through it so a table read through [`Value::from_text_bytes`]
 	/// gets back the bytes it had.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn encoded(&self, encoding: Option<&'static encoding_rs::Encoding>) -> Encoded<'_> {
 		let text = match self {
 			Self::Text(s) => match encode_text(s, encoding) {
@@ -137,6 +142,7 @@ pub fn encode_text<'a>(
 }
 
 /// A [`Value`] bound through a table encoding ([`Value::encoded`]).
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug)]
 pub struct Encoded<'a> {
 	/// The value.
@@ -145,6 +151,7 @@ pub struct Encoded<'a> {
 	text:  Option<Vec<u8>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl rusqlite::ToSql for Encoded<'_> {
 	fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
 		match &self.text {
@@ -169,6 +176,7 @@ impl fmt::Display for Value {
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl rusqlite::ToSql for Value {
 	fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
 		Ok(ToSqlOutput::Borrowed(match self {
@@ -181,15 +189,105 @@ impl rusqlite::ToSql for Value {
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl rusqlite::types::FromSql for Value {
 	fn column_result(value: ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
 		Ok(Self::from_ref(value, None))
 	}
 }
 
+/// A non-finite [`Value::Real`] on the wire (JSON has no infinities).
+fn non_finite_name(f: f64) -> &'static str {
+	if f.is_nan() {
+		"nan"
+	} else if f.is_sign_negative() {
+		"-inf"
+	} else {
+		"inf"
+	}
+}
+
+/// Externally tagged like a derived enum; a blob is base64 text and a
+/// non-finite real is `"inf"`, `"-inf"` or `"nan"`.
+impl Serialize for Value {
+	fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		match self {
+			Self::Null => serializer.serialize_unit_variant("Value", 0, "Null"),
+			Self::Integer(i) => serializer.serialize_newtype_variant("Value", 1, "Integer", i),
+			Self::Real(f) if f.is_finite() => {
+				serializer.serialize_newtype_variant("Value", 2, "Real", f)
+			},
+			Self::Real(f) => {
+				serializer.serialize_newtype_variant("Value", 2, "Real", non_finite_name(*f))
+			},
+			Self::Text(s) => serializer.serialize_newtype_variant("Value", 3, "Text", s),
+			Self::Blob(b) => {
+				serializer.serialize_newtype_variant("Value", 4, "Blob", &STANDARD.encode(b))
+			},
+		}
+	}
+}
+
+/// [`Value`] as it arrives, before the blob is decoded.
+#[derive(Deserialize)]
+#[serde(rename = "Value")]
+enum WireValue {
+	Null,
+	Integer(i64),
+	Real(WireReal),
+	Text(String),
+	Blob(String),
+}
+
+/// A real as it arrives: a number, or the name of a non-finite one.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WireReal {
+	Finite(f64),
+	Named(String),
+}
+
+impl<'de> Deserialize<'de> for Value {
+	fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		use serde::de::Error as _;
+		Ok(match WireValue::deserialize(deserializer)? {
+			WireValue::Null => Self::Null,
+			WireValue::Integer(i) => Self::Integer(i),
+			WireValue::Real(WireReal::Finite(f)) => Self::Real(f),
+			WireValue::Real(WireReal::Named(name)) => Self::Real(match name.as_str() {
+				"inf" => f64::INFINITY,
+				"-inf" => f64::NEG_INFINITY,
+				"nan" => f64::NAN,
+				other => return Err(D::Error::custom(format!("not a real: {other}"))),
+			}),
+			WireValue::Text(s) => Self::Text(s),
+			WireValue::Blob(b) => Self::Blob(STANDARD.decode(b).map_err(D::Error::custom)?),
+		})
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::{Value, encode_text, real_text};
+
+	#[test]
+	fn values_round_trip_through_json() {
+		for value in [
+			Value::Null,
+			Value::Integer(-7),
+			Value::Real(0.5),
+			Value::Real(f64::INFINITY),
+			Value::Real(f64::NEG_INFINITY),
+			Value::Text("inf".to_owned()),
+			Value::Blob(vec![0, 159, 255, 10]),
+		] {
+			let json = serde_json::to_string(&value).unwrap();
+			assert_eq!(serde_json::from_str::<Value>(&json).unwrap(), value, "{json}");
+		}
+		assert_eq!(serde_json::to_string(&Value::Blob(vec![1, 2, 3])).unwrap(), r#"{"Blob":"AQID"}"#);
+		let nan = serde_json::to_string(&Value::Real(f64::NAN)).unwrap();
+		assert!(matches!(serde_json::from_str(&nan).unwrap(), Value::Real(f) if f.is_nan()));
+	}
 
 	#[test]
 	fn reals_print_as_sqlite_does() {

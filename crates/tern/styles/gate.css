@@ -1,8 +1,9 @@
 /* The closed-beta gate: a frosted veil over the whole window (it still moves
    the window) and one glass card in the middle: the mark, a pill naming the
    state, title, lead, the actions (the accent button is the hero), an
-   alternative link line and where the account lives. Waiting rings the mark
-   in --accent; waitlisted is --ink-pen (a person's turn), failed --bad.
+   alternative link line and where the account lives. Waiting and reading the
+   saved sign-in ring the mark in --accent; waitlisted is --ink-pen (a
+   person's turn), failed and an unreadable sign-in --bad.
    The card follows the font size (view/zoom.rs); the veil and its padding
    (clear of the window controls) keep window px, and the veil scrolls a
    card taller than the window. */
@@ -27,6 +28,11 @@
 	animation: tnGateFade 0.3s var(--ease);
 	[data-theme='dark'] & {
 		background: rgba(0, 0, 0, 0.62);
+	}
+	/* Reading the saved sign-in: it covers the window at once but shows only
+	   once the read takes a while (the system asking to unlock its keyring). */
+	&.late {
+		animation: tnGateFade 0.3s var(--ease) 0.6s backwards;
 	}
 	&[hidden] {
 		display: none;

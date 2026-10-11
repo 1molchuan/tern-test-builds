@@ -57,8 +57,8 @@ pub fn builtins() -> [Builtin; 4] {
 		Builtin {
 			run:  |app, call| reply(read(app, &call.args)),
 			tool: Tool {
-				name:        "canvas_read",
-				label:       "Read canvas",
+				name:        "canvas_read".into(),
+				label:       "Read canvas".into(),
 				description: String::from(
 					"Read a canvas block (the whiteboard): every shape back to front with its id, \
 					 type, page box (x, y, w, h), text, color, fill, outline width, dash, font size, \
@@ -81,8 +81,8 @@ pub fn builtins() -> [Builtin; 4] {
 		Builtin {
 			run:  |app, call| shot(app, &call.args).into(),
 			tool: Tool {
-				name:        "canvas_shot",
-				label:       "Look at canvas",
+				name:        "canvas_shot".into(),
+				label:       "Look at canvas".into(),
 				description: String::from(
 					"See part of a canvas block as a picture: its shapes on the page color (no grid, \
 					 no selection) in the window's theme. Default: what the user sees of it; else a \
@@ -98,8 +98,8 @@ pub fn builtins() -> [Builtin; 4] {
 		Builtin {
 			run:  |app, call| reply(edit(app, &call.args)),
 			tool: Tool {
-				name:        "canvas_edit",
-				label:       "Edit canvas",
+				name:        "canvas_edit".into(),
+				label:       "Edit canvas".into(),
 				description: String::from(EDIT_GUIDE),
 				parameters:  json!({
 					"type": "object",
@@ -114,8 +114,8 @@ pub fn builtins() -> [Builtin; 4] {
 		Builtin {
 			run:  |app, call| history(app, &call.args).into(),
 			tool: Tool {
-				name:        "canvas_history",
-				label:       "Canvas history",
+				name:        "canvas_history".into(),
+				label:       "Canvas history".into(),
 				description: String::from(
 					"List, undo or redo a canvas block's steps: this window's edits to it, the user's \
 					 and yours (each canvas_edit call is one), newest first. `steps`: how many to undo \

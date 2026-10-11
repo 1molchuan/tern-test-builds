@@ -125,6 +125,7 @@ impl Project {
 
 	/// Refreshes what DB4S reads live from the connection when saving a
 	/// project: read-only state, the five pragmas and attached databases.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn sync_from(&mut self, conn: &crate::conn::Conn) -> Result<()> {
 		self.read_only = conn.read_only();
 		self.pragmas = Pragmas::read(conn)?;
@@ -188,6 +189,7 @@ impl Pragmas {
 	}
 
 	/// The live values of `main` (what Save Project stores).
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn read(conn: &crate::conn::Conn) -> Result<Self> {
 		let mut pragmas = Self::default();
 		for (name, _) in Self::default().entries() {
@@ -200,6 +202,7 @@ impl Pragmas {
 	}
 
 	/// Sets every stored pragma on `main` (what opening a project does).
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn apply(&self, conn: &mut crate::conn::Conn) -> Result<()> {
 		for (name, value) in self.entries() {
 			if let Some(value) = value {

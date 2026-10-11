@@ -11,10 +11,11 @@ use std::{
 	fmt::Write as _,
 	hash::{BuildHasher, Hasher, RandomState},
 	sync::atomic::{AtomicU64, Ordering},
-	time::{SystemTime, UNIX_EPOCH},
 };
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 /// A whole notebook.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,7 +62,7 @@ pub struct Cell {
 }
 
 /// One output of a code cell.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Output {
 	/// Text the cell printed.
 	Stream {
@@ -100,7 +101,7 @@ pub enum Output {
 }
 
 /// A stream's name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Stream {
 	/// `stdout`.
 	Stdout,
@@ -111,7 +112,8 @@ pub enum Stream {
 /// Representations of one value by MIME type: text types hold JSON
 /// strings (joined), JSON types (`application/json`, `application/*+json`)
 /// hold their JSON value, binary types hold base64 strings.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct MimeBundle(pub BTreeMap<String, Value>);
 
 /// The minor version this crate writes (4.5: cell ids).

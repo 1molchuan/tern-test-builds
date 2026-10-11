@@ -4,6 +4,7 @@
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
 	/// SQLite refused (its message, as `sqlite3_errmsg` words it).
+	#[cfg(not(target_arch = "wasm32"))]
 	#[error("{0}")]
 	Sqlite(rusqlite::Error),
 	/// Reading or writing a file.
@@ -32,6 +33,7 @@ pub enum Error {
 	Message(String),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl From<rusqlite::Error> for Error {
 	/// SQLite's errors, except `SQLITE_INTERRUPT` which is
 	/// [`Error::Interrupted`] so callers tell a stop from a failure, and a

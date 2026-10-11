@@ -35,7 +35,9 @@ impl Backlog {
 		self.size += bytes.len();
 		self.ring.push_back((seq, bytes));
 		while self.size > self.cap {
-			let Some((_, old)) = self.ring.pop_front() else { break };
+			let Some((_, old)) = self.ring.pop_front() else {
+				break;
+			};
 			self.size -= old.len();
 			self.overflowed = true;
 		}
@@ -91,7 +93,11 @@ impl<K: Eq + Hash + Clone, T> Parked<K, T> {
 		if self.entries.len() <= self.cap {
 			return None;
 		}
-		let oldest = self.entries.iter().min_by_key(|(_, e)| e.at).map(|(k, _)| k.clone())?;
+		let oldest = self
+			.entries
+			.iter()
+			.min_by_key(|(_, e)| e.at)
+			.map(|(k, _)| k.clone())?;
 		self.entries.remove(&oldest).map(|e| e.value)
 	}
 
@@ -114,7 +120,11 @@ impl<K: Eq + Hash + Clone, T> Parked<K, T> {
 			.filter(|(_, e)| now.saturating_duration_since(e.at) >= ttl)
 			.map(|(k, _)| k.clone())
 			.collect();
-		expired.iter().filter_map(|k| self.entries.remove(k)).map(|e| e.value).collect()
+		expired
+			.iter()
+			.filter_map(|k| self.entries.remove(k))
+			.map(|e| e.value)
+			.collect()
 	}
 
 	/// How many values are parked.

@@ -1,9 +1,17 @@
 # The closed-beta gate over a window (headless runs are never gated; `account` puts it in a state):
+# reading the saved sign-in (nothing shows at first, then the veil fades in as when a keyring waits to be
+# unlocked), the saved sign-in unreadable (its keyring stayed locked),
 # signed out, waiting for the browser, waitlisted, failed, then signed in with Sign out in the palette,
 # and signed out again by it; signed in again, the tab bar's avatar opens the account (Go to Stencil,
 # Settings…, Sign out) and its Sign out shows the gate; signed in with a profile picture, the avatar shows it in
 # the tab bar and in the popover.
 ready
+account reading
+shot account-reading-at-once
+wait 1000
+shot account-reading
+account unreadable "the keyring holding it is locked"
+shot account-unreadable
 account signed-out
 shot account-signed-out
 account waiting

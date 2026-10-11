@@ -14,12 +14,12 @@
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{
 	conn::{Conn, Source},
-	filter::Condition,
-	ident,
 	ident::ObjectId,
 };
+use crate::{filter::Condition, ident};
 
 /// One predefined display format: a key (stored nowhere, but stable), the
 /// label of DB4S's format menu and the expression it puts around a column.
@@ -182,6 +182,7 @@ pub fn custom_shape_ok(column: &str, expr: &str) -> bool {
 	regex::Regex::new(&pattern).is_ok_and(|re| re.is_match(expr))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Vets a custom display format of `column` in `table`.
 ///
 /// DB4S `ColumnDisplayFormatDialog::accept`: it must apply a function to the
@@ -210,6 +211,7 @@ pub fn check_custom(conn: &Conn, table: &ObjectId, column: &str, expr: &str) -> 
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Runs `sql` up to its first row and returns its column count.
 fn run_once(db: &rusqlite::Connection, sql: &str) -> rusqlite::Result<usize> {
 	let mut stmt = db.prepare(sql)?;
@@ -387,6 +389,7 @@ impl CondFormat {
 	/// Whether a cell showing `value` matches, asking SQLite when Rust
 	/// cannot tell ([`Self::matches`]); a failing statement does not
 	/// match. Not logged, like DB4S.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn matches_in(&self, conn: &Conn, value: &str, escape: Option<char>) -> bool {
 		if let Some(known) = self.matches(value, escape) {
 			return known;
@@ -446,6 +449,7 @@ impl CondFormat {
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The first format of a column (or row) a cell showing `value` matches
 /// (DB4S `getMatchingCondFormat`); row-id formats are asked before column
 /// formats by the caller.

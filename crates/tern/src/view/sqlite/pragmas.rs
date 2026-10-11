@@ -21,15 +21,16 @@ use stencil_kit::{
 	SelectHandle, SelectOption,
 };
 use stencil_sqlite::{
-	Pending, Value,
+	Value,
 	conn::{JOURNAL_MODES, LOCKING_MODES},
+	ops::{Engine as _, Op, Reply, Ticket},
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 use stencil_window::{MessageBox, MessageKind, grammar::Grammar};
 
-use super::{Reload, SqliteView, tools};
+use super::{Inbox, Reload, SqliteView, tools};
 use crate::{
 	session::sqlite::{Area, SqliteBlock},
 	settings::sqlite::SqliteSettings,
@@ -331,7 +332,7 @@ pub struct PragmasView {
 	/// Read again at the next sync.
 	stale:    bool,
 	/// The read in flight.
-	pending:  Option<Pending<Read>>,
+	pending:  Option<Ticket>,
 	/// Bumped when values or edits change (the form repaints).
 	version:  u64,
 	/// What the form last showed: version, writable.
@@ -344,12 +345,20 @@ impl PragmasView {
 		self.pending.is_some()
 	}
 
-	/// Takes its jobs' results; whether any landed.
-	pub fn poll(&mut self) -> bool {
-		let Some(read) = self.pending.as_mut().and_then(Pending::take) else {
+	/// Takes its read from `inbox`; whether it landed.
+	pub fn poll(&mut self, inbox: &mut Inbox) -> bool {
+		let Some(reply) = inbox.take(&mut self.pending) else {
 			return false;
 		};
-		self.pending = None;
+		let read: Read = match reply {
+			Reply::Values(Ok(values)) => Ok(SAVE_ORDER
+				.iter()
+				.zip(&values)
+				.map(|(&name, value)| (name, normalize(name, value)))
+				.collect()),
+			Reply::Values(Err(e)) => Err(e),
+			other => Err(format!("unexpected reply: {other:?}")),
+		};
 		match read {
 			Ok(values) => {
 				self.loaded = values.into_iter().collect();
@@ -527,13 +536,8 @@ pub fn sync(
 	{
 		p.stale = false;
 		p.at = Some(at);
-		p.pending = Some(db.call(|c| {
-			SAVE_ORDER
-				.iter()
-				.map(|&name| c.pragma("main", name).map(|v| (name, normalize(name, &v))))
-				.collect::<stencil_sqlite::Result<Vec<_>>>()
-				.map_err(|e| e.to_string())
-		}));
+		let names = SAVE_ORDER.iter().map(|&name| name.to_owned()).collect();
+		p.pending = Some(db.submit(Op::Pragmas { names }));
 	}
 	let writable = view.writable();
 	let p = &mut view.pragmas;

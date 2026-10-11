@@ -58,8 +58,9 @@ use stencil_editor::{
 use stencil_icons::Icon;
 use stencil_kit::{Kbds, MenuItem, Select, SelectHandle, SelectOption, ToastLevel};
 use stencil_sqlite::{
-	ObjectId, Pending, Value,
+	ObjectId, Value,
 	data::{self, Kind, json, xml},
+	ops::{Engine as _, Op, Reply, Ticket},
 };
 use stencil_textbuf::{Rope, Transaction};
 use stencil_ui::{Component, Event, Key, NodeId, Ui, css::Length, ui};
@@ -281,12 +282,13 @@ struct External {
 	next:    f64,
 }
 
-/// A job the sheet waits on.
+/// An op the sheet waits on.
 enum Job {
-	/// A cell read by `sqlite cell load`.
-	Load(Pending<Result<CellRef, String>>),
+	/// A cell read by `sqlite cell load`: the cell, its value and row to
+	/// come.
+	Load(Ticket, CellRef),
 	/// An evaluation for `cell`.
-	Eval(CellRef, Pending<Result<Value, String>>),
+	Eval(Ticket, CellRef),
 }
 
 /// What runs once unapplied edits are applied or discarded.
@@ -1710,12 +1712,12 @@ fn apply_to(app: &mut Tern, id: u64, cell: CellRef) {
 		},
 		Mode::Evaluation => {
 			let expr = text();
-			let Some(pending) = app.stage.sqlite(id).and_then(|v| v.db.as_ref()).map(|db| {
-				db.call(move |c| {
-					let sql = format!("SELECT {expr}");
-					c.query_value(&sql).map_err(|e| e.to_string())
-				})
-			}) else {
+			let Some(ticket) = app
+				.stage
+				.sqlite(id)
+				.and_then(|v| v.db.as_ref())
+				.map(|db| db.submit(Op::Value { sql: format!("SELECT {expr}") }))
+			else {
 				cancel_resolving(app, id);
 				return;
 			};
@@ -1727,7 +1729,7 @@ fn apply_to(app: &mut Tern, id: u64, cell: CellRef) {
 					then: Vec::new(),
 				});
 				tracing::debug!(block = id, "cell expression evaluating");
-				cv.jobs.push(Job::Eval(cell, pending));
+				cv.jobs.push(Job::Eval(ticket, cell));
 				update_info(ui, cv);
 			}
 		},
@@ -1810,17 +1812,23 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	let mut landed = Vec::new();
 	let mut i = 0;
 	while i < view.cell.jobs.len() {
-		let ready = match &mut view.cell.jobs[i] {
-			Job::Load(p) => p.take().map(Ok),
-			Job::Eval(cell, p) => p.take().map(|r| Err(Box::new((cell.clone(), r)))),
+		let (Job::Load(ticket, _) | Job::Eval(ticket, _)) = view.cell.jobs[i];
+		let Some(reply) = view.inbox.take_ticket(ticket) else {
+			i += 1;
+			continue;
 		};
-		match ready {
-			Some(r) => {
-				view.cell.jobs.remove(i);
-				landed.push(r);
+		landed.push(match (view.cell.jobs.remove(i), reply) {
+			(Job::Load(_, cell), Reply::Cell(read)) => Ok(read.map(|read| CellRef {
+				value: read.value,
+				row: usize::try_from(read.row).unwrap_or(usize::MAX),
+				..cell
+			})),
+			(Job::Eval(_, cell), Reply::Value(value)) => Err(Box::new((cell, value))),
+			(Job::Load(..), other) => Ok(Err(format!("unexpected reply: {other:?}"))),
+			(Job::Eval(_, cell), other) => {
+				Err(Box::new((cell, Err(format!("unexpected reply: {other:?}")))))
 			},
-			None => i += 1,
-		}
+		});
 	}
 	let any = !landed.is_empty();
 	for result in landed {
@@ -1888,39 +1896,19 @@ fn load_cell(
 		.position(|f| f.name == column)
 		.ok_or_else(|| format!("{} has no column {column:?}", table.name))?;
 	let editable = view.writable() && !found.without_rowid;
-	let pending = db.call(move |c| {
-		let sql = format!(
-			"SELECT {}, (SELECT count(*) FROM {} WHERE _rowid_ < {rowid}) FROM {} WHERE _rowid_ = \
-			 {rowid}",
-			stencil_sqlite::ident::quote(&column),
-			table.sql(),
-			table.sql()
-		);
-		let rows = c.fetch_all(&sql, None).map_err(|e| e.to_string())?;
-		let row = rows
-			.rows
-			.into_iter()
-			.next()
-			.ok_or_else(|| format!("no row has rowid {rowid}"))?;
-		let mut values = row.into_iter();
-		let value = values.next().unwrap_or_default();
-		let row = match values.next() {
-			Some(Value::Integer(n)) => usize::try_from(n).unwrap_or(0),
-			_ => 0,
-		};
-		Ok(CellRef {
-			source: Source::Browse,
-			table: Some(table),
-			row,
-			column: index,
-			name: column,
-			key: Value::Integer(rowid),
-			value,
-			editable,
-		})
-	});
+	let ticket = db.submit(Op::LoadCell { table: table.clone(), column: column.clone(), rowid });
+	let cell = CellRef {
+		source: Source::Browse,
+		table: Some(table),
+		row: 0,
+		column: index,
+		name: column,
+		key: Value::Integer(rowid),
+		value: Value::Null,
+		editable,
+	};
 	tracing::debug!(block = id, rowid, "cell read queued");
-	view.cell.jobs.push(Job::Load(pending));
+	view.cell.jobs.push(Job::Load(ticket, cell));
 	Ok(())
 }
 

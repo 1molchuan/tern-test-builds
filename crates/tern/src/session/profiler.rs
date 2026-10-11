@@ -102,12 +102,12 @@ impl Pane {
 }
 
 impl Session {
-	/// Opens `block` beside the focused pane (on this machine: the process
-	/// runs here); it takes focus. Returns its id.
-	pub fn new_profile(&mut self, block: ProfileBlock) -> u64 {
+	/// Opens `block` on `host` (where its file is) beside the focused pane
+	/// there; it takes focus. Returns its id.
+	pub fn new_profile(&mut self, host: hosts::HostId, block: ProfileBlock) -> u64 {
 		tracing::debug!(kind = "profile", pid = block.pid, "profile block requested");
-		if self.current_host() != hosts::LOCAL {
-			self.switch_host(hosts::LOCAL);
+		if self.current_host() != host {
+			self.switch_host(host);
 		}
 		let cwd = self.start_dir();
 		let focus = self.focus_id();

@@ -6,9 +6,14 @@
 
 use std::fmt::Write as _;
 
-use crate::{agent::Attachment, heartbeat, memory::Workspace, schedule::TaskId};
+use serde::{Deserialize, Serialize};
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::memory::Workspace;
+use crate::{event::Attachment, heartbeat, schedule::TaskId};
 
 /// The system prompt's template (`{{…}}` filled by [`system`]).
+#[cfg(not(target_arch = "wasm32"))]
 const SYSTEM: &str = include_str!("../prompts/system.md");
 
 /// The realtime voice's instructions: a Handlebars template omp renders with
@@ -53,7 +58,7 @@ const ATTACHMENT_CLOSE: &str = "</attachment>";
 
 /// A request as Carly's conversation holds it, split back into what the host
 /// wrapped around it ([`parse`]; the window's conversation view shows it).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
 	/// What asked.
 	pub kind:        Asked,
@@ -69,7 +74,7 @@ pub struct Request {
 }
 
 /// What asked a [`Request`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Asked {
 	/// Typed into the host (or handed over by the voice).
 	User,
@@ -87,7 +92,7 @@ pub enum Asked {
 }
 
 /// An attachment block of a request ([`attached`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mention {
 	/// Its number (`#1`).
 	pub n:    u32,
@@ -98,7 +103,7 @@ pub struct Mention {
 }
 
 /// What an attachment block stands for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MentionKind {
 	/// Pasted text, quoted in the block.
 	Text,
@@ -109,7 +114,7 @@ pub enum MentionKind {
 }
 
 /// What the host app tells Carly about itself.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Host {
 	/// The app's name (`Tern`).
 	pub name:  String,
@@ -120,6 +125,7 @@ pub struct Host {
 /// The system prompt: Carly's identity and rules, the host's guide, and the
 /// workspace's files as they stand (`memory`, from
 /// [`Workspace::bootstrap`]).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn system(host: &Host, workspace: &Workspace, memory: &str) -> String {
 	let memory = if memory.is_empty() { "(empty)" } else { memory };
 	fill(SYSTEM, &[
@@ -305,6 +311,7 @@ fn blocks(mut blocks: &str) -> Option<Vec<Mention>> {
 
 /// `template` with each `{{key}}` replaced by its value; values are not
 /// scanned again, so a file quoting `{{memory}}` stays as written.
+#[cfg(not(target_arch = "wasm32"))]
 fn fill(template: &str, values: &[(&str, &str)]) -> String {
 	let mut out =
 		String::with_capacity(template.len() + values.iter().map(|(_, v)| v.len()).sum::<usize>());
@@ -358,7 +365,7 @@ mod tests {
 			(1, Attachment::Text(String::from("line one\nline two\n"))),
 			(
 				3,
-				Attachment::Image(crate::agent::Image {
+				Attachment::Image(crate::event::Image {
 					mime: String::from("image/png"),
 					data: String::from("iVBO"),
 				}),
@@ -389,7 +396,7 @@ mod tests {
 
 	#[test]
 	fn questions_parse_back_into_context_words_and_attachments() {
-		let image = crate::agent::Image { mime: String::from("image/png"), data: String::new() };
+		let image = crate::event::Image { mime: String::from("image/png"), data: String::new() };
 		let attachments = [
 			(1, Attachment::Text(String::from("fn main() {\n</attachment>\n}\n"))),
 			(2, Attachment::Image(image)),

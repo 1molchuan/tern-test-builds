@@ -19,9 +19,11 @@ stencil-encoding.workspace = true
 stencil-markdown.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+# Cell ids: `SystemTime::now` panics on wasm32-unknown-unknown.
+web-time.workspace = true
 
 # Interrupting the kernel's process group.
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
 libc.workspace = true
 
 [dev-dependencies]

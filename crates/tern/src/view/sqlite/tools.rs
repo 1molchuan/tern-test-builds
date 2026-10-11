@@ -24,6 +24,7 @@ use stencil_sqlite::{
 	Pending,
 	conn::{Conn, default_alias},
 	ident::ObjectId,
+	ops::Landed,
 };
 use stencil_ui::{Component, ui};
 #[cfg(not(target_arch = "wasm32"))]
@@ -33,7 +34,7 @@ use stencil_window::{
 	grammar::{Grammar, OnOff},
 };
 
-use super::{AreaAsk, Landed, Reload, SqliteView, Status, execute, project, structure};
+use super::{AreaAsk, Reload, SqliteView, execute, project, structure};
 use crate::{
 	session::{Pane, sqlite::Target},
 	settings::sqlite::DropSettings,
@@ -205,10 +206,7 @@ pub fn run(
 	let pending = db.call(move |c| {
 		let _span = tracing::debug_span!("tools_job").entered();
 		let result = job(c).map_err(|e| e.to_string());
-		let schema = (reload == Reload::Schema)
-			.then(|| c.reload_schema().ok().map(|()| c.schema().clone()))
-			.flatten();
-		Landed { result, status: Status::of(c), schema }
+		stencil_sqlite::engine::land(c, result, reload == Reload::Schema)
 	});
 	let changes = reload == Reload::Schema;
 	view

@@ -32,17 +32,14 @@
 //! from elsewhere (another block's tables) runs as SQL, as DB4S copies
 //! tables between databases.
 
-use std::{
-	collections::{HashMap, HashSet},
-	fmt::Write as _,
-};
+use std::collections::{HashMap, HashSet};
 
 use stencil_icons::Icon;
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_sqlite::{
-	Pending,
 	conn::{ObjectKind, Source},
 	ident::{self, ObjectId},
+	ops::{Engine as _, Op, Reply, Ticket},
 	project::ExpandedItem,
 	schema::{Objects, Schema},
 };
@@ -53,7 +50,7 @@ use stencil_ui::{
 use stencil_window::{CommandError, Settle};
 use stencil_window::{MessageBox, MessageKind, grammar::Grammar};
 
-use super::{Reload, SqliteView, browse, dialogs, execute, tools};
+use super::{Inbox, Reload, SqliteView, browse, dialogs, execute, tools};
 use crate::{
 	session::sqlite::{Area, SqliteBlock},
 	settings::sqlite::{DropSettings, SqliteSettings},
@@ -335,6 +332,19 @@ struct Press {
 	/// The row pressed inside a larger selection: selected alone when the
 	/// press ends without a drag.
 	collapse: Option<String>,
+	/// The statements (and rows) a drag from the Schema column carries,
+	/// read from the engine before the drag starts.
+	carried:  Carried,
+}
+
+/// What a drag of statements carries, while it is read.
+enum Carried {
+	/// Not asked yet.
+	Unasked,
+	/// Asked: the op.
+	Asked(Ticket),
+	/// Read.
+	Ready(String),
 }
 
 /// What a listing last showed, to skip unchanged rebuilds.
@@ -381,6 +391,32 @@ struct Listing {
 }
 
 impl Listing {
+	/// Takes the statements an armed press asked for from `inbox`; whether
+	/// they landed.
+	fn poll(&mut self, inbox: &mut Inbox) -> bool {
+		let Some(press) = &mut self.press else {
+			return false;
+		};
+		let Carried::Asked(ticket) = press.carried else {
+			return false;
+		};
+		let Some(reply) = inbox.take_ticket(ticket) else {
+			return false;
+		};
+		press.carried = Carried::Ready(match reply {
+			Reply::Text(Ok(text)) => text,
+			Reply::Text(Err(message)) => {
+				tracing::warn!(error = %message, "couldn't read the dragged tables' rows");
+				String::new()
+			},
+			other => {
+				tracing::warn!(?other, "a drag's statements got an unexpected reply");
+				String::new()
+			},
+		});
+		true
+	}
+
 	/// An empty listing in `list`.
 	fn new(list: NodeId) -> Self {
 		Self {
@@ -469,7 +505,7 @@ struct Counts {
 	/// The schema and data sequences they were counted at.
 	at:      Option<(u64, u64)>,
 	/// The count in flight.
-	pending: Option<Pending<Result<HashMap<String, u64>, String>>>,
+	pending: Option<Ticket>,
 }
 
 /// The Database Structure area.
@@ -494,7 +530,7 @@ pub struct StructureView {
 	/// The schema sequence the files were read at.
 	files_at:  Option<u64>,
 	/// The files in flight.
-	files_job: Option<Pending<Vec<(String, String)>>>,
+	files_job: Option<Ticket>,
 	/// Bumped whenever counts or files land.
 	facts:     u64,
 	/// Tools, project and dialogs state (`tools`).
@@ -512,31 +548,34 @@ impl StructureView {
 		self.counts.pending.is_some() || self.files_job.is_some() || self.tools.busy()
 	}
 
-	/// Takes its jobs' results; whether any landed.
-	pub fn poll(&mut self) -> bool {
-		let counted = if let Some(done) = self.counts.pending.as_mut().and_then(Pending::take) {
-			self.counts.pending = None;
-			match done {
-				Ok(by_name) => {
-					self.counts.by_name = by_name;
+	/// Takes its ops' results from `inbox`; whether any landed.
+	pub fn poll(&mut self, inbox: &mut Inbox) -> bool {
+		let counted = if let Some(reply) = inbox.take(&mut self.counts.pending) {
+			match reply {
+				Reply::Rows(Ok(rows)) => {
+					self.counts.by_name = row_counts(rows);
 					self.counts.error = None;
 				},
-				Err(e) => self.counts.error = Some(e),
+				Reply::Rows(Err(e)) => self.counts.error = Some(e),
+				other => self.counts.error = Some(format!("unexpected reply: {other:?}")),
 			}
 			self.facts += 1;
 			true
 		} else {
 			false
 		};
-		let listed = if let Some(list) = self.files_job.as_mut().and_then(Pending::take) {
-			self.files_job = None;
-			self.files = list.into_iter().collect();
+		let listed = if let Some(reply) = inbox.take(&mut self.files_job) {
+			self.files = match reply {
+				Reply::Databases(Ok(list)) => list.into_iter().collect(),
+				_ => HashMap::new(),
+			};
 			self.facts += 1;
 			true
 		} else {
 			false
 		};
-		counted || listed
+		let dragged = self.listing.poll(inbox);
+		counted || listed || dragged
 	}
 }
 
@@ -546,6 +585,13 @@ pub struct SchemaSheet {
 	pub root: NodeId,
 	/// The objects.
 	listing:  Listing,
+}
+
+impl SchemaSheet {
+	/// Takes its listing's results from `inbox`; whether any landed.
+	pub fn poll(&mut self, inbox: &mut Inbox) -> bool {
+		self.listing.poll(inbox)
+	}
 }
 
 /// The listing's events, wired the same in the area and the sheet.
@@ -709,7 +755,7 @@ fn start_jobs(view: &mut SqliteView) {
 	if s.files_at != Some(view.schema_seq) && s.files_job.is_none() {
 		s.files_at = Some(view.schema_seq);
 		if view.schema.schemata.len() > 1 {
-			s.files_job = Some(db.call(|c| c.databases().unwrap_or_default()));
+			s.files_job = Some(db.submit(Op::Databases));
 		} else if !s.files.is_empty() {
 			s.files.clear();
 			s.facts += 1;
@@ -719,26 +765,28 @@ fn start_jobs(view: &mut SqliteView) {
 	if s.counts.on && s.counts.at != Some(at) && s.counts.pending.is_none() {
 		s.counts.at = Some(at);
 		if let Some(sql) = row_counts_sql(&view.schema) {
-			s.counts.pending = Some(db.call(move |c| {
-				let rows = c.fetch_all(&sql, None).map_err(|e| e.to_string())?;
-				Ok(rows
-					.rows
-					.into_iter()
-					.filter_map(|r| {
-						let name = r.first()?.text().into_owned();
-						let n = match r.get(2)? {
-							stencil_sqlite::Value::Integer(n) => u64::try_from(*n).ok()?,
-							_ => return None,
-						};
-						Some((name, n))
-					})
-					.collect())
-			}));
+			s.counts.pending = Some(db.submit(Op::Rows { sql, limit: None, readonly: false }));
 		} else {
 			s.counts.by_name.clear();
 			s.facts += 1;
 		}
 	}
+}
+
+/// The row counts by table name in `rows` (name, …, count).
+fn row_counts(rows: stencil_sqlite::conn::Rows) -> HashMap<String, u64> {
+	rows
+		.rows
+		.into_iter()
+		.filter_map(|r| {
+			let name = r.first()?.text().into_owned();
+			let n = match r.get(2)? {
+				stencil_sqlite::Value::Integer(n) => u64::try_from(*n).ok()?,
+				_ => return None,
+			};
+			Some((name, n))
+		})
+		.collect()
 }
 
 /// The toolbar: Modify and Delete name what the selection is (Detach for
@@ -1262,8 +1310,12 @@ fn press(app: &mut Tern, id: u64, sheet: bool, key: &str, ev: &mut Event) {
 		} else {
 			listing.select(key);
 		}
-		listing.press =
-			Some(Press { at: (ev.x, ev.y), sql, collapse: within.then(|| key.to_owned()) });
+		listing.press = Some(Press {
+			at: (ev.x, ev.y),
+			sql,
+			collapse: within.then(|| key.to_owned()),
+			carried: Carried::Unasked,
+		});
 	}
 	let list = listing.list;
 	app.ui.focus(list);
@@ -1544,7 +1596,7 @@ fn current_item(app: &Tern, id: u64, sheet: bool) -> Option<Item> {
 /// Refresh: reads the schema again (DB4S's F5 in the Structure tab).
 pub fn refresh(app: &mut Tern, id: u64) {
 	if let Some(view) = app.stage.sqlite_mut(id).filter(|v| v.is_open()) {
-		view.exec("", Reload::Schema, |_| Ok(String::new()));
+		view.submit("", true, Op::Refresh { schema: true });
 		view.structure.counts.at = None;
 	}
 	app.render();
@@ -1905,22 +1957,28 @@ fn drag_move(app: &mut Tern, id: u64, sheet: bool, ev: &Event) {
 		return;
 	}
 	let sql = press.sql;
-	listing.press = None;
 	let items: Vec<(Item, String)> = listing
 		.picked()
 		.iter()
 		.map(|r| (r.item.clone(), r.sql.clone()))
 		.collect();
 	if items.is_empty() {
+		listing.press = None;
 		return;
 	}
 	let text = if sql && items.iter().any(|(i, _)| matches!(i, Item::Object(..))) {
-		statements(app, id, &items)
+		// The statements and rows come from the engine: the drag starts on a
+		// move once they landed.
+		let Some(text) = statements(app, id, sheet, &items) else {
+			return;
+		};
+		text
 	} else {
 		let items: Vec<Item> = items.into_iter().map(|(i, _)| i).collect();
 		drop_text(&items, app.session.settings.sqlite.drop)
 	};
 	if let Some(listing) = listing_mut(app, id, sheet) {
+		listing.press = None;
 		listing.dragging = true;
 	}
 	app.ui
@@ -1929,32 +1987,37 @@ fn drag_move(app: &mut Tern, id: u64, sheet: bool, ev: &Event) {
 
 /// The statements a drag from the Schema column carries (DB4S's SQL-column
 /// mime data): each object's `CREATE` statement, and after a table's its
-/// rows as `INSERT`s, read now.
-fn statements(app: &Tern, id: u64, items: &[(Item, String)]) -> String {
-	let Some(db) = app.stage.sqlite(id).and_then(|v| v.db.as_ref()) else {
-		return String::new();
+/// rows as `INSERT`s, once the engine read them for the armed press (asked
+/// for on the first call; `None` until they landed).
+fn statements(app: &mut Tern, id: u64, sheet: bool, items: &[(Item, String)]) -> Option<String> {
+	let objects: Vec<(String, Option<ObjectId>)> = items
+		.iter()
+		.filter_map(|(item, sql)| match item {
+			Item::Object(kind, oid) => {
+				Some((sql.clone(), (*kind == Kind::Table).then(|| oid.clone())))
+			},
+			_ => None,
+		})
+		.collect();
+	let view = app.stage.sqlite_mut(id)?;
+	let SqliteView { db, structure, schema_tree, .. } = view;
+	let listing = if sheet {
+		&mut schema_tree.listing
+	} else {
+		&mut structure.listing
 	};
-	let mut out = String::new();
-	for (item, sql) in items {
-		let Item::Object(kind, oid) = item else {
-			continue;
-		};
-		out.push_str(sql);
-		out.push_str(";\n");
-		if *kind != Kind::Table {
-			continue;
-		}
-		let select = format!("SELECT * FROM {};", oid.sql());
-		let rows = db
-			.call(move |c| c.fetch_all(&select, None))
-			.wait()
-			.and_then(Result::ok);
-		for row in rows.map_or_default(|r| r.rows) {
-			let values: Vec<String> = row.iter().map(ident::literal).collect();
-			writeln!(out, "INSERT INTO {} VALUES({});", oid.sql(), values.join(",")).ok();
-		}
+	let press = listing.press.as_mut()?;
+	match &press.carried {
+		Carried::Ready(text) => Some(text.clone()),
+		Carried::Asked(_) => None,
+		Carried::Unasked => {
+			let Some(db) = db else {
+				return Some(String::new());
+			};
+			press.carried = Carried::Asked(db.submit(Op::Inserts { objects }));
+			None
+		},
 	}
-	out
 }
 
 /// A drag over the listing: text from elsewhere (not this block's own

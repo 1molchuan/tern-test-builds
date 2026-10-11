@@ -292,6 +292,7 @@ pub mod identity;
 #[cfg(not(target_arch = "wasm32"))]
 mod json;
 pub(crate) mod legacy;
+pub mod omp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open;
 #[cfg(not(target_arch = "wasm32"))]

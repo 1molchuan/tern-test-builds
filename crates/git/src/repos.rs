@@ -12,29 +12,36 @@
 //! directory's worktree on a thread of its own and remembers the answer,
 //! so a directory asked about again resolves at once.
 //!
-//! A remote host's repositories are found and run on that host, through
-//! the [`Link`] the window registered for it ([`Repos::set_link`]); their
-//! jobs and events are the same.
+//! Where a repository runs is decided by its host's link: a host with a
+//! [`Link`] ([`Repos::set_link`], [`LOCAL`] included: a browser tab's one
+//! host) finds and runs its repositories there; [`LOCAL`] without one runs
+//! them in process once [`Repos::run_here`] said so; anything else fails
+//! ([`NO_GIT_HERE`] for [`LOCAL`]). Jobs and events are the same either way.
 
 use std::{
 	collections::{BTreeMap, BTreeSet},
 	path::{Path, PathBuf},
 	sync::Arc,
-	time::{Duration, Instant},
+	time::Duration,
 };
 
 use parking_lot::Mutex;
+use web_time::Instant;
 
 use crate::{
 	GitConfig, Waker,
-	ai::{Ai, AiEvent, AiReply, AiTask},
+	ai::AiTask,
 	model::{PullMode, Scope, Whitespace},
 	notes::{Level, Notes},
-	omp::{self, Omp},
 	ops::Op,
 	repo::{AiAsk, AiState, Quiet, RepoSession},
 	settings::GitSettings,
 	worker::Engine,
+};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use crate::{
+	ai::{Ai, AiEvent, AiReply},
+	omp::{self, Omp},
 };
 
 /// Warm repositories do no periodic work and expire even if no view renders.
@@ -56,6 +63,7 @@ struct Entry {
 	refreshed:  Instant,
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// A finished clone or init.
 enum Created {
 	/// The repository at this root.
@@ -66,6 +74,10 @@ enum Created {
 
 /// This machine's host slot in a [`Place`].
 pub const LOCAL: u8 = 0;
+
+/// Why [`LOCAL`]'s repositories cannot open: no link, and this build runs no
+/// git of its own ([`Repos::run_here`]).
+pub const NO_GIT_HERE: &str = "This device runs git on attached hosts: open the repository on one";
 
 /// Where a repository is: the host it is on ([`LOCAL`], or a remote host's
 /// slot) and its worktree root (or a directory in it, while being found)
@@ -89,11 +101,6 @@ impl Place {
 		Self { host: LOCAL, root }
 	}
 
-	/// Whether it is on this machine.
-	pub const fn is_local(&self) -> bool {
-		self.host == LOCAL
-	}
-
 	/// `root` on the same host.
 	#[must_use]
 	pub const fn at(&self, root: PathBuf) -> Self {
@@ -101,8 +108,8 @@ impl Place {
 	}
 }
 
-/// A remote host's git: finds worktrees and runs repositories' jobs on that
-/// host (its daemon's machine). Its engines' events arrive in the
+/// A host's git: finds worktrees and runs repositories' jobs on that host
+/// (its daemon's machine). Its engines' events arrive in the
 /// background and wake the window themselves.
 pub trait Link {
 	/// Finds the worktree holding `dir` there with `config`; `done` gets
@@ -137,11 +144,41 @@ impl Opening {
 	}
 }
 
+/// Where the worktree holding a directory is ([`Repos::locate`]), without
+/// opening it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Located {
+	/// Being found off the UI thread; [`Repos::poll`] reports the change.
+	Finding,
+	/// Its worktree root (on the directory's host).
+	At(Place),
+	/// Not inside a git worktree, or git could not tell: why.
+	Outside(String),
+}
+
 /// What finding a directory's worktree gave: its root (on the directory's
 /// host), or why not.
 pub type Found = Result<PathBuf, String>;
 
-/// A remote host's [`Link`], and which one it is.
+/// Where a host's repositories run.
+enum Route<'a> {
+	/// Through the host's link.
+	Link(&'a dyn Link),
+	/// In process ([`Repos::run_here`]).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Here,
+}
+
+/// This machine's in-process engine ([`Repos::run_here`]).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+struct Here {
+	/// Where snapshot caches live; `None` caches nothing.
+	cache: Option<PathBuf>,
+	/// The AI assistant.
+	ai:    Ai,
+}
+
+/// A host's [`Link`], and which one it is.
 struct Linked {
 	/// Bumped each time the host's link is replaced: a find the old one
 	/// answers late is dropped.
@@ -172,57 +209,72 @@ pub struct Repos {
 	pub version:  u64,
 	/// Open repositories by place.
 	entries:      BTreeMap<Place, Entry>,
-	/// The AI assistant.
-	ai:           Ai,
+	/// This machine's in-process engine, once [`Self::run_here`] started it.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	here:         Option<Here>,
 	/// AI tickets in flight: (ticket, repository).
 	ai_tickets:   Vec<(u64, Place)>,
 	/// Finished clones and inits.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	created:      Arc<Mutex<Vec<Created>>>,
-	/// What finding each directory's worktree gave ([`Self::open`]);
-	/// failures are forgotten when the settings change.
+	/// What finding each directory's worktree gave ([`Self::open`],
+	/// [`Self::locate`]); failures are forgotten when the settings change.
 	found:        BTreeMap<Place, Found>,
 	/// Directories whose worktree is being found.
 	finding:      BTreeSet<Place>,
+	/// Directories being found that an [`Self::open`] asked for: their
+	/// worktree opens once found.
+	opening:      BTreeSet<Place>,
+	/// Directories [`Self::locate`] asked about, for [`Self::poll`] to find.
+	asked:        Mutex<BTreeSet<Place>>,
 	/// Finished finds, queued by their threads, with their host's link
 	/// generation.
 	finds:        Arc<Mutex<Vec<(Place, u64, Found)>>>,
-	/// Remote hosts' links by host slot.
+	/// Hosts' links by host slot.
 	links:        BTreeMap<u8, Linked>,
 	/// Wakes the window.
 	waker:        Waker,
-	/// Where snapshot caches live; `None` caches nothing.
-	cache:        Option<PathBuf>,
 	/// The settings last configured.
 	settings:     GitSettings,
 }
 
 impl Repos {
-	/// Starts with no repository open. `cache` is where snapshot caches
-	/// live; `None` caches nothing (ephemeral, headless sessions). The AI
-	/// assistant asks one omp inference server, started from the command
-	/// `launch_omp` builds.
-	pub fn new(
-		settings: &GitSettings,
-		waker: Waker,
-		cache: Option<PathBuf>,
-		launch_omp: omp::Launcher,
-	) -> Self {
+	/// Starts with no repository open and no engine: hosts' links
+	/// ([`Self::set_link`]) and [`Self::run_here`] say where repositories
+	/// run.
+	pub fn new(settings: &GitSettings, waker: Waker) -> Self {
 		Self {
 			notes: Notes::default(),
 			creating: None,
 			version: 1,
 			entries: BTreeMap::new(),
-			ai: Ai::spawn(settings.ai_config(&Omp::new(launch_omp)), waker.callback()),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			here: None,
 			ai_tickets: Vec::new(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			created: Arc::new(Mutex::new(Vec::new())),
 			found: BTreeMap::new(),
 			finding: BTreeSet::new(),
+			opening: BTreeSet::new(),
+			asked: Mutex::new(BTreeSet::new()),
 			finds: Arc::new(Mutex::new(Vec::new())),
 			links: BTreeMap::new(),
 			waker,
-			cache,
 			settings: settings.clone(),
 		}
+	}
+
+	/// This machine runs host [`LOCAL`]'s repositories in process (unless a
+	/// link for [`LOCAL`] is set): workers with snapshots cached under
+	/// `cache` (`None` caches nothing: ephemeral, headless sessions), and AI
+	/// help from one omp inference server started from the command `launch`
+	/// builds.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub fn run_here(&mut self, cache: Option<PathBuf>, launch: omp::Launcher) {
+		let ai = Ai::spawn(self.settings.ai_config(&Omp::new(launch)), self.waker.callback());
+		self.here = Some(Here { cache, ai });
+		self.found.retain(|place, _| place.host != LOCAL);
+		self.touch();
 	}
 
 	/// Wakes the window from background threads.
@@ -247,16 +299,21 @@ impl Repos {
 			custom_git = settings.use_git_executable,
 			"git settings applied"
 		);
+		let links = &self.links;
 		for (place, entry) in &mut self.entries {
-			entry.repo.configure(if place.is_local() {
-				config.clone()
-			} else {
+			let linked = links.get(&place.host).is_some_and(|l| l.link.is_some());
+			entry.repo.configure(if linked {
 				config.for_remote()
+			} else {
+				config.clone()
 			});
 			entry.repo.limit = entry.repo.limit.max(settings.commit_limit());
 			entry.repo.set_whitespace(settings.diff_whitespace);
 		}
-		self.ai.configure(settings.ai_config(&self.ai.config().omp));
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if let Some(here) = &mut self.here {
+			here.ai.configure(settings.ai_config(&here.ai.config().omp));
+		}
 		// A directory git could not read may read with another executable.
 		self.found.retain(|_, found| found.is_ok());
 		self.touch();
@@ -267,20 +324,18 @@ impl Repos {
 		self.version += 1;
 	}
 
-	/// Finds and runs host `host`'s repositories through `link` from now on
-	/// (`Err`: the host went away, or its daemon runs no git: why). Its
-	/// repositories open through the old link close, and what was found
-	/// there is forgotten: the views open them again through the new one.
+	/// Finds and runs host `host`'s repositories ([`LOCAL`] included)
+	/// through `link` from now on (`Err`: the host went away, or its daemon
+	/// runs no git: why). Its repositories open through the old link close,
+	/// and what was found there is forgotten: the views open them again
+	/// through the new one.
 	pub fn set_link(&mut self, host: u8, link: Result<Box<dyn Link>, String>) {
-		if host == LOCAL {
-			return;
-		}
 		let generation = self.links.get(&host).map_or(0, |l| l.generation + 1);
 		let (link, missing) = match link {
 			Ok(link) => (Some(link), String::new()),
 			Err(why) => (None, why),
 		};
-		tracing::debug!(host, linked = link.is_some(), "remote git link set");
+		tracing::debug!(host, linked = link.is_some(), "git link set");
 		self
 			.links
 			.insert(host, Linked { generation, link, missing });
@@ -288,9 +343,15 @@ impl Repos {
 		self.entries.retain(|place, _| place.host != host);
 		self.found.retain(|place, _| place.host != host);
 		self.finding.retain(|place| place.host != host);
+		self.opening.retain(|place| place.host != host);
+		self.asked.lock().retain(|place| place.host != host);
 		self.ai_tickets.retain(|(_, place)| place.host != host);
 		if self.entries.len() != before {
-			tracing::info!(host, closed = before - self.entries.len(), "remote repositories closed");
+			tracing::info!(
+				host,
+				closed = before - self.entries.len(),
+				"the host's repositories closed"
+			);
 		}
 		self.touch();
 	}
@@ -300,17 +361,31 @@ impl Repos {
 		self.links.get(&host).is_some_and(|l| l.link.is_some())
 	}
 
-	/// Host `host`'s link generation (0 for this machine and hosts never
-	/// linked).
+	/// Host `host`'s link generation (0 for hosts never linked).
 	fn generation(&self, host: u8) -> u64 {
 		self.links.get(&host).map_or(0, |l| l.generation)
 	}
 
-	/// Host `host`'s link, or why there is none.
-	fn link(&self, host: u8) -> Result<&dyn Link, String> {
+	/// Whether host `host`'s repositories run in process: [`LOCAL`] without
+	/// a link, once [`Self::run_here`] was called.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn runs_here(&self, host: u8) -> bool {
+		host == LOCAL && self.here.is_some() && !self.linked(host)
+	}
+
+	/// Where host `host`'s repositories run: its link, else in process
+	/// ([`LOCAL`] after [`Self::run_here`]), else why neither.
+	fn route(&self, host: u8) -> Result<Route<'_>, String> {
+		if let Some(Linked { link: Some(link), .. }) = self.links.get(&host) {
+			return Ok(Route::Link(link.as_ref()));
+		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if self.runs_here(host) {
+			return Ok(Route::Here);
+		}
 		match self.links.get(&host) {
-			Some(Linked { link: Some(link), .. }) => Ok(link.as_ref()),
 			Some(Linked { missing, .. }) if !missing.is_empty() => Err(missing.clone()),
+			_ if host == LOCAL => Err(String::from(NO_GIT_HERE)),
 			_ => Err(String::from("the host is not connected")),
 		}
 	}
@@ -340,15 +415,41 @@ impl Repos {
 				// A host without a link fails at once.
 				match self.found.get(dir) {
 					Some(Err(error)) => Opening::Failed(error.clone()),
-					_ => Opening::Finding,
+					_ => {
+						self.opening.insert(dir.clone());
+						Opening::Finding
+					},
 				}
 			},
 		}
 	}
 
+	/// Finds the worktree holding `dir` without opening it (Files tabs,
+	/// the palette), from views that only read: the first call asks
+	/// [`Self::poll`] to find it off the UI thread and says
+	/// [`Located::Finding`]; the answer is kept, as [`Self::open`]'s is.
+	pub fn locate(&self, dir: &Place) -> Located {
+		if self.entries.contains_key(dir) {
+			return Located::At(dir.clone());
+		}
+		match self.found.get(dir) {
+			Some(Ok(root)) => Located::At(dir.at(root.clone())),
+			Some(Err(error)) => Located::Outside(error.clone()),
+			None => {
+				if let Err(error) = self.route(dir.host) {
+					return Located::Outside(error);
+				}
+				if !self.finding.contains(dir) && self.asked.lock().insert(dir.clone()) {
+					self.waker.wake();
+				}
+				Located::Finding
+			},
+		}
+	}
+
 	/// Forgets that finding the repository holding `dir` failed, so the next
-	/// [`Self::open`] looks again: the user asked again, and may have made
-	/// the checkout or settled what git refused since.
+	/// [`Self::open`] or [`Self::locate`] looks again: the user asked again, and
+	/// may have made the checkout or settled what git refused since.
 	pub fn retry(&mut self, dir: &Place) {
 		if matches!(self.found.get(dir), Some(Err(_))) {
 			tracing::debug!(host = dir.host, dir = %dir.root.display(), "finding the repository again");
@@ -380,24 +481,28 @@ impl Repos {
 			finds.lock().push((owned, generation, found));
 			wake();
 		};
-		if !dir.is_local() {
-			match self.link(dir.host) {
-				Ok(link) => link.find(&dir.root, &config.for_remote(), Box::new(done)),
-				Err(error) => {
-					self.finding.remove(dir);
-					self.found.insert(dir.clone(), Err(error));
-				},
-			}
-			return;
-		}
-		let path = dir.root.clone();
-		let spawned = std::thread::Builder::new()
-			.name(String::from("git-find"))
-			.spawn(move || done(crate::discover(&path, &config)));
-		if let Err(error) = spawned {
-			tracing::error!(error = %error, "cannot start the repository finder");
+		let failed = match self.route(dir.host) {
+			Ok(Route::Link(link)) => {
+				link.find(&dir.root, &config.for_remote(), Box::new(done));
+				None
+			},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Ok(Route::Here) => {
+				let path = dir.root.clone();
+				std::thread::Builder::new()
+					.name(String::from("git-find"))
+					.spawn(move || done(crate::discover(&path, &config)))
+					.map_err(|error| {
+						tracing::error!(error = %error, "cannot start the repository finder");
+						error.to_string()
+					})
+					.err()
+			},
+			Err(error) => Some(error),
+		};
+		if let Some(error) = failed {
 			self.finding.remove(dir);
-			self.found.insert(dir.clone(), Err(error.to_string()));
+			self.found.insert(dir.clone(), Err(error));
 		}
 	}
 
@@ -409,11 +514,15 @@ impl Repos {
 			return Ok(());
 		}
 		let config = self.settings.git_config();
-		let mut repo = if root.is_local() {
-			RepoSession::open(root.root.clone(), config, self.cache.clone(), &self.waker)
-		} else {
-			let engine = self.link(root.host)?.open(&root.root, config.for_remote());
-			RepoSession::with_engine(root.clone(), engine)
+		let mut repo = match self.route(root.host)? {
+			Route::Link(link) => {
+				RepoSession::with_engine(root.clone(), link.open(&root.root, config.for_remote()))
+			},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Route::Here => {
+				let cache = self.here.as_ref().and_then(|here| here.cache.clone());
+				RepoSession::open(root.root.clone(), config, cache, &self.waker)
+			},
 		};
 		repo.limit = self.settings.commit_limit();
 		repo.whitespace = self.settings.diff_whitespace;
@@ -546,6 +655,7 @@ impl Repos {
 
 	// -------------------------------------------------------- init & clone
 
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	/// Creates a repository in `dir` (made if missing) on the default branch
 	/// from the settings; [`Self::poll`] opens it.
 	pub fn init(&mut self, dir: PathBuf) {
@@ -556,6 +666,7 @@ impl Repos {
 		self.spawn_create(move || crate::ops::init(&config, &dir, &branch));
 	}
 
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	/// Clones `url` into `dest`; [`Self::poll`] opens it.
 	pub fn clone_repo(&mut self, url: String, dest: PathBuf) {
 		let config = self.settings.git_config();
@@ -564,6 +675,7 @@ impl Repos {
 		self.spawn_create(move || crate::ops::clone(&config, &url, &dest));
 	}
 
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	/// Runs a clone or init on its own thread, then finds the new worktree's
 	/// root there too, queueing the result.
 	fn spawn_create(
@@ -677,11 +789,26 @@ impl Repos {
 	}
 
 	/// Starts AI-assisted staging of `root`'s unstaged changes against
-	/// `instruction` ([`crate::ai_stage`]).
+	/// `instruction` ([`crate::ai_stage`]): only for repositories that run in
+	/// process, since the run reads and stages files through git here.
 	pub fn ai_stage(&mut self, root: &Place, instruction: &str) {
-		let (ai, git, wake) =
-			(self.ai.config().clone(), self.settings.git_config(), self.waker.callback());
-		self.with(root, |repo, notes| repo.ai_stage(instruction, ai, git, wake, notes));
+		if instruction.trim().is_empty() || self.get(root).is_none() {
+			return;
+		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if let Some(here) = &self.here
+			&& self.runs_here(root.host)
+		{
+			let (ai, git, wake) =
+				(here.ai.config().clone(), self.settings.git_config(), self.waker.callback());
+			self.with(root, |repo, notes| repo.ai_stage(instruction, ai, git, wake, notes));
+			return;
+		}
+		self.notes.push(
+			Level::Info,
+			"AI staging works in this machine's repositories",
+			"Stage the changes of a repository on a remote host by hand",
+		);
 	}
 
 	// ---------------------------------------------------------------- poll
@@ -697,19 +824,43 @@ impl Repos {
 		self.evict(Instant::now());
 		let notes_before = self.notes.pending();
 		let mut polled = Polled::default();
+		let asked = std::mem::take(&mut *self.asked.lock());
+		for dir in asked {
+			if !self.found.contains_key(&dir) && !self.entries.contains_key(&dir) {
+				self.find(&dir);
+				polled.changed |= self.found.contains_key(&dir);
+			}
+		}
 		for (root, entry) in &mut self.entries {
 			let repo = &mut entry.repo;
 			let version = repo.version;
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			repo.poll_ai_stage(&mut self.notes);
 			for (scope, patch) in repo.poll(&mut self.notes, quiet) {
-				if let Some(task) = ai_task(repo, &scope, patch) {
-					let ticket = self.ai.submit(task);
+				let Some(task) = ai_task(repo, &scope, patch) else {
+					continue;
+				};
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				if let Some(here) = &self.here {
+					let ticket = here.ai.submit(task);
 					self.ai_tickets.push((ticket, root.clone()));
+					continue;
 				}
+				drop(task);
+				repo.ai_result(AiState::Failed(String::from(
+					"AI help runs in Tern on the desktop for now",
+				)));
 			}
 			polled.changed |= repo.version != version;
 		}
-		for (ticket, event) in self.ai.drain() {
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		let answered = self
+			.here
+			.as_ref()
+			.map(|here| here.ai.drain())
+			.unwrap_or_default();
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		for (ticket, event) in answered {
 			let Some(at) = self.ai_tickets.iter().position(|(t, _)| *t == ticket) else {
 				continue;
 			};
@@ -733,7 +884,8 @@ impl Repos {
 				continue;
 			}
 			self.finding.remove(&dir);
-			if let Ok(root) = &found
+			if self.opening.remove(&dir)
+				&& let Ok(root) = &found
 				&& let Err(error) = self.start(&dir.at(root.clone()))
 			{
 				found = Err(error);
@@ -749,7 +901,9 @@ impl Repos {
 			self.found.insert(dir, found);
 			polled.changed = true;
 		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		let created: Vec<Created> = std::mem::take(&mut *self.created.lock());
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		for result in created {
 			self.creating = None;
 			match result {
@@ -853,8 +1007,11 @@ mod tests {
 		}
 	}
 
+	/// Repositories this machine runs in process, caching nothing.
 	fn repos() -> Repos {
-		Repos::new(&GitSettings::default(), Waker::default(), None, || None)
+		let mut repos = Repos::new(&GitSettings::default(), Waker::default());
+		repos.run_here(None, || None);
+		repos
 	}
 
 	#[test]
@@ -1012,5 +1169,58 @@ mod tests {
 		repos.set_link(3, Err(String::from("the host's Tern is too old")));
 		assert!(repos.get(&found).is_none(), "the link's repositories close with it");
 		assert_eq!(repos.open(&there), Opening::Failed(String::from("the host's Tern is too old")));
+	}
+
+	/// Without [`Repos::run_here`] (a browser tab), [`LOCAL`] has no git of
+	/// its own: its repositories run through the link set for it.
+	#[test]
+	fn a_link_on_local_runs_its_repositories_without_run_here() {
+		let checkouts = Checkouts::new();
+		let here = checkouts.add("r");
+		let mut repos = Repos::new(&GitSettings::default(), Waker::default());
+		assert_eq!(repos.open(&here), Opening::Failed(String::from(NO_GIT_HERE)));
+		repos.set_link(LOCAL, Ok(Box::new(Loopback)));
+		assert!(repos.linked(LOCAL));
+		assert_eq!(repos.open(&here), Opening::Finding);
+		repos.poll();
+		let opened = repos.open(&here);
+		let Opening::Open(found) = opened else {
+			panic!("not found: {opened:?}");
+		};
+		assert_eq!(found.host, LOCAL);
+		poll_until(&mut repos, |r| r.get(&found).is_some_and(|repo| repo.ready));
+		repos.set_link(LOCAL, Err(String::from("the daemon went away")));
+		assert!(repos.get(&found).is_none(), "the link's repositories close with it");
+		assert_eq!(repos.open(&here), Opening::Failed(String::from("the daemon went away")));
+	}
+
+	/// [`Repos::locate`] finds a directory's worktree and keeps the answer
+	/// without opening the repository; a later [`Repos::open`] opens it.
+	#[test]
+	fn locate_finds_the_worktree_without_opening_it() {
+		let checkouts = Checkouts::new();
+		let here = checkouts.add("r");
+		std::fs::create_dir_all(here.root.join("sub")).unwrap();
+		let dir = here.at(here.root.join("sub"));
+		let mut repos = repos();
+		assert_eq!(repos.locate(&dir), Located::Finding);
+		poll_until(&mut repos, |r| r.found.contains_key(&dir));
+		let Located::At(root) = repos.locate(&dir) else {
+			panic!("not located: {:?}", repos.locate(&dir));
+		};
+		assert_eq!(
+			std::fs::canonicalize(&root.root).unwrap(),
+			std::fs::canonicalize(&here.root).unwrap()
+		);
+		assert!(repos.get(&root).is_none(), "locate does not open");
+		assert_eq!(repos.roots().count(), 0);
+		assert_eq!(repos.open(&dir), Opening::Open(root.clone()));
+		assert!(repos.get(&root).is_some());
+
+		let outside = Place::local(checkouts.0.join("plain"));
+		std::fs::create_dir_all(&outside.root).unwrap();
+		assert_eq!(repos.locate(&outside), Located::Finding);
+		poll_until(&mut repos, |r| r.found.contains_key(&outside));
+		assert!(matches!(repos.locate(&outside), Located::Outside(_)));
 	}
 }

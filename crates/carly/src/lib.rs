@@ -15,6 +15,8 @@
 //!     └──── Event (reply, tool calls, alerts, voice) ┘
 //! ```
 //!
+//! - [`event`]: what crosses between Carly and her window (tools, calls,
+//!   answers, [`Event`]s), on every target.
 //! - [`rpc`]: the child process and its line protocol.
 //! - [`agent`]: [`Agent`], the queue of work, turns and events.
 //! - [`memory`]: the workspace of Markdown files (openclaw's layout).
@@ -24,19 +26,27 @@
 //!   their parsing back into what the host wrapped around them.
 //! - [`history`]: the conversation omp keeps, read back as exchanges for the
 //!   window to show.
+//!
+//! The engine ([`agent`], [`rpc`], [`memory`]) needs threads, processes and a
+//! disk, so it is not built for wasm32; the window's types build everywhere.
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod agent;
+pub mod event;
 pub mod heartbeat;
 pub mod history;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod memory;
 pub mod prompt;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod rpc;
 pub mod schedule;
 
-pub use agent::{
-	Agent, Answer, Attachment, Call, Config, Event, IDLE, Image, Origin, Tool, ToolState, Voice,
-};
+#[cfg(not(target_arch = "wasm32"))]
+pub use agent::{Agent, Config, IDLE};
+pub use event::{Answer, Attachment, Call, Event, Image, Origin, Tool, ToolState, Voice};
 pub use history::{Exchange, Step};
 pub use prompt::{Asked, Mention, MentionKind, Request};
+#[cfg(not(target_arch = "wasm32"))]
 pub use rpc::{Launcher, Wake};
 pub use schedule::{By, Days, Outcome, Run, Schedule, ScheduleError, Task, TaskId, When};

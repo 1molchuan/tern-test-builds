@@ -18,7 +18,8 @@
 //! ```
 //!
 //! Folded files from other tools (no header) read as one thread named after
-//! the file's process: every frame a function.
+//! the file's process: every frame a function. [`super::Parser`] reads them a
+//! line at a time, however their text arrives.
 
 use std::{collections::HashMap, fmt::Write as _, io, path::Path};
 
@@ -113,32 +114,57 @@ fn clean(text: &str) -> String {
 		.collect()
 }
 
-/// Reads folded stacks, with or without Tern's header.
-///
-/// # Errors
-/// [`Error::Unreadable`] when a line is not `frames count`.
-pub fn parse(text: &str) -> Result<Profile, Error> {
-	let _span = tracing::debug_span!("profile_parse_folded", bytes = text.len()).entered();
-	let ours = text.lines().next().is_some_and(|l| l.trim() == MAGIC);
-	let mut builder = Builder::new(Meta { tool: String::from("folded"), ..Meta::default() });
-	let mut calls = Vec::new();
-	let mut lone = None;
-	for (n, line) in text.lines().enumerate() {
+/// Folded stacks, with or without Tern's header, being read a line at a
+/// time.
+pub(super) struct Reader {
+	/// Under Tern's header: a line's first frame is its thread.
+	ours:    bool,
+	/// The profile so far.
+	builder: Builder,
+	/// Scratch for a stack's frames.
+	calls:   Vec<u32>,
+	/// The one thread of stacks without the header, once one was read.
+	lone:    Option<u32>,
+	/// Lines read so far.
+	lines:   usize,
+}
+
+impl Reader {
+	/// A reader past `blank` blank lines whose next line is `first`: Tern's
+	/// header when it is the text's very first line.
+	pub(super) fn new(blank: usize, first: &str) -> Self {
+		Self {
+			ours:    blank == 0 && first.trim() == MAGIC,
+			builder: Builder::new(Meta { tool: String::from("folded"), ..Meta::default() }),
+			calls:   Vec::new(),
+			lone:    None,
+			lines:   blank,
+		}
+	}
+
+	/// Reads the next line.
+	///
+	/// # Errors
+	/// [`Error::Unreadable`] when it is not `frames count`.
+	pub(super) fn line(&mut self, line: &str) -> Result<(), Error> {
+		let Self { ours, builder, calls, lone, lines } = self;
+		let n = *lines;
+		*lines += 1;
 		let line = line.trim_end();
 		if line.is_empty() {
-			continue;
+			return Ok(());
 		}
 		if let Some(rest) = line.strip_prefix('#') {
-			if ours && let Some((key, value)) = rest.split_once(':') {
+			if *ours && let Some((key, value)) = rest.split_once(':') {
 				header(builder.meta_mut(), key.trim(), value.trim());
 			}
-			continue;
+			return Ok(());
 		}
 		let bad = || Error::Unreadable(format!("Line {} is not folded stacks: “{line}”", n + 1));
 		let (stack, weight) = line.rsplit_once(' ').ok_or_else(bad)?;
 		let weight: u64 = weight.parse().map_err(|_| bad())?;
 		let mut frames = stack.split(';');
-		let thread = if ours {
+		let thread = if *ours {
 			let name = frames.next().unwrap_or_default();
 			builder.thread(name)
 		} else {
@@ -149,9 +175,14 @@ pub fn parse(text: &str) -> Result<Profile, Error> {
 			let (name, module) = split_module(frame);
 			calls.push(builder.frame(name, module));
 		}
-		builder.stack(thread, &calls, weight);
+		builder.stack(thread, calls, weight);
+		Ok(())
 	}
-	Ok(builder.finish())
+
+	/// The profile read.
+	pub(super) fn finish(self) -> Profile {
+		self.builder.finish()
+	}
 }
 
 /// Fills `meta` from header line `key: value`.

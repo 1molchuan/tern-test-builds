@@ -3314,7 +3314,7 @@ impl Session {
 			changed |= !events.is_empty();
 			let seen = focus == Some(pane.id);
 			#[cfg(not(target_arch = "wasm32"))]
-			let local = hosts::host_of(pane.id) == hosts::LOCAL;
+			let local = hosts::on_this_machine(hosts::host_of(pane.id));
 			for event in events {
 				// omp names the theme it shows in its surfaces' palette.
 				if let Event::SurfaceChanged(key) = &event
@@ -3408,12 +3408,14 @@ impl Session {
 								}
 							}
 						}
-						// On a remote host: the repository a git block found
-						// holding the directory there.
+						// On another host: the repository found holding the
+						// directory there; a directory found outside one is
+						// looked at again, as the command may have made one.
 						#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 						if !local {
 							use stencil_git::{repo::RepoSession, repos::Place};
 							let dir = Place::new(hosts::host_of(pane.id), pane.cwd.clone());
+							self.repos.retry(&dir);
 							if let Some(root) = self.repos.holding(&dir).map(RepoSession::location) {
 								self.repos.refresh(&root);
 							}

@@ -65,7 +65,7 @@ use std::{
 
 use stencil_icons::Icon;
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle, Select, SelectHandle};
-use stencil_notebook::CellKind;
+use stencil_notebook::{CellKind, store::Export};
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBehavior, Ui, css::Length, ui,
 };
@@ -128,6 +128,8 @@ pub struct Notebooks {
 	continuing: bool,
 	/// The folder dialogs used last.
 	last_dir:   Option<PathBuf>,
+	/// Exports writing on workers: the file and its result.
+	exports:    Vec<(PathBuf, crossbeam_channel::Receiver<std::io::Result<()>>)>,
 }
 
 impl Notebooks {
@@ -557,6 +559,7 @@ pub fn poll(app: &mut Tern) {
 		landed |= inspect::poll(app, id);
 		landed |= next_input::apply(app, id);
 	}
+	landed |= io::poll_exports(app);
 	if app.notebooks.images.poll() {
 		let Tern { ui, stage, .. } = app;
 		for view in stage.notebook_views() {
@@ -1040,9 +1043,9 @@ fn chord_in(app: &mut Tern, id: u64, chord: NotebookChord) {
 		NotebookChord::Rename => io::ask_save_as(app, id, true),
 		NotebookChord::RevertCheckpoint => io::ask_revert(app, id),
 		NotebookChord::Reload => io::ask_reload(app, id),
-		NotebookChord::ExportPython => io::ask_export(app, id, io::Export::Python),
-		NotebookChord::ExportMarkdown => io::ask_export(app, id, io::Export::Markdown),
-		NotebookChord::ExportHtml => io::ask_export(app, id, io::Export::Html),
+		NotebookChord::ExportPython => io::ask_export(app, id, Export::Python),
+		NotebookChord::ExportMarkdown => io::ask_export(app, id, Export::Markdown),
+		NotebookChord::ExportHtml => io::ask_export(app, id, Export::Html),
 		NotebookChord::Sheet(sheet) => toggle_sheet(app, id, sheet),
 		NotebookChord::Shortcuts => {
 			super::prefs::open(app, Some(super::prefs::Page::Keyboard));
@@ -1511,7 +1514,7 @@ pub fn menu_action(app: &mut Tern, id: &str) -> bool {
 		},
 		EXPORT_ITEM => {
 			if let Some(id) = block(app) {
-				io::ask_export(app, id, io::Export::Python);
+				io::ask_export(app, id, Export::Python);
 			}
 		},
 		_ => return false,

@@ -16,8 +16,9 @@
 //! The judge is omp ([`ai::chat`]) asked for level probabilities as JSON;
 //! [`parse_level`] reads them.
 
+use std::fmt::Write as _;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use std::{
-	fmt::Write as _,
 	io::Read as _,
 	path::Path,
 	sync::{
@@ -26,14 +27,15 @@ use std::{
 	},
 };
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use crate::{Repo, ai::AiConfig, lines};
 use crate::{
-	Repo,
-	ai::{self, AiConfig},
-	lines::{self, FileHunks},
-	model::LineSel,
+	ai,
+	model::{FileHunks, LineSel},
 	ops::Op,
 };
 
@@ -201,6 +203,7 @@ pub fn units(
 	(out, paths)
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// The head of an untracked file as text (`…` marks a longer file);
 /// `None` when it is binary (a NUL) or unreadable.
 pub fn read_head(path: &Path) -> Option<String> {
@@ -226,6 +229,7 @@ pub fn read_head(path: &Path) -> Option<String> {
 	})
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// System message of a unit judgment.
 const UNIT_SYSTEM: &str = "You judge which working-tree changes belong to a git commit the user \
                            described. Reply with one JSON object and nothing else.";
@@ -399,6 +403,7 @@ pub fn decide(units: &[Unit], total_files: usize, scores: &[f64], none: Option<f
 	Plan { op, outcome }
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// Progress and result of a background run.
 #[derive(Default)]
 struct Shared {
@@ -408,6 +413,7 @@ struct Shared {
 	result:   Option<Result<Plan, String>>,
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// A background AI staging run.
 pub struct Run {
 	/// Progress and result.
@@ -416,6 +422,7 @@ pub struct Run {
 	cancel: Arc<AtomicBool>,
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 impl Run {
 	/// Starts judging `repo`'s unstaged `tracked` and `untracked` paths
 	/// against `instruction` on a background thread; `wake` runs after
@@ -477,12 +484,14 @@ impl Run {
 	}
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 impl Drop for Run {
 	fn drop(&mut self) {
 		self.cancel();
 	}
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// The whole run: read, judge, verify, decide.
 fn run(
 	repo: &Repo,
@@ -570,7 +579,7 @@ fn run(
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::lines::HunkLines;
+	use crate::model::HunkLines;
 
 	fn hunk(change: &str, new: u32) -> HunkLines {
 		HunkLines { lines: vec![LineSel { old: None, new: Some(new) }], change: change.to_owned() }

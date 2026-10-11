@@ -21,7 +21,12 @@ use stencil_kit::{
 	grid::{EditStart, Pos},
 };
 use stencil_sqlite::{
-	Pending, Value, conn::coerce_edit, filter::CellFilter, ident, query::rowid_value,
+	Value,
+	conn::coerce_edit,
+	filter::CellFilter,
+	ident,
+	ops::{Engine as _, Op, Reply, Ticket},
+	query::rowid_value,
 };
 use stencil_ui::{DragData, EventKind, Key, NodeId, Ui, ui};
 
@@ -50,7 +55,7 @@ pub struct Editing {
 	/// The values, once loaded (`None` is `NULL`).
 	values:      Vec<Option<String>>,
 	/// Their query.
-	pending:     Option<Pending<Result<Vec<Option<String>>, String>>>,
+	pending:     Option<Ticket>,
 	/// The values the list shows now (indices into `values`).
 	shown:       Vec<usize>,
 	/// The highlighted row of `shown`.
@@ -237,22 +242,7 @@ pub fn opened(app: &mut Tern, id: u64, row: usize, col: usize, input: NodeId, sl
 		None => (ListKind::Complete, None),
 	};
 	let pending = match (sql, view.db.as_ref()) {
-		(Some(sql), Some(db)) => Some(db.call(move |c| {
-			c.fetch_all(&sql, None)
-				.map_err(|e| e.to_string())
-				.map(|rows| {
-					rows
-						.rows
-						.into_iter()
-						.map(|r| {
-							r.into_iter()
-								.next()
-								.filter(|v| !v.is_null())
-								.map(|v| v.text().into_owned())
-						})
-						.collect()
-				})
-		})),
+		(Some(sql), Some(db)) => Some(db.submit(Op::Rows { sql, limit: None, readonly: false })),
 		_ => None,
 	};
 	let fresh = !view.browse.wired.contains(&input);
@@ -286,18 +276,28 @@ pub fn closed(app: &mut Tern, id: u64) {
 
 /// Takes the editor list's values when they land; whether they did.
 pub fn poll(app: &mut Tern, id: u64) -> bool {
-	let Some(editing) = app
-		.stage
-		.sqlite_mut(id)
-		.and_then(|v| v.browse.editing.as_mut())
-	else {
+	let Some(view) = app.stage.sqlite_mut(id) else {
 		return false;
 	};
-	let Some(result) = editing.pending.as_mut().and_then(Pending::take) else {
+	let Some(editing) = view.browse.editing.as_mut() else {
 		return false;
 	};
-	editing.pending = None;
-	editing.values = result.unwrap_or_default();
+	let Some(reply) = view.inbox.take(&mut editing.pending) else {
+		return false;
+	};
+	editing.values = match reply {
+		Reply::Rows(Ok(rows)) => rows
+			.rows
+			.into_iter()
+			.map(|r| {
+				r.into_iter()
+					.next()
+					.filter(|v| !v.is_null())
+					.map(|v| v.text().into_owned())
+			})
+			.collect(),
+		_ => Vec::new(),
+	};
 	refilter(app, id);
 	true
 }

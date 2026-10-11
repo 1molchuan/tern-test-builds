@@ -142,6 +142,10 @@ const MAX_GITS: usize = 32;
 /// Most process sessions (samplers) one client may keep open.
 #[cfg(not(target_os = "ios"))]
 const MAX_PROCS: usize = 4;
+/// Most omp gateway posts one client may have in flight, across its omp
+/// sessions (AI staging fans out 16 at once).
+#[cfg(not(target_os = "ios"))]
+const MAX_OMP_POSTS: usize = 64;
 
 /// A client's process session: the sampler, and the last sample sent.
 #[cfg(not(target_os = "ios"))]
@@ -501,6 +505,13 @@ struct Client {
 	/// Its repository finds running ([`MAX_GIT_FINDS`] at most).
 	#[cfg(not(target_os = "ios"))]
 	finds:    Arc<GitFinds>,
+	/// Its omp sessions' posts by session id.
+	#[cfg(not(target_os = "ios"))]
+	omps:     HashMap<u64, Arc<OmpPosts>>,
+	/// Its omp posts in flight, across its sessions ([`MAX_OMP_POSTS`] at
+	/// most).
+	#[cfg(not(target_os = "ios"))]
+	posting:  Arc<std::sync::atomic::AtomicUsize>,
 	/// A local window that runs browser ops ([`Request::Browsers`]).
 	browsers: bool,
 	/// A window that takes relayed opens ([`Request::Opens`]).
@@ -554,98 +565,105 @@ struct Waiter {
 /// The daemon's state.
 struct Daemon {
 	/// Panes by id.
-	panes:      BTreeMap<u64, Pane>,
+	panes:        BTreeMap<u64, Pane>,
 	/// Connections by id.
-	clients:    HashMap<u64, Client>,
+	clients:      HashMap<u64, Client>,
 	/// Waits not answered yet, oldest first.
-	waits:      Vec<Waiter>,
+	waits:        Vec<Waiter>,
 	/// The structure the last window of each key sent, by window key.
-	layouts:    BTreeMap<String, String>,
+	layouts:      BTreeMap<String, String>,
 	/// The next window's id block.
-	next_block: u64,
+	next_block:   u64,
 	/// The colors programs get.
-	theme:      Theme,
+	theme:        Theme,
 	/// The window focused last (browser ops go to it).
-	focused:    Option<u64>,
+	focused:      Option<u64>,
 	/// The window whose sizes apply, by window key.
-	sizing:     HashMap<String, u64>,
+	sizing:       HashMap<String, u64>,
 	/// The socket the daemon listens on (panes learn it to ask back).
-	socket:     PathBuf,
+	socket:       PathBuf,
 	/// Stop flags of running listings by window and listing id.
-	listings:   HashMap<(u64, u64), Arc<AtomicBool>>,
+	listings:     HashMap<(u64, u64), Arc<AtomicBool>>,
 	/// The daemon's own user at this machine (local windows' identity).
-	local:      Identity,
+	local:        Identity,
 	/// What the screens tell programs in the surface `hello` (the daemon's
 	/// screens answer it), and whether new panes' shells get
 	/// `TERN_LENSES`/`TERN_COMPLETE`: the user's settings until a window
 	/// says ([`Request::Surfaces`]; kept in the state file).
-	surfaces:   SurfaceEnv,
+	surfaces:     SurfaceEnv,
 	/// A window said [`Self::surfaces`] (or the state file kept what one
 	/// said): saved with the state, overriding the settings next start.
-	told:       bool,
+	told:         bool,
 	/// Lines of scrollback each pane keeps: the user's `scrollback_lines`
 	/// setting, then what a window says ([`Request::Scrollback`]).
-	scrollback: usize,
+	scrollback:   usize,
 	/// The surface clock's origin (TSP chunk timeouts, `elapsed` ages).
-	started:    Instant,
+	started:      Instant,
 	/// The state file.
-	store:      Store,
+	store:        Store,
 	/// Panes changed (output, sizes, exits) since the last save.
-	dirty:      bool,
+	dirty:        bool,
 	/// A structure arrived since the last save.
-	relaid:     bool,
+	relaid:       bool,
 	/// The state file may hold a structure (one was saved, restored or
 	/// handed over): [`Daemon::state`] empties it once none is left.
-	stored:     bool,
+	stored:       bool,
 	/// When the state was last saved.
-	saved_at:   Option<Instant>,
+	saved_at:     Option<Instant>,
 	/// Since when no client is attached and no program runs (`None` while
 	/// one is or does): [`Daemon::idled_out`].
-	idle_since: Option<Instant>,
+	idle_since:   Option<Instant>,
 	/// A client has connected since the daemon started, so it idles out
 	/// after [`IDLE_EXIT`] rather than [`FIRST_CLIENT`].
-	joined:     bool,
+	joined:       bool,
 	/// A local window asked it to stop ([`Request::Stop`]): the loop ends
 	/// as on a stop signal.
-	stopping:   bool,
+	stopping:     bool,
 	/// A local window asked it to become another build
 	/// ([`Request::Upgrade`]): the client, its question's id and the
 	/// executable.
-	upgrade:    Option<(u64, u64, String)>,
+	upgrade:      Option<(u64, u64, String)>,
 	/// The lock file and listening socket a `tern daemon` process keeps
 	/// open across the `exec` of an upgrade (`None` in process: tests and
 	/// stand-ins never `exec`).
 	#[cfg(unix)]
-	held:       Option<(RawFd, RawFd)>,
+	held:         Option<(RawFd, RawFd)>,
 	/// The note channel, for Files tree engines' wakes (and on Windows
 	/// panes' reader and exit threads).
-	notes:      Arc<Notes>,
+	notes:        Arc<Notes>,
 	/// The file hub: open files' buffers, saves, watching, journals
 	/// (`None` when its threads could not start).
-	files:      Option<Hub>,
+	files:        Option<Hub>,
 	/// The canvas hub: open canvases' records, autosaves (`None` when its
 	/// threads could not start).
-	canvases:   Option<canvas::hub::Hub>,
+	canvases:     Option<canvas::hub::Hub>,
 	/// The hubs were told which notes and canvases the structure names
 	/// (once: orphaned ones are looked for then).
-	notes_told: bool,
+	notes_told:   bool,
 	/// Scripts' browser ops in flight to windows, and which window each
 	/// automated browser block lives in; CLIs' opens in flight.
-	relay:      Relay,
+	relay:        Relay,
 	/// The host halves of this machine's plugins (`None`: none load here).
 	#[cfg(not(target_os = "ios"))]
-	plugins:    Option<stencil_plugins::host::Runtime>,
+	plugins:      Option<stencil_plugins::host::Runtime>,
 	/// The writer thread's queue for [`Request::Put`] chunks (`None` until
 	/// the first).
-	puts:       Option<Sender<PutJob>>,
+	puts:         Option<Sender<PutJob>>,
 	/// How Tern-rendered prompts look: the user's settings until a window
 	/// says ([`Request::PromptConfig`]); every native prompt takes it.
-	prompt:     PromptConfig,
+	prompt:       PromptConfig,
 	/// A window's preview of a config ([`Request::PromptPreview`]), shown
 	/// instead of [`Self::prompt`] while set.
-	preview:    Option<PromptConfig>,
+	preview:      Option<PromptConfig>,
 	/// The prompt engine and the panes it computes bars for.
-	prompts:    crate::session::prompt::Prompts,
+	prompts:      crate::session::prompt::Prompts,
+	/// The user's `omp auth-gateway stdio`, shared by every client's omp
+	/// session posts (`None` until the first).
+	#[cfg(not(target_os = "ios"))]
+	omp:          Option<stencil_git::omp::Omp>,
+	/// Builds the gateway's omp command (the user's omp; tests stand one in).
+	#[cfg(not(target_os = "ios"))]
+	omp_launcher: stencil_git::omp::Launcher,
 }
 
 /// Why the loop ended.
@@ -961,6 +979,10 @@ impl Daemon {
 			prompt: PromptConfig::default(),
 			preview: None,
 			prompts: crate::session::prompt::Prompts::in_dir(prompt::control_dir(socket)),
+			#[cfg(not(target_os = "ios"))]
+			omp: None,
+			#[cfg(not(target_os = "ios"))]
+			omp_launcher: stencil_login::omp::command,
 		}
 	}
 
@@ -1889,6 +1911,10 @@ impl Daemon {
 					procs: HashMap::new(),
 					#[cfg(not(target_os = "ios"))]
 					finds: Arc::default(),
+					#[cfg(not(target_os = "ios"))]
+					omps: HashMap::new(),
+					#[cfg(not(target_os = "ios"))]
+					posting: Arc::default(),
 					browsers: false,
 					opens: false,
 					window: String::new(),
@@ -1913,6 +1939,11 @@ impl Daemon {
 					// Finds still running answer nobody.
 					#[cfg(not(target_os = "ios"))]
 					client.finds.gone.store(true, Ordering::Relaxed);
+					// Nor do omp posts.
+					#[cfg(not(target_os = "ios"))]
+					for posts in client.omps.values() {
+						posts.gone.store(true, Ordering::Relaxed);
+					}
 					if client.ready {
 						self.emit(&Event::ClientLeft(client.info(id)));
 					}
@@ -2210,6 +2241,7 @@ impl Daemon {
 			Request::Fs { id, request } => self.fs_request(from, id, request),
 			Request::Git { id, json } => self.git_request(from, id, &json),
 			Request::Procs { id, json } => self.procs_request(from, id, &json),
+			Request::Omp { id, json } => self.omp_request(from, id, &json),
 			Request::PromptConfig(config) => self.set_prompt_config(config),
 			Request::PromptPreview(preview) => self.set_prompt_preview(preview),
 			Request::Screen { id, request } => self.screen_request(from, id, request),
@@ -2599,6 +2631,108 @@ impl Daemon {
 	#[cfg(target_os = "ios")]
 	#[allow(clippy::unused_self, reason = "the desktop build's signature")]
 	const fn procs_events(&mut self, _: u64, _: u64) {}
+
+	/// Hands client `from`'s omp session `id` a request
+	/// ([`super::omp::OmpRequest`] JSON): `Post` goes to the daemon's shared
+	/// omp gateway on a thread of its own, which answers under its ticket
+	/// (at most [`MAX_OMP_POSTS`] in flight per client: more are refused),
+	/// `Cancel` drops a ticket's answer and `Close` drops every answer the
+	/// session has in flight.
+	#[cfg(not(target_os = "ios"))]
+	fn omp_request(&mut self, from: u64, id: u64, json: &str) {
+		use super::omp::{OmpFailure, OmpReply, OmpRequest};
+
+		let request = match serde_json::from_str::<OmpRequest>(json) {
+			Ok(request) => request,
+			Err(error) => {
+				tracing::warn!(from, id, %error, "malformed omp request");
+				return;
+			},
+		};
+		if !self.clients.contains_key(&from) {
+			return;
+		}
+		match request {
+			OmpRequest::Post { ticket, path, body, timeout_ms } => {
+				let launcher = self.omp_launcher;
+				let omp = self
+					.omp
+					.get_or_insert_with(|| stencil_git::omp::Omp::new(launcher))
+					.clone();
+				let Some(client) = self.clients.get_mut(&from) else {
+					return;
+				};
+				let refuse = |tx: &Sender<Bytes>, why: String| {
+					let result = Err(OmpFailure::Refused(why));
+					send_omp(tx, id, &OmpReply::Posted { ticket, result });
+				};
+				let posting = Arc::clone(&client.posting);
+				if posting.fetch_add(1, Ordering::AcqRel) >= MAX_OMP_POSTS {
+					posting.fetch_sub(1, Ordering::AcqRel);
+					refuse(&client.tx, String::from("Too many omp requests at once"));
+					return;
+				}
+				let posts = Arc::clone(client.omps.entry(id).or_default());
+				posts.tickets.lock().insert(ticket, false);
+				let tx = client.tx.clone();
+				let thread_posts = Arc::clone(&posts);
+				let thread_posting = Arc::clone(&posting);
+				let posted = thread::Builder::new()
+					.name("tern-daemon-omp-post".into())
+					.spawn(move || {
+						let result = omp
+							.post(&path, &body, Duration::from_millis(timeout_ms))
+							.map_err(OmpFailure::from);
+						thread_posting.fetch_sub(1, Ordering::AcqRel);
+						let cancelled = thread_posts.tickets.lock().remove(&ticket) != Some(false);
+						if !cancelled && !thread_posts.gone.load(Ordering::Relaxed) {
+							send_omp(&tx, id, &OmpReply::Posted { ticket, result });
+						}
+					});
+				if let Err(error) = posted {
+					posting.fetch_sub(1, Ordering::AcqRel);
+					posts.tickets.lock().remove(&ticket);
+					let result = Err(OmpFailure::Start(error.to_string()));
+					send_omp(&client.tx, id, &OmpReply::Posted { ticket, result });
+				}
+			},
+			OmpRequest::Cancel { ticket } => {
+				let Some(client) = self.clients.get(&from) else {
+					return;
+				};
+				if let Some(posts) = client.omps.get(&id)
+					&& let Some(cancelled) = posts.tickets.lock().get_mut(&ticket)
+				{
+					*cancelled = true;
+				}
+			},
+			OmpRequest::Close => {
+				let Some(client) = self.clients.get_mut(&from) else {
+					return;
+				};
+				if let Some(posts) = client.omps.remove(&id) {
+					posts.gone.store(true, Ordering::Relaxed);
+				}
+			},
+		}
+	}
+
+	/// Refuses omp requests: this build cannot run omp.
+	#[cfg(target_os = "ios")]
+	fn omp_request(&mut self, from: u64, id: u64, json: &str) {
+		use super::omp::{OmpFailure, OmpReply, OmpRequest};
+
+		let Some(client) = self.clients.get(&from) else {
+			return;
+		};
+		if let Ok(OmpRequest::Post { ticket, .. }) = serde_json::from_str::<OmpRequest>(json) {
+			let why = String::from("This machine can't run omp");
+			send_omp(&client.tx, id, &OmpReply::Posted {
+				ticket,
+				result: Err(OmpFailure::Refused(why)),
+			});
+		}
+	}
 
 	/// Hands client `from`'s screen sharing session `id` a request:
 	/// [`screen::Request::Open`] starts the session where this machine can
@@ -3024,6 +3158,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Fs { .. } => "fs",
 		Request::Git { .. } => "git",
 		Request::Procs { .. } => "procs",
+		Request::Omp { .. } => "omp",
 		Request::PromptConfig(_) => "prompt_config",
 		Request::PromptPreview(_) => "prompt_preview",
 		Request::Screen { .. } => "screen",
@@ -3387,6 +3522,17 @@ fn send_procs(tx: &Sender<Bytes>, id: u64, json: serde_json::Result<String>) {
 	}
 }
 
+/// Sends omp session `id`'s `reply` on a client's frame queue (from the
+/// loop or a post's thread).
+fn send_omp(tx: &Sender<Bytes>, id: u64, reply: &super::omp::OmpReply) {
+	match serde_json::to_string(reply) {
+		Ok(json) => {
+			queue(tx, &Reply::Omp { id, json });
+		},
+		Err(error) => tracing::warn!(id, %error, "cannot encode an omp reply"),
+	}
+}
+
 /// Sends git session `id`'s `reply` on a client's frame queue (from the
 /// loop or a thread of its own).
 #[cfg(not(target_os = "ios"))]
@@ -3445,6 +3591,17 @@ struct GitFinds {
 /// Most repository finds one client may have running at once.
 #[cfg(not(target_os = "ios"))]
 const MAX_GIT_FINDS: usize = 8;
+
+/// An omp session's posts in flight ([`Daemon::omp_request`]).
+#[cfg(not(target_os = "ios"))]
+#[derive(Debug, Default)]
+struct OmpPosts {
+	/// Tickets in flight, each with whether it was cancelled (its answer is
+	/// dropped).
+	tickets: parking_lot::Mutex<HashMap<u64, bool>>,
+	/// The session closed or its client went: answers go nowhere.
+	gone:    AtomicBool,
+}
 
 /// Drops session engines (Files tree workers, screen sharing sessions) on
 /// a thread of their own: each joins its threads, and a folder read or a
@@ -3592,6 +3749,143 @@ mod tests {
 			replies.push(Reply::decode(Bytes::from(payload)).expect("decodes"));
 		}
 		replies
+	}
+
+	/// A stand-in for `omp auth-gateway stdio` answering by the request's
+	/// `model`: `later` after a pause (out of order), `hold` never, anything
+	/// else at once; each answer echoes the model.
+	#[cfg(unix)]
+	const FAKE_GATEWAY: &str = r#"#!/bin/sh
+[ "$1 $2" = "auth-gateway stdio" ] || { echo "Error: unexpected arguments: $*" >&2; exit 2; }
+echo '{"ready":true}'
+while IFS= read -r line; do
+	id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+	model=$(printf '%s' "$line" | sed 's/.*"model":"\([^"]*\)".*/\1/')
+	case $model in
+	hold) ;;
+	later) (sleep 0.4; printf '{"id":%s,"status":200,"body":{"model":"%s"}}\n' "$id" "$model") & ;;
+	*) printf '{"id":%s,"status":200,"body":{"model":"%s"}}\n' "$id" "$model" ;;
+	esac
+done
+"#;
+
+	/// [`FAKE_GATEWAY`]'s command.
+	#[cfg(unix)]
+	fn fake_gateway() -> Option<std::process::Command> {
+		use std::{os::unix::fs::PermissionsExt as _, sync::LazyLock};
+		static SCRIPT: LazyLock<PathBuf> = LazyLock::new(|| {
+			let dir = std::env::temp_dir().join(format!("tern-omp-gateway-{}", std::process::id()));
+			std::fs::create_dir_all(&dir).unwrap();
+			let script = dir.join("omp");
+			std::fs::write(&script, FAKE_GATEWAY).unwrap();
+			std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+			script
+		});
+		Some(std::process::Command::new(&*SCRIPT))
+	}
+
+	/// The omp answers on `rx` within `wait`: (session, ticket, result).
+	#[cfg(unix)]
+	fn omp_answers(
+		rx: &Receiver<Bytes>,
+		count: usize,
+		wait: Duration,
+	) -> Vec<(u64, u64, Result<serde_json::Value, super::super::omp::OmpFailure>)> {
+		use super::super::omp::OmpReply;
+		let deadline = Instant::now() + wait;
+		let mut answers = Vec::new();
+		while answers.len() < count {
+			let Ok(frame) = rx.recv_deadline(deadline) else {
+				break;
+			};
+			let mut stream = frame.as_ref();
+			let payload = wire::read_frame(&mut stream).expect("one whole frame");
+			if let Ok(Reply::Omp { id, json }) = Reply::decode(Bytes::from(payload)) {
+				let OmpReply::Posted { ticket, result } = serde_json::from_str(&json).expect("a reply");
+				answers.push((id, ticket, result));
+			}
+		}
+		answers
+	}
+
+	/// Posts to omp session `id` of client `from` for `model`.
+	#[cfg(unix)]
+	fn omp_post(daemon: &mut Daemon, from: u64, id: u64, ticket: u64, model: &str) {
+		let post = super::super::omp::OmpRequest::Post {
+			ticket,
+			path: String::from("/v1/chat/completions"),
+			body: serde_json::json!({ "model": model }),
+			timeout_ms: 3_000,
+		};
+		let json = serde_json::to_string(&post).unwrap();
+		daemon.note(Note::Request(from, Request::Omp { id, json }));
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn omp_posts_answer_by_ticket_out_of_order_and_cancels_closes_and_caps_hold() {
+		use super::super::omp::{OmpFailure, OmpRequest};
+
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		daemon.omp_launcher = fake_gateway;
+		let hello = Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Window,
+			window:   String::new(),
+			fresh:    false,
+		};
+		let request = |daemon: &mut Daemon, from, id, request: &OmpRequest| {
+			let json = serde_json::to_string(request).unwrap();
+			daemon.note(Note::Request(from, Request::Omp { id, json }));
+		};
+		let window = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello.clone()));
+		heard(&window);
+
+		// Sixteen at once, the even ones slow: each answered once, by
+		// ticket, the quick ones first; a cancelled one never.
+		for ticket in 0..16 {
+			omp_post(&mut daemon, 1, 5, ticket, if ticket % 2 == 0 { "later" } else { "now" });
+		}
+		omp_post(&mut daemon, 1, 5, 99, "later");
+		request(&mut daemon, 1, 5, &OmpRequest::Cancel { ticket: 99 });
+		let answers = omp_answers(&window, 16, Duration::from_secs(10));
+		assert_eq!(answers.len(), 16, "{answers:?}");
+		let cancelled = omp_answers(&window, 1, Duration::from_secs(1));
+		assert!(cancelled.is_empty(), "{cancelled:?}");
+		let order: Vec<u64> = answers.iter().map(|&(_, ticket, _)| ticket).collect();
+		let mut tickets = order.clone();
+		tickets.sort_unstable();
+		assert_eq!(tickets, (0..16).collect::<Vec<_>>());
+		assert_ne!(order, tickets, "answered as they finish");
+		for (id, ticket, result) in answers {
+			assert_eq!(id, 5);
+			let model = if ticket % 2 == 0 { "later" } else { "now" };
+			assert_eq!(result, Ok(serde_json::json!({ "model": model })));
+		}
+
+		// Close drops what the session has in flight.
+		omp_post(&mut daemon, 1, 6, 1, "later");
+		request(&mut daemon, 1, 6, &OmpRequest::Close);
+		assert!(omp_answers(&window, 1, Duration::from_secs(1)).is_empty());
+
+		// So does the client going.
+		let gone = join(&mut daemon, 2);
+		daemon.note(Note::Request(2, hello.clone()));
+		heard(&gone);
+		omp_post(&mut daemon, 2, 1, 1, "later");
+		daemon.note(Note::Gone(2));
+		assert!(omp_answers(&gone, 1, Duration::from_secs(1)).is_empty());
+
+		// Past 64 in flight, a post is refused at once.
+		for ticket in 0..64 {
+			omp_post(&mut daemon, 1, 7, ticket, "hold");
+		}
+		omp_post(&mut daemon, 1, 7, 64, "now");
+		let refused = omp_answers(&window, 1, Duration::from_secs(1));
+		assert!(matches!(&refused[..], [(7, 64, Err(OmpFailure::Refused(_)))]), "{refused:?}");
 	}
 
 	#[test]

@@ -508,6 +508,12 @@ impl Files {
 		doc
 	}
 
+	/// Whether requests to host `host`'s hub go through now: it is linked
+	/// and its link is up (a read asked otherwise fails at once).
+	pub fn reaches(&self, host: HostId) -> bool {
+		self.links.get(&host).is_some_and(Link::up)
+	}
+
 	/// Reads bytes `range` of `file` (binary files, images): the answer
 	/// comes as [`FileEvent::Bytes`] pieces of at most 1 MiB.
 	pub fn bytes(&mut self, file: &FileRef, range: Range<u64>) -> u64 {

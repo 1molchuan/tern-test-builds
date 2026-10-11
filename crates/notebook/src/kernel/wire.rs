@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::{Completion, Completions, Done, Event, Execute, Info, RequestId, Variable};
+use super::{Completion, Completions, Done, Event, Info, Request, RequestId, Variable};
 use crate::nbformat::{MimeBundle, Output, Stream};
 
 /// One event line as the kernel writes it.
@@ -209,37 +209,31 @@ fn line(value: &Value) -> Vec<u8> {
 	bytes
 }
 
-/// An execute request.
-pub fn execute(id: RequestId, code: &str, options: Execute) -> Vec<u8> {
-	line(&json!({
-		"type": "execute",
-		"id": id,
-		"code": code,
-		"silent": options.silent,
-		"store_history": options.store_history,
-		"allow_stdin": options.allow_stdin,
-		"stop_on_error": options.stop_on_error,
-	}))
-}
-
-/// A completion request (cursor in code points).
-pub fn complete(id: RequestId, code: &str, cursor: usize) -> Vec<u8> {
-	line(&json!({ "type": "complete", "id": id, "code": code, "cursor": cursor }))
-}
-
-/// An inspection request (cursor in code points).
-pub fn inspect(id: RequestId, code: &str, cursor: usize, detail: u8) -> Vec<u8> {
-	line(&json!({ "type": "inspect", "id": id, "code": code, "cursor": cursor, "detail": detail }))
-}
-
-/// A variables listing request.
-pub fn variables(id: RequestId) -> Vec<u8> {
-	line(&json!({ "type": "variables", "id": id }))
-}
-
-/// The answer to an input request.
-pub fn input_reply(value: &str) -> Vec<u8> {
-	line(&json!({ "type": "input_reply", "value": value }))
+/// One request as a JSON line.
+pub fn encode(request: &Request) -> Vec<u8> {
+	line(&match request {
+		Request::Execute { id, code, options } => json!({
+			"type": "execute",
+			"id": id,
+			"code": code,
+			"silent": options.silent,
+			"store_history": options.store_history,
+			"allow_stdin": options.allow_stdin,
+			"stop_on_error": options.stop_on_error,
+		}),
+		Request::Complete { id, code, cursor } => {
+			json!({ "type": "complete", "id": id, "code": code, "cursor": cursor })
+		},
+		Request::Inspect { id, code, cursor, detail } => json!({
+			"type": "inspect",
+			"id": id,
+			"code": code,
+			"cursor": cursor,
+			"detail": detail,
+		}),
+		Request::Variables { id } => json!({ "type": "variables", "id": id }),
+		Request::InputReply { value } => json!({ "type": "input_reply", "value": value }),
+	})
 }
 
 /// Interrupt the running cell (Windows; Unix signals the process group).

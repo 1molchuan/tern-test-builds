@@ -4,32 +4,40 @@
 //! [`Error::Interrupted`]); the `*_to_file` helpers write through a
 //! temporary file so a failed or canceled export leaves nothing behind.
 
+use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
 	collections::BTreeMap,
 	fmt::Write as _,
 	fs,
 	io::{self, BufWriter, Write},
-	path::{Path, PathBuf},
+	path::Path,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 use rusqlite::types::ValueRef;
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
 use stencil_encoding::{
 	base64::{Engine as _, STANDARD},
 	hex,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{
-	Error, ObjectId, Result, Value,
+	Error, Value,
 	conn::{Conn, Source},
-	csv::{self, CsvOptions, Progress},
+	csv::{self, Progress},
 	ident,
 	schema::Create,
 };
+use crate::{ObjectId, Result, csv::CsvOptions};
 
+#[cfg(not(target_arch = "wasm32"))]
 /// How often (in rows) data exports report progress.
 const PROGRESS_EVERY: u64 = 256;
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Reports `done` and fails with [`Error::Interrupted`] when canceled.
 fn report(progress: &mut dyn FnMut(Progress) -> bool, done: u64, total: Option<u64>) -> Result<()> {
 	if progress(Progress { done, total }) {
@@ -39,6 +47,7 @@ fn report(progress: &mut dyn FnMut(Progress) -> bool, done: u64, total: Option<u
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Renders reals the way SQLite turns them into text (`CAST(x AS TEXT)`,
 /// what `sqlite3_column_text` gives DB4S), asking SQLite itself so every
 /// digit matches.
@@ -46,6 +55,7 @@ struct RealText<'c> {
 	stmt: rusqlite::CachedStatement<'c>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl<'c> RealText<'c> {
 	fn new(db: &'c rusqlite::Connection) -> Result<Self> {
 		Ok(Self { stmt: db.prepare_cached("SELECT CAST(?1 AS TEXT)")? })
@@ -56,6 +66,7 @@ impl<'c> RealText<'c> {
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A column's value as the bytes `sqlite3_column_blob` returns: numbers as
 /// SQLite's text, `NULL` empty.
 fn column_bytes<'a>(
@@ -71,6 +82,7 @@ fn column_bytes<'a>(
 	})
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Writes the result of `sql` as CSV (DB4S `exportQueryCsv`): the column
 /// names first when [`CsvOptions::header`], then one line per row. Returns
 /// the rows written.
@@ -109,6 +121,7 @@ pub fn export_csv(
 	Ok(done)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Writes the result of `sql` as JSON (DB4S `exportQueryJson`).
 ///
 /// The output is an array of objects keyed by column name (keys sorted, a
@@ -145,6 +158,7 @@ pub fn export_json(
 	Ok(done)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Writes fixed result rows (`columns` names them) as CSV, exactly as
 /// [`export_csv`] writes a query's result: for rows that can't be fetched
 /// again (Execute's `RETURNING` results). Returns the rows written.
@@ -180,6 +194,7 @@ pub fn export_rows_csv(
 	Ok(done)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Writes fixed result rows as JSON, exactly as [`export_json`] writes a
 /// query's result. Returns the rows written.
 pub fn export_rows_json(
@@ -207,6 +222,7 @@ pub fn export_rows_json(
 	Ok(done)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A held value as SQLite would hand it over (a missing cell is `NULL`).
 fn value_ref(value: Option<&Value>) -> ValueRef<'_> {
 	match value {
@@ -218,6 +234,7 @@ fn value_ref(value: Option<&Value>) -> ValueRef<'_> {
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// JSON's keys in order, each with the column it takes its value from (a
 /// repeated name keeps its last column).
 fn json_keys<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(String, usize)> {
@@ -228,6 +245,7 @@ fn json_keys<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(String, usize)> {
 	keys.into_iter().collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Puts row number `done`'s JSON object, with its separator, in `text`;
 /// `value(i)` is column `i`'s value.
 fn json_object<'v>(
@@ -267,6 +285,7 @@ fn json_object<'v>(
 	Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Closes the JSON array of `done` rows (`null` for none, like DB4S).
 fn json_end(out: &mut dyn Write, done: u64, pretty: bool) -> Result<()> {
 	let tail: &[u8] = match (done, pretty) {
@@ -278,6 +297,7 @@ fn json_end(out: &mut dyn Write, done: u64, pretty: bool) -> Result<()> {
 	Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A JSON string literal as `nlohmann::json` writes it: `"`, `\` and
 /// control characters escaped (`\u00xx` lowercase), everything else as is.
 fn json_string(out: &mut String, text: &str) {
@@ -300,6 +320,7 @@ fn json_string(out: &mut String, text: &str) {
 	out.push('"');
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A double as `nlohmann::json` writes it: shortest round-trip digits,
 /// plain notation for decimal exponents in (-4, 15] with a `.0` on whole
 /// numbers, else `d.ddde+XX`; non-finite values are `null`.
@@ -387,6 +408,7 @@ impl Default for DumpOptions {
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A value as a literal in a dump (DB4S `dump`): blobs `X'hex'`
 /// (lowercase), text quoted when printable else as a blob, reals as
 /// SQLite prints them (`'Inf'` quoted), integers bare, `NULL`.
@@ -409,6 +431,7 @@ fn dump_literal(value: ValueRef<'_>, reals: &mut RealText<'_>) -> Result<String>
 	})
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn hex_literal(bytes: &[u8]) -> String {
 	let mut out = String::with_capacity(bytes.len() * 2 + 3);
 	out.push_str("X'");
@@ -417,6 +440,7 @@ fn hex_literal(bytes: &[u8]) -> String {
 	out
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// `statement` turned into `CREATE TABLE IF NOT EXISTS` / `CREATE VIRTUAL
 /// TABLE IF NOT EXISTS` (DB4S's rewrite of original `CREATE` text).
 fn if_not_exists(statement: &str) -> String {
@@ -436,6 +460,7 @@ fn if_not_exists(statement: &str) -> String {
 	}
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Dumps tables of `main` as SQL (DB4S `DBBrowserDB::dump`).
 ///
 /// Writes `BEGIN
@@ -610,6 +635,7 @@ pub fn dump(
 	Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Writes `path` through a temporary sibling renamed into place on
 /// success and removed on failure (DB4S `QSaveFile`; a canceled dump
 /// leaves no file).
@@ -633,6 +659,7 @@ pub fn write_file<T>(path: &Path, write: impl FnOnce(&mut dyn Write) -> Result<T
 	result
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// [`dump`] into the file at `path`.
 pub fn dump_to_file(
 	conn: &Conn,
@@ -679,6 +706,7 @@ pub fn file_name(table: &ObjectId, format: &DataFormat) -> String {
 	format!("{table}{}", format.extension())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Exports the result of `sql` into `path` in `format`; returns the rows
 /// written.
 pub fn export_to_file(
@@ -694,6 +722,7 @@ pub fn export_to_file(
 	})
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Exports fixed result rows (`columns` names them) into `path` in
 /// `format`, as [`export_to_file`] exports a query's; returns the rows
 /// written.
@@ -722,6 +751,7 @@ pub struct TableExport {
 	pub result: Result<u64>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Exports each table to its own file (DB4S's multi-table Export CSV / JSON).
 ///
 /// `files` pairs each table with its path ([`file_name`] in the

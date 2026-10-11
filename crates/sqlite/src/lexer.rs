@@ -378,7 +378,7 @@ pub fn first_keyword(sql: &str) -> Option<String> {
 
 /// What a statement does, by its first keyword (DB4S `RunSql::getQueryType`,
 /// which decides what Execute SQL reports and refreshes after it).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum StatementKind {
 	/// `SELECT`.
 	Select,

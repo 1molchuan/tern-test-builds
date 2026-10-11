@@ -19,13 +19,14 @@ use stencil_kit::{
 		self as kit, Get, Set, Steps, actions, row, section, segmented, stack, stepper, switch, text,
 	},
 };
+use stencil_sqlite::ident::Quotes;
 use stencil_ui::{Event, EventKind, InlineStyle, NodeId, css::Property as P, ui};
 use stencil_window::{DialogId, DialogResult, FileFilter, OpenDialog, Pick};
 
 use super::Tern;
 use crate::{
 	settings::sqlite::{
-		CellColors, FileType, IdentQuotes, KeywordCase, Location, MAX_RECENT, SqliteSettings, Wrap,
+		CellColors, FileType, KeywordCase, Location, MAX_RECENT, SqliteSettings, Wrap,
 	},
 	view::{
 		keymap::{self, sqlite::tools::Key as ToolsKey},
@@ -143,6 +144,15 @@ fn general(app: &mut Tern) {
 		|s| s.sqlite.ask_sql_tabs,
 		|s, v| s.sqlite.ask_sql_tabs = v,
 	);
+}
+
+/// An identifier quote style's label on this page.
+const fn quotes_label(quotes: Quotes) -> &'static str {
+	match quotes {
+		Quotes::Double => "\"Double quotes\" — standard SQL",
+		Quotes::Grave => "`Grave accents` — MySQL",
+		Quotes::Brackets => "[Square brackets] — SQL Server",
+	}
 }
 
 /// The keys of recent chord `key` without its digit (`⌃⇧`), as the
@@ -645,7 +655,7 @@ fn sql(app: &mut Tern) {
 		sec,
 		"Identifier quotes",
 		"How generated SQL quotes table and column names.",
-		&IdentQuotes::ALL.map(|q| (q, q.label())),
+		&Quotes::ALL.map(|q| (q, quotes_label(q))),
 		|s| s.sqlite.quotes,
 		|s, v| s.sqlite.quotes = v,
 	);

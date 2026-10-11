@@ -15,7 +15,6 @@ use std::{
 	collections::HashMap,
 	fmt::Write as _,
 	path::{Path, PathBuf},
-	time::Instant,
 };
 
 use serde_json::{Value, json};
@@ -23,19 +22,26 @@ use stencil_kit::{MenuItem, ToastLevel};
 use stencil_notebook::{
 	CellKind, MimeBundle,
 	kernel::{
-		Completions, Done, Event as KernelEvent, Execute, FigureFormat, Info, Kernel, RequestId,
-		Spec, Status, Variable,
+		Completions, Done, Engine, Event as KernelEvent, Execute, FigureFormat, Info, Kernel,
+		RequestId, Spec, Status, Variable,
 	},
 	python,
 };
 use stencil_ui::Event;
-use stencil_window::{FileFilter, MessageBox, MessageKind, OpenDialog};
+use stencil_window::{MessageBox, MessageKind};
+use web_time::Instant;
 
 use super::{Phase, io::Ask, model::Run};
 use crate::{
-	session::Pane,
+	session::{
+		Pane,
+		hosts::{host_of, on_this_machine},
+	},
 	settings::notebook::FigureFormat as FigureSetting,
-	view::{Tern, menus},
+	view::{
+		Tern, menus,
+		pathask::{self, PathAsk, PathKind},
+	},
 };
 
 /// What the kernel chip shows.
@@ -86,7 +92,7 @@ pub struct Runner {
 	/// Changes whenever this kernel shuts down, invalidating waits for old runs.
 	pub epoch:       u64,
 	/// The kernel, once started.
-	kernel:          Option<Kernel>,
+	kernel:          Option<Box<dyn Engine>>,
 	/// A start in progress.
 	starting:        Option<crossbeam_channel::Receiver<Started>>,
 	/// The interpreter the kernel runs (or is starting).
@@ -127,8 +133,8 @@ impl Runner {
 
 	/// The kernel, once it runs (completion, inspection and variables
 	/// requests go to it directly).
-	pub const fn kernel_mut(&mut self) -> Option<&mut Kernel> {
-		self.kernel.as_mut()
+	pub fn kernel_mut(&mut self) -> Option<&mut (dyn Engine + 'static)> {
+		self.kernel.as_deref_mut()
 	}
 
 	/// Whether something runs or waits.
@@ -429,7 +435,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 					tracing::info!(id, pid = ?kernel.pid(), python = %python.display(), "notebook kernel started");
 					view.kernel.python = Some(python);
 					view.kernel.status = Some(kernel.status());
-					view.kernel.kernel = Some(kernel);
+					view.kernel.kernel = Some(Box::new(kernel));
 					started_now = true;
 				},
 				Err(message) => {
@@ -438,7 +444,11 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 				},
 			}
 		}
-		let events = view.kernel.kernel.as_mut().map_or_default(Kernel::events);
+		let events = view
+			.kernel
+			.kernel
+			.as_mut()
+			.map_or_default(|kernel| kernel.events());
 		landed |= !events.is_empty();
 		for event in events {
 			if let Some(d) = apply(view, event, record) {
@@ -809,21 +819,23 @@ pub fn open_picker(app: &mut Tern, id: u64) {
 	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
 }
 
-/// Choose…: a file dialog for an interpreter.
+/// Choose…: asks for an interpreter on the block's host (a program on
+/// Windows, any file elsewhere).
 fn choose(app: &mut Tern, id: u64) {
-	let dialog = app.system.open_dialog(OpenDialog {
-		title: Some(String::from("Choose a Python interpreter")),
-		button: Some(String::from("Use")),
-		filters: if cfg!(windows) {
-			vec![FileFilter {
-				name:       String::from("Programs"),
-				extensions: vec![String::from("exe")],
-			}]
-		} else {
-			Vec::new()
-		},
-		show_hidden: true,
-		..OpenDialog::default()
-	});
-	app.notebooks.asks.push((dialog, Ask::Interpreter(id)));
+	let host = host_of(id);
+	let kind = if cfg!(windows) && on_this_machine(host) {
+		PathKind::Open { exts: vec![String::from("exe")] }
+	} else {
+		PathKind::File
+	};
+	let ask = PathAsk { host, dir: None, title: String::from("Choose a Python interpreter"), kind };
+	pathask::ask(
+		app,
+		ask,
+		Box::new(move |app, file| {
+			if let Some(file) = file {
+				set_python(app, id, Some(file.path));
+			}
+		}),
+	);
 }

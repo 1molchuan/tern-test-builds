@@ -9,14 +9,17 @@
 //! shortcuts stand down, the panes never take focus back) and covers the
 //! panes against the pointer; its backdrop still moves the window.
 //!
-//! States ([`Phase`]): signed out (the beta pitch, "Sign in with Stencil",
-//! "Request access"), waiting for the browser (Cancel, open the page
-//! again), waitlisted (who, "Join the waitlist", "Check again", "Use
-//! another account") and failed (the message, "Try again"). The account
-//! worker reports on its own thread; [`poll`] applies what it found. The
-//! palette's "Sign out of Stencil" and the tab bar's account avatar
-//! (`view::hosts`, [`signed_in_as`]; its picture: [`picture`]) sign out
-//! ([`sign_out`]), which shows the gate again.
+//! States ([`Phase`]): reading the saved sign-in (its veil shows only when
+//! that takes a while: the system asking to unlock its keyring), signed out
+//! (the beta pitch, "Sign in with Stencil", "Request access"), waiting for
+//! the browser (Cancel, open the page again), waitlisted (who, "Join the
+//! waitlist", "Check again", "Use another account"), the saved sign-in
+//! unreadable (a keyring left locked: "Try again", "Sign in again") and
+//! failed (the message, "Try again"). The account worker reads the saved
+//! sign-in and talks to the network on its own thread; [`poll`] applies
+//! what it found. The palette's "Sign out of Stencil" and the tab bar's
+//! account avatar (`view::hosts`, [`signed_in_as`]; its picture:
+//! [`picture`]) sign out ([`sign_out`]), which shows the gate again.
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use std::sync::{
@@ -39,18 +42,33 @@ use crate::account::{self, Check, Flow, SignIn, Stored, Worker};
 /// The public beta's landing page ("Request access").
 const LANDING_URL: &str = "https://stencil.so/tern";
 
+/// Where the system keeps the saved sign-in, as the gate names it.
+const STORE: &str = if cfg!(target_os = "macos") {
+	"your keychain"
+} else if cfg!(windows) {
+	"Credential Manager"
+} else {
+	"your keyring"
+};
+
 /// What the gate shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Phase {
 	/// Nothing: signed in, or not gated.
 	#[default]
 	Off,
+	/// Reading the saved sign-in (the system may be asking to unlock the
+	/// keyring holding it).
+	Reading,
 	/// Nobody signed in.
 	SignedOut,
 	/// Waiting for the browser to come back.
 	Waiting,
 	/// The account has no Tern access yet.
 	Waitlisted,
+	/// The saved sign-in could not be read (its keyring stayed locked): the
+	/// message.
+	Unreadable(String),
 	/// Signing in failed: the message.
 	Failed(String),
 }
@@ -60,9 +78,11 @@ impl Phase {
 	const fn name(&self) -> &'static str {
 		match self {
 			Self::Off => "off",
+			Self::Reading => "reading",
 			Self::SignedOut => "signed-out",
 			Self::Waiting => "waiting",
 			Self::Waitlisted => "waitlisted",
+			Self::Unreadable(_) => "unreadable",
 			Self::Failed(_) => "failed",
 		}
 	}
@@ -106,9 +126,6 @@ pub struct Gate {
 	/// The secret store, taken on the UI thread at launch.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	secrets:   Option<stencil_window::Secrets>,
-	/// The launch check is due once the worker starts.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	check:     bool,
 }
 
 /// Mounts the hidden gate into `<body>`, after every other region.
@@ -180,6 +197,7 @@ pub fn sync(app: &mut Tern) {
 	let (root, html) = (app.gate.root, app.ui.root());
 	if app.gate.phase == Phase::Off {
 		app.ui.set_attr(root, "hidden", "");
+		app.ui.remove_class(root, "late");
 		app.ui.remove_class(html, "gated");
 		if was {
 			super::stage::focus_grid(app);
@@ -189,6 +207,10 @@ pub fn sync(app: &mut Tern) {
 	if !was {
 		palette::close(app);
 		menus::close(app);
+		// Appearing to read the saved sign-in, the veil covers the window at
+		// once but fades in late: a quick read never flashes it.
+		let late = app.gate.phase == Phase::Reading;
+		app.ui.toggle_class(root, "late", late);
 	}
 	app.ui.remove_attr(root, "hidden");
 	app.ui.add_class(html, "gated");
@@ -262,6 +284,24 @@ fn build(app: &mut Tern) -> NodeId {
 	};
 	match phase {
 		Phase::Off => card,
+		Phase::Reading => {
+			head(ui, "brand live", Icon::Lock, "Signing in");
+			body(
+				ui,
+				&format!("Opening {STORE}"),
+				format!(
+					"Tern keeps your Stencil sign-in in {STORE}. If your system asks for its password, \
+					 enter it to go on."
+				),
+			);
+			ui!(ui, card =>
+				<div class="tn-gate-wait" role="status">
+					<StatusDot state={DotState::Live}/>{format!("Waiting for {STORE}…")}
+				</div>
+			);
+			by(ui);
+			card
+		},
 		Phase::SignedOut => {
 			head(ui, "brand", Icon::Tern, "Closed beta");
 			body(
@@ -360,6 +400,34 @@ fn build(app: &mut Tern) -> NodeId {
 			by(ui);
 			r.join.root
 		},
+		Phase::Unreadable(message) => {
+			head(ui, "bad", Icon::Lock, "Not signed in");
+			body(
+				ui,
+				"Couldn't read your sign-in",
+				format!(
+					"Tern keeps your Stencil sign-in in {STORE}, and couldn't open it. Unlock it when \
+					 your system asks, then try again."
+				),
+			);
+			ui!(ui, card => <div class="tn-gate-err">{message}</div>);
+			let r = ui!(ui, card =>
+				<div class="tn-gate-acts">
+					<Button ref=retry accent icon={Some(Icon::Repeat)} label="Try again"
+						on:click={|app: &mut Tern, _| read_again(app)}/>
+				</div>
+			);
+			ui!(ui, card =>
+				<div class="tn-gate-alt">
+					"Can't unlock it?"
+					<button class="tn-gate-link" title="Sign in with Stencil again" on:click={|app: &mut Tern, _| sign_in(app, false)}>
+						"Sign in again"
+					</button>
+				</div>
+			);
+			by(ui);
+			r.retry.root
+		},
 		Phase::Failed(message) => {
 			head(ui, "bad", Icon::Warn, "Not signed in");
 			body(
@@ -446,10 +514,9 @@ fn start(app: &mut Tern, prompt_login: bool) {
 			worker.sign_in(flow);
 			app.system.open_url(url.clone());
 			app.gate.url = Some(url);
-			app.gate.before = if app.gate.phase == Phase::Waitlisted {
-				Phase::Waitlisted
-			} else {
-				Phase::SignedOut
+			app.gate.before = match &app.gate.phase {
+				Phase::Waitlisted | Phase::Unreadable(_) => app.gate.phase.clone(),
+				_ => Phase::SignedOut,
 			};
 			app.gate.phase = Phase::Waiting;
 		},
@@ -506,40 +573,20 @@ pub fn sign_out(app: &mut Tern) {
 	app.render();
 }
 
-/// A desktop window's launch: gates it and reads the stored session.
-///
-/// None: the gate shows. One: the window is usable at once, and a session
-/// last checked a day ago is refreshed once the worker runs ([`attach`]).
-/// A session without a token (access was withdrawn) shows who is
-/// waitlisted.
+/// A desktop window's launch: gates it until the account worker read the
+/// stored session ([`attach`], [`loaded`]); the store may first ask to
+/// unlock its keyring, which must not hold up the window.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub fn launch(app: &mut Tern) {
-	let secrets = stencil_window::secrets();
 	let gate = &mut app.gate;
 	gate.applies = true;
-	match Stored::load(&secrets) {
-		Ok(None) => gate.phase = Phase::SignedOut,
-		Ok(Some(stored)) => {
-			gate.handle = stored.account.handle();
-			gate.picture = picture_of(&stored.account);
-			if stored.refresh_token.is_none() {
-				gate.phase = Phase::Waitlisted;
-			} else {
-				gate.signed_in = true;
-				gate.check = stored.is_stale(account::now());
-			}
-		},
-		Err(e) => {
-			tracing::warn!(error = %e, "cannot read saved sign in");
-			gate.phase = Phase::Failed(format!("Tern couldn't read your saved sign-in: {e}"));
-		},
-	}
-	gate.secrets = Some(secrets);
+	gate.phase = Phase::Reading;
+	gate.secrets = Some(stencil_window::secrets());
 	app.render();
 }
 
-/// Starts the account worker once the window can be woken, with the
-/// launch check if one is due.
+/// Starts the account worker once the window can be woken, reading the
+/// stored session first.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub fn attach(app: &mut Tern, wake: stencil_window::Wake) {
 	let gate = &mut app.gate;
@@ -551,13 +598,58 @@ pub fn attach(app: &mut Tern, wake: stencil_window::Wake) {
 	};
 	match Worker::start(secrets, wake) {
 		Ok(worker) => {
-			if std::mem::take(&mut gate.check) {
-				worker.check();
-			}
+			worker.load();
 			gate.worker = Some(worker);
 		},
-		Err(e) => tracing::error!(error = %e, "cannot start account worker"),
+		Err(e) => {
+			tracing::error!(error = %e, "cannot start account worker");
+			gate.phase = Phase::Unreadable(format!("Tern couldn't start its account worker: {e}"));
+			app.render();
+		},
 	}
+}
+
+/// Applies the stored session the worker read: none asks to sign in, one
+/// without a token (access was withdrawn) shows who is waitlisted, and one
+/// with a token makes the window usable (refreshed in the background once
+/// a day old). A store that would not hand it over (a keyring left locked)
+/// says so, offering to try again.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn loaded(app: &mut Tern, read: Result<Option<Stored>, String>) {
+	let gate = &mut app.gate;
+	gate.phase = match read {
+		Ok(None) => Phase::SignedOut,
+		Ok(Some(stored)) => {
+			gate.handle = stored.account.handle();
+			gate.picture = picture_of(&stored.account);
+			if stored.refresh_token.is_none() {
+				Phase::Waitlisted
+			} else {
+				gate.signed_in = true;
+				if stored.is_stale(account::now())
+					&& let Some(worker) = &gate.worker
+				{
+					worker.check();
+				}
+				Phase::Off
+			}
+		},
+		Err(e) => {
+			tracing::warn!(error = %e, "cannot read saved sign in");
+			Phase::Unreadable(e)
+		},
+	};
+}
+
+/// Reads the stored session again: the system asks to unlock its keyring
+/// once more.
+fn read_again(app: &mut Tern) {
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if let Some(worker) = &app.gate.worker {
+		app.gate.phase = Phase::Reading;
+		worker.load();
+	}
+	app.render();
 }
 
 /// How other threads (the updater) get access tokens for Stencil services:
@@ -597,10 +689,12 @@ pub fn poll(app: &mut Tern) {
 					tracing::warn!("cannot check account session; kept");
 				},
 			},
+			account::Event::Loaded(read) if app.gate.phase == Phase::Reading => loaded(app, read),
 			account::Event::SignIn { flow, outcome } if flow == app.gate.flow => {
 				finished(app, outcome);
 			},
-			account::Event::Checked(_) | account::Event::SignIn { .. } => {},
+			account::Event::Loaded(_) | account::Event::Checked(_) | account::Event::SignIn { .. } => {
+			},
 		}
 	}
 	app.render();
@@ -653,7 +747,7 @@ fn finished(app: &mut Tern, outcome: SignIn) {
 /// The gate for `state`.
 pub fn state(app: &Tern) -> Value {
 	let error = match &app.gate.phase {
-		Phase::Failed(message) => Some(message.clone()),
+		Phase::Failed(message) | Phase::Unreadable(message) => Some(message.clone()),
 		_ => None,
 	};
 	json!({
@@ -669,6 +763,10 @@ pub fn state(app: &Tern) -> Value {
 /// window were gated), without the network.
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
+	/// Shows the closed-beta gate reading the saved sign-in, as while the
+	/// system asks to unlock its keyring (its veil fades in after a moment).
+	#[op("account reading")]
+	Reading,
 	/// Shows the closed-beta gate signed out.
 	#[op("account signed-out")]
 	SignedOut,
@@ -678,6 +776,10 @@ pub enum Script {
 	/// Shows the closed-beta gate's waitlist for the username, if given.
 	#[op("account waitlisted [{name}]")]
 	Waitlisted(Option<String>),
+	/// Shows the closed-beta gate unable to read the saved sign-in, with
+	/// the store's message.
+	#[op("account unreadable {message}")]
+	Unreadable(String),
 	/// Shows the closed-beta gate failed with the message.
 	#[op("account failed {message}")]
 	Failed(String),
@@ -711,6 +813,10 @@ impl Script {
 				.map(|n| format!("@{}", n.trim_start_matches('@')))
 		};
 		match self {
+			Self::Reading => {
+				gate.signed_in = false;
+				gate.phase = Phase::Reading;
+			},
 			Self::SignedOut => {
 				gate.signed_in = false;
 				gate.handle = None;
@@ -728,6 +834,10 @@ impl Script {
 				gate.handle = handle(name);
 				gate.picture = None;
 				gate.phase = Phase::Waitlisted;
+			},
+			Self::Unreadable(message) => {
+				gate.signed_in = false;
+				gate.phase = Phase::Unreadable(message.clone());
 			},
 			Self::Failed(message) => {
 				gate.signed_in = false;

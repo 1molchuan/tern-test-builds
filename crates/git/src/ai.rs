@@ -18,19 +18,24 @@
 //! at the same width. [`chat`] runs any other prompt (AI staging's
 //! judgments).
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use std::{
 	collections::VecDeque,
-	fmt::Write as _,
 	sync::{
 		Arc,
 		atomic::{AtomicU64, Ordering},
 	},
-	time::{Duration, Instant},
+	time::Instant,
 };
+use std::{fmt::Write as _, time::Duration};
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use parking_lot::Mutex;
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use serde_json::json;
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use crate::omp::{Omp, OmpError};
 
 /// The omp model selector used when the settings name none: omp's
@@ -46,6 +51,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(120);
 /// The longest patch sent in a prompt, in bytes; longer patches are cut.
 const MAX_PATCH: usize = 96 * 1024;
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// How to ask, and whom.
 #[derive(Clone, Debug)]
 pub struct AiConfig {
@@ -114,6 +120,7 @@ pub enum AiEvent {
 #[derive(Debug, thiserror::Error)]
 pub enum AiError {
 	/// omp could not be asked or answered with an error.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	#[error(transparent)]
 	Omp(#[from] OmpError),
 	/// The reply carried no text.
@@ -125,7 +132,7 @@ pub enum AiError {
 }
 
 /// The system and user messages for `task`.
-fn prompt(task: &AiTask) -> (&'static str, String) {
+pub fn prompt(task: &AiTask) -> (&'static str, String) {
 	match task {
 		AiTask::Explain { subject, body, patch } => (
 			"You explain source-control changes accurately. Never invent changes absent from the \
@@ -385,6 +392,7 @@ fn cut_patch(patch: &str) -> String {
 	format!("{}\n… patch truncated ({} bytes omitted)", &patch[..end], patch.len() - end)
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// Asks omp for `task` and parses the answer.
 pub fn complete(config: &AiConfig, task: &AiTask) -> Result<AiReply, AiError> {
 	let (system, user) = prompt(task);
@@ -393,6 +401,7 @@ pub fn complete(config: &AiConfig, task: &AiTask) -> Result<AiReply, AiError> {
 		.inspect_err(|error| tracing::warn!(error = %error, "unusable AI reply"))
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// Asks omp one system + user prompt; the reply text.
 ///
 /// Blocks until omp answers or [`AiConfig::timeout`] passes. Logs the model
@@ -592,12 +601,15 @@ fn line_prefix(line: &str) -> &str {
 	&line[..indent + marker]
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// Finished requests awaiting [`Ai::drain`], tagged with their ticket.
 type Inbox = Arc<Mutex<VecDeque<(u64, AiEvent)>>>;
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// The shared wake callback.
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// A request for the worker thread.
 struct Job {
 	/// Its ticket.
@@ -608,6 +620,7 @@ struct Job {
 	task:   AiTask,
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 /// The assistant: one `git-ai` worker thread answering requests in
 /// submission order.
 pub struct Ai {
@@ -623,6 +636,7 @@ pub struct Ai {
 	next:   AtomicU64,
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 impl Ai {
 	/// Starts the worker; `wake` runs (on the worker thread, or the caller's
 	/// when the worker is gone) after each event is queued.

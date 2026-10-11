@@ -24,6 +24,11 @@ stencil-textbuf.workspace = true
 stencil-vcs.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+web-time.workspace = true
+
+# The in-process engine (`stencil_git::IN_PROCESS`): a browser tab and iOS
+# run git on an attached host instead.
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
 ureq.workspace = true
 
 [lints]

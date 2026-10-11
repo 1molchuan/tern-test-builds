@@ -8,7 +8,7 @@
 //! however long the log grows (the view lays out only what shows), the
 //! text selects and copies, and ⌘F opens the editor's find bar (next,
 //! previous, case, regex) while the log has focus. The view follows the
-//! connection's shared log (`Db::log`): new entries append to the
+//! engine's statement log (`Engine::log`): new entries append to the
 //! document and scroll into view, a switch of source or a Clear starts it
 //! over.
 
@@ -18,8 +18,8 @@ use stencil_editor::{
 };
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle};
 use stencil_sqlite::{
-	Db,
 	conn::{Entry, Source},
+	ops::Engine,
 };
 use stencil_textbuf::Rope;
 use stencil_ui::{Component, NodeId, Ui, ui};
@@ -64,7 +64,7 @@ pub struct LogView {
 
 impl LogView {
 	/// Whether the log moved since it last showed; whether to render.
-	pub fn poll(&mut self, db: Option<&Db>) -> bool {
+	pub fn poll(&mut self, db: Option<&dyn Engine>) -> bool {
 		let Some(seq) = db.map(|d| d.log().seq()) else {
 			return false;
 		};

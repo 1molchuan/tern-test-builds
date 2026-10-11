@@ -1,37 +1,33 @@
 //! A notebook kernel: a plain `python` process running the stdlib-only
 //! `tern_kernel` package, driven over its stdin and stdout.
 //!
-//! [`Kernel::start`] installs the package (embedded in this crate) under the
-//! runtime directory and spawns `python -u -m tern_kernel` in its own
-//! process group. Requests go out as JSON lines from a writer thread; a
-//! reader thread turns the kernel's JSON lines into [`Event`]s, queues them
-//! and calls the [`Wake`] callback; [`Kernel::events`] drains the queue on
-//! the caller's thread and derives the [`Status`]. Another thread keeps the
-//! tail of the kernel's own stderr for the [`Event::Died`] message.
+//! The kernel is split in two. [`Driver`] is the request bookkeeping with no
+//! process (ids, outstanding requests, the derived [`Status`], answers when
+//! dead) and builds on every target. On process targets (not wasm32 or iOS)
+//! [`Process`] spawns `python -u -m tern_kernel` in its own process group
+//! with the package (embedded in this crate) installed under the runtime
+//! directory; writer, reader and stderr threads move [`Request`]s out as
+//! JSON lines and raw [`Event`]s in, calling the [`Wake`] callback.
+//! [`Kernel`] is the two together. Front ends drive any of them through
+//! [`Engine`].
 //!
 //! The kernel itself (see `kernel/tern_kernel/protocol.py`) keeps private
 //! copies of its original stdin and stdout for the protocol and points
 //! fds 0, 1 and 2 at the null device and pipes it drains, so output from C
 //! extensions and subprocesses lands in the running cell.
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod package;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+mod process;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod wire;
 
-use std::{
-	collections::HashMap,
-	ffi::OsString,
-	io::{BufRead, BufReader, Read, Write},
-	path::{Path, PathBuf},
-	process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio},
-	sync::{
-		Arc,
-		atomic::{AtomicBool, Ordering},
-	},
-	thread,
-	time::{Duration, Instant},
-};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
-use parking_lot::Mutex;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub use process::{Kernel, Process};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::nbformat::{MimeBundle, Output};
@@ -46,7 +42,7 @@ pub type RequestId = u64;
 
 /// How matplotlib figures are rendered by default (`%config
 /// InlineBackend.figure_format` overrides it per kernel).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FigureFormat {
 	/// PNG at the figure's dpi.
 	Png,
@@ -69,7 +65,7 @@ impl FigureFormat {
 }
 
 /// What to start.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Spec {
 	/// The interpreter (any Python ≥ 3.8).
 	pub python:        PathBuf,
@@ -85,7 +81,7 @@ pub struct Spec {
 }
 
 /// Options of one execute request (Jupyter's `execute_request` fields).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Execute {
 	/// Run without outputs of the last expression, history or a count.
 	pub silent:        bool,
@@ -105,7 +101,7 @@ impl Default for Execute {
 }
 
 /// The kernel's state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Status {
 	/// Spawned, not answered yet.
 	Starting,
@@ -118,7 +114,7 @@ pub enum Status {
 }
 
 /// What the kernel reported when it became ready.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Info {
 	/// Python's version (`3.14.7`).
 	pub version:        String,
@@ -155,7 +151,7 @@ pub(crate) fn label(implementation: &str, version: &str, env_name: Option<&str>)
 }
 
 /// How an execute request ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Done {
 	/// It ran to the end.
 	Ok,
@@ -167,7 +163,7 @@ pub enum Done {
 }
 
 /// Something the kernel did.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
 	/// The kernel answered and takes requests.
 	Ready(Info),
@@ -206,7 +202,7 @@ pub enum Event {
 		metadata:   Map<String, Value>,
 	},
 	/// The cell called `input()` or `getpass()`; answer with
-	/// [`Kernel::reply_input`].
+	/// [`Engine::reply_input`].
 	Input {
 		/// The execute request.
 		request:  RequestId,
@@ -235,14 +231,14 @@ pub enum Event {
 		/// Its execution count when it was recorded in history.
 		count:   Option<u32>,
 	},
-	/// Completions for a [`Kernel::complete`] request.
+	/// Completions for an [`Engine::complete`] request.
 	Completions {
 		/// The request.
 		request:     RequestId,
 		/// The matches.
 		completions: Completions,
 	},
-	/// Help for a [`Kernel::inspect`] request.
+	/// Help for an [`Engine::inspect`] request.
 	Inspection {
 		/// The request.
 		request: RequestId,
@@ -251,7 +247,7 @@ pub enum Event {
 		/// Its description (`text/plain` with ANSI headings).
 		data:    MimeBundle,
 	},
-	/// The user's variables for a [`Kernel::variables`] request.
+	/// The user's variables for an [`Engine::variables`] request.
 	Variables {
 		/// The request.
 		request:   RequestId,
@@ -268,7 +264,7 @@ pub enum Event {
 }
 
 /// The answer to a completion request.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Completions {
 	/// The matches, best first.
 	pub matches: Vec<Completion>,
@@ -279,7 +275,7 @@ pub struct Completions {
 }
 
 /// One completion.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Completion {
 	/// The text replacing `start..end`.
 	pub text:      String,
@@ -291,7 +287,7 @@ pub struct Completion {
 }
 
 /// One user variable.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Variable {
 	/// Its name.
 	pub name:    String,
@@ -332,197 +328,162 @@ pub enum Error {
 	},
 }
 
-/// Bytes of the kernel's stderr kept for [`Event::Died`].
-const STDERR_TAIL: usize = 16 * 1024;
-/// How long [`Kernel::shutdown`] waits before killing.
-const GRACE: Duration = Duration::from_secs(1);
-/// The inline matplotlib backend inside the package.
-const MPL_BACKEND: &str = "module://tern_kernel.mpl_backend";
-/// Plotly's renderer: one self-contained HTML document per figure (plotly.js
-/// from its CDN), no notebook-wide activation output.
-const PLOTLY_RENDERER: &str = "colab";
-
-/// State the threads share with the [`Kernel`].
-struct Shared {
-	events:  Mutex<Vec<Event>>,
-	stderr:  Mutex<Vec<u8>>,
-	child:   Mutex<Child>,
-	/// The kernel installed its SIGINT handler (it sends `ready` after).
-	ready:   AtomicBool,
-	/// Shutting down on purpose: no [`Event::Died`].
-	closing: AtomicBool,
-	wake:    Wake,
-}
-
 /// What an outstanding request is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Kind {
+	/// An execute request.
 	Execute,
+	/// A completion request.
 	Complete,
+	/// An inspection request.
 	Inspect,
+	/// A variables listing request.
 	Variables,
 }
 
-/// A running kernel process.
-pub struct Kernel {
-	shared:   Arc<Shared>,
-	requests: Option<crossbeam_channel::Sender<Vec<u8>>>,
-	pid:      u32,
-	next:     RequestId,
-	status:   Status,
-	info:     Option<Info>,
-	pending:  HashMap<RequestId, Kind>,
-	/// Events the driver made up itself (status changes, answers while dead).
-	local:    Vec<Event>,
+/// One request to a kernel, with the id its caller allocated.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Request {
+	/// Run code.
+	Execute {
+		/// The request id.
+		id:      RequestId,
+		/// The code.
+		code:    String,
+		/// How to run it.
+		options: Execute,
+	},
+	/// Completions at `cursor` (in chars).
+	Complete {
+		/// The request id.
+		id:     RequestId,
+		/// The code.
+		code:   String,
+		/// The cursor, in chars.
+		cursor: usize,
+	},
+	/// Help on the object at `cursor` (in chars).
+	Inspect {
+		/// The request id.
+		id:     RequestId,
+		/// The code.
+		code:   String,
+		/// The cursor, in chars.
+		cursor: usize,
+		/// 0 is `obj?`, 1 is `obj??` (with source).
+		detail: u8,
+	},
+	/// The user's variables.
+	Variables {
+		/// The request id.
+		id: RequestId,
+	},
+	/// The answer to the pending [`Event::Input`].
+	InputReply {
+		/// What was typed.
+		value: String,
+	},
 }
 
-impl Kernel {
-	/// Installs the kernel package and spawns the interpreter; [`Event::Ready`]
-	/// follows once it answers. Requests made before then queue.
-	pub fn start(spec: Spec, wake: Wake) -> Result<Self, Error> {
-		let root = package::install(&spec.runtime)
-			.and_then(std::path::absolute)
-			.map_err(|source| Error::Install { path: spec.runtime.clone(), source })?;
-		if !spec.cwd.is_dir() {
-			return Err(Error::Spawn {
-				python: spec.python,
-				source: std::io::Error::new(
-					std::io::ErrorKind::NotFound,
-					format!("the working directory {} doesn't exist", spec.cwd.display()),
-				),
-			});
-		}
-		let mut child = command(&spec, &root)
-			.spawn()
-			.map_err(|source| Error::Spawn { python: spec.python.clone(), source })?;
-		let (Some(stdin), Some(stdout), Some(stderr)) =
-			(child.stdin.take(), child.stdout.take(), child.stderr.take())
-		else {
-			let _ = child.kill();
-			let _ = child.wait();
-			return Err(Error::Spawn {
-				python: spec.python,
-				source: std::io::Error::other("the kernel's pipes are missing"),
-			});
-		};
-		let pid = child.id();
-		let shared = Arc::new(Shared {
-			events: Mutex::new(Vec::new()),
-			stderr: Mutex::new(Vec::new()),
-			child: Mutex::new(child),
-			ready: AtomicBool::new(false),
-			closing: AtomicBool::new(false),
-			wake,
-		});
-		let (requests, outbox) = crossbeam_channel::unbounded::<Vec<u8>>();
-		let (stderr_done, stderr_closed) = crossbeam_channel::bounded::<()>(1);
-		let spawned = spawn("notebook-kernel-writer", move || {
-			let mut stdin = stdin;
-			while let Ok(bytes) = outbox.recv() {
-				if stdin
-					.write_all(&bytes)
-					.and_then(|()| stdin.flush())
-					.is_err()
-				{
-					break;
-				}
-			}
-		})
-		.and_then(|()| {
-			let shared = Arc::clone(&shared);
-			spawn("notebook-kernel-stderr", move || {
-				keep_tail(stderr, &shared);
-				let _ = stderr_done.send(());
-			})
-		})
-		.and_then(|()| {
-			let shared = Arc::clone(&shared);
-			spawn("notebook-kernel-reader", move || read_events(stdout, &shared, &stderr_closed))
-		});
-		let kernel = Self {
-			shared,
-			requests: Some(requests),
-			pid,
-			next: 1,
-			status: Status::Starting,
-			info: None,
+/// Request bookkeeping without a process: ids, outstanding requests, the
+/// derived status and answers to requests made after the kernel died.
+#[derive(Debug)]
+pub struct Driver {
+	next:    RequestId,
+	status:  Status,
+	info:    Option<Info>,
+	pending: HashMap<RequestId, Kind>,
+	/// Events the driver made up itself (status changes, answers while dead).
+	local:   Vec<Event>,
+}
+
+impl Default for Driver {
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
+impl Driver {
+	/// A driver for a kernel that is starting.
+	pub fn new() -> Self {
+		Self {
+			next:    1,
+			status:  Status::Starting,
+			info:    None,
 			pending: HashMap::new(),
+			local:   Vec::new(),
+		}
+	}
+
+	/// A driver taking over a running kernel: ids continue after `seen`,
+	/// `pending` stays outstanding, and with `info` (it was ready) the status
+	/// is idle or busy, reported by the next [`Self::take`].
+	pub fn adopt(seen: RequestId, pending: Vec<(RequestId, Kind)>, info: Option<Info>) -> Self {
+		let ready = info.is_some();
+		let mut driver = Self {
+			next: seen + 1,
+			status: Status::Starting,
+			info,
+			pending: pending.into_iter().collect(),
 			local: Vec::new(),
 		};
-		match spawned {
-			Ok(()) => Ok(kernel),
-			// Dropping the kernel kills the process.
-			Err(source) => Err(Error::Spawn { python: spec.python, source }),
+		if ready {
+			driver.status = Status::Idle;
+			let mut local = Vec::new();
+			driver.refresh(&mut local);
+			if local.is_empty() {
+				local.push(Event::Status(Status::Idle));
+			}
+			driver.local = local;
 		}
+		driver
 	}
 
-	/// Runs code; its events carry the returned id.
-	pub fn execute(&mut self, code: &str, options: Execute) -> RequestId {
+	/// Allocates an id for running code; the request is `None` when the
+	/// kernel is dead (answered by the next [`Self::take`]).
+	pub fn execute(&mut self, code: &str, options: Execute) -> (RequestId, Option<Request>) {
 		let id = self.request(Kind::Execute);
-		if self.status == Status::Dead {
-			self.answer_dead(id, Kind::Execute);
-		} else {
-			self.send(wire::execute(id, code, options));
-		}
-		id
+		(id, self.live(id, Kind::Execute, || Request::Execute { id, code: code.to_owned(), options }))
 	}
 
-	/// Asks for completions at `cursor` (in chars).
-	pub fn complete(&mut self, code: &str, cursor: usize) -> RequestId {
+	/// Allocates an id for completions at `cursor` (in chars).
+	pub fn complete(&mut self, code: &str, cursor: usize) -> (RequestId, Option<Request>) {
 		let id = self.request(Kind::Complete);
-		if self.status == Status::Dead {
-			self.answer_dead(id, Kind::Complete);
-		} else {
-			self.send(wire::complete(id, code, cursor));
-		}
-		id
+		(
+			id,
+			self.live(id, Kind::Complete, || Request::Complete { id, code: code.to_owned(), cursor }),
+		)
 	}
 
-	/// Asks for help on the object at `cursor` (in chars); `detail` 0 is
-	/// `obj?`, 1 is `obj??` (with source).
-	pub fn inspect(&mut self, code: &str, cursor: usize, detail: u8) -> RequestId {
+	/// Allocates an id for help at `cursor` (in chars); `detail` 0 is `obj?`,
+	/// 1 is `obj??`.
+	pub fn inspect(
+		&mut self,
+		code: &str,
+		cursor: usize,
+		detail: u8,
+	) -> (RequestId, Option<Request>) {
 		let id = self.request(Kind::Inspect);
-		if self.status == Status::Dead {
-			self.answer_dead(id, Kind::Inspect);
-		} else {
-			self.send(wire::inspect(id, code, cursor, detail));
-		}
-		id
+		(
+			id,
+			self.live(id, Kind::Inspect, || Request::Inspect {
+				id,
+				code: code.to_owned(),
+				cursor,
+				detail,
+			}),
+		)
 	}
 
-	/// Asks for the user's variables.
-	pub fn variables(&mut self) -> RequestId {
+	/// Allocates an id for the user's variables.
+	pub fn variables(&mut self) -> (RequestId, Option<Request>) {
 		let id = self.request(Kind::Variables);
-		if self.status == Status::Dead {
-			self.answer_dead(id, Kind::Variables);
-		} else {
-			self.send(wire::variables(id));
-		}
-		id
+		(id, self.live(id, Kind::Variables, || Request::Variables { id }))
 	}
 
-	/// Answers the pending [`Event::Input`].
-	pub fn reply_input(&mut self, value: &str) {
-		self.send(wire::input_reply(value));
-	}
-
-	/// Interrupts the running cell (`KeyboardInterrupt`): SIGINT to the
-	/// kernel's process group on Unix (subprocesses stop too), a protocol
-	/// message elsewhere. Does nothing until the kernel is ready.
-	pub fn interrupt(&mut self) {
-		if self.status == Status::Dead || !self.shared.ready.load(Ordering::Acquire) {
-			return;
-		}
-		#[cfg(unix)]
-		signal_group(self.pid, libc::SIGINT);
-		#[cfg(not(unix))]
-		self.send(wire::interrupt());
-	}
-
-	/// The events since the last call, in order, with [`Event::Status`]
-	/// changes in between.
-	pub fn events(&mut self) -> Vec<Event> {
-		let raw = std::mem::take(&mut *self.shared.events.lock());
+	/// Raw events in (never [`Event::Status`]), in order; the events with
+	/// [`Event::Status`] changes in between and the driver's own answers out.
+	pub fn take(&mut self, raw: Vec<Event>) -> Vec<Event> {
 		let mut out = std::mem::take(&mut self.local);
 		for event in raw {
 			match &event {
@@ -562,7 +523,7 @@ impl Kernel {
 		out
 	}
 
-	/// The current status (as of the last [`Self::events`] or request).
+	/// The current status (as of the last [`Self::take`] or request).
 	pub const fn status(&self) -> Status {
 		self.status
 	}
@@ -570,28 +531,6 @@ impl Kernel {
 	/// What the kernel reported when ready.
 	pub const fn info(&self) -> Option<&Info> {
 		self.info.as_ref()
-	}
-
-	/// The kernel's process id while it runs.
-	pub fn pid(&self) -> Option<u32> {
-		(self.status != Status::Dead).then_some(self.pid)
-	}
-
-	/// Asks the kernel to exit, waits up to a second, then kills its process
-	/// group.
-	pub fn shutdown(mut self) {
-		self.shared.closing.store(true, Ordering::Release);
-		if let Some(requests) = self.requests.take() {
-			let _ = requests.send(wire::shutdown());
-		}
-		let deadline = Instant::now() + GRACE;
-		while Instant::now() < deadline {
-			if !matches!(self.shared.child.lock().try_wait(), Ok(None)) {
-				break;
-			}
-			thread::sleep(Duration::from_millis(10));
-		}
-		// Drop kills whatever is left of the process group.
 	}
 
 	fn request(&mut self, kind: Kind) -> RequestId {
@@ -604,17 +543,21 @@ impl Kernel {
 		id
 	}
 
-	fn send(&self, bytes: Vec<u8>) {
-		if let Some(requests) = &self.requests {
-			let _ = requests.send(bytes);
+	/// The request to send, or `None` after answering it at once because the
+	/// kernel is dead.
+	fn live(
+		&mut self,
+		id: RequestId,
+		kind: Kind,
+		request: impl FnOnce() -> Request,
+	) -> Option<Request> {
+		if self.status == Status::Dead {
+			self.pending.remove(&id);
+			self.local.push(dead_answer(id, kind));
+			None
+		} else {
+			Some(request())
 		}
-	}
-
-	/// Answers a request made after the kernel died at once.
-	fn answer_dead(&mut self, id: RequestId, kind: Kind) {
-		self.pending.remove(&id);
-		self.local.push(dead_answer(id, kind));
-		(self.shared.wake)();
 	}
 
 	/// Busy while executes, completions or inspections are outstanding.
@@ -631,18 +574,6 @@ impl Kernel {
 	}
 }
 
-impl Drop for Kernel {
-	fn drop(&mut self) {
-		self.shared.closing.store(true, Ordering::Release);
-		self.requests = None;
-		#[cfg(unix)]
-		signal_group(self.pid, libc::SIGKILL);
-		let mut child = self.shared.child.lock();
-		let _ = child.kill();
-		let _ = child.wait();
-	}
-}
-
 /// The answer an outstanding request gets when the kernel is gone.
 fn dead_answer(request: RequestId, kind: Kind) -> Event {
 	match kind {
@@ -653,178 +584,205 @@ fn dead_answer(request: RequestId, kind: Kind) -> Event {
 	}
 }
 
-fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
-	thread::Builder::new()
-		.name(name.to_owned())
-		.spawn(body)
-		.map(|_| ())
+/// What a front end drives: this machine's process kernel or a host's.
+pub trait Engine: Send {
+	/// Runs code; its events carry the returned id.
+	fn execute(&mut self, code: &str, options: Execute) -> RequestId;
+	/// Asks for completions at `cursor` (in chars).
+	fn complete(&mut self, code: &str, cursor: usize) -> RequestId;
+	/// Asks for help on the object at `cursor` (in chars); `detail` 0 is
+	/// `obj?`, 1 is `obj??`.
+	fn inspect(&mut self, code: &str, cursor: usize, detail: u8) -> RequestId;
+	/// Asks for the user's variables.
+	fn variables(&mut self) -> RequestId;
+	/// Answers the pending [`Event::Input`].
+	fn reply_input(&mut self, value: &str);
+	/// Interrupts the running cell (`KeyboardInterrupt`).
+	fn interrupt(&mut self);
+	/// The events since the last call, in order, with [`Event::Status`]
+	/// changes in between.
+	fn events(&mut self) -> Vec<Event>;
+	/// The current status.
+	fn status(&self) -> Status;
+	/// What the kernel reported when ready.
+	fn info(&self) -> Option<&Info>;
+	/// The kernel's process id while it runs.
+	fn pid(&self) -> Option<u32>;
+	/// Stops the kernel.
+	fn shutdown(self: Box<Self>);
 }
 
-/// A variable from the kernel's environment (`spec.env` or inherited).
-fn lookup(env: Option<&[(String, String)]>, key: &str) -> Option<OsString> {
-	match env {
-		Some(env) => env
-			.iter()
-			.rev()
-			.find(|(name, _)| {
-				if cfg!(windows) {
-					name.eq_ignore_ascii_case(key)
-				} else {
-					name == key
-				}
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use serde::{Serialize, de::DeserializeOwned};
+	use serde_json::json;
+
+	use super::*;
+	use crate::{
+		nbformat::Stream,
+		python::{Interpreter, Source},
+	};
+
+	fn info() -> Info {
+		Info {
+			version:        "3.14.7".to_owned(),
+			implementation: "CPython".to_owned(),
+			executable:     PathBuf::from("/usr/bin/python3"),
+			env_name:       Some(".venv".to_owned()),
+			language_info:  Map::new(),
+			pid:            42,
+		}
+	}
+
+	fn round_trip<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(value: &T) {
+		let text = serde_json::to_string(value).unwrap();
+		assert_eq!(&serde_json::from_str::<T>(&text).unwrap(), value, "{text}");
+	}
+
+	#[test]
+	fn busy_while_requests_are_outstanding() {
+		let mut driver = Driver::new();
+		assert_eq!(driver.status(), Status::Starting);
+		let (run, request) = driver.execute("1", Execute::default());
+		assert_eq!(
+			request,
+			Some(Request::Execute {
+				id:      run,
+				code:    "1".to_owned(),
+				options: Execute::default(),
 			})
-			.map(|(_, value)| OsString::from(value)),
-		None => std::env::var_os(key),
+		);
+		assert_eq!(driver.take(vec![Event::Ready(info())]), vec![
+			Event::Ready(info()),
+			Event::Status(Status::Busy)
+		]);
+		let (vars, _) = driver.variables();
+		assert_eq!(
+			driver.take(vec![Event::Done { request: run, status: Done::Ok, count: Some(1) }]),
+			vec![
+				Event::Done { request: run, status: Done::Ok, count: Some(1) },
+				Event::Status(Status::Idle)
+			]
+		);
+		assert_eq!(driver.status(), Status::Idle);
+		assert_eq!(
+			driver.take(vec![Event::Variables { request: vars, variables: Vec::new() }]),
+			vec![Event::Variables { request: vars, variables: Vec::new() }]
+		);
+		let (..) = driver.complete("pri", 3);
+		assert_eq!(driver.status(), Status::Busy);
+		assert_eq!(driver.take(Vec::new()), vec![Event::Status(Status::Busy)]);
 	}
-}
 
-fn command(spec: &Spec, root: &Path) -> Command {
-	let mut command = Command::new(&spec.python);
-	command
-		.args(["-u", "-m", package::PACKAGE, "--figure-format", spec.figure_format.as_str()])
-		.current_dir(&spec.cwd)
-		.stdin(Stdio::piped())
-		.stdout(Stdio::piped())
-		.stderr(Stdio::piped());
-	let env = spec.env.as_deref();
-	if let Some(env) = env {
-		command.env_clear();
-		command.envs(env.iter().map(|(key, value)| (key, value)));
+	#[test]
+	fn dead_kernels_answer_at_once() {
+		let mut driver = Driver::new();
+		let (run, _) = driver.execute("1", Execute::default());
+		let (look, _) = driver.inspect("x", 1, 0);
+		let died = Event::Died { code: Some(1), message: "gone".to_owned() };
+		assert_eq!(driver.take(vec![died.clone()]), vec![
+			Event::Done { request: run, status: Done::Aborted, count: None },
+			Event::Inspection { request: look, found: false, data: MimeBundle::default() },
+			Event::Status(Status::Dead),
+			died
+		]);
+		let (complete, request) = driver.complete("pri", 3);
+		assert_eq!(request, None);
+		let (vars, request) = driver.variables();
+		assert_eq!(request, None);
+		assert_eq!(driver.take(Vec::new()), vec![
+			Event::Completions { request: complete, completions: Completions::default() },
+			Event::Variables { request: vars, variables: Vec::new() }
+		]);
+		assert_eq!(driver.status(), Status::Dead);
 	}
-	let mut paths = vec![root.to_path_buf()];
-	if let Some(existing) = lookup(env, "PYTHONPATH") {
-		paths.extend(std::env::split_paths(&existing).filter(|path| !path.as_os_str().is_empty()));
-	}
-	if let Ok(joined) = std::env::join_paths(paths) {
-		command.env("PYTHONPATH", joined);
-	}
-	for (key, value) in [
-		("PYTHONUNBUFFERED", "1"),
-		("PYTHONIOENCODING", "utf-8"),
-		("TERM", "xterm-color"),
-		("CLICOLOR", "1"),
-		("FORCE_COLOR", "1"),
-		("PAGER", "cat"),
-		("GIT_PAGER", "cat"),
-	] {
-		command.env(key, value);
-	}
-	for (key, value) in [("MPLBACKEND", MPL_BACKEND), ("PLOTLY_RENDERER", PLOTLY_RENDERER)] {
-		if lookup(env, key).is_none() {
-			command.env(key, value);
-		}
-	}
-	#[cfg(unix)]
-	{
-		use std::os::unix::process::CommandExt;
-		command.process_group(0);
-	}
-	crate::python::windowless(&mut command);
-	command
-}
 
-#[cfg(unix)]
-fn signal_group(pid: u32, signal: libc::c_int) {
-	let Ok(group) = libc::pid_t::try_from(pid) else {
-		return;
-	};
-	// SAFETY: `killpg` only sends a signal. The kernel was spawned with
-	// `process_group(0)`, so its pid is the id of a group holding just the
-	// kernel and the processes it started.
-	unsafe {
-		libc::killpg(group, signal);
-	}
-}
+	#[test]
+	fn adopt_continues_ids_and_pending() {
+		let mut driver = Driver::adopt(7, vec![(5, Kind::Execute)], Some(info()));
+		assert_eq!(driver.status(), Status::Busy);
+		assert_eq!(driver.info(), Some(&info()));
+		let (id, _) = driver.variables();
+		assert_eq!(id, 8);
+		assert_eq!(
+			driver.take(vec![Event::Done { request: 5, status: Done::Ok, count: None }]),
+			vec![
+				Event::Status(Status::Busy),
+				Event::Done { request: 5, status: Done::Ok, count: None },
+				Event::Status(Status::Idle)
+			]
+		);
 
-/// Keeps the last [`STDERR_TAIL`] bytes of the kernel's own stderr.
-fn keep_tail(mut stderr: ChildStderr, shared: &Shared) {
-	let mut buffer = [0_u8; 8192];
-	loop {
-		match stderr.read(&mut buffer) {
-			Ok(0) => return,
-			Ok(read) => {
-				let mut tail = shared.stderr.lock();
-				tail.extend_from_slice(&buffer[..read]);
-				if tail.len() > STDERR_TAIL {
-					let cut = tail.len() - STDERR_TAIL;
-					tail.drain(..cut);
-				}
+		let mut starting = Driver::adopt(3, Vec::new(), None);
+		assert_eq!(starting.status(), Status::Starting);
+		assert_eq!(starting.take(Vec::new()), Vec::new());
+		assert_eq!(starting.execute("1", Execute::default()).0, 4);
+	}
+
+	#[test]
+	fn serde_round_trips() {
+		let mut data = std::collections::BTreeMap::new();
+		data.insert("text/plain".to_owned(), json!("1"));
+		let output = Output::ExecuteResult {
+			count:    Some(1),
+			data:     MimeBundle(data.clone()),
+			metadata: Map::new(),
+		};
+		round_trip(&output);
+		round_trip(&Output::Stream { name: Stream::Stderr, text: "oops\n".to_owned() });
+		round_trip(&Output::Error {
+			ename:     "ValueError".to_owned(),
+			evalue:    "bad".to_owned(),
+			traceback: vec!["\u{1b}[31mValueError\u{1b}[0m".to_owned()],
+		});
+		assert_eq!(serde_json::to_value(MimeBundle(data)).unwrap(), json!({ "text/plain": "1" }));
+		for event in [
+			Event::Ready(info()),
+			Event::Status(Status::Busy),
+			Event::Output { request: 1, output },
+			Event::Clear { request: 1, wait: true },
+			Event::Input { request: 1, prompt: "? ".to_owned(), password: true },
+			Event::Done { request: 1, status: Done::Error, count: Some(2) },
+			Event::Completions {
+				request:     2,
+				completions: Completions {
+					matches: vec![Completion {
+						text:      "print".to_owned(),
+						kind:      "function".to_owned(),
+						signature: Some("print(*args)".to_owned()),
+					}],
+					start:   0,
+					end:     3,
+				},
 			},
-			Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {},
-			Err(_) => return,
+			Event::Variables {
+				request:   3,
+				variables: vec![Variable {
+					name:    "x".to_owned(),
+					kind:    "int".to_owned(),
+					size:    None,
+					summary: "1".to_owned(),
+				}],
+			},
+			Event::Died { code: None, message: "killed".to_owned() },
+		] {
+			round_trip(&event);
 		}
+		for request in [
+			Request::Execute { id: 1, code: "x = 1".to_owned(), options: Execute::default() },
+			Request::Complete { id: 2, code: "pri".to_owned(), cursor: 3 },
+			Request::Inspect { id: 3, code: "x".to_owned(), cursor: 1, detail: 1 },
+			Request::Variables { id: 4 },
+			Request::InputReply { value: "yes".to_owned() },
+		] {
+			round_trip(&request);
+		}
+		round_trip(&Interpreter {
+			path:   PathBuf::from("/work/.venv/bin/python"),
+			label:  ".venv".to_owned(),
+			source: Source::Venv,
+		});
 	}
-}
-
-/// Turns the kernel's stdout into events until it closes, then reports the
-/// exit unless it was asked for.
-fn read_events(
-	stdout: ChildStdout,
-	shared: &Shared,
-	stderr_closed: &crossbeam_channel::Receiver<()>,
-) {
-	let mut reader = BufReader::new(stdout);
-	let mut line = Vec::new();
-	loop {
-		line.clear();
-		match reader.read_until(b'\n', &mut line) {
-			Ok(0) | Err(_) => break,
-			Ok(_) => {},
-		}
-		let trimmed = line.trim_ascii();
-		if trimmed.is_empty() {
-			continue;
-		}
-		if let Some(event) = wire::parse(trimmed) {
-			if matches!(event, Event::Ready(_)) {
-				shared.ready.store(true, Ordering::Release);
-			}
-			shared.events.lock().push(event);
-			(shared.wake)();
-		}
-	}
-	let _ = stderr_closed.recv_timeout(Duration::from_secs(1));
-	let deadline = Instant::now() + Duration::from_secs(2);
-	let status = loop {
-		let exited = shared.child.lock().try_wait();
-		match exited {
-			Ok(Some(status)) => break Some(status),
-			Ok(None) => {},
-			Err(_) => break None,
-		}
-		if Instant::now() >= deadline {
-			break None;
-		}
-		thread::sleep(Duration::from_millis(10));
-	};
-	if shared.closing.load(Ordering::Acquire) {
-		return;
-	}
-	let message = died_message(&shared.stderr.lock(), status);
-	shared
-		.events
-		.lock()
-		.push(Event::Died { code: status.and_then(|status| status.code()), message });
-	(shared.wake)();
-}
-
-fn died_message(tail: &[u8], status: Option<ExitStatus>) -> String {
-	let text = String::from_utf8_lossy(tail).trim().to_owned();
-	if !text.is_empty() {
-		return text;
-	}
-	let Some(status) = status else {
-		return "The kernel closed its output and stopped responding.".to_owned();
-	};
-	if let Some(code) = status.code() {
-		return format!("The kernel exited with status {code}.");
-	}
-	#[cfg(unix)]
-	{
-		use std::os::unix::process::ExitStatusExt;
-		if let Some(signal) = status.signal() {
-			return format!("The kernel was killed by signal {signal}.");
-		}
-	}
-	"The kernel exited.".to_owned()
 }

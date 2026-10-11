@@ -197,8 +197,8 @@ impl LuaCall {
 /// The model-visible schema of the Lua REPL.
 pub fn definition() -> Tool {
 	Tool {
-		name:        "lua",
-		label:       "Run Lua",
+		name:        "lua".into(),
+		label:       "Run Lua".into(),
 		description: String::from(
 			"Run Luau in Carly's own window VM. Globals persist in this conversation. cx.session \
 			 reads panes and tabs; cx.layout arranges them; cx:run/open/command act in the window. \

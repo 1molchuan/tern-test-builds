@@ -49,6 +49,7 @@ pub use super::wire::Depth;
 use super::wire::{ClientKind, DecodeError};
 use super::{
 	identity::Identity,
+	omp::OmpFailure,
 	wire::{self, Event, Events, Inspect, ProcessInfo, Reply, Request, Spawn, Until},
 };
 use crate::browse::Entry;
@@ -455,6 +456,42 @@ impl Sampled {
 	}
 }
 
+/// What an [`OmpSession`] shares with the reader.
+#[derive(Debug, Default)]
+struct OmpInbox {
+	/// Posts sent and not answered (nor cancelled), by ticket.
+	posts:   Mutex<HashSet<u64>>,
+	/// Answers not taken yet.
+	answers: Mutex<VecDeque<(u64, Result<serde_json::Value, OmpFailure>)>>,
+}
+
+impl OmpInbox {
+	/// Files a reply ([`super::omp::OmpReply`] JSON): an answer to a post
+	/// still waiting.
+	fn file(&self, id: u64, json: &str) {
+		use super::omp::OmpReply;
+		match serde_json::from_str::<OmpReply>(json) {
+			Ok(OmpReply::Posted { ticket, result }) => {
+				if self.posts.lock().remove(&ticket) {
+					self.answers.lock().push_back((ticket, result));
+				}
+			},
+			Err(error) => tracing::warn!(id, %error, "malformed omp reply"),
+		}
+	}
+
+	/// Fails every post in flight as [`OmpFailure::Lost`]: the link they went
+	/// out on dropped, and inference is not asked again.
+	fn lose(&self) {
+		let lost: Vec<u64> = self.posts.lock().drain().collect();
+		self.answers.lock().extend(
+			lost
+				.into_iter()
+				.map(|ticket| (ticket, Err(OmpFailure::Lost))),
+		);
+	}
+}
+
 /// Why a git session's operation or find ended without an answer.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 const GIT_LOST: &str = "lost the connection to the host";
@@ -625,6 +662,10 @@ pub(super) struct Shared {
 	procs:        Mutex<HashMap<u64, Arc<Sampled>>>,
 	/// The next process session id.
 	next_procs:   AtomicU64,
+	/// omp sessions by id.
+	omps:         Mutex<HashMap<u64, Arc<OmpInbox>>>,
+	/// The next omp session id.
+	next_omp:     AtomicU64,
 	/// The daemon's protocol level as its last welcome said.
 	level:        AtomicU32,
 	/// Where file hub replies and link news go (`crate::files::client`).
@@ -692,6 +733,8 @@ impl Shared {
 			next_screen: AtomicU64::new(1),
 			procs: Mutex::new(HashMap::new()),
 			next_procs: AtomicU64::new(1),
+			omps: Mutex::new(HashMap::new()),
+			next_omp: AtomicU64::new(1),
 			level: AtomicU32::new(0),
 			files: Mutex::new(None),
 			canvases: Mutex::new(None),
@@ -906,6 +949,12 @@ impl Shared {
 				let sampled = self.procs.lock().get(&id).cloned();
 				if let Some(sampled) = sampled {
 					sampled.file(id, &json);
+				}
+			},
+			Reply::Omp { id, json } => {
+				let inbox = self.omps.lock().get(&id).cloned();
+				if let Some(inbox) = inbox {
+					inbox.file(id, &json);
 				}
 			},
 			Reply::Screen { id, event } => {
@@ -1141,6 +1190,17 @@ impl Shared {
 			.collect();
 		for (id, run) in runs {
 			send_procs(self, id, &run);
+		}
+	}
+
+	/// Fails every omp session's posts in flight as [`OmpFailure::Lost`] (a
+	/// reconnected link reaches a daemon connection without them; inference
+	/// is not asked again).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn reopen_omps(&self) {
+		let inboxes: Vec<Arc<OmpInbox>> = self.omps.lock().values().cloned().collect();
+		for inbox in inboxes {
+			inbox.lose();
 		}
 	}
 
@@ -2103,6 +2163,21 @@ impl Client {
 		self.shared.level.load(Ordering::Relaxed) >= wire::PROCS_LEVEL
 	}
 
+	/// Whether the daemon (as its last welcome said) runs omp sessions'
+	/// gateway posts ([`Client::omp_session`]).
+	pub fn runs_omp(&self) -> bool {
+		self.shared.level.load(Ordering::Relaxed) >= wire::OMP_LEVEL
+	}
+
+	/// A session for the daemon machine's omp: nothing runs there until a
+	/// post; answers wake the window; dropping it sends `Close`.
+	pub fn omp_session(&self) -> OmpSession {
+		let id = self.shared.next_omp.fetch_add(1, Ordering::Relaxed);
+		let inbox = Arc::new(OmpInbox::default());
+		self.shared.omps.lock().insert(id, Arc::clone(&inbox));
+		OmpSession { id, inbox, shared: Arc::clone(&self.shared) }
+	}
+
 	/// Whether the daemon (as its last welcome said) runs git sessions
 	/// ([`Client::git_link`]).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -2631,6 +2706,85 @@ impl Drop for ProcsSession {
 	}
 }
 
+/// Sends omp session `id` `request` ([`Request::Omp`]).
+fn send_omp(shared: &Shared, id: u64, request: &super::omp::OmpRequest) {
+	match serde_json::to_string(request) {
+		Ok(json) => shared.send(&Request::Omp { id, json }),
+		Err(error) => tracing::warn!(id, %error, "cannot encode an omp request"),
+	}
+}
+
+/// The daemon machine's omp ([`Client::omp_session`]).
+///
+/// Posts go to the host's shared `omp auth-gateway stdio`
+/// ([`OmpSession::post`]), any number in flight, and their answers arrive
+/// in the background, waking the window ([`OmpSession::drain`]). A link that
+/// drops fails the posts in flight as [`OmpFailure::Lost`] (inference is
+/// not asked again): at a remote reconnect, or when
+/// [`OmpSession::reattach`] moves the session to the next connection.
+/// Dropping it drops the host's answers still in flight.
+#[derive(Debug)]
+pub struct OmpSession {
+	/// Its id on the connection.
+	id:     u64,
+	/// What arrived for it.
+	inbox:  Arc<OmpInbox>,
+	/// The connection.
+	shared: Arc<Shared>,
+}
+
+impl OmpSession {
+	/// POSTs `body` to `path` (`/v1/chat/completions`) of the host's omp
+	/// gateway; [`Self::drain`] gives the answer under `ticket`.
+	pub fn post(&self, ticket: u64, path: &str, body: &serde_json::Value, timeout: Duration) {
+		self.inbox.posts.lock().insert(ticket);
+		let request = super::omp::OmpRequest::Post {
+			ticket,
+			path: path.to_owned(),
+			body: body.clone(),
+			timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+		};
+		send_omp(&self.shared, self.id, &request);
+	}
+
+	/// Drops `ticket`'s answer (omp still finishes it on the host).
+	pub fn cancel(&self, ticket: u64) {
+		if self.inbox.posts.lock().remove(&ticket) {
+			send_omp(&self.shared, self.id, &super::omp::OmpRequest::Cancel { ticket });
+		}
+	}
+
+	/// The answers that arrived since the last call, by ticket.
+	pub fn drain(&self) -> Vec<(u64, Result<serde_json::Value, OmpFailure>)> {
+		self.inbox.answers.lock().drain(..).collect()
+	}
+
+	/// Moves the session to `client`, a new connection to the same daemon
+	/// (after [`Update::Lost`], a redial reached it again): posts in flight
+	/// fail as [`OmpFailure::Lost`].
+	pub fn reattach(&mut self, client: &Client) {
+		if Arc::ptr_eq(&self.shared, &client.shared) {
+			return;
+		}
+		self.shared.omps.lock().remove(&self.id);
+		self.inbox.lose();
+		self.id = client.shared.next_omp.fetch_add(1, Ordering::Relaxed);
+		self.shared = Arc::clone(&client.shared);
+		self
+			.shared
+			.omps
+			.lock()
+			.insert(self.id, Arc::clone(&self.inbox));
+	}
+}
+
+impl Drop for OmpSession {
+	fn drop(&mut self) {
+		self.shared.omps.lock().remove(&self.id);
+		send_omp(&self.shared, self.id, &super::omp::OmpRequest::Close);
+	}
+}
+
 /// Whether the daemon on `socket` was gone within `wait`: its socket
 /// stopped accepting connections and its lock is free
 /// ([`transport::released`]). A daemon may stop answering before it has
@@ -2929,6 +3083,61 @@ mod tests {
 		fn rtt(&self) -> Option<Duration> {
 			None
 		}
+	}
+
+	/// An omp session's answers come by ticket; a cancelled post's and
+	/// unknown ones are dropped; moving to a new connection fails the posts
+	/// in flight as lost, and only new posts are answered there.
+	#[test]
+	fn omp_posts_answer_by_ticket_and_a_reattach_fails_those_in_flight_as_lost() {
+		use crate::daemon::omp::{OmpReply, OmpRequest};
+
+		let posted = |ticket, result| Reply::Omp {
+			id:   1,
+			json: serde_json::to_string(&OmpReply::Posted { ticket, result }).unwrap(),
+		};
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let client = Client::from_shared(Arc::clone(&shared));
+		let mut session = client.omp_session();
+		let body = serde_json::json!({ "model": "@smol" });
+		for ticket in 1..=4 {
+			session.post(ticket, "/v1/chat/completions", &body, Duration::from_secs(60));
+		}
+		let Some(Request::Omp { id: 1, json }) = sent.lock().first().cloned() else {
+			panic!("no post sent: {:?}", sent.lock());
+		};
+		assert_eq!(serde_json::from_str::<OmpRequest>(&json).unwrap(), OmpRequest::Post {
+			ticket:     1,
+			path:       String::from("/v1/chat/completions"),
+			body:       body.clone(),
+			timeout_ms: 60_000,
+		});
+		session.cancel(3);
+		shared.apply(posted(2, Ok(serde_json::json!("two"))));
+		shared.apply(posted(3, Ok(serde_json::json!("cancelled"))));
+		shared.apply(posted(9, Ok(serde_json::json!("never posted"))));
+		assert_eq!(session.drain(), [(2, Ok(serde_json::json!("two")))]);
+
+		// A redial: tickets 1 and 4 were in flight on the old connection.
+		let moved = Arc::new(Mutex::new(Vec::new()));
+		let next = Client::from_shared(Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&moved))))));
+		session.reattach(&next);
+		let mut lost = session.drain();
+		lost.sort_by_key(|(ticket, _)| *ticket);
+		assert_eq!(lost, [(1, Err(OmpFailure::Lost)), (4, Err(OmpFailure::Lost))]);
+		assert!(moved.lock().is_empty(), "nothing is asked again");
+		// A late answer on the old connection reaches nobody.
+		shared.apply(posted(1, Ok(serde_json::json!("late"))));
+		session.post(5, "/v1/chat/completions", &body, Duration::from_secs(60));
+		next.shared.apply(posted(5, Ok(serde_json::json!("five"))));
+		assert_eq!(session.drain(), [(5, Ok(serde_json::json!("five")))]);
+		// Dropping it closes it on the host.
+		drop(session);
+		let Some(Request::Omp { id: 1, json }) = moved.lock().last().cloned() else {
+			panic!("no close sent");
+		};
+		assert_eq!(serde_json::from_str::<OmpRequest>(&json).unwrap(), OmpRequest::Close);
 	}
 
 	/// A mirror takes what the daemon's prompt engine sends: a pane whose

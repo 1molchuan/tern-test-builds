@@ -1354,7 +1354,14 @@ impl Command {
 			},
 			// One process selected in a focused task-manager block.
 			Self::ProfileProcess => super::procs::profile_target(app).is_some(),
-			// The web client and iOS have no git blocks.
+			// Where this machine runs git, or the current session's host's
+			// daemon runs it.
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::NewGitBlock => {
+				stencil_git::IN_PROCESS
+					|| !crate::session::hosts::on_this_machine(app.session.current_host())
+			},
+			// The web client and iOS have no git blocks yet.
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 			Self::NewGitBlock => false,
 			// Only where databases open (not the web client).

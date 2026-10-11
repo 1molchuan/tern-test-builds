@@ -11,11 +11,11 @@
 
 use stencil_icons::Icon;
 use stencil_kit::{MenuItem, ToastLevel};
-use stencil_sqlite::{ObjectId, Pending, Value};
+use stencil_sqlite::{ObjectId, Pending, Value, ops::Op};
 use stencil_ui::NodeId;
 
 use super::{Chord, chord_item, tab, tab_mut};
-use crate::view::{Tern, menus, sqlite::Reload};
+use crate::view::{Tern, menus};
 
 /// What happens once a record job lands.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -55,7 +55,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 		return landed_edit;
 	}
 	// Dirty, undo and the rows follow the change.
-	view.exec("", Reload::Status, |_| Ok(String::new()));
+	view.submit("", true, Op::Refresh { schema: false });
 	for (job, result) in landed {
 		match (result, job.then) {
 			(Ok(rowid), then) => {

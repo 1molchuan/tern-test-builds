@@ -107,6 +107,14 @@ pub const fn on_this_machine(host: HostId) -> bool {
 	host == LOCAL && !cfg!(target_arch = "wasm32")
 }
 
+/// Whether host `host`'s repositories run in this process (git, workers,
+/// omp): this machine's, in a build that runs git itself; every other
+/// host's run through its link.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub const fn runs_git_here(host: HostId) -> bool {
+	stencil_git::IN_PROCESS && on_this_machine(host)
+}
+
 /// Whether `host` (a shell's OSC 7 host) names this machine.
 ///
 /// Its host name,
@@ -496,17 +504,19 @@ impl Session {
 	/// Where pane `id`'s files are: this machine, or its host's daemon
 	/// (Go to directory and Insert path browse there).
 	pub fn source_of(&self, id: u64) -> crate::browse::Source {
-		let host = host_of(id);
-		if !on_this_machine(host)
-			&& let Some(client) = self.host(host).and_then(|h| h.client.clone())
-		{
-			return crate::browse::Source::Remote(client);
-		}
-		crate::browse::Source::Local
+		self.source_on(host_of(id))
+	}
+
+	/// Where host `host`'s files are: this machine, or its daemon (pickers
+	/// that know a host but not a pane browse there).
+	pub fn source_on(&self, host: HostId) -> crate::browse::Source {
+		self
+			.files_client(host)
+			.map_or(crate::browse::Source::Local, crate::browse::Source::Remote)
 	}
 
 	/// Host `host`'s daemon client when it is remote and attached (the Files
-	/// pane browses its trees through it).
+	/// pane browses its trees through it, pickers through [`Self::source_on`]).
 	pub fn files_client(&self, host: HostId) -> Option<Client> {
 		(!on_this_machine(host))
 			.then(|| self.host(host).and_then(|h| h.client.clone()))
@@ -664,13 +674,14 @@ impl Session {
 		back
 	}
 
-	/// Runs remote host `id`'s repositories through its connection when its
-	/// daemon runs git sessions, else says why not ([`Repos::set_link`]).
+	/// Runs host `id`'s repositories through its connection when its daemon
+	/// runs git sessions, else says why not ([`Repos::set_link`]); none for
+	/// a host whose repositories run in this process ([`runs_git_here`]).
 	///
 	/// [`Repos::set_link`]: stencil_git::repos::Repos::set_link
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub(super) fn link_git(&mut self, id: HostId) {
-		if id == LOCAL {
+		if runs_git_here(id) {
 			return;
 		}
 		let name = self.host(id).map_or("the host", |h| h.name.as_str());

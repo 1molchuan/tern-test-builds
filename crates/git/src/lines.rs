@@ -17,7 +17,7 @@
 use crate::{
 	GitError, Repo,
 	diff::{self, Block, LineKind, Patch, PatchHunk, PatchLine},
-	model::LineSel,
+	model::{FileHunks, HunkLines, LineSel},
 };
 
 /// Which side of the source diff a partial patch leaves intact.
@@ -319,30 +319,6 @@ fn first_line(start: u32, count: i64) -> i64 {
 /// The header start for a side whose first covered line is `first`.
 fn start(first: i64, count: i64) -> i64 {
 	first - i64::from(count == 0)
-}
-
-/// One tracked file's unstaged change, cut into hunks that can be staged
-/// independently (AI staging judges each on its own).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FileHunks {
-	/// The file.
-	pub path:    String,
-	/// Git reported binary content: no hunks, staged whole.
-	pub binary:  bool,
-	/// The worktree deletes the file.
-	pub deleted: bool,
-	/// Its hunks in order.
-	pub hunks:   Vec<HunkLines>,
-}
-
-/// One hunk of a [`FileHunks`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HunkLines {
-	/// Its changed lines as picks for [`stage`].
-	pub lines:  Vec<LineSel>,
-	/// Its removed and added lines with their `-`/`+` prefixes (no
-	/// context), decoded lossily.
-	pub change: String,
 }
 
 /// The unstaged changes of the tracked `paths` (one `git diff` call),

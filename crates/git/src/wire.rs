@@ -187,11 +187,10 @@ mod tests {
 		asset::{Assets, ImageKind, Picture, Side},
 		model::{
 			Change, CommitDetail, DiffDoc, DiffRequest, DiffRow, FileBases, FileChange, FileDoc, Hunk,
-			Line, LineSel, ResetMode, Rev, RowKind, Scope, Snapshot, Whitespace,
+			Line, LineSel, Progress, Record, ResetMode, Rev, RowKind, Scope, Snapshot, Update,
+			Whitespace,
 		},
 		ops::{Op, Outcome},
-		stream::{Progress, Update},
-		undo::Record,
 		worker::{Event, Job},
 	};
 

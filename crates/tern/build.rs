@@ -65,8 +65,8 @@ fn web_shell() {
 		println!("cargo::rerun-if-changed={}", file.display());
 		assert!(
 			file.is_file(),
-			"TERN_WEB_PKG is {} but {} is not a file: build the web client there with `wasm-pack build \
-			 crates/tern-web --release --target web --no-pack --out-dir DIR`",
+			"TERN_WEB_PKG is {} but {} is not a file: build the web client there with `wasm-pack \
+			 build crates/tern-web --release --target web --no-pack --out-dir DIR`",
 			pkg.display(),
 			file.display(),
 		);

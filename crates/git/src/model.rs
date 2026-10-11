@@ -821,3 +821,164 @@ impl LfsOp {
 		}
 	}
 }
+
+/// Repository preferences the settings pages show.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RepoPrefs {
+	/// Patterns `.gitattributes` routes through `filter=lfs`.
+	pub lfs_patterns:  Vec<String>,
+	/// `git lfs install` has configured the LFS filter.
+	pub lfs_installed: bool,
+	/// Sparse-checkout paths, one per line (`None` when sparse checkout is
+	/// disabled).
+	pub sparse:        Option<String>,
+	/// git-flow names from `gitflow.*` config (`None` when not initialized).
+	pub gitflow:       Option<crate::ops::Gitflow>,
+}
+
+/// One undoable change.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Record {
+	/// `HEAD` (and its branch) moved.
+	Head {
+		/// Commit before.
+		before: Oid,
+		/// Commit after.
+		after:  Oid,
+		/// `soft`, `mixed` or `hard`.
+		mode:   ResetMode,
+		/// What moved it (`commit`, `merge`, …) for toasts.
+		label:  String,
+	},
+	/// `HEAD` switched branches or detached.
+	Checkout {
+		/// Branch name or commit id before.
+		previous: String,
+		/// Branch name or commit id after.
+		target:   String,
+	},
+	/// A branch was created (and checked out).
+	BranchCreate {
+		/// Its name.
+		branch:   String,
+		/// Its commit.
+		target:   Oid,
+		/// What was checked out before (branch name or commit id).
+		previous: String,
+	},
+	/// Branches were deleted.
+	BranchDelete {
+		/// Each one's name and tip.
+		branches: Vec<(String, Oid)>,
+	},
+	/// A branch was renamed.
+	BranchRename {
+		/// Old name.
+		from: String,
+		/// New name.
+		to:   String,
+	},
+}
+
+impl Record {
+	/// Toast text for undoing (`Undid commit`).
+	pub fn undo_label(&self) -> String {
+		format!("Undid {}", self.noun())
+	}
+
+	/// Toast text for redoing (`Redid commit`).
+	pub fn redo_label(&self) -> String {
+		format!("Redid {}", self.noun())
+	}
+
+	/// What the record changed, as a noun phrase.
+	fn noun(&self) -> String {
+		match self {
+			Self::Head { label, .. } => label.clone(),
+			Self::Checkout { target, .. } => {
+				format!("checkout of {}", short(target))
+			},
+			Self::BranchCreate { branch, .. } => format!("create branch {branch}"),
+			Self::BranchDelete { branches } => match branches.as_slice() {
+				[(branch, _)] => format!("delete branch {branch}"),
+				all => format!("delete {} branches", all.len()),
+			},
+			Self::BranchRename { from, to } => format!("rename {from} → {to}"),
+		}
+	}
+}
+
+/// One side of a streamed diff (`stream`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+	/// The original (base) text.
+	Old,
+	/// The updated (target) text.
+	New,
+}
+
+/// Observable ingestion state of a streamed diff (`stream`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Progress {
+	/// Complete old-side lines.
+	pub old_lines:           usize,
+	/// Complete new-side lines.
+	pub new_lines:           usize,
+	/// Leading complete lines equal on both sides.
+	pub stable_common_lines: usize,
+	/// The old side finished loading.
+	pub old_done:            bool,
+	/// The new side finished loading.
+	pub new_done:            bool,
+	/// Either side has a NUL in its first 8000 bytes.
+	pub binary:              bool,
+	/// Either side exceeds [`crate::asset::MAX_FILE_BYTES`].
+	pub too_large:           bool,
+}
+
+impl Progress {
+	/// Both sides finished loading.
+	pub const fn done(&self) -> bool {
+		self.old_done && self.new_done
+	}
+}
+
+/// Lines that completed since the last update, as display text (decoded,
+/// CR dropped, tabs expanded — the text of the final [`DiffDoc`]'s lines).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Update {
+	/// Index of the first old line in `old_lines`.
+	pub old_offset: usize,
+	/// New complete old-side lines.
+	pub old_lines:  Vec<String>,
+	/// Index of the first new line in `new_lines`.
+	pub new_offset: usize,
+	/// New complete new-side lines.
+	pub new_lines:  Vec<String>,
+	/// State after these lines.
+	pub progress:   Progress,
+}
+
+/// One tracked file's unstaged change, cut into hunks that can be staged
+/// independently (AI staging judges each on its own).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileHunks {
+	/// The file.
+	pub path:    String,
+	/// Git reported binary content: no hunks, staged whole.
+	pub binary:  bool,
+	/// The worktree deletes the file.
+	pub deleted: bool,
+	/// Its hunks in order.
+	pub hunks:   Vec<HunkLines>,
+}
+
+/// One hunk of a [`FileHunks`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HunkLines {
+	/// Its changed lines as picks for line staging.
+	pub lines:  Vec<LineSel>,
+	/// Its removed and added lines with their `-`/`+` prefixes (no
+	/// context), decoded lossily.
+	pub change: String,
+}

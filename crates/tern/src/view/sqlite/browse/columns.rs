@@ -27,8 +27,8 @@ use stencil_kit::{
 	grid::{Pos, SelectMode, Sort},
 };
 use stencil_sqlite::{
-	conn::Conn,
 	ident::{self, ObjectId},
+	ops::{Engine as _, Op, Reply, Ticket},
 	project::BrowseSettings,
 	query::{self, Additive, Direction, Query},
 };
@@ -38,7 +38,7 @@ use stencil_window::grammar::{Arg, Grammar, OnOff};
 use stencil_window::{CommandError, Settle};
 
 use super::{
-	super::{Reload, SqliteView, dialogs},
+	super::{Inbox, Reload, SqliteView, dialogs},
 	condformats, display, filters, formats,
 };
 use crate::{
@@ -51,12 +51,11 @@ use crate::{
 	},
 };
 
-/// A finished worker job's continuation.
+/// A finished op's continuation.
 type Then = Box<dyn FnOnce(&mut Tern)>;
 
-/// A worker job in flight: polled until its result turns into a
-/// continuation.
-type Job = Box<dyn FnMut() -> Option<Then>>;
+/// An op in flight and what its reply goes to.
+type Job = (Ticket, Box<dyn FnOnce(&mut Tern, Reply)>);
 
 /// The column tools' state in the Browse area.
 pub struct ColumnsView {
@@ -206,37 +205,32 @@ impl ColumnsView {
 		!self.jobs.is_empty() || !self.landed.is_empty()
 	}
 
-	/// Takes finished jobs (their continuations run on the next sync);
-	/// whether any landed.
-	pub fn poll(&mut self) -> bool {
+	/// Takes finished ops from `inbox` (their continuations run on the
+	/// next sync); whether any landed.
+	pub fn poll(&mut self, inbox: &mut Inbox) -> bool {
 		let mut landed = false;
-		self.jobs.retain_mut(|job| match job() {
-			Some(then) => {
-				self.landed.push(then);
-				landed = true;
-				false
-			},
-			None => true,
-		});
+		let mut i = 0;
+		while i < self.jobs.len() {
+			let Some(reply) = inbox.take_ticket(self.jobs[i].0) else {
+				i += 1;
+				continue;
+			};
+			let (_, then) = self.jobs.remove(i);
+			self
+				.landed
+				.push(Box::new(move |app: &mut Tern| then(app, reply)));
+			landed = true;
+		}
 		landed
 	}
 }
 
-/// Runs `job` on block `view`'s connection; `then` gets its result on the
-/// UI thread.
-pub fn spawn<T: Send + 'static>(
-	view: &mut SqliteView,
-	job: impl FnOnce(&mut Conn) -> T + Send + 'static,
-	then: impl FnOnce(&mut Tern, T) + 'static,
-) {
+/// Sends `op` to block `view`'s engine; `then` gets its reply on the UI
+/// thread.
+pub fn submit(view: &mut SqliteView, op: Op, then: impl FnOnce(&mut Tern, Reply) + 'static) {
 	let Some(db) = &view.db else { return };
-	let mut pending = db.call(job);
-	let mut then = Some(then);
-	view.browse.columns.jobs.push(Box::new(move || {
-		let value = pending.take()?;
-		let then = then.take()?;
-		Some(Box::new(move |app: &mut Tern| then(app, value)) as Then)
-	}));
+	let ticket = db.submit(op);
+	view.browse.columns.jobs.push((ticket, Box::new(then)));
 }
 
 /// The keycaps of `chord` (empty: no key).
@@ -875,12 +869,14 @@ pub fn check_pseudo_pk(app: &mut Tern, id: u64, pk: Vec<String>) {
 	};
 	let cols: Vec<String> = pk.iter().map(|c| ident::quote(c)).collect();
 	let sql = format!("SELECT {} FROM {} LIMIT 1;", cols.join(","), table.qualified());
-	spawn(
-		view,
-		move |c| c.query_value(&sql).map(|_| ()).map_err(|e| e.to_string()),
-		move |app: &mut Tern, r| match r {
-			Ok(()) => set_pseudo_pk(app, id, &pk),
-			Err(message) => match prompt_parts(app, id) {
+	submit(view, Op::Value { sql }, move |app: &mut Tern, reply| match reply {
+		Reply::Value(Ok(_)) => set_pseudo_pk(app, id, &pk),
+		other => {
+			let message = match other {
+				Reply::Value(Err(message)) => message,
+				other => format!("unexpected reply: {other:?}"),
+			};
+			match prompt_parts(app, id) {
 				Some((d, ..)) => d.set_error(&mut app.ui, Some(&message)),
 				None => stencil_kit::toast_level(
 					&mut app.ui,
@@ -888,9 +884,9 @@ pub fn check_pseudo_pk(app: &mut Tern, id: u64, pk: Vec<String>) {
 					"Couldn't unlock the view",
 					&message,
 				),
-			},
+			}
 		},
-	);
+	});
 }
 
 /// Sets the view's pseudo primary key (empty: locks it again).

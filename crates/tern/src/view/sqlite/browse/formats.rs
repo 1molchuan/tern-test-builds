@@ -30,14 +30,15 @@ use stencil_kit::{
 	grid::{Align as GridAlign, CellStyle},
 };
 use stencil_sqlite::{
-	Db, Pending, Value,
+	Value,
 	format::{self, Align, CondFormat},
+	ops::{Engine, Op, Reply, Ticket},
 	project::BrowseSettings,
 	regex::Regex,
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
 
-use super::super::SqliteView;
+use super::super::{Inbox, SqliteView};
 use crate::{
 	settings::sqlite::SqliteSettings,
 	view::{Tern, keymap::sqlite::browse::Key as Chord},
@@ -84,9 +85,6 @@ impl Rule {
 /// A condition Rust could not decide: (row-id format, grid column, rule
 /// index, the cell's text).
 type Undecided = (bool, usize, usize, String);
-
-/// SQLite's verdicts on a batch of undecided conditions.
-type Verdicts = Vec<(Undecided, bool)>;
 
 /// The pattern of a `/regex/` filter (DB4S: wrapped in `/`, longer than
 /// two characters).
@@ -139,8 +137,9 @@ pub struct Styles {
 	/// Undecided conditions painting met, to ask SQLite (painting holds
 	/// the styles shared).
 	asked:   RefCell<Vec<Undecided>>,
-	/// The batch being decided on the worker.
-	pending: Option<Pending<Verdicts>>,
+	/// The batch the engine decides: its op and the conditions asked, in
+	/// order.
+	pending: Option<(Ticket, Vec<Undecided>)>,
 }
 
 impl Styles {
@@ -173,9 +172,9 @@ impl Styles {
 		self.pending.is_some()
 	}
 
-	/// Sends the undecided conditions painting met to `db`'s worker (one
+	/// Sends the undecided conditions painting met to the engine (one
 	/// batch at a time; later ones wait for the next call).
-	pub fn resolve(&mut self, db: &Db) {
+	pub fn resolve(&mut self, db: &dyn Engine) {
 		if self.pending.is_some() {
 			return;
 		}
@@ -186,35 +185,37 @@ impl Styles {
 		if asked.is_empty() {
 			return;
 		}
-		let batch: Vec<(Undecided, CondFormat)> = asked
+		let (keys, batch): (Vec<Undecided>, Vec<(CondFormat, String)>) = asked
 			.into_iter()
 			.filter_map(|k| {
 				let rules = if k.0 { &self.rows } else { &self.columns };
 				let format = rules.get(&k.1)?.get(k.2)?.format.clone();
-				Some((k, format))
+				let text = k.3.clone();
+				Some((k, (format, text)))
 			})
-			.collect();
-		let escape = self.escape;
+			.unzip();
 		tracing::debug!(conditions = batch.len(), "deciding conditional formats in SQLite");
-		self.pending = Some(db.call(move |c| {
-			batch
-				.into_iter()
-				.map(|(k, format)| {
-					let verdict = format.matches_in(c, &k.3, escape);
-					(k, verdict)
-				})
-				.collect()
-		}));
+		let ticket = db.submit(Op::Verdicts { escape: self.escape, batch });
+		self.pending = Some((ticket, keys));
 	}
 
-	/// Takes SQLite's landed verdicts; whether any landed (the grid
-	/// repaints with them).
-	pub fn poll(&mut self) -> bool {
-		let Some(verdicts) = self.pending.as_mut().and_then(Pending::take) else {
+	/// Takes SQLite's landed verdicts from `inbox`; whether any landed (the
+	/// grid repaints with them).
+	pub fn poll(&mut self, inbox: &mut Inbox) -> bool {
+		let Some(reply) = self
+			.pending
+			.as_ref()
+			.and_then(|(ticket, _)| inbox.take_ticket(*ticket))
+		else {
 			return false;
 		};
-		self.pending = None;
-		self.decided.extend(verdicts);
+		let Some((_, keys)) = self.pending.take() else {
+			return false;
+		};
+		match reply {
+			Reply::Verdicts(verdicts) => self.decided.extend(keys.into_iter().zip(verdicts)),
+			other => tracing::warn!(?other, "conditional formats got an unexpected reply"),
+		}
 		true
 	}
 
@@ -920,6 +921,9 @@ mod tests {
 			Db,
 			conn::{OpenOptions, Target},
 		};
+
+		use crate::view::sqlite::Inbox;
+
 		let mut s = BrowseSettings::default();
 		s.cond_formats
 			.insert(1, vec![from_filter(">0", &defaults(), 0)]);
@@ -934,8 +938,10 @@ mod tests {
 		.wait();
 		styles.resolve(&db);
 		assert!(styles.busy());
-		while !styles.poll() {
+		let mut inbox = Inbox::default();
+		while !styles.poll(&mut inbox) {
 			db.call(|_| ()).wait();
+			inbox.fill(&db);
 		}
 		assert!(styles.matching(1, &Value::Null, &big).is_some());
 		styles.resolve(&db);

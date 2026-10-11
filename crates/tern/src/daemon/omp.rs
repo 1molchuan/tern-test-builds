@@ -1,0 +1,101 @@
+//! omp sessions' payloads ([`super::wire::Request::Omp`],
+//! [`super::wire::Reply::Omp`]): JSON, as git sessions' are.
+//!
+//! A window that cannot run omp itself (a browser tab, iOS) or wants its
+//! host's (a remote host's git AI help) holds a session with that host's
+//! daemon: it posts inference requests to the daemon's shared
+//! `omp auth-gateway stdio` ([`OmpRequest::Post`]), any number in flight,
+//! each answered under its ticket ([`OmpReply::Posted`]) in whatever order
+//! they finish. Built on every target: the window side runs everywhere.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// What a window asks an omp session.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum OmpRequest {
+	/// POST `body` to `path` (`/v1/chat/completions`) of the host's shared
+	/// `omp auth-gateway stdio`, answered by [`OmpReply::Posted`] under
+	/// `ticket`.
+	Post {
+		/// What the answer names (the window picks it).
+		ticket:     u64,
+		/// The gateway path.
+		path:       String,
+		/// The request body.
+		body:       Value,
+		/// How long omp may take to answer, in milliseconds.
+		timeout_ms: u64,
+	},
+	/// Drop `ticket`'s answer (best effort: omp still finishes it).
+	Cancel {
+		/// The post.
+		ticket: u64,
+	},
+	/// End the session: answers in flight are dropped.
+	Close,
+}
+
+/// What an omp session reports.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum OmpReply {
+	/// The answer to [`OmpRequest::Post`] `ticket`: the response body, or
+	/// why there is none.
+	Posted {
+		/// The post.
+		ticket: u64,
+		/// The response body, or why not.
+		result: Result<Value, OmpFailure>,
+	},
+}
+
+/// Why a post has no answer (`stencil_git::omp::OmpError` on the host, plus
+/// the link's own).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+pub enum OmpFailure {
+	/// No omp on the host.
+	#[error("omp not found: AI help runs through omp, install it from omp.sh")]
+	Missing,
+	/// The host cannot run it.
+	#[error("cannot run omp: {0}")]
+	Start(String),
+	/// It ended before answering (why, from its stderr).
+	#[error("{0}")]
+	Exited(String),
+	/// No answer within the post's deadline.
+	#[error("omp did not answer within {} s", .ms / 1000)]
+	Timeout {
+		/// The deadline, in milliseconds.
+		ms: u64,
+	},
+	/// omp answered with an error status (the provider's or gateway's).
+	#[error("omp: {message}")]
+	Status {
+		/// HTTP-style status.
+		status:  u16,
+		/// What went wrong.
+		message: String,
+	},
+	/// The link to the host dropped with the post in flight (window-side).
+	#[error("the connection to the host dropped before omp answered")]
+	Lost,
+	/// Over a per-client cap, or a host that cannot run omp.
+	#[error("{0}")]
+	Refused(String),
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+impl From<stencil_git::omp::OmpError> for OmpFailure {
+	fn from(error: stencil_git::omp::OmpError) -> Self {
+		use stencil_git::omp::OmpError;
+		match error {
+			OmpError::Missing => Self::Missing,
+			OmpError::Start(error) => Self::Start(error.to_string()),
+			OmpError::Exited(why) => Self::Exited(why),
+			OmpError::Timeout(after) => {
+				Self::Timeout { ms: u64::try_from(after.as_millis()).unwrap_or(u64::MAX) }
+			},
+			OmpError::Status { status, message } => Self::Status { status, message },
+		}
+	}
+}

@@ -11,21 +11,18 @@
 use std::{collections::BTreeSet, path::PathBuf, rc::Rc, sync::Arc};
 
 use crate::{
-	GitConfig, Repo, Waker,
-	ai::AiConfig,
-	ai_stage,
+	GitConfig, ai_stage,
 	model::{
-		Change, Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, LineSel, Oid, RangeDetail, Rev,
-		RowKind, Scope, Snapshot, Whitespace,
+		Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, LineSel, Oid, Progress, RangeDetail,
+		Record, RepoPrefs, Rev, RowKind, Scope, Snapshot, Update, Whitespace,
 	},
 	notes::{Level, Notes},
 	ops::{Op, Outcome},
-	read::RepoPrefs,
-	repos::{LOCAL, Place as RepoPlace},
-	stream::{Progress, Update},
-	undo::Record,
-	worker::{Engine, Event, Job, Worker},
+	repos::Place as RepoPlace,
+	worker::{Engine, Event, Job},
 };
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use crate::{Repo, Waker, ai::AiConfig, model::Change, worker::Worker};
 
 /// Back / forward entries kept per repository ([`RepoSession::travel`]).
 const NAV_DEPTH: usize = 50;
@@ -419,7 +416,7 @@ struct Tickets {
 pub struct RepoSession {
 	/// Worktree root (on [`Self::host`]).
 	pub root:            PathBuf,
-	/// The host it is on ([`LOCAL`]: this machine).
+	/// The host it is on ([`crate::repos::LOCAL`]: this machine's slot).
 	pub host:            u8,
 	/// Where its jobs run.
 	worker:              Box<dyn Engine>,
@@ -490,13 +487,18 @@ pub struct AiStaging {
 	/// The outcome once finished (`Err`: why it failed).
 	pub done:        Option<Result<ai_stage::Outcome, String>>,
 	/// The background run (until it finishes).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	run:             Option<ai_stage::Run>,
 }
 
 impl AiStaging {
 	/// Whether the run is still going.
 	pub const fn running(&self) -> bool {
-		self.run.is_some()
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		let running = self.run.is_some();
+		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		let running = false;
+		running
 	}
 
 	/// A banner state without a run behind it (screenshots): `done: None`
@@ -506,12 +508,19 @@ impl AiStaging {
 		progress: String,
 		done: Option<Result<ai_stage::Outcome, String>>,
 	) -> Self {
-		Self { instruction, progress, done, run: None }
+		Self {
+			instruction,
+			progress,
+			done,
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			run: None,
+		}
 	}
 }
 
 impl RepoSession {
 	/// Opens `root` (already resolved to a toplevel) and starts loading it.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn open(
 		root: PathBuf,
 		config: GitConfig,
@@ -1744,7 +1753,10 @@ impl RepoSession {
 	}
 
 	/// Starts AI-assisted staging of the unstaged changes against
-	/// `instruction` (conflicted files are skipped).
+	/// `instruction` (conflicted files are skipped). It reads and stages
+	/// files through git on this machine: [`crate::repos::Repos::ai_stage`]
+	/// calls it only for repositories that run here.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn ai_stage(
 		&mut self,
 		instruction: &str,
@@ -1755,15 +1767,6 @@ impl RepoSession {
 	) {
 		let instruction = instruction.trim();
 		if instruction.is_empty() || self.staging.as_ref().is_some_and(AiStaging::running) {
-			return;
-		}
-		// The run reads and stages files through git on this machine.
-		if self.host != LOCAL {
-			notes.push(
-				Level::Info,
-				"AI staging works in this machine's repositories",
-				"Stage the changes of a repository on a remote host by hand",
-			);
 			return;
 		}
 		let (mut tracked, mut untracked) = (Vec::new(), Vec::new());
@@ -1798,6 +1801,7 @@ impl RepoSession {
 
 	/// Picks up AI staging progress; a finished run stages what it
 	/// accepted. Returns whether anything changed.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn poll_ai_stage(&mut self, notes: &mut Notes) -> bool {
 		let Some((progress, result)) = self
 			.staging
@@ -2692,7 +2696,7 @@ mod tests {
 	#[test]
 	fn a_diff_streamed_again_starts_its_sides_over() {
 		use super::Sides;
-		use crate::stream::Update;
+		use crate::model::Update;
 
 		let update = |old: &[&str], old_offset, new: &[&str], new_offset| Update {
 			old_offset,
