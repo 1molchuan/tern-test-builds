@@ -205,7 +205,7 @@ impl Staging {
 	/// An upload `source` names as its staged file.
 	fn read(&self, source: &mut Source) -> Result<(), String> {
 		if let Source::Staged(upload) = *source {
-			if !self.uploads.get(&upload).is_some_and(|u| u.file.is_none()) {
+			if self.uploads.get(&upload).is_none_or(|u| u.file.is_some()) {
 				return Err(String::from(UNFINISHED));
 			}
 			*source = Source::File(self.dir.join(upload_name(upload)));
