@@ -540,7 +540,7 @@ impl BrowserView {
 		let (icon, label) = if page.loading.is_some() {
 			(Icon::Stop, "Stop")
 		} else {
-			(Icon::Redo, "Reload")
+			(Icon::Refresh, "Reload")
 		};
 		Component::<A>::mount(icon, ui, self.reload);
 		ui.set_attr(self.reload, "title", label);
