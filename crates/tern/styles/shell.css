@@ -21,7 +21,10 @@ html.glass {
 	inset: 0;
 	z-index: 10;
 	background: var(--panel);
-	overflow: hidden;
+	/* clip, not hidden: as a scroll container, the parked pile hanging below
+	   the edge gave it room to scroll, and scrollIntoView (omp's rewind page)
+	   shifted the whole stage up */
+	overflow: clip;
 }
 
 /* ---------- the vertical tab column */

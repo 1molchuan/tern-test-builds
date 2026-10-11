@@ -12,6 +12,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- omp: with parked panes, Esc-Esc rewind no longer shifts the panes up and leaves an empty strip along the bottom of the window
+
 ## 0.7.2
 
 ### Added
