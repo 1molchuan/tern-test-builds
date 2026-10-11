@@ -18,7 +18,8 @@ pub const fn uncommented_len(css: &str) -> usize {
 ///
 /// # Panics
 ///
-/// When `N` is not [`uncommented_len`]`(css)`; at compile time in a const.
+/// When `N` differs from [`uncommented_len`] of `css`; at compile time in a
+/// const.
 ///
 /// # Example
 ///
@@ -121,37 +122,9 @@ mod tests {
 	}
 
 	#[test]
-	#[ignore = "throwaway smoke"]
-	fn smoke_dump_real_sheets() {
-		let out_dir = std::path::Path::new("/tmp/uncommented");
-		std::fs::create_dir_all(out_dir).unwrap();
-		let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
-		let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(root)
-			.unwrap()
-			.flatten()
-			.filter_map(|c| std::fs::read_dir(c.path().join("styles")).ok())
-			.flat_map(|d| d.flatten().map(|e| e.path()))
-			.filter(|p| p.extension().is_some_and(|e| e == "css"))
-			.collect();
-		files.push(std::path::PathBuf::from(format!("{root}/ui/src/style/ua.css")));
-		let mut list = String::new();
-		for f in files {
-			let src = std::fs::read_to_string(&f).unwrap();
-			let out = strip::<{ 1 << 17 }>(&src);
-			assert!(out.len <= 1 << 17);
-			let text = std::str::from_utf8(&out.bytes[..out.len]).unwrap();
-			assert_eq!(text.lines().count(), src.lines().count(), "{f:?}");
-			let crate_name = f.parent().unwrap().parent().unwrap().file_name().unwrap();
-			let name = format!("{}-{}", crate_name.to_str().unwrap(), f.file_name().unwrap().to_str().unwrap());
-			std::fs::write(out_dir.join(&name), text).unwrap();
-			list.push_str(&format!("{}\t{}\n", f.display(), out_dir.join(&name).display()));
-		}
-		std::fs::write(out_dir.join("pairs.tsv"), list).unwrap();
-	}
-
-	#[test]
 	fn rules_keep_their_lines() {
-		let src = "/* one\n * two\r\n */ .a { color: red; } /* x */\n/**/.b {\n\tcolor: blue; /*\n*/ }\n";
+		let src =
+			"/* one\n * two\r\n */ .a { color: red; } /* x */\n/**/.b {\n\tcolor: blue; /*\n*/ }\n";
 		let lines = |css: &str| {
 			let (sheet, errors) = parse_stylesheet(css, "t.css");
 			assert!(errors.is_empty(), "{errors:?}");

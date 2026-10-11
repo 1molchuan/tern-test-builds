@@ -38,7 +38,17 @@
 		const wire = new URL(`${scheme}://${location.host}/wire`);
 		if (token) wire.searchParams.set("token", token);
 
+		// Browsers give WebGPU only to secure pages (HTTPS, localhost); without
+		// it, mount would only report that it found no GPU adapter.
+		function noWebGpu() {
+			return isSecureContext
+				? "this browser has no WebGPU, or it is turned off"
+				: `WebGPU only runs on HTTPS and localhost pages, and ${location.origin} is neither.\n` +
+					"Serve Tern over HTTPS (such as with `tailscale serve`) or open it at localhost.";
+		}
+
 		try {
+			if (!navigator.gpu) throw new Error(noWebGpu());
 			// The preload's request (same credentials and mode), reused.
 			await init({ module_or_path: fetch(wasm.href, { integrity: wasm.integrity }) });
 			const canvas = document.getElementById("tern");

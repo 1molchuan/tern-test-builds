@@ -21,6 +21,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - VoiceOver's increment and decrement now change the glass HUD's Opacity and Blur instead of moving between them
 - Tern in the browser no longer stays blank in Safari 26
+- Tern in the browser opened at a plain `http://` address other than localhost (such as from a phone) now says it needs HTTPS instead of reporting no GPU adapter
 
 ## 0.8.0
 
