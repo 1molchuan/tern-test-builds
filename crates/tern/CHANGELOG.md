@@ -12,6 +12,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Windows: closing and reopening Tern brings your sessions back again on PCs where the first window takes over ten seconds to appear
+
 ## 0.7.3
 
 ### Added

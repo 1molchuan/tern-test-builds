@@ -11,8 +11,10 @@
 //! "Running in Background" once Tern quit (one a window spawned, by an
 //! older build or while the agent was off, moves under the agent when the
 //! window restarts it: [`client::Client::restart_local`]). It exits once
-//! no window is attached and no program is left running, and works from
-//! the home directory however it started.
+//! no window is attached and no program is left running (seconds later, or
+//! a minute after it started while no window has reached it yet: the
+//! window that started it connects only after its first frame), and works
+//! from the home directory however it started.
 //!
 //! The daemon keeps one authoritative `stencil_term` screen per pane (its
 //! scrollback compressed in memory), parsed on a single loop. Each pane's

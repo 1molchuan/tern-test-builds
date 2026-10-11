@@ -114,6 +114,11 @@ use put::PutJob;
 
 /// How long the daemon lingers with no window and nothing running.
 const IDLE_EXIT: Duration = Duration::from_secs(10);
+/// How long a daemon no client has reached yet lingers instead of
+/// [`IDLE_EXIT`]: the window that started it connects only after its first
+/// frame, which a cold start can take well past [`IDLE_EXIT`] to present
+/// (Direct3D 12 setup, shader compilation and font loading on Windows).
+const FIRST_CLIENT: Duration = Duration::from_secs(60);
 /// How often the daemon checks that its socket is still its own.
 const CLAIM_CHECK: Duration = Duration::from_secs(1);
 /// How often panes running a command read where their programs work, and
@@ -593,6 +598,12 @@ struct Daemon {
 	stored:     bool,
 	/// When the state was last saved.
 	saved_at:   Option<Instant>,
+	/// Since when no client is attached and no program runs (`None` while
+	/// one is or does): [`Daemon::idled_out`].
+	idle_since: Option<Instant>,
+	/// A client has connected since the daemon started, so it idles out
+	/// after [`IDLE_EXIT`] rather than [`FIRST_CLIENT`].
+	joined:     bool,
 	/// A local window asked it to stop ([`Request::Stop`]): the loop ends
 	/// as on a stop signal.
 	stopping:   bool,
@@ -932,6 +943,8 @@ impl Daemon {
 			relaid: false,
 			stored: false,
 			saved_at: None,
+			idle_since: None,
+			joined: false,
 			stopping: false,
 			upgrade: None,
 			#[cfg(unix)]
@@ -1183,7 +1196,6 @@ impl Daemon {
 	/// fails, a stop signal arrives or `claim` is lost.
 	fn run(&mut self, wakeup: Wakeup, claim: &Claim) -> End {
 		stencil_platform::thread::user_initiated();
-		let mut idle_since = Some(Instant::now());
 		let mut checked = Instant::now();
 		let mut followed = Instant::now();
 		#[cfg(unix)]
@@ -1245,19 +1257,29 @@ impl Daemon {
 			}
 			self.answer_waits();
 			self.autosave();
-			// A pane kept open outlives its program until it is killed.
-			let idle = self.clients.is_empty()
-				&& self
-					.panes
-					.values()
-					.all(|p| p.exited.is_some() && !p.keep_open);
-			match (idle, idle_since) {
-				(false, _) => idle_since = None,
-				(true, None) => idle_since = Some(Instant::now()),
-				(true, Some(since)) if since.elapsed() >= IDLE_EXIT => return End::Idle,
-				(true, Some(_)) => {},
+			if self.idled_out(Instant::now()) {
+				return End::Idle;
 			}
 		}
+	}
+
+	/// Whether, at `now`, no client has been attached and no program has
+	/// run (a pane kept open outlives its program until it is killed) for
+	/// [`IDLE_EXIT`], or [`FIRST_CLIENT`] while no client has connected yet;
+	/// the idle stretch starts at the first call that finds it so.
+	fn idled_out(&mut self, now: Instant) -> bool {
+		let idle = self.clients.is_empty()
+			&& self
+				.panes
+				.values()
+				.all(|p| p.exited.is_some() && !p.keep_open);
+		if !idle {
+			self.idle_since = None;
+			return false;
+		}
+		let since = *self.idle_since.get_or_insert(now);
+		let linger = if self.joined { IDLE_EXIT } else { FIRST_CLIENT };
+		now.saturating_duration_since(since) >= linger
 	}
 
 	/// Milliseconds until the first pane's screen times out a held
@@ -1851,6 +1873,7 @@ impl Daemon {
 	fn note(&mut self, note: Note) {
 		match note {
 			Note::Joined(id, tx) => {
+				self.joined = true;
 				self.clients.insert(id, Client {
 					tx,
 					ready: false,
@@ -3704,6 +3727,28 @@ mod tests {
 		let later = join(&mut daemon, 6);
 		daemon.note(Note::Request(6, hello("")));
 		assert_eq!(layout_of(&heard(&later)).as_deref(), Some(r#"{"panes":[]}"#));
+	}
+
+	/// The window that started the daemon connects after its first frame,
+	/// which a cold start on Windows took 13 seconds to show: the daemon
+	/// waits [`FIRST_CLIENT`] for it, and [`IDLE_EXIT`] once a client came
+	/// and went.
+	#[test]
+	fn a_daemon_waits_longer_for_its_first_client_than_after_the_last_leaves() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let start = Instant::now();
+		let at = |secs| start + Duration::from_secs(secs);
+		assert!(!daemon.idled_out(at(0)));
+		assert!(!daemon.idled_out(at(13)), "the first window is still starting");
+		assert!(!daemon.idled_out(at(59)));
+		assert!(daemon.idled_out(at(60)), "nobody came");
+		let _window = join(&mut daemon, 1);
+		assert!(!daemon.idled_out(at(61)), "a window is attached");
+		daemon.note(Note::Gone(1));
+		assert!(!daemon.idled_out(at(62)));
+		assert!(!daemon.idled_out(at(71)));
+		assert!(daemon.idled_out(at(72)), "the window left ten seconds ago");
 	}
 
 	#[test]
