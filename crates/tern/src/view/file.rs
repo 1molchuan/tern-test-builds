@@ -342,7 +342,49 @@ pub fn open_from(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Opt
 		},
 		Some(Decision::Handled) => return None,
 	}
+	if origin == plugins::Origin::Link
+		&& let Some(id) = open_page(app, &open)
+	{
+		return Some(id);
+	}
 	self::open(app, open)
+}
+
+/// Shows a linked web page on this machine in a browser block; `None`,
+/// opening nothing, for any other file.
+///
+/// A page is a `.html`, `.htm` or `.xhtml` file linked without a line (a
+/// line asks for the source); it loads as a browser opening its `file://`
+/// address would, stylesheets, scripts and images beside it included.
+/// Where an editor would reuse a block (`Default`, `Preview`, `Replace`)
+/// the browser block already showing the page reloads it; otherwise a new
+/// one goes where `open.how` says.
+pub fn open_page(app: &mut Tern, open: &Open) -> Option<u64> {
+	let path = &open.file.path;
+	let page = path.extension().is_some_and(|ext| {
+		["html", "htm", "xhtml"]
+			.iter()
+			.any(|e| ext.eq_ignore_ascii_case(e))
+	});
+	if !page
+		|| open.line.is_some()
+		|| open.file.host != crate::session::hosts::LOCAL
+		|| !path.is_file()
+	{
+		return None;
+	}
+	let url = stencil_editor::media::file_url(path)?;
+	let reuse = matches!(open.how, Where::Default | Where::Preview | Where::Replace(_));
+	let id = if let Some(id) = app.session.browser_showing(&url).filter(|_| reuse) {
+		app.session.focus(id);
+		super::browser::load(app, id, &url);
+		id
+	} else {
+		app.session.new_browser(&url, open.how)
+	};
+	tracing::debug!(id, "web page opened from a link");
+	app.render();
+	Some(id)
 }
 
 /// The `how` name (`req.how` of `tern.route.open`) of `how`.

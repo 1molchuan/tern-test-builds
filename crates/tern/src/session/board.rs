@@ -137,19 +137,7 @@ impl Session {
 		self
 			.panes
 			.push(Pane::board_block(id, cwd, BoardBlock::new(path)));
-		match how {
-			Where::Tab => self.open_beside(None, id),
-			Where::Below => self.open_split(focus, id, super::Axis::Column),
-			Where::Pip => {
-				if self.open_pip(id).is_none() {
-					self.open_beside(None, id);
-				}
-			},
-			Where::Split(target, dir) => self.split_file(target, id, dir),
-			Where::Default | Where::Preview | Where::Beside | Where::Replace(_) => {
-				self.open_beside(focus, id);
-			},
-		}
+		self.put(focus, id, how);
 		id
 	}
 

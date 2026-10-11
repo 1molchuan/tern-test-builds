@@ -463,13 +463,15 @@ impl WebView {
 			return;
 		};
 		if address.isFileURL() {
-			// WebKit loads local files only through `loadFileURL:`, with
-			// read access granted to that one file (a PDF, a video): nothing
-			// beside it becomes readable to the page. Video and audio then
-			// move to a page of ours (`Watcher::failed`).
-			// SAFETY: a file URL and its own read scope; the navigation
-			// token is unused.
-			let _ = unsafe { self.loadFileURL_allowingReadAccessToURL(&address, &address) };
+			// WebKit loads local files only through `loadFileURL:`. Read
+			// access spans the whole file system so a local HTML page finds
+			// its stylesheets, scripts, images and fetches like a browser
+			// opening `file://` does. Video and audio then move to a page of
+			// ours (`Watcher::failed`).
+			let root = NSURL::URLWithString(&NSString::from_str("file:///"))
+				.unwrap_or_else(|| address.clone());
+			// SAFETY: two file URLs; the navigation token is unused.
+			let _ = unsafe { self.loadFileURL_allowingReadAccessToURL(&address, &root) };
 			return;
 		}
 		let request = NSURLRequest::requestWithURL(&address);

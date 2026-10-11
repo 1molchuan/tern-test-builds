@@ -21,13 +21,16 @@
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_kit::browser::target;
 use stencil_kit::browser::{BrowserHost, BrowserMut, BrowserView, Page, address};
-use stencil_ui::{Event, EventKind, NodeId, Ui, WebEvent};
+use stencil_ui::{Event, EventKind, NodeId, Ui, WebEvent, WebNav};
 use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
 use super::{Tern, commands::Command};
-use crate::{session::Pane, settings::LinkTarget};
+use crate::{
+	session::{Pane, file::Where},
+	settings::LinkTarget,
+};
 
 /// Settle time after a `browser` world command (ms).
 #[cfg(not(target_arch = "wasm32"))]
@@ -98,7 +101,7 @@ impl BrowserHost for Tern {
 		};
 		let beside = self.session.pip(id).map_or(id, |p| p.owner);
 		self.session.focus(beside);
-		self.session.new_browser(url);
+		self.session.new_browser(url, Where::Beside);
 		self.render();
 	}
 
@@ -120,6 +123,22 @@ pub(super) fn navigating(id: u64, url: &str) {
 	}
 }
 
+/// Points browser block `id`'s page at `url`: every window's web view loads
+/// it, or, when this window's already shows that address (a web view never
+/// loads the address it shows), reloads it as a browser does.
+pub fn load(app: &mut Tern, id: u64, url: &str) {
+	navigating(id, url);
+	let page = app.stage.web(id).map(BrowserView::page);
+	if let Some(page) = page
+		&& app.ui.web_slot(page).is_some_and(|s| s.url == url)
+	{
+		app.ui.web_nav(page, WebNav::Reload);
+		return;
+	}
+	app.session.navigate(id, url);
+	app.render();
+}
+
 /// Mounts browser block `id`'s view showing `page` into its pane body.
 pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, page: Page) -> BrowserView {
 	let view = BrowserView::mount(ui, body, id, page);
@@ -136,7 +155,7 @@ pub fn open(app: &mut Tern, url: &str) {
 	let _span = tracing::debug_span!("browser_open").entered();
 	tracing::debug!("browser block opening");
 	navigating(0, url);
-	app.session.new_browser(url);
+	app.session.new_browser(url, Where::Beside);
 	app.render();
 	if url.is_empty() {
 		focus_field(app);
@@ -300,7 +319,7 @@ mod tests {
 	fn the_font_size_keys_zoom_the_focused_browser_page() {
 		let settings = Settings { shell: String::from("/bin/sh"), ..Default::default() };
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
-		let id = app.session.new_browser_tab("https://example.com/");
+		let id = app.session.new_browser("https://example.com/", Where::Tab);
 		app.render();
 		let zoom = |app: &mut Tern| {
 			sync(app);
@@ -320,7 +339,7 @@ mod tests {
 	fn a_pinched_page_zooms_alone_on_top_of_the_font_size() {
 		let settings = Settings { shell: String::from("/bin/sh"), ..Default::default() };
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
-		let id = app.session.new_browser_tab("https://example.com/");
+		let id = app.session.new_browser("https://example.com/", Where::Tab);
 		app.render();
 		let zoom = |app: &mut Tern| {
 			sync(app);

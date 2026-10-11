@@ -336,7 +336,10 @@ fn a_headless_snapshot_fails_without_driving_and_keeps_the_sync_page_read() {
 	let fixture =
 		Path::new(env!("CARGO_MANIFEST_DIR")).join("goldens/fixtures/browser/snapshot.html");
 	let url = format!("file://{}", fixture.display());
-	let block = session.app().session.new_browser(&url);
+	let block = session
+		.app()
+		.session
+		.new_browser(&url, stencil_tern::session::file::Where::Beside);
 	session
 		.app()
 		.session

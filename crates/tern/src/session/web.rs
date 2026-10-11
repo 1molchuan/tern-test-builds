@@ -12,7 +12,7 @@
 use stencil_kit::browser::Page;
 use stencil_ui::WebEvent;
 
-use super::{Pane, Session, hosts::HostId};
+use super::{Pane, Session, file::Where, hosts::HostId};
 use crate::{daemon::client::Client, layout::Corner};
 
 /// Whether this build's windows run browser ops.
@@ -89,10 +89,10 @@ impl Session {
 		}
 	}
 
-	/// Opens a browser block on `url` (blank while empty) beside the focused
-	/// pane, in its directory (no tab open: a tab of its own); it takes
-	/// focus. Returns its id.
-	pub fn new_browser(&mut self, url: &str) -> u64 {
+	/// Opens a browser block on `url` (blank while empty) where `how` places
+	/// a new block, in the focused pane's directory; it takes focus. Returns
+	/// its id.
+	pub fn new_browser(&mut self, url: &str, how: Where) -> u64 {
 		tracing::debug!(kind = "browser", "browser block requested");
 		let cwd = self.start_dir();
 		let focus = self.focus_id();
@@ -100,8 +100,18 @@ impl Session {
 		self
 			.panes
 			.push(Pane::browser(id, cwd, Page::new(url.to_owned())));
-		self.open_beside(focus, id);
+		self.put(focus, id, how);
 		id
+	}
+
+	/// The browser block in a tab showing `url`, if any.
+	pub fn browser_showing(&self, url: &str) -> Option<u64> {
+		self.tabs.iter().flat_map(super::Tab::blocks).find(|&id| {
+			self
+				.pane(id)
+				.and_then(Pane::page)
+				.is_some_and(|page| page.url == url)
+		})
 	}
 
 	/// Opens a browser block on `url` (blank while empty) floating over the
@@ -137,19 +147,6 @@ impl Session {
 		let id = self.new_pip(Pane::browser(id, cwd, page), owner, Some(corner))?;
 		self.set_pip_natural(id, natural);
 		Some(id)
-	}
-
-	/// Opens a tab holding one browser block on `url`, in the focused
-	/// pane's directory; it takes focus. Returns its id.
-	pub fn new_browser_tab(&mut self, url: &str) -> u64 {
-		tracing::debug!(kind = "browser", "browser tab requested");
-		let cwd = self.start_dir();
-		let id = self.id();
-		self
-			.panes
-			.push(Pane::browser(id, cwd, Page::new(url.to_owned())));
-		self.open_beside(None, id);
-		id
 	}
 
 	/// Points browser block `id` at `url`: every window's web view of it
@@ -198,7 +195,7 @@ mod tests {
 	fn browser_blocks_open_beside_the_focused_pane_and_never_start_a_program() {
 		let mut s = Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
 		let shell = s.focus_id().expect("the first tab has a pane");
-		let web = s.new_browser("https://example.com");
+		let web = s.new_browser("https://example.com", Where::Beside);
 		let tab = s.tab().expect("a tab is active");
 		assert_eq!(tab.root.leaves(), [shell, web]);
 		assert_eq!(tab.focus, web);

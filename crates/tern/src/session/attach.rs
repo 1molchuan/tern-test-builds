@@ -1920,7 +1920,7 @@ mod tests {
 	fn browser_blocks_round_trip_and_older_structures_read_as_terminals() {
 		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
 		let shell = s.focus_id().expect("the first tab has a pane");
-		let web = s.new_browser("https://example.com/");
+		let web = s.new_browser("https://example.com/", crate::session::file::Where::Beside);
 		assert!(s.set_page_zoom(web, 1.5), "a pinch zoomed the page");
 		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
 		let back: Structure = serde_json::from_str(&json).expect("structure parses");

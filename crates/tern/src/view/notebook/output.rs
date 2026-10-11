@@ -835,7 +835,8 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path, images: &Images) -> Vec<MenuItem<
 			MenuItem::new("Open in browser block")
 				.lead(Icon::Globe)
 				.on_click(move |app: &mut Tern| {
-					app.session.new_browser(&url);
+					app.session
+						.new_browser(&url, crate::session::file::Where::Beside);
 					app.render();
 				}),
 		);

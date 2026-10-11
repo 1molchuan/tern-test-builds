@@ -1062,7 +1062,7 @@ pub(crate) fn follow_link(
 		let open = file::Open { file: file::FileRef { host, path }, line, col, how };
 		if routes {
 			file::open_from(app, open, crate::plugins::Origin::Link);
-		} else {
+		} else if file::open_page(app, &open).is_none() {
 			file::open(app, open);
 		}
 		return;

@@ -31,7 +31,9 @@ fn boot(name: &str) -> (Session<Tern>, u64) {
 		run(&mut session, line);
 	}
 	let app = session.app();
-	let block = app.session.new_browser_tab("https://example.com/");
+	let block = app
+		.session
+		.new_browser("https://example.com/", stencil_tern::session::file::Where::Tab);
 	app.render();
 	run(&mut session, "wait 100");
 	(session, block)

@@ -1314,7 +1314,7 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 			if let Some(url) = address(&query) {
 				match place {
 					UrlIn::Tab => {
-						app.session.new_browser_tab(&url);
+						app.session.new_browser(&url, Where::Tab);
 						app.render();
 					},
 					UrlIn::Split => super::browser::open(app, &url),

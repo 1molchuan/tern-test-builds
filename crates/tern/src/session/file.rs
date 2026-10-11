@@ -1199,6 +1199,28 @@ impl Session {
 		}
 	}
 
+	/// Puts new block `id` where `how` says and focuses it, `focus` being
+	/// the pane focused before it was added: a tab of its own, a split below
+	/// `focus` or on a side of a pane, floating over the focused leaf (a tab
+	/// of its own when none can take it), else beside `focus`. Only file
+	/// blocks reuse a block ([`Self::open_file`]): for every other kind
+	/// `Default`, `Preview` and `Replace` place it beside.
+	pub(super) fn put(&mut self, focus: Option<u64>, id: u64, how: Where) {
+		match how {
+			Where::Tab => self.open_beside(None, id),
+			Where::Below => self.open_split(focus, id, super::Axis::Column),
+			Where::Pip => {
+				if self.open_pip(id).is_none() {
+					self.open_beside(None, id);
+				}
+			},
+			Where::Split(target, dir) => self.split_file(target, id, dir),
+			Where::Default | Where::Preview | Where::Beside | Where::Replace(_) => {
+				self.open_beside(focus, id);
+			},
+		}
+	}
+
 	/// Opens a new, empty note beside the focused block (on the current
 	/// host) and focuses it; its block id, `None` when the host is not
 	/// attached.

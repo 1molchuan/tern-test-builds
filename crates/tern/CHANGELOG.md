@@ -16,6 +16,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Gleam highlighting for `.gleam` files and `gleam` code blocks in Markdown
 
+### Changed
+
+- Links to HTML files on your machine, in Markdown and everywhere else, open the page in a browser block instead of its source, with its stylesheets, scripts and images; a link to a line still opens the source
+
 ### Fixed
 
 - omp: with parked panes, Esc-Esc rewind no longer shifts the panes up and leaves an empty strip along the bottom of the window

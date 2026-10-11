@@ -96,7 +96,7 @@ impl super::Session {
 	/// Opens a git block on `root`'s host using the native block placement
 	/// vocabulary.
 	pub fn new_git(&mut self, root: Place, how: super::file::Where) -> u64 {
-		use super::{Axis, file::Where, hosts};
+		use super::{file::Where, hosts};
 
 		if self.current_host() != root.host {
 			self.switch_host(root.host);
@@ -121,19 +121,7 @@ impl super::Session {
 		self
 			.panes
 			.push(Pane::git_block(id, GitBlock { root: root.root, back: Vec::new() }));
-		match how {
-			Where::Tab => self.open_beside(None, id),
-			Where::Below => self.open_split(focus, id, Axis::Column),
-			Where::Split(target, dir) => self.split_file(target, id, dir),
-			Where::Pip => {
-				if self.open_pip(id).is_none() {
-					self.open_beside(None, id);
-				}
-			},
-			Where::Default | Where::Preview | Where::Beside | Where::Replace(_) => {
-				self.open_beside(focus, id);
-			},
-		}
+		self.put(focus, id, how);
 		id
 	}
 
