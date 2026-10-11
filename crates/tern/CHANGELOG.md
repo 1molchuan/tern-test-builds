@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.7.3
+
 ### Added
 
 - **Live VRML and X3D worlds**: animations, clicks, links, walk/fly/examine navigation (N), viewpoints (Page Up/Down), skies, fog and 3D text
