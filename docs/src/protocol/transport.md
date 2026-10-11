@@ -82,8 +82,15 @@ A sequence is dropped with an `error` event
 (`{"ev":"error","msg":"chunked f message c=k7 dropped: interrupted"}`) when
 any TSP message other than its next chunk arrives (no `c`, another `c`, or
 another verb), after 1 s without a chunk (`timed out`), or once the joined
-body would pass 24 MiB (`over 25165824 bytes`). RIS drops it silently. A
-message that interrupts a sequence is still handled on its own.
+body would pass its limit: 400 000 000 bytes for a frame, 24 MiB for any
+other message (`over 25165824 bytes`). The rest of a sequence dropped for its
+size is skipped up to its last chunk. RIS drops it silently. A message that
+interrupts a sequence is still handled on its own.
+
+Don't split a frame to fit: its limit is far past the pane's retention
+budget, which trims a document grown beyond it
+([Retention](operations.md#retention)), so a frame restoring a long
+transcript goes whole.
 
 Every chunk is parsed for parameters like any message, so a chunk's body
 must not itself start with a parameter-shaped segment: a JSON chunk that

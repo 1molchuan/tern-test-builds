@@ -450,6 +450,31 @@ fn chunking_at_any_boundary_gives_the_same_document() {
 }
 
 #[test]
+fn a_frame_larger_than_any_blob_applies_and_its_snapshot_replays() {
+	// A resumed transcript: one frame past what any other message may join,
+	// building a document well inside the retention budget.
+	let mut s = screen(40, 8, 100, crate::SURFACE_BUDGET);
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg("f", &regions()));
+	let text = "x".repeat(1 << 20);
+	let ops: Vec<Value> = (0..30)
+		.map(|i| {
+			let id = format!("b{i}");
+			json!(["add", id, "main", null, {"id": id, "k": "md", "p": {"text": text}}])
+		})
+		.collect();
+	let body = json!({"sf": "s1", "s": 1, "ops": ops}).to_string();
+	assert!(body.len() > super::wire::MAX_MESSAGE);
+	s.feed(&chunks("f", "k", body.as_bytes(), super::wire::APC_LIMIT));
+	assert_eq!(messages(&s.take_replies()), vec![]);
+	assert_eq!(doc_of(&s).node_text("b29").map(str::len), Some(1 << 20));
+	// The snapshot a window attaches with carries the document as one frame
+	// of the same size.
+	let copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+	assert_eq!(doc_of(&copy).to_wire(), doc_of(&s).to_wire());
+}
+
+#[test]
 fn snapshot_replay_reproduces_documents_byte_for_byte() {
 	for seed in 1..20_u64 {
 		let mut rng = Rng(seed.wrapping_mul(0x94d0_49bb_1331_11eb));

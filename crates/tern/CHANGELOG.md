@@ -15,6 +15,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - omp: with parked panes, Esc-Esc rewind no longer shifts the panes up and leaves an empty strip along the bottom of the window
+- omp: resuming a long session no longer shows only the header with a blank transcript, and the transcript no longer goes blank when a window reattaches to it
 
 ## 0.7.2
 

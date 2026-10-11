@@ -16,12 +16,22 @@
 
 use serde_json::Value;
 
+use crate::graphics::MAX_DATA_SZ;
+
 /// The APC prefix of every TSP message (after `ESC _`).
 pub(crate) const PREFIX: &[u8] = b"tsp;";
 /// The largest body the terminal asks senders to emit before chunking.
 pub(crate) const APC_LIMIT: usize = 65_536;
-/// The largest joined message: a 16 MiB blob in base64, with room to spare.
+/// The largest joined message other than a frame: a 16 MiB blob in base64,
+/// with room to spare.
 pub(crate) const MAX_MESSAGE: usize = 24 << 20;
+/// The largest joined frame (`f`). A frame is as large as the document it
+/// builds, and a snapshot replays each surface's whole document as one frame,
+/// so this has to admit every document a pane keeps; a frame building more
+/// than the retention budget applies and retention trims it. The bound only
+/// stops a runaway sequence, at what one kitty graphics command may already
+/// accumulate ([`MAX_DATA_SZ`]).
+pub(crate) const MAX_FRAME: usize = MAX_DATA_SZ;
 /// A chunk sequence idle this long (host clock, ms) is dropped.
 pub(crate) const CHUNK_TIMEOUT_MS: u64 = 1_000;
 
@@ -153,8 +163,9 @@ pub(crate) struct Pending {
 	chunk:  String,
 	/// The first chunk's parameters (bar `c` and `m`).
 	params: Vec<(String, String)>,
-	/// The bodies so far.
-	body:   Vec<u8>,
+	/// The bodies so far; `None` once the sequence passed its limit, its
+	/// remaining chunks then being skipped up to its last.
+	body:   Option<Vec<u8>>,
 	/// Host clock (ms) at the last chunk.
 	last:   u64,
 }
@@ -188,10 +199,12 @@ impl Reassembler {
 			&& (chunk.as_deref() != Some(pending.chunk.as_str()) || message.verb != pending.verb)
 		{
 			let pending = self.pending.take().expect("checked");
-			dropped = Some(format!(
-				"chunked {} message c={} dropped: interrupted",
-				pending.verb, pending.chunk
-			));
+			if pending.body.is_some() {
+				dropped = Some(format!(
+					"chunked {} message c={} dropped: interrupted",
+					pending.verb, pending.chunk
+				));
+			}
 		}
 		let Some(chunk) = chunk else {
 			return (Some(Joined::Whole(message)), dropped);
@@ -205,37 +218,53 @@ impl Reassembler {
 				.filter(|(k, _)| k != "c" && k != "m")
 				.cloned()
 				.collect(),
-			body:   Vec::new(),
+			body:   Some(Vec::new()),
 			last:   now,
 		});
-		if pending.body.len() + message.body.len() > MAX_MESSAGE {
-			self.pending = None;
+		pending.last = now;
+		let Some(body) = pending.body.as_mut() else {
+			// The rest of a sequence dropped for its size: no message of its own.
+			if !more {
+				self.pending = None;
+			}
+			return (None, dropped);
+		};
+		let limit = if message.verb == "f" {
+			MAX_FRAME
+		} else {
+			MAX_MESSAGE
+		};
+		if body.len() + message.body.len() > limit {
+			pending.body = None;
+			if !more {
+				self.pending = None;
+			}
 			return (
 				None,
-				Some(format!(
-					"chunked {} message c={chunk} dropped: over {MAX_MESSAGE} bytes",
-					message.verb
-				)),
+				Some(format!("chunked {} message c={chunk} dropped: over {limit} bytes", message.verb)),
 			);
 		}
-		pending.body.extend_from_slice(&message.body);
-		pending.last = now;
+		body.extend_from_slice(&message.body);
 		if more {
 			return (Some(Joined::Partial), dropped);
 		}
 		let Pending { verb, params, body, .. } = self.pending.take().expect("just stored");
+		let body = body.expect("still joining");
 		(Some(Joined::Whole(Message { verb, params, body })), dropped)
 	}
 
 	/// Drops a sequence idle for [`CHUNK_TIMEOUT_MS`] at host time `now`,
-	/// returning its error message.
+	/// returning its error message (none for the rest of one already dropped
+	/// for its size).
 	pub(crate) fn expire(&mut self, now: u64) -> Option<String> {
 		let pending = self.pending.as_ref()?;
 		if now.saturating_sub(pending.last) < CHUNK_TIMEOUT_MS {
 			return None;
 		}
 		let pending = self.pending.take()?;
-		Some(format!("chunked {} message c={} dropped: timed out", pending.verb, pending.chunk))
+		pending.body.is_some().then(|| {
+			format!("chunked {} message c={} dropped: timed out", pending.verb, pending.chunk)
+		})
 	}
 
 	/// Forgets the sequence in progress (RIS).
@@ -330,5 +359,34 @@ mod tests {
 		r.feed(msg("f;c=3;m=1;ab"), 0);
 		assert!(r.expire(999).is_none());
 		assert!(r.expire(1_000).is_some_and(|d| d.contains("timed out")));
+	}
+
+	#[test]
+	fn a_sequence_over_its_limit_drops_whole_and_its_tail_is_no_message() {
+		let mut r = Reassembler::default();
+		let body = vec![b'A'; MAX_MESSAGE / 3];
+		let chunk = |more: bool| {
+			let head: &[u8] = if more { b"b;c=1;m=1;" } else { b"b;c=1;" };
+			split(&[head, &body].concat()).expect("a message")
+		};
+		let overflow = |r: &mut Reassembler| {
+			for _ in 0..3 {
+				assert_eq!(r.feed(chunk(true), 0), (Some(Joined::Partial), None));
+			}
+			r.feed(chunk(true), 0)
+		};
+		let over = format!("chunked b message c=1 dropped: over {MAX_MESSAGE} bytes");
+		assert_eq!(overflow(&mut r), (None, Some(over)));
+		// Its remaining chunks join nothing and report nothing.
+		assert_eq!(r.feed(chunk(true), 0), (None, None));
+		assert_eq!(r.feed(chunk(false), 0), (None, None));
+		assert!(matches!(r.feed(msg("o;{}"), 0), (Some(Joined::Whole(m)), None) if m.verb == "o"));
+		// Cut short by another message or by time, it isn't reported again.
+		overflow(&mut r);
+		assert!(matches!(r.feed(msg("o;{}"), 0), (Some(Joined::Whole(_)), None)));
+		overflow(&mut r);
+		assert!(r.expire(1_000).is_none());
+		let (whole, _) = r.feed(msg("b;c=1;QUJD"), 1_000);
+		assert!(matches!(whole, Some(Joined::Whole(m)) if m.body == b"QUJD"));
 	}
 }
