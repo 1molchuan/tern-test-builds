@@ -746,6 +746,7 @@ mod tests {
 		assert_eq!(name("post.fx"), Some("HLSL"));
 		assert_eq!(name("Shaders.metal"), Some("Metal"));
 		assert_eq!(name("plugins/init.luau"), Some("Lua"));
+		assert_eq!(name("src/app.gleam"), Some("Gleam"));
 		assert_eq!(name("README"), None);
 		assert_eq!(name("data.unknownext"), None);
 	}
@@ -864,6 +865,36 @@ mod tests {
 		assert_eq!(token_at("metal", code, 5, "sample"), Some(Token::Function));
 		assert_eq!(token_at("metal", code, 5, ">"), Some(Token::Operator));
 		assert_eq!(token_at("metal", code, 5, "0.5h"), Some(Token::Number));
+	}
+
+	#[test]
+	fn gleam_folds_into_tokens() {
+		let code = "//// Module docs.\nimport gleam/io\n/// Adds one.\n@deprecated(\"use \
+		            add\")\npub fn inc(by amount: Int, _unused: Int) -> Int {\n\tlet xs = [1, \
+		            0x1F]\n\tio.println(\"a\\tb\" <> int.to_string(amount))\n\tamount |> add(to: 1) \
+		            // note\n}\npub type Shape { Circle(radius: Float) }\n";
+		assert_eq!(token_at("gleam", code, 0, "Module"), Some(Token::DocComment));
+		assert_eq!(token_at("gleam", code, 1, "import"), Some(Token::Keyword));
+		assert_eq!(token_at("gleam", code, 2, "Adds"), Some(Token::DocComment));
+		assert_eq!(token_at("gleam", code, 3, "@deprecated"), Some(Token::Macro));
+		assert_eq!(token_at("gleam", code, 3, "use add"), Some(Token::String));
+		assert_eq!(token_at("gleam", code, 4, "pub"), Some(Token::Keyword));
+		assert_eq!(token_at("gleam", code, 4, "fn"), Some(Token::Keyword));
+		assert_eq!(token_at("gleam", code, 4, "inc"), Some(Token::Function));
+		assert_eq!(token_at("gleam", code, 4, "by"), Some(Token::Property));
+		assert_eq!(token_at("gleam", code, 4, "Int"), Some(Token::Type));
+		assert_eq!(token_at("gleam", code, 4, "->"), Some(Token::Operator));
+		assert_eq!(token_at("gleam", code, 5, "let"), Some(Token::Keyword));
+		assert_eq!(token_at("gleam", code, 5, "0x1F"), Some(Token::Number));
+		assert_eq!(token_at("gleam", code, 6, "println"), Some(Token::Function));
+		assert_eq!(token_at("gleam", code, 6, "\\t"), Some(Token::Escape));
+		assert_eq!(token_at("gleam", code, 6, "<>"), Some(Token::Operator));
+		assert_eq!(token_at("gleam", code, 7, "|>"), Some(Token::Operator));
+		assert_eq!(token_at("gleam", code, 7, "to:"), Some(Token::Property));
+		assert_eq!(token_at("gleam", code, 7, "note"), Some(Token::Comment));
+		assert_eq!(token_at("gleam", code, 9, "type"), Some(Token::Keyword));
+		assert_eq!(token_at("gleam", code, 9, "Circle"), Some(Token::Type));
+		assert_eq!(token_at("gleam", code, 9, "radius"), Some(Token::Property));
 	}
 
 	/// With the JavaScript grammar, TS type annotations corrupted parser

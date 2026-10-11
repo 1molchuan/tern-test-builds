@@ -39,6 +39,7 @@ fn main() {
 		("kt", "fun f() {}\n"),
 		("swift", "func f() {}\n"),
 		("ex", "def f, do: 1\n"),
+		("gleam", "pub fn f(x: Int) -> Int { x |> add(to: 1) }\n"),
 		("ts", "const x = 1;\n"),
 		("jl", "f(x) = x\n"),
 		("nix", "{ a = 1; }\n"),

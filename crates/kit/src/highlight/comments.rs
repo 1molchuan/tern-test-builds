@@ -81,7 +81,7 @@ const TABLE: &[(&[&str], Comments)] = &[
 		],
 		C,
 	),
-	(&["proto", "protobuf"], Comments { line: Some("//"), block: None }),
+	(&["proto", "protobuf", "gleam"], Comments { line: Some("//"), block: None }),
 	(&["css"], Comments { line: None, block: Some(("/*", "*/")) }),
 	(
 		&[
