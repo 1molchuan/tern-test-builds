@@ -559,8 +559,10 @@ fn save_menu(app: &mut Tern, id: u64, ev: &Event) {
 	let item = |chord: Chord| MenuItem::new(chord.label()).sub(caps(chord));
 	let writable = app.stage.sqlite(id).is_some_and(SqliteView::writable);
 	let items = vec![
-		item(Chord::ExportCsv).on_click(move |app: &mut Tern| export(app, id, dialogs::DataKind::Csv)),
-		item(Chord::ExportJson).on_click(move |app: &mut Tern| export(app, id, dialogs::DataKind::Json)),
+		item(Chord::ExportCsv)
+			.on_click(move |app: &mut Tern| export(app, id, dialogs::DataKind::Csv)),
+		item(Chord::ExportJson)
+			.on_click(move |app: &mut Tern| export(app, id, dialogs::DataKind::Json)),
 		MenuItem::separator(),
 		item(Chord::SaveAsView)
 			.disabled(!writable)

@@ -1,7 +1,10 @@
 //! Agent blocks at conversation level, shared by Carly and window plugins.
 
-use std::time::{Duration, Instant};
-use std::{path::Path, rc::Rc};
+use std::{
+	path::Path,
+	rc::Rc,
+	time::{Duration, Instant},
+};
 
 use mlua::{Table, UserData, UserDataMethods, Value};
 use serde_json::{Value as Json, json};
@@ -13,9 +16,7 @@ use stencil_term::{
 
 use super::{Caller, Shared, app_id, borrow, lua_id};
 use crate::{
-	plugins::ops::agents::{
-		self as ops, AgentScope, agents, chat, exited, find, pane_info, role,
-	},
+	plugins::ops::agents::{self as ops, AgentScope, agents, chat, exited, find, pane_info, role},
 	session::Pane,
 	view::Tern,
 };

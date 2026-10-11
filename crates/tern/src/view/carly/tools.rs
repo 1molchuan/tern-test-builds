@@ -404,11 +404,10 @@ fn direct() -> [Builtin; 3] {
 				description: String::from(
 					"Schedule, list or cancel your durable tasks (reminders and recurring prompts), \
 					 never a waiting tool call. A task runs its prompt as a new turn of yours when it \
-					 is due, so make the prompt self-contained. when: `in 20m`, `at 15:00`, `every \
-					 5m` (five minutes at least), `daily 09:00`, `weekdays 09:00`, `mon,thu 18:30`. \
-					 List shows every window's tasks \
-					 with their next run and history; cancel takes a task id (the heartbeat, 0, is \
-					 edited in Settings).",
+					 is due, so make the prompt self-contained. when: `in 20m`, `at 15:00`, `every 5m` \
+					 (five minutes at least), `daily 09:00`, `weekdays 09:00`, `mon,thu 18:30`. List \
+					 shows every window's tasks with their next run and history; cancel takes a task \
+					 id (the heartbeat, 0, is edited in Settings).",
 				),
 				parameters:  json!({
 					"type": "object",
@@ -533,7 +532,8 @@ fn open_in(app: &mut Tern, call: &Call) -> Result<(), String> {
 /// A call's nonblank string argument `key`, trimmed.
 #[cfg(any(target_arch = "wasm32", test))]
 fn text_arg(args: &Value, key: &str) -> Option<String> {
-	args.get(key)
+	args
+		.get(key)
 		.and_then(Value::as_str)
 		.map(str::trim)
 		.filter(|s| !s.is_empty())
@@ -571,7 +571,9 @@ fn start_agent(app: &mut Tern, call: &Call) -> Result<Value, String> {
 	let caller = caller(app, call);
 	ops::layout::begin(app, &caller);
 	let id = ops::agents::start(app, cwd, text_arg(args, "command"), prompt, placement, true)?;
-	Ok(json!({ "block": id, "state": "starting", "note": "The prompt goes in once the agent is ready." }))
+	Ok(
+		json!({ "block": id, "state": "starting", "note": "The prompt goes in once the agent is ready." }),
+	)
 }
 
 /// `agents operation=prompt`: `cx.agents:ask`'s op.
@@ -600,7 +602,11 @@ fn prompt_agent(app: &mut Tern, args: &Value) -> Result<Value, String> {
 fn tasks(app: &mut Tern, args: &Value) -> Answer {
 	use stencil_carly::schedule::{By, TaskId};
 
-	match args.get("operation").and_then(Value::as_str).unwrap_or("list") {
+	match args
+		.get("operation")
+		.and_then(Value::as_str)
+		.unwrap_or("list")
+	{
 		"list" => json_answer(json!({ "tasks": super::tasks::info(app) })),
 		"schedule" => {
 			let mut spec = serde_json::Map::new();
@@ -612,7 +618,11 @@ fn tasks(app: &mut Tern, args: &Value) -> Answer {
 			if let Some(block) = args.get("block").filter(|v| !v.is_null()) {
 				spec.insert(String::from("pane"), block.clone());
 			}
-			if spec.get("prompt").and_then(Value::as_str).is_none_or(|p| p.trim().is_empty()) {
+			if spec
+				.get("prompt")
+				.and_then(Value::as_str)
+				.is_none_or(|p| p.trim().is_empty())
+			{
 				return Answer::err("prompt: required");
 			}
 			super::tasks::add(app, Value::Object(spec), By::Carly).map_or_else(Answer::err, |id| {
@@ -633,7 +643,9 @@ fn tasks(app: &mut Tern, args: &Value) -> Answer {
 				Answer::err(format!("No task {id} to cancel (the heartbeat is edited in Settings)."))
 			}
 		},
-		operation => Answer::err(format!("Unknown tasks operation `{operation}` (schedule, list or cancel).")),
+		operation => {
+			Answer::err(format!("Unknown tasks operation `{operation}` (schedule, list or cancel)."))
+		},
 	}
 }
 
@@ -1727,8 +1739,12 @@ mod tests {
 		assert!(task["check"].is_null());
 
 		assert!(
-			direct_call(&mut app, "tasks", json!({ "operation": "schedule", "title": "No prompt", "when": "in 5m" }))
-				.error
+			direct_call(
+				&mut app,
+				"tasks",
+				json!({ "operation": "schedule", "title": "No prompt", "when": "in 5m" })
+			)
+			.error
 		);
 		let cancelled = direct_call(&mut app, "tasks", json!({ "operation": "cancel", "id": id }));
 		assert!(!cancelled.error, "{}", cancelled.text);

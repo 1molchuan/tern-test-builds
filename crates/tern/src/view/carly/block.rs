@@ -395,13 +395,7 @@ pub fn read(app: &Tern, caps: &Caps) -> Value {
 }
 
 /// Brings `view` up to `carly`'s conversation.
-fn sync_view(
-	ui: &mut Ui<Tern>,
-	view: &mut CarlyView,
-	carly: &Carly,
-	around: &Around,
-	now: &Zoned,
-) {
+fn sync_view(ui: &mut Ui<Tern>, view: &mut CarlyView, carly: &Carly, around: &Around, now: &Zoned) {
 	let turns = &carly.turns;
 	let mut moved = false;
 	if view.epoch != carly.epoch {

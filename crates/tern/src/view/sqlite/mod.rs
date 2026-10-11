@@ -80,9 +80,7 @@ use stencil_sqlite::{
 	schema::Schema,
 };
 use stencil_ui::{Component, Event, Key, NodeId, PointerButton, Ui, css::Length, ui};
-use stencil_window::{
-	DialogId, DialogResult, FileFilter, MessageBox, MessageKind,
-};
+use stencil_window::{DialogId, DialogResult, FileFilter, MessageBox, MessageKind};
 
 use super::{
 	Tern, guard,
@@ -993,7 +991,10 @@ fn warn_extensions(app: &mut Tern, host: hosts::HostId) {
 	if std::mem::replace(&mut app.sqlite.warned, true) {
 		return;
 	}
-	let name = app.session.host(host).map_or("The host", |h| h.name.as_str());
+	let name = app
+		.session
+		.host(host)
+		.map_or("The host", |h| h.name.as_str());
 	let detail = format!("{name} opens databases without the extensions Preferences name.");
 	stencil_kit::toast_level(
 		&mut app.ui,
@@ -1085,7 +1086,10 @@ fn poll_host(app: &mut Tern, id: u64) -> bool {
 		return false;
 	};
 	tracing::warn!(id, host, why = %why, "the host lost the database's unwritten changes");
-	let name = app.session.host(host).map_or("The host", |h| h.name.as_str());
+	let name = app
+		.session
+		.host(host)
+		.map_or("The host", |h| h.name.as_str());
 	let title = format!("{name} lost this database's unwritten changes");
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &title, &why);
 	begin_open(app, id);
@@ -1326,7 +1330,12 @@ fn poll_startup(app: &mut Tern, id: u64) -> bool {
 			},
 			Err(e) => {
 				tracing::warn!(id, path = %path.display(), error = %e, "couldn't read startup SQL");
-				stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &format!("Couldn't read {name}"), &e);
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Error,
+					&format!("Couldn't read {name}"),
+					&e,
+				);
 			},
 		}
 		if let Some(view) = app.stage.sqlite_mut(id) {
@@ -2906,10 +2915,11 @@ fn open_project(app: &mut Tern, path: &Path, read_only: bool, how: Where) -> Opt
 		let id = app.session.new_sqlite(target, Start::Open, how);
 		app.session
 			.set_sqlite_project_file(id, Some(path.to_path_buf()));
-		app.session.set_sqlite_startup(id, crate::session::sqlite::Startup {
-			project: true,
-			..crate::session::sqlite::Startup::default()
-		});
+		app.session
+			.set_sqlite_startup(id, crate::session::sqlite::Startup {
+				project: true,
+				..crate::session::sqlite::Startup::default()
+			});
 		app.render();
 		return Some(id);
 	}
@@ -3830,7 +3840,11 @@ mod host_tests {
 		let id = super::open_path(&mut app, Path::new("/srv/data/a.db"), false, Where::Default)
 			.expect("the block opens");
 		app.render();
-		let name = app.session.host(host).map(|h| h.name.clone()).expect("the host");
+		let name = app
+			.session
+			.host(host)
+			.map(|h| h.name.clone())
+			.expect("the host");
 		let view = app.stage.sqlite(id).expect("the view mounts");
 		assert!(view.db.is_none(), "no engine on a host that can't run one");
 		let Phase::Unhosted(title, detail) = &view.phase else {

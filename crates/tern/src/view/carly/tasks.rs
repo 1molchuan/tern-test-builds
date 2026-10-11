@@ -31,12 +31,12 @@ use stencil_plugins::{
 use web_time::Instant;
 
 use super::{Tern, brain::Brain, tools};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::plugins::{cx, ops::Caller};
 use crate::plugins::{
 	Event,
 	ops::{app_id, lua_id},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::plugins::{cx, ops::Caller};
 
 const MAX_NAP: Duration = Duration::from_mins(5);
 const RETRY: Duration = Duration::from_mins(1);
@@ -601,11 +601,7 @@ pub fn add(app: &mut Tern, spec: Json, by: By) -> Result<TaskId, String> {
 	let pane = object
 		.get("pane")
 		.filter(|v| !v.is_null())
-		.map(|v| {
-			v.as_i64()
-				.map(app_id)
-				.ok_or("pane: expected an integer")
-		})
+		.map(|v| v.as_i64().map(app_id).ok_or("pane: expected an integer"))
 		.transpose()?;
 	let task = Task {
 		id,

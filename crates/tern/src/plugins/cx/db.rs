@@ -100,7 +100,10 @@ impl UserData for DbCx<'_> {
 					.map_or_else(crate::session::home_dir, |p| p.cwd.clone())
 					.join(path)
 			};
-			let host = app.session.focused().map_or(hosts::LOCAL, |p| hosts::host_of(p.id));
+			let host = app
+				.session
+				.focused()
+				.map_or(hosts::LOCAL, |p| hosts::host_of(p.id));
 			let dbs = databases(lua);
 			let id = {
 				let mut connections = dbs.0.borrow_mut();
@@ -113,7 +116,10 @@ impl UserData for DbCx<'_> {
 			let engine: Box<dyn Engine> = if hosts::on_this_machine(host) {
 				Box::new(Db::spawn(app.sqlite.wake()))
 			} else {
-				let name = app.session.host(host).map_or("The host", |h| h.name.as_str());
+				let name = app
+					.session
+					.host(host)
+					.map_or("The host", |h| h.name.as_str());
 				match app.session.screen_client(host) {
 					Some(client) if client.runs_sqlite() => {
 						// A block id of its own, clear of any database block's.
@@ -354,14 +360,23 @@ mod tests {
 		let Value::Integer(id) = call(&vm, &mut app, &open).expect("opens on the host") else {
 			panic!("a connection id");
 		};
-		call(&vm, &mut app, &format!("return cx.db:exec({id}, 'CREATE TABLE t(a); INSERT INTO t VALUES (7)')"))
-			.expect("writes");
+		call(
+			&vm,
+			&mut app,
+			&format!("return cx.db:exec({id}, 'CREATE TABLE t(a); INSERT INTO t VALUES (7)')"),
+		)
+		.expect("writes");
 		let Value::Table(rows) =
-			call(&vm, &mut app, &format!("return cx.db:query({id}, 'SELECT a FROM t')")).expect("queries")
+			call(&vm, &mut app, &format!("return cx.db:query({id}, 'SELECT a FROM t')"))
+				.expect("queries")
 		else {
 			panic!("a result table");
 		};
-		let first: mlua::Table = rows.get::<mlua::Table>("rows").expect("rows").get(1).expect("row");
+		let first: mlua::Table = rows
+			.get::<mlua::Table>("rows")
+			.expect("rows")
+			.get(1)
+			.expect("row");
 		assert_eq!(first.get::<i64>(1).expect("cell"), 7);
 		assert!(path.exists(), "the host's daemon made the file");
 	}
@@ -373,6 +388,9 @@ mod tests {
 		let mut app = remote(dir.path(), wire::SQLITE_LEVEL - 1);
 		let vm = vm(dir.path());
 		let error = call(&vm, &mut app, "return cx.db:open('/srv/a.db')").expect_err("too old");
-		assert!(error.contains("runs an older Tern") && error.contains("open databases there"), "{error}");
+		assert!(
+			error.contains("runs an older Tern") && error.contains("open databases there"),
+			"{error}"
+		);
 	}
 }

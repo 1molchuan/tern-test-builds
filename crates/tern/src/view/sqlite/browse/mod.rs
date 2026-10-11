@@ -756,16 +756,8 @@ pub fn with_grid(app: &mut Tern, id: u64, slot: u32, f: &mut dyn FnMut(GridCtx<'
 	let can =
 		writable && tab.meta.editable && tab.model.count() != RowCount::Unknown && !tab.missing;
 	let Tab { grid, model, query, meta, styles, .. } = tab;
-	let mut cells = Cells {
-		model,
-		query,
-		meta,
-		styles,
-		display,
-		colors,
-		db: db.as_deref(),
-		editable: can,
-	};
+	let mut cells =
+		Cells { model, query, meta, styles, display, colors, db: db.as_deref(), editable: can };
 	f(GridCtx { ui, grid, model: &mut cells });
 }
 

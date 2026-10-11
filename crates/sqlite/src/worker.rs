@@ -115,7 +115,10 @@ impl Db {
 									wake();
 								});
 								finished.lock().remove(&ticket);
-								worker.events.lock().push((ticket, Event::Done(Box::new(reply))));
+								worker
+									.events
+									.lock()
+									.push((ticket, Event::Done(Box::new(reply))));
 							},
 						}
 					}
@@ -259,7 +262,9 @@ mod tests {
 			.filter(|(_, e)| matches!(e, Event::Done(_)))
 			.collect();
 		assert_eq!(events.len(), 3, "every op answers");
-		assert!(matches!(&events[0], (t, Event::Done(r)) if matches!(**r, Reply::Opened(Ok(_))) && *t == open));
+		assert!(
+			matches!(&events[0], (t, Event::Done(r)) if matches!(**r, Reply::Opened(Ok(_))) && *t == open)
+		);
 		assert!(
 			matches!(&events[1], (t, Event::Done(r)) if matches!(**r, Reply::Imported(Err(None))) && *t == canceled),
 			"the canceled import stops at its first report"

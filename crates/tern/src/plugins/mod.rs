@@ -205,8 +205,9 @@ fn deliver_canvas_action(
 	app.render();
 }
 
-/// Delivers a click on a Carly-owned canvas to Carly ([`crate::view::carly::act`]);
-/// the web client runs no window Lua, so other owners' clicks toast.
+/// Delivers a click on a Carly-owned canvas to Carly
+/// ([`crate::view::carly::act`]); the web client runs no window Lua, so other
+/// owners' clicks toast.
 #[cfg(target_arch = "wasm32")]
 pub fn canvas_action(app: &mut Tern, pane: u64, event: serde_json::Value) {
 	use serde_json::{Value, json};
@@ -238,7 +239,12 @@ pub fn canvas_action(app: &mut Tern, pane: u64, event: serde_json::Value) {
 			let meta: Value = serde_json::from_str(meta.text()).ok()?;
 			let text = doc
 				.get(node)
-				.and_then(|n| n.props().get("text").and_then(Value::as_str).map(str::to_owned))
+				.and_then(|n| {
+					n.props()
+						.get("text")
+						.and_then(Value::as_str)
+						.map(str::to_owned)
+				})
 				.unwrap_or_default();
 			Some((meta, text))
 		})

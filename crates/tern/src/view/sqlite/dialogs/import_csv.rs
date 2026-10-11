@@ -686,7 +686,9 @@ pub(super) fn ask_files(app: &mut Tern, id: u64) {
 /// A native dialog answered.
 pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 	match (asked, result) {
-		(Asked::Files, DialogResult::Open { files, blobs }) if !files.is_empty() || !blobs.is_empty() => {
+		(Asked::Files, DialogResult::Open { files, blobs })
+			if !files.is_empty() || !blobs.is_empty() =>
+		{
 			if let Some(first) = files.first() {
 				super::note_dir(app, first);
 			}
@@ -1619,13 +1621,9 @@ fn next(app: &mut Tern, id: u64) {
 		let i = d.run.as_mut()?.queue.pop_front();
 		Some(match i {
 			None => Step::Finish,
-			Some(i) => Step::Decide(
-				i,
-				d.table_of(i),
-				d.files[i].read.clone(),
-				d.opts.clone(),
-				d.asked.clone(),
-			),
+			Some(i) => {
+				Step::Decide(i, d.table_of(i), d.files[i].read.clone(), d.opts.clone(), d.asked.clone())
+			},
 		})
 	})
 	.flatten();

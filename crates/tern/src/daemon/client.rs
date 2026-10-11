@@ -782,38 +782,38 @@ fn staged_uploads(op: &stencil_sqlite::ops::Op) -> Vec<u64> {
 #[derive(Debug, Default)]
 struct SqliteTrack {
 	/// The block whose database the session holds.
-	block:  u64,
+	block:     u64,
 	/// An engine runs for it on the host (an open was sent and not lost):
 	/// a new connection resumes it.
-	open:   AtomicBool,
+	open:      AtomicBool,
 	/// The next op's ticket.
-	next:   AtomicU64,
+	next:      AtomicU64,
 	/// The newest event number applied (0: none).
-	seq:    Mutex<u64>,
+	seq:       Mutex<u64>,
 	/// Ops not done yet by ticket, to go again when the host never got
 	/// them or to fail when they are lost.
-	held:   Mutex<std::collections::BTreeMap<stencil_sqlite::ops::Ticket, stencil_sqlite::ops::Op>>,
+	held: Mutex<std::collections::BTreeMap<stencil_sqlite::ops::Ticket, stencil_sqlite::ops::Op>>,
 	/// The connection status the last op reported (for failed ops' replies).
-	status: Mutex<stencil_sqlite::ops::Status>,
+	status:    Mutex<stencil_sqlite::ops::Status>,
 	/// Events not drained yet, with their tickets.
-	events: Mutex<VecDeque<(stencil_sqlite::ops::Ticket, stencil_sqlite::ops::Event)>>,
+	events:    Mutex<VecDeque<(stencil_sqlite::ops::Ticket, stencil_sqlite::ops::Event)>>,
 	/// The mirror of the host's statement log.
-	log:    stencil_sqlite::conn::Log,
+	log:       stencil_sqlite::conn::Log,
 	/// Why the host lost its engine (and its unwritten changes), not taken
 	/// yet.
-	lost:   Mutex<Option<String>>,
+	lost:      Mutex<Option<String>>,
 	/// The window watches the database file ([`SqliteSession::watch`]).
-	watching: AtomicBool,
+	watching:  AtomicBool,
 	/// The watched file changed on the host, not taken yet.
-	changed: AtomicBool,
+	changed:   AtomicBool,
 	/// The last upload or download id given out.
 	transfers: AtomicU64,
 	/// Uploads by id, until the session ends.
-	uploads: Mutex<HashMap<u64, SqliteUpload>>,
+	uploads:   Mutex<HashMap<u64, SqliteUpload>>,
 	/// Downloads by id, until taken.
 	downloads: Mutex<HashMap<u64, SqliteDownload>>,
 	/// Held ops not sent yet, in order: the first waits for its uploads.
-	deferred: Mutex<VecDeque<stencil_sqlite::ops::Ticket>>,
+	deferred:  Mutex<VecDeque<stencil_sqlite::ops::Ticket>>,
 }
 
 impl SqliteTrack {
@@ -963,7 +963,10 @@ impl SqliteTrack {
 				continue;
 			};
 			let needs = staged_uploads(op);
-			if needs.iter().any(|u| uploads.get(u).is_some_and(|up| !up.staged())) {
+			if needs
+				.iter()
+				.any(|u| uploads.get(u).is_some_and(|up| !up.staged()))
+			{
 				break;
 			}
 			deferred.pop_front();
@@ -982,8 +985,9 @@ impl SqliteTrack {
 	/// Files a reply ([`super::sqlite::SqliteReply`] JSON); `resend` sends
 	/// the requests an adopted engine never got, in order.
 	fn file(&self, id: u64, json: &str, resend: impl Fn(&super::sqlite::SqliteRequest)) {
-		use super::sqlite::SqliteReply;
 		use stencil_sqlite::ops::{Event, Reply};
+
+		use super::sqlite::SqliteReply;
 		let reply = match serde_json::from_str::<SqliteReply>(json) {
 			Ok(reply) => reply,
 			Err(error) => {
@@ -1259,7 +1263,11 @@ impl GitLine {
 	/// Whether the current connection's daemon creates repositories,
 	/// fetches avatars and reads AI staging units.
 	fn runs_host(&self) -> bool {
-		self.conn.lock().upgrade().is_some_and(|s| s.runs_git_host())
+		self
+			.conn
+			.lock()
+			.upgrade()
+			.is_some_and(|s| s.runs_git_host())
 	}
 
 	/// Sends git session `id` `request` on the current connection in the
@@ -4008,11 +4016,11 @@ impl SqliteSession {
 	/// the session ends.
 	pub fn upload(&self, reader: Box<dyn std::io::Read + Send>) -> u64 {
 		let upload = self.track.transfers.fetch_add(1, Ordering::Relaxed) + 1;
-		self
-			.track
-			.uploads
-			.lock()
-			.insert(upload, SqliteUpload { reader: Some(reader), sent: 0, acked: 0 });
+		self.track.uploads.lock().insert(upload, SqliteUpload {
+			reader: Some(reader),
+			sent:   0,
+			acked:  0,
+		});
 		self
 			.track
 			.pump(upload, &|request: &super::sqlite::SqliteRequest| self.send(request));
@@ -4083,7 +4091,9 @@ impl stencil_sqlite::ops::Engine for SqliteSession {
 		}
 		send_sqlite(shared, *id, &self.track.request(ticket, op));
 		// A new engine on the host watches as the old one did.
-		if matches!(op, stencil_sqlite::ops::Op::Open { .. }) && self.track.watching.load(Ordering::Relaxed) {
+		if matches!(op, stencil_sqlite::ops::Op::Open { .. })
+			&& self.track.watching.load(Ordering::Relaxed)
+		{
 			send_sqlite(shared, *id, &super::sqlite::SqliteRequest::Watch { on: true });
 		}
 		ticket
@@ -4889,15 +4899,18 @@ mod tests {
 	/// in order.
 	#[test]
 	fn a_sqlite_reattach_resumes_after_the_last_event_and_resends_the_unseen_ops() {
-		use crate::daemon::sqlite::{SqliteReply, SqliteRequest};
 		use stencil_sqlite::ops::{Engine, Event, Landed, Op, Reply as OpReply, Status};
+
+		use crate::daemon::sqlite::{SqliteReply, SqliteRequest};
 
 		let (client, sent) = sqlite_client();
 		assert!(client.runs_sqlite());
 		let session = client.sqlite_session(7);
 		let open = session.submit(sqlite_open());
-		assert!(matches!(&sqlite_sent(&sent)[..], [(1, SqliteRequest::Open { ticket, block: 7, caps, .. })]
-			if *ticket == open && caps.bytes == Some(crate::daemon::sqlite::REMOTE_PAGE_BYTES)));
+		assert!(
+			matches!(&sqlite_sent(&sent)[..], [(1, SqliteRequest::Open { ticket, block: 7, caps, .. })]
+			if *ticket == open && caps.bytes == Some(crate::daemon::sqlite::REMOTE_PAGE_BYTES))
+		);
 		let write = session.submit(Op::Write);
 		let undo = session.submit(Op::Undo);
 		let landed = OpReply::Landed(Landed {
@@ -4914,10 +4927,14 @@ mod tests {
 
 		let (next, moved) = sqlite_client();
 		session.reattach(&next);
-		assert!(matches!(&sqlite_sent(&moved)[..], [(1, SqliteRequest::Resume { nonce, block: 7, seen: 1 })]
-			if *nonce == client.nonce()));
+		assert!(
+			matches!(&sqlite_sent(&moved)[..], [(1, SqliteRequest::Resume { nonce, block: 7, seen: 1 })]
+			if *nonce == client.nonce())
+		);
 		// The parked engine got the write but not the undo: it goes again.
-		next.shared.apply(sqlite_reply(&SqliteReply::Resumed { ticket: write }));
+		next
+			.shared
+			.apply(sqlite_reply(&SqliteReply::Resumed { ticket: write }));
 		let again = sqlite_sent(&moved);
 		assert!(matches!(&again[1..], [(1, SqliteRequest::Op { ticket, op })]
 			if *ticket == undo && matches!(**op, Op::Undo)));
@@ -4929,14 +4946,17 @@ mod tests {
 	/// once; so does a dropped link for ops submitted while it is down.
 	#[test]
 	fn a_lost_sqlite_engine_fails_its_outstanding_ops() {
-		use crate::daemon::sqlite::SqliteReply;
 		use stencil_sqlite::ops::{Engine, Event, Op, Reply as OpReply};
+
+		use crate::daemon::sqlite::SqliteReply;
 
 		let (client, _sent) = sqlite_client();
 		let session = client.sqlite_session(7);
 		session.submit(sqlite_open());
 		let write = session.submit(Op::Write);
-		client.shared.apply(sqlite_reply(&SqliteReply::Lost(String::from("expired"))));
+		client
+			.shared
+			.apply(sqlite_reply(&SqliteReply::Lost(String::from("expired"))));
 		let drained = session.drain();
 		assert_eq!(drained.len(), 2);
 		assert!(matches!(&drained[1], (ticket, Event::Done(reply))
@@ -4955,11 +4975,12 @@ mod tests {
 	/// and log entries reach the mirror.
 	#[test]
 	fn sqlite_events_drain_by_ticket_and_the_log_is_mirrored() {
-		use crate::daemon::sqlite::SqliteReply;
 		use stencil_sqlite::{
 			conn::{Entry, Source},
 			ops::{Engine, Event, Op},
 		};
+
+		use crate::daemon::sqlite::SqliteReply;
 
 		let (client, _sent) = sqlite_client();
 		let session = client.sqlite_session(7);
@@ -4973,10 +4994,12 @@ mod tests {
 				event:  progress(),
 			}));
 		}
-		client.shared.apply(sqlite_reply(&SqliteReply::Log(vec![Entry {
-			source: Source::App,
-			sql:    String::from("SELECT 1;"),
-		}])));
+		client
+			.shared
+			.apply(sqlite_reply(&SqliteReply::Log(vec![Entry {
+				source: Source::App,
+				sql:    String::from("SELECT 1;"),
+			}])));
 		assert!(matches!(
 			&session.drain()[..],
 			[(ticket, Event::Progress { done: 1, total: Some(2) })] if *ticket == count
@@ -5180,7 +5203,13 @@ mod tests {
 		// An answered read is not asked again.
 		let prefs = Event::Failed { what: "repository preferences".into(), error: String::new() };
 		let reply = super::super::git::GitReply::Event { ticket: detail, event: prefs };
-		let id = *shared.git_line().tracks.lock().keys().next().expect("a session");
+		let id = *shared
+			.git_line()
+			.tracks
+			.lock()
+			.keys()
+			.next()
+			.expect("a session");
 		shared.git_reply(id, &serde_json::to_string(&reply).expect("json"));
 		sent.lock().clear();
 		shared.end_pending("gone");
@@ -5214,7 +5243,13 @@ mod tests {
 		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
 		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
 		let open = engine.submit(Job::Open);
-		let id = *shared.git_line().tracks.lock().keys().next().expect("a session");
+		let id = *shared
+			.git_line()
+			.tracks
+			.lock()
+			.keys()
+			.next()
+			.expect("a session");
 		let track = Arc::clone(&shared.git_line().tracks.lock()[&id]);
 		assert!(matches!(
 			track.open(),
@@ -5392,7 +5427,13 @@ mod tests {
 		);
 		assert_eq!(git_sent(&sent).len(), 2);
 
-		let id = *new.git_line().tracks.lock().keys().next().expect("a session");
+		let id = *new
+			.git_line()
+			.tracks
+			.lock()
+			.keys()
+			.next()
+			.expect("a session");
 		let message = || Event::HeadMessage { subject: String::from("s"), body: String::new() };
 		let reply = GitReply::Event { ticket: read, event: message() };
 		let json = serde_json::to_string(&reply).expect("json");

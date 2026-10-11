@@ -99,7 +99,8 @@ fn pasted(data: ClipboardData, local: bool) -> Option<Pasted> {
 	let files: Vec<Attachment> = if local {
 		data.files.into_iter().map(file).collect()
 	} else {
-		data.files
+		data
+			.files
 			.iter()
 			.filter_map(|path| image_file(path).map(Attachment::Image))
 			.collect()

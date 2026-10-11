@@ -1905,11 +1905,7 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 				.on_click(move |app: &mut Tern| copy_names(app, id, sheet)),
 		);
 	}
-	if let Some(oid) = current
-		.as_ref()
-		.and_then(Item::browsable)
-		.cloned()
-	{
+	if let Some(oid) = current.as_ref().and_then(Item::browsable).cloned() {
 		items.push(MenuItem::separator());
 		let o = oid.clone();
 		items.push(

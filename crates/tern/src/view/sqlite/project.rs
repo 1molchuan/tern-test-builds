@@ -187,7 +187,12 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			},
 			Err(why) => {
 				tracing::warn!(id, path = %path.display(), error = %why, "couldn't save the project");
-				stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't save the project", &why);
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Error,
+					"Couldn't save the project",
+					&why,
+				);
 				execute::project_unsaved(app, id);
 			},
 		},

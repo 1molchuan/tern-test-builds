@@ -37,9 +37,7 @@ use stencil_ui::Ui;
 
 use super::{
 	Command, Decision, Event, Formatters, LinkRequest, OpenRequest, PaneInput, Segment, TabInput,
-	WinInput,
-	cx,
-	ops::lua_id,
+	WinInput, cx, ops::lua_id,
 };
 use crate::{session::Toast, view::Tern};
 

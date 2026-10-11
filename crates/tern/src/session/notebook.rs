@@ -283,14 +283,18 @@ mod tests {
 	fn opening_a_notebook_again_focuses_its_block_unless_asked_for_another() {
 		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
 		let path = PathBuf::from("/work/a.ipynb");
-		let first = s.new_notebook(FileRef::local(path.clone()), Where::Default).expect("opens");
+		let first = s
+			.new_notebook(FileRef::local(path.clone()), Where::Default)
+			.expect("opens");
 		assert_eq!(s.pane(first).map(|p| p.cwd.clone()), Some(PathBuf::from("/work")));
 		let shell = s.new_notebook(FileRef::local("/work/b.ipynb"), Where::Default);
 		let shell = shell.expect("opens");
 		assert_ne!(shell, first);
 		assert_eq!(s.new_notebook(FileRef::local(path.clone()), Where::Default), Some(first));
 		assert_eq!(s.focus_id(), Some(first));
-		let second = s.new_notebook(FileRef::local(path), Where::Beside).expect("opens");
+		let second = s
+			.new_notebook(FileRef::local(path), Where::Beside)
+			.expect("opens");
 		assert_ne!(second, first, "an explicit placement opens another block");
 		assert!(s.pane(second).and_then(Pane::notebook).is_some());
 	}
@@ -298,7 +302,9 @@ mod tests {
 	#[test]
 	fn setters_change_only_what_differs_and_clamp_widths() {
 		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let id = s.new_notebook(FileRef::local("/work/a.ipynb"), Where::Default).expect("opens");
+		let id = s
+			.new_notebook(FileRef::local("/work/a.ipynb"), Where::Default)
+			.expect("opens");
 		s.set_notebook_sheet_width(id, 5);
 		s.set_notebook_sheet(id, Some(Sheet::Help));
 		let block = s.pane(id).and_then(Pane::notebook).expect("block");

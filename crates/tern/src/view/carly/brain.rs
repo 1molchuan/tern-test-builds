@@ -427,11 +427,7 @@ impl HostBrain {
 			return;
 		}
 		self.state.busy = true;
-		self.send(Request::Ask {
-			text: text.to_owned(),
-			attached,
-			context: context.to_owned(),
-		});
+		self.send(Request::Ask { text: text.to_owned(), attached, context: context.to_owned() });
 	}
 
 	/// Sends a canvas action; out of reach, it is dropped at once.
@@ -464,10 +460,10 @@ impl HostBrain {
 		if self.held {
 			return false;
 		}
-		let why = self.notice.as_ref().map_or_else(
-			|| String::from("Carly isn't connected yet"),
-			Notice::text,
-		);
+		let why = self
+			.notice
+			.as_ref()
+			.map_or_else(|| String::from("Carly isn't connected yet"), Notice::text);
 		self.events.push(Event::Dropped(origin, why));
 		true
 	}
@@ -499,7 +495,9 @@ impl HostBrain {
 				// for what this window journaled.
 				if fresh {
 					if self.state.busy {
-						self.events.push(Event::Failed(String::from("Carly's host restarted her")));
+						self
+							.events
+							.push(Event::Failed(String::from("Carly's host restarted her")));
 					}
 					self.seen = None;
 				}

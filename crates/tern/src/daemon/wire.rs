@@ -75,13 +75,15 @@ use crate::{
 /// [`Request::TmuxPane`], [`TMUX_LEVEL`]).
 /// 33: SQLite sessions ([`Request::Sqlite`], [`Reply::Sqlite`],
 /// [`SQLITE_LEVEL`]).
+/// 34: relayed control lines ([`Request::Control`], [`Reply::ControlCall`],
+/// [`CONTROL_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 33;
+pub const VERSION: u32 = 34;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -130,6 +132,10 @@ pub const TMUX_LEVEL: u32 = 32;
 /// The first level whose daemons run SQLite engines for a window
 /// ([`Request::Sqlite`]).
 pub const SQLITE_LEVEL: u32 = 33;
+
+/// The first level whose daemons relay control lines to windows
+/// ([`Request::Control`]).
+pub const CONTROL_LEVEL: u32 = 34;
 
 /// The first level whose windows take a pane's surface images as
 /// [`Reply::Blob`]s and its [`Reply::Output`] without the TSP `b` messages
@@ -572,6 +578,26 @@ pub enum Request {
 	/// This window takes relayed opens: only windows that said so get
 	/// [`Reply::OpenCall`]s.
 	Opens,
+	/// A control-protocol command line from a [`ClientKind::Cli`] client for
+	/// the window showing its window key: relayed to a local window that
+	/// said [`Request::Controls`] as [`Reply::ControlCall`], answered by
+	/// [`Reply::Control`] carrying `id`.
+	Control {
+		/// The client's id for the answer.
+		id:   u64,
+		/// The command line.
+		line: String,
+	},
+	/// A window's reply line to [`Reply::ControlCall`] `call`.
+	ControlAnswer {
+		/// The daemon's call id.
+		call:  u64,
+		/// The reply line (control-protocol JSON).
+		reply: String,
+	},
+	/// This window runs relayed control lines (right after its hello): only
+	/// windows that said so get [`Reply::ControlCall`]s.
+	Controls,
 	/// Pane `pane`'s mirror names blobs `ids` in its `image` nodes but
 	/// neither holds them nor finds them in the window machine's blob cache
 	/// (sent while the window was away, to another pane, or before a
@@ -1443,6 +1469,21 @@ pub enum Reply {
 		/// The request.
 		id:    u64,
 		/// The answer (`open::Reply` JSON).
+		reply: String,
+	},
+	/// A control line for this window to run and answer with
+	/// [`Request::ControlAnswer`] carrying `call`.
+	ControlCall {
+		/// The daemon's call id.
+		call: u64,
+		/// The command line.
+		line: String,
+	},
+	/// The answer to [`Request::Control`] `id`.
+	Control {
+		/// The request.
+		id:    u64,
+		/// The reply line (control-protocol JSON).
 		reply: String,
 	},
 }
@@ -2435,6 +2476,13 @@ impl From<&Request> for pb::Request {
 				Kind::OpenAnswer(request::OpenAnswer { call: *call, reply: reply.clone() })
 			},
 			Request::Opens => Kind::Opens(request::Opens {}),
+			Request::Control { id, line } => {
+				Kind::Control(request::Control { id: *id, line: line.clone() })
+			},
+			Request::ControlAnswer { call, reply } => {
+				Kind::ControlAnswer(request::ControlAnswer { call: *call, reply: reply.clone() })
+			},
+			Request::Controls => Kind::Controls(request::Controls {}),
 			Request::Blobs { pane, ids } => {
 				Kind::Blobs(request::Blobs { pane: *pane, ids: ids.clone() })
 			},
@@ -2575,6 +2623,9 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Open(m) => Self::Open { id: m.id, request: m.request },
 			Kind::OpenAnswer(m) => Self::OpenAnswer { call: m.call, reply: m.reply },
 			Kind::Opens(_) => Self::Opens,
+			Kind::Control(m) => Self::Control { id: m.id, line: m.line },
+			Kind::ControlAnswer(m) => Self::ControlAnswer { call: m.call, reply: m.reply },
+			Kind::Controls(_) => Self::Controls,
 			Kind::Blobs(m) => Self::Blobs { pane: m.pane, ids: m.ids },
 		})
 	}
@@ -2722,7 +2773,9 @@ impl From<&Reply> for pb::Reply {
 			Reply::Notebook { id, json } => {
 				Kind::Notebook(reply::Notebook { id: *id, reply: json.clone() })
 			},
-			Reply::Sqlite { id, json } => Kind::Sqlite(reply::Sqlite { id: *id, reply: json.clone() }),
+			Reply::Sqlite { id, json } => {
+				Kind::Sqlite(reply::Sqlite { id: *id, reply: json.clone() })
+			},
 			Reply::File(reply) => Kind::File(crate::pb::files::Reply::from(reply)),
 			Reply::Canvas(reply) => Kind::Canvas(crate::pb::canvas::Reply::from(reply)),
 			Reply::Browser { id, json } => {
@@ -2745,6 +2798,12 @@ impl From<&Reply> for pb::Reply {
 				Kind::OpenCall(reply::OpenCall { call: *call, request: request.clone() })
 			},
 			Reply::Open { id, reply } => Kind::Open(reply::Open { id: *id, reply: reply.clone() }),
+			Reply::ControlCall { call, line } => {
+				Kind::ControlCall(reply::ControlCall { call: *call, line: line.clone() })
+			},
+			Reply::Control { id, reply } => {
+				Kind::Control(reply::Control { id: *id, reply: reply.clone() })
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -2847,6 +2906,8 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::Effects(m) => Self::Effects { effects: m.effects },
 			Kind::OpenCall(m) => Self::OpenCall { call: m.call, request: m.request },
 			Kind::Open(m) => Self::Open { id: m.id, reply: m.reply },
+			Kind::ControlCall(m) => Self::ControlCall { call: m.call, line: m.line },
+			Kind::Control(m) => Self::Control { id: m.id, reply: m.reply },
 		})
 	}
 }
@@ -3285,6 +3346,9 @@ mod tests {
 			Request::Open { id: 6, request: String::from("{\"target\":\"https://x\"}") },
 			Request::OpenAnswer { call: 2, reply: String::from("{\"opened\":true}") },
 			Request::Opens,
+			Request::Control { id: 4, line: String::from("tree ü") },
+			Request::ControlAnswer { call: 5, reply: String::from("{\"ok\":true}") },
+			Request::Controls,
 			Request::Blobs { pane: 7, ids: vec![String::from("ab12"), String::new()] },
 			Request::Blobs { pane: 7, ids: Vec::new() },
 			Request::TmuxWindow { pane: 7, window: 3 },
@@ -3519,6 +3583,8 @@ mod tests {
 			Reply::Effects { effects: String::from("[{\"copy\":\"ü\"}]") },
 			Reply::OpenCall { call: 7, request: String::from("{\"target\":\"a\"}") },
 			Reply::Open { id: 6, reply: String::from("{\"unrouted\":true}") },
+			Reply::ControlCall { call: 8, line: String::from("click #ü") },
+			Reply::Control { id: 4, reply: String::from("{\"ok\":false,\"error\":\"x\"}") },
 		];
 		for message in replies {
 			let route = match &message {

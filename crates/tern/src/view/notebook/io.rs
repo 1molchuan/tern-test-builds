@@ -613,9 +613,16 @@ pub fn poll_hosts(app: &mut Tern) -> bool {
 			},
 			NotebookReply::Failed(why) => {
 				tracing::warn!(host, error = %why, "notebook asks refused");
-				stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Notebook request refused", &why);
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Error,
+					"Notebook request refused",
+					&why,
+				);
 			},
-			NotebookReply::Attached { .. } | NotebookReply::Started(_) | NotebookReply::Event { .. } => {},
+			NotebookReply::Attached { .. }
+			| NotebookReply::Started(_)
+			| NotebookReply::Event { .. } => {},
 		}
 	}
 	landed
@@ -942,8 +949,11 @@ fn export(app: &mut Tern, id: u64, what: Export, path: &Path) {
 	} else {
 		let notebook = nb.to_json();
 		let to = path.to_string_lossy().into_owned();
-		ask_host(app, host, HostAsk::Export(path.to_path_buf()), |ticket| {
-			NotebookRequest::Export { ticket, what, to, notebook }
+		ask_host(app, host, HostAsk::Export(path.to_path_buf()), |ticket| NotebookRequest::Export {
+			ticket,
+			what,
+			to,
+			notebook,
 		});
 	}
 }

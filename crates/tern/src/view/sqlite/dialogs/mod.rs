@@ -36,12 +36,12 @@ use stencil_ui::{
 	css::{Length, Property as P},
 	ui,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_window::{CommandError, Settle};
 use stencil_window::{
 	DialogResult, MessageBox, OpenDialog, SaveDialog,
 	grammar::{self, Arg, Grammar},
 };
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_window::{CommandError, Settle};
 
 use super::{AreaAsk, SqliteView};
 use crate::{
@@ -619,12 +619,19 @@ pub enum ImportFile {
 impl ImportFile {
 	/// The window files a dialog chose or a drop carried: `paths`, then
 	/// `contents` (name, bytes).
-	pub fn window(paths: &[PathBuf], contents: impl IntoIterator<Item = (String, Arc<[u8]>)>) -> Vec<Self> {
+	pub fn window(
+		paths: &[PathBuf],
+		contents: impl IntoIterator<Item = (String, Arc<[u8]>)>,
+	) -> Vec<Self> {
 		paths
 			.iter()
 			.cloned()
 			.map(Self::Window)
-			.chain(contents.into_iter().map(|(name, bytes)| Self::Contents { name, bytes }))
+			.chain(
+				contents
+					.into_iter()
+					.map(|(name, bytes)| Self::Contents { name, bytes }),
+			)
 			.collect()
 	}
 
@@ -646,10 +653,11 @@ impl ImportFile {
 fn engine_source(app: &Tern, id: u64, file: &ImportFile) -> Result<Source, String> {
 	let hosted = app.stage.sqlite(id).and_then(|v| v.hosted.as_ref());
 	match (file, hosted) {
-		(ImportFile::Host(path), _) | (ImportFile::Window(path), None) => Ok(Source::File(path.clone())),
+		(ImportFile::Host(path), _) | (ImportFile::Window(path), None) => {
+			Ok(Source::File(path.clone()))
+		},
 		(ImportFile::Window(path), Some(session)) => {
-			let opened = std::fs::File::open(path)
-				.map_err(|e| format!("{}: {e}", path.display()))?;
+			let opened = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
 			Ok(Source::Staged(session.upload(Box::new(opened))))
 		},
 		(ImportFile::Contents { bytes, .. }, Some(session)) => {
@@ -702,7 +710,9 @@ fn deliver(
 		let name = path
 			.file_name()
 			.map_or_else(|| String::from("export"), |n| n.to_string_lossy().into_owned());
-		let dialog = app.system.save_file(SaveDialog { name: Some(name), ..SaveDialog::default() }, Arc::from(bytes));
+		let dialog = app
+			.system
+			.save_file(SaveDialog { name: Some(name), ..SaveDialog::default() }, Arc::from(bytes));
 		super::track(app, dialog, id, AreaAsk::Dialogs(Asked::Saved));
 	}
 	Ok(rows)

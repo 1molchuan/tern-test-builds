@@ -55,7 +55,12 @@ pub fn open(app: &mut Tern, target: &str, how: Option<&str>) -> Result<(), Strin
 				.then(|| (PathBuf::from(target), None, None)),
 		});
 		if let Some((path, line, col)) = path {
-			crate::view::file::open(app, file::Open { file: file::FileRef { host, path }, line, col, how });
+			crate::view::file::open(app, file::Open {
+				file: file::FileRef { host, path },
+				line,
+				col,
+				how,
+			});
 			return Ok(());
 		}
 	}

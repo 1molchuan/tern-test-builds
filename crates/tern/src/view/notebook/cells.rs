@@ -435,9 +435,9 @@ impl CellView {
 				if let Some(md) = &mut self.md {
 					md.set_source(ui, source);
 				} else {
-					let resolve = cx
-						.images
-						.resolver(cx.block, cx.dir.to_path_buf(), cell.attachments.clone());
+					let resolve =
+						cx.images
+							.resolver(cx.block, cx.dir.to_path_buf(), cell.attachments.clone());
 					let view = MarkdownView::<Tern>::default()
 						.source(source.clone())
 						.on_image(move |ui, src| resolve(ui, src));

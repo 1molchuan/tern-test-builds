@@ -6,12 +6,12 @@
 //! it (360 px until then, and where no page runs), until its bottom grip is
 //! dragged; a double-click on the grip goes back to following it.
 
+use std::{cell::Cell, fmt::Write as _, rc::Rc};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
 	hash::Hasher as _,
 	path::{Path, PathBuf},
 };
-use std::{cell::Cell, fmt::Write as _, rc::Rc};
 
 #[cfg(not(target_arch = "wasm32"))]
 use rustc_hash::FxHasher;

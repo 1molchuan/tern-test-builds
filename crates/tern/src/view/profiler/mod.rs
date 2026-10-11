@@ -680,8 +680,8 @@ pub fn record(app: &mut Tern, host: hosts::HostId, pid: u32, process: &str) {
 
 /// Opens a profile block on `host` recording its process `pid`.
 ///
-/// It records for `seconds`: in this window on this machine, else through the host's
-/// daemon (a host running an older Tern gets the block in its too-old
+/// It records for `seconds`: in this window on this machine, else through the
+/// host's daemon (a host running an older Tern gets the block in its too-old
 /// state); returns its pane.
 pub fn record_for(
 	app: &mut Tern,

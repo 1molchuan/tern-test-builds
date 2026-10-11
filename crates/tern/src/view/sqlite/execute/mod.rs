@@ -941,7 +941,8 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 		item
 	};
 	let tiling = app.session.settings.sqlite.horizontal_tiling;
-	let saves = vec![row(Chord::ExportCsv, None), row(Chord::ExportJson, None), row(Chord::SaveView, None)];
+	let saves =
+		vec![row(Chord::ExportCsv, None), row(Chord::ExportJson, None), row(Chord::SaveView, None)];
 	let items = vec![
 		row(Chord::NewTab, Some(stencil_icons::Icon::Plus)),
 		row(Chord::OpenFile, Some(stencil_icons::Icon::Open)),

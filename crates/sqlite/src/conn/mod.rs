@@ -62,7 +62,9 @@ pub struct Log(Arc<Mutex<LogInner>>);
 
 impl std::fmt::Debug for Log {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.debug_struct("Log").field("seq", &self.0.lock().seq).finish_non_exhaustive()
+		f.debug_struct("Log")
+			.field("seq", &self.0.lock().seq)
+			.finish_non_exhaustive()
 	}
 }
 
@@ -98,7 +100,12 @@ impl Log {
 	/// The entries after the first `seen` (every source), oldest first: what
 	/// a mirror of a log nobody clears still lacks.
 	pub fn since(&self, seen: usize) -> Vec<Entry> {
-		self.0.lock().entries.get(seen..).map_or_else(Vec::new, <[Entry]>::to_vec)
+		self
+			.0
+			.lock()
+			.entries
+			.get(seen..)
+			.map_or_else(Vec::new, <[Entry]>::to_vec)
 	}
 
 	/// Appends entries taken from another log (a mirror).

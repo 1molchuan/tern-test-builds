@@ -64,12 +64,12 @@ use stencil_sqlite::{
 };
 use stencil_textbuf::{Rope, Transaction};
 use stencil_ui::{Component, Event, Key, NodeId, Ui, css::Length, ui};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_window::{CommandError, Settle};
 use stencil_window::{
 	DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog,
 	grammar::{Arg, Grammar, OnOff},
 };
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_window::{CommandError, Settle};
 
 use self::hex::HexEditor;
 use super::{AreaAsk, SqliteView};
@@ -740,8 +740,8 @@ fn ask_unsaved(app: &mut Tern, id: u64, next: Next, then: Option<Then>, cancel: 
 		title: Some(String::from("Unsaved data in the cell editor")),
 		message: String::from("Unsaved data in the cell editor"),
 		detail: Some(format!(
-			"The cell editor contains data not yet applied to the database.\nDo you want to apply the \
-			 edited data to {at}?"
+			"The cell editor contains data not yet applied to the database.\nDo you want to apply \
+			 the edited data to {at}?"
 		)),
 		buttons,
 		default: 0,
@@ -2049,10 +2049,9 @@ pub fn ask_export(app: &mut Tern, id: u64, dump: bool) {
 	} else {
 		match kind {
 			Kind::Image(image) => {
-				vec![f(
-					&format!("{} image (*.{})", image.format.label(), image.format.extension()),
-					&[image.format.extension()],
-				)]
+				vec![f(&format!("{} image (*.{})", image.format.label(), image.format.extension()), &[
+					image.format.extension(),
+				])]
 			},
 			Kind::Svg { .. } => vec![f("SVG files (*.svg)", &["svg"])],
 			Kind::Binary => vec![f("Binary files (*.bin)", &["bin"])],

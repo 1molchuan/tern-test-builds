@@ -909,7 +909,10 @@ pub fn dropped(app: &mut Tern, id: u64, row: usize, col: usize, data: &DragData)
 			.extension()
 			.is_some_and(|e| e.eq_ignore_ascii_case("csv"));
 		if csv && data.files.len() + data.blobs.len() == 1 && col == 0 {
-			let contents = data.blobs.iter().map(|b| (b.name.clone(), std::sync::Arc::clone(&b.bytes)));
+			let contents = data
+				.blobs
+				.iter()
+				.map(|b| (b.name.clone(), std::sync::Arc::clone(&b.bytes)));
 			let files = super::dialogs::ImportFile::window(&data.files, contents);
 			super::dialogs::import_csv_window(app, id, files);
 			return;

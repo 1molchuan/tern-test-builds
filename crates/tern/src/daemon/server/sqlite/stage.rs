@@ -158,7 +158,9 @@ impl Staging {
 		if !self.uploads.contains_key(&upload) {
 			self.make().map_err(staging_error)?;
 			let file = create(&self.dir.join(upload_name(upload))).map_err(staging_error)?;
-			self.uploads.insert(upload, Upload { file: Some(file), size: 0 });
+			self
+				.uploads
+				.insert(upload, Upload { file: Some(file), size: 0 });
 		}
 		let Some(staged) = self.uploads.get_mut(&upload) else {
 			return Err(String::from(UNFINISHED));
@@ -298,7 +300,12 @@ impl Staging {
 				send.offset += u64::try_from(n).unwrap_or(u64::MAX);
 				send.credit -= 1;
 				let done = n < TRANSFER_CHUNK || send.offset >= send.len;
-				out.push(SqliteReply::Chunk { transfer, offset, data: STANDARD.encode(&buf[..n]), done });
+				out.push(SqliteReply::Chunk {
+					transfer,
+					offset,
+					data: STANDARD.encode(&buf[..n]),
+					done,
+				});
 				if done {
 					finished.push(transfer);
 					break;

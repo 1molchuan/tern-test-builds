@@ -100,8 +100,9 @@ pub enum SqliteRequest {
 	/// End the session; its engine closes without writing (not parked).
 	Close,
 	/// Bytes of window file `upload` (base64) from `offset`, `done` on the
-	/// last: the host stages them for [`stencil_sqlite::import::Source::Staged`],
-	/// acknowledging each with [`SqliteReply::Uploaded`].
+	/// last: the host stages them for
+	/// [`stencil_sqlite::import::Source::Staged`], acknowledging each with
+	/// [`SqliteReply::Uploaded`].
 	Upload {
 		/// The upload's id (the window's).
 		upload: u64,
@@ -197,15 +198,17 @@ mod tests {
 			event:  Event::Done(Box::new(Reply::Value(Ok(stencil_sqlite::Value::Integer(1))))),
 		};
 		let json = serde_json::to_string(&reply).unwrap();
-		assert!(matches!(
-			serde_json::from_str(&json).unwrap(),
-			SqliteReply::Event { seq: 3, ticket: 7, event: Event::Done(_) }
-		));
+		assert!(matches!(serde_json::from_str(&json).unwrap(), SqliteReply::Event {
+			seq:    3,
+			ticket: 7,
+			event:  Event::Done(_),
+		}));
 		let resume = SqliteRequest::Resume { nonce: u128::MAX, block: 2, seen: 9 };
 		let json = serde_json::to_string(&resume).unwrap();
-		assert!(matches!(
-			serde_json::from_str(&json).unwrap(),
-			SqliteRequest::Resume { nonce: u128::MAX, block: 2, seen: 9 }
-		));
+		assert!(matches!(serde_json::from_str(&json).unwrap(), SqliteRequest::Resume {
+			nonce: u128::MAX,
+			block: 2,
+			seen:  9,
+		}));
 	}
 }

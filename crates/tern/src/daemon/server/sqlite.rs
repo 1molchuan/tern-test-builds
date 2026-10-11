@@ -97,11 +97,11 @@ struct Held {
 /// An op a feed's engine runs or holds.
 struct Pending {
 	/// The window's ticket.
-	ticket:   Ticket,
+	ticket:    Ticket,
 	/// The engine's.
-	local:    Ticket,
+	local:     Ticket,
 	/// The op, to fail it with when its result can't go.
-	op:       Op,
+	op:        Op,
 	/// Its failure went in place of one of its events: the rest is dropped.
 	answered:  bool,
 	/// The transfers it exports to the window.
@@ -253,7 +253,9 @@ impl Feed {
 			},
 		};
 		let local = self.db.submit(op.clone());
-		self.pending.push_back(Pending { ticket, local, op, answered: false, transfers });
+		self
+			.pending
+			.push_back(Pending { ticket, local, op, answered: false, transfers });
 		None
 	}
 
@@ -344,11 +346,7 @@ impl Feed {
 		let mut out = Vec::new();
 		let mut i = 0;
 		while i < self.held.len() {
-			if self.held[i]
-				.transfers
-				.iter()
-				.any(|&t| self.staging.busy(t))
-			{
+			if self.held[i].transfers.iter().any(|&t| self.staging.busy(t)) {
 				i += 1;
 				continue;
 			}
@@ -494,7 +492,11 @@ impl Feeds {
 			.parked
 			.park_sparing(key, feed, backlog, |f| f.status.dirty)
 		{
-			tracing::info!(feed = old.id, dirty = old.status.dirty, "a parked SQLite engine pushed out");
+			tracing::info!(
+				feed = old.id,
+				dirty = old.status.dirty,
+				"a parked SQLite engine pushed out"
+			);
 			self.ids.remove(&old.id);
 		}
 	}
@@ -687,8 +689,9 @@ impl Daemon {
 				seen,
 				"a parked SQLite engine lost what its window missed"
 			);
-			let why =
-				String::from("The host dropped what the database reported while the connection was down");
+			let why = String::from(
+				"The host dropped what the database reported while the connection was down",
+			);
 			send_sqlite(&tx, id, &SqliteReply::Lost(why));
 			return;
 		}
@@ -776,7 +779,11 @@ impl Daemon {
 			return;
 		}
 		for feed in self.sqlites.parked.sweep(now) {
-			tracing::info!(feed = feed.id, dirty = feed.status.dirty, "a parked SQLite engine expired");
+			tracing::info!(
+				feed = feed.id,
+				dirty = feed.status.dirty,
+				"a parked SQLite engine expired"
+			);
 			self.sqlites.ids.remove(&feed.id);
 		}
 	}
@@ -894,7 +901,8 @@ mod tests {
 
 	/// Whether `log` says the session's engine is lost.
 	fn lost(log: &[SqliteReply]) -> bool {
-		log.iter().any(|reply| matches!(reply, SqliteReply::Lost(_)))
+		log.iter()
+			.any(|reply| matches!(reply, SqliteReply::Lost(_)))
 	}
 
 	/// A test's daemon and one window on it.
@@ -919,7 +927,14 @@ mod tests {
 
 		/// Opens `target` with `caps` on client `from`'s session 1 (block 7,
 		/// nonce `nonce`, ticket 1) and waits for it.
-		fn open(&mut self, from: u64, rx: &Receiver<Bytes>, target: Target, caps: PageCaps, nonce: u128) {
+		fn open(
+			&mut self,
+			from: u64,
+			rx: &Receiver<Bytes>,
+			target: Target,
+			caps: PageCaps,
+			nonce: u128,
+		) {
 			send(self.daemon, from, 1, &SqliteRequest::Open {
 				ticket: 1,
 				op: Box::new(open_op(target)),
@@ -1141,10 +1156,8 @@ mod tests {
 		// another one writes then, and the edit is gone.
 		let deadline = Instant::now() + TIMEOUT;
 		loop {
-			let replies = on_disk(&path, false, vec![
-				exec("INSERT INTO t VALUES (3)", Points::None),
-				Op::Write,
-			]);
+			let replies =
+				on_disk(&path, false, vec![exec("INSERT INTO t VALUES (3)", Points::None), Op::Write]);
 			if let [OpReply::Opened(Ok(_)), ran @ ..] = replies.as_slice()
 				&& ran.iter().all(|reply| landed(reply).is_some())
 			{
@@ -1182,7 +1195,10 @@ mod tests {
 			assert!(matches!(replies_on_disk.first(), Some(OpReply::Opened(Ok(_)))));
 			let wait = Instant::now() + Duration::from_secs(2);
 			while Instant::now() < wait {
-				if replies(&rx).iter().any(|r| matches!(r, SqliteReply::Changed)) {
+				if replies(&rx)
+					.iter()
+					.any(|r| matches!(r, SqliteReply::Changed))
+				{
 					break 'touched;
 				}
 				if let Ok(note) = wakeup.rx.recv_timeout(Duration::from_millis(50)) {
@@ -1242,7 +1258,12 @@ mod tests {
 
 	/// Uploads `bytes` as upload `upload` of client 1's session 1 in
 	/// [`crate::daemon::sqlite::TRANSFER_CHUNK`]s: what the daemon answered.
-	fn upload(daemon: &mut Daemon, rx: &Receiver<Bytes>, upload: u64, bytes: &[u8]) -> Vec<SqliteReply> {
+	fn upload(
+		daemon: &mut Daemon,
+		rx: &Receiver<Bytes>,
+		upload: u64,
+		bytes: &[u8],
+	) -> Vec<SqliteReply> {
 		use stencil_encoding::base64::{Engine as _, STANDARD};
 		let chunks: Vec<&[u8]> = bytes
 			.chunks(crate::daemon::sqlite::TRANSFER_CHUNK)
@@ -1305,8 +1326,11 @@ mod tests {
 			"{imported:?}"
 		);
 
-		let format =
-			DataFormat::Csv(CsvOptions { header: true, newline: String::from("\n"), ..CsvOptions::default() });
+		let format = DataFormat::Csv(CsvOptions {
+			header: true,
+			newline: String::from("\n"),
+			..CsvOptions::default()
+		});
 		send(rig.daemon, 1, 1, &SqliteRequest::Op {
 			ticket: 3,
 			op:     Box::new(Op::Export {

@@ -14,6 +14,8 @@
 //! painters. Past [`SPARE`] unheld entries the least recently used are
 //! released, dropping retained SVGs or releasing raster uploads.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Duration;
 use std::{
 	cell::RefCell,
 	hash::Hasher as _,
@@ -22,8 +24,6 @@ use std::{
 	sync::Arc,
 	time::SystemTime,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use std::time::Duration;
 
 use rustc_hash::{FxHashMap, FxHasher};
 use stencil_encoding::base64::{decode_forgiving, decode_head};
@@ -673,7 +673,11 @@ async fn download(url: &str) -> Result<Vec<u8>, String> {
 		.map_err(why)?
 		.dyn_into()
 		.map_err(why)?;
-	let body: js_sys::Promise = read.call0(&response).map_err(why)?.dyn_into().map_err(why)?;
+	let body: js_sys::Promise = read
+		.call0(&response)
+		.map_err(why)?
+		.dyn_into()
+		.map_err(why)?;
 	let buffer = JsFuture::from(body).await.map_err(why)?;
 	let bytes = js_sys::Uint8Array::new(&buffer);
 	if u64::from(bytes.length()) > MAX_BYTES {

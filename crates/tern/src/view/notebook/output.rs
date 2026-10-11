@@ -968,7 +968,10 @@ fn ask_save(app: &mut Tern, images: &Images, payload: &Payload, mime: &str, dir:
 			button: Some(String::from("Save")),
 			directory,
 			name: Some(format!("output.{ext}")),
-			filters: vec![FileFilter { name: name.to_owned(), extensions: vec![ext.to_owned()] }],
+			filters: vec![FileFilter {
+				name:       name.to_owned(),
+				extensions: vec![ext.to_owned()],
+			}],
 			..SaveDialog::default()
 		},
 		Arc::from(bytes),

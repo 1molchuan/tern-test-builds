@@ -607,7 +607,9 @@ fn fetch_images(app: &mut Tern) {
 	let ids: Vec<u64> = app.stage.notebook_views_ref().map(|v| v.id).collect();
 	for id in ids {
 		for (path, bytes) in super::file::fetched_bytes(app, id) {
-			app.notebooks.images.arrived(hosts::host_of(id), &path, bytes);
+			app.notebooks
+				.images
+				.arrived(hosts::host_of(id), &path, bytes);
 		}
 	}
 	// A browser tab decodes in the cooperative work queue.
@@ -1591,10 +1593,7 @@ pub fn opens(path: &Path) -> bool {
 pub fn open_file(app: &mut Tern, file: FileRef, how: Where) -> Option<u64> {
 	#[cfg(not(target_arch = "wasm32"))]
 	let file = if hosts::on_this_machine(file.host) {
-		FileRef {
-			path: std::fs::canonicalize(&file.path).unwrap_or(file.path),
-			host: file.host,
-		}
+		FileRef { path: std::fs::canonicalize(&file.path).unwrap_or(file.path), host: file.host }
 	} else {
 		file
 	};
@@ -2160,7 +2159,11 @@ mod tests {
 		let file = FileRef { host, path: PathBuf::from("/srv/nb/a.ipynb") };
 		let id = super::open_file(&mut app, file, Where::Default).expect("the block opens");
 		app.render();
-		let name = app.session.host(host).map(|h| h.name.clone()).expect("the host");
+		let name = app
+			.session
+			.host(host)
+			.map(|h| h.name.clone())
+			.expect("the host");
 		let (title, detail) = super::kernel::note(&app, id).expect("the too-old note");
 		assert_eq!(title, format!("{name} runs an older Tern"));
 		assert!(detail.ends_with("to run notebooks there."), "{detail}");
@@ -2169,6 +2172,12 @@ mod tests {
 		super::kernel::start(&mut app, id);
 		let view = app.stage.notebook(id).expect("the view");
 		assert!(!view.kernel.started(), "nothing starts on the host");
-		assert!(view.kernel.dead.as_deref().is_some_and(|d| d.contains("older Tern")));
+		assert!(
+			view
+				.kernel
+				.dead
+				.as_deref()
+				.is_some_and(|d| d.contains("older Tern"))
+		);
 	}
 }

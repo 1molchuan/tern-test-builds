@@ -422,10 +422,11 @@ enum Slot {
 	Verify,
 }
 
-/// One AI staging run's judgments: posts up to [`CONCURRENCY`] unit
-/// judgments at once through a [`Gateway`], then the verification pick, and
-/// decides the [`Plan`]. It starts no thread: the window steps it with the
-/// answers that arrived.
+/// One AI staging run's judgments, decided into a [`Plan`].
+///
+/// Posts up to [`CONCURRENCY`] unit judgments at once through a [`Gateway`],
+/// then the verification pick. It starts no thread: the window steps it with
+/// the answers that arrived.
 #[derive(Debug)]
 pub struct Judge {
 	/// What the user asked to stage.

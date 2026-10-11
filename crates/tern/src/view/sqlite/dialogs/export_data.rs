@@ -1055,7 +1055,11 @@ pub(super) fn accept(app: &mut Tern, id: u64, path: Option<PathBuf>) {
 		let path = if many {
 			PathBuf::new()
 		} else {
-			names.into_iter().next().map(PathBuf::from).unwrap_or_default()
+			names
+				.into_iter()
+				.next()
+				.map(PathBuf::from)
+				.unwrap_or_default()
 		};
 		start(app, id, path);
 		return;

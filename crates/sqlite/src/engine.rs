@@ -857,14 +857,14 @@ fn table_begin(c: &mut Conn, fk_on: bool, savepoint: &str) -> TableReply {
 	} else {
 		None
 	};
-	let mut collations: Vec<String> = c
-		.fetch_all("PRAGMA collation_list;", None)
-		.map_or_default(|r| {
-			r.rows
-				.iter()
-				.filter_map(|row| row.get(1).map(|v| v.text().into_owned()))
-				.collect()
-		});
+	let mut collations: Vec<String> =
+		c.fetch_all("PRAGMA collation_list;", None)
+			.map_or_default(|r| {
+				r.rows
+					.iter()
+					.filter_map(|row| row.get(1).map(|v| v.text().into_owned()))
+					.collect()
+			});
 	if !collations.iter().any(String::is_empty) {
 		collations.push(String::new());
 	}

@@ -80,7 +80,10 @@ pub fn note(app: &Tern, id: u64) -> Option<(String, String)> {
 	if client.runs_notebooks() {
 		return None;
 	}
-	let name = app.session.host(host).map_or("The host", |h| h.name.as_str());
+	let name = app
+		.session
+		.host(host)
+		.map_or("The host", |h| h.name.as_str());
 	let old = crate::view::hosts::too_old(name, "run notebooks there");
 	Some((old.title, old.detail))
 }
@@ -95,7 +98,10 @@ fn cant_start(app: &Tern, id: u64) -> Option<String> {
 	if runs_here(host) || app.session.screen_client(host).is_some() {
 		return None;
 	}
-	let name = app.session.host(host).map_or("The host", |h| h.name.as_str());
+	let name = app
+		.session
+		.host(host)
+		.map_or("The host", |h| h.name.as_str());
 	Some(format!("{name} isn't connected\nCells run there once it is back."))
 }
 
@@ -562,7 +568,9 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 		let Some(view) = stage.notebook_mut(id) else {
 			return false;
 		};
-		let host = session.host(host_of(id)).map_or("the host", |h| h.name.as_str());
+		let host = session
+			.host(host_of(id))
+			.map_or("the host", |h| h.name.as_str());
 		let replies = view.kernel.session.as_ref().map_or_default(|s| s.take());
 		for reply in replies {
 			match reply {
@@ -658,7 +666,11 @@ fn listed(app: &mut Tern, id: u64) {
 	let Some(view) = app.stage.notebook_mut(id) else {
 		return;
 	};
-	let Some(Ok(list)) = view.kernel.listing.as_ref().map(crossbeam_channel::Receiver::try_recv)
+	let Some(Ok(list)) = view
+		.kernel
+		.listing
+		.as_ref()
+		.map(crossbeam_channel::Receiver::try_recv)
 	else {
 		return;
 	};
@@ -677,10 +689,7 @@ fn connect(app: &mut Tern, id: u64) {
 	}
 	let attach = !app.session.settings.notebook.start_on_open;
 	let Tern { session, stage, .. } = app;
-	let Some(client) = session
-		.screen_client(host)
-		.filter(|c| c.runs_notebooks())
-	else {
+	let Some(client) = session.screen_client(host).filter(|c| c.runs_notebooks()) else {
 		return;
 	};
 	let Some(view) = stage.notebook_mut(id) else {
@@ -1037,7 +1046,11 @@ fn picker_items(
 					.on_click(move |app: &mut Tern| set_python(app, id, Some(path.clone())))
 			})
 			.collect(),
-		Err(why) => vec![MenuItem::new("Couldn't list the interpreters").sub(why).disabled(true)],
+		Err(why) => vec![
+			MenuItem::new("Couldn't list the interpreters")
+				.sub(why)
+				.disabled(true),
+		],
 	};
 	if items.is_empty() {
 		items.push(MenuItem::new("No interpreters found").disabled(true));
@@ -1120,7 +1133,11 @@ fn list_here(app: &mut Tern, id: u64, dir: PathBuf) {
 /// Opens block `id`'s interpreter picker where it was asked for with the
 /// interpreters its host found (or why none).
 pub fn interpreters_found(app: &mut Tern, id: u64, found: Result<Vec<Interpreter>, String>) {
-	let Some((x, y)) = app.stage.notebook_mut(id).and_then(|v| v.kernel.picking.take()) else {
+	let Some((x, y)) = app
+		.stage
+		.notebook_mut(id)
+		.and_then(|v| v.kernel.picking.take())
+	else {
 		return;
 	};
 	let items = picker_items(app, id, found);

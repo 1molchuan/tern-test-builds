@@ -861,13 +861,10 @@ pub fn save(app: &mut Tern, id: u64, key: Option<u32>, as_new: bool) {
 /// and takes its name. False when the save couldn't start (the tab is
 /// gone, or its file is still loading).
 pub fn save_to(app: &mut Tern, id: u64, key: u32, path: PathBuf) -> bool {
-	let Some((text, own, pending)) = find(app, id, key)
-		.filter(|t| t.loading.is_none())
-		.map(|t| {
-			let own = t.handle.filter(|_| t.file.as_ref() == Some(&path));
-			(t.doc.text.to_string(), own, t.saving.as_ref().map(|s| s.handle))
-		})
-	else {
+	let Some((text, own, pending)) = find(app, id, key).filter(|t| t.loading.is_none()).map(|t| {
+		let own = t.handle.filter(|_| t.file.as_ref() == Some(&path));
+		(t.doc.text.to_string(), own, t.saving.as_ref().map(|s| s.handle))
+	}) else {
 		return false;
 	};
 	let h = own.unwrap_or_else(|| {

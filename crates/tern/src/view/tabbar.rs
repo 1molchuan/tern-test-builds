@@ -889,12 +889,10 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 	// appears).
 	let before = before.filter(|b| !app.ui.reduced_motion && !b.is_empty() && !rows.is_empty());
 	let was = before.map_or_default(|b| placed(app, b));
-	let active_was = before
-		.and_then(|b| b.iter().find(|r| r.on))
-		.and_then(|r| {
-			let &(id, rect) = was.iter().find(|(id, _)| *id == r.id)?;
-			Some((id, Spot { rect, color: r.color }))
-		});
+	let active_was = before.and_then(|b| b.iter().find(|r| r.on)).and_then(|r| {
+		let &(id, rect) = was.iter().find(|(id, _)| *id == r.id)?;
+		Some((id, Spot { rect, color: r.color }))
+	});
 	// Closed tabs' buttons stay, out of the flow at their last place, to
 	// fade out; the rest go (the strip holds nothing else: `end_motion`
 	// took the last motion's nodes).
@@ -1176,8 +1174,7 @@ fn glide(
 	let (a, b) = (from.rect, to.rect);
 	let x = a.x.min(b.x);
 	let y = a.y.min(b.y);
-	let over =
-		Rect::new(x, y, (a.x + a.w).max(b.x + b.w) - x, (a.y + a.h).max(b.y + b.h) - y);
+	let over = Rect::new(x, y, (a.x + a.w).max(b.x + b.w) - x, (a.y + a.h).max(b.y + b.h) - y);
 	let pill = ui!(ui, host => <span class="tb-pill" aria-hidden="true"/>).root;
 	ui.set_style(
 		pill,
@@ -1212,9 +1209,11 @@ fn glide(
 			let (keys, ms) = spring_frames(TAB_SPRING.0, TAB_SPRING.1, |x, _, _| {
 				Frame::new().set(Property::Opacity, format!("{}", if rise { x } else { 1.0 - x }))
 			});
-			motion
-				.anims
-				.push(ui.animate(fill, keys, timing(ms, TimingFunction::Linear, Fill::Forwards)));
+			motion.anims.push(ui.animate(
+				fill,
+				keys,
+				timing(ms, TimingFunction::Linear, Fill::Forwards),
+			));
 			span = span.max(ms);
 		}
 	}

@@ -23,14 +23,12 @@ use stencil_git::{
 	settings::{GitSettings, MIN_INITIAL_COMMITS, Profile},
 };
 use stencil_icons::Icon;
-use stencil_kit::{
-	focus::{self, Axis},
-	prefs::{
-		self as kit, Steps, actions, save, section, segmented, stepper, switch, text,
-	},
-};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use stencil_kit::prefs::{row, save_soon, stack};
+use stencil_kit::{
+	focus::{self, Axis},
+	prefs::{self as kit, Steps, actions, save, section, segmented, stepper, switch, text},
+};
 use stencil_ui::{Event, EventKind, Key as KeyName, NodeId, css::Property as P, ui};
 
 use super::Tern;

@@ -9,12 +9,7 @@
 //! `notebook wait` acts on the focused notebook block;
 //! `state.notebook_blocks` describes them.
 
-use std::{
-	convert::Infallible,
-	fmt,
-	path::PathBuf,
-	str::FromStr,
-};
+use std::{convert::Infallible, fmt, path::PathBuf, str::FromStr};
 
 use stencil_notebook::CellKind;
 use stencil_window::{

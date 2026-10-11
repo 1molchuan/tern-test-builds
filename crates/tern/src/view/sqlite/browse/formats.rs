@@ -68,9 +68,8 @@ impl Rule {
 	/// Compiles `format`.
 	fn new(format: &CondFormat) -> Self {
 		#[cfg(not(target_arch = "wasm32"))]
-		let regex = regex_pattern(&format.filter).map(|p| {
-			stencil_sqlite::regex::Regex::new(p).map_or(Pattern::Invalid, Pattern::Valid)
-		});
+		let regex = regex_pattern(&format.filter)
+			.map(|p| stencil_sqlite::regex::Regex::new(p).map_or(Pattern::Invalid, Pattern::Valid));
 		Self {
 			format: format.clone(),
 			#[cfg(not(target_arch = "wasm32"))]

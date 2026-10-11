@@ -965,13 +965,16 @@ impl Repos {
 	}
 }
 
+/// One gateway answer: the ticket it settles and the model's reply or error.
+type Answer = (u64, Result<Value, String>);
+
 impl Repos {
 	/// Applies every repository's worker events and the hosts' AI answers:
 	/// commit help a repository asks for goes to its host's gateway, the
 	/// answers reach the repository that asked, and AI staging steps. Says
 	/// whether a repository changed.
 	fn poll_ai(&mut self, quiet: Quiet) -> bool {
-		let mut answers: BTreeMap<u8, Vec<(u64, Result<Value, String>)>> = BTreeMap::new();
+		let mut answers: BTreeMap<u8, Vec<Answer>> = BTreeMap::new();
 		for (&host, gateway) in &self.gateways {
 			if let Ok(gateway) = gateway {
 				let drained = gateway.drain();
