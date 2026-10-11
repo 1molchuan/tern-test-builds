@@ -1113,7 +1113,7 @@ mod tests {
 		for (id, who, nonce) in [
 			(3, person("eve@github", "100.64.0.1", "alice"), 5),
 			(4, person("alice@github", "100.64.0.1", "root"), 5),
-			(5, alice.clone(), 6),
+			(5, alice, 6),
 		] {
 			let rx = window(rig.daemon, id, Some(who));
 			send(rig.daemon, id, 1, &SqliteRequest::Resume { nonce, block: 7, seen });
@@ -1295,11 +1295,12 @@ mod tests {
 		let rx = window(&mut daemon, 1, None);
 		let mut rig = Rig { wakeup: &wakeup, daemon: &mut daemon };
 		rig.open(1, &rx, Target::Memory, PageCaps::default(), 5);
+		use std::fmt::Write as _;
 		let mut csv = String::from("a,b\n");
 		let mut rows = 0_u64;
 		while csv.len() < 3 << 20 {
 			rows += 1;
-			csv.push_str(&format!("r{rows:07},v{rows:07}\n"));
+			writeln!(csv, "r{rows:07},v{rows:07}").expect("writing to a String");
 		}
 		let acks = upload(rig.daemon, &rx, 1, csv.as_bytes());
 		let staged: Vec<u64> = acks
