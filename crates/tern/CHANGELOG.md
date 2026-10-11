@@ -14,34 +14,28 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
-- **Renderer setting**: choose what draws Tern's windows in Settings › Advanced › Rendering: Automatic, GPU, Integrated GPU, or CPU on Windows and Linux
-- When the graphics card stops responding while Tern draws, Tern says so and offers to restart without it: on Automatic it moves to the integrated graphics (or, on Windows and Linux, to the CPU), and Settings › Advanced › Rendering lists the cards it now avoids, with Forget to try them again
-- 3D models: VRML and X3D worlds play their animations and react to clicks, drags and your approach, and their links open the file or viewpoint they point to
-- 3D models: walk, fly or examine a VRML world the way it asks, bumping into walls and following the ground; switch modes in the toolbar or with N when the world lets you
-- 3D models: the ⓘ card shows a VRML world's title and its viewpoints (click one, or press Page Up or Page Down, to go there), and says what Tern doesn't play, such as scripts, sound and video
-- 3D models: VRML skies, ground colors, panoramas, fog and 3D text
-- Gleam highlighting for `.gleam` files and `gleam` code blocks in Markdown
-- omp: Expand thoughts (Settings › Appearance › Programs) keeps omp's thoughts open in full, in line with the answer, without the "Thought" row; the one in progress keeps its spinner
-- omp's browser follows you: while you look at another tab, the page omp works in shows as a card in the corner, without taking focus or clicks; click it to go to omp, or hide it with ⌃⌥⌘P
-- omp can list and work in the browser blocks you already have open, such as a site you're signed in to, and hands them back when it's done
-- Plugins: the browser `blocks` op lists every browser block in the window, with whether it is on screen and whether scripts drive it, and `release` hands a driven block back
+- **Live VRML and X3D worlds**: animations, clicks, links, walk/fly/examine navigation (N), viewpoints (Page Up/Down), skies, fog and 3D text
+- **Renderer setting** (Settings › Advanced › Rendering): GPU, integrated GPU or CPU (Windows, Linux); if the graphics card hangs, Tern offers to restart without it
+- omp: the page omp browses follows you as a corner card in other tabs (⌃⌥⌘P hides it), and omp can work in your open browser blocks
+- omp: Expand thoughts (Settings › Appearance › Programs) shows omp's thoughts in full
+- Gleam syntax highlighting
+- Plugins: the browser `blocks` op lists browser blocks; `release` hands a driven block back
 
 ### Changed
 
-- Links to HTML files on your machine, in Markdown and everywhere else, open the page in a browser block instead of its source, with its stylesheets, scripts and images; a link to a line still opens the source
-- 3D models: VRML and X3D scenes are lit the way the VRML standard says, by their own lights and headlight instead of Tern's studio lighting
-- 3D models: VRML worlds that set no camera, sky or navigation of their own get the standard's: seen from 10 units in front, on a black backdrop, in walk mode
-- 3D models: orbiting, panning and zooming glide to where you put the camera instead of jumping, and the home button flies back more slowly the farther away you are (both are instant with Reduce Motion)
+- Links to local HTML files open the page in a browser block instead of its source
+- 3D models: VRML and X3D scenes use their own lights and the standard's default camera and sky
+- 3D models: orbit, pan and zoom glide instead of jumping
 
 ### Fixed
 
-- New notebook opens with its first cell ready to type in, so typing right away no longer runs cell commands (turning the cell Raw, hiding its output)
-- omp: with parked panes, Esc-Esc rewind no longer shifts the panes up and leaves an empty strip along the bottom of the window
-- omp: resuming a long session no longer shows only the header with a blank transcript, and the transcript no longer goes blank when a window reattaches to it
-- Syntax highlighting no longer colors code inside string interpolations as part of the string, such as `{name}` in a Python f-string, `$(…)` in Julia and `#{…}` in Elixir
-- Pages omp works in out of your sight (hidden with ⌃⌥⌘P, or your own browser block in another tab) no longer shrink to nothing or freeze, so omp no longer reads empty pages or misses clicks there
-- Browser blocks: entering the address the page already shows reloads it instead of leaving it loading forever, and omp opening a blank page no longer hangs
-- Complex shapes, long dashed lines, many-color gradients and thick outlines no longer keep the graphics card busy for seconds, which could freeze the whole screen on Intel Macs with AMD graphics
+- Typing in a new notebook no longer runs cell commands
+- omp: resumed long sessions no longer show a blank transcript
+- omp: Esc-Esc rewind with parked panes no longer shifts the panes up
+- omp: pages it browses out of view no longer freeze or go blank
+- Browser blocks: re-entering the current address no longer loads forever
+- Syntax highlighting no longer colors code inside string interpolation (`{name}` in f-strings) as string
+- Complex shapes and gradients no longer stall the GPU, which could freeze the screen on Intel Macs with AMD graphics
 
 ## 0.7.2
 
