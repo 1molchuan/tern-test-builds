@@ -64,6 +64,19 @@ pub fn build(app: &mut Tern) {
 			on:click={|app: &mut Tern, _| Command::CarlyNewConversation.run(app)}><i:sparkle/>"New conversation"</button>
 	);
 
+	// The realtime voice runs on omp's machine: only a Carly in this process
+	// has it.
+	if super::super::carly::thinks_here(app) {
+		voice(app);
+	}
+
+	let sec = section(app, "Scheduled");
+	app.ui.set_attr(sec, "id", "carly-scheduled");
+	scheduled(app, sec);
+}
+
+/// Builds the Voice section.
+fn voice(app: &mut Tern) {
 	let sec = section(app, "Voice");
 	text(
 		app,
@@ -84,10 +97,6 @@ pub fn build(app: &mut Tern) {
 		|s| s.carly.voice_on_open,
 		|s, v| s.carly.voice_on_open = v,
 	);
-
-	let sec = section(app, "Scheduled");
-	app.ui.set_attr(sec, "id", "carly-scheduled");
-	scheduled(app, sec);
 }
 
 /// Builds the heartbeat's existing interval setting inside its task.
@@ -346,9 +355,25 @@ pub fn discrete(settings: &CarlySettings) -> CarlySettings {
 	CarlySettings { model: String::new(), voice: String::new(), ..settings.clone() }
 }
 
-/// Opens Carly's memory folder (seeded first, so it is never empty).
+/// Opens Carly's memory folder: this machine's (seeded first, so it is never
+/// empty) in the system file manager, a hosted Carly's in the Files pane on
+/// her host (the host seeded it).
 fn open_memory(app: &mut Tern) {
-	let Some(dir) = super::super::carly::workspace() else {
+	use super::super::carly;
+
+	if !carly::thinks_here(app) {
+		match carly::memory(app) {
+			Some(dir) => super::super::files::open_dir(app, &dir),
+			None => stencil_kit::toast_level(
+				&mut app.ui,
+				stencil_kit::ToastLevel::Info,
+				"Carly's memory is not open yet",
+				"She opens on her host first.",
+			),
+		}
+		return;
+	}
+	let Some(dir) = carly::workspace() else {
 		return;
 	};
 	let seeded = stencil_carly::memory::Workspace::new(dir.clone()).ensure();

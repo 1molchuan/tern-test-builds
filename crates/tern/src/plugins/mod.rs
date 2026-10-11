@@ -13,7 +13,8 @@ pub mod cli;
 pub(crate) mod css;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod cx;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod ops;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod pending;
 #[cfg(not(target_arch = "wasm32"))]
 mod window;
@@ -125,7 +126,7 @@ pub fn lens_seed(
 	})
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use window::carly::install_tasks as install_carly_tasks;
 #[cfg(not(target_arch = "wasm32"))]
 pub use window::{
@@ -134,16 +135,22 @@ pub use window::{
 };
 
 /// Cancels pending exports from one cancelled Carly Lua tool.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cancel_exports(app: &crate::view::Tern, lua: &mlua::Lua, scope: u64) {
 	window::carly::cancel(app, lua, Some(scope));
 }
 
 /// Bounded request data from locally installed plugins the user enabled for
 /// Carly.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn carly_context(app: &mut crate::view::Tern) -> String {
 	window::carly::context(app)
+}
+
+/// The web client loads no plugins: nothing to add to Carly's requests.
+#[cfg(target_arch = "wasm32")]
+pub const fn carly_context(_: &mut Tern) -> String {
+	String::new()
 }
 
 /// Delivers a canvas click to its owner in this window, or its durable
@@ -182,13 +189,10 @@ fn deliver_canvas_action(
 		"text": text, "title": canvas.title, "about": canvas.about,
 	});
 	if canvas.owner == "carly" {
-		#[cfg(not(target_os = "ios"))]
-		{
-			if !crate::view::carly::lua::canvas_action(app, &payload) {
-				crate::view::carly::act(app, pane, &payload.to_string());
-			}
-			return;
+		if !crate::view::carly::lua::canvas_action(app, &payload) {
+			crate::view::carly::act(app, pane, &payload.to_string());
 		}
+		return;
 	} else if window::canvas_action(app, &canvas.owner, &payload) {
 		return;
 	}
@@ -201,9 +205,64 @@ fn deliver_canvas_action(
 	app.render();
 }
 
-/// Web clients have no window Lua or Carly to receive a canvas action.
+/// Delivers a click on a Carly-owned canvas to Carly ([`crate::view::carly::act`]);
+/// the web client runs no window Lua, so other owners' clicks toast.
 #[cfg(target_arch = "wasm32")]
-pub fn canvas_action(_: &mut Tern, _: u64, _: serde_json::Value) {}
+pub fn canvas_action(app: &mut Tern, pane: u64, event: serde_json::Value) {
+	use serde_json::{Value, json};
+
+	if event.get("ev").and_then(Value::as_str) != Some("action") {
+		return;
+	}
+	let Some(act) = event.get("act").and_then(Value::as_str) else {
+		return;
+	};
+	let node = event.get("id").and_then(Value::as_str).unwrap_or_default();
+	let Some((meta, text)) = app
+		.session
+		.pane(pane)
+		.filter(|p| {
+			p.plugin
+				.as_ref()
+				.is_some_and(|plugin| plugin.kind == stencil_plugins::catalog::CANVAS)
+		})
+		.and_then(|p| p.term.as_ref())
+		.and_then(|term| {
+			let surfaces = term.screen().surfaces();
+			let sf = surfaces
+				.iter()
+				.find(|sf| sf.role() == Some("plugin.tern.canvas"))?;
+			let doc = sf.doc();
+			let main = doc.get("main")?;
+			let meta = doc.get(main.children().first()?.as_ref())?;
+			let meta: Value = serde_json::from_str(meta.text()).ok()?;
+			let text = doc
+				.get(node)
+				.and_then(|n| n.props().get("text").and_then(Value::as_str).map(str::to_owned))
+				.unwrap_or_default();
+			Some((meta, text))
+		})
+	else {
+		return;
+	};
+	let field = |key: &str| meta.get(key).and_then(Value::as_str).unwrap_or_default();
+	if field("owner") != "carly" {
+		app.session.toasts.push(crate::session::Toast {
+			level: stencil_kit::ToastLevel::Info,
+			text:  format!("Nothing handles “{act}” here"),
+			sub:   String::new(),
+			pane:  Some(pane),
+		});
+		app.render();
+		return;
+	}
+	let payload = json!({
+		"pane": pane, "owner": "carly", "act": act, "node": node,
+		"value": event.get("value"), "mods": event.get("mods"),
+		"text": text, "title": field("title"), "about": field("about"),
+	});
+	crate::view::carly::act(app, pane, &payload.to_string());
+}
 
 /// A canvas payload with its pane id made exact for Lua.
 #[cfg(not(target_arch = "wasm32"))]
@@ -223,7 +282,7 @@ pub(crate) fn canvas_table(
 		return Err(mlua::Error::runtime("canvas action must be an object"));
 	};
 	if let Some(pane) = event.get("pane").and_then(serde_json::Value::as_u64) {
-		table.set("pane", cx::lua_id(pane))?;
+		table.set("pane", ops::lua_id(pane))?;
 	}
 	Ok(table)
 }

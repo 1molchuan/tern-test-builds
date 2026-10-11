@@ -31,7 +31,7 @@ use stencil_sqlite::{
 use stencil_ui::{DragData, EventKind, Key, NodeId, Ui, ui};
 
 use super::{Asked, Tab, clipboard, model::RowCount, tab, with_current};
-use crate::view::{Tern, sqlite::Reload};
+use crate::view::Tern;
 
 /// What the open inline editor lists under it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -576,12 +576,11 @@ fn write_in(app: &mut Tern, id: u64, at: usize, writes: Vec<Write>, done: Option
 		[(column, _, value)] => format!("Set {column} to {}", short(value)),
 		many => format!("Updated {} cells", many.len()),
 	});
-	let count = jobs.len();
-	view.exec(done, Reload::Status, move |c| {
-		for (column, rowid, value) in &jobs {
-			c.update_record(&table, column, rowid, value, &pseudo, encoding)?;
-		}
-		Ok(format!("{} · {count} {}", table, if count == 1 { "cell" } else { "cells" }))
+	view.submit(done, true, Op::SetCells {
+		table,
+		cells: jobs,
+		pseudo,
+		encoding: encoding.map(|e| e.name().to_owned()),
 	});
 	app.render();
 }

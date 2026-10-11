@@ -2,32 +2,15 @@
 
 use mlua::{Lua, Table, UserData, UserDataMethods, Value};
 
-use super::{Caller, LayoutCx, SessionCx, app_id, borrow, layout::dir, lua_id};
+use super::{LayoutCx, SessionCx, app_id, borrow, layout::dir, lua_id};
 /// Restores the session's visible focus and private focus-event bookkeeping.
 pub use crate::session::Shown;
 use crate::{
 	layout::{Corner, Place},
-	session::{
-		Arrange, Arranged, Arrangement, Grouping, Rest, Session, TabColor, TabGroup, TabTree,
-	},
+	plugins::ops::layout::{begin, corner_name, grouping, parse_color},
+	session::{Arrange, Arranged, Arrangement, Rest, Session, TabGroup, TabTree},
 	view::Tern,
 };
-
-/// Groups arrangement edits from one Carly turn into a single Undo snapshot.
-pub fn begin(app: &mut Tern, caller: &Caller) {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	if let Caller::Carly { origin, turn } = caller
-		&& app
-			.carly
-			.arrangement
-			.as_ref()
-			.is_none_or(|(old, ..)| old != turn)
-	{
-		app.carly.arrangement = Some((*turn, *origin, app.session.snapshot()));
-	}
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	let _ = (app, caller);
-}
 
 /// Whether an operation should reveal its result (the default).
 pub(super) fn reveal(opts: Option<&Table>) -> mlua::Result<bool> {
@@ -302,14 +285,6 @@ pub(super) fn session_methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &m
 	});
 }
 
-/// Parses the tab menu's color labels.
-pub fn parse_color(name: &str) -> Result<TabColor, String> {
-	TabColor::ALL
-		.into_iter()
-		.find(|c| c.key() == name)
-		.ok_or_else(|| format!("unknown tab color `{name}`"))
-}
-
 fn parse_corner(name: &str) -> mlua::Result<Corner> {
 	match name {
 		"tl" => Ok(Corner::TopLeft),
@@ -317,16 +292,6 @@ fn parse_corner(name: &str) -> mlua::Result<Corner> {
 		"bl" => Ok(Corner::BottomLeft),
 		"br" => Ok(Corner::BottomRight),
 		_ => Err(mlua::Error::runtime(format!("unknown corner `{name}` (tl, tr, bl, br)"))),
-	}
-}
-
-/// The plugin API's compact `PiP` corner key.
-pub const fn corner_name(corner: Corner) -> &'static str {
-	match corner {
-		Corner::TopLeft => "tl",
-		Corner::TopRight => "tr",
-		Corner::BottomLeft => "bl",
-		Corner::BottomRight => "br",
 	}
 }
 
@@ -422,23 +387,13 @@ fn arrange_spec(s: &Session, table: &Table) -> mlua::Result<Arrange> {
 	Ok(Arrange { session, tabs, rest })
 }
 
-/// Parses a declarative group's layout name.
-pub fn grouping(name: &str) -> Result<Grouping, String> {
-	match name {
-		"columns" => Ok(Grouping::Columns),
-		"rows" => Ok(Grouping::Rows),
-		"grid" => Ok(Grouping::Grid),
-		_ => Err(format!("unknown grouping `{name}`")),
-	}
-}
-
 #[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
 mod tests {
 	use std::path::PathBuf;
 
 	use super::*;
 	use crate::{
-		plugins::cx,
+		plugins::{cx, ops::Caller},
 		settings::{ConfirmClose, Settings},
 	};
 

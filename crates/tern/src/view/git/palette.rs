@@ -182,6 +182,7 @@ pub enum Action {
 	/// Stage (`true`) or unstage the open working-tree file.
 	StageOpen(bool),
 	/// Open the open file in the external editor.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	EditOpen,
 	/// Edit the open working-tree file in a file block.
 	EditFile,
@@ -227,6 +228,7 @@ pub enum Action {
 	/// Open a shell block in the repository.
 	OpenTerminal,
 	/// Open the repository in the external editor.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	ExternalEditor,
 	/// Search the graph.
 	SearchCommits,
@@ -450,6 +452,9 @@ pub struct RepoCtx<'a> {
 	/// The file View diff / View file / File history open without a diff
 	/// open (the first changed file, or the selected commit's first file).
 	pub file:      Option<DiffRequest>,
+	/// The repository is on this machine: the external editor opens it.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub here:      bool,
 }
 
 /// Everything the git rows list, borrowed from the app.
@@ -740,9 +745,12 @@ fn editor_items(ctx: &Context<'_>) -> Vec<Item> {
 		},
 		None => {},
 	}
-	items.push(
-		Item::new(g, "Open file in external editor", Icon::Open, Action::EditOpen).keys("code"),
-	);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if ctx.repo.as_ref().is_some_and(|r| r.here) {
+		items.push(
+			Item::new(g, "Open file in external editor", Icon::Open, Action::EditOpen).keys("code"),
+		);
+	}
 	items.push(Item::new(g, "Close diff", Icon::X, Action::CloseDiff).chord("escape"));
 	items
 }
@@ -916,9 +924,12 @@ fn repo_commands(ctx: &Context<'_>, repo: &RepoCtx<'_>, items: &mut Vec<Item>) {
 			.keys("push force"),
 	);
 	items.push(Item::new(g, "Add remote…", Icon::Globe, Action::AddRemote).keys("github gitea url"));
-	items.push(
-		Item::new(g, "Open in external editor", Icon::Open, Action::ExternalEditor).keys("code"),
-	);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if repo.here {
+		items.push(
+			Item::new(g, "Open in external editor", Icon::Open, Action::ExternalEditor).keys("code"),
+		);
+	}
 	for lfs in LfsOp::ALL {
 		items.push(
 			Item::new(g, format!("LFS: {}", lfs.as_str()), Icon::Database, Action::Lfs(lfs))
@@ -1231,6 +1242,8 @@ fn repo_context<'a>(app: &Tern, origin: &Origin, repo: &'a RepoSession) -> RepoC
 		back: repo.can_travel(Travel::Back),
 		forward: repo.can_travel(Travel::Forward),
 		file: context_file(repo),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		here: menus::here(origin),
 	}
 }
 
@@ -1404,22 +1417,21 @@ fn show_wip(app: &mut Tern, origin: &Origin) {
 pub fn choose(app: &mut Tern, action: Action) {
 	match action {
 		Action::CloneRepo | Action::InitRepo => {
-			// Repositories are made on this machine.
+			// Repositories are made on the focused repository's or pane's
+			// host, beside it.
 			use crate::session::hosts;
-			let dir = super::focused_root(app)
-				.filter(|p| hosts::on_this_machine(p.host))
-				.map(|p| p.root)
+			let place = super::focused_root(app)
 				.or_else(|| {
 					let pane = app.session.focused()?;
-					hosts::on_this_machine(hosts::host_of(pane.id)).then(|| pane.cwd.clone())
+					Some(Place::new(hosts::host_of(pane.id), pane.cwd.clone()))
 				})
-				.unwrap_or_else(crate::session::home_dir);
+				.unwrap_or_else(|| Place::local(crate::session::home_dir()));
 			let form = if action == Action::CloneRepo {
 				Form::Clone
 			} else {
 				Form::InitRepo
 			};
-			dialog::open(app, &Origin::repo(Place::local(dir)), form);
+			dialog::open(app, &Origin::repo(place), form);
 		},
 		Action::Scope(scope) => crate::view::palette::open_scope(app, scope),
 		action => {
@@ -1487,6 +1499,7 @@ pub fn run(app: &mut Tern, origin: &Origin, action: Action) {
 				git(app, op);
 			}
 		},
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::EditOpen => {
 			if let Some((path, ..)) = open_path(app, origin) {
 				menus::external_editor(app, origin, Some(&path));
@@ -1536,6 +1549,7 @@ pub fn run(app: &mut Tern, origin: &Origin, action: Action) {
 		Action::Undo => toolbar::undo(app, origin),
 		Action::Redo => toolbar::redo(app, origin),
 		Action::OpenTerminal => menus::external_terminal(app, origin),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::ExternalEditor => menus::external_editor(app, origin, None),
 		Action::SearchCommits => in_block(app, origin, |app, id| {
 			with(app, origin, |repo, _| {
@@ -1737,6 +1751,7 @@ mod tests {
 					back: false,
 					forward: false,
 					file: None,
+					here: true,
 				}),
 				split: false,
 				tree:  false,

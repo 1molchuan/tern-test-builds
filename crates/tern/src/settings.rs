@@ -1364,7 +1364,6 @@ pub struct Settings {
 	pub file_tree:               FileTreeSettings,
 	/// Git blocks: identity, signing, fetching, the AI, the graph and diff
 	/// views (Settings › Git).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub git:                     stencil_git::settings::GitSettings,
 	/// Kick off to cloud: the machine size, the GitHub sign-in, which
 	/// ignored files travel (Settings › Hosts › Cloud).
@@ -1629,7 +1628,6 @@ impl Default for Settings {
 			renderer: Renderer::default(),
 			files: FileSettings::default(),
 			file_tree: FileTreeSettings::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			git: stencil_git::settings::GitSettings::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			cloud: cloud::CloudSettings::default(),

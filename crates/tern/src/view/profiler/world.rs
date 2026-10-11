@@ -112,12 +112,12 @@ impl Script {
 				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
 			},
 			Self::Record => {
-				let (pid, name) = crate::view::procs::profile_target(app).ok_or_else(|| {
+				let (host, pid, name) = crate::view::procs::profile_target(app).ok_or_else(|| {
 					CommandError::Failed(String::from(
 						"no task-manager block with one selected process has focus",
 					))
 				})?;
-				super::record(app, pid, &name);
+				super::record(app, host, pid, &name);
 				return Ok(Settle::After(1500.0));
 			},
 			_ => {},

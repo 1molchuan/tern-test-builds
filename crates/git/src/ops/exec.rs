@@ -119,7 +119,7 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 
 /// The name of `op`'s kind, for logs and profiles (its fields hold messages
 /// and paths).
-pub(crate) const fn kind(op: &Op) -> &'static str {
+pub const fn kind(op: &Op) -> &'static str {
 	match op {
 		Op::Stage(_) => "stage",
 		Op::Unstage(_) => "unstage",
@@ -206,7 +206,7 @@ pub fn clone(config: &GitConfig, url: &str, dest: &Path) -> Result<PathBuf, GitE
 
 /// The commit `spec` resolves to (tags peeled), `None` when it does not
 /// resolve (a missing ref, an unborn `HEAD`).
-pub(crate) fn rev(repo: &Repo, spec: &str) -> Result<Option<Oid>, GitError> {
+pub fn rev(repo: &Repo, spec: &str) -> Result<Option<Oid>, GitError> {
 	let peeled = format!("{spec}^{{commit}}");
 	match repo.git(&["rev-parse", "--verify", "-q", &peeled]) {
 		Ok(out) => Ok(Some(out.trim().to_owned())),
@@ -216,7 +216,7 @@ pub(crate) fn rev(repo: &Repo, spec: &str) -> Result<Option<Oid>, GitError> {
 }
 
 /// The checked-out branch (also when unborn), `None` when detached.
-pub(crate) fn current_branch(repo: &Repo) -> Result<Option<String>, GitError> {
+pub fn current_branch(repo: &Repo) -> Result<Option<String>, GitError> {
 	match repo.git(&["symbolic-ref", "-q", "--short", "HEAD"]) {
 		Ok(out) => Ok(Some(out.trim().to_owned()).filter(|name| !name.is_empty())),
 		Err(GitError::Failed { .. }) => Ok(None),
@@ -225,7 +225,7 @@ pub(crate) fn current_branch(repo: &Repo) -> Result<Option<String>, GitError> {
 }
 
 /// What `HEAD` names: the branch, or the commit id when detached.
-pub(crate) fn head_ref(repo: &Repo) -> Result<String, GitError> {
+pub fn head_ref(repo: &Repo) -> Result<String, GitError> {
 	if let Some(branch) = current_branch(repo)? {
 		return Ok(branch);
 	}
@@ -243,14 +243,14 @@ fn previous_head(repo: &Repo) -> Option<String> {
 }
 
 /// Whether local branch `name` exists.
-pub(crate) fn local_exists(repo: &Repo, name: &str) -> Result<bool, GitError> {
+pub fn local_exists(repo: &Repo, name: &str) -> Result<bool, GitError> {
 	let full = format!("refs/heads/{name}");
 	exists(repo, &full)
 }
 
 /// Checks out local branch `name`, or detaches at `name` when no such branch
 /// exists (a commit id recorded from a detached `HEAD`).
-pub(crate) fn switch_to(repo: &Repo, name: &str) -> Result<(), GitError> {
+pub fn switch_to(repo: &Repo, name: &str) -> Result<(), GitError> {
 	if local_exists(repo, name)? {
 		git(repo, &["switch", name])?;
 	} else {
@@ -261,16 +261,12 @@ pub(crate) fn switch_to(repo: &Repo, name: &str) -> Result<(), GitError> {
 
 /// Runs `git <args>` with editors disabled (continue, merge commits take
 /// git's prepared message).
-pub(crate) fn git(repo: &Repo, args: &[&str]) -> Result<String, GitError> {
+pub fn git(repo: &Repo, args: &[&str]) -> Result<String, GitError> {
 	git_input(repo, args, None)
 }
 
 /// [`git`] with `input` on stdin.
-pub(crate) fn git_input(
-	repo: &Repo,
-	args: &[&str],
-	input: Option<&[u8]>,
-) -> Result<String, GitError> {
+pub fn git_input(repo: &Repo, args: &[&str], input: Option<&[u8]>) -> Result<String, GitError> {
 	let mut command = repo.command(args)?;
 	command.env("GIT_EDITOR", "true");
 	let out = run(command, &repo.config.program, args, input)?;
@@ -653,7 +649,7 @@ fn rename_branch(repo: &Repo, from: &str, to: &str) -> Result<Outcome, GitError>
 /// # Errors
 /// [`GitError::Invalid`] for an empty name, a missing branch, or one checked
 /// out in any worktree (this one included); the git error.
-pub(crate) fn delete_branches<'a>(
+pub fn delete_branches<'a>(
 	repo: &Repo,
 	names: impl IntoIterator<Item = &'a str>,
 ) -> Result<Vec<(String, Oid)>, GitError> {
@@ -957,7 +953,7 @@ fn sparse_set(repo: &Repo, paths: &str) -> Result<Outcome, GitError> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub mod tests {
 	use std::{
 		path::{Path, PathBuf},
 		sync::atomic::{AtomicUsize, Ordering},

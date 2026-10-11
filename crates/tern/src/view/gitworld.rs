@@ -7,9 +7,10 @@
 use std::{fmt, path::PathBuf, rc::Rc, str::FromStr};
 
 use serde_json::{Value, json};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use stencil_git::fixture;
 use stencil_git::{
 	ai_stage::Outcome,
-	fixture,
 	model::{DiffDoc, DiffRequest, Head, RowKind, Scope, Snapshot, Whitespace},
 	repo::{AiAsk, AiPanel, AiStaging, AiState, Open, OpenMode, RepoSession, Selection, Travel},
 };
@@ -35,7 +36,8 @@ pub enum Git {
 	///
 	/// The repository is [`fixture::repo`]. A git block on it already in the
 	/// tab takes focus instead. Settles once the repository was read (as every
-	/// `git open` does).
+	/// `git open` does). Where git runs in process: the fixture is made here.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	#[op("git open fixture")]
 	#[op("git open")]
 	Open,
@@ -43,6 +45,7 @@ pub enum Git {
 	/// images.
 	///
 	/// The repository is [`fixture::media`].
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	#[op("git open media")]
 	OpenMedia,
 	/// Opens a git block on the repository containing a directory.
@@ -305,7 +308,9 @@ impl Git {
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		let _span = tracing::trace_span!("git_world_command").entered();
 		let dir = match self {
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Open => Some(fixture::repo()),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::OpenMedia => Some(fixture::media()),
 			Self::OpenDir(dir) => Some(Ok(dir.path().to_owned())),
 			_ => None,
@@ -315,7 +320,9 @@ impl Git {
 		}
 		let (id, origin) = need(app)?;
 		match self {
-			Self::Open | Self::OpenMedia | Self::OpenDir(_) => {},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Open | Self::OpenMedia => {},
+			Self::OpenDir(_) => {},
 			Self::Select(target) => return select(app, id, &origin, target),
 			Self::Search(query) => {
 				git::with_repo(app, id, |repo, _| {

@@ -197,7 +197,7 @@ impl rusqlite::types::FromSql for Value {
 }
 
 /// A non-finite [`Value::Real`] on the wire (JSON has no infinities).
-fn non_finite_name(f: f64) -> &'static str {
+const fn non_finite_name(f: f64) -> &'static str {
 	if f.is_nan() {
 		"nan"
 	} else if f.is_sign_negative() {

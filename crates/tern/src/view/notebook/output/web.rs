@@ -6,14 +6,14 @@
 //! it (360 px until then, and where no page runs), until its bottom grip is
 //! dragged; a double-click on the grip goes back to following it.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
-	cell::Cell,
-	fmt::Write as _,
 	hash::Hasher as _,
 	path::{Path, PathBuf},
-	rc::Rc,
 };
+use std::{cell::Cell, fmt::Write as _, rc::Rc};
 
+#[cfg(not(target_arch = "wasm32"))]
 use rustc_hash::FxHasher;
 use stencil_ui::{EventKind, InlineStyle, NodeId, PointerButton, Tag, Ui, css::Property as P};
 
@@ -99,6 +99,7 @@ pub fn reported_height(title: &str) -> Option<f32> {
 }
 
 /// `path` as a `file://` address.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn file_url(path: &Path) -> String {
 	let raw = path.to_string_lossy().replace('\\', "/");
 	let mut out = String::from("file://");
@@ -117,6 +118,7 @@ pub fn file_url(path: &Path) -> String {
 
 /// Writes `content`'s page under `runtime` (once per content and theme);
 /// its path.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write(runtime: &Path, content: Content<'_>, dark: bool) -> std::io::Result<PathBuf> {
 	let html = page(content, dark);
 	let mut h = FxHasher::default();
@@ -130,8 +132,48 @@ pub fn write(runtime: &Path, content: Content<'_>, dark: bool) -> std::io::Resul
 	Ok(path)
 }
 
-/// Mounts a web view showing the page at `url` under `parent`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str) {
+/// A page as a `blob:` URL (a browser tab, where outputs have no files),
+/// revoked when dropped with its output.
+#[cfg(target_arch = "wasm32")]
+#[derive(Debug)]
+pub struct Blob(String);
+
+#[cfg(target_arch = "wasm32")]
+impl Blob {
+	/// `content`'s page, styled for the dark theme or the light one.
+	///
+	/// # Errors
+	///
+	/// The browser made no blob or URL for it.
+	pub fn new(content: Content<'_>, dark: bool) -> Result<Self, String> {
+		use wasm_bindgen::JsValue;
+		let why = |e: JsValue| e.as_string().unwrap_or_else(|| format!("{e:?}"));
+		let parts = js_sys::Array::of1(&JsValue::from_str(&page(content, dark)));
+		let options = web_sys::BlobPropertyBag::new();
+		options.set_type("text/html");
+		let blob = web_sys::Blob::new_with_str_sequence_and_options(&parts, &options).map_err(why)?;
+		web_sys::Url::create_object_url_with_blob(&blob)
+			.map(Self)
+			.map_err(why)
+	}
+
+	/// Its URL.
+	pub fn url(&self) -> &str {
+		&self.0
+	}
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for Blob {
+	fn drop(&mut self) {
+		let _ = web_sys::Url::revoke_object_url(&self.0);
+	}
+}
+
+/// Mounts a web view showing the page at `url` under `parent`;
+/// `isolated`: its page runs apart from the app's (a sandboxed frame with
+/// an opaque origin in a browser tab).
+pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str, isolated: bool) {
 	let root = ui.create(Tag::Div);
 	ui.add_class(root, "nbo-web");
 	ui.append(parent, root);
@@ -145,6 +187,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str) {
 	ui.append(page, note);
 	ui.append(root, page);
 	ui.embed_web(page, url);
+	ui.set_web_isolated(page, isolated);
 	// The grip took over the height (the page's reports are ignored).
 	let manual: Rc<Cell<bool>> = Rc::default();
 	// The page's last reported height.

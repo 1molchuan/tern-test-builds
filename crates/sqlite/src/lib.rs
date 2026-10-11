@@ -9,8 +9,7 @@
 //!   [`ops::Event`]s out, under tickets, through an [`ops::Engine`]; it builds
 //!   on every target, the engine itself natively.
 //! - [`engine::Session`] runs ops on a connection; [`worker::Db`] runs one on
-//!   its own thread: the UI hands it ops (or closures, [`worker::Db::call`],
-//!   taken from a [`worker::Pending`]) and takes their results once the
+//!   its own thread: the UI hands it ops and takes their events once the
 //!   window's wake fires; a running statement can be interrupted.
 //! - [`schema`] models tables, fields, constraints, indices, views and
 //!   triggers, parsed from their `CREATE` statements ([`parse`] over [`lexer`])
@@ -59,4 +58,4 @@ pub use error::{Error, Result};
 pub use ident::ObjectId;
 pub use value::{Class, Value};
 #[cfg(not(target_arch = "wasm32"))]
-pub use worker::{Db, Pending, Wake};
+pub use worker::{Db, Wake};

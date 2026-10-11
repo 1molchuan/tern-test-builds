@@ -1,7 +1,8 @@
 //! `tern web serve` end to end, against a real `tern daemon` on a temporary
 //! socket: the token gates both `WebSockets`, `/api` scripts the sessions a
 //! stand-in window follows live and pushes events, and a client speaking
-//! the wire protocol over `/wire` is a window of the same daemon.
+//! the wire protocol over `/wire` is a window of the same daemon, whose
+//! hosted Carly parks, resumes and moves between tabs.
 #![cfg(all(unix, not(target_os = "ios")))]
 
 use std::{
@@ -559,4 +560,432 @@ fn a_wire_client_over_the_websocket_is_a_window() {
 			_ => {},
 		}
 	}
+}
+
+#[test]
+fn a_profile_session_over_the_websocket_reaches_the_daemon() {
+	use stencil_tern::daemon::profile::{Key, ProfileReply, ProfileRequest};
+
+	let d = daemon("profile");
+	let _window = connect(&d.socket);
+	let w = web(&d.socket);
+	let mut browser = Socket::open(&w.addr, &format!("/wire?token={TOKEN}"), "").expect("upgrades");
+	browser.send_wire(&Request::Hello {
+		version:  wire::VERSION,
+		identity: None,
+		kind:     ClientKind::Window,
+		window:   String::new(),
+		fresh:    false,
+	});
+	let record = ProfileRequest::Record {
+		key:     Key { block: 11, since: 1_700_000_000_000 },
+		// Past every system's largest pid: the recording fails, after it
+		// started.
+		pid:     0x3fff_fff0,
+		process: String::from("nothing"),
+		secs:    1,
+		forget:  None,
+	};
+	let json = serde_json::to_string(&record).expect("JSON");
+	browser.send_wire(&Request::Profile { id: 4, json });
+	let deadline = Instant::now() + Duration::from_secs(20);
+	loop {
+		assert!(Instant::now() < deadline, "the profile session never answered");
+		if let Reply::Profile { id, json } = browser.next_reply() {
+			assert_eq!(id, 4);
+			let reply: ProfileReply = serde_json::from_str(&json).expect("a reply");
+			assert!(
+				matches!(&reply, ProfileReply::Started { path } if path.contains("profiles")),
+				"{reply:?}"
+			);
+			break;
+		}
+	}
+}
+
+#[test]
+fn a_web_window_runs_git_sessions_on_its_daemon() {
+	use stencil_git::{GitConfig, worker::Event};
+	use stencil_tern::daemon::git::{GitReply, GitRequest};
+
+	let repo = tempfile::tempdir().expect("a directory");
+	let made = Command::new("git")
+		.args(["init", "-q"])
+		.current_dir(repo.path())
+		.status()
+		.expect("git runs");
+	assert!(made.success());
+	let root = repo.path().canonicalize().expect("real path");
+	let d = daemon("git");
+	let _window = connect(&d.socket);
+	let w = web(&d.socket);
+	let mut browser = tab(&w.addr);
+	let ask = |browser: &mut Socket, id: u64, request: &GitRequest| {
+		let json = serde_json::to_string(request).expect("JSON");
+		browser.send_wire(&Request::Git { id, json });
+	};
+	let dir = root.to_string_lossy().into_owned();
+	ask(&mut browser, 1, &GitRequest::Find { dir, config: GitConfig::default() });
+	let deadline = Instant::now() + Duration::from_secs(20);
+	let found = loop {
+		assert!(Instant::now() < deadline, "the find was never answered");
+		if let Reply::Git { id: 1, json } = browser.next_reply() {
+			match serde_json::from_str(&json).expect("a git reply") {
+				GitReply::Found(found) => break found.expect("a worktree"),
+				other => panic!("{other:?}"),
+			}
+		}
+	};
+	assert_eq!(Path::new(&found).canonicalize().expect("real path"), root);
+	let open = GitRequest::Open {
+		root:   found,
+		config: GitConfig::default(),
+		ticket: 1,
+		limit:  stencil_git::worker::DEFAULT_LIMIT,
+	};
+	ask(&mut browser, 2, &open);
+	let deadline = Instant::now() + Duration::from_secs(20);
+	loop {
+		assert!(Instant::now() < deadline, "the session never sent a snapshot");
+		if let Reply::Git { id: 2, json } = browser.next_reply()
+			&& let GitReply::Event { ticket: 1, event: Event::Snapshot(_) } =
+				serde_json::from_str(&json).expect("a git reply")
+		{
+			break;
+		}
+	}
+}
+
+#[test]
+fn a_notebook_session_over_the_websocket_runs_a_cell() {
+	use stencil_notebook::kernel::{Event, Execute, FigureFormat, Request as KernelRequest};
+	use stencil_tern::daemon::notebook::{NotebookReply, NotebookRequest};
+
+	let has_python = Command::new("python3")
+		.args(["-c", "pass"])
+		.stdout(Stdio::null())
+		.stderr(Stdio::null())
+		.status()
+		.is_ok_and(|s| s.success());
+	if !has_python {
+		eprintln!("skipped: no python3 on PATH");
+		return;
+	}
+	let d = daemon("notebook");
+	let _window = connect(&d.socket);
+	let w = web(&d.socket);
+	let mut browser = tab(&w.addr);
+	let ask = |browser: &mut Socket, request: &NotebookRequest| {
+		let json = serde_json::to_string(request).expect("JSON");
+		browser.send_wire(&Request::Notebook { id: 5, json });
+	};
+	ask(&mut browser, &NotebookRequest::Start {
+		block:         21,
+		nonce:         7,
+		python:        None,
+		dir:           std::env::temp_dir().to_string_lossy().into_owned(),
+		figure_format: FigureFormat::Png,
+	});
+	ask(
+		&mut browser,
+		&NotebookRequest::Kernel(KernelRequest::Execute {
+			id:      1,
+			code:    String::from("print(6 * 7)"),
+			options: Execute::default(),
+		}),
+	);
+	let deadline = Instant::now() + Duration::from_secs(30);
+	let (mut ready, mut printed) = (false, false);
+	while !(ready && printed) {
+		assert!(Instant::now() < deadline, "the notebook session never ran the cell");
+		let Reply::Notebook { id: 5, json } = browser.next_reply() else {
+			continue;
+		};
+		match serde_json::from_str::<NotebookReply>(&json).expect("a notebook reply") {
+			NotebookReply::Started(started) => {
+				started.expect("the kernel starts");
+			},
+			NotebookReply::Event { event: Event::Ready(_), .. } => ready = true,
+			NotebookReply::Event { event: Event::Output { output, .. }, .. } => {
+				printed |= format!("{output:?}").contains("42");
+			},
+			NotebookReply::Failed(why) => panic!("refused: {why}"),
+			_ => {},
+		}
+	}
+	ask(&mut browser, &NotebookRequest::Close);
+}
+
+#[test]
+fn a_web_window_runs_sqlite_sessions_on_its_daemon() {
+	use stencil_sqlite::{
+		conn::{OpenOptions, Target},
+		ident::Quotes,
+		ops::{Event, Op, PageCaps, Reply as OpReply},
+	};
+	use stencil_tern::daemon::sqlite::{
+		REMOTE_CELL_BYTES, REMOTE_PAGE_BYTES, SqliteReply, SqliteRequest,
+	};
+
+	let d = daemon("sqlite");
+	let _window = connect(&d.socket);
+	let w = web(&d.socket);
+	let mut browser = tab(&w.addr);
+	let ask = |browser: &mut Socket, request: &SqliteRequest| {
+		let json = serde_json::to_string(request).expect("JSON");
+		browser.send_wire(&Request::Sqlite { id: 3, json });
+	};
+	ask(&mut browser, &SqliteRequest::Open {
+		ticket: 1,
+		op:     Box::new(Op::Open {
+			target:  Target::Memory,
+			options: OpenOptions::default(),
+			quotes:  Quotes::Double,
+			project: None,
+		}),
+		caps:   PageCaps { bytes: Some(REMOTE_PAGE_BYTES), cell_bytes: Some(REMOTE_CELL_BYTES) },
+		nonce:  1,
+		block:  11,
+	});
+	ask(&mut browser, &SqliteRequest::Op {
+		ticket: 2,
+		op:     Box::new(Op::Value { sql: String::from("SELECT 1") }),
+	});
+	let deadline = Instant::now() + Duration::from_secs(20);
+	let mut opened = false;
+	loop {
+		assert!(Instant::now() < deadline, "the SQLite session never answered");
+		let Reply::Sqlite { id: 3, json } = browser.next_reply() else {
+			continue;
+		};
+		match serde_json::from_str(&json).expect("a SQLite reply") {
+			SqliteReply::Event { ticket: 1, event: Event::Done(reply), .. } => {
+				assert!(matches!(*reply, OpReply::Opened(Ok(_))), "{reply:?}");
+				opened = true;
+			},
+			SqliteReply::Event { ticket: 2, event: Event::Done(reply), .. } => {
+				assert!(opened, "the open answers first");
+				assert!(
+					matches!(*reply, OpReply::Value(Ok(stencil_sqlite::Value::Integer(1)))),
+					"{reply:?}"
+				);
+				break;
+			},
+			SqliteReply::Failed(why) | SqliteReply::Lost(why) => panic!("{why}"),
+			_ => {},
+		}
+	}
+}
+
+/// A stand-in for Carly's `omp --mode rpc`: every prompt calls the host tool
+/// `read_block`, then settles once it is answered.
+const FAKE_CARLY_OMP: &str = r#"#!/bin/sh
+echo '{"type":"ready"}'
+while IFS= read -r line; do
+	id=$(printf '%s' "$line" | sed -n 's/^{"id":"\([^"]*\)".*/\1/p')
+	case $line in
+	*'"type":"prompt"'*)
+		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"prompt\",\"success\":true}"
+		echo '{"type":"agent_start"}'
+		echo '{"type":"host_tool_call","id":"h-read","toolCallId":"t-read","toolName":"read_block","arguments":{"block":"3"}}'
+		while IFS= read -r answer; do
+			case $answer in *'"type":"host_tool_result"'*) break ;; esac
+		done
+		echo "{\"type\":\"message_end\",\"messageId\":\"m-$id\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Read\"}],\"stopReason\":\"stop\"}}"
+		echo '{"type":"agent_end"}'
+		echo "{\"type\":\"prompt_result\",\"id\":\"$id\",\"status\":\"completed\",\"agentInvoked\":true,\"sessionSettled\":true}" ;;
+	esac
+done
+"#;
+
+/// Starts `tern daemon` hosting Carly on [`FAKE_CARLY_OMP`], with its
+/// configuration and caches in `home`.
+fn carly_daemon(name: &str, home: &Path) -> Daemon {
+	use std::os::unix::fs::PermissionsExt as _;
+
+	let script = home.join("omp");
+	std::fs::write(&script, FAKE_CARLY_OMP).expect("the fake omp");
+	std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("executable");
+	let socket = std::env::temp_dir().join(format!("tern-web-{name}-{}.sock", std::process::id()));
+	let _ = std::fs::remove_file(&socket);
+	let child = Command::new(env!("CARGO_BIN_EXE_tern"))
+		.args(["daemon", "--socket"])
+		.arg(&socket)
+		.env("SHELL", "/bin/sh")
+		.env("HOME", home)
+		.env("XDG_CACHE_HOME", home.join("cache"))
+		.env("TERN_CONFIG_DIR", home.join("config"))
+		.env("TERN_CARLY_OMP", &script)
+		.spawn()
+		.expect("the daemon starts");
+	Daemon { child, socket }
+}
+
+/// A browser tab of the first window on `/wire`, welcomed.
+fn tab(addr: &str) -> Socket {
+	let mut browser = Socket::open(addr, &format!("/wire?token={TOKEN}"), "").expect("upgrades");
+	browser.send_wire(&Request::Hello {
+		version:  wire::VERSION,
+		identity: None,
+		kind:     ClientKind::Window,
+		window:   String::new(),
+		fresh:    false,
+	});
+	browser
+}
+
+/// Sends hosted Carly `request` on omp session 1.
+fn to_carly(browser: &mut Socket, request: stencil_carly::remote::Request) {
+	let request = stencil_tern::daemon::omp::OmpRequest::Agent(request);
+	let json = serde_json::to_string(&request).expect("JSON");
+	browser.send_wire(&Request::Omp { id: 1, json });
+}
+
+/// The next hosted Carly reply on `browser`.
+fn from_carly(browser: &mut Socket) -> stencil_carly::remote::Reply {
+	use stencil_tern::daemon::omp::OmpReply;
+	loop {
+		if let Reply::Omp { id: 1, json } = browser.next_reply()
+			&& let OmpReply::Agent(reply) = serde_json::from_str(&json).expect("a reply")
+		{
+			return reply;
+		}
+	}
+}
+
+/// Opens hosted Carly without taking her on a new tab, again while the last
+/// tab's connection is still going away (she is held until it is gone):
+/// her answer and the tab.
+fn open_carly(addr: &str, seen: Option<u64>) -> (stencil_carly::remote::Reply, Socket) {
+	let deadline = Instant::now() + Duration::from_secs(20);
+	loop {
+		let (reply, browser) = open_carly_once(addr, false, seen);
+		if !matches!(reply, stencil_carly::remote::Reply::Elsewhere) || Instant::now() >= deadline {
+			return (reply, browser);
+		}
+		drop(browser);
+		thread::sleep(Duration::from_millis(100));
+	}
+}
+
+/// The hosted Carly events on `browser` up to the batch `done` holds for,
+/// each with its batch number.
+fn carly_events(
+	browser: &mut Socket,
+	done: impl Fn(&stencil_carly::Event) -> bool,
+) -> Vec<(u64, stencil_carly::Event)> {
+	use stencil_carly::remote::Reply as CarlyReply;
+
+	let mut all = Vec::new();
+	loop {
+		if let CarlyReply::Events { seq, events, .. } = from_carly(browser) {
+			let finished = events.iter().any(&done);
+			all.extend(events.into_iter().map(|event| (seq, event)));
+			if finished {
+				return all;
+			}
+		}
+	}
+}
+
+#[test]
+fn a_hosted_carly_over_the_websocket_parks_resumes_and_moves_between_tabs() {
+	use stencil_carly::{
+		Answer, Event,
+		remote::{Reply as CarlyReply, Request as CarlyRequest},
+	};
+
+	let home = tempfile::tempdir().expect("a directory");
+	let d = carly_daemon("carly", home.path());
+	let _window = connect(&d.socket);
+	let w = web(&d.socket);
+
+	// A tab opens her and asks; her host tool call reaches the tab.
+	let (opened, mut first) = open_carly(&w.addr, None);
+	assert!(matches!(opened, CarlyReply::Opened { fresh: true, .. }), "{opened:?}");
+	to_carly(&mut first, CarlyRequest::Ask {
+		text:     String::from("read block 3"),
+		attached: Vec::new(),
+		context:  String::new(),
+	});
+	let heard = carly_events(&mut first, |e| matches!(e, Event::Call(_)));
+	let (at, call) = heard
+		.iter()
+		.find_map(|(seq, e)| match e {
+			Event::Call(call) => Some((*seq, call.clone())),
+			_ => None,
+		})
+		.expect("the call");
+	assert_eq!(call.name, "read_block");
+
+	// The tab's connection drops mid-call: reconnecting with what it saw
+	// adopts her parked and replays what came after.
+	drop(first);
+	let (opened, mut second) = open_carly(&w.addr, Some(at - 1));
+	assert!(matches!(opened, CarlyReply::Opened { fresh: false, .. }), "{opened:?}");
+	let replayed = carly_events(&mut second, |e| matches!(e, Event::Call(_)));
+	assert!(replayed.iter().all(|(seq, _)| *seq >= at), "{replayed:?}");
+
+	// A reloaded tab (a new process) hears only the call still waiting.
+	drop(second);
+	let (opened, mut third) = open_carly(&w.addr, None);
+	assert!(matches!(opened, CarlyReply::Opened { fresh: false, .. }), "{opened:?}");
+	let waiting = carly_events(&mut third, |e| matches!(e, Event::Call(_)));
+	let events: Vec<&Event> = waiting.iter().map(|(_, e)| e).collect();
+	assert_eq!(events, [&Event::Call(call.clone())]);
+
+	// Another tab of the same key finds her held, then takes her.
+	let (elsewhere, _) = open_carly_once(&w.addr, false, None);
+	assert!(matches!(elsewhere, CarlyReply::Elsewhere), "{elsewhere:?}");
+	let (opened, mut fourth) = open_carly_once(&w.addr, true, None);
+	assert!(matches!(opened, CarlyReply::Opened { fresh: false, .. }), "{opened:?}");
+	loop {
+		if matches!(from_carly(&mut third), CarlyReply::Taken) {
+			break;
+		}
+	}
+
+	// The tab holding her answers the call and the turn settles.
+	to_carly(&mut fourth, CarlyRequest::Answer { id: call.id, answer: Answer::ok("block 3") });
+	let settled = carly_events(&mut fourth, |e| matches!(e, Event::Done(..)));
+	assert!(
+		settled
+			.iter()
+			.any(|(_, e)| matches!(e, Event::Done(_, _, None))),
+		"{settled:?}"
+	);
+}
+
+/// Opens hosted Carly on a new tab once: her answer and the tab.
+fn open_carly_once(
+	addr: &str,
+	take: bool,
+	seen: Option<u64>,
+) -> (stencil_carly::remote::Reply, Socket) {
+	use std::borrow::Cow;
+
+	use stencil_carly::{
+		Tool,
+		remote::{Open, Request as CarlyRequest},
+	};
+
+	let mut browser = tab(addr);
+	to_carly(
+		&mut browser,
+		CarlyRequest::Open(Open {
+			take,
+			seen,
+			model: String::from("@smol"),
+			host: stencil_carly::prompt::Host::default(),
+			tools: vec![Tool {
+				name:        Cow::Borrowed("read_block"),
+				label:       Cow::Borrowed("Read block"),
+				description: String::from("Reads a block."),
+				parameters:  json!({ "type": "object", "properties": {} }),
+			}],
+			heartbeat: None,
+		}),
+	);
+	let reply = from_carly(&mut browser);
+	(reply, browser)
 }

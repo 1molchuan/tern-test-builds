@@ -70,12 +70,10 @@ pub fn close(app: &mut Tern, target: Target) -> Closing {
 	}
 	// Databases with unwritten changes (or in-memory data) ask Write /
 	// Discard / Cancel first; the answer comes back here.
-	#[cfg(not(target_arch = "wasm32"))]
 	if super::sqlite::guard_close(app, target) {
 		return Closing::Asking;
 	}
 	// Notebooks with unsaved changes ask Save / Don't Save / Cancel first.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	if super::notebook::guard_close(app, target) {
 		return Closing::Asking;
 	}
@@ -112,12 +110,10 @@ pub fn window_requested(app: &mut Tern) -> bool {
 		return true;
 	}
 	// Closing the window closes its database connections.
-	#[cfg(not(target_arch = "wasm32"))]
 	if super::sqlite::guard_close(app, Target::Window) {
 		return true;
 	}
 	// Closing the window ends its notebooks' kernels.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	if super::notebook::guard_close(app, Target::Window) {
 		return true;
 	}

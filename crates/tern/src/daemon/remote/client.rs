@@ -551,7 +551,6 @@ enum Outgoing {
 	/// An encoded git request ([`Request::Git`]) and the git epoch it was
 	/// made in ([`Shared::git_current`]): once the link dropped since, it
 	/// is dropped instead of reaching the next connection.
-	#[cfg(not(target_os = "ios"))]
 	Git {
 		/// The request.
 		frame: Vec<u8>,
@@ -568,11 +567,9 @@ impl Outgoing {
 	/// dropped (its engine or find ended with that connection; the reopen
 	/// asks again what still matters, and a mutation's failure was
 	/// reported).
-	#[cfg_attr(target_os = "ios", expect(unused_variables, reason = "iOS runs no git"))]
 	fn current(self, shared: &Weak<Shared>) -> Option<Vec<u8>> {
 		match self {
 			Self::Frame(frame) => Some(frame),
-			#[cfg(not(target_os = "ios"))]
 			Self::Git { frame, epoch } => shared
 				.upgrade()
 				.is_some_and(|state| state.git_current(epoch))
@@ -596,7 +593,6 @@ impl Transport for Remote {
 		let _ = self.tx.send(Outgoing::Frame(request.encode()));
 	}
 
-	#[cfg(not(target_os = "ios"))]
 	fn send_git(&self, request: &Request, epoch: u64) {
 		let _ = self
 			.tx
@@ -1059,11 +1055,13 @@ impl Link {
 					}
 					state.resubscribe();
 					state.reopen_trees();
-					#[cfg(not(target_os = "ios"))]
 					state.reopen_gits();
 					state.reopen_screens();
 					state.reopen_procs();
+					state.reopen_profiles();
 					state.reopen_omps();
+					state.reopen_notebooks();
+					state.reopen_sqlites();
 					tracing::info!("remote client reconnected");
 					state.push(Update::Link(LinkState::Connected));
 					state.wake();
@@ -1483,11 +1481,9 @@ async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome
 		match session.replies.recv().await.ok_or_else(closed)? {
 			Reply::Welcome { ids, layout, panes, identity, conn, build, version, plugins, window } => {
 				let state = shared.upgrade().ok_or_else(closed)?;
-				state.welcomed(conn, version);
 				// Each welcome (a reconnect may reach another build) says
-				// whether git sessions run there.
-				#[cfg(not(target_os = "ios"))]
-				state.git_level(version);
+				// what runs there: git sessions among the rest.
+				state.welcomed(conn, version);
 				let welcome = Welcome { ids, layout, identity, conn, build, version, plugins, window };
 				break (welcome, panes);
 			},
@@ -1545,10 +1541,10 @@ mod tests {
 		let (tx, mut rx) = mpsc::unbounded_channel();
 		let rtt = Arc::new(AtomicU64::new(0));
 		let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt })));
-		shared.git_level(wire::GIT_LEVEL);
+		shared.welcomed(0, wire::GIT_LEVEL);
 		let client = Client::from_shared(Arc::clone(&shared));
 		let engine = client
-			.git_link()
+			.git_link("box")
 			.open(Path::new("/srv/x"), GitConfig::default());
 		let open = engine.submit(Job::Open);
 		let op = engine.submit(Job::Op(Op::StageAll));

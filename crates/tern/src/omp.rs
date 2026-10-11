@@ -1525,5 +1525,16 @@ fn stop(root: &Root, outside: Outside) -> Result<(), String> {
 	Ok(())
 }
 
+/// The omp command Carly runs on (desktop windows and the daemon's hosted
+/// Carlys alike): `$TERN_CARLY_OMP` (a development build, a test's stand-in),
+/// else the user's omp ([`stencil_login::omp`]).
+pub fn carly_command() -> Result<std::process::Command, String> {
+	match std::env::var_os("TERN_CARLY_OMP").filter(|p| !p.is_empty()) {
+		Some(program) => Ok(stencil_login::omp::command_at(program.as_ref())),
+		None => stencil_login::omp::command()
+			.ok_or_else(|| String::from("omp not found: Carly runs on omp, install it from omp.sh")),
+	}
+}
+
 #[cfg(all(test, unix))]
 mod tests;

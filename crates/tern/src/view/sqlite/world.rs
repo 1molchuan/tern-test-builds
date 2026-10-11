@@ -176,12 +176,11 @@ impl Script {
 					.ok_or_else(|| {
 						CommandError::Failed(String::from("the database isn't open for writing"))
 					})?;
-				let sql = sql.clone();
-				view.exec("Ran the statements", super::Reload::Schema, move |c| {
-					use stencil_sqlite::run;
-					// As DB4S's runs do: Undo takes back this one.
-					c.set_undo_savepoint()?;
-					run::batch(c, &sql, run::Batch::Revertible, &mut |_| true).map(|()| String::new())
+				// As DB4S's runs do: Undo takes back this one.
+				view.submit("Ran the statements", true, stencil_sqlite::ops::Op::Batch {
+					sql:        sql.clone(),
+					mode:       stencil_sqlite::run::Batch::Revertible,
+					undo_point: true,
 				});
 				app.render();
 			},
@@ -203,10 +202,14 @@ impl Script {
 
 /// Builds fixture `name` (`goldens/fixtures/sqlite/NAME.sql`) into a fresh
 /// `NAME.db` under the temp folder: created, the script run and written,
-/// on a connection of its own.
+/// on an engine session of its own.
 #[cfg(not(target_arch = "wasm32"))]
 fn fixture(name: &str) -> Result<PathBuf, String> {
-	use std::sync::Arc;
+	use stencil_sqlite::{
+		engine::{Generations, Session},
+		ops::{Op, PageCaps, Reply},
+		run::Batch,
+	};
 
 	let source = stencil_window::fixture_root!()
 		.map_err(|e| e.to_string())?
@@ -219,19 +222,19 @@ fn fixture(name: &str) -> Result<PathBuf, String> {
 	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 	let path = dir.join(format!("{name}.db"));
 	let _ = std::fs::remove_file(&path);
-	let db = stencil_sqlite::Db::spawn(Arc::new(|| {}));
+	let failed = |e: &dyn std::fmt::Display| format!("{name}.sql: {e}");
+	let mut session = Session::new(Generations::default(), PageCaps::default());
 	let target = stencil_sqlite::conn::Target::Create(path.clone());
-	let built = db
-		.call(move |c| {
-			c.open(target, &stencil_sqlite::conn::OpenOptions::default())?;
-			let mode = stencil_sqlite::run::Batch::Revertible;
-			stencil_sqlite::run::batch(c, &sql, mode, &mut |_| true)?;
-			c.release_all()?;
-			c.close()
-		})
-		.wait()
-		.ok_or_else(|| String::from("the fixture's connection went away"))?;
-	built.map_err(|e| format!("{name}.sql: {e}"))?;
+	session
+		.conn_mut()
+		.open(target, &stencil_sqlite::conn::OpenOptions::default())
+		.map_err(|e| failed(&e))?;
+	for op in [Op::Batch { sql, mode: Batch::Revertible, undo_point: false }, Op::Write, Op::Close] {
+		match session.apply(0, op, &mut |_| {}) {
+			Reply::Landed(landed) => landed.result.map_err(|e| failed(&e))?,
+			other => return Err(failed(&format!("unexpected reply {other:?}"))),
+		};
+	}
 	Ok(path)
 }
 

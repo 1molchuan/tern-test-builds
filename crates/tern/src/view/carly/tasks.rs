@@ -1,4 +1,11 @@
 //! Persistent window-owned Carly tasks and isolated synchronous Lua checks.
+//!
+//! An in-process Carly's schedule is this machine's files, its tasks fired
+//! by the window holding its key's lease file. A hosted Carly's lives on her
+//! host: the window keeps a mirror ([`Schedule::mirror`]) whose changes go
+//! to the host ([`flush`]) and which takes the host's schedule as it comes
+//! back ([`adopt`]); the window fires its key's tasks while the host says it
+//! holds the lease. A browser tab runs no Luau: a task with a check skips.
 
 use std::{
 	cell::{Cell, RefCell, RefMut},
@@ -6,30 +13,41 @@ use std::{
 	fmt::Write as _,
 	hash::{Hash, Hasher},
 	path::Path,
-	time::{Duration, Instant},
+	time::Duration,
 };
 
 use jiff::{SignedDuration, Timestamp, ToSpan, Zoned};
+#[cfg(not(target_arch = "wasm32"))]
 use mlua::{Function, Value};
 use serde_json::{Value as Json, json};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_carly::schedule::Lease;
 use stencil_carly::schedule::{By, Outcome, Run, Schedule, Task, TaskId, When};
+#[cfg(not(target_arch = "wasm32"))]
 use stencil_plugins::{
 	api::json::{from_json, to_json_at},
 	vm::{Context, Owner, Profile, Setup, Vm},
 };
+use web_time::Instant;
 
-use super::{Tern, tools};
+use super::{Tern, brain::Brain, tools};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::plugins::{cx, ops::Caller};
 use crate::plugins::{
 	Event,
-	cx::{self, Caller},
+	ops::{app_id, lua_id},
 };
 
 const MAX_NAP: Duration = Duration::from_mins(5);
 const RETRY: Duration = Duration::from_mins(1);
+#[cfg(not(target_arch = "wasm32"))]
 const CHECK_LIMIT: Duration = Duration::from_millis(50);
 /// How long reads trust the schedule files' last check: edits from other
 /// windows show within this, and the reads of one poll stat them once.
 const RECHECK: Duration = Duration::from_secs(1);
+/// What a check's run records where Luau doesn't run.
+#[cfg(target_arch = "wasm32")]
+const NO_CHECKS: &str = "Luau checks run in Tern on the desktop or iOS";
 
 /// Window-local compiled checks and the shared persistent schedule.
 #[derive(Default)]
@@ -37,13 +55,76 @@ pub struct State {
 	store:   RefCell<Option<Schedule>>,
 	/// When `store` last checked its files ([`RECHECK`]).
 	checked: Cell<Option<Instant>>,
+	#[cfg(not(target_arch = "wasm32"))]
 	checks:  HashMap<TaskId, Check>,
 	pending: HashMap<TaskId, String>,
 	retries: HashMap<TaskId, Instant>,
 	resumed: HashSet<TaskId>,
 	running: HashSet<TaskId>,
+	/// The window key whose tasks this window fires, with its lease.
+	#[cfg(not(target_arch = "wasm32"))]
+	lease:   Option<(String, Lease)>,
 }
 
+/// Whether Carly runs on her host, which keeps the schedule.
+fn hosted(app: &Tern) -> bool {
+	app.carly.brain.as_ref().and_then(Brain::host).is_some()
+}
+
+/// Whether this window holds its key's lease, taking it when free: only the
+/// holder fires the key's tasks. A hosted Carly holds it on her host; a
+/// window without a cache folder (or an ephemeral one) fires its own.
+fn leased(app: &mut Tern) -> bool {
+	if let Some(host) = app.carly.brain.as_ref().and_then(Brain::host) {
+		return host.leased();
+	}
+	if app.session.ephemeral() {
+		return true;
+	}
+	file_lease(app)
+}
+
+/// Takes this machine's lease file for the window's key ([`leased`]).
+#[cfg(not(target_arch = "wasm32"))]
+fn file_lease(app: &mut Tern) -> bool {
+	let key = app.session.window_key();
+	if app
+		.carly
+		.tasks
+		.lease
+		.as_ref()
+		.is_some_and(|(held, _)| held == key)
+	{
+		return true;
+	}
+	app.carly.tasks.lease = None;
+	let Some(cache) = stencil_platform::user::Env::current().cache_dir("Tern") else {
+		return true;
+	};
+	let name = if key.is_empty() { "main" } else { key };
+	let path = cache.join("carly/owners").join(format!("{name}.lock"));
+	match Lease::take(&path) {
+		Ok(Some(lease)) => {
+			app.carly.tasks.lease = Some((key.to_owned(), lease));
+			true
+		},
+		Ok(None) => false,
+		Err(error) => {
+			tracing::warn!(%error, "taking the Carly tasks lease");
+			true
+		},
+	}
+}
+
+/// A browser tab has no lease file: before its hosted Carly exists, it
+/// fires nothing.
+#[cfg(target_arch = "wasm32")]
+const fn file_lease(_: &Tern) -> bool {
+	false
+}
+
+/// A task's compiled check.
+#[cfg(not(target_arch = "wasm32"))]
 struct Check {
 	source: String,
 	vm:     Vm,
@@ -109,6 +190,8 @@ fn store(app: &Tern) -> RefMut<'_, Schedule> {
 			store.reload();
 		},
 		Some(_) => {},
+		// Her host keeps the schedule: the window mirrors it.
+		None if hosted(app) => *slot = Some(Schedule::mirror()),
 		None => {
 			let defs = super::workspace().map(|p| p.join("schedule.json"));
 			let runs = stencil_platform::user::Env::current()
@@ -193,7 +276,7 @@ fn trigger(app: &Tern, task: &Task) -> String {
 		When::On { event, expires } => {
 			let event = match (event.as_str(), task.pane) {
 				("command_finished", Some(pane)) => {
-					format!("block {} finishes a command", cx::lua_id(pane))
+					format!("block {} finishes a command", lua_id(pane))
 				},
 				_ => event.replace('_', " "),
 			};
@@ -309,7 +392,7 @@ pub fn info(app: &Tern) -> Json {
 			.map(|task| {
 				let mut spec = json!({
 					"id": task.id.0, "title": task.title, "when": task.when.describe(),
-					"check": task.check, "prompt": task.prompt, "pane": task.pane.map(cx::lua_id),
+					"check": task.check, "prompt": task.prompt, "pane": task.pane.map(lua_id),
 					"once": task.once, "window": task.window, "paused": task.paused,
 					"by": match &task.by { By::Carly => String::from("carly"),
 						By::User => String::from("user"), By::Heartbeat => String::from("heartbeat"),
@@ -331,16 +414,71 @@ pub fn info(app: &Tern) -> Json {
 	)
 }
 
-/// Applies the heartbeat interval to built-in task zero.
-pub fn configure(app: &mut Tern) {
+/// The heartbeat's interval from Settings › Carly (at least five minutes;
+/// `None`: off, or headless).
+pub fn heartbeat(app: &Tern) -> Option<SignedDuration> {
 	let minutes = app.session.settings.carly.heartbeat;
 	let minutes = if minutes == 0 { 0 } else { minutes.max(5) };
-	store(app).set_heartbeat(
-		(minutes > 0 && !app.session.ephemeral())
-			.then(|| SignedDuration::from_secs(i64::from(minutes) * 60)),
-	);
+	(minutes > 0 && !app.session.ephemeral())
+		.then(|| SignedDuration::from_secs(i64::from(minutes) * 60))
 }
 
+/// Applies the heartbeat interval to built-in task zero.
+pub fn configure(app: &mut Tern) {
+	leased(app);
+	let every = heartbeat(app);
+	store(app).set_heartbeat(every);
+}
+
+/// Forgets the schedule loaded so far, for the next read to load it where
+/// Carly now thinks (her brain changed).
+pub fn reload(app: &mut Tern) {
+	*app.carly.tasks.store.borrow_mut() = None;
+	app.carly.tasks.checked.set(None);
+}
+
+/// Sends a hosted Carly what the window's mirror journaled.
+pub fn flush(app: &mut Tern) {
+	if !hosted(app) {
+		return;
+	}
+	let ops = store(app).take_journal();
+	if ops.is_empty() {
+		return;
+	}
+	if let Some(host) = app.carly.brain.as_mut().and_then(Brain::host_mut) {
+		host.schedule(ops);
+	}
+}
+
+/// Takes the host's schedule into the mirror, with the ops it doesn't hold
+/// yet replayed over it.
+pub fn adopt(app: &mut Tern) {
+	let Some((snapshot, unacked)) = app
+		.carly
+		.brain
+		.as_mut()
+		.and_then(Brain::host_mut)
+		.and_then(super::brain::HostBrain::take_schedule)
+	else {
+		return;
+	};
+	store(app).adopt(snapshot, &unacked);
+	let every = heartbeat(app);
+	store(app).set_heartbeat(every);
+	super::schedule(app);
+}
+
+/// A browser tab compiles no checks.
+#[cfg(target_arch = "wasm32")]
+fn no_checks(task: &Task) -> Result<(), String> {
+	match task.check {
+		Some(_) => Err(format!("check: {NO_CHECKS}")),
+		None => Ok(()),
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn compile(app: &Tern, id: TaskId, source: &str) -> Result<Check, String> {
 	let dir = super::workspace().ok_or("check: no Carly workspace")?;
 	let cache = stencil_platform::user::Env::current()
@@ -380,6 +518,7 @@ fn compile(app: &Tern, id: TaskId, source: &str) -> Result<Check, String> {
 	Ok(Check { source: source.to_owned(), vm, func })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn evaluate(
 	app: &mut Tern,
 	check: &Check,
@@ -464,7 +603,7 @@ pub fn add(app: &mut Tern, spec: Json, by: By) -> Result<TaskId, String> {
 		.filter(|v| !v.is_null())
 		.map(|v| {
 			v.as_i64()
-				.map(cx::app_id)
+				.map(app_id)
 				.ok_or("pane: expected an integer")
 		})
 		.transpose()?;
@@ -481,10 +620,16 @@ pub fn add(app: &mut Tern, spec: Json, by: By) -> Result<TaskId, String> {
 		paused: boolean("paused", false)?,
 	};
 	task.validate().map_err(|why| why.to_string())?;
+	#[cfg(not(target_arch = "wasm32"))]
 	let initial = if let Some(source) = &task.check {
 		let check = compile(app, id, source)?;
 		Some(evaluate(app, &check, id, &json!({"ev":"dry_run"}), &json!({}))?.1)
 	} else {
+		None
+	};
+	#[cfg(target_arch = "wasm32")]
+	let initial: Option<Json> = {
+		no_checks(&task)?;
 		None
 	};
 	let id = store(app).upsert(task).map_err(|why| why.to_string())?;
@@ -493,6 +638,7 @@ pub fn add(app: &mut Tern, spec: Json, by: By) -> Result<TaskId, String> {
 			.set_state(id, state)
 			.map_err(|why| why.to_string())?;
 	}
+	#[cfg(not(target_arch = "wasm32"))]
 	app.carly.tasks.checks.remove(&id);
 	app.carly.tasks.pending.remove(&id);
 	app.carly.tasks.retries.remove(&id);
@@ -509,6 +655,8 @@ pub fn edit(app: &mut Tern, id: TaskId, edit: TaskEdit) -> Result<(), String> {
 		.find(|t| t.id == id)
 		.cloned()
 		.ok_or("id: task not found")?;
+	#[cfg(target_arch = "wasm32")]
+	let had = old.check.clone();
 	let mut task = old;
 	task.title = edit.title;
 	if edit.when != task.when.describe() {
@@ -517,13 +665,20 @@ pub fn edit(app: &mut Tern, id: TaskId, edit: TaskEdit) -> Result<(), String> {
 	task.check = edit.check;
 	task.prompt = edit.prompt;
 	task.validate().map_err(|why| why.to_string())?;
+	#[cfg(not(target_arch = "wasm32"))]
 	if let Some(source) = &task.check {
 		let check = compile(app, id, source)?;
 		let state = store(app).state(id);
 		let state = if state.is_null() { json!({}) } else { state };
 		evaluate(app, &check, id, &json!({"ev":"dry_run"}), &state)?;
 	}
+	// A check written elsewhere stays as it is; a new one can't dry-run here.
+	#[cfg(target_arch = "wasm32")]
+	if task.check != had {
+		no_checks(&task)?;
+	}
 	store(app).upsert(task).map_err(|why| why.to_string())?;
+	#[cfg(not(target_arch = "wasm32"))]
 	app.carly.tasks.checks.remove(&id);
 	app.carly.tasks.pending.remove(&id);
 	app.carly.tasks.retries.remove(&id);
@@ -553,6 +708,7 @@ pub fn remove(app: &mut Tern, id: TaskId) {
 pub fn cancel(app: &mut Tern, id: TaskId) -> bool {
 	let removed = store(app).remove(id).is_ok();
 	if removed {
+		#[cfg(not(target_arch = "wasm32"))]
 		app.carly.tasks.checks.remove(&id);
 		app.carly.tasks.pending.remove(&id);
 		app.carly.tasks.retries.remove(&id);
@@ -605,8 +761,37 @@ pub fn run_now(app: &mut Tern, id: TaskId) {
 	super::schedule(app);
 }
 
+/// Runs task `id`'s check `source` on `event`, keeping its state: what it
+/// returned.
+#[cfg(not(target_arch = "wasm32"))]
+fn check(app: &mut Tern, id: TaskId, source: &str, event: &Json) -> Result<Json, String> {
+	let mut checks = std::mem::take(&mut app.carly.tasks.checks);
+	let result = (|| {
+		if checks.get(&id).is_none_or(|c| c.source != *source) {
+			checks.insert(id, compile(app, id, source)?);
+		}
+		let state = store(app).state(id);
+		let state = if state.is_null() { json!({}) } else { state };
+		let (value, next_state) = evaluate(app, &checks[&id], id, event, &state)?;
+		if next_state != state {
+			store(app)
+				.set_state(id, next_state)
+				.map_err(|why| why.to_string())?;
+		}
+		Ok::<_, String>(value)
+	})();
+	app.carly.tasks.checks = checks;
+	result
+}
+
+/// A browser tab runs no checks ([`fire`] skips their tasks first).
+#[cfg(target_arch = "wasm32")]
+fn check(_: &mut Tern, _: TaskId, _: &str, _: &Json) -> Result<Json, String> {
+	Err(String::from(NO_CHECKS))
+}
+
 fn fire(app: &mut Tern, id: TaskId, event: Json) {
-	if app.carly.tasks.running.contains(&id) {
+	if app.carly.tasks.running.contains(&id) || !leased(app) {
 		return;
 	}
 	app.carly.tasks.retries.remove(&id);
@@ -624,26 +809,24 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 		});
 		return;
 	}
+	// A browser tab runs no Luau: the run skips (not a failure, so the task
+	// doesn't pause) and waits for its next occurrence.
+	#[cfg(target_arch = "wasm32")]
+	if task.check.is_some() && !app.carly.tasks.pending.contains_key(&id) {
+		let _ = store(app).record(id, Run {
+			at:      Timestamp::now(),
+			outcome: Outcome::Skipped,
+			text:    Some(String::from(NO_CHECKS)),
+		});
+		if task.once {
+			let _ = store(app).complete(id);
+		}
+		return;
+	}
 	let result = if let Some(text) = app.carly.tasks.pending.remove(&id) {
 		Some(text)
 	} else if let Some(source) = &task.check {
-		let mut checks = std::mem::take(&mut app.carly.tasks.checks);
-		let result = (|| {
-			if checks.get(&id).is_none_or(|c| c.source != *source) {
-				checks.insert(id, compile(app, id, source)?);
-			}
-			let state = store(app).state(id);
-			let state = if state.is_null() { json!({}) } else { state };
-			let (value, next_state) = evaluate(app, &checks[&id], id, &event, &state)?;
-			if next_state != state {
-				store(app)
-					.set_state(id, next_state)
-					.map_err(|why| why.to_string())?;
-			}
-			Ok::<_, String>(value)
-		})();
-		app.carly.tasks.checks = checks;
-		match result {
+		match check(app, id, source, &event) {
 			Ok(Json::Null) => {
 				let _ = store(app).record(id, Run {
 					at:      Timestamp::now(),
@@ -692,7 +875,7 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 		task.prompt.clone().unwrap_or_else(|| task.title.clone())
 	} else if app.session.ephemeral() {
 		String::from("Run the heartbeat checklist.")
-	} else if app.carly.agent.is_none() {
+	} else if app.carly.brain.is_none() {
 		// No agent, so no checklist to run.
 		skipped(app, id);
 		return;
@@ -715,13 +898,14 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 		let _ = write!(text, "\nRunning late; missed {missed} scheduled runs.");
 	}
 	let context = tools::context(app, task.pane.or_else(|| app.session.focus_id()));
-	let accepted = match &mut app.carly.agent {
-		Some(agent) => agent.run_task(id, &task.title, &text, &context),
+	let accepted = match &mut app.carly.brain {
+		Some(brain) => brain.run_task(id, &task.title, &text, &context),
 		None => app.session.ephemeral(),
 	};
 	if accepted {
 		app.carly.tasks.running.insert(id);
-		if app.session.ephemeral() {
+		// Headless windows play her side: the task starts at once.
+		if app.carly.brain.is_none() {
 			super::apply(app, stencil_carly::Event::Started(stencil_carly::Origin::Task(id)));
 		}
 	} else {
@@ -737,6 +921,9 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 /// Runs due timed tasks and calls newly loaded event checks with a resume
 /// event.
 pub fn poll(app: &mut Tern) {
+	if !leased(app) {
+		return;
+	}
 	let expired: Vec<_> = store(app)
 		.tasks()
 		.iter()
@@ -836,17 +1023,17 @@ pub fn events(app: &mut Tern, events: &[Event]) {
 	let mut fired = false;
 	for event in events {
 		let mut payload = match event {
-			Event::Focus { pane, tab } => json!({"pane":cx::lua_id(*pane),"tab":cx::lua_id(*tab)}),
+			Event::Focus { pane, tab } => json!({"pane":lua_id(*pane),"tab":lua_id(*tab)}),
 			Event::PaneCreated { pane } | Event::PaneClosed { pane } => {
-				json!({"pane":cx::lua_id(*pane)})
+				json!({"pane":lua_id(*pane)})
 			},
-			Event::TabCreated { tab } | Event::TabClosed { tab } => json!({"tab":cx::lua_id(*tab)}),
-			Event::CommandStarted { pane, line } => json!({"pane":cx::lua_id(*pane),"line":line}),
+			Event::TabCreated { tab } | Event::TabClosed { tab } => json!({"tab":lua_id(*tab)}),
+			Event::CommandStarted { pane, line } => json!({"pane":lua_id(*pane),"line":line}),
 			Event::CommandFinished { pane, line, status, took_ms } => {
-				json!({"pane":cx::lua_id(*pane),"line":line,"status":status,"took_ms":took_ms})
+				json!({"pane":lua_id(*pane),"line":line,"status":status,"took_ms":took_ms})
 			},
-			Event::Cwd { pane, path } => json!({"pane":cx::lua_id(*pane),"path":path}),
-			Event::Title { pane, title } => json!({"pane":cx::lua_id(*pane),"title":title}),
+			Event::Cwd { pane, path } => json!({"pane":lua_id(*pane),"path":path}),
+			Event::Title { pane, title } => json!({"pane":lua_id(*pane),"title":title}),
 		};
 		payload["ev"] = json!(event.name());
 		let tasks: Vec<_> = store(app)
@@ -857,7 +1044,7 @@ pub fn events(app: &mut Tern, events: &[Event]) {
 			When::On {event: name, ..} if name == event.name())
 					&& (t.check.is_some()
 						|| t.pane.is_none()
-						|| payload["pane"].as_i64().map(cx::app_id) == t.pane)
+						|| payload["pane"].as_i64().map(app_id) == t.pane)
 			})
 			.map(|t| t.id)
 			.collect();

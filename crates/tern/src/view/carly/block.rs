@@ -23,6 +23,7 @@
 //!
 //! ```text
 //! div.tn-cy-block
+//!   div.cb-link            why a hosted Carly is out of reach, Use here
 //!   div.cb-log[role=log]   scrolls; follows its end while it shows the end
 //!     div.cb-past          earlier messages loading, or why they didn't
 //!     div.cb-list          one div.cb-turn per turn: time, quiet line,
@@ -70,6 +71,10 @@ pub struct CarlyView {
 	list:   NodeId,
 	/// The notice line.
 	notice: NodeId,
+	/// Why a hosted Carly is out of reach, its text and **Use here**.
+	link:   NodeId,
+	link_t: NodeId,
+	take:   NodeId,
 	/// The field.
 	input:  NodeId,
 	/// The field's buttons.
@@ -93,8 +98,12 @@ struct Chrome {
 	past:   Past,
 	empty:  bool,
 	notice: Option<String>,
+	/// A hosted Carly's link notice, and whether it offers **Use here**.
+	link:   Option<(String, bool)>,
 	button: Button,
 	voice:  bool,
+	/// The microphone is there (an in-process Carly).
+	talks:  bool,
 }
 
 /// What the field's button is.
@@ -193,6 +202,11 @@ impl CarlyView {
 pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
 	let r = ui!(ui, body =>
 		<div class="tn-cy-block">
+			<div ref=link class="cb-link" role="status" hidden>
+				<span ref=link_t class="cb-link-t"/>
+				<button ref=take class="btn sm cb-take" hidden
+					on:click={|app: &mut Tern, _| super::use_here(app)}>"Use here"</button>
+			</div>
 			<div ref=log class="cb-log" role="log" aria-live="polite" aria-label="Conversation with Carly">
 				<div ref=past class="cb-past" hidden/>
 				<div ref=empty class="cb-empty" hidden>
@@ -248,6 +262,9 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
 		empty:  r.empty,
 		list:   r.list,
 		notice: r.notice,
+		link:   r.link,
+		link_t: r.link_t,
+		take:   r.take,
 		input:  r.input,
 		mic:    r.mic,
 		send:   r.send,
@@ -262,6 +279,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
 /// Opens a Carly block beside the focused pane; its field takes the keys.
 pub fn open(app: &mut Tern) {
 	tracing::debug!("carly block opening");
+	// A hosted Carly another window holds comes here.
+	super::take(app);
 	app.session.new_carly();
 	app.render();
 }
@@ -284,10 +303,17 @@ pub fn sync(app: &mut Tern) {
 	if app.stage.carly_views_ref().next().is_none() {
 		return;
 	}
-	if app.carly.past == Past::Unasked && shows(app) {
-		match &mut app.carly.agent {
-			Some(agent) => {
-				agent.history();
+	// A hosted Carly is asked once this window holds her.
+	let ready = app
+		.carly
+		.brain
+		.as_ref()
+		.and_then(super::brain::Brain::host)
+		.is_none_or(super::brain::HostBrain::held);
+	if app.carly.past == Past::Unasked && shows(app) && ready {
+		match &mut app.carly.brain {
+			Some(brain) => {
+				brain.history();
 				app.carly.past = Past::Loading;
 				// With nothing to load, the answer is ready already.
 				app.ui.after(0.0, super::poll);
@@ -296,12 +322,31 @@ pub fn sync(app: &mut Tern) {
 			None => app.carly.past = Past::Loaded,
 		}
 	}
-	let working = working(app);
+	let around = around(app);
 	let now = Zoned::now();
 	let Tern { ui, stage, carly, .. } = app;
 	for view in stage.carly_views() {
-		sync_view(ui, view, carly, working, &now);
+		sync_view(ui, view, carly, &around, &now);
 	}
+}
+
+/// What Carly blocks show of her beyond the conversation, now.
+fn around(app: &Tern) -> Around {
+	Around {
+		working: working(app),
+		link:    super::link(app).map(|n| (n.text(), n.offers_take())),
+		talks:   super::thinks_here(app),
+	}
+}
+
+/// What every Carly block shows of Carly beyond her conversation.
+struct Around {
+	/// She works ([`working`]).
+	working: bool,
+	/// A hosted Carly's link notice, and whether it offers **Use here**.
+	link:    Option<(String, bool)>,
+	/// The microphone is there (an in-process Carly).
+	talks:   bool,
 }
 
 /// Whether she works: as the pill has it, or on a turn under way.
@@ -350,7 +395,13 @@ pub fn read(app: &Tern, caps: &Caps) -> Value {
 }
 
 /// Brings `view` up to `carly`'s conversation.
-fn sync_view(ui: &mut Ui<Tern>, view: &mut CarlyView, carly: &Carly, working: bool, now: &Zoned) {
+fn sync_view(
+	ui: &mut Ui<Tern>,
+	view: &mut CarlyView,
+	carly: &Carly,
+	around: &Around,
+	now: &Zoned,
+) {
 	let turns = &carly.turns;
 	let mut moved = false;
 	if view.epoch != carly.epoch {
@@ -403,14 +454,16 @@ fn sync_view(ui: &mut Ui<Tern>, view: &mut CarlyView, carly: &Carly, working: bo
 		past:   carly.past.clone(),
 		empty:  turns.is_empty(),
 		notice: carly.notice.clone(),
+		link:   around.link.clone(),
 		button: if typed {
 			Button::Send
-		} else if working && !carly.voice.on {
+		} else if around.working && !carly.voice.on {
 			Button::Stop
 		} else {
 			Button::Mic
 		},
 		voice:  carly.voice.on,
+		talks:  around.talks,
 	};
 	if view.chrome.as_ref() != Some(&chrome) {
 		draw_chrome(ui, view, &chrome);
@@ -435,7 +488,13 @@ fn draw_chrome(ui: &mut Ui<Tern>, view: &CarlyView, chrome: &Chrome) {
 	);
 	ui.set_attr(view.notice, "hidden", chrome.notice.is_none());
 	ui.set_text(view.notice, chrome.notice.as_deref().unwrap_or_default());
-	ui.set_attr(view.mic, "hidden", chrome.button != Button::Mic);
+	// Out of reach, she takes no questions.
+	ui.set_attr(view.link, "hidden", chrome.link.is_none());
+	ui.set_attr(view.input, "disabled", chrome.link.is_some());
+	let (link, take) = chrome.link.clone().unwrap_or_default();
+	ui.set_text(view.link_t, &link);
+	ui.set_attr(view.take, "hidden", !take);
+	ui.set_attr(view.mic, "hidden", chrome.button != Button::Mic || !chrome.talks);
 	ui.set_attr(view.send, "hidden", chrome.button != Button::Send);
 	ui.set_attr(view.stop, "hidden", chrome.button != Button::Stop);
 	ui.set_attr(view.mic, "aria-pressed", if chrome.voice { "true" } else { "false" });
@@ -775,11 +834,11 @@ fn keydown(app: &mut Tern, id: u64, ev: &mut UiEvent) {
 
 /// The field changed: its button follows.
 fn refresh(app: &mut Tern, id: u64) {
-	let working = working(app);
+	let around = around(app);
 	let now = Zoned::now();
 	let Tern { ui, stage, carly, .. } = app;
 	if let Some(view) = stage.carly_mut(id) {
-		sync_view(ui, view, carly, working, &now);
+		sync_view(ui, view, carly, &around, &now);
 	}
 }
 

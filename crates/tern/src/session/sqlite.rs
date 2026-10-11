@@ -16,9 +16,6 @@ use stencil_window::grammar::Grammar;
 
 use super::{Body, Pane, Session, file::Where, hosts};
 
-/// Whether this build can open databases (the web client can't).
-pub const SUPPORTED: bool = cfg!(not(target_arch = "wasm32"));
-
 /// What a block without a file calls itself (its header, tab and palette
 /// rows).
 pub const MEMORY_TITLE: &str = "In-memory database";
@@ -303,14 +300,11 @@ impl Pane {
 }
 
 impl Session {
-	/// Opens a SQLite block holding `target` where `how` says (on this
-	/// machine: databases open locally); it takes focus. A file already
-	/// open the same way (read-only or not) in a block of this host is
-	/// focused instead ([`Where::Default`]). Returns the block's id.
+	/// Opens a SQLite block holding `target` (a path on the current host)
+	/// where `how` says, in the current host; it takes focus. A file
+	/// already open the same way (read-only or not) in a block of that host
+	/// is focused instead ([`Where::Default`]). Returns the block's id.
 	pub fn new_sqlite(&mut self, target: Target, start: Start, how: Where) -> u64 {
-		if self.current_host() != hosts::LOCAL {
-			self.switch_host(hosts::LOCAL);
-		}
 		if how == Where::Default
 			&& start == Start::Open
 			&& let Some(id) = self.sqlite_showing(&target)
@@ -332,15 +326,16 @@ impl Session {
 		id
 	}
 
-	/// The local SQLite block in a tab holding `target`'s file opened the
-	/// same way (read-only or writable), if any.
+	/// The current host's SQLite block in a tab holding `target`'s file
+	/// opened the same way (read-only or writable), if any.
 	fn sqlite_showing(&self, target: &Target) -> Option<u64> {
 		target.path()?;
+		let host = self.current_host();
 		self
 			.tabs
 			.iter()
 			.flat_map(super::Tab::blocks)
-			.filter(|&id| hosts::host_of(id) == hosts::LOCAL)
+			.filter(|&id| hosts::host_of(id) == host)
 			.find(|&id| {
 				self
 					.pane(id)

@@ -37,8 +37,10 @@
 //! text. The `EditorHost` callbacks reach a cell's view through its editor
 //! id ([`code_id`]: the block and the cell's key under the top two bits).
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod api;
 pub mod output;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod world;
 
 mod cells;
@@ -60,7 +62,7 @@ mod variables;
 use std::{
 	collections::HashMap,
 	path::{Path, PathBuf},
-	sync::{Arc, atomic::AtomicBool},
+	sync::Arc,
 };
 
 use stencil_icons::Icon;
@@ -87,7 +89,8 @@ use super::{
 use crate::{
 	session::{
 		Pane,
-		file::Where,
+		file::{FileRef, Where},
+		hosts::{self, HostId},
 		notebook::{MAX_SHEET_WIDTH, MIN_SHEET_WIDTH, NotebookBlock, Sheet},
 	},
 	settings::DEFAULT_FONT,
@@ -114,22 +117,31 @@ const FONT_RANGE: (u16, u16) = (9, 28);
 #[derive(Default)]
 pub struct Notebooks {
 	/// The window's wake (`Doc::waker`).
-	wake:       Option<stencil_window::Wake>,
+	wake:        Option<stencil_window::Wake>,
 	/// Decoded output and markdown images, shared by every block.
-	pub images: output::Images,
+	pub images:  output::Images,
 	/// Open dialogs and message boxes, with what they ask.
-	asks:       Vec<(DialogId, io::Ask)>,
+	asks:        Vec<(DialogId, io::Ask)>,
 	/// Cells copied or cut (pasted with V), with the text the system
 	/// clipboard got for them.
-	clip:       Option<(Vec<stencil_notebook::Cell>, String)>,
+	clip:        Option<(Vec<stencil_notebook::Cell>, String)>,
 	/// Where V or ⇧V pastes once the clipboard was read.
-	paste_at:   Option<(u64, ops::Place)>,
+	paste_at:    Option<(u64, ops::Place)>,
 	/// A close goes on after its question was answered.
-	continuing: bool,
-	/// The folder dialogs used last.
-	last_dir:   Option<PathBuf>,
+	continuing:  bool,
+	/// The folder dialogs used last, on its host.
+	last_dir:    Option<FileRef>,
 	/// Exports writing on workers: the file and its result.
-	exports:    Vec<(PathBuf, crossbeam_channel::Receiver<std::io::Result<()>>)>,
+	exports:     Vec<(PathBuf, crossbeam_channel::Receiver<std::io::Result<()>>)>,
+	/// Each other host's session for one-off asks (interpreters, exports,
+	/// removals, names), opened on the first.
+	hosts:       HashMap<HostId, crate::daemon::client::NotebookSession>,
+	/// The host asks waiting for answers, by ticket.
+	tickets:     HashMap<u64, io::HostAsk>,
+	/// The last ticket given.
+	ticket:      u64,
+	/// A close or quit waiting for these blocks' saves to end.
+	after_saves: Option<(Vec<u64>, io::Then)>,
 }
 
 impl Notebooks {
@@ -194,17 +206,18 @@ pub struct NotebookView {
 	pub sheet_body: NodeId,
 	/// The state card.
 	state_card:     NodeId,
+	/// The bar under the toolbar saying why cells can't run.
+	note:           NodeId,
+	/// Its headline.
+	note_title:     NodeId,
+	/// Its detail.
+	note_detail:    NodeId,
 	/// The cells, once loaded.
 	pub model:      Option<Model>,
 	/// Where the file stands.
 	pub phase:      Phase,
-	/// The file's modification time and size as last loaded or saved.
-	stamp:          Option<io::Stamp>,
-	/// The watch on the file.
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	watch:          Option<stencil_platform::watch::FileWatch>,
-	/// Set by the watch when the file changed.
-	file_changed:   Arc<AtomicBool>,
+	/// The file as a block document, once opened (`None`: untitled).
+	file:           Option<io::File>,
 	/// A question about the file changing on disk is open.
 	asking_disk:    bool,
 	/// The kernel.
@@ -290,6 +303,8 @@ struct Shown {
 	empty: bool,
 	/// The text size.
 	font:  u16,
+	/// Why cells can't run (title, detail).
+	note:  Option<(String, String)>,
 }
 
 impl Drop for NotebookView {
@@ -426,6 +441,10 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 		<div class="tn-nb" role="region" aria-label="Notebook"
 			on:pointerdown={move |app: &mut Tern, ev| pressed(app, id, ev)}
 			on:keydown={move |app: &mut Tern, ev| assist_key(app, id, ev)}>
+			<div ref=note class="nb-note" role="status" hidden>
+				<span class="nb-note-ic" aria-hidden="true"><i:warn/></span>
+				<span class="nb-note-text"><span ref=note_title class="nb-note-t"/><span ref=note_detail class="nb-note-d"/></span>
+			</div>
 			<div ref=main class="nb-main">
 				<div ref=scroll class="nb-scroll" tabindex="0" role="list" aria-label="Cells">
 					<div ref=list class="nb-cells"/>
@@ -463,8 +482,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 			<div ref=state class="nb-state"/>
 		</div>
 	);
-	// The toolbar is the block's top row, over the cells.
-	ui.insert_before(r.root, bar.root, Some(r.main));
+	// The toolbar is the block's top row, over the note and the cells.
+	ui.insert_before(r.root, bar.root, Some(r.note));
 	ui.on(r.scroll, EventKind::Scroll, move |app: &mut Tern, _| page_scrolled(app, id));
 	let sheet_modes = Segmented::default()
 		.options(
@@ -501,12 +520,12 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 		sheet_modes,
 		sheet_body: r.sheet_body,
 		state_card: r.state,
+		note: r.note,
+		note_title: r.note_title,
+		note_detail: r.note_detail,
 		model: None,
 		phase: Phase::Loading,
-		stamp: None,
-		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		watch: None,
-		file_changed: Arc::default(),
+		file: None,
 		asking_disk: false,
 		kernel: kernel::Runner::default(),
 		views: HashMap::new(),
@@ -547,8 +566,8 @@ fn chord_sub(chord: NotebookChord) -> String {
 }
 
 /// Applies what landed since the last poll: kernel events, finished
-/// starts, decoded images, file changes on disk; re-renders when anything
-/// did.
+/// starts, decoded images, the files' loads, saves and changes on disk;
+/// re-renders when anything did.
 pub fn poll(app: &mut Tern) {
 	let ids: Vec<u64> = app.stage.notebook_views_ref().map(|v| v.id).collect();
 	let mut landed = false;
@@ -560,6 +579,9 @@ pub fn poll(app: &mut Tern) {
 		landed |= next_input::apply(app, id);
 	}
 	landed |= io::poll_exports(app);
+	landed |= io::poll_hosts(app);
+	landed |= io::poll_close(app);
+	fetch_images(app);
 	if app.notebooks.images.poll() {
 		let Tern { ui, stage, .. } = app;
 		for view in stage.notebook_views() {
@@ -574,8 +596,26 @@ pub fn poll(app: &mut Tern) {
 	}
 }
 
+/// Reads the image files other hosts' notebooks name through their hubs,
+/// and hands the cache what arrived.
+fn fetch_images(app: &mut Tern) {
+	for (block, path) in app.notebooks.images.wanted() {
+		let key = path.to_string_lossy().into_owned();
+		let file = FileRef { host: hosts::host_of(block), path };
+		super::file::fetch_bytes(app, block, &file, key);
+	}
+	let ids: Vec<u64> = app.stage.notebook_views_ref().map(|v| v.id).collect();
+	for id in ids {
+		for (path, bytes) in super::file::fetched_bytes(app, id) {
+			app.notebooks.images.arrived(hosts::host_of(id), &path, bytes);
+		}
+	}
+	// A browser tab decodes in the cooperative work queue.
+	stencil_editor::work::drive(&mut app.ui);
+}
+
 /// Brings every notebook block's view up to date: loads files not read
-/// yet, keeps the file watches, then the chrome and the cells.
+/// yet, then the chrome and the cells.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("notebook_sync").entered();
 	let loading: Vec<u64> = app
@@ -586,11 +626,7 @@ pub fn sync(app: &mut Tern) {
 		.collect();
 	for id in loading {
 		io::load(app, id);
-		if app.session.settings.notebook.start_on_open {
-			kernel::start(app, id);
-		}
 	}
-	io::sync_watches(app);
 	let ids: Vec<u64> = app.stage.notebook_views_ref().map(|v| v.id).collect();
 	for id in ids {
 		find::prepare(app, id);
@@ -655,7 +691,14 @@ fn sync_view(app: &mut Tern, id: u64) {
 	let settings = app.session.settings.notebook.clone();
 	let base = app.session.settings.font_size;
 	let images = app.notebooks.images.clone();
-	let runtime = kernel::runtime_dir();
+	// Web pages are written here on process targets; a browser tab makes
+	// `blob:` pages instead, and iOS shows interactive output as static HTML.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	let runtime = crate::notebook::host::runtime_dir();
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	let runtime = PathBuf::new();
+	let interactive = settings.interactive_html && cfg!(not(target_os = "ios"));
+	let note = kernel::note(app, id);
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.notebook_mut(id) else {
 		return;
@@ -679,6 +722,7 @@ fn sync_view(app: &mut Tern, id: u64) {
 		sheet: (block.sheet, block.sheet_width),
 		empty: view.model.as_ref().is_some_and(|m| m.cells.is_empty()),
 		font,
+		note,
 	};
 	if view.shown.as_ref() != Some(&shown) {
 		sync_chrome(ui, view, &block, &shown);
@@ -730,10 +774,11 @@ fn sync_view(app: &mut Tern, id: u64) {
 			continue;
 		};
 		let cx = cells::Cx {
+			block: id,
 			dir: &dir,
 			images: &images,
 			runtime: &runtime,
-			interactive: settings.interactive_html,
+			interactive,
 			scroll: settings.scroll_outputs_lines,
 			numbers: settings.line_numbers,
 			wrap: settings.wrap_code,
@@ -756,10 +801,11 @@ fn sync_view(app: &mut Tern, id: u64) {
 		Some(Focus::Editor(key, caret)) => {
 			if let (Some(cv), Some(cell)) = (view.views.get_mut(&key), model.get(key)) {
 				let cx = cells::Cx {
+					block: id,
 					dir: &dir,
 					images: &images,
 					runtime: &runtime,
-					interactive: settings.interactive_html,
+					interactive,
 					scroll: settings.scroll_outputs_lines,
 					numbers: settings.line_numbers,
 					wrap: settings.wrap_code,
@@ -839,6 +885,14 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, sh
 		.var("--nb-sheet-w", Length::Px(f32::from(shown.sheet.1)));
 	ui.toggle_class(view.root, "empty", ready && shown.empty);
 	ui.set_attr(view.root, "aria-label", format!("Notebook {}", block.name()));
+	match &shown.note {
+		Some((title, detail)) => {
+			ui.set_text(view.note_title, title);
+			ui.set_text(view.note_detail, detail);
+			ui.remove_attr(view.note, "hidden");
+		},
+		None => ui.set_attr(view.note, "hidden", ""),
+	}
 	sync_state(ui, view, block, &shown.phase);
 }
 
@@ -1530,13 +1584,23 @@ pub fn opens(path: &Path) -> bool {
 		.is_some_and(|e| e.eq_ignore_ascii_case("ipynb"))
 }
 
-/// Opens notebook `path` in a notebook block where `how` says (a block
-/// already showing it takes focus); returns the block.
-pub fn open_path(app: &mut Tern, path: &Path, how: Where) -> Option<u64> {
-	let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-	let id = app.session.new_notebook(path, how);
+/// Opens notebook `file` in a notebook block on its host where `how` says
+/// (a block already showing it takes focus); returns the block, `None`
+/// when the host is not attached. Only this machine's paths are made
+/// canonical here: a host's hub names its own.
+pub fn open_file(app: &mut Tern, file: FileRef, how: Where) -> Option<u64> {
+	#[cfg(not(target_arch = "wasm32"))]
+	let file = if hosts::on_this_machine(file.host) {
+		FileRef {
+			path: std::fs::canonicalize(&file.path).unwrap_or(file.path),
+			host: file.host,
+		}
+	} else {
+		file
+	};
+	let id = app.session.new_notebook(file, how);
 	app.render();
-	Some(id)
+	id
 }
 
 /// Reads loaded notebook cells, retaining source and textual output under the
@@ -1765,9 +1829,12 @@ pub fn state(app: &Tern) -> serde_json::Value {
 /// Whether every notebook block settled: loaded, nothing queued or
 /// running, no kernel starting (world commands wait for it).
 pub fn settled(app: &Tern) -> bool {
-	app.stage
-		.notebook_views_ref()
-		.all(|v| v.phase != Phase::Loading && !v.busy() && !sheets::waiting(v))
+	app.stage.notebook_views_ref().all(|v| {
+		v.phase != Phase::Loading
+			&& !v.busy()
+			&& !sheets::waiting(v)
+			&& v.file.as_ref().is_none_or(io::File::idle)
+	})
 }
 
 /// [`settled`], and no completion, inspection or help request waits for
@@ -2050,5 +2117,58 @@ mod tests {
 		assert_eq!(id >> 62, 0b11);
 		assert_eq!(code_of(1 << 63), None, "SQLite's ids are not ours");
 		assert_eq!(code_of(5), None);
+	}
+
+	/// A notebook on a host whose daemon predates notebook sessions loads
+	/// through its hub but shows the too-old bar, and runs nothing there.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[test]
+	fn a_notebook_on_a_host_too_old_for_kernels_shows_the_too_old_bar() {
+		use std::{path::PathBuf, time::Duration};
+
+		use crate::{
+			daemon::{client::Client, wire},
+			session::{
+				Session,
+				file::{FileRef, Where},
+			},
+			settings::Settings,
+			view::Tern,
+		};
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let socket = crate::daemon::private_socket(dir.path());
+		let path = socket.clone();
+		std::thread::spawn(move || crate::daemon::serve(&path));
+		let deadline = web_time::Instant::now() + Duration::from_secs(5);
+		let (client, welcome) = loop {
+			match Client::connect_to(&socket) {
+				Ok(attached) => break attached,
+				Err(error) => {
+					assert!(web_time::Instant::now() < deadline, "no daemon: {error}");
+					std::thread::sleep(Duration::from_millis(5));
+				},
+			}
+		};
+		client.pretend_level(wire::NOTEBOOK_LEVEL - 1);
+		let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let host = app
+			.session
+			.attach_client("box", client, welcome)
+			.expect("the host attaches");
+		let file = FileRef { host, path: PathBuf::from("/srv/nb/a.ipynb") };
+		let id = super::open_file(&mut app, file, Where::Default).expect("the block opens");
+		app.render();
+		let name = app.session.host(host).map(|h| h.name.clone()).expect("the host");
+		let (title, detail) = super::kernel::note(&app, id).expect("the too-old note");
+		assert_eq!(title, format!("{name} runs an older Tern"));
+		assert!(detail.ends_with("to run notebooks there."), "{detail}");
+		let view = app.stage.notebook(id).expect("the view mounts");
+		assert!(app.ui.attr(view.note, "hidden").is_none(), "the bar shows");
+		super::kernel::start(&mut app, id);
+		let view = app.stage.notebook(id).expect("the view");
+		assert!(!view.kernel.started(), "nothing starts on the host");
+		assert!(view.kernel.dead.as_deref().is_some_and(|d| d.contains("older Tern")));
 	}
 }

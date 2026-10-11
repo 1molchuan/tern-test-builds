@@ -2,8 +2,9 @@
 //!
 //! Menus: commit, branch, branch folder, tag, stash, file, ref drop and
 //! picked diff rows, each about a repository ([`Origin`]). Actions: copy,
-//! reveal, open in the default app, the external editor, a shell block in
-//! the repository and a remote's web page where web links open. The menus are
+//! reveal, open in the default app and the external editor (for a
+//! repository on this machine, [`here`]), a shell block in the repository
+//! and a remote's web page where web links open. The menus are
 //! Tern's popovers ([`crate::view::menus`]): one is open at a time, and any
 //! press outside it or Escape closes it.
 
@@ -17,6 +18,7 @@ use stencil_git::{
 };
 use stencil_icons::Icon;
 use stencil_kit::{MenuHandle, MenuItem};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use stencil_platform::console::windowless;
 use stencil_ui::NodeId;
 
@@ -563,33 +565,9 @@ pub fn file(app: &mut Tern, origin: &Origin, path: &str, scope: FileScope, x: f3
 				.on_click(move |app: &mut Tern| super::editor::start(app, &o, &p)),
 		);
 	}
-	let editor = app.session.settings.git.external_editor.trim().to_owned();
-	if !editor.is_empty() {
-		let label = editor
-			.split_whitespace()
-			.next()
-			.unwrap_or("editor")
-			.to_owned();
-		let (o, p) = (origin.clone(), p.clone());
-		items.push(
-			MenuItem::new(format!("Open in {label}"))
-				.lead(Icon::Code)
-				.on_click(move |app: &mut Tern| external_editor(app, &o, Some(&p))),
-		);
+	if here(origin) {
+		this_machine_items(app, origin, &p, &mut items);
 	}
-	items.push(item("Open with default app", Icon::Open, {
-		let (o, p) = (origin.clone(), p.clone());
-		move |app| open_default(app, &o, &p)
-	}));
-	let reveal_label = if cfg!(target_os = "macos") {
-		"Show in Finder"
-	} else {
-		"Show in file manager"
-	};
-	items.push(item(reveal_label, Icon::Folder, {
-		let (o, p) = (origin.clone(), p.clone());
-		move |app| reveal_file(app, &o, &p)
-	}));
 	items.push(item("Copy file path", Icon::Copy, {
 		// The path on its host (a remote host's is copied as text all the same).
 		let abs = stencil_files::proto::join(&origin.root.root, p.as_bytes())
@@ -611,6 +589,39 @@ pub fn file(app: &mut Tern, origin: &Origin, path: &str, scope: FileScope, x: f3
 		}));
 	}
 	open_at(app, x, y, items);
+}
+
+/// The file menu's items for apps on this machine: the external editor,
+/// the default app and the file manager.
+fn this_machine_items(app: &Tern, origin: &Origin, p: &str, items: &mut Vec<MenuItem<Tern>>) {
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	{
+		let editor = app.session.settings.git.external_editor.trim();
+		if !editor.is_empty() {
+			let label = editor.split_whitespace().next().unwrap_or("editor");
+			let (o, p) = (origin.clone(), p.to_owned());
+			items.push(
+				MenuItem::new(format!("Open in {label}"))
+					.lead(Icon::Code)
+					.on_click(move |app: &mut Tern| external_editor(app, &o, Some(&p))),
+			);
+		}
+	}
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	let _ = app;
+	items.push(item("Open with default app", Icon::Open, {
+		let (o, p) = (origin.clone(), p.to_owned());
+		move |app| open_default(app, &o, &p)
+	}));
+	let reveal_label = if cfg!(target_os = "macos") {
+		"Show in Finder"
+	} else {
+		"Show in file manager"
+	};
+	items.push(item(reveal_label, Icon::Folder, {
+		let (o, p) = (origin.clone(), p.to_owned());
+		move |app| reveal_file(app, &o, &p)
+	}));
 }
 
 // -------------------------------------------------------------------- drop
@@ -752,28 +763,25 @@ pub fn copy(app: &mut Tern, text: &str) {
 	app.render();
 }
 
+/// Whether `origin`'s repository is on this machine, where its files open
+/// in other apps here (the external editor, the default app, the file
+/// manager); those actions show only then.
+pub const fn here(origin: &Origin) -> bool {
+	crate::session::hosts::on_this_machine(origin.root.host)
+}
+
 /// The absolute path of repository-relative `path` in `origin`'s
-/// repository (the repository root when `None`) on this machine; `None`,
-/// said in a note, for a remote host's repository, whose files other apps
-/// here cannot open.
-fn absolute(app: &mut Tern, origin: &Origin, path: Option<&str>) -> Option<PathBuf> {
-	if !crate::session::hosts::on_this_machine(origin.root.host) {
-		app.session.repos.notes.push(
-			Level::Info,
-			"The repository is on a remote host",
-			"Apps on this machine can't open its files",
-		);
-		app.render();
-		return None;
-	}
+/// repository (the repository root when `None`); [`here`] holds.
+fn absolute(origin: &Origin, path: Option<&str>) -> PathBuf {
 	let root = &origin.root.root;
-	Some(path.map_or_else(|| root.clone(), |p| root.join(p)))
+	path.map_or_else(|| root.clone(), |p| root.join(p))
 }
 
 /// Runs a user-configured command line (`code --wait`) with `arg`. The
 /// window has no console, so on Windows the tool gets none: editors set
 /// here are GUI programs, often behind a `.cmd` shim (`code`) whose
 /// `cmd.exe` would otherwise flash a console window.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn spawn_line(app: &mut Tern, line: &str, arg: &Path, what: &str) {
 	let mut parts = line.split_whitespace();
 	let Some(program) = parts.next() else {
@@ -803,12 +811,11 @@ fn spawn_line(app: &mut Tern, line: &str, arg: &Path, what: &str) {
 	}
 }
 
-/// Opens `path` (or the repository) of `origin`'s repository in the
-/// external editor.
+/// Opens `path` (or the repository) of `origin`'s repository, on this
+/// machine ([`here`]), in the external editor.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub fn external_editor(app: &mut Tern, origin: &Origin, path: Option<&str>) {
-	let Some(target) = absolute(app, origin, path) else {
-		return;
-	};
+	let target = absolute(origin, path);
 	let line = app.session.settings.git.external_editor.clone();
 	spawn_line(app, &line, &target, "editor");
 }
@@ -820,19 +827,16 @@ pub fn external_terminal(app: &mut Tern, origin: &Origin) {
 	app.render();
 }
 
-/// Opens `path` of `origin`'s repository with the system's default
-/// application.
+/// Opens `path` of `origin`'s repository, on this machine ([`here`]),
+/// with the system's default application.
 pub fn open_default(app: &mut Tern, origin: &Origin, path: &str) {
-	if let Some(target) = absolute(app, origin, Some(path)) {
-		app.system.open_path(target);
-	}
+	app.system.open_path(absolute(origin, Some(path)));
 }
 
-/// Shows `path` of `origin`'s repository in Finder / Explorer.
+/// Shows `path` of `origin`'s repository, on this machine ([`here`]), in
+/// Finder / Explorer.
 pub fn reveal_file(app: &mut Tern, origin: &Origin, path: &str) {
-	if let Some(target) = absolute(app, origin, Some(path)) {
-		app.system.reveal_path(target);
-	}
+	app.system.reveal_path(absolute(origin, Some(path)));
 }
 
 /// Opens remote `name`'s web page where web links open (a browser block or

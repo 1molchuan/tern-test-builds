@@ -1,35 +1,35 @@
 //! A [`Conn`] on its own thread, so the UI never waits for SQLite.
 //!
 //! The UI hands the worker [`Op`]s ([`Engine::submit`]) whose events it
-//! drains ([`Engine::drain`]), or closures over the connection
-//! ([`Db::call`]) whose results come through a [`Pending`]. Either kind
-//! runs one at a time, in order, on an [`engine::Session`], and the UI
-//! checks once the window's [`Wake`] fires (the worker wakes it after
-//! every job). A long statement stops at [`Engine::interrupt`]
-//! (`sqlite3_interrupt`); closures that report progress capture their own
-//! channel and call [`Db::wake`]'s handle.
+//! drains ([`Engine::drain`]). They run one at a time, in order, on an
+//! [`engine::Session`], and the UI checks once the window's [`Wake`] fires
+//! (the worker wakes it after every job). A long statement stops at
+//! [`Engine::interrupt`]
+//! (`sqlite3_interrupt`); a long op (import, export) reports
+//! [`Event::Progress`] and stops at its next report once
+//! [`Engine::cancel`]ed.
 //!
 //! ```ignore
 //! let db = Db::spawn(wake);
-//! let mut opened = db.call(|c| c.open(Target::file(path), &options));
+//! let opened = db.submit(Op::Open { target, options, quotes, project: None });
 //! // later, on the UI thread after a wake:
-//! if let Some(result) = opened.take() { … }
+//! for (ticket, event) in db.drain() { … }
 //! ```
 
 use std::{
-	collections::HashSet,
 	sync::{
 		Arc,
-		atomic::{AtomicU64, AtomicUsize, Ordering},
+		atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 	},
 	thread,
+	time::Duration,
 };
 
 use parking_lot::Mutex;
 
 use crate::{
-	conn::{Conn, Log},
-	engine::{self, Generations},
+	conn::Log,
+	engine::{self, Canceled, Generations},
 	ops::{Engine, Event, Op, PageCaps, Ticket},
 };
 
@@ -38,10 +38,11 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// A job for the worker.
 enum Job {
-	/// A closure over the connection.
-	Call(Box<dyn FnOnce(&mut Conn) + Send>),
+	/// Holds the worker until the sender goes (tests queue behind it).
+	#[cfg(test)]
+	Hold(crossbeam_channel::Receiver<()>),
 	/// An op and its ticket.
-	Op(Ticket, Op),
+	Op(Ticket, Box<Op>),
 }
 
 /// What the UI and the worker share.
@@ -52,8 +53,6 @@ struct Shared {
 	queued:    AtomicUsize,
 	/// Ops' events not drained yet.
 	events:    Mutex<Vec<(Ticket, Event)>>,
-	/// Tickets given up on before they ran.
-	canceled:  Mutex<HashSet<Ticket>>,
 }
 
 /// The UI's handle on a connection running on its own thread. Dropping it
@@ -65,29 +64,38 @@ pub struct Db {
 	shared:      Arc<Shared>,
 	/// The connection's statement log.
 	log:         Log,
-	/// The UI's wake.
-	wake:        Wake,
 	/// The last ticket given.
 	ticket:      AtomicU64,
 	/// Each model's current generation.
 	generations: Generations,
+	/// Stops the Execute SQL run under way before its next statement.
+	halt:        Arc<AtomicBool>,
+	/// The tickets given up on.
+	canceled:    Canceled,
 }
 
 impl Db {
 	/// Starts a worker with no database open (send [`Op::Open`]).
 	pub fn spawn(wake: Wake) -> Self {
+		Self::spawn_with(wake, PageCaps::default())
+	}
+
+	/// Starts a worker with no database open whose pages carry at most what
+	/// `caps` allows (an engine serving another host's window).
+	pub fn spawn_with(wake: Wake, caps: PageCaps) -> Self {
 		let (jobs, inbox) = crossbeam_channel::unbounded::<Job>();
 		let shared = Arc::new(Shared {
 			interrupt: Mutex::new(None),
 			queued:    AtomicUsize::new(0),
 			events:    Mutex::new(Vec::new()),
-			canceled:  Mutex::new(HashSet::new()),
 		});
 		let generations = Generations::default();
-		let session = engine::Session::new(Arc::clone(&generations), PageCaps::default());
+		let session = engine::Session::new(Arc::clone(&generations), caps);
 		let log = session.conn().log().clone();
+		let halt = session.halt();
+		let canceled = session.canceled();
+		let finished = Arc::clone(&canceled);
 		let worker = Arc::clone(&shared);
-		let waker = Arc::clone(&wake);
 		thread::Builder::new()
 			.name(String::from("sqlite"))
 			.spawn(move || {
@@ -97,20 +105,23 @@ impl Db {
 					{
 						let _span = tracing::debug_span!("sqlite_job").entered();
 						match job {
-							Job::Call(job) => job(session.conn_mut()),
-							Job::Op(ticket, _) if worker.canceled.lock().remove(&ticket) => {},
+							#[cfg(test)]
+							Job::Hold(wait) => {
+								wait.recv().ok();
+							},
 							Job::Op(ticket, op) => {
-								let reply = session.apply(ticket, op, &mut |event| {
+								let reply = session.apply(ticket, *op, &mut |event| {
 									worker.events.lock().push((ticket, event));
-									waker();
+									wake();
 								});
-								worker.events.lock().push((ticket, Event::Done(reply)));
+								finished.lock().remove(&ticket);
+								worker.events.lock().push((ticket, Event::Done(Box::new(reply))));
 							},
 						}
 					}
 					*worker.interrupt.lock() = session.conn().interrupt_handle();
 					worker.queued.fetch_sub(1, Ordering::AcqRel);
-					waker();
+					wake();
 				}
 				if let Err(error) = session.conn_mut().close() {
 					tracing::warn!(error = %error, "cannot close the database as the worker ends");
@@ -118,7 +129,7 @@ impl Db {
 				tracing::debug!("sqlite worker done");
 			})
 			.expect("spawning the sqlite worker");
-		Self { jobs, shared, log, wake, ticket: AtomicU64::new(0), generations }
+		Self { jobs, shared, log, ticket: AtomicU64::new(0), generations, halt, canceled }
 	}
 
 	/// Queues `job`, counting it.
@@ -129,35 +140,18 @@ impl Db {
 		}
 	}
 
-	/// Runs `job` on the worker after the jobs before it; its result
-	/// arrives in the returned [`Pending`].
-	pub fn call<T: Send + 'static>(
-		&self,
-		job: impl FnOnce(&mut Conn) -> T + Send + 'static,
-	) -> Pending<T> {
-		let (tx, rx) = crossbeam_channel::bounded(1);
-		self.send(Job::Call(Box::new(move |conn: &mut Conn| {
-			// The UI may have dropped its `Pending`: nobody wants the result.
-			let _ = tx.send(job(conn));
-		})));
-		Pending { rx: Some(rx) }
-	}
-
-	/// Whether jobs are queued or running.
-	pub fn busy(&self) -> bool {
-		self.shared.queued.load(Ordering::Acquire) > 0
-	}
-
-	/// The UI's wake, for jobs that report progress before they finish.
-	pub fn wake(&self) -> Wake {
-		Arc::clone(&self.wake)
+	/// Blocks until no op is queued or running (tests, headless tools).
+	pub fn settle(&self) {
+		while self.busy() {
+			thread::sleep(Duration::from_millis(1));
+		}
 	}
 }
 
 impl Engine for Db {
 	fn submit(&self, op: Op) -> Ticket {
 		let ticket = self.ticket.fetch_add(1, Ordering::Relaxed) + 1;
-		self.send(Job::Op(ticket, op));
+		self.send(Job::Op(ticket, Box::new(op)));
 		ticket
 	}
 
@@ -168,13 +162,18 @@ impl Engine for Db {
 	/// `sqlite3_interrupt`: the running statement fails with
 	/// `SQLITE_INTERRUPT`.
 	fn interrupt(&self) {
+		self.halt.store(true, Ordering::Relaxed);
 		if let Some(handle) = self.shared.interrupt.lock().as_ref() {
 			handle.interrupt();
 		}
 	}
 
+	/// Every op still answers: a long one canceled before it started
+	/// stops at its first progress report.
 	fn cancel(&self, ticket: Ticket) {
-		self.shared.canceled.lock().insert(ticket);
+		if ticket <= self.ticket.load(Ordering::Relaxed) {
+			self.canceled.lock().insert(ticket);
+		}
 	}
 
 	fn stale(&self, model: u32, generation: u64) {
@@ -191,37 +190,15 @@ impl Engine for Db {
 	fn chunk(&self, preferred: usize) -> usize {
 		preferred
 	}
+
+	fn busy(&self) -> bool {
+		self.shared.queued.load(Ordering::Acquire) > 0
+	}
 }
 
 impl Drop for Db {
 	fn drop(&mut self) {
 		self.interrupt();
-	}
-}
-
-/// A job's result on its way from the worker.
-pub struct Pending<T> {
-	/// `None` once taken.
-	rx: Option<crossbeam_channel::Receiver<T>>,
-}
-
-impl<T> Pending<T> {
-	/// The result once the job finished (once; `None` before and after).
-	pub fn take(&mut self) -> Option<T> {
-		let value = self.rx.as_ref()?.try_recv().ok()?;
-		self.rx = None;
-		Some(value)
-	}
-
-	/// Whether the result is still to be taken.
-	pub const fn waiting(&self) -> bool {
-		self.rx.is_some()
-	}
-
-	/// Blocks until the job finished (tests, headless tools); `None` when
-	/// the worker is gone or the result was taken.
-	pub fn wait(mut self) -> Option<T> {
-		self.rx.take()?.recv().ok()
 	}
 }
 
@@ -232,20 +209,27 @@ mod tests {
 		time::{Duration, Instant},
 	};
 
-	use super::Db;
+	use super::{Db, Job};
 	use crate::{
 		conn::{OpenOptions, Target},
 		ident::Quotes,
-		ops::{Engine as _, Event, Op, Reply},
+		import::{ImportOptions, Source},
+		ops::{Engine as _, Event, Failed, Op, Reply},
 	};
 
-	#[test]
-	fn jobs_run_in_order_and_report_through_pending() {
-		let db = Db::spawn(Arc::new(|| {}));
-		let first = db.call(|_| 1);
-		let second = db.call(|_| 2);
-		assert_eq!(second.wait(), Some(2));
-		assert_eq!(first.wait(), Some(1));
+	/// Opens a memory database on `db`.
+	fn open(db: &Db) {
+		db.submit(Op::Open {
+			target:  Target::Memory,
+			options: OpenOptions::default(),
+			quotes:  Quotes::Double,
+			project: None,
+		});
+		db.settle();
+		assert!(matches!(
+			db.drain().as_slice(),
+			[(_, Event::Done(reply))] if matches!(**reply, Reply::Opened(Ok(_)))
+		));
 	}
 
 	#[test]
@@ -253,39 +237,54 @@ mod tests {
 		let db = Db::spawn(Arc::new(|| {}));
 		// Holds the worker until the ops below are queued (and one canceled).
 		let (go, wait) = crossbeam_channel::bounded::<()>(0);
-		db.call(move |_| {
-			wait.recv().ok();
-		});
+		db.send(Job::Hold(wait));
 		let open = db.submit(Op::Open {
 			target:  Target::Memory,
 			options: OpenOptions::default(),
 			quotes:  Quotes::Double,
 			project: None,
 		});
-		let canceled = db.submit(Op::Value { sql: String::from("SELECT 1") });
+		let canceled = db.submit(Op::CsvImport {
+			source: Source::Text(String::from("1,2\n3,4\n")),
+			table:  String::from("t"),
+			opts:   ImportOptions::default(),
+		});
 		db.cancel(canceled);
-		let value = db.submit(Op::Value { sql: String::from("SELECT 2") });
+		let value = db.submit(Op::Value { sql: String::from("SELECT count(*) FROM sqlite_schema") });
 		go.send(()).unwrap();
-		db.call(|_| ()).wait();
-		let events = db.drain();
-		assert_eq!(events.len(), 2, "the canceled op never ran");
-		assert!(matches!(&events[0], (t, Event::Done(Reply::Opened(Ok(_)))) if *t == open));
-		assert!(matches!(
-			&events[1],
-			(t, Event::Done(Reply::Value(Ok(crate::Value::Integer(2))))) if *t == value
-		));
+		db.settle();
+		let events: Vec<_> = db
+			.drain()
+			.into_iter()
+			.filter(|(_, e)| matches!(e, Event::Done(_)))
+			.collect();
+		assert_eq!(events.len(), 3, "every op answers");
+		assert!(matches!(&events[0], (t, Event::Done(r)) if matches!(**r, Reply::Opened(Ok(_))) && *t == open));
+		assert!(
+			matches!(&events[1], (t, Event::Done(r)) if matches!(**r, Reply::Imported(Err(None))) && *t == canceled),
+			"the canceled import stops at its first report"
+		);
+		assert!(
+			matches!(
+				&events[2],
+				(t, Event::Done(r)) if matches!(**r, Reply::Value(Ok(crate::Value::Integer(0)))) && *t == value
+			),
+			"and takes its table back"
+		);
 		assert!(db.drain().is_empty());
 	}
 
 	#[test]
 	fn interrupt_stops_the_running_job() {
 		let db = Db::spawn(Arc::new(|| {}));
-		db.call(|c| c.open(Target::Memory, &OpenOptions::default()).map(drop))
-			.wait()
-			.unwrap()
-			.unwrap();
-		let mut running = db.call(|c| {
-			c.count("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c) SELECT i FROM c")
+		open(&db);
+		db.submit(Op::Count {
+			model:      0,
+			generation: 0,
+			sql:        String::from(
+				"WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c) SELECT i FROM c",
+			),
+			count_sql:  None,
 		});
 		assert!(db.busy());
 		// An interrupt before the statement starts is lost: repeat until one
@@ -293,16 +292,18 @@ mod tests {
 		let deadline = Instant::now() + Duration::from_secs(10);
 		let stopped = loop {
 			db.interrupt();
-			if let Some(result) = running.take() {
-				break result;
+			if let Some((_, Event::Done(reply))) = db.drain().into_iter().next() {
+				break reply;
 			}
 			assert!(Instant::now() < deadline, "the job never stopped");
 			std::thread::sleep(Duration::from_millis(10));
 		};
-		assert!(matches!(stopped, Err(crate::Error::Interrupted)));
-		assert_eq!(
-			db.call(|c| c.query_value("SELECT 1").unwrap()).wait(),
-			Some(crate::Value::Integer(1))
-		);
+		assert!(matches!(*stopped, Reply::Counted(Err(Failed::Sql(_)))), "{stopped:?}");
+		db.submit(Op::Value { sql: String::from("SELECT 1") });
+		db.settle();
+		assert!(matches!(
+			db.drain().as_slice(),
+			[(_, Event::Done(reply))] if matches!(**reply, Reply::Value(Ok(crate::Value::Integer(1))))
+		));
 	}
 }

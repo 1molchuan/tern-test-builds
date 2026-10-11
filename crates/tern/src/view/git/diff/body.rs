@@ -889,7 +889,8 @@ fn state(app: &mut Tern, id: u64, show: &Show) {
 				</div>
 			)
 			.root;
-			if let Some(origin) = origin {
+			// The default app is this machine's: for its repositories.
+			if let Some(origin) = origin.filter(menus::here) {
 				ui!(ui, card =>
 					<button class="btn sm" on:click={move |app: &mut Tern, _| menus::open_default(app, &origin, &path)}><i:open/>"Open file"</button>
 				);

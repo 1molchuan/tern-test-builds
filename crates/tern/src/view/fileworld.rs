@@ -799,7 +799,7 @@ fn path_of(app: &Tern, id: u64) -> Result<PathBuf, CommandError> {
 }
 
 /// Waits (real time) for a change on disk to reach the block.
-fn disk_wait() -> Settle<Tern> {
+pub(super) fn disk_wait() -> Settle<Tern> {
 	*UNTIL.lock() = Some(Instant::now() + DISK_WAIT);
 	Settle::Until { done: disk_done, then: SETTLED_MS }
 }

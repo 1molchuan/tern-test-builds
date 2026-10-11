@@ -1,8 +1,9 @@
 //! Executing a SQL tab (DB4S `MainWindow::executeQuery` driving
-//! `RunSql`): the engine's [`Run`] steps one statement per worker job, so
-//! the UI shows each statement's result, pages a returned query into the
-//! results before the next one runs, asks before a statement would commit
-//! and stops between statements or interrupts the one running.
+//! `RunSql`): the engine's run ([`Op::RunStart`]) steps to its next pause
+//! per op, streaming each statement's result, so the UI shows them, pages a
+//! returned query into the results before the next one runs, asks before
+//! a statement would commit and stops between statements or interrupts the
+//! one running.
 //!
 //! Execute (⌘⏎, F5, ⌘R) runs the selection when one is selected, else
 //! everything; Execute current line (⇧F5) runs from just after the last
@@ -20,11 +21,9 @@ use std::time::Duration;
 
 use stencil_editor::Diagnostic;
 use stencil_sqlite::{
-	Pending,
-	conn::{Conn, Source as LogSource},
-	ops::{Engine as _, Status},
-	run::{self, Outcome, Run, Scope, Statement, Step},
-	schema::Schema,
+	conn::Source as LogSource,
+	ops::{Engine as _, Op, Paused, Reply, Ticket},
+	run::{self, Outcome, Scope, Statement, Step},
 };
 use stencil_window::{MessageBox, MessageKind};
 
@@ -40,10 +39,8 @@ pub struct Running {
 	pub tab:       u32,
 	/// What runs.
 	scope:         Scope,
-	/// The run, while no job holds it.
-	run:           Option<Run>,
-	/// The job stepping it.
-	pending:       Option<Pending<Landed>>,
+	/// The op stepping the engine's run.
+	pending:       Option<Ticket>,
 	/// A statement returning rows, waiting for its first page and count.
 	waiting:       Option<Statement>,
 	/// DB4S's `-- EXECUTING … IN 'tab'` header for the log.
@@ -76,32 +73,6 @@ impl Running {
 			"stopping": self.stopping,
 		})
 	}
-}
-
-/// One step's result as the worker reports it.
-struct Landed {
-	/// The run, handed back.
-	run:    Run,
-	/// What the step did; `Err`: the engine failed (no database, a
-	/// savepoint SQLite refused).
-	step:   Result<Option<Step>, String>,
-	/// The connection's status after it.
-	status: Status,
-	/// The schema, once a run that changed it ended.
-	schema: Option<Schema>,
-}
-
-/// Steps `run` once on the worker.
-fn step(c: &mut Conn, mut run: Run) -> Landed {
-	let _span = tracing::debug_span!("sql_step").entered();
-	let step = run.step(c).map_err(|e| e.to_string());
-	finish_landed(c, run, step)
-}
-
-/// The report after a step.
-fn finish_landed(c: &Conn, run: Run, step: Result<Option<Step>, String>) -> Landed {
-	let schema = (run.done() && run.structure_changed()).then(|| c.schema().clone());
-	Landed { run, step, status: stencil_sqlite::engine::status(c), schema }
 }
 
 /// The byte range DB4S executes for `scope` in `text` with the primary
@@ -178,20 +149,17 @@ pub fn execute(app: &mut Tern, id: u64, scope: Scope) {
 	x.res.shown = None;
 	let header = scope.header(&tab.title);
 	let key = tab.key;
-	let pending = db.call(move |c| {
-		let run = match scope {
-			Scope::All => Run::all(c, &text),
-			Scope::Selection => Run::selection(c, &text, range),
-			Scope::Line => Run::line(c, &text, caret),
-		};
-		step(c, run)
-	});
+	let at = if scope == Scope::Line {
+		caret..caret
+	} else {
+		range
+	};
+	let pending = db.submit(Op::RunStart { text, scope, at });
 	x.strip_shown = None;
 	tracing::debug!(block = id, tab = key, ?scope, "sql run started");
 	x.running = Some(Running {
 		tab: key,
 		scope,
-		run: None,
 		pending: Some(pending),
 		waiting: None,
 		header,
@@ -254,54 +222,54 @@ pub fn commit_answer(app: &mut Tern, id: u64, allow: bool) {
 	};
 	r.asking_commit = false;
 	tracing::debug!(block = id, allow, "sql run commit answered");
-	let Some(mut run) = r.run.take() else {
-		return;
-	};
-	r.pending = Some(if allow {
-		run.allow_commit();
-		db.call(move |c| step(c, run))
-	} else {
-		db.call(move |c| {
-			let refused = run
-				.refuse_commit(c)
-				.map(|s| Some(Step::Statement(s)))
-				.map_err(|e| e.to_string());
-			finish_landed(c, run, refused)
-		})
-	});
+	r.pending = Some(db.submit(Op::RunCommit { allow }));
 	app.render();
 }
 
-/// Takes block `id`'s step results and the waiting statement's first
-/// page; whether anything landed.
+/// Takes block `id`'s statements that ran, its run's pause and the
+/// waiting statement's first page; whether anything landed.
 pub fn poll(app: &mut Tern, id: u64) -> bool {
-	let landed = app
-		.stage
-		.sqlite_mut(id)
-		.and_then(|v| v.execute.running.as_mut())
-		.and_then(|r| r.pending.as_mut().and_then(Pending::take));
-	if let Some(landed) = landed {
-		apply(app, id, landed);
-		return true;
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return false;
+	};
+	let Some(ticket) = view.execute.running.as_ref().and_then(|r| r.pending) else {
+		return rows_ready(app, id);
+	};
+	let ran = view.inbox.take_ran(ticket);
+	let reply = view.inbox.take_ticket(ticket);
+	let mut landed = !ran.is_empty();
+	for statement in ran {
+		show(app, id, statement);
 	}
-	rows_ready(app, id)
+	match reply {
+		Some(Reply::Paused(paused)) => {
+			apply(app, id, paused);
+			landed = true;
+		},
+		Some(other) => {
+			tracing::warn!(block = id, ?other, "a sql run got an unexpected reply");
+			end(app, id);
+			landed = true;
+		},
+		None => {},
+	}
+	landed || rows_ready(app, id)
 }
 
-/// Applies a step's result.
-fn apply(app: &mut Tern, id: u64, landed: Landed) {
+/// Applies where the run paused.
+fn apply(app: &mut Tern, id: u64, paused: Paused) {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return;
 	};
-	view.status = landed.status;
-	if let Some(schema) = landed.schema {
+	view.status = paused.status;
+	if let Some(schema) = paused.schema {
 		view.set_schema(schema);
 	}
 	let Some(r) = view.execute.running.as_mut() else {
 		return;
 	};
 	r.pending = None;
-	r.run = Some(landed.run);
-	match landed.step {
+	match paused.step {
 		Err(message) => {
 			let tab = r.tab;
 			tracing::warn!(block = id, error = %message, "sql run step failed");
@@ -336,23 +304,28 @@ fn apply(app: &mut Tern, id: u64, landed: Landed) {
 				Asked::Commit,
 			);
 		},
-		Ok(Some(Step::Statement(statement))) => statement_ran(app, id, statement),
+		Ok(Some(Step::Statement(statement))) => {
+			if !show(app, id, statement) {
+				next(app, id);
+			}
+		},
 	}
 }
 
-/// Shows what `statement` did and goes on (or ends the run).
-fn statement_ran(app: &mut Tern, id: u64, statement: Statement) {
+/// Shows what `statement` did; whether it waits for its first page (the
+/// run goes on once it landed).
+fn show(app: &mut Tern, id: u64, statement: Statement) -> bool {
 	let settings = app.session.settings.sqlite.clone();
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.sqlite_mut(id) else {
-		return;
+		return false;
 	};
 	let Some(db) = view.db.as_ref() else {
-		return;
+		return false;
 	};
 	let x = &mut view.execute;
 	let Some(r) = x.running.as_mut() else {
-		return;
+		return false;
 	};
 	r.done += 1;
 	let key = r.tab;
@@ -361,8 +334,7 @@ fn statement_ran(app: &mut Tern, id: u64, statement: Statement) {
 		if let Some(r) = x.running.as_mut() {
 			r.last = Some((statement.clone(), statement.status(None, Duration::ZERO)));
 		}
-		next(app, id);
-		return;
+		return false;
 	};
 	let tab = &mut x.tabs[i];
 	x.res.shown = None;
@@ -373,7 +345,7 @@ fn statement_ran(app: &mut Tern, id: u64, statement: Statement) {
 			if let Some(r) = x.running.as_mut() {
 				r.waiting = Some(statement);
 			}
-			return;
+			return true;
 		},
 		Outcome::Returned { rows } => tab.results.set_rows(rows.clone()),
 		Outcome::Error { message, offset } => {
@@ -393,7 +365,7 @@ fn statement_ran(app: &mut Tern, id: u64, statement: Statement) {
 	}
 	let status = statement.status(None, Duration::ZERO);
 	record(app, id, statement, status);
-	next(app, id);
+	false
 }
 
 /// Logs `statement` with `status` and shows it in the message pane.
@@ -489,25 +461,16 @@ fn next(app: &mut Tern, id: u64) {
 	let Some(r) = view.execute.running.as_mut() else {
 		return;
 	};
-	let failed = r.last.as_ref().is_some_and(|(s, _)| !s.ok());
-	let Some(mut run) = r.run.take() else {
-		return;
-	};
-	if run.done() || failed {
-		r.run = Some(run);
-		end(app, id);
-		return;
-	}
-	r.pending = Some(if r.stopping {
+	if r.stopping {
 		// Stopped between statements: the run ends (and rereads the
 		// schema when it changed it).
-		db.call(move |c| {
-			let stopped = run.stop(c).map(|()| None).map_err(|e| e.to_string());
-			finish_landed(c, run, stopped)
-		})
+		r.pending = Some(db.submit(Op::RunStop));
+	} else if r.last.as_ref().is_some_and(|(s, _)| !s.ok()) {
+		// A failing statement ended the engine's run.
+		end(app, id);
 	} else {
-		db.call(move |c| step(c, run))
-	});
+		r.pending = Some(db.submit(Op::RunContinue));
+	}
 }
 
 /// Ends block `id`'s run: the message pane's summary, the user's log

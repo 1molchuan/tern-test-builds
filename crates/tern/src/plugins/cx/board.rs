@@ -12,7 +12,10 @@ use stencil_plugins::api::json as luajson;
 
 use super::{Shared, app_id, borrow, lua_id};
 use crate::{
-	session::{Pane, file::Where, hosts},
+	session::{
+		file::{FileRef, Where},
+		hosts,
+	},
 	view::{
 		Tern,
 		board::{self, api},
@@ -49,7 +52,10 @@ impl UserData for BoardCx<'_> {
 					));
 				},
 			};
-			Ok(lua_id(board::open_path(&mut app, &path, how)))
+			let file = FileRef { host: hosts::LOCAL, path };
+			board::open_path(&mut app, &file, how)
+				.map(lua_id)
+				.ok_or_else(|| mlua::Error::runtime("this machine is not attached"))
 		});
 		methods.add_method("boards", |lua, cx, ()| {
 			let mut app = borrow(&cx.app)?;
@@ -59,7 +65,7 @@ impl UserData for BoardCx<'_> {
 				if let Some(board) = pane.board() {
 					opened.push(json!({"pane":lua_id(pane.id), "path":board.path, "open":true}));
 				}
-				if hosts::host_of(pane.id) == hosts::LOCAL {
+				if hosts::on_this_machine(hosts::host_of(pane.id)) {
 					dirs.insert(pane.cwd.clone());
 				}
 			}
@@ -177,7 +183,7 @@ fn path_in(app: &Tern, text: &str) -> mlua::Result<PathBuf> {
 			.session
 			.focused()
 			.ok_or_else(|| mlua::Error::runtime("no focused pane for relative board path"))?;
-		if hosts::host_of(pane.id) != hosts::LOCAL {
+		if !hosts::on_this_machine(hosts::host_of(pane.id)) {
 			return Err(mlua::Error::runtime("use an absolute local board path from a remote pane"));
 		}
 		pane.cwd.join(path)
@@ -185,19 +191,38 @@ fn path_in(app: &Tern, text: &str) -> mlua::Result<PathBuf> {
 	Ok(std::fs::canonicalize(&path).unwrap_or(path))
 }
 
-/// Uses the card reference's owning board without asking for UI focus.
+/// Uses the card reference's owning board without asking for UI focus: the
+/// mounted board whose model generation it names (on any host), else its
+/// path on this machine.
 fn card_call(
 	lua: &Lua,
 	cx: &BoardCx<'_>,
 	op: &str,
 	args: serde_json::Value,
 ) -> mlua::Result<AnyUserData> {
-	let (path, ..) = api::decode(&args["card"]).map_err(mlua::Error::runtime)?;
-	call(lua, cx, Value::String(lua.create_string(path.to_string_lossy().as_bytes())?), op, args)
+	let (path, epoch, _) = api::decode(&args["card"]).map_err(mlua::Error::runtime)?;
+	let mounted = {
+		let app = borrow(&cx.app)?;
+		api::by_epoch(&app, epoch)
+	};
+	let spec = match mounted {
+		Some(id) => Value::Integer(lua_id(id)),
+		None => Value::String(lua.create_string(path.to_string_lossy().as_bytes())?),
+	};
+	call(lua, cx, spec, op, args)
 }
 
-/// Runs mounted edits immediately; closed-file work stays off the window
-/// thread.
+/// The board pane `id` names.
+fn board_pane(app: &Tern, id: u64) -> mlua::Result<u64> {
+	app.session
+		.pane(id)
+		.filter(|p| p.board().is_some())
+		.map(|p| p.id)
+		.ok_or_else(|| mlua::Error::runtime("no such board pane"))
+}
+
+/// Runs mounted edits at once and holds the call until their save settles;
+/// closed-file work stays off the window thread.
 fn call(
 	lua: &Lua,
 	cx: &BoardCx<'_>,
@@ -206,24 +231,20 @@ fn call(
 	args: serde_json::Value,
 ) -> mlua::Result<AnyUserData> {
 	let mut app = borrow(&cx.app)?;
-	let path = match spec {
-		Value::Integer(id) => app
-			.session
-			.pane(app_id(id))
-			.and_then(Pane::board)
-			.map(|b| b.path.clone())
-			.ok_or_else(|| mlua::Error::runtime("no such board pane"))?,
-		Value::Number(id) if id.fract() == 0.0 => app
-			.session
-			.pane(app_id(id as i64))
-			.and_then(Pane::board)
-			.map(|b| b.path.clone())
-			.ok_or_else(|| mlua::Error::runtime("no such board pane"))?,
-		Value::String(text) => path_in(&app, &text.to_str()?)?,
+	// A pane id addresses its board on any host; a path, this machine's.
+	let (mounted, path) = match spec {
+		Value::Integer(id) => (Some(board_pane(&app, app_id(id))?), None),
+		Value::Number(id) if id.fract() == 0.0 => (Some(board_pane(&app, app_id(id as i64))?), None),
+		Value::String(text) => {
+			let path = path_in(&app, &text.to_str()?)?;
+			(api::pane(&app, &path), Some(path))
+		},
 		_ => return Err(mlua::Error::runtime("board must be a path or board pane id")),
 	};
-	if let Some(id) = api::pane(&app, &path) {
+	if let Some(id) = mounted {
 		let op = op.to_string();
+		// The operation's result while its save runs.
+		let mut done: Option<serde_json::Value> = None;
 		return crate::plugins::pending::hold(
 			lua,
 			&mut app,
@@ -233,22 +254,29 @@ fn call(
 				if app.session.pane(id).is_none() {
 					return Some(Err("board pane closed".into()));
 				}
+				if let Some(value) = &done {
+					return api::saved(app, id).map(|saved| saved.map(|()| value.clone()));
+				}
 				if app.stage.board(id).is_none() {
 					app.render();
 				}
 				app.stage.board(id)?;
-				let result = api::mounted(app, id, &op, &args);
-				if result
-					.as_ref()
-					.is_err_and(|s| s.starts_with("board has not loaded"))
-				{
-					None
-				} else {
-					Some(result)
+				match api::mounted(app, id, &op, &args) {
+					Err(e) if e.starts_with("board has not loaded") => None,
+					Err(e) => Some(Err(e)),
+					Ok((value, false)) => Some(Ok(value)),
+					Ok((value, true)) => {
+						let saved = api::saved(app, id).map(|saved| saved.map(|()| value.clone()));
+						done = Some(value);
+						saved
+					},
 				}
 			}),
 		);
 	}
+	let Some(path) = path else {
+		return Err(mlua::Error::runtime("no such board pane"));
+	};
 	let files = Arc::clone(&app.boards.files);
 	let op = op.to_string();
 	let (send, recv) = crossbeam_channel::bounded(1);

@@ -42,24 +42,28 @@ fn narrow(v: i64) -> u32 {
 /// notebook.
 fn kernel(app: &mut Tern) {
 	let sec = section(app, "Kernel");
-	text(
-		app,
-		sec,
-		"Python interpreter",
-		"The Python every notebook's kernel runs, unless a notebook chose its own. Empty picks one \
-		 for each notebook.",
-		"Automatic: the folder's virtual environment, else python3",
-		|s| {
-			s.notebook
-				.python
-				.as_ref()
-				.map_or_default(|p| p.to_string_lossy().into_owned())
-		},
-		|s, v| {
-			let v = v.trim();
-			s.notebook.python = (!v.is_empty()).then(|| PathBuf::from(v));
-		},
-	);
+	// A path on this machine: only where its kernels run (a browser tab
+	// and iOS run every kernel on a host, with the host's own choice).
+	if cfg!(not(any(target_arch = "wasm32", target_os = "ios"))) {
+		text(
+			app,
+			sec,
+			"Python interpreter on this machine",
+			"The Python this machine's notebooks' kernels run, unless a notebook chose its own. \
+			 Empty picks one for each notebook. Notebooks on other hosts pick on their host.",
+			"Automatic: the folder's virtual environment, else python3",
+			|s| {
+				s.notebook
+					.python
+					.as_ref()
+					.map_or_default(|p| p.to_string_lossy().into_owned())
+			},
+			|s, v| {
+				let v = v.trim();
+				s.notebook.python = (!v.is_empty()).then(|| PathBuf::from(v));
+			},
+		);
+	}
 	switch(
 		app,
 		sec,

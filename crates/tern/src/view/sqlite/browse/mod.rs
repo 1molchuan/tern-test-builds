@@ -763,7 +763,7 @@ pub fn with_grid(app: &mut Tern, id: u64, slot: u32, f: &mut dyn FnMut(GridCtx<'
 		styles,
 		display,
 		colors,
-		db: super::engine_of(db.as_ref()),
+		db: db.as_deref(),
 		editable: can,
 	};
 	f(GridCtx { ui, grid, model: &mut cells });
@@ -919,7 +919,7 @@ pub fn sync(
 		}
 	}
 	let row_height = row_height(font.1);
-	if let (Some(tab), Some(db)) = (browse.tabs.get_mut(current), view.db.as_ref()) {
+	if let (Some(tab), Some(db)) = (browse.tabs.get_mut(current), view.db.as_deref()) {
 		let table_settings = block
 			.project
 			.settings(&tab.table)

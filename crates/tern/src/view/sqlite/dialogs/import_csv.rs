@@ -29,9 +29,12 @@ use stencil_kit::{
 	ToastLevel, form,
 	grid::{Cell, CellKind, EditMode, Grid, GridCtx, GridEvent, GridModel, Header},
 };
-use stencil_sqlite::import::{
-	self, Answer, Decision, ImportField, ImportOptions, Imported, NumberLocale, OnConflict, Preview,
-	Proceed, Source,
+use stencil_sqlite::{
+	import::{
+		self, Answer, Decision, ImportOptions, ImportOutcome, Imported, NumberLocale, OnConflict,
+		Preview, Proceed, Source,
+	},
+	ops::{self, CsvReply, Op},
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
 use stencil_window::{
@@ -1462,9 +1465,12 @@ fn preview(app: &mut Tern, id: u64) {
 	let Some((seq, source, opts)) = asked else {
 		return;
 	};
-	super::query(app, id, move |_| {
-		let result = import::preview(&source, &opts, import::PREVIEW_ROWS).map_err(|e| e.to_string());
-		Box::new(move |app: &mut Tern, id: u64| previewed(app, id, seq, result))
+	super::query(app, id, Op::CsvPreview { source, opts }, move |app, id, reply| {
+		let result = match reply {
+			ops::Reply::Csv(CsvReply::Preview(result)) => result,
+			_ => Err(String::from("The preview didn't run")),
+		};
+		previewed(app, id, seq, result);
 	});
 }
 
@@ -1521,31 +1527,24 @@ fn match_similar(app: &mut Tern, id: u64) {
 	}) else {
 		return;
 	};
-	super::query(app, id, move |_| {
-		let fields: Vec<Option<Vec<ImportField>>> = sources
-			.iter()
-			.map(|s| import::fields(s, &opts).ok())
-			.collect();
-		let base = fields.get(selected).cloned().flatten();
-		let similar: Vec<bool> = fields
-			.iter()
-			.map(|f| matches!((&base, f), (Some(a), Some(b)) if import::similar(a, b)))
-			.collect();
-		Box::new(move |app: &mut Tern, id: u64| {
-			update(app, id, false, |_, d| {
-				for (e, same) in d.files.iter_mut().zip(similar) {
-					if e.state.done() {
-						continue;
-					}
-					e.checked = same;
-					e.state = if same {
-						FileState::Similar
-					} else {
-						FileState::Waiting
-					};
+	let op = Op::CsvSimilar { sources, opts, selected };
+	super::query(app, id, op, move |app, id, reply| {
+		let ops::Reply::Csv(CsvReply::Similar(similar)) = reply else {
+			return;
+		};
+		update(app, id, false, |_, d| {
+			for (e, same) in d.files.iter_mut().zip(similar) {
+				if e.state.done() {
+					continue;
 				}
-			});
-		})
+				e.checked = same;
+				e.state = if same {
+					FileState::Similar
+				} else {
+					FileState::Waiting
+				};
+			}
+		});
 	});
 }
 
@@ -1616,11 +1615,13 @@ fn next(app: &mut Tern, id: u64) {
 		None => {},
 		Some(Step::Finish) => finish(app, id, None),
 		Some(Step::Decide(i, table, source, opts, asked)) => {
-			super::query(app, id, move |conn| {
-				let result = import::fields(&source, &opts)
-					.map(|fields| import::decide(conn, &table, &fields, &asked))
-					.map_err(|e| e.to_string());
-				Box::new(move |app: &mut Tern, id: u64| decided(app, id, i, table, result))
+			let op = Op::CsvDecide { source, opts, table: table.clone(), asked };
+			super::query(app, id, op, move |app, id, reply| {
+				let result = match reply {
+					ops::Reply::Csv(CsvReply::Decided(result)) => result,
+					_ => Err(String::from("The import didn't run")),
+				};
+				decided(app, id, i, table, result);
 			});
 		},
 	}
@@ -1696,21 +1697,15 @@ fn start(app: &mut Tern, id: u64, i: usize, table: String) {
 	else {
 		return;
 	};
-	let started = super::job(app, id, &format!("Importing {label}\u{2026}"), move |conn, meter| {
-		let _span = tracing::debug_span!("sqlite.import_csv", file = i).entered();
-		let result =
-			import::import(conn, &source, &table, &opts, &mut |p| meter.tick(p.done, p.total))
-				.map_err(|e| match e {
-					stencil_sqlite::Error::Interrupted => None,
-					e => {
-						tracing::warn!("CSV import failed");
-						Some(e.to_string())
-					},
-				});
-		if let Ok(done) = &result {
-			tracing::debug!(rows = done.rows, created = done.created, "CSV import finished");
-		}
-		Box::new(move |app: &mut Tern, id: u64| imported(app, id, i, result))
+	let title = format!("Importing {label}\u{2026}");
+	let op = Op::CsvImport { source, table, opts };
+	let started = super::job(app, id, &title, op, move |app, id, reply| {
+		let result = match reply {
+			ops::Reply::Imported(Ok(ImportOutcome::Csv(done))) => Ok(done),
+			ops::Reply::Imported(Err(e)) => Err(e),
+			_ => Err(Some(String::from("The import didn't run"))),
+		};
+		imported(app, id, i, result);
 	});
 	if !started {
 		finish(app, id, None);

@@ -15,27 +15,40 @@ use std::{
 	collections::HashMap,
 	fmt::Write as _,
 	path::{Path, PathBuf},
+	sync::Arc,
 };
 
 use serde_json::{Value, json};
 use stencil_kit::{MenuItem, ToastLevel};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use stencil_notebook::kernel::Kernel;
 use stencil_notebook::{
 	CellKind, MimeBundle,
 	kernel::{
-		Completions, Done, Engine, Event as KernelEvent, Execute, FigureFormat, Info, Kernel,
-		RequestId, Spec, Status, Variable,
+		Completions, Done, Engine, Event as KernelEvent, Execute, FigureFormat, Info, RequestId,
+		Status, Variable,
 	},
-	python,
+	python::Interpreter,
 };
 use stencil_ui::Event;
-use stencil_window::{MessageBox, MessageKind};
+use stencil_window::{FileFilter, MessageBox, MessageKind};
 use web_time::Instant;
 
-use super::{Phase, io::Ask, model::Run};
+use super::{
+	Phase,
+	io::{self, Ask},
+	model::Run,
+};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use crate::notebook::host;
 use crate::{
+	daemon::{
+		client::{HostKernel, NotebookSession},
+		notebook::{NotebookReply, NotebookRequest, Running},
+	},
 	session::{
 		Pane,
-		hosts::{host_of, on_this_machine},
+		hosts::{HostId, host_of, on_this_machine},
 	},
 	settings::notebook::FigureFormat as FigureSetting,
 	view::{
@@ -43,6 +56,48 @@ use crate::{
 		pathask::{self, PathAsk, PathKind},
 	},
 };
+
+/// Whether host `host`'s kernels run in this window's process: this
+/// machine's, in a build that runs processes (not a browser tab or iOS).
+pub const fn runs_here(host: HostId) -> bool {
+	on_this_machine(host) && cfg!(not(any(target_arch = "wasm32", target_os = "ios")))
+}
+
+/// Why block `id`'s cells can't run, as a bar shows it (title, detail):
+/// an iPhone or iPad's own notebook, or a host running an older Tern.
+pub fn note(app: &Tern, id: u64) -> Option<(String, String)> {
+	let host = host_of(id);
+	if runs_here(host) {
+		return None;
+	}
+	if on_this_machine(host) {
+		return Some((
+			String::from("This iPhone can't run Python"),
+			String::from("Open the notebook from a remote host to run it."),
+		));
+	}
+	let client = app.session.screen_client(host)?;
+	if client.runs_notebooks() {
+		return None;
+	}
+	let name = app.session.host(host).map_or("The host", |h| h.name.as_str());
+	let old = crate::view::hosts::too_old(name, "run notebooks there");
+	Some((old.title, old.detail))
+}
+
+/// Why block `id`'s kernel can't start now ([`note`], or its host is not
+/// connected), as one message.
+fn cant_start(app: &Tern, id: u64) -> Option<String> {
+	let host = host_of(id);
+	if let Some((title, detail)) = note(app, id) {
+		return Some(format!("{title}\n{detail}"));
+	}
+	if runs_here(host) || app.session.screen_client(host).is_some() {
+		return None;
+	}
+	let name = app.session.host(host).map_or("The host", |h| h.name.as_str());
+	Some(format!("{name} isn't connected\nCells run there once it is back."))
+}
 
 /// What the kernel chip shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +139,17 @@ pub struct Input {
 }
 
 /// A started kernel and the interpreter it runs.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 type Started = Result<(Kernel, PathBuf), String>;
+
+/// A kernel start in progress.
+enum Starting {
+	/// On a worker here.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Here(crossbeam_channel::Receiver<Started>),
+	/// By the block's host's daemon (its `Started` answers).
+	Host,
+}
 
 /// One block's kernel and what waits on it.
 #[derive(Default)]
@@ -94,7 +159,17 @@ pub struct Runner {
 	/// The kernel, once started.
 	kernel:          Option<Box<dyn Engine>>,
 	/// A start in progress.
-	starting:        Option<crossbeam_channel::Receiver<Started>>,
+	starting:        Option<Starting>,
+	/// The kernel session with the block's host's daemon (blocks on
+	/// other hosts).
+	session:         Option<Arc<NotebookSession>>,
+	/// Starts on the host given up on whose answers are still to come.
+	stale:           u32,
+	/// Where the interpreter picker opens once the list arrives.
+	picking:         Option<(f32, f32)>,
+	/// This machine's interpreter listing on a worker.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	listing:         Option<crossbeam_channel::Receiver<Vec<Interpreter>>>,
 	/// The interpreter the kernel runs (or is starting).
 	pub python:      Option<PathBuf>,
 	/// What the kernel reported about itself.
@@ -213,18 +288,27 @@ impl Runner {
 		})
 	}
 
-	/// Ends the kernel (gracefully, off the UI thread) and forgets what
-	/// waited on it.
+	/// Ends the kernel (gracefully: off the UI thread here, a `Shutdown`
+	/// to its host elsewhere) and forgets what waited on it.
 	pub fn shutdown(&mut self) {
 		self.epoch = self.epoch.wrapping_add(1);
 		if let Some(kernel) = self.kernel.take() {
 			tracing::info!(pid = ?kernel.pid(), "notebook kernel shutting down");
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			std::thread::Builder::new()
 				.name(String::from("notebook-kernel-stop"))
 				.spawn(move || kernel.shutdown())
 				.ok();
+			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			kernel.shutdown();
 		}
-		self.starting = None;
+		if let Some(Starting::Host) = self.starting.take() {
+			// Its `Started` still comes; the kernel it reports ends.
+			if let Some(session) = &self.session {
+				session.send(&NotebookRequest::Shutdown);
+			}
+			self.stale += 1;
+		}
 		self.status = None;
 		self.info = None;
 		self.waiting.clear();
@@ -246,72 +330,121 @@ fn label(info: &Info) -> String {
 	}
 }
 
-/// Where kernels install their package and outputs write their pages:
-/// Tern's cache folder (`…/Tern/notebook`), else the temp folder.
-pub fn runtime_dir() -> PathBuf {
-	stencil_platform::user::Env::current()
-		.cache_dir("Tern")
-		.unwrap_or_else(std::env::temp_dir)
-		.join("notebook")
+/// The interpreter block `id` asks for: its own (a path on its host), else
+/// on this machine the setting's (`None`: the automatic choice).
+fn chosen(app: &Tern, id: u64) -> Option<PathBuf> {
+	let own = app
+		.session
+		.pane(id)
+		.and_then(Pane::notebook)
+		.and_then(|b| b.python.clone());
+	if on_this_machine(host_of(id)) {
+		own.or_else(|| app.session.settings.notebook.python.clone())
+	} else {
+		own
+	}
 }
 
-/// The interpreter block `id` asks for: its own, else the setting's (`None`:
-/// the automatic choice).
-fn chosen(app: &Tern, id: u64) -> Option<PathBuf> {
+/// Block `id`'s notebook folder (`~` on another host without one).
+fn folder(app: &Tern, id: u64) -> PathBuf {
 	app.session
 		.pane(id)
 		.and_then(Pane::notebook)
-		.and_then(|b| b.python.clone())
-		.or_else(|| app.session.settings.notebook.python.clone())
+		.and_then(|b| b.path.parent().map(Path::to_path_buf))
+		.filter(|d| !d.as_os_str().is_empty())
+		.unwrap_or_else(|| {
+			if on_this_machine(host_of(id)) {
+				crate::session::home_dir()
+			} else {
+				PathBuf::from("~")
+			}
+		})
 }
 
-/// Starts block `id`'s kernel unless it runs or starts: the interpreter
-/// resolved, probed and spawned on a worker; [`poll`] takes it.
+/// Starts block `id`'s kernel unless it runs or starts: here the
+/// interpreter resolved, probed and spawned on a worker, elsewhere by its
+/// host's daemon; [`poll`] takes it. A block whose host can't run it
+/// gets the reason as a death.
 pub fn start(app: &mut Tern, id: u64) {
-	let Some(block) = app.session.pane(id).and_then(Pane::notebook).cloned() else {
+	if app.session.pane(id).and_then(Pane::notebook).is_none()
+		|| app.stage.notebook(id).is_none_or(|v| v.kernel.started())
+	{
 		return;
-	};
+	}
 	let chosen = chosen(app, id);
 	let figure_format = match app.session.settings.notebook.figure_format {
 		FigureSetting::Png => FigureFormat::Png,
 		FigureSetting::Retina => FigureFormat::Retina,
 		FigureSetting::Svg => FigureFormat::Svg,
 	};
+	if let Some(why) = cant_start(app, id) {
+		on_death(app, id, &why, false);
+		return;
+	}
+	let cwd = folder(app, id);
+	if runs_here(host_of(id)) {
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		start_here(app, id, chosen, cwd, figure_format);
+	} else {
+		start_on_host(app, id, chosen, &cwd, figure_format);
+	}
+}
+
+/// Asks block `id`'s host's daemon to start its kernel in `cwd` on
+/// `chosen`.
+fn start_on_host(
+	app: &mut Tern,
+	id: u64,
+	chosen: Option<PathBuf>,
+	cwd: &Path,
+	figure_format: FigureFormat,
+) {
+	let Tern { session, stage, .. } = app;
+	let (Some(client), Some(view)) = (session.screen_client(host_of(id)), stage.notebook_mut(id))
+	else {
+		return;
+	};
+	let kernel = Arc::clone(
+		view
+			.kernel
+			.session
+			.get_or_insert_with(|| Arc::new(client.notebook_session(id))),
+	);
+	kernel.reattach(client);
+	view.kernel.starting = Some(Starting::Host);
+	view.kernel.dead = None;
+	view.kernel.python.clone_from(&chosen);
+	tracing::info!(id, python = ?chosen, cwd = %cwd.display(), "starting a notebook kernel on its host");
+	kernel.send(&NotebookRequest::Start {
+		block: id,
+		nonce: client.nonce(),
+		python: chosen.map(|p| p.to_string_lossy().into_owned()),
+		dir: cwd.to_string_lossy().into_owned(),
+		figure_format,
+	});
+}
+
+/// Starts block `id`'s kernel on this machine, on a worker.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn start_here(
+	app: &mut Tern,
+	id: u64,
+	chosen: Option<PathBuf>,
+	cwd: PathBuf,
+	figure_format: FigureFormat,
+) {
 	let wake = app.notebooks.wake();
 	let Some(view) = app.stage.notebook_mut(id) else {
 		return;
 	};
-	if view.kernel.started() {
-		return;
-	}
-	let cwd = block
-		.path
-		.parent()
-		.map_or_else(crate::session::home_dir, Path::to_path_buf);
 	let (tx, rx) = crossbeam_channel::bounded(1);
-	view.kernel.starting = Some(rx);
+	view.kernel.starting = Some(Starting::Here(rx));
 	view.kernel.dead = None;
 	view.kernel.python.clone_from(&chosen);
 	tracing::info!(id, python = ?chosen, cwd = %cwd.display(), "starting notebook kernel");
 	let worker = move || {
-		let env = stencil_login::env::pane("python3", &[]).map(<[(String, String)]>::to_vec);
-		let started = (|| {
-			let python = chosen
-				.or_else(|| python::default_for(&cwd, env.as_deref()))
-				.ok_or_else(|| {
-					String::from(
-						"No Python interpreter found: install Python 3, or choose one from the kernel \
-						 menu.",
-					)
-				})?;
-			python::probe(&python, env.as_deref())
-				.map_err(|e| format!("{}: {e}", python.display()))?;
-			let spec =
-				Spec { python: python.clone(), cwd, env, runtime: runtime_dir(), figure_format };
-			let kernel = Kernel::start(spec, std::sync::Arc::clone(&wake))
-				.map_err(|e| format!("{}: {e}", python.display()))?;
-			Ok((kernel, python))
-		})();
+		let started = host::start(chosen, &cwd, figure_format, Arc::clone(&wake))
+			.map(|(process, python)| (Kernel::from(process), python));
 		let _ = tx.send(started);
 		wake();
 	};
@@ -416,16 +549,69 @@ fn stamp(cell: &mut super::model::Cell, what: &str) {
 /// Takes block `id`'s finished start and drains its kernel's events into
 /// the cells; whether anything landed.
 pub fn poll(app: &mut Tern, id: u64) -> bool {
+	connect(app, id);
 	let stop_on_error = app.session.settings.notebook.stop_on_error;
 	let record = app.session.settings.notebook.record_timing;
 	let mut landed = false;
 	let mut died = None;
 	let mut started_now = false;
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	listed(app, id);
 	{
-		let Some(view) = app.stage.notebook_mut(id) else {
+		let Tern { session, stage, .. } = &mut *app;
+		let Some(view) = stage.notebook_mut(id) else {
 			return false;
 		};
-		if let Some(rx) = &view.kernel.starting
+		let host = session.host(host_of(id)).map_or("the host", |h| h.name.as_str());
+		let replies = view.kernel.session.as_ref().map_or_default(|s| s.take());
+		for reply in replies {
+			match reply {
+				NotebookReply::Started(result) => {
+					if view.kernel.stale > 0 {
+						view.kernel.stale -= 1;
+						continue;
+					}
+					if !matches!(view.kernel.starting, Some(Starting::Host)) {
+						continue;
+					}
+					view.kernel.starting = None;
+					landed = true;
+					match result {
+						Ok(running) => {
+							tracing::info!(id, pid = ?running.info.as_ref().map(|i| i.pid), python = %running.python, "notebook kernel started on its host");
+							adopt(&mut view.kernel, &running, host);
+							started_now = true;
+						},
+						Err(message) => {
+							tracing::warn!(id, error = %message, "notebook kernel didn't start on its host");
+							died = Some((message, false));
+						},
+					}
+				},
+				NotebookReply::Attached { running: Some(running) } => {
+					// A parked kernel picked up (a reloaded tab): unless one
+					// runs or starts already.
+					if !view.kernel.started() {
+						tracing::info!(id, python = %running.python, "notebook kernel adopted");
+						adopt(&mut view.kernel, &running, host);
+						landed = true;
+					}
+				},
+				NotebookReply::Failed(why) => {
+					tracing::warn!(id, error = %why, "notebook session refused");
+					if matches!(view.kernel.starting, Some(Starting::Host)) {
+						view.kernel.starting = None;
+						died = Some((why, false));
+					}
+				},
+				NotebookReply::Attached { running: None }
+				| NotebookReply::Event { .. }
+				| NotebookReply::Interpreters { .. }
+				| NotebookReply::Done { .. } => {},
+			}
+		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if let Some(Starting::Here(rx)) = &view.kernel.starting
 			&& let Ok(result) = rx.try_recv()
 		{
 			view.kernel.starting = None;
@@ -463,6 +649,66 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 		on_death(app, id, &message, was_running);
 	}
 	landed
+}
+
+/// Opens block `id`'s interpreter picker once this machine's listing on a
+/// worker lands.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn listed(app: &mut Tern, id: u64) {
+	let Some(view) = app.stage.notebook_mut(id) else {
+		return;
+	};
+	let Some(Ok(list)) = view.kernel.listing.as_ref().map(crossbeam_channel::Receiver::try_recv)
+	else {
+		return;
+	};
+	view.kernel.listing = None;
+	interpreters_found(app, id, Ok(list));
+}
+
+/// Keeps block `id`'s kernel session with its host on the host's current
+/// connection (S6), opening it once the host runs notebooks. With kernels
+/// not started on open, a new session first asks for the kernel this
+/// window left parked there (a reloaded tab).
+fn connect(app: &mut Tern, id: u64) {
+	let host = host_of(id);
+	if on_this_machine(host) {
+		return;
+	}
+	let attach = !app.session.settings.notebook.start_on_open;
+	let Tern { session, stage, .. } = app;
+	let Some(client) = session
+		.screen_client(host)
+		.filter(|c| c.runs_notebooks())
+	else {
+		return;
+	};
+	let Some(view) = stage.notebook_mut(id) else {
+		return;
+	};
+	if let Some(kernel) = &view.kernel.session {
+		kernel.reattach(client);
+		return;
+	}
+	let kernel = Arc::new(client.notebook_session(id));
+	if attach {
+		kernel.send(&NotebookRequest::Attach { block: id, nonce: client.nonce(), seq: None });
+	}
+	view.kernel.session = Some(kernel);
+}
+
+/// Takes over the kernel `running` describes on host `host` (just started,
+/// or adopted) through the runner's session.
+fn adopt(runner: &mut Runner, running: &Running, host: &str) {
+	let Some(session) = &runner.session else {
+		return;
+	};
+	let kernel = HostKernel::new(running, Arc::clone(session), host);
+	runner.python = Some(PathBuf::from(&running.python));
+	runner.info.clone_from(&running.info);
+	runner.status = Some(kernel.status());
+	runner.kernel = Some(Box::new(kernel));
+	runner.dead = None;
 }
 
 /// Applies one kernel event to block `view`'s cells; returns the message
@@ -657,6 +903,9 @@ pub fn reply_input(app: &mut Tern, id: u64) {
 /// Interrupts block `id`'s kernel (cells waiting for it to start stop
 /// waiting).
 pub fn interrupt(app: &mut Tern, id: u64) {
+	if let Some((title, detail)) = note(app, id) {
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &title, &detail);
+	}
 	let Some(view) = app.stage.notebook_mut(id) else {
 		return;
 	};
@@ -765,28 +1014,31 @@ pub fn set_python(app: &mut Tern, id: u64, python: Option<PathBuf>) {
 	app.render();
 }
 
-/// The interpreter picker: the discovered interpreters, Use automatic,
-/// Choose….
-fn picker_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
+/// The interpreter picker: the interpreters `found` on the block's host,
+/// Use automatic, Choose….
+fn picker_items(
+	app: &Tern,
+	id: u64,
+	found: Result<Vec<Interpreter>, String>,
+) -> Vec<MenuItem<Tern>> {
 	let block = app.session.pane(id).and_then(Pane::notebook);
-	let dir = block
-		.and_then(|b| b.path.parent())
-		.map_or_else(crate::session::home_dir, Path::to_path_buf);
 	let own = block.and_then(|b| b.python.clone());
 	let running = app.stage.notebook(id).and_then(|v| v.kernel.python.clone());
-	let env = stencil_login::env::pane("python3", &[]);
-	let found = python::discover(&dir, env);
-	let mut items: Vec<MenuItem<Tern>> = found
-		.into_iter()
-		.map(|interp| {
-			let path = interp.path;
-			let on = own.as_ref() == Some(&path) || (own.is_none() && running.as_ref() == Some(&path));
-			MenuItem::new(interp.label)
-				.sub(crate::session::display_path(&path))
-				.checked(on)
-				.on_click(move |app: &mut Tern| set_python(app, id, Some(path.clone())))
-		})
-		.collect();
+	let mut items: Vec<MenuItem<Tern>> = match found {
+		Ok(found) => found
+			.into_iter()
+			.map(|interp| {
+				let path = interp.path;
+				let on =
+					own.as_ref() == Some(&path) || (own.is_none() && running.as_ref() == Some(&path));
+				MenuItem::new(interp.label)
+					.sub(crate::session::display_path(&path))
+					.checked(on)
+					.on_click(move |app: &mut Tern| set_python(app, id, Some(path.clone())))
+			})
+			.collect(),
+		Err(why) => vec![MenuItem::new("Couldn't list the interpreters").sub(why).disabled(true)],
+	};
 	if items.is_empty() {
 		items.push(MenuItem::new("No interpreters found").disabled(true));
 	}
@@ -803,32 +1055,99 @@ fn picker_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 /// The kernel chip's menu under it.
 pub fn chip_menu(app: &mut Tern, id: u64, ev: &Event) {
 	app.session.focus(id);
-	let items = picker_items(app, id);
 	let r = app.ui.rect(ev.current);
-	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+	list_interpreters(app, id, (r.x, r.y + r.h + 4.0));
 }
 
 /// The interpreter picker over block `id`'s chip (the palette's Change
 /// interpreter…).
 pub fn open_picker(app: &mut Tern, id: u64) {
-	let items = picker_items(app, id);
 	let Some(chip) = app.stage.notebook(id).map(|v| v.chip) else {
 		return;
 	};
 	let r = app.ui.rect(chip);
-	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+	list_interpreters(app, id, (r.x, r.y + r.h + 4.0));
+}
+
+/// Lists the interpreters for block `id`'s folder on its host (on a worker
+/// here, by its daemon elsewhere); the picker opens at `at` when they land
+/// ([`interpreters_found`]).
+fn list_interpreters(app: &mut Tern, id: u64, at: (f32, f32)) {
+	let host = host_of(id);
+	let dir = folder(app, id);
+	let Some(view) = app.stage.notebook_mut(id) else {
+		return;
+	};
+	view.kernel.picking = Some(at);
+	if runs_here(host) {
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		list_here(app, id, dir);
+	} else if let Some((title, _)) = note(app, id).filter(|_| on_this_machine(host)) {
+		interpreters_found(app, id, Err(title));
+	} else {
+		let dir = dir.to_string_lossy().into_owned();
+		let asked = io::ask_host(app, host, io::HostAsk::Interpreters(id), |ticket| {
+			NotebookRequest::Interpreters { ticket, dir }
+		});
+		if !asked && let Some(view) = app.stage.notebook_mut(id) {
+			view.kernel.picking = None;
+		}
+	}
+}
+
+/// Lists this machine's interpreters for `dir` on a worker for block
+/// `id`'s picker.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn list_here(app: &mut Tern, id: u64, dir: PathBuf) {
+	let wake = app.notebooks.wake();
+	let (tx, rx) = crossbeam_channel::bounded(1);
+	let spawned = std::thread::Builder::new()
+		.name(String::from("notebook-interpreters"))
+		.spawn(move || {
+			let _ = tx.send(host::interpreters(&dir));
+			wake();
+		});
+	match spawned {
+		Ok(_) => {
+			if let Some(view) = app.stage.notebook_mut(id) {
+				view.kernel.listing = Some(rx);
+			}
+		},
+		Err(e) => interpreters_found(app, id, Err(e.to_string())),
+	}
+}
+
+/// Opens block `id`'s interpreter picker where it was asked for with the
+/// interpreters its host found (or why none).
+pub fn interpreters_found(app: &mut Tern, id: u64, found: Result<Vec<Interpreter>, String>) {
+	let Some((x, y)) = app.stage.notebook_mut(id).and_then(|v| v.kernel.picking.take()) else {
+		return;
+	};
+	let items = picker_items(app, id, found);
+	menus::open_at(app, x, y, items);
+	app.render();
 }
 
 /// Choose…: asks for an interpreter on the block's host (a program on
 /// Windows, any file elsewhere).
 fn choose(app: &mut Tern, id: u64) {
 	let host = host_of(id);
-	let kind = if cfg!(windows) && on_this_machine(host) {
-		PathKind::Open { exts: vec![String::from("exe")] }
+	let (kind, filters) = if cfg!(windows) && on_this_machine(host) {
+		(PathKind::Open { exts: vec![String::from("exe")] }, vec![FileFilter {
+			name:       String::from("Programs (*.exe)"),
+			extensions: vec![String::from("exe")],
+		}])
 	} else {
-		PathKind::File
+		(PathKind::File, Vec::new())
 	};
-	let ask = PathAsk { host, dir: None, title: String::from("Choose a Python interpreter"), kind };
+	let ask = PathAsk {
+		host,
+		dir: None,
+		title: String::from("Choose a Python interpreter"),
+		kind,
+		button: Some(String::from("Use")),
+		filters,
+	};
 	pathask::ask(
 		app,
 		ask,

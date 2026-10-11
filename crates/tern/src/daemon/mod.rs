@@ -63,9 +63,9 @@
 //! (each save appending what changed since the one before) after each
 //! structure change and every few seconds of output, once more when
 //! SIGTERM, SIGHUP or SIGINT (Unix) or a window's
-//! [`Request::Stop`](wire::Request::Stop) stops it, and deleted when it
-//! exits cleanly. A daemon that starts and finds one left
-//! by a daemon that crashed or was stopped restarts each pane in its
+//! [`Request::Stop`](wire::Request::Stop) stops it or it idles out (no
+//! window, nothing running). A daemon that starts and finds one left
+//! by a daemon that crashed, was stopped or idled out restarts each pane in its
 //! directory, under its saved screen and scrollback (without the prompt a
 //! shell sat at; omp transcripts as read-only surfaces): an agent pane whose
 //! session file is still there runs its command again with `--resume` that
@@ -286,18 +286,19 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
 pub mod client;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod git;
 pub mod identity;
 #[cfg(not(target_arch = "wasm32"))]
 mod json;
 pub(crate) mod legacy;
+pub mod notebook;
 pub mod omp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open;
 #[cfg(not(target_arch = "wasm32"))]
 mod process;
 pub mod procs;
+pub mod profile;
 #[cfg(not(target_arch = "wasm32"))]
 mod relay;
 pub mod remote;
@@ -305,6 +306,7 @@ pub mod remote;
 pub mod script;
 #[cfg(not(target_arch = "wasm32"))]
 mod server;
+pub mod sqlite;
 #[cfg(not(target_arch = "wasm32"))]
 mod state;
 #[cfg(not(target_arch = "wasm32"))]
@@ -329,6 +331,8 @@ use std::process::ExitCode;
 /// tests); returns at once when another daemon holds the socket's lock.
 #[cfg(not(target_arch = "wasm32"))]
 pub use server::serve;
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
+pub(crate) use server::carly_for_tests;
 #[cfg(not(target_arch = "wasm32"))]
 pub use state::{handoff_token, own_acp, read_state, state_dir, window_journals};
 use stencil_platform::{Agent, user::Env};

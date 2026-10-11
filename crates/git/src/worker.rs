@@ -12,7 +12,7 @@
 pub use runner::Worker;
 
 use crate::{
-	GitConfig,
+	GitConfig, ai_stage,
 	model::{
 		Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, Oid, Operation, RangeDetail, RepoPrefs,
 		Scope, Snapshot, Update, Working,
@@ -78,6 +78,24 @@ pub enum Job {
 	Op(Op),
 	/// New call settings for every later job.
 	Configure(GitConfig),
+	/// The AI staging units of the unstaged changes to `tracked` (their
+	/// hunks) and of the `untracked` files (their heads).
+	StageUnits {
+		/// Tracked paths with unstaged changes.
+		tracked:   Vec<String>,
+		/// Untracked paths.
+		untracked: Vec<String>,
+	},
+}
+
+/// What AI staging judges ([`Job::StageUnits`]): the units of the unstaged
+/// changes and every changed path.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Units {
+	/// The units, tracked files' hunks first.
+	pub units: Vec<ai_stage::Unit>,
+	/// Every changed path (contrast for the judge).
+	pub paths: Vec<String>,
 }
 
 /// A result from the git thread.
@@ -140,6 +158,8 @@ pub enum Event {
 		/// The error message.
 		error: String,
 	},
+	/// The AI staging units ([`Job::StageUnits`]), or why not.
+	StageUnits(Result<Units, String>),
 }
 
 /// Where a repository's jobs run: its [`Worker`] on this machine, or a

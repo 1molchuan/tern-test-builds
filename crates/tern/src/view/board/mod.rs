@@ -3,10 +3,11 @@
 //! todo list among the terminals.
 //!
 //! The file is the board (`stencil_board` has the format: `##` headings are
-//! lanes, list items cards, `[x]` done). Every change rewrites it at once
-//! ([`io`]: no Save, nothing unsaved) and a watch reloads what another program
-//! writes, so an agent ticking off `TODO.md` in the next pane shows up here as
-//! it happens. A file that isn't there yet shows Todo · Doing · Done and is
+//! lanes, list items cards, `[x]` done), on the block's host. It goes through
+//! that host's file hub ([`io`]): every change is saved at once (no Save,
+//! nothing unsaved), and what another program or an editor on the file writes
+//! shows as it happens, so an agent ticking off `TODO.md` in the next pane
+//! shows up here. A file that isn't there yet shows Todo · Doing · Done and is
 //! written with the first change.
 //!
 //! Two views of the same cards, the block's [`View`] (every window shows the
@@ -53,22 +54,31 @@ pub mod world;
 use std::{
 	collections::{HashMap, HashSet},
 	path::{Path, PathBuf},
-	sync::{Arc, atomic::AtomicBool},
 };
 
 use stencil_board::{Board, CardId, History, LaneId};
 use stencil_icons::Icon;
 use stencil_kit::MenuItem;
+use stencil_textbuf::Rope;
 use stencil_ui::{Event, NodeId, PointerButton};
 
-pub use self::io::dialog;
 use self::ops::Edit;
 use super::{
-	Tern, guard,
+	Tern,
+	file::{self, DocHandle, FileRef, SaveState},
+	guard,
 	keymap::{self, BoardChord},
 	menus,
 };
-use crate::session::{Pane, board::BoardBlock, file::Where};
+use crate::{
+	files::wire::EntryKind,
+	session::{
+		Pane,
+		board::BoardBlock,
+		file::Where,
+		hosts::{self, HostId},
+	},
+};
 
 /// Below this width (the toolbar's px, window px over the font size's
 /// zoom) a block drops the file's folder from its toolbar and narrows the
@@ -83,29 +93,40 @@ const TINY: f32 = 500.0;
 /// the first names the file a project without one gets.
 const NEW_FILES: [&str; 5] = ["TODO.md", "todo.md", "TASKS.md", "Tasks.md", "tasks.md"];
 
-/// The window's side of every board block: the wake their file watches
-/// report through and the Open board… dialog waiting for an answer.
+/// The window's side of every board block: New board block's look for a
+/// project's task file on a host whose disk this window can't read, and
+/// the closed files plugins change.
 #[derive(Default)]
 pub struct Boards {
-	/// The window's wake (`Doc::waker`).
-	wake:             Option<stencil_window::Wake>,
-	/// The open Open board… dialog.
-	asks:             Vec<stencil_window::DialogId>,
+	/// New board block's look under way.
+	probe:            Option<Probe>,
+	/// The last look's generation: a newer New board block replaces an
+	/// older look.
+	probes:           u64,
 	/// Closed files retain model identities across API edits.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) files: Arc<parking_lot::Mutex<HashMap<PathBuf, api::Closed>>>,
+	pub(crate) files: std::sync::Arc<parking_lot::Mutex<HashMap<PathBuf, api::Closed>>>,
 }
 
-impl Boards {
-	/// Hands the window's wake to the file watches.
-	pub fn set_wake(&mut self, wake: stencil_window::Wake) {
-		self.wake = Some(wake);
-	}
-
-	/// The wake for watch threads (a no-op before the window gave one).
-	fn wake(&self) -> stencil_window::Wake {
-		self.wake.clone().unwrap_or_else(|| Arc::new(|| {}))
-	}
+/// New board block on a host whose disk this window can't read: it asks the
+/// host's hub, all at once, whether each folder above the pane's has a
+/// `.git` (the deepest is the project's root), then which of [`NEW_FILES`]
+/// the root holds, and opens the pick.
+struct Probe {
+	/// Which New board block it answers.
+	generation: u64,
+	/// The host looked on.
+	host:       HostId,
+	/// The folder looked from.
+	dir:        PathBuf,
+	/// Whether `.git` is under each of [`git_dirs`]'s folders (`None`: not
+	/// answered yet).
+	git:        Vec<Option<bool>>,
+	/// The project's root, once every `.git` answered.
+	root:       Option<PathBuf>,
+	/// Whether each of [`NEW_FILES`] is a file under the root (`None`: not
+	/// answered yet).
+	files:      Vec<Option<bool>>,
 }
 
 /// Where a block's file stands.
@@ -117,8 +138,6 @@ enum Phase {
 	Ready,
 	/// The file couldn't be read: the reason.
 	Failed(String),
-	/// This window can't reach local files (the web client).
-	Away,
 }
 
 /// What the view last synced from, to skip unchanged syncs.
@@ -151,7 +170,7 @@ pub struct BoardView {
 	empty:     NodeId,
 	/// The details sheet.
 	sheet:     render::Sheet,
-	/// The state card (loading, failed, away).
+	/// The state card (loading, failed).
 	state:     NodeId,
 	/// The layer a dragged card floats in.
 	ghosts:    NodeId,
@@ -169,19 +188,21 @@ pub struct BoardView {
 	history:   History,
 	/// Invalidates API card and lane references when the file reloads.
 	epoch:     u64,
-	/// The file's text as last read or written (`None`: no file yet).
-	disk:      Option<String>,
-	/// The file starts with a UTF-8 byte order mark (kept on writes).
-	bom:       bool,
-	/// The watch on the file.
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	watch:     Option<stencil_platform::watch::FileWatch>,
-	/// The file the watch follows.
-	watched:   Option<PathBuf>,
-	/// Set by the watch when the file changed.
-	changed:   Arc<AtomicBool>,
-	/// The file changed while an edit or a drag was under way: it reloads
-	/// once that ends.
+	/// The block's file and its document (`None` until bound).
+	doc:       Option<(FileRef, DocHandle)>,
+	/// The text the board was last read from or wrote.
+	base:      Rope,
+	/// The document's version (`DocState::version`) that `base` matches.
+	seen:      u64,
+	/// The file doesn't exist: the template shows and the first change
+	/// creates it.
+	missing:   bool,
+	/// The board's last change, waiting for the hub to save it.
+	unsaved:   Option<io::Unsaved>,
+	/// The save state [`io::settle`] last told about.
+	settled:   SaveState,
+	/// Another writer changed the text while an edit or a drag was under
+	/// way: the board catches up once that ends.
 	stale:     bool,
 	/// The cards each lane shows (the filter and hide-done applied).
 	visible:   Vec<Vec<CardId>>,
@@ -280,33 +301,27 @@ pub fn fit(app: &mut Tern) {
 	}
 }
 
-/// Brings every board block's view up to date: reads files not read yet,
-/// keeps the watches, then the toolbar, lanes and cards.
+/// Brings every board block's view up to date: binds each to its file's
+/// document, follows what changed in it, then the toolbar, lanes and cards.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("board_sync").entered();
-	let loading: Vec<u64> = app
-		.stage
-		.board_views_ref()
-		.filter(|v| v.phase == Phase::Loading)
-		.map(|v| v.id)
-		.collect();
-	for id in loading {
-		io::load(app, id);
-	}
-	io::sync_watches(app);
+	io::bind(app);
 	let ids: Vec<u64> = app.stage.board_views_ref().map(|v| v.id).collect();
 	for id in ids {
+		io::follow(app, id);
 		render::sync_view(app, id);
 	}
 }
 
-/// Applies what the watches saw since the last poll; re-renders when a
-/// file changed.
+/// Applies what the file hubs said since the last poll (after
+/// `file::poll`): text another writer changed, how saves went; re-renders
+/// when a board or a toast changed.
 pub fn poll(app: &mut Tern) {
 	let ids: Vec<u64> = app.stage.board_views_ref().map(|v| v.id).collect();
 	let mut landed = false;
 	for id in ids {
-		landed |= io::poll_file(app, id);
+		landed |= io::follow(app, id);
+		landed |= io::settle(app, id);
 	}
 	if landed {
 		app.render();
@@ -450,7 +465,9 @@ fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		row(BoardChord::OpenMarkdown, Some(Icon::Markdown), true),
 	];
 	if let Some(path) = block.map(|b| b.path) {
-		let exists = view.is_some_and(|v| v.disk.is_some());
+		// Only a file on this machine shows in its file manager.
+		let exists = view.is_some_and(|v| v.phase == Phase::Ready && !v.missing)
+			&& hosts::on_this_machine(hosts::host_of(id));
 		let reveal = path.clone();
 		items.push(
 			MenuItem::new("Reveal in Finder")
@@ -539,69 +556,198 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 	true
 }
 
-/// The file New board block opens for the focused pane: the `TODO.md` (or
-/// `TASKS.md`, …) at the root of its checkout, else in its directory (a
-/// pane on another host: the home folder); `TODO.md` there when none exists
-/// yet.
-fn project_file(app: &Tern) -> PathBuf {
-	let local = app
+/// Where New board block looks for a `.git` from `dir`: under `dir` itself,
+/// then under each folder above it.
+fn git_paths(dir: &Path) -> Vec<PathBuf> {
+	dir.ancestors()
+		.filter(|a| !a.as_os_str().is_empty())
+		.map(|a| a.join(".git"))
+		.collect()
+}
+
+/// The project's root for `dir`: the deepest folder whose `.git` is there
+/// (`found[i]` answers [`git_paths`]'s `i`th), else `dir`.
+fn root_of(dir: &Path, found: &[bool]) -> PathBuf {
+	dir.ancestors()
+		.filter(|a| !a.as_os_str().is_empty())
+		.zip(found)
+		.find(|&(_, &found)| found)
+		.map_or_else(|| dir.to_path_buf(), |(a, _)| a.to_path_buf())
+}
+
+/// The task file New board block opens under `root`: the first of
+/// [`NEW_FILES`] that is a file there (`files[i]` answers its `i`th), else
+/// a new `TODO.md`.
+fn pick(root: &Path, files: &[bool]) -> PathBuf {
+	let name = NEW_FILES
+		.iter()
+		.zip(files)
+		.find(|&(_, &file)| file)
+		.map_or(NEW_FILES[0], |(name, _)| *name);
+	root.join(name)
+}
+
+/// The file New board block opens on this machine from `dir` (the home
+/// folder without one): the `TODO.md` (or `TASKS.md`, …) at the root of its
+/// checkout, else in it; `TODO.md` there when none exists yet.
+fn project_file(dir: Option<PathBuf>) -> PathBuf {
+	let dir = dir.or_else(std::env::home_dir).unwrap_or_default();
+	let found: Vec<bool> = git_paths(&dir).iter().map(|git| git.exists()).collect();
+	let root = root_of(&dir, &found);
+	let files: Vec<bool> = NEW_FILES
+		.iter()
+		.map(|name| root.join(name).is_file())
+		.collect();
+	pick(&root, &files)
+}
+
+/// Opens a new board block for the focused pane's project.
+///
+/// The task file is on that pane's
+/// host, in a board block beside it (the block already showing it takes
+/// focus). A host whose disk this window can't read is asked through its
+/// hub first ([`Probe`]): the block opens once it answered.
+pub fn open(app: &mut Tern) {
+	app.boards.probe = None;
+	let focused = app
 		.session
 		.focused()
-		.filter(|p| crate::session::hosts::host_of(p.id) == crate::session::hosts::LOCAL)
-		.map(|p| p.cwd.clone());
-	let dir = local.or_else(std::env::home_dir).unwrap_or_default();
-	let root = dir
-		.ancestors()
-		.find(|d| d.join(".git").exists())
-		.map_or_else(|| dir.clone(), Path::to_path_buf);
-	NEW_FILES
-		.iter()
-		.map(|name| root.join(name))
-		.find(|p| p.is_file())
-		.unwrap_or_else(|| root.join(NEW_FILES[0]))
+		.map(|p| (hosts::host_of(p.id), p.cwd.clone()));
+	let host = focused
+		.as_ref()
+		.map_or_else(|| app.session.current_host(), |(host, _)| *host);
+	let dir = focused.map(|(_, cwd)| cwd);
+	if hosts::on_this_machine(host) {
+		let path = project_file(dir);
+		open_path(app, &FileRef { host, path }, Where::Default);
+		return;
+	}
+	// The hub expands `~` to its user's home.
+	probe(app, host, dir.unwrap_or_else(|| PathBuf::from("~")));
 }
 
-/// New board block: the focused pane's project's task file in a board block
-/// beside it (the block already showing it takes focus).
-pub fn open(app: &mut Tern) {
-	let path = project_file(app);
-	open_path(app, &path, Where::Default);
+/// Which stat a [`Probe`] asked answered.
+#[derive(Clone, Copy, Debug)]
+enum Answer {
+	/// [`git_paths`]'s `i`th.
+	Git(usize),
+	/// [`NEW_FILES`]'s `i`th under the root.
+	File(usize),
 }
 
-/// Opens `path` in a board block placed as `how` says (a block already
-/// showing it takes focus); returns the block.
-pub fn open_path(app: &mut Tern, path: &Path, how: Where) -> u64 {
-	let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-	tracing::debug!("board block opening");
-	let id = app.session.new_board(path, how);
+/// Starts New board block's look on `host` from `dir` ([`Probe`]), in place
+/// of any look under way.
+fn probe(app: &mut Tern, host: HostId, dir: PathBuf) {
+	app.boards.probes += 1;
+	let generation = app.boards.probes;
+	let gits = git_paths(&dir);
+	tracing::debug!(host, dir = %dir.display(), "board looks for the project's task file");
+	app.boards.probe = Some(Probe {
+		generation,
+		host,
+		dir,
+		git: vec![None; gits.len()],
+		root: None,
+		files: vec![None; NEW_FILES.len()],
+	});
+	for (at, path) in gits.into_iter().enumerate() {
+		file::stat(app, &FileRef { host, path }, move |app, stat| {
+			probed(app, generation, Answer::Git(at), stat.is_ok());
+		});
+	}
+	advance(app);
+}
+
+/// Takes an answer to look `generation` (a replaced look's goes), then moves
+/// the look on. A failed stat counts as nothing there.
+fn probed(app: &mut Tern, generation: u64, answer: Answer, found: bool) {
+	let Some(probe) = app
+		.boards
+		.probe
+		.as_mut()
+		.filter(|p| p.generation == generation)
+	else {
+		return;
+	};
+	let slot = match answer {
+		Answer::Git(at) => probe.git.get_mut(at),
+		Answer::File(at) => probe.files.get_mut(at),
+	};
+	if let Some(slot) = slot {
+		*slot = Some(found);
+	}
+	advance(app);
+}
+
+/// Moves the look under way on once a step's answers are all in: from the
+/// `.git`s to the task files under the root, from those to the block.
+fn advance(app: &mut Tern) {
+	let Some(probe) = app.boards.probe.as_mut() else {
+		return;
+	};
+	let Some(git) = probe.git.iter().copied().collect::<Option<Vec<bool>>>() else {
+		return;
+	};
+	let Some(root) = probe.root.clone() else {
+		let root = root_of(&probe.dir, &git);
+		probe.root = Some(root.clone());
+		let (host, generation) = (probe.host, probe.generation);
+		for (at, name) in NEW_FILES.iter().enumerate() {
+			file::stat(app, &FileRef { host, path: root.join(name) }, move |app, stat| {
+				let is_file = stat.is_ok_and(|s| s.kind == EntryKind::File);
+				probed(app, generation, Answer::File(at), is_file);
+			});
+		}
+		return;
+	};
+	let Some(files) = probe.files.iter().copied().collect::<Option<Vec<bool>>>() else {
+		return;
+	};
+	let host = probe.host;
+	app.boards.probe = None;
+	open_path(app, &FileRef { host, path: pick(&root, &files) }, Where::Default);
+}
+
+/// Opens `file` in a board block on its host.
+///
+/// Placed as `how` says (a block
+/// already showing it takes focus); returns the block, `None` when the host
+/// isn't attached. A path on this machine opens canonical; another host's
+/// hub keys its buffers by canonical path itself.
+pub fn open_path(app: &mut Tern, file: &FileRef, how: Where) -> Option<u64> {
+	let path = if hosts::on_this_machine(file.host) {
+		std::fs::canonicalize(&file.path).unwrap_or_else(|_| file.path.clone())
+	} else {
+		file.path.clone()
+	};
+	tracing::debug!(host = file.host, "board block opening");
+	let id = app.session.new_board(file.host, path, how);
 	app.render();
 	id
 }
 
 /// Open as board: the focused Markdown file block's file in a board block
-/// beside it; whether one was focused.
+/// beside it, on its host; whether one was focused.
 pub fn open_focused_file(app: &mut Tern) -> bool {
-	let Some(path) = markdown_file(app) else {
+	let Some(file) = markdown_file(app) else {
 		return false;
 	};
-	open_path(app, &path, Where::Beside);
+	open_path(app, &file, Where::Beside);
 	true
 }
 
-/// The focused file block's Markdown file on this machine (Open as board's
+/// The focused file block's Markdown file, on its host (Open as board's
 /// subject).
-pub fn markdown_file(app: &Tern) -> Option<PathBuf> {
-	let id = super::file::focused(app)?;
-	if crate::session::hosts::host_of(id) != crate::session::hosts::LOCAL {
-		return None;
-	}
+pub fn markdown_file(app: &Tern) -> Option<FileRef> {
+	let id = file::focused(app)?;
 	let block = app.session.pane(id)?.file()?;
-	(block.kind == stencil_editor::Kind::Markdown)
-		.then(|| block.file.path.clone())
-		.filter(|p| p.is_absolute())
+	let path = &block.file.path;
+	// Another host's POSIX path has a root but no drive on Windows.
+	let full = path.is_absolute() || (!hosts::on_this_machine(block.file.host) && path.has_root());
+	(block.kind == stencil_editor::Kind::Markdown && full).then(|| block.file.clone())
 }
 
-/// Open board…: asks which Markdown file.
+/// Open board…: asks which Markdown file on the focused pane's host.
 pub fn open_dialog(app: &mut Tern) {
 	io::open_dialog(app);
 }
@@ -623,7 +769,6 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value 
 			Phase::Loading => "loading",
 			Phase::Ready => "ready",
 			Phase::Failed(_) => "failed",
-			Phase::Away => "away",
 		},
 	});
 	if let Phase::Failed(message) = &v.phase {
@@ -738,9 +883,8 @@ pub fn state(app: &Tern) -> serde_json::Value {
 					Phase::Loading => "loading",
 					Phase::Ready => "ready",
 					Phase::Failed(_) => "failed",
-					Phase::Away => "away",
 				},
-				"exists": v.disk.is_some(),
+				"exists": v.phase == Phase::Ready && !v.missing,
 				"done_lane": v.board.done_lane(),
 				"open": open,
 				"done": done,
@@ -757,4 +901,40 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		})
 		.collect();
 	serde_json::Value::Array(blocks)
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::{Path, PathBuf};
+
+	use super::{git_paths, pick, root_of};
+
+	#[test]
+	fn the_look_asks_for_git_from_the_folder_up_to_the_root() {
+		assert_eq!(git_paths(Path::new("/home/me/src/app")), [
+			PathBuf::from("/home/me/src/app/.git"),
+			PathBuf::from("/home/me/src/.git"),
+			PathBuf::from("/home/me/.git"),
+			PathBuf::from("/home/.git"),
+			PathBuf::from("/.git"),
+		]);
+		// A remote home the hub expands.
+		assert_eq!(git_paths(Path::new("~")), [PathBuf::from("~/.git")]);
+	}
+
+	#[test]
+	fn the_deepest_checkout_is_the_root_else_the_folder() {
+		let dir = Path::new("/home/me/src/app/web");
+		assert_eq!(root_of(dir, &[false, true, false, true, false]), Path::new("/home/me/src/app"));
+		assert_eq!(root_of(dir, &[true, true, false, false, false]), dir);
+		assert_eq!(root_of(dir, &[false; 5]), dir);
+	}
+
+	#[test]
+	fn the_first_task_file_found_wins_else_a_new_todo() {
+		let root = Path::new("/home/me/app");
+		assert_eq!(pick(root, &[false, false, true, false, true]), root.join("TASKS.md"));
+		assert_eq!(pick(root, &[false, true, false, false, false]), root.join("todo.md"));
+		assert_eq!(pick(root, &[false; 5]), root.join("TODO.md"));
+	}
 }

@@ -17,7 +17,12 @@ use stencil_window::{
 
 use super::{Phase, drag, ops};
 use crate::{
-	session::{Pane, board::View, file::Where},
+	session::{
+		Pane,
+		board::View,
+		file::{FileRef, Where},
+		hosts,
+	},
 	view::{Tern, keymap::BoardChord},
 };
 
@@ -163,7 +168,9 @@ impl Script {
 			_ => None,
 		};
 		if let Some(path) = opened {
-			super::open_path(app, &path, Where::Beside);
+			let file = FileRef { host: hosts::LOCAL, path };
+			super::open_path(app, &file, Where::Beside)
+				.ok_or_else(|| CommandError::Failed(String::from("this machine is not attached")))?;
 			return Ok(Settle::Until { done: loaded, then: SETTLE_MS });
 		}
 		let id = super::focused(app)
@@ -260,18 +267,22 @@ fn loaded(app: &Tern) -> bool {
 }
 
 /// Whether the focused board block shows what its file holds now (after
-/// another program wrote it).
+/// another program wrote it), or saw it change during an edit or a drag
+/// (it catches up once that ends).
 fn caught_up(app: &Tern) -> bool {
 	let Some(view) = super::focused(app).and_then(|id| app.stage.board(id)) else {
 		return false;
 	};
+	if view.stale {
+		return true;
+	}
 	let path = app
 		.session
 		.pane(view.id)
 		.and_then(Pane::board)
 		.map(|b| &b.path);
 	let disk = path.and_then(|p| std::fs::read_to_string(p).ok());
-	disk.is_some() && disk == view.disk
+	disk.is_some_and(|disk| view.base == disk.as_str())
 }
 
 /// Copies fixture `name` (`goldens/fixtures/board/NAME.md`) to a fresh

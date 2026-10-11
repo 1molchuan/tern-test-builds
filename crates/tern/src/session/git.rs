@@ -2,19 +2,18 @@
 //!
 //! Which repository each shows ([`GitBlock`],
 //! kept with the structure so every window and the next launch show it
-//! again) and, in desktop windows, the repositories the window has open
+//! again) and the repositories the window has open
 //! (`stencil_git::repos::Repos`, `Session::repos`).
 //!
 //! The view is `crate::view::git`; a repository's state (snapshot,
 //! selection, open file) is one `stencil_git::repo::RepoSession` per root,
 //! shared by every block and Files tab showing that repository. A browser
-//! tab or iOS window keeps the blocks other windows opened but runs no
-//! git.
+//! tab or iOS window runs no git itself: its repositories run on their
+//! hosts' daemons (`super::hosts`'s `link_git`).
 
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use stencil_git::{
 	notes::Level,
 	repos::{Place, Polled, Repos},
@@ -91,7 +90,13 @@ pub(super) fn repos(settings: &GitSettings, ephemeral: bool) -> Repos {
 	repos
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+/// The window's repositories over `settings`: every host's run through its
+/// link (this build runs no git of its own).
+#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+pub(super) fn repos(settings: &GitSettings, _ephemeral: bool) -> Repos {
+	Repos::new(settings, stencil_git::Waker::default())
+}
+
 impl super::Session {
 	/// Opens a git block on the repository at `root` beside the focused pane
 	/// (no tab open: a tab of its own); it takes focus. Returns its id.
@@ -220,7 +225,7 @@ impl super::Session {
 			self.checkout_epoch += 1;
 		}
 		for root in created {
-			self.open_git(Place::local(root));
+			self.open_git(root);
 		}
 		changed || noted || opened
 	}

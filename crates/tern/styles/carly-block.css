@@ -197,6 +197,45 @@
 		}
 	}
 
+	/* ---------- why a hosted Carly is out of reach: a centered line under
+	   the contact card, Use here beside it; the field is disabled. */
+	.cb-link {
+		position: absolute;
+		z-index: 3;
+		top: calc(var(--cb-top) - 18px);
+		left: 50%;
+		transform: translate(-50%, 0);
+		max-width: var(--cb-measure);
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 6px 14px;
+		border-radius: 999px;
+		background: var(--cb-in);
+		font-size: 12px;
+		line-height: 1.4;
+		letter-spacing: 0;
+		color: var(--t2);
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	.cb-link-t {
+		min-width: 0;
+		user-select: text;
+	}
+
+	.cb-take {
+		flex: none;
+		margin-right: -6px;
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
 	/* ---------- above the turns */
 	.cb-past,
 	.cb-empty,
@@ -884,42 +923,6 @@
 				--a: 14px;
 			}
 		}
-	}
-
-	/* ---------- where Carly doesn't run (the web client, iOS) */
-	&.noted {
-		align-items: center;
-		justify-content: center;
-	}
-
-	.cb-noted {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 6px;
-		max-width: 320px;
-		text-align: center;
-	}
-
-	.cb-ring {
-		display: grid;
-		place-items: center;
-		width: 40px;
-		height: 40px;
-		margin-bottom: 4px;
-		border-radius: 50%;
-		background: var(--l1);
-		color: var(--t2);
-	}
-
-	.cb-noted-t {
-		font-size: 14px;
-		font-weight: 550;
-	}
-
-	.cb-noted-s {
-		font-size: 12px;
-		color: var(--t3);
 	}
 }
 

@@ -48,9 +48,12 @@ use stencil_sqlite::{
 	rows::RowCache,
 };
 use stencil_ui::{Component, Event, InlineStyle, NodeId, Tag, Ui, css::Property as P, ui};
-use stencil_window::grammar::{Arg, Grammar, OnOff};
+use stencil_window::{
+	DialogResult, FileFilter, SaveDialog,
+	grammar::{Arg, Grammar, OnOff},
+};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_window::{CommandError, DialogResult, FileFilter, SaveDialog, Settle};
+use stencil_window::{CommandError, Settle};
 
 use self::chart::{ColumnType, Data, Options, Scene, Series, YAxis, Zoom};
 use super::{AreaAsk, SqliteView};
@@ -277,7 +280,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PlotView {
 					<span class="sq-sp"/>
 					<button ref=load class="btn sm quiet sq-pl-load"
 						on:click={move |app: &mut Tern, _| load_all(app, id)}><i:download/>"Load all"</button>
-					<button class="icon-btn sq-hb" aria-label="Save plot…" title="Save plot as PNG, JPG, PDF, BMP or SVG…"
+					<button ref=save class="icon-btn sq-hb" aria-label="Save plot…" title="Save plot as PNG, JPG, PDF, BMP or SVG…"
 						on:click={move |app: &mut Tern, _| ask_save(app, id)}><i:save/></button>
 					<button class="icon-btn sq-hb" aria-label="Plot options" title="Plot options"
 						on:click={move |app: &mut Tern, ev| options_menu(app, id, ev)}><i:more/></button>
@@ -345,6 +348,9 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PlotView {
 	ui.set_attr(r.list, "role", "radiogroup");
 	ui.set_attr(r.list, "aria-label", "X axis");
 	stencil_kit::focus::roving(ui, r.list, stencil_kit::focus::Axis::Column);
+	if !SAVES {
+		ui.set_attr(r.save, "hidden", "");
+	}
 	PlotView {
 		root: r.root,
 		id,
@@ -1595,11 +1601,17 @@ fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			.sub(caps(Chord::Copy))
 			.disabled(!drawn)
 			.on_click(move |app: &mut Tern| copy_image(app, id)),
-		MenuItem::new("Save plot…")
-			.lead(Icon::Save)
-			.sub(caps(Chord::Save))
-			.disabled(!drawn)
-			.on_click(move |app: &mut Tern| ask_save(app, id)),
+	];
+	if SAVES {
+		items.push(
+			MenuItem::new("Save plot…")
+				.lead(Icon::Save)
+				.sub(caps(Chord::Save))
+				.disabled(!drawn)
+				.on_click(move |app: &mut Tern| ask_save(app, id)),
+		);
+	}
+	items.extend([
 		MenuItem::new("Load all data")
 			.lead(Icon::Download)
 			.sub(caps(Chord::LoadAll))
@@ -1611,7 +1623,7 @@ fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			.disabled(plot.zoom == Zoom::default())
 			.on_click(move |app: &mut Tern| reset_view(app, id)),
 		MenuItem::separator(),
-	];
+	]);
 	for toggle in Toggle::ALL {
 		let chord = toggle.chord();
 		items.push(
@@ -1629,46 +1641,46 @@ fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	items
 }
 
+/// Whether Save plot… writes this window's files: not in a browser tab,
+/// whose pages name no paths.
+const SAVES: bool = cfg!(not(target_arch = "wasm32"));
+
 /// Save plot…: asks where (PNG, JPG, PDF, BMP or SVG by extension; DB4S's
 /// dialog).
 pub fn ask_save(app: &mut Tern, id: u64) {
-	#[cfg(not(target_arch = "wasm32"))]
-	{
-		if app.stage.sqlite(id).is_none_or(|v| v.plot.scene.is_none()) {
-			return;
-		}
-		let name = app
-			.stage
-			.sqlite(id)
-			.and_then(|v| match &v.plot.origin {
-				Some(Origin::Table(t)) => Some(format!("{}-plot.png", t.name)),
-				_ => None,
-			})
-			.unwrap_or_else(|| String::from("plot.png"));
-		let filter = |name: &str, ext: &[&str]| FileFilter {
-			name:       name.to_owned(),
-			extensions: ext.iter().map(|e| (*e).to_owned()).collect(),
-		};
-		let dialog = app.system.save_dialog(SaveDialog {
-			title: Some(String::from("Choose a filename to save under")),
-			button: Some(String::from("Save")),
-			name: Some(name),
-			filters: vec![
-				filter("PNG (*.png)", &["png"]),
-				filter("JPG (*.jpg)", &["jpg", "jpeg"]),
-				filter("PDF (*.pdf)", &["pdf"]),
-				filter("BMP (*.bmp)", &["bmp"]),
-				filter("SVG (*.svg)", &["svg"]),
-				filter("All Files (*)", &["*"]),
-			],
-			..SaveDialog::default()
-		});
-		super::track(app, dialog, id, AreaAsk::Plot(Asked::Save));
+	if app.stage.sqlite(id).is_none_or(|v| v.plot.scene.is_none()) {
+		return;
 	}
+	let name = app
+		.stage
+		.sqlite(id)
+		.and_then(|v| match &v.plot.origin {
+			Some(Origin::Table(t)) => Some(format!("{}-plot.png", t.name)),
+			_ => None,
+		})
+		.unwrap_or_else(|| String::from("plot.png"));
+	let filter = |name: &str, ext: &[&str]| FileFilter {
+		name:       name.to_owned(),
+		extensions: ext.iter().map(|e| (*e).to_owned()).collect(),
+	};
+	let dialog = app.system.save_dialog(SaveDialog {
+		title: Some(String::from("Choose a filename to save under")),
+		button: Some(String::from("Save")),
+		name: Some(name),
+		filters: vec![
+			filter("PNG (*.png)", &["png"]),
+			filter("JPG (*.jpg)", &["jpg", "jpeg"]),
+			filter("PDF (*.pdf)", &["pdf"]),
+			filter("BMP (*.bmp)", &["bmp"]),
+			filter("SVG (*.svg)", &["svg"]),
+			filter("All Files (*)", &["*"]),
+		],
+		..SaveDialog::default()
+	});
+	super::track(app, dialog, id, AreaAsk::Plot(Asked::Save));
 }
 
 /// A native dialog the sheet opened answered.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 	match (asked, result) {
 		(Asked::Save, DialogResult::Save(Some(path))) => save(app, id, path.clone()),
@@ -1874,7 +1886,8 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 	let plot = &view.plot;
 	shown
 		&& match chord {
-			Chord::Copy | Chord::Save => plot.scene.is_some(),
+			Chord::Copy => plot.scene.is_some(),
+			Chord::Save => SAVES && plot.scene.is_some(),
 			Chord::LoadAll => plot.loaded.1.is_some_and(|t| t > plot.loaded.0),
 			Chord::Reset => plot.zoom != Zoom::default(),
 			Chord::Legend | Chord::Stacked | Chord::Fixed | Chord::LogX | Chord::LogY => {

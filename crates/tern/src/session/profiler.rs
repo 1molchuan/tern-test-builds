@@ -4,9 +4,11 @@
 //! The session keeps what a block is ([`ProfileBlock`]: the process, the
 //! profile's file, how far recording got) and how it is shown (inverted,
 //! idle samples shown), which every window shows the same and the published
-//! structure restores. The recording itself runs in the window that started
-//! it, which says here when it ends ([`Take`]); the loaded profile, zoom,
-//! selection and search are each window's (`crate::view::profiler`).
+//! structure restores. A block lives on its process's host: this machine's
+//! processes record in the window that started it, another host's in that
+//! host's session daemon, which every window follows ([`Take::Recording`]'s
+//! `hosted`); either says here when it ends ([`Take`]). The loaded profile,
+//! zoom, selection and search are each window's (`crate::view::profiler`).
 
 use std::path::PathBuf;
 
@@ -21,13 +23,16 @@ pub const TITLE: &str = "Profile";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "lowercase")]
 pub enum Take {
-	/// The window that started it samples the process: since `since` (Unix
-	/// ms) for up to `secs` seconds.
+	/// The window that started it (or, `hosted`, the host's daemon) samples
+	/// the process: since `since` (Unix ms) for up to `secs` seconds.
 	Recording {
 		/// When sampling started (Unix ms).
-		since: u64,
+		since:  u64,
 		/// The longest it samples (s).
-		secs:  u32,
+		secs:   u32,
+		/// The host's daemon records it, and every window follows it there.
+		#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+		hosted: bool,
 	},
 	/// The file holds the profile, sampled for `ms` (0: unknown).
 	Recorded {
@@ -65,13 +70,21 @@ pub struct ProfileBlock {
 
 impl ProfileBlock {
 	/// A block about to record `process` (`pid`) into `path` for up to
-	/// `secs`, starting at `since` (Unix ms).
-	pub const fn recording(path: PathBuf, process: String, pid: u32, since: u64, secs: u32) -> Self {
+	/// `secs`, starting at `since` (Unix ms); `hosted`: the host's daemon
+	/// records it.
+	pub const fn recording(
+		path: PathBuf,
+		process: String,
+		pid: u32,
+		since: u64,
+		secs: u32,
+		hosted: bool,
+	) -> Self {
 		Self {
 			path,
 			process,
 			pid,
-			take: Take::Recording { since, secs },
+			take: Take::Recording { since, secs, hosted },
 			inverted: false,
 			show_idle: false,
 		}
@@ -135,17 +148,17 @@ impl Session {
 		self.edit_profile(id, |block| block.take = take);
 	}
 
-	/// Records block `id` again into `path`; returns the file it showed.
-	pub fn rerecord_profile(&mut self, id: u64, path: PathBuf, take: Take) -> Option<PathBuf> {
-		let old = self
-			.pane(id)
-			.and_then(Pane::profile)
-			.map(|b| b.path.clone());
+	/// Says where block `id`'s file is (the host named it).
+	pub fn set_profile_path(&mut self, id: u64, path: PathBuf) {
+		self.edit_profile(id, |block| block.path = path);
+	}
+
+	/// Records block `id` again into `path`.
+	pub fn rerecord_profile(&mut self, id: u64, path: PathBuf, take: Take) {
 		self.edit_profile(id, |block| {
 			block.path = path;
 			block.take = take;
 		});
-		old
 	}
 
 	/// Shows block `id` bottom up (`inverted`) or top down.
@@ -156,5 +169,38 @@ impl Session {
 	/// Shows or hides block `id`'s idle samples.
 	pub fn set_profile_show_idle(&mut self, id: u64, show: bool) {
 		self.edit_profile(id, |block| block.show_idle = show);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use super::{ProfileBlock, Session, hosts};
+	use crate::settings::Settings;
+
+	#[test]
+	fn a_profile_block_opens_on_its_hosts_space() {
+		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+		let mut remote = hosts::Host::local(1);
+		remote.id = 1;
+		remote.kind = hosts::HostKind::Remote(String::from("test"));
+		s.hosts.push(remote);
+		s.new_space_on(1, Some(String::from("remote")));
+		s.switch_host(hosts::LOCAL);
+		let on = |s: &Session, id: u64| {
+			s.tabs
+				.iter()
+				.find(|t| t.blocks().into_iter().any(|b| b == id))
+				.map(|t| hosts::host_of(t.space))
+		};
+		for host in [1, hosts::LOCAL] {
+			let block = ProfileBlock::recording(PathBuf::new(), String::from("yes"), 7, 1, 20, true);
+			let id = s.new_profile(host, block);
+			assert_eq!(s.current_host(), host);
+			assert_eq!(hosts::host_of(id), host);
+			assert_eq!(s.focus_id(), Some(id));
+			assert_eq!(on(&s, id), Some(host), "in a tab of the host's space");
+		}
 	}
 }

@@ -1,6 +1,5 @@
 //! Agent blocks at conversation level, shared by Carly and window plugins.
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use std::time::{Duration, Instant};
 use std::{path::Path, rc::Rc};
 
@@ -9,14 +8,16 @@ use serde_json::{Value as Json, json};
 use stencil_plugins::api::json as wire;
 use stencil_term::{
 	status::State,
-	surface::{Document, Kind, Node, Surface},
+	surface::{Document, Kind, Node},
 };
 
 use super::{Caller, Shared, app_id, borrow, lua_id};
 use crate::{
-	session::{Pane, Session, hosts},
-	settings::AgentPlacement,
-	view::{Tern, read::Caps},
+	plugins::ops::agents::{
+		self as ops, AgentScope, agents, chat, exited, find, pane_info, role,
+	},
+	session::Pane,
+	view::Tern,
 };
 
 /// A scoped conversation-level agent API.
@@ -26,88 +27,6 @@ pub(super) struct AgentsCx<'a> {
 	/// Who prompts: Carly's prompts mark the agent's turn
 	/// ([`Pane::carly_turn`]).
 	pub(super) caller: Rc<Caller>,
-}
-
-/// Which sessions an agent inspection includes.
-#[derive(Clone, Copy)]
-pub struct AgentScope {
-	/// Includes other sessions as well as the current one.
-	pub all_sessions: bool,
-}
-
-/// Agent panes in the selected session scope, never ordinary terminals.
-fn agents(session: &Session, scope: AgentScope) -> impl Iterator<Item = &Pane> {
-	session.panes.iter().filter(move |pane| {
-		crate::view::read::kind(pane) == "agent"
-			&& session
-				.pane_space(pane.id)
-				.is_some_and(|space| scope.all_sessions || space == session.space)
-	})
-}
-
-/// The existing inspect pane record, shared without changing its fields.
-pub fn pane_info(app: &Tern, pane: &Pane) -> Json {
-	let mut value = crate::view::read::info(app, pane);
-	value["host"] = json!(hosts::host_of(pane.id));
-	value["session"] = json!(app.session.pane_space(pane.id));
-	value["alive"] = json!(pane.alive());
-	value["agent_command"] = json!(pane.command);
-	value["progress"] = pane.progress.as_ref().map_or(
-		Json::Null,
-		|(state, percent)| json!({ "state": format!("{state:?}").to_lowercase(), "percent": percent }),
-	);
-	value
-}
-
-/// The paged direct inspect agent result, with session scope independent of
-/// kind.
-pub fn inspect(app: &Tern, caps: &Caps, scope: AgentScope) -> Json {
-	let mut values = agents(&app.session, scope).map(|pane| pane_info(app, pane));
-	let skipped = values
-		.by_ref()
-		.take(caps.from.unwrap_or(1).saturating_sub(1))
-		.count();
-	let rows: Vec<_> = values.by_ref().take(caps.rows).collect();
-	let more = values.count();
-	json!({ "first": skipped + 1, "total": skipped + rows.len() + more,
-		"rows": rows, "more": more })
-}
-
-/// A surface node's `role` prop (`omp.tool.edit`, …), empty without one.
-pub fn role(node: &Node) -> &str {
-	node
-		.props()
-		.get("role")
-		.and_then(Json::as_str)
-		.unwrap_or("")
-}
-
-/// The first shown node at or below `node` (depth first) that passes `test`.
-pub fn find<'a>(
-	doc: &'a Document,
-	node: &'a Node,
-	test: &impl Fn(&Node) -> bool,
-) -> Option<&'a Node> {
-	if node.props().get("hidden").and_then(Json::as_bool) == Some(true) {
-		return None;
-	}
-	if test(node) {
-		return Some(node);
-	}
-	doc.children(node).find_map(|child| find(doc, child, test))
-}
-
-/// The `omp.session` chat surface of agent `pane`, live or ended.
-pub fn chat(pane: &Pane) -> Option<&Surface> {
-	pane
-		.term
-		.as_ref()
-		.or(pane.ended.as_ref())?
-		.screen()
-		.surfaces()
-		.iter()
-		.rev()
-		.find(|surface| surface.role() == Some("omp.session"))
 }
 
 /// Plain message content, excluding UI chrome, thinking and tool output.
@@ -233,12 +152,6 @@ fn last_message(pane: &Pane) -> Option<String> {
 	(!value.is_empty()).then_some(value)
 }
 
-/// Whether the agent's program is gone: [`state`]'s `exited`, without its
-/// walk of the chat for open prompts.
-const fn exited(pane: &Pane) -> bool {
-	pane.exited.is_some() || pane.error.is_some() || pane.ended.is_some()
-}
-
 fn state(pane: &Pane) -> &'static str {
 	if exited(pane) {
 		return "exited";
@@ -303,147 +216,6 @@ fn resolve(app: &Tern, spec: Value) -> mlua::Result<u64> {
 	Ok(id)
 }
 
-/// An atomic native submission or a PTY fallback once the program is ready.
-enum Delivery {
-	Native(Json),
-	Pty,
-}
-
-/// Whether the program can accept this prompt, not merely edit its composer.
-fn ready(pane: &Pane, prompt: &str) -> Result<Option<Delivery>, String> {
-	let Some(term) = pane.term.as_ref().filter(|_| pane.alive()) else {
-		return Ok(None);
-	};
-	let surfaces = term.screen().surfaces();
-	let omp = surfaces.app() == Some("omp")
-		|| pane.command.as_deref().is_some_and(|command| {
-			crate::program::Program::of_line(command) == crate::program::Program::Omp
-		});
-	if let Some(surface) = surfaces.live() {
-		if surface.state() != stencil_term::SurfaceState::Live {
-			return Ok(None);
-		}
-		let omp = omp || surface.role() == Some("omp.session");
-		if omp && !surfaces.features().send {
-			return Err(String::from(
-				"native omp does not support prompt send; update omp to a version advertising the TSP \
-				 send feature",
-			));
-		}
-		let doc = surface.doc();
-		let target_ready = |node: &Node| {
-			matches!(node.kind(), Kind::Editor | Kind::Input)
-				&& node.props().get("readonly").and_then(Json::as_bool) != Some(true)
-				&& node.props().get("disabled").and_then(Json::as_bool) != Some(true)
-				&& (!surfaces.features().send
-					|| node.props().get("sendable").and_then(Json::as_bool) == Some(true))
-		};
-		let target = if omp {
-			find(doc, doc.root(), &|node| {
-				if !target_ready(node) || doc.focus() != Some(node.id()) {
-					return false;
-				}
-				let mut ancestor = Some(node);
-				while let Some(node) = ancestor {
-					if role(node) == "omp.editor" || role(node).starts_with("omp.composer") {
-						return true;
-					}
-					ancestor = node.parent().and_then(|id| doc.get(id));
-				}
-				false
-			})
-		} else {
-			find(doc, doc.root(), &target_ready)
-		};
-		return Ok(target.map(|node| {
-			if surfaces.features().send {
-				Delivery::Native(json!({ "ev": "send", "sf": surface.id(),
-					"id": node.id(), "text": prompt }))
-			} else {
-				Delivery::Pty
-			}
-		}));
-	}
-	Ok((!omp && pane.at_prompt()).then_some(Delivery::Pty))
-}
-
-/// Delivers window-owned prompts once, independently of their launching VM.
-pub fn poll(session: &mut Session) -> bool {
-	let mut changed = false;
-	for pane in &mut session.panes {
-		if exited(pane) {
-			changed |= pane.agent_prompt.is_some()
-				|| pane.agent_pending
-				|| pane.agent_error.is_some()
-				|| pane.carly_turn;
-			pane.agent_prompt = None;
-			pane.agent_pending = false;
-			pane.agent_error = None;
-			pane.carly_turn = false;
-			continue;
-		}
-		let Some(prompt) = pane
-			.agent_prompt
-			.as_deref()
-			.filter(|_| pane.agent_error.is_none())
-		else {
-			continue;
-		};
-		match ready(pane, prompt) {
-			Ok(Some(delivery)) => {
-				let prompt = pane.agent_prompt.take().expect("queued prompt");
-				type_prompt(pane, &prompt, delivery);
-				changed = true;
-			},
-			Err(error) => {
-				pane.agent_error = Some(error);
-				pane.agent_pending = false;
-				pane.carly_turn = false;
-				changed = true;
-			},
-			Ok(None) => {},
-		}
-	}
-	changed
-}
-
-/// Queues or submits exactly once; concurrent pending prompts never overwrite.
-fn submit(app: &mut Tern, id: u64, prompt: &str) -> Result<(), String> {
-	if prompt.trim().is_empty() {
-		return Err(String::from("agent prompt must not be blank"));
-	}
-	let pane = app.session.pane_mut(id).ok_or("agent is gone")?;
-	if exited(pane) {
-		return Err(String::from("agent has exited"));
-	}
-	if let Some(error) = &pane.agent_error {
-		return Err(error.clone());
-	}
-	if pane.agent_prompt.is_some() || pane.agent_pending {
-		return Err(String::from("agent already has a pending prompt"));
-	}
-	if let Some(delivery) = ready(pane, prompt)? {
-		type_prompt(pane, prompt, delivery);
-	} else {
-		pane.agent_prompt = Some(prompt.to_owned());
-		pane.agent_pending = true;
-	}
-	Ok(())
-}
-
-/// Shared delivery path for initial prompts and subsequent conversation asks.
-fn type_prompt(pane: &mut Pane, prompt: &str, delivery: Delivery) {
-	let term = pane.term.as_mut().expect("ready agent");
-	match delivery {
-		Delivery::Native(event) => term.respond(|screen| screen.surface_event(&event)),
-		Delivery::Pty => {
-			term.paste(prompt, Vec::new());
-			term.write(b"\r");
-		},
-	}
-	pane.agent_pending = true;
-}
-
 impl UserData for AgentsCx<'_> {
 	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
 		methods.add_method("list", |lua, cx, ()| {
@@ -485,11 +257,7 @@ impl UserData for AgentsCx<'_> {
 		methods.add_method("ask", |_, cx, (spec, text): (Value, String)| {
 			let mut app = borrow(&cx.app)?;
 			let id = resolve(&app, spec)?;
-			submit(&mut app, id, &text).map_err(mlua::Error::runtime)?;
-			if cx.caller.is_carly() {
-				app.session.pane_mut(id).expect("resolved agent").carly_turn = true;
-			}
-			Ok(())
+			ops::ask(&mut app, id, &text, cx.caller.is_carly()).map_err(mlua::Error::runtime)
 		});
 		methods.add_method("interrupt", |_, cx, spec: Value| {
 			let mut app = borrow(&cx.app)?;
@@ -510,7 +278,6 @@ impl UserData for AgentsCx<'_> {
 			Ok(())
 		});
 		start_method(methods);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		wait_method(methods);
 	}
 }
@@ -523,34 +290,21 @@ fn start_method<'a, M: UserDataMethods<AgentsCx<'a>>>(methods: &mut M) {
 		let how: Option<String> = opts.get("how")?;
 		let placement = how
 			.as_deref()
-			.map(|how| match how {
-				"split" | "beside" => Ok(AgentPlacement::Split),
-				"tab" | "new_tab" => Ok(AgentPlacement::NewTab),
-				"replace_if_alone" => Ok(AgentPlacement::ReplaceIfAlone),
-				_ => Err(mlua::Error::runtime("how must be split, tab or replace_if_alone")),
-			})
-			.transpose()?;
+			.map(ops::placement)
+			.transpose()
+			.map_err(mlua::Error::runtime)?;
 		let mut app = borrow(&cx.app)?;
-		let command = command.unwrap_or_else(|| app.session.settings.agent_command.clone());
-		if command.trim().is_empty() || cwd.is_empty() || prompt.trim().is_empty() {
-			return Err(mlua::Error::runtime("agent command, cwd and prompt must not be blank"));
-		}
-		let cwd = super::layout::launch_dir(
+		let cwd = crate::plugins::ops::layout::launch_dir(
 			app.session.current_host(),
 			Some(Path::new(&cwd)),
 			Path::new(""),
 		);
-		let id = app.session.new_agent(cwd, command, placement);
-		let pane = app.session.pane_mut(id).expect("new agent");
-		pane.agent_prompt = Some(prompt);
-		pane.agent_pending = true;
-		pane.carly_turn = cx.caller.is_carly();
-		poll(&mut app.session);
+		let id = ops::start(&mut app, cwd, command, prompt, placement, cx.caller.is_carly())
+			.map_err(mlua::Error::runtime)?;
 		Ok(lua_id(id))
 	});
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn wait_method<'a, M: UserDataMethods<AgentsCx<'a>>>(methods: &mut M) {
 	methods.add_method("wait", |lua, cx, (spec, opts): (Value, Option<Table>)| {
 		let timeout = opts
@@ -564,7 +318,6 @@ fn wait_method<'a, M: UserDataMethods<AgentsCx<'a>>>(methods: &mut M) {
 	});
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn wait_idle(
 	lua: &mlua::Lua,
 	app: &mut Tern,
@@ -620,12 +373,17 @@ fn wait_idle(
 	)
 }
 
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
+#[cfg(test)]
 mod tests {
 	use std::path::PathBuf;
 
 	use super::*;
-	use crate::settings::Settings;
+	use crate::{
+		plugins::ops::agents::{inspect, poll, submit},
+		session::{Session, hosts},
+		settings::Settings,
+		view::read::Caps,
+	};
 
 	#[test]
 	fn agents_scope_never_includes_shells() {
@@ -1008,7 +766,7 @@ mod tests {
 		assert_eq!(app.session.pane(app_id(child_id)).expect("child").cwd, home.join("work/project"));
 		let remote: hosts::HostId = 1;
 		assert_eq!(
-			super::super::layout::launch_dir(remote, Some(Path::new("~/work")), Path::new("")),
+			crate::plugins::ops::layout::launch_dir(remote, Some(Path::new("~/work")), Path::new("")),
 			Session::shell_home(remote).join("work")
 		);
 	}

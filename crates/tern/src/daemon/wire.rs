@@ -62,15 +62,24 @@ use crate::{
 /// ([`BLOB_LEVEL`]). 24: [`Reply::Image`], and a [`Reply::Output`] with a
 /// reference in place of each kitty graphics upload relayed so for windows
 /// at this level ([`IMAGE_LEVEL`]). 25: [`Request::Blobs`]
-/// ([`BLOBS_LEVEL`]). 26: [`Request::Paste`]'s `flavors`. 29: omp sessions'
+/// ([`BLOBS_LEVEL`]). 26: [`Request::Paste`]'s `flavors`. 27: git
+/// sessions create repositories, fetch avatars and read AI staging units
+/// ([`GIT_HOST_LEVEL`]). 28: profile
+/// sessions ([`Request::Profile`], [`Reply::Profile`], [`PROFILE_LEVEL`]).
+/// 29: omp sessions'
 /// gateway posts ([`Request::Omp`], [`Reply::Omp`], [`OMP_LEVEL`]).
+/// 30: notebook sessions ([`Request::Notebook`], [`Reply::Notebook`],
+/// [`NOTEBOOK_LEVEL`]).
+/// 31: hosted Carly (`daemon::omp::OmpRequest::Agent`, [`CARLY_LEVEL`]).
+/// 33: SQLite sessions ([`Request::Sqlite`], [`Reply::Sqlite`],
+/// [`SQLITE_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 29;
+pub const VERSION: u32 = 33;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -84,6 +93,10 @@ pub const PUT: u32 = 15;
 /// The first level whose daemons run git sessions ([`Request::Git`]).
 pub const GIT_LEVEL: u32 = 17;
 
+/// The first level whose daemons create repositories, fetch avatars and
+/// read AI staging units for a window's git sessions.
+pub const GIT_HOST_LEVEL: u32 = 27;
+
 /// The first level whose daemons sample their machine's processes for a
 /// window ([`Request::Procs`]).
 pub const PROCS_LEVEL: u32 = 21;
@@ -91,9 +104,25 @@ pub const PROCS_LEVEL: u32 = 21;
 /// The first level whose daemons keep canvases ([`Request::Canvas`]).
 pub const CANVAS_LEVEL: u32 = 22;
 
+/// The first level whose daemons record profiles for a window
+/// ([`Request::Profile`]).
+pub const PROFILE_LEVEL: u32 = 28;
+
 /// The first level whose daemons run omp sessions' gateway posts
 /// ([`Request::Omp`]).
 pub const OMP_LEVEL: u32 = 29;
+
+/// The first level whose daemons run notebook kernels for a window
+/// ([`Request::Notebook`]).
+pub const NOTEBOOK_LEVEL: u32 = 30;
+
+/// The first level whose daemons host Carly for a window
+/// (`daemon::omp::OmpRequest::Agent` on [`Request::Omp`]).
+pub const CARLY_LEVEL: u32 = 31;
+
+/// The first level whose daemons run SQLite engines for a window
+/// ([`Request::Sqlite`]).
+pub const SQLITE_LEVEL: u32 = 33;
 
 /// The first level whose windows take a pane's surface images as
 /// [`Reply::Blob`]s and its [`Reply::Output`] without the TSP `b` messages
@@ -391,9 +420,33 @@ pub enum Request {
 		/// The request (JSON).
 		json: String,
 	},
+	/// A message for profile session `id` of this client (level 28): a
+	/// `daemon::profile::ProfileRequest` as JSON.
+	Profile {
+		/// The session (the client allocates it).
+		id:   u64,
+		/// The request (JSON).
+		json: String,
+	},
 	/// A message for omp session `id` of this client (level 29): a
 	/// `daemon::omp::OmpRequest` as JSON.
 	Omp {
+		/// The session (the client allocates it).
+		id:   u64,
+		/// The request (JSON).
+		json: String,
+	},
+	/// A message for notebook session `id` of this client (level 30): a
+	/// `daemon::notebook::NotebookRequest` as JSON.
+	Notebook {
+		/// The session (the client allocates it).
+		id:   u64,
+		/// The request (JSON).
+		json: String,
+	},
+	/// A message for SQLite session `id` of this client (level 33): a
+	/// `daemon::sqlite::SqliteRequest` as JSON.
+	Sqlite {
 		/// The session (the client allocates it).
 		id:   u64,
 		/// The request (JSON).
@@ -1202,9 +1255,33 @@ pub enum Reply {
 		/// The reply (JSON).
 		json: String,
 	},
+	/// What profile session `id` ([`Request::Profile`]) reports: a
+	/// `daemon::profile::ProfileReply` as JSON.
+	Profile {
+		/// The session.
+		id:   u64,
+		/// The reply (JSON).
+		json: String,
+	},
 	/// What omp session `id` ([`Request::Omp`]) reports: a
 	/// `daemon::omp::OmpReply` as JSON.
 	Omp {
+		/// The session.
+		id:   u64,
+		/// The reply (JSON).
+		json: String,
+	},
+	/// What notebook session `id` ([`Request::Notebook`]) reports: a
+	/// `daemon::notebook::NotebookReply` as JSON.
+	Notebook {
+		/// The session.
+		id:   u64,
+		/// The reply (JSON).
+		json: String,
+	},
+	/// What SQLite session `id` ([`Request::Sqlite`]) reports: a
+	/// `daemon::sqlite::SqliteReply` as JSON.
+	Sqlite {
 		/// The session.
 		id:   u64,
 		/// The reply (JSON).
@@ -1377,7 +1454,7 @@ impl Handoff {
 /// scrollback (numbers, length prefixes, a short identity chain).
 const PANE_FRAMING: usize = 256;
 
-/// What the daemon keeps on disk so that a daemon started after it crashed
+/// What the daemon keeps on disk so that a daemon started after it ended
 /// can offer its sessions again.
 ///
 /// The next id block, each window key's structure, the theme, the surface
@@ -2134,8 +2211,17 @@ impl From<&Request> for pb::Request {
 			Request::Procs { id, json } => {
 				Kind::Procs(request::Procs { id: *id, request: json.clone() })
 			},
+			Request::Profile { id, json } => {
+				Kind::Profile(request::Profile { id: *id, request: json.clone() })
+			},
 			Request::Omp { id, json } => {
 				Kind::Omp(request::Omp { id: *id, request: json.clone() })
+			},
+			Request::Notebook { id, json } => {
+				Kind::Notebook(request::Notebook { id: *id, request: json.clone() })
+			},
+			Request::Sqlite { id, json } => {
+				Kind::Sqlite(request::Sqlite { id: *id, request: json.clone() })
 			},
 			Request::PromptConfig(config) => {
 				Kind::PromptConfig(request::PromptConfig { json: json_of(config) })
@@ -2286,7 +2372,10 @@ impl TryFrom<pb::Request> for Request {
 			},
 			Kind::Git(m) => Self::Git { id: m.id, json: m.request },
 			Kind::Procs(m) => Self::Procs { id: m.id, json: m.request },
+			Kind::Profile(m) => Self::Profile { id: m.id, json: m.request },
 			Kind::Omp(m) => Self::Omp { id: m.id, json: m.request },
+			Kind::Notebook(m) => Self::Notebook { id: m.id, json: m.request },
+			Kind::Sqlite(m) => Self::Sqlite { id: m.id, json: m.request },
 			Kind::PromptConfig(m) => Self::PromptConfig(from_json(&m.json)?),
 			Kind::PromptPreview(m) => Self::PromptPreview(match m.json {
 				Some(json) => Some(from_json(&json)?),
@@ -2446,7 +2535,14 @@ impl From<&Reply> for pb::Reply {
 			},
 			Reply::Git { id, json } => Kind::Git(reply::Git { id: *id, reply: json.clone() }),
 			Reply::Procs { id, json } => Kind::Procs(reply::Procs { id: *id, reply: json.clone() }),
+			Reply::Profile { id, json } => {
+				Kind::Profile(reply::Profile { id: *id, reply: json.clone() })
+			},
 			Reply::Omp { id, json } => Kind::Omp(reply::Omp { id: *id, reply: json.clone() }),
+			Reply::Notebook { id, json } => {
+				Kind::Notebook(reply::Notebook { id: *id, reply: json.clone() })
+			},
+			Reply::Sqlite { id, json } => Kind::Sqlite(reply::Sqlite { id: *id, reply: json.clone() }),
 			Reply::File(reply) => Kind::File(crate::pb::files::Reply::from(reply)),
 			Reply::Canvas(reply) => Kind::Canvas(crate::pb::canvas::Reply::from(reply)),
 			Reply::Browser { id, json } => {
@@ -2551,7 +2647,10 @@ impl TryFrom<pb::Reply> for Reply {
 			},
 			Kind::Git(m) => Self::Git { id: m.id, json: m.reply },
 			Kind::Procs(m) => Self::Procs { id: m.id, json: m.reply },
+			Kind::Profile(m) => Self::Profile { id: m.id, json: m.reply },
 			Kind::Omp(m) => Self::Omp { id: m.id, json: m.reply },
+			Kind::Notebook(m) => Self::Notebook { id: m.id, json: m.reply },
+			Kind::Sqlite(m) => Self::Sqlite { id: m.id, json: m.reply },
 			Kind::File(m) => Self::File(m.try_into()?),
 			Kind::Canvas(m) => Self::Canvas(m.try_into()?),
 			Kind::Browser(m) => Self::Browser { id: m.id, json: m.json },
@@ -3331,6 +3430,11 @@ mod tests {
 			let message = Reply::Git { id, json: json.clone() };
 			assert_eq!(message.route(), None);
 			assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
+			let message = Request::Profile { id, json: json.clone() };
+			assert_eq!(Request::decode(Bytes::from(message.encode())), Ok(message));
+			let message = Reply::Profile { id, json: json.clone() };
+			assert_eq!(message.route(), None);
+			assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
 			let message = Reply::Procs { id, json };
 			assert_eq!(message.route(), None);
 			assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
@@ -3348,6 +3452,7 @@ mod tests {
 				timeout_ms: 60_000,
 			},
 			OmpRequest::Cancel { ticket: 7 },
+			OmpRequest::Agent(stencil_carly::remote::Request::History),
 			OmpRequest::Close,
 		];
 		for (id, request) in (0..).zip(requests) {
@@ -3374,6 +3479,32 @@ mod tests {
 			assert_eq!(message.route(), None);
 			assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
 		}
+	}
+
+	#[test]
+	fn notebook_messages_round_trip_as_control_traffic() {
+		use crate::daemon::notebook::{NotebookReply, NotebookRequest};
+		let request = NotebookRequest::Attach { block: 3, nonce: 9, seq: Some(4) };
+		let json = serde_json::to_string(&request).unwrap();
+		let message = Request::Notebook { id: 2, json };
+		assert_eq!(Request::decode(Bytes::from(message.encode())), Ok(message));
+		let json = serde_json::to_string(&NotebookReply::Attached { running: None }).unwrap();
+		let message = Reply::Notebook { id: u64::MAX, json };
+		assert_eq!(message.route(), None);
+		assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
+	}
+
+	#[test]
+	fn sqlite_messages_round_trip_as_control_traffic() {
+		use crate::daemon::sqlite::{SqliteReply, SqliteRequest};
+		let request = SqliteRequest::Resume { nonce: 9, block: 3, seen: 4 };
+		let json = serde_json::to_string(&request).unwrap();
+		let message = Request::Sqlite { id: 2, json };
+		assert_eq!(Request::decode(Bytes::from(message.encode())), Ok(message));
+		let json = serde_json::to_string(&SqliteReply::Resumed { ticket: 5 }).unwrap();
+		let message = Reply::Sqlite { id: u64::MAX, json };
+		assert_eq!(message.route(), None);
+		assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
 	}
 
 	#[test]

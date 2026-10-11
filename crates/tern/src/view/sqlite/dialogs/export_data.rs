@@ -28,10 +28,11 @@ use stencil_kit::{
 	SelectHandle, SelectOption, TextField, ToastLevel, form, toast_level,
 };
 use stencil_sqlite::{
-	Error, Value,
-	csv::{CsvOptions, Progress},
-	export::{self, DataFormat, TableExport},
+	Value,
+	csv::CsvOptions,
+	export::{self, DataFormat},
 	ident::ObjectId,
+	ops::{self, Dest, Op, Reply},
 	schema::Schema,
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
@@ -1142,35 +1143,44 @@ fn start(app: &mut Tern, id: u64, path: PathBuf) {
 			.file_name()
 			.map_or_default(|n| n.to_string_lossy().into_owned());
 		let title = format!("Exporting {file}…");
-		super::job(app, id, &title, move |conn, meter| {
-			let _span = tracing::debug_span!("sqlite.export_data", kind = kind.code()).entered();
-			let mut tick = |p: Progress| meter.tick(p.done, p.total);
-			let result = match &given {
-				Given::Sql(sql) => export::export_to_file(conn, sql, &path, &format, &mut tick),
-				Given::Rows(held) => {
-					export::export_rows_to_file(conn, &held.0, &held.1, &path, &format, &mut tick)
-				},
+		let given = match given {
+			Given::Sql(sql) => ops::Given::Sql(sql),
+			Given::Rows(held) => {
+				let (columns, rows) = Arc::unwrap_or_clone(held);
+				ops::Given::Rows { columns, rows }
+			},
+		};
+		let op = Op::Export { given, format, dest: Dest::File(path.clone()) };
+		super::job(app, id, &title, op, move |app: &mut Tern, id: u64, reply: Reply| {
+			let result = match reply {
+				Reply::Exported(results) => results.into_iter().next(),
+				_ => None,
 			};
-			Box::new(move |app: &mut Tern, id: u64| landed_one(app, id, &path, result))
+			let result = result.unwrap_or_else(|| Err(Some(String::from("The export didn't run"))));
+			landed_one(app, id, &path, result);
 		});
 	} else {
 		let files = files(&path, &tables, &format);
 		let title = format!("Exporting {} tables…", files.len());
-		super::job(app, id, &title, move |conn, meter| {
-			let _span =
-				tracing::debug_span!("sqlite.export_tables", kind = kind.code(), files = files.len())
-					.entered();
-			let results = export::export_tables(conn, &files, &format, &mut |p: Progress| {
-				meter.tick(p.done, p.total)
-			});
-			let asked = files.len();
-			Box::new(move |app: &mut Tern, id: u64| landed_many(app, id, &path, asked, &results))
+		let op = Op::ExportTables {
+			files: files
+				.into_iter()
+				.map(|(table, file)| (table, Dest::File(file)))
+				.collect(),
+			format,
+		};
+		super::job(app, id, &title, op, move |app: &mut Tern, id: u64, reply: Reply| {
+			let results = match reply {
+				Reply::Exported(results) => results,
+				_ => Vec::new(),
+			};
+			landed_many(app, id, &path, &tables, &results);
 		});
 	}
 }
 
-/// One file's export finished.
-fn landed_one(app: &mut Tern, id: u64, path: &Path, result: stencil_sqlite::Result<u64>) {
+/// One file's export finished (`Err(None)`: stopped).
+fn landed_one(app: &mut Tern, id: u64, path: &Path, result: Result<u64, Option<String>>) {
 	let file = path
 		.file_name()
 		.map_or_default(|n| n.to_string_lossy().into_owned());
@@ -1185,12 +1195,11 @@ fn landed_one(app: &mut Tern, id: u64, path: &Path, result: stencil_sqlite::Resu
 				&shown,
 			);
 		},
-		Err(Error::Interrupted) => {
+		Err(None) => {
 			toast_level(&mut app.ui, ToastLevel::Info, "Export stopped", "Nothing was written.");
 		},
-		Err(e) => {
+		Err(Some(message)) => {
 			tracing::warn!(path = %path.display(), "data export failed");
-			let message = e.to_string();
 			if super::get::<ExportData>(app, id).is_some() {
 				super::error(app, id, Some(&message));
 			} else {
@@ -1206,27 +1215,34 @@ fn landed_one(app: &mut Tern, id: u64, path: &Path, result: stencil_sqlite::Resu
 	app.render();
 }
 
-/// Several tables' exports finished (`asked`: how many were to go).
-fn landed_many(app: &mut Tern, id: u64, dir: &Path, asked: usize, results: &[TableExport]) {
-	let done: Vec<&TableExport> = results.iter().filter(|r| r.result.is_ok()).collect();
-	let rows: u64 = results.iter().filter_map(|r| r.result.as_ref().ok()).sum();
-	let stopped = results
+/// Several tables' exports finished: `results` in the order of `tables`
+/// (the ones to go), up to a stop (`Err(None)`).
+fn landed_many(
+	app: &mut Tern,
+	id: u64,
+	dir: &Path,
+	tables: &[ObjectId],
+	results: &[Result<u64, Option<String>>],
+) {
+	let asked = tables.len();
+	let done = results.iter().filter(|r| r.is_ok()).count();
+	let rows: u64 = results.iter().filter_map(|r| r.as_ref().ok()).sum();
+	let stopped = results.iter().any(|r| matches!(r, Err(None)));
+	let failed: Vec<String> = tables
 		.iter()
-		.any(|r| matches!(r.result, Err(Error::Interrupted)));
-	let failed: Vec<String> = results
-		.iter()
-		.filter_map(|r| match &r.result {
-			Err(Error::Interrupted) | Ok(_) => None,
-			Err(e) => Some(format!("{}: {e}", r.table)),
+		.zip(results)
+		.filter_map(|(table, r)| match r {
+			Err(Some(e)) => Some(format!("{table}: {e}")),
+			Err(None) | Ok(_) => None,
 		})
 		.collect();
 	let shown = dir.display().to_string();
 	if stopped {
-		let detail = format!("Exported {} of {asked} tables before the stop.", done.len());
+		let detail = format!("Exported {done} of {asked} tables before the stop.");
 		toast_level(&mut app.ui, ToastLevel::Info, "Export stopped", &detail);
 	} else if failed.is_empty() {
 		super::close(app, id);
-		let title = format!("Exported {} tables ({})", done.len(), rows_text(rows));
+		let title = format!("Exported {done} tables ({})", rows_text(rows));
 		toast_level(&mut app.ui, ToastLevel::Success, &title, &shown);
 	} else {
 		super::close(app, id);

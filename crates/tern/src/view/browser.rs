@@ -224,15 +224,8 @@ fn covered(app: &Tern) -> bool {
 }
 
 /// Whether a git form dialog or commit peek is open.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 const fn git_covers(app: &Tern) -> bool {
 	super::git::dialog::is_open(app) || super::git::peek::root(app).is_some()
-}
-
-/// No git overlays where no git runs.
-#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-const fn git_covers(_app: &Tern) -> bool {
-	false
 }
 
 /// Applies Tern's policy to the web views on the stage before the window

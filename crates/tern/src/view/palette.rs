@@ -80,10 +80,8 @@ pub enum Scope {
 	/// Files under the focused pane's directory, recent ones first.
 	Files,
 	/// The focused repository's branches to check out.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Branches,
 	/// The focused repository's loaded commits.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Commits,
 }
 
@@ -93,9 +91,7 @@ impl Scope {
 		Self::All,
 		Self::Commands,
 		Self::Files,
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Self::Branches,
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Self::Commits,
 		Self::Sessions,
 		Self::Hosts,
@@ -109,9 +105,7 @@ impl Scope {
 			Self::Sessions => "Sessions",
 			Self::Hosts => "Hosts",
 			Self::Files => "Files",
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Branches => "Branches",
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Commits => "Commits",
 		}
 	}
@@ -124,20 +118,14 @@ impl Scope {
 			Self::Sessions => "Find or create a session…",
 			Self::Hosts => "Find a host…",
 			Self::Files => "Open a file…  (path:line, > for commands)",
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Branches => "Switch to a branch…",
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Commits => "Find a commit by message, author or SHA…",
 		}
 	}
 
 	/// Whether the scope lists a git repository's rows.
 	const fn git(self) -> bool {
-		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			Self::Branches | Self::Commits => true,
-			_ => false,
-		}
+		matches!(self, Self::Branches | Self::Commits)
 	}
 
 	/// Whether the scope's tab shows (`repo`: the focused pane is in a git
@@ -161,15 +149,8 @@ impl Scope {
 }
 
 /// Whether the focused pane is in a git repository (the git scopes show).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn in_repo(app: &Tern) -> bool {
 	super::git::focused_root(app).is_some()
-}
-
-/// The web client and iOS show no git repositories.
-#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-const fn in_repo(_: &Tern) -> bool {
-	false
 }
 
 /// Where a palette row opens the query's web address.
@@ -202,13 +183,10 @@ enum Action {
 	/// Run a command.
 	Run(Command),
 	/// Run git row `n` of [`Palette::git`].
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Git(usize),
 	/// Run a SQLite block action in the focused block.
-	#[cfg(not(target_arch = "wasm32"))]
 	Sqlite(super::keymap::SqliteChord),
 	/// Run a notebook block action in the focused block.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Notebook(super::keymap::NotebookChord),
 	/// Run a board block action in the focused block.
 	Board(super::keymap::BoardChord),
@@ -282,7 +260,6 @@ pub struct Palette {
 	targets:        std::cell::RefCell<Vec<FileTarget>>,
 	/// The git rows listed (set while the rows are listed, which only
 	/// reads the app).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub(crate) git: std::cell::RefCell<super::git::palette::Listed>,
 	/// The plugins' rows whose `available` check passed at the last
 	/// listing ([`crate::plugins::palette_commands`]).
@@ -415,7 +392,6 @@ pub fn open(app: &mut Tern) {
 	p.open = true;
 	p.restore = restore;
 	app.hosts.pick = super::hosts::Pick::default();
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	super::git::palette::prepare(app);
 	app.ui.remove_attr(root, "hidden");
 	app.ui.set_input_value(input, "");
@@ -540,14 +516,9 @@ pub fn tick(app: &mut Tern) {
 	}
 }
 
-/// The session's version and the git repositories' (0 where there are
-/// none).
+/// The session's version and the git repositories'.
 const fn versions(app: &Tern) -> (u64, u64) {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	let git = super::git::palette::version(app);
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	let git = 0;
-	(app.session.version, git)
+	(app.session.version, super::git::palette::version(app))
 }
 
 /// Every session, with its tab count; in the Sessions scope a row creating
@@ -656,7 +627,6 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 		Scope::Hosts => return host_items(app),
 		Scope::Files => return file_items(app, query),
 		Scope::Commands => return command_items(app, query),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Scope::Branches | Scope::Commits => return git_items(app, query),
 		Scope::All => {},
 	}
@@ -726,17 +696,11 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 /// repository's git rows (in All also a few branches, commits and changed
 /// files), the focused SQLite, notebook or board block's actions and every
 /// available command.
-#[cfg_attr(
-	any(target_arch = "wasm32", target_os = "ios"),
-	expect(unused_variables, reason = "only the git rows read the query")
-)]
 fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 	let s = &app.session;
 	let mut out = Vec::new();
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	out.extend(git_items(app, query));
 	// The focused SQLite block's actions (the block's and its area's).
-	#[cfg(not(target_arch = "wasm32"))]
 	for chord in super::sqlite::palette_chords(app) {
 		let action = super::keymap::Action::Sqlite(chord);
 		out.push(Item {
@@ -750,7 +714,6 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 		});
 	}
 	// The focused notebook block's actions (cells, runs, the kernel).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	for chord in super::notebook::palette_chords(app) {
 		let action = super::keymap::Action::Notebook(chord);
 		out.push(Item {
@@ -984,7 +947,6 @@ fn agent_items(app: &Tern) -> Vec<Item> {
 
 /// The git rows of the scope ([`super::git::palette::rows`]), remembered
 /// for the render and the choice.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn git_items(app: &Tern, query: &str) -> Vec<Item> {
 	let sections = super::git::palette::rows(app, app.palette.scope, query);
 	let mut listed = super::git::palette::Listed::default();
@@ -1055,7 +1017,6 @@ fn render(app: &mut Tern) {
 			}
 			// Git rows were ranked by their own source (keywords, sub
 			// lines, commit subjects).
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			if let Action::Git(n) = item.action {
 				let (score, marks) = app
 					.palette
@@ -1139,12 +1100,7 @@ fn render(app: &mut Tern) {
 		if item.group != group {
 			group.clone_from(&item.group);
 			let ui = &mut app.ui;
-			#[cfg_attr(
-				any(target_arch = "wasm32", target_os = "ios"),
-				expect(unused_variables, reason = "only git groups add to their header")
-			)]
 			let head = ui!(ui, list => <div class="ck-group">{group.to_string()}</div>).root;
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			if matches!(item.action, Action::Git(_)) {
 				super::git::palette::more(app, head, &group);
 			}
@@ -1203,7 +1159,6 @@ fn row(app: &mut Tern, list: NodeId, item: &Item, marks: &[usize], on: bool) -> 
 			choose(app, i);
 		}
 	});
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	if let Action::Git(n) = item.action {
 		super::git::palette::decorate(app, root, n);
 	}
@@ -1273,7 +1228,6 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 	}
 	// A git row: a scope row lists that scope, the rest run on the
 	// focused repository.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	if let Action::Git(n) = action {
 		use super::git::palette::Action as Git;
 		let Some(git) = app
@@ -1328,9 +1282,7 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 			}
 		},
 		Action::Run(command) => command.run(app),
-		#[cfg(not(target_arch = "wasm32"))]
 		Action::Sqlite(chord) => super::sqlite::run_chord(app, chord),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Notebook(chord) => super::notebook::run_chord(app, chord),
 		Action::Board(chord) => super::board::run_chord(app, chord),
 		Action::Canvas(chord) => super::canvas::run_chord(app, chord),
@@ -1363,7 +1315,6 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 			}
 		},
 		Action::OpenFile(..) => {},
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Git(_) => {},
 	}
 	// Rows that opened another overlay already focused it.
@@ -1651,10 +1602,7 @@ mod tests {
 		assert_eq!(Scope::Sessions.cycle(-1, false), Scope::Files);
 		assert_eq!(Scope::All.cycle(-1, false), Scope::Hosts);
 		assert_eq!(Scope::Hosts.cycle(1, false), Scope::All);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		{
-			assert_eq!(Scope::Files.cycle(1, true), Scope::Branches);
-			assert_eq!(Scope::Sessions.cycle(-1, true), Scope::Commits);
-		}
+		assert_eq!(Scope::Files.cycle(1, true), Scope::Branches);
+		assert_eq!(Scope::Sessions.cycle(-1, true), Scope::Commits);
 	}
 }

@@ -129,20 +129,17 @@ pub fn read(app: &Tern, id: u64, caps: &Caps) -> Option<Value> {
 			"back": page.back, "forward": page.forward, "driven": app.automation.drives(id) }),
 		#[cfg(not(target_arch = "wasm32"))]
 		Body::File(_) => super::fileworld::read(app, id, caps),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		Body::Git(_) => super::gitworld::read(app, id, caps),
 		#[cfg(not(target_arch = "wasm32"))]
+		Body::Git(_) => super::gitworld::read(app, id, caps),
 		Body::Sqlite(_) => super::sqlite::read(app, id, caps),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Body::Notebook(_) => super::notebook::read(app, id, caps),
 		Body::Board(_) => super::board::read(app, id, caps),
 		Body::Canvas(_) => super::canvas::read(app, id),
 		Body::Procs(_) => super::procs::read(app, id, caps),
 		Body::Screen(_) => super::screen::read(app, id, caps),
 		Body::Profile(_) => super::profiler::read(app, id, caps),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Body::Carly => super::carly::block::read(app, caps),
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		#[cfg(target_arch = "wasm32")]
 		_ => json!({}),
 	};
 	let fields = value.as_object_mut()?;

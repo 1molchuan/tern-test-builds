@@ -200,28 +200,14 @@ pub fn menu_bar(app: &Tern) -> Option<Menu> {
 
 /// `menu` with the File menu's database items after it (New Database…,
 /// Open Database…, Open Recent Database ▸, …).
-#[cfg(not(target_arch = "wasm32"))]
 fn database_items(app: &Tern, menu: Menu) -> Menu {
 	super::sqlite::file_menu(app, menu).separator()
 }
 
 /// `menu` with the File menu's notebook items after it (New Notebook,
 /// Open Notebook…, and the focused notebook's Save, Export, …).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn notebook_items(app: &Tern, menu: Menu) -> Menu {
 	super::notebook::file_menu(app, menu).separator()
-}
-
-/// The web client and iOS open no notebooks.
-#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-const fn notebook_items(_app: &Tern, menu: Menu) -> Menu {
-	menu
-}
-
-/// The web client opens no databases.
-#[cfg(target_arch = "wasm32")]
-const fn database_items(_app: &Tern, menu: Menu) -> Menu {
-	menu
 }
 
 /// The app menu's Check for Updates… item, reading Restart to Update while
@@ -325,14 +311,12 @@ fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipb
 				app.render();
 				return;
 			}
-			#[cfg(not(target_arch = "wasm32"))]
 			if let Some(text) = &text
 				&& super::sqlite::paste(app, text)
 			{
 				app.render();
 				return;
 			}
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			if let Some(text) = &text
 				&& super::notebook::paste(app, text)
 			{
@@ -445,13 +429,9 @@ impl Doc for Tern {
 			super::files::menu::action(self, id);
 		} else if id.starts_with("canvas.") {
 			super::canvas::menu_action(self, id);
-		} else if cfg!(not(target_arch = "wasm32")) && id.starts_with("sqlite.") {
-			#[cfg(not(target_arch = "wasm32"))]
+		} else if id.starts_with("sqlite.") {
 			super::sqlite::menu_action(self, id);
-		} else if cfg!(not(any(target_arch = "wasm32", target_os = "ios")))
-			&& id.starts_with("notebook.")
-		{
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		} else if id.starts_with("notebook.") {
 			super::notebook::menu_action(self, id);
 		} else {
 			super::file::menu_action(self, id);
@@ -486,10 +466,8 @@ impl Doc for Tern {
 		self.procs.set_wake(wake.clone());
 		#[cfg(not(target_arch = "wasm32"))]
 		self.sqlite.set_wake(wake.clone());
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.notebooks.set_wake(wake.clone());
 		self.runs.set_wake(wake.clone());
-		self.boards.set_wake(wake.clone());
 		self.canvases.set_wake(wake.clone());
 		self.profiles.set_wake(wake.clone());
 		#[cfg(not(target_arch = "wasm32"))]
@@ -500,8 +478,8 @@ impl Doc for Tern {
 			super::update::start(self, wake.clone());
 			super::omp::start(self, wake.clone());
 			super::kickoff::attach(self, wake.clone());
-			super::carly::set_wake(self, wake.clone());
 		}
+		super::carly::set_wake(self, wake.clone());
 		super::windows::attach(self, wake.clone());
 		crate::plugins::set_wake(self, wake.clone());
 		self.launch = Launch { wake: Some(wake), frames: 0 };
@@ -524,7 +502,6 @@ impl Doc for Tern {
 	fn host_event(&mut self, host: &mut Host, event: &Event) -> bool {
 		// Edit › Paste into Carly's field: files, an image or a long text
 		// become her attachments.
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if matches!(event, Event::Command(EditCommand::Paste))
 			&& super::carly::attach::takes_paste(self)
 		{
@@ -532,9 +509,6 @@ impl Doc for Tern {
 			self.render();
 			return true;
 		}
-		// Carly is the host's only reader here.
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-		let _ = host;
 		// Edit › Copy and Cut while a canvas holds the keys: its selection.
 		if let Event::Command(command @ (EditCommand::Copy | EditCommand::Cut)) = event
 			&& super::canvas::edit_command(self, *command == EditCommand::Cut)
@@ -553,11 +527,9 @@ impl Doc for Tern {
 				// The focused pane is in sight again: its inbox entries go.
 				self.session.seen();
 				crate::filetree::refresh_status(&self.session);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 				super::git::window_focus(self, true);
 				self.render();
 			} else {
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 				super::git::window_focus(self, false);
 				// Keys and buttons held on screens' hosts let go.
 				super::screen::window_blurred(self);
@@ -630,10 +602,7 @@ impl Doc for Tern {
 		let pip = super::pip::tick(self);
 		let peek = peek::tick(self, now_ms);
 		let park = super::park::tick(self, now_ms);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		let git = super::git::tick(self, now_ms);
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-		let git = false;
 		stage || pip || peek || park || git || launching || backlogged
 	}
 
@@ -682,7 +651,6 @@ impl Doc for Tern {
 		}
 		// Carly's field reads every flavor: files, an image or a long text
 		// become her attachments.
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if self.paste.is_some() && super::carly::attach::takes_paste(self) {
 			self.paste = None;
 			super::carly::attach::paste(self, host.clipboard());
@@ -697,7 +665,7 @@ impl Doc for Tern {
 		if let Some(to) = self.paste.take() {
 			#[cfg(not(target_arch = "wasm32"))]
 			let image = matches!(to, super::Paste::Pane) && super::sqlite::wants_image(self);
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(target_arch = "wasm32"))]
 			let image =
 				image || (matches!(to, super::Paste::Pane) && super::notebook::wants_image(self));
 			#[cfg(target_arch = "wasm32")]
@@ -708,15 +676,12 @@ impl Doc for Tern {
 				Some(data) if data.text.is_none() && data.image.is_some() => {
 					// A notebook's markdown cell takes it as an attachment, else
 					// a SQLite cell does.
-					#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 					let data = if super::notebook::wants_image(self) {
 						super::notebook::paste_data(self, data);
 						None
 					} else {
 						Some(data)
 					};
-					#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-					let data = Some(data);
 					if let Some(data) = data {
 						super::sqlite::paste_data(self, data);
 					}
@@ -726,7 +691,6 @@ impl Doc for Tern {
 				None => paste(self, to, &*host),
 			}
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		super::git::host_sync(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		super::daemon::ask(self);
@@ -783,15 +747,10 @@ impl Doc for Tern {
 				if super::pathask::dialog(self, *id, result) {
 					return;
 				}
-				#[cfg(not(target_arch = "wasm32"))]
 				if super::sqlite::dialog(self, *id, result) {
 					return;
 				}
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 				if super::notebook::dialog(self, *id, result) {
-					return;
-				}
-				if super::board::dialog(self, *id, result) {
 					return;
 				}
 				if super::canvas::dialog(self, *id, result) {
@@ -826,7 +785,6 @@ impl Doc for Tern {
 				return;
 			},
 			// A heartbeat alert's notification: Carly shows what she found.
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			SystemEvent::NotificationClicked { id, .. } if id == super::carly::NOTIFICATION => {
 				super::carly::open(self);
 				return;

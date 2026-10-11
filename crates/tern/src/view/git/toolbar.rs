@@ -313,12 +313,15 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 			.lead(Icon::Terminal)
 			.on_click(move |app: &mut Tern| menus::external_terminal(app, &o)),
 	);
-	let o = origin.clone();
-	items.push(
-		MenuItem::new("Open in external editor")
-			.lead(Icon::Open)
-			.on_click(move |app: &mut Tern| menus::external_editor(app, &o, None)),
-	);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if menus::here(&origin) {
+		let o = origin.clone();
+		items.push(
+			MenuItem::new("Open in external editor")
+				.lead(Icon::Open)
+				.on_click(move |app: &mut Tern| menus::external_editor(app, &o, None)),
+		);
+	}
 	let staged = app
 		.session
 		.repos

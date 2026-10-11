@@ -1,8 +1,7 @@
 /* Git blocks (view/git): the graph column (graph, diff surface over it)
    beside the inspector sheet (git-inspector.css, with its grip); a state
    card while the repository loads or cannot open. The toolbar lives in the
-   pane header (.gb-tools, git-graph.css). Elsewhere (a browser tab, iOS) the
-   block is a card (.tn-git-away). */
+   pane header (.gb-tools, git-graph.css). */
 .tn-pane.git .tn-body {
 	background: var(--tv-bg);
 }
@@ -86,8 +85,7 @@
 .gb.stated .gb-main {
 	visibility: hidden;
 }
-.gb-card,
-.tn-git-away {
+.gb-card {
 	max-width: 420px;
 	padding: 0 24px;
 	display: flex;
@@ -96,18 +94,13 @@
 	gap: 6px;
 	text-align: center;
 }
-.gb-card-t,
-.tn-git-away-t {
+.gb-card-t {
 	font-size: 13.5px;
 	font-weight: 550;
 	color: var(--t1);
 }
-.gb-card-s,
-.tn-git-away-s {
+.gb-card-s {
 	font: 11.5px var(--mono);
 	color: var(--t3);
 	overflow-wrap: anywhere;
-}
-.tn-git-away {
-	margin: auto;
 }

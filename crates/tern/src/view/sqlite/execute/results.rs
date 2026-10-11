@@ -18,7 +18,7 @@ use stencil_kit::{
 	Grid, GridEvent, MenuItem,
 	grid::{Cell, CellKind, GridCtx, GridModel, Header, MenuTarget, Pos, SelectMode},
 };
-use stencil_sqlite::{Db, Value, conn::Rows};
+use stencil_sqlite::{Value, conn::Rows, ops::Engine};
 use stencil_ui::{Component, NodeId, Ui, ui};
 use stencil_window::grammar::Grammar;
 
@@ -31,7 +31,7 @@ use crate::view::{
 			clipboard,
 			model::{Display, Plain, QueryModel, RowCount, Source},
 		},
-		cell, engine_of, grid as sqlite_grid, plot,
+		cell, grid as sqlite_grid, plot,
 	},
 };
 
@@ -85,7 +85,7 @@ impl Results {
 	}
 
 	/// Shows `sql`'s rows through `source`.
-	pub fn start_query(&mut self, db: &Db, source: Source, sql: String) {
+	pub fn start_query(&mut self, db: &dyn Engine, source: Source, sql: String) {
 		let mut model = Box::new(QueryModel::new());
 		model.start(db, source, false);
 		*self = Self::Query { model, sql };
@@ -307,7 +307,7 @@ pub fn with_grid(app: &mut Tern, id: u64, _slot: u32, f: &mut dyn FnMut(GridCtx<
 	let results = tabs.get_mut(*current).map(|t| &mut t.results);
 	match results {
 		Some(Results::Query { model, .. }) => {
-			let mut m = Plain { model, db: engine_of(db.as_ref()), display: &display };
+			let mut m = Plain { model, db: db.as_deref(), display: &display };
 			f(GridCtx { ui, grid: &mut res.grid, model: &mut m });
 		},
 		Some(Results::Rows(rows)) => {
@@ -436,7 +436,7 @@ pub fn sync(
 	match &mut tab.results {
 		Results::Query { model, .. } => {
 			model.take_thumbs(ui);
-			let mut m = Plain { model, db: engine_of(db.as_ref()), display: &display };
+			let mut m = Plain { model, db: db.as_deref(), display: &display };
 			res.grid.refresh(ui, &mut m);
 			if fit && m.model.first_page().is_some() {
 				res.grid.fit_all(ui, &mut m);
@@ -725,10 +725,11 @@ fn save_view(app: &mut Tern, id: u64, name: &str) {
 	);
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.execute.view_dialog = None;
-		view.exec("View successfully created.", crate::view::sqlite::Reload::Schema, move |c| {
-			c.set_undo_savepoint()?;
-			c.execute(&create, stencil_sqlite::conn::Source::App)
-				.map(|()| name.clone())
+		view.submit("View successfully created.", true, stencil_sqlite::ops::Op::Exec {
+			sql:    create,
+			source: stencil_sqlite::conn::Source::App,
+			points: stencil_sqlite::ops::Points::Undo,
+			detail: name,
 		});
 	}
 	app.render();
@@ -752,11 +753,15 @@ fn save_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			.disabled(!super::applies(app, view, k))
 			.on_click(move |app: &mut Tern| super::chord(app, id, k))
 	};
-	vec![
-		row(Chord::ExportCsv, "Export to CSV…"),
-		row(Chord::ExportJson, "Export to JSON…"),
-		row(Chord::SaveView, "Save as view…"),
-	]
+	let mut items = Vec::with_capacity(3);
+	if crate::view::sqlite::dialogs::WINDOW_FILES {
+		items.extend([
+			row(Chord::ExportCsv, "Export to CSV…"),
+			row(Chord::ExportJson, "Export to JSON…"),
+		]);
+	}
+	items.push(row(Chord::SaveView, "Save as view…"));
+	items
 }
 
 /// The results grid's menu: copy (plain, with headers, as SQL), then

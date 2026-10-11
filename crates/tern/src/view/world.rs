@@ -233,14 +233,12 @@ pub enum World {
 	#[op(flatten)]
 	Screen(super::screen::world::Script),
 	/// Git blocks ([`super::gitworld`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	#[op(flatten)]
 	Git(super::gitworld::Git),
 	/// SQLite blocks ([`super::sqlite::world::Script`]).
 	#[op(flatten)]
 	Sqlite(super::sqlite::world::Script),
 	/// Notebook blocks ([`super::notebook::world::Script`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	#[op(flatten)]
 	Notebook(super::notebook::world::Script),
 	/// Board blocks ([`super::board::world::Script`]).
@@ -563,7 +561,6 @@ impl scenario::World for World {
 				app.render();
 				return script.run(app);
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git(command) => {
 				app.render();
 				return command.run(app);
@@ -572,7 +569,6 @@ impl scenario::World for World {
 				app.render();
 				return script.run(app);
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Notebook(script) => {
 				app.render();
 				return script.run(app);
@@ -1262,15 +1258,9 @@ impl Tern {
 		state["gate"] = super::gate::state(self);
 		state["task_manager_blocks"] = super::procs::state(self);
 		state["screen_blocks"] = super::screen::state(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		{
-			state["git_blocks"] = super::gitworld::state(self);
-		}
+		state["git_blocks"] = super::gitworld::state(self);
 		state["sqlite_blocks"] = super::sqlite::state(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		{
-			state["notebook_blocks"] = super::notebook::state(self);
-		}
+		state["notebook_blocks"] = super::notebook::state(self);
 		state["board_blocks"] = super::board::state(self);
 		state["canvas_blocks"] = super::canvas::state(self);
 		state["profile_blocks"] = super::profiler::state(self);
@@ -1289,10 +1279,7 @@ impl Tern {
 		{
 			state["update"] = super::update::state(self);
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		{
-			state["carly"] = super::carly::state(self);
-		}
+		state["carly"] = super::carly::state(self);
 		state
 	}
 }

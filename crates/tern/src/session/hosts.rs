@@ -43,7 +43,7 @@ use crate::daemon::{
 	remote::{self, ConnectError, HostSpec},
 };
 use crate::daemon::{
-	client::{Client, LinkState},
+	client::{Client, GitLink, LinkState},
 	identity::Identity,
 	remote::{Service, Upgrade},
 };
@@ -110,7 +110,6 @@ pub const fn on_this_machine(host: HostId) -> bool {
 /// Whether host `host`'s repositories run in this process (git, workers,
 /// omp): this machine's, in a build that runs git itself; every other
 /// host's run through its link.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub const fn runs_git_here(host: HostId) -> bool {
 	stencil_git::IN_PROCESS && on_this_machine(host)
 }
@@ -245,6 +244,9 @@ pub struct Host {
 	/// Its daemon; `None` while connecting, after a failure or (local)
 	/// without a daemon.
 	pub(super) client:    Option<Client>,
+	/// Its repositories' link, kept across its connections: a new one
+	/// reattaches it ([`Session::link_git`]).
+	pub(super) git:       Option<GitLink>,
 	/// Its plugins, as its daemon (or, for this machine without one, the
 	/// window's own host runtime) reported them.
 	pub catalog:          Catalog,
@@ -307,6 +309,7 @@ impl Host {
 			rtt: None,
 			held: None,
 			client: None,
+			git: None,
 			#[cfg(not(target_arch = "wasm32"))]
 			spec: None,
 			#[cfg(not(target_arch = "wasm32"))]
@@ -601,10 +604,12 @@ impl Session {
 	/// machine when it was there.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn drop_host_state(&mut self, id: HostId) {
-		#[cfg(not(target_os = "ios"))]
-		self
-			.repos
-			.set_link(id, Err(String::from("the host is not connected")));
+		if let Some(host) = self.host_mut(id) {
+			host.git = None;
+		}
+		let gone = String::from("the host is not connected");
+		self.repos.set_gateway(id, Err(gone.clone()));
+		self.repos.set_link(id, Err(gone));
 		let current = self.current_host() == id;
 		let shown = self.tab().map(|t| t.id);
 		self.spaces.retain(|s| host_of(s.id) != id);
@@ -660,14 +665,7 @@ impl Session {
 			LinkState::Failed(error) => HostState::Failed(error),
 		};
 		// The daemon reached again may be another build: git follows it.
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		if back
-			&& self
-				.host(id)
-				.and_then(|h| h.client.as_ref())
-				.map(Client::runs_git)
-				!= Some(self.repos.linked(id))
-		{
+		if back {
 			self.link_git(id);
 		}
 		self.touch();
@@ -675,26 +673,47 @@ impl Session {
 	}
 
 	/// Runs host `id`'s repositories through its connection when its daemon
-	/// runs git sessions, else says why not ([`Repos::set_link`]); none for
-	/// a host whose repositories run in this process ([`runs_git_here`]).
+	/// runs git sessions, and their AI help through its omp, else says why
+	/// not ([`Repos::set_link`]); none for a host whose repositories run in
+	/// this process ([`runs_git_here`]). A link kept from an earlier
+	/// connection to the same daemon moves to the current one: the
+	/// repositories stay open, with their selection and composer.
 	///
 	/// [`Repos::set_link`]: stencil_git::repos::Repos::set_link
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub(super) fn link_git(&mut self, id: HostId) {
 		if runs_git_here(id) {
 			return;
 		}
-		let name = self.host(id).map_or("the host", |h| h.name.as_str());
-		let link: Result<Box<dyn stencil_git::repos::Link>, String> =
-			match self.host(id).and_then(|h| h.client.as_ref()) {
-				Some(c) if c.runs_git() => Ok(Box::new(c.git_link())),
-				Some(_) => Err(format!(
-					"{name} runs a Tern too old to read its repositories: update Tern on {name} (`tern \
-					 remote update` there) to open git blocks on it"
-				)),
-				None => Err(format!("{name} is not connected")),
-			};
-		self.repos.set_link(id, link);
+		let Some(host) = self.hosts.iter_mut().find(|h| h.id == id) else {
+			return;
+		};
+		if let (Some(client), Some(git)) = (&host.client, &host.git)
+			&& self.repos.linked(id)
+			&& git.reattach(client)
+		{
+			return;
+		}
+		let name = host.name.as_str();
+		let link = match &host.client {
+			Some(c) if c.runs_git() => Ok(c.git_link(name)),
+			Some(_) => {
+				let old = crate::view::hosts::too_old(name, "open git blocks on it");
+				Err(format!("{}. {}", old.title, old.detail))
+			},
+			None => Err(format!("{name} is not connected")),
+		};
+		match link {
+			Ok(link) => {
+				host.git = Some(link.clone());
+				self.repos.set_gateway(id, link.gateway());
+				self.repos.set_link(id, Ok(Box::new(link)));
+			},
+			Err(why) => {
+				host.git = None;
+				self.repos.set_gateway(id, Err(why.clone()));
+				self.repos.set_link(id, Err(why));
+			},
+		}
 	}
 }
 
@@ -831,6 +850,7 @@ impl Session {
 			rtt: None,
 			held: None,
 			client: None,
+			git: None,
 			spec: Some(spec),
 			settable: false,
 			staged: None,

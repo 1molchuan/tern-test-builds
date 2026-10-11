@@ -22,13 +22,13 @@
 //! its style and shape pickers with rendered samples ([`prompt`]) and its
 //! segment designer ([`segments`]), the built-in profile),
 //! Databases (the SQLite block's preferences;
-//! [`databases`]), Notebooks (desktop: notebook blocks' kernel, running,
-//! editing, outputs and saving; `notebooks`), Carly (desktop: the
-//! assistant's model, memory, voice and heartbeat; `carly`),
+//! [`databases`]), Notebooks (notebook blocks' kernel, running,
+//! editing, outputs and saving; [`notebooks`]), Carly (the assistant's
+//! model, memory, voice and heartbeat; `carly`),
 //! Keyboard (every command's shortcuts, to unbind, record or reset;
-//! [`keyboard`]), Git (desktop: git blocks' fetching, history, diffs,
-//! identities, SSH, signing, AI, and the focused repository's git-flow, LFS
-//! and sparse checkout; `git`), Sessions
+//! [`keyboard`]), Git (git blocks' fetching, history, diffs, identities,
+//! SSH, signing, AI, and the focused repository's git-flow, LFS and sparse
+//! checkout; [`git`]), Sessions
 //! (the daemon, what reconnects at launch), Hosts (remote hosts and pinned
 //! host keys; [`hosts`]) and Advanced (`settings.json`, the config
 //! directory, omp's folder). The nav's search finds settings
@@ -53,14 +53,11 @@
 
 mod agents;
 mod appearance;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod carly;
 mod databases;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub(super) mod git;
 mod hosts;
 mod keyboard;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod notebooks;
 mod pages;
 mod plugins;
@@ -107,18 +104,15 @@ pub enum Page {
 	#[op("databases")]
 	Databases,
 	/// Notebook blocks: the kernel, running, editing, outputs, saving.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	#[op("notebooks")]
 	Notebooks,
 	/// Carly: her model, memory, voice and heartbeat.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	#[op("carly")]
 	Carly,
 	/// Every shortcut.
 	#[op("keyboard")]
 	Keyboard,
 	/// Git blocks and the focused repository.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	#[op("git")]
 	Git,
 	/// Plugins: which load, reload, install.
@@ -137,7 +131,6 @@ pub enum Page {
 
 impl Page {
 	/// Every page in nav order.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub const ALL: [Self; 13] = [
 		Self::General,
 		Self::Agents,
@@ -153,20 +146,6 @@ impl Page {
 		Self::Hosts,
 		Self::Advanced,
 	];
-	/// Every page in nav order.
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	pub const ALL: [Self; 10] = [
-		Self::General,
-		Self::Agents,
-		Self::Appearance,
-		Self::Terminal,
-		Self::Databases,
-		Self::Keyboard,
-		Self::Plugins,
-		Self::Sessions,
-		Self::Hosts,
-		Self::Advanced,
-	];
 }
 
 impl kit::Page for Page {
@@ -177,12 +156,9 @@ impl kit::Page for Page {
 			Self::Appearance => "Appearance",
 			Self::Terminal => "Terminal",
 			Self::Databases => "Databases",
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Notebooks => "Notebooks",
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Carly => "Carly",
 			Self::Keyboard => "Keyboard",
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => "Git",
 			Self::Plugins => "Plugins",
 			Self::Sessions => "Sessions",
@@ -198,12 +174,9 @@ impl kit::Page for Page {
 			Self::Appearance => Icon::Sun,
 			Self::Terminal => Icon::Terminal,
 			Self::Databases => Icon::Database,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Notebooks => Icon::AppPython,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Carly => Icon::Sparkle,
 			Self::Keyboard => Icon::Keyboard,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => Icon::Branch,
 			Self::Plugins => Icon::Puzzle,
 			Self::Sessions => Icon::Layers,
@@ -219,12 +192,9 @@ impl kit::Page for Page {
 			Self::Appearance => "Themes and interface style",
 			Self::Terminal => "The terminal itself",
 			Self::Databases => "SQLite databases",
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Notebooks => "Jupyter notebooks",
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Carly => "Your assistant",
 			Self::Keyboard => "Keyboard shortcuts",
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => "Git blocks and repositories",
 			Self::Plugins => "Luau plugins",
 			Self::Sessions => "Sessions that outlive the window",
@@ -248,12 +218,10 @@ impl kit::Page for Page {
 				"How programs and the shell's prompt draw, and the profile Tern is built with."
 			},
 			Self::Databases => "How database blocks open, browse and edit SQLite files.",
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Notebooks => {
 				"Which Python notebook blocks run, and how cells edit, run, show their outputs and \
 				 save, as Jupyter does."
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Carly => {
 				"Carly (⌘ twice) runs on your omp: she reads and types into your blocks, switches \
 				 tabs, opens things and remembers what you tell her. The microphone talks to her out \
@@ -265,7 +233,6 @@ impl kit::Page for Page {
 				 prefix then a key; a modifier tapped alone counts, like ⌘ twice), × on a chord \
 				 removes it. Search finds a command by name or by its keys."
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => {
 				"How git blocks talk to your remotes, how much history they read and how diffs show; \
 				 who commits are signed as; and the focused repository's git-flow, LFS and sparse \
@@ -290,20 +257,13 @@ impl kit::Page for Page {
 	}
 }
 
-/// What the Git page's structure depends on ([`git::Key`]) while it is
-/// built (shown, or under a search, which builds every page), else `None`.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-type GitShape = Option<git::Key>;
-/// What the Git page's structure depends on: nothing without git blocks.
-#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-type GitShape = ();
-
 /// What the pages' structure depends on besides the page: every host's
 /// id and connection, whether the daemon is attached, the appearance
-/// whose theme the gallery chooses, and, while the Git page is built, its
-/// repository and profiles (other pages stay put as focus moves between
+/// whose theme the gallery chooses, and, while the Git page is built
+/// (shown, or under a search, which builds every page), its repository
+/// and profiles ([`git::Key`]; other pages stay put as focus moves between
 /// checkouts), and the agents found and their installs.
-type Shape = (Vec<(u8, String)>, bool, bool, GitShape, (u64, u64), u64, u64);
+type Shape = (Vec<(u8, String)>, bool, bool, Option<git::Key>, (u64, u64), u64, u64);
 
 /// The mounted preferences.
 #[derive(Default)]
@@ -336,10 +296,8 @@ pub struct Prefs {
 	/// ([`set_gpu`]).
 	gpu:            Option<stencil_ui::gfx::GpuInfo>,
 	/// The Git page's path pickers and AI key field.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub(crate) git: git::GitPrefs,
 	/// Scheduled task disclosures and the unsaved inline editor.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	carly:          carly::TaskPrefs,
 	/// The open dialog the Databases page waits on, and what it picks.
 	dialog:         Option<(stencil_window::DialogId, databases::Picking)>,
@@ -363,12 +321,9 @@ fn discrete(settings: &Settings) -> Settings {
 		agent_command: String::new(),
 		prefs_width: 0,
 		park_pile: 0.0,
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		git: git::discrete(&settings.git),
 		sqlite: databases::discrete(&settings.sqlite),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		notebook: notebooks::discrete(&settings.notebook),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		carly: carly::discrete(&settings.carly),
 		agents: agents::discrete(&settings.agents),
 		..settings.clone()
@@ -462,16 +417,10 @@ impl PrefsApp for Tern {
 			})
 			.collect();
 		let attached = self.session.attached();
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		let git = (self.prefs.kit.page() == Some(Page::Git) || !self.prefs.kit.query().is_empty())
 			.then(|| git::key(self));
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-		let git = ();
 		let plugins = (self.session.plugin_version, self.plugins.version());
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		let tasks = super::carly::tasks::digest(self);
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-		let tasks = 0;
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		let agents = self.session.agents.rev();
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
@@ -495,12 +444,9 @@ impl PrefsApp for Tern {
 			Page::Appearance => appearance::build(self),
 			Page::Terminal => pages::terminal(self),
 			Page::Databases => databases::build(self),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Page::Notebooks => notebooks::build(self),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Page::Carly => carly::build(self),
 			Page::Keyboard => keyboard::build(self),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Page::Git => git::build(self),
 			Page::Plugins => plugins::build(self),
 			Page::Sessions => pages::sessions(self),
@@ -509,7 +455,6 @@ impl PrefsApp for Tern {
 		}
 	}
 
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	fn showing(&mut self, page: Page) {
 		if page == Page::Git {
 			git::showing(self);
@@ -521,7 +466,6 @@ impl PrefsApp for Tern {
 	/// drop its pickers before they drew.
 	fn clearing(&mut self) {
 		self.prefs.prompt = prompt::Picker::default();
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		git::clearing(self);
 	}
 
@@ -567,7 +511,6 @@ pub fn open(app: &mut Tern, page: Option<Page>) {
 }
 
 /// Opens Carly's scheduled task management and reveals its section.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub fn open_carly_tasks(app: &mut Tern) {
 	open(app, Some(Page::Carly));
 	kit::sync(app);

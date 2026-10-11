@@ -7,7 +7,9 @@
 //! `chip.video`, then `#N`) and kept whole by the field (an atom: the caret
 //! steps over it, one ⌫ deletes all of it, it shows in the accent). The
 //! question carries the attachments whose tokens it still holds ([`take`]);
-//! shorter text goes into the field as typed.
+//! shorter text goes into the field as typed. A Carly on another machine
+//! (a browser tab's, an iOS window's) can't reach a file by its path here:
+//! only images go to her, as bytes.
 
 use std::{
 	fmt::Write as _,
@@ -76,7 +78,7 @@ pub fn paste(app: &mut Tern, data: ClipboardData) {
 	let Some(input) = field(app) else {
 		return;
 	};
-	match pasted(data) {
+	match pasted(data, super::thinks_here(app)) {
 		Some(Pasted::Text(text)) => {
 			Ui::handle_input(app, |app| &mut app.ui, InputEvent::Paste(text));
 		},
@@ -90,11 +92,20 @@ pub fn paste(app: &mut Tern, data: ClipboardData) {
 }
 
 /// What `data` pasted into her field becomes: its files (Finder's copy names
-/// them in its text too), else its text, typed up to [`WORDS`] words, else
-/// its image; `None` when it holds none of them.
-fn pasted(data: ClipboardData) -> Option<Pasted> {
-	if !data.files.is_empty() {
-		return Some(Pasted::Attach(data.files.into_iter().map(file).collect()));
+/// them in its text too; only images unless she runs on this machine,
+/// `local`), else its text, typed up to [`WORDS`] words, else its image;
+/// `None` when it holds none of them.
+fn pasted(data: ClipboardData, local: bool) -> Option<Pasted> {
+	let files: Vec<Attachment> = if local {
+		data.files.into_iter().map(file).collect()
+	} else {
+		data.files
+			.iter()
+			.filter_map(|path| image_file(path).map(Attachment::Image))
+			.collect()
+	};
+	if !files.is_empty() {
+		return Some(Pasted::Attach(files));
 	}
 	if let Some(text) = data.text.filter(|t| !t.is_empty()) {
 		return Some(if text.split_whitespace().count() > WORDS {
@@ -234,10 +245,10 @@ mod tests {
 	#[test]
 	fn text_goes_into_the_field_up_to_ten_words_and_attaches_past_them() {
 		let ten = "one two three four five six seven eight nine ten";
-		assert_eq!(pasted(text(ten)), Some(Pasted::Text(ten.to_owned())));
+		assert_eq!(pasted(text(ten), true), Some(Pasted::Text(ten.to_owned())));
 		let eleven = format!("{ten}\neleven");
 		assert_eq!(
-			pasted(text(&eleven)),
+			pasted(text(&eleven), true),
 			Some(Pasted::Attach(vec![Attachment::Text(eleven.clone())]))
 		);
 	}
@@ -293,24 +304,26 @@ mod tests {
 			files: vec![png, clip.clone()],
 			..ClipboardData::default()
 		};
-		let Some(Pasted::Attach(list)) = pasted(finder) else {
+		let Some(Pasted::Attach(list)) = pasted(finder.clone(), true) else {
 			panic!("files attach");
 		};
 		let image_file = Attachment::Image(Image {
 			mime: String::from("image/png"),
 			data: STANDARD.encode(&bytes),
 		});
-		assert_eq!(list, [image_file, Attachment::File(clip)]);
+		assert_eq!(list, [image_file.clone(), Attachment::File(clip)]);
 		assert_eq!(kind(&list[1]).0, "video");
+		// A Carly on another machine gets the image's bytes, never a path.
+		assert_eq!(pasted(finder, false), Some(Pasted::Attach(vec![image_file])));
 
 		let both = ClipboardData { image: Some(image.clone()), ..text("a caption") };
-		assert_eq!(pasted(both), Some(Pasted::Text(String::from("a caption"))));
+		assert_eq!(pasted(both, true), Some(Pasted::Text(String::from("a caption"))));
 		let Some(Pasted::Attach(list)) =
-			pasted(ClipboardData { image: Some(image), ..ClipboardData::default() })
+			pasted(ClipboardData { image: Some(image), ..ClipboardData::default() }, true)
 		else {
 			panic!("an image alone attaches");
 		};
 		assert!(matches!(&list[0], Attachment::Image(i) if i.mime == "image/png"));
-		assert_eq!(pasted(ClipboardData::default()), None);
+		assert_eq!(pasted(ClipboardData::default(), true), None);
 	}
 }

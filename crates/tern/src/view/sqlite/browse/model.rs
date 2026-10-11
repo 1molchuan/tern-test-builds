@@ -24,7 +24,7 @@ use std::{
 	collections::HashMap,
 	ops::Range,
 	sync::atomic::{AtomicU32, Ordering},
-	time::{Duration, Instant},
+	time::Duration,
 };
 
 use stencil_kit::grid::{Cell, CellKind, GridModel, Header};
@@ -37,6 +37,7 @@ use stencil_ui::{
 	ImageKey, Ui,
 	gfx::{ImageData, ImageFormat},
 };
+use web_time::Instant;
 
 use super::super::Inbox;
 use crate::settings::sqlite::SqliteSettings;
@@ -722,32 +723,17 @@ impl GridModel for Plain<'_> {
 
 #[cfg(test)]
 mod tests {
-	use std::sync::Arc;
-
-	use stencil_sqlite::{
-		Db, Value,
-		conn::{OpenOptions, Source as LogSource, Target},
-	};
+	use stencil_sqlite::{Db, Value};
 
 	use super::{QueryModel, RowCount, Source, truncated};
-	use crate::view::sqlite::Inbox;
+	use crate::view::sqlite::{Inbox, memory_db};
 
 	/// A memory database with `n` rows in `t(a)`.
 	fn db(n: usize) -> Db {
-		let db = Db::spawn(Arc::new(|| {}));
-		db.call(move |c| {
-			c.open(Target::Memory, &OpenOptions::default()).unwrap();
-			c.execute(
-				&format!(
-					"CREATE TABLE t(a); WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c \
-					 WHERE i<{n}) INSERT INTO t SELECT i FROM c;"
-				),
-				LogSource::User,
-			)
-			.unwrap();
-		})
-		.wait();
-		db
+		memory_db(&format!(
+			"CREATE TABLE t(a); WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE \
+			 i<{n}) INSERT INTO t SELECT i FROM c;"
+		))
 	}
 
 	fn source(chunk: usize) -> Source {
@@ -767,7 +753,7 @@ mod tests {
 	fn settle(m: &mut QueryModel, db: &Db) {
 		let mut inbox = Inbox::default();
 		while m.busy() {
-			db.call(|_| ()).wait();
+			db.settle();
 			inbox.fill(db);
 			m.poll(&mut inbox);
 			m.follow_up(db);

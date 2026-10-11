@@ -63,9 +63,11 @@ pub(crate) use run::{log_exit, redact};
 use serde::{Deserialize, Serialize};
 pub use waker::Waker;
 
-/// Whether this build runs git in process: its own repositories with the
-/// `git` executable, worker threads, omp and avatar fetches. A browser tab
-/// and iOS run none of that; their repositories run on an attached host.
+/// Whether this build runs git in process.
+///
+/// That is its own repositories with the `git` executable, worker threads,
+/// omp and avatar fetches. A browser tab and iOS run none of that; their
+/// repositories run on an attached host.
 pub const IN_PROCESS: bool = cfg!(not(any(target_arch = "wasm32", target_os = "ios")));
 
 /// A failed git call or repository operation.

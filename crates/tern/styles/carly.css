@@ -466,6 +466,38 @@
 		}
 	}
 
+	/* Why a hosted Carly is out of reach (connecting, offline, an older
+	   Tern, open in another window), at the card's top with Use here; the
+	   field is disabled while it shows. */
+	.cy-link {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 9px 12px 9px 18px;
+		border-bottom: 1px solid var(--l1);
+		background: light-dark(rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.04));
+		font: 12.5px/1.4 var(--sans);
+		color: var(--t2);
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	.cy-link-t {
+		flex: 1;
+		min-width: 0;
+		user-select: text;
+	}
+
+	.cy-take {
+		flex: none;
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
 	.cy-notice {
 		padding: 10px 18px 12px;
 		border-top: 1px solid var(--l1);

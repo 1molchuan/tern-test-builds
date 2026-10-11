@@ -27,8 +27,9 @@
 //! waitlisted or failed, until a Stencil account with Tern access signs in.
 //! Behind it, a desktop window updates itself ([`update`]): a Restart to
 //! update pill in the chrome once a new build is ready. At the top right,
-//! a desktop window's assistant ([`carly`], ⌘ tapped twice): Siri's liquid
-//! glass pill over her last answer, running on the user's omp.
+//! the assistant ([`carly`], ⌘ tapped twice): Siri's liquid glass pill over
+//! her last answer, running on the user's omp (a browser tab's and an iOS
+//! window's on their host).
 //!
 //! State lives in the [`Session`]; handlers call session methods and then
 //! [`Tern::render`], which lets every module sync its DOM from the session
@@ -46,9 +47,7 @@ pub mod banners;
 pub mod board;
 pub mod browser;
 pub mod canvas;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod caret_list;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod carly;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod clawdi;
@@ -69,9 +68,8 @@ pub mod find;
 pub mod fixture;
 pub mod fps;
 pub mod gate;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod git;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub mod gitworld;
 pub mod glass;
 pub mod guard;
@@ -88,7 +86,6 @@ pub mod melt;
 pub mod menus;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod navworld;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod notebook;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod omp;
@@ -125,7 +122,6 @@ pub mod sessions;
 pub mod sessworld;
 pub mod shell;
 pub mod sidebar;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod sqlite;
 pub mod stage;
 pub mod surface;
@@ -347,12 +343,10 @@ pub struct Tern {
 	/// The task-manager blocks' sampler and samples.
 	pub procs:          procs::Procs,
 	/// The SQLite blocks' wake, native dialogs and pending projects.
-	#[cfg(not(target_arch = "wasm32"))]
 	pub sqlite:         sqlite::Sqlite,
 	/// The notebook blocks' wake, native dialogs and image cache.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub notebooks:      notebook::Notebooks,
-	/// The board blocks' wake and Open board… dialog.
+	/// New board block's look on another host, and plugins' closed boards.
 	pub boards:         board::Boards,
 	/// The canvas blocks' links to their hosts' canvases, dialogs and
 	/// closed canvases.
@@ -418,10 +412,8 @@ pub struct Tern {
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub kickoff:        kickoff::View,
 	/// What the git blocks and the Files pane's git tabs share.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub git:            git::Git,
 	/// Carly, the assistant: her pill, last answer and agent.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub carly:          carly::Carly,
 	/// The window half of this machine's plugins ([`crate::plugins`]).
 	pub plugins:        crate::plugins::Window,
@@ -442,14 +434,7 @@ impl Tern {
 		stencil_kit::add_sheets(&mut ui, stencil_surface::SHEETS);
 		stencil_kit::add_sheets(&mut ui, SHEETS);
 		stencil_kit::add_sheets(&mut ui, stencil_editor::SHEETS);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		let git = {
-			let cache = (!session.ephemeral())
-				.then(|| stencil_platform::user::Env::current().cache_dir("Tern"))
-				.flatten()
-				.map(|dir| dir.join("git"));
-			git::Git::new(session.repos.waker(), cache)
-		};
+		let git = git::Git::default();
 		let mut app = Self {
 			ui,
 			session,
@@ -501,9 +486,7 @@ impl Tern {
 			pip: pip::Pips::default(),
 			files: file::Files::default(),
 			procs: procs::Procs::default(),
-			#[cfg(not(target_arch = "wasm32"))]
 			sqlite: sqlite::Sqlite::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			notebooks: notebook::Notebooks::default(),
 			boards: board::Boards::default(),
 			canvases: canvas::Canvases::default(),
@@ -540,9 +523,7 @@ impl Tern {
 			omp: omp::View::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			kickoff: kickoff::View::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			git,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			carly: carly::Carly::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			plugins: crate::plugins::Window::default(),
@@ -578,9 +559,7 @@ impl Tern {
 		update::mount(&mut app);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		kickoff::mount(&mut app);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		git::mount(&mut app);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		carly::mount(&mut app);
 		app.render();
 		app
@@ -627,7 +606,6 @@ impl Tern {
 		// render rather than with whatever renders next.
 		tabbar::sync(self);
 		tabdrag::sync(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		git::sync(self);
 		prefs::sync(self);
 		files::sync(self);
@@ -644,7 +622,6 @@ impl Tern {
 		update::sync(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		kickoff::sync(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		carly::configure(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		daemon::offer(self);
@@ -720,11 +697,8 @@ impl Tern {
 		file::poll(self);
 		procs::poll(self);
 		screen::poll(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		git::poll(self);
-		#[cfg(not(target_arch = "wasm32"))]
 		sqlite::poll(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		notebook::poll(self);
 		board::poll(self);
 		canvas::poll(self);
@@ -744,9 +718,8 @@ impl Tern {
 		omp::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		kickoff::poll(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(target_arch = "wasm32"))]
 		crate::plugins::pending::poll(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		carly::poll(self);
 		if runs::poll(self) {
 			screens(self);
@@ -874,7 +847,6 @@ impl Tern {
 		if theme != self.theme || Theme::current(&self.ui) != theme {
 			self.theme = theme;
 			theme.apply(&mut self.ui);
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			git::theme_changed(self);
 		}
 		theme_picker::contrast(self, self.session.settings.contrast.applies(theme == Theme::Dark));

@@ -26,7 +26,6 @@ pub(super) struct CanvasCx<'a> {
 fn owner(caller: &Caller) -> &str {
 	match caller {
 		Caller::Plugin(id) => id,
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Caller::Carly { .. } => "carly",
 	}
 }
@@ -67,7 +66,7 @@ impl UserData for CanvasCx<'_> {
 				.map_err(mlua::Error::runtime)?;
 			let mut app = borrow(&cx.app)?;
 			let before = app.session.focus_id();
-			super::layout_ext::begin(&mut app, &cx.caller);
+			crate::plugins::ops::layout::begin(&mut app, &cx.caller);
 			let shown = super::layout_ext::Shown::capture(&app.session);
 			let how = super::super::how(how.as_deref().unwrap_or("beside"), before)
 				.ok_or_else(|| mlua::Error::runtime("unknown canvas placement"))?;

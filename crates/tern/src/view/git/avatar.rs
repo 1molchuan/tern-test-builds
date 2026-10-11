@@ -1,14 +1,18 @@
-//! Author avatars: an initials disc on a per-person gradient (the kit's
+//! Author avatars.
+//!
+//! An initials disc on a per-person gradient (the kit's
 //! presence avatars), replaced by the fetched Gravatar / GitHub picture
-//! once [`stencil_git::avatars::Avatars`] resolves it.
+//! once the followed repository's host resolved it
+//! ([`stencil_git::repos::Repos::avatar`]: in process here, by the host's
+//! daemon elsewhere).
 //!
 //! Every mounted disc registers under its email; when the picture arrives
 //! it is uploaded once and each live disc repaints with it.
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use rustc_hash::FxHashMap;
-use stencil_git::{Waker, avatars};
+use stencil_git::{avatars, repos::Repos};
 use stencil_ui::{
 	ImageKey, NodeId, PaintCx, Tag, Ui,
 	css::Property as P,
@@ -24,34 +28,24 @@ const PRUNE_AT: usize = 64;
 type Images = Rc<RefCell<FxHashMap<String, ImageKey>>>;
 
 /// The avatar registry.
+#[derive(Default)]
 pub struct Avatars {
-	/// The background fetcher.
-	fetcher: avatars::Avatars,
 	/// Uploaded pictures.
-	images:  Images,
+	images: Images,
 	/// Mounted discs by lowercase email (pruned as they detach).
-	nodes:   FxHashMap<String, Vec<NodeId>>,
+	nodes:  FxHashMap<String, Vec<NodeId>>,
+	/// The followed repository's host, which fetches the pictures.
+	host:   u8,
 	/// The followed repository's GitHub `(owner, repo)`, for the API
 	/// fallback.
-	github:  Option<(String, String)>,
+	github: Option<(String, String)>,
 }
 
 impl Avatars {
-	/// Starts the fetcher; pictures are cached under `cache` (`None`:
-	/// nothing cached on disk).
-	pub fn new(waker: &Waker, cache: Option<PathBuf>) -> Self {
-		Self {
-			fetcher: avatars::Avatars::new(cache, waker.callback()),
-			images:  Rc::default(),
-			nodes:   FxHashMap::default(),
-			github:  None,
-		}
-	}
-
-	/// Uploads pictures that arrived and repaints their discs; returns
-	/// whether any arrived.
-	pub fn poll(&mut self, ui: &mut Ui<Tern>) -> bool {
-		let arrived = self.fetcher.drain();
+	/// Uploads pictures that arrived from `repos`' hosts and repaints their
+	/// discs; returns whether any arrived.
+	pub fn poll(&mut self, ui: &mut Ui<Tern>, repos: &Repos) -> bool {
+		let arrived = repos.avatars();
 		for (email, avatar) in &arrived {
 			let key = email.trim().to_lowercase();
 			let image = ui.add_image(ImageData {
@@ -78,8 +72,9 @@ impl Avatars {
 pub fn mount(app: &mut Tern, parent: NodeId, name: &str, email: &str, class: &str) -> NodeId {
 	let key = email.trim().to_lowercase();
 	let avatars = &mut app.git.avatars;
-	let github = avatars.github.clone();
-	avatars.fetcher.request(email, github);
+	app.session
+		.repos
+		.avatar(avatars.host, email, avatars.github.clone());
 	let ui = &mut app.ui;
 	let root = ui.create(Tag::Span);
 	ui.add_class(root, "av-img");
@@ -122,10 +117,15 @@ pub fn mount(app: &mut Tern, parent: NodeId, name: &str, email: &str, class: &st
 	root
 }
 
-/// Points the GitHub fallback at the github.com remote of the repository
-/// the Files tabs follow ([`super::focused_root`]): the focused git block's.
+/// Points the pictures at the host of the repository the Files tabs follow
+/// ([`super::focused_root`]: the focused git block's), and the GitHub
+/// fallback at its github.com remote.
 pub fn sync(app: &mut Tern) {
-	let github = super::focused_root(app)
+	let root = super::focused_root(app);
+	if let Some(root) = &root {
+		app.git.avatars.host = root.host;
+	}
+	let github = root
 		.and_then(|root| app.session.repos.get(&root))
 		.and_then(|r| {
 			r.snap

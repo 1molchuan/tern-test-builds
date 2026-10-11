@@ -9,18 +9,24 @@
 //! wraps. Replace writes the current match; Replace All replaces in every
 //! matching cell once (a cell whose new value still matches is not
 //! visited again, so "1" → "10" ends) and says "N replacement(s) made."
+//! A browser tab has no regex engine of its own: there Replace too runs on
+//! the engine, over the current cell.
 
 use stencil_kit::{FieldHandle, TextField};
+#[cfg(not(target_arch = "wasm32"))]
 use stencil_sqlite::{
 	Value,
 	conn::coerce_edit,
-	find::{Matcher, Options, Pages, Search, order, searchable},
+	find::{Matcher, searchable},
+};
+use stencil_sqlite::{
+	find::{Options, Search},
 	ops::{Engine as _, Op, Reply, Ticket},
 };
 use stencil_ui::{Component as _, EventKind, Key, NodeId, Ui, ui};
 
 use super::{Chord, SqliteView, tab, title, with_current};
-use crate::view::{Tern, sqlite::Reload};
+use crate::view::Tern;
 
 /// The find & replace bar.
 pub struct FindBar {
@@ -233,6 +239,7 @@ pub fn step(app: &mut Tern, id: u64, back: bool) {
 }
 
 /// The matcher for the bar's text, or the reason it can't be built.
+#[cfg(not(target_arch = "wasm32"))]
 fn matcher(app: &Tern, id: u64) -> Option<Result<Matcher, String>> {
 	let bar = &app.stage.sqlite(id)?.browse.find;
 	let text = bar.field.value(&app.ui);
@@ -325,6 +332,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 
 /// Replace: the current cell when it matches (else the next match is
 /// found first, as DB4S's replace-next includes the start cell).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn replace(app: &mut Tern, id: u64) {
 	let Some(Ok(matcher)) = matcher(app, id) else {
 		return;
@@ -365,19 +373,51 @@ pub fn replace(app: &mut Tern, id: u64) {
 	search(app, id, false, false);
 }
 
+/// Replace on the engine (a browser tab): the current cell, replaced when it
+/// matches (the engine says "No match" otherwise, and a bad pattern), then
+/// the next match is found.
+#[cfg(target_arch = "wasm32")]
+pub fn replace(app: &mut Tern, id: u64) {
+	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
+		return;
+	};
+	let (Some(p), Some(source)) = (tab.grid.current().filter(|p| p.col > 0), tab.model.source())
+	else {
+		search(app, id, false, true);
+		return;
+	};
+	let sql = format!("SELECT * FROM ({}) LIMIT 1 OFFSET {}", source.sql, p.row);
+	submit_replace(app, id, Some((sql, p.col)), "Replace");
+	search(app, id, false, false);
+}
+
 /// Replace All: every matching cell of the shown columns, once.
 pub fn replace_all(app: &mut Tern, id: u64) {
-	let matcher = match matcher(app, id) {
-		Some(Ok(m)) => m,
+	#[cfg(not(target_arch = "wasm32"))]
+	match matcher(app, id) {
+		Some(Ok(_)) => {},
 		Some(Err(e)) => {
 			set_failed(app, id, Some(format!("Bad pattern: {e}")));
 			return;
 		},
 		None => return,
-	};
+	}
+	submit_replace(app, id, None, "Replace All");
+}
+
+/// Replaces matches on the engine: in the shown editable columns, or with
+/// `cell` (a query of its row, and its grid column) in that cell only;
+/// `done` is the job's toast.
+fn submit_replace(app: &mut Tern, id: u64, cell: Option<(String, usize)>, done: &str) {
 	let Some(mut search) = prepare(app, id, false, true) else {
 		return;
 	};
+	if let Some((sql, col)) = cell {
+		search.sql = sql;
+		search.cols = vec![col];
+		search.rows = 1;
+		search.start = (0, 0);
+	}
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return;
 	};
@@ -385,6 +425,11 @@ pub fn replace_all(app: &mut Tern, id: u64) {
 		return;
 	}
 	let with = view.browse.find.with.value(&app.ui);
+	let pattern = view.browse.find.field.value(&app.ui);
+	if pattern.is_empty() {
+		return;
+	}
+	let options = view.browse.find.options;
 	let Some(tab) = view.browse.tab() else {
 		return;
 	};
@@ -405,37 +450,14 @@ pub fn replace_all(app: &mut Tern, id: u64) {
 		.collect();
 	let table = tab.table.clone();
 	let pseudo = tab.meta.pseudo_pk.clone();
-	view.exec("Replace All", Reload::Status, move |c| {
-		let _span = tracing::debug_span!("replace all", rows = search.rows).entered();
-		let mut writes = Vec::new();
-		let encoding = search.encoding();
-		{
-			let mut pages = Pages::new(c, &search);
-			for (row, i) in order(&search) {
-				let col = search.cols[i];
-				let Some(values) = pages.row(row)? else {
-					continue;
-				};
-				let Some(text) = values.get(col).and_then(|v| searchable(v, encoding)) else {
-					continue;
-				};
-				if !matcher.matches(&text) {
-					continue;
-				}
-				let new = matcher.replace(&text, &with).into_owned();
-				let (name, edit) = &columns[col - 1];
-				let value = edit.map_or(Value::Text(new.clone()), |e| coerce_edit(&new, e));
-				writes.push((values[0].clone(), name.clone(), value));
-			}
-		}
-		if writes.is_empty() {
-			return Err(stencil_sqlite::Error::Message(String::from("No match")));
-		}
-		for (rowid, column, value) in &writes {
-			c.update_record(&table, column, rowid, value, &pseudo, encoding)?;
-		}
-		tracing::debug!(writes = writes.len(), "replace all done");
-		Ok(format!("{} replacement(s) made.", writes.len()))
+	view.submit(done, true, Op::ReplaceAll {
+		search,
+		pattern,
+		options,
+		with,
+		columns,
+		table,
+		pseudo,
 	});
 	app.render();
 }

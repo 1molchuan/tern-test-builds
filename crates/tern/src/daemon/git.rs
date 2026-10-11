@@ -6,7 +6,10 @@
 //! [`stencil_git::worker::Worker`] on that host's daemon: the window finds
 //! the worktree ([`GitRequest::Find`]), starts the engine
 //! ([`GitRequest::Open`]), hands it jobs ([`GitRequest::Job`]) under tickets
-//! it numbers itself and hears their events ([`GitReply::Event`]).
+//! it numbers itself and hears their events ([`GitReply::Event`]). From
+//! [`super::wire::GIT_HOST_LEVEL`] on, the host also creates repositories
+//! ([`GitRequest::Create`]) and fetches authors' avatars
+//! ([`GitRequest::Avatar`]).
 
 use serde::{Deserialize, Serialize};
 use stencil_git::{
@@ -46,6 +49,64 @@ pub enum GitRequest {
 	},
 	/// End the session (its engine stops).
 	Close,
+	/// Create a repository there (answered by [`GitReply::Created`])
+	/// [`super::wire::GIT_HOST_LEVEL`].
+	Create {
+		/// What to create.
+		how:    Create,
+		/// Call settings.
+		config: GitConfig,
+	},
+	/// Fetch `email`'s avatar there (answered by [`GitReply::Avatar`] when
+	/// found; misses are never answered) [`super::wire::GIT_HOST_LEVEL`].
+	Avatar {
+		/// The author's email.
+		email:  String,
+		/// The `(owner, repo)` of the repository's github.com remote.
+		github: Option<(String, String)>,
+	},
+}
+
+/// A repository to create on the host ([`GitRequest::Create`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Create {
+	/// `git init` in `dir` (made if missing) on branch `branch`.
+	Init {
+		/// The directory, as the host spells it.
+		dir:    String,
+		/// The initial branch (git's default when empty).
+		branch: String,
+	},
+	/// `git clone url dest`.
+	Clone {
+		/// What to clone.
+		url:  String,
+		/// Where to, as the host spells it.
+		dest: String,
+	},
+}
+
+impl From<stencil_git::repos::Create> for Create {
+	fn from(how: stencil_git::repos::Create) -> Self {
+		use stencil_files::proto::path_string;
+		match how {
+			stencil_git::repos::Create::Init { dir, branch } => {
+				Self::Init { dir: path_string(&dir), branch }
+			},
+			stencil_git::repos::Create::Clone { url, dest } => {
+				Self::Clone { url, dest: path_string(&dest) }
+			},
+		}
+	}
+}
+
+impl From<Create> for stencil_git::repos::Create {
+	fn from(how: Create) -> Self {
+		match how {
+			Create::Init { dir, branch } => Self::Init { dir: dir.into(), branch },
+			Create::Clone { url, dest } => Self::Clone { url, dest: dest.into() },
+		}
+	}
 }
 
 /// What a git session reports.
@@ -59,6 +120,15 @@ pub enum GitReply {
 		ticket: u64,
 		/// The event.
 		event:  Event,
+	},
+	/// The new worktree's root on the host, or why there is none.
+	Created(Result<String, String>),
+	/// An avatar fetched there.
+	Avatar {
+		/// The email, as asked.
+		email:  String,
+		/// The picture.
+		avatar: stencil_git::avatars::Avatar,
 	},
 }
 
@@ -80,6 +150,21 @@ mod tests {
 			},
 			GitRequest::Job { ticket: 2, job: Job::Refresh },
 			GitRequest::Close,
+			GitRequest::Create {
+				how:    Create::Init { dir: String::from("~/new"), branch: String::from("main") },
+				config: GitConfig::default(),
+			},
+			GitRequest::Create {
+				how:    Create::Clone {
+					url:  String::from("https://example.com/r.git"),
+					dest: String::from("/srv/r"),
+				},
+				config: GitConfig::default(),
+			},
+			GitRequest::Avatar {
+				email:  String::from("a@example.com"),
+				github: Some((String::from("o"), String::from("r"))),
+			},
 		];
 		for request in requests {
 			let json = serde_json::to_string(&request).expect("encode");
@@ -91,6 +176,16 @@ mod tests {
 			GitReply::Event {
 				ticket: 3,
 				event:  Event::Done { op: Op::StageAll, result: Err(String::from("no")) },
+			},
+			GitReply::Created(Ok(String::from("/srv/new"))),
+			GitReply::Created(Err(String::from("exists"))),
+			GitReply::Avatar {
+				email:  String::from("a@example.com"),
+				avatar: stencil_git::avatars::Avatar {
+					width:  1,
+					height: 1,
+					pixels: vec![stencil_color::PremulRgba8([1, 2, 3, 255])],
+				},
 			},
 		];
 		for reply in replies {

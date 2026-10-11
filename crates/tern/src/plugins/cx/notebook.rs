@@ -1,12 +1,13 @@
 //! Notebook cells and kernel execution shared by plugins and Carly.
 
-use std::path::Path;
-
 use mlua::{Table, UserData, UserDataMethods};
 use stencil_plugins::api::json;
 
 use super::{Shared, app_id, borrow, lua_id};
-use crate::{session::file::Where, view::notebook};
+use crate::{
+	session::file::{FileRef, Where},
+	view::notebook,
+};
 
 /// A scoped window's notebook operations, exposed as `cx.notebook`.
 pub(super) struct NotebookCx<'a> {
@@ -18,7 +19,9 @@ impl UserData for NotebookCx<'_> {
 	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
 		methods.add_method("open", |_, cx, path: String| {
 			let mut app = borrow(&cx.app)?;
-			let id = notebook::open_path(&mut app, Path::new(&path), Where::Beside)
+			// A path on the focused host, as the window's other opens take it.
+			let file = FileRef { host: app.session.current_host(), path: path.into() };
+			let id = notebook::open_file(&mut app, file, Where::Beside)
 				.ok_or_else(|| mlua::Error::runtime("could not open notebook"))?;
 			Ok(lua_id(id))
 		});

@@ -21,10 +21,9 @@ use stencil_kit::{
 	ToastLevel, form,
 };
 use stencil_sqlite::{
-	Pending,
-	conn::{Conn, default_alias},
+	conn::default_alias,
 	ident::ObjectId,
-	ops::Landed,
+	ops::{Engine as _, Op, Reply, Ticket},
 };
 use stencil_ui::{Component, ui};
 #[cfg(not(target_arch = "wasm32"))]
@@ -74,8 +73,10 @@ struct Task {
 	changes: bool,
 	/// What follows success.
 	then:    Then,
-	/// Its result.
-	pending: Pending<Landed>,
+	/// The detail its success toast shows instead of the op's.
+	shown:   Option<String>,
+	/// Its op.
+	ticket:  Ticket,
 }
 
 /// The Compact Database dialog.
@@ -185,35 +186,52 @@ pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 	}
 }
 
-/// Runs `job` on block `view`'s connection.
+/// Sends `op` (answered with [`Reply::Landed`]) to block `view`'s engine.
 ///
 /// Once it lands, toasts `ok`
-/// (with the job's detail) or `fail` with SQLite's message, refreshes the
-/// status (and the schema with [`Reload::Schema`], then the areas' data
-/// too), and on success does `then`.
-pub fn run(
+/// (with the op's detail) or `fail` with SQLite's message, refreshes the
+/// status (and the schema when it came back; with [`Reload::Schema`] the
+/// areas' data too), and on success does `then`.
+pub fn run(view: &mut SqliteView, ok: String, fail: String, reload: Reload, op: Op, then: Then) {
+	queue(view, ok, fail, reload, op, None, then);
+}
+
+/// [`run`], its success toast showing `shown` as the detail. With
+/// [`Then::ProjectSaved`], `op` answers the project's XML
+/// ([`Reply::Text`]), written to the project's path once it lands.
+pub fn run_shown(
 	view: &mut SqliteView,
 	ok: String,
 	fail: String,
 	reload: Reload,
-	job: impl FnOnce(&mut Conn) -> stencil_sqlite::Result<String> + Send + 'static,
+	op: Op,
+	shown: String,
+	then: Then,
+) {
+	queue(view, ok, fail, reload, op, Some(shown), then);
+}
+
+/// Sends `op` and keeps its [`Task`].
+fn queue(
+	view: &mut SqliteView,
+	ok: String,
+	fail: String,
+	reload: Reload,
+	op: Op,
+	shown: Option<String>,
 	then: Then,
 ) {
 	let Some(db) = &view.db else {
 		return;
 	};
 	tracing::debug!(id = view.id, job = %ok, "tools job queued");
-	let pending = db.call(move |c| {
-		let _span = tracing::debug_span!("tools_job").entered();
-		let result = job(c).map_err(|e| e.to_string());
-		stencil_sqlite::engine::land(c, result, reload == Reload::Schema)
-	});
+	let ticket = db.submit(op);
 	let changes = reload == Reload::Schema;
 	view
 		.structure
 		.tools
 		.tasks
-		.push(Task { ok, fail, changes, then, pending });
+		.push(Task { ok, fail, changes, then, shown, ticket });
 }
 
 /// Takes block `id`'s finished jobs: toasts, status, schema, follow-ups;
@@ -225,19 +243,37 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	let mut landed = Vec::new();
 	let mut i = 0;
 	while i < view.structure.tools.tasks.len() {
-		let Some(done) = view.structure.tools.tasks[i].pending.take() else {
+		let Some(reply) = view.inbox.take_ticket(view.structure.tools.tasks[i].ticket) else {
 			i += 1;
 			continue;
 		};
 		let task = view.structure.tools.tasks.remove(i);
-		view.status = done.status;
-		if let Some(schema) = done.schema {
-			view.set_schema(schema);
-		}
+		let result = match (reply, &task.then) {
+			(Reply::Landed(done), _) => {
+				view.status = done.status;
+				if let Some(schema) = done.schema {
+					view.set_schema(schema);
+				}
+				done.result
+			},
+			(Reply::Text(xml), Then::ProjectSaved { path, .. }) => xml.and_then(|xml| {
+				std::fs::write(path, xml)
+					.map(|()| String::new())
+					.map_err(|e| e.to_string())
+			}),
+			(other, _) => {
+				tracing::warn!(id, ?other, "a tools job got an unexpected reply");
+				Err(String::from("The engine answered something else"))
+			},
+		};
 		if task.changes {
 			view.data_seq += 1;
 		}
-		landed.push((task, done.result));
+		let result = match &task.shown {
+			Some(shown) => result.map(|_| shown.clone()),
+			None => result,
+		};
+		landed.push((task, result));
 	}
 	let any = !landed.is_empty();
 	for (task, result) in landed {
@@ -378,18 +414,12 @@ fn compact_run(app: &mut Tern, id: u64) {
 		return;
 	};
 	let handle = view.structure.tools.vacuum.take().map(|v| v.handle);
-	let names = picks.join(", ");
 	run(
 		view,
 		String::from("Compacted the database"),
 		String::from("Couldn't compact the database"),
 		Reload::Schema,
-		move |c| {
-			for schema in &picks {
-				c.vacuum(schema)?;
-			}
-			Ok(names)
-		},
+		Op::Vacuum { schemas: picks },
 		Then::Nothing,
 	);
 	if let Some(handle) = handle {
@@ -500,10 +530,7 @@ pub fn load_extension(app: &mut Tern, id: u64, path: &Path) {
 		String::from("Loaded the extension"),
 		String::from("Couldn't load the extension"),
 		Reload::Schema,
-		move |c| {
-			c.load_extension(&path, None)
-				.map(|()| path.display().to_string())
-		},
+		Op::LoadExtension { path },
 		Then::Nothing,
 	);
 	app.render();
@@ -631,12 +658,7 @@ fn attach_run(app: &mut Tern, id: u64) {
 		format!("Attached {alias}"),
 		String::from("Couldn't attach the database"),
 		Reload::Schema,
-		move |c| {
-			if c.dirty() {
-				c.release_all()?;
-			}
-			c.attach(&path, &alias).map(|()| path.display().to_string())
-		},
+		Op::Attach { path, alias },
 		Then::Nothing,
 	);
 	a.handle.close(&mut app.ui);
@@ -676,18 +698,12 @@ fn detach_now(app: &mut Tern, id: u64, alias: &str) {
 	let Some(view) = open_view(app, id) else {
 		return;
 	};
-	let a = alias.to_owned();
 	run(
 		view,
 		format!("Detached {alias}"),
 		String::from("Couldn't detach the database"),
 		Reload::Schema,
-		move |c| {
-			if c.dirty() {
-				c.release_all()?;
-			}
-			c.detach(&a).map(|()| String::new())
-		},
+		Op::Detach { alias: alias.to_owned() },
 		Then::Nothing,
 	);
 	app.render();

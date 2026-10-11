@@ -38,8 +38,9 @@ const INSTALL: &str = "Profiling needs perf. Install it with `sudo apt install l
                        Debian, `sudo dnf install perf` on Fedora or `sudo pacman -S perf` on Arch.";
 /// How to let `perf` watch processes.
 const ALLOW: &str = "To profile your own processes, allow it with `sudo sysctl \
-                     kernel.perf_event_paranoid=1`; other users' processes need Tern to run with \
-                     the CAP_PERFMON capability.";
+                     kernel.perf_event_paranoid=1`; other users' processes need Tern (from \
+                     another machine, Tern's session daemon here) to run with the CAP_PERFMON \
+                     capability.";
 
 /// Samples `job.pid` into `job.out` as folded stacks.
 pub(super) fn record(job: &Job) -> Result<(), Error> {

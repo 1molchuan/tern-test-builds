@@ -716,14 +716,11 @@ pub fn save_now(app: &mut Tern, id: u64) {
 		String::from("Saved pragmas"),
 		String::from("Couldn't save the pragmas"),
 		Reload::Schema,
-		move |c| {
-			let mut done = Vec::new();
-			for (name, value) in &changes {
-				c.set_pragma("main", name, value)
-					.map_err(|e| stencil_sqlite::Error::Message(format!("{name} = {value}: {e}")))?;
-				done.push(format!("{name} = {value}"));
-			}
-			Ok(done.join(", "))
+		Op::SetPragmas {
+			changes: changes
+				.into_iter()
+				.map(|(name, value)| (name.to_owned(), value))
+				.collect(),
 		},
 		tools::Then::Nothing,
 	);

@@ -90,7 +90,7 @@ impl Daemon {
 			self.restart_plugins();
 			return format!("cannot save the canvases: {error}");
 		}
-		self.store.close(false);
+		self.store.close();
 		let handoff = Handoff {
 			state: snapshot,
 			panes,

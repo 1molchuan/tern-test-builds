@@ -9,10 +9,11 @@
 //! stopped once it has had nothing in flight for [`IDLE`] (it holds about
 //! half a gigabyte) and when the last handle drops. It starts from the
 //! command a [`Launcher`] builds (Tern's finds the user's omp), in an empty
-//! directory so no project's omp settings apply.
+//! directory so no project's omp settings apply. [`Local`] is it as the
+//! window's AI [`Gateway`].
 
 use std::{
-	collections::{HashMap, VecDeque},
+	collections::{HashMap, HashSet, VecDeque},
 	fmt,
 	io::{BufRead as _, BufReader, Write as _},
 	process::{Child, ChildStdin, Command, Stdio},
@@ -26,6 +27,8 @@ use std::{
 
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+
+use crate::ai::Gateway;
 
 /// How long the child may sit with nothing in flight before it is stopped.
 pub const IDLE: Duration = Duration::from_mins(5);
@@ -232,6 +235,74 @@ impl Omp {
 	}
 }
 
+/// Answers a [`Local`] gateway has not handed out yet, and the tickets
+/// canceled.
+#[derive(Default)]
+struct Answers {
+	/// Arrived answers by ticket.
+	arrived:  Vec<(u64, Result<Value, String>)>,
+	/// Tickets whose answer is dropped.
+	canceled: HashSet<u64>,
+}
+
+/// This machine's omp as an AI [`Gateway`]: each post blocks on a thread of
+/// its own, and its answer wakes the window.
+pub struct Local {
+	/// The inference server.
+	omp:     Omp,
+	/// Answers not drained yet.
+	answers: Arc<Mutex<Answers>>,
+	/// Wakes the window after each answer.
+	wake:    Arc<dyn Fn() + Send + Sync>,
+}
+
+impl Local {
+	/// `omp` as a gateway whose answers call `wake`.
+	pub fn new(omp: Omp, wake: impl Fn() + Send + Sync + 'static) -> Self {
+		Self { omp, answers: Arc::default(), wake: Arc::new(wake) }
+	}
+}
+
+impl Gateway for Local {
+	fn post(&self, ticket: u64, path: &str, body: &Value, timeout: Duration) {
+		let (omp, answers, wake) =
+			(self.omp.clone(), Arc::clone(&self.answers), Arc::clone(&self.wake));
+		let (path, body) = (path.to_owned(), body.clone());
+		let started = thread::Builder::new()
+			.name(String::from("git-ai"))
+			.spawn(move || {
+				let answer = omp
+					.post(&path, &body, timeout)
+					.map_err(|error| error.to_string());
+				let mut answers = answers.lock();
+				if !answers.canceled.remove(&ticket) {
+					answers.arrived.push((ticket, answer));
+				}
+				drop(answers);
+				wake();
+			});
+		if let Err(error) = started {
+			tracing::warn!(%error, "cannot start an AI request thread");
+			let answer = Err(format!("cannot ask omp: {error}"));
+			self.answers.lock().arrived.push((ticket, answer));
+			(self.wake)();
+		}
+	}
+
+	fn cancel(&self, ticket: u64) {
+		let mut answers = self.answers.lock();
+		let before = answers.arrived.len();
+		answers.arrived.retain(|(t, _)| *t != ticket);
+		if answers.arrived.len() == before {
+			answers.canceled.insert(ticket);
+		}
+	}
+
+	fn drain(&self) -> Vec<(u64, Result<Value, String>)> {
+		std::mem::take(&mut self.answers.lock().arrived)
+	}
+}
+
 impl fmt::Debug for Omp {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("Omp")
@@ -413,6 +484,27 @@ done
 		assert_eq!(now["echo"]["path"], "/v1/chat/completions");
 		assert_eq!(now["echo"]["body"]["model"], "now");
 		assert_eq!(later.join().unwrap().unwrap()["echo"]["body"]["model"], "later");
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn the_local_gateway_answers_off_thread_and_wakes() {
+		let (sender, woken) = crossbeam_channel::unbounded();
+		let local = Local::new(fake(), move || {
+			let _ = sender.send(());
+		});
+		let ai = crate::ai::Ai::new("@smol");
+		let task = crate::ai::AiTask::Compose { patch: String::from("+x") };
+		ai.post(&local, 7, &ai.request(&task));
+		local.post(8, "/v1/chat/completions", &json!({ "model": "fail" }), Duration::from_secs(10));
+		local.cancel(8);
+		woken.recv_timeout(Duration::from_secs(10)).unwrap();
+		woken.recv_timeout(Duration::from_secs(10)).unwrap();
+		let mut answers = local.drain();
+		assert_eq!(answers.len(), 1, "{answers:?}");
+		let (ticket, answer) = answers.remove(0);
+		assert_eq!(ticket, 7);
+		assert_eq!(crate::ai::content(answer).unwrap(), "answer from @smol");
 	}
 
 	#[test]

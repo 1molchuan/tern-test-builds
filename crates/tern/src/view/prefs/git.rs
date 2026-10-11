@@ -5,15 +5,19 @@
 //! it when the page shows.
 //!
 //! Path rows (keys, the GPG program, the git executable) are text fields
-//! with the path picker's drop-down ([`pathpick`]).
+//! with the path picker's drop-down ([`pathpick`]). They and the external
+//! editor are this machine's, so they show only where git runs here
+//! ([`runs_git_here`]); elsewhere the host's git, SSH agent and gpg run.
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use std::rc::Rc;
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use stencil_git::notes::Level;
 use stencil_git::{
 	Encoding, Identity,
 	ai::DEFAULT_MODEL,
 	model::{LfsOp, PullMode, RepoPrefs},
-	notes::Level,
 	ops::{Gitflow, Op},
 	repos::Opening,
 	settings::{GitSettings, MIN_INITIAL_COMMITS, Profile},
@@ -22,14 +26,18 @@ use stencil_icons::Icon;
 use stencil_kit::{
 	focus::{self, Axis},
 	prefs::{
-		self as kit, Steps, actions, row, save, save_soon, section, segmented, stack, stepper,
-		switch, text,
+		self as kit, Steps, actions, save, save_soon, section, segmented, stepper, switch, text,
 	},
 };
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use stencil_kit::prefs::{row, stack};
 use stencil_ui::{Event, EventKind, Key as KeyName, NodeId, css::Property as P, ui};
 
 use super::Tern;
-use crate::view::git::{Origin, focused_root, menus, pathpick};
+use crate::{
+	session::hosts::{LOCAL, runs_git_here},
+	view::git::{Origin, focused_root, menus, pathpick},
+};
 
 /// Reads a setting.
 type Get<T> = kit::Get<Tern, T>;
@@ -487,6 +495,7 @@ fn profile_problem(
 // -------------------------------------------------------------- ssh, gpg
 
 /// A path field row with the (drop-down) path picker.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn path(
 	app: &mut Tern,
 	sec: NodeId,
@@ -505,6 +514,8 @@ fn path(
 		placeholder,
 		kind: pathpick::Kind::File,
 		inline: false,
+		// This machine's programs and keys.
+		source: crate::browse::Source::Local,
 		on_change: Rc::new(move |app: &mut Tern, text: &str| {
 			set(&mut app.session.settings, text.to_owned());
 			save_soon(app);
@@ -514,7 +525,9 @@ fn path(
 	app.prefs.git.pickers.push(picker);
 }
 
-/// SSH: the agent switch, key paths and copying the public key.
+/// SSH: the agent switch, then this machine's key paths and copying the
+/// public key where git runs here, else that the host's git, SSH agent
+/// and gpg run there.
 fn ssh(app: &mut Tern) {
 	let sec = section(app, "SSH");
 	switch(
@@ -525,6 +538,20 @@ fn ssh(app: &mut Tern) {
 		|s| s.git.use_local_ssh_agent,
 		|s, v| s.git.use_local_ssh_agent = v,
 	);
+	if runs_git_here(LOCAL) {
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		ssh_keys(app, sec);
+	} else {
+		let ui = &mut app.ui;
+		ui!(ui, sec =>
+			<div class="pf-status"><i:info/><span>"Git, the SSH agent and gpg run on the host."</span></div>
+		);
+	}
+}
+
+/// This machine's SSH key paths and copying the public key.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn ssh_keys(app: &mut Tern, sec: NodeId) {
 	path(
 		app,
 		sec,
@@ -563,18 +590,22 @@ fn ssh(app: &mut Tern) {
 	);
 }
 
-/// Signing: the GPG program and key, and what signs by default.
+/// Signing: the GPG program (where git runs here) and key, and what signs
+/// by default.
 fn signing(app: &mut Tern) {
 	let sec = section(app, "Signing");
-	path(
-		app,
-		sec,
-		"GPG program",
-		"gpg, or the full path to it.",
-		"gpg",
-		|s| s.git.gpg_program.clone(),
-		|s, v| s.git.gpg_program = v,
-	);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if runs_git_here(LOCAL) {
+		path(
+			app,
+			sec,
+			"GPG program",
+			"gpg, or the full path to it.",
+			"gpg",
+			|s| s.git.gpg_program.clone(),
+			|s, v| s.git.gpg_program = v,
+		);
+	}
 	text(
 		app,
 		sec,
@@ -604,8 +635,35 @@ fn signing(app: &mut Tern) {
 
 // ---------------------------------------------------------- tools, notes
 
-/// The external editor, the git executable and which results toast.
+/// The external editor and the git executable (where git runs here), and
+/// which results toast.
 fn tools(app: &mut Tern) {
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if runs_git_here(LOCAL) {
+		programs(app);
+	}
+	let sec = section(app, "Git notifications");
+	switch(
+		app,
+		sec,
+		"Operation succeeded",
+		"Checkouts, commits, pushes…",
+		|s| s.git.notify_operation_success,
+		|s, v| s.git.notify_operation_success = v,
+	);
+	switch(
+		app,
+		sec,
+		"Operation failed",
+		"With git's error message.",
+		|s| s.git.notify_operation_failure,
+		|s, v| s.git.notify_operation_failure = v,
+	);
+}
+
+/// This machine's external editor and git executable.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn programs(app: &mut Tern) {
 	let sec = section(app, "External editor");
 	text(
 		app,
@@ -616,18 +674,18 @@ fn tools(app: &mut Tern) {
 		|s| s.git.external_editor.clone(),
 		|s, v| s.git.external_editor = v,
 	);
-	let has_repo = focused_root(app).is_some();
+	let has_repo = focused_here(app).is_some();
 	let hint = if has_repo {
 		"Opens the focused repository."
 	} else {
-		"Focus a git block or a terminal in a checkout to try it."
+		"Focus a git block or a terminal in a checkout on this machine to try it."
 	};
 	let ctl = actions(app, sec, "Try it", hint);
 	let ui = &mut app.ui;
 	let open = ui!(ui, ctl =>
 		<button class="btn sm" on:click={|app: &mut Tern, _| {
-			if let Some(root) = focused_root(app) {
-				menus::external_editor(app, &Origin::repo(root), None);
+			if let Some(origin) = focused_here(app) {
+				menus::external_editor(app, &origin, None);
 			}
 		}}><i:open/>"Open editor"</button>
 	)
@@ -652,24 +710,13 @@ fn tools(app: &mut Tern) {
 		|s| s.git.git_executable.clone(),
 		|s, v| s.git.git_executable = v,
 	);
+}
 
-	let sec = section(app, "Git notifications");
-	switch(
-		app,
-		sec,
-		"Operation succeeded",
-		"Checkouts, commits, pushes…",
-		|s| s.git.notify_operation_success,
-		|s, v| s.git.notify_operation_success = v,
-	);
-	switch(
-		app,
-		sec,
-		"Operation failed",
-		"With git's error message.",
-		|s| s.git.notify_operation_failure,
-		|s, v| s.git.notify_operation_failure = v,
-	);
+/// The focused repository, when it is on this machine (the external
+/// editor opens it).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn focused_here(app: &Tern) -> Option<Origin> {
+	focused_root(app).map(Origin::repo).filter(menus::here)
 }
 
 // --------------------------------------------------------------------- ai

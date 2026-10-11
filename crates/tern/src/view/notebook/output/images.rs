@@ -1,9 +1,12 @@
 //! The notebook blocks' image cache: output images (base64 PNG, JPEG, GIF,
 //! WebP, BMP and SVG markup) and the pictures markdown cells name
 //! (`attachment:NAME`, `data:` URIs, local files, `http(s)` addresses),
-//! decoded and fetched on a small pool of worker threads. Rasters upload
-//! on the UI thread the first time they are asked for after landing;
-//! SVGs retain parsed vector commands, independent of device scale.
+//! decoded and fetched on a small pool of worker threads (in a browser tab,
+//! decoded in the editor's cooperative work queue and fetched by the
+//! browser). Files on another host come through its file hub
+//! ([`Images::wanted`], [`Images::arrived`]). Rasters upload on the UI
+//! thread the first time they are asked for after landing; SVGs retain
+//! parsed vector commands, independent of device scale.
 //!
 //! Entries are keyed by content: a base64 payload's hash and length, a
 //! file's path and modification time, an address. Output images hold their
@@ -17,8 +20,10 @@ use std::{
 	path::{Path, PathBuf},
 	rc::Rc,
 	sync::Arc,
-	time::{Duration, SystemTime},
+	time::SystemTime,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Duration;
 
 use rustc_hash::{FxHashMap, FxHasher};
 use stencil_encoding::base64::{decode_forgiving, decode_head};
@@ -31,7 +36,10 @@ use stencil_ui::{
 };
 use stencil_window::{DialogId, Wake};
 
-use crate::view::Tern;
+use crate::{
+	session::hosts::{self, HostId},
+	view::Tern,
+};
 
 /// Unheld output entries kept for a quick re-show.
 const SPARE: usize = 48;
@@ -47,9 +55,11 @@ const LIMITS: Limits = Limits { side: 32_768, pixels: 128 * 1024 * 1024 };
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 /// How long a download may take, headers and body.
+#[cfg(not(target_arch = "wasm32"))]
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Worker threads at most.
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_WORKERS: usize = 3;
 
 /// What an image is: its cache key.
@@ -59,6 +69,8 @@ pub enum Key {
 	Data(u64, usize),
 	/// A file and its modification time.
 	File(PathBuf, Option<SystemTime>),
+	/// A file on another host (read through its hub).
+	Host(HostId, PathBuf),
 	/// A web address.
 	Url(String),
 }
@@ -73,6 +85,8 @@ pub enum Src<'s> {
 	Bytes(&'s [u8]),
 	/// A local file.
 	Path(&'s Path),
+	/// A file on block `.0`'s host (another machine's).
+	Host(u64, &'s Path),
 	/// An `http(s)` address.
 	Url(&'s str),
 }
@@ -87,6 +101,7 @@ enum Source {
 	/// A local file.
 	Path(PathBuf),
 	/// A web address.
+	#[cfg(not(target_arch = "wasm32"))]
 	Url(String),
 }
 
@@ -159,13 +174,12 @@ pub struct Hold(#[expect(dead_code, reason = "held for its reference count")] Rc
 /// A Save image as… / Save… waiting for its dialog.
 #[derive(Clone, Debug)]
 pub struct Save {
-	/// The bytes to write.
-	pub bytes: Arc<[u8]>,
 	/// What the toast calls it (`image`, `PDF`).
-	pub noun:  &'static str,
+	pub noun: &'static str,
 }
 
 /// The worker pool.
+#[cfg(not(target_arch = "wasm32"))]
 struct Pool {
 	/// Jobs out.
 	jobs:    crossbeam_channel::Sender<Job>,
@@ -179,13 +193,22 @@ struct State {
 	/// Entries by key.
 	entries: FxHashMap<Key, Entry>,
 	/// The workers, once one job was asked for.
+	#[cfg(not(target_arch = "wasm32"))]
 	pool:    Option<Pool>,
+	/// The decodes queued in the cooperative work queue.
+	#[cfg(target_arch = "wasm32")]
+	tasks:   Vec<stencil_editor::work::Handle<Done>>,
 	/// Wakes the window when a job is done.
 	wake:    Option<Wake>,
 	/// Use counter.
 	tick:    u64,
 	/// Save dialogs waiting.
 	saves:   FxHashMap<DialogId, Save>,
+	/// Other hosts' files to read through their hubs: the block asking and
+	/// the path.
+	wanted:  Vec<(u64, PathBuf)>,
+	/// An entry changed outside the decodes (bytes that never came).
+	changed: bool,
 }
 
 /// The notebook blocks' image cache (clones share it).
@@ -203,15 +226,18 @@ impl Images {
 	/// `refresh_images` show them).
 	pub fn poll(&self) -> bool {
 		let mut state = self.0.borrow_mut();
-		let Some(pool) = &state.pool else {
-			return false;
-		};
 		let mut done = Vec::new();
-		while let Ok(d) = pool.results.try_recv() {
-			done.push(d);
+		#[cfg(not(target_arch = "wasm32"))]
+		if let Some(pool) = &state.pool {
+			while let Ok(d) = pool.results.try_recv() {
+				done.push(d);
+			}
 		}
+		#[cfg(target_arch = "wasm32")]
+		state.tasks.retain(|task| !task.drain(|d| done.push(d)));
+		let changed = std::mem::take(&mut state.changed);
 		if done.is_empty() {
-			return false;
+			return changed;
 		}
 		for Done { key, result } in done {
 			let Some(entry) = state.entries.get_mut(&key) else {
@@ -239,6 +265,20 @@ impl Images {
 		self.0.borrow_mut().saves.remove(&dialog)
 	}
 
+	/// Takes the other hosts' files asked for since the last call: the
+	/// block asking and the path, to read through the host's hub (the bytes
+	/// come back through [`Self::arrived`] under the path).
+	pub fn wanted(&self) -> Vec<(u64, PathBuf)> {
+		std::mem::take(&mut self.0.borrow_mut().wanted)
+	}
+
+	/// The bytes of file `path` on host `host` (or why none), read for
+	/// [`Self::wanted`]: decoded next.
+	pub fn arrived(&self, host: HostId, path: &str, bytes: Result<Arc<[u8]>, String>) {
+		let key = Key::Host(host, PathBuf::from(path));
+		self.0.borrow_mut().landed(key, bytes);
+	}
+
 	/// The key `src` is cached under; `None` for a file that is not there.
 	pub fn key(src: Src<'_>) -> Option<Key> {
 		match src {
@@ -251,6 +291,7 @@ impl Images {
 					.then(|| Key::File(path.to_owned(), meta.modified().ok()))
 			},
 			Src::Url(url) => Some(Key::Url(url.to_owned())),
+			Src::Host(block, path) => Some(Key::Host(hosts::host_of(block), path.to_owned())),
 		}
 	}
 
@@ -301,41 +342,58 @@ impl Images {
 			entry.pinned |= pinned;
 			return;
 		}
-		let source = match src {
-			Src::Base64(data) => Source::Base64(Arc::from(data)),
-			Src::Bytes(bytes) => Source::Bytes(Arc::from(bytes)),
-			Src::Path(path) => Source::Path(path.to_owned()),
-			Src::Url(url) => Source::Url(url.to_owned()),
-		};
 		state.entries.insert(key.clone(), Entry {
 			slot: Slot::Loading(hint),
 			anchor: Rc::new(()),
 			pinned,
 			used: 0,
 		});
+		let source = match src {
+			Src::Base64(data) => Source::Base64(Arc::from(data)),
+			Src::Bytes(bytes) => Source::Bytes(Arc::from(bytes)),
+			Src::Path(path) => Source::Path(path.to_owned()),
+			Src::Host(block, path) => {
+				state.wanted.push((block, path.to_owned()));
+				return;
+			},
+			#[cfg(target_arch = "wasm32")]
+			Src::Url(url) => {
+				drop(state);
+				browser_fetch(Rc::downgrade(&self.0), key.clone(), url.to_owned());
+				return;
+			},
+			#[cfg(not(target_arch = "wasm32"))]
+			Src::Url(url) => Source::Url(url.to_owned()),
+		};
 		state.send(Job { key: key.clone(), source });
 	}
 
-	/// A markdown view's image resolver: `attachment:NAME` (from
-	/// `attachments`), `data:` URIs, `http(s)` addresses and files (absolute,
-	/// `file://`, or relative to `dir`).
+	/// A markdown view's image resolver for notebook block `block`:
+	/// `attachment:NAME` (from `attachments`), `data:` URIs, `http(s)`
+	/// addresses and files on the block's host (absolute, `file://`, or
+	/// relative to `dir`).
 	pub fn resolver(
 		&self,
+		block: u64,
 		dir: PathBuf,
 		attachments: Option<std::collections::BTreeMap<String, MimeBundle>>,
 	) -> OnImage<Tern> {
 		let images = self.clone();
 		Rc::new(move |ui: &mut Ui<Tern>, src: &str| {
-			images.lookup(ui, &dir, attachments.as_ref(), src, true).1
+			images
+				.lookup(ui, block, &dir, attachments.as_ref(), src, true)
+				.1
 		})
 	}
 
-	/// What image source `src` (as an `img` or markdown image names it)
-	/// shows, its key and the hold an output keeps while showing it;
-	/// `pinned`: a markdown view asks (its entry is never released).
+	/// What image source `src` (as an `img` or markdown image in block
+	/// `block` names it) shows, its key and the hold an output keeps while
+	/// showing it; `pinned`: a markdown view asks (its entry is never
+	/// released).
 	pub fn lookup(
 		&self,
 		ui: &mut Ui<Tern>,
+		block: u64,
 		dir: &Path,
 		attachments: Option<&std::collections::BTreeMap<String, MimeBundle>>,
 		src: &str,
@@ -375,11 +433,16 @@ impl Images {
 		} else if src.starts_with("http://") || src.starts_with("https://") {
 			Src::Url(src)
 		} else {
-			let Some(p) = local_path(dir, src) else {
+			let here = hosts::on_this_machine(hosts::host_of(block));
+			let Some(p) = local_path(dir, src, here) else {
 				return MISSING;
 			};
 			path = p;
-			Src::Path(&path)
+			if here {
+				Src::Path(&path)
+			} else {
+				Src::Host(block, &path)
+			}
 		};
 		let Some(key) = Self::key(from) else {
 			return MISSING;
@@ -392,6 +455,7 @@ impl Images {
 
 impl State {
 	/// Hands `job` to the workers, starting them on the first.
+	#[cfg(not(target_arch = "wasm32"))]
 	fn send(&mut self, job: Job) {
 		if self.pool.is_none() {
 			self.pool = Some(spawn(self.wake.clone()));
@@ -400,6 +464,29 @@ impl State {
 			&& pool.jobs.send(job).is_err()
 		{
 			tracing::warn!("notebook image workers are gone");
+		}
+	}
+
+	/// Queues `job` in the cooperative work queue (one decode per slice).
+	#[cfg(target_arch = "wasm32")]
+	fn send(&mut self, job: Job) {
+		let wake = self.wake.clone().unwrap_or_else(|| Arc::new(|| {}));
+		self
+			.tasks
+			.push(stencil_editor::work::spawn(Decode(Some(job)), wake));
+	}
+
+	/// The bytes for `key` came (decoded next), or why they didn't.
+	fn landed(&mut self, key: Key, bytes: Result<Arc<[u8]>, String>) {
+		match bytes {
+			Ok(bytes) => self.send(Job { key, source: Source::Bytes(bytes) }),
+			Err(e) => {
+				tracing::debug!(error = %e, "notebook image unreadable");
+				if let Some(entry) = self.entries.get_mut(&key) {
+					entry.slot = Slot::Missing;
+					self.changed = true;
+				}
+			},
 		}
 	}
 
@@ -448,6 +535,7 @@ fn upload(ui: &mut Ui<Tern>, entry: &mut Entry) {
 }
 
 /// Starts the worker threads: they take jobs until the cache is dropped.
+#[cfg(not(target_arch = "wasm32"))]
 fn spawn(wake: Option<Wake>) -> Pool {
 	let (jobs, inbox) = crossbeam_channel::unbounded::<Job>();
 	let (outbox, results) = crossbeam_channel::unbounded::<Done>();
@@ -485,6 +573,7 @@ fn run(source: &Source) -> Result<Decoded, String> {
 			.into(),
 		Source::Bytes(bytes) => Arc::clone(bytes),
 		Source::Path(path) => read_file(path)?.into(),
+		#[cfg(not(target_arch = "wasm32"))]
 		Source::Url(url) => fetch(url)?.into(),
 	};
 	if let Some(format) = Format::sniff(&bytes) {
@@ -524,7 +613,77 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
 	Ok(bytes)
 }
 
+/// One image decode in the cooperative work queue (a browser tab).
+#[cfg(target_arch = "wasm32")]
+struct Decode(Option<Job>);
+
+#[cfg(target_arch = "wasm32")]
+impl stencil_editor::work::Task for Decode {
+	type Out = Done;
+
+	fn run(&mut self, _budget: &stencil_editor::work::Budget, out: &mut Vec<Done>) -> bool {
+		if let Some(job) = self.0.take() {
+			let _span = tracing::debug_span!("notebook_image").entered();
+			let result = run(&job.source);
+			out.push(Done { key: job.key, result });
+		}
+		true
+	}
+}
+
+/// Has the browser fetch `url` (CORS applies: a refusal shows the image's
+/// link) and lands its bytes under `key` in the cache `images` (still
+/// there).
+#[cfg(target_arch = "wasm32")]
+fn browser_fetch(images: std::rc::Weak<RefCell<State>>, key: Key, url: String) {
+	wasm_bindgen_futures::spawn_local(async move {
+		let bytes = download(&url).await;
+		let Some(images) = images.upgrade() else {
+			return;
+		};
+		let mut state = images.borrow_mut();
+		state.landed(key, bytes.map(Arc::from));
+		let wake = state.wake.clone();
+		drop(state);
+		if let Some(wake) = wake {
+			wake();
+		}
+	});
+}
+
+/// The body of `url` as the browser's `fetch` gets it, at most
+/// [`MAX_BYTES`].
+#[cfg(target_arch = "wasm32")]
+async fn download(url: &str) -> Result<Vec<u8>, String> {
+	use wasm_bindgen::{JsCast as _, JsValue};
+	use wasm_bindgen_futures::JsFuture;
+	let why = |e: JsValue| e.as_string().unwrap_or_else(|| format!("{e:?}"));
+	let window = web_sys::window().ok_or_else(|| String::from("no window"))?;
+	let response = JsFuture::from(window.fetch_with_str(url))
+		.await
+		.map_err(why)?;
+	let ok = js_sys::Reflect::get(&response, &JsValue::from_str("ok"))
+		.map_err(why)?
+		.as_bool()
+		.unwrap_or(false);
+	if !ok {
+		return Err(format!("{url} wasn't served"));
+	}
+	let read: js_sys::Function = js_sys::Reflect::get(&response, &JsValue::from_str("arrayBuffer"))
+		.map_err(why)?
+		.dyn_into()
+		.map_err(why)?;
+	let body: js_sys::Promise = read.call0(&response).map_err(why)?.dyn_into().map_err(why)?;
+	let buffer = JsFuture::from(body).await.map_err(why)?;
+	let bytes = js_sys::Uint8Array::new(&buffer);
+	if u64::from(bytes.length()) > MAX_BYTES {
+		return Err(String::from("image too large"));
+	}
+	Ok(bytes.to_vec())
+}
+
 /// Downloads `url` within [`FETCH_TIMEOUT`], at most [`MAX_BYTES`].
+#[cfg(not(target_arch = "wasm32"))]
 fn fetch(url: &str) -> Result<Vec<u8>, String> {
 	use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 	let tls = TlsConfig::builder()
@@ -596,16 +755,19 @@ pub fn percent_decode(text: &str) -> String {
 	String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The local file image source `src` names: `file://`, absolute, `~/`, or
-/// relative to `dir`; query and fragment dropped.
-pub fn local_path(dir: &Path, src: &str) -> Option<PathBuf> {
+/// The file image source `src` names: `file://`, absolute, `~/`, or
+/// relative to `dir`; query and fragment dropped. `~/` is this machine's
+/// home `here`, else left for the host's hub to expand.
+pub fn local_path(dir: &Path, src: &str, here: bool) -> Option<PathBuf> {
 	let src = src.split(['?', '#']).next().unwrap_or(src);
 	if src.is_empty() || src.contains("://") && !src.starts_with("file://") {
 		return None;
 	}
 	let src = percent_decode(src.strip_prefix("file://").unwrap_or(src));
-	let path = if let Some(rest) = src.strip_prefix("~/") {
+	let path = if let Some(rest) = src.strip_prefix("~/").filter(|_| here) {
 		std::env::home_dir()?.join(rest)
+	} else if src.starts_with("~/") {
+		PathBuf::from(&src)
 	} else {
 		let p = PathBuf::from(&src);
 		if p.is_absolute() { p } else { dir.join(p) }
@@ -619,7 +781,7 @@ pub fn header_size(src: Src<'_>) -> Option<[f32; 2]> {
 	let head: Vec<u8> = match src {
 		Src::Base64(data) => decode_head(data.as_bytes(), 24)?,
 		Src::Bytes(bytes) => bytes.get(..32)?.to_vec(),
-		Src::Path(_) | Src::Url(_) => return None,
+		Src::Path(_) | Src::Host(..) | Src::Url(_) => return None,
 	};
 	let [w, h] = dimensions(&head)?;
 	Some([w as f32, h as f32])
@@ -684,10 +846,14 @@ mod tests {
 	#[test]
 	fn sources_resolve_against_the_notebook() {
 		let dir = Path::new("/nb");
-		assert_eq!(local_path(dir, "img/a%20b.png?x=1"), Some(PathBuf::from("/nb/img/a b.png")));
-		assert_eq!(local_path(dir, "file:///tmp/x.png"), Some(PathBuf::from("/tmp/x.png")));
-		assert_eq!(local_path(dir, "/abs.png#frag"), Some(PathBuf::from("/abs.png")));
-		assert_eq!(local_path(dir, "ftp://x/y.png"), None);
+		assert_eq!(
+			local_path(dir, "img/a%20b.png?x=1", true),
+			Some(PathBuf::from("/nb/img/a b.png"))
+		);
+		assert_eq!(local_path(dir, "file:///tmp/x.png", true), Some(PathBuf::from("/tmp/x.png")));
+		assert_eq!(local_path(dir, "/abs.png#frag", true), Some(PathBuf::from("/abs.png")));
+		assert_eq!(local_path(dir, "ftp://x/y.png", true), None);
+		assert_eq!(local_path(dir, "~/a.png", false), Some(PathBuf::from("~/a.png")));
 		assert!(matches!(data_uri("image/png;base64,AAAA"), Some(DataUri::Base64(b)) if b == "AAAA"));
 		assert!(
 			matches!(data_uri("image/svg+xml;utf8,%3Csvg%3E"), Some(DataUri::Bytes(b)) if b == b"<svg>")

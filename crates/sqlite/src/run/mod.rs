@@ -3,8 +3,9 @@
 //! (DB4S `executeMultiSQL`: startup SQL, Import ▸ Database from SQL file).
 //!
 //! A [`Run`] walks the editor buffer one statement at a time
-//! ([`Run::step`], one worker job each, so the UI can page a result between
-//! statements and stop at will). Each step reports a [`Statement`]: its
+//! ([`Run::step`]; the engine's run ops step it to the next statement
+//! returning rows, so the UI can page a result between statements and stop
+//! at will). Each step reports a [`Statement`]: its
 //! byte range in the buffer, its kind and its [`Outcome`]. Statements that
 //! return rows hand back their SQL; the results grid pages it with
 //! [`Conn::fetch`]/[`Conn::count`] as DB4S's model does. A modifying run

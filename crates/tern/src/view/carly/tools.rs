@@ -13,24 +13,21 @@
 //!
 //! [`Session::resolve`]: crate::session::Session::resolve
 
-use std::{
-	fmt::Write as _,
-	sync::LazyLock,
-	time::{Duration, Instant},
-};
+use std::{fmt::Write as _, sync::LazyLock, time::Duration};
 
 use serde_json::{Value, json};
 use stencil_carly::{Answer, Call, Tool};
 use stencil_term::CaptureFormat;
+use web_time::Instant;
 
 use super::super::Tern;
 #[cfg(test)]
 use super::super::commands::Command;
 use crate::{
 	daemon::wire,
-	plugins::cx::{
-		Caller, layout_ext,
-		procs::{ProcessWait, inspect_processes, process_error, process_signal},
+	plugins::ops::{
+		self, Caller,
+		procs::{Inventory, ProcessWait, process_error, process_signal},
 	},
 	session::{Arrange, Body, Pane, Rest, Session, TabGroup, display_path, hosts},
 };
@@ -72,8 +69,14 @@ fn arg<'a>(call: &'a Call, key: &str) -> &'a str {
 		.trim()
 }
 
-/// What Carly is told about Tern.
+/// What Carly is told about Tern: with Lua on the desktop and iOS.
+#[cfg(not(target_arch = "wasm32"))]
 pub const GUIDE: &str = include_str!("prompt.md");
+
+/// What Carly is told about Tern in a browser tab: the direct tools in
+/// place of Lua.
+#[cfg(target_arch = "wasm32")]
+pub const GUIDE: &str = include_str!("prompt-web.md");
 
 /// The tools omp's agent sees.
 fn build_registry() -> Vec<Builtin> {
@@ -85,7 +88,7 @@ fn build_registry() -> Vec<Builtin> {
 		Builtin {
 			run:  |app, call| {
 				if arg(call, "object") == "processes" {
-					inspect_processes(app, &call.args)
+					processes(app, &call.args)
 				} else {
 					inspect(app, &call.args).into()
 				}
@@ -166,8 +169,8 @@ fn build_registry() -> Vec<Builtin> {
 		},
 		Builtin {
 			run:  |app, call| match arg(call, "operation") {
-				"" | "list" => inspect_processes(app, &call.args),
-				"signal" => process_signal(app, &call.args).into(),
+				"" | "list" => processes(app, &call.args),
+				"signal" => process_signal(app, hosts::LOCAL, &call.args).into(),
 				operation => Answer::err(
 					process_error(
 						"invalid_input",
@@ -319,10 +322,319 @@ fn build_registry() -> Vec<Builtin> {
 				}),
 			},
 		},
-		Builtin { tool: super::lua::definition(), run: super::lua::run },
 	];
+	#[cfg(not(target_arch = "wasm32"))]
+	builtins.push(Builtin { tool: super::lua::definition(), run: super::lua::run });
+	#[cfg(target_arch = "wasm32")]
+	builtins.extend(direct());
 	builtins.extend(super::canvas::builtins());
 	builtins
+}
+
+/// The direct tools for what Lua does elsewhere: `open`, `agents` and
+/// `tasks`, offered where `lua` isn't (the web client).
+#[cfg(any(target_arch = "wasm32", test))]
+fn direct() -> [Builtin; 3] {
+	let how = json!({
+		"type": "string",
+		"enum": ["default","beside","below","tab","replace","preview"],
+		"description": "Where a file opens (default: Tern's default place)."
+	});
+	[
+		Builtin {
+			run:  open,
+			tool: Tool {
+				name:        "open".into(),
+				label:       "Open".into(),
+				description: String::from(
+					"Show something in the window: switch to a session, a tab of the current session \
+					 (its id, one-based position or title words) or a block (focus it, switching to \
+					 its tab), open a URL (where Settings › Links says: a browser block beside the \
+					 focused block by default; external opens the system browser) or a file on a host \
+					 in a file block (`~` is the host's home; line places the caret). Several fields \
+					 apply in order: session, tab, block, url, file. Answers with the window outline.",
+				),
+				parameters:  json!({
+					"type": "object",
+					"properties": {
+						"session": { "type": ["string","integer"], "description": "Session id or name to switch to." },
+						"tab": { "type": ["string","integer"], "description": "Tab id (integer), or one-based position or title words (string)." },
+						"block": { "type": "string", "description": "A block id, title or program name to focus." },
+						"url": { "type": "string" },
+						"external": { "type": "boolean", "description": "Open the URL in the system browser." },
+						"file": { "type": "string", "description": "A file path on host." },
+						"host": { "type": ["string","integer"], "description": "The file's host by name or id (default: the current session's)." },
+						"line": { "type": "integer", "minimum": 1 },
+						"how": how
+					}
+				}),
+			},
+		},
+		Builtin {
+			run:  agents,
+			tool: Tool {
+				name:        "agents".into(),
+				label:       "Coding agents".into(),
+				description: String::from(
+					"Start a coding agent (omp, or Settings' agent command) in its own block with a \
+					 task, never by typing into a shell; or prompt a running agent block. Start \
+					 answers with the new block's id at once; the prompt goes in once the agent is \
+					 ready, and the block glows while it works on your prompts. Read its answer with \
+					 read_block or inspect object=agents.",
+				),
+				parameters:  json!({
+					"type": "object",
+					"required": ["prompt"],
+					"properties": {
+						"operation": { "type": "string", "enum": ["start","prompt"], "default": "start" },
+						"prompt": { "type": "string", "description": "The task or message." },
+						"cwd": { "type": "string", "description": "start: the directory (default the focused block's; `~` is home)." },
+						"command": { "type": "string", "description": "start: the agent command (default Settings')." },
+						"how": { "type": "string", "enum": ["split","tab","replace_if_alone"], "description": "start: where the block opens (default Settings')." },
+						"block": { "type": "string", "description": "prompt: the agent block (id, title or program)." }
+					}
+				}),
+			},
+		},
+		Builtin {
+			run:  |app, call| tasks(app, &call.args).into(),
+			tool: Tool {
+				name:        "tasks".into(),
+				label:       "Scheduled tasks".into(),
+				description: String::from(
+					"Schedule, list or cancel your durable tasks (reminders and recurring prompts), \
+					 never a waiting tool call. A task runs its prompt as a new turn of yours when it \
+					 is due, so make the prompt self-contained. when: `in 20m`, `at 15:00`, `every \
+					 5m` (five minutes at least), `daily 09:00`, `weekdays 09:00`, `mon,thu 18:30`. \
+					 List shows every window's tasks \
+					 with their next run and history; cancel takes a task id (the heartbeat, 0, is \
+					 edited in Settings).",
+				),
+				parameters:  json!({
+					"type": "object",
+					"properties": {
+						"operation": { "type": "string", "enum": ["schedule","list","cancel"], "default": "list" },
+						"title": { "type": "string" },
+						"when": { "type": "string" },
+						"prompt": { "type": "string" },
+						"once": { "type": "boolean" },
+						"block": { "type": "integer", "description": "schedule: the block the task is about." },
+						"id": { "type": "integer", "minimum": 1, "description": "cancel: the task." }
+					}
+				}),
+			},
+		},
+	]
+}
+
+/// Carly's turn as an arrangement caller (one Undo per turn).
+fn caller(app: &Tern, call: &Call) -> Caller {
+	Caller::Carly {
+		origin: call.origin,
+		turn:   app
+			.carly
+			.brain
+			.as_ref()
+			.map_or(0, super::brain::Brain::turn),
+	}
+}
+
+/// `open`.
+#[cfg(any(target_arch = "wasm32", test))]
+fn open(app: &mut Tern, call: &Call) -> Outcome {
+	match open_in(app, call) {
+		Ok(()) => {
+			let mut answer = String::from("Window outline:\n");
+			outline(app, &mut answer);
+			Answer::ok(answer.trim_end()).into()
+		},
+		Err(why) => Answer::err(why).into(),
+	}
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn open_in(app: &mut Tern, call: &Call) -> Result<(), String> {
+	let args = &call.args;
+	let text = |key: &str| text_arg(args, key);
+	if ["session", "tab", "block", "url", "file"]
+		.iter()
+		.all(|key| args.get(*key).is_none_or(Value::is_null))
+	{
+		return Err(String::from("Name a session, tab, block, url or file to open."));
+	}
+	let caller = caller(app, call);
+	ops::layout::begin(app, &caller);
+	if let Some(session) = args.get("session").filter(|v| !v.is_null()) {
+		ops::places::change_session(
+			app,
+			&json!({ "operation": "switch", "session": session }),
+			None,
+		)?;
+	}
+	match args.get("tab") {
+		None | Some(Value::Null) => {},
+		Some(Value::String(spec)) => {
+			let id = app
+				.session
+				.find_tab(spec, app.session.space)
+				.ok_or_else(|| format!("No tab `{spec}` in this session."))?;
+			ops::layout::select_tab(app, id)?;
+		},
+		Some(value) => {
+			let id = value.as_u64().ok_or("tab must be an id or a tab spec")?;
+			ops::layout::select_tab(app, id)?;
+		},
+	}
+	if let Some(spec) = text("block") {
+		let id = app
+			.session
+			.resolve(&spec)
+			.ok_or_else(|| format!("No block is called `{spec}`."))?;
+		app.session.focus(id);
+	}
+	if let Some(url) = text("url") {
+		if args.get("external").and_then(Value::as_bool) == Some(true) {
+			app.system.open_url(&url);
+		} else {
+			ops::layout::open(app, &url, None)?;
+		}
+	}
+	if let Some(path) = text("file") {
+		let host = match args.get("host") {
+			None | Some(Value::Null) => app.session.current_host(),
+			Some(spec) => {
+				let found = app.session.hosts().iter().find(|host| match spec {
+					Value::String(name) => host.name == *name || host.id.to_string() == *name,
+					value => value.as_u64() == Some(u64::from(host.id)),
+				});
+				found
+					.map(|host| host.id)
+					.ok_or_else(|| format!("No host {spec}; inspect object=hosts lists them."))?
+			},
+		};
+		let line = args
+			.get("line")
+			.and_then(Value::as_u64)
+			.and_then(|line| u32::try_from(line).ok());
+		let how = match text("how") {
+			None => crate::session::file::Where::Default,
+			Some(name) => crate::plugins::how(&name, app.session.focus_id())
+				.ok_or_else(|| format!("unknown how `{name}`"))?,
+		};
+		let path =
+			ops::layout::launch_dir(host, Some(std::path::Path::new(&path)), std::path::Path::new(""));
+		let file = crate::session::file::FileRef { host, path };
+		super::super::file::open(app, crate::session::file::Open { file, line, col: None, how })
+			.ok_or("The file did not open: its host is not attached.")?;
+	}
+	Ok(())
+}
+
+/// A call's nonblank string argument `key`, trimmed.
+#[cfg(any(target_arch = "wasm32", test))]
+fn text_arg(args: &Value, key: &str) -> Option<String> {
+	args.get(key)
+		.and_then(Value::as_str)
+		.map(str::trim)
+		.filter(|s| !s.is_empty())
+		.map(str::to_owned)
+}
+
+/// `agents`.
+#[cfg(any(target_arch = "wasm32", test))]
+fn agents(app: &mut Tern, call: &Call) -> Outcome {
+	let result = match text_arg(&call.args, "operation").as_deref() {
+		None | Some("start") => start_agent(app, call),
+		Some("prompt") => prompt_agent(app, &call.args),
+		Some(operation) => Err(format!("Unknown agents operation `{operation}` (start or prompt).")),
+	};
+	result.map_or_else(Answer::err, json_answer).into()
+}
+
+/// `agents operation=start`: `cx.agents:start`'s op.
+#[cfg(any(target_arch = "wasm32", test))]
+fn start_agent(app: &mut Tern, call: &Call) -> Result<Value, String> {
+	let args = &call.args;
+	let placement = text_arg(args, "how")
+		.as_deref()
+		.map(ops::agents::placement)
+		.transpose()?;
+	let cwd = match text_arg(args, "cwd") {
+		Some(cwd) => ops::layout::launch_dir(
+			app.session.current_host(),
+			Some(std::path::Path::new(&cwd)),
+			std::path::Path::new(""),
+		),
+		None => app.session.start_dir(),
+	};
+	let prompt = text_arg(args, "prompt").unwrap_or_default();
+	let caller = caller(app, call);
+	ops::layout::begin(app, &caller);
+	let id = ops::agents::start(app, cwd, text_arg(args, "command"), prompt, placement, true)?;
+	Ok(json!({ "block": id, "state": "starting", "note": "The prompt goes in once the agent is ready." }))
+}
+
+/// `agents operation=prompt`: `cx.agents:ask`'s op.
+#[cfg(any(target_arch = "wasm32", test))]
+fn prompt_agent(app: &mut Tern, args: &Value) -> Result<Value, String> {
+	let spec = text_arg(args, "block").ok_or("prompt needs the agent's block")?;
+	let id = app
+		.session
+		.resolve(&spec)
+		.ok_or_else(|| format!("No block is called `{spec}`."))?;
+	if app
+		.session
+		.pane(id)
+		.is_none_or(|pane| super::super::read::kind(pane) != "agent")
+	{
+		return Err(format!("Block {id} runs no agent."));
+	}
+	let prompt = text_arg(args, "prompt").unwrap_or_default();
+	ops::agents::ask(app, id, &prompt, true)?;
+	Ok(json!({ "block": id, "state": "prompted" }))
+}
+
+/// `tasks`: prompt-only tasks through the schedule Lua's `tern.carly`
+/// uses.
+#[cfg(any(target_arch = "wasm32", test))]
+fn tasks(app: &mut Tern, args: &Value) -> Answer {
+	use stencil_carly::schedule::{By, TaskId};
+
+	match args.get("operation").and_then(Value::as_str).unwrap_or("list") {
+		"list" => json_answer(json!({ "tasks": super::tasks::info(app) })),
+		"schedule" => {
+			let mut spec = serde_json::Map::new();
+			for key in ["title", "when", "prompt", "once"] {
+				if let Some(value) = args.get(key).filter(|v| !v.is_null()) {
+					spec.insert(key.to_owned(), value.clone());
+				}
+			}
+			if let Some(block) = args.get("block").filter(|v| !v.is_null()) {
+				spec.insert(String::from("pane"), block.clone());
+			}
+			if spec.get("prompt").and_then(Value::as_str).is_none_or(|p| p.trim().is_empty()) {
+				return Answer::err("prompt: required");
+			}
+			super::tasks::add(app, Value::Object(spec), By::Carly).map_or_else(Answer::err, |id| {
+				json_answer(json!({ "scheduled": id.0, "tasks": super::tasks::info(app) }))
+			})
+		},
+		"cancel" => {
+			let Some(id) = args
+				.get("id")
+				.and_then(Value::as_u64)
+				.and_then(|id| u32::try_from(id).ok())
+			else {
+				return Answer::err("id: expected a task id");
+			};
+			if super::tasks::cancel(app, TaskId(id)) {
+				json_answer(json!({ "cancelled": id }))
+			} else {
+				Answer::err(format!("No task {id} to cancel (the heartbeat is edited in Settings)."))
+			}
+		},
+		operation => Answer::err(format!("Unknown tasks operation `{operation}` (schedule, list or cancel).")),
+	}
 }
 
 /// A terminal tool call waiting for command output.
@@ -362,6 +674,7 @@ pub enum Pending {
 	/// A terminal's command output.
 	Term(Wait),
 	/// A sliced Lua call.
+	#[cfg(not(target_arch = "wasm32"))]
 	Lua(super::lua::LuaCall),
 	/// The process monitor's first snapshot.
 	Processes(ProcessWait),
@@ -372,6 +685,7 @@ impl Pending {
 	pub fn step(&mut self, app: &mut Tern, now: Instant) -> Option<Answer> {
 		match self {
 			Self::Term(wait) => finish(app, wait, now),
+			#[cfg(not(target_arch = "wasm32"))]
 			Self::Lua(call) => super::lua::step(app, call, now),
 			Self::Processes(wait) => wait.step(app, now),
 		}
@@ -381,6 +695,7 @@ impl Pending {
 	pub fn due(&self, app: &Tern, now: Instant) -> bool {
 		match self {
 			Self::Term(wait) => finish(app, wait, now).is_some(),
+			#[cfg(not(target_arch = "wasm32"))]
 			Self::Lua(call) => call.due(now),
 			Self::Processes(wait) => wait.due(now),
 		}
@@ -390,6 +705,7 @@ impl Pending {
 	pub fn deadline(&self) -> Instant {
 		match self {
 			Self::Term(wait) => deadline(wait),
+			#[cfg(not(target_arch = "wasm32"))]
 			Self::Lua(call) => call.next(),
 			Self::Processes(wait) => wait.deadline(),
 		}
@@ -575,7 +891,7 @@ fn outline(app: &Tern, out: &mut String) {
 						"; {} floats over {} ({})",
 						float.pane,
 						float.over,
-						crate::plugins::cx::layout_ext::corner_name(float.corner)
+						ops::layout::corner_name(float.corner)
 					);
 				}
 				if !emit(line) {
@@ -692,7 +1008,16 @@ fn page(mut values: impl Iterator<Item = Value>, caps: &super::super::read::Caps
 
 /// Session metadata is independent of which tab is visible.
 fn sessions(app: &Tern, caps: &super::super::read::Caps) -> Value {
-	crate::plugins::cx::places::sessions(app, caps)
+	ops::places::sessions(app, caps)
+}
+
+/// The `processes` inventory and `inspect object=processes`: this window's
+/// machine's.
+fn processes(app: &mut Tern, args: &Value) -> Outcome {
+	match ops::procs::inspect(app, hosts::LOCAL, args) {
+		Inventory::Now(answer) => answer.into(),
+		Inventory::Wait(wait) => Outcome::Wait(Pending::Processes(wait)),
+	}
 }
 
 /// Structured object inspection reuses the shared typed block reader.
@@ -744,11 +1069,11 @@ fn inspect(app: &Tern, args: &Value) -> Answer {
 					s.pane_space(pane.id)
 						.is_some_and(|space| all || space == s.space)
 				})
-				.map(|pane| crate::plugins::cx::agents::pane_info(app, pane)),
+				.map(|pane| ops::agents::pane_info(app, pane)),
 			&caps,
 		)
 	};
-	let host_list = || crate::plugins::cx::places::host_list(app, &caps);
+	let host_list = || ops::places::host_list(app, &caps);
 	json_answer(match object {
 		"window" => json!({
 			"current_session": s.space, "active_tab": s.tab().map(|tab| tab.id),
@@ -760,11 +1085,7 @@ fn inspect(app: &Tern, args: &Value) -> Answer {
 		"hosts" => host_list(),
 		"tabs" => tabs(),
 		"panes" => panes(),
-		"agents" => {
-			crate::plugins::cx::agents::inspect(app, &caps, crate::plugins::cx::agents::AgentScope {
-				all_sessions: all,
-			})
-		},
+		"agents" => ops::agents::inspect(app, &caps, ops::agents::AgentScope { all_sessions: all }),
 		_ => return Answer::err(format!("Unknown inspect object `{object}`.")),
 	})
 }
@@ -777,14 +1098,14 @@ fn json_answer(value: Value) -> Answer {
 /// names `theme_dark` and `theme_light` take, and whether changes persist.
 fn preferences(app: &Tern) -> Result<Value, String> {
 	Ok(json!({
-		"settings": crate::plugins::cx::settings::catalog(&app.session.settings)?,
+		"settings": ops::settings::catalog(&app.session.settings)?,
 		"themes": app.session.themes.iter().map(|theme| theme.name.as_str()).collect::<Vec<_>>(),
 		"ephemeral": app.session.ephemeral(),
 	}))
 }
 
 fn configure(app: &mut Tern, args: &Value) -> Answer {
-	match crate::plugins::cx::settings::configure(app, args) {
+	match ops::settings::configure(app, args) {
 		Ok(changed) => json_answer(json!({
 			"settings": changed,
 			"ephemeral": app.session.ephemeral(),
@@ -794,7 +1115,7 @@ fn configure(app: &mut Tern, args: &Value) -> Answer {
 }
 
 fn actions(app: &mut Tern, args: &Value) -> Answer {
-	use crate::plugins::cx::actions;
+	use crate::plugins::ops::actions;
 	if let Some(action) = args.get("action").and_then(Value::as_str) {
 		return match actions::run(app, action) {
 			Ok(message) => Answer::ok(message),
@@ -814,7 +1135,7 @@ fn actions(app: &mut Tern, args: &Value) -> Answer {
 }
 
 fn session(app: &mut Tern, args: &Value) -> Answer {
-	crate::plugins::cx::places::session(app, args).map_or_else(Answer::err, json_answer)
+	ops::places::session(app, args).map_or_else(Answer::err, json_answer)
 }
 
 /// The block `spec` names (empty: the focused one).
@@ -832,15 +1153,8 @@ fn arrange(app: &mut Tern, call: &Call) -> Outcome {
 		Ok(spec) => spec,
 		Err(why) => return Answer::err(why).into(),
 	};
-	let caller = Caller::Carly {
-		origin: call.origin,
-		turn:   app
-			.carly
-			.agent
-			.as_ref()
-			.map_or(0, stencil_carly::Agent::turn),
-	};
-	layout_ext::begin(app, &caller);
+	let caller = caller(app, call);
+	ops::layout::begin(app, &caller);
 	match app.session.arrange(&spec) {
 		Ok(_) => {
 			let mut answer = String::from("Window outline:\n");
@@ -905,7 +1219,7 @@ fn arrange_spec(s: &Session, args: &Value) -> Result<Arrange, String> {
 				v.as_str()
 					.ok_or("color must be a string")
 					.map_err(str::to_owned)
-					.and_then(layout_ext::parse_color)
+					.and_then(ops::layout::parse_color)
 			})
 			.transpose()?;
 		let split = group
@@ -914,7 +1228,7 @@ fn arrange_spec(s: &Session, args: &Value) -> Result<Arrange, String> {
 				v.as_str()
 					.ok_or("split must be a string")
 					.map_err(str::to_owned)
-					.and_then(layout_ext::grouping)
+					.and_then(ops::layout::grouping)
 			})
 			.transpose()?;
 		tabs.push(TabGroup { tab, name, color, blocks, split });
@@ -1024,7 +1338,7 @@ fn wait_of(args: &Value) -> Duration {
 
 /// `run_command`.
 fn run_command(app: &mut Tern, id: &str) -> Answer {
-	match crate::plugins::cx::actions::run_command(app, id) {
+	match ops::actions::run_command(app, id) {
 		Ok(message) => Answer::ok(message),
 		Err(message) => Answer::err(message),
 	}
@@ -1297,9 +1611,136 @@ mod tests {
 		assert_eq!(tail_of("a\nb", 5), "a\nb");
 	}
 
+	/// Runs web tool `name` (the direct tools the web client lists) on `app`.
+	fn direct_call(app: &mut Tern, name: &str, args: Value) -> Answer {
+		let call = Call {
+			id: String::from("t"),
+			name: name.to_owned(),
+			args,
+			origin: stencil_carly::Origin::User,
+		};
+		let tools = direct();
+		let builtin = tools
+			.iter()
+			.find(|builtin| builtin.tool.name == name)
+			.expect("direct tool");
+		match (builtin.run)(app, &call) {
+			Outcome::Now(answer) => answer,
+			Outcome::Wait(_) => panic!("{name} answers at once"),
+		}
+	}
+
+	#[test]
+	fn open_focuses_a_block_in_another_tab_and_switches_tabs() {
+		let mut app = command_app();
+		let first = app.session.focus_id().unwrap();
+		let first_tab = app.session.active;
+		app.session.new_tab();
+		let second = app.session.focus_id().unwrap();
+		assert_ne!(first, second);
+
+		let answer = direct_call(&mut app, "open", json!({ "block": first.to_string() }));
+		assert!(!answer.error, "{}", answer.text);
+		assert_eq!(app.session.focus_id(), Some(first));
+		assert_eq!(app.session.active, first_tab);
+
+		let answer = direct_call(&mut app, "open", json!({ "tab": "2" }));
+		assert!(!answer.error, "{}", answer.text);
+		assert_eq!(app.session.focus_id(), Some(second));
+
+		assert!(direct_call(&mut app, "open", json!({})).error);
+		assert!(direct_call(&mut app, "open", json!({ "block": "no such block" })).error);
+	}
+
+	#[test]
+	fn open_shows_a_url_in_a_browser_block() {
+		let mut app = command_app();
+		let before = app.session.panes.len();
+		let answer = direct_call(&mut app, "open", json!({ "url": "https://example.com/" }));
+		assert!(!answer.error, "{}", answer.text);
+		assert_eq!(app.session.panes.len(), before + 1);
+		let page = app
+			.session
+			.focused()
+			.and_then(Pane::page)
+			.expect("a focused browser block");
+		assert_eq!(page.url, "https://example.com/");
+	}
+
+	#[test]
+	fn agents_starts_an_agent_block_owning_its_prompt() {
+		let mut app = command_app();
+		let answer = direct_call(
+			&mut app,
+			"agents",
+			json!({ "prompt": "fix the build", "cwd": "/tmp", "how": "tab" }),
+		);
+		assert!(!answer.error, "{}", answer.text);
+		let reply: Value = serde_json::from_str(&answer.text).unwrap();
+		let id = reply["block"].as_u64().expect("block id");
+		let pane = app.session.pane(id).expect("agent block");
+		assert_eq!(super::super::super::read::kind(pane), "agent");
+		assert_eq!(pane.agent_prompt.as_deref(), Some("fix the build"));
+		assert!(pane.agent_pending && pane.carly_turn);
+		assert_eq!(app.session.focus_id(), Some(id));
+
+		let busy = direct_call(
+			&mut app,
+			"agents",
+			json!({ "operation": "prompt", "block": id.to_string(), "prompt": "and again" }),
+		);
+		assert!(busy.error, "a pending prompt is not overwritten");
+		let shell = app.session.panes.iter().find(|p| p.id != id).unwrap().id;
+		let not_agent = direct_call(
+			&mut app,
+			"agents",
+			json!({ "operation": "prompt", "block": shell.to_string(), "prompt": "hi" }),
+		);
+		assert!(not_agent.error, "{}", not_agent.text);
+		assert!(direct_call(&mut app, "agents", json!({ "prompt": "x", "how": "sideways" })).error);
+	}
+
+	#[test]
+	fn tasks_schedules_lists_and_cancels_prompt_tasks() {
+		let mut app = command_app();
+		let answer = direct_call(
+			&mut app,
+			"tasks",
+			json!({ "operation": "schedule", "title": "Stand-up", "when": "in 20m",
+				"prompt": "Remind the user: stand-up starts now." }),
+		);
+		assert!(!answer.error, "{}", answer.text);
+		let reply: Value = serde_json::from_str(&answer.text).unwrap();
+		let id = reply["scheduled"].as_u64().expect("task id");
+		assert_ne!(id, 0);
+
+		let listed = direct_call(&mut app, "tasks", json!({ "operation": "list" }));
+		let listed: Value = serde_json::from_str(&listed.text).unwrap();
+		let task = listed["tasks"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.find(|t| t["id"] == id)
+			.expect("listed");
+		assert_eq!(task["title"], "Stand-up");
+		assert_eq!(task["by"], "carly");
+		assert!(task["check"].is_null());
+
+		assert!(
+			direct_call(&mut app, "tasks", json!({ "operation": "schedule", "title": "No prompt", "when": "in 5m" }))
+				.error
+		);
+		let cancelled = direct_call(&mut app, "tasks", json!({ "operation": "cancel", "id": id }));
+		assert!(!cancelled.error, "{}", cancelled.text);
+		let listed = super::super::tasks::info(&app);
+		assert!(listed.as_array().unwrap().iter().all(|t| t["id"] != id));
+		assert!(direct_call(&mut app, "tasks", json!({ "operation": "cancel", "id": id })).error);
+	}
+
 	#[test]
 	fn every_tool_has_an_object_schema_and_a_unique_name() {
-		let tools = definitions();
+		let mut tools = definitions();
+		tools.extend(direct().into_iter().map(|builtin| builtin.tool));
 		let mut names: Vec<&str> = tools.iter().map(|t| &*t.name).collect();
 		names.sort_unstable();
 		names.dedup();

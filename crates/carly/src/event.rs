@@ -1,7 +1,8 @@
-//! What crosses between Carly and her window: the host's tools, their calls
-//! and answers, attachments and the [`Event`]s the agent reports. Built on
-//! every target, serializable, so a window can drive a Carly hosted on
-//! another machine.
+//! What crosses between Carly and her window.
+//!
+//! The host's tools, their calls and answers, attachments and the
+//! [`Event`]s the agent reports. Built on every target, serializable, so a
+//! window can drive a Carly hosted on another machine.
 
 use std::{borrow::Cow, path::PathBuf};
 
@@ -11,7 +12,7 @@ use serde_json::Value;
 use crate::{history, schedule::TaskId};
 
 /// A tool the host runs: what omp shows the model.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tool {
 	/// Its name (`read_block`).
 	pub name:        Cow<'static, str>,

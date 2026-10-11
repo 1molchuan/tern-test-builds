@@ -127,6 +127,9 @@ struct Child {
 	live:     Option<String>,
 	/// The selector this child was launched with.
 	model:    String,
+	/// The host's guide or tools changed since it launched
+	/// ([`Agent::configure`]): replaced before its next job.
+	stale:    bool,
 	/// An orderly voice stop before replacing this child.
 	stopping: Option<String>,
 	/// The running task's ceiling, measured from sending its prompt.
@@ -242,6 +245,20 @@ impl Agent {
 	/// The memory workspace.
 	pub const fn workspace(&self) -> &Workspace {
 		&self.workspace
+	}
+
+	/// Uses `host` and `tools` from the next child on: a running one is
+	/// replaced once in-flight work settles, as for [`Self::set_model`].
+	pub fn configure(&mut self, host: prompt::Host, tools: Vec<Tool>) {
+		if self.config.host == host && self.config.tools == tools {
+			return;
+		}
+		self.config.host = host;
+		self.config.tools = tools;
+		if let Some(child) = &mut self.child {
+			child.stale = true;
+		}
+		self.pump();
 	}
 
 	/// Uses `model` for the next request, after any in-flight work settles.
@@ -536,7 +553,7 @@ impl Agent {
 		let replace = self
 			.child
 			.as_ref()
-			.is_some_and(|child| self.refresh || child.model != self.config.model);
+			.is_some_and(|child| self.refresh || child.stale || child.model != self.config.model);
 		if replace {
 			let Some(child) = self.child.as_ref() else {
 				return;
@@ -741,6 +758,7 @@ impl Agent {
 			turn: None,
 			live: None,
 			model: self.config.model.clone(),
+			stale: false,
 			stopping: None,
 			deadline: None,
 			aborted: None,
@@ -1372,7 +1390,7 @@ fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(crate) mod tests {
 	use std::{process::Command, sync::Arc, thread};
 
 	use super::*;
@@ -1384,7 +1402,7 @@ mod tests {
 	/// `alert-me` reports a failure, `heartbeat` is all clear, and anything
 	/// else gets `Hello there` in two parts. `get_messages` answers with the
 	/// conversation of those plain prompts so far.
-	const FAKE_OMP: &str = r#"
+	pub const FAKE_OMP: &str = r#"
 log="$CARLY_FAKE_LOG"
 echo "args: $*" >> "$log"
 previous=

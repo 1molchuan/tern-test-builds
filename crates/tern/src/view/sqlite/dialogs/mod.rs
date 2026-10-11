@@ -21,41 +21,37 @@ mod import_csv;
 mod import_sql;
 mod select_items;
 
-use std::{
-	fmt,
-	num::NonZero,
-	path::PathBuf,
-	str::FromStr,
-	sync::{
-		Arc,
-		atomic::{AtomicBool, AtomicU64, Ordering},
-	},
-};
+use std::{fmt, num::NonZero, path::PathBuf, str::FromStr, sync::Arc};
 
 pub use export_data::DataKind;
 use stencil_icons::Icon;
 use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem};
-use stencil_sqlite::{Pending, conn::Conn, ident::ObjectId, worker::Wake};
+use stencil_sqlite::{
+	ident::ObjectId,
+	ops::{Engine as _, Op, Reply, Ticket},
+};
 use stencil_ui::{
 	Event, EventKind, NodeId, Ui,
 	css::{Length, Property as P},
 	ui,
 };
 use stencil_window::{
-	CommandError, DialogResult, MessageBox, OpenDialog, SaveDialog, Settle,
+	DialogResult, MessageBox, OpenDialog, SaveDialog,
 	grammar::{self, Arg, Grammar},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_window::{CommandError, Settle};
 
-use super::{AreaAsk, Reload, SqliteView};
+use super::{AreaAsk, SqliteView};
 use crate::{
 	session::{Pane, sqlite::SqliteBlock},
 	settings::sqlite::SqliteSettings,
 	view::{Tern, keymap::sqlite::dialogs::Key as Chord, menus},
 };
 
-/// What runs on the UI thread once a dialog's work on the connection is
-/// done (it closes the dialog, shows an error, toasts…).
-type Landing = Box<dyn FnOnce(&mut Tern, u64) + Send>;
+/// What runs on the UI thread with a [`query`]'s or [`job`]'s reply (it
+/// closes the dialog, shows an error, toasts…).
+type Answer = Box<dyn FnOnce(&mut Tern, u64, Reply)>;
 
 /// The block's dialog host and what it has open.
 pub struct DialogsView {
@@ -67,7 +63,7 @@ pub struct DialogsView {
 	/// The import or export running.
 	job:       Option<Job>,
 	/// Quick work in flight (data checks, accepts).
-	queries:   Vec<Pending<Landing>>,
+	queries:   Vec<(Ticket, Answer)>,
 	/// A clipboard paste was asked for: it goes to Import CSV.
 	clipboard: bool,
 	/// The open popover (column picker, foreign key editor).
@@ -234,9 +230,7 @@ fn cancelled(app: &mut Tern, id: u64) {
 	} else if let Some(Open::Index(d)) = open {
 		edit_index::cancelled(app, id, &d);
 	}
-	if let Some(job) = app.stage.sqlite(id).and_then(|v| v.dialogs.job.as_ref()) {
-		job.meter.cancel.store(true, Ordering::Relaxed);
-	}
+	stop(app, id);
 	app.render();
 }
 
@@ -273,89 +267,75 @@ fn close_popover(app: &mut Tern, id: u64) {
 /// database (shown rows fetch again), quietly.
 fn refresh(app: &mut Tern, id: u64) {
 	if let Some(view) = app.stage.sqlite_mut(id) {
-		view.exec("", Reload::Schema, |_| Ok(String::new()));
+		view.submit("", true, Op::Refresh { schema: true });
 	}
 }
 
-/// Runs `work` on block `id`'s connection; what it returns runs on the UI
-/// thread once it lands. Quick work: data checks, accepts.
-fn query(app: &mut Tern, id: u64, work: impl FnOnce(&mut Conn) -> Landing + Send + 'static) {
+/// Sends `op` to block `id`'s engine; `then` runs on the UI thread with
+/// its reply once it lands. Quick work: data checks, accepts.
+fn query(app: &mut Tern, id: u64, op: Op, then: impl FnOnce(&mut Tern, u64, Reply) + 'static) {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return;
 	};
 	let Some(db) = &view.db else {
 		return;
 	};
-	let pending = db.call(work);
-	view.dialogs.queries.push(pending);
+	let ticket = db.submit(op);
+	view.dialogs.queries.push((ticket, Box::new(then)));
 }
 
-/// A job's progress, shared with the worker.
-struct Meter {
-	/// Units done.
-	done:   AtomicU64,
-	/// Units in all; `u64::MAX`: unknown.
-	total:  AtomicU64,
-	/// Stop was pressed.
-	cancel: AtomicBool,
-	/// Wakes the UI to show progress.
-	wake:   Wake,
-	/// The permille last woken for.
-	shown:  AtomicU64,
-}
-
-impl Meter {
-	/// Reports `done` of `total`; false once Stop was pressed (the engine's
-	/// progress hooks return it to cancel).
-	fn tick(&self, done: u64, total: Option<u64>) -> bool {
-		let total = total.unwrap_or(u64::MAX);
-		self.done.store(done, Ordering::Relaxed);
-		self.total.store(total, Ordering::Relaxed);
-		let permille = permille(done, total);
-		if self.shown.swap(permille, Ordering::Relaxed) != permille {
-			(self.wake)();
-		}
-		!self.cancel.load(Ordering::Relaxed)
+/// `done` of `total` in thousandths (unknown or empty totals: 0).
+fn permille(done: u64, total: Option<u64>) -> u64 {
+	match total {
+		Some(total) if total > 0 => (u128::from(done.min(total)) * 1000 / u128::from(total))
+			.try_into()
+			.unwrap_or(1000),
+		_ => 0,
 	}
-}
-
-/// `done` of `total` in thousandths (unknown totals: 0).
-fn permille(done: u64, total: u64) -> u64 {
-	if total == 0 || total == u64::MAX {
-		return 0;
-	}
-	(u128::from(done.min(total)) * 1000 / u128::from(total))
-		.try_into()
-		.unwrap_or(1000)
 }
 
 /// An import or export running.
 struct Job {
-	/// Its progress.
-	meter:   Arc<Meter>,
-	/// What it hands back.
-	pending: Pending<Landing>,
+	/// Its op's ticket.
+	ticket: Ticket,
+	/// What runs with its reply.
+	then:   Answer,
+	/// Units done, as last reported.
+	done:   u64,
+	/// Units in all, when known.
+	total:  Option<u64>,
 	/// `.sq-job`, the progress strip.
-	strip:   NodeId,
+	strip:  NodeId,
 	/// The bar's fill.
-	fill:    NodeId,
+	fill:   NodeId,
 	/// The count.
-	count:   NodeId,
+	count:  NodeId,
 	/// Its own small dialog, when no dialog was open to hold the strip.
-	own:     Option<DialogHandle>,
+	own:    Option<DialogHandle>,
 	/// The permille shown.
-	shown:   u64,
+	shown:  u64,
 }
 
-/// Starts long `work` (`title`: `Importing albums.csv…`) on block `id`'s
-/// connection with a progress strip and Stop in the open dialog (or a
-/// small dialog of its own); `work` reports through the [`Meter`]. What it
-/// returns runs once it lands. False when another job runs.
+/// Stop: block `id`'s engine gives up on the job running (it answers once
+/// it stopped).
+fn stop(app: &Tern, id: u64) {
+	if let Some(view) = app.stage.sqlite(id)
+		&& let (Some(job), Some(db)) = (&view.dialogs.job, &view.db)
+	{
+		db.cancel(job.ticket);
+	}
+}
+
+/// Starts long `op` (`title`: `Importing albums.csv…`) on block `id`'s
+/// engine with a progress strip and Stop in the open dialog (or a small
+/// dialog of its own); the strip follows the op's progress, and `then`
+/// runs with its reply once it lands. False when another job runs.
 fn job(
 	app: &mut Tern,
 	id: u64,
 	title: &str,
-	work: impl FnOnce(&mut Conn, &Meter) -> Landing + Send + 'static,
+	op: Op,
+	then: impl FnOnce(&mut Tern, u64, Reply) + 'static,
 ) -> bool {
 	let Some(view) = app.stage.sqlite(id) else {
 		return false;
@@ -368,23 +348,13 @@ fn job(
 		);
 		return false;
 	}
-	let Some(db) = &view.db else {
+	if view.db.is_none() {
 		return false;
-	};
-	let meter = Arc::new(Meter {
-		done:   AtomicU64::new(0),
-		total:  AtomicU64::new(u64::MAX),
-		cancel: AtomicBool::new(false),
-		wake:   db.wake(),
-		shown:  AtomicU64::new(0),
-	});
-	let worker = Arc::clone(&meter);
-	let pending = db.call(move |c| work(c, &worker));
+	}
 	let holder = view.dialogs.open.as_ref().map(Open::handle);
 	let (parent, own) = if let Some(handle) = holder {
 		(handle.card, None)
 	} else {
-		let stop = Arc::clone(&meter);
 		let Some(handle) = open_dialog(
 			app,
 			id,
@@ -392,11 +362,19 @@ fn job(
 				.icon(Icon::Database)
 				.size(DialogSize::Sm)
 				.cancel("Stop")
-				.on_close(move |_: &mut Tern| stop.cancel.store(true, Ordering::Relaxed)),
+				.on_close(move |app: &mut Tern| stop(app, id)),
 		) else {
 			return false;
 		};
 		(handle.body, Some(handle))
+	};
+	let Some(ticket) = app
+		.stage
+		.sqlite(id)
+		.and_then(|v| v.db.as_ref())
+		.map(|db| db.submit(op))
+	else {
+		return false;
 	};
 	let ui = &mut app.ui;
 	let r = ui!(ui, parent =>
@@ -408,10 +386,9 @@ fn job(
 		</div>
 	);
 	let _ = r.label;
-	let stop = Arc::clone(&meter);
-	ui.on(r.stop, EventKind::Click, move |_: &mut Tern, _: &mut Event| {
-		stop.cancel.store(true, Ordering::Relaxed);
-	});
+	// Indeterminate until the op reports a total.
+	ui.add_class(r.root, "unknown");
+	ui.on(r.stop, EventKind::Click, move |app: &mut Tern, _: &mut Event| stop(app, id));
 	if own.is_some() {
 		ui.set_attr(r.stop, "hidden", "");
 	}
@@ -420,8 +397,17 @@ fn job(
 		ui.insert_before(handle.card, r.root, Some(handle.foot));
 		handle.set_busy(ui, true);
 	}
-	let job =
-		Job { meter, pending, strip: r.root, fill: r.fill, count: r.count, own, shown: u64::MAX };
+	let job = Job {
+		ticket,
+		then: Box::new(then),
+		done: 0,
+		total: None,
+		strip: r.root,
+		fill: r.fill,
+		count: r.count,
+		own,
+		shown: u64::MAX,
+	};
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.dialogs.job = Some(job);
 	}
@@ -429,56 +415,63 @@ fn job(
 	true
 }
 
+/// A finished query's continuation, run once its reply landed.
+type Landed = Box<dyn FnOnce(&mut Tern, u64)>;
+
 /// Lands block `id`'s finished work and moves its progress; whether
 /// anything changed (the caller renders).
 pub fn poll(app: &mut Tern, id: u64) -> bool {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return false;
 	};
-	let mut landed: Vec<Landing> = Vec::new();
+	let mut landed: Vec<Landed> = Vec::new();
 	let mut i = 0;
 	while i < view.dialogs.queries.len() {
-		match view.dialogs.queries[i].take() {
-			Some(landing) => {
-				view.dialogs.queries.remove(i);
-				landed.push(landing);
+		match view.inbox.take_ticket(view.dialogs.queries[i].0) {
+			Some(reply) => {
+				let (_, then) = view.dialogs.queries.remove(i);
+				landed.push(Box::new(move |app: &mut Tern, id: u64| then(app, id, reply)));
 			},
 			None => i += 1,
 		}
 	}
 	let mut moved = false;
-	if let Some(job) = &mut view.dialogs.job {
-		if let Some(landing) = job.pending.take() {
-			let job = view.dialogs.job.take();
-			if let Some(job) = job {
-				let holder = view.dialogs.open.as_ref().map(Open::handle);
-				app.ui.remove(job.strip);
-				if let Some(own) = job.own.filter(|h| h.is_open(&app.ui)) {
-					own.close(&mut app.ui);
-				}
-				if let Some(handle) = holder {
-					handle.set_busy(&mut app.ui, false);
-				}
+	let reply = view
+		.dialogs
+		.job
+		.as_ref()
+		.and_then(|job| view.inbox.take_ticket(job.ticket));
+	if let Some(reply) = reply {
+		if let Some(job) = view.dialogs.job.take() {
+			let holder = view.dialogs.open.as_ref().map(Open::handle);
+			app.ui.remove(job.strip);
+			if let Some(own) = job.own.filter(|h| h.is_open(&app.ui)) {
+				own.close(&mut app.ui);
 			}
-			landed.push(landing);
-		} else {
-			let total = job.meter.total.load(Ordering::Relaxed);
-			let done = job.meter.done.load(Ordering::Relaxed);
-			let p = permille(done, total);
-			if p != job.shown {
-				job.shown = p;
-				let ui = &mut app.ui;
-				ui.style(job.fill)
-					.set(P::Width, Length::Percent((p / 10) as f32));
-				ui.toggle_class(job.strip, "unknown", total == u64::MAX);
-				let text = if total == u64::MAX {
-					String::new()
-				} else {
-					format!("{}%", p / 10)
-				};
-				ui.set_text(job.count, &text);
-				moved = true;
+			if let Some(handle) = holder {
+				handle.set_busy(&mut app.ui, false);
 			}
+			let then = job.then;
+			landed.push(Box::new(move |app: &mut Tern, id: u64| then(app, id, reply)));
+		}
+	} else if let Some(job) = &mut view.dialogs.job
+		&& let Some((done, total)) = view.inbox.progress(job.ticket)
+	{
+		(job.done, job.total) = (done, total);
+		let p = permille(done, total);
+		if p != job.shown {
+			job.shown = p;
+			let ui = &mut app.ui;
+			ui.style(job.fill)
+				.set(P::Width, Length::Percent((p / 10) as f32));
+			ui.toggle_class(job.strip, "unknown", total.is_none());
+			let text = if total.is_some() {
+				format!("{}%", p / 10)
+			} else {
+				String::new()
+			};
+			ui.set_text(job.count, &text);
+			moved = true;
 		}
 	}
 	let started = import_sql::pending(app, id);
@@ -803,7 +796,7 @@ fn chord_item(app: &Tern, id: u64, label: &str, chord: Chord) -> MenuItem<Tern> 
 /// Project ▸.
 pub fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	let writable = app.stage.sqlite(id).is_some_and(SqliteView::writable);
-	vec![
+	let mut items = vec![
 		chord_item(app, id, "Create Table…", Chord::CreateTable).lead(Icon::Plus),
 		tables_menu(app, id, "Modify Table", |app, id, t| edit_table::open(app, id, Some(t)))
 			.disabled(!writable),
@@ -812,32 +805,48 @@ pub fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		super::tools::attach_item(app, id),
 		super::tools::detach_item(app, id),
 		MenuItem::separator(),
-		MenuItem::submenu("Import", vec![
-			chord_item(app, id, "Database from SQL file…", Chord::ImportSql),
-			chord_item(app, id, "Table from CSV file…", Chord::ImportCsv),
-			chord_item(app, id, "Table from CSV data in Clipboard…", Chord::ImportCsvClipboard),
-		]),
-		MenuItem::submenu("Export", vec![
-			chord_item(app, id, "Database to SQL file…", Chord::ExportSql),
-			chord_item(app, id, "Table(s) as CSV file…", Chord::ExportCsv),
-			chord_item(app, id, "Table(s) to JSON…", Chord::ExportJson),
-		]),
-		super::tools::tools_menu(app, id),
-		super::project::project_menu(app, id),
-	]
+	];
+	let clipboard =
+		chord_item(app, id, "Table from CSV data in Clipboard…", Chord::ImportCsvClipboard);
+	if WINDOW_FILES {
+		items.extend([
+			MenuItem::submenu("Import", vec![
+				chord_item(app, id, "Database from SQL file…", Chord::ImportSql),
+				chord_item(app, id, "Table from CSV file…", Chord::ImportCsv),
+				clipboard,
+			]),
+			MenuItem::submenu("Export", vec![
+				chord_item(app, id, "Database to SQL file…", Chord::ExportSql),
+				chord_item(app, id, "Table(s) as CSV file…", Chord::ExportCsv),
+				chord_item(app, id, "Table(s) to JSON…", Chord::ExportJson),
+			]),
+		]);
+	} else {
+		items.push(MenuItem::submenu("Import", vec![clipboard]));
+	}
+	items.push(super::tools::tools_menu(app, id));
+	items.push(super::project::project_menu(app, id));
+	items
 }
+
+/// Whether the import and export dialogs read and write this window's
+/// files: not in a browser tab, whose pages name no paths.
+pub const WINDOW_FILES: bool = cfg!(not(target_arch = "wasm32"));
 
 /// Whether `chord` can run in `view` now.
 fn ready(view: &SqliteView, chord: Chord) -> bool {
 	let open = view.dialogs.open.as_ref();
 	match chord {
-		Chord::CreateTable
-		| Chord::ModifyTable
-		| Chord::CreateIndex
-		| Chord::ImportCsv
-		| Chord::ImportCsvClipboard => view.writable() && open.is_none(),
-		Chord::ImportSql => view.is_open() && open.is_none() && view.dialogs.job.is_none(),
-		Chord::ExportCsv | Chord::ExportJson | Chord::ExportSql => view.is_open() && open.is_none(),
+		Chord::CreateTable | Chord::ModifyTable | Chord::CreateIndex | Chord::ImportCsvClipboard => {
+			view.writable() && open.is_none()
+		},
+		Chord::ImportCsv => WINDOW_FILES && view.writable() && open.is_none(),
+		Chord::ImportSql => {
+			WINDOW_FILES && view.is_open() && open.is_none() && view.dialogs.job.is_none()
+		},
+		Chord::ExportCsv | Chord::ExportJson | Chord::ExportSql => {
+			WINDOW_FILES && view.is_open() && open.is_none()
+		},
 		Chord::SetNull => matches!(open, Some(Open::Record(_))),
 	}
 }
@@ -889,8 +898,8 @@ fn pick_menu(app: &mut Tern, id: u64, rows: Vec<MenuItem<Tern>>) {
 pub fn state(view: &SqliteView) -> serde_json::Value {
 	let job = view.dialogs.job.as_ref().map(|j| {
 		serde_json::json!({
-			"done": j.meter.done.load(Ordering::Relaxed),
-			"total": j.meter.total.load(Ordering::Relaxed),
+			"done": j.done,
+			"total": j.total,
 		})
 	});
 	let Some(open) = &view.dialogs.open else {
@@ -1014,6 +1023,7 @@ impl Arg for Words {}
 
 impl Script {
 	/// Runs it on block `id`.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let failed = |e: String| CommandError::Failed(e);
 		let object = |app: &Tern, name: &str| -> Result<ObjectId, CommandError> {

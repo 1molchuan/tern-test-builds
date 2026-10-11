@@ -2,9 +2,11 @@
 //! data, SQL against it and its pragmas — among the terminals.
 //!
 //! The session keeps what each block holds and how it is arranged
-//! ([`SqliteBlock`]); every window mounting one owns its connection: a
-//! [`Db`] on its own thread (`stencil_sqlite`), the open job, the schema it
-//! last read, and the views of the areas. Every edit happens inside the
+//! ([`SqliteBlock`]); every window mounting one owns its connection: an
+//! engine on the block's host (`stencil_sqlite`'s `Db` on its own thread on
+//! this machine, a [`SqliteSession`] with the host's daemon elsewhere), the
+//! open job, the schema it last read, and the views of the areas. Every
+//! edit happens inside the
 //! engine's savepoints, so a block is dirty until Write Changes (⌘S)
 //! commits them; Revert drops them (asking first) and Undo goes back one
 //! change. Closing a dirty block, its tab, session or window, or quitting,
@@ -30,7 +32,7 @@
 //! sequence numbers that say the schema or the data changed, and starting
 //! jobs on [`SqliteView::db`]), takes its keymap chords
 //! (`crate::view::keymap::sqlite`), its world commands (a `Script`) and
-//! reports its `state`. Mutations go through [`SqliteView::exec`], which
+//! reports its `state`. Mutations go through [`SqliteView::submit`], which
 //! toasts what happened, refreshes dirty/undo and, when asked, the schema.
 //!
 //! Opening: the palette's New database…, New in-memory database, Open
@@ -68,11 +70,12 @@ use std::{
 
 use stencil_icons::Icon;
 use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_sqlite::Db;
 use stencil_sqlite::{
-	Db, Pending,
-	conn::{Conn, OpenOptions},
+	conn::OpenOptions,
 	ident::Quotes,
-	ops::{self, Engine, Landed, Op, Reply, Status, Ticket},
+	ops::{self, Engine, Op, Reply, Status, Ticket},
 	project::Project,
 	schema::Schema,
 };
@@ -87,9 +90,11 @@ use super::{
 	menus,
 };
 use crate::{
+	daemon::client::SqliteSession,
 	session::{
 		Pane, Session,
 		file::Where,
+		hosts,
 		sqlite::{
 			Area, MAX_SHEET_WIDTH, MEMORY_TITLE, MIN_SHEET_WIDTH, Sheet, SqliteBlock, Start, Target,
 		},
@@ -105,7 +110,9 @@ const NARROW: f32 = 720.0;
 /// report through and the native dialogs waiting for answers.
 #[derive(Default)]
 pub struct Sqlite {
-	/// The window's wake (`Doc::waker`).
+	/// The window's wake (`Doc::waker`), for in-process engines (a
+	/// daemon session wakes through its connection).
+	#[cfg(not(target_arch = "wasm32"))]
 	wake:        Option<stencil_window::Wake>,
 	/// The folder dialogs used last while Tern runs (the Session location
 	/// policy).
@@ -125,8 +132,12 @@ pub struct Sqlite {
 	shift:       bool,
 	/// The listener tracking [`Sqlite::shift`] is on the document.
 	listening:   bool,
+	/// Another host opened a database without the extensions Preferences
+	/// name (this machine's files): said once.
+	warned:      bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Sqlite {
 	/// Hands new connections the window's wake (`Doc::waker`).
 	pub fn set_wake(&mut self, wake: stencil_window::Wake) {
@@ -241,6 +252,10 @@ pub enum Phase {
 	Open,
 	/// Opening failed with SQLite's message.
 	Failed(String),
+	/// The block's host can't open it now (not connected, or its Tern
+	/// predates databases): why, and what to do (title, detail). It opens
+	/// once the host can.
+	Unhosted(String, String),
 }
 
 /// What reloads after a job.
@@ -258,48 +273,71 @@ struct Job {
 	done:    String,
 	/// Whether it changed data the areas show (all but writes).
 	changes: bool,
-	/// Its result.
-	waiting: Waiting,
-}
-
-/// Where a [`Job`]'s result comes from.
-enum Waiting {
-	/// A closure's ([`SqliteView::exec`]).
-	Call(Pending<Landed>),
-	/// An op's ([`SqliteView::submit`]).
-	Op(Ticket),
+	/// Its op.
+	ticket:  Ticket,
 }
 
 /// The replies of a block's engine since the last poll, by ticket: each
 /// area takes its own while the poll lasts, and what nobody took then is
 /// dropped (its asker gave up on it).
 #[derive(Default)]
-pub struct Inbox(HashMap<Ticket, Reply>);
+pub struct Inbox {
+	/// Each finished op's reply.
+	replies:  HashMap<Ticket, Reply>,
+	/// The Execute SQL statements that ran, oldest first.
+	ran:      Vec<(Ticket, stencil_sqlite::run::Statement)>,
+	/// Each long op's latest progress: units done and in all.
+	progress: HashMap<Ticket, (u64, Option<u64>)>,
+}
 
 impl Inbox {
 	/// Takes in what `engine` produced since the last fill.
 	pub fn fill(&mut self, engine: &dyn Engine) {
 		for (ticket, event) in engine.drain() {
-			let ops::Event::Done(reply) = event;
-			self.0.insert(ticket, reply);
+			match event {
+				ops::Event::Done(reply) => {
+					self.replies.insert(ticket, *reply);
+				},
+				ops::Event::Ran(statement) => self.ran.push((ticket, statement)),
+				ops::Event::Progress { done, total } => {
+					self.progress.insert(ticket, (done, total));
+				},
+			}
 		}
 	}
 
 	/// The reply to `ticket` when it landed; clears `ticket` then.
 	pub fn take(&mut self, ticket: &mut Option<Ticket>) -> Option<Reply> {
-		let reply = self.0.remove(ticket.as_ref()?)?;
+		let reply = self.replies.remove(ticket.as_ref()?)?;
 		*ticket = None;
 		Some(reply)
 	}
 
 	/// The reply to `ticket` when it landed.
 	pub fn take_ticket(&mut self, ticket: Ticket) -> Option<Reply> {
-		self.0.remove(&ticket)
+		self.replies.remove(&ticket)
+	}
+
+	/// The statements `ticket` ran since the last take, oldest first.
+	pub fn take_ran(&mut self, ticket: Ticket) -> Vec<stencil_sqlite::run::Statement> {
+		let (taken, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.ran)
+			.into_iter()
+			.partition(|(t, _)| *t == ticket);
+		self.ran = kept;
+		taken.into_iter().map(|(_, statement)| statement).collect()
+	}
+
+	/// `ticket`'s latest progress since the last fill: units done and in
+	/// all (when known).
+	pub fn progress(&self, ticket: Ticket) -> Option<(u64, Option<u64>)> {
+		self.progress.get(&ticket).copied()
 	}
 
 	/// Drops what nobody took.
 	pub fn clear(&mut self) {
-		self.0.clear();
+		self.replies.clear();
+		self.ran.clear();
+		self.progress.clear();
 	}
 }
 
@@ -350,7 +388,10 @@ pub struct SqliteView {
 	/// The state card.
 	state_card:       NodeId,
 	/// The connection, once a database opened (or is opening).
-	pub db:           Option<Db>,
+	pub db:           Option<Box<dyn Engine>>,
+	/// The daemon session [`SqliteView::db`] is, on another host: kept on
+	/// the host's current connection, and asked whether the host lost it.
+	hosted:           Option<Arc<SqliteSession>>,
 	/// Where the database stands.
 	pub phase:        Phase,
 	/// The connection's last status.
@@ -475,7 +516,7 @@ impl SqliteView {
 	pub fn busy(&self) -> bool {
 		self.opening.is_some()
 			|| !self.jobs.is_empty()
-			|| self.db.as_ref().is_some_and(Db::busy)
+			|| self.db.as_deref().is_some_and(Engine::busy)
 			|| self.browse.busy()
 			|| self.execute.busy()
 			|| self.pragmas.busy()
@@ -489,36 +530,12 @@ impl SqliteView {
 		self.is_open() && !self.status.read_only
 	}
 
-	/// Runs `job` on the connection; once it lands, toasts `done` (with
-	/// the detail the job returns) or SQLite's message, refreshes dirty
-	/// and undo, the schema with [`Reload::Schema`], and bumps
-	/// [`SqliteView::data_seq`] unless `done` is a write. Areas run every
-	/// mutation through it.
-	pub fn exec(
-		&mut self,
-		done: impl Into<String>,
-		reload: Reload,
-		job: impl FnOnce(&mut Conn) -> stencil_sqlite::Result<String> + Send + 'static,
-	) {
-		let Some(db) = &self.db else {
-			return;
-		};
-		let done = done.into();
-		tracing::debug!(id = self.id, job = %done, ?reload, "job queued");
-		let pending = db.call(move |c| {
-			let _span = tracing::debug_span!("block_job").entered();
-			let result = job(c).map_err(|e| e.to_string());
-			stencil_sqlite::engine::land(c, result, reload == Reload::Schema)
-		});
-		self
-			.jobs
-			.push(Job { done, changes: true, waiting: Waiting::Call(pending) });
-	}
-
-	/// Sends `op` (one answered with [`Reply::Landed`]) to the engine; once
-	/// it lands, toasts `done` like [`SqliteView::exec`], refreshes the
-	/// status (and the schema when it came back) and, with `changes`,
-	/// bumps [`SqliteView::data_seq`].
+	/// Sends `op` (one answered with [`Reply::Landed`]) to the engine.
+	///
+	/// Once it lands, toasts `done` (with the detail the op returns) or
+	/// SQLite's message, refreshes the status (and the schema when it came
+	/// back) and, with `changes`, bumps [`SqliteView::data_seq`]. Areas
+	/// run every mutation through it.
 	pub fn submit(&mut self, done: impl Into<String>, changes: bool, op: Op) {
 		let Some(db) = &self.db else {
 			return;
@@ -526,9 +543,7 @@ impl SqliteView {
 		let done = done.into();
 		tracing::debug!(id = self.id, job = %done, "op queued");
 		let ticket = db.submit(op);
-		self
-			.jobs
-			.push(Job { done, changes, waiting: Waiting::Op(ticket) });
+		self.jobs.push(Job { done, changes, ticket });
 	}
 
 	/// Puts a schema read just now in place.
@@ -538,9 +553,41 @@ impl SqliteView {
 	}
 }
 
-/// `db` as the engine it is.
-pub fn engine_of(db: Option<&Db>) -> Option<&dyn Engine> {
-	db.map(|db| db as &dyn Engine)
+/// A daemon session as a view's engine, shared with [`SqliteView::hosted`].
+struct Hosted(Arc<SqliteSession>);
+
+impl Engine for Hosted {
+	fn submit(&self, op: Op) -> Ticket {
+		self.0.submit(op)
+	}
+
+	fn drain(&self) -> Vec<(Ticket, ops::Event)> {
+		self.0.drain()
+	}
+
+	fn interrupt(&self) {
+		self.0.interrupt();
+	}
+
+	fn cancel(&self, ticket: Ticket) {
+		self.0.cancel(ticket);
+	}
+
+	fn stale(&self, model: u32, generation: u64) {
+		self.0.stale(model, generation);
+	}
+
+	fn log(&self) -> &stencil_sqlite::conn::Log {
+		self.0.log()
+	}
+
+	fn chunk(&self, preferred: usize) -> usize {
+		self.0.chunk(preferred)
+	}
+
+	fn busy(&self) -> bool {
+		self.0.busy()
+	}
 }
 
 /// The connection settings `settings` ask for (DB4S's preferences).
@@ -727,6 +774,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 		drawer_body: r.drawer_body,
 		state_card: r.state,
 		db: None,
+		hosted: None,
 		phase: Phase::Closed,
 		status: Status::default(),
 		schema: Arc::new(Schema::new()),
@@ -812,15 +860,27 @@ pub fn start(app: &mut Tern, id: u64) {
 	app.session.sqlite_started(id);
 }
 
-/// Opens (or creates) block `id`'s database on its connection.
+/// Opens (or creates) block `id`'s database on its connection (one is
+/// made first: [`connect`]).
 fn begin_open(app: &mut Tern, id: u64) {
 	let Some(block) = app.session.pane(id).and_then(Pane::sqlite).cloned() else {
 		return;
 	};
 	sync_quotes(app);
-	let options = open_options(&app.session.settings.sqlite);
-	let wake = app.sqlite.wake();
+	if !connect(app, id) {
+		return;
+	}
+	let mut options = open_options(&app.session.settings.sqlite);
+	let host = hosts::host_of(id);
+	if !hosts::on_this_machine(host) && !options.extensions.is_empty() {
+		// Preferences name this machine's files: other hosts open without.
+		options.extensions.clear();
+		warn_extensions(app, host);
+	}
 	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	let Some(db) = &view.db else {
 		return;
 	};
 	let target = conn_target(&block);
@@ -832,10 +892,75 @@ fn begin_open(app: &mut Tern, id: u64) {
 		"opening database"
 	);
 	let quotes = app.session.settings.sqlite.quotes;
-	let db = view.db.get_or_insert_with(|| Db::spawn(wake));
 	view.opening = Some(db.submit(Op::Open { target, options, quotes, project }));
 	view.phase = Phase::Opening;
 	view.settled = false;
+}
+
+/// Gives block `id` its engine on the block's host unless it has one: in
+/// process on this machine, else a session with the host's daemon. Without
+/// one (the host not connected, or running an older Tern) the card says
+/// why; whether the block has an engine.
+fn connect(app: &mut Tern, id: u64) -> bool {
+	let host = hosts::host_of(id);
+	match app.stage.sqlite(id) {
+		Some(view) if view.db.is_some() => return true,
+		Some(_) => {},
+		None => return false,
+	}
+	#[cfg(not(target_arch = "wasm32"))]
+	if hosts::on_this_machine(host) {
+		let db = Db::spawn(app.sqlite.wake());
+		if let Some(view) = app.stage.sqlite_mut(id) {
+			view.db = Some(Box::new(db));
+		}
+		return true;
+	}
+	let Tern { session, stage, .. } = app;
+	let Some(view) = stage.sqlite_mut(id) else {
+		return false;
+	};
+	let name = session.host(host).map_or("The host", |h| h.name.as_str());
+	match session.screen_client(host) {
+		Some(client) if client.runs_sqlite() => {
+			tracing::debug!(id, host, "database session opening");
+			let hosted = Arc::new(client.sqlite_session(id));
+			view.db = Some(Box::new(Hosted(Arc::clone(&hosted))));
+			view.hosted = Some(hosted);
+			true
+		},
+		Some(_) => {
+			let old = super::hosts::too_old(name, "open databases there");
+			view.phase = Phase::Unhosted(old.title, old.detail);
+			false
+		},
+		None => {
+			let state = session
+				.host(host)
+				.map_or_else(|| String::from("Not connected"), |h| h.state.describe());
+			view.phase = Phase::Unhosted(
+				format!("{name} isn't connected"),
+				format!("{state}. The database opens once {name} is back."),
+			);
+			false
+		},
+	}
+}
+
+/// Says once that another host (`host`) opens databases without the
+/// extensions Preferences › Databases names (files on this machine).
+fn warn_extensions(app: &mut Tern, host: hosts::HostId) {
+	if std::mem::replace(&mut app.sqlite.warned, true) {
+		return;
+	}
+	let name = app.session.host(host).map_or("The host", |h| h.name.as_str());
+	let detail = format!("{name} opens databases without the extensions Preferences name.");
+	stencil_kit::toast_level(
+		&mut app.ui,
+		ToastLevel::Info,
+		"Extensions load only on this machine",
+		&detail,
+	);
 }
 
 /// Open (again) on block `id`'s card: opens its database and shows it.
@@ -886,10 +1011,43 @@ pub fn poll(app: &mut Tern) {
 		if let Some(view) = app.stage.sqlite_mut(id) {
 			view.inbox.clear();
 		}
+		landed |= poll_host(app, id);
 	}
 	if landed {
 		app.render();
 	}
+}
+
+/// Keeps block `id`'s daemon session on its host's current connection and
+/// opens a block waiting for its host once the host can. A host that lost
+/// the engine, and its unwritten changes with it, is said, and the block
+/// opens again. Whether anything changed.
+fn poll_host(app: &mut Tern, id: u64) -> bool {
+	let host = hosts::host_of(id);
+	let client = app.session.screen_client(host);
+	let Some(view) = app.stage.sqlite(id) else {
+		return false;
+	};
+	let Some(hosted) = &view.hosted else {
+		let ready = matches!(view.phase, Phase::Unhosted(..))
+			&& client.is_some_and(crate::daemon::client::Client::runs_sqlite);
+		if ready {
+			begin_open(app, id);
+		}
+		return ready;
+	};
+	if let Some(client) = client {
+		hosted.reattach(client);
+	}
+	let Some(why) = hosted.take_lost() else {
+		return false;
+	};
+	tracing::warn!(id, host, why = %why, "the host lost the database's unwritten changes");
+	let name = app.session.host(host).map_or("The host", |h| h.name.as_str());
+	let title = format!("{name} lost this database's unwritten changes");
+	stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &title, &why);
+	begin_open(app, id);
+	true
 }
 
 /// Refreshes block `id` when its watched file changed on disk (a
@@ -924,7 +1082,11 @@ fn sync_watches(app: &mut Tern) {
 			.pane(view.id)
 			.and_then(Pane::sqlite)
 			.and_then(|b| b.target.path().map(Path::to_path_buf));
-		let want = on && view.is_open() && view.status.read_only;
+		// Another host's file isn't this machine's to watch.
+		let want = on
+			&& view.is_open()
+			&& view.status.read_only
+			&& hosts::on_this_machine(hosts::host_of(view.id));
 		match (want, path, view.watch.is_some()) {
 			(true, Some(path), false) => {
 				let changed = Arc::clone(&view.file_changed);
@@ -1064,9 +1226,10 @@ fn run_startup(app: &mut Tern, id: u64) {
 			},
 		};
 		if let Some(view) = app.stage.sqlite_mut(id) {
-			view.exec(format!("Ran {name}"), Reload::Schema, move |c| {
-				stencil_sqlite::run::batch(c, &sql, stencil_sqlite::run::Batch::Clean, &mut |_| true)
-					.map(|()| String::new())
+			view.submit(format!("Ran {name}"), true, Op::Batch {
+				sql,
+				mode: stencil_sqlite::run::Batch::Clean,
+				undo_point: false,
 			});
 		}
 	}
@@ -1148,7 +1311,10 @@ fn poll_open(app: &mut Tern, id: u64) -> bool {
 					tracing::info!(id, path = %path, read_only = view.status.read_only, "database opened");
 					view.log_path = Some(path);
 				}
-				remember(app, &block, from_project.as_deref());
+				// The recent list holds this machine's files.
+				if hosts::on_this_machine(hosts::host_of(id)) {
+					remember(app, &block, from_project.as_deref());
+				}
 			}
 			if let Some(first) = warnings.first() {
 				let more = match warnings.len() {
@@ -1205,17 +1371,14 @@ fn poll_jobs(app: &mut Tern, id: u64) -> bool {
 	let mut landed = false;
 	let mut i = 0;
 	while i < view.jobs.len() {
-		let done = match &mut view.jobs[i].waiting {
-			Waiting::Call(pending) => pending.take(),
-			Waiting::Op(ticket) => match view.inbox.take_ticket(*ticket) {
-				Some(Reply::Landed(landed)) => Some(landed),
-				Some(other) => {
-					tracing::warn!(id, ?other, "a job got an unexpected reply");
-					view.jobs.remove(i);
-					continue;
-				},
-				None => None,
+		let done = match view.inbox.take_ticket(view.jobs[i].ticket) {
+			Some(Reply::Landed(landed)) => Some(landed),
+			Some(other) => {
+				tracing::warn!(id, ?other, "a job got an unexpected reply");
+				view.jobs.remove(i);
+				continue;
 			},
+			None => None,
 		};
 		let Some(done) = done else {
 			i += 1;
@@ -1291,7 +1454,7 @@ fn area_poll(app: &mut Tern, id: u64) -> bool {
 	let mut landed = pragmas.poll(inbox);
 	landed |= structure.poll(inbox);
 	landed |= schema_tree.poll(inbox);
-	landed |= log.poll(engine_of(db.as_ref()));
+	landed |= log.poll(db.as_deref());
 	landed || tools
 }
 
@@ -1490,7 +1653,7 @@ fn sync_state(ui: &mut Ui<Tern>, view: &SqliteView, block: &SqliteBlock, phase: 
 		},
 		Phase::Failed(message) => {
 			let message = message.clone();
-			ui!(ui, card =>
+			let r = ui!(ui, card =>
 				<div class="sq-card error" role="alert">
 					<span class="sq-ring bad"><i:warn/></span>
 					<div class="sq-card-t">{format!("Couldn't open {name}")}</div>
@@ -1499,10 +1662,24 @@ fn sync_state(ui: &mut Ui<Tern>, view: &SqliteView, block: &SqliteBlock, phase: 
 						<button class="btn" on:click={move |app: &mut Tern, _| reopen(app, id)}>
 							<i:repeat/>"Try again"
 						</button>
-						<button class="btn quiet" on:click={move |app: &mut Tern, _| open_dialog(app, false)}>
+						<button ref=another class="btn quiet" on:click={move |app: &mut Tern, _| open_dialog(app, false)}>
 							"Open another…"
 						</button>
 					</div>
+				</div>
+			);
+			// Its dialog picks this machine's files.
+			if !hosts::on_this_machine(hosts::host_of(id)) {
+				ui.set_attr(r.another, "hidden", "");
+			}
+		},
+		Phase::Unhosted(title, detail) => {
+			let (title, detail) = (title.clone(), detail.clone());
+			ui!(ui, card =>
+				<div class="sq-card" role="status">
+					<span class="sq-ring"><i:database/></span>
+					<div class="sq-card-t">{title}</div>
+					<div class="sq-card-s">{detail}</div>
 				</div>
 			);
 		},
@@ -1874,17 +2051,14 @@ pub fn save_as(app: &mut Tern, id: u64, path: &Path) {
 		return;
 	};
 	tracing::debug!(id, path = %path.display(), "saving database as");
-	let (to, shown) = (path.clone(), crate::session::display_path(&path));
-	tools::run(
+	let shown = crate::session::display_path(&path);
+	tools::run_shown(
 		view,
 		String::from("Saved the database"),
 		String::from("Couldn't save the database"),
 		Reload::Schema,
-		move |c| {
-			let _span = tracing::debug_span!("save_database_as").entered();
-			c.save_as(&to, &mut |_| true)?;
-			Ok(shown)
-		},
+		Op::SaveAs { path: path.clone() },
+		shown,
 		tools::Then::SavedAs { path },
 	);
 	app.render();
@@ -2501,6 +2675,18 @@ pub fn opens(settings: &SqliteSettings, path: &Path) -> bool {
 	settings.opens(path)
 }
 
+/// Whether `file` opens in a SQLite block: on this machine as [`opens`]
+/// says (its header sniffed too); on another host by its name, a database
+/// extension (its projects, read through this machine's files, stay text).
+pub fn opens_on(app: &Tern, file: &crate::session::file::FileRef) -> bool {
+	let settings = &app.session.settings.sqlite;
+	if hosts::on_this_machine(file.host) {
+		opens(settings, &file.path)
+	} else {
+		settings.is_database_name(&file.path)
+	}
+}
+
 /// Opens database (or project) `path` in a SQLite block where `how`
 /// says (read-only with `read_only`; a project's own read-only flag adds
 /// to it); returns the block.
@@ -2518,7 +2704,12 @@ pub fn open_with(
 	startup: Option<crate::session::sqlite::Startup>,
 	how: Where,
 ) -> Option<u64> {
-	let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+	// Another host's paths are its own to resolve.
+	let path = if hosts::on_this_machine(app.session.current_host()) {
+		std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+	} else {
+		path.to_path_buf()
+	};
 	let _span =
 		tracing::debug_span!("open_database_path", read_only, startup = startup.is_some()).entered();
 	let id = if prefs::is_project(&path) {
@@ -2954,6 +3145,7 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value 
 		"phase": match &v.phase {
 			Phase::Closed => json!("closed"), Phase::Opening => json!("opening"),
 			Phase::Open => json!("open"), Phase::Failed(e) => json!({ "failed": e }),
+			Phase::Unhosted(title, detail) => json!({ "unhosted": title, "detail": detail }),
 		},
 		"read_only": v.status.read_only, "dirty": v.status.dirty, "area": block.area.code(),
 	});
@@ -3110,6 +3302,9 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				Phase::Opening => serde_json::json!("opening"),
 				Phase::Open => serde_json::json!("open"),
 				Phase::Failed(message) => serde_json::json!({ "failed": message }),
+				Phase::Unhosted(title, detail) => {
+					serde_json::json!({ "unhosted": title, "detail": detail })
+				},
 			};
 			Some(serde_json::json!({
 				"id": v.id,
@@ -3301,15 +3496,89 @@ pub fn image(app: &mut Tern, id: u64) -> Option<stencil_editor::ImageMut<'_, Ter
 	cell::image(app, block)
 }
 
+/// An in-process engine on a memory database after `sql` ran (tests).
+#[cfg(test)]
+pub fn memory_db(sql: &str) -> Db {
+	use stencil_sqlite::conn::{OpenOptions, Source as LogSource, Target};
+	let db = Db::spawn(Arc::new(|| {}));
+	db.submit(Op::Open {
+		target:  Target::Memory,
+		options: OpenOptions::default(),
+		quotes:  Quotes::default(),
+		project: None,
+	});
+	if !sql.is_empty() {
+		db.submit(Op::ExecClean { sql: sql.to_owned(), source: LogSource::User });
+	}
+	db.settle();
+	for (_, event) in db.drain() {
+		if let ops::Event::Done(reply) = event {
+			match *reply {
+				Reply::Opened(Err(why)) => panic!("cannot open: {why}"),
+				Reply::Landed(ops::Landed { result: Err(why), .. }) => panic!("{sql}: {why}"),
+				_ => {},
+			}
+		}
+	}
+	db
+}
+
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
+mod host_tests {
+	use std::{path::Path, time::Duration};
+
+	use super::Phase;
+	use crate::{
+		daemon::{client::Client, wire},
+		session::{Session, file::Where},
+		settings::Settings,
+		view::Tern,
+	};
+
+	/// A database on a host whose daemon predates SQLite sessions shows the
+	/// too-old card and gets no engine.
+	#[test]
+	fn a_database_on_a_host_too_old_for_sqlite_shows_the_too_old_card() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let socket = crate::daemon::private_socket(dir.path());
+		let path = socket.clone();
+		std::thread::spawn(move || crate::daemon::serve(&path));
+		let deadline = web_time::Instant::now() + Duration::from_secs(5);
+		let (client, welcome) = loop {
+			match Client::connect_to(&socket) {
+				Ok(attached) => break attached,
+				Err(error) => {
+					assert!(web_time::Instant::now() < deadline, "no daemon: {error}");
+					std::thread::sleep(Duration::from_millis(5));
+				},
+			}
+		};
+		client.pretend_level(wire::SQLITE_LEVEL - 1);
+		let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let host = app
+			.session
+			.attach_client("box", client, welcome)
+			.expect("the host attaches");
+		app.session.switch_host(host);
+		let id = super::open_path(&mut app, Path::new("/srv/data/a.db"), false, Where::Default)
+			.expect("the block opens");
+		app.render();
+		let name = app.session.host(host).map(|h| h.name.clone()).expect("the host");
+		let view = app.stage.sqlite(id).expect("the view mounts");
+		assert!(view.db.is_none(), "no engine on a host that can't run one");
+		let Phase::Unhosted(title, detail) = &view.phase else {
+			panic!("no too-old card");
+		};
+		assert_eq!(title, &format!("{name} runs an older Tern"));
+		assert!(detail.ends_with("to open databases there."), "{detail}");
+	}
+}
+
 #[cfg(test)]
 mod read_tests {
-	use std::sync::Arc;
-
 	use serde_json::json;
-	use stencil_sqlite::{
-		Db, Value,
-		conn::{OpenOptions, Target},
-	};
+	use stencil_sqlite::Value;
 
 	use super::{
 		Inbox,
@@ -3338,9 +3607,7 @@ mod read_tests {
 
 	#[test]
 	fn cached_rows_distinguish_sql_null_from_unloaded_and_obey_pagination() {
-		let db = Db::spawn(Arc::new(|| {}));
-		db.call(|c| c.open(Target::Memory, &OpenOptions::default()).unwrap())
-			.wait();
+		let db = super::memory_db("");
 		let mut model = QueryModel::new();
 		let mut source = Source::new(
 			String::from(
@@ -3354,7 +3621,7 @@ mod read_tests {
 		model.start(&db, source, false);
 		let mut inbox = Inbox::default();
 		while model.busy() {
-			db.call(|_| ()).wait();
+			db.settle();
 			inbox.fill(&db);
 			model.poll(&mut inbox);
 			model.follow_up(&db);

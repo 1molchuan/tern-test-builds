@@ -147,7 +147,7 @@ pub enum Body {
 	/// kernel is each window's).
 	Notebook(Box<NotebookBlock>),
 	/// A board block ([`board`]); such a pane runs no program (the loaded
-	/// board and its file watch are each window's).
+	/// board and its document are each window's).
 	Board(Box<BoardBlock>),
 	/// A canvas block ([`canvas`]); such a pane runs no program (the
 	/// editor and its undo history are each window's).
@@ -927,7 +927,6 @@ pub struct Session {
 	pub files:             crate::filetree::Files,
 	/// The repositories git blocks and the Files pane's git tabs show
 	/// ([`git`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub repos:             stencil_git::repos::Repos,
 	/// The ACP agents this machine can open chats with ([`crate::agents`]).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -935,7 +934,6 @@ pub struct Session {
 	/// Bumped when Tern itself may have made or removed a checkout (a
 	/// local command finished, a clone or init completed), so answers
 	/// cached per directory ([`crate::view::git::focused_root`]) are dropped.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	checkout_epoch:        u64,
 	/// Where `tern open` in the panes this process runs reaches the window
 	/// (started with the first of them).
@@ -991,7 +989,6 @@ impl Session {
 				.duration_since(UNIX_EPOCH)
 				.map_or(NAME_SEED, |d| d.as_nanos().try_into().unwrap_or(NAME_SEED))
 		};
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		let repos = git::repos(&settings.git, ephemeral);
 		let mut session = Self {
 			spaces: vec![Space {
@@ -1070,11 +1067,9 @@ impl Session {
 			clock_origin: (!ephemeral).then(Instant::now),
 			git: crate::gitinfo::GitInfo::default(),
 			files: crate::filetree::Files::new(ephemeral),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			repos,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			agents: crate::agents::Agents::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			checkout_epoch: 0,
 			#[cfg(not(target_arch = "wasm32"))]
 			opens: None,
@@ -1135,7 +1130,6 @@ impl Session {
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		self.git.start(wake.clone());
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		{
 			let wake = wake.clone();
 			self.repos.waker().set(move || wake());
@@ -3185,7 +3179,6 @@ impl Session {
 		if !self.ephemeral {
 			self.settings = Settings::load();
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.repos.configure(&self.settings.git);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.agents.configure(&self.settings.agents);
@@ -3232,7 +3225,6 @@ impl Session {
 	/// [`Self::poll`] once the write fails.
 	pub fn save_settings(&mut self) {
 		self.touch();
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.repos.configure(&self.settings.git);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.agents.configure(&self.settings.agents);
@@ -3411,8 +3403,7 @@ impl Session {
 						// On another host: the repository found holding the
 						// directory there; a directory found outside one is
 						// looked at again, as the command may have made one.
-						#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-						if !local {
+						if !hosts::runs_git_here(hosts::host_of(pane.id)) {
 							use stencil_git::{repo::RepoSession, repos::Place};
 							let dir = Place::new(hosts::host_of(pane.id), pane.cwd.clone());
 							self.repos.retry(&dir);
@@ -3543,10 +3534,7 @@ impl Session {
 				changed = true;
 			}
 		}
-		#[cfg(not(target_arch = "wasm32"))]
-		{
-			changed |= crate::plugins::cx::agents::poll(self);
-		}
+		changed |= crate::plugins::ops::agents::poll(self);
 		self.hook_here(heard, &exits);
 		screens |= self.retry_lens_views(Instant::now());
 		for (id, status) in exits {
@@ -3606,10 +3594,7 @@ impl Session {
 		{
 			changed |= self.git.poll();
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		{
-			changed |= self.poll_repos();
-		}
+		changed |= self.poll_repos();
 		changed |= self.themes.poll();
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		{

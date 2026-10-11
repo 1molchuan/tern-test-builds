@@ -236,6 +236,8 @@ enum Request {
 	Shell(Call),
 	/// Post (or replace) a notification.
 	Notify(Notification),
+	/// Ask for permission to post notifications ahead of the first one.
+	NotificationPermission,
 	/// Remove a notification.
 	RemoveNotification(String),
 	/// Submit a semantic haptic under this runtime id.
@@ -601,6 +603,15 @@ impl System {
 		self.queue.push(Request::Notify(notification));
 	}
 
+	/// Asks the user, from the key or click handler under way, for
+	/// permission to post notifications, so one posted later without a
+	/// user gesture can show: the web's `Notification.requestPermission()`
+	/// (browsers may ignore it outside a gesture). No-op where posting needs
+	/// no permission asked ahead, and once answered.
+	pub fn request_notifications(&mut self) {
+		self.queue.push(Request::NotificationPermission);
+	}
+
 	/// Shows the system share UI for `data` (the macOS sharing-service
 	/// picker, the Windows share sheet, Web Share) anchored at `anchor` in
 	/// viewport CSS px (= view points), once the current handler returns;
@@ -951,6 +962,11 @@ impl System {
 						tracing::warn!(call = call_kind(&call), %error, "the host failed a shell call");
 						self.events.push(SystemEvent::Failed { call, error });
 					}
+				},
+				Request::NotificationPermission => {
+					tracing::debug!("system request: notification permission");
+					#[cfg(target_arch = "wasm32")]
+					host.request_notification_permission();
 				},
 				Request::Notify(notification) => {
 					tracing::debug!("system request: notification");

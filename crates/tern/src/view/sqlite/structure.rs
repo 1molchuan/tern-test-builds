@@ -37,7 +37,7 @@ use std::collections::{HashMap, HashSet};
 use stencil_icons::Icon;
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_sqlite::{
-	conn::{ObjectKind, Source},
+	conn::ObjectKind,
 	ident::{self, ObjectId},
 	ops::{Engine as _, Op, Reply, Ticket},
 	project::ExpandedItem,
@@ -1717,16 +1717,7 @@ pub fn drop_object(app: &mut Tern, id: u64, kind: Kind, oid: &ObjectId) {
 		format!("Deleted {} {}", kind.code(), oid.name),
 		format!("Couldn't delete the {}", kind.code()),
 		Reload::Schema,
-		move |c| {
-			// Undo takes the drop back (DB4S only reverts it).
-			c.set_savepoint(stencil_sqlite::conn::RESTOREPOINT)?;
-			c.set_undo_savepoint()?;
-			if let Err(e) = c.drop_object(kind.object_kind(), &oid) {
-				c.undo()?;
-				return Err(e);
-			}
-			Ok(format!("DROP {} {}", kind.object_kind().keyword(), oid.sql()))
-		},
+		Op::Drop { kind: kind.object_kind(), id: oid },
 		tools::Then::Nothing,
 	);
 	app.render();
@@ -1914,7 +1905,12 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 				.on_click(move |app: &mut Tern| copy_names(app, id, sheet)),
 		);
 	}
-	if let Some(oid) = current.as_ref().and_then(Item::browsable).cloned() {
+	if let Some(oid) = current
+		.as_ref()
+		.and_then(Item::browsable)
+		.filter(|_| dialogs::WINDOW_FILES)
+		.cloned()
+	{
 		items.push(MenuItem::separator());
 		let o = oid.clone();
 		items.push(
@@ -2073,16 +2069,12 @@ fn run_dropped(app: &mut Tern, id: u64, text: String) {
 		String::from("Ran the dropped SQL"),
 		String::from("Couldn't run the dropped SQL"),
 		Reload::Schema,
-		move |c| {
-			c.set_savepoint(stencil_sqlite::conn::RESTOREPOINT)?;
-			c.set_undo_savepoint()?;
-			// A failing statement takes the ones before it back (DB4S rolls
-			// a failed multi-statement run back).
-			if let Err(e) = c.execute(&text, Source::User) {
-				c.undo()?;
-				return Err(e);
-			}
-			Ok(String::new())
+		// A failing statement takes the ones before it back (DB4S rolls a
+		// failed multi-statement run back); Undo takes the whole drop back.
+		Op::Batch {
+			sql:        text,
+			mode:       stencil_sqlite::run::Batch::Revertible,
+			undo_point: true,
 		},
 		tools::Then::Nothing,
 	);

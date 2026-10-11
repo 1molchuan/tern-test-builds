@@ -16,16 +16,15 @@
 
 use std::{
 	cell::{RefCell, RefMut},
-	path::PathBuf,
 	rc::Rc,
 };
 
 use mlua::{AnyUserData, Lua, LuaString, MetaMethod, Scope, Table, UserData, UserDataMethods};
 use stencil_kit::ToastLevel;
-use stencil_termview::TermHost;
 
 use crate::{
-	session::{Toast, hosts},
+	plugins::ops::{Caller, app_id, lua_id},
+	session::Toast,
 	view::{Tern, commands::Command, file},
 };
 
@@ -58,34 +57,6 @@ mod settle;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod whiteboard;
 mod workspace;
-
-/// Who a window context acts for.
-#[derive(Clone, Debug)]
-pub enum Caller {
-	/// A loaded plugin's window half.
-	Plugin(String),
-	/// Carly's window VM.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	Carly {
-		/// What started the turn, for arrangement Undo grouping only.
-		origin: stencil_carly::Origin,
-		/// The turn whose arrangement edits share an Undo snapshot.
-		turn:   u64,
-	},
-}
-
-impl Caller {
-	/// Whether it is Carly, whose prompts light an agent's edge glow
-	/// ([`Pane::carly_working`](crate::session::Pane::carly_working)); a
-	/// plugin's do not.
-	pub(crate) const fn is_carly(&self) -> bool {
-		match self {
-			Self::Plugin(_) => false,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			Self::Carly { .. } => true,
-		}
-	}
-}
 
 /// The session context passed to domain method registration.
 pub(super) struct SessionCx<'a> {
@@ -121,11 +92,6 @@ impl UserData for LayoutCx<'_> {
 
 /// The window every part of one `cx` reaches.
 type Shared<'a> = Rc<RefCell<&'a mut Tern>>;
-
-/// Where a remote host's tag sits in a Lua id.
-const LUA_SHIFT: u32 = 44;
-/// The daemon's own bits of a Lua id.
-const LUA_NATIVE: u64 = (1 << LUA_SHIFT) - 1;
 
 /// One `cx.<name>` namespace and the Luau type `tern.d.luau` declares for it.
 pub struct Space {
@@ -229,19 +195,6 @@ pub fn current(lua: &Lua) -> mlua::Result<AnyUserData> {
 		.ok_or_else(|| mlua::Error::runtime("tern.carly: needs a scoped window callback"))
 }
 
-/// Pane or tab id `id` as a Lua number: exact in a double.
-pub fn lua_id(id: u64) -> i64 {
-	let id = (u64::from(hosts::host_of(id)) << LUA_SHIFT) | (hosts::native(id) & LUA_NATIVE);
-	i64::try_from(id).unwrap_or(i64::MAX)
-}
-
-/// The pane or tab id Lua number `n` names ([`lua_id`]'s inverse).
-pub fn app_id(n: i64) -> u64 {
-	let n = n.cast_unsigned();
-	let host = hosts::HostId::try_from(n >> LUA_SHIFT).unwrap_or(hosts::LOCAL);
-	hosts::tagged(host, n & LUA_NATIVE)
-}
-
 /// The window, unless the `cx` is already in use further up the stack.
 fn borrow<'b, 'a>(app: &'b Shared<'a>) -> mlua::Result<RefMut<'b, &'a mut Tern>> {
 	app.try_borrow_mut()
@@ -307,10 +260,11 @@ impl UserData for Cx<'_> {
 			|_, cx, (target, how, opts): (String, Option<String>, Option<Table>)| {
 				let reveal = layout_ext::reveal(opts.as_ref())?;
 				let mut app = borrow(&cx.app)?;
-				layout_ext::begin(&mut app, &cx.caller);
+				crate::plugins::ops::layout::begin(&mut app, &cx.caller);
 				let shown = layout_ext::Shown::capture(&app.session);
 
-				let result = open(&mut app, &target, how.as_deref());
+				let result = crate::plugins::ops::layout::open(&mut app, &target, how.as_deref())
+					.map_err(mlua::Error::runtime);
 				if !reveal {
 					shown.restore(&mut app.session);
 				}
@@ -363,26 +317,4 @@ impl UserData for Cx<'_> {
 			},
 		);
 	}
-}
-
-/// Opens paths and URLs with the window plugin API's placement behavior.
-fn open(app: &mut Tern, target: &str, how: Option<&str>) -> mlua::Result<()> {
-	let focus = app.session.focus_id();
-	if let Some(name) = how {
-		let how = super::how(name, focus)
-			.ok_or_else(|| mlua::Error::runtime(format!("unknown how `{name}`")))?;
-		let host = focus.map_or(hosts::LOCAL, hosts::host_of);
-		let path = file::file_url(target, host).or_else(|| match focus {
-			Some(id) => file::link_path(app, id, target),
-			None => std::path::Path::new(target)
-				.is_absolute()
-				.then(|| (PathBuf::from(target), None, None)),
-		});
-		if let Some((path, line, col)) = path {
-			file::open(app, file::Open { file: file::FileRef { host, path }, line, col, how });
-			return Ok(());
-		}
-	}
-	app.open_url(focus.unwrap_or_default(), target, stencil_ui::Modifiers::default());
-	Ok(())
 }

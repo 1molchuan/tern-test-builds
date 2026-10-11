@@ -10,14 +10,14 @@ use crate::{
 };
 
 /// The empty tree: the base of a root commit.
-pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// How many leading bytes [`file`] scans for a NUL to call content binary.
 const BINARY_PROBE: usize = 8000;
 
 /// `git diff` with the output-affecting settings pinned, plus `extra`
 /// (revisions, `--cached`, rename flags), limited to the literal `paths`.
-pub(crate) fn git_diff(repo: &Repo, extra: &[&str], paths: &[&str]) -> Result<Vec<u8>, GitError> {
+pub fn git_diff(repo: &Repo, extra: &[&str], paths: &[&str]) -> Result<Vec<u8>, GitError> {
 	let mut args = vec![
 		"--literal-pathspecs",
 		"diff",
@@ -36,7 +36,7 @@ pub(crate) fn git_diff(repo: &Repo, extra: &[&str], paths: &[&str]) -> Result<Ve
 
 /// The index-to-worktree diff of `path` (also limited to `paths`, which
 /// include it), or its `/dev/null` diff when it is untracked.
-pub(crate) fn unstaged_patch(
+pub fn unstaged_patch(
 	repo: &Repo,
 	path: &str,
 	extra: &[&str],
@@ -92,7 +92,7 @@ fn untracked(repo: &Repo, path: &str) -> Result<bool, GitError> {
 }
 
 /// The first parent of commit `id`, `None` for a root.
-pub(crate) fn first_parent(repo: &Repo, id: &str) -> Result<Option<String>, GitError> {
+pub fn first_parent(repo: &Repo, id: &str) -> Result<Option<String>, GitError> {
 	let out = repo.git(&["rev-list", "--parents", "-n", "1", id, "--"])?;
 	Ok(out.split_whitespace().nth(1).map(str::to_owned))
 }
@@ -287,7 +287,7 @@ pub fn bases(repo: &Repo, req: &DiffRequest) -> Result<FileBases, GitError> {
 }
 
 /// The worktree content of `path` (a symlink's target path).
-pub(crate) fn worktree_bytes(repo: &Repo, path: &str) -> Result<Vec<u8>, GitError> {
+pub fn worktree_bytes(repo: &Repo, path: &str) -> Result<Vec<u8>, GitError> {
 	let abs = repo.abs(path);
 	if fs::symlink_metadata(&abs)?.file_type().is_symlink() {
 		return Ok(fs::read_link(&abs)?.into_os_string().into_encoded_bytes());
@@ -296,12 +296,12 @@ pub(crate) fn worktree_bytes(repo: &Repo, path: &str) -> Result<Vec<u8>, GitErro
 }
 
 /// Whether `bytes` has a NUL within the probe window.
-pub(crate) fn is_binary(bytes: &[u8]) -> bool {
+pub fn is_binary(bytes: &[u8]) -> bool {
 	bytes[..bytes.len().min(BINARY_PROBE)].contains(&0)
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub mod tests {
 	use std::{
 		path::PathBuf,
 		process::Command,

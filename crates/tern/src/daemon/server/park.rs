@@ -101,14 +101,51 @@ impl<K: Eq + Hash + Clone, T> Parked<K, T> {
 		self.entries.remove(&oldest).map(|e| e.value)
 	}
 
+	/// Parks `value` under `key` like [`Self::park`], except that past the
+	/// cap the oldest entry `precious` doesn't hold for goes first, the
+	/// oldest of all only when every entry is precious.
+	pub fn park_sparing(
+		&mut self,
+		key: K,
+		value: T,
+		backlog: Backlog,
+		precious: impl Fn(&T) -> bool,
+	) -> Option<T> {
+		let entry = Entry { value, backlog, at: Instant::now() };
+		if let Some(old) = self.entries.insert(key, entry) {
+			return Some(old.value);
+		}
+		if self.entries.len() <= self.cap {
+			return None;
+		}
+		let victim = self
+			.entries
+			.iter()
+			.filter(|(_, e)| !precious(&e.value))
+			.min_by_key(|(_, e)| e.at)
+			.or_else(|| self.entries.iter().min_by_key(|(_, e)| e.at))
+			.map(|(k, _)| k.clone())?;
+		self.entries.remove(&victim).map(|e| e.value)
+	}
+
 	/// Takes the value parked under `key` with its backlog.
 	pub fn adopt(&mut self, key: &K) -> Option<(T, Backlog)> {
 		self.entries.remove(key).map(|e| (e.value, e.backlog))
 	}
 
 	/// The backlog of the value parked under `key`, to keep its output.
+	#[cfg(test)]
 	pub fn backlog(&mut self, key: &K) -> Option<&mut Backlog> {
 		self.entries.get_mut(key).map(|e| &mut e.backlog)
+	}
+
+	/// The value parked under `key` and its backlog, for a parked value
+	/// that keeps producing output (a kernel running on).
+	pub fn get_mut(&mut self, key: &K) -> Option<(&mut T, &mut Backlog)> {
+		self
+			.entries
+			.get_mut(key)
+			.map(|e| (&mut e.value, &mut e.backlog))
 	}
 
 	/// Removes and returns the values parked longer than the ttl at `now`.
@@ -128,6 +165,7 @@ impl<K: Eq + Hash + Clone, T> Parked<K, T> {
 	}
 
 	/// How many values are parked.
+	#[cfg(test)]
 	pub fn len(&self) -> usize {
 		self.entries.len()
 	}
@@ -177,6 +215,19 @@ mod tests {
 		assert_eq!(lot.park("c", 3, Backlog::new(16)), Some(1));
 		assert_eq!(lot.len(), 2);
 		assert!(lot.adopt(&"a").is_none());
+	}
+
+	#[test]
+	fn sparing_evicts_the_oldest_ordinary_entry_first() {
+		let mut lot = Parked::new(Duration::from_secs(60), 2);
+		lot.park_sparing("a", 1, Backlog::new(16), |v| *v < 10);
+		std::thread::sleep(Duration::from_millis(2));
+		lot.park_sparing("b", 20, Backlog::new(16), |v| *v < 10);
+		std::thread::sleep(Duration::from_millis(2));
+		assert_eq!(lot.park_sparing("c", 3, Backlog::new(16), |v| *v < 10), Some(20));
+		std::thread::sleep(Duration::from_millis(2));
+		assert_eq!(lot.park_sparing("d", 4, Backlog::new(16), |v| *v < 10), Some(1));
+		assert_eq!(lot.len(), 2);
 	}
 
 	#[test]

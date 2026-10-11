@@ -10,11 +10,15 @@
 
 use std::{collections::BTreeSet, path::PathBuf, rc::Rc, sync::Arc};
 
+use serde_json::Value;
+
 use crate::{
-	GitConfig, ai_stage,
+	GitConfig,
+	ai::{Ai, Gateway},
+	ai_stage,
 	model::{
-		Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, LineSel, Oid, Progress, RangeDetail,
-		Record, RepoPrefs, Rev, RowKind, Scope, Snapshot, Update, Whitespace,
+		Change, Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, LineSel, Oid, Progress,
+		RangeDetail, Record, RepoPrefs, Rev, RowKind, Scope, Snapshot, Update, Whitespace,
 	},
 	notes::{Level, Notes},
 	ops::{Op, Outcome},
@@ -22,7 +26,7 @@ use crate::{
 	worker::{Engine, Event, Job},
 };
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-use crate::{Repo, Waker, ai::AiConfig, model::Change, worker::Worker};
+use crate::{Repo, Waker, worker::Worker};
 
 /// Back / forward entries kept per repository ([`RepoSession::travel`]).
 const NAV_DEPTH: usize = 50;
@@ -472,6 +476,9 @@ pub struct RepoSession {
 	/// Compose asked with nothing staged: its patch is requested once the
 	/// Stage all it started finishes.
 	compose_after_stage: bool,
+	/// AI staging tickets whose answers are no longer wanted
+	/// ([`Self::take_canceled`]).
+	canceled:            Vec<u64>,
 	/// Back / forward history of selections and open files.
 	nav:                 Nav,
 	/// Latest tickets.
@@ -486,19 +493,16 @@ pub struct AiStaging {
 	pub progress:    String,
 	/// The outcome once finished (`Err`: why it failed).
 	pub done:        Option<Result<ai_stage::Outcome, String>>,
-	/// The background run (until it finishes).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	run:             Option<ai_stage::Run>,
+	/// While its units are read: their job's ticket and the model to ask.
+	reading:         Option<(u64, Ai)>,
+	/// The judgments, once the units arrived (until decided).
+	judge:           Option<ai_stage::Judge>,
 }
 
 impl AiStaging {
 	/// Whether the run is still going.
 	pub const fn running(&self) -> bool {
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		let running = self.run.is_some();
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-		let running = false;
-		running
+		self.reading.is_some() || self.judge.is_some()
 	}
 
 	/// A banner state without a run behind it (screenshots): `done: None`
@@ -508,13 +512,7 @@ impl AiStaging {
 		progress: String,
 		done: Option<Result<ai_stage::Outcome, String>>,
 	) -> Self {
-		Self {
-			instruction,
-			progress,
-			done,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			run: None,
-		}
+		Self { instruction, progress, done, reading: None, judge: None }
 	}
 }
 
@@ -569,6 +567,7 @@ impl RepoSession {
 			whitespace: Whitespace::Exact,
 			staging: None,
 			compose_after_stage: false,
+			canceled: Vec::new(),
 			nav: Nav::default(),
 			tickets: Tickets { snapshot, ..Tickets::default() },
 		}
@@ -717,6 +716,30 @@ impl RepoSession {
 				self.prefs = Some(prefs);
 			},
 			Event::Done { op, result } => self.done(ticket, op, result, notes, quiet),
+			Event::StageUnits(units) => {
+				let staging = self
+					.staging
+					.as_mut()
+					.filter(|s| s.reading.as_ref().is_some_and(|(t, _)| *t == ticket))?;
+				let (_, ai) = staging.reading.take()?;
+				match units {
+					Ok(units) => {
+						tracing::debug!(
+							units = units.units.len(),
+							files = units.paths.len(),
+							"ai staging judging"
+						);
+						let judge = ai_stage::Judge::new(staging.instruction.clone(), ai, units);
+						judge.progress().clone_into(&mut staging.progress);
+						staging.judge = Some(judge);
+					},
+					Err(error) => {
+						tracing::warn!(error = %error, "ai staging could not read the changes");
+						notes.push(Level::Error, "AI staging failed", error.clone());
+						staging.done = Some(Err(error));
+					},
+				}
+			},
 			Event::Failed { what, error } => {
 				self.failed(ticket, &what, &error, notes);
 			},
@@ -1753,18 +1776,10 @@ impl RepoSession {
 	}
 
 	/// Starts AI-assisted staging of the unstaged changes against
-	/// `instruction` (conflicted files are skipped). It reads and stages
-	/// files through git on this machine: [`crate::repos::Repos::ai_stage`]
-	/// calls it only for repositories that run here.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	pub fn ai_stage(
-		&mut self,
-		instruction: &str,
-		ai: AiConfig,
-		git: GitConfig,
-		wake: impl Fn() + Send + Sync + 'static,
-		notes: &mut Notes,
-	) {
+	/// `instruction` (conflicted files are skipped), asking `ai`'s model:
+	/// the engine reads their units where the repository is
+	/// ([`Job::StageUnits`]), then [`Self::step_ai_stage`] judges them.
+	pub fn ai_stage(&mut self, instruction: &str, ai: Ai, notes: &mut Notes) {
 		let instruction = instruction.trim();
 		if instruction.is_empty() || self.staging.as_ref().is_some_and(AiStaging::running) {
 			return;
@@ -1781,56 +1796,81 @@ impl RepoSession {
 			notes.push(Level::Info, "No unstaged changes to filter", "");
 			return;
 		}
-		let repo = Repo { root: self.root.clone(), config: git };
 		tracing::debug!(tracked = tracked.len(), untracked = untracked.len(), "ai staging started");
-		let run = ai_stage::Run::spawn(repo, ai, instruction.to_owned(), tracked, untracked, wake);
+		self.dismiss_ai_stage();
+		let ticket = self.worker.submit(Job::StageUnits { tracked, untracked });
 		self.staging = Some(AiStaging {
 			instruction: instruction.to_owned(),
-			progress:    String::from("Resolving model…"),
+			progress:    String::from("Reading changes…"),
 			done:        None,
-			run:         Some(run),
+			reading:     Some((ticket, ai)),
+			judge:       None,
 		});
 		self.touch();
 	}
 
-	/// Stops a running AI staging, or dismisses a finished one's outcome.
+	/// Stops a running AI staging (its judgments in flight are canceled), or
+	/// dismisses a finished one's outcome.
 	pub fn dismiss_ai_stage(&mut self) {
-		self.staging = None;
+		if let Some(judge) = self.staging.take().and_then(|s| s.judge) {
+			self.canceled.extend(judge.tickets());
+		}
 		self.touch();
 	}
 
-	/// Picks up AI staging progress; a finished run stages what it
+	/// The AI staging tickets whose answers are no longer wanted, for the
+	/// gateway to cancel.
+	pub fn take_canceled(&mut self) -> Vec<u64> {
+		std::mem::take(&mut self.canceled)
+	}
+
+	/// Steps AI staging's judgments with `answers` (it takes its own) from
+	/// the repository host's `gateway` (`Err`: why that host has none),
+	/// numbering new posts from `tickets`; a decided run stages what it
 	/// accepted. Returns whether anything changed.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	pub fn poll_ai_stage(&mut self, notes: &mut Notes) -> bool {
-		let Some((progress, result)) = self
-			.staging
-			.as_ref()
-			.and_then(|s| s.run.as_ref())
-			.map(|run| (run.progress(), run.take()))
-		else {
-			return false;
-		};
+	pub fn step_ai_stage(
+		&mut self,
+		gateway: Result<&dyn Gateway, &str>,
+		tickets: &mut u64,
+		answers: &mut Vec<(u64, Result<Value, String>)>,
+		notes: &mut Notes,
+	) -> bool {
 		let Some(staging) = &mut self.staging else {
 			return false;
 		};
-		let mut changed = !progress.is_empty() && progress != staging.progress;
-		if !progress.is_empty() {
-			staging.progress = progress;
+		let Some(judge) = &mut staging.judge else {
+			return false;
+		};
+		let decided = match gateway {
+			Ok(gateway) => judge.step(gateway, tickets, answers),
+			Err(why) => Some(Err(why.to_owned())),
+		};
+		let mut changed = judge.progress() != staging.progress;
+		if changed {
+			judge.progress().clone_into(&mut staging.progress);
 		}
 		let mut stage = None;
-		if let Some(result) = result {
+		if let Some(result) = decided {
 			changed = true;
-			staging.run = None;
+			staging.judge = None;
 			match result {
 				Ok(plan) => {
+					tracing::debug!(
+						matched_files = plan.outcome.matched_files,
+						staged_hunks = plan.outcome.staged_hunks,
+						whole_files = plan.outcome.whole_files,
+						"ai staging planned"
+					);
 					if plan.op.is_none() {
 						notes.push(Level::Info, plan.outcome.message(&staging.instruction), "");
+					} else {
+						staging.progress = String::from("Staging…");
 					}
 					staging.done = Some(Ok(plan.outcome));
 					stage = plan.op;
 				},
 				Err(error) => {
+					tracing::warn!(error = %error, "ai staging failed");
 					notes.push(Level::Error, "AI staging failed", error.clone());
 					staging.done = Some(Err(error));
 				},

@@ -14,7 +14,7 @@ use stencil_board::{Board, CardId, Date, Meta};
 use super::{Phase, io, ops};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{
-	session::Pane,
+	session::{Pane, hosts},
 	view::{Tern, read::Caps},
 };
 
@@ -47,19 +47,34 @@ pub fn decode(value: &Value) -> Result<(PathBuf, u64, u64), String> {
 	serde_json::from_str(text).map_err(|_| "expected a card or lane id from board:read".into())
 }
 
-/// The mounted block showing this path, including an unfocused board.
+/// The mounted block showing this path on this machine (where string paths
+/// point), including an unfocused board.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn pane(app: &Tern, path: &Path) -> Option<u64> {
 	app.session
 		.panes
 		.iter()
+		.filter(|p| hosts::on_this_machine(hosts::host_of(p.id)))
 		.find(|p| p.board().is_some_and(|b| b.path == path))
 		.map(|p| p.id)
 }
 
-/// Uses the mounted model and its normal history, autosave and rendering path.
+/// The mounted block whose model generation is `epoch` (generations are
+/// unique in the process), on any host: what a card or lane reference
+/// names first.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<Value, String> {
+pub fn by_epoch(app: &Tern, epoch: u64) -> Option<u64> {
+	app.stage
+		.board_views_ref()
+		.find(|v| v.epoch == epoch)
+		.map(|v| v.id)
+}
+
+/// Uses the mounted model and its normal history, autosave and rendering
+/// path: the result, and whether it waits for the save it asked to settle
+/// ([`saved`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<(Value, bool), String> {
 	let path = app
 		.session
 		.pane(id)
@@ -77,14 +92,32 @@ pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<Value,
 	let generation = view.epoch;
 	if op == "read" {
 		let value = super::read(app, id, &Caps::clamp(args));
-		return Ok(references(value, &path, generation));
+		return Ok((references(value, &path, generation), false));
 	}
-	let (result, saved) =
+	if let Some(why) = io::read_only(app, id) {
+		return Err(format!("board file takes no changes: {why}"));
+	}
+	let (result, saving) =
 		ops::change_result(app, id, |board| apply(board, &path, generation, op, args))
 			.ok_or("board has not loaded")?;
 	app.render();
-	saved.map_err(|e| format!("board changed in memory but autosave failed: {e}"))?;
-	result
+	let saving = saving.map_err(|e| format!("board changed in memory but autosave failed: {e}"))?;
+	Ok((result?, saving))
+}
+
+/// Whether the save mounted board block `id`'s last change asked settled:
+/// `None` while it runs, else written or why not.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn saved(app: &Tern, id: u64) -> Option<Result<(), String>> {
+	io::saved(app, id)
+		.map(|saved| saved.map_err(|e| format!("board changed in memory but autosave failed: {e}")))
+}
+
+/// Writes `bytes` to `path` as the file hub saves (symlinks followed, the
+/// file replaced atomically).
+#[cfg(not(target_arch = "wasm32"))]
+fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+	crate::files::disk::save(path, [std::borrow::Cow::Borrowed(bytes)]).map(drop)
 }
 
 /// Reads or edits a closed board through the engine and the atomic file writer.
@@ -140,7 +173,7 @@ pub fn closed(
 		} else {
 			text
 		};
-		if let Err(e) = io::write(path, text.as_bytes()) {
+		if let Err(e) = write(path, text.as_bytes()) {
 			file.board = before;
 			return Err(format!("{}: {e}", path.display()));
 		}

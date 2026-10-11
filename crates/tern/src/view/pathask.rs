@@ -22,14 +22,20 @@ use crate::session::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PathAsk {
 	/// The host whose files are browsed.
-	pub host:  HostId,
+	pub host:    HostId,
 	/// The directory it starts in (`None`: the dialog's own choice, home in
 	/// the picker).
-	pub dir:   Option<PathBuf>,
+	pub dir:     Option<PathBuf>,
 	/// What it asks, as the dialog's title and the picker's label.
-	pub title: String,
+	pub title:   String,
 	/// What kind of path.
-	pub kind:  PathKind,
+	pub kind:    PathKind,
+	/// The system dialog's confirm button (`None`: its own; the picker
+	/// ignores it).
+	pub button:  Option<String>,
+	/// The system dialog's named file types, replacing the ones derived
+	/// from the extensions (empty: derived; the picker ignores them).
+	pub filters: Vec<FileFilter>,
 }
 
 /// What a [`PathAsk`] picks.
@@ -68,25 +74,30 @@ pub fn ask(app: &mut Tern, ask: PathAsk, reply: PathReply) {
 		super::picker::pick_path(app, ask, reply);
 		return;
 	}
-	let PathAsk { host, dir, title, kind } = ask;
+	let PathAsk { host, dir, title, kind, button, filters: named } = ask;
+	let or_named = |derived: Vec<FileFilter>| if named.is_empty() { derived } else { named };
 	let dialog = match kind {
 		PathKind::Open { exts } => app.system.open_dialog(OpenDialog {
 			title: Some(title),
 			directory: dir,
-			filters: filters(&exts, true),
+			button,
+			filters: or_named(filters(&exts, true)),
 			..OpenDialog::default()
 		}),
 		PathKind::Save { name, exts } => app.system.save_dialog(SaveDialog {
 			title: Some(title),
 			directory: dir,
+			button,
 			name: Some(name),
-			filters: filters(&exts, false),
+			filters: or_named(filters(&exts, false)),
 			..SaveDialog::default()
 		}),
 		PathKind::File => app.system.open_dialog(OpenDialog {
 			title: Some(title),
 			directory: dir,
+			button,
 			show_hidden: true,
+			filters: or_named(Vec::new()),
 			..OpenDialog::default()
 		}),
 	};

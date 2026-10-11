@@ -86,30 +86,39 @@ fn shown_as(app: &Tern, id: u64) -> View {
 
 /// Applies `f` to block `id`'s board; when the board changed, the old one
 /// goes onto the undo stack and the file is written. `None` before the
-/// board is read.
+/// board is read, and when its file takes no change (the board stays as it
+/// was, and a toast says why).
 pub(super) fn change<R>(app: &mut Tern, id: u64, f: impl FnOnce(&mut Board) -> R) -> Option<R> {
 	change_result(app, id, f).map(|(value, _)| value)
 }
 
-/// The normal undo/autosave transaction, retaining its save result for API
-/// callers.
+/// The normal undo/autosave transaction, retaining for API callers whether
+/// it asked a save (or why that failed).
 pub(super) fn change_result<R>(
 	app: &mut Tern,
 	id: u64,
 	f: impl FnOnce(&mut Board) -> R,
-) -> Option<(R, Result<(), String>)> {
+) -> Option<(R, Result<bool, String>)> {
 	let view = view_mut(app, id)?;
 	if view.phase != Phase::Ready {
 		return None;
 	}
 	let before = view.board.clone();
 	let out = f(&mut view.board);
-	if view.board != before {
+	if view.board == before {
+		return Some((out, Ok(false)));
+	}
+	if !io::writable(app, id) {
+		if let Some(view) = view_mut(app, id) {
+			view.board = before;
+		}
+		return None;
+	}
+	if let Some(view) = view_mut(app, id) {
 		view.history.record(before);
 		view.rev += 1;
-		return Some((out, io::save_result(app, id)));
 	}
-	Some((out, Ok(())))
+	Some((out, io::write(app, id)))
 }
 
 /// Runs `f`, then glides the cards it moved to their new places.
@@ -262,7 +271,7 @@ pub(super) fn chord(app: &mut Tern, id: u64, chord: BoardChord) {
 				return;
 			};
 			file::open(app, file::Open {
-				file: FileRef { host: hosts::LOCAL, path },
+				file: FileRef { host: hosts::host_of(id), path },
 				line: None,
 				col:  None,
 				how:  Where::Beside,
@@ -513,8 +522,11 @@ fn delete(app: &mut Tern, id: u64) {
 }
 
 /// ⌘Z / ⇧⌘Z: the board before the last change (or after the last undo),
-/// written to the file.
+/// written to the file (none on a file that takes no change).
 fn undo(app: &mut Tern, id: u64, redo: bool) {
+	if !io::writable(app, id) {
+		return;
+	}
 	glide(app, id, |app| {
 		let Some(view) = view_mut(app, id) else {
 			return;
@@ -529,7 +541,7 @@ fn undo(app: &mut Tern, id: u64, redo: bool) {
 			view.board = board;
 			view.rev += 1;
 			view.reveal = true;
-			io::save(app, id);
+			let _ = io::write(app, id);
 		}
 	});
 }
@@ -610,10 +622,7 @@ pub(super) fn start_lanes(app: &mut Tern, id: u64) {
 
 /// Reads a block's file again after it failed.
 pub(super) fn retry(app: &mut Tern, id: u64) {
-	if let Some(view) = view_mut(app, id) {
-		view.phase = Phase::Loading;
-		view.touch();
-	}
+	io::unbind(app, id);
 	app.render();
 }
 

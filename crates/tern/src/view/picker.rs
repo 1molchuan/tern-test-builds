@@ -529,7 +529,7 @@ pub fn ask(app: &mut Tern, ask: Ask, reply: Reply) {
 /// (through its daemon); `reply` takes the answer once the picker closes.
 /// A host that isn't connected answers `None` at once.
 pub fn pick_path(app: &mut Tern, ask: PathAsk, reply: PathReply) {
-	let PathAsk { host, dir, title, kind } = ask;
+	let PathAsk { host, dir, title, kind, .. } = ask;
 	let Some(client) = app.session.files_client(host) else {
 		stencil_kit::toast_level(
 			&mut app.ui,

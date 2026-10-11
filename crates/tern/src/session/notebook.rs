@@ -15,11 +15,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use stencil_window::grammar::Grammar;
 
-use super::{Body, Pane, Session, file::Where, hosts};
-
-/// Whether this build can open notebooks (the web client and iOS can't run
-/// a kernel).
-pub const SUPPORTED: bool = cfg!(not(any(target_arch = "wasm32", target_os = "ios")));
+use super::{
+	Body, Pane, Session,
+	file::{FileRef, Where},
+	hosts::{self, HostId},
+};
 
 /// What the right sheet shows (Jupyter Lab's right sidebar panels, one at a
 /// time).
@@ -146,39 +146,48 @@ impl Pane {
 }
 
 impl Session {
-	/// Opens a notebook block holding `path` where `how` says (on this
-	/// machine: notebooks open locally); it takes focus. A notebook already
-	/// open in a block of this host is focused instead ([`Where::Default`]).
-	/// Returns the block's id.
-	pub fn new_notebook(&mut self, path: PathBuf, how: Where) -> u64 {
+	/// Opens a notebook block holding `file` where `how` says, on its host
+	/// (switching the window there); it takes focus. A notebook already open
+	/// in a block of that host is focused instead ([`Where::Default`]).
+	/// Returns the block's id, `None` when the host is not attached.
+	pub fn new_notebook(&mut self, file: FileRef, how: Where) -> Option<u64> {
 		if how == Where::Default
-			&& let Some(id) = self.notebook_showing(&path)
+			&& let Some(id) = self.notebook_block(&file, false)
 		{
-			if self.current_host() != hosts::LOCAL {
-				self.switch_host(hosts::LOCAL);
+			if self.current_host() != file.host {
+				self.switch_host(file.host);
 			}
 			self.focus(id);
-			return id;
+			return Some(id);
 		}
-		self.open_notebook(NotebookBlock::new(path), how)
+		self.open_notebook(file.host, NotebookBlock::new(file.path), how)
 	}
 
-	/// Opens a new, unsaved notebook beside the focused pane that Save
-	/// suggests writing to `path`; returns the block's id.
-	pub fn new_untitled_notebook(&mut self, path: PathBuf) -> u64 {
-		let block = NotebookBlock { untitled: true, ..NotebookBlock::new(path) };
-		self.open_notebook(block, Where::Beside)
+	/// Opens a new, unsaved notebook beside the focused pane on `file`'s
+	/// host that Save suggests writing to `file`'s path; returns the block's
+	/// id, `None` when the host is not attached.
+	pub fn new_untitled_notebook(&mut self, file: FileRef) -> Option<u64> {
+		let block = NotebookBlock { untitled: true, ..NotebookBlock::new(file.path) };
+		self.open_notebook(file.host, block, Where::Beside)
 	}
 
-	/// Whether a notebook block of this host is already named `path`.
-	pub fn notebook_named(&self, path: &Path) -> bool {
-		self.local_notebook(path, true).is_some()
+	/// The paths the notebook blocks on host `host` hold (untitled ones
+	/// too: names a new notebook avoids).
+	pub fn notebook_paths(&self, host: HostId) -> Vec<PathBuf> {
+		self
+			.panes
+			.iter()
+			.filter(|p| hosts::host_of(p.id) == host)
+			.filter_map(Pane::notebook)
+			.map(|b| b.path.clone())
+			.collect()
 	}
 
-	/// Puts `block` where `how` says and focuses it.
-	fn open_notebook(&mut self, block: NotebookBlock, how: Where) -> u64 {
-		if self.current_host() != hosts::LOCAL {
-			self.switch_host(hosts::LOCAL);
+	/// Puts `block` on host `host` where `how` says and focuses it.
+	fn open_notebook(&mut self, host: HostId, block: NotebookBlock, how: Where) -> Option<u64> {
+		self.host(host)?;
+		if self.current_host() != host {
+			self.switch_host(host);
 		}
 		let cwd = block
 			.path
@@ -186,30 +195,25 @@ impl Session {
 			.filter(|p| !p.as_os_str().is_empty())
 			.map_or_else(|| self.start_dir(), Path::to_path_buf);
 		let focus = self.focus_id();
-		let id = self.id();
+		let id = self.id_on(host);
 		self.panes.push(Pane::notebook_block(id, cwd, block));
 		self.put(focus, id, how);
-		id
+		Some(id)
 	}
 
-	/// The local notebook block in a tab holding the saved file `path`.
-	fn notebook_showing(&self, path: &Path) -> Option<u64> {
-		self.local_notebook(path, false)
-	}
-
-	/// The local notebook block in a tab named `path` (`untitled` blocks
-	/// count when asked: they hold no file).
-	fn local_notebook(&self, path: &Path, untitled: bool) -> Option<u64> {
+	/// The notebook block in a tab holding `file` (`untitled` blocks count
+	/// when asked: they hold no file).
+	fn notebook_block(&self, file: &FileRef, untitled: bool) -> Option<u64> {
 		self
 			.tabs
 			.iter()
 			.flat_map(super::Tab::blocks)
-			.filter(|&id| hosts::host_of(id) == hosts::LOCAL)
+			.filter(|&id| hosts::host_of(id) == file.host)
 			.find(|&id| {
 				self
 					.pane(id)
 					.and_then(Pane::notebook)
-					.is_some_and(|b| b.path == path && (untitled || !b.untitled))
+					.is_some_and(|b| b.path == file.path && (untitled || !b.untitled))
 			})
 	}
 
@@ -257,7 +261,10 @@ mod tests {
 	use std::path::PathBuf;
 
 	use super::{NotebookBlock, Sheet};
-	use crate::session::{Pane, Session, file::Where};
+	use crate::session::{
+		Pane, Session,
+		file::{FileRef, Where},
+	};
 
 	#[test]
 	fn blocks_round_trip_and_minimal_ones_take_defaults() {
@@ -276,13 +283,14 @@ mod tests {
 	fn opening_a_notebook_again_focuses_its_block_unless_asked_for_another() {
 		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
 		let path = PathBuf::from("/work/a.ipynb");
-		let first = s.new_notebook(path.clone(), Where::Default);
+		let first = s.new_notebook(FileRef::local(path.clone()), Where::Default).expect("opens");
 		assert_eq!(s.pane(first).map(|p| p.cwd.clone()), Some(PathBuf::from("/work")));
-		let shell = s.new_notebook(PathBuf::from("/work/b.ipynb"), Where::Default);
+		let shell = s.new_notebook(FileRef::local("/work/b.ipynb"), Where::Default);
+		let shell = shell.expect("opens");
 		assert_ne!(shell, first);
-		assert_eq!(s.new_notebook(path.clone(), Where::Default), first);
+		assert_eq!(s.new_notebook(FileRef::local(path.clone()), Where::Default), Some(first));
 		assert_eq!(s.focus_id(), Some(first));
-		let second = s.new_notebook(path, Where::Beside);
+		let second = s.new_notebook(FileRef::local(path), Where::Beside).expect("opens");
 		assert_ne!(second, first, "an explicit placement opens another block");
 		assert!(s.pane(second).and_then(Pane::notebook).is_some());
 	}
@@ -290,7 +298,7 @@ mod tests {
 	#[test]
 	fn setters_change_only_what_differs_and_clamp_widths() {
 		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let id = s.new_notebook(PathBuf::from("/work/a.ipynb"), Where::Default);
+		let id = s.new_notebook(FileRef::local("/work/a.ipynb"), Where::Default).expect("opens");
 		s.set_notebook_sheet_width(id, 5);
 		s.set_notebook_sheet(id, Some(Sheet::Help));
 		let block = s.pane(id).and_then(Pane::notebook).expect("block");

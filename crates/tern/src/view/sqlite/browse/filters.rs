@@ -166,6 +166,12 @@ fn mark(ui: &mut Ui<Tern>, field: FieldHandle, text: &str) {
 pub fn invalid(text: &str) -> Option<String> {
 	let pattern = (text.len() > 2 && text.starts_with('/') && text.ends_with('/'))
 		.then(|| &text[1..text.len() - 1])?;
+	pattern_error(pattern)
+}
+
+/// Why `pattern` does not compile in the dialect `REGEXP` runs.
+#[cfg(not(target_arch = "wasm32"))]
+fn pattern_error(pattern: &str) -> Option<String> {
 	stencil_sqlite::regex::Regex::new(pattern).err().map(|e| {
 		e.to_string()
 			.lines()
@@ -174,6 +180,13 @@ pub fn invalid(text: &str) -> Option<String> {
 			.trim()
 			.to_owned()
 	})
+}
+
+/// A browser tab has no regex engine of its own: the query reports a bad
+/// pattern.
+#[cfg(target_arch = "wasm32")]
+const fn pattern_error(_pattern: &str) -> Option<String> {
+	None
 }
 
 /// Mounts the filter field of grid column `col` (`name`) into `slot`.

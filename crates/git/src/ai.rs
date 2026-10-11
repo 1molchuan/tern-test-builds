@@ -1,11 +1,12 @@
-//! The AI assistant: commit help asked of omp, and the background worker
-//! that runs its requests off the UI thread.
+//! The AI assistant: commit help asked of omp through a [`Gateway`].
 //!
-//! Every request is one chat completion ([`chat`]: a system and a user
-//! message) posted to the window's omp inference server ([`Omp`]), which
-//! brings the user's sign-ins, model roles and fallbacks, so nothing here
-//! holds a key; [`AiConfig::model`] is an omp model selector
-//! ([`DEFAULT_MODEL`]: omp's `commit` role, else its `smol` one).
+//! Every request is one chat completion ([`Ai::chat`]: a system and a user
+//! message) posted to an omp inference server, this machine's
+//! (`omp::Local`) or a host's (Tern's daemon omp session), which brings the
+//! user's sign-ins, model roles and fallbacks there, so nothing here holds
+//! a key; [`Ai::model`] is an omp model selector ([`DEFAULT_MODEL`]: omp's
+//! `commit` role, else its `smol` one). Nothing here blocks or starts a
+//! thread: answers arrive through [`Gateway::drain`] and wake the window.
 //!
 //! Three tasks: [`AiTask::Explain`] (published commits: intent, impact and
 //! affected components as concise Markdown), [`AiTask::Recompose`] (local
@@ -15,28 +16,15 @@
 //! `# type(scope): summary` heading plus up to three `- detail` bullets —
 //! so its messages match `omp commit`. Summaries are conventional-commit
 //! subjects of at most [`SUMMARY_LIMIT`] characters and bodies are wrapped
-//! at the same width. [`chat`] runs any other prompt (AI staging's
+//! at the same width. [`Ai::chat`] builds any other prompt (AI staging's
 //! judgments).
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-use std::{
-	collections::VecDeque,
-	sync::{
-		Arc,
-		atomic::{AtomicU64, Ordering},
-	},
-	time::Instant,
-};
 use std::{fmt::Write as _, time::Duration};
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-use parking_lot::Mutex;
-use serde_json::Value;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-use serde_json::json;
+use serde_json::{Value, json};
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-use crate::omp::{Omp, OmpError};
+/// The gateway path chat completions are posted to.
+pub const CHAT_PATH: &str = "/v1/chat/completions";
 
 /// The omp model selector used when the settings name none: omp's
 /// `commit` role, else its `smol` (fast) role.
@@ -51,18 +39,94 @@ pub const TIMEOUT: Duration = Duration::from_secs(120);
 /// The longest patch sent in a prompt, in bytes; longer patches are cut.
 const MAX_PATCH: usize = 96 * 1024;
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-/// How to ask, and whom.
-#[derive(Clone, Debug)]
-pub struct AiConfig {
+/// An omp inference server: this machine's (`omp::Local`) or a host's
+/// (Tern's daemon omp session). Answers wake the window.
+pub trait Gateway {
+	/// `POST`s `body` to `path` ([`CHAT_PATH`]); [`Self::drain`] gives the
+	/// answer under `ticket` once it came, or why not past `timeout`.
+	fn post(&self, ticket: u64, path: &str, body: &Value, timeout: Duration);
+
+	/// Drops `ticket`'s answer.
+	fn cancel(&self, ticket: u64);
+
+	/// The answers that arrived since the last call: response bodies, or
+	/// why not (display text).
+	fn drain(&self) -> Vec<(u64, Result<Value, String>)>;
+}
+
+/// How to ask: the model and the deadline of one request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ai {
 	/// omp `--model` selector: a model (`sonnet`,
 	/// `anthropic/claude-sonnet-4-6`), a role (`@smol`) or a
 	/// comma-separated list whose first available entry wins.
 	pub model:   String,
-	/// The window's omp inference server.
-	pub omp:     Omp,
 	/// Deadline of one request.
 	pub timeout: Duration,
+}
+
+impl Ai {
+	/// Asks `model` ([`DEFAULT_MODEL`] when blank) within [`TIMEOUT`].
+	pub fn new(model: &str) -> Self {
+		let model = model.trim();
+		let model = if model.is_empty() { DEFAULT_MODEL } else { model };
+		Self { model: model.to_owned(), timeout: TIMEOUT }
+	}
+
+	/// The chat completion body of one system + user prompt.
+	pub fn chat(&self, system: &str, user: &str) -> Value {
+		json!({
+			"model": self.model,
+			"stream": false,
+			"messages": [
+				{ "role": "system", "content": system },
+				{ "role": "user", "content": user },
+			],
+		})
+	}
+
+	/// The chat completion body asking for `task` ([`prompt`]).
+	pub fn request(&self, task: &AiTask) -> Value {
+		let (system, user) = prompt(task);
+		self.chat(system, &user)
+	}
+
+	/// Posts chat completion `body` to `gateway` under `ticket`.
+	pub fn post(&self, gateway: &dyn Gateway, ticket: u64, body: &Value) {
+		tracing::debug!(ticket, model = %self.model, "ai request posted");
+		gateway.post(ticket, CHAT_PATH, body, self.timeout);
+	}
+
+	/// What `answer` to `task`'s request means.
+	pub fn reply(task: &AiTask, answer: Result<Value, String>) -> AiEvent {
+		let parsed = content(answer).and_then(|text| {
+			parse_reply(task, &text).map_err(|error| {
+				tracing::warn!(error = %error, "unusable AI reply");
+				error.to_string()
+			})
+		});
+		match parsed {
+			Ok(reply) => AiEvent::Reply(reply),
+			Err(error) => AiEvent::Failed(error),
+		}
+	}
+}
+
+/// The reply text of a chat completion answer, or why there is none. Logs
+/// the model that answered, never the content.
+pub fn content(answer: Result<Value, String>) -> Result<String, String> {
+	let reply = answer.inspect_err(|error| tracing::warn!(error = %error, "omp request failed"))?;
+	let answered_by = reply
+		.get("model")
+		.and_then(Value::as_str)
+		.unwrap_or_default();
+	tracing::debug!(answered_by, "omp answered");
+	reply
+		.pointer("/choices/0/message/content")
+		.and_then(Value::as_str)
+		.filter(|text| !text.trim().is_empty())
+		.map(str::to_owned)
+		.ok_or_else(|| AiError::NoContent.to_string())
 }
 
 /// What to ask for.
@@ -116,13 +180,9 @@ pub enum AiEvent {
 	Failed(String),
 }
 
-/// A failed AI request.
+/// An unusable AI reply.
 #[derive(Debug, thiserror::Error)]
 pub enum AiError {
-	/// omp could not be asked or answered with an error.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	#[error(transparent)]
-	Omp(#[from] OmpError),
 	/// The reply carried no text.
 	#[error("omp replied with nothing")]
 	NoContent,
@@ -392,64 +452,6 @@ fn cut_patch(patch: &str) -> String {
 	format!("{}\n… patch truncated ({} bytes omitted)", &patch[..end], patch.len() - end)
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-/// Asks omp for `task` and parses the answer.
-pub fn complete(config: &AiConfig, task: &AiTask) -> Result<AiReply, AiError> {
-	let (system, user) = prompt(task);
-	let content = chat(config, system, &user)?;
-	parse_reply(task, &content)
-		.inspect_err(|error| tracing::warn!(error = %error, "unusable AI reply"))
-}
-
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-/// Asks omp one system + user prompt; the reply text.
-///
-/// Blocks until omp answers or [`AiConfig::timeout`] passes. Logs the model
-/// asked for, the one that answered and the latency, never the content.
-pub fn chat(config: &AiConfig, system: &str, user: &str) -> Result<String, AiError> {
-	let _span = tracing::debug_span!("ai_request", model = %config.model).entered();
-	let started = Instant::now();
-	let body = json!({
-		"model": config.model,
-		"stream": false,
-		"messages": [
-			{ "role": "system", "content": system },
-			{ "role": "user", "content": user },
-		],
-	});
-	let result = config
-		.omp
-		.post("/v1/chat/completions", &body, config.timeout)
-		.map_err(AiError::from)
-		.and_then(|reply| {
-			let answered_by = reply
-				.get("model")
-				.and_then(Value::as_str)
-				.unwrap_or_default();
-			tracing::debug!(
-				model = %config.model,
-				answered_by,
-				elapsed = ?started.elapsed(),
-				"omp answered"
-			);
-			reply
-				.pointer("/choices/0/message/content")
-				.and_then(Value::as_str)
-				.filter(|text| !text.trim().is_empty())
-				.map(str::to_owned)
-				.ok_or(AiError::NoContent)
-		});
-	if let Err(error) = &result {
-		tracing::warn!(
-			model = %config.model,
-			error = %error,
-			elapsed = ?started.elapsed(),
-			"omp request failed"
-		);
-	}
-	result
-}
-
 /// Interprets the reply text for `task`.
 pub fn parse_reply(task: &AiTask, content: &str) -> Result<AiReply, AiError> {
 	match task {
@@ -601,117 +603,11 @@ fn line_prefix(line: &str) -> &str {
 	&line[..indent + marker]
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-/// Finished requests awaiting [`Ai::drain`], tagged with their ticket.
-type Inbox = Arc<Mutex<VecDeque<(u64, AiEvent)>>>;
-
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-/// The shared wake callback.
-type Wake = Arc<dyn Fn() + Send + Sync>;
-
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-/// A request for the worker thread.
-struct Job {
-	/// Its ticket.
-	ticket: u64,
-	/// The configuration at submission.
-	config: AiConfig,
-	/// What to ask.
-	task:   AiTask,
-}
-
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-/// The assistant: one `git-ai` worker thread answering requests in
-/// submission order.
-pub struct Ai {
-	/// Requests for the worker; dropping it ends the thread.
-	jobs:   crossbeam_channel::Sender<Job>,
-	/// Finished requests.
-	inbox:  Inbox,
-	/// Runs after each queued event.
-	wake:   Wake,
-	/// Configuration for new requests.
-	config: AiConfig,
-	/// The next ticket.
-	next:   AtomicU64,
-}
-
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-impl Ai {
-	/// Starts the worker; `wake` runs (on the worker thread, or the caller's
-	/// when the worker is gone) after each event is queued.
-	///
-	/// # Panics
-	/// When the operating system cannot start a thread.
-	pub fn spawn(config: AiConfig, wake: impl Fn() + Send + Sync + 'static) -> Self {
-		let (jobs, receiver) = crossbeam_channel::unbounded::<Job>();
-		let inbox = Inbox::default();
-		let wake: Wake = Arc::new(wake);
-		let (thread_inbox, thread_wake) = (Arc::clone(&inbox), Arc::clone(&wake));
-		std::thread::Builder::new()
-			.name(String::from("git-ai"))
-			.spawn(move || {
-				tracing::debug!("AI worker started");
-				for job in receiver {
-					let event = match complete(&job.config, &job.task) {
-						Ok(reply) => AiEvent::Reply(reply),
-						Err(error) => AiEvent::Failed(error.to_string()),
-					};
-					thread_inbox.lock().push_back((job.ticket, event));
-					thread_wake();
-				}
-				tracing::debug!("AI worker stopped");
-			})
-			.expect("spawn the git-ai thread");
-		Self { jobs, inbox, wake, config, next: AtomicU64::new(1) }
-	}
-
-	/// Replaces the configuration used by later requests.
-	pub fn configure(&mut self, config: AiConfig) {
-		self.config = config;
-	}
-
-	/// The configuration for new requests.
-	pub const fn config(&self) -> &AiConfig {
-		&self.config
-	}
-
-	/// Queues `task`; returns its ticket (monotonic).
-	pub fn submit(&self, task: AiTask) -> u64 {
-		let ticket = self.next.fetch_add(1, Ordering::Relaxed);
-		let job = Job { ticket, config: self.config.clone(), task };
-		if self.jobs.send(job).is_ok() {
-			return ticket;
-		}
-		tracing::warn!(ticket, "the AI worker stopped; dropping the request");
-		let event = AiEvent::Failed(String::from("the AI worker stopped"));
-		self.inbox.lock().push_back((ticket, event));
-		(self.wake)();
-		ticket
-	}
-
-	/// Takes every finished request, oldest first.
-	pub fn drain(&self) -> Vec<(u64, AiEvent)> {
-		self.inbox.lock().drain(..).collect()
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
 
-	/// Asks the stand-in omp server ([`crate::omp::tests::fake`]) for `model`.
-	#[cfg(unix)]
-	fn fake(model: &str) -> AiConfig {
-		AiConfig {
-			model:   model.to_owned(),
-			omp:     crate::omp::tests::fake(),
-			timeout: Duration::from_secs(10),
-		}
-	}
-
 	/// An Explain task.
-	#[cfg(unix)]
 	fn explain() -> AiTask {
 		AiTask::Explain {
 			subject: String::from("Add main"),
@@ -721,10 +617,25 @@ mod tests {
 	}
 
 	#[test]
-	#[cfg(unix)]
-	fn complete_reads_the_chat_reply() {
-		let reply = complete(&fake("@smol"), &explain()).unwrap();
-		assert_eq!(reply, AiReply::Explanation(String::from("answer from @smol")));
+	fn requests_carry_the_model_and_replies_read_the_chat_content() {
+		let ai = Ai::new("  ");
+		assert_eq!(ai.model, DEFAULT_MODEL);
+		let body = Ai::new("@smol").request(&explain());
+		assert_eq!(body["model"], "@smol");
+		assert_eq!(body["messages"][1]["role"], "user");
+		let answer = json!({ "choices": [{ "message": { "content": "Intent" } }] });
+		assert_eq!(
+			Ai::reply(&explain(), Ok(answer)),
+			AiEvent::Reply(AiReply::Explanation(String::from("Intent")))
+		);
+		assert_eq!(
+			Ai::reply(&explain(), Ok(json!({}))),
+			AiEvent::Failed(String::from("omp replied with nothing"))
+		);
+		assert_eq!(
+			Ai::reply(&explain(), Err(String::from("omp: 402"))),
+			AiEvent::Failed(String::from("omp: 402"))
+		);
 	}
 
 	#[test]
@@ -832,26 +743,6 @@ mod tests {
 			lines
 				.iter()
 				.any(|l| l.chars().count() > SUMMARY_LIMIT && l.starts_with("code"))
-		);
-	}
-
-	#[test]
-	#[cfg(unix)]
-	fn worker_answers_off_thread_and_wakes() {
-		let (sender, woken) = crossbeam_channel::unbounded();
-		let ai = Ai::spawn(fake("@smol"), move || {
-			let _ = sender.send(());
-		});
-		let ticket = ai.submit(explain());
-		woken.recv_timeout(Duration::from_secs(10)).unwrap();
-		let events = ai.drain();
-		assert!(
-			matches!(
-				events.as_slice(),
-				[(t, AiEvent::Reply(AiReply::Explanation(text)))]
-					if *t == ticket && text == "answer from @smol"
-			),
-			"{events:?}"
 		);
 	}
 }

@@ -15,7 +15,10 @@ use std::path::Path;
 
 use stencil_icons::Icon;
 use stencil_kit::MenuItem;
-use stencil_sqlite::project::{self as sqbpro, Project};
+use stencil_sqlite::{
+	ops::Op,
+	project::{self as sqbpro, Project},
+};
 use stencil_window::{FileFilter, MessageBox, MessageKind, OpenDialog, Pick, SaveDialog};
 
 use super::{Reload, SqliteView, execute, structure, tools};
@@ -135,20 +138,13 @@ pub fn save_to(app: &mut Tern, id: u64, path: &Path, close: bool) {
 	let Some(view) = app.stage.sqlite_mut(id).filter(|v| v.is_open()) else {
 		return;
 	};
-	let (to, shown) = (path.to_path_buf(), crate::session::display_path(path));
-	tools::run(
+	tools::run_shown(
 		view,
 		String::from("Saved the project"),
 		String::from("Couldn't save the project"),
 		Reload::Status,
-		move |c| {
-			let mut project = project;
-			project.db = c.path().map(Path::to_path_buf);
-			project.sync_from(c)?;
-			let xml = sqbpro::write(&project, &to, |t| sqbpro::schema_columns(c.schema(), t));
-			stencil_sqlite::export::write_file(&to, |w| Ok(w.write_all(xml.as_bytes())?))?;
-			Ok(shown)
-		},
+		Op::ProjectXml { project: Box::new(project), path: path.to_path_buf() },
+		crate::session::display_path(path),
 		tools::Then::ProjectSaved { path: path.to_path_buf(), close },
 	);
 	app.render();

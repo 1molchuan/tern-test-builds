@@ -18,8 +18,14 @@
 //! field has focus. Hosts keep their [`Picker`]s (the git dialog's and the
 //! Git preferences page's state) and hear about edits through
 //! [`Picker::on_change`].
+//!
+//! A picker lists where its [`Source`] is: this machine's folders at once,
+//! a remote host's through its daemon ([`poll`] shows them as they
+//! arrive; `~` is that host's home, and repositories are not marked
+//! there).
 
 use std::{
+	cell::RefCell,
 	path::{Path, PathBuf},
 	rc::Rc,
 };
@@ -27,7 +33,7 @@ use std::{
 use stencil_icons::Icon;
 use stencil_ui::{Event, Key, NodeId, ScrollBlock, ui};
 
-use crate::view::Tern;
+use crate::{browse::Source, daemon::client::Depth, view::Tern};
 
 /// Most entries listed at once.
 const LIMIT: usize = 120;
@@ -154,6 +160,16 @@ pub fn complete(text: &str, entry: &Entry) -> String {
 /// Called after the user edits or completes a picker's text.
 pub type OnChange = Rc<dyn Fn(&mut Tern, &str)>;
 
+/// A remote listing a picker waits for.
+struct Pending {
+	/// The listing.
+	listing: crate::daemon::client::Listing,
+	/// The typed name prefix it filters by.
+	prefix:  String,
+	/// The entries that arrived so far.
+	listed:  RefCell<Vec<crate::browse::Entry>>,
+}
+
 /// One mounted picker's state.
 #[derive(Clone)]
 pub struct Picker {
@@ -173,6 +189,10 @@ pub struct Picker {
 	sel:           usize,
 	/// The user moved the highlight (Enter then completes).
 	navigated:     bool,
+	/// Where it lists.
+	source:        Source,
+	/// The remote listing being waited for.
+	pending:       Option<Rc<Pending>>,
 	/// Hears edits and completions.
 	pub on_change: OnChange,
 }
@@ -188,6 +208,8 @@ pub struct Opts<'a> {
 	/// Keep the list open under the field (dialogs) instead of dropping it
 	/// down while focused (preferences).
 	pub inline:      bool,
+	/// Where it lists (the host the path is on).
+	pub source:      Source,
 	/// Hears edits and completions.
 	pub on_change:   OnChange,
 }
@@ -221,6 +243,8 @@ pub fn mount(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
 		entries:   Vec::new(),
 		sel:       0,
 		navigated: false,
+		source:    opts.source.clone(),
+		pending:   None,
 		on_change: Rc::clone(&opts.on_change),
 	};
 	fill(app, &mut picker);
@@ -235,32 +259,113 @@ fn find(app: &mut Tern, input: NodeId) -> Option<&mut Picker> {
 	app.prefs.git.pickers.iter_mut().find(|p| p.input == input)
 }
 
-/// Re-lists `picker`'s completions from its text.
+/// What an empty list says: why the folder could not be listed
+/// (`missing`), else why nothing matches `prefix`.
+fn empty_note(kind: Kind, prefix: &str, missing: Option<String>) -> String {
+	if let Some(missing) = missing {
+		missing
+	} else if prefix.is_empty() {
+		String::from("Empty folder")
+	} else if kind == Kind::File {
+		format!("“{prefix}” is a new file")
+	} else {
+		format!("Nothing named “{prefix}…” here yet")
+	}
+}
+
+/// Re-lists `picker`'s completions from its text: at once on this
+/// machine, as they arrive from a remote host ([`poll`]).
 fn fill(app: &mut Tern, picker: &mut Picker) {
-	let home = stencil_platform::user::home();
 	let text = app.ui.input_value(picker.input).to_owned();
-	picker.entries = completions(&text, picker.kind, home.as_deref());
 	picker.sel = 0;
 	picker.navigated = false;
 	let (dir, prefix) = split(&text);
+	if let Source::Remote(client) = &picker.source {
+		let dir_path = expand(&dir, Some(Path::new("~")));
+		let depth = Depth::Children { hidden: prefix.starts_with('.') };
+		let listing = client.list_dir(&dir_path.to_string_lossy(), depth, picker.kind == Kind::Dir);
+		picker.entries = Vec::new();
+		picker.pending =
+			Some(Rc::new(Pending { listing, prefix: prefix.clone(), listed: RefCell::default() }));
+		app.ui.toggle_class(picker.root, "repo", false);
+		app.ui
+			.set_text(picker.here, &dir_path.display().to_string());
+		render(app, picker, &prefix, || String::from("Listing…"));
+		return;
+	}
+	let home = stencil_platform::user::home();
+	picker.entries = completions(&text, picker.kind, home.as_deref());
+	picker.pending = None;
 	let dir_path = expand(&dir, home.as_deref());
 	let target = expand(&text, home.as_deref());
+	app.ui
+		.toggle_class(picker.root, "repo", target.is_dir() && is_repo(&target));
+	app.ui
+		.set_text(picker.here, &tilde(&dir_path, home.as_deref()));
+	let missing =
+		(!dir_path.is_dir()).then(|| format!("{} does not exist", tilde(&dir_path, home.as_deref())));
+	render(app, picker, &prefix, || empty_note(picker.kind, &prefix, missing));
+}
+
+/// Shows remote listings that finished in the pickers waiting for them.
+pub fn poll(app: &mut Tern) {
+	let waiting: Vec<NodeId> = app
+		.git
+		.dialog
+		.pickers
+		.iter()
+		.chain(&app.prefs.git.pickers)
+		.filter(|p| p.pending.is_some())
+		.map(|p| p.input)
+		.collect();
+	for input in waiting {
+		let Some(mut picker) = find(app, input).cloned() else {
+			continue;
+		};
+		let Some(pending) = picker.pending.take() else {
+			continue;
+		};
+		let (more, done) = pending.listing.drain();
+		pending.listed.borrow_mut().extend(more);
+		if !done {
+			continue;
+		}
+		let want = pending.prefix.to_lowercase();
+		let mut entries: Vec<Entry> = pending
+			.listed
+			.take()
+			.into_iter()
+			.filter(|e| e.name().to_lowercase().starts_with(&want))
+			.filter(|e| e.dir || picker.kind == Kind::File)
+			.map(|e| Entry { name: e.name().to_owned(), dir: e.dir, repo: false })
+			.collect();
+		entries.sort_by(|a, b| {
+			b.dir
+				.cmp(&a.dir)
+				.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+		});
+		entries.truncate(LIMIT);
+		picker.entries = entries;
+		if let Some(root) = pending.listing.root() {
+			app.ui.set_text(picker.here, &root);
+		}
+		let note = || empty_note(picker.kind, &pending.prefix, pending.listing.error());
+		render(app, &picker, &pending.prefix, note);
+		if let Some(slot) = find(app, input) {
+			*slot = picker;
+		}
+	}
+}
+
+/// Lists `picker`'s entries (the typed `prefix` in bold), or `note` when
+/// there are none.
+fn render(app: &mut Tern, picker: &Picker, prefix: &str, note: impl FnOnce() -> String) {
 	let ui = &mut app.ui;
-	ui.toggle_class(picker.root, "repo", target.is_dir() && is_repo(&target));
 	ui.toggle_class(picker.root, "has", !picker.entries.is_empty());
-	ui.set_text(picker.here, &tilde(&dir_path, home.as_deref()));
 	ui.clear_children(picker.list);
 	let list = picker.list;
 	if picker.entries.is_empty() {
-		let note = if !dir_path.is_dir() {
-			format!("{} does not exist", tilde(&dir_path, home.as_deref()))
-		} else if prefix.is_empty() {
-			String::from("Empty folder")
-		} else if picker.kind == Kind::File {
-			format!("“{prefix}” is a new file")
-		} else {
-			format!("Nothing named “{prefix}…” here yet")
-		};
+		let note = note();
 		ui!(ui, list => <div class="pp-empty">{note}</div>);
 		return;
 	}

@@ -1,0 +1,310 @@
+//! Agent blocks as Carly's `inspect agents` and `cx.agents:list()` see
+//! them, and the prompts Carly and plugins give them: an agent started with
+//! its first prompt (`cx.agents:start`, Carly's `agents` tool), a prompt for
+//! one running (`cx.agents:ask`), each delivered once the program is ready
+//! for it.
+
+use std::path::PathBuf;
+
+use serde_json::{Value as Json, json};
+use stencil_term::surface::{Document, Kind, Node, Surface};
+
+use crate::{
+	session::{Pane, Session, hosts},
+	settings::AgentPlacement,
+	view::{Tern, read::Caps},
+};
+
+/// A surface node's `role` prop (`omp.tool.edit`, …), empty without one.
+pub fn role(node: &Node) -> &str {
+	node
+		.props()
+		.get("role")
+		.and_then(Json::as_str)
+		.unwrap_or("")
+}
+
+/// The first shown node at or below `node` (depth first) that passes `test`.
+pub fn find<'a>(
+	doc: &'a Document,
+	node: &'a Node,
+	test: &impl Fn(&Node) -> bool,
+) -> Option<&'a Node> {
+	if node.props().get("hidden").and_then(Json::as_bool) == Some(true) {
+		return None;
+	}
+	if test(node) {
+		return Some(node);
+	}
+	doc.children(node).find_map(|child| find(doc, child, test))
+}
+
+/// The `omp.session` chat surface of agent `pane`, live or ended.
+pub fn chat(pane: &Pane) -> Option<&Surface> {
+	pane
+		.term
+		.as_ref()
+		.or(pane.ended.as_ref())?
+		.screen()
+		.surfaces()
+		.iter()
+		.rev()
+		.find(|surface| surface.role() == Some("omp.session"))
+}
+
+/// Whether the agent's program is gone: its state's `exited`, without the
+/// walk of the chat for open prompts.
+pub const fn exited(pane: &Pane) -> bool {
+	pane.exited.is_some() || pane.error.is_some() || pane.ended.is_some()
+}
+
+/// Where a new agent block opens, by name (`split`/`beside`, `tab`/
+/// `new_tab`, `replace_if_alone`).
+///
+/// # Errors
+///
+/// Another name.
+pub fn placement(how: &str) -> Result<AgentPlacement, String> {
+	match how {
+		"split" | "beside" => Ok(AgentPlacement::Split),
+		"tab" | "new_tab" => Ok(AgentPlacement::NewTab),
+		"replace_if_alone" => Ok(AgentPlacement::ReplaceIfAlone),
+		_ => Err(String::from("how must be split, tab or replace_if_alone")),
+	}
+}
+
+/// Starts an agent block running `command` (Settings' agent command when
+/// `None`) in `cwd` on the current session's host, placed as `placement`
+/// says (Settings' when `None`), its first prompt `prompt` delivered once
+/// it is ready; `carly` marks Carly's turn ([`Pane::carly_turn`]). Its pane
+/// id.
+///
+/// # Errors
+///
+/// A blank command, directory or prompt.
+pub fn start(
+	app: &mut Tern,
+	cwd: PathBuf,
+	command: Option<String>,
+	prompt: String,
+	placement: Option<AgentPlacement>,
+	carly: bool,
+) -> Result<u64, String> {
+	let command = command.unwrap_or_else(|| app.session.settings.agent_command.clone());
+	if command.trim().is_empty() || cwd.as_os_str().is_empty() || prompt.trim().is_empty() {
+		return Err(String::from("agent command, cwd and prompt must not be blank"));
+	}
+	let id = app.session.new_agent(cwd, command, placement);
+	let pane = app.session.pane_mut(id).expect("new agent");
+	pane.agent_prompt = Some(prompt);
+	pane.agent_pending = true;
+	pane.carly_turn = carly;
+	poll(&mut app.session);
+	Ok(id)
+}
+
+/// An atomic native submission or a PTY fallback once the program is ready.
+enum Delivery {
+	Native(Json),
+	Pty,
+}
+
+/// Whether the program can accept this prompt, not merely edit its composer.
+fn ready(pane: &Pane, prompt: &str) -> Result<Option<Delivery>, String> {
+	let Some(term) = pane.term.as_ref().filter(|_| pane.alive()) else {
+		return Ok(None);
+	};
+	let surfaces = term.screen().surfaces();
+	let omp = surfaces.app() == Some("omp")
+		|| pane.command.as_deref().is_some_and(|command| {
+			crate::program::Program::of_line(command) == crate::program::Program::Omp
+		});
+	if let Some(surface) = surfaces.live() {
+		if surface.state() != stencil_term::SurfaceState::Live {
+			return Ok(None);
+		}
+		let omp = omp || surface.role() == Some("omp.session");
+		if omp && !surfaces.features().send {
+			return Err(String::from(
+				"native omp does not support prompt send; update omp to a version advertising the TSP \
+				 send feature",
+			));
+		}
+		let doc = surface.doc();
+		let target_ready = |node: &Node| {
+			matches!(node.kind(), Kind::Editor | Kind::Input)
+				&& node.props().get("readonly").and_then(Json::as_bool) != Some(true)
+				&& node.props().get("disabled").and_then(Json::as_bool) != Some(true)
+				&& (!surfaces.features().send
+					|| node.props().get("sendable").and_then(Json::as_bool) == Some(true))
+		};
+		let target = if omp {
+			find(doc, doc.root(), &|node| {
+				if !target_ready(node) || doc.focus() != Some(node.id()) {
+					return false;
+				}
+				let mut ancestor = Some(node);
+				while let Some(node) = ancestor {
+					if role(node) == "omp.editor" || role(node).starts_with("omp.composer") {
+						return true;
+					}
+					ancestor = node.parent().and_then(|id| doc.get(id));
+				}
+				false
+			})
+		} else {
+			find(doc, doc.root(), &target_ready)
+		};
+		return Ok(target.map(|node| {
+			if surfaces.features().send {
+				Delivery::Native(json!({ "ev": "send", "sf": surface.id(),
+					"id": node.id(), "text": prompt }))
+			} else {
+				Delivery::Pty
+			}
+		}));
+	}
+	Ok((!omp && pane.at_prompt()).then_some(Delivery::Pty))
+}
+
+/// Delivers window-owned prompts once, independently of their launching VM.
+pub fn poll(session: &mut Session) -> bool {
+	let mut changed = false;
+	for pane in &mut session.panes {
+		if exited(pane) {
+			changed |= pane.agent_prompt.is_some()
+				|| pane.agent_pending
+				|| pane.agent_error.is_some()
+				|| pane.carly_turn;
+			pane.agent_prompt = None;
+			pane.agent_pending = false;
+			pane.agent_error = None;
+			pane.carly_turn = false;
+			continue;
+		}
+		let Some(prompt) = pane
+			.agent_prompt
+			.as_deref()
+			.filter(|_| pane.agent_error.is_none())
+		else {
+			continue;
+		};
+		match ready(pane, prompt) {
+			Ok(Some(delivery)) => {
+				let prompt = pane.agent_prompt.take().expect("queued prompt");
+				type_prompt(pane, &prompt, delivery);
+				changed = true;
+			},
+			Err(error) => {
+				pane.agent_error = Some(error);
+				pane.agent_pending = false;
+				pane.carly_turn = false;
+				changed = true;
+			},
+			Ok(None) => {},
+		}
+	}
+	changed
+}
+
+/// Queues or submits exactly once; concurrent pending prompts never
+/// overwrite.
+///
+/// # Errors
+///
+/// A blank prompt, an agent gone, exited or failing, or one with a prompt
+/// pending.
+pub fn submit(app: &mut Tern, id: u64, prompt: &str) -> Result<(), String> {
+	if prompt.trim().is_empty() {
+		return Err(String::from("agent prompt must not be blank"));
+	}
+	let pane = app.session.pane_mut(id).ok_or("agent is gone")?;
+	if exited(pane) {
+		return Err(String::from("agent has exited"));
+	}
+	if let Some(error) = &pane.agent_error {
+		return Err(error.clone());
+	}
+	if pane.agent_prompt.is_some() || pane.agent_pending {
+		return Err(String::from("agent already has a pending prompt"));
+	}
+	if let Some(delivery) = ready(pane, prompt)? {
+		type_prompt(pane, prompt, delivery);
+	} else {
+		pane.agent_prompt = Some(prompt.to_owned());
+		pane.agent_pending = true;
+	}
+	Ok(())
+}
+
+/// Prompts agent `id` ([`submit`]); `carly` marks Carly's turn
+/// ([`Pane::carly_turn`]): `cx.agents:ask` and Carly's `agents` tool.
+///
+/// # Errors
+///
+/// As [`submit`].
+pub fn ask(app: &mut Tern, id: u64, prompt: &str, carly: bool) -> Result<(), String> {
+	submit(app, id, prompt)?;
+	if carly && let Some(pane) = app.session.pane_mut(id) {
+		pane.carly_turn = true;
+	}
+	Ok(())
+}
+
+/// Shared delivery path for initial prompts and subsequent conversation asks.
+fn type_prompt(pane: &mut Pane, prompt: &str, delivery: Delivery) {
+	let term = pane.term.as_mut().expect("ready agent");
+	match delivery {
+		Delivery::Native(event) => term.respond(|screen| screen.surface_event(&event)),
+		Delivery::Pty => {
+			term.paste(prompt, Vec::new());
+			term.write(b"\r");
+		},
+	}
+	pane.agent_pending = true;
+}
+
+/// Which sessions an agent inspection includes.
+#[derive(Clone, Copy)]
+pub struct AgentScope {
+	/// Includes other sessions as well as the current one.
+	pub all_sessions: bool,
+}
+
+/// Agent panes in the selected session scope, never ordinary terminals.
+pub fn agents(session: &Session, scope: AgentScope) -> impl Iterator<Item = &Pane> {
+	session.panes.iter().filter(move |pane| {
+		crate::view::read::kind(pane) == "agent"
+			&& session
+				.pane_space(pane.id)
+				.is_some_and(|space| scope.all_sessions || space == session.space)
+	})
+}
+
+/// The existing inspect pane record, shared without changing its fields.
+pub fn pane_info(app: &Tern, pane: &Pane) -> Json {
+	let mut value = crate::view::read::info(app, pane);
+	value["host"] = json!(hosts::host_of(pane.id));
+	value["session"] = json!(app.session.pane_space(pane.id));
+	value["alive"] = json!(pane.alive());
+	value["agent_command"] = json!(pane.command);
+	value["progress"] = pane.progress.as_ref().map_or(
+		Json::Null,
+		|(state, percent)| json!({ "state": format!("{state:?}").to_lowercase(), "percent": percent }),
+	);
+	value
+}
+
+/// The paged direct inspect agent result, with session scope independent of
+/// kind.
+pub fn inspect(app: &Tern, caps: &Caps, scope: AgentScope) -> Json {
+	let mut values = agents(&app.session, scope).map(|pane| pane_info(app, pane));
+	let skipped = values
+		.by_ref()
+		.take(caps.from.unwrap_or(1).saturating_sub(1))
+		.count();
+	let rows: Vec<_> = values.by_ref().take(caps.rows).collect();
+	let more = values.count();
+	json!({ "first": skipped + 1, "total": skipped + rows.len() + more,
+		"rows": rows, "more": more })
+}

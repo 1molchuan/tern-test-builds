@@ -31,8 +31,14 @@ stencil-canvas.workspace = true
 stencil-color.workspace = true
 stencil-diff.workspace = true
 stencil-editor.workspace = true
+# SQLite blocks: table encodings and Browse Data's clipboard parsing.
+encoding_rs.workspace = true
+regex.workspace = true
 stencil-encoding.workspace = true
 stencil-files.workspace = true
+# Git blocks: the repository model, views' state and AI help on every target;
+# the engine (it runs the `git` executable) on process targets.
+stencil-git.workspace = true
 stencil-icons.workspace = true
 stencil-image.workspace = true
 stencil-kit.workspace = true
@@ -95,13 +101,13 @@ p521.workspace = true
 rsa.workspace = true
 rustls.workspace = true
 sha1.workspace = true
-# Browse Data: conditional formats' `/regex/` conditions and table encodings.
-encoding_rs.workspace = true
-regex.workspace = true
 tokio.workspace = true
 url.workspace = true
 # The daemon's state file: its chunks' identity and its saves' checksums.
 xxhash-rust.workspace = true
+# Signing in to the Stencil account the closed beta requires (`account`),
+# and notebook outputs' `http(s)` images (a browser tab fetches its own).
+ureq.workspace = true
 
 # The remote service's host key and access policy: it serves from a Unix
 # host; iOS and Windows are only clients.
@@ -109,14 +115,10 @@ xxhash-rust.workspace = true
 rcgen.workspace = true
 toml.workspace = true
 
-# Signing in to the Stencil account the closed beta requires (`account`):
-# desktop windows only.
+# Desktop windows only.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
-ureq.workspace = true
 # Updates made from the build installed and a patch (`update::tree`).
 stencil-hpatch.workspace = true
-# Git blocks: the git client core (it runs the `git` executable).
-stencil-git.workspace = true
 stencil-acp.workspace = true
 stencil-acpchat.workspace = true
 

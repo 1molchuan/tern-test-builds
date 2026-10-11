@@ -33,10 +33,9 @@ use stencil_kit::{
 	toast_level,
 };
 use stencil_sqlite::{
-	Error,
-	csv::Progress,
-	export::{self, DumpOptions, DumpWhat},
+	export::{DumpOptions, DumpWhat},
 	ident::{self, ObjectId},
+	ops::{Dest, Op, Reply},
 	schema::Schema,
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
@@ -536,19 +535,21 @@ fn start(app: &mut Tern, id: u64, path: PathBuf) {
 	let file = path
 		.file_name()
 		.map_or_default(|n| n.to_string_lossy().into_owned());
-	super::job(app, id, &format!("Exporting {file}…"), move |conn, meter| {
-		let _span = tracing::debug_span!("sqlite.export_sql", path = %path.display()).entered();
-		let result = export::dump_to_file(conn, &options, &path, &mut |p: Progress| {
-			meter.tick(p.done, p.total)
-		});
-		Box::new(move |app: &mut Tern, id: u64| landed(app, id, &path, result))
+	let op = Op::Dump { options, dest: Dest::File(path.clone()) };
+	super::job(app, id, &format!("Exporting {file}…"), op, move |app: &mut Tern, id, reply| {
+		let result = match reply {
+			Reply::Exported(results) => results.into_iter().next(),
+			_ => None,
+		};
+		let result = result.unwrap_or_else(|| Err(Some(String::from("The export didn't run"))));
+		landed(app, id, &path, result);
 	});
 }
 
-/// The dump finished.
-fn landed(app: &mut Tern, id: u64, path: &Path, result: stencil_sqlite::Result<()>) {
+/// The dump finished (`Err(None)`: stopped).
+fn landed(app: &mut Tern, id: u64, path: &Path, result: Result<u64, Option<String>>) {
 	match result {
-		Ok(()) => {
+		Ok(_) => {
 			super::close(app, id);
 			toast_level(
 				&mut app.ui,
@@ -557,7 +558,7 @@ fn landed(app: &mut Tern, id: u64, path: &Path, result: stencil_sqlite::Result<(
 				&path.display().to_string(),
 			);
 		},
-		Err(Error::Interrupted) => {
+		Err(None) => {
 			toast_level(
 				&mut app.ui,
 				ToastLevel::Info,
@@ -565,9 +566,8 @@ fn landed(app: &mut Tern, id: u64, path: &Path, result: stencil_sqlite::Result<(
 				"Stopped; nothing was written.",
 			);
 		},
-		Err(e) => {
+		Err(Some(message)) => {
 			tracing::warn!(path = %path.display(), "SQL export failed");
-			let message = e.to_string();
 			super::error(app, id, Some(&message));
 			toast_level(&mut app.ui, ToastLevel::Error, "Export cancelled or failed.", &message);
 		},

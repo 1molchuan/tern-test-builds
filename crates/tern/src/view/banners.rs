@@ -806,10 +806,7 @@ fn let_go(app: &mut Tern, slot: NodeId) {
 /// Keeps the stack under Carly while she shows (she takes the same
 /// corner); under the layout's bar otherwise (banners.css).
 fn place(app: &mut Tern) {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	let below = super::carly::bottom(app);
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	let below: Option<f32> = None;
 	let stack = app.banners.stack;
 	match below {
 		Some(y) => {

@@ -7,13 +7,10 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
-crossbeam-channel.workspace = true
-parking_lot.workspace = true
 serde.workspace = true
 # Exact float parsing: metadata floats are written back in Python's shortest
 # repr, which only matches when the parsed value is the nearest double.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
-sha2.workspace = true
 stencil-encoding.workspace = true
 # Markdown cells rendered to HTML in the HTML export.
 stencil-markdown.workspace = true
@@ -21,6 +18,12 @@ thiserror.workspace = true
 tracing.workspace = true
 # Cell ids: `SystemTime::now` panics on wasm32-unknown-unknown.
 web-time.workspace = true
+
+# The kernel process, its pipes and its installed package: process targets only.
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
+crossbeam-channel.workspace = true
+parking_lot.workspace = true
+sha2.workspace = true
 
 # Interrupting the kernel's process group.
 [target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]

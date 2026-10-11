@@ -6,13 +6,16 @@
 //! daemon: it posts inference requests to the daemon's shared
 //! `omp auth-gateway stdio` ([`OmpRequest::Post`]), any number in flight,
 //! each answered under its ticket ([`OmpReply::Posted`]) in whatever order
-//! they finish. Built on every target: the window side runs everywhere.
+//! they finish. From [`super::wire::CARLY_LEVEL`] the daemon also hosts the
+//! window's Carly ([`OmpRequest::Agent`], [`OmpReply::Agent`]): one per user
+//! and window key, parked when her holder goes. Built on every target: the
+//! window side runs everywhere.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// What a window asks an omp session.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OmpRequest {
 	/// POST `body` to `path` (`/v1/chat/completions`) of the host's shared
 	/// `omp auth-gateway stdio`, answered by [`OmpReply::Posted`] under
@@ -32,7 +35,11 @@ pub enum OmpRequest {
 		/// The post.
 		ticket: u64,
 	},
-	/// End the session: answers in flight are dropped.
+	/// A message for this window's hosted Carly (level
+	/// [`super::wire::CARLY_LEVEL`]).
+	Agent(stencil_carly::remote::Request),
+	/// End the session: answers in flight are dropped and a held Carly
+	/// parks.
 	Close,
 }
 
@@ -47,6 +54,8 @@ pub enum OmpReply {
 		/// The response body, or why not.
 		result: Result<Value, OmpFailure>,
 	},
+	/// What the window's hosted Carly reports.
+	Agent(stencil_carly::remote::Reply),
 }
 
 /// Why a post has no answer (`stencil_git::omp::OmpError` on the host, plus

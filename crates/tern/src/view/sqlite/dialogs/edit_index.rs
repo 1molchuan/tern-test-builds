@@ -23,8 +23,9 @@ use stencil_kit::{
 	SelectOption, TextField, ToastLevel, form,
 };
 use stencil_sqlite::{
-	conn::{Conn, Source, generate_savepoint_name},
+	conn::generate_savepoint_name,
 	ident::ObjectId,
+	ops::{Op, Reply},
 	schema::{Create, Field, Index, IndexedColumn, Order, Schema, Table},
 };
 use stencil_ui::{Component, Event, Key, NodeId, Tag, Ui, ui};
@@ -337,14 +338,13 @@ pub(super) fn open(app: &mut Tern, id: u64, index: Option<ObjectId>, table: Opti
 	});
 	app.ui.focus(name_input);
 	// DB4S sets its savepoint as the dialog opens.
-	super::query(app, id, move |conn: &mut Conn| -> super::Landing {
-		let set = conn.set_savepoint(&savepoint).map_err(|e| e.to_string());
-		Box::new(move |app: &mut Tern, id: u64| match set {
+	super::query(app, id, Op::Savepoint { name: savepoint }, |app: &mut Tern, id: u64, reply| {
+		match landed(reply) {
 			Ok(()) => super::refresh(app, id),
 			Err(e) => {
 				super::error(app, id, Some(&format!("Couldn't set a savepoint to return to: {e}")));
 			},
-		})
+		}
 	});
 	app.render();
 }
@@ -825,17 +825,12 @@ fn list_key(app: &mut Tern, id: u64, list: List, ev: &mut Event) {
 
 // Accept and cancel.
 
-/// Drops the edited index (when editing), then creates the new one; the
-/// error says which step failed (DB4S's messages).
-fn save(conn: &mut Conn, drop: Option<&str>, create: &str) -> Result<(), String> {
-	if let Some(drop) = drop {
-		conn
-			.execute(drop, Source::App)
-			.map_err(|e| format!("Deleting the old index failed:\n{e}"))?;
+/// A [`Reply::Landed`]'s result, or why the reply is another.
+fn landed(reply: Reply) -> Result<(), String> {
+	match reply {
+		Reply::Landed(landed) => landed.result.map(|_| ()),
+		other => Err(format!("unexpected reply: {other:?}")),
 	}
-	conn
-		.execute(create, Source::App)
-		.map_err(|e| format!("Creating the index failed:\n{e}"))
 }
 
 /// The primary action: creates the index (DB4S `accept`).
@@ -860,28 +855,21 @@ pub(super) fn accept(app: &mut Tern, id: u64) {
 	let handle = d.handle;
 	super::error(app, id, None);
 	handle.set_busy(&mut app.ui, true);
-	super::query(app, id, move |conn: &mut Conn| -> super::Landing {
-		let failed = save(conn, drop.as_deref(), &create).err().inspect(|_| {
-			// Take back a drop that went through and stay where the
-			// dialog started.
-			let _ = conn.revert_to_savepoint(&savepoint);
-			let _ = conn.set_savepoint(&savepoint);
-		});
-		Box::new(move |app: &mut Tern, id: u64| {
-			match failed {
-				None => {
-					stencil_kit::toast_level(
-						&mut app.ui,
-						ToastLevel::Success,
-						&format!("{verb} index {name}"),
-						&format!("on {on}"),
-					);
-					super::close(app, id);
-				},
-				Some(e) => super::error(app, id, Some(&e)),
-			}
-			super::refresh(app, id);
-		})
+	let op = Op::IndexSave { drop, create, savepoint };
+	super::query(app, id, op, move |app: &mut Tern, id: u64, reply| {
+		match landed(reply) {
+			Ok(()) => {
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Success,
+					&format!("{verb} index {name}"),
+					&format!("on {on}"),
+				);
+				super::close(app, id);
+			},
+			Err(e) => super::error(app, id, Some(&e)),
+		}
+		super::refresh(app, id);
 	});
 	app.render();
 }
@@ -889,21 +877,16 @@ pub(super) fn accept(app: &mut Tern, id: u64) {
 /// Esc, Cancel or ×: back to the savepoint set on opening (DB4S `reject`).
 pub(super) fn cancelled(app: &mut Tern, id: u64, d: &EditIndex) {
 	let savepoint = d.savepoint.clone();
-	super::query(app, id, move |conn: &mut Conn| -> super::Landing {
-		let reverted = conn
-			.revert_to_savepoint(&savepoint)
-			.map_err(|e| e.to_string());
-		Box::new(move |app: &mut Tern, id: u64| {
-			if let Err(e) = reverted {
-				stencil_kit::toast_level(
-					&mut app.ui,
-					ToastLevel::Error,
-					"Couldn't take the changes back",
-					&e,
-				);
-			}
-			super::refresh(app, id);
-		})
+	super::query(app, id, Op::RevertTo { name: savepoint }, |app: &mut Tern, id: u64, reply| {
+		if let Err(e) = landed(reply) {
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't take the changes back",
+				&e,
+			);
+		}
+		super::refresh(app, id);
 	});
 }
 

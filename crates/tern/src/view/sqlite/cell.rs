@@ -64,11 +64,12 @@ use stencil_sqlite::{
 };
 use stencil_textbuf::{Rope, Transaction};
 use stencil_ui::{Component, Event, Key, NodeId, Ui, css::Length, ui};
-use stencil_window::grammar::{Arg, Grammar, OnOff};
-#[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{
-	CommandError, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog, Settle,
+	DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog,
+	grammar::{Arg, Grammar, OnOff},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_window::{CommandError, Settle};
 
 use self::hex::HexEditor;
 use super::{AreaAsk, SqliteView};
@@ -86,6 +87,9 @@ use crate::{
 pub const SLOT: u32 = 0xffff;
 /// How often an externally edited file is checked (ms).
 const WATCH_MS: f64 = 1000.0;
+/// Whether the sheet reads and writes this window's files (import, export,
+/// the external editor): not in a browser tab, whose pages name no paths.
+const WINDOW_FILES: bool = cfg!(not(target_arch = "wasm32"));
 
 /// The grid a cell comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -514,6 +518,10 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 		ui.set_attr(node, "title", title(chord));
 	}
 	ui.set_attr(r.apply, "title", "Apply data to cell  ⌘⏎");
+	if !WINDOW_FILES {
+		ui.set_attr(r.import, "hidden", "");
+		ui.set_attr(r.export, "hidden", "");
+	}
 	CellView {
 		root: r.root,
 		empty: r.empty,
@@ -724,32 +732,24 @@ fn ask_unsaved(app: &mut Tern, id: u64, next: Next, then: Option<Then>, cancel: 
 	let at = format!("row={}, column={}", cell.row + 1, cell.name);
 	cv.resolving = Some(Resolving { cell, next, then: then.into_iter().collect() });
 	tracing::debug!(block = id, cancel, "cell edits: asking apply or discard");
-	#[cfg(not(target_arch = "wasm32"))]
-	{
-		let mut buttons = vec![String::from("Apply"), String::from("Discard")];
-		if cancel {
-			buttons.push(String::from("Cancel"));
-		}
-		let dialog = app.system.message_box(MessageBox {
-			kind: MessageKind::Question,
-			title: Some(String::from("Unsaved data in the cell editor")),
-			message: String::from("Unsaved data in the cell editor"),
-			detail: Some(format!(
-				"The cell editor contains data not yet applied to the database.\nDo you want to apply \
-				 the edited data to {at}?"
-			)),
-			buttons,
-			default: 0,
-			cancel: cancel.then_some(2),
-			checkbox: None,
-		});
-		super::track(app, dialog, id, AreaAsk::Cell(Asked::Unsaved));
+	let mut buttons = vec![String::from("Apply"), String::from("Discard")];
+	if cancel {
+		buttons.push(String::from("Cancel"));
 	}
-	#[cfg(target_arch = "wasm32")]
-	{
-		let _ = at;
-		apply_resolving(app, id);
-	}
+	let dialog = app.system.message_box(MessageBox {
+		kind: MessageKind::Question,
+		title: Some(String::from("Unsaved data in the cell editor")),
+		message: String::from("Unsaved data in the cell editor"),
+		detail: Some(format!(
+			"The cell editor contains data not yet applied to the database.\nDo you want to apply the \
+			 edited data to {at}?"
+		)),
+		buttons,
+		default: 0,
+		cancel: cancel.then_some(2),
+		checkbox: None,
+	});
+	super::track(app, dialog, id, AreaAsk::Cell(Asked::Unsaved));
 }
 
 /// Apply in the "apply the edited data?" box: the buffer goes to the
@@ -768,7 +768,6 @@ fn apply_resolving(app: &mut Tern, id: u64) {
 
 /// Discard in the "apply the edited data?" box: the cell shows again,
 /// then the sheet moves on.
-#[cfg(not(target_arch = "wasm32"))]
 fn discard_resolving(app: &mut Tern, id: u64) {
 	if let Some((ui, cv, settings)) = parts(app, id) {
 		load(ui, cv, settings);
@@ -1351,16 +1350,22 @@ fn cell_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			.on_click(move |app: &mut Tern| self::chord(app, id, chord))
 	};
 	let hex = cv.mode == Mode::Binary;
-	vec![
+	let mut items = vec![
 		item(Chord::Apply, Icon::Check, ro || !cv.modified),
 		item(Chord::SetNull, Icon::SlashCircle, ro),
 		item(Chord::Discard, Icon::Revert, !cv.modified),
 		MenuItem::separator(),
-		item(Chord::Import, Icon::Download, ro),
-		item(Chord::ImportReference, Icon::Link, ro),
-		item(Chord::Export, Icon::Share, cv.null),
-		item(Chord::ExportDump, Icon::Binary, cv.null || !hex),
-		item(Chord::OpenExternal, Icon::Open, cv.null),
+	];
+	if WINDOW_FILES {
+		items.extend([
+			item(Chord::Import, Icon::Download, ro),
+			item(Chord::ImportReference, Icon::Link, ro),
+			item(Chord::Export, Icon::Share, cv.null),
+			item(Chord::ExportDump, Icon::Binary, cv.null || !hex),
+			item(Chord::OpenExternal, Icon::Open, cv.null),
+		]);
+	}
+	items.extend([
 		item(
 			Chord::OpenDefault,
 			Icon::Globe,
@@ -1374,7 +1379,8 @@ fn cell_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		check(Chord::WordWrap, s.editor_word_wrap, false),
 		check(Chord::AutoFormat, s.indent_compact, false),
 		check(Chord::SortKeys, s.sort_keys, !s.indent_compact),
-	]
+	]);
+	items
 }
 
 /// The ⋯ menu under its button.
@@ -1668,29 +1674,26 @@ fn apply_to(app: &mut Tern, id: u64, cell: CellRef) {
 					unmodified(app, id);
 					return;
 				}
-				#[cfg(not(target_arch = "wasm32"))]
-				{
-					// The edited cell stays the target while the box is up.
-					cv.resolving.get_or_insert_with(|| Resolving {
-						cell: cell.clone(),
-						next: Next::Stay,
-						then: Vec::new(),
-					});
-					let dialog = app.system.message_box(MessageBox {
-						kind:     MessageKind::Warning,
-						title:    Some(String::from("Invalid data for this mode")),
-						message:  String::from("Invalid data for this mode"),
-						detail:   Some(format!(
-							"The cell contains invalid {what} data. Reason: {reason}. Do you really want \
-							 to apply it to the cell?"
-						)),
-						buttons:  vec![String::from("Apply"), String::from("Cancel")],
-						default:  1,
-						cancel:   Some(1),
-						checkbox: None,
-					});
-					super::track(app, dialog, id, AreaAsk::Cell(Asked::Invalid(value)));
-				}
+				// The edited cell stays the target while the box is up.
+				cv.resolving.get_or_insert_with(|| Resolving {
+					cell: cell.clone(),
+					next: Next::Stay,
+					then: Vec::new(),
+				});
+				let dialog = app.system.message_box(MessageBox {
+					kind:     MessageKind::Warning,
+					title:    Some(String::from("Invalid data for this mode")),
+					message:  String::from("Invalid data for this mode"),
+					detail:   Some(format!(
+						"The cell contains invalid {what} data. Reason: {reason}. Do you really want to \
+						 apply it to the cell?"
+					)),
+					buttons:  vec![String::from("Apply"), String::from("Cancel")],
+					default:  1,
+					cancel:   Some(1),
+					checkbox: None,
+				});
+				super::track(app, dialog, id, AreaAsk::Cell(Asked::Invalid(value)));
 			} else {
 				let new = if settings.indent_compact {
 					let compact = if cv.mode == Mode::Json {
@@ -1913,7 +1916,6 @@ fn load_cell(
 }
 
 /// The import filters, the mode's first (DB4S `importData`).
-#[cfg(not(target_arch = "wasm32"))]
 fn import_filters(mode: Mode) -> Vec<FileFilter> {
 	let f = |name: &str, ext: &[&str]| FileFilter {
 		name:       name.to_owned(),
@@ -1944,31 +1946,28 @@ fn import_filters(mode: Mode) -> Vec<FileFilter> {
 /// Import from file… (`reference`: Save file reference…, which loads the
 /// path as text).
 pub fn ask_import(app: &mut Tern, id: u64, reference: bool) {
-	#[cfg(not(target_arch = "wasm32"))]
-	{
-		let Some(cv) = app.stage.sqlite(id).map(|v| &v.cell) else {
-			return;
-		};
-		if cv.read_only || cv.cell.is_none() {
-			return;
-		}
-		let filters = if reference {
-			Vec::new()
-		} else {
-			import_filters(cv.mode)
-		};
-		let dialog = app.system.open_dialog(OpenDialog {
-			title: Some(String::from(if reference {
-				"Choose a file to reference"
-			} else {
-				"Choose a file to import"
-			})),
-			button: Some(String::from(if reference { "Reference" } else { "Import" })),
-			filters,
-			..OpenDialog::default()
-		});
-		super::track(app, dialog, id, AreaAsk::Cell(Asked::Import { reference }));
+	let Some(cv) = app.stage.sqlite(id).map(|v| &v.cell) else {
+		return;
+	};
+	if cv.read_only || cv.cell.is_none() {
+		return;
 	}
+	let filters = if reference {
+		Vec::new()
+	} else {
+		import_filters(cv.mode)
+	};
+	let dialog = app.system.open_dialog(OpenDialog {
+		title: Some(String::from(if reference {
+			"Choose a file to reference"
+		} else {
+			"Choose a file to import"
+		})),
+		button: Some(String::from(if reference { "Reference" } else { "Import" })),
+		filters,
+		..OpenDialog::default()
+	});
+	super::track(app, dialog, id, AreaAsk::Cell(Asked::Import { reference }));
 }
 
 /// Reads `path` into the buffer (`reference`: its path as text).
@@ -2028,59 +2027,56 @@ fn extension(kind: Kind, mode: Mode) -> &'static str {
 
 /// Export to file… (`dump`: as the hex editor's readable dump).
 pub fn ask_export(app: &mut Tern, id: u64, dump: bool) {
-	#[cfg(not(target_arch = "wasm32"))]
-	{
-		let Some(view) = app.stage.sqlite(id) else {
-			return;
-		};
-		let cv = &view.cell;
-		let Some(bytes) = cv.bytes(&app.ui) else {
-			return;
-		};
-		let kind = data::kind(&bytes);
-		let f = |name: &str, ext: &[&str]| FileFilter {
-			name:       name.to_owned(),
-			extensions: ext.iter().map(|e| (*e).to_owned()).collect(),
-		};
-		let mut filters = if dump {
-			vec![f("Hex dump files (*.dat *.bin)", &["dat", "bin"])]
-		} else {
-			match kind {
-				Kind::Image(image) => {
-					vec![f(
-						&format!("{} image (*.{})", image.format.label(), image.format.extension()),
-						&[image.format.extension()],
-					)]
-				},
-				Kind::Svg { .. } => vec![f("SVG files (*.svg)", &["svg"])],
-				Kind::Binary => vec![f("Binary files (*.bin)", &["bin"])],
-				Kind::Json => vec![f("JSON files (*.json *.js)", &["json", "js"])],
-				Kind::Xml => vec![f("XML files (*.xml)", &["xml"])],
-				_ if cv.mode == Mode::Xml => {
-					vec![f("XML files (*.xml)", &["xml"]), f("Text files (*.txt)", &["txt"])]
-				},
-				_ => vec![f("Text files (*.txt)", &["txt"]), f("XML files (*.xml)", &["xml"])],
-			}
-		};
-		filters.push(f("All files (*)", &["*"]));
-		let ext = if dump {
-			"dat"
-		} else {
-			extension(kind, cv.mode)
-		};
-		let name = cv
-			.cell
-			.as_ref()
-			.map_or_else(|| String::from("cell"), |c| c.name.clone());
-		let dialog = app.system.save_dialog(SaveDialog {
-			title: Some(String::from("Choose a filename to export data")),
-			button: Some(String::from("Export")),
-			name: Some(format!("{name}.{ext}")),
-			filters,
-			..SaveDialog::default()
-		});
-		super::track(app, dialog, id, AreaAsk::Cell(Asked::Export { dump }));
-	}
+	let Some(view) = app.stage.sqlite(id) else {
+		return;
+	};
+	let cv = &view.cell;
+	let Some(bytes) = cv.bytes(&app.ui) else {
+		return;
+	};
+	let kind = data::kind(&bytes);
+	let f = |name: &str, ext: &[&str]| FileFilter {
+		name:       name.to_owned(),
+		extensions: ext.iter().map(|e| (*e).to_owned()).collect(),
+	};
+	let mut filters = if dump {
+		vec![f("Hex dump files (*.dat *.bin)", &["dat", "bin"])]
+	} else {
+		match kind {
+			Kind::Image(image) => {
+				vec![f(
+					&format!("{} image (*.{})", image.format.label(), image.format.extension()),
+					&[image.format.extension()],
+				)]
+			},
+			Kind::Svg { .. } => vec![f("SVG files (*.svg)", &["svg"])],
+			Kind::Binary => vec![f("Binary files (*.bin)", &["bin"])],
+			Kind::Json => vec![f("JSON files (*.json *.js)", &["json", "js"])],
+			Kind::Xml => vec![f("XML files (*.xml)", &["xml"])],
+			_ if cv.mode == Mode::Xml => {
+				vec![f("XML files (*.xml)", &["xml"]), f("Text files (*.txt)", &["txt"])]
+			},
+			_ => vec![f("Text files (*.txt)", &["txt"]), f("XML files (*.xml)", &["xml"])],
+		}
+	};
+	filters.push(f("All files (*)", &["*"]));
+	let ext = if dump {
+		"dat"
+	} else {
+		extension(kind, cv.mode)
+	};
+	let name = cv
+		.cell
+		.as_ref()
+		.map_or_else(|| String::from("cell"), |c| c.name.clone());
+	let dialog = app.system.save_dialog(SaveDialog {
+		title: Some(String::from("Choose a filename to export data")),
+		button: Some(String::from("Export")),
+		name: Some(format!("{name}.{ext}")),
+		filters,
+		..SaveDialog::default()
+	});
+	super::track(app, dialog, id, AreaAsk::Cell(Asked::Export { dump }));
 }
 
 /// Writes the buffer (or its hex dump) to `path`.
@@ -2153,7 +2149,6 @@ pub fn open_external(app: &mut Tern, id: u64) {
 	}
 	let written = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
 	tracing::info!(block = id, path = %path.display(), "cell opened in its default app");
-	#[cfg(not(target_arch = "wasm32"))]
 	app.system.open_path(path.clone());
 	let now = app.ui.now;
 	if let Some(view) = app.stage.sqlite_mut(id)
@@ -2296,7 +2291,6 @@ pub fn open_default(app: &mut Tern, id: u64) {
 				Target::Url(u) => u.clone(),
 				Target::Path(p) => p.display().to_string(),
 			};
-			#[cfg(not(target_arch = "wasm32"))]
 			match target {
 				Target::Url(u) => app.system.open_url(u),
 				Target::Path(p) => app.system.open_path(p),
@@ -2383,7 +2377,6 @@ pub fn paste(app: &mut Tern, id: u64, text: &str) -> bool {
 }
 
 /// A native dialog the sheet opened answered.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 	match (asked, result) {
 		(Asked::Unsaved, DialogResult::Message { button: 0, .. }) => apply_resolving(app, id),
@@ -2430,10 +2423,10 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 		Chord::Apply => inside && !cv.read_only,
 		Chord::Discard => inside && cv.modified,
 		Chord::CopyHexAscii => inside && hex,
-		Chord::SetNull | Chord::Import | Chord::ImportReference => !cv.read_only,
-		Chord::Overwrite => !cv.read_only,
-		Chord::Export | Chord::OpenExternal => !cv.null,
-		Chord::ExportDump => hex && !cv.null,
+		Chord::SetNull | Chord::Overwrite => !cv.read_only,
+		Chord::Import | Chord::ImportReference => WINDOW_FILES && !cv.read_only,
+		Chord::Export | Chord::OpenExternal => WINDOW_FILES && !cv.null,
+		Chord::ExportDump => WINDOW_FILES && hex && !cv.null,
 		Chord::OpenDefault => !cv.null && matches!(cv.mode, Mode::Text | Mode::RtlText),
 		Chord::WordWrap | Chord::AutoFormat | Chord::AutoSwitch | Chord::Focus => true,
 		Chord::SortKeys => app.session.settings.sqlite.indent_compact,

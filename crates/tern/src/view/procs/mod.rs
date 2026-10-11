@@ -86,6 +86,9 @@ const NARROW: f32 = 680.0;
 /// Below this width (the sheet's px) it also drops the id and GPU columns
 /// and keeps only the CPU meter (`tiny`): a picture in picture.
 const TINY: f32 = 480.0;
+/// How long a remote host's feed stays without a block of it after a plugin
+/// or Carly last asked for its processes ([`request`]).
+const KEEP: Duration = Duration::from_secs(30);
 
 /// The window's samplers and what they last sampled, one per machine whose
 /// processes its blocks show, shared by that machine's blocks.
@@ -98,11 +101,20 @@ pub struct Procs {
 	interval: usize,
 	/// Sampling paused by hand.
 	paused:   bool,
+	/// Remote hosts whose feeds stay without a block of them, until when
+	/// ([`request`]).
+	kept:     HashMap<HostId, web_time::Instant>,
 }
 
 impl Default for Procs {
 	fn default() -> Self {
-		Self { wake: None, feeds: HashMap::new(), interval: 2, paused: false }
+		Self {
+			wake:     None,
+			feeds:    HashMap::new(),
+			interval: 2,
+			paused:   false,
+			kept:     HashMap::new(),
+		}
 	}
 }
 
@@ -130,10 +142,15 @@ impl Procs {
 		true
 	}
 
-	/// This machine's latest process inventory, after adopting any newer
-	/// background sample.
-	pub fn latest_snapshot(&mut self) -> Option<&Snapshot> {
-		let feed = self.feeds.get_mut(&hosts::LOCAL)?;
+	/// Host `host`'s latest process inventory (this machine's for a host on
+	/// it), after adopting any newer background sample.
+	pub fn latest_snapshot(&mut self, host: HostId) -> Option<&Snapshot> {
+		let host = if hosts::on_this_machine(host) {
+			hosts::LOCAL
+		} else {
+			host
+		};
+		let feed = self.feeds.get_mut(&host)?;
 		feed.take();
 		feed.snapshot.as_deref()
 	}
@@ -732,14 +749,31 @@ pub fn sync(app: &mut Tern) {
 	for view in app.stage.procs_views_ref() {
 		*machines.entry(hosts::host_of(view.id)).or_default() |= visible.contains(&view.id);
 	}
-	// This machine's sampler stays (paused) for plugins and Carly.
-	app.procs
-		.feeds
-		.retain(|host, _| *host == hosts::LOCAL || machines.contains_key(host));
+	// This machine's sampler stays (paused) for plugins and Carly, as do
+	// the remote hosts they asked about lately.
+	let now = web_time::Instant::now();
+	app.procs.kept.retain(|_, until| *until > now);
+	let Procs { feeds, kept, .. } = &mut app.procs;
+	feeds.retain(|host, _| {
+		*host == hosts::LOCAL || machines.contains_key(host) || kept.contains_key(host)
+	});
 	if !machines.contains_key(&hosts::LOCAL)
 		&& let Some(feed) = app.procs.feeds.get_mut(&hosts::LOCAL)
 	{
 		feed.run(false, every);
+	}
+	let asked: Vec<HostId> = app
+		.procs
+		.kept
+		.keys()
+		.copied()
+		.filter(|host| !machines.contains_key(host))
+		.collect();
+	for host in asked {
+		connect(app, host);
+		if let Some(feed) = app.procs.feeds.get_mut(&host) {
+			feed.run(false, every);
+		}
 	}
 	for (&host, &shown) in &machines {
 		connect(app, host);
@@ -805,7 +839,7 @@ fn connect(app: &mut Tern, host: HostId) {
 			if !matches!(feed.source, Source::None) {
 				feed.switch(Source::None);
 			}
-			let old = super::hosts::too_old(&name(), "see its processes here");
+			let old = super::hosts::too_old(name(), "see its processes here");
 			feed.note = Some(format!("{}. {}", old.title, old.detail));
 		},
 		// Out of reach: a session keeps its last sample until the link is
@@ -818,6 +852,40 @@ fn connect(app: &mut Tern, host: HostId) {
 		},
 		None => {},
 	}
+}
+
+/// Starts or refreshes host `host`'s sampler for a plugin's or Carly's
+/// reading, without blocking the window thread.
+///
+/// This machine's sampler for a host on it, else a session with the host's
+/// daemon, kept 30 s past the last request when no block of the host shows.
+///
+/// # Errors
+///
+/// Why the host's processes can't be read here.
+pub fn request(app: &mut Tern, host: HostId) -> Result<(), String> {
+	if hosts::on_this_machine(host) {
+		return if app.procs.request_snapshot() {
+			Ok(())
+		} else {
+			Err(String::from("Process sampling is unavailable on this platform."))
+		};
+	}
+	app.procs.kept.insert(host, web_time::Instant::now() + KEEP);
+	connect(app, host);
+	let every = interval(app);
+	let feed = app.procs.feeds.entry(host).or_default();
+	if matches!(feed.source, Source::None) {
+		return Err(
+			feed
+				.note
+				.clone()
+				.unwrap_or_else(|| String::from("The host's processes can't be read.")),
+		);
+	}
+	feed.run(true, every);
+	feed.refresh();
+	Ok(())
 }
 
 /// Applies a sample or a signal's outcome that landed since the last sync
@@ -928,10 +996,10 @@ fn own(id: u64) -> Option<u32> {
 	hosts::on_this_machine(hosts::host_of(id)).then(std::process::id)
 }
 
-/// Whether block `id`'s processes can be profiled: this machine's, where
-/// processes can be sampled.
+/// Whether block `id`'s processes can be profiled: another host's (its
+/// daemon samples them), or this machine's where processes can be sampled.
 fn profiles(id: u64) -> bool {
-	stencil_platform::profile::SUPPORTED && hosts::on_this_machine(hosts::host_of(id))
+	!hosts::on_this_machine(hosts::host_of(id)) || stencil_platform::profile::SUPPORTED
 }
 
 /// The bar's controls: the list/tree switch, pause, the interval, the
@@ -1508,15 +1576,15 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 }
 
 /// The process to profile: the one selected in the focused task-manager
-/// block (id and name), where processes can be sampled.
-pub fn profile_target(app: &Tern) -> Option<(u32, String)> {
+/// block (its host, id and name), where processes can be sampled.
+pub fn profile_target(app: &Tern) -> Option<(HostId, u32, String)> {
 	let id = app.session.focus_id().filter(|_| focused(app))?;
 	if !profiles(id) {
 		return None;
 	}
 	let snap = app.procs.snapshot_of(id)?;
 	match app.stage.procs(id)?.picked(&snap).as_slice() {
-		[p] => Some((p.pid, p.name.clone())),
+		[p] => Some((hosts::host_of(id), p.pid, p.name.clone())),
 		_ => None,
 	}
 }
@@ -1526,7 +1594,7 @@ pub fn profile_target(app: &Tern) -> Option<(u32, String)> {
 fn profile_selected(app: &mut Tern, id: u64) {
 	if let [(pid, name)] = targets(app, id).as_slice() {
 		let (pid, name) = (*pid, name.clone());
-		super::profiler::record(app, pid, &name);
+		super::profiler::record(app, hosts::host_of(id), pid, &name);
 	}
 }
 
@@ -1894,11 +1962,18 @@ fn sampled(app: &Tern) -> bool {
 		.is_some_and(|v| v.shown.is_some())
 }
 
-/// Reads a capped process inventory from the existing background sampler.
-pub fn inspect(app: &mut Tern, caps: &super::read::Caps) -> serde_json::Value {
+/// Reads a capped process inventory of host `host` from its background
+/// sampler ([`request`]).
+pub fn inspect(app: &mut Tern, host: HostId, caps: &super::read::Caps) -> serde_json::Value {
 	use serde_json::json;
 
-	let Some(snapshot) = app.procs.latest_snapshot() else {
+	let machine = if hosts::on_this_machine(host) {
+		app.session.hosts().iter().find(|h| h.is_local())
+	} else {
+		app.session.host(host)
+	}
+	.map(|h| h.name.as_str());
+	let Some(snapshot) = app.procs.latest_snapshot(host) else {
 		return json!({
 			"supported": stencil_procs::SUPPORTED,
 			"sampled": false,
@@ -1972,7 +2047,7 @@ pub fn inspect(app: &mut Tern, caps: &super::read::Caps) -> serde_json::Value {
 	json!({
 		"supported": true,
 		"sampled": true,
-		"machine": app.session.hosts().iter().find(|host| host.is_local()).map(|host| host.name.as_str()),
+		"machine": machine,
 		"totals": totals,
 		"first": from + 1,
 		"total": total,

@@ -18,7 +18,7 @@ use stencil_plugins::vm::{Awaitable, Context, Owner, Profile, Setup, Slice, Step
 
 use super::tools::{Outcome, Pending};
 use crate::{
-	plugins::cx::{self, Caller},
+	plugins::{cx, ops::Caller},
 	view::Tern,
 };
 
@@ -218,9 +218,9 @@ pub fn definition() -> Tool {
 
 fn conversation(app: &Tern) -> u64 {
 	app.carly
-		.agent
+		.brain
 		.as_ref()
-		.map_or(0, stencil_carly::Agent::conversation)
+		.map_or(0, super::brain::Brain::conversation)
 }
 
 fn create(app: &Tern) -> Result<State, String> {
@@ -350,9 +350,9 @@ pub fn canvas_action(app: &mut Tern, event: &serde_json::Value) -> bool {
 		origin: Origin::Action,
 		turn:   app
 			.carly
-			.agent
+			.brain
 			.as_ref()
-			.map_or(0, stencil_carly::Agent::turn),
+			.map_or(0, super::brain::Brain::turn),
 	};
 	state.callers.insert(n, caller.clone());
 	vm.set_callback_scope(n);
@@ -405,9 +405,9 @@ pub fn run(app: &mut Tern, call: &Call) -> Outcome {
 	}
 	let turn = app
 		.carly
-		.agent
+		.brain
 		.as_ref()
-		.map_or(0, stencil_carly::Agent::turn);
+		.map_or(0, super::brain::Brain::turn);
 	let state = app.carly.lua.as_mut().expect("Lua state just created");
 	state.next += 1;
 	let thread = match state.vm.load(&format!("lua#{}", state.next), code) {

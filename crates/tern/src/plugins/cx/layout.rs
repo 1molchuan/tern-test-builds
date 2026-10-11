@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{
 	layout::{Dir, Place, Rect},
+	plugins::ops::layout::{begin, launch_dir},
 	session::{Launch, PluginBlock, Session, TabSpec, hosts},
 	view::Tern,
 };
@@ -25,7 +26,7 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 		let host = prepare_launch(&app.session, &cx.caller, anchor, &mut launch)?;
 		let shown = Shown::capture(&app.session);
 
-		layout_ext::begin(&mut app, &cx.caller);
+		begin(&mut app, &cx.caller);
 		if let Some(host) = host {
 			app.session.switch_host(host);
 		}
@@ -46,7 +47,7 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 			let host = prepare_launch(&app.session, &cx.caller, Some(target), &mut launch)?;
 			let shown = Shown::capture(&app.session);
 
-			layout_ext::begin(&mut app, &cx.caller);
+			begin(&mut app, &cx.caller);
 			if let Some(host) = host {
 				app.session.switch_host(host);
 			}
@@ -88,7 +89,7 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 			let pane = app_id(pane);
 			let shown = Shown::capture(&app.session);
 
-			layout_ext::begin(&mut app, &cx.caller);
+			begin(&mut app, &cx.caller);
 			let ok = app.session.move_pane(pane, app_id(target), place);
 			finish(&mut app, shown, (ok && reveal).then_some(pane));
 			Ok(ok)
@@ -98,7 +99,7 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 		let side = dir(&side)?;
 		let mut app = borrow(&cx.app)?;
 
-		layout_ext::begin(&mut app, &cx.caller);
+		begin(&mut app, &cx.caller);
 		Ok(resize(&mut app, app_id(pane), side, cells))
 	});
 	methods.add_method("tab", |_, cx, (spec, opts): (Table, Option<Table>)| {
@@ -115,7 +116,7 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 		};
 		let shown = Shown::capture(&app.session);
 
-		layout_ext::begin(&mut app, &cx.caller);
+		begin(&mut app, &cx.caller);
 		if let Some(host) = host {
 			app.session.switch_host(host);
 		}
@@ -152,11 +153,8 @@ fn caller_location(
 	anchor: Option<u64>,
 	cwd: Option<&Path>,
 ) -> mlua::Result<Option<(hosts::HostId, PathBuf)>> {
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	let _ = (session, anchor, cwd);
 	match caller {
 		Caller::Plugin(_) => Ok(None),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Caller::Carly { .. } => terminal_location(session, anchor, cwd)
 			.map(Some)
 			.map_err(mlua::Error::runtime),
@@ -164,7 +162,6 @@ fn caller_location(
 }
 
 /// An OSC 7 directory from an SSH hop must never become a local path.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn terminal_location(
 	session: &Session,
 	anchor: Option<u64>,
@@ -190,18 +187,6 @@ fn terminal_location(
 		None => pane.map_or_else(|| Session::shell_home(host), |pane| pane.cwd.clone()),
 	};
 	Ok((host, path))
-}
-
-/// Expands a launch directory using the target host's shell home.
-pub(super) fn launch_dir(host: hosts::HostId, cwd: Option<&Path>, fallback: &Path) -> PathBuf {
-	match cwd {
-		Some(path) if path == Path::new("~") => Session::shell_home(host),
-		Some(path) => match path.strip_prefix("~") {
-			Ok(rest) => Session::shell_home(host).join(rest),
-			Err(_) => path.to_path_buf(),
-		},
-		None => fallback.to_path_buf(),
-	}
 }
 
 fn normalize_tab(host: hosts::HostId, inherited: &Path, spec: &mut TabSpec) {

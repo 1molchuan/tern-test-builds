@@ -13,30 +13,26 @@
 //! `git apply --cached` semantics); accepted untracked and binary files
 //! are staged whole — together one [`Op::StageSelection`].
 //!
-//! The judge is omp ([`ai::chat`]) asked for level probabilities as JSON;
+//! The units are read where the repository is ([`Job::StageUnits`]); the
+//! judge is omp asked through a [`Gateway`] for level probabilities as JSON
+//! ([`Judge`], a state machine the window steps as answers arrive);
 //! [`parse_level`] reads them.
+//!
+//! [`Job::StageUnits`]: crate::worker::Job::StageUnits
 
-use std::fmt::Write as _;
+use std::{collections::HashMap, fmt::Write as _};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-use std::{
-	io::Read as _,
-	path::Path,
-	sync::{
-		Arc,
-		atomic::{AtomicBool, AtomicUsize, Ordering},
-	},
-};
+use std::{io::Read as _, path::Path};
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-use crate::{Repo, ai::AiConfig, lines};
+use crate::{Repo, lines};
 use crate::{
-	ai,
+	ai::{self, Ai, Gateway},
 	model::{FileHunks, LineSel},
 	ops::Op,
+	worker::Units,
 };
 
 /// Judgments in flight at once.
@@ -54,7 +50,7 @@ const VERIFY_CHARS: usize = 600;
 pub const NONE_THRESHOLD: f64 = 0.5;
 
 /// What one unit is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UnitKind {
 	/// One hunk of a modified file (its `+`/`-` lines).
 	Hunk,
@@ -79,7 +75,7 @@ impl UnitKind {
 }
 
 /// One independently judged piece of the working tree.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Unit {
 	/// The file.
 	pub path:      String,
@@ -230,6 +226,20 @@ pub fn read_head(path: &Path) -> Option<String> {
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+/// The units of `repo`'s unstaged changes to the `tracked` paths (their
+/// hunks) and the `untracked` files (their heads) ([`Job::StageUnits`]).
+///
+/// [`Job::StageUnits`]: crate::worker::Job::StageUnits
+pub fn read_units(repo: &Repo, tracked: &[String], untracked: &[String]) -> Result<Units, String> {
+	let hunks = lines::unstaged_hunks(repo, tracked).map_err(|e| e.to_string())?;
+	let heads = untracked
+		.iter()
+		.map(|path| (path.clone(), read_head(&repo.root.join(path))))
+		.collect();
+	let (units, paths) = units(hunks, heads);
+	Ok(Units { units, paths })
+}
+
 /// System message of a unit judgment.
 const UNIT_SYSTEM: &str = "You judge which working-tree changes belong to a git commit the user \
                            described. Reply with one JSON object and nothing else.";
@@ -403,177 +413,153 @@ pub fn decide(units: &[Unit], total_files: usize, scores: &[f64], none: Option<f
 	Plan { op, outcome }
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-/// Progress and result of a background run.
-#[derive(Default)]
-struct Shared {
+/// What a judgment ticket in flight waits for.
+#[derive(Clone, Copy, Debug)]
+enum Slot {
+	/// The judgment of the unit at this index.
+	Unit(usize),
+	/// The verification pick.
+	Verify,
+}
+
+/// One AI staging run's judgments: posts up to [`CONCURRENCY`] unit
+/// judgments at once through a [`Gateway`], then the verification pick, and
+/// decides the [`Plan`]. It starts no thread: the window steps it with the
+/// answers that arrived.
+#[derive(Debug)]
+pub struct Judge {
+	/// What the user asked to stage.
+	instruction: String,
+	/// The model and deadline asked.
+	ai:          Ai,
+	/// The units judged.
+	units:       Vec<Unit>,
+	/// Every changed path (contrast for the judge).
+	paths:       Vec<String>,
+	/// The next unit to post.
+	next:        usize,
+	/// Tickets in flight.
+	in_flight:   HashMap<u64, Slot>,
+	/// Each unit's settled judgment.
+	results:     Vec<Option<Result<f64, String>>>,
+	/// Units judged so far.
+	settled:     usize,
+	/// The units' scores once every one settled (the verification waits).
+	scores:      Option<Vec<f64>>,
 	/// The latest progress line.
-	progress: String,
-	/// The finished plan or error (taken once).
-	result:   Option<Result<Plan, String>>,
+	progress:    String,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-/// A background AI staging run.
-pub struct Run {
-	/// Progress and result.
-	shared: Arc<Mutex<Shared>>,
-	/// Set to stop early.
-	cancel: Arc<AtomicBool>,
-}
-
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-impl Run {
-	/// Starts judging `repo`'s unstaged `tracked` and `untracked` paths
-	/// against `instruction` on a background thread; `wake` runs after
-	/// every progress update and at the end.
-	///
-	/// # Panics
-	/// When the operating system cannot start a thread.
-	pub fn spawn(
-		repo: Repo,
-		config: AiConfig,
-		instruction: String,
-		tracked: Vec<String>,
-		untracked: Vec<String>,
-		wake: impl Fn() + Send + Sync + 'static,
-	) -> Self {
-		let shared = Arc::new(Mutex::new(Shared::default()));
-		let cancel = Arc::new(AtomicBool::new(false));
-		let (s, c) = (Arc::clone(&shared), Arc::clone(&cancel));
-		std::thread::Builder::new()
-			.name(String::from("git-ai-stage"))
-			.spawn(move || {
-				let report = |line: String| {
-					s.lock().progress = line;
-					wake();
-				};
-				let result = run(&repo, &config, &instruction, &tracked, &untracked, &report, &c);
-				match &result {
-					Ok(plan) => tracing::debug!(
-						matched_files = plan.outcome.matched_files,
-						staged_hunks = plan.outcome.staged_hunks,
-						whole_files = plan.outcome.whole_files,
-						"ai staging planned"
-					),
-					Err(error) if c.load(Ordering::Relaxed) => {
-						tracing::debug!(error = %error, "ai staging canceled");
-					},
-					Err(error) => tracing::warn!(error = %error, "ai staging failed"),
-				}
-				s.lock().result = Some(result);
-				wake();
-			})
-			.expect("spawn the git-ai-stage thread");
-		Self { shared, cancel }
-	}
-
-	/// The latest progress line.
-	pub fn progress(&self) -> String {
-		self.shared.lock().progress.clone()
-	}
-
-	/// The result, once (then `None`).
-	pub fn take(&self) -> Option<Result<Plan, String>> {
-		self.shared.lock().result.take()
-	}
-
-	/// Asks the run to stop (it answers with an error).
-	pub fn cancel(&self) {
-		self.cancel.store(true, Ordering::Relaxed);
-	}
-}
-
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-impl Drop for Run {
-	fn drop(&mut self) {
-		self.cancel();
-	}
-}
-
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-/// The whole run: read, judge, verify, decide.
-fn run(
-	repo: &Repo,
-	config: &AiConfig,
-	instruction: &str,
-	tracked: &[String],
-	untracked: &[String],
-	report: &(dyn Fn(String) + Sync),
-	cancel: &AtomicBool,
-) -> Result<Plan, String> {
-	if tracked.is_empty() && untracked.is_empty() {
-		return Err(String::from("No unstaged changes to filter"));
-	}
-	report(String::from("Reading changes…"));
-	let hunks = lines::unstaged_hunks(repo, tracked).map_err(|e| e.to_string())?;
-	let heads = untracked
-		.iter()
-		.map(|path| (path.clone(), read_head(&repo.root.join(path))))
-		.collect();
-	let (units, paths) = units(hunks, heads);
-	let total = units.len();
-	let _span = tracing::debug_span!("ai_stage", units = total, files = paths.len()).entered();
-	report(format!("Judging 0/{total} changes…"));
-	let next = AtomicUsize::new(0);
-	let settled = AtomicUsize::new(0);
-	let results: Vec<Mutex<Option<Result<f64, String>>>> =
-		(0..total).map(|_| Mutex::new(None)).collect();
-	std::thread::scope(|scope| {
-		for _ in 0..CONCURRENCY.min(total) {
-			std::thread::Builder::new()
-				.name(String::from("git-ai-judge"))
-				.spawn_scoped(scope, || {
-					loop {
-						let at = next.fetch_add(1, Ordering::Relaxed);
-						if at >= total || cancel.load(Ordering::Relaxed) {
-							break;
-						}
-						let prompt = unit_prompt(instruction, &paths, &units[at]);
-						let score = ai::chat(config, UNIT_SYSTEM, &prompt)
-							.map_err(|e| e.to_string())
-							.and_then(|reply| {
-								parse_level(&reply, "part_of_it")
-									.ok_or_else(|| String::from("unreadable judgment"))
-							});
-						*results[at].lock() = Some(score);
-						let done = settled.fetch_add(1, Ordering::Relaxed) + 1;
-						report(format!("Judging {done}/{total} changes…"));
-					}
-				})
-				.expect("spawn a git-ai-judge thread");
+impl Judge {
+	/// Judges `units` against `instruction`, asking `ai`'s model.
+	pub fn new(instruction: String, ai: Ai, units: Units) -> Self {
+		let Units { units, paths } = units;
+		let total = units.len();
+		Self {
+			instruction,
+			ai,
+			results: vec![None; total],
+			units,
+			paths,
+			next: 0,
+			in_flight: HashMap::new(),
+			settled: 0,
+			scores: None,
+			progress: format!("Judging 0/{total} changes…"),
 		}
-	});
-	if cancel.load(Ordering::Relaxed) {
-		return Err(String::from("AI staging was canceled"));
 	}
-	let results = results
-		.into_iter()
-		.map(|r| {
-			r.into_inner()
-				.unwrap_or_else(|| Err(String::from("not judged")))
-		})
-		.collect();
-	let scores = verdicts(results)?;
-	let ranked = candidates(&scores);
-	let none = if ranked.is_empty() {
+
+	/// Takes its answers out of `answers`, then posts up to [`CONCURRENCY`]
+	/// judgments through `gateway` (numbered from `tickets` on), then the
+	/// verification; `Some` once decided.
+	pub fn step(
+		&mut self,
+		gateway: &dyn Gateway,
+		tickets: &mut u64,
+		answers: &mut Vec<(u64, Result<Value, String>)>,
+	) -> Option<Result<Plan, String>> {
+		let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(answers)
+			.into_iter()
+			.partition(|(ticket, _)| self.in_flight.contains_key(ticket));
+		*answers = others;
+		for (ticket, answer) in mine {
+			match self.in_flight.remove(&ticket) {
+				Some(Slot::Unit(at)) => {
+					let score = ai::content(answer).and_then(|reply| {
+						parse_level(&reply, "part_of_it")
+							.ok_or_else(|| String::from("unreadable judgment"))
+					});
+					self.results[at] = Some(score);
+					self.settled += 1;
+				},
+				Some(Slot::Verify) => return Some(self.verified(answer)),
+				None => {},
+			}
+		}
+		if self.scores.is_some() {
+			return None;
+		}
+		let total = self.units.len();
+		while self.next < total && self.in_flight.len() < CONCURRENCY {
+			let at = self.next;
+			self.next += 1;
+			let prompt = unit_prompt(&self.instruction, &self.paths, &self.units[at]);
+			let ticket = take_ticket(tickets);
+			self.ai.post(gateway, ticket, &self.ai.chat(UNIT_SYSTEM, &prompt));
+			self.in_flight.insert(ticket, Slot::Unit(at));
+		}
+		self.progress = format!("Judging {}/{total} changes…", self.settled);
+		if self.settled < total {
+			return None;
+		}
+		let results = self
+			.results
+			.iter_mut()
+			.map(|r| r.take().unwrap_or_else(|| Err(String::from("not judged"))))
+			.collect();
+		let scores = match verdicts(results) {
+			Ok(scores) => scores,
+			Err(error) => return Some(Err(error)),
+		};
+		let ranked = candidates(&scores);
+		if ranked.is_empty() {
+			return Some(Ok(decide(&self.units, self.paths.len(), &scores, None)));
+		}
+		let picked: Vec<&Unit> = ranked.iter().map(|&at| &self.units[at]).collect();
+		let prompt = verify_prompt(&self.instruction, &picked);
+		let ticket = take_ticket(tickets);
+		self.ai.post(gateway, ticket, &self.ai.chat(UNIT_SYSTEM, &prompt));
+		self.in_flight.insert(ticket, Slot::Verify);
+		self.scores = Some(scores);
+		self.progress = String::from("Verifying…");
 		None
-	} else {
-		report(String::from("Verifying…"));
-		let picked: Vec<&Unit> = ranked.iter().map(|&at| &units[at]).collect();
-		let reply = ai::chat(config, UNIT_SYSTEM, &verify_prompt(instruction, &picked))
-			.map_err(|e| e.to_string())?;
-		// An unreadable verification keeps the per-unit decisions.
-		Some(parse_level(&reply, "none").unwrap_or(0.0))
-	};
-	if cancel.load(Ordering::Relaxed) {
-		return Err(String::from("AI staging was canceled"));
 	}
-	let plan = decide(&units, paths.len(), &scores, none);
-	if plan.op.is_some() {
-		report(String::from("Staging…"));
+
+	/// The plan once the verification answered: an unreadable pick keeps
+	/// the per-unit decisions, a failed one fails the run.
+	fn verified(&self, answer: Result<Value, String>) -> Result<Plan, String> {
+		let reply = ai::content(answer)?;
+		let none = parse_level(&reply, "none").unwrap_or(0.0);
+		let scores = self.scores.as_deref().unwrap_or_default();
+		Ok(decide(&self.units, self.paths.len(), scores, Some(none)))
 	}
-	Ok(plan)
+
+	/// The latest progress line.
+	pub fn progress(&self) -> &str {
+		&self.progress
+	}
+
+	/// The tickets still in flight (to cancel when it is dropped early).
+	pub fn tickets(&self) -> impl Iterator<Item = u64> + '_ {
+		self.in_flight.keys().copied()
+	}
+}
+
+/// The next ticket of `tickets`.
+const fn take_ticket(tickets: &mut u64) -> u64 {
+	let ticket = *tickets;
+	*tickets += 1;
+	ticket
 }
 
 #[cfg(test)]
@@ -692,6 +678,66 @@ mod tests {
 		let broken = vec![Err(String::from("401")), Err(String::from("401 again"))];
 		assert_eq!(verdicts(broken), Err(String::from("401")));
 		assert_eq!(verdicts(Vec::new()), Ok(Vec::new()));
+	}
+
+	/// A gateway answering every post from a script by the prompt's path:
+	/// units of `src/login.rs` and `notes.md` are part of it, the rest not,
+	/// and the verification says "c0".
+	#[derive(Default)]
+	struct Scripted {
+		/// Answers not drained yet.
+		answers: std::cell::RefCell<Vec<(u64, Result<Value, String>)>>,
+		/// Most posts in flight at once.
+		posted:  std::cell::Cell<usize>,
+	}
+
+	impl Gateway for Scripted {
+		fn post(&self, ticket: u64, path: &str, body: &Value, _: std::time::Duration) {
+			assert_eq!(path, ai::CHAT_PATH);
+			let user = body["messages"][1]["content"].as_str().unwrap_or_default();
+			let reply = if user.contains("`candidates`") {
+				"{\"c0\": 0.9, \"none\": 0.1}"
+			} else if user.contains("\"path\": \"src/login.rs\"")
+				|| user.contains("\"path\": \"notes.md\"")
+			{
+				"{\"unrelated\": 0.1, \"tangential\": 0.1, \"part_of_it\": 0.8}"
+			} else {
+				"{\"unrelated\": 0.9, \"tangential\": 0.1, \"part_of_it\": 0.0}"
+			};
+			let answer = json!({ "choices": [{ "message": { "content": reply } }] });
+			self.answers.borrow_mut().push((ticket, Ok(answer)));
+			self.posted.set(self.posted.get() + 1);
+		}
+
+		fn cancel(&self, _: u64) {}
+
+		fn drain(&self) -> Vec<(u64, Result<Value, String>)> {
+			std::mem::take(&mut *self.answers.borrow_mut())
+		}
+	}
+
+	#[test]
+	fn a_scripted_gateway_drives_the_judge_to_a_plan() {
+		let (units, paths) = tree();
+		let gateway = Scripted::default();
+		let mut judge = Judge::new(String::from("login"), Ai::new(""), Units { units, paths });
+		let mut tickets = 1;
+		let mut answers = Vec::new();
+		let mut plan = None;
+		for _ in 0..10 {
+			if let Some(decided) = judge.step(&gateway, &mut tickets, &mut answers) {
+				plan = Some(decided);
+				break;
+			}
+			answers = gateway.drain();
+		}
+		let plan = plan.expect("decided").expect("planned");
+		// Six units judged, then one verification.
+		assert_eq!(gateway.posted.get(), 7);
+		assert_eq!(tickets, 8);
+		assert_eq!(plan.outcome.staged_hunks, 2);
+		assert_eq!(plan.outcome.whole_files, 1);
+		assert_eq!(judge.tickets().count(), 0);
 	}
 
 	#[test]

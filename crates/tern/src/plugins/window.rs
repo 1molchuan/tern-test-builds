@@ -38,11 +38,11 @@ use stencil_ui::Ui;
 use super::{
 	Command, Decision, Event, Formatters, LinkRequest, OpenRequest, PaneInput, Segment, TabInput,
 	WinInput,
-	cx::{self, lua_id},
+	cx,
+	ops::lua_id,
 };
 use crate::{session::Toast, view::Tern};
 
-#[cfg(not(target_os = "ios"))]
 pub mod carly;
 mod secrets;
 
@@ -105,7 +105,6 @@ pub struct Window {
 	/// runs it.
 	reload_asked: bool,
 	/// User questions queued while a plugin handler has the runtime out.
-	#[cfg(not(target_os = "ios"))]
 	carly_asks:   Vec<String>,
 	/// Watches the plugins directory (none for ephemeral sessions).
 	watcher:      Option<Watcher>,
@@ -156,13 +155,10 @@ struct Handlers {
 	/// `tern.on`: event name, handler.
 	events:        Vec<(String, Function)>,
 	/// Carly's documented exports.
-	#[cfg(not(target_os = "ios"))]
 	carly_exports: Vec<carly::Export>,
 	/// Carly's request context provider.
-	#[cfg(not(target_os = "ios"))]
 	carly_context: Option<Function>,
 	/// Cross-VM exports awaiting a callback.
-	#[cfg(not(target_os = "ios"))]
 	carly_pending: Vec<carly::Pending>,
 	/// `tern.css` sheets not installed yet: name, source.
 	sheets:        Vec<(String, String)>,
@@ -380,7 +376,6 @@ impl WindowPlugin {
 /// Adds the window context's members to `vm`'s `tern` table, registering
 /// into `handlers`; `wake` wakes the window (`tern.chrome.refresh`).
 fn install(vm: &Vm, handlers: &Rc<RefCell<Handlers>>, wake: vm::Wake) -> mlua::Result<()> {
-	#[cfg(not(target_os = "ios"))]
 	carly::install(vm, handlers)?;
 	secrets::install(vm)?;
 	let lua = vm.lua();
@@ -735,7 +730,6 @@ fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&Window, &mut Tern) -> R
 	let inner = std::mem::replace(&mut app.plugins, window);
 	app.plugins.reload_asked |= inner.reload_asked;
 	settle(app);
-	#[cfg(not(target_os = "ios"))]
 	for text in inner.carly_asks {
 		crate::view::carly::ask(app, &text);
 	}
@@ -756,7 +750,6 @@ fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&Window, &mut Tern) -> R
 /// follows); a `tern.chrome.refresh` drops the formatters' caches and asks
 /// for a chrome redraw.
 fn settle(app: &mut Tern) {
-	#[cfg(not(target_os = "ios"))]
 	carly::poll(&app.plugins);
 	let Window { plugins, sheets, .. } = &mut app.plugins;
 	let (mut changed, mut refresh) = (false, false);
@@ -806,7 +799,7 @@ fn invoke<R>(
 ) -> Option<R> {
 	let result = plugin.vm.call(hook, budget, |lua| {
 		let mut args = args(lua)?;
-		cx::scoped(lua, app, &cx::Caller::Plugin(plugin.vm.id().to_owned()), |cx| {
+		cx::scoped(lua, app, &super::ops::Caller::Plugin(plugin.vm.id().to_owned()), |cx| {
 			args.push_back(Value::UserData(cx));
 			convert(func.call::<Value>(args)?)
 		})
@@ -847,7 +840,6 @@ pub fn reload(app: &mut Tern) {
 		return;
 	}
 	let mut old = std::mem::take(&mut app.plugins);
-	#[cfg(not(target_os = "ios"))]
 	carly::reload(&old);
 	for name in &old.sheets {
 		app.ui.remove_sheet(name);
@@ -953,7 +945,6 @@ pub fn set_wake(app: &mut Tern, wake: stencil_window::Wake) {
 
 /// Queues a user question until the runtime and its context providers are back
 /// in the window.
-#[cfg(not(target_os = "ios"))]
 pub fn ask_carly(app: &mut Tern, text: String) {
 	app.plugins.carly_asks.push(text);
 }
@@ -1222,7 +1213,6 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 	}
 	let failures = app.plugins.failures.take();
 	let events = std::mem::take(&mut app.session.plugin_events);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	crate::view::carly::tasks::events(app, &events);
 	if !app.plugins.plugins.is_empty() {
 		with(app, true, |w, app| {

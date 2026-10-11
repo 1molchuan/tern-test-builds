@@ -66,7 +66,7 @@ impl UserData for DocsCx<'_> {
 			let mut app = borrow(&cx.app)?;
 			let how = super::super::how(how.as_deref().unwrap_or("default"), app.session.focus_id())
 				.ok_or_else(|| mlua::Error::runtime("unknown document placement"))?;
-			super::layout_ext::begin(&mut app, &cx.caller);
+			crate::plugins::ops::layout::begin(&mut app, &cx.caller);
 			let id = file::open(&mut app, Open { file: FileRef::local(path), line, col: None, how })
 				.ok_or_else(|| mlua::Error::runtime("document did not open"))?;
 			Ok(lua_id(id))
@@ -76,7 +76,7 @@ impl UserData for DocsCx<'_> {
 				return Err(mlua::Error::runtime("note title must be one nonempty line"));
 			}
 			let mut app = borrow(&cx.app)?;
-			super::layout_ext::begin(&mut app, &cx.caller);
+			crate::plugins::ops::layout::begin(&mut app, &cx.caller);
 			let id = file::seeded_note(&mut app, format!("# {title}\n\n{markdown}"))
 				.map_err(|_| mlua::Error::runtime("current host is not attached"))?;
 			Ok(lua_id(id))

@@ -157,7 +157,6 @@
 //! | Esc | close the open menu, rename field, preferences, find bar or glass HUD |
 //! | ⌘Q | quit |
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod git;
 
 use stencil_editor::{Mode, keys::Chord as CodeChord, markdown::keys::Chord as MarkdownChord};
@@ -413,26 +412,14 @@ fn applies(app: &Tern, action: &Action) -> bool {
 	// Task-manager and profile blocks have no terminal content.
 	let procs = super::procs::focused(app) || super::profiler::focused(app);
 	let git = in_git(app);
-	#[cfg(not(target_arch = "wasm32"))]
 	let sqlite = super::sqlite::focused(app).is_some();
-	#[cfg(target_arch = "wasm32")]
-	let sqlite = false;
 	// A SQLite block's SQL editor takes the editor chords (⌘⏎ stays its
 	// Execute), and the font size keys zoom it.
-	#[cfg(not(target_arch = "wasm32"))]
 	let sql_editor = sqlite && super::sqlite::editor_focused(app);
-	#[cfg(target_arch = "wasm32")]
-	let sql_editor = false;
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	let notebook = super::notebook::focused(app).is_some();
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	let notebook = false;
 	// A notebook cell's editor takes the editor chords too (its run keys
 	// come first), and the font size keys zoom it.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	let cell_editor = notebook && super::notebook::editor_focused(app);
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	let cell_editor = false;
 	let board = super::board::focused(app).is_some();
 	let canvas = super::canvas::focused(app).is_some();
 	let screen = super::screen::focused(app);
@@ -454,14 +441,8 @@ fn applies(app: &Tern, action: &Action) -> bool {
 			file.is_some_and(|m| m.is_code() || m == Mode::Hex) || sql_editor || cell_editor
 		},
 		Action::Markdown(_) => file == Some(Mode::Rendered),
-		#[cfg(not(target_arch = "wasm32"))]
 		Action::Sqlite(chord) => super::sqlite::applies(app, *chord),
-		#[cfg(target_arch = "wasm32")]
-		Action::Sqlite(_) => false,
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Notebook(chord) => super::notebook::applies(app, *chord),
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-		Action::Notebook(_) => false,
 		Action::Board(chord) => super::board::applies(app, *chord),
 		Action::Canvas(chord) => super::canvas::applies(app, *chord),
 		Action::Edit(command) => {
@@ -536,7 +517,6 @@ fn applies(app: &Tern, action: &Action) -> bool {
 				&& !canvas
 				&& !screen
 		},
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Git(key) => git::applies(app, *key),
 		Action::FindStep(_) => file.is_none() && find::is_open(app),
 		Action::Send(_) => grid,
@@ -554,17 +534,10 @@ fn applies(app: &Tern, action: &Action) -> bool {
 
 /// Whether focus is in a git block or the Files pane's Changes or Refs tab
 /// (the terminal's chords don't apply there).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn in_git(app: &Tern) -> bool {
 	let block =
 		app.session.focused().is_some_and(|p| p.git().is_some()) && !super::files::has_focus(app);
 	block || super::git::changes::has_focus(app) || super::git::refs::has_focus(app)
-}
-
-/// The web client and iOS have no git blocks.
-#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-const fn in_git(_: &Tern) -> bool {
-	false
 }
 
 /// Whether a focused grid hands `press` to the app (`TermHost::grid_keeps`):
@@ -707,7 +680,6 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	// A git form dialog keeps every key (its fields, Esc, ↵).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	if super::git::dialog::is_open(app) {
 		return;
 	}
@@ -890,16 +862,9 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 				stencil_editor::markdown::run_chord(app, id, chord);
 			}
 		},
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Git(key) => git::run(app, key),
-		#[cfg(not(target_arch = "wasm32"))]
 		Action::Sqlite(chord) => super::sqlite::run_chord(app, chord),
-		#[cfg(target_arch = "wasm32")]
-		Action::Sqlite(_) => {},
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Notebook(chord) => super::notebook::run_chord(app, chord),
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-		Action::Notebook(_) => {},
 		Action::Board(chord) => super::board::run_chord(app, chord),
 		Action::Canvas(chord) => super::canvas::run_chord(app, chord),
 		Action::Plugin(name) => {
@@ -917,15 +882,8 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 
 /// Esc for git: cancels a ref drag, else closes the git transients
 /// ([`git::escape`]).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn git_escape(app: &mut Tern) -> bool {
 	super::git::refdrag::cancel(app) || git::escape(app)
-}
-
-/// The web client and iOS have no git blocks.
-#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-const fn git_escape(_: &mut Tern) -> bool {
-	false
 }
 
 /// Esc with the find bar open (and its field unfocused): closes it.
@@ -959,11 +917,9 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 	{
 		return true;
 	}
-	#[cfg(not(target_arch = "wasm32"))]
 	if super::sqlite::copy(app, id) {
 		return true;
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	if super::notebook::copy(app, id) {
 		return true;
 	}

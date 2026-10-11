@@ -7,10 +7,11 @@
 //! and wins over the column's. [`Styles`] compiles them once per requery so
 //! the grid asks [`style`] for every painted cell without a database round
 //! trip: [`CondFormat::matches`] answers in Rust and `/regex/` conditions
-//! run the same regex engine the connection's `REGEXP` uses. Conditions
-//! only SQLite can decide (integers past 2^53, `inf`/`nan`) are asked on
-//! the connection's worker ([`CondFormat::matches_in`]; DB4S evaluates
-//! every condition in SQLite), cached, and the grid repaints with them.
+//! run the same regex engine the connection's `REGEXP` uses (a browser tab
+//! has none: the engine decides them). Conditions only SQLite can decide
+//! (integers past 2^53, `inf`/`nan`, regexes on the web) are asked of the
+//! engine ([`Op::Verdicts`]; DB4S evaluates every condition in SQLite),
+//! cached, and the grid repaints with them.
 //!
 //! The format toolbar ([`Toolbar`], toggled from the column tools) changes
 //! the formats of the fully selected columns (under the column's current
@@ -34,7 +35,6 @@ use stencil_sqlite::{
 	format::{self, Align, CondFormat},
 	ops::{Engine, Op, Reply, Ticket},
 	project::BrowseSettings,
-	regex::Regex,
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
 
@@ -45,9 +45,10 @@ use crate::{
 };
 
 /// A `/regex/` condition's compiled pattern.
+#[cfg(not(target_arch = "wasm32"))]
 enum Pattern {
 	/// It compiled.
-	Valid(Regex),
+	Valid(stencil_sqlite::regex::Regex),
 	/// Invalid: matches nothing, as SQLite's `REGEXP` fails.
 	Invalid,
 }
@@ -57,6 +58,7 @@ struct Rule {
 	/// The format.
 	format: CondFormat,
 	/// A `/regex/` condition's pattern, compiled.
+	#[cfg(not(target_arch = "wasm32"))]
 	regex:  Option<Pattern>,
 	/// The look it gives.
 	style:  CellStyle,
@@ -65,20 +67,30 @@ struct Rule {
 impl Rule {
 	/// Compiles `format`.
 	fn new(format: &CondFormat) -> Self {
-		let regex = regex_pattern(&format.filter)
-			.map(|p| Regex::new(p).map_or(Pattern::Invalid, Pattern::Valid));
-		Self { format: format.clone(), regex, style: look(format) }
+		#[cfg(not(target_arch = "wasm32"))]
+		let regex = regex_pattern(&format.filter).map(|p| {
+			stencil_sqlite::regex::Regex::new(p).map_or(Pattern::Invalid, Pattern::Valid)
+		});
+		Self {
+			format: format.clone(),
+			#[cfg(not(target_arch = "wasm32"))]
+			regex,
+			style: look(format),
+		}
 	}
 
 	/// Whether a cell showing `text` matches (DB4S
 	/// `getMatchingCondFormat`); `None` when only SQLite can tell
-	/// (comparisons of integers past 2^53 or `inf`/`nan`).
+	/// (comparisons of integers past 2^53 or `inf`/`nan`, and in a browser
+	/// tab regexes).
 	fn matches(&self, text: &str, escape: Option<char>) -> Option<bool> {
+		#[cfg(not(target_arch = "wasm32"))]
 		match &self.regex {
-			Some(Pattern::Valid(re)) => Some(re.is_match(text)),
-			Some(Pattern::Invalid) => Some(false),
-			None => self.format.matches(text, escape),
+			Some(Pattern::Valid(re)) => return Some(re.is_match(text)),
+			Some(Pattern::Invalid) => return Some(false),
+			None => {},
 		}
+		self.format.matches(text, escape)
 	}
 }
 
@@ -88,6 +100,7 @@ type Undecided = (bool, usize, usize, String);
 
 /// The pattern of a `/regex/` filter (DB4S: wrapped in `/`, longer than
 /// two characters).
+#[cfg(not(target_arch = "wasm32"))]
 fn regex_pattern(filter: &str) -> Option<&str> {
 	(filter.len() > 2 && filter.starts_with('/') && filter.ends_with('/'))
 		.then(|| &filter[1..filter.len() - 1])
@@ -917,12 +930,7 @@ mod tests {
 
 	#[test]
 	fn conditions_only_sqlite_decides_match_once_it_answers() {
-		use stencil_sqlite::{
-			Db,
-			conn::{OpenOptions, Target},
-		};
-
-		use crate::view::sqlite::Inbox;
+		use crate::view::sqlite::{Inbox, memory_db};
 
 		let mut s = BrowseSettings::default();
 		s.cond_formats
@@ -931,16 +939,12 @@ mod tests {
 		// Past 2^53: Rust can't compare it exactly, SQLite can.
 		let big = Value::Integer(9_007_199_254_740_993);
 		assert!(styles.matching(1, &Value::Null, &big).is_none(), "undecided until asked");
-		let db = Db::spawn(std::sync::Arc::new(|| {}));
-		db.call(|c| {
-			c.open(Target::Memory, &OpenOptions::default()).unwrap();
-		})
-		.wait();
+		let db = memory_db("");
 		styles.resolve(&db);
 		assert!(styles.busy());
 		let mut inbox = Inbox::default();
 		while !styles.poll(&mut inbox) {
-			db.call(|_| ()).wait();
+			db.settle();
 			inbox.fill(&db);
 		}
 		assert!(styles.matching(1, &Value::Null, &big).is_some());

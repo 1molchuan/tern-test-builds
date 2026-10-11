@@ -163,6 +163,8 @@ pub fn is_numeric(text: &str) -> bool {
 pub struct Cx<'a> {
 	/// The image cache.
 	pub images: &'a Images,
+	/// The notebook block (its host holds the image files).
+	pub block:  u64,
 	/// The notebook's folder (relative image paths).
 	pub dir:    &'a Path,
 }
@@ -260,7 +262,7 @@ impl Builder<'_, '_> {
 					self
 						.cx
 						.images
-						.lookup(self.ui, self.cx.dir, None, src, false);
+						.lookup(self.ui, self.cx.block, self.cx.dir, None, src, false);
 				let slot = ImageSlot { el, key, want, hold };
 				slot.show(self.ui, picture);
 				self.built.images.push(slot);

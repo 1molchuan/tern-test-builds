@@ -25,6 +25,7 @@ use stencil_git::{
 	model::{Head, Oid, short},
 	ops::Op,
 	repo::{RepoSession, RowAction},
+	repos::Place,
 };
 use stencil_icons::Icon;
 use stencil_ui::{Event, Key, NodeId, ui};
@@ -33,7 +34,11 @@ use super::{
 	Origin,
 	pathpick::{self, Kind, Picker},
 };
-use crate::view::Tern;
+use crate::{
+	browse::Source,
+	session::hosts::{HostId, LOCAL, on_this_machine},
+	view::Tern,
+};
 
 /// A form to show.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -366,21 +371,27 @@ fn head_label(app: &Tern) -> String {
 /// The folder new paths start in: the parent of the repository root the
 /// form acts on, else the folder it names when that is no repository root
 /// (Clone and Create repository from a pane's directory), else the home
-/// directory (tilde form, trailing `/`). New repositories are made on this
-/// machine: a remote host's repository starts at home.
+/// directory (tilde form, trailing `/`). New repositories are made on the
+/// form's host: there an open repository's parent, else the folder named.
 fn start_dir(app: &Tern) -> String {
-	let home = stencil_platform::user::home();
+	let home = host_home(app);
+	let here = on_this_machine(host(app));
 	app.git
 		.dialog
 		.origin
 		.as_ref()
-		.filter(|o| crate::session::hosts::on_this_machine(o.root.host))
 		.and_then(|o| {
 			let root = &o.root.root;
-			if pathpick::is_repo(root) {
+			if here {
+				if pathpick::is_repo(root) {
+					root.parent()
+				} else {
+					root.is_dir().then_some(root.as_path())
+				}
+			} else if app.session.repos.get(&o.root).is_some() {
 				root.parent()
 			} else {
-				root.is_dir().then_some(root.as_path())
+				Some(root.as_path()).filter(|dir| dir.is_absolute())
 			}
 		})
 		.map(|dir| pathpick::tilde(dir, home.as_deref()))
@@ -646,7 +657,8 @@ fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 			false
 		},
 		Form::InitRepo => {
-			picker(app, parent, F::Path, "Folder", "~/", Kind::Dir);
+			let source = host_source(app);
+			picker(app, parent, F::Path, "Folder", "~/", Kind::Dir, source);
 			false
 		},
 		Form::Clone => {
@@ -660,12 +672,13 @@ fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 				true,
 			);
 			let start = start_dir(app);
-			picker(app, parent, F::Dest, "Clone into", &start, Kind::Dir);
+			let source = host_source(app);
+			picker(app, parent, F::Dest, "Clone into", &start, Kind::Dir, source);
 			false
 		},
 		Form::SavePatch { id } => {
 			let file = format!("~/{}", patch_file(short(id), &subject_of(app, id)));
-			picker(app, parent, F::Path, "Save to", &file, Kind::File);
+			picker(app, parent, F::Path, "Save to", &file, Kind::File, Source::Local);
 			false
 		},
 		Form::Stash => {
@@ -809,8 +822,41 @@ fn textarea(
 	r.input
 }
 
-/// A labeled path picker (list kept open under the field).
-fn picker(app: &mut Tern, parent: NodeId, f: F, label: &str, value: &str, kind: Kind) {
+/// The host the form makes repositories on: its repository's (or pane's).
+fn host(app: &Tern) -> HostId {
+	app.git
+		.dialog
+		.origin
+		.as_ref()
+		.map_or(LOCAL, |o| o.root.host)
+}
+
+/// Where the form's new repositories' folders are listed: its host's.
+fn host_source(app: &Tern) -> Source {
+	app.session.source_on(host(app))
+}
+
+/// The home directory paths on the form's host start at: this user's here,
+/// `~` (expanded there) on a remote host.
+fn host_home(app: &Tern) -> Option<PathBuf> {
+	if on_this_machine(host(app)) {
+		stencil_platform::user::home()
+	} else {
+		Some(PathBuf::from("~"))
+	}
+}
+
+/// A labeled path picker (list kept open under the field) listing
+/// `source`'s folders.
+fn picker(
+	app: &mut Tern,
+	parent: NodeId,
+	f: F,
+	label: &str,
+	value: &str,
+	kind: Kind,
+	source: Source,
+) {
 	let ui = &mut app.ui;
 	let field =
 		ui!(ui, parent => <div class="dlg-field"><div class="dlg-lbl">{label.to_owned()}</div></div>)
@@ -820,7 +866,8 @@ fn picker(app: &mut Tern, parent: NodeId, f: F, label: &str, value: &str, kind: 
 	} else {
 		"~/path/to/file"
 	};
-	let opts = pathpick::Opts { value, placeholder, kind, inline: true, on_change: Rc::new(picked) };
+	let opts =
+		pathpick::Opts { value, placeholder, kind, inline: true, source, on_change: Rc::new(picked) };
 	let picker = pathpick::mount(app, field, &opts);
 	app.git.dialog.fields.push((f, picker.input));
 	app.git.dialog.pickers.push(picker);
@@ -875,10 +922,10 @@ fn value(app: &Tern, f: F) -> String {
 enum Submit {
 	/// Run a git operation in the form's repository.
 	Op(Op),
-	/// `git init` this directory.
-	Init(PathBuf),
-	/// Clone the URL into the directory.
-	Clone(String, PathBuf),
+	/// `git init` this directory (on its host).
+	Init(Place),
+	/// Clone the URL into the directory (on its host).
+	Clone(String, Place),
 	/// Discard the picked diff rows.
 	DiscardRows,
 	/// Start AI staging with this instruction.
@@ -919,6 +966,8 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 	};
 	let home = stencil_platform::user::home();
 	let path = |f: F| pathpick::expand(&value(app, f), home.as_deref());
+	let here = on_this_machine(host(app));
+	let host_path = |f: F| pathpick::expand(&value(app, f), host_home(app).as_deref());
 	match form {
 		Form::CreateBranch { at } => {
 			let name = value(app, F::Name);
@@ -1007,14 +1056,15 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 			if value(app, F::Path).is_empty() {
 				return Err(blank("Choose a folder"));
 			}
-			let dir = path(F::Path);
-			if dir.is_file() {
+			let dir = host_path(F::Path);
+			// A remote host checks its own disk.
+			if here && dir.is_file() {
 				return Err(bad("That is a file"));
 			}
-			if pathpick::is_repo(&dir) {
+			if here && pathpick::is_repo(&dir) {
 				return Err(bad("Already a git repository: open it instead"));
 			}
-			Ok(Submit::Init(dir))
+			Ok(Submit::Init(Place::new(host(app), dir)))
 		},
 		Form::Clone => {
 			let url = value(app, F::Url);
@@ -1027,14 +1077,17 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 			if value(app, F::Dest).is_empty() {
 				return Err(blank("Choose where to clone"));
 			}
-			let dest = path(F::Dest);
-			if dest.is_file() || std::fs::read_dir(&dest).is_ok_and(|mut d| d.next().is_some()) {
+			let dest = host_path(F::Dest);
+			// A remote host refuses a non-empty destination itself.
+			if here
+				&& (dest.is_file() || std::fs::read_dir(&dest).is_ok_and(|mut d| d.next().is_some()))
+			{
 				return Err(bad(format!(
 					"{} exists and is not empty",
 					pathpick::tilde(&dest, home.as_deref())
 				)));
 			}
-			Ok(Submit::Clone(url, dest))
+			Ok(Submit::Clone(url, Place::new(host(app), dest)))
 		},
 		Form::SavePatch { id } => {
 			let text = value(app, F::Path);

@@ -3,23 +3,21 @@
 //! a failure rolls it back) or into a new database file, created as a new
 //! SQLite block beside this one, that runs it once it has opened.
 //!
-//! The run reads the file (a byte-order mark decides its encoding and is
-//! dropped), defers foreign keys for the script, runs it with progress and
-//! Stop, puts `defer_foreign_keys` back, and says how it went: `Import
+//! The run (`stencil_sqlite::import::import_sql` on the block's engine)
+//! reads the file (a byte-order mark decides its encoding and is dropped),
+//! defers foreign keys for the script, runs it with progress and Stop,
+//! puts `defer_foreign_keys` back, and the dialog says how it went: `Import
 //! completed.`, a warning when `PRAGMA foreign_key_check` finds
 //! violations while foreign keys are on, or `Error importing data` with
 //! the statement that failed.
 
-use std::{
-	cell::RefCell,
-	path::{Path, PathBuf},
-};
+use std::{cell::RefCell, path::PathBuf};
 
 use stencil_kit::ToastLevel;
 use stencil_sqlite::{
-	Error, Value,
-	conn::Conn,
-	run::{self, Batch},
+	import::{ImportOutcome, Source},
+	ops::{Op, Reply},
+	run::Batch,
 };
 use stencil_window::{
 	DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick, SaveDialog,
@@ -200,192 +198,44 @@ pub(super) fn pending(app: &mut Tern, id: u64) -> bool {
 			PENDING.with_borrow_mut(|p| p.retain(|(b, _)| *b != id));
 			false
 		},
-		Phase::Opening | Phase::Closed => false,
+		Phase::Opening | Phase::Closed | Phase::Unhosted(..) => false,
 	}
 }
 
-/// How an import went.
-#[derive(Debug, PartialEq, Eq)]
-enum Outcome {
-	/// Every statement ran.
-	Done,
-	/// It ran, but foreign keys are violated.
-	Violations,
-	/// Stop was pressed.
-	Stopped,
-	/// A statement failed (the engine's message names it).
-	Failed(String),
-}
-
-/// Runs `script` on block `id`'s connection as a job.
+/// Runs `script` on block `id`'s engine as a job (the engine reads the
+/// file: a byte-order mark picks its encoding).
 fn run_script(app: &mut Tern, id: u64, script: PathBuf, mode: Batch) -> bool {
 	let name = script
 		.file_name()
 		.map_or_default(|n| n.to_string_lossy().into_owned());
 	let title = format!("Importing {name}\u{2026}");
-	super::job(app, id, &title, move |conn, meter| {
-		let _span = tracing::debug_span!("sqlite.import_sql", path = %script.display()).entered();
-		let outcome = import(conn, &script, mode, &mut |p| {
-			let total = u64::try_from(p.total).unwrap_or(u64::MAX);
-			meter.tick(u64::try_from(p.done).unwrap_or(total), Some(total))
-		});
-		if matches!(outcome, Outcome::Failed(_)) {
-			tracing::warn!("SQL import failed");
-		} else {
-			tracing::debug!(violations = matches!(outcome, Outcome::Violations), "SQL import ended");
-		}
-		Box::new(move |app: &mut Tern, id: u64| landed(app, id, &name, outcome))
+	let op = Op::SqlImport { source: Source::File(script), mode };
+	super::job(app, id, &title, op, move |app: &mut Tern, id: u64, reply: Reply| {
+		let outcome = match reply {
+			Reply::Imported(outcome) => outcome,
+			_ => Err(Some(String::from("The import didn't run"))),
+		};
+		landed(app, id, &name, outcome);
 	})
 }
 
-/// The import landed: says how it went and re-reads the database.
-fn landed(app: &mut Tern, id: u64, name: &str, outcome: Outcome) {
+/// The import landed (`Err(None)`: stopped): says how it went and
+/// re-reads the database.
+fn landed(app: &mut Tern, id: u64, name: &str, outcome: Result<ImportOutcome, Option<String>>) {
 	let ui = &mut app.ui;
 	match outcome {
-		Outcome::Done => stencil_kit::toast(ui, "Import completed.", name),
-		Outcome::Violations => stencil_kit::toast_level(
+		Ok(ImportOutcome::Sql { violations: true }) => stencil_kit::toast_level(
 			ui,
 			ToastLevel::Info,
 			"Import completed. Some foreign key constraints are violated.",
 			"Please fix them before saving.",
 		),
-		Outcome::Stopped => stencil_kit::toast_level(ui, ToastLevel::Info, "Import stopped", name),
-		Outcome::Failed(message) => {
+		Ok(_) => stencil_kit::toast(ui, "Import completed.", name),
+		Err(None) => stencil_kit::toast_level(ui, ToastLevel::Info, "Import stopped", name),
+		Err(Some(message)) => {
 			stencil_kit::toast_level(ui, ToastLevel::Error, "Error importing data", &message);
 		},
 	}
 	super::refresh(app, id);
 	app.render();
-}
-
-/// A script's text: a byte-order mark picks the encoding and goes (DB4S
-/// `removeBom`); without one it is UTF-8.
-fn script_text(bytes: &[u8]) -> String {
-	match encoding_rs::Encoding::for_bom(bytes) {
-		Some((encoding, len)) => encoding
-			.decode_without_bom_handling(&bytes[len..])
-			.0
-			.into_owned(),
-		None => String::from_utf8_lossy(bytes).into_owned(),
-	}
-}
-
-/// DB4S `importDatabaseFromSQL` on the connection: defers foreign keys,
-/// runs the script, checks foreign keys, restores `defer_foreign_keys`.
-fn import(
-	conn: &mut Conn,
-	script: &Path,
-	mode: Batch,
-	progress: &mut dyn FnMut(run::Progress) -> bool,
-) -> Outcome {
-	let bytes = match std::fs::read(script) {
-		Ok(bytes) => bytes,
-		Err(e) => return Outcome::Failed(e.to_string()),
-	};
-	let sql = script_text(&bytes);
-	let deferred = conn
-		.pragma("main", "defer_foreign_keys")
-		.unwrap_or(Value::Integer(0));
-	if let Err(e) = conn.set_pragma("main", "defer_foreign_keys", "1") {
-		return Outcome::Failed(e.to_string());
-	}
-	let outcome = match run::batch(conn, &sql, mode, progress) {
-		Ok(()) => {
-			let checks = conn
-				.pragma("main", "foreign_keys")
-				.is_ok_and(|v| v == Value::Integer(1));
-			let violated = checks
-				&& conn
-					.query_value("PRAGMA foreign_key_check")
-					.is_ok_and(|v| !v.is_null());
-			if violated {
-				Outcome::Violations
-			} else {
-				Outcome::Done
-			}
-		},
-		Err(Error::Interrupted) => Outcome::Stopped,
-		Err(e) => Outcome::Failed(e.to_string()),
-	};
-	// Best effort, like DB4S: the import's outcome is what matters.
-	let _ = conn.set_pragma("main", "defer_foreign_keys", &deferred.text());
-	outcome
-}
-
-#[cfg(test)]
-mod tests {
-	use std::io::Write;
-
-	use stencil_sqlite::{
-		Value,
-		conn::{Conn, OpenOptions, Source, Target},
-		run::Batch,
-	};
-
-	use super::{Outcome, import, script_text};
-
-	#[test]
-	fn byte_order_marks_pick_the_encoding_and_go() {
-		assert_eq!(script_text(b"\xEF\xBB\xBFSELECT 1;"), "SELECT 1;");
-		let utf16: Vec<u8> = [0xff, 0xfe]
-			.into_iter()
-			.chain("SELECT 'é';".encode_utf16().flat_map(u16::to_le_bytes))
-			.collect();
-		assert_eq!(script_text(&utf16), "SELECT 'é';");
-		assert_eq!(script_text(b"SELECT 2;"), "SELECT 2;");
-	}
-
-	/// A memory database with foreign keys on and `sql` run.
-	fn memory(sql: &str) -> Conn {
-		let mut conn = Conn::new();
-		conn
-			.open(Target::Memory, &OpenOptions { foreign_keys: true, ..OpenOptions::default() })
-			.unwrap();
-		conn.execute_clean(sql, Source::App).unwrap();
-		conn
-	}
-
-	/// `sql` as a script file.
-	fn script(sql: &[u8]) -> tempfile::NamedTempFile {
-		let mut file = tempfile::NamedTempFile::new().unwrap();
-		file.write_all(sql).unwrap();
-		file
-	}
-
-	#[test]
-	fn imports_report_foreign_key_violations_and_restore_deferral() {
-		let mut conn = memory(
-			"CREATE TABLE p(id INTEGER PRIMARY KEY); CREATE TABLE c(p INTEGER REFERENCES p(id));",
-		);
-		let ok = script(b"\xEF\xBB\xBFINSERT INTO p VALUES(1); INSERT INTO c VALUES(1);");
-		assert_eq!(import(&mut conn, ok.path(), Batch::Revertible, &mut |_| true), Outcome::Done);
-		assert_eq!(conn.query_value("SELECT count(*) FROM c").unwrap(), Value::Integer(1));
-		assert_eq!(conn.pragma("main", "defer_foreign_keys").unwrap(), Value::Integer(0));
-		// Deferred, the dangling child goes in; the check then reports it.
-		let bad = script(b"INSERT INTO c VALUES(7);");
-		assert_eq!(
-			import(&mut conn, bad.path(), Batch::Revertible, &mut |_| true),
-			Outcome::Violations
-		);
-		assert_eq!(conn.pragma("main", "defer_foreign_keys").unwrap(), Value::Integer(0));
-	}
-
-	#[test]
-	fn failed_imports_name_the_statement_and_stops_say_so() {
-		let mut conn = memory("CREATE TABLE t(x);");
-		let bad = script(b"INSERT INTO t VALUES(1);\nINSERT INTO nowhere VALUES(2);");
-		let Outcome::Failed(message) =
-			import(&mut conn, bad.path(), Batch::Revertible, &mut |_| true)
-		else {
-			panic!("the second statement fails");
-		};
-		assert!(message.contains("#2") && message.contains("nowhere"), "{message}");
-		// Revertible: the first insert went back too.
-		assert_eq!(conn.query_value("SELECT count(*) FROM t").unwrap(), Value::Integer(0));
-		let fine = script(b"INSERT INTO t VALUES(1); INSERT INTO t VALUES(2);");
-		assert_eq!(
-			import(&mut conn, fine.path(), Batch::Revertible, &mut |_| false),
-			Outcome::Stopped
-		);
-	}
 }

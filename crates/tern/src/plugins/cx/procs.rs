@@ -1,165 +1,28 @@
 //! Local-machine process inventory, signals and sampled profiles for every
 //! window VM.
 
-use std::{
-	collections::HashSet,
-	time::{Duration, Instant},
-};
+use std::{collections::HashSet, time::Duration};
 
 use mlua::{Lua, Table, UserData, UserDataMethods};
 use serde_json::{Value, json};
-use stencil_carly::Answer;
 use stencil_plugins::api::json as lua_json;
 use stencil_procs::Proc;
+use web_time::Instant;
 
 use super::{Shared, borrow, lua_id};
 use crate::{
-	plugins::pending,
-	session::procs::{Column, ProcsBlock},
-	view::{
-		Tern,
-		carly::tools::{Outcome, Pending},
-		procs, profiler,
-		read::Caps,
+	plugins::{ops::procs::signal, pending},
+	session::{
+		hosts,
+		procs::{Column, ProcsBlock},
 	},
+	view::{Tern, procs, profiler, read::Caps},
 };
 
 /// The scoped local process manager exposed as `cx.procs`.
 pub(super) struct ProcsCx<'a> {
 	/// The window whose sampler and profile blocks the call uses.
 	pub(super) app: Shared<'a>,
-}
-
-/// A direct tool waiting for the shared sampler's first snapshot.
-pub struct ProcessWait {
-	caps:     Caps,
-	deadline: Instant,
-	next:     Instant,
-}
-
-impl ProcessWait {
-	/// Answers when the inventory arrives or the ten-second deadline expires.
-	pub(crate) fn step(&mut self, app: &mut Tern, now: Instant) -> Option<Answer> {
-		let value = procs::inspect(app, &self.caps);
-		if value["sampled"] == true {
-			Some(Answer::ok(value.to_string()))
-		} else if now >= self.deadline {
-			Some(Answer::err("The process sampler did not produce a snapshot within 10 seconds."))
-		} else {
-			self.next = (now + Duration::from_millis(50)).min(self.deadline);
-			None
-		}
-	}
-
-	/// Whether this inventory needs another poll now.
-	pub(crate) fn due(&self, now: Instant) -> bool {
-		now >= self.next
-	}
-
-	/// The next sample poll.
-	#[expect(
-		clippy::misnamed_getters,
-		reason = "the caller's wake-up deadline is the next poll, not the inventory's expiry"
-	)]
-	pub(crate) const fn deadline(&self) -> Instant {
-		self.next
-	}
-}
-
-/// The direct `processes` and `inspect processes` inventory, unchanged.
-pub fn inspect_processes(app: &mut Tern, args: &Value) -> Outcome {
-	if !app.procs.request_snapshot() {
-		return Answer::err("Process sampling is unavailable on this platform.").into();
-	}
-	let caps = Caps::clamp(args);
-	let value = procs::inspect(app, &caps);
-	if value["sampled"] == true {
-		return Answer::ok(value.to_string()).into();
-	}
-	let now = Instant::now();
-	Outcome::Wait(Pending::Processes(ProcessWait {
-		caps,
-		deadline: now + Duration::from_secs(10),
-		next: now + Duration::from_millis(50),
-	}))
-}
-
-/// Stable machine-readable functional errors shared with the direct tool.
-pub fn process_error(kind: &str, message: String, pid: Option<u32>, signal: Option<&str>) -> Value {
-	json!({ "kind": kind, "message": message, "pid": pid, "signal": signal })
-}
-
-/// Signals a positive local PID; errors retain the direct tool's error
-/// envelope.
-fn signal(app: &mut Tern, args: &Value) -> Result<Value, Value> {
-	let Some(pid) = args
-		.get("pid")
-		.and_then(Value::as_u64)
-		.and_then(|pid| u32::try_from(pid).ok())
-		.filter(|pid| *pid > 0)
-	else {
-		return Err(process_error(
-			"invalid_input",
-			String::from("signal requires a positive u32 process id."),
-			None,
-			None,
-		));
-	};
-	let name = args
-		.get("signal")
-		.and_then(Value::as_str)
-		.unwrap_or_default();
-	let signal = match name {
-		"terminate" => stencil_procs::Signal::Terminate,
-		"kill" => stencil_procs::Signal::Kill,
-		"interrupt" => stencil_procs::Signal::Interrupt,
-		"hangup" => stencil_procs::Signal::Hangup,
-		"stop" => stencil_procs::Signal::Stop,
-		"continue" => stencil_procs::Signal::Continue,
-		_ => {
-			return Err(process_error(
-				"invalid_input",
-				format!("Unknown process signal `{name}`."),
-				Some(pid),
-				Some(name),
-			));
-		},
-	};
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	let result = stencil_procs::signal(pid, signal);
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	let result: std::io::Result<()> = {
-		let _ = signal;
-		Err(std::io::Error::new(
-			std::io::ErrorKind::Unsupported,
-			"Process signaling is unavailable on this platform.",
-		))
-	};
-	match result {
-		Ok(()) => {
-			app.procs.request_snapshot();
-			Ok(json!({ "pid": pid, "signal": name, "signaled": true }))
-		},
-		Err(error) => {
-			let kind = match error.kind() {
-				std::io::ErrorKind::NotFound => "not_found",
-				std::io::ErrorKind::PermissionDenied => "permission_denied",
-				std::io::ErrorKind::Unsupported => "unsupported",
-				std::io::ErrorKind::InvalidInput => "invalid_input",
-				_ => "os_error",
-			};
-			Err(process_error(kind, error.to_string(), Some(pid), Some(name)))
-		},
-	}
-}
-
-/// The direct `processes signal` handler, sharing Lua's signaling
-/// implementation.
-pub fn process_signal(app: &mut Tern, args: &Value) -> Answer {
-	match signal(app, args) {
-		Ok(value) => Answer::ok(value.to_string()),
-		Err(value) => Answer::err(value.to_string()),
-	}
 }
 
 /// A checked inventory request; text filters are case-insensitive substrings.
@@ -278,7 +141,7 @@ fn inventory(
 		"process inventory",
 		Some(Instant::now() + Duration::from_secs(10)),
 		Box::new(move |app, _| {
-			let snapshot = app.procs.latest_snapshot()?;
+			let snapshot = app.procs.latest_snapshot(hosts::LOCAL)?;
 			let rows = query.rows(&snapshot.procs);
 			if matches!(selection, Selection::One) {
 				return Some(Ok(rows
@@ -340,8 +203,8 @@ impl UserData for ProcsCx<'_> {
 		methods.add_method("signal", |lua, cx, (id, name): (i64, String)| {
 			let args = json!({ "pid": id, "signal": name });
 			let mut app = borrow(&cx.app)?;
-			let value =
-				signal(&mut app, &args).map_err(|error| mlua::Error::runtime(error.to_string()))?;
+			let value = signal(&mut app, hosts::LOCAL, &args)
+				.map_err(|error| mlua::Error::runtime(error.to_string()))?;
 			lua_json::from_json(lua, &value)
 		});
 		methods.add_method("open", |_, cx, ()| {
@@ -364,11 +227,12 @@ impl UserData for ProcsCx<'_> {
 			let mut app = borrow(&cx.app)?;
 			let name = app
 				.procs
-				.latest_snapshot()
+				.latest_snapshot(hosts::LOCAL)
 				.and_then(|s| s.procs.iter().find(|p| p.pid == pid))
 				.map_or_else(|| format!("Process {pid}"), |p| p.name.clone());
 			let pane =
-				profiler::record_for(&mut app, pid, &name, seconds).map_err(mlua::Error::runtime)?;
+				profiler::record_for(&mut app, crate::session::hosts::LOCAL, pid, &name, seconds)
+					.map_err(mlua::Error::runtime)?;
 			let deadline = Instant::now() + Duration::from_secs(u64::from(seconds) + 120);
 			pending::hold(
 				lua,

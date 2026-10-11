@@ -132,7 +132,7 @@ pub fn base_command(config: &GitConfig) -> Result<Command, GitError> {
 	not(windows),
 	expect(clippy::missing_const_for_fn, reason = "the Windows body sets creation flags")
 )]
-pub(crate) fn windowless(command: &mut Command) -> &mut Command {
+pub fn windowless(command: &mut Command) -> &mut Command {
 	#[cfg(windows)]
 	{
 		use std::os::windows::process::CommandExt as _;
@@ -194,7 +194,7 @@ pub fn run(
 /// Logs how a git call ended: its subcommand and our own flags (never
 /// values: they carry messages, paths and URLs), exit code, output size and
 /// duration.
-pub(crate) fn log_exit(args: &[&str], code: Option<i32>, bytes: usize, started: Instant) {
+pub fn log_exit(args: &[&str], code: Option<i32>, bytes: usize, started: Instant) {
 	tracing::debug!(
 		cmd = subcommand(args),
 		flags = %flags(args),
@@ -207,7 +207,7 @@ pub(crate) fn log_exit(args: &[&str], code: Option<i32>, bytes: usize, started: 
 
 /// The git subcommand of `args`: the first word that is neither an option nor
 /// the value of `-c`/`-C`. For logs only.
-pub(crate) fn subcommand<'a>(args: &[&'a str]) -> &'a str {
+pub fn subcommand<'a>(args: &[&'a str]) -> &'a str {
 	let mut args = args.iter();
 	while let Some(&arg) = args.next() {
 		if arg == "-c" || arg == "-C" {
@@ -241,7 +241,7 @@ fn flags(args: &[&str]) -> String {
 
 /// `text` with the credentials of any `scheme://user:password@host` URL
 /// removed, for error messages that echo a remote.
-pub(crate) fn redact(text: &str) -> String {
+pub fn redact(text: &str) -> String {
 	let mut out = String::with_capacity(text.len());
 	let mut rest = text;
 	while let Some(at) = rest.find("://") {

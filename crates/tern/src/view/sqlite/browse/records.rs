@@ -11,7 +11,10 @@
 
 use stencil_icons::Icon;
 use stencil_kit::{MenuItem, ToastLevel};
-use stencil_sqlite::{ObjectId, Pending, Value, ops::Op};
+use stencil_sqlite::{
+	ObjectId, Value,
+	ops::{Engine as _, Op, Reply, Ticket},
+};
 use stencil_ui::NodeId;
 
 use super::{Chord, chord_item, tab, tab_mut};
@@ -30,11 +33,12 @@ pub struct Then {
 /// A record job in flight.
 pub struct Job {
 	/// The success toast.
-	done:    String,
+	done:   String,
 	/// What follows.
-	then:    Then,
-	/// The rowid of the record it made (if any), or SQLite's message.
-	pending: Pending<Result<Option<Value>, String>>,
+	then:   Then,
+	/// Its op, answered with the rowid of the record it made (if any) or
+	/// SQLite's message.
+	ticket: Ticket,
 }
 
 /// Takes landed record jobs of block `id`; whether any landed.
@@ -46,10 +50,18 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	let mut landed = Vec::new();
 	let mut i = 0;
 	while i < view.browse.jobs.len() {
-		match view.browse.jobs[i].pending.take() {
-			Some(result) => landed.push((view.browse.jobs.remove(i), result)),
-			None => i += 1,
-		}
+		let result = match view.inbox.take_ticket(view.browse.jobs[i].ticket) {
+			Some(Reply::Record(result)) => result,
+			Some(other) => {
+				tracing::warn!(id, ?other, "a record job got an unexpected reply");
+				Err(String::from("The engine answered something else"))
+			},
+			None => {
+				i += 1;
+				continue;
+			},
+		};
+		landed.push((view.browse.jobs.remove(i), result));
 	}
 	if landed.is_empty() {
 		return landed_edit;
@@ -89,24 +101,17 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	true
 }
 
-/// Queues `job` on block `id`'s connection.
-fn queue(
-	app: &mut Tern,
-	id: u64,
-	done: String,
-	then: Then,
-	job: impl FnOnce(&mut stencil_sqlite::conn::Conn) -> stencil_sqlite::Result<Option<Value>>
-	+ Send
-	+ 'static,
-) {
+/// Sends record `op` (answered with [`Reply::Record`]) to block `id`'s
+/// engine.
+fn queue(app: &mut Tern, id: u64, done: String, then: Then, op: Op) {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return;
 	};
 	let Some(db) = &view.db else {
 		return;
 	};
-	let pending = db.call(move |c| job(c).map_err(|e| e.to_string()));
-	view.browse.jobs.push(Job { done, then, pending });
+	let ticket = db.submit(op);
+	view.browse.jobs.push(Job { done, then, ticket });
 	app.render();
 }
 
@@ -123,7 +128,7 @@ pub fn new_record(app: &mut Tern, id: u64) {
 		return;
 	}
 	let then = Then { select: true, fallback: Some(table.clone()) };
-	queue(app, id, String::from("Added a record"), then, move |c| c.add_record(&table).map(Some));
+	queue(app, id, String::from("Added a record"), then, Op::AddRecord { table });
 }
 
 /// Insert Values…: the Add Record dialog for the current table.
@@ -202,9 +207,11 @@ pub fn delete(app: &mut Tern, id: u64) {
 		}
 		tab.grid.set_selection(&mut app.ui, sel);
 	}
-	queue(app, id, done, Then::default(), move |c| {
-		c.delete_records(&table, &rowids, &pseudo, encoding)
-			.map(|()| None)
+	queue(app, id, done, Then::default(), Op::DeleteRecords {
+		table,
+		rowids,
+		pseudo,
+		encoding: encoding.map(|e| e.name().to_owned()),
 	});
 }
 
@@ -234,14 +241,13 @@ pub fn duplicate(app: &mut Tern, id: u64) {
 	} else {
 		format!("Duplicated {n} records")
 	};
-	queue(app, id, done, Then { select: true, fallback: None }, move |c| {
-		// A view (through its INSTEAD OF trigger) can't name the new
-		// record: nothing is selected then.
-		let mut last = None;
-		for rowid in &rowids {
-			last = c.duplicate_record(&table, rowid, &pseudo, encoding)?;
-		}
-		Ok(last)
+	// A view (through its INSTEAD OF trigger) can't name the new record:
+	// nothing is selected then.
+	queue(app, id, done, Then { select: true, fallback: None }, Op::DuplicateRecords {
+		table,
+		rowids,
+		pseudo,
+		encoding: encoding.map(|e| e.name().to_owned()),
 	});
 }
 

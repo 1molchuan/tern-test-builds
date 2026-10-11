@@ -1,4 +1,4 @@
-//! The daemon's state on disk, so that a daemon started after it crashed can
+//! The daemon's state on disk, so that a daemon started after it ended can
 //! offer its sessions again ([`State`] is the format).
 //!
 //! The file is `daemon.state` in the user's state directory ([`path`];
@@ -8,11 +8,12 @@
 //! first save and once it holds too much no save uses ([`file`]). The loop
 //! captures the state right after a window sends its structure and, while
 //! panes write output, every [`SAVE_EVERY`]; the [`Store`]'s thread caps
-//! and saves it, so the loop never waits on the disk. A daemon that
-//! exits cleanly (no window and nothing running) deletes the file; one
-//! told to stop (on Unix SIGTERM, SIGHUP or SIGINT, or a window's
-//! [`Request::Stop`](super::wire::Request::Stop)) writes it one last time
-//! and keeps it.
+//! and saves it, so the loop never waits on the disk. A daemon told to stop
+//! (on Unix SIGTERM, SIGHUP or SIGINT, or a window's
+//! [`Request::Stop`](super::wire::Request::Stop)) or idling out (no window
+//! and nothing running: a host shutting down may have killed its programs)
+//! writes it one last time; every daemon keeps it. Windows closed for good
+//! leave it empty.
 //!
 //! A daemon that finds the file as it starts (holding the lock, so no other
 //! daemon runs) starts every saved pane afresh in its last directory at its
@@ -575,8 +576,8 @@ impl Store {
 
 	/// Where the file hub keeps its hot-exit journals (`crate::files`):
 	/// `buffers/` beside `daemon.state` in the state directory, else
-	/// `<name>.buffers` beside the state file. Unlike the state file they
-	/// outlive a clean exit: a quit keeps unsaved work.
+	/// `<name>.buffers` beside the state file. Like it they outlive every
+	/// exit: a quit keeps unsaved work.
 	pub(super) fn journals(&self) -> Option<PathBuf> {
 		let path = self.path.as_ref()?;
 		Some(if path.file_name().is_some_and(|name| name == FILE) {
@@ -642,21 +643,13 @@ impl Store {
 		}
 	}
 
-	/// Waits for the last write; after a clean exit (`clean`) the file goes,
-	/// as nothing is left to restore.
-	pub(super) fn close(&mut self, clean: bool) {
+	/// Waits for the last write.
+	pub(super) fn close(&mut self) {
 		self.tx = None;
 		if let Some(thread) = self.thread.take()
 			&& thread.join().is_err()
 		{
 			tracing::error!("daemon state writer panicked");
-		}
-		if clean
-			&& let Some(path) = &self.path
-			&& let Err(error) = std::fs::remove_file(path)
-			&& error.kind() != io::ErrorKind::NotFound
-		{
-			tracing::warn!(path = %path.display(), error = %error, "cannot remove daemon state");
 		}
 	}
 }

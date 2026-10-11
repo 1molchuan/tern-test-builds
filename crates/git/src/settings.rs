@@ -11,13 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
 	Encoding, GitConfig, Identity, Ssh,
+	ai::Ai,
 	model::{PullMode, Whitespace},
 	ops::Gitflow,
-};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-use crate::{
-	ai::{self, AiConfig, DEFAULT_MODEL},
-	omp::Omp,
 };
 
 /// The smallest initial history depth (Preferences › Git).
@@ -221,20 +217,10 @@ impl GitSettings {
 			.filter(|identity| !identity.name.trim().is_empty() && !identity.email.trim().is_empty())
 	}
 
-	/// How the AI help asks `omp`: [`Self::ai_model`] (empty:
-	/// [`DEFAULT_MODEL`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	pub fn ai_config(&self, omp: &Omp) -> AiConfig {
-		let model = self.ai_model.trim();
-		AiConfig {
-			model:   String::from(if model.is_empty() {
-				DEFAULT_MODEL
-			} else {
-				model
-			}),
-			omp:     omp.clone(),
-			timeout: ai::TIMEOUT,
-		}
+	/// How the AI help asks omp: [`Self::ai_model`] (empty:
+	/// [`crate::ai::DEFAULT_MODEL`]).
+	pub fn ai(&self) -> Ai {
+		Ai::new(&self.ai_model)
 	}
 
 	/// The history depth to load first (a hand-edited depth below

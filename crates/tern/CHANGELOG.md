@@ -14,12 +14,28 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- **Notebooks on remote hosts**: notebooks on a remote host open in a notebook block and run on that host's Python; a running kernel survives a dropped connection
+- **Databases on remote hosts and in the browser**: SQLite blocks open databases on the block's host (from `tern db` or the Files pane) to browse, query and edit them; unwritten changes survive a dropped connection
+- **Notebooks in the browser and on iPhone and iPad**: open and run notebooks in `tern web serve`'s browser tab and on iOS on a remote host's Python; a reloaded tab keeps its kernel
+- **Carly in the browser and on iOS**: ⌘ tapped twice asks Carly in a `tern web serve` tab or the iOS app; she runs on that host's omp with its memory, tasks and heartbeat (voice stays on the desktop)
+- Carly in the browser switches tabs, opens links and files, starts coding agents and schedules reminders
+- **Git in the browser and on iPhone and iPad**: git blocks, the Files pane's Changes and Refs tabs, git keys and Settings › Git work in `tern web serve` tabs and on hosts attached from iOS
 - Files pane: the Changes and Refs tabs follow a remote host pane's repository without opening a git block first
+- Git blocks: Clone repository… and Create repository… work on remote hosts, with the path picker listing the host's folders
+- Git blocks: Stage with AI… works in repositories on remote hosts
 - Browser tabs (`tern web serve`) show profile blocks' flame graphs
+- Profile a process on a remote host or from a browser tab: its host samples it and the flame graph opens beside the task manager
+- Board blocks on remote hosts and in the web client: New board block, Open board… and Open as board work on the focused pane's host, and Open as Markdown opens the file there
+
+### Changed
+
+- Board blocks show edits to their file in an editor as you type, keep changes other programs make while you edit or drag a card, and open files in any text encoding
+- Git blocks: AI help for a remote host's repository runs omp on that host (sign in to omp there)
 
 ### Fixed
 
 - Linux: Tern no longer asks you to sign in to Stencil again whenever your keyring is locked; it waits while you unlock it, and says so if it stays locked
+- Tabs and panes no longer disappear when their programs all ended while no window was attached (such as a remote host shutting down): they come back with fresh shells
 
 ## 0.7.3
 

@@ -165,7 +165,6 @@ pub enum Action {
 	/// A rendered Markdown chord (the view runs it).
 	Markdown(MarkdownChord),
 	/// A git key (`keys::git` runs it).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Git(GitKey),
 	/// A SQLite block action (the focused block runs it).
 	Sqlite(SqliteChord),
@@ -183,7 +182,6 @@ pub enum Action {
 /// What a git key does, where focus is in a git block or the Files pane's
 /// Changes or Refs tab; the diff keys while the repository has a file open
 /// in the diff surface (`keys::git`).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GitKey {
 	/// Find in the open diff, else search the graph.
@@ -241,7 +239,6 @@ pub enum GitKey {
 	DiscardFile,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 impl GitKey {
 	/// Every git key.
 	pub const ALL: [Self; 26] = [
@@ -386,7 +383,6 @@ impl FromStr for Action {
 				.map(Self::Markdown)
 				.ok_or_else(unknown);
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if let Some(id) = s.strip_prefix("git.") {
 			return GitKey::from_id(id).map(Self::Git).ok_or_else(unknown);
 		}
@@ -450,7 +446,6 @@ impl fmt::Display for Action {
 			},
 			Self::Code(chord) => write!(f, "editor.{}", chord.id()),
 			Self::Markdown(chord) => write!(f, "markdown.{}", chord.id()),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git(key) => write!(f, "git.{}", key.id()),
 			Self::Sqlite(chord) => write!(f, "sqlite.{}", chord.id()),
 			Self::Notebook(chord) => write!(f, "notebook.{}", chord.id()),
@@ -541,7 +536,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("shift+cmd+a", "new_agent_block"),
 	("shift+cmd+b", "new_browser_block"),
 	("alt+shift+cmd+b", "new_browser_pip"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("alt+cmd+g", "new_git_block"),
 	#[cfg(not(target_arch = "wasm32"))]
 	("alt+cmd+k", "new_board_block"),
@@ -691,7 +685,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("pc:shift+insert", "edit.paste"),
 	("pc:ctrl+shift+s", "paste_selection"),
 	// In a git block ⌘F finds in the open diff or searches the graph.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("cmd+f", "git.find"),
 	("cmd+f", "find"),
 	("pc:f3", "find_older"),
@@ -770,7 +763,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	// (cmux's and VS Code's sidebar key). PCs leave Ctrl+B to the program
 	// and Ctrl+Shift+B opens a browser block: the column takes Ctrl+Alt+Shift
 	// beside its orientation's Ctrl+Shift+\.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("apple:cmd+b", "git.new_branch"),
 	("apple:cmd+b", "markdown.bold"),
 	("apple:cmd+b", "sqlite.browse.bold"),
@@ -789,71 +781,38 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	// Undo, redo, back and forward take the PC's own keys there (Ctrl
 	// chords reach no program in a git block); back and forward are VS
 	// Code's, as ⌘[ ⌘] step through panes. ⌘B is above, with the sidebar.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("pc:ctrl+b", "git.new_branch"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("apple:cmd+z", "git.undo"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("pc:ctrl+z", "git.undo"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("apple:shift+cmd+z", "git.redo"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("pc:ctrl+y", "git.redo"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("apple:ctrl+minus", "git.back"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("pc:alt+left", "git.back"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("apple:ctrl+shift+minus", "git.forward"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("pc:alt+right", "git.forward"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("j", "git.next_commit"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("down", "git.next_commit"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("k", "git.previous_commit"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("up", "git.previous_commit"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("space", "git.peek"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("w", "git.toggle_wrap"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("w", "git.select_working_tree"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("c", "git.commit_message"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("r", "git.refresh"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("/", "git.filter_refs"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("alt+down", "git.next_hunk"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("alt+up", "git.previous_hunk"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("]", "git.next_file"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("[", "git.previous_file"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("b", "git.cycle_whitespace"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("v", "git.toggle_hunk_view"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("z", "git.expand_context"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("shift+z", "git.toggle_all_context"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("e", "git.edit_file"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("s", "git.stage"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("u", "git.stage"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("x", "git.discard_lines"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("delete", "git.discard_file"),
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("backspace", "git.discard_file"),
 ];
 
@@ -1776,9 +1735,8 @@ mod tests {
 			| Action::Sqlite(_)
 			| Action::Notebook(_)
 			| Action::Board(_)
-			| Action::Canvas(_) => true,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			Action::Git(_) => true,
+			| Action::Canvas(_)
+			| Action::Git(_) => true,
 			_ => false,
 		}
 	}
@@ -1896,7 +1854,6 @@ mod tests {
 		// (⌃↑ also with macOS's own Mission Control), ⌃L a form feed; plain
 		// typing is bound only for git blocks (j, k, w, …), where no program
 		// reads it.
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		assert_eq!(
 			first(Key::Char('j'), false, false, false, false),
 			Some(Action::Git(GitKey::NextCommit))
@@ -1999,7 +1956,6 @@ mod tests {
 		// A git block's find first, then Tern's scrollback find; in files
 		// neither applies and the editor's find bar opens.
 		assert_eq!(map.get(&keys("cmd+f")), [
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Action::Git(GitKey::Find),
 			Action::Run(Command::Find),
 			Action::Code(CodeChord::Find(false)),
@@ -2008,7 +1964,6 @@ mod tests {
 		// The views' own ⌘B first: the sidebar's applies wherever tabs are
 		// vertical.
 		assert_eq!(map.get(&keys("cmd+b")), [
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Action::Git(GitKey::NewBranch),
 			Action::Markdown(MarkdownChord::Bold),
 			Action::Sqlite(SqliteChord::Browse(sqlite::browse::Key::Bold)),
@@ -2145,7 +2100,6 @@ mod tests {
 		Code,
 		Markdown,
 		Browser,
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Git,
 		Sqlite,
 		Notebook,
@@ -2163,7 +2117,6 @@ mod tests {
 			Place::Code,
 			Place::Markdown,
 			Place::Browser,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Place::Git,
 			Place::Sqlite,
 			Place::Notebook,
@@ -2172,7 +2125,6 @@ mod tests {
 		];
 		const TEXT: &[Place] = &[Place::Code, Place::Markdown];
 		let places: &[Place] = match action {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Action::Git(_) => &[Place::Git],
 			Action::Code(_) | Action::Run(Command::ToggleWrap) => &[Place::Code],
 			Action::Markdown(_) | Action::Run(Command::ToggleSource) => &[Place::Markdown],

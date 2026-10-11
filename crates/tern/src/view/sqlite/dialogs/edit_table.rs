@@ -25,9 +25,10 @@ use stencil_kit::{
 	SelectHandle, SelectOption, TextField, ToastLevel, form,
 };
 use stencil_sqlite::{
-	alter::{self, Altered, Track},
-	conn::{Conn, Source, generate_savepoint_name},
+	alter::{Altered, Track},
+	conn::generate_savepoint_name,
 	ident::{self, ObjectId},
+	ops::{DataFlag, Op, Reply, TableCommit, TableReply},
 	schema::{
 		Check, Collate, Conflict, Constraint, Create, DATATYPES, DATATYPES_STRICT, DefaultValue,
 		Field, ForeignKey, IndexedColumn, NotNull, PrimaryKey, Schema, Table, Unique, UniqueKey,
@@ -39,7 +40,7 @@ use stencil_window::{
 	grammar::{Arg, Grammar, OnOff},
 };
 
-use super::{Landing, Words, select_items};
+use super::{Words, select_items};
 use crate::view::Tern;
 
 // The model: DB4S's rules, without UI.
@@ -802,34 +803,35 @@ pub(super) fn open(app: &mut Tern, id: u64, table: Option<ObjectId>) {
 		);
 		return;
 	}
-	super::query(app, id, move |c: &mut Conn| -> Landing {
-		let fk_on = c
-			.pragma("main", "foreign_keys")
-			.is_ok_and(|v| v.text() == "1");
-		let dirty = c.dirty();
-		Box::new(move |app: &mut Tern, id: u64| {
-			if fk_on && dirty {
-				super::ask_message(
-					app,
-					id,
-					MessageBox {
-						kind:     stencil_window::MessageKind::Question,
-						title:    Some(String::from("Modify table")),
-						message:  String::from(
-							"Editing the table requires to save all pending changes now.",
-						),
-						detail:   Some(String::from("Are you sure you want to save the database?")),
-						buttons:  vec![String::from("Save"), String::from("Cancel")],
-						default:  0,
-						cancel:   Some(1),
-						checkbox: None,
-					},
-					super::Asked::Table(Asked::SaveFirst(obj)),
-				);
-			} else {
-				prepare(app, id, Some(obj), fk_on);
-			}
-		})
+	super::query(app, id, Op::TableProbe, move |app: &mut Tern, id: u64, reply| {
+		let (fk_on, dirty) = match reply {
+			Reply::Table(TableReply::Probed { fk_on, dirty }) => (fk_on, dirty),
+			other => {
+				tracing::warn!(id, ?other, "the table probe got an unexpected reply");
+				(false, false)
+			},
+		};
+		if fk_on && dirty {
+			super::ask_message(
+				app,
+				id,
+				MessageBox {
+					kind:     stencil_window::MessageKind::Question,
+					title:    Some(String::from("Modify table")),
+					message:  String::from(
+						"Editing the table requires to save all pending changes now.",
+					),
+					detail:   Some(String::from("Are you sure you want to save the database?")),
+					buttons:  vec![String::from("Save"), String::from("Cancel")],
+					default:  0,
+					cancel:   Some(1),
+					checkbox: None,
+				},
+				super::Asked::Table(Asked::SaveFirst(obj)),
+			);
+		} else {
+			prepare(app, id, Some(obj), fk_on);
+		}
 	});
 }
 
@@ -838,47 +840,20 @@ pub(super) fn open(app: &mut Tern, id: u64, table: Option<ObjectId>) {
 /// it.
 fn prepare(app: &mut Tern, id: u64, table: Option<ObjectId>, fk_on: bool) {
 	let savepoint = generate_savepoint_name("edittable");
-	let name = savepoint.clone();
-	super::query(app, id, move |c: &mut Conn| -> Landing {
-		let mut failed = if fk_on {
-			c.release_all()
-				.and_then(|()| c.set_pragma("main", "foreign_keys", "0"))
-				.err()
-		} else {
-			None
+	let op = Op::TableBegin { fk_on, savepoint: savepoint.clone() };
+	super::query(app, id, op, move |app: &mut Tern, id: u64, reply| {
+		let (failed, collations, schema) = match reply {
+			Reply::Table(TableReply::Begun { failed, collations, schema }) => {
+				(failed, collations, schema)
+			},
+			other => (Some(format!("unexpected reply: {other:?}")), Vec::new(), Box::default()),
 		};
-		let mut collations: Vec<String> =
-			c.fetch_all("PRAGMA collation_list;", None)
-				.map_or_default(|r| {
-					r.rows
-						.iter()
-						.filter_map(|row| row.get(1).map(|v| v.text().into_owned()))
-						.collect()
-				});
-		if !collations.iter().any(String::is_empty) {
-			collations.push(String::new());
+		if let Some(e) = failed {
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Can't edit the table", &e);
+			return;
 		}
-		collations.sort();
-		if failed.is_none() {
-			match c.set_savepoint(&name) {
-				Ok(()) | Err(stencil_sqlite::Error::ReadOnly) => {},
-				Err(e) => failed = Some(e),
-			}
-		}
-		let schema = c.schema().clone();
-		Box::new(move |app: &mut Tern, id: u64| {
-			if let Some(e) = failed {
-				stencil_kit::toast_level(
-					&mut app.ui,
-					ToastLevel::Error,
-					"Can't edit the table",
-					&e.to_string(),
-				);
-				return;
-			}
-			build(app, id, table, &schema, savepoint, fk_on, collations);
-			super::refresh(app, id);
-		})
+		build(app, id, table, &schema, savepoint, fk_on, collations);
+		super::refresh(app, id);
 	});
 }
 
@@ -1744,8 +1719,14 @@ fn set_flag(app: &mut Tern, id: u64, i: usize, flag: Flag, on: bool) {
 	let Some(field) = d.model.table.fields.get(i).map(|f| f.name.clone()) else {
 		return;
 	};
-	let check = match (&d.original, on, flag) {
-		(Some(table), true, Flag::NotNull | Flag::AutoIncrement | Flag::Unique) => {
+	let data_flag = match flag {
+		Flag::NotNull => Some(DataFlag::NotNull),
+		Flag::AutoIncrement => Some(DataFlag::AutoIncrement),
+		Flag::Unique => Some(DataFlag::Unique),
+		Flag::PrimaryKey => None,
+	};
+	let check = match (&d.original, on, data_flag) {
+		(Some(table), true, Some(data_flag)) => {
 			// Only columns the table had before carry data.
 			let old = d
 				.model
@@ -1759,82 +1740,29 @@ fn set_flag(app: &mut Tern, id: u64, i: usize, flag: Flag, on: bool) {
 				.and_then(|v| v.schema.table(table).map(Table::rowid_columns))
 				.and_then(|c| c.into_iter().next())
 				.unwrap_or_else(|| String::from("_rowid_"));
-			old.map(|old| (table.clone(), old, rowid))
+			old.map(|old| (table.clone(), old, rowid, data_flag))
 		},
 		_ => None,
 	};
-	let Some((table, column, rowid)) = check else {
+	let Some((table, column, rowid, data_flag)) = check else {
 		update(app, id, move |d| {
 			d.model.set_flag(i, flag, on);
 			Ok(())
 		});
 		return;
 	};
-	super::query(app, id, move |c: &mut Conn| -> Landing {
-		let verdict = data_check(c, &table, &column, &rowid, flag);
-		Box::new(move |app: &mut Tern, id: u64| {
-			update(app, id, move |d| {
-				verdict?;
-				d.model.set_flag(i, flag, on);
-				Ok(())
-			});
-		})
+	let op = Op::DataCheck { table, column, rowid, flag: data_flag };
+	super::query(app, id, op, move |app: &mut Tern, id: u64, reply| {
+		let verdict = match reply {
+			Reply::Table(TableReply::Checked(verdict)) => verdict,
+			other => Err(format!("unexpected reply: {other:?}")),
+		};
+		update(app, id, move |d| {
+			verdict?;
+			d.model.set_flag(i, flag, on);
+			Ok(())
+		});
 	});
-}
-
-/// DB4S's data checks before a flag goes on an existing column: no NULLs
-/// for NOT NULL, only integers for AUTOINCREMENT, no duplicates for
-/// UNIQUE. `Err` holds the message.
-fn data_check(
-	c: &Conn,
-	table: &ObjectId,
-	column: &str,
-	rowid: &str,
-	flag: Flag,
-) -> Result<(), String> {
-	let t = table.sql();
-	let col = ident::quote(column);
-	let count = |sql: String| -> Result<i64, String> {
-		c.query_value(&sql)
-			.map(|v| v.text().parse().unwrap_or(0))
-			.map_err(|e| e.to_string())
-	};
-	match flag {
-		Flag::NotNull => {
-			let n = count(format!(
-				"SELECT COUNT({}) FROM {t} WHERE coalesce(NULL,{col}) IS NULL;",
-				ident::quote(rowid)
-			))?;
-			if n > 0 {
-				return Err(String::from(
-					"There is at least one row with this field set to NULL. This makes it impossible \
-					 to set this flag. Please change the table data first.",
-				));
-			}
-		},
-		Flag::AutoIncrement => {
-			let n = count(format!("SELECT COUNT(*) FROM {t} WHERE {col} <> CAST({col} AS INTEGER);"))?;
-			if n > 0 {
-				return Err(String::from(
-					"There is at least one row with a non-integer value in this field. This makes it \
-					 impossible to set the AI flag. Please change the table data first.",
-				));
-			}
-		},
-		Flag::Unique => {
-			let all = count(format!("SELECT COUNT({col}) FROM {t};"))?;
-			let distinct = count(format!("SELECT COUNT(DISTINCT {col}) FROM {t};"))?;
-			if all != distinct {
-				return Err(format!(
-					"Column '{column}' has duplicate data.\nThis makes it impossible to enable the \
-					 'Unique' flag. Please remove the duplicate data, which will allow the 'Unique' \
-					 flag to then be enabled."
-				));
-			}
-		},
-		Flag::PrimaryKey => {},
-	}
-	Ok(())
 }
 
 /// Add field: `Field<N>` of the settings' default type, selected, its
@@ -2061,30 +1989,26 @@ pub(super) fn accept(app: &mut Tern, id: u64) {
 		notify(app, id, Some(String::from(text)));
 		return;
 	}
-	let model = d.model.clone();
-	let original = d.original.clone();
-	let fk_restore = d.fk_restore;
+	let model = &d.model;
+	let name = ObjectId::new(model.schema.clone(), model.table.name.clone());
+	let commit = TableCommit {
+		original:   d.original.clone(),
+		create:     model.sql(),
+		schema:     model.schema.clone(),
+		table:      model.table.clone(),
+		tracking:   model.tracking(),
+		fk_restore: d.fk_restore,
+	};
 	let handle = d.handle;
 	handle.set_busy(&mut app.ui, true);
 	handle.set_error(&mut app.ui, None);
-	super::query(app, id, move |c: &mut Conn| -> Landing {
-		let result: Result<Option<Altered>, String> = match &original {
-			None => c
-				.execute(&model.sql(), Source::App)
-				.map(|()| None)
-				.map_err(|e| format!("Error creating table. Message from database engine:\n{e}")),
-			Some(orig) => {
-				let moved = (model.schema != orig.schema).then_some(model.schema.as_str());
-				alter::alter_table(c, orig, &model.table, &model.tracking(), moved)
-					.map(Some)
-					.map_err(|e| e.to_string())
-			},
+	let op = Op::TableCommit(Box::new(commit));
+	super::query(app, id, op, move |app: &mut Tern, id: u64, reply| {
+		let (result, warning) = match reply {
+			Reply::Table(TableReply::Committed { result, warning }) => (result, warning),
+			other => (Err(format!("unexpected reply: {other:?}")), None),
 		};
-		let warning = (result.is_ok() && fk_restore)
-			.then(|| fk_finish(c, &model.schema, true))
-			.flatten();
-		let name = ObjectId::new(model.schema.clone(), model.table.name.clone());
-		Box::new(move |app: &mut Tern, id: u64| match result {
+		match result {
 			Ok(altered) => {
 				super::close(app, id);
 				let (title, detail) = match &altered {
@@ -2101,35 +2025,8 @@ pub(super) fn accept(app: &mut Tern, id: u64) {
 				super::refresh(app, id);
 			},
 			Err(message) => super::error(app, id, Some(&message)),
-		})
+		}
 	});
-}
-
-/// DB4S's foreign key check after the dialog (with foreign keys turned
-/// off for it): violations revert everything (with the warning for an
-/// accepted or a cancelled edit), else the changes are written; then
-/// foreign keys go back on.
-fn fk_finish(c: &mut Conn, schema: &str, accepted: bool) -> Option<String> {
-	let check = c.query_value(&format!("PRAGMA {}.foreign_key_check", ident::quote(schema)));
-	let violated = check
-		.as_ref()
-		.is_ok_and(|v| !matches!(v, stencil_sqlite::Value::Null));
-	let warning = if violated {
-		let _ = c.revert_all();
-		Some(String::from(if accepted {
-			"Error checking foreign keys after table modification. The changes will be reverted."
-		} else {
-			"This table did not pass a foreign-key check. You should run 'Tools ▸ Foreign-Key Check' \
-			 and fix the reported issues."
-		}))
-	} else {
-		c.release_all().err().map(|e| e.to_string())
-	};
-	let restored = c
-		.set_pragma("main", "foreign_keys", "1")
-		.err()
-		.map(|e| e.to_string());
-	warning.or(restored)
 }
 
 /// Shows `text` in a native message box (DB4S's warnings after the
@@ -2155,25 +2052,20 @@ fn notice_box(app: &mut Tern, id: u64, kind: stencil_window::MessageKind, text: 
 /// Cancel: back to the savepoint the dialog set (and DB4S's foreign key
 /// check when it turned them off).
 pub(super) fn cancelled(app: &mut Tern, id: u64, d: &EditTable) {
-	let savepoint = d.savepoint.clone();
-	let fk_restore = d.fk_restore;
-	let schema = d.model.schema.clone();
-	super::query(app, id, move |c: &mut Conn| -> Landing {
-		let reverted = c
-			.revert_to_savepoint(&savepoint)
-			.err()
-			.map(|e| e.to_string());
-		let warning = if fk_restore {
-			fk_finish(c, &schema, false)
-		} else {
-			None
+	let op = Op::TableCancel {
+		savepoint:  d.savepoint.clone(),
+		schema:     d.model.schema.clone(),
+		fk_restore: d.fk_restore,
+	};
+	super::query(app, id, op, |app: &mut Tern, id: u64, reply| {
+		let warning = match reply {
+			Reply::Table(TableReply::Cancelled(warning)) => warning,
+			other => Some(format!("unexpected reply: {other:?}")),
 		};
-		Box::new(move |app: &mut Tern, id: u64| {
-			if let Some(text) = reverted.or(warning) {
-				notice_box(app, id, MessageKind::Warning, &text);
-			}
-			super::refresh(app, id);
-		})
+		if let Some(text) = warning {
+			notice_box(app, id, MessageKind::Warning, &text);
+		}
+		super::refresh(app, id);
 	});
 }
 

@@ -20,12 +20,13 @@ fixture fails the command. See the [fixture setup](index.md#fixtures) for
 shipped builds. Quote paths or names containing spaces.
 
 `record` requires a focused task-manager block with one process selected;
-otherwise it fails. Recording lasts up to 20 seconds of real time. It
-settles for 1,500 ms after starting, rather than waiting for the whole
-recording. Sampling uses the platform's recorder: `sample` on macOS,
-`perf` on Linux, and a native sampler on Windows. Permissions and available
-sampling tools can prevent recording. If Tern has no cache folder to keep
-the recording, it shows a toast instead of opening a block.
+otherwise it fails. The block opens on that task manager's host. Recording
+lasts up to 20 seconds of real time. It settles for 1,500 ms after starting,
+rather than waiting for the whole recording. Sampling uses the platform's
+recorder: `sample` on macOS, `perf` on Linux, and a native sampler on
+Windows. Permissions and available sampling tools can prevent recording. If
+Tern has no cache folder to keep the recording, it shows a toast instead of
+opening a block.
 
 `fixture`, `open` and `stop` wait for the focused block to show either its
 graph or its error, then settle for 400 ms. The real-work wait times out
@@ -38,8 +39,16 @@ These commands work in headless runs and native windows; the web client
 runs no scripts. A profile block reads its file through its host's file hub,
 as file blocks do, so a browser tab shows the graph of a profile a desktop
 window on its serving machine recorded. A file over 256 MiB shows an error
-instead of a graph. Only desktop windows sample processes, on their own
-machine.
+instead of a graph.
+
+A desktop window samples this machine's processes itself. Another host's
+processes (a remote host's, or the serving machine's from a browser tab) are
+sampled by that host's session daemon, which writes the profile into its own
+cache. The recording belongs to the daemon: it goes on through link drops,
+tab reloads and the window closing, and every window showing the block
+follows it and may stop it. A host running a Tern too old to record
+profiles opens the block with a note to update it; one that restarted
+before the recording finished shows it as interrupted.
 
 ## Navigate and highlight
 

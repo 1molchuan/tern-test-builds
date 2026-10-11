@@ -636,8 +636,8 @@ impl Session {
 			old.detach();
 		}
 		// Its repositories run there, through this connection, when its
-		// daemon runs git sessions.
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		// daemon runs git sessions (sessions kept from a connection before
+		// move to this one).
 		self.link_git(host);
 		// Before the screens restore: they open the lenses its plugins claim.
 		self.hear_catalog(host, welcome.plugins.as_deref());
@@ -2049,7 +2049,12 @@ mod tests {
 	#[test]
 	fn notebook_blocks_round_trip_through_the_structure() {
 		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let id = s.new_notebook(PathBuf::from("/work/a.ipynb"), super::super::file::Where::Default);
+		let id = s
+			.new_notebook(
+				super::super::file::FileRef::local("/work/a.ipynb"),
+				super::super::file::Where::Default,
+			)
+			.expect("opens");
 		s.set_notebook_python(id, Some(PathBuf::from("/work/.venv/bin/python")));
 		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
 		let back: Structure = serde_json::from_str(&json).expect("structure parses");
@@ -2071,7 +2076,9 @@ mod tests {
 	#[test]
 	fn board_blocks_round_trip_through_the_structure() {
 		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let id = s.new_board(PathBuf::from("/work/TODO.md"), super::super::file::Where::Default);
+		let id = s
+			.new_board(LOCAL, PathBuf::from("/work/TODO.md"), super::super::file::Where::Default)
+			.expect("a block");
 		s.set_board_view(id, super::super::board::View::List);
 		s.set_board_hide_done(id, true);
 		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");

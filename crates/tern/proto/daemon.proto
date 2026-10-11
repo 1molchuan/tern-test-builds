@@ -472,10 +472,32 @@ message Request {
     uint64 id = 1;
     string request = 2;
   }
+  // A message for profile session `id` of this client (level 28): `request`
+  // is `daemon::profile::ProfileRequest` JSON (record a process on the
+  // daemon's machine, follow a recording, stop, cancel, end).
+  message Profile {
+    uint64 id = 1;
+    string request = 2;
+  }
   // A message for omp session `id` of this client (level 29): `request` is
   // `daemon::omp::OmpRequest` JSON (post to the host's omp gateway, cancel a
   // post, end).
   message Omp {
+    uint64 id = 1;
+    string request = 2;
+  }
+  // A message for notebook session `id` of this client (level 30): `request`
+  // is `daemon::notebook::NotebookRequest` JSON (attach to a parked kernel,
+  // start one, a kernel request, interrupt, shut down, interpreters, export,
+  // remove, untitled, end).
+  message Notebook {
+    uint64 id = 1;
+    string request = 2;
+  }
+  // A message for SQLite session `id` of this client (level 33): `request`
+  // is `daemon::sqlite::SqliteRequest` JSON (open, an op, interrupt,
+  // cancel, stale, resume a parked engine, end).
+  message Sqlite {
     uint64 id = 1;
     string request = 2;
   }
@@ -547,8 +569,14 @@ message Request {
     tern.canvas.Request canvas = 45;
     // Level 25.
     Blobs blobs = 46;
+    // Level 28.
+    Profile profile = 47;
     // Level 29.
     Omp omp = 48;
+    // Level 30.
+    Notebook notebook = 49;
+    // Level 33.
+    Sqlite sqlite = 52;
   }
   reserved 23, 29;
 }
@@ -895,9 +923,27 @@ message Reply {
     uint64 id = 1;
     string reply = 2;
   }
+  // What profile session `id` (`Request.Profile`) reports (level 28):
+  // `reply` is `daemon::profile::ProfileReply` JSON.
+  message Profile {
+    uint64 id = 1;
+    string reply = 2;
+  }
   // What omp session `id` (`Request.Omp`) reports (level 29): `reply` is
   // `daemon::omp::OmpReply` JSON.
   message Omp {
+    uint64 id = 1;
+    string reply = 2;
+  }
+  // What notebook session `id` (`Request.Notebook`) reports (level 30):
+  // `reply` is `daemon::notebook::NotebookReply` JSON.
+  message Notebook {
+    uint64 id = 1;
+    string reply = 2;
+  }
+  // What SQLite session `id` (`Request.Sqlite`) reports (level 33): `reply`
+  // is `daemon::sqlite::SqliteReply` JSON.
+  message Sqlite {
     uint64 id = 1;
     string reply = 2;
   }
@@ -980,8 +1026,14 @@ message Reply {
     Blob blob = 36;
     // Level 24.
     Image image = 37;
+    // Level 28.
+    Profile profile = 38;
     // Level 29.
     Omp omp = 39;
+    // Level 30.
+    Notebook notebook = 40;
+    // Level 33.
+    Sqlite sqlite = 42;
   }
   reserved 17, 21;
 }

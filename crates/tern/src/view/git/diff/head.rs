@@ -340,13 +340,20 @@ fn actions(app: &mut Tern, id: u64, acts: NodeId, next: &HeadKey) {
 		},
 		_ => {},
 	}
-	ui!(ui, acts =>
-		<span class="kd-w">
+	let w = ui!(ui, acts => <span class="kd-w"/>).root;
+	// The external editor runs on this machine, for its repositories.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if menus::here(&origin) {
+		ui!(ui, w =>
 			<button class="icon-btn" title="Open in editor" aria-label="Open in editor"
 				on:click={move |app: &mut Tern, _| menus::external_editor(app, &origin, Some(&path))}><i:open/></button>
-			<button class="icon-btn kd-x" title="Close  Esc" aria-label="Close"
-				on:click={move |app: &mut Tern, _| { git::with_repo(app, id, |repo, _| repo.close_file()); app.render(); }}><i:x/></button>
-		</span>
+		);
+	}
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	let _ = (origin, path);
+	ui!(ui, w =>
+		<button class="icon-btn kd-x" title="Close  Esc" aria-label="Close"
+			on:click={move |app: &mut Tern, _| { git::with_repo(app, id, |repo, _| repo.close_file()); app.render(); }}><i:x/></button>
 	);
 }
 

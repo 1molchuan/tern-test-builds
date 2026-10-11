@@ -1,9 +1,9 @@
 //! The session daemon end to end: a real `tern daemon` on a temporary
 //! socket keeps a program running while no window is attached, and a window
 //! attaching again gets its screen, its scrollback and its live output; a
-//! daemon killed hard comes back from its state file. Scripts ask it what
-//! runs, read screens, type keys, follow events and wait for programs. A
-//! window mirrors the daemon's (synthetic) display and drives it. An omp
+//! daemon killed hard or idled out comes back from its state file. Scripts ask
+//! it what runs, read screens, type keys, follow events and wait for programs.
+//! A window mirrors the daemon's (synthetic) display and drives it. An omp
 //! forks itself into a block beside its own.
 #![cfg(unix)]
 
@@ -424,9 +424,22 @@ fn a_daemon_killed_hard_comes_back_with_the_structure_screen_and_scrollback() {
 	// A fresh shell runs under it.
 	term.write(b"echo restored-$((6*7))\r");
 	wait_for(&mut term, "the fresh shell", |t| t.contains("restored-42"));
-	// Once nothing runs and no window is attached, the daemon exits cleanly
-	// and forgets the state.
-	client.kill(pane);
+}
+
+#[test]
+fn a_daemon_that_idled_out_after_its_programs_ended_comes_back_with_them() {
+	let mut d = daemon("idle");
+	let (client, welcome) = connect(&d.socket);
+	let id = welcome.ids + 1;
+	// It ends on its own once the window is gone, as a host shutting down
+	// ends it.
+	let mut term =
+		client.spawn(pane(id, "/bin/sh", &["-c", "echo before-end; sleep 2"]), Config::default());
+	wait_for(&mut term, "the output", |t| t.contains("before-end"));
+	let layout = String::from("{\"layout\":\"kept\"}");
+	client.publish(layout.clone());
+	let state = d.state();
+	eventually("the state file", || state.exists().then_some(()));
 	client.detach();
 	drop(term);
 	let deadline = Instant::now() + Duration::from_secs(30);
@@ -434,7 +447,21 @@ fn a_daemon_killed_hard_comes_back_with_the_structure_screen_and_scrollback() {
 		assert!(Instant::now() < deadline, "the idle daemon never exited");
 		thread::sleep(Duration::from_millis(100));
 	}
-	assert!(!state.exists(), "a clean exit deletes the state file");
+
+	d.child = start(&d.socket, &[]);
+	let (client, welcome) = connect(&d.socket);
+	assert_eq!(welcome.layout, Some(layout), "the saved structure is offered");
+	let mut term = client
+		.take_terminal(id, Config::default())
+		.expect("the pane is back");
+	term
+		.screen_mut()
+		.restore_history(&history(&client, id))
+		.expect("a scrollback snapshot");
+	let text = term.screen().scrollback_text();
+	assert!(text.contains("before-end"), "the scrollback is back:\n{text}");
+	term.write(b"echo back-$((6*7))\r");
+	wait_for(&mut term, "the fresh shell", |t| t.contains("back-42"));
 }
 
 #[test]

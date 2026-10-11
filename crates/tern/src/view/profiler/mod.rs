@@ -7,11 +7,14 @@
 //! A task-manager block's row menu (Profile, or the palette's Profile
 //! process) opens a block beside it that records the selected process for
 //! up to [`SECONDS`]: a dial counts the time, Stop ends early and keeps what
-//! was sampled. The recording runs in this window ([`Profiles`]); the block
-//! says when it ends ([`Take`]), so every window reads the file then: through
-//! the file hub of the block's host ([`crate::files`], this machine's too),
-//! parsing each piece as it arrives ([`profile::Parser`]), so a browser tab
-//! shows what a desktop window on its serving machine recorded.
+//! was sampled. The block lives on the process's host. This machine's
+//! processes record in this window ([`Profiles`]); another host's in that
+//! host's session daemon (a profile session, [`ProfileSession`]), which
+//! every window showing the block follows, so any of them may stop it and
+//! the recording outlives link drops and tab reloads. The block says when
+//! it ends ([`Take`]), so every window reads the file then: through the file
+//! hub of the block's host ([`crate::files`], this machine's too), parsing
+//! each piece as it arrives ([`profile::Parser`]).
 //!
 //! The graph ([`flame`]) is an icicle of the call tree, callers above their
 //! callees, each box as wide as its share of the samples, siblings heaviest
@@ -54,6 +57,10 @@ use self::{
 };
 use super::{Tern, vrows};
 use crate::{
+	daemon::{
+		client::ProfileSession,
+		profile::{Key, ProfileReply, Progress, Recorded},
+	},
 	files::wire,
 	session::{
 		Pane,
@@ -84,18 +91,70 @@ const RING: f32 = 251.327;
 /// The window's recordings and file reads, shared by its profile blocks.
 #[derive(Default)]
 pub struct Profiles {
-	/// The recordings this window runs.
-	live:  live::Live,
+	/// The recordings this window runs (this machine's processes).
+	#[cfg(not(target_arch = "wasm32"))]
+	live:   live::Live,
+	/// Hosts' recordings followed, by block.
+	hosted: HashMap<u64, Hosted>,
 	/// Files being read through their host's hub, by block.
-	reads: HashMap<u64, Read>,
+	reads:  HashMap<u64, Read>,
 	/// The dials' next tick.
-	timer: Option<TimerId>,
+	timer:  Option<TimerId>,
 }
 
 impl Profiles {
-	/// Hands the recordings the window's wake (`Doc::waker`).
+	/// Hands the recordings the window's wake (`Doc::waker`); a host's
+	/// replies wake the window through its connection.
+	#[cfg_attr(
+		target_arch = "wasm32",
+		allow(clippy::needless_pass_by_ref_mut, reason = "the desktop build keeps the wake")
+	)]
 	pub fn set_wake(&mut self, wake: stencil_window::Wake) {
+		#[cfg(not(target_arch = "wasm32"))]
 		self.live.set_wake(wake);
+		#[cfg(target_arch = "wasm32")]
+		drop(wake);
+	}
+}
+
+/// A host's recording this window follows ([`ProfileSession`]).
+struct Hosted {
+	/// The session with the host's daemon.
+	session:  ProfileSession,
+	/// The recording.
+	key:      Key,
+	/// The last progress and `ui.now` when it came (the dial extrapolates).
+	progress: Option<(Progress, f64)>,
+	/// The host doesn't know it (its Tern stopped before it finished).
+	unknown:  bool,
+}
+
+impl Hosted {
+	/// Following `key` through `session`; nothing heard yet.
+	const fn new(session: ProfileSession, key: Key) -> Self {
+		Self { session, key, progress: None, unknown: false }
+	}
+}
+
+/// Why a host can't record for this window.
+enum Unhosted {
+	/// It runs an older Tern: what to tell the user.
+	TooOld(super::hosts::TooOld),
+	/// It can't be reached: its name.
+	Unreachable(String),
+}
+
+/// Host `host`'s connection, when it records profiles.
+fn reach(app: &Tern, host: hosts::HostId) -> Result<&crate::daemon::client::Client, Unhosted> {
+	let name = || {
+		app.session
+			.host(host)
+			.map_or("The host", |h| h.name.as_str())
+	};
+	match app.session.screen_client(host) {
+		Some(client) if client.runs_profiles() => Ok(client),
+		Some(_) => Err(Unhosted::TooOld(super::hosts::too_old(name(), "profile its processes here"))),
+		None => Err(Unhosted::Unreachable(name().to_owned())),
 	}
 }
 
@@ -116,18 +175,13 @@ fn now_ms() -> u64 {
 		.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
-/// Where the recorder runs: desktop builds sample processes; the web client
-/// samples none.
+/// This machine's processes' recordings, run in the window (a browser tab
+/// has no machine of its own: its host's daemon records).
 #[cfg(not(target_arch = "wasm32"))]
 mod live {
-	use std::{
-		collections::HashMap,
-		path::{Path, PathBuf},
-		sync::Arc,
-		time::Duration,
-	};
+	use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
-	use stencil_platform::profile::{self, Error, Phase, Profile, Recording};
+	use stencil_platform::profile::{Error, Phase, Profile, Recording};
 	use stencil_window::Wake;
 
 	/// What a recording this window runs is doing.
@@ -229,111 +283,6 @@ mod live {
 			done
 		}
 	}
-
-	/// Where a profile of `process` (`pid`) recorded at `since` goes:
-	/// `<cache>/profiles/<process>-<pid>-<since>.<ext>`.
-	pub fn path(process: &str, pid: u32, since: u64) -> Option<PathBuf> {
-		let dir = stencil_platform::user::Env::current()
-			.cache_dir("Tern")?
-			.join("profiles");
-		let name: String = process
-			.chars()
-			.map(|c| {
-				if c.is_alphanumeric() || c == '-' || c == '_' {
-					c
-				} else {
-					'_'
-				}
-			})
-			.take(48)
-			.collect();
-		Some(dir.join(format!("{name}-{pid}-{since}.{}", profile::EXTENSION)))
-	}
-
-	/// Removes `path` when it is a profile Tern recorded (in the cache's
-	/// `profiles` folder).
-	pub fn forget(path: &Path) {
-		let ours = stencil_platform::user::Env::current()
-			.cache_dir("Tern")
-			.is_some_and(|c| path.starts_with(c.join("profiles")));
-		if ours
-			&& let Err(err) = std::fs::remove_file(path)
-			&& err.kind() != std::io::ErrorKind::NotFound
-		{
-			tracing::debug!(error = %err, "cannot remove an old profile");
-		}
-	}
-}
-
-/// Where the recorder runs: desktop builds sample processes; the web client
-/// samples none.
-#[cfg(target_arch = "wasm32")]
-mod live {
-	use std::{
-		path::{Path, PathBuf},
-		time::Duration,
-	};
-
-	use stencil_platform::profile::{Error, Profile};
-	use stencil_window::Wake;
-
-	/// What a recording this window runs is doing (never: none run here).
-	#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-	#[expect(dead_code, reason = "the desktop recorder's states, which the view matches")]
-	pub enum Local {
-		/// Sampling.
-		Sampling {
-			/// Time since it started.
-			elapsed:  Duration,
-			/// Stop was asked.
-			stopping: bool,
-		},
-		/// Naming frames.
-		Reading,
-	}
-
-	/// No recordings here.
-	#[derive(Default)]
-	pub struct Live;
-
-	#[expect(
-		clippy::unused_self,
-		clippy::needless_pass_by_ref_mut,
-		reason = "the desktop recorder's signatures"
-	)]
-	impl Live {
-		/// Nothing records here.
-		pub fn set_wake(&mut self, _wake: Wake) {}
-
-		/// Nothing records here.
-		pub fn start(&mut self, _id: u64, _pid: u32, _path: PathBuf, _duration: Duration) {}
-
-		/// Nothing records here.
-		pub const fn stop(&self, _id: u64) -> bool {
-			false
-		}
-
-		/// Nothing records here.
-		pub const fn cancel(&mut self, _id: u64) {}
-
-		/// Nothing records here.
-		pub const fn state(&self, _id: u64) -> Option<Local> {
-			None
-		}
-
-		/// Nothing records here.
-		pub const fn finished(&mut self) -> Vec<(u64, Result<Profile, Error>, u64)> {
-			Vec::new()
-		}
-	}
-
-	/// No files here.
-	pub const fn path(_process: &str, _pid: u32, _since: u64) -> Option<PathBuf> {
-		None
-	}
-
-	/// No files here.
-	pub const fn forget(_path: &Path) {}
 }
 
 /// What a block's view shows.
@@ -341,14 +290,15 @@ mod live {
 enum Show {
 	/// Nothing yet.
 	Blank,
-	/// This window samples the process.
+	/// This window, or the host's daemon it follows, samples the process.
 	Sampling,
 	/// Sampling is over: frames are being named, or the file read.
 	Reading,
 	/// Another window samples it.
 	Elsewhere,
-	/// The window that sampled it went away before it finished.
-	Interrupted,
+	/// The window that sampled it went away before it finished (or, its
+	/// host's name, the host's Tern stopped).
+	Interrupted(Option<String>),
 	/// Recording or reading failed: what happened and the details.
 	Failed(String, String),
 	/// The flame graph.
@@ -720,25 +670,60 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 	}
 }
 
-/// Profiles process `pid` (`process` its name): a profile block beside the
-/// focused pane records it for up to [`SECONDS`].
-pub fn record(app: &mut Tern, pid: u32, process: &str) {
-	if let Err(error) = record_for(app, pid, process, SECONDS) {
+/// Profiles process `pid` (`process` its name) on host `host`: a profile
+/// block beside the focused pane there records it for up to [`SECONDS`].
+pub fn record(app: &mut Tern, host: hosts::HostId, pid: u32, process: &str) {
+	if let Err(error) = record_for(app, host, pid, process, SECONDS) {
 		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't profile", &error);
 	}
 }
 
-/// Opens a profile block recording local `pid` for `seconds`; returns its pane.
-pub fn record_for(app: &mut Tern, pid: u32, process: &str, seconds: u32) -> Result<u64, String> {
+/// Opens a profile block on `host` recording its process `pid`.
+///
+/// It records for `seconds`: in this window on this machine, else through the host's
+/// daemon (a host running an older Tern gets the block in its too-old
+/// state); returns its pane.
+pub fn record_for(
+	app: &mut Tern,
+	host: hosts::HostId,
+	pid: u32,
+	process: &str,
+	seconds: u32,
+) -> Result<u64, String> {
 	let since = now_ms();
-	let path = live::path(process, pid, since)
-		.ok_or_else(|| String::from("Tern has no cache folder to keep the profile in."))?;
-	tracing::debug!(pid, "profile recording");
-	let block = ProfileBlock::recording(path.clone(), process.to_owned(), pid, since, seconds);
-	let id = app.session.new_profile(hosts::LOCAL, block);
-	app.profiles
-		.live
-		.start(id, pid, path, std::time::Duration::from_secs(u64::from(seconds)));
+	tracing::debug!(host, pid, "profile recording");
+	#[cfg(not(target_arch = "wasm32"))]
+	if hosts::on_this_machine(host) {
+		let path = crate::daemon::profile::profile_path(process, pid, since)
+			.ok_or_else(|| String::from("Tern has no cache folder to keep the profile in."))?;
+		let block =
+			ProfileBlock::recording(path.clone(), process.to_owned(), pid, since, seconds, false);
+		let id = app.session.new_profile(host, block);
+		app.profiles
+			.live
+			.start(id, pid, path, std::time::Duration::from_secs(u64::from(seconds)));
+		app.render();
+		return Ok(id);
+	}
+	let session = match reach(app, host) {
+		Ok(client) => client.profile_session(),
+		Err(Unhosted::Unreachable(name)) => return Err(format!("{name} can't be reached.")),
+		Err(Unhosted::TooOld(old)) => {
+			let mut block =
+				ProfileBlock::recording(PathBuf::new(), process.to_owned(), pid, since, seconds, false);
+			block.take = Take::Failed { title: old.title, detail: old.detail };
+			let id = app.session.new_profile(host, block);
+			app.render();
+			return Ok(id);
+		},
+	};
+	// The host names the file once it starts.
+	let block =
+		ProfileBlock::recording(PathBuf::new(), process.to_owned(), pid, since, seconds, true);
+	let id = app.session.new_profile(host, block);
+	let key = Key { block: id, since };
+	session.record(key, pid, process.to_owned(), seconds, None);
+	app.profiles.hosted.insert(id, Hosted::new(session, key));
 	app.render();
 	Ok(id)
 }
@@ -748,23 +733,52 @@ pub fn again(app: &mut Tern, id: u64) {
 	let Some(block) = app.session.pane(id).and_then(Pane::profile).cloned() else {
 		return;
 	};
+	let host = hosts::host_of(id);
 	let since = now_ms();
-	let Some(path) = live::path(&block.process, block.pid, since) else {
+	let (path, hosted) = if hosts::on_this_machine(host) {
+		#[cfg(target_arch = "wasm32")]
 		return;
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			let Some(path) = crate::daemon::profile::profile_path(&block.process, block.pid, since)
+			else {
+				return;
+			};
+			app.profiles.live.start(
+				id,
+				block.pid,
+				path.clone(),
+				std::time::Duration::from_secs(u64::from(SECONDS)),
+			);
+			crate::daemon::profile::forget(&block.path);
+			(path, false)
+		}
+	} else {
+		let session = match reach(app, host) {
+			Ok(client) => client.profile_session(),
+			Err(Unhosted::Unreachable(name)) => {
+				let why = format!("{name} can't be reached.");
+				stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't profile", &why);
+				return;
+			},
+			Err(Unhosted::TooOld(old)) => {
+				app.session
+					.set_profile_take(id, Take::Failed { title: old.title, detail: old.detail });
+				app.render();
+				return;
+			},
+		};
+		// The host removes the old file, when it recorded it.
+		let key = Key { block: id, since };
+		let forget =
+			(!block.path.as_os_str().is_empty()).then(|| block.path.to_string_lossy().into_owned());
+		session.record(key, block.pid, block.process, SECONDS, forget);
+		app.profiles.hosted.insert(id, Hosted::new(session, key));
+		(PathBuf::new(), true)
 	};
 	app.profiles.reads.remove(&id);
-	app.profiles.live.start(
-		id,
-		block.pid,
-		path.clone(),
-		std::time::Duration::from_secs(u64::from(SECONDS)),
-	);
-	if let Some(old) = app
-		.session
-		.rerecord_profile(id, path, Take::Recording { since, secs: SECONDS })
-	{
-		live::forget(&old);
-	}
+	app.session
+		.rerecord_profile(id, path, Take::Recording { since, secs: SECONDS, hosted });
 	if let Some(view) = app.stage.profiler_mut(id) {
 		view.profile = None;
 		view.source = None;
@@ -777,8 +791,15 @@ pub fn again(app: &mut Tern, id: u64) {
 	app.render();
 }
 
-/// Ends block `id`'s recording now; what was sampled is kept.
+/// Ends block `id`'s recording now (this window's or its host's, whichever
+/// window started it); what was sampled is kept.
 pub fn stop(app: &mut Tern, id: u64) {
+	if let Some(hosted) = app.profiles.hosted.get(&id) {
+		hosted.session.stop();
+		app.render();
+		return;
+	}
+	#[cfg(not(target_arch = "wasm32"))]
 	if app.profiles.live.stop(id) {
 		app.render();
 	}
@@ -786,6 +807,10 @@ pub fn stop(app: &mut Tern, id: u64) {
 
 /// Gives up block `id`'s recording and closes the block.
 fn cancel(app: &mut Tern, id: u64) {
+	if let Some(hosted) = app.profiles.hosted.remove(&id) {
+		hosted.session.cancel();
+	}
+	#[cfg(not(target_arch = "wasm32"))]
 	app.profiles.live.cancel(id);
 	super::guard::close(app, super::guard::Target::Pane(id));
 }
@@ -834,9 +859,86 @@ pub fn focused(app: &Tern) -> bool {
 	app.session.focused().is_some_and(|p| p.profile().is_some())
 }
 
-/// Takes recordings that ended since the last sync (the wake) and brings
-/// the blocks up to date.
+/// Takes recordings that ended since the last sync (the wake) and what
+/// hosts said of theirs, and brings the blocks up to date.
 pub fn poll(app: &mut Tern) {
+	#[cfg(not(target_arch = "wasm32"))]
+	let here = poll_here(app);
+	#[cfg(target_arch = "wasm32")]
+	let here = false;
+	if poll_hosted(app) || here {
+		app.render();
+	}
+}
+
+/// Applies what hosts said of the recordings this window follows; whether
+/// anything came.
+fn poll_hosted(app: &mut Tern) -> bool {
+	let mut changed = false;
+	let ids: Vec<u64> = app.profiles.hosted.keys().copied().collect();
+	for id in ids {
+		let Some(hosted) = app.profiles.hosted.get_mut(&id) else {
+			continue;
+		};
+		let news = hosted.session.take_news();
+		let key = hosted.key;
+		if news.is_empty() {
+			continue;
+		}
+		changed = true;
+		// News of a recording the block no longer shows (another window
+		// recorded it again) is stale.
+		let current = matches!(
+			app.session.pane(id).and_then(Pane::profile).map(|b| &b.take),
+			Some(Take::Recording { since, hosted: true, .. }) if *since == key.since
+		);
+		if !current {
+			continue;
+		}
+		for reply in news {
+			match reply {
+				ProfileReply::Started { path } => app.session.set_profile_path(id, PathBuf::from(path)),
+				ProfileReply::Progress(progress) => {
+					let now = app.ui.now;
+					if let Some(hosted) = app.profiles.hosted.get_mut(&id) {
+						hosted.progress = Some((progress, now));
+					}
+				},
+				ProfileReply::Done(Ok(Recorded { path, ms })) => {
+					app.session.set_profile_path(id, PathBuf::from(path));
+					app.session.set_profile_take(id, Take::Recorded { ms });
+				},
+				ProfileReply::Done(Err(failure)) => {
+					let take = Take::Failed { title: failure.title, detail: failure.detail };
+					app.session.set_profile_take(id, take);
+				},
+				ProfileReply::Unknown => {
+					if let Some(hosted) = app.profiles.hosted.get_mut(&id) {
+						hosted.unknown = true;
+					}
+				},
+				ProfileReply::Refused(why) => {
+					let take = Take::Failed { title: String::from("Couldn't profile"), detail: why };
+					app.session.set_profile_take(id, take);
+				},
+			}
+		}
+	}
+	// Recordings that ended (or blocks that went) are followed no more.
+	let Tern { session, profiles, .. } = app;
+	profiles.hosted.retain(|&id, hosted| {
+		matches!(
+			session.pane(id).and_then(Pane::profile).map(|b| &b.take),
+			Some(Take::Recording { since, hosted: true, .. }) if *since == hosted.key.since
+		)
+	});
+	changed
+}
+
+/// Takes the recordings this window ran that ended; whether the blocks
+/// changed.
+#[cfg(not(target_arch = "wasm32"))]
+fn poll_here(app: &mut Tern) -> bool {
 	let mut changed = false;
 	for (id, result, ms) in app.profiles.live.finished() {
 		changed = true;
@@ -867,9 +969,7 @@ pub fn poll(app: &mut Tern) {
 		v.show == Show::Sampling
 			&& matches!(app.profiles.live.state(v.id), Some(live::Local::Reading))
 	});
-	if changed || reading {
-		app.render();
-	}
+	changed || reading
 }
 
 /// A piece of block `block`'s profile file came: read `ticket`'s `bytes` of
@@ -953,6 +1053,9 @@ pub fn sync(app: &mut Tern) {
 		let Some(block) = app.session.pane(id).and_then(Pane::profile).cloned() else {
 			continue;
 		};
+		if let Take::Recording { since, hosted: true, .. } = block.take {
+			follow(app, id, since);
+		}
 		let show = show_of(app, id, &block);
 		// A file to read that no one reads yet, once its host's hub is
 		// reached (until then the tick looks again).
@@ -996,22 +1099,51 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
+/// Follows block `id`'s recording on its host (started at `since`): a
+/// session watching it, carried over to the host's current connection
+/// when the window redials. Out of reach, what was heard stays; a host running
+/// an older Tern is followed no more ([`show_of`] says so).
+fn follow(app: &mut Tern, id: u64, since: u64) {
+	let host = hosts::host_of(id);
+	let Tern { session, profiles, .. } = app;
+	let Some(client) = session.screen_client(host) else {
+		return;
+	};
+	if !client.runs_profiles() {
+		profiles.hosted.remove(&id);
+		return;
+	}
+	let key = Key { block: id, since };
+	match profiles.hosted.get_mut(&id) {
+		Some(hosted) if hosted.key == key => hosted.session.reattach(client),
+		_ => {
+			tracing::debug!(host, block = id, "following a host's profile recording");
+			let session = client.profile_session();
+			session.watch(key);
+			profiles.hosted.insert(id, Hosted::new(session, key));
+		},
+	}
+}
+
 /// What block `id`'s view should show.
 fn show_of(app: &Tern, id: u64, block: &ProfileBlock) -> Show {
 	match &block.take {
 		Take::Failed { title, detail } => Show::Failed(title.clone(), detail.clone()),
-		Take::Recording { since, secs } => match app.profiles.live.state(id) {
-			Some(live::Local::Sampling { .. }) => Show::Sampling,
-			Some(live::Local::Reading) => Show::Reading,
-			None => {
-				let now = now_ms();
-				let end = since + u64::from(*secs) * 1000 + STALE_MS;
-				if now > end {
-					Show::Interrupted
-				} else {
-					Show::Elsewhere
-				}
-			},
+		Take::Recording { hosted: true, .. } => hosted_show(app, id),
+		Take::Recording { since, secs, .. } => {
+			#[cfg(not(target_arch = "wasm32"))]
+			match app.profiles.live.state(id) {
+				Some(live::Local::Sampling { .. }) => return Show::Sampling,
+				Some(live::Local::Reading) => return Show::Reading,
+				None => {},
+			}
+			let now = now_ms();
+			let end = since + u64::from(*secs) * 1000 + STALE_MS;
+			if now > end {
+				Show::Interrupted(None)
+			} else {
+				Show::Elsewhere
+			}
 		},
 		Take::Recorded { .. } => {
 			let Some(view) = app.stage.profiler(id) else {
@@ -1028,6 +1160,32 @@ fn show_of(app: &Tern, id: u64, block: &ProfileBlock) -> Show {
 				Show::Reading
 			}
 		},
+	}
+}
+
+/// What block `id`'s view shows of the recording its host's daemon runs:
+/// sampling (Stop and Cancel in every window) until the host says it reads,
+/// interrupted when the host doesn't know it, the too-old state when the
+/// host's Tern can't record.
+fn hosted_show(app: &Tern, id: u64) -> Show {
+	let host = hosts::host_of(id);
+	let name = || {
+		app.session
+			.host(host)
+			.map_or_else(|| String::from("The host"), |h| h.name.clone())
+	};
+	if app
+		.session
+		.screen_client(host)
+		.is_some_and(|c| !c.runs_profiles())
+	{
+		let old = super::hosts::too_old(&name(), "profile its processes here");
+		return Show::Failed(old.title, old.detail);
+	}
+	match app.profiles.hosted.get(&id) {
+		Some(hosted) if hosted.unknown => Show::Interrupted(Some(name())),
+		Some(Hosted { progress: Some((Progress::Reading, _)), .. }) => Show::Reading,
+		_ => Show::Sampling,
 	}
 }
 
@@ -1476,12 +1634,16 @@ fn card(ui: &mut Ui<Tern>, view: &mut ProfilerView, block: &ProfileBlock) {
 			}
 			view.dial = Some(Dial { ring: r.ring, time: r.time, sub: r.sub });
 		},
-		Show::Interrupted => {
+		Show::Interrupted(host) => {
+			let why = host.map_or_else(
+				|| format!("The window profiling {process} closed before it finished."),
+				|host| format!("{host}'s Tern stopped before the recording finished."),
+			);
 			let r = ui!(ui, view.state =>
 				<div class="fl-card">
 					<span class="fl-ring"><i:flame/></span>
 					<div class="fl-card-t">"The recording was interrupted"</div>
-					<div class="fl-card-s">{format!("The window profiling {process} closed before it finished.")}</div>
+					<div class="fl-card-s">{why}</div>
 					<div ref=acts class="fl-card-acts"/>
 				</div>
 			);
@@ -1501,9 +1663,11 @@ fn card(ui: &mut Ui<Tern>, view: &mut ProfilerView, block: &ProfileBlock) {
 	}
 }
 
-/// The Profile again button in `parent`, where processes can be sampled.
+/// The Profile again button in `parent`, where block `id`'s process can be
+/// sampled: on another host (its daemon samples), or here where processes
+/// can be.
 fn again_button(ui: &mut Ui<Tern>, parent: NodeId, id: u64) {
-	if profile::SUPPORTED {
+	if !hosts::on_this_machine(hosts::host_of(id)) || profile::SUPPORTED {
 		ui!(ui, parent =>
 			<button class="btn sm" on:click={move |app: &mut Tern, _| again(app, id)}><i:repeat/>"Profile again"</button>
 		);
@@ -1521,15 +1685,27 @@ fn tick_dial(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock, profi
 	let Some(dial) = &view.dial else {
 		return;
 	};
-	let Take::Recording { since, secs } = block.take else {
+	let Take::Recording { since, secs, hosted } = block.take else {
 		return;
 	};
 	let cap = u64::from(secs) * 1000;
-	let (ms, stopping) = match profiles.live.state(view.id) {
-		Some(live::Local::Sampling { elapsed, stopping }) => {
-			(u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX), stopping)
-		},
-		_ => (now_ms().saturating_sub(since), false),
+	let (ms, stopping) = if hosted {
+		// The host's time sampled, run on by this window's clock since it
+		// came: no clock across machines.
+		match profiles.hosted.get(&view.id).and_then(|h| h.progress) {
+			Some((Progress::Sampling { elapsed_ms, stopping }, at)) => {
+				#[expect(
+					clippy::cast_possible_truncation,
+					clippy::cast_sign_loss,
+					reason = "a non-negative span of ms"
+				)]
+				let since_heard = (ui.now - at).max(0.0) as u64;
+				(elapsed_ms.saturating_add(since_heard), stopping)
+			},
+			_ => (0, false),
+		}
+	} else {
+		sampled_here(profiles, view.id).unwrap_or_else(|| (now_ms().saturating_sub(since), false))
 	};
 	let ms = ms.min(cap);
 	ui.set_text(dial.time, &clock(ms));
@@ -1544,6 +1720,24 @@ fn tick_dial(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock, profi
 		format!("pid {} · every thread · every 1 ms", block.pid)
 	};
 	ui.set_text(dial.sub, &sub);
+}
+
+/// The time block `id`'s recording in this window sampled (ms) and whether
+/// it stops, while it samples.
+#[cfg(not(target_arch = "wasm32"))]
+fn sampled_here(profiles: &Profiles, id: u64) -> Option<(u64, bool)> {
+	match profiles.live.state(id) {
+		Some(live::Local::Sampling { elapsed, stopping }) => {
+			Some((u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX), stopping))
+		},
+		_ => None,
+	}
+}
+
+/// Nothing samples in a browser tab's window.
+#[cfg(target_arch = "wasm32")]
+const fn sampled_here(_profiles: &Profiles, _id: u64) -> Option<(u64, bool)> {
+	None
 }
 
 /// Drops columns and the sheet that don't fit each profile block's width
@@ -1633,7 +1827,7 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value 
 		"take": block.map(|b| &b.take), "samples": v.whole(),
 		"show": match &v.show {
 			Show::Blank => "blank", Show::Sampling => "sampling", Show::Reading => "reading",
-			Show::Elsewhere => "elsewhere", Show::Interrupted => "interrupted",
+			Show::Elsewhere => "elsewhere", Show::Interrupted(_) => "interrupted",
 			Show::Failed(..) => "failed", Show::Ready => "ready",
 		},
 		"error": match &v.show {
@@ -1666,7 +1860,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				Show::Sampling => "sampling",
 				Show::Reading => "reading",
 				Show::Elsewhere => "elsewhere",
-				Show::Interrupted => "interrupted",
+				Show::Interrupted(_) => "interrupted",
 				Show::Failed(..) => "failed",
 				Show::Ready => "ready",
 			};

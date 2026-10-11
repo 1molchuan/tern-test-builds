@@ -1127,7 +1127,7 @@ impl Script {
 			}
 			// Notebooks open in notebook blocks, as a window's own open does
 			// (`view::notebook::opens`).
-			if crate::session::notebook::SUPPORTED && is_notebook(Path::new(&target.path)) {
+			if is_notebook(Path::new(&target.path)) {
 				let block = NotebookBlock::new(PathBuf::from(&target.path));
 				let (id, reused) = self.place_notebook(block, place, anchor, last);
 				if !reused {

@@ -73,6 +73,8 @@ pub struct Shown {
 
 /// What [`CellView::sync`] needs besides the cell.
 pub struct Cx<'a> {
+	/// The notebook block.
+	pub block:       u64,
 	/// The notebook's folder.
 	pub dir:         &'a Path,
 	/// The outputs' context pieces.
@@ -367,6 +369,7 @@ impl CellView {
 				None => output::Scroll::Auto(cx.scroll),
 			};
 			let mut ocx = output::Context {
+				block: cx.block,
 				dir: cx.dir,
 				scroll,
 				interactive_html: cx.interactive,
@@ -434,7 +437,7 @@ impl CellView {
 				} else {
 					let resolve = cx
 						.images
-						.resolver(cx.dir.to_path_buf(), cell.attachments.clone());
+						.resolver(cx.block, cx.dir.to_path_buf(), cell.attachments.clone());
 					let view = MarkdownView::<Tern>::default()
 						.source(source.clone())
 						.on_image(move |ui, src| resolve(ui, src));

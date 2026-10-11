@@ -48,11 +48,7 @@ pub mod refs;
 pub mod toolbar;
 pub mod travel;
 
-use std::{
-	cell::RefCell,
-	path::PathBuf,
-	time::{Duration, Instant},
-};
+use std::{cell::RefCell, path::PathBuf, time::Duration};
 
 use stencil_git::{
 	notes::Notes,
@@ -63,6 +59,7 @@ use stencil_git::{
 };
 use stencil_kit::{Theme, ToastLevel};
 use stencil_ui::{Event, NodeId, Ui, css::Length, ui};
+use web_time::Instant;
 
 use super::Tern;
 use crate::session::Toast;
@@ -81,6 +78,7 @@ const AUTO_FETCH_CHECK_MS: f64 = 30_000.0;
 const ROOT_TTL: Duration = Duration::from_secs(2);
 
 /// What every git block and the Files tabs share.
+#[derive(Default)]
 pub struct Git {
 	/// Author pictures.
 	pub avatars: avatar::Avatars,
@@ -111,23 +109,6 @@ struct RootLookup {
 	at:    Instant,
 	/// The checkout's root, symlinks followed (`None`: outside one).
 	root:  Option<PathBuf>,
-}
-
-impl Git {
-	/// The shared state over `repos`' waker; author pictures are cached
-	/// under `cache` (`None`: headless, nothing cached).
-	pub fn new(waker: &stencil_git::Waker, cache: Option<PathBuf>) -> Self {
-		Self {
-			avatars: avatar::Avatars::new(waker, cache),
-			dialog:  dialog::Dialog::default(),
-			peek:    peek::PeekView::default(),
-			drag:    None,
-			dragged: false,
-			changes: changes::Changes::default(),
-			refs:    refs::Refs::default(),
-			root:    RefCell::new(None),
-		}
-	}
 }
 
 /// Where a git block's parts mount.
@@ -566,7 +547,8 @@ pub fn poll(app: &mut Tern) {
 	for id in blocks(app) {
 		diff::poll(app, id);
 	}
-	if app.git.avatars.poll(&mut app.ui) {
+	pathpick::poll(app);
+	if app.git.avatars.poll(&mut app.ui, &app.session.repos) {
 		app.render();
 	}
 }

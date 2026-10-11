@@ -24,8 +24,8 @@ use std::num::NonZero;
 use stencil_icons::Icon;
 use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem, Side, ToastLevel};
 use stencil_sqlite::{
-	conn::{Conn, Source},
 	ident::{self, ObjectId},
+	ops::{Op, Reply},
 	schema::{Affinity, Relation},
 };
 use stencil_ui::{Component, Event, NodeId, PointerButton, Shortcut, Ui, ui};
@@ -577,15 +577,12 @@ pub(super) fn accept(app: &mut Tern, id: u64) {
 	let handle = d.handle;
 	super::error(app, id, None);
 	handle.set_busy(&mut app.ui, true);
-	super::query(app, id, move |conn: &mut Conn| -> super::Landing {
-		let result = conn.set_undo_savepoint().and_then(|()| {
-			conn.execute(&sql, Source::App).inspect_err(|_| {
-				// Nothing was written: drop the empty undo point.
-				let _ = conn.undo();
-			})
-		});
-		let failed = result.err().map(|e| e.to_string());
-		Box::new(move |app: &mut Tern, id: u64| match failed {
+	super::query(app, id, Op::Insert { sql }, move |app: &mut Tern, id: u64, reply: Reply| {
+		let failed = match reply {
+			Reply::Landed(landed) => landed.result.err(),
+			other => Some(format!("unexpected reply: {other:?}")),
+		};
+		match failed {
 			None => {
 				stencil_kit::toast_level(
 					&mut app.ui,
@@ -597,7 +594,7 @@ pub(super) fn accept(app: &mut Tern, id: u64) {
 				super::refresh(app, id);
 			},
 			Some(e) => super::error(app, id, Some(&format!("Error adding record: {e}"))),
-		})
+		}
 	});
 	app.render();
 }

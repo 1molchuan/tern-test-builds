@@ -6,8 +6,9 @@ use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
 use mlua::{Lua, Table, UserData, UserDataMethods};
 use serde_json::{Value as Json, json};
 use stencil_sqlite::{
-	Db, Pending,
+	Db,
 	conn::{OpenOptions, Rows, Source, Target},
+	ops::{Engine as _, Event, Op, Reply, Ticket},
 };
 
 use super::{Shared, borrow};
@@ -25,6 +26,21 @@ struct Database {
 	db:       Db,
 	/// True only when `open` explicitly received `read_only = false`.
 	writable: bool,
+	/// Replies drained from the worker that their calls haven't taken yet.
+	replies:  RefCell<HashMap<Ticket, Reply>>,
+}
+
+impl Database {
+	/// The reply to `ticket` once it landed.
+	fn reply(&self, ticket: Ticket) -> Option<Reply> {
+		let mut replies = self.replies.borrow_mut();
+		for (landed, event) in self.db.drain() {
+			if let Event::Done(reply) = event {
+				replies.insert(landed, *reply);
+			}
+		}
+		replies.remove(&ticket)
+	}
 }
 
 /// Connections live until their owning Lua VM is dropped.
@@ -80,14 +96,17 @@ impl UserData for DbCx<'_> {
 					.map_or_else(crate::session::home_dir, |p| p.cwd.clone())
 					.join(path)
 			};
-			let db =
-				Rc::new(Database { db: Db::spawn(app.sqlite.wake()), writable: !read_only });
+			let db = Rc::new(Database {
+				db:       Db::spawn(app.sqlite.wake()),
+				writable: !read_only,
+				replies:  RefCell::default(),
+			});
 			// Each engine quotes on its own thread: this one as the settings say.
-			let quotes = app.session.settings.sqlite.quotes;
-			let mut opened = db.db.call(move |c| {
-				stencil_sqlite::ident::set_quotes(quotes);
-				c.open(Target::File { path, read_only }, &OpenOptions::default())
-					.map(drop)
+			let opened = db.db.submit(Op::Open {
+				target:  Target::File { path, read_only },
+				options: OpenOptions::default(),
+				quotes:  app.session.settings.sqlite.quotes,
+				project: None,
 			});
 			let dbs = databases(lua);
 			let id = {
@@ -104,28 +123,30 @@ impl UserData for DbCx<'_> {
 				"db.open",
 				None,
 				Box::new(move |_, _| {
-					opened.take().map(|result| {
-						result
-							.map(|()| {
-								dbs.0.borrow_mut().open.insert(id, Rc::clone(&db));
-								json!(id)
-							})
-							.map_err(|error| error.to_string())
+					db.reply(opened).map(|reply| match reply {
+						Reply::Opened(Ok(_)) => {
+							dbs.0.borrow_mut().open.insert(id, Rc::clone(&db));
+							Ok(json!(id))
+						},
+						Reply::Opened(Err(error)) => Err(error),
+						_ => Err(String::from("db: the engine answered something else")),
 					})
 				}),
 			)
 		});
 		methods.add_method("tables", |lua, cx, id: u64| {
 			let db = database(lua, id)?;
-			let job = db.db.call(|c| {
-				c.fetch_all(
+			let op = Op::Rows {
+				sql:      String::from(
 					"SELECT name FROM main.sqlite_schema WHERE type IN ('table', 'view') AND \
 					 substr(name, 1, 7) != 'sqlite_' ORDER BY name",
-					None,
-				)
-			});
+				),
+				limit:    None,
+				readonly: false,
+			};
 			let mut app = borrow(&cx.app)?;
-			hold(lua, &mut app, db, job, |rows| {
+			hold(lua, &mut app, db, op, |reply| {
+				let rows = rows(reply)?;
 				Ok(Json::Array(rows.rows.into_iter().flatten().map(cell).collect()))
 			})
 		});
@@ -135,9 +156,12 @@ impl UserData for DbCx<'_> {
 				"SELECT sql FROM main.sqlite_schema WHERE type IN ('table', 'view') AND name = {}",
 				stencil_sqlite::ident::string(&table),
 			);
-			let job = db.db.call(move |c| c.query_value(&sql));
 			let mut app = borrow(&cx.app)?;
-			hold(lua, &mut app, db, job, move |value| {
+			hold(lua, &mut app, db, Op::Value { sql }, move |reply| {
+				let Reply::Value(value) = reply else {
+					return Err(String::from("db: the engine answered something else"));
+				};
+				let value = value?;
 				if value.is_null() {
 					Err(format!("db: no table or view `{table}`"))
 				} else {
@@ -153,49 +177,44 @@ impl UserData for DbCx<'_> {
 				.flatten()
 				.unwrap_or(1000);
 			let db = database(lua, id)?;
-			let job = db.db.call(move |c| c.query_readonly(&sql, limit));
+			let op = Op::Rows { sql, limit: Some(limit), readonly: true };
 			let mut app = borrow(&cx.app)?;
-			hold(lua, &mut app, db, job, |rows| Ok(result(rows)))
+			hold(lua, &mut app, db, op, |reply| rows(reply).map(result))
 		});
 		methods.add_method("exec", |lua, cx, (id, sql): (u64, String)| {
 			let db = database(lua, id)?;
 			if !db.writable {
 				return Err(mlua::Error::runtime("db.exec requires open(path, {read_only = false})"));
 			}
-			let job = db.db.call(move |c| {
-				if c.read_only() {
-					return Err(stencil_sqlite::Error::Message(String::from("database is read-only")));
-				}
-				c.execute_clean(&sql, Source::User)
-			});
+			let op = Op::ExecClean { sql, source: Source::User };
 			let mut app = borrow(&cx.app)?;
-			hold(lua, &mut app, db, job, |()| Ok(Json::Null))
+			hold(lua, &mut app, db, op, |reply| match reply {
+				Reply::Landed(landed) => landed.result.map(|_| Json::Null),
+				_ => Err(String::from("db: the engine answered something else")),
+			})
 		});
 	}
 }
 
-/// Keeps the worker alive until its result settles into the requesting VM.
-fn hold<T: Send + 'static>(
+/// Sends `op` to `db`'s worker and keeps the worker alive until `finish`
+/// settles its reply into the requesting VM.
+fn hold(
 	lua: &Lua,
 	app: &mut Tern,
 	db: Rc<Database>,
-	mut job: Pending<stencil_sqlite::Result<T>>,
-	mut finish: impl FnMut(T) -> Result<Json, String> + 'static,
+	op: Op,
+	mut finish: impl FnMut(Reply) -> Result<Json, String> + 'static,
 ) -> mlua::Result<mlua::AnyUserData> {
-	pending::hold(
-		lua,
-		app,
-		"db",
-		None,
-		Box::new(move |_, _| {
-			let _keep_alive = &db;
-			job.take().map(|value| {
-				value
-					.map_err(|error| error.to_string())
-					.and_then(&mut finish)
-			})
-		}),
-	)
+	let ticket = db.db.submit(op);
+	pending::hold(lua, app, "db", None, Box::new(move |_, _| db.reply(ticket).map(&mut finish)))
+}
+
+/// The rows an [`Op::Rows`] read.
+fn rows(reply: Reply) -> Result<Rows, String> {
+	match reply {
+		Reply::Rows(rows) => rows,
+		_ => Err(String::from("db: the engine answered something else")),
+	}
 }
 
 /// Encodes cells losslessly across the JSON-to-Luau awaitable bridge.

@@ -66,6 +66,7 @@ pub mod inbox;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod kickoff;
 pub mod layout;
+pub mod notebook;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod omp;
 pub mod paste;

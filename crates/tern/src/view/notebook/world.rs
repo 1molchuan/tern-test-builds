@@ -12,7 +12,7 @@
 use std::{
 	convert::Infallible,
 	fmt,
-	path::{Path, PathBuf},
+	path::PathBuf,
 	str::FromStr,
 };
 
@@ -24,7 +24,10 @@ use stencil_window::{
 
 use super::{Focus, kernel, ops};
 use crate::{
-	session::{file::Where, notebook::Sheet},
+	session::{
+		file::{FileRef, Where},
+		notebook::Sheet,
+	},
 	view::{Tern, keymap::NotebookChord},
 };
 
@@ -125,6 +128,10 @@ pub enum Script {
 	/// Saves the notebook.
 	#[op("notebook save")]
 	Save,
+	/// Overwrites the focused notebook's file on disk with fixture `NAME`
+	/// (another program's write) and waits for the change to reach it.
+	#[op("notebook disk {name}")]
+	Disk(String),
 	/// Waits until every notebook is loaded and its kernel idle.
 	#[op("notebook wait")]
 	Wait,
@@ -274,7 +281,7 @@ impl Script {
 		match self {
 			Self::Fixture(name) => {
 				let path = fixture(name).map_err(CommandError::Failed)?;
-				super::open_path(app, &path, Where::Beside);
+				super::open_file(app, FileRef::local(path), Where::Beside);
 				return Ok(settle);
 			},
 			Self::New => {
@@ -284,21 +291,35 @@ impl Script {
 					.join(format!("new-{}", std::process::id()));
 				let _ = std::fs::remove_dir_all(&dir);
 				std::fs::create_dir_all(&dir).map_err(|e| CommandError::Failed(e.to_string()))?;
-				super::io::create_in(app, &dir);
+				super::io::create_in(app, FileRef::local(dir));
 				return Ok(settle);
 			},
 			Self::Open(path) => {
-				super::open_path(app, Path::new(path), Where::Default);
+				super::open_file(app, FileRef::local(path), Where::Default);
 				return Ok(settle);
 			},
 			Self::Wait => return Ok(settle),
+			Self::Disk(name) => {
+				let id = super::focused(app)
+					.ok_or_else(|| CommandError::Failed(String::from("no notebook block has focus")))?;
+				let path = app
+					.session
+					.pane(id)
+					.and_then(crate::session::Pane::notebook)
+					.map(|b| b.path.clone())
+					.ok_or_else(not_loaded)?;
+				let source = fixture_source(name).map_err(CommandError::Failed)?;
+				std::fs::copy(&source, &path)
+					.map_err(|e| CommandError::Failed(format!("{}: {e}", path.display())))?;
+				return Ok(crate::view::fileworld::disk_wait());
+			},
 			_ => {},
 		}
 		let id = super::focused(app)
 			.ok_or_else(|| CommandError::Failed(String::from("no notebook block has focus")))?;
 		let chord = |app: &mut Tern, chord: NotebookChord| super::chord_in(app, id, chord);
 		match self {
-			Self::Fixture(_) | Self::New | Self::Open(_) | Self::Wait => {},
+			Self::Fixture(_) | Self::New | Self::Open(_) | Self::Wait | Self::Disk(_) => {},
 			Self::Select(n) => {
 				let view = app.stage.notebook_mut(id).ok_or_else(not_loaded)?;
 				let model = view.model.as_mut().ok_or_else(not_loaded)?;
@@ -429,16 +450,21 @@ fn type_text(app: &mut Tern, id: u64, text: &str) -> Result<(), CommandError> {
 /// Copies fixture `name` (`goldens/fixtures/notebook/NAME.ipynb`) to a
 /// fresh `NAME.ipynb` under the temp folder (its checkpoints gone).
 fn fixture(name: &str) -> Result<PathBuf, String> {
-	let source = stencil_window::fixture_root!()
-		.map_err(|e| e.to_string())?
-		.join(FIXTURES)
-		.join(format!("{name}.ipynb"));
+	let source = fixture_source(name)?;
 	let dir = std::env::temp_dir().join("tern-fixtures").join("notebook");
 	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 	let path = dir.join(format!("{name}.ipynb"));
 	let _ = std::fs::remove_dir_all(dir.join(".ipynb_checkpoints"));
 	std::fs::copy(&source, &path).map_err(|e| format!("{}: {e}", source.display()))?;
 	Ok(path)
+}
+
+/// Where committed fixture `name` is.
+fn fixture_source(name: &str) -> Result<PathBuf, String> {
+	Ok(stencil_window::fixture_root!()
+		.map_err(|e| e.to_string())?
+		.join(FIXTURES)
+		.join(format!("{name}.ipynb")))
 }
 
 #[cfg(test)]
@@ -449,6 +475,7 @@ mod tests {
 	fn notebook_world_commands_print_back_as_they_parse() {
 		for text in [
 			"notebook fixture tour",
+			"notebook disk tour",
 			"notebook new",
 			"notebook open \"/tmp/a b.ipynb\"",
 			"notebook select 3",

@@ -10,18 +10,21 @@
 //! views under them (`data-web-hole`).
 //!
 //! She runs on the user's omp ([`stencil_carly`]: `omp --mode rpc` on the
-//! model Settings › Carly picks, `@smol` by default) with Tern's tools
+//! model Settings › Carly picks, `@smol` by default): in a desktop window's
+//! process, or on her host's daemon for a browser tab or an iOS window
+//! ([`brain`], whose notices say when she is out of reach), with Tern's tools
 //! ([`tools`]): she looks around, reads blocks, types into terminals,
 //! switches tabs and blocks, opens things, runs Tern's commands and draws
 //! on canvas blocks ([`canvas`]). Each
 //! request carries the block the user was looking at when they opened her
 //! ([`tools::context`]); the pill's placeholder names it. The microphone
-//! starts omp's realtime voice, which talks and hands the work to the same
-//! agent; with Settings › Carly › Start with voice, opening her does too. Her
-//! memory is a folder of Markdown (Settings › Carly › Open
-//! memory); the first window runs her heartbeat, whose alerts open the card
-//! without taking the keys (and post a notification while the window is in
-//! the background).
+//! (in-process only) starts omp's realtime voice, which talks and hands the
+//! work to the same agent; with Settings › Carly › Start with voice, opening
+//! her does too. Her memory is a folder of Markdown on her host (Settings ›
+//! Carly › Open memory); the window holding her key's lease runs her
+//! heartbeat, whose alerts open the card without taking the keys (and post a
+//! notification while the window is in the background; a browser tab asks
+//! for that permission at her first summon).
 //!
 //! Esc anywhere in her, the corner's ×, or ⌘ twice again closes her (the
 //! voice stops; a turn under way goes on and its answer comes back as a
@@ -35,27 +38,30 @@
 //!
 //! The card shows one exchange; the window keeps the whole conversation
 //! (`turns`), which a Carly block shows as a chat ([`block`], palette New
-//! Carly block): what omp kept from before this window ([`Agent::history`]),
+//! Carly block): what omp kept from before this window ([`Brain::history`]),
 //! then every question asked here, in the block or the pill, with what Tern
 //! sent along and her steps folded away.
 //!
 //! Headless windows never start omp: the `carly …` world commands play her
-//! states ([`world`]).
+//! states (`world`).
 
 pub mod attach;
 pub mod block;
+pub mod brain;
 pub mod canvas;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod lua;
 pub mod tasks;
 pub mod tools;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod world;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use stencil_carly::{
-	Agent, Answer, Attachment, Call, Event, Origin, ToolState, Voice,
+	Answer, Attachment, Call, Event, Origin, ToolState, Voice,
 	history::Exchange,
 	prompt::{Asked, Mention, MentionKind},
 };
@@ -67,7 +73,9 @@ use stencil_ui::{
 	ui,
 };
 use stencil_window::Wake;
+use web_time::Instant;
 
+use self::brain::{Brain, HostBrain};
 use super::Tern;
 
 /// The notification a heartbeat alert posts (its click opens Carly).
@@ -96,8 +104,10 @@ pub struct Carly {
 	restore: Option<NodeId>,
 	/// The block the user was on when she opened.
 	target: Option<u64>,
-	/// The agent (desktop windows; none headless).
-	agent: Option<Agent>,
+	/// Where she thinks: in this process or on her host (none headless).
+	brain: Option<Brain>,
+	/// The first summon asked for permission to post notifications.
+	asked_permission: bool,
 	/// The conversation's turns, oldest first: the card shows the last one
 	/// this window had, Carly blocks every one ([`block`]); one under way
 	/// keeps taking its events when a later one shows.
@@ -112,14 +122,18 @@ pub struct Carly {
 	/// `send_input` calls waiting for output, by call id.
 	waits: Vec<(String, tools::Pending)>,
 	/// Scratch VM shared by this conversation's Lua calls.
+	#[cfg(not(target_arch = "wasm32"))]
 	lua: Option<lua::State>,
 	/// The first pre-mutation arrangement in the current Carly turn.
 	pub(crate) arrangement: Option<(u64, Origin, crate::session::Arrangement)>,
 	/// Window operations awaiting terminal output, held by their Lua VM.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) pending: Vec<crate::plugins::pending::Pending>,
 	/// The one timer re-polling window-kind awaits.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) pending_timer: Option<Instant>,
 	/// Wakes this window when Carly's VM workers complete.
+	#[cfg(not(target_arch = "wasm32"))]
 	wake: Option<Wake>,
 	/// When the poll timer fires.
 	timer: Option<Instant>,
@@ -138,13 +152,15 @@ pub struct Carly {
 	/// The last `carly tool` world command's answer.
 	pub(crate) last: Option<Answer>,
 	/// A `carly tool` world command's `send_input` waiting for output.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	world: Option<tools::Pending>,
-	/// What the root's attributes last showed.
-	shown: Option<(String, bool)>,
+	/// What the root's attributes last showed: the phase, the voice, the
+	/// field held by a notice.
+	shown: Option<(String, bool, bool)>,
 }
 
 /// Where the conversation omp kept before this window stands for Carly
-/// blocks ([`Agent::history`]).
+/// blocks ([`Brain::history`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum Past {
 	/// Not asked for yet: the first Carly block shown asks omp.
@@ -177,6 +193,10 @@ struct Nodes {
 	log:    NodeId,
 	/// The notice line.
 	notice: NodeId,
+	/// Why a hosted Carly is out of reach, its text and **Use here**.
+	link:   NodeId,
+	link_t: NodeId,
+	take:   NodeId,
 }
 
 /// The realtime voice as the pill shows it.
@@ -386,6 +406,11 @@ pub fn mount(app: &mut Tern) {
 				<i:x/>
 			</button>
 			<div ref=card class="cy-card" data-web-hole hidden>
+				<div ref=link class="cy-link" role="status" hidden>
+					<span ref=link_t class="cy-link-t"></span>
+					<button ref=take class="btn sm cy-take" hidden
+						on:click={|app: &mut Tern, _| use_here(app)}>"Use here"</button>
+				</div>
 				<div ref=log class="cy-log" role="log" aria-live="polite"></div>
 				<div ref=notice class="cy-notice" hidden></div>
 			</div>
@@ -410,6 +435,9 @@ pub fn mount(app: &mut Tern) {
 		card:   r.card,
 		log:    r.log,
 		notice: r.notice,
+		link:   r.link,
+		link_t: r.link_t,
+		take:   r.take,
 	};
 	ui.on_capture(body, EventKind::PointerDown, |app: &mut Tern, ev| {
 		if !app.carly.open {
@@ -427,19 +455,69 @@ pub fn mount(app: &mut Tern) {
 	});
 }
 
-/// Gives Carly her agent once the window can be woken: desktop windows
-/// that keep state; headless runs never start omp.
+/// Gives Carly her brain once the window can be woken, unless it keeps no
+/// state (headless runs never start omp).
 pub fn set_wake(app: &mut Tern, wake: Wake) {
-	app.carly.wake = Some(wake.clone());
-	if app.session.ephemeral() || app.carly.agent.is_some() {
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		app.carly.wake = Some(wake.clone());
+	}
+	if app.session.ephemeral() || app.carly.brain.is_some() {
 		return;
 	}
-	let Some(mut agent) = agent(app) else {
-		return;
-	};
-	agent.set_wake(wake);
-	app.carly.agent = Some(agent);
+	app.carly.brain = brain(app, wake);
+	tasks::reload(app);
 	configure(app);
+}
+
+/// This window's Carly host: this machine for a desktop window and a
+/// browser tab (the machine serving it), an iOS window's first remote host
+/// (`None`: none yet).
+fn home(app: &Tern) -> Option<crate::session::hosts::HostId> {
+	use crate::session::hosts;
+
+	if cfg!(target_os = "ios") {
+		app.session
+			.hosts()
+			.iter()
+			.find(|h| h.id != hosts::LOCAL)
+			.map(|h| h.id)
+	} else {
+		Some(hosts::LOCAL)
+	}
+}
+
+/// Where Carly thinks: in this process when her host is this machine,
+/// else on her host's daemon; `None` without the folders an in-process
+/// Carly keeps her state in.
+fn brain(app: &Tern, wake: Wake) -> Option<Brain> {
+	let home = home(app);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if home.is_some_and(crate::session::hosts::on_this_machine) {
+		let mut agent = agent(app)?;
+		agent.set_wake(wake);
+		return Some(Brain::Local(agent));
+	}
+	drop(wake);
+	Some(Brain::Host(HostBrain::new(home, opening(app))))
+}
+
+/// How this window opens a hosted Carly: its model, its build's guide and
+/// tools, and the heartbeat's interval.
+fn opening(app: &Tern) -> stencil_carly::remote::Open {
+	stencil_carly::remote::Open {
+		take:      false,
+		seen:      None,
+		model:     app.session.settings.carly.model().to_owned(),
+		host:      host(),
+		tools:     tools::definitions(),
+		heartbeat: tasks::heartbeat(app),
+	}
+}
+
+/// What Carly is told about the window she works in.
+fn host() -> stencil_carly::prompt::Host {
+	stencil_carly::prompt::Host { name: String::from("Tern"), guide: String::from(tools::GUIDE) }
 }
 
 /// Carly's memory folder: `carly` in Tern's configuration directory.
@@ -449,7 +527,8 @@ pub fn workspace() -> Option<std::path::PathBuf> {
 
 /// The agent over this window's paths and Tern's tools; `None` without a
 /// configuration or cache directory.
-fn agent(app: &Tern) -> Option<Agent> {
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn agent(app: &Tern) -> Option<stencil_carly::Agent> {
 	let workspace = workspace()?;
 	let key = app.session.window_key();
 	let window = if key.is_empty() { "main" } else { key };
@@ -457,40 +536,63 @@ fn agent(app: &Tern) -> Option<Agent> {
 		.cache_dir("Tern")?
 		.join("carly")
 		.join(window);
-	Some(Agent::new(stencil_carly::Config {
-		launcher: std::sync::Arc::new(launch_omp),
+	Some(stencil_carly::Agent::new(stencil_carly::Config {
+		launcher: std::sync::Arc::new(crate::omp::carly_command),
 		model: app.session.settings.carly.model().to_owned(),
 		workspace,
 		state,
-		host: stencil_carly::prompt::Host {
-			name:  String::from("Tern"),
-			guide: String::from(tools::GUIDE),
-		},
+		host: host(),
 		tools: tools::definitions(),
 		idle: stencil_carly::IDLE,
 	}))
 }
 
-/// The omp command: `$TERN_CARLY_OMP` (a development build), else the
-/// user's omp ([`stencil_login::omp`]).
-fn launch_omp() -> Result<std::process::Command, String> {
-	match std::env::var_os("TERN_CARLY_OMP").filter(|p| !p.is_empty()) {
-		Some(program) => Ok(stencil_login::omp::command_at(program.as_ref())),
-		None => stencil_login::omp::command()
-			.ok_or_else(|| String::from("omp not found: Carly runs on omp, install it from omp.sh")),
-	}
-}
-
-/// Applies Settings › Carly: the model, and the heartbeat in the first
-/// window.
+/// Applies Settings › Carly: the model, and the heartbeat where this
+/// window fires it.
 pub fn configure(app: &mut Tern) {
 	let settings = &app.session.settings.carly;
 	let model = settings.model().to_owned();
-	if let Some(agent) = &mut app.carly.agent {
-		agent.set_model(&model);
+	let heartbeat = tasks::heartbeat(app);
+	if let Some(brain) = &mut app.carly.brain {
+		brain.set_model(&model);
+		if let Some(host) = brain.host_mut() {
+			host.set_heartbeat(heartbeat);
+		}
 	}
 	tasks::configure(app);
 	schedule(app);
+}
+
+/// Whether Carly thinks on this machine (in this process, or headless):
+/// she reaches its files by their paths and has the realtime voice.
+pub fn thinks_here(app: &Tern) -> bool {
+	app.carly.brain.as_ref().is_none_or(Brain::is_local)
+}
+
+/// Her memory folder: on this machine, or on her host once she opened
+/// (`None` before).
+pub fn memory(app: &Tern) -> Option<crate::session::file::FileRef> {
+	use crate::session::{file::FileRef, hosts};
+
+	match app.carly.brain.as_ref().and_then(Brain::host) {
+		Some(hosted) => hosted
+			.workspace()
+			.map(|(host, path)| FileRef { host, path: std::path::PathBuf::from(path) }),
+		None => workspace().map(|path| FileRef { host: hosts::LOCAL, path }),
+	}
+}
+
+/// Takes a hosted Carly from another window holding her (a summon).
+fn take(app: &mut Tern) {
+	if let Some(host) = app.carly.brain.as_mut().and_then(Brain::host_mut) {
+		host.take();
+	}
+}
+
+/// **Use here**: takes her from the window holding her.
+fn use_here(app: &mut Tern) {
+	take(app);
+	open(app);
 }
 
 /// Whether Carly shows.
@@ -518,13 +620,21 @@ pub fn toggle(app: &mut Tern) {
 	}
 }
 
-/// Opens Carly with the keys at the user's call (⌘ twice, the palette): when
-/// that shows her (she was closed or only peeking), Settings › Carly › Start
-/// with voice turns the microphone on.
+/// Opens Carly with the keys at the user's call (⌘ twice, the palette): a
+/// hosted Carly another window holds comes here, the first summon asks for
+/// permission to post her alerts (a browser asks only from a user
+/// gesture), and when that shows her (she was closed or only peeking),
+/// Settings › Carly › Start with voice turns the microphone on.
 pub fn summon(app: &mut Tern) {
+	if !app.carly.asked_permission {
+		app.carly.asked_permission = true;
+		app.system.request_notifications();
+	}
+	take(app);
 	let shows = !app.carly.open || app.carly.peek;
 	open(app);
-	if shows && app.session.settings.carly.voice_on_open && !app.carly.voice.on {
+	let voice = app.session.settings.carly.voice_on_open && thinks_here(app);
+	if shows && voice && !app.carly.voice.on {
 		toggle_voice(app);
 	}
 }
@@ -578,8 +688,9 @@ pub fn close(app: &mut Tern) {
 	if !app.carly.open {
 		return;
 	}
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	if app.carly.voice.on
-		&& let Some(agent) = &mut app.carly.agent
+		&& let Some(agent) = app.carly.brain.as_mut().and_then(Brain::local)
 	{
 		agent.voice_stop();
 	}
@@ -644,8 +755,8 @@ fn send(app: &mut Tern, text: String, attached: Vec<(u32, Attachment)>, target: 
 	turn.mentions = attached.iter().map(|(n, body)| mention(*n, body)).collect();
 	turn.context.clone_from(&context);
 	push(app, turn);
-	match &mut app.carly.agent {
-		Some(agent) => agent.ask(&text, attached, &context),
+	match &mut app.carly.brain {
+		Some(brain) => brain.ask(&text, attached, &context),
 		// Headless windows play her side with `carly …`; a desktop window
 		// without one had no folder to keep her state in.
 		None if !app.session.ephemeral() => {
@@ -661,6 +772,7 @@ fn send(app: &mut Tern, text: String, attached: Vec<(u32, Attachment)>, target: 
 
 /// What a tool call omp gave no intent for is called: its tool's label
 /// (Tern's, or her memory's), else its name.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn tool_label(name: &str) -> String {
 	tools::BUILTINS
 		.iter()
@@ -688,8 +800,8 @@ pub fn act(app: &mut Tern, pane: u64, payload: &str) {
 	let mut turn = Turn::new(Kind::Asked, String::from("Canvas action"));
 	turn.context = format!("{context}\n\n{payload}");
 	push(app, turn);
-	match &mut app.carly.agent {
-		Some(agent) => agent.act(payload, &context),
+	match &mut app.carly.brain {
+		Some(brain) => brain.act(payload, &context),
 		None if app.session.ephemeral() => {
 			app.carly.last = Some(Answer::ok(stencil_carly::prompt::action(&context, payload)));
 		},
@@ -714,12 +826,12 @@ pub fn new_conversation(app: &mut Tern) {
 	// Settle host calls before the engine queues its reset. Dropping a wait
 	// alone leaves omp's host-tool promise unresolved.
 	for (id, _) in app.carly.waits.drain(..) {
-		if let Some(agent) = &mut app.carly.agent {
-			agent.answer(&id, Answer::err("Conversation reset"));
+		if let Some(brain) = &mut app.carly.brain {
+			brain.answer(&id, Answer::err("Conversation reset"));
 		}
 	}
-	if let Some(agent) = &mut app.carly.agent {
-		agent.new_conversation();
+	if let Some(brain) = &mut app.carly.brain {
+		brain.new_conversation();
 	}
 	for turn in std::mem::take(&mut app.carly.turns) {
 		if let Some(dom) = turn.dom {
@@ -731,10 +843,14 @@ pub fn new_conversation(app: &mut Tern) {
 	app.carly.past = Past::Loaded;
 	app.carly.epoch += 1;
 	app.carly.notice = None;
+	#[cfg(not(target_arch = "wasm32"))]
 	if let Some(state) = app.carly.lua.take() {
 		crate::plugins::pending::cancel(app, state.vm().lua());
 	}
-	app.carly.world = None;
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	{
+		app.carly.world = None;
+	}
 	app.carly.arrangement = None;
 	sync(app);
 }
@@ -743,11 +859,21 @@ pub fn new_conversation(app: &mut Tern) {
 /// and schedules the next look.
 pub fn poll(app: &mut Tern) {
 	let now = Instant::now();
-	let events = app.carly.agent.as_mut().map_or_default(|a| a.poll(now));
-	let changed = !events.is_empty();
+	let Tern { carly, session, .. } = app;
+	let hosted = carly.brain.as_mut().and_then(Brain::host_mut);
+	let reached = hosted.map(|host| {
+		let before = host.notice().cloned();
+		host.connect(session);
+		before
+	});
+	let events = app.carly.brain.as_mut().map_or_default(|b| b.poll(now));
+	let reached = reached.is_some_and(|before| before.as_ref() != link(app));
+	let changed = !events.is_empty() || reached;
 	for event in events {
 		apply(app, event);
 	}
+	tasks::adopt(app);
+	#[cfg(not(target_arch = "wasm32"))]
 	lua::poll(app);
 	tasks::poll(app);
 	let waits = std::mem::take(&mut app.carly.waits);
@@ -756,8 +882,8 @@ pub fn poll(app: &mut Tern) {
 	for (id, mut wait) in waits {
 		match wait.step(app, now) {
 			Some(answer) => {
-				if let Some(agent) = &mut app.carly.agent {
-					agent.answer(&id, answer);
+				if let Some(brain) = &mut app.carly.brain {
+					brain.answer(&id, answer);
 				}
 			},
 			None => left.push((id, wait)),
@@ -825,6 +951,7 @@ fn apply(app: &mut Tern, event: Event) {
 		Event::Tool(id, label, state) => record(app, Step { id, label, state, command: false }),
 		Event::Call(call) => run_call(app, &call),
 		Event::Cancel(id) => {
+			#[cfg(not(target_arch = "wasm32"))]
 			if let Some((_, tools::Pending::Lua(call))) =
 				app.carly.waits.iter().find(|(w, _)| *w == id)
 			{
@@ -982,8 +1109,8 @@ fn run_call(app: &mut Tern, call: &Call) {
 		.filter(|&f| app.carly.open && app.ui.closest(f, "#carly").is_some());
 	match tools::run(app, call) {
 		tools::Outcome::Now(answer) => {
-			if let Some(agent) = &mut app.carly.agent {
-				agent.answer(&call.id, answer);
+			if let Some(brain) = &mut app.carly.brain {
+				brain.answer(&call.id, answer);
 			}
 		},
 		tools::Outcome::Wait(wait) => app.carly.waits.push((call.id.clone(), wait)),
@@ -1215,17 +1342,17 @@ fn end(app: &mut Tern, at: usize, asked: bool, text: String, error: Option<Strin
 fn working(app: &Tern) -> bool {
 	app.carly.voice.on
 		|| !app.carly.waits.is_empty()
-		|| app.carly.agent.as_ref().is_some_and(Agent::busy)
+		|| app.carly.brain.as_ref().is_some_and(Brain::busy)
 		|| app
 			.carly
 			.turns
 			.iter()
-			.any(|t| !t.done && t.kind == Kind::Asked && app.carly.agent.is_some())
+			.any(|t| !t.done && t.kind == Kind::Asked && app.carly.brain.is_some())
 }
 
 /// The orb: stops a turn under way, else gives the field the keys.
 fn orb(app: &mut Tern) {
-	if app.carly.agent.as_ref().is_some_and(Agent::busy) {
+	if app.carly.brain.as_ref().is_some_and(Brain::busy) {
 		stop(app);
 	} else {
 		app.ui.focus(app.carly.nodes.input);
@@ -1234,29 +1361,37 @@ fn orb(app: &mut Tern) {
 
 /// Stops the turn under way and the questions waiting behind it.
 fn stop(app: &mut Tern) {
-	if let Some(agent) = &mut app.carly.agent {
-		agent.abort();
+	if let Some(brain) = &mut app.carly.brain {
+		brain.abort();
 	}
 	// The waiting questions end now; a turn omp does not stop is timed.
 	poll(app);
 }
 
-/// The microphone: starts or stops the realtime voice.
+/// The microphone: starts or stops the realtime voice (in-process only: a
+/// hosted Carly's would listen on her host, so she has none).
 fn toggle_voice(app: &mut Tern) {
-	let voice = app.session.settings.carly.voice.clone();
-	let Some(agent) = &mut app.carly.agent else {
-		app.carly.notice = Some(String::from("Carly's voice needs a desktop window"));
-		sync(app);
+	if app.carly.brain.is_some() && !thinks_here(app) {
 		return;
-	};
-	if app.carly.voice.on {
-		agent.voice_stop();
-	} else {
-		app.carly.notice = None;
-		app.carly.voice = VoiceView { on: true, phase: String::from("connecting"), level: 0.0 };
-		agent.voice_start(&voice);
 	}
-	poll(app);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	{
+		let voice = app.session.settings.carly.voice.clone();
+		if let Some(agent) = app.carly.brain.as_mut().and_then(Brain::local) {
+			if app.carly.voice.on {
+				agent.voice_stop();
+			} else {
+				app.carly.notice = None;
+				app.carly.voice =
+					VoiceView { on: true, phase: String::from("connecting"), level: 0.0 };
+				agent.voice_start(&voice);
+			}
+			poll(app);
+			return;
+		}
+	}
+	app.carly.notice = Some(String::from("Carly's voice needs a desktop window"));
+	sync(app);
 }
 
 /// Esc anywhere in Carly (her field, a button, the card) closes her.
@@ -1294,22 +1429,33 @@ fn keydown(app: &mut Tern, ev: &mut UiEvent) {
 	ev.stop();
 }
 
-/// Draws what changed: the phase, the microphone, the last turn and the
-/// notice.
+/// Why a hosted Carly can't take questions now (a desktop window's never
+/// says).
+fn link(app: &Tern) -> Option<&brain::Notice> {
+	app.carly
+		.brain
+		.as_ref()
+		.and_then(Brain::host)
+		.and_then(HostBrain::notice)
+}
+
+/// Draws what changed: the phase, the microphone, the last turn, the
+/// notices and a hosted Carly's link.
 pub fn sync(app: &mut Tern) {
 	let phase = phase(app);
-	let shown = (phase.clone(), app.carly.voice.on);
+	let link = link(app).cloned();
+	let shown = (phase.clone(), app.carly.voice.on, link.is_some());
 	let n = app.carly.nodes;
 	if app.carly.shown.as_ref() != Some(&shown) {
 		let busy = shown.0 == "thinking";
-		if busy
-			!= app
-				.carly
-				.shown
-				.as_ref()
-				.is_some_and(|(p, _)| p == "thinking")
-		{
-			hold_field(app, busy);
+		let was = app
+			.carly
+			.shown
+			.as_ref()
+			.map_or((false, false), |(p, _, held)| (p == "thinking", *held));
+		if (busy, shown.2) != was {
+			// A notice holds the field as thinking does.
+			hold_field(app, busy || shown.2);
 			// The dimmed field tells thinking from waiting for a question.
 			let placeholder = if busy {
 				String::from("Thinking…")
@@ -1339,6 +1485,14 @@ pub fn sync(app: &mut Tern) {
 	if let Some(notice) = &notice {
 		app.ui.set_text(n.notice, notice);
 	}
+	app.ui.set_attr(n.link, "hidden", link.is_none());
+	app.ui
+		.set_attr(n.take, "hidden", !link.as_ref().is_some_and(brain::Notice::offers_take));
+	if let Some(link) = &link {
+		app.ui.set_text(n.link_t, &link.text());
+	}
+	// Only an in-process Carly has the realtime voice.
+	app.ui.set_attr(n.mic, "hidden", !thinks_here(app));
 	// The card shows the last turn this window had, never one omp kept from
 	// before.
 	let last = app.carly.turns.len().checked_sub(1).filter(|&i| {
@@ -1348,7 +1502,9 @@ pub fn sync(app: &mut Tern) {
 	if let Some(i) = last {
 		draw(app, i);
 	}
-	let shows = app.carly.turns.last().is_some_and(|t| !t.past && t.shows()) || notice.is_some();
+	let shows = app.carly.turns.last().is_some_and(|t| !t.past && t.shows())
+		|| notice.is_some()
+		|| link.is_some();
 	app.ui.set_attr(n.card, "hidden", !shows);
 	block::sync(app);
 }
@@ -1561,20 +1717,26 @@ fn fold(app: &mut Tern, ev: &mut UiEvent) {
 	draw(app, i);
 }
 
-/// Schedules a poll for when the agent next has something to do on its
-/// own, or soon while a wait runs.
+/// Sends a hosted Carly the schedule's changes, and schedules a poll for
+/// when the agent next has something to do on its own, or soon while a
+/// wait runs.
 fn schedule(app: &mut Tern) {
+	tasks::flush(app);
 	let now = Instant::now();
+	#[cfg(not(target_arch = "wasm32"))]
+	let lua = lua::deadline(app);
+	#[cfg(target_arch = "wasm32")]
+	let lua: Option<Instant> = None;
 	let waits = app
 		.carly
 		.waits
 		.iter()
 		.map(|(_, w)| w.deadline().min(now + WAIT_TICK))
-		.chain(lua::deadline(app))
+		.chain(lua)
 		.min();
 	let background = tasks::due(app);
 	let waits = waits.into_iter().chain(background).min();
-	let due = match (app.carly.agent.as_ref().and_then(Agent::due), waits) {
+	let due = match (app.carly.brain.as_ref().and_then(Brain::due), waits) {
 		(Some(a), Some(b)) => Some(a.min(b)),
 		(a, b) => a.or(b),
 	};
@@ -1653,7 +1815,7 @@ pub fn state(app: &Tern) -> Value {
 	})
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, unix, not(target_os = "ios")))]
 mod tests {
 	use std::sync::Arc;
 
@@ -1750,13 +1912,187 @@ done
 		}
 	}
 
+	/// An omp for hosted Carlys: a prompt saying `use-tool` calls
+	/// `read_block` on the window and then replies "Read"; any other gets
+	/// "Hello there".
+	const HOSTED_OMP: &str = r#"
+echo '{"type":"ready"}'
+reply() {
+	echo '{"type":"agent_start"}'
+	echo "{\"type\":\"message_update\",\"messageId\":\"m-$1\",\"assistantMessageEvent\":{\"type\":\"text_delta\",\"delta\":\"$2\"}}"
+	echo "{\"type\":\"message_end\",\"messageId\":\"m-$1\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"$2$3\"}],\"stopReason\":\"stop\"}}"
+	echo '{"type":"agent_end"}'
+	echo "{\"type\":\"prompt_result\",\"id\":\"$1\",\"status\":\"completed\",\"agentInvoked\":true,\"sessionSettled\":true}"
+}
+call() {
+	echo "{\"type\":\"host_tool_call\",\"id\":\"h-$1\",\"toolCallId\":\"t-$1\",\"toolName\":\"$1\",\"arguments\":$2}"
+	while IFS= read -r line; do
+		case $line in
+		*'"type":"host_tool_result"'*) return ;;
+		*'"type":"abort"'*) return 1 ;;
+		esac
+	done
+}
+while IFS= read -r line; do
+	id=$(printf '%s' "$line" | sed -n 's/^{"id":"\([^"]*\)".*/\1/p')
+	case $line in
+	*'"type":"prompt"'*)
+		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"prompt\",\"success\":true}"
+		case $line in
+		*use-tool*)
+			echo '{"type":"agent_start"}'
+			echo '{"type":"tool_execution_start","toolCallId":"t-read_block","toolName":"read_block"}'
+			if call read_block '{}'; then
+				echo '{"type":"tool_execution_end","toolCallId":"t-read_block","toolName":"read_block","isError":false}'
+				reply "$id" "Read"
+			else
+				echo '{"type":"agent_end"}'
+				echo "{\"type\":\"prompt_result\",\"id\":\"$id\",\"status\":\"aborted\"}"
+			fi ;;
+		*) reply "$id" "Hello" " there" ;;
+		esac ;;
+	*'"type":"get_messages"'*)
+		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"get_messages\",\"success\":true,\"data\":{\"messages\":[]}}" ;;
+	*'"type":"new_session"'*)
+		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"new_session\",\"success\":true,\"data\":{\"cancelled\":false}}" ;;
+	esac
+done
+"#;
+
+	/// A headless window on the in-process daemon serving `socket`, its
+	/// Carly hosted there.
+	fn hosted_window(socket: &std::path::Path, home: &std::path::Path) -> Tern {
+		use crate::daemon::client::Client;
+
+		let deadline = Instant::now() + Duration::from_secs(10);
+		let (client, welcome) = loop {
+			match Client::connect_to(socket) {
+				Ok(attached) => break attached,
+				Err(error) => {
+					assert!(Instant::now() < deadline, "no daemon: {error}");
+					std::thread::sleep(Duration::from_millis(5));
+				},
+			}
+		};
+		let mut app = Tern::new(Session::new(Settings::default(), home.to_owned(), true));
+		let host = app
+			.session
+			.attach_client("box", client, welcome)
+			.expect("the host attaches");
+		app.carly.brain = Some(Brain::Host(HostBrain::new(Some(host), opening(&app))));
+		tasks::reload(&mut app);
+		app
+	}
+
+	/// The hosted Carly of `app`.
+	fn hosted(app: &Tern) -> &HostBrain {
+		app.carly
+			.brain
+			.as_ref()
+			.and_then(Brain::host)
+			.expect("a hosted Carly")
+	}
+
+	/// A window asks its daemon's Carly; her tool call runs in the window,
+	/// whose answer lets her reply on the card. A scheduled task fires only
+	/// in the window holding her lease: not in one she is open elsewhere
+	/// for, until **Use here** moves her.
+	#[test]
+	fn a_hosted_carly_runs_tools_in_the_window_and_fires_tasks_only_with_the_lease() {
+		use stencil_carly::schedule::By;
+
+		let dir = tempfile::tempdir().expect("a temporary directory");
+		let script = dir.path().join("omp.sh");
+		std::fs::write(&script, HOSTED_OMP).unwrap();
+		let socket = crate::daemon::private_socket(dir.path());
+		crate::daemon::carly_for_tests(
+			&socket,
+			Arc::new(move || {
+				let mut command = std::process::Command::new("/bin/sh");
+				command.arg(&script);
+				Ok(command)
+			}),
+			dir.path().join("carly"),
+			dir.path().join("cache"),
+		);
+		let served = socket.clone();
+		std::thread::spawn(move || crate::daemon::serve(&served));
+
+		let mut first = hosted_window(&socket, dir.path());
+		until(&mut first, "her session to open", |app| hosted(app).held());
+		assert!(link(&first).is_none(), "{:?}", link(&first));
+		assert!(memory(&first).is_some_and(|m| m.path.ends_with("carly")));
+
+		ask(&mut first, "use-tool on what I see");
+		until(&mut first, "the reply", |app| app.carly.turns.first().is_some_and(|t| t.done));
+		// The omp replies only once the window answered her `read_block`.
+		let turn = &first.carly.turns[0];
+		assert_eq!((turn.reply.as_str(), turn.error.as_deref()), ("Read", None));
+
+		// A second window of the same key: she is open in the first.
+		let mut second = hosted_window(&socket, dir.path());
+		until(&mut second, "the notice", |app| {
+			hosted(app).notice() == Some(&brain::Notice::Elsewhere)
+		});
+		assert!(!hosted(&second).leased());
+
+		// A task due in a second, scheduled by the first, which then waits.
+		tasks::add(
+			&mut first,
+			json!({ "title": "Stretch", "when": "in 1s", "prompt": "Time to stretch." }),
+			By::Carly,
+		)
+		.expect("the task is scheduled");
+		poll(&mut first);
+		std::thread::sleep(Duration::from_millis(1200));
+		for _ in 0..20 {
+			std::thread::sleep(Duration::from_millis(10));
+			poll(&mut second);
+		}
+		assert!(
+			second.carly.turns.iter().all(|t| t.kind != Kind::Task),
+			"a window without her lease fires nothing"
+		);
+
+		// Use here: the second window takes her, adopts her host's schedule
+		// and fires the due task; the first lets go without firing it.
+		take(&mut second);
+		until(&mut second, "the task to run", |app| {
+			app.carly
+				.turns
+				.iter()
+				.any(|t| t.kind == Kind::Task && t.asked == "Stretch")
+		});
+		assert!(hosted(&second).leased());
+		let deadline = Instant::now() + Duration::from_secs(10);
+		while hosted(&first).notice() != Some(&brain::Notice::Elsewhere) {
+			assert!(Instant::now() < deadline, "the first window never heard she moved");
+			std::thread::sleep(Duration::from_millis(10));
+			let events = first
+				.carly
+				.brain
+				.as_mut()
+				.expect("her brain")
+				.poll(Instant::now());
+			assert!(
+				events
+					.iter()
+					.all(|e| !matches!(e, Event::Started(Origin::Task(_)))),
+				"{events:?}"
+			);
+		}
+		poll(&mut first);
+		assert!(!hosted(&first).leased());
+		assert!(first.carly.turns.iter().all(|t| t.kind != Kind::Task));
+	}
+
 	#[test]
 	fn a_stop_ends_the_waiting_action_and_the_running_question_each_in_its_own_turn() {
 		let dir = tempfile::tempdir().expect("a temporary directory");
 		let script = dir.path().join("omp.sh");
 		std::fs::write(&script, SLOW_OMP).unwrap();
 		let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_owned(), true));
-		let mut agent = Agent::new(stencil_carly::Config {
+		let mut agent = stencil_carly::Agent::new(stencil_carly::Config {
 			launcher:  Arc::new(move || {
 				let mut command = std::process::Command::new("/bin/sh");
 				command.arg(&script);
@@ -1773,7 +2109,7 @@ done
 			idle:      stencil_carly::IDLE,
 		});
 		agent.set_wake(Arc::new(|| {}));
-		app.carly.agent = Some(agent);
+		app.carly.brain = Some(Brain::Local(agent));
 
 		app.ui
 			.set_input_value(app.carly.nodes.input, "What failed?");

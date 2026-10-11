@@ -296,23 +296,11 @@ enum BodyView {
 	/// A screen block's toolbar and display.
 	Screen(Box<super::screen::ScreenView>),
 	/// A git block's graph, inspector and diff surface.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Git(Box<super::git::GitView>),
-	/// A git block where no git runs (a browser tab, iOS): a card.
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	Git,
 	/// A SQLite block's database.
-	#[cfg(not(target_arch = "wasm32"))]
 	Sqlite(Box<super::sqlite::SqliteView>),
-	/// A SQLite block where databases can't open (the web client): a note.
-	#[cfg(target_arch = "wasm32")]
-	Sqlite,
 	/// A notebook block's cells and kernel.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Notebook(Box<super::notebook::NotebookView>),
-	/// A notebook block where no kernel runs (the web client, iOS): a note.
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	Notebook,
 	/// A board block's lanes and cards.
 	Board(Box<super::board::BoardView>),
 	/// A canvas block's canvas.
@@ -320,11 +308,7 @@ enum BodyView {
 	/// A profile block's flame graph.
 	Profile(Box<super::profiler::ProfilerView>),
 	/// A Carly block's conversation.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Carly(Box<super::carly::block::CarlyView>),
-	/// A Carly block where Carly doesn't run (the web client, iOS): a note.
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	Carly,
 }
 
 impl BodyView {
@@ -409,7 +393,6 @@ impl BodyView {
 	}
 
 	/// The git view.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	fn git(&self) -> Option<&super::git::GitView> {
 		match self {
 			Self::Git(git) => Some(git),
@@ -418,7 +401,6 @@ impl BodyView {
 	}
 
 	/// The git view, mutably.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	fn git_mut(&mut self) -> Option<&mut super::git::GitView> {
 		match self {
 			Self::Git(git) => Some(git),
@@ -427,7 +409,6 @@ impl BodyView {
 	}
 
 	/// The SQLite view.
-	#[cfg(not(target_arch = "wasm32"))]
 	fn sqlite(&self) -> Option<&super::sqlite::SqliteView> {
 		match self {
 			Self::Sqlite(view) => Some(view),
@@ -436,7 +417,6 @@ impl BodyView {
 	}
 
 	/// The SQLite view, mutably.
-	#[cfg(not(target_arch = "wasm32"))]
 	fn sqlite_mut(&mut self) -> Option<&mut super::sqlite::SqliteView> {
 		match self {
 			Self::Sqlite(view) => Some(view),
@@ -445,7 +425,6 @@ impl BodyView {
 	}
 
 	/// The notebook view.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	fn notebook(&self) -> Option<&super::notebook::NotebookView> {
 		match self {
 			Self::Notebook(view) => Some(view),
@@ -454,7 +433,6 @@ impl BodyView {
 	}
 
 	/// The notebook view, mutably.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	fn notebook_mut(&mut self) -> Option<&mut super::notebook::NotebookView> {
 		match self {
 			Self::Notebook(view) => Some(view),
@@ -463,7 +441,6 @@ impl BodyView {
 	}
 
 	/// The Carly view.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	fn carly(&self) -> Option<&super::carly::block::CarlyView> {
 		match self {
 			Self::Carly(view) => Some(view),
@@ -472,7 +449,6 @@ impl BodyView {
 	}
 
 	/// The Carly view, mutably.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	fn carly_mut(&mut self) -> Option<&mut super::carly::block::CarlyView> {
 		match self {
 			Self::Carly(view) => Some(view),
@@ -725,7 +701,6 @@ impl Stage {
 	}
 
 	/// Git block `id`'s view.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn git(&self, id: u64) -> Option<&super::git::GitView> {
 		self
 			.panes
@@ -735,7 +710,6 @@ impl Stage {
 	}
 
 	/// Git block `id`'s view, mutably.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn git_mut(&mut self, id: u64) -> Option<&mut super::git::GitView> {
 		self
 			.panes
@@ -745,7 +719,6 @@ impl Stage {
 	}
 
 	/// Every git block's view with its block's id, in mount order.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn gits(&self) -> impl Iterator<Item = (u64, &super::git::GitView)> {
 		self
 			.panes
@@ -754,7 +727,6 @@ impl Stage {
 	}
 
 	/// SQLite block `id`'s view.
-	#[cfg(not(target_arch = "wasm32"))]
 	pub fn sqlite(&self, id: u64) -> Option<&super::sqlite::SqliteView> {
 		self
 			.panes
@@ -764,7 +736,6 @@ impl Stage {
 	}
 
 	/// SQLite block `id`'s view, mutably.
-	#[cfg(not(target_arch = "wasm32"))]
 	pub fn sqlite_mut(&mut self, id: u64) -> Option<&mut super::sqlite::SqliteView> {
 		self
 			.panes
@@ -774,19 +745,16 @@ impl Stage {
 	}
 
 	/// Every SQLite block's view.
-	#[cfg(not(target_arch = "wasm32"))]
 	pub fn sqlite_views(&mut self) -> impl Iterator<Item = &mut super::sqlite::SqliteView> {
 		self.panes.iter_mut().filter_map(|v| v.body.sqlite_mut())
 	}
 
 	/// Every SQLite block's view.
-	#[cfg(not(target_arch = "wasm32"))]
 	pub fn sqlite_views_ref(&self) -> impl Iterator<Item = &super::sqlite::SqliteView> {
 		self.panes.iter().filter_map(|v| v.body.sqlite())
 	}
 
 	/// Notebook block `id`'s view.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn notebook(&self, id: u64) -> Option<&super::notebook::NotebookView> {
 		self
 			.panes
@@ -796,7 +764,6 @@ impl Stage {
 	}
 
 	/// Notebook block `id`'s view, mutably.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn notebook_mut(&mut self, id: u64) -> Option<&mut super::notebook::NotebookView> {
 		self
 			.panes
@@ -806,13 +773,11 @@ impl Stage {
 	}
 
 	/// Every notebook block's view.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn notebook_views(&mut self) -> impl Iterator<Item = &mut super::notebook::NotebookView> {
 		self.panes.iter_mut().filter_map(|v| v.body.notebook_mut())
 	}
 
 	/// Every notebook block's view.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn notebook_views_ref(&self) -> impl Iterator<Item = &super::notebook::NotebookView> {
 		self.panes.iter().filter_map(|v| v.body.notebook())
 	}
@@ -846,7 +811,6 @@ impl Stage {
 	}
 
 	/// Carly block `id`'s view.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn carly(&self, id: u64) -> Option<&super::carly::block::CarlyView> {
 		self
 			.panes
@@ -856,7 +820,6 @@ impl Stage {
 	}
 
 	/// Carly block `id`'s view, mutably.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn carly_mut(&mut self, id: u64) -> Option<&mut super::carly::block::CarlyView> {
 		self
 			.panes
@@ -866,13 +829,11 @@ impl Stage {
 	}
 
 	/// Every Carly block's view.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn carly_views(&mut self) -> impl Iterator<Item = &mut super::carly::block::CarlyView> {
 		self.panes.iter_mut().filter_map(|v| v.body.carly_mut())
 	}
 
 	/// Every Carly block's view.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn carly_views_ref(&self) -> impl Iterator<Item = &super::carly::block::CarlyView> {
 		self.panes.iter().filter_map(|v| v.body.carly())
 	}
@@ -1163,45 +1124,15 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		ui.clear_children(r.glyph);
 		Component::<Tern>::mount(stencil_icons::Icon::Database, ui, r.glyph);
 		ui.add_class(r.root, "sqlite");
-		#[cfg(not(target_arch = "wasm32"))]
-		{
-			// A block like any other: its toolbar (location, area switch,
-			// actions) is the top row of its body, as a git or file
-			// block's; the pane header follows Preferences › Panes.
-			BodyView::Sqlite(Box::new(super::sqlite::mount(ui, r.body, id, &block)))
-		}
-		#[cfg(target_arch = "wasm32")]
-		{
-			let _ = block;
-			ui!(ui, r.body =>
-				<div class="tn-sql noted"><div class="sq-state"><div class="sq-card">
-					<span class="sq-ring"><i:database/></span>
-					<div class="sq-card-t">"Databases open in the desktop app"</div>
-					<div class="sq-card-s">"This window can't reach the database's file."</div>
-				</div></div></div>
-			);
-			BodyView::Sqlite
-		}
+		// A block like any other: its toolbar (location, area switch,
+		// actions) is the top row of its body, as a git or file block's;
+		// the pane header follows Preferences › Panes.
+		BodyView::Sqlite(Box::new(super::sqlite::mount(ui, r.body, id, &block)))
 	} else if let Some(block) = notebook {
 		ui.clear_children(r.glyph);
 		Component::<Tern>::mount(stencil_icons::Icon::AppPython, ui, r.glyph);
 		ui.add_class(r.root, "notebook");
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		{
-			BodyView::Notebook(Box::new(super::notebook::mount(ui, r.body, id, &block)))
-		}
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-		{
-			let _ = block;
-			ui!(ui, r.body =>
-				<div class="tn-nb noted"><div class="nb-state"><div class="nb-card">
-					<span class="nb-ring"><i:app-python/></span>
-					<div class="nb-card-t">"Notebooks run in the desktop app"</div>
-					<div class="nb-card-s">"This window can't start a Python kernel."</div>
-				</div></div></div>
-			);
-			BodyView::Notebook
-		}
+		BodyView::Notebook(Box::new(super::notebook::mount(ui, r.body, id, &block)))
 	} else if let Some(block) = board {
 		ui.clear_children(r.glyph);
 		Component::<Tern>::mount(stencil_icons::Icon::Kanban, ui, r.glyph);
@@ -1221,21 +1152,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		ui.clear_children(r.glyph);
 		Component::<Tern>::mount(stencil_icons::Icon::Message, ui, r.glyph);
 		ui.add_class(r.root, "carly");
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		{
-			BodyView::Carly(Box::new(super::carly::block::mount(ui, r.body, id)))
-		}
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-		{
-			ui!(ui, r.body =>
-				<div class="tn-cy-block noted"><div class="cb-noted">
-					<span class="cb-ring"><i:message/></span>
-					<div class="cb-noted-t">"Carly runs in the desktop app"</div>
-					<div class="cb-noted-s">"Open this session in Tern on your Mac or PC to chat with her."</div>
-				</div></div>
-			);
-			BodyView::Carly
-		}
+		BodyView::Carly(Box::new(super::carly::block::mount(ui, r.body, id)))
 	} else {
 		let mut grid = Grid::mount(ui, r.body, id);
 		grid.set_options(ui, profile::GRID);
@@ -1329,7 +1246,6 @@ fn mount_pane(app: &mut Tern, id: u64) {
 }
 
 /// Mounts git block `id`'s view into its pane `body`.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn mount_git(
 	ui: &mut stencil_ui::Ui<Tern>,
 	body: NodeId,
@@ -1338,25 +1254,6 @@ fn mount_git(
 ) -> BodyView {
 	let root = stencil_git::repos::Place::new(crate::session::hosts::host_of(id), block.root);
 	BodyView::Git(Box::new(super::git::mount_block(ui, body, id, root)))
-}
-
-/// A git block where no git runs (a browser tab, iOS): a card naming the
-/// repository.
-#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-fn mount_git(
-	ui: &mut stencil_ui::Ui<Tern>,
-	body: NodeId,
-	_id: u64,
-	block: crate::session::GitBlock,
-) -> BodyView {
-	let path = block.root.display().to_string();
-	ui!(ui, body =>
-		<div class="tn-git-away">
-			<div class="tn-git-away-t">"Git blocks show in Tern on the desktop"</div>
-			<div class="tn-git-away-s">{path}</div>
-		</div>
-	);
-	BodyView::Git
 }
 
 /// A double click on a pane header: pins a preview file block, else zooms
@@ -1762,14 +1659,11 @@ pub fn sync(app: &mut Tern) {
 	super::file::sync(app);
 	super::procs::sync(app);
 	super::screen::sync(app);
-	#[cfg(not(target_arch = "wasm32"))]
 	super::sqlite::sync(app);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	super::notebook::sync(app);
 	super::board::sync(app);
 	super::canvas::sync(app);
 	super::profiler::sync(app);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	super::carly::block::sync(app);
 	super::termlinks::sync(app);
 	for (root, id) in unfloated {
@@ -2667,7 +2561,6 @@ pub fn focus_grid(app: &mut Tern) {
 	{
 		return;
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	if super::carly::is_open(app)
 		&& app
 			.ui
@@ -2704,7 +2597,6 @@ pub fn focus_grid(app: &mut Tern) {
 	}
 	// A git block: its commit list takes the keys unless something in the
 	// block holds them.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	if app.stage.git(id).is_some() {
 		super::git::focus(app, id);
 		return;
@@ -2735,7 +2627,6 @@ pub fn focus_grid(app: &mut Tern) {
 		}
 		return;
 	}
-	#[cfg(not(target_arch = "wasm32"))]
 	if let Some(view) = stage.sqlite(id) {
 		// A SQLite block: its area takes the keys unless something in the
 		// block (a field, the grid, its bar) holds them.
@@ -2744,7 +2635,6 @@ pub fn focus_grid(app: &mut Tern) {
 		}
 		return;
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	if let Some(view) = stage.notebook(id) {
 		// A notebook block: its cell list takes the keys (command mode)
 		// unless something in the block (an editor, the stdin field, its
@@ -2778,7 +2668,6 @@ pub fn focus_grid(app: &mut Tern) {
 		}
 		return;
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	if let Some(view) = stage.carly(id) {
 		// A Carly block: its field takes the keys unless something in the
 		// block (a disclosure, a bubble's selection) holds them.
@@ -2844,7 +2733,6 @@ pub fn fit(app: &mut Tern) {
 	if resized {
 		super::tabbar::sync(app);
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	super::carly::block::fit(app);
 }
 
@@ -2932,17 +2820,10 @@ pub fn tick(app: &mut Tern) -> bool {
 	super::canvas::fit(app);
 	super::profiler::fit(app);
 	frames |= super::screen::tick(app);
-	#[cfg(not(target_arch = "wasm32"))]
 	super::sqlite::fit(app);
-	#[cfg(not(target_arch = "wasm32"))]
-	{
-		frames |= super::sqlite::tick(app, window);
-	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	{
-		super::notebook::fit(app);
-		frames |= super::notebook::tick(app, window);
-	}
+	frames |= super::sqlite::tick(app, window);
+	super::notebook::fit(app);
+	frames |= super::notebook::tick(app, window);
 	// The find bar keeps out of the current match's way as the view moves.
 	find::follow(app);
 	frames

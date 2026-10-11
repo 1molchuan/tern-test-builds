@@ -1,4 +1,9 @@
 //! Persistent wall-clock tasks, their trigger grammar and bounded run history.
+//!
+//! A window whose Carly runs on another machine keeps a [`Schedule::mirror`]:
+//! an in-memory store that journals each mutation as an [`Op`], which the
+//! host [`apply`](Schedule::apply)s to its files and answers with a
+//! [`Snapshot`]. Whoever holds a window key's [`Lease`] fires its tasks.
 
 use std::{
 	collections::BTreeMap,
@@ -385,7 +390,7 @@ fn heartbeat() -> Task {
 	}
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Definitions {
 	#[serde(default = "first_id")]
 	next_id: u32,
@@ -402,7 +407,7 @@ impl Default for Definitions {
 	}
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Runtime {
 	next:     Option<Timestamp>,
 	last:     Option<Timestamp>,
@@ -423,6 +428,67 @@ struct Runtime {
 type Runtimes = BTreeMap<TaskId, Runtime>;
 type Stamp = Option<(SystemTime, u64)>;
 
+/// One mutation of a schedule, as a [`Schedule::mirror`] journals it and
+/// the host [`apply`](Schedule::apply)s it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Op {
+	/// [`Schedule::upsert`], with the id the mirror gave it.
+	Upsert(Task),
+	/// [`Schedule::set_paused`].
+	SetPaused(TaskId, bool),
+	/// [`Schedule::remove`].
+	Remove(TaskId),
+	/// [`Schedule::defer`].
+	Defer(TaskId, Timestamp),
+	/// [`Schedule::record`].
+	Record(TaskId, Run),
+	/// [`Schedule::set_state`].
+	SetState(TaskId, Value),
+}
+
+/// A schedule's definitions and runtime state, as the host sends them to a
+/// window's mirror.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot {
+	/// The task definitions.
+	defs:    Definitions,
+	/// Each task's cursors, state and runs.
+	runtime: Runtimes,
+}
+
+/// A window key's exclusive right to fire its tasks: an advisory lock on
+/// `owners/<key>.lock`, released when dropped.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+pub struct Lease {
+	/// The locked file.
+	_file: fs::File,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Lease {
+	/// Takes the lease at `path`, or `None` while another handle (in this
+	/// process or another) holds it.
+	pub fn take(path: &Path) -> io::Result<Option<Self>> {
+		if let Some(parent) = path
+			.parent()
+			.filter(|parent| !parent.as_os_str().is_empty())
+		{
+			fs::create_dir_all(parent)?;
+		}
+		let file = fs::OpenOptions::new()
+			.create(true)
+			.truncate(false)
+			.write(true)
+			.open(path)?;
+		match file.try_lock() {
+			Ok(()) => Ok(Some(Self { _file: file })),
+			Err(fs::TryLockError::WouldBlock) => Ok(None),
+			Err(fs::TryLockError::Error(error)) => Err(error),
+		}
+	}
+}
+
 /// A cached store; reload before reads and read-modify-write before every
 /// mutation.
 // Definitions: {next_id, tasks}; runtime maps numeric ids to cursors, JSON
@@ -436,6 +502,8 @@ pub struct Schedule {
 	defs:       Definitions,
 	runtime:    Runtimes,
 	heartbeat:  Option<SignedDuration>,
+	/// A mirror's mutations not taken yet (`None`: not a mirror).
+	journal:    Option<Vec<Op>>,
 }
 
 fn stamp(path: &Path) -> Stamp {
@@ -488,12 +556,79 @@ impl Schedule {
 			defs:       Definitions::default(),
 			runtime:    Runtimes::default(),
 			heartbeat:  None,
+			journal:    None,
 		};
 		if let Err(error) = schedule.refresh(true) {
 			tracing::warn!(%error, "loading Carly schedule");
 		}
 		schedule.initialize(Timestamp::now());
 		schedule
+	}
+
+	/// An in-memory store for a window whose Carly runs elsewhere: every
+	/// mutation is journaled ([`Self::take_journal`]) for the host.
+	pub fn mirror() -> Self {
+		let mut schedule = Self::load(Path::new(""), Path::new(""));
+		schedule.journal = Some(Vec::new());
+		schedule
+	}
+
+	/// The mutations journaled since the last call (none unless a
+	/// [`Self::mirror`]).
+	pub fn take_journal(&mut self) -> Vec<Op> {
+		self.journal.as_mut().map_or_default(std::mem::take)
+	}
+
+	/// The definitions and runtime state, for a mirror to
+	/// [`adopt`](Self::adopt).
+	pub fn snapshot(&self) -> Snapshot {
+		Snapshot { defs: self.defs.clone(), runtime: self.runtime.clone() }
+	}
+
+	/// Takes the host's `snapshot`, then replays the ops it does not hold
+	/// yet (`unacked`) without journaling them again.
+	pub fn adopt(&mut self, snapshot: Snapshot, unacked: &[Op]) {
+		self.defs = snapshot.defs;
+		self.runtime = snapshot.runtime;
+		let journal = self.journal.take();
+		for op in unacked {
+			if let Err(error) = self.apply(op.clone()) {
+				tracing::debug!(%error, "replaying a Carly schedule op");
+			}
+		}
+		self.journal = journal;
+		self.initialize(Timestamp::now());
+	}
+
+	/// Applies a mirror's `op`. An upsert keeps its id when that id is free
+	/// or names a task of the same window, and gets a new one otherwise.
+	pub fn apply(&mut self, op: Op) -> Result<(), ScheduleError> {
+		match op {
+			Op::Upsert(mut task) => {
+				self.refresh(true)?;
+				if self
+					.defs
+					.tasks
+					.iter()
+					.any(|item| item.id == task.id && item.window != task.window)
+				{
+					task.id = TaskId::NEW;
+				}
+				self.put(task, true).map(drop)
+			},
+			Op::SetPaused(id, paused) => self.set_paused(id, paused),
+			Op::Remove(id) => self.remove(id),
+			Op::Defer(id, until) => self.defer(id, until),
+			Op::Record(id, run) => self.record(id, run),
+			Op::SetState(id, value) => self.set_state(id, value),
+		}
+	}
+
+	/// Journals `op` when a mirror.
+	fn journal(&mut self, op: impl FnOnce() -> Op) {
+		if let Some(journal) = &mut self.journal {
+			journal.push(op());
+		}
 	}
 
 	fn refresh(&mut self, force: bool) -> Result<bool, ScheduleError> {
@@ -661,11 +796,11 @@ impl Schedule {
 	pub fn set_state(&mut self, id: TaskId, value: Value) -> Result<(), ScheduleError> {
 		self.refresh(true)?;
 		self.require(id)?;
-		let state = self.runtime.entry(id).or_default();
-		if state.state == value {
+		if self.runtime.entry(id).or_default().state == value {
 			return Ok(());
 		}
-		state.state = value;
+		self.journal(|| Op::SetState(id, value.clone()));
+		self.runtime.entry(id).or_default().state = value;
 		self.save_runs()
 	}
 
@@ -679,8 +814,14 @@ impl Schedule {
 
 	/// Inserts `TaskId::NEW` or replaces an existing task without losing its
 	/// history.
-	pub fn upsert(&mut self, mut task: Task) -> Result<TaskId, ScheduleError> {
+	pub fn upsert(&mut self, task: Task) -> Result<TaskId, ScheduleError> {
 		self.refresh(true)?;
+		self.put(task, false)
+	}
+
+	/// [`Self::upsert`] on the loaded store; `free` inserts a task whose id
+	/// is not taken under that id ([`Self::apply`]).
+	fn put(&mut self, mut task: Task, free: bool) -> Result<TaskId, ScheduleError> {
 		task.validate()?;
 		if task.id == TaskId(0) {
 			return Err(invalid("id: heartbeat is built in"));
@@ -690,7 +831,8 @@ impl Schedule {
 		{
 			return Err(invalid("expires: must be at most 7 days"));
 		}
-		if task.id == TaskId::NEW {
+		let taken = self.defs.tasks.iter().any(|item| item.id == task.id);
+		if task.id == TaskId::NEW || (free && !taken) {
 			if self
 				.defs
 				.tasks
@@ -708,12 +850,14 @@ impl Schedule {
 				.map(|task| task.id.0)
 				.max()
 				.unwrap_or(0);
-			let id = self.defs.next_id.max(high.saturating_add(1));
-			if id == u32::MAX {
-				return Err(invalid("id: task ids exhausted"));
+			if task.id == TaskId::NEW {
+				let id = self.defs.next_id.max(high.saturating_add(1));
+				if id == u32::MAX {
+					return Err(invalid("id: task ids exhausted"));
+				}
+				task.id = TaskId(id);
 			}
-			task.id = TaskId(id);
-			self.defs.next_id = id + 1;
+			self.defs.next_id = self.defs.next_id.max(task.id.0 + 1);
 		} else {
 			self.require(task.id)?;
 		}
@@ -731,6 +875,7 @@ impl Schedule {
 		};
 		state.deferred = None;
 		state.failures = 0;
+		self.journal(|| Op::Upsert(task.clone()));
 		if let Some(target) = self.defs.tasks.iter_mut().find(|item| item.id == id) {
 			*target = task;
 		} else {
@@ -757,6 +902,7 @@ impl Schedule {
 		if !paused {
 			self.runtime.entry(id).or_default().failures = 0;
 		}
+		self.journal(|| Op::SetPaused(id, paused));
 		self.initialize(Timestamp::now());
 		self.save_defs()?;
 		self.save_runs()
@@ -771,6 +917,7 @@ impl Schedule {
 		}
 		self.require(id)?;
 		self.defs.tasks.retain(|task| task.id != id);
+		self.journal(|| Op::Remove(id));
 		self.save_defs()
 	}
 
@@ -795,6 +942,7 @@ impl Schedule {
 		self.require(id)?;
 		self.initialize(Timestamp::now());
 		self.runtime.entry(id).or_default().deferred = Some(until);
+		self.journal(|| Op::Defer(id, until));
 		self.save_runs()
 	}
 
@@ -803,6 +951,7 @@ impl Schedule {
 	pub fn record(&mut self, id: TaskId, run: Run) -> Result<(), ScheduleError> {
 		self.refresh(true)?;
 		self.require(id)?;
+		self.journal(|| Op::Record(id, run.clone()));
 		let task = self
 			.defs
 			.tasks
@@ -1349,5 +1498,111 @@ mod tests {
 		assert_eq!(schedule.next_due(""), at.checked_add(SignedDuration::from_mins(30)).ok());
 		schedule.set_heartbeat(None);
 		assert_eq!(schedule.next_due(""), None);
+	}
+
+	/// What a store shows of each task: its definition, runs, state and next
+	/// run.
+	fn shown(schedule: &Schedule) -> Vec<(Task, Vec<Run>, Value, Option<Timestamp>)> {
+		schedule
+			.tasks()
+			.iter()
+			.map(|task| {
+				(
+					task.clone(),
+					schedule.runs(task.id).to_vec(),
+					schedule.state(task.id),
+					schedule.next_run(task.id),
+				)
+			})
+			.collect()
+	}
+
+	#[test]
+	fn replaying_a_mirrors_journal_reproduces_its_store() {
+		let at = Timestamp::now()
+			.checked_add(SignedDuration::from_hours(2))
+			.unwrap();
+		let mut mirror = Schedule::mirror();
+		let first = mirror.upsert(task(When::Once(at))).unwrap();
+		let second = mirror
+			.upsert(task(When::Every { every: SignedDuration::from_mins(30), from: at }))
+			.unwrap();
+		let third = mirror.upsert(task(When::Once(at))).unwrap();
+		mirror
+			.set_state(first, serde_json::json!({ "seen": 2 }))
+			.unwrap();
+		mirror.record(second, run(at, Outcome::Said)).unwrap();
+		mirror
+			.defer(first, at.checked_add(SignedDuration::from_mins(5)).unwrap())
+			.unwrap();
+		mirror.set_paused(second, true).unwrap();
+		mirror.remove(third).unwrap();
+		let journal = mirror.take_journal();
+		assert_eq!(journal.len(), 8, "{journal:?}");
+		assert!(mirror.take_journal().is_empty());
+
+		let mut host = memory();
+		for op in journal {
+			host.apply(op).unwrap();
+		}
+		assert_eq!(shown(&host), shown(&mirror));
+		assert!(host.take_journal().is_empty(), "the host journals nothing");
+	}
+
+	#[test]
+	fn an_upsert_of_a_task_the_host_gave_another_window_gets_a_new_id() {
+		let at = Timestamp::now()
+			.checked_add(SignedDuration::from_hours(2))
+			.unwrap();
+		let mut host = memory();
+		let mut other = task(When::Once(at));
+		other.window = String::from("other");
+		let taken = host.upsert(other).unwrap();
+		let mut mine = task(When::Once(at));
+		mine.id = taken;
+		host.apply(Op::Upsert(mine)).unwrap();
+		assert_eq!(host.tasks().len(), 3);
+		assert!(
+			host
+				.tasks()
+				.iter()
+				.any(|t| t.id != taken && t.window == "window")
+		);
+	}
+
+	#[test]
+	fn adopt_takes_the_snapshot_and_replays_unacknowledged_ops() {
+		let at = Timestamp::now()
+			.checked_add(SignedDuration::from_hours(2))
+			.unwrap();
+		let mut host = memory();
+		let hosted = host.upsert(task(When::Once(at))).unwrap();
+		let mut mirror = Schedule::mirror();
+		mirror.adopt(host.snapshot(), &[]);
+		assert_eq!(shown(&mirror), shown(&host));
+
+		// The mirror adds a task the host has not applied yet; the host's
+		// next snapshot misses it, and adopting keeps it.
+		let mut late = task(When::Once(at));
+		late.title = String::from("Late");
+		mirror.upsert(late).unwrap();
+		let unacked = mirror.take_journal();
+		host.set_paused(hosted, true).unwrap();
+		mirror.adopt(host.snapshot(), &unacked);
+		assert!(mirror.take_journal().is_empty(), "replays are not journaled again");
+		assert!(mirror.tasks().iter().any(|t| t.title == "Late"));
+		assert!(mirror.tasks().iter().any(|t| t.id == hosted && t.paused));
+	}
+
+	#[test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn the_lease_is_exclusive_across_two_handles_on_one_path() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("owners").join("main.lock");
+		let held = Lease::take(&path).unwrap();
+		assert!(held.is_some());
+		assert!(Lease::take(&path).unwrap().is_none());
+		drop(held);
+		assert!(Lease::take(&path).unwrap().is_some());
 	}
 }

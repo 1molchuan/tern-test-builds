@@ -22,13 +22,16 @@
 //! - [`memory`]: the workspace of Markdown files (openclaw's layout).
 //! - [`heartbeat`]: the periodic check's prompt and all-clear contract.
 //! - [`schedule`]: persistent task definitions, triggers and run history.
+//! - [`remote`]: a hosted Carly's API as data, on every target.
+//! - [`worker`]: a hosted Carly on a thread of her own, for a daemon.
 //! - [`prompt`]: the system prompt, the voice's instructions, requests, and
 //!   their parsing back into what the host wrapped around them.
 //! - [`history`]: the conversation omp keeps, read back as exchanges for the
 //!   window to show.
 //!
-//! The engine ([`agent`], [`rpc`], [`memory`]) needs threads, processes and a
-//! disk, so it is not built for wasm32; the window's types build everywhere.
+//! The engine ([`agent`], [`rpc`], [`memory`], [`worker`]) needs threads,
+//! processes and a disk, so it is not built for wasm32; the window's types
+//! build everywhere.
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod agent;
@@ -38,9 +41,12 @@ pub mod history;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod memory;
 pub mod prompt;
+pub mod remote;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod rpc;
 pub mod schedule;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod worker;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use agent::{Agent, Config, IDLE};

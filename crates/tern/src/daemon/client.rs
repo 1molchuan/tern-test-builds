@@ -19,14 +19,15 @@
 use std::{
 	collections::{HashMap, HashSet, VecDeque},
 	io,
+	path::Path,
 	sync::{
-		Arc,
+		Arc, Weak,
 		atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 	},
 	time::Duration,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use std::{path::Path, thread, time::Instant};
+use std::{thread, time::Instant};
 
 use bytes::Bytes;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
@@ -336,7 +337,6 @@ pub(super) trait Transport: Send + Sync {
 	/// the epoch moves on: their engines and finds ended with the
 	/// connection, and [`Shared::reopen_gits`] asks again what still
 	/// matters.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	fn send_git(&self, request: &Request, _epoch: u64) {
 		self.send(request);
 	}
@@ -456,6 +456,43 @@ impl Sampled {
 	}
 }
 
+/// What a [`ProfileSession`] shares with the reader.
+#[derive(Debug, Default)]
+struct Followed {
+	/// Replies not taken yet.
+	news: Mutex<VecDeque<super::profile::ProfileReply>>,
+	/// Sent again after a reconnect: the `Record` until the host answered,
+	/// then a `Watch` of its key.
+	last: Mutex<Option<super::profile::ProfileRequest>>,
+}
+
+impl Followed {
+	/// Files a reply ([`super::profile::ProfileReply`] JSON); the first
+	/// turns a `Record` to replay into a `Watch`.
+	fn file(&self, id: u64, json: &str) {
+		use super::profile::{ProfileReply, ProfileRequest};
+		match serde_json::from_str::<ProfileReply>(json) {
+			Ok(reply) => {
+				let mut last = self.last.lock();
+				let recorded = match last.as_ref() {
+					Some(ProfileRequest::Record { key, .. }) => Some(*key),
+					_ => None,
+				};
+				if let Some(key) = recorded {
+					*last = Some(ProfileRequest::Watch { key });
+				}
+				// The host followed nothing: nothing to replay.
+				if matches!(reply, ProfileReply::Unknown | ProfileReply::Refused(_)) {
+					*last = None;
+				}
+				drop(last);
+				self.news.lock().push_back(reply);
+			},
+			Err(error) => tracing::warn!(id, %error, "malformed profile reply"),
+		}
+	}
+}
+
 /// What an [`OmpSession`] shares with the reader.
 #[derive(Debug, Default)]
 struct OmpInbox {
@@ -463,6 +500,14 @@ struct OmpInbox {
 	posts:   Mutex<HashSet<u64>>,
 	/// Answers not taken yet.
 	answers: Mutex<VecDeque<(u64, Result<serde_json::Value, OmpFailure>)>>,
+	/// The hosted Carly's last
+	/// [`Request::Open`](stencil_carly::remote::Request::Open) sent: sent
+	/// again on the next connection.
+	open:    Mutex<Option<stencil_carly::remote::Open>>,
+	/// The newest hosted Carly reply number seen.
+	seen:    Mutex<Option<u64>>,
+	/// Hosted Carly replies not taken yet.
+	agent:   Mutex<VecDeque<stencil_carly::remote::Reply>>,
 }
 
 impl OmpInbox {
@@ -476,6 +521,20 @@ impl OmpInbox {
 					self.answers.lock().push_back((ticket, result));
 				}
 			},
+			Ok(OmpReply::Agent(reply)) => {
+				use stencil_carly::remote::Reply;
+				let mut seen = self.seen.lock();
+				match &reply {
+					// A replay of what arrived already.
+					Reply::Events { seq, .. } if seen.is_some_and(|seen| *seq <= seen) => return,
+					Reply::Events { seq, .. } => *seen = Some(*seq),
+					// A new agent numbers from the start.
+					Reply::Opened { fresh: true, .. } => *seen = None,
+					_ => {},
+				}
+				drop(seen);
+				self.agent.lock().push_back(reply);
+			},
 			Err(error) => tracing::warn!(id, %error, "malformed omp reply"),
 		}
 	}
@@ -483,31 +542,349 @@ impl OmpInbox {
 	/// Fails every post in flight as [`OmpFailure::Lost`]: the link they went
 	/// out on dropped, and inference is not asked again.
 	fn lose(&self) {
-		let lost: Vec<u64> = self.posts.lock().drain().collect();
-		self.answers.lock().extend(
-			lost
-				.into_iter()
+		let mut answers = self.answers.lock();
+		answers.extend(
+			self
+				.posts
+				.lock()
+				.drain()
 				.map(|ticket| (ticket, Err(OmpFailure::Lost))),
 		);
+	}
+
+	/// The kept hosted Carly open to send on a new connection: it leaves her
+	/// with a window that took her meanwhile (`take: false`) and asks for
+	/// the replies after the last one seen.
+	fn reopen(&self) -> Option<super::omp::OmpRequest> {
+		let mut open = self.open.lock().clone()?;
+		open.take = false;
+		open.seen = *self.seen.lock();
+		Some(super::omp::OmpRequest::Agent(stencil_carly::remote::Request::Open(open)))
+	}
+}
+
+/// What a [`NotebookSession`] shares with the reader.
+#[derive(Debug, Default)]
+struct NotebookTrack {
+	/// The block whose kernel the session runs.
+	block:   u64,
+	/// The newest kernel event number applied (`None`: none of this
+	/// kernel's yet).
+	seq:     Mutex<Option<u64>>,
+	/// Kernel requests the daemon may not have forwarded yet (sent on a
+	/// link that dropped, or while it was down), in order.
+	pending: Mutex<Vec<stencil_notebook::kernel::Request>>,
+	/// A kernel runs (or starts) for the session.
+	live:    AtomicBool,
+	/// A kernel that ran was lost: its host's Tern restarted.
+	lost:    AtomicBool,
+	/// Raw kernel events not taken yet.
+	events:  Mutex<VecDeque<stencil_notebook::kernel::Event>>,
+	/// The other replies not taken yet.
+	replies: Mutex<VecDeque<super::notebook::NotebookReply>>,
+}
+
+impl NotebookTrack {
+	/// A track for block `block`.
+	fn new(block: u64) -> Self {
+		Self { block, ..Self::default() }
+	}
+
+	/// Files a reply ([`super::notebook::NotebookReply`] JSON); `resend`
+	/// sends the requests an adopted kernel never got.
+	fn file(&self, id: u64, json: &str, resend: impl Fn(&stencil_notebook::kernel::Request)) {
+		use super::notebook::NotebookReply;
+		let reply = match serde_json::from_str::<NotebookReply>(json) {
+			Ok(reply) => reply,
+			Err(error) => {
+				tracing::warn!(id, %error, "malformed notebook reply");
+				return;
+			},
+		};
+		match reply {
+			NotebookReply::Event { seq, event } => {
+				{
+					let mut last = self.seq.lock();
+					// A replay of what arrived already.
+					if last.is_some_and(|last| seq <= last) {
+						return;
+					}
+					*last = Some(seq);
+				}
+				if let Some(request) = request_of(&event) {
+					// Requests go out in order: one answered means every
+					// earlier one reached the kernel.
+					self
+						.pending
+						.lock()
+						.retain(|r| id_of(r).is_none_or(|id| id > request));
+				}
+				if matches!(event, stencil_notebook::kernel::Event::Died { .. }) {
+					self.live.store(false, Ordering::Relaxed);
+				}
+				self.events.lock().push_back(event);
+			},
+			NotebookReply::Attached { running: Some(running) } => {
+				self.live.store(true, Ordering::Relaxed);
+				let mut pending = self.pending.lock();
+				pending.retain(|r| id_of(r).is_none_or(|id| id > running.seen));
+				for request in pending.iter() {
+					resend(request);
+				}
+				drop(pending);
+				self
+					.replies
+					.lock()
+					.push_back(NotebookReply::Attached { running: Some(running) });
+			},
+			NotebookReply::Attached { running: None } => {
+				self.pending.lock().clear();
+				*self.seq.lock() = None;
+				if self.live.swap(false, Ordering::Relaxed) {
+					self.lost.store(true, Ordering::Relaxed);
+				}
+				self
+					.replies
+					.lock()
+					.push_back(NotebookReply::Attached { running: None });
+			},
+			NotebookReply::Started(result) => {
+				*self.seq.lock() = None;
+				if let Ok(running) = &result {
+					self.live.store(true, Ordering::Relaxed);
+					self
+						.pending
+						.lock()
+						.retain(|r| id_of(r).is_none_or(|id| id > running.seen));
+				} else {
+					self.live.store(false, Ordering::Relaxed);
+					self.pending.lock().clear();
+				}
+				self
+					.replies
+					.lock()
+					.push_back(NotebookReply::Started(result));
+			},
+			reply => self.replies.lock().push_back(reply),
+		}
+	}
+
+	/// The `Attach` that picks this session's kernel up on a new connection
+	/// after the last event applied.
+	fn attach(&self) -> super::notebook::NotebookRequest {
+		super::notebook::NotebookRequest::Attach {
+			block: self.block,
+			nonce: client_nonce(),
+			seq:   *self.seq.lock(),
+		}
+	}
+}
+
+/// The id of kernel request `request` (an input reply has none).
+const fn id_of(request: &stencil_notebook::kernel::Request) -> Option<u64> {
+	use stencil_notebook::kernel::Request;
+	match request {
+		Request::Execute { id, .. }
+		| Request::Complete { id, .. }
+		| Request::Inspect { id, .. }
+		| Request::Variables { id } => Some(*id),
+		Request::InputReply { .. } => None,
+	}
+}
+
+/// The request kernel event `event` answers or belongs to.
+const fn request_of(event: &stencil_notebook::kernel::Event) -> Option<u64> {
+	use stencil_notebook::kernel::Event;
+	match event {
+		Event::Started { request, .. }
+		| Event::Output { request, .. }
+		| Event::Clear { request, .. }
+		| Event::Input { request, .. }
+		| Event::SetInput { request, .. }
+		| Event::Done { request, .. }
+		| Event::Completions { request, .. }
+		| Event::Inspection { request, .. }
+		| Event::Variables { request, .. } => Some(*request),
+		Event::Ready(_) | Event::Status(_) | Event::Update { .. } | Event::Died { .. } => None,
+	}
+}
+
+/// Why a SQLite op submitted while the link is down fails at once.
+const SQLITE_UNREACHABLE: &str = "The host is unreachable";
+
+/// What a [`SqliteSession`] shares with the reader.
+#[derive(Debug, Default)]
+struct SqliteTrack {
+	/// The block whose database the session holds.
+	block:  u64,
+	/// An engine runs for it on the host (an open was sent and not lost):
+	/// a new connection resumes it.
+	open:   AtomicBool,
+	/// The next op's ticket.
+	next:   AtomicU64,
+	/// The newest event number applied (0: none).
+	seq:    Mutex<u64>,
+	/// Ops not done yet by ticket, to go again when the host never got
+	/// them or to fail when they are lost.
+	held:   Mutex<std::collections::BTreeMap<stencil_sqlite::ops::Ticket, stencil_sqlite::ops::Op>>,
+	/// The connection status the last op reported (for failed ops' replies).
+	status: Mutex<stencil_sqlite::ops::Status>,
+	/// Events not drained yet, with their tickets.
+	events: Mutex<VecDeque<(stencil_sqlite::ops::Ticket, stencil_sqlite::ops::Event)>>,
+	/// The mirror of the host's statement log.
+	log:    stencil_sqlite::conn::Log,
+	/// Why the host lost its engine (and its unwritten changes), not taken
+	/// yet.
+	lost:   Mutex<Option<String>>,
+}
+
+impl SqliteTrack {
+	/// A track for block `block`.
+	fn new(block: u64) -> Self {
+		Self { block, next: AtomicU64::new(1), ..Self::default() }
+	}
+
+	/// The request that runs `op` under `ticket`: an [`Op::Open`]
+	/// (re)starts the engine.
+	///
+	/// [`Op::Open`]: stencil_sqlite::ops::Op::Open
+	fn request(&self, ticket: u64, op: &stencil_sqlite::ops::Op) -> super::sqlite::SqliteRequest {
+		use super::sqlite::{REMOTE_CELL_BYTES, REMOTE_PAGE_BYTES, SqliteRequest};
+		if matches!(op, stencil_sqlite::ops::Op::Open { .. }) {
+			SqliteRequest::Open {
+				ticket,
+				op: Box::new(op.clone()),
+				caps: stencil_sqlite::ops::PageCaps {
+					bytes:      Some(REMOTE_PAGE_BYTES),
+					cell_bytes: Some(REMOTE_CELL_BYTES),
+				},
+				nonce: client_nonce(),
+				block: self.block,
+			}
+		} else {
+			SqliteRequest::Op { ticket, op: Box::new(op.clone()) }
+		}
+	}
+
+	/// The `Resume` that adopts this session's parked engine on a new
+	/// connection after the last event applied.
+	fn resume(&self) -> super::sqlite::SqliteRequest {
+		super::sqlite::SqliteRequest::Resume {
+			nonce: client_nonce(),
+			block: self.block,
+			seen:  *self.seq.lock(),
+		}
+	}
+
+	/// Answers every op held with its failed reply for `why`.
+	fn fail_all(&self, why: &str) {
+		let held = std::mem::take(&mut *self.held.lock());
+		let status = self.status.lock().clone();
+		let mut events = self.events.lock();
+		for (ticket, op) in held {
+			if matches!(op, stencil_sqlite::ops::Op::Open { .. }) {
+				self.open.store(false, Ordering::Relaxed);
+			}
+			let reply = op.failed(why.to_owned(), status.clone());
+			events.push_back((ticket, stencil_sqlite::ops::Event::Done(Box::new(reply))));
+		}
+	}
+
+	/// Files a reply ([`super::sqlite::SqliteReply`] JSON); `resend` sends
+	/// the requests an adopted engine never got, in order.
+	fn file(&self, id: u64, json: &str, resend: impl Fn(&super::sqlite::SqliteRequest)) {
+		use super::sqlite::SqliteReply;
+		use stencil_sqlite::ops::{Event, Reply};
+		let reply = match serde_json::from_str::<SqliteReply>(json) {
+			Ok(reply) => reply,
+			Err(error) => {
+				tracing::warn!(id, %error, "malformed sqlite reply");
+				return;
+			},
+		};
+		match reply {
+			SqliteReply::Event { seq, ticket, event } => {
+				{
+					let mut last = self.seq.lock();
+					// A replay of what arrived already.
+					if seq <= *last {
+						return;
+					}
+					*last = seq;
+				}
+				if let Event::Done(reply) = &event {
+					self.held.lock().remove(&ticket);
+					let status = match &**reply {
+						Reply::Opened(Ok(opened)) => Some(&opened.status),
+						Reply::Landed(landed) => Some(&landed.status),
+						Reply::Paused(paused) => Some(&paused.status),
+						_ => None,
+					};
+					if let Some(status) = status {
+						status.clone_into(&mut self.status.lock());
+					}
+					if let Reply::Opened(opened) = &**reply {
+						self.open.store(opened.is_ok(), Ordering::Relaxed);
+					}
+				}
+				self.events.lock().push_back((ticket, event));
+			},
+			SqliteReply::Log(entries) => self.log.extend(entries),
+			SqliteReply::Resumed { ticket } => {
+				let held = self.held.lock();
+				for (&t, op) in held.range(ticket.saturating_add(1)..) {
+					resend(&self.request(t, op));
+				}
+			},
+			SqliteReply::Lost(why) => {
+				self.fail_all(&why);
+				self.open.store(false, Ordering::Relaxed);
+				*self.seq.lock() = 0;
+				*self.lost.lock() = Some(why);
+			},
+			SqliteReply::Failed(why) => self.fail_all(&why),
+		}
 	}
 }
 
 /// Why a git session's operation or find ended without an answer.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 const GIT_LOST: &str = "lost the connection to the host";
 
 /// What a git find ([`GitLink`]'s `find`) calls with the root or why not.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 type GitFound = Box<dyn FnOnce(Result<std::path::PathBuf, String>) + Send>;
 
+/// The git id avatar asks go under (the daemon answers each there).
+const GIT_AVATARS_ID: u64 = 0;
+
+/// A line's avatar asks ([`GitLink`]'s `avatar`).
+#[derive(Debug, Default)]
+struct AvatarAsks {
+	/// Every `(email, github)` asked for (asked again after a reconnect
+	/// until its email's picture arrived).
+	asked:    HashSet<(String, Option<(String, String)>)>,
+	/// Emails whose picture arrived.
+	answered: HashSet<String>,
+	/// Pictures not taken yet, by email as asked.
+	arrived:  Vec<(String, stencil_git::avatars::Avatar)>,
+	/// A daemon too old to fetch them was noted in the log.
+	noted:    bool,
+}
+
+/// The "too old" text for host `host`, updating which lets the user `to`.
+fn git_too_old(host: &str, to: &str) -> String {
+	let old = crate::view::hosts::too_old(host, to);
+	format!("{}. {}", old.title, old.detail)
+}
+
 /// What a [`GitSession`] shares with the reader.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 #[derive(Debug)]
 struct GitTrack {
 	/// Events not taken yet, with their tickets.
 	events: Mutex<VecDeque<(u64, stencil_git::worker::Event)>>,
 	/// The worktree root on the host.
 	root:   String,
+	/// The host's name, for "too old" answers.
+	host:   Arc<str>,
 	/// Its call settings (the last `Job::Configure` since the open).
 	config: Mutex<stencil_git::GitConfig>,
 	/// Commits its snapshots read (the last `Job::Snapshot`'s limit): a
@@ -524,7 +901,6 @@ struct GitTrack {
 	reads:  Mutex<std::collections::BTreeMap<u64, stencil_git::worker::Job>>,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 impl GitTrack {
 	/// The request that (re)starts its engine, once opened.
 	fn open(&self) -> Option<super::git::GitRequest> {
@@ -535,6 +911,13 @@ impl GitTrack {
 			ticket,
 			limit: *self.limit.lock(),
 		})
+	}
+
+	/// Answers staging units job `ticket` with why the daemon reads none.
+	fn stage_units_too_old(&self, ticket: u64) {
+		let why = git_too_old(&self.host, "use AI staging there");
+		let event = stencil_git::worker::Event::StageUnits(Err(why));
+		self.events.lock().push_back((ticket, event));
 	}
 
 	/// Fails every mutation in flight (their answers are lost).
@@ -580,108 +963,321 @@ impl GitTrack {
 	}
 }
 
+/// A window's git sessions with one daemon, across its connections: a
+/// [`GitLink::reattach`] moves it to the next one ([`Shared::git`]).
+pub(super) struct GitLine {
+	/// The current connection (none: the link is down for good).
+	conn:    Mutex<Weak<Shared>>,
+	/// Git sessions by id.
+	tracks:  Mutex<HashMap<u64, Arc<GitTrack>>>,
+	/// Git finds in flight by git id: the request (asked again after a
+	/// reconnect) and who waits for it.
+	finds:   Mutex<HashMap<u64, (super::git::GitRequest, GitFound)>>,
+	/// Clones and inits in flight by git id (never asked again: one may
+	/// have run).
+	creates: Mutex<HashMap<u64, GitFound>>,
+	/// Avatars asked for and arrived.
+	avatars: Mutex<AvatarAsks>,
+	/// The link is down: git requests wait for [`GitLine::reopen`] (held
+	/// while sending, so none overtakes a reopen).
+	down:    Mutex<bool>,
+	/// How many times the link dropped: git requests carry it, so a link
+	/// that queues across an outage drops the ones from before
+	/// ([`Transport::send_git`]).
+	epoch:   AtomicU64,
+	/// The next git id (sessions, finds and creates).
+	next:    AtomicU64,
+}
+
+impl std::fmt::Debug for GitLine {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("GitLine")
+			.field("tracks", &self.tracks.lock().len())
+			.field("down", &*self.down.lock())
+			.finish_non_exhaustive()
+	}
+}
+
+impl GitLine {
+	/// A line with no session, on no connection yet.
+	fn new() -> Self {
+		Self {
+			conn:    Mutex::new(Weak::new()),
+			tracks:  Mutex::new(HashMap::new()),
+			finds:   Mutex::new(HashMap::new()),
+			creates: Mutex::new(HashMap::new()),
+			avatars: Mutex::new(AvatarAsks::default()),
+			down:    Mutex::new(false),
+			epoch:   AtomicU64::new(0),
+			next:    AtomicU64::new(1),
+		}
+	}
+
+	/// The next git id.
+	fn id(&self) -> u64 {
+		self.next.fetch_add(1, Ordering::Relaxed)
+	}
+
+	/// Whether the current connection's daemon creates repositories,
+	/// fetches avatars and reads AI staging units.
+	fn runs_host(&self) -> bool {
+		self.conn.lock().upgrade().is_some_and(|s| s.runs_git_host())
+	}
+
+	/// Sends git session `id` `request` on the current connection in the
+	/// current epoch (callers hold `down`, so none is sent across
+	/// [`Self::end`]).
+	fn send(&self, id: u64, request: &super::git::GitRequest) {
+		let Some(shared) = self.conn.lock().upgrade() else {
+			return;
+		};
+		match serde_json::to_string(request) {
+			Ok(json) => {
+				let epoch = self.epoch.load(Ordering::Relaxed);
+				shared.transport.send_git(&Request::Git { id, json }, epoch);
+			},
+			Err(error) => tracing::warn!(id, %error, "cannot encode a git request"),
+		}
+	}
+
+	/// Files git session `id`'s reply ([`super::git::GitReply`] JSON).
+	fn reply(&self, id: u64, json: &str) {
+		use super::git::GitReply;
+		match serde_json::from_str::<GitReply>(json) {
+			Ok(GitReply::Found(found)) => {
+				let done = self.finds.lock().remove(&id);
+				if let Some((_, done)) = done {
+					done(found.map(std::path::PathBuf::from));
+				}
+			},
+			Ok(GitReply::Event { ticket, event }) => {
+				use stencil_git::worker::Event;
+				let track = self.tracks.lock().get(&id).cloned();
+				if let Some(track) = track {
+					match event {
+						Event::Done { .. } => drop(track.ops.lock().remove(&ticket)),
+						// More of the diff follows.
+						Event::DiffStream(_) => {},
+						_ => drop(track.reads.lock().remove(&ticket)),
+					}
+					track.events.lock().push_back((ticket, event));
+				}
+			},
+			Ok(GitReply::Created(created)) => {
+				let done = self.creates.lock().remove(&id);
+				if let Some(done) = done {
+					done(created.map(std::path::PathBuf::from));
+				}
+			},
+			Ok(GitReply::Avatar { email, avatar }) => {
+				let whole = u64::from(avatar.width) * u64::from(avatar.height);
+				if whole != avatar.pixels.len() as u64 {
+					tracing::warn!(id, "an avatar of the wrong size");
+					return;
+				}
+				let mut avatars = self.avatars.lock();
+				avatars.answered.insert(email.clone());
+				avatars.arrived.push((email, avatar));
+			},
+			Err(error) => tracing::warn!(id, %error, "malformed git reply"),
+		}
+	}
+
+	/// The connection dropped: git requests wait for the reopen, those
+	/// still queued on the link are dropped (a new epoch), and every
+	/// operation in flight gets a failed `Event::Done` (whether it ran is
+	/// unknown; it never runs on the next connection), as does every create.
+	/// Finds and reads are asked again after the reconnect.
+	fn end(&self) {
+		{
+			let mut down = self.down.lock();
+			*down = true;
+			self.epoch.fetch_add(1, Ordering::Relaxed);
+		}
+		let tracks: Vec<_> = self.tracks.lock().values().cloned().collect();
+		for track in tracks {
+			track.end_ops();
+		}
+		let creates: Vec<_> = self.creates.lock().drain().collect();
+		for (_, done) in creates {
+			done(Err(GIT_LOST.to_owned()));
+		}
+	}
+
+	/// The connection is gone for good: finds fail, operations too.
+	fn lose(&self) {
+		self.end();
+		let finds: Vec<_> = self.finds.lock().drain().collect();
+		for (_, (_, done)) in finds {
+			done(Err(GIT_LOST.to_owned()));
+		}
+	}
+
+	/// Whether a git request sent in `epoch` may still go out: the link has
+	/// not dropped since.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn current(&self, epoch: u64) -> bool {
+		self.epoch.load(Ordering::Relaxed) == epoch
+	}
+
+	/// Opens every git session again on `shared`, the current connection
+	/// (it reaches a daemon connection without their engines): each
+	/// re-sends its open at its history limit, then the reads still
+	/// unanswered but snapshots and refreshes (the open's snapshot answers
+	/// them); finds in flight and avatars not received yet are asked again
+	/// (staging units reads are answered "too old" by a daemon of an older
+	/// build now). Git requests queued on the link before it dropped are
+	/// dropped there (an older epoch) and none is queued while it is down,
+	/// so none reaches an engine before its open. A daemon that runs no git
+	/// (an older build now) gets nothing: the session drops its link.
+	fn reopen(&self, shared: &Shared) {
+		let mut down = self.down.lock();
+		if !shared.runs_git() {
+			return;
+		}
+		let tracks: Vec<_> = self
+			.tracks
+			.lock()
+			.iter()
+			.map(|(&id, track)| (id, Arc::clone(track)))
+			.collect();
+		let host = shared.runs_git_host();
+		for (id, track) in tracks {
+			let Some(open) = track.open() else {
+				continue;
+			};
+			self.send(id, &open);
+			for (ticket, job) in track.replay() {
+				// A daemon of an older build now: it reads no staging units.
+				if !host && matches!(job, stencil_git::worker::Job::StageUnits { .. }) {
+					track.reads.lock().remove(&ticket);
+					track.stage_units_too_old(ticket);
+					continue;
+				}
+				self.send(id, &super::git::GitRequest::Job { ticket, job });
+			}
+		}
+		if host {
+			let avatars = self.avatars.lock();
+			for (email, github) in &avatars.asked {
+				if !avatars.answered.contains(email) {
+					let ask =
+						super::git::GitRequest::Avatar { email: email.clone(), github: github.clone() };
+					self.send(GIT_AVATARS_ID, &ask);
+				}
+			}
+		}
+		let finds: Vec<_> = self
+			.finds
+			.lock()
+			.iter()
+			.map(|(&id, (request, _))| (id, request.clone()))
+			.collect();
+		for (id, request) in finds {
+			self.send(id, &request);
+		}
+		*down = false;
+	}
+}
+
 /// State shared by the client, its reader and every link.
 pub(super) struct Shared {
 	/// Where requests go.
-	transport:    Box<dyn Transport>,
+	transport:     Box<dyn Transport>,
 	/// Output queues by pane.
-	inboxes:      Mutex<HashMap<u64, Inbox>>,
+	inboxes:       Mutex<HashMap<u64, Inbox>>,
 	/// Screens waiting for a terminal.
-	pending:      Mutex<HashMap<u64, Pending>>,
+	pending:       Mutex<HashMap<u64, Pending>>,
 	/// Exit statuses by pane.
-	exits:        Mutex<HashMap<u64, i32>>,
+	exits:         Mutex<HashMap<u64, i32>>,
 	/// Updates for the session.
-	updates:      Mutex<Vec<Update>>,
+	updates:       Mutex<Vec<Update>>,
 	/// Last size each pane asked for: cols, rows, pixel width and height.
-	sizes:        Mutex<HashMap<u64, (u16, u16, u16, u16)>>,
+	sizes:         Mutex<HashMap<u64, (u16, u16, u16, u16)>>,
 	/// Wakes the window.
-	wake:         Mutex<Option<stencil_window::Wake>>,
+	wake:          Mutex<Option<stencil_window::Wake>>,
 	/// The window has focus (its sizes apply).
-	focused:      AtomicBool,
+	focused:       AtomicBool,
 	/// Listings in flight by id.
-	listings:     Mutex<HashMap<u64, Arc<Mutex<Listed>>>>,
+	listings:      Mutex<HashMap<u64, Arc<Mutex<Listed>>>>,
 	/// The next listing id.
-	next_listing: AtomicU64,
+	next_listing:  AtomicU64,
 	/// Where the answers to questions in flight go, by request id.
-	answers:      Mutex<HashMap<u64, Sender<Reply>>>,
+	answers:       Mutex<HashMap<u64, Sender<Reply>>>,
 	/// The next request id.
-	next_query:   AtomicU64,
+	next_query:    AtomicU64,
 	/// The events subscribed to and where they go.
-	feed:         Mutex<Option<(Events, Sender<Event>)>>,
+	feed:          Mutex<Option<(Events, Sender<Event>)>>,
 	/// Panes that stay after their program exits.
-	kept:         Mutex<HashSet<u64>>,
+	kept:          Mutex<HashSet<u64>>,
 	/// Panes whose program waits for a password.
-	passwords:    Mutex<HashSet<u64>>,
+	passwords:     Mutex<HashSet<u64>>,
 	/// What the daemon's prompt engine sent for each pane since the
 	/// session last took it ([`Client::take_prompt`]) or its screen came.
-	prompts:      Mutex<HashMap<u64, PromptNews>>,
+	prompts:       Mutex<HashMap<u64, PromptNews>>,
 	/// The preview the window shows ([`Client::prompt_preview`]): panes it
 	/// starts meanwhile take it ([`Client::spawn`]).
-	preview:      Mutex<Option<PromptConfig>>,
+	preview:       Mutex<Option<PromptConfig>>,
 	/// The prompt config the window last gave ([`Client::prompt_config`]):
 	/// panes it starts take it ([`Client::spawn`]).
-	prompt:       Mutex<PromptConfig>,
+	prompt:        Mutex<PromptConfig>,
 	/// The connection's id at the daemon, from the last welcome.
-	conn:         AtomicU64,
+	conn:          AtomicU64,
 	/// The daemon's process, as the local socket's peer said at the
 	/// handshake (unset over a network link), for
 	/// [`Client::moves_to_agent`].
 	#[cfg(target_os = "macos")]
-	daemon_pid:   std::sync::OnceLock<u32>,
+	daemon_pid:    std::sync::OnceLock<u32>,
 	/// Files tree sessions by id.
-	trees:        Mutex<HashMap<u64, Arc<Tree>>>,
+	trees:         Mutex<HashMap<u64, Arc<Tree>>>,
 	/// The next Files tree session id.
-	next_tree:    AtomicU64,
-	/// Git sessions by id.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	gits:         Mutex<HashMap<u64, Arc<GitTrack>>>,
-	/// Git finds in flight by git id: the request (asked again after a
-	/// reconnect) and who waits for it.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	finds:        Mutex<HashMap<u64, (super::git::GitRequest, GitFound)>>,
-	/// The link is down: git requests wait for [`Shared::reopen_gits`]
-	/// (held while sending, so none overtakes a reopen).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	git_down:     Mutex<bool>,
-	/// How many times the link dropped: git requests carry it, so a link
-	/// that queues across an outage drops the ones from before
-	/// ([`Transport::send_git`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	git_epoch:    AtomicU64,
-	/// The daemon's protocol level as its last welcome said.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	git_level:    std::sync::atomic::AtomicU32,
-	/// The next git id (sessions and finds).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	next_git:     AtomicU64,
+	next_tree:     AtomicU64,
+	/// The window's git sessions with this daemon (a line a
+	/// [`GitLink::reattach`] moved here from an earlier connection).
+	git:           Mutex<Arc<GitLine>>,
 	/// Screen sharing sessions by id.
-	screens:      Mutex<HashMap<u64, Arc<Shown>>>,
+	screens:       Mutex<HashMap<u64, Arc<Shown>>>,
 	/// The next screen sharing session id.
-	next_screen:  AtomicU64,
+	next_screen:   AtomicU64,
 	/// Process sessions by id.
-	procs:        Mutex<HashMap<u64, Arc<Sampled>>>,
+	procs:         Mutex<HashMap<u64, Arc<Sampled>>>,
 	/// The next process session id.
-	next_procs:   AtomicU64,
+	next_procs:    AtomicU64,
+	/// Profile sessions by id.
+	profiles:      Mutex<HashMap<u64, Arc<Followed>>>,
+	/// The next profile session id.
+	next_profile:  AtomicU64,
 	/// omp sessions by id.
-	omps:         Mutex<HashMap<u64, Arc<OmpInbox>>>,
+	omps:          Mutex<HashMap<u64, Arc<OmpInbox>>>,
 	/// The next omp session id.
-	next_omp:     AtomicU64,
+	next_omp:      AtomicU64,
+	/// Notebook sessions by id.
+	notebooks:     Mutex<HashMap<u64, Arc<NotebookTrack>>>,
+	/// The next notebook session id.
+	next_notebook: AtomicU64,
+	/// SQLite sessions by id.
+	sqlites:       Mutex<HashMap<u64, Arc<SqliteTrack>>>,
+	/// The next SQLite session id.
+	next_sqlite:   AtomicU64,
+	/// The link is down: SQLite ops fail at once until
+	/// [`Shared::reopen_sqlites`].
+	sqlite_down:   AtomicBool,
 	/// The daemon's protocol level as its last welcome said.
-	level:        AtomicU32,
+	level:         AtomicU32,
 	/// Where file hub replies and link news go (`crate::files::client`).
-	files:        Mutex<Option<crate::files::client::LinkSink>>,
+	files:         Mutex<Option<crate::files::client::LinkSink>>,
 	/// Where canvas hub replies and link news go (`crate::canvas::client`).
-	canvases:     Mutex<Option<crate::canvas::client::LinkSink>>,
+	canvases:      Mutex<Option<crate::canvas::client::LinkSink>>,
 	/// The link said [`LinkState::Stalled`] last: its next
 	/// [`LinkState::Connected`] is the same connection answering again, not
 	/// one the file link must resume on.
-	stalled:      AtomicBool,
+	stalled:       AtomicBool,
 	/// What the window last told the daemon's screens ([`Client::surfaces`]):
 	/// the screens this connection hands out follow it.
-	surfaces:     Mutex<stencil_term::SurfaceEnv>,
+	surfaces:      Mutex<stencil_term::SurfaceEnv>,
 	/// What the remote host's Tern service said it is at the link's last
 	/// login ([`Client::service`]); unset over a local socket.
-	service:      Mutex<Option<crate::daemon::remote::Service>>,
+	service:       Mutex<Option<crate::daemon::remote::Service>>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -717,24 +1313,20 @@ impl Shared {
 			daemon_pid: std::sync::OnceLock::new(),
 			trees: Mutex::new(HashMap::new()),
 			next_tree: AtomicU64::new(1),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			gits: Mutex::new(HashMap::new()),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			finds: Mutex::new(HashMap::new()),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			git_down: Mutex::new(false),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			git_epoch: AtomicU64::new(0),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			git_level: std::sync::atomic::AtomicU32::new(0),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			next_git: AtomicU64::new(1),
+			git: Mutex::new(Arc::new(GitLine::new())),
 			screens: Mutex::new(HashMap::new()),
 			next_screen: AtomicU64::new(1),
 			procs: Mutex::new(HashMap::new()),
 			next_procs: AtomicU64::new(1),
+			profiles: Mutex::new(HashMap::new()),
+			next_profile: AtomicU64::new(1),
 			omps: Mutex::new(HashMap::new()),
 			next_omp: AtomicU64::new(1),
+			notebooks: Mutex::new(HashMap::new()),
+			next_notebook: AtomicU64::new(1),
+			sqlites: Mutex::new(HashMap::new()),
+			next_sqlite: AtomicU64::new(1),
+			sqlite_down: AtomicBool::new(false),
 			level: AtomicU32::new(0),
 			files: Mutex::new(None),
 			canvases: Mutex::new(None),
@@ -941,20 +1533,41 @@ impl Shared {
 					tree.events.lock().push_back(event);
 				}
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Reply::Git { id, json } => self.git_reply(id, &json),
-			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-			Reply::Git { .. } => {},
 			Reply::Procs { id, json } => {
 				let sampled = self.procs.lock().get(&id).cloned();
 				if let Some(sampled) = sampled {
 					sampled.file(id, &json);
 				}
 			},
+			Reply::Profile { id, json } => {
+				let followed = self.profiles.lock().get(&id).cloned();
+				if let Some(followed) = followed {
+					followed.file(id, &json);
+				}
+			},
 			Reply::Omp { id, json } => {
 				let inbox = self.omps.lock().get(&id).cloned();
 				if let Some(inbox) = inbox {
 					inbox.file(id, &json);
+				}
+			},
+			Reply::Notebook { id, json } => {
+				let track = self.notebooks.lock().get(&id).cloned();
+				if let Some(track) = track {
+					track.file(id, &json, |request| {
+						send_notebook(
+							self,
+							id,
+							&super::notebook::NotebookRequest::Kernel(request.clone()),
+						);
+					});
+				}
+			},
+			Reply::Sqlite { id, json } => {
+				let track = self.sqlites.lock().get(&id).cloned();
+				if let Some(track) = track {
+					track.file(id, &json, |request| send_sqlite(self, id, request));
 				}
 			},
 			Reply::Screen { id, event } => {
@@ -990,148 +1603,64 @@ impl Shared {
 		}
 		// Dropping the senders wakes the askers.
 		self.answers.lock().clear();
+		self.sqlite_down.store(true, Ordering::Relaxed);
 		// Edits queue until the link is back.
 		self.file(crate::files::client::Inbound::Down);
 		self.canvas(crate::canvas::client::Inbound::Down);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.end_gits();
+	}
+
+	/// The window's git sessions on this connection.
+	fn git_line(&self) -> Arc<GitLine> {
+		Arc::clone(&self.git.lock())
 	}
 
 	/// Files git session `id`'s reply ([`super::git::GitReply`] JSON).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	fn git_reply(&self, id: u64, json: &str) {
-		use super::git::GitReply;
-		match serde_json::from_str::<GitReply>(json) {
-			Ok(GitReply::Found(found)) => {
-				let done = self.finds.lock().remove(&id);
-				if let Some((_, done)) = done {
-					done(found.map(std::path::PathBuf::from));
-				}
-			},
-			Ok(GitReply::Event { ticket, event }) => {
-				use stencil_git::worker::Event;
-				let track = self.gits.lock().get(&id).cloned();
-				if let Some(track) = track {
-					match event {
-						Event::Done { .. } => drop(track.ops.lock().remove(&ticket)),
-						// More of the diff follows.
-						Event::DiffStream(_) => {},
-						_ => drop(track.reads.lock().remove(&ticket)),
-					}
-					track.events.lock().push_back((ticket, event));
-				}
-			},
-			Err(error) => tracing::warn!(id, %error, "malformed git reply"),
-		}
+		self.git_line().reply(id, json);
 	}
 
-	/// The connection dropped: git requests wait for the reopen, those
-	/// still queued on the link are dropped (a new epoch), and every
-	/// operation in flight gets a failed `Event::Done` (whether it ran is
-	/// unknown; it never runs on the next connection). Finds and reads are
-	/// asked again after the reconnect.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	/// The connection dropped ([`GitLine::end`]).
 	fn end_gits(&self) {
-		{
-			let mut down = self.git_down.lock();
-			*down = true;
-			self.git_epoch.fetch_add(1, Ordering::Relaxed);
-		}
-		let tracks: Vec<_> = self.gits.lock().values().cloned().collect();
-		for track in tracks {
-			track.end_ops();
-		}
-	}
-
-	/// The connection is gone for good: finds fail, operations too.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	fn lose_gits(&self) {
-		self.end_gits();
-		let finds: Vec<_> = self.finds.lock().drain().collect();
-		for (_, (_, done)) in finds {
-			done(Err(GIT_LOST.to_owned()));
-		}
-	}
-
-	/// Sends git session `id` `request` in the current epoch (callers hold
-	/// `git_down`, so none is sent across [`Shared::end_gits`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	fn send_git(&self, id: u64, request: &super::git::GitRequest) {
-		match serde_json::to_string(request) {
-			Ok(json) => {
-				let epoch = self.git_epoch.load(Ordering::Relaxed);
-				self.transport.send_git(&Request::Git { id, json }, epoch);
-			},
-			Err(error) => tracing::warn!(id, %error, "cannot encode a git request"),
-		}
+		self.git_line().end();
 	}
 
 	/// Whether a git request sent in `epoch` may still go out: the link has
 	/// not dropped since.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn git_current(&self, epoch: u64) -> bool {
-		self.git_epoch.load(Ordering::Relaxed) == epoch
-	}
-
-	/// Notes the daemon's protocol level from its (re)welcome: below
-	/// [`super::wire::GIT_LEVEL`] it runs no git.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	pub(super) fn git_level(&self, version: u32) {
-		self.git_level.store(version, Ordering::Relaxed);
+		self.git_line().current(epoch)
 	}
 
 	/// Whether the daemon runs git sessions.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub(super) fn runs_git(&self) -> bool {
-		self.git_level.load(Ordering::Relaxed) >= super::wire::GIT_LEVEL
+		self.level.load(Ordering::Relaxed) >= super::wire::GIT_LEVEL
 	}
 
-	/// Opens every git session again (a reconnected link reaches a daemon
-	/// connection without their engines): each re-sends its open at its
-	/// history limit, then the reads still unanswered but snapshots and
-	/// refreshes (the open's snapshot answers them); finds in flight are
-	/// asked again. Git requests queued on the link before it dropped are
-	/// dropped there (an older epoch) and none is queued while it is down,
-	/// so none reaches an engine before its open. A daemon that runs no
-	/// git (an older build now) gets nothing: the session drops its link.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	/// Whether the daemon creates repositories, fetches avatars and reads
+	/// AI staging units for git sessions.
+	pub(super) fn runs_git_host(&self) -> bool {
+		self.level.load(Ordering::Relaxed) >= super::wire::GIT_HOST_LEVEL
+	}
+
+	/// Opens every git session again on this connection, a reconnected
+	/// link ([`GitLine::reopen`]).
+	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn reopen_gits(&self) {
-		let mut down = self.git_down.lock();
-		if !self.runs_git() {
-			return;
-		}
-		let tracks: Vec<_> = self
-			.gits
-			.lock()
-			.iter()
-			.map(|(&id, track)| (id, Arc::clone(track)))
-			.collect();
-		for (id, track) in tracks {
-			let Some(open) = track.open() else {
-				continue;
-			};
-			self.send_git(id, &open);
-			for (ticket, job) in track.replay() {
-				self.send_git(id, &super::git::GitRequest::Job { ticket, job });
-			}
-		}
-		let finds: Vec<_> = self
-			.finds
-			.lock()
-			.iter()
-			.map(|(&id, (request, _))| (id, request.clone()))
-			.collect();
-		for (id, request) in finds {
-			self.send_git(id, &request);
-		}
-		*down = false;
+		self.git_line().reopen(self);
 	}
 
-	/// Ends the event feed (the connection is gone for good).
+	/// Ends the event feed (the connection is gone): git finds fail, but a
+	/// browser tab's wait for the redial's [`GitLink::reattach`], which
+	/// always follows.
 	pub(super) fn end_feed(&self) {
 		*self.feed.lock() = None;
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		self.lose_gits();
+		let line = self.git_line();
+		if cfg!(target_arch = "wasm32") {
+			line.end();
+		} else {
+			line.lose();
+		}
 	}
 
 	/// Subscribes again to the events subscribed to before (a reconnected
@@ -1193,14 +1722,77 @@ impl Shared {
 		}
 	}
 
+	/// Follows every profile session's recording again (a reconnected link
+	/// reaches a daemon connection without them; the host's recordings go
+	/// on): each re-sends its last `Record` or `Watch`.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn reopen_profiles(&self) {
+		let lasts: Vec<(u64, super::profile::ProfileRequest)> = self
+			.profiles
+			.lock()
+			.iter()
+			.filter_map(|(&id, followed)| Some((id, followed.last.lock().clone()?)))
+			.collect();
+		for (id, last) in lasts {
+			send_profile(self, id, &last);
+		}
+	}
+
 	/// Fails every omp session's posts in flight as [`OmpFailure::Lost`] (a
 	/// reconnected link reaches a daemon connection without them; inference
-	/// is not asked again).
+	/// is not asked again), and opens each hosted Carly again: the old
+	/// connection's end parked her, so this adopts her and brings what was
+	/// missed.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn reopen_omps(&self) {
-		let inboxes: Vec<Arc<OmpInbox>> = self.omps.lock().values().cloned().collect();
-		for inbox in inboxes {
+		let inboxes: Vec<(u64, Arc<OmpInbox>)> = self
+			.omps
+			.lock()
+			.iter()
+			.map(|(&id, inbox)| (id, Arc::clone(inbox)))
+			.collect();
+		for (id, inbox) in inboxes {
 			inbox.lose();
+			if let Some(open) = inbox.reopen() {
+				send_omp(self, id, &open);
+			}
+		}
+	}
+
+	/// Picks every notebook session's kernel up again (a reconnected link
+	/// reaches a daemon connection whose old end parked them): each sends
+	/// `Attach` after the last event applied; the queued requests the
+	/// daemon never forwarded go again once it answers.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn reopen_notebooks(&self) {
+		let tracks: Vec<(u64, Arc<NotebookTrack>)> = self
+			.notebooks
+			.lock()
+			.iter()
+			.filter(|(_, track)| track.live.load(Ordering::Relaxed))
+			.map(|(&id, track)| (id, Arc::clone(track)))
+			.collect();
+		for (id, track) in tracks {
+			send_notebook(self, id, &track.attach());
+		}
+	}
+
+	/// Resumes every open SQLite session's engine (a reconnected link
+	/// reaches a daemon connection whose old end parked them): each sends
+	/// `Resume` after the last event applied; the ops the engine never got
+	/// go again once it answers.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn reopen_sqlites(&self) {
+		self.sqlite_down.store(false, Ordering::Relaxed);
+		let tracks: Vec<(u64, Arc<SqliteTrack>)> = self
+			.sqlites
+			.lock()
+			.iter()
+			.filter(|(_, track)| track.open.load(Ordering::Relaxed))
+			.map(|(&id, track)| (id, Arc::clone(track)))
+			.collect();
+		for (id, track) in tracks {
+			send_sqlite(self, id, &track.resume());
 		}
 	}
 
@@ -1242,21 +1834,7 @@ impl Client {
 	/// The window's client nonce, keying state the daemon parks for it:
 	/// one random value per process (per tab session in a browser).
 	pub fn nonce(&self) -> u128 {
-		#[cfg(target_arch = "wasm32")]
-		{
-			super::websocket::nonce()
-		}
-		#[cfg(not(target_arch = "wasm32"))]
-		{
-			static NONCE: std::sync::LazyLock<u128> = std::sync::LazyLock::new(|| {
-				let mut bytes = [0u8; 16];
-				if let Err(error) = getrandom::fill(&mut bytes) {
-					tracing::warn!(%error, "no randomness for the client nonce");
-				}
-				u128::from_le_bytes(bytes)
-			});
-			*NONCE
-		}
+		client_nonce()
 	}
 
 	/// Connects window key `window` to the user's daemon
@@ -1590,8 +2168,6 @@ impl Client {
 		if let Some(pid) = peer {
 			let _ = shared.daemon_pid.set(pid);
 		}
-		#[cfg(not(target_os = "ios"))]
-		shared.git_level(version);
 		tracing::debug!(id = conn, kind = ?kind, "daemon connection welcomed");
 		for _ in 0..panes {
 			let reply =
@@ -2129,11 +2705,17 @@ impl Client {
 		FsSession { id, tree, shared: Arc::clone(&self.shared) }
 	}
 
-	/// The daemon's machine as a git host: its finds and repository engines
-	/// run there (a daemon of level [`super::wire::GIT_LEVEL`] or later).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	pub fn git_link(&self) -> GitLink {
-		GitLink { shared: Arc::clone(&self.shared) }
+	/// The daemon's machine, host `host` (its name, for "too old" answers),
+	/// as a git host: its finds and repository engines run there (a daemon
+	/// of level [`super::wire::GIT_LEVEL`] or later), and its omp answers AI
+	/// help ([`GitLink::gateway`]).
+	pub fn git_link(&self, host: &str) -> GitLink {
+		let line = self.shared.git_line();
+		*line.conn.lock() = Arc::downgrade(&self.shared);
+		let omp = self
+			.runs_omp()
+			.then(|| Arc::new(Mutex::new(self.omp_session())));
+		GitLink { line, host: Arc::from(host), omp }
 	}
 
 	/// A screen sharing session with the daemon's machine: it shares
@@ -2163,14 +2745,82 @@ impl Client {
 		self.shared.level.load(Ordering::Relaxed) >= wire::PROCS_LEVEL
 	}
 
+	/// A session following one of the daemon's profile recordings: it
+	/// starts one ([`ProfileSession::record`]) or follows another window's
+	/// ([`ProfileSession::watch`]); dropping it stops following.
+	pub fn profile_session(&self) -> ProfileSession {
+		let id = self.shared.next_profile.fetch_add(1, Ordering::Relaxed);
+		let followed = Arc::new(Followed::default());
+		self
+			.shared
+			.profiles
+			.lock()
+			.insert(id, Arc::clone(&followed));
+		ProfileSession { id, followed, shared: Arc::clone(&self.shared) }
+	}
+
+	/// Whether the daemon (as its last welcome said) records profiles for a
+	/// window ([`Client::profile_session`]).
+	pub fn runs_profiles(&self) -> bool {
+		self.shared.level.load(Ordering::Relaxed) >= wire::PROFILE_LEVEL
+	}
+
 	/// Whether the daemon (as its last welcome said) runs omp sessions'
 	/// gateway posts ([`Client::omp_session`]).
 	pub fn runs_omp(&self) -> bool {
 		self.shared.level.load(Ordering::Relaxed) >= wire::OMP_LEVEL
 	}
 
+	/// Whether the daemon (as its last welcome said) hosts Carly for a
+	/// window ([`OmpSession::agent`]).
+	pub fn runs_carly(&self) -> bool {
+		self.shared.level.load(Ordering::Relaxed) >= wire::CARLY_LEVEL
+	}
+
+	/// Whether the daemon (as its last welcome said) runs notebook kernels
+	/// for a window ([`Client::notebook_session`]).
+	pub fn runs_notebooks(&self) -> bool {
+		self.shared.level.load(Ordering::Relaxed) >= wire::NOTEBOOK_LEVEL
+	}
+
+	/// Makes the daemon look as old as `level` says (tests of what a window
+	/// shows for an older host).
+	#[cfg(test)]
+	pub(crate) fn pretend_level(&self, level: u32) {
+		self.shared.level.store(level, Ordering::Relaxed);
+	}
+
+	/// A session for block `block`'s kernel on the daemon's machine: nothing
+	/// runs there until it starts one or attaches to a parked one; replies
+	/// wake the window; dropping it sends `Close`.
+	pub fn notebook_session(&self, block: u64) -> NotebookSession {
+		let id = self.shared.next_notebook.fetch_add(1, Ordering::Relaxed);
+		let track = Arc::new(NotebookTrack::new(block));
+		self.shared.notebooks.lock().insert(id, Arc::clone(&track));
+		NotebookSession { link: Mutex::new((id, Arc::clone(&self.shared))), track }
+	}
+
+	/// Whether the daemon (as its last welcome said) runs SQLite sessions
+	/// ([`Client::sqlite_session`]).
+	pub fn runs_sqlite(&self) -> bool {
+		self.shared.level.load(Ordering::Relaxed) >= wire::SQLITE_LEVEL
+	}
+
+	/// A session for block `block`'s database on the daemon's machine:
+	/// nothing runs there until its [`Op::Open`]; replies wake the window;
+	/// dropping it sends `Close`.
+	///
+	/// [`Op::Open`]: stencil_sqlite::ops::Op::Open
+	pub fn sqlite_session(&self, block: u64) -> SqliteSession {
+		let id = self.shared.next_sqlite.fetch_add(1, Ordering::Relaxed);
+		let track = Arc::new(SqliteTrack::new(block));
+		self.shared.sqlites.lock().insert(id, Arc::clone(&track));
+		SqliteSession { link: Mutex::new((id, Arc::clone(&self.shared))), track }
+	}
+
 	/// A session for the daemon machine's omp: nothing runs there until a
-	/// post; answers wake the window; dropping it sends `Close`.
+	/// post or a hosted Carly's open; answers wake the window; dropping it
+	/// sends `Close`.
 	pub fn omp_session(&self) -> OmpSession {
 		let id = self.shared.next_omp.fetch_add(1, Ordering::Relaxed);
 		let inbox = Arc::new(OmpInbox::default());
@@ -2180,9 +2830,14 @@ impl Client {
 
 	/// Whether the daemon (as its last welcome said) runs git sessions
 	/// ([`Client::git_link`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn runs_git(&self) -> bool {
 		self.shared.runs_git()
+	}
+
+	/// Whether the daemon (as its last welcome said) creates repositories,
+	/// fetches avatars and reads AI staging units for git sessions.
+	pub fn runs_git_host(&self) -> bool {
+		self.shared.runs_git_host()
 	}
 
 	/// Routes the daemon's file hub replies, and news of the link dropping,
@@ -2391,24 +3046,70 @@ impl FsSession {
 }
 
 /// A daemon's machine as a git host ([`Client::git_link`]).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 #[derive(Clone, Debug)]
 pub struct GitLink {
-	/// The connection.
-	shared: Arc<Shared>,
+	/// The window's git sessions with the daemon.
+	line: Arc<GitLine>,
+	/// The host's name, for "too old" answers.
+	host: Arc<str>,
+	/// The daemon's omp, AI help's gateway (none below
+	/// [`wire::OMP_LEVEL`]).
+	omp:  Option<Arc<Mutex<OmpSession>>>,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+impl GitLink {
+	/// Moves every git session (and the AI gateway's omp session) to
+	/// `client`, a new connection to the same daemon: opens, unanswered
+	/// reads, finds and avatar asks go out again; creates and operations in
+	/// flight fail (one may have run). Whether it moved: not when the
+	/// daemon reached runs no git now, or its omp sessions changed (another
+	/// build), when a new link replaces it.
+	pub fn reattach(&self, client: &Client) -> bool {
+		if !client.runs_git() || self.omp.is_some() != client.runs_omp() {
+			return false;
+		}
+		let shared = &client.shared;
+		if Arc::ptr_eq(&self.line, &shared.git_line()) {
+			return true;
+		}
+		tracing::debug!(host = %self.host, "git sessions move to the new connection");
+		self.line.end();
+		let before = std::mem::replace(&mut *self.line.conn.lock(), Arc::downgrade(shared));
+		// The connection it leaves keeps a line of its own: its late news
+		// reach nothing.
+		if let Some(before) = before.upgrade()
+			&& !Arc::ptr_eq(&before, shared)
+		{
+			*before.git.lock() = Arc::new(GitLine::new());
+		}
+		*shared.git.lock() = Arc::clone(&self.line);
+		self.line.reopen(shared);
+		if let Some(omp) = &self.omp {
+			omp.lock().reattach(client);
+		}
+		true
+	}
+
+	/// Host's omp as an AI gateway; `Err` when its daemon is too old to run
+	/// omp sessions.
+	pub fn gateway(&self) -> Result<Box<dyn stencil_git::ai::Gateway>, String> {
+		let Some(session) = &self.omp else {
+			return Err(git_too_old(&self.host, "use AI help there"));
+		};
+		Ok(Box::new(OmpGateway { session: Arc::clone(session), host: Arc::clone(&self.host) }))
+	}
+}
+
 impl stencil_git::repos::Link for GitLink {
 	fn find(&self, dir: &Path, config: &stencil_git::GitConfig, done: GitFound) {
-		let id = self.shared.next_git.fetch_add(1, Ordering::Relaxed);
+		let id = self.line.id();
 		let dir = stencil_files::proto::path_string(dir);
 		let request = super::git::GitRequest::Find { dir, config: config.clone() };
-		let down = self.shared.git_down.lock();
-		self.shared.finds.lock().insert(id, (request.clone(), done));
+		let down = self.line.down.lock();
+		self.line.finds.lock().insert(id, (request.clone(), done));
 		// While the link is down the reopen asks.
 		if !*down {
-			self.shared.send_git(id, &request);
+			self.line.send(id, &request);
 		}
 	}
 
@@ -2417,18 +3118,109 @@ impl stencil_git::repos::Link for GitLink {
 		root: &Path,
 		config: stencil_git::GitConfig,
 	) -> Box<dyn stencil_git::worker::Engine> {
-		let id = self.shared.next_git.fetch_add(1, Ordering::Relaxed);
+		let id = self.line.id();
 		let track = Arc::new(GitTrack {
 			events: Mutex::new(VecDeque::new()),
 			root:   stencil_files::proto::path_string(root),
+			host:   Arc::clone(&self.host),
 			config: Mutex::new(config),
 			limit:  Mutex::new(stencil_git::worker::DEFAULT_LIMIT),
 			opened: Mutex::new(None),
 			ops:    Mutex::new(HashMap::new()),
 			reads:  Mutex::new(std::collections::BTreeMap::new()),
 		});
-		self.shared.gits.lock().insert(id, Arc::clone(&track));
-		Box::new(GitSession { id, track, next: AtomicU64::new(0), shared: Arc::clone(&self.shared) })
+		self.line.tracks.lock().insert(id, Arc::clone(&track));
+		Box::new(GitSession { id, track, next: AtomicU64::new(0), line: Arc::clone(&self.line) })
+	}
+
+	/// Below [`super::wire::GIT_HOST_LEVEL`] answers "too old" without
+	/// sending; a create in flight when the link drops fails (it may have
+	/// run), it is never asked again.
+	fn create(
+		&self,
+		how: stencil_git::repos::Create,
+		config: &stencil_git::GitConfig,
+		done: GitFound,
+	) {
+		let down = self.line.down.lock();
+		if *down {
+			drop(down);
+			done(Err(GIT_LOST.to_owned()));
+			return;
+		}
+		if !self.line.runs_host() {
+			drop(down);
+			done(Err(git_too_old(&self.host, "create repositories there")));
+			return;
+		}
+		let id = self.line.id();
+		self.line.creates.lock().insert(id, done);
+		let request = super::git::GitRequest::Create { how: how.into(), config: config.clone() };
+		self.line.send(id, &request);
+	}
+
+	/// Below [`super::wire::GIT_HOST_LEVEL`] asks nothing (the discs keep
+	/// their initials); each `(email, github)` is asked once, again after a
+	/// reconnect until its picture arrived.
+	fn avatar(&self, email: &str, github: Option<(String, String)>) {
+		if email.trim().is_empty() {
+			return;
+		}
+		let down = self.line.down.lock();
+		let mut avatars = self.line.avatars.lock();
+		// While the link is down the reopen asks, if the daemon fetches.
+		if !*down && !self.line.runs_host() {
+			if !std::mem::replace(&mut avatars.noted, true) {
+				tracing::info!(host = %self.host, "the host's Tern is too old to fetch avatars");
+			}
+			return;
+		}
+		if !avatars.asked.insert((email.to_owned(), github.clone())) {
+			return;
+		}
+		if !*down {
+			let request = super::git::GitRequest::Avatar { email: email.to_owned(), github };
+			self.line.send(GIT_AVATARS_ID, &request);
+		}
+	}
+
+	fn avatars(&self) -> Vec<(String, stencil_git::avatars::Avatar)> {
+		std::mem::take(&mut self.line.avatars.lock().arrived)
+	}
+}
+
+/// A daemon's omp as AI help's gateway ([`GitLink::gateway`]).
+struct OmpGateway {
+	/// The omp session (moved by [`GitLink::reattach`]).
+	session: Arc<Mutex<OmpSession>>,
+	/// The host's name, for "not found" answers.
+	host:    Arc<str>,
+}
+
+impl stencil_git::ai::Gateway for OmpGateway {
+	fn post(&self, ticket: u64, path: &str, body: &serde_json::Value, timeout: Duration) {
+		self.session.lock().post(ticket, path, body, timeout);
+	}
+
+	fn cancel(&self, ticket: u64) {
+		self.session.lock().cancel(ticket);
+	}
+
+	fn drain(&self) -> Vec<(u64, Result<serde_json::Value, String>)> {
+		let answers = self.session.lock().drain();
+		answers
+			.into_iter()
+			.map(|(ticket, answer)| {
+				let answer = answer.map_err(|failure| match failure {
+					OmpFailure::Missing => format!(
+						"omp not found on {}: AI help runs through omp there, install it from omp.sh",
+						self.host
+					),
+					failure => failure.to_string(),
+				});
+				(ticket, answer)
+			})
+			.collect()
 	}
 }
 
@@ -2438,20 +3230,18 @@ impl stencil_git::repos::Link for GitLink {
 /// tickets numbered here. A reconnect re-sends the open; a dropped
 /// connection fails every mutation in flight (`Event::Done` with an error).
 /// Dropping it ends the engine.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 #[derive(Debug)]
 pub struct GitSession {
-	/// Its id on the connection.
-	id:     u64,
+	/// Its id on the line.
+	id:    u64,
 	/// Its events, open and mutations in flight.
-	track:  Arc<GitTrack>,
+	track: Arc<GitTrack>,
 	/// The last ticket handed out.
-	next:   AtomicU64,
-	/// The connection.
-	shared: Arc<Shared>,
+	next:  AtomicU64,
+	/// The window's git sessions with the daemon.
+	line:  Arc<GitLine>,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 impl stencil_git::worker::Engine for GitSession {
 	fn submit(&self, job: stencil_git::worker::Job) -> u64 {
 		use stencil_git::worker::Job;
@@ -2460,7 +3250,7 @@ impl stencil_git::worker::Engine for GitSession {
 
 		let ticket = self.next.fetch_add(1, Ordering::Relaxed) + 1;
 		// Held while sending: no request overtakes a reopen.
-		let down = self.shared.git_down.lock();
+		let down = self.line.down.lock();
 		let request = match job {
 			Job::Open => {
 				*self.track.opened.lock() = Some(ticket);
@@ -2471,6 +3261,12 @@ impl stencil_git::worker::Engine for GitSession {
 			},
 			job => {
 				match &job {
+					// A daemon of an older build reads no staging units (the
+					// reopen asks one reached meanwhile).
+					Job::StageUnits { .. } if !*down && !self.line.runs_host() => {
+						self.track.stage_units_too_old(ticket);
+						return ticket;
+					},
 					// Its answer could never come while the link is down.
 					Job::Op(op) if *down => {
 						let (op, result) = (op.clone(), Err(GIT_LOST.to_owned()));
@@ -2489,7 +3285,7 @@ impl stencil_git::worker::Engine for GitSession {
 		};
 		// The reopen sends the open, the configuration and the reads.
 		if !*down {
-			self.shared.send_git(self.id, &request);
+			self.line.send(self.id, &request);
 		}
 		ticket
 	}
@@ -2499,17 +3295,14 @@ impl stencil_git::worker::Engine for GitSession {
 	}
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 impl Drop for GitSession {
 	fn drop(&mut self) {
-		let down = self.shared.git_down.lock();
-		self.shared.gits.lock().remove(&self.id);
+		let down = self.line.down.lock();
+		self.line.tracks.lock().remove(&self.id);
 		// While the link is down its engine is gone already, and the
 		// reopen no longer knows it.
 		if !*down {
-			self
-				.shared
-				.send_git(self.id, &super::git::GitRequest::Close);
+			self.line.send(self.id, &super::git::GitRequest::Close);
 		}
 	}
 }
@@ -2706,6 +3499,439 @@ impl Drop for ProcsSession {
 	}
 }
 
+/// Sends profile session `id` `request` ([`Request::Profile`]).
+fn send_profile(shared: &Shared, id: u64, request: &super::profile::ProfileRequest) {
+	match serde_json::to_string(request) {
+		Ok(json) => shared.send(&Request::Profile { id, json }),
+		Err(error) => tracing::warn!(id, %error, "cannot encode a profile request"),
+	}
+}
+
+/// A profile recording on the daemon's machine ([`Client::profile_session`]).
+///
+/// The recording belongs to the host, under its key: it goes on when the
+/// session drops, the link drops or the window closes. Its replies arrive
+/// in the background ([`ProfileSession::take_news`]). A network link that
+/// reconnects re-sends the last `Record` (until the host answered) or
+/// `Watch`; [`ProfileSession::reattach`] moves the session to the next
+/// connection.
+#[derive(Debug)]
+pub struct ProfileSession {
+	/// Its id on the connection.
+	id:       u64,
+	/// What arrived for it.
+	followed: Arc<Followed>,
+	/// The connection.
+	shared:   Arc<Shared>,
+}
+
+impl ProfileSession {
+	/// Records `pid` (`process`) for up to `secs` under `key`; the host
+	/// removes `forget`, the block's previous file, when it recorded it.
+	pub fn record(
+		&self,
+		key: super::profile::Key,
+		pid: u32,
+		process: String,
+		secs: u32,
+		forget: Option<String>,
+	) {
+		let record = super::profile::ProfileRequest::Record { key, pid, process, secs, forget };
+		send_profile(&self.shared, self.id, &record);
+		*self.followed.last.lock() = Some(record);
+	}
+
+	/// Follows the recording under `key`.
+	pub fn watch(&self, key: super::profile::Key) {
+		let watch = super::profile::ProfileRequest::Watch { key };
+		send_profile(&self.shared, self.id, &watch);
+		*self.followed.last.lock() = Some(watch);
+	}
+
+	/// Ends the recording's sampling now; what was sampled is kept.
+	pub fn stop(&self) {
+		send_profile(&self.shared, self.id, &super::profile::ProfileRequest::Stop);
+	}
+
+	/// Drops the recording and its file.
+	pub fn cancel(&self) {
+		send_profile(&self.shared, self.id, &super::profile::ProfileRequest::Cancel);
+		*self.followed.last.lock() = None;
+	}
+
+	/// What the host reported since the last call.
+	pub fn take_news(&self) -> Vec<super::profile::ProfileReply> {
+		self.followed.news.lock().drain(..).collect()
+	}
+
+	/// Moves the session to `client`, a new connection to the same daemon
+	/// (after [`Update::Lost`], a redial reached it again): the last
+	/// `Record` or `Watch` goes out again.
+	pub fn reattach(&mut self, client: &Client) {
+		if Arc::ptr_eq(&self.shared, &client.shared) {
+			return;
+		}
+		self.shared.profiles.lock().remove(&self.id);
+		self.id = client.shared.next_profile.fetch_add(1, Ordering::Relaxed);
+		self.shared = Arc::clone(&client.shared);
+		self
+			.shared
+			.profiles
+			.lock()
+			.insert(self.id, Arc::clone(&self.followed));
+		let last = self.followed.last.lock().clone();
+		if let Some(last) = last {
+			send_profile(&self.shared, self.id, &last);
+		}
+	}
+}
+
+impl Drop for ProfileSession {
+	fn drop(&mut self) {
+		self.shared.profiles.lock().remove(&self.id);
+		send_profile(&self.shared, self.id, &super::profile::ProfileRequest::Close);
+	}
+}
+
+/// Sends notebook session `id` `request` ([`Request::Notebook`]); nothing
+/// goes to a daemon below [`wire::NOTEBOOK_LEVEL`].
+fn send_notebook(shared: &Shared, id: u64, request: &super::notebook::NotebookRequest) {
+	if shared.level.load(Ordering::Relaxed) < wire::NOTEBOOK_LEVEL {
+		return;
+	}
+	match serde_json::to_string(request) {
+		Ok(json) => shared.send(&Request::Notebook { id, json }),
+		Err(error) => tracing::warn!(id, %error, "cannot encode a notebook request"),
+	}
+}
+
+/// A notebook block's kernel session with a daemon
+/// ([`Client::notebook_session`]).
+pub struct NotebookSession {
+	/// Its id on the connection, and the connection.
+	link:  Mutex<(u64, Arc<Shared>)>,
+	/// What arrived for it.
+	track: Arc<NotebookTrack>,
+}
+
+impl NotebookSession {
+	/// Sends `request`; a kernel request is kept until the daemon is known
+	/// to have forwarded it, to go again after a reconnect.
+	pub fn send(&self, request: &super::notebook::NotebookRequest) {
+		use super::notebook::NotebookRequest;
+		match request {
+			NotebookRequest::Kernel(kernel) if id_of(kernel).is_some() => {
+				self.track.pending.lock().push(kernel.clone());
+			},
+			NotebookRequest::Start { .. } => self.track.live.store(true, Ordering::Relaxed),
+			NotebookRequest::Shutdown | NotebookRequest::Close => {
+				self.track.live.store(false, Ordering::Relaxed);
+				self.track.pending.lock().clear();
+			},
+			_ => {},
+		}
+		let (id, shared) = &*self.link.lock();
+		send_notebook(shared, *id, request);
+	}
+
+	/// The replies other than kernel events that arrived since the last
+	/// call, oldest first.
+	pub fn take(&self) -> Vec<super::notebook::NotebookReply> {
+		self.track.replies.lock().drain(..).collect()
+	}
+
+	/// The raw kernel events that arrived since the last call, in order.
+	pub fn take_events(&self) -> Vec<stencil_notebook::kernel::Event> {
+		self.track.events.lock().drain(..).collect()
+	}
+
+	/// Whether a kernel that ran was lost since the last call (its host's
+	/// Tern restarted: an `Attach` found nothing).
+	pub fn take_lost(&self) -> bool {
+		self.track.lost.swap(false, Ordering::Relaxed)
+	}
+
+	/// Wakes the window (an answer the driver made up waits).
+	fn wake(&self) {
+		self.link.lock().1.wake();
+	}
+
+	/// Moves the session to `client`, a new connection to the same daemon
+	/// (after [`Update::Lost`], a redial reached it again): a kernel it ran
+	/// is attached again after the last event applied (S4 parking).
+	pub fn reattach(&self, client: &Client) {
+		let mut link = self.link.lock();
+		if Arc::ptr_eq(&link.1, &client.shared) {
+			return;
+		}
+		link.1.notebooks.lock().remove(&link.0);
+		let id = client.shared.next_notebook.fetch_add(1, Ordering::Relaxed);
+		*link = (id, Arc::clone(&client.shared));
+		link.1.notebooks.lock().insert(id, Arc::clone(&self.track));
+		if self.track.live.load(Ordering::Relaxed) {
+			send_notebook(&link.1, id, &self.track.attach());
+		}
+	}
+}
+
+impl Drop for NotebookSession {
+	fn drop(&mut self) {
+		let (id, shared) = &*self.link.lock();
+		shared.notebooks.lock().remove(id);
+		send_notebook(shared, *id, &super::notebook::NotebookRequest::Close);
+	}
+}
+
+/// Sends SQLite session `id` `request` ([`Request::Sqlite`]); nothing goes
+/// to a daemon below [`wire::SQLITE_LEVEL`].
+fn send_sqlite(shared: &Shared, id: u64, request: &super::sqlite::SqliteRequest) {
+	if shared.level.load(Ordering::Relaxed) < wire::SQLITE_LEVEL {
+		return;
+	}
+	match serde_json::to_string(request) {
+		Ok(json) => shared.send(&Request::Sqlite { id, json }),
+		Err(error) => tracing::warn!(id, %error, "cannot encode a sqlite request"),
+	}
+}
+
+/// A SQLite block's engine on a daemon's machine
+/// ([`Client::sqlite_session`]), driven like an in-process one.
+pub struct SqliteSession {
+	/// Its id on the connection, and the connection.
+	link:  Mutex<(u64, Arc<Shared>)>,
+	/// What arrived for it.
+	track: Arc<SqliteTrack>,
+}
+
+impl SqliteSession {
+	/// Why the host lost the engine with its unwritten changes since the
+	/// last call (its ops failed; the block opens again).
+	pub fn take_lost(&self) -> Option<String> {
+		self.track.lost.lock().take()
+	}
+
+	/// Moves the session to `client`, a new connection to the same daemon
+	/// (after [`Update::Lost`], a redial reached it again): an open engine
+	/// is resumed after the last event applied (parking).
+	pub fn reattach(&self, client: &Client) {
+		let mut link = self.link.lock();
+		if Arc::ptr_eq(&link.1, &client.shared) {
+			return;
+		}
+		link.1.sqlites.lock().remove(&link.0);
+		let id = client.shared.next_sqlite.fetch_add(1, Ordering::Relaxed);
+		*link = (id, Arc::clone(&client.shared));
+		link.1.sqlites.lock().insert(id, Arc::clone(&self.track));
+		if self.track.open.load(Ordering::Relaxed) {
+			send_sqlite(&link.1, id, &self.track.resume());
+		}
+	}
+
+	/// Sends `request` on the current connection.
+	fn send(&self, request: &super::sqlite::SqliteRequest) {
+		let (id, shared) = &*self.link.lock();
+		send_sqlite(shared, *id, request);
+	}
+}
+
+impl stencil_sqlite::ops::Engine for SqliteSession {
+	fn submit(&self, op: stencil_sqlite::ops::Op) -> stencil_sqlite::ops::Ticket {
+		let ticket = self.track.next.fetch_add(1, Ordering::Relaxed);
+		let (id, shared) = &*self.link.lock();
+		if shared.sqlite_down.load(Ordering::Relaxed) {
+			let status = self.track.status.lock().clone();
+			let reply = op.failed(SQLITE_UNREACHABLE.to_owned(), status);
+			self
+				.track
+				.events
+				.lock()
+				.push_back((ticket, stencil_sqlite::ops::Event::Done(Box::new(reply))));
+			shared.wake();
+			return ticket;
+		}
+		if matches!(op, stencil_sqlite::ops::Op::Open { .. }) {
+			self.track.open.store(true, Ordering::Relaxed);
+			// The new engine starts a log of its own.
+			for source in [
+				stencil_sqlite::conn::Source::User,
+				stencil_sqlite::conn::Source::App,
+				stencil_sqlite::conn::Source::Error,
+			] {
+				self.track.log.clear(source);
+			}
+		}
+		// Held while sending, so a resend after `Resumed` keeps the order.
+		let mut held = self.track.held.lock();
+		let op = held.entry(ticket).or_insert(op);
+		send_sqlite(shared, *id, &self.track.request(ticket, op));
+		ticket
+	}
+
+	fn drain(&self) -> Vec<(stencil_sqlite::ops::Ticket, stencil_sqlite::ops::Event)> {
+		self.track.events.lock().drain(..).collect()
+	}
+
+	fn interrupt(&self) {
+		self.send(&super::sqlite::SqliteRequest::Interrupt);
+	}
+
+	fn cancel(&self, ticket: stencil_sqlite::ops::Ticket) {
+		self.send(&super::sqlite::SqliteRequest::Cancel { ticket });
+	}
+
+	fn stale(&self, model: u32, generation: u64) {
+		self.send(&super::sqlite::SqliteRequest::Stale { model, generation });
+	}
+
+	fn log(&self) -> &stencil_sqlite::conn::Log {
+		&self.track.log
+	}
+
+	fn chunk(&self, preferred: usize) -> usize {
+		preferred.min(super::sqlite::REMOTE_CHUNK)
+	}
+
+	fn busy(&self) -> bool {
+		!self.track.held.lock().is_empty()
+	}
+}
+
+impl Drop for SqliteSession {
+	fn drop(&mut self) {
+		let (id, shared) = &*self.link.lock();
+		shared.sqlites.lock().remove(id);
+		send_sqlite(shared, *id, &super::sqlite::SqliteRequest::Close);
+	}
+}
+
+/// A kernel a daemon runs, driven like this machine's: requests numbered
+/// and tracked by a [`Driver`](stencil_notebook::kernel::Driver), sent
+/// through its [`NotebookSession`].
+pub struct HostKernel {
+	/// The request bookkeeping.
+	driver:  stencil_notebook::kernel::Driver,
+	/// The session.
+	session: Arc<NotebookSession>,
+	/// The host's name, for when its kernel is lost.
+	host:    String,
+}
+
+impl HostKernel {
+	/// Drives the kernel `running` describes (just started or adopted) on
+	/// host `host` through `session`.
+	pub fn new(
+		running: &super::notebook::Running,
+		session: Arc<NotebookSession>,
+		host: &str,
+	) -> Self {
+		let driver = stencil_notebook::kernel::Driver::adopt(
+			running.seen,
+			running.outstanding.clone(),
+			running.info.clone(),
+		);
+		Self { driver, session, host: host.to_owned() }
+	}
+
+	/// Sends kernel request `request`, or wakes the window for the
+	/// driver's own answer when there is none (the kernel is dead).
+	fn send(&self, request: Option<stencil_notebook::kernel::Request>) {
+		match request {
+			Some(request) => self
+				.session
+				.send(&super::notebook::NotebookRequest::Kernel(request)),
+			None => self.session.wake(),
+		}
+	}
+}
+
+impl stencil_notebook::kernel::Engine for HostKernel {
+	fn execute(&mut self, code: &str, options: stencil_notebook::kernel::Execute) -> u64 {
+		let (id, request) = self.driver.execute(code, options);
+		self.send(request);
+		id
+	}
+
+	fn complete(&mut self, code: &str, cursor: usize) -> u64 {
+		let (id, request) = self.driver.complete(code, cursor);
+		self.send(request);
+		id
+	}
+
+	fn inspect(&mut self, code: &str, cursor: usize, detail: u8) -> u64 {
+		let (id, request) = self.driver.inspect(code, cursor, detail);
+		self.send(request);
+		id
+	}
+
+	fn variables(&mut self) -> u64 {
+		let (id, request) = self.driver.variables();
+		self.send(request);
+		id
+	}
+
+	fn reply_input(&mut self, value: &str) {
+		let request = stencil_notebook::kernel::Request::InputReply { value: value.to_owned() };
+		self.send(Some(request));
+	}
+
+	fn interrupt(&mut self) {
+		if self.driver.status() != stencil_notebook::kernel::Status::Dead {
+			self
+				.session
+				.send(&super::notebook::NotebookRequest::Interrupt);
+		}
+	}
+
+	fn events(&mut self) -> Vec<stencil_notebook::kernel::Event> {
+		let mut raw = self.session.take_events();
+		if self.session.take_lost() {
+			raw.push(stencil_notebook::kernel::Event::Died {
+				code:    None,
+				message: format!("The kernel on {} was lost (its Tern restarted)", self.host),
+			});
+		}
+		self.driver.take(raw)
+	}
+
+	fn status(&self) -> stencil_notebook::kernel::Status {
+		self.driver.status()
+	}
+
+	fn info(&self) -> Option<&stencil_notebook::kernel::Info> {
+		self.driver.info()
+	}
+
+	fn pid(&self) -> Option<u32> {
+		let live = self.driver.status() != stencil_notebook::kernel::Status::Dead;
+		self.driver.info().filter(|_| live).map(|info| info.pid)
+	}
+
+	fn shutdown(self: Box<Self>) {
+		self
+			.session
+			.send(&super::notebook::NotebookRequest::Shutdown);
+	}
+}
+
+/// The window's client nonce ([`Client::nonce`]).
+fn client_nonce() -> u128 {
+	#[cfg(target_arch = "wasm32")]
+	{
+		super::websocket::nonce()
+	}
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		static NONCE: std::sync::LazyLock<u128> = std::sync::LazyLock::new(|| {
+			let mut bytes = [0u8; 16];
+			if let Err(error) = getrandom::fill(&mut bytes) {
+				tracing::warn!(%error, "no randomness for the client nonce");
+			}
+			u128::from_le_bytes(bytes)
+		});
+		*NONCE
+	}
+}
+
 /// Sends omp session `id` `request` ([`Request::Omp`]).
 fn send_omp(shared: &Shared, id: u64, request: &super::omp::OmpRequest) {
 	match serde_json::to_string(request) {
@@ -2759,9 +3985,25 @@ impl OmpSession {
 		self.inbox.answers.lock().drain(..).collect()
 	}
 
+	/// Sends the hosted Carly `request`; an
+	/// [`Open`](stencil_carly::remote::Request::Open) is kept, to be sent
+	/// again on the next connection.
+	pub fn agent(&self, request: stencil_carly::remote::Request) {
+		if let stencil_carly::remote::Request::Open(open) = &request {
+			*self.inbox.open.lock() = Some(open.clone());
+		}
+		send_omp(&self.shared, self.id, &super::omp::OmpRequest::Agent(request));
+	}
+
+	/// What the hosted Carly said since the last call, oldest first.
+	pub fn take_agent(&self) -> Vec<stencil_carly::remote::Reply> {
+		self.inbox.agent.lock().drain(..).collect()
+	}
+
 	/// Moves the session to `client`, a new connection to the same daemon
 	/// (after [`Update::Lost`], a redial reached it again): posts in flight
-	/// fail as [`OmpFailure::Lost`].
+	/// fail as [`OmpFailure::Lost`], and the hosted Carly's kept open goes
+	/// out again with `take: false` and the last reply seen.
 	pub fn reattach(&mut self, client: &Client) {
 		if Arc::ptr_eq(&self.shared, &client.shared) {
 			return;
@@ -2775,6 +4017,9 @@ impl OmpSession {
 			.omps
 			.lock()
 			.insert(self.id, Arc::clone(&self.inbox));
+		if let Some(open) = self.inbox.reopen() {
+			send_omp(&self.shared, self.id, &open);
+		}
 	}
 }
 
@@ -3140,6 +4385,349 @@ mod tests {
 		assert_eq!(serde_json::from_str::<OmpRequest>(&json).unwrap(), OmpRequest::Close);
 	}
 
+	/// Only a daemon at [`wire::CARLY_LEVEL`] hosts Carly.
+	#[test]
+	fn runs_carly_only_from_its_level() {
+		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::default()))));
+		let client = Client::from_shared(Arc::clone(&shared));
+		shared.level.store(wire::CARLY_LEVEL - 1, Ordering::Relaxed);
+		assert!(client.runs_omp());
+		assert!(!client.runs_carly());
+		shared.level.store(wire::CARLY_LEVEL, Ordering::Relaxed);
+		assert!(client.runs_carly());
+	}
+
+	/// The notebook requests `sent` holds, by session.
+	fn notebook_sent(
+		sent: &Mutex<Vec<Request>>,
+	) -> Vec<(u64, crate::daemon::notebook::NotebookRequest)> {
+		sent
+			.lock()
+			.iter()
+			.filter_map(|request| match request {
+				Request::Notebook { id, json } => Some((*id, serde_json::from_str(json).unwrap())),
+				_ => None,
+			})
+			.collect()
+	}
+
+	/// A notebook session's reconnect attaches again after the last event
+	/// applied, a replay of one applied is dropped, and once the daemon says
+	/// which requests its kernel saw, the queued ones above that go again,
+	/// in order.
+	#[test]
+	fn a_reconnect_attaches_after_the_last_event_and_sends_the_unseen_requests() {
+		use stencil_notebook::kernel::{Event, Execute, Kind, Request as KernelRequest};
+
+		use crate::daemon::notebook::{NotebookReply, NotebookRequest, Running};
+
+		let reply = |reply: &NotebookReply| Reply::Notebook {
+			id:   1,
+			json: serde_json::to_string(reply).unwrap(),
+		};
+		let execute =
+			|id| KernelRequest::Execute { id, code: format!("x = {id}"), options: Execute::default() };
+		let running = |seen, seq| Running {
+			python: String::from("/usr/bin/python3"),
+			info: None,
+			seen,
+			outstanding: vec![(seen, Kind::Execute)],
+			seq,
+		};
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		shared.level.store(wire::NOTEBOOK_LEVEL, Ordering::Relaxed);
+		let client = Client::from_shared(Arc::clone(&shared));
+		assert!(client.runs_notebooks());
+		let session = client.notebook_session(7);
+		session.send(&NotebookRequest::Start {
+			block:         7,
+			nonce:         client.nonce(),
+			python:        None,
+			dir:           String::from("/srv"),
+			figure_format: stencil_notebook::kernel::FigureFormat::Png,
+		});
+		shared.apply(reply(&NotebookReply::Started(Ok(running(0, 0)))));
+		for id in 1..=3 {
+			session.send(&NotebookRequest::Kernel(execute(id)));
+		}
+		let done = |request| Event::Done {
+			request,
+			status: stencil_notebook::kernel::Done::Ok,
+			count: Some(1),
+		};
+		shared.apply(reply(&NotebookReply::Event { seq: 1, event: done(1) }));
+		shared.apply(reply(&NotebookReply::Event { seq: 1, event: done(1) }));
+		assert_eq!(session.take_events(), [done(1)]);
+		assert!(matches!(&session.take()[..], [NotebookReply::Started(Ok(_))]));
+
+		// The link drops; one more request is made meanwhile.
+		session.send(&NotebookRequest::Kernel(execute(4)));
+		let moved = Arc::new(Mutex::new(Vec::new()));
+		let next = Client::from_shared(Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&moved))))));
+		next
+			.shared
+			.level
+			.store(wire::NOTEBOOK_LEVEL, Ordering::Relaxed);
+		session.reattach(&next);
+		assert_eq!(notebook_sent(&moved), [(1, NotebookRequest::Attach {
+			block: 7,
+			nonce: client.nonce(),
+			seq:   Some(1),
+		})]);
+		// The parked kernel had forwarded request 2: 3 and 4 go again.
+		next.shared.apply(Reply::Notebook {
+			id:   1,
+			json: serde_json::to_string(&NotebookReply::Attached { running: Some(running(2, 3)) })
+				.unwrap(),
+		});
+		let again: Vec<NotebookRequest> = notebook_sent(&moved)
+			.into_iter()
+			.skip(1)
+			.map(|(_, r)| r)
+			.collect();
+		assert_eq!(again, [NotebookRequest::Kernel(execute(3)), NotebookRequest::Kernel(execute(4))]);
+
+		// The host's Tern restarted: the next attach finds nothing, and the
+		// kernel is reported lost once.
+		next.shared.reopen_notebooks();
+		next.shared.apply(Reply::Notebook {
+			id:   1,
+			json: serde_json::to_string(&NotebookReply::Attached { running: None }).unwrap(),
+		});
+		assert!(session.take_lost());
+		assert!(!session.take_lost());
+		drop(session);
+		assert_eq!(
+			notebook_sent(&moved).last().map(|(_, r)| r.clone()),
+			Some(NotebookRequest::Close)
+		);
+	}
+
+	/// Below [`wire::NOTEBOOK_LEVEL`] a daemon runs no kernels and hears
+	/// nothing of a notebook session.
+	#[test]
+	fn below_the_notebook_level_nothing_is_sent() {
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		shared
+			.level
+			.store(wire::NOTEBOOK_LEVEL - 1, Ordering::Relaxed);
+		let client = Client::from_shared(Arc::clone(&shared));
+		assert!(!client.runs_notebooks());
+		let session = client.notebook_session(7);
+		session.send(&crate::daemon::notebook::NotebookRequest::Attach {
+			block: 7,
+			nonce: client.nonce(),
+			seq:   None,
+		});
+		drop(session);
+		assert!(notebook_sent(&sent).is_empty());
+	}
+
+	/// The SQLite session requests among `sent`, with their session ids.
+	fn sqlite_sent(
+		sent: &Arc<Mutex<Vec<Request>>>,
+	) -> Vec<(u64, crate::daemon::sqlite::SqliteRequest)> {
+		sent
+			.lock()
+			.iter()
+			.filter_map(|request| match request {
+				Request::Sqlite { id, json } => Some((*id, serde_json::from_str(json).unwrap())),
+				_ => None,
+			})
+			.collect()
+	}
+
+	/// A SQLite reply for session 1.
+	fn sqlite_reply(reply: &crate::daemon::sqlite::SqliteReply) -> Reply {
+		Reply::Sqlite { id: 1, json: serde_json::to_string(reply).unwrap() }
+	}
+
+	/// A client at the SQLite level recording what it sends.
+	fn sqlite_client() -> (Client, Arc<Mutex<Vec<Request>>>) {
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		shared.level.store(wire::SQLITE_LEVEL, Ordering::Relaxed);
+		(Client::from_shared(shared), sent)
+	}
+
+	/// An open of `/srv/a.db`.
+	fn sqlite_open() -> stencil_sqlite::ops::Op {
+		stencil_sqlite::ops::Op::Open {
+			target:  stencil_sqlite::conn::Target::file("/srv/a.db"),
+			options: stencil_sqlite::conn::OpenOptions::default(),
+			quotes:  stencil_sqlite::ident::Quotes::default(),
+			project: None,
+		}
+	}
+
+	/// After an open, a reattach resumes the engine after the last event
+	/// applied, and `Resumed` sends the ops after the last one it got again,
+	/// in order.
+	#[test]
+	fn a_sqlite_reattach_resumes_after_the_last_event_and_resends_the_unseen_ops() {
+		use crate::daemon::sqlite::{SqliteReply, SqliteRequest};
+		use stencil_sqlite::ops::{Engine, Event, Landed, Op, Reply as OpReply, Status};
+
+		let (client, sent) = sqlite_client();
+		assert!(client.runs_sqlite());
+		let session = client.sqlite_session(7);
+		let open = session.submit(sqlite_open());
+		assert!(matches!(&sqlite_sent(&sent)[..], [(1, SqliteRequest::Open { ticket, block: 7, caps, .. })]
+			if *ticket == open && caps.bytes == Some(crate::daemon::sqlite::REMOTE_PAGE_BYTES)));
+		let write = session.submit(Op::Write);
+		let undo = session.submit(Op::Undo);
+		let landed = OpReply::Landed(Landed {
+			result: Ok(String::new()),
+			status: Status { dirty: true, ..Status::default() },
+			schema: None,
+		});
+		client.shared.apply(sqlite_reply(&SqliteReply::Event {
+			seq:    1,
+			ticket: write,
+			event:  Event::Done(Box::new(landed)),
+		}));
+		assert!(session.busy());
+
+		let (next, moved) = sqlite_client();
+		session.reattach(&next);
+		assert!(matches!(&sqlite_sent(&moved)[..], [(1, SqliteRequest::Resume { nonce, block: 7, seen: 1 })]
+			if *nonce == client.nonce()));
+		// The parked engine got the write but not the undo: it goes again.
+		next.shared.apply(sqlite_reply(&SqliteReply::Resumed { ticket: write }));
+		let again = sqlite_sent(&moved);
+		assert!(matches!(&again[1..], [(1, SqliteRequest::Op { ticket, op })]
+			if *ticket == undo && matches!(**op, Op::Undo)));
+		drop(session);
+		assert!(matches!(sqlite_sent(&moved).last(), Some((1, SqliteRequest::Close))));
+	}
+
+	/// A lost engine fails its outstanding ops with the reason, reported
+	/// once; so does a dropped link for ops submitted while it is down.
+	#[test]
+	fn a_lost_sqlite_engine_fails_its_outstanding_ops() {
+		use crate::daemon::sqlite::SqliteReply;
+		use stencil_sqlite::ops::{Engine, Event, Op, Reply as OpReply};
+
+		let (client, _sent) = sqlite_client();
+		let session = client.sqlite_session(7);
+		session.submit(sqlite_open());
+		let write = session.submit(Op::Write);
+		client.shared.apply(sqlite_reply(&SqliteReply::Lost(String::from("expired"))));
+		let drained = session.drain();
+		assert_eq!(drained.len(), 2);
+		assert!(matches!(&drained[1], (ticket, Event::Done(reply))
+			if *ticket == write && matches!(&**reply, OpReply::Landed(l) if l.result.as_deref() == Err("expired"))));
+		assert!(!session.busy());
+		assert_eq!(session.take_lost().as_deref(), Some("expired"));
+		assert_eq!(session.take_lost(), None);
+
+		client.shared.end_pending("the connection dropped");
+		let undo = session.submit(Op::Undo);
+		assert!(matches!(&session.drain()[..], [(ticket, Event::Done(reply))]
+			if *ticket == undo && matches!(&**reply, OpReply::Landed(l) if l.result.as_deref() == Err(SQLITE_UNREACHABLE))));
+	}
+
+	/// Events reach `drain` under their tickets once (a replay is dropped),
+	/// and log entries reach the mirror.
+	#[test]
+	fn sqlite_events_drain_by_ticket_and_the_log_is_mirrored() {
+		use crate::daemon::sqlite::SqliteReply;
+		use stencil_sqlite::{
+			conn::{Entry, Source},
+			ops::{Engine, Event, Op},
+		};
+
+		let (client, _sent) = sqlite_client();
+		let session = client.sqlite_session(7);
+		session.submit(sqlite_open());
+		let count = session.submit(Op::Write);
+		let progress = || Event::Progress { done: 1, total: Some(2) };
+		for _ in 0..2 {
+			client.shared.apply(sqlite_reply(&SqliteReply::Event {
+				seq:    1,
+				ticket: count,
+				event:  progress(),
+			}));
+		}
+		client.shared.apply(sqlite_reply(&SqliteReply::Log(vec![Entry {
+			source: Source::App,
+			sql:    String::from("SELECT 1;"),
+		}])));
+		assert!(matches!(
+			&session.drain()[..],
+			[(ticket, Event::Progress { done: 1, total: Some(2) })] if *ticket == count
+		));
+		let logged = session.log().entries(Source::App);
+		assert_eq!(logged.len(), 1);
+		assert_eq!(logged[0].sql, "SELECT 1;");
+		assert_eq!(session.chunk(5000), crate::daemon::sqlite::REMOTE_CHUNK);
+	}
+
+	/// Below [`wire::SQLITE_LEVEL`] a daemon runs no SQLite sessions and
+	/// hears nothing of one.
+	#[test]
+	fn below_the_sqlite_level_nothing_is_sent() {
+		use stencil_sqlite::ops::Engine;
+
+		let (client, sent) = sqlite_client();
+		client
+			.shared
+			.level
+			.store(wire::SQLITE_LEVEL - 1, Ordering::Relaxed);
+		assert!(!client.runs_sqlite());
+		let session = client.sqlite_session(7);
+		session.submit(sqlite_open());
+		drop(session);
+		assert!(sqlite_sent(&sent).is_empty());
+	}
+
+	/// A hosted Carly's replies are taken in order, a replay of one seen is
+	/// dropped, and a reattach opens her again without taking her, after
+	/// the last reply seen.
+	#[test]
+	fn a_reattach_opens_the_hosted_carly_again_after_what_was_seen() {
+		use stencil_carly::remote::{Open, Reply as CarlyReply, Request as CarlyRequest, State};
+
+		use crate::daemon::omp::{OmpReply, OmpRequest};
+
+		let reply = |reply| Reply::Omp {
+			id:   1,
+			json: serde_json::to_string(&OmpReply::Agent(reply)).unwrap(),
+		};
+		let events = |seq| CarlyReply::Events { seq, events: Vec::new(), state: State::default() };
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let client = Client::from_shared(Arc::clone(&shared));
+		let mut session = client.omp_session();
+		let open = Open {
+			take:      true,
+			seen:      None,
+			model:     String::from("@smol"),
+			host:      stencil_carly::prompt::Host::default(),
+			tools:     Vec::new(),
+			heartbeat: None,
+		};
+		session.agent(CarlyRequest::Open(open.clone()));
+		shared.apply(reply(events(1)));
+		shared.apply(reply(events(2)));
+		shared.apply(reply(events(2)));
+		assert_eq!(session.take_agent(), [events(1), events(2)]);
+
+		let moved = Arc::new(Mutex::new(Vec::new()));
+		let next = Client::from_shared(Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&moved))))));
+		session.reattach(&next);
+		let Some(Request::Omp { json, .. }) = moved.lock().first().cloned() else {
+			panic!("no open sent again");
+		};
+		let again = Open { take: false, seen: Some(2), ..open };
+		assert_eq!(
+			serde_json::from_str::<OmpRequest>(&json).unwrap(),
+			OmpRequest::Agent(CarlyRequest::Open(again))
+		);
+	}
+
 	/// A mirror takes what the daemon's prompt engine sends: a pane whose
 	/// screen came takes it when the session applies the update, one whose
 	/// screen is still on its way with that screen — but not what came
@@ -3230,8 +4818,8 @@ mod tests {
 
 		let sent = Arc::new(Mutex::new(Vec::new()));
 		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
-		shared.git_level(super::super::wire::GIT_LEVEL);
-		let link = GitLink { shared: Arc::clone(&shared) };
+		shared.welcomed(0, super::super::wire::GIT_LEVEL);
+		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
 		let found = Arc::new(Mutex::new(None));
 		let into = Arc::clone(&found);
 		let done = Box::new(move |root| *into.lock() = Some(root));
@@ -3270,7 +4858,7 @@ mod tests {
 		// An answered read is not asked again.
 		let prefs = Event::Failed { what: "repository preferences".into(), error: String::new() };
 		let reply = super::super::git::GitReply::Event { ticket: detail, event: prefs };
-		let id = *shared.gits.lock().keys().next().expect("a session");
+		let id = *shared.git_line().tracks.lock().keys().next().expect("a session");
 		shared.git_reply(id, &serde_json::to_string(&reply).expect("json"));
 		sent.lock().clear();
 		shared.end_pending("gone");
@@ -3287,7 +4875,7 @@ mod tests {
 		shared.end_feed();
 		assert_eq!(*found.lock(), Some(Err(String::from(GIT_LOST))), "gone for good");
 		drop(engine);
-		assert!(shared.gits.lock().is_empty());
+		assert!(shared.git_line().tracks.lock().is_empty());
 	}
 
 	/// Refreshes the engine coalesces leave no ticket behind, and a
@@ -3300,12 +4888,12 @@ mod tests {
 
 		let sent = Arc::new(Mutex::new(Vec::new()));
 		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
-		shared.git_level(super::super::wire::GIT_LEVEL);
-		let link = GitLink { shared: Arc::clone(&shared) };
+		shared.welcomed(0, super::super::wire::GIT_LEVEL);
+		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
 		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
 		let open = engine.submit(Job::Open);
-		let id = *shared.gits.lock().keys().next().expect("a session");
-		let track = Arc::clone(&shared.gits.lock()[&id]);
+		let id = *shared.git_line().tracks.lock().keys().next().expect("a session");
+		let track = Arc::clone(&shared.git_line().tracks.lock()[&id]);
 		assert!(matches!(
 			track.open(),
 			Some(GitRequest::Open { limit: stencil_git::worker::DEFAULT_LIMIT, .. })
@@ -3337,16 +4925,167 @@ mod tests {
 	fn a_reconnect_to_a_daemon_without_git_sends_it_none() {
 		let sent = Arc::new(Mutex::new(Vec::new()));
 		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
-		shared.git_level(super::super::wire::GIT_LEVEL);
-		let link = GitLink { shared: Arc::clone(&shared) };
+		shared.welcomed(0, super::super::wire::GIT_LEVEL);
+		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
 		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
 		engine.submit(Job::Open);
 		shared.end_pending("gone");
 		sent.lock().clear();
-		shared.git_level(super::super::wire::GIT_LEVEL - 1);
+		shared.welcomed(0, super::super::wire::GIT_LEVEL - 1);
 		shared.reopen_gits();
 		assert!(!shared.runs_git());
 		assert!(git_sent(&sent).is_empty());
+	}
+
+	/// Below [`super::super::wire::GIT_HOST_LEVEL`] a create, a staging
+	/// units read and an avatar ask are answered here ("too old", or the
+	/// initials) without sending anything.
+	#[test]
+	fn a_daemon_too_old_to_host_git_gets_no_create_staging_or_avatar_asks() {
+		use stencil_git::repos::Create;
+
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		shared.welcomed(0, super::super::wire::GIT_HOST_LEVEL - 1);
+		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
+		let created = Arc::new(Mutex::new(None));
+		let into = Arc::clone(&created);
+		let how = Create::Init { dir: "/srv/new".into(), branch: String::from("main") };
+		link.create(how, &GitConfig::default(), Box::new(move |root| *into.lock() = Some(root)));
+		let why = created
+			.lock()
+			.take()
+			.expect("answered at once")
+			.expect_err("too old");
+		assert!(why.starts_with("box runs an older Tern"), "{why}");
+		assert!(why.ends_with("to create repositories there."), "{why}");
+
+		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
+		engine.submit(Job::Open);
+		sent.lock().clear();
+		let units = engine.submit(Job::StageUnits { tracked: Vec::new(), untracked: Vec::new() });
+		let drained = engine.drain();
+		assert!(
+			matches!(&drained[..], [(t, Event::StageUnits(Err(why)))]
+				if *t == units && why.ends_with("to use AI staging there.")),
+			"{drained:?}"
+		);
+		link.avatar("a@example.com", None);
+		assert!(link.avatars().is_empty());
+		assert!(git_sent(&sent).is_empty(), "nothing goes out");
+	}
+
+	/// Avatar asks go out once each, are asked again after a reconnect
+	/// until their picture arrived, and a create in flight fails when the
+	/// link drops (it is never asked again).
+	#[test]
+	fn a_reconnect_asks_again_for_avatars_not_received_and_fails_creates() {
+		use stencil_git::repos::Create;
+
+		use super::super::git::{GitReply, GitRequest};
+
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		shared.welcomed(0, super::super::wire::GIT_HOST_LEVEL);
+		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
+		link.avatar("a@example.com", None);
+		link.avatar("a@example.com", None);
+		link.avatar("b@example.com", Some((String::from("o"), String::from("r"))));
+		let asks = |sent: &Mutex<Vec<Request>>| -> Vec<String> {
+			let mut emails: Vec<String> = git_sent(sent)
+				.into_iter()
+				.filter_map(|r| match r {
+					GitRequest::Avatar { email, .. } => Some(email),
+					_ => None,
+				})
+				.collect();
+			emails.sort();
+			emails
+		};
+		assert_eq!(asks(&sent), ["a@example.com", "b@example.com"], "each asked once");
+		let created = Arc::new(Mutex::new(None));
+		let into = Arc::clone(&created);
+		let how = Create::Init { dir: "/srv/new".into(), branch: String::new() };
+		link.create(how, &GitConfig::default(), Box::new(move |root| *into.lock() = Some(root)));
+		assert!(
+			git_sent(&sent)
+				.iter()
+				.any(|r| matches!(r, GitRequest::Create { .. }))
+		);
+
+		let avatar = stencil_git::avatars::Avatar {
+			width:  1,
+			height: 1,
+			pixels: vec![stencil_color::PremulRgba8([0, 0, 0, 255])],
+		};
+		let reply = GitReply::Avatar { email: String::from("a@example.com"), avatar };
+		shared.git_reply(GIT_AVATARS_ID, &serde_json::to_string(&reply).expect("json"));
+		assert_eq!(link.avatars().len(), 1);
+
+		sent.lock().clear();
+		shared.end_pending("gone");
+		assert_eq!(*created.lock(), Some(Err(String::from(GIT_LOST))), "a create fails");
+		shared.reopen_gits();
+		assert_eq!(asks(&sent), ["b@example.com"], "only the one not received");
+		assert!(
+			!git_sent(&sent)
+				.iter()
+				.any(|r| matches!(r, GitRequest::Create { .. }))
+		);
+	}
+
+	/// A git link reattached to a second connection (a browser tab's
+	/// redial) re-sends the open and the unanswered reads there, fails the
+	/// operations in flight, and the new connection's replies reach the same
+	/// session; the old connection's no longer do.
+	#[test]
+	fn a_reattached_git_link_reopens_its_sessions_on_the_new_connection() {
+		use super::super::git::{GitReply, GitRequest};
+
+		let old_sent = Arc::new(Mutex::new(Vec::new()));
+		let old = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&old_sent)))));
+		old.welcomed(0, super::super::wire::GIT_HOST_LEVEL);
+		let link = Client::from_shared(Arc::clone(&old)).git_link("box");
+		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
+		let open = engine.submit(Job::Open);
+		let op = engine.submit(Job::Op(Op::StageAll));
+		let read = engine.submit(Job::HeadMessage);
+		old.end_feed();
+		let lost = Event::Done { op: Op::StageAll, result: Err(String::from(GIT_LOST)) };
+		assert_eq!(engine.drain(), vec![(op, lost)]);
+
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let new = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		new.welcomed(0, super::super::wire::GIT_HOST_LEVEL);
+		assert!(link.reattach(&Client::from_shared(Arc::clone(&new))));
+		let again = git_sent(&sent);
+		assert!(matches!(again[0], GitRequest::Open { ticket, .. } if ticket == open), "{again:?}");
+		assert!(
+			matches!(&again[1..], [GitRequest::Job { ticket, .. }] if *ticket == read),
+			"{again:?}"
+		);
+		assert!(
+			link.reattach(&Client::from_shared(Arc::clone(&new))),
+			"already there: nothing moves"
+		);
+		assert_eq!(git_sent(&sent).len(), 2);
+
+		let id = *new.git_line().tracks.lock().keys().next().expect("a session");
+		let message = || Event::HeadMessage { subject: String::from("s"), body: String::new() };
+		let reply = GitReply::Event { ticket: read, event: message() };
+		let json = serde_json::to_string(&reply).expect("json");
+		old.git_reply(id, &json);
+		assert!(engine.drain().is_empty(), "the old connection reaches nothing");
+		new.git_reply(id, &json);
+		assert_eq!(engine.drain(), vec![(read, message())]);
+		let next = engine.submit(Job::RepoPrefs);
+		let asked = |sent: &Mutex<Vec<Request>>| {
+			git_sent(sent)
+				.iter()
+				.any(|r| matches!(r, GitRequest::Job { ticket, .. } if *ticket == next))
+		};
+		assert!(asked(&sent));
+		assert!(!asked(&old_sent));
 	}
 
 	/// A link that reconnects asks a Files engine again for what its new

@@ -5,22 +5,33 @@
 //! it on its worker thread, a daemon in a session of its own.
 
 use std::{
-	collections::{HashMap, hash_map::DefaultHasher},
+	collections::{HashMap, HashSet, hash_map::DefaultHasher},
 	hash::{Hash, Hasher},
 	path::{Path, PathBuf},
-	sync::Arc,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
 };
 
 use parking_lot::Mutex;
 
 use crate::{
-	ObjectId, Value,
-	conn::{Collations, Conn, OpenOptions, Rows, Target},
+	ObjectId, Value, alter,
+	conn::{
+		Collations, Conn, EditColumn, ObjectKind, OpenOptions, RESTOREPOINT, Rows, Source, Target,
+		coerce_edit,
+	},
+	csv::Progress,
+	export::{self, DataFormat},
 	find, format, ident,
+	import::{self, ImportOptions, ImportOutcome},
 	ops::{
-		CellData, Event, Failed, Landed, Op, Opened, Page, PageCaps, Reply, Status, Thumb, Ticket,
+		CellData, CsvReply, DataFlag, Dest, Event, Failed, Given, Landed, Op, Opened, Page, PageCaps,
+		Paused, Points, Reply, Status, TableCommit, TableReply, Thumb, Ticket,
 	},
 	project::{self, Project},
+	run::{self, Outcome, Run, Scope, Step},
 };
 
 /// Longest side a cell thumbnail keeps, in px (a grid row is ~26px; this
@@ -31,6 +42,11 @@ const THUMB_SIDE: u32 = 96;
 /// shared with whoever marks them stale.
 pub type Generations = Arc<Mutex<HashMap<u32, u64>>>;
 
+/// The tickets given up on ([`crate::ops::Engine::cancel`]), shared with
+/// whoever cancels: queued ops are skipped, long ones stop at their next
+/// progress report.
+pub type Canceled = Arc<Mutex<HashSet<Ticket>>>;
+
 /// One connection and what it keeps between ops.
 pub struct Session {
 	/// The connection.
@@ -39,12 +55,36 @@ pub struct Session {
 	generations: Generations,
 	/// What a page may carry.
 	caps:        PageCaps,
+	/// The Execute SQL run under way.
+	run:         Option<Run>,
+	/// Set by an interrupt: the run stops before its next statement.
+	halt:        Arc<AtomicBool>,
+	/// The tickets given up on.
+	canceled:    Canceled,
 }
 
 impl Session {
 	/// No database open yet; pages are bounded by `caps`.
 	pub fn new(generations: Generations, caps: PageCaps) -> Self {
-		Self { conn: Conn::new(), generations, caps }
+		Self {
+			conn: Conn::new(),
+			generations,
+			caps,
+			run: None,
+			halt: Arc::new(AtomicBool::new(false)),
+			canceled: Canceled::default(),
+		}
+	}
+
+	/// The tickets given up on, for whoever cancels them.
+	pub fn canceled(&self) -> Canceled {
+		Arc::clone(&self.canceled)
+	}
+
+	/// The flag an interrupt sets so the run under way stops before its
+	/// next statement (`sqlite3_interrupt` misses the gap between them).
+	pub fn halt(&self) -> Arc<AtomicBool> {
+		Arc::clone(&self.halt)
 	}
 
 	/// The connection.
@@ -59,13 +99,13 @@ impl Session {
 
 	/// Runs `op` (ticket `ticket`) to its reply; `out` gets the events it
 	/// produces before it ends.
-	pub fn apply(&mut self, _ticket: Ticket, op: Op, _out: &mut dyn FnMut(Event)) -> Reply {
+	pub fn apply(&mut self, ticket: Ticket, op: Op, out: &mut dyn FnMut(Event)) -> Reply {
 		let c = &mut self.conn;
 		match op {
 			Op::Open { target, options, quotes, project } => {
 				let _span = tracing::debug_span!("open_database").entered();
 				ident::set_quotes(quotes);
-				Reply::Opened(open(c, target, &options, project))
+				Reply::Opened(open(c, target, &options, project).map(Box::new))
 			},
 			Op::Close => {
 				let result = c.close().map(|()| String::new()).map_err(|e| e.to_string());
@@ -166,7 +206,237 @@ impl Session {
 				}))
 			},
 			Op::Inserts { objects } => Reply::Text(inserts(c, &objects).map_err(|e| e.to_string())),
+			op @ (Op::RunStart { .. } | Op::RunContinue | Op::RunCommit { .. } | Op::RunStop) => {
+				Reply::Paused(self.script_run(op, out))
+			},
+			Op::Batch { sql, mode, undo_point } => {
+				let _span = tracing::debug_span!("sqlite_batch_op", bytes = sql.len()).entered();
+				let result = batch(c, &sql, mode, undo_point)
+					.map(|()| String::new())
+					.map_err(|e| e.to_string());
+				Reply::Landed(land(c, result, true))
+			},
+			Op::ExecClean { sql, source } => {
+				let result = if c.read_only() {
+					Err(String::from("database is read-only"))
+				} else {
+					c.execute_clean(&sql, source)
+						.map(|()| String::new())
+						.map_err(|e| e.to_string())
+				};
+				Reply::Landed(land(c, result, true))
+			},
+			// Group 5: find and replace
+			Op::ReplaceAll { search, pattern, options, with, columns, table, pseudo } => {
+				let result = find::Matcher::new(&pattern, options)
+					.map_err(|e| format!("Bad pattern: {e}"))
+					.and_then(|matcher| {
+						replace_all(c, &search, &matcher, &with, &columns, &table, &pseudo)
+							.map_err(|e| e.to_string())
+					});
+				Reply::Landed(land(c, result, false))
+			},
+			// Group 6: record edits
+			Op::SetCells { table, cells, pseudo, encoding } => {
+				let encoding = encoding_of(encoding.as_deref());
+				let result = set_cells(c, &table, &cells, &pseudo, encoding).map_err(|e| e.to_string());
+				Reply::Landed(land(c, result, false))
+			},
+			Op::AddRecord { table } => {
+				Reply::Record(c.add_record(&table).map(Some).map_err(|e| e.to_string()))
+			},
+			Op::DeleteRecords { table, rowids, pseudo, encoding } => Reply::Record(
+				c.delete_records(&table, &rowids, &pseudo, encoding_of(encoding.as_deref()))
+					.map(|()| None)
+					.map_err(|e| e.to_string()),
+			),
+			Op::DuplicateRecords { table, rowids, pseudo, encoding } => Reply::Record(
+				duplicate_records(c, &table, &rowids, &pseudo, encoding_of(encoding.as_deref()))
+					.map_err(|e| e.to_string()),
+			),
+			Op::Insert { sql } => {
+				let result = insert(c, &sql)
+					.map(|()| String::new())
+					.map_err(|e| e.to_string());
+				Reply::Landed(land(c, result, false))
+			},
+			// Group 7: DDL and dialog transactions
+			Op::Exec { sql, source, points, detail } => {
+				let result = exec(c, &sql, source, points, detail).map_err(|e| e.to_string());
+				Reply::Landed(land(c, result, true))
+			},
+			Op::Drop { kind, id } => {
+				let result = drop_object(c, kind, &id).map_err(|e| e.to_string());
+				Reply::Landed(land(c, result, true))
+			},
+			Op::TableProbe => Reply::Table(TableReply::Probed {
+				fk_on: c
+					.pragma("main", "foreign_keys")
+					.is_ok_and(|v| v.text() == "1"),
+				dirty: c.dirty(),
+			}),
+			Op::TableBegin { fk_on, savepoint } => Reply::Table(table_begin(c, fk_on, &savepoint)),
+			Op::DataCheck { table, column, rowid, flag } => {
+				Reply::Table(TableReply::Checked(data_check(c, &table, &column, &rowid, flag)))
+			},
+			Op::TableCommit(commit) => Reply::Table(table_commit(c, &commit)),
+			Op::TableCancel { savepoint, schema, fk_restore } => {
+				let reverted = c
+					.revert_to_savepoint(&savepoint)
+					.err()
+					.map(|e| e.to_string());
+				let warning = if fk_restore {
+					fk_finish(c, &schema, false)
+				} else {
+					None
+				};
+				Reply::Table(TableReply::Cancelled(reverted.or(warning)))
+			},
+			Op::Savepoint { name } => {
+				let result = c
+					.set_savepoint(&name)
+					.map(|()| String::new())
+					.map_err(|e| e.to_string());
+				Reply::Landed(land(c, result, false))
+			},
+			Op::IndexSave { drop, create, savepoint } => {
+				let result = index_save(c, drop.as_deref(), &create)
+					.map(|()| String::new())
+					.inspect_err(|_| {
+						// Take back a drop that went through and stay where
+						// the dialog started.
+						let _ = c.revert_to_savepoint(&savepoint);
+						let _ = c.set_savepoint(&savepoint);
+					});
+				Reply::Landed(land(c, result, false))
+			},
+			Op::RevertTo { name } => {
+				let result = c
+					.revert_to_savepoint(&name)
+					.map(|()| String::new())
+					.map_err(|e| e.to_string());
+				Reply::Landed(land(c, result, false))
+			},
+			// Group 9: pragmas
+			Op::SetPragmas { changes } => {
+				let result = set_pragmas(c, &changes).map_err(|e| e.to_string());
+				Reply::Landed(land(c, result, true))
+			},
+			// Group 10: tools
+			Op::Vacuum { schemas } => {
+				let result = vacuum(c, &schemas).map_err(|e| e.to_string());
+				Reply::Landed(land(c, result, true))
+			},
+			Op::LoadExtension { path } => {
+				let result = c
+					.load_extension(&path, None)
+					.map(|()| path.display().to_string())
+					.map_err(|e| e.to_string());
+				Reply::Landed(land(c, result, true))
+			},
+			Op::Attach { path, alias } => {
+				let result = attach(c, &path, &alias).map_err(|e| e.to_string());
+				Reply::Landed(land(c, result, true))
+			},
+			Op::Detach { alias } => {
+				let result = detach(c, &alias).map_err(|e| e.to_string());
+				Reply::Landed(land(c, result, true))
+			},
+			Op::SaveAs { path } => {
+				let _span = tracing::debug_span!("save_database_as").entered();
+				let result = c
+					.save_as(&path, &mut |_| true)
+					.map(|()| path.display().to_string())
+					.map_err(|e| e.to_string());
+				Reply::Landed(land(c, result, true))
+			},
+			// Group 11: project
+			Op::ProjectXml { project, path } => {
+				Reply::Text(project_xml(c, *project, &path).map_err(|e| e.to_string()))
+			},
+			// Group 12: import
+			Op::CsvPreview { source, opts } => Reply::Csv(CsvReply::Preview(
+				import::preview(&source, &opts, import::PREVIEW_ROWS).map_err(|e| e.to_string()),
+			)),
+			Op::CsvSimilar { sources, opts, selected } => {
+				Reply::Csv(CsvReply::Similar(csv_similar(&sources, &opts, selected)))
+			},
+			Op::CsvDecide { source, opts, table, asked } => Reply::Csv(CsvReply::Decided(
+				import::fields(&source, &opts)
+					.map(|fields| import::decide(c, &table, &fields, &asked))
+					.map_err(|e| e.to_string()),
+			)),
+			Op::CsvImport { source, table, opts } => {
+				let mut meter = Meter::new(ticket, &self.canceled, out);
+				Reply::Imported(csv_import(c, &source, &table, &opts, &mut meter))
+			},
+			Op::SqlImport { source, mode } => {
+				let mut meter = Meter::new(ticket, &self.canceled, out);
+				Reply::Imported(sql_import(c, &source, mode, &mut meter))
+			},
+			// Group 13: export
+			Op::Export { given, format, dest } => {
+				let mut meter = Meter::new(ticket, &self.canceled, out);
+				Reply::Exported(vec![export_given(c, &given, &format, &dest, &mut meter)])
+			},
+			Op::ExportTables { files, format } => {
+				let mut meter = Meter::new(ticket, &self.canceled, out);
+				Reply::Exported(export_tables(c, files, &format, &mut meter))
+			},
+			Op::Dump { options, dest } => {
+				let _span = tracing::debug_span!("sqlite.export_sql").entered();
+				let mut meter = Meter::new(ticket, &self.canceled, out);
+				let Dest::File(path) = &dest;
+				let result = export::dump_to_file(c, &options, path, &mut |p| meter.tick(p))
+					.map(|()| 0)
+					.map_err(failure);
+				Reply::Exported(vec![result])
+			},
 		}
+	}
+
+	/// Runs a run op ([`Op::RunStart`], [`Op::RunContinue`],
+	/// [`Op::RunCommit`], [`Op::RunStop`]) to the run's next pause,
+	/// streaming the statements that ran before it to `out`.
+	fn script_run(&mut self, op: Op, out: &mut dyn FnMut(Event)) -> Paused {
+		let _span = tracing::debug_span!("sql_run").entered();
+		let c = &mut self.conn;
+		if let Op::RunStart { text, scope, at } = &op {
+			if let Some(mut old) = self.run.take()
+				&& let Err(e) = old.stop(c)
+			{
+				tracing::warn!(error = %e, "couldn't end the run before");
+			}
+			self.halt.store(false, Ordering::Relaxed);
+			self.run = Some(match scope {
+				Scope::All => Run::all(c, text),
+				Scope::Selection => Run::selection(c, text, at.clone()),
+				Scope::Line => Run::line(c, text, at.start),
+			});
+		}
+		let step = match (self.run.as_mut(), op) {
+			(None, _) => Ok(None),
+			(Some(run), Op::RunStop) => run.stop(c).map(|()| None).map_err(|e| e.to_string()),
+			(Some(run), Op::RunCommit { allow: false }) => run
+				.refuse_commit(c)
+				.map(|s| Some(Step::Statement(s)))
+				.map_err(|e| e.to_string()),
+			(Some(run), op) => {
+				if matches!(op, Op::RunCommit { allow: true }) {
+					run.allow_commit();
+				}
+				advance(run, c, &self.halt, out)
+			},
+		};
+		let ended = step.is_err() || self.run.as_ref().is_none_or(Run::done);
+		let mut schema = None;
+		if ended && let Some(run) = self.run.take() {
+			self.halt.store(false, Ordering::Relaxed);
+			if run.structure_changed() {
+				schema = Some(self.conn.schema().clone());
+			}
+		}
+		Paused { step, status: status(&self.conn), schema }
 	}
 
 	/// Whether `generation` of `model` is older than its current one.
@@ -177,6 +447,36 @@ impl Session {
 			.get(&model)
 			.is_some_and(|&current| current > generation)
 	}
+}
+
+/// Steps `run` until a statement returns rows or fails, a commit question,
+/// the end or a halt; `out` gets [`Event::Ran`] for each statement before.
+fn advance(
+	run: &mut Run,
+	c: &mut Conn,
+	halt: &AtomicBool,
+	out: &mut dyn FnMut(Event),
+) -> Result<Option<Step>, String> {
+	loop {
+		if halt.load(Ordering::Relaxed) {
+			tracing::debug!("sql run halted between statements");
+			return run.stop(c).map(|()| None).map_err(|e| e.to_string());
+		}
+		match run.step(c).map_err(|e| e.to_string())? {
+			Some(Step::Statement(s)) if s.ok() && !matches!(s.outcome, Outcome::Rows { .. }) => {
+				out(Event::Ran(s));
+			},
+			other => return Ok(other),
+		}
+	}
+}
+
+/// Runs script `sql` as `mode` says, after an undo point with `undo_point`.
+fn batch(c: &mut Conn, sql: &str, mode: run::Batch, undo_point: bool) -> crate::Result<()> {
+	if undo_point {
+		c.set_undo_savepoint()?;
+	}
+	run::batch(c, sql, mode, &mut |_| true)
 }
 
 /// `conn`'s status.
@@ -344,7 +644,7 @@ fn page(c: &Conn, sql: &str, ask: &PageAsk, caps: PageCaps) -> Result<Page, Fail
 }
 
 /// The bytes a value carries.
-fn cell_bytes(value: &Value) -> usize {
+const fn cell_bytes(value: &Value) -> usize {
 	match value {
 		Value::Text(text) => text.len(),
 		Value::Blob(blob) => blob.len(),
@@ -423,6 +723,323 @@ fn load_cell(c: &Conn, table: &ObjectId, column: &str, rowid: i64) -> Result<Cel
 	Ok(CellData { value, row })
 }
 
+/// The encoding labelled `label`.
+fn encoding_of(label: Option<&str>) -> Option<&'static encoding_rs::Encoding> {
+	label.and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
+}
+
+// Group 5: find and replace
+
+/// Replace All: every match of `matcher` in `search` replaced by `with`,
+/// then written to `table` (`columns`: each row value's column and edit
+/// typing after the rowid).
+fn replace_all(
+	c: &mut Conn,
+	search: &find::Search,
+	matcher: &find::Matcher,
+	with: &str,
+	columns: &[(String, Option<EditColumn>)],
+	table: &ObjectId,
+	pseudo: &[String],
+) -> crate::Result<String> {
+	let _span = tracing::debug_span!("replace all", rows = search.rows).entered();
+	let mut writes = Vec::new();
+	let encoding = search.encoding();
+	{
+		let mut pages = find::Pages::new(c, search);
+		for (row, i) in find::order(search) {
+			let col = search.cols[i];
+			let Some(values) = pages.row(row)? else {
+				continue;
+			};
+			let Some(text) = values.get(col).and_then(|v| find::searchable(v, encoding)) else {
+				continue;
+			};
+			if !matcher.matches(&text) {
+				continue;
+			}
+			let new = matcher.replace(&text, with).into_owned();
+			let (name, edit) = &columns[col - 1];
+			let value = edit.map_or(Value::Text(new.clone()), |e| coerce_edit(&new, e));
+			writes.push((values[0].clone(), name.clone(), value));
+		}
+	}
+	if writes.is_empty() {
+		return Err(crate::Error::Message(String::from("No match")));
+	}
+	for (rowid, column, value) in &writes {
+		c.update_record(table, column, rowid, value, pseudo, encoding)?;
+	}
+	tracing::debug!(writes = writes.len(), "replace all done");
+	Ok(format!("{} replacement(s) made.", writes.len()))
+}
+
+// Group 6: record edits
+
+/// Stores each (column, rowid, value) of `table`.
+fn set_cells(
+	c: &mut Conn,
+	table: &ObjectId,
+	cells: &[(String, Value, Value)],
+	pseudo: &[String],
+	encoding: Option<&'static encoding_rs::Encoding>,
+) -> crate::Result<String> {
+	for (column, rowid, value) in cells {
+		c.update_record(table, column, rowid, value, pseudo, encoding)?;
+	}
+	let count = cells.len();
+	Ok(format!("{} · {count} {}", table, if count == 1 { "cell" } else { "cells" }))
+}
+
+/// Duplicates each record; the last copy's rowid (a view, through its
+/// `INSTEAD OF` trigger, can't name the new record: `None` then).
+fn duplicate_records(
+	c: &mut Conn,
+	table: &ObjectId,
+	rowids: &[Value],
+	pseudo: &[String],
+	encoding: Option<&'static encoding_rs::Encoding>,
+) -> crate::Result<Option<Value>> {
+	let mut last = None;
+	for rowid in rowids {
+		last = c.duplicate_record(table, rowid, pseudo, encoding)?;
+	}
+	Ok(last)
+}
+
+/// Add Record's `INSERT` after an undo point (dropped when it fails).
+fn insert(c: &mut Conn, sql: &str) -> crate::Result<()> {
+	c.set_undo_savepoint().and_then(|()| {
+		c.execute(sql, Source::App).inspect_err(|_| {
+			// Nothing was written: drop the empty undo point.
+			let _ = c.undo();
+		})
+	})
+}
+
+// Group 7: DDL and dialog transactions
+
+/// Runs `sql` after `points`; `detail` on success.
+fn exec(
+	c: &mut Conn,
+	sql: &str,
+	source: Source,
+	points: Points,
+	detail: String,
+) -> crate::Result<String> {
+	if points == Points::Undo {
+		c.set_undo_savepoint()?;
+	}
+	c.execute(sql, source)?;
+	Ok(detail)
+}
+
+/// Drops `id`; Undo takes the drop back (DB4S only reverts it).
+fn drop_object(c: &mut Conn, kind: ObjectKind, id: &ObjectId) -> crate::Result<String> {
+	c.set_savepoint(RESTOREPOINT)?;
+	c.set_undo_savepoint()?;
+	if let Err(e) = c.drop_object(kind, id) {
+		c.undo()?;
+		return Err(e);
+	}
+	Ok(format!("DROP {} {}", kind.keyword(), id.sql()))
+}
+
+/// Edit Table opens: writes and turns foreign keys off with `fk_on`, reads
+/// the collations, then sets `savepoint`.
+fn table_begin(c: &mut Conn, fk_on: bool, savepoint: &str) -> TableReply {
+	let mut failed = if fk_on {
+		c.release_all()
+			.and_then(|()| c.set_pragma("main", "foreign_keys", "0"))
+			.err()
+	} else {
+		None
+	};
+	let mut collations: Vec<String> = c
+		.fetch_all("PRAGMA collation_list;", None)
+		.map_or_default(|r| {
+			r.rows
+				.iter()
+				.filter_map(|row| row.get(1).map(|v| v.text().into_owned()))
+				.collect()
+		});
+	if !collations.iter().any(String::is_empty) {
+		collations.push(String::new());
+	}
+	collations.sort();
+	if failed.is_none() {
+		match c.set_savepoint(savepoint) {
+			Ok(()) | Err(crate::Error::ReadOnly) => {},
+			Err(e) => failed = Some(e),
+		}
+	}
+	TableReply::Begun {
+		failed: failed.map(|e| e.to_string()),
+		collations,
+		schema: Box::new(c.schema().clone()),
+	}
+}
+
+/// DB4S's data checks before a flag goes on an existing column: no NULLs
+/// for NOT NULL, only integers for AUTOINCREMENT, no duplicates for
+/// UNIQUE. `Err` holds the message.
+fn data_check(
+	c: &Conn,
+	table: &ObjectId,
+	column: &str,
+	rowid: &str,
+	flag: DataFlag,
+) -> Result<(), String> {
+	let t = table.sql();
+	let col = ident::quote(column);
+	let count = |sql: String| -> Result<i64, String> {
+		c.query_value(&sql)
+			.map(|v| v.text().parse().unwrap_or(0))
+			.map_err(|e| e.to_string())
+	};
+	match flag {
+		DataFlag::NotNull => {
+			let n = count(format!(
+				"SELECT COUNT({}) FROM {t} WHERE coalesce(NULL,{col}) IS NULL;",
+				ident::quote(rowid)
+			))?;
+			if n > 0 {
+				return Err(String::from(
+					"There is at least one row with this field set to NULL. This makes it impossible \
+					 to set this flag. Please change the table data first.",
+				));
+			}
+		},
+		DataFlag::AutoIncrement => {
+			let n = count(format!("SELECT COUNT(*) FROM {t} WHERE {col} <> CAST({col} AS INTEGER);"))?;
+			if n > 0 {
+				return Err(String::from(
+					"There is at least one row with a non-integer value in this field. This makes it \
+					 impossible to set the AI flag. Please change the table data first.",
+				));
+			}
+		},
+		DataFlag::Unique => {
+			let all = count(format!("SELECT COUNT({col}) FROM {t};"))?;
+			let distinct = count(format!("SELECT COUNT(DISTINCT {col}) FROM {t};"))?;
+			if all != distinct {
+				return Err(format!(
+					"Column '{column}' has duplicate data.\nThis makes it impossible to enable the \
+					 'Unique' flag. Please remove the duplicate data, which will allow the 'Unique' \
+					 flag to then be enabled."
+				));
+			}
+		},
+	}
+	Ok(())
+}
+
+/// Edit Table's Save: creates the table, or rebuilds it with the
+/// tracking; then the foreign key check when they were turned off.
+fn table_commit(c: &mut Conn, commit: &TableCommit) -> TableReply {
+	let result = match &commit.original {
+		None => c
+			.execute(&commit.create, Source::App)
+			.map(|()| None)
+			.map_err(|e| format!("Error creating table. Message from database engine:\n{e}")),
+		Some(orig) => {
+			let moved = (commit.schema != orig.schema).then_some(commit.schema.as_str());
+			alter::alter_table(c, orig, &commit.table, &commit.tracking, moved)
+				.map(Some)
+				.map_err(|e| e.to_string())
+		},
+	};
+	let warning = (result.is_ok() && commit.fk_restore)
+		.then(|| fk_finish(c, &commit.schema, true))
+		.flatten();
+	TableReply::Committed { result, warning }
+}
+
+/// DB4S's foreign key check after the dialog (with foreign keys turned
+/// off for it): violations revert everything (with the warning for an
+/// accepted or a cancelled edit), else the changes are written; then
+/// foreign keys go back on.
+fn fk_finish(c: &mut Conn, schema: &str, accepted: bool) -> Option<String> {
+	let check = c.query_value(&format!("PRAGMA {}.foreign_key_check", ident::quote(schema)));
+	let violated = check.as_ref().is_ok_and(|v| !matches!(v, Value::Null));
+	let warning = if violated {
+		let _ = c.revert_all();
+		Some(String::from(if accepted {
+			"Error checking foreign keys after table modification. The changes will be reverted."
+		} else {
+			"This table did not pass a foreign-key check. You should run 'Tools ▸ Foreign-Key Check' \
+			 and fix the reported issues."
+		}))
+	} else {
+		c.release_all().err().map(|e| e.to_string())
+	};
+	let restored = c
+		.set_pragma("main", "foreign_keys", "1")
+		.err()
+		.map(|e| e.to_string());
+	warning.or(restored)
+}
+
+/// Drops the edited index (when editing), then creates the new one; the
+/// error says which step failed (DB4S's messages).
+fn index_save(c: &mut Conn, drop: Option<&str>, create: &str) -> Result<(), String> {
+	if let Some(drop) = drop {
+		c.execute(drop, Source::App)
+			.map_err(|e| format!("Deleting the old index failed:\n{e}"))?;
+	}
+	c.execute(create, Source::App)
+		.map_err(|e| format!("Creating the index failed:\n{e}"))
+}
+
+// Group 9: pragmas
+
+/// Sets each edited pragma in order.
+fn set_pragmas(c: &mut Conn, changes: &[(String, String)]) -> crate::Result<String> {
+	let mut done = Vec::new();
+	for (name, value) in changes {
+		c.set_pragma("main", name, value)
+			.map_err(|e| crate::Error::Message(format!("{name} = {value}: {e}")))?;
+		done.push(format!("{name} = {value}"));
+	}
+	Ok(done.join(", "))
+}
+
+// Group 10: tools
+
+/// `VACUUM`s each schema.
+fn vacuum(c: &mut Conn, schemas: &[String]) -> crate::Result<String> {
+	for schema in schemas {
+		c.vacuum(schema)?;
+	}
+	Ok(schemas.join(", "))
+}
+
+/// Writes pending changes, then attaches `path` as `alias`.
+fn attach(c: &mut Conn, path: &Path, alias: &str) -> crate::Result<String> {
+	if c.dirty() {
+		c.release_all()?;
+	}
+	c.attach(path, alias).map(|()| path.display().to_string())
+}
+
+/// Writes pending changes, then detaches `alias`.
+fn detach(c: &mut Conn, alias: &str) -> crate::Result<String> {
+	if c.dirty() {
+		c.release_all()?;
+	}
+	c.detach(alias).map(|()| String::new())
+}
+
+// Group 11: project
+
+/// `project` with the connection's database, read-only state, pragmas and
+/// attachments, as the XML of a project file at `path`.
+fn project_xml(c: &Conn, mut project: Project, path: &Path) -> crate::Result<String> {
+	project.db = c.path().map(Path::to_path_buf);
+	project.sync_from(c)?;
+	Ok(project::write(&project, path, |t| project::schema_columns(c.schema(), t)))
+}
+
 /// Each statement followed, for a table, by its rows as `INSERT`s.
 fn inserts(c: &Conn, objects: &[(String, Option<ObjectId>)]) -> crate::Result<String> {
 	use std::fmt::Write as _;
@@ -440,6 +1057,150 @@ fn inserts(c: &Conn, objects: &[(String, Option<ObjectId>)]) -> crate::Result<St
 		}
 	}
 	Ok(out)
+}
+
+/// A long op's progress: sent as [`Event::Progress`] when its permille
+/// changes; the op stops once its ticket is canceled.
+struct Meter<'a> {
+	/// The op's ticket.
+	ticket:   Ticket,
+	/// The tickets given up on.
+	canceled: &'a Canceled,
+	/// Where events go.
+	out:      &'a mut dyn FnMut(Event),
+	/// The permille last sent, and whether the total was known then.
+	shown:    Option<(u64, bool)>,
+}
+
+impl<'a> Meter<'a> {
+	/// Ticket `ticket`'s progress, sent to `out`.
+	const fn new(ticket: Ticket, canceled: &'a Canceled, out: &'a mut dyn FnMut(Event)) -> Self {
+		Self { ticket, canceled, out, shown: None }
+	}
+
+	/// Reports `progress`; false once the op was canceled.
+	fn tick(&mut self, progress: Progress) -> bool {
+		let Progress { done, total } = progress;
+		let shown = (permille(done, total), total.is_some());
+		if self.shown != Some(shown) {
+			self.shown = Some(shown);
+			(self.out)(Event::Progress { done, total });
+		}
+		!self.canceled.lock().contains(&self.ticket)
+	}
+}
+
+/// `done` of `total` in thousandths (unknown or empty totals: 0).
+fn permille(done: u64, total: Option<u64>) -> u64 {
+	match total {
+		Some(total) if total > 0 => (u128::from(done.min(total)) * 1000 / u128::from(total))
+			.try_into()
+			.unwrap_or(1000),
+		_ => 0,
+	}
+}
+
+/// A failed import's or export's message; `None` when it was stopped.
+fn failure(error: crate::Error) -> Option<String> {
+	match error {
+		crate::Error::Interrupted => None,
+		error => Some(error.to_string()),
+	}
+}
+
+/// Whether each of `sources` has columns named like `sources[selected]`'s
+/// (DB4S `matchSimilar`; a file that can't be read is not).
+fn csv_similar(sources: &[import::Source], opts: &ImportOptions, selected: usize) -> Vec<bool> {
+	let fields: Vec<Option<Vec<import::ImportField>>> = sources
+		.iter()
+		.map(|s| import::fields(s, opts).ok())
+		.collect();
+	let base = fields.get(selected).and_then(Option::as_ref);
+	fields
+		.iter()
+		.map(|f| matches!((base, f), (Some(a), Some(b)) if import::similar(a, b)))
+		.collect()
+}
+
+/// [`Op::CsvImport`]: `source` into `table`.
+fn csv_import(
+	c: &mut Conn,
+	source: &import::Source,
+	table: &str,
+	opts: &ImportOptions,
+	meter: &mut Meter<'_>,
+) -> Result<ImportOutcome, Option<String>> {
+	let _span = tracing::debug_span!("sqlite.import_csv").entered();
+	let result = import::import(c, source, table, opts, &mut |p| meter.tick(p));
+	match &result {
+		Ok(done) => {
+			tracing::debug!(rows = done.rows, created = done.created, "CSV import finished");
+		},
+		Err(crate::Error::Interrupted) => {},
+		Err(_) => tracing::warn!("CSV import failed"),
+	}
+	result.map(ImportOutcome::Csv).map_err(failure)
+}
+
+/// [`Op::SqlImport`]: the script from `source`, progress in bytes.
+fn sql_import(
+	c: &mut Conn,
+	source: &import::Source,
+	mode: run::Batch,
+	meter: &mut Meter<'_>,
+) -> Result<ImportOutcome, Option<String>> {
+	let _span = tracing::debug_span!("sqlite.import_sql").entered();
+	let result = import::import_sql(c, source, mode, &mut |p| {
+		let total = u64::try_from(p.total).unwrap_or(u64::MAX);
+		let done = u64::try_from(p.done).unwrap_or(total);
+		meter.tick(Progress { done, total: Some(total) })
+	});
+	match &result {
+		Ok(violations) => tracing::debug!(violations, "SQL import ended"),
+		Err(crate::Error::Interrupted) => {},
+		Err(_) => tracing::warn!("SQL import failed"),
+	}
+	result
+		.map(|violations| ImportOutcome::Sql { violations })
+		.map_err(failure)
+}
+
+/// [`Op::Export`]: `given` into `dest`; the rows written.
+fn export_given(
+	c: &Conn,
+	given: &Given,
+	format: &DataFormat,
+	dest: &Dest,
+	meter: &mut Meter<'_>,
+) -> Result<u64, Option<String>> {
+	let _span = tracing::debug_span!("sqlite.export_data").entered();
+	let Dest::File(path) = dest;
+	let tick = &mut |p| meter.tick(p);
+	let result = match given {
+		Given::Sql(sql) => export::export_to_file(c, sql, path, format, tick),
+		Given::Rows { columns, rows } => {
+			export::export_rows_to_file(c, columns, rows, path, format, tick)
+		},
+	};
+	result.map_err(failure)
+}
+
+/// [`Op::ExportTables`]: each table into its file, until a stop.
+fn export_tables(
+	c: &Conn,
+	files: Vec<(ObjectId, Dest)>,
+	format: &DataFormat,
+	meter: &mut Meter<'_>,
+) -> Vec<Result<u64, Option<String>>> {
+	let _span = tracing::debug_span!("sqlite.export_tables", files = files.len()).entered();
+	let files: Vec<(ObjectId, PathBuf)> = files
+		.into_iter()
+		.map(|(table, Dest::File(path))| (table, path))
+		.collect();
+	export::export_tables(c, &files, format, &mut |p| meter.tick(p))
+		.into_iter()
+		.map(|done| done.result.map_err(failure))
+		.collect()
 }
 
 #[cfg(test)]
@@ -602,5 +1363,167 @@ mod tests {
 			&mut |_| {},
 		);
 		assert!(matches!(bad, Reply::Found(Err(_))));
+	}
+
+	#[test]
+	fn a_script_pauses_at_its_query_and_at_its_end() {
+		use crate::{
+			ops::{Event, Paused},
+			run::{Outcome, Scope, Step},
+		};
+
+		let mut s = session(2, PageCaps::default());
+		let text = String::from("CREATE TABLE u(x); SELECT * FROM t; INSERT INTO u VALUES(1);");
+		let at = 0..text.len();
+		let mut ran = Vec::new();
+		let first = s.apply(6, Op::RunStart { text, scope: Scope::All, at }, &mut |e| {
+			if let Event::Ran(statement) = e {
+				ran.push(statement.sql);
+			}
+		});
+		let Reply::Paused(Paused { step: Ok(Some(Step::Statement(query))), schema: None, .. }) =
+			first
+		else {
+			panic!("didn't pause at the query: {first:?}");
+		};
+		assert_eq!(query.outcome, Outcome::Rows { sql: String::from("SELECT * FROM t;") });
+		assert_eq!(ran, ["CREATE TABLE u(x);"]);
+		ran.clear();
+		let second = s.apply(7, Op::RunContinue, &mut |e| {
+			if let Event::Ran(statement) = e {
+				ran.push(statement.sql);
+			}
+		});
+		let Reply::Paused(Paused { step: Ok(None), status, schema: Some(schema) }) = second else {
+			panic!("didn't pause at the end: {second:?}");
+		};
+		assert_eq!(ran, ["INSERT INTO u VALUES(1);"]);
+		assert!(status.dirty);
+		assert!(
+			schema
+				.relation(&crate::ObjectId::main(String::from("u")))
+				.is_some(),
+			"the run's table is in the schema it hands back"
+		);
+		let after = s.apply(8, Op::RunContinue, &mut |_| {});
+		assert!(matches!(after, Reply::Paused(Paused { step: Ok(None), .. })), "{after:?}");
+	}
+
+	#[test]
+	fn exports_and_imports_report_progress_and_stop_when_canceled() {
+		use crate::{
+			csv::CsvOptions,
+			export::{DataFormat, DumpOptions},
+			import::{ImportOptions, ImportOutcome, Imported, Source as CsvSource},
+			ops::{Dest, Event, Given},
+		};
+
+		let mut s = session(600, PageCaps::default());
+		let dir = tempfile::tempdir().unwrap();
+		let csv = dir.path().join("t.csv");
+		let header = CsvOptions { header: true, ..CsvOptions::default() };
+		let mut progress = 0;
+		let exported = s.apply(
+			9,
+			Op::Export {
+				given:  Given::Sql(String::from("SELECT a, b FROM t")),
+				format: DataFormat::Csv(header),
+				dest:   Dest::File(csv.clone()),
+			},
+			&mut |e| {
+				if matches!(e, Event::Progress { .. }) {
+					progress += 1;
+				}
+			},
+		);
+		assert!(matches!(&exported, Reply::Exported(r) if r[..] == [Ok(600)]), "{exported:?}");
+		assert!(progress > 0, "the export reported progress");
+
+		let opts = ImportOptions { header: true, ..ImportOptions::default() };
+		let source = CsvSource::File(csv);
+		let imported = s.apply(
+			10,
+			Op::CsvImport {
+				source: source.clone(),
+				table:  String::from("back"),
+				opts:   opts.clone(),
+			},
+			&mut |_| {},
+		);
+		let Reply::Imported(Ok(ImportOutcome::Csv(Imported { rows: 600, created: true, .. }))) =
+			imported
+		else {
+			panic!("didn't import: {imported:?}");
+		};
+
+		// Canceled: the import stops at its first report and keeps nothing.
+		s.canceled().lock().insert(11);
+		let stopped =
+			s.apply(11, Op::CsvImport { source, table: String::from("gone"), opts }, &mut |_| {});
+		assert!(matches!(stopped, Reply::Imported(Err(None))), "{stopped:?}");
+		assert!(
+			s.conn()
+				.schema()
+				.relation(&crate::ObjectId::main("gone"))
+				.is_none()
+		);
+
+		s.canceled().lock().insert(12);
+		let sql = dir.path().join("dump.sql");
+		let dumped = s.apply(
+			12,
+			Op::Dump { options: DumpOptions::default(), dest: Dest::File(sql.clone()) },
+			&mut |_| {},
+		);
+		assert!(matches!(&dumped, Reply::Exported(r) if r[..] == [Err(None)]), "{dumped:?}");
+		assert!(!sql.exists(), "a stopped dump writes nothing");
+	}
+
+	#[test]
+	fn record_edits_and_replace_all_land() {
+		let mut s = session(3, PageCaps::default());
+		let t = crate::ObjectId::main("t");
+		let set = s.apply(
+			20,
+			Op::SetCells {
+				table:    t.clone(),
+				cells:    vec![(String::from("a"), Value::Integer(1), Value::Integer(10))],
+				pseudo:   Vec::new(),
+				encoding: None,
+			},
+			&mut |_| {},
+		);
+		assert!(matches!(&set, Reply::Landed(l) if l.result.is_ok() && l.status.dirty), "{set:?}");
+		let added = s.apply(21, Op::AddRecord { table: t.clone() }, &mut |_| {});
+		assert!(matches!(added, Reply::Record(Ok(Some(Value::Integer(4))))), "{added:?}");
+		let search = find::Search {
+			sql:      String::from("SELECT rowid, a, b FROM t"),
+			encoding: None,
+			cols:     vec![2],
+			rows:     4,
+			start:    (0, 0),
+			include:  true,
+			back:     false,
+		};
+		let replaced = s.apply(
+			22,
+			Op::ReplaceAll {
+				search,
+				pattern: String::from("row"),
+				options: find::Options::default(),
+				with: String::from("line"),
+				columns: vec![(String::from("a"), None), (String::from("b"), None)],
+				table: t,
+				pseudo: Vec::new(),
+			},
+			&mut |_| {},
+		);
+		let Reply::Landed(landed) = replaced else {
+			panic!("{replaced:?}");
+		};
+		assert_eq!(landed.result.as_deref(), Ok("3 replacement(s) made."));
+		let sql = String::from("SELECT b FROM t WHERE a = 10");
+		let value = s.apply(23, Op::Value { sql }, &mut |_| {});
+		assert!(matches!(&value, Reply::Value(Ok(Value::Text(b))) if b == "line 1"), "{value:?}");
 	}
 }

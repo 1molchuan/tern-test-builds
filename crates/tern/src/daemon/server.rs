@@ -105,10 +105,17 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 mod fork;
 #[cfg(unix)]
 mod handoff;
-pub(crate) mod park;
+mod notebooks;
+#[cfg_attr(
+	target_os = "ios",
+	allow(dead_code, reason = "hosted sessions park only where they run")
+)]
+mod park;
 mod plugins;
 mod prompt;
 mod put;
+mod recordings;
+mod sqlite;
 
 use plugins::Hook;
 use put::PutJob;
@@ -139,6 +146,8 @@ const MAX_TREES: usize = 8;
 const MAX_SCREENS: usize = 4;
 /// Most git sessions (repository engines) one client may keep open.
 const MAX_GITS: usize = 32;
+/// Most profile sessions (recordings followed) one client may keep open.
+const MAX_PROFILES: usize = 16;
 /// Most process sessions (samplers) one client may keep open.
 #[cfg(not(target_os = "ios"))]
 const MAX_PROCS: usize = 4;
@@ -146,6 +155,50 @@ const MAX_PROCS: usize = 4;
 /// sessions (AI staging fans out 16 at once).
 #[cfg(not(target_os = "ios"))]
 const MAX_OMP_POSTS: usize = 64;
+/// Most omp sessions one client may hold a hosted Carly through.
+#[cfg(not(target_os = "ios"))]
+const MAX_CARLY_SESSIONS: usize = 1;
+/// Most live hosted Carlys per daemon: each holds an omp child of hundreds
+/// of megabytes until it idles out.
+#[cfg(not(target_os = "ios"))]
+const MAX_HOSTED: usize = 8;
+/// How long a hosted Carly nobody holds stays parked.
+#[cfg(not(target_os = "ios"))]
+const CARLY_PARK: Duration = Duration::from_mins(10);
+/// Most parked hosted Carlys (the oldest is retired first).
+#[cfg(not(target_os = "ios"))]
+const CARLY_PARKED: usize = 8;
+/// Most bytes of a hosted Carly's replies kept for a reconnect.
+#[cfg(not(target_os = "ios"))]
+const CARLY_BACKLOG: usize = 1 << 20;
+
+/// A hosted Carly's key: who acts and the window key.
+#[cfg(not(target_os = "ios"))]
+type CarlyKey = (super::identity::Actor, String);
+
+/// A hosted Carly ([`super::omp::OmpRequest::Agent`]).
+#[cfg(not(target_os = "ios"))]
+struct Hosted {
+	/// Her thread.
+	worker:  stencil_carly::worker::Worker,
+	/// The client and omp session holding her.
+	holder:  (u64, u64),
+	/// The last reply number sent.
+	seq:     u64,
+	/// The replies sent, for a reconnect to pick up after what it saw.
+	backlog: park::Backlog,
+}
+
+/// Where hosted Carlys keep their files: the memory (`config/carly`) and
+/// Tern's Carly cache folder (`cache/Tern/carly`).
+#[cfg(not(target_os = "ios"))]
+#[derive(Clone, Debug)]
+struct CarlyDirs {
+	/// The memory workspace.
+	workspace: PathBuf,
+	/// The cache folder.
+	cache:     PathBuf,
+}
 
 /// A client's process session: the sampler, and the last sample sent.
 #[cfg(not(target_os = "ios"))]
@@ -229,6 +282,12 @@ enum Note {
 		/// The session.
 		id:     u64,
 	},
+	/// A client's avatar fetcher resolved pictures.
+	#[cfg(not(target_os = "ios"))]
+	GitAvatars {
+		/// The client.
+		client: u64,
+	},
 	/// A client's screen sharing session has events ready.
 	Screen {
 		/// The client.
@@ -236,6 +295,8 @@ enum Note {
 		/// The session.
 		id:     u64,
 	},
+	/// A recording has news ([`recordings::Recordings::events`]).
+	Profile(super::profile::Key),
 	/// A client's process session sampled.
 	Procs {
 		/// The client.
@@ -251,6 +312,22 @@ enum Note {
 	/// The prompt engine has fresh values for panes' bars
 	/// ([`Daemon::prompt_values`]).
 	Prompt,
+	/// A hosted Carly queued replies ([`Daemon::carly_events`]).
+	#[cfg(not(target_os = "ios"))]
+	Carly(CarlyKey),
+	/// A kernel ([`notebooks::Kernels`]) queued events, or its start
+	/// answered ([`Daemon::notebook_events`]).
+	#[cfg(not(target_os = "ios"))]
+	Notebook {
+		/// The kernel.
+		kernel: u64,
+	},
+	/// A SQLite engine ([`sqlite::Feeds`]) queued events
+	/// ([`Daemon::sqlite_events`]).
+	Sqlite {
+		/// Its feed.
+		feed: u64,
+	},
 	/// The server of the tmux client in front of a pane said where the tmux
 	/// pane it shows works (`None`: it did not answer).
 	Tmux {
@@ -480,54 +557,65 @@ impl Pane {
 /// One connection: a window, a script, or a client on another machine.
 struct Client {
 	/// Its writer thread's queue.
-	tx:       Sender<Bytes>,
+	tx:        Sender<Bytes>,
 	/// It said hello with the right version.
-	ready:    bool,
+	ready:     bool,
 	/// The protocol level its hello gave ([`wire::VERSION`] of its build).
-	version:  u32,
+	version:   u32,
 	/// Who it is: what the network service verified, else the daemon's
 	/// own user.
-	identity: Identity,
+	identity:  Identity,
 	/// What it is (a hello the network service stamped is remote).
-	kind:     ClientKind,
+	kind:      ClientKind,
 	/// When it said hello, in milliseconds since the Unix epoch.
-	since:    u64,
+	since:     u64,
 	/// The events it hears.
-	events:   Events,
+	events:    Events,
 	/// Its Files tree sessions' engines by session id.
-	fs:       HashMap<u64, Worker>,
+	fs:        HashMap<u64, Worker>,
 	/// Its screen sharing sessions by session id.
-	screens:  HashMap<u64, Screen>,
+	screens:   HashMap<u64, Screen>,
 	/// Its git sessions' engines by session id.
-	gits:     HashMap<u64, GitWorker>,
+	gits:      HashMap<u64, GitWorker>,
 	/// Its process sessions by session id.
-	procs:    HashMap<u64, ProcsFeed>,
+	procs:     HashMap<u64, ProcsFeed>,
+	/// The recording each of its profile sessions follows, by session id
+	/// ([`MAX_PROFILES`] at most).
+	profiles:  HashMap<u64, super::profile::Key>,
 	/// Its repository finds running ([`MAX_GIT_FINDS`] at most).
 	#[cfg(not(target_os = "ios"))]
-	finds:    Arc<GitFinds>,
+	finds:     Arc<GitFinds>,
+	/// Its git sessions' avatar fetcher, once one asked.
+	#[cfg(not(target_os = "ios"))]
+	avatars:   Option<GitAvatars>,
 	/// Its omp sessions' posts by session id.
 	#[cfg(not(target_os = "ios"))]
-	omps:     HashMap<u64, Arc<OmpPosts>>,
+	omps:      HashMap<u64, Arc<OmpPosts>>,
 	/// Its omp posts in flight, across its sessions ([`MAX_OMP_POSTS`] at
 	/// most).
 	#[cfg(not(target_os = "ios"))]
-	posting:  Arc<std::sync::atomic::AtomicUsize>,
+	posting:   Arc<std::sync::atomic::AtomicUsize>,
+	/// Its notebook sessions by session id.
+	#[cfg(not(target_os = "ios"))]
+	notebooks: HashMap<u64, notebooks::Session>,
+	/// Its SQLite sessions' feeds ([`sqlite::Feeds`]) by session id.
+	sqlites:   HashMap<u64, u64>,
 	/// A local window that runs browser ops ([`Request::Browsers`]).
-	browsers: bool,
+	browsers:  bool,
 	/// A window that takes relayed opens ([`Request::Opens`]).
-	opens:    bool,
+	opens:     bool,
 	/// The window key it shows or scripts (empty: the first window).
-	window:   String,
+	window:    String,
 	/// The next id of the block its welcome gave it, for what the daemon
 	/// makes on its behalf (a JSON script's forks).
-	next_id:  u64,
+	next_id:   u64,
 	/// A JSON script ([`json`]): it says only hello and its ops, so it hears
 	/// only its welcome and their answers, through [`Self::frame`] (forks
 	/// through [`json::fork_answer`]).
-	json:     bool,
+	json:      bool,
 	/// Its window closed for good ([`Request::CloseWindow`]): it no longer
 	/// shows its key, though its connection has not ended yet.
-	closed:   bool,
+	closed:    bool,
 }
 
 impl Client {
@@ -565,111 +653,133 @@ struct Waiter {
 /// The daemon's state.
 struct Daemon {
 	/// Panes by id.
-	panes:        BTreeMap<u64, Pane>,
+	panes:          BTreeMap<u64, Pane>,
 	/// Connections by id.
-	clients:      HashMap<u64, Client>,
+	clients:        HashMap<u64, Client>,
 	/// Waits not answered yet, oldest first.
-	waits:        Vec<Waiter>,
+	waits:          Vec<Waiter>,
 	/// The structure the last window of each key sent, by window key.
-	layouts:      BTreeMap<String, String>,
+	layouts:        BTreeMap<String, String>,
 	/// The next window's id block.
-	next_block:   u64,
+	next_block:     u64,
 	/// The colors programs get.
-	theme:        Theme,
+	theme:          Theme,
 	/// The window focused last (browser ops go to it).
-	focused:      Option<u64>,
+	focused:        Option<u64>,
 	/// The window whose sizes apply, by window key.
-	sizing:       HashMap<String, u64>,
+	sizing:         HashMap<String, u64>,
 	/// The socket the daemon listens on (panes learn it to ask back).
-	socket:       PathBuf,
+	socket:         PathBuf,
 	/// Stop flags of running listings by window and listing id.
-	listings:     HashMap<(u64, u64), Arc<AtomicBool>>,
+	listings:       HashMap<(u64, u64), Arc<AtomicBool>>,
 	/// The daemon's own user at this machine (local windows' identity).
-	local:        Identity,
+	local:          Identity,
 	/// What the screens tell programs in the surface `hello` (the daemon's
 	/// screens answer it), and whether new panes' shells get
 	/// `TERN_LENSES`/`TERN_COMPLETE`: the user's settings until a window
 	/// says ([`Request::Surfaces`]; kept in the state file).
-	surfaces:     SurfaceEnv,
+	surfaces:       SurfaceEnv,
 	/// A window said [`Self::surfaces`] (or the state file kept what one
 	/// said): saved with the state, overriding the settings next start.
-	told:         bool,
+	told:           bool,
 	/// Lines of scrollback each pane keeps: the user's `scrollback_lines`
 	/// setting, then what a window says ([`Request::Scrollback`]).
-	scrollback:   usize,
+	scrollback:     usize,
 	/// The surface clock's origin (TSP chunk timeouts, `elapsed` ages).
-	started:      Instant,
+	started:        Instant,
 	/// The state file.
-	store:        Store,
+	store:          Store,
 	/// Panes changed (output, sizes, exits) since the last save.
-	dirty:        bool,
+	dirty:          bool,
 	/// A structure arrived since the last save.
-	relaid:       bool,
+	relaid:         bool,
 	/// The state file may hold a structure (one was saved, restored or
 	/// handed over): [`Daemon::state`] empties it once none is left.
-	stored:       bool,
+	stored:         bool,
 	/// When the state was last saved.
-	saved_at:     Option<Instant>,
+	saved_at:       Option<Instant>,
 	/// Since when no client is attached and no program runs (`None` while
 	/// one is or does): [`Daemon::idled_out`].
-	idle_since:   Option<Instant>,
+	idle_since:     Option<Instant>,
 	/// A client has connected since the daemon started, so it idles out
 	/// after [`IDLE_EXIT`] rather than [`FIRST_CLIENT`].
-	joined:       bool,
+	joined:         bool,
 	/// A local window asked it to stop ([`Request::Stop`]): the loop ends
 	/// as on a stop signal.
-	stopping:     bool,
+	stopping:       bool,
 	/// A local window asked it to become another build
 	/// ([`Request::Upgrade`]): the client, its question's id and the
 	/// executable.
-	upgrade:      Option<(u64, u64, String)>,
+	upgrade:        Option<(u64, u64, String)>,
 	/// The lock file and listening socket a `tern daemon` process keeps
 	/// open across the `exec` of an upgrade (`None` in process: tests and
 	/// stand-ins never `exec`).
 	#[cfg(unix)]
-	held:         Option<(RawFd, RawFd)>,
+	held:           Option<(RawFd, RawFd)>,
 	/// The note channel, for Files tree engines' wakes (and on Windows
 	/// panes' reader and exit threads).
-	notes:        Arc<Notes>,
+	notes:          Arc<Notes>,
 	/// The file hub: open files' buffers, saves, watching, journals
 	/// (`None` when its threads could not start).
-	files:        Option<Hub>,
+	files:          Option<Hub>,
 	/// The canvas hub: open canvases' records, autosaves (`None` when its
 	/// threads could not start).
-	canvases:     Option<canvas::hub::Hub>,
+	canvases:       Option<canvas::hub::Hub>,
 	/// The hubs were told which notes and canvases the structure names
 	/// (once: orphaned ones are looked for then).
-	notes_told:   bool,
+	notes_told:     bool,
 	/// Scripts' browser ops in flight to windows, and which window each
 	/// automated browser block lives in; CLIs' opens in flight.
-	relay:        Relay,
+	relay:          Relay,
 	/// The host halves of this machine's plugins (`None`: none load here).
 	#[cfg(not(target_os = "ios"))]
-	plugins:      Option<stencil_plugins::host::Runtime>,
+	plugins:        Option<stencil_plugins::host::Runtime>,
 	/// The writer thread's queue for [`Request::Put`] chunks (`None` until
 	/// the first).
-	puts:         Option<Sender<PutJob>>,
+	puts:           Option<Sender<PutJob>>,
 	/// How Tern-rendered prompts look: the user's settings until a window
 	/// says ([`Request::PromptConfig`]); every native prompt takes it.
-	prompt:       PromptConfig,
+	prompt:         PromptConfig,
 	/// A window's preview of a config ([`Request::PromptPreview`]), shown
 	/// instead of [`Self::prompt`] while set.
-	preview:      Option<PromptConfig>,
+	preview:        Option<PromptConfig>,
 	/// The prompt engine and the panes it computes bars for.
-	prompts:      crate::session::prompt::Prompts,
+	prompts:        crate::session::prompt::Prompts,
 	/// The user's `omp auth-gateway stdio`, shared by every client's omp
 	/// session posts (`None` until the first).
 	#[cfg(not(target_os = "ios"))]
-	omp:          Option<stencil_git::omp::Omp>,
+	omp:            Option<stencil_git::omp::Omp>,
 	/// Builds the gateway's omp command (the user's omp; tests stand one in).
 	#[cfg(not(target_os = "ios"))]
-	omp_launcher: stencil_git::omp::Launcher,
+	omp_launcher:   stencil_git::omp::Launcher,
+	/// Hosted Carlys someone holds.
+	#[cfg(not(target_os = "ios"))]
+	carlys:         HashMap<CarlyKey, Hosted>,
+	/// Hosted Carlys whose holder went, for a reconnect to adopt.
+	#[cfg(not(target_os = "ios"))]
+	parked_carlys:  park::Parked<CarlyKey, Hosted>,
+	/// Builds hosted Carlys' omp command (tests stand one in).
+	#[cfg(not(target_os = "ios"))]
+	carly_launcher: stencil_carly::Launcher,
+	/// Where hosted Carlys keep their files (`None`: no config or cache
+	/// folder).
+	#[cfg(not(target_os = "ios"))]
+	carly_dirs:     Option<CarlyDirs>,
+	/// The kernels notebook sessions run, live, starting and parked.
+	#[cfg(not(target_os = "ios"))]
+	kernels:        notebooks::Kernels,
+	/// The engines SQLite sessions run, live and parked.
+	sqlites:        sqlite::Feeds,
+	/// The profiles this daemon records for windows, which outlive them.
+	recordings:     recordings::Recordings,
 }
 
 /// Why the loop ended.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum End {
-	/// No window and nothing running: nothing is left to restore.
+	/// No window and nothing running. Its programs may have been killed
+	/// rather than quit (a host shutting down), so the next daemon restores
+	/// what it saved.
 	Idle,
 	/// Polling failed.
 	Failed,
@@ -703,6 +813,28 @@ pub fn serve(socket: &Path) -> io::Result<()> {
 /// When the socket, its lock or the signal handlers cannot be set up.
 pub(super) fn serve_process(socket: &Path, handoff: Option<&Path>) -> io::Result<Option<i32>> {
 	serve_with(socket, Host::Process(handoff))
+}
+
+/// The omp and folders hosted Carlys get on the daemons tests serve, by
+/// socket ([`carly_for_tests`]).
+#[cfg(all(test, not(target_os = "ios")))]
+static CARLY_FOR_TESTS: parking_lot::Mutex<
+	std::collections::BTreeMap<PathBuf, (stencil_carly::Launcher, CarlyDirs)>,
+> = parking_lot::Mutex::new(std::collections::BTreeMap::new());
+
+/// Has the daemon a test is about to serve on `socket` run hosted Carlys
+/// with `launcher`, keeping their memory in `workspace` and their state in
+/// `cache`.
+#[cfg(all(test, not(target_os = "ios")))]
+pub(crate) fn carly_for_tests(
+	socket: &Path,
+	launcher: stencil_carly::Launcher,
+	workspace: PathBuf,
+	cache: PathBuf,
+) {
+	CARLY_FOR_TESTS
+		.lock()
+		.insert(socket.to_owned(), (launcher, CarlyDirs { workspace, cache }));
 }
 
 /// Where a daemon runs.
@@ -766,6 +898,11 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	{
 		daemon.held = held;
 	}
+	#[cfg(all(test, not(target_os = "ios")))]
+	if let Some((launcher, dirs)) = CARLY_FOR_TESTS.lock().remove(socket) {
+		daemon.carly_launcher = launcher;
+		daemon.carly_dirs = Some(dirs);
+	}
 	// Panes started before any window says (restored ones, scripts') follow
 	// the settings.
 	let settings = Settings::load();
@@ -780,7 +917,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	match handoff {
 		#[cfg(unix)]
 		Some(handoff) => daemon.take_over(handoff),
-		// Holding the socket, a state file left is a crashed daemon's.
+		// Holding the socket, a state file left is an earlier daemon's.
 		_ => {
 			if let Some(saved) = daemon.store.load() {
 				daemon.restore(saved);
@@ -789,15 +926,18 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	}
 	let end = daemon.run(wakeup, &claim);
 	daemon.stop_plugins();
-	let signal = if let End::Stopped(signal) = end {
-		// The programs die with the daemon: what they showed last is saved
-		// for the next one to restore.
-		if let Some(saved) = daemon.state() {
-			daemon.store.save(saved);
-		}
-		signal
-	} else {
-		None
+	// What the programs showed last is saved for the next daemon to restore:
+	// stopped, they die with this one; idle, they ended while no window
+	// watched. An orphaned daemon's socket, and so its state file, may be
+	// another daemon's by now.
+	if matches!(end, End::Stopped(_) | End::Idle)
+		&& let Some(saved) = daemon.state()
+	{
+		daemon.store.save(saved);
+	}
+	let signal = match end {
+		End::Stopped(signal) => signal,
+		End::Idle | End::Failed | End::Orphaned => None,
 	};
 	tracing::info!(
 		kind = match end {
@@ -808,7 +948,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 		},
 		"daemon stopped"
 	);
-	daemon.store.close(end == End::Idle);
+	daemon.store.close();
 	drop(claim);
 	Ok(signal)
 }
@@ -983,6 +1123,23 @@ impl Daemon {
 			omp: None,
 			#[cfg(not(target_os = "ios"))]
 			omp_launcher: stencil_login::omp::command,
+			#[cfg(not(target_os = "ios"))]
+			carlys: HashMap::new(),
+			#[cfg(not(target_os = "ios"))]
+			parked_carlys: park::Parked::new(CARLY_PARK, CARLY_PARKED),
+			#[cfg(not(target_os = "ios"))]
+			carly_launcher: Arc::new(crate::omp::carly_command),
+			#[cfg(not(target_os = "ios"))]
+			carly_dirs: crate::settings::config_dir()
+				.zip(stencil_platform::user::Env::current().cache_dir("Tern"))
+				.map(|(config, cache)| CarlyDirs {
+					workspace: config.join("carly"),
+					cache:     cache.join("carly"),
+				}),
+			#[cfg(not(target_os = "ios"))]
+			kernels: notebooks::Kernels::default(),
+			sqlites: sqlite::Feeds::default(),
+			recordings: recordings::Recordings::default(),
 		}
 	}
 
@@ -1273,6 +1430,11 @@ impl Daemon {
 				self.follow_dirs();
 				followed = Instant::now();
 			}
+			#[cfg(not(target_os = "ios"))]
+			self.sweep_carlys();
+			#[cfg(not(target_os = "ios"))]
+			self.sweep_notebooks();
+			self.sweep_sqlites(Instant::now());
 			#[cfg(unix)]
 			if asked.elapsed() >= PASSWORD_EVERY && self.watched() {
 				self.check_passwords();
@@ -1503,7 +1665,8 @@ impl Daemon {
 		}
 	}
 
-	/// Takes over what a crashed daemon saved: its structure for the next
+	/// Takes over what the daemon before it saved (it crashed, was stopped
+	/// or idled out): its structure for the next
 	/// window, and each pane afresh in its last directory at its last size,
 	/// under its saved screen and scrollback (its surfaces closed, read-only
 	/// there): an agent pane whose chat session is known resuming it
@@ -1909,12 +2072,18 @@ impl Daemon {
 					screens: HashMap::new(),
 					gits: HashMap::new(),
 					procs: HashMap::new(),
+					profiles: HashMap::new(),
 					#[cfg(not(target_os = "ios"))]
 					finds: Arc::default(),
+					#[cfg(not(target_os = "ios"))]
+					avatars: None,
 					#[cfg(not(target_os = "ios"))]
 					omps: HashMap::new(),
 					#[cfg(not(target_os = "ios"))]
 					posting: Arc::default(),
+					#[cfg(not(target_os = "ios"))]
+					notebooks: HashMap::new(),
+					sqlites: HashMap::new(),
 					browsers: false,
 					opens: false,
 					window: String::new(),
@@ -1936,14 +2105,28 @@ impl Daemon {
 					retire(client.screens.drain().map(|(_, screen)| screen).collect());
 					retire(client.gits.drain().map(|(_, worker)| worker).collect());
 					retire(client.procs.drain().map(|(_, feed)| feed).collect());
+					// Its recordings go on, followed by others or none.
+					self.recordings.leave(id);
 					// Finds still running answer nobody.
 					#[cfg(not(target_os = "ios"))]
 					client.finds.gone.store(true, Ordering::Relaxed);
+					#[cfg(not(target_os = "ios"))]
+					retire(client.avatars.take().into_iter().collect());
 					// Nor do omp posts.
 					#[cfg(not(target_os = "ios"))]
 					for posts in client.omps.values() {
 						posts.gone.store(true, Ordering::Relaxed);
 					}
+					// Its hosted Carly parks, or ends with a window closed
+					// for good.
+					#[cfg(not(target_os = "ios"))]
+					self.carly_release(|holder| holder.0 == id, !client.closed);
+					// Its kernels park, or end with a window closed for good.
+					#[cfg(not(target_os = "ios"))]
+					self.notebooks_gone(id, client.closed);
+					// Its databases park, or close with a window closed for
+					// good.
+					self.sqlites_gone(id, client.closed);
 					if client.ready {
 						self.emit(&Event::ClientLeft(client.info(id)));
 					}
@@ -1980,12 +2163,23 @@ impl Daemon {
 			},
 			Note::Fs { client, id } => self.fs_events(client, id),
 			Note::Git { client, id } => self.git_events(client, id),
+			#[cfg(not(target_os = "ios"))]
+			Note::GitAvatars { client } => self.git_avatars(client),
 			Note::Screen { client, id } => self.screen_events(client, id),
 			Note::Procs { client, id } => self.procs_events(client, id),
+			Note::Profile(key) => {
+				let sends = self.recordings.events(key);
+				self.send_profiles(sends);
+			},
 			Note::Pane(id) => self.pane_wrote(id),
 			Note::Plugins => self.plugins_ready(),
 			Note::Tmux { pane, dir } => self.tmux_answered(pane, dir),
 			Note::Prompt => self.prompt_values(),
+			#[cfg(not(target_os = "ios"))]
+			Note::Carly(key) => self.carly_events(&key),
+			#[cfg(not(target_os = "ios"))]
+			Note::Notebook { kernel } => self.notebook_events(kernel),
+			Note::Sqlite { feed } => self.sqlite_events(feed),
 		}
 	}
 
@@ -2241,7 +2435,10 @@ impl Daemon {
 			Request::Fs { id, request } => self.fs_request(from, id, request),
 			Request::Git { id, json } => self.git_request(from, id, &json),
 			Request::Procs { id, json } => self.procs_request(from, id, &json),
+			Request::Profile { id, json } => self.profile_request(from, id, &json),
 			Request::Omp { id, json } => self.omp_request(from, id, &json),
+			Request::Notebook { id, json } => self.notebook_request(from, id, &json),
+			Request::Sqlite { id, json } => self.sqlite_request(from, id, &json),
 			Request::PromptConfig(config) => self.set_prompt_config(config),
 			Request::PromptPreview(preview) => self.set_prompt_preview(preview),
 			Request::Screen { id, request } => self.screen_request(from, id, request),
@@ -2424,7 +2621,9 @@ impl Daemon {
 	/// ([`super::git::GitRequest`] JSON): `Find` answers from a thread of
 	/// its own, `Open` starts (or replaces) the session's engine (at most
 	/// [`MAX_GITS`] per client: more fail under the open's ticket), `Job`
-	/// goes to the engine and `Close` ends it.
+	/// goes to the engine and `Close` ends it; `Create` makes a repository
+	/// on a thread of its own ([`git_create`]) and `Avatar` asks the
+	/// client's avatar fetcher ([`GitAvatars`]).
 	#[cfg(not(target_os = "ios"))]
 	fn git_request(&mut self, from: u64, id: u64, json: &str) {
 		use stencil_files::proto::path_string;
@@ -2501,6 +2700,30 @@ impl Daemon {
 				}
 			},
 			GitRequest::Close => retire(client.gits.remove(&id).into_iter().collect()),
+			GitRequest::Create { how, config } => git_create(client, id, how, config),
+			GitRequest::Avatar { email, github } => {
+				let notes = Arc::clone(&self.notes);
+				client
+					.avatars
+					.get_or_insert_with(|| GitAvatars::new(from, notes))
+					.ask(id, email, github);
+			},
+		}
+	}
+
+	/// Sends client `client` the avatars its fetcher resolved, each under
+	/// the git session that last asked for it.
+	#[cfg(not(target_os = "ios"))]
+	fn git_avatars(&self, client: u64) {
+		let Some(c) = self.clients.get(&client) else {
+			return;
+		};
+		let Some(avatars) = &c.avatars else {
+			return;
+		};
+		for (email, avatar) in avatars.fetcher.drain() {
+			let id = avatars.asked.get(&email).copied().unwrap_or_default();
+			send_git(&c.tx, id, &super::git::GitReply::Avatar { email, avatar });
 		}
 	}
 
@@ -2632,6 +2855,85 @@ impl Daemon {
 	#[allow(clippy::unused_self, reason = "the desktop build's signature")]
 	const fn procs_events(&mut self, _: u64, _: u64) {}
 
+	/// Hands client `from`'s profile session `id` a request
+	/// ([`super::profile::ProfileRequest`] JSON): `Record` starts a
+	/// recording in the daemon's table (or follows the one under its key),
+	/// `Watch` follows one, `Stop` and `Cancel` act on the one the session
+	/// follows, `Close` stops following it. At most [`MAX_PROFILES`]
+	/// sessions per client.
+	fn profile_request(&mut self, from: u64, id: u64, json: &str) {
+		use super::profile::{ProfileReply, ProfileRequest};
+
+		let request = match serde_json::from_str::<ProfileRequest>(json) {
+			Ok(request) => request,
+			Err(error) => {
+				tracing::warn!(from, id, %error, "malformed profile request");
+				return;
+			},
+		};
+		let Some(client) = self.clients.get_mut(&from) else {
+			return;
+		};
+		let watcher = (from, id);
+		let sends = match request {
+			ProfileRequest::Record { key, .. } | ProfileRequest::Watch { key } => {
+				if !client.profiles.contains_key(&id) && client.profiles.len() >= MAX_PROFILES {
+					let why = String::from("Too many profiles followed at once");
+					send_profile(&client.tx, id, &ProfileReply::Refused(why));
+					return;
+				}
+				if let Some(old) = client.profiles.insert(id, key)
+					&& old != key
+				{
+					self.recordings.close(watcher, old);
+				}
+				let sends = match request {
+					ProfileRequest::Record { key, pid, process, secs, forget } => {
+						let notes = Arc::clone(&self.notes);
+						let wake: stencil_platform::profile::Wake = Arc::new(move || {
+							let _ = notes.send(Note::Profile(key));
+						});
+						self
+							.recordings
+							.record(watcher, key, pid, &process, secs, forget.as_deref(), wake)
+					},
+					_ => self.recordings.watch(watcher, key),
+				};
+				// A session the daemon follows nothing for keeps no entry.
+				if sends.iter().any(|(w, reply)| {
+					*w == watcher && matches!(reply, ProfileReply::Unknown | ProfileReply::Refused(_))
+				}) {
+					client.profiles.remove(&id);
+				}
+				sends
+			},
+			ProfileRequest::Stop => match client.profiles.get(&id) {
+				Some(&key) => self.recordings.stop(key),
+				None => Vec::new(),
+			},
+			ProfileRequest::Cancel => match client.profiles.remove(&id) {
+				Some(key) => self.recordings.cancel(key),
+				None => Vec::new(),
+			},
+			ProfileRequest::Close => {
+				if let Some(key) = client.profiles.remove(&id) {
+					self.recordings.close(watcher, key);
+				}
+				Vec::new()
+			},
+		};
+		self.send_profiles(sends);
+	}
+
+	/// Sends each profile session its reply.
+	fn send_profiles(&self, sends: recordings::Sends) {
+		for ((client, id), reply) in sends {
+			if let Some(c) = self.clients.get(&client) {
+				send_profile(&c.tx, id, &reply);
+			}
+		}
+	}
+
 	/// Hands client `from`'s omp session `id` a request
 	/// ([`super::omp::OmpRequest`] JSON): `Post` goes to the daemon's shared
 	/// omp gateway on a thread of its own, which answers under its ticket
@@ -2713,7 +3015,225 @@ impl Daemon {
 				if let Some(posts) = client.omps.remove(&id) {
 					posts.gone.store(true, Ordering::Relaxed);
 				}
+				self.carly_release(|holder| holder == (from, id), true);
 			},
+			OmpRequest::Agent(request) => self.carly_request(from, id, request),
+		}
+	}
+
+	/// Hands client `from`'s omp session `id` a request for its hosted
+	/// Carly: [`Request::Open`](stencil_carly::remote::Request::Open) holds
+	/// her ([`Self::carly_open`]); the rest go to her worker when this
+	/// session holds her, and are dropped otherwise.
+	#[cfg(not(target_os = "ios"))]
+	fn carly_request(&mut self, from: u64, id: u64, request: stencil_carly::remote::Request) {
+		use stencil_carly::remote::Request as CarlyRequest;
+
+		if let CarlyRequest::Open(open) = request {
+			self.carly_open(from, id, open);
+			return;
+		}
+		if let Some(hosted) = self
+			.carlys
+			.values()
+			.find(|hosted| hosted.holder == (from, id))
+		{
+			hosted.worker.send(request);
+		} else {
+			tracing::warn!(from, id, "a Carly request from a session not holding her");
+		}
+	}
+
+	/// Client `from`'s omp session `id` holds the hosted Carly of its user
+	/// and window key: the one held elsewhere when `open.take` says so (the
+	/// old holder hears [`Reply::Taken`](stencil_carly::remote::Reply)), else
+	/// the parked one, else a new one (at most [`MAX_HOSTED`] live). The
+	/// window then hears what it missed: the replies after `open.seen`, or
+	/// for a new window process only the host calls still unanswered.
+	#[cfg(not(target_os = "ios"))]
+	fn carly_open(&mut self, from: u64, id: u64, open: stencil_carly::remote::Open) {
+		use stencil_carly::remote::{Reply as CarlyReply, Request as CarlyRequest, State};
+
+		use super::omp::OmpReply;
+
+		let Some(client) = self.clients.get(&from) else {
+			return;
+		};
+		let tx = client.tx.clone();
+		let say = |reply: CarlyReply| send_omp(&tx, id, &OmpReply::Agent(reply));
+		if client.kind == ClientKind::Cli {
+			say(CarlyReply::Failed(String::from("Only windows talk to Carly")));
+			return;
+		}
+		let key: CarlyKey = (client.identity.actor(), client.window.clone());
+		let Some(dirs) = self.carly_dirs.clone() else {
+			say(CarlyReply::Failed(String::from("This host has no folder to keep Carly's files in")));
+			return;
+		};
+		let workspace = dirs.workspace.display().to_string();
+		let held_elsewhere = self
+			.carlys
+			.iter()
+			.filter(|(held, hosted)| hosted.holder.0 == from && hosted.holder.1 != id && **held != key)
+			.count();
+		if held_elsewhere >= MAX_CARLY_SESSIONS {
+			say(CarlyReply::Failed(String::from("This window already holds a Carly")));
+			return;
+		}
+		let seen = open.seen;
+		if let Some(hosted) = self.carlys.get_mut(&key) {
+			if hosted.holder.0 != from {
+				if !open.take {
+					say(CarlyReply::Elsewhere);
+					return;
+				}
+				if let Some(old) = self.clients.get(&hosted.holder.0) {
+					send_omp(&old.tx, hosted.holder.1, &OmpReply::Agent(CarlyReply::Taken));
+				}
+			}
+			hosted.holder = (from, id);
+			let state = hosted.worker.state();
+			say(CarlyReply::Opened { workspace, fresh: false, state });
+			carly_catch_up(hosted, &tx, seen);
+			hosted.worker.send(CarlyRequest::Open(open));
+			self.carly_events(&key);
+			return;
+		}
+		if let Some((mut hosted, backlog)) = self.parked_carlys.adopt(&key) {
+			let missed = seen.is_some_and(|seen| {
+				seen < hosted.seq
+					&& backlog
+						.after(seen)
+						.next()
+						.is_none_or(|(at, _)| *at != seen + 1)
+			});
+			if backlog.overflowed() || missed {
+				// What the window missed is gone: she starts over.
+				retire(vec![hosted]);
+			} else {
+				hosted.backlog = backlog;
+				hosted.holder = (from, id);
+				hosted.worker.set_lease(true);
+				let state = hosted.worker.state();
+				say(CarlyReply::Opened { workspace, fresh: false, state });
+				carly_catch_up(&mut hosted, &tx, seen);
+				hosted.worker.send(CarlyRequest::Open(open));
+				self.carlys.insert(key.clone(), hosted);
+				self.carly_events(&key);
+				return;
+			}
+		}
+		if self.carlys.len() >= MAX_HOSTED {
+			say(CarlyReply::Failed(String::from("Too many Carly windows on this host")));
+			return;
+		}
+		match self.carly_spawn(&key, &dirs, open) {
+			Ok(worker) => {
+				worker.set_lease(true);
+				say(CarlyReply::Opened { workspace, fresh: true, state: State::default() });
+				self.carlys.insert(key, Hosted {
+					worker,
+					holder: (from, id),
+					seq: 0,
+					backlog: park::Backlog::new(CARLY_BACKLOG),
+				});
+			},
+			Err(error) => say(CarlyReply::Failed(format!("Cannot start Carly: {error}"))),
+		}
+	}
+
+	/// A new hosted Carly for `key`, her state in her actor's folder of
+	/// `dirs`, her wake noting [`Note::Carly`].
+	#[cfg(not(target_os = "ios"))]
+	fn carly_spawn(
+		&self,
+		key: &CarlyKey,
+		dirs: &CarlyDirs,
+		open: stencil_carly::remote::Open,
+	) -> io::Result<stencil_carly::worker::Worker> {
+		let name = if key.1.is_empty() {
+			"main"
+		} else {
+			key.1.as_str()
+		};
+		let hosted = stencil_carly::worker::Hosted {
+			launcher:  Arc::clone(&self.carly_launcher),
+			workspace: dirs.workspace.clone(),
+			state:     dirs
+				.cache
+				.join("hosted")
+				.join(actor_dir(&key.0))
+				.join(sanitized(name)),
+			schedule:  dirs.workspace.join("schedule.json"),
+			runs:      dirs.cache.join("runs.json"),
+			lease:     dirs
+				.cache
+				.join("owners")
+				.join(format!("{}.lock", sanitized(name))),
+			idle:      stencil_carly::IDLE,
+		};
+		let notes = Arc::clone(&self.notes);
+		let woken = key.clone();
+		let wake: stencil_carly::Wake = Arc::new(move || {
+			notes.send(Note::Carly(woken.clone()));
+		});
+		stencil_carly::worker::Worker::spawn(hosted, open, wake)
+	}
+
+	/// Sends the holder of hosted Carly `key` what her worker queued, each
+	/// [`Reply::Events`](stencil_carly::remote::Reply::Events) numbered and
+	/// kept in her backlog.
+	#[cfg(not(target_os = "ios"))]
+	fn carly_events(&mut self, key: &CarlyKey) {
+		let Some(hosted) = self.carlys.get_mut(key) else {
+			return;
+		};
+		let Some(client) = self.clients.get(&hosted.holder.0) else {
+			return;
+		};
+		for reply in hosted.worker.take() {
+			carly_deliver(hosted, &client.tx, reply);
+		}
+	}
+
+	/// Lets go of the hosted Carlys whose holder `held` says: each parks
+	/// (`park`) for a reconnect to adopt, releasing her lease, or is retired.
+	#[cfg(not(target_os = "ios"))]
+	fn carly_release(&mut self, held: impl Fn((u64, u64)) -> bool, park: bool) {
+		let keys: Vec<CarlyKey> = self
+			.carlys
+			.iter()
+			.filter(|(_, hosted)| held(hosted.holder))
+			.map(|(key, _)| key.clone())
+			.collect();
+		for key in keys {
+			let Some(mut hosted) = self.carlys.remove(&key) else {
+				continue;
+			};
+			if !park {
+				retire(vec![hosted]);
+				continue;
+			}
+			hosted.worker.set_lease(false);
+			// Only what was dropped while parked loses a resume: start the
+			// parked backlog from what the live one kept.
+			let mut backlog = park::Backlog::new(CARLY_BACKLOG);
+			for (seq, bytes) in hosted.backlog.after(0) {
+				backlog.push(*seq, bytes.clone());
+			}
+			hosted.backlog = park::Backlog::new(0);
+			if let Some(old) = self.parked_carlys.park(key, hosted, backlog) {
+				retire(vec![old]);
+			}
+		}
+	}
+
+	/// Retires hosted Carlys parked past [`CARLY_PARK`]: dropping a worker
+	/// reaps her omp.
+	#[cfg(not(target_os = "ios"))]
+	fn sweep_carlys(&mut self) {
+		if !self.parked_carlys.is_empty() {
+			retire(self.parked_carlys.sweep(Instant::now()));
 		}
 	}
 
@@ -2725,12 +3245,19 @@ impl Daemon {
 		let Some(client) = self.clients.get(&from) else {
 			return;
 		};
-		if let Ok(OmpRequest::Post { ticket, .. }) = serde_json::from_str::<OmpRequest>(json) {
-			let why = String::from("This machine can't run omp");
-			send_omp(&client.tx, id, &OmpReply::Posted {
-				ticket,
-				result: Err(OmpFailure::Refused(why)),
-			});
+		let why = String::from("This machine can't run omp");
+		match serde_json::from_str::<OmpRequest>(json) {
+			Ok(OmpRequest::Post { ticket, .. }) => {
+				send_omp(&client.tx, id, &OmpReply::Posted {
+					ticket,
+					result: Err(OmpFailure::Refused(why)),
+				});
+			},
+			Ok(OmpRequest::Agent(stencil_carly::remote::Request::Open(_))) => {
+				let failed = stencil_carly::remote::Reply::Failed(why);
+				send_omp(&client.tx, id, &OmpReply::Agent(failed));
+			},
+			_ => {},
 		}
 	}
 
@@ -3158,7 +3685,10 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Fs { .. } => "fs",
 		Request::Git { .. } => "git",
 		Request::Procs { .. } => "procs",
+		Request::Profile { .. } => "profile",
 		Request::Omp { .. } => "omp",
+		Request::Notebook { .. } => "notebook",
+		Request::Sqlite { .. } => "sqlite",
 		Request::PromptConfig(_) => "prompt_config",
 		Request::PromptPreview(_) => "prompt_preview",
 		Request::Screen { .. } => "screen",
@@ -3522,6 +4052,16 @@ fn send_procs(tx: &Sender<Bytes>, id: u64, json: serde_json::Result<String>) {
 	}
 }
 
+/// Sends profile session `id`'s `reply` on a client's frame queue.
+fn send_profile(tx: &Sender<Bytes>, id: u64, reply: &super::profile::ProfileReply) {
+	match serde_json::to_string(reply) {
+		Ok(json) => {
+			queue(tx, &Reply::Profile { id, json });
+		},
+		Err(error) => tracing::warn!(id, %error, "cannot encode a profile reply"),
+	}
+}
+
 /// Sends omp session `id`'s `reply` on a client's frame queue (from the
 /// loop or a post's thread).
 fn send_omp(tx: &Sender<Bytes>, id: u64, reply: &super::omp::OmpReply) {
@@ -3531,6 +4071,80 @@ fn send_omp(tx: &Sender<Bytes>, id: u64, reply: &super::omp::OmpReply) {
 		},
 		Err(error) => tracing::warn!(id, %error, "cannot encode an omp reply"),
 	}
+}
+
+/// Sends hosted Carly's `reply` to her holder: a
+/// [`Reply::Events`](stencil_carly::remote::Reply::Events) gets the next
+/// number and is kept in her backlog.
+#[cfg(not(target_os = "ios"))]
+fn carly_deliver(hosted: &mut Hosted, tx: &Sender<Bytes>, mut reply: stencil_carly::remote::Reply) {
+	let numbered = if let stencil_carly::remote::Reply::Events { seq, .. } = &mut reply {
+		hosted.seq += 1;
+		*seq = hosted.seq;
+		Some(hosted.seq)
+	} else {
+		None
+	};
+	let json = match serde_json::to_string(&super::omp::OmpReply::Agent(reply)) {
+		Ok(json) => json,
+		Err(error) => {
+			tracing::warn!(%error, "cannot encode a Carly reply");
+			return;
+		},
+	};
+	if let Some(seq) = numbered {
+		hosted.backlog.push(seq, Bytes::from(json.clone()));
+	}
+	queue(tx, &Reply::Omp { id: hosted.holder.1, json });
+}
+
+/// Sends a window that (re)opened hosted Carly what it missed: her replies
+/// after `seen`, or for a new window process (`None`) only the host calls
+/// still waiting on a window (replaying answered ones would run tools
+/// twice; the conversation shows again through her history).
+#[cfg(not(target_os = "ios"))]
+fn carly_catch_up(hosted: &mut Hosted, tx: &Sender<Bytes>, seen: Option<u64>) {
+	use stencil_carly::{Event, remote::Reply as CarlyReply};
+
+	let Some(seen) = seen else {
+		drop(hosted.worker.take());
+		let calls = hosted.worker.pending_calls();
+		if !calls.is_empty() {
+			let events = calls.into_iter().map(Event::Call).collect();
+			let state = hosted.worker.state();
+			carly_deliver(hosted, tx, CarlyReply::Events { seq: 0, events, state });
+		}
+		return;
+	};
+	let id = hosted.holder.1;
+	for (_, json) in hosted.backlog.after(seen) {
+		if let Ok(json) = std::str::from_utf8(json) {
+			queue(tx, &Reply::Omp { id, json: json.to_owned() });
+		}
+	}
+}
+
+/// `text` as one path component: letters, digits, `-` and `_` kept, the
+/// rest `_`.
+#[cfg(not(target_os = "ios"))]
+fn sanitized(text: &str) -> String {
+	text
+		.chars()
+		.map(|c| {
+			if c.is_ascii_alphanumeric() || c == '-' {
+				c
+			} else {
+				'_'
+			}
+		})
+		.collect()
+}
+
+/// The folder of `actor`'s hosted Carlys' state: their principal, method
+/// and user.
+#[cfg(not(target_os = "ios"))]
+fn actor_dir(actor: &super::identity::Actor) -> String {
+	sanitized(&format!("{}-{:?}-{}", actor.principal, actor.method, actor.user))
 }
 
 /// Sends git session `id`'s `reply` on a client's frame queue (from the
@@ -3573,6 +4187,9 @@ fn git_json(id: u64, reply: &super::git::GitReply, max: usize) -> Option<String>
 		Event::Diff(_) | Event::DiffStream(_) => Event::Failed { what: "diff".into(), error },
 		Event::File(_) => Event::Failed { what: "file".into(), error },
 		Event::Snapshot(_) => Event::Failed { what: "snapshot".into(), error },
+		Event::StageUnits(_) => {
+			Event::StageUnits(Err(String::from("Too many changes to judge at once")))
+		},
 		_ => Event::Failed { what: "result".into(), error },
 	};
 	serde_json::to_string(&GitReply::Event { ticket: *ticket, event }).ok()
@@ -3583,14 +4200,103 @@ fn git_json(id: u64, reply: &super::git::GitReply, max: usize) -> Option<String>
 #[derive(Debug, Default)]
 struct GitFinds {
 	/// Finds running.
-	running: std::sync::atomic::AtomicUsize,
-	/// The client went: finds still running answer nobody.
-	gone:    AtomicBool,
+	running:  std::sync::atomic::AtomicUsize,
+	/// Clones and inits running ([`MAX_GIT_CREATES`] at most).
+	creating: std::sync::atomic::AtomicUsize,
+	/// The client went: finds and creates still running answer nobody.
+	gone:     AtomicBool,
 }
 
 /// Most repository finds one client may have running at once.
 #[cfg(not(target_os = "ios"))]
 const MAX_GIT_FINDS: usize = 8;
+
+/// Most clones and inits one client may have running at once.
+#[cfg(not(target_os = "ios"))]
+const MAX_GIT_CREATES: usize = 2;
+
+/// Most distinct avatars one client may ask for; more are dropped.
+#[cfg(not(target_os = "ios"))]
+const MAX_GIT_AVATARS: usize = 4096;
+
+/// Creates the repository `how` says for client `client`'s git session `id`
+/// on a thread of its own (at most [`MAX_GIT_CREATES`] at once), then
+/// answers the new worktree's root ([`super::git::GitReply::Created`]).
+#[cfg(not(target_os = "ios"))]
+fn git_create(client: &Client, id: u64, how: super::git::Create, config: stencil_git::GitConfig) {
+	use stencil_files::proto::path_string;
+
+	use super::git::{Create, GitReply};
+
+	let finds = Arc::clone(&client.finds);
+	if finds.creating.fetch_add(1, Ordering::AcqRel) >= MAX_GIT_CREATES {
+		finds.creating.fetch_sub(1, Ordering::AcqRel);
+		let reply =
+			GitReply::Created(Err(String::from("Too many repositories being created at once")));
+		send_git(&client.tx, id, &reply);
+		return;
+	}
+	// Paths are the host's: `~` is its user's home.
+	let home = |path: &str| path_string(&crate::files::hub::expand_home(path));
+	let how = match how {
+		Create::Init { dir, branch } => Create::Init { dir: home(&dir), branch },
+		Create::Clone { url, dest } => Create::Clone { url, dest: home(&dest) },
+	};
+	let tx = client.tx.clone();
+	let made = thread::Builder::new()
+		.name("tern-daemon-git-create".into())
+		.spawn(move || {
+			let created = stencil_git::repos::Create::from(how)
+				.run(&config)
+				.map(|root| path_string(&root));
+			tracing::info!(id, created = created.is_ok(), "repository creation finished");
+			finds.creating.fetch_sub(1, Ordering::AcqRel);
+			if !finds.gone.load(Ordering::Relaxed) {
+				send_git(&tx, id, &GitReply::Created(created));
+			}
+		});
+	if let Err(error) = made {
+		client.finds.creating.fetch_sub(1, Ordering::AcqRel);
+		send_git(&client.tx, id, &GitReply::Created(Err(error.to_string())));
+	}
+}
+
+/// A client's avatar fetcher ([`super::git::GitRequest::Avatar`]): cached
+/// under Tern's cache directory, as the engines' snapshots are; each
+/// resolved picture nudges the loop ([`Note::GitAvatars`]).
+#[cfg(not(target_os = "ios"))]
+struct GitAvatars {
+	/// The fetcher.
+	fetcher: stencil_git::avatars::Avatars,
+	/// The git session that last asked for each email (its answer goes
+	/// there), at most [`MAX_GIT_AVATARS`] emails.
+	asked:   HashMap<String, u64>,
+}
+
+#[cfg(not(target_os = "ios"))]
+impl GitAvatars {
+	/// Starts client `client`'s fetcher, nudging the loop through `notes`.
+	fn new(client: u64, notes: Arc<Notes>) -> Self {
+		let cache = stencil_platform::user::Env::current()
+			.cache_dir("Tern")
+			.map(|dir| dir.join("git"));
+		let wake = move || {
+			let _ = notes.send(Note::GitAvatars { client });
+		};
+		Self { fetcher: stencil_git::avatars::Avatars::new(cache, wake), asked: HashMap::new() }
+	}
+
+	/// Asks for `email`'s avatar for git session `id`, unless the client
+	/// asked for too many already.
+	fn ask(&mut self, id: u64, email: String, github: Option<(String, String)>) {
+		if !self.asked.contains_key(&email) && self.asked.len() >= MAX_GIT_AVATARS {
+			tracing::debug!(id, "too many avatars asked for: one dropped");
+			return;
+		}
+		self.fetcher.request(&email, github);
+		self.asked.insert(email, id);
+	}
+}
 
 /// An omp session's posts in flight ([`Daemon::omp_request`]).
 #[cfg(not(target_os = "ios"))]
@@ -3771,6 +4477,7 @@ done
 
 	/// [`FAKE_GATEWAY`]'s command.
 	#[cfg(unix)]
+	#[expect(clippy::unnecessary_wraps, reason = "the gateway launcher's signature")]
 	fn fake_gateway() -> Option<std::process::Command> {
 		use std::{os::unix::fs::PermissionsExt as _, sync::LazyLock};
 		static SCRIPT: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -3800,8 +4507,10 @@ done
 			};
 			let mut stream = frame.as_ref();
 			let payload = wire::read_frame(&mut stream).expect("one whole frame");
-			if let Ok(Reply::Omp { id, json }) = Reply::decode(Bytes::from(payload)) {
-				let OmpReply::Posted { ticket, result } = serde_json::from_str(&json).expect("a reply");
+			if let Ok(Reply::Omp { id, json }) = Reply::decode(Bytes::from(payload))
+				&& let OmpReply::Posted { ticket, result } =
+					serde_json::from_str(&json).expect("a reply")
+			{
 				answers.push((id, ticket, result));
 			}
 		}
@@ -3873,7 +4582,7 @@ done
 
 		// So does the client going.
 		let gone = join(&mut daemon, 2);
-		daemon.note(Note::Request(2, hello.clone()));
+		daemon.note(Note::Request(2, hello));
 		heard(&gone);
 		omp_post(&mut daemon, 2, 1, 1, "later");
 		daemon.note(Note::Gone(2));
@@ -3886,6 +4595,276 @@ done
 		omp_post(&mut daemon, 1, 7, 64, "now");
 		let refused = omp_answers(&window, 1, Duration::from_secs(1));
 		assert!(matches!(&refused[..], [(7, 64, Err(OmpFailure::Refused(_)))]), "{refused:?}");
+	}
+
+	/// The hosted Carly replies waiting on `rx`.
+	#[cfg(not(target_os = "ios"))]
+	fn carly_heard(rx: &Receiver<Bytes>) -> Vec<stencil_carly::remote::Reply> {
+		use super::super::omp::OmpReply;
+		heard(rx)
+			.into_iter()
+			.filter_map(|reply| match reply {
+				Reply::Omp { json, .. } => match serde_json::from_str(&json).expect("a reply") {
+					OmpReply::Agent(reply) => Some(reply),
+					OmpReply::Posted { .. } => None,
+				},
+				_ => None,
+			})
+			.collect()
+	}
+
+	#[test]
+	#[cfg(not(target_os = "ios"))]
+	fn hosted_carly_parks_per_actor_and_key_and_a_swept_park_starts_over() {
+		use stencil_carly::remote::{Open, Reply as CarlyReply, Request as CarlyRequest};
+
+		use super::super::{
+			identity::{Hop, Identity, Method},
+			omp::OmpRequest,
+		};
+
+		let dir = tempfile::tempdir().expect("a directory");
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		// Nothing here asks her anything, so omp never starts.
+		daemon.carly_launcher = Arc::new(|| Err(String::from("no omp in this test")));
+		daemon.carly_dirs = Some(CarlyDirs {
+			workspace: dir.path().join("carly"),
+			cache:     dir.path().join("cache"),
+		});
+		let hello = Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Window,
+			window:   String::new(),
+			fresh:    false,
+		};
+		let open = |take, seen| {
+			OmpRequest::Agent(CarlyRequest::Open(Open {
+				take,
+				seen,
+				model: String::from("@smol"),
+				host: stencil_carly::prompt::Host::default(),
+				tools: Vec::new(),
+				heartbeat: None,
+			}))
+		};
+		let send = |daemon: &mut Daemon, from, id, request: &OmpRequest| {
+			let json = serde_json::to_string(request).unwrap();
+			daemon.note(Note::Request(from, Request::Omp { id, json }));
+		};
+		let fresh = |rx: &Receiver<Bytes>| {
+			carly_heard(rx).into_iter().find_map(|reply| match reply {
+				CarlyReply::Opened { fresh, .. } => Some(fresh),
+				_ => None,
+			})
+		};
+		let window = |daemon: &mut Daemon, id| {
+			let rx = join(daemon, id);
+			daemon.note(Note::Request(id, hello.clone()));
+			heard(&rx);
+			rx
+		};
+
+		let first = window(&mut daemon, 1);
+		send(&mut daemon, 1, 1, &open(false, None));
+		assert_eq!(fresh(&first), Some(true));
+		// Another window of the same user and key: she is held.
+		let second = window(&mut daemon, 2);
+		send(&mut daemon, 2, 1, &open(false, None));
+		assert!(matches!(&carly_heard(&second)[..], [CarlyReply::Elsewhere]));
+		// Her holder going parks her; the same actor adopts her.
+		daemon.note(Note::Gone(1));
+		assert_eq!((daemon.carlys.len(), daemon.parked_carlys.len()), (0, 1));
+		send(&mut daemon, 2, 1, &open(false, Some(0)));
+		assert_eq!(fresh(&second), Some(false));
+
+		// Another user gets her own.
+		let other = window(&mut daemon, 3);
+		daemon.clients.get_mut(&3).unwrap().identity =
+			Identity { hops: vec![Hop::new("eve", Method::Local, "", "box", "eve")] };
+		send(&mut daemon, 3, 1, &open(false, None));
+		assert_eq!(fresh(&other), Some(true));
+		assert_eq!(daemon.carlys.len(), 2);
+
+		// Close parks her; once swept, she starts over.
+		send(&mut daemon, 2, 1, &OmpRequest::Close);
+		assert_eq!(daemon.parked_carlys.len(), 1);
+		retire(
+			daemon
+				.parked_carlys
+				.sweep(Instant::now() + CARLY_PARK + Duration::from_secs(1)),
+		);
+		send(&mut daemon, 2, 2, &open(false, Some(3)));
+		assert_eq!(fresh(&second), Some(true));
+	}
+
+	/// A pid no system hands out (past every `pid_max`).
+	const NO_PID: u32 = 0x3fff_fff0;
+
+	/// A daemon for profile sessions, with its note channel's loop side.
+	fn profile_daemon() -> (Wakeup, Daemon) {
+		let (wakeup, notes) = channel().expect("channel");
+		(wakeup, Daemon::new(Path::new("daemon.sock"), Store::new(None), notes))
+	}
+
+	/// Window `id` joined and welcomed; its frames arrive on the receiver.
+	fn welcomed(daemon: &mut Daemon, id: u64) -> Receiver<Bytes> {
+		let rx = join(daemon, id);
+		daemon.note(Note::Request(id, Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Window,
+			window:   String::new(),
+			fresh:    false,
+		}));
+		heard(&rx);
+		rx
+	}
+
+	/// Sends client `from`'s profile session `id` `request`.
+	fn profile_send(
+		daemon: &mut Daemon,
+		from: u64,
+		id: u64,
+		request: &super::super::profile::ProfileRequest,
+	) {
+		let json = serde_json::to_string(request).unwrap();
+		daemon.note(Note::Request(from, Request::Profile { id, json }));
+	}
+
+	/// Recording [`NO_PID`] under `key`.
+	fn record_request(key: super::super::profile::Key) -> super::super::profile::ProfileRequest {
+		super::super::profile::ProfileRequest::Record {
+			key,
+			pid: NO_PID,
+			process: String::from("nothing"),
+			secs: 1,
+			forget: None,
+		}
+	}
+
+	/// The profile replies waiting on `rx`: (session, reply).
+	fn profile_replies(rx: &Receiver<Bytes>) -> Vec<(u64, super::super::profile::ProfileReply)> {
+		heard(rx)
+			.into_iter()
+			.filter_map(|reply| match reply {
+				Reply::Profile { id, json } => {
+					Some((id, serde_json::from_str(&json).expect("a reply")))
+				},
+				_ => None,
+			})
+			.collect()
+	}
+
+	/// Runs the recordings' news until `rx` hears an outcome (or 20 s
+	/// pass); every profile reply it heard.
+	fn profile_until_done(
+		daemon: &mut Daemon,
+		wakeup: &Wakeup,
+		rx: &Receiver<Bytes>,
+	) -> Vec<(u64, super::super::profile::ProfileReply)> {
+		use super::super::profile::ProfileReply;
+		let deadline = Instant::now() + Duration::from_secs(20);
+		let mut replies = profile_replies(rx);
+		while !replies
+			.iter()
+			.any(|(_, r)| matches!(r, ProfileReply::Done(_)))
+		{
+			let Ok(note) = wakeup.rx.recv_deadline(deadline) else {
+				break;
+			};
+			daemon.note(note);
+			replies.extend(profile_replies(rx));
+		}
+		replies
+	}
+
+	#[test]
+	fn a_profile_session_records_on_the_daemons_machine_under_its_key() {
+		use super::super::profile::{Key, ProfileReply};
+		let (wakeup, mut daemon) = profile_daemon();
+		let window = welcomed(&mut daemon, 1);
+		let key = Key { block: 7, since: 1_700_000_000_000 };
+		profile_send(&mut daemon, 1, 3, &record_request(key));
+		let replies = profile_until_done(&mut daemon, &wakeup, &window);
+		let Some((3, ProfileReply::Started { path })) = replies.first() else {
+			panic!("not started: {replies:?}");
+		};
+		let cache = stencil_platform::user::Env::current()
+			.cache_dir("Tern")
+			.expect("a cache folder");
+		assert!(Path::new(path).starts_with(cache.join("profiles")), "{path}");
+		assert!(path.contains(&format!("nothing-{NO_PID}-{}", key.since)), "{path}");
+		assert!(matches!(replies.last(), Some((3, ProfileReply::Done(Err(_))))), "{replies:?}");
+	}
+
+	#[test]
+	fn a_recording_outlives_the_client_that_started_it_and_a_replay_follows_it() {
+		use super::super::profile::{Key, ProfileReply};
+		let (wakeup, mut daemon) = profile_daemon();
+		let a = welcomed(&mut daemon, 1);
+		let key = Key { block: 9, since: 1_700_000_000_001 };
+		profile_send(&mut daemon, 1, 1, &record_request(key));
+		assert!(
+			matches!(profile_replies(&a).first(), Some((1, ProfileReply::Started { .. }))),
+			"started"
+		);
+		daemon.note(Note::Gone(1));
+
+		let b = welcomed(&mut daemon, 2);
+		profile_send(&mut daemon, 2, 5, &record_request(key));
+		let replies = profile_until_done(&mut daemon, &wakeup, &b);
+		assert!(
+			!replies
+				.iter()
+				.any(|(_, r)| matches!(r, ProfileReply::Started { .. })),
+			"no second recording: {replies:?}"
+		);
+		assert!(matches!(replies.last(), Some((5, ProfileReply::Done(Err(_))))), "{replies:?}");
+		assert!(daemon.clients[&2].profiles.contains_key(&5));
+	}
+
+	#[test]
+	fn watching_an_unknown_recording_answers_unknown() {
+		use super::super::profile::{Key, ProfileReply, ProfileRequest};
+		let (_wakeup, mut daemon) = profile_daemon();
+		let window = welcomed(&mut daemon, 1);
+		let key = Key { block: 1, since: 2 };
+		profile_send(&mut daemon, 1, 4, &ProfileRequest::Watch { key });
+		assert_eq!(profile_replies(&window), vec![(4, ProfileReply::Unknown)]);
+		assert!(daemon.clients[&1].profiles.is_empty(), "no session kept");
+	}
+
+	#[test]
+	fn a_client_keeps_at_most_sixteen_profile_sessions() {
+		use super::super::profile::{Key, ProfileReply, ProfileRequest};
+		let (_wakeup, mut daemon) = profile_daemon();
+		let window = welcomed(&mut daemon, 1);
+		let key = Key { block: 3, since: 1_700_000_000_002 };
+		profile_send(&mut daemon, 1, 0, &record_request(key));
+		for id in 1..16 {
+			profile_send(&mut daemon, 1, id, &ProfileRequest::Watch { key });
+		}
+		assert_eq!(daemon.clients[&1].profiles.len(), 16);
+		profile_replies(&window);
+		profile_send(&mut daemon, 1, 16, &ProfileRequest::Watch { key });
+		let replies = profile_replies(&window);
+		assert!(matches!(&replies[..], [(16, ProfileReply::Refused(_))]), "{replies:?}");
+		assert_eq!(daemon.clients[&1].profiles.len(), 16);
+		profile_send(&mut daemon, 1, 0, &ProfileRequest::Cancel);
+	}
+
+	#[test]
+	fn recordings_past_the_cap_are_refused() {
+		use super::super::profile::{Key, ProfileReply};
+		let (_wakeup, mut daemon) = profile_daemon();
+		daemon.recordings.cap = 0;
+		let window = welcomed(&mut daemon, 1);
+		profile_send(&mut daemon, 1, 2, &record_request(Key { block: 4, since: 5 }));
+		let replies = profile_replies(&window);
+		assert!(matches!(&replies[..], [(2, ProfileReply::Refused(_))]), "{replies:?}");
+		assert!(daemon.clients[&1].profiles.is_empty());
 	}
 
 	#[test]
@@ -4210,6 +5189,156 @@ done
 		assert!(snapshot, "the open ticket gets a snapshot");
 		send(&mut daemon, 2, &GitRequest::Close);
 		assert!(daemon.clients[&1].gits.is_empty(), "closing ends the engine");
+		daemon.note(Note::Gone(1));
+	}
+
+	/// A daemon with window 1 joined, its notes' receiver and its frames.
+	fn git_daemon() -> (Daemon, Wakeup, crossbeam_channel::Receiver<Bytes>) {
+		let (wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let rx = join(&mut daemon, 1);
+		let hello = Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Window,
+			window:   String::new(),
+			fresh:    false,
+		};
+		daemon.note(Note::Request(1, hello));
+		heard(&rx);
+		(daemon, wakeup, rx)
+	}
+
+	/// Sends window 1's git session `id` `request`.
+	fn send_git_request(daemon: &mut Daemon, id: u64, request: &super::super::git::GitRequest) {
+		let json = serde_json::to_string(request).expect("encode");
+		daemon.note(Note::Request(1, Request::Git { id, json }));
+	}
+
+	/// Applies the daemon's notes until a git reply `pick` takes arrives.
+	fn git_reply<T>(
+		daemon: &mut Daemon,
+		wakeup: &Wakeup,
+		rx: &crossbeam_channel::Receiver<Bytes>,
+		mut pick: impl FnMut(u64, super::super::git::GitReply) -> Option<T>,
+	) -> T {
+		let deadline = Instant::now() + Duration::from_secs(20);
+		while Instant::now() < deadline {
+			for reply in heard(rx) {
+				let Reply::Git { id, json } = reply else {
+					continue;
+				};
+				if let Some(picked) = pick(id, serde_json::from_str(&json).expect("decode")) {
+					return picked;
+				}
+			}
+			if let Ok(note) = wakeup.rx.recv_timeout(Duration::from_millis(50)) {
+				daemon.note(note);
+			}
+		}
+		panic!("no such git reply");
+	}
+
+	#[test]
+	fn a_git_session_creates_repositories_on_the_daemons_machine_two_at_a_time() {
+		use stencil_git::GitConfig;
+
+		use super::super::git::{Create, GitReply, GitRequest};
+
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (mut daemon, wakeup, rx) = git_daemon();
+		let dir = tmp.path().join("made");
+		let init = GitRequest::Create {
+			how:    Create::Init {
+				dir:    stencil_files::proto::path_string(&dir),
+				branch: String::from("main"),
+			},
+			config: GitConfig::default(),
+		};
+
+		// Two creates already running: a third is refused at once.
+		daemon.clients[&1]
+			.finds
+			.creating
+			.store(MAX_GIT_CREATES, Ordering::Relaxed);
+		send_git_request(&mut daemon, 4, &init);
+		let refused = git_reply(&mut daemon, &wakeup, &rx, |id, reply| match reply {
+			GitReply::Created(created) => Some((id, created)),
+			_ => None,
+		});
+		assert!(matches!(&refused, (4, Err(why)) if why.starts_with("Too many")), "{refused:?}");
+		assert!(!dir.exists(), "nothing was made");
+
+		daemon.clients[&1]
+			.finds
+			.creating
+			.store(0, Ordering::Relaxed);
+		send_git_request(&mut daemon, 5, &init);
+		let created = git_reply(&mut daemon, &wakeup, &rx, |id, reply| match reply {
+			GitReply::Created(created) => Some((id, created)),
+			_ => None,
+		});
+		let root = std::fs::canonicalize(&dir).expect("made");
+		assert_eq!(created, (5, Ok(stencil_files::proto::path_string(&root))));
+		assert!(root.join(".git").exists(), "a repository");
+		assert_eq!(daemon.clients[&1].finds.creating.load(Ordering::Relaxed), 0);
+		daemon.note(Note::Gone(1));
+	}
+
+	#[test]
+	fn a_git_session_reads_ai_staging_units_on_the_daemons_machine() {
+		use stencil_git::{
+			GitConfig,
+			ai_stage::UnitKind,
+			worker::{Event as GitEvent, Job},
+		};
+
+		use super::super::git::{GitReply, GitRequest};
+
+		let tmp = tempfile::tempdir().expect("tmp");
+		let git = |args: &[&str]| {
+			let out = std::process::Command::new("git")
+				.args(args)
+				.current_dir(tmp.path())
+				.output()
+				.expect("git runs");
+			assert!(out.status.success(), "git {args:?}");
+		};
+		git(&["init", "-q"]);
+		git(&["config", "user.email", "t@example.com"]);
+		git(&["config", "user.name", "T"]);
+		std::fs::write(tmp.path().join("a.txt"), "one\ntwo\n").expect("write");
+		git(&["add", "a.txt"]);
+		git(&["commit", "-qm", "first"]);
+		std::fs::write(tmp.path().join("a.txt"), "one\nTWO\n").expect("write");
+		std::fs::write(tmp.path().join("n.txt"), "new\n").expect("write");
+		let root = std::fs::canonicalize(tmp.path()).expect("canonical");
+
+		let (mut daemon, wakeup, rx) = git_daemon();
+		let root = stencil_files::proto::path_string(&root);
+		let config = GitConfig::default();
+		send_git_request(&mut daemon, 2, &GitRequest::Open { root, config, ticket: 1, limit: 10 });
+		let job = Job::StageUnits {
+			tracked:   vec![String::from("a.txt")],
+			untracked: vec![String::from("n.txt")],
+		};
+		send_git_request(&mut daemon, 2, &GitRequest::Job { ticket: 2, job });
+		let units = git_reply(&mut daemon, &wakeup, &rx, |id, reply| match reply {
+			GitReply::Event { ticket: 2, event: GitEvent::StageUnits(units) } => {
+				assert_eq!(id, 2);
+				Some(units)
+			},
+			_ => None,
+		})
+		.expect("units");
+		assert_eq!(units.paths, ["a.txt", "n.txt"]);
+		let kinds: Vec<_> = units
+			.units
+			.iter()
+			.map(|u| (u.path.as_str(), u.kind))
+			.collect();
+		assert_eq!(kinds, [("a.txt", UnitKind::Hunk), ("n.txt", UnitKind::NewFile)]);
+		assert_eq!(units.units[1].change.as_deref(), Some("new\n"));
 		daemon.note(Note::Gone(1));
 	}
 

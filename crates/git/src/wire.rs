@@ -173,6 +173,36 @@ impl TryFrom<PictureWire> for Picture {
 	}
 }
 
+/// Premultiplied pixels ([`crate::avatars::Avatar`]) as their bytes in
+/// base64.
+pub mod pixels {
+	use serde::de::Error as _;
+	use stencil_color::PremulRgba8;
+	use stencil_encoding::base64::{Engine as _, STANDARD};
+
+	use super::{Deserialize, Deserializer, Serializer};
+
+	/// Writes the bytes in base64.
+	pub fn serialize<S: Serializer>(pixels: &[PremulRgba8], s: S) -> Result<S::Ok, S::Error> {
+		s.serialize_str(&STANDARD.encode(bytemuck::cast_slice::<PremulRgba8, u8>(pixels)))
+	}
+
+	/// Reads the bytes back (whole pixels only).
+	pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PremulRgba8>, D::Error> {
+		let text = String::deserialize(d)?;
+		let bytes = STANDARD.decode(text).map_err(D::Error::custom)?;
+		if bytes.len() % 4 != 0 {
+			return Err(D::Error::custom("pixel bytes are not whole pixels"));
+		}
+		Ok(bytes
+			.as_chunks::<4>()
+			.0
+			.iter()
+			.map(|px| PremulRgba8(*px))
+			.collect())
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use std::sync::Arc;
@@ -184,14 +214,16 @@ mod tests {
 
 	use crate::{
 		GitConfig,
+		ai_stage::{Unit, UnitKind},
 		asset::{Assets, ImageKind, Picture, Side},
+		avatars::Avatar,
 		model::{
 			Change, CommitDetail, DiffDoc, DiffRequest, DiffRow, FileBases, FileChange, FileDoc, Hunk,
 			Line, LineSel, Progress, Record, ResetMode, Rev, RowKind, Scope, Snapshot, Update,
 			Whitespace,
 		},
 		ops::{Op, Outcome},
-		worker::{Event, Job},
+		worker::{Event, Job, Units},
 	};
 
 	/// A diff request over a commit range.
@@ -239,6 +271,7 @@ mod tests {
 			Job::RepoPrefs,
 			Job::Op(op()),
 			Job::Configure(GitConfig::default()),
+			Job::StageUnits { tracked: vec!["a.rs".into()], untracked: vec!["n.txt".into()] },
 		];
 		for job in jobs {
 			assert_eq!(round(&job), job);
@@ -344,10 +377,36 @@ mod tests {
 				}),
 			},
 			Event::Failed { what: "diff".into(), error: "boom".into() },
+			Event::StageUnits(Ok(Units {
+				units: vec![Unit {
+					path:      "a.rs".into(),
+					lines:     Some(vec![LineSel { old: None, new: Some(2) }]),
+					untracked: false,
+					kind:      UnitKind::Hunk,
+					change:    Some("+b".into()),
+				}],
+				paths: vec!["a.rs".into()],
+			})),
+			Event::StageUnits(Err("too many".into())),
 		];
 		for event in events {
 			assert_eq!(round(&event), event);
 		}
+	}
+
+	#[test]
+	fn avatars_round_trip_with_base64_pixels() {
+		let avatar = Avatar {
+			width:  2,
+			height: 1,
+			pixels: vec![
+				stencil_color::PremulRgba8([1, 2, 3, 4]),
+				stencil_color::PremulRgba8([5, 6, 7, 255]),
+			],
+		};
+		let json = serde_json::to_string(&avatar).expect("serialize");
+		assert!(json.contains("\"AQIDBAUGB/8=\""), "{json}");
+		assert_eq!(round(&avatar), avatar);
 	}
 
 	#[test]

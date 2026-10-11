@@ -284,6 +284,13 @@ impl Kernel {
 	}
 }
 
+impl From<Process> for Kernel {
+	/// Drives a started process (requests numbered from 1).
+	fn from(process: Process) -> Self {
+		Self { driver: Driver::new(), process }
+	}
+}
+
 impl Engine for Kernel {
 	fn execute(&mut self, code: &str, options: Execute) -> RequestId {
 		Self::execute(self, code, options)

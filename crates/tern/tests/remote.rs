@@ -15,9 +15,10 @@
 //! before the host attached, lists the host's home once the shell there
 //! reports it; a git block reads the host's repository through its daemon;
 //! a task-manager block lists the host's processes, sampled there, and the
-//! host signals them. A state directory `tern remote install --allow` set up
-//! keeps its host key across runs, and its policy lets the allowed user's keys
-//! in and nobody else's.
+//! host signals them; a notebook block runs its cells on the host's Python
+//! (skipped without one) and its kernel outlives a dropped link. A state
+//! directory `tern remote install --allow` set up keeps its host key across
+//! runs, and its policy lets the allowed user's keys in and nobody else's.
 //!
 //! Over iroh (no relay or pkarr server: the client is told the service's
 //! address), a host named by its endpoint id logs in without a trust
@@ -68,7 +69,8 @@ use stencil_tern::{
 	profile,
 	session::{
 		Session, Tab,
-		hosts::{HostId, host_of},
+		file::{FileRef, Where},
+		hosts::{self, HostId, host_of},
 	},
 	settings::Settings,
 	sshkey::{Key, PrivateKey},
@@ -1400,7 +1402,7 @@ fn a_task_manager_block_in_a_remote_window_lists_and_signals_the_hosts_processes
 			.then_some(())
 	});
 	// The host's daemon sampled them: this machine's sampler never ran.
-	assert!(app.procs.latest_snapshot().is_none(), "sampled here");
+	assert!(app.procs.latest_snapshot(hosts::LOCAL).is_none(), "sampled here");
 
 	// Quit goes to the host, which ends the process there.
 	let mut sleeper = Command::new("sleep")
@@ -1412,6 +1414,93 @@ fn a_task_manager_block_in_a_remote_window_lists_and_signals_the_hosts_processes
 	view_until(&mut app, "the host ending the process", |_| {
 		sleeper.try_wait().expect("waits").map(|_| ())
 	});
+}
+
+/// Whether a `python3` runs here: the notebook tests skip (saying so)
+/// without one.
+fn has_python() -> bool {
+	Command::new("python3")
+		.args(["-c", "pass"])
+		.stdout(Stdio::null())
+		.stderr(Stdio::null())
+		.status()
+		.is_ok_and(|s| s.success())
+}
+
+/// A notebook whose first cell prints its kernel's pid and whose second
+/// sleeps a while, then says so.
+const PID_THEN_SLEEP: &str = r#"{
+ "nbformat": 4,
+ "nbformat_minor": 4,
+ "metadata": {},
+ "cells": [
+  {"cell_type": "code", "metadata": {}, "execution_count": null, "outputs": [],
+   "source": "import os\nprint(os.getpid())"},
+  {"cell_type": "code", "metadata": {}, "execution_count": null, "outputs": [],
+   "source": "import time\ntime.sleep(8)\nprint('slept')"}
+ ]
+}"#;
+
+/// The text cell `cell`'s first output of notebook block `block` printed.
+fn cell_text(app: &Tern, block: u64, cell: usize) -> Option<String> {
+	let read = view::notebook::read(app, block, &view::read::Caps::default());
+	read["cells"][cell]["outputs"][0]["text"]
+		.as_str()
+		.map(str::to_owned)
+}
+
+#[test]
+fn a_notebook_block_in_a_remote_window_runs_cells_on_the_hosts_python() {
+	if !has_python() {
+		eprintln!("skipped: no python3 on PATH");
+		return;
+	}
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let (server, home) = serve_home(&dir);
+	let path = home.join("remote.ipynb");
+	std::fs::write(&path, PID_THEN_SLEEP).expect("write");
+
+	let mut app = window(&dir);
+	let host = attach(&mut app, &dir, &server);
+	let file = FileRef { host, path: path.clone() };
+	let block = view::notebook::open_file(&mut app, file, Where::Default).expect("the block opens");
+	assert_eq!(host_of(block), host, "the block is the host's");
+	view_until(&mut app, "the host's notebook loaded", |app| {
+		(view::notebook::state(app)[0]["phase"] == "ready").then_some(())
+	});
+
+	// Every cell runs on the host's Python, through its daemon.
+	view::notebook::world::Script::RunAll
+		.run(&mut app)
+		.expect("runs");
+	let pid: u32 = view_until(&mut app, "the host kernel's pid", |app| {
+		cell_text(app, block, 0)?.trim().parse().ok()
+	});
+	assert_ne!(pid, std::process::id(), "the kernel isn't the window's");
+	assert_eq!(view::notebook::state(&app)[0]["kernel"]["pid"], pid, "the kernel the chip shows");
+	view_until(&mut app, "the sleep running", |app| {
+		(view::notebook::state(app)[0]["cells"][1]["state"] == "running").then_some(())
+	});
+
+	// The link drops mid-sleep: the host's daemon parks the kernel, and the
+	// window takes it back once the service is back; the cell finishes.
+	let port = server.port;
+	drop(server);
+	thread::sleep(Duration::from_secs(1));
+	let server = serve_env(&dir, port, &["--no-iroh"], &[(
+		"HOME",
+		home.to_str().expect("a UTF-8 path"),
+	)]);
+	let slept = view_until(&mut app, "the cell finishing after the reconnect", |app| {
+		cell_text(app, block, 1).filter(|t| t.contains("slept"))
+	});
+	assert_eq!(slept.trim(), "slept");
+	let state = view::notebook::state(&app);
+	assert_eq!(state[0]["cells"][1]["state"], "idle");
+	assert_eq!(state[0]["kernel"]["pid"], pid, "the same kernel, adopted again");
+	drop(server);
 }
 
 #[test]

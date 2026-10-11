@@ -4,20 +4,22 @@
 //!
 //! The session keeps only what a block is and how it is shown
 //! ([`BoardBlock`]: the file, the view and whether done cards hide), which
-//! every window shows the same and the published structure restores. The
-//! loaded board, selection, filter, undo history and file watch are each
-//! window's (`crate::view::board`). The file is the source of truth: every
-//! edit rewrites it at once.
+//! every window shows the same and the published structure of the block's
+//! host restores. The file is on that host. The loaded board, selection,
+//! filter and undo history are each window's (`crate::view::board`), which
+//! reads and writes the file through the host's file hub. The file is the
+//! source of truth: every edit is saved at once.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use stencil_window::grammar::Grammar;
 
-use super::{Body, Pane, Session, file::Where, hosts};
-
-/// Whether this build can open boards (the web client has no local files).
-pub const SUPPORTED: bool = cfg!(not(target_arch = "wasm32"));
+use super::{
+	Body, Pane, Session,
+	file::Where,
+	hosts::{self, HostId},
+};
 
 /// What a board block whose path has no file name calls itself.
 pub const TITLE: &str = "Board";
@@ -114,40 +116,41 @@ impl Pane {
 }
 
 impl Session {
-	/// Opens a board block showing `path` where `how` says (on this machine:
-	/// boards open locally); it takes focus. A board already open in a block
-	/// of this host is focused instead ([`Where::Default`]). Returns the
-	/// block's id.
-	pub fn new_board(&mut self, path: PathBuf, how: Where) -> u64 {
-		if self.current_host() != hosts::LOCAL {
-			self.switch_host(hosts::LOCAL);
+	/// Opens a board block showing `path` on host `host` where `how` says
+	/// (switching the window to that host); it takes focus. A board already
+	/// open in a block of that host is focused instead ([`Where::Default`]).
+	/// Returns the block's id, `None` when the host is not attached.
+	pub fn new_board(&mut self, host: HostId, path: PathBuf, how: Where) -> Option<u64> {
+		self.host(host)?;
+		if self.current_host() != host {
+			self.switch_host(host);
 		}
 		if how == Where::Default
-			&& let Some(id) = self.board_showing(&path)
+			&& let Some(id) = self.board_showing(host, &path)
 		{
 			self.focus(id);
-			return id;
+			return Some(id);
 		}
 		let cwd = path
 			.parent()
 			.filter(|p| !p.as_os_str().is_empty())
 			.map_or_else(|| self.start_dir(), Path::to_path_buf);
 		let focus = self.focus_id();
-		let id = self.id();
+		let id = self.id_on(host);
 		self
 			.panes
 			.push(Pane::board_block(id, cwd, BoardBlock::new(path)));
 		self.put(focus, id, how);
-		id
+		Some(id)
 	}
 
-	/// The local board block in a tab showing `path`.
-	fn board_showing(&self, path: &Path) -> Option<u64> {
+	/// Host `host`'s board block in a tab showing `path`.
+	fn board_showing(&self, host: HostId, path: &Path) -> Option<u64> {
 		self
 			.tabs
 			.iter()
 			.flat_map(super::Tab::blocks)
-			.filter(|&id| hosts::host_of(id) == hosts::LOCAL)
+			.filter(|&id| hosts::host_of(id) == host)
 			.find(|&id| {
 				self
 					.pane(id)
@@ -185,7 +188,11 @@ mod tests {
 	use std::path::PathBuf;
 
 	use super::{BoardBlock, TITLE, View};
-	use crate::session::{Pane, Session, file::Where};
+	use crate::session::{
+		Pane, Session,
+		file::Where,
+		hosts::{self, LOCAL},
+	};
 
 	#[test]
 	fn blocks_round_trip_and_minimal_ones_take_defaults() {
@@ -210,21 +217,53 @@ mod tests {
 	fn opening_a_board_again_focuses_its_block_unless_asked_for_another() {
 		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
 		let path = PathBuf::from("/work/TODO.md");
-		let first = s.new_board(path.clone(), Where::Default);
+		let first = s
+			.new_board(LOCAL, path.clone(), Where::Default)
+			.expect("a block");
 		assert_eq!(s.pane(first).map(|p| p.cwd.clone()), Some(PathBuf::from("/work")));
-		let other = s.new_board(PathBuf::from("/work/b.md"), Where::Default);
-		assert_ne!(other, first);
-		assert_eq!(s.new_board(path.clone(), Where::Default), first);
+		let other = s.new_board(LOCAL, PathBuf::from("/work/b.md"), Where::Default);
+		assert_ne!(other, Some(first));
+		assert_eq!(s.new_board(LOCAL, path.clone(), Where::Default), Some(first));
 		assert_eq!(s.focus_id(), Some(first));
-		let second = s.new_board(path, Where::Beside);
+		let second = s.new_board(LOCAL, path, Where::Beside).expect("a block");
 		assert_ne!(second, first, "an explicit placement opens another block");
 		assert!(s.pane(second).and_then(Pane::board).is_some());
 	}
 
 	#[test]
+	fn a_host_not_attached_opens_no_board() {
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let panes = s.panes.len();
+		assert_eq!(s.new_board(3, PathBuf::from("/work/TODO.md"), Where::Default), None);
+		assert_eq!(s.panes.len(), panes);
+		assert_eq!(s.current_host(), LOCAL);
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn each_host_finds_only_its_own_board_on_a_path() {
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let path = PathBuf::from("/work/TODO.md");
+		let here = s
+			.new_board(LOCAL, path.clone(), Where::Default)
+			.expect("this machine");
+		let host = s.stage_host("me@example.com").expect("a host");
+		let there = s
+			.new_board(host, path.clone(), Where::Default)
+			.expect("the host's block");
+		assert_ne!(there, here, "the same path on another host is another file");
+		assert_eq!((hosts::host_of(there), s.current_host()), (host, host));
+		assert_eq!(s.new_board(host, path.clone(), Where::Default), Some(there));
+		assert_eq!(s.new_board(LOCAL, path, Where::Default), Some(here));
+		assert_eq!(s.current_host(), LOCAL);
+	}
+
+	#[test]
 	fn setters_change_the_block() {
 		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let id = s.new_board(PathBuf::from("/work/TODO.md"), Where::Default);
+		let id = s
+			.new_board(LOCAL, PathBuf::from("/work/TODO.md"), Where::Default)
+			.expect("a block");
 		s.set_board_view(id, View::List);
 		s.set_board_hide_done(id, true);
 		let block = s.pane(id).and_then(Pane::board).expect("block");

@@ -27,8 +27,9 @@ use stencil_kit::{
 	grid::{Pos, SelectMode, Sort},
 };
 use stencil_sqlite::{
+	conn::Source,
 	ident::{self, ObjectId},
-	ops::{Engine as _, Op, Reply, Ticket},
+	ops::{Engine as _, Op, Points, Reply, Ticket},
 	project::BrowseSettings,
 	query::{self, Additive, Direction, Query},
 };
@@ -38,7 +39,7 @@ use stencil_window::grammar::{Arg, Grammar, OnOff};
 use stencil_window::{CommandError, Settle};
 
 use super::{
-	super::{Inbox, Reload, SqliteView, dialogs},
+	super::{Inbox, SqliteView, dialogs},
 	condformats, display, filters, formats,
 };
 use crate::{
@@ -557,16 +558,21 @@ fn save_menu(app: &mut Tern, id: u64, ev: &Event) {
 	let r = app.ui.rect(ev.current);
 	let item = |chord: Chord| MenuItem::new(chord.label()).sub(caps(chord));
 	let writable = app.stage.sqlite(id).is_some_and(SqliteView::writable);
-	let items = vec![
-		item(Chord::ExportCsv)
-			.on_click(move |app: &mut Tern| export(app, id, dialogs::DataKind::Csv)),
-		item(Chord::ExportJson)
-			.on_click(move |app: &mut Tern| export(app, id, dialogs::DataKind::Json)),
-		MenuItem::separator(),
+	let mut items = Vec::with_capacity(4);
+	if dialogs::WINDOW_FILES {
+		items.extend([
+			item(Chord::ExportCsv)
+				.on_click(move |app: &mut Tern| export(app, id, dialogs::DataKind::Csv)),
+			item(Chord::ExportJson)
+				.on_click(move |app: &mut Tern| export(app, id, dialogs::DataKind::Json)),
+			MenuItem::separator(),
+		]);
+	}
+	items.push(
 		item(Chord::SaveAsView)
 			.disabled(!writable)
 			.on_click(move |app: &mut Tern| ask_view(app, id)),
-	];
+	);
 	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
 }
 
@@ -690,9 +696,11 @@ pub fn create_view(app: &mut Tern, id: u64, name: &str) {
 	let detail = name.to_owned();
 	close_prompt(app, id);
 	if let Some(view) = app.stage.sqlite_mut(id) {
-		view.exec("Created view", Reload::Schema, move |c| {
-			c.execute(&sql, stencil_sqlite::conn::Source::App)?;
-			Ok(detail)
+		view.submit("Created view", true, Op::Exec {
+			sql,
+			source: Source::App,
+			points: Points::None,
+			detail,
 		});
 	}
 }
@@ -1117,6 +1125,7 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 		Chord::UnlockView => tab.query.is_view,
 		Chord::EditDisplayFormat => tab.grid.current().is_none_or(|p| p.col > 0),
 		Chord::SaveAsView => view.writable(),
+		Chord::ExportCsv | Chord::ExportJson => dialogs::WINDOW_FILES,
 		Chord::Bold
 		| Chord::Italic
 		| Chord::Underline

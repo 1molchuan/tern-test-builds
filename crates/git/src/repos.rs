@@ -1,8 +1,8 @@
 //! Every open repository of a window, keyed by its [`Place`] (host and
-//! root), with the notifications, the AI assistant and clone/init jobs they
-//! share.
+//! root), with the notifications, the hosts' AI gateways and clone/init
+//! jobs they share.
 //!
-//! Views never mutate state from background results: workers, the AI thread
+//! Views never mutate state from background results: workers, AI gateways
 //! and clone/init threads only queue results and wake the window;
 //! [`Repos::poll`] applies them on the UI thread and the views re-render
 //! from the repositories. Every git block and Files tab showing one
@@ -17,20 +17,25 @@
 //! host) finds and runs its repositories there; [`LOCAL`] without one runs
 //! them in process once [`Repos::run_here`] said so; anything else fails
 //! ([`NO_GIT_HERE`] for [`LOCAL`]). Jobs and events are the same either way.
+//! AI help for a repository asks its host's omp: the gateway
+//! [`Repos::set_gateway`] gave that host, or this machine's for
+//! [`Repos::run_here`].
 
 use std::{
-	collections::{BTreeMap, BTreeSet},
+	collections::{BTreeMap, BTreeSet, HashMap},
 	path::{Path, PathBuf},
 	sync::Arc,
 	time::Duration,
 };
 
 use parking_lot::Mutex;
+use serde_json::Value;
 use web_time::Instant;
 
 use crate::{
 	GitConfig, Waker,
-	ai::AiTask,
+	ai::{Ai, AiEvent, AiReply, AiTask, Gateway},
+	avatars::Avatar,
 	model::{PullMode, Scope, Whitespace},
 	notes::{Level, Notes},
 	ops::Op,
@@ -40,7 +45,7 @@ use crate::{
 };
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use crate::{
-	ai::{Ai, AiEvent, AiReply},
+	avatars::Avatars,
 	omp::{self, Omp},
 };
 
@@ -61,15 +66,6 @@ struct Entry {
 	active:     bool,
 	/// The last requested status/snapshot read.
 	refreshed:  Instant,
-}
-
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-/// A finished clone or init.
-enum Created {
-	/// The repository at this root.
-	Ok(PathBuf),
-	/// Why it failed.
-	Err(String),
 }
 
 /// This machine's host slot in a [`Place`].
@@ -120,6 +116,54 @@ pub trait Link {
 	/// An engine running the jobs of the repository at worktree root
 	/// `root` there, configured with `config` (`Job::Open` is the first).
 	fn open(&self, root: &Path, config: GitConfig) -> Box<dyn Engine>;
+
+	/// Creates a repository there as `how` says, with `config`; `done`
+	/// gets the new worktree's root there, or why not, on any thread.
+	fn create(&self, how: Create, config: &GitConfig, done: Box<dyn FnOnce(Found) + Send>);
+
+	/// Asks for `email`'s avatar there (`github`: the `(owner, repo)` of the
+	/// repository's github.com remote); it arrives through
+	/// [`Self::avatars`] and wakes the window, misses never do.
+	fn avatar(&self, email: &str, github: Option<(String, String)>);
+
+	/// Takes the avatars that arrived since the last call, by email as
+	/// asked.
+	fn avatars(&self) -> Vec<(String, Avatar)>;
+}
+
+/// A repository to create on a host ([`Repos::init`], [`Repos::clone_repo`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Create {
+	/// `git init` in `dir` (made if missing) on branch `branch` (git's
+	/// default when empty).
+	Init {
+		/// The directory there.
+		dir:    PathBuf,
+		/// The initial branch.
+		branch: String,
+	},
+	/// `git clone url dest`.
+	Clone {
+		/// What to clone.
+		url:  String,
+		/// Where to there.
+		dest: PathBuf,
+	},
+}
+
+impl Create {
+	/// Runs it with `config` on this machine, then finds the new worktree's
+	/// root.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub fn run(&self, config: &GitConfig) -> Found {
+		let made = match self {
+			Self::Init { dir, branch } => crate::ops::init(config, dir, branch),
+			Self::Clone { url, dest } => crate::ops::clone(config, url, dest),
+		};
+		made
+			.map_err(|error| error.to_string())
+			.and_then(|dir| crate::discover(&dir, config))
+	}
 }
 
 /// Where the repository holding a directory stands ([`Repos::open`]).
@@ -173,9 +217,9 @@ enum Route<'a> {
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 struct Here {
 	/// Where snapshot caches live; `None` caches nothing.
-	cache: Option<PathBuf>,
-	/// The AI assistant.
-	ai:    Ai,
+	cache:   Option<PathBuf>,
+	/// The author pictures' fetcher, once a picture was asked for.
+	avatars: Mutex<Option<Avatars>>,
 }
 
 /// A host's [`Link`], and which one it is.
@@ -196,7 +240,7 @@ pub struct Polled {
 	/// Something the views show changed (a repository, a note, a clone).
 	pub changed: bool,
 	/// Roots a clone or init just created and opened.
-	pub created: Vec<PathBuf>,
+	pub created: Vec<Place>,
 }
 
 /// The open repositories of one window.
@@ -212,11 +256,16 @@ pub struct Repos {
 	/// This machine's in-process engine, once [`Self::run_here`] started it.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	here:         Option<Here>,
-	/// AI tickets in flight: (ticket, repository).
-	ai_tickets:   Vec<(u64, Place)>,
-	/// Finished clones and inits.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	created:      Arc<Mutex<Vec<Created>>>,
+	/// Commit help asked and not answered yet, by ticket: the repository
+	/// and the task.
+	asks:         HashMap<u64, (Place, AiTask)>,
+	/// Hosts' AI gateways by host slot (`Err`: why the host has none).
+	gateways:     BTreeMap<u8, Result<Box<dyn Gateway>, String>>,
+	/// The next AI ticket (commit help and staging judgments alike).
+	next_ticket:  u64,
+	/// Finished clones and inits: the host, and the new root there or why
+	/// not.
+	created:      Arc<Mutex<Vec<(u8, Found)>>>,
 	/// What finding each directory's worktree gave ([`Self::open`],
 	/// [`Self::locate`]); failures are forgotten when the settings change.
 	found:        BTreeMap<Place, Found>,
@@ -250,8 +299,9 @@ impl Repos {
 			entries: BTreeMap::new(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			here: None,
-			ai_tickets: Vec::new(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			asks: HashMap::new(),
+			gateways: BTreeMap::new(),
+			next_ticket: 1,
 			created: Arc::new(Mutex::new(Vec::new())),
 			found: BTreeMap::new(),
 			finding: BTreeSet::new(),
@@ -271,8 +321,9 @@ impl Repos {
 	/// builds.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn run_here(&mut self, cache: Option<PathBuf>, launch: omp::Launcher) {
-		let ai = Ai::spawn(self.settings.ai_config(&Omp::new(launch)), self.waker.callback());
-		self.here = Some(Here { cache, ai });
+		let local = omp::Local::new(Omp::new(launch), self.waker.callback());
+		self.gateways.insert(LOCAL, Ok(Box::new(local)));
+		self.here = Some(Here { cache, avatars: Mutex::new(None) });
 		self.found.retain(|place, _| place.host != LOCAL);
 		self.touch();
 	}
@@ -310,10 +361,6 @@ impl Repos {
 			entry.repo.limit = entry.repo.limit.max(settings.commit_limit());
 			entry.repo.set_whitespace(settings.diff_whitespace);
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		if let Some(here) = &mut self.here {
-			here.ai.configure(settings.ai_config(&here.ai.config().omp));
-		}
 		// A directory git could not read may read with another executable.
 		self.found.retain(|_, found| found.is_ok());
 		self.touch();
@@ -345,7 +392,7 @@ impl Repos {
 		self.finding.retain(|place| place.host != host);
 		self.opening.retain(|place| place.host != host);
 		self.asked.lock().retain(|place| place.host != host);
-		self.ai_tickets.retain(|(_, place)| place.host != host);
+		self.asks.retain(|_, (place, _)| place.host != host);
 		if self.entries.len() != before {
 			tracing::info!(
 				host,
@@ -354,6 +401,14 @@ impl Repos {
 			);
 		}
 		self.touch();
+	}
+
+	/// Asks host `host`'s omp for its repositories' AI help through
+	/// `gateway` from now on (`Err`: why the host has none, shown when AI
+	/// help is asked there).
+	pub fn set_gateway(&mut self, host: u8, gateway: Result<Box<dyn Gateway>, String>) {
+		tracing::debug!(host, gateway = gateway.is_ok(), "git AI gateway set");
+		self.gateways.insert(host, gateway);
 	}
 
 	/// Whether host `host`'s repositories run through a link now.
@@ -413,12 +468,11 @@ impl Repos {
 			None => {
 				self.find(dir);
 				// A host without a link fails at once.
-				match self.found.get(dir) {
-					Some(Err(error)) => Opening::Failed(error.clone()),
-					_ => {
-						self.opening.insert(dir.clone());
-						Opening::Finding
-					},
+				if let Some(Err(error)) = self.found.get(dir) {
+					Opening::Failed(error.clone())
+				} else {
+					self.opening.insert(dir.clone());
+					Opening::Finding
 				}
 			},
 		}
@@ -646,73 +700,112 @@ impl Repos {
 		}
 		if self.entries.len() != before {
 			let entries = &self.entries;
-			self
-				.ai_tickets
-				.retain(|(_, root)| entries.contains_key(root));
+			self.asks.retain(|_, (root, _)| entries.contains_key(root));
 			self.touch();
 		}
 	}
 
 	// -------------------------------------------------------- init & clone
 
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	/// Creates a repository in `dir` (made if missing) on the default branch
-	/// from the settings; [`Self::poll`] opens it.
-	pub fn init(&mut self, dir: PathBuf) {
-		let config = self.settings.git_config();
+	/// Creates a repository in `dir` (made if missing, on its host) on the
+	/// default branch from the settings; [`Self::poll`] opens it.
+	pub fn init(&mut self, dir: Place) {
 		let branch = self.settings.default_branch_name.clone();
-		tracing::debug!(dir = %dir.display(), "creating a repository");
-		self.creating = Some(format!("Creating {}", dir.display()));
-		self.spawn_create(move || crate::ops::init(&config, &dir, &branch));
+		tracing::debug!(host = dir.host, dir = %dir.root.display(), "creating a repository");
+		self.creating = Some(format!("Creating {}", dir.root.display()));
+		self.create(dir.host, Create::Init { dir: dir.root, branch });
 	}
 
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	/// Clones `url` into `dest`; [`Self::poll`] opens it.
-	pub fn clone_repo(&mut self, url: String, dest: PathBuf) {
-		let config = self.settings.git_config();
-		tracing::debug!(dest = %dest.display(), "cloning a repository");
+	/// Clones `url` into `dest` (on its host); [`Self::poll`] opens it.
+	pub fn clone_repo(&mut self, url: String, dest: Place) {
+		tracing::debug!(host = dest.host, dest = %dest.root.display(), "cloning a repository");
 		self.creating = Some(format!("Cloning {url}"));
-		self.spawn_create(move || crate::ops::clone(&config, &url, &dest));
+		self.create(dest.host, Create::Clone { url, dest: dest.root });
 	}
 
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	/// Runs a clone or init on its own thread, then finds the new worktree's
-	/// root there too, queueing the result.
-	fn spawn_create(
-		&mut self,
-		job: impl FnOnce() -> Result<PathBuf, crate::GitError> + Send + 'static,
-	) {
+	/// Creates a repository on host `host`: on a thread of its own here,
+	/// through its host's link there; [`Self::poll`] takes the answer.
+	fn create(&mut self, host: u8, how: Create) {
 		let (created, wake) = (Arc::clone(&self.created), self.waker.callback());
 		let config = self.settings.git_config();
-		std::thread::Builder::new()
-			.name(String::from("git-create"))
-			.spawn(move || {
-				let span = tracing::debug_span!("clone_or_init").entered();
-				let found = job()
-					.map_err(|error| error.to_string())
-					.and_then(|dir| crate::discover(&dir, &config));
-				let result = match found {
-					Ok(root) => Created::Ok(root),
-					Err(error) => {
-						tracing::warn!(error = %crate::redact(&error), "clone or init failed");
-						Created::Err(error)
-					},
-				};
-				drop(span);
-				created.lock().push(result);
-				wake();
-			})
-			.map_or_else(
-				|error| {
+		let done = move |found: Found| {
+			created.lock().push((host, found));
+			wake();
+		};
+		let failed = match self.route(host) {
+			Ok(Route::Link(link)) => {
+				link.create(how, &config.for_remote(), Box::new(done));
+				None
+			},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Ok(Route::Here) => std::thread::Builder::new()
+				.name(String::from("git-create"))
+				.spawn(move || {
+					let found = {
+						let _span = tracing::debug_span!("clone_or_init").entered();
+						how.run(&config)
+					};
+					if let Err(error) = &found {
+						tracing::warn!(error = %crate::redact(error), "clone or init failed");
+					}
+					done(found);
+				})
+				.map_err(|error| {
 					tracing::error!(error = %error, "cannot start the clone thread");
-					self.creating = None;
-					self
-						.notes
-						.push(Level::Error, "Could not start", error.to_string());
-				},
-				drop,
-			);
+					error.to_string()
+				})
+				.err(),
+			Err(error) => Some(error),
+		};
+		if let Some(error) = failed {
+			self.creating = None;
+			self
+				.notes
+				.push(Level::Error, "Could not create the repository", error);
+		}
 		self.touch();
+	}
+
+	// ------------------------------------------------------------- avatars
+
+	/// Asks host `host` for `email`'s avatar (`github`: the `(owner, repo)`
+	/// of the followed repository's github.com remote): fetched in process
+	/// when its repositories run here, through its link otherwise;
+	/// [`Self::avatars`] takes what arrived. Hosts with neither give none.
+	pub fn avatar(&self, host: u8, email: &str, github: Option<(String, String)>) {
+		if let Some(Linked { link: Some(link), .. }) = self.links.get(&host) {
+			link.avatar(email, github);
+			return;
+		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if self.runs_here(host)
+			&& let Some(here) = &self.here
+		{
+			let (cache, wake) = (here.cache.clone(), self.waker.callback());
+			here
+				.avatars
+				.lock()
+				.get_or_insert_with(|| Avatars::new(cache, wake))
+				.request(email, github);
+		}
+	}
+
+	/// Takes every avatar that arrived since the last call, from every host,
+	/// by email as asked.
+	pub fn avatars(&self) -> Vec<(String, Avatar)> {
+		let linked = self
+			.links
+			.values()
+			.filter_map(|linked| linked.link.as_ref())
+			.flat_map(|link| link.avatars());
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		let here = self
+			.here
+			.as_ref()
+			.map_or_default(|here| here.avatars.lock().as_ref().map_or_default(Avatars::drain));
+		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		let here = Vec::new();
+		linked.chain(here).collect()
 	}
 
 	// ------------------------------------------------------------- git ops
@@ -789,26 +882,14 @@ impl Repos {
 	}
 
 	/// Starts AI-assisted staging of `root`'s unstaged changes against
-	/// `instruction` ([`crate::ai_stage`]): only for repositories that run in
-	/// process, since the run reads and stages files through git here.
+	/// `instruction` ([`crate::ai_stage`]): its host reads the units, its
+	/// host's omp judges them.
 	pub fn ai_stage(&mut self, root: &Place, instruction: &str) {
 		if instruction.trim().is_empty() || self.get(root).is_none() {
 			return;
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		if let Some(here) = &self.here
-			&& self.runs_here(root.host)
-		{
-			let (ai, git, wake) =
-				(here.ai.config().clone(), self.settings.git_config(), self.waker.callback());
-			self.with(root, |repo, notes| repo.ai_stage(instruction, ai, git, wake, notes));
-			return;
-		}
-		self.notes.push(
-			Level::Info,
-			"AI staging works in this machine's repositories",
-			"Stage the changes of a repository on a remote host by hand",
-		);
+		let ai = self.settings.ai();
+		self.with(root, |repo, notes| repo.ai_stage(instruction, ai, notes));
 	}
 
 	// ---------------------------------------------------------------- poll
@@ -831,52 +912,7 @@ impl Repos {
 				polled.changed |= self.found.contains_key(&dir);
 			}
 		}
-		for (root, entry) in &mut self.entries {
-			let repo = &mut entry.repo;
-			let version = repo.version;
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			repo.poll_ai_stage(&mut self.notes);
-			for (scope, patch) in repo.poll(&mut self.notes, quiet) {
-				let Some(task) = ai_task(repo, &scope, patch) else {
-					continue;
-				};
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-				if let Some(here) = &self.here {
-					let ticket = here.ai.submit(task);
-					self.ai_tickets.push((ticket, root.clone()));
-					continue;
-				}
-				drop(task);
-				repo.ai_result(AiState::Failed(String::from(
-					"AI help runs in Tern on the desktop for now",
-				)));
-			}
-			polled.changed |= repo.version != version;
-		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		let answered = self
-			.here
-			.as_ref()
-			.map(|here| here.ai.drain())
-			.unwrap_or_default();
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		for (ticket, event) in answered {
-			let Some(at) = self.ai_tickets.iter().position(|(t, _)| *t == ticket) else {
-				continue;
-			};
-			let (_, root) = self.ai_tickets.remove(at);
-			let state = match event {
-				AiEvent::Failed(error) => AiState::Failed(error),
-				AiEvent::Reply(AiReply::Explanation(text)) => AiState::Text(text),
-				AiEvent::Reply(AiReply::Message { summary, body }) => {
-					AiState::Message { summary, body }
-				},
-			};
-			if let Some(repo) = self.get_mut(&root) {
-				repo.ai_result(state);
-				polled.changed = true;
-			}
-		}
+		polled.changed |= self.poll_ai(quiet);
 		let finds: Vec<(Place, u64, Found)> = std::mem::take(&mut *self.finds.lock());
 		for (dir, generation, mut found) in finds {
 			// Asked through a link replaced since: the new one is asked again.
@@ -901,21 +937,19 @@ impl Repos {
 			self.found.insert(dir, found);
 			polled.changed = true;
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		let created: Vec<Created> = std::mem::take(&mut *self.created.lock());
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		for result in created {
+		let created: Vec<(u8, Found)> = std::mem::take(&mut *self.created.lock());
+		for (host, result) in created {
 			self.creating = None;
 			match result {
-				Created::Ok(root) => {
-					let place = Place::local(root.clone());
+				Ok(root) => {
+					let place = Place::new(host, root);
 					if let Err(error) = self.start(&place) {
 						tracing::warn!(error = %error, "cannot open the created repository");
 					}
-					self.found.insert(place, Ok(root.clone()));
-					polled.created.push(root);
+					self.found.insert(place.clone(), Ok(place.root.clone()));
+					polled.created.push(place);
 				},
-				Created::Err(error) => {
+				Err(error) => {
 					self
 						.notes
 						.push(Level::Error, "Could not create the repository", error);
@@ -928,6 +962,87 @@ impl Repos {
 		}
 		polled.changed |= self.notes.pending() != notes_before;
 		polled
+	}
+}
+
+impl Repos {
+	/// Applies every repository's worker events and the hosts' AI answers:
+	/// commit help a repository asks for goes to its host's gateway, the
+	/// answers reach the repository that asked, and AI staging steps. Says
+	/// whether a repository changed.
+	fn poll_ai(&mut self, quiet: Quiet) -> bool {
+		let mut answers: BTreeMap<u8, Vec<(u64, Result<Value, String>)>> = BTreeMap::new();
+		for (&host, gateway) in &self.gateways {
+			if let Ok(gateway) = gateway {
+				let drained = gateway.drain();
+				if !drained.is_empty() {
+					answers.insert(host, drained);
+				}
+			}
+		}
+		let mut changed = false;
+		for list in answers.values_mut() {
+			let (asked, rest): (Vec<_>, Vec<_>) = std::mem::take(list)
+				.into_iter()
+				.partition(|(ticket, _)| self.asks.contains_key(ticket));
+			*list = rest;
+			for (ticket, answer) in asked {
+				let Some((root, task)) = self.asks.remove(&ticket) else {
+					continue;
+				};
+				if let Some(entry) = self.entries.get_mut(&root) {
+					entry.repo.ai_result(ai_state(Ai::reply(&task, answer)));
+					changed = true;
+				}
+			}
+		}
+		let ai = self.settings.ai();
+		for (root, entry) in &mut self.entries {
+			let repo = &mut entry.repo;
+			let version = repo.version;
+			let gateway: Result<&dyn Gateway, &str> = match self.gateways.get(&root.host) {
+				Some(Ok(gateway)) => Ok(&**gateway),
+				Some(Err(why)) => Err(why.as_str()),
+				None => Err(NO_AI_HERE),
+			};
+			for (scope, patch) in repo.poll(&mut self.notes, quiet) {
+				let Some(task) = ai_task(repo, &scope, patch) else {
+					continue;
+				};
+				match gateway {
+					Ok(gateway) => {
+						let ticket = self.next_ticket;
+						self.next_ticket += 1;
+						ai.post(gateway, ticket, &ai.request(&task));
+						self.asks.insert(ticket, (root.clone(), task));
+					},
+					Err(why) => repo.ai_result(AiState::Failed(why.to_owned())),
+				}
+			}
+			let canceled = repo.take_canceled();
+			if let Ok(gateway) = gateway {
+				for ticket in canceled {
+					gateway.cancel(ticket);
+				}
+			}
+			let mut none = Vec::new();
+			let host_answers = answers.get_mut(&root.host).unwrap_or(&mut none);
+			repo.step_ai_stage(gateway, &mut self.next_ticket, host_answers, &mut self.notes);
+			changed |= repo.version != version;
+		}
+		changed
+	}
+}
+
+/// Why a repository's host answers no AI help: it has no gateway (yet).
+const NO_AI_HERE: &str = "AI help is not available on this host";
+
+/// The AI panel state an AI answer shows.
+fn ai_state(event: AiEvent) -> AiState {
+	match event {
+		AiEvent::Failed(error) => AiState::Failed(error),
+		AiEvent::Reply(AiReply::Explanation(text)) => AiState::Text(text),
+		AiEvent::Reply(AiReply::Message { summary, body }) => AiState::Message { summary, body },
 	}
 }
 
@@ -1105,6 +1220,33 @@ mod tests {
 			let limit = crate::worker::DEFAULT_LIMIT;
 			Box::new(crate::worker::Worker::spawn(repo, None, limit, || {}))
 		}
+
+		fn create(&self, how: Create, config: &GitConfig, done: Box<dyn FnOnce(Found) + Send>) {
+			done(how.run(config));
+		}
+
+		fn avatar(&self, _: &str, _: Option<(String, String)>) {}
+
+		fn avatars(&self) -> Vec<(String, Avatar)> {
+			Vec::new()
+		}
+	}
+
+	#[test]
+	fn a_repository_created_through_a_link_opens_on_its_host() {
+		let checkouts = Checkouts::new();
+		let mut repos = Repos::new(&GitSettings::default(), Waker::default());
+		repos.set_link(3, Ok(Box::new(Loopback)));
+		repos.init(Place::new(3, checkouts.0.join("made")));
+		assert!(repos.creating.is_some());
+		let polled = repos.poll();
+		assert!(repos.creating.is_none());
+		let [made] = &polled.created[..] else {
+			panic!("one repository created: {polled:?}");
+		};
+		assert_eq!(made.host, 3, "created on the link's host");
+		assert!(made.root.ends_with("made"), "{}", made.root.display());
+		assert!(repos.get(made).is_some(), "opened through the link");
 	}
 
 	/// Polls until `f` holds (a worker answers on its own thread).

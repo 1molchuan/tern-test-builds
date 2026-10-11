@@ -182,7 +182,6 @@ impl Chord {
 
 	/// The area it belongs to (`None`: the whole block): the palette lists
 	/// an area's chords while that area shows.
-	#[cfg(not(target_arch = "wasm32"))]
 	pub const fn area(self) -> Option<Area> {
 		match self {
 			Self::Structure(_) => Some(Area::Structure),

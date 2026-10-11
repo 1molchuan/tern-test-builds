@@ -33,14 +33,16 @@ pub const SIZE: u32 = 64;
 const MAX_PIXELS: u64 = 16 * 1024 * 1024;
 
 /// A decoded avatar: `width × height` premultiplied pixels (cast to bytes
-/// only for the texture upload).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// only for the texture upload); a host's daemon sends it as JSON, the
+/// pixels in base64.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Avatar {
 	/// Width in pixels.
 	pub width:  u32,
 	/// Height in pixels.
 	pub height: u32,
 	/// Row-major, `width * height` of them.
+	#[serde(with = "crate::wire::pixels")]
 	pub pixels: Vec<PremulRgba8>,
 }
 

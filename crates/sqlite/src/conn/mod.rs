@@ -89,6 +89,22 @@ impl Log {
 		log.seq += 1;
 	}
 
+	/// The entries after the first `seen` (every source), oldest first: what
+	/// a mirror of a log nobody clears still lacks.
+	pub fn since(&self, seen: usize) -> Vec<Entry> {
+		self.0.lock().entries.get(seen..).map_or_else(Vec::new, <[Entry]>::to_vec)
+	}
+
+	/// Appends entries taken from another log (a mirror).
+	pub fn extend(&self, entries: Vec<Entry>) {
+		if entries.is_empty() {
+			return;
+		}
+		let mut log = self.0.lock();
+		log.entries.extend(entries);
+		log.seq += 1;
+	}
+
 	/// The change counter: equal counters, equal logs.
 	pub fn seq(&self) -> u64 {
 		self.0.lock().seq
@@ -290,7 +306,7 @@ impl ObjectKind {
 /// How the grid stores an edited cell: the column's DB4S type (the
 /// field's DB4S affinity for a table, the first row's value class for a
 /// query result) and whether it is an integer primary-key column.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EditColumn {
 	/// [`Class::Integer`] or [`Class::Real`] store numeric text as numbers;
 	/// anything else stores text.

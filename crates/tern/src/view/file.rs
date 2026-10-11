@@ -106,8 +106,11 @@ pub struct Files {
 	stats:       Vec<(u64, StatReply)>,
 	/// Byte fetches of blocks that ended ([`fetch_bytes`]): block, key,
 	/// bytes or why not.
-	arrived:     Vec<(u64, String, Result<Arc<[u8]>, String>)>,
+	arrived:     Vec<(u64, String, Fetched)>,
 }
+
+/// A block's fetched file bytes ([`fetch_bytes`]), or why not.
+pub type Fetched = Result<Arc<[u8]>, String>;
 
 /// Where a [`stat`] answer goes.
 type StatReply = Box<dyn FnOnce(&mut Tern, Result<wire::Stat, wire::Error>)>;
@@ -159,6 +162,9 @@ pub struct DocState {
 	pub missing:   bool,
 	/// Why changes are refused.
 	pub read_only: Option<String>,
+	/// Decoding replaced bytes its encoding can't read: a save would not
+	/// write them back.
+	pub lossy:     bool,
 	/// Why the hub could not open it as text.
 	pub failed:    Option<wire::Error>,
 }
@@ -512,28 +518,26 @@ const fn how_name(how: Where) -> &'static str {
 pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	let _span = tracing::debug_span!("file_open", path = %open.file.path.display()).entered();
 	open.file.path = resolve(app, &open.file);
-	// Databases and DB4S projects on this machine open in a SQLite block
-	// (every route lands here: Finder, `tern open`, the Files pane, drops,
-	// the palette).
-	#[cfg(not(target_arch = "wasm32"))]
-	if open.file.host == crate::session::hosts::LOCAL
-		&& super::sqlite::opens(&app.session.settings.sqlite, &open.file.path)
-	{
+	// Databases (and this machine's DB4S projects) open in a SQLite block on
+	// the file's host (every route lands here: Finder, `tern open`, the
+	// Files pane, drops, the palette).
+	if super::sqlite::opens_on(app, &open.file) {
 		let how = match open.how {
 			// A preview never takes over a database.
 			Where::Preview | Where::Replace(_) => Where::Default,
 			how => how,
 		};
+		// The block goes in the file's host.
+		app.session.switch_host(open.file.host);
 		return super::sqlite::open_path(app, &open.file.path, false, how);
 	}
-	// Jupyter notebooks on this machine open in a notebook block.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	if open.file.host == crate::session::hosts::LOCAL && super::notebook::opens(&open.file.path) {
+	// Jupyter notebooks open in a notebook block on every host.
+	if super::notebook::opens(&open.file.path) {
 		let how = match open.how {
 			Where::Preview | Where::Replace(_) => Where::Default,
 			how => how,
 		};
-		return super::notebook::open_path(app, &open.file.path, how);
+		return super::notebook::open_file(app, open.file, how);
 	}
 	let opened = app.session.open_file(&open)?;
 	tracing::debug!(id = opened.id, path = %open.file.path.display(), "file block opened");
@@ -2662,13 +2666,15 @@ fn state_of(doc: &Doc, client: &client::Files) -> DocState {
 		clean:     !client.dirty(doc.id),
 		missing:   doc.text.is_some() && doc.disk.is_none(),
 		read_only: doc.read_only.clone(),
+		lossy:     text.as_ref().is_some_and(|t| t.meta.lossy),
 		failed:    doc.error.clone(),
 	}
 }
 
-/// Opens block `block`'s own document on `file` (`create`: a missing file
-/// opens as a new, empty one) and returns its handle: the same one again
-/// for the same block and file. The window's one document per file is
+/// Opens block `block`'s own document on `file` and returns its handle.
+///
+/// `create`: a missing file opens as a new, empty one. The same block and
+/// file get the same handle again. The window's one document per file is
 /// shared with the file blocks and other handles on it; it stays open
 /// until [`close_document`] or the block goes.
 pub fn open_document(app: &mut Tern, block: u64, file: &FileRef, create: bool) -> DocHandle {
@@ -2713,6 +2719,7 @@ pub fn document(app: &Tern, h: DocHandle) -> Option<DocState> {
 			clean:     true,
 			missing:   false,
 			read_only: None,
+			lossy:     false,
 			failed:    None,
 		});
 	};
@@ -2720,9 +2727,10 @@ pub fn document(app: &Tern, h: DocHandle) -> Option<DocState> {
 }
 
 /// Puts `changes`, made against version `version` of handle `h`'s text,
-/// into its document as a change from elsewhere: the editors showing it
-/// record no undo entry for it, and nothing auto-saves it. The caller
-/// renders.
+/// into its document as a change from elsewhere.
+///
+/// The editors showing it record no undo entry for it, and nothing
+/// auto-saves it. The caller renders.
 ///
 /// # Errors
 ///
@@ -2759,8 +2767,9 @@ pub fn replace_document(app: &mut Tern, h: DocHandle, text: &str) {
 	flush_handles(app);
 }
 
-/// Saves handle `h`'s document, after any text [`replace_document`] gave:
-/// to `to` for Save As (the handle, and the blocks showing the file, move
+/// Saves handle `h`'s document, after any text [`replace_document`] gave.
+///
+/// To `to` for Save As (the handle, and the blocks showing the file, move
 /// there), over the disk content hash `over` a [`SaveState::Changed`]
 /// reported, and creating missing folders when `create_dirs`. Only
 /// [`document_save_state`] tells how it went: no file block asks or shows
@@ -2842,7 +2851,7 @@ pub fn fetch_bytes(app: &mut Tern, block: u64, file: &FileRef, key: String) {
 
 /// Block `block`'s [`fetch_bytes`] that ended since the last call: key,
 /// and the bytes or why not.
-pub fn fetched_bytes(app: &mut Tern, block: u64) -> Vec<(String, Result<Arc<[u8]>, String>)> {
+pub fn fetched_bytes(app: &mut Tern, block: u64) -> Vec<(String, Fetched)> {
 	let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut app.files.arrived)
 		.into_iter()
 		.partition(|(b, ..)| *b == block);
@@ -3792,7 +3801,6 @@ impl EditorHost for Tern {
 		if id == super::quicklook::BLOCK {
 			return super::quicklook::editor(self);
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::git::editor::hosts(self, id) {
 			return super::git::editor::editor(self, id);
 		}
@@ -3809,11 +3817,9 @@ impl EditorHost for Tern {
 	}
 
 	fn code(&mut self, id: u64, slot: u32) -> Option<stencil_editor::CodeMut<'_, Self>> {
-		#[cfg(not(target_arch = "wasm32"))]
 		if super::sqlite::code_of(id).is_some() {
 			return super::sqlite::code(self, id);
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::notebook::code_of(id).is_some() {
 			return super::notebook::code(self, id);
 		}
@@ -3823,12 +3829,10 @@ impl EditorHost for Tern {
 	}
 
 	fn edited(&mut self, id: u64, tx: &Transaction) {
-		#[cfg(not(target_arch = "wasm32"))]
 		if super::sqlite::code_of(id).is_some() {
 			super::sqlite::edited(self, id, tx);
 			return;
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::notebook::code_of(id).is_some() {
 			super::notebook::edited(self, id, tx);
 			return;
@@ -3951,7 +3955,6 @@ impl EditorHost for Tern {
 			super::quicklook::action(self, what);
 			return;
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::git::editor::hosts(self, id) {
 			super::git::editor::action(self, id, what);
 			return;
@@ -4048,12 +4051,10 @@ impl EditorHost for Tern {
 	}
 
 	fn menu(&mut self, id: u64, x: f32, y: f32, at: MenuContext) {
-		#[cfg(not(target_arch = "wasm32"))]
 		if super::sqlite::code_of(id).is_some() {
 			super::sqlite::editor_menu(self, id, x, y, &at);
 			return;
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::notebook::code_of(id).is_some() {
 			super::notebook::editor_menu(self, id, x, y, &at);
 			return;
@@ -4064,7 +4065,6 @@ impl EditorHost for Tern {
 			}
 			return;
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::git::editor::hosts(self, id) {
 			super::git::editor::menu(self, id, x, y, at);
 			return;
@@ -4085,15 +4085,12 @@ impl EditorHost for Tern {
 	}
 
 	fn keeps(&self, press: &KeyPress) -> bool {
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::git::editor::keeps(self, press) {
 			return true;
 		}
-		#[cfg(not(target_arch = "wasm32"))]
 		if super::sqlite::keeps(self, press) {
 			return true;
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::notebook::keeps(self, press) {
 			return true;
 		}
@@ -4108,22 +4105,15 @@ impl EditorHost for Tern {
 		super::keys::markdown_chord(self, press)
 	}
 
-	#[cfg_attr(
-		target_arch = "wasm32",
-		expect(unused_variables, reason = "only git and SQLite blocks size by their id")
-	)]
 	fn set_font_size(&mut self, id: u64, px: u16) {
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::git::editor::hosts(self, id) {
 			super::git::diff::set_font_size(self, id, px);
 			return;
 		}
-		#[cfg(not(target_arch = "wasm32"))]
 		if super::sqlite::code_of(id).is_some() {
 			super::sqlite::set_font_size(self, id, px);
 			return;
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::notebook::code_of(id).is_some() {
 			super::notebook::set_font_size(self, id, px);
 			return;
@@ -4132,22 +4122,15 @@ impl EditorHost for Tern {
 		self.render();
 	}
 
-	#[cfg_attr(
-		target_arch = "wasm32",
-		expect(unused_variables, reason = "only git and SQLite blocks answer by their id")
-	)]
 	fn selection_changed(&mut self, id: u64) {
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::git::editor::hosts(self, id) {
 			super::git::editor::selection_changed(self, id);
 			return;
 		}
-		#[cfg(not(target_arch = "wasm32"))]
 		if super::sqlite::code_of(id).is_some() {
 			super::sqlite::selection_changed(self, id);
 			return;
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::notebook::code_of(id).is_some() {
 			super::notebook::selection_changed(self, id);
 			return;
@@ -4158,7 +4141,6 @@ impl EditorHost for Tern {
 	}
 
 	fn stage(&mut self, id: u64, hunk: String) {
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::git::editor::hosts(self, id) {
 			super::git::editor::stage(self, id, hunk);
 			return;
@@ -4193,7 +4175,6 @@ impl EditorHost for Tern {
 
 	/// A notebook's cell editor makes its cell the selection; which pane
 	/// has focus the stage's pane listeners decide, as for every block.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	fn activate(&mut self, id: u64) {
 		super::notebook::activate(self, id);
 	}
@@ -4202,11 +4183,9 @@ impl EditorHost for Tern {
 		if id == super::lightbox::BLOCK {
 			return super::lightbox::image(self);
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::git::editor::hosts(self, id) {
 			return super::git::diff::media::image(self, id);
 		}
-		#[cfg(not(target_arch = "wasm32"))]
 		if super::sqlite::code_of(id).is_some() {
 			return super::sqlite::image(self, id);
 		}
@@ -4228,12 +4207,9 @@ impl EditorHost for Tern {
 	}
 
 	fn code_exit(&mut self, id: u64, _slot: u32, exit: stencil_editor::Exit) {
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::notebook::code_of(id).is_some() {
 			super::notebook::code_exit(self, id, exit);
 		}
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-		let _ = (id, exit);
 	}
 
 	fn request_paste(&mut self, _id: u64) {
@@ -4242,17 +4218,14 @@ impl EditorHost for Tern {
 	}
 
 	fn refused(&mut self, id: u64) {
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::git::editor::hosts(self, id) {
 			super::git::editor::refused(self, id);
 			return;
 		}
-		#[cfg(not(target_arch = "wasm32"))]
 		if super::sqlite::code_of(id).is_some() {
 			super::sqlite::refused(self, id);
 			return;
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::notebook::code_of(id).is_some() {
 			return;
 		}

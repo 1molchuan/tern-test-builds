@@ -533,7 +533,7 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 		Chord::ZoomIn | Chord::ZoomOut | Chord::ZoomReset => editor,
 		Chord::CopyHeaders | Chord::CopySql => results::focused(app, view) && has_rows,
 		// A query exports through its SQL, `… RETURNING` rows as captured.
-		Chord::ExportCsv | Chord::ExportJson => has_rows,
+		Chord::ExportCsv | Chord::ExportJson => super::dialogs::WINDOW_FILES && has_rows,
 		Chord::SaveView => view.writable() && x.tab().is_some_and(|t| t.results.query().is_some()),
 	}
 }
@@ -942,6 +942,11 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 		item
 	};
 	let tiling = app.session.settings.sqlite.horizontal_tiling;
+	let mut saves = Vec::with_capacity(3);
+	if super::dialogs::WINDOW_FILES {
+		saves.extend([row(Chord::ExportCsv, None), row(Chord::ExportJson, None)]);
+	}
+	saves.push(row(Chord::SaveView, None));
 	let items = vec![
 		row(Chord::NewTab, Some(stencil_icons::Icon::Plus)),
 		row(Chord::OpenFile, Some(stencil_icons::Icon::Open)),
@@ -952,11 +957,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 		row(Chord::DuplicateTab, None),
 		row(Chord::CloseTab, None),
 		stencil_kit::MenuItem::separator(),
-		stencil_kit::MenuItem::submenu("Save results", vec![
-			row(Chord::ExportCsv, None),
-			row(Chord::ExportJson, None),
-			row(Chord::SaveView, None),
-		]),
+		stencil_kit::MenuItem::submenu("Save results", saves),
 		stencil_kit::MenuItem::separator(),
 		stencil_kit::MenuItem::new(Chord::Tiling.label())
 			.checked(tiling)

@@ -190,10 +190,8 @@ fn open_pane_menu(app: &mut Tern, id: u64, press: Option<GridMenu>, x: f32, y: f
 		.map_or_default(|p| spelling_items(app, id, p.x, p.y));
 	// A SQLite block: write, revert, undo, its areas and its database menu
 	// first.
-	#[cfg(not(target_arch = "wasm32"))]
 	items.extend(super::sqlite::pane_items(app, id));
 	// A notebook block: its cell, run and kernel actions first.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	items.extend(super::notebook::pane_items(app, id));
 	// A board block: the selected card's actions and the views first.
 	items.extend(super::board::pane_items(app, id));

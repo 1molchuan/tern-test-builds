@@ -41,7 +41,7 @@ impl UserData for WhiteboardCx<'_> {
 			let mut app = borrow(&cx.app)?;
 			let place = how(placement.as_deref().unwrap_or("beside"), app.session.focus_id())
 				.ok_or_else(|| mlua::Error::runtime("unknown whiteboard placement"))?;
-			layout_ext::begin(&mut app, &cx.caller);
+			crate::plugins::ops::layout::begin(&mut app, &cx.caller);
 			let shown = layout_ext::Shown::capture(&app.session);
 			let id = app
 				.session

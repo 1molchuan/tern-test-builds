@@ -16,7 +16,7 @@ use stencil_plugins::{
 };
 
 use super::{CALL, FORMATTER, Handlers, Window, cx, toast, with};
-use crate::view::Tern;
+use crate::{plugins::ops, view::Tern};
 
 /// Most bytes of one export argument or answer, as encoded JSON.
 const MAX_RESULT: usize = 1024 * 1024;
@@ -165,7 +165,6 @@ fn cut(mut text: String) -> String {
 pub(super) fn install(vm: &Vm, handlers: &Rc<RefCell<Handlers>>) -> mlua::Result<()> {
 	let lua = vm.lua();
 	let carly = lua.create_table()?;
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	install_tasks(lua, &carly)?;
 	let h = Rc::clone(handlers);
 	carly.set(
@@ -214,7 +213,6 @@ pub(super) fn install(vm: &Vm, handlers: &Rc<RefCell<Handlers>>) -> mlua::Result
 }
 
 /// Installs the shared task API; each call resolves the current scoped window.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub fn install_tasks(lua: &Lua, carly: &Table) -> mlua::Result<()> {
 	use mlua::ObjectLike;
 
@@ -276,7 +274,7 @@ pub fn visible(app: &Tern, id: &str, name: Option<&str>) -> bool {
 pub fn call(
 	lua: &Lua,
 	app: &mut Tern,
-	caller: &cx::Caller,
+	caller: &ops::Caller,
 	id: &str,
 	name: &str,
 	args: MultiValue,
@@ -488,7 +486,7 @@ pub fn context(app: &mut Tern) -> String {
 					// preemption.
 					p.vm
 						.call("carly context", FORMATTER, |lua| {
-							cx::scoped(lua, app, &cx::Caller::Plugin(p.vm.id().to_owned()), |cx| {
+							cx::scoped(lua, app, &ops::Caller::Plugin(p.vm.id().to_owned()), |cx| {
 								func.call::<Option<String>>(cx)
 							})
 						})
@@ -592,8 +590,8 @@ mod tests {
 		Harness { app, vm, dir }
 	}
 
-	fn caller() -> cx::Caller {
-		cx::Caller::Carly { origin: stencil_carly::Origin::User, turn: 1 }
+	fn caller() -> ops::Caller {
+		ops::Caller::Carly { origin: stencil_carly::Origin::User, turn: 1 }
 	}
 
 	fn invoke(h: &mut Harness, name: &str, args: MultiValue) -> AnyUserData {
@@ -864,7 +862,7 @@ mod tests {
 			with(&mut h.app, false, |window, app| {
 				let p = &window.plugins[0];
 				p.vm.call(hook, BUDGET, |lua| {
-					cx::scoped(lua, app, &cx::Caller::Plugin(String::from("hello")), |cx| {
+					cx::scoped(lua, app, &ops::Caller::Plugin(String::from("hello")), |cx| {
 						cx.call_method::<()>("ask_carly", hook)
 					})
 				})
@@ -877,7 +875,7 @@ mod tests {
 			let p = &window.plugins[0];
 			p.vm
 				.call("command ask", BUDGET, |lua| {
-					cx::scoped(lua, app, &cx::Caller::Plugin(String::from("hello")), |cx| {
+					cx::scoped(lua, app, &ops::Caller::Plugin(String::from("hello")), |cx| {
 						cx.call_method::<()>("ask_carly", "a user question")
 					})
 				})

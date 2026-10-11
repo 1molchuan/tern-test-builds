@@ -1,17 +1,12 @@
 //! Actions and user-initiated questions shared by plugins and Carly.
 
-#[cfg(not(target_os = "ios"))]
-use mlua::MultiValue;
-use mlua::UserDataMethods;
+use mlua::{MultiValue, UserDataMethods};
 
-#[cfg(not(target_os = "ios"))]
-use super::Caller;
-use super::{Cx, borrow};
+use super::{Caller, Cx, borrow};
 
 /// Registers actions and the private bridge used by Carly's persistent plugin
 /// proxy.
 pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	{
 		use stencil_carly::schedule::{By, TaskId};
 		use stencil_plugins::api::json::{from_json, to_json_at};
@@ -53,7 +48,6 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 		super::actions::shortcut(&mut app, &name).map_err(mlua::Error::runtime)?;
 		Ok(())
 	});
-	#[cfg(not(target_os = "ios"))]
 	{
 		methods.add_method("ask_carly", |_, cx, text: String| {
 			if text.trim().is_empty() {
@@ -95,7 +89,7 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 	}
 }
 
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::{session::Session, settings::Settings, view::Tern};

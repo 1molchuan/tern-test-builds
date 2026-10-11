@@ -23,13 +23,15 @@ starts with Todo, Doing and Done lanes; committing the first card creates
 Opening, `write` and `wait` wait for real file work, with the script's
 20-second timeout, then settle for 350 ms. `wait` checks that the initial
 read has finished, not that a later external edit has arrived. `write`
-checks that the displayed disk content matches the current file. Use `\n`
-in its Markdown argument for newlines. Fixture-copy and file-write errors
-fail the command; a read that never reaches the required state times out.
+checks that the displayed disk content matches the current file, or that
+the board saw the change during an inline edit or a drag (it shows once
+that ends, together with the edit). Use `\n` in its Markdown argument for
+newlines. Fixture-copy and file-write errors fail the command; a read that
+never reaches the required state times out.
 
 `tern ctl state` reports each board in `board_blocks[]`: `path`, `phase`
-(`loading`, `ready`, `failed` or `away`), `exists`, `open` and `done`, plus
-its lanes and cards. A new unsaved board has `exists: false`.
+(`loading`, `ready` or `failed`), `exists`, `open` and `done`, plus its
+lanes and cards. A new unsaved board has `exists: false`.
 
 ## View, selection and menus
 

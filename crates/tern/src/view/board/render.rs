@@ -281,12 +281,12 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 		board: Board::template(),
 		history: stencil_board::History::new(),
 		epoch: super::api::epoch(),
-		disk: None,
-		bom: false,
-		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		watch: None,
-		watched: None,
-		changed: std::sync::Arc::default(),
+		doc: None,
+		base: stencil_textbuf::Rope::new(),
+		seen: 0,
+		missing: false,
+		unsaved: None,
+		settled: crate::view::file::SaveState::Idle,
 		stale: false,
 		visible: Vec::new(),
 		cursor: None,
@@ -422,7 +422,7 @@ fn sync_bar(ui: &mut Ui<Tern>, view: &BoardView, block: &BoardBlock) {
 	ui.set_text(bar.dir, &dir);
 	ui.set_text(bar.name, block.name());
 	ui.set_attr(bar.loc, "title", block.path.to_string_lossy().into_owned());
-	ui.toggle_class(bar.hint, "on", view.phase == Phase::Ready && view.disk.is_none());
+	ui.toggle_class(bar.hint, "on", view.phase == Phase::Ready && view.missing);
 	let (open, done) = view.board.counts();
 	let shown: usize = view.visible.iter().map(Vec::len).sum();
 	let count = if !view.query.trim().is_empty() {
@@ -447,8 +447,7 @@ fn sync_bar(ui: &mut Ui<Tern>, view: &BoardView, block: &BoardBlock) {
 }
 
 /// The card over the body while the board can't show: loading (skeleton
-/// lanes), failed (the reason, Retry, Open as Markdown), or a window that
-/// can't reach files.
+/// lanes) or failed (the reason, Retry, Open as Markdown).
 fn sync_state(ui: &mut Ui<Tern>, view: &BoardView, block: &BoardBlock) {
 	let card = view.state;
 	ui.clear_children(card);
@@ -477,15 +476,6 @@ fn sync_state(ui: &mut Ui<Tern>, view: &BoardView, block: &BoardBlock) {
 						<button class="btn" on:click={move |app: &mut Tern, _| ops::retry(app, id)}>"Retry"</button>
 						<button class="btn quiet" on:click={move |app: &mut Tern, _| super::chord_in(app, id, BoardChord::OpenMarkdown)}>"Open as Markdown"</button>
 					</div>
-				</div>
-			);
-		},
-		Phase::Away => {
-			ui!(ui, card =>
-				<div class="bd-card-state">
-					<span class="bd-ring"><i:kanban/></span>
-					<div class="bd-empty-t">"Boards open in the desktop app"</div>
-					<div class="bd-empty-s">"This window can't reach the board's file."</div>
 				</div>
 			);
 		},

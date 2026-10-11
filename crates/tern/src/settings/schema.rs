@@ -217,7 +217,6 @@ impl<'de> MapAccess<'de> for Field<'_, '_> {
 
 /// Reads the field's existing Rust documentation rather than a parallel per-key
 /// list.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn doc(owner: &str, field: &str) -> String {
 	const SOURCES: &[&str] = &[
 		include_str!("../settings.rs"),
@@ -228,7 +227,6 @@ pub fn doc(owner: &str, field: &str) -> String {
 		include_str!("../../../term/src/prompt_bar/design.rs"),
 		#[cfg(not(target_os = "ios"))]
 		include_str!("cloud.rs"),
-		#[cfg(not(target_os = "ios"))]
 		include_str!("../../../git/src/settings.rs"),
 	];
 	let declaration = format!("pub struct {owner} {{");

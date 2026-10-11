@@ -64,6 +64,8 @@ const SCROLL_ON_LINES: u32 = 24;
 
 /// Rendering context for [`OutputArea::sync`].
 pub struct Context<'a> {
+	/// The notebook block (its host holds the image files).
+	pub block:            u64,
 	/// The notebook's folder (relative image paths).
 	pub dir:              &'a Path,
 	/// Whether the area scrolls.
@@ -216,6 +218,10 @@ enum Body {
 	Static,
 	/// A markdown view (Markdown, LaTeX).
 	Markdown(Box<MarkdownHandle<Tern>>),
+	/// A web view on a `blob:` page, revoked with the output (a browser
+	/// tab).
+	#[cfg(target_arch = "wasm32")]
+	Web(#[expect(dead_code, reason = "held to revoke its URL on drop")] web::Blob),
 }
 
 /// One shown output.
@@ -538,7 +544,11 @@ fn rich(
 			let wrap = ui.create(Tag::Div);
 			ui.add_class(wrap, "nbo-html");
 			ui.append(body, wrap);
-			let built = html::mount(ui, wrap, &nodes, &html::Cx { images: cx.images, dir: cx.dir });
+			let built = html::mount(ui, wrap, &nodes, &html::Cx {
+				images: cx.images,
+				block:  cx.block,
+				dir:    cx.dir,
+			});
 			if built.cut {
 				notice(ui, body, "Output cut short: too many elements to show");
 			}
@@ -561,7 +571,7 @@ fn rich(
 			} else {
 				text.to_owned()
 			};
-			let on_image = cx.images.resolver(cx.dir.to_owned(), None);
+			let on_image = cx.images.resolver(cx.block, cx.dir.to_owned(), None);
 			let view = MarkdownView::<Tern>::default()
 				.source(source)
 				.on_image(move |ui, src| on_image(ui, src));
@@ -662,8 +672,45 @@ fn text_body(
 }
 
 /// Mounts a web view body showing `content`; `html`: the fragment, for
+/// Copy's rich flavor. In a browser tab the page is a `blob:` URL in a
+/// sandboxed frame. Without a page, a notice and the plain text.
+#[cfg(target_arch = "wasm32")]
+fn web_body(
+	ui: &mut Ui<Tern>,
+	body: NodeId,
+	content: Content<'_>,
+	_runtime: &Path,
+	dark: bool,
+	plain: Option<String>,
+	html: Option<&str>,
+) -> (Body, Copyable) {
+	let copy = Copyable {
+		text: CopyText::Fixed(plain.clone().unwrap_or_default()),
+		html: html.map(str::to_owned),
+		file: None,
+		url:  None,
+	};
+	match web::Blob::new(content, dark) {
+		Ok(blob) => {
+			web::mount(ui, body, blob.url(), true);
+			(Body::Web(blob), copy)
+		},
+		Err(e) => {
+			tracing::warn!(error = %e, "cannot make a notebook web page");
+			notice(ui, body, "Interactive output couldn't load");
+			if let Some(text) = &plain {
+				let (view, _) = text_body(ui, body, text);
+				return (Body::Text(view), copy);
+			}
+			(Body::Static, copy)
+		},
+	}
+}
+
+/// Mounts a web view body showing `content`; `html`: the fragment, for
 /// Copy's rich flavor. Without a page (the runtime directory is not
 /// writable), a notice and the plain text.
+#[cfg(not(target_arch = "wasm32"))]
 fn web_body(
 	ui: &mut Ui<Tern>,
 	body: NodeId,
@@ -682,7 +729,8 @@ fn web_body(
 	match web::write(runtime, content, dark) {
 		Ok(path) => {
 			let url = web::file_url(&path);
-			web::mount(ui, body, &url);
+			// A `file://` page is already apart from the app.
+			web::mount(ui, body, &url, false);
 			(Body::Static, copy(Some(url)))
 		},
 		Err(e) => {
@@ -902,7 +950,9 @@ fn extension(mime: &str) -> (&'static str, &'static str) {
 	}
 }
 
-/// Save image as… / Save PDF as…: asks where; [`dialog`] writes it.
+/// Save image as… / Save PDF as…: the system writes it where the user
+/// says (a download in a browser tab, the share sheet on iOS); [`dialog`]
+/// reports how it went.
 fn ask_save(app: &mut Tern, images: &Images, payload: &Payload, mime: &str, dir: &Path) {
 	let Some(bytes) = payload.bytes() else {
 		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't read the output", "");
@@ -910,18 +960,20 @@ fn ask_save(app: &mut Tern, images: &Images, payload: &Payload, mime: &str, dir:
 	};
 	let (ext, name) = extension(mime);
 	let pdf = mime == mime::PDF;
-	let dialog = app.system.save_dialog(SaveDialog {
-		title: Some(String::from(if pdf { "Save PDF as" } else { "Save image as" })),
-		button: Some(String::from("Save")),
-		directory: Some(dir.to_owned()).filter(|d| d.is_dir()),
-		name: Some(format!("output.{ext}")),
-		filters: vec![FileFilter { name: name.to_owned(), extensions: vec![ext.to_owned()] }],
-		..SaveDialog::default()
-	});
-	images.track_save(dialog, Save {
-		bytes: Arc::from(bytes),
-		noun:  if pdf { "PDF" } else { "image" },
-	});
+	// A remote notebook's folder is no path here.
+	let directory = Some(dir.to_owned()).filter(|d| d.is_dir());
+	let dialog = app.system.save_file(
+		SaveDialog {
+			title: Some(String::from(if pdf { "Save PDF as" } else { "Save image as" })),
+			button: Some(String::from("Save")),
+			directory,
+			name: Some(format!("output.{ext}")),
+			filters: vec![FileFilter { name: name.to_owned(), extensions: vec![ext.to_owned()] }],
+			..SaveDialog::default()
+		},
+		Arc::from(bytes),
+	);
+	images.track_save(dialog, Save { noun: if pdf { "PDF" } else { "image" } });
 }
 
 /// A native dialog answered; whether it was one an output opened (Save
@@ -930,26 +982,20 @@ pub fn dialog(app: &mut Tern, images: &Images, id: DialogId, result: &DialogResu
 	let Some(save) = images.take_save(id) else {
 		return false;
 	};
-	let DialogResult::Save(Some(path)) = result else {
-		return true;
-	};
-	match std::fs::write(path, &save.bytes) {
-		Ok(()) => {
-			stencil_kit::toast(
-				&mut app.ui,
-				&format!("Saved the {}", save.noun),
-				&path.to_string_lossy(),
-			);
+	match result {
+		DialogResult::Written(Ok(true)) => {
+			stencil_kit::toast(&mut app.ui, &format!("Saved the {}", save.noun), "");
 		},
-		Err(e) => {
-			tracing::error!(path = %path.display(), error = %e, "cannot save a notebook output");
+		DialogResult::Written(Err(e)) => {
+			tracing::error!(error = %e, "cannot save a notebook output");
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
 				&format!("Couldn't save the {}", save.noun),
-				&e.to_string(),
+				e,
 			);
 		},
+		_ => {},
 	}
 	true
 }

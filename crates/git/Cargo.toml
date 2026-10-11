@@ -15,9 +15,7 @@ regex.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 stencil-color.workspace = true
-stencil-diff.workspace = true
 stencil-encoding.workspace = true
 stencil-image.workspace = true
 stencil-textbuf.workspace = true
@@ -29,6 +27,8 @@ web-time.workspace = true
 # The in-process engine (`stencil_git::IN_PROCESS`): a browser tab and iOS
 # run git on an attached host instead.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
+sha2.workspace = true
+stencil-diff.workspace = true
 ureq.workspace = true
 
 [lints]

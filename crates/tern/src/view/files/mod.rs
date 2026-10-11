@@ -270,15 +270,8 @@ const TABS: [FilesTab; 3] = [FilesTab::Files, FilesTab::Changes, FilesTab::Refs]
 
 /// Whether the pane follows a git checkout (its Changes and Refs tabs
 /// show).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn in_repo(app: &Tern) -> bool {
 	super::git::focused_root(app).is_some()
-}
-
-/// Git tabs are desktop only.
-#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-const fn in_repo(_app: &Tern) -> bool {
-	false
 }
 
 /// The tab the pane shows: the chosen one, the tree outside a git
@@ -450,13 +443,10 @@ fn mount(app: &mut Tern) {
 	filetree::restore_tab(&mut app.session);
 	// The git tabs' bodies, filled at once (the git views synced before
 	// the pane mounted in this render).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	{
-		super::git::changes::mount(app);
-		super::git::refs::mount(app);
-		super::git::changes::sync(app);
-		super::git::refs::sync(app);
-	}
+	super::git::changes::mount(app);
+	super::git::refs::mount(app);
+	super::git::changes::sync(app);
+	super::git::refs::sync(app);
 }
 
 /// What the Files toggles do now: "Hide Files" while the pane shows.

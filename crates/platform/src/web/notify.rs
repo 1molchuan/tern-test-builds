@@ -1,5 +1,7 @@
 //! System notifications through the web Notification API: permission is
-//! requested on first use, notifications are tagged with their id (so a
+//! requested on first use (or ahead of it, from a user gesture,
+//! [`Host::request_notification_permission`]), notifications are tagged
+//! with their id (so a
 //! repost replaces one), clicks reach the app, and the page closes its
 //! notifications when it unmounts.
 
@@ -53,6 +55,19 @@ impl Host {
 		post(&self.shared, notification)
 	}
 
+	/// Asks the user for permission to post notifications
+	/// (`Notification.requestPermission()`) unless it was answered already
+	/// or a request is in flight. Call it from a key or click handler:
+	/// browsers may ignore a request without a user gesture, and a post
+	/// without one (a background alert) could then never ask.
+	pub fn request_notification_permission(&mut self) {
+		if supported(&self.shared)
+			&& web_sys::Notification::permission() == NotificationPermission::Default
+		{
+			ask(&self.shared);
+		}
+	}
+
 	/// Closes the notification posted with `id` (or drops it while waiting
 	/// for permission). No-op without one.
 	pub fn remove_notification(&mut self, id: &str) {
@@ -100,6 +115,13 @@ fn wait(shared: &Shared, notification: &Notification) {
 		waiting.retain(|waiting| waiting.id != notification.id);
 		waiting.push(notification.clone());
 	}
+	ask(shared);
+}
+
+/// Asks for the notification permission unless a request is in flight; the
+/// notifications waiting show once it is granted.
+fn ask(shared: &Shared) {
+	let notifications = &shared.notifications;
 	if notifications.asking.replace(true) {
 		return;
 	}

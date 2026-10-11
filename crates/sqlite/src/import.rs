@@ -158,8 +158,8 @@ impl ImportOptions {
 	}
 }
 
-/// Where the CSV comes from.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Where the CSV (or an imported SQL script) comes from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Source {
 	/// A file, decoded with the chosen encoding.
 	File(PathBuf),
@@ -199,7 +199,7 @@ pub struct ImportField {
 }
 
 /// What the preview shows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preview {
 	/// The columns.
 	pub fields: Vec<ImportField>,
@@ -448,7 +448,7 @@ pub enum Answer {
 }
 
 /// What to do with the current file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Decision {
 	/// The file has no data: nothing to do.
 	Empty,
@@ -483,7 +483,7 @@ pub enum Proceed {
 /// The answers given during one import session (DB4S
 /// `dontAskForExistingTableAgain`): tables answered Yes, tables the
 /// session created, and Yes to all.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Asked {
 	tables: Vec<String>,
 	all:    bool,
@@ -541,8 +541,8 @@ pub fn decide(conn: &Conn, table: &str, fields: &[ImportField], asked: &Asked) -
 	}
 }
 
-/// What an import did.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a CSV import did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Imported {
 	/// The table.
 	pub table:   String,
@@ -776,6 +776,66 @@ fn insert_row(
 	stmt.raw_execute().map(drop).map_err(|e| e.to_string())
 }
 
+/// How an import ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ImportOutcome {
+	/// A CSV file went into a table.
+	Csv(Imported),
+	/// A SQL script ran; foreign keys are violated after it with
+	/// `violations` (checked while they are on).
+	Sql {
+		/// `PRAGMA foreign_key_check` found violations.
+		violations: bool,
+	},
+}
+
+/// A script's text: a byte-order mark picks the encoding and goes (DB4S
+/// `removeBom`); without one it is UTF-8.
+pub fn script_text(bytes: &[u8]) -> String {
+	match encoding_rs::Encoding::for_bom(bytes) {
+		Some((encoding, len)) => encoding
+			.decode_without_bom_handling(&bytes[len..])
+			.0
+			.into_owned(),
+		None => String::from_utf8_lossy(bytes).into_owned(),
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// Runs the SQL script from `source` (DB4S `importDatabaseFromSQL`).
+///
+/// Defers foreign keys for the script, runs it in `mode` with
+/// `progress` (bytes; `false` stops it with [`Error::Interrupted`]),
+/// checks foreign keys and puts `defer_foreign_keys` back. Returns
+/// whether foreign keys are violated after it.
+pub fn import_sql(
+	conn: &mut Conn,
+	source: &Source,
+	mode: crate::run::Batch,
+	progress: &mut dyn FnMut(crate::run::Progress) -> bool,
+) -> Result<bool> {
+	let sql: std::borrow::Cow<'_, str> = match source {
+		Source::File(path) => script_text(&std::fs::read(path)?).into(),
+		Source::Text(text) => text.into(),
+	};
+	let deferred = conn
+		.pragma("main", "defer_foreign_keys")
+		.unwrap_or(Value::Integer(0));
+	conn.set_pragma("main", "defer_foreign_keys", "1")?;
+	let result = crate::run::batch(conn, &sql, mode, progress).map(|()| {
+		let checks = conn
+			.pragma("main", "foreign_keys")
+			.is_ok_and(|v| v == Value::Integer(1));
+		checks
+			&& conn
+				.query_value("PRAGMA foreign_key_check")
+				.is_ok_and(|v| !v.is_null())
+	});
+	// Best effort, like DB4S: the import's outcome is what matters.
+	let _ = conn.set_pragma("main", "defer_foreign_keys", &deferred.text());
+	result
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 /// A value read with local conventions: an integer, else a real.
 fn number(text: &str, locale: NumberLocale) -> Option<Value> {
@@ -872,11 +932,13 @@ mod tests {
 
 	use super::{
 		Answer, Asked, Decision, ImportField, ImportOptions, NumberLocale, OnConflict, Proceed,
-		Source, decide, fields, import, parse_integer, parse_real, preview, table_name,
+		Source, decide, fields, import, import_sql, parse_integer, parse_real, preview, script_text,
+		table_name,
 	};
 	use crate::{
 		Value,
 		conn::{Conn, OpenOptions, Target},
+		run::Batch,
 	};
 
 	fn memory() -> Conn {
@@ -1099,6 +1161,65 @@ mod tests {
 		let err = import(&mut conn, &text("\"open\n"), "v", &ImportOptions::default(), &mut |_| true)
 			.unwrap_err();
 		assert!(err.to_string().contains("Unexpected end of file"), "{err}");
+	}
+
+	#[test]
+	fn byte_order_marks_pick_the_encoding_and_go() {
+		assert_eq!(script_text(b"\xEF\xBB\xBFSELECT 1;"), "SELECT 1;");
+		let utf16: Vec<u8> = [0xff, 0xfe]
+			.into_iter()
+			.chain("SELECT 'é';".encode_utf16().flat_map(u16::to_le_bytes))
+			.collect();
+		assert_eq!(script_text(&utf16), "SELECT 'é';");
+		assert_eq!(script_text(b"SELECT 2;"), "SELECT 2;");
+	}
+
+	/// A memory database with foreign keys on and `sql` run.
+	fn keyed(sql: &str) -> Conn {
+		let mut conn = Conn::new();
+		conn
+			.open(Target::Memory, &OpenOptions { foreign_keys: true, ..OpenOptions::default() })
+			.unwrap();
+		conn.execute_clean(sql, crate::conn::Source::App).unwrap();
+		conn
+	}
+
+	/// `sql` as a script file.
+	fn script(sql: &[u8]) -> (tempfile::NamedTempFile, Source) {
+		let mut file = tempfile::NamedTempFile::new().unwrap();
+		file.write_all(sql).unwrap();
+		let source = Source::File(file.path().to_path_buf());
+		(file, source)
+	}
+
+	#[test]
+	fn sql_imports_report_foreign_key_violations_and_restore_deferral() {
+		let mut conn = keyed(
+			"CREATE TABLE p(id INTEGER PRIMARY KEY); CREATE TABLE c(p INTEGER REFERENCES p(id));",
+		);
+		let (_ok, ok) = script(b"\xEF\xBB\xBFINSERT INTO p VALUES(1); INSERT INTO c VALUES(1);");
+		assert!(!import_sql(&mut conn, &ok, Batch::Revertible, &mut |_| true).unwrap());
+		assert_eq!(conn.query_value("SELECT count(*) FROM c").unwrap(), Value::Integer(1));
+		assert_eq!(conn.pragma("main", "defer_foreign_keys").unwrap(), Value::Integer(0));
+		// Deferred, the dangling child goes in; the check then reports it.
+		let bad = text("INSERT INTO c VALUES(7);");
+		assert!(import_sql(&mut conn, &bad, Batch::Revertible, &mut |_| true).unwrap());
+		assert_eq!(conn.pragma("main", "defer_foreign_keys").unwrap(), Value::Integer(0));
+	}
+
+	#[test]
+	fn failed_sql_imports_name_the_statement_and_stops_say_so() {
+		let mut conn = keyed("CREATE TABLE t(x);");
+		let (_bad, bad) = script(b"INSERT INTO t VALUES(1);\nINSERT INTO nowhere VALUES(2);");
+		let message = import_sql(&mut conn, &bad, Batch::Revertible, &mut |_| true)
+			.unwrap_err()
+			.to_string();
+		assert!(message.contains("#2") && message.contains("nowhere"), "{message}");
+		// Revertible: the first insert went back too.
+		assert_eq!(conn.query_value("SELECT count(*) FROM t").unwrap(), Value::Integer(0));
+		let fine = text("INSERT INTO t VALUES(1); INSERT INTO t VALUES(2);");
+		let stopped = import_sql(&mut conn, &fine, Batch::Revertible, &mut |_| false).unwrap_err();
+		assert!(matches!(stopped, crate::Error::Interrupted));
 	}
 
 	#[test]

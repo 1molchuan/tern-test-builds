@@ -1356,25 +1356,20 @@ impl Command {
 			Self::ProfileProcess => super::procs::profile_target(app).is_some(),
 			// Where this machine runs git, or the current session's host's
 			// daemon runs it.
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::NewGitBlock => {
 				stencil_git::IN_PROCESS
 					|| !crate::session::hosts::on_this_machine(app.session.current_host())
 			},
-			// The web client and iOS have no git blocks yet.
-			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-			Self::NewGitBlock => false,
-			// Only where databases open (not the web client).
+			// An in-memory database opens on any host; files only on this
+			// machine's, which its dialogs and recent list name.
+			Self::NewMemoryDatabase => true,
 			Self::NewDatabase
-			| Self::NewMemoryDatabase
 			| Self::OpenDatabase
 			| Self::OpenDatabaseReadOnly
-			| Self::OpenRecentDatabase => crate::session::sqlite::SUPPORTED,
-			// Only where kernels run (not the web client or iOS).
-			Self::NewNotebook | Self::OpenNotebook => crate::session::notebook::SUPPORTED,
-			// Only where local files can be read (not the web client).
-			Self::NewBoardBlock | Self::OpenBoard => crate::session::board::SUPPORTED,
-			// A Markdown file on this machine has focus.
+			| Self::OpenRecentDatabase => {
+				crate::session::hosts::on_this_machine(app.session.current_host())
+			},
+			// A Markdown file block has focus (on any host).
 			Self::OpenAsBoard => super::board::markdown_file(app).is_some(),
 			Self::NewCanvasBlock | Self::OpenCanvas => crate::session::canvas::SUPPORTED,
 			Self::NewWindow => super::windows::can_open(app),
@@ -1391,10 +1386,6 @@ impl Command {
 			// Only hosts that open the pet's or devtools' window.
 			Self::Clawdi | Self::Devtools => {
 				cfg!(any(target_os = "macos", target_os = "linux", windows))
-			},
-			// Carly runs omp: desktop windows only.
-			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks | Self::NewCarlyBlock => {
-				cfg!(not(any(target_arch = "wasm32", target_os = "ios")))
 			},
 			_ => true,
 		}
@@ -1449,12 +1440,10 @@ impl Command {
 		}
 		menus::close(app);
 		// Unwritten database changes ask first; the answer quits.
-		#[cfg(not(target_arch = "wasm32"))]
 		if self == Self::Quit && super::sqlite::guard_quit(app) {
 			return;
 		}
 		// Unsaved notebooks ask first too.
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if self == Self::Quit && super::notebook::guard_quit(app) {
 			return;
 		}
@@ -1467,29 +1456,21 @@ impl Command {
 		let font = s.settings.font_size;
 		match self {
 			Self::NewTab => s.new_tab(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Carly => {
 				super::carly::toggle(app);
 				return;
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::CarlyNewConversation => {
 				super::carly::new_conversation(app);
 				super::carly::summon(app);
 				return;
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::CarlyTasks => {
 				super::prefs::open_carly_tasks(app);
 				return;
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::NewCarlyBlock => {
 				super::carly::block::open(app);
-				return;
-			},
-			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks | Self::NewCarlyBlock => {
 				return;
 			},
 			Self::NewWindow => {
@@ -1523,50 +1504,38 @@ impl Command {
 				super::browser::open(app, "");
 				return;
 			},
-			#[cfg(not(target_arch = "wasm32"))]
 			Self::NewDatabase => {
 				palette::close(app);
 				super::sqlite::new_database(app);
 				return;
 			},
-			#[cfg(not(target_arch = "wasm32"))]
 			Self::NewMemoryDatabase => {
 				super::sqlite::new_memory(app);
 				return;
 			},
-			#[cfg(not(target_arch = "wasm32"))]
 			Self::OpenDatabase | Self::OpenDatabaseReadOnly => {
 				palette::close(app);
 				super::sqlite::open_dialog(app, self == Self::OpenDatabaseReadOnly);
 				return;
 			},
-			#[cfg(not(target_arch = "wasm32"))]
 			Self::OpenRecentDatabase => {
 				palette::close(app);
 				super::sqlite::open_recent(app);
 				return;
 			},
-			#[cfg(target_arch = "wasm32")]
-			Self::NewDatabase
-			| Self::NewMemoryDatabase
-			| Self::OpenDatabase
-			| Self::OpenDatabaseReadOnly
-			| Self::OpenRecentDatabase => return,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::NewNotebook => {
 				palette::close(app);
 				super::notebook::new_notebook(app);
 				return;
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::OpenNotebook => {
 				palette::close(app);
 				super::notebook::open_dialog(app);
 				return;
 			},
-			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-			Self::NewNotebook | Self::OpenNotebook => return,
 			Self::NewBoardBlock => {
+				// Another host's block opens once its hub answered.
+				palette::close(app);
 				super::board::open(app);
 				return;
 			},
@@ -1594,8 +1563,8 @@ impl Command {
 				return;
 			},
 			Self::ProfileProcess => {
-				if let Some((pid, name)) = super::procs::profile_target(app) {
-					super::profiler::record(app, pid, &name);
+				if let Some((host, pid, name)) = super::procs::profile_target(app) {
+					super::profiler::record(app, host, pid, &name);
 				}
 				return;
 			},
@@ -1604,7 +1573,6 @@ impl Command {
 				return;
 			},
 			Self::NewGitBlock => {
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 				super::git::open(app);
 				return;
 			},
@@ -1710,11 +1678,7 @@ impl Command {
 			},
 			Self::Find => {
 				palette::close(app);
-				#[cfg(not(target_arch = "wasm32"))]
 				let block = super::sqlite::find(app);
-				#[cfg(target_arch = "wasm32")]
-				let block = false;
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 				let block = block || super::notebook::find(app);
 				let block = block || super::board::find(app) || super::profiler::focus_filter(app);
 				if !block && !super::procs::focus_filter(app) {
