@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.8.0
+
 ### Added
 
 - **Tern in the browser**: `tern web serve` opens your sessions in a browser tab
