@@ -224,6 +224,10 @@
 //!   once a flood from many networks spends it, refuses everyone (legitimate
 //!   users too) until its window passes.
 
+//! `tern remote boot FILE` provisions a cloud machine and serves it or builds its environment.
+
+#[cfg(all(unix, not(target_os = "ios")))]
+pub(crate) mod boot;
 mod service;
 mod spec;
 
@@ -334,6 +338,8 @@ pub fn main() -> ExitCode {
 		// From a client to a host; without one, this machine's own service.
 		#[cfg(not(target_os = "ios"))]
 		"update" if !rest.is_empty() => upgrade::main(rest),
+		#[cfg(all(unix, not(target_os = "ios")))]
+		"boot" => boot::main(rest),
 		#[cfg(all(unix, not(target_os = "ios")))]
 		"serve" => serve::main(rest),
 		#[cfg(all(unix, not(target_os = "ios")))]

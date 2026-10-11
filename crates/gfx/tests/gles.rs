@@ -12,9 +12,11 @@ use naga::{
 	valid::{Capabilities, ValidationFlags, Validator},
 };
 
+/// The loop caps every 2D module starts with, as the renderer declares them.
+#[path = "../src/limits.rs"]
+mod limits;
+
 const SHAPES: &str = concat!(
-	include_str!("../src/shaders/limits.wgsl"),
-	"\n",
 	include_str!("../src/shaders/shape_math.wgsl"),
 	"\n",
 	include_str!("../src/shaders/shape_data.wgsl"),
@@ -24,10 +26,14 @@ const COMMON: &str = include_str!("../src/shaders/common.wgsl");
 
 #[test]
 fn every_entry_point_translates_to_glsl() {
+	let caps = limits::wgsl();
 	let modules = [
-		("prim", format!("{SHAPES}{COMMON}\n{}", include_str!("../src/shaders/prim.wgsl"))),
-		("composite", format!("{SHAPES}{COMMON}\n{}", include_str!("../src/shaders/composite.wgsl"))),
-		("filter", format!("{SHAPES}{}", include_str!("../src/shaders/filter.wgsl"))),
+		("prim", format!("{caps}{SHAPES}{COMMON}\n{}", include_str!("../src/shaders/prim.wgsl"))),
+		(
+			"composite",
+			format!("{caps}{SHAPES}{COMMON}\n{}", include_str!("../src/shaders/composite.wgsl")),
+		),
+		("filter", format!("{caps}{SHAPES}{}", include_str!("../src/shaders/filter.wgsl"))),
 		("model", include_str!("../src/shaders/model.wgsl").to_owned()),
 		("background", include_str!("../src/shaders/background.wgsl").to_owned()),
 	];
@@ -47,19 +53,13 @@ fn every_entry_point_translates_to_glsl() {
 			let info = Validator::new(ValidationFlags::all(), Capabilities::all())
 				.validate(&module)
 				.unwrap_or_else(|e| panic!("{name}: {e:?}"));
-			// The loop caps' values do not matter to the translation.
-			let caps = module
-				.overrides
-				.iter()
-				.filter_map(|(_, o)| o.name.clone())
-				.map(|name| (name, 64.0))
-				.collect();
 			for ep in &module.entry_points {
+				// Compacted to the entry point, as wgpu's GL backend does.
 				let (module, info) = pipeline_constants::process_overrides(
 					&module,
 					&info,
 					Some((ep.stage, &ep.name)),
-					&caps,
+					&Default::default(),
 				)
 				.unwrap_or_else(|e| panic!("{name} {}: {e}", ep.name));
 				let pipeline = glsl::PipelineOptions {

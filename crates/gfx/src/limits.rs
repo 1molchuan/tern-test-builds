@@ -6,10 +6,14 @@
 //! Intel Macs takes the window server down with it until the driver resets
 //! the GPU.
 //!
-//! The shaders declare each cap as a pipeline-overridable constant
-//! (`shaders/limits.wgsl`, without a default) and [`CONSTANTS`] supplies the
-//! values to every pipeline built from them, so the two cannot disagree: a
-//! cap missing on either side fails pipeline creation.
+//! Every 2D shader module starts with [`wgsl`], which declares each cap as a
+//! WGSL `const` of the value here, so the two cannot disagree: a cap the
+//! shaders read but this module lacks fails shader creation. Plain constants,
+//! not pipeline-overridable ones: Safari 26 silently drops every draw of a
+//! pipeline given an override its stage's entry point does not read (WebKit
+//! bug 317110).
+
+use std::fmt::Write;
 
 /// Records of a clip chain one fragment walks (`clip_cov_at_scale`). Each
 /// record is already intersected with the rectangles above it, so a deeper
@@ -64,16 +68,26 @@ pub const MAX_FIELD_ANCHORS: u32 = 32;
 /// like a minimum-size one.
 pub const MAX_PAINT_BIN_DEPTH: u32 = 12;
 
-/// Every cap above by its WGSL name, for
-/// [`wgpu::PipelineCompilationOptions::constants`].
-pub const CONSTANTS: &[(&str, f64)] = &[
-	("MAX_CLIP_DEPTH", MAX_CLIP_DEPTH as f64),
-	("MAX_DILATE", MAX_DILATE as f64),
-	("MAX_TAPS", MAX_TAPS as f64),
-	("MAX_BIN_EDGES", MAX_BIN_EDGES as f64),
-	("MAX_TILE_SEGMENTS", MAX_TILE_SEGMENTS as f64),
-	("MAX_SHAPES", MAX_SHAPES as f64),
-	("MAX_MESH_TRIANGLES", MAX_MESH_TRIANGLES as f64),
-	("MAX_FIELD_ANCHORS", MAX_FIELD_ANCHORS as f64),
-	("MAX_PAINT_BIN_DEPTH", MAX_PAINT_BIN_DEPTH as f64),
+/// Every cap above by its WGSL name.
+const CAPS: [(&str, u32); 9] = [
+	("MAX_CLIP_DEPTH", MAX_CLIP_DEPTH),
+	("MAX_DILATE", MAX_DILATE),
+	("MAX_TAPS", MAX_TAPS),
+	("MAX_BIN_EDGES", MAX_BIN_EDGES),
+	("MAX_TILE_SEGMENTS", MAX_TILE_SEGMENTS),
+	("MAX_SHAPES", MAX_SHAPES),
+	("MAX_MESH_TRIANGLES", MAX_MESH_TRIANGLES),
+	("MAX_FIELD_ANCHORS", MAX_FIELD_ANCHORS),
+	("MAX_PAINT_BIN_DEPTH", MAX_PAINT_BIN_DEPTH),
 ];
+
+/// The caps as WGSL `const` declarations, one per line: the head of every 2D
+/// shader module the renderer builds.
+pub fn wgsl() -> String {
+	let mut out = String::new();
+	for (name, value) in CAPS {
+		// Writing to a `String` cannot fail.
+		let _ = writeln!(out, "const {name}: u32 = {value}u;");
+	}
+	out
+}

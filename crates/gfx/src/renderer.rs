@@ -499,11 +499,13 @@ const fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 	}
 }
 
-fn shader(device: &wgpu::Device, label: &str, src: Cow<'static, str>) -> wgpu::ShaderModule {
+/// A 2D shader module: the loop caps it reads ([`limits::wgsl`]), then `src`.
+fn shader(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderModule {
+	let src = limits::wgsl() + src;
 	let _span = tracing::debug_span!("shader", label, bytes = src.len()).entered();
 	device.create_shader_module(wgpu::ShaderModuleDescriptor {
 		label:  Some(label),
-		source: wgpu::ShaderSource::Wgsl(src),
+		source: wgpu::ShaderSource::Wgsl(Cow::Owned(src)),
 	})
 }
 
@@ -512,11 +514,11 @@ fn shader(device: &wgpu::Device, label: &str, src: Cow<'static, str>) -> wgpu::S
 fn sampled_shader(
 	device: &wgpu::Device,
 	label: &str,
-	src: &'static str,
+	src: &str,
 	samples: u32,
 ) -> wgpu::ShaderModule {
 	let sampling = if samples > 1 { "sample" } else { "center" };
-	shader(device, label, Cow::Owned(src.replace("SAMPLING", sampling)))
+	shader(device, label, &src.replace("SAMPLING", sampling))
 }
 
 struct PipelineDesc<'a> {
@@ -539,7 +541,7 @@ fn pipeline(device: &wgpu::Device, d: &PipelineDesc<'_>) -> wgpu::RenderPipeline
 		vertex:         wgpu::VertexState {
 			module:              d.module,
 			entry_point:         Some(d.vs),
-			compilation_options: loop_caps(),
+			compilation_options: wgpu::PipelineCompilationOptions::default(),
 			buffers:             &[],
 		},
 		primitive:      wgpu::PrimitiveState { topology: d.topology, ..Default::default() },
@@ -548,7 +550,7 @@ fn pipeline(device: &wgpu::Device, d: &PipelineDesc<'_>) -> wgpu::RenderPipeline
 		fragment:       Some(wgpu::FragmentState {
 			module:              d.module,
 			entry_point:         Some(d.fs),
-			compilation_options: loop_caps(),
+			compilation_options: wgpu::PipelineCompilationOptions::default(),
 			targets:             &[Some(wgpu::ColorTargetState {
 				format:     d.format,
 				blend:      d.blend,
@@ -558,12 +560,6 @@ fn pipeline(device: &wgpu::Device, d: &PipelineDesc<'_>) -> wgpu::RenderPipeline
 		multiview_mask: None,
 		cache:          None,
 	})
-}
-
-/// Compilation options supplying the loop caps every 2D shader module
-/// declares ([`crate::limits`]).
-fn loop_caps() -> wgpu::PipelineCompilationOptions<'static> {
-	wgpu::PipelineCompilationOptions { constants: limits::CONSTANTS, ..Default::default() }
 }
 
 fn tex_bind(
@@ -621,15 +617,13 @@ impl Pipelines {
 		let filter_module = shader(
 			device,
 			"stencil filter",
-			Cow::Borrowed(concat!(
-				include_str!("shaders/limits.wgsl"),
-				"\n",
+			concat!(
 				include_str!("shaders/shape_math.wgsl"),
 				"\n",
 				include_str!("shaders/shape_data.wgsl"),
 				"\n",
 				include_str!("shaders/filter.wgsl")
-			)),
+			),
 		);
 		let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
 			label: Some("stencil linear"),
@@ -693,8 +687,6 @@ impl Raster {
 			device,
 			"stencil prim",
 			concat!(
-				include_str!("shaders/limits.wgsl"),
-				"\n",
 				include_str!("shaders/shape_math.wgsl"),
 				"\n",
 				include_str!("shaders/shape_data.wgsl"),
@@ -709,8 +701,6 @@ impl Raster {
 			device,
 			"stencil composite",
 			concat!(
-				include_str!("shaders/limits.wgsl"),
-				"\n",
 				include_str!("shaders/shape_math.wgsl"),
 				"\n",
 				include_str!("shaders/shape_data.wgsl"),

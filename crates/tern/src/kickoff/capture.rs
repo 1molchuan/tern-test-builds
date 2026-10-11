@@ -216,7 +216,10 @@ fn worktree_tree(repo: &Repo, dir: &Path, include: &[String]) -> Result<String, 
 /// The remote the machine clones and the branch's upstream ref on it: the
 /// branch's own remote (not `.`), else `origin`, else the first remote,
 /// else none. The upstream travels only with the branch's own remote.
-fn upstream(repo: &Repo, branch: Option<&str>) -> Result<(Option<Remote>, Option<String>), String> {
+pub(crate) fn upstream(
+	repo: &Repo,
+	branch: Option<&str>,
+) -> Result<(Option<Remote>, Option<String>), String> {
 	let url_of = |name: &str| git(repo, &["remote", "get-url", name], None).ok();
 	if let Some(branch) = branch
 		&& let Some(name) = optional(repo, &["config", "--get", &format!("branch.{branch}.remote")])?

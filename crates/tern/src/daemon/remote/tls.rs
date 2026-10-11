@@ -91,6 +91,29 @@ impl HostKey {
 	/// # Errors
 	/// When the files cannot be read or written, or hold no Ed25519 key.
 	pub(super) fn load_or_create(dir: &Path) -> io::Result<Self> {
+		Self::load_or_create_with_seed(dir, None)
+	}
+
+	/// Loads an existing identity, or mixes fresh OS randomness with a boot seed.
+	pub(super) fn load_or_create_seeded(dir: &Path, seed: &[u8; 32]) -> io::Result<Self> {
+		let mut random = [0; 32];
+		getrandom::fill(&mut random).map_err(io::Error::other)?;
+		Self::load_or_create_seeded_random(dir, seed, &random)
+	}
+
+	fn load_or_create_seeded_random(
+		dir: &Path,
+		seed: &[u8; 32],
+		random: &[u8; 32],
+	) -> io::Result<Self> {
+		// No workspace HKDF dependency: SHA-256 mixes the independent inputs.
+		let mut hash = Sha256::new();
+		hash.update(random);
+		hash.update(seed);
+		Self::load_or_create_with_seed(dir, Some(hash.finalize().into()))
+	}
+
+	fn load_or_create_with_seed(dir: &Path, seed: Option<[u8; 32]>) -> io::Result<Self> {
 		let _span = tracing::debug_span!("host_key_load", path = %dir.display()).entered();
 		let key_path = dir.join("host_key");
 		let cert_path = dir.join("host_cert.der");
@@ -98,7 +121,14 @@ impl HostKey {
 		let key = match std::fs::read(&key_path) {
 			Ok(der) => rcgen::KeyPair::try_from(der.as_slice()).map_err(bad)?,
 			Err(error) if error.kind() == io::ErrorKind::NotFound => {
-				let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ED25519).map_err(bad)?;
+				let key = if let Some(seed) = seed {
+					let mut der = vec![0x30, 0x2e, 0x02, 0x01, 0x00];
+					der.extend_from_slice(&ED25519_PKCS8_SEED);
+					der.extend_from_slice(&seed);
+					rcgen::KeyPair::try_from(der.as_slice()).map_err(bad)?
+				} else {
+					rcgen::KeyPair::generate_for(&rcgen::PKCS_ED25519).map_err(bad)?
+				};
 				std::fs::create_dir_all(dir)?;
 				write_private(&key_path, &key.serialize_der())?;
 				let _ = std::fs::remove_file(&cert_path);
