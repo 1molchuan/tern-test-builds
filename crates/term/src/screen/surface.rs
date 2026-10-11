@@ -20,7 +20,9 @@
 //! [`Screen::sweep_surface_anchors`] after each feed.
 //!
 //! Answers to what the program sent (`hello`, op errors, `gone`) go to the
-//! replies like any query answer, so the session daemon's screen gives them.
+//! replies like any query answer, so the session daemon's screen gives them
+//! (or, behind a tmux server that answers the other queries, apart from them:
+//! [`Screen::set_surface_answers_apart`]).
 //! What the host originates (acks, pointer and view events) is program input
 //! too, but it goes on its own buffer that a mirroring terminal still
 //! forwards ([`Screen::take_surface_input`]).
@@ -1190,9 +1192,11 @@ impl Screen {
 		}
 	}
 
-	/// Queues an answer to the program (`r` or `e`) with the other replies.
+	/// Queues an answer to the program (`r` or `e`) with the other replies,
+	/// or apart from them ([`Screen::set_surface_answers_apart`]).
 	fn surface_reply(&mut self, verb: &str, value: &Value) {
-		self.replies.extend_from_slice(&wire::encode(verb, value));
+		let answers = self.surface_answers.as_mut().unwrap_or(&mut self.replies);
+		answers.extend_from_slice(&wire::encode(verb, value));
 	}
 
 	/// Queues an `error` event, unless the program is known to be gone
@@ -1426,6 +1430,9 @@ impl Screen {
 		self.surfaces_restoring = false;
 		self.surfaces.next = self.surfaces.next.max(next);
 		self.replies.clear();
+		if let Some(answers) = &mut self.surface_answers {
+			answers.clear();
+		}
 		self.surface_input.clear();
 		let grid = self.main_stash.as_ref().unwrap_or(&self.grid);
 		let in_grid: Vec<SurfaceId> = grid.iter().filter_map(|line| line.surface).collect();

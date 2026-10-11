@@ -550,6 +550,11 @@ pub struct Screen {
 	/// The first prompt, drawn before the shell draws it (see
 	/// `screen/ahead.rs`).
 	ahead:               Option<ahead::Ahead>,
+	/// Answers to the program's TSP messages, kept apart from [`Self::replies`]
+	/// for a terminal whose far end answers the terminal queries itself but
+	/// not TSP ([`Screen::set_surface_answers_apart`]); `None`: they go with
+	/// the other replies.
+	surface_answers:     Option<Vec<u8>>,
 	/// Host-originated TSP events waiting to be written to the program.
 	surface_input:       Vec<u8>,
 	/// Frames rendered but not yet acknowledged: (surface, highest seq).
@@ -676,6 +681,7 @@ impl Screen {
 			bar_index: std::collections::VecDeque::new(),
 			bars: bar::Bars::default(),
 			ahead: None,
+			surface_answers: None,
 			surface_input: Vec::new(),
 			surface_acks: Vec::new(),
 			inline_undo: None,
@@ -1264,6 +1270,24 @@ impl Screen {
 	/// pty (headless renders) read them here.
 	pub fn take_replies(&mut self) -> Vec<u8> {
 		std::mem::take(&mut self.replies)
+	}
+
+	/// Keeps the answers to TSP messages (`hello`, op errors, `gone`) apart
+	/// from the other replies, for [`Screen::take_surface_answers`]: a tmux
+	/// server in front of the program answers its terminal queries, but
+	/// only Tern answers TSP.
+	pub fn set_surface_answers_apart(&mut self, apart: bool) {
+		self.surface_answers = apart.then(Vec::new);
+	}
+
+	/// Takes the answers to TSP messages kept apart
+	/// ([`Screen::set_surface_answers_apart`]); empty otherwise, where they
+	/// are among [`Screen::take_replies`].
+	pub fn take_surface_answers(&mut self) -> Vec<u8> {
+		self
+			.surface_answers
+			.as_mut()
+			.map_or_else(Vec::new, std::mem::take)
 	}
 
 	/// Queues a `kitten ssh` request. A screen nobody answers for (a

@@ -217,6 +217,15 @@ pub trait Link: Send {
 	/// ([`Screen::take_missing_blobs`]); the far end sends those it has
 	/// ([`Inbox::push_blob`]). A link with no far end to ask ignores it.
 	fn want_blobs(&mut self, _ids: Vec<String>) {}
+	/// Whether the far end answers the program's terminal queries (DA, DSR)
+	/// but not its TSP messages: a tmux server between the program and this
+	/// terminal. Its [`Terminal::remote`] then writes the screen's TSP
+	/// answers to the link ([`Screen::set_surface_answers_apart`]) and drops
+	/// the rest; a link to a mirror's daemon, which answers everything,
+	/// leaves it `false`.
+	fn answers_surfaces(&self) -> bool {
+		false
+	}
 }
 
 /// A program served nowhere: a test hands its [`Terminal::remote`] the
@@ -641,6 +650,7 @@ impl Terminal {
 	#[must_use]
 	pub fn remote(mut screen: Screen, link: Box<dyn Link>, inbox: &Inbox) -> Self {
 		drop(screen.take_replies());
+		screen.set_surface_answers_apart(link.answers_surfaces());
 		Self {
 			backend: Backend::Remote(link),
 			inbox: inbox.clone(),
@@ -1501,13 +1511,18 @@ impl Terminal {
 	}
 
 	/// Writes any answers the screen queued (queries, reports) to the
-	/// program; a remote terminal's far end answers for itself. Host TSP
-	/// events (acks, pointer and view events) are input this window
-	/// originates, so they go out either way.
+	/// program; a remote terminal's far end answers for itself, but for TSP
+	/// behind tmux ([`Link::answers_surfaces`]). Host TSP events (acks,
+	/// pointer and view events) are input this window originates, so they go
+	/// out either way.
 	fn flush_replies(&mut self) {
 		let replies = self.screen.take_replies();
 		if !replies.is_empty() && !self.is_remote() {
 			self.send(&replies);
+		}
+		let answers = self.screen.take_surface_answers();
+		if !answers.is_empty() {
+			self.send(&answers);
 		}
 		let input = self.screen.take_surface_input();
 		if !input.is_empty() {
