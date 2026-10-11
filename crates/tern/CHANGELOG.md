@@ -34,6 +34,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Updated unknown key error message formatting
 - Board blocks show edits to their file in an editor as you type, keep changes other programs make while you edit or drag a card, and open files in any text encoding
 - Float, Tiles and Studio layouts: switching tabs carries a tab's color label along with the highlight, which turns into the next tab's color on the way instead of going gray and popping in at the end
 - Git blocks: AI help for a remote host's repository runs omp on that host (sign in to omp there)

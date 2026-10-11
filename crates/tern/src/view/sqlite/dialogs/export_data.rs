@@ -36,12 +36,9 @@ use stencil_sqlite::{
 	schema::Schema,
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
-use stencil_window::{
-	DialogResult, FileFilter, OpenDialog, Pick, SaveDialog,
-	grammar::Grammar,
-};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::grammar::OnOff;
+use stencil_window::{DialogResult, FileFilter, OpenDialog, Pick, SaveDialog, grammar::Grammar};
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::Words;
@@ -913,7 +910,10 @@ pub(super) fn open(app: &mut Tern, id: u64, kind: DataKind, source: Source) {
 			);
 			#[cfg(target_arch = "wasm32")]
 			let _ = check;
-			Controls::Json(#[cfg(not(target_arch = "wasm32"))] check)
+			Controls::Json(
+				#[cfg(not(target_arch = "wasm32"))]
+				check,
+			)
 		},
 	};
 	let dest = ui!(ui, opts => <div class="sq-ex-dest"><i:folder/><span ref=text/></div>).text;
@@ -1064,11 +1064,7 @@ pub(super) fn accept(app: &mut Tern, id: u64, path: Option<PathBuf>) {
 		let path = if many {
 			PathBuf::new()
 		} else {
-			names
-				.into_iter()
-				.next()
-				.map(PathBuf::from)
-				.unwrap_or_default()
+			names.into_iter().next().map_or_default(PathBuf::from)
 		};
 		start(app, id, path);
 		return;

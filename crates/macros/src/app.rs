@@ -174,8 +174,7 @@ impl Args {
 						nv.path.span(),
 						"unknown key; expected name, id, display_name, icon, world, window, help, \
 						 value_flags, default_shots, appearances, timeout, goldens, argv, companions, \
-						 state, gpu_choice, ctl_channel, associations, usage, agents or \
-						 single_instance",
+						 state, gpu_choice, ctl_channel, associations, usage, agents or single_instance",
 					));
 				},
 			}

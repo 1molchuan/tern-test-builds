@@ -1057,7 +1057,8 @@ pub fn create_in(app: &mut Tern, dir: FileRef) {
 	if on_this_machine(dir.host) {
 		// An iPhone or iPad's own folder: no daemon names it, so the first
 		// name no open notebook holds (saving asks before replacing).
-		let path = (0..)
+		// `taken` holds fewer names than the candidates tried, so one is free.
+		let path = (0..=taken.len())
 			.map(|n| match n {
 				0 => dir.path.join("Untitled.ipynb"),
 				n => dir.path.join(format!("Untitled{n}.ipynb")),

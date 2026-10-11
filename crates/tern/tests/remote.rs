@@ -1464,7 +1464,7 @@ fn a_notebook_block_in_a_remote_window_runs_cells_on_the_hosts_python() {
 
 	let mut app = window(&dir);
 	let host = attach(&mut app, &dir, &server);
-	let file = FileRef { host, path: path.clone() };
+	let file = FileRef { host, path };
 	let block = view::notebook::open_file(&mut app, file, Where::Default).expect("the block opens");
 	assert_eq!(host_of(block), host, "the block is the host's");
 	view_until(&mut app, "the host's notebook loaded", |app| {

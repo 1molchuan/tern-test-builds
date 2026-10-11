@@ -920,10 +920,12 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 		daemon.held = held;
 	}
 	#[cfg(all(test, not(target_os = "ios")))]
-	let hosted = CARLY_FOR_TESTS.lock().remove(socket);
-	if let Some((launcher, dirs)) = hosted {
-		daemon.carly_launcher = launcher;
-		daemon.carly_dirs = Some(dirs);
+	{
+		let hosted = CARLY_FOR_TESTS.lock().remove(socket);
+		if let Some((launcher, dirs)) = hosted {
+			daemon.carly_launcher = launcher;
+			daemon.carly_dirs = Some(dirs);
+		}
 	}
 	// SQLite sessions stage their windows' files in the cache, where an
 	// earlier daemon's leftovers go now.

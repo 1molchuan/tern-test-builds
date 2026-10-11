@@ -1729,16 +1729,16 @@ mod tests {
 	/// chords, the git keys (in git blocks and the Files pane's git tabs)
 	/// and the SQLite, notebook and board blocks' chords.
 	const fn in_view(action: &Action) -> bool {
-		match action {
+		matches!(
+			action,
 			Action::Code(_)
-			| Action::Markdown(_)
-			| Action::Sqlite(_)
-			| Action::Notebook(_)
-			| Action::Board(_)
-			| Action::Canvas(_)
-			| Action::Git(_) => true,
-			_ => false,
-		}
+				| Action::Markdown(_)
+				| Action::Sqlite(_)
+				| Action::Notebook(_)
+				| Action::Board(_)
+				| Action::Canvas(_)
+				| Action::Git(_)
+		)
 	}
 
 	/// The first Tern action that applies everywhere ([`in_view`]) `map`

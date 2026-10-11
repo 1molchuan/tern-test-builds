@@ -689,6 +689,13 @@ fn export_dest(app: &Tern, id: u64, path: &std::path::Path) -> (Dest, Option<u64
 /// (none: the engine wrote the file): its bytes written there, or in a
 /// browser tab offered as a download of that name. `result` is the
 /// engine's; a delivery that fails turns it into the failure.
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	expect(
+		clippy::needless_pass_by_ref_mut,
+		reason = "a browser tab's download needs the app mutably"
+	)
+)]
 fn deliver(
 	app: &mut Tern,
 	id: u64,
@@ -700,7 +707,7 @@ fn deliver(
 		return result;
 	};
 	let Some(session) = app.stage.sqlite(id).and_then(|v| v.hosted.clone()) else {
-		return result.and(Err(Some(String::from("The database closed"))));
+		return result.and_then(|_| Err(Some(String::from("The database closed"))));
 	};
 	let bytes = session.take_download(transfer);
 	let rows = result?;

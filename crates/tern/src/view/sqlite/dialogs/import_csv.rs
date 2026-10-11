@@ -39,9 +39,9 @@ use stencil_sqlite::{
 	ops::{self, CsvReply, Op},
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
-use stencil_window::{DialogResult, FileFilter, OpenDialog, Pick, grammar::Grammar};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::grammar::OnOff;
+use stencil_window::{DialogResult, FileFilter, OpenDialog, Pick, grammar::Grammar};
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::Words;

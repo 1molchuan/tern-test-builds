@@ -21,12 +21,12 @@
 use std::{convert::Infallible, fmt, num::NonZero, str::FromStr};
 
 use stencil_icons::Icon;
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_kit::FieldHandle;
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, Select, SelectHandle,
 	SelectOption, TextField, ToastLevel, form,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_kit::FieldHandle;
 use stencil_sqlite::{
 	alter::{Altered, Track},
 	conn::generate_savepoint_name,

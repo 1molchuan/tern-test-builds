@@ -1,5 +1,7 @@
-//! `tern ctl` in a pane of the session daemon: its commands go to the Tern
-//! window showing that pane, relayed by the daemon
+//! `tern ctl` in a pane of the session daemon: the window showing the pane
+//! runs its commands.
+//!
+//! The daemon relays each line
 //! ([`Request::Control`](super::wire::Request::Control); see the
 //! [module docs](super#control-relay)), so `tern ctl "css reload"` restyles
 //! the window it is typed in. Outside a daemon pane, and with `--control`,

@@ -39,16 +39,16 @@ use stencil_sqlite::{
 	schema::Schema,
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
-use stencil_window::{DialogResult, FileFilter, SaveDialog};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::grammar::{Grammar, OnOff};
+use stencil_window::{DialogResult, FileFilter, SaveDialog};
 
-#[cfg(not(target_arch = "wasm32"))]
-use super::{Words, export_data::Check};
 use super::{
 	Open,
 	export_data::{Picker, Picks},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use super::{Words, export_data::Check};
 use crate::{settings::sqlite::DialogMemory, view::Tern};
 
 /// The dump's options as chosen (DB4S `exportsql/*`).

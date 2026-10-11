@@ -160,8 +160,8 @@ pub fn dev<A: App>(color: bool) -> String {
 		 defaults to {}, and so does ctl unless the app routes it elsewhere (`{name} help` says \
 		 where). ctl sends css paths absolute, against the directory it runs in. Shots go to \
 		 target/shots/{name} unless --out says otherwise. ARGS go to the app. The window, shot and \
-		 serve take --open-url URL and --open-file PATH, delivered to the app as system events \
-		 once it runs: how registered links and files launch it.",
+		 serve take --open-url URL and --open-file PATH, delivered to the app as system events once \
+		 it runs: how registered links and files launch it.",
 		Endpoint::socket(name)
 	));
 	w.out.push('\n');

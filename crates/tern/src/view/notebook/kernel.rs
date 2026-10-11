@@ -308,7 +308,7 @@ impl Runner {
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 			kernel.shutdown();
 		}
-		if let Some(Starting::Host) = self.starting.take() {
+		if matches!(self.starting.take(), Some(Starting::Host)) {
 			// Its `Started` still comes; the kernel it reports ends.
 			if let Some(session) = &self.session {
 				session.send(&NotebookRequest::Shutdown);

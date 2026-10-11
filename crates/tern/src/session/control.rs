@@ -66,7 +66,9 @@ impl Session {
 			client.answer_control(call, stencil_window::control::reply(Err(why)));
 			return;
 		}
-		self.control_calls.push(stencil_window::control::Request { line, reply });
+		self
+			.control_calls
+			.push(stencil_window::control::Request { line, reply });
 		if let Some(wake) = &self.wake {
 			wake();
 		}

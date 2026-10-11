@@ -77,9 +77,9 @@ pub fn placement(how: &str) -> Result<AgentPlacement, String> {
 /// Starts an agent block running `command` in `cwd` on the current host.
 ///
 /// `command` is Settings' agent command when `None`; the block is placed as
-/// `placement` says (Settings' when `None`), its first prompt `prompt` delivered once
-/// it is ready; `carly` marks Carly's turn ([`Pane::carly_turn`]). Its pane
-/// id.
+/// `placement` says (Settings' when `None`), its first prompt `prompt`
+/// delivered once it is ready; `carly` marks Carly's turn
+/// ([`Pane::carly_turn`]). Its pane id.
 ///
 /// # Errors
 ///

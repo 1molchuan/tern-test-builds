@@ -44,11 +44,7 @@
 //! macOS build of the app instead (`--exe PATH`, required there), whose icon
 //! it reads from `--icns FILE`: only macOS builds embed the `.icns`.
 
-use std::{
-	path::PathBuf,
-	process::ExitCode,
-	time::Duration,
-};
+use std::{path::PathBuf, process::ExitCode, time::Duration};
 
 use stencil_platform::Associations;
 
@@ -538,7 +534,11 @@ fn ctl<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		(Some(_), false) => return Err(Usage("ctl: --file takes no command".to_owned())),
 		(None, true) => return Err(Usage("ctl: missing command".to_owned())),
 	};
-	let routed = if endpoint.is_none() { A::ctl_channel() } else { None };
+	let routed = if endpoint.is_none() {
+		A::ctl_channel()
+	} else {
+		None
+	};
 	let mut channel = match routed {
 		Some(Ok(channel)) => channel,
 		Some(Err(err)) => return Ok(fail::<A>(err)),

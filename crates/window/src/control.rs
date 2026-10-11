@@ -21,8 +21,8 @@
 //!
 //! `ctl` ([`ctl`], [`ctl_file`]) sends lines over a [`Channel`]: an
 //! endpoint's connection ([`connect`]), or the route an app takes without
-//! `--control` ([`App::ctl_channel`](crate::App::ctl_channel)). It anchors the paths
-//! a `css` line names to its own working directory first, so a command
+//! `--control` ([`App::ctl_channel`](crate::App::ctl_channel)). It anchors the
+//! paths a `css` line names to its own working directory first, so a command
 //! means what it says where it was typed, wherever the app runs.
 
 #[cfg(unix)]
@@ -336,8 +336,9 @@ fn is_ok(reply: &str) -> bool {
 	serde_json::from_str::<Value>(reply).is_ok_and(|v| v["ok"] == Value::Bool(true))
 }
 
-/// Where `ctl` sends command lines, one reply line back for each: an
-/// [`Endpoint`]'s connection ([`connect`]), or the route an app takes
+/// Where `ctl` sends command lines, one reply line back for each.
+///
+/// An [`Endpoint`]'s connection ([`connect`]), or the route an app takes
 /// without `--control` ([`App::ctl_channel`](crate::App::ctl_channel)).
 /// Displays as what it reaches, for error messages.
 pub trait Channel: fmt::Display {

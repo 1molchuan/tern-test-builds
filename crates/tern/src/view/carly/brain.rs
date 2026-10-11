@@ -32,10 +32,17 @@ use crate::{
 };
 
 /// Where this window's Carly thinks.
+#[cfg_attr(
+	not(any(target_arch = "wasm32", target_os = "ios")),
+	expect(
+		clippy::large_enum_variant,
+		reason = "one per window: boxing the host half saves nothing"
+	)
+)]
 pub enum Brain {
 	/// The in-process engine (desktop windows).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	Local(stencil_carly::Agent),
+	Local(Box<stencil_carly::Agent>),
 	/// The agent hosted on the Carly host's daemon (a browser tab, iOS).
 	Host(HostBrain),
 }
@@ -244,9 +251,9 @@ impl Brain {
 
 	/// The in-process engine, which alone has the realtime voice.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	pub const fn local(&mut self) -> Option<&mut stencil_carly::Agent> {
+	pub fn local(&mut self) -> Option<&mut stencil_carly::Agent> {
 		match self {
-			Self::Local(agent) => Some(agent),
+			Self::Local(agent) => Some(&mut **agent),
 			Self::Host(_) => None,
 		}
 	}
@@ -319,9 +326,10 @@ impl HostBrain {
 		};
 		host.name.clone_into(&mut self.name);
 		match s.screen_client(host.id) {
-			Some(client) if client.runs_carly() => match &mut self.session {
-				Some(session) => session.reattach(client),
-				None => {
+			Some(client) if client.runs_carly() => {
+				if let Some(session) = &mut self.session {
+					session.reattach(client);
+				} else {
 					tracing::debug!(host = host.id, "hosted Carly opening");
 					let session = client.omp_session();
 					let open = Open { take: self.take_next, seen: self.seen, ..self.open.clone() };
@@ -329,7 +337,7 @@ impl HostBrain {
 					self.session = Some(session);
 					self.held = false;
 					self.notice = Some(Notice::Connecting(self.name.clone()));
-				},
+				}
 			},
 			Some(_) => {
 				self.session = None;

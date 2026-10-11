@@ -496,7 +496,7 @@ fn brain(app: &Tern, wake: Wake) -> Option<Brain> {
 	if home.is_some_and(crate::session::hosts::on_this_machine) {
 		let mut agent = agent(app)?;
 		agent.set_wake(wake);
-		return Some(Brain::Local(agent));
+		return Some(Brain::Local(Box::new(agent)));
 	}
 	drop(wake);
 	Some(Brain::Host(HostBrain::new(home, opening(app))))
@@ -2112,7 +2112,7 @@ done
 			idle:      stencil_carly::IDLE,
 		});
 		agent.set_wake(Arc::new(|| {}));
-		app.carly.brain = Some(Brain::Local(agent));
+		app.carly.brain = Some(Brain::Local(Box::new(agent)));
 
 		app.ui
 			.set_input_value(app.carly.nodes.input, "What failed?");
