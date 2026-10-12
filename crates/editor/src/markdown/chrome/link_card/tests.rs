@@ -1,6 +1,8 @@
 //! The link card in a mounted editor: the hover delay, hiding on leave,
 //! editing the target and opening it.
 
+use std::fmt::Write as _;
+
 use stencil_ui::{InputEvent, Key, Modifiers, Pointer, paint};
 
 use super::{AWAY_MS, Act, HOVER_MS, button};
@@ -73,7 +75,7 @@ fn in_a_narrow_scrolling_pane_the_card_keeps_off_the_scrollbar() {
 		"See [a long link](https://stencil.so/docs/editor/markdown/popovers/placement) here.\n",
 	);
 	for k in 0..60 {
-		text.push_str(&format!("\nFiller paragraph {k}.\n"));
+		let _ = write!(text, "\nFiller paragraph {k}.\n");
 	}
 	let mut app = app(&text);
 	{

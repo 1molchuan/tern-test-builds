@@ -138,7 +138,7 @@ pub(super) fn drag_over<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, 
 }
 
 /// A system drag left the document (or dropped).
-pub(super) fn drag_leave<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+pub(super) fn drag_leave<A: EditorHost>(ed: &MarkdownEditor, ui: &mut Ui<A>) {
 	clipboard::drag_leave(ed, ui);
 }
 

@@ -132,8 +132,8 @@ macro_rules! from_node {
 from_node!(
 	Col, Row, Card, Section, Rule, Spacer, TextNode, Md, Code, Diff, Ansi, Rows, Math, Kv, Table,
 	Tree, Badge, Kbd, IconNode, Image, Media, List, Item, Tabs, Picker, Spinner, Shimmer, Elapsed,
-	Rate, Progress, Meter, Chart, Effort, Editor, Input, StatusBar, Seg, Toast, Overlay, Tool, Agent,
-	Checklist, Prefs
+	Rate, Progress, Meter, Chart, Effort, Editor, Input, StatusBar, Seg, Toast, Overlay, Tool,
+	Agent, Checklist, Prefs
 );
 
 // ---------------------------------------------------------------------------
@@ -624,7 +624,8 @@ impl<M> Media<M> {
 	}
 }
 
-/// A file at `path` (absolute, or relative to the pane's working directory) in Tern's media viewer.
+/// A file at `path` (absolute, or relative to the pane's working directory) in
+/// Tern's media viewer.
 pub fn media<M>(path: impl Into<String>) -> Media<M> {
 	let mut node = new::<M, Media<M>>("media");
 	node.0.set("path", &path.into());

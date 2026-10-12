@@ -410,6 +410,44 @@ fn the_menus_stay_inside_the_pane_near_its_edges() {
 		app.key(Key::Escape);
 		clock.run(&mut app, 16.0);
 	}
+	// A pane too short for the Turn into menu: it fits the pane and its rows
+	// scroll inside its glass.
+	let body = app.ui.body();
+	let host = app
+		.ui
+		.ancestors(root)
+		.find(|&a| app.ui.parent(a) == Some(body))
+		.expect("the host");
+	app.ui
+		.set_style(host, "position:absolute;left:0;top:0;width:1280px;height:300px;display:flex");
+	clock.run(&mut app, 16.0);
+	let pos = near[0].expect("a block");
+	let el = dom_at(&mut app, pos);
+	let (md, ui, _) = app.parts();
+	let r = paint::client_rect(ui, el);
+	let pane = super::super::place::pane(ui, md.root);
+	let dy = r.y - (pane.y + pane.h / 2.0);
+	let [sx, sy] = ui.node(md.root).scroll;
+	ui.set_scroll(md.root, sx, sy + dy);
+	clock.run(&mut app, 16.0);
+	let (gx, gy) = grip_of(&mut app, &mut clock, pos);
+	pointer(&mut app, "down", gx, gy);
+	pointer(&mut app, "up", gx, gy);
+	clock.run(&mut app, 300.0);
+	let menu = app.md().chrome.handle.menu.expect("open");
+	let mut rows = Vec::new();
+	collect(&app.ui, stencil_ui::Handle::root(&menu), "mi", &mut rows);
+	let b = rect(&mut app, rows[0]);
+	app.click(b.x + b.w / 2.0, b.y + b.h / 2.0);
+	clock.run(&mut app, 300.0);
+	let menu = app.md().chrome.handle.menu.expect("Turn into open");
+	let glass = stencil_ui::Handle::root(&menu);
+	let r = rect(&mut app, glass);
+	let (md, ui, _) = app.parts();
+	let pane = super::super::place::pane(ui, md.root);
+	assert!(r.y >= pane.y - 0.5 && r.bottom() <= pane.bottom() + 0.5, "{r:?} in {pane:?}");
+	assert!(ui.scroll_size(glass)[1] > ui.client_size(glass)[1] + 1.0, "its rows scroll");
+	assert!(ui.user_scrollable(glass)[1], "the glass is the scroller");
 }
 
 /// Runs block menu entry `op` on top-level block `i`.

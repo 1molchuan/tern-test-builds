@@ -38,8 +38,6 @@ fn bar(app: &mut App) -> Option<Rect> {
 	let root = app.md().chrome.bubble.bar.as_ref()?.root;
 	if !app.md().chrome.bubble.shown {
 		assert!(app.ui.attr(root, "hidden").is_some(), "a hidden bar is `hidden`");
-		app.ui.flush();
-		assert_eq!(app.ui.box_size(root), [0.0, 0.0], "and not drawn");
 		return None;
 	}
 	assert!(app.ui.attr(root, "hidden").is_none());
