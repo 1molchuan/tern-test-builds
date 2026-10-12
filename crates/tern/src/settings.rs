@@ -1334,15 +1334,17 @@ pub struct Settings {
 	/// Downloads offers to move itself to Applications (`view::relocate`);
 	/// its "Don't ask again" turns this off.
 	pub ask_to_move:             bool,
-	/// At each launch Tern brings its integration with the system up to date
-	/// (`crate::firstrun::integrate`): on macOS any bundle its `tern` link on
-	/// the login shell's `PATH`; a packaged Tern (a baked commit) on Linux its
-	/// desktop entries, icons and URL handlers and the `~/.local/bin/tern`
-	/// link, on Windows its file types and URL schemes. Off, it writes none of
-	/// them and leaves what is there (`tern register` and `tern unregister`
-	/// still do their part). A Tern run from a package manager's store
-	/// (`/nix/store`, `/gnu/store`) never writes them: its package installs
-	/// its own.
+	/// macOS and Linux: at each launch Tern brings its integration with the
+	/// system up to date (`crate::firstrun::integrate`): on macOS any
+	/// bundle its `tern` link on the login shell's `PATH`; a packaged Tern (a
+	/// baked commit) on Linux its desktop entries, icons and URL handlers and
+	/// the `~/.local/bin/tern` link. Off, launches write none of them;
+	/// switching it off in Settings › General › System takes them back
+	/// (`tern register` and `tern unregister` still do their part). A Tern
+	/// run from a package manager's store (`/nix/store`, `/gnu/store`) never
+	/// writes them: its package installs its own. Windows doesn't read it:
+	/// Tern registers there only when asked, and that switch shows and
+	/// changes the registration itself.
 	pub desktop_integration:     bool,
 	/// The settings sheet's width (px, at least [`MIN_PREFS_WIDTH`]; the
 	/// view also keeps it within the panel), set by dragging its edge. A

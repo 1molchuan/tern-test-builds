@@ -16,11 +16,13 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - **UI font size**: Settings › Appearance sets a size beside Font and beside UI font, so a small terminal font can grow without enlarging tabs, menus, blocks and settings; ⌘+ and ⌘− (Ctrl+Shift+= and Ctrl+Shift+− on PCs) still zoom both
 - Added Stage::caret method to obtain pane caret position
+- Settings › General › System turns Tern's integration with your system off and back on: Open in Tern and Open with in Explorer on Windows, the tern command on macOS, app menu and Open With entries on Linux; off removes them
 - Command palette: omp is listed under Agents with the other agents you can open, and the agent New agent block opens shows its shortcut there
 
 ### Changed
 
 - Updated toolbar layout in narrow mode and adjusted snapshot dimensions
+- Windows: Tern adds Open in Tern to folders and itself to Open with only when you check that in the installer or turn on Settings › General › System › Explorer integration, never on its own at launch
 
 ### Fixed
 

@@ -31,14 +31,19 @@
 //! Neither macOS nor Linux integrates a Tern run from a package manager's
 //! store ([`in_store`]: Nix, Guix): its path changes with every version and
 //! its package installs the launchers, so what this one wrote would keep
-//! starting it after the next upgrade. The `desktop_integration` setting
-//! turns integration off everywhere (`view::world` asks it).
+//! starting it after the next upgrade. On both the `desktop_integration`
+//! setting (Settings › General › System) turns integration at launch off
+//! (`view::world` asks it); switching it off takes back the links and
+//! entries Tern made ([`Integration::Remove`]).
 //!
-//! Windows: the installer registers Tern's file types (`tern register`),
-//! but updates replace the files in place without it, so a packaged Tern
-//! [`integrate`]s at each launch, off the UI thread: registering again
-//! changes nothing that is current and takes back what an older build
-//! wrote and this one no longer does.
+//! Windows: Tern registers its file types ("Open with") and its folder
+//! action ("Open in Tern") only when the user asks: the installer's choice
+//! (`tern register`) or Settings › General › System ([`Integration::Install`],
+//! [`Integration::Remove`]). Updates replace the files in place without the
+//! installer, so a packaged Tern keeps a registration that is in place
+//! current at each launch ([`Integration::Refresh`]), off the UI thread:
+//! registering again changes nothing that is current and takes back what an
+//! older build wrote and this one no longer does. It never makes one.
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::path::{Path, PathBuf};
@@ -46,6 +51,41 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::{fs, io, os::unix::fs::symlink};
+
+/// What [`integrate`] does with Tern's integration with the system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Integration {
+	/// At launch, unasked: bring it up to date. On Linux and Windows only a
+	/// packaged Tern (a baked commit) does; on Windows only a registration
+	/// the user asked for is kept current, none is made.
+	Refresh,
+	/// The user turned it on (Settings › General › System): make it now.
+	Install,
+	/// The user turned it off: take back what Tern made.
+	Remove,
+}
+
+/// Settings › General › System's switch: its label and what it covers.
+#[cfg(target_os = "macos")]
+pub const SWITCH: (&str, &str) = (
+	"Command line",
+	"Links tern where your login shell finds it, so typing tern in any terminal opens Tern. Off \
+	 removes the link.",
+);
+/// Settings › General › System's switch: its label and what it covers.
+#[cfg(target_os = "linux")]
+pub const SWITCH: (&str, &str) = (
+	"Desktop integration",
+	"Tern in the app menu, Open With and the default terminal choices, and the tern command in \
+	 ~/.local/bin. Off removes them.",
+);
+/// Settings › General › System's switch: its label and what it covers.
+#[cfg(windows)]
+pub const SWITCH: (&str, &str) = (
+	"Explorer integration",
+	"Open in Tern on folders, and Tern under Open with for text, code, images, databases and \
+	 notebooks. Off removes them.",
+);
 
 /// The bundle's name in Applications.
 #[cfg(target_os = "macos")]
@@ -293,11 +333,13 @@ fn writable(dir: &Path) -> bool {
 	unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
 }
 
-/// Links a Tern bundle, a development one too, as `tern` on the login
-/// shell's `PATH` ([`command_line`]) on a worker thread, unless it runs from
-/// where [`Relocation::current`] would move it; failures are logged.
+/// Links a Tern bundle as `tern` on the login shell's `PATH`, or takes the
+/// link back, on a worker thread; failures are logged.
+///
+/// A development bundle links too ([`command_line`]); one running from where
+/// [`Relocation::current`] would move it does nothing.
 #[cfg(target_os = "macos")]
-pub fn integrate() {
+pub fn integrate(how: Integration) {
 	let Some(home) = stencil_platform::user::home() else {
 		return;
 	};
@@ -305,21 +347,29 @@ pub fn integrate() {
 		return;
 	};
 	if in_store(&exe) {
-		tracing::info!(path = %exe.display(), "shell integration left to the package store");
+		tracing::info!(path = %exe.display(), "desktop integration left to the package store");
 		return;
 	}
 	if bundle_of(&exe).is_none_or(|bundle| origin(&bundle, &home, writable).is_some()) {
 		return;
 	}
+	worker(how, move || match how {
+		Integration::Refresh | Integration::Install => command_line(&exe, &home),
+		Integration::Remove => unlink_command_line(&exe, &home),
+	});
+}
+
+/// Runs `work` for `how` on a worker thread; failures are logged.
+fn worker(how: Integration, work: impl FnOnce() + Send + 'static) {
 	let spawned = std::thread::Builder::new()
 		.name(String::from("tern-integrate"))
 		.spawn(move || {
-			let _span = tracing::debug_span!("shell_integration").entered();
-			command_line(&exe, &home);
-			tracing::info!("shell integration ended");
+			let _span = tracing::debug_span!("desktop_integration", ?how).entered();
+			work();
+			tracing::info!("desktop integration ended");
 		});
 	if let Err(error) = spawned {
-		tracing::warn!(error = %error, "cannot start shell integration");
+		tracing::warn!(error = %error, "cannot start desktop integration");
 	}
 }
 
@@ -373,6 +423,21 @@ fn command_line(exe: &Path, home: &Path) {
 		}
 	}
 	tracing::info!(candidates = dirs.len(), "no folder on PATH takes the command line");
+}
+
+/// Removes every `tern` link to `exe` in [`bin_dirs`] (anything else there
+/// stays).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn unlink_command_line(exe: &Path, home: &Path) {
+	for at in bin_dirs(home).into_iter().map(|dir| dir.join("tern")) {
+		match unlink(exe, &at) {
+			Ok(true) => tracing::info!(path = %at.display(), "command line unlinked"),
+			Ok(false) => {},
+			Err(error) => {
+				tracing::warn!(path = %at.display(), error = %error, "cannot unlink command line");
+			},
+		}
+	}
 }
 
 /// Where a `PATH` runs a command and where a link to it could go
@@ -446,11 +511,12 @@ pub(crate) fn link_dirs<'a>(
 	}
 }
 
-/// Integrates a packaged Tern (a baked commit) with the desktop on a worker
-/// thread; failures are logged.
+/// Integrates Tern with the desktop (its entries and the
+/// `~/.local/bin/tern` link), or takes that back, on a worker thread;
+/// failures are logged.
 #[cfg(target_os = "linux")]
-pub fn integrate() {
-	if crate::commit().is_none() {
+pub fn integrate(how: Integration) {
+	if how == Integration::Refresh && crate::commit().is_none() {
 		return;
 	}
 	let Ok(exe) = std::env::current_exe().and_then(fs::canonicalize) else {
@@ -460,61 +526,68 @@ pub fn integrate() {
 		tracing::info!(path = %exe.display(), "desktop integration left to the package store");
 		return;
 	}
-	let spawned = std::thread::Builder::new()
-		.name(String::from("tern-integrate"))
-		.spawn(move || {
-			let _span = tracing::debug_span!("desktop_integration").entered();
-			register();
-			if let Some(home) = stencil_platform::user::home() {
-				let at = home.join(".local/bin/tern");
-				if let Err(error) = link(&exe, &at, true) {
-					tracing::warn!(path = %at.display(), error = %error, "cannot link desktop executable");
-				}
+	worker(how, move || {
+		let home = stencil_platform::user::home();
+		let app = stencil_platform::app_identity();
+		let associations = stencil_window::associations();
+		if how == Integration::Remove {
+			if let Err(error) = stencil_platform::unregister_associations(app, associations) {
+				tracing::warn!(error = %error, "cannot unregister from the desktop");
 			}
-			tracing::info!("desktop integration ended");
-		});
-	if let Err(error) = spawned {
-		tracing::warn!(error = %error, "cannot start desktop integration");
-	}
+			if let Some(home) = home {
+				unlink_command_line(&exe, &home);
+			}
+			return;
+		}
+		if !stencil_platform::associations_current(app, associations)
+			&& let Err(error) = stencil_platform::register_associations(app, associations)
+		{
+			tracing::warn!(error = %error, "cannot register with the desktop");
+		}
+		if let Some(home) = home {
+			let at = home.join(".local/bin/tern");
+			if let Err(error) = link(&exe, &at, true) {
+				tracing::warn!(path = %at.display(), error = %error, "cannot link desktop executable");
+			}
+		}
+	});
 }
 
-/// Brings a packaged Tern's (a baked commit) registration up to date on a
-/// worker thread; failures are logged.
+/// Registers Tern's file types and folder action with the shell, or takes
+/// them back, on a worker thread; failures are logged.
+///
+/// [`Integration::Refresh`] only keeps a registration in place current, in a
+/// packaged Tern (a baked commit).
 #[cfg(windows)]
-pub fn integrate() {
-	if crate::commit().is_none() {
+pub fn integrate(how: Integration) {
+	if how == Integration::Refresh && crate::commit().is_none() {
 		return;
 	}
-	let spawned = std::thread::Builder::new()
-		.name(String::from("tern-integrate"))
-		.spawn(|| {
-			let _span = tracing::debug_span!("desktop_shell_integration").entered();
-			let app = stencil_platform::app_identity();
-			if let Err(error) =
-				stencil_platform::register_associations(app, stencil_window::associations())
-			{
-				tracing::warn!(error = %error, "cannot register with the shell");
-			}
-			tracing::info!("shell integration ended");
-		});
-	if let Err(error) = spawned {
-		tracing::warn!(error = %error, "cannot start shell integration");
-	}
+	worker(how, move || {
+		let app = stencil_platform::app_identity();
+		let associations = stencil_window::associations();
+		let done = match how {
+			Integration::Refresh if !stencil_platform::associations_registered(app) => {
+				tracing::debug!("no registration to keep current");
+				Ok(())
+			},
+			Integration::Refresh | Integration::Install => {
+				stencil_platform::register_associations(app, associations)
+			},
+			Integration::Remove => stencil_platform::unregister_associations(app, associations),
+		};
+		if let Err(error) = done {
+			tracing::warn!(error = %error, "cannot change the registration with the shell");
+		}
+	});
 }
 
-/// Registers the desktop entries, icons and scheme handlers unless the
-/// entries are what this build writes
-/// ([`stencil_platform::associations_current`]).
-#[cfg(target_os = "linux")]
-fn register() {
-	let app = stencil_platform::app_identity();
-	let associations = stencil_window::associations();
-	if stencil_platform::associations_current(app, associations) {
-		return;
-	}
-	if let Err(error) = stencil_platform::register_associations(app, associations) {
-		tracing::warn!(error = %error, "cannot register with the desktop");
-	}
+/// Whether Tern's file types and folder action are registered (the
+/// installer's choice, Settings › General › System or `tern register`), as
+/// that switch shows.
+#[cfg(windows)]
+pub fn registered() -> bool {
+	stencil_platform::associations_registered(stencil_platform::app_identity())
 }
 
 /// Links `at` to `exe` as [`link_action`] says (`replace_dead` as it takes

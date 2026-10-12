@@ -2,9 +2,13 @@
 
 use stencil_icons::Icon;
 use stencil_kit::prefs::{Steps, actions, row, section, segmented, stack, stepper, switch, text};
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+use stencil_ui::Event;
 use stencil_ui::{Modifiers, NodeId, ui};
 
 use super::Tern;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+use crate::{firstrun::Integration, settings::Renderer, view::hangs};
 use crate::{
 	profile,
 	session::hosts,
@@ -17,8 +21,6 @@ use crate::{
 		keymap::{self, chord_label, command_label as key},
 	},
 };
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-use crate::{settings::Renderer, view::hangs};
 
 /// Modifier `pick` alone as this keyboard labels it (`⌘`, `Ctrl`).
 fn modifier(pick: fn(&mut Modifiers) -> &mut bool) -> String {
@@ -41,7 +43,8 @@ fn shell_hint() -> String {
 }
 
 /// General: the shell, new tabs and splits, selection,
-/// links, the Files pane, saving and (desktop) updates.
+/// links, the Files pane, saving and (desktop) the system integration and
+/// updates.
 pub fn general(app: &mut Tern) {
 	let sec = section(app, "Shell");
 	text(
@@ -211,10 +214,59 @@ pub fn general(app: &mut Tern) {
 		);
 	}
 
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	system(app);
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	crate::view::update::section(app);
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	crate::view::omp::section(app);
+}
+
+/// General › System: Tern's integration with the system
+/// ([`crate::firstrun`]), made or taken back as the switch flips. On
+/// Windows it shows the registration itself: Tern registers there only
+/// when asked.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn system(app: &mut Tern) {
+	let (label, hint) = crate::firstrun::SWITCH;
+	let sec = section(app, "System");
+	let ctl = row(app, sec, label, hint);
+	#[cfg(windows)]
+	let on = !app.session.ephemeral() && crate::firstrun::registered();
+	#[cfg(not(windows))]
+	let on = app.session.settings.desktop_integration;
+	let ui = &mut app.ui;
+	ui!(ui, ctl =>
+		<button class="pf-sw" class:on={on} role="switch" aria-checked={on.to_string()} aria-label={label.to_owned()}
+			on:click={|app: &mut Tern, ev: &mut Event| {
+				let on = !app.ui.has_class(ev.current, "on");
+				app.ui.toggle_class(ev.current, "on", on);
+				app.ui.set_attr(ev.current, "aria-checked", on.to_string());
+				integrate(app, if on { Integration::Install } else { Integration::Remove });
+			}}><i class="knob"/></button>
+	);
+}
+
+/// What General › System's switch does: it sets
+/// [`settings::Settings::desktop_integration`] (launches ask it) and
+/// integrates; a headless session changes nothing on the system.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn integrate(app: &mut Tern, how: Integration) {
+	app.session.settings.desktop_integration = how == Integration::Install;
+	stencil_kit::prefs::save(app);
+	if !app.session.ephemeral() {
+		crate::firstrun::integrate(how);
+	}
+}
+
+/// What General › System's switch does: it changes the registration itself
+/// (no setting: the switch shows the registration, so a rebuild must not
+/// read it before the worker is done); a headless session changes nothing.
+#[cfg(windows)]
+fn integrate(app: &Tern, how: Integration) {
+	if !app.session.ephemeral() {
+		crate::firstrun::integrate(how);
+	}
 }
 
 /// The auto-save choices the segmented control shows (the delay has its

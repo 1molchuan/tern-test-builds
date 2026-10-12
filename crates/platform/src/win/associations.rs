@@ -358,6 +358,12 @@ fn unregister_all(app: &AppIdentity, _associations: &Associations) -> Result<(),
 	Ok(())
 }
 
+/// See [`crate::associations::is_registered`]: the record holds values a
+/// registration wrote.
+pub fn is_registered(app: &AppIdentity) -> bool {
+	value_names(&Record::of(app).written).is_ok_and(|names| !names.is_empty())
+}
+
 /// See [`crate::associations::is_default_for_scheme`]: the command Windows
 /// runs for `scheme` (`AssocQueryStringW`) is this executable's.
 pub fn is_default_for_scheme(_app: &AppIdentity, scheme: &str) -> bool {

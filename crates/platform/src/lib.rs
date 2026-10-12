@@ -318,6 +318,8 @@ pub use accesskit;
 pub use agent::{Agent, AgentError, agent_process, start_agent};
 #[cfg(target_os = "linux")]
 pub use associations::is_current as associations_current;
+#[cfg(windows)]
+pub use associations::is_registered as associations_registered;
 pub use associations::{
 	Associations, FileRole, FileType, Launch, OPEN_FILE_FLAG, OPEN_URL_FLAG, UrlScheme, info_plist,
 	is_default_for_scheme, register as register_associations, split_launch,

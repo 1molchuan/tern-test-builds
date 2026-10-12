@@ -970,8 +970,10 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if headless {
 		stencil_screen::source::force_synthetic();
 	}
+	// Windows integrates only when asked: a registration in place is kept
+	// current whatever the setting (Settings shows the registration).
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	let integrate = !headless && settings.desktop_integration;
+	let integrate = !headless && (cfg!(windows) || settings.desktop_integration);
 	let mut session = Session::new(settings, dir.clone(), headless);
 	// A restart's replacement shows the windows that quit, as they were.
 	#[cfg(not(target_os = "ios"))]
@@ -998,11 +1000,10 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	}
 	// A macOS Tern bundle links itself onto the shell's PATH; a packaged
 	// Linux Tern runs wherever its tarball was extracted; a packaged
-	// Windows Tern's updates skip the installer's registration. The
-	// `desktop_integration` setting turns all of it off.
+	// Windows Tern's updates skip the installer's registration.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	if integrate {
-		crate::firstrun::integrate();
+		crate::firstrun::integrate(crate::firstrun::Integration::Refresh);
 	}
 	#[cfg(target_os = "ios")]
 	if !headless {

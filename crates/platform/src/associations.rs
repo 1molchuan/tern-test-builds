@@ -166,6 +166,13 @@ pub fn is_current(app: &AppIdentity, associations: &Associations) -> bool {
 	imp::is_current(app, associations)
 }
 
+/// Whether a [`register`] for `app` is in place: what [`unregister`] would
+/// take back (any build's, until it does).
+#[cfg(windows)]
+pub fn is_registered(app: &AppIdentity) -> bool {
+	imp::is_registered(app)
+}
+
 /// The `Info.plist` of a macOS bundle for `app`.
 ///
 /// It holds the identity, `version`, the

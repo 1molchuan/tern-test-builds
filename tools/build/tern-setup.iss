@@ -10,9 +10,11 @@
 ; It installs into %LOCALAPPDATA%\Programs\Tern, adds a Start menu shortcut
 ; carrying Tern's AppUserModelID (the taskbar groups its windows under it,
 ; toasts name it), optionally a desktop shortcut and the folder on the user's
-; PATH (the tern command: `tern open`, scripting), registers Tern's URL
-; schemes and file types (`tern register`) and an Add/Remove Programs entry
-; whose uninstaller undoes all of it. Tern then updates itself in that folder
+; PATH (the tern command: `tern open`, scripting), when the user checks it
+; (unchecked by default: Tern never registers unasked; Settings > General >
+; System changes it later) registers Tern's folder action and file types
+; with Explorer (`tern register`), and an Add/Remove Programs entry whose
+; uninstaller undoes all of it. Tern then updates itself in that folder
 ; (crates/tern/src/update.rs); installing over a running Tern renames the
 ; running executables and ConPTY aside the way the updater does, so
 ; the session daemon (holding conpty.dll, running OpenConsole.exe per pane)
@@ -69,6 +71,7 @@ CloseApplications=no
 [Tasks]
 Name: "addtopath"; Description: "Add the tern command to PATH (new terminals)"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
+Name: "associate"; Description: "Add ""Open in Tern"" to folders in Explorer and list Tern under ""Open with"" for text, code, image and notebook files"; Flags: unchecked
 
 [Files]
 Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -78,7 +81,7 @@ Name: "{autoprograms}\Tern"; Filename: "{app}\tern.exe"; AppUserModelID: "so.ste
 Name: "{autodesktop}\Tern"; Filename: "{app}\tern.exe"; AppUserModelID: "so.stencil.tern"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\tern.exe"; Parameters: "register"; Flags: runhidden
+Filename: "{app}\tern.exe"; Parameters: "register"; Flags: runhidden; Tasks: associate
 Filename: "{app}\tern.exe"; Description: "Open Tern"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
