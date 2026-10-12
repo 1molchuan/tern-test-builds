@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.8.1
+
 ### Added
 
 - **Tab resource limits**: the tab menu's vCPU and RAM sliders cap what a tab's programs use together (Experimentally launching a VM on MacOS)
