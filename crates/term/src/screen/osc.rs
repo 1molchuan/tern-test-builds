@@ -65,7 +65,12 @@ impl Screen {
 			Some(7) => self.set_cwd(payload),
 			// OSC 8: hyperlinks.
 			Some(8) => self.set_hyperlink(payload),
-			Some(9) => self.notify(osc, Which::Osc9, bell),
+			// OSC 9;9: ConEmu's working directory; the rest of OSC 9 is
+			// notifications and progress.
+			Some(9) => match payload.strip_prefix(b"9;") {
+				Some(dir) => self.set_cwd_path(dir),
+				None => self.notify(osc, Which::Osc9, bell),
+			},
 			Some(99) => self.notify(osc, Which::Osc99, bell),
 			Some(777) => self.notify(osc, Which::Osc777, bell),
 			// OSC 1337 is not a notification despite the shared dispatch in
@@ -236,6 +241,28 @@ impl Screen {
 	/// own `kitty-shell-cwd://host/path`; the host is kept beside the path.
 	fn set_cwd(&mut self, payload: &[u8]) {
 		let (path, host) = parse_osc7(&String::from_utf8_lossy(payload));
+		self.change_cwd(path, host);
+	}
+
+	/// OSC 9;9: `ConEmu`'s working directory, a path as this system names it,
+	/// bare or in double quotes, with no host: what Windows Terminal reads,
+	/// so what cmd prompts set up for it, oh-my-posh and nushell send. An
+	/// empty path says nothing.
+	fn set_cwd_path(&mut self, payload: &[u8]) {
+		let text = String::from_utf8_lossy(payload).replace('\0', "");
+		let text = text.trim();
+		let path = text
+			.strip_prefix('"')
+			.and_then(|quoted| quoted.strip_suffix('"'))
+			.unwrap_or(text);
+		if !path.is_empty() {
+			self.change_cwd(Some(PathBuf::from(path)), None);
+		}
+	}
+
+	/// Keeps the working directory a shell reported, telling the embedder
+	/// when it changed.
+	fn change_cwd(&mut self, path: Option<PathBuf>, host: Option<String>) {
 		if path == self.cwd && host == self.cwd_host {
 			return;
 		}
@@ -924,6 +951,26 @@ mod tests {
 		assert_eq!(screen.take_events(), vec![Event::CwdChanged { path: None, host: None }]);
 		osc(&mut screen, "\x1b]7;not-a-url\x07");
 		assert!(screen.take_events().is_empty(), "an unchanged cwd raises nothing");
+	}
+
+	#[test]
+	fn osc9_9_reports_the_working_directory_not_a_notification() {
+		let mut screen = Screen::new(10, 2);
+		osc(&mut screen, "\x1b]9;9;\"C:\\Users\\me\\My Project\"\x1b\\");
+		assert_eq!(screen.take_events(), vec![Event::CwdChanged {
+			path: Some(r"C:\Users\me\My Project".into()),
+			host: None,
+		}]);
+		// cmd's `$P` comes bare, and replaces an OSC 7 directory and its host.
+		osc(&mut screen, "\x1b]7;file://box/tmp\x07");
+		osc(&mut screen, "\x1b]9;9;D:\\src\x07");
+		assert_eq!((screen.cwd(), screen.cwd_host()), (Some(Path::new(r"D:\src")), None));
+		// An empty path says nothing.
+		screen.take_events();
+		osc(&mut screen, "\x1b]9;9;\x07");
+		osc(&mut screen, "\x1b]9;9;\"\"\x07");
+		assert!(screen.take_events().is_empty());
+		assert_eq!(screen.cwd(), Some(Path::new(r"D:\src")));
 	}
 
 	#[test]

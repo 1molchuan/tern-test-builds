@@ -825,7 +825,8 @@ impl Notifications {
 
 	/// OSC 9: the payload is the notification body (`iTerm2`'s protocol),
 	/// except that `4;…` is `ConEmu`'s progress report, which kitty treats as
-	/// progress and never as a notification.
+	/// progress and never as a notification. (`9;…`, `ConEmu`'s working
+	/// directory, never comes here: the screen keeps it.)
 	pub(crate) fn osc9(&mut self, payload: &[u8]) -> Vec<NotifyAction> {
 		let _span =
 			tracing::trace_span!("notification", kind = "osc9", bytes = payload.len()).entered();

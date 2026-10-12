@@ -75,6 +75,14 @@ const XONSH_OPTIONS: &[&str] = &[
 /// (`--shell-type=readline`; `-D` also as `-DNAME=VALUE`).
 const XONSH_VALUED: &[&str] = &["-D", "-st", "--shell-type"];
 
+/// What an integrated cmd's `PROMPT` starts with: its directory as OSC 9;9
+/// (`$e` is ESC, `$P` the current drive and path), which cmd has no other
+/// way to report.
+const CMD_PROMPT_CWD: &str = "$e]9;9;$P$e\\";
+
+/// cmd's own prompt, when `PROMPT` sets none.
+const CMD_PROMPT: &str = "$P$G";
+
 /// The environment variable holding the integration flags.
 const FLAGS: &str = "KITTY_SHELL_INTEGRATION";
 
@@ -123,6 +131,8 @@ enum Shell {
 	Pwsh,
 	/// `xonsh`, through `--rc`.
 	Xonsh,
+	/// `cmd`, through `PROMPT`: its directory only.
+	Cmd,
 }
 
 /// The environment of a spawn, as the caller passes it in.
@@ -168,8 +178,8 @@ pub(crate) fn installed(dir: &Path) -> bool {
 /// when the shell would not source the integration (a shell reading a script or
 /// a command string, a PowerShell with options other than
 /// [`POWERSHELL_OPTIONS`], a xonsh with options other than [`XONSH_OPTIONS`]
-/// and [`XONSH_VALUED`], or a zsh whose startup files do not exist, which
-/// would lose `zsh-newuser-install`).
+/// and [`XONSH_VALUED`], a cmd with any argument or `no-cwd`, or a zsh whose
+/// startup files do not exist, which would lose `zsh-newuser-install`).
 ///
 /// The flags in `KITTY_SHELL_INTEGRATION` are the caller's to choose: when the
 /// variable is absent it is set to `enabled`. `invalid` means the caller meant
@@ -177,7 +187,7 @@ pub(crate) fn installed(dir: &Path) -> bool {
 /// `no-cursor`, `no-ssh` and `native-prompt=<style>` ([`crate::PromptStyle`]):
 /// a preset (with `TERN_PROMPT_COLUMNS`) makes every shell's prompt native
 /// but xonsh's; `imported` does so only in a zsh running powerlevel10k. xonsh
-/// keeps its own title.
+/// keeps its own title; cmd only reports its directory ([`CMD_PROMPT_CWD`]).
 pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
 	let Some(shell) = shell_name(program) else {
 		return false;
@@ -191,6 +201,7 @@ pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: 
 		Shell::Fish => inject_fish(env, dir),
 		Shell::Pwsh => inject_powershell(args, env, dir),
 		Shell::Xonsh => inject_xonsh(args, dir),
+		Shell::Cmd => inject_cmd(args, env, &flags),
 	};
 	if applied {
 		set_env(env, FLAGS, &flags);
@@ -213,6 +224,7 @@ fn shell_name(program: &str) -> Option<Shell> {
 		"fish" => Some(Shell::Fish),
 		"pwsh" | "powershell" => Some(Shell::Pwsh),
 		"xonsh" => Some(Shell::Xonsh),
+		"cmd" => Some(Shell::Cmd),
 		_ => None,
 	}
 }
@@ -461,6 +473,22 @@ fn inject_xonsh(args: &mut Vec<String>, dir: &Path) -> bool {
 	}
 	let script = dir.join("xonsh").join("tern-integration.xsh");
 	args.extend(["--rc".to_owned(), script.to_string_lossy().into_owned()]);
+	true
+}
+
+/// Has cmd report its directory before each prompt by putting
+/// [`CMD_PROMPT_CWD`] ahead of `PROMPT` ([`CMD_PROMPT`] when it sets none).
+/// cmd has no hooks for the rest (marks, titles, the cursor), so `no-cwd`
+/// leaves it alone, as does any argument: `/c` and `/k` run a command.
+fn inject_cmd(args: &[String], env: &mut Env, flags: &str) -> bool {
+	if !args.is_empty() || flags.split_whitespace().any(|flag| flag == "no-cwd") {
+		return false;
+	}
+	let prompt = env_value(env, "PROMPT")
+		.filter(|prompt| !prompt.is_empty())
+		.unwrap_or(CMD_PROMPT);
+	let prompt = format!("{CMD_PROMPT_CWD}{prompt}");
+	set_env(env, "PROMPT", &prompt);
 	true
 }
 
@@ -1036,6 +1064,29 @@ mod tests {
 			let mut env = env0.clone();
 			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
 			assert!(!inject("pwsh", &mut args, &mut env, &dir), "{given:?}");
+			assert_eq!(args, given, "{given:?}");
+			assert_eq!(env, env0, "{given:?}");
+		}
+	}
+
+	#[test]
+	fn inject_cmd_reports_the_directory_ahead_of_the_prompt() {
+		let dir = scratch("cmd");
+		let mut env = base_env(Path::new("/tmp"));
+		assert!(inject("cmd.exe", &mut Vec::new(), &mut env, &dir));
+		assert_eq!(env_value(&env, "PROMPT"), Some(r"$e]9;9;$P$e\$P$G"));
+		// The user's prompt stays, after the report.
+		let mut env = base_env(Path::new("/tmp"));
+		env.push(("PROMPT".to_owned(), "$T$G".to_owned()));
+		assert!(inject("CMD.EXE", &mut Vec::new(), &mut env, &dir));
+		assert_eq!(env_value(&env, "PROMPT"), Some(r"$e]9;9;$P$e\$T$G"));
+		// A command, or a pane that reports no directory, runs as given.
+		let mut no_cwd = base_env(Path::new("/tmp"));
+		no_cwd.push((FLAGS.to_owned(), "enabled no-cwd".to_owned()));
+		for (given, env0) in [(&["/c", "dir"][..], base_env(Path::new("/tmp"))), (&[][..], no_cwd)] {
+			let mut env = env0.clone();
+			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
+			assert!(!inject("cmd", &mut args, &mut env, &dir), "{given:?}");
 			assert_eq!(args, given, "{given:?}");
 			assert_eq!(env, env0, "{given:?}");
 		}
