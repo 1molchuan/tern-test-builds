@@ -63,7 +63,9 @@ use stencil_icons::Icon;
 use stencil_kit::MenuItem;
 use stencil_term::SurfaceId;
 use stencil_ui::{NodeId, ui};
-use stencil_window::{CommandError, Settle, grammar::Grammar};
+use stencil_window::grammar::Grammar;
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_window::{CommandError, Settle};
 
 use super::{
 	Tern,
@@ -82,6 +84,7 @@ use crate::{
 const IDS: u64 = 0b0111 << 60;
 
 /// Settle time after `media wait` holds (ms): the shown frame.
+#[cfg(not(target_arch = "wasm32"))]
 const SETTLED_MS: f64 = 200.0;
 
 /// Whether `id` is a surface media viewer's (top four bits `0111`, see the
@@ -849,6 +852,7 @@ impl Script {
 	///
 	/// # Errors
 	/// None so far: every form runs.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		match self {
 			Self::Wait => {
