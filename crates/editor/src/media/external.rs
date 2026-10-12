@@ -25,7 +25,7 @@ use std::path::Path;
 
 use stencil_ui::{NodeId, Ui, WebEvent, ui};
 
-use crate::{EditorHost, EditorMut};
+use crate::{EditorHost, MediaMut};
 
 /// The block's external view, through the host.
 fn with<A: EditorHost, R>(
@@ -33,7 +33,7 @@ fn with<A: EditorHost, R>(
 	id: u64,
 	f: impl FnOnce(&mut Ui<A>, &mut ExternalView) -> R,
 ) -> Option<R> {
-	let EditorMut { ui, view, .. } = app.editor(id)?;
+	let MediaMut { ui, view } = app.media(id)?;
 	let external = view.external_mut()?;
 	Some(f(ui, external))
 }

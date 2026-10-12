@@ -46,6 +46,7 @@ pub mod run;
 pub mod term;
 pub mod text;
 pub mod tool;
+pub mod viewer;
 pub mod work;
 
 /// How a kind's children are drawn.
@@ -110,6 +111,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Kind::Diff => diff::render(cx, node, m, pass),
 		Kind::Ansi | Kind::Rows => term::render(cx, node, m, pass),
 		Kind::Math | Kind::Image => media::render(cx, node, m, pass),
+		Kind::Media => viewer::render(cx, node, m, pass),
 		Kind::Kv | Kind::Table | Kind::Tree => data::render(cx, node, m, pass),
 		Kind::Badge | Kind::Kbd | Kind::Icon => chips::render(cx, node, m, pass),
 		Kind::Spinner | Kind::Shimmer | Kind::Elapsed | Kind::Progress | Kind::Rate => {
@@ -184,7 +186,8 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 }
 
-/// Releases what dropping `m`'s element does not (images).
+/// Releases what dropping `m`'s element does not (images, the host's media
+/// viewers).
 ///
 /// Node `id` is still in the document when a window let go of it. Toasts
 /// outlive their element in `State::toasts` ([`chrome::prune`]).
@@ -197,6 +200,7 @@ pub fn unmount<A: 'static>(
 	match m.kind {
 		Kind::Md => md::unmount(ui, st, id, m),
 		Kind::Image => media::unmount(ui, st, m),
+		Kind::Media => viewer::unmount(&mut st.out, m),
 		Kind::Picker => picker::unmount(st, m),
 		_ => {},
 	}

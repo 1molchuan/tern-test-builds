@@ -35,6 +35,8 @@
 //!         Output::Run { id, shell, code } => runs.start(id, shell, code), // then view.ran(…)
 //!         Output::Stop(id) => runs.interrupt(id),
 //!         Output::Forget(id) => runs.end(id),
+//!         Output::Media { node, el, path, rev, link } => viewers.mount(node, el, path, rev, link),
+//!         Output::Unmedia { node } => viewers.unmount(node),
 //!         Output::Menu { .. }
 //!         | Output::Reveal { .. }
 //!         | Output::Zoom { .. }
@@ -42,6 +44,7 @@
 //!         | Output::Figure(_) => { /* host UI */ },
 //!     }
 //! }
+//! for out in view.unmount(ui) { /* the `Output::Unmedia` of the slots still shown */ }
 //! ```
 //!
 //! Module map: [`view`] (sync, events, virtualization of `main`), [`kinds`]

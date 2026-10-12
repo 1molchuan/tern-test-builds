@@ -770,3 +770,28 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+/* ---------- media: a file the host shows in its media viewer (kinds/viewer.rs), mounted
+   inside this slot. Twenty lines tall where its parent sizes it by its content (a chat
+   transcript); in a flex column with room (a screen surface's `main`, a `col` given a height)
+   it grows to fill and shrinks to six lines. A `max.h` (common prop: inline max-height and
+   `.sf-clip`) caps it, the floor giving way. */
+.sf-media {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	flex-grow: 1;
+	min-width: 0;
+	height: calc(20 * var(--sf-lh));
+	min-height: calc(6 * var(--sf-lh));
+	overflow: hidden;
+	border-radius: 6px;
+	box-shadow: 0 0 0 1px var(--l1);
+}
+.sf-media.sf-clip {
+	min-height: 0;
+}
+/* side by side (a before/after pair), slots share the row's width equally */
+.sf-row > .sf-media {
+	flex-basis: 0;
+}

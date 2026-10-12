@@ -434,6 +434,32 @@ pub enum Output {
 	/// Run `id`'s code block left the document while it runs: end it; the
 	/// view takes no more reports of it.
 	Forget(RunId),
+	/// Show file `path` in a media viewer mounted as a child of `el`, the
+	/// `media` node `node`'s empty slot ([`kinds::viewer`]): sent when the
+	/// node mounts and again whenever `path`, `rev` or `link` change, the
+	/// viewer already mounted showing the new file.
+	Media {
+		/// The `media` node.
+		node: String,
+		/// Its slot (`div.sf-media`), where the viewer mounts.
+		el:   NodeId,
+		/// The file: absolute, or relative to the program's working
+		/// directory.
+		path: String,
+		/// Show the git object `<rev>:<path in its repository>` instead of
+		/// the file on disk (`HEAD`, a sha, `:0` for the index).
+		rev:  Option<String>,
+		/// Viewers of one surface with the same `link` pan and zoom
+		/// together.
+		link: Option<String>,
+	},
+	/// The slot of `media` node `node` went (removed, virtualized away, its
+	/// view unmounted): drop the viewer mounted for it. Sent exactly once
+	/// per [`Output::Media`] mount; a remount sends [`Output::Media`] again.
+	Unmedia {
+		/// The `media` node.
+		node: String,
+	},
 }
 
 /// One image of an [`Output::Zoom`].
@@ -2209,8 +2235,22 @@ impl View {
 	}
 
 	/// Removes the regions, their handlers and the program's stylesheets.
-	pub fn unmount<A: 'static>(self, ui: &mut Ui<A>) {
+	/// Returns what the host must still do about its media viewers, as it
+	/// would on [`View::take`]'s outputs: the [`Output::Media`] and
+	/// [`Output::Unmedia`] not taken yet, then an [`Output::Unmedia`] for
+	/// every `media` slot still mounted. The other untaken outputs are
+	/// dropped with the view.
+	#[must_use]
+	pub fn unmount<A: 'static>(self, ui: &mut Ui<A>) -> Vec<Output> {
 		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		let mut out: Vec<Output> = std::mem::take(&mut st.out)
+			.into_iter()
+			.filter(|o| matches!(o, Output::Media { .. } | Output::Unmedia { .. }))
+			.collect();
+		for m in st.nodes.values().chain(st.orphans.values()) {
+			kinds::viewer::unmount(&mut out, m);
+		}
 		st.images.clear(ui);
 		for (name, _) in &st.sheets {
 			ui.remove_sheet(&sheet_name(&st.scope, name));
@@ -2218,6 +2258,7 @@ impl View {
 		for &el in &st.regions {
 			ui.remove(el);
 		}
+		out
 	}
 }
 

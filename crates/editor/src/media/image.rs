@@ -403,6 +403,12 @@ impl ImageView {
 		self.root
 	}
 
+	/// `.ed-img-tools`: its toolbar controls (the viewer hides them with
+	/// the view).
+	pub(super) const fn tools(&self) -> NodeId {
+		self.tools
+	}
+
 	/// Removes the view and its toolbar controls, releasing its textures.
 	pub fn unmount<A: 'static>(mut self, ui: &mut Ui<A>) {
 		self.release(ui);

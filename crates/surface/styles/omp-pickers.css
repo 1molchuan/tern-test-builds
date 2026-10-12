@@ -465,6 +465,16 @@
 	background: var(--l1);
 	box-shadow: none;
 }
+/* a provider's logo in the mark's box: its own colors, or the ink for a monochrome one */
+.pk-mark.logo {
+	color: var(--t1);
+	box-shadow: none;
+}
+/* logos draw at their viewBox size inline; the mark fits them in its box */
+.pk-mark.logo svg {
+	width: 16px !important;
+	height: 16px !important;
+}
 .pk-dot {
 	flex: none;
 	display: inline-block;
@@ -1034,6 +1044,10 @@
 	height: 22px;
 	border-radius: 6px;
 	font-size: 10.5px;
+}
+.sf-picker.lay-cards .pk-mark.logo svg {
+	width: 20px !important;
+	height: 20px !important;
 }
 
 /* timeline: a rail with turn nodes */

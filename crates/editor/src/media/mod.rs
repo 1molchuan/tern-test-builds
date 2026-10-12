@@ -30,6 +30,9 @@
 //! - `model`: [`ModelView`], 3D models (OBJ, PLY, VRML97/X3D Classic, gzip too)
 //!   on an orbiting stage, their MTL materials, inlined scenes and textures
 //!   loaded through the host's assets.
+//! - `view`: [`MediaView`], the one viewer hosts show a file's media in: it
+//!   picks the image, model or external view (or a card) for [`Media`] and
+//!   keeps the hidden ones' state.
 //!
 //! [`limits::IMAGE_RING`]: crate::limits::IMAGE_RING
 
@@ -43,9 +46,12 @@ mod model;
 mod paint;
 mod pyramid;
 mod vector;
+mod view;
 
 pub use camera::STEPS as ZOOM_STEPS;
 pub use external::{ExternalView, file_url};
 pub use image::{ImageFacts, ImageView, Zoom, copy_color, copy_diagram, copy_image};
 pub use link::Link;
 pub use model::{ModelFacts, ModelView};
+pub(crate) use view::Shown;
+pub use view::{Media, MediaFacts, MediaView, tick};

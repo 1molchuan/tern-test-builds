@@ -147,12 +147,27 @@ impl Member {
 /// Views that ticked before a later one published tick again. Returns
 /// whether frames are needed (as [`ImageView::tick`]).
 pub fn tick<A: HasUi>(ui: &mut Ui<A>, views: &mut [&mut ImageView], now: f64) -> bool {
+	tick_by(ui, views, now, |view| Some(&mut **view))
+}
+
+/// [`tick`] over the image views `image` finds in `views` (the media
+/// viewers' shown pictures).
+pub(super) fn tick_by<A: HasUi, T>(
+	ui: &mut Ui<A>,
+	views: &mut [T],
+	now: f64,
+	image: fn(&mut T) -> Option<&mut ImageView>,
+) -> bool {
 	let mut more = false;
 	for view in views.iter_mut() {
-		more |= view.tick(ui, now);
+		if let Some(view) = image(view) {
+			more |= view.tick(ui, now);
+		}
 	}
 	for view in views.iter_mut() {
-		if view.link_behind() {
+		if let Some(view) = image(view)
+			&& view.link_behind()
+		{
 			more |= view.tick(ui, now);
 		}
 	}

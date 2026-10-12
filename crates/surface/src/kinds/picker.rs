@@ -287,7 +287,7 @@ struct Item {
 	label:    Vec<Span>,
 	detail:   Vec<Span>,
 	icon:     Option<Icon>,
-	mark:     Option<(String, String)>,
+	mark:     Option<Mark>,
 	dot:      Option<String>,
 	mono:     bool,
 	facts:    Vec<(String, Fact)>,
@@ -345,12 +345,24 @@ fn ranges(v: Option<&Value>) -> Vec<(usize, usize)> {
 		.collect()
 }
 
-/// A `{text, seed}` mark.
-fn mark(v: Option<&Value>) -> Option<(String, String)> {
+/// A `{text, seed?, icon?}` mark: a provider's or person's avatar.
+#[derive(Clone, Debug, PartialEq)]
+struct Mark {
+	/// Initials: its first two non-space chars.
+	text: String,
+	/// Picks the initials' gradient (default `text`).
+	seed: String,
+	/// Drawn instead of the initials (a provider's logo) when Tern has it.
+	icon: Option<Icon>,
+}
+
+/// The mark `v` describes, if it has a `text`.
+fn mark(v: Option<&Value>) -> Option<Mark> {
 	let o = Props(v?.as_object()?);
 	let text = o.str("text")?.to_owned();
 	let seed = o.str("seed").map_or_else(|| text.clone(), str::to_owned);
-	Some((text, seed))
+	let icon = o.str("icon").and_then(icons::named);
+	Some(Mark { text, seed, icon })
 }
 
 impl Item {
@@ -952,18 +964,25 @@ fn draw_marked<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span], marks
 	}
 }
 
-/// An 18px provider mark: initials on the avatar gradient of `seed`.
-fn draw_mark<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &str, seed: &str) {
+/// An 18px mark: its icon (`.logo`), else its initials on the avatar gradient
+/// of its seed.
+fn draw_mark<A: 'static>(ui: &mut Ui<A>, parent: NodeId, mark: &Mark) {
 	let m = el(ui, parent, Tag::Span, "pk-mark");
+	ui.set_attr(m, "aria-hidden", "true");
+	if let Some(icon) = mark.icon {
+		ui.add_class(m, "logo");
+		chips::append_icon(ui, m, icon);
+		return;
+	}
 	ui.style(m)
-		.text(P::Background, &stencil_kit::avatar_background(seed));
-	let initials: String = text
+		.text(P::Background, &stencil_kit::avatar_background(&mark.seed));
+	let initials: String = mark
+		.text
 		.chars()
 		.filter(|c| !c.is_whitespace())
 		.take(2)
 		.collect();
 	ui.append_text(m, &initials);
-	ui.set_attr(m, "aria-hidden", "true");
 }
 
 /// A group header's content: the label, its count, and the column heads
@@ -1092,8 +1111,8 @@ fn draw_entry<A: 'static>(
 		{
 			chips::append_icon(ui, n, icon);
 		}
-	} else if let Some((text, seed)) = &item.mark {
-		draw_mark(ui, lead, text, seed);
+	} else if let Some(mark) = &item.mark {
+		draw_mark(ui, lead, mark);
 	} else if let Some(icon) = item.icon {
 		chips::append_icon(ui, lead, icon);
 	} else if let Some(dot) = &item.dot {
@@ -1912,8 +1931,8 @@ fn draw_scopes<A: 'static>(
 		ui.set_attr(row, "aria-selected", if on { "true" } else { "false" });
 		ui.set_attr(row, "data-pk", "scope");
 		ui.set_attr(row, "data-v", id.to_owned());
-		if let Some((text, seed)) = mark(s.get("mark")) {
-			draw_mark(ui, row, &text, &seed);
+		if let Some(mark) = mark(s.get("mark")) {
+			draw_mark(ui, row, &mark);
 		} else if let Some(icon) = s.str("icon").and_then(icons::named) {
 			chips::append_icon(ui, row, icon);
 		} else {

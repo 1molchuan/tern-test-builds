@@ -139,12 +139,16 @@ fn main() {
 				view.sync(&mut app.ui, surface, &env);
 				view.fit(&mut app.ui, surface, &env);
 			}
-			// Every node and the program's stylesheet drew without complaint.
-			let errors: Vec<Output> = view
-				.take()
-				.into_iter()
-				.filter(|out| matches!(out, Output::Event(ev) if ev["ev"] == "error"))
-				.collect();
+			// Every node and the program's stylesheet drew without complaint;
+			// a `media` slot gets a stand-in for the host's viewer.
+			let mut errors = Vec::new();
+			for out in view.take() {
+				match out {
+					Output::Event(ev) if ev["ev"] == "error" => errors.push(ev),
+					Output::Media { el, path, rev, .. } => stand_in(&mut app.ui, el, &path, rev),
+					_ => {},
+				}
+			}
 			assert!(errors.is_empty(), "{errors:?}");
 			view.tick(&mut app.ui, now + 1_500.0);
 			height = height.max(view.height(&mut app.ui));
@@ -167,6 +171,20 @@ fn main() {
 		shoot(&mut app, &gpu, &mut renderer, (WIDTH, h), now, &path);
 		println!("{} (main {height:.0}px): {}", theme.name(), path.display());
 	}
+}
+
+/// Fills `media` slot `el` as a host's viewer would, with a caption naming
+/// what it shows (`path`, `@ rev`).
+fn stand_in(ui: &mut Ui<App>, el: stencil_ui::NodeId, path: &str, rev: Option<String>) {
+	ui.clear_children(el);
+	let label = ui.create(Tag::Div);
+	let caption = match rev {
+		Some(rev) => format!("{path} @ {rev}"),
+		None => path.to_owned(),
+	};
+	ui.set_text(label, &caption);
+	ui.set_style(label, "margin:auto;color:var(--t3)");
+	ui.append(el, label);
 }
 
 /// Drives actual image completion callbacks before a headless capture.
@@ -594,6 +612,12 @@ fn transcript(blob: &str) -> Value {
 			),
 			n("sp", "spacer", &json!({"size": "sm"}), &[]),
 			n("img", "image", &json!({"blob": blob, "alt": "A gradient", "w": 96, "h": 64}), &[]),
+			n(
+				"file",
+				"media",
+				&json!({"path": "crates/surface/images/omp.svg", "rev": "HEAD", "max": {"h": "6lines"}}),
+				&[],
+			),
 			n(
 				"rows",
 				"rows",

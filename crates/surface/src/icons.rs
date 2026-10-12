@@ -1,7 +1,8 @@
 //! The shared icon table (`docs/src/elements/data.md`): icon names and
 //! roles to Tern's icons.
 //!
-//! Names and roles resolve to `crates/icons/svg`. Icon glyphs inside text
+//! Names and roles resolve to `crates/icons/svg`; `provider:<id>` names a
+//! model provider's logo by omp's provider id ([`named`]). Icon glyphs inside text
 //! arrive as Nerd Font codepoints in `icon` spans and render in the
 //! Nerd-patched mono face instead ([`crate::text`]).
 
@@ -103,6 +104,14 @@ const ALIASES: &[(&str, Icon)] = &[
 	("time_spent", Icon::Clock),
 ];
 
+/// omp provider ids without a logo of their own, and the logo of the same
+/// brand they show.
+const PROVIDERS: &[(&str, Icon)] = &[
+	("apple", Icon::ProviderAppleIntelligence),
+	("bedrock-mantle", Icon::ProviderAmazonBedrock),
+	("cloudflare-workers-ai", Icon::ProviderCloudflareAiGateway),
+];
+
 /// Role suffixes (the segment after `omp.tool.`, else the second segment) and
 /// their icons.
 const ROLES: &[(&str, Icon)] = &[
@@ -177,9 +186,13 @@ const LENSES: &[(&str, Icon)] = &[
 	("docs", Icon::Doc),
 ];
 
-/// The icon named `name`: Tern's own name (`terminal`, `chev-r`), else an
-/// omp alias (`success`, `icon.folder`, `status.error`).
+/// The icon named `name`: Tern's own name (`terminal`, `chev-r`), a
+/// provider's logo (`provider:anthropic`, `provider:llama.cpp`), else an omp
+/// alias (`success`, `icon.folder`, `status.error`).
 pub fn named(name: &str) -> Option<Icon> {
+	if let Some(id) = name.strip_prefix("provider:") {
+		return provider(id);
+	}
 	let name = name.rsplit('.').next().unwrap_or(name);
 	Icon::ALL
 		.iter()
@@ -189,6 +202,33 @@ pub fn named(name: &str) -> Option<Icon> {
 			ALIASES
 				.iter()
 				.find(|(alias, _)| *alias == name)
+				.map(|(_, icon)| *icon)
+		})
+}
+
+/// The logo of the model provider omp calls `id`: `provider-<id>` with every
+/// character but a letter or digit as `-` (`llama.cpp` → `provider-llama-cpp`),
+/// else the logo [`PROVIDERS`] lends it.
+fn provider(id: &str) -> Option<Icon> {
+	let kebab = |b: u8| {
+		if b.is_ascii_alphanumeric() {
+			b.to_ascii_lowercase()
+		} else {
+			b'-'
+		}
+	};
+	Icon::ALL
+		.iter()
+		.copied()
+		.find(|icon| {
+			icon.name().strip_prefix("provider-").is_some_and(|name| {
+				name.len() == id.len() && name.bytes().zip(id.bytes()).all(|(n, b)| n == kebab(b))
+			})
+		})
+		.or_else(|| {
+			PROVIDERS
+				.iter()
+				.find(|(p, _)| *p == id)
 				.map(|(_, icon)| *icon)
 		})
 }
@@ -249,6 +289,27 @@ mod tests {
 			.map(|(alias, _)| *alias)
 			.collect();
 		assert!(dead.is_empty(), "aliases shadowed by an icon name or an earlier alias: {dead:?}");
+	}
+
+	#[test]
+	fn providers_resolve_by_omp_id_then_by_brand() {
+		assert_eq!(named("provider:anthropic"), Some(Icon::ProviderAnthropic));
+		// Dots in omp's id are dashes in the file name, not icon prefixes.
+		assert_eq!(named("provider:llama.cpp"), Some(Icon::ProviderLlamaCpp));
+		assert_eq!(named("provider:apple"), Some(Icon::ProviderAppleIntelligence));
+		// No logo: the mark draws its initials.
+		assert_eq!(named("provider:g0i"), None);
+		assert_eq!(named("provider:"), None);
+	}
+
+	#[test]
+	fn every_provider_alias_applies() {
+		let dead: Vec<_> = PROVIDERS
+			.iter()
+			.filter(|(id, _)| Icon::ALL.iter().any(|i| i.name() == format!("provider-{id}")))
+			.map(|(id, _)| *id)
+			.collect();
+		assert!(dead.is_empty(), "provider aliases shadowed by a logo of their own: {dead:?}");
 	}
 
 	#[test]

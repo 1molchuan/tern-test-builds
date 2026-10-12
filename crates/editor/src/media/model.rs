@@ -82,7 +82,7 @@ use stencil_ui::{
 };
 
 use crate::{
-	EditorHost, EditorMut, OpenTarget, Waker, human_size,
+	EditorHost, MediaMut, OpenTarget, Waker, human_size,
 	work::{self, Budget, Handle, Task},
 };
 
@@ -586,7 +586,7 @@ fn with<A: EditorHost, R>(
 	id: u64,
 	f: impl FnOnce(&mut Ui<A>, &mut ModelView) -> R,
 ) -> Option<R> {
-	let EditorMut { ui, view, .. } = app.editor(id)?;
+	let MediaMut { ui, view } = app.media(id)?;
 	Some(f(ui, view.model_mut()?))
 }
 
@@ -677,6 +677,12 @@ impl ModelView {
 	/// `.ed-mdl`.
 	pub const fn root(&self) -> NodeId {
 		self.root
+	}
+
+	/// `.ed-mdl-tools`: its toolbar controls (the viewer hides them with
+	/// the view).
+	pub(super) const fn tools(&self) -> NodeId {
+		self.tools
 	}
 
 	/// Removes the view and its toolbar controls.
@@ -2143,7 +2149,7 @@ mod tests {
 	use stencil_ui::{HasUi, Tag};
 
 	use super::*;
-	use crate::{FileAction, Mode, SaveRequest};
+	use crate::{EditorMut, FileAction, Mode, SaveRequest};
 
 	#[test]
 	fn facts_count_what_it_draws() {

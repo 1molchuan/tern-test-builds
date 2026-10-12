@@ -74,6 +74,7 @@ kinds! {
 	Ansi = "ansi": "A mini terminal fed raw bytes.",
 	Math = "math": "TeX math.",
 	Image = "image": "An image from a blob.",
+	Media = "media": "A file by path (`rev`: a git object), shown by the host's media viewer.",
 	Kv = "kv": "An aligned key/value list.",
 	Table = "table": "A table.",
 	Tree = "tree": "A disclosure tree.",

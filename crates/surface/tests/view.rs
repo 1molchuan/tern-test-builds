@@ -1059,6 +1059,149 @@ fn raster_replacement_and_unmount_before_callback_cannot_resurrect_pixels() {
 	assert_eq!(pane.app.ui.images.len(), 1);
 }
 
+/// The media outputs the view queued since the last call.
+fn media_outputs(pane: &mut Pane) -> Vec<Output> {
+	pane
+		.view
+		.take()
+		.into_iter()
+		.filter(|out| matches!(out, Output::Media { .. } | Output::Unmedia { .. }))
+		.collect()
+}
+
+/// An [`Output::Media`] of node `node` in slot `el`.
+fn media(node: &str, el: NodeId, path: &str, rev: Option<&str>, link: Option<&str>) -> Output {
+	Output::Media {
+		node: node.to_owned(),
+		el,
+		path: path.to_owned(),
+		rev: rev.map(str::to_owned),
+		link: link.map(str::to_owned),
+	}
+}
+
+/// An [`Output::Unmedia`] of node `node`.
+fn unmedia(node: &str) -> Output {
+	Output::Unmedia { node: node.to_owned() }
+}
+
+#[test]
+fn media_slots_tell_the_host_when_to_mount_and_drop_their_viewer() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "old", "k": "media", "p": {"path": "/repo/a.png", "rev": "HEAD", "link": "cmp"}},
+		{"id": "box", "k": "col", "c": [
+			{"id": "new", "k": "media", "p": {"path": "/repo/a.png", "link": "cmp"}}
+		]}
+	]}]]));
+	pane.sync();
+	let (old, new) = (pane.el("old").expect("old slot"), pane.el("new").expect("new slot"));
+	assert!(pane.app.ui.has_class(old, "sf-media"));
+	assert!(pane.app.ui.children(old).is_empty(), "the host fills the slot");
+	assert_eq!(media_outputs(&mut pane), [
+		media("old", old, "/repo/a.png", Some("HEAD"), Some("cmp")),
+		media("new", new, "/repo/a.png", None, Some("cmp")),
+	]);
+	pane.sync();
+	assert_eq!(media_outputs(&mut pane), [] as [Output; 0], "told once");
+
+	// Only what it shows tells the host again, into the same slot.
+	pane.frame(json!([["set", "old", {"title": "Before"}]]));
+	pane.sync();
+	assert_eq!(media_outputs(&mut pane), [] as [Output; 0], "a common prop");
+	pane.frame(json!([["set", "old", {"rev": ":0"}]]));
+	pane.sync();
+	assert_eq!(media_outputs(&mut pane), [media(
+		"old",
+		old,
+		"/repo/a.png",
+		Some(":0"),
+		Some("cmp")
+	)]);
+
+	// Removed, alone or with its parent: dropped once.
+	pane.frame(json!([["del", "old"]]));
+	pane.sync();
+	pane.sync();
+	assert_eq!(media_outputs(&mut pane), [unmedia("old")]);
+	pane.frame(json!([["del", "box"]]));
+	pane.sync();
+	assert_eq!(media_outputs(&mut pane), [unmedia("new")]);
+
+	// Added again: a new slot, told again.
+	pane.frame(json!([["add", "old", "main", null,
+		{"id": "old", "k": "media", "p": {"path": "/repo/a.png"}}
+	]]));
+	pane.sync();
+	let again = pane.el("old").expect("slot again");
+	assert_eq!(media_outputs(&mut pane), [media("old", again, "/repo/a.png", None, None)]);
+
+	// The kind changing under the same id drops it.
+	pane.frame(json!([["del", "old"], ["add", "old", "main", null,
+		{"id": "old", "k": "text", "p": {"text": "gone"}}
+	]]));
+	pane.sync();
+	assert_eq!(media_outputs(&mut pane), [unmedia("old")]);
+	pane.frame(json!([["del", "old"], ["add", "old", "main", null,
+		{"id": "old", "k": "media", "p": {"path": "/repo/b.png"}}
+	]]));
+	pane.sync();
+	let last = pane.el("old").expect("slot");
+	assert_eq!(media_outputs(&mut pane), [media("old", last, "/repo/b.png", None, None)]);
+
+	// The view going drops what it still shows, untaken outputs first.
+	pane.frame(json!([["add", "late", "main", null,
+		{"id": "late", "k": "media", "p": {"path": "c.pdf"}}
+	]]));
+	pane.sync();
+	let late = pane.el("late").expect("late slot");
+	let Pane { mut app, view, .. } = pane;
+	let mut gone = view.unmount(&mut app.ui);
+	assert_eq!(gone.remove(0), media("late", late, "c.pdf", None, None));
+	gone.sort_by_key(|out| format!("{out:?}"));
+	assert_eq!(gone, [unmedia("late"), unmedia("old")]);
+}
+
+#[test]
+fn media_slots_leaving_the_mounted_window_drop_their_viewer_and_come_back() {
+	let mut pane = Pane::new();
+	let mut blocks = vec![json!({"id": "shot", "k": "media", "p": {"path": "a.png"}})];
+	blocks.extend((0..200).map(
+		|i| json!({"id": format!("padding{i}"), "k": "text", "p": {"text": format!("padding {i}")}}),
+	));
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	pane.sync_range(0.0, 300.0);
+	let el = pane.el("shot").expect("mounted");
+	assert_eq!(media_outputs(&mut pane), [media("shot", el, "a.png", None, None)]);
+	let height = pane.view.height(&mut pane.app.ui);
+	pane.sync_range(height - 100.0, height);
+	assert!(pane.el("shot").is_none(), "virtualized away");
+	assert_eq!(media_outputs(&mut pane), [unmedia("shot")]);
+	pane.sync_range(0.0, 300.0);
+	let el = pane.el("shot").expect("remounted");
+	assert_eq!(media_outputs(&mut pane), [media("shot", el, "a.png", None, None)]);
+}
+
+#[test]
+fn media_slots_take_a_default_height_fill_a_sized_column_and_obey_max() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "flow", "k": "media", "p": {"path": "a.png"}},
+		{"id": "capped", "k": "media", "p": {"path": "a.png", "max": {"h": "4lines"}}},
+		{"id": "tall", "k": "col", "p": {"min": {"h": "40lines"}}, "c": [
+			{"id": "fill", "k": "media", "p": {"path": "a.png"}}
+		]}
+	]}]]));
+	pane.sync();
+	pane.app.ui.flush();
+	let h = |id: &str| client_rect(&pane.app.ui, pane.el(id).expect("drawn")).h;
+	let line = h("capped") / 4.0;
+	assert!(line > 10.0, "a line is {line}px");
+	assert!((h("flow") - 20.0 * line).abs() < 1.0, "default {}", h("flow"));
+	assert!((h("fill") - 40.0 * line).abs() < 1.0, "filled {}", h("fill"));
+	assert!(client_rect(&pane.app.ui, pane.el("flow").expect("drawn")).w > 700.0, "full width");
+}
+
 #[test]
 fn a_long_main_mounts_only_the_blocks_near_the_viewport() {
 	let mut pane = Pane::new();
@@ -4739,7 +4882,7 @@ fn a_program_sheet_styles_its_surface_alone_until_removed() {
 	};
 	assert_eq!(tsp(&pane.app.ui), 1);
 	let Pane { mut app, view, .. } = pane;
-	view.unmount(&mut app.ui);
+	assert_eq!(view.unmount(&mut app.ui), [] as [Output; 0], "no media slots");
 	assert_eq!(tsp(&app.ui), 0, "unmounted");
 }
 
