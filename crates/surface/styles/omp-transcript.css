@@ -81,7 +81,7 @@
 
 /* ---------- a finished turn's usage: one quiet mono line under the answer
    (`⧉ · 12.4s · 19K tok · $0.02 this turn`), selectable like any meta value. A user
-   message's hover footer (`⧉ ⏪ · 09:45 PM`) is the same line */
+   message's hover footer (`⧉ ⏪ · 09:45 PM`) is the same line, its buttons a size up */
 :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
 	flex: none;
 	align-self: flex-start;
@@ -133,6 +133,20 @@
 		transition: transform 0.1s var(--out);
 	}
 }
+/* the message footer is only there to be clicked: a size up, 14px glyphs in 24px hit boxes
+   that just meet */
+.sf-row[data-role='omp.user.tools'] {
+	gap: 10px;
+}
+[data-role='omp.user.tools'] > .sf-icon .ico {
+	width: 14px;
+	height: 14px;
+}
+.sf-icon[data-role='omp.user.tool'] {
+	width: 24px;
+	height: 24px;
+	margin: -5px;
+}
 
 /* ---------- user message: a head-less frame, the fill says "you" */
 .sf-card[data-role='omp.user'] {
@@ -171,9 +185,11 @@
 	max-height: calc(20 * var(--sf-lh));
 }
 /* the hover footer hangs under the message from its bottom-left corner, over the gap to what
-   follows, so it never moves the transcript; it fades in while the message is hovered. Its
-   top padding meets the message, so the pointer keeps the hover on the way down. Chrome:
-   nothing in it selects, and hidden it takes no pointer */
+   follows, so it never moves the transcript; it fades in while the message is hovered and
+   lingers half a second after, so a pointer that strays off the message on its way down still
+   gets there. Hidden, its row (the gap it covers, its top padding meeting the message) still
+   takes the pointer, and a pointer on it hovers the message again; its buttons take it only
+   while it shows, so none spills over what follows unseen. Chrome: nothing in it selects */
 [data-role='omp.user.tools'] {
 	user-select: none;
 	-webkit-user-select: none;
@@ -184,12 +200,18 @@
 	margin-top: 0;
 	padding-top: 5px;
 	opacity: 0;
+	transition: opacity 0.16s var(--ease) 0.5s;
+}
+[data-role='omp.user.tools'] > * {
 	pointer-events: none;
-	transition: opacity 0.16s var(--ease);
 }
 .sf-card[data-role='omp.user']:hover [data-role='omp.user.tools'],
 [data-role='omp.user.tools']:focus-within {
 	opacity: 1;
+	transition-delay: 0s;
+}
+.sf-card[data-role='omp.user']:hover [data-role='omp.user.tools'] > *,
+[data-role='omp.user.tools']:focus-within > * {
 	pointer-events: auto;
 }
 [data-role='omp.user.badges'] {
@@ -817,9 +839,12 @@
 	[data-role='omp.welcome.logo'] .trace {
 		stroke-opacity: 0;
 	}
-	[data-role='omp.user.tools'],
 	.sf-section[data-role^='omp.thinking'] > .sf-section-head .sf-chev,
 	.sf-main > .sf-work-head .sf-chev {
 		transition: none;
+	}
+	/* the footer still lingers, without the fade */
+	[data-role='omp.user.tools'] {
+		transition-duration: 0s;
 	}
 }

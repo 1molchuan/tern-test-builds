@@ -30,6 +30,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Parked panes and pictures in picture turn see-through while you type under them in omp's composer, as they already did over a shell's cursor
 - Windows: new agent and shell blocks open in the folder of the cmd shell you're in, and of shells that report their folder the way Windows Terminal reads it (nushell, oh-my-posh), instead of where Tern started
 - omp: the folder in the composer bar lines up with the segments beside it in the Console and Spine chat styles, reads as one path (`/tmp`, not `/ tmp`), and keeps its last folder whole in a narrow pane
+- omp and agent chats: Copy and Rewind under your messages no longer vanish as the pointer heads down to them; they stay a moment after it leaves the message, and are larger to hit
 
 ## 0.8.2
 
