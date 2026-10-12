@@ -131,7 +131,6 @@ mod tests {
 				assert(all["theme_dark"] ~= nil)
 				local font = cx.settings:describe("terminal.font_size")
 				assert(font.type == "integer" and font.range.min > 0)
-				assert(string.find(font.doc, "Grid font size"))
 				local figure = cx.settings:describe("notebook.figure_format")
 				assert(figure.type == "enum" and figure.enum[1] == "png")
 				assert(cx.settings:set("opacity", 101) == 100)

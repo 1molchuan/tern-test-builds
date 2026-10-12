@@ -415,8 +415,8 @@ fn browser(app: &mut Tern) {
 		app,
 		sec,
 		"Font size",
-		"The size of the grid's and Edit Cell's text at the default font size; it scales with \
-		 Tern's font size.",
+		"The size of the grid's and Edit Cell's text at the default font size; it scales with the \
+		 UI font size.",
 		|s| i64::from(s.sqlite.browse_font_size),
 		|s, v| s.sqlite.browse_font_size = font(v),
 		FONT,
@@ -608,7 +608,7 @@ fn sql(app: &mut Tern) {
 		app,
 		sec,
 		"Font size",
-		"The size of the SQL editor's text at the default font size; it scales with Tern's font \
+		"The size of the SQL editor's text at the default font size; it scales with the UI font \
 		 size.",
 		|s| i64::from(s.sqlite.editor_font_size),
 		|s, v| s.sqlite.editor_font_size = font(v),

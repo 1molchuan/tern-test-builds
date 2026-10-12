@@ -212,7 +212,7 @@ Sheets can read them; don't set them.
 
 The view also sets inline variables on each region: `--sf-fs`, `--sf-lh`,
 `--sf-cw` (the terminal font size, line height and cell width), `--sf-zoom`
-and the CSS `zoom` that scales a 13px design to the terminal font, plus the
+and the CSS `zoom` that scales a 13px design to the UI font size, plus the
 program palette's variables while `.sf-pal` is on. See
 [CSS Variables](variables.md).
 
@@ -430,8 +430,8 @@ non-zero exit or a run longer than a second.
   it to a stable hook and expect to revisit it.
 - **Don't fight the layout props.** `grow`, `basis`, `min` and `max` are
   inline style. Set them as props, not in CSS.
-- **Use px for sizes.** The view zooms each region by font size / 13, so plain
-  px follow the terminal font.
+- **Use px for sizes.** The view zooms each region by the UI font size / 13,
+  so plain px follow the interface; `var(--sf-fs)` follows the terminal font.
 
 ## Recipes
 

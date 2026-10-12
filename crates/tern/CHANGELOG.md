@@ -14,6 +14,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- **UI font size**: Settings › Appearance sets a size beside Font and beside UI font, so a small terminal font can grow without enlarging tabs, menus, blocks and settings; ⌘+ and ⌘− (Ctrl+Shift+= and Ctrl+Shift+− on PCs) still zoom both
 - Added Stage::caret method to obtain pane caret position
 
 ### Changed

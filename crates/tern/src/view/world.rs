@@ -117,9 +117,12 @@ pub enum World {
 	/// Opens the pane or tab popover menu.
 	#[op("context {menu}")]
 	Context(Menu),
-	/// Sets the font size (px).
+	/// Sets the terminal font size (px); an interface following it follows.
 	#[op("font {px}")]
 	Font(u16),
+	/// Sets the interface's font size (px; none: it follows the terminal's).
+	#[op("ui-font-size [{px}]")]
+	UiFontSize(Option<u16>),
 	/// Sets the Font setting (none or empty: the built-in faces).
 	#[op("font-family [{families}]")]
 	FontFamily(Option<String>),
@@ -470,6 +473,11 @@ impl scenario::World for World {
 				stencil_kit::set_glass(&mut app.ui);
 			},
 			Self::Font(px) => s.set_font(*px),
+			Self::UiFontSize(px) => {
+				s.settings.ui_font_size = *px;
+				s.settings.clamp();
+				s.save_settings();
+			},
 			Self::FontFamily(families) => {
 				s.settings.font_family = families.clone().unwrap_or_default();
 				s.save_settings();
@@ -1291,6 +1299,7 @@ impl Tern {
 		state["board_blocks"] = super::board::state(self);
 		state["canvas_blocks"] = super::canvas::state(self);
 		state["profile_blocks"] = super::profiler::state(self);
+		state["ui_font"] = json!(self.session.settings.ui_size());
 		state["font_family"] = json!(self.session.settings.font_family);
 		state["face"] = json!(face.used());
 		let mut faces = serde_json::Map::new();

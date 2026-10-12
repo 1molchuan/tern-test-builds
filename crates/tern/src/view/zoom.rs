@@ -1,21 +1,25 @@
-//! The font size beyond the grid, and pinching it.
+//! The interface's font size beyond the grid, and pinching both sizes.
 //!
-//! The whole window follows the font size: the frame (tab bar, tab column,
-//! status line; the traffic lights are re-centered in the zoomed bar,
+//! The whole window follows the interface's font size
+//! ([`crate::settings::Settings::ui_size`]: the terminal's unless set apart
+//! in Settings › Appearance): the frame (tab bar, tab column, status line;
+//! the traffic lights are re-centered in the zoomed bar,
 //! `tabbar::titlebar_height`), every block's views and bars (SQLite's own
 //! point sizes too: they are sizes at the default font), the settings
 //! sheet, and what pops up over them (the palette and pickers, menus, find,
 //! completions, quick look, peek labels, toasts, tooltips). The sheets give
-//! those roots `zoom:var(--tn-zoom)`, the font size over [`DEFAULT_FONT`]
+//! those roots `zoom:var(--tn-zoom)`, that size over [`DEFAULT_FONT`]
 //! ([`sync`]), so a sheet's px read as drawn at the default size. Surfaces
 //! (`stencil_surface::View`) zoom their regions by the same ratio (their
 //! sheets are drawn for the same default), so equal px read equal in a
-//! surface and in a block beside it. Browser blocks' pages take the same
-//! ratio as a page zoom (`browser::sync`), times the block's own: a pinch
-//! over a page zooms that page alone ([`magnify_page`]). A notebook's cells
-//! follow the notebook's text size instead (`--nb-zoom`: the font size
-//! until ⌘+ ⌘− change it in that block). Dims and backdrops, dragged widths
-//! (the Files pane, the settings sheet) and live thumbnails stay window px.
+//! surface and in a block beside it; their text in the terminal's face
+//! keeps the terminal's size, as grids and editors do. Browser blocks' pages
+//! take the same ratio as a page zoom (`browser::sync`), times the block's
+//! own: a pinch over a page zooms that page alone ([`magnify_page`]). A
+//! notebook's cells follow the notebook's text size instead (`--nb-zoom`:
+//! the terminal's font size until ⌘+ ⌘− change it in that block). Dims and
+//! backdrops, dragged widths (the Files pane, the settings sheet) and live
+//! thumbnails stay window px.
 //!
 //! Under a zoom, measured lengths (rects, box sizes, scroll offsets) are
 //! window px, while a px length written into a zoomed element's style is
@@ -27,9 +31,10 @@
 //!
 //! Two fingers on a touch screen (a trackpad pinch too) scale the grid's font
 //! from its size when the pinch began, in whole pixels within `FONT_RANGE`,
-//! saved as the setting. Over a browser block's page they scale its page
-//! zoom instead, in [`PAGE_STEPS`] within [`PAGE_RANGE`], kept with the
-//! block's page. Phaseless steps (Ctrl+wheel) are left to the page.
+//! the interface's by as many pixels (as ⌘+ ⌘− do), saved as the settings.
+//! Over a browser block's page they scale its page zoom instead, in
+//! [`PAGE_STEPS`] within [`PAGE_RANGE`], kept with the block's page.
+//! Phaseless steps (Ctrl+wheel) are left to the page.
 
 use stencil_ui::{Event, EventKind, ScrollPhase};
 
@@ -43,7 +48,7 @@ pub const PAGE_RANGE: (f32, f32) = (0.5, 3.0);
 /// the page, rather than every finger move.
 pub const PAGE_STEPS: f32 = 20.0;
 
-// Surfaces zoom by `font / DESIGN_FONT` as the pane sheets do by
+// Surfaces zoom by `ui_font / DESIGN_FONT` as the pane sheets do by
 // `--tn-zoom`: one design size, or a surface outsizes the block beside it.
 const _: () = assert!(stencil_surface::view::DESIGN_FONT == DEFAULT_FONT as f32);
 
@@ -57,9 +62,9 @@ pub struct Zoom {
 	page:  Option<(u64, f32, f32)>,
 }
 
-/// `--tn-zoom`: the font size over [`DEFAULT_FONT`].
+/// `--tn-zoom`: the interface's font size over [`DEFAULT_FONT`].
 pub fn factor(app: &Tern) -> f32 {
-	f32::from(app.session.settings.font_size) / f32::from(DEFAULT_FONT)
+	f32::from(app.session.settings.ui_size()) / f32::from(DEFAULT_FONT)
 }
 
 /// Sets `--tn-zoom` on `<html>` (unchanged values restyle nothing).
@@ -75,7 +80,8 @@ pub fn mount(app: &mut Tern) {
 	app.ui.on(body, EventKind::Magnify, magnify);
 }
 
-/// One pinch step: the font follows the pinch's total scale.
+/// One pinch step: the font follows the pinch's total scale, the
+/// interface's by as much.
 fn magnify(app: &mut Tern, ev: &mut Event) {
 	// A pinch over a picture in picture resizes it instead.
 	if ev.is_prevented() {
@@ -97,7 +103,7 @@ fn magnify(app: &mut Tern, ev: &mut Event) {
 	app.zoom.pinch = Some((font, scale));
 	let px = sized(font, scale);
 	if px != app.session.settings.font_size {
-		app.session.set_font(px);
+		app.session.zoom_font(px);
 		app.render();
 	}
 }

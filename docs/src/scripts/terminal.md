@@ -67,7 +67,8 @@ shot split-status
 
 | Command | Does |
 | --- | --- |
-| `font <px>` | Sets the terminal font size to a nonnegative whole number, clamped to the supported range. |
+| `font <px>` | Sets the terminal font size to a nonnegative whole number, clamped to the supported range; an interface that follows it (no `ui-font-size` set) follows. |
+| `ui-font-size [<px>]` | Sets the interface's font size, clamped like `font`; no argument makes it follow the terminal font size again. |
 | `font-family ["<families>"]` | Sets regular terminal font families; no argument or an empty string restores built-in faces. |
 | `font-family bold\|italic\|bold-italic "<families>"` | Sets a styled terminal face; an empty string inherits regular families. |
 | `font-weight <n>` | Sets terminal font weight, clamped to 100–900. |
@@ -87,9 +88,10 @@ unadjusted height. Font size and weight take unsigned whole numbers.
 Headless frames are otherwise opaque, with no desktop behind them; composite a
 `glass` shot over a wallpaper to show the window as a desktop shows it.
 
-State: `font`, `font_family`, `face` and `faces` expose terminal size and the
-requested and resolved families. `csd` indicates client-side decorations, but
-does not distinguish lights from buttons. `opacity` is the glass's opacity.
+State: `font`, `ui_font`, `font_family`, `face` and `faces` expose the terminal
+and interface sizes and the requested and resolved families. `csd` indicates
+client-side decorations, but does not distinguish lights from buttons.
+`opacity` is the glass's opacity.
 Weight, row-height adjustment and UI/code family settings have no dedicated
 top-level state fields.
 

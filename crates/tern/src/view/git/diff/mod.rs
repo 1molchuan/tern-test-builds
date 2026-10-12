@@ -37,7 +37,7 @@ pub use self::{
 	head::{cycle_whitespace, hunk, step_file, toggle_hunk_view, toggle_wrap},
 };
 use super::editor;
-use crate::view::Tern;
+use crate::{settings::Settings, view::Tern};
 
 /// Mounted nodes of the surface.
 #[derive(Clone, Copy, Debug, Default)]
@@ -206,19 +206,18 @@ pub fn font(app: &Tern) -> u16 {
 }
 
 /// ⌘+ / ⌘- / ⌘0 over block `id`'s open diff: steps the text size
-/// (persisted, shared with the file blocks), or zooms the images of a
-/// media change.
+/// (persisted, shared with the file blocks; the interface's moves with it),
+/// or zooms the images of a media change.
 pub fn zoom(app: &mut Tern, id: u64, step: Zoom) {
 	if media::zoom(app, id, step) {
 		return;
 	}
 	let size = font(app);
-	let size = match step {
-		Zoom::In => size.saturating_add(1),
-		Zoom::Out => size.saturating_sub(1),
-		Zoom::Reset => crate::settings::DEFAULT_FONT,
-	};
-	set_font(app, id, size, None);
+	match step {
+		Zoom::In => set_font(app, id, None, |s| s.zoom_font(size.saturating_add(1))),
+		Zoom::Out => set_font(app, id, None, |s| s.zoom_font(size.saturating_sub(1))),
+		Zoom::Reset => set_font(app, id, None, Settings::reset_font),
+	}
 	app.session.save_settings();
 	app.render();
 }
@@ -251,7 +250,7 @@ fn pinch(app: &mut Tern, id: u64, ev: &mut Event) {
 			now.saturating_sub(1)
 		};
 	}
-	set_font(app, id, px, Some(ev.y));
+	set_font(app, id, Some(ev.y), |s| s.zoom_font(px));
 	if !live {
 		app.session.save_settings();
 	}
@@ -262,22 +261,21 @@ fn pinch(app: &mut Tern, id: u64, ev: &mut Event) {
 /// text size, persisted.
 pub fn set_font_size(app: &mut Tern, id: u64, px: u16) {
 	let before = app.session.settings.font_size;
-	set_font(app, id, px, None);
+	set_font(app, id, None, |s| s.zoom_font(px));
 	if app.session.settings.font_size != before {
 		app.session.save_settings();
 	}
 	app.render();
 }
 
-/// Sets the text size to `px` (clamped), keeping the row of block `id`'s
+/// Changes the font sizes with `resize`, keeping the row of block `id`'s
 /// diff at viewport `anchor` (else the top row) where it was.
-fn set_font(app: &mut Tern, id: u64, px: u16, anchor: Option<f32>) {
-	let (min, max) = stencil_termview::FONT_RANGE;
-	let px = px.clamp(min, max);
-	if px == app.session.settings.font_size {
+fn set_font(app: &mut Tern, id: u64, anchor: Option<f32>, resize: impl FnOnce(&mut Settings)) {
+	let before = app.session.settings.font_size;
+	resize(&mut app.session.settings);
+	if app.session.settings.font_size == before {
 		return;
 	}
-	app.session.settings.font_size = px;
 	let Some(diff) = surface(app, id) else {
 		return;
 	};

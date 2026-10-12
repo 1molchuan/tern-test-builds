@@ -1145,8 +1145,15 @@ pub struct Settings {
 	pub contrast:                Contrast,
 	/// Window chrome.
 	pub layout:                  Layout,
-	/// Grid font size (px, within [`FONT_RANGE`]).
+	/// The terminal's font size (px, within [`FONT_RANGE`]; Settings ›
+	/// Appearance › Font): the grid, and the text drawn in its face beside
+	/// it (editors, diffs, notebooks, programs' native views).
 	pub font_size:               u16,
+	/// The interface's font size (px, within [`FONT_RANGE`]; Settings ›
+	/// Appearance › UI font): what the window's frame, blocks, sheets and
+	/// popups zoom by ([`Settings::ui_size`]). `None` follows
+	/// [`Settings::font_size`] until a size is set apart from it.
+	pub ui_font_size:            Option<u16>,
 	/// The grid's font families as typed (Settings › Appearance › Font):
 	/// one name or a comma list, quotes optional; empty uses the built-in
 	/// faces, which always follow as the fallback
@@ -1581,6 +1588,7 @@ impl Default for Settings {
 			contrast: Contrast::default(),
 			layout: Layout::default(),
 			font_size: DEFAULT_FONT,
+			ui_font_size: None,
 			font_family: String::new(),
 			font_family_bold: String::new(),
 			font_family_italic: String::new(),
@@ -1676,6 +1684,40 @@ impl Settings {
 		let font = f32::from(font);
 		let natural = (font * crate::profile::GRID.line_height).round();
 		self.adjust_cell_height.apply(natural) / font
+	}
+
+	/// The interface's font size (px): [`Settings::ui_font_size`], else the
+	/// terminal's.
+	pub fn ui_size(&self) -> u16 {
+		self.ui_font_size.unwrap_or(self.font_size)
+	}
+
+	/// Sets the terminal's font size alone (Settings › Appearance › Font),
+	/// clamped: an interface that followed it keeps the size it had.
+	pub fn set_font_size(&mut self, px: u16) {
+		self.ui_font_size.get_or_insert(self.font_size);
+		self.font_size = px.clamp(FONT_RANGE.0, FONT_RANGE.1);
+	}
+
+	/// Zooms the text to terminal size `px` (⌘+ ⌘−, pinches), moving the
+	/// interface's size by as much. The move stops where either size meets
+	/// [`FONT_RANGE`], so the gap set between them holds.
+	pub fn zoom_font(&mut self, px: u16) {
+		let (min, max) = (i32::from(FONT_RANGE.0), i32::from(FONT_RANGE.1));
+		let (font, ui) = (i32::from(self.font_size), i32::from(self.ui_size()));
+		let by = (i32::from(px) - font)
+			.min(max - font.max(ui))
+			.max(min - font.min(ui));
+		let by = i16::try_from(by).unwrap_or(0);
+		self.font_size = self.font_size.saturating_add_signed(by);
+		self.ui_font_size = self.ui_font_size.map(|ui| ui.saturating_add_signed(by));
+	}
+
+	/// Both font sizes back to [`DEFAULT_FONT`], the interface following the
+	/// terminal's again (⌘0).
+	pub const fn reset_font(&mut self) {
+		self.font_size = DEFAULT_FONT;
+		self.ui_font_size = None;
 	}
 
 	/// The heading style in effect: the user's pick, else the chat style's.
@@ -1818,6 +1860,9 @@ impl Settings {
 	pub fn clamp(&mut self) {
 		let settings = self;
 		settings.font_size = settings.font_size.clamp(FONT_RANGE.0, FONT_RANGE.1);
+		settings.ui_font_size = settings
+			.ui_font_size
+			.map(|px| px.clamp(FONT_RANGE.0, FONT_RANGE.1));
 		settings.font_weight = settings.font_weight.clamp(WEIGHT_RANGE.0, WEIGHT_RANGE.1);
 		settings.cursor.glide = settings.cursor.glide.min(MAX_CURSOR_GLIDE);
 		settings.opacity = settings.opacity.min(100);
@@ -2015,6 +2060,31 @@ mod tests {
 			})
 		);
 		assert_eq!(Settings::parse(changes.to_string().as_bytes()), settings);
+	}
+
+	#[test]
+	fn font_keys_move_both_sizes_and_keep_their_gap() {
+		let mut s = Settings::default();
+		s.zoom_font(16);
+		assert_eq!((s.font_size, s.ui_size()), (16, 16), "the interface follows until set apart");
+		s.set_font_size(18);
+		assert_eq!((s.font_size, s.ui_size()), (18, 16), "the Font size alone");
+		s.zoom_font(FONT_RANGE.1);
+		assert_eq!((s.font_size, s.ui_size()), (FONT_RANGE.1, FONT_RANGE.1 - 2), "stops at the end");
+		s.zoom_font(0);
+		assert_eq!((s.font_size, s.ui_size()), (FONT_RANGE.0 + 2, FONT_RANGE.0), "and the start");
+		s.reset_font();
+		assert_eq!((s.font_size, s.ui_font_size), (DEFAULT_FONT, None));
+	}
+
+	#[test]
+	fn an_interface_size_set_apart_survives_a_reload() {
+		// Even at the default: were it left out, it would follow the Font
+		// size again.
+		let settings =
+			Settings { font_size: 16, ui_font_size: Some(DEFAULT_FONT), ..Settings::default() };
+		let saved = settings.changes().expect("json").to_string();
+		assert_eq!(Settings::parse(saved.as_bytes()).ui_size(), DEFAULT_FONT);
 	}
 
 	/// [`Settings::changes`] leaves out a section's fields at their defaults,

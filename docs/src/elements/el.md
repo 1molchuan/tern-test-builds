@@ -66,10 +66,11 @@ The element Tern creates for each tag, its user-agent defaults and the role
 assistive technology reads. Defaults come from Tern's user-agent sheet, a
 subset of Chrome's; text inherits the region's font (the terminal mono face
 at `--sf-fs`, line height `--sf-lh`), so `em` sizes are relative to that.
-`--sf-fs` is 13 CSS px: the region is zoomed by the terminal's font size
-over 13, so 13px draws at the terminal's size and every other length scales
-with it. Kit's base sheet, which Tern's windows load, resets `button` (see
-the note) and makes every box `box-sizing: border-box`.
+The region is zoomed by the UI font size over 13, so 13px draws at the
+interface's size and every other length scales with it; `--sf-fs` reads the
+terminal's size in those units (13px while the two agree). Kit's base sheet,
+which Tern's windows load, resets `button` (see the note) and makes every box
+`box-sizing: border-box`.
 
 | Tag | Draws as | Display | UA margins, padding, font | Role |
 | --- | --- | --- | --- | --- |

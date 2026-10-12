@@ -15,10 +15,10 @@
      blocks in main (messages, tool cards, notices) and between the parts
      inside one (a message's sections, a card's body rows). Spacing is the
      renderer's: programs never send it.
-   Every sheet is drawn for a 13px terminal font, Tern's default, as its own
-   pane sheets are: the view zooms each region by font / 13 (CSS `zoom`,
-   view.rs DESIGN_FONT), so plain px follow the terminal's font size while the
-   grid variables stay exact. */
+   Every sheet is drawn for a 13px font, Tern's default, as its own pane
+   sheets are: the view zooms each region by the UI font size / 13 (CSS
+   `zoom`, view.rs DESIGN_FONT), so plain px follow the interface while the
+   grid variables stay exact at the terminal's size. */
 
 :root {
 	--sf-ok: var(--ok);

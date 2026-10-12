@@ -11,7 +11,8 @@
 //! then sections of rows, each a label, a hint and a control: [`switch`],
 //! [`stepper`], [`text`], [`segmented`], [`keys`] (a command's shortcuts, to
 //! remove, record — a chord, a sequence of them, or a modifier's taps — or
-//! reset) or any control the app mounts into [`row`]'s slot. Every change
+//! reset) or any control the app mounts into [`row`]'s slot (the bare
+//! [`text_input`] and [`stepper_input`] among them). Every change
 //! lands in the app's settings and goes through its persistence hook
 //! ([`PrefsApp::save_settings`]): discrete controls save at once, text
 //! fields shortly after the last keystroke ([`save_soon`]).
@@ -1243,18 +1244,34 @@ pub fn stepper<A: PrefsApp>(
 	set: Set<A, i64>,
 	steps: Steps,
 ) -> NodeId {
-	let v = get(app.settings());
 	let ctl = row(app, sec, label, hint);
+	stepper_input(app, ctl, label, get, set, steps);
+	ctl
+}
+
+/// A − value + control bound to a setting, under `parent`.
+///
+/// A row's own ([`stepper`]), or beside another control: a font's size
+/// after its family's [`text_input`], drawn narrower. `label` names what its
+/// buttons step; ← → step it while focus is on either.
+pub fn stepper_input<A: PrefsApp>(
+	app: &mut A,
+	parent: NodeId,
+	label: &str,
+	get: Get<A, i64>,
+	set: Set<A, i64>,
+	steps: Steps,
+) -> NodeId {
+	let v = get(app.settings());
 	let (less, more) = (format!("Decrease {label}"), format!("Increase {label}"));
 	let ui = app.ui();
-	let r = ui!(ui, ctl =>
+	let r = ui!(ui, parent =>
 		<div class="pf-step">
 			<button ref=minus aria-label={less.clone()} title={less}><i:minus/></button>
 			<span ref=value class="v mono">{steps.label(v)}</span>
 			<button ref=plus aria-label={more.clone()} title={more}><i:plus/></button>
 		</div>
 	);
-	// ← → step it like − and + while focus is on either.
 	let (minus, plus) = (r.minus, r.plus);
 	ui.on(r.root, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
 		if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
@@ -1281,7 +1298,7 @@ pub fn stepper<A: PrefsApp>(
 			}
 		});
 	}
-	ctl
+	r.root
 }
 
 /// A text field row (saved shortly after typing); returns its control

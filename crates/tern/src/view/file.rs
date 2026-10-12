@@ -4129,7 +4129,7 @@ impl EditorHost for Tern {
 			super::notebook::set_font_size(self, id, px);
 			return;
 		}
-		self.session.set_font(px);
+		self.session.zoom_font(px);
 		self.render();
 	}
 

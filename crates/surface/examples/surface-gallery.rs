@@ -109,6 +109,7 @@ fn main() {
 				reduce_motion: false,
 				program_colors: *program_colors,
 				font: FONT,
+				ui_font: FONT,
 				cell: CELL,
 				now,
 				visible: true,

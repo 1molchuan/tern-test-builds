@@ -152,6 +152,8 @@ pub struct Cx {
 	pub chat:              Chat,
 	/// The grid's font size (px).
 	pub font:              f32,
+	/// The interface's font size (px), which the views zoom by.
+	pub ui_font:           f32,
 	/// The pane is shown.
 	pub visible:           bool,
 	/// How wide a program's settings sheet docks (px): Tern's own
@@ -181,6 +183,7 @@ impl Cx {
 				== crate::settings::ComposerText::Markdown,
 			chat: app.session.settings.surface_chat,
 			font: f32::from(app.session.settings.font_size),
+			ui_font: f32::from(app.session.settings.ui_size()),
 			visible,
 			aside: f32::from(app.session.settings.prefs_width),
 			native_editing: app.session.settings.native_editing,
@@ -327,6 +330,7 @@ fn env<'a>(
 		reduce_motion: cx.reduce_motion,
 		program_colors: cx.program_colors,
 		font: cx.font,
+		ui_font: cx.ui_font,
 		cell,
 		now,
 		visible: cx.visible,

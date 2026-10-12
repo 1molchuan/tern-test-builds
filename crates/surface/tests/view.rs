@@ -189,6 +189,7 @@ impl Pane {
 			program_colors:    false,
 			// The sheets' own size: no zoom, so their px are window px.
 			font:              DESIGN_FONT,
+			ui_font:           DESIGN_FONT,
 			cell:              self.cell,
 			now:               self.now,
 			visible:           true,
@@ -3256,6 +3257,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		reduce_motion:     true,
 		program_colors:    false,
 		font:              DESIGN_FONT,
+		ui_font:           DESIGN_FONT,
 		cell:              pane.cell,
 		now:               pane.now,
 		visible:           true,

@@ -118,12 +118,13 @@ use crate::{
 	text, thoughts,
 };
 
-/// The terminal font size (px) the surface sheets are drawn for.
+/// The font size (px) the surface sheets are drawn for.
 ///
 /// Tern's default, which its own pane sheets are drawn for too
 /// (`--tn-zoom`), so a surface and a block beside it show the same px at the
-/// same size. Each region is zoomed by `font / DESIGN_FONT` ([`Env::zoom`]),
-/// so every length the sheets set follows the terminal's font size.
+/// same size. Each region is zoomed by `ui_font / DESIGN_FONT`
+/// ([`Env::zoom`]), so every length the sheets set follows the interface's
+/// font size, while text at `--sf-fs` keeps the terminal's ([`Env::font`]).
 pub const DESIGN_FONT: f32 = 13.0;
 /// Least height assumed for a `main` block never measured, in lines.
 const ESTIMATE_LINES: f32 = 3.0;
@@ -199,8 +200,12 @@ pub struct Env<'a> {
 	/// "Use program colors" (on by default): the surface's program palette
 	/// colors its text, tones and tints ([`crate::palette`]).
 	pub program_colors:    bool,
-	/// The terminal's font size (px).
+	/// The terminal's font size (px): the text at `--sf-fs`, on the
+	/// terminal's cell.
 	pub font:              f32,
+	/// The host's interface font size (px): what the regions zoom by
+	/// ([`Env::zoom`]), as the host's own sheets do.
+	pub ui_font:           f32,
 	/// The terminal's cell (w, h) in px.
 	pub cell:              (f32, f32),
 	/// Document time (ms, `ui.now`).
@@ -269,10 +274,10 @@ pub struct Env<'a> {
 }
 
 impl Env<'_> {
-	/// The regions' CSS `zoom`: the terminal's font size over
+	/// The regions' CSS `zoom`: the interface's font size over
 	/// [`DESIGN_FONT`].
 	pub fn zoom(&self) -> f32 {
-		self.font.max(1.0) / DESIGN_FONT
+		self.ui_font.max(1.0) / DESIGN_FONT
 	}
 }
 
@@ -811,8 +816,8 @@ pub struct State {
 	native_output:      bool,
 	/// The host find's current match ([`View::set_hit`]).
 	pub(crate) hit:     Option<find::Found>,
-	/// Font and cell (1/100 px) the DOM was drawn with.
-	look:               (u32, u32, u32),
+	/// Font, interface font and cell (1/100 px) the DOM was drawn with.
+	look:               (u32, u32, u32, u32),
 	/// Program palette applied to the regions: on, palette version, dark
 	/// variant (`None`: not applied).
 	palette:            Option<(u64, bool)>,
@@ -970,7 +975,7 @@ impl State {
 
 	/// The terminal's font size and cell (px) the DOM was drawn with.
 	pub(crate) fn grid(&self) -> (f32, (f32, f32)) {
-		let (font, w, h) = self.look;
+		let (font, _, w, h) = self.look;
 		#[expect(clippy::cast_precision_loss, reason = "px in 1/100, far below 2^24")]
 		let px = |v: u32| v as f32 / 100.0;
 		(px(font), (px(w), px(h)))
@@ -1081,7 +1086,7 @@ impl State {
 		&self,
 		surface: &Surface,
 		env: &Env<'_>,
-		look: (u32, u32, u32),
+		look: (u32, u32, u32, u32),
 		palette: Option<(u64, bool)>,
 	) -> bool {
 		!self.dirty
@@ -1448,7 +1453,7 @@ impl View {
 			run_code: false,
 			native_output: false,
 			hit: None,
-			look: (0, 0, 0),
+			look: (0, 0, 0, 0),
 			palette: None,
 			force: true,
 			split_diffs: false,
@@ -1505,14 +1510,17 @@ impl View {
 		st.native_edit = env.native_editing && st.features.edit;
 		st.plain_links = env.plain_links;
 		st.listens = surface.listens();
-		// A new font or cell redraws every node; colors are CSS variables.
+		// A new font, zoom or cell redraws every node; colors are CSS
+		// variables.
 		#[expect(
 			clippy::cast_possible_truncation,
 			clippy::cast_sign_loss,
 			reason = "px sizes, rounded to 1/100"
 		)]
-		let look =
-			((env.font * 100.0) as u32, (env.cell.0 * 100.0) as u32, (env.cell.1 * 100.0) as u32);
+		let look = {
+			let px = |v: f32| (v * 100.0) as u32;
+			(px(env.font), px(env.ui_font), px(env.cell.0), px(env.cell.1))
+		};
 		let palette = env
 			.program_colors
 			.then(|| surface.palette())

@@ -91,7 +91,7 @@ inactive features may be `null` or empty.
 | `theme_dark`, `theme_light`, `theme_preview`, `theme` | Selected themes and preview. |
 | `layout`, `tab_orientation`, `tab_badges`, `status_bar`, `pane_headers` | Pane and tab presentation. |
 | `material`, `opacity`, `blur`, `glass_hud`, `density`, `viewport`, `csd` | Window appearance, viewport and decorations. |
-| `font`, `font_family`, `face`, `faces` | Font size, requested family and resolved faces by style. |
+| `font`, `ui_font`, `font_family`, `face`, `faces` | Terminal and interface font sizes, requested family and resolved faces by style. |
 | `inbox`, `hosts`, `prefs`, `peek`, `pips`, `pip_commits`, `files` | Feature-specific state. |
 | `file_blocks`, `task_manager_blocks`, `screen_blocks`, `sqlite_blocks`, `board_blocks`, `profile_blocks` | Block-specific state. |
 | `quicklook`, `lightbox`, `term_link`, `gate`, `melt` | Preview, link, account gate and screen-effect state. |

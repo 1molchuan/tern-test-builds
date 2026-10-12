@@ -17,7 +17,9 @@ use stencil_color::Rgba;
 use stencil_kit::{
 	caret::{CaretShape, Pulse, Trail},
 	focus,
-	prefs::{Get, Set, Steps, actions, section, segmented, stack, stepper, switch, text},
+	prefs::{
+		Get, Set, Steps, actions, section, segmented, stack, stepper, stepper_input, switch, text,
+	},
 };
 use stencil_surface::Chat;
 use stencil_termview::FONT_RANGE;
@@ -38,6 +40,11 @@ use crate::{
 
 /// Tiles per gallery row (`prefs.css`), for ↑↓.
 const COLUMNS: usize = 3;
+
+/// The font sizes beside the Font and UI font fields: whole px, the number
+/// alone.
+const SIZES: Steps =
+	Steps { min: FONT_RANGE.0 as i64, max: FONT_RANGE.1 as i64, step: 1, unit: "", zero: None };
 
 /// The Line height row's hint while its value reads.
 const LINE_HEIGHT_HINT: &str = "Added to each terminal row: whole px (2, -1) or a percentage \
@@ -85,33 +92,23 @@ pub fn build(app: &mut Tern) {
 		|s| s.code_font.clone(),
 		|s, v| s.code_font = v,
 	);
-	text(
+	let ctl = text(
 		app,
 		sec,
 		"UI font",
-		"The interface's family, or several, most wanted first; empty uses the built-in Geist.",
+		"The interface's family, or several, most wanted first; empty uses the built-in Geist. \
+		 Beside it, the size of the rest of the window: tabs, menus, blocks and settings.",
 		"Geist",
 		|s| s.ui_font.clone(),
 		|s, v| s.ui_font = v,
 	);
-	stepper(
+	stepper_input(
 		app,
-		sec,
-		"Font size",
-		&format!(
-			"Terminals and everything in and over panes ({} and {} too).",
-			keymap::command_label(Command::FontUp, "cmd+="),
-			keymap::command_label(Command::FontDown, "cmd+-")
-		),
-		|s| i64::from(s.font_size),
-		|s, v| s.font_size = u16::try_from(v).unwrap_or(FONT_RANGE.1),
-		Steps {
-			min:  i64::from(FONT_RANGE.0),
-			max:  i64::from(FONT_RANGE.1),
-			step: 1,
-			unit: "px",
-			zero: None,
-		},
+		ctl,
+		"UI font size",
+		|s| i64::from(s.ui_size()),
+		|s, v| s.ui_font_size = Some(size(v)),
+		SIZES,
 	);
 	line_height(app, sec);
 	switch(
@@ -559,6 +556,21 @@ fn font_row(app: &mut Tern, sec: NodeId, style: FontStyle) {
 				font_typed(app, ev.current, style);
 			});
 	}
+	if style == FontStyle::Regular {
+		stepper_input(
+			app,
+			ctl,
+			"Font size",
+			|s| i64::from(s.font_size),
+			|s, v| s.set_font_size(size(v)),
+			SIZES,
+		);
+	}
+}
+
+/// A size stepper's value as px (within [`SIZES`]).
+fn size(v: i64) -> u16 {
+	u16::try_from(v).unwrap_or(FONT_RANGE.1)
 }
 
 /// What `typed`, `style`'s families, resolve to: for Font against the
@@ -595,11 +607,12 @@ const fn font_words(style: FontStyle) -> (&'static str, &'static str, &'static s
 	}
 }
 
-/// `style`'s font row's hint for `typed`, resolved to `face`.
+/// `style`'s font row's hint for `typed`, resolved to `face`; Font's also
+/// says what the size beside it sets.
 fn font_hint(style: FontStyle, typed: &str, face: &Face) -> String {
 	let fallback = face.fallback.as_deref().unwrap_or("the system font");
 	let (_, subject, within) = font_words(style);
-	match &face.chosen {
+	let family = match &face.chosen {
 		Some(chosen) => format!("{subject} draws in {chosen}."),
 		None if typed.trim().trim_matches(',').trim().is_empty() => match style {
 			FontStyle::Regular => format!(
@@ -613,7 +626,16 @@ fn font_hint(style: FontStyle, typed: &str, face: &Face) -> String {
 			format!("None of these is installed: {within} falls back to {fallback}.")
 		},
 		None => format!("{} isn't installed: {within} falls back to {fallback}.", typed.trim()),
+	};
+	if style != FontStyle::Regular {
+		return family;
 	}
+	format!(
+		"{family} Beside it, the size of the grid and of code in editors, diffs and chats ({} and \
+		 {} change it and the UI font size together).",
+		keymap::command_label(Command::FontUp, "cmd+="),
+		keymap::command_label(Command::FontDown, "cmd+-")
+	)
 }
 
 /// The tile grid: every theme, the current appearance's first; the other

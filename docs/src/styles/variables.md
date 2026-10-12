@@ -2,7 +2,7 @@
 
 Your plugin's sheets draw in the same palette as Tern. Use CSS custom properties for every color, line,
 radius, font and grid length instead of hard-coded values. Then your view follows the user's theme,
-light and dark appearance, contrast and transparency settings, and terminal font size without any extra work.
+light and dark appearance, contrast and transparency settings, and font sizes without any extra work.
 
 This page lists every custom property a plugin sheet can read, grouped by family. For each one it gives the
 scope that defines it and whether you can rely on it. For how sheets load and cascade, see
@@ -290,21 +290,22 @@ region's zoomed px and stay exact.
 ## Surface grid metrics
 
 Set inline on every region element (`.sf-main`, `.sf-dock`, `.sf-layer`) by the view
-whenever the terminal font or cell size changes. They inherit into every node.
+whenever the terminal font, the UI font size or the cell size changes. They inherit into every node.
 
 | Variable | What it is | Stability |
 | --- | --- | --- |
 | `--sf-fs` | The terminal font size, in the region's px. The region's `font-size` (fallback `12px`). | stable, read-only |
 | `--sf-lh` | The terminal line height (cell height). The region's `line-height` (fallback `17px`). | stable, read-only |
 | `--sf-cw` | The terminal cell width (one `ch` of the grid font). | stable, read-only |
-| `--sf-zoom` | The region's CSS `zoom` (terminal font ÷ 13), a plain number. Divide a host px length by it. | stable, read-only |
+| `--sf-zoom` | The region's CSS `zoom` (UI font size ÷ 13), a plain number. Divide a host px length by it. | stable, read-only |
 
-Tern's sheets are drawn for a 13px terminal font, and each region is zoomed by `font / 13`. So plain px in
-your sheet scale with the user's font size. The view writes the metrics divided by the zoom, so after zoom
-they come out exact on screen: `--sf-fs` therefore always reads `13px`, and `--sf-lh` and `--sf-cw` are the
-cell's height and width in the same 13px design units. Use `--sf-lh` and `--sf-cw` when a length must land
-exactly on the grid. Prop extents compile to these values: `"40ch"` becomes `calc(40 * var(--sf-cw))` and
-`"10lines"` becomes `calc(10 * var(--sf-lh))`.
+Tern's sheets are drawn for a 13px font, and each region is zoomed by the UI font size over 13 (Settings ›
+Appearance; the terminal font size unless the user set it apart). So plain px in your sheet scale with the
+interface around the view. The view writes the terminal metrics divided by the zoom, so after zoom they come
+out exact on screen: `--sf-fs` reads `13px` while the two sizes agree, and `--sf-lh` and `--sf-cw` are the
+cell's height and width in the same design units. Use `--sf-fs` for text that reads at the terminal's size,
+and `--sf-lh` and `--sf-cw` when a length must land exactly on the grid. Prop extents compile to these
+values: `"40ch"` becomes `calc(40 * var(--sf-cw))` and `"10lines"` becomes `calc(10 * var(--sf-lh))`.
 
 ```css
 /* a gutter exactly six cells wide, a list exactly eight lines tall */

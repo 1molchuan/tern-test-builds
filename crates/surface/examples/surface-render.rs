@@ -357,6 +357,7 @@ fn draw(
 		reduce_motion: false,
 		program_colors: true,
 		font: FONT,
+		ui_font: FONT,
 		cell: CELL,
 		now,
 		visible: true,

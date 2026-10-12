@@ -1757,9 +1757,9 @@ impl Command {
 					s.restart(id);
 				}
 			},
-			Self::FontUp => s.set_font(font.saturating_add(FONT_STEP)),
-			Self::FontDown => s.set_font(font.saturating_sub(FONT_STEP)),
-			Self::FontReset => s.set_font(settings::DEFAULT_FONT),
+			Self::FontUp => s.zoom_font(font.saturating_add(FONT_STEP)),
+			Self::FontDown => s.zoom_font(font.saturating_sub(FONT_STEP)),
+			Self::FontReset => s.reset_font(),
 			Self::Theme => {
 				palette::close(app);
 				theme_picker::open(app);

@@ -3215,10 +3215,25 @@ impl Session {
 
 	// ---------------------------------------------------------- settings
 
-	/// Sets the grid font size (clamped) and saves it.
+	/// Sets the terminal font size (clamped) and saves it; an interface
+	/// following it ([`Settings::ui_font_size`] unset) follows.
 	pub fn set_font(&mut self, px: u16) {
 		let (min, max) = stencil_termview::FONT_RANGE;
 		self.settings.font_size = px.clamp(min, max);
+		self.save_settings();
+	}
+
+	/// Zooms the text to terminal size `px`, the interface by as much
+	/// ([`Settings::zoom_font`]), and saves it.
+	pub fn zoom_font(&mut self, px: u16) {
+		self.settings.zoom_font(px);
+		self.save_settings();
+	}
+
+	/// Puts both font sizes back to the default ([`Settings::reset_font`])
+	/// and saves them.
+	pub fn reset_font(&mut self) {
+		self.settings.reset_font();
 		self.save_settings();
 	}
 

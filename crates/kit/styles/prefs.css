@@ -513,6 +513,14 @@
 	}
 }
 
+/* a size beside its family's field (`stepper_input`): just the number */
+.pf-in + .pf-step {
+	flex: none;
+}
+.pf-in + .pf-step .v {
+	min-width: 28px;
+}
+
 /* segmented */
 .pf-seg {
 	display: flex;
