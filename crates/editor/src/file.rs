@@ -2111,9 +2111,9 @@ impl Fitting {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Chrome {
 	/// What the file is.
-	kind:      Kind,
+	kind:  Kind,
 	/// How it is shown.
-	mode:      Mode,
+	mode:  Mode,
 	/// The mode control's options, in order (empty: no control).
 	modes: &'static [Mode],
 	/// The shown view's own tools (the image's zoom menu and `ⓘ`) show.

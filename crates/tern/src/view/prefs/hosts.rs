@@ -13,10 +13,10 @@ use std::path::PathBuf;
 
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_kit::prefs::refresh;
-#[cfg(cloud)]
-use stencil_kit::prefs::{Steps, row, segmented, stepper, text};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use stencil_kit::prefs::switch;
+#[cfg(cloud)]
+use stencil_kit::prefs::{Steps, row, segmented, stepper, text};
 use stencil_kit::prefs::{actions, section};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_ui::Ui;

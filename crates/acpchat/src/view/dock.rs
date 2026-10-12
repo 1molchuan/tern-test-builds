@@ -131,7 +131,8 @@ pub fn nodes(cx: &Dock<'_>) -> Vec<Node<Msg>> {
 	nodes
 }
 
-/// The running-work counter (`omp.hud.pill`) with its agents segment, opening the roster.
+/// The running-work counter (`omp.hud.pill`) with its agents segment, opening
+/// the roster.
 fn agents(count: usize) -> Node<Msg> {
 	let label = if count == 1 {
 		"1 agent running".to_owned()

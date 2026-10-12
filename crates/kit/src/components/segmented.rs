@@ -14,6 +14,8 @@ use stencil_ui::{
 /// Change callback.
 type OnChange<A> = Rc<dyn Fn(&mut A, &str)>;
 
+/// A segmented control.
+///
 /// `<div class="seg" role="radiogroup"><i class="mthumb"
 /// aria-hidden="true"></i><button data-m="…" role="radio"
 /// aria-checked="…">…</button>…</div>`; an icon segment's button is
@@ -58,7 +60,8 @@ impl<A: 'static> Segmented<A> {
 	/// Appends one option.
 	#[must_use]
 	pub fn option(mut self, value: impl Into<String>, label: impl Into<String>) -> Self {
-		self.options
+		self
+			.options
 			.push(Segment { value: value.into(), label: label.into(), icon: None });
 		self
 	}
@@ -73,7 +76,8 @@ impl<A: 'static> Segmented<A> {
 		icon: Icon,
 		title: impl Into<String>,
 	) -> Self {
-		self.options
+		self
+			.options
 			.push(Segment { value: value.into(), label: title.into(), icon: Some(icon) });
 		self
 	}

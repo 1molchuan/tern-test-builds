@@ -1376,9 +1376,7 @@ impl Command {
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 			Self::SendToCloud => false,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			Self::BringBackFromCloud => {
-				cfg!(cloud) && super::cloud::back_unavailable(app).is_none()
-			},
+			Self::BringBackFromCloud => cfg!(cloud) && super::cloud::back_unavailable(app).is_none(),
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 			Self::BringBackFromCloud => false,
 			// This machine's pane in a git checkout, signed in for Stencil
