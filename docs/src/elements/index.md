@@ -72,6 +72,7 @@ these pages describe is in [Styling Views](../styles/index.md).
 | `kbd` | [Data](data.md#kbd) | `node` | none | Keycaps |
 | `icon` | [Data](data.md#icon) | `node` | none | A named icon |
 | `image` | [Data](data.md#image) | `node` | over the picture | An image from a blob (animations play) |
+| `media` | [Data](data.md#media) | `node` | none | A file by path (or git revision) in Tern's media viewer |
 | `list` | [Lists, Tabs and Pickers](lists.md#list) | `list` | its `item`s | A selectable list |
 | `item` | [Lists, Tabs and Pickers](lists.md#item) | `list` | none | One list row |
 | `tabs` | [Lists, Tabs and Pickers](lists.md#tabs) | `node` | none | A tab strip |

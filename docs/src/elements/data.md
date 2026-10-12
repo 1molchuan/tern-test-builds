@@ -1,9 +1,9 @@
 # Data
 
 Data kinds show structured values: key/value pairs, tables, disclosure trees, and the small inline chips that sit
-inside them (badges, keycaps, icons, images). Reach for `kv` for a handful of labeled values, `table` for rows that
-share columns, `tree` for nested items the user opens and closes, and `badge`, `kbd`, `icon` inside rows, cards and
-headers.
+inside them (badges, keycaps, icons, images), and files Tern shows in its media viewer. Reach for `kv` for a handful
+of labeled values, `table` for rows that share columns, `tree` for nested items the user opens and closes, `badge`,
+`kbd`, `icon` inside rows, cards and headers, and `media` to show a file on disk (or a git revision of it) by path.
 
 | Kind | Builder | Draws |
 | --- | --- | --- |
@@ -14,6 +14,7 @@ headers.
 | [`kbd`](#kbd) | `tern.ui.node("kbd", { keys = … })` | Keycaps with platform glyphs (`⌃` `⇧` `⏎`) |
 | [`icon`](#icon) | `tern.ui.node("icon", { name = … })` | One icon from Tern's set |
 | [`image`](#image) | `tern.ui.node("image", { blob = … })` | A PNG, JPEG, GIF, WebP or SVG image (animations play), with children drawn over it; click to zoom |
+| [`media`](#media) | `tern.ui.node("media", { path = … })` | A file by path (or a git revision of it) in Tern's media viewer: images and SVG, 3D models, PDF, video, audio |
 
 Every kind also takes the common props (`id`, `role`, `tone`, `actions`, `min`/`max`, …): see
 [Elements](index.md). Every node is `<tag class="sf sf-<kind>" data-id="<id>">`. The stable styling hooks are
@@ -22,7 +23,7 @@ below (`.sf-kv-k`, `.sf-tbl-c`, …) are Tern's structure: they are documented s
 inner and may change between versions. See [Styling views](../styles/index.md) for sheets and the cascade.
 
 Apart from `image`, which draws its children over the picture, none of these kinds draws children: children of a
-`kv`, `table`, `tree`, `badge`, `kbd` or `icon` are ignored.
+`kv`, `table`, `tree`, `badge`, `kbd`, `icon` or `media` are ignored.
 
 ## `kv`
 
@@ -566,6 +567,14 @@ string (`"app-vim"`).
 Plus a thousand file and folder glyphs, filled, the ones the Files pane picks by name: Material Icon Theme's,
 named `mi-` and its icon id (`mi-rust`, `mi-typescript`, `mi-docker`, `mi-folder-src`, `mi-folder-src-open`).
 
+And model providers' logos, in their brands' colors, the current text color, or both (aiand's chevron follows the
+text color beside its red stripe): `provider-` and the provider's id
+(`provider-anthropic`, `provider-openai`, `provider-llama-cpp`). `provider:<id>` names one by omp's provider id as is:
+characters other than letters and digits become `-` (`provider:llama.cpp` is `provider-llama-cpp`), and a provider
+without a logo of its own shows its brand's (`apple` → `provider-apple-intelligence`, `bedrock-mantle` →
+`provider-amazon-bedrock`, `cloudflare-workers-ai` → `provider-cloudflare-ai-gateway`). A provider Tern has no logo
+for names no icon, so a picker `mark` falls back to its initials.
+
 Aliases (omp's symbol names and common words) resolve to an icon when no icon has that name; an icon name always
 wins over an alias:
 
@@ -729,6 +738,83 @@ tern.block.define("graph", {
 <img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-image.dark.png" srcset="../figures/elements-data-image.dark.png 2x" alt="A bar chart PNG with rounded corners and a faint ring, its height capped at ten lines, above a dashed placeholder card with an image icon reading Coverage chart">
 <figcaption>A 480×240 PNG under <code>max.h = "10lines"</code> keeps its ratio as it shrinks; <code>state.coverage</code> names a blob that never arrived, so its node shows the placeholder.</figcaption>
 </figure>
+
+## `media`
+
+A file named by its path, which Tern reads and shows in the same media viewer it opens files with. Nothing is sent
+but the path: Tern loads the bytes itself. Use it to show a screenshot your program wrote, a file a tool read, or a
+before/after pair of a changed image; send an [`image`](#image) instead for pictures that exist only in your
+program's memory.
+
+**What shows.** Tern classifies the file by its content, not its extension, and draws it with its media viewer:
+raster images and SVG (zoom and pan, an ⓘ with the picture's facts), 3D models, and PDF, video and audio in the
+platform's reader or player. Anything else shows a card in place of a preview: "No preview" (naming the file's
+kind), "Too large", "Not found", or "LFS object not fetched".
+
+**Which file.** `path` is absolute, or relative to the pane's working directory (as an `open` action's path
+resolves). For a program running on another machine (ssh, a remote pane), the path is on that machine, and Tern
+reads it from there as it does for file blocks.
+
+**Revisions.** With `rev`, Tern shows the version git stores instead of the file on disk: the object
+`<rev>:<path relative to its repository root>`, where `rev` is a commit-ish (`HEAD`, a sha, `main~2`) or `:0` for
+the index (stage 0). Git LFS pointers resolve from the local LFS store. Without `rev`, the working-tree file shows.
+
+**Compare.** `media` nodes of one surface with the same `link` pan and zoom together: zooming into the left of a
+before/after pair zooms the right to the same place.
+
+**Sizing.** The node fills its container's width. Its height is 20 lines (`20 × --sf-lh`) where the parent sizes
+to its content, such as a chat transcript or a card body. In a flex column with room to give (a screen surface's
+`main`, a `col` given a height with `min.h` or your sheet) it grows to fill it, and shrinks to no less than 6 lines
+when the column is short. `max.h` caps the height as on `image` (`"10lines"` or `"40ch"`), and under a cap the
+6-line floor gives way, so `max = { h = "4lines" }` is 4 lines tall. `max.w` bounds the width. Side by side in a
+`row`, the nodes share its width equally, each at the default height (or its `max.h`).
+
+**Fallback.** Tern lists `media` in the `kinds` of its `hello` answer. A program speaking the
+[Surface Protocol](../protocol/index.md) checks it before sending one (`cx.supports("media")` in the SDKs) and
+otherwise falls back, for example to an `image` with the file's bytes as a blob, or to a line naming the file.
+
+**Canvas.** `tern.canvas` rejects `media` nodes (`canvas kind "media" is not supported`).
+
+**Build it:** `tern.ui.node("media", { path = "shots/home.png" })`. There is no dedicated builder.
+
+| Prop | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | The file: absolute, or relative to the pane's working directory |
+| `rev` | string | none (the file on disk) | Show git's object `<rev>:<path>`: a commit-ish, or `:0` for the index |
+| `link` | string | none | Nodes of one surface with the same `link` pan and zoom together |
+| `max` | `{ w?, h? }` | none | Common prop; `h` caps the height in `"Nlines"` or `"Nch"` |
+
+**Children:** none (ignored).
+
+**Events:** none in this version. The viewer's own controls (zoom, pan, the ⓘ facts) are Tern's and tell your
+program nothing.
+
+**Styling:**
+
+```html
+<div class="sf sf-media" data-id="…">
+	…Tern's media viewer…
+</div>
+```
+
+| Target | Selector |
+| --- | --- |
+| The node | `.sf-media` |
+| Height capped by `max.h` | `.sf-media.sf-clip` |
+
+The node has a 6px radius and a faint `--l1` ring, and clips the viewer to it. Its default height and floor are
+`height` and `min-height` on `.sf-media`, so a sheet can change them, e.g.
+`.sf-media[data-role='shot'] { height: calc(12 * var(--sf-lh)) }`.
+
+```lua
+local ui = tern.ui
+
+-- the same image before and after a change, side by side, panning together
+ui.row({
+	ui.node("media", { path = "assets/logo.png", rev = "HEAD", link = "logo" }),
+	ui.node("media", { path = "assets/logo.png", link = "logo" }),
+})
+```
 
 ## Related pages
 

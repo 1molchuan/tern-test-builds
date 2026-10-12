@@ -412,7 +412,7 @@ builder.
 | `detail` | Spans | Inline after the label (its own line in `cards`) |
 | `icon` | `string` | Lead icon name |
 | `role` | `string` | Picks the lead icon from a role name when `icon` is unset |
-| `mark` | `{text, seed?}` | An initials avatar (first two non-space chars of `text`) on a gradient from `seed` (default `text`); wins over `icon` |
+| `mark` | `{text, seed?, icon?}` | An avatar: the `icon` when Tern has it (`provider:<id>` for a model provider's logo, see [Icon names](data.md#icon-names)), else the initials (first two non-space chars of `text`) on a gradient from `seed` (default `text`); wins over `icon` |
 | `dot` | tone name | A status dot as the lead when there is no mark or icon, else a corner dot (not in `tree`). Not drawn in `timeline`. In `tree`, `"accent"` lights the depth guides |
 | `mono` | `boolean` | Monospace label |
 | `facts` | `{ [column id]: number \| Spans }` | Column values. Numbers show compact (`272k`, `1.6M`); in a `bar` column a number 0–1 is a meter; in an `elapsed` column a number is milliseconds so far, a timer the terminal runs on from the item's arrival (`12.3s`, `2m12s`, `1h5m`, `3d2h`) |
@@ -440,7 +440,7 @@ builder.
 
 | Prop | Type | Meaning |
 | --- | --- | --- |
-| `scopes` | `{ {id, label, group?, mark?, icon?, dot?, count?, disabled?} }` | A vertical scope column at the left. Consecutive scopes with the same `group` share a header; a change to no group draws a separator. `disabled` (true or a reason) adds a lock and tooltip but still sends the action |
+| `scopes` | `{ {id, label, group?, mark?, icon?, dot?, count?, disabled?} }` | A vertical scope column at the left; `mark` is an item's `mark` and wins over `icon`. Consecutive scopes with the same `group` share a header; a change to no group draws a separator. `disabled` (true or a reason) adds a lock and tooltip but still sends the action |
 | `scope` | `string` | Active scope id |
 | `tabs` | `{ {id, label, count?} }` | A tab row over the list: a segmented control up to 4 tabs, chips beyond |
 | `tab` | `string` | Active tab id |
@@ -536,7 +536,7 @@ Group headers send nothing. Keys are yours: handle them in `key`.
 | Scopes | `.pk-scopes`, `.pk-scope`, `.pk-scope.on`, `.pk-scope.dis`, `.pk-sgh`, `.pk-ssep`, `.pk-lock` (inner, may change) |
 | Tabs | `.pk-tabs.seg` / `.pk-tabs.chips`, `.pk-tab`, `.pk-tab.on`, `.pk-tab .n` (inner, may change) |
 | Rows | `.pk-row`, `.pk-row.sel`, `.pk-row.cur`, `.pk-row.off`, `.pk-row.grp`, `.pk-row[data-v=…]`, `.pk-row[data-tone=…]`, `.pk-row[data-node=…]`, `.pk-row.arr-a/.arr-b` (arriving) (inner, may change) |
-| Row parts | `.pk-lead`, `.pk-mark`, `.pk-dot`, `.pk-dot.corner`, `.pk-node.n-<node>`, `.pk-guides .pk-g`, `.pk-chev`, `.pk-label`, `.pk-label.mono.path .dir/.name`, `.pk-tags`, `.pk-badge`, `.pk-chip`, `.pk-detail`, `.pk-facts`, `.pk-fact.c<i>.f-<format>`, `.pk-meter`, `.pk-cur`, `.pk-gl`, `.pk-gc` (inner, may change) |
+| Row parts | `.pk-lead`, `.pk-mark`, `.pk-mark.logo` (an icon mark), `.pk-dot`, `.pk-dot.corner`, `.pk-node.n-<node>`, `.pk-guides .pk-g`, `.pk-chev`, `.pk-label`, `.pk-label.mono.path .dir/.name`, `.pk-tags`, `.pk-badge`, `.pk-chip`, `.pk-detail`, `.pk-facts`, `.pk-fact.c<i>.f-<format>`, `.pk-meter`, `.pk-cur`, `.pk-gl`, `.pk-gc` (inner, may change) |
 | Selection, sticky, confirm | `.pk-selbar`, `.pk-sticky`, `.pk-rows.confirming`, `.pk-confirm`, `.pk-ct` (inner, may change) |
 | States | `.pk-state.loading .pk-sk`, `.pk-state.error .pk-err`, `.pk-state.empty .pk-empty` (inner, may change) |
 | Preview | `.pk-pv`, `.pk-pv-empty`, `.pk-pv-slot` (inner, may change) |

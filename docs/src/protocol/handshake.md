@@ -61,7 +61,7 @@ session option `@tern-tsp` while it does. Inside tmux (`TMUX` set):
 ```json
 {"r":"hello","v":1,"term":"tern","ver":"0.4.3",
  "kinds":["col","row","card","section","rule","spacer","text","md","code","diff","ansi","math",
-  "image","kv","table","tree","badge","kbd","icon","spinner","shimmer","elapsed","progress","rate",
+  "image","media","kv","table","tree","badge","kbd","icon","spinner","shimmer","elapsed","progress","rate",
   "list","item","tabs","editor","input","status","seg","overlay","toast","rows","picker","prefs",
   "tool","checklist","agent","chart","meter","block","effort","el"],
  "features":["blobs","settle","adopt","dock","program-palette","reduce-motion","aside","scroll","styles","flow"],
