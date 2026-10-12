@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.8.2
+
 ### Added
 
 - **Breadcrumbs for files**: a file's toolbar names its folders from its repository (else from `~`) with › between them; click one, or run Browse folder…, to look through the files beside it and open another
