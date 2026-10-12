@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.8.3
+
 ### Added
 
 - Added support for 3D models, PDFs, video, and audio in git diffs with automatic resolution of sibling files
