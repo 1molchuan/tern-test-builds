@@ -20,7 +20,7 @@ impl<A: HasUi> Builder<'_, A> {
 	/// fence ended), the source map's block `index`; a complete fence's head
 	/// gets the Source toggle and Copy ([`Builder::figure_tools`]) before
 	/// Reset view.
-	pub(super) fn model(
+	pub fn model(
 		&mut self,
 		parent: NodeId,
 		index: Option<u32>,

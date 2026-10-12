@@ -128,19 +128,22 @@ impl ChunkIter<'_> {
 		if let Some(fence) = self.fence {
 			let indent = indent_width(body);
 			let trimmed = body.trim_start();
-			if indent < fence.col {
+			if indent < fence.col && !trimmed.is_empty() {
 				// Not blank and less indented than its list item: it leaves the
-				// item and its fence, and a fence here opens in the item's parent.
-				// Any other line stays in this chunk.
-				if !trimmed.is_empty()
-					&& let Some((ch, len, _)) = fence_open(trimmed)
-				{
-					self.fence = Some(Fence { ch, len, col: 0 });
-				}
-			} else if indent - fence.col < 4 && closes_fence(trimmed, fence.ch, fence.len) {
+				// item and its fence (code has no lazy lines) and reads as any
+				// line of the item's parent (a fence there opens anew, not in
+				// the item).
 				self.fence = None;
+				self.item = 0;
+			} else {
+				if indent >= fence.col
+					&& indent - fence.col < 4
+					&& closes_fence(trimmed, fence.ch, fence.len)
+				{
+					self.fence = None;
+				}
+				return None;
 			}
-			return None;
 		}
 		if let Some(fence) = self.math {
 			if fence.closes(body.trim_start_matches([' ', '\t'])) {
@@ -178,11 +181,15 @@ impl ChunkIter<'_> {
 		self.blank = false;
 		if indent < 4 || self.list {
 			if let Some((ch, len, _)) = fence_open(trimmed) {
-				// In the last list item when indented to its content.
-				let col = if self.list && self.item <= indent {
-					self.item
-				} else {
-					0
+				// In the last list item when indented to its content; less
+				// indented in a list, in an outer item whose content column is
+				// unknown but at most its own: a line less indented than the
+				// fence leaves it then (such a line inside the item is indented
+				// two or more and never starts a chunk anyway).
+				let col = match (self.list, self.item <= indent) {
+					(true, true) => self.item,
+					(true, false) => indent,
+					(false, _) => 0,
 				};
 				self.fence = Some(Fence { ch, len, col });
 				return split;

@@ -373,7 +373,7 @@ fn nodes(node: &Value, depth: usize, count: &mut usize) -> Result<(), String> {
 		.ok_or("canvas node needs string k")?;
 	match Kind::parse(kind) {
 		None => return Err(format!("unknown canvas kind {kind:?}")),
-		Some(Kind::Editor | Kind::Input | Kind::Image) => {
+		Some(Kind::Editor | Kind::Input | Kind::Image | Kind::Media) => {
 			return Err(format!("canvas kind {kind:?} is not supported"));
 		},
 		Some(_) => {},

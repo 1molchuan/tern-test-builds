@@ -474,6 +474,24 @@ fn chunks_split_at_blank_lines_outside_multiline_blocks() {
 }
 
 #[test]
+fn a_line_leaving_a_list_item_closes_its_fence() {
+	let pieces =
+		|src: &str| -> Vec<String> { chunks(src).into_iter().map(|r| src[r].to_owned()).collect() };
+	// `b` leaves the item and its fence; the second fence opens at the top
+	// level and runs to the end: no chunk starts after it.
+	let src = "1. x\n   ```ts\n   a\nb\n   ```\n\n| t |\n| - |\n\n# h\n";
+	assert_eq!(pieces(src), [src]);
+	let opts = Options::default();
+	let whole = parse(src, &opts).blocks;
+	assert!(matches!(whole.last(), Some(Block::Code { .. })), "{whole:?}");
+	// The fence of an item the next item follows is closed there.
+	assert_eq!(pieces("- a\n  ```\n  code\n- b\n\nafter\n"), [
+		"- a\n  ```\n  code\n- b\n\n",
+		"after\n"
+	]);
+}
+
+#[test]
 fn appending_changes_only_the_last_chunk() {
 	let full = "# Title\n\nSome *prose* here.\n\n- one\n\n- two\n  cont\n\n```py\nx = 1\n\ny = \
 	            2\n```\n\n1. a\n\n2) b\n\nDone.\n";

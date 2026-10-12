@@ -6,9 +6,26 @@ edition.workspace = true
 publish.workspace = true
 authors.workspace = true
 
+[features]
+# The rich Markdown editor (`edit`): a document
+# model, transactions, commands and input rules over the parser's tree, and
+# its view: the tree rendered into a stencil-ui document.
+editor = [
+	"dep:rustc-hash",
+	"dep:smallvec",
+	"dep:stencil-textbuf",
+	"dep:stencil-ui",
+	"dep:thiserror",
+]
+
 [dependencies]
 memchr.workspace = true
+rustc-hash = { workspace = true, optional = true }
+smallvec = { workspace = true, optional = true }
 stencil-color.workspace = true
+stencil-textbuf = { workspace = true, optional = true }
+stencil-ui = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
 tracing.workspace = true
 
 [dev-dependencies]

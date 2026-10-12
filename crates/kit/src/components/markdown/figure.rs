@@ -17,13 +17,7 @@ use crate::figure::{self, Fence};
 impl<A: HasUi> Builder<'_, A> {
 	/// Draws SVG fence `source` (`closed` once its fence ended), the source
 	/// map's block `index`.
-	pub(super) fn svg(
-		&mut self,
-		parent: NodeId,
-		index: Option<u32>,
-		source: &str,
-		closed: bool,
-	) -> NodeId {
+	pub fn svg(&mut self, parent: NodeId, index: Option<u32>, source: &str, closed: bool) -> NodeId {
 		if self.sink.is_some() {
 			let block = CodeBlock { block: index, lang: "svg", text: source };
 			let hooked = self

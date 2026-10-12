@@ -172,6 +172,40 @@ fn fence_line(text: &str) -> Option<(&str, &str)> {
 	(len >= 3).then(|| (&rest[..len], rest[len..].trim()))
 }
 
+/// The fence left open after pairing every fence line of `lines` in order
+/// (an opener with a later closer of its character, at least as long, with
+/// no info string), when it has no info string: the line the orphan-fence
+/// repair may drop.
+fn unpaired_bare(lines: &[SrcLine<'_>]) -> Option<usize> {
+	let mut open: Option<(usize, &str, &str)> = None;
+	for (i, line) in lines.iter().enumerate() {
+		let Some((marker, info)) = fence_line(line.text) else {
+			continue;
+		};
+		match open {
+			None => open = Some((i, marker, info)),
+			Some((_, m, _))
+				if marker.as_bytes()[0] == m.as_bytes()[0]
+					&& marker.len() >= m.len()
+					&& info.is_empty() =>
+			{
+				open = None;
+			},
+			Some(_) => {},
+		}
+	}
+	open
+		.filter(|(_, _, info)| info.is_empty())
+		.map(|(at, ..)| at)
+}
+
+/// Whether the orphan-fence repair may drop a line of `src`: a bare fence
+/// stays open after pairing its fences. Without one, parsing `src` reads
+/// every line as written.
+pub fn may_drop_orphan_fence(src: &str) -> bool {
+	unpaired_bare(&split_lines(src)).is_some()
+}
+
 /// Whether `line` is a GFM table delimiter row under `header` in the strict
 /// sense the orphan-fence repair uses: both have pipes, at least two cells,
 /// equal counts, `:?-{3,}:?` delimiter cells and no empty header cell.
@@ -221,27 +255,7 @@ fn introduces_code(line: &str) -> bool {
 /// GFM table delimiter row. Opened there, it would swallow the rest of the
 /// document as code.
 fn orphan_fence(lines: &[SrcLine<'_>]) -> Option<usize> {
-	let mut open: Option<(usize, &str, &str)> = None;
-	for (i, line) in lines.iter().enumerate() {
-		let Some((marker, info)) = fence_line(line.text) else {
-			continue;
-		};
-		match open {
-			None => open = Some((i, marker, info)),
-			Some((_, m, _))
-				if marker.as_bytes()[0] == m.as_bytes()[0]
-					&& marker.len() >= m.len()
-					&& info.is_empty() =>
-			{
-				open = None;
-			},
-			Some(_) => {},
-		}
-	}
-	let (at, _, info) = open?;
-	if !info.is_empty() {
-		return None;
-	}
+	let at = unpaired_bare(lines)?;
 	let previous = lines[..at]
 		.iter()
 		.rev()
@@ -1464,10 +1478,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 					}
 					if lang.eq_ignore_ascii_case("svg") {
 						Block::Svg { source: text, closed: self.eof_fence != Some(id) }
-					} else if ["obj", "ply", "wrl", "vrml", "x3dv", "stl", "gltf", "usda", "usd"]
-						.iter()
-						.any(|model| lang.eq_ignore_ascii_case(model))
-					{
+					} else if crate::is_model_fence(lang) {
 						Block::Model { lang, source: text, closed: self.eof_fence != Some(id) }
 					} else {
 						Block::Code { lang, text }

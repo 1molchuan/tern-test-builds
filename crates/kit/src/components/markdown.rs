@@ -65,6 +65,12 @@
 //! [`MarkdownHandle::visible_source`] the bytes the clip viewport shows.
 //! Mapped editors ([`Builder::sink`]) build plain boxes.
 //!
+//! A host drawing its own document tree (the rich editor's node views)
+//! builds single pieces the same way through the builder's piece methods:
+//! [`Builder::math_block`], [`Builder::inline_math`], [`Builder::mermaid`],
+//! [`Builder::svg`], [`Builder::model`], [`Builder::image`],
+//! [`Builder::callout_icon`] and [`Builder::icon`].
+//!
 //! With a [`Sink`] (an editor), the builder walks the parse's
 //! [`SourceMap`] alongside the tree and records which element renders each
 //! block and which DOM node renders each run, so positions map between the
@@ -79,8 +85,8 @@ mod model;
 use stencil_color::Rgba8;
 use stencil_icons::Icon;
 use stencil_markdown::{
-	Align, Block, Cell, Definitions, Document, Inline, ListItem, Options, RunKind, SourceMap,
-	mermaid_kind,
+	Align, Block, CalloutKind, Cell, Definitions, Document, Inline, ListItem, Options, RunKind,
+	SourceMap, mermaid_kind,
 };
 use stencil_math::{Paint, Style};
 use stencil_ui::{
@@ -1013,12 +1019,53 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		debug_assert!(false, "an element past the source map's runs");
 	}
 
-	/// Appends a decorative icon with extra `classes` after `ico`.
-	fn icon(&mut self, parent: NodeId, icon: Icon, classes: &[&str]) {
+	/// Appends a decorative icon (`svg.ico[aria-hidden]`) with extra
+	/// `classes` to `parent`; returns the `svg`.
+	pub fn icon(&mut self, parent: NodeId, icon: Icon, classes: &[&str]) -> NodeId {
 		let svg = super::decorative_icon(self.ui, icon, parent);
 		for class in classes {
 			self.ui.add_class(svg, class);
 		}
+		svg
+	}
+
+	/// Appends callout `kind`'s icon (`svg.co-ic`: warning and caution warn,
+	/// the others inform) to `parent`; returns the `svg`.
+	pub fn callout_icon(&mut self, parent: NodeId, kind: CalloutKind) -> NodeId {
+		let icon = if kind.icon() == "warn" {
+			Icon::Warn
+		} else {
+			Icon::Info
+		};
+		self.icon(parent, icon, &["co-ic"])
+	}
+
+	/// Appends display formula `tex` (`div.math-display`, typeset) to
+	/// `parent`; returns the `div`.
+	pub fn math_block(&mut self, parent: NodeId, tex: &str) -> NodeId {
+		let wrap = self.el(parent, Tag::Div, &["math-display"]);
+		self.formula(wrap, tex, Style::Display);
+		wrap
+	}
+
+	/// Appends inline formula `tex` (`span.math`, `.display` for a display
+	/// span, typeset on the text's baseline) to `parent`; returns the `span`.
+	pub fn inline_math(&mut self, parent: NodeId, tex: &str, display: bool) -> NodeId {
+		let (classes, style): (&[&str], _) = if display {
+			(&["math", "display"], Style::Display)
+		} else {
+			(&["math"], Style::Inline)
+		};
+		let span = self.el(parent, Tag::Span, classes);
+		if let Some((svg, depth)) = self.formula(span, tex, style) {
+			// An atomic inline's baseline is its bottom margin edge: lower it
+			// by the depth so the formula's baseline sits on the text's.
+			// `vertical-align` (unlike a negative margin) keeps the depth
+			// inside the line box, so deep formulas push the next line down
+			// instead of overlapping it.
+			self.ui.style(svg).set(P::VerticalAlign, Length::Em(-depth));
+		}
+		span
 	}
 
 	/// Appends one block; returns its outermost element.
@@ -1049,12 +1096,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			},
 			Block::Callout { kind, blocks } => {
 				let callout = self.el(parent, Tag::Div, &["callout", kind.class()]);
-				let icon = if kind.icon() == "warn" {
-					Icon::Warn
-				} else {
-					Icon::Info
-				};
-				self.icon(callout, icon, &["co-ic"]);
+				self.callout_icon(callout, *kind);
 				let body = self.el(callout, Tag::Div, &["co-body"]);
 				for b in blocks {
 					self.block(body, b);
@@ -1093,8 +1135,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				fig
 			},
 			Block::Math { tex } => {
-				let wrap = self.el(parent, Tag::Div, &["math-display"]);
-				self.formula(wrap, tex, Style::Display);
+				let wrap = self.math_block(parent, tex);
 				self.unit(wrap);
 				wrap
 			},
@@ -1422,7 +1463,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	/// Open when handled) and a natural-size diagram body (`div.mfig-body.mmd`,
 	/// an image named by the kind, `.mfig-zoom` and opening as Open does when
 	/// handled).
-	fn mermaid(&mut self, parent: NodeId, index: usize, source: &str) -> NodeId {
+	pub fn mermaid(&mut self, parent: NodeId, index: usize, source: &str) -> NodeId {
 		let fig = self.el(parent, Tag::Figure, &["mfig"]);
 		self.ui.set_attr(fig, "data-m", index.to_string());
 		let head = self.el(fig, Tag::Div, &["mfig-head"]);
@@ -1539,7 +1580,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 
 	/// `span.md-img[role=img]` for an image, filled as the host has it (see
 	/// the module docs).
-	fn image(&mut self, parent: NodeId, alt: &str, src: &str, title: Option<&str>) -> NodeId {
+	pub fn image(&mut self, parent: NodeId, alt: &str, src: &str, title: Option<&str>) -> NodeId {
 		let el = self.el(parent, Tag::Span, &["md-img"]);
 		self.ui.set_attr(el, "role", "img");
 		let name = if alt.is_empty() { file_name(src) } else { alt };
@@ -1723,20 +1764,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					self.inlines(el, c);
 				},
 				Inline::Math { tex, display } => {
-					let (classes, style): (&[&str], _) = if *display {
-						(&["math", "display"], Style::Display)
-					} else {
-						(&["math"], Style::Inline)
-					};
-					let span = self.el(parent, Tag::Span, classes);
-					if let Some((svg, depth)) = self.formula(span, tex, style) {
-						// An atomic inline's baseline is its bottom margin edge:
-						// lower it by the depth so the formula's baseline sits on
-						// the text's. `vertical-align` (unlike a negative margin)
-						// keeps the depth inside the line box, so deep formulas
-						// push the next line down instead of overlapping it.
-						self.ui.style(svg).set(P::VerticalAlign, Length::Em(-depth));
-					}
+					let span = self.inline_math(parent, tex, *display);
 					self.unit(span);
 				},
 			}

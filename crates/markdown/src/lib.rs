@@ -39,6 +39,8 @@
 mod block;
 mod chunk;
 mod content;
+#[cfg(feature = "editor")]
+pub mod edit;
 mod entity;
 pub mod html;
 mod inline;
@@ -429,6 +431,14 @@ pub fn mermaid_kind(source: &str) -> &str {
 		Some(word) => word,
 		None => "diagram",
 	}
+}
+
+/// Whether fence language `lang` (the info string's first word) makes a
+/// fence a 3D model figure ([`Block::Model`]); ASCII case-insensitive.
+pub fn is_model_fence(lang: &str) -> bool {
+	["obj", "ply", "wrl", "vrml", "x3dv", "stl", "gltf", "usda", "usd"]
+		.iter()
+		.any(|model| lang.eq_ignore_ascii_case(model))
 }
 
 /// Whether `s` is a workspace artifact path: `docs/` or `diagrams/`, then a
