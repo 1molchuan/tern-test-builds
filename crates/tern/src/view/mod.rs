@@ -12,7 +12,8 @@
 //! pickers ([`picker`]: interface style, go to directory, insert path,
 //! move pane to tab), the glass HUD's opacity and blur sliders ([`glass`]),
 //! the host popover and the Add remote host dialog ([`hosts`]), the shell's
-//! Tab completions under the cursor ([`complete`]), a program's image shown
+//! Tab completions under the cursor ([`complete`]), a file block's
+//! breadcrumb picker ([`crumbs`]), a program's image shown
 //! large ([`lightbox`]), and the FPS meter ([`fps`]). Tabs lie along the top or
 //! down the side ([`vtabs`], ⇧⌘S), each with its Deck icon ([`deck`]), and are
 //! dragged to new places in either list ([`tabdrag`]); panes
@@ -58,6 +59,7 @@ pub mod cloud_env;
 pub mod commands;
 pub mod complete;
 mod composer;
+pub mod crumbs;
 pub mod csd;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod daemon;
@@ -204,6 +206,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("studio.css", "../../styles/studio.css"),
 	sheet!("pip.css", "../../styles/pip.css"),
 	sheet!("complete.css", "../../styles/complete.css"),
+	sheet!("crumbs.css", "../../styles/crumbs.css"),
 	sheet!("gate.css", "../../styles/gate.css"),
 	sheet!("update.css", "../../styles/update.css"),
 	sheet!("cloud.css", "../../styles/cloud.css"),
@@ -286,6 +289,8 @@ pub struct Tern {
 	pub picker:         picker::Picker,
 	/// The native shell completion popover.
 	pub complete:       complete::Complete,
+	/// A file block's breadcrumb picker.
+	pub crumbs:         crumbs::Crumbs,
 	/// The vertical tab list.
 	pub vtabs:          vtabs::Vtabs,
 	/// The vertical tab column's auto-hide.
@@ -466,6 +471,7 @@ impl Tern {
 			system: stencil_window::System::default(),
 			picker: picker::Picker::default(),
 			complete: complete::Complete::default(),
+			crumbs: crumbs::Crumbs::default(),
 			vtabs: vtabs::Vtabs::default(),
 			sidebar: sidebar::Sidebar::default(),
 			pane_drag: panedrag::PaneDrag::default(),
@@ -550,6 +556,7 @@ impl Tern {
 		shell::mount(&mut app);
 		picker::mount(&mut app);
 		complete::mount(&mut app);
+		crumbs::mount(&mut app);
 		panedrag::mount(&mut app);
 		theme_picker::mount(&mut app);
 		glass::mount(&mut app);
@@ -627,6 +634,7 @@ impl Tern {
 		banners::sync(self);
 		inbox::sync(self);
 		complete::sync(self);
+		crumbs::sync(self);
 		gate::sync(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		update::sync(self);
@@ -702,6 +710,7 @@ impl Tern {
 	fn poll_then(&mut self, screens: fn(&mut Self)) {
 		let _span = tracing::trace_span!("view_poll").entered();
 		picker::poll(self);
+		crumbs::poll(self);
 		files::poll(self);
 		palette::poll(self);
 		file::poll(self);

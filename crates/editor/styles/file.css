@@ -17,10 +17,10 @@
 
 /* ---------- toolbar */
 /* One line that never overlaps and never drops the mode control or ⋯. As
-   the bar narrows (file/fit.rs measures it and sets the steps): the
-   directory's head gives way, the facts hide (.no-facts), the last folder
-   gives way, back/forward hide (.no-nav), the mode control folds into one
-   toggle (.compact-mode), and the file name ellipsizes last. */
+   the bar narrows (file/fit.rs measures it and sets the steps): folder
+   crumbs give way from the middle, the facts hide (.no-facts), the last
+   folder gives way, back/forward hide (.no-nav), the mode control folds into
+   one toggle (.compact-mode), and the file name ellipsizes last. */
 .ed-bar {
 	flex: none;
 	display: flex;
@@ -55,33 +55,60 @@
 		height: 13px;
 	}
 }
-/* the location at its text's width: the directory as file/fit.rs shortens
-   it to the room, whole folders dropped from the middle (/…/files/); only
-   the name ellipsizes, last. The widths follow from mono cells (12px, the
-   face's .5968em advance: MONO_ADV in fit.rs). */
+/* the location as crumbs: each folder a button that browses beside it
+   (the host's popover opens under it, .open while it shows), chevrons
+   between. file/fit.rs drops whole crumbs from the middle to the room, `…`
+   in their place; only the name ellipsizes, last. */
 .ed-loc {
 	display: flex;
 	align-items: center;
 	flex: 0 1 auto;
 	min-width: 0;
 	height: 24px;
-	padding: 0 6px;
-	border-radius: 7px;
 	overflow: hidden;
-	font: 12px/24px var(--mono);
+	font: 12px/22px var(--mono);
 	white-space: nowrap;
-	cursor: text;
-	transition: background 0.15s var(--ease);
-	&:hover {
-		background: var(--l1);
+	.ed-sep {
+		width: 10px;
+		height: 10px;
+		margin: 0 1px;
+		color: var(--t4);
 	}
 }
-.ed-loc-dir {
+.ed-trail,
+.ed-step {
+	display: flex;
+	align-items: center;
 	flex: none;
+}
+.ed-step.cut {
+	display: none;
+}
+.ed-gap {
+	display: none;
+	padding: 0 1px 0 4px;
 	color: var(--t4);
+	&.on {
+		display: flex;
+	}
+}
+.ed-crumb {
+	flex: none;
+	height: 22px;
+	padding: 0 4px;
+	border-radius: 5px;
+	color: var(--t3);
 	white-space: pre;
-	&:empty {
-		display: none;
+	transition:
+		background 0.15s var(--ease),
+		color 0.15s var(--ease);
+	&:hover {
+		background: var(--l1);
+		color: var(--t1);
+	}
+	&.open {
+		background: var(--l2);
+		color: var(--t1);
 	}
 }
 .ed-loc-name {
@@ -94,10 +121,14 @@
 	.ed-loc.preview & {
 		font-style: italic;
 	}
+	/* a note's title: nothing beside it to browse */
+	&[disabled] {
+		pointer-events: none;
+	}
 }
 /* a note's title is a title, not a path */
 .ed-loc.note {
-	font: 500 12.5px/24px var(--sans);
+	font: 500 12.5px/22px var(--sans);
 	letter-spacing: -0.003em;
 }
 .ed-dirty {
@@ -105,7 +136,7 @@
 	flex: none;
 	width: 7px;
 	height: 7px;
-	margin: 0 0 0 7px;
+	margin: 0 0 0 3px;
 	border-radius: 50%;
 	background: var(--t2);
 	&.on {
@@ -219,12 +250,17 @@
 	.ed-loc-name {
 		flex: none;
 	}
+	.ed-step.cut,
+	.ed-gap {
+		display: flex;
+	}
 	.ed-sp {
 		flex: none;
 		width: 0;
 	}
 }
-/* the mode control: the kit's sliding-thumb segmented pill at bar scale;
+/* the mode control: the kit's sliding-thumb segmented pill at bar scale,
+   one icon a mode (Rendered, Source, Image, Model; a scene's navigation);
    the pressed segment sits on a lifted card in --t1, the others in --t3 */
 :is(.ed-modes, .ed-mdl-nav) .seg {
 	&.mode-seg {
@@ -245,6 +281,13 @@
 		&.on,
 		&.on:hover {
 			color: var(--t1);
+		}
+		&.ico-seg {
+			padding: 0 7px;
+			.ico {
+				width: 14px;
+				height: 14px;
+			}
 		}
 		&:focus-visible {
 			box-shadow:

@@ -14,6 +14,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- **Breadcrumbs for files**: a file's toolbar names its folders from its repository (else from `~`) with › between them; click one, or run Browse folder…, to look through the files beside it and open another
 - Parked panes: right-click a card in the pile and drag up or down to make the pile larger or smaller; it keeps that size
 - Session switcher: rename or close any session from its row with the pencil and × buttons, or with F2 and ⇧⌘⌫ (Ctrl+Shift+Backspace on Windows and Linux)
 

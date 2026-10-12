@@ -158,6 +158,16 @@
 		&.on {
 			color: var(--t1);
 		}
+		/* an icon segment (Segmented::icon_option): the glyph centered */
+		&.ico-seg {
+			display: grid;
+			place-items: center;
+			padding: 0 9px;
+			.ico {
+				width: 15px;
+				height: 15px;
+			}
+		}
 	}
 	.mthumb {
 		position: absolute;

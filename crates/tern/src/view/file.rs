@@ -36,12 +36,12 @@ use std::{
 };
 
 use stencil_editor::{
-	Bar, DocMut, Document, EditorHost, EditorMut, Failure, FailureKind, FileAction, FileMeta, Kind,
-	Load, MenuContext, Mode, OpenTarget, SaveFailed, SaveRequest, Status, Waker,
+	Bar, Crumb, DocMut, Document, EditorHost, EditorMut, Failure, FailureKind, FileAction, FileMeta,
+	Kind, Load, MenuContext, Mode, OpenTarget, SaveFailed, SaveRequest, Status, Waker,
 };
 use stencil_kit::{MenuHandle, MenuItem};
 use stencil_textbuf::{ChangeSet, Rope, Transaction};
-use stencil_ui::{KeyPress, Modifiers};
+use stencil_ui::{KeyPress, Modifiers, NodeId};
 use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind, SaveDialog};
 
 use super::Tern;
@@ -709,7 +709,7 @@ pub fn sync(app: &mut Tern) {
 	follow_kinds(app);
 	name_notes(app);
 	let now = app.ui.now;
-	let Tern { ui, stage, files, session, system, .. } = app;
+	let Tern { ui, stage, files, session, system, crumbs, .. } = app;
 	let mut placed = Vec::new();
 	let mut viewed = Vec::new();
 	let mut want_hex = Vec::new();
@@ -728,7 +728,16 @@ pub fn sync(app: &mut Tern) {
 		} else if view.mode() != block.mode {
 			view.set_mode(ui, doc.text.as_ref().map(|t| t.borrow()).as_deref(), block.mode);
 		}
-		let status = status(doc, block, now);
+		let trail = if block.is_note() {
+			Vec::new()
+		} else {
+			crumbs
+				.trail(&block.file)
+				.into_iter()
+				.map(|s| s.label)
+				.collect()
+		};
+		let status = status(doc, block, trail, now);
 		view.status(ui, &status, now);
 		let settings = &session.settings;
 		let prefs = stencil_editor::Prefs {
@@ -1587,10 +1596,9 @@ fn mark_dirty(app: &mut Tern, doc: u64, dirty: bool) {
 	}
 }
 
-/// What block `block`'s view shows about document `doc`.
-fn status(doc: &Doc, block: &crate::session::FileBlock, now: f64) -> Status {
-	let dir = block.file.dir();
-	let dir = crate::session::display_path(&dir);
+/// What block `block`'s view shows about document `doc`, its location's
+/// folders named `crumbs` ([`super::crumbs::Crumbs::trail`]).
+fn status(doc: &Doc, block: &crate::session::FileBlock, crumbs: Vec<String>, now: f64) -> Status {
 	let tier = doc.text.as_ref().map(|t| t.borrow().meta.tier());
 	let fallback = doc.text.as_ref().and_then(|t| {
 		let t = t.borrow();
@@ -1605,13 +1613,7 @@ fn status(doc: &Doc, block: &crate::session::FileBlock, now: f64) -> Status {
 		} else {
 			block.file.path.to_string_lossy().into_owned()
 		},
-		dir: if note {
-			String::new()
-		} else if dir.ends_with('/') {
-			dir
-		} else {
-			format!("{dir}/")
-		},
+		crumbs,
 		note,
 		load: doc.load.clone(),
 		bar: doc.bar,
@@ -3463,6 +3465,11 @@ pub fn command(app: &mut Tern, command: super::commands::Command) {
 		Command::Save => save(app, id),
 		Command::SaveAs => action(app, id, FileAction::SaveAs),
 		Command::Revert => action(app, id, FileAction::Revert),
+		Command::BrowseFolder => {
+			if let Some(name) = app.stage.file(id).and_then(|v| v.crumb(Crumb::File)) {
+				super::crumbs::open(app, id, Crumb::File, name);
+			}
+		},
 		Command::RevealFile => action(app, id, FileAction::Reveal),
 		Command::OpenFileOutside => action(app, id, FileAction::OpenOutside),
 		Command::CopyFilePath => action(app, id, FileAction::CopyPath),
@@ -4074,6 +4081,10 @@ impl EditorHost for Tern {
 
 	fn popup(&mut self, _id: u64, x: f32, y: f32, items: Vec<MenuItem<Self>>) -> Option<MenuHandle> {
 		Some(super::menus::open_at(self, x, y, items))
+	}
+
+	fn crumb(&mut self, id: u64, at: Crumb, crumb: NodeId) {
+		super::crumbs::open(self, id, at, crumb);
 	}
 
 	fn history(&mut self, id: u64, forward: bool) -> bool {

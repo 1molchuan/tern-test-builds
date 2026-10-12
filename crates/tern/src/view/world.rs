@@ -226,6 +226,9 @@ pub enum World {
 	/// File blocks ([`super::fileworld`]).
 	#[op(flatten)]
 	File(super::fileworld::File),
+	/// File blocks' breadcrumb picker ([`super::crumbs::world::Script`]).
+	#[op(flatten)]
+	Crumbs(super::crumbs::world::Script),
 	/// Task-manager blocks ([`super::procs::Script`]).
 	#[op(flatten)]
 	Procs(super::procs::Script),
@@ -553,6 +556,7 @@ impl scenario::World for World {
 			Self::Pip(script) => return script.run(app),
 			Self::Files(command) => return command.run(app),
 			Self::File(command) => return command.run(app),
+			Self::Crumbs(script) => return script.run(app),
 			Self::Procs(script) => {
 				app.render();
 				return script.run(app);
@@ -1275,6 +1279,7 @@ impl Tern {
 		state["tmux_status"] = json!(self.session.settings.tmux_status);
 		state["quicklook"] = super::quicklook::state(self);
 		state["lightbox"] = super::lightbox::state(self);
+		state["crumbs"] = super::crumbs::state(self);
 		state["park"] = super::park::state(self);
 		state["term_link"] = super::termlinks::state(self);
 		state["gate"] = super::gate::state(self);

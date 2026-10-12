@@ -1,9 +1,11 @@
 //! Segmented control with a sliding thumb (`.seg` + `.mthumb`): a radio
 //! group, one Tab stop whose arrow keys choose the previous or next segment
-//! ([`crate::focus::roving`]).
+//! ([`crate::focus::roving`]). Segments are words ([`Segmented::option`]) or
+//! icons named by their tooltip ([`Segmented::icon_option`]).
 
 use std::rc::Rc;
 
+use stencil_icons::Icon;
 use stencil_ui::{
 	Component, EventKind, Handle, HasUi, NodeId, Tag, Ui,
 	css::{Length, Property as P, TransformFn},
@@ -14,14 +16,26 @@ type OnChange<A> = Rc<dyn Fn(&mut A, &str)>;
 
 /// `<div class="seg" role="radiogroup"><i class="mthumb"
 /// aria-hidden="true"></i><button data-m="…" role="radio"
-/// aria-checked="…">…</button>…</div>`.
+/// aria-checked="…">…</button>…</div>`; an icon segment's button is
+/// `.ico-seg` holding the `<svg>`, with `title` and `aria-label`.
 pub struct Segmented<A: 'static> {
-	/// `(value, label)` per segment.
-	options:   Vec<(String, String)>,
+	/// The segments, in order.
+	options:   Vec<Segment>,
 	/// Selected value.
 	value:     String,
 	/// Called with the new value after a click changed it.
 	on_change: Option<OnChange<A>>,
+}
+
+/// One segment of a [`Segmented`].
+struct Segment {
+	/// What selecting it reports.
+	value: String,
+	/// Its text; with an icon, its tooltip in the house form `"Action  ⌘K"`
+	/// (the accessible name drops the keys, [`super::title_name`]).
+	label: String,
+	/// Shown instead of the text.
+	icon:  Option<Icon>,
 }
 
 impl<A: 'static> Default for Segmented<A> {
@@ -34,14 +48,33 @@ impl<A: 'static> Segmented<A> {
 	/// Replaces the options (`(value, label)` pairs).
 	#[must_use]
 	pub fn options(mut self, options: Vec<(String, String)>) -> Self {
-		self.options = options;
+		self.options = options
+			.into_iter()
+			.map(|(value, label)| Segment { value, label, icon: None })
+			.collect();
 		self
 	}
 
 	/// Appends one option.
 	#[must_use]
 	pub fn option(mut self, value: impl Into<String>, label: impl Into<String>) -> Self {
-		self.options.push((value.into(), label.into()));
+		self.options
+			.push(Segment { value: value.into(), label: label.into(), icon: None });
+		self
+	}
+
+	/// Appends one option shown as `icon`: `title` is its tooltip in the
+	/// house form (`"Source  ⌘E"`) and, without the keys, its accessible
+	/// name.
+	#[must_use]
+	pub fn icon_option(
+		mut self,
+		value: impl Into<String>,
+		icon: Icon,
+		title: impl Into<String>,
+	) -> Self {
+		self.options
+			.push(Segment { value: value.into(), label: title.into(), icon: Some(icon) });
 		self
 	}
 
@@ -125,11 +158,21 @@ impl<A: HasUi> Component<A> for Segmented<A> {
 		// Segments share the width equally; the thumb spans one (`--n`).
 		ui.style(root).var("--n", self.options.len());
 		let handle = SegmentedHandle { root, thumb };
-		for (value, label) in self.options {
+		for Segment { value, label, icon } in self.options {
 			let button = ui.create(Tag::Button);
 			ui.set_attr(button, "data-m", value.clone());
 			ui.set_attr(button, "role", "radio");
-			ui.append_text(button, &label);
+			match icon {
+				Some(icon) => {
+					ui.add_class(button, "ico-seg");
+					ui.set_attr(button, "aria-label", super::title_name(&label).to_owned());
+					ui.set_attr(button, "title", label);
+					super::decorative_icon(ui, icon, button);
+				},
+				None => {
+					ui.append_text(button, &label);
+				},
+			}
 			ui.append(root, button);
 			let on_change = self.on_change.clone();
 			ui.on(button, EventKind::Click, move |app: &mut A, _| {

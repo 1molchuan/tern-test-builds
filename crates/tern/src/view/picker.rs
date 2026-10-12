@@ -847,7 +847,7 @@ fn enter_dir(app: &mut Tern, to: Option<PathBuf>) {
 	}
 	let source = &app.picker.source;
 	app.picker.children.clear();
-	app.picker.listing = Some(source.children(&dir, dirs_only));
+	app.picker.listing = Some(source.children(&dir, dirs_only, false));
 	app.picker.walked.clear();
 	app.picker.walking = saving.is_none();
 	app.picker.walk = saving.is_none().then(|| source.walk(&dir, dirs_only, wake));

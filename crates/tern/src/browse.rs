@@ -213,14 +213,14 @@ pub enum Source {
 }
 
 impl Source {
-	/// Lists `dir`'s children (directories only with `dirs_only`), as
-	/// [`children`] does; a remote listing wakes the window through its
-	/// client.
-	pub fn children(&self, dir: &Path, dirs_only: bool) -> Listing {
+	/// Lists `dir`'s children (directories only with `dirs_only`, hidden
+	/// ones only with `hidden`), as [`children`] does; a remote listing
+	/// wakes the window through its client.
+	pub fn children(&self, dir: &Path, dirs_only: bool, hidden: bool) -> Listing {
 		match self {
-			Self::Local => Listing::Ready(Some(children(dir, dirs_only, false))),
+			Self::Local => Listing::Ready(Some(children(dir, dirs_only, hidden))),
 			Self::Remote(client) => {
-				let depth = crate::daemon::client::Depth::Children { hidden: false };
+				let depth = crate::daemon::client::Depth::Children { hidden };
 				Listing::Remote(client.list_dir(&dir.to_string_lossy(), depth, dirs_only))
 			},
 		}

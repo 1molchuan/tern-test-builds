@@ -397,6 +397,9 @@ pub enum Command {
 	ReopenWithEncoding,
 	/// Convert the focused file's line endings.
 	LineEndings,
+	/// Browse the focused file's folder from its location's crumbs, as a
+	/// click on its name does.
+	BrowseFolder,
 	/// Show the focused file in Finder.
 	RevealFile,
 	/// Open the focused file in its default app.
@@ -431,7 +434,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 207] = [
+	pub const ALL: [Self; 208] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -627,6 +630,7 @@ impl Command {
 		Self::UnfoldAll,
 		Self::ReopenWithEncoding,
 		Self::LineEndings,
+		Self::BrowseFolder,
 		Self::RevealFile,
 		Self::OpenFileOutside,
 		Self::CopyFilePath,
@@ -839,6 +843,7 @@ impl Command {
 			Self::UnfoldAll => "Unfold all",
 			Self::ReopenWithEncoding => "Reopen with encoding…",
 			Self::LineEndings => "Convert line endings…",
+			Self::BrowseFolder => "Browse folder…",
 			Self::RevealFile => "Reveal file in Finder",
 			Self::OpenFileOutside => "Open file in default app",
 			Self::CopyFilePath => "Copy file path",
@@ -1068,6 +1073,7 @@ impl Command {
 			Self::UnfoldAll => "unfold_all",
 			Self::ReopenWithEncoding => "reopen_with_encoding",
 			Self::LineEndings => "line_endings",
+			Self::BrowseFolder => "browse_folder",
 			Self::RevealFile => "reveal_file",
 			Self::OpenFileOutside => "open_file_outside",
 			Self::CopyFilePath => "copy_file_path",
@@ -1287,6 +1293,7 @@ impl Command {
 			Self::FoldAll => Icon::ChevUp,
 			Self::UnfoldAll => Icon::Chev,
 			Self::ReopenWithEncoding | Self::LineEndings => Icon::FileCode,
+			Self::BrowseFolder => Icon::FolderOpen,
 			Self::RevealFile => Icon::FolderGo,
 			Self::OpenFileOutside => Icon::Open,
 			Self::CopyFilePath => Icon::Copy,
@@ -1320,6 +1327,7 @@ impl Command {
 				super::file::focused(app).is_some_and(|id| super::file::has_changes(app, id))
 			},
 			Self::RevealFile | Self::OpenFileOutside | Self::CopyFilePath => file.is_some(),
+			Self::BrowseFolder => file.is_some_and(|b| !b.is_note()),
 			// These act on a focused picture in picture.
 			Self::PipDock(_) | Self::PipCorner(_) => super::pip::focused(app),
 			Self::PipStashAll => app.session.tab().is_some_and(|t| !t.pips.is_empty()),
@@ -2066,6 +2074,7 @@ impl Command {
 			| Self::UnfoldAll
 			| Self::ReopenWithEncoding
 			| Self::LineEndings
+			| Self::BrowseFolder
 			| Self::RevealFile
 			| Self::OpenFileOutside
 			| Self::CopyFilePath => {

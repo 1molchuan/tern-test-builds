@@ -178,6 +178,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `unfold_all` | Unfold all | Code views (the editor's ⇧⌥⌘]) |
 | `reopen_with_encoding` | Reopen with encoding… |  |
 | `line_endings` | Convert line endings… |  |
+| `browse_folder` | Browse folder… | The files beside the focused file, as a click on its name in the toolbar shows them |
 | `reveal_file` | Reveal file in Finder |  |
 | `open_file_outside` | Open file in default app |  |
 | `copy_file_path` | Copy file path |  |

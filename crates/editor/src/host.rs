@@ -110,6 +110,12 @@ pub trait EditorHost: HasUi + Sized + 'static {
 		None
 	}
 
+	/// Crumb `at` of `id`'s location was clicked (`crumb`, its button): the
+	/// host shows what lies beside it to browse to and open (Tern: the
+	/// folder holding it, under the crumb), marking the crumb `.open` while
+	/// that shows. Hosts that browse nothing ignore it.
+	fn crumb(&mut self, _id: u64, _at: Crumb, _crumb: stencil_ui::NodeId) {}
+
 	/// Goes back (`forward` false) or forward through the files `id` showed;
 	/// false when there is nowhere to go (the swipe is then not claimed).
 	fn history(&mut self, _id: u64, _forward: bool) -> bool {
@@ -333,6 +339,15 @@ pub enum OpenTarget {
 	Url(String),
 	/// An anchor in the same document (`#slug`).
 	Anchor(String),
+}
+
+/// A crumb of a file view's location ([`EditorHost::crumb`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Crumb {
+	/// The `i`th folder of [`crate::Status::crumbs`], outermost first.
+	Folder(usize),
+	/// The file's own name.
+	File,
 }
 
 /// A save the user asked for ([`EditorHost::save`]).

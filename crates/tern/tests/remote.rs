@@ -1061,7 +1061,7 @@ fn a_windows_splits_run_the_accounts_login_shell_over_its_one_connection() {
 	let (walked, _, error) = finish(source.walk(&dir.join("tree"), false, None));
 	assert_eq!(error, None);
 	assert!(walked.contains(&String::from("sub/deep.txt")), "{walked:?}");
-	let (_, home, error) = finish(source.children(&source.home(), true));
+	let (_, home, error) = finish(source.children(&source.home(), true, false));
 	assert_eq!(error, None);
 	assert!(home.is_some_and(|h| h.is_absolute()), "the host resolves its user's home");
 

@@ -256,7 +256,10 @@ html.lay-studio {
 		.ed-loc {
 			background: var(--l1);
 			border-radius: 999px;
-			padding: 0 10px;
+			padding: 0 6px;
+		}
+		.ed-crumb {
+			border-radius: 999px;
 		}
 		.ed-loc-in {
 			border-radius: 999px;

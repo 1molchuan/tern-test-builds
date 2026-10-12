@@ -655,6 +655,7 @@ fn pointerdown(app: &mut Tern, ev: &mut Event) {
 	super::inbox::press_outside(app, ev.target);
 	super::quicklook::press_outside(app, ev.target);
 	super::complete::press_outside(app, ev.target);
+	super::crumbs::press_outside(app, ev.target);
 }
 
 /// The document keydown listener.
@@ -676,6 +677,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		|| super::theme_picker::is_open(app)
 		|| super::picker::is_open(app)
 		|| super::complete::is_open(app)
+		|| super::crumbs::is_open(app)
 	{
 		return;
 	}

@@ -7,11 +7,13 @@
 //!
 //! DOM: `<div class="ed" data-kind data-mode>` holding `.ed-bar`
 //! (`role=toolbar`: back and forward through the files the block showed,
-//! hidden until there is history; the location field, a mono dim directory
-//! that gives way in the middle and the strong name that never does, with
-//! the dirty dot; an `input` while editing; the chips; a spacer; the view's
-//! own tools slot; the facts; the mode control and its folded toggle;
-//! `⋯`), `.ed-bars` (the conflict or
+//! hidden until there is history; the location, `nav.ed-loc`: the folders
+//! as crumbs separated by chevrons, giving way in the middle, and the
+//! strong name that never does, with the dirty dot — a click on a crumb asks
+//! the host to browse beside it ([`EditorHost::crumb`]); the location field,
+//! an `input` while editing (⌘L, ⌃G); the chips; a spacer; the view's own
+//! tools slot; the facts; the mode control and its folded toggle; `⋯`),
+//! `.ed-bars` (the conflict or
 //! deleted bar), `.ed-body` (the view, or a card: loading skeleton,
 //! failure, metadata) and `.ed-prog` (the load hairline).
 //!
@@ -26,7 +28,8 @@
 //! history) and pushes it with [`FileView::status`]; the view renders only
 //! what changed. Buttons the app must carry out come back as
 //! [`FileAction`]s through [`EditorHost::action`]; mode switches through
-//! [`EditorHost::mode`], the location field through [`EditorHost::open`].
+//! [`EditorHost::mode`], the crumbs through [`EditorHost::crumb`], the
+//! location field through [`EditorHost::open`].
 
 mod fit;
 
@@ -46,7 +49,9 @@ use crate::{
 	compare::CompareView,
 	document::Document,
 	hex::HexView,
-	host::{EditorHost, MenuContext, MenuEntry, Waker, encoding_entries, line_ending_entries},
+	host::{
+		Crumb, EditorHost, MenuContext, MenuEntry, Waker, encoding_entries, line_ending_entries,
+	},
 	media::{ExternalView, ImageView, ModelView},
 };
 
@@ -171,12 +176,13 @@ pub struct Position {
 /// ([`FileView::status`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Status {
-	/// The file's path (the location field shows its directory dim and its
-	/// name strong).
+	/// The file's path (the location's tooltip, the location field).
 	pub path:        String,
-	/// The file's directory as the app writes paths (`~/src/`), for the
-	/// location field.
-	pub dir:         String,
+	/// The folders the location names before the file's name, outermost
+	/// first, each a crumb ([`EditorHost::crumb`]): where they start is the
+	/// app's choice (Tern: below the file's checkout, else from `~` or the
+	/// root).
+	pub crumbs:      Vec<String>,
 	/// The load.
 	pub load:        Load,
 	/// The disk bar.
@@ -227,12 +233,15 @@ pub struct FileView {
 	back:           NodeId,
 	/// Forward button.
 	forward:        NodeId,
-	/// `.ed-loc`: the location as text.
+	/// `nav.ed-loc`: the location as crumbs.
 	loc:            NodeId,
-	/// `.ed-loc-dir`: the directory, shortened to its room between folders
+	/// `.ed-trail`: the folder crumbs (`.ed-step`s, [`fit::Parts::steps`])
+	/// and the `…` standing in for those the room leaves out
 	/// ([`fit::shorten`]).
-	loc_dir:        NodeId,
-	/// `.ed-loc-name`.
+	trail:          NodeId,
+	/// The folder crumbs' buttons, outermost first.
+	crumbs:         Vec<NodeId>,
+	/// `button.ed-crumb.ed-loc-name`: the file's own crumb.
 	loc_name:       NodeId,
 	/// `.ed-dirty`: the unsaved dot (a ring while saving).
 	loc_dot:        NodeId,
@@ -355,20 +364,15 @@ impl FileView {
 					<button ref=forward class="icon-btn ed-nav" title="Forward  ⌃⌘→" aria-label="Forward"
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| { app.history(id, true); }}><i:chev-r/></button>
-					<div ref=loc class="ed-loc" title="Location  ⌘L" role="button" aria-label="Location" tabindex="0"
-						on:pointerdown={|_app: &mut A, ev| ev.stop()}
-						on:keydown={move |app: &mut A, ev| {
-							if matches!(ev.key, Some(Key::Enter | Key::Char(' '))) {
-								ev.prevent();
-								ev.stop();
-								focus_location(app, id);
-							}
-						}}
-						on:click={move |app: &mut A, _| focus_location(app, id)}>
-						<span ref=loc_dir class="ed-loc-dir"/>
-						<span ref=loc_name class="ed-loc-name"/>
+					<nav ref=loc class="ed-loc" aria-label="Location">
+						<span ref=trail class="ed-trail">
+							<span ref=gap class="ed-step ed-gap" aria-hidden="true">"…"<i:chev-r class="ed-sep"/></span>
+						</span>
+						<button ref=loc_name class="ed-crumb ed-loc-name" aria-haspopup="tree" aria-expanded="false"
+							on:pointerdown={|_app: &mut A, ev| ev.stop()}
+							on:click={move |app: &mut A, ev| app.crumb(id, Crumb::File, ev.current)}/>
 						<span ref=loc_dot class="ed-dirty" aria-hidden="true"/>
-					</div>
+					</nav>
 					<input ref=loc_in class="ed-loc-in" autocomplete="off" spellcheck="false"
 						aria-label="Open a path, or :line to go to a line"
 						placeholder="Path, or :line[:column]"
@@ -401,7 +405,8 @@ impl FileView {
 			back: r.back,
 			forward: r.forward,
 			loc: r.loc,
-			loc_dir: r.loc_dir,
+			trail: r.trail,
+			crumbs: Vec::new(),
 			loc_name: r.loc_name,
 			loc_dot: r.loc_dot,
 			loc_in: r.loc_in,
@@ -419,7 +424,8 @@ impl FileView {
 					bar:    r.bar,
 					back:   r.back,
 					loc:    r.loc,
-					dir:    r.loc_dir,
+					steps:  Vec::new(),
+					gap:    r.gap,
 					facts:  r.facts,
 					modes:  r.modes,
 					toggle: r.mode_t,
@@ -429,7 +435,7 @@ impl FileView {
 				seen:   None,
 				step:   fit::Step::Whole,
 				facts:  0,
-				dir:    String::new(),
+				trail:  fit::Trail::default(),
 			},
 			chrome: None,
 			mode_keys: String::new(),
@@ -786,7 +792,7 @@ impl FileView {
 
 	/// Fits the toolbar to its room ([`fit`]): measures its parts after a
 	/// content change, then applies the least giving way that fits and
-	/// shortens the directory to the room left, between folders. Reads
+	/// drops folder crumbs from the middle to the room left. Reads
 	/// this frame's layout (brought up to date here, as the frame's update
 	/// would; a no-op when nothing changed), so a resize or a pane's new
 	/// size is fitted in the frame that shows it.
@@ -799,14 +805,13 @@ impl FileView {
 		if !ui.node(bar).layout.has_box || ui.has_class(bar, "loc-edit") {
 			return;
 		}
-		let dir = self.shown.as_ref().map_or("", |s| s.dir.as_str());
 		if f.widths.is_none() {
 			fit::Step::Whole.apply(ui, bar);
-			f.widths = fit::measure(ui, &f.parts, dir).map(|w| fit::Widths { cells: f.facts, ..w });
+			f.widths = fit::measure(ui, &f.parts).map(|w| fit::Widths { cells: f.facts, ..w });
 			f.seen = None;
 			f.step = fit::Step::Whole;
 		}
-		let Some(widths) = f.widths else {
+		let Some(widths) = &f.widths else {
 			return;
 		};
 		// The room in the bar's CSS px, as the widths are.
@@ -815,15 +820,12 @@ impl FileView {
 			return;
 		}
 		f.seen = Some(seen);
-		let fit = widths.fit(seen.0, seen.1, dir);
+		let fit = widths.fit(seen.0, seen.1);
 		if fit.step != f.step {
 			f.step = fit.step;
 			fit.step.apply(ui, bar);
 		}
-		if f.dir != fit.dir {
-			set_text(ui, f.parts.dir, &fit.dir);
-			f.dir = fit.dir.into_owned();
-		}
+		f.show_trail(ui, fit.trail);
 	}
 
 	/// The toolbar (`.ed-bar`): hosts open the block's menus (⋯, encoding,
@@ -1463,6 +1465,42 @@ impl FileView {
 		}
 	}
 
+	/// Crumb `at` of the location (`button.ed-crumb`): what the host's
+	/// browser opens under ([`EditorHost::crumb`]); `None` past the folders.
+	pub fn crumb(&self, at: Crumb) -> Option<NodeId> {
+		match at {
+			Crumb::File => Some(self.loc_name),
+			Crumb::Folder(i) => self.crumbs.get(i).copied(),
+		}
+	}
+
+	/// Puts `crumbs` in the location as folder crumbs (`.ed-step`: the
+	/// button and its chevron), all shown until the bar is fitted again.
+	fn mount_crumbs<A: EditorHost>(&mut self, ui: &mut Ui<A>, crumbs: &[String]) {
+		let id = self.id;
+		let f = &mut self.fitting;
+		for step in f.parts.steps.drain(..) {
+			ui.remove(step);
+		}
+		self.crumbs.clear();
+		ui.remove_class(f.parts.gap, "on");
+		for (i, label) in crumbs.iter().enumerate() {
+			let r = ui!(ui, self.trail =>
+				<span class="ed-step">
+					<button ref=crumb class="ed-crumb" aria-haspopup="tree" aria-expanded="false"
+						on:pointerdown={|_app: &mut A, ev| ev.stop()}
+						on:click={move |app: &mut A, ev| app.crumb(id, Crumb::Folder(i), ev.current)}>
+						{label.clone()}
+					</button>
+					<i:chev-r class="ed-sep"/>
+				</span>
+			);
+			f.parts.steps.push(r.root);
+			self.crumbs.push(r.crumb);
+		}
+		f.trail = fit::Trail::all(crumbs.len());
+	}
+
 	/// Whether the location field is being edited.
 	pub fn editing_location<A: 'static>(&self, ui: &Ui<A>) -> bool {
 		ui.focused() == Some(self.loc_in)
@@ -1511,9 +1549,11 @@ impl FileView {
 		}
 		let first = self.shown.is_none();
 		let old = self.shown.take().unwrap_or_default();
+		if first || old.crumbs != status.crumbs {
+			self.mount_crumbs(ui, &status.crumbs);
+		}
 		if first
 			|| old.path != status.path
-			|| old.dir != status.dir
 			|| old.preview != status.preview
 			|| old.note != status.note
 		{
@@ -1525,14 +1565,13 @@ impl FileView {
 					.and_then(|n| n.to_str())
 					.unwrap_or(&status.path)
 			};
-			// Whole until the bar is fitted (`fit_bar` shortens it).
-			set_text(ui, self.loc_dir, &status.dir);
-			self.fitting.dir.clone_from(&status.dir);
 			set_text(ui, self.loc_name, name);
 			ui.set_attr(self.loc, "title", format!("{}  ⌘L", status.path));
 			ui.set_attr(self.loc, "aria-label", format!("Location: {}", status.path));
 			ui.toggle_class(self.loc, "preview", status.preview);
 			ui.toggle_class(self.loc, "note", status.note);
+			// A note's title names no file to browse beside.
+			ui.set_attr(self.loc_name, "disabled", status.note);
 		}
 		if first || old.dirty != status.dirty || old.saving != status.saving {
 			let on = status.dirty || status.saving;
@@ -1569,7 +1608,7 @@ impl FileView {
 		};
 		if first
 			|| old.path != status.path
-			|| old.dir != status.dir
+			|| old.crumbs != status.crumbs
 			|| old.note != status.note
 			|| old.dirty != status.dirty
 			|| old.saving != status.saving
@@ -1702,7 +1741,6 @@ impl FileView {
 		if self.kind == Kind::Model && self.binary {
 			// A binary model has no text to show.
 			spec.modes = &[];
-			spec.seg_title = "";
 		}
 		let keys = A::mode_keys();
 		let old = self.chrome.replace(spec);
@@ -1717,7 +1755,6 @@ impl FileView {
 		self.sync_mode_toggle(ui, spec, &keys);
 		if let (Some(old), Some(seg)) = (old, self.seg)
 			&& old.modes == spec.modes
-			&& old.seg_title == spec.seg_title
 			&& keys_old == keys
 		{
 			seg.set_value(ui, spec.mode.name());
@@ -1737,12 +1774,11 @@ impl FileView {
 			},
 		);
 		for &mode in spec.modes {
-			seg = seg.option(mode.name(), mode_label(mode));
+			seg = seg.icon_option(mode.name(), mode_icon(mode), mode_title(mode_label(mode), &keys));
 		}
 		let handle = seg.mount(ui, self.modes);
 		ui.add_class(handle.root, "mode-seg");
 		ui.set_attr(handle.root, "aria-label", "View");
-		ui.set_attr(handle.root, "title", mode_title(spec.seg_title, &keys));
 		self.seg = Some(handle);
 	}
 
@@ -1763,13 +1799,7 @@ impl FileView {
 				on:pointerdown={|_app: &mut A, ev| ev.stop()}
 				on:click={move |app: &mut A, _| app.mode(id, next)}/>
 		);
-		let icon = match next {
-			Mode::Rendered => stencil_icons::Icon::Eye,
-			Mode::Image => stencil_icons::Icon::Image,
-			Mode::Model => stencil_icons::Icon::Cube,
-			_ => stencil_icons::Icon::Code,
-		};
-		Component::<A>::mount(icon, ui, r.root);
+		Component::<A>::mount(mode_icon(next), ui, r.root);
 	}
 
 	/// Syncs the card (skeleton, failure, metadata) and the load hairline.
@@ -2050,8 +2080,29 @@ struct Fitting {
 	step:   fit::Step,
 	/// The facts' length (mono cells).
 	facts:  usize,
-	/// The directory as shown.
-	dir:    String,
+	/// The folder crumbs shown.
+	trail:  fit::Trail,
+}
+
+impl Fitting {
+	/// Shows the folder crumbs `trail` says, `…` in place of the rest.
+	fn show_trail<A: 'static>(&mut self, ui: &mut Ui<A>, trail: fit::Trail) {
+		if self.trail == trail {
+			return;
+		}
+		self.trail = trail;
+		let (steps, gap) = (&self.parts.steps, self.parts.gap);
+		let n = steps.len();
+		for (i, &step) in steps.iter().enumerate() {
+			ui.toggle_class(step, "cut", !trail.shows(i, n));
+		}
+		if trail.gap
+			&& let Some(parent) = ui.parent(gap)
+		{
+			ui.insert_before(parent, gap, steps.get(n - trail.tail).copied());
+		}
+		ui.toggle_class(gap, "on", trail.gap);
+	}
 }
 
 /// What a file block's toolbar shows for a kind in a mode: the one place
@@ -2064,12 +2115,9 @@ struct Chrome {
 	/// How it is shown.
 	mode:      Mode,
 	/// The mode control's options, in order (empty: no control).
-	modes:     &'static [Mode],
-	/// The mode control's tooltip, without the host's keys label
-	/// ([`mode_title`] appends it).
-	seg_title: &'static str,
+	modes: &'static [Mode],
 	/// The shown view's own tools (the image's zoom menu and `ⓘ`) show.
-	tools:     bool,
+	tools: bool,
 }
 
 /// The toolbar spec for `kind` shown in `mode` (`rendered`: Markdown lists
@@ -2078,12 +2126,12 @@ struct Chrome {
 /// shows the control steps aside. Its tooltips carry the host's mode-toggle
 /// keys ([`mode_title`]).
 const fn chrome(kind: Kind, mode: Mode, rendered: bool) -> Chrome {
-	let (modes, seg_title): (&'static [Mode], &'static str) = match kind {
-		Kind::Markdown if rendered => (&[Mode::Rendered, Mode::Source], "Rendered or source"),
-		Kind::Markdown => (&[Mode::Source, Mode::Rendered], "Rendered or source"),
-		Kind::Vector => (&[Mode::Image, Mode::Source], "Image or source"),
-		Kind::Model => (&[Mode::Model, Mode::Text], "Model or source"),
-		_ => (&[], ""),
+	let modes: &'static [Mode] = match kind {
+		Kind::Markdown if rendered => &[Mode::Rendered, Mode::Source],
+		Kind::Markdown => &[Mode::Source, Mode::Rendered],
+		Kind::Vector => &[Mode::Image, Mode::Source],
+		Kind::Model => &[Mode::Model, Mode::Text],
+		_ => &[],
 	};
 	// Each kind's modes are its everyday views: one of them shows.
 	let offered =
@@ -2093,7 +2141,6 @@ const fn chrome(kind: Kind, mode: Mode, rendered: bool) -> Chrome {
 		kind,
 		mode,
 		modes: if offered { modes } else { &[] },
-		seg_title: if offered { seg_title } else { "" },
 		tools: matches!(mode, Mode::Image | Mode::Model),
 	}
 }
@@ -2128,7 +2175,17 @@ const fn kind_name(kind: Kind) -> &'static str {
 	}
 }
 
-/// A mode's label on the mode control.
+/// A mode's icon on the mode control and its folded toggle.
+const fn mode_icon(mode: Mode) -> stencil_icons::Icon {
+	match mode {
+		Mode::Rendered => stencil_icons::Icon::Eye,
+		Mode::Image => stencil_icons::Icon::Image,
+		Mode::Model => stencil_icons::Icon::Cube,
+		_ => stencil_icons::Icon::Code,
+	}
+}
+
+/// A mode's name: the mode control's tooltips, the `⋯` menu's rows.
 const fn mode_label(mode: Mode) -> &'static str {
 	match mode {
 		Mode::Text => "Text",
@@ -2243,13 +2300,6 @@ fn set_text<A: 'static>(ui: &mut Ui<A>, node: NodeId, text: &str) {
 	ui.clear_children(node);
 	if !text.is_empty() {
 		ui.append_text(node, text);
-	}
-}
-
-/// A click on the location: the field takes focus with the path selected.
-fn focus_location<A: EditorHost>(app: &mut A, id: u64) {
-	if let Some(e) = app.editor(id) {
-		e.view.focus_location(e.ui);
 	}
 }
 

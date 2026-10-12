@@ -68,6 +68,7 @@ use std::{fmt::Write as _, path::Path, sync::Arc};
 
 use rustc_hash::FxHashSet;
 use stencil_color::Rgba;
+use stencil_icons::Icon;
 use stencil_kit::{
 	Segmented, SegmentedHandle,
 	model::{Built, ModelFonts, ModelStage, Navigate, Texture, Textures, Wheel, build},
@@ -1763,12 +1764,11 @@ impl ModelView {
 			.value(navigate_name(mode))
 			.on_change(move |app: &mut A, value: &str| navigate(app, id, value));
 		for &m in &modes {
-			seg = seg.option(navigate_name(m), m.label());
+			seg = seg.icon_option(navigate_name(m), navigate_icon(m), navigate_title(m));
 		}
 		let handle = seg.mount(ui, self.nav_el);
 		ui.add_class(handle.root, "mode-seg");
 		ui.set_attr(handle.root, "aria-label", "Navigation");
-		ui.set_attr(handle.root, "title", "Navigation  N");
 		self.nav = Some((handle, modes));
 	}
 
@@ -1809,6 +1809,26 @@ const fn navigate_name(mode: Navigate) -> &'static str {
 		Navigate::Walk => "walk",
 		Navigate::Fly => "fly",
 		Navigate::None => "none",
+	}
+}
+
+/// A navigation mode's icon on the mode control.
+const fn navigate_icon(mode: Navigate) -> Icon {
+	match mode {
+		Navigate::Examine => Icon::Refresh,
+		Navigate::Walk => Icon::Footprints,
+		Navigate::Fly => Icon::Send,
+		Navigate::None => Icon::Lock,
+	}
+}
+
+/// A navigation mode's tooltip on the mode control (N goes to the next).
+const fn navigate_title(mode: Navigate) -> &'static str {
+	match mode {
+		Navigate::Examine => "Examine  N",
+		Navigate::Walk => "Walk  N",
+		Navigate::Fly => "Fly  N",
+		Navigate::None => "Fixed view  N",
 	}
 }
 

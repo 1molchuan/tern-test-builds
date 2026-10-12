@@ -22,7 +22,7 @@ pub use file::{
 };
 pub use hex::{ByteSource, DiskBytes, HexView};
 pub use host::{
-	CodeMut, ContextCommand, DocMut, EditorHost, EditorMut, FileAction, HexMut, ImageMut,
+	CodeMut, ContextCommand, Crumb, DocMut, EditorHost, EditorMut, FileAction, HexMut, ImageMut,
 	MenuContext, MenuEntry, OpenTarget, SaveRequest, Waker, context_command, encoding_entries,
 	line_ending_entries,
 };

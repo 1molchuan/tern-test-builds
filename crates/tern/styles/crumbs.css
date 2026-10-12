@@ -1,0 +1,163 @@
+/* A file block's breadcrumb picker (view/crumbs.rs): a glass card 4px under
+   the clicked crumb (over it, growing upwards, when there is more room
+   above), its left edge at the crumb's. The head is a compact filter that
+   keeps focus; the body is the folder holding what the crumb names as a
+   tree of 24px rows, 14px a level (crumbs.rs indents them inline: 8px
+   plus 14px per level), a twisty on folders that turns as they open, the
+   Files pane's icons and the names, the selection in the accent tint with
+   its 2px bar as kit's .tree-row.on. Dim lines say loading, empty, an error
+   or no matches. It follows the font size (view/zoom.rs): crumbs.rs places
+   it in window px over the zoom. */
+
+.tn-crumbs {
+	position: fixed;
+	z-index: 94;
+	zoom: var(--tn-zoom, 1);
+	display: flex;
+	flex-direction: column;
+	min-width: 260px;
+	max-width: min(360px, calc(100vw - 16px));
+	max-height: 360px;
+	border-radius: var(--r-card);
+	overflow: hidden;
+	background: var(--pop-bg);
+	-webkit-backdrop-filter: blur(24px) saturate(180%);
+	backdrop-filter: blur(24px) saturate(180%);
+	box-shadow:
+		0 0 0 1px var(--l2),
+		0 18px 50px -12px light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.72)),
+		inset 0 1px 0 var(--glass-hi);
+	animation: crumbsIn 0.18s var(--out);
+	transform-origin: 0 0;
+	&.up {
+		animation-name: crumbsUp;
+		transform-origin: 0 100%;
+	}
+	&[hidden] {
+		display: none;
+	}
+
+	.tn-crumbs-q {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		height: 30px;
+		padding: 0 10px;
+		border-bottom: 1px solid var(--l1);
+		.ico {
+			flex: none;
+			width: 13px;
+			height: 13px;
+			color: var(--t4);
+		}
+		input {
+			flex: 1;
+			min-width: 0;
+			height: 100%;
+			padding: 0;
+			background: none;
+			border: 0;
+			font: 12.5px var(--mono);
+			color: var(--t1);
+			&::placeholder {
+				font-family: var(--sans);
+				color: var(--t4);
+			}
+		}
+	}
+
+	.tn-crumbs-list {
+		flex: 1;
+		min-height: 0;
+		overflow: auto;
+		padding: 4px 0;
+		scrollbar-width: thin;
+	}
+
+	.tn-crumbs-row {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		height: 24px;
+		padding-right: 10px;
+		font-size: 12.5px;
+		color: var(--t2);
+		white-space: nowrap;
+		cursor: default;
+		.tw {
+			flex: none;
+			display: grid;
+			place-items: center;
+			width: 10px;
+			height: 10px;
+			color: var(--t4);
+			.ico {
+				width: 10px;
+				height: 10px;
+				transition: transform 0.2s var(--out);
+			}
+		}
+		&.open .tw .ico {
+			transform: rotate(90deg);
+		}
+		.ic {
+			flex: none;
+			display: grid;
+			place-items: center;
+			width: 14px;
+			color: var(--t3);
+			.ico {
+				width: 14px;
+				height: 14px;
+			}
+		}
+		.nm {
+			flex: 1;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		mark {
+			background: rgb(from var(--accent) r g b/16%);
+			color: var(--accent-ink);
+			font-weight: inherit;
+			border-radius: 3px;
+		}
+		&.on {
+			background: rgb(from var(--accent) r g b/10%);
+			color: var(--t1);
+			box-shadow: inset 2px 0 0 var(--accent);
+			.ic {
+				color: var(--accent-ink);
+			}
+		}
+	}
+
+	.tn-crumbs-note {
+		height: 24px;
+		line-height: 24px;
+		padding-right: 10px;
+		/* lined up with the names: the twisty and the icon before them */
+		margin-left: 36px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 12px;
+		color: var(--t4);
+	}
+}
+
+@keyframes crumbsIn {
+	from {
+		opacity: 0;
+		transform: translateY(-3px) scale(0.98);
+	}
+}
+@keyframes crumbsUp {
+	from {
+		opacity: 0;
+		transform: translateY(3px) scale(0.98);
+	}
+}
