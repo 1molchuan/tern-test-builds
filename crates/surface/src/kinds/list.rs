@@ -5,10 +5,11 @@
 //! (accent tint + a 2px leading bar), a hover tint, the `empty` line when it
 //! has no items, and `<mark>` highlights of its `filter` query in the item
 //! labels (contiguous case-insensitive substring first, else the kit's fuzzy
-//! subsequence). `max` caps it to `{"lines":N}` rows or a fraction of the
+//! subsequence). `max` caps it to `{"lines":N}` rows (N × `--sf-row`, the
+//! row height `list.css` sets and a sheet may raise) or a fraction of the
 //! window, and it scrolls inside itself. Past [`NODE_ITEMS_MAX`] items (or
-//! with `virtual:true`) the items are not mounted as nodes: rows have a fixed
-//! height, the item slot is an engine virtual container
+//! with `virtual:true`) the items are not mounted as nodes: rows are one line
+//! plus [`ROW_PAD`] tall, the item slot is an engine virtual container
 //! ([`stencil_ui::Ui::set_uniform_items`]) and the rows it wants are drawn
 //! from item data cached in the list's state.
 //! Clicks send `select`, double clicks `activate`, except a ⌘-click
@@ -36,8 +37,7 @@ use serde_json::{Value, json};
 use stencil_kit::Kbd;
 use stencil_term::{Document, Kind, Node, RevealAt};
 use stencil_ui::{
-	Component, Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui,
-	css::{Length, Property as P},
+	Component, Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui, css::Property as P,
 };
 
 use crate::{
@@ -456,8 +456,8 @@ struct ListState {
 	virt:       bool,
 	/// Scrolls itself (`max` set).
 	own:        bool,
-	/// The `max-height` drawn.
-	max:        Option<Length>,
+	/// The `max-height` drawn (CSS text).
+	max:        Option<String>,
 	/// Row height (window px).
 	row_h:      f32,
 	/// Row height in the region's CSS px (its zoom makes it [`Self::row_h`]).
@@ -583,20 +583,19 @@ impl ListState {
 	}
 }
 
-/// The `max-height` for list prop `max` with rows `row_css` CSS px tall:
-/// rows for `{"lines":N}`, a share of the window for a fraction.
-#[expect(clippy::cast_possible_truncation, reason = "CSS lengths are f32")]
-fn max_css(p: Props<'_>, row_css: f32) -> Option<Length> {
+/// The `max-height` (CSS text) for list prop `max`: `{"lines":N}` rows of
+/// `--sf-row`, a share of the window for a fraction.
+fn max_css(p: Props<'_>) -> Option<String> {
 	match p.get("max")? {
 		Value::Number(n) => n
 			.as_f64()
 			.filter(|f| f.is_finite() && *f > 0.0)
-			.map(|f| Length::Vh((f * 100.0) as f32)),
+			.map(|f| format!("{}vh", f * 100.0)),
 		Value::Object(o) => o
 			.get("lines")
 			.and_then(Value::as_f64)
 			.filter(|l| l.is_finite() && *l > 0.0)
-			.map(|l| Length::Px((l * f64::from(row_css)) as f32)),
+			.map(|l| format!("calc({l} * var(--sf-row))")),
 		_ => None,
 	}
 }
@@ -624,12 +623,12 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		ls.row_h = row_h;
 		ls.generation += 1;
 	}
-	let max = max_css(p, row_css);
+	let max = max_css(p);
 	if ls.max != max {
 		ui.toggle_class(dom.scroller, "max", max.is_some());
 		let mut style = ui.style(dom.scroller);
 		match &max {
-			Some(len) => style.set(P::MaxHeight, len.clone()),
+			Some(css) => style.text(P::MaxHeight, css),
 			None => style.clear(P::MaxHeight),
 		};
 		ls.own = max.is_some();

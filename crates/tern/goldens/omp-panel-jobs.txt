@@ -1,5 +1,26 @@
-# /jobs frame: 'Background jobs · 2 running' with a task job as an agent row (CreditAudit, running), a bash job as dot + label + type + live elapsed, and a Recent section with a completed eval job.
+# Background jobs sheet (lg, centered), a master–detail split under the head: the job list grouped Running (the CreditAudit task, a bash job with a long docker command) and Recent (a passed cargo nextest, a failed oxlint run), each row a type icon tinted by status, its label (commands in mono) and duration, beside the selected job's detail on a faint tint past a hairline; the footer counts '2 running · 2 recent' beside Close. First the task selected: Running pill, live elapsed, task · id and Cancel job, the task as the title, Agent/Directory facts and the 'No output yet' well. Then the bash job: its highlighted command, Directory/PID/Full output facts and the following output pane; then Cancel job hovered, its tooltip carrying the key. Then the failed lint run: Failed pill, frozen duration, no Cancel, exit code 1 in red and its output. Last every job gone: the 'No background jobs' empty state over a footer with Close alone. (thaw/wait/freeze-anims after each frame lets the selection move settle.)
 ready
 surface-play "goldens/fixtures/omp-panel-jobs.jsonl" until 1
+wait 400
 freeze-anims
 shot omp-panel-jobs
+surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 1 until 2
+thaw
+wait 400
+freeze-anims
+shot omp-panel-jobs-bash
+hover [data-role='omp.btn'][title^='Cancel']
+thaw
+wait 700
+freeze-anims
+shot omp-panel-jobs-tooltip
+surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 2 until 3
+thaw
+wait 400
+freeze-anims
+shot omp-panel-jobs-failed
+surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 3 until 4
+thaw
+wait 400
+freeze-anims
+shot omp-panel-jobs-empty

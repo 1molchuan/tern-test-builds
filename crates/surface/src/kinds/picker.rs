@@ -560,6 +560,11 @@ struct PickerState {
 	/// Width (px) the bar's buttons took at each fold level they overflowed
 	/// ([`Fold::None`], [`Fold::Esc`]): it unfolds once that much is back.
 	fold_need:  [f32; 2],
+	/// An md sheet's height for its rows (`--pk-fit`, the region's CSS px);
+	/// 0 until the first fit.
+	fit_h:      f32,
+	/// A query is narrowing the rows: the sheet keeps the height it had.
+	filtering:  bool,
 }
 
 /// How far a bar too narrow for its buttons is folded, in order: the
@@ -1539,6 +1544,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.toggle_class(root, "no-query", query.is_none());
 		ui.clear_children(dom.search);
 		let q = query.unwrap_or("");
+		ps.filtering = !q.is_empty();
 		if q.is_empty() {
 			let noun = p.str("noun").unwrap_or("items");
 			let ph = p
@@ -1744,14 +1750,19 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			chips::append_icon(ui, dom.confirm, Icon::Trash);
 			let t = el(ui, dom.confirm, Tag::Span, "pk-ct");
 			text::append(ui, t, &c.text("text"));
+			// Their keys show in their tooltips (the keycaps are hidden, as
+			// on the bar's buttons).
+			let label = c.str("label").unwrap_or("Delete");
 			let yes = el(ui, dom.confirm, Tag::Button, "pk-btn danger");
 			ui.set_attr(yes, "data-pk", "act");
 			ui.set_attr(yes, "data-v", c.str("act").unwrap_or("confirm").to_owned());
-			ui.append_text(yes, c.str("label").unwrap_or("Delete"));
+			ui.set_attr(yes, "title", format!("{label}  {}", keys_title(&["enter".to_owned()])));
+			ui.append_text(yes, label);
 			keycaps(ui, yes, &["enter".to_owned()]);
 			let no = el(ui, dom.confirm, Tag::Button, "pk-btn");
 			ui.set_attr(no, "data-pk", "act");
 			ui.set_attr(no, "data-v", "cancel");
+			ui.set_attr(no, "title", format!("Keep  {}", keys_title(&["esc".to_owned()])));
 			ui.append_text(no, "Keep");
 			keycaps(ui, no, &["esc".to_owned()]);
 		}
@@ -2164,6 +2175,25 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			ui.toggle_class(root, &format!("h{i}"), hidden & (1 << i) != 0);
 		}
 		ps.hidden = hidden;
+	}
+	// An md sheet is as tall as its chrome and rows (CSS caps it): a short
+	// list is not a mostly empty sheet. While a query narrows the rows it
+	// keeps its height, so typing does not make it jump.
+	if ui.has_class(root, "sz-md") {
+		ui.flush();
+		// The scroller's own extent is never under its height: measure the
+		// rows' box and the scroller's padding around it instead.
+		let chrome = ui.box_size(dom.sheet)[1] - ui.client_size(dom.scroll)[1];
+		let rows = ui.offset_in(dom.rows, dom.scroll)[1]
+			+ ui.box_size(dom.rows)[1]
+			+ ui.node(dom.scroll).layout.padding[2];
+		let fit = ((chrome + rows) / zoom).ceil();
+		let fit = if ps.filtering { fit.max(ps.fit_h) } else { fit };
+		if (fit - ps.fit_h).abs() > 0.5 {
+			ps.fit_h = fit;
+			ui.style(dom.sheet).var("--pk-fit", Length::Px(fit));
+			ui.flush();
+		}
 	}
 	if ps.reveal {
 		ps.reveal = false;

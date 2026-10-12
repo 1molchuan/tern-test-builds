@@ -612,12 +612,9 @@
 	background: var(--l1);
 }
 
-/* ---------- autoresearch: the run trend above the table */
+/* ---------- autoresearch widget: the run trend above the table (the sheet styles its own in omp-panels.css) */
 .sf-chart[data-role='omp.autoresearch.trend'] {
 	padding: 4px 0;
-}
-.sf-col[data-role='omp.app.autoresearch'] {
-	gap: 14px;
 }
 
 /* ---------- live call panel */

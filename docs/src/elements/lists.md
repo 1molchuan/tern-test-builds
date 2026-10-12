@@ -70,7 +70,7 @@ wired: the row only selects and activates.
 | `selected` | `string` | none | Node id of the selected item. Drawn as selected (`.sel`, `aria-selected="true"`) and kept in view when it changes. An id that is not a child draws nothing selected |
 | `filter` | `string` | `""` | Query whose matches are marked in each item's label with `mark.sf-mark`. Marking only; it hides nothing |
 | `empty` | Spans | none | Line shown when the list has no children. Nothing shows when unset |
-| `max` | `{lines = n}` or `number` | none | Height cap. `{lines = n}`: `n` rows. A number: that fraction of the window height (`0.5` = `50vh`). Non-positive or other values are ignored. With a cap the list scrolls itself |
+| `max` | `{lines = n}` or `number` | none | Height cap. `{lines = n}`: `n` rows of `--sf-row` (one line plus 6px; a stylesheet may raise it on a list that isn't virtual). A number: that fraction of the window height (`0.5` = `50vh`). Non-positive or other values are ignored. With a cap the list scrolls itself |
 | `virtual` | `boolean` | `false` | Virtualize the rows even under 200 items |
 
 The [common props](index.md) apply too (`key`, `role`, `tone`, `actions`).
@@ -329,7 +329,8 @@ selectable list in your own layout use [`list`](#list).
 
 - **Sizes.** `size = "lg"` (default) is a sheet top-centered, up to
   1120×760px, 28px from the top. `"md"` is a palette-sized sheet up to
-  680px wide and 540px tall, 72px from the top. `"screen"` fills the
+  680px wide and 540px tall, 72px from the top, only as tall as its rows
+  need (it keeps its height while a `query` narrows them). `"screen"` fills the
   surface with no backdrop, radius or shadow.
 - **Narrow sheets.** Under 760px wide the scope column folds into a head
   button (`.narrow`) whose menu sends the same `scope` action, and the
@@ -355,8 +356,12 @@ selectable list in your own layout use [`list`](#list).
   for it.
 - **Action bar folding.** When the bar's buttons overflow, the action bound
   to Escape (unless it is `primary`) moves into the head's `esc` button
-  (`.fold-esc`), then secondary buttons drop their keycaps (`.fold-keys`);
-  it unfolds when the width is back.
+  (`.fold-esc`), then the root also gets `.fold-keys`; it unfolds when the
+  width is back.
+- **Buttons show labels only.** A bar button says what it does; its keys are
+  in its tooltip (`Select  ⏎`), not drawn on it. The confirm strip's buttons
+  answer ⏎ and esc without drawing them. Omp's Console chat style draws the
+  keys again as the TUI's key legend.
 - **Motion.** The sheet animates in, changed rows stagger in (up to 8 rows,
   24ms apart), bar facts grow from zero on first show. Under `.sf-still` or
   `prefers-reduced-motion` these are off.
@@ -440,7 +445,7 @@ builder.
 | `tabs` | `{ {id, label, count?} }` | A tab row over the list: a segmented control up to 4 tabs, chips beyond |
 | `tab` | `string` | Active tab id |
 | `strip` | `{label?, items = { {id, label, on?, dot?} }, selected?}` | A row of switch chips above the action bar; `on` checks a chip, `selected` outlines one |
-| `actions` | `{ {id, label?, keys?, primary?, end?, danger?, on?, disabled?} }` | The action bar; `label` defaults to `id`. Secondary actions sit left, `end` ones right, the `primary` one last in the corner. `keys` draws keycaps; an action with `"escape"`/`"esc"` in `keys` is what the backdrop and head `esc` send. `on` makes a pressed toggle. `disabled` (true or a reason) dims it (`.off`, reason as tooltip) and its clicks send nothing |
+| `actions` | `{ {id, label?, keys?, primary?, end?, danger?, on?, disabled?} }` | The action bar; `label` defaults to `id`. Secondary actions sit left, `end` ones right, the `primary` one last in the corner. `keys` names its keys in the button's tooltip (`Label  keys`); an action with `"escape"`/`"esc"` in `keys` is what the backdrop and head `esc` send. `on` makes a pressed toggle. `disabled` (true or a reason) dims it (`.off`, reason as tooltip) and its clicks send nothing |
 
 In the empty state with no query, the first action whose `keys` include
 `"tab"` is offered as a button; in the error state, the action with

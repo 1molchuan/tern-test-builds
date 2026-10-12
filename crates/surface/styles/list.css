@@ -1,11 +1,14 @@
 /* Tern Surface Protocol lists (stencil-surface kinds/list.rs): list, item,
    tabs. Selection = accent tint + 2px leading bar; hover = --l1; filter
    hits are mark.sf-mark (tinted in surface.css, never bolded). Rows are the
-   terminal mono face, one line (--sf-lh) + 6px; a virtual list's slot is
-   an engine virtual container of rows at that height. */
+   terminal mono face, --sf-row tall: one line (--sf-lh) + 6px, which a sheet
+   may raise; `max {lines:N}` caps the list at N of them (list.rs). A virtual
+   list's slot is an engine virtual container of rows list.rs sizes at one
+   line + 6px, so a sheet leaves .virtual lists alone. */
 
 /* ---------- list */
 .sf-list {
+	--sf-row: calc(var(--sf-lh) + 6px);
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
@@ -42,7 +45,7 @@
 	align-items: center;
 	gap: 8px;
 	min-width: 0;
-	min-height: calc(var(--sf-lh) + 6px);
+	min-height: var(--sf-row, calc(var(--sf-lh) + 6px));
 	padding: 0 8px 0 10px;
 	white-space: pre;
 	color: var(--t1);

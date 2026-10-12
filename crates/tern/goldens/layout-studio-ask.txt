@@ -1,5 +1,6 @@
-# Studio overlays: omp's ask panel in the studio layout. The bottom-anchored md sheet on the theme's
-# glass, the options select as tinted pills and Submit is the tinted primary pill.
+# Studio overlays: omp's ask in the studio layout, in the composer's place on the theme's glass: the question,
+# radio answers (the highlighted one on the neutral fill with the gradient edge), and the footer with Submit
+# as the studio's tinted primary pill.
 layout studio
 ready
 surface-play "goldens/fixtures/omp-panel-ask.jsonl" until 1

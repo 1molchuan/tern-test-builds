@@ -985,15 +985,56 @@
 .sf-chat-reader .sf-ov-card {
 	border-radius: 18px;
 }
-.sf-chat-reader .sf-overlay[data-role^='omp.overlay.'] .sf-ov-card {
-	border-radius: 20px;
+/* panel sheets float over a dimmed pane: the palette's lift, not the composer's */
+.sf-chat-reader .sf-overlay[data-role^='omp.overlay.'] {
+	--ov-x: 20px;
+	--ov-end: 18px;
+	--ov-face:
+		linear-gradient(
+			light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.055)),
+			light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.055))
+		),
+		rgb(from var(--pop-bg) r g b / 100%);
+	.sf-ov-card {
+		box-shadow:
+			0 0 0 1px var(--l2),
+			inset 0 1px 0 var(--glass-hi),
+			0 32px 90px -24px rgba(0, 0, 0, 0.36),
+			0 2px 8px -2px rgba(0, 0, 0, 0.06);
+	}
+	[data-theme='dark'] & .sf-ov-card {
+		box-shadow:
+			0 0 0 1px var(--l2),
+			inset 0 1px 0 rgba(255, 255, 255, 0.08),
+			0 36px 100px -20px rgba(0, 0, 0, 0.8);
+	}
+	/* the primary's padding no longer makes room for a keycap (the frame hides it) */
+	.sf-row[data-role='omp.btn'][data-tone='accent'] {
+		padding: 0 16px;
+	}
 }
 .sf-chat-reader .sf-col[data-role^='omp.overlay.'] {
 	border-radius: 18px;
 	padding: 16px 20px 18px;
 }
+/* the extension prompt's parts carry their own insets so its hairlines run full-bleed */
+.sf-chat-reader .sf-col[data-role='omp.overlay.hook-input'] {
+	--hi-x: 20px;
+	gap: 0;
+	padding: 0;
+}
+/* the prefs editor sheet: the overlay sheets' corner, insets and fill (its pinned footer paints it) */
 .sf-chat-reader .sf-prefs .pf-editor > .sf-col {
-	border-radius: 20px;
+	--ov-r: 20px;
+	--ov-x: 20px;
+	--ov-end: 18px;
+	--ov-face:
+		linear-gradient(
+			light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.055)),
+			light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.055))
+		),
+		var(--pop-bg);
+	border-radius: var(--ov-r);
 }
 
 /* ---------- selection: a soft rounded fill, no accent edge; lists everywhere */
@@ -1326,24 +1367,16 @@
 	background: var(--l1);
 	box-shadow: inset 0 0 0 1px var(--l3);
 }
-.sf-chat-reader .pk-btn .kbd {
-	border-radius: 5px;
-}
 .sf-chat-reader .pk-bar .pk-btn.primary {
 	height: 32px;
 	margin-left: 6px;
-	padding: 0 8px 0 14px;
+	padding: 0 14px;
 	color: light-dark(#fff, #0b0b0c);
 	background: var(--t1);
 	box-shadow: none;
 }
 .sf-chat-reader .pk-bar .pk-btn.primary:hover {
 	background: var(--t2);
-	box-shadow: none;
-}
-.sf-chat-reader .pk-btn.primary .kbd {
-	color: inherit;
-	background: rgba(127, 127, 127, 0.22);
 	box-shadow: none;
 }
 .sf-chat-reader .pk-btn.on {
@@ -1376,17 +1409,10 @@
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
 
-/* ---------- panels: sheet heads in Geist, bodies with room */
+/* ---------- panels: sheet heads titled like the pickers' */
 .sf-chat-reader .sf-overlay[data-role^='omp.overlay.'] .sf-ov-head {
-	padding: 0 22px;
 	font: 600 15px/1.3 var(--sans);
 	letter-spacing: -0.014em;
-}
-.sf-chat-reader .sf-overlay[data-role^='omp.overlay.'] .sf-ov-body {
-	padding: 4px 22px 20px;
-}
-.sf-chat-reader .sf-overlay[data-role^='omp.overlay.'] .sf-ov-card.nohead .sf-ov-body {
-	padding-top: 20px;
 }
 .sf-chat-reader [data-role='omp.sheet.head'] {
 	gap: 8px;
@@ -1398,70 +1424,46 @@
 	border-radius: 14px;
 	box-shadow: inset 0 0 0 1px rgb(from var(--sf-bad) r g b/22%);
 }
-/* ask: a sheet the composer's width over it; ink radios and checks */
+/* ask: the composer's glass holding the question (omp-panels.css); the chosen radio or check in
+   ink, as the primary is the ink pill; rows rounded to the glass */
 .sf-chat-reader .sf-overlay[data-role='omp.overlay.ask'] .sf-ov-card {
 	width: min(736px, 100%);
 	border-radius: 22px;
 }
-.sf-chat-reader .sf-md[data-role='omp.ask.question'] {
-	font: 14px/1.6 var(--sans);
-	letter-spacing: -0.006em;
+.sf-chat-reader.sf-dock .sf-col[data-role='omp.editor.ask'] {
+	--ask-t: 16px;
+	--ask-x: 10px;
+	gap: 12px;
+	padding: var(--ask-t) var(--ask-x) 0;
 }
-.sf-chat-reader .sf-list[data-role='omp.ask.options'] .sf-list-slot {
-	gap: 4px;
+.sf-chat-reader.sf-dock .sf-col[data-role='omp.editor.ask.hidden'] {
+	min-height: 44px;
+	padding: 6px 8px 6px 18px;
+	gap: 0;
 }
 .sf-chat-reader .sf-list[data-role='omp.ask.options'] .sf-item {
-	min-height: 44px;
-	padding: 7px 12px 7px 40px;
 	border-radius: 12px;
 }
-.sf-chat-reader .sf-list[data-role='omp.ask.options'] .sf-item::before {
-	left: 14px;
-	top: 15px;
-}
-.sf-chat-reader .sf-list[data-role='omp.ask.options'] .sf-item.sel::before {
-	box-shadow: inset 0 0 0 4.5px var(--t1);
+.sf-chat-reader
+	.sf-list[data-role='omp.ask.options']
+	.sf-item:is([data-tone='accent'], [data-tone='success'])::before {
+	background: radial-gradient(circle, light-dark(#fff, #0b0b0c) 0 2.5px, var(--t1) 3px);
 }
 .sf-chat-reader
 	.sf-list[data-role='omp.ask.options']
-	.sf-item[data-role='omp.ask.check'].sel::before {
-	box-shadow: inset 0 0 0 1.5px var(--t1);
-}
-.sf-chat-reader
-	.sf-list[data-role='omp.ask.options']
-	.sf-item[data-role='omp.ask.check']
-	.sf-item-ic {
-	left: 13px;
-	top: 14px;
-	color: light-dark(#fff, #0b0b0c);
+	.sf-item:is([data-role='omp.ask.check'], [data-role='omp.ask.other.check']):is(
+		[data-tone='accent'],
+		[data-tone='success']
+	)::before {
 	background: var(--t1);
 }
-.sf-chat-reader .sf-list[data-role='omp.ask.options'] .sf-item-label {
-	font: 500 14px/1.35 var(--sans);
-	letter-spacing: -0.006em;
-}
-.sf-chat-reader .sf-list[data-role='omp.ask.options'] .sf-item-detail {
-	font: 13px/1.45 var(--sans);
+.sf-chat-reader .sf-list[data-role='omp.ask.options'] .sf-item[data-tone] .sf-item-ic {
+	color: light-dark(#fff, #0b0b0c);
 }
 .sf-chat-reader .sf-list[data-role='omp.ask.options'] .sf-item-value {
-	padding: 0 8px;
-	color: var(--ok);
+	color: var(--t2);
 	background: none;
 	box-shadow: inset 0 0 0 1px var(--l2);
-}
-.sf-chat-reader .sf-tabs[data-role='omp.ask.questions'] {
-	padding: 2px;
-	border-radius: 999px;
-	background: none;
-	box-shadow: inset 0 0 0 1px var(--l2);
-}
-.sf-chat-reader .sf-tabs[data-role='omp.ask.questions'] .sf-tab {
-	height: 26px;
-	border-radius: 999px;
-}
-.sf-chat-reader .sf-tabs[data-role='omp.ask.questions'] .sf-tab.on {
-	background: var(--l2);
-	box-shadow: none;
 }
 /* plan review: the first option the ink pill, the rest ringed pills */
 .sf-chat-reader .sf-list[data-role='omp.plan.toc'] .sf-item {
@@ -1490,21 +1492,28 @@
 .sf-chat-reader [data-role='omp.plan.feedback'] {
 	border-radius: 12px;
 }
-/* login: the code on a source card */
-.sf-chat-reader [data-role='omp.login.step'] {
-	font: 14px/1.45 var(--sans);
-}
-.sf-chat-reader [data-role='omp.login.code'] {
-	padding: 10px 16px;
-	border-radius: 12px;
-	background: var(--code-bg);
-	box-shadow: inset 0 0 0 1px var(--l1);
-}
-.sf-chat-reader [data-role='omp.login.code']:hover {
-	box-shadow: inset 0 0 0 1px var(--l3);
-}
-.sf-chat-reader [data-role='omp.login.paste'] {
-	border-radius: 10px;
+/* login: the code on a source card; the link and the answer field are pills like the buttons */
+.sf-chat-reader .sf-overlay[data-role='omp.overlay.login'] {
+	--login-field-x: 14px;
+	[data-role='omp.login.code'] {
+		border-radius: 14px;
+		background: var(--code-bg);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		&:hover {
+			background: var(--code-bg);
+			box-shadow: inset 0 0 0 1px var(--l3);
+		}
+	}
+	[data-role='omp.login.link'] {
+		border-radius: 999px;
+		> .sf-row[data-role='omp.btn'] {
+			border-radius: 999px;
+		}
+	}
+	[data-role='omp.login.prompt'] .sf-input {
+		padding: 0 14px;
+		border-radius: 999px;
+	}
 }
 /* hotkeys and session info: Geist labels, rounder keycaps */
 .sf-chat-reader [data-role='omp.hotkeys.group'] > .sf-section-head {
@@ -1518,35 +1527,16 @@
 	background: var(--code-bg);
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
-.sf-chat-reader .sf-kv[data-role='omp.info.kv'] {
-	font-size: 13px;
+/* usage: the segmented control as a pill, the figures in a source card */
+.sf-chat-reader .sf-row[data-role='omp.usage.head'] > .sf-tabs {
+	border-radius: 999px;
+	.sf-tab {
+		border-radius: 999px;
+	}
 }
-/* usage: providers as source cards */
-/* the head wraps (freshness over the tabs) rather than squeezing either */
-.sf-chat-reader .sf-row[data-role='omp.usage.head'] {
-	flex-wrap: wrap;
-	row-gap: 8px;
-}
-.sf-chat-reader .sf-row[data-role='omp.usage.head'] > * {
-	flex-shrink: 0;
-	white-space: nowrap;
-}
-.sf-chat-reader .sf-row[data-role='omp.usage.grid'] {
-	gap: 10px;
-}
-.sf-chat-reader .sf-card[data-role='omp.usage.provider'] {
-	border-radius: 12px;
+.sf-chat-reader .sf-row[data-role='omp.usage.stats'] {
+	border-radius: 14px;
 	background: var(--code-bg);
-	box-shadow: inset 0 0 0 1px var(--l1);
-}
-.sf-chat-reader .sf-card[data-role='omp.usage.provider'] > .sf-card-body {
-	padding: 12px 14px;
-}
-.sf-chat-reader [data-role='omp.usage.provider.head'] {
-	font: 600 13.5px/1.3 var(--sans);
-}
-.sf-chat-reader [data-role='omp.usage.label'] {
-	font-size: 13px;
 }
 /* transcript panels (context, jobs): a source card on the measure */
 .sf-chat-reader.sf-main > .sf-card:is([data-role='omp.context'], [data-role='omp.jobs']) {

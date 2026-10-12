@@ -1,0 +1,22 @@
+# BTW history sheet (lg, centered, one height): six past /btw questions as two-line rows (question, time, follow-ups or status: Answering, Cancelled, Failed) beside the reader, the CREDITS question selected with the list holding the keys (gradient edge) and its long answer (bullets, inline code, a ts fence) under the question title; footer Copy answer · Close · Follow up. Then the rebase question with two follow-ups under hairlines while the reader has the keys (the list selection rests); then Copy pressed (Copy again, ✓ Copied); Follow up hovered (tooltip names f); the follow-up field under the thread with a draft (Cancel · Send); the running answer streaming (Answering, Stop answer); the failed one (its error only); and the empty history as an md sheet.
+ready
+surface-play "goldens/fixtures/omp-panel-btw-history.jsonl" until 1
+freeze-anims
+shot omp-panel-btw-history
+surface-play "goldens/fixtures/omp-panel-btw-history.jsonl" from 1 until 2
+shot omp-panel-btw-history-followups
+surface-play "goldens/fixtures/omp-panel-btw-history.jsonl" from 2 until 3
+shot omp-panel-btw-history-copied
+thaw
+hover [data-role='omp.btn'][title^='Follow up']
+wait 700
+freeze-anims
+shot omp-panel-btw-history-tooltip
+surface-play "goldens/fixtures/omp-panel-btw-history.jsonl" from 3 until 4
+shot omp-panel-btw-history-composer
+surface-play "goldens/fixtures/omp-panel-btw-history.jsonl" from 4 until 5
+shot omp-panel-btw-history-running
+surface-play "goldens/fixtures/omp-panel-btw-history.jsonl" from 5 until 6
+shot omp-panel-btw-history-failed
+surface-play "goldens/fixtures/omp-panel-btw-history.jsonl" from 6 until 8
+shot omp-panel-btw-history-empty

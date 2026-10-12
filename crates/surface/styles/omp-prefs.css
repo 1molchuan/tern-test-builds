@@ -136,13 +136,19 @@
 	margin-top: 28px;
 }
 
-/* a sub-editor without a native control: a glass card over the page */
+/* a sub-editor without a native control: a glass sheet over the page, on the same anatomy as the
+   overlay sheets (omp-panels.css) and the ⌘K palette — the editor's own head over a hairline, a
+   Geist body, the action row (or key legend) that ends it as a full-bleed footer under a hairline.
+   It hangs from the top like the picker sheets do, not centered in the pane. A chat style retunes
+   the corner (--ov-r) and fill (--ov-face) and the insets (--ov-x sides, --ov-y top, --ov-end
+   bottom); the content keeps the rules. */
 .sf-prefs .pf-editor {
 	display: none;
 	position: absolute;
 	inset: 0;
 	z-index: 8;
-	place-items: center;
+	justify-items: center;
+	align-items: start;
 	padding: 48px 24px;
 	background: var(--dim);
 }
@@ -150,12 +156,22 @@
 	display: grid;
 }
 .sf-prefs .pf-editor > .sf-col {
+	--ov-r: 16px;
+	--ov-x: 18px;
+	--ov-y: 16px;
+	--ov-end: 16px;
+	--ov-face: var(--pop-bg);
+	gap: 12px;
 	width: min(620px, 100%);
 	max-height: 100%;
 	overflow: auto;
-	padding: 20px;
-	border-radius: 14px;
-	background: var(--pop-bg);
+	scrollbar-width: thin;
+	padding: var(--ov-y) var(--ov-x) var(--ov-end);
+	border-radius: var(--ov-r);
+	font: 13px/1.4 var(--sans);
+	letter-spacing: -0.003em;
+	color: var(--t1);
+	background: var(--ov-face);
 	-webkit-backdrop-filter: blur(24px) saturate(180%);
 	backdrop-filter: blur(24px) saturate(180%);
 	box-shadow:
@@ -163,13 +179,77 @@
 		0 18px 50px -12px rgba(0, 0, 0, 0.3),
 		inset 0 1px 0 var(--glass-hi);
 	animation: popIn 0.22s var(--out);
+	/* a card inside (plugin value editors, titled fields) is the sheet itself: no second frame;
+	   its head is the sheet's head, full-bleed over a hairline */
+	> .sf-card {
+		margin: calc(0px - var(--ov-y)) calc(0px - var(--ov-x)) calc(0px - var(--ov-end));
+		border-radius: 0;
+		background: none;
+		box-shadow: none;
+		> .sf-card-head {
+			min-height: 52px;
+			padding: 0 var(--ov-x);
+			box-shadow: inset 0 -1px 0 var(--l1);
+			.sf-head {
+				font: 550 14px/1.3 var(--sans);
+				letter-spacing: -0.012em;
+				color: var(--t1);
+			}
+		}
+		> .sf-card-body {
+			gap: 12px;
+			padding: var(--ov-y) var(--ov-x) var(--ov-end);
+		}
+	}
+	/* a one-line field is a form field here, not a prompt: no `>` lead, the control height */
+	.sf-input {
+		height: 32px;
+		padding: 0 10px;
+		border-radius: 8px;
+		.sf-ed-prompt {
+			display: none;
+		}
+	}
+	/* lists: the palette's rows, the selection a neutral fill with the brand-gradient edge */
+	.sf-list:not(.virtual) {
+		--sf-row: 32px;
+	}
+	.sf-list .sf-item {
+		gap: 10px;
+		padding: 0 10px;
+		border-radius: 8px;
+	}
+	.sf-list .sf-item.sel {
+		background-color: var(--l1);
+	}
+	.sf-list .sf-item.sel::after {
+		display: block;
+		top: 9px;
+		bottom: 9px;
+	}
+	:is(.sf-t-code, .sf-t-mono, .sf-t-num, .sf-t-path) {
+		font: 12.5px var(--tv-font, var(--mono));
+	}
+	/* the row that ends the editor — its actions, or its key legend — is the sheet's footer */
+	> .sf-col > .sf-row:is([data-role='omp.actions'], [data-role='omp.overlay.hints']):last-child,
+	> .sf-card
+		> .sf-card-body
+		> .sf-row:is([data-role='omp.actions'], [data-role='omp.overlay.hints']):last-child {
+		position: sticky;
+		bottom: 0;
+		margin: 4px calc(0px - var(--ov-x)) calc(0px - var(--ov-end));
+		padding: 10px var(--ov-x);
+		border-radius: 0 0 var(--ov-r) var(--ov-r);
+		background: var(--ov-face);
+		box-shadow: inset 0 1px 0 var(--l1);
+	}
+	> .sf-col > .sf-row[data-role='omp.actions']:last-child,
+	> .sf-card > .sf-card-body > .sf-row[data-role='omp.actions']:last-child {
+		padding: 9px 12px;
+	}
 }
 
-/* a card inside the editor card (plugin value editors) loses its own frame; a picker sheet is its own frame */
-.sf-prefs .pf-editor > .sf-col > .sf-card {
-	background: none;
-	box-shadow: none;
-}
+/* a picker sheet is its own frame */
 .sf-prefs .pf-editor > .sf-picker {
 	width: min(720px, 100%);
 	max-height: 100%;

@@ -1,0 +1,10 @@
+# Pause sheet (md, centered, head 'Paused') over the frozen transcript: the hero (an attention-tinted pause tile beside the live hold clock, 4:27 as it arrives, and the session name 'Credit-based backpressure for the frame pipeline'), four facts on what the hold means (every agent holds, running calls finish, queued messages wait, the repo is yours), and the footer: 'Each agent continues where it stopped.' with the Resume primary. Then Resume hovered: its tooltip names the resume keys as keycaps (esc · ⏎ · ␣); the button itself shows no keycap.
+ready
+surface-play "goldens/fixtures/omp-panel-pause.jsonl" until 1
+freeze-anims
+shot omp-panel-pause
+thaw
+hover [data-id='0.actions/resume']
+wait 700
+freeze-anims
+shot omp-panel-pause-tooltip

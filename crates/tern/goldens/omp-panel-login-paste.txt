@@ -1,0 +1,23 @@
+# Sign in to ChatGPT Plus/Pro (Codex) (Reader), the real dialog's frames, browser flow with a pasted code that failed: "Continue in your browser…", the long authorize URL middle-truncated in the link field with Copy, the "On this machine" localhost shortcut hung under it, "Paste the authorization code (or full redirect URL)" over the focused field holding the retry paste and the red "Couldn't read a code from that…" error, the status (a warned "Preferred port 1455 unavailable…" and the spinning "Waiting for browser authentication…"), and the footer: a plain Open sign-in page at its leading edge, Cancel and the primary Continue. Then the same in a 680×520 pane, in Spine and in Console.
+ready
+surface-play "goldens/fixtures/omp-panel-login-paste.jsonl" until 3
+freeze-anims
+shot omp-panel-login-paste
+size 680 520
+wait 100
+shot omp-panel-login-paste-narrow
+size 1280 800
+thaw
+palette "Chat style: Spine"
+key Enter
+surface-play "goldens/fixtures/omp-panel-login-paste.jsonl" until 3
+wait 400
+freeze-anims
+shot omp-panel-login-paste-spine
+thaw
+palette "Chat style: Console"
+key Enter
+surface-play "goldens/fixtures/omp-panel-login-paste.jsonl" until 3
+wait 400
+freeze-anims
+shot omp-panel-login-paste-console
