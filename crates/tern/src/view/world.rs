@@ -820,7 +820,9 @@ const HELP: stencil_window::Help = stencil_window::Help {
 	agents = [crate::daemon::AGENT],
 	// Every program in a pane asks macOS as Tern (its responsible process), so
 	// each protected resource needs a reason here or the request fails without
-	// a prompt.
+	// a prompt. The set includes the access levels macOS 14 split Calendar and
+	// Reminders into (full, write-only); the old keys stay for programs built
+	// against earlier SDKs.
 	usage = [
 		(
 			"NSMicrophoneUsageDescription",
@@ -860,7 +862,19 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			"A program running in Tern would like to access your Calendar."
 		),
 		(
+			"NSCalendarsFullAccessUsageDescription",
+			"A program running in Tern would like to access your Calendar."
+		),
+		(
+			"NSCalendarsWriteOnlyAccessUsageDescription",
+			"A program running in Tern would like to add events to your Calendar."
+		),
+		(
 			"NSRemindersUsageDescription",
+			"A program running in Tern would like to access your reminders."
+		),
+		(
+			"NSRemindersFullAccessUsageDescription",
 			"A program running in Tern would like to access your reminders."
 		),
 		(

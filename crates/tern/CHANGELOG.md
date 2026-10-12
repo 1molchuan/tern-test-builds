@@ -18,6 +18,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Programs running in Tern can ask for Calendar and Reminders access on macOS 14 and later instead of being refused without a prompt
 - Browser blocks open local dev servers at `*.localhost` addresses (such as `http://app.localhost:3000`) instead of refusing them as insecure (macOS), and typing one no longer switches it to `https://`
 
 ## 0.8.1
