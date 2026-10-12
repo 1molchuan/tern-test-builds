@@ -1031,12 +1031,16 @@ impl MarkdownEditor {
 			return;
 		};
 		let (at, head) = (s.at, self.sel.head);
-		if head < at || head > self.chunks.src.len() || !self.sel.is_empty() {
+		// The text from the `/` to the caret; none once an edit took the `/`
+		// away (⌘⌫ over it, say), or `at` no longer starts at a character.
+		let query = (self.sel.is_empty() && head >= at)
+			.then(|| self.chunks.src.get(at..head))
+			.flatten()
+			.and_then(|typed| typed.strip_prefix('/'));
+		let Some(query) = query else {
 			self.menus.close_slash(ui);
 			return;
-		}
-		let typed = &self.chunks.src[at..head];
-		let query = typed.strip_prefix('/').unwrap_or(typed);
+		};
 		if query.contains('\n') || query.len() > 40 {
 			self.menus.close_slash(ui);
 			return;

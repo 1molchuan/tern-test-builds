@@ -22,7 +22,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - macOS: right-clicking a misspelled word no longer freezes Tern on some Macs
 - Rendered Markdown no longer crashes when placing or extending the caret on an HTML tag beside accented text or emoji
-- Rendered Markdown no longer crashes when you select all and type, edit code blocks and the text around them, edit math or diagram source, or click after typing an HTML tag
+- Rendered Markdown no longer crashes while you edit: selecting all and typing, ⏎ over a selected paragraph, the / menu, code blocks and the text around them, math and diagram source, and clicks after an HTML tag
+- File editor: ⌥↓ onto an empty last line no longer crashes
 - Rendered Markdown: typing in a code block no longer types the same text a second time elsewhere in the document
 - omp: Esc-Esc rewind opened with the transcript scrolled back no longer shows just its bar at the top of an empty pane
 - VoiceOver's increment and decrement now change the glass HUD's Opacity and Blur instead of moving between them

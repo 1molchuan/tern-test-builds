@@ -142,6 +142,16 @@ fn replacing_everything_from_a_raw_block_takes_the_trailing_lines_once() {
 }
 
 #[test]
+fn enter_over_all_of_a_paragraph_opens_a_block_below_the_emptied_one() {
+	// As deleting the text, then ⏎ in the empty block it leaves (`‸\n\n`
+	// becomes `\n‸\n\n`). The deletion takes the paragraph's line ending,
+	// where the block below used to go: the two edits overlapped.
+	let split = |ctx: &Ctx, sel| block::split(ctx, sel);
+	assert_eq!(run("«👩🏽\u{200d}💻»\n\n", split), "\n‸\n");
+	assert_eq!(run("«x»\n\n", split), "\n‸\n");
+}
+
+#[test]
 fn toggling_marks_wraps_and_unwraps_exactly() {
 	let t = |m| move |ctx: &Ctx, sel| super::toggle(ctx, sel, m);
 	// The selection keeps the same visible text; its ends sit inside the

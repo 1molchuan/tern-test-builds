@@ -288,6 +288,15 @@ tern-timelapse-video *args:
     cargo build -p stencil-tern {{ tern_release }}
     bun tools/tern/timelapse-video.ts {{ args }}
 
+# Fuzz editing Markdown in Rendered mode on a headless Tern (debug build): random typing, editing
+# keys, clicks and Source/Rendered switches; every panic, hang or crash is minimized into a
+# replayable scenario under target/md-fuzz (tools/tern/md-fuzz.ts), e.g.
+# `just tern-md-fuzz --sessions 200 --seed 1` or `just tern-md-fuzz --replay target/md-fuzz/<file>.txt`.
+[group('tern')]
+tern-md-fuzz *args:
+    cargo build -p stencil-tern --locked
+    bun tools/tern/md-fuzz.ts {{ args }}
+
 # Serve the Tern plugin SDK docs (docs, an mdBook) with live reload.
 [group('tern')]
 tern-sdk-docs:
@@ -361,6 +370,19 @@ tern-omp-bench *args:
 [group('tern')]
 tern-icons:
     cargo run -p stencil-image --example app-icon --locked -- crates/tern/assets/icon tern
+
+# ---------------------------------------------------------------------------
+# Cloud
+# ---------------------------------------------------------------------------
+
+# Run Send to cloud's local stack in the foreground until Ctrl-C (tools/cloud/dev.sh): MySQL 8.4
+# in docker (`stencil-cloud-dev-mysql` on 127.0.0.1:13307, left running), `vmon serve` on
+# 127.0.0.1:3000 built from `VMON_DIR` (default /work/.tree/vibevmm/stencil) with its `stencil`
+# team, and apps/cloud on 127.0.0.1:8724 taking the debug bearer token `dev` (`CLOUD_DEV_USER`);
+# keys, logs and vmon's state live in `CLOUD_DEV_DIR` (default ~/.cache/stencil-cloud-dev).
+[group('cloud')]
+cloud-dev:
+    tools/cloud/dev.sh
 
 # ---------------------------------------------------------------------------
 # Web

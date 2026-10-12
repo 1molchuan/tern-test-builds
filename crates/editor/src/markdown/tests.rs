@@ -342,6 +342,23 @@ fn literal_html_hit_positions_stay_on_atom_edges() {
 }
 
 #[test]
+fn the_slash_menu_closes_once_its_slash_is_gone() {
+	// ⌘⌫ took the `/` with the line; the menu stayed open on its old
+	// offset, which the emoji typed next put inside a character.
+	use super::ops::block::{Unit, backspace};
+	let mut app = app("x\n");
+	frame(&mut app, 0.0);
+	let ed = app.ed.as_mut().expect("mounted");
+	ed.sel = Selection::caret(1);
+	ed.type_text(&mut app.ui, &mut app.doc, "/");
+	assert!(ed.menus.slash.is_some(), "`/` opens the menu");
+	ed.edit(&mut app.ui, &mut app.doc, |c, s| backspace(c, s, Unit::Line));
+	ed.type_text(&mut app.ui, &mut app.doc, "👍🏽");
+	assert!(ed.menus.slash.is_none(), "the menu closed with its `/` gone");
+	assert_eq!(&*app.doc.text.text(0..app.doc.text.len()), "👍🏽\n");
+}
+
+#[test]
 fn spaces_typed_at_a_heading_end_stay() {
 	let text = "# Title\n\nFirst paragraph.\n";
 	let mut app = app(text);

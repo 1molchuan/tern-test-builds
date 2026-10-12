@@ -837,6 +837,10 @@ pub fn move_lines(cx: &Ctx<'_>, down: bool) -> Outcome {
 		};
 		Selection { anchor: shift(sel.anchor), head: shift(sel.head), goal: sel.goal }
 	});
+	// A block moved down to the last line loses its line ending there: an
+	// end after that ending would shift past the text (which keeps its
+	// length).
+	after.clamp(text.len());
 	cx.tx(changes, after, EditKind::Replace)
 }
 
@@ -1426,6 +1430,8 @@ mod tests {
 		assert_eq!(run("a|\nb\nc", |cx| move_lines(cx, true)), "b\na|\nc");
 		assert_eq!(run("a|\nb", |cx| move_lines(cx, false)), "a|\nb");
 		assert_eq!(run("a\nb|", |cx| move_lines(cx, true)), "a\nb|");
+		// Onto the last, empty line: the selection's end stays in the text.
+		assert_eq!(run("[\n]", |cx| move_lines(cx, true)), "\n|");
 		assert_eq!(run("a|b\nc", |cx| duplicate_lines(cx, true)), "ab\na|b\nc");
 		assert_eq!(run("a|b\nc", |cx| duplicate_lines(cx, false)), "a|b\nab\nc");
 	}

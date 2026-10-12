@@ -211,6 +211,14 @@ pub fn split(ctx: &Ctx, sel: Selection) -> Option<Transaction> {
 			let (del, _) = replace(ctx, sel.range(), "", Pending::default(), false)?;
 			edits.extend(del);
 		}
+		// Deleting all of its text turned the paragraph into an empty block
+		// (the edit took its line ending): another one goes below it, as ⏎
+		// in an empty block adds.
+		if let Some((range, text)) = edits.last_mut().filter(|(r, _)| r.end > ix(span.end)) {
+			text.insert_str(0, eol);
+			let caret = range.start + eol.len();
+			return Some(tx(ctx, edits, sel, caret, EditKind::Insert));
+		}
 		let (edit, gap) = gap_after(ctx, ix(span.end));
 		let delta: isize = edits
 			.iter()
