@@ -8,7 +8,12 @@
 //! the latest request of their kind are dropped, so a slow answer never
 //! overwrites a newer one.
 
-use std::{collections::BTreeSet, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+	collections::{BTreeSet, HashMap},
+	path::PathBuf,
+	rc::Rc,
+	sync::Arc,
+};
 
 use serde_json::Value;
 
@@ -16,6 +21,7 @@ use crate::{
 	GitConfig,
 	ai::{Ai, Gateway},
 	ai_stage,
+	asset::Blob,
 	model::{
 		Change, Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, LineSel, Oid, Progress,
 		RangeDetail, Record, RepoPrefs, Rev, RowKind, Scope, Snapshot, Update, Whitespace,
@@ -483,6 +489,9 @@ pub struct RepoSession {
 	nav:                 Nav,
 	/// Latest tickets.
 	tickets:             Tickets,
+	/// Stored file reads by ticket ([`Self::read_blob`]): `None` until their
+	/// answer arrived.
+	blobs:               HashMap<u64, Option<Blob>>,
 }
 
 /// AI-assisted staging of the working tree ([`crate::ai_stage`]).
@@ -570,6 +579,7 @@ impl RepoSession {
 			canceled: Vec::new(),
 			nav: Nav::default(),
 			tickets: Tickets { snapshot, ..Tickets::default() },
+			blobs: HashMap::new(),
 		}
 	}
 
@@ -581,6 +591,32 @@ impl RepoSession {
 	/// Sends new call settings to the worker.
 	pub fn configure(&self, config: GitConfig) {
 		self.worker.submit(Job::Configure(config));
+	}
+
+	/// Starts reading stored file `spec` (`<rev>:<repo-relative path>`,
+	/// `:0:<path>` for the index) where the repository is, LFS pointers
+	/// resolved there; its answer arrives through [`Self::take_blob`] (the
+	/// repositories' waker fires). Media viewers call it for a revision's
+	/// file and a 3D model's siblings.
+	pub fn read_blob(&mut self, spec: String) -> u64 {
+		let ticket = self.worker.submit(Job::Blob { spec });
+		self.blobs.insert(ticket, None);
+		ticket
+	}
+
+	/// The answer to [`Self::read_blob`]'s `ticket`, once it arrived (taken
+	/// once).
+	pub fn take_blob(&mut self, ticket: u64) -> Option<Blob> {
+		if !matches!(self.blobs.get(&ticket), Some(Some(_))) {
+			return None;
+		}
+		self.blobs.remove(&ticket).flatten()
+	}
+
+	/// Forgets [`Self::read_blob`]'s `ticket`: its asker went (a viewer
+	/// closed), so its answer is dropped when it comes instead of kept.
+	pub fn cancel_blob(&mut self, ticket: u64) {
+		self.blobs.remove(&ticket);
 	}
 
 	/// Marks the views dirty.
@@ -741,7 +777,18 @@ impl RepoSession {
 				}
 			},
 			Event::Failed { what, error } => {
+				if let Some(slot) = self.blobs.get_mut(&ticket) {
+					*slot = Some(Blob::Failed(error));
+					return None;
+				}
 				self.failed(ticket, &what, &error, notes);
+			},
+			// Viewers take it; nothing the git views render changed.
+			Event::Blob { blob, .. } => {
+				if let Some(slot) = self.blobs.get_mut(&ticket) {
+					*slot = Some(blob);
+				}
+				return None;
 			},
 		}
 		self.touch();
@@ -2197,6 +2244,7 @@ mod tests {
 	use std::{
 		path::{Path, PathBuf},
 		process::Command,
+		sync::Arc,
 		time::{Duration, Instant},
 	};
 
@@ -2762,5 +2810,31 @@ mod tests {
 
 		Sides::apply(&mut sides, 8, update(&["x"], 0, &[], 0));
 		assert_eq!(shape(&sides), ((8, 0), 1, 0), "a new job starts over");
+	}
+
+	#[test]
+	fn blob_reads_answer_their_ticket_once_and_canceled_ones_never() {
+		use crate::asset::Blob;
+
+		let repo = TempRepo::new("blob", 1);
+		let (mut s, mut notes) = open(&repo);
+		let canceled = s.read_blob(String::from("HEAD:f0.txt"));
+		let read = s.read_blob(String::from("HEAD:f0.txt"));
+		let missing = s.read_blob(String::from("HEAD:nope.txt"));
+		s.cancel_blob(canceled);
+		let version = s.version;
+		let start = Instant::now();
+		let (mut got, mut gone) = (None, None);
+		while got.is_none() || gone.is_none() {
+			assert!(start.elapsed() < Duration::from_secs(15), "timed out; notes: {notes:?}");
+			s.poll(&mut notes, Quiet::default());
+			got = got.or_else(|| s.take_blob(read));
+			gone = gone.or_else(|| s.take_blob(missing));
+			std::thread::sleep(Duration::from_millis(15));
+		}
+		assert_eq!(got, Some(Blob::Bytes { bytes: Arc::from(&b"0\n"[..]), lfs: None }));
+		assert_eq!(gone, Some(Blob::Missing));
+		assert_eq!((s.take_blob(read), s.take_blob(canceled)), (None, None));
+		assert_eq!(s.version, version, "blob answers render nothing");
 	}
 }

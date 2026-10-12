@@ -81,13 +81,16 @@ use crate::{
 /// [`CONTROL_LEVEL`]).
 /// 35: tab resource ceilings ([`Spawn::limits`], [`PaneState::limits`],
 /// [`Reply::Welcome`]'s `room`, [`LIMITS_LEVEL`]).
+/// 36: git sessions read stored files for media viewers
+/// (`stencil_git::worker::Job::Blob`), and a git diff's media sides carry
+/// their bytes ([`GIT_BLOB_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 35;
+pub const VERSION: u32 = 36;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -140,6 +143,12 @@ pub const SQLITE_LEVEL: u32 = 33;
 /// The first level whose daemons relay control lines to windows
 /// ([`Request::Control`]).
 pub const CONTROL_LEVEL: u32 = 34;
+
+/// The first level whose daemons read stored files for a window's git
+/// sessions (`stencil_git::worker::Job::Blob`) and send a diff's media
+/// sides with their bytes (older ones send image sides only, binaries
+/// sized).
+pub const GIT_BLOB_LEVEL: u32 = 36;
 
 /// The first level whose daemons start a pane under its tab's resource
 /// ceilings ([`Spawn::limits`]); an older one would start it unconfined.

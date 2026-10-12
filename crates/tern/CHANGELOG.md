@@ -14,6 +14,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added background blob retrieval for media viewers, allowing viewing of arbitrary file revisions in Git sessions
+- Added support for rendering binary STL 3D models in diffs
 - Added block handles for dragging, reordering, and inserting blocks, and a slash palette for quick content creation
 - Added support for drag-and-drop of images, files, and URLs directly into Markdown documents
 - Added interactive popovers for inline editing of links, math equations, and diagram sources
@@ -27,6 +29,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Git diff media sides now include file bytes directly for improved viewer performance and reliability
 - Updated answer and user tool hover footers to fade in on hover and linger half a second
 - Increased copy and rewind glyph size to 24px with 24px hit boxes for better tap targets
 - Adjusted spacing between user tool buttons to 10px, ensuring hit boxes just meet

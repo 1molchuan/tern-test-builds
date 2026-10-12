@@ -4375,6 +4375,9 @@ fn git_json(id: u64, reply: &super::git::GitReply, max: usize) -> Option<String>
 		Event::StageUnits(_) => {
 			Event::StageUnits(Err(String::from("Too many changes to judge at once")))
 		},
+		Event::Blob { spec, .. } => {
+			Event::Blob { spec: spec.clone(), blob: stencil_git::asset::Blob::Failed(error) }
+		},
 		_ => Event::Failed { what: "result".into(), error },
 	};
 	serde_json::to_string(&GitReply::Event { ticket: *ticket, event }).ok()

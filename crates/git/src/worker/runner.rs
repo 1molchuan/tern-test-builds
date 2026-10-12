@@ -14,7 +14,7 @@ use std::{
 use parking_lot::{Condvar, Mutex};
 
 use super::{Engine, Event, Job};
-use crate::{Repo, ai_stage, cache, diff, model::DiffRequest, ops, read, redact, stream};
+use crate::{Repo, ai_stage, asset, cache, diff, model::DiffRequest, ops, read, redact, stream};
 
 /// Commits in a file's history.
 const FILE_HISTORY_LIMIT: usize = 2_000;
@@ -184,6 +184,7 @@ const fn kind(job: &Job) -> &'static str {
 		Job::Op(_) => "op",
 		Job::Configure(_) => "configure",
 		Job::StageUnits { .. } => "stage_units",
+		Job::Blob { .. } => "blob",
 	}
 }
 
@@ -286,6 +287,10 @@ impl Runner {
 			Job::StageUnits { tracked, untracked } => {
 				let units = ai_stage::read_units(repo, &tracked, &untracked);
 				return self.emit(ticket, Event::StageUnits(units));
+			},
+			Job::Blob { spec } => {
+				let blob = asset::blob(repo, &spec);
+				return self.emit(ticket, Event::Blob { spec, blob });
 			},
 		};
 		let event = event.unwrap_or_else(|(what, error)| Event::Failed {

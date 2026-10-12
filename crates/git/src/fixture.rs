@@ -1,6 +1,6 @@
 //! Repositories headless runs and goldens stage: the default one a headless
 //! git block opens ([`repo`]), the three `git tabs` opens ([`tabs`]) and the
-//! image changes `git image` compares ([`media`]).
+//! media changes `git open media` compares ([`media`]).
 //!
 //! All are built with a pinned identity, pinned dates and neither the
 //! user's git configuration (hooks, signing, default branch) nor an
@@ -192,18 +192,72 @@ pub fn media() -> Result<PathBuf, String> {
 /// Builds [`media`]'s repository in `dir/brand-kit`; returns its root.
 ///
 /// It commits a 480 × 320 PNG badge (`assets/badge.png`: a rounded card
-/// with transparent corners, a blue gradient and a disc) and an SVG mark
-/// (`icons/mark.svg`), then leaves both changed in the working tree: the
-/// badge recolored with its disc moved, the mark's shape redrawn.
+/// with transparent corners, a blue gradient and a disc), an SVG mark
+/// (`icons/mark.svg`) and a binary STL stand (`models/stand.stl`: a slab),
+/// then leaves all three changed in the working tree: the badge recolored
+/// with its disc moved, the mark's shape redrawn, the stand grown an
+/// upright and a lip.
 fn build_media(dir: &Path) -> Result<PathBuf, String> {
 	let mut b = Build::init(dir.join("brand-kit"))?;
 	b.write("README.md", "# Brand kit\n\nBadges and marks.\n")?;
 	b.write("assets/badge.png", &badge([[59, 108, 255], [68, 207, 255]], [340.0, 150.0]))?;
 	b.write("icons/mark.svg", MARK_OLD)?;
-	b.commit(TERN, "Add the badge and the mark")?;
+	b.write("models/stand.stl", &stl(&STAND_OLD))?;
+	b.commit(TERN, "Add the badge, the mark and the stand")?;
 	b.write("assets/badge.png", &badge([[124, 58, 237], [255, 138, 76]], [150.0, 170.0]))?;
 	b.write("icons/mark.svg", MARK_NEW)?;
+	b.write("models/stand.stl", &stl(&STAND_NEW))?;
 	Ok(b.root)
+}
+
+/// [`media`]'s committed stand: one slab (`[x0, y0, z0, x1, y1, z1]`, mm).
+const STAND_OLD: [[f32; 6]; 1] = [[0.0, 0.0, 0.0, 60.0, 40.0, 6.0]];
+
+/// [`media`]'s changed stand: the slab, an upright at its back and a lip
+/// at its front.
+const STAND_NEW: [[f32; 6]; 3] =
+	[[0.0, 0.0, 0.0, 60.0, 40.0, 6.0], [0.0, 30.0, 6.0, 60.0, 40.0, 50.0], [
+		0.0, 0.0, 6.0, 60.0, 4.0, 12.0,
+	]];
+
+/// A binary STL of axis-aligned `boxes` (`[x0, y0, z0, x1, y1, z1]`): an
+/// 80-byte header (not starting `solid`, which would read as ASCII), the
+/// triangle count, then 12 outward-facing triangles per box.
+fn stl(boxes: &[[f32; 6]]) -> Vec<u8> {
+	let mut out = Vec::with_capacity(84 + boxes.len() * 12 * 50);
+	let mut header = [b' '; 80];
+	let name = b"brand-kit stand";
+	header[..name.len()].copy_from_slice(name);
+	out.extend_from_slice(&header);
+	let count = u32::try_from(boxes.len() * 12).expect("a few boxes");
+	out.extend_from_slice(&count.to_le_bytes());
+	for &[x0, y0, z0, x1, y1, z1] in boxes {
+		let corner = |i: usize| {
+			[
+				if i & 1 == 0 { x0 } else { x1 },
+				if i & 2 == 0 { y0 } else { y1 },
+				if i & 4 == 0 { z0 } else { z1 },
+			]
+		};
+		// Each face: its normal and its corners counter-clockwise from outside.
+		let faces: [([f32; 3], [usize; 4]); 6] = [
+			([-1.0, 0.0, 0.0], [0, 4, 6, 2]),
+			([1.0, 0.0, 0.0], [1, 3, 7, 5]),
+			([0.0, -1.0, 0.0], [0, 1, 5, 4]),
+			([0.0, 1.0, 0.0], [2, 6, 7, 3]),
+			([0.0, 0.0, -1.0], [0, 2, 3, 1]),
+			([0.0, 0.0, 1.0], [4, 5, 7, 6]),
+		];
+		for (normal, [a, b, c, d]) in faces {
+			for tri in [[a, b, c], [a, c, d]] {
+				for v in normal.into_iter().chain(tri.into_iter().flat_map(corner)) {
+					out.extend_from_slice(&v.to_le_bytes());
+				}
+				out.extend_from_slice(&0_u16.to_le_bytes());
+			}
+		}
+	}
+	out
 }
 
 /// [`media`]'s PNG badge: a 480 × 320 card with 56 px rounded (transparent,

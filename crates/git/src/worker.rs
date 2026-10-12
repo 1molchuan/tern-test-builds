@@ -86,6 +86,12 @@ pub enum Job {
 		/// Untracked paths.
 		untracked: Vec<String>,
 	},
+	/// One stored version of a file for a viewer ([`crate::asset::blob`]),
+	/// answered by [`Event::Blob`].
+	Blob {
+		/// Git's `<rev>:<repo-relative path>` (`:0:<path>`: the index).
+		spec: String,
+	},
 }
 
 /// What AI staging judges ([`Job::StageUnits`]): the units of the unstaged
@@ -160,6 +166,13 @@ pub enum Event {
 	},
 	/// The AI staging units ([`Job::StageUnits`]), or why not.
 	StageUnits(Result<Units, String>),
+	/// A stored file read ([`Job::Blob`]).
+	Blob {
+		/// What was read, as asked.
+		spec: String,
+		/// What it holds.
+		blob: crate::asset::Blob,
+	},
 }
 
 /// Where a repository's jobs run: its [`Worker`] on this machine, or a

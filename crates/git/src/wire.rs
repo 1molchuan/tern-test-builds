@@ -4,13 +4,12 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_textbuf::{
 	Rope,
 	encoding::{Encoding, Eol, Meta, UTF_8},
 };
 
-use crate::asset::{ImageKind, Picture};
+use crate::asset::Side;
 
 /// A borrowed [`Rope`] serialized as its text, without copying it.
 struct Text<'a>(&'a Rope);
@@ -131,45 +130,97 @@ pub mod meta {
 	}
 }
 
-/// [`Picture`] on the wire: the bytes in base64, the kind re-sniffed.
-#[derive(Serialize, Deserialize)]
-pub struct PictureWire {
-	/// Width in px.
-	width:  u32,
-	/// Height in px.
-	height: u32,
-	/// An SVG document.
-	svg:    bool,
-	/// The encoded file, base64.
-	bytes:  String,
-}
+/// Bytes ([`Side::Media`], [`crate::asset::Blob::Bytes`]) as base64.
+pub mod bytes {
+	use std::sync::Arc;
 
-impl From<Picture> for PictureWire {
-	fn from(picture: Picture) -> Self {
-		Self {
-			width:  picture.width,
-			height: picture.height,
-			svg:    picture.kind == ImageKind::Svg,
-			bytes:  STANDARD.encode(&picture.bytes),
-		}
+	use serde::de::Error as _;
+	use stencil_encoding::base64::{Engine as _, STANDARD};
+
+	use super::{Deserialize, Deserializer, Serializer};
+
+	/// Writes the bytes in base64.
+	pub fn serialize<S: Serializer>(bytes: &Arc<[u8]>, s: S) -> Result<S::Ok, S::Error> {
+		s.serialize_str(&STANDARD.encode(bytes))
+	}
+
+	/// Reads the bytes back.
+	pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Arc<[u8]>, D::Error> {
+		let text = String::deserialize(d)?;
+		STANDARD
+			.decode(text)
+			.map(Arc::from)
+			.map_err(D::Error::custom)
 	}
 }
 
-impl TryFrom<PictureWire> for Picture {
-	type Error = String;
+/// [`Side`] as hosts send it: this build's forms, and an older host's
+/// `Image` (a preview of the picture), read as a media side with its bytes.
+#[derive(Deserialize)]
+pub enum SideWire {
+	/// [`Side::Empty`].
+	Empty,
+	/// [`Side::Text`].
+	Text {
+		/// Bytes.
+		size: u64,
+		/// The LFS object id.
+		lfs:  Option<String>,
+	},
+	/// [`Side::Media`] (an older host's binary side has no bytes).
+	Binary {
+		/// Bytes.
+		size:  u64,
+		/// The LFS object id.
+		lfs:   Option<String>,
+		/// The file.
+		#[serde(default, with = "bytes")]
+		bytes: Arc<[u8]>,
+	},
+	/// An older host's image side.
+	Image {
+		/// Its preview.
+		picture: OldPicture,
+		/// Bytes.
+		size:    u64,
+		/// The LFS object id.
+		lfs:     Option<String>,
+	},
+	/// [`Side::TooLarge`].
+	TooLarge {
+		/// Bytes.
+		size: u64,
+		/// The LFS object id.
+		lfs:  Option<String>,
+	},
+	/// [`Side::LfsMissing`].
+	LfsMissing {
+		/// The object id.
+		oid:  String,
+		/// The size the pointer records.
+		size: u64,
+	},
+}
 
-	fn try_from(wire: PictureWire) -> Result<Self, String> {
-		let bytes = STANDARD
-			.decode(wire.bytes)
-			.map_err(|error| format!("picture bytes: {error}"))?;
-		let kind = if wire.svg {
-			ImageKind::Svg
-		} else {
-			ImageKind::Raster(
-				stencil_image::Format::sniff(&bytes).ok_or("picture of an unknown format")?,
-			)
-		};
-		Ok(Self { kind, width: wire.width, height: wire.height, bytes: Arc::from(bytes) })
+/// An older host's image preview ([`SideWire::Image`]): only its encoded
+/// file is read.
+#[derive(Deserialize)]
+pub struct OldPicture {
+	/// The encoded file.
+	#[serde(with = "bytes")]
+	bytes: Arc<[u8]>,
+}
+
+impl From<SideWire> for Side {
+	fn from(wire: SideWire) -> Self {
+		match wire {
+			SideWire::Empty => Self::Empty,
+			SideWire::Text { size, lfs } => Self::Text { size, lfs },
+			SideWire::Binary { size, lfs, bytes } => Self::Media { size, lfs, bytes },
+			SideWire::Image { picture, size, lfs } => Self::Media { size, lfs, bytes: picture.bytes },
+			SideWire::TooLarge { size, lfs } => Self::TooLarge { size, lfs },
+			SideWire::LfsMissing { oid, size } => Self::LfsMissing { oid, size },
+		}
 	}
 }
 
@@ -215,7 +266,7 @@ mod tests {
 	use crate::{
 		GitConfig,
 		ai_stage::{Unit, UnitKind},
-		asset::{Assets, ImageKind, Picture, Side},
+		asset::{Assets, Blob, Side},
 		avatars::Avatar,
 		model::{
 			Change, CommitDetail, DiffDoc, DiffRequest, DiffRow, FileBases, FileChange, FileDoc, Hunk,
@@ -272,6 +323,7 @@ mod tests {
 			Job::Op(op()),
 			Job::Configure(GitConfig::default()),
 			Job::StageUnits { tracked: vec!["a.rs".into()], untracked: vec!["n.txt".into()] },
+			Job::Blob { spec: "HEAD:models/a.glb".into() },
 		];
 		for job in jobs {
 			assert_eq!(round(&job), job);
@@ -281,12 +333,6 @@ mod tests {
 	#[test]
 	fn events_round_trip() {
 		let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0";
-		let picture = Picture {
-			kind:   ImageKind::Raster(stencil_image::Format::Png),
-			width:  1,
-			height: 1,
-			bytes:  Arc::from(&png[..]),
-		};
 		let doc = DiffDoc {
 			request:   request(),
 			old_label: "old".into(),
@@ -309,7 +355,7 @@ mod tests {
 			dels:      1,
 			patchable: false,
 			assets:    Some(Box::new(Assets {
-				old: Side::Image { picture: Box::new(picture), size: 26, lfs: None },
+				old: Side::Media { size: 26, lfs: None, bytes: Arc::from(&png[..]) },
 				new: Side::LfsMissing { oid: "e".into(), size: 9 },
 			})),
 		};
@@ -388,6 +434,14 @@ mod tests {
 				paths: vec!["a.rs".into()],
 			})),
 			Event::StageUnits(Err("too many".into())),
+			Event::Blob {
+				spec: ":0:m/a.glb".into(),
+				blob: Blob::Bytes { bytes: Arc::from(&b"glTF\0"[..]), lfs: Some("e".into()) },
+			},
+			Event::Blob { spec: "HEAD:x".into(), blob: Blob::Missing },
+			Event::Blob { spec: "HEAD:x".into(), blob: Blob::TooLarge { size: 9 } },
+			Event::Blob { spec: "HEAD:x".into(), blob: Blob::LfsMissing { oid: "e".into(), size: 9 } },
+			Event::Blob { spec: "HEAD:x".into(), blob: Blob::Failed("boom".into()) },
 		];
 		for event in events {
 			assert_eq!(round(&event), event);
@@ -410,8 +464,16 @@ mod tests {
 	}
 
 	#[test]
-	fn unknown_picture_fails() {
-		let json = r#"{"width":1,"height":1,"svg":false,"bytes":"AAAA"}"#;
-		assert!(serde_json::from_str::<Picture>(json).is_err());
+	fn media_sides_read_older_hosts_forms() {
+		let media = Side::Media { size: 3, lfs: None, bytes: Arc::from(&b"a\0b"[..]) };
+		// On the wire as `Binary`, which older windows read (without bytes).
+		let json = serde_json::to_string(&media).expect("serialize");
+		assert_eq!(json, r#"{"Binary":{"size":3,"lfs":null,"bytes":"YQBi"}}"#);
+		// An older host's binary side: its size only.
+		let old: Side = serde_json::from_str(r#"{"Binary":{"size":7,"lfs":"e"}}"#).expect("parse");
+		assert_eq!(old, Side::Media { size: 7, lfs: Some("e".into()), bytes: Arc::from(&[][..]) });
+		// An older host's image side: its picture's bytes.
+		let json = r#"{"Image":{"picture":{"width":1,"height":1,"svg":false,"bytes":"YQBi"},"size":3,"lfs":null}}"#;
+		assert_eq!(serde_json::from_str::<Side>(json).expect("parse"), media);
 	}
 }

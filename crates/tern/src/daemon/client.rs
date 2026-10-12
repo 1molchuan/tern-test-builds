@@ -1173,6 +1173,17 @@ impl GitTrack {
 		self.events.lock().push_back((ticket, event));
 	}
 
+	/// Answers stored file read `ticket` of `spec` with why the daemon reads
+	/// none.
+	fn blob_too_old(&self, ticket: u64, spec: String) {
+		let why = git_too_old(&self.host, "show stored files there");
+		let blob = stencil_git::asset::Blob::Failed(why);
+		self
+			.events
+			.lock()
+			.push_back((ticket, stencil_git::worker::Event::Blob { spec, blob }));
+	}
+
 	/// Fails every mutation in flight (their answers are lost).
 	fn end_ops(&self) {
 		let ops: Vec<_> = self.ops.lock().drain().collect();
@@ -1281,6 +1292,15 @@ impl GitLine {
 			.is_some_and(|s| s.runs_git_host())
 	}
 
+	/// Whether the current connection's daemon reads stored files.
+	fn runs_blob(&self) -> bool {
+		self
+			.conn
+			.lock()
+			.upgrade()
+			.is_some_and(|s| s.runs_git_blob())
+	}
+
 	/// Sends git session `id` `request` on the current connection in the
 	/// current epoch (callers hold `down`, so none is sent across
 	/// [`Self::end`]).
@@ -1382,11 +1402,11 @@ impl GitLine {
 	/// re-sends its open at its history limit, then the reads still
 	/// unanswered but snapshots and refreshes (the open's snapshot answers
 	/// them); finds in flight and avatars not received yet are asked again
-	/// (staging units reads are answered "too old" by a daemon of an older
-	/// build now). Git requests queued on the link before it dropped are
-	/// dropped there (an older epoch) and none is queued while it is down,
-	/// so none reaches an engine before its open. A daemon that runs no git
-	/// (an older build now) gets nothing: the session drops its link.
+	/// (staging units and stored file reads are answered "too old" by a
+	/// daemon of an older build now). Git requests queued on the link before it
+	/// dropped are dropped there (an older epoch) and none is queued while it
+	/// is down, so none reaches an engine before its open. A daemon that runs
+	/// no git (an older build now) gets nothing: the session drops its link.
 	fn reopen(&self, shared: &Shared) {
 		let mut down = self.down.lock();
 		if !shared.runs_git() {
@@ -1399,6 +1419,7 @@ impl GitLine {
 			.map(|(&id, track)| (id, Arc::clone(track)))
 			.collect();
 		let host = shared.runs_git_host();
+		let blob = shared.runs_git_blob();
 		for (id, track) in tracks {
 			let Some(open) = track.open() else {
 				continue;
@@ -1409,6 +1430,12 @@ impl GitLine {
 				if !host && matches!(job, stencil_git::worker::Job::StageUnits { .. }) {
 					track.reads.lock().remove(&ticket);
 					track.stage_units_too_old(ticket);
+					continue;
+				}
+				// Nor stored files.
+				if !blob && let stencil_git::worker::Job::Blob { spec } = job {
+					track.reads.lock().remove(&ticket);
+					track.blob_too_old(ticket, spec);
 					continue;
 				}
 				self.send(id, &super::git::GitRequest::Job { ticket, job });
@@ -1910,6 +1937,12 @@ impl Shared {
 	/// AI staging units for git sessions.
 	pub(super) fn runs_git_host(&self) -> bool {
 		self.level.load(Ordering::Relaxed) >= super::wire::GIT_HOST_LEVEL
+	}
+
+	/// Whether the daemon reads stored files for git sessions' media
+	/// viewers.
+	pub(super) fn runs_git_blob(&self) -> bool {
+		self.level.load(Ordering::Relaxed) >= super::wire::GIT_BLOB_LEVEL
 	}
 
 	/// Opens every git session again on this connection, a reconnected
@@ -3600,6 +3633,11 @@ impl stencil_git::worker::Engine for GitSession {
 					// reopen asks one reached meanwhile).
 					Job::StageUnits { .. } if !*down && !self.line.runs_host() => {
 						self.track.stage_units_too_old(ticket);
+						return ticket;
+					},
+					// Nor stored files.
+					Job::Blob { spec } if !*down && !self.line.runs_blob() => {
+						self.track.blob_too_old(ticket, spec.clone());
 						return ticket;
 					},
 					// Its answer could never come while the link is down.
@@ -5415,6 +5453,44 @@ mod tests {
 		link.avatar("a@example.com", None);
 		assert!(link.avatars().is_empty());
 		assert!(git_sent(&sent).is_empty(), "nothing goes out");
+	}
+
+	/// Below [`super::super::wire::GIT_BLOB_LEVEL`] a stored file read is
+	/// answered here ("too old") without sending anything; from it on it
+	/// goes out.
+	#[test]
+	fn a_daemon_too_old_to_read_blobs_gets_no_blob_reads() {
+		use stencil_git::asset::Blob;
+
+		use super::super::git::GitRequest;
+
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		shared.welcomed(0, super::super::wire::GIT_BLOB_LEVEL - 1, None);
+		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
+		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
+		engine.submit(Job::Open);
+		sent.lock().clear();
+		let spec = String::from("HEAD:m.glb");
+		let read = engine.submit(Job::Blob { spec: spec.clone() });
+		let drained = engine.drain();
+		assert!(
+			matches!(&drained[..], [(t, Event::Blob { spec: s, blob: Blob::Failed(why) })]
+				if *t == read && *s == spec && why.ends_with("to show stored files there.")),
+			"{drained:?}"
+		);
+		assert!(git_sent(&sent).is_empty(), "nothing goes out");
+
+		shared.welcomed(0, super::super::wire::GIT_BLOB_LEVEL, None);
+		let read = engine.submit(Job::Blob { spec: spec.clone() });
+		assert!(
+			git_sent(&sent).iter().any(|r| matches!(
+				r,
+				GitRequest::Job { ticket, job: Job::Blob { spec: s } } if *ticket == read && *s == spec
+			)),
+			"{:?}",
+			git_sent(&sent)
+		);
 	}
 
 	/// Avatar asks go out once each, are asked again after a reconnect
