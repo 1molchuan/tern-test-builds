@@ -19,6 +19,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - macOS: right-clicking a misspelled word no longer freezes Tern on some Macs
+- omp: Esc-Esc rewind opened with the transcript scrolled back no longer shows just its bar at the top of an empty pane
 - VoiceOver's increment and decrement now change the glass HUD's Opacity and Blur instead of moving between them
 - Tern in the browser no longer stays blank in Safari 26
 - Tern in the browser opened at a plain `http://` address other than localhost (such as from a phone) now says it needs HTTPS instead of reporting no GPU adapter
