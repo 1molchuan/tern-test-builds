@@ -45,6 +45,9 @@ use crate::{
 /// Cells past which `auto` shows old and new side by side: a 120-column
 /// pane less a tool frame's insets.
 pub const SPLIT_CELLS: f32 = 112.0;
+/// Cells per tab stop: the `tab-size` of `.sf-diff` (content.css), which the
+/// indent guides ([`indent`]) must match.
+const TAB_CELLS: usize = 2;
 /// Lines longer than this (bytes) get no word emphasis.
 const EMPHASIS_MAX_BYTES: usize = 1000;
 
@@ -499,21 +502,29 @@ fn cells<A: 'static>(ui: &mut Ui<A>, row: NodeId, marker: &str, line: &SideLine)
 	t
 }
 
-/// The leading whitespace of `text` in cells (tabs count 4) and its indent
-/// unit (4 with tabs or a multiple of 4, else 2); `None` without any.
+/// The leading whitespace of `text` in cells (a tab advances to the next
+/// [`TAB_CELLS`] stop) and its indent unit (one tab with tabs, 4 for a
+/// multiple of 4 spaces, else 2); `None` without any.
 fn indent(text: &str) -> Option<(usize, usize)> {
 	let (mut width, mut tabs) = (0, false);
 	for b in text.bytes() {
 		match b {
 			b' ' => width += 1,
 			b'\t' => {
-				width += 4;
+				width = (width / TAB_CELLS + 1) * TAB_CELLS;
 				tabs = true;
 			},
 			_ => break,
 		}
 	}
-	(width >= 2).then_some((width, if tabs || width % 4 == 0 { 4 } else { 2 }))
+	let unit = if tabs {
+		TAB_CELLS
+	} else if width % 4 == 0 {
+		4
+	} else {
+		2
+	};
+	(width >= 2).then_some((width, unit))
 }
 
 /// The fold row between two hunks: `⋯ N unchanged lines` (just `⋯` when the

@@ -459,6 +459,8 @@
 	overflow: hidden;
 	user-select: text;
 	-webkit-user-select: text;
+	/* the diff's indent guides assume this (`TAB_CELLS` in kinds/diff.rs) */
+	tab-size: 2;
 }
 /* The source's full height belongs to its enclosing scroller, including
    its unmounted lines; clipping must not make it shrink to the viewport. */
