@@ -1,8 +1,9 @@
 //! Generates the [`Icon`] set from `svg/*.svg`: one variant per file (the
 //! kebab-case file stem in CamelCase), its name, embedded source, viewBox
 //! size and paint style (a root `stroke` attribute makes a stroke icon, a
-//! file that paints with `currentColor` a fill icon, any other file a color
-//! icon that keeps its own paint).
+//! file that paints with `currentColor` alone a fill icon, one that also
+//! paints colors of its own a mixed icon, any other file a color icon that
+//! keeps its own paint).
 
 use std::{
 	env,
@@ -93,12 +94,40 @@ fn entry(path: &Path) -> Entry {
 		.collect();
 	let style = if attr(root, "stroke").is_some() {
 		"Stroke"
-	} else if source.contains("currentColor") {
-		"Fill"
-	} else {
+	} else if !source.contains("currentColor") {
 		"Color"
+	} else if own_paint(&source) {
+		"Mixed"
+	} else {
+		"Fill"
 	};
 	Entry { name, variant, size: [w, h], style }
+}
+
+/// Whether `source` paints a color of its own: a `fill`, `stroke`,
+/// `stop-color` or `flood-color` attribute or declaration other than
+/// `currentColor`, `none`, `inherit` or `transparent`.
+fn own_paint(source: &str) -> bool {
+	const PAINTS: [&str; 4] = ["fill", "stroke", "stop-color", "flood-color"];
+	const NEUTRAL: [&str; 4] = ["currentColor", "none", "inherit", "transparent"];
+	PAINTS.iter().any(|name| {
+		source.match_indices(name).any(|(at, _)| {
+			let starts = source[..at]
+				.chars()
+				.next_back()
+				.is_some_and(|c| c.is_whitespace() || matches!(c, ';' | '"' | '{'));
+			let rest = source[at + name.len()..].trim_start();
+			let value = if let Some(v) = rest.strip_prefix("=\"") {
+				v.split('"').next()
+			} else if let Some(v) = rest.strip_prefix(':') {
+				v.split([';', '"', '}']).next()
+			} else {
+				None
+			};
+			starts
+				&& value.is_some_and(|v| !NEUTRAL.iter().any(|n| v.trim().eq_ignore_ascii_case(n)))
+		})
+	})
 }
 
 /// The value of attribute `name` in a start tag.
@@ -150,7 +179,7 @@ fn generate(entries: &[Entry]) -> String {
 	method(
 		&mut s,
 		"How it paints: a root `stroke` attribute makes a stroke icon, `currentColor` a fill icon, \
-		 its own colors a color icon.",
+		 `currentColor` beside colors of its own a mixed icon, its own colors a color icon.",
 		"style",
 		"IconStyle",
 		entries,
