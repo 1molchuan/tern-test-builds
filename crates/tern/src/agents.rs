@@ -31,6 +31,12 @@ const PATH_WAIT: Duration = Duration::from_secs(3);
 #[cfg(unix)]
 const PATH_POLL: Duration = Duration::from_millis(100);
 
+/// What an agent block runs to chat with ACP agent `id` (the palette's
+/// Agents rows, Settings › Agents › Default's choices).
+pub fn acp_command(id: &str) -> String {
+	format!("tern acp {id}")
+}
+
 /// An install or removal Settings started.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {

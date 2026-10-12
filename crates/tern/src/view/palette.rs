@@ -207,7 +207,7 @@ enum Action {
 	PluginCommand(usize),
 	/// Open a block of plugin type `n` of [`Palette::plugin_blocks`].
 	PluginBlock(usize),
-	/// Open a chat with agent `n` of [`Palette::agent_blocks`].
+	/// Open an agent block running command `n` of [`Palette::agent_blocks`].
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	AgentBlock(usize),
 }
@@ -278,8 +278,8 @@ pub struct Palette {
 	/// The plugin block types (`plugin.block`) the listed "New … block"
 	/// rows open (set while the rows are listed, which only reads the app).
 	plugin_blocks:  std::cell::RefCell<Vec<String>>,
-	/// The agent ids the listed "New … block" agent rows open (set while
-	/// the rows are listed).
+	/// The commands the listed "New … block" agent rows run (set while the
+	/// rows are listed).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	agent_blocks:   std::cell::RefCell<Vec<String>>,
 }
@@ -934,25 +934,40 @@ fn block_items(app: &Tern) -> Vec<Item> {
 	out
 }
 
-/// "New <name> block" for every ACP agent that can start now, remembered
-/// for the choice.
+/// "New <name> block" for every agent that can start now: omp while it is
+/// installed, then each available ACP agent. The one agent blocks run
+/// (New agent block) shows its chord. Their commands are remembered for
+/// the choice.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn agent_items(app: &Tern) -> Vec<Item> {
-	let mut ids = Vec::new();
+	let agents = &app.session.agents;
+	let omp = agents
+		.omp()
+		.then(|| ("omp", "omp", String::new(), String::from(crate::settings::DEFAULT_AGENT)));
+	let acp = agents.list().iter().filter(|a| a.available).map(|agent| {
+		let version = agent.version.clone().unwrap_or_default();
+		(&*agent.id, &*agent.name, version, crate::agents::acp_command(&agent.id))
+	});
+	let default = app.session.settings.agent_command.trim();
+	let mut commands = Vec::new();
 	let mut out = Vec::new();
-	for agent in app.session.agents.list().iter().filter(|a| a.available) {
+	for (id, name, version, command) in omp.into_iter().chain(acp) {
 		out.push(Item {
-			action: Action::AgentBlock(ids.len()),
+			action: Action::AgentBlock(commands.len()),
 			group:  "Agents".into(),
-			icon:   crate::program::Program::named(&agent.id).icon(),
-			label:  format!("New {} block", agent.name),
-			sub:    agent.version.clone().unwrap_or_default(),
-			keys:   Vec::new(),
+			icon:   crate::program::Program::named(id).icon(),
+			label:  format!("New {name} block"),
+			sub:    version,
+			keys:   if command == default {
+				Command::NewAgentBlock.keys()
+			} else {
+				Vec::new()
+			},
 			danger: false,
 		});
-		ids.push(agent.id.clone());
+		commands.push(command);
 	}
-	app.palette.agent_blocks.replace(ids);
+	app.palette.agent_blocks.replace(commands);
 	out
 }
 
@@ -1366,9 +1381,9 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 		},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::AgentBlock(n) => {
-			let id = app.palette.agent_blocks.borrow().get(n).cloned();
-			if let Some(id) = id {
-				app.session.new_agent_block(format!("tern acp {id}"));
+			let command = app.palette.agent_blocks.borrow().get(n).cloned();
+			if let Some(command) = command {
+				app.session.new_agent_block(command);
 				app.render();
 			}
 		},

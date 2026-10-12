@@ -95,7 +95,7 @@ fn choices(app: &Tern) -> Vec<(String, String, String)> {
 			.list()
 			.iter()
 			.filter(|a| a.available)
-			.map(|agent| (agent.name.clone(), format!("tern acp {}", agent.id), String::new()))
+			.map(|agent| (agent.name.clone(), crate::agents::acp_command(&agent.id), String::new()))
 			.collect(),
 	);
 	// No catalog on the web and iOS: omp alone.
