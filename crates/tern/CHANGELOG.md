@@ -21,7 +21,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
-- Restyled parked cards, implemented CSS support for text-fit
+- Parked panes: cards take the color of their state (idle dimmed, working slate, needing you red), with a larger badge and every card's name shown in the pile
 - omp and agent chats: Copy and Rewind on your messages are icons in a quiet line under the message's bottom-left corner, shown on hover, like the line under each answer
 - omp chats (Reader): the working line sits closer to the composer, and the plan's progress ends before the context window's size instead of over it
 - omp's panels and dialogs (jobs, session info, usage, context, sign-in, the ask sheet, pickers and more) follow the ⌘K palette: a titled head, roomy rows, buttons in a footer that show just their label with the key in their tooltip, and short pickers sized to their rows
