@@ -3396,11 +3396,11 @@ pub fn apply_edit<A: EditorHost>(app: &mut A, id: u64, changes: ChangeSet, kind:
 		};
 		let now = ui.now;
 		let before = view
-			.code_mut(0)
+			.code_mut()
 			.map_or_else(|| Selections::caret(0), |v| v.sels.clone());
 		let after = before.mapped(&changes);
 		let tx = Transaction { changes, before, after, kind, at_ms: now };
-		match view.code_mut(0) {
+		match view.code_mut() {
 			Some(code) => code.apply(ui, &mut doc, &tx),
 			None => doc.apply(&tx),
 		}

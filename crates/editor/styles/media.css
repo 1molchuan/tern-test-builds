@@ -477,6 +477,27 @@
 	pointer-events: none;
 }
 
+/* ---------- the media viewer (`MediaView`): hidden views keep their state
+   wherever it is hosted (file views, git compares, surface media nodes) */
+.ed-img.ed-off,
+.ed-img-tools.ed-off,
+.ed-mdl.ed-off,
+.ed-mdl-tools.ed-off,
+.ed-ext.ed-off,
+.ed-mcard.ed-off {
+	display: none;
+}
+/* its card (binary, too large, missing): the file view's metadata card look */
+.ed-mcard {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 16px;
+}
+
 /* ---------- picture in picture: a glance is fitted (a model home) and untouchable */
 .pip-glance {
 	.ed-img-stage,

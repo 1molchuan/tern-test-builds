@@ -1,97 +1,84 @@
-//! The editorial Markdown editor: Markdown rendered as a document you edit
-//! in place.
+//! The rendered Markdown editor: the host side of
+//! [`stencil_markdown::edit::Editor`].
 //!
-//! The source text is the only truth. The view renders it through kit's one
-//! Markdown builder ([`stencil_kit::markdown::Builder`]) with a source-map
-//! sink, and every intent (typing, ⌫, ⏎, ⌘B, a slash-menu choice, a block
-//! drag) becomes a source [`Transaction`] from [`ops`], applied to the
-//! shared [`Document`] (one history with Source mode) and reported through
-//! [`EditorHost::edited`]. Nothing is ever serialized from a tree, so bytes
-//! the user did not touch never change.
+//! The editor itself (document tree, transactions, commands, keymap, input
+//! rules, the view drawing the tree into `stencil-ui` and every input
+//! intent) lives in `stencil-markdown`; this module plugs it into a file
+//! view:
 //!
-//! **DOM.** `div.mde` (the scroller, the focus node with an
-//! [`stencil_ui::EditContext`]) holds `div.mde-col`, the reading column:
-//! one `section.mde-chunk` per chunk, and the overlays — `div.mde-over` (a
-//! painter drawing the selection and the caret in the host's caret style,
-//! with its glide, trails and pulses; no DOM per caret move),
-//! the block handle, the drop line, popovers. Every chunk is mounted; each
-//! section is `content-visibility: auto`, so only the ones near the viewport
-//! lay out and paint, the rest standing at the height they last laid out
-//! at (else an estimate from their lines, [`chunks::Chunk::estimate`]), and
-//! the scroller's scroll anchoring keeps what the viewport shows still
-//! while sections lay out for the first time. Hit testing, selection rects,
-//! handles and margin marks read only the chunks near the viewport, where
-//! inline code views attach too.
+//! - **Text.** The file is a [`Document`] (a rope with one undo history shared
+//!   with Source mode, other windows and git gutters). Every change the editor
+//!   reports ([`EditorEvent::Changed`]) becomes a [`Transaction`] applied to
+//!   the document and told to the host ([`EditorHost::edited`]); every change
+//!   from elsewhere (Source mode, undo/redo, another window, a reload) is
+//!   replayed into the editor from [`Document::since`] ([`Editor::read_text`]),
+//!   which re-reads only the blocks it touched.
+//! - **Input.** The scroller's handlers re-borrow the editor through
+//!   [`EditorHost::editor`] ([`input`]): key presses, text input and the
+//!   pointer go to the editor; undo and redo are the document's.
+//! - **Node views.** Math, figures, images and code highlighting are kit's
+//!   ([`nodes::KitViews`]).
+//! - **Painting.** The caret (in the host's caret style, with its glide, blink,
+//!   trails and pulses), the selection, the gap cursor, a selected node's ring,
+//!   the IME composition and the git change marks are drawn over the column by
+//!   [`overlay`] from the editor's geometry.
+//! - **Chrome.** Menus and popovers around the document (slash menu, bubble
+//!   bar, block handle, link card, source popovers, language chip, drops) plug
+//!   in at the dispatch points of [`chrome`].
 //!
-//! **Updates.** [`MarkdownEditor::show`] replays [`Document::since`]:
-//! each change re-chunks only around itself, re-parses only the chunks it
-//! touched and rebuilds only their DOM (an edit inside a code block's body
-//! rebuilds nothing: the inline code view shows it).
+//! **DOM.** `div.mde` (the scroller) holds `div.mde-col` (the reading
+//! column), which holds the editor's view root (`div.md`, the focus node
+//! with the edit context: one `section.mde-chunk` per run of top-level
+//! blocks, `content-visibility: auto`), the overlay painter
+//! (`div.mde-over`) and, while composing, the marked text
+//! (`span.mde-preedit`).
 //!
-//! **Positions.** A caret is a source offset. The builder's sink records
-//! which text node draws which run, so an offset maps to a DOM text
-//! position ([`stencil_ui::TextPos`]) and back through the chunk's
-//! [`stencil_markdown::SourceMap`]; caret and selection rects come from
-//! [`stencil_ui::Document::caret_rect`] / [`stencil_ui::Document::text_rects`].
-//! Hidden syntax is never a caret stop ([`ops::nav`]).
+//! **Positions.** The host speaks source offsets (selections, the ⌘E
+//! anchor, goto, git lines); the editor maps them to tree positions
+//! ([`Editor::pos_of`], [`Editor::offset_of`]).
 //!
-//! **Code blocks** are inline [`CodeView`]s over the fence body (slots from
-//! 1; slot 0 is the block's own code view): the caret moves into them and
-//! back through [`EditorHost::code_exit`].
+//! **Accessibility.** The blocks on screen are the edit context's text
+//! window for assistive technologies, with the selection in it ([`a11y`]);
+//! a selection they make there comes back as the editor's.
 //!
-//! **Images** decode on workers: raster pixels upload once, preserving their
-//! source size and density, while parsed SVG commands stay retained and
-//! paint at the current size without device-scale raster jobs.
+//! **`PiP`.** While an ancestor has `.pip-moving` (the picture-in-picture
+//! morph) the editor reads no outside changes, lands no images or
+//! highlights and measures nothing: the pane lays out once at its final
+//! size and the editor catches up then. Under `.pip-glance` the overlay is
+//! hidden and the pointer ignored (`mdedit.css`), and the caret neither
+//! blinks nor glides (no frames).
 //!
-//! Keys: see [`keys`]. `PiP`: `.pip-glance` hides the handles and ignores
-//! the pointer; `.pip-moving` defers chunk syncs until the morph ends (the
-//! pane is laid out once at its final size).
+//! Keys: see [`keys`].
 
-mod chunks;
+mod a11y;
+mod chrome;
 mod input;
 pub mod keys;
-mod menus;
-pub mod ops;
+pub mod nodes;
 mod overlay;
 #[cfg(test)]
 mod tests;
-mod view;
 
 use std::{cell::RefCell, fmt::Write as _, ops::Range, rc::Rc, sync::Arc};
 
+pub(crate) use chrome::clipboard::{menu_command, menu_diagram};
 pub use input::run_chord;
-pub(crate) use input::{menu_command, menu_diagram};
-use rustc_hash::FxHashMap;
 use stencil_kit::{
 	caret::{self, CursorStyle},
-	markdown::Picture,
+	markdown::Hooks,
 };
-use stencil_textbuf::{Bias, Selection, Transaction};
-use stencil_ui::{EditContext, ImageKey, NodeId, Ui, gfx, ui};
+use stencil_markdown::edit::{
+	Attrs, Editor, EditorEvent, Image, Node, NodeType, Output, Selection as TreeSelection,
+	commands::blocks, view::input as view_input,
+};
+use stencil_textbuf::{ChangeSet, Selection, Selections, Transaction};
+use stencil_ui::{NodeId, Ui, paint, ui};
 
-use self::{
-	chunks::Chunks,
-	menus::Menus,
-	ops::Pending,
-	overlay::Overlay,
-	view::{Dom, InlineCode},
-};
+use self::{input::Did, nodes::KitViews, overlay::Overlay};
 use crate::{
-	CodeView, Document, EditorHost, Waker,
-	code::Exit,
+	Document, EditorHost, Waker,
 	document::{Change, Since},
-	work,
 };
-
-/// Raster images wider than this (device px) are scaled down on decode:
-/// the column never shows more. SVGs remain vector images.
-const IMAGE_MAX_PX: u32 = 2048;
-/// The column's left margin that selects whole blocks and holds the
-/// handles (px, `mdedit.css` `.mde-col` padding).
-pub const MARGIN_PX: f32 = 56.0;
-/// Auto-scroll speed while a drag holds the pointer past an edge (px per
-/// frame at 120 Hz, per px beyond the edge).
-const AUTOSCROLL: f32 = 0.35;
 
 /// Where the rendered and source views line up across the ⌘E toggle.
 ///
@@ -105,210 +92,598 @@ pub struct Anchor {
 	pub y:      f32,
 }
 
-/// What the view shows of an asset (a Markdown image).
-enum Asset {
-	/// Asked from the host.
-	Requested,
-	/// Being decoded.
-	Decoding(work::Handle<Result<Decoded, String>>),
-	/// Uploaded raster.
-	Ready(ImageKey, [f32; 2]),
-	/// Retained SVG commands.
-	Vector(Arc<gfx::Svg>),
-	/// Missing or undecodable.
-	Missing,
-}
-
-/// A worker's decoded asset, ready for upload or retained painting.
-enum Decoded {
-	/// Premultiplied pixels with their natural size in CSS px.
-	Raster(stencil_image::PremulBitmap, [f32; 2]),
-	/// Parsed SVG commands, independent of the device scale.
-	Vector(Arc<gfx::Svg>),
-}
-
-/// State the builder's hooks share with the view.
-#[derive(Default)]
-pub(crate) struct Shared {
-	/// Images by source as written.
-	assets:   FxHashMap<String, Asset>,
-	/// Sources to ask the host for.
-	requests: Vec<String>,
-	/// Code blocks the last build asked a view for: (block, host element).
-	codes:    Vec<(u32, NodeId)>,
-}
-
-impl Shared {
-	/// What an image shows now; a first sight asks the host for it.
-	fn picture(&mut self, src: &str) -> Picture {
-		match self.assets.get(src) {
-			Some(Asset::Ready(key, size)) => Picture::Ready { key: *key, size: *size },
-			Some(Asset::Vector(svg)) => Picture::Vector { svg: Arc::clone(svg) },
-			Some(Asset::Missing) => Picture::Missing,
-			Some(_) => Picture::Loading { size: None },
-			None => {
-				self.assets.insert(src.to_owned(), Asset::Requested);
-				self.requests.push(src.to_owned());
-				Picture::Loading { size: None }
-			},
-		}
-	}
-}
-
-/// An IME composition shown at the caret.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Preedit {
-	/// The marked text.
-	text: String,
-}
-
-/// The editorial Markdown editor of one file block (see the module docs).
+/// The rendered Markdown editor of one file block (see the module docs).
 pub struct MarkdownEditor {
 	/// The host's block id.
-	id:            u64,
-	/// `div.mde`.
-	root:          NodeId,
-	/// `div.mde-col`.
-	col:           NodeId,
-	/// `div.mde-over`.
-	over:          NodeId,
+	id:          u64,
+	/// `div.mde`, the scroller.
+	root:        NodeId,
+	/// `div.mde-col`, the column.
+	col:         NodeId,
+	/// `div.mde-over`, the overlay painter.
+	over:        NodeId,
 	/// What the overlay painter draws.
-	overlay:       Rc<RefCell<Overlay>>,
-	/// The document as chunks.
-	chunks:        Chunks,
-	/// The DOM of every chunk, by chunk key.
-	doms:          FxHashMap<u64, Dom>,
-	/// Some chunk has no DOM or a stale one (built on the next refresh).
-	unbuilt:       bool,
-	/// The chunks near the viewport, laid out (indices into `chunks.list`).
-	near:          Range<usize>,
-	/// The document version shown (`None`: never shown).
-	version:       Option<u64>,
-	/// The selection (document offsets).
-	sel:           Selection,
-	/// Marks the next typed text takes (collapsed ⌘B/⌘I).
-	pending:       Pending,
-	/// The x vertical motion aims for (viewport px).
-	goal:          Option<f32>,
-	/// Whether edits are allowed (phase 1c shows the document read-only).
-	editable:      bool,
+	overlay:     Rc<RefCell<Overlay>>,
+	/// The editor.
+	editor:      Editor,
+	/// Kit's node views' state.
+	kit:         KitViews,
+	/// The document version the editor shows (`None`: never shown, or out
+	/// of step: the next show reads the whole text).
+	version:     Option<u64>,
+	/// A selection taken over from the other mode, placed at the next
+	/// [`Self::set_anchor`] or tick.
+	taken:       Option<Selection>,
 	/// When the caret blink phase started.
-	epoch:         f64,
-	/// The host's caret style ([`MarkdownEditor::set_cursor`]).
-	cursor:        CursorStyle,
+	epoch:       f64,
+	/// The host's caret style ([`Self::set_cursor`]).
+	cursor:      CursorStyle,
 	/// Where the caret shows mid-glide and the boxes its effects run
 	/// between (column px).
-	travel:        caret::Motion,
+	travel:      caret::Motion,
 	/// The selection head when `travel` was last fed: the caret's box
 	/// changing under the same head is a re-layout, which jumps.
-	travel_head:   Option<usize>,
-	/// The IME composition.
-	preedit:       Option<Preedit>,
-	/// Block selection: selected units' document ranges.
-	picked:        Vec<Range<usize>>,
-	/// The unit under the last context-menu press (the menu's Copy takes it
-	/// when nothing is selected).
-	menu_unit:     Option<Range<usize>>,
-	/// The mermaid source of the diagram under the last context-menu press
-	/// (Copy Image, Copy Mermaid Source).
-	menu_diagram:  Option<String>,
-	/// Hooks' shared state.
-	shared:        Rc<RefCell<Shared>>,
-	/// Inline code views (fence bodies).
-	codes:         Vec<InlineCode>,
-	/// The next inline code slot.
-	next_slot:     u32,
-	/// The viewport's size, as last laid out.
-	size:          [f32; 2],
-	/// Menus, popovers, handles.
-	menus:         Menus,
-	/// The window's waker (decodes).
-	waker:         Waker,
-	/// Needs a chunk sync / overlay refresh on the next tick.
-	dirty:         bool,
+	travel_head: Option<usize>,
+	/// The marked text of an IME composition (`span.mde-preedit`).
+	preedit_el:  Option<NodeId>,
+	/// The scroller's size, as last laid out.
+	size:        [f32; 2],
+	/// The overlay needs recomputing on the next tick.
+	dirty:       bool,
 	/// The mode toggle's cross-fade started here.
-	fade:          Option<f64>,
-	/// Chunks rebuilt so far (tests and perf reports).
-	rebuilt:       u64,
-	/// A pointer drag in progress.
-	drag:          Option<input::Drag>,
-	/// The pointer's y while a drag holds it (auto-scroll near edges).
-	autoscroll:    Option<f32>,
-	/// The composition's inline element while composing.
-	preedit_el:    Option<NodeId>,
-	/// Where the composition started (its chunk rebuilds after it).
-	preedit_chunk: Option<usize>,
-	/// The empty block of an empty document.
-	empty:         Option<NodeId>,
+	fade:        Option<f64>,
+	/// The last pointer point of a drag (sent again every frame while the
+	/// drag lasts, so autoscroll goes on).
+	drag_at:     Option<(f32, f32)>,
 	/// The git changes against the host's bases (margin marks).
-	git:           crate::code::git::Changes,
+	git:         crate::code::git::Changes,
 	/// The status summary ([`Self::summary`]).
-	summary:       String,
-	/// What the summary was made for: (selection, blocks picked, version).
-	summary_of:    Option<(Selection, usize, Option<u64>)>,
+	summary:     String,
+	/// What the summary was made for: (selection, version).
+	summary_of:  Option<(TreeSelection, u64)>,
+	/// The chrome's state (menus, popovers, handle).
+	chrome:      chrome::Chrome,
+	/// The accessibility text window last published.
+	a11y:        a11y::Window,
+	/// What the window was scheduled for: (selection, version, scroll,
+	/// size).
+	a11y_of:     Option<(TreeSelection, u64, [f32; 2], [f32; 2])>,
+	/// When the window is due (0: not due).
+	a11y_due:    f64,
+}
+
+/// Kit's hooks for block `id`: figures' Open shows the diagram large on
+/// hosts that do.
+fn hooks<A: EditorHost>(id: u64) -> Hooks<A> {
+	Hooks {
+		on_open: A::VIEWS_DIAGRAMS.then(|| {
+			Rc::new(move |app: &mut A, _: usize, source: &str, _: NodeId| app.view_diagram(id, source))
+				as stencil_kit::markdown::OnOpen<A>
+		}),
+		..Hooks::default()
+	}
 }
 
 impl MarkdownEditor {
 	/// Mounts the editor of block `id` into `parent`; `waker` wakes the
-	/// window when an image decode lands.
+	/// window when an image decode or a highlight lands. It shows nothing
+	/// until [`Self::show`] and is read-only until [`Self::set_editable`].
 	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, waker: Waker) -> Self {
 		let r = ui!(ui, parent =>
 			<div class="mde" aria-label="Document" spellcheck="false">
-				<div ref=col class="mde-col md">
-					<div ref=over class="mde-over" aria-hidden="true"/>
-				</div>
+				<div ref=col class="mde-col"/>
 			</div>
 		);
-		ui.set_edit_context(r.root, Some(EditContext { multiline: true, read_only: true }));
+		let mut kit = KitViews::new(waker);
+		let mut editor = Editor::mount(ui, r.col, "", &mut kit.views(&hooks::<A>(id)));
+		editor.set_editable(ui, false);
+		let over = ui!(ui, r.col => <div class="mde-over" aria-hidden="true"/>).root;
 		let overlay = Rc::new(RefCell::new(Overlay::default()));
-		ui.set_painter(r.over, Some(overlay::painter(Rc::clone(&overlay))));
-		input::wire(ui, r.root, id);
-		let menus = Menus::mount(ui, r.col, id);
+		ui.set_painter(over, Some(overlay::painter(Rc::clone(&overlay))));
+		input::wire(ui, r.root, editor.root(), id);
 		Self {
 			id,
 			root: r.root,
 			col: r.col,
-			over: r.over,
+			over,
 			overlay,
-			chunks: Chunks::new(String::new(), "\n"),
-			doms: FxHashMap::default(),
-			unbuilt: true,
-			near: 0..0,
+			editor,
+			kit,
 			version: None,
-			sel: Selection::caret(0),
-			pending: Pending::default(),
-			goal: None,
-			editable: false,
+			taken: None,
 			epoch: 0.0,
 			cursor: CursorStyle::PLAIN,
 			travel: caret::Motion::default(),
 			travel_head: None,
-			preedit: None,
-			picked: Vec::new(),
-			menu_unit: None,
-			menu_diagram: None,
-			shared: Rc::new(RefCell::new(Shared::default())),
-			codes: Vec::new(),
-			next_slot: 1,
+			preedit_el: None,
 			size: [0.0, 0.0],
-			menus,
-			waker,
 			dirty: true,
 			fade: None,
-			rebuilt: 0,
-			drag: None,
-			autoscroll: None,
-			preedit_el: None,
-			preedit_chunk: None,
-			empty: None,
+			drag_at: None,
+			git: crate::code::git::Changes::default(),
 			summary: String::new(),
 			summary_of: None,
-			git: crate::code::git::Changes::default(),
+			chrome: chrome::Chrome::default(),
+			a11y: a11y::Window::default(),
+			a11y_of: None,
+			a11y_due: 0.0,
 		}
 	}
 
+	/// The root element (`div.mde`: visibility, measurement).
+	pub const fn root(&self) -> NodeId {
+		self.root
+	}
+
+	/// The selection (document offsets).
+	pub fn selection(&self) -> Selection {
+		let (anchor, head) = self.editor.selection_offsets();
+		Selection::new(anchor, head)
+	}
+
+	/// Textblocks drawn or redrawn so far (perf checks: a keystroke redraws
+	/// one).
+	pub const fn rebuilt(&self) -> u64 {
+		self.editor.view().rebuilt()
+	}
+
+	/// Whether edits are allowed.
+	pub const fn editable(&self) -> bool {
+		self.editor.editable()
+	}
+
+	/// Allows or refuses edits (read-only documents): a read-only editor
+	/// still moves its selection and copies; the caret shows while editable.
+	pub fn set_editable<A: EditorHost>(&mut self, ui: &mut Ui<A>, editable: bool) {
+		if self.editor.editable() == editable {
+			return;
+		}
+		self.editor.set_editable(ui, editable);
+		ui.toggle_class(self.root, "editable", editable);
+		self.dirty = true;
+	}
+
+	/// Sets the host's caret style: the caret's shape, blink, glide and the
+	/// trails and pulses it leaves (focused, motion not reduced).
+	pub fn set_cursor<A: 'static>(&mut self, ui: &mut Ui<A>, style: CursorStyle) {
+		if style == self.cursor {
+			return;
+		}
+		self.cursor = style;
+		self.overlay.borrow_mut().shape = style.shape;
+		// The caret's cell (a character's width) is measured anew on the
+		// next tick.
+		self.dirty = true;
+		ui.mark_paint(self.over);
+		let now = ui.now;
+		ui.wake_at(now);
+	}
+
+	/// Turns input methods (IME) on or off ([`stencil_ui::Document::set_ime`]).
+	pub fn set_ime<A: 'static>(&self, ui: &mut Ui<A>, on: bool) {
+		ui.set_ime(self.editor.root(), on);
+	}
+
+	/// Shows `doc`: replays its changes since the version last shown into
+	/// the editor (which re-reads only the blocks they touched).
+	pub fn show<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		self.sync(ui, doc, None);
+	}
+
+	/// Catches the editor up with `doc`; `selection` (offsets in the new
+	/// text, an undo's) replaces the mapped selection.
+	fn sync<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		selection: Option<(usize, usize)>,
+	) {
+		if self.version == Some(doc.version) {
+			return;
+		}
+		let _span = tracing::trace_span!("md_show", version = doc.version).entered();
+		let edits = match self.version.map(|v| doc.since(v)) {
+			Some(Since::Current) => Some(Vec::new()),
+			Some(Since::Changes(changes)) => outside_edits(changes.map(|(_, c)| c)),
+			Some(Since::Lost) | None => None,
+		};
+		let src = doc.text.text(0..doc.text.len());
+		let (edits, selection) = if let Some(edits) = edits {
+			(edits, selection)
+		} else {
+			// The whole text is read again: a fresh view's caret starts at
+			// the top, a shown one keeps its offsets.
+			let (a, h) = match self.version {
+				Some(_) => self.editor.selection_offsets(),
+				None => (0, 0),
+			};
+			let keep = (a.min(src.len()), h.min(src.len()));
+			(vec![(0..self.editor.text().len(), src.len())], selection.or(Some(keep)))
+		};
+		let hooks = hooks::<A>(self.id);
+		self
+			.editor
+			.read_text(ui, &edits, &src, selection, &mut self.kit.views(&hooks));
+		self.version = Some(doc.version);
+		// Selection changes only: the host reads the selection when told.
+		self.settle();
+		self.dirty = true;
+		self.note_summary(doc);
+	}
+
+	/// Drops the events of a call that changes no text (a selection
+	/// placed by the host, an outside change read).
+	fn settle(&mut self) {
+		for ev in self.editor.take_events() {
+			debug_assert!(!matches!(ev, EditorEvent::Changed(_)), "a text change went unapplied");
+		}
+	}
+
+	/// Takes the events the editor queued: text changes go to `doc` (and
+	/// the host, through `out`), the rest to the chrome and the host.
+	fn drain<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document, out: &mut Vec<Did>) {
+		let events = self.editor.take_events();
+		if events.is_empty() {
+			return;
+		}
+		for ev in events {
+			if chrome::event(self, ui, &ev) {
+				continue;
+			}
+			match ev {
+				EditorEvent::Changed(change) => {
+					if let Some(tx) = self.commit(ui, doc, &change) {
+						out.push(Did::Edited(tx));
+					}
+				},
+				EditorEvent::SelectionChanged => {
+					self.epoch = ui.now;
+					if !out.iter().any(|d| matches!(d, Did::Moved)) {
+						out.push(Did::Moved);
+					}
+				},
+				EditorEvent::Open(href, beside) => out.push(Did::Open(input::target_of(&href), beside)),
+				EditorEvent::ContextMenu { x, y, pos } => {
+					self.chrome.clipboard.menu = chrome::clipboard::menu_at(self, ui, x, y, pos);
+					out.push(Did::Menu(x, y));
+				},
+				// The task toggle's change came first; the slash menu and
+				// the link card are the chrome's (not consumed until they
+				// land, see `chrome`).
+				EditorEvent::ToggleTask(_)
+				| EditorEvent::LinkCard { .. }
+				| EditorEvent::Slash { .. }
+				| EditorEvent::SlashExit => {},
+			}
+		}
+		self.dirty = true;
+	}
+
+	/// Applies one of the editor's changes to `doc`: its history records it
+	/// (a forced group break first when the change asks for one). The
+	/// transaction applied, for the host.
+	fn commit<A: 'static>(
+		&mut self,
+		ui: &Ui<A>,
+		doc: &mut Document,
+		change: &Output,
+	) -> Option<Transaction> {
+		let edits = change
+			.edits
+			.iter()
+			.map(|e| (e.range.clone(), Arc::<str>::from(e.text.as_str())));
+		let changes = match ChangeSet::from_edits(doc.text.len(), edits) {
+			Ok(cs) if cs.is_empty() => return None,
+			Ok(cs) => cs,
+			Err(e) => {
+				// The editor's text and the document's disagree: read the
+				// document afresh at the next show.
+				tracing::warn!("a Markdown edit did not apply to the document: {e}");
+				self.version = None;
+				return None;
+			},
+		};
+		// A popover's live edits are one undo step: one caret, one time,
+		// a coalescing kind.
+		let group = chrome::edit_group(self);
+		let ((a, h), (a2, h2), kind, at_ms) = match group {
+			Some((at, since)) => ((at, at), (at, at), stencil_textbuf::EditKind::Insert, since),
+			None => (change.before, change.after, change.kind, ui.now),
+		};
+		let tx = Transaction {
+			changes,
+			before: Selections::single(Selection::new(a, h)),
+			after: Selections::single(Selection::new(a2, h2)),
+			kind,
+			at_ms,
+		};
+		if change.break_group {
+			doc.history.break_group();
+		}
+		let current = self.version == Some(doc.version);
+		doc.apply(&tx);
+		// The editor already shows its own change; out of step, it reads
+		// the whole text again.
+		self.version = current.then_some(doc.version);
+		Some(tx)
+	}
+
+	/// Undo (`redo` false) or redo: the document's history; the editor
+	/// reads the change back with the selection it restores.
+	fn history<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document, redo: bool) -> Did {
+		if !self.editor.editable() || doc.read_only() {
+			return Did::Refused;
+		}
+		let tx = if redo { doc.redo() } else { doc.undo() };
+		let Some(tx) = tx else {
+			return Did::Nothing;
+		};
+		let sel = tx.after.primary();
+		self.sync(ui, doc, Some((sel.anchor, sel.head)));
+		self.epoch = ui.now;
+		Did::Edited(tx)
+	}
+
+	/// Moves the caret (a collapsed selection) to `offset` and centers it
+	/// in the viewport (⌃G, a find match, a git change).
+	pub fn goto<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, offset: usize) {
+		self.show(ui, doc);
+		let at = offset.min(self.editor.text().len());
+		self.select(ui, at, at);
+		let head = self.editor.state().selection.head();
+		let h = self.editor.coords_at_pos(ui, head, 1).map_or(0.0, |r| r.h);
+		let view = self.viewport(ui);
+		self.place(ui, head, (view.h - h) / 2.0);
+		overlay::update(self, ui);
+		self.epoch = ui.now;
+		self.note_summary(doc);
+	}
+
+	/// Selects `anchor..head` (source offsets), scrolling the head into
+	/// view.
+	fn select<A: EditorHost>(&mut self, ui: &mut Ui<A>, anchor: usize, head: usize) {
+		let hooks = hooks::<A>(self.id);
+		self
+			.editor
+			.select_offsets(ui, anchor, head, &mut self.kit.views(&hooks));
+		self.settle();
+		self.dirty = true;
+		overlay::update(self, ui);
+	}
+
+	/// Scrolls to the heading with slug `slug` (a `#slug` link) and puts
+	/// the caret there; false when the document has none.
+	pub fn goto_anchor<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		slug: &str,
+	) -> bool {
+		self.show(ui, doc);
+		let mut found = None;
+		self.editor.state().doc.descendants(&mut |node, pos, _, _| {
+			if found.is_some() {
+				return false;
+			}
+			if node.kind() == NodeType::Heading && heading_slug(node) == slug {
+				found = Some(pos + 1);
+			}
+			!node.is_textblock()
+		});
+		let Some(pos) = found else {
+			return false;
+		};
+		let at = self.editor.offset_of(pos);
+		self.select(ui, at, at);
+		self.place(ui, pos, 16.0);
+		overlay::update(self, ui);
+		self.epoch = ui.now;
+		self.note_summary(doc);
+		true
+	}
+
+	/// Gives the editor keyboard focus.
+	pub fn focus<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if ui.focused() != Some(self.editor.root()) {
+			ui.focus(self.editor.root());
+		}
+		self.epoch = ui.now;
+		self.dirty = true;
+	}
+
+	/// Takes the selection over from the other mode (source offsets; the
+	/// nearest caret positions), placed at the next [`Self::set_anchor`]
+	/// or tick.
+	pub const fn take_selection(&mut self, sel: Selection) {
+		self.taken = Some(sel);
+		self.dirty = true;
+	}
+
+	/// Places a selection taken over from the other mode.
+	fn place_taken<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		if let Some(sel) = self.taken.take() {
+			let len = self.editor.text().len();
+			self.select(ui, sel.anchor.min(len), sel.head.min(len));
+		}
+	}
+
+	/// The scroller's viewport (viewport px).
+	fn viewport<A: 'static>(&self, ui: &Ui<A>) -> stencil_ui::gfx::Rect {
+		paint::client_rect(ui, self.root)
+	}
+
+	/// Where the view stands for the mode toggle (⌘E): the caret when it is
+	/// on screen, else the top visible block.
+	pub fn anchor<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> Anchor {
+		ui.flush();
+		let view = self.viewport(ui);
+		let head = self.editor.state().selection.head();
+		if let Some(rect) = self.editor.coords_at_pos(ui, head, 1)
+			&& rect.y >= view.y
+			&& rect.y + rect.h <= view.y + view.h
+		{
+			return Anchor { offset: self.editor.selection_offsets().1, y: rect.y - view.y };
+		}
+		let (offset, y) = self.top_block(ui);
+		Anchor { offset, y }
+	}
+
+	/// The start of the textblock at the viewport's top (source offset) and
+	/// its distance below the viewport's top.
+	fn top_block<A: 'static>(&self, ui: &mut Ui<A>) -> (usize, f32) {
+		ui.flush();
+		let view = self.viewport(ui);
+		let left = paint::client_rect(ui, self.editor.root()).x + 1.0;
+		let doc = &self.editor.state().doc;
+		let Some(at) = self.editor.view().pos_at_coords(ui, left, view.y + 1.0) else {
+			return (0, 0.0);
+		};
+		let rp = doc.resolve(TreeSelection::near(&doc.resolve(at.pos), 1).head());
+		let pos = if rp.parent().is_textblock() {
+			rp.start(rp.depth())
+		} else {
+			rp.pos()
+		};
+		let y = self
+			.editor
+			.coords_at_pos(ui, pos, 1)
+			.map_or(0.0, |r| r.y - view.y);
+		(self.editor.offset_of(pos), y)
+	}
+
+	/// Scrolls so `anchor.offset` sits `anchor.y` below the viewport's top
+	/// (±0 px for a caret that has a position on screen), with the
+	/// toggle's 150 ms cross-fade (instant under reduced motion). A
+	/// selection taken over is placed; without a range selection the caret
+	/// goes to the anchor.
+	pub fn set_anchor<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, anchor: Anchor) {
+		self.show(ui, doc);
+		self.place_taken(ui);
+		let at = anchor.offset.min(self.editor.text().len());
+		if self.editor.state().selection.empty() {
+			self.select(ui, at, at);
+		}
+		let pos = self.editor.pos_of(at);
+		self.place(ui, pos, anchor.y);
+		if !ui.reduced_motion {
+			ui.remove_class(self.root, "mde-enter");
+			ui.add_class(self.root, "mde-enter");
+			self.fade = Some(ui.now);
+		}
+		overlay::update(self, ui);
+		self.note_summary(doc);
+	}
+
+	/// Scrolls so position `pos` sits `y` below the viewport's top: the
+	/// sections it passes lay out on the way (`content-visibility`), so it
+	/// measures again until it stands.
+	fn place<A: 'static>(&self, ui: &mut Ui<A>, pos: usize, y: f32) {
+		for _ in 0..4 {
+			ui.flush();
+			let Some(rect) = self.editor.coords_at_pos(ui, pos, 1) else {
+				let doc = self.editor.state().doc.clone();
+				view_input::reveal(self.editor.view(), ui, &doc, pos);
+				continue;
+			};
+			let dy = rect.y - self.viewport(ui).y - y;
+			if dy.abs() < 0.25 {
+				return;
+			}
+			let [sx, sy] = ui.node(self.root).scroll;
+			ui.set_scroll(self.root, sx, (sy + dy).max(0.0));
+		}
+	}
+
+	/// The status summary: the block the caret is in and its position
+	/// (`Heading 2 · Ln 12, Col 4`), what a selection spans, or how many
+	/// blocks are selected. Kept current as the selection and the document
+	/// change.
+	pub fn summary(&self) -> &str {
+		&self.summary
+	}
+
+	/// Remakes the summary when the selection or the document changed
+	/// since it was made.
+	fn note_summary(&mut self, doc: &Document) {
+		let of = (self.editor.state().selection, doc.version);
+		if self.summary_of == Some(of) {
+			return;
+		}
+		self.summary_of = Some(of);
+		let offsets = self.editor.selection_offsets();
+		self.summary.clear();
+		let state = self.editor.state();
+		let sel = state.selection;
+		if let Some(range) = blocks::block_selection(&state.doc, sel)
+			&& (sel.is_node() || range.end_index - range.start_index > 1)
+		{
+			let n = range.end_index - range.start_index;
+			let _ = write!(self.summary, "{n} block{} selected", if n == 1 { "" } else { "s" });
+			return;
+		}
+		let kind = block_name(&state.doc, sel);
+		let len = doc.text.len();
+		let (anchor, head) = (offsets.0.min(len), offsets.1.min(len));
+		if sel.empty() {
+			let line = doc.text.byte_to_line(head);
+			let start = doc.text.line_to_byte(line);
+			let col = doc.text.text(start..head).chars().count() + 1;
+			let _ = write!(self.summary, "{kind} · Ln {}, Col {col}", line + 1);
+		} else {
+			let n = doc
+				.text
+				.text(anchor.min(head)..anchor.max(head))
+				.chars()
+				.count();
+			let _ = write!(self.summary, "{kind} · {n} selected");
+		}
+	}
+
+	/// The host's answer to [`EditorHost::asset`]: the bytes of image
+	/// `path` (as written in the document), or why there are none. Decoding
+	/// runs off the UI thread; the image shows once ready ([`Self::tick`]).
+	pub fn asset<A: EditorHost>(
+		&mut self,
+		_ui: &mut Ui<A>,
+		path: &str,
+		bytes: Result<Arc<[u8]>, String>,
+	) {
+		self.kit.asset(path, bytes);
+	}
+
+	/// Inserts an image of `path` (relative to the document) at the
+	/// selection: the host's answer to a pasted or picked image
+	/// ([`EditorHost::paste_image`], [`EditorHost::pick_image`]). The
+	/// transaction applied to `doc`, for the host to forward.
+	pub fn insert_image<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &mut Document,
+		path: &str,
+	) -> Option<Transaction> {
+		self.show(ui, doc);
+		let image = Image { src: path.to_owned(), alt: String::new(), title: None };
+		let hooks = hooks::<A>(self.id);
+		self
+			.editor
+			.run(ui, blocks::set_image(image), &mut self.kit.views(&hooks))?;
+		let mut out = Vec::new();
+		self.drain(ui, doc, &mut out);
+		overlay::update(self, ui);
+		out.into_iter().find_map(|d| match d {
+			Did::Edited(tx) => Some(tx),
+			_ => None,
+		})
+	}
+
+	/// Frees the uploaded images (the host calls it before dropping the
+	/// view).
+	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		self.kit.release(ui);
+	}
+
 	/// Sets the stored versions the margin's change marks compare against
-	/// (see [`CodeView::set_git_bases`]); `None` removes the marks.
+	/// (see [`crate::CodeView::set_git_bases`]); `None` removes the marks.
 	pub fn set_git_bases<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -332,7 +707,8 @@ impl MarkdownEditor {
 		doc: &Document,
 		back: bool,
 	) -> bool {
-		let line = doc.text.byte_to_line(self.sel.head);
+		let head = self.editor.selection_offsets().1.min(doc.text.len());
+		let line = doc.text.byte_to_line(head);
 		let Some(target) =
 			crate::code::git::step(self.git.hunks(), line, doc.text.len_lines() - 1, back)
 		else {
@@ -342,379 +718,13 @@ impl MarkdownEditor {
 		true
 	}
 
-	/// The root element (focus, measurement).
-	pub const fn root(&self) -> NodeId {
-		self.root
-	}
-
-	/// The selection (document offsets).
-	pub const fn selection(&self) -> Selection {
-		self.sel
-	}
-
-	/// Chunks whose DOM was rebuilt so far (perf checks: a keystroke
-	/// rebuilds one).
-	pub const fn rebuilt(&self) -> u64 {
-		self.rebuilt
-	}
-
-	/// Whether edits are allowed.
-	pub const fn editable(&self) -> bool {
-		self.editable
-	}
-
-	/// Allows or refuses edits (read-only documents, phase 1c); task boxes
-	/// become toggles and the caret shows while editable.
-	pub fn set_editable<A: EditorHost>(&mut self, ui: &mut Ui<A>, editable: bool) {
-		if self.editable == editable {
-			return;
-		}
-		self.editable = editable;
-		ui.set_edit_context(self.root, Some(EditContext { multiline: true, read_only: !editable }));
-		ui.toggle_class(self.root, "editable", editable);
-		// Task boxes change between read-only checkboxes and toggles: the
-		// chunks rebuild on the next tick.
-		for c in &mut self.chunks.list {
-			c.stale = true;
-		}
-		self.unbuilt = true;
-		self.dirty = true;
-	}
-
-	/// Sets the host's caret style: the caret's shape, blink, glide and the
-	/// trails and pulses it leaves (focused, motion not reduced), here and
-	/// in the inline code views.
-	pub fn set_cursor<A: 'static>(&mut self, ui: &mut Ui<A>, style: CursorStyle) {
-		if style == self.cursor {
-			return;
-		}
-		self.cursor = style;
-		self.overlay.borrow_mut().shape = style.shape;
-		for code in &mut self.codes {
-			code.view.set_cursor(ui, style);
-		}
-		// The caret's cell (a block's width) is measured anew on the next
-		// tick.
-		self.dirty = true;
-		ui.mark_paint(self.over);
-		let now = ui.now;
-		ui.wake_at(now);
-	}
-
-	/// Turns input methods (IME) on or off here and in the inline code
-	/// views ([`stencil_ui::Document::set_ime`]).
-	pub fn set_ime<A: 'static>(&self, ui: &mut Ui<A>, on: bool) {
-		ui.set_ime(self.root, on);
-		for code in &self.codes {
-			ui.set_ime(code.view.root(), on);
-		}
-	}
-
-	/// Shows `doc`: replays its changes since the version last shown
-	/// (re-chunking, re-parsing and rebuilding only what they touched),
-	/// maps the selection through edits made elsewhere, and lays out.
-	pub fn show<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
-		if self.version == Some(doc.version) {
-			return;
-		}
-		let _span = tracing::trace_span!("md_show", version = doc.version).entered();
-		let eol = doc.meta.stored.newline.as_str();
-		self.chunks.style.eol = eol;
-		match self.version.map(|v| doc.since(v)) {
-			Some(Since::Current) => {},
-			Some(Since::Changes(changes)) => {
-				for (_, change) in changes {
-					match change {
-						Change::Edit(cs, _) => {
-							self.sel = Selection::new(
-								cs.map(self.sel.anchor, Bias::After),
-								cs.map(self.sel.head, Bias::After),
-							);
-							for code in &mut self.codes {
-								code.body = cs.map(code.body.start, Bias::After)
-									..cs.map(code.body.end, Bias::Before);
-							}
-							let code_only = self.inside_code(cs);
-							let (replaced, defs) = self.chunks.apply(cs);
-							self.replaced(ui, replaced, defs, code_only);
-						},
-						Change::Append { at, len, .. } => {
-							let text = doc.text.text(*at..at + len);
-							let (replaced, defs) = self.chunks.append(&text);
-							self.replaced(ui, replaced, defs, false);
-						},
-						Change::Reset => self.reset(ui, doc),
-					}
-				}
-			},
-			Some(Since::Lost) | None => self.reset(ui, doc),
-		}
-		if self.version.is_none() {
-			// A fresh view's caret is the first caret stop, never inside
-			// the syntax before it.
-			self.sel = Selection::caret(self.snap(0));
-		}
-		self.version = Some(doc.version);
-		let len = self.chunks.src.len();
-		self.sel = Selection::new(self.sel.anchor.min(len), self.sel.head.min(len));
-		self.picked.retain(|r| r.end <= len);
-		self.refresh(ui, doc);
-		for code in &mut self.codes {
-			if code.attached {
-				code.view.set_range(ui, doc, code.body.clone());
-				code.view.show(ui, doc);
-			}
-		}
-	}
-
-	/// Replaces the whole shown text (a reset, or a view that fell behind
-	/// the change log).
-	fn reset<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
-		for (_, dom) in self.doms.drain() {
-			ui.remove(dom.section);
-		}
-		self.park_codes(ui);
-		self.near = 0..0;
-		self
-			.chunks
-			.set_text(doc.text.text(0..doc.text.len()).into_owned());
-		self.unbuilt = true;
-	}
-
-	/// Whether every edit of `cs` lies inside one attached code block's body
-	/// (the inline code view shows it; no rebuild needed if the parse keeps
-	/// its shape).
-	fn inside_code(&self, cs: &stencil_textbuf::ChangeSet) -> bool {
-		cs.edits().iter().all(|e| {
-			self
-				.codes
-				.iter()
-				.any(|c| c.attached && c.body.start <= e.range.start && e.range.end <= c.body.end)
-				&& !e.text.contains("```")
-				&& !e.text.contains("~~~")
-		})
-	}
-
-	/// Moves the caret (a collapsed selection) to `offset` and brings it
-	/// into view (⌃G, a find match, a link to a heading).
-	pub fn goto<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, offset: usize) {
-		self.show(ui, doc);
-		let at = self.snap(offset.min(self.chunks.src.len()));
-		self.set_selection(ui, Selection::caret(at));
-		self.reveal(ui, doc, at, true);
-	}
-
-	/// Scrolls to the heading with slug `slug` (a `#slug` link); false when
-	/// the document has none.
-	pub fn goto_anchor<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		doc: &Document,
-		slug: &str,
-	) -> bool {
-		self.show(ui, doc);
-		let Some(at) = view::find_heading(&self.chunks, slug) else {
-			return false;
-		};
-		let at = self.snap(at);
-		self.set_selection(ui, Selection::caret(at));
-		self.reveal_top(ui, doc, at);
-		true
-	}
-
-	/// Gives the editor keyboard focus.
-	pub fn focus<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		if ui.focused() != Some(self.root) && !self.codes.iter().any(|c| c.view.focused(ui)) {
-			ui.focus(self.root);
-		}
-		self.epoch = ui.now;
-	}
-
-	/// Takes the selection over from the other mode (source offsets,
-	/// snapped off hidden syntax).
-	pub fn take_selection(&mut self, sel: Selection) {
-		let len = self.chunks.src.len();
-		self.sel = Selection::new(self.snap(sel.anchor.min(len)), self.snap(sel.head.min(len)));
-		self.dirty = true;
-	}
-
-	/// Where the view stands for the mode toggle (⌘E): the caret when it is
-	/// on screen, else the top visible block.
-	pub fn anchor<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> Anchor {
-		let top = ui.rect(self.root).y;
-		if let Some(rect) = self.caret_rect(ui, self.sel.head)
-			&& rect.y >= top
-			&& rect.y + rect.h <= top + self.size[1]
-		{
-			return Anchor { offset: self.sel.head, y: rect.y - top };
-		}
-		let (offset, y) = self.top_block(ui);
-		Anchor { offset, y }
-	}
-
-	/// Scrolls so `anchor.offset` sits `anchor.y` below the viewport's top
-	/// (±0 px for a caret that has a position on screen), with the
-	/// toggle's 150 ms cross-fade (instant under reduced motion).
-	pub fn set_anchor<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, anchor: Anchor) {
-		self.show(ui, doc);
-		let at = self.snap(anchor.offset.min(self.chunks.src.len()));
-		if self.sel.is_empty() {
-			self.sel = Selection::caret(at);
-		}
-		self.place(ui, doc, at, anchor.y);
-		if !ui.reduced_motion {
-			ui.remove_class(self.root, "mde-enter");
-			ui.add_class(self.root, "mde-enter");
-			self.fade = Some(ui.now);
-		}
-		self.dirty = true;
-	}
-
-	/// The status summary: the block the caret is in and its position
-	/// (`Heading 2 · Ln 12, Col 4`), what a selection spans, or how many
-	/// blocks are picked. Kept current as the selection and the document
-	/// change.
-	pub fn summary(&self) -> &str {
-		&self.summary
-	}
-
-	/// Remakes the summary when the selection, the picked blocks or the
-	/// document changed since it was made.
-	fn note_summary(&mut self) {
-		let of = (self.sel, self.picked.len(), self.version);
-		if self.summary_of == Some(of) {
-			return;
-		}
-		self.summary_of = Some(of);
-		self.summary.clear();
-		let n = self.picked.len();
-		if n > 0 {
-			let _ = write!(self.summary, "{n} block{} selected", if n == 1 { "" } else { "s" });
-			return;
-		}
-		let at = self.sel.head.min(self.chunks.src.len());
-		let kind = self.block_name(at);
-		let src = &self.chunks.src;
-		if self.sel.is_empty() {
-			let line = src.as_bytes()[..at].split(|&b| b == b'\n').count();
-			let line_start = src[..at].rfind('\n').map_or(0, |k| k + 1);
-			let col = src[line_start..at].chars().count() + 1;
-			let _ = write!(self.summary, "{kind} · Ln {line}, Col {col}");
-		} else {
-			let r = self.sel.range();
-			let n = src[r.start.min(src.len())..r.end.min(src.len())]
-				.chars()
-				.count();
-			let _ = write!(self.summary, "{kind} · {n} selected");
-		}
-	}
-
-	/// The inline code view of `slot` (the host resolves slots ≥ 1 here).
-	pub fn code_mut(&mut self, slot: u32) -> Option<&mut CodeView> {
-		self
-			.codes
-			.iter_mut()
-			.find(|c| c.slot == slot)
-			.map(|c| &mut c.view)
-	}
-
-	/// The caret left inline code view `slot` (↑ on its first row, ↓ on its
-	/// last, ⌘⏎, Esc): the editor takes it back before or after the block.
-	pub fn code_exit<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		doc: &Document,
-		slot: u32,
-		exit: Exit,
-	) {
-		let Some(code) = self.codes.iter().find(|c| c.slot == slot) else {
-			return;
-		};
-		let body = code.body.clone();
-		self.show(ui, doc);
-		let at = match exit {
-			Exit::Up => self.stop_before(body.start),
-			Exit::Down | Exit::Leave => self.stop_after(body.end),
-			Exit::Escape => None,
-		};
-		ui.focus(self.root);
-		self.epoch = ui.now;
-		match (exit, at) {
-			(Exit::Escape, _) => {
-				// Esc selects the code block (block selection).
-				self.pick_at(ui, body.start);
-			},
-			(_, Some(at)) => self.set_selection(ui, Selection::caret(at)),
-			(Exit::Up | Exit::Down | Exit::Leave, None) => {
-				// Nothing before or after the block: the caret stays at its
-				// edge, in the editor.
-				let at = if exit == Exit::Up {
-					body.start
-				} else {
-					body.end
-				};
-				self.set_selection(ui, Selection::caret(at));
-			},
-		}
-		self.refresh(ui, doc);
-	}
-
-	/// The host's answer to [`EditorHost::asset`]: the bytes of image
-	/// `path` (as written in the document), or why there are none. Decoding
-	/// runs off the UI thread; the image shows once ready ([`Self::tick`]).
-	pub fn asset<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		path: &str,
-		bytes: Result<Arc<[u8]>, String>,
-	) {
-		let mut shared = self.shared.borrow_mut();
-		let state = match bytes {
-			Ok(bytes) => {
-				let name = path.to_owned();
-				Asset::Decoding(work::spawn(
-					DecodeTask { bytes, name, done: false },
-					Arc::clone(&self.waker),
-				))
-			},
-			Err(_) => Asset::Missing,
-		};
-		let missing = matches!(state, Asset::Missing);
-		shared.assets.insert(path.to_owned(), state);
-		drop(shared);
-		if missing {
-			self.refresh_images(ui);
-		}
-	}
-
-	/// Inserts an image link to `path` (relative to the document) at the
-	/// caret: the host's answer to a pasted or picked image
-	/// ([`EditorHost::paste_image`], [`EditorHost::pick_image`]).
-	pub fn insert_image<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		doc: &mut Document,
-		path: &str,
-	) -> Option<Transaction> {
-		input::insert_image(self, ui, doc, path)
-	}
-
-	/// Frees the uploaded images (the host calls it before dropping the
-	/// view).
-	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		for (_, asset) in self.shared.borrow_mut().assets.drain() {
-			if let Asset::Ready(key, _) = asset {
-				ui.remove_image(key);
-			}
-		}
-	}
-
-	/// Per frame: lands decoded images, blinks the caret, keeps the chunk
-	/// DOM and the chunks near the viewport current, ticks inline code
-	/// views. Returns whether more frames are needed.
+	/// Per frame: replays the document's changes, lands decoded images and
+	/// highlights, keeps a drag's autoscroll going, blinks and glides the
+	/// caret, repaints the overlay and the change marks. Returns whether
+	/// more frames are needed.
 	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document, now: f64) -> bool {
 		let _span = tracing::trace_span!("md_tick").entered();
-		let mut more = self.land_images(ui);
+		let mut more = false;
 		if let Some(t) = self.fade
 			&& now - t > 150.0
 		{
@@ -722,348 +732,244 @@ impl MarkdownEditor {
 			self.fade = None;
 		}
 		more |= self.fade.is_some();
-		more |= self.autoscroll(ui, doc);
-		// A PiP morph lays the pane out once at its final size: no chunk
-		// syncs until it lands.
-		let moving = ui.closest(self.root, ".pip-moving").is_some();
-		if !moving {
-			let [w, h] = ui.box_size(self.root);
-			if [w, h] != self.size {
-				self.size = [w, h];
-				self.dirty = true;
+		if crate::code::within(ui, self.root, "pip-moving") {
+			// The morph lays the pane out once, at its final size: the
+			// text, images, highlights, overlay, marks and the window wait
+			// until it lands (then everything is measured again).
+			let pull = self.git.pull(doc, now);
+			if let Some(at) = pull.wake_at {
+				ui.wake_at(at);
 			}
-			if self.version != Some(doc.version) {
-				self.show(ui, doc);
-			} else if self.dirty {
-				self.refresh(ui, doc);
-			}
+			self.dirty = true;
+			return more;
+		}
+		self.show(ui, doc);
+		self.place_taken(ui);
+		let hooks = hooks::<A>(self.id);
+		more |= self.kit.tick(ui, self.editor.view_mut(), &hooks);
+		let requests = self.kit.take_requests();
+		if !requests.is_empty() {
+			let id = self.id;
+			ui.after(0.0, move |app: &mut A| {
+				for path in requests {
+					app.asset(id, &path);
+				}
+			});
+		}
+		if self.editor.dragging()
+			&& let Some((x, y)) = self.drag_at
+		{
+			self
+				.editor
+				.pointer_move(ui, x, y, &mut self.kit.views(&hooks));
+			more = true;
+		}
+		let mut dids = Vec::new();
+		self.drain(ui, doc, &mut dids);
+		dids.retain(|d| !matches!(d, Did::Nothing));
+		if !dids.is_empty() {
+			let id = self.id;
+			ui.after(0.0, move |app: &mut A| input::report(app, id, dids));
+		}
+		more |= chrome::tick(self, ui, now);
+		let size = ui.box_size(self.root);
+		if size != self.size {
+			self.size = size;
+			self.dirty = true;
 		}
 		let pull = self.git.pull(doc, now);
 		if let Some(at) = pull.wake_at {
 			ui.wake_at(at);
 		}
-		if pull.landed {
+		if self.dirty {
+			self.dirty = false;
+			overlay::update(self, ui);
+			// Hunks below an edit shift with it until the next diff lands.
+			self.git.follow(doc);
+			overlay::update_marks(self, ui, &doc.text);
+		} else if pull.landed {
 			overlay::update_marks(self, ui, &doc.text);
 		}
-		more |= self.blink(ui, now);
-		more |= overlay::step_caret(self, ui, now);
-		let window = ui.focused().is_some();
-		for code in &mut self.codes {
-			if code.attached {
-				more |= code.view.tick(ui, doc, now, window);
-			}
+		self.schedule_a11y(ui, doc, now);
+		// A glance hides the overlay: nothing to blink or glide.
+		if !crate::code::within(ui, self.root, "pip-glance") {
+			more |= overlay::blink(self, ui, now);
+			more |= overlay::step_caret(self, ui, now);
 		}
-		more |= self.menus.tick(ui, now);
-		self.note_summary();
+		self.note_summary(doc);
 		more
 	}
 
-	/// Syncs the chunk DOM and the chunks near the viewport, refreshes the
-	/// overlay.
-	fn refresh<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
-		self.dirty = false;
-		self.sync_chunks(ui, doc);
-		overlay::update(self, ui);
-		// Hunks below an edit shift with it until the next diff lands.
-		self.git.follow(doc);
-		overlay::update_marks(self, ui, &doc.text);
-	}
-
-	/// Scrolls while a drag holds the pointer past the viewport's edge;
-	/// true while it does.
-	fn autoscroll<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) -> bool {
-		let Some(y) = self.autoscroll else {
-			return false;
-		};
-		let view = ui.rect(self.root);
-		let over = if y < view.y {
-			y - view.y
-		} else if y > view.y + view.h {
-			y - view.y - view.h
-		} else {
-			0.0
-		};
-		if over == 0.0 {
-			return false;
+	/// Publishes the accessibility window once the selection, the text,
+	/// the scroll position and the size have held for [`a11y::A11Y_MS`].
+	fn schedule_a11y<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, now: f64) {
+		let of = (self.editor.state().selection, doc.version, ui.node(self.root).scroll, self.size);
+		if self.a11y_of != Some(of) {
+			self.a11y_of = Some(of);
+			self.a11y_due = now + a11y::A11Y_MS;
 		}
-		let now = ui.node(self.root).scroll;
-		ui.set_scroll(self.root, now[0], (now[1] + over * AUTOSCROLL).max(0.0));
-		self.sync_chunks(ui, doc);
-		true
+		if self.a11y_due > 0.0 && now >= self.a11y_due {
+			self.a11y_due = 0.0;
+			a11y::publish(self, ui, &doc.text);
+		} else if self.a11y_due > now {
+			ui.wake_at(self.a11y_due);
+		}
 	}
 
-	/// The text node and byte of the caret, when text draws it.
-	fn caret_text<A: 'static>(&self, ui: &Ui<A>) -> Option<(NodeId, usize)> {
-		self.text_node_at(ui, self.sel.head)
-	}
-
-	/// Marks the chunk holding `at` for a rebuild (its DOM was altered
-	/// in place: a composition).
-	fn restale(&mut self, at: usize) {
-		if self.chunks.list.is_empty() {
+	/// An assistive technology selected `anchor..focus` in the window
+	/// (byte offsets into its text): the editor's selection.
+	fn select_window<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &mut Document,
+		anchor: usize,
+		focus: usize,
+		out: &mut Vec<Did>,
+	) {
+		let (Some(a), Some(h)) = (self.a11y.pos_at(anchor), self.a11y.pos_at(focus)) else {
 			return;
-		}
-		let i = self.chunks.index_of(at.min(self.chunks.src.len()));
-		self.chunks.list[i].stale = true;
-		self.unbuilt = true;
-		self.dirty = true;
-	}
-
-	/// Blinks the caret, switching or fading as the caret style says; true
-	/// while it blinks.
-	fn blink<A: 'static>(&self, ui: &mut Ui<A>, now: f64) -> bool {
-		let focused = ui.focused() == Some(self.root);
-		let blinking = focused
-			&& self.editable
-			&& self.sel.is_empty()
-			&& self.picked.is_empty()
-			&& !ui.reduced_motion
-			&& self.cursor.blink;
-		let (hidden, _) = crate::cursor::blink(self.cursor, blinking, self.epoch, now);
-		let mut o = self.overlay.borrow_mut();
-		let hollow = !focused;
-		if o.blink != hidden || o.hollow != hollow {
-			o.blink = hidden;
-			o.hollow = hollow;
-			drop(o);
-			ui.mark_paint(self.over);
-		}
-		blinking
-	}
-
-	/// Lands finished image decodes; true while some are still decoding.
-	fn land_images<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
-		let mut landed = false;
-		let mut busy = false;
-		{
-			let mut shared = self.shared.borrow_mut();
-			for asset in shared.assets.values_mut() {
-				let Asset::Decoding(handle) = asset else {
-					continue;
-				};
-				let mut out = None;
-				let done = handle.drain(|d| out = Some(d));
-				match out {
-					Some(Ok(Decoded::Raster(bitmap, size))) => {
-						let key = ui.add_image(stencil_ui::gfx::ImageData {
-							width:  bitmap.width,
-							height: bitmap.height,
-							format: stencil_ui::gfx::ImageFormat::Rgba8Premul,
-							bytes:  bytemuck::allocation::cast_vec(bitmap.pixels),
-						});
-						*asset = Asset::Ready(key, size);
-						landed = true;
-					},
-					Some(Ok(Decoded::Vector(svg))) => {
-						*asset = Asset::Vector(svg);
-						landed = true;
-					},
-					Some(Err(e)) => {
-						tracing::warn!(error = %e, "cannot decode a Markdown image");
-						*asset = Asset::Missing;
-						landed = true;
-					},
-					None if done => {
-						*asset = Asset::Missing;
-						landed = true;
-					},
-					None => busy = true,
-				}
-			}
-		}
-		if landed {
-			self.refresh_images(ui);
-		}
-		#[cfg(target_arch = "wasm32")]
-		if busy {
-			work::drive(ui);
-		}
-		busy
-	}
-
-	/// Shows images whose state changed in every chunk.
-	fn refresh_images<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let hooks = view::hooks::<A>(self.id, &self.shared, self.editable);
-		for dom in self.doms.values_mut() {
-			dom.images.refresh(ui, &hooks);
-		}
-		self.dirty = true;
-	}
-
-	/// Sets the selection, restarting the blink and closing what a caret
-	/// move closes.
-	fn set_selection<A: EditorHost>(&mut self, ui: &mut Ui<A>, sel: Selection) {
-		let len = self.chunks.src.len();
-		let sel =
-			Selection { anchor: sel.anchor.min(len), head: sel.head.min(len), goal: sel.goal };
-		if sel.head != self.sel.head {
-			self.pending = Pending::default();
-		}
-		self.sel = sel;
-		self.picked.clear();
+		};
+		let state = self.editor.state();
+		let sel = TreeSelection::between(&state.doc, a, h, None);
+		let mut tr = state.tr();
+		tr.set_selection(sel);
+		let hooks = hooks::<A>(self.id);
+		self.editor.dispatch(ui, tr, &mut self.kit.views(&hooks));
+		self.drain(ui, doc, out);
 		self.epoch = ui.now;
 		overlay::update(self, ui);
 	}
+}
 
-	/// The block name for the status summary.
-	fn block_name(&mut self, at: usize) -> &'static str {
-		if self.chunks.list.is_empty() {
-			return "Text";
+/// The edits (old range, new length) that took the text from a view's
+/// version through `changes`: a single change's own edits, else one edit
+/// spanning them all; `None` for a reset (read everything).
+fn outside_edits<'a>(
+	mut changes: impl Iterator<Item = &'a Change>,
+) -> Option<Vec<(Range<usize>, usize)>> {
+	let first = changes.next()?;
+	let edits = |c: &Change| -> Option<Vec<(Range<usize>, usize)>> {
+		match c {
+			Change::Edit(cs, _) => Some(
+				cs.edits()
+					.iter()
+					.map(|e| (e.range.clone(), e.text.len()))
+					.collect(),
+			),
+			Change::Append { at, len, .. } => Some(vec![(*at..*at, *len)]),
+			Change::Reset => None,
 		}
-		let i = self.chunks.index_of(at);
-		let map = self.chunks.map(i);
-		let base = self.chunks.list[i].start;
-		let src = &self.chunks.src[self.chunks.list[i].range()];
-		let ctx = ops::Ctx {
-			src,
-			map: &map,
-			base,
-			len: self.chunks.src.len(),
-			style: &self.chunks.style,
-			defs: &self.chunks.defs,
+	};
+	let mut list = edits(first)?;
+	// Several changes: one edit covering them all (`start..old_end` of the
+	// first text is `start..new_end` of the latest).
+	let mut hull: Option<(usize, usize, usize)> = None;
+	for next in changes {
+		let (start, old_end, new_end) = match hull {
+			Some(h) => h,
+			None => hull_of(&list)?,
 		};
-		let Some(b) = ctx
-			.local(at)
-			.and_then(|l| ctx.leaf_at(l).or_else(|| ops::hollow_at(&ctx, l)))
-		else {
-			return "Text";
+		let more = edits(next)?;
+		let Some((lo, hi, delta)) = span_of(&more) else {
+			continue;
 		};
-		view::kind_name(&ctx, b)
+		let end = new_end.max(hi);
+		let old_end = end - new_end + old_end;
+		hull = Some((start.min(lo), old_end, end.saturating_add_signed(delta)));
+		list.clear();
 	}
-
-	/// The caret stop at or after `at` (hidden syntax snaps right).
-	fn snap(&mut self, at: usize) -> usize {
-		if self.chunks.list.is_empty() {
-			return 0;
-		}
-		let i = self.chunks.index_of(at);
-		let map = self.chunks.map(i);
-		let base = self.chunks.list[i].start;
-		let src = &self.chunks.src[self.chunks.list[i].range()];
-		let ctx = ops::Ctx {
-			src,
-			map: &map,
-			base,
-			len: self.chunks.src.len(),
-			style: &self.chunks.style,
-			defs: &self.chunks.defs,
-		};
-		let Some(local) = ctx.local(at) else {
-			return at;
-		};
-		if ops::is_empty_stop(&ctx, local) {
-			return at;
-		}
-		if ctx.leaf_at(local).is_some() {
-			return u32::try_from(local)
-				.ok()
-				.and_then(|l| map.locate(src, l))
-				.map_or(at, |p| base + map.offset(p) as usize);
-		}
-		// Between blocks (a blank line, a fence's syntax): the next block's
-		// first stop, else the previous one's last; never a place with no
-		// caret to draw.
-		self
-			.stop_after(at)
-			.or_else(|| self.stop_before(at))
-			.unwrap_or(at)
+	if let Some((start, old_end, new_end)) = hull {
+		list = vec![(start..old_end, new_end - start)];
 	}
+	Some(list)
+}
 
-	/// The last caret stop before document offset `at`.
-	fn stop_before(&mut self, at: usize) -> Option<usize> {
-		self.stop_beside(at, false)
-	}
+/// The hull of one change's `edits` as (start, old end, new end).
+fn hull_of(edits: &[(Range<usize>, usize)]) -> Option<(usize, usize, usize)> {
+	let (lo, hi, delta) = span_of(edits)?;
+	Some((lo, hi, hi.saturating_add_signed(delta)))
+}
 
-	/// The first caret stop after document offset `at`.
-	fn stop_after(&mut self, at: usize) -> Option<usize> {
-		self.stop_beside(at, true)
-	}
+/// The first edit's start, the last's end and the length change of
+/// `edits`.
+fn span_of(edits: &[(Range<usize>, usize)]) -> Option<(usize, usize, isize)> {
+	let lo = edits.first()?.0.start;
+	let hi = edits.last()?.0.end;
+	let delta = edits
+		.iter()
+		.map(|(r, n)| *n as isize - r.len() as isize)
+		.sum();
+	Some((lo, hi, delta))
+}
 
-	/// The caret stop after (`right`) or before document offset `at`: found
-	/// in the chunks around it parsed together, widened that way past
-	/// chunks without stops (link reference definitions).
-	fn stop_beside(&mut self, at: usize, right: bool) -> Option<usize> {
-		let n = self.chunks.list.len();
-		let i = self.chunks.index_of(at);
-		let (mut lo, mut hi) = (i.saturating_sub(1), (i + 2).min(n));
-		loop {
-			let end = self.chunks.span(lo..hi).end;
-			let (base, map) = self.chunks.region(lo..hi);
-			let ctx = ops::Ctx {
-				src: &self.chunks.src[base..end],
-				map: &map,
-				base,
-				len: self.chunks.src.len(),
-				style: &self.chunks.style,
-				defs: &self.chunks.defs,
-			};
-			let unit = ops::block::Unit::Char;
-			let found = if right {
-				ops::nav::right(&ctx, at - base, unit)
-			} else {
-				ops::nav::left(&ctx, at - base, unit)
-			};
-			if let Some(l) = found {
-				return Some(l + base);
+/// Whether `node` is a mermaid diagram.
+fn is_mermaid(node: &Node) -> bool {
+	node.kind() == NodeType::CodeBlock
+		&& node
+			.attrs()
+			.language()
+			.is_some_and(|l| l.eq_ignore_ascii_case("mermaid"))
+}
+
+/// The slug of heading `node`, as the renderer slugs heading ids
+/// (`stencil_markdown`'s heading ids): its lowercased text with runs of
+/// anything but `[a-z0-9]` as one `-`, none leading or trailing.
+fn heading_slug(node: &Node) -> String {
+	let text = node.text_content();
+	let mut out = String::with_capacity(text.len());
+	let mut dash = false;
+	for c in text.chars().flat_map(char::to_lowercase) {
+		if c.is_ascii_lowercase() || c.is_ascii_digit() {
+			if dash && !out.is_empty() {
+				out.push('-');
 			}
-			if right && hi < n {
-				hi = (hi + 2).min(n);
-			} else if !right && lo > 0 {
-				lo = lo.saturating_sub(2);
-			} else {
-				return None;
-			}
-		}
-	}
-}
-
-/// Decodes an image asset on a worker; only rasters are scaled down.
-struct DecodeTask {
-	/// The file's bytes.
-	bytes: Arc<[u8]>,
-	/// Its name as written (`@2x` names are dense).
-	name:  String,
-	/// Published.
-	done:  bool,
-}
-
-impl work::Task for DecodeTask {
-	type Out = Result<Decoded, String>;
-
-	fn run(&mut self, _budget: &work::Budget, out: &mut Vec<Self::Out>) -> bool {
-		if !self.done {
-			self.done = true;
-			out.push(decode(&self.bytes, &self.name));
-		}
-		true
-	}
-}
-
-/// Decodes raster `bytes` premultiplied, at most [`IMAGE_MAX_PX`] wide,
-/// preserving their natural CSS size (`@2x` names and PNG densities count
-/// as dense). SVGs are parsed once into scale-independent retained commands.
-fn decode(bytes: &[u8], name: &str) -> Result<Decoded, String> {
-	let _span = tracing::debug_span!("md_decode_image", bytes = bytes.len()).entered();
-	let limits = stencil_image::Limits { side: 32_768, pixels: 100_000_000 };
-	if let Some(format) = stencil_image::Format::sniff(bytes) {
-		let bitmap = stencil_image::decode(format, bytes, limits).map_err(|e| e.to_string())?;
-		let density = if name.contains("@2x.") {
-			2.0
-		} else if name.contains("@3x.") {
-			3.0
+			dash = false;
+			out.push(c);
 		} else {
-			stencil_image::info(bytes)
-				.ok()
-				.and_then(|i| i.density)
-				.unwrap_or(1.0)
-		};
-		let size = [bitmap.width as f32 / density, bitmap.height as f32 / density];
-		let mut bitmap = bitmap.premultiply();
-		while bitmap.width > IMAGE_MAX_PX {
-			bitmap = stencil_image::halve(&bitmap);
+			dash = true;
 		}
-		return Ok(Decoded::Raster(bitmap, size));
 	}
-	let svg = stencil_image::svg::Svg::parse(bytes).map_err(|e| e.to_string())?;
-	Ok(Decoded::Vector(Arc::new(gfx::Svg::new(svg.shared_tree()))))
+	out
+}
+
+/// The kind of block the selection is in, for the status summary.
+fn block_name(doc: &Node, sel: TreeSelection) -> &'static str {
+	if let Some(node) = sel.selected_node(doc).filter(Node::is_block) {
+		return match node.kind() {
+			NodeType::CodeBlock if is_mermaid(&node) => "Diagram",
+			NodeType::CodeBlock | NodeType::FrontMatter => "Code",
+			NodeType::MathBlock => "Math",
+			NodeType::HtmlBlock => "HTML",
+			NodeType::HorizontalRule => "Divider",
+			NodeType::Table => "Table",
+			NodeType::Heading | NodeType::Paragraph => text_name(&node, None),
+			_ => "Text",
+		};
+	}
+	let rp = doc.resolve(sel.head());
+	let outer = rp.depth().checked_sub(1).map(|d| rp.node(d));
+	match rp.parent().kind() {
+		NodeType::CodeBlock if is_mermaid(rp.parent()) => "Diagram",
+		NodeType::CodeBlock | NodeType::FrontMatter => "Code",
+		NodeType::TableCell | NodeType::TableHeader => "Table",
+		_ => text_name(rp.parent(), outer),
+	}
+}
+
+/// The name of textblock `node` in `outer`.
+fn text_name(node: &Node, outer: Option<&Node>) -> &'static str {
+	match node.attrs() {
+		Attrs::Heading { level: 1, .. } => return "Heading 1",
+		Attrs::Heading { level: 2, .. } => return "Heading 2",
+		Attrs::Heading { level: 3, .. } => return "Heading 3",
+		Attrs::Heading { .. } => return "Heading",
+		_ => {},
+	}
+	match outer.map(|o| (o.kind(), o.attrs())) {
+		Some((NodeType::ListItem, Attrs::ListItem { checked: Some(_) })) => "To-do",
+		Some((NodeType::ListItem, _)) => "List item",
+		Some((NodeType::Blockquote, _)) => "Quote",
+		Some((NodeType::Callout, _)) => "Callout",
+		_ => "Text",
+	}
 }

@@ -4,7 +4,8 @@
 //! Ownership follows `stencil-termview`: the app owns documents and views,
 //! the views own nothing but their DOM and caches, and every handler
 //! re-borrows through [`EditorHost::editor`] (or the narrower
-//! [`EditorHost::code`] / [`EditorHost::hex`] / [`EditorHost::image`]) with
+//! [`EditorHost::code`] / [`EditorHost::hex`] / [`EditorHost::media`] /
+//! [`EditorHost::image`]) with
 //! the id it was mounted with. Everything only the app can do — forwarding
 //! edits to its file service, saving, opening links, menus, the shared font
 //! size — comes back through the trait's other methods. Hosts implement
@@ -30,7 +31,7 @@ use crate::{
 	code::{CodeView, Exit},
 	document::Document,
 	hex::HexView,
-	media::ImageView,
+	media::{ImageView, MediaView},
 };
 
 /// Wakes the app's window from a worker thread (a highlight batch or a
@@ -211,16 +212,21 @@ pub trait EditorHost: HasUi + Sized + 'static {
 	fn copy_image(&mut self, _id: u64, _image: &stencil_image::Bitmap) {}
 
 	/// The caret leaves inline code view `slot` of block `id` (↑ on its
-	/// first row, ↓ on its last, ⌘⏎, Esc): the view around it takes the
-	/// caret back. The block's own view (slot 0) never exits.
+	/// first row, ↓ on its last, ⌘⏎, Esc): the host's view around it (a
+	/// notebook's cells) takes the caret back. A file block's own view
+	/// (slot 0) never exits.
 	fn code_exit(&mut self, _id: u64, _slot: u32, _exit: Exit) {}
 
-	/// Code view `slot` of block `id` (0: the block's own; other slots:
-	/// inline code views inside rendered Markdown) with its document.
+	/// Code view `slot` of block `id` with its document: a file block has
+	/// only its own (slot 0); other slots are the host's (a notebook's
+	/// cells).
 	fn code(&mut self, id: u64, slot: u32) -> Option<CodeMut<'_, Self>> {
+		if slot != 0 {
+			return None;
+		}
 		let EditorMut { ui, view, doc } = self.editor(id)?;
 		let doc = doc?;
-		Some(CodeMut { ui, view: view.code_mut(slot)?, doc })
+		Some(CodeMut { ui, view: view.code_mut()?, doc })
 	}
 
 	/// The hex view of block `id` with its document, if any.
@@ -229,11 +235,20 @@ pub trait EditorHost: HasUi + Sized + 'static {
 		Some(HexMut { ui, view: view.hex_mut()?, doc })
 	}
 
-	/// The image view `id` (a file block's, by default). Hosts showing bare
-	/// [`ImageView`]s outside file views (the git block's image compare) return
-	/// them here, keyed by the id each was mounted with.
-	fn image(&mut self, id: u64) -> Option<ImageMut<'_, Self>> {
+	/// The media viewer `id` (a file block's, by default): its model and
+	/// external views' handlers reach them through it. Hosts showing
+	/// [`MediaView`]s outside file views (a git compare, a surface's media
+	/// node) return them here, keyed by the id each was made with.
+	fn media(&mut self, id: u64) -> Option<MediaMut<'_, Self>> {
 		let EditorMut { ui, view, .. } = self.editor(id)?;
+		Some(MediaMut { ui, view: view.media_mut() })
+	}
+
+	/// The image view `id` (a media viewer's, [`EditorHost::media`], by
+	/// default). Hosts showing bare [`ImageView`]s (the lightbox) return them
+	/// here, keyed by the id each was mounted with.
+	fn image(&mut self, id: u64) -> Option<ImageMut<'_, Self>> {
+		let MediaMut { ui, view } = self.media(id)?;
 		Some(ImageMut { ui, view: view.image_mut()? })
 	}
 }
@@ -265,6 +280,14 @@ pub struct ImageMut<'a, A: 'static> {
 	pub ui:   &'a mut Ui<A>,
 	/// The image view.
 	pub view: &'a mut ImageView,
+}
+
+/// A media viewer borrowed from its [`EditorHost`] ([`EditorHost::media`]).
+pub struct MediaMut<'a, A: 'static> {
+	/// The document's UI.
+	pub ui:   &'a mut Ui<A>,
+	/// The viewer.
+	pub view: &'a mut MediaView,
 }
 
 /// A file block borrowed from its [`EditorHost`]: the UI, the view and its
@@ -575,7 +598,7 @@ pub fn context_command<A: EditorHost>(app: &mut A, id: u64, what: ContextCommand
 		},
 		(Mode::Hex, _) => {},
 		(_, ContextCommand::FindSelection) => {
-			if let (Some(code), Some(doc)) = (view.code_mut(0), doc.as_deref()) {
+			if let (Some(code), Some(doc)) = (view.code_mut(), doc.as_deref()) {
 				code.use_selection_for_find(ui, doc);
 			}
 		},

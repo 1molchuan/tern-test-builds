@@ -1,53 +1,44 @@
-//! The editor mounted headless on real layout: a generated 1 MB document
-//! opens laying out only what is near the viewport, keystrokes rebuild one
-//! chunk, carets map between source offsets and screen positions both
-//! ways, the ⌘E anchor round-trips to the pixel, and scrolling away and
-//! back finds the same text at the same place (the remembered sizes of
-//! `content-visibility: auto` sections).
+//! The editor in a file view, mounted headless on real layout and driven
+//! through the host's input path: a generated 1 MB document types redrawing
+//! one block per keystroke, carets map between source offsets and the
+//! screen both ways, the ⌘E anchor round-trips to the pixel, scrolling away
+//! and back finds the same text, input rules and their undo reach the
+//! document, and the caret shows where and as tall as the text it is in.
 
 use std::{fmt::Write as _, sync::Arc};
 
-use stencil_textbuf::{Rope, Selection, Transaction, encoding};
+use stencil_textbuf::{Rope, Transaction, encoding};
 use stencil_ui::{
-	HasUi, Ui,
-	css::{Keyword as K, Property as P},
+	EditCommand, HasUi, InputEvent, Key, Modifiers, Pointer, PointerButton, Ui, gfx::Rect, paint,
 };
 
-use super::{MarkdownEditor, input::Did};
+mod glue;
+mod parity;
+
+use super::MarkdownEditor;
 use crate::{
-	Document, EditorHost, EditorMut, FileAction, FileMeta, Kind, Mode, SaveRequest, Waker,
+	Document, EditorHost, EditorMut, FileAction, FileMeta, FileView, Kind, Mode, OpenTarget,
+	SaveRequest, Waker,
 };
 
-#[test]
-fn svg_assets_retain_their_natural_size_without_raster_limits() {
-	let bytes = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40000" height="100"><path d="M0 0H40000V100Z"/></svg>"#;
-	let super::Decoded::Vector(svg) = super::decode(bytes, "chart.svg").unwrap() else {
-		panic!("SVG assets must retain vector commands");
-	};
-	assert_eq!(svg.size(), [40000.0, 100.0]);
-}
-
-#[test]
-fn raster_assets_keep_source_density_and_premultiplied_pixels() {
-	let mut bytes = Vec::new();
-	let pixel = stencil_color::Rgba8::new(255, 0, 0, 128);
-	stencil_image::encode_png(2, 2, &[pixel; 4], &mut bytes).unwrap();
-	let super::Decoded::Raster(bitmap, size) = super::decode(&bytes, "chart@2x.png").unwrap() else {
-		panic!("PNG assets must upload raster pixels");
-	};
-	assert_eq!(size, [1.0, 1.0]);
-	assert_eq!([bitmap.width, bitmap.height], [2, 2]);
-	assert_eq!(bitmap.pixels[0].0, [128, 0, 0, 128]);
-}
-
-/// A host with one editor over one document.
-struct App {
+/// A host with one file view over one document (the chrome's tests use it
+/// too).
+pub(super) struct App {
 	/// The UI.
-	ui:  Ui<Self>,
-	/// The editor.
-	ed:  Option<MarkdownEditor>,
+	pub ui:     Ui<Self>,
+	/// The file view.
+	pub view:   Option<FileView>,
 	/// The document.
-	doc: Document,
+	pub doc:    Document,
+	/// Edits the host was told of.
+	pub edited: usize,
+	/// Links the host was asked to open.
+	pub opened: Vec<OpenTarget>,
+	/// Times the host was asked for an image picker (it has none).
+	pub picks:  usize,
+	/// Times the host was asked for a clipboard image (it says it has one
+	/// and leaves the answer to the test).
+	pub pastes: usize,
 }
 
 impl HasUi for App {
@@ -58,10 +49,38 @@ impl HasUi for App {
 
 impl EditorHost for App {
 	fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
-		None
+		Some(EditorMut {
+			ui:   &mut self.ui,
+			view: self.view.as_mut()?,
+			doc:  Some((&mut self.doc).into()),
+		})
 	}
 
-	fn edited(&mut self, _id: u64, _tx: &Transaction) {}
+	fn edited(&mut self, _id: u64, _tx: &Transaction) {
+		self.edited += 1;
+	}
+
+	fn open(&mut self, _id: u64, target: &OpenTarget, _mods: Modifiers) {
+		self.opened.push(target.clone());
+	}
+
+	fn pick_image(&mut self, _id: u64) -> bool {
+		self.picks += 1;
+		false
+	}
+
+	fn paste_image(&mut self, _id: u64) -> bool {
+		self.pastes += 1;
+		true
+	}
+
+	/// The document lives in `/docs`: files there link relative to it.
+	fn link_path(&self, _id: u64, path: &std::path::Path) -> Option<String> {
+		path
+			.strip_prefix("/docs")
+			.ok()
+			.map(|p| p.to_string_lossy().into_owned())
+	}
 
 	fn save(&mut self, _id: u64, _req: SaveRequest) {}
 
@@ -74,6 +93,76 @@ impl EditorHost for App {
 	}
 
 	fn set_font_size(&mut self, _id: u64, _px: u16) {}
+}
+
+impl App {
+	/// The Markdown editor.
+	pub fn md(&mut self) -> &mut MarkdownEditor {
+		self
+			.view
+			.as_mut()
+			.and_then(FileView::markdown_mut)
+			.expect("mounted")
+	}
+
+	/// The editor with the UI and the document.
+	pub fn parts(&mut self) -> (&mut MarkdownEditor, &mut Ui<Self>, &mut Document) {
+		let Self { ui, view, doc, .. } = self;
+		(
+			view
+				.as_mut()
+				.and_then(FileView::markdown_mut)
+				.expect("mounted"),
+			ui,
+			doc,
+		)
+	}
+
+	/// The document's text.
+	pub fn text(&self) -> String {
+		self.doc.text.text(0..self.doc.text.len()).into_owned()
+	}
+
+	/// Sends `event` through the window's input path.
+	pub fn send(&mut self, event: InputEvent) {
+		Ui::handle_input(self, |a| &mut a.ui, event);
+	}
+
+	/// Types `text`.
+	pub fn type_text(&mut self, text: &str) {
+		self.send(InputEvent::Text(text.to_owned()));
+	}
+
+	/// Presses `key` (no modifiers).
+	pub fn key(&mut self, key: Key) {
+		let mods = Modifiers::default();
+		self.send(InputEvent::KeyDown {
+			key: key.clone(),
+			mods,
+			repeat: false,
+			physical: Default::default(),
+		});
+		self.send(InputEvent::KeyUp { key, mods, physical: Default::default() });
+	}
+
+	/// Clicks at viewport (`x`, `y`).
+	pub fn click(&mut self, x: f32, y: f32) {
+		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+		let button = PointerButton::Primary;
+		self.send(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		self.send(InputEvent::PointerUp { x, y, button, pointer, mods });
+	}
+
+	/// The caret's rect (viewport px), as the overlay draws it.
+	pub fn caret(&mut self) -> Option<Rect> {
+		let (md, ui, _) = self.parts();
+		md.editor.caret_rect(ui)
+	}
+
+	/// The selection head (source offset).
+	pub fn head(&mut self) -> usize {
+		self.md().selection().head
+	}
 }
 
 /// A varied Markdown document of about `bytes` bytes.
@@ -106,86 +195,90 @@ fn corpus(bytes: usize) -> String {
 	s
 }
 
-/// An app showing `text` in a 1280×800 viewport.
-fn app(text: &str) -> App {
+/// A file view showing `text` rendered in a 1280×800 viewport, focused.
+pub(super) fn app(text: &str) -> App {
 	let waker: Waker = Arc::new(|| {});
 	let meta =
 		FileMeta::new("doc.md", Kind::Markdown, text.len() as u64, encoding::Meta::default(), false);
 	let doc = Document::new(Rope::from(text), meta, &waker);
-	let mut app = App { ui: Ui::new(), ed: None, doc };
-	stencil_kit::install(&mut app.ui);
-	stencil_kit::add_sheets(&mut app.ui, crate::SHEETS);
-	app.ui.set_viewport(1280.0, 800.0, 2.0);
-	let body = app.ui.body();
-	app.ui
-		.style(body)
-		.set(P::Display, K::Flex)
-		.set(P::Height, 800.0);
-	let mut ed = MarkdownEditor::mount(&mut app.ui, body, 1, waker);
-	ed.set_editable(&mut app.ui, true);
-	app.ed = Some(ed);
+	let mut ui = Ui::<App>::new();
+	stencil_kit::install(&mut ui);
+	stencil_kit::add_sheets(&mut ui, crate::SHEETS);
+	ui.set_viewport(1280.0, 800.0, 2.0);
+	let body = ui.body();
+	let host = ui.create(stencil_ui::Tag::Div);
+	ui.set_style(host, "position:absolute;left:0;top:0;width:1280px;height:800px;display:flex");
+	ui.append(body, host);
+	let view = FileView::mount(&mut ui, host, 1, Kind::Markdown, Mode::Rendered, true, waker);
+	let mut app =
+		App { ui, view: Some(view), doc, edited: 0, opened: Vec::new(), picks: 0, pastes: 0 };
+	{
+		let App { ui, view, doc, .. } = &mut app;
+		view.as_mut().expect("mounted").show(ui, Some(doc));
+	}
+	frame(&mut app, 0.0);
+	let (md, ui, _) = app.parts();
+	md.focus(ui);
+	frame(&mut app, 8.0);
 	app
 }
 
-/// One frame: layout, the editor's tick, layout again.
-fn frame(app: &mut App, now: f64) {
+/// One frame: layout, the view's tick, layout again.
+pub(super) fn frame(app: &mut App, now: f64) {
 	app.ui.update(now);
-	let ed = app.ed.as_mut().expect("mounted");
-	ed.show(&mut app.ui, &app.doc);
-	ed.tick(&mut app.ui, &mut app.doc, now);
+	let App { ui, view, doc, .. } = app;
+	view
+		.as_mut()
+		.expect("mounted")
+		.tick(ui, Some(doc), now, true);
 	app.ui.update(now);
 }
 
-/// The key of the chunk showing at the viewport's top.
-fn top_chunk(app: &mut App) -> u64 {
-	app.ui.flush();
-	let ed = app.ed.as_ref().expect("mounted");
-	ed.chunks
-		.list
+/// How many nodes are under `node`.
+fn descendants(ui: &Ui<App>, node: stencil_ui::NodeId) -> usize {
+	ui.children(node)
 		.iter()
-		.find(|c| {
-			ed.doms
-				.get(&c.key)
-				.and_then(|d| app.ui.visible_part(d.section))
-				.is_some_and(|[top, bottom]| bottom > top)
-		})
-		.map(|c| c.key)
-		.expect("a chunk shows")
+		.map(|&c| 1 + descendants(ui, c))
+		.sum()
+}
+
+/// Moves the caret to source offset `at`.
+pub(super) fn goto(app: &mut App, at: usize) {
+	let (md, ui, doc) = app.parts();
+	md.goto(ui, doc, at);
 }
 
 #[test]
-fn a_megabyte_opens_laying_out_the_viewport_and_types_rebuilding_one_chunk() {
+fn a_megabyte_types_redrawing_one_block_per_keystroke() {
 	let text = corpus(1 << 20);
 	let mut app = app(&text);
-	frame(&mut app, 0.0);
 	frame(&mut app, 16.0);
 	let laid_out = std::mem::take(&mut app.ui.flush_times).laid_out;
-	let ed = app.ed.as_mut().expect("mounted");
-	let total = ed.chunks.list.len();
-	assert!(total > 640, "{total} chunks");
-	assert_eq!(ed.doms.len(), total, "every chunk is mounted");
+	let root = app.md().editor.root();
+	let sections = app.ui.children(root).len();
+	assert!(sections > 100, "{sections} sections");
+	let boxes = descendants(&app.ui, root);
 	assert!(
-		laid_out < 3 * total as u64,
-		"only the chunks near the viewport lay out ({laid_out} boxes for {total} chunks)"
+		laid_out < boxes as u64 / 20,
+		"only the sections near the viewport lay out ({laid_out} boxes of {boxes})"
 	);
-
-	// Type in the first paragraph.
 	let at = text.find("Paragraph 1 ").expect("a paragraph") + "Paragraph 1".len();
-	ed.sel = Selection::caret(at);
+	goto(&mut app, at);
 	let mut now = 32.0;
 	for k in 0..200 {
-		let before = ed.rebuilt();
-		let ch = if k % 6 == 5 { " " } else { "x" };
-		let did = ed.type_text(&mut app.ui, &mut app.doc, ch);
-		assert!(matches!(did, Did::Edited(_)), "typing edits");
-		app.ui.update(now);
-		ed.tick(&mut app.ui, &mut app.doc, now);
-		app.ui.update(now);
-		assert!(ed.rebuilt() - before <= 1, "a keystroke rebuilds only its chunk");
+		let before = app.md().rebuilt();
+		app.type_text(if k % 6 == 5 { " " } else { "x" });
+		frame(&mut app, now);
+		let after = app.md().rebuilt();
+		assert!(after - before <= 1, "keystroke {k} redrew {} blocks", after - before);
 		now += 8.0;
 	}
-	let typed = &app.doc.text.text(at..at + 12);
-	assert_eq!(&**typed, "xxxxx xxxxx ", "the text went where the caret was");
+	assert_eq!(
+		&*app.doc.text.text(at..at + 12),
+		"xxxxx xxxxx ",
+		"the text went where the caret was"
+	);
+	assert_eq!(app.edited, 200, "the host heard of every keystroke");
 }
 
 #[test]
@@ -193,73 +286,63 @@ fn carets_map_between_source_and_screen() {
 	let text =
 		"# Title\n\nSome **bold** and *em* text with a [link](u) and `code`.\n\n- one\n- two\n";
 	let mut app = app(text);
-	frame(&mut app, 0.0);
-	let ed = app.ed.as_mut().expect("mounted");
-	let src = text.to_owned();
-	let mut stops = Vec::new();
-	let mut at = ed.snap(0);
-	stops.push(at);
-	while let Some(next) = ed.stop_after(at) {
-		if next <= at || next > src.len() {
-			break;
-		}
-		at = next;
-		stops.push(at);
-	}
-	assert!(stops.len() > 30, "{stops:?}");
-	for &s in &stops {
-		let Some(rect) = ed.caret_rect(&mut app.ui, s) else {
+	let (md, ui, _) = app.parts();
+	let mut checked = 0;
+	for offset in 0..=text.len() {
+		let pos = md.editor.pos_of(offset);
+		assert_eq!(md.editor.pos_of(md.editor.offset_of(pos)), pos, "offset {offset}");
+		let Some(rect) = md.editor.coords_at_pos(ui, pos, 1) else {
 			continue;
 		};
-		let back = ed
-			.offset_at(&mut app.ui, rect.x + 0.25, rect.y + rect.h / 2.0)
-			.expect("a position");
-		let rect_back = ed.caret_rect(&mut app.ui, back).expect("a rect");
+		let back = md
+			.editor
+			.view()
+			.pos_at_coords(ui, rect.x + 0.25, rect.y + rect.h / 2.0)
+			.expect("a position")
+			.pos;
+		let rect_back = md.editor.coords_at_pos(ui, back, 1).expect("a rect");
 		assert!(
 			(rect_back.x - rect.x).abs() < 0.5 && (rect_back.y - rect.y).abs() < 0.5,
-			"stop {s} at {rect:?} maps back to {back} at {rect_back:?}"
+			"offset {offset} at {rect:?} maps back to {back} at {rect_back:?}"
 		);
+		checked += 1;
 	}
+	assert!(checked > 30, "{checked} carets");
 }
 
 #[test]
 fn the_mode_toggle_anchor_round_trips_to_the_pixel() {
 	let text = corpus(200 << 10);
 	let mut app = app(&text);
-	frame(&mut app, 0.0);
 	let at = text.find("Paragraph 100 ").expect("a paragraph") + 3;
-	let ed = app.ed.as_mut().expect("mounted");
-	ed.goto(&mut app.ui, &app.doc, at);
+	goto(&mut app, at);
 	frame(&mut app, 16.0);
-	let ed = app.ed.as_mut().expect("mounted");
-	let a = ed.anchor(&mut app.ui);
+	let (md, ui, _) = app.parts();
+	let a = md.anchor(ui);
 	assert_eq!(a.offset, at, "the caret is the anchor");
-	let top = top_chunk(&mut app);
-	let ed = app.ed.as_mut().expect("mounted");
+	let top = md.top_block(ui).0;
 	// Somewhere else, then back to the anchor (as after Source mode).
-	ed.goto(&mut app.ui, &app.doc, text.len() / 2);
+	goto(&mut app, text.len() / 2);
 	frame(&mut app, 32.0);
-	let ed = app.ed.as_mut().expect("mounted");
-	ed.set_anchor(&mut app.ui, &app.doc, a);
+	let (md, ui, doc) = app.parts();
+	md.set_anchor(ui, doc, a);
 	frame(&mut app, 48.0);
-	let ed = app.ed.as_mut().expect("mounted");
-	let b = ed.anchor(&mut app.ui);
+	let (md, ui, _) = app.parts();
+	let b = md.anchor(ui);
 	assert_eq!(b.offset, a.offset);
 	assert!((b.y - a.y).abs() < 0.5, "caret at {} then {}", a.y, b.y);
-	assert_eq!(top_chunk(&mut app), top, "the same chunk is at the top");
+	assert_eq!(md.top_block(ui).0, top, "the same block is at the top");
 }
 
 #[test]
 fn scrolling_away_and_back_finds_the_same_text() {
 	let text = corpus(400 << 10);
 	let mut app = app(&text);
-	frame(&mut app, 0.0);
-	let root = app.ed.as_ref().expect("mounted").root();
+	let root = app.md().root();
 	let mut now = 16.0;
 	let mut scroll = |app: &mut App, y: f32| {
 		for _ in 0..3 {
 			app.ui.set_scroll(root, 0.0, y);
-			app.ed.as_mut().expect("mounted").dirty = true;
 			frame(app, now);
 			now += 16.0;
 		}
@@ -270,11 +353,13 @@ fn scrolling_away_and_back_finds_the_same_text() {
 	let there = app.ui.node(root).scroll[1];
 	scroll(&mut app, 0.0);
 	scroll(&mut app, there);
-	let first = app.ed.as_mut().expect("mounted").top_block(&mut app.ui);
+	let (md, ui, _) = app.parts();
+	let first = md.top_block(ui);
 	scroll(&mut app, 200_000.0);
 	scroll(&mut app, 0.0);
 	scroll(&mut app, there);
-	let again = app.ed.as_mut().expect("mounted").top_block(&mut app.ui);
+	let (md, ui, _) = app.parts();
+	let again = md.top_block(ui);
 	assert_eq!(first.0, again.0, "the same block is at the top");
 	assert!((first.1 - again.1).abs() < 1.0, "at the same place: {} then {}", first.1, again.1);
 }
@@ -283,97 +368,13 @@ fn scrolling_away_and_back_finds_the_same_text() {
 fn edits_elsewhere_keep_the_caret_on_its_text() {
 	let text = "alpha\n\nbeta gamma\n";
 	let mut app = app(text);
-	frame(&mut app, 0.0);
-	let ed = app.ed.as_mut().expect("mounted");
-	ed.sel = Selection::caret(text.find("gamma").expect("gamma"));
+	goto(&mut app, text.find("gamma").expect("gamma"));
 	// Another window inserts before it.
 	let cs = stencil_textbuf::ChangeSet::insert(text.len(), 0, "zero\n\n");
 	app.doc.apply_remote(&cs);
 	frame(&mut app, 16.0);
-	let ed = app.ed.as_mut().expect("mounted");
-	let head = ed.sel.head;
+	let head = app.head();
 	assert_eq!(&*app.doc.text.text(head..head + 5), "gamma");
-}
-
-#[test]
-fn literal_html_hit_positions_stay_on_atom_edges() {
-	use stencil_markdown::{AtomKind, RunKind};
-	use stencil_ui::TextPos;
-
-	let text = "before <b>é😀漢字</b> after\n";
-	let mut app = app(text);
-	frame(&mut app, 0.0);
-	let ed = app.ed.as_mut().expect("mounted");
-	let atoms: Vec<_> = ed
-		.doms
-		.values()
-		.flat_map(|dom| {
-			dom.runs.iter().filter_map(|&(node, run, _)| {
-				let span = &dom.map.runs[run as usize];
-				(span.kind == RunKind::Atom(AtomKind::Html)).then_some(node)
-			})
-		})
-		.collect();
-	assert_eq!(atoms.len(), 2);
-	for node in atoms {
-		let tag = app.ui.text_content(node);
-		let start = text.find(&tag).expect("literal HTML");
-		let end = start + tag.len();
-		for byte in 0..=tag.len() {
-			let at = ed
-				.source_of(&app.ui, TextPos::new(node, byte))
-				.expect("HTML caret stop");
-			assert_eq!(at, if byte == 0 { start } else { end }, "{tag} byte {byte}");
-			assert!(text.is_char_boundary(at));
-		}
-	}
-	let node = ed
-		.text_node_at(&app.ui, text.find('😀').expect("inside Unicode text"))
-		.expect("text beside HTML")
-		.0;
-	let unicode = "é😀漢字";
-	let start = text.find(unicode).expect("Unicode text");
-	for byte in (0..=unicode.len()).filter(|&byte| unicode.is_char_boundary(byte)) {
-		let at = ed
-			.source_of(&app.ui, TextPos::new(node, byte))
-			.expect("Unicode caret stop");
-		assert_eq!(at, start + byte);
-	}
-}
-
-#[test]
-fn the_slash_menu_closes_once_its_slash_is_gone() {
-	// ⌘⌫ took the `/` with the line; the menu stayed open on its old
-	// offset, which the emoji typed next put inside a character.
-	use super::ops::block::{Unit, backspace};
-	let mut app = app("x\n");
-	frame(&mut app, 0.0);
-	let ed = app.ed.as_mut().expect("mounted");
-	ed.sel = Selection::caret(1);
-	ed.type_text(&mut app.ui, &mut app.doc, "/");
-	assert!(ed.menus.slash.is_some(), "`/` opens the menu");
-	ed.edit(&mut app.ui, &mut app.doc, |c, s| backspace(c, s, Unit::Line));
-	ed.type_text(&mut app.ui, &mut app.doc, "👍🏽");
-	assert!(ed.menus.slash.is_none(), "the menu closed with its `/` gone");
-	assert_eq!(&*app.doc.text.text(0..app.doc.text.len()), "👍🏽\n");
-}
-
-#[test]
-fn spaces_typed_at_a_heading_end_stay() {
-	let text = "# Title\n\nFirst paragraph.\n";
-	let mut app = app(text);
-	frame(&mut app, 0.0);
-	let ed = app.ed.as_mut().expect("mounted");
-	ed.sel = Selection::caret("# Title".len());
-	let mut now = 16.0;
-	for ch in ["a", " ", "b", " ", " ", "c"] {
-		let ed = app.ed.as_mut().expect("mounted");
-		let did = ed.type_text(&mut app.ui, &mut app.doc, ch);
-		assert!(matches!(did, Did::Edited(_)), "typing {ch:?} edits");
-		frame(&mut app, now);
-		now += 16.0;
-	}
-	assert_eq!(&*app.doc.text.text(0..app.doc.text.len()), "# Titlea b  c\n\nFirst paragraph.\n");
 }
 
 #[test]
@@ -382,23 +383,15 @@ fn every_typed_space_moves_the_caret() {
 	// At the paragraph's end, then a double space mid-line.
 	for at in [text.find('\n').expect("a line end"), "First".len()] {
 		let mut app = app(text);
-		frame(&mut app, 0.0);
-		let ed = app.ed.as_mut().expect("mounted");
-		ed.sel = Selection::caret(at);
-		let mut x = ed.caret_rect(&mut app.ui, at).expect("a caret rect").x;
+		goto(&mut app, at);
+		let mut x = app.caret().expect("a caret").x;
 		let mut now = 16.0;
 		for k in 1..=3 {
-			let ed = app.ed.as_mut().expect("mounted");
-			let did = ed.type_text(&mut app.ui, &mut app.doc, " ");
-			assert!(matches!(did, Did::Edited(_)), "typing a space edits");
+			app.type_text(" ");
 			frame(&mut app, now);
 			now += 16.0;
-			let ed = app.ed.as_mut().expect("mounted");
-			assert_eq!(ed.sel.head, at + k, "the caret is after the typed spaces");
-			let moved = ed
-				.caret_rect(&mut app.ui, ed.sel.head)
-				.expect("a caret rect")
-				.x;
+			assert_eq!(app.head(), at + k, "the caret is after the typed spaces");
+			let moved = app.caret().expect("a caret").x;
 			assert!(moved > x + 1.0, "space {k} at {at} moves the caret right: {x} then {moved}");
 			x = moved;
 		}
@@ -408,11 +401,11 @@ fn every_typed_space_moves_the_caret() {
 #[test]
 fn a_click_past_a_line_end_lands_at_that_line_end() {
 	let text = "# Title\n\nFirst paragraph.\n\n1. Numbered\n2. Lists\n   1. nested and \
-	            numbered\n\n> Quoted line.\n\n```rust\nfn main() {}\n```\n\nLast.\n";
+	            numbered\n\n> Quoted line.\n\nLast.\n";
 	let mut app = app(text);
-	frame(&mut app, 0.0);
-	let ed = app.ed.as_mut().expect("mounted");
-	let col = app.ui.rect(ed.col);
+	let col = app.md().col;
+	let col = paint::client_rect(&app.ui, col);
+	let mut now = 16.0;
 	for line in [
 		"# Title",
 		"First paragraph.",
@@ -423,468 +416,162 @@ fn a_click_past_a_line_end_lands_at_that_line_end() {
 		"Last.",
 	] {
 		let end = text.find(line).expect("the line") + line.len();
-		let rect = ed.caret_rect(&mut app.ui, end).expect("a caret rect");
+		goto(&mut app, end);
+		let rect = app.caret().expect("a caret");
 		let y = rect.y + rect.h / 2.0;
+		goto(&mut app, 0);
 		// Past the text, in the column's padding, and beside the column.
 		for x in [rect.x + 40.0, col.x + col.w - 8.0, col.x + col.w + 100.0] {
-			assert_eq!(
-				ed.offset_at(&mut app.ui, x, y),
-				Some(end),
-				"a click at x {x} right of {line:?}"
-			);
+			app.click(x, y);
+			frame(&mut app, now);
+			now += 400.0;
+			assert_eq!(app.head(), end, "a click at x {x} right of {line:?}");
 		}
 	}
 }
 
 #[test]
-fn a_margin_click_in_an_empty_document_picks_nothing() {
+fn a_heading_rule_and_its_backspace_reach_the_document_and_undo() {
 	let mut app = app("");
-	frame(&mut app, 0.0);
-	let ed = app.ed.as_mut().expect("mounted");
-	let col = app.ui.rect(ed.col);
-	let at = ed
-		.offset_at(&mut app.ui, col.x + 2.0, col.y + 10.0)
-		.expect("the empty stop");
-	ed.pick_at(&mut app.ui, at);
-	assert!(ed.picked.is_empty());
-}
-
-#[test]
-fn front_matter_shows_as_properties_not_prose() {
-	let text = "---\ntitle: Field notes\ntags: [a, b]\n---\n\n# Field notes\n\nBody.\n";
-	let mut app = app(text);
-	frame(&mut app, 0.0);
-	let ed = app.ed.as_mut().expect("mounted");
-	let map = ed.chunks.map(0);
-	let kinds = map.blocks.iter().map(|b| std::mem::discriminant(&b.kind));
-	assert!(
-		matches!(map.blocks[0].kind, stencil_markdown::BlockKind::Code { .. }),
-		"{:?}",
-		map.blocks
-	);
-	assert_eq!(kinds.count(), 1, "the front matter is one block of its own chunk");
-	assert_eq!(ed.codes.len(), 1, "shown in a code view");
-	let host = ed.codes[0].host.expect("attached");
-	assert!(app.ui.has_class(host, "mde-meta"));
-	assert_eq!(ed.codes[0].lang, "yaml");
-	assert_eq!(&*app.doc.text.text(ed.codes[0].body.clone()), "title: Field notes\ntags: [a, b]");
-	// The heading after it is the document's first heading.
-	let at = text.find("# Field").expect("heading");
-	let i = ed.chunks.index_of(at);
-	let map = ed.chunks.map(i);
-	assert!(
-		map.blocks
-			.iter()
-			.any(|b| matches!(b.kind, stencil_markdown::BlockKind::Heading { level: 1, .. }))
-	);
-	// Typing at a freshly opened document's caret never breaks its syntax.
-	let did = ed.type_text(&mut app.ui, &mut app.doc, "x");
-	assert!(matches!(did, Did::Edited(_)));
-	assert!(
-		app.doc
-			.text
-			.text(0..app.doc.text.len())
-			.starts_with("---\n"),
-		"the front matter's fence stays"
-	);
-}
-
-#[test]
-fn goto_lands_on_a_visible_stop_anywhere() {
-	let text = corpus(200 << 10);
-	// A blank line between two blocks far down, and a word inside a paragraph.
-	let para = text.find("Paragraph 1801 ").expect("a paragraph");
-	let blank = para - 1;
-	assert_eq!(&text[blank - 1..=blank], "\n\n", "a blank line before the paragraph");
-	for (at, first_frame) in
-		[(blank, false), (para + 4, false), (blank, true), (text.len() - 1, false)]
-	{
-		let mut app = app(&text);
-		if !first_frame {
-			frame(&mut app, 0.0);
-		}
-		let ed = app.ed.as_mut().expect("mounted");
-		ed.goto(&mut app.ui, &app.doc, at);
-		let head = ed.sel.head;
-		let rect = ed
-			.caret_rect(&mut app.ui, head)
-			.unwrap_or_else(|| panic!("goto {at}: the caret at {head} is drawn"));
-		let view = app.ui.rect(ed.root());
-		assert!(
-			rect.y >= view.y && rect.y + rect.h <= view.y + view.h,
-			"goto {at}: caret {rect:?} on screen {view:?}"
-		);
-		assert!(head.abs_diff(at) < 40, "goto {at}: the caret stays near ({head})");
-		frame(&mut app, 16.0);
-		let ed = app.ed.as_mut().expect("mounted");
-		let a = ed.anchor(&mut app.ui);
-		assert_eq!(a.offset, head, "the ⌘E anchor is the caret");
-	}
-}
-
-#[test]
-fn enter_above_a_tall_block_keeps_the_caret_on_the_new_line() {
-	// ⏎ at the end of a list item holding 200 nested items, or of a quote's
-	// paragraph with 200 more lines after it, leaves the caret on an empty
-	// line inside the item or quote. It shows there and the view stays (it
-	// showed no caret and scrolled to the block's far end, then typing
-	// snapped back).
-	let mut nested = String::from("Intro\n\n- Parent item\n");
-	let mut quote = String::from("Intro\n\n> Quoted paragraph\n");
-	for k in 0..200 {
-		let _ = writeln!(nested, "  - child {k}");
-		let _ = writeln!(quote, ">\n> quoted line {k}");
-	}
-	nested.push_str("\nOutro\n");
-	quote.push_str("\nOutro\n");
-	for (text, end) in [(nested, "- Parent item"), (quote, "> Quoted paragraph")] {
-		let mut app = app(&text);
-		frame(&mut app, 0.0);
-		let ed = app.ed.as_mut().expect("mounted");
-		let root = ed.root();
-		let at = text.find(end).expect("the block") + end.len();
-		ed.sel = Selection::caret(at);
-		let line = ed
-			.caret_rect(&mut app.ui, at)
-			.expect("a caret at the line's end");
-		let scroll = app.ui.node(root).scroll[1];
-		let did = ed.edit(&mut app.ui, &mut app.doc, super::ops::block::split);
-		assert!(matches!(did, Did::Edited(_)), "{end:?}: ⏎ edits");
-		frame(&mut app, 16.0);
-		let ed = app.ed.as_mut().expect("mounted");
-		assert_eq!(app.ui.node(root).scroll[1], scroll, "{end:?}: the view stays");
-		let caret = ed
-			.caret_rect(&mut app.ui, ed.sel.head)
-			.unwrap_or_else(|| panic!("{end:?}: the caret has a place"));
-		let below = caret.y - line.y;
-		assert!(
-			below > line.h * 0.5 && below < line.h * 2.5,
-			"{end:?}: the caret is on the next line ({below} px below)"
-		);
-		let col = app.ui.rect(ed.col);
-		let painted = ed.overlay.borrow().caret.map(|c| c.y + col.y);
-		assert!(
-			painted.is_some_and(|y| (y - caret.y).abs() < 0.5),
-			"{end:?}: the caret is painted there ({painted:?}, not {})",
-			caret.y
-		);
-		// Typing lands on that line, the view still.
-		let did = ed.type_text(&mut app.ui, &mut app.doc, "x");
-		assert!(matches!(did, Did::Edited(_)), "{end:?}: typing edits");
-		frame(&mut app, 32.0);
-		let ed = app.ed.as_mut().expect("mounted");
-		assert_eq!(app.ui.node(root).scroll[1], scroll, "{end:?}: the view stays as it types");
-		let typed = ed.caret_rect(&mut app.ui, ed.sel.head).expect("the caret");
-		assert!((typed.y - caret.y).abs() < 1.0, "{end:?}: the text went on the new line");
-	}
-}
-
-#[test]
-fn an_empty_callout_or_quote_takes_the_caret_and_its_deletes() {
-	// An empty callout (as the slash menu inserts it, or typed with or without
-	// its empty body line) or quote: a click in it puts the caret there,
-	// typing goes into it, and ⌫ or ⌦ there removes it, never touching the
-	// blocks around it (they had no caret stop: the click and the deletes
-	// landed in the paragraph above).
-	use super::ops::block::{Unit, backspace, delete_forward};
-	let (above, below) = ("A paragraph above.", "## Done");
-	for block in [
-		"> [!CAUTION]\n> ",
-		"> [!NOTE]\n> ",
-		"> [!TIP]\n> ",
-		"> [!IMPORTANT]\n> ",
-		"> [!WARNING]\n> ",
-		"> [!CAUTION]",
-		"> [!CAUTION]\n>",
-		">",
-	] {
-		let text = format!("- [ ] a task\n\n{above}\n\n{block}\n\n{below}\n");
-		let start = text.find(block).expect("the block");
-		for act in ["type", "backspace", "delete"] {
-			let mut app = app(&text);
-			frame(&mut app, 0.0);
-			let ed = app.ed.as_mut().expect("mounted");
-			let i = ed.chunks.index_of(start);
-			let key = ed.chunks.list[i].key;
-			let base = ed.chunks.list[i].start;
-			let el = ed.doms[&key]
-				.blocks
-				.iter()
-				.find(|&&(_, b)| {
-					ed.doms[&key].map.blocks[b as usize].span.start as usize + base == start
-				})
-				.map(|&(el, _)| el)
-				.expect("the block's element");
-			let r = app.ui.rect(el);
-			let at = ed
-				.offset_at(&mut app.ui, r.x + r.w / 2.0, r.y + r.h - 4.0)
-				.expect("a position");
-			assert!(
-				(start..=start + block.len()).contains(&at),
-				"{block:?}: the click lands in it ({at}, not in {:?})",
-				&text[at.saturating_sub(10)..at]
-			);
-			ed.set_selection(&mut app.ui, Selection::caret(at));
-			let caret = ed
-				.caret_rect(&mut app.ui, at)
-				.expect("the caret has a place");
-			assert!(
-				caret.y >= r.y - 1.0 && caret.y + caret.h <= r.y + r.h + 1.0,
-				"{block:?}: the caret {caret:?} is drawn in it {r:?}"
-			);
-			let did = match act {
-				"type" => ed.type_text(&mut app.ui, &mut app.doc, "x"),
-				"backspace" => {
-					ed.edit(&mut app.ui, &mut app.doc, |ctx, sel| backspace(ctx, sel, Unit::Char))
-				},
-				_ => {
-					ed.edit(&mut app.ui, &mut app.doc, |ctx, sel| delete_forward(ctx, sel, Unit::Char))
-				},
-			};
-			assert!(matches!(did, Did::Edited(_)), "{block:?}: {act} edits");
-			frame(&mut app, 16.0);
-			let now = app.doc.text.text(0..app.doc.text.len()).into_owned();
-			assert!(
-				now.contains(&format!("{above}\n")),
-				"{block:?}: {act} keeps the paragraph above: {now:?}"
-			);
-			assert!(
-				now.ends_with(&format!("{below}\n")),
-				"{block:?}: {act} keeps the heading below: {now:?}"
-			);
-			match act {
-				"type" => {
-					let (map, base) = {
-						let ed = app.ed.as_mut().expect("mounted");
-						let i = ed.chunks.index_of(start);
-						(ed.chunks.map(i), ed.chunks.list[i].start)
-					};
-					let x = now.find('x').expect("the typed text");
-					let owner = map
-						.blocks
-						.iter()
-						.filter(|b| b.kind.is_leaf())
-						.find(|b| {
-							(b.span.start as usize + base..=b.span.end as usize + base).contains(&x)
-						})
-						.map(|b| b.parent)
-						.expect("a paragraph");
-					assert!(
-						matches!(
-							map.blocks[owner as usize].kind,
-							stencil_markdown::BlockKind::Quote | stencil_markdown::BlockKind::Callout
-						),
-						"{block:?}: typing goes into it: {now:?}"
-					);
-				},
-				_ => assert!(!now.contains('>'), "{block:?}: {act} removes it: {now:?}"),
-			}
-		}
-	}
-}
-
-#[test]
-fn a_tall_list_at_the_viewport_top_holds_the_view_across_edits() {
-	// The viewport top sits inside a 300-item list (one chunk taller than
-	// the viewport); every edit inside it rebuilds the chunk, and the view
-	// must not creep: the anchored text stays at the same screen y.
-	let mut list = String::new();
-	for k in 0..300 {
-		let _ = writeln!(list, "- item {k}");
-	}
-	let text = format!("{list}\n{}", corpus(200 << 10));
-	let mut app = app(&text);
-	frame(&mut app, 0.0);
-	let root = app.ed.as_ref().expect("mounted").root();
 	let mut now = 16.0;
-	let mut scroll = |app: &mut App, y: f32| {
-		for _ in 0..3 {
-			app.ui.set_scroll(root, 0.0, y);
-			app.ed.as_mut().expect("mounted").dirty = true;
-			frame(app, now);
-			now += 16.0;
-		}
+	// Each step its own undo group (typing runs coalesce within a second).
+	let mut step = |app: &mut App, act: &dyn Fn(&mut App)| {
+		act(app);
+		frame(app, now);
+		now += 2000.0;
+		app.ui.update(now);
+		app.text()
 	};
-	// The viewport top lands mid-way inside the tall list chunk.
-	scroll(&mut app, 3_000.0);
-	let (top, _) = app.ed.as_mut().expect("mounted").top_block(&mut app.ui);
-	let chunk = app.ed.as_mut().expect("mounted").chunks.index_of(top);
-	assert_eq!(chunk, 0, "the top is inside the first (tall list) chunk");
-	// A caret stop on a block well inside the viewport (never auto-revealed).
-	let view = app.ui.rect(root);
-	let at = {
-		let ed = app.ed.as_mut().expect("mounted");
-		ed.units(&mut app.ui)
-			.into_iter()
-			.find(|(_, _, r)| r.y >= view.y + 60.0 && r.y + r.h <= view.y + view.h - 60.0)
-			.map(|(_, range, _)| range.start)
-			.expect("a block inside the viewport")
-	};
-	let at = app.ed.as_mut().expect("mounted").snap(at);
-	let ed = app.ed.as_mut().expect("mounted");
-	ed.sel = Selection::caret(at);
-	let y0 = ed.caret_rect(&mut app.ui, at).expect("a caret rect").y;
-	assert!(y0 >= view.y && y0 < view.y + view.h, "the caret is visible at {y0}");
-	let scroll0 = app.ui.node(root).scroll[1];
-	// Five edits at the caret: the same line stays put.
-	let mut y = y0;
-	for k in 1..=5 {
-		let ed = app.ed.as_mut().expect("mounted");
-		assert_eq!(ed.sel.head, at + k - 1, "the caret is on the anchored line");
-		let did = ed.type_text(&mut app.ui, &mut app.doc, "x");
-		assert!(matches!(did, Did::Edited(_)), "edit {k} edits");
-		frame(&mut app, now);
+	assert_eq!(step(&mut app, &|a| a.type_text("#")), "\\#", "a literal `#`");
+	let hash = app.caret().expect("a caret");
+	assert_eq!(step(&mut app, &|a| a.type_text(" ")), "# ", "the rule made a heading");
+	let heading = app.caret().expect("a caret in the empty heading");
+	assert!(heading.h > hash.h + 4.0, "the empty heading's caret is heading-tall: {heading:?}");
+	assert_eq!(step(&mut app, &|a| a.key(Key::Backspace)), "\\# ", "⌫ gives the typed text back");
+	let back = app.caret().expect("a caret");
+	assert!((back.h - hash.h).abs() < 0.5, "a paragraph's caret again: {back:?}");
+	assert_eq!(app.head(), 3, "after the space");
+	let undo = |a: &mut App| a.send(InputEvent::Command(EditCommand::Undo));
+	assert_eq!(step(&mut app, &undo), "# ");
+	assert_eq!(step(&mut app, &undo), "\\# ");
+	assert_eq!(step(&mut app, &undo), "\\#");
+	assert_eq!(step(&mut app, &undo), "");
+	let redo = |a: &mut App| a.send(InputEvent::Command(EditCommand::Redo));
+	assert_eq!(step(&mut app, &redo), "\\#");
+}
+
+#[test]
+fn the_caret_shows_where_typing_goes_at_its_lines_height() {
+	// The height of a paragraph's caret.
+	let mut probe = app("x\n");
+	goto(&mut probe, 0);
+	let line = probe.caret().expect("a caret").h;
+	assert!(line > 10.0, "{line}");
+	let same = |r: Rect, what: &str| assert!((r.h - line).abs() < 0.5, "{what}: {r:?}, line {line}");
+
+	let mut app = app("");
+	let mut now = 16.0;
+	let mut frame_now = |app: &mut App| {
+		frame(app, now);
 		now += 16.0;
-		let ed = app.ed.as_mut().expect("mounted");
-		y = ed.caret_rect(&mut app.ui, at + k).expect("a caret rect").y;
-		let drift = y - y0;
-		let went = app.ui.node(root).scroll[1] - scroll0;
-		eprintln!("edit {k}: y {y} (drift {drift:.2}), scroll moved {went:.2}");
-		assert!(drift.abs() < 1.0, "edit {k}: the line drifted {drift:.2} px");
-		assert!(went.abs() < 1.0, "edit {k}: the view scrolled {went:.2} px");
-	}
-	assert!((y - y0).abs() < 1.0, "no accumulation over 5 edits");
+	};
+	// An empty note shows a paragraph's caret at once.
+	let first = app.caret().expect("the caret of an empty note");
+	same(first, "an empty note");
+	// ⏎: a second empty paragraph, the caret on the next line.
+	app.key(Key::Enter);
+	frame_now(&mut app);
+	let second = app.caret().expect("a caret after ⏎");
+	same(second, "after ⏎");
+	assert!(
+		second.y > first.y && second.y - first.y < 2.5 * line,
+		"directly below: {first:?} then {second:?}"
+	);
+	// `#` is a literal `#` (no rule yet), then `a`.
+	app.type_text("#");
+	frame_now(&mut app);
+	same(app.caret().expect("a caret after `#`"), "after `#`");
+	app.type_text("a");
+	frame_now(&mut app);
+	same(app.caret().expect("a caret after `#a`"), "after `#a`");
+	// `#a` is no heading: written as typed.
+	assert!(app.text().trim_end_matches('\n').ends_with("\n#a"), "{:?}", app.text());
+	// ⏎ after `#a`: the next line.
+	let before = app.caret().expect("a caret");
+	app.key(Key::Enter);
+	frame_now(&mut app);
+	let next = app.caret().expect("a caret after ⏎");
+	same(next, "after `#a` ⏎");
+	assert!(
+		next.y > before.y && next.y - before.y < 2.5 * line,
+		"the very next line: {before:?} then {next:?}"
+	);
+	// `# ` on the fresh line: an empty heading, its caret heading-tall at
+	// its line; ⌫ gives a literal `# ` back with a paragraph's caret.
+	app.type_text("#");
+	app.type_text(" ");
+	frame_now(&mut app);
+	let heading = app.caret().expect("a caret in the heading");
+	assert!(heading.h > line + 4.0, "heading-tall: {heading:?}");
+	assert!((heading.y - next.y).abs() < 2.0 * line, "at the heading's line: {heading:?}");
+	app.key(Key::Backspace);
+	frame_now(&mut app);
+	let literal = app.caret().expect("a caret after ⌫");
+	same(literal, "after ⌫");
+	assert!(literal.x > next.x, "after the space: {literal:?}");
+	assert!(app.text().ends_with("\\# \n") || app.text().ends_with("\\# "), "{:?}", app.text());
 }
 
 #[test]
-fn a_second_key_on_a_split_empty_line_lands_on_a_stop() {
-	use super::ops::block::{Unit, backspace, delete_forward, split};
-	// The second key on the empty line a ⏎ left inside a list item or quote
-	// must keep the caret on a real stop (snapped, drawn and painted): ⏎
-	// outdents the line into the enclosing level (a blank separator between
-	// the parent item's text and its children, or a top-level gap between two
-	// quotes), ⌫ undoes the split and ⌦ pulls the next line up.
-	let cases = [
-		("Intro\n\n- Parent item\n  - child 0\n  - child 1\n\nOutro\n", "- Parent item", [
-			(
-				"enter",
-				"Intro\n\n- Parent item\n\n  \n\n  - child 0\n  - child 1\n\nOutro\n",
-				"Intro\n\n- Parent item\n\n  x\n\n  - child 0\n  - child 1\n\nOutro\n",
-			),
-			("backspace", "Intro\n\n- Parent item\n  - child 0\n  - child 1\n\nOutro\n", ""),
-			("delete", "Intro\n\n- Parent item\n  - child 0\n  - child 1\n\nOutro\n", ""),
-		]),
-		("Intro\n\n> Quoted paragraph\n>\n> quoted line 0\n\nOutro\n", "> Quoted paragraph", [
-			(
-				"enter",
-				"Intro\n\n> Quoted paragraph\n\n\n\n> quoted line 0\n\nOutro\n",
-				"Intro\n\n> Quoted paragraph\n\nx\n\n> quoted line 0\n\nOutro\n",
-			),
-			("backspace", "Intro\n\n> Quoted paragraph\n>\n> quoted line 0\n\nOutro\n", ""),
-			("delete", "Intro\n\n> Quoted paragraph\n>\n>\n> quoted line 0\n\nOutro\n", ""),
-		]),
-	];
-	for (text, end, keys) in cases {
-		for (key, want, typed) in keys {
-			let mut app = app(text);
-			frame(&mut app, 0.0);
-			let ed = app.ed.as_mut().expect("mounted");
-			let at = text.find(end).expect("the block") + end.len();
-			ed.sel = Selection::caret(at);
-			assert!(
-				matches!(ed.edit(&mut app.ui, &mut app.doc, split), Did::Edited(_)),
-				"{end:?}: the first ⏎ edits"
-			);
+fn the_caret_keeps_its_lines_height_along_mixed_inline_content() {
+	let text = "Plain text with `inline code`, math $x^2 + y_1$ and **bold** words.\n";
+	// Plain; zoomed as Tern zooms its file panes with the font size; and in
+	// a narrow column, where the line wraps with the formula on its second
+	// line.
+	for style in [None, Some("zoom:1.107"), Some("zoom:1.107;flex:none;width:400px")] {
+		let mut app = app(text);
+		if let Some(style) = style {
+			let root = app.md().root();
+			app.ui.set_style(root, style);
 			frame(&mut app, 16.0);
-			let ed = app.ed.as_mut().expect("mounted");
-			let did = match key {
-				"enter" => ed.edit(&mut app.ui, &mut app.doc, split),
-				"backspace" => ed.edit(&mut app.ui, &mut app.doc, |c, s| backspace(c, s, Unit::Char)),
-				_ => ed.edit(&mut app.ui, &mut app.doc, |c, s| delete_forward(c, s, Unit::Char)),
-			};
-			assert!(matches!(did, Did::Edited(_)), "{end:?} then {key}: edits");
-			frame(&mut app, 32.0);
-			let ed = app.ed.as_mut().expect("mounted");
-			let now = app.doc.text.text(0..app.doc.text.len()).into_owned();
-			assert_eq!(now, want, "{end:?} then {key}: source");
-			let head = ed.sel.head;
-			assert_eq!(ed.snap(head), head, "{end:?} then {key}: the caret is on a stop");
-			assert!(
-				ed.caret_rect(&mut app.ui, head).is_some(),
-				"{end:?} then {key}: the caret is drawn"
-			);
-			let col = app.ui.rect(ed.col);
-			assert!(
-				ed.overlay
-					.borrow()
-					.caret
-					.is_some_and(|c| c.y + col.y >= 0.0),
-				"{end:?} then {key}: the caret is painted"
-			);
-			if typed.is_empty() {
-				continue;
-			}
-			// Typing goes on that line.
-			let did = ed.type_text(&mut app.ui, &mut app.doc, "x");
-			assert!(matches!(did, Did::Edited(_)), "{end:?} then {key}: typing edits");
-			frame(&mut app, 48.0);
-			let ed = app.ed.as_mut().expect("mounted");
-			let now = app.doc.text.text(0..app.doc.text.len()).into_owned();
-			assert_eq!(now, typed, "{end:?} then {key}: the typed text is on the new line");
-			let head = ed.sel.head;
-			assert_eq!(ed.snap(head), head, "{end:?} then {key}: the typed caret is on a stop");
+		}
+		line_carets_agree(&mut app, text, style);
+	}
+}
+
+/// Every caret position on `text`'s lines (one paragraph) has the y and
+/// height of the visual line it is on.
+fn line_carets_agree(app: &mut App, text: &str, style: Option<&str>) {
+	let (md, ui, _) = app.parts();
+	let mut rects = Vec::new();
+	for offset in 0..text.len() - 1 {
+		let pos = md.editor.pos_of(offset);
+		if let Some(r) = md.editor.coords_at_pos(ui, pos, 1) {
+			rects.push((offset, r));
 		}
 	}
-}
-
-#[test]
-fn deleting_a_paragraph_and_typing_in_gaps_keeps_their_visual_order() {
-	use super::ops::block::{Unit, backspace};
-
-	let text = "## Todo\n\n- [ ] Need some onboarding\n- [ ] why is md block giving me native \
-	            menu\n\n\nh\n\n\n\n## Done\n";
-	let mut app = app(text);
-	frame(&mut app, 0.0);
-	let ed = app.ed.as_mut().expect("mounted");
-	let h = text.find("\nh\n").expect("h") + 1;
-	let original = ed.caret_rect(&mut app.ui, h).expect("paragraph");
-	ed.sel = Selection::caret(h + 1);
-	let did = ed.edit(&mut app.ui, &mut app.doc, |c, s| backspace(c, s, Unit::Char));
-	assert!(matches!(did, Did::Edited(_)));
-	frame(&mut app, 16.0);
-
-	let ed = app.ed.as_mut().expect("mounted");
-	let src = app.doc.text.text(0..app.doc.text.len()).to_string();
-	let preceding_end = src.find("native menu").expect("preceding block") + "native menu".len();
-	assert_eq!(ed.sel.head, preceding_end, "deleting the last character returns to the block above");
-	let previous = ed
-		.caret_rect(&mut app.ui, ed.sel.head)
-		.expect("preceding block caret");
-	assert!(previous.y < original.y);
-	let start = src.find("\n\n\n").expect("gap run") + 2;
-	let stop_offsets: Vec<_> = (start..src.find("## Done").expect("heading"))
-		.filter(|&at| ed.snap(at) == at)
-		.collect();
-	assert_eq!(stop_offsets.len(), 2, "the empty paragraph and the gap below survive");
-	let col = app.ui.rect(ed.col);
-	let mut last_y = f32::NEG_INFINITY;
-	for at in stop_offsets {
-		let rect = ed.caret_rect(&mut app.ui, at).expect("gap rect");
-		assert!(rect.y > last_y, "source order matches visual order");
-		assert_eq!(
-			ed.offset_at(&mut app.ui, col.x + 60.0, rect.y + rect.h / 2.0),
-			Some(at),
-			"each empty row can be clicked"
-		);
-		last_y = rect.y;
+	assert!(rects.len() > 40, "{} carets", rects.len());
+	// Visual lines: runs of carets whose boxes overlap the first's.
+	let mut lines: Vec<Vec<(usize, Rect)>> = Vec::new();
+	for (offset, r) in rects {
+		match lines.last_mut() {
+			Some(line) if r.y < line[0].1.y + line[0].1.h * 0.5 => line.push((offset, r)),
+			_ => lines.push(vec![(offset, r)]),
+		}
 	}
-	ed.sel = Selection::caret(start);
-	let did = ed.type_text(&mut app.ui, &mut app.doc, "h");
-	assert!(matches!(did, Did::Edited(_)));
-	frame(&mut app, 32.0);
-	let ed = app.ed.as_mut().expect("mounted");
-	let typed = ed
-		.caret_rect(&mut app.ui, ed.sel.head)
-		.expect("typed paragraph");
-	assert!((typed.y - original.y).abs() < 2.0, "typing does not collapse the gap above");
-	let src = app.doc.text.text(0..app.doc.text.len()).to_string();
-	assert!(src.starts_with(text.split("\n\n\nh").next().expect("preceding blocks")));
-	assert!(src.ends_with("## Done\n"));
-	let gap = src
-		.find("h\n\n\n\n")
-		.expect("the following empty row remains")
-		+ 3;
-	assert_eq!(ed.snap(gap), gap);
-	let below = ed.caret_rect(&mut app.ui, gap).expect("following row");
-	assert!(below.y > typed.y);
+	if style.is_some_and(|s| s.contains("width")) {
+		assert!(lines.len() > 1, "the narrow column wraps: {lines:?}");
+	}
+	for line in &lines {
+		let (_, first) = line[line.len() / 2];
+		let off: Vec<_> = line
+			.iter()
+			.filter(|(_, r)| (r.h - first.h).abs() >= 0.5 || (r.y - first.y).abs() >= 0.5)
+			.map(|&(o, r)| (o, r.y, r.h))
+			.collect();
+		assert!(
+			off.is_empty(),
+			"{style:?}: carets off their line's {first:?} (offset, y, h): {off:?}"
+		);
+	}
 }

@@ -1,0 +1,552 @@
+//! The clipboard, the context menu's commands and drops.
+//!
+//! - **Copy and Cut** put the selection's Markdown on the clipboard with its
+//!   HTML flavor ([`put`]). Picked blocks (a selected block, or a selection
+//!   spanning whole blocks) are copied whole, items keeping their list
+//!   ([`blocks_copied`]), and Cut deletes them as blocks. Paste is the editor's
+//!   (Markdown parsed into the tree, plain text inside code); a paste without
+//!   text asks the host for a clipboard image, which it saves and answers with
+//!   [`MarkdownEditor::insert_image`].
+//! - **The context menu**: what lies under its press ([`menu_at`]: the block, a
+//!   mermaid diagram) for its Copy with nothing selected, Copy Image and Copy
+//!   Mermaid Source ([`menu_command`], [`menu_diagram`]).
+//! - **Drops** of files, URLs and text land at the drop point, each item its
+//!   own block: images as image nodes and other files as links (to the host's
+//!   [`EditorHost::link_path`]), URLs as autolinks, text as Markdown (plain
+//!   text when dropped inside code). A line between the blocks
+//!   (`div.mde-drop-line`, a caret inside code) shows where while the drag is
+//!   over the document.
+
+use std::{fmt::Write as _, path::Path};
+
+use stencil_markdown::edit::{
+	Cx, Fragment, MarkSet, Node, NodeType, Slice,
+	commands::{
+		blocks::{self, BlockRange},
+		core::{Content, InsertAt, InsertOptions, insert_content_at},
+	},
+	source,
+	state::UiEvent,
+	transform::drop_point,
+};
+use stencil_ui::{
+	BeforeInput, DragData, DropOp, EditCommand, Event, NodeId, Tag, Ui, css::Property as P,
+	gfx::Rect, paint,
+};
+
+use super::source::run;
+use crate::{
+	Document, EditorHost,
+	markdown::{
+		MarkdownEditor,
+		input::{Did, report, with},
+		is_mermaid,
+	},
+};
+
+/// Extensions of the files a drop inserts as images.
+const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
+
+/// The clipboard's state: the drop line and what lay under the last
+/// context-menu press.
+#[derive(Debug, Default)]
+pub(in crate::markdown) struct Clipboard {
+	/// `div.mde-drop-line`, once a drag came over the document.
+	line:     Option<NodeId>,
+	/// What lay under the last context-menu press.
+	pub menu: MenuAt,
+}
+
+/// What lay under the last context-menu press.
+#[derive(Clone, Debug, Default)]
+pub(in crate::markdown) struct MenuAt {
+	/// The block there (a list item, else the top-level block) as
+	/// `(from, to)` positions: the menu's Copy takes it when nothing is
+	/// selected.
+	pub block:   Option<(usize, usize)>,
+	/// The mermaid source of the diagram there (Copy Image, Copy Mermaid
+	/// Source).
+	pub diagram: Option<String>,
+}
+
+/// What lies under the context menu's press at viewport (`x`, `y`)
+/// (document position `pos`): the block (a list item, else the top-level
+/// block) and a mermaid diagram. The innermost node under the point counts
+/// (a figure's point is between blocks), else the position's.
+pub(in crate::markdown) fn menu_at<A: 'static>(
+	ed: &MarkdownEditor,
+	ui: &mut Ui<A>,
+	x: f32,
+	y: f32,
+	pos: usize,
+) -> MenuAt {
+	let doc = &ed.editor.state().doc;
+	let inside = ed
+		.editor
+		.view()
+		.pos_at_coords(ui, x, y)
+		.and_then(|at| at.inside)
+		.and_then(|p| Some((p, doc.node_at(p)?)));
+	let (at, under) = if let Some((p, node)) = inside {
+		(p, Some(node))
+	} else {
+		let at = pos.min(doc.content().size());
+		(at, doc.resolve(at).node_after())
+	};
+	let rp = doc.resolve(at);
+	let unit = (1..=rp.depth())
+		.rev()
+		.find(|&d| rp.node(d).kind() == NodeType::ListItem)
+		.or_else(|| (rp.depth() > 0).then_some(1));
+	let block = match unit {
+		Some(d) => Some((rp.before(d), rp.after(d))),
+		None => under.as_ref().map(|n| (at, at + n.node_size())),
+	};
+	let diagram = under
+		.filter(is_mermaid)
+		.or_else(|| {
+			(0..=rp.depth())
+				.map(|d| rp.node(d).clone())
+				.find(is_mermaid)
+		})
+		.map(|n| n.text_content());
+	MenuAt { block: block.filter(|(from, to)| from < to), diagram }
+}
+
+/// The context menu's Copy Image (`source` false) or Copy Mermaid Source
+/// on block `id`: the diagram the menu was opened on.
+pub fn menu_diagram<A: EditorHost>(app: &mut A, id: u64, source: bool) {
+	let Some(Some(diagram)) = with(app, id, |ed, _, _| ed.chrome.clipboard.menu.diagram.clone())
+	else {
+		return;
+	};
+	if source {
+		let ui = app.ui();
+		ui.input.copied = Some(diagram);
+		ui.input.copied_html = None;
+	} else {
+		crate::media::copy_diagram(app, id, &diagram);
+	}
+}
+
+/// The context menu's Cut, Copy and Select all on block `id`: the editing
+/// commands, except that Copy with nothing selected copies the block the
+/// menu was opened on.
+pub fn menu_command<A: EditorHost>(app: &mut A, id: u64, cmd: EditCommand) {
+	let dids = with(app, id, |ed, ui, doc| {
+		let mut out = Vec::new();
+		if matches!(cmd, EditCommand::Copy)
+			&& ed.editor.state().selection.empty()
+			&& let Some((from, to)) = ed.chrome.clipboard.menu.block
+		{
+			if let Some(text) = block_copied(ed, from, to) {
+				put(ui, text);
+			}
+			return out;
+		}
+		ed.input(ui, doc, &BeforeInput::Command(cmd), &mut out);
+		out
+	});
+	report(app, id, dids.unwrap_or_default());
+}
+
+/// Puts Markdown `text` on the clipboard with its HTML flavor.
+pub(in crate::markdown) fn put<A: 'static>(ui: &mut Ui<A>, text: String) {
+	ui.input.copied_html = Some(stencil_markdown::html::render(&text));
+	ui.input.copied = Some(text);
+}
+
+/// Copy or Cut of picked blocks, before the editor's own: the blocks'
+/// Markdown and HTML go on the clipboard and Cut deletes the blocks.
+/// Whether it was done (otherwise the editor copies its selection).
+pub(in crate::markdown) fn copy_blocks<A: EditorHost>(
+	ed: &mut MarkdownEditor,
+	ui: &mut Ui<A>,
+	doc: &mut Document,
+	cut: bool,
+	out: &mut Vec<Did>,
+) -> bool {
+	let state = ed.editor.state();
+	let Some(range) = super::handle::picked(&state.doc, state.selection) else {
+		return false;
+	};
+	let Some(text) = blocks_copied(ed, &range) else {
+		return false;
+	};
+	put(ui, text);
+	if cut {
+		run(ed, ui, doc, out, |cx| {
+			if !blocks::delete_blocks(cx) {
+				return false;
+			}
+			cx.tr.meta.ui_event = Some(UiEvent::Cut);
+			true
+		});
+	}
+	true
+}
+
+/// The Markdown of blocks `range`, written in the document's style: items
+/// keep their list (its kind and markers), other blocks go as they are.
+fn blocks_copied(ed: &MarkdownEditor, range: &BlockRange) -> Option<String> {
+	let doc = &ed.editor.state().doc;
+	let parent = doc.resolve(range.from).node(range.depth).clone();
+	let nodes = (range.start_index..range.end_index)
+		.filter_map(|i| parent.maybe_child(i).cloned())
+		.collect();
+	Some(write_blocks(ed, &parent, nodes)).filter(|t| !t.is_empty())
+}
+
+/// The Markdown of the block `from..to` (the context menu's block), `None`
+/// when no block spans it any more.
+fn block_copied(ed: &MarkdownEditor, from: usize, to: usize) -> Option<String> {
+	let doc = &ed.editor.state().doc;
+	if to > doc.content().size() {
+		return None;
+	}
+	let node = doc.node_at(from).filter(|n| n.node_size() == to - from)?;
+	let rp = doc.resolve(from);
+	Some(write_blocks(ed, rp.parent(), vec![node])).filter(|t| !t.is_empty())
+}
+
+/// Writes `nodes`, children of `parent`: list items inside a copy of their
+/// list.
+fn write_blocks(ed: &MarkdownEditor, parent: &Node, nodes: Vec<Node>) -> String {
+	let content = Fragment::from_vec(nodes);
+	let content = match parent.kind() {
+		NodeType::BulletList | NodeType::OrderedList => Fragment::from_node(parent.copy(content)),
+		_ => content,
+	};
+	source::write_slice(&Slice::new(content, 0, 0), ed.editor.style())
+}
+
+// ---------------------------------------------------------------------
+// Drops
+
+/// What a drop brings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Dropped {
+	/// Markdown lines, one block each (files and URLs).
+	Blocks(Vec<String>),
+	/// Text: Markdown, or plain text inside code.
+	Text(String),
+}
+
+/// Where dropped content goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+	/// Between blocks, at this position.
+	Between(usize),
+	/// Into the empty textblock this position is in (it becomes the
+	/// content).
+	Empty(usize),
+	/// Text into code, at this position.
+	Code(usize),
+}
+
+impl Target {
+	/// Where [`insert_content_at`] inserts.
+	const fn at(self) -> InsertAt {
+		match self {
+			Self::Between(p) | Self::Empty(p) | Self::Code(p) => InsertAt::Pos(p),
+		}
+	}
+}
+
+/// A system drag moves over the document: an editable editor accepts
+/// files, URLs and text (copying them) and shows where they would land.
+pub(in crate::markdown) fn drag_over<A: EditorHost>(
+	ed: &mut MarkdownEditor,
+	ui: &mut Ui<A>,
+	ev: &mut Event,
+) {
+	let kinds = ev.kinds;
+	if !ed.editor.editable() || (kinds.files == 0 && !kinds.text && !kinds.urls) {
+		hide(ed, ui);
+		return;
+	}
+	ev.set_drop_operation(Some(DropOp::Copy));
+	ev.prevent();
+	let text_only = kinds.files == 0 && !kinds.urls;
+	match target(ed, ui, ev.x, ev.y, text_only, None) {
+		Some(t) => show(ed, ui, t),
+		None => hide(ed, ui),
+	}
+}
+
+/// The drag left the document (or dropped): the drop line goes.
+pub(in crate::markdown) fn drag_leave<A: EditorHost>(ed: &MarkdownEditor, ui: &mut Ui<A>) {
+	hide(ed, ui);
+}
+
+/// Something was dropped on block `id`: its files, URLs or text land at
+/// the drop point.
+pub(in crate::markdown) fn drop<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	let Some(data) = ev.data.take() else {
+		return;
+	};
+	let (x, y) = (ev.x, ev.y);
+	let dropped = dropped(app, id, &data);
+	let mut out = Vec::new();
+	let took = with(app, id, |ed, ui, doc| {
+		hide(ed, ui);
+		let Some(dropped) = dropped else {
+			return false;
+		};
+		if !ed.editor.editable() || doc.read_only() {
+			out.push(Did::Refused);
+			return true;
+		}
+		land(ed, ui, doc, x, y, &dropped, &mut out);
+		true
+	});
+	if took == Some(true) {
+		ev.prevent();
+	}
+	report(app, id, out);
+}
+
+/// What `data` brings into block `id`: a block per file (an image of an
+/// image file, a link to any other, both to the host's
+/// [`EditorHost::link_path`]) and per URL (an autolink); without either,
+/// its text. `None` when it brings nothing.
+fn dropped<A: EditorHost>(app: &A, id: u64, data: &DragData) -> Option<Dropped> {
+	let mut lines = Vec::new();
+	for path in &data.files {
+		let link = app
+			.link_path(id, path)
+			.unwrap_or_else(|| path.to_string_lossy().into_owned());
+		let name = path
+			.file_stem()
+			.map_or_else(String::new, |s| escape_label(&s.to_string_lossy()));
+		let dest = destination_of(&link);
+		lines.push(if is_image(path) {
+			format!("![{name}]({dest})")
+		} else {
+			format!("[{name}]({dest})")
+		});
+	}
+	for url in &data.urls {
+		if !url.contains(['<', '>', ' ', '\n']) {
+			lines.push(format!("<{url}>"));
+		}
+	}
+	if !lines.is_empty() {
+		return Some(Dropped::Blocks(lines));
+	}
+	data
+		.text
+		.as_ref()
+		.filter(|t| !t.trim().is_empty())
+		.map(|t| Dropped::Text(t.replace("\r\n", "\n")))
+}
+
+/// Whether `path` names an image a drop shows as one.
+fn is_image(path: &Path) -> bool {
+	path
+		.extension()
+		.and_then(|e| e.to_str())
+		.is_some_and(|e| IMAGE_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+}
+
+/// A link destination as written: bare when it has no spaces, parentheses
+/// or angle brackets, else in `<>`.
+fn destination_of(url: &str) -> String {
+	if url.contains([' ', '(', ')', '<', '>']) {
+		format!("<{}>", url.replace('<', "%3C").replace('>', "%3E"))
+	} else {
+		url.to_owned()
+	}
+}
+
+/// `text` as a link's or image's label: Markdown's punctuation escaped.
+fn escape_label(text: &str) -> String {
+	let mut out = String::with_capacity(text.len());
+	for c in text.chars() {
+		if matches!(c, '\\' | '[' | ']' | '*' | '_' | '`' | '<' | '>' | '!' | '&') {
+			out.push('\\');
+		}
+		out.push(c);
+	}
+	out
+}
+
+/// Inserts `dropped` at viewport (`x`, `y`) as one change, the caret after
+/// it, the editor focused.
+fn land<A: EditorHost>(
+	ed: &mut MarkdownEditor,
+	ui: &mut Ui<A>,
+	doc: &mut Document,
+	x: f32,
+	y: f32,
+	dropped: &Dropped,
+	out: &mut Vec<Did>,
+) {
+	let text_only = matches!(dropped, Dropped::Text(_));
+	let (content, slice) = match dropped {
+		Dropped::Blocks(lines) => {
+			let eol = ed.editor.style().eol;
+			let mut md = String::new();
+			for (i, line) in lines.iter().enumerate() {
+				if i > 0 {
+					let _ = write!(md, "{eol}{eol}");
+				}
+				md.push_str(line);
+			}
+			parsed(&md)
+		},
+		Dropped::Text(text) => parsed(text),
+	};
+	let Some(target) = target(ed, ui, x, y, text_only, Some(&slice)) else {
+		return;
+	};
+	let content = match (target, dropped) {
+		(Target::Code(_), Dropped::Text(text)) => {
+			Content::Node(Node::text_node(text.as_str(), MarkSet::none()))
+		},
+		_ => content,
+	};
+	tracing::debug!(?target, "markdown drop");
+	ed.focus(ui);
+	run(ed, ui, doc, out, move |cx: &mut Cx<'_>| {
+		if !insert_content_at(target.at(), content.clone(), InsertOptions::default())(cx) {
+			return false;
+		}
+		cx.tr.meta.ui_event = Some(UiEvent::Drop);
+		cx.tr.scroll_into_view();
+		true
+	});
+	ed.epoch = ui.now;
+}
+
+/// Markdown `text` parsed: its blocks, and them as a closed slice.
+fn parsed(text: &str) -> (Content, Slice) {
+	let doc = source::parse(text).doc;
+	let content = doc.content().clone();
+	(Content::Fragment(content.clone()), Slice::new(content, 0, 0))
+}
+
+/// Where content dropped at viewport (`x`, `y`) goes: text into code where
+/// it is dropped (`text_only`), blocks into an empty textblock there or
+/// between the blocks nearest the point (`slice`, else a paragraph, must
+/// fit there).
+fn target<A: 'static>(
+	ed: &MarkdownEditor,
+	ui: &mut Ui<A>,
+	x: f32,
+	y: f32,
+	text_only: bool,
+	slice: Option<&Slice>,
+) -> Option<Target> {
+	ui.flush();
+	// Beside the column a drop lands on the line there.
+	let r = paint::client_rect(ui, ed.editor.root());
+	let x = x.clamp(r.x + 1.0, (r.x + r.w - 1.0).max(r.x + 1.0));
+	let y = y.clamp(r.y + 1.0, (r.y + r.h - 1.0).max(r.y + 1.0));
+	let at = ed.editor.view().pos_at_coords(ui, x, y)?;
+	let doc = &ed.editor.state().doc;
+	let rp = doc.resolve(at.pos);
+	let parent = rp.parent();
+	if parent.is_textblock() {
+		if text_only && parent.kind().is_code() {
+			return Some(Target::Code(at.pos));
+		}
+		if parent.content().size() == 0 && !parent.kind().is_code() {
+			return Some(Target::Empty(at.pos));
+		}
+	}
+	let probe;
+	let slice = if let Some(s) = slice {
+		s
+	} else {
+		let p = NodeType::Paragraph.create(None, Fragment::empty(), MarkSet::none());
+		probe = Slice::new(Fragment::from_node(p), 0, 0);
+		&probe
+	};
+	drop_point(doc, at.pos, slice).map(Target::Between)
+}
+
+/// The drop line, made in the column the first time.
+fn line<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) -> NodeId {
+	if let Some(el) = ed.chrome.clipboard.line.filter(|&el| ui.contains(el)) {
+		return el;
+	}
+	let el = ui.create(Tag::Div);
+	ui.add_class(el, "mde-drop-line");
+	ui.set_attr(el, "aria-hidden", "true");
+	ui.append(ed.col, el);
+	ed.chrome.clipboard.line = Some(el);
+	el
+}
+
+/// Shows the drop line where `target` puts the content: across the
+/// column between blocks, over an empty block, or as a caret in code.
+fn show<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, target: Target) {
+	let Some((rect, caret)) = target_rect(ed, ui, target) else {
+		hide(ed, ui);
+		return;
+	};
+	let el = line(ed, ui);
+	let col = paint::client_rect(ui, ed.col);
+	let z = ui.current_zoom(ed.col);
+	let z = if z > 0.0 { z } else { 1.0 };
+	ui.style(el)
+		.set(P::Left, ((rect.x - col.x) / z).round())
+		.set(P::Top, ((rect.y - col.y) / z).round())
+		.set(P::Width, (rect.w / z).round().max(2.0))
+		.set(P::Height, (rect.h / z).round().max(2.0));
+	ui.toggle_class(el, "caret", caret);
+	ui.add_class(el, "on");
+}
+
+/// Hides the drop line.
+fn hide<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>) {
+	if let Some(el) = ed.chrome.clipboard.line.filter(|&el| ui.contains(el)) {
+		ui.remove_class(el, "on");
+	}
+}
+
+/// The drop line's rect (viewport px) for `target`, and whether it is a
+/// caret (vertical, in code).
+fn target_rect<A: 'static>(
+	ed: &MarkdownEditor,
+	ui: &mut Ui<A>,
+	target: Target,
+) -> Option<(Rect, bool)> {
+	const THICK: f32 = 2.0;
+	let view = ed.editor.view();
+	let doc = &ed.editor.state().doc;
+	match target {
+		Target::Code(pos) => {
+			let r = ed.editor.coords_at_pos(ui, pos, 1)?;
+			Some((Rect::new(r.x - THICK / 2.0, r.y, THICK, r.h), true))
+		},
+		Target::Empty(pos) => {
+			let rp = doc.resolve(pos);
+			let dom = view.node_dom(rp.before(rp.depth()))?;
+			let r = paint::client_rect(ui, dom);
+			Some((Rect::new(r.x, r.y + (r.h - THICK) / 2.0, r.w, THICK), false))
+		},
+		Target::Between(pos) => {
+			let rp = doc.resolve(pos);
+			let before = rp
+				.node_before()
+				.and_then(|n| view.node_dom(pos - n.node_size()))
+				.map(|d| paint::client_rect(ui, d));
+			let after = rp
+				.node_after()
+				.and_then(|_| view.node_dom(pos))
+				.map(|d| paint::client_rect(ui, d));
+			let (y, edge) = match (before, after) {
+				(Some(b), Some(a)) => ((b.y + b.h + a.y) / 2.0, a),
+				(Some(b), None) => (b.y + b.h, b),
+				(None, Some(a)) => (a.y, a),
+				(None, None) => return None,
+			};
+			Some((Rect::new(edge.x, y - THICK / 2.0, edge.w, THICK), false))
+		},
+	}
+}
+
+#[cfg(test)]
+mod tests;

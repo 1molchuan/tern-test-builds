@@ -1,8 +1,7 @@
-/* The editorial Markdown editor (`.mde`): Markdown rendered as a document
+/* The rendered Markdown editor (`.mde`): Markdown rendered as a document
    you edit in place. The kit's Markdown typography (`markdown.css`, `.md`
    look) in a centered reading column on the block's surface; the caret and
-   selection are painted by `.mde-over`; handles, the slash menu, source
-   popovers and the link card float on the kit's glass (`.pop`). */
+   selection are painted by `.mde-over`. */
 
 .mde {
 	position: relative;
@@ -27,15 +26,18 @@
 	font: 14px/1.6 var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t1);
+	/* The editor's view: the focus node (the painted caret shows focus,
+	   not kit's focus ring). */
+	> .md:focus-visible {
+		outline: none;
+		box-shadow: none;
+	}
 }
-/* Prose keeps its spaces as written (no collapsing, none dropped at a line
-   end): every typed space moves the caret. Chunks away from the viewport
-   skip layout and paint (each carries its estimated height inline). */
+/* Runs of top-level blocks; those away from the viewport skip layout and
+   paint (each carries its estimated height inline). */
 .mde-chunk {
 	display: block;
-	content-visibility: auto;
 	padding-bottom: 1px;
-	white-space: pre-wrap;
 	> :first-child {
 		margin-top: 0;
 	}
@@ -60,37 +62,16 @@
 	}
 }
 
-/* Empty blocks: a line of their own; an empty document says what to do. */
-.mde-gap {
-	min-height: 1.6em;
-	margin: 0;
-}
-/* Empty list items and quotes (`- `, `> `): a line for the caret. */
-.mde-hollow {
-	min-height: 1.6em;
-}
-.mde-hint {
-	display: none;
-	color: var(--t4);
-	pointer-events: none;
-	user-select: none;
-	.editable .mde-empty & {
-		display: inline;
-	}
-}
-
-/* IME composition inline at the caret. */
+/* IME composition at the caret, over the text after it (placed and sized
+   inline from the caret's line). */
 .mde-preedit {
+	position: absolute;
+	z-index: 3;
+	white-space: pre;
+	pointer-events: none;
+	background: var(--tv-bg);
 	text-decoration: underline;
 	text-decoration-color: var(--accent);
-}
-
-/* Block selection (Esc, the margin): the blocks' own tint. */
-.mde .mde-picked {
-	background: light-dark(rgb(from var(--accent) r g b/10%), rgb(from var(--accent) r g b/18%));
-	box-shadow: 0 0 0 3px
-		light-dark(rgb(from var(--accent) r g b/10%), rgb(from var(--accent) r g b/18%));
-	border-radius: 6px;
 }
 
 /* Editable task boxes are toggles. */
@@ -104,8 +85,7 @@
 	}
 }
 
-/* Atoms: one caret stop, a ring when selected; math and diagrams open
-   their source on click. */
+/* Atoms: one caret stop, a ring when selected. */
 .editable .md .math,
 .editable .md .math-display,
 .editable .md .md-img,
@@ -113,87 +93,61 @@
 	cursor: default;
 }
 
-/* ---------- block handle */
-.mde-handle {
-	position: absolute;
-	z-index: 3;
-	display: flex;
-	gap: 2px;
-	height: 24px;
-	margin-left: -52px;
-	padding: 0 2px;
-	opacity: 0;
-	pointer-events: none;
-	transition: opacity 0.15s var(--ease);
-	&.on {
-		opacity: 1;
-		pointer-events: auto;
-	}
-	button {
-		width: 22px;
-		height: 24px;
-		border-radius: 6px;
-		display: grid;
-		place-items: center;
-		font: 600 13px/1 var(--sans);
-		color: var(--t4);
-		letter-spacing: -2px;
-		transition:
-			background 0.15s var(--ease),
-			color 0.15s var(--ease);
-		&:hover {
-			background: var(--l1);
-			color: var(--t2);
-		}
-	}
-	.mde-grip {
-		cursor: grab;
-		letter-spacing: -3px;
+/* Front matter: the document's properties as quiet YAML above its first
+   block — kit's code card drawn as a hairline card on the page, labeled,
+   the values in --t2. */
+.mde-meta {
+	&::before {
+		content: 'Properties';
+		display: block;
+		margin-bottom: 6px;
+		font: 500 11.5px/16px var(--sans);
+		letter-spacing: -0.003em;
+		color: var(--t3);
 	}
 }
-.mde-dragging {
-	cursor: grabbing;
-}
-.mde-drop {
-	position: absolute;
-	z-index: 3;
-	left: 56px;
-	right: 56px;
-	height: 2px;
-	border-radius: 1px;
-	background: var(--accent);
-	opacity: 0;
-	pointer-events: none;
-	transition:
-		opacity 0.1s var(--ease),
-		top 0.08s var(--ease);
-	&.on {
-		opacity: 1;
+.md .code.mde-meta {
+	margin: 0 0 1.5em;
+	padding: 10px 16px 12px;
+	background: transparent;
+	box-shadow: inset 0 0 0 1px var(--l2);
+	pre {
+		padding: 0;
+		color: var(--t2);
 	}
-}
-/* Touch: no hover, so the caret's block shows its handle. */
-.mde.touch .mde-handle {
-	opacity: 1;
-	pointer-events: auto;
 }
 
-/* ---------- floating glass inside the column */
-.mde-pop {
+/* ---------- floating chrome: every popover is clipped glass placed inside the pane
+   (`chrome/place.rs`). Each feature owns the section below with its name. */
+
+/* ---------- slash palette */
+/* A macOS menu on kit glass: quiet section titles, bare line icons, the
+   Markdown a block is written with where a key equivalent goes, and one
+   solid accent row (white ink) that follows the keys and the moving
+   pointer. The glass holds the padding and clips to its rounded shape; only
+   the list inside scrolls (its max-height is the room `chrome/slash.rs`
+   finds), so rows never reach the edge and the overscroll stays in it. */
+.pop.mde-slash {
 	position: absolute;
 	z-index: 5;
-	animation: popIn 0.22s var(--out);
-}
-/* The slash menu reads as a macOS menu: quiet section titles, bare line
-   icons, the Markdown a block is written with where a key equivalent
-   goes, and one solid accent row (white ink) that follows the keys and the
-   pointer. */
-.mde-slash {
+	display: flex;
+	flex-direction: column;
 	width: 248px;
 	min-width: 0;
-	max-height: 360px;
 	padding: 5px;
-	overflow-y: auto;
-	scrollbar-width: thin;
+	overflow: hidden;
+	transform-origin: 0 0;
+	&.above {
+		transform-origin: 0 100%;
+	}
+	.mde-slash-list {
+		min-height: 0;
+		max-height: 350px;
+		overflow-x: hidden;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		scrollbar-width: thin;
+	}
 	.mi-sec {
 		padding: 9px 9px 3px;
 		font-size: 11px;
@@ -246,14 +200,266 @@
 	color: var(--t3);
 }
 
-/* Source popover: mono, live; errors inline in --bad. */
-.mde-src {
+/* ---------- bubble editor bar */
+/* A row of kit icon buttons on glass over the selection (`position:
+   absolute` in the column, left/top from `chrome/bubble.rs`); `.below` when
+   it flipped under the selection. Never wraps: its width is its content's. */
+.pop.mde-bubble {
+	position: absolute;
+	z-index: 6;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	width: max-content;
+	min-width: 0;
+	padding: 4px;
+	border-radius: 10px;
+	cursor: default;
+	user-select: none;
+	transform-origin: 50% 100%;
+	animation: mdeBubbleIn 0.16s var(--out);
+	/* `display: flex` above would beat the user agent's `[hidden]`. */
+	&[hidden] {
+		display: none;
+	}
+	&.below {
+		transform-origin: 50% 0;
+	}
+	.icon-btn {
+		width: 28px;
+		height: 28px;
+		border-radius: 6px;
+		color: var(--t2);
+		.ico {
+			width: 15px;
+			height: 15px;
+		}
+		&:hover {
+			background: var(--l1);
+			color: var(--t1);
+		}
+		&.on {
+			color: var(--accent-ink);
+			background: rgb(from var(--accent) r g b/12%);
+		}
+		&[aria-disabled='true'] {
+			opacity: 0.35;
+			&:hover {
+				background: none;
+			}
+		}
+	}
+}
+@keyframes mdeBubbleIn {
+	from {
+		opacity: 0;
+		transform: scale(0.97);
+	}
+}
+/* Turn into: the selection's kind and a chevron. */
+.mde-bubble-turn {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	height: 28px;
+	padding: 0 6px 0 9px;
+	border-radius: 6px;
+	font: 500 12.5px var(--sans);
+	color: var(--t1);
+	white-space: nowrap;
+	&:hover,
+	&[aria-expanded='true'] {
+		background: var(--l1);
+	}
+	.ico {
+		width: 12px;
+		height: 12px;
+		color: var(--t3);
+	}
+}
+.mde-bubble-sep {
+	flex: none;
+	width: 1px;
+	height: 16px;
+	margin: 0 3px;
+	background: var(--l2);
+}
+/* Its menu scrolls inside the room the pane gives it. */
+.pop.mde-turn {
+	min-width: 200px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+/* ---------- block handle, drag and block selection */
+/* `+` and `⋮⋮` beside the hovered block (the caret's on touch), in the
+   column's left padding; `handle.rs` sets top/left. */
+.mde-handle {
+	position: absolute;
+	z-index: 3;
+	display: flex;
+	gap: 2px;
+	height: 24px;
+	margin-left: -52px;
+	padding: 0 2px;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.15s var(--ease);
+	&.on {
+		opacity: 1;
+		pointer-events: auto;
+	}
+	button {
+		width: 22px;
+		height: 24px;
+		border-radius: 6px;
+		display: grid;
+		place-items: center;
+		color: var(--t4);
+		cursor: default;
+		transition:
+			background 0.15s var(--ease),
+			color 0.15s var(--ease);
+		&:hover {
+			background: var(--l1);
+			color: var(--t2);
+		}
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+	}
+	.mde-grip {
+		cursor: grab;
+		/* Two columns of three dots. */
+		.ico {
+			rotate: 90deg;
+		}
+	}
+}
+/* A block drag: the lifted blocks follow the pointer, their siblings slide
+   to open the gap (`translate`, set per block), then everything settles. */
+.mde-dragging {
+	cursor: grabbing;
+	user-select: none;
+	.mde-handle {
+		opacity: 0;
+	}
+}
+.mde-shifting .mde-chunk > *,
+.mde-shifting li {
+	transition: translate 0.18s var(--ease);
+}
+.mde-shifting .mde-lifted,
+.mde-shifting .mde-landing {
+	position: relative;
+	z-index: 4;
+	border-radius: 6px;
+}
+.mde-shifting .mde-lifted {
+	transition: none;
+	background: var(--pop-bg);
+	box-shadow:
+		0 10px 28px light-dark(rgb(0 0 0/14%), rgb(0 0 0/48%)),
+		0 0 0 1px var(--l2);
+}
+.mde-shifting .mde-landing {
+	transition:
+		translate 0.22s var(--out),
+		box-shadow 0.22s var(--ease),
+		background 0.22s var(--ease);
+	background: transparent;
+	box-shadow: none;
+}
+/* Values that must not ease (the drop's own frame, the end of a settle). */
+.mde-shifting.mde-snap .mde-chunk > *,
+.mde-shifting.mde-snap li,
+.mde-shifting.mde-snap .mde-landing {
+	transition: none;
+}
+/* The block menu and its Turn into menu: kit glass placed inside the pane;
+   capped to the room there, the rows scroll inside the rounded glass. */
+.pop.mde-block-menu {
+	overflow-x: hidden;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+/* Block selection (Esc, the margin, ⇧↑/⇧↓): the blocks' own tint. */
+.mde .mde-picked {
+	background: light-dark(rgb(from var(--accent) r g b/10%), rgb(from var(--accent) r g b/18%));
+	box-shadow: 0 0 0 3px
+		light-dark(rgb(from var(--accent) r g b/10%), rgb(from var(--accent) r g b/18%));
+	border-radius: 6px;
+}
+.pip-glance .mde-handle {
+	display: none;
+}
+
+/* ---------- link card, source popovers, language chip */
+/* Placed in the column (`position: absolute`, left/top/max-height from
+   `place`); the glass clips what it holds to its rounded shape. */
+.mde-col > .pop.mde-card,
+.mde-col > .pop.mde-src,
+.mde-col > .pop.mde-langs {
+	position: absolute;
+	z-index: 5;
+	min-width: 0;
+	overflow: hidden;
+	cursor: default;
+	user-select: none;
+	transform-origin: 0 0;
+	&.above {
+		transform-origin: 0 100%;
+	}
+}
+
+/* Link card: the URL in mono, then Edit / Open / Copy (or the field). */
+.mde-col > .pop.mde-card {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	max-width: 460px;
+	padding: 4px 4px 4px 10px;
+	border-radius: 10px;
+	.btn.sm {
+		height: 24px;
+		flex: none;
+	}
+}
+.mde-card-url {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: 12px var(--mono);
+	color: var(--t2);
+}
+.mde-card-in {
+	flex: 1;
+	min-width: 280px;
+	height: 26px;
+	margin-left: -6px;
+	padding: 0 8px;
+	border-radius: 7px;
+	font: 12px var(--mono);
+	color: var(--t1);
+	background: var(--l1);
+	user-select: text;
+}
+
+/* Source popover: mono, live; errors inline in --bad. Its field scrolls
+   inside the glass when the pane is short. */
+.mde-col > .pop.mde-src {
+	display: flex;
+	flex-direction: column;
 	width: 520px;
 	max-width: calc(100% - 16px);
 	padding: 8px;
 }
 .mde-src-head {
 	display: flex;
+	flex: none;
 	align-items: center;
 	gap: 8px;
 	height: 22px;
@@ -268,143 +474,115 @@
 }
 .mde-src-in {
 	display: block;
+	flex: 1 1 auto;
 	width: 100%;
-	min-height: 72px;
-	max-height: 320px;
+	min-height: 40px;
+	height: 120px;
 	padding: 8px 10px;
 	border-radius: 8px;
 	font: 12.5px/1.5 var(--mono);
 	color: var(--t1);
 	background: var(--l1);
 	box-shadow: inset 0 0 0 1px var(--l1);
+	overscroll-behavior: contain;
+	user-select: text;
 	&:focus {
 		box-shadow:
 			inset 0 0 0 1px rgb(from var(--accent) r g b/45%),
 			0 0 0 3px rgb(from var(--accent) r g b/14%);
 	}
 }
-.mde-src-err:empty {
-	display: none;
-}
 .mde-src-err {
+	flex: none;
 	margin-top: 6px;
 	padding: 0 4px;
 	font: 12px/1.4 var(--mono);
 	color: var(--bad);
+	&:empty {
+		display: none;
+	}
 }
 .mde-src.bad .mde-src-in {
 	box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/50%);
 }
 
-/* Link card: the URL in mono, then Edit / Open / Copy. */
-.mde-card {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	min-width: 0;
-	max-width: 460px;
-	padding: 4px 4px 4px 10px;
-	border-radius: 10px;
-}
-.mde-card-url {
-	flex: 1 1 auto;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font: 12px var(--mono);
-	color: var(--t2);
-}
-.mde-card .btn.sm {
-	height: 24px;
-	flex: none;
-}
-.mde-card-in {
-	flex: 1;
-	min-width: 280px;
-	height: 26px;
-	padding: 0 8px;
-	border-radius: 7px;
-	font: 12px var(--mono);
-	color: var(--t1);
-	background: var(--l1);
-}
-
-/* Inline code blocks: the code view in the document's code card, with the
-   language chip in its corner. */
-.mde-code {
-	position: relative;
-	margin: 0.9em 0;
-	border-radius: 10px;
-	background: var(--code-bg);
-	box-shadow: inset 0 0 0 1px var(--l1);
-	padding: 12px 16px;
-	overflow: hidden;
-}
-.mde-chip {
-	position: absolute;
-	top: 6px;
-	right: 8px;
-	z-index: 1;
+/* Language chip: the code head's label reads as a quiet pill button. */
+.mde.editable .md .code > .code-head > span:first-child {
 	height: 20px;
+	margin-left: -8px;
 	padding: 0 8px;
 	border-radius: 999px;
 	font: 500 11px/20px var(--mono);
-	color: var(--t3);
-	background: var(--l1);
-	opacity: 0;
-	transition: opacity 0.15s var(--ease);
-	.mde-code:hover &,
-	.mde-code:focus-within & {
-		opacity: 1;
-	}
-}
-/* The inline code view pins glyphs to cells measured in the editors' face. */
-.mde-code {
-	letter-spacing: normal;
-	font-family: var(--code-font, var(--tv-font, var(--mono)));
-}
-.mde-chip {
+	cursor: pointer;
+	transition: background 0.15s var(--ease), color 0.15s var(--ease);
 	&:hover {
 		color: var(--t1);
-		background: var(--l2);
-	}
-	&[disabled] {
-		pointer-events: none;
+		background: var(--l1);
 	}
 }
-/* Front matter: the document's properties as quiet YAML above its first
-   block — a hairline card on the page, labeled, the values in --t2. */
-.mde-code.mde-meta {
-	margin: 0 0 1.5em;
-	padding: 10px 16px 12px;
-	background: transparent;
-	box-shadow: inset 0 0 0 1px var(--l2);
+/* Language menu: a list scrolling inside clipped glass, padding outside
+   the scrolled rows. */
+.mde-col > .pop.mde-langs {
+	display: flex;
+	flex-direction: column;
+	width: 200px;
+	max-height: 360px;
+	padding: 5px;
 }
-.mde-meta {
-	&::before {
-		content: 'Properties';
-		display: block;
-		margin-bottom: 6px;
-		font: 500 11.5px/16px var(--sans);
-		letter-spacing: -0.003em;
-		color: var(--t3);
+.mde-langs-list {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+	outline: none;
+	/* The highlighted row shows where the keys are. */
+	&:focus-visible {
+		outline: none;
+		box-shadow: none;
 	}
-	.ed-code {
-		--ed-fg: var(--t2);
+	.mi {
+		height: 28px;
+		font: 12.5px var(--mono);
+		&.on {
+			font-weight: 600;
+		}
+		&.sel {
+			color: #fff;
+			background: var(--accent);
+		}
 	}
 }
 
-/* ---------- PiP: a glance shows the document, nothing to touch; a moving
-   pane defers work (the view relayouts once at the final size). */
+/* ---------- drops */
+/* Where a drag over the document lands: a line between blocks, a caret in
+   code (`chrome/clipboard.rs` sets its box). */
+.mde-drop-line {
+	position: absolute;
+	z-index: 3;
+	border-radius: 1px;
+	background: var(--accent);
+	opacity: 0;
+	pointer-events: none;
+	transition:
+		opacity 0.1s var(--ease),
+		top 0.08s var(--ease);
+	&.on {
+		opacity: 1;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.mde-drop-line {
+		transition: none;
+	}
+}
+
+/* ---------- PiP: a glance shows the document, nothing to touch. */
 .pip-glance {
 	.mde {
 		pointer-events: none;
 		overflow: hidden;
 	}
-	.mde-handle,
-	.mde-pop,
-	.mde-chip,
 	.mde-over {
 		display: none;
 	}

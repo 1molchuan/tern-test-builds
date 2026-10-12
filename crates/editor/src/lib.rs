@@ -23,11 +23,11 @@ pub use file::{
 pub use hex::{ByteSource, DiskBytes, HexView};
 pub use host::{
 	CodeMut, ContextCommand, Crumb, DocMut, EditorHost, EditorMut, FileAction, HexMut, ImageMut,
-	MenuContext, MenuEntry, OpenTarget, SaveRequest, Waker, context_command, encoding_entries,
-	line_ending_entries,
+	MediaMut, MenuContext, MenuEntry, OpenTarget, SaveRequest, Waker, context_command,
+	encoding_entries, line_ending_entries,
 };
 pub use kind::{Kind, Mode, SNIFF_LEN};
-pub use media::{ImageFacts, ImageView, ModelFacts, ModelView, Zoom};
+pub use media::{ImageFacts, ImageView, Media, MediaFacts, MediaView, ModelFacts, ModelView, Zoom};
 use stencil_ui::{Sheet, sheet};
 
 /// The views' stylesheets in cascade order; hosts add them after kit's

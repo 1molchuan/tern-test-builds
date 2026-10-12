@@ -172,7 +172,7 @@ pub fn show_file(app: &mut Tern, id: u64, file: &Rc<FileDoc>) {
 			view.set_prefs(ui, doc, prefs);
 			view.show(ui, doc);
 			// The diff rows' rhythm, so Diff ⇄ File keeps its lines.
-			if let Some(code) = view.code_mut(0) {
+			if let Some(code) = view.code_mut() {
 				code.set_line_height(ui, LINE_HEIGHT);
 				let name = format!("{}, read-only", file.path);
 				if ui
@@ -375,7 +375,7 @@ fn marks(app: &mut Tern, id: u64) {
 		else {
 			return;
 		};
-		let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut(0)) else {
+		let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut()) else {
 			return;
 		};
 		let lines = doc.text.len_lines();
@@ -457,7 +457,7 @@ pub fn step_change(app: &mut Tern, id: u64, delta: isize) -> bool {
 		else {
 			return false;
 		};
-		let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut(0)) else {
+		let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut()) else {
 			return false;
 		};
 		let hunks = code.hunks();
@@ -502,7 +502,7 @@ pub fn scrub(app: &mut Tern, id: u64, frac: f32) {
 	else {
 		return;
 	};
-	let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut(0)) else {
+	let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut()) else {
 		return;
 	};
 	let lines = doc.text.len_lines();
@@ -525,7 +525,7 @@ pub fn open_find(app: &mut Tern, id: u64) -> bool {
 	else {
 		return false;
 	};
-	let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut(0)) else {
+	let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut()) else {
 		return false;
 	};
 	code.open_find(ui, doc, stencil_editor::find::Mode::Find, false);
@@ -545,7 +545,7 @@ pub fn search(app: &mut Tern, id: u64, query: &str) -> bool {
 	else {
 		return false;
 	};
-	let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut(0)) else {
+	let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut()) else {
 		return false;
 	};
 	code.search(ui, doc, query, false, false);

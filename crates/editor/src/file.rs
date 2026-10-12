@@ -52,7 +52,7 @@ use crate::{
 	host::{
 		Crumb, EditorHost, MenuContext, MenuEntry, Waker, encoding_entries, line_ending_entries,
 	},
-	media::{ExternalView, ImageView, ModelView},
+	media::{self, ExternalView, ImageView, Media, MediaView, ModelView, Shown},
 };
 
 /// How long a load may take before the skeleton shows (ms): quick loads
@@ -294,14 +294,11 @@ pub struct FileView {
 	updated:        Option<(f64, NodeId)>,
 	/// Markdown opens rendered (the mode control lists that first).
 	rendered:       bool,
-	/// The image view (images; SVG in Image mode, and its live preview
-	/// beside the source in Source mode), mounted on first need.
-	image:          Option<ImageView>,
-	/// The 3D model viewer (Model mode), mounted on first need.
-	model:          Option<ModelView>,
-	/// The platform reader/player of PDFs, video and audio (External
-	/// mode), mounted on first need.
-	external:       Option<ExternalView>,
+	/// The media viewer: the image view (images; SVG in Image mode, and its
+	/// live preview beside the source in Source mode), the 3D model viewer
+	/// (Model mode) and the platform reader/player of PDFs, video and audio
+	/// (External mode), each mounted on first need.
+	media:          MediaView,
 	/// The code view (text, Markdown and SVG source), mounted on first
 	/// need.
 	code:           Option<CodeView>,
@@ -315,10 +312,6 @@ pub struct FileView {
 	waker:          Waker,
 	/// The host's text settings (applied to text views as they mount).
 	prefs:          Option<Prefs>,
-	/// The bytes the image view shows.
-	image_bytes:    Option<Arc<[u8]>>,
-	/// The bytes the model view shows (a binary model).
-	model_bytes:    Option<Arc<[u8]>>,
 	/// The document version the model view shows (a text model).
 	model_seen:     Option<u64>,
 	/// The file came as bytes, not text: a binary model offers no Text
@@ -449,17 +442,13 @@ impl FileView {
 			opening: None,
 			updated: None,
 			rendered,
-			image: None,
-			model: None,
-			external: None,
+			media: MediaView::new(r.body, r.tools, id).without_external_card(),
 			code: None,
 			markdown: None,
 			hex: None,
 			compare: None,
 			waker,
 			prefs: None,
-			image_bytes: None,
-			model_bytes: None,
 			model_seen: None,
 			binary: false,
 			hex_bytes: None,
@@ -470,6 +459,8 @@ impl FileView {
 			pending_anchor: None,
 		};
 		view.apply_chrome(ui);
+		// Views mounted on first need show as the mode says.
+		view.media.reveal(ui, view.media_shown());
 		view
 	}
 
@@ -483,40 +474,39 @@ impl FileView {
 		self.body
 	}
 
+	/// The media viewer (the image, model and external views).
+	pub const fn media_mut(&mut self) -> &mut MediaView {
+		&mut self.media
+	}
+
 	/// The image view, when mounted.
 	pub const fn image_mut(&mut self) -> Option<&mut ImageView> {
-		self.image.as_mut()
+		self.media.image_mut()
 	}
 
 	/// Mounts the image view into the body (and its controls into the
 	/// tools slot) unless it is there.
 	pub fn ensure_image<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut ImageView {
-		let (body, tools, id) = (self.body, self.tools, self.id);
-		if self.image.is_none() {
+		if self.media.image().is_none() {
 			// Its controls join the bar.
 			self.fitting.widths = None;
 		}
-		self
-			.image
-			.get_or_insert_with(|| ImageView::mount(ui, body, tools, id))
+		self.media.ensure_image(ui)
 	}
 
 	/// The model view, when mounted.
 	pub const fn model_mut(&mut self) -> Option<&mut ModelView> {
-		self.model.as_mut()
+		self.media.model_mut()
 	}
 
 	/// Mounts the model view into the body (and its controls into the
 	/// tools slot) unless it is there.
-	pub fn ensure_model<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut ModelView {
-		let (body, tools, id) = (self.body, self.tools, self.id);
-		if self.model.is_none() {
+	fn ensure_model<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		if self.media.model().is_none() {
 			// Its controls join the bar.
 			self.fitting.widths = None;
 		}
-		self
-			.model
-			.get_or_insert_with(|| ModelView::mount(ui, body, tools, id))
+		self.media.ensure_model(ui);
 	}
 
 	/// Shows a text model's `doc` in the model view once it loaded, unless
@@ -530,13 +520,11 @@ impl FileView {
 		}
 		let _span = tracing::trace_span!("model_text", bytes = doc.text.len()).entered();
 		self.model_seen = Some(doc.version);
-		self.model_bytes = None;
 		let bytes: Arc<[u8]> = Arc::from(doc.text.text(0..doc.text.len()).as_bytes());
 		let name = self.shown_path();
-		let waker = self.waker.clone();
-		if let Some(model) = self.model.as_mut() {
-			model.load(ui, bytes, &name, &waker);
-		}
+		self
+			.media
+			.show(ui, Media::Model(&bytes), &name, &self.waker);
 	}
 
 	/// The shown file's path (empty before its status).
@@ -546,13 +534,13 @@ impl FileView {
 
 	/// The external view, when mounted.
 	pub const fn external_mut(&mut self) -> Option<&mut ExternalView> {
-		self.external.as_mut()
+		self.media.external_mut()
 	}
 
 	/// The external view, when mounted (the app's covering and focus policy
 	/// for its page).
 	pub const fn external(&self) -> Option<&ExternalView> {
-		self.external.as_ref()
+		self.media.external()
 	}
 
 	/// Shows the file in External mode from its local copy `local` (the file
@@ -574,8 +562,8 @@ impl FileView {
 				.file_name()
 				.map_or_else(|| s.path.clone(), |n| n.to_string_lossy().into_owned())
 		});
-		let fresh = self.external.is_none();
-		let external = self.ensure_external(ui);
+		let fresh = self.media.external().is_none();
+		let external = self.media.ensure_external(ui);
 		let url = local.and_then(crate::media::file_url);
 		let same = !fresh
 			&& url
@@ -591,14 +579,15 @@ impl FileView {
 	/// Swaps the External card in or out when the external view's
 	/// availability changed (the engine failed, or a local copy arrived).
 	fn sync_external<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let Some(external) = self.external.as_mut() else {
+		let Some(external) = self.media.external_mut() else {
 			return;
 		};
 		if !external.take_changed() {
 			return;
 		}
 		let reason = external.unavailable().map(str::to_owned);
-		ui.toggle_class(external.root(), "ed-off", reason.is_some() || self.mode != Mode::External);
+		// The view hides while unavailable.
+		self.sync_views(ui);
 		if let Some(status) = self.shown.clone()
 			&& status.load == Load::Ready
 		{
@@ -613,19 +602,12 @@ impl FileView {
 
 	/// Mounts the external view into the body unless it is there.
 	pub fn ensure_external<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut ExternalView {
-		let (body, id) = (self.body, self.id);
-		self
-			.external
-			.get_or_insert_with(|| ExternalView::mount(ui, body, id))
+		self.media.ensure_external(ui)
 	}
 
-	/// Code view `slot`: 0 is the block's own (when mounted); inline code
-	/// views of rendered Markdown have slots from 1.
-	pub fn code_mut(&mut self, slot: u32) -> Option<&mut CodeView> {
-		match slot {
-			0 => self.code.as_mut(),
-			_ => self.markdown.as_mut()?.code_mut(slot),
-		}
+	/// The block's code view, when mounted.
+	pub const fn code_mut(&mut self) -> Option<&mut CodeView> {
+		self.code.as_mut()
 	}
 
 	/// The rendered Markdown editor, when mounted.
@@ -705,9 +687,9 @@ impl FileView {
 		let image =
 			self.mode == Mode::Image || (self.kind == Kind::Vector && self.mode == Mode::Source);
 		let image =
-			!image || (self.svg_since.is_none() && self.image.as_ref().is_none_or(ImageView::settled));
+			!image || (self.svg_since.is_none() && self.media.image().is_none_or(ImageView::settled));
 		let hex = self.mode != Mode::Hex || self.hex.as_ref().is_none_or(HexView::settled);
-		let model = self.mode != Mode::Model || self.model.as_ref().is_some_and(ModelView::settled);
+		let model = self.mode != Mode::Model || self.media.model().is_some_and(ModelView::settled);
 		image && hex && model
 	}
 
@@ -887,8 +869,8 @@ impl FileView {
 		match self.mode {
 			Mode::Text | Mode::Source => self.code.as_ref().map(CodeView::summary),
 			Mode::Rendered => self.markdown.as_ref().map(|md| md.summary().to_owned()),
-			Mode::Image => self.image.as_ref().map(ImageView::summary),
-			Mode::Model => self.model.as_ref().map(ModelView::summary),
+			Mode::Image => self.media.image().map(ImageView::summary),
+			Mode::Model => self.media.model().map(ModelView::summary),
 			Mode::Hex => self.hex.as_ref().map(HexView::summary),
 			Mode::External | Mode::Card => None,
 		}
@@ -900,7 +882,7 @@ impl FileView {
 	/// `2.4 MB` · `150%` · `812, 330  #3B6CFFFF`); `None` in other modes.
 	pub fn image_facts(&self) -> Option<crate::ImageFacts> {
 		(self.mode == Mode::Image)
-			.then(|| self.image.as_ref().map(ImageView::facts))
+			.then(|| self.media.image().map(ImageView::facts))
 			.flatten()
 	}
 
@@ -909,7 +891,7 @@ impl FileView {
 	/// `24,576 triangles`); `None` in other modes.
 	pub fn model_facts(&self) -> Option<crate::ModelFacts> {
 		(self.mode == Mode::Model)
-			.then(|| self.model.as_ref().map(ModelView::facts))
+			.then(|| self.media.model().map(ModelView::facts))
 			.flatten()
 	}
 
@@ -917,7 +899,7 @@ impl FileView {
 	/// picture-in-picture keeps its aspect; `None` for other kinds.
 	pub fn intrinsic(&self) -> Option<(f32, f32)> {
 		if self.mode == Mode::Image || self.kind == Kind::Image {
-			self.image.as_ref().and_then(ImageView::intrinsic)
+			self.media.image().and_then(ImageView::intrinsic)
 		} else {
 			None
 		}
@@ -1013,7 +995,7 @@ impl FileView {
 				}
 				if self.kind == Kind::Vector && self.mode == Mode::Source {
 					// The drawing beside the source follows once edits rest.
-					let first = self.image.is_none();
+					let first = self.media.image().is_none();
 					self.ensure_image(ui);
 					if first {
 						self.redraw_svg(ui, doc);
@@ -1063,22 +1045,18 @@ impl FileView {
 		self.sync_views(ui);
 		let same = |shown: &Option<Arc<[u8]>>| shown.as_ref().is_some_and(|s| Arc::ptr_eq(s, bytes));
 		match self.mode {
-			Mode::Model if !same(&self.model_bytes) => {
-				self.model_bytes = Some(Arc::clone(bytes));
+			Mode::Model => {
+				self.ensure_model(ui);
 				self.model_seen = None;
 				let name = self.shown_path();
-				let waker = self.waker.clone();
-				self
-					.ensure_model(ui)
-					.load(ui, Arc::clone(bytes), &name, &waker);
+				self.media.show(ui, Media::Model(bytes), &name, &self.waker);
 			},
-			Mode::Image if !same(&self.image_bytes) => {
-				self.image_bytes = Some(Arc::clone(bytes));
-				let name = self.shown.as_ref().map_or_default(|s| s.path.clone());
-				let waker = self.waker.clone();
+			Mode::Image => {
+				self.ensure_image(ui);
+				let name = self.shown_path();
 				self
-					.ensure_image(ui)
-					.load(ui, Arc::clone(bytes), &name, &waker);
+					.media
+					.show(ui, Media::Picture(bytes), &name, &self.waker);
 			},
 			Mode::Hex if !same(&self.hex_bytes) => {
 				self.hex_bytes = Some(Arc::clone(bytes));
@@ -1136,7 +1114,7 @@ impl FileView {
 
 	/// Shows the mounted view the mode shows and hides the others (they
 	/// keep their state for the way back).
-	fn sync_views<A: EditorHost>(&self, ui: &mut Ui<A>) {
+	fn sync_views<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
 		let text = matches!(self.mode, Mode::Text | Mode::Source);
 		let svg_split = self.kind == Kind::Vector && self.mode == Mode::Source;
 		if let Some(code) = &self.code {
@@ -1145,23 +1123,22 @@ impl FileView {
 		if let Some(md) = &self.markdown {
 			ui.toggle_class(md.root(), "ed-off", self.mode != Mode::Rendered);
 		}
-		if let Some(image) = &self.image {
-			ui.toggle_class(image.root(), "ed-off", self.mode != Mode::Image && !svg_split);
-		}
 		if let Some(hex) = &self.hex {
 			ui.toggle_class(hex.root(), "ed-off", self.mode != Mode::Hex);
 		}
-		if let Some(model) = &self.model {
-			ui.toggle_class(model.root(), "ed-off", self.mode != Mode::Model);
-		}
-		if let Some(external) = &self.external {
-			ui.toggle_class(
-				external.root(),
-				"ed-off",
-				self.mode != Mode::External || external.unavailable().is_some(),
-			);
-		}
+		self.media.reveal(ui, self.media_shown());
 		ui.toggle_class(self.root, "split", svg_split);
+	}
+
+	/// The media viewer's view the mode shows.
+	fn media_shown(&self) -> Shown {
+		match self.mode {
+			Mode::Image => Shown::Picture,
+			Mode::Source if self.kind == Kind::Vector => Shown::Picture,
+			Mode::Model => Shown::Model,
+			Mode::External => Shown::External,
+			Mode::Text | Mode::Source | Mode::Rendered | Mode::Hex | Mode::Card => Shown::None,
+		}
 	}
 
 	/// Moves the caret to 0-based `line`, `col` and shows it (flashing the
@@ -1264,22 +1241,15 @@ impl FileView {
 		if let Some(hex) = self.hex.take() {
 			ui.remove(hex.root());
 		}
-		if let Some(image) = self.image.take() {
-			image.unmount(ui);
-		}
-		if let Some(model) = self.model.take() {
-			model.unmount(ui);
-		}
-		if let Some(external) = self.external.take() {
-			external.unmount(ui);
-		}
+		let media = MediaView::new(self.body, self.tools, self.id).without_external_card();
+		std::mem::replace(&mut self.media, media).unmount(ui);
+		// Views mounted next show as the mode says.
+		self.media.reveal(ui, self.media_shown());
 		self.close_compare(ui);
 		ui.clear_children(self.tools);
 		self.shown = None;
 		self.opening = None;
 		self.updated = None;
-		self.image_bytes = None;
-		self.model_bytes = None;
 		self.model_seen = None;
 		self.binary = false;
 		self.hex_bytes = None;
@@ -1324,8 +1294,8 @@ impl FileView {
 				.as_ref()
 				.map(crate::markdown::MarkdownEditor::root),
 			Mode::Text | Mode::Source => self.code.as_ref().map(CodeView::root),
-			Mode::Image => self.image.as_ref().map(ImageView::root),
-			Mode::Model => self.model.as_ref().map(ModelView::root),
+			Mode::Image => self.media.image().map(ImageView::root),
+			Mode::Model => self.media.model().map(ModelView::root),
 			Mode::Hex => self.hex.as_ref().map(HexView::root),
 			Mode::External | Mode::Card => Some(self.root),
 		};
@@ -1346,12 +1316,12 @@ impl FileView {
 				}
 			},
 			Mode::Image => {
-				if let Some(image) = &self.image {
+				if let Some(image) = self.media.image() {
 					image.focus(ui);
 				}
 			},
 			Mode::Model => {
-				if let Some(model) = &self.model {
+				if let Some(model) = self.media.model() {
 					model.focus(ui);
 				}
 			},
@@ -1373,8 +1343,8 @@ impl FileView {
 		path: &str,
 		bytes: Result<Arc<[u8]>, String>,
 	) {
-		if let Some(model) = self.model.as_mut() {
-			model.asset(ui, path, bytes);
+		if self.media.model().is_some() {
+			self.media.asset(ui, path, bytes);
 		} else if let Some(md) = self.markdown.as_mut() {
 			md.asset(ui, path, bytes);
 		}
@@ -1685,16 +1655,7 @@ impl FileView {
 				self.show_model_text(ui, doc);
 			}
 		}
-		if let Some(model) = self.model.as_mut().filter(|_| self.mode == Mode::Model) {
-			more |= model.tick(ui, now);
-		}
-		if let Some(image) = self
-			.image
-			.as_mut()
-			.filter(|i| !ui.has_class(i.root(), "ed-off"))
-		{
-			more |= image.tick(ui, now);
-		}
+		more |= media::tick(ui, &mut [&mut self.media], now);
 		if let Some(hex) = self.hex.as_mut().filter(|_| self.mode == Mode::Hex) {
 			more |= hex.tick(ui, now, window);
 		}
@@ -1863,7 +1824,7 @@ impl FileView {
 			},
 			Load::Ready if self.mode == Mode::External => {
 				self.opening = None;
-				if let Some(reason) = self.external.as_ref().and_then(ExternalView::unavailable) {
+				if let Some(reason) = self.media.external().and_then(ExternalView::unavailable) {
 					let reason = reason.to_owned();
 					self.metadata_card(ui, status, Some(&reason));
 				}

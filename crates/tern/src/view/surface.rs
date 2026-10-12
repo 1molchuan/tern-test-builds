@@ -25,6 +25,12 @@
 //! hidden or shown (the appearance and Reduce Motion go out from
 //! [`crate::session::Session::set_surface_view`]).
 //!
+//! A `media` node's slot gets its viewer from [`super::surface_media`]: its
+//! view's [`Output::Media`] and [`Output::Unmedia`] go there as
+//! [`Ask::Media`] and [`Ask::Unmedia`], those of a view unmounted when its
+//! surface goes or changes mode included. Thumbnail copies show the slots
+//! empty.
+//!
 //! Command blocks (`SurfaceMode::Block`) are closed, program-less surfaces:
 //! they mount in their anchor row's place like a closed inline surface, are
 //! never acknowledged, and what their views would tell a program is dropped.
@@ -77,7 +83,7 @@ use stencil_window::grammar::{Arg, Grammar};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
-use super::{Tern, fixture::Fixture, lightbox, menus, runs};
+use super::{Tern, fixture::Fixture, lightbox, menus, runs, surface_media};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::session::Pane;
 use crate::session::place::Place;
@@ -107,7 +113,8 @@ struct Mounted {
 	reveal: u64,
 	/// Views in thumbnails: the mirror and its view.
 	copies: Vec<(NodeId, View)>,
-	/// Primary outputs queued before a hidden capture started. Capture-only
+	/// Primary outputs queued before a hidden capture started, and the
+	/// media outputs of the capture ([`refresh_hidden`]). Capture-only
 	/// layout events are discarded, but earlier user actions are not.
 	held:   Vec<Output>,
 	/// The part of its block shown at its last fit ([`View::fit`]): a
@@ -127,6 +134,10 @@ pub struct Views {
 	told:    Option<(u16, (u32, u32), bool)>,
 	/// When the pending wake-up timer fires ([`Views::tick`]).
 	wake:    Option<f64>,
+	/// The media asks of views unmounted in [`Views::sync`] (their
+	/// [`View::unmount`]), which the next [`Views::after_draw`] passes on
+	/// before the mounted views' own.
+	parted:  Vec<Ask>,
 }
 
 /// What a pane's views need from the window this frame.
@@ -305,6 +316,46 @@ pub enum Ask {
 		/// The run.
 		id:   RunId,
 	},
+	/// Show file `path` in a viewer in slot `el` of `media` node `node` of
+	/// surface `key` of pane `pane` ([`surface_media::mount`]).
+	Media {
+		/// The pane.
+		pane: u64,
+		/// The surface.
+		key:  SurfaceId,
+		/// The `media` node.
+		node: String,
+		/// Its slot, where the viewer mounts.
+		el:   NodeId,
+		/// The file.
+		path: String,
+		/// The git object of it to show instead (`HEAD`, a sha, `:0`).
+		rev:  Option<String>,
+		/// The pan/zoom group.
+		link: Option<String>,
+	},
+	/// Drop the viewer of `media` node `node` of surface `key` of pane
+	/// `pane`, whose slot went ([`surface_media::unmount`]).
+	Unmedia {
+		/// The pane.
+		pane: u64,
+		/// The surface.
+		key:  SurfaceId,
+		/// The `media` node.
+		node: String,
+	},
+}
+
+/// The ask of a media output of surface `key` of pane `pane`
+/// ([`Output::Media`], [`Output::Unmedia`]); `None` for any other output.
+fn media_ask(pane: u64, key: SurfaceId, out: Output) -> Option<Ask> {
+	match out {
+		Output::Media { node, el, path, rev, link } => {
+			Some(Ask::Media { pane, key, node, el, path, rev, link })
+		},
+		Output::Unmedia { node } => Some(Ask::Unmedia { pane, key, node }),
+		_ => None,
+	}
 }
 
 /// The measured cell of `grid`, else the pty's whole-pixel one of `screen`:
@@ -386,9 +437,16 @@ impl Views {
 				continue;
 			}
 			let gone = self.mounted.swap_remove(at);
-			gone.view.unmount(ui);
+			let unmedia = gone.view.unmount(ui);
+			self.parted.extend(
+				gone.held
+					.into_iter()
+					.chain(unmedia)
+					.filter_map(|out| media_ask(pane.id, key, out)),
+			);
 			for (_, copy) in gone.copies {
-				copy.unmount(ui);
+				// A copy's media slots stay empty: it tells the host nothing.
+				drop(copy.unmount(ui));
 			}
 			if !gone.cover {
 				grid.drop_block(ui, key);
@@ -543,6 +601,7 @@ impl Views {
 	) {
 		let mut reveals = Vec::new();
 		let mut events = Vec::new();
+		asks.append(&mut self.parted);
 		for m in &mut self.mounted {
 			let Some(surface) = term.screen().surfaces().get(m.key) else {
 				continue;
@@ -608,6 +667,9 @@ impl Views {
 					},
 					Output::Stop(id) => asks.push(Ask::Stop { pane, key: m.key, id }),
 					Output::Forget(id) => asks.push(Ask::Forget { pane, key: m.key, id }),
+					out @ (Output::Media { .. } | Output::Unmedia { .. }) => {
+						asks.extend(media_ask(pane, m.key, out));
+					},
 					Output::Menu { node, x, y, items } => asks.push(Ask::Menu {
 						pane,
 						key: m.key,
@@ -971,8 +1033,14 @@ pub fn refresh_hidden<A: stencil_ui::HasUi>(
 	let ready =
 		grid.laid_out(ui) && !changed && views.mounted.iter().all(|m| !m.view.window_pending(ui));
 	for m in &mut views.mounted {
-		// This pass isn't the program's visible viewport or an input event.
-		drop(m.view.take());
+		// This pass isn't the program's visible viewport or an input event,
+		// but the media viewers its slots need (or let go of) are real.
+		let media = m
+			.view
+			.take()
+			.into_iter()
+			.filter(|out| matches!(out, Output::Media { .. } | Output::Unmedia { .. }));
+		m.held.extend(media);
 	}
 	ready
 }
@@ -1070,6 +1138,10 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			Ask::Run { pane, key, id, shell, code } => runs::start(app, pane, key, id, shell, code),
 			Ask::Stop { pane, key, id } => runs::stop(app, pane, key, id),
 			Ask::Forget { pane, key, id } => runs::forget(app, pane, key, id),
+			Ask::Media { pane, key, node, el, path, rev, link } => {
+				surface_media::mount(app, pane, key, node, el, path, rev, link);
+			},
+			Ask::Unmedia { pane, key, node } => surface_media::unmount(app, pane, key, node),
 			Ask::Menu { pane, key, node, x, y, items } => {
 				let items = items
 					.into_iter()
@@ -1161,7 +1233,8 @@ pub fn unmirror(app: &mut Tern, pane: u64, mirror: NodeId) {
 			m.copies.drain(..).partition(|(node, _)| *node == mirror);
 		m.copies = kept;
 		for (_, view) in gone {
-			view.unmount(ui);
+			// A copy's media slots stay empty: it tells the host nothing.
+			drop(view.unmount(ui));
 		}
 	}
 }

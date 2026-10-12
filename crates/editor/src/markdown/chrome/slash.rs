@@ -1,0 +1,777 @@
+//! The slash palette: a `/` typed at an empty block or after a space (or
+//! the block handle's `+`, [`open_at`]) lists the blocks to insert, under
+//! their sections while nothing is typed and best match first once a query
+//! filters them (kit's `fuzzy` over each label and its search words).
+//!
+//! The editor owns the trigger ([`EditorEvent::Slash`] while the caret is
+//! in a `/query` range, [`EditorEvent::SlashExit`] when it leaves it, Esc,
+//! or the text stops triggering); the palette follows it, steers with ↑ ↓
+//! `PageUp` `PageDown` `Home` `End` (stopping at either end, never wrapping),
+//! and ⏎ or Tab choose: one
+//! [`Editor::run`](stencil_markdown::edit::Editor::run) deletes the `/query`
+//! range and makes the block.
+//!
+//! It reads as a macOS menu on kit glass: the glass (`div.pop.mde-slash`)
+//! holds the padding and clips; its list (`div.mde-slash-list`) is the only
+//! thing that scrolls, so rows never cross the rounded edge and a highlighted
+//! row keeps its inset at both ends. Keys keep the highlighted row visible
+//! with the least scrolling; the highlight follows the pointer only when it
+//! really moves (rows sliding under a resting pointer while the list
+//! scrolls do not take it); a wheel over the palette never scrolls the
+//! document. It is placed with [`place`]: below the caret, above it when
+//! there is no room below, as tall as the room (at most 360 px) and shifted
+//! to stay inside the pane, again on every scroll and resize.
+
+use std::ops::Range;
+
+use stencil_icons::Icon;
+use stencil_kit::fuzzy::fuzzy;
+use stencil_markdown::{
+	CalloutKind,
+	edit::{
+		Attrs, EditorEvent, NodeType,
+		commands::{Cx, blocks, core, list},
+		state::Selection,
+	},
+};
+use stencil_ui::{
+	Component, Event, EventKind, Key, KeyPress, NodeId, PointerButton, Tag, Ui, css::Property as P,
+	gfx::Rect,
+};
+
+use super::{
+	super::{
+		MarkdownEditor, hooks,
+		input::{Did, report, with},
+		overlay,
+	},
+	place::{self, Side, place},
+	source,
+};
+use crate::EditorHost;
+
+/// The palette's tallest (CSS px).
+const MAX_H: f32 = 360.0;
+/// Its distance from the caret (CSS px).
+const GAP: f32 = 6.0;
+/// The least distance it keeps from the pane's edges (CSS px).
+const MARGIN: f32 = 8.0;
+/// What a Mermaid diagram starts with.
+const MERMAID: &str = "graph TD\n  A --> B";
+
+/// What an entry makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Block {
+	/// A paragraph.
+	Text,
+	/// A heading of this level.
+	Heading(u8),
+	/// A bulleted list.
+	Bullet,
+	/// A numbered list.
+	Numbered,
+	/// A to-do list.
+	Todo,
+	/// A quote.
+	Quote,
+	/// A code block.
+	Code,
+	/// A math block (its source opens).
+	Math,
+	/// A mermaid fence (its source opens).
+	Mermaid,
+	/// A two-column table.
+	Table,
+	/// A divider.
+	Divider,
+	/// An image from the host's picker.
+	Image,
+	/// A callout of this kind.
+	Callout(CalloutKind),
+}
+
+/// One entry: its section, label, search words, icon, the Markdown it is
+/// written with, and what it makes.
+struct Entry {
+	/// The section it is listed under while nothing is typed.
+	section: &'static str,
+	/// The label.
+	label:   &'static str,
+	/// Extra words the filter matches.
+	words:   &'static str,
+	/// The icon.
+	icon:    Icon,
+	/// The Markdown that writes it, shown where a menu shows a key
+	/// equivalent (empty: none worth teaching).
+	syntax:  &'static str,
+	/// What it makes.
+	block:   Block,
+}
+
+/// An entry.
+const fn e(
+	section: &'static str,
+	label: &'static str,
+	words: &'static str,
+	icon: Icon,
+	syntax: &'static str,
+	block: Block,
+) -> Entry {
+	Entry { section, label, words, icon, syntax, block }
+}
+
+/// The entries, in order, by section.
+const ENTRIES: [Entry; 19] = [
+	e("Text", "Text", "paragraph plain", Icon::Type, "", Block::Text),
+	e("Text", "Heading 1", "h1 title", Icon::Heading1, "#", Block::Heading(1)),
+	e("Text", "Heading 2", "h2", Icon::Heading2, "##", Block::Heading(2)),
+	e("Text", "Heading 3", "h3", Icon::Heading3, "###", Block::Heading(3)),
+	e("Lists", "Bulleted list", "ul bullet", Icon::List, "-", Block::Bullet),
+	e("Lists", "Numbered list", "ol ordered", Icon::ListOrdered, "1.", Block::Numbered),
+	e("Lists", "To-do list", "task checkbox todo", Icon::ListChecks, "[ ]", Block::Todo),
+	e("Blocks", "Quote", "blockquote", Icon::TextQuote, ">", Block::Quote),
+	e("Blocks", "Code", "snippet fence", Icon::Code, "```", Block::Code),
+	e("Blocks", "Math block", "equation tex latex", Icon::Sigma, "$$", Block::Math),
+	e("Blocks", "Mermaid diagram", "chart flowchart graph", Icon::Diagram, "", Block::Mermaid),
+	e("Blocks", "Table", "grid", Icon::Table, "|", Block::Table),
+	e("Blocks", "Divider", "rule hr line", Icon::Minus, "---", Block::Divider),
+	e("Blocks", "Image", "picture photo", Icon::Image, "![]", Block::Image),
+	e("Callouts", "Note", "callout admonition", Icon::Info, "", Block::Callout(CalloutKind::Note)),
+	e("Callouts", "Tip", "callout", Icon::Lightbulb, "", Block::Callout(CalloutKind::Tip)),
+	e("Callouts", "Important", "callout", Icon::Message, "", Block::Callout(CalloutKind::Important)),
+	e("Callouts", "Warning", "callout", Icon::Warn, "", Block::Callout(CalloutKind::Warning)),
+	e(
+		"Callouts",
+		"Caution",
+		"callout danger",
+		Icon::OctagonAlert,
+		"",
+		Block::Callout(CalloutKind::Caution),
+	),
+];
+
+/// The entries matching `query`, as indexes into [`ENTRIES`]: all in order
+/// while it is blank, else the matches best first (a label match ranks
+/// above a search-word match).
+fn matching(query: &str) -> Vec<usize> {
+	let q = query.trim();
+	if q.is_empty() {
+		return (0..ENTRIES.len()).collect();
+	}
+	let mut scored: Vec<(f64, usize)> = ENTRIES
+		.iter()
+		.enumerate()
+		.filter_map(|(k, e)| {
+			let label = fuzzy(q, e.label).map(|m| m.score + 1.0);
+			label
+				.or_else(|| fuzzy(q, e.words).map(|m| m.score))
+				.map(|s| (s, k))
+		})
+		.collect();
+	scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+	scored.into_iter().map(|(_, k)| k).collect()
+}
+
+/// The slash palette's state ([`super::Chrome::slash`]).
+#[derive(Default)]
+pub(in crate::markdown) struct Slash {
+	/// The open palette.
+	open:  Option<Open>,
+	/// The press-outside listener is on the body.
+	wired: bool,
+}
+
+/// An open palette.
+struct Open {
+	/// The host's block id (the rows' ids).
+	id:      u64,
+	/// The `/query` range the choice replaces (document positions).
+	range:   Range<usize>,
+	/// What was typed after the `/`.
+	query:   String,
+	/// `div.pop.mde-slash`, the glass.
+	pop:     NodeId,
+	/// `div.mde-slash-list`, the scroller.
+	list:    NodeId,
+	/// The entries shown, best first (indexes into [`ENTRIES`]).
+	shown:   Vec<usize>,
+	/// Their rows.
+	rows:    Vec<NodeId>,
+	/// The section title above each row that starts a section.
+	heads:   Vec<Option<NodeId>>,
+	/// The highlighted row.
+	index:   usize,
+	/// Where the pointer last moved over the palette (viewport px).
+	pointer: Option<[f32; 2]>,
+	/// The caret and pane rects it was last placed for.
+	placed:  Option<(Rect, Rect)>,
+}
+
+impl Slash {
+	/// Whether the palette is open.
+	pub(in crate::markdown) const fn is_open(&self) -> bool {
+		self.open.is_some()
+	}
+}
+
+/// An editor event: `Slash` opens or re-filters the palette, `SlashExit`
+/// closes it. Whether it was the palette's.
+pub(super) fn event<A: EditorHost>(
+	ed: &mut MarkdownEditor,
+	ui: &mut Ui<A>,
+	ev: &EditorEvent,
+) -> bool {
+	match ev {
+		EditorEvent::Slash { range, query } => {
+			if in_code(ed, range.start) {
+				close(ed, ui);
+			} else {
+				show(ed, ui, range.clone(), query);
+			}
+			true
+		},
+		EditorEvent::SlashExit => {
+			close(ed, ui);
+			true
+		},
+		_ => false,
+	}
+}
+
+/// Whether position `pos` is in code (a code block or front matter), where
+/// a `/` is text.
+fn in_code(ed: &MarkdownEditor, pos: usize) -> bool {
+	let doc = &ed.editor.state().doc;
+	let pos = pos.min(doc.content().size());
+	matches!(doc.resolve(pos).parent().kind(), NodeType::CodeBlock | NodeType::FrontMatter)
+}
+
+/// Opens the palette at position `pos` (the block handle's `+`, in the
+/// empty block it made): types a `/` there, so the editor's trigger opens
+/// it and everything after behaves as for a typed `/`. Only queues the
+/// editor's events: the caller drains them (which opens the palette).
+/// False when not editable or `pos` is not in text.
+pub(in crate::markdown) fn open_at<A: EditorHost>(
+	ed: &mut MarkdownEditor,
+	ui: &mut Ui<A>,
+	pos: usize,
+) -> bool {
+	let hooks = hooks::<A>(ed.id);
+	let typed = move |cx: &mut Cx<'_>| {
+		let doc = cx.doc();
+		if pos > doc.content().size() || !doc.resolve(pos).parent().inline_content() {
+			return false;
+		}
+		cx.apply(|tr| {
+			tr.set_selection(Selection::cursor_at(pos));
+			tr.insert_text("/", None).scroll_into_view();
+			Ok(())
+		})
+	};
+	ed.editor
+		.run(ui, typed, &mut ed.kit.views(&hooks))
+		.is_some()
+}
+
+/// A key press while the palette is open: the moves, ⏎ and Tab. Esc is
+/// the editor's (it dismisses the trigger, which closes the palette).
+/// Whether it took the key.
+pub(super) fn key<A: EditorHost>(
+	ed: &mut MarkdownEditor,
+	ui: &mut Ui<A>,
+	press: &KeyPress,
+	out: &mut Vec<Did>,
+) -> bool {
+	let Some(open) = &ed.chrome.slash.open else {
+		return false;
+	};
+	let m = press.mods;
+	if m.shift || m.ctrl || m.alt || m.meta {
+		return false;
+	}
+	let (n, index) = (open.shown.len(), open.index);
+	let to = match press.key {
+		Key::Up => index.saturating_sub(1),
+		Key::Down => index + 1,
+		Key::PageUp => index.saturating_sub(page(ui, open)),
+		Key::PageDown => index + page(ui, open),
+		Key::Home => 0,
+		Key::End => n.saturating_sub(1),
+		Key::Enter | Key::Tab => {
+			// Nothing matches: the key is the editor's (⏎ splits the
+			// block, which ends the trigger).
+			return n > 0 && choose(ed, ui, out);
+		},
+		_ => return false,
+	};
+	if n > 0
+		&& let Some(open) = ed.chrome.slash.open.as_mut()
+	{
+		highlight(ui, open, to.min(n - 1), true);
+	}
+	true
+}
+
+/// How many rows `PageUp` and `PageDown` move: the rows that fit in the list
+/// less one (at least one).
+fn page<A: 'static>(ui: &mut Ui<A>, open: &Open) -> usize {
+	let Some(&row) = open.rows.first() else {
+		return 1;
+	};
+	let row_h = ui.rect(row).h;
+	let list_h = ui.rect(open.list).h;
+	if row_h <= 0.0 {
+		return 1;
+	}
+	((list_h / row_h).floor() as usize).saturating_sub(1).max(1)
+}
+
+/// The palette follows the caret and the pane (scroll, resize): placed
+/// again when either moved.
+pub(super) fn follow<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+	if ed.chrome.slash.is_open() {
+		put(ed, ui, false);
+	}
+}
+
+/// Opens the palette for `range` and `query`, or re-filters the open one.
+fn show<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, range: Range<usize>, query: &str) {
+	wire(ed, ui);
+	if let Some(open) = &mut ed.chrome.slash.open {
+		let refilter = open.query != query;
+		open.range = range;
+		if refilter {
+			query.clone_into(&mut open.query);
+			fill(ui, open);
+		}
+		put(ed, ui, refilter);
+		return;
+	}
+	let _span = tracing::debug_span!("md_slash_open", query).entered();
+	let (pop, list) = mount::<A>(ui, ed.col, ed.id);
+	let mut open = Open {
+		id: ed.id,
+		range,
+		query: query.to_owned(),
+		pop,
+		list,
+		shown: Vec::new(),
+		rows: Vec::new(),
+		heads: Vec::new(),
+		index: 0,
+		pointer: None,
+		placed: None,
+	};
+	fill(ui, &mut open);
+	ed.chrome.slash.open = Some(open);
+	put(ed, ui, true);
+}
+
+/// Mounts the glass and its list into column `col` of block `id`, with
+/// the pointer's handlers.
+fn mount<A: EditorHost>(ui: &mut Ui<A>, col: NodeId, id: u64) -> (NodeId, NodeId) {
+	let r = stencil_ui::ui!(ui, col =>
+		<div class="pop mde-slash">
+			<div ref=list class="mde-slash-list" role="listbox" aria-label="Insert block"/>
+		</div>
+	);
+	let pop = r.root;
+	ui.on(pop, EventKind::PointerDown, move |app: &mut A, ev| pointer_down(app, id, ev));
+	ui.on(pop, EventKind::PointerMove, move |app: &mut A, ev| pointer_move(app, id, ev));
+	ui.on(pop, EventKind::Wheel, move |app: &mut A, ev| wheel(app, id, ev));
+	(pop, r.list)
+}
+
+/// Fills the list with the entries matching the query, the first
+/// highlighted and the list scrolled to its top.
+fn fill<A: EditorHost>(ui: &mut Ui<A>, open: &mut Open) {
+	open.shown = matching(&open.query);
+	open.index = 0;
+	open.pointer = None;
+	open.rows.clear();
+	open.heads.clear();
+	ui.clear_children(open.list);
+	ui.set_scroll(open.list, 0.0, 0.0);
+	if open.shown.is_empty() {
+		let none = ui.create(Tag::Div);
+		ui.add_class(none, "mde-slash-none");
+		ui.set_attr(none, "role", "presentation");
+		ui.append_text(none, "No blocks match");
+		ui.append(open.list, none);
+	}
+	// Nothing typed: the blocks under their sections; a query lists the
+	// matches best first.
+	let grouped = open.query.trim().is_empty();
+	let mut section = "";
+	for (k, &entry) in open.shown.iter().enumerate() {
+		let e = &ENTRIES[entry];
+		let head = (grouped && e.section != section).then(|| {
+			section = e.section;
+			let head = ui.create(Tag::Div);
+			ui.add_class(head, "mi-sec");
+			ui.set_attr(head, "role", "presentation");
+			ui.append_text(head, section);
+			ui.append(open.list, head);
+			head
+		});
+		let row = ui.create(Tag::Div);
+		ui.add_class(row, "mi");
+		ui.set_attr(row, "role", "option");
+		ui.set_attr(row, "id", row_id(open.id, k));
+		ui.set_attr(row, "aria-label", e.label);
+		let icon = Component::<A>::mount(e.icon, ui, row).root;
+		ui.set_attr(icon, "aria-hidden", "true");
+		let label = ui.create(Tag::Span);
+		ui.add_class(label, "mde-slash-l");
+		ui.append_text(label, e.label);
+		ui.append(row, label);
+		if !e.syntax.is_empty() {
+			let syntax = ui.create(Tag::Span);
+			ui.add_class(syntax, "sub");
+			ui.set_attr(syntax, "aria-hidden", "true");
+			ui.append_text(syntax, e.syntax);
+			ui.append(row, syntax);
+		}
+		ui.append(open.list, row);
+		open.rows.push(row);
+		open.heads.push(head);
+	}
+	highlight(ui, open, 0, false);
+}
+
+/// Highlights row `index`; `reveal`: scrolls the list as little as it
+/// takes to show it whole (with its section title when moving onto a
+/// section's first row; the list's top for the first row).
+fn highlight<A: 'static>(ui: &mut Ui<A>, open: &mut Open, index: usize, reveal: bool) {
+	let up = index < open.index;
+	open.index = index;
+	for (k, &row) in open.rows.iter().enumerate() {
+		ui.toggle_class(row, "on", k == index);
+		ui.set_attr(row, "aria-selected", if k == index { "true" } else { "false" });
+	}
+	if index < open.rows.len() {
+		ui.set_attr(open.list, "aria-activedescendant", row_id(open.id, index));
+	} else {
+		ui.remove_attr(open.list, "aria-activedescendant");
+	}
+	if !reveal {
+		return;
+	}
+	if index == 0 {
+		ui.set_scroll(open.list, 0.0, 0.0);
+		return;
+	}
+	if up && let Some(Some(head)) = open.heads.get(index) {
+		scroll_to_show(ui, open.list, *head);
+	}
+	if let Some(&row) = open.rows.get(index) {
+		scroll_to_show(ui, open.list, row);
+	}
+}
+
+/// The element id of row `k` of block `id`'s palette.
+fn row_id(id: u64, k: usize) -> String {
+	format!("mde-slash-{id}-{k}")
+}
+
+/// Scrolls `list` (only it: never the document) by the least that shows
+/// `node` whole.
+fn scroll_to_show<A: 'static>(ui: &mut Ui<A>, list: NodeId, node: NodeId) {
+	// In layout px (the glass's opening scale aside).
+	ui.flush();
+	let y = ui.scrolled_offset_in(node, list)[1];
+	let h = ui.box_size(node)[1];
+	let view = ui.client_size(list)[1];
+	let top = ui.node(list).scroll[1];
+	let to = if y < 0.0 {
+		top + y
+	} else if y + h > view {
+		top + y + h - view
+	} else {
+		return;
+	};
+	let max = ui.max_scroll(list)[1];
+	ui.set_scroll(list, 0.0, to.clamp(0.0, max.max(0.0)));
+}
+
+/// Places the palette below the `/` (above it when there is no room
+/// below), as tall as the room allows (at most [`MAX_H`]) and inside the
+/// pane; `force`: even when neither the caret nor the pane moved.
+fn put<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, force: bool) {
+	let Some(open) = &ed.chrome.slash.open else {
+		return;
+	};
+	let start = open.range.start;
+	let Some(anchor) = ed.editor.coords_at_pos(ui, start, 1) else {
+		return;
+	};
+	ui.flush();
+	let pane = place::pane(ui, ed.root);
+	if !force && open.placed == Some((anchor, pane)) {
+		return;
+	}
+	let (pop, list) = (open.pop, open.list);
+	let z = ui.current_zoom(ed.col);
+	let z = if z > 0.0 { z } else { 1.0 };
+	// The natural size (layout px, the glass's opening scale aside): the
+	// list as tall as its rows, up to the cap.
+	ui.style(list).set(P::MaxHeight, MAX_H);
+	ui.flush();
+	let [w, natural_h] = ui.box_size(pop);
+	let chrome_h = natural_h - ui.box_size(list)[1];
+	let h = natural_h.min(MAX_H * z);
+	let p = place(anchor, [w, h], pane, GAP * z, MARGIN * z, Side::Below);
+	let max_h = p.max_h.min(MAX_H * z);
+	let col = ui.rect(ed.col);
+	let [x, y] = p.local(col, z);
+	ui.style(pop).set(P::Left, x).set(P::Top, y);
+	ui.style(list)
+		.set(P::MaxHeight, ((max_h - chrome_h) / z).floor().max(0.0));
+	ui.toggle_class(pop, "above", p.side == Side::Above);
+	if let Some(open) = &mut ed.chrome.slash.open {
+		open.placed = Some((anchor, pane));
+		// The highlighted row stays in view in the resized list.
+		if let Some(&row) = open.rows.get(open.index)
+			&& open.index > 0
+		{
+			scroll_to_show(ui, list, row);
+		}
+	}
+}
+
+/// Closes the palette.
+fn close<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+	if let Some(open) = ed.chrome.slash.open.take() {
+		ui.remove(open.pop);
+	}
+}
+
+/// Chooses the highlighted entry: one run deletes the `/query` range and
+/// makes the block (the Image's picker is the host's, asked after the
+/// borrow; math and diagrams open their source). Whether it ran; a block
+/// that cannot go here leaves the palette open.
+fn choose<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, out: &mut Vec<Did>) -> bool {
+	let Some(open) = &ed.chrome.slash.open else {
+		return false;
+	};
+	let Some(&entry) = open.shown.get(open.index) else {
+		return false;
+	};
+	let block = ENTRIES[entry].block;
+	let range = open.range.clone();
+	let _span = tracing::debug_span!("md_slash_choose", ?block).entered();
+	if !ed.editor.can(replace(range.clone(), block)) {
+		tracing::debug!("{block:?} does not go here");
+		return false;
+	}
+	close(ed, ui);
+	let hooks = hooks::<A>(ed.id);
+	if ed
+		.editor
+		.run(ui, replace(range, block), &mut ed.kit.views(&hooks))
+		.is_none()
+	{
+		return false;
+	}
+	match block {
+		Block::Image => out.push(Did::PickImage),
+		Block::Math | Block::Mermaid => {
+			let at = ed.editor.state().selection.from();
+			if let Some(pos) = made_atom(ed, block, at) {
+				source::open_at(ed, ui, pos);
+			}
+		},
+		_ => {},
+	}
+	true
+}
+
+/// The choice's command: deletes the `/query` `range`, then makes
+/// `block`.
+fn replace(range: Range<usize>, block: Block) -> impl Fn(&mut Cx<'_>) -> bool {
+	move |cx| core::delete_range(range.start, range.end)(cx) && make(cx, block)
+}
+
+/// Where the math block or mermaid fence a choice made starts: the code
+/// block around the caret, or the empty math block nearest `near`.
+fn made_atom(ed: &MarkdownEditor, block: Block, near: usize) -> Option<usize> {
+	let doc = &ed.editor.state().doc;
+	if block == Block::Mermaid {
+		let rp = doc.resolve(near.min(doc.content().size()));
+		return (rp.depth() > 0 && rp.parent().kind() == NodeType::CodeBlock)
+			.then(|| rp.before(rp.depth()));
+	}
+	let mut best: Option<usize> = None;
+	doc.descendants(&mut |node, pos, _, _| {
+		if node.kind() == NodeType::MathBlock
+			&& matches!(node.attrs(), Attrs::Tex(t) if t.is_empty())
+			&& best.is_none_or(|b| pos.abs_diff(near) < b.abs_diff(near))
+		{
+			best = Some(pos);
+		}
+		!node.is_textblock()
+	});
+	best
+}
+
+/// Makes `block` at the selection (the `/query` already deleted): already
+/// being that block is fine as it is.
+fn make(cx: &mut Cx<'_>, block: Block) -> bool {
+	match block {
+		Block::Text => blocks::set_paragraph(cx) || is(cx, NodeType::Paragraph, None),
+		Block::Heading(level) => {
+			blocks::set_heading(level)(cx)
+				|| is(cx, NodeType::Heading, Some(Attrs::Heading { level, setext: false }))
+		},
+		Block::Bullet => {
+			list_around(cx).is_some_and(|l| l == NodeType::BulletList && !in_task_list(cx))
+				|| list::toggle_bullet_list(cx)
+		},
+		Block::Numbered => {
+			list_around(cx) == Some(NodeType::OrderedList) || list::toggle_ordered_list(cx)
+		},
+		Block::Todo => in_task_list(cx) || list::set_task_list(cx),
+		Block::Quote => is(cx, NodeType::Blockquote, None) || blocks::toggle_blockquote(cx),
+		Block::Code => blocks::set_code_block("")(cx) || is(cx, NodeType::CodeBlock, None),
+		Block::Math => blocks::insert_math_block("")(cx),
+		Block::Mermaid => {
+			blocks::set_code_block("mermaid")(cx)
+				&& cx.apply(|tr| {
+					tr.insert_text(MERMAID, None);
+					Ok(())
+				})
+		},
+		Block::Table => blocks::insert_table(2, 2, true)(cx),
+		Block::Divider => blocks::set_horizontal_rule(cx),
+		// The `/query` goes; the picked image follows.
+		Block::Image => true,
+		Block::Callout(kind) => blocks::set_callout(kind)(cx),
+	}
+}
+
+/// Whether a node of `kind` (with `attrs`) is around the selection.
+fn is(cx: &Cx<'_>, kind: NodeType, attrs: Option<Attrs>) -> bool {
+	core::is_node_active(&cx.doc(), cx.selection(), kind, attrs.as_ref())
+}
+
+/// The kind of the innermost list around the selection.
+fn list_around(cx: &Cx<'_>) -> Option<NodeType> {
+	innermost_list(cx).map(|(kind, _)| kind)
+}
+
+/// Whether the innermost list around the selection is a to-do list.
+fn in_task_list(cx: &Cx<'_>) -> bool {
+	innermost_list(cx).is_some_and(|(_, task)| task)
+}
+
+/// The innermost list around the selection: its kind and whether it is a
+/// to-do list.
+fn innermost_list(cx: &Cx<'_>) -> Option<(NodeType, bool)> {
+	let doc = cx.doc();
+	let rp = cx.selection().rfrom(&doc);
+	(1..=rp.depth()).rev().find_map(|d| {
+		let node = rp.node(d);
+		matches!(node.kind(), NodeType::BulletList | NodeType::OrderedList)
+			.then(|| (node.kind(), list::is_task_list(node)))
+	})
+}
+
+/// The row under `target`, if any.
+fn row_of<A: 'static>(ui: &Ui<A>, open: &Open, target: NodeId) -> Option<usize> {
+	let row = ui.closest(target, ".mi")?;
+	open.rows.iter().position(|&r| r == row)
+}
+
+/// A press on the palette: a row is chosen; the press never reaches the
+/// document (the caret and focus stay).
+fn pointer_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	ev.prevent();
+	ev.stop();
+	if ev.button != PointerButton::Primary {
+		return;
+	}
+	let target = ev.target;
+	let mut out = Vec::new();
+	let _ = with(app, id, |ed, ui, doc| {
+		let Some(open) = ed.chrome.slash.open.as_mut() else {
+			return;
+		};
+		let Some(k) = row_of(ui, open, target) else {
+			return;
+		};
+		highlight(ui, open, k, false);
+		if choose(ed, ui, &mut out) {
+			ed.drain(ui, doc, &mut out);
+			overlay::update(ed, ui);
+		}
+	});
+	report(app, id, out);
+}
+
+/// The pointer moved over the palette: the row under it is highlighted,
+/// only when the pointer itself moved (not when rows slid under it).
+fn pointer_move<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	ev.stop();
+	let (at, target) = ([ev.x, ev.y], ev.target);
+	let _ = with(app, id, |ed, ui, _| {
+		let Some(open) = ed.chrome.slash.open.as_mut() else {
+			return;
+		};
+		if open.pointer == Some(at) {
+			return;
+		}
+		open.pointer = Some(at);
+		if let Some(k) = row_of(ui, open, target)
+			&& k != open.index
+		{
+			highlight(ui, open, k, false);
+		}
+	});
+}
+
+/// A wheel over the palette scrolls its list or nothing: never the
+/// document (`overscroll-behavior: contain` keeps a scrolling list's
+/// overscroll; a list with nothing to scroll, and the glass's padding,
+/// take the wheel here).
+fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	let target = ev.target;
+	let scrolls = with(app, id, |ed, ui, _| {
+		ed.chrome.slash.open.as_ref().is_some_and(|open| {
+			ui.max_scroll(open.list)[1] > 0.0 && ui.closest(target, ".mde-slash-list").is_some()
+		})
+	});
+	if scrolls != Some(true) {
+		ev.prevent();
+	}
+	ev.stop();
+}
+
+/// Listens for presses outside the palette once per editor: a press
+/// outside the editor closes it and dismisses the trigger (a press in the
+/// document moves the caret, which the editor answers).
+fn wire<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+	if ed.chrome.slash.wired {
+		return;
+	}
+	ed.chrome.slash.wired = true;
+	let (id, root) = (ed.id, ed.root);
+	let body = ui.body();
+	ui.on(body, EventKind::PointerDown, move |app: &mut A, ev| {
+		let target = ev.target;
+		let mut out = Vec::new();
+		let _ = with(app, id, |ed, ui, doc| {
+			if ed.chrome.slash.open.is_none() || ui.inclusive_ancestors(target).any(|n| n == root) {
+				return;
+			}
+			close(ed, ui);
+			let hooks = hooks::<A>(id);
+			let esc = KeyPress::new(Key::Escape, stencil_ui::Modifiers::default());
+			ed.editor.key_down(ui, &esc, &mut ed.kit.views(&hooks));
+			ed.drain(ui, doc, &mut out);
+		});
+		report(app, id, out);
+	});
+}
+
+#[cfg(test)]
+mod tests;

@@ -14,6 +14,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added block handles for dragging, reordering, and inserting blocks, and a slash palette for quick content creation
+- Added support for drag-and-drop of images, files, and URLs directly into Markdown documents
+- Added interactive popovers for inline editing of links, math equations, and diagram sources
 - Tab width setting now controls tab stops in code and diff regions
 - **UI font size**: Settings › Appearance sets a size beside Font and beside UI font, so a small terminal font can grow without enlarging tabs, menus, blocks and settings; ⌘+ and ⌘− (Ctrl+Shift+= and Ctrl+Shift+− on PCs) still zoom both
 - Added Stage::caret method to obtain pane caret position

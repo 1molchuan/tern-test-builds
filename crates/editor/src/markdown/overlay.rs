@@ -1,13 +1,17 @@
-//! The caret and selection, painted over the column (`div.mde-over`): no
-//! DOM changes per caret move or selection drag, so a keystroke that only
-//! moves the caret restyles and lays out nothing. The IME's candidate
-//! window follows the caret ([`stencil_ui::Document::set_edit_caret`]).
+//! The caret and selection, painted over the column (`div.mde-over`) from
+//! the editor's geometry: no DOM changes per caret move or selection drag,
+//! so a keystroke that only moves the caret restyles and lays out nothing.
+//! The IME's candidate window follows the caret
+//! ([`stencil_ui::Document::set_edit_caret`]).
 //!
 //! The caret takes the host's caret style ([`MarkdownEditor::set_cursor`]):
 //! its shape (a block or underline as wide as the character after it), its
 //! blink, and, while the editor has focus and motion is not reduced, a
 //! glide to each new place with `stencil_kit::caret`'s trails and pulses
-//! drawn under it, all in the column's px.
+//! drawn under it, all in the column's px. A gap cursor (between blocks
+//! where no text is) is a short horizontal line; a selected node gets a
+//! ring. An IME composition shows its marked text at the caret
+//! (`span.mde-preedit`), the caret after it.
 //!
 //! It also paints the git change marks in the column's left margin: a bar
 //! beside each added or modified block, a wedge above a block where lines
@@ -20,10 +24,14 @@
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_kit::caret::{self, CaretShape, CursorStyle};
-use stencil_ui::{NodeKind, PaintCx, Painter, TextPos, Ui, VarColor, color::Rgba, gfx};
+use stencil_markdown::edit::Selection as TreeSelection;
+use stencil_ui::{
+	NodeKind, PaintCx, Painter, Tag, TextPos, Ui, VarColor, color::Rgba, css::Property as P, gfx,
+	paint,
+};
 
 use super::MarkdownEditor;
-use crate::code::git::{self, Kind};
+use crate::code::git::Kind;
 
 /// A block or underline caret's width as a share of its line's height,
 /// where the character after it gives none (a line's end, an image).
@@ -36,6 +44,10 @@ const MARK_W: f32 = 3.0;
 const MARK_GAP: f32 = 18.0;
 /// A deletion wedge's height (px).
 const WEDGE_H: f32 = 6.0;
+/// A gap cursor's width (px: a short line, as wide as a few characters).
+const GAP_W: f32 = 20.0;
+/// A selected node's ring: its width and how far outside the node (px).
+const RING: (f32, f32) = (2.0, 2.0);
 
 /// What the overlay painter draws, in the column's coordinates.
 #[derive(Default)]
@@ -45,6 +57,10 @@ pub struct Overlay {
 	/// The caret's cell: x at the caret, as wide as the character after it
 	/// (set only for a block or underline), its line's height.
 	pub caret:  Option<gfx::Rect>,
+	/// The gap cursor's line (zero height at the gap).
+	pub gap:    Option<gfx::Rect>,
+	/// The selected node's border box.
+	pub ring:   Option<gfx::Rect>,
 	/// The caret's shape (`None`: the editor's bar).
 	pub shape:  Option<CaretShape>,
 	/// How far the blink has hidden the caret (0 shown, 1 hidden; between
@@ -70,6 +86,15 @@ pub struct Overlay {
 /// The custom properties of the colors.
 const VARS: [&str; 6] =
 	["--mde-caret", "--mde-sel", "--mde-sel-blur", "--ed-git-add", "--ed-git-mod", "--ed-git-del"];
+
+/// Fills the outline of `rect`, `w` wide, with `ink`.
+fn outline(scene: &mut gfx::Scene, rect: gfx::Rect, w: f32, ink: &gfx::Paint) {
+	let z = gfx::Radii::ZERO;
+	scene.fill(gfx::Rect::new(rect.x, rect.y, w, rect.h), z, ink);
+	scene.fill(gfx::Rect::new(rect.x + rect.w - w, rect.y, w, rect.h), z, ink);
+	scene.fill(gfx::Rect::new(rect.x, rect.y, rect.w, w), z, ink);
+	scene.fill(gfx::Rect::new(rect.x, rect.y + rect.h - w, rect.w, w), z, ink);
+}
 
 /// The overlay's painter.
 pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
@@ -110,6 +135,21 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 				&gfx::Paint::Solid(sel),
 			);
 		}
+		if let Some(r) = o.ring {
+			let (w, out) = RING;
+			let rect =
+				gfx::Rect::new(x0 + r.x - out, y0 + r.y - out, r.w + 2.0 * out, r.h + 2.0 * out);
+			let ink = if o.hollow { o.colors[2] } else { o.colors[0] };
+			outline(cx.scene, rect, w, &gfx::Paint::Solid(ink));
+		}
+		if let Some(g) = o.gap
+			&& o.blink < 1.0
+		{
+			let ink = o.colors[0].fade(1.0 - o.blink);
+			let rect = gfx::Rect::new(x0 + g.x, y0 + g.y - 0.5, GAP_W, 1.0);
+			cx.scene
+				.fill(rect, gfx::Radii::ZERO, &gfx::Paint::Solid(ink));
+		}
 		if !o.fx.is_empty() {
 			caret::draw(cx.scene, &o.fx, o.colors[0], [x0, y0]);
 		}
@@ -121,23 +161,9 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 				|g| g.translate(x0, y0),
 			);
 			if o.hollow {
-				let ink = gfx::Paint::Solid(o.colors[0]);
 				// Unfocused: a 1 px outline.
 				let one = 1.0 / cx.scale.max(1.0);
-				cx.scene
-					.fill(gfx::Rect::new(rect.x, rect.y, one, rect.h), gfx::Radii::ZERO, &ink);
-				cx.scene.fill(
-					gfx::Rect::new(rect.x + rect.w - one, rect.y, one, rect.h),
-					gfx::Radii::ZERO,
-					&ink,
-				);
-				cx.scene
-					.fill(gfx::Rect::new(rect.x, rect.y, rect.w, one), gfx::Radii::ZERO, &ink);
-				cx.scene.fill(
-					gfx::Rect::new(rect.x, rect.y + rect.h - one, rect.w, one),
-					gfx::Radii::ZERO,
-					&ink,
-				);
+				outline(cx.scene, rect, one, &gfx::Paint::Solid(o.colors[0]));
 			} else {
 				let a = (1.0 - o.blink) * crate::cursor::fill_alpha(o.shape);
 				let ink = if a < 1.0 {
@@ -152,34 +178,44 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 	})
 }
 
-/// Recomputes the caret and selection rects (after layout, scroll or a
-/// selection change), reports the caret to the IME and repaints.
+/// Recomputes the caret, selection, gap cursor, node ring and composition
+/// (after layout, scroll, a change or a selection move), reports the caret
+/// to the IME and repaints.
 pub fn update<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
-	ed.note_summary();
-	let col = ui.rect(ed.col);
+	let col = paint::client_rect(ui, ed.col);
+	let to_col = |r: gfx::Rect| gfx::Rect::new(r.x - col.x, r.y - col.y, r.w, r.h);
+	let editable = ed.editor.editable();
 	let mut sel = std::mem::take(&mut ed.overlay.borrow_mut().sel);
 	sel.clear();
-	if !ed.sel.is_empty() && ed.picked.is_empty() {
-		ed.selection_rects(ui, ed.sel.range(), &mut sel);
+	// Picked blocks show their own tint (`.mde-picked`), no highlight or
+	// ring.
+	let state = ed.editor.state();
+	let picked = super::chrome::handle::picked(&state.doc, state.selection).is_some();
+	if !picked {
+		ed.editor.selection_rects(ui, &mut sel);
 	}
 	for r in &mut sel {
-		r.x -= col.x;
-		r.y -= col.y;
+		*r = to_col(*r);
 	}
-	let caret = if ed.picked.is_empty() && (ed.editable || !ed.sel.is_empty()) {
-		ed.preedit_caret(ui)
-			.or_else(|| ed.caret_rect(ui, ed.sel.head))
-	} else {
-		None
-	};
+	let ring = ed
+		.editor
+		.node_selection_rect(ui)
+		.filter(|_| !picked)
+		.map(to_col);
+	let gap = ed
+		.editor
+		.gap_cursor_rect(ui)
+		.filter(|_| editable)
+		.map(to_col);
+	let caret = sync_preedit(ed, ui, col).or_else(|| ed.editor.caret_rect(ui));
 	if let Some(c) = caret {
-		ui.set_edit_caret(ed.root, gfx::Rect::new(c.x, c.y, crate::cursor::THIN, c.h));
+		ui.set_edit_caret(ed.editor.root(), gfx::Rect::new(c.x, c.y, crate::cursor::THIN, c.h));
 	}
 	let shape = ed.cursor.shape;
-	let caret = caret.filter(|_| ed.editable && ed.sel.is_empty()).map(|c| {
+	let caret = caret.filter(|_| editable).map(|c| {
 		let w = match shape {
 			Some(CaretShape::Block | CaretShape::Soft | CaretShape::Underline) => {
-				ed.next_width(ui, c).unwrap_or(c.h * CELL_W)
+				next_width(ed, ui, c).unwrap_or(c.h * CELL_W)
 			},
 			_ => 0.0,
 		};
@@ -189,15 +225,91 @@ pub fn update<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 	let mut o = ed.overlay.borrow_mut();
 	o.sel = sel;
 	o.caret = caret;
+	o.gap = gap;
+	o.ring = ring;
 	drop(o);
 	ui.mark_paint(ed.over);
+}
+
+/// Shows the IME composition's marked text at its caret (`span.mde-preedit`
+/// over the column, in the font size there) or removes it; the caret
+/// after it (viewport px) while composing.
+fn sync_preedit<A: 'static>(
+	ed: &mut MarkdownEditor,
+	ui: &mut Ui<A>,
+	col: gfx::Rect,
+) -> Option<gfx::Rect> {
+	let Some((text, pos)) = ed.editor.preedit().map(|p| (p.text.clone(), p.pos)) else {
+		if let Some(el) = ed.preedit_el.take()
+			&& ui.contains(el)
+		{
+			ui.remove(el);
+		}
+		return None;
+	};
+	let at = ed.editor.coords_at_pos(ui, pos, 1)?;
+	let el = if let Some(el) = ed.preedit_el.filter(|&el| ui.contains(el)) {
+		el
+	} else {
+		let el = ui.create(Tag::Span);
+		ui.add_class(el, "mde-preedit");
+		ui.append(ed.col, el);
+		ed.preedit_el = Some(el);
+		el
+	};
+	ui.set_text(el, &text);
+	let dom = ed.editor.view().dom_from_pos(ui, pos, 1).node;
+	let host = match ui.node(dom).kind {
+		NodeKind::Text(_) => ui.parent(dom).unwrap_or(dom),
+		_ => dom,
+	};
+	let size = ui.node(host).style.computed.font_size();
+	ui.style(el)
+		.set(P::Left, at.x - col.x)
+		.set(P::Top, at.y - col.y)
+		.set(P::Height, at.h)
+		.set(P::LineHeight, at.h)
+		.set(P::FontSize, size);
+	ui.flush();
+	let r = paint::client_rect(ui, el);
+	Some(gfx::Rect::new(r.x + r.w, at.y, 0.0, at.h))
+}
+
+/// The width of the character after the caret at `caret` (viewport px),
+/// when text draws one on the caret's line (not while composing).
+fn next_width<A: 'static>(ed: &MarkdownEditor, ui: &Ui<A>, caret: gfx::Rect) -> Option<f32> {
+	if ed.editor.preedit().is_some() {
+		return None;
+	}
+	let head = ed.editor.state().selection.cursor()?;
+	let at = ed.editor.view().dom_from_pos(ui, head, 1);
+	let NodeKind::Text(text) = &ui.node(at.node).kind else {
+		return None;
+	};
+	let ch = text
+		.get(at.offset..)?
+		.chars()
+		.next()
+		.filter(|&c| c != '\n' && c != '\u{200b}')?;
+	let next = ui.caret_rect(TextPos::new(at.node, at.offset + ch.len_utf8()))?;
+	let w = next.x - caret.x;
+	((next.y - caret.y).abs() < 0.5 && w > 0.0).then_some(w)
+}
+
+/// The caret style as it applies now: still (no glide or effects) unless
+/// the editor has focus and motion is not reduced.
+fn caret_style<A: 'static>(ed: &MarkdownEditor, ui: &Ui<A>) -> CursorStyle {
+	if ui.focused() == Some(ed.editor.root()) && !ui.reduced_motion {
+		ed.cursor
+	} else {
+		ed.cursor.still()
+	}
 }
 
 /// Feeds the caret's glide and effects its cell `caret` (column px; `None`:
 /// no caret shows): a new place it glides to while the editor has focus
 /// and motion is not reduced, else (or its head unchanged since the last
-/// place: a re-layout) it jumps there. The head is compared when the box
-/// changes, which may land a layout after the selection moved.
+/// place: a re-layout) it jumps there.
 fn follow_caret<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, caret: Option<gfx::Rect>) {
 	let Some(cell) = caret else {
 		ed.travel.hide();
@@ -207,8 +319,9 @@ fn follow_caret<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, caret: Opti
 	if ed.travel.target() == Some(to) {
 		return;
 	}
-	let style = ed.caret_style(ui);
-	let moved = ed.travel_head.replace(ed.sel.head) != Some(ed.sel.head);
+	let style = caret_style(ed, ui);
+	let head = ed.editor.state().selection.head();
+	let moved = ed.travel_head.replace(head) != Some(head);
 	if (style.glide_ms > 0 || style.effects()) && moved {
 		let now = ui.now;
 		ed.travel.moved(to, now);
@@ -223,7 +336,7 @@ fn follow_caret<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, caret: Opti
 /// painter the box the caret shows at mid-glide and the effects' shapes,
 /// repainting while either changes; true while either goes on.
 pub fn step_caret<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, now: f64) -> bool {
-	let style = ed.caret_style(ui);
+	let style = caret_style(ed, ui);
 	let mut o = ed.overlay.borrow_mut();
 	let drew = o.glide.is_some() || !o.fx.is_empty();
 	o.glide = None;
@@ -245,169 +358,90 @@ pub fn step_caret<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, now: f64)
 	ed.travel.gliding() || draws
 }
 
-/// Recomputes the git change marks of the blocks near the viewport (after
-/// layout, or when a diff landed) and repaints: each top-level block and list
-/// item whose lines a hunk touches gets a bar (added, or modified when any of
-/// its lines changed or lost lines), and one with lines deleted just above
-/// it (in the gap before it, or at its first line) a wedge.
+/// Blinks the caret (and the gap cursor), switching or fading as the caret
+/// style says, and dims it all when the editor loses focus; true while it
+/// blinks.
+pub fn blink<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, now: f64) -> bool {
+	let focused = ui.focused() == Some(ed.editor.root());
+	let sel = ed.editor.state().selection;
+	let blinking = focused
+		&& ed.editor.editable()
+		&& (sel.cursor().is_some() || sel.is_gap())
+		&& !ui.reduced_motion
+		&& ed.cursor.blink;
+	let (hidden, _) = crate::cursor::blink(ed.cursor, blinking, ed.epoch, now);
+	let mut o = ed.overlay.borrow_mut();
+	let hollow = !focused;
+	if o.blink != hidden || o.hollow != hollow {
+		o.blink = hidden;
+		o.hollow = hollow;
+		drop(o);
+		ui.mark_paint(ed.over);
+	}
+	blinking
+}
+
+/// The border box (viewport px) of the block drawing position `pos`: its
+/// textblock, or the leaf block after it.
+fn block_rect<A: 'static>(ed: &MarkdownEditor, ui: &Ui<A>, pos: usize) -> Option<gfx::Rect> {
+	let doc = &ed.editor.state().doc;
+	let rp = doc.resolve(TreeSelection::near(&doc.resolve(pos), 1).from());
+	let before = if rp.depth() > 0 && rp.parent().is_textblock() {
+		rp.before(rp.depth())
+	} else {
+		rp.pos()
+	};
+	let dom = ed.editor.view().node_dom(before)?;
+	let r = paint::client_rect(ui, dom);
+	(r.h > 0.0).then_some(r)
+}
+
+/// Recomputes the git change marks near the viewport (after layout, or
+/// when a diff landed) and repaints: every block a hunk's lines draw in
+/// gets a bar (added or modified), and the block after lines deleted a
+/// wedge above it. Lines map to blocks through their source offsets.
 pub fn update_marks<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, text: &stencil_textbuf::Rope) {
 	let mut marks = std::mem::take(&mut ed.overlay.borrow_mut().marks);
 	let had = !marks.is_empty();
 	marks.clear();
 	let hunks = ed.git.hunks();
-	if !hunks.is_empty() {
-		let col = ui.rect(ed.col);
-		let mark_gap = MARK_GAP * ui.current_zoom(ed.col);
-		let mut gap = 0;
-		for c in ed.near_chunks() {
-			let Some(dom) = ed.doms.get(&c.key) else {
+	if !hunks.is_empty() && !text.is_empty() {
+		ui.flush();
+		let col = paint::client_rect(ui, ed.col);
+		let column = paint::client_rect(ui, ed.editor.root());
+		let view = paint::client_rect(ui, ed.root);
+		let x = column.x - col.x - MARK_GAP * ui.current_zoom(ed.col);
+		let last = text.len_lines() - 1;
+		let line_at = |ui: &mut Ui<A>, y: f32| {
+			let at = ed.editor.view().pos_at_coords(ui, column.x + 1.0, y)?;
+			let offset = ed.editor.offset_of(at.pos).min(text.len());
+			Some(text.byte_to_line(offset))
+		};
+		let top = line_at(ui, view.y + 1.0).unwrap_or(0);
+		let bottom = line_at(ui, view.y + view.h - 1.0).unwrap_or(last);
+		let pos_of_line = |line: usize| ed.editor.pos_of(text.line_to_byte(line.min(last)));
+		for h in hunks {
+			let (first, end) = (h.new.start, h.new.end.max(h.new.start + 1));
+			if end <= top.saturating_sub(1) || first > bottom + 1 {
+				continue;
+			}
+			let Some(a) = block_rect(ed, ui, pos_of_line(first)) else {
 				continue;
 			};
-			let x = ui.rect(dom.section).x - col.x - mark_gap;
-			for &(el, b) in &dom.blocks {
-				let span = &dom.map.blocks[b as usize];
-				let unit = span.parent == stencil_markdown::BlockSpan::ROOT
-					|| matches!(span.kind, stencil_markdown::BlockKind::ListItem { .. });
-				if !unit || matches!(span.kind, stencil_markdown::BlockKind::List { .. }) {
-					continue;
-				}
-				let start = (c.start + span.span.start as usize).min(text.len());
-				let stop = (c.start + span.span.end as usize).min(text.len());
-				let first = text.byte_to_line(start);
-				let last = text.byte_to_line(stop.saturating_sub(1).max(start));
-				let kind = block_change(hunks, gap.min(first), first, last);
-				gap = gap.max(last + 1);
-				if let Some(kind) = kind {
-					let r = ui.rect(el);
-					marks.push((gfx::Rect::new(x, r.y - col.y, 0.0, r.h), kind));
-				}
-			}
+			let mark = match h.kind {
+				Kind::Deleted => gfx::Rect::new(x, a.y - col.y, 0.0, 0.0),
+				Kind::Added | Kind::Modified => {
+					let b = block_rect(ed, ui, pos_of_line(end - 1)).unwrap_or(a);
+					let (y0, y1) = (a.y.min(b.y), (a.y + a.h).max(b.y + b.h));
+					gfx::Rect::new(x, y0 - col.y, 0.0, y1 - y0)
+				},
+			};
+			marks.push((mark, h.kind));
 		}
 	}
 	let changed = had || !marks.is_empty();
 	ed.overlay.borrow_mut().marks = marks;
 	if changed {
 		ui.mark_paint(ed.over);
-	}
-}
-
-/// What changed in the block of lines `first..=last` (`gap..first`: the
-/// blank lines before it): [`Kind::Modified`] when any line changed or
-/// lost lines inside it, [`Kind::Added`] when all its changed lines are
-/// new, [`Kind::Deleted`] when lines were deleted just above it only.
-fn block_change(hunks: &[git::Hunk], gap: usize, first: usize, last: usize) -> Option<Kind> {
-	let lo = hunks.partition_point(|h| h.new.end.max(h.new.start + 1) <= gap);
-	let (mut added, mut modified, mut deleted) = (false, false, false);
-	for h in hunks[lo..].iter().take_while(|h| h.new.start <= last) {
-		match h.kind {
-			Kind::Deleted if h.new.start <= first => deleted = true,
-			Kind::Deleted => modified = true,
-			Kind::Added if h.new.end > first => added = true,
-			Kind::Modified if h.new.end > first => modified = true,
-			Kind::Added | Kind::Modified => {},
-		}
-	}
-	if modified || (added && deleted) {
-		Some(Kind::Modified)
-	} else if added {
-		Some(Kind::Added)
-	} else {
-		deleted.then_some(Kind::Deleted)
-	}
-}
-
-/// Shows the IME composition inline at the caret: the caret's text node is
-/// split and the marked text sits between its halves, underlined, until the
-/// composition ends (the chunk is then rebuilt from the document).
-pub fn show_preedit<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
-	let Some(text) = ed.preedit.as_ref().map(|p| p.text.clone()) else {
-		return;
-	};
-	if let Some(span) = ed.preedit_el
-		&& ui.contains(span)
-	{
-		ui.set_text(span, &text);
-		update(ed, ui);
-		return;
-	}
-	let Some((node, offset)) = ed.caret_text(ui) else {
-		return;
-	};
-	let Some(parent) = ui.parent(node) else {
-		return;
-	};
-	let whole = ui.text_content(node);
-	let offset = offset.min(whole.len());
-	let (head, tail) = whole.split_at(offset);
-	ui.set_text(node, head);
-	let span = ui.create(stencil_ui::Tag::Span);
-	ui.add_class(span, "mde-preedit");
-	ui.append_text(span, &text);
-	let after = {
-		let kids = ui.children(parent);
-		kids
-			.iter()
-			.position(|&n| n == node)
-			.and_then(|k| kids.get(k + 1).copied())
-	};
-	ui.insert_before(parent, span, after);
-	if !tail.is_empty() {
-		let rest = ui.create_text(tail);
-		let after = {
-			let kids = ui.children(parent);
-			kids
-				.iter()
-				.position(|&n| n == span)
-				.and_then(|k| kids.get(k + 1).copied())
-		};
-		ui.insert_before(parent, rest, after);
-	}
-	ed.preedit_el = Some(span);
-	ed.preedit_chunk = Some(ed.sel.head);
-	update(ed, ui);
-}
-
-/// Ends the composition display: the chunk that showed it rebuilds.
-pub fn hide_preedit<A: 'static>(ed: &mut MarkdownEditor, ui: &Ui<A>) {
-	ed.preedit_el = None;
-	if let Some(at) = ed.preedit_chunk.take() {
-		ed.restale(at);
-	}
-	ed.dirty = true;
-	let _ = ui;
-}
-
-impl MarkdownEditor {
-	/// The caret's rect while composing: after the marked text.
-	fn preedit_caret<A: 'static>(&self, ui: &mut Ui<A>) -> Option<gfx::Rect> {
-		let span = self.preedit_el.filter(|&s| ui.contains(s))?;
-		let r = ui.rect(span);
-		Some(gfx::Rect::new(r.x + r.w, r.y, 0.0, r.h))
-	}
-
-	/// The width of the character after the caret at `caret` (viewport px),
-	/// when text draws one on the caret's line (not while composing).
-	fn next_width<A: 'static>(&self, ui: &Ui<A>, caret: gfx::Rect) -> Option<f32> {
-		if self.preedit_el.is_some() {
-			return None;
-		}
-		let (node, offset) = self.caret_text(ui)?;
-		let NodeKind::Text(text) = &ui.node(node).kind else {
-			return None;
-		};
-		let ch = text.get(offset..)?.chars().next().filter(|&c| c != '\n')?;
-		let next = ui.caret_rect(TextPos::new(node, offset + ch.len_utf8()))?;
-		let w = next.x - caret.x;
-		((next.y - caret.y).abs() < 0.5 && w > 0.0).then_some(w)
-	}
-
-	/// The caret style as it applies now: still (no glide or effects)
-	/// unless the editor has focus and motion is not reduced.
-	fn caret_style<A: 'static>(&self, ui: &Ui<A>) -> CursorStyle {
-		if ui.focused() == Some(self.root) && !ui.reduced_motion {
-			self.cursor
-		} else {
-			self.cursor.still()
-		}
 	}
 }

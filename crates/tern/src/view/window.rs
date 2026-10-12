@@ -306,6 +306,9 @@ fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipb
 		super::Paste::Text => {
 			if let Some(text) = text {
 				Ui::handle_input(app, |app| &mut app.ui, InputEvent::Paste(text));
+			} else if let Some(image) = clipboard.data().image {
+				// Rendered Markdown saves a pasted image beside its document.
+				super::file::paste_markdown_image(app, image);
 			}
 		},
 		super::Paste::Pane => {

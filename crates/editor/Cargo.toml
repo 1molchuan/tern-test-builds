@@ -20,7 +20,7 @@ stencil-gfx.workspace = true
 stencil-icons.workspace = true
 stencil-image.workspace = true
 stencil-kit.workspace = true
-stencil-markdown.workspace = true
+stencil-markdown = { workspace = true, features = ["editor"] }
 stencil-math.workspace = true
 stencil-mesh.workspace = true
 stencil-text.workspace = true

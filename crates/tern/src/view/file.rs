@@ -107,6 +107,89 @@ pub struct Files {
 	/// Byte fetches of blocks that ended ([`fetch_bytes`]): block, key,
 	/// bytes or why not.
 	arrived:     Vec<(u64, String, Fetched)>,
+	/// A pasted clipboard image, while the focused rendered Markdown view
+	/// takes the paste ([`paste_markdown_image`]).
+	pasted:      Option<stencil_window::Image>,
+}
+
+/// Pastes clipboard `image` (a paste without text) into the focused
+/// rendered Markdown view: the view takes the paste and asks for the image
+/// ([`EditorHost::paste_image`]), which is saved beside the document and
+/// inserted. Whether such a view has focus.
+pub fn paste_markdown_image(app: &mut Tern, image: stencil_window::Image) -> bool {
+	let Some(id) = app.session.focus_id() else {
+		return false;
+	};
+	if app
+		.stage
+		.file_mut(id)
+		.and_then(stencil_editor::FileView::markdown_mut)
+		.is_none()
+	{
+		return false;
+	}
+	app.files.pasted = Some(image);
+	stencil_ui::Ui::handle_input(
+		app,
+		|app| &mut app.ui,
+		stencil_ui::InputEvent::Paste(String::new()),
+	);
+	app.files.pasted = None;
+	true
+}
+
+/// Saves the pasted image of block `id` beside its document as
+/// `<doc-stem>-<n>.png` (the first free `n`): its name, relative to the
+/// document. `None` for documents not on this machine or not saved yet.
+#[cfg(not(target_arch = "wasm32"))]
+fn save_pasted(app: &Tern, id: u64, image: &stencil_window::Image) -> Option<String> {
+	let block = app.session.pane(id).and_then(Pane::file)?;
+	let path = &block.file.path;
+	if block.is_note()
+		|| path.as_os_str().is_empty()
+		|| !crate::session::hosts::on_this_machine(block.file.host)
+	{
+		return None;
+	}
+	let dir = block.file.dir();
+	let stem = path.file_stem()?.to_string_lossy().into_owned();
+	let mut png = Vec::new();
+	stencil_image::encode_png(image.width, image.height, &image.pixels, &mut png)
+		.inspect_err(|error| tracing::warn!(%error, "pasted image not encoded"))
+		.ok()?;
+	let name = (1..)
+		.map(|n| format!("{stem}-{n}.png"))
+		.find(|name| !dir.join(name).exists())?;
+	std::fs::write(dir.join(&name), png)
+		.inspect_err(|error| tracing::warn!(%error, %name, "pasted image not saved"))
+		.ok()?;
+	Some(name)
+}
+
+/// How a document in folder `dir` links to `path`: relative to `dir`
+/// (`img/a.png`, `../b.pdf`) when both are absolute and share more than
+/// the root, else `None` (the path as given).
+fn relative_link(dir: &Path, path: &Path) -> Option<String> {
+	use std::path::Component;
+	if !dir.is_absolute() || !path.is_absolute() {
+		return None;
+	}
+	let from: Vec<Component<'_>> = dir.components().collect();
+	let to: Vec<Component<'_>> = path.components().collect();
+	let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+	if !from[..common]
+		.iter()
+		.any(|c| matches!(c, Component::Normal(_)))
+	{
+		return None;
+	}
+	let mut parts: Vec<String> = vec![String::from(".."); from.len() - common];
+	parts.extend(
+		to[common..]
+			.iter()
+			.map(|c| c.as_os_str().to_string_lossy().into_owned()),
+	);
+	Some(parts.join("/"))
 }
 
 /// A block's fetched file bytes ([`fetch_bytes`]), or why not.
@@ -241,21 +324,43 @@ enum Fetching {
 	Profile(u64),
 }
 
-/// A remote file's copy in this session's temporary directory, removed
-/// with its document.
-struct LocalCopy(std::path::PathBuf);
+/// A file's copy on this machine for the platform's reader or player
+/// (`stencil_editor::Media::External` needs a local path): a remote file
+/// streamed down, or a git revision's bytes. It lives in this session's
+/// temporary directory under its owner's key (a document, a media viewer)
+/// and is removed when dropped.
+pub(crate) struct LocalCopy(std::path::PathBuf);
 
 impl LocalCopy {
-	/// A new, empty copy of `file` for document `doc`.
-	fn create(doc: u64, file: &FileRef) -> std::io::Result<(std::fs::File, Self)> {
-		let dir = std::env::temp_dir()
-			.join(format!("tern-files-{}", std::process::id()))
-			.join(doc.to_string());
-		std::fs::create_dir_all(&dir)?;
+	/// A new, empty copy named after `file`'s name, for owner `key`.
+	fn create(key: u64, file: &FileRef) -> std::io::Result<(std::fs::File, Self)> {
 		let name = file
 			.path
 			.file_name()
 			.map_or_else(|| std::ffi::OsString::from("file"), ToOwned::to_owned);
+		Self::open(key, &name)
+	}
+
+	/// A copy of `bytes` named `name` (its extension tells the reader the
+	/// format), for owner `key`.
+	pub(crate) fn write(key: u64, name: &std::ffi::OsStr, bytes: &[u8]) -> std::io::Result<Self> {
+		use std::io::Write as _;
+		let (mut out, copy) = Self::open(key, name)?;
+		out.write_all(bytes)?;
+		Ok(copy)
+	}
+
+	/// The copy's path.
+	pub(crate) fn path(&self) -> &std::path::Path {
+		&self.0
+	}
+
+	/// Creates owner `key`'s empty file `name`.
+	fn open(key: u64, name: &std::ffi::OsStr) -> std::io::Result<(std::fs::File, Self)> {
+		let dir = std::env::temp_dir()
+			.join(format!("tern-files-{}", std::process::id()))
+			.join(key.to_string());
+		std::fs::create_dir_all(&dir)?;
 		let path = dir.join(name);
 		Ok((std::fs::File::create(&path)?, Self(path)))
 	}
@@ -3830,9 +3935,12 @@ impl EditorHost for Tern {
 		if super::notebook::code_of(id).is_some() {
 			return super::notebook::code(self, id);
 		}
+		if slot != 0 {
+			return None;
+		}
 		let EditorMut { ui, view, doc } = self.editor(id)?;
 		let doc = doc?;
-		Some(stencil_editor::CodeMut { ui, view: view.code_mut(slot)?, doc })
+		Some(stencil_editor::CodeMut { ui, view: view.code_mut()?, doc })
 	}
 
 	fn edited(&mut self, id: u64, tx: &Transaction) {
@@ -4057,6 +4165,41 @@ impl EditorHost for Tern {
 		super::lightbox::open_diagram(self, source);
 	}
 
+	fn paste_image(&mut self, id: u64) -> bool {
+		let Some(image) = self.files.pasted.take() else {
+			return false;
+		};
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			let Some(name) = save_pasted(self, id, &image) else {
+				stencil_kit::toast(&mut self.ui, "The pasted image can't be saved here", "");
+				return false;
+			};
+			let tx = self.editor(id).and_then(|EditorMut { ui, view, doc }| {
+				let mut doc = doc?;
+				view.markdown_mut()?.insert_image(ui, &mut doc, &name)
+			});
+			if let Some(tx) = tx {
+				self.edited(id, &tx);
+				self.selection_changed(id);
+			}
+			true
+		}
+		#[cfg(target_arch = "wasm32")]
+		{
+			let _ = (id, image);
+			false
+		}
+	}
+
+	fn link_path(&self, id: u64, path: &Path) -> Option<String> {
+		let block = self.session.pane(id).and_then(Pane::file)?;
+		if block.is_note() || !crate::session::hosts::on_this_machine(block.file.host) {
+			return None;
+		}
+		relative_link(&block.file.dir(), path)
+	}
+
 	fn menu(&mut self, id: u64, x: f32, y: f32, at: MenuContext) {
 		if super::sqlite::code_of(id).is_some() {
 			super::sqlite::editor_menu(self, id, x, y, &at);
@@ -4277,6 +4420,18 @@ mod tests {
 		session::{Session, hosts::LOCAL},
 		settings::Settings,
 	};
+
+	/// A file dropped on a document links relative to the document's folder
+	/// when they share more than the root.
+	#[test]
+	fn dropped_files_link_relative_to_the_document() {
+		let dir = Path::new("/Users/me/notes");
+		let link = |p: &str| relative_link(dir, Path::new(p));
+		assert_eq!(link("/Users/me/notes/img/cat photo.png").as_deref(), Some("img/cat photo.png"));
+		assert_eq!(link("/Users/me/Desktop/a.pdf").as_deref(), Some("../../Desktop/a.pdf"));
+		assert_eq!(link("/tmp/a.png"), None, "only the root in common");
+		assert_eq!(relative_link(dir, Path::new("rel/a.png")), None);
+	}
 
 	/// A Windows client opens the drive path every way tools write it, not a
 	/// path on the current drive that does not exist.

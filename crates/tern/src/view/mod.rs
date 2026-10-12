@@ -129,6 +129,7 @@ pub mod sidebar;
 pub mod sqlite;
 pub mod stage;
 pub mod surface;
+pub mod surface_media;
 pub mod tabbar;
 pub mod tabdrag;
 pub mod tabswipe;

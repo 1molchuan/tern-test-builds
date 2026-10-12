@@ -68,6 +68,7 @@ pub(crate) use self::{
 pub use self::{
 	hit::{client_rect, hit_test, to_local},
 	masks::MaskCache,
+	scrollbar::GRAB as SCROLLBAR_REACH,
 };
 use crate::{ComputedStyle, Dirty, Document, ImageKey, NodeId, css::Property, gfx, text as txt};
 
