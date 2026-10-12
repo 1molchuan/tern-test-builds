@@ -21,7 +21,7 @@ use stencil_kit::{
 		Get, Set, Steps, actions, section, segmented, stack, stepper, stepper_input, switch, text,
 	},
 };
-use stencil_surface::Chat;
+use stencil_surface::{Chat, view::TAB_WIDTH};
 use stencil_termview::FONT_RANGE;
 use stencil_ui::{
 	Event, EventKind, InlineStyle, Key, NodeId, ScrollBlock, Ui, css::Property as P, ui,
@@ -33,7 +33,7 @@ use crate::{
 	settings::{
 		CellAdjust, ComposerText, Contrast, DEFAULT_BLUR, DEFAULT_WEIGHT, Density, DiffLayout,
 		FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, Material, PaneHeaders,
-		PointerShape, ReduceMotion, TabOrientation, ThemePref, WEIGHT_RANGE,
+		PointerShape, ReduceMotion, TAB_WIDTH_RANGE, TabOrientation, ThemePref, WEIGHT_RANGE,
 	},
 	view::{commands::Command, keymap},
 };
@@ -363,6 +363,21 @@ pub fn build(app: &mut Tern) {
 		&[(DiffLayout::Inline, "Inline"), (DiffLayout::Split, "Split")],
 		|s| s.surface_diffs,
 		|s, v| s.surface_diffs = v,
+	);
+	stepper(
+		app,
+		sec,
+		"Tab width",
+		"Columns per tab in code and diffs.",
+		|s| i64::from(s.surface_tab_width),
+		|s, v| s.surface_tab_width = u8::try_from(v).unwrap_or(TAB_WIDTH),
+		Steps {
+			min:  i64::from(TAB_WIDTH_RANGE.0),
+			max:  i64::from(TAB_WIDTH_RANGE.1),
+			step: 1,
+			unit: "",
+			zero: None,
+		},
 	);
 }
 

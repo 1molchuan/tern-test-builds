@@ -126,6 +126,8 @@ use crate::{
 /// ([`Env::zoom`]), so every length the sheets set follows the interface's
 /// font size, while text at `--sf-fs` keeps the terminal's ([`Env::font`]).
 pub const DESIGN_FONT: f32 = 13.0;
+/// The [`Env::tab_width`] hosts start from (Tern's default).
+pub const TAB_WIDTH: u8 = 3;
 /// Least height assumed for a `main` block never measured, in lines.
 const ESTIMATE_LINES: f32 = 3.0;
 /// Fewest columns a content estimate wraps text at.
@@ -221,6 +223,10 @@ pub struct Env<'a> {
 	/// `auto`: side by side when the block is wide enough; off (the
 	/// default), inline (unified). A program's explicit `mode` wins.
 	pub split_diffs:       bool,
+	/// Tern's "Tab width" setting: columns per tab stop in `code` and `diff`
+	/// blocks and Markdown code (`--sf-tab` on the regions); diffs draw their
+	/// indent guides by it.
+	pub tab_width:         u8,
 	/// Tern's "Fold tool calls" setting: runs of tool calls and thoughts in
 	/// `main` fold under one "Worked · …" head ([`crate::fold`]), in every
 	/// chat style; off (the default), every block shows.
@@ -825,6 +831,8 @@ pub struct State {
 	force:              bool,
 	/// [`Env::split_diffs`] the DOM was drawn with.
 	split_diffs:        bool,
+	/// [`Env::tab_width`] the DOM was drawn with.
+	tab_width:          u8,
 	/// [`Env::fold_work`] the DOM was drawn with.
 	fold_work:          bool,
 	/// [`Env::expand_thoughts`] the DOM was drawn with.
@@ -1096,6 +1104,7 @@ impl State {
 			&& self.look == look
 			&& self.palette == palette
 			&& self.split_diffs == env.split_diffs
+			&& self.tab_width == env.tab_width
 			&& self.fold_work == env.fold_work
 			&& self.expand_thoughts == env.expand_thoughts
 			&& self.markdown == env.markdown_composer
@@ -1457,6 +1466,7 @@ impl View {
 			palette: None,
 			force: true,
 			split_diffs: false,
+			tab_width: 0,
 			fold_work: false,
 			expand_thoughts: false,
 			markdown: false,
@@ -1559,9 +1569,11 @@ impl View {
 		}
 		// The program's stylesheets restyle the regions.
 		changed |= sync_sheets(ui, st, surface);
-		if st.look != look || st.palette != palette {
-			st.force |= st.look != look;
+		if st.look != look || st.palette != palette || st.tab_width != env.tab_width {
+			// Diffs draw their indent guides by the tab width.
+			st.force |= st.look != look || st.tab_width != env.tab_width;
 			st.look = look;
+			st.tab_width = env.tab_width;
 			st.palette = palette;
 			st.line = env.cell.1.max(1.0);
 			st.zoom = env.zoom();
@@ -1574,7 +1586,8 @@ impl View {
 				.with_var("--sf-zoom", st.zoom)
 				.with_var("--sf-fs", Length::Px(st.css(env.font)))
 				.with_var("--sf-lh", Length::Px(st.css(env.cell.1)))
-				.with_var("--sf-cw", Length::Px(st.css(env.cell.0)));
+				.with_var("--sf-cw", Length::Px(st.css(env.cell.0)))
+				.with_var("--sf-tab", f32::from(env.tab_width));
 			for (name, value) in &vars {
 				style = style.with_var(name, value);
 			}

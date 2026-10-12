@@ -45,9 +45,6 @@ use crate::{
 /// Cells past which `auto` shows old and new side by side: a 120-column
 /// pane less a tool frame's insets.
 pub const SPLIT_CELLS: f32 = 112.0;
-/// Cells per tab stop: the `tab-size` of `.sf-diff` (content.css), which the
-/// indent guides ([`indent`]) must match.
-const TAB_CELLS: usize = 2;
 /// Lines longer than this (bytes) get no word emphasis.
 const EMPHASIS_MAX_BYTES: usize = 1000;
 
@@ -436,6 +433,10 @@ struct DiffState {
 	auto:    bool,
 	/// The layout drawn (`None`: none yet).
 	split:   Option<bool>,
+	/// Columns per tab stop the rows were drawn with ([`Env::tab_width`]).
+	///
+	/// [`Env::tab_width`]: crate::Env::tab_width
+	tab:     usize,
 	/// The rows must be redrawn (new model or lost spans).
 	stale:   bool,
 }
@@ -478,9 +479,15 @@ fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Dom {
 	Dom { body }
 }
 
-/// Draws a line's number, marker and text into `row`; returns the text
-/// element.
-fn cells<A: 'static>(ui: &mut Ui<A>, row: NodeId, marker: &str, line: &SideLine) -> NodeId {
+/// Draws a line's number, marker and text into `row`, tab stops every `tab`
+/// columns; returns the text element.
+fn cells<A: 'static>(
+	ui: &mut Ui<A>,
+	row: NodeId,
+	marker: &str,
+	line: &SideLine,
+	tab: usize,
+) -> NodeId {
 	let g = el(ui, row, Tag::Span, "sf-dg");
 	ui.set_attr(g, "aria-hidden", "true");
 	ui.append_text(g, &line.num.to_string());
@@ -492,7 +499,7 @@ fn cells<A: 'static>(ui: &mut Ui<A>, row: NodeId, marker: &str, line: &SideLine)
 	// Changed lines: faint guides every indent unit through the leading
 	// whitespace (omp's `····` dots).
 	if marker != " "
-		&& let Some((width, unit)) = indent(&line.text)
+		&& let Some((width, unit)) = indent(&line.text, tab)
 	{
 		ui.add_class(t, "ind");
 		ui.style(t)
@@ -503,22 +510,22 @@ fn cells<A: 'static>(ui: &mut Ui<A>, row: NodeId, marker: &str, line: &SideLine)
 }
 
 /// The leading whitespace of `text` in cells (a tab advances to the next
-/// [`TAB_CELLS`] stop) and its indent unit (one tab with tabs, 4 for a
+/// stop of every `tab` cells) and its indent unit (`tab` with tabs, 4 for a
 /// multiple of 4 spaces, else 2); `None` without any.
-fn indent(text: &str) -> Option<(usize, usize)> {
+fn indent(text: &str, tab: usize) -> Option<(usize, usize)> {
 	let (mut width, mut tabs) = (0, false);
 	for b in text.bytes() {
 		match b {
 			b' ' => width += 1,
 			b'\t' => {
-				width = (width / TAB_CELLS + 1) * TAB_CELLS;
+				width = (width / tab + 1) * tab;
 				tabs = true;
 			},
 			_ => break,
 		}
 	}
 	let unit = if tabs {
-		TAB_CELLS
+		tab
 	} else if width % 4 == 0 {
 		4
 	} else {
@@ -551,6 +558,7 @@ fn half<A: 'static>(
 	model: &mut Model,
 	at: Option<(usize, usize)>,
 	class: &str,
+	tab: usize,
 ) {
 	let h = el(ui, row, Tag::Div, "sf-dl");
 	ui.add_class(h, "half");
@@ -566,13 +574,14 @@ fn half<A: 'static>(
 		"del" => "−",
 		_ => " ",
 	};
-	let t = cells(ui, h, marker, line);
+	let t = cells(ui, h, marker, line, tab);
 	model.sides[side][i].el = Some(t);
 }
 
 /// Redraws every row in the unified or split layout.
 fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
 	ui.clear_children(dom.body);
+	let tab = s.tab;
 	let m = &mut s.model;
 	for side in &mut m.sides {
 		for l in side.iter_mut() {
@@ -593,8 +602,8 @@ fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
 			},
 			Row::Ctx(o, n) if split => {
 				let row = el(ui, dom.body, Tag::Div, "sf-dr");
-				half(ui, row, m, Some((0, o)), "ctx");
-				half(ui, row, m, Some((1, n)), "ctx");
+				half(ui, row, m, Some((0, o)), "ctx", tab);
+				half(ui, row, m, Some((1, n)), "ctx", tab);
 				i += 1;
 			},
 			Row::Del(_) | Row::Add(_) if split => {
@@ -612,29 +621,29 @@ fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
 					.collect();
 				for k in 0..dels.len().max(adds.len()) {
 					let row = el(ui, dom.body, Tag::Div, "sf-dr");
-					half(ui, row, m, dels.get(k).map(|&o| (0, o)), "del");
-					half(ui, row, m, adds.get(k).map(|&n| (1, n)), "add");
+					half(ui, row, m, dels.get(k).map(|&o| (0, o)), "del", tab);
+					half(ui, row, m, adds.get(k).map(|&n| (1, n)), "add", tab);
 				}
 				i = end;
 			},
 			Row::Ctx(_, n) => {
 				let row = el(ui, dom.body, Tag::Div, "sf-dl");
 				ui.add_class(row, "ctx");
-				let t = cells(ui, row, " ", &m.sides[1][n]);
+				let t = cells(ui, row, " ", &m.sides[1][n], tab);
 				m.sides[1][n].el = Some(t);
 				i += 1;
 			},
 			Row::Del(o) => {
 				let row = el(ui, dom.body, Tag::Div, "sf-dl");
 				ui.add_class(row, "del");
-				let t = cells(ui, row, "−", &m.sides[0][o]);
+				let t = cells(ui, row, "−", &m.sides[0][o], tab);
 				m.sides[0][o].el = Some(t);
 				i += 1;
 			},
 			Row::Add(n) => {
 				let row = el(ui, dom.body, Tag::Div, "sf-dl");
 				ui.add_class(row, "add");
-				let t = cells(ui, row, "+", &m.sides[1][n]);
+				let t = cells(ui, row, "+", &m.sides[1][n], tab);
 				m.sides[1][n].el = Some(t);
 				i += 1;
 			},
@@ -676,6 +685,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		s.model = Model::of(&hunks);
 		s.parsed = parsed;
 		s.source = source;
+		s.stale = true;
+	}
+	let tab = usize::from(cx.env.tab_width.max(1));
+	if s.tab != tab {
+		s.tab = tab;
 		s.stale = true;
 	}
 	// The path only picks the grammar: the enclosing card's head names it.

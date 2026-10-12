@@ -242,6 +242,11 @@
 .sf-md .md .code-head:focus-within {
 	opacity: 1;
 }
+/* fences and diagram sources take the user's Tab width (Env::tab_width) */
+.sf-md .md .code pre,
+.sf-md .md .mfig-src {
+	tab-size: var(--sf-tab);
+}
 .sf-md .md .code pre {
 	padding: 10px 12px;
 	font: inherit;
@@ -459,8 +464,8 @@
 	overflow: hidden;
 	user-select: text;
 	-webkit-user-select: text;
-	/* the diff's indent guides assume this (`TAB_CELLS` in kinds/diff.rs) */
-	tab-size: 2;
+	/* the user's Tab width (Env::tab_width) */
+	tab-size: var(--sf-tab);
 }
 /* The source's full height belongs to its enclosing scroller, including
    its unmounted lines; clipping must not make it shrink to the viewport. */

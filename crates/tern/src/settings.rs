@@ -21,7 +21,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use serde_json::{Map, Value};
 use stencil_kit::caret::{CaretShape, CursorStyle, Pulse, Trail};
 use stencil_platform::user::Env;
-use stencil_surface::Chat;
+use stencil_surface::{Chat, view::TAB_WIDTH};
 use stencil_term::{ClipboardPolicy, PromptConfig, PromptStyle, prompt_bar::design::Parts};
 use stencil_termview::{FONT_RANGE, Keyboard, OptionAsAlt, Pointer};
 use stencil_window::{
@@ -95,6 +95,8 @@ pub const MAX_BLUR: u8 = 100;
 
 /// Smallest and largest [`Settings::scroll_speed`] (%).
 pub const SCROLL_SPEED_RANGE: (u16, u16) = (25, 500);
+/// Smallest and largest [`Settings::surface_tab_width`] (columns).
+pub const TAB_WIDTH_RANGE: (u8, u8) = (1, 16);
 
 /// Whether the platform's backdrop blur has one fixed radius (Windows' DWM
 /// acrylic), so Blur is on/off.
@@ -1263,6 +1265,9 @@ pub struct Settings {
 	/// Edits on surfaces: inline or split (a program's explicit diff `mode`
 	/// wins).
 	pub surface_diffs:           DiffLayout,
+	/// Columns per tab stop in code and diffs on surfaces
+	/// ([`TAB_WIDTH_RANGE`]).
+	pub surface_tab_width:       u8,
 	/// Runs of tool calls and thoughts in chat transcripts on surfaces fold
 	/// under one "Worked · …" head, in every chat style.
 	pub surface_fold:            bool,
@@ -1620,6 +1625,7 @@ impl Default for Settings {
 			program_colors: true,
 			surface_headings: None,
 			surface_diffs: DiffLayout::default(),
+			surface_tab_width: TAB_WIDTH,
 			surface_fold: false,
 			expand_thoughts: false,
 			composer_text: ComposerText::default(),
@@ -1890,6 +1896,9 @@ impl Settings {
 		settings.scroll_speed = settings
 			.scroll_speed
 			.clamp(SCROLL_SPEED_RANGE.0, SCROLL_SPEED_RANGE.1);
+		settings.surface_tab_width = settings
+			.surface_tab_width
+			.clamp(TAB_WIDTH_RANGE.0, TAB_WIDTH_RANGE.1);
 		settings.sqlite.clamp();
 		settings.notebook.clamp();
 		settings.carly.clamp();

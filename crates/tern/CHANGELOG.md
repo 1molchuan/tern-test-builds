@@ -14,6 +14,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Tab width setting now controls tab stops in code and diff regions
 - **UI font size**: Settings › Appearance sets a size beside Font and beside UI font, so a small terminal font can grow without enlarging tabs, menus, blocks and settings; ⌘+ and ⌘− (Ctrl+Shift+= and Ctrl+Shift+− on PCs) still zoom both
 - Added Stage::caret method to obtain pane caret position
 - Settings › General › System turns Tern's integration with your system off and back on: Open in Tern and Open with in Explorer on Windows, the tern command on macOS, app menu and Open With entries on Linux; off removes them

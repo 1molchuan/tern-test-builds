@@ -19,7 +19,7 @@ use std::{
 
 use serde_json::{Map, Value, json};
 use stencil_kit::Theme;
-use stencil_surface::{Chat, Env, Hosts, Output, Place, View};
+use stencil_surface::{Chat, Env, Hosts, Output, Place, View, view::TAB_WIDTH};
 use stencil_term::{Config, Screen};
 use stencil_ui::{HasUi, NodeId, NodeKind, Tag, Ui, gfx};
 
@@ -363,6 +363,7 @@ fn draw(
 		visible: true,
 		sized_headings: false,
 		split_diffs: false,
+		tab_width: TAB_WIDTH,
 		fold_work: false,
 		expand_thoughts: false,
 		chat: Chat::Reader,

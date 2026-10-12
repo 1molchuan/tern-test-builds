@@ -506,7 +506,8 @@ everything at once.
 
 Variables: `--sf-gw` (gutter width, set inline from the digit count), `--sf-clamp` (the clamped lines' height, set
 inline on `.sf-code-body`), `--tc` (the tone color, from `data-tone`),
-`--code-bg` (the block background), `--l1` (ring and header rule), `--t3`/`--t4`, `--sf-lh`, `--tk-*`.
+`--code-bg` (the block background), `--l1` (ring and header rule), `--t3`/`--t4`, `--sf-lh`, `--sf-tab`
+(columns per tab stop), `--tk-*`.
 
 ```lua
 local ui = tern.ui
@@ -553,8 +554,11 @@ Paired lines (the i-th `-` and the i-th `+` of one change) get word-level emphas
 changed, unless either line is over 1000 bytes or both sides are mostly rewritten. Between hunks a fold row says
 `⋯ N unchanged lines` (`⋯` alone when the gap is unknown) and the enclosing function from the next hunk's `@@`
 header; the first hunk's header text is not drawn. On added and removed lines indented by 2 or more cells,
-faint guides mark each indent unit (4 cells with tabs or a multiple of 4, else 2; a tab counts 4) through the
-leading whitespace.
+faint guides mark each indent unit (a tab stop with tabs, 4 cells for a multiple of 4 spaces, else 2) through
+the leading whitespace.
+
+**The Tab width setting.** Tabs here, in [`code`](#code) and in Markdown code stop every N columns, N being
+Tern's "Tab width" setting (Settings › Appearance › Programs, 3 by default; `--sf-tab` on the regions).
 
 **Children:** none (ignored).
 
@@ -591,7 +595,8 @@ leading whitespace.
 | Tokens | `.tk-*` |
 
 Variables: `--sf-gw`, `--ok` (added), `--bad` (removed), `--code-bg`, `--l1`, `--l2` (indent guides), `--t4`,
-`--sf-cw`, `--sf-shade` (the blank side), `--ind`/`--ind-unit` (set inline on `.sf-dt.ind`), `--tk-*`.
+`--sf-cw`, `--sf-tab`, `--sf-shade` (the blank side), `--ind`/`--ind-unit` (set inline on `.sf-dt.ind`),
+`--tk-*`.
 
 ```lua
 local ui = tern.ui

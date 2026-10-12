@@ -142,6 +142,8 @@ pub struct Cx {
 	pub sized_headings:    bool,
 	/// Diffs without a program `mode` go side by side when wide.
 	pub split_diffs:       bool,
+	/// Columns per tab stop in code and diffs.
+	pub tab_width:         u8,
 	/// Runs of tool calls and thoughts fold under one head.
 	pub fold_work:         bool,
 	/// omp's thoughts stay open without their heads.
@@ -177,6 +179,7 @@ impl Cx {
 			program_colors: app.session.settings.program_colors,
 			sized_headings: app.session.settings.headings() == crate::settings::Headings::Sized,
 			split_diffs: app.session.settings.surface_diffs == crate::settings::DiffLayout::Split,
+			tab_width: app.session.settings.surface_tab_width,
 			fold_work: app.session.settings.surface_fold,
 			expand_thoughts: app.session.settings.expand_thoughts,
 			markdown_composer: app.session.settings.composer_text
@@ -336,6 +339,7 @@ fn env<'a>(
 		visible: cx.visible,
 		sized_headings: cx.sized_headings,
 		split_diffs: cx.split_diffs,
+		tab_width: cx.tab_width,
 		fold_work: cx.fold_work,
 		expand_thoughts: cx.expand_thoughts,
 		chat: cx.chat,

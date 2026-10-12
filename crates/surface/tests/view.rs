@@ -6,7 +6,8 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 use stencil_icons::Icon;
 use stencil_surface::{
-	Chat, EditOp, Env, Hosts, Output, Place, Ran, RunId, Shell, View, view::DESIGN_FONT,
+	Chat, EditOp, Env, Hosts, Output, Place, Ran, RunId, Shell, View,
+	view::{DESIGN_FONT, TAB_WIDTH},
 };
 use stencil_term::{Config, Screen};
 use stencil_ui::{
@@ -195,6 +196,7 @@ impl Pane {
 			visible:           true,
 			sized_headings:    false,
 			split_diffs:       false,
+			tab_width:         TAB_WIDTH,
 			fold_work:         false,
 			expand_thoughts:   self.thoughts,
 			chat:              self.chat,
@@ -3263,6 +3265,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		visible:           true,
 		sized_headings:    false,
 		split_diffs:       false,
+		tab_width:         TAB_WIDTH,
 		fold_work:         false,
 		expand_thoughts:   pane.thoughts,
 		chat:              pane.chat,

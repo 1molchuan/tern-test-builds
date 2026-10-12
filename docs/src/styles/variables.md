@@ -25,8 +25,8 @@ Three layers set the variables. Each layer overrides the one before it:
    `--l1`…`--l4`, `--ink2`…`--ink4`, `--chip-bg`, `--well-line`, `--pop-bg`, `--topbar-bg`, `--sf-neutral`
    and `--tv-sel` from those values.
 3. **The surface view.** On each region element (`.sf-main`, `.sf-dock`, `.sf-layer`), the view
-   sets the grid metrics `--sf-zoom`, `--sf-fs`, `--sf-lh` and `--sf-cw`. When a
-   program sends a palette, it also sets the program palette variables (see
+   sets the grid metrics `--sf-zoom`, `--sf-fs`, `--sf-lh` and `--sf-cw`, and the tab width
+   `--sf-tab`. When a program sends a palette, it also sets the program palette variables (see
    [Program palette](#program-palette)).
 
 So the values in the kit tables below are the **defaults**. Under a Tern theme, the variables in layer 2
@@ -290,7 +290,8 @@ region's zoomed px and stay exact.
 ## Surface grid metrics
 
 Set inline on every region element (`.sf-main`, `.sf-dock`, `.sf-layer`) by the view
-whenever the terminal font, the UI font size or the cell size changes. They inherit into every node.
+whenever the terminal font, the UI font size, the cell size or the tab width changes. They inherit into every
+node.
 
 | Variable | What it is | Stability |
 | --- | --- | --- |
@@ -298,6 +299,7 @@ whenever the terminal font, the UI font size or the cell size changes. They inhe
 | `--sf-lh` | The terminal line height (cell height). The region's `line-height` (fallback `17px`). | stable, read-only |
 | `--sf-cw` | The terminal cell width (one `ch` of the grid font). | stable, read-only |
 | `--sf-zoom` | The region's CSS `zoom` (UI font size ÷ 13), a plain number. Divide a host px length by it. | stable, read-only |
+| `--sf-tab` | Columns per tab stop in `code`, `diff` and Markdown code: Tern's Tab width setting, a plain number for `tab-size`. | stable, read-only |
 
 Tern's sheets are drawn for a 13px font, and each region is zoomed by the UI font size over 13 (Settings ›
 Appearance; the terminal font size unless the user set it apart). So plain px in your sheet scale with the

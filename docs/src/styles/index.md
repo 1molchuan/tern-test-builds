@@ -211,10 +211,10 @@ Sheets can read them; don't set them.
 | `data-role` | The region root node's `role`. |
 
 The view also sets inline variables on each region: `--sf-fs`, `--sf-lh`,
-`--sf-cw` (the terminal font size, line height and cell width), `--sf-zoom`
-and the CSS `zoom` that scales a 13px design to the UI font size, plus the
-program palette's variables while `.sf-pal` is on. See
-[CSS Variables](variables.md).
+`--sf-cw` (the terminal font size, line height and cell width), `--sf-tab`
+(columns per tab stop), `--sf-zoom` and the CSS `zoom` that scales a 13px
+design to the UI font size, plus the program palette's variables while
+`.sf-pal` is on. See [CSS Variables](variables.md).
 
 ### On node elements
 
