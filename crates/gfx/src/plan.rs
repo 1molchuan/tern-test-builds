@@ -1394,8 +1394,8 @@ impl Canvas {
 	/// a winding number; no edges, textures or per-pixel whole-path traversal.
 	/// Each bin is two rows: `[edge list, count, reference.xy]`,
 	/// `[winding, 0, 0, 0]`, or for a bin split into `k`x`k` sub-bins (whose
-	/// records follow the grid's), `[first sub-bin record, 0, 0, 0]`,
-	/// `[0, k, 0, 0]`. No list holds more than
+	/// records follow the grid's, and may split again), `[first sub-bin
+	/// record, 0, 0, 0]`, `[0, k, 0, 0]`. No list holds more than
 	/// [`MAX_BIN_EDGES`](crate::limits::MAX_BIN_EDGES) edges.
 	fn push_path(
 		&mut self,

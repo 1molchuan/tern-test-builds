@@ -144,7 +144,8 @@ fn path_inside(winding: i32, evenodd: bool) -> f32 {
 // interior bins require no edge reads at all. Near edges, integrate winding
 // rather than distance: intersecting/overlapping contours have no fake seams.
 // A crowded bin is split into k x k sub-bins (record [first sub-bin, 0, 0, 0],
-// [0, k, 0, 0]); no bin holds more than MAX_BIN_EDGES edges, each read once:
+// [0, k, 0, 0]), a crowded sub-bin again, at most MAX_BIN_SPLITS levels; no
+// bin holds more than MAX_BIN_EDGES edges, each read once:
 // one pass finds the nearest edge and the windings at the fragment and at
 // its 4x4 supersample.
 fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
@@ -156,9 +157,13 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 	}
 	var at = base + 2u + 2u * (u32(cell.y) * u32(grid.w) + u32(cell.x));
 	var local = p - grid.xy - vec2f(cell) * grid.z;
-	let split = u32(data[at + 1u].y);
-	if split > 0u {
-		let size = grid.z / f32(split);
+	var size = grid.z;
+	for (var depth = 0u; depth < MAX_BIN_SPLITS; depth++) {
+		let split = u32(data[at + 1u].y);
+		if split == 0u {
+			break;
+		}
+		size /= f32(split);
 		let sub = min(vec2u(max(floor(local / size), vec2f(0.0))), vec2u(split - 1u));
 		at = u32(data[at].x) + 2u * (sub.y * split + sub.x);
 		local -= vec2f(sub) * size;

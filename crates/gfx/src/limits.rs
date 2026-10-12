@@ -31,11 +31,18 @@ pub const MAX_TAPS: u32 = 55;
 
 /// Edges in one path bin (`path_cov`), which every fragment of the bin
 /// tests 17 times in one pass (its center and a 4x4 supersample). The tiler
-/// splits a fuller 32 device px bin into up to 8x8 sub-bins; a sub-bin of
-/// 4 device px still over the cap is drawn solid at the winding of its
-/// reference point near its center. 64 edges fit any curve flattened to
+/// splits a fuller 32 device px bin into up to 8x8 sub-bins, and a fuller
+/// sub-bin again ([`MAX_BIN_SPLITS`]). 64 edges fit any curve flattened to
 /// 1/8 px and the outlines of a few small glyphs per bin.
 pub const MAX_BIN_EDGES: u32 = 64;
+
+/// Levels of sub-bins below a 32 device px path bin (`path_cov`), each up
+/// to 8x8: 4 device px, then 1/2 device px. Text a few px tall puts more
+/// than [`MAX_BIN_EDGES`] glyph edges within reach of a 4 px sub-bin; a
+/// 1/2 px sub-bin still over the cap keeps the edges nearest its reference
+/// point, so only pixels where more than the cap pass within about a pixel
+/// lose any.
+pub const MAX_BIN_SPLITS: u32 = 2;
 
 /// Polyline segments in one stroke tile (`shade_stroke`). The planner halves
 /// fuller tiles while they stay at least 4 device px wide; a tile that
@@ -69,11 +76,12 @@ pub const MAX_FIELD_ANCHORS: u32 = 32;
 pub const MAX_PAINT_BIN_DEPTH: u32 = 12;
 
 /// Every cap above by its WGSL name.
-const CAPS: [(&str, u32); 9] = [
+const CAPS: [(&str, u32); 10] = [
 	("MAX_CLIP_DEPTH", MAX_CLIP_DEPTH),
 	("MAX_DILATE", MAX_DILATE),
 	("MAX_TAPS", MAX_TAPS),
 	("MAX_BIN_EDGES", MAX_BIN_EDGES),
+	("MAX_BIN_SPLITS", MAX_BIN_SPLITS),
 	("MAX_TILE_SEGMENTS", MAX_TILE_SEGMENTS),
 	("MAX_SHAPES", MAX_SHAPES),
 	("MAX_MESH_TRIANGLES", MAX_MESH_TRIANGLES),
