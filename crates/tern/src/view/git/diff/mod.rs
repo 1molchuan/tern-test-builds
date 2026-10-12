@@ -12,7 +12,8 @@
 //!   picking, the unchanged lines folded into gap rows around the hunks (and
 //!   revealed on demand) and the load / binary / error states; [`model`] maps
 //!   visual rows to diff rows.
-//! - [`media`]: old / new previews of images and the binary, too-large and
+//! - [`media`]: old / new sides of media changes in two linked media viewers
+//!   (pictures, 3D models, PDF, video, audio) and the text, too-large and
 //!   missing-LFS cards.
 //! - [`minimap`]: the change rail beside the rows.
 //! - [`history`]: the file's commits (History mode).
@@ -355,12 +356,14 @@ pub fn file_counts(app: &mut Tern, id: u64) {
 	body::file_counts(app, id);
 }
 
-/// Applies highlighting that landed in the background: re-renders the rows
-/// of block `id` in view that gained spans.
+/// Applies what landed in the background: re-renders the rows of block
+/// `id` in view that gained highlighting spans, and answers the sibling
+/// files its media viewers asked of git.
 pub fn poll(app: &mut Tern, id: u64) {
 	if surface(app, id).is_some_and(|d| d.open) {
 		body::poll(app, id);
 	}
+	media::poll(app, id);
 }
 
 /// Whether every row of block `id` in view shows its syntax highlighting

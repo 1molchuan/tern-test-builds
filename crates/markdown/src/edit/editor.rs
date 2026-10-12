@@ -27,7 +27,7 @@
 //! stored marks. Enter runs [`rules::handle_enter`] before the keymap.
 //! Editing commands press their key name ([`keymap::edit_command_key`]) in
 //! the keymap and fall back to the motion and deletion of
-//! [`input`](crate::edit::view::input) (the browser acts
+//! [`input`] (the browser acts
 //! there; there is no native caret here). IME composition shows its text
 //! through [`Editor::preedit`] (the host draws it at the caret; the
 //! document does not change until the commit, after which the rules run).

@@ -540,8 +540,8 @@ fn sync_layout(app: &mut Tern, id: u64) {
 	}
 }
 
-/// Applies background results the views poll for (streamed diffs, author
-/// pictures).
+/// Applies background results the views poll for (streamed diffs, media
+/// viewers' sibling files, author pictures).
 pub fn poll(app: &mut Tern) {
 	let _span = tracing::trace_span!("git_poll").entered();
 	for id in blocks(app) {

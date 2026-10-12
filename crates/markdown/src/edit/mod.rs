@@ -5,9 +5,10 @@
 //! A document is an immutable tree of [`Node`]s: blocks (paragraphs,
 //! headings, lists, quotes, code) holding inline content (text with
 //! [`Mark`]s such as strong or a link, and inline atoms such as images).
-//! What may contain what is the [`schema`]: every node type has a content
-//! expression compiled to an automaton ([`ContentMatch`]), so edits can tell
-//! whether a result is valid and what to insert or wrap to make it so.
+//! What may contain what is the [`schema`](mod@model::schema): every node type
+//! has a content expression compiled to an automaton ([`ContentMatch`]), so
+//! edits can tell whether a result is valid and what to insert or wrap to make
+//! it so.
 //!
 //! A position is an integer counting one token for every
 //! node boundary and one per byte of text (so a caret is a byte offset of

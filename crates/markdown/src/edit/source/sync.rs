@@ -644,7 +644,7 @@ impl Source {
 	/// transaction made of `before` (`mapping`: its steps' maps).
 	///
 	/// Only the top-level blocks the transaction changed (by identity) are
-	/// written, with [`write_run`] (unchanged textblocks inside them keep
+	/// written, with `write_run` (unchanged textblocks inside them keep
 	/// their sources); the separators around them are kept as the module
 	/// docs say. The edits are ascending, non-overlapping ranges of `src`,
 	/// trimmed to the bytes that differ; the index then describes the new

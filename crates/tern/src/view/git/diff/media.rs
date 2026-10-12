@@ -1,97 +1,143 @@
 //! Media and binary changes: the old and new side side by side.
 //!
-//! Images show in two [`ImageView`]s linked for compare (PNG, JPEG, GIF,
-//! WebP, animations and SVG at any zoom; LFS objects resolved from the local
-//! store); binaries, files over the size guard and LFS objects that are not
-//! fetched show as cards.
+//! Each side that has something to show opens in a
+//! [`MediaView`](stencil_editor::MediaView), the media viewer file blocks use:
+//! its bytes are classified by content ([`Kind::sniff`]) and drawn as what
+//! they are (PNG, JPEG, GIF, WebP, animations and SVG at any zoom, 3D models,
+//! PDF, video and audio; LFS objects resolved from the store where the
+//! repository is). Empty sides, text beside media, files over the size
+//! guard and LFS objects that are not fetched show as cards; a worktree PDF,
+//! video or audio file over the guard on this machine still plays from its
+//! path.
 //!
-//! The two views share one [`Link`]: pinching, scrolling, dragging or
-//! stepping the zoom of either side moves both, so the same region of the
-//! old and new image stays side by side. Each side's header carries its
-//! zoom menu and `ⓘ` metadata; the line under it reads the file's facts and,
-//! while the pointer is over the image, the pixel under it with its color.
-//! Keys work on the focused side (see `stencil_editor::media`); ⌘+ / ⌘− /
-//! ⌘0 anywhere on the surface zoom the compare instead of the diff text.
+//! The two viewers share one [`Link`]: pinching, scrolling, dragging or
+//! stepping the zoom of either picture moves both, so the same region of
+//! the old and new image stays side by side. Each side's header carries its
+//! viewer's controls (zoom menu, `ⓘ`); the line under it reads the file's
+//! facts and, while the pointer is over a picture, the pixel under it with
+//! its color. Keys work on the focused side (see `stencil_editor::media`);
+//! ⌘+ / ⌘− / ⌘0 anywhere on the surface zoom the compare instead of the
+//! diff text.
 //!
-//! Each git block's two sides have image view ids of their own ([`ids`]),
+//! A 3D model asks for the files it names (materials, textures) by paths
+//! relative to its own ([`asset`]): they are read at the side's revision,
+//! from the worktree through the file service, from git where the
+//! repository is ([`stencil_git::repo::RepoSession::read_blob`]) otherwise.
+//! A PDF, video or audio side that is no file on this machine plays from a
+//! [`LocalCopy`] kept while it shows.
+//!
+//! Each git block's two sides have viewer ids of their own ([`ids`]),
 //! which [`owner`] maps back to the block for Tern's
 //! [`EditorHost`](stencil_editor::EditorHost).
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use stencil_editor::{
-	FailureKind, ImageMut, ImageView, Zoom as ImageZoom,
-	media::{self as editor_media, Link, link},
+	FailureKind, ImageMut, Kind, Media as Content, MediaFacts, MediaMut, MediaView, SNIFF_LEN,
+	Zoom as ImageZoom,
+	media::{self as editor_media, Link},
 };
 use stencil_git::{
-	asset::{Assets, MAX_FILE_BYTES, Side},
+	asset::{Assets, Blob, MAX_BLOB_BYTES, MAX_FILE_BYTES, Side, side_rev},
 	model::{LfsOp, short},
 	ops::Op,
 };
 use stencil_icons::Icon;
 use stencil_kit::MenuItem;
-use stencil_ui::{Event, NodeId, PointerButton, ui};
+use stencil_ui::{Event, NodeId, PointerButton, Ui, ui};
 
 use super::{Zoom, split, surface, surface_mut};
 use crate::view::{
 	Tern,
+	file::{FileRef, LocalCopy},
 	git::{self, Origin, menus},
 };
 
-/// Image view ids start here (no block or other view has one this high):
+/// Viewer ids start here (no block or other view has one this high):
 /// block `id`'s old side is `IMAGES + 2 id`, its new side the next one.
 const IMAGES: u64 = 1 << 62;
 
-/// The image view ids of git block `block`'s old and new side.
+/// The viewer ids of git block `block`'s old and new side.
 const fn ids(block: u64) -> (u64, u64) {
 	let old = IMAGES + 2 * block;
 	(old, old + 1)
 }
 
-/// The git block an image view id belongs to and whether it is the new side.
+/// The git block a viewer id belongs to and whether it is the new side.
 ///
-/// `None`: not a side's id. Only `[IMAGES, 2 IMAGES)` belongs to
-/// git: ids with the top bit set are the SQLite block's editors
-/// (`sqlite::code_id`), so the two schemes never overlap.
+/// `None`: not a side's id. Only `[IMAGES, 2 IMAGES)` belongs to git, less
+/// the surface media viewers' `0b0111` top nibble
+/// ([`crate::view::surface_media::owns`]): ids with the top bit set are the
+/// SQLite and notebook blocks' editors, so the schemes never overlap.
 pub const fn owner(image: u64) -> Option<(u64, bool)> {
-	if image >> 62 != 1 {
+	if image >> 62 != 1 || crate::view::surface_media::owns(image) {
 		return None;
 	}
 	let at = image - IMAGES;
 	Some((at / 2, at % 2 == 1))
 }
 
-/// The shown change's image views (dropped, textures and all, when it
-/// changes).
+/// The shown change's viewers (dropped, textures, local copies and all,
+/// when it changes) and the sibling files they asked of the repository.
 #[derive(Default)]
 pub struct Media {
-	/// The old side's view, when it is an image.
-	old:    Option<Viewer>,
-	/// The new side's view.
-	new:    Option<Viewer>,
-	/// Whether the shown change has an image side (its view may since have
-	/// given way to a failure card).
-	images: bool,
+	/// The old side's viewer, when it shows media.
+	old:   Option<Viewer>,
+	/// The new side's viewer.
+	new:   Option<Viewer>,
+	/// Sibling files read from git for a side ([`asset`]): the read's
+	/// ticket, whether the new side asked, and the path as asked.
+	asks:  Vec<(u64, bool, String)>,
+	/// Wakes the window as the viewers' background work lands (the
+	/// repositories' waker).
+	waker: Option<stencil_editor::Waker>,
 }
 
-/// One side's image view and the nodes around it.
+/// One side's viewer, where its file is stored and the nodes around it.
 struct Viewer {
-	/// The view.
-	view:  ImageView,
-	/// `.kd-mbox`, its frame (a card replaces the view if it cannot decode).
-	frame: NodeId,
-	/// `.kd-px`, the pixel readout in the facts line.
-	px:    NodeId,
+	/// The viewer.
+	view:    MediaView,
+	/// `.kd-mbox`, its frame.
+	frame:   NodeId,
+	/// `.kd-mmeta`, the facts line.
+	meta:    NodeId,
+	/// `.kd-px`, the pixel readout at the facts line's end.
+	px:      NodeId,
+	/// The file's repository-relative path on this side.
+	path:    String,
+	/// The revision it is stored at (`<rev>:<path>`); `None`: the worktree.
+	rev:     Option<String>,
+	/// What it is.
+	kind:    Kind,
+	/// Its size.
+	size:    u64,
+	/// `LFS <oid>` when it was resolved from LFS.
+	lfs:     Option<String>,
+	/// A picture shows (its failure swaps in a card).
+	picture: bool,
+	/// The copy a PDF, video or audio side that is no local file plays
+	/// from.
+	_copy:   Option<LocalCopy>,
+	/// The facts line's parts last shown.
+	facts:   Vec<String>,
 }
 
-/// Unmounts block `id`'s views and releases their textures (the surface
-/// closed or shows something else).
+/// Unmounts block `id`'s viewers, releasing their textures and local copies,
+/// and forgets the sibling files they asked for (the surface closed or shows
+/// something else).
 pub fn clear(app: &mut Tern, id: u64) {
+	let asks = surface_mut(app, id).map(|d| std::mem::take(&mut d.media.asks));
+	if let Some(asks) = asks.filter(|a| !a.is_empty())
+		&& let Some(repo) = git::repo_mut(app, id)
+	{
+		for (ticket, ..) in asks {
+			repo.cancel_blob(ticket);
+		}
+	}
 	let Some((ui, diff)) = split(app, id) else {
 		return;
 	};
 	let media = &mut diff.media;
-	media.images = false;
 	for viewer in [media.old.take(), media.new.take()].into_iter().flatten() {
 		viewer.view.unmount(ui);
 	}
@@ -117,14 +163,36 @@ pub fn bytes(n: u64) -> String {
 	}
 }
 
+/// What change of `path` `assets` are, for the diff header: `Media` when a
+/// side previews (a picture, 3D model, PDF, video or audio by its content),
+/// else `LFS` for LFS objects, else `Binary`.
+pub fn change_kind(assets: &Assets, path: &str) -> &'static str {
+	let previews = |side: &Side| match side {
+		Side::Media { bytes, .. } => matches!(
+			Kind::sniff(Path::new(path), &bytes[..bytes.len().min(SNIFF_LEN)]),
+			Kind::Image | Kind::Vector | Kind::Model | Kind::External
+		),
+		_ => false,
+	};
+	if previews(&assets.old) || previews(&assets.new) {
+		"Media"
+	} else if assets.old.lfs_oid().is_some() || assets.new.lfs_oid().is_some() {
+		"LFS"
+	} else {
+		"Binary"
+	}
+}
+
 /// Mounts both sides of `assets` into `parent` (block `id`'s state area);
-/// `labels` name the old and new side. Image sides open fitted, linked.
+/// `labels` name the old and new side. Pictures open fitted, linked.
 pub fn mount(app: &mut Tern, id: u64, parent: NodeId, assets: &Assets, labels: (String, String)) {
 	clear(app, id);
-	let (old_name, new_name) = super::open(app, id).map_or_else(Default::default, |o| {
+	let Some((old_name, new_name, scope)) = super::open(app, id).map(|o| {
 		let new = o.request.path.clone();
-		(o.request.old_path.clone().unwrap_or_else(|| new.clone()), new)
-	});
+		(o.request.old_path.clone().unwrap_or_else(|| new.clone()), new, o.request.scope.clone())
+	}) else {
+		return;
+	};
 	let r = ui!(&mut app.ui, parent =>
 		<div class="kd-media">
 			<div ref=old class="kd-mcol o"/>
@@ -132,33 +200,59 @@ pub fn mount(app: &mut Tern, id: u64, parent: NodeId, assets: &Assets, labels: (
 		</div>
 	);
 	let link = Link::new();
+	let waker: stencil_editor::Waker = Arc::new(app.session.repos.waker().callback());
 	let (old_id, new_id) = ids(id);
-	let old = side(app, id, r.old, &assets.old, old_id, &labels.0, &old_name, &link);
-	let new = side(app, id, r.new, &assets.new, new_id, &labels.1, &new_name, &link);
+	let old = At { view: old_id, path: old_name, rev: side_rev(&scope, false) };
+	let new = At { view: new_id, path: new_name, rev: side_rev(&scope, true) };
+	let old = side(app, id, r.old, &assets.old, old, &labels.0, &link, &waker);
+	let new = side(app, id, r.new, &assets.new, new, &labels.1, &link, &waker);
 	if let Some(diff) = surface_mut(app, id) {
-		diff.media.images = old.is_some() || new.is_some();
 		diff.media.old = old;
 		diff.media.new = new;
+		diff.media.waker = Some(waker);
 	}
 }
 
-/// One side of block `id`'s change: its label with the view's tools, the
-/// image (view `image`) or card, and a facts line; the side's view when it
-/// is an image.
+/// What a side's viewer shows from.
+#[derive(Clone, Copy)]
+enum Source<'a> {
+	/// The side's bytes.
+	Bytes(&'a Arc<[u8]>),
+	/// The worktree file on this machine (too large to read).
+	File(&'a Path),
+}
+
+/// Where one side's file is: its viewer id, repository-relative path and
+/// revision (`None`: the worktree).
+struct At {
+	/// The side's viewer id ([`ids`]).
+	view: u64,
+	/// The file's path on this side.
+	path: String,
+	/// The revision it is stored at.
+	rev:  Option<String>,
+}
+
+/// One side of block `id`'s change: its label with the viewer's tools, the
+/// viewer or a card, and a facts line; the side's viewer when it shows
+/// media.
 #[expect(clippy::too_many_arguments, reason = "one side's rendering inputs")]
 fn side(
 	app: &mut Tern,
 	id: u64,
 	col: NodeId,
 	side: &Side,
-	image: u64,
+	at: At,
 	label: &str,
-	path: &str,
 	link: &Link,
+	waker: &stencil_editor::Waker,
 ) -> Option<Viewer> {
-	let new = owner(image).is_some_and(|(_, new)| new);
-	let waker: stencil_editor::Waker = Arc::new(app.session.repos.waker().callback());
+	let new = owner(at.view).is_some_and(|(_, new)| new);
 	let origin = Origin::block(app, id);
+	// The worktree file on this machine, when this side is it.
+	let local = git::root(app, id)
+		.filter(|p| at.rev.is_none() && crate::session::hosts::on_this_machine(p.host))
+		.map(|p| p.root.join(&at.path));
 	let ui = &mut app.ui;
 	let pm = if new { "+" } else { "−" };
 	let r = ui!(ui, col =>
@@ -173,7 +267,61 @@ fn side(
 	);
 	let lfs = side.lfs_oid().map(|oid| format!("LFS {}", short(oid)));
 	let mut meta: Vec<String> = Vec::new();
-	let mut view = None;
+	let path = Path::new(&at.path);
+	let shown = match (side, local.as_deref()) {
+		(Side::Media { bytes, size, .. }, _) if !bytes.is_empty() => {
+			let kind = Kind::sniff(path, &bytes[..bytes.len().min(SNIFF_LEN)]);
+			Some((kind, *size, Source::Bytes(bytes)))
+		},
+		// Too large to read, but a player streams it from the file itself.
+		(Side::TooLarge { size, .. }, Some(file)) if Kind::guess(path) == Kind::External => {
+			Some((Kind::External, *size, Source::File(file)))
+		},
+		_ => None,
+	};
+	if let Some((kind, size, source)) = shown {
+		let mut view = MediaView::new(r.frame, r.tools, at.view);
+		view.link(Some(link));
+		// A PDF, video or audio file plays from a path on this machine: the
+		// worktree file itself, else a copy of the bytes.
+		let copy = match (kind, source) {
+			(Kind::External, Source::Bytes(bytes)) if local.is_none() => {
+				let name = path.file_name().unwrap_or(path.as_os_str());
+				LocalCopy::write(at.view, name, bytes)
+					.inspect_err(
+						|error| tracing::warn!(path = %at.path, %error, "no local copy of a git side"),
+					)
+					.ok()
+			},
+			_ => None,
+		};
+		let file = copy.as_ref().map(LocalCopy::path).or(local.as_deref());
+		let content = match source {
+			Source::Bytes(bytes) => Content::of(kind, bytes, file),
+			Source::File(file) => Content::External(file),
+		};
+		let picture = matches!(content, Content::Picture(_));
+		let drawn = matches!(content, Content::Picture(_) | Content::Model(_) | Content::External(_));
+		ui.toggle_class(r.frame, "img", drawn);
+		view.show(ui, content, &at.path, waker);
+		let px = ui!(ui, r.meta => <span class="kd-px mono" aria-live="polite"/>).root;
+		let mut viewer = Viewer {
+			view,
+			frame: r.frame,
+			meta: r.meta,
+			px,
+			path: at.path,
+			rev: at.rev,
+			kind,
+			size,
+			lfs,
+			picture,
+			_copy: copy,
+			facts: Vec::new(),
+		};
+		facts_line(ui, &mut viewer);
+		return Some(viewer);
+	}
 	match side {
 		Side::Empty => {
 			let text = if new { "Deleted" } else { "Did not exist" };
@@ -194,18 +342,8 @@ fn side(
 				<div class="kd-mcard"><span class="kd-card-ic"><i:doc/></span><div class="t">"Text content"</div><div class="s">"Not comparable with the other side."</div></div>
 			);
 		},
-		Side::Image { picture, size, .. } => {
-			meta.push(picture.kind.label().to_owned());
-			meta.push(format!("{}×{}", picture.width, picture.height));
-			meta.push(bytes(*size));
-			ui.add_class(r.frame, "img");
-			let mut shown = ImageView::mount(ui, r.frame, r.tools, image);
-			shown.link(Some(link));
-			let name = path.rsplit('/').next().unwrap_or(path);
-			shown.load(ui, Arc::clone(&picture.bytes), name, &waker);
-			view = Some(shown);
-		},
-		Side::Binary { size, .. } => {
+		// An older host sends a binary side's size only.
+		Side::Media { size, .. } => {
 			meta.push(String::from("Binary"));
 			meta.push(bytes(*size));
 			ui!(ui, r.frame =>
@@ -241,14 +379,51 @@ fn side(
 		},
 	}
 	meta.extend(lfs);
-	for (i, part) in meta.iter().enumerate() {
+	parts(ui, r.meta, &meta);
+	None
+}
+
+/// Fills facts line `meta` with `parts` (`·`-separated).
+fn parts(ui: &mut Ui<Tern>, meta: NodeId, parts: &[String]) {
+	for (i, part) in parts.iter().enumerate() {
 		if i > 0 {
-			ui!(ui, r.meta => <span class="sep">"·"</span>);
+			ui!(ui, meta => <span class="sep">"·"</span>);
 		}
-		ui!(ui, r.meta => <span class="mono">{part.clone()}</span>);
+		ui!(ui, meta => <span class="mono">{part.clone()}</span>);
 	}
-	let px = ui!(ui, r.meta => <span class="kd-px mono" aria-live="polite"/>).root;
-	view.map(|view| Viewer { view, frame: r.frame, px })
+}
+
+/// Brings `viewer`'s facts line up to what it shows: the format and size
+/// a picture or model reports once read (else the kind), the file's size
+/// and LFS object, then the pixel under the pointer.
+fn facts_line(ui: &mut Ui<Tern>, viewer: &mut Viewer) {
+	let facts = viewer.view.facts();
+	let mut now = Vec::new();
+	match &facts {
+		Some(MediaFacts::Image(f)) if f.width > 0 => {
+			now.push(f.format.to_owned());
+			now.push(format!("{}×{}", f.width, f.height));
+		},
+		Some(MediaFacts::Model(f)) if !f.format.is_empty() => {
+			now.push(f.format.to_owned());
+			now.extend(Some(f.primitives()).filter(|p| !p.is_empty()));
+		},
+		_ => now.push(viewer.kind.label().to_owned()),
+	}
+	now.push(bytes(viewer.size));
+	now.extend(viewer.lfs.clone());
+	if now != viewer.facts {
+		ui.clear_children(viewer.meta);
+		parts(ui, viewer.meta, &now);
+		viewer.px = ui!(ui, viewer.meta => <span class="kd-px mono" aria-live="polite"/>).root;
+		viewer.facts = now;
+	}
+	let readout = match &facts {
+		Some(MediaFacts::Image(f)) => f.readout().unwrap_or_default(),
+		_ => String::new(),
+	};
+	ui.toggle_class(viewer.px, "on", !readout.is_empty());
+	ui.set_text(viewer.px, &readout);
 }
 
 /// A secondary press on an image opened its context menu ([`menu`], through
@@ -260,81 +435,194 @@ fn context_press(_app: &mut Tern, ev: &mut Event) {
 	}
 }
 
-/// Advances block `id`'s image views (worker results, camera motion, the
-/// link) and keeps the facts lines in step; true while they need frames.
+/// Advances block `id`'s viewers (worker results, camera motion, the link,
+/// models and players), swaps a picture that cannot decode for a card and
+/// keeps the facts lines in step; true while they need frames.
 pub fn tick(app: &mut Tern, id: u64, now: f64) -> bool {
 	let Some((ui, diff)) = split(app, id) else {
 		return false;
 	};
 	let media = &mut diff.media;
 	let more = match (&mut media.old, &mut media.new) {
-		(Some(a), Some(b)) => link::tick(ui, &mut [&mut a.view, &mut b.view], now),
-		(Some(v), None) | (None, Some(v)) => v.view.tick(ui, now),
+		(Some(a), Some(b)) => editor_media::tick(ui, &mut [&mut a.view, &mut b.view], now),
+		(Some(v), None) | (None, Some(v)) => editor_media::tick(ui, &mut [&mut v.view], now),
 		(None, None) => return false,
 	};
-	for slot in [&mut media.old, &mut media.new] {
-		let Some(viewer) = slot else {
-			continue;
-		};
-		if let Some(failure) = viewer.view.failure() {
-			let detail = failure.detail.clone();
-			let title = match failure.kind {
-				FailureKind::TooLarge(_) => "Too large to show",
-				_ => "Can’t show this image",
+	for viewer in [&mut media.old, &mut media.new].into_iter().flatten() {
+		let failure = viewer
+			.view
+			.image()
+			.filter(|_| viewer.picture)
+			.and_then(|i| i.failure())
+			.map(|f| (matches!(f.kind, FailureKind::TooLarge(_)), f.detail.clone()));
+		if let Some((large, detail)) = failure {
+			let title = if large {
+				"Too large to show"
+			} else {
+				"Can’t show this image"
 			};
-			if let Some(viewer) = slot.take() {
-				let frame = viewer.frame;
-				viewer.view.unmount(ui);
-				ui.remove_class(frame, "img");
-				ui!(ui, frame =>
-					<div class="kd-mcard warn">
-						<span class="kd-card-ic"><i:warn/></span>
-						<div class="t">{title}</div>
-						<div class="s mono">{detail}</div>
-					</div>
-				);
+			viewer.picture = false;
+			ui.remove_class(viewer.frame, "img");
+			let card = Content::Card { icon: Icon::Warn, title, detail: &detail };
+			if let Some(waker) = &media.waker {
+				viewer.view.show(ui, card, &viewer.path, waker);
 			}
-			continue;
 		}
 		if viewer.view.take_facts_changed() {
-			let readout = viewer.view.facts().readout().unwrap_or_default();
-			ui.toggle_class(viewer.px, "on", !readout.is_empty());
-			ui.set_text(viewer.px, &readout);
+			facts_line(ui, viewer);
 		}
 	}
 	more
 }
 
-/// Whether block `id`'s shown change has image sides and each has its
-/// picture on screen (or its failure card): scenarios settle on it.
-pub fn ready(app: &Tern, id: u64) -> bool {
-	surface(app, id).is_some_and(|d| {
-		let media = &d.media;
-		media.images
-			&& [&media.old, &media.new]
-				.into_iter()
-				.flatten()
-				.all(|v| v.view.timings().visible.is_some())
-	})
+/// Answers the sibling files block `id`'s viewers asked of git that arrived
+/// (after the repositories' poll).
+pub fn poll(app: &mut Tern, id: u64) {
+	let Some(diff) = surface_mut(app, id) else {
+		return;
+	};
+	if diff.media.asks.is_empty() {
+		return;
+	}
+	let mut asks = std::mem::take(&mut diff.media.asks);
+	let mut answers = Vec::new();
+	if let Some(repo) = git::repo_mut(app, id) {
+		asks.retain(|(ticket, new, path)| {
+			let Some(blob) = repo.take_blob(*ticket) else {
+				return true;
+			};
+			answers.push((*new, path.clone(), answer(blob)));
+			false
+		});
+	}
+	let Some((ui, diff)) = split(app, id) else {
+		return;
+	};
+	diff.media.asks = asks;
+	for (new, path, bytes) in answers {
+		let slot = if new {
+			&mut diff.media.new
+		} else {
+			&mut diff.media.old
+		};
+		if let Some(viewer) = slot {
+			viewer.view.asset(ui, &path, bytes);
+		}
+	}
+}
+
+/// A sibling file read from git as a viewer takes it.
+fn answer(blob: Blob) -> Result<Arc<[u8]>, String> {
+	match blob {
+		Blob::Bytes { bytes, .. } => Ok(bytes),
+		Blob::Missing => Err(String::from("not in this revision")),
+		Blob::TooLarge { size } => {
+			Err(format!("{} is over the {} limit", bytes(size), bytes(MAX_BLOB_BYTES)))
+		},
+		Blob::LfsMissing { oid, .. } => Err(format!("LFS object {} not fetched", short(&oid))),
+		Blob::Failed(error) => Err(error),
+	}
+}
+
+/// `rel` (a model's sibling file, relative to the model) beside
+/// repository-relative `path`, normalized; `None` when it leaves the
+/// repository.
+fn sibling(path: &str, rel: &str) -> Option<String> {
+	if rel.starts_with('/') {
+		return None;
+	}
+	let mut parts: Vec<&str> = path.split('/').collect();
+	parts.pop();
+	for part in rel.split(['/', '\\']) {
+		match part {
+			"" | "." => {},
+			".." => {
+				parts.pop()?;
+			},
+			part => parts.push(part),
+		}
+	}
+	(!parts.is_empty()).then(|| parts.join("/"))
+}
+
+/// Viewer `view` (a side's id, see [`owner`]) asked for the file `rel`
+/// beside its own ([`EditorHost::asset`](stencil_editor::EditorHost::asset)):
+/// read at the side's revision, from the worktree through the file service,
+/// else from git where the repository is ([`poll`] answers).
+pub fn asset(app: &mut Tern, view: u64, rel: &str) {
+	let Some((block, new)) = owner(view) else {
+		return;
+	};
+	let Some(viewer) = surface(app, block).and_then(|d| {
+		if new {
+			d.media.new.as_ref()
+		} else {
+			d.media.old.as_ref()
+		}
+	}) else {
+		return;
+	};
+	let (path, rev) = (sibling(&viewer.path, rel), viewer.rev.clone());
+	let place = git::root(app, block);
+	let fail = |app: &mut Tern, why: &str| {
+		if let Some(MediaMut { ui, view }) = media(app, view) {
+			view.asset(ui, rel, Err(why.to_owned()));
+		}
+	};
+	let (Some(path), Some(place)) = (path, place) else {
+		return fail(app, "outside the repository");
+	};
+	let Some(rev) = rev else {
+		let file = FileRef {
+			host: place.host,
+			path: stencil_files::proto::join(&place.root, path.as_bytes()),
+		};
+		return crate::view::file::fetch_asset(app, view, &file, rel);
+	};
+	let Some(repo) = git::repo_mut(app, block) else {
+		return fail(app, "the repository is not open");
+	};
+	let ticket = repo.read_blob(format!("{rev}:{path}"));
+	if let Some(diff) = surface_mut(app, block) {
+		diff.media.asks.push((ticket, new, rel.to_owned()));
+	}
 }
 
 /// Whether block `id`'s open change is fully presented as far as media go.
 ///
 /// Its content is decided (no loading skeleton or streaming diff) and
-/// any image sides are [`ready`]. Scenarios settle on it for text and
-/// image changes alike.
+/// every viewer finished its background work (pictures on screen or
+/// failed, models parsed with their files, players loaded). Scenarios
+/// settle on it for text and media changes alike.
 pub fn settled(app: &Tern, id: u64) -> bool {
 	super::body::decided(app, id)
-		&& surface(app, id).is_some_and(|d| !d.media.images || ready(app, id))
+		&& surface(app, id).is_some_and(|d| {
+			[&d.media.old, &d.media.new]
+				.into_iter()
+				.flatten()
+				.all(|v| v.view.settled())
+		})
 }
 
-/// The `state` JSON's `media` of block `id`: each image side's zoom
-/// (percent) and the image's rectangle in its view (`[x, y, w, h]`, CSS
-/// px); `null` sides show no image.
+/// The `state` JSON's `media` of block `id`: each viewer side's kind and,
+/// for a picture, its zoom (percent) and rectangle in its view
+/// (`[x, y, w, h]`, CSS px), for a model its format and triangles; `null`
+/// sides show no viewer.
 pub fn state(app: &Tern, id: u64) -> serde_json::Value {
 	let side = |v: &Option<Viewer>| {
-		v.as_ref()
-			.map(|v| serde_json::json!({ "zoom": v.view.facts().zoom, "rect": v.view.image_rect() }))
+		v.as_ref().map(|v| match v.view.facts() {
+			Some(MediaFacts::Image(f)) => serde_json::json!({
+				"kind": v.kind.label(),
+				"zoom": f.zoom,
+				"rect": v.view.image().and_then(|i| i.image_rect()),
+			}),
+			Some(MediaFacts::Model(f)) => serde_json::json!({
+				"kind": v.kind.label(),
+				"format": f.format,
+				"triangles": f.triangles,
+			}),
+			None => serde_json::json!({ "kind": v.kind.label() }),
+		})
 	};
 	surface(app, id).map_or(
 		serde_json::Value::Null,
@@ -342,22 +630,29 @@ pub fn state(app: &Tern, id: u64) -> serde_json::Value {
 	)
 }
 
-/// Image view `image` (a side's id, see [`owner`]) for
-/// [`EditorHost::image`](stencil_editor::EditorHost::image).
-pub fn image(app: &mut Tern, image: u64) -> Option<ImageMut<'_, Tern>> {
-	let (block, new) = owner(image)?;
+/// Viewer `view` (a side's id, see [`owner`]) for
+/// [`EditorHost::media`](stencil_editor::EditorHost::media).
+pub fn media(app: &mut Tern, view: u64) -> Option<MediaMut<'_, Tern>> {
+	let (block, new) = owner(view)?;
 	let (ui, diff) = split(app, block)?;
 	let slot = if new {
 		&mut diff.media.new
 	} else {
 		&mut diff.media.old
 	};
-	Some(ImageMut { ui, view: &mut slot.as_mut()?.view })
+	Some(MediaMut { ui, view: &mut slot.as_mut()?.view })
 }
 
-/// ⌘+ / ⌘− / ⌘0 while block `id`'s surface compares images: zooms the
-/// focused side (else the new one; the link moves the other). False when
-/// no image shows (the keys then size the diff text).
+/// Viewer `image`'s picture (a side's id, see [`owner`]) for
+/// [`EditorHost::image`](stencil_editor::EditorHost::image).
+pub fn image(app: &mut Tern, image: u64) -> Option<ImageMut<'_, Tern>> {
+	let MediaMut { ui, view } = media(app, image)?;
+	Some(ImageMut { ui, view: view.image_mut()? })
+}
+
+/// ⌘+ / ⌘− / ⌘0 while block `id`'s surface compares pictures: zooms the
+/// focused side's (else the new one's; the link moves the other). False
+/// when no picture shows (the keys then size the diff text).
 pub fn zoom(app: &mut Tern, id: u64, step: Zoom) -> bool {
 	let Some((ui, diff)) = split(app, id) else {
 		return false;
@@ -367,16 +662,21 @@ pub fn zoom(app: &mut Tern, id: u64, step: Zoom) -> bool {
 		ui.focused()
 			.is_some_and(|f| ui.ancestors(f).any(|a| a == v.frame))
 	};
-	let viewer = match (&mut media.old, &mut media.new) {
+	let old = media.old.as_mut().filter(|v| v.picture);
+	let new = media.new.as_mut().filter(|v| v.picture);
+	let viewer = match (old, new) {
 		(Some(old), _) if focused(old) => old,
 		(_, Some(new)) => new,
 		(Some(old), None) => old,
 		(None, None) => return false,
 	};
+	let Some(view) = viewer.view.image_mut() else {
+		return false;
+	};
 	match step {
-		Zoom::In => viewer.view.step_zoom(ui, true),
-		Zoom::Out => viewer.view.step_zoom(ui, false),
-		Zoom::Reset => viewer.view.zoom(ui, ImageZoom::Fit, None),
+		Zoom::In => view.step_zoom(ui, true),
+		Zoom::Out => view.step_zoom(ui, false),
+		Zoom::Reset => view.zoom(ui, ImageZoom::Fit, None),
 	}
 	true
 }
@@ -423,7 +723,7 @@ pub fn menu(app: &mut Tern, image: u64, x: f32, y: f32, pixel: bool) {
 
 #[cfg(test)]
 mod tests {
-	use super::{bytes, ids, owner};
+	use super::{bytes, ids, owner, sibling};
 
 	#[test]
 	fn sizes_read_in_binary_units() {
@@ -433,10 +733,26 @@ mod tests {
 	}
 
 	#[test]
-	fn image_ids_map_back_to_their_block_and_side() {
+	fn viewer_ids_map_back_to_their_block_and_side() {
 		let (old, new) = ids(7);
 		assert_eq!(owner(old), Some((7, false)));
 		assert_eq!(owner(new), Some((7, true)));
 		assert_eq!(owner(7), None);
+		// Surface media viewers' ids are theirs.
+		assert_eq!(owner(0b0111 << 60 | 3), None);
+		assert_eq!(owner(1 << 63), None);
+	}
+
+	#[test]
+	fn siblings_resolve_beside_the_file_inside_the_repository() {
+		assert_eq!(sibling("models/house.obj", "house.mtl").as_deref(), Some("models/house.mtl"));
+		assert_eq!(
+			sibling("models/house.obj", "./tex/brick.png").as_deref(),
+			Some("models/tex/brick.png")
+		);
+		assert_eq!(sibling("models/house.obj", "../brick.png").as_deref(), Some("brick.png"));
+		assert_eq!(sibling("house.obj", "tex\\brick.png").as_deref(), Some("tex/brick.png"));
+		assert_eq!(sibling("house.obj", "../brick.png"), None);
+		assert_eq!(sibling("models/house.obj", "/etc/passwd"), None);
 	}
 }

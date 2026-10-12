@@ -128,15 +128,9 @@ fn key(app: &Tern, id: u64) -> Option<HeadKey> {
 		ws: repo.whitespace,
 		wrap: settings.diff_wrap,
 		one: settings.diff_hunk_view,
-		kind: doc.and_then(|d| d.assets.as_deref()).map(|a| {
-			if a.has_image() {
-				"Media"
-			} else if a.old.lfs_oid().is_some() || a.new.lfs_oid().is_some() {
-				"LFS"
-			} else {
-				"Binary"
-			}
-		}),
+		kind: doc
+			.and_then(|d| d.assets.as_deref())
+			.map(|a| super::media::change_kind(a, &req.path)),
 		can_edit: open.home == Scope::Unstaged
 			&& open.mode != OpenMode::History
 			&& !open.file.as_ref().is_some_and(|f| f.binary)

@@ -41,8 +41,8 @@ pub enum Git {
 	#[op("git open fixture")]
 	#[op("git open")]
 	Open,
-	/// Opens a git block on the `brand-kit` fixture repository, changed
-	/// images.
+	/// Opens a git block on the `brand-kit` fixture repository: a changed
+	/// image, SVG and 3D model.
 	///
 	/// The repository is [`fixture::media`].
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

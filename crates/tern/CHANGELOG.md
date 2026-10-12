@@ -14,15 +14,15 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added support for 3D models, PDFs, video, and audio in git diffs with automatic resolution of sibling files
 - Added media viewer bar UI displaying file names, revision information, and viewer controls
 - Added surface media viewer to render images, media, and 3D files in surface nodes
 - Added synchronized pan and zoom across linked media viewers
 - Added 'media wait' command to wait for all surface media viewers to load and settle
 - Added background blob retrieval for media viewers, allowing viewing of arbitrary file revisions in Git sessions
 - Added support for rendering binary STL 3D models in diffs
-- Added block handles for dragging, reordering, and inserting blocks, and a slash palette for quick content creation
-- Added support for drag-and-drop of images, files, and URLs directly into Markdown documents
-- Added interactive popovers for inline editing of links, math equations, and diagram sources
+- Rendered Markdown: dragging a block by its handle slides the other blocks aside to show where it lands, and Esc puts everything back
+- Rendered Markdown: ⌫ right after typing a Markdown shortcut (`# `, `- `, `1. `, `[ ] `, `> `, `> [!NOTE] `, ```` ``` ````, `$$`, `---`, `**bold**`) gives back the text you typed instead of the block it made
 - Tab width setting now controls tab stops in code and diff regions
 - **UI font size**: Settings › Appearance sets a size beside Font and beside UI font, so a small terminal font can grow without enlarging tabs, menus, blocks and settings; ⌘+ and ⌘− (Ctrl+Shift+= and Ctrl+Shift+− on PCs) still zoom both
 - Added Stage::caret method to obtain pane caret position
@@ -33,6 +33,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Upgraded image viewers to generic media viewers that support playback and interaction for advanced file types
 - Updated documentation to clarify remote media handling, file size limits, and revision-based loading behavior
 - Git diff media sides now include file bytes directly for improved viewer performance and reliability
 - Updated answer and user tool hover footers to fade in on hover and linger half a second
@@ -46,6 +47,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Rendered Markdown: the caret no longer shrinks to a sliver or disappears on an empty line, in an empty heading or after typing `#`; it is always as tall as its line, and a `#` you type shows until a space makes it a heading
+- Rendered Markdown: the `/` menu no longer jumps from its last item back to its first, scrolls without moving the document, and stays inside the pane near its edges
+- Pasting an image into a Markdown file saves it beside the file and shows it in place; it did nothing before
 - Parked panes and pictures in picture turn see-through while you type under them in omp's composer, as they already did over a shell's cursor
 - Windows: new agent and shell blocks open in the folder of the cmd shell you're in, and of shells that report their folder the way Windows Terminal reads it (nushell, oh-my-posh), instead of where Tern started
 - omp: the folder in the composer bar lines up with the segments beside it in the Console and Spine chat styles, reads as one path (`/tmp`, not `/ tmp`), and keeps its last folder whole in a narrow pane

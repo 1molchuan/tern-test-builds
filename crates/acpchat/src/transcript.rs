@@ -66,9 +66,9 @@
 //!   thumbnails), its resource links and embedded resources become chips; a
 //!   blob resource anywhere is an attachment chip; content whose
 //!   `annotations.audience` is only `assistant` is dropped;
-//! - a live read of a local image file shows the file, not the re-encoded
-//!   copy the agent sent the model (when Tern draws it); a replay shows the
-//!   copy, as the file may have changed since;
+//! - a live read of a local image file shows the file, not the re-encoded copy
+//!   the agent sent the model (when Tern draws it); a replay shows the copy, as
+//!   the file may have changed since;
 //! - Cursor's notifications draw as calls keyed by their `toolCallId`: `todos`
 //!   (a todo card, merged by todo id), `cursor_task` (an agent card),
 //!   `generated_image` (the image, else its path), `cursor_plan` /

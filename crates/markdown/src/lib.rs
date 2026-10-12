@@ -35,6 +35,12 @@
 //!
 //! Copying: [`html::render`] turns Markdown into the semantic HTML a rich
 //! clipboard carries; [`tsv::table`] a table into tab-separated values.
+//!
+//! Editing (feature `editor`): `edit` is the rich Markdown editor — an
+//! immutable document tree of blocks and marked inline content over this
+//! parser's vocabulary, transactions with position mapping, commands,
+//! keymaps and input rules, the bridge that keeps it in step with the
+//! source text (only touched blocks are rewritten), and its stencil-ui view.
 
 mod block;
 mod chunk;

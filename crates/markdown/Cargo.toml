@@ -1,6 +1,6 @@
 [package]
 name = "stencil-markdown"
-description = "CommonMark/GFM markdown parsed by hand-written state machines to a borrowing typed tree, with TeX math delimiting, callouts, severity pills, mermaid and SVG figures and swatches."
+description = "CommonMark/GFM markdown parsed by hand-written state machines to a borrowing typed tree, with TeX math delimiting, callouts, severity pills, mermaid and SVG figures and swatches; with the `editor` feature, the rich Markdown editor (document model, commands, input rules, view)."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

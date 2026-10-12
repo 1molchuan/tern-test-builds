@@ -12,9 +12,8 @@
 //! | Code blocks' language chip | `language.rs` | [`hover`], [`press`] |
 //! | Copy/Cut flavors, context menu commands, drops (files, URLs, text) | `clipboard.rs` | [`drag_over`], [`drag_leave`], [`drop`]; Copy/Cut and the context menu from `super::input` |
 //!
-//! None of these has landed yet: every dispatch point consumes nothing, so
-//! the event goes on as if there were no chrome (a `Slash` event opens no
-//! menu, ⇧⌘K shows no card, a drop is refused).
+//! Every floating panel is placed with [`place::place`] inside the pane
+//! ([`place::pane`]: the scroller less its scrollbar), so none overflows it.
 
 pub(super) mod bubble;
 pub(super) mod clipboard;
