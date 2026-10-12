@@ -224,10 +224,14 @@
 //!   once a flood from many networks spends it, refuses everyone (legitimate
 //!   users too) until its window passes.
 
-//! `tern remote boot FILE` provisions a cloud machine and serves it or builds its environment.
+//!
+//! # Cloud boot
+//!
+//! `tern remote boot FILE` provisions a cloud machine and serves it or builds
+//! its environment.
 
-#[cfg(all(unix, not(target_os = "ios")))]
-pub(crate) mod boot;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod boot;
 mod service;
 mod spec;
 
@@ -284,6 +288,11 @@ mod ssh_config;
 mod tailscale;
 #[cfg(not(target_arch = "wasm32"))]
 mod tls;
+/// Returns the host-key fingerprint corresponding to an iroh endpoint identity.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn endpoint_fingerprint(id: &[u8; 32]) -> String {
+	tls::endpoint_fingerprint(id)
+}
 #[cfg(all(unix, not(target_os = "ios")))]
 mod update;
 // Updating a host resolves its build with this machine's Stencil sign-in.

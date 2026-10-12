@@ -1,0 +1,1396 @@
+//! Send to cloud in the window: a local tab moves to an E2B sandbox.
+//!
+//! The tab menu's Send to cloud (and the palette's, on the active tab) sends
+//! the whole tab: its checkouts, every pane's place in them and its omp
+//! conversations ([`crate::cloud::tab`]). Programs other than shells and omp
+//! stop here and start fresh there, which the user confirms first; omp panes
+//! mid-turn ask whether to send now or wait. The progress pill follows
+//! [`Job`]. Adoption persists the sandbox and host, opens the tab on the
+//! machine (each omp pane resuming its conversation) and closes it here; a
+//! send that fails resumes the omp panes it ended here. Keepers extend
+//! connected machines and forget machines absent from a successful list.
+//! Bring back restores the recorded tab locally before discarding or pausing
+//! its machine. Disconnecting asks to discard the machine and its unpushed
+//! work. `cloud …` scenarios show the pill offline.
+//!
+//! Set up cloud environment… (the palette, the Cloud environment sheet's Set
+//! up / Fix with agent, a Send's no-environment notice) starts a discovery
+//! ([`crate::cloud::discover`]): after asking once to send the model sign-ins
+//! when they don't go by default, a job sends the checkout's default branch
+//! tip to a fresh machine whose tab opens here running omp on the prompt,
+//! the local tab staying put. While that machine exists its draft is read
+//! every few seconds; the first valid one opens the sheet ("Draft ready"),
+//! an invalid one says why once per content. Once the sheet saves it the
+//! reading stops and the user decides whether the machine goes.
+
+use std::{
+	collections::BTreeSet,
+	path::{Path, PathBuf},
+};
+
+use stencil_kit::ToastLevel;
+use stencil_ui::{NodeId, TimerId, ui};
+use stencil_window::{CommandError, Settle, Wake, grammar::Grammar};
+
+use super::{Tern, ask, gate, inbox};
+use crate::{
+	cloud::{
+		discover::{Discovered, Next, Pickup, Poller},
+		environment::ProjectKey,
+		job::{Answer, Ended, Event, Job, Mode, Order, Ready, Step},
+		keeper::Keeper,
+		machines::{Machine, ProviderId, Store},
+		provider::Provider,
+		tab::{self, Plan, Seen},
+	},
+	daemon::remote::{self, HostSpec},
+	gitinfo,
+	session::{
+		Launch, Session,
+		hosts::{self, HostId, HostState, LOCAL, Start},
+	},
+	settings::cloud::{MachineSize, Provider as Choice},
+};
+
+/// The window's cloud jobs, saved machines and progress pills.
+#[derive(Default)]
+pub struct View {
+	wake:      Option<Wake>,
+	job:       Option<Job>,
+	back:      Option<crate::cloud::back::Job>,
+	returning: Option<(u64, bool, Machine)>,
+	/// The tab the running send carries.
+	sending:   Option<u64>,
+	/// The omp panes the running send ended ([`Event::End`]), resumed here
+	/// when it stops short.
+	ended:     Vec<Ended>,
+	keepers:   Vec<Lease>,
+	store:     Option<Store>,
+	machines:  Vec<Machine>,
+	step:      Option<String>,
+	pills:     Vec<NodeId>,
+	arrival:   Option<TimerId>,
+	shown:     Option<String>,
+	scripted:  Option<String>,
+	/// The discovery the window follows: its job, then its machine's draft.
+	discovery: Option<Discovery>,
+	/// The size the tab menu's tile picked for the send being confirmed
+	/// ([`start_sized`]); `None`: [`recommended`].
+	picked:    Option<MachineSize>,
+}
+
+/// A discovery: what it sets up and, once its machine is ready, the draft.
+struct Discovery {
+	/// The checkout whose environment omp drafts.
+	root:    PathBuf,
+	/// Its project, once the machine is ready.
+	project: Option<ProjectKey>,
+	/// Its machine (provider, sandbox), once ready.
+	machine: Option<(ProviderId, String)>,
+	/// Reads the draft while the machine exists, until the sheet saves it.
+	poller:  Option<Poller>,
+	/// What became of the draft.
+	pickup:  Pickup,
+}
+
+struct Lease {
+	provider:        ProviderId,
+	keeper:          Keeper,
+	connected:       Vec<String>,
+	pause_after_min: u32,
+}
+
+/// Mounts the hidden progress pills in the chrome's update-pill slots.
+pub fn mount(app: &mut Tern) {
+	let slots = [inbox::badge_button(app), None];
+	let sidebar = app.regions.sidebar;
+	for before in slots {
+		let parent = before.and_then(|b| app.ui.parent(b)).unwrap_or(sidebar);
+		let ui = &mut app.ui;
+		let pill = ui!(ui, parent =>
+			<button class="tn-kick" aria-label="Sending to cloud" on:click={|app: &mut Tern, _| stop_asked(app)}>
+				<span class="tn-kick-fx" aria-hidden="true"/>
+				<i:rocket/><span class="lbl"/>
+			</button>
+		).root;
+		if before.is_some() {
+			ui.insert_before(parent, pill, before);
+		}
+		app.cloud.pills.push(pill);
+	}
+}
+
+/// Loads saved machines and starts their keepers once the window can be woken.
+pub fn attach(app: &mut Tern, wake: Wake) {
+	app.cloud.wake = Some(wake);
+	match Store::load() {
+		Ok(store) => {
+			app.cloud.machines = store.records().to_vec();
+			app.cloud.store = Some(store);
+		},
+		Err(error) => stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			"Couldn't load cloud machines",
+			&error.to_string(),
+		),
+	}
+	start_keepers(app);
+}
+
+fn provider_for(
+	app: &Tern,
+	id: &ProviderId,
+) -> Result<Provider, crate::cloud::provider::ProviderError> {
+	let mut settings = app.session.settings.cloud.clone();
+	match id {
+		ProviderId::Stencil => settings.provider = Choice::Stencil,
+		ProviderId::SelfHosted { api } => {
+			settings.provider = Choice::SelfHosted;
+			settings.self_hosted.api_url.clone_from(api);
+		},
+	}
+	let access = gate::access(app).filter(|_| gate::signed_in(app));
+	Provider::new(&settings, access)
+}
+
+fn start_keepers(app: &mut Tern) {
+	let Some(wake) = app.cloud.wake.clone() else {
+		return;
+	};
+	let mut ids: Vec<ProviderId> = app
+		.cloud
+		.machines
+		.iter()
+		.map(|m| m.provider.clone())
+		.collect();
+	if let Ok(provider) =
+		Provider::new(&app.session.settings.cloud, gate::access(app).filter(|_| gate::signed_in(app)))
+	{
+		ids.push(provider.id);
+	}
+	for id in ids {
+		if app.cloud.keepers.iter().any(|lease| lease.provider == id) {
+			continue;
+		}
+		let Ok(provider) = provider_for(app, &id) else {
+			continue;
+		};
+		match Keeper::start(provider, wake.clone()) {
+			Ok(keeper) => app.cloud.keepers.push(Lease {
+				provider: id,
+				keeper,
+				connected: Vec::new(),
+				pause_after_min: app.session.settings.cloud.pause_after_min,
+			}),
+			Err(error) => tracing::warn!(%error, "cannot start cloud keeper"),
+		}
+	}
+}
+
+/// Whether the active tab can be sent ([`unavailable`]).
+pub fn available(app: &Tern) -> bool {
+	unavailable(app).is_none()
+}
+
+/// Why the active tab can't be sent now, as the tab menu's tooltip says
+/// it; `None` when it can.
+pub fn unavailable(app: &Tern) -> Option<String> {
+	if app.cloud.job.is_some() || app.cloud.back.is_some() {
+		return Some(String::from("A send to cloud is under way"));
+	}
+	if app.session.settings.cloud.provider == Choice::Stencil && !gate::signed_in(app) {
+		return Some(String::from("Sign in to Stencil to send to Stencil Cloud"));
+	}
+	let Some(tab) = app.session.tab() else {
+		return Some(String::from("No tab to send"));
+	};
+	if hosts::host_of(tab.space) != LOCAL {
+		return Some(String::from("Only a tab on this computer can be sent"));
+	}
+	if plan(app, tab.id).is_none() {
+		return Some(String::from("No pane of this tab is in a git checkout"));
+	}
+	None
+}
+
+/// The recorded machine running the active tab.
+pub fn back_machine(app: &Tern) -> Option<&Machine> {
+	let tab = app.session.tab()?;
+	machine_of(app, hosts::host_of(tab.space))
+}
+
+/// Why the cloud tab cannot return right now.
+pub fn back_unavailable(app: &Tern) -> Option<String> {
+	use crate::cloud::back::TabAvailability;
+	let tab = if app.session.tab().is_none() {
+		TabAvailability::Missing
+	} else if back_machine(app).is_some() {
+		TabAvailability::Recorded
+	} else {
+		TabAvailability::Unrecorded
+	};
+	crate::cloud::back::unavailable(app.cloud.job.is_some() || app.cloud.back.is_some(), tab)
+}
+
+/// Confirms whether the returned machine is discarded or kept paused.
+pub fn bring_back(app: &mut Tern) {
+	if let Some(why) = back_unavailable(app) {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Couldn't bring back from cloud",
+			&why,
+		);
+		return;
+	}
+	let Some(tab) = app.session.tab() else { return };
+	let id = tab.id;
+	let name = tab
+		.name
+		.clone()
+		.unwrap_or_else(|| back_machine(app).unwrap().name.clone());
+	ask::bring_back(app, id, &name);
+}
+
+/// Starts the confirmed return of tab `id`.
+pub fn return_tab(app: &mut Tern, id: u64, discard: bool) {
+	if app.cloud.job.is_some() || app.cloud.back.is_some() {
+		return;
+	}
+	let Some(tab) = app.session.tabs.iter().find(|t| t.id == id) else {
+		return;
+	};
+	let host = hosts::host_of(tab.space);
+	let panes = tab.root.leaves();
+	let Some(machine) = machine_of(app, host).cloned() else {
+		return;
+	};
+	let provider = match provider_for(app, &machine.provider) {
+		Ok(provider) => provider,
+		Err(error) => {
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't bring back from cloud",
+				&error.to_string(),
+			);
+			return;
+		},
+	};
+	let Some(wake) = app.cloud.wake.clone() else {
+		return;
+	};
+	let order = crate::cloud::back::Order {
+		machine: machine.clone(),
+		provider,
+		panes,
+		git: app.session.settings.git.git_config(),
+		include: app.session.settings.cloud.include.clone(),
+	};
+	match crate::cloud::back::Job::start(order, wake) {
+		Ok(job) => {
+			app.cloud.back = Some(job);
+			app.cloud.scripted = None;
+			app.cloud.returning = Some((id, discard, machine));
+			app.cloud.step = Some(String::from("Bringing tab back from cloud…"));
+		},
+		Err(error) => stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			"Couldn't bring back from cloud",
+			&error.to_string(),
+		),
+	}
+	app.render();
+}
+
+/// What tab `id` sends: its panes as the window sees them; `None` without a
+/// pane in a git checkout.
+fn plan(app: &Tern, id: u64) -> Option<Plan> {
+	let s = &app.session;
+	let tab = s.tabs.iter().find(|t| t.id == id)?;
+	let home = crate::session::home_dir();
+	tab::plan(
+		&tab.root,
+		tab.focus,
+		tab.name.clone(),
+		tab.color,
+		tab.limits,
+		Some(home.as_path()),
+		|id| {
+			let pane = s.pane(id)?;
+			// A shell inside `ssh` reports the other machine's directories.
+			let cwd = if pane.cwd_host.is_some() {
+				home.clone()
+			} else {
+				pane.cwd.clone()
+			};
+			let program = if pane.body.is_program() {
+				pane
+					.running
+					.as_ref()
+					.map(|r| r.line.clone())
+					.filter(|line| !line.trim().is_empty())
+					.or_else(|| pane.command.clone())
+					// omp's conversation travels.
+					.filter(|_| pane.program_name() != "omp")
+			} else {
+				Some(pane.label())
+			};
+			Some(Seen { id, root: gitinfo::root_of(&cwd), cwd, program })
+		},
+	)
+}
+
+/// The size Send to cloud asks for tab `limits` when the user picks none:
+/// the smallest that fits them, else the Machine size setting.
+pub fn recommended(app: &Tern, limits: crate::limits::Limits) -> MachineSize {
+	tab::size_for(limits, app.session.settings.cloud.size)
+}
+
+/// Sends the active tab to a new machine of the [`recommended`] size,
+/// first confirming the programs that stop here; reports why it can't go.
+pub fn start(app: &mut Tern) {
+	start_sized(app, None);
+}
+
+/// [`start`] on a machine of size `picked` (the tab menu's size tiles);
+/// `None`: the [`recommended`] size.
+pub fn start_sized(app: &mut Tern, picked: Option<MachineSize>) {
+	app.cloud.picked = picked;
+	if let Some(why) = unavailable(app) {
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Couldn't send to cloud", &why);
+		return;
+	}
+	let Some(id) = app.session.tab().map(|t| t.id) else {
+		return;
+	};
+	let Some(plan) = plan(app, id) else {
+		return;
+	};
+	if plan.programs.is_empty() {
+		send(app, id);
+	} else {
+		ask::send_programs(app, id, &plan.programs);
+	}
+}
+
+/// Sends tab `id` (its programs confirmed) to a new machine of the size
+/// [`start_sized`] picked, else sized for its resource ceilings.
+pub fn send(app: &mut Tern, id: u64) {
+	let picked = app.cloud.picked.take();
+	if app.cloud.job.is_some() || app.cloud.back.is_some() {
+		return;
+	}
+	let Some(plan) = plan(app, id) else {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Send to cloud needs a pane in a git checkout",
+			"",
+		);
+		return;
+	};
+	let access = gate::access(app).filter(|_| gate::signed_in(app));
+	let mut settings = app.session.settings.cloud.clone();
+	settings.size = picked.unwrap_or_else(|| tab::size_for(plan.limits, settings.size));
+	let provider = match Provider::new(&settings, access.clone()) {
+		Ok(provider) => provider,
+		Err(error) => {
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't send to cloud",
+				&error.to_string(),
+			);
+			return;
+		},
+	};
+	let Some(local) = app.session.screen_client(LOCAL).cloned() else {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			"Couldn't send to cloud",
+			"This computer's session daemon isn't connected",
+		);
+		return;
+	};
+	let Some(wake) = app.cloud.wake.clone() else {
+		return;
+	};
+	let order = Order {
+		plan,
+		provider,
+		picked,
+		include: settings.include,
+		github: settings.github,
+		sign_ins: settings.send_sign_ins,
+		git: app.session.settings.git.git_config(),
+		local,
+		mode: Mode::Send,
+	};
+	let name = order.plan.name();
+	match Job::start(order, access, wake) {
+		Ok(job) => {
+			app.cloud.step = Some(describe(&name, &Step::Packing));
+			app.cloud.job = Some(job);
+			app.cloud.scripted = None;
+			app.cloud.sending = Some(id);
+			app.cloud.ended.clear();
+		},
+		Err(error) => stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&format!("Couldn't send {name} to cloud"),
+			&error.to_string(),
+		),
+	}
+	start_keepers(app);
+	app.render();
+}
+
+/// Why a discovery can't start now; `None` when it can.
+pub fn discover_unavailable(app: &Tern) -> Option<String> {
+	if app.cloud.job.is_some() || app.cloud.back.is_some() {
+		return Some(String::from("A send to cloud is under way"));
+	}
+	if app.session.settings.cloud.provider == Choice::Stencil && !gate::signed_in(app) {
+		return Some(String::from("Sign in to Stencil to use Stencil Cloud"));
+	}
+	None
+}
+
+/// Whether the palette offers Set up cloud environment…: where Cloud
+/// environment… is offered, while no send runs.
+pub fn discover_available(app: &Tern) -> bool {
+	super::cloud_env::available(app) && discover_unavailable(app).is_none()
+}
+
+/// The palette's Set up cloud environment…: discovery for the focused
+/// pane's checkout.
+pub fn set_up(app: &mut Tern) {
+	let Some(root) = super::cloud_env::root(app) else {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Cloud environments need a local pane in a git repository",
+			"",
+		);
+		return;
+	};
+	discover(app, root, false);
+}
+
+/// Sets up checkout `root`'s cloud environment with omp on a fresh machine
+/// (`fix`: its last build failed), first asking to send the model sign-ins
+/// when they don't go by default; reports why it can't start.
+pub fn discover(app: &mut Tern, root: PathBuf, fix: bool) {
+	if let Some(why) = discover_unavailable(app) {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Couldn't set up the cloud environment",
+			&why,
+		);
+		return;
+	}
+	if app.session.settings.cloud.send_sign_ins {
+		start_discovery(app, root, fix);
+	} else {
+		ask::discover_sign_ins(app, root, fix);
+	}
+}
+
+/// Starts discovery for checkout `root` (its sign-ins agreed): a machine
+/// of the preferred size from the base template, the local tab untouched.
+pub fn start_discovery(app: &mut Tern, root: PathBuf, fix: bool) {
+	if discover_unavailable(app).is_some() {
+		return;
+	}
+	let access = gate::access(app).filter(|_| gate::signed_in(app));
+	let settings = app.session.settings.cloud.clone();
+	let provider = match Provider::new(&settings, access.clone()) {
+		Ok(provider) => provider,
+		Err(error) => {
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't set up the cloud environment",
+				&error.to_string(),
+			);
+			return;
+		},
+	};
+	let Some(local) = app.session.screen_client(LOCAL).cloned() else {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			"Couldn't set up the cloud environment",
+			"This computer's session daemon isn't connected",
+		);
+		return;
+	};
+	let Some(wake) = app.cloud.wake.clone() else {
+		return;
+	};
+	let home = crate::session::home_dir();
+	let order = Order {
+		plan: crate::cloud::discover::plan(&root, Some(home.as_path())),
+		provider,
+		picked: None,
+		include: Vec::new(),
+		github: settings.github,
+		sign_ins: true,
+		git: app.session.settings.git.git_config(),
+		local,
+		mode: Mode::Discover { fix },
+	};
+	let name = order.plan.name();
+	match Job::start(order, access, wake) {
+		Ok(job) => {
+			app.cloud.step = Some(describe(&name, &Step::Packing));
+			app.cloud.job = Some(job);
+			app.cloud.scripted = None;
+			app.cloud.sending = None;
+			app.cloud.ended.clear();
+			app.cloud.discovery = Some(Discovery {
+				root,
+				project: None,
+				machine: None,
+				poller: None,
+				pickup: Pickup::default(),
+			});
+		},
+		Err(error) => stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&format!("Couldn't set up {name}'s cloud environment"),
+			&error.to_string(),
+		),
+	}
+	start_keepers(app);
+	app.render();
+}
+
+/// A discovery's machine is the window's: its draft is read from now on.
+///
+/// # Errors
+/// The draft can't be read: no provider or no reading thread.
+fn follow(app: &mut Tern, machine: &Machine, discovered: Discovered) -> Result<(), String> {
+	let poller = match (provider_for(app, &machine.provider), app.cloud.wake.clone()) {
+		(Ok(provider), Some(wake)) => {
+			Poller::start(provider.client, discovered.envd, wake).map_err(|e| e.to_string())
+		},
+		(Err(error), _) => Err(error.to_string()),
+		(_, None) => Err(String::from("The window can't be woken")),
+	};
+	if let Err(error) = &poller {
+		tracing::warn!(%error, "cannot read the cloud environment draft");
+	}
+	let discovery = app.cloud.discovery.get_or_insert_with(|| Discovery {
+		root:    discovered.root.clone(),
+		project: None,
+		machine: None,
+		poller:  None,
+		pickup:  Pickup::default(),
+	});
+	discovery.root = discovered.root;
+	discovery.project = Some(discovered.project);
+	discovery.machine = Some((machine.provider.clone(), machine.sandbox.clone()));
+	discovery.poller = poller.map(Some)?;
+	Ok(())
+}
+
+/// Applies the draft reads since the last poll.
+fn poll_discovery(app: &mut Tern) {
+	let Some(discovery) = &mut app.cloud.discovery else {
+		return;
+	};
+	let Some(poller) = &discovery.poller else {
+		return;
+	};
+	let nexts: Vec<Next> = poller
+		.poll()
+		.into_iter()
+		.map(|read| discovery.pickup.saw(read.as_deref()))
+		.collect();
+	for next in nexts {
+		match next {
+			Next::Wait => {},
+			Next::Notify(why) => stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"omp's environment draft isn't valid",
+				&why,
+			),
+			Next::Open(definition) => {
+				let Some(discovery) = &app.cloud.discovery else {
+					return;
+				};
+				let Some(project) = discovery.project.clone() else {
+					continue;
+				};
+				let root = discovery.root.clone();
+				super::cloud_env::open_with_draft(app, project, root, definition);
+				stencil_kit::toast(
+					&mut app.ui,
+					"Draft ready",
+					"Review the cloud environment, then Save to build it",
+				);
+			},
+			Next::Stop => {
+				if let Some(discovery) = &mut app.cloud.discovery {
+					discovery.poller = None;
+				}
+			},
+		}
+	}
+}
+
+/// The Cloud environment sheet saved a discovery's draft for `project`:
+/// the draft is no longer read, and the user decides whether the machine
+/// goes.
+pub fn draft_saved(app: &mut Tern, project: &ProjectKey) {
+	let Some(discovery) = &mut app.cloud.discovery else {
+		return;
+	};
+	if discovery.project.as_ref() != Some(project) {
+		return;
+	}
+	discovery.pickup.saved();
+	discovery.poller = None;
+	let Some((provider, sandbox)) = discovery.machine.clone() else {
+		return;
+	};
+	let Some(name) = app
+		.cloud
+		.machines
+		.iter()
+		.find(|m| m.provider == provider && m.sandbox == sandbox)
+		.map(|m| m.name.clone())
+	else {
+		app.cloud.discovery = None;
+		return;
+	};
+	ask::discard_discovery(app, sandbox, &name);
+}
+
+/// Discard answered: the discovery's machine `sandbox` goes (killed, its
+/// host and record dropped).
+pub fn discard_discovery(app: &mut Tern, sandbox: &str) {
+	let machine = app
+		.cloud
+		.discovery
+		.take()
+		.and_then(|d| d.machine)
+		.filter(|(_, s)| s == sandbox)
+		.and_then(|(provider, id)| {
+			app.cloud
+				.machines
+				.iter()
+				.find(|m| m.provider == provider && m.sandbox == id)
+				.cloned()
+		});
+	if let Some(machine) = machine {
+		discard(app, &machine);
+	}
+}
+
+/// Keep answered: the discovery's machine stays as any other cloud machine.
+pub fn keep_discovery(app: &mut Tern) {
+	app.cloud.discovery = None;
+}
+
+/// The omp question answered: send now (`now`) or wait for the turns to end.
+pub fn busy_answered(app: &mut Tern, now: bool) {
+	if let Some(job) = &app.cloud.back {
+		job.answer(if now { Answer::SendNow } else { Answer::Wait });
+	}
+	if let Some(job) = &app.cloud.job {
+		job.answer(if now { Answer::SendNow } else { Answer::Wait });
+	}
+}
+
+/// Ends the omp panes the send carries: a shell takes each one's place, so
+/// the tab keeps its shape while the send runs.
+fn end_panes(app: &mut Tern, ended: &[Ended]) {
+	for end in ended {
+		let Some(pane) = app.session.pane_mut(end.pane) else {
+			continue;
+		};
+		// An agent block would start a new omp: a shell comes back instead.
+		pane.command = None;
+		app.session.restart(end.pane);
+	}
+}
+
+/// Resumes here the conversations a send that stopped short ended: each
+/// pane's shell is typed `omp --resume '<file>'`; a pane closed meanwhile
+/// comes back as a tab of its own.
+fn resume(app: &mut Tern, ended: Vec<Ended>) {
+	for end in ended {
+		let line = crate::cloud::resume_line("", &end.file);
+		match app.session.pane_mut(end.pane).and_then(|p| p.term.as_mut()) {
+			Some(term) => term.write(format!("{line}\r").as_bytes()),
+			None => {
+				app.session
+					.new_tab_with(Launch { command: Some(line), ..Launch::default() });
+			},
+		}
+	}
+}
+
+fn describe(name: &str, step: &Step) -> String {
+	match step {
+		Step::Packing => format!("Packing {name}…"),
+		Step::Waiting => String::from("Waiting for omp to finish…"),
+		Step::Starting => String::from("Starting a cloud machine…"),
+		Step::Booting => String::from("Booting Tern…"),
+		Step::Connecting => String::from("Connecting…"),
+		Step::Uploading { sent, total } => format!("Uploading {}/{} MB…", mb(*sent), mb(*total)),
+		Step::SettingUp(line) => format!("Setting up {name} · {line}"),
+	}
+}
+
+const fn mb(bytes: u64) -> u64 {
+	bytes / 1_000_000
+}
+
+fn stop_asked(app: &mut Tern) {
+	if app.cloud.back.is_none() && app.cloud.job.is_none() && app.cloud.scripted.is_some() {
+		stop(app);
+		return;
+	}
+	if let Some(name) = app.cloud.back.as_ref().map(|j| j.name().to_owned()) {
+		ask::stop_cloud(app, &name);
+		return;
+	}
+	if let Some(name) = app.cloud.job.as_ref().map(|j| j.name().to_owned()) {
+		ask::stop_cloud(app, &name);
+	}
+}
+
+/// Applies job events and successful keeper lists, then updates connected
+/// leases.
+pub fn poll(app: &mut Tern) {
+	if gate::signed_in(app)
+		&& app
+			.cloud
+			.machines
+			.iter()
+			.any(|m| m.provider == ProviderId::Stencil)
+		&& !app
+			.cloud
+			.keepers
+			.iter()
+			.any(|lease| lease.provider == ProviderId::Stencil)
+	{
+		start_keepers(app);
+	}
+	let mut changed = false;
+	let polled = app
+		.cloud
+		.job
+		.as_ref()
+		.map(|job| (job.name().to_owned(), job.poll()));
+	if let Some((name, events)) = polled {
+		changed |= !events.is_empty();
+		for event in events {
+			match event {
+				Event::Step(step) => app.cloud.step = Some(describe(&name, &step)),
+				Event::Busy(count) => ask::cloud_busy(app, count),
+				Event::End(ended) => {
+					end_panes(app, &ended);
+					app.cloud.ended = ended;
+				},
+				Event::Ready(ready) => {
+					let (tab, _) = finish(app);
+					adopt(app, *ready, tab);
+				},
+				Event::Failed(error) => {
+					let (_, ended) = finish(app);
+					resume(app, ended);
+					let title = if forget_pending_discovery(app) {
+						format!("Couldn't set up {name}'s cloud environment")
+					} else {
+						format!("Couldn't send {name} to cloud")
+					};
+					stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &title, &error);
+				},
+				Event::Canceled => {
+					let (_, ended) = finish(app);
+					resume(app, ended);
+					let title = if forget_pending_discovery(app) {
+						"Cloud environment setup canceled"
+					} else {
+						"Send to cloud canceled"
+					};
+					stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, title, "");
+				},
+			}
+		}
+	}
+	changed |= poll_back(app);
+	poll_discovery(app);
+	let lists: Vec<_> = app
+		.cloud
+		.keepers
+		.iter()
+		.filter_map(|lease| {
+			lease
+				.keeper
+				.poll()
+				.map(|machines| (lease.provider.clone(), machines))
+		})
+		.collect();
+	for (provider, machines) in lists {
+		let listed: BTreeSet<&str> = machines.iter().map(|m| m.sandbox_id.as_str()).collect();
+		// A bring-back owns lifecycle changes until its local tab exists.
+		if app.cloud.back.is_none() {
+			reap(app, &provider, &listed);
+		}
+		changed = true;
+	}
+	for lease in &mut app.cloud.keepers {
+		let connected: Vec<String> = app
+			.cloud
+			.machines
+			.iter()
+			.filter(|m| m.provider == lease.provider)
+			.filter(|m| {
+				host_of_machine(&app.session, m).is_some_and(|h| h.state == HostState::Connected)
+			})
+			.map(|m| m.sandbox.clone())
+			.collect();
+		if lease.connected != connected {
+			lease.keeper.set_connected(connected.clone());
+			lease.connected = connected;
+		}
+		let minutes = app.session.settings.cloud.pause_after_min;
+		if lease.pause_after_min != minutes {
+			lease.keeper.set_pause_after_min(minutes);
+			lease.pause_after_min = minutes;
+		}
+	}
+	if changed {
+		sync(app);
+	}
+}
+
+fn poll_back(app: &mut Tern) -> bool {
+	use crate::cloud::back::Event as BackEvent;
+	let events = app
+		.cloud
+		.back
+		.as_ref()
+		.map_or_else(Vec::new, |job| job.poll());
+	let changed = !events.is_empty();
+	for event in events {
+		match event {
+			BackEvent::Step(step) => app.cloud.step = Some(step),
+			BackEvent::Busy(count) => ask::cloud_busy(app, count),
+			BackEvent::End(ended) => {
+				end_panes(app, &ended);
+				app.cloud.ended = ended;
+			},
+			BackEvent::Ready(tab) => {
+				app.session.switch_host(LOCAL);
+				let count = app.session.tabs.len();
+				app.session
+					.open_sent(app.session.space, crate::session::home_dir(), &tab);
+				if app.session.tabs.len() > count {
+					if let Some(job) = &app.cloud.back {
+						job.finish(
+							app.cloud
+								.returning
+								.as_ref()
+								.is_some_and(|(_, discard, _)| *discard),
+						);
+					}
+				} else if let Some(job) = &app.cloud.back {
+					job.cancel();
+				}
+			},
+			BackEvent::Complete => {
+				if let Some((id, discard, machine)) = app.cloud.returning.take() {
+					if let Some(index) = app.session.tabs.iter().position(|t| t.id == id) {
+						app.session.close_tab(index);
+					}
+					if discard {
+						if let Some(host) = host_of_machine(&app.session, &machine).map(|h| h.id) {
+							app.session.disconnect_host(host);
+						}
+						remove_record(app, &machine.provider, &machine.sandbox);
+					}
+				}
+				app.cloud.back = None;
+				app.cloud.ended.clear();
+				app.cloud.step = None;
+			},
+			BackEvent::Failed(error) => {
+				let ended = std::mem::take(&mut app.cloud.ended);
+				resume(app, ended);
+				app.cloud.back = None;
+				app.cloud.returning = None;
+				app.cloud.step = Some(error.clone());
+				app.cloud.scripted = Some(String::from("Bring back failed"));
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Error,
+					"Couldn't bring back from cloud",
+					&error,
+				);
+			},
+			BackEvent::Canceled => {
+				let ended = std::mem::take(&mut app.cloud.ended);
+				resume(app, ended);
+				app.cloud.back = None;
+				app.cloud.returning = None;
+				app.cloud.step = None;
+			},
+		}
+	}
+	changed
+}
+
+/// A discovery whose job stopped short is over; whether there was one.
+fn forget_pending_discovery(app: &mut Tern) -> bool {
+	app.cloud
+		.discovery
+		.take_if(|discovery| discovery.machine.is_none())
+		.is_some()
+}
+
+/// The send is over: the tab it carried and the omp panes it ended.
+fn finish(app: &mut Tern) -> (Option<u64>, Vec<Ended>) {
+	app.cloud.job = None;
+	app.cloud.step = None;
+	(app.cloud.sending.take(), std::mem::take(&mut app.cloud.ended))
+}
+
+fn remove_record(app: &mut Tern, provider: &ProviderId, sandbox: &str) {
+	// A discovery's draft goes with its machine.
+	if app.cloud.discovery.as_ref().is_some_and(|d| {
+		d.machine
+			.as_ref()
+			.is_some_and(|(p, s)| p == provider && s == sandbox)
+	}) {
+		app.cloud.discovery = None;
+	}
+	if let Some(store) = &mut app.cloud.store
+		&& let Err(error) = store.remove(provider, sandbox)
+	{
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			"Couldn't forget cloud machine",
+			&error.to_string(),
+		);
+	}
+	app.cloud
+		.machines
+		.retain(|m| &m.provider != provider || m.sandbox != sandbox);
+}
+
+fn reap(app: &mut Tern, provider: &ProviderId, listed: &BTreeSet<&str>) {
+	let gone: Vec<Machine> = app
+		.cloud
+		.machines
+		.iter()
+		.filter(|m| &m.provider == provider && !listed.contains(m.sandbox.as_str()))
+		.cloned()
+		.collect();
+	for machine in gone {
+		if let Some(host) = host_of_machine(&app.session, &machine).map(|h| h.id) {
+			app.session.disconnect_host(host);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Info,
+				"Cloud machine is gone",
+				&machine.name,
+			);
+		} else if !app.session.is_ephemeral()
+			&& let Some(spec) = spec_of(&machine)
+			&& let Err(error) = remote::remove_host(&spec)
+		{
+			tracing::warn!(%error, "cannot forget cloud host");
+		}
+		remove_record(app, &machine.provider, &machine.sandbox);
+	}
+}
+
+fn spec_of(machine: &Machine) -> Option<HostSpec> {
+	machine.host.parse().ok()
+}
+
+fn host_of_machine<'a>(session: &'a Session, machine: &Machine) -> Option<&'a hosts::Host> {
+	let address = spec_of(machine)?.to_string();
+	session.hosts().iter().find(|h| h.address() == address)
+}
+
+/// Persists and connects a ready machine, opening the sent tab there, and
+/// closes local tab `sent` (the tab it came from).
+pub fn adopt(app: &mut Tern, ready: Ready, sent: Option<u64>) {
+	if ready.environment.is_some()
+		&& matches!(ready.machine.provider, ProviderId::SelfHosted { .. })
+		&& let Ok(provider) = provider_for(app, &ready.machine.provider)
+	{
+		ready.refresh_environment(provider);
+	}
+	let Ready { machine, address, cwd, tab, warning, github_sent, missing, discovered, .. } = ready;
+	let name = machine.name.clone();
+	let host = format!("{name} (cloud)");
+	let spec = match address.parse::<HostSpec>() {
+		Ok(spec) => spec,
+		Err(error) => {
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&format!("Couldn't connect to {host}"),
+				&error.to_string(),
+			);
+			return;
+		},
+	};
+	if app.cloud.store.is_none() {
+		match Store::load() {
+			Ok(store) => app.cloud.store = Some(store),
+			Err(error) => stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't load cloud machines",
+				&error.to_string(),
+			),
+		}
+	}
+	if let Some(store) = &mut app.cloud.store
+		&& let Err(error) = store.upsert(machine.clone())
+	{
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			"Couldn't save cloud machine",
+			&error.to_string(),
+		);
+	}
+	if !app.session.is_ephemeral() {
+		if let Err(error) = remote::add_host(&spec) {
+			tracing::warn!(%error, "cannot save cloud host");
+		}
+		if let Err(error) = remote::rename_host(&spec, Some(host.as_str())) {
+			tracing::warn!(%error, "cannot save cloud host name");
+		}
+	}
+	match app.session.add_host(&spec.to_string()) {
+		Ok(id) => {
+			app.session.open_fresh_at(id, Start {
+				name: name.clone(),
+				cwd:  PathBuf::from(cwd),
+				tab:  Some(tab),
+			});
+			// The tab lives on the machine now.
+			if let Some(index) = sent.and_then(|t| app.session.tabs.iter().position(|x| x.id == t)) {
+				app.session.close_tab(index);
+			}
+		},
+		Err(error) => stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&format!("Couldn't connect to {host}"),
+			&error,
+		),
+	}
+	app.cloud
+		.machines
+		.retain(|m| m.provider != machine.provider || m.sandbox != machine.sandbox);
+	let followed = discovered.map(|discovered| follow(app, &machine, discovered));
+	app.cloud.machines.push(machine);
+	start_keepers(app);
+	for lease in &app.cloud.keepers {
+		lease.keeper.refresh();
+	}
+	match (followed, missing) {
+		(Some(Ok(())), _) => stencil_kit::toast(
+			&mut app.ui,
+			&format!("omp is setting up {name} in the cloud"),
+			"Its draft environment opens here when it's ready",
+		),
+		(Some(Err(error)), _) => stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&format!("Couldn't follow {name}'s environment draft"),
+			&error,
+		),
+		(None, Some(root)) => notice_missing(app, &name, &root),
+		(None, None) => stencil_kit::toast(
+			&mut app.ui,
+			&format!("Sent {name} to cloud"),
+			"Pauses after the configured idle timeout",
+		),
+	}
+	if let Some(warning) = warning {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&format!("Sent {name} with a problem"),
+			&warning,
+		);
+	}
+	if app.session.settings.cloud.github && !github_sent {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"No GitHub sign-in to send",
+			"Run gh auth login on the machine to push",
+		);
+	}
+	app.render();
+}
+
+/// The notice after a Send found no environment for `root`'s project: Set
+/// up starts a discovery for it.
+fn notice_missing(app: &mut Tern, name: &str, root: &Path) {
+	let root = root.to_owned();
+	stencil_kit::toast_action(
+		&mut app.ui,
+		ToastLevel::Success,
+		&format!("Sent {name} to cloud"),
+		&format!(
+			"No cloud environment for {}: set one up so machines start ready",
+			crate::cloud::project_name(&root)
+		),
+		"Set up",
+		"",
+		move |app: &mut Tern| discover(app, root.clone(), false),
+	);
+}
+
+/// The saved machine behind a window host.
+pub fn machine_of(app: &Tern, host: HostId) -> Option<&Machine> {
+	let address = app.session.host(host)?.address();
+	app.cloud
+		.machines
+		.iter()
+		.find(|m| spec_of(m).is_some_and(|s| s.to_string() == address))
+}
+
+/// Discard confirmed: kills the sandbox, removes its record and disconnects its
+/// host.
+pub fn discarded(app: &mut Tern, host: HostId, sandbox: &str) {
+	let Some(machine) = machine_of(app, host)
+		.filter(|m| m.sandbox == sandbox)
+		.cloned()
+	else {
+		return;
+	};
+	discard(app, &machine);
+}
+
+/// Kills `machine`'s sandbox, removes its record and disconnects its host
+/// (or forgets the saved one when it isn't connected).
+fn discard(app: &mut Tern, machine: &Machine) {
+	start_keepers(app);
+	let Some(lease) = app
+		.cloud
+		.keepers
+		.iter()
+		.find(|lease| lease.provider == machine.provider)
+	else {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			"Couldn't discard machine",
+			"Check your cloud credentials in Settings › Hosts › Cloud",
+		);
+		return;
+	};
+	lease.keeper.discard(&machine.sandbox);
+	let host = host_of_machine(&app.session, machine).map(|h| h.id);
+	remove_record(app, &machine.provider, &machine.sandbox);
+	match host {
+		Some(host) => app.session.disconnect_host(host),
+		None => {
+			if !app.session.is_ephemeral()
+				&& let Some(spec) = spec_of(machine)
+				&& let Err(error) = remote::remove_host(&spec)
+			{
+				tracing::warn!(%error, "cannot forget cloud host");
+			}
+		},
+	}
+	stencil_kit::toast(&mut app.ui, "Discarding cloud machine", "");
+	app.render();
+}
+
+/// Cancels the current send; the job kills any sandbox it already created.
+pub fn stop(app: &mut Tern) {
+	if let Some(job) = &app.cloud.back {
+		job.cancel();
+	}
+	if app.cloud.back.is_none() && app.cloud.job.is_none() {
+		app.cloud.scripted = None;
+		app.cloud.step = None;
+		app.render();
+	}
+	if let Some(job) = &app.cloud.job {
+		job.cancel();
+	}
+}
+
+/// Shows the progress pill while a real or scripted job runs.
+pub fn sync(app: &mut Tern) {
+	let html = app.ui.root();
+	let name = match (&app.cloud.job, &app.cloud.scripted) {
+		(Some(job), _) => Some(job.name()),
+		(None, scripted) => scripted.as_deref(),
+	};
+	let name = app.cloud.back.as_ref().map(|job| job.name()).or(name);
+	let title = name.map_or_else(String::new, |n| format!("Cloud transfer · {n} · Click to stop"));
+	let running = name.is_some() && !gate::is_shown(app);
+	if running != app.ui.has_class(html, "tn-cloud") {
+		app.ui.toggle_class(html, "tn-cloud", running);
+		let pills = app.cloud.pills.clone();
+		super::update::arrive(&mut app.ui, &pills, running, &mut app.cloud.arrival);
+	}
+	let shown = running.then(|| app.cloud.step.clone().unwrap_or_default());
+	if app.cloud.shown == shown {
+		return;
+	}
+	let label = shown.clone().unwrap_or_default();
+	for pill in app.cloud.pills.clone() {
+		if let Some(lbl) = app.ui.children(pill).last().copied() {
+			app.ui.set_text(lbl, &label);
+		}
+		app.ui.set_attr(pill, "title", title.clone());
+	}
+	app.cloud.shown = shown;
+}
+
+const SCRIPT_NAME: &str = "stencil";
+
+/// Offline cloud progress-pill scenarios.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
+pub enum Script {
+	/// Packs a checkout.
+	#[op("cloud packing")]
+	Packing,
+	/// Starts a machine.
+	#[op("cloud starting")]
+	Starting,
+	/// Boots Tern.
+	#[op("cloud booting")]
+	Booting,
+	/// Connects the daemon.
+	#[op("cloud connecting")]
+	Connecting,
+	/// Waits for omp to finish its turn.
+	#[op("cloud waiting")]
+	Waiting,
+	/// Uploads megabytes sent out of total.
+	#[op("cloud uploading {sent} {total}")]
+	Uploading {
+		/// Megabytes sent.
+		sent:  u64,
+		/// Total megabytes.
+		total: u64,
+	},
+	/// Applies the checkout with the latest output line.
+	#[op("cloud setting-up {line}")]
+	SettingUp(String),
+	/// Ends the job.
+	#[op("cloud off")]
+	Off,
+}
+
+impl Script {
+	fn step(&self) -> Option<Step> {
+		let bytes = |mb: u64| mb.saturating_mul(1_000_000);
+		Some(match self {
+			Self::Packing => Step::Packing,
+			Self::Starting => Step::Starting,
+			Self::Booting => Step::Booting,
+			Self::Connecting => Step::Connecting,
+			Self::Waiting => Step::Waiting,
+			Self::Uploading { sent, total } => {
+				Step::Uploading { sent: bytes(*sent), total: bytes(*total) }
+			},
+			Self::SettingUp(line) => Step::SettingUp(line.clone()),
+			Self::Off => return None,
+		})
+	}
+
+	/// Applies the offline step and settles the pill.
+	///
+	/// # Errors
+	/// Every step succeeds.
+	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
+		let step = self.step();
+		app.cloud.scripted = step.as_ref().map(|_| String::from(SCRIPT_NAME));
+		app.cloud.step = step.map(|step| describe(SCRIPT_NAME, &step));
+		app.render();
+		Ok(Settle::After(450.0))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	#[test]
+	fn scenario_steps_parse_and_print_back() {
+		for line in
+			["cloud packing", "cloud waiting", "cloud booting", "cloud uploading 12 48", "cloud off"]
+		{
+			assert_eq!(line.parse::<Script>().map(|s| s.to_string()).as_deref(), Ok(line));
+		}
+		assert!("cloud uploading 12".parse::<Script>().is_err());
+	}
+	#[test]
+	fn steps_read_as_the_pill_says_them() {
+		assert_eq!(describe("repo", &Step::Packing), "Packing repo…");
+		assert_eq!(describe("repo", &Step::Waiting), "Waiting for omp to finish…");
+		assert_eq!(describe("repo", &Step::Starting), "Starting a cloud machine…");
+		assert_eq!(describe("repo", &Step::Booting), "Booting Tern…");
+		assert_eq!(describe("repo", &Step::Connecting), "Connecting…");
+		assert_eq!(
+			describe("repo", &Step::Uploading { sent: 2_500_000, total: 10_000_000 }),
+			"Uploading 2/10 MB…"
+		);
+		assert_eq!(
+			describe("repo", &Step::SettingUp(String::from("Cloning"))),
+			"Setting up repo · Cloning"
+		);
+	}
+	#[test]
+	fn machines_are_matched_to_hosts_by_endpoint() {
+		let endpoint = format!("58{}", "66".repeat(31));
+		let machine = Machine {
+			provider:  ProviderId::Stencil,
+			sandbox:   String::from("mch_1"),
+			host:      endpoint.clone(),
+			name:      String::from("repo"),
+			checkouts: vec![crate::cloud::machines::SentCheckout {
+				root: PathBuf::from("/w/repo"),
+				dir:  String::from("~/repo"),
+				sent: crate::cloud::machines::Sent {
+					branch:   None,
+					head:     String::from("a"),
+					index:    String::from("b"),
+					worktree: String::from("c"),
+				},
+			}],
+			tab:       crate::cloud::machines::SentTab {
+				name:   None,
+				color:  None,
+				layout: crate::cloud::tab::Layout::Pane(0),
+				focus:  0,
+				panes:  Vec::new(),
+			},
+		};
+		assert_eq!(
+			spec_of(&machine).unwrap().to_string(),
+			endpoint.parse::<HostSpec>().unwrap().to_string()
+		);
+		assert!(spec_of(&Machine { host: String::new(), ..machine }).is_none());
+	}
+}

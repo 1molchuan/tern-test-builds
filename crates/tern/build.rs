@@ -26,6 +26,9 @@
 //! `include_bytes!`, sets `TERN_WEB_INTEGRITY` to the wasm's Subresource
 //! Integrity (`sha384-<base64>`) the page pins it with, and sets
 //! `cfg(tern_web_cdn)`. Without it `serve` serves a directory.
+//!
+//! `cfg(cloud)` marks builds that offer Send to cloud: the `cloud` feature on
+//! a desktop target (neither wasm nor iOS).
 
 use std::{
 	env,
@@ -48,6 +51,18 @@ fn main() {
 	icon();
 	exports();
 	web_shell();
+	cloud();
+}
+
+/// Sets `cfg(cloud)` when the `cloud` feature is on and the target is a
+/// desktop, the hosts that send tabs to cloud machines.
+fn cloud() {
+	println!("cargo::rustc-check-cfg=cfg(cloud)");
+	let desktop = env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch != "wasm32")
+		&& env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os != "ios");
+	if desktop && env::var_os("CARGO_FEATURE_CLOUD").is_some() {
+		println!("cargo::rustc-cfg=cloud");
+	}
 }
 
 /// Embeds the web client's glue and the wasm's integrity when

@@ -68,7 +68,7 @@ pub struct View {
 }
 
 /// How long a chrome pill's arrival runs (ms): its color field settles
-/// and its label resolves (`.arrive` in `update.css`, `kickoff.css`).
+/// and its label resolves (`.arrive` in `update.css`, `cloud.css`).
 const ARRIVE_MS: f64 = 1600.0;
 
 /// The Updates section's live nodes.

@@ -253,6 +253,9 @@ impl Screen {
 
 /// What the other threads tell the loop.
 enum Note {
+	/// The machine keeper asks whether current omp panes wrote recently.
+	#[cfg(not(target_os = "ios"))]
+	Keepalive(Sender<super::keepalive::Decision>),
 	/// A window connected; frames for it go to this sender.
 	Joined(u64, Sender<Bytes>),
 	/// A window sent a request.
@@ -553,6 +556,17 @@ impl Pane {
 			keep_open: self.keep_open,
 			title: screen.title().to_owned(),
 			followed: self.tmux.dir.is_some(),
+			omp_session_file: match &self.handle {
+				Some(Handle::Omp(file)) => Some(file.clone()),
+				_ => None,
+			},
+			quiet_ms: u64::try_from(self.wrote_at.elapsed().as_millis()).unwrap_or(u64::MAX),
+			working: screen.status().current().is_some_and(|record| {
+				matches!(
+					record.state,
+					stencil_term::status::State::Working | stencil_term::status::State::Blocked
+				)
+			}),
 		}
 	}
 
@@ -956,6 +970,17 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 				daemon.restore(saved);
 			}
 		},
+	}
+	#[cfg(not(target_os = "ios"))]
+	{
+		let keeper_notes = daemon.notes.try_clone()?;
+		super::keepalive::start(move || {
+			let (tx, rx) = crossbeam_channel::bounded(1);
+			if !keeper_notes.send(Note::Keepalive(tx)) {
+				return None;
+			}
+			rx.recv().ok()
+		});
 	}
 	let end = daemon.run(wakeup, &claim);
 	daemon.stop_plugins();
@@ -2245,6 +2270,16 @@ impl Daemon {
 			Note::Profile(key) => {
 				let sends = self.recordings.events(key);
 				self.send_profiles(sends);
+			},
+			#[cfg(not(target_os = "ios"))]
+			Note::Keepalive(reply) => {
+				let output = self
+					.panes
+					.values()
+					.filter(|pane| matches!(pane.handle, Some(Handle::Omp(_))))
+					.map(|pane| pane.wrote_at);
+				let decision = super::keepalive::decide(Instant::now(), output, None);
+				let _ = reply.send(decision);
 			},
 			Note::Pane(id) => self.pane_wrote(id),
 			Note::Plugins => self.plugins_ready(),

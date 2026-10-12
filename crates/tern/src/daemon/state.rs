@@ -510,6 +510,15 @@ pub(super) fn typed_reopen(
 	Some(line)
 }
 
+/// What login shell `shell` (a program path or name) is typed to resume omp
+/// session `file`: `omp --resume 'FILE'` quoted for it ([`typed_reopen`]).
+/// `None` for a shell of no known flavor, or a file that is malformed or not
+/// on disk.
+#[cfg(not(target_os = "ios"))]
+pub fn typed_resume(shell: &str, file: &str) -> Option<String> {
+	typed_reopen(shell, &[], Some(&Handle::Omp(file.to_owned())), Reopen::Resume)
+}
+
 /// Where the daemon on `socket` keeps its state: `daemon.state` in the
 /// user's state directory for the user's own daemon (the socket
 /// [`super::socket_path`] names without `$TERN_DAEMON_SOCKET`), else beside

@@ -331,9 +331,17 @@ pub enum Command {
 	DisconnectHost,
 	/// Pick a remote host running an older Tern to update.
 	UpdateRemoteHost,
-	/// Send the focused pane's checkout to a cloud.stencil.so machine and
-	/// open a session there.
-	KickOff,
+	/// Send the active tab — its checkouts, panes and omp conversations — to a
+	/// cloud machine and open it there.
+	SendToCloud,
+	/// Return the cloud tab and its conversations to this computer.
+	BringBackFromCloud,
+	/// Edit the focused checkout's cloud environment: the setup its machines
+	/// start ready from ([`super::cloud_env`]).
+	CloudEnvironment,
+	/// Have omp draft the focused checkout's cloud environment on a fresh
+	/// machine while you watch ([`crate::cloud::discover`]).
+	SetUpCloudEnvironment,
 	/// Open the preferences page (Settings…).
 	Preferences,
 	/// Keep Secure Keyboard Entry on whenever the window is focused, or
@@ -423,7 +431,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 204] = [
+	pub const ALL: [Self; 207] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -440,7 +448,10 @@ impl Command {
 		Self::NewSessionOnHost,
 		Self::DisconnectHost,
 		Self::UpdateRemoteHost,
-		Self::KickOff,
+		Self::SendToCloud,
+		Self::BringBackFromCloud,
+		Self::CloudEnvironment,
+		Self::SetUpCloudEnvironment,
 		Self::NewShellBlock,
 		Self::NewAgentBlock,
 		Self::NewBrowserBlock,
@@ -803,7 +814,10 @@ impl Command {
 			Self::NewSessionOnHost => "New session on host…",
 			Self::DisconnectHost => "Disconnect from host…",
 			Self::UpdateRemoteHost => "Update remote host…",
-			Self::KickOff => "Kick off to cloud",
+			Self::SendToCloud => "Send to cloud",
+			Self::BringBackFromCloud => "Bring back from cloud",
+			Self::CloudEnvironment => "Cloud environment…",
+			Self::SetUpCloudEnvironment => "Set up cloud environment…",
 			Self::Fps => "Debug: Show FPS",
 			Self::Devtools => "Toggle developer tools",
 			Self::Screenshot => "Screenshot",
@@ -1026,7 +1040,10 @@ impl Command {
 			Self::NewSessionOnHost => "new_session_on_host",
 			Self::DisconnectHost => "disconnect_host",
 			Self::UpdateRemoteHost => "update_remote_host",
-			Self::KickOff => "kick_off",
+			Self::SendToCloud => "send_to_cloud",
+			Self::BringBackFromCloud => "bring_back_from_cloud",
+			Self::CloudEnvironment => "cloud_environment",
+			Self::SetUpCloudEnvironment => "set_up_cloud_environment",
 			Self::Preferences => "preferences",
 			Self::SecureKeyboardEntry => "secure_keyboard_entry",
 			Self::Clawdi => "clawdi",
@@ -1250,7 +1267,10 @@ impl Command {
 			Self::AddRemoteHost | Self::NewSessionOnHost => Icon::Plus,
 			Self::DisconnectHost => Icon::X,
 			Self::UpdateRemoteHost => Icon::Download,
-			Self::KickOff => Icon::Rocket,
+			Self::SendToCloud => Icon::Rocket,
+			Self::BringBackFromCloud => Icon::Download,
+			Self::CloudEnvironment => Icon::Box,
+			Self::SetUpCloudEnvironment => Icon::Sparkle,
 			Self::Fps => Icon::Gauge,
 			Self::Devtools => Icon::Code,
 			Self::Screenshot => Icon::Image,
@@ -1341,11 +1361,29 @@ impl Command {
 			Self::UpdateRemoteHost => hosts::update::any(app),
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 			Self::UpdateRemoteHost => false,
-			// A signed-in window, from this machine's pane in a git checkout.
+			// A local tab with a pane in a git checkout, while no send runs (signed in for Stencil
+			// Cloud).
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			Self::KickOff => super::kickoff::available(app),
+			Self::SendToCloud => cfg!(cloud) && super::cloud::available(app),
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-			Self::KickOff => false,
+			Self::SendToCloud => false,
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::BringBackFromCloud => {
+				cfg!(cloud) && super::cloud::back_unavailable(app).is_none()
+			},
+			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			Self::BringBackFromCloud => false,
+			// This machine's pane in a git checkout, signed in for Stencil
+			// Cloud.
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::CloudEnvironment => cfg!(cloud) && super::cloud_env::available(app),
+			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			Self::CloudEnvironment => false,
+			// Where Cloud environment… is offered, while no send runs.
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::SetUpCloudEnvironment => cfg!(cloud) && super::cloud::discover_available(app),
+			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			Self::SetUpCloudEnvironment => false,
 			// Where this machine's processes can be read, or the current
 			// session's host's daemon reads its own.
 			Self::NewTaskManagerBlock => {
@@ -1925,10 +1963,28 @@ impl Command {
 				hosts::open_pick(app, hosts::Pick::Update);
 				return;
 			},
-			Self::KickOff => {
+			Self::SendToCloud => {
 				palette::close(app);
 				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-				super::kickoff::start(app);
+				super::cloud::start(app);
+				return;
+			},
+			Self::BringBackFromCloud => {
+				palette::close(app);
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				super::cloud::bring_back(app);
+				return;
+			},
+			Self::CloudEnvironment => {
+				palette::close(app);
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				super::cloud_env::open(app);
+				return;
+			},
+			Self::SetUpCloudEnvironment => {
+				palette::close(app);
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				super::cloud::set_up(app);
 				return;
 			},
 			Self::Preferences => {

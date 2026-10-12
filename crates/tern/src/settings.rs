@@ -1368,8 +1368,7 @@ pub struct Settings {
 	/// Git blocks: identity, signing, fetching, the AI, the graph and diff
 	/// views (Settings › Git).
 	pub git:                     stencil_git::settings::GitSettings,
-	/// Kick off to cloud: the machine size, the GitHub sign-in, which
-	/// ignored files travel (Settings › Hosts › Cloud).
+	/// Send to cloud's preferences (Settings › Hosts › Cloud).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub cloud:                   cloud::CloudSettings,
 	/// SQLite blocks: their preferences and the recent databases

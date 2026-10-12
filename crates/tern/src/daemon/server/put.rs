@@ -1,4 +1,4 @@
-//! Files written onto the daemon's host ([`Request::Put`]): kick off's
+//! Files written onto the daemon's host ([`Request::Put`]): Send to cloud's
 //! bundle, manifest and credentials. One thread takes every client's
 //! chunks in order (so a file's pieces land as sent) and keeps disk I/O
 //! off the loop; each chunk is answered through its client's writer as a

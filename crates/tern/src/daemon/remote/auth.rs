@@ -284,7 +284,7 @@ pub(super) fn inventory(
 }
 
 /// This device's key: on iOS, which has neither agent nor `~/.ssh`, made
-/// on first use; elsewhere only one Kick off already made (a cloud
+/// on first use; elsewhere only one Send to cloud already made (a cloud
 /// machine authorizes it).
 fn device_key() -> Option<PrivateKey> {
 	let secrets = stencil_window::secrets();

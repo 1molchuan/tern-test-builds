@@ -94,7 +94,7 @@ pub const VERSION: u32 = 35;
 /// and restore what they saved.
 pub const HANDOFF: u32 = 13;
 
-/// The first level whose daemons take [`Request::Put`]: kick off checks a
+/// The first level whose daemons take [`Request::Put`]: send to cloud checks a
 /// cloud machine's.
 pub const PUT: u32 = 15;
 
@@ -831,33 +831,41 @@ pub struct Inspect {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PaneInfo {
 	/// The pane.
-	pub pane:      u64,
+	pub pane:             u64,
 	/// The program it runs.
-	pub program:   String,
+	pub program:          String,
 	/// Its arguments.
-	pub args:      Vec<String>,
+	pub args:             Vec<String>,
 	/// Its working directory: the last its shell reported, else where it
 	/// started.
-	pub cwd:       String,
+	pub cwd:              String,
 	/// Columns.
-	pub cols:      u16,
+	pub cols:             u16,
 	/// Rows.
-	pub rows:      u16,
+	pub rows:             u16,
 	/// Pixel width of its grid (0: never reported).
-	pub width:     u16,
+	pub width:            u16,
 	/// Pixel height of its grid (0: never reported).
-	pub height:    u16,
+	pub height:           u16,
 	/// Its program's exit status, once it exited.
-	pub exited:    Option<i32>,
+	pub exited:           Option<i32>,
 	/// Who started it.
-	pub identity:  Identity,
+	pub identity:         Identity,
 	/// It stays after its program exits ([`Request::SetKeepOpen`]).
-	pub keep_open: bool,
+	pub keep_open:        bool,
 	/// The title its program set.
-	pub title:     String,
+	pub title:            String,
 	/// `cwd` is where the tmux pane a tmux client in front of its shell
 	/// shows works ([`Event::CwdChanged`]'s `followed`).
-	pub followed:  bool,
+	pub followed:         bool,
+	/// The session file the omp it runs reported (`omp_session_file`);
+	/// `None` from daemons that don't say.
+	pub omp_session_file: Option<String>,
+	/// Milliseconds since its program last wrote output (0 from daemons that
+	/// don't say).
+	pub quiet_ms:         u64,
+	/// Its program says it is mid-work (OSC 7501 working or blocked).
+	pub working:          bool,
 }
 
 /// What a tmux client running in a pane shows ([`Reply::Tmux`]).
@@ -2168,19 +2176,22 @@ impl TryFrom<pb::ClientInfo> for ClientInfo {
 impl From<&PaneInfo> for pb::PaneInfo {
 	fn from(pane: &PaneInfo) -> Self {
 		Self {
-			pane:      pane.pane,
-			program:   pane.program.clone(),
-			args:      pane.args.clone(),
-			cwd:       pane.cwd.clone(),
-			cols:      u32::from(pane.cols),
-			rows:      u32::from(pane.rows),
-			width:     u32::from(pane.width),
-			height:    u32::from(pane.height),
-			exited:    pane.exited,
-			identity:  Some(pb::Identity::from(&pane.identity)),
-			keep_open: pane.keep_open,
-			title:     pane.title.clone(),
-			followed:  pane.followed,
+			pane:             pane.pane,
+			program:          pane.program.clone(),
+			args:             pane.args.clone(),
+			cwd:              pane.cwd.clone(),
+			cols:             u32::from(pane.cols),
+			rows:             u32::from(pane.rows),
+			width:            u32::from(pane.width),
+			height:           u32::from(pane.height),
+			exited:           pane.exited,
+			identity:         Some(pb::Identity::from(&pane.identity)),
+			keep_open:        pane.keep_open,
+			title:            pane.title.clone(),
+			followed:         pane.followed,
+			omp_session_file: pane.omp_session_file.clone(),
+			quiet_ms:         pane.quiet_ms,
+			working:          pane.working,
 		}
 	}
 }
@@ -2190,19 +2201,22 @@ impl TryFrom<pb::PaneInfo> for PaneInfo {
 
 	fn try_from(pb: pb::PaneInfo) -> Result<Self, DecodeError> {
 		Ok(Self {
-			pane:      pb.pane,
-			program:   pb.program,
-			args:      pb.args,
-			cwd:       pb.cwd,
-			cols:      u16_of(pb.cols)?,
-			rows:      u16_of(pb.rows)?,
-			width:     u16_of(pb.width)?,
-			height:    u16_of(pb.height)?,
-			exited:    pb.exited,
-			identity:  identity_of(pb.identity)?,
-			keep_open: pb.keep_open,
-			title:     pb.title,
-			followed:  pb.followed,
+			pane:             pb.pane,
+			program:          pb.program,
+			args:             pb.args,
+			cwd:              pb.cwd,
+			cols:             u16_of(pb.cols)?,
+			rows:             u16_of(pb.rows)?,
+			width:            u16_of(pb.width)?,
+			height:           u16_of(pb.height)?,
+			exited:           pb.exited,
+			identity:         identity_of(pb.identity)?,
+			keep_open:        pb.keep_open,
+			title:            pb.title,
+			followed:         pb.followed,
+			omp_session_file: pb.omp_session_file,
+			quiet_ms:         pb.quiet_ms,
+			working:          pb.working,
 		})
 	}
 }
@@ -3334,7 +3348,7 @@ mod tests {
 			Request::Process { id: 2, pane: 7 },
 			Request::Put {
 				id:     9,
-				path:   "~/kickoff.bundle".into(),
+				path:   "~/cloud.bundle".into(),
 				offset: 0,
 				bytes:  Bytes::from_static(b"PACK"),
 				done:   false,
@@ -3555,19 +3569,22 @@ mod tests {
 				inspect: Inspect {
 					layout:  Some(String::from("{\"spaces\":[]}")),
 					panes:   vec![PaneInfo {
-						pane:      2,
-						program:   String::from("/bin/zsh"),
-						args:      vec![String::from("-l")],
-						cwd:       String::from("/tmp/ü"),
-						cols:      80,
-						rows:      24,
-						width:     640,
-						height:    480,
-						exited:    Some(3),
-						identity:  chain.clone(),
-						keep_open: true,
-						title:     String::from("vim ü"),
-						followed:  true,
+						pane:             2,
+						program:          String::from("/bin/zsh"),
+						args:             vec![String::from("-l")],
+						cwd:              String::from("/tmp/ü"),
+						cols:             80,
+						rows:             24,
+						width:            640,
+						height:           480,
+						exited:           Some(3),
+						identity:         chain.clone(),
+						keep_open:        true,
+						title:            String::from("vim ü"),
+						followed:         true,
+						omp_session_file: Some(String::from("/tmp/s ü.jsonl")),
+						quiet_ms:         1_500,
+						working:          true,
 					}],
 					clients: vec![
 						ClientInfo {

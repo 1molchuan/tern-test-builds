@@ -4,8 +4,10 @@
 //! hyperlink under [`Settings::hyperlinks`] Ask, a paste [`crate::paste`]
 //! holds back, quitting processes from a task-manager block
 //! ([`super::procs`]), closing or quitting what [`super::guard`] asks about,
-//! restarting a tab's programs under new resource limits ([`limit`]), and
-//! releasing a cloud machine or stopping a kick off ([`super::kickoff`]).
+//! restarting a tab's programs under new resource limits ([`limit`]),
+//! releasing a cloud machine or stopping a send to cloud ([`super::cloud`]),
+//! and a discovery's sign-ins and machine ([`discover_sign_ins`],
+//! [`discard_discovery`]).
 //! Answers come back through [`dialog`].
 //!
 //! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
@@ -82,18 +84,46 @@ enum Ask {
 	},
 	/// Quitting Tern: button 0 quits.
 	QuitTern,
-	/// Disconnecting from cloud host `host` releases machine `machine`:
-	/// button 0 releases it.
+	/// Disconnecting from cloud host `host` discards machine `machine`:
+	/// button 0 discards it.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	Release {
+	Discard {
 		/// The host.
 		host:    HostId,
 		/// The machine's id at cloud.stencil.so.
 		machine: String,
 	},
-	/// Stopping the running kick off: button 0 stops it.
+	/// Stopping the running send to cloud: button 0 stops it.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	StopKickoff,
+	StopCloud,
+	/// Sending tab `tab` stops its programs here: button 0 sends it.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	SendPrograms {
+		/// The tab.
+		tab: u64,
+	},
+	/// Returning the cloud tab: discard (0), keep paused (1), cancel (2).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	BringBack { tab: u64 },
+	/// The cloud job's omp panes are mid-turn.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	CloudBusy,
+	/// A discovery of checkout `root`'s environment needs the model
+	/// sign-ins: button 0 sends them this time and starts it.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	DiscoverSignIns {
+		/// The checkout.
+		root: std::path::PathBuf,
+		/// The discovery fixes a failed build.
+		fix:  bool,
+	},
+	/// The sheet saved a discovery's draft: button 0 discards its machine
+	/// `sandbox`, button 1 keeps it.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	DiscardDiscovery {
+		/// The machine's sandbox.
+		sandbox: String,
+	},
 }
 
 /// Asks about the clipboard writes programs made under Ask
@@ -336,40 +366,140 @@ pub fn quit_tern(app: &mut Tern, running: &[String]) {
 	app.asks.open.push((id, Ask::QuitTern));
 }
 
-/// Asks whether to disconnect from cloud host `host`, which releases
-/// machine `machine` (called `name`): Release or Cancel.
+/// Asks whether to disconnect from cloud host `host`, which discards
+/// machine `machine` (called `name`): Discard or Cancel.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-pub fn release(app: &mut Tern, host: HostId, machine: String, name: &str) {
+pub fn discard(app: &mut Tern, host: HostId, machine: String, name: &str) {
 	let id = app.system.message_box(MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Release cloud machine?")),
+		title:    Some(String::from("Discard machine?")),
 		message:  format!(
-			"Disconnecting releases {name}: the machine and everything on it that isn't pushed is \
+			"Disconnecting discards {name}: the machine and everything on it that isn't pushed is \
 			 deleted."
 		),
 		detail:   None,
-		buttons:  vec![String::from("Release"), String::from("Cancel")],
+		buttons:  vec![String::from("Discard machine"), String::from("Cancel")],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
 	});
-	app.asks.open.push((id, Ask::Release { host, machine }));
+	app.asks.open.push((id, Ask::Discard { host, machine }));
 }
 
-/// Asks whether to stop kicking off `name`: Stop or Keep Going.
+/// Asks whether to stop sending to cloud `name`: Stop or Keep Going.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-pub fn stop_kickoff(app: &mut Tern, name: &str) {
+pub fn stop_cloud(app: &mut Tern, name: &str) {
 	let id = app.system.message_box(MessageBox {
 		kind:     MessageKind::Question,
-		title:    Some(String::from("Stop kicking off?")),
-		message:  format!("Stop kicking off {name}? Its cloud machine is released."),
+		title:    Some(String::from("Stop sending to cloud?")),
+		message:  format!("Stop sending to cloud {name}? Its cloud machine is discarded."),
 		detail:   None,
 		buttons:  vec![String::from("Stop"), String::from("Keep Going")],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
 	});
-	app.asks.open.push((id, Ask::StopKickoff));
+	app.asks.open.push((id, Ask::StopCloud));
+}
+
+/// Asks whether to send tab `tab`, whose `programs` stop here and start
+/// fresh on the machine: Send or Cancel.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn send_programs(app: &mut Tern, tab: u64, programs: &[String]) {
+	let id = app.system.message_box(MessageBox {
+		kind:     MessageKind::Question,
+		title:    Some(String::from("Send to cloud?")),
+		message:  String::from("These stop here and start fresh on the machine:"),
+		detail:   Some(programs.join("\n")),
+		buttons:  vec![String::from("Send"), String::from("Cancel")],
+		default:  0,
+		cancel:   Some(1),
+		checkbox: None,
+	});
+	app.asks.open.push((id, Ask::SendPrograms { tab }));
+}
+
+/// Asks once how to retain the machine after its tab comes home.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn bring_back(app: &mut Tern, tab: u64, name: &str) {
+	let id = app.system.message_box(MessageBox {
+		kind:     MessageKind::Question,
+		title:    Some(String::from("Bring back from cloud")),
+		message:  format!("Bring {name} back?"),
+		detail:   None,
+		buttons:  vec![
+			String::from("Bring back and discard the machine"),
+			String::from("Bring back and keep it paused"),
+			String::from("Cancel"),
+		],
+		default:  0,
+		cancel:   Some(2),
+		checkbox: None,
+	});
+	app.asks.open.push((id, Ask::BringBack { tab }));
+}
+
+/// Asks whether to send now while `count` omp sessions are mid-turn, or
+/// wait until they finish: Send Now or Wait.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn cloud_busy(app: &mut Tern, count: usize) {
+	let message = if count == 1 {
+		String::from("omp is still working. Send now or wait until it finishes?")
+	} else {
+		format!("{count} omp sessions are still working. Send now or wait until they finish?")
+	};
+	let id = app.system.message_box(MessageBox {
+		kind: MessageKind::Question,
+		title: Some(String::from("Send to cloud")),
+		message,
+		detail: Some(String::from("Sending now ends the turn where it is.")),
+		buttons: vec![String::from("Send Now"), String::from("Wait")],
+		default: 1,
+		cancel: Some(1),
+		checkbox: None,
+	});
+	app.asks.open.push((id, Ask::CloudBusy));
+}
+
+/// Asks whether to send the model sign-ins to the machine that discovers
+/// checkout `root`'s environment (`fix`: its last build failed), since they
+/// don't go by default: Send sign-ins or Cancel.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn discover_sign_ins(app: &mut Tern, root: std::path::PathBuf, fix: bool) {
+	let id = app.system.message_box(MessageBox {
+		kind:     MessageKind::Question,
+		title:    Some(String::from("Set up cloud environment")),
+		message:  String::from(
+			"Discovery runs omp on the machine, so it needs your model sign-ins there. Send them \
+			 this time?",
+		),
+		detail:   None,
+		buttons:  vec![String::from("Send sign-ins"), String::from("Cancel")],
+		default:  0,
+		cancel:   Some(1),
+		checkbox: None,
+	});
+	app.asks.open.push((id, Ask::DiscoverSignIns { root, fix }));
+}
+
+/// Asks whether to discard discovery machine `sandbox` (called `name`)
+/// now that its draft is saved: Discard or Keep.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn discard_discovery(app: &mut Tern, sandbox: String, name: &str) {
+	let id = app.system.message_box(MessageBox {
+		kind:     MessageKind::Question,
+		title:    Some(String::from("Discard the discovery machine?")),
+		message:  format!(
+			"The environment is saved and builds on its own. Discard {name}'s discovery machine and \
+			 everything on it that isn't pushed?"
+		),
+		detail:   None,
+		buttons:  vec![String::from("Discard"), String::from("Keep")],
+		default:  0,
+		cancel:   Some(1),
+		checkbox: None,
+	});
+	app.asks.open.push((id, Ask::DiscardDiscovery { sandbox }));
 }
 
 /// A message box answered; whether it was one of these.
@@ -400,11 +530,29 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 		Ask::Limit { tab, limits } if button == 0 => app.session.limit_tab(tab, limits),
 		Ask::QuitTern if button == 0 => app.quit = true,
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		Ask::Release { host, machine } if button == 0 => {
-			super::kickoff::released(app, host, &machine);
+		Ask::Discard { host, machine } if button == 0 => {
+			super::cloud::discarded(app, host, &machine);
 		},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		Ask::StopKickoff if button == 0 => super::kickoff::stop(app),
+		Ask::StopCloud if button == 0 => super::cloud::stop(app),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Ask::SendPrograms { tab } if button == 0 => super::cloud::send(app, tab),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Ask::BringBack { tab } if button < 2 => super::cloud::return_tab(app, tab, button == 0),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Ask::CloudBusy => super::cloud::busy_answered(app, button == 0),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Ask::DiscoverSignIns { root, fix } if button == 0 => {
+			super::cloud::start_discovery(app, root, fix);
+		},
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Ask::DiscardDiscovery { sandbox } => {
+			if button == 0 {
+				super::cloud::discard_discovery(app, &sandbox);
+			} else {
+				super::cloud::keep_discovery(app);
+			}
+		},
 		_ => return true,
 	}
 	app.render();

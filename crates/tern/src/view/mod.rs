@@ -51,6 +51,10 @@ pub mod caret_list;
 pub mod carly;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod clawdi;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod cloud;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod cloud_env;
 pub mod commands;
 pub mod complete;
 mod composer;
@@ -79,8 +83,6 @@ pub mod hosts;
 pub mod inbox;
 pub(crate) mod keymap;
 pub(crate) mod keys;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-pub mod kickoff;
 pub mod lightbox;
 pub mod melt;
 pub mod menus;
@@ -204,7 +206,8 @@ const SHEETS: &[Sheet] = &[
 	sheet!("complete.css", "../../styles/complete.css"),
 	sheet!("gate.css", "../../styles/gate.css"),
 	sheet!("update.css", "../../styles/update.css"),
-	sheet!("kickoff.css", "../../styles/kickoff.css"),
+	sheet!("cloud.css", "../../styles/cloud.css"),
+	sheet!("cloud-env.css", "../../styles/cloud-env.css"),
 	sheet!("git.css", "../../styles/git.css"),
 	sheet!("git-graph.css", "../../styles/git-graph.css"),
 	sheet!("git-inspector.css", "../../styles/git-inspector.css"),
@@ -410,9 +413,12 @@ pub struct Tern {
 	/// The omp manager: where Tern's omp stands.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub omp:            omp::View,
-	/// Kick off to cloud: the running job, the machines, the progress pills.
+	/// Send to cloud: the running job, the machines, the progress pills.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	pub kickoff:        kickoff::View,
+	pub cloud:          cloud::View,
+	/// The Cloud environment… sheet, while it is open.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub cloud_env:      cloud_env::Sheet,
 	/// What the git blocks and the Files pane's git tabs share.
 	pub git:            git::Git,
 	/// Carly, the assistant: her pill, last answer and agent.
@@ -524,7 +530,9 @@ impl Tern {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			omp: omp::View::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			kickoff: kickoff::View::default(),
+			cloud: cloud::View::default(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			cloud_env: cloud_env::Sheet::default(),
 			git,
 			carly: carly::Carly::default(),
 			#[cfg(not(target_arch = "wasm32"))]
@@ -560,7 +568,7 @@ impl Tern {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		update::mount(&mut app);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		kickoff::mount(&mut app);
+		cloud::mount(&mut app);
 		git::mount(&mut app);
 		carly::mount(&mut app);
 		app.render();
@@ -623,7 +631,7 @@ impl Tern {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		update::sync(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		kickoff::sync(self);
+		cloud::sync(self);
 		carly::configure(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		daemon::offer(self);
@@ -719,7 +727,9 @@ impl Tern {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		omp::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		kickoff::poll(self);
+		cloud::poll(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		cloud_env::poll(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		crate::plugins::pending::poll(self);
 		carly::poll(self);

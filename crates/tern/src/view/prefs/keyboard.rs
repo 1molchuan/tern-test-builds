@@ -331,18 +331,10 @@ fn reset_prefix(app: &mut Tern, _: &()) {
 	app.session.settings.keymap_prefix = String::from(DEFAULT_PREFIX);
 }
 
-/// Whether Kick off to cloud is offered ([`crate::kickoff::enabled`]); the
-/// web client and iOS have no kickoff module, so it is always off there.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-fn kickoff() -> bool {
-	crate::kickoff::enabled()
-}
-
-/// Whether Kick off to cloud is offered: always off where the app cannot
-/// kick off (the web client and iOS).
-#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-const fn kickoff() -> bool {
-	false
+/// Whether Send to cloud is offered: builds with the `cloud` feature on a
+/// desktop (`cfg(cloud)`, build.rs).
+const fn cloud() -> bool {
+	cfg!(cloud)
 }
 
 /// Every row, by topic and order: every action bound now or by default,
@@ -365,8 +357,13 @@ fn rows(settings: &Settings) -> Vec<Rc<Row>> {
 		.collect();
 	let bound = keymap.binds().iter().chain(defaults.binds());
 	for action in bound.flat_map(|(_, actions)| actions).chain(&commands) {
-		// Kick off to cloud only behind its flag.
-		let unsupported = matches!(action, Action::Run(Command::KickOff)) && !kickoff();
+		// Send to cloud and cloud environments only in builds that offer them.
+		let unsupported = matches!(
+			action,
+			Action::Run(
+				Command::SendToCloud | Command::CloudEnvironment | Command::SetUpCloudEnvironment
+			)
+		) && !cloud();
 		if !unsupported && !all.contains(&action) {
 			all.push(action);
 		}
@@ -763,7 +760,9 @@ const fn topic(command: Command) -> usize {
 		| Command::AddRemoteHost
 		| Command::NewSessionOnHost
 		| Command::DisconnectHost
-		| Command::KickOff => 0,
+		| Command::SendToCloud
+		| Command::CloudEnvironment
+		| Command::SetUpCloudEnvironment => 0,
 		Command::NewShellBlock
 		| Command::NewAgentBlock
 		| Command::NewBrowserBlock
@@ -844,11 +843,11 @@ mod tests {
 				.any(|r| r.label == Command::SignOut.label() && r.chords.is_empty())
 		);
 		assert!(rows.iter().all(|r| !r.changed && r.topic < TOPICS.len()));
-		// Kick off to cloud ships behind its flag: no row while it is off.
+		// Send to cloud has a row only in builds that offer it.
 		assert_eq!(
-			rows.iter().any(|r| r.label == Command::KickOff.label()),
-			super::kickoff(),
-			"the Kick off to cloud row follows the feature flag"
+			rows.iter().any(|r| r.label == Command::SendToCloud.label()),
+			super::cloud(),
+			"the Send to cloud row follows cfg(cloud)"
 		);
 	}
 

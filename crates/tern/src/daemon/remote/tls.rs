@@ -94,8 +94,14 @@ impl HostKey {
 		Self::load_or_create_with_seed(dir, None)
 	}
 
-	/// Loads an existing identity, or mixes fresh OS randomness with a boot seed.
+	/// Loads an existing identity, or mixes fresh OS randomness with a boot
+	/// seed.
 	pub(super) fn load_or_create_seeded(dir: &Path, seed: &[u8; 32]) -> io::Result<Self> {
+		match std::fs::metadata(dir.join("host_key")) {
+			Ok(_) => return Self::load_or_create(dir),
+			Err(error) if error.kind() == io::ErrorKind::NotFound => {},
+			Err(error) => return Err(error),
+		}
 		let mut random = [0; 32];
 		getrandom::fill(&mut random).map_err(io::Error::other)?;
 		Self::load_or_create_seeded_random(dir, seed, &random)
@@ -113,7 +119,7 @@ impl HostKey {
 		Self::load_or_create_with_seed(dir, Some(hash.finalize().into()))
 	}
 
-	fn load_or_create_with_seed(dir: &Path, seed: Option<[u8; 32]>) -> io::Result<Self> {
+	fn load_or_create_with_seed(dir: &Path, new_seed: Option<[u8; 32]>) -> io::Result<Self> {
 		let _span = tracing::debug_span!("host_key_load", path = %dir.display()).entered();
 		let key_path = dir.join("host_key");
 		let cert_path = dir.join("host_cert.der");
@@ -121,7 +127,7 @@ impl HostKey {
 		let key = match std::fs::read(&key_path) {
 			Ok(der) => rcgen::KeyPair::try_from(der.as_slice()).map_err(bad)?,
 			Err(error) if error.kind() == io::ErrorKind::NotFound => {
-				let key = if let Some(seed) = seed {
+				let key = if let Some(seed) = new_seed {
 					let mut der = vec![0x30, 0x2e, 0x02, 0x01, 0x00];
 					der.extend_from_slice(&ED25519_PKCS8_SEED);
 					der.extend_from_slice(&seed);
@@ -400,6 +406,22 @@ pub(super) fn exporter(conn: &Conn) -> io::Result<[u8; 32]> {
 #[cfg(all(test, unix, not(target_os = "ios")))]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn seeded_keys_mix_both_inputs_and_keep_existing_keys() {
+		let root = tempfile::tempdir().unwrap();
+		let first =
+			HostKey::load_or_create_seeded_random(&root.path().join("a"), &[1; 32], &[2; 32]).unwrap();
+		let random_changed =
+			HostKey::load_or_create_seeded_random(&root.path().join("b"), &[1; 32], &[3; 32]).unwrap();
+		let seed_changed =
+			HostKey::load_or_create_seeded_random(&root.path().join("c"), &[4; 32], &[2; 32]).unwrap();
+		assert_ne!(first.fingerprint(), random_changed.fingerprint());
+		assert_ne!(first.fingerprint(), seed_changed.fingerprint());
+		let kept =
+			HostKey::load_or_create_seeded_random(&root.path().join("a"), &[5; 32], &[6; 32]).unwrap();
+		assert_eq!(first.fingerprint(), kept.fingerprint());
+	}
 
 	#[test]
 	fn the_host_key_is_made_once_and_kept() {

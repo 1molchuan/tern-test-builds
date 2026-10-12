@@ -49,6 +49,12 @@
 //! for a pending patch of an update. Any problem: the whole file. That
 //! file is only ever read. The report says which it was ([`Via`]).
 //!
+//! A pinned install ([`Root::install_pinned`], what `tern cloud apply` needs
+//! to resume a conversation with the omp that wrote it) puts one exact
+//! version (`GET /api/products/omp/versions/{version}/{target}`) in
+//! `versions` beside the managed build, leaving `bin/omp` alone; where Tern
+//! runs no build yet it becomes the managed `bin/omp`.
+//!
 //! A desktop window whose user's shells find no `omp` at all, on a machine
 //! where Tern doesn't manage omp, offers once to install it
 //! ([`claim_offer`]; `view::omp` asks).
@@ -164,6 +170,17 @@ impl Root {
 	/// `bin/omp`: the command.
 	pub fn command(&self) -> PathBuf {
 		self.bin().join(EXE)
+	}
+
+	/// Installs omp `version` exactly from the build service
+	/// ([`update::build_url`]) for this machine's target, beside the build
+	/// `bin/omp` runs (which stays), or as `bin/omp` when Tern runs none
+	/// here yet; its executable.
+	///
+	/// # Errors
+	/// No such build for this target, or the download or install failed.
+	pub fn install_pinned(&self, version: &str) -> Result<PathBuf, String> {
+		pin(self, &update::build_url(), update::target(), version)
 	}
 
 	/// `versions`.
@@ -759,7 +776,7 @@ fn native(file: &Path) -> bool {
 
 /// The version in `omp --version`'s output (`omp/18.8.6`, maybe more
 /// after it).
-fn version_in(out: &[u8]) -> Option<String> {
+pub fn version_in(out: &[u8]) -> Option<String> {
 	String::from_utf8_lossy(out)
 		.split_whitespace()
 		.find_map(|word| word.strip_prefix("omp/"))
@@ -851,6 +868,24 @@ fn install(
 	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Installed, String> {
 	let _span = tracing::debug_span!("omp_install", version = %offer.version).entered();
+	let via = fetch(root, offer, base, progress)?;
+	switch(root, &offer.version).map_err(|e| format!("{}: {e}", root.command().display()))?;
+	tracing::info!(version = %offer.version, "omp installed");
+	Ok(Installed { version: offer.version.clone(), sha256: offer.sha256.clone(), via })
+}
+
+/// Puts `offer`'s executable in `versions` as [`install`] does, without
+/// touching `bin/omp`: how it got there, `None` when a checked copy was
+/// there already.
+///
+/// # Errors
+/// As [`install`]'s.
+fn fetch(
+	root: &Root,
+	offer: &Offer,
+	base: Option<&Base<'_>>,
+	progress: &mut dyn FnMut(u64, u64),
+) -> Result<Option<Via>, String> {
 	let fail = |what: &Path, e: io::Error| format!("{}: {e}", what.display());
 	root.write_manager().map_err(|e| fail(root.dir(), e))?;
 	let versions = root.versions();
@@ -902,9 +937,50 @@ fn install(
 				fail(&file, e)
 			})?;
 	}
-	switch(root, &offer.version).map_err(|e| fail(&root.command(), e))?;
-	tracing::info!(version = %offer.version, "omp installed");
-	Ok(Installed { version: offer.version.clone(), sha256: offer.sha256.clone(), via })
+	Ok(via)
+}
+
+/// Installs omp `version` exactly (`GET /api/products/omp/versions/
+/// {version}/{target}` at `base`, checked as every install is) into
+/// `versions`, under the check lock, and returns its executable. `bin/omp`
+/// stays as it is when Tern runs another build already; on a machine where
+/// Tern runs none, the pinned build becomes the managed `bin/omp`.
+///
+/// # Errors
+/// The version can't name a file, the build service has no build of it for
+/// `target`, or the install failed ([`install`]).
+fn pin(root: &Root, base: &str, target: &str, version: &str) -> Result<PathBuf, String> {
+	let _span = tracing::debug_span!("omp_pin", version).entered();
+	if !plain(version) {
+		return Err(format!("omp version {version:?} can't be installed"));
+	}
+	let lock_error = |e: io::Error| format!("{}: {e}", root.dir().display());
+	let _lock = root.lock(CHECK_LOCK).map_err(lock_error)?;
+	let offer = published(base, target, version)?
+		.ok_or_else(|| format!("omp {version} has no build for {target}"))?;
+	let state = root.load();
+	let current = state
+		.installed
+		.as_ref()
+		.filter(|i| root.version_file(&i.version).is_file() && root.command().is_file());
+	// A version's answer carries no patch: the file comes whole (or is
+	// there already).
+	let via = fetch(root, &offer, None, &mut |_, _| {})?;
+	if current.is_none() {
+		switch(root, &offer.version).map_err(|e| format!("{}: {e}", root.command().display()))?;
+		root
+			.update(|state| {
+				state.managed = true;
+				state.installed = Some(Installed {
+					version: offer.version.clone(),
+					sha256: offer.sha256.clone(),
+					via,
+				});
+			})
+			.map_err(lock_error)?;
+	}
+	tracing::info!(version, managed = current.is_none(), "pinned omp installed");
+	Ok(root.version_file(&offer.version))
 }
 
 /// Makes `offer`'s executable at `staged` from `old` (an executable, only

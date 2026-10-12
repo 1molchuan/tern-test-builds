@@ -121,6 +121,8 @@ toml.workspace = true
 stencil-hpatch.workspace = true
 stencil-acp.workspace = true
 stencil-acpchat.workspace = true
+# Send to cloud's machines: the E2B API client (`cloud::provider`).
+stencil-e2b.workspace = true
 
 # The desktop pet (Clawdi) the palette turns on (`view::clawdi`): its window,
 # agent hooks and usage limits, on the hosts that open its window.
@@ -156,6 +158,12 @@ data-encoding.workspace = true
 sha2.workspace = true
 
 [features]
+default = ["cloud"]
+# Send to cloud, Bring back from cloud and cloud environments in the palette,
+# tab menu and Settings › Hosts › Cloud (`cfg(cloud)`, build.rs). On in dev
+# builds, off in what CI ships: tools/build/package-tern.sh builds the `ci`
+# profile with `--no-default-features`, hiding them until they're released.
+cloud = []
 # Luau's native code generator for plugins: release builds turn it on
 # (tools/build/package-tern.sh, the justfile's `tern_release`); dev builds
 # interpret plugins and skip compiling it.

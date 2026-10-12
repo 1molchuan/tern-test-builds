@@ -15,11 +15,11 @@
 //!    the tools the next steps use. That names the build target.
 //! 3. **Install**, unless a `tern` there has what setting up takes (an older
 //!    one, the system's included, is left as it is): the build service's newest
-//!    build of that target (or the kick off's development override,
-//!    [`BUILD_URL_ENV`]), which the host downloads with `curl` or `wget` and
-//!    checks, or else this machine downloads, checks and sends through `ssh`;
-//!    unpacked into `~/.local/share/tern/build` and linked as
-//!    `~/.local/bin/tern`. Never `sudo`.
+//!    build of that target (or Send to cloud's matching Linux architecture
+//!    override), which the host downloads with `curl` or `wget` and checks, or
+//!    else this machine downloads, checks and sends through `ssh`; unpacked
+//!    into `~/.local/share/tern/build` and linked as `~/.local/bin/tern`. Never
+//!    `sudo`.
 //! 4. **Service**: this device's key ([`crate::device`]) goes into
 //!    `~/.ssh/authorized_keys` once. Unless a Tern service already runs there,
 //!    `tern remote install --user` and systemd (lingering, so the service
@@ -73,10 +73,11 @@ use super::{
 };
 use crate::{
 	account::{self, Access},
-	kickoff::{
-		cloud::Build,
-		job::{BUILD_SHA256_ENV, BUILD_URL_ENV, overridden},
+	cloud::job::{
+		BUILD_SHA256_ARM64_ENV, BUILD_SHA256_X86_64_ENV, BUILD_URL_ARM64_ENV, BUILD_URL_X86_64_ENV,
+		overridden,
 	},
+	daemon::remote::boot::Build,
 	update,
 };
 
@@ -1400,15 +1401,24 @@ impl<'a> Ssh<'a> {
 	/// development override, else the build service's newest.
 	fn build(&self, access: Option<&Access>, target: &str) -> Result<(Build, String), Halt> {
 		let step = SetupStep::Install;
-		if let Some(build) = overridden(env::var(BUILD_URL_ENV).ok(), env::var(BUILD_SHA256_ENV).ok())
+		let overrides = match target {
+			"linux-x86_64" => Some((BUILD_URL_X86_64_ENV, BUILD_SHA256_X86_64_ENV)),
+			"linux-arm64" => Some((BUILD_URL_ARM64_ENV, BUILD_SHA256_ARM64_ENV)),
+			_ => None,
+		};
+		if let Some((url, sha)) = overrides
+			&& let Some(build) = overridden(env::var(url).ok(), env::var(sha).ok())
 		{
 			return Ok((build, String::from("the development build of Tern")));
 		}
-		// What to do about not getting a build; development builds have no
-		// account, so the override is the way there.
-		let fix = format!(
-			"sign in to Stencil in a Tern window (or, for development, set {BUILD_URL_ENV} and \
-			 {BUILD_SHA256_ENV} to a {target} archive and its SHA-256) and try again"
+		let fix = overrides.map_or_else(
+			|| String::from("sign in to Stencil in a Tern window and try again"),
+			|(url, sha)| {
+				format!(
+					"sign in to Stencil in a Tern window (or, for development, set {url} and {sha} to \
+					 a {target} archive and its SHA-256) and try again"
+				)
+			},
 		);
 		let host = self.host();
 		let access = access.ok_or_else(|| {

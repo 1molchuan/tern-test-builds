@@ -43,6 +43,7 @@ pub fn host_info(app: &Tern, host: &Host) -> Value {
 	};
 	let (state, detail) = match &host.state {
 		HostState::Connecting => ("connecting", Value::Null),
+		HostState::Resuming => ("resuming", Value::Null),
 		HostState::Connected => ("connected", Value::Null),
 		HostState::Stalled => ("stalled", Value::Null),
 		HostState::Verify(fingerprint) => ("verify", json!({ "fingerprint": fingerprint })),

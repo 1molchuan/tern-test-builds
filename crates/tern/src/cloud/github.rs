@@ -1,9 +1,9 @@
-//! The GitHub token a kick off sends.
+//! The GitHub token Send to cloud sends.
 //!
 //! What the user's own tools hold, in a pane's environment
 //! ([`stencil_login::env`]): `gh auth token` first, else what git's credential
 //! helper stores for `https://github.com` (`git credential fill`, prompts
-//! off). On the machine, `tern kickoff apply` signs `gh` in with it and
+//! off). On the machine, `tern cloud apply` signs `gh` in with it and
 //! points git's credential helper at `gh`, so private remotes clone and
 //! push there as here.
 

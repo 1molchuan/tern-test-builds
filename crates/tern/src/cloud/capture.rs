@@ -9,7 +9,8 @@
 //! [`super::apply`] rebuilds HEAD, the index and the working tree from
 //! them on the machine. Nothing here touches the user's index, working
 //! tree or branches: only loose objects are added, as `git stash create`
-//! does.
+//! does. [`Capture::tip`] makes the same two commits from a branch tip's
+//! tree alone (a discovery's clean checkout).
 
 use std::{
 	fs,
@@ -22,11 +23,11 @@ use stencil_git::{GitConfig, GitError, Identity, Repo};
 
 use super::{
 	BUNDLE, REF,
-	manifest::{GitUser, Manifest, Remote},
+	manifest::{Checkout, GitUser, Remote},
 };
 
 /// Author and committer of the two synthetic commits.
-const AUTHOR: (&str, &str) = ("Tern", "kickoff@tern.invalid");
+const AUTHOR: (&str, &str) = ("Tern", "cloud@tern.invalid");
 
 /// A captured checkout: what the machine is told, the repository it came
 /// from and the temporary directory holding the working copy of the index
@@ -34,7 +35,7 @@ const AUTHOR: (&str, &str) = ("Tern", "kickoff@tern.invalid");
 #[derive(Debug)]
 pub struct Capture {
 	/// What the machine is told.
-	pub manifest: Manifest,
+	pub checkout: Checkout,
 	repo:         Repo,
 	dir:          PathBuf,
 }
@@ -44,16 +45,56 @@ impl Capture {
 	/// patterns of ignored files to carry (`**/.env`), `git` the settings
 	/// of Tern's git blocks (the git executable; its identity is replaced,
 	/// the synthetic commits are Tern's). Fails on a directory outside a
-	/// repository, mid-merge, or when git fails.
+	/// repository, mid-merge, or when git fails. The destination defaults
+	/// to `~/<projectname>` and the bundle to [`BUNDLE`]; the window may
+	/// replace both before sending.
 	pub fn new(dir: &Path, include: &[String], git: GitConfig) -> Result<Self, String> {
+		Self::with(dir, git, |repo, temp| snapshot(repo, temp, include))
+	}
+
+	/// Snapshots branch `branch` at its tip `commit` in the checkout
+	/// containing `dir` as a clean checkout of it: the index and the working
+	/// tree are the tip's tree, so nothing uncommitted, nothing past the tip
+	/// and no ignored file travels (a discovery's source). The checkout
+	/// itself is untouched.
+	pub fn tip(dir: &Path, branch: &str, commit: &str, git: GitConfig) -> Result<Self, String> {
+		Self::with(dir, git, |repo, _| {
+			let tree = git_tree(repo, commit)?;
+			let (index, worktree) = synthetic(repo, Some(commit), &tree, &tree)?;
+			let (remote, merge) = upstream(repo, Some(branch))?;
+			let name = super::project_name(&repo.root);
+			Ok(Checkout {
+				dir: format!("~/{name}"),
+				name,
+				bundle: String::from(BUNDLE),
+				branch: Some(branch.to_owned()),
+				head: Some(commit.to_owned()),
+				index,
+				worktree,
+				remote,
+				merge,
+				full: false,
+				user: user(repo)?,
+				environment: None,
+			})
+		})
+	}
+
+	/// Opens the checkout containing `dir` with Tern's identity and makes
+	/// the temporary directory, in which `checkout` describes it.
+	fn with(
+		dir: &Path,
+		git: GitConfig,
+		checkout: impl FnOnce(&Repo, &Path) -> Result<Checkout, String>,
+	) -> Result<Self, String> {
 		let config = GitConfig {
 			identity: Some(Identity { name: AUTHOR.0.into(), email: AUTHOR.1.into() }),
 			..git
 		};
 		let repo = Repo::open(dir, config).map_err(|e| e.to_string())?;
 		let dir = temp_dir()?;
-		match snapshot(&repo, &dir, include) {
-			Ok(manifest) => Ok(Self { manifest, repo, dir }),
+		match checkout(&repo, &dir) {
+			Ok(checkout) => Ok(Self { checkout, repo, dir }),
 			Err(why) => {
 				let _ = fs::remove_dir_all(&dir);
 				Err(why)
@@ -61,18 +102,29 @@ impl Capture {
 		}
 	}
 
-	/// Writes the bundle carrying the working-tree commit (`kickoff.bundle`
+	/// Writes the bundle carrying the working-tree commit (`cloud.bundle`
 	/// in the temporary directory) and returns its path: what the remote
 	/// lacks, or the whole history with `full` or without a remote, which
-	/// the manifest then says.
+	/// the checkout then says.
 	pub fn bundle(&mut self, full: bool) -> Result<PathBuf, String> {
-		let full = full || self.manifest.remote.is_none();
+		self.write_bundle(full || self.checkout.remote.is_none(), None)
+	}
+
+	/// Carries only objects absent from the environment build's commit.
+	/// The caller must have verified that commit exists locally.
+	pub fn bundle_against(&mut self, commit: &str) -> Result<PathBuf, String> {
+		self.write_bundle(false, Some(commit))
+	}
+
+	fn write_bundle(&mut self, full: bool, commit: Option<&str>) -> Result<PathBuf, String> {
 		let path = self.dir.join(BUNDLE);
-		git(&self.repo, &["update-ref", REF, &self.manifest.worktree], None)?;
+		git(&self.repo, &["update-ref", REF, &self.checkout.worktree], None)?;
 		let args = ["bundle", "create"];
 		let mut command = self.repo.command(&args).map_err(|e| message(&args, e))?;
 		command.arg(&path).arg(REF);
-		if let (false, Some(remote)) = (full, &self.manifest.remote) {
+		if let Some(commit) = commit {
+			command.arg("--not").arg(commit);
+		} else if let (false, Some(remote)) = (full, &self.checkout.remote) {
 			command
 				.arg("--not")
 				.arg(format!("--remotes={}", remote.name));
@@ -81,7 +133,7 @@ impl Capture {
 		let deleted = git(&self.repo, &["update-ref", "-d", REF], None);
 		created?;
 		deleted?;
-		self.manifest.full = full;
+		self.checkout.full = full;
 		Ok(path)
 	}
 }
@@ -94,13 +146,13 @@ impl Drop for Capture {
 	}
 }
 
-/// A fresh private directory `tern-kickoff-<pid>-<nanos>` under the
+/// A fresh private directory `tern-cloud-<pid>-<nanos>` under the
 /// temporary directory.
-fn temp_dir() -> Result<PathBuf, String> {
+pub(super) fn temp_dir() -> Result<PathBuf, String> {
 	let nanos = SystemTime::now()
 		.duration_since(UNIX_EPOCH)
 		.map_or(0, |d| d.as_nanos());
-	let dir = std::env::temp_dir().join(format!("tern-kickoff-{}-{nanos}", std::process::id()));
+	let dir = std::env::temp_dir().join(format!("tern-cloud-{}-{nanos}", std::process::id()));
 	#[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets the directory's mode"))]
 	let mut builder = fs::DirBuilder::new();
 	#[cfg(unix)]
@@ -111,44 +163,23 @@ fn temp_dir() -> Result<PathBuf, String> {
 	Ok(dir)
 }
 
-/// The manifest of `repo`: HEAD and the branch, the two synthetic commits
+/// The checkout of `repo`: HEAD and the branch, the two synthetic commits
 /// (through a copy of the index in `dir`), the remote, the upstream and
 /// the identity.
-fn snapshot(repo: &Repo, dir: &Path, include: &[String]) -> Result<Manifest, String> {
+fn snapshot(repo: &Repo, dir: &Path, include: &[String]) -> Result<Checkout, String> {
 	let head = optional(repo, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])?;
 	let branch = optional(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"])?;
 	let index_tree = git(repo, &["write-tree"], None)
 		.map_err(|_| format!("Finish or abort the merge in {} first", repo.root.display()))?;
 	let worktree_tree = worktree_tree(repo, dir, include)?;
-	let mut args = vec!["commit-tree", "--no-gpg-sign", index_tree.as_str()];
-	if let Some(head) = &head {
-		args.extend(["-p", head.as_str()]);
-	}
-	args.extend(["-m", "Tern kickoff: index"]);
-	let index = git(repo, &args, None)?;
-	let worktree = git(
-		repo,
-		&[
-			"commit-tree",
-			"--no-gpg-sign",
-			worktree_tree.as_str(),
-			"-p",
-			index.as_str(),
-			"-m",
-			"Tern kickoff: working tree",
-		],
-		None,
-	)?;
+	let (index, worktree) = synthetic(repo, head.as_deref(), &index_tree, &worktree_tree)?;
 	let (remote, merge) = upstream(repo, branch.as_deref())?;
-	let user = match (
-		optional(repo, &["config", "--get", "user.name"])?,
-		optional(repo, &["config", "--get", "user.email"])?,
-	) {
-		(Some(name), Some(email)) => Some(GitUser { name, email }),
-		_ => None,
-	};
-	Ok(Manifest {
-		name: super::project_name(&repo.root),
+	let user = user(repo)?;
+	let name = super::project_name(&repo.root);
+	Ok(Checkout {
+		dir: format!("~/{name}"),
+		name,
+		bundle: String::from(BUNDLE),
 		branch,
 		head,
 		index,
@@ -157,8 +188,56 @@ fn snapshot(repo: &Repo, dir: &Path, include: &[String]) -> Result<Manifest, Str
 		merge,
 		full: false,
 		user,
-		github: false,
+		environment: None,
 	})
+}
+
+/// The two synthetic commits: the index's (tree `index_tree`, parent
+/// `head`) and the working tree's (tree `worktree_tree`, parent the index's).
+fn synthetic(
+	repo: &Repo,
+	head: Option<&str>,
+	index_tree: &str,
+	worktree_tree: &str,
+) -> Result<(String, String), String> {
+	let mut args = vec!["commit-tree", "--no-gpg-sign", index_tree];
+	if let Some(head) = head {
+		args.extend(["-p", head]);
+	}
+	args.extend(["-m", "Tern cloud: index"]);
+	let index = git(repo, &args, None)?;
+	let worktree = git(
+		repo,
+		&[
+			"commit-tree",
+			"--no-gpg-sign",
+			worktree_tree,
+			"-p",
+			index.as_str(),
+			"-m",
+			"Tern cloud: working tree",
+		],
+		None,
+	)?;
+	Ok((index, worktree))
+}
+
+/// Commit `commit`'s tree.
+fn git_tree(repo: &Repo, commit: &str) -> Result<String, String> {
+	git(repo, &["rev-parse", "--verify", &format!("{commit}^{{tree}}")], None)
+}
+
+/// The git identity set in `repo`, when both name and email are.
+fn user(repo: &Repo) -> Result<Option<GitUser>, String> {
+	Ok(
+		match (
+			optional(repo, &["config", "--get", "user.name"])?,
+			optional(repo, &["config", "--get", "user.email"])?,
+		) {
+			(Some(name), Some(email)) => Some(GitUser { name, email }),
+			_ => None,
+		},
+	)
 }
 
 /// The tree of the working tree: a copy of the index in `dir` with every
@@ -184,22 +263,13 @@ fn worktree_tree(repo: &Repo, dir: &Path, include: &[String]) -> Result<String, 
 	};
 	staged(&["add", "--all"], None)?;
 	if !include.is_empty() {
-		let mut args = vec![
-			"ls-files",
-			"-z",
-			"--others",
-			"--ignored",
-			"--exclude-standard",
-			"--directory",
-			"--no-empty-directory",
-			"--",
-		];
+		let mut args = vec!["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"];
 		let specs: Vec<String> = include.iter().map(|p| format!(":(glob){p}")).collect();
 		args.extend(specs.iter().map(String::as_str));
 		let listed = staged(&args, None)?;
 		let files: Vec<u8> = listed
 			.split(|&b| b == 0)
-			.filter(|entry| !entry.is_empty() && entry.last() != Some(&b'/'))
+			.filter(|entry| !entry.is_empty())
 			.flat_map(|entry| entry.iter().copied().chain([0]))
 			.collect();
 		if !files.is_empty() {

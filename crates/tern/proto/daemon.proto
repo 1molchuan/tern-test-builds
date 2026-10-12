@@ -669,6 +669,12 @@ message PaneInfo {
   // `cwd` is where the tmux pane a tmux client in front of it shows works,
   // which its shell cannot report: windows take it over the shell's.
   bool followed = 13;
+  // The session file the omp it runs reported (`omp_session_file`).
+  optional string omp_session_file = 14;
+  // Milliseconds since its program last wrote output.
+  uint64 quiet_ms = 15;
+  // Its program says it is mid-work (OSC 7501 working or blocked).
+  bool working = 16;
 }
 
 // One process of a pane.

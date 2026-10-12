@@ -655,7 +655,7 @@ fn mount_head(ui: &mut stencil_ui::Ui<Tern>, list: NodeId, head: &Head) {
 	let (class, state) = match &head.state {
 		HostState::Connected if head.local => ("tn-vt-host", String::from(hosts::THIS_MACHINE_LABEL)),
 		HostState::Connected => ("tn-vt-host", String::new()),
-		HostState::Connecting | HostState::Reconnecting { .. } => {
+		HostState::Connecting | HostState::Resuming | HostState::Reconnecting { .. } => {
 			("tn-vt-host busy", head.state.describe())
 		},
 		HostState::Stalled => ("tn-vt-host busy", String::from("No answer…")),

@@ -1,5 +1,5 @@
 //! Helper programs run with a deadline and an output cap: the `tailscale`
-//! CLI, `git` and `gh` for kick off. A program that runs late or writes
+//! CLI, `git` and `gh` for Send to cloud. A program that runs late or writes
 //! too much is killed; either way it is reaped before [`output`] returns.
 //! One that fails says so with the start of what it wrote to standard
 //! error ([`head`]).

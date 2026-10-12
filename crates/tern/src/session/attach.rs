@@ -722,7 +722,7 @@ impl Session {
 	/// with a tab (this machine: in place of the window's fresh tab, which
 	/// never started, where the launch asked for); a remote host asked to
 	/// open at a project ([`Session::open_fresh_at`]) gets that session, at
-	/// its folder.
+	/// its folder, or with the tab sent there ([`hosts::StartTab`]).
 	fn fresh_host(&mut self, host: HostId, mode: Adopt) {
 		let mut launch = Vec::new();
 		if host == LOCAL {
@@ -738,18 +738,20 @@ impl Session {
 		}
 		let id = self.id_on(host);
 		let start = self.host_mut(host).and_then(|h| h.start.take());
-		let (name, home) = match (host == LOCAL, start) {
-			(true, _) => (String::from(DEFAULT_SPACE), self.home.clone()),
-			(false, Some(start)) => (start.name, start.cwd),
-			(false, None) => (String::from(DEFAULT_SPACE), hosts::remote_home()),
+		let (name, home, sent) = match (host == LOCAL, start) {
+			(true, _) => (String::from(DEFAULT_SPACE), self.home.clone(), None),
+			(false, Some(start)) => (start.name, start.cwd, start.tab),
+			(false, None) => (String::from(DEFAULT_SPACE), hosts::remote_home(), None),
 		};
 		self
 			.spaces
 			.push(Space { id, name, locked: false, note: None, park: Park::default() });
 		let shown = self.tab().map(|t| t.id);
 		let current = self.space;
-		if launch.is_empty() {
-			self.open_tab(id, home);
+		match sent {
+			Some(sent) => self.open_sent(id, home, &sent),
+			None if launch.is_empty() => self.open_tab(id, home),
+			None => {},
 		}
 		for (cwd, command) in launch {
 			self.open_launch(id, cwd, command);
@@ -763,6 +765,39 @@ impl Session {
 				.unwrap_or(0);
 			self.touch();
 		}
+	}
+
+	/// Opens `sent` in space `space`: its splits built from its spec, each
+	/// pane typed its line, its focus and color set; one pane at `home` when
+	/// the spec builds nothing.
+	pub(crate) fn open_sent(&mut self, space: u64, home: PathBuf, sent: &hosts::StartTab) {
+		let (tab, missing) = self.build_tab(space, &sent.spec);
+		if !missing.is_empty() {
+			tracing::warn!(?missing, "sent tab panes missing");
+		}
+		let Some(tab) = tab else {
+			self.open_tab(space, home);
+			return;
+		};
+		let leaves = self
+			.tabs
+			.iter()
+			.find(|t| t.id == tab)
+			.map_or_default(|t| t.root.leaves());
+		for (&pane, typed) in leaves.iter().zip(&sent.typed) {
+			if let Some(line) = typed
+				&& let Some(term) = self.pane_mut(pane).and_then(|p| p.term.as_mut())
+			{
+				// A new shell takes what is typed before its first prompt.
+				term.write(format!("{line}\r").as_bytes());
+			}
+		}
+		if let Some(&focus) = leaves.get(sent.focus)
+			&& let Some(at) = self.tabs.iter().position(|t| t.id == tab)
+		{
+			self.tabs[at].focus = focus;
+		}
+		self.color_tab(tab, sent.color);
 	}
 
 	/// Makes this the window of key `key` (empty: the first window), before
@@ -2035,6 +2070,9 @@ mod tests {
 				keep_open: false,
 				title: String::new(),
 				followed: false,
+				omp_session_file: None,
+				quiet_ms: 0,
+				working: false,
 			}],
 			clients: Vec::new(),
 		};
@@ -2558,5 +2596,49 @@ mod tests {
 		// Launched, a folder opens a tab of its own.
 		s.launch_in(PathBuf::from("/c"), None);
 		assert_eq!(shown(&s).len(), 3);
+	}
+
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[test]
+	fn a_sent_tab_opens_with_its_splits_sizes_focus_name_and_color() {
+		use crate::{
+			cloud::tab::Layout,
+			layout::{Axis, Split},
+		};
+		let split = |id, axis, ratio, a, b| {
+			Node::Split(Split { id, axis, ratio, a: Box::new(a), b: Box::new(b) })
+		};
+		let sent = split(
+			1,
+			Axis::Row,
+			0.3,
+			split(2, Axis::Column, 0.6, Node::Leaf(11), Node::Leaf(12)),
+			Node::Leaf(13),
+		);
+		let (layout, _) = Layout::of(&sent);
+		let spec = layout.spec(Some(String::from("work")), &mut |n| super::super::Launch {
+			cwd: Some(PathBuf::from(format!("/m/{n}"))),
+			..super::super::Launch::default()
+		});
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let before = s.tabs.len();
+		s.open_sent(s.space, PathBuf::from("/tmp"), &hosts::StartTab {
+			spec,
+			typed: vec![None, None, None],
+			focus: 1,
+			color: Some(TabColor::Teal),
+		});
+		assert_eq!(s.tabs.len(), before + 1);
+		let tab = s.tabs.last().expect("the sent tab").clone();
+		let (opened, leaves) = Layout::of(&tab.root);
+		assert_eq!(opened, layout, "the same splits and sizes, leaves in the same order");
+		let cwds: Vec<PathBuf> = leaves
+			.iter()
+			.map(|&id| s.pane(id).expect("a pane").cwd.clone())
+			.collect();
+		assert_eq!(cwds, [PathBuf::from("/m/0"), PathBuf::from("/m/1"), PathBuf::from("/m/2")]);
+		assert_eq!(tab.focus, leaves[1]);
+		assert_eq!(tab.name.as_deref(), Some("work"));
+		assert_eq!(tab.color, Some(TabColor::Teal));
 	}
 }

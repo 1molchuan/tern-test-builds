@@ -712,6 +712,114 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 	}
 }
 
+/* the tab menu's Send to cloud (menus.rs send_row): its label over three
+   size tiles in the spirit of System Settings' resolution picker — a bar
+   glyph growing Small → Large, the name, the spec in mono. The size Send
+   would pick (.rec) takes the accent tint and ring; a press sends. */
+.pop .mi-row.tn-szr {
+	flex-wrap: wrap;
+	row-gap: 6px;
+	height: auto;
+	padding-top: 8px;
+	padding-bottom: 6px;
+	> .sub {
+		flex-basis: 100%;
+		margin-left: 0;
+	}
+}
+.tn-szs {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 6px;
+	width: 100%;
+}
+.tn-sz {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 2px;
+	height: 54px;
+	padding: 7px 4px 6px;
+	border-radius: var(--r-ctl);
+	box-shadow: inset 0 0 0 1px var(--l2);
+	color: var(--t1);
+	transition:
+		transform 0.24s spring(240ms, 0),
+		background 0.12s var(--ease),
+		box-shadow 0.12s var(--ease);
+	&:hover {
+		background: var(--l1);
+	}
+	&:active {
+		transform: scale(0.97);
+	}
+	&:focus-visible {
+		outline: none;
+		box-shadow:
+			inset 0 0 0 1px var(--accent),
+			0 0 0 3px rgb(from var(--accent) r g b/18%);
+	}
+	&.rec {
+		background: rgb(from var(--accent) r g b/10%);
+		box-shadow: inset 0 0 0 1.25px rgb(from var(--accent) r g b/70%);
+		.tn-sz-g span {
+			background: var(--accent);
+		}
+		&:hover {
+			background: rgb(from var(--accent) r g b/15%);
+		}
+	}
+	&[disabled] {
+		color: var(--t4);
+		background: none;
+		transform: none;
+		.tn-sz-s,
+		.tn-sz-g span {
+			opacity: 0.5;
+		}
+	}
+}
+/* three bars rising like a meter; Small lights one, Default two, Large three */
+.tn-sz-g {
+	display: flex;
+	align-items: flex-end;
+	gap: 2px;
+	height: 13px;
+	margin-bottom: 1px;
+	span {
+		width: 3px;
+		border-radius: 1px;
+		background: var(--t2);
+		&:nth-child(1) {
+			height: 5px;
+		}
+		&:nth-child(2) {
+			height: 9px;
+		}
+		&:nth-child(3) {
+			height: 13px;
+		}
+	}
+}
+.tn-sz[data-size='small'] .tn-sz-g span:nth-child(n + 2),
+.tn-sz[data-size='default'] .tn-sz-g span:nth-child(3) {
+	background: var(--l4);
+}
+.tn-sz.rec[data-size='small'] .tn-sz-g span:nth-child(n + 2),
+.tn-sz.rec[data-size='default'] .tn-sz-g span:nth-child(3) {
+	background: rgb(from var(--accent) r g b/28%);
+}
+.tn-sz-n {
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 1.2;
+}
+.tn-sz-s {
+	font: 10.5px/1.2 var(--mono);
+	color: var(--t3);
+	white-space: nowrap;
+}
+
 /* tabs take dropped panes */
 .tt.drop,
 .nav-row.drop,

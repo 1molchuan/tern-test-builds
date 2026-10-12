@@ -322,6 +322,8 @@ pub mod git;
 pub mod identity;
 #[cfg(not(target_arch = "wasm32"))]
 mod json;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+mod keepalive;
 pub(crate) mod legacy;
 pub mod notebook;
 pub mod omp;
@@ -341,6 +343,8 @@ mod server;
 pub mod sqlite;
 #[cfg(not(target_arch = "wasm32"))]
 mod state;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub(crate) use state::typed_resume;
 #[cfg(not(target_arch = "wasm32"))]
 mod tmux;
 #[cfg(not(target_arch = "wasm32"))]

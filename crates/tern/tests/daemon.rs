@@ -1197,7 +1197,7 @@ fn an_upload_lands_whole_as_the_users_own_and_chunks_out_of_order_are_refused() 
 	let (script, _) = connect_cli(&d.socket);
 	let dir = std::env::temp_dir().join(format!("tern-put-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&dir);
-	let target = dir.join("nested").join("kickoff.bundle");
+	let target = dir.join("nested").join("cloud.bundle");
 	let payload: Vec<u8> = (0..(5 << 19)).map(|i| (i % 251) as u8).collect();
 	let mut reported = Vec::new();
 	let sent = script

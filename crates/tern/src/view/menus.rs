@@ -3,7 +3,9 @@
 //!
 //! The tab menus' vCPU and RAM sliders ([`limit_rows`]) edit a draft of the
 //! tab's resource limits; the draft applies when the menu closes, through
-//! [`guard::limit`].
+//! [`guard::limit`]. Under them, Send to cloud's size tiles ([`send_row`])
+//! send the tab at the size picked, the one the draft's limits call for
+//! ringed.
 
 use std::num::{NonZeroU16, NonZeroU32};
 
@@ -14,6 +16,8 @@ use stencil_termview::{GridMenu, TermHost};
 use stencil_ui::{Event, Key, Modifiers, NodeId, Tag, Ui, ui};
 
 use super::{Tern, ask, browser, commands::Command, file, guard, tabbar};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use crate::settings::cloud::MachineSize;
 use crate::{
 	limits::{Limits, Room},
 	session::{
@@ -50,13 +54,16 @@ pub struct Menus {
 #[derive(Clone, Copy, Debug)]
 struct Draft {
 	/// The menu's `.pop`.
-	menu: NodeId,
+	menu:  NodeId,
 	/// The tab.
-	tab:  u64,
+	tab:   u64,
 	/// Its limits when the menu opened.
-	was:  Limits,
+	was:   Limits,
 	/// The sliders' values.
-	now:  Limits,
+	now:   Limits,
+	/// The tab menu's Send to cloud tiles, smallest first, whose
+	/// recommended one follows `now` ([`recommend`]).
+	tiles: Option<[NodeId; 3]>,
 }
 
 /// Copies SVG figure `source` as an image (Copy Image on a figure): drawn
@@ -454,11 +461,11 @@ fn copy_item(label: &str, text: String) -> MenuItem<Tern> {
 }
 
 /// The tab menu, about the active tab (a secondary press on a tab selects
-/// it first): rename, tidy title, color label, resource limits, then new,
-/// move, lock its session and close.
+/// it first): rename, tidy title, color label, resource limits and Send to
+/// cloud, then new, move, lock its session and close.
 pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 	let s = &app.session;
-	let Some((id, color)) = s.tab().map(|t| (t.id, t.color)) else {
+	let Some((id, color, limits)) = s.tab().map(|t| (t.id, t.color, t.limits)) else {
 		open_at(app, x, y, vec![item(Command::NewTab)]);
 		return;
 	};
@@ -472,6 +479,21 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 		MenuItem::separator(),
 	];
 	items.extend(limit_rows(app, id));
+	#[cfg(cloud)]
+	let (send, tiles) = send_row(app, limits);
+	#[cfg(not(cloud))]
+	let _ = limits;
+	#[cfg(cloud)]
+	{
+		items.push(send);
+		if super::cloud::back_machine(app).is_some() {
+			let row = item(Command::BringBackFromCloud);
+			items.push(match super::cloud::back_unavailable(app) {
+				Some(why) => row.disabled(true).title(why),
+				None => row,
+			});
+		}
+	}
 	items.extend([MenuItem::separator(), item(Command::NewTab)]);
 	if others {
 		items.push(item(Command::MoveTabLeft));
@@ -491,6 +513,17 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 	items.push(item(Command::CloseTab));
 	let menu = open_at(app, x, y, items);
 	draft(app, menu, id);
+	#[cfg(cloud)]
+	{
+		// The row lays its label over the tiles (`.tn-szr`).
+		let row = app.ui.parent(tiles[0]).and_then(|t| app.ui.parent(t));
+		if let Some(row) = row.and_then(|sub| app.ui.parent(sub)) {
+			app.ui.add_class(row, "tn-szr");
+		}
+		if let Some(d) = app.menus.draft.as_mut() {
+			d.tiles = Some(tiles);
+		}
+	}
 }
 
 /// The tab menus' resource limit rows for tab `id`: a vCPU slider (Off,
@@ -526,6 +559,96 @@ fn limit_rows(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	rows
 }
 
+/// The tab menu's Send to cloud (the active tab): its label over three
+/// tiles (`.tn-szs`), Small, Default and Large, each a bar glyph growing
+/// with the size, its name and its spec. A click (⏎ / Space on the focused
+/// one, ←/→ between them) sends the tab at that size; the size Send would
+/// pick for tab `limits` ([`super::cloud::recommended`]) is ringed (`.rec`).
+/// Without a send possible, the row and its tiles are disabled with why as
+/// their tooltip. Returns the row and the tiles, smallest first.
+#[cfg(cloud)]
+fn send_row(app: &mut Tern, limits: Limits) -> (MenuItem<Tern>, [NodeId; 3]) {
+	let why = super::cloud::unavailable(app);
+	let rec = super::cloud::recommended(app, limits);
+	let ui = &mut app.ui;
+	let host = ui.create(Tag::Span);
+	ui.add_class(host, "tn-szs");
+	let tiles = MachineSize::ALL.map(|size| {
+		let title = why.clone().unwrap_or_else(|| size.label().to_owned());
+		let r = ui!(ui, host =>
+			<button ref=tile class="tn-sz" data-size={size.wire()} role="menuitem" title={title}
+				on:click={move |app: &mut Tern, _| send_at(app, size)}
+				on:keydown={move |app: &mut Tern, ev: &mut Event| {
+					if matches!(ev.key, Some(Key::Enter | Key::Space)) {
+						ev.prevent();
+						ev.stop();
+						send_at(app, size);
+					}
+				}}>
+				<span class="tn-sz-g" aria-hidden="true"><span/><span/><span/></span>
+				<span class="tn-sz-n">{size_name(size).to_owned()}</span>
+				<span class="tn-sz-s">{size.label().to_owned()}</span>
+			</button>
+		);
+		if why.is_some() {
+			ui.set_attr(r.tile, "disabled", true);
+		}
+		mark(ui, r.tile, size, size == rec);
+		r.tile
+	});
+	stencil_kit::focus::roving_manual(ui, host, stencil_kit::focus::Axis::Row);
+	let row = MenuItem::row("Send to cloud", host).lead(Command::SendToCloud.icon());
+	let row = match why {
+		Some(why) => row.disabled(true).title(why),
+		None => row,
+	};
+	(row, tiles)
+}
+
+/// Size `size`'s name, as the tab menu's tiles show it.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+const fn size_name(size: MachineSize) -> &'static str {
+	match size {
+		MachineSize::Small => "Small",
+		MachineSize::Default => "Default",
+		MachineSize::Large => "Large",
+	}
+}
+
+/// Rings size tile `tile` (`.rec`) when `rec`, and names it for
+/// assistive tech.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn mark(ui: &mut Ui<Tern>, tile: NodeId, size: MachineSize, rec: bool) {
+	ui.toggle_class(tile, "rec", rec);
+	let cue = if rec { ", recommended" } else { "" };
+	ui.set_attr(
+		tile,
+		"aria-label",
+		format!("Send to cloud on a {} machine, {}{cue}", size_name(size), size.label()),
+	);
+}
+
+/// Moves the tab menu's recommended size tile to the size the sliders'
+/// draft calls for.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn recommend(app: &mut Tern) {
+	let Some(Draft { tiles: Some(tiles), now, .. }) = app.menus.draft else {
+		return;
+	};
+	let rec = super::cloud::recommended(app, now);
+	for (tile, size) in tiles.into_iter().zip(MachineSize::ALL) {
+		mark(&mut app.ui, tile, size, size == rec);
+	}
+}
+
+/// A size tile chosen: the menu closes (its limits draft applying) and the
+/// active tab goes to the cloud on a `size` machine.
+#[cfg(cloud)]
+fn send_at(app: &mut Tern, size: MachineSize) {
+	close(app);
+	super::cloud::start_sized(app, Some(size));
+}
+
 /// A limit slider's row, disabled with `why` as its tooltip.
 fn limit_row(label: &str, icon: Icon, slider: Slider<Tern>, why: Option<&str>) -> MenuItem<Tern> {
 	let row = MenuItem::row(label, slider).lead(icon);
@@ -558,6 +681,8 @@ fn limit_slider<T: Copy + Ord + 'static>(
 			if let (Some(d), Some(&v)) = (app.menus.draft.as_mut(), steps.get(i)) {
 				set(&mut d.now, v);
 			}
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			recommend(app);
 		})
 }
 
@@ -604,7 +729,7 @@ fn draft(app: &mut Tern, menu: MenuHandle, id: u64) {
 	else {
 		return;
 	};
-	app.menus.draft = Some(Draft { menu: menu.root, tab: id, was, now: was });
+	app.menus.draft = Some(Draft { menu: menu.root, tab: id, was, now: was, tiles: None });
 }
 
 /// Opens an overview card's menu without activating its tab or session.

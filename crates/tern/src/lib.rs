@@ -18,8 +18,8 @@
 //! the closed beta (OAuth with PKCE, the session in the secret store; the
 //! gate in `view::gate` shows it), and `update` keeps a packaged desktop
 //! Tern on the newest build.stencil.so build (`view::update` shows it),
-//! and `kickoff` sends a checkout to a cloud.stencil.so machine and
-//! connects to it (`view::kickoff` shows it);
+//! and `cloud` sends a checkout to a cloud.stencil.so machine and
+//! connects to it (`view::cloud` shows it);
 //! `omp` installs omp, keeps it updated and puts it on `PATH` once the user
 //! asks (`view::omp` shows it);
 //! `acp` is `tern acp`, the native chat with an ACP agent in a pane;
@@ -48,6 +48,8 @@ mod bounded;
 pub mod browse;
 pub mod canvas;
 pub mod changelog;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod cloud;
 #[cfg(windows)]
 pub mod crashlog;
 pub mod daemon;
@@ -63,8 +65,6 @@ pub mod gitinfo;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod gpu;
 pub mod inbox;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-pub mod kickoff;
 pub mod layout;
 pub mod limits;
 pub mod notebook;

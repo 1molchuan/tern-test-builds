@@ -410,8 +410,33 @@ pub(crate) fn latest(
 		url.push_str("?from_commit=");
 		url.push_str(commit);
 	}
+	ask(base, token, &url)
+}
+
+/// Asks `base` for the newest published build of exactly `version` for
+/// `target`; `None` when it has none (or `version` can't name one).
+pub(crate) fn exact(
+	base: &str,
+	token: &str,
+	target: &str,
+	version: &str,
+) -> Result<Option<Offer>, String> {
+	let named = !version.is_empty()
+		&& !version.starts_with('.')
+		&& version
+			.bytes()
+			.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+'));
+	if !named {
+		return Ok(None);
+	}
+	ask(base, token, &format!("{base}/api/products/{PRODUCT}/versions/{version}/{target}"))
+}
+
+/// `GET url` of the build service at `base` with `token`: its build, or
+/// `None` for `404`.
+fn ask(base: &str, token: &str, url: &str) -> Result<Option<Offer>, String> {
 	let mut response = account::http_agent(Some(API_TIMEOUT))
-		.get(&url)
+		.get(url)
 		.header("Authorization", &format!("Bearer {token}"))
 		.header("Accept", "application/json")
 		.call()
@@ -438,6 +463,28 @@ pub(crate) fn latest(
 pub(crate) fn newest(access: &Access, target: &str) -> Result<Offer, String> {
 	let token = access.token(TOKEN_WAIT)?;
 	latest(&build_url(), &token, target, None)?
+		.ok_or_else(|| format!("The build service has no {target} build of Tern."))
+}
+
+/// The build of `target` a cloud machine runs beside this window, with a
+/// token from `access`: this Tern's own version ([`crate::VERSION`]) when
+/// the build service ([`build_url`]) has it for `target`, so both read and
+/// write the same job formats, else the newest.
+///
+/// # Errors
+/// No token, the service unreachable or refusing, or no build of `target`.
+pub(crate) fn matching(access: &Access, target: &str) -> Result<Offer, String> {
+	let token = access.token(TOKEN_WAIT)?;
+	matching_at(&build_url(), &token, target, crate::VERSION)
+}
+
+/// [`matching`] at `base` for `version`.
+fn matching_at(base: &str, token: &str, target: &str, version: &str) -> Result<Offer, String> {
+	if let Some(offer) = exact(base, token, target, version)? {
+		return Ok(offer);
+	}
+	tracing::info!(version, target, "no build of this version for the machine; using the newest");
+	latest(base, token, target, None)?
 		.ok_or_else(|| format!("The build service has no {target} build of Tern."))
 }
 
@@ -1727,7 +1774,7 @@ pub fn await_predecessor() {
 /// Whether process `pid` is gone within `wait` (a process this one may not
 /// signal counts as gone: the pid was reused).
 #[cfg(unix)]
-fn exited_within(pid: u32, wait: Duration) -> bool {
+pub(crate) fn exited_within(pid: u32, wait: Duration) -> bool {
 	let Ok(pid) = libc::pid_t::try_from(pid) else {
 		return true;
 	};
@@ -1745,7 +1792,7 @@ fn exited_within(pid: u32, wait: Duration) -> bool {
 /// Whether process `pid` is gone within `wait` (one that cannot be opened
 /// counts as gone).
 #[cfg(windows)]
-fn exited_within(pid: u32, wait: Duration) -> bool {
+pub(crate) fn exited_within(pid: u32, wait: Duration) -> bool {
 	use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 
 	use windows_sys::Win32::{
@@ -1960,6 +2007,8 @@ pub(crate) mod tests {
 		queries:   std::sync::Arc<parking_lot::Mutex<Vec<String>>>,
 		/// `latest` answers without the patch, saying it is pending.
 		pending:   std::sync::Arc<std::sync::atomic::AtomicBool>,
+		/// The API paths asked for (`latest` and `versions`), in order.
+		asked:     std::sync::Arc<parking_lot::Mutex<Vec<String>>>,
 	}
 
 	/// [`serve`], with `patch` (its bytes and the SHA-256 the answer
@@ -1999,11 +2048,13 @@ pub(crate) mod tests {
 			patches: Arc::default(),
 			queries: Arc::default(),
 			pending: Arc::default(),
+			asked: Arc::default(),
 		};
 		let pending = Arc::clone(&index.pending);
 		let counter = Arc::clone(&index.downloads);
 		let patches = Arc::clone(&index.patches);
 		let queries = Arc::clone(&index.queries);
+		let asked = Arc::clone(&index.asked);
 		std::thread::spawn(move || {
 			for stream in listener.incoming().flatten() {
 				let mut reader = io::BufReader::new(&stream);
@@ -2017,7 +2068,18 @@ pub(crate) mod tests {
 					.nth(1)
 					.unwrap_or_default()
 					.to_owned();
-				let (status, body) = if path.starts_with("/api/products/tern/latest/") {
+				if path.starts_with("/api/") {
+					asked.lock().push(
+						path
+							.split_once('?')
+							.map_or(path.as_str(), |(p, _)| p)
+							.to_owned(),
+					);
+				}
+				// Exactly the version every answer names, 0.1.0, is published.
+				let (status, body) = if path.starts_with("/api/products/tern/versions/0.1.0/") {
+					("200 OK", latest.clone().into_bytes())
+				} else if path.starts_with("/api/products/tern/latest/") {
 					queries
 						.lock()
 						.push(path.split_once('?').map_or_default(|(_, q)| q.to_owned()));
@@ -2427,6 +2489,30 @@ pub(crate) mod tests {
 		latest(&index.base, "good", target(), Some("abc&x=1")).expect("latest");
 		latest(&index.base, "good", target(), None).expect("latest");
 		assert_eq!(*index.queries.lock(), ["from_commit=abcdef0123", "", ""]);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_machine_gets_this_version_when_it_is_published_else_the_newest() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (name, bytes, _) = package(tmp.path(), "new");
+		let sha = hex::encode(&Sha256::digest(&bytes));
+		let index = serve_index(&name, bytes, &sha, None);
+		let target = "linux-x86_64";
+		let offer = matching_at(&index.base, "good", target, "0.1.0").expect("this version");
+		assert_eq!(offer.release.version, "0.1.0");
+		assert_eq!(*index.asked.lock(), [format!("/api/products/tern/versions/0.1.0/{target}")]);
+		index.asked.lock().clear();
+		let offer = matching_at(&index.base, "good", target, "0.0.9").expect("the newest");
+		assert_eq!(offer.release.version, "0.1.0");
+		assert_eq!(*index.asked.lock(), [
+			format!("/api/products/tern/versions/0.0.9/{target}"),
+			format!("/api/products/tern/latest/{target}"),
+		]);
+		index.asked.lock().clear();
+		// A version that can't name a path isn't asked for.
+		matching_at(&index.base, "good", target, "../0.1.0").expect("the newest");
+		assert_eq!(*index.asked.lock(), [format!("/api/products/tern/latest/{target}")]);
 	}
 
 	/// A bundle rebuilt by copying an ad-hoc signed one keeps a valid

@@ -257,10 +257,10 @@ pub enum World {
 	#[cfg(not(target_os = "ios"))]
 	#[op(flatten)]
 	Update(super::update::Script),
-	/// Kick off to cloud's pill ([`super::kickoff::Script`]).
+	/// Send to cloud's pill ([`super::cloud::Script`]).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	#[op(flatten)]
-	Kickoff(super::kickoff::Script),
+	Cloud(super::cloud::Script),
 	/// Carly, the assistant ([`super::carly::world::Script`]).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	#[op(flatten)]
@@ -589,7 +589,7 @@ impl scenario::World for World {
 			#[cfg(not(target_os = "ios"))]
 			Self::Update(script) => return script.run(app),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			Self::Kickoff(script) => return script.run(app),
+			Self::Cloud(script) => return script.run(app),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Carly(script) => return script.run(app),
 			Self::Plugins(Plugins::Fixtures) => {

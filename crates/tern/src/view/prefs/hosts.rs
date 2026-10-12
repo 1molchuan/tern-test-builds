@@ -4,28 +4,57 @@
 //! trust / retry / disconnect, and Update for one running an older Tern:
 //! [`crate::view::hosts::update`]), saved hosts not connected now (rename /
 //! connect), the host keys Tern pinned (trust on first use,
-//! `daemon::remote::KnownHosts`), each forgettable, and Kick off to cloud's
-//! preferences ([`crate::settings::cloud`]).
+//! `daemon::remote::KnownHosts`), each forgettable, and Send to cloud's
+//! preferences ([`crate::settings::cloud`]; the self-hosted API key goes to
+//! the secret store, never `settings.json`).
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_kit::prefs::refresh;
-use stencil_kit::prefs::{actions, section};
+#[cfg(cloud)]
+use stencil_kit::prefs::{Steps, row, segmented, stepper, text};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-use stencil_kit::prefs::{segmented, switch, text};
+use stencil_kit::prefs::switch;
+use stencil_kit::prefs::{actions, section};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_ui::Ui;
+#[cfg(cloud)]
+use stencil_ui::{Event, Key};
 use stencil_ui::{NodeId, ui};
 
 use super::Tern;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::session::hosts::HostId;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use crate::settings::cloud::{CloudSettings, SelfHosted};
 use crate::{
 	session::hosts::HostState,
 	view::{commands::Command, hosts::set_dot},
 };
+
+/// Send to cloud's settings without what changes as its fields are typed
+/// (the URLs, template and globs), keeping what restructures the page:
+/// the provider, and whether a URL is plain `http://` (the warning).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub(super) fn discrete(cloud: &CloudSettings) -> CloudSettings {
+	let insecure = cloud.self_hosted.insecure();
+	CloudSettings {
+		self_hosted: SelfHosted {
+			domain:      String::new(),
+			api_url:     if insecure {
+				"http://".into()
+			} else {
+				String::new()
+			},
+			sandbox_url: String::new(),
+			template:    String::new(),
+		},
+		include: Vec::new(),
+		..cloud.clone()
+	}
+}
 
 /// What a host's row shows, read from the session.
 struct Row {
@@ -106,11 +135,8 @@ pub fn build(app: &mut Tern) {
 	);
 	#[cfg(not(target_arch = "wasm32"))]
 	known(app);
-	// Kick off to cloud ships behind its flag (off by default).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	if crate::kickoff::enabled() {
-		cloud(app);
-	}
+	#[cfg(cloud)]
+	cloud(app);
 }
 
 /// One connected (or connecting) host's row.
@@ -268,20 +294,57 @@ fn known_path(app: &Tern) -> Option<PathBuf> {
 	})
 }
 
-/// Kick off to cloud: the machine size, whether the GitHub sign-in
-/// travels, and which ignored files go along.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+/// Send to cloud: who runs the machine (and, self-hosted, where and with
+/// which key), its size, when it pauses, which sign-ins and ignored files
+/// travel, and when self-hosted environments rebuild.
+#[cfg(cloud)]
 fn cloud(app: &mut Tern) {
-	use crate::settings::cloud::MachineSize;
+	use crate::settings::cloud::{MachineSize, PAUSE_MAX, PAUSE_MIN, Provider};
 	let sec = section(app, "Cloud");
 	segmented(
 		app,
 		sec,
+		"Provider",
+		"Who runs the machines Send to cloud starts",
+		&Provider::ALL.map(|p| (p, p.label())),
+		|s| s.cloud.provider,
+		|s, v| s.cloud.provider = v,
+	);
+	if app.session.settings.cloud.provider == Provider::SelfHosted {
+		self_hosted(app, sec);
+	}
+	segmented(
+		app,
+		sec,
 		"Machine size",
-		"What Kick off to cloud asks cloud.stencil.so for",
+		"What Send to cloud asks for",
 		&MachineSize::ALL.map(|s| (s, s.label())),
 		|s| s.cloud.size,
 		|s, v| s.cloud.size = v,
+	);
+	stepper(
+		app,
+		sec,
+		"Pause after",
+		"An idle machine pauses after this long and resumes when you open it",
+		|s| i64::from(s.cloud.pause_after_min),
+		|s, v| s.cloud.pause_after_min = u32::try_from(v).unwrap_or(PAUSE_MIN),
+		Steps {
+			min:  i64::from(PAUSE_MIN),
+			max:  i64::from(PAUSE_MAX),
+			step: 5,
+			unit: "min",
+			zero: None,
+		},
+	);
+	switch(
+		app,
+		sec,
+		"Send my model sign-ins",
+		"So agents on the machine use your models. Providers that rotate sign-in tokens may sign \
+		 this computer out after the machine refreshes them",
+		|s| s.cloud.send_sign_ins,
+		|s, v| s.cloud.send_sign_ins = v,
 	);
 	switch(
 		app,
@@ -300,6 +363,189 @@ fn cloud(app: &mut Tern) {
 		|s| s.cloud.include.join(" "),
 		|s, v| s.cloud.include = v.split_whitespace().map(str::to_owned).collect(),
 	);
+	stepper(
+		app,
+		sec,
+		"Rebuild environments after",
+		"Self-hosted environment snapshots older than this rebuild after a Send",
+		|s| i64::from(s.cloud.rebuild_after_days),
+		|s, v| s.cloud.rebuild_after_days = u32::try_from(v).unwrap_or(1),
+		Steps { min: 1, max: 90, step: 1, unit: "days", zero: None },
+	);
+}
+
+/// A self-hosted E2B API's rows: where it is, its key (in the secret
+/// store), the machine template, and a warning when a URL is plain HTTP.
+#[cfg(cloud)]
+fn self_hosted(app: &mut Tern, sec: NodeId) {
+	text(
+		app,
+		sec,
+		"Domain",
+		"Your E2B domain: the API at api.<domain>, machines under it",
+		"e2b.example.com",
+		|s| s.cloud.self_hosted.domain.clone(),
+		|s, v| v.trim().clone_into(&mut s.cloud.self_hosted.domain),
+	);
+	// The placeholders show what an empty field means for this domain.
+	let domain = match app.session.settings.cloud.self_hosted.domain.trim() {
+		"" => "<domain>",
+		d => d,
+	};
+	let (api, sandbox) = (format!("https://api.{domain}"), format!("https://<port>-<id>.{domain}"));
+	text(
+		app,
+		sec,
+		"API URL",
+		"Optional, when the API is not at api.<domain>",
+		&api,
+		|s| s.cloud.self_hosted.api_url.clone(),
+		|s, v| v.trim().clone_into(&mut s.cloud.self_hosted.api_url),
+	);
+	text(
+		app,
+		sec,
+		"Sandbox URL",
+		"Optional, when machines are not under the domain",
+		&sandbox,
+		|s| s.cloud.self_hosted.sandbox_url.clone(),
+		|s, v| v.trim().clone_into(&mut s.cloud.self_hosted.sandbox_url),
+	);
+	// The key never touches settings.json: the field only writes it to the
+	// secret store, and the row shows whether one is there (read once, off
+	// the UI thread: the keychain may block).
+	if app.prefs.api_key.saved.is_none() {
+		key_op(app, KeyOp::Read);
+	}
+	let (saved, busy) = (app.prefs.api_key.saved, app.prefs.api_key.running.is_some());
+	let hint = match saved {
+		Some(true) => "Saved in your keychain. Type a new one to replace it",
+		Some(false) => "Saved in your keychain, never in settings.json",
+		None => "Reading your keychain…",
+	};
+	let ctl = row(app, sec, "API key", hint);
+	let placeholder = if saved == Some(true) {
+		"Saved · type to replace"
+	} else {
+		"Paste key, then ↵"
+	};
+	let ui = &mut app.ui;
+	ui!(ui, ctl =>
+		<input class="pf-in mono" type="password" placeholder={placeholder.to_owned()} autocomplete="off"
+			spellcheck="false" aria-label="API key" title="API key  ↵"
+			on:keydown={move |app: &mut Tern, ev: &mut Event| {
+				if ev.key != Some(Key::Enter) {
+					return;
+				}
+				ev.prevent();
+				let key = app.ui.input_value(ev.current).trim().to_owned();
+				if key.is_empty() || app.prefs.api_key.running.is_some() {
+					return;
+				}
+				app.ui.set_input_value(ev.current, "");
+				key_op(app, KeyOp::Store(key));
+			}}/>
+	);
+	if saved == Some(true) && !busy {
+		ui!(ui, ctl =>
+			<button class="btn sm" title="Clear the saved API key" aria-label="Clear API key"
+				on:click={|app: &mut Tern, _| key_op(app, KeyOp::Clear)}>"Clear"</button>
+		);
+	}
+	text(
+		app,
+		sec,
+		"Machine template",
+		"The template's alias. vmon teams write <team>/tern",
+		"tern",
+		|s| s.cloud.self_hosted.template.clone(),
+		|s, v| v.trim().clone_into(&mut s.cloud.self_hosted.template),
+	);
+	if app.session.settings.cloud.self_hosted.insecure() {
+		let ui = &mut app.ui;
+		ui!(ui, sec =>
+			<div class="pf-status warn" role="note"><i:warn/><span>"Plain http:// sends your API key and code unencrypted"</span></div>
+		);
+	}
+}
+
+/// What the Cloud section knows of the self-hosted API key in the secret
+/// store ([`API_KEY_ACCOUNT`](crate::settings::cloud::API_KEY_ACCOUNT)):
+/// never the key itself, only whether one is saved.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[derive(Default)]
+pub struct ApiKey {
+	/// Whether a key is saved; `None` until the first read lands.
+	saved:   Option<bool>,
+	/// The running read, store or clear: whether a key is saved after it.
+	running: Option<crossbeam_channel::Receiver<Result<bool, String>>>,
+}
+
+/// What to do with the API key in the secret store.
+#[cfg(cloud)]
+enum KeyOp {
+	/// See whether one is saved.
+	Read,
+	/// Save this one.
+	Store(String),
+	/// Delete it.
+	Clear,
+}
+
+/// Runs `op` against the secret store on a thread (calls may block on the
+/// keychain); [`poll`] applies the outcome. One at a time.
+#[cfg(cloud)]
+fn key_op(app: &mut Tern, op: KeyOp) {
+	use crate::settings::cloud::API_KEY_ACCOUNT;
+	if app.prefs.api_key.running.is_some() {
+		return;
+	}
+	let (tx, rx) = crossbeam_channel::bounded(1);
+	let wake = app.session.waker();
+	let secrets = stencil_window::secrets();
+	std::thread::spawn(move || {
+		let result = match op {
+			KeyOp::Read => secrets.get(API_KEY_ACCOUNT).map(|k| k.is_some()),
+			KeyOp::Store(key) => secrets.set(API_KEY_ACCOUNT, key.as_bytes()).map(|()| true),
+			KeyOp::Clear => secrets.delete(API_KEY_ACCOUNT).map(|_| false),
+		};
+		let _ = tx.send(result.map_err(|e| e.to_string()));
+		if let Some(wake) = wake {
+			wake();
+		}
+	});
+	app.prefs.api_key.running = Some(rx);
+}
+
+/// Applies a finished API key read, store or clear: the row shows the new
+/// state; a failure says so in a toast.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn poll(app: &mut Tern) {
+	let Some(rx) = &app.prefs.api_key.running else {
+		return;
+	};
+	let result = match rx.try_recv() {
+		Ok(result) => result,
+		Err(crossbeam_channel::TryRecvError::Empty) => return,
+		Err(_) => Err(String::from("the keychain call stopped")),
+	};
+	app.prefs.api_key.running = None;
+	match result {
+		Ok(saved) => app.prefs.api_key.saved = Some(saved),
+		Err(error) => {
+			tracing::warn!(%error, "E2B API key in the secret store");
+			// Unknown after a failed read; unchanged after a failed write.
+			app.prefs.api_key.saved.get_or_insert(false);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				stencil_kit::ToastLevel::Error,
+				"Cannot reach your keychain",
+				&error,
+			);
+		},
+	}
+	refresh(app);
+	app.render();
 }
 
 /// The pinned host keys, each with Forget.

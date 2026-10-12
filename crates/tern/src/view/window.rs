@@ -480,7 +480,7 @@ impl Doc for Tern {
 			super::gate::attach(self, wake.clone());
 			super::update::start(self, wake.clone());
 			super::omp::start(self, wake.clone());
-			super::kickoff::attach(self, wake.clone());
+			super::cloud::attach(self, wake.clone());
 		}
 		super::carly::set_wake(self, wake.clone());
 		super::windows::attach(self, wake.clone());

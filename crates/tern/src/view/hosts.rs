@@ -326,7 +326,10 @@ pub fn mount(app: &mut Tern) {
 pub(super) fn set_dot(ui: &mut stencil_ui::Ui<Tern>, dot: NodeId, state: &HostState) {
 	let on = match state {
 		HostState::Connected => "live",
-		HostState::Connecting | HostState::Stalled | HostState::Reconnecting { .. } => "busy",
+		HostState::Connecting
+		| HostState::Resuming
+		| HostState::Stalled
+		| HostState::Reconnecting { .. } => "busy",
 		HostState::Verify(_) => "wait",
 		HostState::Failed(_) => "failed",
 	};
@@ -910,7 +913,7 @@ fn host_rtt(app: &Tern, id: HostId) -> Option<u128> {
 }
 
 /// Disconnects from host `id` and says so; a cloud machine's host asks
-/// first, since disconnecting releases the machine ([`super::kickoff`]).
+/// first, since disconnecting releases the machine ([`super::cloud`]).
 pub fn disconnect(app: &mut Tern, id: HostId) {
 	let Some(name) = app
 		.session
@@ -921,8 +924,8 @@ pub fn disconnect(app: &mut Tern, id: HostId) {
 		return;
 	};
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	if let Some(machine) = super::kickoff::machine_of(app, id).map(|m| m.id.clone()) {
-		super::ask::release(app, id, machine, &name);
+	if let Some(machine) = super::cloud::machine_of(app, id).map(|m| m.sandbox.clone()) {
+		super::ask::discard(app, id, machine, &name);
 		return;
 	}
 	#[cfg(not(target_arch = "wasm32"))]
@@ -1601,7 +1604,10 @@ fn sync_dialog(app: &mut Tern) {
 	let state = next.1;
 	ui.set_attr(address, "hidden", verifying || setting_up);
 	ui.set_attr(verify, "hidden", !verifying);
-	let busy = matches!(state, Some(HostState::Connecting | HostState::Reconnecting { .. }));
+	let busy = matches!(
+		state,
+		Some(HostState::Connecting | HostState::Resuming | HostState::Reconnecting { .. })
+	);
 	ui.toggle_class(connect, "busy", busy);
 	ui.set_attr(connect, "aria-busy", if busy { "true" } else { "false" });
 	match state {

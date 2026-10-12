@@ -342,6 +342,63 @@ fn an_older_build_is_never_installed() {
 }
 
 #[test]
+fn a_pinned_version_installs_beside_the_managed_one_without_moving_bin() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed();
+	let newest = build(1, 2048);
+	stub.publish("18.10.0", &newest, None);
+	check_once(&root, &stub).expect("install");
+	let pinned = build(2, 1024);
+	stub.publish_version("18.9.4", &pinned);
+	let file = pin(&root, &stub.base, update::target(), "18.9.4").expect("pin");
+	assert_eq!(file, root.dir().join("versions/18.9.4"));
+	assert_eq!(fs::read(&file).expect("pinned"), pinned);
+	assert_eq!(fs::metadata(&file).expect("meta").permissions().mode() & 0o777, 0o755);
+	assert_eq!(fs::read_link(root.command()).expect("link"), Path::new("../versions/18.10.0"));
+	assert_eq!(root.load().installed.map(|i| i.version).as_deref(), Some("18.10.0"));
+	// Pinned again: the checked copy is there, nothing is downloaded.
+	pin(&root, &stub.base, update::target(), "18.9.4").expect("again");
+	assert_eq!(stub.count("/files/18.9.4"), 1);
+}
+
+#[test]
+fn a_pinned_version_becomes_bin_omp_where_nothing_is_managed() {
+	let stub = Stub::start();
+	let tmp = tempfile::tempdir().expect("tmp");
+	let root = Root::at(tmp.path().join("omp"));
+	let pinned = build(3, 1536);
+	stub.publish_version("18.9.4", &pinned);
+	let file = pin(&root, &stub.base, update::target(), "18.9.4").expect("pin");
+	assert_eq!(fs::read(root.command()).expect("bin/omp"), pinned);
+	assert_eq!(fs::canonicalize(root.command()).ok(), fs::canonicalize(&file).ok());
+	assert!(root.dir().join("manager.json").is_file());
+	let state = root.load();
+	assert!(state.managed);
+	assert_eq!(
+		state.installed,
+		Some(Installed {
+			version: String::from("18.9.4"),
+			sha256:  sha(&pinned),
+			via:     Some(Via::Download),
+		})
+	);
+	assert_eq!(stub.count(&version_path("18.9.4")), 1);
+	assert_eq!(stub.count(&latest_path()), 0);
+}
+
+#[test]
+fn a_pinned_version_without_a_build_fails_and_changes_nothing() {
+	let stub = Stub::start();
+	let tmp = tempfile::tempdir().expect("tmp");
+	let root = Root::at(tmp.path().join("omp"));
+	let error = pin(&root, &stub.base, update::target(), "18.9.4").expect_err("no build");
+	assert!(error.contains("18.9.4"), "{error}");
+	assert!(!root.command().exists());
+	assert_eq!(root.load(), State::default());
+	assert!(pin(&root, &stub.base, update::target(), "../18").is_err());
+}
+
+#[test]
 fn versions_order_as_semver_does() {
 	use Ordering::{Equal, Greater, Less};
 	for (a, b, order) in [

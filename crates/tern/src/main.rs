@@ -24,8 +24,8 @@
 //!   [--allow-origin ORIGIN]… [--access FILE]` serves the web client and the
 //!   daemon to browsers: its wire protocol and the scripting commands as JSON,
 //!   over `WebSockets` (`stencil_tern::daemon::web`).
-//! - `tern kickoff apply DIR` rebuilds a checkout a window kicked off to this
-//!   machine (`stencil_tern::kickoff`).
+//! - `tern cloud apply DIR` rebuilds a checkout a window sent to this cloud
+//!   machine (`stencil_tern::cloud`).
 //! - `tern --version` (`-V`) prints this build's version and commit
 //!   (`stencil_tern::view::update::this_build`).
 //! - `tern whoami [--json]` prints the identity chain of the pane it runs in.
@@ -67,7 +67,7 @@ use std::process::ExitCode;
 
 /// `tern daemon`, `tern remote …`, `tern whoami` and the scripting
 /// commands serve, inspect and drive sessions ([`stencil_tern::daemon`]),
-/// `tern kickoff` applies a kicked-off checkout ([`stencil_tern::kickoff`]),
+/// `tern cloud` applies a transferred checkout ([`stencil_tern::cloud`]),
 /// `tern sandbox` holds a pane to its tab's limits
 /// ([`stencil_tern::sandbox`]); everything else is the app's command line.
 fn main() -> ExitCode {
@@ -151,7 +151,7 @@ fn main() -> ExitCode {
 		#[cfg(all(unix, not(target_os = "ios")))]
 		Some("ssh") => stencil_tern::ssh::main(),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		Some("kickoff") => stencil_tern::kickoff::main(),
+		Some("cloud") => stencil_tern::cloud::main(),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Some("acp") => stencil_tern::acp::main(),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -202,7 +202,7 @@ fn trace(command: Option<&str>) {
 			_ => init(Config::new("Tern", "tern-remote").without_file()),
 		},
 		Some("web") => init(Config::new("Tern", "tern-web")),
-		Some("kickoff" | "ssh") => init(Config::new("Tern", "tern").without_file()),
+		Some("cloud" | "ssh") => init(Config::new("Tern", "tern").without_file()),
 		// The chat owns the terminal: its diagnostics go to the file only.
 		Some("acp") => init(Config::new("Tern", "tern-acp").without_stderr()),
 		// A pane's sandbox launcher prints only its own messages on the pane;
@@ -264,7 +264,7 @@ fn is_command_line(command: &str) -> bool {
 			| "remote"
 			| "web"
 			| "whoami"
-			| "kickoff"
+			| "cloud"
 			| "acp"
 			| "sandbox"
 			| "shot"
