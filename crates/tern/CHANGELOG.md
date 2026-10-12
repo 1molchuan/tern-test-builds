@@ -27,6 +27,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Long lists in omp panels (over 200 rows) no longer go blank when the selection moves
 - Programs running in Tern can ask for Calendar and Reminders access on macOS 14 and later instead of being refused without a prompt
 - Browser blocks open local dev servers at `*.localhost` addresses (such as `http://app.localhost:3000`) instead of refusing them as insecure (macOS), and typing one no longer switches it to `https://`
 - Remote hosts: pasting a screenshot or copied image into Claude Code or into omp inside tmux attaches it instead of reporting an empty clipboard; Tern saves the image on the host and pastes its path

@@ -666,7 +666,11 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		}
 	}
 	if virt {
-		m.kids = cx.place_children(dom.slot, &[] as &[&str]);
+		// Item elements mounted before the list went virtual leave the slot;
+		// the drawn rows in it are the virtual container's and stay.
+		if !m.kids.is_empty() {
+			m.kids = cx.place_children(dom.slot, &[] as &[&str]);
+		}
 		let ls = m.state::<ListState>();
 		if ls.refresh_rows(doc, ids) {
 			ls.generation += 1;

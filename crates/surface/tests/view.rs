@@ -3828,6 +3828,25 @@ fn clicks_resolve_actions_against_the_document() {
 }
 
 #[test]
+fn a_virtual_list_keeps_its_rows_through_a_prop_change() {
+	let mut pane = Pane::new();
+	let items: Vec<Value> = (0..40)
+		.map(|i| json!({"id": format!("i{i}"), "k": "item", "p": {"label": format!("row {i}")}}))
+		.collect();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "l", "k": "list", "p": {"virtual": true, "max": {"lines": 5}}, "c": items},
+	]}]]));
+	pane.sync();
+	let rows = |pane: &Pane| pane.app.ui.query_all(".sf-item").expect("selector").len();
+	assert!(rows(&pane) > 0, "the wanted rows mount");
+	pane.frame(json!([["set", "l", {"selected": "i2"}]]));
+	pane.sync();
+	assert!(rows(&pane) > 0, "a prop change keeps the drawn rows");
+	let sel = pane.app.ui.query_all(".sf-item.sel").expect("selector");
+	assert_eq!(sel.len(), 1, "the selected row is drawn selected");
+}
+
+#[test]
 fn a_cmd_click_on_a_markdown_link_opens_it() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
