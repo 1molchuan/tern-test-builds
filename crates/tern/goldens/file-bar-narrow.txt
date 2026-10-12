@@ -1,9 +1,9 @@
 # A Markdown block (Source, so the toolbar carries its facts) beside a
 # shell, ever narrower: its toolbar gives way in order. Wide: everything —
-# back/forward, the location (folder crumbs already giving way from the
-# middle to `…`), `Ln 1, Col 1`, Rendered/Source, ⋯. Narrow: the facts
-# hide. Narrower: back/forward hide too (the last folder has given way).
-# Narrowest: the
+# back/forward, the location's folder crumbs, `Ln 1, Col 1`, the
+# Rendered/Source icons, ⋯. Narrow: folders give way from the middle to
+# `…` and the facts hide. Narrower: back/forward hide too (the last folder
+# has given way). Narrowest: the
 # mode control folds into one toggle ("Show Rendered  ⌘E" on hover). The
 # file name, the mode control and ⋯ never leave; nothing overlaps or
 # wraps away.
@@ -14,13 +14,13 @@ wait 200
 key Meta+e
 wait 200
 shot file-bar-wide
-size 1200 720
+size 660 720
 wait 300
 shot file-bar-narrow
-size 1000 720
+size 460 720
 wait 300
 shot file-bar-narrower
-size 800 720
+size 340 720
 wait 300
 shot file-bar-narrowest
 hover .tn-pane.file .ed-mode-t .icon-btn

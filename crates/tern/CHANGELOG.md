@@ -12,6 +12,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Updated toolbar layout in narrow mode and adjusted snapshot dimensions
+
 ## 0.8.2
 
 ### Added
