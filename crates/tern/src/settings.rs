@@ -106,6 +106,9 @@ pub const DEFAULT_PREFS_WIDTH: u16 = 440;
 /// The narrowest settings sheet (px).
 pub const MIN_PREFS_WIDTH: u16 = 360;
 
+/// Smallest and largest [`Settings::park_pile_size`] (times its own size).
+pub const PARK_PILE_SIZE_RANGE: (f32, f32) = (0.5, 2.0);
+
 /// Most frames [`Settings::frames_queued`] lets the GPU queue.
 pub const MAX_FRAMES_QUEUED: u8 = 3;
 
@@ -1343,6 +1346,10 @@ pub struct Settings {
 	/// center as a share of the stage's width (0.5, the middle), set by
 	/// sliding a card of the pile sideways (`view::park`).
 	pub park_pile:               f32,
+	/// The parked panes' pile's size, times its own (1.0) on top of what a
+	/// large stage grows it by ([`PARK_PILE_SIZE_RANGE`]), set by dragging a
+	/// card of the pile up or down with the secondary button (`view::park`).
+	pub park_pile_size:          f32,
 	/// Shape edges are anti-aliased; off draws them hard (MSAA still
 	/// smooths them).
 	pub antialias:               bool,
@@ -1623,6 +1630,7 @@ impl Default for Settings {
 			desktop_integration: true,
 			prefs_width: DEFAULT_PREFS_WIDTH,
 			park_pile: 0.5,
+			park_pile_size: 1.0,
 			antialias: true,
 			snap_text: false,
 			msaa: Msaa::default(),
@@ -1819,6 +1827,13 @@ impl Settings {
 			settings.park_pile.clamp(0.0, 1.0)
 		} else {
 			0.5
+		};
+		settings.park_pile_size = if settings.park_pile_size.is_finite() {
+			settings
+				.park_pile_size
+				.clamp(PARK_PILE_SIZE_RANGE.0, PARK_PILE_SIZE_RANGE.1)
+		} else {
+			1.0
 		};
 		settings.file_tree.width = settings
 			.file_tree

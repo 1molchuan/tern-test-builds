@@ -12,6 +12,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Parked panes: right-click a card in the pile and drag up or down to make the pile larger or smaller; it keeps that size
+
 ### Changed
 
 - Restyled parked cards, implemented CSS support for text-fit

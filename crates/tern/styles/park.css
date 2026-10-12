@@ -13,14 +13,16 @@
    lifted. Stack 2 (.calling) stands taller. A card's state is its paper
    (.pk-c below), in the pile as in the hand. The view sets the pile's
    `left` inline (in the middle until it is slid along the edge, .sliding
-   showing the pocket); it turns see-through while the line being typed
+   showing the pocket, as .sizing does while a secondary drag sizes it);
+   it turns see-through while the line being typed
    reaches under its cards (.dodge) until the pointer comes onto it, hides
    while the hand is open (.away: its cards are the hand's) and opens wide
    under a dragged pane (html.tn-dragging, .drop). A card dragged out of
    it to place it (.lifted) leaves its slot dimmed. A big pile shows its
    newest cards and counts the rest by the fan's left end (.pk-more). The
-   view zooms the whole pile with a large stage (inline `zoom`,
-   view/park/pile.rs), so its px here are its size on an ordinary window.
+   view zooms the whole pile with a large stage and the size it is given
+   (inline `zoom`, view/park/pile.rs), so its px here are its own size on
+   an ordinary window.
 
    The hand (.pk-hand) fans the cards out large over the stage, which stays
    put under a dimmed, blurred scrim (.pk-away, its opacity inline). Each
@@ -58,7 +60,8 @@
 		opacity: 0.28;
 	}
 	&.dodge:hover,
-	&.sliding {
+	&.sliding,
+	&.sizing {
 		opacity: 1;
 	}
 	&.away {
@@ -97,6 +100,7 @@
 		box-shadow 0.15s var(--ease);
 	.pk-pile:hover &,
 	.pk-pile.sliding &,
+	.pk-pile.sizing &,
 	html.tn-dragging & {
 		opacity: 1;
 	}

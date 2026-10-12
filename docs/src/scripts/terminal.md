@@ -135,21 +135,24 @@ there is no top-level scroll-position or clipboard field.
 | `park pick <n>` | Selects the open parked panes' card `n`, counting from 1. |
 | `park deal` | Brings the selected card back beside the focused pane (with the parked panes closed, the first card). |
 | `park close` | Closes the parked panes at rest. |
-| `park left` / `park right` | Moves the resting pile to the bottom left or right corner at once. |
+| `park at <percent>` | Rests the pile with its center `percent` of the way across the bottom edge (50 is the middle), as sliding it there does. |
+| `park size <percent>` | Sizes the pile at `percent` of its own size (50 to 200), as dragging a card up or down with the secondary button does. |
 | `melt [<progress>]` | Closes the current session and plays its close effect to progress 0–1. Defaults to 1. |
 
 `alert` requires a focused pane and does not run the named command or exit
 its program. `inbox go` fails if the inbox is closed or has no selection.
 `peek` opens at rest, without transition motion, and waits for its overview
 capture to be ready. `park` fails without a focused pane, `park hand` and
-`park deal` with nothing parked, and `park pick` past the last card; each
+`park deal` with nothing parked, `park pick` past the last card, `park at`
+past 100 and `park size` outside 50 to 200; each
 waits for the cards' images to be captured. `melt 0` still closes the
 session; the argument controls only the effect's timeline. Progress is rounded
 to thousandths, and reduced motion uses a fade instead of a melt.
 
 State: `inbox` gives entries and selection, `tabs[].alert` gives tab attention,
 `peek` describes overview level and cards, `park` lists the parked cards
-with their stacks and states, the pile's place with how many cards it shows (`cards`, at most six)
+with their stacks and states, the pile's place, its size (`size`, times its own,
+0.5–2) and how many cards it shows (`cards`, at most six)
 and leaves out (`more`), and the open hand, and `melt` gives the active effect
 and progress. `sessions` reflects the closed session.
 

@@ -11,7 +11,8 @@
 //! ([`pile`]): only their tops show, like a hand of cards held low. The
 //! pile rests in the middle and slides sideways after a card dragged that
 //! way; one dragged up lands where a dragged pane would
-//! ([`super::panedrag`]), a swap parking the pane it lands on.
+//! ([`super::panedrag`]), a swap parking the pane it lands on. A card
+//! dragged up or down with the secondary button grows or shrinks the pile.
 //!
 //! **The hand.** ⌃⇧↑ (Parked panes) raises the pile's cards into a large fan
 //! over the stage, which stays put under a dimmed, blurred scrim: each
@@ -59,6 +60,7 @@ use super::{Tern, deck, guard, peek, stage};
 use crate::{
 	layout::Place,
 	session::{Alert, Pane},
+	settings::PARK_PILE_SIZE_RANGE,
 };
 
 /// The hand's arrival (ms), on `--out`.
@@ -979,12 +981,16 @@ pub enum Op {
 	/// stage (50 is the middle), as sliding it there does.
 	#[op("park at {percent}")]
 	At(u8),
+	/// Sizes the pile at `percent` of its own size (100; 50 to 200), as
+	/// dragging a card up or down with the secondary button does.
+	#[op("park size {percent}")]
+	Size(u16),
 }
 
 impl Op {
 	/// Runs it; `park` fails without a focused pane, `park hand` and
 	/// `park deal` with nothing parked, `park pick` past the last card,
-	/// `park at` past 100.
+	/// `park at` past 100, `park size` outside 50 to 200.
 	pub fn run(self, app: &mut Tern) -> Result<(), String> {
 		app.render();
 		match self {
@@ -1026,6 +1032,14 @@ impl Op {
 					return Err(format!("park at {percent}: past 100"));
 				}
 				pile::put(app, f32::from(percent) / 100.0);
+			},
+			Self::Size(percent) => {
+				let size = f32::from(percent) / 100.0;
+				let (least, most) = PARK_PILE_SIZE_RANGE;
+				if !(least..=most).contains(&size) {
+					return Err(format!("park size {percent}: outside 50 to 200"));
+				}
+				pile::size(app, size);
 			},
 		}
 		Ok(())
@@ -1332,5 +1346,46 @@ mod tests {
 		let stage = app.ui.rect(app.stage.root());
 		let share = (after.x + after.w / 2.0 - stage.x) / stage.w;
 		assert!((app.session.settings.park_pile - share).abs() < 1e-3, "and keeps that place");
+	}
+
+	/// A card dragged up with the secondary button grows the pile about its
+	/// center, one dragged down shrinks it no smaller than its least, and the
+	/// pile keeps that size; the press deals nothing.
+	#[test]
+	fn a_card_dragged_with_the_secondary_button_sizes_the_pile() {
+		use stencil_ui::{InputEvent, Modifiers, Pointer};
+
+		use crate::settings::PARK_PILE_SIZE_RANGE;
+
+		let (mut app, left, right) = split_app();
+		park(&mut app, right);
+		fit(&mut app);
+		app.ui.update(2000.0);
+		let pile = app.ui.query_all(".pk-pile").expect("parses")[0];
+		let before = app.ui.rect(pile);
+		let card = app.ui.query_all(".pk-card").expect("parses")[0];
+		let r = app.ui.rect(card);
+		let (x, y) = (r.x + r.w / 2.0, r.y + 12.0);
+		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+		let button = PointerButton::Secondary;
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerMove { x, y: y - 120.0, pointer, mods });
+		app.render();
+		let grown = app.ui.rect(pile);
+		assert!((grown.w - 2.0 * before.w).abs() < 0.5, "120 px up doubles it");
+		let middle = |r: gfx::Rect| r.x + r.w / 2.0;
+		assert!((middle(grown) - middle(before)).abs() < 0.5, "about its center");
+		assert!((grown.y + grown.h - before.y - before.h).abs() < 0.5, "on the edge");
+
+		input(&mut app, InputEvent::PointerMove { x, y: y + 360.0, pointer, mods });
+		input(&mut app, InputEvent::PointerUp { x, y: y + 360.0, button, pointer, mods });
+		app.render();
+		assert_eq!(app.session.settings.park_pile_size, PARK_PILE_SIZE_RANGE.0);
+		let shrunk = app.ui.rect(pile);
+		assert!((shrunk.w - before.w * PARK_PILE_SIZE_RANGE.0).abs() < 0.5);
+		assert!(app.pane_drag.dragging().is_none(), "no pane drag");
+		assert_eq!(leaves(&app), [left], "nothing dealt");
+		assert_eq!(app.session.park().cards().collect::<Vec<_>>(), [right]);
 	}
 }
