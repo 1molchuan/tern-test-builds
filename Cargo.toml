@@ -38,6 +38,7 @@ stencil-css = { path = "crates/css" }
 stencil-devtools = { path = "crates/devtools" }
 stencil-diagram = { path = "crates/diagram" }
 stencil-diff = { path = "crates/diff" }
+stencil-e2b = { path = "crates/e2b" }
 stencil-editor = { path = "crates/editor" }
 stencil-encoding = { path = "crates/encoding" }
 stencil-engine = { path = "crates/engine" }
