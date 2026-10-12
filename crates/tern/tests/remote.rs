@@ -2,23 +2,26 @@
 //! throwaway SSH keys. A client pins the host, logs in, runs programs,
 //! types into one, lists directories, asks `tern whoami` inside a pane,
 //! loses the connection (the service is killed) and gets it back with the
-//! program still running; a link blacked out for a few seconds says it
-//! stalled and carries on over the same connection; wrong keys, users the
-//! policy denies and a changed host key are turned away (a refusal naming
-//! the user asked for and the keys offered, the service's log what each
-//! key lacked). Two people on two connections share one session live; a
-//! window's shells there are the account's login shell, and every split of
-//! the window rides its one connection. A Files tree runs on the host: it
-//! lists, follows changes, renames and opens again after the link comes
-//! back, and so does a screen session sharing the host's (synthetic)
-//! display. A window's blocks on the host work there: its Files pane, open
-//! before the host attached, lists the host's home once the shell there
-//! reports it; a git block reads the host's repository through its daemon;
-//! a task-manager block lists the host's processes, sampled there, and the
-//! host signals them; a notebook block runs its cells on the host's Python
-//! (skipped without one) and its kernel outlives a dropped link. A state
-//! directory `tern remote install --allow` set up keeps its host key across
-//! runs, and its policy lets the allowed user's keys in and nobody else's.
+//! program still running; an image pasted alone into a program there that
+//! reads no pastes reaches it as a file saved on the host, by its path (the
+//! clipboard it would read is the host's); a link blacked out for a few
+//! seconds says it stalled and carries on over the same connection; wrong
+//! keys, users the policy denies and a changed host key are turned away (a
+//! refusal naming the user asked for and the keys offered, the service's
+//! log what each key lacked). Two people on two connections share one
+//! session live; a window's shells there are the account's login shell,
+//! and every split of the window rides its one connection. A Files tree
+//! runs on the host: it lists, follows changes, renames and opens again
+//! after the link comes back, and so does a screen session sharing the
+//! host's (synthetic) display. A window's blocks on the host work there:
+//! its Files pane, open before the host attached, lists the host's home
+//! once the shell there reports it; a git block reads the host's repository
+//! through its daemon; a task-manager block lists the host's processes,
+//! sampled there, and the host signals them; a notebook block runs its
+//! cells on the host's Python (skipped without one) and its kernel outlives
+//! a dropped link. A state directory `tern remote install --allow` set up
+//! keeps its host key across runs, and its policy lets the allowed user's
+//! keys in and nobody else's.
 //!
 //! Over iroh (no relay or pkarr server: the client is told the service's
 //! address), a host named by its endpoint id logs in without a trust
@@ -44,6 +47,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use stencil_color::Rgba8;
 use stencil_encoding::hex;
 use stencil_files::{
 	ops::{Op, UndoRecord},
@@ -76,6 +80,7 @@ use stencil_tern::{
 	sshkey::{Key, PrivateKey},
 	view::{self, Tern},
 };
+use stencil_window::{ClipboardData, Doc, Image};
 
 /// The login shell the served account has (`SHELL` of the service, which
 /// its daemon inherits in user mode): not the baked-in zsh, so a pane that
@@ -1295,6 +1300,47 @@ fn view_until<T>(app: &mut Tern, what: &str, mut probe: impl FnMut(&mut Tern) ->
 		assert!(Instant::now() < deadline, "waited for {what}");
 		thread::sleep(Duration::from_millis(20));
 	}
+}
+
+#[test]
+fn a_pasted_image_reaches_a_program_there_that_reads_no_pastes_as_a_file_on_the_host() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let (server, _home) = serve_home(&dir);
+	let mut app = window(&dir);
+	attach(&mut app, &dir, &server);
+	let pane = app.session.focus_id().expect("the host's shell");
+	// Bracketed pastes but no paste events, as Claude Code or omp behind
+	// tmux: such a program reads the clipboard itself, the host's.
+	let got = dir.join("got");
+	type_into(
+		&mut app.session,
+		pane,
+		&format!("stty raw -echo; printf '\\033[?2004h'; exec cat > '{}'\r", got.display()),
+	);
+	view_until(&mut app, "bracketed paste on", |app| {
+		let screen = app.session.pane(pane)?.term.as_ref()?.screen();
+		screen.bracketed_paste().then_some(())
+	});
+	view::stage::focus_grid(&mut app);
+	let pixels: Arc<[Rgba8]> = Arc::from(vec![Rgba8::new(255, 0, 0, 255); 4]);
+	let mut png = Vec::new();
+	stencil_image::encode_png(2, 2, &pixels, &mut png).expect("a PNG");
+	let image = Image { width: 2, height: 2, scale: 1.0, pixels, template: false };
+	let data = ClipboardData { image: Some(image), ..ClipboardData::default() };
+	assert!(Doc::paste(&mut app, &data), "the pane takes the paste");
+
+	let typed = view_until(&mut app, "the paste", |_| {
+		let text = String::from_utf8(std::fs::read(&got).ok()?).ok()?;
+		let start = text.find("\x1b[200~")? + "\x1b[200~".len();
+		let end = text.find("\x1b[201~")?;
+		Some(text[start..end].to_owned())
+	});
+	let path = typed
+		.strip_suffix(' ')
+		.unwrap_or_else(|| panic!("a path and a space, as a drop types: {typed:?}"));
+	assert_eq!(std::fs::read(path).expect("the saved image"), png, "{path}");
 }
 
 #[test]

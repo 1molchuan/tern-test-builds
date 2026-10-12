@@ -112,6 +112,7 @@ mod notebooks;
 	allow(dead_code, reason = "hosted sessions park only where they run")
 )]
 mod park;
+mod paste;
 mod plugins;
 mod prompt;
 mod put;
@@ -2530,15 +2531,7 @@ impl Daemon {
 					});
 				}
 			},
-			Request::Paste { pane, text, flavors } => {
-				if let Some(p) = self.panes.get_mut(&pane) {
-					let flavors = flavors
-						.into_iter()
-						.map(|(mime, data)| (mime, Vec::from(data)))
-						.collect();
-					p.term.paste(&text, flavors);
-				}
-			},
+			Request::Paste { pane, text, flavors } => self.paste(pane, &text, flavors),
 			Request::Subscribe { events } => {
 				if let Some(client) = self.clients.get_mut(&from) {
 					client.events = events;

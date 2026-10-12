@@ -411,8 +411,9 @@ pub enum Request {
 		/// The text.
 		text:    String,
 		/// The clipboard's other flavors (MIME type, bytes) offered beside
-		/// the text to a program that reads pastes (mode 5522); an older
-		/// daemon pastes the text alone.
+		/// the text to a program that reads pastes (mode 5522); without
+		/// text, another program gets the `image/png` one saved on the
+		/// daemon's host, by its path. An older daemon pastes the text alone.
 		flavors: Vec<(String, Bytes)>,
 	},
 	/// The events this client wants from now on, as [`Reply::Event`]

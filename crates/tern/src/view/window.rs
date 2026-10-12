@@ -22,7 +22,10 @@ use stencil_window::{
 };
 
 use super::{Tern, commands::Command, fps, palette, peek, stage, tabbar, windows::Quit};
-use crate::{session::attach::MIN_WINDOW, settings};
+use crate::{
+	session::{attach::MIN_WINDOW, hosts},
+	settings,
+};
 
 /// The menu bar's Settings… item.
 const SETTINGS_ITEM: &str = "settings";
@@ -335,9 +338,11 @@ fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipb
 /// hands them over ([`super::files::drag::paths_text`]: attachments to
 /// omp), else its text, over the composer's selection when there is one. A
 /// program that reads pastes itself (mode 5522) is also offered the
-/// clipboard's image and files ([`flavors`]); without text, files or such a
-/// program, the paste is an empty one the program can answer by reading the
-/// clipboard (omp attaches the image).
+/// clipboard's image and files ([`flavors`]). Without text or files, a
+/// program here gets an empty paste it can answer by reading the clipboard
+/// (omp attaches the image); another machine's can't read this clipboard,
+/// so its host gets the image to save there and pastes its path instead
+/// ([`Request::Paste`](crate::daemon::wire::Request::Paste)).
 fn paste_pane(app: &mut Tern, pane: u64, data: stencil_window::ClipboardData) {
 	let text = if data.files.is_empty() {
 		data.text.clone().filter(|t| !t.is_empty())
@@ -355,7 +360,12 @@ fn paste_pane(app: &mut Tern, pane: u64, data: stencil_window::ClipboardData) {
 		.pane(pane)
 		.and_then(|p| p.term.as_ref())
 		.is_some_and(|t| t.screen().paste_events());
-	let flavors = if reads { flavors(data) } else { Vec::new() };
+	let elsewhere = !hosts::on_this_machine(hosts::host_of(pane));
+	let flavors = if reads || (elsewhere && text.is_none()) {
+		flavors(data)
+	} else {
+		Vec::new()
+	};
 	super::ask::paste(app, pane, text.as_deref().unwrap_or_default(), flavors);
 }
 

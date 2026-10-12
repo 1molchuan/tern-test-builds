@@ -341,8 +341,9 @@ message Request {
     uint64 pane = 1;
     string text = 2;
     // The clipboard's other flavors, offered beside the text to a program
-    // that reads pastes (mode 5522) (level 26; an older daemon pastes the
-    // text alone).
+    // that reads pastes (mode 5522); without text, another program gets the
+    // `image/png` one saved on the daemon's host, by its path (level 26; an
+    // older daemon pastes the text alone).
     repeated Flavor flavors = 3;
   }
   // One clipboard flavor: its MIME type (`image/png`) and bytes.
