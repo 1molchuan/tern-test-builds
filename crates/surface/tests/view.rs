@@ -2791,8 +2791,9 @@ fn the_composer_bar_names_the_place_before_omps_facts() {
 			.find(|&&n| ui.has_class(n, class))
 			.map(|&n| ui.text_content(n))
 	};
-	assert_eq!(part("sf-place-dir").as_deref(), Some("stencil/"));
+	assert_eq!(part("sf-place-dir").as_deref(), Some("stencil"));
 	assert_eq!(part("sf-place-leaf").as_deref(), Some("crates"));
+	assert_eq!(ui.text_content(el), "stencil/crates", "the parts read as the path");
 	let title = ui.node(el).attr("title".into()).and_then(|v| v.text());
 	assert_eq!(title.as_deref(), Some("/work/stencil/crates"), "the whole path in its tooltip");
 	// A redraw of the bar keeps it in place; a new place redraws it.

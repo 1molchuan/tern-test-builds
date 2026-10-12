@@ -485,7 +485,7 @@
 .sf-row[data-role='omp.composer.bar'].sf-measure > .sf-status {
 	flex-basis: auto !important;
 }
-.sf-place.sf-leaf > .sf-place-dir {
+.sf-place.sf-leaf > :is(.sf-place-dir, .sf-place-sep) {
 	display: none;
 }
 .sf-row[data-role='omp.composer.bar'] .sf-cut {
@@ -632,7 +632,6 @@
 	flex: 0 1000 auto;
 	display: flex;
 	align-items: center;
-	gap: 4px;
 	min-width: 0;
 	height: 22px;
 	padding: 0 5px;
@@ -642,24 +641,30 @@
 	white-space: pre;
 	color: var(--t3);
 }
+/* the icon keeps a fact's gap; the directories and the last one read as one path */
 .sf-place > .ico {
 	flex: none;
 	width: 12px;
 	height: 12px;
+	margin-right: 4px;
 	color: var(--t4);
 }
-.sf-place-dir,
-.sf-place-leaf {
+/* only the leading directories shrink: the bar (bar.rs) cuts the folder
+   before its last directory would, so that one never loses a sliver to an
+   ellipsis */
+.sf-place-dir {
+	flex: 0 1 auto;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
+	color: var(--t4);
 }
-.sf-place-dir {
-	flex: 0 1000 auto;
+.sf-place-sep {
+	flex: none;
 	color: var(--t4);
 }
 .sf-place-leaf {
-	flex: 0 1 auto;
+	flex: none;
 }
 /* usage: `9% of 200K · $0.13`, the session so far */
 [data-role='omp.composer.usage'] {

@@ -2771,8 +2771,9 @@ fn sync_brand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// Keeps the directory the program works in ([`Env::place`]) as a
 /// `div.sf-deco.sf-place` in the dock's composer bar, before omp's facts
 /// (`omp.composer.extras`, else at the bar's end): its icon, then the
-/// label's leading directories (`span.sf-place-dir`, ellipsized first) and
-/// last one (`span.sf-place-leaf`), the whole path in its tooltip. Nowhere
+/// label's leading directories (`span.sf-place-dir`, ellipsized first), the
+/// `/` after them (`span.sf-place-sep`) and its last directory
+/// (`span.sf-place-leaf`), the whole path in its tooltip. Nowhere
 /// without a bar or a place. True when the DOM changed.
 fn sync_place<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let place = cx.env.place;
@@ -2816,18 +2817,20 @@ fn sync_place<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	changed
 }
 
-/// Fills place chip `el` with `place`: its icon, `span.sf-place-dir` (the
-/// label up to its last `/`) when there is one, `span.sf-place-leaf`, the
-/// path as the tooltip.
+/// Fills place chip `el` with `place`: its icon, then, when the label has a
+/// `/` before its last directory, `span.sf-place-dir` (the label before
+/// that `/`, absent for a root's `/tmp`) and `span.sf-place-sep` (the `/`),
+/// then `span.sf-place-leaf`; the path as the tooltip. The `/` stands apart
+/// so that an ellipsized dir still reads as a path (`stencil/cra…/src`).
 fn draw_place<A: 'static>(ui: &mut Ui<A>, el: NodeId, place: Place<'_>) {
 	ui.clear_children(el);
 	chips::append_icon(ui, el, place.icon);
 	let label = place.label;
-	let (dir, leaf) = match label.trim_end_matches('/').rfind('/') {
-		Some(i) if i + 1 < label.len() => label.split_at(i + 1),
-		_ => ("", label),
+	let (dir, sep, leaf) = match label.trim_end_matches('/').rfind('/') {
+		Some(i) => (&label[..i], "/", &label[i + 1..]),
+		None => ("", "", label),
 	};
-	for (class, text) in [("sf-place-dir", dir), ("sf-place-leaf", leaf)] {
+	for (class, text) in [("sf-place-dir", dir), ("sf-place-sep", sep), ("sf-place-leaf", leaf)] {
 		if text.is_empty() {
 			continue;
 		}

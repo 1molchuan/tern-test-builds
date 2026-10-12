@@ -23,6 +23,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - Parked panes and pictures in picture turn see-through while you type under them in omp's composer, as they already did over a shell's cursor
+- omp: the folder in the composer bar lines up with the segments beside it in the Console and Spine chat styles, reads as one path (`/tmp`, not `/ tmp`), and keeps its last folder whole in a narrow pane
 
 ## 0.8.2
 
