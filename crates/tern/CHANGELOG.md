@@ -14,6 +14,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added surface media viewer to render images, media, and 3D files in surface nodes
+- Added synchronized pan and zoom across linked media viewers
+- Added 'media wait' command to wait for all surface media viewers to load and settle
 - Added background blob retrieval for media viewers, allowing viewing of arbitrary file revisions in Git sessions
 - Added support for rendering binary STL 3D models in diffs
 - Added block handles for dragging, reordering, and inserting blocks, and a slash palette for quick content creation

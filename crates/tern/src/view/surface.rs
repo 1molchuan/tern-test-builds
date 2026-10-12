@@ -439,7 +439,8 @@ impl Views {
 			let gone = self.mounted.swap_remove(at);
 			let unmedia = gone.view.unmount(ui);
 			self.parted.extend(
-				gone.held
+				gone
+					.held
 					.into_iter()
 					.chain(unmedia)
 					.filter_map(|out| media_ask(pane.id, key, out)),

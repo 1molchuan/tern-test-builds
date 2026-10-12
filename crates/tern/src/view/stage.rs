@@ -1523,6 +1523,8 @@ pub fn sync(app: &mut Tern) {
 		}
 		keep
 	});
+	// A closed pane's surface views went without unmounting their slots.
+	super::surface_media::keep_panes(app, &alive);
 	for id in alive {
 		if app.stage.pane_root(id).is_none() {
 			mount_pane(app, id);
@@ -2863,6 +2865,7 @@ pub fn tick(app: &mut Tern) -> bool {
 			}
 		}
 	}
+	frames |= super::surface_media::tick(app);
 	frames |= super::file::tick(app, &visible, window);
 	super::procs::fit(app);
 	super::board::fit(app);

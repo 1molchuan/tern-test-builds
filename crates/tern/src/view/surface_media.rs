@@ -1,40 +1,886 @@
 //! Tern's host for the TSP `media` kind (`docs/src/elements/data.md`): a
 //! pane surface's `media` node names a file by path (and `rev`, a git
 //! object), and Tern loads it (on the pane's host for a remote program) and
-//! shows it in a [`stencil_editor::MediaView`] mounted into the node's slot.
+//! shows it in a [`MediaView`] mounted into the node's slot.
 //!
 //! The surface view tells the window when a slot needs a viewer and when it
 //! goes ([`stencil_surface::Output::Media`] and
 //! [`stencil_surface::Output::Unmedia`], routed through
 //! [`super::surface::Ask`]): [`mount`] resolves, loads and shows the file
-//! (again when the node's props change), [`unmount`] drops the viewer. Slots
-//! with the same `link` in one surface pan and zoom together.
+//! (again when the node's `path`, `rev` or `link` change; a new slot element
+//! gets a new viewer), [`unmount`] drops the viewer, and a closed pane's
+//! viewers go with it ([`keep_panes`]). Each slot holds a bar naming the
+//! file (and its `rev`) with the viewer's controls (zoom menu, `ⓘ`), and the
+//! viewer under it.
 //!
-//! Hand-off point: the arguments reach here; loading and mounting the viewer
-//! are not wired yet, so a slot shows empty.
+//! Which file: `path` resolves as an `open` action's does from that pane:
+//! relative to its directory, on its host (or on the attached host its
+//! shell's directory is on, after `ssh`). Loading never blocks the window:
+//! - without `rev`, the file's hub says what it is ([`file::stat`]); a PDF,
+//!   video or audio file on this machine shows from disk, one on another host
+//!   is streamed to a [`LocalCopy`] first; anything else up to
+//!   [`stencil_editor::limits::FULL`] is read whole and classified by its
+//!   content ([`Kind::sniff`]);
+//! - with `rev`, the repository holding the file's directory reads git object
+//!   `<rev>:<path in the repository>` where it runs
+//!   ([`RepoSession::read_blob`](stencil_git::repo::RepoSession::read_blob),
+//!   LFS objects resolved from that machine's store); a PDF, video or audio
+//!   revision is written to a [`LocalCopy`].
+//!
+//! What cannot show is a card: "Not found" (naming the path, or the
+//! revision), "Too large", "LFS object not fetched", "Not in a git
+//! repository", "Can't read" (why). A 3D model asks for its sibling files
+//! (materials, textures) through `EditorHost::asset`, answered by [`asset`]
+//! from the model's directory on the same host, or from the same revision.
+//!
+//! Slots with the same `link` in one surface share one [`Link`]: their
+//! pictures pan and zoom together (a before/after compare). Every viewer
+//! ticks each frame ([`tick`], from the stage's tick) with
+//! [`media::tick`], which moves linked pictures as one; blob answers are
+//! taken after the repositories' poll ([`poll`]).
+//!
+//! Each viewer has an id of its own ([`owns`]: top four bits `0111`, then a
+//! counter), which Tern's `EditorHost` maps back here (`media`, `image`,
+//! `asset`, `menu`); git compare sides keep `[1 << 62, 7 << 60)`, SQLite
+//! and notebook editors the top bits `10` and `11`.
 
+use std::{
+	path::{Path, PathBuf},
+	sync::Arc,
+};
+
+use stencil_editor::{
+	EditorHost, ImageMut, Kind, MediaMut, MediaView, SNIFF_LEN,
+	file::human_size,
+	limits::FULL,
+	media::{self, Link, Media, Zoom},
+};
+use stencil_git::{
+	asset::Blob,
+	repos::{Opening, Place},
+};
+use stencil_icons::Icon;
+use stencil_kit::MenuItem;
 use stencil_term::SurfaceId;
-use stencil_ui::NodeId;
+use stencil_ui::{NodeId, ui};
+use stencil_window::{CommandError, Settle, grammar::Grammar};
 
-use super::Tern;
+use super::{
+	Tern,
+	file::{self, LocalCopy},
+	menus,
+};
+use crate::{
+	files::wire,
+	session::{
+		file::FileRef,
+		hosts::{self, HostId},
+	},
+};
+
+/// The top four bits of every surface media viewer's id ([`owns`]).
+const IDS: u64 = 0b0111 << 60;
+
+/// Settle time after `media wait` holds (ms): the shown frame.
+const SETTLED_MS: f64 = 200.0;
+
+/// Whether `id` is a surface media viewer's (top four bits `0111`, see the
+/// module docs): Tern's `EditorHost` routes it here.
+pub const fn owns(id: u64) -> bool {
+	id >> 60 == IDS >> 60
+}
+
+/// The surfaces' media viewers (see the module docs).
+#[derive(Default)]
+pub struct SurfaceMedia {
+	/// Every mounted viewer.
+	hosted: Vec<Hosted>,
+	/// The next viewer's counter (its id's low bits).
+	next:   u64,
+}
+
+/// What a `media` node asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Asked {
+	/// The file, as the program wrote it.
+	path: String,
+	/// The git object to show instead of the file on disk.
+	rev:  Option<String>,
+	/// The pan/zoom group.
+	link: Option<String>,
+}
+
+/// Where a viewer's load stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Load {
+	/// The file's hub is asked what it is.
+	Stat,
+	/// Its bytes are read, or its local copy streamed.
+	Read,
+	/// The repository holding this directory is found.
+	Finding(Place),
+	/// Git object `ticket` is read in repository `root`.
+	Blob {
+		/// The repository.
+		root:   Place,
+		/// [`stencil_git::repo::RepoSession::read_blob`]'s ticket.
+		ticket: u64,
+	},
+	/// Shown: the file, or a card saying why not.
+	Done,
+}
+
+/// One `media` node's viewer.
+struct Hosted {
+	/// Its id ([`owns`]).
+	id:     u64,
+	/// The pane.
+	pane:   u64,
+	/// The surface.
+	key:    SurfaceId,
+	/// The node.
+	node:   String,
+	/// The slot (`div.sf-media`) it mounted in.
+	el:     NodeId,
+	/// `.tn-smedia-bar`: the name and the viewer's controls.
+	bar:    NodeId,
+	/// `.tn-smedia-name`.
+	name:   NodeId,
+	/// `.tn-smedia-rev`.
+	rev:    NodeId,
+	/// The viewer.
+	view:   MediaView,
+	/// What the node asked for.
+	asked:  Asked,
+	/// The file resolved (`None`: it could not be).
+	file:   Option<FileRef>,
+	/// The pan/zoom group it joined.
+	link:   Option<Link>,
+	/// Bumped by every load: a stat answer of an earlier one is ignored.
+	epoch:  u64,
+	/// Where the load stands.
+	load:   Load,
+	/// The local copy an external file shows from (a remote file, a git
+	/// revision), removed with it.
+	copy:   Option<LocalCopy>,
+	/// The repository a `rev` was read from (its model's siblings are).
+	root:   Option<Place>,
+	/// Sibling files asked of that repository: ticket and asked path.
+	assets: Vec<(u64, String)>,
+}
+
+impl Hosted {
+	/// The file's path as decoders, menus and cards name it.
+	fn label(&self) -> String {
+		self
+			.file
+			.as_ref()
+			.map_or_else(|| self.asked.path.clone(), |f| f.path.to_string_lossy().into_owned())
+	}
+}
 
 /// Shows file `path` (git object `rev` of it, when given) in a viewer
 /// mounted into slot `el` of `media` node `node` of surface `key` of pane
 /// `pane`, joining pan/zoom group `link`; a slot already showing a viewer
-/// shows the new file in it.
+/// shows the new file in it, a new slot element gets a new viewer.
 #[expect(clippy::too_many_arguments, reason = "one Output::Media's fields")]
 pub fn mount(
-	_app: &mut Tern,
-	_pane: u64,
-	_key: SurfaceId,
-	_node: String,
-	_el: NodeId,
-	_path: String,
-	_rev: Option<String>,
-	_link: Option<String>,
+	app: &mut Tern,
+	pane: u64,
+	key: SurfaceId,
+	node: String,
+	el: NodeId,
+	path: String,
+	rev: Option<String>,
+	link: Option<String>,
 ) {
+	let asked = Asked { path, rev, link };
+	let at = app
+		.surface_media
+		.hosted
+		.iter()
+		.position(|h| h.pane == pane && h.key == key && h.node == node);
+	let at = match at {
+		Some(at) if app.surface_media.hosted[at].el == el => {
+			let h = &app.surface_media.hosted[at];
+			if h.asked == asked {
+				return;
+			}
+			let same_file = h.asked.path == asked.path && h.asked.rev == asked.rev;
+			let hosted = &mut app.surface_media.hosted;
+			if hosted[at].asked.link != asked.link {
+				let link = shared(hosted, pane, key, asked.link.as_deref());
+				hosted[at].view.link(link.as_ref());
+				hosted[at].link = link;
+			}
+			hosted[at].asked = asked;
+			if same_file {
+				return;
+			}
+			at
+		},
+		Some(at) => {
+			let gone = app.surface_media.hosted.swap_remove(at);
+			release(app, gone);
+			add(app, pane, key, node, el, asked)
+		},
+		None => add(app, pane, key, node, el, asked),
+	};
+	tracing::debug!(
+		id = app.surface_media.hosted[at].id,
+		pane,
+		path = %app.surface_media.hosted[at].asked.path,
+		"surface media mounted"
+	);
+	load(app, at);
 }
 
-/// Drops the viewer of `media` node `node` of surface `key` of pane `pane`,
-/// whose slot went.
-pub fn unmount(_app: &mut Tern, _pane: u64, _key: SurfaceId, _node: String) {}
+/// The link of group `name` among pane `pane`'s surface `key`'s viewers
+/// (a new one when none joined it yet); `None` without a group.
+fn shared(hosted: &[Hosted], pane: u64, key: SurfaceId, name: Option<&str>) -> Option<Link> {
+	let name = name?;
+	Some(
+		hosted
+			.iter()
+			.filter(|h| h.pane == pane && h.key == key && h.asked.link.as_deref() == Some(name))
+			.find_map(|h| h.link.clone())
+			.unwrap_or_default(),
+	)
+}
+
+/// Mounts a new viewer for `asked` into slot `el`; its index.
+fn add(app: &mut Tern, pane: u64, key: SurfaceId, node: String, el: NodeId, asked: Asked) -> usize {
+	let Tern { ui, surface_media, .. } = app;
+	let id = IDS | (surface_media.next & !(0b1111 << 60));
+	surface_media.next += 1;
+	let r = ui!(ui, el =>
+		<div class="tn-smedia-bar">
+			<span ref=name class="tn-smedia-name"/>
+			<span ref=rev class="tn-smedia-rev"/>
+			<span ref=tools class="tn-smedia-tools"/>
+		</div>
+	);
+	let link = shared(&surface_media.hosted, pane, key, asked.link.as_deref());
+	let mut view = MediaView::new(el, r.tools, id);
+	view.link(link.as_ref());
+	surface_media.hosted.push(Hosted {
+		id,
+		pane,
+		key,
+		node,
+		el,
+		bar: r.root,
+		name: r.name,
+		rev: r.rev,
+		view,
+		asked,
+		file: None,
+		link,
+		epoch: 0,
+		load: Load::Done,
+		copy: None,
+		root: None,
+		assets: Vec::new(),
+	});
+	surface_media.hosted.len() - 1
+}
+
+/// Drops the viewer of `media` node `node` of surface `key` of pane
+/// `pane`, whose slot went.
+pub fn unmount(app: &mut Tern, pane: u64, key: SurfaceId, node: String) {
+	let Some(at) = app
+		.surface_media
+		.hosted
+		.iter()
+		.position(|h| h.pane == pane && h.key == key && h.node == node)
+	else {
+		return;
+	};
+	let gone = app.surface_media.hosted.swap_remove(at);
+	tracing::debug!(id = gone.id, pane, "surface media unmounted");
+	release(app, gone);
+}
+
+/// Drops the viewers of every pane not in `alive` (closed panes drop their
+/// surface views without telling each slot).
+pub fn keep_panes(app: &mut Tern, alive: &[u64]) {
+	while let Some(at) = app
+		.surface_media
+		.hosted
+		.iter()
+		.position(|h| !alive.contains(&h.pane))
+	{
+		let gone = app.surface_media.hosted.swap_remove(at);
+		release(app, gone);
+	}
+}
+
+/// Unmounts `gone`'s viewer (textures, web view, nodes), stops its reads
+/// and removes its local copy.
+fn release(app: &mut Tern, gone: Hosted) {
+	file::cancel_fetches(app, gone.id);
+	cancel_blobs(app, blobs(&gone));
+	let Hosted { view, bar, copy, .. } = gone;
+	view.unmount(&mut app.ui);
+	if app.ui.contains(bar) {
+		app.ui.remove(bar);
+	}
+	drop(copy);
+}
+
+/// The answers `h` still waits for from a repository: its root and their
+/// tickets.
+fn blobs(h: &Hosted) -> Option<(Place, Vec<u64>)> {
+	let tickets = h.assets.iter().map(|(t, _)| *t);
+	match &h.load {
+		Load::Blob { root, ticket } => Some((root.clone(), tickets.chain([*ticket]).collect())),
+		_ => h.root.clone().map(|root| (root, tickets.collect())),
+	}
+}
+
+/// Drops answers ([`blobs`]) nobody waits for any more, so the repository
+/// does not keep them.
+fn cancel_blobs(app: &mut Tern, blobs: Option<(Place, Vec<u64>)>) {
+	let Some((root, tickets)) = blobs else {
+		return;
+	};
+	if let Some(repo) = app.session.repos.get_mut(&root) {
+		for ticket in tickets {
+			repo.cancel_blob(ticket);
+		}
+	}
+}
+
+/// The host and directory paths of pane `pane` resolve against: its
+/// host, or the attached host its shell's directory is on.
+fn place(app: &Tern, pane: u64) -> Result<(HostId, PathBuf), String> {
+	let p = app
+		.session
+		.pane(pane)
+		.ok_or_else(|| String::from("Its pane closed"))?;
+	let Some(name) = p.cwd_host.as_deref() else {
+		return Ok((hosts::host_of(pane), p.cwd.clone()));
+	};
+	let attached = app.session.hosts();
+	attached
+		.iter()
+		.find(|host| hosts::names_machine_of(attached, host.id, name))
+		.map(|host| (host.id, p.cwd.clone()))
+		.ok_or_else(|| format!("It is on {name}, which is not attached to Tern"))
+}
+
+/// (Re)loads viewer `at`'s file: resolves it, then asks its hub or its
+/// repository (see the module docs).
+fn load(app: &mut Tern, at: usize) {
+	let id = app.surface_media.hosted[at].id;
+	file::cancel_fetches(app, id);
+	cancel_blobs(app, blobs(&app.surface_media.hosted[at]));
+	let resolved = place(app, app.surface_media.hosted[at].pane);
+	let Tern { ui, surface_media, .. } = app;
+	let h = &mut surface_media.hosted[at];
+	h.epoch += 1;
+	h.copy = None;
+	h.root = None;
+	h.assets.clear();
+	h.load = Load::Done;
+	let file = match resolved {
+		Ok(_) if h.asked.path.is_empty() => Err(String::from("The node names no file")),
+		Ok((host, cwd)) => {
+			Ok(FileRef { host, path: file::resolve_at(host, Path::new(&h.asked.path), || cwd) })
+		},
+		Err(why) => Err(why),
+	};
+	let shown = file
+		.as_ref()
+		.map_or_else(|_| h.asked.path.clone(), |f| f.name().to_owned());
+	ui.set_text(h.name, &shown);
+	ui.set_attr(
+		h.bar,
+		"title",
+		file
+			.as_ref()
+			.map_or_else(|_| h.asked.path.clone(), |f| f.path.display().to_string()),
+	);
+	ui.set_text(h.rev, h.asked.rev.as_deref().unwrap_or_default());
+	ui.toggle_class(h.rev, "on", h.asked.rev.is_some());
+	let file = match file {
+		Ok(file) => file,
+		Err(why) => {
+			h.file = None;
+			card(app, id, Icon::Warn, "Can't show this file", &why);
+			return;
+		},
+	};
+	h.file = Some(file.clone());
+	if h.asked.rev.is_some() {
+		let dir = Place::new(file.host, file.dir());
+		open_repo(app, id, dir);
+		return;
+	}
+	h.load = Load::Stat;
+	let epoch = h.epoch;
+	file::stat(app, &file, move |app, stat| stated(app, id, epoch, stat));
+}
+
+/// Viewer `id`'s index.
+fn find(app: &Tern, id: u64) -> Option<usize> {
+	app.surface_media.hosted.iter().position(|h| h.id == id)
+}
+
+/// Shows `media` in viewer `id`.
+fn show(app: &mut Tern, id: u64, media: Media<'_>) {
+	let waker = EditorHost::waker(app);
+	let Tern { ui, surface_media, .. } = app;
+	let Some(h) = surface_media.hosted.iter_mut().find(|h| h.id == id) else {
+		return;
+	};
+	h.load = Load::Done;
+	let name = h.label();
+	h.view.show(ui, media, &name, &waker);
+}
+
+/// Shows a card in viewer `id`.
+fn card(app: &mut Tern, id: u64, icon: Icon, title: &str, detail: &str) {
+	show(app, id, Media::Card { icon, title, detail });
+}
+
+/// The hub said what viewer `id`'s file is (for load `epoch`): an external
+/// file shows from disk or streams to a local copy, anything else small
+/// enough is read whole.
+fn stated(app: &mut Tern, id: u64, epoch: u64, stat: Result<wire::Stat, wire::Error>) {
+	let Some(at) = find(app, id) else {
+		return;
+	};
+	let h = &mut app.surface_media.hosted[at];
+	if h.epoch != epoch || h.load != Load::Stat {
+		return;
+	}
+	let Some(file) = h.file.clone() else {
+		return;
+	};
+	let stat = match stat {
+		Ok(stat) if stat.kind == wire::EntryKind::File => stat,
+		Ok(stat) => {
+			let why = if stat.kind == wire::EntryKind::Dir {
+				wire::Error::Directory
+			} else {
+				wire::Error::NotFile
+			};
+			unread(app, id, &why);
+			return;
+		},
+		Err(error) => {
+			unread(app, id, &error);
+			return;
+		},
+	};
+	if Kind::guess(&file.path) == Kind::External {
+		if hosts::on_this_machine(file.host) {
+			show(app, id, Media::External(&file.path));
+		} else {
+			h.load = Load::Read;
+			if let Err(error) = file::stream_copy(app, id, &file) {
+				unread(app, id, &wire::Error::Io(error.to_string()));
+			}
+		}
+		return;
+	}
+	if stat.size > FULL {
+		too_large(app, id, stat.size);
+		return;
+	}
+	h.load = Load::Read;
+	file::fetch_media(app, id, &file);
+}
+
+/// The "Too large" card for a file of `size` bytes.
+fn too_large(app: &mut Tern, id: u64, size: u64) {
+	let detail = format!("{} is over the {} a viewer reads", human_size(size), human_size(FULL));
+	card(app, id, Icon::Warn, "Too large", &detail);
+}
+
+/// Viewer `id`'s file could not be read (`error`): a card says why.
+pub fn unread(app: &mut Tern, id: u64, error: &wire::Error) {
+	let Some(at) = find(app, id) else {
+		return;
+	};
+	let path = app.surface_media.hosted[at].label();
+	tracing::debug!(id, path, error = %error, "surface media unread");
+	match error {
+		wire::Error::NotFound => card(app, id, Icon::File, "Not found", &path),
+		wire::Error::Directory => card(app, id, Icon::Folder, "No preview", "A folder"),
+		other => card(app, id, Icon::Warn, "Can't read the file", &other.to_string()),
+	}
+}
+
+/// Viewer `id`'s file arrived whole ([`file::fetch_media`]).
+pub fn fetched(app: &mut Tern, id: u64, bytes: Arc<[u8]>) {
+	if find(app, id).is_some_and(|at| app.surface_media.hosted[at].load == Load::Read) {
+		show_bytes(app, id, &bytes);
+	}
+}
+
+/// Viewer `id`'s remote external file finished streaming to `copy`.
+pub(crate) fn copied(app: &mut Tern, id: u64, copy: LocalCopy) {
+	let Some(at) = find(app, id) else {
+		return;
+	};
+	let path = copy.path().to_path_buf();
+	app.surface_media.hosted[at].copy = Some(copy);
+	show(app, id, Media::External(&path));
+}
+
+/// Shows `bytes`, viewer `id`'s file (or revision), as its content says: an
+/// external file from disk here, else from a local copy of the bytes.
+fn show_bytes(app: &mut Tern, id: u64, bytes: &Arc<[u8]>) {
+	let Some(at) = find(app, id) else {
+		return;
+	};
+	let h = &mut app.surface_media.hosted[at];
+	let Some(file) = h.file.clone() else {
+		return;
+	};
+	let kind = Kind::sniff(&file.path, &bytes[..bytes.len().min(SNIFF_LEN)]);
+	if kind != Kind::External {
+		show(app, id, Media::of(kind, bytes, None));
+		return;
+	}
+	if h.asked.rev.is_none() && hosts::on_this_machine(file.host) {
+		show(app, id, Media::External(&file.path));
+		return;
+	}
+	let name = file
+		.path
+		.file_name()
+		.map_or_else(|| std::ffi::OsString::from("file"), ToOwned::to_owned);
+	h.copy = None;
+	match LocalCopy::write(id, &name, bytes) {
+		Ok(copy) => {
+			let path = copy.path().to_path_buf();
+			h.copy = Some(copy);
+			show(app, id, Media::External(&path));
+		},
+		Err(error) => unread(app, id, &wire::Error::Io(error.to_string())),
+	}
+}
+
+/// Opens the repository holding `dir` for viewer `id`'s `rev`: reads the
+/// object once it is open, waits while it is found ([`poll`]).
+fn open_repo(app: &mut Tern, id: u64, dir: Place) {
+	match app.session.repos.open(&dir) {
+		Opening::Open(root) => read_blob(app, id, root),
+		Opening::Finding => {
+			if let Some(at) = find(app, id) {
+				app.surface_media.hosted[at].load = Load::Finding(dir);
+			}
+		},
+		Opening::Failed(why) => card(app, id, Icon::Folder, "Not in a git repository", &why),
+	}
+}
+
+/// `path` relative to repository `root`, `/`-separated as git names it;
+/// `None` outside it.
+fn in_repo(root: &Place, path: &Path) -> Option<String> {
+	let rel = file::normalize(path.strip_prefix(&root.root).ok()?);
+	let parts: Vec<String> = rel
+		.components()
+		.map(|c| match c {
+			std::path::Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+			_ => None,
+		})
+		.collect::<Option<_>>()?;
+	Some(parts.join("/"))
+}
+
+/// Reads `<rev>:<path>` of viewer `id`'s file from repository `root`.
+fn read_blob(app: &mut Tern, id: u64, root: Place) {
+	let Some(at) = find(app, id) else {
+		return;
+	};
+	let h = &app.surface_media.hosted[at];
+	let (Some(file), Some(rev)) = (h.file.as_ref(), h.asked.rev.as_deref()) else {
+		return;
+	};
+	let Some(rel) = in_repo(&root, &file.path) else {
+		let detail = format!("{} is outside {}", file.path.display(), root.root.display());
+		card(app, id, Icon::Folder, "Not in the repository", &detail);
+		return;
+	};
+	let spec = format!("{rev}:{rel}");
+	let Some(repo) = app.session.repos.get_mut(&root) else {
+		card(app, id, Icon::Warn, "Can't read the file", "The repository closed");
+		return;
+	};
+	tracing::debug!(id, spec, "surface media reads a revision");
+	let ticket = repo.read_blob(spec);
+	let h = &mut app.surface_media.hosted[at];
+	h.root = Some(root.clone());
+	h.load = Load::Blob { root, ticket };
+}
+
+/// Git object `blob` of viewer `id` arrived.
+fn arrived(app: &mut Tern, id: u64, blob: Blob) {
+	let rev = find(app, id)
+		.and_then(|at| app.surface_media.hosted[at].asked.rev.clone())
+		.unwrap_or_default();
+	match blob {
+		Blob::Bytes { bytes, .. } => show_bytes(app, id, &bytes),
+		Blob::Missing => {
+			let path = find(app, id).map(|at| app.surface_media.hosted[at].label());
+			let detail = format!("{} at {rev}", path.unwrap_or_default());
+			card(app, id, Icon::File, "Not found", &detail);
+		},
+		Blob::TooLarge { size } => too_large(app, id, size),
+		Blob::LfsMissing { oid, size } => {
+			let short = oid.get(..10).unwrap_or(&oid);
+			let detail = format!("{short} · {} (git lfs pull fetches it)", human_size(size));
+			card(app, id, Icon::Database, "LFS object not fetched", &detail);
+		},
+		Blob::Failed(why) => card(app, id, Icon::Warn, "Can't read the file", &why),
+	}
+}
+
+/// Takes what the repositories answered: found repositories, read objects
+/// and model siblings (after [`crate::session::Session::poll`], which
+/// drains them).
+pub fn poll(app: &mut Tern) {
+	let waiting: Vec<(u64, Load, bool)> = app
+		.surface_media
+		.hosted
+		.iter()
+		.filter(|h| matches!(h.load, Load::Finding(_) | Load::Blob { .. }) || !h.assets.is_empty())
+		.map(|h| (h.id, h.load.clone(), !h.assets.is_empty()))
+		.collect();
+	for (id, state, assets) in waiting {
+		match state {
+			Load::Finding(dir) => match app.session.repos.open(&dir) {
+				Opening::Open(root) => read_blob(app, id, root),
+				Opening::Finding => {},
+				Opening::Failed(why) => {
+					card(app, id, Icon::Folder, "Not in a git repository", &why);
+				},
+			},
+			Load::Blob { root, ticket } => match app.session.repos.get_mut(&root) {
+				// Closed while it read: open it again.
+				None => {
+					if let Some(at) = find(app, id) {
+						load(app, at);
+					}
+				},
+				Some(repo) => {
+					if let Some(blob) = repo.take_blob(ticket) {
+						arrived(app, id, blob);
+					}
+				},
+			},
+			_ => {},
+		}
+		if assets {
+			poll_assets(app, id);
+		}
+	}
+}
+
+/// Hands viewer `id`'s model the sibling files its repository answered.
+fn poll_assets(app: &mut Tern, id: u64) {
+	let Some(at) = find(app, id) else {
+		return;
+	};
+	let Tern { ui, session, surface_media, .. } = app;
+	let h = &mut surface_media.hosted[at];
+	let repo = h.root.as_ref().and_then(|root| session.repos.get_mut(root));
+	let mut answers = Vec::new();
+	match repo {
+		None => {
+			answers.extend(
+				h.assets
+					.drain(..)
+					.map(|(_, path)| (path, Err(String::from("The repository closed")))),
+			);
+		},
+		Some(repo) => h.assets.retain(|(ticket, path)| {
+			let Some(blob) = repo.take_blob(*ticket) else {
+				return true;
+			};
+			let answer = match blob {
+				Blob::Bytes { bytes, .. } => Ok(bytes),
+				Blob::Missing => Err(String::from("Not in this revision")),
+				Blob::TooLarge { size } => Err(format!("Too large ({})", human_size(size))),
+				Blob::LfsMissing { .. } => Err(String::from("LFS object not fetched")),
+				Blob::Failed(why) => Err(why),
+			};
+			answers.push((path.clone(), answer));
+			false
+		}),
+	}
+	for (path, answer) in answers {
+		h.view.asset(ui, &path, answer);
+	}
+}
+
+/// Advances every viewer (decodes landing, camera motion, linked pictures
+/// moving together, models parsing); whether frames are needed.
+pub fn tick(app: &mut Tern) -> bool {
+	let Tern { ui, surface_media, .. } = app;
+	if surface_media.hosted.is_empty() {
+		return false;
+	}
+	let now = ui.now;
+	let mut views: Vec<&mut MediaView> = surface_media
+		.hosted
+		.iter_mut()
+		.map(|h| &mut h.view)
+		.collect();
+	media::tick(ui, &mut views, now)
+}
+
+/// Viewer `id`, for `EditorHost::media`.
+pub fn media(app: &mut Tern, id: u64) -> Option<MediaMut<'_, Tern>> {
+	let Tern { ui, surface_media, .. } = app;
+	let h = surface_media.hosted.iter_mut().find(|h| h.id == id)?;
+	Some(MediaMut { ui, view: &mut h.view })
+}
+
+/// Viewer `id`'s image view, for `EditorHost::image`.
+pub fn image(app: &mut Tern, id: u64) -> Option<ImageMut<'_, Tern>> {
+	let MediaMut { ui, view } = media(app, id)?;
+	Some(ImageMut { ui, view: view.image_mut()? })
+}
+
+/// Viewer `id`'s model asks for sibling file `path` (relative to the
+/// model's directory): read on the same host, or from the same revision.
+pub fn asset(app: &mut Tern, id: u64, path: &str) {
+	let Some(at) = find(app, id) else {
+		return;
+	};
+	let h = &app.surface_media.hosted[at];
+	let Some(file) = h.file.as_ref() else {
+		return;
+	};
+	let sibling = file::normalize(&file.dir().join(path));
+	if h.asked.rev.is_none() {
+		let sibling = FileRef { host: file.host, path: sibling };
+		file::fetch_asset(app, id, &sibling, path);
+		return;
+	}
+	let (Some(root), Some(rev)) = (h.root.clone(), h.asked.rev.as_deref()) else {
+		return;
+	};
+	let answer = match in_repo(&root, &sibling) {
+		None => Err(String::from("Outside the repository")),
+		Some(rel) => {
+			let spec = format!("{rev}:{rel}");
+			match app.session.repos.get_mut(&root) {
+				Some(repo) => Ok(repo.read_blob(spec)),
+				None => Err(String::from("The repository closed")),
+			}
+		},
+	};
+	let Tern { ui, surface_media, .. } = app;
+	let h = &mut surface_media.hosted[at];
+	match answer {
+		Ok(ticket) => h.assets.push((ticket, path.to_owned())),
+		Err(why) => h.view.asset(ui, path, Err(why)),
+	}
+}
+
+/// Viewer `id`'s picture's context menu at viewport (`x`, `y`); `pixel`:
+/// the pointer is over the image (Copy color applies). As a git compare
+/// side's.
+pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, pixel: bool) {
+	let mut items = vec![
+		MenuItem::new("Copy image")
+			.lead(Icon::Copy)
+			.sub("⌘C")
+			.on_click(move |app: &mut Tern| media::copy_image(app, id)),
+	];
+	if pixel {
+		items.push(
+			MenuItem::new("Copy color")
+				.lead(Icon::Image)
+				.sub("⇧⌘C")
+				.on_click(move |app: &mut Tern| media::copy_color(app, id)),
+		);
+	}
+	let zoom = move |to: Zoom| {
+		move |app: &mut Tern| {
+			if let Some(ImageMut { ui, view }) = image(app, id) {
+				view.zoom(ui, to, None);
+			}
+		}
+	};
+	items.push(MenuItem::separator());
+	items.push(
+		MenuItem::new("Fit")
+			.lead(Icon::Fit)
+			.sub("⌘0")
+			.on_click(zoom(Zoom::Fit)),
+	);
+	items.push(
+		MenuItem::new("Actual size")
+			.lead(Icon::ZoomIn)
+			.on_click(zoom(Zoom::Hundred)),
+	);
+	menus::open_at(app, x, y, items);
+}
+
+/// Whether every viewer loaded and settled (decoded, parsed with its
+/// files, its page loaded; or shows a card): what `media wait` waits for.
+pub fn settled(app: &Tern) -> bool {
+	app.surface_media
+		.hosted
+		.iter()
+		.all(|h| h.load == Load::Done && h.assets.is_empty() && h.view.settled())
+}
+
+/// The surfaces' media viewers' world commands.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
+pub enum Script {
+	/// Waits until every surface media viewer loaded and settled.
+	///
+	/// Its file read and decoded, a model with its sibling files, a card
+	/// shown ([`settled`]).
+	#[op("media wait")]
+	Wait,
+}
+
+impl Script {
+	/// Runs the command.
+	///
+	/// # Errors
+	/// None so far: every form runs.
+	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
+		match self {
+			Self::Wait => {
+				app.render();
+				Ok(Settle::Until { done: settled, then: SETTLED_MS })
+			},
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn ids_are_their_own() {
+		assert!(owns(IDS));
+		assert!(owns(IDS | 12_345));
+		assert!(!owns(1 << 62), "a git compare side");
+		assert!(!owns((1 << 62) + 2 * ((23 << 56) | 99)), "host slot 23's git side");
+		assert!(!owns(0b10 << 62), "a SQLite editor");
+		assert!(!owns(0b11 << 62), "a notebook editor");
+		assert!(!owns(u64::MAX - 2), "the lightbox");
+		assert!(!owns(7), "a block");
+	}
+
+	#[test]
+	fn repository_paths() {
+		let root = Place::new(0, PathBuf::from("/repo"));
+		assert_eq!(in_repo(&root, Path::new("/repo/a/b.png")).as_deref(), Some("a/b.png"));
+		assert_eq!(in_repo(&root, Path::new("/repo/a/../c.mtl")).as_deref(), Some("c.mtl"));
+		assert_eq!(in_repo(&root, Path::new("/other/b.png")), None);
+		assert_eq!(in_repo(&root, Path::new("/repo/../x")), None);
+	}
+}

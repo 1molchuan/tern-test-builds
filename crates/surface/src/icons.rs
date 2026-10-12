@@ -2,8 +2,8 @@
 //! roles to Tern's icons.
 //!
 //! Names and roles resolve to `crates/icons/svg`; `provider:<id>` names a
-//! model provider's logo by omp's provider id ([`named`]). Icon glyphs inside text
-//! arrive as Nerd Font codepoints in `icon` spans and render in the
+//! model provider's logo by omp's provider id ([`named`]). Icon glyphs inside
+//! text arrive as Nerd Font codepoints in `icon` spans and render in the
 //! Nerd-patched mono face instead ([`crate::text`]).
 
 use stencil_icons::Icon;
@@ -306,7 +306,11 @@ mod tests {
 	fn every_provider_alias_applies() {
 		let dead: Vec<_> = PROVIDERS
 			.iter()
-			.filter(|(id, _)| Icon::ALL.iter().any(|i| i.name() == format!("provider-{id}")))
+			.filter(|(id, _)| {
+				Icon::ALL
+					.iter()
+					.any(|i| i.name() == format!("provider-{id}"))
+			})
 			.map(|(id, _)| *id)
 			.collect();
 		assert!(dead.is_empty(), "provider aliases shadowed by a logo of their own: {dead:?}");

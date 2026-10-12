@@ -312,9 +312,12 @@ enum Fetching {
 	Asset(u64, String),
 	/// The disk version of block `id`'s file, for Compare.
 	Disk(u64),
-	/// A local copy of document `id`'s remote file for the platform's
-	/// reader or player (External kinds), streamed to disk as it arrives.
+	/// A local copy of owner `id`'s remote file for the platform's reader
+	/// or player (External kinds), streamed to disk as it arrives: a
+	/// document's, or a surface media viewer's ([`super::surface_media`]).
 	Copy(u64, std::fs::File, LocalCopy),
+	/// The file surface media viewer `id` shows ([`super::surface_media`]).
+	Media(u64),
 	/// The file force-click peek `n` shows ([`super::quicklook`]).
 	Peek(u64),
 	/// Bytes block `block` asked for under a key ([`fetch_bytes`]).
@@ -1248,8 +1251,11 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					if let Err(error) = std::io::Write::write_all(file, &bytes) {
 						tracing::warn!(id = doc, error = %error, "cannot write fetched file");
 						app.files.fetches.remove(at);
-						if let Some(d) = app.files.doc_mut(doc) {
-							d.load = Load::Failed(failure(&wire::Error::Io(error.to_string())));
+						let error = wire::Error::Io(error.to_string());
+						if super::surface_media::owns(doc) {
+							super::surface_media::unread(app, doc, &error);
+						} else if let Some(d) = app.files.doc_mut(doc) {
+							d.load = Load::Failed(failure(&error));
 						}
 						return true;
 					}
@@ -1535,11 +1541,15 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					Fetching::Asset(block, path) => {
 						answer_asset(app, block, &path, Err(error.to_string()));
 					},
+					Fetching::Copy(doc, ..) if super::surface_media::owns(doc) => {
+						super::surface_media::unread(app, doc, &error);
+					},
 					Fetching::Copy(doc, ..) => {
 						if let Some(d) = app.files.doc_mut(doc) {
 							d.load = Load::Failed(failure(&error));
 						}
 					},
+					Fetching::Media(id) => super::surface_media::unread(app, id, &error),
 					Fetching::Peek(n) => super::quicklook::failed(app, n, failure(&error)),
 					Fetching::Disk(_) => {},
 					Fetching::Block(block, key) => {
@@ -1754,25 +1764,63 @@ fn encoding_name(encoding: &'static stencil_textbuf::encoding::Encoding) -> &'st
 /// Streams remote document `id`'s file (`file`) into a local copy for the
 /// platform's reader or player.
 fn copy_external(app: &mut Tern, id: u64, file: &FileRef) {
-	match LocalCopy::create(id, file) {
-		Ok((out, copy)) => {
-			let ticket = app.files.client.bytes(file, 0..u64::MAX);
-			app.files.fetches.push(Fetch {
-				ticket,
-				what: Fetching::Copy(id, out, copy),
-				bytes: Vec::new(),
-				size: 0,
-			});
-			if let Some(d) = app.files.doc_mut(id) {
-				d.load = Load::Loading { done: 0, total: d.size };
-			}
-		},
-		Err(error) => {
-			if let Some(d) = app.files.doc_mut(id) {
-				d.load = Load::Failed(failure(&wire::Error::Io(error.to_string())));
-			}
-		},
+	let failed = stream_copy(app, id, file)
+		.err()
+		.map(|error| Load::Failed(failure(&wire::Error::Io(error.to_string()))));
+	if let Some(d) = app.files.doc_mut(id) {
+		d.load = failed.unwrap_or(Load::Loading { done: 0, total: d.size });
 	}
+}
+
+/// Streams `file` into a local copy owned by `key` (a document, or a
+/// surface media viewer: [`super::surface_media::copied`] gets it), for the
+/// platform's reader or player.
+///
+/// # Errors
+/// The copy's file cannot be created.
+pub(crate) fn stream_copy(app: &mut Tern, key: u64, file: &FileRef) -> std::io::Result<()> {
+	let (out, copy) = LocalCopy::create(key, file)?;
+	let ticket = app.files.client.bytes(file, 0..u64::MAX);
+	app.files.fetches.push(Fetch {
+		ticket,
+		what: Fetching::Copy(key, out, copy),
+		bytes: Vec::new(),
+		size: 0,
+	});
+	Ok(())
+}
+
+/// Reads `file` whole for surface media viewer `id`
+/// ([`super::surface_media::fetched`] gets the bytes, `unread` why not).
+pub(crate) fn fetch_media(app: &mut Tern, id: u64, file: &FileRef) {
+	let ticket = app.files.client.bytes(file, 0..u64::MAX);
+	app.files
+		.fetches
+		.push(Fetch { ticket, what: Fetching::Media(id), bytes: Vec::new(), size: 0 });
+}
+
+/// Reads `file` whole as asset `path` of media viewer `id` (a model's
+/// sibling file): the answer goes to the viewer ([`EditorHost::media`]).
+pub(crate) fn fetch_asset(app: &mut Tern, id: u64, file: &FileRef, path: &str) {
+	let ticket = app.files.client.bytes(file, 0..u64::MAX);
+	app.files.fetches.push(Fetch {
+		ticket,
+		what: Fetching::Asset(id, path.to_owned()),
+		bytes: Vec::new(),
+		size: 0,
+	});
+}
+
+/// Drops owner `key`'s reads under way (a surface media viewer's file, its
+/// local copy, its model's sibling files): it reloads or went. Their
+/// answers are ignored; a copy's file is removed.
+pub(crate) fn cancel_fetches(app: &mut Tern, key: u64) {
+	app.files.fetches.retain(|f| {
+		!matches!(
+			f.what,
+			Fetching::Media(id) | Fetching::Copy(id, ..) | Fetching::Asset(id, _) if id == key
+		)
+	});
 }
 
 /// Fetches External document `id`'s bytes for the hex view (they are not
@@ -1818,11 +1866,14 @@ fn fetched(app: &mut Tern, fetch: Fetch) {
 				expect(clippy::drop_non_drop, reason = "the web's `File` holds nothing to close")
 			)]
 			drop(out);
-			if let Some(d) = app.files.doc_mut(doc) {
+			if super::surface_media::owns(doc) {
+				super::surface_media::copied(app, doc, copy);
+			} else if let Some(d) = app.files.doc_mut(doc) {
 				d.local = Some(copy);
 				d.load = Load::Ready;
 			}
 		},
+		Fetching::Media(id) => super::surface_media::fetched(app, id, Arc::from(fetch.bytes)),
 		Fetching::Disk(block) => {
 			let Tern { ui, stage, files, .. } = app;
 			let Some(text) = files.doc_of_block(block).and_then(|d| d.text.clone()) else {
@@ -1846,9 +1897,12 @@ fn fetched(app: &mut Tern, fetch: Fetch) {
 }
 
 /// Hands asset `path` of block `block` (a file block, or the peek's view)
-/// to its view.
+/// to its view; any other media viewer's id ([`EditorHost::media`]: a git
+/// compare side, a surface's media node) to that viewer.
 fn answer_asset(app: &mut Tern, block: u64, path: &str, bytes: Result<Arc<[u8]>, String>) {
 	if let Some(EditorMut { ui, view, .. }) = EditorHost::editor(app, block) {
+		view.asset(ui, path, bytes);
+	} else if let Some(stencil_editor::MediaMut { ui, view }) = EditorHost::media(app, block) {
 		view.asset(ui, path, bytes);
 	}
 }
@@ -3814,12 +3868,23 @@ pub(crate) fn resolve(app: &Tern, file: &FileRef) -> PathBuf {
 	if file.is_note() {
 		return file.path.clone();
 	}
-	let path = anchored(file.host, &file.path, || {
+	resolve_at(file.host, &file.path, || {
 		app.session
 			.focused()
 			.map_or_else(crate::session::home_dir, |p| p.cwd.clone())
-	});
-	if crate::session::hosts::on_this_machine(file.host) {
+	})
+}
+
+/// `path` on `host` as the session identifies it, relative paths under
+/// `base` (a pane's directory: [`resolve`], a surface's media node):
+/// absolute and, on this machine, canonical when it exists.
+pub(crate) fn resolve_at(
+	host: crate::session::hosts::HostId,
+	path: &Path,
+	base: impl FnOnce() -> PathBuf,
+) -> PathBuf {
+	let path = anchored(host, path, base);
+	if crate::session::hosts::on_this_machine(host) {
 		#[cfg(not(target_arch = "wasm32"))]
 		if let Ok(canonical) = dunce::canonicalize(&path) {
 			return canonical;
@@ -3863,7 +3928,7 @@ fn expand_home(path: &Path) -> PathBuf {
 /// `~` stays for its hub, see [`crate::pathlink::up`]). On Windows a path
 /// without a drive or UNC prefix is a remote host's POSIX path and keeps
 /// `/` ([`fold_posix`]).
-fn normalize(path: &Path) -> PathBuf {
+pub(crate) fn normalize(path: &Path) -> PathBuf {
 	use std::path::Component;
 	#[cfg(windows)]
 	if !matches!(path.components().next(), Some(Component::Prefix(_))) {
@@ -4139,6 +4204,14 @@ impl EditorHost for Tern {
 	}
 
 	fn asset(&mut self, id: u64, path: &str) {
+		if super::surface_media::owns(id) {
+			super::surface_media::asset(self, id, path);
+			return;
+		}
+		if super::git::diff::media::owner(id).is_some() && super::git::editor::hosts(self, id) {
+			super::git::diff::media::asset(self, id, path);
+			return;
+		}
 		let base = if id == super::quicklook::BLOCK {
 			super::quicklook::file(self)
 		} else {
@@ -4152,13 +4225,7 @@ impl EditorHost for Tern {
 			return;
 		};
 		let file = FileRef { host: base.host, path: normalize(&base.dir().join(path)) };
-		let ticket = self.files.client.bytes(&file, 0..u64::MAX);
-		self.files.fetches.push(Fetch {
-			ticket,
-			what: Fetching::Asset(id, path.to_owned()),
-			bytes: Vec::new(),
-			size: 0,
-		});
+		fetch_asset(self, id, &file, path);
 	}
 
 	fn view_diagram(&mut self, _id: u64, source: &str) {
@@ -4201,6 +4268,12 @@ impl EditorHost for Tern {
 	}
 
 	fn menu(&mut self, id: u64, x: f32, y: f32, at: MenuContext) {
+		if super::surface_media::owns(id) {
+			if let MenuContext::Image { pixel } = at {
+				super::surface_media::menu(self, id, x, y, pixel.is_some());
+			}
+			return;
+		}
 		if super::sqlite::code_of(id).is_some() {
 			super::sqlite::editor_menu(self, id, x, y, &at);
 			return;
@@ -4333,9 +4406,23 @@ impl EditorHost for Tern {
 		super::notebook::activate(self, id);
 	}
 
+	fn media(&mut self, id: u64) -> Option<stencil_editor::MediaMut<'_, Self>> {
+		if super::surface_media::owns(id) {
+			return super::surface_media::media(self, id);
+		}
+		if super::git::diff::media::owner(id).is_some() && super::git::editor::hosts(self, id) {
+			return super::git::diff::media::media(self, id);
+		}
+		let EditorMut { ui, view, .. } = self.editor(id)?;
+		Some(stencil_editor::MediaMut { ui, view: view.media_mut() })
+	}
+
 	fn image(&mut self, id: u64) -> Option<stencil_editor::ImageMut<'_, Self>> {
 		if id == super::lightbox::BLOCK {
 			return super::lightbox::image(self);
+		}
+		if super::surface_media::owns(id) {
+			return super::surface_media::image(self, id);
 		}
 		if super::git::editor::hosts(self, id) {
 			return super::git::diff::media::image(self, id);
@@ -4428,7 +4515,8 @@ mod tests {
 		let dir = Path::new("/Users/me/notes");
 		let link = |p: &str| relative_link(dir, Path::new(p));
 		assert_eq!(link("/Users/me/notes/img/cat photo.png").as_deref(), Some("img/cat photo.png"));
-		assert_eq!(link("/Users/me/Desktop/a.pdf").as_deref(), Some("../../Desktop/a.pdf"));
+		assert_eq!(link("/Users/me/Desktop/a.pdf").as_deref(), Some("../Desktop/a.pdf"));
+		assert_eq!(link("/Users/you/a.pdf").as_deref(), Some("../../you/a.pdf"));
 		assert_eq!(link("/tmp/a.png"), None, "only the root in common");
 		assert_eq!(relative_link(dir, Path::new("rel/a.png")), None);
 	}

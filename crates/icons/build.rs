@@ -124,8 +124,7 @@ fn own_paint(source: &str) -> bool {
 			} else {
 				None
 			};
-			starts
-				&& value.is_some_and(|v| !NEUTRAL.iter().any(|n| v.trim().eq_ignore_ascii_case(n)))
+			starts && value.is_some_and(|v| !NEUTRAL.iter().any(|n| v.trim().eq_ignore_ascii_case(n)))
 		})
 	})
 }

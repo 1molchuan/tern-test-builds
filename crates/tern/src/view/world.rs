@@ -210,6 +210,9 @@ pub enum World {
 	/// ([`super::surface`]).
 	#[op(flatten)]
 	SurfacePlay(super::surface::Play),
+	/// Surfaces' media viewers ([`super::surface_media::Script`]).
+	#[op(flatten)]
+	SurfaceMedia(super::surface_media::Script),
 	/// Prints a file's text into the focused pane as if its program wrote it
 	/// (`\e`: ESC, `\a`: BEL).
 	///
@@ -550,6 +553,7 @@ impl scenario::World for World {
 				app.render();
 				return play.run(app);
 			},
+			Self::SurfaceMedia(script) => return script.run(app),
 			Self::Feed(file) => {
 				let path = file.path();
 				let text = std::fs::read_to_string(path)

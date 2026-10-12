@@ -368,6 +368,8 @@ pub struct Tern {
 	pub quicklook:      quicklook::QuickLook,
 	/// A surface image shown large.
 	pub lightbox:       lightbox::Lightbox,
+	/// The media viewers in surfaces' `media` nodes.
+	pub surface_media:  surface_media::SurfaceMedia,
 	/// Recordings playing at their recorded pace (`surface-play … paced`).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub plays:          surface::Plays,
@@ -508,6 +510,7 @@ impl Tern {
 			profiles: profiler::Profiles::default(),
 			quicklook: quicklook::QuickLook::default(),
 			lightbox: lightbox::Lightbox::default(),
+			surface_media: surface_media::SurfaceMedia::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			plays: surface::Plays::default(),
 			runs: runs::Runs::default(),
@@ -751,6 +754,8 @@ impl Tern {
 			Polled::Screens => screens(self),
 			Polled::Nothing => {},
 		}
+		// Read git objects land in the repositories' poll just above.
+		surface_media::poll(self);
 		// A password prompt's start or end may be all a wake brings.
 		secure::sync(self);
 		plugins::effects(self);
