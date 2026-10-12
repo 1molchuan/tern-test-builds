@@ -1,14 +1,13 @@
-//! Measures the cold-start cost of kit's grammar set: syntect's bundled
-//! defaults alone, kit's full precompiled set (defaults plus the vendored
-//! grammars), and the first use of each vendored grammar (its contexts
-//! decompress, then its regexes compile as a first line is parsed).
+//! Measures the cold-start cost of kit's grammar set: its precompiled set
+//! (bat's plus the vendored grammars) and the first use of a sample of its
+//! grammars (their contexts decompress, then their regexes compile as a first
+//! line is parsed).
 //!
 //! `cargo run -p stencil-kit --release --example syntax_cold`
 
 use std::time::Instant;
 
 use stencil_kit::highlight::{HighlightStream, lookup};
-use syntect::parsing::SyntaxSet;
 
 /// Milliseconds since `t`.
 fn ms(t: Instant) -> f64 {
@@ -16,10 +15,6 @@ fn ms(t: Instant) -> f64 {
 }
 
 fn main() {
-	let t = Instant::now();
-	let defaults = SyntaxSet::load_defaults_newlines();
-	println!("syntect defaults ({} grammars): {:.2} ms", defaults.syntaxes().len(), ms(t));
-	drop(defaults);
 	let t = Instant::now();
 	assert!(lookup("rs").is_some());
 	println!("kit's precompiled set: {:.2} ms", ms(t));
@@ -40,6 +35,7 @@ fn main() {
 		("swift", "func f() {}\n"),
 		("ex", "def f, do: 1\n"),
 		("gleam", "pub fn f(x: Int) -> Int { x |> add(to: 1) }\n"),
+		("zig", "pub fn main() !void { const x: u32 = 1; }\n"),
 		("ts", "const x = 1;\n"),
 		("jl", "f(x) = x\n"),
 		("nix", "{ a = 1; }\n"),

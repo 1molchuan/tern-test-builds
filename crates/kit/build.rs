@@ -1,14 +1,20 @@
-//! Precompiles kit's grammar set: syntect's bundled defaults plus every
-//! vendored `src/highlight/syntaxes/*.sublime-syntax`, linked once here and
-//! dumped to `$OUT_DIR/syntaxes.packdump`. At run time the set then loads as
-//! fast as syntect's own defaults dump (each grammar's contexts decompress
-//! on its first use) instead of parsing YAML and relinking every grammar on
-//! the first highlight. A vendored grammar that fails to load fails the
-//! build. wasm32 has no grammar engine and skips this.
+//! Precompiles kit's grammar set: bat's curated set (`two-face`, syntect's
+//! defaults among its 220 grammars) plus every vendored
+//! `src/highlight/syntaxes/*.sublime-syntax`, linked once here and dumped to
+//! `$OUT_DIR/syntaxes.packdump`. At run time the set then loads as fast as
+//! syntect's own defaults dump (each grammar's contexts decompress on its
+//! first use) instead of parsing YAML and relinking every grammar on the
+//! first highlight. A vendored grammar that fails to load fails the build.
+//! wasm32 has no grammar engine and skips this.
+//!
+//! bat's grammars keep their places: they are already linked to each other
+//! by index, so their embeds stay bat's (Markdown's fenced Rust is bat's
+//! Rust). The vendored ones come after them and win every lookup by name or
+//! extension they share with one of bat's, and their own scope includes.
 
 use std::{env, fs, path::PathBuf};
 
-use syntect::parsing::{SyntaxDefinition, SyntaxSet};
+use syntect::parsing::SyntaxDefinition;
 // Listed only for their features ("One build" in the workspace manifest).
 use {crc32fast as _, phf as _, phf_shared as _, serde as _, serde_json as _, simd_adler32 as _};
 
@@ -25,7 +31,7 @@ fn main() {
 		.collect();
 	// A stable order keeps the dump reproducible.
 	files.sort();
-	let mut builder = SyntaxSet::load_defaults_newlines().into_builder();
+	let mut builder = two_face::syntax::extra_newlines().into_builder();
 	for path in &files {
 		println!("cargo::rerun-if-changed={}", path.display());
 		let src = fs::read_to_string(path).expect("a readable syntax");

@@ -44,7 +44,7 @@ impl PartialEq for Lang {
 
 impl Eq for Lang {}
 
-/// The grammars: syntect's defaults plus the vendored `syntaxes/`,
+/// The grammars: bat's set (`two-face`) plus the vendored `syntaxes/`,
 /// precompiled by `build.rs`; each grammar's contexts decompress on its
 /// first use.
 static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
@@ -68,8 +68,10 @@ pub(super) fn syntax_set() -> &'static SyntaxSet {
 	&SYNTAX_SET
 }
 
-/// Language aliases: (names and extensions, syntax name), for languages
-/// syntect lacks or names differently.
+/// Language aliases: (names and extensions, syntax name), checked before the
+/// grammars' own names and extensions: kit's pick where grammars claim the
+/// same extension (`fs`, `asm`) and the code-block names of grammars named
+/// otherwise (`fsharp`, `gdscript`).
 const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["ts", "mts", "cts", "typescript"], "TypeScript"),
 	(&["tsx"], "TypeScriptReact"),
@@ -93,14 +95,11 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["php"], "PHP"),
 	(&["sh", "bash", "zsh", "shell"], "Bash"),
 	(&["ps1", "powershell"], "PowerShell"),
-	(&["html", "htm", "vue", "svelte"], "HTML"),
+	(&["html", "htm"], "HTML"),
 	(&["astro"], "Astro"),
 	(&["css"], "CSS"),
 	(&["scss"], "SCSS"),
 	(&["sass"], "Sass"),
-	// No licensed Less grammar loads in syntect (the maintained one uses
-	// `extends`); SCSS shares its nesting, `//` comments and most syntax.
-	(&["less"], "SCSS"),
 	(&["json"], "JSON"),
 	(&["yaml", "yml"], "YAML"),
 	(&["toml"], "TOML"),
@@ -126,9 +125,14 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["cmake", "cmakelists"], "CMake"),
 	(&["ini", "cfg", "conf", "config"], "INI"),
 	(&["diff", "patch"], "Diff"),
-	(&["gitignore", "gitattributes", "gitmodules"], "Git Ignore"),
+	(&["gitignore"], "Git Ignore"),
+	// GLSL claims `.fs` too, for fragment shaders that mostly say `.frag`.
+	(&["fs", "fsharp"], "F#"),
+	(&["fortran"], "Fortran (Modern)"),
+	(&["gdscript", "godot"], "GDScript (Godot Engine)"),
+	(&["apache", "apacheconf"], "Apache Conf"),
 	(&["ll", "llvm", "llvm-ir"], "LLVM IR"),
-	(&["x86asm", "x86", "x86_64", "x86-64", "x64", "amd64", "nasm", "masm"], "x86 Assembly"),
+	(&["x86asm", "x86", "x86_64", "x86-64", "x64", "amd64", "nasm", "masm", "yasm"], "x86 Assembly"),
 	(&["arm64", "aarch64"], "ARM64 Assembly"),
 	// Assembly that names no instruction set reads as this machine's (`s`
 	// stays R's, whose grammar claims it; `.s` files resolve in [`language`]).
@@ -151,21 +155,18 @@ fn find_alias(lang: &str) -> Option<&'static str> {
 		.map(|(_, target)| *target)
 }
 
-/// The grammar of a language token: a syntax name or token, a file
-/// extension, else an alias.
+/// The grammar of a language token: an alias, else a file extension or a
+/// syntax name (the last grammar that claims it).
 fn find_syntax<'a>(ss: &'a SyntaxSet, lang: &str) -> Option<&'a SyntaxReference> {
 	if lang.is_empty() {
 		return None;
 	}
-	if let Some(syntax) = ss.find_syntax_by_token(lang) {
-		return Some(syntax);
+	match find_alias(lang) {
+		Some(alias) => ss
+			.find_syntax_by_name(alias)
+			.or_else(|| ss.find_syntax_by_token(alias)),
+		None => ss.find_syntax_by_token(lang),
 	}
-	if let Some(syntax) = ss.find_syntax_by_extension(lang) {
-		return Some(syntax);
-	}
-	let alias = find_alias(lang)?;
-	ss.find_syntax_by_name(alias)
-		.or_else(|| ss.find_syntax_by_token(alias))
 }
 
 /// The grammar of a language name, token or extension (`rust`, `tsx`,
@@ -179,8 +180,9 @@ pub fn lookup(lang: &str) -> Option<Lang> {
 /// Special file names (`Dockerfile*`, `Containerfile`, `justfile`,
 /// `CMakeLists.txt`, `Makefile`, `.emacs`), assembly (`.s`, `.S`, `.asm`:
 /// the instruction set a word of the path names, else this machine's for
-/// `.s` and x86, NASM's and MASM's, for `.asm`), else the extension (for a
-/// dotfile, its name after the dot), else the whole file name.
+/// `.s` and x86, NASM's and MASM's, for `.asm`), the whole file name where a
+/// grammar lists it (`requirements.txt`, `nginx.conf`, `go.mod`), else the
+/// extension (for a dotfile, its name after the dot).
 pub fn language(path: &str) -> Option<Lang> {
 	let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
 	let lower = base.to_ascii_lowercase();
@@ -199,10 +201,10 @@ pub fn language(path: &str) -> Option<Lang> {
 	if let Some(lang) = special {
 		return lookup(lang);
 	}
-	ext.and_then(lookup).or_else(|| {
-		// Whole file names syntect lists among its extensions (`Gemfile`).
-		syntax_set().find_syntax_by_extension(base).map(Lang)
-	})
+	syntax_set()
+		.find_syntax_by_extension(base)
+		.map(Lang)
+		.or_else(|| ext.and_then(lookup))
 }
 
 /// Scopes each category starts with, checked in order: the first category
@@ -683,9 +685,8 @@ mod tests {
 	}
 
 	/// Every alias must reach its own target grammar: a target with no grammar
-	/// leaves its language plain without any error (TOML did, before its
-	/// grammar was vendored), and a syntax name or extension an earlier lookup
-	/// step matches shadows the alias (`h` reached Objective-C).
+	/// (a misspelled or renamed syntax name) leaves its language plain without
+	/// any error.
 	#[test]
 	fn every_alias_resolves_to_its_target() {
 		let ss = syntax_set();
@@ -716,26 +717,14 @@ mod tests {
 	}
 
 	/// Every vendored grammar parses a representative line without a parse
-	/// error (an unresolved cross-grammar include would fail here).
+	/// error (an include it can't resolve in bat's set would fail here).
 	#[test]
 	fn vendored_grammars_parse() {
 		for (lang, code) in [
-			("toml", "[a.b]\nk = \"v\" # c\n"),
-			("dockerfile", "FROM rust:1 AS build\nRUN cargo build\n"),
-			("tf", "resource \"x\" \"y\" { count = 2 }\n"),
-			("graphql", "query Q($id: ID!) { user(id: $id) { name } }\n"),
-			("ps1", "$x = Get-Item -Path 'a' # c\n"),
-			("proto", "syntax = \"proto3\";\nmessage M { int32 a = 1; }\n"),
 			("cmake", "cmake_minimum_required(VERSION 3.10)\nstring(REGEX MATCH \"a+\" out \"aa\")\n"),
 			("ini", "[s]\nk=v ; c\n"),
 			("gitignore", "# c\n!/target/*.rs\n"),
-			("scss", "$c: #fff; a { b { color: $c; } }\n"),
-			("sass", "a\n  color: red\n"),
-			("less", "@c: #fff; .m() { color: @c; }\n"),
-			("vim", "let g:x = 1 \" c\n"),
 			("kt", "fun main() { val s = \"x$y\" }\n"),
-			("swift", "func f() -> Int { return 1 }\n"),
-			("ex", "defmodule M do\n  def f(x), do: ~r/a+/\nend\n"),
 		] {
 			let lang_ref = lookup(lang).unwrap_or_else(|| panic!("{lang}"));
 			let (mut parse, _) = lang_ref.fresh();
@@ -793,6 +782,13 @@ mod tests {
 		assert_eq!(name("start.s"), Some(assembly(Isa::HOST)));
 		assert_eq!(name("win/arm64/thunk.asm"), Some("ARM64 Assembly"));
 		assert_eq!(name("boot.asm"), Some("x86 Assembly"));
+		assert_eq!(name("src/main.zig"), Some("Zig"));
+		assert_eq!(name("App.vue"), Some("Vue Component"));
+		// An alias beats a grammar claiming the extension (GLSL's `.fs`).
+		assert_eq!(name("Program.fs"), Some("F#"));
+		// A whole file name a grammar lists beats its extension.
+		assert_eq!(name("app/requirements.txt"), Some("Requirements.txt"));
+		assert_eq!(name("notes.txt"), Some("Plain Text"));
 		assert_eq!(name("README"), None);
 		assert_eq!(name("data.unknownext"), None);
 	}

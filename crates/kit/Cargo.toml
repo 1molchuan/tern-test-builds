@@ -36,9 +36,10 @@ syntect.workspace = true
 png.workspace = true
 serde_json.workspace = true
 
-# build.rs precompiles the grammar set (defaults + vendored syntaxes).
+# build.rs precompiles the grammar set (bat's + vendored syntaxes).
 [build-dependencies]
 syntect.workspace = true
+two-face.workspace = true
 # Unused: the runtime features of syntect's, merman's and cssparser's
 # build-time dependencies, so they build once ("One build", workspace
 # manifest).
