@@ -3,10 +3,12 @@
 //! A half-disc pocket (`.pk-pocket`, shown while the pointer is on the pile
 //! or a pane is dragged) sits on the edge, and the cards fan out of it from
 //! a pivot below the edge ([`fan`]), so only their tops show: each card's
-//! index (its program's Deck tile, or a card-form title's icon and code) and
-//! its state dot, the suit. Stack 1 fans to the left, stack 2 (needs you) to
-//! the right, apart and standing taller ([`LIFT`]); its dots are the pile's
-//! only color.
+//! index, its program's symbol (or a card-form title's icon) and its name
+//! (that title's code, else the title). Stack 1 fans to the left, stack 2
+//! (needs you) to the right, apart and standing taller ([`LIFT`]). A card's
+//! paper says its state, as in the hand (`park.css`): idle cards dim,
+//! working ones in the accent's hue, those that need you red; the pile
+//! shows no state dot.
 //! A card arrives from below; one that comes to need you hops across to the
 //! end of stack 2 (its face is taken again). The pointer on a card lifts it
 //! out of the fan, upright and larger, and turns it over to its back, its
@@ -56,7 +58,7 @@ use stencil_ui::{
 use super::{
 	Look, Parts, Tern,
 	face::{stale, want},
-	fill, mount_parts, paint,
+	fill, fit_icons, mount_parts, paint,
 	turn::{self, Turn},
 };
 use crate::view::{commands::Command, panedrag};
@@ -484,7 +486,7 @@ fn zoom(stage: [f32; 2]) -> f32 {
 }
 
 /// Post-layout pass: zooms the pile for the stage's size (on an ordinary
-/// stage, none) and puts it in its place.
+/// stage, none), puts it in its place and fits its cards' session icons.
 pub(super) fn fit(app: &mut Tern) {
 	let z = zoom(app.ui.box_size(app.stage.root()));
 	if app.park.pile.zoom != z {
@@ -498,6 +500,9 @@ pub(super) fn fit(app: &mut Tern) {
 		}
 	}
 	place(app);
+	for card in &app.park.pile.cards {
+		fit_icons(&mut app.ui, card.parts);
+	}
 }
 
 // ------------------------------------------------------------ the place

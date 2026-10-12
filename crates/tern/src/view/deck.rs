@@ -7,9 +7,10 @@
 //! deck leaves that icon out ([`Deck::beside`]).
 //!
 //! Reusable: the tab bar, the vertical tab list, the palette's pane rows (one
-//! tile each, [`Deck::pane`]), the peek thumbnails and parked panes' cards
-//! all mount decks through [`mount`]; a text-only tab leads its title with
-//! one icon per block, flat ([`face`]).
+//! tile each, [`Deck::pane`]), the peek thumbnails and a parked pane's card
+//! with no picture all mount decks through [`mount`]; a text-only tab leads
+//! its title with one icon per block, flat ([`face`]), as a parked pane's
+//! card heads its index.
 //!
 //! **Catalog.** [`Program::icon`] gives every program its app icon: an
 //! Apple-style squircle with its own colors, artwork and lighting

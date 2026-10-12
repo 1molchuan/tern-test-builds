@@ -86,6 +86,28 @@
 	}
 }
 
+/* ---------- a flat face (deck.rs face), outside any deck: a program's
+   symbol filling it, or a session's icon as text (sized and centered by
+   its ink, deck.rs fit_faces) drawn in the face's color as line art, as in
+   a monochrome font: its dark parts filled, white out, its outline kept
+   (the glyph itself drawn dark for the full ink). The face is 1em square;
+   its context sets the size and the color. */
+.tn-face {
+	display: block;
+	flex: none;
+	width: 1em;
+	height: 1em;
+	&.g {
+		display: grid;
+		place-items: center;
+		line-height: 1;
+		filter: monochrome(currentColor 1 1px);
+		> span {
+			color: #000;
+		}
+	}
+}
+
 /* ---------- state (deck.rs Mark): --st is the color of an icon's pane's
    state, the most pressing one: its program working (breathing) a neutral
    --t3, as any running command does; waiting on you --accent; out of sight,

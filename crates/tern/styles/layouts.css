@@ -150,8 +150,6 @@ html.lay-studio {
 	/* a program's symbol is sized so its strokes stand as tall as a Nerd
 	   Fonts glyph's ink: as tall as a session's icon */
 	.tn-face {
-		display: block;
-		flex: none;
 		width: 0.96em;
 		height: 0.96em;
 		color: var(--t3);
@@ -162,21 +160,10 @@ html.lay-studio {
 		&[data-st] {
 			color: var(--st);
 		}
-		/* a session's icon as text in a square face, sized and centered by
-		   its ink (deck.rs fit_faces); a color emoji draws in the face's
-		   color as line art, as in a monochrome font: its dark parts filled,
-		   white out, its outline kept (the glyph itself drawn dark for the
-		   full ink) */
+		/* a session's icon as text fills its whole em (deck.css) */
 		&.g {
-			display: grid;
-			place-items: center;
 			width: 1em;
 			height: 1em;
-			line-height: 1;
-			filter: monochrome(currentColor 1 1px);
-			> span {
-				color: #000;
-			}
 		}
 	}
 	.tx {

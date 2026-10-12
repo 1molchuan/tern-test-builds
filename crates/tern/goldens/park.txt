@@ -1,11 +1,11 @@
-# Parked panes: the pile in the middle of the stage's bottom edge (stack 2,
-# the card that needs you, standing taller in the attention color;
-# card-form titles put an emoji or a Nerd Fonts glyph and a code in each
-# index), the pile slid toward the left, the hand fanned out large over the
-# dimmed stage with its first card lifted and turned over to its title, the
-# hand on its way up out of the pile, the second card picked (turned over
-# in its place, the first back on its face), and that card dealt back
-# beside the focused pane.
+# Parked panes: the pile in the middle of the stage's bottom edge (an idle
+# card dim, a working one in the accent's hue, stack 2's card that needs
+# you standing taller in red; card-form titles put an emoji or a Nerd Fonts
+# glyph and a code in each index), the pile slid toward the left, the hand
+# fanned out large over the dimmed stage with its first card lifted and
+# turned over to its title, the hand on its way up out of the pile, the
+# second card picked (turned over in its place, the first back on its
+# face), and that card dealt back beside the focused pane.
 size 1280 800
 ready
 run "ls -G"
@@ -17,6 +17,9 @@ feed "goldens/fixtures/park-flaky.txt"
 focus down
 park
 alert waiting "Approve the edit to src/main.rs?"
+park
+split down
+running "cargo build --release"
 park
 wait 450
 shot park-pile

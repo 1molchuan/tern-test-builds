@@ -30,11 +30,13 @@
 //! while it is open when its screen changed, and whenever the pane's state
 //! changes; only cards that show (the pile's front, the open hand) are.
 //!
-//! **Turning over.** A card's face shows its index (its Deck tile, which a
-//! card-form title's icon heads ([`crate::session::mark`]), and that title's
-//! code, else the title), its pane as it last looked and its state; its
-//! back, the same index over its full title set large. The hand's selected
-//! card turns over, as does the pile's card under the pointer ([`turn`]).
+//! **Turning over.** A card's face shows its index (its program's symbol, or
+//! a card-form title's icon ([`crate::session::mark`]), set on the paint
+//! like a badge, and that title's code, else the title), its pane as it last
+//! looked and its state; its back, the same index over its full title, set
+//! large, a word too long for the card shrinking to fit (`text-fit`). The
+//! hand's selected card turns over, as does the pile's card under the
+//! pointer ([`turn`]).
 
 mod face;
 mod pile;
@@ -206,15 +208,14 @@ struct Look {
 	suit:   Suit,
 	/// Its state in words (the hand's footer, tooltips).
 	status: String,
-	/// Its Deck tile.
-	deck:   deck::Deck,
+	/// Its program and session icon: the index's symbol, and the tile shown
+	/// while there is no picture.
+	icon:   deck::Card,
 }
 
 impl Look {
 	/// Pane `p`'s look.
 	fn of(p: &Pane) -> Self {
-		// The suit carries the state: the tile wears no mark of its own.
-		let card = deck::Card { mark: None, ..deck::Card::of(p) };
 		let label = p.label();
 		let (code, title) = match p.mark() {
 			Some(mark) => (Some(mark.code.to_owned()), mark.title.to_owned()),
@@ -226,7 +227,8 @@ impl Look {
 			code,
 			suit: Suit::of(p),
 			status: status(p),
-			deck: deck::Deck { cards: vec![card], axis: None, pips: 0 },
+			// The suit carries the state: the icon wears no mark of its own.
+			icon: deck::Card { mark: None, ..deck::Card::of(p) },
 		}
 	}
 }
@@ -256,8 +258,8 @@ fn status(p: &Pane) -> String {
 struct Parts {
 	/// `.pk-c`, the card itself, which turns over ([`turn`]).
 	card:   NodeId,
-	/// The index's Deck tile host.
-	deck:   NodeId,
+	/// The index's symbol host.
+	icon:   NodeId,
 	/// The index's name: a card-form title's code, else the title.
 	name:   NodeId,
 	/// The face (the pane's image painter).
@@ -268,8 +270,8 @@ struct Parts {
 	state:  NodeId,
 	/// The upside-down index in the far corner.
 	corner: NodeId,
-	/// The back's index's Deck tile host.
-	bdeck:  NodeId,
+	/// The back's index's symbol host.
+	bicon:  NodeId,
 	/// The back's index's name: a card-form title's code (the title is set
 	/// large under it).
 	bname:  NodeId,
@@ -287,7 +289,7 @@ fn mount_parts(ui: &mut Ui<Tern>, host: NodeId) -> Parts {
 		<div class="pk-c">
 			<div class="pk-fr">
 				<div class="pk-ix">
-					<span ref=deck class="pk-dk"/>
+					<span ref=icon class="pk-ic"/>
 					<span ref=name class="pk-n"/>
 					<span class="pk-suit"/>
 				</div>
@@ -297,7 +299,7 @@ fn mount_parts(ui: &mut Ui<Tern>, host: NodeId) -> Parts {
 			</div>
 			<div class="pk-bk" aria-hidden="true">
 				<div class="pk-ix">
-					<span ref=bdeck class="pk-dk"/>
+					<span ref=bicon class="pk-ic"/>
 					<span ref=bname class="pk-n"/>
 					<span class="pk-suit"/>
 				</div>
@@ -310,34 +312,37 @@ fn mount_parts(ui: &mut Ui<Tern>, host: NodeId) -> Parts {
 	);
 	Parts {
 		card:   r.root,
-		deck:   r.deck,
+		icon:   r.icon,
 		name:   r.name,
 		face:   r.face,
 		tile:   r.tile,
 		state:  r.state,
 		corner: r.corner,
-		bdeck:  r.bdeck,
+		bicon:  r.bicon,
 		bname:  r.bname,
 		title:  r.title,
 		note:   r.note,
 	}
 }
 
-/// Shows `look` on `parts`; `before` is what they showed. A card-form title
-/// puts its code in both sides' names and the corner (`.marked`) and the
-/// title on the back; its icon is on the Deck tiles.
+/// Shows `look` on `parts`; `before` is what they showed. Both sides' index
+/// wears the pane's symbol, a card-form title's icon in place of its
+/// program's ([`deck::face`]); a card-form title puts its code in both
+/// sides' names and the corner (`.marked`) and the title on the back.
 fn fill(ui: &mut Ui<Tern>, parts: Parts, look: &Look, before: Option<&Look>) {
-	if before.is_none_or(|b| (&b.deck, &b.code) != (&look.deck, &look.code)) {
-		for host in [parts.deck, parts.bdeck, parts.tile, parts.corner] {
+	if before.is_none_or(|b| (&b.icon, &b.code) != (&look.icon, &look.code)) {
+		for host in [parts.icon, parts.bicon, parts.tile, parts.corner] {
 			ui.clear_children(host);
 		}
-		for host in [parts.deck, parts.bdeck, parts.tile] {
-			deck::mount(ui, host, &look.deck, None);
+		for host in [parts.icon, parts.bicon] {
+			deck::face(ui, host, &look.icon);
 		}
+		let tile = deck::Deck { cards: vec![look.icon], ..deck::Deck::default() };
+		deck::mount(ui, parts.tile, &tile, None);
 		if let Some(code) = &look.code {
 			ui!(ui, parts.corner => <span class="pk-bc">{code.as_str()}</span>);
 		} else {
-			deck::mount(ui, parts.corner, &look.deck, None);
+			deck::face(ui, parts.corner, &look.icon);
 		}
 		ui.toggle_class(parts.card, "marked", look.code.is_some());
 	}
@@ -349,6 +354,14 @@ fn fill(ui: &mut Ui<Tern>, parts: Parts, look: &Look, before: Option<&Look>) {
 	ui.set_text(parts.note, &look.status);
 	for suit in Suit::ALL {
 		ui.toggle_class(parts.card, suit.class(), suit == look.suit);
+	}
+}
+
+/// Sizes card `parts`' session icons by their ink once laid out
+/// ([`deck::fit_faces`]; a hidden back's wait until it turns up).
+fn fit_icons(ui: &mut Ui<Tern>, parts: Parts) {
+	for host in [parts.icon, parts.bicon, parts.corner] {
+		deck::fit_faces(ui, host);
 	}
 }
 
@@ -925,10 +938,14 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
-/// Post-layout pass: sizes the pile to the stage, then starts the next
-/// waiting face capture.
+/// Post-layout pass: sizes the pile to the stage, fits the shown cards'
+/// session icons ([`fit_icons`]), then starts the next waiting face
+/// capture.
 pub fn fit(app: &mut Tern) {
 	pile::fit(app);
+	for card in &app.park.cards {
+		fit_icons(&mut app.ui, card.parts);
+	}
 	face::fit(app);
 }
 

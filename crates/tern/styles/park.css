@@ -4,30 +4,30 @@
    pocket of faint glass (only under the pointer or a dragged pane), and the
    cards fanned out of it about a pivot under the edge (each .pk-card turns
    about its bottom center, which sits below the edge), so only their tops
-   show: the index (Deck tile, or a card-form title's icon and code) and the
-   state dot; the card under the pointer rises out of the fan, upright, and
-   turns over to its back. Only its picture (.pk-rise, inline transform,
-   which the pointer passes through) moves: the .pk-card slot stays put and
+   show: the index (the program's symbol or a card-form title's icon, and
+   the name: the title's code, else the title); the card
+   under the pointer rises out of the fan, upright, and turns over to its
+   back. Only its picture (.pk-rise, inline transform, which the pointer
+   passes through) moves: the .pk-card slot stays put and
    reaches up over it while hovered, so the pointer never loses the card it
-   lifted. Stack 2 (.calling) stands taller; the dots and the rims of
-   cards that need you are the pile's only color: a working card's dot
-   breathes in gray, since the theme's live orange would read as one that
-   needs you next to --ink-pen. The view sets the pile's `left` inline
-   (in the middle until it is slid along the edge, .sliding showing the
-   pocket); it turns see-through while the line being typed reaches under
-   its cards (.dodge) until the pointer comes onto it, hides while the hand
-   is open (.away: its cards are the hand's) and opens wide under a dragged pane
-   (html.tn-dragging, .drop). A card dragged out of it to place it
-   (.lifted) leaves its slot dimmed. A big pile shows its newest cards and
-   counts the rest by the fan's left end (.pk-more). The view zooms the
-   whole pile with a large stage (inline `zoom`, view/park/pile.rs), so its
-   px here are its size on an ordinary window.
+   lifted. Stack 2 (.calling) stands taller. A card's state is its paper
+   (.pk-c below), in the pile as in the hand. The view sets the pile's
+   `left` inline (in the middle until it is slid along the edge, .sliding
+   showing the pocket); it turns see-through while the line being typed
+   reaches under its cards (.dodge) until the pointer comes onto it, hides
+   while the hand is open (.away: its cards are the hand's) and opens wide
+   under a dragged pane (html.tn-dragging, .drop). A card dragged out of
+   it to place it (.lifted) leaves its slot dimmed. A big pile shows its
+   newest cards and counts the rest by the fan's left end (.pk-more). The
+   view zooms the whole pile with a large stage (inline `zoom`,
+   view/park/pile.rs), so its px here are its size on an ordinary window.
 
    The hand (.pk-hand) fans the cards out large over the stage, which stays
    put under a dimmed, blurred scrim (.pk-away, its opacity inline). Each
    card (.pk-hc, sized by --pk-card-w and --pk-card-h) is placed on the arc
    inline and flies there from the pile on an inline transform; only at
-   rest (.at-rest) do changes of place ease. The selected card turns over.
+   rest (.at-rest) do changes of place ease. The selected card turns over;
+   it and the card under the pointer come up out of an idle card's dim.
 
    A card (.pk-c) has a face (.pk-fr: index, the pane's image, state) and a
    back (.pk-bk: the same index, so it stays put as the card turns, over a
@@ -222,31 +222,31 @@
 	&.lifted .pk-c {
 		opacity: 0.35;
 	}
-	/* the pile is small: the index is the tile, a card-form title's code
-	   and the dot (the full title is on the back) */
+	/* the pile is small: the index is the symbol and the name, a card-form
+	   title's code (the full title is on the back); the paper says the
+	   state, so no dot */
 	.pk-ix {
-		height: 21px;
-		gap: 3px;
+		height: 24px;
+		gap: 4px;
 		padding: 0 4px 0 5px;
 	}
-	.pk-dk .tn-dk {
-		--dk: 13px;
+	.pk-ic {
+		font-size: 16px;
 	}
 	.pk-n {
-		display: none;
+		font-size: 9px;
 	}
 	.pk-c.marked .pk-n {
-		display: inline;
 		font-size: 9.5px;
+		letter-spacing: 0;
 	}
 	.pk-suit {
-		width: 7px;
-		height: 7px;
+		display: none;
 	}
 	.pk-face {
 		left: 3px;
 		right: 3px;
-		top: 21px;
+		top: 24px;
 		bottom: 3px;
 		border-radius: 4px;
 	}
@@ -260,7 +260,7 @@
 	.pk-bb {
 		left: 3px;
 		right: 3px;
-		top: 21px;
+		top: 24px;
 		bottom: 3px;
 		gap: 5px;
 		padding: 5px;
@@ -286,46 +286,134 @@
 	}
 }
 
-/* ---------- a card (the pile's and the hand's) */
+/* ---------- a card (the pile's and the hand's). Its state is its paper,
+   painted like matte car paint: deep and low in chroma, under a broad soft
+   band of light across its shoulder that falls off into shade toward the
+   foot and the far corners, with a fine grain (fractal noise) and no
+   reflection. The light sits under the picture, which shows as it is.
+   Idle is dim (its paper a shade grayer, a wash of it over everything,
+   ::after), working a slate in the accent's hue, one that needs you
+   (waiting, finished, failed) an oxblood red; both carry white ink. Paper,
+   ink, rim and the wash are custom properties every state sets alike, so
+   a card changing state eases from one paper into the other. The hand's
+   selected card wears a ring in a lighter tone of its own paper
+   (--pk-ring), never the accent around a colored card. */
 .pk-c {
+	--pk-paper: var(--tn-pop, var(--card));
+	--pk-ink: var(--t1);
+	--pk-meta: var(--t3);
+	--pk-rule: var(--l3);
+	--pk-rim: var(--l2);
+	--pk-edge: rgb(255 255 255/0%);
+	--pk-ring: light-dark(
+		color-mix(in oklab, var(--pk-paper), var(--ink) 45%),
+		color-mix(in oklab, var(--pk-paper), white 40%)
+	);
+	--pk-drop: light-dark(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.8));
+	--pk-dot: var(--t4);
+	--pk-dim: 0%;
+	/* the index's symbol (.pk-ic) and the shadow it stands on */
+	--pk-badge: var(--t2);
+	--pk-lift: rgb(0 0 0/0%);
 	position: absolute;
 	inset: 0;
 	overflow: hidden;
 	border-radius: 7px;
-	background: var(--tn-pop, var(--card));
+	color: var(--pk-ink);
+	background:
+		url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  .16 0 0 0 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>"),
+		linear-gradient(
+			rgb(255 255 255/0%),
+			light-dark(rgb(255 255 255/7%), rgb(255 255 255/5%)) 18%,
+			rgb(255 255 255/0%) 48%
+		),
+		radial-gradient(
+			130% 110% at 30% 0%,
+			rgb(0 0 0/0%) 45%,
+			light-dark(rgb(0 0 0/22%), rgb(0 0 0/34%))
+		),
+		var(--pk-paper);
 	box-shadow:
-		0 0 0 1px var(--l2),
-		0 6px 16px -10px rgba(0, 0, 0, 0.45);
+		inset 0 1px 0 var(--pk-edge),
+		0 0 0 1px var(--pk-rim),
+		0 6px 16px -10px var(--pk-drop);
+	transition:
+		background-color 0.45s var(--ease),
+		box-shadow 0.45s var(--ease),
+		color 0.45s var(--ease);
 	[data-theme='dark'] & {
 		box-shadow:
-			0 0 0 1px var(--l2),
+			inset 0 1px 0 var(--pk-edge),
+			0 0 0 1px var(--pk-rim),
 			0 0 0 1px rgba(0, 0, 0, 0.5),
-			0 8px 18px -10px rgba(0, 0, 0, 0.8);
+			0 8px 18px -10px var(--pk-drop);
 	}
-	&.calling {
-		box-shadow:
-			0 0 0 1px rgb(from var(--ink-pen) r g b/60%),
-			0 6px 16px -10px rgba(0, 0, 0, 0.45);
+	&::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		background: rgb(from var(--pk-paper) r g b/var(--pk-dim));
+		transition: background-color 0.45s var(--ease);
 	}
+	&.idle {
+		--pk-paper: light-dark(
+			color-mix(in oklab, var(--tn-pop, var(--card)), var(--ink) 3%),
+			color-mix(in oklab, var(--tn-pop, var(--card)), black 14%)
+		);
+		--pk-drop: light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.6));
+		--pk-dim: 42%;
+	}
+	&.working,
+	&.calling,
 	&.failed {
-		box-shadow:
-			0 0 0 1px rgb(from var(--bad) r g b/60%),
-			0 6px 16px -10px rgba(0, 0, 0, 0.45);
+		--pk-ink: rgb(255 255 255/94%);
+		--pk-meta: rgb(255 255 255/64%);
+		--pk-rule: rgb(255 255 255/22%);
+		--pk-rim: color-mix(in oklab, var(--pk-paper), black 25%);
+		--pk-edge: rgb(255 255 255/9%);
+		--pk-ring: color-mix(in oklab, var(--pk-paper), white 45%);
+		--pk-badge: rgb(255 255 255/92%);
+		--pk-lift: rgb(0 0 0/35%);
+		--pk-dot: rgb(255 255 255/85%);
 	}
+	&.working {
+		--pk-paper: light-dark(
+			oklch(from var(--accent) 0.34 clamp(0.02, calc(c * 0.5), 0.04) h),
+			oklch(from var(--accent) 0.29 clamp(0.02, calc(c * 0.45), 0.04) h)
+		);
+	}
+	&.calling,
+	&.failed {
+		--pk-paper: light-dark(
+			oklch(from var(--bad-fill) 0.36 clamp(0.08, calc(c * 0.5), 0.1) h),
+			oklch(from var(--bad-fill) 0.32 clamp(0.08, calc(c * 0.5), 0.1) h)
+		);
+	}
+}
+/* the card under the pointer and the hand's selected card come up out of
+   an idle card's dim */
+.pk-card:hover .pk-c.idle,
+.pk-hc:hover .pk-c.idle,
+.pk-hc.sel .pk-c.idle {
+	--pk-dim: 8%;
 }
 .pk-ix {
 	display: flex;
 	align-items: center;
-	height: 26px;
-	gap: 5px;
-	padding: 0 7px;
+	height: 30px;
+	gap: 7px;
+	padding: 0 8px;
 }
-.pk-dk {
-	display: inline-flex;
+/* the index's symbol (deck.css .tn-face), set on the paint like a badge:
+   white on a deep paper, standing on a hairline of shadow; ink on a light
+   one */
+.pk-ic {
 	flex: none;
-	.tn-dk {
-		--dk: 15px;
-	}
+	font-size: 20px;
+	color: var(--pk-badge);
+	filter: drop-shadow(0 1px 0 var(--pk-lift));
+	transition: color 0.45s var(--ease);
 }
 /* the index's name: the title, or a card-form title's code (.marked) */
 .pk-n {
@@ -334,11 +422,10 @@
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	font: 500 11.5px/1 var(--mono);
-	color: var(--t1);
+	font: 500 12.5px/1 var(--mono);
 	.pk-c.marked & {
 		font-weight: 700;
-		font-size: 12px;
+		font-size: 13.5px;
 		letter-spacing: 0.02em;
 	}
 }
@@ -348,24 +435,18 @@
 	width: 7px;
 	height: 7px;
 	border-radius: 50%;
-	background: var(--t4);
+	background: var(--pk-dot);
+	transition: background-color 0.45s var(--ease);
 	.pk-c.working & {
-		background: var(--t3);
 		/* deck.css: an icon's working pip breathes the same way */
 		animation: tnStLive 2.2s steps(11) infinite;
-	}
-	.pk-c.calling & {
-		background: var(--ink-pen);
-	}
-	.pk-c.failed & {
-		background: var(--bad);
 	}
 }
 .pk-face {
 	position: absolute;
 	left: 6px;
 	right: 6px;
-	top: 26px;
+	top: 30px;
 	bottom: 24px;
 	overflow: hidden;
 	border-radius: 4px;
@@ -397,13 +478,8 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	font: 400 10.5px/1 var(--mono);
-	color: var(--t3);
-	.pk-c.calling & {
-		color: var(--ink-pen);
-	}
-	.pk-c.failed & {
-		color: var(--bad);
-	}
+	color: var(--pk-meta);
+	transition: color 0.45s var(--ease);
 }
 /* the playing card's second index, upside down in the far corner */
 .pk-corner {
@@ -413,14 +489,11 @@
 	display: inline-flex;
 	transform: rotate(180deg);
 	opacity: 0.7;
-	.tn-dk {
-		--dk: 12px;
-	}
+	font-size: 11px;
 }
 .pk-bc {
 	font: 700 9.5px/1 var(--mono);
 	letter-spacing: 0.02em;
-	color: var(--t2);
 }
 
 /* ---------- the face and the back: one shows at a time */
@@ -443,12 +516,13 @@
 	}
 }
 /* the back's frame, where the face shows the pane: the full title, and the
-   state */
+   state. No word of the title breaks: one too long for the card shrinks
+   until it fits, and the other lines with it (text-fit) */
 .pk-bb {
 	position: absolute;
 	left: 6px;
 	right: 6px;
-	top: 26px;
+	top: 30px;
 	bottom: 6px;
 	display: flex;
 	flex-direction: column;
@@ -457,16 +531,16 @@
 	gap: 10px;
 	padding: 10px 8px;
 	border-radius: 4px;
-	border: 1px dashed var(--l3);
+	border: 1px dashed var(--pk-rule);
 	text-align: center;
 }
 .pk-bt {
 	max-width: 100%;
 	overflow: hidden;
-	overflow-wrap: anywhere;
+	overflow-wrap: normal;
+	text-fit: shrink;
 	-webkit-line-clamp: 6;
 	font: 700 13px/1.3 var(--mono);
-	color: var(--t1);
 }
 .pk-bs {
 	max-width: 100%;
@@ -474,13 +548,8 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	font: 400 10.5px/1 var(--mono);
-	color: var(--t3);
-	.pk-c.calling & {
-		color: var(--ink-pen);
-	}
-	.pk-c.failed & {
-		color: var(--bad);
-	}
+	color: var(--pk-meta);
+	transition: color 0.45s var(--ease);
 }
 
 /* ---------- the hand */
@@ -530,7 +599,9 @@
 		border-radius: 10px;
 		transition:
 			transform 0.18s var(--ease),
-			box-shadow 0.18s var(--ease);
+			box-shadow 0.18s var(--ease),
+			background-color 0.45s var(--ease),
+			color 0.45s var(--ease);
 	}
 	&:hover .pk-c {
 		transform: translateY(-8px);
@@ -539,8 +610,9 @@
 	&.sel:hover .pk-c {
 		transform: translateY(-16px);
 		box-shadow:
-			0 0 0 2px var(--accent),
-			0 0 0 5px rgb(from var(--accent) r g b/18%),
+			inset 0 1px 0 var(--pk-edge),
+			0 0 0 2px var(--pk-ring),
+			0 0 0 5px rgb(from var(--pk-ring) r g b/22%),
 			0 14px 30px -14px rgba(0, 0, 0, 0.5);
 	}
 	&:active .pk-c {

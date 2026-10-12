@@ -12,6 +12,11 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Parked panes: a card's color says its state at a glance: idle cards are dimmed, busy ones turn a deep matte shade of the theme's accent and those that need you a deep matte red
+- Parked panes: a card's icon is larger, and a turned card no longer breaks a long word in its title: the title shrinks until the word fits
+
 ## 0.8.1
 
 ### Added
