@@ -43,7 +43,9 @@
 .sf-chat-reader .sf-card[data-role='omp.user']:not(:first-child) {
 	margin-top: 4px;
 }
+/* the bubble anchors the hover footer to its own bottom-left corner */
 .sf-chat-reader .sf-card[data-role='omp.user'] > .sf-card-body {
+	position: relative;
 	max-width: 540px;
 	padding: 10px 16px;
 	border-radius: 18px 18px 6px 18px;
@@ -65,10 +67,6 @@
 .sf-chat-reader .sf-card[data-role='omp.user.synthetic'] > .sf-card-body {
 	background: none;
 	box-shadow: inset 0 0 0 1px var(--l2);
-}
-.sf-chat-reader [data-role='omp.user.tools'] {
-	top: -10px;
-	right: 4px;
 }
 
 /* ---------- assistant prose: Geist 14/1.65, the size prose takes in every pane

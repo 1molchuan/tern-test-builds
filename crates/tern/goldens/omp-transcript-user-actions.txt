@@ -1,4 +1,4 @@
-# A user message: a head-less frame filled with the user tint, markdown kept; hovering it fades in the toolbar (time, Copy, Rewind) at the top-right.
+# A user message: a head-less frame filled with the user tint, markdown kept; hovering it fades in its footer (Copy and Rewind icons · time) under its bottom-left corner, a turn usage line's look.
 ready
 surface-play "goldens/fixtures/omp-transcript-user.jsonl" until 61
 move 700 300

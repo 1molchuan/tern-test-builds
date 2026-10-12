@@ -60,7 +60,7 @@
 
 /* ---------- user: ❯ in the gutter, a faint accent strip between hairlines, no card */
 .sf-chat-console .sf-card[data-role='omp.user'] {
-	margin: 0 0 0 -12px;
+	margin: 0 0 4px -12px;
 	border-radius: 0;
 	background: linear-gradient(90deg, rgb(from var(--accent) r g b/7%), transparent 70%);
 	box-shadow:
@@ -89,9 +89,11 @@
 .sf-chat-console .sf-card[data-role='omp.user'] .sf-md .md {
 	color: var(--sf-p-userMessageText, var(--t1));
 }
+/* the hover footer hangs under the message's text, not the strip's edge, in the room the
+   strip's bottom margin leaves above what follows */
 .sf-chat-console [data-role='omp.user.tools'] {
-	top: 4px;
-	font: 11.5px/1 var(--tv-font, var(--mono));
+	left: 12px;
+	padding-top: 0;
 }
 .sf-chat-console .sf-card[data-role='omp.user.synthetic'] {
 	margin-left: -12px;
@@ -1497,13 +1499,13 @@
 	opacity: 0;
 }
 
-/* a finished turn's usage line: one dim line */
-.sf-chat-console [data-role='omp.turn.usage'] {
+/* a finished turn's usage line and a message's hover footer: one dim line */
+.sf-chat-console :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
 	gap: var(--sf-cw);
 	font: inherit;
 	color: var(--t4);
 }
-.sf-chat-console [data-role='omp.turn.usage'] .sf-text {
+.sf-chat-console :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) .sf-text {
 	font: inherit;
 }
 

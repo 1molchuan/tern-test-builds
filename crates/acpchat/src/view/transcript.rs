@@ -135,26 +135,32 @@ pub fn entry(
 }
 
 fn user_node(user: &User, index: usize, key: &str) -> Node<Msg> {
-	let mut tools = ui::row().key("tools").role("omp.user.tools").gap("xs");
+	// The hover footer: `⧉ · 09:45 PM`, Copy then the time sent.
+	let mut tools = ui::row()
+		.key("tools")
+		.role("omp.user.tools")
+		.gap("xs")
+		.align("center")
+		.child(
+			ui::icon("copy")
+				.key("copy")
+				.role("omp.user.tool")
+				.title("Copy message")
+				.aria("Copy message")
+				.actions(Actions::new().click("copy-message"))
+				.on_click(Msg::Transcript(Action::Copy(index))),
+		);
 	if let Ok(at) = Timestamp::from_millisecond(i64::try_from(user.at).unwrap_or(i64::MAX))
 		&& user.at > 0
 	{
 		let at = at.to_zoned(TimeZone::system());
-		tools = tools.child(
+		tools = tools.child(ui::text("·").key("dot")).child(
 			ui::text(Span::new(at.strftime("%I:%M %p").to_string()).style("dim mono"))
 				.key("time")
 				.role("omp.user.time")
 				.title(at.strftime("%-m/%-d/%Y, %-I:%M:%S %p").to_string()),
 		);
 	}
-	tools = tools.child(
-		ui::text("Copy")
-			.key("copy")
-			.role("omp.user.tool")
-			.title("Copy message")
-			.actions(Actions::new().click("copy-message"))
-			.on_click(Msg::Transcript(Action::Copy(index))),
-	);
 	let mut card = ui::card()
 		.key(key)
 		.role("omp.user")

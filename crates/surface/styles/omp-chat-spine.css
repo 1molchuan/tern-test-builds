@@ -133,10 +133,6 @@
 	font: 14px/1.55 var(--sans);
 	letter-spacing: -0.003em;
 }
-.sf-chat-spine [data-role='omp.user.tools'] {
-	top: -4px;
-	right: 0;
-}
 
 /* ---------- assistant: thinking dots, then the answer under omp's disc */
 .sf-chat-spine [data-role='omp.assistant'],
@@ -1157,10 +1153,14 @@
 	background: var(--bad);
 }
 
-/* a finished turn's usage line under the answer */
-.sf-chat-spine [data-role='omp.turn.usage'] {
+/* a finished turn's usage line under the answer, and a message's hover footer */
+.sf-chat-spine :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
 	margin-top: 0;
 	font-size: 11.5px;
+}
+/* the footer fits the gap above omp's disc */
+.sf-chat-spine [data-role='omp.user.tools'] {
+	padding-top: 3px;
 }
 
 /* ---------- welcome: omp's mark is the rail's first node, the wordmark and version its

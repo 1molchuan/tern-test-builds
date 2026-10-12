@@ -80,8 +80,9 @@
 }
 
 /* ---------- a finished turn's usage: one quiet mono line under the answer
-   (`⏱ 12.4s · 19K tok · $0.02 this turn`), selectable like any meta value */
-[data-role='omp.turn.usage'] {
+   (`⧉ · 12.4s · 19K tok · $0.02 this turn`), selectable like any meta value. A user
+   message's hover footer (`⧉ ⏪ · 09:45 PM`) is the same line */
+:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
 	flex: none;
 	align-self: flex-start;
 	margin-top: 2px;
@@ -90,19 +91,47 @@
 	letter-spacing: 0;
 	color: var(--t4);
 }
-.sf-row[data-role='omp.turn.usage'] {
+.sf-row:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
 	gap: 6px;
 }
-[data-role='omp.turn.usage'] > .sf-icon,
-[data-role='omp.turn.usage'] > .sf-icon .ico {
+:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) > .sf-icon,
+:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) > .sf-icon .ico {
 	width: 12px;
 	height: 12px;
 }
-[data-role='omp.turn.usage'] .sf-text,
+:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) .sf-text,
 .sf-text[data-role='omp.turn.usage'] {
 	white-space: pre;
 	color: inherit;
+}
+[data-role='omp.turn.usage'] .sf-text,
+.sf-text[data-role='omp.turn.usage'] {
 	user-select: text;
+}
+/* their Copy (the answer or the message onto the clipboard) leads them, Rewind after a
+   message's: the glyph sits on the text's left edge and its hit box, lit under the pointer,
+   spills past the line without growing it; a press dips it */
+.sf-icon:is([data-role='omp.turn.copy'], [data-role='omp.user.tool']) {
+	width: 18px;
+	height: 18px;
+	margin: -3px;
+	border-radius: 5px;
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
+	&:hover {
+		background: var(--l1);
+		color: var(--t1);
+		transition:
+			background-color 0s,
+			color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transform: scale(0.94);
+		transition: transform 0.1s var(--out);
+	}
 }
 
 /* ---------- user message: a head-less frame, the fill says "you" */
@@ -141,64 +170,27 @@
 [data-role='omp.assistant'] .sf-image .sf-img-frame {
 	max-height: calc(20 * var(--sf-lh));
 }
-/* hover toolbar: time · Copy · Rewind, top-right, fades in. Chrome, so nothing in it
-   selects (the transcript around it does) and the pointer stays the arrow */
+/* the hover footer hangs under the message from its bottom-left corner, over the gap to what
+   follows, so it never moves the transcript; it fades in while the message is hovered. Its
+   top padding meets the message, so the pointer keeps the hover on the way down. Chrome:
+   nothing in it selects, and hidden it takes no pointer */
 [data-role='omp.user.tools'] {
 	user-select: none;
 	-webkit-user-select: none;
 	position: absolute;
-	top: 6px;
-	right: 8px;
+	top: 100%;
+	left: 0;
 	z-index: 1;
-	gap: 2px;
-	height: 22px;
-	padding: 0 2px;
-	border-radius: 7px;
-	background: var(--pop-bg, var(--panel));
-	box-shadow:
-		inset 0 0 0 1px var(--l2),
-		0 4px 14px -6px rgba(0, 0, 0, 0.3);
+	margin-top: 0;
+	padding-top: 5px;
 	opacity: 0;
-	transform: translateY(-2px);
-	transition:
-		opacity 0.16s var(--ease),
-		transform 0.16s var(--ease);
-	font: 500 11.5px/1 var(--sans);
+	pointer-events: none;
+	transition: opacity 0.16s var(--ease);
 }
 .sf-card[data-role='omp.user']:hover [data-role='omp.user.tools'],
 [data-role='omp.user.tools']:focus-within {
 	opacity: 1;
-	transform: none;
-}
-[data-role='omp.user.time'] {
-	padding: 0 6px;
-	font: 11px/22px var(--mono);
-	color: var(--t4);
-	font-variant-numeric: tabular-nums;
-}
-/* Copy and Rewind: the tint arrives at once and eases out; a press dips them */
-[data-role='omp.user.tool'] {
-	height: 18px;
-	padding: 0 7px;
-	border-radius: 5px;
-	line-height: 18px;
-	color: var(--t2);
-	transition:
-		background-color 0.15s var(--ease),
-		color 0.15s var(--ease),
-		transform 0.3s var(--out);
-	&:hover {
-		background: var(--l1);
-		color: var(--t1);
-		transition:
-			background-color 0s,
-			color 0s,
-			transform 0.3s var(--out);
-	}
-	&:active {
-		transform: scale(0.97);
-		transition: transform 0.1s var(--out);
-	}
+	pointer-events: auto;
 }
 [data-role='omp.user.badges'] {
 	margin-top: -2px;
