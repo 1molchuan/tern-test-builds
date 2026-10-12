@@ -41,8 +41,8 @@
 //!
 //! **Out of the caret's way.** While the line being typed reaches under its
 //! cards, the pile turns see-through ([`dodge`], `.dodge`), as a `PiP`
-//! does over the cursor; the pointer over it brings it back, so the mouse
-//! reaches it any time.
+//! does over the caret (omp's composer's too); the pointer over it brings it
+//! back, so the mouse reaches it any time.
 //!
 //! **Drag.** A card pressed and moved up past the pane drag's threshold
 //! leaves as a dragged pane does ([`panedrag`]): it lands on a pane, a tab
@@ -683,12 +683,12 @@ pub(super) fn put(app: &mut Tern, share: f32) {
 
 // ------------------------------------------------------------ the caret
 
-/// The focused grid's caret cell (viewport px), when it shows one.
+/// The focused pane's caret (viewport px), when it shows one
+/// ([`crate::view::stage::Stage::caret`]).
 fn caret(app: &mut Tern) -> Option<gfx::Rect> {
 	let id = app.session.focus_id()?;
 	let Tern { ui, session, stage, .. } = app;
-	let (row, col) = session.pane(id)?.term.as_ref()?.screen().cursor()?;
-	stage.grid(id)?.cell_rect(ui, row, col, 1)
+	stage.caret(ui, id, session.pane(id)?.term.as_ref()?)
 }
 
 /// Whether `a` and `b` overlap.
@@ -699,7 +699,7 @@ fn meets(a: gfx::Rect, b: gfx::Rect) -> bool {
 /// The caret or the pile moved: the pile turns see-through while the line
 /// being typed reaches under its cards.
 ///
-/// That is while the focused grid's caret, with [`CARET_PAD`] around it, is
+/// That is while the focused pane's caret, with [`CARET_PAD`] around it, is
 /// under a card or past one on its row, so what was just typed stays
 /// readable too.
 pub fn dodge(app: &mut Tern) {

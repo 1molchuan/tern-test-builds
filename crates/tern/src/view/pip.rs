@@ -2897,22 +2897,20 @@ fn set_see(app: &mut Tern, see: Option<u64>) {
 
 /// Typing in block `id`: the float layout's `PiP` strips fade with its pill.
 ///
-/// A glance `PiP` over the owner's cursor fades aside (28 %, click-through)
-/// until typing pauses or the cursor leaves it. It never moves on its own.
+/// A glance `PiP` over the owner's caret ([`super::stage::Stage::caret`])
+/// fades aside (28 %, click-through) until typing pauses or the caret leaves
+/// it. It never moves on its own.
 pub fn typed(app: &mut Tern, id: u64) {
 	if app.session.settings.layout == Layout::Float {
 		set_typing(app, true);
 	}
 	let now = app.ui.now;
-	let cursor = {
+	let caret = {
 		let Tern { ui, session, stage, .. } = app;
-		let at = session
-			.pane(id)
-			.and_then(|p| p.term.as_ref())
-			.and_then(|t| t.screen().cursor());
-		at.and_then(|(row, col)| stage.grid(id).and_then(|g| g.cell_rect(ui, row, col, 1)))
+		let term = session.pane(id).and_then(|p| p.term.as_ref());
+		term.and_then(|t| stage.caret(ui, id, t))
 	};
-	let Some(c) = cursor else {
+	let Some(c) = caret else {
 		return;
 	};
 	let c = gfx::Rect::new(c.x - 8.0, c.y - 8.0, c.w + 16.0, c.h + 16.0);

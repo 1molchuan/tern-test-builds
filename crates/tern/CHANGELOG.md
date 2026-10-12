@@ -12,9 +12,17 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Added Stage::caret method to obtain pane caret position
+
 ### Changed
 
 - Updated toolbar layout in narrow mode and adjusted snapshot dimensions
+
+### Fixed
+
+- Parked panes and pictures in picture turn see-through while you type under them in omp's composer, as they already did over a shell's cursor
 
 ## 0.8.2
 

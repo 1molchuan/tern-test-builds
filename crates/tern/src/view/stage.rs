@@ -44,7 +44,7 @@ use stencil_kit::{
 	browser::BrowserView,
 	motion::{Frame, OUT, Pin, flip, frames, reveal, timing},
 };
-use stencil_term::ProgressState;
+use stencil_term::{ProgressState, Terminal};
 use stencil_termview::{Grid, GridMenu, Options};
 use stencil_ui::{
 	Component, Event, EventKind, HiddenStyles, InlineStyle, NodeId, TimerId, WebEvent,
@@ -583,6 +583,28 @@ impl Stage {
 			Some(v) => v.body.grid(),
 			None => self.panes.iter().find_map(|v| v.tmux.grid(id)),
 		}
+	}
+
+	/// Pane `id`'s caret (viewport px): its program's focused surface
+	/// editor's (omp's composer, drawn natively while the program hides the
+	/// terminal cursor), else the terminal cursor's cell; `None` while
+	/// neither shows. Glance `PiPs` and the parked pile fade out of its way
+	/// ([`super::pip::typed`], [`super::park::dodge`]).
+	pub fn caret(
+		&self,
+		ui: &mut stencil_ui::Ui<Tern>,
+		id: u64,
+		term: &Terminal,
+	) -> Option<gfx::Rect> {
+		let editor = self
+			.surfaces(id)
+			.and_then(|v| v.live(term))
+			.and_then(|v| v.caret(ui));
+		if let Some(el) = editor {
+			return Some(ui.rect(el));
+		}
+		let (row, col) = term.screen().cursor()?;
+		self.grid(id)?.cell_rect(ui, row, col, 1)
 	}
 
 	/// Browser block `id`'s view.
