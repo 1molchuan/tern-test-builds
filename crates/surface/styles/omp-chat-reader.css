@@ -582,12 +582,18 @@
 	margin-right: auto;
 }
 /* the activity line: spinner · timer │ intent at the left, the plain todo at
-   the right, clear of the context line's labels under it; a bare status
-   column (omp-composer.css) in its place */
+   the right; a bare status column (omp-composer.css) in its place. It sits
+   just over the context line's labels, its box reaching into theirs: the
+   labels paint and take the pointer over it (the composer comes later), and
+   the todo ends short of the window size at the context line's right end
+   (four mono cells, as 922K) */
 .sf-chat-reader .sf-row[data-role='omp.hud.activity'],
 .sf-chat-reader.sf-dock > .sf-col[data-role='omp.hud.status'] {
 	min-height: 26px;
-	margin-bottom: 10px;
+	margin-bottom: 4px;
+}
+.sf-chat-reader [data-role='omp.hud.activity'] > [data-role='omp.hud.todo'] {
+	margin-right: 42px;
 }
 .sf-chat-reader .sf-row:is([data-role='omp.working'], [data-role='omp.hint.retry']) {
 	height: 26px;

@@ -23,6 +23,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Restyled parked cards, implemented CSS support for text-fit
 - omp and agent chats: Copy and Rewind on your messages are icons in a quiet line under the message's bottom-left corner, shown on hover, like the line under each answer
+- omp chats (Reader): the working line sits closer to the composer, and the plan's progress ends before the context window's size instead of over it
 
 ### Fixed
 
