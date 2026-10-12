@@ -32,13 +32,15 @@
 	--cn-lead: repeating-linear-gradient(90deg, var(--l3) 0 1px, transparent 1px 5px);
 }
 
-/* ---------- column: the gutter sits inside the region, left of the text */
+/* ---------- column: the gutter sits inside the region, left of the text; the bottom padding
+   is a line for the last block's hover footer to hang in */
 .sf-chat-console.sf-main {
 	box-sizing: border-box;
 	width: 100%;
 	max-width: 1040px;
 	margin: 0 auto;
 	gap: var(--cn-gap);
+	padding-bottom: var(--sf-lh, 17px);
 	padding-left: var(--cn-gut);
 	font-variant-numeric: tabular-nums;
 }
@@ -89,11 +91,13 @@
 .sf-chat-console .sf-card[data-role='omp.user'] .sf-md .md {
 	color: var(--sf-p-userMessageText, var(--t1));
 }
-/* the hover footer hangs under the message's text, not the strip's edge, in the room the
-   strip's bottom margin leaves above what follows */
+/* the hover footers hang flush under their block, in the main gap (and the strip's margin),
+   a message's under its text, not the strip's edge */
+.sf-chat-console :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
+	padding-top: 0;
+}
 .sf-chat-console [data-role='omp.user.tools'] {
 	left: 12px;
-	padding-top: 0;
 }
 .sf-chat-console .sf-card[data-role='omp.user.synthetic'] {
 	margin-left: -12px;
@@ -1514,7 +1518,7 @@
 	opacity: 0;
 }
 
-/* a finished turn's usage line and a message's hover footer: one dim line */
+/* the hover footers (a finished turn's usage, a message's actions): one dim line */
 .sf-chat-console :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
 	gap: var(--sf-cw);
 	font: inherit;

@@ -8,12 +8,12 @@
    the composer a 736px glass card with its toolbar under the text and the
    status line a quiet mono footer under it. */
 
-/* ---------- the measure */
+/* ---------- the measure; the bottom padding is the gap the last block's hover footer hangs in */
 .sf-chat-reader.sf-main {
 	--rd-measure: 880px;
 	align-items: center;
 	gap: 20px;
-	padding: 24px 16px 0;
+	padding: 24px 16px 20px;
 }
 .sf-chat-reader.sf-main > * {
 	align-self: center;

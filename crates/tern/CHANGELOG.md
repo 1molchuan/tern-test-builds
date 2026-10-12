@@ -22,8 +22,13 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Updated answer and user tool hover footers to fade in on hover and linger half a second
+- Increased copy and rewind glyph size to 24px with 24px hit boxes for better tap targets
+- Adjusted spacing between user tool buttons to 10px, ensuring hit boxes just meet
+- Added bottom padding to console style to provide space for hover footer line
 - Updated toolbar layout in narrow mode and adjusted snapshot dimensions
 - Windows: Tern adds Open in Tern to folders and itself to Open with only when you check that in the installer or turn on Settings › General › System › Explorer integration, never on its own at launch
+- omp and agent chats: the line under each answer (Copy, time, tokens, cost) shows while you hover the answer, like the one under your messages, instead of always
 
 ### Fixed
 

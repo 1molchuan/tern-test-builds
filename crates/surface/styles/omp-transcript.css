@@ -79,20 +79,56 @@
 	transition: none;
 }
 
-/* ---------- a finished turn's usage: one quiet mono line under the answer
-   (`⧉ · 12.4s · 19K tok · $0.02 this turn`), selectable like any meta value. A user
-   message's hover footer (`⧉ ⏪ · 09:45 PM`) is the same line, its buttons a size up */
+/* ---------- hover footers: a finished turn's usage under the answer
+   (`⧉ · 12.4s · 19K tok · $0.02 this turn`, selectable like any meta value) and a user
+   message's actions (`⧉ ⏪ · 09:45 PM`, chrome: nothing in it selects). One quiet mono line
+   hung under its block from the bottom-left corner, over the gap to what follows, so it never
+   moves the transcript. It fades in while the block is hovered and lingers half a second
+   after, so a pointer that strays off the block on its way down still gets there. Hidden, the
+   line (the gap it covers, its top padding meeting the block) still takes the pointer, and a
+   pointer on it hovers the block again; what's in it takes the pointer only while it shows,
+   so no button spills over what follows unseen */
+[data-role='omp.assistant'] {
+	position: relative;
+}
 :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
+	position: absolute;
+	top: 100%;
+	left: 0;
+	z-index: 1;
 	flex: none;
-	align-self: flex-start;
-	margin-top: 2px;
+	padding-top: 5px;
 	font: 11px/1.3 var(--tv-font, var(--mono));
 	font-variant-numeric: tabular-nums;
 	letter-spacing: 0;
 	color: var(--t4);
+	opacity: 0;
+	transition: opacity 0.16s var(--ease) 0.5s;
+}
+:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) > * {
+	pointer-events: none;
+}
+[data-role='omp.assistant']:hover > [data-role='omp.turn.usage'],
+.sf-card[data-role='omp.user']:hover [data-role='omp.user.tools'],
+:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']):focus-within {
+	opacity: 1;
+	transition-delay: 0s;
+}
+[data-role='omp.assistant']:hover > [data-role='omp.turn.usage'] > *,
+.sf-card[data-role='omp.user']:hover [data-role='omp.user.tools'] > *,
+:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']):focus-within > * {
+	pointer-events: auto;
+}
+[data-role='omp.user.tools'] {
+	user-select: none;
+	-webkit-user-select: none;
 }
 .sf-row:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
 	gap: 6px;
+}
+/* a message's two buttons side by side: their hit boxes just meet */
+.sf-row[data-role='omp.user.tools'] {
+	gap: 10px;
 }
 :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) > .sf-icon,
 :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) > .sf-icon .ico {
@@ -109,12 +145,12 @@
 	user-select: text;
 }
 /* their Copy (the answer or the message onto the clipboard) leads them, Rewind after a
-   message's: the glyph sits on the text's left edge and its hit box, lit under the pointer,
-   spills past the line without growing it; a press dips it */
+   message's: a 14px glyph on the text's left edge, its 24px hit box, lit under the pointer,
+   spilling past the line without growing it; a press dips it */
 .sf-icon:is([data-role='omp.turn.copy'], [data-role='omp.user.tool']) {
-	width: 18px;
-	height: 18px;
-	margin: -3px;
+	width: 24px;
+	height: 24px;
+	margin: -5px;
 	border-radius: 5px;
 	transition:
 		background-color 0.15s var(--ease),
@@ -132,20 +168,10 @@
 		transform: scale(0.94);
 		transition: transform 0.1s var(--out);
 	}
-}
-/* the message footer is only there to be clicked: a size up, 14px glyphs in 24px hit boxes
-   that just meet */
-.sf-row[data-role='omp.user.tools'] {
-	gap: 10px;
-}
-[data-role='omp.user.tools'] > .sf-icon .ico {
-	width: 14px;
-	height: 14px;
-}
-.sf-icon[data-role='omp.user.tool'] {
-	width: 24px;
-	height: 24px;
-	margin: -5px;
+	& .ico {
+		width: 14px;
+		height: 14px;
+	}
 }
 
 /* ---------- user message: a head-less frame, the fill says "you" */
@@ -183,36 +209,6 @@
 .sf-tool-body .sf-image .sf-img-frame,
 [data-role='omp.assistant'] .sf-image .sf-img-frame {
 	max-height: calc(20 * var(--sf-lh));
-}
-/* the hover footer hangs under the message from its bottom-left corner, over the gap to what
-   follows, so it never moves the transcript; it fades in while the message is hovered and
-   lingers half a second after, so a pointer that strays off the message on its way down still
-   gets there. Hidden, its row (the gap it covers, its top padding meeting the message) still
-   takes the pointer, and a pointer on it hovers the message again; its buttons take it only
-   while it shows, so none spills over what follows unseen. Chrome: nothing in it selects */
-[data-role='omp.user.tools'] {
-	user-select: none;
-	-webkit-user-select: none;
-	position: absolute;
-	top: 100%;
-	left: 0;
-	z-index: 1;
-	margin-top: 0;
-	padding-top: 5px;
-	opacity: 0;
-	transition: opacity 0.16s var(--ease) 0.5s;
-}
-[data-role='omp.user.tools'] > * {
-	pointer-events: none;
-}
-.sf-card[data-role='omp.user']:hover [data-role='omp.user.tools'],
-[data-role='omp.user.tools']:focus-within {
-	opacity: 1;
-	transition-delay: 0s;
-}
-.sf-card[data-role='omp.user']:hover [data-role='omp.user.tools'] > *,
-[data-role='omp.user.tools']:focus-within > * {
-	pointer-events: auto;
 }
 [data-role='omp.user.badges'] {
 	margin-top: -2px;
@@ -843,8 +839,8 @@
 	.sf-main > .sf-work-head .sf-chev {
 		transition: none;
 	}
-	/* the footer still lingers, without the fade */
-	[data-role='omp.user.tools'] {
+	/* the hover footers still linger, without the fade */
+	:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
 		transition-duration: 0s;
 	}
 }
