@@ -43,7 +43,10 @@
 	flex: 1;
 	min-height: 0;
 	min-width: 0;
-	overflow: hidden;
+	/* clip, not hidden: as a scroll container, the IME field parked at the cursor's row below a
+	   transcript scrolled back gave it room to scroll, and scrollIntoView (omp's rewind page)
+	   shifted the cover up out of the pane */
+	overflow: clip;
 	cursor: text;
 	user-select: none;
 	color: var(--tv-fg);
@@ -179,7 +182,8 @@
 	inset: var(--tv-py) var(--tv-px);
 	z-index: 3;
 	display: none;
-	overflow: hidden;
+	/* clip, not hidden: only its screen surface's main scrolls, never the cover itself */
+	overflow: clip;
 	cursor: auto;
 	.tv.covered & {
 		display: flex;
