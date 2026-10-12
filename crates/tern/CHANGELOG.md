@@ -15,6 +15,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Added
 
 - Parked panes: right-click a card in the pile and drag up or down to make the pile larger or smaller; it keeps that size
+- Session switcher: rename or close any session from its row with the pencil and × buttons, or with F2 and ⇧⌘⌫ (Ctrl+Shift+Backspace on Windows and Linux)
 
 ### Changed
 

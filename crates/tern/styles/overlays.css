@@ -94,6 +94,38 @@
 		}
 	}
 }
+/* a session row's rename and close buttons (palette.rs space_buttons): out of sight until the row
+   is selected, by the pointer or the keys */
+.tn-pl-acts {
+	flex: none;
+	display: flex;
+	gap: 2px;
+	margin-right: -4px;
+	opacity: 0;
+	transition: opacity 0.15s var(--ease);
+	.icon-btn {
+		width: 26px;
+		height: 26px;
+		border-radius: 7px;
+		color: var(--t3);
+		.ico {
+			width: 13px;
+			height: 13px;
+		}
+		&:hover {
+			background: var(--l2);
+			color: var(--t1);
+		}
+		&.danger:hover {
+			background: rgb(from var(--bad) r g b/10%);
+			color: var(--bad);
+		}
+	}
+}
+.tn-pl-item[aria-selected='true'] .tn-pl-acts,
+.tn-pl-item:hover .tn-pl-acts {
+	opacity: 1;
+}
 .tn-keys {
 	flex: none;
 	display: inline-flex;

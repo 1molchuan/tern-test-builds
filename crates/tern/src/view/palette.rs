@@ -10,7 +10,11 @@
 //! Sessions scope (⌃⌘K, the session button) is the session switcher:
 //! sessions with their tab counts, plus a row creating one named after the
 //! query, so ↵ switches or creates. Its footer teaches the switcher's chord
-//! (the keymap's, `⌃⌘K` by default) for those who came by the button.
+//! (the keymap's, `⌃⌘K` by default) for those who came by the button. A
+//! session row, here and in All, shows rename and close buttons while
+//! selected or hovered; on the selected one F2 renames ([`RENAME`]) and
+//! ⇧⌘⌫ closes it ([`CLOSE`]), through [`super::guard`] as Close session
+//! does. The rename field opens over the list, which stays open.
 //!
 //! The Commands scope (⇧⌘P, VS Code's Show All Commands) lists only what
 //! runs something: commands, the focused SQLite, notebook or board block's
@@ -51,7 +55,7 @@ use std::{
 
 use stencil_icons::Icon;
 use stencil_kit::{Kbd, Kbds, browser::address, fuzzy::fuzzy};
-use stencil_ui::{Event, Key, NodeId, ScrollBlock, Tag, Ui, ui};
+use stencil_ui::{Event, Key, NodeId, ScrollBlock, Shortcut, Tag, Ui, ui};
 
 use super::{
 	Tern,
@@ -62,6 +66,13 @@ use crate::{session::display_path, settings::LinkTarget};
 
 /// Most rows the Files scope lists.
 const FILE_ROWS: usize = 80;
+
+/// The selected session row's rename key.
+const RENAME: &str = "f2";
+
+/// The selected session row's close key (PCs: Ctrl+Shift+Backspace); no text
+/// field edits with it, where ⌘⌫ deletes the query to its start.
+const CLOSE: &str = "cmd+shift+backspace";
 
 /// What the palette lists; Tab and ⇧Tab (→/← on an empty query) cycle
 /// through the ones shown.
@@ -1159,10 +1170,71 @@ fn row(app: &mut Tern, list: NodeId, item: &Item, marks: &[usize], on: bool) -> 
 			choose(app, i);
 		}
 	});
-	if let Action::Git(n) = item.action {
-		super::git::palette::decorate(app, root, n);
+	match item.action {
+		Action::Git(n) => super::git::palette::decorate(app, root, n),
+		Action::Space(id) => space_buttons(app, root, id, &item.label),
+		_ => {},
 	}
 	root
+}
+
+/// Session `id`'s rename and close buttons at the end of its row `root`
+/// (shown while it is selected or hovered). A press on them keeps the
+/// keyboard in the query field; a click acts without choosing the row.
+fn space_buttons(app: &mut Tern, root: NodeId, id: u64, name: &str) {
+	let rename = format!("Rename session  {}", super::keymap::chord_label(RENAME));
+	let close = format!("{}  {}", Command::CloseSession.label(), super::keymap::chord_label(CLOSE));
+	let ui = &mut app.ui;
+	ui!(ui, root =>
+		<span class="tn-pl-acts" on:pointerdown={|_app: &mut Tern, ev| ev.keep_focus()}>
+			<button class="icon-btn" title={rename} aria-label={format!("Rename “{name}”")}
+				on:click={move |app: &mut Tern, ev| { ev.stop(); rename_space(app, id, root); }}><i:pen/></button>
+			<button class="icon-btn danger" title={close} aria-label={format!("Close “{name}”")}
+				on:click={move |app: &mut Tern, ev| { ev.stop(); close_space(app, id); }}><i:x/></button>
+		</span>
+	);
+}
+
+/// Opens the rename field for session `id` under its row `row`, the palette
+/// staying open under it; ↵ or Esc there gives the keyboard back to the query
+/// field, focused first for that.
+fn rename_space(app: &mut Tern, id: u64, row: NodeId) {
+	let input = app.palette.input;
+	app.ui.focus(input);
+	super::menus::rename_session(app, id, row);
+}
+
+/// Closes session `id` as Close session does ([`super::guard::close`]: a
+/// locked one refuses, Confirm before closing may ask); the list follows.
+fn close_space(app: &mut Tern, id: u64) {
+	super::guard::close(app, super::guard::Target::Space(id));
+}
+
+/// Runs the selected session row's keys: [`RENAME`] and [`CLOSE`]. Whether
+/// `ev` was one of them.
+fn space_key(app: &mut Tern, ev: &Event) -> bool {
+	let sel = app.palette.sel;
+	let (Some(&Action::Space(id)), Some(&row)) =
+		(app.palette.actions.get(sel), app.palette.rows.get(sel))
+	else {
+		return false;
+	};
+	if presses(ev, RENAME) {
+		rename_space(app, id, row);
+	} else if presses(ev, CLOSE) {
+		close_space(app, id);
+	} else {
+		return false;
+	}
+	true
+}
+
+/// Whether `ev` presses `spelled`, a chord as keybinds spell it ([`RENAME`],
+/// [`CLOSE`]).
+fn presses(ev: &Event, spelled: &str) -> bool {
+	let chord: Shortcut = spelled.parse().expect("palette chords parse");
+	ev.key_press()
+		.is_some_and(|press| Shortcut::pressed(&press).any(|s| s == chord))
 }
 
 /// Appends `s` to `parent` with the chars at `hits` in `<mark>` runs.
@@ -1514,13 +1586,19 @@ pub(super) fn ctrl_key(ev: &Event) -> bool {
 /// go to the ends ([`list_jump`]), ⇥/⇧⇥ and →/← (empty query; in a typed
 /// one they move the caret) switch scope, ↵ runs, Esc closes
 /// (focus goes back where it was, [`refocus`]), ⌫ on an empty query goes
-/// back from the Commands scope ([`Palette::back`]).
+/// back from the Commands scope ([`Palette::back`]), F2 and ⇧⌘⌫ rename and
+/// close the selected session ([`space_key`]).
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	if matches!(ev.key, Some(Key::Backspace))
 		&& let Some(back) = app.palette.back
 		&& app.ui.input_value(app.palette.input).is_empty()
 	{
 		set_scope(app, back);
+		ev.prevent();
+		ev.stop();
+		return;
+	}
+	if space_key(app, ev) {
 		ev.prevent();
 		ev.stop();
 		return;

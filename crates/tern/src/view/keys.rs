@@ -51,7 +51,7 @@
 //! | With a notebook block focused: Jupyter's command- and edit-mode keys (⇧↵ ⌃↵ ⌥↵ run, A B X C V D,D Z Y M R 1–6 J K L O I,I 0,0 …), ⌘S; ⌘C ⌘V ⌘F go to its cells | cells, runs, kernel (`keymap::notebook`; `view::notebook`) |
 //! | With a board block focused (outside its fields): ↑↓←→ / K J H L, ⌥ or ⇧ with them, Space X, ↵ F2, N O ⇧N ⇧O, ⌫, ⌘Z ⇧⌘Z, ⌘I I, /, V, ⇧X, Esc | select, move, mark done, edit, new, delete, undo, details, filter, view, hide done (`keymap::board`; `view::board`) |
 //! | With a screen block focused (Control on): every key Tern doesn't bind, ⌃ and ⌥ chords and unbound ⌘ ones too; ⌘C / ⌘V | goes to its host by position (`view::screen`); copy / paste on the host with its chord (⌘ on a Mac, else Ctrl), this clipboard's text going first |
-//! | ⌃⌘K | switch session (the palette's Sessions scope) |
+//! | ⌃⌘K | switch session (the palette's Sessions scope; F2 / ⇧⌘⌫ rename / close the selected session) |
 //! | ⌃⌘H / ⌃⌘N | switch host (the palette's Hosts scope) / add a remote host |
 //! | ⌘D / ⇧⌘D | split right / split down |
 //! | ⌘W / ⌥⌘W | close pane / close tab |

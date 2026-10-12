@@ -1,0 +1,24 @@
+# The session switcher manages sessions in place: the selected row's rename
+# and close buttons (the close button's tooltip names its key), F2's rename
+# field over the list (↵ keeps the new name, the switcher stays open), and
+# ⇧⌘⌫ closing the selected session.
+ready
+session rename "tern"
+session new "website"
+session new "scratch"
+ready
+sessions
+key Down
+hover ".tn-pl-item[aria-selected=true] .tn-pl-acts .danger"
+wait 700
+shot sessions-row-actions
+key F2
+key Meta+a
+type "docs"
+shot sessions-rename
+key Enter
+wait 200
+shot sessions-renamed
+key Shift+Meta+Backspace
+wait 300
+shot sessions-closed

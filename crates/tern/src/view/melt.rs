@@ -1,6 +1,6 @@
-//! The Doom melt: when a session closes, or the daemon goes away, the
-//! window's last frame melts down in ragged strips (Doom's screen wipe)
-//! and uncovers what the window shows next.
+//! The Doom melt: when the session showing closes, or the daemon goes
+//! away, the window's last frame melts down in ragged strips (Doom's
+//! screen wipe) and uncovers what the window shows next.
 //!
 //! It is an engine effect ([`stencil_ui::Effect::Melt`]), not DOM: the
 //! document renders its last frame into a GPU texture and the renderer's

@@ -109,8 +109,8 @@ enum Renaming {
 	None,
 	/// The tab with this stable id.
 	Tab(u64),
-	/// The current session.
-	Session,
+	/// Session (space) `id`.
+	Session(u64),
 	/// A remote host in the window.
 	#[cfg(not(target_arch = "wasm32"))]
 	Host(crate::session::hosts::HostId),
@@ -812,14 +812,16 @@ fn rename_tab(app: &mut Tern, id: u64, anchor: NodeId) {
 	app.menus.target = Renaming::Tab(id);
 }
 
-/// Opens the rename field under the session button, holding the current
-/// session's name.
-pub fn rename_session(app: &mut Tern) {
+/// Opens the rename field under `anchor` for session `id`, holding its name:
+/// under the session button for Rename session…, under its row in the
+/// session switcher ([`super::palette`]).
+pub fn rename_session(app: &mut Tern, id: u64, anchor: NodeId) {
 	close(app);
-	let current = app.session.current_space().name.clone();
-	let anchor = super::sessions::anchor(app);
+	let Some(current) = app.session.space_of(id).map(|s| s.name.clone()) else {
+		return;
+	};
 	open_rename(app, "Rename session", &current, "empty keeps the name", anchor);
-	app.menus.target = Renaming::Session;
+	app.menus.target = Renaming::Session(id);
 }
 
 /// Opens the rename field under `anchor` for remote host `id`, holding
@@ -885,10 +887,7 @@ fn rename_key(app: &mut Tern, ev: &mut Event) {
 			match std::mem::take(&mut app.menus.target) {
 				Renaming::None => {},
 				Renaming::Tab(id) => app.session.name_tab(id, Some(&name)),
-				Renaming::Session => {
-					let space = app.session.space;
-					app.session.rename_space(space, name);
-				},
+				Renaming::Session(id) => app.session.rename_space(id, name),
 				#[cfg(not(target_arch = "wasm32"))]
 				Renaming::Host(id) => app.session.rename_host(id, &name),
 				#[cfg(not(target_arch = "wasm32"))]

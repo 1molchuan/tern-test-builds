@@ -1524,7 +1524,8 @@ impl Command {
 			},
 			Self::RenameSession => {
 				palette::close(app);
-				menus::rename_session(app);
+				let (space, anchor) = (app.session.space, super::sessions::anchor(app));
+				menus::rename_session(app, space, anchor);
 				return;
 			},
 			Self::LockSession => {

@@ -932,7 +932,8 @@ pub struct Session {
 	/// What panes did out of sight, newest first ([`crate::inbox`]).
 	pub inbox:             crate::inbox::Inbox,
 	/// The next render plays the melt over the window's last frame
-	/// ([`crate::view::melt`]): a session closed, or the daemon went away.
+	/// ([`crate::view::melt`]): the current session closed, or the daemon
+	/// went away.
 	pub melt:              bool,
 	/// What programs learn in the surface `hello`
 	/// ([`Self::set_surface_view`]).
@@ -2606,13 +2607,15 @@ impl Session {
 	}
 
 	/// Closes space `id` and ends its tabs' and parked panes' programs.
-	/// Closing the current space moves to the next one (else the previous);
-	/// closing the only space leaves it open and empty.
+	/// Closing the current space melts the window ([`Self::melt`]) and moves
+	/// to the next one (else the previous); closing the only space leaves it
+	/// open and empty. Another space goes without a melt: the window shows
+	/// the same.
 	pub fn close_space(&mut self, id: u64) {
 		let Some(at) = self.spaces.iter().position(|s| s.id == id) else {
 			return;
 		};
-		self.melt = true;
+		self.melt |= self.space == id;
 		while let Some(&index) = self.space_tabs(id).last() {
 			self.close_tab(index);
 		}
@@ -4699,6 +4702,19 @@ mod tests {
 		assert_eq!(s.current_space().name, DEFAULT_SPACE);
 		s.rename_space(default, String::from(" work "));
 		assert_eq!(s.current_space().name, "work");
+	}
+
+	#[test]
+	fn only_closing_the_shown_space_melts_the_window() {
+		let mut s = session();
+		let shown = s.space;
+		let other = s.new_space(Some(String::from("other")));
+		s.switch_space(shown);
+		s.close_space(other);
+		assert!(!s.melt, "a space out of sight closes in place");
+		assert_eq!(s.space, shown);
+		s.close_space(shown);
+		assert!(s.melt);
 	}
 
 	#[test]
