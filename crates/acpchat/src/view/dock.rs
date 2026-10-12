@@ -131,7 +131,7 @@ pub fn nodes(cx: &Dock<'_>) -> Vec<Node<Msg>> {
 	nodes
 }
 
-/// The running-subagents pill (`omp.hud.pill`), opening the roster.
+/// The running-work counter (`omp.hud.pill`) with its agents segment, opening the roster.
 fn agents(count: usize) -> Node<Msg> {
 	let label = if count == 1 {
 		"1 agent running".to_owned()
@@ -146,14 +146,20 @@ fn agents(count: usize) -> Node<Msg> {
 		.child(
 			ui::row()
 				.align("center")
-				.gap("xs")
-				.key("agents")
+				.key("running")
 				.role("omp.hud.pill")
-				.title("Agents")
-				.on_click(msg(Action::Agents))
-				.child(ui::icon("users").key("icon"))
-				.child(ui::spinner().key("spinner").style("dots").tone("accent"))
-				.child(ui::text(label).key("label").wrap("none")),
+				.child(
+					ui::row()
+						.align("center")
+						.gap("xs")
+						.key("agents")
+						.role("omp.hud.seg")
+						.title(label.clone())
+						.aria(label)
+						.on_click(msg(Action::Agents))
+						.child(ui::icon("users").key("icon").tone("accent"))
+						.child(ui::text(count.to_string()).key("count").wrap("none")),
+				),
 		)
 		.into()
 }

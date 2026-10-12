@@ -1030,6 +1030,11 @@
 	border-radius: 4px;
 	font: inherit;
 }
+.sf-chat-console .sf-row[data-role='omp.hud.seg'] {
+	height: var(--sf-lh);
+	padding: 0 var(--sf-cw);
+	border-radius: 3px;
+}
 
 /* ---------- composer: one prompt line in a hairline box. The editor column
    itself is bare so omp's bar under the line can run edge to edge; the box
