@@ -260,6 +260,7 @@ properties! {
 		WordBreak => "word-break", "normal", true, false, Layout;
 		OverflowWrap => "overflow-wrap", "normal", true, false, Layout;
 		TextWrap => "text-wrap", "wrap", true, false, Layout;
+		TextFit => "text-fit", "none", true, false, Layout;
 		TextTransform => "text-transform", "none", true, false, Layout;
 		FontVariantNumeric => "font-variant-numeric", "normal", true, false, Layout;
 		WebkitFontSmoothing => "-webkit-font-smoothing", "auto", true, false, Paint;
@@ -627,6 +628,28 @@ fn kw_set(input: &mut Parser<'_>, alone: K, allowed: &[K]) -> PResult<Value> {
 		return invalid("expected a keyword");
 	}
 	Ok(Value::Keywords(list.into()))
+}
+
+/// Parses `text-fit`: `[none | grow | shrink] [consistent | per-line |
+/// per-line-all]? <percentage>?`, in that order (CSS Text 5).
+fn text_fit(input: &mut Parser<'_>) -> PResult<Value> {
+	let mode = match values::keyword(input, &[K::None, K::Grow, K::Shrink])? {
+		K::Grow => Some(values::FitMode::Grow),
+		K::Shrink => Some(values::FitMode::Shrink),
+		_ => None,
+	};
+	let target =
+		match input.try_parse(|i| values::keyword(i, &[K::Consistent, K::PerLine, K::PerLineAll])) {
+			Ok(K::PerLine) => values::FitTarget::PerLine,
+			Ok(K::PerLineAll) => values::FitTarget::PerLineAll,
+			_ => values::FitTarget::Consistent,
+		};
+	let limit = match input.try_parse(Parser::expect_percentage) {
+		Ok(fraction) if fraction < 0.0 => return invalid("`text-fit` takes no negative limit"),
+		Ok(fraction) => Some(fraction),
+		Err(_) => None,
+	};
+	Ok(Value::TextFit(values::TextFit { mode, target, limit }))
 }
 
 /// Parses `<line-width>` (`thin` / `medium` / `thick` map to 1 / 3 / 5 px).
@@ -1112,6 +1135,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::WordBreak => kw(input, &[K::Normal, K::BreakAll, K::KeepAll, K::BreakWord]),
 		P::OverflowWrap => kw(input, &[K::Normal, K::BreakWord, K::Anywhere]),
 		P::TextWrap => kw(input, &[K::Wrap, K::Nowrap, K::Balance, K::Pretty, K::Stable]),
+		P::TextFit => text_fit(input),
 		P::TextTransform => kw(input, &[K::None, K::Uppercase, K::Lowercase, K::Capitalize]),
 		P::Isolation => kw(input, &[K::Auto, K::Isolate]),
 		P::ObjectFit => kw(input, &[K::Fill, K::Contain, K::Cover, K::None, K::ScaleDown]),

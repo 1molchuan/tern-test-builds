@@ -804,6 +804,60 @@ pub enum ContentItem {
 	Attr(String),
 }
 
+/// `text-fit` (CSS Text 5): how a block container scales the text of its
+/// lines so each fills its line box's inline size.
+///
+/// Kept as specified: [`TextFit::scale`] decides at use which parts apply
+/// (`none` ignores the rest; a limit on the wrong side of 100% is none).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextFit {
+	/// `grow` or `shrink`; `None` is `none`.
+	pub mode:   Option<FitMode>,
+	/// Which lines scale, and whether by one factor.
+	pub target: FitTarget,
+	/// The `<percentage>` as a fraction (`300%` is `3.0`).
+	pub limit:  Option<f32>,
+}
+
+/// Which way `text-fit` scales lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FitMode {
+	/// `grow`: lines short of their line box scale up.
+	Grow,
+	/// `shrink`: lines overflowing their line box scale down.
+	Shrink,
+}
+
+/// Which lines `text-fit` scales.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FitTarget {
+	/// `consistent`: every line by the smallest line scaling factor.
+	Consistent,
+	/// `per-line`: each line by its own, but for the last line and lines
+	/// ending in a forced break.
+	PerLine,
+	/// `per-line-all`: each line by its own.
+	PerLineAll,
+}
+
+impl TextFit {
+	/// `text-fit: none`.
+	pub const NONE: Self = Self { mode: None, target: FitTarget::Consistent, limit: None };
+
+	/// The scaling it asks for, `None` for `none`: the mode, the target and
+	/// the limit where it applies (at least 100% growing, at most 100%
+	/// shrinking).
+	#[must_use]
+	pub fn scale(&self) -> Option<(FitMode, FitTarget, Option<f32>)> {
+		let mode = self.mode?;
+		let limit = self.limit.filter(|&l| match mode {
+			FitMode::Grow => l >= 1.0,
+			FitMode::Shrink => l <= 1.0,
+		});
+		Some((mode, self.target, limit))
+	}
+}
+
 /// One `transition-property` entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TransitionTarget {
@@ -837,6 +891,8 @@ pub enum Value {
 	ShapeUnion(Option<crate::ShapeUnion>),
 	/// Shaped-cluster animation mode.
 	TextEffect(crate::TextEffect),
+	/// `text-fit`.
+	TextFit(TextFit),
 	/// Captured-subtree transition mode.
 	SnapshotTransition(crate::SnapshotTransition),
 	/// Background scene extension mode.

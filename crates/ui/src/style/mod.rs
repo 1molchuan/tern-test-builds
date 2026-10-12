@@ -2716,9 +2716,9 @@ fn generic_family(generic: GenericFamily) -> text::Family {
 /// Paragraph settings of a block container.
 ///
 /// Reads `white-space`, `text-wrap`, `overflow-wrap`/`word-break`,
-/// `text-overflow`, `line-clamp`, `text-align` and `tab-size`. `ellipsis`
-/// mirrors `text-overflow: ellipsis`; layout applies it only where it is
-/// effective (overflow clipped, no wrapping).
+/// `text-overflow`, `line-clamp`, `text-align`, `tab-size` and `text-fit`.
+/// `ellipsis` mirrors `text-overflow: ellipsis`; layout applies it only
+/// where it is effective (overflow clipped, no wrapping).
 pub fn paragraph_style(style: &ComputedStyle) -> text::ParagraphStyle {
 	let text_wrap = style.keyword(Property::TextWrap);
 	let white_space = match style.keyword(Property::WhiteSpace) {
@@ -2760,7 +2760,28 @@ pub fn paragraph_style(style: &ComputedStyle) -> text::ParagraphStyle {
 		align,
 		tab_size,
 		direction: text::Direction::Ltr,
+		fit: text_fit(style),
 	}
+}
+
+/// The computed `text-fit` as the text layout takes it (`None` for `none`).
+fn text_fit(style: &ComputedStyle) -> Option<text::Fit> {
+	let Value::TextFit(fit) = style.get(Property::TextFit) else {
+		return None;
+	};
+	let (mode, target, limit) = fit.scale()?;
+	Some(text::Fit {
+		mode: match mode {
+			css::FitMode::Grow => text::FitMode::Grow,
+			css::FitMode::Shrink => text::FitMode::Shrink,
+		},
+		lines: match target {
+			css::FitTarget::Consistent => text::FitLines::Consistent,
+			css::FitTarget::PerLine => text::FitLines::PerLine,
+			css::FitTarget::PerLineAll => text::FitLines::PerLineAll,
+		},
+		limit,
+	})
 }
 
 /// Physical `text-align` of `style` in a paragraph whose base direction is

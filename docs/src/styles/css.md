@@ -490,6 +490,7 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `word-break` | `normal` `break-all` `keep-all` `break-word` | `normal` | yes | no |
 | `overflow-wrap` | `normal` `break-word` `anywhere` | `normal` | yes | no |
 | `text-wrap` | `wrap` `nowrap` `balance` `pretty` `stable` | `wrap` | yes | no |
+| `text-fit` | (`none` `grow` `shrink`) [`consistent` \| `per-line` \| `per-line-all`]? `<percentage>`? (CSS Text 5: after wrapping, each line's text scales to fill the line box; the percentage caps growth or floors shrinking) | `none` | yes | no |
 | `text-transform` | `none` `uppercase` `lowercase` `capitalize` | `none` | yes | no |
 | `font-variant-numeric` | `normal` \| any of `tabular-nums` `proportional-nums` `lining-nums` `oldstyle-nums` `diagonal-fractions` `stacked-fractions` `ordinal` `slashed-zero` | `normal` | yes | no |
 | `-webkit-font-smoothing` | `auto` `none` `antialiased` `subpixel-antialiased` | `auto` | yes | no |

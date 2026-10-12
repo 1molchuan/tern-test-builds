@@ -186,6 +186,7 @@ const GROUPS: [&[Property]; 32] = {
 			P::WordBreak,
 			P::OverflowWrap,
 			P::TextWrap,
+			P::TextFit,
 			P::TextTransform,
 			P::TabSize,
 			P::BorderCollapse,

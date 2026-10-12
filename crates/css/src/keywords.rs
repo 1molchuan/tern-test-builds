@@ -141,6 +141,12 @@ keywords! {
 	Balance => "balance",
 	Pretty => "pretty",
 	Stable => "stable",
+	// text-fit
+	Grow => "grow",
+	Shrink => "shrink",
+	Consistent => "consistent",
+	PerLine => "per-line",
+	PerLineAll => "per-line-all",
 	TabularNums => "tabular-nums",
 	ProportionalNums => "proportional-nums",
 	LiningNums => "lining-nums",

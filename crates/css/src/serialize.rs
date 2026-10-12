@@ -34,12 +34,13 @@ use stencil_color::Rgba;
 
 use crate::{
 	AttrOp, AttrSelector, BackgroundExtension, BgRepeat, BgSize, ColorAnchor, ColorField, ColorStop,
-	Combinator, Compound, ContentItem, CssWide, DeclValue, Declaration, FilterFn, Follow,
-	FontFamily, GenericFamily, GridLine, Image, InsetRect, Keyword, Length, LinearDirection,
-	LinearGradient, MediaQuery, MeshGradient, MeshVertex, Nth, ParticleKind, Particles,
-	PerimeterGradient, Position, Property, PseudoClass, PseudoElement, RadialGradient, RadialShape,
-	RadialSize, RepeatStyle, RoundRect, Selector, Shadow, ShapeUnion, SnapshotTransition,
-	StepPosition, TextEffect, TimingFunction, TrackSize, TransformFn, TransitionTarget, Value,
+	Combinator, Compound, ContentItem, CssWide, DeclValue, Declaration, FilterFn, FitMode,
+	FitTarget, Follow, FontFamily, GenericFamily, GridLine, Image, InsetRect, Keyword, Length,
+	LinearDirection, LinearGradient, MediaQuery, MeshGradient, MeshVertex, Nth, ParticleKind,
+	Particles, PerimeterGradient, Position, Property, PseudoClass, PseudoElement, RadialGradient,
+	RadialShape, RadialSize, RepeatStyle, RoundRect, Selector, Shadow, ShapeUnion,
+	SnapshotTransition, StepPosition, TextEffect, TextFit, TimingFunction, TrackSize, TransformFn,
+	TransitionTarget, Value,
 };
 
 // ---------------------------------------------------------------------------
@@ -755,6 +756,26 @@ impl Display for ShapeUnion {
 	}
 }
 
+/// `text-fit` in grammar order; the default `consistent` is omitted.
+impl Display for TextFit {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+		f.write_str(match self.mode {
+			None => "none",
+			Some(FitMode::Grow) => "grow",
+			Some(FitMode::Shrink) => "shrink",
+		})?;
+		match self.target {
+			FitTarget::Consistent => {},
+			FitTarget::PerLine => f.write_str(" per-line")?,
+			FitTarget::PerLineAll => f.write_str(" per-line-all")?,
+		}
+		if let Some(limit) = self.limit {
+			write!(f, " {}%", limit * 100.0)?;
+		}
+		Ok(())
+	}
+}
+
 /// The effect keyword.
 impl Display for TextEffect {
 	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -894,6 +915,7 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 		Value::ShapeUnion(None) | Value::Particles(None) | Value::Follow(None) => f.write_str("none"),
 		Value::ShapeUnion(Some(s)) => write!(f, "{s}"),
 		Value::TextEffect(e) => write!(f, "{e}"),
+		Value::TextFit(fit) => write!(f, "{fit}"),
 		Value::SnapshotTransition(t) => write!(f, "{t}"),
 		Value::BackgroundExtension(e) => write!(f, "{e}"),
 		Value::Particles(Some(p)) => write!(f, "{p}"),
@@ -1368,6 +1390,23 @@ mod tests {
 		all(Property::ZIndex, &["-3", "auto", "10"]);
 		all(Property::Order, &["2"]);
 		all(Property::LineClamp, &["3", "none"]);
+		all(Property::TextFit, &[
+			"none",
+			"grow",
+			"shrink",
+			"grow per-line",
+			"shrink per-line-all",
+			"grow 300%",
+			"shrink per-line 50%",
+		]);
+		assert_eq!(
+			parse_value(Property::TextFit, "grow consistent")
+				.expect("parses")
+				.to_string(),
+			"grow"
+		);
+		assert!(parse_value(Property::TextFit, "per-line grow").is_err(), "order is fixed");
+		assert!(parse_value(Property::TextFit, "shrink -5%").is_err());
 		all(Property::Zoom, &["normal", "150%", "0.5"]);
 		all(Property::TabSize, &["4", "20px"]);
 		all(Property::StencilProgress, &["0.25", "-1"]);

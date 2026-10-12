@@ -568,6 +568,41 @@ fn centered_anonymous_grid_item_aligns_text_in_its_own_width() {
 	assert!((center - (kx + kw / 2.0)).abs() < 0.1, "text centered: {r:?} in {kx}+{kw}");
 }
 
+/// `text-fit: shrink` with words kept whole (`overflow-wrap: normal`) sets
+/// a word too wide for its box smaller until it fits, and the box's lines
+/// shorter with it; the property inherits; `none` leaves the word
+/// overflowing.
+#[test]
+fn text_fit_shrinks_a_word_into_its_box() {
+	let mut d = doc(concat!(
+		".t{width:60px;font:10px/1.5 monospace;overflow-wrap:normal}",
+		".fit{text-fit:shrink}",
+	));
+	let body = d.body();
+	let word = "Supercalifragilistic";
+	let plain = el(&mut d, body, Tag::Div, "t");
+	d.append_text(plain, word);
+	let outer = el(&mut d, body, Tag::Div, "fit");
+	let fitted = el(&mut d, outer, Tag::Div, "t");
+	d.append_text(fitted, word);
+	d.flush();
+	let line = |d: &Document, node| {
+		d.node(node)
+			.layout
+			.inline
+			.as_ref()
+			.expect("IFC root")
+			.paragraph
+			.lines[0]
+			.clone()
+	};
+	let (plain_line, fitted_line) = (line(&d, plain), line(&d, fitted));
+	assert!(plain_line.width > 60.0, "the word overflows: {}", plain_line.width);
+	assert!((fitted_line.width - 60.0).abs() < 0.01, "it fits: {}", fitted_line.width);
+	assert!(fitted_line.runs[0].size < 10.0, "set smaller: {}", fitted_line.runs[0].size);
+	assert!(d.box_size(fitted)[1] < d.box_size(plain)[1], "its line is shorter");
+}
+
 #[test]
 fn line_clamp_keeps_n_lines_and_ends_the_last_with_an_ellipsis() {
 	let mut d = doc(concat!(

@@ -98,6 +98,63 @@ pub struct ParagraphStyle {
 	pub tab_size:       f32,
 	/// Base direction (CSS `direction`, HTML `dir`).
 	pub direction:      Direction,
+	/// `text-fit`: scaling each line's text to fill its line box (`None`
+	/// is `none`).
+	pub fit:            Option<Fit>,
+}
+
+/// `text-fit` (CSS Text 5): after wrapping, each line's text scales so the
+/// line exactly fills the line box's inline size.
+///
+/// A line's scaling factor is the one its scalable parts (text, spaces
+/// between words) take to make the line fill the available width; boxes,
+/// inline edges, tabs and trailing white space keep their size. It scales
+/// glyphs, advances and line heights alike, as if the text were set at that
+/// font size; line breaks stay where they fell. Intrinsic sizes ignore it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fit {
+	/// Which way lines scale.
+	pub mode:  FitMode,
+	/// Which lines scale, and whether by one factor.
+	pub lines: FitLines,
+	/// How far a factor goes: its maximum growing, its minimum shrinking.
+	pub limit: Option<f32>,
+}
+
+/// Which way [`Fit`] scales lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FitMode {
+	/// Lines short of the line box scale up; longer ones keep their size.
+	Grow,
+	/// Lines overflowing the line box scale down; shorter ones keep their
+	/// size.
+	Shrink,
+}
+
+/// Which lines [`Fit`] scales.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FitLines {
+	/// Every line, by the smallest line scaling factor.
+	Consistent,
+	/// Each line by its own, but for the last line and lines ending in a
+	/// forced break.
+	PerLine,
+	/// Each line by its own.
+	PerLineAll,
+}
+
+/// The smallest factor [`Fit`] scales a line by: text never vanishes.
+const MIN_FIT: f32 = 0.01;
+
+impl Fit {
+	/// `factor`, the scale that makes a line fill its box, as this fit takes
+	/// it: only in its direction, within its limit.
+	fn clamp(self, factor: f32) -> f32 {
+		match self.mode {
+			FitMode::Grow => factor.max(1.0).min(self.limit.unwrap_or(f32::INFINITY)),
+			FitMode::Shrink => factor.min(1.0).max(self.limit.unwrap_or(0.0)).max(MIN_FIT),
+		}
+	}
 }
 
 impl Default for ParagraphStyle {
@@ -111,6 +168,7 @@ impl Default for ParagraphStyle {
 			align:          Align::Left,
 			tab_size:       8.0,
 			direction:      Direction::Ltr,
+			fit:            None,
 		}
 	}
 }
@@ -388,25 +446,46 @@ struct Run {
 #[derive(Clone, Copy, Debug, Default)]
 struct ItemInfo {
 	/// Span id.
-	span:    u32,
+	span:        u32,
 	/// Strut above the baseline (primary font + half-leading).
-	above:   f32,
+	above:       f32,
 	/// Strut below the baseline.
-	below:   f32,
+	below:       f32,
 	/// Content area ascent (primary font).
-	ascent:  f32,
+	ascent:      f32,
 	/// Content area descent.
-	descent: f32,
+	descent:     f32,
 	/// Tab stop interval.
-	tab:     f32,
+	tab:         f32,
 	/// Space advance (for the half-space tab rule).
-	space:   f32,
+	space:       f32,
 	/// Whether this is a text item.
-	text:    bool,
+	text:        bool,
 	/// Font size (text items).
-	size:    f32,
+	size:        f32,
+	/// `line-height` (text items), for struts scaled by [`Fit`].
+	line_height: LineHeight,
 	/// Line-relative alignment (boxes).
-	align:   BoxAlign,
+	align:       BoxAlign,
+}
+
+impl ItemInfo {
+	/// Strut `(above, below)` of this item's text (or a run of it) scaled
+	/// `scale` times: a fixed `line-height` keeps its height around the
+	/// scaled content area, any other scales with the font.
+	fn scaled(&self, (above, below): (f32, f32), scale: f32) -> (f32, f32) {
+		if scale == 1.0 || !self.text {
+			return (above, below);
+		}
+		match self.line_height {
+			LineHeight::Px(height) => {
+				let (ascent, descent) = (self.ascent * scale, self.descent * scale);
+				let above = ascent + ((height - ascent - descent) * 0.5).floor();
+				(above, height - above)
+			},
+			_ => (above * scale, below * scale),
+		}
+	}
 }
 
 /// Shaped, segmented paragraph content ready for line breaking.
@@ -567,6 +646,7 @@ impl Prepared {
 						descent: metrics.descent,
 						text: true,
 						size: style.size,
+						line_height: style.line_height,
 						..ItemInfo::default()
 					};
 					if text[ranges[index].clone()].contains('\t') {
@@ -904,6 +984,12 @@ impl Prepared {
 			&& !matches!(self.white_space, WhiteSpace::Pre)
 	}
 
+	/// Whether `cluster` is a scalable part of a line under [`Fit`]: text
+	/// and the spaces between it, not boxes, edges, tabs or breaks.
+	const fn scalable(cluster: &Cluster) -> bool {
+		matches!(cluster.kind, Kind::Text | Kind::Space)
+	}
+
 	/// Advance of `cluster` at line position `x`.
 	fn advance(&self, cluster: &Cluster, x: f32) -> f32 {
 		if cluster.kind == Kind::Tab {
@@ -993,10 +1079,11 @@ impl Prepared {
 	}
 
 	/// Pen positions of clusters `start..end` into `xs` (one entry more than
-	/// clusters) and the content width excluding hanging spaces. When spaces
-	/// collapse, spaces followed only by end edges take no room (Blink removes
-	/// trailing collapsible spaces inside inline boxes).
-	fn place(&self, start: usize, end: usize, xs: &mut Vec<f32>) -> f32 {
+	/// clusters) and the content width excluding hanging spaces, the
+	/// [scalable](Self::scalable) clusters' advances `scale` times theirs.
+	/// When spaces collapse, spaces followed only by end edges take no room
+	/// (Blink removes trailing collapsible spaces inside inline boxes).
+	fn place(&self, start: usize, end: usize, scale: f32, xs: &mut Vec<f32>) -> f32 {
 		let mut tail = end;
 		if self.collapses() {
 			while tail > start && matches!(self.clusters[tail - 1].kind, Kind::Space | Kind::EdgeEnd) {
@@ -1010,7 +1097,12 @@ impl Prepared {
 			if start + index >= tail && cluster.kind == Kind::Space {
 				continue;
 			}
-			x += self.advance(cluster, x);
+			let advance = self.advance(cluster, x);
+			x += if Self::scalable(cluster) {
+				advance * scale
+			} else {
+				advance
+			};
 			if !self.hangs(cluster) && cluster.kind != Kind::Newline {
 				width = x;
 			}
@@ -1026,7 +1118,68 @@ impl Prepared {
 		if end > range.start && self.clusters[end - 1].kind == Kind::Newline {
 			end -= 1;
 		}
-		self.place(range.start, end, xs)
+		self.place(range.start, end, 1.0, xs)
+	}
+
+	/// Where line `range`'s content ends: before its forced break (whether
+	/// it ends in one), and before trailing spaces that collapse (the end
+	/// of what is drawn).
+	fn line_ends(&self, range: &Range<usize>) -> (usize, usize, bool) {
+		let mut content_end = range.end;
+		let newline =
+			content_end > range.start && self.clusters[content_end - 1].kind == Kind::Newline;
+		if newline {
+			content_end -= 1;
+		}
+		let mut drawn_end = content_end;
+		if self.collapses() {
+			while drawn_end > range.start && self.clusters[drawn_end - 1].kind == Kind::Space {
+				drawn_end -= 1;
+			}
+		}
+		(content_end, drawn_end, newline)
+	}
+
+	/// Each of `lines`' scale under `fit` in a line box `width` wide: its line
+	/// scaling factor (what its scalable parts take for the line to fill the
+	/// box exactly; 1 without any), as `fit` clamps it, every line the
+	/// smallest when consistent. Empty when nothing scales: no fit, or no
+	/// definite width (intrinsic sizing).
+	fn fit_scales(&self, lines: &[Range<usize>], width: Option<f32>, fit: Option<Fit>) -> Vec<f32> {
+		let (Some(fit), Some(width)) = (fit, width.filter(|w| w.is_finite())) else {
+			return Vec::new();
+		};
+		let mut xs = Vec::new();
+		let last = lines.len().saturating_sub(1);
+		let mut scales: Vec<f32> = lines
+			.iter()
+			.enumerate()
+			.map(|(number, range)| {
+				let (_, drawn_end, newline) = self.line_ends(range);
+				if fit.lines == FitLines::PerLine && (number == last || newline) {
+					return 1.0;
+				}
+				let used = self.place(range.start, drawn_end, 1.0, &mut xs);
+				// What scales: text up to the content's end, not the white
+				// space hanging past it.
+				let scalable: f32 = (range.start..drawn_end)
+					.filter(|&i| {
+						let at = i - range.start;
+						Self::scalable(&self.clusters[i]) && xs[at + 1] <= used + EPSILON
+					})
+					.map(|i| xs[i - range.start + 1] - xs[i - range.start])
+					.sum();
+				if scalable <= 0.0 {
+					return 1.0;
+				}
+				fit.clamp((scalable + width - used) / scalable)
+			})
+			.collect();
+		if fit.lines == FitLines::Consistent {
+			let smallest = scales.iter().copied().fold(f32::INFINITY, f32::min);
+			scales.fill(smallest);
+		}
+		scales
 	}
 
 	/// (min-content, max-content) widths.
@@ -1367,10 +1520,10 @@ impl Prepared {
 		min_content: f32,
 		max_content: f32,
 	) -> Paragraph {
-		let collapse = matches!(self.white_space, WhiteSpace::Normal | WhiteSpace::NoWrap);
 		let first_strut = self
 			.first_text
-			.map(|index| (self.items[index].above, self.items[index].below));
+			.map(|index| (index, (self.items[index].above, self.items[index].below)));
+		let scales = self.fit_scales(lines, max_width, para.fit);
 		let mut paragraph = Paragraph {
 			min_content,
 			max_content,
@@ -1381,19 +1534,9 @@ impl Prepared {
 		let mut xs: Vec<f32> = Vec::new();
 		let mut y = 0.0f32;
 		for (number, range) in lines.iter().enumerate() {
-			let mut content_end = range.end;
-			let newline =
-				content_end > range.start && self.clusters[content_end - 1].kind == Kind::Newline;
-			if newline {
-				content_end -= 1;
-			}
-			let mut drawn_end = content_end;
-			if collapse {
-				while drawn_end > range.start && self.clusters[drawn_end - 1].kind == Kind::Space {
-					drawn_end -= 1;
-				}
-			}
-			let mut width = self.place(range.start, drawn_end, &mut xs);
+			let (content_end, mut drawn_end, newline) = self.line_ends(range);
+			let scale = scales.get(number).copied().unwrap_or(1.0);
+			let mut width = self.place(range.start, drawn_end, scale, &mut xs);
 
 			let overflows = para.ellipsis && max_width.is_some_and(|limit| width > limit + EPSILON);
 			let clamp_end = clamped && number + 1 == lines.len();
@@ -1419,7 +1562,8 @@ impl Prepared {
 				None
 			};
 
-			let (mut above, mut below) = first_strut.unwrap_or((0.0, 0.0));
+			let (mut above, mut below) =
+				first_strut.map_or((0.0, 0.0), |(index, strut)| self.items[index].scaled(strut, scale));
 			let mut include = |info: (f32, f32)| {
 				above = above.max(info.0);
 				below = below.max(info.1);
@@ -1428,14 +1572,14 @@ impl Prepared {
 				let info = &self.items[cluster.item as usize];
 				if cluster.kind != Kind::Box && cluster.run != u32::MAX {
 					let run = &self.runs[cluster.run as usize];
-					include((run.above, run.below));
+					include(info.scaled((run.above, run.below), scale));
 				} else if info.align == BoxAlign::Baseline {
 					include((info.above, info.below));
 				}
 			}
 			if newline {
 				let info = &self.items[self.clusters[content_end].item as usize];
-				include((info.above, info.below));
+				include(info.scaled((info.above, info.below), scale));
 			}
 			if let Some(found) = &ellipsis {
 				let info = &self.items[found.item];
@@ -1471,6 +1615,7 @@ impl Prepared {
 					level,
 					range.start..drawn_end,
 					&xs,
+					scale,
 					ellipsis.map(|found| found.run),
 					newline.then_some(content_end),
 					&mut line,
@@ -1490,7 +1635,7 @@ impl Prepared {
 					let top = box_top(info);
 					(top, top + info.above + info.below)
 				} else {
-					(baseline - info.ascent, baseline + info.descent)
+					(baseline - info.ascent * scale, baseline + info.descent * scale)
 				};
 				paragraph.stops.push(Stop {
 					span: info.span,
@@ -1514,8 +1659,8 @@ impl Prepared {
 					end:     cluster.orig.1,
 					x0:      at,
 					x1:      at,
-					top:     baseline - info.ascent,
-					bottom:  baseline + info.descent,
+					top:     baseline - info.ascent * scale,
+					bottom:  baseline + info.descent * scale,
 					newline: true,
 					rtl:     false,
 				});
@@ -1541,7 +1686,7 @@ impl Prepared {
 				let mut run = GlyphRun {
 					span: info.span,
 					font: self.runs[cluster.run as usize].font,
-					size: info.size,
+					size: info.size * scale,
 					x: x0,
 					text_range: cluster.orig.0 as usize..cluster.orig.1 as usize,
 					..GlyphRun::default()
@@ -1553,8 +1698,8 @@ impl Prepared {
 					run.glyphs
 						.extend(self.glyphs[first..last].iter().map(|glyph| PlacedGlyph {
 							glyph:   glyph.id,
-							x:       at + glyph.x,
-							y:       glyph.y,
+							x:       at + glyph.x * scale,
+							y:       glyph.y * scale,
 							cluster: current.orig.0,
 						}));
 					run.text_range.end = current.orig.1 as usize;
@@ -1599,21 +1744,23 @@ impl Prepared {
 				stop.x1 += offset;
 			}
 		}
-		paragraph.empty_caret = (offset_for(0.0), first_strut.map_or(0.0, |(a, b)| a + b));
+		paragraph.empty_caret = (offset_for(0.0), first_strut.map_or(0.0, |(_, (a, b))| a + b));
 		paragraph
 	}
 
 	/// Places line `clusters` (logical pen positions `xs` from their start,
-	/// `line.width` of content) of a bidi paragraph at level `para` in visual
-	/// order (rules L1 and L2): their caret stops in visual order, the line
-	/// break `newline` on the line's logical-end side, boxes, glyph runs and
-	/// `ellipsis` at the logical end. A right-to-left paragraph's hanging
-	/// spaces hang off the left edge.
+	/// `line.width` of content, text scaled `scale` times by [`Fit`]) of a
+	/// bidi paragraph at level `para` in visual order (rules L1 and L2):
+	/// their caret stops in visual order, the line break `newline` on the
+	/// line's logical-end side, boxes, glyph runs and `ellipsis` at the
+	/// logical end. A right-to-left paragraph's hanging spaces hang off the
+	/// left edge.
 	fn line_bidi(
 		&self,
 		para: u8,
 		clusters: Range<usize>,
 		xs: &[f32],
+		scale: f32,
 		ellipsis: Option<GlyphRun>,
 		newline: Option<usize>,
 		line: &mut Line,
@@ -1659,8 +1806,8 @@ impl Prepared {
 				end: cluster.orig.1,
 				x0: at,
 				x1: at,
-				top: line.baseline - info.ascent,
-				bottom: line.baseline + info.descent,
+				top: line.baseline - info.ascent * scale,
+				bottom: line.baseline + info.descent * scale,
 				newline: true,
 				rtl,
 			}
@@ -1676,7 +1823,7 @@ impl Prepared {
 				let top = box_top(info, line);
 				(top, top + info.above + info.below)
 			} else {
-				(line.baseline - info.ascent, line.baseline + info.descent)
+				(line.baseline - info.ascent * scale, line.baseline + info.descent * scale)
 			};
 			stops.push(Stop {
 				span: info.span,
@@ -1712,7 +1859,7 @@ impl Prepared {
 			let mut run = GlyphRun {
 				span: info.span,
 				font: self.runs[cluster.run as usize].font,
-				size: info.size,
+				size: info.size * scale,
 				x: lefts[index],
 				text_range: cluster.orig.0 as usize..cluster.orig.1 as usize,
 				..GlyphRun::default()
@@ -1725,8 +1872,8 @@ impl Prepared {
 				run.glyphs
 					.extend(self.glyphs[from..to].iter().map(|glyph| PlacedGlyph {
 						glyph:   glyph.id,
-						x:       at + glyph.x,
-						y:       glyph.y,
+						x:       at + glyph.x * scale,
+						y:       glyph.y * scale,
 						cluster: current.orig.0,
 					}));
 				run.text_range.start = run.text_range.start.min(current.orig.0 as usize);

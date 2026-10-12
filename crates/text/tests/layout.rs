@@ -4,8 +4,9 @@ use std::path::Path;
 
 use stencil_color::Rgb8;
 use stencil_text::{
-	Direction, Family, FontSmoothing, FontSystem, GlyphMask, InlineItem, LineHeight, Paragraph,
-	ParagraphStyle, TextSnap, TextStyle, TextTransform, WhiteSpace, Wrap, layout,
+	Direction, Family, Fit, FitLines, FitMode, FontSmoothing, FontSystem, GlyphMask, InlineItem,
+	LineHeight, Paragraph, ParagraphStyle, TextSnap, TextStyle, TextTransform, WhiteSpace, Wrap,
+	layout,
 };
 
 const FONTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts");
@@ -1093,6 +1094,86 @@ fn auto_direction_lays_arabic_out_right_to_left_around_latin() {
 	assert!((x(0) - width).abs() < 1e-3);
 	let y = paragraph.lines[0].height * 0.5;
 	assert_eq!(paragraph.hit(x(10) + 0.1, y), (7, 10), "inside the Latin run");
+}
+
+/// `text-fit` of `mode` over `lines`, up to `limit`.
+fn fit(mode: FitMode, lines: FitLines, limit: Option<f32>) -> ParagraphStyle {
+	ParagraphStyle { fit: Some(Fit { mode, lines, limit }), ..ParagraphStyle::default() }
+}
+
+/// Each line's glyph size (its first run's).
+fn sizes(paragraph: &Paragraph) -> Vec<f32> {
+	paragraph
+		.lines
+		.iter()
+		.map(|line| line.runs[0].size)
+		.collect()
+}
+
+/// `text-fit: shrink` scales a word too wide for the line box down until
+/// it fits, keeping the breaks where they fell: consistently, every line by
+/// that factor (the lines' heights with them); per line, only the line that
+/// overflows. Lines that fit keep their size.
+#[test]
+fn shrink_fits_an_overflowing_word_without_rewrapping() {
+	let mut fonts = fonts();
+	let items = text("Supercalifragilistic is long", &mono(10.0));
+	let plain = layout(&mut fonts, &items, Some(60.0), &ParagraphStyle::default());
+	assert_eq!(plain.lines.len(), 2, "the word overflows its own line");
+	let scale = 60.0 / plain.lines[0].width;
+	assert!(scale < 1.0);
+
+	let consistent =
+		layout(&mut fonts, &items, Some(60.0), &fit(FitMode::Shrink, FitLines::Consistent, None));
+	assert_eq!(consistent.lines.len(), 2, "breaks stay");
+	assert!((consistent.lines[0].width - 60.0).abs() < 1e-3, "{}", consistent.lines[0].width);
+	for size in sizes(&consistent) {
+		assert!((size - 10.0 * scale).abs() < 1e-3, "{size}");
+	}
+	assert!((consistent.lines[1].width - plain.lines[1].width * scale).abs() < 1e-3);
+	assert!(consistent.height < plain.height);
+
+	let per_line =
+		layout(&mut fonts, &items, Some(60.0), &fit(FitMode::Shrink, FitLines::PerLineAll, None));
+	assert_eq!(sizes(&per_line)[1], 10.0, "a line that fits keeps its size");
+	assert!((per_line.lines[0].width - 60.0).abs() < 1e-3);
+
+	let floored = layout(
+		&mut fonts,
+		&items,
+		Some(60.0),
+		&fit(FitMode::Shrink, FitLines::Consistent, Some(0.8)),
+	);
+	assert!((sizes(&floored)[0] - 8.0).abs() < 1e-3, "the limit is the smallest factor");
+}
+
+/// `text-fit: grow` scales lines up to fill the line box, no further than
+/// its limit; `per-line` leaves the last line as it is, and without a
+/// definite width (intrinsic sizing) nothing scales.
+#[test]
+fn grow_fills_the_line_box_up_to_its_limit() {
+	let mut fonts = fonts();
+	let items = text("Canvas", &sans(14.0));
+	let natural = layout(&mut fonts, &items, Some(200.0), &ParagraphStyle::default());
+	let grown =
+		layout(&mut fonts, &items, Some(200.0), &fit(FitMode::Grow, FitLines::Consistent, None));
+	assert!((grown.lines[0].width - 200.0).abs() < 1e-3, "{}", grown.lines[0].width);
+	assert!(grown.lines[0].height > natural.lines[0].height);
+
+	let capped =
+		layout(&mut fonts, &items, Some(200.0), &fit(FitMode::Grow, FitLines::Consistent, Some(1.5)));
+	assert!((sizes(&capped)[0] - 21.0).abs() < 1e-3, "{:?}", sizes(&capped));
+
+	let lines = text(LOREM, &sans(14.0));
+	let per_line =
+		layout(&mut fonts, &lines, Some(200.0), &fit(FitMode::Grow, FitLines::PerLine, None));
+	assert!(per_line.lines.len() >= 3);
+	assert_eq!(sizes(&per_line).last(), Some(&14.0), "the last line keeps its size");
+	assert!((per_line.lines[0].width - 200.0).abs() < 1e-3);
+
+	let intrinsic =
+		layout(&mut fonts, &items, None, &fit(FitMode::Grow, FitLines::Consistent, None));
+	assert_eq!(sizes(&intrinsic), [14.0]);
 }
 
 #[test]
