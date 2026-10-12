@@ -485,7 +485,8 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 	let _ = limits;
 	#[cfg(cloud)]
 	{
-		items.push(send);
+		// Unlabeled, the tiles stand apart from the limits above them.
+		items.extend([MenuItem::separator(), send]);
 		if super::cloud::back_machine(app).is_some() {
 			let row = item(Command::BringBackFromCloud);
 			items.push(match super::cloud::back_unavailable(app) {
@@ -514,15 +515,8 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 	let menu = open_at(app, x, y, items);
 	draft(app, menu, id);
 	#[cfg(cloud)]
-	{
-		// The row lays its label over the tiles (`.tn-szr`).
-		let row = app.ui.parent(tiles[0]).and_then(|t| app.ui.parent(t));
-		if let Some(row) = row.and_then(|sub| app.ui.parent(sub)) {
-			app.ui.add_class(row, "tn-szr");
-		}
-		if let Some(d) = app.menus.draft.as_mut() {
-			d.tiles = Some(tiles);
-		}
+	if let Some(d) = app.menus.draft.as_mut() {
+		d.tiles = Some(tiles);
 	}
 }
 
@@ -559,13 +553,14 @@ fn limit_rows(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	rows
 }
 
-/// The tab menu's Send to cloud (the active tab): its label over three
-/// tiles (`.tn-szs`), Small, Default and Large, each a bar glyph growing
-/// with the size, its name and its spec. A click (⏎ / Space on the focused
-/// one, ←/→ between them) sends the tab at that size; the size Send would
-/// pick for tab `limits` ([`super::cloud::recommended`]) is ringed (`.rec`).
-/// Without a send possible, the row and its tiles are disabled with why as
-/// their tooltip. Returns the row and the tiles, smallest first.
+/// The tab menu's Send to cloud (the active tab): an unlabeled row of three
+/// tiles (`.tn-szs`), Small, Default and Large, each a rack of server units
+/// (one, two, four) over its vCPUs and memory; the size's name and the
+/// action are in its tooltip. A click (⏎ / Space on the focused one, ←/→
+/// between them) sends the tab at that size; the size Send would pick for
+/// tab `limits` ([`super::cloud::recommended`]) is ringed (`.rec`). Without
+/// a send possible, the row and its tiles are disabled with why as their
+/// tooltip. Returns the row and the tiles, smallest first.
 #[cfg(cloud)]
 fn send_row(app: &mut Tern, limits: Limits) -> (MenuItem<Tern>, [NodeId; 3]) {
 	let why = super::cloud::unavailable(app);
@@ -574,7 +569,9 @@ fn send_row(app: &mut Tern, limits: Limits) -> (MenuItem<Tern>, [NodeId; 3]) {
 	let host = ui.create(Tag::Span);
 	ui.add_class(host, "tn-szs");
 	let tiles = MachineSize::ALL.map(|size| {
-		let title = why.clone().unwrap_or_else(|| size.label().to_owned());
+		let title = why
+			.clone()
+			.unwrap_or_else(|| format!("Send to cloud on a {} machine", size_name(size)));
 		let r = ui!(ui, host =>
 			<button ref=tile class="tn-sz" data-size={size.wire()} role="menuitem" title={title}
 				on:click={move |app: &mut Tern, _| send_at(app, size)}
@@ -585,9 +582,9 @@ fn send_row(app: &mut Tern, limits: Limits) -> (MenuItem<Tern>, [NodeId; 3]) {
 						send_at(app, size);
 					}
 				}}>
-				<span class="tn-sz-g" aria-hidden="true"><span/><span/><span/></span>
-				<span class="tn-sz-n">{size_name(size).to_owned()}</span>
-				<span class="tn-sz-s">{size.label().to_owned()}</span>
+				<span class="tn-sz-g" aria-hidden="true"><span/><span/><span/><span/></span>
+				<span class="tn-sz-c">{format!("{} vCPU", size.vcpus())}</span>
+				<span class="tn-sz-m">{tabbar::memory_text(size.memory_mib())}</span>
 			</button>
 		);
 		if why.is_some() {
@@ -597,7 +594,7 @@ fn send_row(app: &mut Tern, limits: Limits) -> (MenuItem<Tern>, [NodeId; 3]) {
 		r.tile
 	});
 	stencil_kit::focus::roving_manual(ui, host, stencil_kit::focus::Axis::Row);
-	let row = MenuItem::row("Send to cloud", host).lead(Command::SendToCloud.icon());
+	let row = MenuItem::bare_row("Send to cloud", host);
 	let row = match why {
 		Some(why) => row.disabled(true).title(why),
 		None => row,
@@ -605,7 +602,7 @@ fn send_row(app: &mut Tern, limits: Limits) -> (MenuItem<Tern>, [NodeId; 3]) {
 	(row, tiles)
 }
 
-/// Size `size`'s name, as the tab menu's tiles show it.
+/// Size `size`'s name, as the tab menu's tile tooltips say it.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 const fn size_name(size: MachineSize) -> &'static str {
 	match size {

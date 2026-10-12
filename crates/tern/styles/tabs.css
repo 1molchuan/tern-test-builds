@@ -712,24 +712,14 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 	}
 }
 
-/* the tab menu's Send to cloud (menus.rs send_row): its label over three
-   size tiles in the spirit of System Settings' resolution picker — a bar
-   glyph growing Small → Large, the name, the spec in mono. The size Send
-   would pick (.rec) takes the accent tint and ring; a press sends. */
-.pop .mi-row.tn-szr {
-	flex-wrap: wrap;
-	row-gap: 6px;
-	height: auto;
-	padding-top: 8px;
-	padding-bottom: 6px;
-	> .sub {
-		flex-basis: 100%;
-		margin-left: 0;
-	}
-}
+/* the tab menu's Send to cloud (menus.rs send_row): an unlabeled row of
+   three size tiles in the spirit of System Settings' resolution picker — a
+   rack of server units filling up Small → Large, the vCPUs and memory in
+   mono. The size Send would pick (.rec) takes the accent tint and ring; a
+   press sends. The tiles fill the width the other rows set, never widen it. */
 .tn-szs {
 	display: grid;
-	grid-template-columns: repeat(3, 1fr);
+	grid-template-columns: repeat(3, minmax(0, 1fr));
 	gap: 6px;
 	width: 100%;
 }
@@ -737,9 +727,8 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
-	gap: 2px;
-	height: 54px;
-	padding: 7px 4px 6px;
+	gap: 1px;
+	padding: 8px 4px 6px;
 	border-radius: var(--r-ctl);
 	box-shadow: inset 0 0 0 1px var(--l2);
 	color: var(--t1);
@@ -773,49 +762,57 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 		color: var(--t4);
 		background: none;
 		transform: none;
-		.tn-sz-s,
+		.tn-sz-m,
 		.tn-sz-g span {
 			opacity: 0.5;
 		}
 	}
 }
-/* three bars rising like a meter; Small lights one, Default two, Large three */
+/* a rack of four server units filled from the bottom, each with its light:
+   Small runs one, Default two, Large four; the free slots are faint */
 .tn-sz-g {
 	display: flex;
-	align-items: flex-end;
-	gap: 2px;
-	height: 13px;
-	margin-bottom: 1px;
+	flex-direction: column-reverse;
+	gap: 1.5px;
+	margin-bottom: 4px;
 	span {
-		width: 3px;
-		border-radius: 1px;
+		position: relative;
+		width: 22px;
+		height: 4px;
+		border: 1px solid transparent;
+		border-radius: 1.5px;
 		background: var(--t2);
-		&:nth-child(1) {
-			height: 5px;
-		}
-		&:nth-child(2) {
-			height: 9px;
-		}
-		&:nth-child(3) {
-			height: 13px;
+		&::after {
+			content: '';
+			position: absolute;
+			top: 0.25px;
+			right: 1.5px;
+			width: 1.5px;
+			height: 1.5px;
+			border-radius: 999px;
+			background: var(--pop-bg);
 		}
 	}
 }
 .tn-sz[data-size='small'] .tn-sz-g span:nth-child(n + 2),
-.tn-sz[data-size='default'] .tn-sz-g span:nth-child(3) {
-	background: var(--l4);
+.tn-sz[data-size='default'] .tn-sz-g span:nth-child(n + 3) {
+	background: var(--l2);
+	&::after {
+		content: none;
+	}
 }
 .tn-sz.rec[data-size='small'] .tn-sz-g span:nth-child(n + 2),
-.tn-sz.rec[data-size='default'] .tn-sz-g span:nth-child(3) {
-	background: rgb(from var(--accent) r g b/28%);
+.tn-sz.rec[data-size='default'] .tn-sz-g span:nth-child(n + 3) {
+	background: rgb(from var(--accent) r g b/22%);
 }
-.tn-sz-n {
-	font-size: 12px;
-	font-weight: 500;
-	line-height: 1.2;
+.tn-sz-c {
+	font: 12px/1.2 var(--mono);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
 }
-.tn-sz-s {
+.tn-sz-m {
 	font: 10.5px/1.2 var(--mono);
+	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 	white-space: nowrap;
 }

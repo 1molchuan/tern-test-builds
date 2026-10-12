@@ -483,6 +483,16 @@ html.review .mode-seg .mthumb {
 		.ico {
 			color: var(--t3);
 		}
+		/* no label: the controls take the row */
+		&.bare {
+			height: auto;
+			padding-top: 4px;
+			padding-bottom: 4px;
+			.sub {
+				flex: 1;
+				margin-left: 0;
+			}
+		}
 	}
 	.sep {
 		height: 1px;

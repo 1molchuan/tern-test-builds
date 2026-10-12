@@ -1,5 +1,6 @@
-# Send to cloud's size tiles in the tab menu, under the vCPU and RAM sliders: Small, Default and
-# Large, each a bar glyph, its name and its spec; the size Send would pick is ringed in the accent
+# Send to cloud's size tiles in the tab menu, under the vCPU and RAM sliders: unlabeled, no wider
+# than the other rows. Small, Default and Large, each a rack of one, two or four server units
+# over its vCPUs and memory; the size Send would pick is ringed in the accent
 # (no limits: the Machine size setting, Default). Signed in, the tiles are live; signed out they are
 # disabled with why as their tooltip. Moving the vCPU slider to its end (8) moves the ring to
 # Large; it goes back to Off before the menu closes, so no limit applies.

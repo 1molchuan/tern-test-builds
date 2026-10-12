@@ -40,7 +40,8 @@ const EDGE: f32 = 8.0;
 ///
 /// An item is `<button class="mi" role="menuitem">[check][lead]Label<span
 /// class="sub">…</span></button>` (the lead `aria-hidden`); a control row is
-/// [`MenuItem::row`]; a section title [`MenuItem::section`]; a separator is
+/// [`MenuItem::row`] or [`MenuItem::bare_row`]; a section title
+/// [`MenuItem::section`]; a separator is
 /// `<div class="sep" role="separator">`.
 pub struct MenuItem<A: 'static> {
 	/// Leading visual (icon or avatar).
@@ -69,8 +70,8 @@ enum Kind<A: 'static> {
 	Item,
 	/// A `.mi` button opening the nested items.
 	Submenu(Vec<MenuItem<A>>),
-	/// A `.mi-row` group.
-	Row,
+	/// A `.mi-row` group; unlabeled, a `.bare` one ([`MenuItem::bare_row`]).
+	Row { labeled: bool },
 	/// A `.mi-sec` title.
 	Section,
 	/// A `.sep` line.
@@ -125,7 +126,16 @@ impl<A: 'static> MenuItem<A> {
 	/// (swatches, a segmented choice) handle their own clicks; a click on
 	/// one still closes the menu.
 	pub fn row(label: impl Into<String>, controls: impl IntoChild<A> + 'static) -> Self {
-		Self { kind: Kind::Row, ..Self::new(label) }.sub(controls)
+		Self { kind: Kind::Row { labeled: true }, ..Self::new(label) }.sub(controls)
+	}
+
+	/// A row of controls that say what they do themselves, such as Tern's
+	/// Send to cloud machine tiles: `<div class="mi-row bare" role="group"
+	/// aria-label=label><span class="sub">controls</span></div>`. `label`
+	/// names the row for assistive tech only; the controls take the row's
+	/// width.
+	pub fn bare_row(label: impl Into<String>, controls: impl IntoChild<A> + 'static) -> Self {
+		Self { kind: Kind::Row { labeled: false }, ..Self::new(label) }.sub(controls)
 	}
 
 	/// Sets the leading visual.
@@ -498,6 +508,7 @@ fn build<A: HasUi>(
 	let mut rows = Vec::new();
 	for item in items {
 		let MenuItem { lead, label, sub, on_click, kind, title, check, disabled, danger } = item;
+		let bare = matches!(kind, Kind::Row { labeled: false });
 		let row = match kind {
 			Kind::Separator => {
 				let sep = ui.create(Tag::Div);
@@ -531,9 +542,10 @@ fn build<A: HasUi>(
 				ui.on(row, EventKind::PointerDown, |_: &mut A, ev| ev.prevent());
 				row
 			},
-			Kind::Row => {
+			Kind::Row { .. } => {
 				let row = ui.create(Tag::Div);
 				ui.add_class(row, "mi-row");
+				ui.toggle_class(row, "bare", bare);
 				ui.set_attr(row, "role", "group");
 				ui.set_attr(row, "aria-label", label.clone());
 				rows.push(row);
@@ -573,7 +585,9 @@ fn build<A: HasUi>(
 				}
 			}
 		}
-		ui.append_text(row, &label);
+		if !bare {
+			ui.append_text(row, &label);
+		}
 		if let Some(sub) = sub {
 			let span = ui.create(Tag::Span);
 			ui.add_class(span, "sub");
