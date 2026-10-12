@@ -882,7 +882,8 @@ impl MarkdownEditor {
 		}
 	}
 
-	/// The document offset of DOM text position `tp`.
+	/// The document offset of DOM text position `tp`; text-drawn atoms
+	/// snap to their edges rather than walking into neighboring text.
 	pub(super) fn source_of<A: 'static>(&self, ui: &Ui<A>, tp: TextPos) -> Option<usize> {
 		for c in self.near_chunks() {
 			let Some(dom) = self.doms.get(&c.key) else {
@@ -901,14 +902,26 @@ impl MarkdownEditor {
 			let src = &self.chunks.src[c.range()];
 			let map = &dom.map;
 			let at = u32::try_from(tp.offset).ok()?;
-			if let Some(&(_, run, at0)) = dom
+			if let Some(offset) = dom
 				.runs
 				.iter()
 				.filter(|r| r.0 == tp.node && r.2 <= at)
 				.max_by_key(|r| r.2)
-			{
-				let pos = map.walk(src, run, at - at0);
-				return Some(c.start + map.offset(pos) as usize);
+				.and_then(|&(_, run, at0)| {
+					let span = &map.runs[run as usize];
+					if matches!(span.kind, RunKind::Atom(_)) {
+						// Literal inline HTML draws text, but its caret stops
+						// are the atom's edges, not bytes of the next text run.
+						Some(if at == at0 {
+							span.src.start
+						} else {
+							span.src.end
+						})
+					} else {
+						map.walk(src, run, at - at0).map(|pos| map.offset(pos))
+					}
+				}) {
+				return Some(c.start + offset as usize);
 			}
 			// A node the sink does not know (a list marker, a label): the
 			// block around it.

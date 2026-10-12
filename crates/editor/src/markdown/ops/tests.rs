@@ -127,6 +127,21 @@ fn deleting_across_blocks_joins_them() {
 }
 
 #[test]
+fn replacing_everything_from_a_raw_block_takes_the_trailing_lines_once() {
+	// ⌘A over a document starting with front matter or raw HTML (blocks
+	// without inline content), then typing: the join removes the last
+	// block with its line ending, where the range's trailing lines start
+	// (the two edits overlapped).
+	assert_eq!(run("«---\ntitle: x\n---\n\nPara\n»", typing("x")), "x‸");
+	assert_eq!(run("«<details>\n\nShown.\n\n</details>\n\nPara\n\n»", typing("x")), "x‸");
+	let del = |ctx: &Ctx, sel| super::delete(ctx, sel);
+	assert_eq!(run("«---\ntitle: x\n---\n\nPara\n»", del), "‸");
+	// From empty lines into a paragraph: emptying it took the empty lines
+	// the typed text replaces.
+	assert_eq!(run("«\n\n| a | b |»", typing("&amp;")), "&amp;‸");
+}
+
+#[test]
 fn toggling_marks_wraps_and_unwraps_exactly() {
 	let t = |m| move |ctx: &Ctx, sel| super::toggle(ctx, sel, m);
 	// The selection keeps the same visible text; its ends sit inside the

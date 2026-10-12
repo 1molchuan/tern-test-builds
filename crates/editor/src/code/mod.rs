@@ -1426,6 +1426,10 @@ impl CodeView {
 	/// Shows `range` of the document (an inline view's lines: a code
 	/// fence's body, starting at a line start); a no-op when unchanged.
 	pub fn set_range<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, range: Range<usize>) {
+		// The carets map through the edits since the version shown first:
+		// clamped unmapped, they could land inside a character the edits
+		// moved under them.
+		self.follow(doc);
 		let first = doc.text.byte_to_line(range.start.min(doc.text.len()));
 		let last = doc.text.byte_to_line(range.end.min(doc.text.len()));
 		let lines = first..(last + 1).max(first + 1);
@@ -1437,11 +1441,7 @@ impl CodeView {
 		self.sync_phantoms(true);
 		let (start, end) =
 			(doc.text.line_to_byte(lines.start), doc.text.line_range(lines.end - 1).end);
-		self.sels.transform(|s| Selection {
-			anchor: s.anchor.clamp(start, end),
-			head:   s.head.clamp(start, end),
-			goal:   s.goal,
-		});
+		self.clamp_sels(&doc.text, start..end);
 		self.restart_tracker(doc);
 		self.stale = true;
 		self.layout(ui, doc);
@@ -1649,6 +1649,17 @@ impl CodeView {
 		}
 	}
 
+	/// Clamps the carets into `range` of `text`, each on a character
+	/// boundary: a view reused for another body, or starting over on new
+	/// text, has carets that no edit maps there.
+	fn clamp_sels(&mut self, text: &Rope, range: Range<usize>) {
+		self.sels.transform(|s| Selection {
+			anchor: text.floor_char(s.anchor.clamp(range.start, range.end)),
+			head:   text.floor_char(s.head.clamp(range.start, range.end)),
+			goal:   s.goal,
+		});
+	}
+
 	/// Starts over on `doc`: the map, rows and clamped carets.
 	fn reset(&mut self, doc: &Document) {
 		let lines = if self.layout == Layout::Block {
@@ -1657,7 +1668,7 @@ impl CodeView {
 			self.map.lines()
 		};
 		self.map.reset(lines);
-		self.sels.clamp(doc.text.len());
+		self.clamp_sels(&doc.text, 0..doc.text.len());
 		self.anchor.line = self.anchor.line.min(doc.text.len_lines() - 1);
 		self.anchor.sub = 0;
 		self.measuring = None;

@@ -345,7 +345,19 @@ fn locate_prefers_the_run_on_the_left_and_skips_delimiters() {
 	assert_eq!(text_at(8), ("bold".into(), strong, 4));
 	// Inside the closing `**`: on to the next visible text.
 	assert_eq!(text_at(9), (" c".into(), RunKind::Text(Marks::NONE), 0));
-	assert_eq!(map.offset(map.walk(src, 1, 2)), 6);
+	assert_eq!(map.walk(src, 1, 2).map(|p| map.offset(p)), Some(6));
+}
+
+#[test]
+fn walking_past_the_last_text_run_stops_at_its_end() {
+	// Inline HTML after the text: the last run is no text run, and a
+	// rendered node can draw more than the text runs left (a click there
+	// used to index past the runs).
+	let src = "a <b>";
+	let (_, map) = parse_mapped(src, &Options::default(), &Definitions::default());
+	assert!(!map.runs.last().expect("runs").is_text(), "{:?}", map.runs);
+	assert_eq!(map.walk(src, 0, 99).map(|p| map.offset(p)), Some(2));
+	assert_eq!(map.walk(src, u32::try_from(map.runs.len()).unwrap(), 0), None);
 }
 
 #[test]

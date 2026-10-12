@@ -13,7 +13,7 @@ use std::ops::Range;
 use stencil_icons::Icon;
 use stencil_kit::{MenuHandle, MenuItem, fuzzy::fuzzy};
 use stencil_markdown::{AtomKind, CalloutKind, RunKind};
-use stencil_textbuf::Selection;
+use stencil_textbuf::{Bias, Selection};
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PointerButton, Tag, Ui, css::Property as P, gfx,
 };
@@ -575,8 +575,18 @@ fn source_input<A: EditorHost>(app: &mut A, id: u64) {
 			s.body = body.start..body.start + text.len();
 		}
 		ed.menus.check_source(ui, &text);
-		// The selection stays on the atom.
-		ed.sel = sel;
+		// The selection stays on the atom, whose source changed under it.
+		ed.sel = match &did {
+			Did::Edited(tx) => {
+				let forward = sel.anchor <= sel.head;
+				let map = |at, end: bool| {
+					tx.changes
+						.map(at, if end { Bias::After } else { Bias::Before })
+				};
+				Selection::new(map(sel.anchor, !forward), map(sel.head, forward))
+			},
+			_ => sel,
+		};
 		did
 	});
 	report(app, id, did.unwrap_or(Did::Nothing));

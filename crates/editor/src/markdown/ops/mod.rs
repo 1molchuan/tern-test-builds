@@ -859,6 +859,11 @@ pub fn replace(
 		let first = ctx.first_stop(next);
 		let (mut rest, _) =
 			replace(ctx, ctx.base + first..ctx.base + b, "", Pending::default(), false)?;
+		// Emptying the next block can take the blank lines before it, which
+		// this range replaces already.
+		if let Some(edit) = rest.first_mut() {
+			edit.0.start = edit.0.start.max(start);
+		}
 		rest.insert(0, (a..start, text.to_string()));
 		return Some((rest, a + text.len()));
 	};
@@ -929,7 +934,14 @@ pub fn replace(
 	} else {
 		join(ctx, l1, end, a, b.min(trail.as_ref().map_or(b, |t| t.0.start)), &text, pending, typed)
 	};
-	edits.extend(trail);
+	// A join that removed the last block takes its line ending, which the
+	// trail starts inside: the trail goes on from the join's end.
+	let reached = edits.last().map_or(0, |e| e.0.end);
+	edits.extend(
+		trail
+			.map(|(r, text)| (r.start.max(reached)..r.end, text))
+			.filter(|(r, _)| !r.is_empty()),
+	);
 	Some((edits, caret))
 }
 

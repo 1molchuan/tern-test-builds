@@ -47,7 +47,9 @@ pub enum Did {
 	PickImage,
 }
 
-/// Runs `f` on block `id`'s editor and document.
+/// Runs `f` on block `id`'s editor and document, the editor caught up with
+/// the document first: its inline code views edit the document without
+/// it, and an op on the text it showed before would not apply.
 pub fn with<A: EditorHost, R>(
 	app: &mut A,
 	id: u64,
@@ -56,6 +58,7 @@ pub fn with<A: EditorHost, R>(
 	let EditorMut { ui, view, doc } = app.editor(id)?;
 	let mut doc = doc?;
 	let ed = view.markdown_mut()?;
+	ed.show(ui, &doc);
 	Some(f(ed, ui, &mut doc))
 }
 
@@ -335,6 +338,15 @@ impl MarkdownEditor {
 			}
 		}
 		did
+	}
+
+	/// Whether `target` is inside an attached inline code view: the input
+	/// it gets (bubbling up to the editor from there) is the view's alone.
+	fn in_code<A: 'static>(&self, ui: &Ui<A>, target: NodeId) -> bool {
+		self
+			.codes
+			.iter()
+			.any(|c| c.attached && super::view::is_inside(ui, target, c.view.root()))
 	}
 
 	/// A collapsed ⌘B/⌘I/⇧⌘X: the next typed text toggles `mark`.
@@ -738,7 +750,11 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let Some(input) = ev.before_input.take() else {
 		return;
 	};
+	let target = ev.target;
 	let did = with(app, id, |ed, ui, doc| {
+		if ed.in_code(ui, target) {
+			return None;
+		}
 		let did = match input {
 			BeforeInput::Insert(text) => {
 				let was = ed.preedit.take().is_some();
@@ -913,6 +929,10 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	if app.keeps(&press) {
 		return;
 	}
+	let target = ev.target;
+	if with(app, id, |ed, ui, _| ed.in_code(ui, target)).unwrap_or(true) {
+		return;
+	}
 	let key = press.key.clone();
 	// The slash menu steers with the arrows while it is open.
 	let slash = with(app, id, |ed, ui, doc| {
@@ -1035,10 +1055,7 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let (x, y, clicks, mods, target) = (ev.x, ev.y, ev.clicks, ev.mods, ev.target);
 	let did = with(app, id, |ed, ui, doc| {
 		// Inline code views, task boxes, menus and handles take their own.
-		if ed
-			.codes
-			.iter()
-			.any(|c| c.attached && super::view::is_inside(ui, target, c.view.root()))
+		if ed.in_code(ui, target)
 			|| ui
 				.closest(target, ".cb,.mde-handle,.mde-pop,.mde-chip,button,input,textarea")
 				.is_some()

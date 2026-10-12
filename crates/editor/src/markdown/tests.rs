@@ -296,6 +296,52 @@ fn edits_elsewhere_keep_the_caret_on_its_text() {
 }
 
 #[test]
+fn literal_html_hit_positions_stay_on_atom_edges() {
+	use stencil_markdown::{AtomKind, RunKind};
+	use stencil_ui::TextPos;
+
+	let text = "before <b>é😀漢字</b> after\n";
+	let mut app = app(text);
+	frame(&mut app, 0.0);
+	let ed = app.ed.as_mut().expect("mounted");
+	let atoms: Vec<_> = ed
+		.doms
+		.values()
+		.flat_map(|dom| {
+			dom.runs.iter().filter_map(|&(node, run, _)| {
+				let span = &dom.map.runs[run as usize];
+				(span.kind == RunKind::Atom(AtomKind::Html)).then_some(node)
+			})
+		})
+		.collect();
+	assert_eq!(atoms.len(), 2);
+	for node in atoms {
+		let tag = app.ui.text_content(node);
+		let start = text.find(&tag).expect("literal HTML");
+		let end = start + tag.len();
+		for byte in 0..=tag.len() {
+			let at = ed
+				.source_of(&app.ui, TextPos::new(node, byte))
+				.expect("HTML caret stop");
+			assert_eq!(at, if byte == 0 { start } else { end }, "{tag} byte {byte}");
+			assert!(text.is_char_boundary(at));
+		}
+	}
+	let node = ed
+		.text_node_at(&app.ui, text.find('😀').expect("inside Unicode text"))
+		.expect("text beside HTML")
+		.0;
+	let unicode = "é😀漢字";
+	let start = text.find(unicode).expect("Unicode text");
+	for byte in (0..=unicode.len()).filter(|&byte| unicode.is_char_boundary(byte)) {
+		let at = ed
+			.source_of(&app.ui, TextPos::new(node, byte))
+			.expect("Unicode caret stop");
+		assert_eq!(at, start + byte);
+	}
+}
+
+#[test]
 fn spaces_typed_at_a_heading_end_stay() {
 	let text = "# Title\n\nFirst paragraph.\n";
 	let mut app = app(text);

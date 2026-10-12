@@ -408,20 +408,22 @@ impl SourceMap {
 	/// The caret stop `at` bytes into a rendered text node whose text starts
 	/// with run `run` (the node draws the visible text of the text runs from
 	/// there on, markers between them drawing nothing). The end of one run
-	/// stays on it rather than moving to the next.
-	pub fn walk(&self, src: &str, run: u32, at: u32) -> Pos {
-		let mut i = run as usize;
+	/// stays on it rather than moving to the next; past the last text run,
+	/// its end. `None` when no text run starts at or after `run`.
+	pub fn walk(&self, src: &str, run: u32, at: u32) -> Option<Pos> {
 		let mut at = at;
-		loop {
-			let r = &self.runs[i];
-			if r.is_text() {
-				let width = r.width(src);
-				if at <= width || i + 1 == self.runs.len() {
-					return self.pos(i, at.min(width));
-				}
-				at -= width;
+		let mut last = None;
+		for (i, r) in self.runs.iter().enumerate().skip(run as usize) {
+			if !r.is_text() {
+				continue;
 			}
-			i += 1;
+			let width = r.width(src);
+			if at <= width {
+				return Some(self.pos(i, at));
+			}
+			at -= width;
+			last = Some(self.pos(i, width));
 		}
+		last
 	}
 }
