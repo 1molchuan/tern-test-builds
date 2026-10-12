@@ -66,6 +66,9 @@
 //!   thumbnails), its resource links and embedded resources become chips; a
 //!   blob resource anywhere is an attachment chip; content whose
 //!   `annotations.audience` is only `assistant` is dropped;
+//! - a live read of a local image file shows the file, not the re-encoded
+//!   copy the agent sent the model (when Tern draws it); a replay shows the
+//!   copy, as the file may have changed since;
 //! - Cursor's notifications draw as calls keyed by their `toolCallId`: `todos`
 //!   (a todo card, merged by todo id), `cursor_task` (an agent card),
 //!   `generated_image` (the image, else its path), `cursor_plan` /
@@ -95,6 +98,7 @@ use stencil_acp::{
 	acp,
 	ext::{self, Quota, RateLimit, Subagent, SubagentState, cursor},
 };
+use stencil_image::Format;
 
 use crate::model::{
 	Attachment, Block, CardAction, Compaction, CompactionStatus, Entry, Failure, Notice, PlanBody,
@@ -1579,19 +1583,19 @@ impl Transcript {
 			self.tool_update(update, parent, now, blob);
 			return;
 		}
+		let live = self.live.is_some();
 		let mut tool = Tool::new(id.clone(), now);
 		tool.given = meta_name(call.meta.as_ref()).or(call.name);
 		tool.title = call.title;
 		tool.kind = call.kind;
 		tool.status = ToolStatus::from_acp(call.status);
-		let content = shown(call.content);
-		tool.images = upload(&content, blob);
-		tool.content = content;
+		tool.content = shown(call.content);
 		tool.locations = call.locations;
 		tool.raw_input = call.raw_input;
 		tool.raw_output = call.raw_output;
 		merge_meta(&mut tool, call.meta.as_ref());
 		tool.resolve();
+		tool.images = upload(&tool.content, read_image(&tool, live), blob);
 		if tool.status.settled() {
 			tool.took = Some(0);
 		}
@@ -1612,8 +1616,10 @@ impl Transcript {
 		if !self.tools.contains_key(&id) {
 			self.place(Tool::new(id.clone(), now), parent, now);
 		}
+		let live = self.live.is_some();
 		let threads = self.with_tool(&id, |tool| {
 			let f = update.fields;
+			let content_changed = f.content.is_some();
 			if let Some(name) = meta_name(update.meta.as_ref()).or(f.name) {
 				tool.given = Some(name);
 			}
@@ -1624,9 +1630,7 @@ impl Transcript {
 				tool.title = title;
 			}
 			if let Some(content) = f.content {
-				let content = shown(content);
-				tool.images = upload(&content, blob);
-				tool.content = content;
+				tool.content = shown(content);
 			}
 			if let Some(locations) = f.locations {
 				tool.locations = locations;
@@ -1645,6 +1649,9 @@ impl Transcript {
 			}
 			merge_meta(tool, update.meta.as_ref());
 			tool.resolve();
+			if content_changed {
+				tool.images = upload(&tool.content, read_image(tool, live), blob);
+			}
 			receiver_threads(tool)
 		});
 		if let Some(threads) = threads {
@@ -1756,7 +1763,7 @@ impl Transcript {
 				)))
 			})
 			.collect();
-		let images = upload(&content, blob);
+		let images = upload(&content, None, blob);
 		let description = image.description;
 		self.with_ext_call(&image.tool_call_id, now, |tool| {
 			tool.given = Some("GenerateImage".to_owned());
@@ -2383,11 +2390,22 @@ fn shown(content: Vec<acp::ToolCallContent>) -> Vec<acp::ToolCallContent> {
 /// The largest local image a `resource_link` uploads.
 const LINKED_IMAGE_MAX: u64 = 20 << 20;
 
+/// The longest side, in px, of a raster image Tern draws
+/// (`docs/src/elements/data.md`).
+const DRAWN_SIDE_MAX: u32 = 4096;
+
+/// The largest SVG Tern draws (`docs/src/elements/data.md`).
+const DRAWN_SVG_MAX: usize = 256 << 10;
+
 /// Uploads the images of tool content: `image` items, and `resource_link`s
 /// naming a local image file (read from disk, up to [`LINKED_IMAGE_MAX`]);
-/// (content index, blob id) in order.
+/// (content index, blob id) in order. `read` is the file a read call read
+/// ([`read_image`]): it stands in for the first `image` item when Tern draws
+/// it, as agents send the model a re-encoded copy (rescaled, recompressed,
+/// sometimes flattened).
 fn upload(
 	content: &[acp::ToolCallContent],
+	mut read: Option<&Path>,
 	blob: &mut dyn FnMut(Vec<u8>, &str) -> Option<String>,
 ) -> Vec<(usize, String)> {
 	content
@@ -2398,32 +2416,73 @@ fn upload(
 				return None;
 			};
 			let id = match &c.content {
-				acp::ContentBlock::Image(image) => {
-					let bytes =
-						stencil_encoding::base64::decode_forgiving(image.data.as_bytes()).ok()?;
-					blob(bytes, &image.mime_type)
-				},
+				acp::ContentBlock::Image(image) => read
+					.take()
+					.and_then(local_image)
+					.filter(|(bytes, mime)| drawable(bytes, mime))
+					.and_then(|(bytes, mime)| blob(bytes, mime))
+					.or_else(|| {
+						let bytes =
+							stencil_encoding::base64::decode_forgiving(image.data.as_bytes()).ok()?;
+						blob(bytes, &image.mime_type)
+					}),
 				acp::ContentBlock::ResourceLink(link) => {
 					let path = link.uri.strip_prefix("file://").unwrap_or(&link.uri);
-					let mime = image_mime(Path::new(path))?;
-					let size = std::fs::metadata(path).ok()?.len();
-					if size > LINKED_IMAGE_MAX {
-						tracing::warn!(path, size, "linked image too large; not shown");
-						return None;
-					}
-					match std::fs::read(path) {
-						Ok(bytes) => blob(bytes, mime),
-						Err(err) => {
-							tracing::warn!(path, %err, "linked image unreadable");
-							None
-						},
-					}
+					local_image(Path::new(path)).and_then(|(bytes, mime)| blob(bytes, mime))
 				},
 				_ => None,
 			}?;
 			Some((i, id))
 		})
 		.collect()
+}
+
+/// The image file a live `read` call read, by its first location, else its
+/// `file_path` / `path` input: an absolute path [`image_mime`] knows. `None`
+/// on replay (`live` false), as the file may have changed since.
+fn read_image(tool: &Tool, live: bool) -> Option<&Path> {
+	if !live || tool.name != "read" {
+		return None;
+	}
+	let input = tool.raw_input.as_ref();
+	let path = tool
+		.locations
+		.first()
+		.map(|l| l.path.as_path())
+		.or_else(|| input?.get("file_path")?.as_str().map(Path::new))
+		.or_else(|| input?.get("path")?.as_str().map(Path::new))?;
+	image_mime(path).is_some().then_some(path)
+}
+
+/// The image file at `path` (by [`image_mime`]) and its MIME type, up to
+/// [`LINKED_IMAGE_MAX`].
+fn local_image(path: &Path) -> Option<(Vec<u8>, &'static str)> {
+	let mime = image_mime(path)?;
+	let size = std::fs::metadata(path).ok()?.len();
+	if size > LINKED_IMAGE_MAX {
+		tracing::warn!(path = %path.display(), size, "local image too large");
+		return None;
+	}
+	match std::fs::read(path) {
+		Ok(bytes) => Some((bytes, mime)),
+		Err(err) => {
+			tracing::warn!(path = %path.display(), %err, "local image unreadable");
+			None
+		},
+	}
+}
+
+/// Whether Tern draws `bytes` of type `mime`: a PNG, JPEG, GIF or WebP at
+/// most [`DRAWN_SIDE_MAX`] px a side, or an SVG of at most [`DRAWN_SVG_MAX`]
+/// bytes.
+fn drawable(bytes: &[u8], mime: &str) -> bool {
+	if mime == "image/svg+xml" {
+		return bytes.len() <= DRAWN_SVG_MAX;
+	}
+	stencil_image::info(bytes).is_ok_and(|info| {
+		matches!(info.format, Format::Png | Format::Jpeg | Format::Gif | Format::Webp)
+			&& info.width.max(info.height) <= DRAWN_SIDE_MAX
+	})
 }
 
 /// The MIME type of an absolute image file path, by extension.
@@ -4345,6 +4404,44 @@ mod tests {
 		let linked = at(&nodes, "main.e1.g2").expect("g2");
 		assert!(find(linked, "image").is_none());
 		assert!(mentions(linked, "file:///nowhere/cat.png"));
+	}
+
+	#[test]
+	fn a_live_image_read_shows_the_file_it_read() {
+		// A 1×1 PNG on disk; the agent sends the model its own re-encoding.
+		let png = stencil_encoding::base64::decode_forgiving(
+			b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+		)
+		.expect("base64");
+		let dir = std::env::temp_dir().join(format!("acpchat-read-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).expect("create the dir");
+		let (good, bad) = (dir.join("logo.png"), dir.join("broken.png"));
+		std::fs::write(&good, &png).expect("write the image");
+		std::fs::write(&bad, b"not a png").expect("write the broken image");
+		let read = |id: &str, path: &Path| {
+			serde_json::from_value::<acp::SessionUpdate>(json!({"sessionUpdate":"tool_call","toolCallId":id,
+				"kind":"read","title":"Read","status":"completed","locations":[{"path":path}],
+				"content":[{"type":"content","content":{"type":"image","data":"anBlZw==","mimeType":"image/jpeg"}}]}))
+			.expect("valid update")
+		};
+		let mut uploads = Vec::new();
+		let mut blob = |bytes: Vec<u8>, mime: &str| {
+			uploads.push((bytes, mime.to_owned()));
+			Some(format!("b{}", uploads.len()))
+		};
+		// A replay keeps the agent's copy: the file may have changed since.
+		Transcript::new().apply(read("r0", &good), 500, &mut blob);
+		let mut t = Transcript::new();
+		t.submit("look", 0, 1_000);
+		t.apply(read("r1", &good), 1_100, &mut blob);
+		// A file Tern can't draw falls back to the agent's copy.
+		t.apply(read("r2", &bad), 1_200, &mut blob);
+		std::fs::remove_dir_all(&dir).expect("remove the dir");
+
+		let copy = (b"jpeg".to_vec(), "image/jpeg".to_owned());
+		assert_eq!(uploads, [copy.clone(), (png, "image/png".to_owned()), copy]);
+		assert_eq!(t.tool("r1").expect("r1").images, [(0, "b2".to_owned())]);
+		assert_eq!(t.tool("r2").expect("r2").images, [(0, "b3".to_owned())]);
 	}
 
 	#[test]

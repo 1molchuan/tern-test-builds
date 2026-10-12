@@ -7422,6 +7422,7 @@ dependencies = [
  "stencil-diff",
  "stencil-encoding",
  "stencil-icons",
+ "stencil-image",
  "stencil-platform",
  "tempfile",
  "tern-sdk",
@@ -7836,8 +7837,13 @@ name = "stencil-markdown"
 version = "0.1.0"
 dependencies = [
  "memchr",
+ "rustc-hash 2.1.3",
  "serde_json",
+ "smallvec",
  "stencil-color",
+ "stencil-textbuf",
+ "stencil-ui",
+ "thiserror 2.0.21",
  "tracing",
 ]
 

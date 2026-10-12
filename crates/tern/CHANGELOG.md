@@ -19,6 +19,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Added Stage::caret method to obtain pane caret position
 - Settings › General › System turns Tern's integration with your system off and back on: Open in Tern and Open with in Explorer on Windows, the tern command on macOS, app menu and Open With entries on Linux; off removes them
 - Command palette: omp is listed under Agents with the other agents you can open, and the agent New agent block opens shows its shortcut there
+- Rendered Markdown: selecting text shows a formatting bar to turn the block into a heading, list, quote, callout or code, and to bold, italicize, strike, code or link it (⌥Tab reaches it from the keyboard)
 - **Highlighting for 100+ more languages**: Zig, Dart, F#, Elm, Svelte, Vue, Less, GLSL, Fortran, Nim, Odin, Typst, Solidity, nginx, `go.mod` and more, plus LLVM IR and x86 and ARM64 assembly, in files and in Markdown code blocks
 
 ### Changed
@@ -30,6 +31,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Updated toolbar layout in narrow mode and adjusted snapshot dimensions
 - Windows: Tern adds Open in Tern to folders and itself to Open with only when you check that in the installer or turn on Settings › General › System › Explorer integration, never on its own at launch
 - omp and agent chats: the line under each answer (Copy, time, tokens, cost) shows while you hover the answer, like the one under your messages, instead of always
+- omp: the model pickers (/model and Switch model) show each provider's logo beside its name and its models instead of initials
 
 ### Fixed
 
@@ -39,6 +41,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp: tab-indented code in diffs and code blocks no longer sprawls across the pane: a tab is three columns wide, or as many as Settings › Appearance › Tab width says
 - omp and agent chats: Copy and Rewind under your messages no longer vanish as the pointer heads down to them; they stay a moment after it leaves the message, and are larger to hit
 - Small text in Mermaid diagrams and SVG images no longer shows black blocks or missing letters when the drawing is shrunk to fit
+- Agent chats: an image the agent reads shows the file itself, transparent and at its own size, instead of the agent's resized copy on a black square
 
 ## 0.8.2
 

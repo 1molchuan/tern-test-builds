@@ -543,9 +543,10 @@ pub struct Tool {
 	pub took:       Option<u64>,
 	/// Terminal output streamed in `_meta`.
 	pub term:       Option<TermBuf>,
-	/// Uploaded images as (content index, blob id): `image` content items,
-	/// and `resource_link` items naming a local image file (Codex's
-	/// `view_image` sends only the path), in content order.
+	/// Uploaded images as (content index, blob id): `image` content items
+	/// (a live read's first one from the file it read), and `resource_link`
+	/// items naming a local image file (Codex's `view_image` sends only the
+	/// path), in content order.
 	pub images:     Vec<(usize, String)>,
 	/// A state note the card shows (`disconnected`: a subagent whose session
 	/// ended without a result, `needs input`: one waiting for the user).
