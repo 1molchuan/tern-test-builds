@@ -224,6 +224,12 @@ const CONTROL: &[(&str, &str)] = &[
 	),
 	("menus", "the native menus: menu bar, Dock menu, tray and any open context menu"),
 	(
+		"dialog [ID] open PATH... | save PATH | cancel | button N [checked|unchecked]",
+		"answer a dialog: newest showing native dialog in a window, oldest pending dialog headless, \
+		 or ID; macOS sheets and Windows COM pickers/task dialogs support live answers; other \
+		 native backends report unsupported",
+	),
+	(
 		"system",
 		"dialogs, haptic capability and requests, notifications, shell calls, shares, Dock and \
 		 window state, associations, input monitor, permissions, sounds, headless secret accounts \

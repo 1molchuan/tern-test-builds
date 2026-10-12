@@ -37,10 +37,12 @@
 //! `notification-click`, `global-shortcut`, `global-input`, `open-files`,
 //! `open-url`, `second-instance` and `power` deliver the platform's system
 //! event (the first three only for a posted notification, a registered
-//! shortcut and the input monitor on); `dialog`, `share-finish` and
-//! `permission` fail, since a window's dialogs and share UI are native and
-//! answered on screen, and its permissions are the system's. `system` shows
-//! the document's
+//! shortcut and the input monitor on). `dialog` answers a native sheet on
+//! macOS or a COM picker/task dialog on Windows, newest first unless an ID
+//! is given, replying after its result reaches the document. Other native
+//! dialog backends return an explicit unsupported error. `share-finish` and
+//! `permission` fail: share UI and permissions remain the system's. `system`
+//! shows the document's
 //! [`System`](crate::System) state (`secrets` is `null`: the system's store
 //! is never listed). `css NAME PATH` restyles the window from a file on
 //! disk (replacing the sheet named `NAME`) and `css reload` from every
@@ -289,6 +291,8 @@ enum Wait<D> {
 	Retry(fn(&D) -> bool, String),
 	/// The answer to the driver's web call with this id.
 	Answer(u64),
+	/// A native dialog's result has reached the document.
+	Dialog(platform::DialogId),
 	/// A gesture's remaining events, the first due at host time `at` (s).
 	Play {
 		/// The events and the frames each waits after the previous one.
@@ -550,6 +554,15 @@ impl<D: crate::Doc> DocWindow<D> {
 							.reply
 							.send(control::reply(result.map(|a| Some(webcall::answer_json(a)))));
 					}
+					return None;
+				},
+				Wait::Dialog(id)
+					if !self
+						.doc
+						.system()
+						.is_some_and(|system| system.dialog_pending(id)) =>
+				{
+					let _ = busy.reply.send(control::reply(busy.result));
 					return None;
 				},
 				Wait::Retry(ready, ref line) if ready(&self.doc) => {
@@ -1002,11 +1015,52 @@ impl<D: crate::Doc> DocWindow<D> {
 				 backend"
 					.to_owned(),
 			)),
-			Op::Dialog { .. } => done(Err(
-				"dialog: a window's dialogs are native: answer them on screen (headless `serve` and \
-				 `shot` answer them)"
-					.to_owned(),
-			)),
+			Op::Dialog { id, answer } => {
+				let selected = self
+					.doc
+					.system()
+					.ok_or_else(|| "dialog: no dialog is showing".to_owned())
+					.and_then(|system| {
+						system.live_dialog(*id, answer, |shown| {
+							#[cfg(any(target_os = "macos", windows))]
+							{
+								host.dialog_showing(shown)
+							}
+							#[cfg(not(any(target_os = "macos", windows)))]
+							{
+								let _ = shown;
+								true
+							}
+						})
+					});
+				let (id, shown) = match selected {
+					Ok(selected) => selected,
+					Err(error) => return done(Err(error)),
+				};
+				let response = match answer {
+					scenario::DialogAnswer::Open(paths) => platform::DialogResponse::Open(paths),
+					scenario::DialogAnswer::Save(path) => platform::DialogResponse::Save(path),
+					scenario::DialogAnswer::Cancel => platform::DialogResponse::Cancel,
+					scenario::DialogAnswer::Button { index, checked } => {
+						platform::DialogResponse::Button { index: *index, checked: *checked }
+					},
+				};
+				#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+				let answered = host.answer_dialog(shown, response);
+				#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+				let answered = {
+					let _ = (shown, response);
+					Err(platform::HostError::Unsupported)
+				};
+				match answered {
+					Ok(()) => (Ok(Some(json!({ "id": id.0 }))), Some(Wait::Dialog(id))),
+					Err(platform::HostError::Unsupported) => done(Err(
+						"dialog: answering native dialogs isn't supported on this platform yet"
+							.to_owned(),
+					)),
+					Err(error) => done(Err(format!("dialog: {error}"))),
+				}
+			},
 			Op::NotificationClick { id, action } => {
 				let clicked = match self.doc.system() {
 					Some(system) => system.clicked(id, action.as_deref()).map(|_| ()),

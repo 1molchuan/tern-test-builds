@@ -3,12 +3,15 @@
 //!
 //! Each request is presented from the main queue once the app callback that
 //! asked for it has returned; its completion handler delivers
-//! [`Event::Dialog`] through the view's normal dispatch. A window that
-//! closed before its sheet showed or ended drops the answer.
+//! [`Event::Dialog`] through the view's normal dispatch. Control responses
+//! end the same sheet and run that handler; open-panel paths are supplied
+//! directly because AppKit has no reliable multiple-path preselection API.
+//! A window that closed before its sheet showed or ended drops the answer.
 
 use std::{
-	cell::Cell,
+	cell::{Cell, RefCell},
 	path::{Path, PathBuf},
+	rc::Rc,
 	thread,
 };
 
@@ -20,20 +23,186 @@ use objc2::{
 };
 use objc2_app_kit::{
 	NSAlert, NSAlertStyle, NSControlStateValueOff, NSControlStateValueOn, NSModalResponse,
-	NSModalResponseOK, NSOpenPanel, NSSavePanel, NSWindow,
+	NSModalResponseCancel, NSModalResponseOK, NSOpenPanel, NSSavePanel, NSWindow,
 };
 use objc2_foundation::{NSArray, NSString, NSURL};
 use objc2_uniform_type_identifiers::UTType;
 
 use super::view::StencilView;
 use crate::{
-	Contents, DialogId, DialogResult, Event, FileFilter, MessageBox, MessageKind, OpenDialog, Pick,
-	SaveDialog,
+	Contents, DialogId, DialogResponse, DialogResult, Event, FileFilter, HostError, MessageBox,
+	MessageKind, OpenDialog, Pick, SaveDialog,
 };
 
 /// `NSAlertFirstButtonReturn`: the response of the first button; later
 /// buttons count up from it.
 const FIRST_BUTTON: NSModalResponse = 1000;
+
+/// Native objects live until completion; their owner stays weak.
+#[derive(Clone)]
+enum Sheet {
+	Open(Retained<NSOpenPanel>, Rc<RefCell<Option<Vec<PathBuf>>>>),
+	Save(Retained<NSSavePanel>, Rc<RefCell<Option<PathBuf>>>),
+	Message(Retained<NSAlert>, usize, Option<usize>),
+}
+
+struct Showing {
+	id:    DialogId,
+	view:  Weak<StencilView>,
+	sheet: Sheet,
+}
+
+thread_local! {
+	static SHOWING: RefCell<Vec<Showing>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Remembers a sheet before beginning it (completion may be synchronous).
+fn remember(view: &StencilView, id: DialogId, sheet: Sheet) {
+	SHOWING.with(|showing| {
+		let mut showing = showing.borrow_mut();
+		showing.retain(|entry| entry.view.load().is_some_and(|view| view.is_attached()));
+		showing.push(Showing { id, view: Weak::from(view), sheet });
+	});
+}
+
+/// Drops the native handle before dispatching its result.
+fn forget(id: DialogId) {
+	SHOWING.with(|showing| showing.borrow_mut().retain(|entry| entry.id != id));
+}
+
+/// Whether the identified sheet is actually visible on this view's window.
+pub fn is_showing(view: &StencilView, id: DialogId) -> bool {
+	SHOWING.with(|showing| {
+		showing.borrow().iter().any(|entry| {
+			entry.id == id
+				&& entry
+					.view
+					.load()
+					.is_some_and(|owner| std::ptr::eq(&*owner, view))
+				&& match &entry.sheet {
+					Sheet::Open(panel, _) => panel.isVisible() && panel.sheetParent().is_some(),
+					Sheet::Save(panel, _) => panel.isVisible() && panel.sheetParent().is_some(),
+					Sheet::Message(alert, ..) => {
+						alert.window().isVisible() && alert.window().sheetParent().is_some()
+					},
+				}
+		})
+	})
+}
+
+/// Ends the requested sheet through AppKit's normal completion handler.
+pub fn answer(
+	view: &StencilView,
+	id: DialogId,
+	answer: DialogResponse<'_>,
+) -> Result<(), HostError> {
+	if !is_showing(view, id) {
+		return Err(HostError::Failed("no dialog is showing".into()));
+	}
+	let sheet = SHOWING.with(|showing| {
+		showing
+			.borrow()
+			.iter()
+			.find(|entry| {
+				entry.id == id
+					&& entry
+						.view
+						.load()
+						.is_some_and(|owner| std::ptr::eq(&*owner, view))
+			})
+			.map(|entry| entry.sheet.clone())
+	});
+	let sheet = sheet.ok_or_else(|| HostError::Failed("no dialog is showing".into()))?;
+	let (window, response) = match (&sheet, answer) {
+		(Sheet::Open(panel, forced), DialogResponse::Open(paths)) => {
+			if paths.len() > 1 && !panel.allowsMultipleSelection() {
+				return Err(HostError::Failed("the open dialog picks one item".into()));
+			}
+			let window = panel.sheetParent();
+			if window.is_none() {
+				return Err(HostError::Failed("no dialog is showing".into()));
+			}
+			*forced.borrow_mut() = Some(paths.to_vec());
+			(window, NSModalResponseOK)
+		},
+		(Sheet::Save(panel, forced), DialogResponse::Save(path)) => {
+			let path = if path.is_absolute() {
+				path.to_path_buf()
+			} else {
+				std::env::current_dir()
+					.map_err(|error| HostError::Failed(error.to_string()))?
+					.join(path)
+			};
+			let name = path
+				.file_name()
+				.ok_or_else(|| HostError::Failed("save answer needs a file name".into()))?;
+			let directory = path
+				.parent()
+				.and_then(NSURL::from_directory_path)
+				.ok_or_else(|| HostError::Failed("save answer needs a directory".into()))?;
+			let window = panel.sheetParent();
+			if window.is_none() {
+				return Err(HostError::Failed("no dialog is showing".into()));
+			}
+			panel.setDirectoryURL(Some(&directory));
+			panel.setNameFieldStringValue(&NSString::from_str(&name.to_string_lossy()));
+			*forced.borrow_mut() = Some(path);
+			(window, NSModalResponseOK)
+		},
+		(Sheet::Message(alert, count, _), DialogResponse::Button { index, checked }) => {
+			if index >= *count {
+				return Err(HostError::Failed(format!("alert has {count} button(s), got {index}")));
+			}
+			if checked.is_some() && !alert.showsSuppressionButton() {
+				return Err(HostError::Failed("alert has no checkbox".into()));
+			}
+			let window = alert.window().sheetParent();
+			if window.is_none() {
+				return Err(HostError::Failed("no dialog is showing".into()));
+			}
+			if let Some(checked) = checked
+				&& let Some(checkbox) = alert.suppressionButton()
+			{
+				checkbox.setState(if checked {
+					NSControlStateValueOn
+				} else {
+					NSControlStateValueOff
+				});
+			}
+			(window, FIRST_BUTTON + index as NSModalResponse)
+		},
+		(Sheet::Open(panel, _), DialogResponse::Cancel) => {
+			(panel.sheetParent(), NSModalResponseCancel)
+		},
+		(Sheet::Save(panel, _), DialogResponse::Cancel) => {
+			(panel.sheetParent(), NSModalResponseCancel)
+		},
+		(Sheet::Message(alert, _, cancel), DialogResponse::Cancel) => {
+			if cancel.is_none() {
+				return Err(HostError::Failed("alert has no cancel button".into()));
+			}
+			(alert.window().sheetParent(), NSModalResponseCancel)
+		},
+		_ => return Err(HostError::Failed("answer does not match the showing dialog".into())),
+	};
+	let window = window.ok_or_else(|| HostError::Failed("no dialog is showing".into()))?;
+	match sheet {
+		Sheet::Open(panel, _) => {
+			window.endSheet_returnCode(&panel, response);
+			panel.orderOut(None);
+		},
+		Sheet::Save(panel, _) => {
+			window.endSheet_returnCode(&panel, response);
+			panel.orderOut(None);
+		},
+		Sheet::Message(alert, ..) => {
+			let sheet = alert.window();
+			window.endSheet_returnCode(&sheet, response);
+			sheet.orderOut(None);
+		},
+	}
+	Ok(())
+}
 
 /// Shows an open panel for `dialog` as a sheet on `view`'s window;
 /// [`DialogResult::Open`] follows.
@@ -65,17 +234,24 @@ pub fn open(view: &StencilView, dialog: &OpenDialog) -> DialogId {
 		{
 			panel.setAllowedContentTypes(&types);
 		}
+		let forced = Rc::new(RefCell::new(None));
+		remember(view, id, Sheet::Open(panel.clone(), Rc::clone(&forced)));
 		let view = Weak::from(view);
 		// Taken by the handler: breaks the panel → handler → panel cycle.
 		let held = Cell::new(Some(panel.clone()));
 		let handler = RcBlock::new(move |response: NSModalResponse| {
 			let Some(panel) = held.take() else { return };
+			forget(id);
+			// AppKit cannot preselect several arbitrary URLs. A control
+			// answer still completes here, after ending the real sheet.
 			let files = if response == NSModalResponseOK {
-				panel
-					.URLs()
-					.iter()
-					.filter_map(|url| url.to_file_path())
-					.collect()
+				forced.borrow_mut().take().unwrap_or_else(|| {
+					panel
+						.URLs()
+						.iter()
+						.filter_map(|url| url.to_file_path())
+						.collect()
+				})
 			} else {
 				Vec::new()
 			};
@@ -113,16 +289,23 @@ pub fn save(view: &StencilView, dialog: &SaveDialog, contents: Option<Contents>)
 			let name = with_extension(name, extensions.as_deref());
 			panel.setNameFieldStringValue(&NSString::from_str(&name));
 		}
+		let forced = Rc::new(RefCell::new(None));
+		remember(view, id, Sheet::Save(panel.clone(), Rc::clone(&forced)));
 		let view = Weak::from(view);
 		let held = Cell::new(Some((panel.clone(), contents)));
 		let handler = RcBlock::new(move |response: NSModalResponse| {
 			let Some((panel, contents)) = held.take() else {
 				return;
 			};
+			forget(id);
 			let path = (response == NSModalResponseOK)
-				.then(|| panel.URL())
-				.flatten()
-				.and_then(|url| url.to_file_path());
+				.then(|| {
+					forced
+						.borrow_mut()
+						.take()
+						.or_else(|| panel.URL().and_then(|url| url.to_file_path()))
+				})
+				.flatten();
 			match (contents, path) {
 				(None, path) => deliver(&view, id, DialogResult::Save(path)),
 				(Some(_), None) => deliver(&view, id, DialogResult::Written(Ok(false))),
@@ -179,12 +362,14 @@ pub fn message_box(view: &StencilView, message: &MessageBox) -> DialogId {
 				});
 			}
 		}
-		let view = Weak::from(view);
 		let count = labels.len();
 		let (default, cancel) = (message.default, message.cancel);
+		remember(view, id, Sheet::Message(alert.clone(), count, cancel));
+		let view = Weak::from(view);
 		let held = Cell::new(Some(alert.clone()));
 		let handler = RcBlock::new(move |response: NSModalResponse| {
 			let Some(alert) = held.take() else { return };
+			forget(id);
 			let checked = alert.showsSuppressionButton()
 				&& alert
 					.suppressionButton()

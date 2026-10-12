@@ -10,7 +10,7 @@
 //! web as the browser's file chooser and an in-page modal.
 
 use std::{
-	path::PathBuf,
+	path::{Path, PathBuf},
 	sync::{
 		Arc,
 		atomic::{AtomicU64, Ordering},
@@ -158,6 +158,25 @@ pub enum DialogResult {
 		button:  usize,
 		/// The checkbox state (false without one).
 		checked: bool,
+	},
+}
+
+/// A programmatic response to a native dialog, delivered by its normal
+/// completion path after the dialog closes.
+#[derive(Clone, Copy, Debug)]
+pub enum DialogResponse<'a> {
+	/// Choose these paths in an open panel.
+	Open(&'a [PathBuf]),
+	/// Choose this path in a save panel.
+	Save(&'a Path),
+	/// Cancel the panel or choose an alert's cancel button.
+	Cancel,
+	/// Choose an alert button, optionally changing its checkbox first.
+	Button {
+		/// Zero-based button index.
+		index:   usize,
+		/// Checkbox state; `None` leaves it unchanged.
+		checked: Option<bool>,
 	},
 }
 

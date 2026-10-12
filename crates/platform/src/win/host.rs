@@ -11,7 +11,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::{
 	accessory, clipboard, clock,
-	dialog::{Kind, Request},
+	dialog::{self, Kind, Request},
 	frame, global_input, shell, sound, system, taskbar,
 	window::{self, Deferred, Shared, WM_WAKE},
 };
@@ -444,6 +444,21 @@ impl Host {
 	/// initial state).
 	pub fn message_box(&mut self, message: &MessageBox) -> DialogId {
 		self.request(Kind::Message(message.clone()))
+	}
+
+	/// Whether the identified native dialog is running on this window.
+	pub fn dialog_showing(&self, id: DialogId) -> bool {
+		dialog::is_showing(self.shared.hwnd(), id)
+	}
+
+	/// Ends a showing COM picker or task dialog; its normal result follows.
+	/// The legacy `MessageBoxW` fallback cannot be answered this way.
+	pub fn answer_dialog(
+		&mut self,
+		id: DialogId,
+		answer: crate::DialogResponse<'_>,
+	) -> Result<(), HostError> {
+		dialog::answer(self.shared.hwnd(), id, answer)
 	}
 
 	/// Queues a dialog to run after the current callback.

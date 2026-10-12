@@ -472,6 +472,21 @@ impl Host {
 		dialog::message_box(&self.view, message)
 	}
 
+	/// Whether the identified native sheet is visible on this window.
+	pub fn dialog_showing(&self, id: DialogId) -> bool {
+		dialog::is_showing(&self.view, id)
+	}
+
+	/// Ends a showing sheet with `answer`; its normal dialog event follows.
+	/// A missing sheet or incompatible answer leaves all sheets untouched.
+	pub fn answer_dialog(
+		&mut self,
+		id: DialogId,
+		answer: crate::DialogResponse<'_>,
+	) -> Result<(), HostError> {
+		dialog::answer(&self.view, id, answer)
+	}
+
 	/// Opens `url` with the system's handler for its scheme (Electron
 	/// `shell.openExternal`).
 	///

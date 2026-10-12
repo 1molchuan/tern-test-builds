@@ -1174,7 +1174,7 @@ impl System {
 				let Some(at) = self.host_dialogs.iter().position(|(h, _)| *h == shown) else {
 					return Err(SystemEvent::Dialog { id: shown, result });
 				};
-				let (_, id) = self.host_dialogs.swap_remove(at);
+				let (_, id) = self.host_dialogs.remove(at);
 				self.pending.retain(|(p, _)| *p != id);
 				SystemEvent::Dialog { id, result }
 			},
@@ -1201,7 +1201,7 @@ impl System {
 	}
 }
 
-/// Headless answers and inspection.
+/// Driver answers and inspection.
 #[cfg(not(target_arch = "wasm32"))]
 impl System {
 	/// Headless: applies requests without a host. Haptics wait for an explicit
@@ -1262,6 +1262,34 @@ impl System {
 			"result": haptic_result_json(&result),
 		}));
 		Ok(SystemEvent::Haptic { id, feedback, result })
+	}
+
+	/// Selects a shown native dialog, newest first unless `id` is given,
+	/// and validates its answer without removing it or writing any files.
+	pub(crate) fn live_dialog(
+		&self,
+		id: Option<u64>,
+		answer: &DialogAnswer,
+		showing: impl Fn(platform::DialogId) -> bool,
+	) -> Result<(DialogId, platform::DialogId), String> {
+		let &(shown, id) = self
+			.host_dialogs
+			.iter()
+			.rev()
+			.find(|(shown, pending)| id.is_none_or(|id| pending.0 == id) && showing(*shown))
+			.ok_or_else(|| "dialog: no dialog is showing".to_owned())?;
+		let (_, dialog) = self
+			.pending
+			.iter()
+			.find(|(pending, _)| *pending == id)
+			.ok_or_else(|| "dialog: no dialog is showing".to_owned())?;
+		dialog.validate(id.0, answer)?;
+		Ok((id, shown))
+	}
+
+	/// Whether a native dialog is still awaiting its delivered result.
+	pub(crate) fn dialog_pending(&self, id: DialogId) -> bool {
+		self.host_dialogs.iter().any(|(_, pending)| *pending == id)
 	}
 
 	/// Headless: answers the pending dialog `id` (the oldest when `None`)
@@ -1422,14 +1450,47 @@ impl Dialog {
 		}
 	}
 
-	/// Its result for `answer` (dialog `n`), writing a [`Dialog::SaveFile`]'s
-	/// contents on `save`.
-	fn answered(&self, n: u64, answer: &DialogAnswer) -> Result<DialogResult, String> {
-		Ok(match (self, answer) {
+	/// Rejects incompatible answers without answering or writing a file.
+	fn validate(&self, n: u64, answer: &DialogAnswer) -> Result<(), String> {
+		match (self, answer) {
 			(Self::Open(dialog), DialogAnswer::Open(files)) => {
 				if files.len() > 1 && !dialog.multiple {
 					return Err(format!("dialog: dialog {n} picks one item, got {}", files.len()));
 				}
+			},
+			(Self::Message(message), DialogAnswer::Button { index, checked }) => {
+				let count = message.buttons.len().max(1);
+				if *index >= count {
+					return Err(format!("dialog: dialog {n} has {count} button(s), got {index}"));
+				}
+				if checked.is_some() && message.checkbox.is_none() {
+					return Err(format!("dialog: dialog {n} has no checkbox"));
+				}
+			},
+			(Self::Message(message), DialogAnswer::Cancel) => {
+				if message.cancel.is_none() {
+					return Err(format!("dialog: dialog {n} has no cancel button"));
+				}
+			},
+			(_, DialogAnswer::Cancel)
+			| (Self::Save(_) | Self::SaveFile(..), DialogAnswer::Save(_)) => {},
+			(dialog, _) => {
+				return Err(format!(
+					"dialog: dialog {n} is a {} dialog (answer it with {})",
+					dialog.kind(),
+					dialog.answers()
+				));
+			},
+		}
+		Ok(())
+	}
+
+	/// Its result for `answer` (dialog `n`), writing a [`Dialog::SaveFile`]'s
+	/// contents on `save`.
+	fn answered(&self, n: u64, answer: &DialogAnswer) -> Result<DialogResult, String> {
+		self.validate(n, answer)?;
+		Ok(match (self, answer) {
+			(Self::Open(_), DialogAnswer::Open(files)) => {
 				DialogResult::Open { files: files.clone(), blobs: Vec::new() }
 			},
 			(Self::Open(_), DialogAnswer::Cancel) => {
@@ -1444,13 +1505,6 @@ impl Dialog {
 			),
 			(Self::SaveFile(..), DialogAnswer::Cancel) => DialogResult::Written(Ok(false)),
 			(Self::Message(message), DialogAnswer::Button { index, checked }) => {
-				let count = message.buttons.len().max(1);
-				if *index >= count {
-					return Err(format!("dialog: dialog {n} has {count} button(s), got {index}"));
-				}
-				if checked.is_some() && message.checkbox.is_none() {
-					return Err(format!("dialog: dialog {n} has no checkbox"));
-				}
 				let initial = message.checkbox.as_ref().is_some_and(|(_, on)| *on);
 				DialogResult::Message { button: *index, checked: checked.unwrap_or(initial) }
 			},
@@ -1639,6 +1693,120 @@ fn display_json(d: &Display) -> Value {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn live_dialog_selects_newest_showing_or_requested_id_without_consuming_it() {
+		let mut system = System::default();
+		let first = system.save_dialog(SaveDialog::default());
+		let second = system.save_dialog(SaveDialog::default());
+		let queued = system.save_dialog(SaveDialog::default());
+		let hosts = [DialogId(101), DialogId(102), DialogId(103)];
+		system.host_dialogs = vec![(hosts[0], first), (hosts[1], second), (hosts[2], queued)];
+		let showing = |id| id != hosts[2];
+		assert_eq!(
+			system
+				.live_dialog(None, &DialogAnswer::Cancel, showing)
+				.unwrap(),
+			(second, hosts[1])
+		);
+		assert_eq!(
+			system
+				.live_dialog(Some(first.0), &DialogAnswer::Cancel, showing)
+				.unwrap(),
+			(first, hosts[0])
+		);
+		assert!(
+			system
+				.live_dialog(Some(queued.0), &DialogAnswer::Cancel, showing)
+				.is_err()
+		);
+		assert_eq!(system.pending.len(), 3);
+		assert!(system.dialog_pending(second));
+		assert_eq!(system.answer(None, &DialogAnswer::Cancel).unwrap().0, first);
+	}
+
+	#[test]
+	fn live_dialog_requires_a_showing_dialog() {
+		let mut system = System::default();
+		let none = "dialog: no dialog is showing";
+		assert_eq!(
+			system
+				.live_dialog(None, &DialogAnswer::Cancel, |_| true)
+				.unwrap_err(),
+			none
+		);
+		let id = system.open_dialog(OpenDialog::default());
+		assert_eq!(
+			system
+				.live_dialog(Some(id.0), &DialogAnswer::Cancel, |_| true)
+				.unwrap_err(),
+			none
+		);
+		system.host_dialogs.push((DialogId(101), id));
+		assert_eq!(
+			system
+				.live_dialog(None, &DialogAnswer::Cancel, |_| false)
+				.unwrap_err(),
+			none
+		);
+		assert_eq!(
+			system
+				.live_dialog(Some(999), &DialogAnswer::Cancel, |_| true)
+				.unwrap_err(),
+			none
+		);
+	}
+
+	#[test]
+	fn live_dialog_rejects_wrong_kind_index_checkbox_and_multiple_without_dismissing() {
+		let mut system = System::default();
+		let save = system.save_dialog(SaveDialog::default());
+		let open = system.open_dialog(OpenDialog::default());
+		let message = system.message_box(MessageBox {
+			buttons: vec!["Keep".into(), "Discard".into()],
+			cancel: Some(0),
+			..MessageBox::default()
+		});
+		system.host_dialogs =
+			vec![(DialogId(101), save), (DialogId(102), open), (DialogId(103), message)];
+		for (id, answer, error) in [
+			(save, DialogAnswer::Button { index: 0, checked: None }, "is a save dialog"),
+			(message, DialogAnswer::Button { index: 2, checked: None }, "has 2 button(s)"),
+			(message, DialogAnswer::Button { index: 0, checked: Some(true) }, "has no checkbox"),
+			(open, DialogAnswer::Open(vec!["a".into(), "b".into()]), "picks one item"),
+		] {
+			assert!(
+				system
+					.live_dialog(Some(id.0), &answer, |_| true)
+					.unwrap_err()
+					.contains(error)
+			);
+			assert!(system.dialog_pending(id));
+		}
+		assert_eq!(system.pending.len(), 3);
+		assert_eq!(system.host_dialogs.len(), 3);
+		assert!(
+			system
+				.live_dialog(Some(message.0), &DialogAnswer::Button { index: 1, checked: None }, |_| {
+					true
+				},)
+				.is_ok()
+		);
+		let single = system.message_box(MessageBox::default());
+		system.host_dialogs.push((DialogId(104), single));
+		assert!(
+			system
+				.live_dialog(Some(single.0), &DialogAnswer::Button { index: 1, checked: None }, |_| {
+					true
+				},)
+				.is_err()
+		);
+		assert!(
+			system
+				.live_dialog(Some(single.0), &DialogAnswer::Cancel, |_| true)
+				.is_err()
+		);
+	}
 
 	#[test]
 	fn headless_haptics_wait_for_explicit_replies_and_keep_request_identity() {

@@ -325,8 +325,8 @@ pub use associations::{
 };
 pub use conventions::Keymap;
 pub use dialog::{
-	Contents, DialogId, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick,
-	SaveDialog,
+	Contents, DialogId, DialogResponse, DialogResult, FileFilter, MessageBox, MessageKind,
+	OpenDialog, Pick, SaveDialog,
 };
 pub use drag::{Blob, DragData, DragKinds, DragOps, DropOp};
 pub use global_input::GlobalInput;

@@ -105,11 +105,13 @@
 //!   [`Doc::system_event`](crate::Doc::system_event)):
 //!   - `dialog [ID] open PATH...`, `dialog [ID] save PATH`, `dialog [ID]
 //!     cancel`, `dialog [ID] button N [checked|unchecked]`: the user answers
-//!     the oldest pending dialog (or dialog `ID`, the id its call returned);
-//!     fails when none is pending or the answer does not fit it (`open` on a
-//!     message box, a button it lacks, several paths for a single pick). A
-//!     `save` of `save_file` writes the file. Headless only: a live window's
-//!     dialogs are native.
+//!     the oldest pending dialog headless or newest showing native dialog live
+//!     (or dialog `ID`, the id its call returned); live answers are supported
+//!     for macOS sheets and Windows COM pickers/task dialogs; fails when none
+//!     is pending or the answer does not fit it (`open` on a message box, a
+//!     button it lacks, several paths for a single pick). A `save` of
+//!     `save_file` writes the file. Headless only: a live window's dialogs are
+//!     native.
 //!   - `haptic-reply [ID] submitted|unsupported`, `haptic-reply [ID] failed
 //!     "MESSAGE"`: answers the oldest pending haptic request (or `ID`).
 //!     Headless only, with no physical feedback. Submitted acknowledges a

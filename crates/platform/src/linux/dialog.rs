@@ -2,7 +2,8 @@
 //! desktops), else `kdialog` (KDE). Each runs on a thread as its own window
 //! (Wayland has no way to parent another process's window); the answer
 //! arrives as [`Event::Dialog`]. Without either tool, dialogs answer as
-//! canceled.
+//! canceled. These subprocess tools expose no API for choosing an answer,
+//! so control responses explicitly report unsupported.
 
 use std::{
 	path::PathBuf,

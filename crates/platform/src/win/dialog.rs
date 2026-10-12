@@ -1,7 +1,9 @@
 //! Native dialogs, run modally (owned by the window) after the app callback
 //! that requested them returns: the shell's common item dialogs
 //! (`IFileOpenDialog`, `IFileSaveDialog`) and message boxes as task dialogs
-//! (`TaskDialogIndirect`), with a `MessageBoxW` fallback.
+//! (`TaskDialogIndirect`), with a `MessageBoxW` fallback. Control responses
+//! close COM pickers or send task-dialog click messages; the same modal call
+//! then returns the result. The legacy fallback reports unsupported.
 //!
 //! `TaskDialogIndirect` lives only in Common Controls 6, which a process
 //! gets from a manifest. The executables embed none, so the first message
@@ -11,18 +13,20 @@
 //! `MessageBoxW` with the closest standard buttons (see [`fallback`]).
 
 use std::{
+	cell::RefCell,
 	env,
 	ffi::OsString,
 	fs, mem,
 	os::windows::ffi::OsStringExt,
 	path::{Path, PathBuf},
 	process, ptr,
+	rc::Rc,
 	sync::LazyLock,
 };
 
 use windows::{
 	Win32::{
-		Foundation::{ERROR_CANCELLED, HWND as WinHwnd},
+		Foundation::{ERROR_CANCELLED, HWND as WinHwnd, S_OK},
 		System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
 		UI::Shell::{
 			Common::COMDLG_FILTERSPEC, FILEOPENDIALOGOPTIONS, FOS_ALLOWMULTISELECT,
@@ -47,12 +51,13 @@ use windows_sys::{
 				TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TD_ERROR_ICON,
 				TD_INFORMATION_ICON, TD_WARNING_ICON, TDCBF_OK_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION,
 				TDF_POSITION_RELATIVE_TO_WINDOW, TDF_USE_HICON_MAIN, TDF_VERIFICATION_FLAG_CHECKED,
+				TDM_CLICK_BUTTON, TDM_CLICK_VERIFICATION, TDN_CREATED, TDN_DESTROYED,
 			},
 			WindowsAndMessaging::{
 				GetWindowTextLengthW, GetWindowTextW, IDCANCEL, IDI_QUESTION, IDNO, IDOK, IDYES,
 				LoadIconW, MB_DEFBUTTON1, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION,
 				MB_ICONWARNING, MB_OK, MB_OKCANCEL, MB_YESNO, MB_YESNOCANCEL, MESSAGEBOX_RESULT,
-				MessageBoxW,
+				MessageBoxW, SendMessageW,
 			},
 		},
 	},
@@ -61,13 +66,177 @@ use windows_sys::{
 
 use super::{menu::wide, shell::wide_path};
 use crate::{
-	Contents, DialogId, DialogResult, Event, FileFilter, MessageBox, MessageKind, OpenDialog, Pick,
-	SaveDialog,
+	Contents, DialogId, DialogResponse, DialogResult, Event, FileFilter, HostError, MessageBox,
+	MessageKind, OpenDialog, Pick, SaveDialog,
 };
 
 /// Task dialog id of the first custom button (the next ones follow); above
 /// the standard `IDOK`…`IDCONTINUE` ids.
 const FIRST_BUTTON: i32 = 100;
+
+/// A response supplied through control instead of a picker's selection.
+enum Chosen {
+	Open(Vec<PathBuf>),
+	Save(PathBuf),
+}
+
+#[derive(Clone)]
+enum Native {
+	/// The legacy message box has no supported response interface here.
+	Unsupported,
+	File {
+		picker:   IFileDialog,
+		// Close(S_OK) ends Show without populating the shell's selection;
+		// keep the supplied selection for Request::run's normal result.
+		chosen:   Rc<RefCell<Option<Chosen>>>,
+		save:     bool,
+		multiple: bool,
+	},
+	Task {
+		hwnd:     HWND,
+		count:    usize,
+		cancel:   Option<usize>,
+		checkbox: bool,
+		custom:   bool,
+	},
+}
+
+struct Showing {
+	id:     DialogId,
+	owner:  HWND,
+	native: Native,
+}
+
+thread_local! {
+	static SHOWING: RefCell<Vec<Showing>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Removes the entry even when creating or showing the dialog fails.
+struct ShowingGuard(DialogId);
+
+impl Drop for ShowingGuard {
+	fn drop(&mut self) {
+		SHOWING.with(|showing| showing.borrow_mut().retain(|entry| entry.id != self.0));
+	}
+}
+
+fn set_native(id: DialogId, native: Native) {
+	SHOWING.with(|showing| {
+		if let Some(entry) = showing.borrow_mut().iter_mut().find(|entry| entry.id == id) {
+			entry.native = native;
+		}
+	});
+}
+
+/// Whether this window is currently running the identified dialog.
+pub fn is_showing(owner: HWND, id: DialogId) -> bool {
+	SHOWING.with(|showing| {
+		showing
+			.borrow()
+			.iter()
+			.any(|entry| entry.id == id && entry.owner == owner)
+	})
+}
+
+/// Answers COM pickers and task dialogs without bypassing their result path.
+pub fn answer(owner: HWND, id: DialogId, answer: DialogResponse<'_>) -> Result<(), HostError> {
+	let native = SHOWING.with(|showing| {
+		showing
+			.borrow()
+			.iter()
+			.find(|entry| entry.id == id && entry.owner == owner)
+			.map(|entry| entry.native.clone())
+	});
+	match native.ok_or_else(|| HostError::Failed("no dialog is showing".into()))? {
+		Native::Unsupported => Err(HostError::Unsupported),
+		Native::File { picker, chosen, save, multiple } => {
+			let response = match answer {
+				DialogResponse::Cancel => ERROR_CANCELLED.to_hresult(),
+				DialogResponse::Open(paths) if !save => {
+					if paths.len() > 1 && !multiple {
+						return Err(HostError::Failed("the open dialog picks one item".into()));
+					}
+					*chosen.borrow_mut() = Some(Chosen::Open(paths.to_vec()));
+					S_OK
+				},
+				DialogResponse::Save(path) if save => {
+					let path = if path.is_absolute() {
+						path.to_path_buf()
+					} else {
+						env::current_dir()
+							.map_err(|error| HostError::Failed(error.to_string()))?
+							.join(path)
+					};
+					let name = path
+						.file_name()
+						.ok_or_else(|| HostError::Failed("save answer needs a file name".into()))?;
+					let directory = path
+						.parent()
+						.ok_or_else(|| HostError::Failed("save answer needs a directory".into()))?;
+					let directory = wide_path(directory);
+					let name = wide_path(Path::new(name));
+					// SAFETY: COM is initialized on this window's thread;
+					// strings are NUL terminated and copied during these calls.
+					unsafe {
+						let folder: IShellItem =
+							SHCreateItemFromParsingName(WinPcwstr(directory.as_ptr()), None)
+								.map_err(|error| HostError::Failed(error.to_string()))?;
+						picker
+							.SetFolder(&folder)
+							.and_then(|()| picker.SetFileName(WinPcwstr(name.as_ptr())))
+							.map_err(|error| HostError::Failed(error.to_string()))?;
+					}
+					*chosen.borrow_mut() = Some(Chosen::Save(path));
+					S_OK
+				},
+				_ => return Err(HostError::Failed("answer does not match the showing dialog".into())),
+			};
+			// SAFETY: this is the live picker on its own UI thread. Close
+			// ends Show; Request::run delivers the resulting dialog event.
+			if let Err(error) = unsafe { picker.Close(response) } {
+				chosen.borrow_mut().take();
+				return Err(HostError::Failed(error.to_string()));
+			}
+			Ok(())
+		},
+		Native::Task { hwnd, count, cancel, checkbox, custom } => {
+			if hwnd.is_null() {
+				return Err(HostError::Unsupported);
+			}
+			let (button, checked) = match answer {
+				DialogResponse::Button { index, checked } => {
+					if index >= count {
+						return Err(HostError::Failed(format!(
+							"alert has {count} button(s), got {index}"
+						)));
+					}
+					if checked.is_some() && !checkbox {
+						return Err(HostError::Failed("alert has no checkbox".into()));
+					}
+					(index, checked)
+				},
+				DialogResponse::Cancel => {
+					(cancel.ok_or_else(|| HostError::Failed("alert has no cancel button".into()))?, None)
+				},
+				_ => return Err(HostError::Failed("answer does not match the showing dialog".into())),
+			};
+			// SAFETY: hwnd is the task dialog's live window on this thread.
+			// These documented messages update verification then click.
+			unsafe {
+				if let Some(checked) = checked {
+					SendMessageW(hwnd, TDM_CLICK_VERIFICATION as u32, usize::from(checked), 0);
+				}
+				let button = if custom {
+					FIRST_BUTTON as usize + button
+				} else {
+					IDOK as usize
+				};
+				SendMessageW(hwnd, TDM_CLICK_BUTTON as u32, button, 0);
+			}
+			Ok(())
+		},
+	}
+}
 
 /// An application manifest depending on Common Controls 6.
 const MANIFEST: &str = concat!(
@@ -114,6 +283,12 @@ impl Request {
 	/// dispatching the window's messages), and returns the event carrying
 	/// its answer.
 	pub fn run(self, owner: HWND) -> Event {
+		SHOWING.with(|showing| {
+			showing
+				.borrow_mut()
+				.push(Showing { id: self.id, owner, native: Native::Unsupported });
+		});
+		let _showing = ShowingGuard(self.id);
 		let _span = tracing::debug_span!(
 			"dialog",
 			kind = match &self.kind {
@@ -126,7 +301,7 @@ impl Request {
 		.entered();
 		let result = match self.kind {
 			Kind::Open(dialog) => {
-				let files = open(owner, &dialog).unwrap_or_else(|e| {
+				let files = open(owner, self.id, &dialog).unwrap_or_else(|e| {
 					tracing::warn!(code = e.code().0, error = %e, "the open dialog failed");
 					Vec::new()
 				});
@@ -134,7 +309,7 @@ impl Request {
 				DialogResult::Open { files, blobs: Vec::new() }
 			},
 			Kind::Save(dialog) => {
-				let path = save(owner, &dialog)
+				let path = save(owner, self.id, &dialog)
 					.inspect_err(|e| {
 						tracing::warn!(code = e.code().0, error = %e, "the save dialog failed");
 					})
@@ -143,25 +318,27 @@ impl Request {
 				tracing::debug!(chosen = path.is_some(), "save dialog closed");
 				DialogResult::Save(path)
 			},
-			Kind::SaveFile(dialog, contents) => DialogResult::Written(match save(owner, &dialog) {
-				Ok(Some(path)) => fs::write(&path, &*contents)
-					.map(|()| true)
-					.map_err(|error| {
-						tracing::warn!(
-							path = %path.display(),
-							bytes = contents.len(),
-							error = %error,
-							"cannot write the file chosen in the save dialog"
-						);
-						error.to_string()
-					}),
-				Ok(None) => Ok(false),
-				Err(error) => {
-					tracing::warn!(code = error.code().0, error = %error, "save dialog failed");
-					Err(error.message())
-				},
-			}),
-			Kind::Message(message) => message_box(owner, &message),
+			Kind::SaveFile(dialog, contents) => {
+				DialogResult::Written(match save(owner, self.id, &dialog) {
+					Ok(Some(path)) => fs::write(&path, &*contents)
+						.map(|()| true)
+						.map_err(|error| {
+							tracing::warn!(
+								path = %path.display(),
+								bytes = contents.len(),
+								error = %error,
+								"cannot write the file chosen in the save dialog"
+							);
+							error.to_string()
+						}),
+					Ok(None) => Ok(false),
+					Err(error) => {
+						tracing::warn!(code = error.code().0, error = %error, "save dialog failed");
+						Err(error.message())
+					},
+				})
+			},
+			Kind::Message(message) => message_box(owner, self.id, &message),
 		};
 		Event::Dialog { id: self.id, result }
 	}
@@ -169,7 +346,7 @@ impl Request {
 
 /// Runs an `IFileOpenDialog`: the chosen paths, empty when canceled.
 /// [`Pick::Both`] picks files (the dialog cannot mix files and folders).
-fn open(owner: HWND, dialog: &OpenDialog) -> windows::core::Result<Vec<PathBuf>> {
+fn open(owner: HWND, id: DialogId, dialog: &OpenDialog) -> windows::core::Result<Vec<PathBuf>> {
 	// SAFETY: COM is initialized on the window's thread (OLE, `drag::init`).
 	let picker: IFileOpenDialog =
 		unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }?;
@@ -193,8 +370,18 @@ fn open(owner: HWND, dialog: &OpenDialog) -> windows::core::Result<Vec<PathBuf>>
 		show_hidden: dialog.show_hidden,
 	};
 	configure(&picker, options, &common)?;
+	let chosen = Rc::new(RefCell::new(None));
+	set_native(id, Native::File {
+		picker:   picker.clone().into(),
+		chosen:   Rc::clone(&chosen),
+		save:     false,
+		multiple: dialog.multiple,
+	});
 	if !show(&picker, owner)? {
 		return Ok(Vec::new());
+	}
+	if let Some(Chosen::Open(files)) = chosen.borrow_mut().take() {
+		return Ok(files);
 	}
 	// SAFETY: the dialog closed with a choice.
 	let items = unsafe { picker.GetResults() }?;
@@ -208,7 +395,7 @@ fn open(owner: HWND, dialog: &OpenDialog) -> windows::core::Result<Vec<PathBuf>>
 
 /// Runs an `IFileSaveDialog` (which confirms overwriting): the chosen path,
 /// `None` when canceled.
-fn save(owner: HWND, dialog: &SaveDialog) -> windows::core::Result<Option<PathBuf>> {
+fn save(owner: HWND, id: DialogId, dialog: &SaveDialog) -> windows::core::Result<Option<PathBuf>> {
 	// SAFETY: COM is initialized on the window's thread (OLE, `drag::init`).
 	let picker: IFileSaveDialog =
 		unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER) }?;
@@ -231,8 +418,18 @@ fn save(owner: HWND, dialog: &SaveDialog) -> windows::core::Result<Option<PathBu
 		// SAFETY: as above.
 		unsafe { picker.SetDefaultExtension(WinPcwstr(extension.as_ptr())) }?;
 	}
+	let chosen = Rc::new(RefCell::new(None));
+	set_native(id, Native::File {
+		picker:   picker.clone().into(),
+		chosen:   Rc::clone(&chosen),
+		save:     true,
+		multiple: false,
+	});
 	if !show(&picker, owner)? {
 		return Ok(None);
+	}
+	if let Some(Chosen::Save(path)) = chosen.borrow_mut().take() {
+		return Ok(Some(path));
 	}
 	// SAFETY: the dialog closed with a choice.
 	let item = unsafe { picker.GetResult() }?;
@@ -471,13 +668,46 @@ impl Drop for Activation {
 
 /// Shows `message` as a task dialog, or with `MessageBoxW` when task dialogs
 /// are unavailable.
-fn message_box(owner: HWND, message: &MessageBox) -> DialogResult {
+fn message_box(owner: HWND, id: DialogId, message: &MessageBox) -> DialogResult {
 	Comctl6::get()
-		.and_then(|comctl6| task_dialog(comctl6, owner, message))
+		.and_then(|comctl6| task_dialog(comctl6, owner, id, message))
 		.unwrap_or_else(|| {
 			tracing::debug!("showing the message box with MessageBoxW");
 			fallback(owner, message)
 		})
+}
+
+/// Callback state stays on the stack throughout `TaskDialogIndirect`.
+struct TaskContext {
+	id:       DialogId,
+	count:    usize,
+	cancel:   Option<usize>,
+	checkbox: bool,
+	custom:   bool,
+}
+
+/// Keeps the task dialog's window available only during its lifetime.
+unsafe extern "system" fn task_callback(
+	hwnd: HWND,
+	notification: u32,
+	_wparam: usize,
+	_lparam: isize,
+	data: isize,
+) -> HRESULT {
+	// SAFETY: data points to TaskContext for the duration of TaskDialogIndirect.
+	let context = unsafe { &*(data as *const TaskContext) };
+	if notification == TDN_CREATED as u32 {
+		set_native(context.id, Native::Task {
+			hwnd,
+			count: context.count,
+			cancel: context.cancel,
+			checkbox: context.checkbox,
+			custom: context.custom,
+		});
+	} else if notification == TDN_DESTROYED as u32 {
+		set_native(context.id, Native::Unsupported);
+	}
+	0
 }
 
 /// The dialog title: the message's, else the owner window's.
@@ -501,7 +731,12 @@ fn title(owner: HWND, message: &MessageBox) -> Vec<u16> {
 /// [`FIRST_BUTTON`], `&` access keys), the default button, the checkbox as
 /// the verification checkbox, Escape and the close button allowed only with
 /// a cancel button. `None` when the call fails.
-fn task_dialog(comctl6: &Comctl6, owner: HWND, message: &MessageBox) -> Option<DialogResult> {
+fn task_dialog(
+	comctl6: &Comctl6,
+	owner: HWND,
+	id: DialogId,
+	message: &MessageBox,
+) -> Option<DialogResult> {
 	let title = title(owner, message);
 	let text = wide(&message.message);
 	let detail = message.detail.as_deref().map(wide);
@@ -534,6 +769,13 @@ fn task_dialog(comctl6: &Comctl6, owner: HWND, message: &MessageBox) -> Option<D
 		},
 	};
 	let default = message.default.min(buttons.len().saturating_sub(1));
+	let context = TaskContext {
+		id,
+		count: message.buttons.len().max(1),
+		cancel: message.cancel,
+		checkbox: message.checkbox.is_some(),
+		custom: !buttons.is_empty(),
+	};
 	let config = TASKDIALOGCONFIG {
 		cbSize: mem::size_of::<TASKDIALOGCONFIG>() as u32,
 		hwndParent: owner,
@@ -559,6 +801,8 @@ fn task_dialog(comctl6: &Comctl6, owner: HWND, message: &MessageBox) -> Option<D
 		pszVerificationText: checkbox
 			.as_ref()
 			.map_or(ptr::null(), |label| label.as_ptr()),
+		pfCallback: Some(task_callback),
+		lpCallbackData: &context as *const TaskContext as isize,
 		..Default::default()
 	};
 	let (mut chosen, mut checked): (i32, BOOL) = (0, 0);

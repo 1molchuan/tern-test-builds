@@ -349,6 +349,15 @@ impl Host {
 		self.show(Kind::Message(message.clone()))
 	}
 
+	/// Desktop dialog tools provide no API for selecting their answers.
+	pub const fn answer_dialog(
+		&mut self,
+		_id: DialogId,
+		_answer: crate::DialogResponse<'_>,
+	) -> Result<(), HostError> {
+		Err(HostError::Unsupported)
+	}
+
 	/// Runs a dialog for this window.
 	fn show(&self, kind: Kind) -> DialogId {
 		dialog::show(&self.win.shared.waker, self.win.id, kind)
