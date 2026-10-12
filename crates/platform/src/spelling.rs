@@ -3,15 +3,17 @@
 //! autocorrection, word completion and the user dictionary.
 //!
 //! macOS uses `NSSpellChecker` (on one dedicated thread, which the shared
-//! checker needs for a stable thread identity), Windows `ISpellChecker`
+//! checker needs for a stable thread identity; the main thread creates it,
+//! so it must run its dispatch queue), Windows `ISpellChecker`
 //! (Windows 8+), iOS `UITextChecker` (on the main thread, without
 //! autocorrection). The web has no spelling service a canvas can reach, and
 //! the Linux host drives none: [`available`] is `false` there and every
 //! call returns nothing.
 //!
 //! Every function is thread-safe and blocking (it waits for the service):
-//! call it from a worker thread, not the UI thread. Ranges are UTF-8 byte
-//! ranges into the text passed, on character boundaries.
+//! check text from a worker thread; the UI thread may ask for one word's
+//! guesses or learn or ignore one (a context menu does). Ranges are UTF-8
+//! byte ranges into the text passed, on character boundaries.
 #![cfg_attr(
 	target_os = "linux",
 	expect(

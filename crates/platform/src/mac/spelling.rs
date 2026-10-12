@@ -2,10 +2,10 @@
 //! view (and Chromium on macOS) uses.
 //!
 //! `AppKit`'s shared spell checker needs a stable thread identity, so one
-//! lazily spawned thread owns it (after `NSApplicationLoad`, which makes
-//! `AppKit` usable from processes without a running `NSApplication`, such as
-//! headless sessions) and every caller submits a job and blocks on the
-//! reply. The thread also owns one process-wide spell-document tag, so words
+//! lazily spawned thread uses it and every caller submits a job and blocks
+//! on the reply. The main thread creates it ([`prepare`]), so the main
+//! thread must run its dispatch queue (an `NSApplication`'s run loop does).
+//! One process-wide spell-document tag serves every job, so words
 //! [`ignore`]d are ignored by every later call. `NSString` indexes by UTF-16
 //! code unit: callers convert the UTF-8 byte ranges of the public API on
 //! their own thread, before and after the job.
@@ -13,10 +13,11 @@
 use std::{
 	ops::Range,
 	panic::{AssertUnwindSafe, catch_unwind},
-	sync::LazyLock,
+	sync::{LazyLock, OnceLock},
 };
 
-use objc2::rc::Retained;
+use dispatch2::DispatchQueue;
+use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::NSSpellChecker;
 use objc2_foundation::{NSArray, NSInteger, NSRange, NSString, NSTextCheckingType};
 
@@ -44,10 +45,37 @@ static SPELLING_THREAD: LazyLock<Option<crossbeam_channel::Sender<Job>>> = LazyL
 		.map(|_| sender)
 });
 
+/// The process-wide spell-document tag, once [`prepare`] created the shared
+/// checker (`None`: `AppKit` is unusable). Only the main thread sets it;
+/// the spelling thread waits for it.
+static PREPARED: OnceLock<Option<NSInteger>> = OnceLock::new();
+
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {
 	/// Initializes `AppKit` for use without `NSApplicationMain`; idempotent.
 	fn NSApplicationLoad() -> bool;
+}
+
+/// Loads `AppKit` and creates the shared checker, once, on the main thread;
+/// the spell-document tag, `None` if `AppKit` is unusable.
+///
+/// `-[NSSpellChecker init]` fills the Spelling panel's menu with the
+/// installed spelling services, and inserting a menu item notifies
+/// observers that run on the main queue. Created on the spelling thread
+/// while the main thread waits on it (a context menu asking for guesses),
+/// neither thread would ever move on again.
+fn prepare(_main: MainThreadMarker) -> Option<NSInteger> {
+	*PREPARED.get_or_init(|| {
+		// SAFETY: `NSApplicationLoad` takes no arguments, runs on the main
+		// thread here and is idempotent (a no-op when the app already runs
+		// an `NSApplication`).
+		if !unsafe { NSApplicationLoad() } {
+			tracing::warn!("AppKit is unusable, spell checking is unavailable");
+			return None;
+		}
+		NSSpellChecker::sharedSpellChecker().setAutomaticallyIdentifiesLanguages(true);
+		Some(NSSpellChecker::uniqueSpellDocumentTag())
+	})
 }
 
 /// The spelling thread's state.
@@ -59,19 +87,19 @@ struct Speller {
 }
 
 impl Speller {
-	/// Loads `AppKit` and the shared checker; `None` if `AppKit` is
-	/// unusable. Runs once, on the spelling thread.
+	/// The shared checker once the main thread created it ([`prepare`]),
+	/// which it is asked to do first; `None` if `AppKit` is unusable. Runs
+	/// once, on the spelling thread.
 	fn load() -> Option<Self> {
-		// SAFETY: `NSApplicationLoad` takes no arguments, is documented as
-		// callable from any thread and is idempotent (a no-op when the app
-		// already runs an `NSApplication`).
-		if !unsafe { NSApplicationLoad() } {
-			tracing::warn!("AppKit is unusable, spell checking is unavailable");
-			return None;
+		if PREPARED.get().is_none() {
+			DispatchQueue::main().exec_async(|| {
+				if let Some(main) = MainThreadMarker::new() {
+					prepare(main);
+				}
+			});
 		}
-		let checker = NSSpellChecker::sharedSpellChecker();
-		checker.setAutomaticallyIdentifiesLanguages(true);
-		Some(Self { checker, tag: NSSpellChecker::uniqueSpellDocumentTag() })
+		let tag = (*PREPARED.wait())?;
+		Some(Self { checker: NSSpellChecker::sharedSpellChecker(), tag })
 	}
 
 	/// The checker's name for the BCP 47 `language` (`en-US` → `en_US`,
@@ -172,6 +200,11 @@ impl Speller {
 /// Runs `work` on the spelling thread and waits for its answer; `None`
 /// when `AppKit` or the thread is unavailable, or `work` panicked.
 fn run<T: Send + 'static>(work: impl FnOnce(&Speller) -> T + Send + 'static) -> Option<T> {
+	// The spelling thread waits for the main thread to create the checker:
+	// a main thread about to wait on the spelling thread creates it first.
+	if let Some(main) = MainThreadMarker::new() {
+		prepare(main)?;
+	}
 	let sender = SPELLING_THREAD.as_ref()?;
 	let (reply, answer) = crossbeam_channel::bounded(1);
 	sender
