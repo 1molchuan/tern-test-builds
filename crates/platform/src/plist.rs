@@ -1,10 +1,24 @@
 //! `Info.plist` and launch agent plist generation for macOS bundles
 //! ([`info_plist`](crate::info_plist), [`agent_plist`]), on every host so any
 //! machine can package the app.
+//!
+//! Borrowed Serde views describe the bundle metadata; [`ser`] owns XML
+//! encoding, escaping and the plist type mapping. Optional declarations are
+//! omitted by the views, while empty dictionaries (Finder's required context)
+//! remain explicit. Sequences stream from the associations without collecting
+//! an intermediate plist tree.
 
-use std::fmt::Write;
+use std::borrow::Cow;
 
-use crate::{Agent, AppIdentity, Associations, FileRole, associations::folder_action};
+use serde::{Serialize, Serializer, ser::SerializeMap};
+
+use crate::{
+	Agent, AppIdentity, Associations, FileRole, FileType, UrlScheme, associations::folder_action,
+};
+
+mod ser;
+#[cfg(test)]
+mod tests;
 
 /// The folder type a bundle opens for [`Associations::folders`]: plain
 /// folders and volumes, not packages such as apps.
@@ -22,147 +36,8 @@ pub fn info_plist(
 	version: &str,
 	icon: Option<&str>,
 ) -> String {
-	let mut out = String::from(concat!(
-		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
-		"<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" ",
-		"\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
-		"<plist version=\"1.0\">\n<dict>\n",
-	));
-	for (key, value) in [
-		("CFBundleIdentifier", app.id.as_str()),
-		("CFBundleName", app.name.as_str()),
-		("CFBundleDisplayName", app.name.as_str()),
-		("CFBundleExecutable", executable),
-		("CFBundlePackageType", "APPL"),
-		("CFBundleShortVersionString", version),
-		("CFBundleVersion", version),
-		("CFBundleInfoDictionaryVersion", "6.0"),
-		("LSMinimumSystemVersion", "13.0"),
-	] {
-		entry(&mut out, 1, key, value);
-	}
-	if let Some(icon) = icon {
-		entry(&mut out, 1, "CFBundleIconFile", icon);
-	}
-	line(&mut out, 1, "<key>NSHighResolutionCapable</key>");
-	line(&mut out, 1, "<true/>");
-	line(&mut out, 1, "<key>NSSupportsAutomaticGraphicsSwitching</key>");
-	line(&mut out, 1, "<true/>");
-	for &(key, reason) in app.usage {
-		entry(&mut out, 1, key, reason);
-	}
-	if !associations.schemes.is_empty() {
-		line(&mut out, 1, "<key>CFBundleURLTypes</key>");
-		line(&mut out, 1, "<array>");
-		for scheme in &associations.schemes {
-			line(&mut out, 2, "<dict>");
-			entry(&mut out, 3, "CFBundleURLName", &scheme.name);
-			entry(&mut out, 3, "CFBundleTypeRole", "Viewer");
-			strings(&mut out, 3, "CFBundleURLSchemes", [scheme.scheme.as_str()]);
-			line(&mut out, 2, "</dict>");
-		}
-		line(&mut out, 1, "</array>");
-	}
-	if !associations.file_types.is_empty() || associations.folders {
-		line(&mut out, 1, "<key>CFBundleDocumentTypes</key>");
-		line(&mut out, 1, "<array>");
-		for kind in &associations.file_types {
-			line(&mut out, 2, "<dict>");
-			entry(&mut out, 3, "CFBundleTypeName", &kind.name);
-			let role = match kind.role {
-				FileRole::Editor => "Editor",
-				FileRole::Viewer => "Viewer",
-			};
-			entry(&mut out, 3, "CFBundleTypeRole", role);
-			let rank = if kind.uti.is_some() {
-				"Owner"
-			} else {
-				"Alternate"
-			};
-			entry(&mut out, 3, "LSHandlerRank", rank);
-			if let Some(uti) = &kind.uti {
-				strings(&mut out, 3, "LSItemContentTypes", [uti.as_str()]);
-			} else {
-				strings(
-					&mut out,
-					3,
-					"CFBundleTypeExtensions",
-					kind.extensions.iter().map(String::as_str),
-				);
-				strings(
-					&mut out,
-					3,
-					"CFBundleTypeMIMETypes",
-					kind.mime_types.iter().map(String::as_str),
-				);
-			}
-			if let Some(icon) = kind.icon.as_ref().and_then(|icon| icon.file_name()) {
-				entry(&mut out, 3, "CFBundleTypeIconFile", &icon.to_string_lossy());
-			}
-			line(&mut out, 2, "</dict>");
-		}
-		if associations.folders {
-			// Folders dropped on the Dock icon; Finder keeps opening them.
-			line(&mut out, 2, "<dict>");
-			entry(&mut out, 3, "CFBundleTypeName", "Folder");
-			entry(&mut out, 3, "CFBundleTypeRole", "Viewer");
-			entry(&mut out, 3, "LSHandlerRank", "Alternate");
-			strings(&mut out, 3, "LSItemContentTypes", [FOLDER_UTI]);
-			line(&mut out, 2, "</dict>");
-		}
-		line(&mut out, 1, "</array>");
-	}
-	if associations.folders {
-		// Finder's Services (Quick Actions) menu for selected folders; a
-		// required context, even an empty one, has it shown without the user
-		// enabling it first.
-		line(&mut out, 1, "<key>NSServices</key>");
-		line(&mut out, 1, "<array>");
-		line(&mut out, 2, "<dict>");
-		line(&mut out, 3, "<key>NSMenuItem</key>");
-		line(&mut out, 3, "<dict>");
-		entry(&mut out, 4, "default", &folder_action(app));
-		line(&mut out, 3, "</dict>");
-		entry(&mut out, 3, "NSMessage", FOLDER_MESSAGE);
-		entry(&mut out, 3, "NSPortName", &app.name);
-		line(&mut out, 3, "<key>NSRequiredContext</key>");
-		line(&mut out, 3, "<dict/>");
-		strings(&mut out, 3, "NSSendFileTypes", [FOLDER_UTI]);
-		line(&mut out, 2, "</dict>");
-		line(&mut out, 1, "</array>");
-	}
-	let exported: Vec<_> = associations
-		.file_types
-		.iter()
-		.filter_map(|kind| kind.uti.as_ref().map(|uti| (kind, uti)))
-		.collect();
-	if !exported.is_empty() {
-		line(&mut out, 1, "<key>UTExportedTypeDeclarations</key>");
-		line(&mut out, 1, "<array>");
-		for (kind, uti) in exported {
-			line(&mut out, 2, "<dict>");
-			entry(&mut out, 3, "UTTypeIdentifier", uti);
-			entry(&mut out, 3, "UTTypeDescription", &kind.name);
-			strings(&mut out, 3, "UTTypeConformsTo", ["public.data"]);
-			line(&mut out, 3, "<key>UTTypeTagSpecification</key>");
-			line(&mut out, 3, "<dict>");
-			strings(
-				&mut out,
-				4,
-				"public.filename-extension",
-				kind.extensions.iter().map(String::as_str),
-			);
-			strings(&mut out, 4, "public.mime-type", kind.mime_types.iter().map(String::as_str));
-			line(&mut out, 3, "</dict>");
-			if let Some(icon) = kind.icon.as_ref().and_then(|icon| icon.file_name()) {
-				entry(&mut out, 3, "UTTypeIconFile", &icon.to_string_lossy());
-			}
-			line(&mut out, 2, "</dict>");
-		}
-		line(&mut out, 1, "</array>");
-	}
-	out.push_str("</dict>\n</plist>\n");
-	out
+	ser::to_string(&Info { app, associations, executable, version, icon })
+		.expect("bundle metadata uses supported plist types")
 }
 
 /// The plist of `app`'s launch agent `agent` ([`Agent`]), at
@@ -175,210 +50,296 @@ pub fn info_plist(
 /// leaving what it started running when it exits, as a process the app
 /// spawned would. System Settings lists it under the app.
 pub fn agent_plist(app: &AppIdentity, agent: &Agent, executable: &str) -> String {
-	let mut out = String::from(concat!(
-		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
-		"<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" ",
-		"\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
-		"<plist version=\"1.0\">\n<dict>\n",
-	));
-	entry(&mut out, 1, "Label", &agent.label(&app.id));
-	entry(&mut out, 1, "BundleProgram", &format!("Contents/MacOS/{executable}"));
-	let args = std::iter::once(executable).chain(agent.args.iter().copied());
-	strings(&mut out, 1, "ProgramArguments", args);
-	strings(&mut out, 1, "AssociatedBundleIdentifiers", [app.id.as_str()]);
-	entry(&mut out, 1, "ProcessType", "Interactive");
-	line(&mut out, 1, "<key>AbandonProcessGroup</key>");
-	line(&mut out, 1, "<true/>");
-	out.push_str("</dict>\n</plist>\n");
-	out
+	ser::to_string(&LaunchAgent {
+		label:                 agent.label(&app.id),
+		program:               format!("Contents/MacOS/{executable}"),
+		arguments:             Sequence(
+			std::iter::once(executable).chain(agent.args.iter().copied()),
+		),
+		bundles:               [app.id.as_str()],
+		process_type:          "Interactive",
+		abandon_process_group: true,
+	})
+	.expect("launch agent metadata uses supported plist types")
 }
 
-/// Appends `text` at `depth` tabs.
-fn line(out: &mut String, depth: usize, text: &str) {
-	for _ in 0..depth {
-		out.push('\t');
+struct Info<'a> {
+	app:          &'a AppIdentity,
+	associations: &'a Associations,
+	executable:   &'a str,
+	version:      &'a str,
+	icon:         Option<&'a str>,
+}
+
+impl Serialize for Info<'_> {
+	fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		let mut map = serializer.serialize_map(None)?;
+		for (key, value) in [
+			("CFBundleIdentifier", self.app.id.as_str()),
+			("CFBundleName", self.app.name.as_str()),
+			("CFBundleDisplayName", self.app.name.as_str()),
+			("CFBundleExecutable", self.executable),
+			("CFBundlePackageType", "APPL"),
+			("CFBundleShortVersionString", self.version),
+			("CFBundleVersion", self.version),
+			("CFBundleInfoDictionaryVersion", "6.0"),
+			("LSMinimumSystemVersion", "13.0"),
+		] {
+			map.serialize_entry(key, value)?;
+		}
+		if let Some(icon) = self.icon {
+			map.serialize_entry("CFBundleIconFile", icon)?;
+		}
+		map.serialize_entry("NSHighResolutionCapable", &true)?;
+		map.serialize_entry("NSSupportsAutomaticGraphicsSwitching", &true)?;
+		// Web views load plain `http://` dev servers on this machine and the local
+		// network. App Transport Security refuses `app.localhost` (loopback per
+		// RFC 6761) without the `localhost` exception; `NSAllowsLocalNetworking`
+		// keeps IP addresses, `.local` and unqualified names allowed on the macOS
+		// versions Apple documents as blocking them by default.
+		map.serialize_entry("NSAppTransportSecurity", &TransportSecurity {
+			local_networking: true,
+			exceptions:       LocalDomains {
+				localhost: Localhost { subdomains: true, insecure_http: true },
+			},
+		})?;
+		for (key, reason) in self.app.usage {
+			map.serialize_entry(key, reason)?;
+		}
+		let associations = self.associations;
+		if !associations.schemes.is_empty() {
+			map.serialize_entry(
+				"CFBundleURLTypes",
+				&Sequence(associations.schemes.iter().map(UrlType::from)),
+			)?;
+		}
+		if !associations.file_types.is_empty() || associations.folders {
+			let documents = associations
+				.file_types
+				.iter()
+				.map(DocumentType::from)
+				.chain(
+					associations
+						.folders
+						.then_some(())
+						.into_iter()
+						.map(|()| DocumentType::folder()),
+				);
+			map.serialize_entry("CFBundleDocumentTypes", &Sequence(documents))?;
+		}
+		if associations.folders {
+			// Even an empty required context shows the Finder service without
+			// the user having to enable it first.
+			map.serialize_entry("NSServices", &[FolderService {
+				menu:       ServiceMenu { default: folder_action(self.app) },
+				message:    FOLDER_MESSAGE,
+				port:       &self.app.name,
+				context:    EmptyDictionary {},
+				file_types: [FOLDER_UTI],
+			}])?;
+		}
+		let exported = associations
+			.file_types
+			.iter()
+			.filter_map(ExportedType::from_file);
+		if exported.clone().next().is_some() {
+			map.serialize_entry("UTExportedTypeDeclarations", &Sequence(exported))?;
+		}
+		map.end()
 	}
-	out.push_str(text);
-	out.push('\n');
 }
 
-/// Appends a string entry.
-fn entry(out: &mut String, depth: usize, key: &str, value: &str) {
-	line(out, depth, &format!("<key>{}</key>", escape(key)));
-	line(out, depth, &format!("<string>{}</string>", escape(value)));
-}
+/// Borrows an iterator instead of collecting a second copy of the metadata.
+struct Sequence<I>(I);
 
-/// Appends a string-array entry (nothing for no values).
-fn strings<'a>(
-	out: &mut String,
-	depth: usize,
-	key: &str,
-	values: impl IntoIterator<Item = &'a str>,
-) {
-	let mut values = values.into_iter().peekable();
-	if values.peek().is_none() {
-		return;
+impl<I> Serialize for Sequence<I>
+where
+	I: Iterator + Clone,
+	I::Item: Serialize,
+{
+	fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		serializer.collect_seq(self.0.clone())
 	}
-	line(out, depth, &format!("<key>{}</key>", escape(key)));
-	line(out, depth, "<array>");
-	for value in values {
-		let mut item = String::new();
-		let _ = write!(item, "<string>{}</string>", escape(value));
-		line(out, depth + 1, &item);
-	}
-	line(out, depth, "</array>");
 }
 
-/// XML-escapes `text`.
-fn escape(text: &str) -> String {
-	let mut out = String::with_capacity(text.len());
-	for ch in text.chars() {
-		match ch {
-			'&' => out.push_str("&amp;"),
-			'<' => out.push_str("&lt;"),
-			'>' => out.push_str("&gt;"),
-			'"' => out.push_str("&quot;"),
-			_ => out.push(ch),
+#[derive(Serialize)]
+struct TransportSecurity {
+	#[serde(rename = "NSAllowsLocalNetworking")]
+	local_networking: bool,
+	#[serde(rename = "NSExceptionDomains")]
+	exceptions:       LocalDomains,
+}
+
+#[derive(Serialize)]
+struct LocalDomains {
+	localhost: Localhost,
+}
+
+#[derive(Serialize)]
+struct Localhost {
+	#[serde(rename = "NSIncludesSubdomains")]
+	subdomains:    bool,
+	#[serde(rename = "NSExceptionAllowsInsecureHTTPLoads")]
+	insecure_http: bool,
+}
+
+#[derive(Serialize)]
+struct UrlType<'a> {
+	#[serde(rename = "CFBundleURLName")]
+	name:    &'a str,
+	#[serde(rename = "CFBundleTypeRole")]
+	role:    &'static str,
+	#[serde(rename = "CFBundleURLSchemes")]
+	schemes: [&'a str; 1],
+}
+
+impl<'a> From<&'a UrlScheme> for UrlType<'a> {
+	fn from(scheme: &'a UrlScheme) -> Self {
+		Self { name: &scheme.name, role: "Viewer", schemes: [&scheme.scheme] }
+	}
+}
+
+#[derive(Serialize)]
+struct DocumentType<'a> {
+	#[serde(rename = "CFBundleTypeName")]
+	name:          &'a str,
+	#[serde(rename = "CFBundleTypeRole")]
+	role:          &'static str,
+	#[serde(rename = "LSHandlerRank")]
+	rank:          &'static str,
+	#[serde(rename = "LSItemContentTypes", skip_serializing_if = "Option::is_none")]
+	content_types: Option<[&'a str; 1]>,
+	#[serde(rename = "CFBundleTypeExtensions", skip_serializing_if = "<[String]>::is_empty")]
+	extensions:    &'a [String],
+	#[serde(rename = "CFBundleTypeMIMETypes", skip_serializing_if = "<[String]>::is_empty")]
+	mime_types:    &'a [String],
+	#[serde(rename = "CFBundleTypeIconFile", skip_serializing_if = "Option::is_none")]
+	icon:          Option<Cow<'a, str>>,
+}
+
+impl<'a> From<&'a FileType> for DocumentType<'a> {
+	fn from(kind: &'a FileType) -> Self {
+		Self {
+			name:          &kind.name,
+			role:          match kind.role {
+				FileRole::Editor => "Editor",
+				FileRole::Viewer => "Viewer",
+			},
+			rank:          if kind.uti.is_some() {
+				"Owner"
+			} else {
+				"Alternate"
+			},
+			content_types: kind.uti.as_deref().map(|uti| [uti]),
+			extensions:    if kind.uti.is_some() {
+				&[]
+			} else {
+				&kind.extensions
+			},
+			mime_types:    if kind.uti.is_some() {
+				&[]
+			} else {
+				&kind.mime_types
+			},
+			icon:          document_icon(kind),
 		}
 	}
-	out
 }
 
-#[cfg(test)]
-mod tests {
-	use super::*;
-	use crate::{FileType, UrlScheme};
-
-	fn app() -> AppIdentity {
-		AppIdentity {
-			id:     String::from("so.stencil.example"),
-			name:   String::from("Example & Co"),
-			icon:   None,
-			usage:  &[],
-			agents: &[],
+impl DocumentType<'_> {
+	const fn folder() -> Self {
+		// Folders dropped on the Dock icon; Finder keeps opening them.
+		Self {
+			name:          "Folder",
+			role:          "Viewer",
+			rank:          "Alternate",
+			content_types: Some([FOLDER_UTI]),
+			extensions:    &[],
+			mime_types:    &[],
+			icon:          None,
 		}
 	}
+}
 
-	#[test]
-	fn an_agent_runs_the_bundled_executable_on_demand_under_the_app() {
-		let agent = Agent::new("daemon", &["daemon", "--quiet"]);
-		let plist = agent_plist(&app(), &agent, "example");
-		assert!(plist.contains("<key>Label</key>\n\t<string>so.stencil.example.daemon</string>"));
-		assert!(
-			plist.contains("<key>BundleProgram</key>\n\t<string>Contents/MacOS/example</string>")
-		);
-		assert!(plist.contains(concat!(
-			"<key>ProgramArguments</key>\n\t<array>\n\t\t<string>example</string>\n",
-			"\t\t<string>daemon</string>\n\t\t<string>--quiet</string>\n\t</array>"
-		)));
-		assert!(plist.contains(
-			"<key>AssociatedBundleIdentifiers</key>\n\t<array>\n\t\t<string>so.stencil.example</\
-			 string>"
-		));
-		// Started on demand only: launchd neither runs it at login nor
-		// restarts it after it idles out.
-		assert!(!plist.contains("RunAtLoad") && !plist.contains("KeepAlive"));
-	}
+#[derive(Serialize)]
+struct FolderService<'a> {
+	#[serde(rename = "NSMenuItem")]
+	menu:       ServiceMenu,
+	#[serde(rename = "NSMessage")]
+	message:    &'static str,
+	#[serde(rename = "NSPortName")]
+	port:       &'a str,
+	#[serde(rename = "NSRequiredContext")]
+	context:    EmptyDictionary,
+	#[serde(rename = "NSSendFileTypes")]
+	file_types: [&'static str; 1],
+}
 
-	#[test]
-	fn usage_descriptions_are_escaped_string_entries() {
-		let app =
-			AppIdentity { usage: &[("NSMicrophoneUsageDescription", "Programs <run> here")], ..app() };
-		let plist = info_plist(&app, &Associations::default(), "example", "1", None);
-		assert!(plist.contains(
-			"<key>NSMicrophoneUsageDescription</key>\n\t<string>Programs &lt;run&gt; here</string>"
-		));
-	}
+#[derive(Serialize)]
+struct ServiceMenu {
+	default: String,
+}
 
-	#[test]
-	fn declares_schemes_and_both_kinds_of_file_types() {
-		let associations = Associations {
-			schemes:    vec![UrlScheme {
-				scheme: String::from("example"),
-				name:   String::from("Example link"),
-			}],
-			file_types: vec![
-				FileType {
-					name:       String::from("Example workspace"),
-					extensions: vec![String::from("example")],
-					mime_types: Vec::new(),
-					role:       FileRole::Editor,
-					uti:        Some(String::from("so.stencil.example.workspace")),
-					icon:       Some("assets/doc.icns".into()),
-				},
-				FileType {
-					name:       String::from("Markdown"),
-					extensions: vec![String::from("md")],
-					mime_types: vec![String::from("text/markdown")],
-					role:       FileRole::Viewer,
-					uti:        None,
-					icon:       None,
-				},
-			],
-			folders:    false,
-			terminal:   false,
-		};
-		let plist = info_plist(&app(), &associations, "example", "0.1.0", Some("Example"));
-		assert!(plist.contains("<key>CFBundleIconFile</key>\n\t<string>Example</string>"));
-		assert!(plist.contains("<string>Example &amp; Co</string>"));
-		assert!(plist.contains(
-			"<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n\t\t\t\t<string>example</string>"
-		));
-		// A type the app defines is owned, named by its UTI and exported.
-		assert!(plist.contains("<string>Owner</string>"));
-		assert!(plist.contains(
-			"<key>LSItemContentTypes</key>\n\t\t\t<array>\n\t\t\t\t<string>so.stencil.example.\
-			 workspace</string>"
-		));
-		assert!(plist.contains(
-			"<key>UTTypeIdentifier</key>\n\t\t\t<string>so.stencil.example.workspace</string>"
-		));
-		assert!(plist.contains("<key>UTTypeIconFile</key>\n\t\t\t<string>doc.icns</string>"));
-		// An existing type is an alternate handler found by extension.
-		assert!(plist.contains("<string>Alternate</string>"));
-		assert!(plist.contains(
-			"<key>CFBundleTypeExtensions</key>\n\t\t\t<array>\n\t\t\t\t<string>md</string>"
-		));
-		assert_eq!(plist.matches("<key>UTTypeIdentifier</key>").count(), 1);
-	}
+#[derive(Serialize)]
+struct EmptyDictionary {}
 
-	#[test]
-	fn folders_are_an_alternate_document_type_and_a_finder_service() {
-		let associations = Associations { folders: true, ..Associations::default() };
-		let plist = info_plist(&app(), &associations, "example", "1", None);
-		assert!(plist.contains(concat!(
-			"\t\t\t<key>LSHandlerRank</key>\n\t\t\t<string>Alternate</string>\n",
-			"\t\t\t<key>LSItemContentTypes</key>\n\t\t\t<array>\n",
-			"\t\t\t\t<string>public.folder</string>\n"
-		)));
-		assert!(
-			plist.contains("<key>default</key>\n\t\t\t\t<string>Open in Example &amp; Co</string>")
-		);
-		assert!(plist.contains("<key>NSMessage</key>\n\t\t\t<string>openFolders</string>"));
-		assert!(plist.contains("<key>NSRequiredContext</key>\n\t\t\t<dict/>"));
-		assert!(plist.contains(
-			"<key>NSSendFileTypes</key>\n\t\t\t<array>\n\t\t\t\t<string>public.folder</string>"
-		));
-		assert!(!plist.contains("UTExportedTypeDeclarations"));
-	}
+#[derive(Serialize)]
+struct ExportedType<'a> {
+	#[serde(rename = "UTTypeIdentifier")]
+	identifier:  &'a str,
+	#[serde(rename = "UTTypeDescription")]
+	description: &'a str,
+	#[serde(rename = "UTTypeConformsTo")]
+	conforms_to: [&'static str; 1],
+	#[serde(rename = "UTTypeTagSpecification")]
+	tags:        TypeTags<'a>,
+	#[serde(rename = "UTTypeIconFile", skip_serializing_if = "Option::is_none")]
+	icon:        Option<Cow<'a, str>>,
+}
 
-	#[test]
-	fn the_bundle_supports_retina_and_graphics_switching() {
-		let plist = info_plist(&app(), &Associations::default(), "example", "1", None);
-		assert!(plist.contains("<key>NSHighResolutionCapable</key>\n\t<true/>"), "{plist}");
-		assert!(
-			plist.contains("<key>NSSupportsAutomaticGraphicsSwitching</key>\n\t<true/>"),
-			"{plist}"
-		);
+impl<'a> ExportedType<'a> {
+	fn from_file(kind: &'a FileType) -> Option<Self> {
+		Some(Self {
+			identifier:  kind.uti.as_deref()?,
+			description: &kind.name,
+			conforms_to: ["public.data"],
+			tags:        TypeTags { extensions: &kind.extensions, mime_types: &kind.mime_types },
+			icon:        document_icon(kind),
+		})
 	}
+}
 
-	#[test]
-	fn nothing_to_declare_leaves_the_keys_out() {
-		let plist = info_plist(&app(), &Associations::default(), "example", "1", None);
-		assert!(!plist.contains("CFBundleIconFile"));
-		assert!(!plist.contains("CFBundleURLTypes"));
-		assert!(!plist.contains("CFBundleDocumentTypes"));
-		assert!(!plist.contains("UTExportedTypeDeclarations"));
-		assert!(!plist.contains("NSServices"));
-	}
+#[derive(Serialize)]
+struct TypeTags<'a> {
+	#[serde(rename = "public.filename-extension", skip_serializing_if = "<[String]>::is_empty")]
+	extensions: &'a [String],
+	#[serde(rename = "public.mime-type", skip_serializing_if = "<[String]>::is_empty")]
+	mime_types: &'a [String],
+}
+
+fn document_icon(kind: &FileType) -> Option<Cow<'_, str>> {
+	kind
+		.icon
+		.as_ref()?
+		.file_name()
+		.map(|name| name.to_string_lossy())
+}
+
+#[derive(Serialize)]
+struct LaunchAgent<'a, I: Iterator + Clone>
+where
+	I::Item: Serialize,
+{
+	#[serde(rename = "Label")]
+	label:                 String,
+	#[serde(rename = "BundleProgram")]
+	program:               String,
+	#[serde(rename = "ProgramArguments", bound(serialize = "I::Item: Serialize"))]
+	arguments:             Sequence<I>,
+	#[serde(rename = "AssociatedBundleIdentifiers")]
+	bundles:               [&'a str; 1],
+	#[serde(rename = "ProcessType")]
+	process_type:          &'static str,
+	#[serde(rename = "AbandonProcessGroup")]
+	abandon_process_group: bool,
 }

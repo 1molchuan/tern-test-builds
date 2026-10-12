@@ -14,8 +14,11 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
-- Parked panes: a card's color says its state at a glance: idle cards are dimmed, busy ones turn a deep matte shade of the theme's accent and those that need you a deep matte red
-- Parked panes: a card's icon is larger, and a turned card no longer breaks a long word in its title: the title shrinks until the word fits
+- Restyled parked cards, implemented CSS support for text-fit
+
+### Fixed
+
+- Browser blocks open local dev servers at `*.localhost` addresses (such as `http://app.localhost:3000`) instead of refusing them as insecure (macOS), and typing one no longer switches it to `https://`
 
 ## 0.8.1
 

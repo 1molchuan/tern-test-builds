@@ -201,10 +201,9 @@ impl Page {
 
 /// `input` as a web address when it reads as one, else `None`.
 ///
-/// Kept when it names its scheme, `http://` for this machine (`localhost`,
-/// IP addresses), else
-/// `https://` for a dotted host name. `None` for anything else (words,
-/// spaces).
+/// Kept when it names its scheme, `http://` for this machine (`localhost`
+/// and its subdomains, IP addresses), else `https://` for a dotted host
+/// name. `None` for anything else (words, spaces).
 pub fn address(input: &str) -> Option<String> {
 	let text = input.trim();
 	if text.is_empty() || text.chars().any(char::is_whitespace) {
@@ -226,13 +225,20 @@ pub fn address(input: &str) -> Option<String> {
 		_ => host,
 	};
 	let name = name.trim_start_matches('[').trim_end_matches(']');
-	if name == "localhost" || name.parse::<std::net::IpAddr>().is_ok() {
+	if name.parse::<std::net::IpAddr>().is_ok() {
 		return Some(format!("http://{text}"));
 	}
 	let labels_ok = name
 		.split('.')
 		.all(|label| !label.is_empty() && label.chars().all(|c| c.is_alphanumeric() || c == '-'));
-	(name.contains('.') && labels_ok).then(|| format!("https://{text}"))
+	if !labels_ok {
+		return None;
+	}
+	// `localhost` and every name under it are loopback (RFC 6761).
+	if name.rsplit('.').next() == Some("localhost") {
+		return Some(format!("http://{text}"));
+	}
+	name.contains('.').then(|| format!("https://{text}"))
 }
 
 /// What the address field loads for `input`: its [`address`], else a web
@@ -708,6 +714,8 @@ mod tests {
 		assert_eq!(address(" docs.rs/serde?x=1 ").as_deref(), Some("https://docs.rs/serde?x=1"));
 		assert_eq!(address("localhost:3000/app").as_deref(), Some("http://localhost:3000/app"));
 		assert_eq!(address("127.0.0.1:8080").as_deref(), Some("http://127.0.0.1:8080"));
+		assert_eq!(address("app-1.localhost:5173").as_deref(), Some("http://app-1.localhost:5173"));
+		assert_eq!(address("a..localhost"), None);
 		assert_eq!(address("http://example.com").as_deref(), Some("http://example.com"));
 		assert_eq!(address("about:blank").as_deref(), Some("about:blank"));
 		assert_eq!(address("hello"), None);
