@@ -748,16 +748,21 @@ program's memory.
 
 **What shows.** Tern classifies the file by its content, not its extension, and draws it with its media viewer:
 raster images and SVG (zoom and pan, an ⓘ with the picture's facts), 3D models, and PDF, video and audio in the
-platform's reader or player. Anything else shows a card in place of a preview: "No preview" (naming the file's
-kind), "Too large", "Not found", or "LFS object not fetched".
+platform's reader or player. A bar above the viewer names the file (and its `rev`) and holds the viewer's zoom
+menu and ⓘ. A 3D model's material and texture files load from the model's directory (from the same revision with
+`rev`). Anything else shows a card in place of a preview: "No preview" (naming the file's kind), "Too large" (over
+64 MB; a PDF, video or audio file on disk has no limit), "Not found" (naming the path, or the revision), "LFS object
+not fetched", "Not in a git repository", or "Can't read the file" (with the reason).
 
 **Which file.** `path` is absolute, or relative to the pane's working directory (as an `open` action's path
-resolves). For a program running on another machine (ssh, a remote pane), the path is on that machine, and Tern
-reads it from there as it does for file blocks.
+resolves). For a program running on another machine (a remote pane, or a shell that ssh'd into an attached host),
+the path is on that machine, and Tern reads it from there as it does for file blocks; a PDF, video or audio file
+there is copied to this machine first, for the platform's reader or player.
 
 **Revisions.** With `rev`, Tern shows the version git stores instead of the file on disk: the object
 `<rev>:<path relative to its repository root>`, where `rev` is a commit-ish (`HEAD`, a sha, `main~2`) or `:0` for
-the index (stage 0). Git LFS pointers resolve from the local LFS store. Without `rev`, the working-tree file shows.
+the index (stage 0). The repository is the one holding the file's directory, read on the machine it is on, so Git
+LFS pointers resolve from that machine's LFS store. Without `rev`, the working-tree file shows.
 
 **Compare.** `media` nodes of one surface with the same `link` pan and zoom together: zooming into the left of a
 before/after pair zooms the right to the same place.
@@ -793,6 +798,7 @@ program nothing.
 
 ```html
 <div class="sf sf-media" data-id="…">
+	<div class="tn-smedia-bar">…the file's name, its rev, the viewer's controls…</div>
 	…Tern's media viewer…
 </div>
 ```

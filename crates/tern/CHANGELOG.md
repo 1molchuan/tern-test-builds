@@ -14,6 +14,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added media viewer bar UI displaying file names, revision information, and viewer controls
 - Added surface media viewer to render images, media, and 3D files in surface nodes
 - Added synchronized pan and zoom across linked media viewers
 - Added 'media wait' command to wait for all surface media viewers to load and settle
@@ -32,6 +33,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Updated documentation to clarify remote media handling, file size limits, and revision-based loading behavior
 - Git diff media sides now include file bytes directly for improved viewer performance and reliability
 - Updated answer and user tool hover footers to fade in on hover and linger half a second
 - Increased copy and rewind glyph size to 24px with 24px hit boxes for better tap targets

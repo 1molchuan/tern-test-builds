@@ -1,0 +1,7 @@
+# Comparing a changed 3D model: the old slab and the new stand (an upright and a lip added) in two
+# model views side by side, each with its controls and facts.
+ready
+git open media
+zoom
+git diff "models/stand.stl"
+shot git-model
