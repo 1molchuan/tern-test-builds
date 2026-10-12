@@ -53,4 +53,12 @@ impl Caller {
 			Self::Carly { .. } => true,
 		}
 	}
+
+	/// Who the Carly tasks it schedules say made them.
+	pub fn by(&self) -> stencil_carly::By {
+		match self {
+			Self::Plugin(id) => stencil_carly::By::Plugin(id.clone()),
+			Self::Carly { .. } => stencil_carly::By::Carly,
+		}
+	}
 }

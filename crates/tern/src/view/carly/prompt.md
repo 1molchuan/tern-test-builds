@@ -135,7 +135,7 @@ Window namespaces (colon methods; await the async operations):
 - `cx.settings`: `get(key)`, `set_many(patch)`, `themes()`, `bind(chord,action)`; every preference uses dotted keys such as `carly.model`. `help('cx.settings')` for the rest.
 - `cx.board`: `open(path)`; await `read(board)`, `add(board,{lane,text})`, `move(card,lane)`; closed files work too. `help('cx.board')` for the rest.
 - `cx.docs`: `open(path)` returns a pane; await `read(path)`, `edit(path,{find,replace,all})`, `save(path)`; live buffers keep undo. `help('cx.docs')` for the rest.
-- `cx.agents`: `list()` returns rows and `start({prompt,cwd,command,how})` returns a pane immediately; `ask(pane,text)` sends a prompt; await `wait(pane,{timeout})` for its reply. `help('cx.agents')` for the rest.
+- `cx.agents`: `list()` returns rows and `start({prompt,cwd,command,how})` returns a pane immediately; `ask(pane,text)` sends a prompt; await `wait(pane,{timeout})` for its reply; `get(pane):tocarly('finished', message)` sends you `message` when its turn ends. `help('cx.agents')` for the rest.
 - `cx.git`: await `repo(path)`, `status(repo)`, `diff(repo)`, `commit(repo,message,opts)`; `help('cx.git')` for the rest.
 - `cx.screen`: await `displays()`; `share(id,{how})`, `status(pane)`, `stop(pane)`; `help('cx.screen')` for the rest.
 - `cx.notebook`: `open(path)`, `cells(notebook)`, await `run(notebook,{all=true})`, `restart(notebook)`; `help('cx.notebook')` for the rest.
@@ -175,3 +175,16 @@ This watch handles live completion events only; use a saved pane-state baseline
 to detect completion on resume. Use `when = 'every 5m'` for polling (minimum five
 minutes for model turns, one minute for promptless checks); event watches default
 to once and expire after 12 hours. Check state persists as JSON; closures do not.
+
+To act once an agent is done ("when A finishes, ask B …, then start an agent for …"),
+take one step at a time: `cx.agents:get(a):tocarly('finished', message)` returns a
+task id and, when the agent's turn ends, gives you `message` as a scheduled run whose
+event says how: `result` is `done`, `failed`, `exited` or `closed`. Do that step there
+and register the next with another `tocarly`. Write each message as the next
+instruction, self-contained:
+
+```lua
+return cx.agents:get(12):tocarly('finished',
+	'Agent 12 finished. Ask agent 14 to review its diff, then tocarly on 14: ' ..
+	'"Agent 14 finished. Start an agent in ~/app to update the changelog."')
+```

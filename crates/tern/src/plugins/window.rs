@@ -51,7 +51,7 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 11] = [
+const EVENTS: [&str; 12] = [
 	"window_start",
 	"canvas_action",
 	"focus",
@@ -63,6 +63,7 @@ const EVENTS: [&str; 11] = [
 	"command_finished",
 	"cwd",
 	"title",
+	"agent_finished",
 ];
 
 /// The window half of this machine's plugins (`Tern.plugins`). The default
@@ -711,6 +712,10 @@ fn event_table(lua: &Lua, event: &Event) -> mlua::Result<Table> {
 		Event::Title { pane, title } => {
 			t.set("pane", lua_id(*pane))?;
 			t.set("title", title.as_str())?;
+		},
+		Event::AgentFinished { pane, end } => {
+			t.set("pane", lua_id(*pane))?;
+			t.set("result", end.name())?;
 		},
 	}
 	Ok(t)

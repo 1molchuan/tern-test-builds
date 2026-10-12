@@ -17,6 +17,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Breadcrumbs for files**: a file's toolbar names its folders from its repository (else from `~`) with › between them; click one, or run Browse folder…, to look through the files beside it and open another
 - Parked panes: right-click a card in the pile and drag up or down to make the pile larger or smaller; it keeps that size
 - Session switcher: rename or close any session from its row with the pencil and × buttons, or with F2 and ⇧⌘⌫ (Ctrl+Shift+Backspace on Windows and Linux)
+- Carly can chain agents: ask "when the left agent is done, have the right one review it, then start one to update the changelog" and she takes each step as the agent before it finishes; plugins hear the same moment with `tern.on("agent_finished")`
 
 ### Changed
 
@@ -28,6 +29,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Programs running in Tern can ask for Calendar and Reminders access on macOS 14 and later instead of being refused without a prompt
 - Browser blocks open local dev servers at `*.localhost` addresses (such as `http://app.localhost:3000`) instead of refusing them as insecure (macOS), and typing one no longer switches it to `https://`
 - Remote hosts: pasting a screenshot or copied image into Claude Code or into omp inside tmux attaches it instead of reporting an empty clipboard; Tern saves the image on the host and pastes its path
+- Carly: a watch on a block, such as "tell me when this build finishes", no longer goes off as soon as she sets it up or when Tern reopens
 
 ## 0.8.1
 

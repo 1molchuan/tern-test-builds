@@ -6,7 +6,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use mlua::{Table, UserData, UserDataMethods, Value};
+use mlua::{AnyUserData, ObjectLike, Table, UserData, UserDataFields, UserDataMethods, Value};
 use serde_json::{Value as Json, json};
 use stencil_plugins::api::json as wire;
 use stencil_term::{
@@ -28,6 +28,27 @@ pub(super) struct AgentsCx<'a> {
 	/// Who prompts: Carly's prompts mark the agent's turn
 	/// ([`Pane::carly_turn`]).
 	pub(super) caller: Rc<Caller>,
+}
+
+/// An agent block `cx.agents:get` found. It holds only the pane, so it
+/// outlives the `cx` it came from: each method acts in the window of the
+/// call it runs in.
+struct Agent {
+	/// The agent's pane.
+	pane: u64,
+}
+
+impl UserData for Agent {
+	fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
+		fields.add_field_method_get("pane", |_, agent| Ok(lua_id(agent.pane)));
+	}
+
+	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+		methods.add_method("tocarly", |lua, agent, (event, message): (String, String)| {
+			let agents: AnyUserData = super::current(lua)?.get("agents")?;
+			agents.call_method::<u32>("_tocarly", (lua_id(agent.pane), event, message))
+		});
+	}
 }
 
 /// Plain message content, excluding UI chrome, thinking and tool output.
@@ -204,7 +225,12 @@ fn resolve(app: &Tern, spec: Value) -> mlua::Result<u64> {
 			Some(app_id(id as i64))
 		},
 		Value::String(spec) => app.session.resolve(&spec.to_str()?),
-		_ => return Err(mlua::Error::runtime("agent must be a pane id or resolve spec")),
+		Value::UserData(agent) if agent.is::<Agent>() => Some(agent.borrow::<Agent>()?.pane),
+		_ => {
+			return Err(mlua::Error::runtime(
+				"agent must be a pane id, resolve spec or cx.agents:get handle",
+			));
+		},
 	}
 	.ok_or_else(|| mlua::Error::runtime("agent not found"))?;
 	if app
@@ -240,6 +266,39 @@ impl UserData for AgentsCx<'_> {
 				list.push(wire::from_json(lua, &value)?)?;
 			}
 			Ok(list)
+		});
+		methods.add_method("get", |lua, cx, spec: Value| {
+			let app = borrow(&cx.app)?;
+			lua.create_userdata(Agent { pane: resolve(&app, spec)? })
+		});
+		// `Agent::tocarly`: a once-only `agent_finished` watch on the agent
+		// whose prompt is `message`.
+		methods.add_method("_tocarly", |_, cx, (spec, event, message): (Value, String, String)| {
+			if event != "finished" {
+				return Err(mlua::Error::runtime(format!(
+					"tocarly: unknown event `{event}` (finished)"
+				)));
+			}
+			let message = message.trim();
+			if message.is_empty() {
+				return Err(mlua::Error::runtime("tocarly: message must not be blank"));
+			}
+			let mut app = borrow(&cx.app)?;
+			let pane = resolve(&app, spec)?;
+			let title: String = message
+				.lines()
+				.next()
+				.unwrap_or_default()
+				.trim()
+				.chars()
+				.take(60)
+				.collect();
+			let spec = json!({
+				"title": title, "on": "agent_finished", "pane": lua_id(pane), "prompt": message,
+			});
+			crate::view::carly::tasks::add(&mut app, spec, cx.caller.by())
+				.map(|id| id.0)
+				.map_err(mlua::Error::runtime)
 		});
 		methods.add_method("transcript", |lua, cx, (spec, opts): (Value, Option<Table>)| {
 			let last = opts

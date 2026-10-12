@@ -2,23 +2,19 @@
 
 use mlua::{MultiValue, UserDataMethods};
 
-use super::{Caller, Cx, borrow};
+use super::{Cx, borrow};
 
 /// Registers actions and the private bridge used by Carly's persistent plugin
 /// proxy.
 pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 	{
-		use stencil_carly::schedule::{By, TaskId};
+		use stencil_carly::schedule::TaskId;
 		use stencil_plugins::api::json::{from_json, to_json_at};
 
 		methods.add_method("_carly_schedule", |_, cx, spec: mlua::Value| {
 			let mut app = borrow(&cx.app)?;
-			let by = match cx.caller.as_ref() {
-				Caller::Plugin(id) => By::Plugin(id.clone()),
-				Caller::Carly { .. } => By::Carly,
-			};
 			let spec = to_json_at(&spec, "spec")?;
-			crate::view::carly::tasks::add(&mut app, spec, by)
+			crate::view::carly::tasks::add(&mut app, spec, cx.caller.by())
 				.map(|id| id.0)
 				.map_err(mlua::Error::runtime)
 		});
@@ -91,8 +87,7 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 
 #[cfg(test)]
 mod tests {
-	use super::*;
-	use crate::{session::Session, settings::Settings, view::Tern};
+	use crate::{plugins::ops::Caller, session::Session, settings::Settings, view::Tern};
 
 	#[test]
 	fn schedule_api_uses_scoped_callers_and_validates_fields() {

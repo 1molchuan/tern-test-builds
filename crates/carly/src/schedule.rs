@@ -327,7 +327,7 @@ impl When {
 	}
 }
 
-const EVENTS: [&str; 9] = [
+const EVENTS: [&str; 10] = [
 	"command_finished",
 	"pane_closed",
 	"title",
@@ -337,6 +337,7 @@ const EVENTS: [&str; 9] = [
 	"tab_created",
 	"tab_closed",
 	"command_started",
+	"agent_finished",
 ];
 
 impl Task {

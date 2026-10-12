@@ -357,6 +357,38 @@ pub enum Event {
 		/// The title.
 		title: String,
 	},
+	/// An agent's turn ended, or the agent did (`agent_finished`).
+	AgentFinished {
+		/// The agent's pane.
+		pane: u64,
+		/// How it ended.
+		end:  TurnEnd,
+	},
+}
+
+/// How an agent's turn ended ([`Event::AgentFinished`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnEnd {
+	/// It said it finished (OSC 7501 `done`).
+	Done,
+	/// It said it failed (OSC 7501 `error`).
+	Failed,
+	/// Its program exited.
+	Exited,
+	/// Its block was closed while the program ran.
+	Closed,
+}
+
+impl TurnEnd {
+	/// The payload's `result` value.
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Done => "done",
+			Self::Failed => "failed",
+			Self::Exited => "exited",
+			Self::Closed => "closed",
+		}
+	}
 }
 
 impl Event {
@@ -372,6 +404,7 @@ impl Event {
 			Self::CommandFinished { .. } => "command_finished",
 			Self::Cwd { .. } => "cwd",
 			Self::Title { .. } => "title",
+			Self::AgentFinished { .. } => "agent_finished",
 		}
 	}
 }

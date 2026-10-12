@@ -278,6 +278,9 @@ fn trigger(app: &Tern, task: &Task) -> String {
 				("command_finished", Some(pane)) => {
 					format!("block {} finishes a command", lua_id(pane))
 				},
+				("agent_finished", Some(pane)) => {
+					format!("agent {} finishes", lua_id(pane))
+				},
 				_ => event.replace('_', " "),
 			};
 			format!("When {event} · watching, expires {}", local_time(*expires))
@@ -852,6 +855,9 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 				return;
 			},
 		}
+	} else if matches!(&task.when, When::On { event: name, .. } if event["ev"] == name.as_str()) {
+		// A watch without a check tells Carly the event that fired it.
+		Some(event.to_string())
 	} else {
 		None
 	};
@@ -880,7 +886,11 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 	};
 	let mut text = prompt;
 	if let Some(result) = &result {
-		text.push_str("\nCheck result: ");
+		text.push_str(if task.check.is_some() {
+			"\nCheck result: "
+		} else {
+			"\nEvent: "
+		});
 		text.push_str(result);
 	}
 	let now = Timestamp::now();
@@ -963,7 +973,12 @@ pub fn poll(app: &mut Tern) {
 		.tasks()
 		.iter()
 		.filter(|t| {
-			!t.paused && t.window == app.session.window_key() && matches!(t.when, When::On { .. })
+			!t.paused
+				&& t.window == app.session.window_key()
+				&& matches!(t.when, When::On { .. })
+				// Only a check can tell whether its event came while the
+				// window was away; without one, resuming would fire it.
+				&& t.check.is_some()
 		})
 		.map(|t| t.id)
 		.collect();
@@ -1030,6 +1045,9 @@ pub fn events(app: &mut Tern, events: &[Event]) {
 			},
 			Event::Cwd { pane, path } => json!({"pane":lua_id(*pane),"path":path}),
 			Event::Title { pane, title } => json!({"pane":lua_id(*pane),"title":title}),
+			Event::AgentFinished { pane, end } => {
+				json!({"pane":lua_id(*pane),"result":end.name()})
+			},
 		};
 		payload["ev"] = json!(event.name());
 		let tasks: Vec<_> = store(app)
@@ -1149,6 +1167,44 @@ mod tests {
 		assert_eq!(store(&app).state(id)["status"], 1);
 		assert_eq!(store(&app).runs(id)[0].outcome, Outcome::Quiet);
 		assert!(app.carly.turns.is_empty());
+	}
+
+	#[test]
+	fn tocarly_messages_carly_when_its_agent_finishes_and_not_before() {
+		let mut app = app();
+		let agent = app
+			.session
+			.new_agent(std::env::temp_dir(), String::from("omp"), None);
+		let lua = mlua::Lua::new();
+		let carly = Caller::Carly { origin: stencil_carly::Origin::User, turn: 1 };
+		cx::scoped(&lua, &mut app, &carly, |cx| {
+			lua.globals().set("cx", cx)?;
+			lua.globals().set("agent", lua_id(agent))?;
+			lua.load(
+				"
+				a = cx.agents:get(agent)
+				assert(a.pane == agent)
+				assert(not pcall(function() a:tocarly('started', 'Next step.') end))
+				assert(not pcall(function() a:tocarly('finished', '  ') end))
+			",
+			)
+			.exec()
+		})
+		.unwrap();
+		// The handle outlives the call that got it, as a Carly global does.
+		cx::scoped(&lua, &mut app, &carly, |cx| {
+			lua.globals().set("cx", cx)?;
+			lua.load("a:tocarly('finished', 'A finished: ask B to review.')")
+				.exec()
+		})
+		.unwrap();
+		poll(&mut app);
+		assert!(app.carly.turns.is_empty(), "the agent has not finished");
+		let end = crate::plugins::TurnEnd::Done;
+		events(&mut app, &[Event::AgentFinished { pane: agent + 100, end }]);
+		assert!(app.carly.turns.is_empty(), "another agent finished");
+		events(&mut app, &[Event::AgentFinished { pane: agent, end }]);
+		assert_eq!(app.carly.turns.len(), 1);
 	}
 
 	#[test]

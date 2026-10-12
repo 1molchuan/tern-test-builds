@@ -54,6 +54,7 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 use crate::{
 	layout::{Axis, Dir, Floor, Node, Place},
 	limits::{Limits, Room, TabLimits},
+	plugins::TurnEnd,
 	profile, program,
 	settings::{
 		AgentPlacement, BlockKind, CrossSessionClick, Headings, Layout, PaneHeaders, Permission,
@@ -2103,6 +2104,14 @@ impl Session {
 	fn end(&mut self, ids: &[u64]) {
 		tracing::debug!(count = ids.len(), "panes closed");
 		for &id in ids {
+			if self
+				.pane(id)
+				.is_some_and(|p| p.term.is_some() && p.is_agent())
+			{
+				self
+					.plugin_events
+					.push(crate::plugins::Event::AgentFinished { pane: id, end: TurnEnd::Closed });
+			}
 			if self.pane(id).is_some_and(|p| p.body.is_program()) {
 				self.kill(id);
 			}
@@ -3431,6 +3440,8 @@ impl Session {
 		let mut changed = daemon_changed;
 		let mut screens = false;
 		let mut exits = Vec::new();
+		// Agent turns that ended: pane, how.
+		let mut turn_ends = Vec::new();
 		let mut toasts = Vec::new();
 		let mut clipboard = None;
 		// Inbox entries: pane, alert, detail (`None`: the pane's label).
@@ -3623,6 +3634,19 @@ impl Session {
 						if state == Some(State::Done) {
 							pane.turns += 1;
 						}
+						let end = match state {
+							Some(State::Done) => Some(TurnEnd::Done),
+							Some(State::Error) => Some(TurnEnd::Failed),
+							_ => None,
+						};
+						// With a prompt waiting, the agent is about to work
+						// again: the turn that ended is not the one asked for.
+						if let Some(end) = end
+							&& pane.agent_prompt.is_none()
+							&& !pane.agent_pending
+						{
+							turn_ends.push((pane.id, end));
+						}
 						let alert = match state {
 							Some(State::Done) => Some(Alert::Finished),
 							Some(State::Error) => Some(Alert::Failed),
@@ -3685,11 +3709,24 @@ impl Session {
 			}
 		}
 		screens |= self.pump_mirrors(&visible, &held, clock);
+		for (pane, end) in turn_ends {
+			// Only an agent's turns: other programs report status too.
+			if self.pane(pane).is_some_and(Pane::is_agent) {
+				self
+					.plugin_events
+					.push(crate::plugins::Event::AgentFinished { pane, end });
+			}
+		}
 		changed |= crate::plugins::ops::agents::poll(self);
 		self.hook_here(heard, &exits);
 		screens |= self.retry_lens_views(Instant::now());
 		for (id, status) in exits {
 			tracing::debug!(id, status, "pane program exited");
+			if self.pane(id).is_some_and(Pane::is_agent) {
+				self
+					.plugin_events
+					.push(crate::plugins::Event::AgentFinished { pane: id, end: TurnEnd::Exited });
+			}
 			let kept = self.keeps_open(id);
 			if status == 0 && !kept {
 				self.close_pane(id);
@@ -4249,6 +4286,55 @@ mod tests {
 		play(&mut s, 1, &format!("\x1b]9;4;0\x07{COMPLETE}"));
 		assert_eq!(s.pane(other).map(|p| p.turns), Some(0));
 		assert_eq!(entries(&s).first(), Some(&(other, Alert::Waiting, String::from("Complete"))));
+	}
+
+	#[test]
+	fn an_agent_turn_ends_for_plugins_unless_a_prompt_waits_for_it() {
+		let mut s = session();
+		let agent = s.focus_id().expect("a pane");
+		s.split(Axis::Row);
+		let other = s.focus_id().expect("a pane");
+		let mut feeds = Vec::new();
+		for id in [agent, other] {
+			let feed = stencil_term::Inbox::new();
+			let screen = stencil_term::Screen::new(80, 24);
+			s.pane_mut(id).expect("the pane").term =
+				Some(Terminal::remote(screen, Box::new(Played), &feed));
+			feeds.push(feed);
+		}
+		let play = |s: &mut Session, pane: usize, output: &str| {
+			feeds[pane].push(output.as_bytes());
+			s.poll();
+		};
+		let ended = |s: &mut Session| -> Vec<(u64, TurnEnd)> {
+			s.plugin_events
+				.drain(..)
+				.filter_map(|event| match event {
+					crate::plugins::Event::AgentFinished { pane, end } => Some((pane, end)),
+					_ => None,
+				})
+				.collect()
+		};
+		play(&mut s, 0, "\x1b]133;A\x07$ \x1b]133;C;cmdline=omp\x07");
+		play(&mut s, 1, "\x1b]133;A\x07$ \x1b]133;C;cmdline=make\x07");
+		play(&mut s, 0, "\x1b]7501;state=working:app=omp\x07");
+		play(&mut s, 0, "\x1b]7501;state=done:app=omp\x07");
+		assert_eq!(ended(&mut s), [(agent, TurnEnd::Done)]);
+		// Other programs report their status too.
+		play(&mut s, 1, "\x1b]7501;state=working\x07");
+		play(&mut s, 1, "\x1b]7501;state=done\x07");
+		assert_eq!(ended(&mut s), []);
+		// Asked again mid-turn: the turn under way ends before the agent
+		// takes the prompt up, which is no answer to it.
+		play(&mut s, 0, "\x1b]7501;state=working:app=omp\x07");
+		s.pane_mut(agent).expect("the agent").agent_pending = true;
+		play(&mut s, 0, "\x1b]7501;state=done:app=omp\x07");
+		assert_eq!(ended(&mut s), []);
+		play(&mut s, 0, "\x1b]7501;state=working:app=omp\x07");
+		play(&mut s, 0, "\x1b]7501;state=error:app=omp\x07");
+		assert_eq!(ended(&mut s), [(agent, TurnEnd::Failed)]);
+		s.close_pane(agent);
+		assert_eq!(ended(&mut s), [(agent, TurnEnd::Closed)]);
 	}
 
 	#[test]
