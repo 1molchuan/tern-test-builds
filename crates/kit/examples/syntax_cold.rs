@@ -46,6 +46,9 @@ fn main() {
 		("wgsl", "@vertex fn f() -> @builtin(position) vec4f { return vec4f(0.0); }\n"),
 		("hlsl", "float4 f(float4 p : SV_Position) : SV_Target { return p; }\n"),
 		("metal", "fragment half4 f(float4 p [[position]]) { return half4(p); }\n"),
+		("llvm", "define i32 @f(i32 %a) #0 {\n  %r = add nsw i32 %a, 1 ; c\n  ret i32 %r\n}\n"),
+		("x86asm", "f:\n\tmovq\t%rdi, -8(%rbp)  # c\n\tcall\tg@PLT\n"),
+		("arm64", "_f:\n\tstp\tx29, x30, [sp, #-16]!  ; c\n\tbl\t_g\n"),
 	] {
 		let t = Instant::now();
 		let spans = HighlightStream::new(lookup(lang)).push(line);

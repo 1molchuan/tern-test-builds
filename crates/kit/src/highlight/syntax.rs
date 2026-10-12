@@ -9,7 +9,10 @@ use syntect::{
 	util::LinesWithEndings,
 };
 
-use super::token::{Spans, Token};
+use super::{
+	isa::Isa,
+	token::{Spans, Token},
+};
 
 /// A resolved grammar.
 #[derive(Clone, Copy)]
@@ -124,7 +127,21 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["ini", "cfg", "conf", "config"], "INI"),
 	(&["diff", "patch"], "Diff"),
 	(&["gitignore", "gitattributes", "gitmodules"], "Git Ignore"),
+	(&["ll", "llvm", "llvm-ir"], "LLVM IR"),
+	(&["x86asm", "x86", "x86_64", "x86-64", "x64", "amd64", "nasm", "masm"], "x86 Assembly"),
+	(&["arm64", "aarch64"], "ARM64 Assembly"),
+	// Assembly that names no instruction set reads as this machine's (`s`
+	// stays R's, whose grammar claims it; `.s` files resolve in [`language`]).
+	(&["asm", "assembly", "gas"], assembly(Isa::HOST)),
 ];
+
+/// The grammar of `isa`'s assembly.
+const fn assembly(isa: Isa) -> &'static str {
+	match isa {
+		Isa::X86 => "x86 Assembly",
+		Isa::Arm64 => "ARM64 Assembly",
+	}
+}
 
 /// The syntax name `lang` aliases (case-insensitive).
 fn find_alias(lang: &str) -> Option<&'static str> {
@@ -160,11 +177,14 @@ pub fn lookup(lang: &str) -> Option<Lang> {
 /// The grammar for a file path.
 ///
 /// Special file names (`Dockerfile*`, `Containerfile`, `justfile`,
-/// `CMakeLists.txt`, `Makefile`, `.emacs`), else the extension (for a dotfile,
-/// its name after the dot), else the whole file name.
+/// `CMakeLists.txt`, `Makefile`, `.emacs`), assembly (`.s`, `.S`, `.asm`:
+/// the instruction set a word of the path names, else this machine's for
+/// `.s` and x86, NASM's and MASM's, for `.asm`), else the extension (for a
+/// dotfile, its name after the dot), else the whole file name.
 pub fn language(path: &str) -> Option<Lang> {
 	let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
 	let lower = base.to_ascii_lowercase();
+	let ext = lower.rsplit_once('.').map(|(_, ext)| ext);
 	let special = match lower.as_str() {
 		"containerfile" => Some("dockerfile"),
 		"justfile" => Some("just"),
@@ -172,12 +192,13 @@ pub fn language(path: &str) -> Option<Lang> {
 		"makefile" | "gnumakefile" => Some("makefile"),
 		".emacs" => Some("emacs-lisp"),
 		name if name == "dockerfile" || name.starts_with("dockerfile.") => Some("dockerfile"),
+		_ if ext == Some("s") => Some(assembly(Isa::named(path).unwrap_or(Isa::HOST))),
+		_ if ext == Some("asm") => Some(assembly(Isa::named(path).unwrap_or(Isa::X86))),
 		_ => None,
 	};
 	if let Some(lang) = special {
 		return lookup(lang);
 	}
-	let ext = lower.rsplit_once('.').map(|(_, ext)| ext);
 	ext.and_then(lookup).or_else(|| {
 		// Whole file names syntect lists among its extensions (`Gemfile`).
 		syntax_set().find_syntax_by_extension(base).map(Lang)
@@ -766,6 +787,12 @@ mod tests {
 		assert_eq!(name("Shaders.metal"), Some("Metal"));
 		assert_eq!(name("plugins/init.luau"), Some("Lua"));
 		assert_eq!(name("src/app.gleam"), Some("Gleam"));
+		assert_eq!(name("opt/a.ll"), Some("LLVM IR"));
+		assert_eq!(name("arch/arm64/kernel/head.S"), Some("ARM64 Assembly"));
+		assert_eq!(name("runtime/asm_amd64.s"), Some("x86 Assembly"));
+		assert_eq!(name("start.s"), Some(assembly(Isa::HOST)));
+		assert_eq!(name("win/arm64/thunk.asm"), Some("ARM64 Assembly"));
+		assert_eq!(name("boot.asm"), Some("x86 Assembly"));
 		assert_eq!(name("README"), None);
 		assert_eq!(name("data.unknownext"), None);
 	}
@@ -914,6 +941,182 @@ mod tests {
 		assert_eq!(token_at("gleam", code, 9, "type"), Some(Token::Keyword));
 		assert_eq!(token_at("gleam", code, 9, "Circle"), Some(Token::Type));
 		assert_eq!(token_at("gleam", code, 9, "radius"), Some(Token::Property));
+	}
+
+	#[test]
+	fn llvm_ir_folds_into_tokens() {
+		let code = concat!(
+			"; ModuleID = 'a.c'\n",
+			"%struct.P = type { i32, [4 x i8] }\n",
+			"@.str = private constant [3 x i8] c\"h\\0A\\00\", align 1\n",
+			"define dso_local i32 @add(i32 noundef %a, ptr %p) #0 {\n",
+			"entry:\n",
+			"  %0 = load i32, ptr %p, align 4, !tbaa !5\n",
+			"  %call = call i32 (ptr, ...) @printf(ptr @.str, double 1.000000e+00, double \
+			 0x3FF0000000000000)\n",
+			"  br i1 true, label %entry, label %exit\n",
+			"}\n",
+			"!5 = !DILocation(line: 3, scope: !4, flags: DIFlagPrototyped)\n",
+		);
+		assert_eq!(token_at("llvm", code, 0, "ModuleID"), Some(Token::Comment));
+		assert_eq!(token_at("llvm", code, 1, "%struct.P"), Some(Token::Type));
+		assert_eq!(token_at("llvm", code, 1, "type"), Some(Token::Keyword));
+		assert_eq!(token_at("llvm", code, 1, "i32"), Some(Token::Type));
+		assert_eq!(token_at("llvm", code, 1, "4"), Some(Token::Number));
+		assert_eq!(token_at("llvm", code, 1, "x i8"), Some(Token::Operator));
+		assert_eq!(token_at("llvm", code, 2, "@.str"), Some(Token::Variable));
+		assert_eq!(token_at("llvm", code, 2, "private"), Some(Token::Keyword));
+		assert_eq!(token_at("llvm", code, 2, "c\"h"), Some(Token::String));
+		assert_eq!(token_at("llvm", code, 2, "\\0A"), Some(Token::Escape));
+		assert_eq!(token_at("llvm", code, 3, "define"), Some(Token::Keyword));
+		assert_eq!(token_at("llvm", code, 3, "@add"), Some(Token::Function));
+		assert_eq!(token_at("llvm", code, 3, "%a"), Some(Token::Variable));
+		assert_eq!(token_at("llvm", code, 3, "ptr"), Some(Token::Type));
+		assert_eq!(token_at("llvm", code, 3, "#0"), Some(Token::Macro));
+		// A block's label is a name, where a metadata field (`line:`) is a key.
+		assert_eq!(token_at("llvm", code, 4, "entry"), Some(Token::Variable));
+		assert_eq!(token_at("llvm", code, 5, "%0"), Some(Token::Variable));
+		assert_eq!(token_at("llvm", code, 5, "="), Some(Token::Operator));
+		assert_eq!(token_at("llvm", code, 5, "load"), Some(Token::Keyword));
+		assert_eq!(token_at("llvm", code, 5, "4,"), Some(Token::Number));
+		assert_eq!(token_at("llvm", code, 5, "!tbaa"), Some(Token::Macro));
+		assert_eq!(token_at("llvm", code, 6, "..."), Some(Token::Punctuation));
+		assert_eq!(token_at("llvm", code, 6, "@printf"), Some(Token::Function));
+		assert_eq!(token_at("llvm", code, 6, "1.000000e+00"), Some(Token::Number));
+		assert_eq!(token_at("llvm", code, 6, "0x3FF"), Some(Token::Number));
+		assert_eq!(token_at("llvm", code, 7, "true"), Some(Token::Constant));
+		assert_eq!(token_at("llvm", code, 7, "label"), Some(Token::Type));
+		assert_eq!(token_at("llvm", code, 9, "!DILocation"), Some(Token::Type));
+		assert_eq!(token_at("llvm", code, 9, "line"), Some(Token::Property));
+		assert_eq!(token_at("llvm", code, 9, "3"), Some(Token::Number));
+		assert_eq!(token_at("llvm", code, 9, "!4"), Some(Token::Macro));
+		assert_eq!(token_at("llvm", code, 9, "DIFlagPrototyped"), Some(Token::Constant));
+	}
+
+	/// AT&T (compiler output), Intel and NASM syntax in one grammar.
+	#[test]
+	fn x86_assembly_folds_into_tokens() {
+		let code = concat!(
+			"\t.globl\tmain                    # -- Begin function main\n",
+			"main:                                   # @main\n",
+			"\tpushq\t%rbp\n",
+			"\tmovl\t$0, -4(%rbp)\n",
+			"\tleaq\t.L.str(%rip), %rdi\n",
+			"\tcall\tprintf@PLT\n",
+			"\tjne\t.LBB0_2\n",
+			"\tmov\tdword ptr [rbp - 8], 0x1F ; intel\n",
+			"\tlock xadd\tqword ptr [rax], rcx\n",
+			"msg\tdb\t\"hi\\n\", 10, 0FFh\n",
+			"section .text\n",
+			"#include <asm/unistd.h>\n",
+			"\tvmovaps\tzmm1{k1}{z}, zmm2\n",
+		);
+		let x86 = |line, needle| token_at("x86asm", code, line, needle);
+		assert_eq!(x86(0, ".globl"), Some(Token::Macro));
+		assert_eq!(x86(0, "main"), Some(Token::Variable));
+		assert_eq!(x86(0, "Begin"), Some(Token::Comment));
+		assert_eq!(x86(1, "main"), Some(Token::Function));
+		assert_eq!(x86(1, "@main"), Some(Token::Comment));
+		assert_eq!(x86(2, "pushq"), Some(Token::Keyword));
+		assert_eq!(x86(2, "%rbp"), Some(Token::Constant));
+		assert_eq!(x86(3, "$0"), Some(Token::Number));
+		assert_eq!(x86(3, "4("), Some(Token::Number));
+		assert_eq!(x86(3, "("), Some(Token::Punctuation));
+		assert_eq!(x86(3, "%rbp"), Some(Token::Constant));
+		assert_eq!(x86(4, ".L.str"), Some(Token::Variable));
+		assert_eq!(x86(4, "%rip"), Some(Token::Constant));
+		assert_eq!(x86(5, "call"), Some(Token::Keyword));
+		assert_eq!(x86(5, "printf"), Some(Token::Function));
+		assert_eq!(x86(5, "@PLT"), Some(Token::Keyword));
+		assert_eq!(x86(6, "jne"), Some(Token::Keyword));
+		assert_eq!(x86(6, ".LBB0_2"), Some(Token::Function));
+		assert_eq!(x86(7, "dword"), Some(Token::Type));
+		assert_eq!(x86(7, "ptr"), Some(Token::Keyword));
+		assert_eq!(x86(7, "rbp"), Some(Token::Constant));
+		assert_eq!(x86(7, "-"), Some(Token::Operator));
+		assert_eq!(x86(7, "0x1F"), Some(Token::Number));
+		assert_eq!(x86(7, "intel"), Some(Token::Comment));
+		assert_eq!(x86(8, "lock"), Some(Token::Keyword));
+		assert_eq!(x86(8, "xadd"), Some(Token::Keyword));
+		assert_eq!(x86(8, "rcx"), Some(Token::Constant));
+		// NASM data: a label without a colon, then its definition.
+		assert_eq!(x86(9, "msg"), Some(Token::Function));
+		assert_eq!(x86(9, "db"), Some(Token::Macro));
+		assert_eq!(x86(9, "hi"), Some(Token::String));
+		assert_eq!(x86(9, "\\n"), Some(Token::Escape));
+		assert_eq!(x86(9, "0FFh"), Some(Token::Number));
+		assert_eq!(x86(10, "section"), Some(Token::Macro));
+		assert_eq!(x86(10, ".text"), Some(Token::Variable));
+		assert_eq!(x86(11, "#include"), Some(Token::Keyword));
+		assert_eq!(x86(11, "asm/unistd"), Some(Token::String));
+		assert_eq!(x86(12, "zmm1"), Some(Token::Constant));
+		assert_eq!(x86(12, "k1"), Some(Token::Constant));
+		assert_eq!(x86(12, "zmm2"), Some(Token::Constant));
+	}
+
+	/// Apple (clang) and GNU syntax in one grammar; `#` is an immediate
+	/// inside a statement and a comment at its start.
+	#[test]
+	fn arm64_assembly_folds_into_tokens() {
+		let code = concat!(
+			"\t.globl\t_main                           ; -- Begin function main\n",
+			"_main:                                  ; @main\n",
+			"\tstp\tx29, x30, [sp, #-16]!\n",
+			"\tadrp\tx0, l_.str@PAGE\n",
+			"\tadd\tx0, x0, :lo12:.L.str\n",
+			"\tbl\t_printf\n",
+			"\tb.ne\tLBB0_2\n",
+			"\tcbz\tw8, LBB0_3\n",
+			"\tcsel\tw0, w8, wzr, lt\n",
+			"\tld1\t{v0.16b, v1.16b}, [x1], #32\n",
+			"\tadd\tx0, x1, w2, uxtw #2 // scaled\n",
+			"\tmrs\tx8, TPIDR_EL0\n",
+			"#APP\n",
+			"#include <asm/assembler.h>\n",
+			"\tfmov\td0, #1.5\n",
+			"SYM_FUNC_START(memcpy)\n",
+			"\tb.ge\t1b\n",
+		);
+		let arm = |line, needle| token_at("arm64", code, line, needle);
+		assert_eq!(arm(0, ".globl"), Some(Token::Macro));
+		assert_eq!(arm(0, "_main"), Some(Token::Variable));
+		assert_eq!(arm(0, "Begin"), Some(Token::Comment));
+		assert_eq!(arm(1, "_main"), Some(Token::Function));
+		assert_eq!(arm(1, "@main"), Some(Token::Comment));
+		assert_eq!(arm(2, "stp"), Some(Token::Keyword));
+		assert_eq!(arm(2, "x29"), Some(Token::Constant));
+		assert_eq!(arm(2, "sp"), Some(Token::Constant));
+		assert_eq!(arm(2, "["), Some(Token::Punctuation));
+		assert_eq!(arm(2, "#-16"), Some(Token::Number));
+		assert_eq!(arm(2, "!"), Some(Token::Operator));
+		assert_eq!(arm(3, "l_.str"), Some(Token::Variable));
+		assert_eq!(arm(3, "@PAGE"), Some(Token::Keyword));
+		assert_eq!(arm(4, ":lo12:"), Some(Token::Keyword));
+		assert_eq!(arm(4, ".L.str"), Some(Token::Variable));
+		assert_eq!(arm(5, "bl"), Some(Token::Keyword));
+		assert_eq!(arm(5, "_printf"), Some(Token::Function));
+		assert_eq!(arm(6, "b.ne"), Some(Token::Keyword));
+		assert_eq!(arm(6, "ne"), Some(Token::Keyword));
+		assert_eq!(arm(6, "LBB0_2"), Some(Token::Function));
+		assert_eq!(arm(7, "w8"), Some(Token::Constant));
+		assert_eq!(arm(7, "LBB0_3"), Some(Token::Function));
+		assert_eq!(arm(8, "csel"), Some(Token::Keyword));
+		assert_eq!(arm(8, "wzr"), Some(Token::Constant));
+		assert_eq!(arm(8, "lt"), Some(Token::Constant));
+		assert_eq!(arm(9, "{"), Some(Token::Punctuation));
+		assert_eq!(arm(9, "v0.16b"), Some(Token::Constant));
+		assert_eq!(arm(9, "#32"), Some(Token::Number));
+		assert_eq!(arm(10, "uxtw"), Some(Token::Operator));
+		assert_eq!(arm(10, "#2"), Some(Token::Number));
+		assert_eq!(arm(10, "scaled"), Some(Token::Comment));
+		assert_eq!(arm(11, "TPIDR_EL0"), Some(Token::Constant));
+		assert_eq!(arm(12, "APP"), Some(Token::Comment));
+		assert_eq!(arm(13, "#include"), Some(Token::Keyword));
+		assert_eq!(arm(14, "d0"), Some(Token::Constant));
+		assert_eq!(arm(14, "#1.5"), Some(Token::Number));
+		assert_eq!(arm(15, "SYM_FUNC_START"), Some(Token::Keyword));
+		assert_eq!(arm(15, "memcpy"), Some(Token::Variable));
+		assert_eq!(arm(16, "1b"), Some(Token::Function));
 	}
 
 	/// With the JavaScript grammar, TS type annotations corrupted parser

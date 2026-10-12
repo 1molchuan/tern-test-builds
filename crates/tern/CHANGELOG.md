@@ -18,6 +18,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Added Stage::caret method to obtain pane caret position
 - Settings › General › System turns Tern's integration with your system off and back on: Open in Tern and Open with in Explorer on Windows, the tern command on macOS, app menu and Open With entries on Linux; off removes them
 - Command palette: omp is listed under Agents with the other agents you can open, and the agent New agent block opens shows its shortcut there
+- LLVM IR, x86 and ARM64 assembly highlighting for `.ll`, `.s`, `.S` and `.asm` files, and for `llvm`, `x86asm`, `arm64` and `asm` code blocks in Markdown
 
 ### Changed
 

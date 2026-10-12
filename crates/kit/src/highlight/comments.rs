@@ -3,7 +3,7 @@
 //! has no grammar engine; syntect keeps these in `.tmPreferences` metadata
 //! its bundled dump omits anyway).
 
-use super::Grammar;
+use super::{Grammar, isa::Isa};
 
 /// A language's comment delimiters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +23,16 @@ impl Comments {
 const C: Comments = Comments { line: Some("//"), block: Some(("/*", "*/")) };
 /// `#`.
 const HASH: Comments = Comments { line: Some("#"), block: None };
+/// `;`.
+const SEMICOLON: Comments = Comments { line: Some(";"), block: None };
+
+/// GNU as's on `isa`: `#` on x86, `//` on ARM64, `/* */` on both.
+const fn gas(isa: Isa) -> Comments {
+	match isa {
+		Isa::X86 => Comments { line: Some("#"), block: Some(("/*", "*/")) },
+		Isa::Arm64 => C,
+	}
+}
 
 /// (tokens and extensions, delimiters), matched case-insensitively.
 const TABLE: &[(&[&str], Comments)] = &[
@@ -78,9 +88,14 @@ const TABLE: &[(&[&str], Comments)] = &[
 			"ush",
 			"metal",
 			"msl",
+			"arm64",
+			"aarch64",
 		],
 		C,
 	),
+	// NASM, MASM and Windows' ARM64 assembler use `;`, as does LLVM IR.
+	(&["asm", "assembly", "nasm", "masm", "x86asm", "ll", "llvm", "llvm-ir"], SEMICOLON),
+	(&["gas"], gas(Isa::HOST)),
 	(&["proto", "protobuf", "gleam"], Comments { line: Some("//"), block: None }),
 	(&["css"], Comments { line: None, block: Some(("/*", "*/")) }),
 	(
@@ -144,13 +159,18 @@ const TABLE: &[(&[&str], Comments)] = &[
 ];
 
 /// The comment delimiters of `grammar`: a language name or token, or a
-/// path (special file names, else its extension). Unknown: [`Comments::NONE`].
+/// path (special file names, GNU as's for `.s` by its instruction set, else
+/// its extension). Unknown: [`Comments::NONE`].
 pub fn comments(grammar: &Grammar) -> Comments {
 	let token = match grammar {
 		Grammar::Name(name) => name.as_str(),
 		Grammar::Path(path) => {
 			let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
-			base.rsplit_once('.').map_or(base, |(_, ext)| ext)
+			let ext = base.rsplit_once('.').map_or(base, |(_, ext)| ext);
+			if ext.eq_ignore_ascii_case("s") {
+				return gas(Isa::named(path).unwrap_or(Isa::HOST));
+			}
+			ext
 		},
 	};
 	TABLE
@@ -178,6 +198,10 @@ mod tests {
 		assert_eq!(of("i.html").block, Some(("<!--", "-->")));
 		assert_eq!(comments(&Grammar::Name(String::from("lua"))).line, Some("--"));
 		assert_eq!(of("tern.d.luau").line, Some("--"));
+		assert_eq!(of("boot.asm").line, Some(";"));
+		assert_eq!(of("a.ll").line, Some(";"));
+		assert_eq!(of("arch/x86/kernel/head_64.S").line, Some("#"));
+		assert_eq!(of("arch/arm64/kernel/head.S").line, Some("//"));
 		assert_eq!(of("data.json"), Comments::NONE);
 		assert_eq!(of("README"), Comments::NONE);
 	}
