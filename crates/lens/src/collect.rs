@@ -33,7 +33,8 @@ impl Ctx {
 /// A view built from every line so far and the exit status once known.
 type View = fn(&[OutputLine], Option<i32>, &Ctx) -> Option<Node>;
 
-/// Lens that collects every line and builds its view with `f(lines, status)`.
+/// Lens that collects every line and builds its view with `f(lines, status)`,
+/// while running from the lines followed by the tail.
 struct Collect {
 	/// Lens id.
 	id:     &'static str,
@@ -43,6 +44,8 @@ struct Collect {
 	ctx:    Ctx,
 	/// Every line delivered.
 	lines:  Vec<OutputLine>,
+	/// The output after them while running ([`Lens::tail`]).
+	tail:   Vec<OutputLine>,
 	/// Exit status once finished.
 	status: Option<i32>,
 }
@@ -56,14 +59,22 @@ impl Lens for Collect {
 		self.lines.push(line.clone());
 	}
 
+	fn tail(&mut self, lines: Vec<OutputLine>) {
+		self.tail = lines;
+	}
+
 	fn finish(&mut self, status: i32) {
 		self.status = Some(status);
+		self.tail.clear();
 	}
 
 	fn view(&mut self) -> Option<Node> {
 		let _span =
 			tracing::trace_span!("lens_parse", lens = self.id, lines = self.lines.len()).entered();
+		let delivered = self.lines.len();
+		self.lines.append(&mut self.tail);
 		let view = (self.f)(&self.lines, self.status, &self.ctx);
+		self.tail.extend(self.lines.drain(delivered..));
 		if view.is_none() && self.status.is_some() {
 			let reason = if self.lines.is_empty() {
 				"no output"
@@ -76,14 +87,17 @@ impl Lens for Collect {
 	}
 }
 
-/// Lens that collects every line and builds its view with
-/// `f(lines, status, ctx)` (status `None` while running; `f` may return a
-/// live view then).
+/// Lens that collects every line and builds its view with `f(lines, status,
+/// ctx)`.
+///
+/// While running `status` is `None` and `f` may return a live view, its
+/// `lines` ending with the output's live tail, such as a prompt waiting for
+/// input.
 #[must_use]
 pub fn collect(
 	id: &'static str,
 	f: fn(&[OutputLine], Option<i32>, &Ctx) -> Option<Node>,
 	ctx: Ctx,
 ) -> Box<dyn Lens> {
-	Box::new(Collect { id, f, ctx, lines: Vec::new(), status: None })
+	Box::new(Collect { id, f, ctx, lines: Vec::new(), tail: Vec::new(), status: None })
 }

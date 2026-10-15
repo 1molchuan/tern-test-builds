@@ -1282,7 +1282,7 @@ impl Grid {
 		let el = ui!(ui, mirror => <div class="tv-block gone"/>).root;
 		if let Some((top, _)) = block.shown {
 			ui.remove_class(el, "gone");
-			ui.set_style(el, InlineStyle::new().with(P::Top, top));
+			place_block(ui, el, top);
 		}
 		block.copies.push((mirror, el));
 		Some(el)
@@ -2493,7 +2493,7 @@ impl Grid {
 			for el in els {
 				ui.toggle_class(el, "gone", shown.is_none());
 				if let Some((top, _)) = shown {
-					ui.set_style(el, InlineStyle::new().with(P::Top, top));
+					place_block(ui, el, top);
 				}
 			}
 		}
@@ -3396,6 +3396,14 @@ impl Grid {
 #[expect(clippy::cast_possible_truncation, reason = "viewport-sized values")]
 const fn px(v: f64) -> f32 {
 	v as f32
+}
+
+/// Puts block host `el` at viewport y `top`, with `--tv-block-above` the px
+/// of it scrolled above the viewport, so its chrome can keep in sight.
+fn place_block<A: 'static>(ui: &mut Ui<A>, el: NodeId, top: f32) {
+	ui.style(el)
+		.set(P::Top, top)
+		.var("--tv-block-above", Length::Px((-top).max(0.0)));
 }
 
 /// A non-negative row count rounded up.

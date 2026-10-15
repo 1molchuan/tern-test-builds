@@ -22,7 +22,8 @@
 //! quiet so the block reads as command output: a faint
 //! left edge (tinted while running and after a failed exit), a toolbar that
 //! appears top-right on hover or keyboard focus (lens label, the
-//! Native/Raw segmented control, Copy) and a muted foot line with a
+//! Native/Raw segmented control, Copy; on a block taller than the pane, at
+//! the top of what shows) and a muted foot line with a
 //! non-zero exit status and a duration over a second. The element carries
 //! `data-role="lens.<id>"` (unless the node has a `role`) and
 //! `data-state`, for sheets.

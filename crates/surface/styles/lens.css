@@ -90,10 +90,12 @@
 	box-shadow: 0 0 0 1px rgb(from var(--sf-chip) r g b/24%);
 }
 
-/* toolbar: fades in over the output's top-right corner */
+/* toolbar: fades in over the output's top-right corner, or the top of what
+   shows of a block taller than the pane (the terminal's --tv-block-above:
+   px scrolled above it), kept inside the block */
 .sf-block-bar {
 	position: absolute;
-	top: 0;
+	top: clamp(0px, var(--tv-block-above, 0px), calc(100% - 24px));
 	right: 0;
 	z-index: 2;
 	display: flex;

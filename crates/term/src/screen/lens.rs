@@ -4,7 +4,9 @@
 //! cursor row, and until `133;D` its output is diverted there: the parser's
 //! callbacks are re-encoded to canonical bytes, streamed into the block's
 //! `raw` node and fed to a scratch screen (pane width, a few rows) whose rows
-//! become [`OutputLine`]s for the [`Lens`] as they scroll off. The grid is
+//! become [`OutputLine`]s for the [`Lens`] as they scroll off; the rows still
+//! on it reach the lens as its tail before every view while the command runs,
+//! so a prompt waiting for input shows. The grid is
 //! not touched meanwhile, so when the command turns interactive (alternate
 //! screen, input modes, cursor reports, DCS/APC, the byte cap) or the lens
 //! can't read its output, the block goes and every captured byte replays
@@ -43,7 +45,7 @@ pub(super) struct Capture {
 	pending: String,
 	/// Bytes captured so far.
 	len:     usize,
-	/// A line or the finish reached the lens since its last view.
+	/// Output reached the capture since the lens's last view.
 	dirty:   bool,
 	/// The surface clock at the last view.
 	viewed:  Option<u64>,
@@ -88,20 +90,22 @@ impl Capture {
 
 	/// Hands the rows the scratch screen scrolled off to the lens.
 	fn drain_history(&mut self) {
-		let (lens, dirty) = (&mut self.lens, &mut self.dirty);
-		drain_history(&mut self.scratch, &mut self.line, &mut |line| {
-			lens.line(line);
-			*dirty = true;
-		});
+		let lens = &mut self.lens;
+		drain_history(&mut self.scratch, &mut self.line, &mut |line| lens.line(line));
 	}
 
 	/// Hands every remaining row to the lens.
 	fn drain_all(&mut self) {
-		let (lens, dirty) = (&mut self.lens, &mut self.dirty);
-		drain_all(&mut self.scratch, &mut self.line, &mut |line| {
-			lens.line(line);
-			*dirty = true;
-		});
+		let lens = &mut self.lens;
+		drain_all(&mut self.scratch, &mut self.line, &mut |line| lens.line(line));
+	}
+
+	/// The lines [`Self::drain_all`] would hand the lens now, left in place.
+	fn tail(&self) -> Vec<OutputLine> {
+		let mut line = self.line.clone();
+		let mut tail = Vec::new();
+		grid_lines(&self.scratch, &mut line, &mut |l| tail.push(l.clone()));
+		tail
 	}
 
 	/// The op appending the pending bytes to `raw`, if any.
@@ -134,8 +138,14 @@ fn drain_history(scratch: &mut Screen, line: &mut OutputLine, emit: &mut dyn FnM
 /// padding, written before 133;D, is only spaces).
 fn drain_all(scratch: &mut Screen, line: &mut OutputLine, emit: &mut dyn FnMut(&OutputLine)) {
 	drain_history(scratch, line, emit);
-	let grid = std::mem::take(&mut scratch.grid);
-	let used = grid
+	grid_lines(scratch, line, emit);
+}
+
+/// Hands `line` continued by the grid rows of `scratch`, down to its last
+/// row with visible text, to `emit`, ending the last line; the grid stays.
+fn grid_lines(scratch: &Screen, line: &mut OutputLine, emit: &mut dyn FnMut(&OutputLine)) {
+	let used = scratch
+		.grid
 		.iter()
 		.rposition(|row| {
 			row.cells()
@@ -143,7 +153,7 @@ fn drain_all(scratch: &mut Screen, line: &mut OutputLine, emit: &mut dyn FnMut(&
 				.any(|c| !c.is_blank() && !c.ch().is_whitespace())
 		})
 		.map_or(0, |row| row + 1);
-	for row in grid.range(..used) {
+	for row in scratch.grid.range(..used) {
 		push_row(scratch, line, row, emit);
 	}
 	if !line.text.is_empty() {
@@ -415,18 +425,20 @@ impl Screen {
 		cap.scratch.replies.clear();
 		cap.scratch.events.clear();
 		cap.drain_history();
+		cap.dirty = true;
 		if cap.len > LENS_CAP {
 			self.lens_abort();
 		}
 	}
 
-	/// After a feed: streams the captured bytes into `raw` and, at most
-	/// every [`LENS_TICK`] and only after new lines, refreshes the native
-	/// view.
-	pub(super) fn lens_fed(&mut self) {
+	/// After a feed, and on every pump: streams the captured bytes into
+	/// `raw` and, at most every [`LENS_TICK`] and only after new output,
+	/// refreshes the native view with the lens's tail; whether the block
+	/// changed.
+	pub(crate) fn lens_fed(&mut self) -> bool {
 		let now = self.surfaces.clock;
 		let Some(cap) = self.lens.as_deref_mut() else {
-			return;
+			return false;
 		};
 		let _span = tracing::trace_span!("lens_update").entered();
 		let mut ops = Vec::new();
@@ -437,6 +449,8 @@ impl Screen {
 		if cap.dirty && due {
 			cap.dirty = false;
 			cap.viewed = Some(now);
+			let tail = cap.tail();
+			cap.lens.tail(tail);
 			if let Some(view) = cap.lens.view() {
 				let replace = self
 					.surfaces
@@ -447,6 +461,17 @@ impl Screen {
 		}
 		let key = cap.key;
 		self.lens_apply(key, &ops);
+		!ops.is_empty()
+	}
+
+	/// Surface-clock ms until [`Screen::lens_fed`] may refresh a native
+	/// view that output arriving within [`LENS_TICK`] left behind; `None`
+	/// when it shows all the output.
+	pub(crate) fn lens_wait(&self) -> Option<u64> {
+		let cap = self.lens.as_deref().filter(|cap| cap.dirty)?;
+		let tick = u64::try_from(LENS_TICK.as_millis()).unwrap_or(u64::MAX);
+		let due = cap.viewed.map_or(0, |at| at.saturating_add(tick));
+		Some(due.saturating_sub(self.surfaces.clock).max(1))
 	}
 
 	/// `133;D` (or a `133;A` that came without one): the lens reads the

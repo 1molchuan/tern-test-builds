@@ -10,8 +10,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::{
-	CaptureFormat, Config, Event, Invocation, Kind, Lens, Lenses, OutputLine, Screen, Surface,
-	SurfaceEnv, SurfaceId, SurfaceMode, output_lines,
+	CaptureFormat, Config, Event, Inbox, Invocation, Kind, Lens, Lenses, OutputLine, Screen,
+	Surface, SurfaceEnv, SurfaceId, SurfaceMode, Terminal, output_lines,
 };
 
 /// Reads `ls` (a text node per output line) and `cat` (never a view);
@@ -44,6 +44,7 @@ impl Lenses for TestLenses {
 			reads,
 			keeps,
 			lines: Vec::new(),
+			tail: Vec::new(),
 			seen: Arc::clone(&self.seen),
 			views: Arc::clone(&self.views),
 			opened: Arc::clone(&self.opened),
@@ -51,7 +52,8 @@ impl Lenses for TestLenses {
 	}
 }
 
-/// A lens listing its lines as text nodes, or never showing anything.
+/// A lens listing its lines and then its tail as text nodes, or never
+/// showing anything.
 struct Collect {
 	/// Whether it has a view.
 	reads:  bool,
@@ -59,6 +61,8 @@ struct Collect {
 	keeps:  bool,
 	/// Lines so far.
 	lines:  Vec<String>,
+	/// The output after them while running.
+	tail:   Vec<String>,
 	/// Shared with [`TestLenses::seen`].
 	seen:   Arc<Mutex<Vec<OutputLine>>>,
 	/// Shared with [`TestLenses::views`].
@@ -85,13 +89,20 @@ impl Lens for Collect {
 		self.seen.lock().push(line.clone());
 	}
 
-	fn finish(&mut self, _status: i32) {}
+	fn tail(&mut self, lines: Vec<OutputLine>) {
+		self.tail = lines.into_iter().map(|l| l.text).collect();
+	}
+
+	fn finish(&mut self, _status: i32) {
+		self.tail.clear();
+	}
 
 	fn view(&mut self) -> Option<Value> {
 		self.views.fetch_add(1, Ordering::Relaxed);
 		let texts: Vec<Value> = self
 			.lines
 			.iter()
+			.chain(&self.tail)
 			.map(|t| json!({"k": "text", "p": {"text": t}}))
 			.collect();
 		(self.reads && !texts.is_empty()).then(|| json!({"k": "col", "c": texts}))
@@ -229,10 +240,36 @@ fn views_are_throttled_while_running() {
 	assert_eq!(lenses.views.load(Ordering::Relaxed), 2);
 	s.set_surface_clock(2000);
 	s.feed(b"");
-	assert_eq!(lenses.views.load(Ordering::Relaxed), 2, "no new line, no view");
+	assert_eq!(lenses.views.load(Ordering::Relaxed), 2, "no new output, no view");
 	s.feed(b"\x1b]133;D;0\x07");
 	assert_eq!(lenses.views.load(Ordering::Relaxed), 3, "always at the finish");
 	assert_eq!(native(&s).len(), 14);
+}
+
+#[test]
+fn a_prompt_waiting_for_input_shows_once_the_tick_allows() {
+	let (mut screen, _) = lensed(20, 4, 100);
+	screen.set_surface_clock(1000);
+	let inbox = Inbox::new();
+	let mut term = Terminal::remote(screen, Box::new(crate::pty::Silent), &inbox);
+	inbox.push(format!("{}==> Upgrading\r\n", run("ls")).as_bytes());
+	term.pump();
+	assert_eq!(native(term.screen()), ["==> Upgrading"], "the live tail shows");
+	assert_eq!(term.sync_deadline(), None, "nothing held back");
+	// The prompt comes within the tick, with no newline, and output stops.
+	term.screen_mut().set_surface_clock(1100);
+	inbox.push(b"Proceed? [y/N] ");
+	term.pump();
+	assert_eq!(native(term.screen()), ["==> Upgrading"]);
+	assert!(term.sync_deadline().is_some(), "the host wakes for it");
+	term.screen_mut().set_surface_clock(1350);
+	assert!(term.pump(), "the block changed with no output");
+	assert_eq!(native(term.screen()), ["==> Upgrading", "Proceed? [y/N]"]);
+	assert_eq!(term.sync_deadline(), None);
+	// Answered and finished, the tail's lines are delivered once.
+	inbox.push(b"y\r\ndone\r\n\x1b]133;D;0\x07");
+	term.pump();
+	assert_eq!(native(term.screen()), ["==> Upgrading", "Proceed? [y/N] y", "done"]);
 }
 
 #[test]

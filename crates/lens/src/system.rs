@@ -2173,4 +2173,27 @@ mod tests {
 		assert!(items.iter().any(|i| i["p"]["tone"] == "warning"));
 		assert!(items.iter().all(|i| !text(i).contains('#')));
 	}
+
+	#[test]
+	fn a_running_brew_shows_the_prompt_it_waits_on() {
+		let line = "brew upgrade";
+		let inv = Invocation { line, typed: line, cwd: Some(Path::new("/tmp")) };
+		let cmd = Command::parse(&inv).expect("simple command");
+		let mut lens = open(&cmd).expect("recognized");
+		for l in testing::lines("==> Upgrading 1 outdated package:\njq 1.7.1 -> 1.8.1\n") {
+			lens.line(&l);
+		}
+		// Not scrolled off yet, the last line unterminated: the live tail.
+		lens.tail(testing::lines("==> Upgrading jq\nProceed? [y/N] "));
+		let v = lens.view().expect("a live view");
+		let items = find(&v, "item");
+		let last = items.last().expect("the running step");
+		assert_eq!(text(&last["p"]["label"]), "Upgrading jq");
+		assert_eq!(text(&last["p"]["detail"]), "Proceed? [y/N]");
+		assert_eq!(last["p"]["tone"], "pending");
+		// The tail goes at the finish: only delivered lines count.
+		lens.finish(1);
+		let v = lens.view().expect("a final view");
+		assert!(!text(&v).contains("Proceed?"), "{v}");
+	}
 }

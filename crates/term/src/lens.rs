@@ -16,7 +16,9 @@ pub fn output_lines(raw: &str, cols: u16) -> Vec<OutputLine> {
 	Screen::output_lines(raw, cols)
 }
 
-/// Least time between two [`Lens::view`] calls while the command runs.
+/// Least time between two [`Lens::view`] calls while the command runs; output
+/// arriving within it shows at the next tick
+/// ([`crate::Terminal::sync_deadline`]).
 pub const LENS_TICK: Duration = Duration::from_millis(250);
 
 /// Most bytes one block captures; beyond it the capture aborts into the grid.
@@ -57,12 +59,20 @@ pub trait Lens: Send {
 	/// A finished logical output line: wrapped rows joined, `\r` overwrites and
 	/// cursor moves resolved.
 	fn line(&mut self, line: &OutputLine);
+	/// While the command runs, before each `view`: the output after the
+	/// delivered lines, as lines (the last one may be unterminated, a prompt
+	/// waiting for input), replacing the previous tail. Not yet delivered:
+	/// `line` may bring the same text later, and `finish` drops it.
+	fn tail(&mut self, lines: Vec<OutputLine>) {
+		let _ = lines;
+	}
 	/// The command exited with `status`; every line has been delivered.
 	fn finish(&mut self, status: i32);
 	/// The native view as a TSP wire node (`{"k", "p", "c"}`; ids optional, the
 	/// screen assigns missing ones), or `None` while there is nothing to show /
-	/// when the output isn't recognized. Called only after `line`/`finish`
-	/// since the last call, at most every `LENS_TICK` while running.
+	/// when the output isn't recognized. Called only after output or `finish`
+	/// since the last call, at most every `LENS_TICK` while running (and once
+	/// output pauses, at the next tick).
 	fn view(&mut self) -> Option<serde_json::Value>;
 }
 

@@ -382,6 +382,9 @@ pub struct Terminal {
 	/// When the screen predicted the next prompt's bar (an Enter on an empty
 	/// prompt) and still waits for that prompt.
 	predicted_at:    Option<Instant>,
+	/// When a command lens's native view may show the output that arrived
+	/// within its last tick ([`Screen::lens_wait`]).
+	lens_at:         Option<Instant>,
 	/// The screen took a size the program has not been told yet
 	/// ([`Terminal::reflow_pixels`]).
 	untold:          bool,
@@ -606,6 +609,7 @@ impl Terminal {
 			focus: None,
 			held_update: None,
 			predicted_at: None,
+			lens_at: None,
 			untold: false,
 			backlog: Vec::new(),
 			parsed: 0,
@@ -647,6 +651,7 @@ impl Terminal {
 			focus: None,
 			held_update: None,
 			predicted_at: None,
+			lens_at: None,
 			untold: false,
 			backlog: Vec::new(),
 			parsed: 0,
@@ -675,6 +680,7 @@ impl Terminal {
 			focus: None,
 			held_update: None,
 			predicted_at: None,
+			lens_at: None,
 			untold: false,
 			backlog: Vec::new(),
 			parsed: 0,
@@ -804,14 +810,16 @@ impl Terminal {
 		}
 	}
 
-	/// When the held synchronized update times out, or a predicted prompt's
-	/// bar does ([`Screen::prompt_bar_predicted`]), so the host can wake and
-	/// call [`Terminal::pump`] then; None when nothing waits.
+	/// When the held synchronized update times out, a predicted prompt's
+	/// bar does ([`Screen::prompt_bar_predicted`]), or a command lens's
+	/// native view may catch up with output that then paused (a prompt
+	/// waiting for input), so the host can wake and call [`Terminal::pump`]
+	/// then; None when nothing waits.
 	#[must_use]
 	pub fn sync_deadline(&self) -> Option<Instant> {
 		let sync = self.held_update.map(|(_, start)| start + SYNC_TIMEOUT);
 		let predicted = self.predicted_at.map(|at| at + PREDICTION_TIMEOUT);
-		sync.into_iter().chain(predicted).min()
+		sync.into_iter().chain(predicted).chain(self.lens_at).min()
 	}
 
 	/// Parses `bytes` into the screen, copying them to `tee` when given.
@@ -913,6 +921,12 @@ impl Terminal {
 		if changed {
 			self.release_held();
 		}
+		// A lens view the tick held back shows though no more output comes.
+		changed |= self.screen.lens_fed();
+		self.lens_at = self
+			.screen
+			.lens_wait()
+			.map(|ms| Instant::now() + Duration::from_millis(ms));
 		// A predicted prompt that doesn't come in time isn't coming: the bar
 		// it superseded is live again.
 		if self.screen.prompt_bar_predicted() {

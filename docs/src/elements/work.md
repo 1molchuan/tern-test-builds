@@ -595,7 +595,8 @@ output:
 
 - a faint 2px left edge: brighter on hover, tinted `--live` while running and
   `--sf-bad` after a failed exit;
-- a toolbar at the top right that appears on hover or keyboard focus: the lens
+- a toolbar at the top right (of what shows, on a block taller than the pane)
+  that appears on hover or keyboard focus: the lens
   label (icon plus the program and, for `git`, `cargo`, `docker`, `npm`, `kubectl`,
   … its subcommand, skipping `NAME=value` assignments and wrappers such as `sudo`,
   `env`, `time`, `npx`, `uvx`), with the typed `cmd` as tooltip; the Native/Raw
