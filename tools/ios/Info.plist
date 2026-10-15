@@ -68,5 +68,16 @@
 	<string>Tern connects to machines on your network that run tern remote serve.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Tern pairing link</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>tern</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

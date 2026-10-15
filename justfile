@@ -427,6 +427,31 @@ check-tern-web:
 tern-ios *args:
     tools/ios/build.sh device {{ args }}
 
+# TERN_IOS_IDENTITY and TERN_IOS_PROFILE default to Can's development certificate and provisioning
+# profile; args go to build.sh. Prints cargo's `Finished` line and the app path, or on failure the
+# compiler errors (else the log's last 20 lines: actool, codesign, …).
+# Build a signed Tern.app for an iOS device and verify its signature (`signed-ok`), e.g. `just tern-ios-signed --release`.
+[group('ios')]
+tern-ios-signed *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export TERN_IOS_IDENTITY="${TERN_IOS_IDENTITY:-86C0142AEA0EEC36A960B468125EBA61C1C3CCDF}"
+    export TERN_IOS_PROFILE="${TERN_IOS_PROFILE:-$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/0cd734cb-3ba8-41af-9f16-0e893b78b6f4.mobileprovision}"
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    if ! tools/ios/build.sh device {{ args }} >"$log" 2>&1; then
+        grep -A1 '^error' "$log" || tail -n 20 "$log"
+        exit 1
+    fi
+    grep -E 'Finished `|Tern.app$' "$log"
+    codesign --verify --strict target/ios/device/Tern.app && echo signed-ok
+
+# Build a signed release Tern.app and install it on DEVICE (a name or id from `xcrun devicectl list devices`).
+[group('ios')]
+tern-ios-install device:
+    tools/ios/build.sh device --release
+    DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" xcrun devicectl device install app --device '{{ device }}' target/ios/device/Tern.app
+
 # Build Tern.app for the simulator, install, launch it (args after `--` go to Tern) and screenshot.
 [group('ios')]
 tern-ios-sim *args:

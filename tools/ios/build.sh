@@ -9,8 +9,8 @@
 # `__TEXT,__entitlements` section rather than into the signature, which the
 # simulator refuses for an ad-hoc identity.
 # device: aarch64-apple-ios, signed when TERN_IOS_IDENTITY (a codesigning
-# identity) and TERN_IOS_PROFILE (a .mobileprovision for so.stencil.tern) are
-# set; otherwise left unsigned.
+# identity) and TERN_IOS_PROFILE (a .mobileprovision for so.stencil.tern or the
+# team's wildcard) are set; otherwise left unsigned.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -105,6 +105,10 @@ elif [[ -n ${TERN_IOS_IDENTITY:-} && -n ${TERN_IOS_PROFILE:-} ]]; then
 	entitlements=$(mktemp)
 	security cms -D -i "$TERN_IOS_PROFILE" >"$entitlements.plist"
 	plutil -extract Entitlements xml1 -o "$entitlements" "$entitlements.plist"
+	# A wildcard profile (TEAM.*, Xcode's team profile) grants TEAM.<bundle id>:
+	# as Xcode does, the signature names the app's own identifier.
+	bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+	sed -i '' "s|\.\*</string>|.$bundle</string>|" "$entitlements"
 	codesign --force --sign "$TERN_IOS_IDENTITY" --entitlements "$entitlements" "$app"
 else
 	echo "build.sh: $app is unsigned (set TERN_IOS_IDENTITY and TERN_IOS_PROFILE to sign it)" >&2
