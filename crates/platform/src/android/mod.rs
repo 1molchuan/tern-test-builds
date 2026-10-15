@@ -1,7 +1,7 @@
 //! NativeActivity host: the activity's one window, its `ANativeWindow` as
 //! the GPU surface, and the activity's looper as the event loop
-//! (`android-activity`). The library's `android_main` hands the activity
-//! over ([`set_activity`]) before [`run`](crate::run).
+//! (`android-activity`). The app's `android_main` hands the activity over
+//! ([`init`]) before [`run`](crate::run).
 //!
 //! The system destroys the window whenever the app leaves the screen and
 //! creates a new one when it returns: the app hears
@@ -22,6 +22,7 @@
 //! ([`crate::camera`]).
 
 pub mod associations;
+mod boot;
 pub(crate) mod camera;
 #[path = "../ios/gesture.rs"]
 #[allow(dead_code, reason = "Apple Pencil's helpers have no use on Android")]
@@ -33,6 +34,7 @@ pub mod spelling;
 
 use std::{
 	cell::{Cell, RefCell},
+	ffi::CStr,
 	rc::Rc,
 	sync::{
 		Arc, OnceLock,
@@ -55,15 +57,40 @@ use crate::{App, Event, Point, Rect, Size, WindowOptions, conventions::Press, me
 /// The activity `android_main` received.
 static ACTIVITY: OnceLock<AndroidApp> = OnceLock::new();
 
-/// Hands the activity `android_main` received to the host; call it before
+/// Readies the process for the app and hands the host the activity
+/// `android_main` received; call it first thing there, before
 /// [`run`](crate::run).
-pub fn set_activity(activity: AndroidApp) {
+///
+/// An app has no home directory: `HOME` becomes the app's internal storage
+/// (where `~/.config` and the like go) and `TMPDIR` its cache. Standard
+/// output and error, which Android discards, go to logcat under `log_tag`.
+/// HTTPS clients get Android's trust manager (`rustls-platform-verifier`).
+///
+/// # Panics
+/// When the certificate verifier cannot reach the activity through JNI.
+///
+/// # Example
+/// ```ignore
+/// #[unsafe(no_mangle)]
+/// fn android_main(activity: AndroidApp) {
+/// 	stencil_platform::android::init(activity, c"tern");
+/// 	stencil_platform::run(options, app);
+/// }
+/// ```
+pub fn init(activity: AndroidApp, log_tag: &'static CStr) {
+	if let Some(files) = activity.internal_data_path() {
+		// SAFETY: `android_main` runs before the app starts any thread, and
+		// the activity's Java threads leave the environment alone.
+		unsafe { boot::set_home(&files) };
+	}
+	boot::log_to_logcat(log_tag);
+	boot::init_certificate_verifier(&activity).expect("initialize Android's certificate verifier");
 	if ACTIVITY.set(activity).is_err() {
 		tracing::warn!("activity already set");
 	}
 }
 
-/// The activity [`set_activity`] handed over.
+/// The activity [`init`] handed over.
 pub fn activity() -> Option<&'static AndroidApp> {
 	ACTIVITY.get()
 }
@@ -250,13 +277,13 @@ struct Looper {
 	running:  bool,
 }
 
-/// Runs `app` in the activity [`set_activity`] handed over until the system
+/// Runs `app` in the activity [`init`] handed over until the system
 /// destroys it.
 pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	let activity = ACTIVITY
 		.get()
 		.cloned()
-		.expect("android_main must call stencil_platform::android::set_activity before run");
+		.expect("android_main must call stencil_platform::android::init before run");
 	tracing::info!(title = %options.title, "app launched");
 	let state = Rc::new(State::new(activity));
 	state.read_config();

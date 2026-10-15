@@ -4,9 +4,10 @@
 #   tools/android/build.sh [--release]
 #
 # aarch64-linux-android (phones and the Apple Silicon emulator): cargo builds
-# libtern.so (crates/tern-android) with the NDK's clang (tools/android/env.sh),
-# aapt2 links the manifest and launcher icons against the platform's
-# android.jar, the stripped library goes in as lib/arm64-v8a/libtern.so beside
+# stencil-tern's library as a cdylib (its `android_main` is the activity's
+# entry point) with the NDK's clang (tools/android/env.sh), aapt2 links the
+# manifest and launcher icons against the platform's android.jar, the
+# stripped library goes in as lib/arm64-v8a/libtern.so beside
 # the NDK's libc++_shared.so. A pinned D8 packages rustls-platform-verifier's
 # Android trust manager and its Kotlin runtime into classes.dex, and
 # the APK is aligned and signed with the debug keystore (made on first use,
@@ -26,7 +27,9 @@ done
 
 target=aarch64-linux-android
 rustup target add "$target" >/dev/null
-cargo build -p stencil-tern-android --lib --target "$target" ${flags[@]+"${flags[@]}"}
+# Only this build links the library as a shared object: desktop builds of
+# stencil-tern keep it an rlib.
+cargo rustc -p stencil-tern --lib --crate-type cdylib --target "$target" ${flags[@]+"${flags[@]}"}
 
 tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 platform=$(ls -d "$ANDROID_HOME"/platforms/android-* | sort -V | tail -1)
@@ -105,7 +108,7 @@ mkdir -p "$work/apk/lib/arm64-v8a"
 java -cp "$deps/$r8" com.android.tools.r8.D8 --release --min-api "$ANDROID_API" --lib "$platform/android.jar" \
 	--output "$work/apk" "$work/verifier/classes.jar" "$deps/$kotlin"
 "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip --strip-debug \
-	-o "$work/apk/lib/arm64-v8a/libtern.so" "target/$target/$profile/libtern.so"
+	-o "$work/apk/lib/arm64-v8a/libtern.so" "target/$target/$profile/libstencil_tern.so"
 # The C++ runtime the C++ dependencies (Luau, SQLite's tooling) link to.
 cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/$target/libc++_shared.so" \
 	"$work/apk/lib/arm64-v8a/"

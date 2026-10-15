@@ -111,24 +111,26 @@ pub fn request_access(done: Box<dyn FnOnce(bool) + Send>) {
 		done(false);
 		return;
 	}
-	let watch = thread::Builder::new().name(String::from("camera-permission")).spawn(move || {
-		let start = Instant::now();
-		let answer = loop {
-			thread::sleep(Duration::from_millis(200));
-			if access() {
-				break true;
-			}
-			let paused = PAUSES.load(Ordering::Acquire) > pauses;
-			let back = RESUMES.load(Ordering::Acquire) > resumes;
-			if back || (!paused && start.elapsed() > NO_DIALOG) || start.elapsed() > GIVE_UP {
-				// Once back, the grant may land a beat after the resume.
-				thread::sleep(Duration::from_millis(300));
-				break access();
-			}
-		};
-		tracing::info!(granted = answer, "camera permission answered");
-		done(answer);
-	});
+	let watch = thread::Builder::new()
+		.name(String::from("camera-permission"))
+		.spawn(move || {
+			let start = Instant::now();
+			let answer = loop {
+				thread::sleep(Duration::from_millis(200));
+				if access() {
+					break true;
+				}
+				let paused = PAUSES.load(Ordering::Acquire) > pauses;
+				let back = RESUMES.load(Ordering::Acquire) > resumes;
+				if back || (!paused && start.elapsed() > NO_DIALOG) || start.elapsed() > GIVE_UP {
+					// Once back, the grant may land a beat after the resume.
+					thread::sleep(Duration::from_millis(300));
+					break access();
+				}
+			};
+			tracing::info!(granted = answer, "camera permission answered");
+			done(answer);
+		});
 	if let Err(error) = watch {
 		tracing::warn!(%error, "cannot watch for the camera permission");
 	}
@@ -138,12 +140,23 @@ pub fn request_access(done: Box<dyn FnOnce(bool) + Send>) {
 fn display_rotation() -> u32 {
 	let quarter = with_activity(|env, activity| {
 		let manager = env
-			.call_method(activity, jni_str!("getWindowManager"), jni_sig!("()Landroid/view/WindowManager;"), &[])?
+			.call_method(
+				activity,
+				jni_str!("getWindowManager"),
+				jni_sig!("()Landroid/view/WindowManager;"),
+				&[],
+			)?
 			.l()?;
 		let display = env
-			.call_method(&manager, jni_str!("getDefaultDisplay"), jni_sig!("()Landroid/view/Display;"), &[])?
+			.call_method(
+				&manager,
+				jni_str!("getDefaultDisplay"),
+				jni_sig!("()Landroid/view/Display;"),
+				&[],
+			)?
 			.l()?;
-		env.call_method(&display, jni_str!("getRotation"), jni_sig!("()I"), &[])?.i()
+		env.call_method(&display, jni_str!("getRotation"), jni_sig!("()I"), &[])?
+			.i()
 	});
 	quarter.map_or(0, |q| u32::try_from(q.rem_euclid(4)).unwrap_or(0) * 90)
 }
@@ -151,17 +164,17 @@ fn display_rotation() -> u32 {
 /// A running camera: the NDK objects in the order they were made, undone
 /// in reverse on drop.
 pub struct Camera {
-	manager:   NonNull<ffi::ACameraManager>,
-	device:    *mut ffi::ACameraDevice,
-	container: *mut ffi::ACaptureSessionOutputContainer,
-	output:    *mut ffi::ACaptureSessionOutput,
-	target:    *mut ffi::ACameraOutputTarget,
-	request:   *mut ffi::ACaptureRequest,
-	session:   *mut ffi::ACameraCaptureSession,
+	manager:           NonNull<ffi::ACameraManager>,
+	device:            *mut ffi::ACameraDevice,
+	container:         *mut ffi::ACaptureSessionOutputContainer,
+	output:            *mut ffi::ACaptureSessionOutput,
+	target:            *mut ffi::ACameraOutputTarget,
+	request:           *mut ffi::ACaptureRequest,
+	session:           *mut ffi::ACameraCaptureSession,
 	/// The frames' reader, after everything that feeds it.
-	reader:    Option<ImageReader>,
+	reader:            Option<ImageReader>,
 	/// The reader's window, which the camera draws into.
-	window:    Option<NativeWindow>,
+	window:            Option<NativeWindow>,
 	/// What the device's callbacks point at.
 	device_callbacks:  Box<ffi::ACameraDevice_StateCallbacks>,
 	/// What the session's callbacks point at.
@@ -225,11 +238,18 @@ fn check(status: ffi::camera_status_t, call: &str) -> Result<(), CameraError> {
 fn pick(manager: *mut ffi::ACameraManager) -> Result<(String, u32), CameraError> {
 	let mut list = ptr::null_mut();
 	// SAFETY: `manager` is live and `list` is written on success.
-	check(unsafe { ffi::ACameraManager_getCameraIdList(manager, &raw mut list) }, "listing cameras")?;
+	check(
+		unsafe { ffi::ACameraManager_getCameraIdList(manager, &raw mut list) },
+		"listing cameras",
+	)?;
 	// SAFETY: a successful call wrote a list of `numCameras` C strings.
 	let ids: Vec<String> = unsafe {
 		let ids = (0..(*list).numCameras as usize)
-			.map(|i| CStr::from_ptr(*(*list).cameraIds.add(i)).to_string_lossy().into_owned())
+			.map(|i| {
+				CStr::from_ptr(*(*list).cameraIds.add(i))
+					.to_string_lossy()
+					.into_owned()
+			})
 			.collect();
 		ffi::ACameraManager_deleteCameraIdList(list);
 		ids
@@ -241,20 +261,23 @@ fn pick(manager: *mut ffi::ACameraManager) -> Result<(String, u32), CameraError>
 		};
 		let mut meta = ptr::null_mut();
 		// SAFETY: as above; `meta` is freed below.
-		let status =
-			unsafe { ffi::ACameraManager_getCameraCharacteristics(manager, c_id.as_ptr(), &raw mut meta) };
+		let status = unsafe {
+			ffi::ACameraManager_getCameraCharacteristics(manager, c_id.as_ptr(), &raw mut meta)
+		};
 		if status != ffi::camera_status_t::ACAMERA_OK {
 			continue;
 		}
 		// SAFETY: `meta` is live until freed; entries are read before.
 		let (back, orientation) = unsafe {
-			let facing = entry(meta, ffi::acamera_metadata_tag::ACAMERA_LENS_FACING.0)
-				.map(|e| *e.data.u8_);
+			let facing =
+				entry(meta, ffi::acamera_metadata_tag::ACAMERA_LENS_FACING.0).map(|e| *e.data.u8_);
 			let orientation = entry(meta, ffi::acamera_metadata_tag::ACAMERA_SENSOR_ORIENTATION.0)
 				.map_or(0, |e| *e.data.i32_);
 			ffi::ACameraMetadata_free(meta);
 			let back = facing
-				== Some(ffi::acamera_metadata_enum_acamera_lens_facing::ACAMERA_LENS_FACING_BACK.0 as u8);
+				== Some(
+					ffi::acamera_metadata_enum_acamera_lens_facing::ACAMERA_LENS_FACING_BACK.0 as u8,
+				);
 			(back, u32::try_from(orientation.rem_euclid(360)).unwrap_or(0))
 		};
 		if back {
@@ -269,7 +292,10 @@ fn pick(manager: *mut ffi::ACameraManager) -> Result<(String, u32), CameraError>
 ///
 /// # Safety
 /// `meta` must be live; the entry's data lives as long as it.
-unsafe fn entry(meta: *const ffi::ACameraMetadata, tag: u32) -> Option<ffi::ACameraMetadata_const_entry> {
+unsafe fn entry(
+	meta: *const ffi::ACameraMetadata,
+	tag: u32,
+) -> Option<ffi::ACameraMetadata_const_entry> {
 	let mut entry = std::mem::MaybeUninit::<ffi::ACameraMetadata_const_entry>::zeroed();
 	// SAFETY: the caller keeps `meta` live; `entry` is written on success.
 	let status = unsafe { ffi::ACameraMetadata_getConstEntry(meta, tag, entry.as_mut_ptr()) };
@@ -283,7 +309,8 @@ pub fn open(mut sink: Sink) -> Result<Camera, CameraError> {
 		return Err(CameraError::Denied);
 	}
 	// SAFETY: no arguments; null only when the service is missing.
-	let manager = NonNull::new(unsafe { ffi::ACameraManager_create() }).ok_or(CameraError::NoCamera)?;
+	let manager =
+		NonNull::new(unsafe { ffi::ACameraManager_create() }).ok_or(CameraError::NoCamera)?;
 	let mut camera = Camera {
 		manager,
 		device: ptr::null_mut(),
@@ -325,7 +352,9 @@ pub fn open(mut sink: Sink) -> Result<Camera, CameraError> {
 			}
 		}))
 		.map_err(|e| CameraError::Failed(format!("image listener: {e}")))?;
-	let window = reader.window().map_err(|e| CameraError::Failed(format!("reader window: {e}")))?;
+	let window = reader
+		.window()
+		.map_err(|e| CameraError::Failed(format!("reader window: {e}")))?;
 	let window_ptr = window.ptr().as_ptr();
 	camera.reader = Some(reader);
 	camera.window = Some(window);
@@ -337,12 +366,26 @@ pub fn open(mut sink: Sink) -> Result<Camera, CameraError> {
 	unsafe {
 		let callbacks = ptr::from_mut(&mut *camera.device_callbacks);
 		check(
-			ffi::ACameraManager_openCamera(manager.as_ptr(), c_id.as_ptr(), callbacks, &raw mut camera.device),
+			ffi::ACameraManager_openCamera(
+				manager.as_ptr(),
+				c_id.as_ptr(),
+				callbacks,
+				&raw mut camera.device,
+			),
 			"opening the camera",
 		)?;
-		check(ffi::ACaptureSessionOutputContainer_create(&raw mut camera.container), "output container")?;
-		check(ffi::ACaptureSessionOutput_create(window_ptr, &raw mut camera.output), "session output")?;
-		check(ffi::ACaptureSessionOutputContainer_add(camera.container, camera.output), "adding the output")?;
+		check(
+			ffi::ACaptureSessionOutputContainer_create(&raw mut camera.container),
+			"output container",
+		)?;
+		check(
+			ffi::ACaptureSessionOutput_create(window_ptr, &raw mut camera.output),
+			"session output",
+		)?;
+		check(
+			ffi::ACaptureSessionOutputContainer_add(camera.container, camera.output),
+			"adding the output",
+		)?;
 		check(
 			ffi::ACameraDevice_createCaptureSession(
 				camera.device,
@@ -405,8 +448,16 @@ unsafe extern "C" fn disconnected(_context: *mut c_void, _device: *mut ffi::ACam
 	tracing::warn!("camera disconnected");
 }
 
-unsafe extern "C" fn device_error(_context: *mut c_void, _device: *mut ffi::ACameraDevice, error: c_int) {
+unsafe extern "C" fn device_error(
+	_context: *mut c_void,
+	_device: *mut ffi::ACameraDevice,
+	error: c_int,
+) {
 	tracing::warn!(error, "camera error");
 }
 
-const unsafe extern "C" fn session_state(_context: *mut c_void, _session: *mut ffi::ACameraCaptureSession) {}
+const unsafe extern "C" fn session_state(
+	_context: *mut c_void,
+	_session: *mut ffi::ACameraCaptureSession,
+) {
+}
