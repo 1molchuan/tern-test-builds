@@ -325,6 +325,8 @@ pub enum Command {
 	SwitchHost,
 	/// Connect to a remote host (address or a tailnet peer).
 	AddRemoteHost,
+	/// Show a QR code the phone's camera scans to connect to this machine.
+	ConnectMobile,
 	/// Pick a host to open a new session on.
 	NewSessionOnHost,
 	/// Pick a remote host to disconnect from.
@@ -434,7 +436,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 208] = [
+	pub const ALL: [Self; 209] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -448,6 +450,7 @@ impl Command {
 		Self::CloseSession,
 		Self::SwitchHost,
 		Self::AddRemoteHost,
+		Self::ConnectMobile,
 		Self::NewSessionOnHost,
 		Self::DisconnectHost,
 		Self::UpdateRemoteHost,
@@ -815,6 +818,7 @@ impl Command {
 			Self::OpenUrlInPip => "Open URL in picture in picture",
 			Self::SwitchHost => "Switch host…",
 			Self::AddRemoteHost => "Add remote host…",
+			Self::ConnectMobile => "Connect from mobile…",
 			Self::NewSessionOnHost => "New session on host…",
 			Self::DisconnectHost => "Disconnect from host…",
 			Self::UpdateRemoteHost => "Update remote host…",
@@ -1042,6 +1046,7 @@ impl Command {
 			Self::OpenUrlInPip => "open_url_in_pip",
 			Self::SwitchHost => "switch_host",
 			Self::AddRemoteHost => "add_remote_host",
+			Self::ConnectMobile => "connect_mobile",
 			Self::NewSessionOnHost => "new_session_on_host",
 			Self::DisconnectHost => "disconnect_host",
 			Self::UpdateRemoteHost => "update_remote_host",
@@ -1271,6 +1276,7 @@ impl Command {
 			Self::MovePaneToSession => Icon::Layers,
 			Self::SwitchHost => Icon::Server,
 			Self::AddRemoteHost | Self::NewSessionOnHost => Icon::Plus,
+			Self::ConnectMobile => Icon::Smartphone,
 			Self::DisconnectHost => Icon::X,
 			Self::UpdateRemoteHost => Icon::Download,
 			Self::SendToCloud => Icon::Rocket,
@@ -1369,6 +1375,8 @@ impl Command {
 			Self::UpdateRemoteHost => hosts::update::any(app),
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 			Self::UpdateRemoteHost => false,
+			// A machine that serves its sessions: macOS and Linux.
+			Self::ConnectMobile => cfg!(all(unix, not(target_os = "ios"))),
 			// A local tab with a pane in a git checkout, while no send runs (signed in for Stencil
 			// Cloud).
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -1956,6 +1964,11 @@ impl Command {
 			},
 			Self::AddRemoteHost => {
 				hosts::open_dialog(app, "");
+				return;
+			},
+			Self::ConnectMobile => {
+				#[cfg(all(unix, not(target_os = "ios")))]
+				super::pair::open(app);
 				return;
 			},
 			Self::NewSessionOnHost => {

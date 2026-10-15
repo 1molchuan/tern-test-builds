@@ -700,8 +700,12 @@ pub fn poll(app: &mut Tern) {
 		.waits
 		.iter()
 		.any(|(_, wait)| matches!(wait, Pending::Lua(_)))
-		|| matches!(app.carly.world, Some(Pending::Lua(_)))
 	{
+		return;
+	}
+	// The `carly tool` world commands run where omp does, not on iOS.
+	#[cfg(not(target_os = "ios"))]
+	if matches!(app.carly.world, Some(Pending::Lua(_))) {
 		return;
 	}
 	let Some(state) = &app.carly.lua else {

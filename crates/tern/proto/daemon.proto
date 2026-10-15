@@ -1203,6 +1203,9 @@ message PaneState {
   optional string acp_session = 17;
   // Its tab's resource ceilings it was started with, kept when it restarts.
   TabLimits limits = 18;
+  // The omp it ran understands `--restore` (it set `omp_restore`), which a
+  // restart relaunches it with.
+  bool omp_restore = 19;
 }
 
 // What the daemon keeps on disk so that a daemon started after it crashed

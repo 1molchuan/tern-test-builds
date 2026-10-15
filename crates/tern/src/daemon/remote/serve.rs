@@ -53,6 +53,7 @@ use super::{
 	limit::{Limiter, Source},
 	login,
 	overlay::{self, Infra},
+	pair,
 	policy::{self, Origin, Pam, Policy},
 	proto::{self, ClientMsg, ServerMsg},
 	service::Service,
@@ -119,6 +120,9 @@ enum Mode {
 		policy:     Policy,
 		/// Their `authorized_keys`.
 		authorized: PathBuf,
+		/// The service's state directory: its "Connect from mobile" offers
+		/// ([`pair`]).
+		state:      PathBuf,
 	},
 	/// Root: any user the policy (re-read per connection) allows, through a
 	/// real login.
@@ -538,7 +542,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		let Some(dir) = state_dir(true, args.state_dir.as_deref()) else {
 			return fail("no config directory for the host key; pass --state-dir DIR");
 		};
-		(Mode::User { account, policy, authorized }, dir)
+		(Mode::User { account, policy, authorized, state: dir.clone() }, dir)
 	} else {
 		if !root {
 			return fail("the system service runs as root; pass --user to serve only yourself");
@@ -1243,7 +1247,7 @@ async fn authenticate(
 	attempt: &mut Attempt,
 ) -> Result<Authed, Cause> {
 	let io = |e: io::Error| Cause::Handshake(e.to_string());
-	let ClientMsg::Hello { version, user, tailscale, keys, prior, update } =
+	let ClientMsg::Hello { version, user, tailscale, keys, prior, update, pair } =
 		proto::read_client(recv).await.map_err(io)?
 	else {
 		return Err(Cause::Handshake(String::from("did not start with hello")));
@@ -1259,6 +1263,9 @@ async fn authenticate(
 	}
 	let policy = server.policy().map_err(Cause::Policy)?;
 	attempt.policy = Some(policy.describe());
+	if let Some(secret) = pair {
+		pair_key(server, secret, keys.first().cloned()).await?;
+	}
 	let from = peer.origin();
 	// Tailscale only when the policy turns it on and the connection came in
 	// directly over the Tailscale interface (a tailnet source address alone
@@ -1369,6 +1376,35 @@ async fn authenticate(
 	Ok(Authed { identity: Identity::chain(prior, hop), account, update })
 }
 
+/// A hello carrying a "Connect from mobile" secret: consumes the offer and
+/// authorizes `key` (the first offered) in the served user's
+/// `authorized_keys`, on a blocking thread, before the usual challenge
+/// (which the key must still pass). Only a user's own service pairs.
+async fn pair_key(server: &Arc<Server>, secret: String, key: Option<String>) -> Result<(), Cause> {
+	let Mode::User { authorized, state, .. } = &server.mode else {
+		return Err(Cause::Pair(String::from("pairing is for a user's own service")));
+	};
+	let (authorized, state) = (authorized.clone(), state.clone());
+	let now = jiff::Timestamp::now();
+	let today = now.strftime("%Y-%m-%d").to_string();
+	let admitted = tokio::task::spawn_blocking(move || {
+		pair::admit(&state, &secret, key.as_deref(), &authorized, now.as_second(), &today)
+	})
+	.await
+	.map_err(|e| Cause::Handshake(e.to_string()))?;
+	match admitted {
+		Ok((key, added)) => {
+			tracing::info!(
+				key = %auth::fingerprint(&key),
+				added,
+				"a device paired with a Connect from mobile code"
+			);
+			Ok(())
+		},
+		Err(error) => Err(Cause::Pair(error.to_string())),
+	}
+}
+
 /// The offered key that gets the challenge, with what it may log in as.
 struct Chosen {
 	/// Its place among the offered keys.
@@ -1435,6 +1471,9 @@ enum Cause {
 	Handshake(String),
 	/// The access policy could not be read.
 	Policy(String),
+	/// A "Connect from mobile" code that admitted no key (expired, used,
+	/// or not an Ed25519 key offered first).
+	Pair(String),
 	/// No offered key (nor Tailscale identity) may act as the user: the
 	/// keys' [`KeyCheck`]s say what each lacked.
 	NoKey,
@@ -1466,6 +1505,7 @@ impl fmt::Display for Denial {
 		match &self.cause {
 			Cause::Handshake(why) => f.write_str(why)?,
 			Cause::Policy(why) => write!(f, "the access policy cannot be read: {why}")?,
+			Cause::Pair(why) => write!(f, "pairing refused: {why}")?,
 			Cause::NoKey if keys.is_empty() && *ignored == 0 => f.write_str("no SSH key offered")?,
 			Cause::NoKey => f.write_str("no offered key may log in")?,
 			Cause::Proof { fingerprint, why } => {
@@ -2502,7 +2542,12 @@ mod tests {
 			let mut outcomes = Vec::new();
 			for (key, policy) in cases {
 				let server = Arc::new(Server {
-					mode:    Mode::User { account: me.clone(), policy, authorized: authorized.clone() },
+					mode:    Mode::User {
+						account:    me.clone(),
+						policy,
+						authorized: authorized.clone(),
+						state:      dir.path().to_path_buf(),
+					},
 					host:    String::from("test"),
 					limiter: Mutex::new(Limiter::default()),
 					pending: Semaphore::new(1),
@@ -2520,6 +2565,7 @@ mod tests {
 					keys:      vec![openssh(key)],
 					prior:     Vec::new(),
 					update:    false,
+					pair:      None,
 				};
 				let config = tls::client_config(vec![pinned.clone()], Arc::default(), IDLE)
 					.expect("client config");
@@ -2617,7 +2663,12 @@ mod tests {
 			Policy::parse(&format!("[[allow]]\nidentity = \"*\"\nusers = [\"{}\"]\n", me.name))
 				.expect("parses");
 		let server = Arc::new(Server {
-			mode:    Mode::User { account: me.clone(), policy, authorized },
+			mode:    Mode::User {
+				account: me.clone(),
+				policy,
+				authorized,
+				state: dir.path().join("state"),
+			},
 			host:    String::from("test"),
 			limiter: Mutex::new(Limiter::default()),
 			pending: Semaphore::new(4),
@@ -2656,6 +2707,7 @@ mod tests {
 			known_hosts,
 			timeout: Duration::from_secs(10),
 			window: String::new(),
+			pair: None,
 		};
 
 		// The acceptance says what the service is.
@@ -2683,5 +2735,98 @@ mod tests {
 			std::thread::sleep(Duration::from_millis(20));
 		}
 		assert_eq!(server.restart.exe.lock().as_deref(), Some(install.exe()));
+	}
+
+	/// A phone with a fresh key scans a "Connect from mobile" code: a wrong
+	/// code lets nothing in, the right one authorizes its key once, and from
+	/// then on it connects without any code (the spent one alone is
+	/// refused).
+	#[test]
+	fn a_fresh_device_pairs_once_with_a_code_and_reconnects_without_it() {
+		use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
+
+		use super::super::{
+			HostSpec, KnownHosts,
+			client::{self, Auth, Options},
+		};
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let state = dir.path().join("state");
+		let host = tls::HostKey::load_or_create(&state).expect("host key");
+		let phone = crate::sshkey::PrivateKey::ed25519("tern@iphone").expect("key");
+		let key_file = dir.path().join("id_ed25519");
+		std::fs::write(&key_file, phone.to_openssh()).expect("key file");
+		let authorized = dir.path().join("ssh/authorized_keys");
+		let me = Account::current().expect("an account");
+		let server = Arc::new(Server {
+			mode:    Mode::User {
+				account:    me.clone(),
+				policy:     Policy::own_keys(&me.name),
+				authorized: authorized.clone(),
+				state:      state.clone(),
+			},
+			host:    String::from("test"),
+			limiter: Mutex::new(Limiter::default()),
+			pending: Semaphore::new(4),
+			whois:   Arc::new(Semaphore::new(1)),
+			preauth: PRE_AUTH,
+			live:    Mutex::new(HashMap::new()),
+			next:    AtomicU64::new(0),
+			install: None,
+			restart: Restart::default(),
+		});
+		let (bound, addr) = crossbeam_channel::bounded(1);
+		let served = Arc::clone(&server);
+		let config = tls::server_config(&host, IDLE).expect("config");
+		std::thread::spawn(move || {
+			let runtime = tokio::runtime::Builder::new_current_thread()
+				.enable_all()
+				.build()
+				.expect("runtime");
+			runtime.block_on(async move {
+				let endpoint =
+					Endpoint::server(config, SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind");
+				let _ = bound.send(endpoint.local_addr().expect("addr"));
+				accept_loop(served, endpoint).await;
+			});
+		});
+		let addr = addr.recv().expect("the service listens");
+		let spec: HostSpec = format!("{}@127.0.0.1:{}", me.name, addr.port())
+			.parse()
+			.expect("spec");
+		let known_hosts = dir.path().join("known_hosts");
+		KnownHosts::at(&known_hosts)
+			.trust(&spec.authority(), host.fingerprint())
+			.expect("pin");
+		let options = |pair: Option<String>| Options {
+			auth: Auth::KeyFile(key_file.clone()),
+			known_hosts: known_hosts.clone(),
+			timeout: Duration::from_secs(10),
+			window: String::new(),
+			pair,
+		};
+		let listed = || {
+			std::fs::read_to_string(&authorized).is_ok_and(|text| {
+				crate::sshkey::authorized_keys(&text).any(|e| e.key.blob() == phone.public().blob())
+			})
+		};
+		let now = jiff::Timestamp::now().as_second();
+		let offer = pair::mint(&state, now).expect("an offer");
+
+		assert!(client::service_of(&spec, &options(None)).is_err(), "an unknown key");
+		let wrong = URL_SAFE_NO_PAD.encode([3; pair::SECRET_LEN]);
+		assert!(client::service_of(&spec, &options(Some(wrong))).is_err(), "a wrong code");
+		assert!(!listed(), "nothing authorized");
+		assert!(pair::pending(&state, &offer.id, now), "the code is still good");
+
+		client::service_of(&spec, &options(Some(offer.secret.clone()))).expect("paired");
+		assert!(listed(), "the phone's key is authorized");
+		assert!(!pair::pending(&state, &offer.id, now), "the code is spent");
+
+		client::service_of(&spec, &options(None)).expect("reconnects without a code");
+		assert!(
+			client::service_of(&spec, &options(Some(offer.secret))).is_err(),
+			"a spent code is refused, whatever the key"
+		);
 	}
 }

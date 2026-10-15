@@ -84,8 +84,9 @@ html.lay-studio {
 .tb-row .kbds {
 	display: none;
 }
-/* Phone widths (the iOS client): the open tab keeps the room. The host and
-   session names shorten, and the block tools stay in the palette. */
+/* Narrow windows (the iOS client takes the phone shell instead, phone.css):
+   the open tab keeps the room. The host and session names shorten, and the
+   block tools stay in the palette. */
 @media (max-width: 600px) {
 	html #tabbar {
 		.tb-tools,

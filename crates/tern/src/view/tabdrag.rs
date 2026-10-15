@@ -141,7 +141,7 @@ pub fn arm(app: &mut Tern, list: List, tab: u64, ev: &Event) {
 	};
 	cancel(app);
 	// The rail's tab bar is a column.
-	let vertical = list == List::Vertical || app.session.settings.layout == Layout::Rail;
+	let vertical = list == List::Vertical || super::shell::layout(app) == Some(Layout::Rail);
 	let host = host(app, list);
 	app.ui.set_pointer_capture(host);
 	let zoom = app.ui.current_zoom(host);

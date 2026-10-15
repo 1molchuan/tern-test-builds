@@ -91,6 +91,8 @@ pub mod menus;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod navworld;
 pub mod notebook;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod pair;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod omp;
 #[cfg(not(target_arch = "wasm32"))]
@@ -100,6 +102,7 @@ pub mod panedrag;
 pub mod park;
 pub mod pathask;
 pub mod peek;
+pub mod phone;
 pub mod picker;
 pub mod picture;
 pub mod pip;
@@ -125,6 +128,7 @@ pub mod sessions;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sessworld;
 pub mod shell;
+pub mod softkeys;
 pub mod sidebar;
 pub mod sqlite;
 pub mod stage;
@@ -185,6 +189,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("picker.css", "../../styles/picker.css"),
 	sheet!("sessions.css", "../../styles/sessions.css"),
 	sheet!("hosts.css", "../../styles/hosts.css"),
+	sheet!("pair.css", "../../styles/pair.css"),
 	sheet!("style.css", "../../styles/style.css"),
 	sheet!("tern-prefs.css", "../../styles/prefs.css"),
 	sheet!("files.css", "../../styles/files.css"),
@@ -221,6 +226,8 @@ const SHEETS: &[Sheet] = &[
 	sheet!("git-prefs.css", "../../styles/git-prefs.css"),
 	sheet!("carly.css", "../../styles/carly.css"),
 	sheet!("carly-block.css", "../../styles/carly-block.css"),
+	// Last: the phone shell restyles the window's chrome.
+	sheet!("phone.css", "../../styles/phone.css"),
 ];
 
 /// Where a clipboard paste waiting for the host goes ([`Tern::paste`]).
@@ -321,6 +328,10 @@ pub struct Tern {
 	pub thumbs:         thumbs::Thumbs,
 	/// Three fingers swiping between tabs.
 	pub tabswipe:       tabswipe::TabSwipe,
+	/// The phone shell: its top bar and drawer.
+	pub phone:          phone::Phone,
+	/// The software keyboard on a touch client: what raises it, its key row.
+	pub softkeys:       softkeys::SoftKeys,
 	/// The window's wake until the first frame is up (then the session's
 	/// shells start; see [`window`]).
 	pub launch:         window::Launch,
@@ -427,6 +438,9 @@ pub struct Tern {
 	/// The Cloud environment… sheet, while it is open.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub cloud_env:      cloud_env::Sheet,
+	/// The Connect from mobile sheet ([`pair`]).
+	#[cfg(all(unix, not(target_os = "ios")))]
+	pub pair:           pair::Sheet,
 	/// What the git blocks and the Files pane's git tabs share.
 	pub git:            git::Git,
 	/// Carly, the assistant: her pill, last answer and agent.
@@ -489,6 +503,8 @@ impl Tern {
 			park: park::View::default(),
 			thumbs: thumbs::Thumbs::default(),
 			tabswipe: tabswipe::TabSwipe::default(),
+			phone: phone::Phone::default(),
+			softkeys: softkeys::SoftKeys::default(),
 			launch: window::Launch::default(),
 			sync_wake: None,
 			screens_stale: false,
@@ -543,6 +559,8 @@ impl Tern {
 			cloud: cloud::View::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			cloud_env: cloud_env::Sheet::default(),
+			#[cfg(all(unix, not(target_os = "ios")))]
+			pair: pair::Sheet::default(),
 			git,
 			carly: carly::Carly::default(),
 			#[cfg(not(target_arch = "wasm32"))]
@@ -570,6 +588,7 @@ impl Tern {
 		peek::mount(&mut app);
 		park::mount(&mut app);
 		tabswipe::mount(&mut app);
+		softkeys::mount(&mut app);
 		zoom::mount(&mut app);
 		pip::mount(&mut app);
 		sessions::mount(&mut app);
@@ -580,6 +599,8 @@ impl Tern {
 		update::mount(&mut app);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		cloud::mount(&mut app);
+		#[cfg(all(unix, not(target_os = "ios")))]
+		pair::mount(&mut app);
 		git::mount(&mut app);
 		carly::mount(&mut app);
 		app.render();
@@ -609,6 +630,7 @@ impl Tern {
 		self.apply_text_snap();
 		self.apply_theme();
 		plugins::sync_css(self);
+		phone::apply(self);
 		shell::sync(self);
 		zoom::sync(self);
 		picker::sync_style(self);
@@ -627,6 +649,8 @@ impl Tern {
 		// render rather than with whatever renders next.
 		tabbar::sync(self);
 		tabdrag::sync(self);
+		phone::sync(self);
+		softkeys::sync(self);
 		git::sync(self);
 		prefs::sync(self);
 		files::sync(self);
@@ -743,6 +767,8 @@ impl Tern {
 		cloud::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		cloud_env::poll(self);
+		#[cfg(all(unix, not(target_os = "ios")))]
+		pair::poll(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		crate::plugins::pending::poll(self);
 		carly::poll(self);
@@ -813,6 +839,7 @@ impl Tern {
 		stage::sync(self);
 		tabbar::sync(self);
 		tabdrag::sync(self);
+		phone::sync(self);
 		peek::screens_changed(self);
 		park::dodge(self);
 		find::sync(self);

@@ -3,7 +3,7 @@
 //!
 //! The skeleton is the ambient glow, the vertical tab column's `#sidebar`, the
 //! panel, the drag band an auto-hidden column leaves in rail and studio, the
-//! tab bar and the status line.
+//! tab bar and the status line, and the phone shell's top bar and drawer.
 
 use stencil_ui::ui;
 
@@ -27,18 +27,25 @@ pub fn mount(app: &mut Tern) {
 	super::sidebar::mount(app);
 	super::stage::mount(app);
 	super::tabbar::mount(app);
+	super::phone::mount(app);
 	super::find::mount(app);
 	super::palette::mount(app);
 }
 
-/// Sets the layout class on `<html>` (`lay-<name>`) and when panes wear
-/// their headers (`tn-heads-<never|split|always>`).
+/// The layout framing the terminals: the setting's, none while the phone
+/// shell stands in for it ([`super::phone`]).
+pub fn layout(app: &Tern) -> Option<Layout> {
+	(!super::phone::on(app)).then_some(app.session.settings.layout)
+}
+
+/// Sets the layout class on `<html>` (`lay-<name>`, none under the phone
+/// shell) and when panes wear their headers (`tn-heads-<never|split|always>`).
 pub fn sync(app: &mut Tern) {
-	let layout = app.session.settings.layout;
+	let layout = layout(app);
 	let heads = app.session.settings.pane_headers;
 	let html = app.ui.root();
 	for each in Layout::ALL {
-		app.ui.toggle_class(html, class(each), each == layout);
+		app.ui.toggle_class(html, class(each), Some(each) == layout);
 	}
 	for each in PaneHeaders::ALL {
 		app.ui.toggle_class(html, each.class(), each == heads);

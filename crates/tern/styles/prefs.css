@@ -97,6 +97,9 @@
 	> .pf-scroll {
 		zoom: var(--tn-zoom, 1);
 	}
+}
+/* wherever the sheet hangs (the phone shell lays it over the whole window, phone.css) */
+.pf.sheet {
 	/* a larger font outgrows the strip of page icons: it wraps onto a second line rather than clipping */
 	.pf-groups {
 		flex-wrap: wrap;

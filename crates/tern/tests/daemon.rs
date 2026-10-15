@@ -622,24 +622,76 @@ fn a_restored_shell_resumes_the_omp_it_was_running_and_not_one_that_ended() {
 	let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Which omp a [`fake_omp`] stands in for.
+#[derive(Clone, Copy)]
+enum OmpBuild {
+	/// One that understands `--restore`: it sets `omp_restore` before it
+	/// reports its session file.
+	Restoring,
+	/// One from before `--restore`.
+	Older,
+}
+
 /// A stand-in omp, `omp` in a directory of its own: it reports the session
-/// file beside it (`session.jsonl`), says `omp-up`, and keeps what it was
-/// run with, if anything (a fork's arguments), in `argv` beside itself.
-fn fake_omp(dir: &Path) -> PathBuf {
+/// file beside it (`session.jsonl`) as `build` does, says `omp-up`, and
+/// keeps what it was run with, if anything (a fork's or a restart's
+/// arguments), in `argv` beside itself.
+fn fake_omp(dir: &Path, build: OmpBuild) -> PathBuf {
 	std::fs::create_dir_all(dir).expect("omp's directory");
 	std::fs::write(dir.join("session.jsonl"), b"{}\n").expect("the session file");
 	let omp = dir.join("omp");
-	let script = r#"#!/bin/sh
+	let restore = match build {
+		OmpBuild::Restoring => r"printf '\033]1337;SetUserVar=omp_restore=MQ==\007'",
+		OmpBuild::Older => "",
+	};
+	let script = format!(
+		r#"#!/bin/sh
 here=$(dirname "$0")
 if [ $# -gt 0 ]; then printf '%s\n' "$@" > "$here/argv"; fi
 file=$(printf %s "$here/session.jsonl" | base64 | tr -d '\n')
+{restore}
 printf '\033]1337;SetUserVar=omp_session_file=%s\007' "$file"
 echo omp-up
 exec sleep 30
-"#;
+"#
+	);
 	std::fs::write(&omp, script).expect("omp");
 	std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).expect("chmod");
 	omp
+}
+
+#[test]
+fn an_omp_that_understands_restore_is_relaunched_with_it_after_a_crash() {
+	let mut d = daemon_with("restore", &[("SHELL", "/bin/sh")]);
+	let dir = std::env::temp_dir().join(format!("tern-restore-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	let restoring = fake_omp(&dir.join("restoring"), OmpBuild::Restoring);
+	let older = fake_omp(&dir.join("older"), OmpBuild::Older);
+	let (client, welcome) = connect(&d.socket);
+	let (a, b) = (welcome.ids + 1, welcome.ids + 2);
+	let restoring = restoring.to_str().expect("UTF-8");
+	let older = older.to_str().expect("UTF-8");
+	let _a = client.spawn(pane(a, "/bin/sh", &["-l", "-c", restoring]), Config::default());
+	let _b = client.spawn(pane(b, "/bin/sh", &["-l", "-c", older]), Config::default());
+	capture_until(&client, a, "the omp that restores", |t| t.contains("omp-up"));
+	capture_until(&client, b, "the older omp", |t| t.contains("omp-up"));
+	// The structure is saved at once, with the sessions the omps reported.
+	client.publish(format!(r#"{{"panes":[{{"id":{a}}},{{"id":{b}}}]}}"#));
+	let state = d.state();
+	eventually("the state file", || state.exists().then_some(()));
+	d.crash_and_restart();
+
+	let _ = connect(&d.socket);
+	let argv = |omp: &str| {
+		eventually("the relaunch's arguments", || {
+			std::fs::read_to_string(dir.join(omp).join("argv")).ok()
+		})
+	};
+	let file = dir.join("restoring/session.jsonl");
+	assert_eq!(argv("restoring"), format!("--restore\n{}\n", file.display()));
+	let file = dir.join("older/session.jsonl");
+	assert_eq!(argv("older"), format!("--resume\n{}\n", file.display()), "it only resumes");
+	let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -647,7 +699,7 @@ fn an_omp_forks_into_a_focused_block_beside_it_that_runs_its_command_on_a_fork()
 	let d = daemon_with("fork", &[("SHELL", "/bin/sh")]);
 	let dir = std::env::temp_dir().join(format!("tern-fork-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&dir);
-	let omp = fake_omp(&dir);
+	let omp = fake_omp(&dir, OmpBuild::Older);
 	// A window's tab: the omp as its agent command, a shell below it.
 	let (window, _) = connect(&d.socket);
 	let (cli, _) = connect_cli(&d.socket);

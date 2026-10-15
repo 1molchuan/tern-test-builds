@@ -225,6 +225,15 @@
 //!   users too) until its window passes.
 
 //!
+//! # Connect from mobile
+//!
+//! A window shows a one-time code as a QR code (`tern://pair?…`, [`pair`]);
+//! the phone's camera opens it in Tern, which pins the host key it names
+//! and connects by endpoint id with the code's secret in its hello. A
+//! user's own service that still holds the offer appends the phone's first
+//! offered (Ed25519) key to the user's `authorized_keys`, then challenges
+//! it as usual; the system service refuses pairing.
+//!
 //! # Cloud boot
 //!
 //! `tern remote boot FILE` provisions a cloud machine and serves it or builds
@@ -269,6 +278,10 @@ mod limit;
 mod login;
 #[cfg(not(target_arch = "wasm32"))]
 mod overlay;
+// "Connect from mobile": the link every client reads; offers on the
+// serving side.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod pair;
 #[cfg(all(unix, not(target_os = "ios")))]
 mod pam;
 #[cfg(all(unix, not(target_os = "ios")))]

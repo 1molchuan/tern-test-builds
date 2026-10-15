@@ -271,6 +271,7 @@ fn options(dir: &Path, key: &Path) -> Options {
 		known_hosts: dir.join("known_hosts"),
 		timeout:     Duration::from_secs(10),
 		window:      String::new(),
+		pair:        None,
 	}
 }
 

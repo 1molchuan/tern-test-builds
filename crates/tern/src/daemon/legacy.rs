@@ -82,6 +82,7 @@ pub fn state_v7(bytes: &[u8]) -> Result<State, DecodeError> {
 				program,
 				args,
 				omp_session_file,
+				omp_restore: false,
 				acp_session: None,
 				cwd,
 				width,

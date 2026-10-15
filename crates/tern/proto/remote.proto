@@ -49,6 +49,11 @@ message ClientMsg {
     // rather than reaching a session: the host starts none. Sent only to
     // a service whose `Accepted.service.updates` said it takes one.
     bool update = 6;
+    // A one-time pairing secret (base64url) the host's "Connect from
+    // mobile" code carried: a user-mode service that still holds the offer
+    // authorizes the first key in `keys` before challenging it. Unset on
+    // every other connection, and from builds before pairing.
+    optional string pair = 7;
   }
   // The signature the challenge asked for.
   message Proof {

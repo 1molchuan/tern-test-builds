@@ -623,6 +623,17 @@ fn host_items(app: &Tern) -> Vec<Item> {
 			keys:   Command::AddRemoteHost.keys(),
 			danger: false,
 		});
+		if Command::ConnectMobile.available(app) {
+			out.push(Item {
+				action: Action::Run(Command::ConnectMobile),
+				group:  "Add".into(),
+				icon:   Command::ConnectMobile.icon(),
+				label:  Command::ConnectMobile.label().to_owned(),
+				sub:    String::from("scan a code with your iPhone"),
+				keys:   Command::ConnectMobile.keys(),
+				danger: false,
+			});
+		}
 	}
 	out
 }

@@ -670,6 +670,116 @@ fn system_next(access: &Path, existing: bool, allow: &[String]) {
 	println!("Later, `sudo tern remote update` brings it to the newest build.");
 }
 
+/// Installs this user's own service as `tern remote install --user` does
+/// (files already there are kept) and starts it: "Connect from mobile"'s
+/// "Allow connections from your devices" ([`super::pair`]). Blocks.
+///
+/// # Errors
+/// What failed, for people.
+pub(super) fn enable_user() -> Result<(), String> {
+	let _span = tracing::debug_span!("remote_enable_user").entered();
+	let exe = std::env::current_exe()
+		.and_then(|e| e.canonicalize())
+		.map_err(|e| format!("Tern's own program: {e}"))?;
+	let account = Account::current().ok_or("this user has no password database entry")?;
+	let state = serve::state_dir(true, None).ok_or("no config directory for the host key")?;
+	let env = proxy_env();
+	let service = Service {
+		exe:   &exe,
+		state: &state,
+		pass:  true,
+		allow: &[],
+		env:   &env,
+		home:  Some(&account.home),
+	};
+	let root = Path::new("/");
+	for file in files(&service, root) {
+		match install(root, &file) {
+			Ok(true) => tracing::info!(path = %file.path.display(), "remote service file written"),
+			Ok(false) => {},
+			Err(error) => return Err(format!("{}: {error}", file.path.display())),
+		}
+	}
+	HostKey::load_or_create(&state).map_err(|e| format!("host key: {e}"))?;
+	start_user(&account)
+}
+
+/// Starts `account`'s installed user service with its service manager
+/// (one already running is left so).
+fn start_user(account: &Account) -> Result<(), String> {
+	use std::process::{Command, Stdio};
+	let run = |program: &str, args: &[&str]| {
+		Command::new(program)
+			.args(args)
+			.stdin(Stdio::null())
+			.stdout(Stdio::null())
+			.stderr(Stdio::piped())
+			.output()
+			.map_err(|e| format!("{program}: {e}"))
+	};
+	let failed = |output: &std::process::Output, what: &str| {
+		let said = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+		if said.is_empty() {
+			format!("{what} failed ({})", output.status)
+		} else {
+			format!("{what}: {said}")
+		}
+	};
+	if cfg!(target_os = "macos") {
+		let domain = format!("gui/{}", account.uid);
+		let plist = user_service_path(&account.home);
+		let plist = plist.to_string_lossy();
+		let plist: &str = &plist;
+		let loaded = run("launchctl", &["bootstrap", domain.as_str(), plist])?;
+		if !loaded.status.success() && !user_running() {
+			// Loaded already but stopped: start it again.
+			let job = format!("{domain}/{LAUNCHD_LABEL}");
+			let kicked = run("launchctl", &["kickstart", "-k", job.as_str()])?;
+			if !kicked.status.success() {
+				return Err(failed(&kicked, "launchctl kickstart"));
+			}
+		}
+	} else {
+		let reloaded = run("systemctl", &["--user", "daemon-reload"])?;
+		if !reloaded.status.success() {
+			return Err(failed(&reloaded, "systemctl --user daemon-reload"));
+		}
+		let started = run("systemctl", &["--user", "enable", "--now", SYSTEMD_UNIT])?;
+		if !started.status.success() {
+			return Err(failed(&started, "systemctl --user enable --now"));
+		}
+	}
+	Ok(())
+}
+
+/// Whether this user's own service runs now, as its service manager says.
+/// Blocks.
+pub(super) fn user_running() -> bool {
+	use std::process::{Command, Stdio};
+	let Some(account) = Account::current() else {
+		return false;
+	};
+	if cfg!(target_os = "macos") {
+		let job = format!("gui/{}/{LAUNCHD_LABEL}", account.uid);
+		Command::new("launchctl")
+			.args(["print", job.as_str()])
+			.stdin(Stdio::null())
+			.stderr(Stdio::null())
+			.output()
+			.is_ok_and(|out| {
+				out.status.success() && String::from_utf8_lossy(&out.stdout).contains("state = running")
+			})
+	} else {
+		Command::new("systemctl")
+			.args(["--user", "is-active", "--quiet", SYSTEMD_UNIT])
+			.stdin(Stdio::null())
+			.stdout(Stdio::null())
+			.stderr(Stdio::null())
+			.status()
+			.is_ok_and(|s| s.success())
+	}
+}
+
 /// What to do after installing `account`'s user service.
 fn user_next(account: &Account) {
 	if let Err(why) = super::ensure_sharing_on() {

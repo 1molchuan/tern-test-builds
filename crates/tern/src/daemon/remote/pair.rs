@@ -1,0 +1,728 @@
+//! "Connect from mobile": one-time pairing offers, and the `tern://pair`
+//! link that carries one from a host's window to a phone.
+//!
+//! The host's window mints an offer ([`mint`]): [`SECRET_LEN`] random
+//! bytes, good once and for [`LIFETIME`]. Only their SHA-256 is kept, with
+//! the expiry and a short id, in [`OFFERS`] in the remote service's state
+//! directory: this user's alone (0600), rewritten atomically (a private
+//! temporary file, then a rename) under a lock beside it, the expired
+//! pruned and at most [`MAX_OFFERS`] live. The window shows the secret in a
+//! [`Link`] as a QR code; the phone's camera opens it in Tern, which pins
+//! the host key the link names (no trust-on-first-use question), saves the
+//! host and connects by its endpoint id with the secret in its hello. The
+//! user's own service ([`admit`]) takes the offer off the file — once, and
+//! only before it expires — and appends the first offered key, which must
+//! be an Ed25519 one, to the user's `authorized_keys` ([`authorize`]); the
+//! usual challenge follows, so the phone still proves it holds that key,
+//! and later connections need no secret.
+
+use std::net::SocketAddr;
+#[cfg(all(unix, not(target_os = "ios")))]
+use std::{
+	fmt::Write as _,
+	fs::{File, OpenOptions},
+	io::{self, Read as _, Write as _},
+	path::{Path, PathBuf},
+};
+
+use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
+
+use super::{HostSpec, spec, tls};
+#[cfg(all(unix, not(target_os = "ios")))]
+use crate::sshkey::{self, PublicKey};
+
+/// The link's scheme (declared in the app's `Info.plist`s).
+pub const SCHEME: &str = "tern";
+/// The link format's version (`v=`).
+const VERSION: &str = "1";
+/// The longest link read: well past any real one (~200 bytes), short
+/// enough that a hostile one costs nothing.
+const MAX_LINK: usize = 1024;
+/// The longest host name or user a link may carry.
+const MAX_NAME: usize = 64;
+/// The link's fields, in [`Link::parse`]'s order.
+const FIELDS: [&str; 7] = ["v", "id", "fp", "name", "user", "key", "addr"];
+/// A secret's size in bytes.
+pub const SECRET_LEN: usize = 32;
+/// How long an offer lasts, in seconds.
+pub const LIFETIME: i64 = 10 * 60;
+/// The offers file in the service's state directory.
+pub const OFFERS: &str = "pair_offers";
+/// Offers kept live at once: minting another drops the oldest.
+#[cfg(all(unix, not(target_os = "ios")))]
+const MAX_OFFERS: usize = 4;
+/// The largest offers file read.
+#[cfg(all(unix, not(target_os = "ios")))]
+const MAX_OFFERS_FILE: u64 = 16 << 10;
+
+/// A "Connect from mobile" link: `tern://pair?v=1&id=<endpoint id>`
+/// `&fp=<SHA256:…>&name=<host>&user=<user>&key=<secret>[&addr=<ip:port>]`
+/// (query values form-encoded; the id in base32).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+	/// The host's iroh endpoint id (its host key).
+	pub id:          [u8; 32],
+	/// The host key's `SHA256:` fingerprint (the id's, checked).
+	pub fingerprint: String,
+	/// What the host calls itself (its saved name on the phone).
+	pub name:        String,
+	/// The user to act as there.
+	pub user:        String,
+	/// The one-time secret, base64url without padding.
+	pub secret:      String,
+	/// An address to try when the endpoint id cannot be reached (the host's
+	/// tailnet address and service port).
+	pub addr:        Option<SocketAddr>,
+}
+
+/// Why a link is not a pairing link Tern takes.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LinkError {
+	/// Not `tern://pair?…`.
+	#[error("not a Tern pairing link")]
+	NotPair,
+	/// Longer than [`MAX_LINK`].
+	#[error("the link is too long")]
+	TooLong,
+	/// A version this Tern does not know.
+	#[error("the link is from a newer Tern")]
+	Version,
+	/// A field it needs is missing.
+	#[error("the link has no {0}")]
+	Missing(&'static str),
+	/// A field given twice.
+	#[error("the link gives {0} twice")]
+	Twice(String),
+	/// The endpoint id is not one.
+	#[error("the link's host id is not valid")]
+	BadId,
+	/// The fingerprint is not the endpoint id's.
+	#[error("the link's fingerprint does not match its host")]
+	Fingerprint,
+	/// A blank, overlong or unprintable host name.
+	#[error("the link's host name is not valid")]
+	BadName,
+	/// A user name that is not one.
+	#[error("the link's user is not valid")]
+	BadUser,
+	/// A secret that is not [`SECRET_LEN`] bytes of base64url.
+	#[error("the link's code is not valid")]
+	BadSecret,
+	/// An address that is not `ip:port`.
+	#[error("the link's address is not valid")]
+	BadAddr,
+}
+
+/// Whether `url` is meant as a pairing link (whatever is wrong with it):
+/// `tern://pair` in any case, with or without a query.
+pub fn is_pair_link(url: &str) -> bool {
+	let url = url.trim();
+	url.get(..SCHEME.len() + 7).is_some_and(|head| head.eq_ignore_ascii_case("tern://pair"))
+		&& matches!(url.as_bytes().get(SCHEME.len() + 7), None | Some(b'?' | b'/'))
+}
+
+impl Link {
+	/// Reads a pairing link.
+	///
+	/// # Errors
+	/// [`LinkError`] for anything but a well-formed `tern://pair` link of
+	/// [`VERSION`] (unknown fields are skipped).
+	pub fn parse(url: &str) -> Result<Self, LinkError> {
+		let url = url.trim();
+		if url.len() > MAX_LINK {
+			return Err(LinkError::TooLong);
+		}
+		if !is_pair_link(url) {
+			return Err(LinkError::NotPair);
+		}
+		let parsed = url::Url::parse(url).map_err(|_| LinkError::NotPair)?;
+		if !parsed.scheme().eq_ignore_ascii_case(SCHEME)
+			|| !parsed.host_str().is_some_and(|h| h.eq_ignore_ascii_case("pair"))
+		{
+			return Err(LinkError::NotPair);
+		}
+		let mut fields: [Option<String>; 7] = Default::default();
+		for (key, value) in parsed.query_pairs() {
+			let Some(at) = FIELDS.iter().position(|name| *name == key) else {
+				continue;
+			};
+			if fields[at].is_some() {
+				return Err(LinkError::Twice(FIELDS[at].to_owned()));
+			}
+			fields[at] = Some(value.into_owned());
+		}
+		let [v, id, fp, name, user, key, addr] = fields;
+		if v.ok_or(LinkError::Missing("version"))? != VERSION {
+			return Err(LinkError::Version);
+		}
+		let id = id.ok_or(LinkError::Missing("host id"))?;
+		if !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+			return Err(LinkError::BadId);
+		}
+		let id = id
+			.parse::<HostSpec>()
+			.ok()
+			.and_then(|spec| spec.endpoint_id())
+			.ok_or(LinkError::BadId)?;
+		let fingerprint = fp.ok_or(LinkError::Missing("fingerprint"))?;
+		if fingerprint != tls::endpoint_fingerprint(&id) {
+			return Err(LinkError::Fingerprint);
+		}
+		let name = name.ok_or(LinkError::Missing("host name"))?;
+		let name = name.trim();
+		if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
+			return Err(LinkError::BadName);
+		}
+		let user = user.ok_or(LinkError::Missing("user"))?;
+		if user.is_empty()
+			|| user.len() > MAX_NAME
+			|| user.starts_with('-')
+			|| user
+				.chars()
+				.any(|c| c.is_whitespace() || c.is_control() || matches!(c, '@' | ':' | '/'))
+		{
+			return Err(LinkError::BadUser);
+		}
+		let secret = key.ok_or(LinkError::Missing("code"))?;
+		if decode_secret(&secret).is_none() {
+			return Err(LinkError::BadSecret);
+		}
+		let addr = addr
+			.map(|a| a.parse::<SocketAddr>().map_err(|_| LinkError::BadAddr))
+			.transpose()?;
+		Ok(Self { id, fingerprint, name: name.to_owned(), user, secret, addr })
+	}
+
+	/// The link as text (what the QR code encodes).
+	pub fn to_url(&self) -> String {
+		let mut query = url::form_urlencoded::Serializer::new(String::new());
+		query
+			.append_pair("v", VERSION)
+			.append_pair("id", &spec::base32_text(&self.id))
+			.append_pair("fp", &self.fingerprint)
+			.append_pair("name", &self.name)
+			.append_pair("user", &self.user)
+			.append_pair("key", &self.secret);
+		if let Some(addr) = self.addr {
+			query.append_pair("addr", &addr.to_string());
+		}
+		format!("{SCHEME}://pair?{}", query.finish())
+	}
+
+	/// The host as reached by its endpoint id, acting as [`Self::user`].
+	pub fn spec(&self) -> HostSpec {
+		HostSpec {
+			host: stencil_encoding::hex::encode(&self.id),
+			port: spec::DEFAULT_PORT,
+			user: Some(self.user.clone()),
+		}
+	}
+
+	/// The host as reached at [`Self::addr`], when the link gives one.
+	pub fn addr_spec(&self) -> Option<HostSpec> {
+		self.addr.map(|addr| HostSpec {
+			host: addr.ip().to_canonical().to_string(),
+			port: addr.port(),
+			user: Some(self.user.clone()),
+		})
+	}
+}
+
+/// The bytes of base64url `secret`, when they are a secret's.
+fn decode_secret(secret: &str) -> Option<[u8; SECRET_LEN]> {
+	let bytes = URL_SAFE_NO_PAD.decode(secret).ok()?;
+	<[u8; SECRET_LEN]>::try_from(bytes.as_slice()).ok()
+}
+
+/// SHA-256 of `bytes`.
+#[cfg(all(unix, not(target_os = "ios")))]
+fn digest(bytes: &[u8]) -> [u8; 32] {
+	use sha2::Digest as _;
+	let mut out = [0; 32];
+	out.copy_from_slice(&sha2::Sha256::digest(bytes));
+	out
+}
+
+/// Whether `a` and `b` are equal, in time independent of where they
+/// differ.
+#[cfg(all(unix, not(target_os = "ios")))]
+fn same(a: &[u8; 32], b: &[u8; 32]) -> bool {
+	a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// A live offer as the window holds it: the secret is never written down.
+#[cfg(all(unix, not(target_os = "ios")))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+	/// Its short id in the offers file.
+	pub id:      String,
+	/// The secret, base64url ([`Link::secret`]).
+	pub secret:  String,
+	/// When it expires (Unix seconds).
+	pub expires: i64,
+}
+
+/// One line of the offers file: `id sha256-hex expires`.
+#[cfg(all(unix, not(target_os = "ios")))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Entry {
+	/// The offer's id.
+	id:      String,
+	/// The secret's SHA-256.
+	hash:    [u8; 32],
+	/// When it expires (Unix seconds).
+	expires: i64,
+}
+
+/// The offers in `text`; malformed lines are skipped.
+#[cfg(all(unix, not(target_os = "ios")))]
+fn entries(text: &str) -> Vec<Entry> {
+	text
+		.lines()
+		.filter_map(|line| {
+			let mut words = line.split_whitespace();
+			let id = words.next()?.to_owned();
+			let hash = stencil_encoding::hex::decode_array(words.next()?.as_bytes())?;
+			let expires = words.next()?.parse().ok()?;
+			Some(Entry { id, hash, expires })
+		})
+		.collect()
+}
+
+/// The offers file in `dir`, as long as it is this user's alone; empty
+/// when missing, too big or not to be trusted.
+#[cfg(all(unix, not(target_os = "ios")))]
+fn read(dir: &Path) -> Vec<Entry> {
+	use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+	let Ok(file) = OpenOptions::new()
+		.read(true)
+		.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+		.open(dir.join(OFFERS))
+	else {
+		return Vec::new();
+	};
+	let Ok(meta) = file.metadata() else {
+		return Vec::new();
+	};
+	// SAFETY: geteuid has no preconditions.
+	if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
+		tracing::warn!(dir = %dir.display(), "ignoring pairing offers others could read or write");
+		return Vec::new();
+	}
+	let mut text = String::new();
+	if file.take(MAX_OFFERS_FILE).read_to_string(&mut text).is_err() {
+		return Vec::new();
+	}
+	entries(&text)
+}
+
+/// Rewrites the offers file in `dir` with what `change` makes of its
+/// live offers (expired ones dropped first), holding the lock beside it
+/// throughout; returns what `change` returned.
+#[cfg(all(unix, not(target_os = "ios")))]
+fn rewrite<T>(dir: &Path, now: i64, change: impl FnOnce(&mut Vec<Entry>) -> T) -> io::Result<T> {
+	use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+	let mut dirs = std::fs::DirBuilder::new();
+	dirs.recursive(true).mode(0o700);
+	dirs.create(dir)?;
+	let private = || {
+		let mut options = OpenOptions::new();
+		options
+			.mode(0o600)
+			.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+		options
+	};
+	let lock = private()
+		.read(true)
+		.write(true)
+		.create(true)
+		.truncate(false)
+		.open(dir.join(format!(".{OFFERS}.lock")))?;
+	lock.lock()?;
+	let mut live: Vec<Entry> = read(dir).into_iter().filter(|e| e.expires > now).collect();
+	let out = change(&mut live);
+	let text = live.iter().fold(String::new(), |mut text, e| {
+		let _ = writeln!(text, "{} {} {}", e.id, stencil_encoding::hex::encode(&e.hash), e.expires);
+		text
+	});
+	let mut nonce = [0; 8];
+	getrandom::fill(&mut nonce).map_err(io::Error::other)?;
+	let tmp = dir.join(format!(".{OFFERS}.{:016x}.tmp", u64::from_ne_bytes(nonce)));
+	let written = (|| {
+		let mut file: File = private().write(true).create_new(true).open(&tmp)?;
+		file.write_all(text.as_bytes())?;
+		file.sync_all()?;
+		std::fs::rename(&tmp, dir.join(OFFERS))
+	})();
+	if written.is_err() {
+		let _ = std::fs::remove_file(&tmp);
+	}
+	drop(lock);
+	written.map(|()| out)
+}
+
+/// Mints an offer in `dir` good for [`LIFETIME`] from `now` (Unix
+/// seconds): the window's "Connect from mobile" code.
+///
+/// # Errors
+/// When there is no randomness or the file cannot be written.
+#[cfg(all(unix, not(target_os = "ios")))]
+pub fn mint(dir: &Path, now: i64) -> io::Result<Offer> {
+	let mut secret = [0; SECRET_LEN];
+	getrandom::fill(&mut secret).map_err(io::Error::other)?;
+	let mut tag = [0; 4];
+	getrandom::fill(&mut tag).map_err(io::Error::other)?;
+	let id = stencil_encoding::hex::encode(&tag);
+	let expires = now + LIFETIME;
+	let entry = Entry { id: id.clone(), hash: digest(&secret), expires };
+	rewrite(dir, now, |live| {
+		live.push(entry);
+		let over = live.len().saturating_sub(MAX_OFFERS);
+		live.drain(..over);
+	})?;
+	Ok(Offer { id, secret: URL_SAFE_NO_PAD.encode(secret), expires })
+}
+
+/// Whether offer `id` in `dir` is still waiting at `now`: neither used
+/// nor expired nor revoked (the window's sheet polls it).
+#[cfg(all(unix, not(target_os = "ios")))]
+pub fn pending(dir: &Path, id: &str, now: i64) -> bool {
+	read(dir).iter().any(|e| e.id == id && e.expires > now)
+}
+
+/// Withdraws offer `id` from `dir` (a new code replaces it, or the sheet
+/// closed).
+///
+/// # Errors
+/// When the file cannot be written.
+#[cfg(all(unix, not(target_os = "ios")))]
+pub fn revoke(dir: &Path, id: &str, now: i64) -> io::Result<()> {
+	rewrite(dir, now, |live| live.retain(|e| e.id != id))
+}
+
+/// Takes the live offer whose secret is `secret` (base64url) off the file
+/// in `dir`: `true` once for a secret minted there and not yet expired at
+/// `now`, `false` ever after. Every live offer is compared, in constant
+/// time.
+///
+/// # Errors
+/// When the file cannot be written.
+#[cfg(all(unix, not(target_os = "ios")))]
+fn consume(dir: &Path, secret: &str, now: i64) -> io::Result<bool> {
+	let Some(bytes) = decode_secret(secret) else {
+		return Ok(false);
+	};
+	let hash = digest(&bytes);
+	rewrite(dir, now, |live| {
+		let mut found = None;
+		for (at, entry) in live.iter().enumerate() {
+			if same(&entry.hash, &hash) {
+				found = Some(at);
+			}
+		}
+		found.map(|at| live.remove(at)).is_some()
+	})
+}
+
+/// Why a pairing attempt admitted no key (the service's log; the peer
+/// hears the usual denial).
+#[cfg(all(unix, not(target_os = "ios")))]
+#[derive(Debug, thiserror::Error)]
+pub(super) enum PairError {
+	/// The hello offered no key.
+	#[error("no key offered")]
+	NoKey,
+	/// The first offered key does not parse.
+	#[error("the offered key is unreadable")]
+	Unreadable,
+	/// The first offered key is not an Ed25519 one.
+	#[error("the offered key is {0}, not ssh-ed25519")]
+	NotEd25519(String),
+	/// No live offer has that secret: expired, used, revoked or never made.
+	#[error("no live pairing offer has that code (expired or used)")]
+	NoOffer,
+	/// The offers file or `authorized_keys` could not be written.
+	#[error("{0}")]
+	Io(#[from] io::Error),
+}
+
+/// A pairing hello's secret and keys, at a user's own service whose state
+/// is in `dir`: consumes the offer, then authorizes `key` (the first
+/// offered, an Ed25519 one) in `authorized`, commented with the day
+/// `today`. Returns the key now authorized and whether it was added (it
+/// may have been listed already). Blocks.
+///
+/// # Errors
+/// [`PairError`].
+#[cfg(all(unix, not(target_os = "ios")))]
+pub(super) fn admit(
+	dir: &Path,
+	secret: &str,
+	key: Option<&str>,
+	authorized: &Path,
+	now: i64,
+	today: &str,
+) -> Result<(PublicKey, bool), PairError> {
+	let key = PublicKey::from_openssh(key.ok_or(PairError::NoKey)?)
+		.map_err(|_| PairError::Unreadable)?;
+	if !matches!(key.key(), sshkey::Key::Ed25519(_)) {
+		return Err(PairError::NotEd25519(key.algorithm().to_owned()));
+	}
+	if !consume(dir, secret, now)? {
+		return Err(PairError::NoOffer);
+	}
+	let added = authorize(authorized, &key, today)?;
+	Ok((key, added))
+}
+
+/// Appends `key` to the `authorized_keys` at `path` as `ssh-ed25519 …
+/// tern-paired <today>` unless it lists that key already (whatever the
+/// comment or options); returns whether it appended. Creates the file
+/// (0600) and its directory (0700) when missing.
+///
+/// # Errors
+/// Not an Ed25519 key ([`io::ErrorKind::InvalidInput`]), or the file
+/// cannot be read or written.
+#[cfg(all(unix, not(target_os = "ios")))]
+pub(super) fn authorize(path: &Path, key: &PublicKey, today: &str) -> io::Result<bool> {
+	use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+	if !matches!(key.key(), sshkey::Key::Ed25519(_)) {
+		return Err(io::Error::new(
+			io::ErrorKind::InvalidInput,
+			format!("{} is not an ssh-ed25519 key", key.algorithm()),
+		));
+	}
+	let existing = match std::fs::read_to_string(path) {
+		Ok(text) => text,
+		Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+		Err(error) => return Err(error),
+	};
+	if sshkey::authorized_keys(&existing).any(|entry| entry.key.blob() == key.blob()) {
+		return Ok(false);
+	}
+	if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+		let mut dirs = std::fs::DirBuilder::new();
+		dirs.recursive(true).mode(0o700);
+		dirs.create(dir)?;
+	}
+	let mut line = String::new();
+	if !existing.is_empty() && !existing.ends_with('\n') {
+		line.push('\n');
+	}
+	let mut entry = key.clone();
+	entry.set_comment(format!("tern-paired {today}"));
+	line.push_str(&entry.to_openssh());
+	line.push('\n');
+	let mut file = OpenOptions::new()
+		.append(true)
+		.create(true)
+		.mode(0o600)
+		.custom_flags(libc::O_NOFOLLOW)
+		.open(path)?;
+	file.write_all(line.as_bytes())?;
+	file.sync_all()?;
+	Ok(true)
+}
+
+/// The directory this user's own service keeps its state in (the host key,
+/// the offers): the installed service's `--state-dir`, else the default.
+#[cfg(all(unix, not(target_os = "ios")))]
+pub fn service_dir() -> Option<PathBuf> {
+	let flag = super::install::installed(true).and_then(|s| s.state_dir);
+	super::serve::state_dir(true, flag.as_deref())
+}
+
+/// This host as a link names it: the endpoint id and fingerprint of the
+/// host key in `dir` (made if there is none, as the service would).
+///
+/// # Errors
+/// When the key cannot be read or made.
+#[cfg(all(unix, not(target_os = "ios")))]
+pub fn host_key(dir: &Path) -> io::Result<([u8; 32], String)> {
+	let key = tls::HostKey::load_or_create(dir)?;
+	Ok((*key.secret_key().public().as_bytes(), key.fingerprint().to_owned()))
+}
+
+/// The link fields a fixed seed gives: an endpoint id and its
+/// fingerprint for screenshots, which must not depend on the machine.
+pub fn sample_host() -> ([u8; 32], String) {
+	let id = *iroh::SecretKey::from_bytes(&[7; 32]).public().as_bytes();
+	let fingerprint = tls::endpoint_fingerprint(&id);
+	(id, fingerprint)
+}
+
+/// This host's tailnet address and the service's port, when it is on a
+/// tailnet: where a phone on the same tailnet reaches it if the endpoint
+/// id does not get through.
+#[cfg(all(unix, not(target_os = "ios")))]
+pub fn tailnet_addr() -> Option<SocketAddr> {
+	super::tailscale::tailnet_ip().map(|ip| SocketAddr::new(ip, spec::DEFAULT_PORT))
+}
+
+/// Whether this user's own service is installed and running (and sharing
+/// sessions is on), so a code can be scanned now. Blocks (asks the
+/// service manager).
+#[cfg(all(unix, not(target_os = "ios")))]
+pub fn remote_access_on() -> bool {
+	crate::settings::Settings::load().share_sessions
+		&& super::install::installed(true).is_some_and(|s| s.user)
+		&& super::install::user_running()
+}
+
+/// "Allow connections from your devices": installs this user's own service
+/// as `tern remote install --user` does and starts it. Blocks.
+///
+/// # Errors
+/// What went wrong, for people.
+#[cfg(all(unix, not(target_os = "ios")))]
+pub fn allow_connections() -> Result<(), String> {
+	super::install::enable_user()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A link to the sample host.
+	fn link() -> Link {
+		let (id, fingerprint) = sample_host();
+		Link {
+			id,
+			fingerprint,
+			name: String::from("Can's MacBook Pro"),
+			user: String::from("can"),
+			secret: URL_SAFE_NO_PAD.encode([9; SECRET_LEN]),
+			addr: Some(SocketAddr::from(([100, 64, 1, 2], 8376))),
+		}
+	}
+
+	#[test]
+	fn links_round_trip_and_name_the_host_by_endpoint_id() {
+		let link = link();
+		let url = link.to_url();
+		assert!(url.starts_with("tern://pair?v=1&id="), "{url}");
+		assert!(url.len() < 300, "short enough for a small QR code: {url}");
+		assert!(is_pair_link(&url));
+		assert_eq!(Link::parse(&url), Ok(link.clone()));
+		assert_eq!(link.spec().endpoint_id(), Some(link.id));
+		assert_eq!(link.spec().user.as_deref(), Some("can"));
+		assert_eq!(link.addr_spec().map(|s| s.to_string()).as_deref(), Some("can@100.64.1.2"));
+		// No address: none tried.
+		let bare = Link { addr: None, ..link };
+		assert_eq!(Link::parse(&bare.to_url()), Ok(bare.clone()));
+		assert_eq!(bare.addr_spec(), None);
+		// Unknown fields are skipped; hex ids are read too.
+		let hex = bare.to_url().replace(
+			&format!("id={}", spec::base32_text(&bare.id)),
+			&format!("id={}&later=1", stencil_encoding::hex::encode(&bare.id)),
+		);
+		assert_eq!(Link::parse(&hex), Ok(bare));
+	}
+
+	#[test]
+	fn malformed_and_oversized_links_are_refused() {
+		let good = link().to_url();
+		let swap = |from: &str, to: &str| good.replace(from, to);
+		assert_eq!(Link::parse("https://pair?v=1"), Err(LinkError::NotPair));
+		assert_eq!(Link::parse("tern://open?v=1"), Err(LinkError::NotPair));
+		assert!(!is_pair_link("tern://pairing?v=1"));
+		assert_eq!(Link::parse(&format!("{good}&x={}", "a".repeat(MAX_LINK))), Err(
+			LinkError::TooLong
+		));
+		assert_eq!(Link::parse(&swap("v=1", "v=2")), Err(LinkError::Version));
+		assert_eq!(Link::parse(&format!("{good}&v=1")), Err(LinkError::Twice(String::from("v"))));
+		assert_eq!(Link::parse(&swap("&user=can", "")), Err(LinkError::Missing("user")));
+		let id = spec::base32_text(&link().id);
+		assert_eq!(Link::parse(&swap(&id, &id[..51])), Err(LinkError::BadId));
+		assert_eq!(Link::parse(&swap(&id, &format!("me@{id}"))), Err(LinkError::BadId));
+		// A fingerprint that is not the id's: someone else's key.
+		let fp: String =
+			url::form_urlencoded::byte_serialize(link().fingerprint.as_bytes()).collect();
+		assert_eq!(Link::parse(&swap(&fp, "SHA256%3Aother")), Err(LinkError::Fingerprint));
+		assert_eq!(Link::parse(&swap("name=Can", "name=Ca%07n")), Err(LinkError::BadName));
+		let blank = swap("name=Can%27s+MacBook+Pro", "name=+");
+		assert_eq!(Link::parse(&blank), Err(LinkError::BadName));
+		assert_eq!(Link::parse(&swap("user=can", "user=-oProxy")), Err(LinkError::BadUser));
+		assert_eq!(Link::parse(&swap("user=can", "user=a%40b")), Err(LinkError::BadUser));
+		let secret = link().secret;
+		assert_eq!(Link::parse(&swap(&secret, &secret[..20])), Err(LinkError::BadSecret));
+		assert_eq!(Link::parse(&swap("100.64.1.2%3A8376", "nowhere")), Err(LinkError::BadAddr));
+	}
+
+	#[cfg(all(unix, not(target_os = "ios")))]
+	#[test]
+	fn an_offer_is_used_once_before_it_expires() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let now = 1_800_000_000;
+		let offer = mint(dir.path(), now).expect("mint");
+		assert_eq!(offer.expires, now + LIFETIME);
+		assert!(pending(dir.path(), &offer.id, now));
+		// The file holds no secret, and only this user may read it.
+		let text = std::fs::read_to_string(dir.path().join(OFFERS)).expect("read");
+		assert!(!text.contains(&offer.secret));
+		{
+			use std::os::unix::fs::PermissionsExt as _;
+			let mode = std::fs::metadata(dir.path().join(OFFERS)).expect("meta").permissions().mode();
+			assert_eq!(mode & 0o777, 0o600);
+		}
+		let wrong = URL_SAFE_NO_PAD.encode([1; SECRET_LEN]);
+		assert!(!consume(dir.path(), &wrong, now).expect("consume"), "a wrong code");
+		assert!(!consume(dir.path(), "not base64!", now).expect("consume"), "junk");
+		assert!(consume(dir.path(), &offer.secret, now + 1).expect("consume"));
+		assert!(!pending(dir.path(), &offer.id, now + 1), "the sheet sees it used");
+		assert!(!consume(dir.path(), &offer.secret, now + 2).expect("consume"), "used once");
+		// Expired: refused, and pruned.
+		let late = mint(dir.path(), now).expect("mint");
+		assert!(!pending(dir.path(), &late.id, now + LIFETIME));
+		assert!(!consume(dir.path(), &late.secret, now + LIFETIME).expect("consume"));
+		// Revoked: refused.
+		let revoked = mint(dir.path(), now).expect("mint");
+		revoke(dir.path(), &revoked.id, now).expect("revoke");
+		assert!(!consume(dir.path(), &revoked.secret, now).expect("consume"));
+		// Only a few live at once: the oldest goes.
+		let many: Vec<Offer> =
+			(0..=MAX_OFFERS).map(|_| mint(dir.path(), now).expect("mint")).collect();
+		assert!(!pending(dir.path(), &many[0].id, now));
+		assert!(many[1..].iter().all(|o| pending(dir.path(), &o.id, now)));
+	}
+
+	#[cfg(all(unix, not(target_os = "ios")))]
+	#[test]
+	fn authorizing_appends_an_ed25519_key_once_and_refuses_others() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let path = dir.path().join(".ssh/authorized_keys");
+		let phone = crate::sshkey::PrivateKey::ed25519("tern@iphone").expect("key");
+		assert!(authorize(&path, phone.public(), "2026-10-12").expect("first"));
+		assert!(!authorize(&path, phone.public(), "2026-10-13").expect("again"), "idempotent");
+		let text = std::fs::read_to_string(&path).expect("read");
+		assert_eq!(text.lines().count(), 1);
+		assert!(text.ends_with(" tern-paired 2026-10-12\n"), "{text}");
+		assert!(crate::sshkey::authorized_keys(&text).any(|e| e.key.blob() == phone.public().blob()));
+		// A file without a final newline keeps its last line whole.
+		let laptop = crate::sshkey::PrivateKey::ed25519("me@laptop").expect("key");
+		std::fs::write(&path, laptop.public().to_openssh()).expect("write");
+		assert!(authorize(&path, phone.public(), "2026-10-12").expect("append"));
+		assert_eq!(std::fs::read_to_string(&path).expect("read").lines().count(), 2);
+		// Not Ed25519: refused, at the service too (before the offer is
+		// spent).
+		let mut blob = Vec::new();
+		crate::sshkey::put_string(&mut blob, b"ssh-dss");
+		crate::sshkey::put_string(&mut blob, b"not a key Tern takes");
+		let dsa = PublicKey::from_blob(&blob).expect("key");
+		assert!(authorize(&path, &dsa, "2026-10-12").is_err());
+		let offers = dir.path().join("state");
+		let offer = mint(&offers, 100).expect("mint");
+		let refused = admit(&offers, &offer.secret, Some(&dsa.to_openssh()), &path, 100, "d");
+		assert!(matches!(refused, Err(PairError::NotEd25519(_))), "{refused:?}");
+		assert!(pending(&offers, &offer.id, 100), "the code is still good");
+		let other = crate::sshkey::PrivateKey::ed25519("").expect("key");
+		let line = other.public().to_openssh();
+		let (key, added) =
+			admit(&offers, &offer.secret, Some(&line), &path, 101, "2026-10-12").expect("admit");
+		assert!(added && key.blob() == other.public().blob());
+		assert!(matches!(
+			admit(&offers, &offer.secret, Some(&line), &path, 102, "2026-10-12"),
+			Err(PairError::NoOffer)
+		));
+	}
+}

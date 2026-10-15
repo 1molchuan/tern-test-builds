@@ -1,0 +1,707 @@
+//! The Connect from mobile sheet (`#pairdlg`, `styles/pair.css`): this
+//! machine's pairing code as a QR code the phone's camera scans.
+//!
+//! Opening it checks off the UI thread that this user's own remote service
+//! runs ([`pair::remote_access_on`]); if not, the sheet explains and offers
+//! one button that installs and starts it, as `tern remote install --user`
+//! would ([`pair::allow_connections`]). Then it mints an offer and shows
+//! its link ([`Link`]) as a QR code: dark modules on a white card with a
+//! quiet zone in both themes (phones read no inverted codes), drawn by a
+//! painter on whole device pixels. Under it the host's name and a mono
+//! countdown to the code's expiry; New code replaces it (the old one is
+//! withdrawn), Close or Esc withdraws it. Every second while it shows, the
+//! sheet looks at the offers file: once the phone used the code, the sheet
+//! turns into "Connected" with a check and closes a beat later.
+//!
+//! Headless windows never touch the service or the files: their code is a
+//! fixed one (a fixed host key, secret and expiry, the countdown counted in
+//! the harness's time), so its screenshot is stable.
+
+use std::{path::PathBuf, rc::Rc, sync::Arc};
+
+use crossbeam_channel::Receiver;
+use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
+use stencil_kit::Kbd;
+use stencil_ui::{Event, Key, NodeId, PaintCx, TimerId, color::Rgba, gfx, ui};
+use stencil_window::{CommandError, Settle, grammar::Grammar};
+
+use super::super::{Tern, palette};
+use crate::daemon::remote::pair::{self, LIFETIME, Link, SECRET_LEN};
+
+/// How often the countdown and the offers file are looked at (ms).
+const TICK_MS: f64 = 1000.0;
+/// How long "Connected" shows before the sheet closes (ms).
+const DONE_MS: f64 = 1600.0;
+/// The Unix time headless windows count their fixed code's expiry from.
+const HEADLESS_NOW: i64 = 1_791_000_000;
+
+/// The sheet's state.
+#[derive(Default)]
+pub struct Sheet {
+	/// Its nodes, once mounted.
+	nodes: Nodes,
+	/// Whether it is open.
+	open:  bool,
+	/// What it shows.
+	phase: Phase,
+	/// The code shown (or last shown).
+	code:  Option<Code>,
+	/// The worker preparing a code, while one runs.
+	job:   Option<Receiver<Prepared>>,
+	/// The next tick.
+	timer: Option<TimerId>,
+	/// Ticks since the code showed (a headless window's clock).
+	ticks: i64,
+	/// What had focus before it opened.
+	prev:  Option<NodeId>,
+}
+
+/// The sheet's nodes.
+#[derive(Clone, Copy, Default)]
+struct Nodes {
+	/// `#pairdlg`, the backdrop.
+	root:    NodeId,
+	/// The step explaining that remote access is off.
+	off:     NodeId,
+	/// Its error line.
+	off_err: NodeId,
+	/// Its button.
+	allow:   NodeId,
+	/// The step showing the code.
+	code:    NodeId,
+	/// The white card.
+	card:    NodeId,
+	/// The QR code's painted box.
+	qr:      NodeId,
+	/// The line inside the card while a code is on its way.
+	busy:    NodeId,
+	/// The host's name.
+	host:    NodeId,
+	/// The countdown.
+	left:    NodeId,
+	/// The error line.
+	error:   NodeId,
+	/// New code.
+	renew:   NodeId,
+	/// Close.
+	close:   NodeId,
+}
+
+/// What the sheet shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Phase {
+	/// Checking the service and minting a code.
+	#[default]
+	Preparing,
+	/// Remote access is off: the explanation and its button.
+	Off,
+	/// Turning remote access on.
+	Allowing,
+	/// The code, waiting to be scanned.
+	Showing,
+	/// The code's time ran out.
+	Expired,
+	/// The phone used the code.
+	Paired,
+	/// Something failed, why.
+	Failed(String),
+}
+
+impl Phase {
+	/// Its name in `state`.
+	const fn name(&self) -> &'static str {
+		match self {
+			Self::Preparing => "preparing",
+			Self::Off => "off",
+			Self::Allowing => "allowing",
+			Self::Showing => "showing",
+			Self::Expired => "expired",
+			Self::Paired => "paired",
+			Self::Failed(_) => "failed",
+		}
+	}
+}
+
+/// A code shown.
+#[derive(Clone)]
+struct Code {
+	/// The link it encodes.
+	link:    Link,
+	/// Its offer's id.
+	offer:   String,
+	/// When it expires (Unix seconds).
+	expires: i64,
+	/// Where its offer is kept (`None`: a headless window's, kept nowhere).
+	dir:     Option<PathBuf>,
+	/// The QR code.
+	qr:      Arc<Qr>,
+}
+
+/// A QR code's modules.
+struct Qr {
+	/// Modules a side.
+	size: usize,
+	/// Dark modules, row by row.
+	dark: Vec<bool>,
+}
+
+impl Qr {
+	/// `text` as a QR code (medium error correction).
+	fn encode(text: &str) -> Result<Self, String> {
+		let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium)
+			.map_err(|e| format!("the code does not fit a QR code: {e:?}"))?;
+		let side = code.size();
+		let size = usize::try_from(side).map_err(|e| e.to_string())?;
+		let dark = (0..side)
+			.flat_map(|y| (0..side).map(move |x| (x, y)))
+			.map(|(x, y)| code.get_module(x, y))
+			.collect();
+		Ok(Self { size, dark })
+	}
+
+	/// Whether the module at column `x`, row `y` is dark.
+	fn at(&self, x: usize, y: usize) -> bool {
+		self.dark[y * self.size + x]
+	}
+}
+
+/// What a worker made of a request.
+enum Prepared {
+	/// Remote access is off.
+	Off,
+	/// A fresh code.
+	Code(Box<Code>),
+	/// It failed, why.
+	Failed(String),
+}
+
+/// What a worker is asked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Job {
+	/// Check the service, then mint a code if it runs.
+	Check,
+	/// Turn remote access on, then mint a code.
+	Allow,
+	/// Mint a code (the service runs).
+	Renew,
+}
+
+/// Mounts the hidden sheet into `<body>`.
+pub fn mount(app: &mut Tern) {
+	let ui = &mut app.ui;
+	let body = ui.body();
+	let device = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+	let off_text = format!(
+		"Your iPhone reaches {device} through Tern's remote service, which isn't on. Turn it on to \
+		 let in the devices you pair with a code: they act as you, and nobody else can."
+	);
+	let r = ui!(ui, body =>
+		<div id="pairdlg" class="tn-hd-back tn-pq-back" hidden on:pointerdown={|app: &mut Tern, ev| if ev.target == app.pair.nodes.root { close(app); }}>
+			<div ref=dialog class="tn-hd tn-pq" role="dialog" aria-label="Connect from mobile" on:keydown={key}>
+				<div ref=off class="tn-hd-step" hidden>
+					<div class="tn-hd-head">
+						<span class="tn-hd-ic" aria-hidden="true"><i:smartphone/></span>
+						<div>
+							<div class="tn-hd-t">"Connect from mobile"</div>
+							<div class="tn-hd-s">{off_text}</div>
+						</div>
+					</div>
+					<div ref=off_err class="tn-hd-err" role="alert" hidden/>
+					<div class="tn-hd-foot">
+						<span class="grow"/>
+						<button class="btn sm quiet" on:click={|app: &mut Tern, _| close(app)}>"Cancel"<Kbd key="esc"/></button>
+						<button ref=allow class="btn sm" on:click={|app: &mut Tern, _| allow(app)}>"Allow connections from your devices"<Kbd key="↵"/></button>
+					</div>
+				</div>
+				<div ref=code class="tn-hd-step">
+					<div class="tn-hd-head">
+						<span class="tn-hd-ic" aria-hidden="true"><i:smartphone/></span>
+						<div>
+							<div class="tn-hd-t">"Connect from mobile"</div>
+							<div class="tn-hd-s">"Scan with your iPhone's camera"</div>
+						</div>
+					</div>
+					<div ref=card class="tn-pq-card busy">
+						<div ref=qr class="tn-pq-qr" role="img" aria-label="Pairing code"/>
+						<div ref=busy class="tn-pq-busy">"Preparing a code…"</div>
+						<div class="tn-pq-gone">"Expired"</div>
+						<div class="tn-pq-done"><span class="tn-pq-ok" aria-hidden="true"><i:check/></span>"Connected"</div>
+					</div>
+					<div class="tn-pq-meta">
+						<span class="tn-pq-host"><i:laptop/><span ref=host/></span>
+						<span class="grow"/>
+						<span ref=left class="tn-pq-left"/>
+					</div>
+					<div ref=error class="tn-hd-err" role="alert" hidden/>
+					<div class="tn-hd-foot">
+						<span class="tn-pq-note">"Works once, for 10 minutes"</span>
+						<span class="grow"/>
+						<button ref=close class="btn sm quiet" on:click={|app: &mut Tern, _| close(app)}>"Close"<Kbd key="esc"/></button>
+						<button ref=renew class="btn sm" on:click={|app: &mut Tern, _| renew(app)}>"New code"</button>
+					</div>
+				</div>
+			</div>
+		</div>
+	);
+	stencil_kit::focus::contain(ui, r.dialog);
+	app.pair.nodes = Nodes {
+		root:    r.root,
+		off:     r.off,
+		off_err: r.off_err,
+		allow:   r.allow,
+		code:    r.code,
+		card:    r.card,
+		qr:      r.qr,
+		busy:    r.busy,
+		host:    r.host,
+		left:    r.left,
+		error:   r.error,
+		renew:   r.renew,
+		close:   r.close,
+	};
+}
+
+/// Opens the sheet: a code for this machine, or first the offer to turn
+/// remote access on.
+pub fn open(app: &mut Tern) {
+	palette::close(app);
+	if !app.pair.open {
+		app.pair.prev = app.ui.focused();
+	}
+	app.pair.open = true;
+	app.ui.remove_attr(app.pair.nodes.root, "hidden");
+	if app.session.is_ephemeral() {
+		show(app, headless_code());
+	} else {
+		app.pair.phase = Phase::Preparing;
+		start(app, Job::Check);
+	}
+	sync(app);
+	let focus = if app.pair.phase == Phase::Off {
+		app.pair.nodes.allow
+	} else {
+		app.pair.nodes.close
+	};
+	app.ui.focus(focus);
+}
+
+/// Closes the sheet, withdrawing a code not used yet.
+fn close(app: &mut Tern) {
+	let sheet = &mut app.pair;
+	if !sheet.open {
+		return;
+	}
+	sheet.open = false;
+	sheet.job = None;
+	if let Some(timer) = sheet.timer.take() {
+		app.ui.cancel_timer(timer);
+	}
+	if let Some(code) = app.pair.code.take() {
+		withdraw(&code);
+	}
+	app.ui.set_attr(app.pair.nodes.root, "hidden", true);
+	app.ui.blur();
+	app.render();
+	let prev = app.pair.prev.take();
+	super::super::stage::return_focus(app, prev);
+}
+
+/// Withdraws `code`'s offer off the UI thread (a headless code has none).
+fn withdraw(code: &Code) {
+	let Some(dir) = code.dir.clone() else {
+		return;
+	};
+	let offer = code.offer.clone();
+	let spawned = std::thread::Builder::new()
+		.name(String::from("tern-pair-revoke"))
+		.spawn(move || {
+			let now = jiff::Timestamp::now().as_second();
+			if let Err(error) = pair::revoke(&dir, &offer, now) {
+				tracing::warn!(error = %error, "cannot withdraw the pairing code");
+			}
+		});
+	if let Err(error) = spawned {
+		tracing::warn!(error = %error, "cannot withdraw the pairing code");
+	}
+}
+
+/// Allow connections from your devices: sharing on, the service installed
+/// and started, then a code.
+fn allow(app: &mut Tern) {
+	if app.pair.phase != Phase::Off {
+		return;
+	}
+	if !app.session.settings.share_sessions {
+		app.session.settings.share_sessions = true;
+		app.session.save_settings();
+	}
+	app.pair.phase = Phase::Allowing;
+	start(app, Job::Allow);
+	sync(app);
+}
+
+/// New code: the shown one is withdrawn, a fresh one replaces it.
+fn renew(app: &mut Tern) {
+	if !matches!(app.pair.phase, Phase::Showing | Phase::Expired | Phase::Failed(_)) {
+		return;
+	}
+	if let Some(code) = app.pair.code.take() {
+		withdraw(&code);
+	}
+	if app.session.is_ephemeral() {
+		show(app, headless_code());
+	} else {
+		app.pair.phase = Phase::Preparing;
+		start(app, Job::Renew);
+	}
+	sync(app);
+}
+
+/// Starts a worker on `job`; [`poll`] takes its answer.
+fn start(app: &mut Tern, job: Job) {
+	let (tx, rx) = crossbeam_channel::bounded(1);
+	app.pair.job = Some(rx);
+	let wake = app.session.waker();
+	let spawned = std::thread::Builder::new()
+		.name(String::from("tern-pair"))
+		.spawn(move || {
+			let _span = tracing::debug_span!("pair_prepare").entered();
+			let _ = tx.send(prepare(job));
+			if let Some(wake) = wake {
+				wake();
+			}
+		});
+	if let Err(error) = spawned {
+		app.pair.job = None;
+		app.pair.phase = Phase::Failed(error.to_string());
+	}
+}
+
+/// What a worker makes of `job`. Blocks.
+fn prepare(job: Job) -> Prepared {
+	if job == Job::Allow {
+		// The service refuses to start while the setting it reads is off:
+		// the window's save lands on its own thread.
+		for _ in 0..30 {
+			if crate::settings::Settings::load().share_sessions {
+				break;
+			}
+			std::thread::sleep(std::time::Duration::from_millis(100));
+		}
+		if let Err(error) = pair::allow_connections() {
+			return Prepared::Failed(error);
+		}
+	} else if job == Job::Check && !pair::remote_access_on() {
+		return Prepared::Off;
+	}
+	let Some(dir) = pair::service_dir() else {
+		return Prepared::Failed(String::from("There is no config directory for Tern's state."));
+	};
+	match mint(dir) {
+		Ok(code) => Prepared::Code(Box::new(code)),
+		Err(error) => Prepared::Failed(error),
+	}
+}
+
+/// A fresh offer in `dir` and the code showing it. Blocks.
+fn mint(dir: PathBuf) -> Result<Code, String> {
+	let now = jiff::Timestamp::now().as_second();
+	let (id, fingerprint) = pair::host_key(&dir).map_err(|e| format!("The host key: {e}"))?;
+	let offer = pair::mint(&dir, now).map_err(|e| format!("The pairing code: {e}"))?;
+	let user = stencil_login::env::Account::current()
+		.map(|a| a.name)
+		.ok_or("This user has no password database entry.")?;
+	let link = Link {
+		id,
+		fingerprint,
+		name: crate::daemon::identity::hostname(),
+		user,
+		secret: offer.secret,
+		addr: pair::tailnet_addr(),
+	};
+	let qr = Arc::new(Qr::encode(&link.to_url())?);
+	Ok(Code { link, offer: offer.id, expires: offer.expires, dir: Some(dir), qr })
+}
+
+/// A headless window's code: a fixed host, user, secret and expiry.
+fn headless_code() -> Code {
+	let (id, fingerprint) = pair::sample_host();
+	let link = Link {
+		id,
+		fingerprint,
+		name: String::from("studio"),
+		user: String::from("you"),
+		secret: URL_SAFE_NO_PAD.encode([42; SECRET_LEN]),
+		addr: Some(std::net::SocketAddr::from(([100, 101, 102, 103], 8376))),
+	};
+	let qr = Arc::new(Qr::encode(&link.to_url()).unwrap_or(Qr { size: 0, dark: Vec::new() }));
+	Code {
+		link,
+		offer: String::from("00000000"),
+		expires: HEADLESS_NOW + LIFETIME,
+		dir: None,
+		qr,
+	}
+}
+
+/// Applies a worker's answer.
+pub fn poll(app: &mut Tern) {
+	let Some(prepared) = app.pair.job.as_ref().and_then(|rx| rx.try_recv().ok()) else {
+		return;
+	};
+	app.pair.job = None;
+	if !app.pair.open {
+		if let Prepared::Code(code) = prepared {
+			withdraw(&code);
+		}
+		return;
+	}
+	match prepared {
+		Prepared::Off => {
+			app.pair.phase = Phase::Off;
+			app.ui.focus(app.pair.nodes.allow);
+		},
+		Prepared::Code(code) => show(app, *code),
+		Prepared::Failed(why) => {
+			tracing::warn!(error = %why, "no pairing code");
+			app.pair.phase = if app.pair.phase == Phase::Allowing {
+				Phase::Off
+			} else {
+				Phase::Failed(why.clone())
+			};
+			app.ui.set_text(app.pair.nodes.off_err, &why);
+			app.ui.set_attr(app.pair.nodes.off_err, "hidden", app.pair.phase != Phase::Off);
+		},
+	}
+	sync(app);
+}
+
+/// Shows `code`, its QR code painted, the countdown ticking.
+fn show(app: &mut Tern, code: Code) {
+	let qr = Arc::clone(&code.qr);
+	app.ui.set_painter(
+		app.pair.nodes.qr,
+		Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(cx, &qr))),
+	);
+	app.ui.set_text(app.pair.nodes.host, &code.link.name);
+	app.ui.set_attr(app.pair.nodes.off_err, "hidden", true);
+	app.pair.code = Some(code);
+	app.pair.phase = Phase::Showing;
+	app.pair.ticks = 0;
+	schedule(app);
+}
+
+/// Paints `qr`'s dark modules centered in the content box, each module a
+/// whole number of device pixels and every edge on one, so the code stays
+/// crisp at any scale.
+fn paint(cx: &mut PaintCx<'_>, qr: &Qr) {
+	if qr.size == 0 {
+		return;
+	}
+	let scale = cx.scale.max(1.0);
+	let modules = f32::from(u16::try_from(qr.size).unwrap_or(u16::MAX));
+	let side = cx.content.w.min(cx.content.h);
+	let module = ((side * scale / modules).floor().max(1.0)) / scale;
+	let total = module * modules;
+	let snap = |v: f32| (v * scale).round() / scale;
+	let x0 = snap(cx.content.x + (cx.content.w - total) / 2.0);
+	let y0 = snap(cx.content.y + (cx.content.h - total) / 2.0);
+	let ink = gfx::Paint::Solid(Rgba::new(0.035, 0.035, 0.04, 1.0));
+	let at = |i: usize| f32::from(u16::try_from(i).unwrap_or(u16::MAX)) * module;
+	for y in 0..qr.size {
+		let mut x = 0;
+		while x < qr.size {
+			if !qr.at(x, y) {
+				x += 1;
+				continue;
+			}
+			let run = x;
+			while x < qr.size && qr.at(x, y) {
+				x += 1;
+			}
+			let rect = gfx::Rect { x: x0 + at(run), y: y0 + at(y), w: at(x - run), h: module };
+			cx.scene.fill(rect, gfx::Radii::ZERO, &ink);
+		}
+	}
+}
+
+/// Schedules the next tick.
+fn schedule(app: &mut Tern) {
+	if let Some(timer) = app.pair.timer.take() {
+		app.ui.cancel_timer(timer);
+	}
+	app.pair.timer = Some(app.ui.after(TICK_MS, tick));
+}
+
+/// A second passed: the countdown, and whether the phone used the code.
+fn tick(app: &mut Tern) {
+	app.pair.timer = None;
+	if !app.pair.open || app.pair.phase != Phase::Showing {
+		return;
+	}
+	app.pair.ticks += 1;
+	let Some(code) = &app.pair.code else {
+		return;
+	};
+	let now = now(app);
+	if now >= code.expires {
+		app.pair.phase = Phase::Expired;
+	} else if let Some(dir) = &code.dir
+		&& !pair::pending(dir, &code.offer, now)
+	{
+		paired(app);
+		return;
+	} else {
+		schedule(app);
+	}
+	sync(app);
+}
+
+/// The phone used the code: "Connected", then the sheet closes.
+fn paired(app: &mut Tern) {
+	tracing::info!("a device paired with this machine's code");
+	app.pair.code = None;
+	app.pair.phase = Phase::Paired;
+	sync(app);
+	app.ui.after(DONE_MS, |app: &mut Tern| {
+		if app.pair.phase == Phase::Paired {
+			close(app);
+		}
+	});
+}
+
+/// The time the countdown counts from: the clock, or in a headless window
+/// the fixed start and the ticks since.
+fn now(app: &Tern) -> i64 {
+	if app.session.is_ephemeral() {
+		HEADLESS_NOW + app.pair.ticks
+	} else {
+		jiff::Timestamp::now().as_second()
+	}
+}
+
+/// What is left of `code`'s time at `now`, as `m:ss`.
+fn left(code: &Code, now: i64) -> String {
+	let left = (code.expires - now).max(0);
+	format!("{}:{:02}", left / 60, left % 60)
+}
+
+/// Brings the nodes in line with the phase.
+fn sync(app: &mut Tern) {
+	let n = app.pair.nodes;
+	let phase = app.pair.phase.clone();
+	let off = matches!(phase, Phase::Off | Phase::Allowing);
+	app.ui.set_attr(n.off, "hidden", !off);
+	app.ui.set_attr(n.code, "hidden", off);
+	app.ui.toggle_class(n.allow, "busy", phase == Phase::Allowing);
+	app.ui.set_attr(n.allow, "aria-busy", phase == Phase::Allowing);
+	let shown = app.pair.code.is_some() && matches!(phase, Phase::Showing | Phase::Expired);
+	app.ui.toggle_class(n.card, "busy", matches!(phase, Phase::Preparing | Phase::Failed(_)));
+	app.ui.toggle_class(n.card, "expired", phase == Phase::Expired);
+	app.ui.toggle_class(n.card, "done", phase == Phase::Paired);
+	app.ui.set_attr(n.qr, "hidden", !shown);
+	let busy = match &phase {
+		Phase::Failed(_) => "No code",
+		_ => "Preparing a code…",
+	};
+	app.ui.set_text(n.busy, busy);
+	let left_text = match (&phase, &app.pair.code) {
+		(Phase::Showing, Some(code)) => format!("Expires in {}", left(code, now(app))),
+		(Phase::Expired, _) => String::from("Expired"),
+		(Phase::Paired, _) => String::from("Paired"),
+		_ => String::new(),
+	};
+	app.ui.set_text(n.left, &left_text);
+	app.ui.toggle_class(n.left, "gone", phase == Phase::Expired);
+	match &phase {
+		Phase::Failed(why) => {
+			app.ui.set_text(n.error, why);
+			app.ui.set_attr(n.error, "hidden", false);
+		},
+		_ => app.ui.set_attr(n.error, "hidden", true),
+	}
+	let can_renew = matches!(phase, Phase::Showing | Phase::Expired | Phase::Failed(_));
+	app.ui.set_attr(n.renew, "disabled", !can_renew);
+	app.ui.toggle_class(n.renew, "quiet", phase == Phase::Showing);
+}
+
+/// The sheet's keys: Esc closes, ↵ allows (remote access off) or makes a
+/// new code (expired or failed).
+fn key(app: &mut Tern, ev: &mut Event) {
+	let on_button = app.ui.closest(ev.target, "button") == Some(ev.target);
+	match ev.key {
+		Some(Key::Escape) => close(app),
+		Some(Key::Enter) if on_button => return,
+		Some(Key::Enter) if app.pair.phase == Phase::Off => allow(app),
+		Some(Key::Enter) if matches!(app.pair.phase, Phase::Expired | Phase::Failed(_)) => renew(app),
+		_ => return,
+	}
+	ev.prevent();
+	ev.stop();
+}
+
+/// The sheet for `state`: whether it is open, its phase, the host and the
+/// countdown (never the code).
+pub fn state(app: &Tern) -> serde_json::Value {
+	let sheet = &app.pair;
+	serde_json::json!({
+		"open": sheet.open,
+		"phase": sheet.phase.name(),
+		"host": sheet.code.as_ref().map(|c| c.link.name.clone()),
+		"left": sheet.code.as_ref().map(|c| left(c, now(app))),
+		"modules": sheet.code.as_ref().map(|c| c.qr.size),
+	})
+}
+
+/// What `connect-mobile` shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum Step {
+	/// Remote access is off: the explanation and its button.
+	#[op("off")]
+	Off,
+	/// The phone used the code.
+	#[op("paired")]
+	Paired,
+	/// The code's time ran out.
+	#[op("expired")]
+	Expired,
+}
+
+/// The sheet's world commands.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
+pub enum Script {
+	/// Opens Connect from mobile (headless: a fixed code), or shows it in
+	/// a step.
+	///
+	/// `off`: remote access is off; `paired`: the phone used the code (the
+	/// sheet closes 1.6 s later); `expired`: its time ran out.
+	#[op("connect-mobile [{step}]")]
+	Open(Option<Step>),
+}
+
+impl Script {
+	/// Runs it and settles.
+	///
+	/// # Errors
+	/// Never; the signature is the world's.
+	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
+		let Self::Open(step) = self;
+		if !app.pair.open || step.is_none() {
+			open(app);
+		}
+		match step {
+			None => {},
+			Some(Step::Off) => {
+				app.pair.phase = Phase::Off;
+				sync(app);
+				app.ui.focus(app.pair.nodes.allow);
+			},
+			Some(Step::Paired) => paired(app),
+			Some(Step::Expired) => {
+				app.pair.phase = Phase::Expired;
+				sync(app);
+			},
+		}
+		Ok(Settle::After(450.0))
+	}
+}

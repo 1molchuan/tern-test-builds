@@ -451,11 +451,6 @@ impl Doc for Tern {
 		}
 	}
 
-	#[cfg(target_os = "ios")]
-	fn attached(&mut self, host: &mut Host) {
-		host.set_key_row(Some(key_row()));
-	}
-
 	// Before the first configure (Linux) and before the window shows (macOS,
 	// Windows): it opens with the window controls the settings pick. A
 	// window runs the control lines `tern ctl` in its panes sends; headless
@@ -618,6 +613,7 @@ impl Doc for Tern {
 		palette::tick(self);
 		fps::tick(self);
 		tabbar::follow(self);
+		super::phone::follow(self);
 		super::canvas::tick(self);
 		let stage = stage::tick(self);
 		let pip = super::pip::tick(self);
@@ -643,6 +639,19 @@ impl Doc for Tern {
 		if std::mem::take(&mut self.close_window) {
 			host.close();
 			return;
+		}
+		// The key row rides the keyboard only while a terminal's cells
+		// have the keys (`softkeys`). The phone shell runs to the screen's
+		// foot, under the home indicator, keeping out of its reach.
+		#[cfg(target_os = "ios")]
+		{
+			let row = super::softkeys::key_row(self);
+			if self.softkeys.row != Some(row) {
+				self.softkeys.row = Some(row);
+				host.set_key_row(row.then(key_row));
+			}
+			host.set_under_home_indicator(super::phone::on(self));
+			super::phone::set_home(self, host.home_indicator());
 		}
 		let lights = tabbar::titlebar_height(self.session.settings.layout, super::zoom::factor(self));
 		if self.lights != Some(lights) {
@@ -815,8 +824,13 @@ impl Doc for Tern {
 			{
 				return;
 			},
-			// A registered link: as a link in the focused pane would open.
+			// A registered link: a "Connect from mobile" code pairs; any other
+			// opens as a link in the focused pane would.
 			SystemEvent::OpenUrl(url) => {
+				#[cfg(not(target_arch = "wasm32"))]
+				if super::pair::open_url(self, url) {
+					return;
+				}
 				let focus = self.session.focus_id().unwrap_or_default();
 				stencil_termview::TermHost::open_url(
 					self,

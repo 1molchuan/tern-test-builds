@@ -206,6 +206,13 @@ pub enum World {
 	/// The preferences page ([`super::prefs::Script`]).
 	#[op(flatten)]
 	Prefs(super::prefs::Script),
+	/// The phone shell ([`super::phone::Script`]).
+	#[op(flatten)]
+	Phone(super::phone::Script),
+	/// The Connect from mobile sheet ([`super::pair::Script`]).
+	#[cfg(all(unix, not(target_os = "ios")))]
+	#[op(flatten)]
+	Pair(super::pair::Script),
 	/// A surface protocol recording replayed into the focused pane
 	/// ([`super::surface`]).
 	#[op(flatten)]
@@ -543,6 +550,9 @@ impl scenario::World for World {
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Nav(command) => return command.run(app),
+			Self::Phone(script) => return script.run(app),
+			#[cfg(all(unix, not(target_os = "ios")))]
+			Self::Pair(script) => return script.run(app),
 			Self::Sess(command) => return command.run(app),
 			Self::Remote(command) => return command.run(app),
 			Self::Prefs(script) => {
@@ -783,8 +793,9 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			"manage the plugins in the plugins directory (`tern plugin --help`)",
 		),
 		(
-			"tern daemon [--socket PATH]",
-			"the session daemon keeping panes' programs alive between windows (windows start it)",
+			"tern daemon [--socket PATH] [--login]",
+			"the session daemon keeping panes' programs alive between windows (windows start it; \
+			 --login starts it in the background unless it runs, as Start at login does)",
 		),
 		(
 			"tern remote serve|install|login|trust|hosts|discover ...",
@@ -833,7 +844,7 @@ const HELP: stencil_window::Help = stencil_window::Help {
 	gpu_choice = crate::gpu::choice,
 	ctl_channel = crate::daemon::ctl::channel,
 	associations = super::file::associations,
-	agents = [crate::daemon::AGENT],
+	agents = [crate::daemon::AGENT, crate::daemon::LOGIN],
 	// Every program in a pane asks macOS as Tern (its responsible process), so
 	// each protected resource needs a reason here or the request fails without
 	// a prompt. The set includes the access levels macOS 14 split Calendar and
@@ -1144,8 +1155,9 @@ fn file_manager_dir(cwd: &Path, home: &Path) -> bool {
 pub const DEVICE_KEY_ENV: &str = "TERN_DEVICE_KEY";
 
 /// iOS launch: takes the device key from [`DEVICE_KEY_ENV`] when set (else
-/// makes or loads its own), publishes its public half beside the settings,
-/// and opens Add remote host when no host was added yet.
+/// makes or loads its own) and publishes its public half beside the
+/// settings. Until a host is added, the window shows how to connect one
+/// (`phone`'s welcome).
 #[cfg(target_os = "ios")]
 fn ios_launch(app: &mut Tern) {
 	let secrets = stencil_window::secrets();
@@ -1170,9 +1182,6 @@ fn ios_launch(app: &mut Tern) {
 				pane:  None,
 			});
 		},
-	}
-	if crate::daemon::remote::hosts().is_empty() {
-		super::hosts::open_dialog(app, "");
 	}
 }
 
@@ -1294,6 +1303,12 @@ impl Tern {
 		state["lightbox"] = super::lightbox::state(self);
 		state["crumbs"] = super::crumbs::state(self);
 		state["park"] = super::park::state(self);
+		state["phone"] = super::phone::state(self);
+		state["softkeys"] = super::softkeys::state(self);
+		#[cfg(all(unix, not(target_os = "ios")))]
+		{
+			state["connect_mobile"] = super::pair::state(self);
+		}
 		state["term_link"] = super::termlinks::state(self);
 		state["gate"] = super::gate::state(self);
 		state["task_manager_blocks"] = super::procs::state(self);

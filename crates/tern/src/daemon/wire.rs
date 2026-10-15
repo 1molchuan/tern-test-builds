@@ -1661,6 +1661,9 @@ pub struct PaneState {
 	/// a restart resumes: its program's, or the command its shell was
 	/// running (older daemons kept a shell's after that omp ended).
 	pub omp_session_file: Option<String>,
+	/// The omp it ran understands `--restore` (it set `omp_restore`), which
+	/// a restart relaunches it with.
+	pub omp_restore:      bool,
 	/// The `<agent>:<session>` the `tern acp` chat it runs reported
 	/// (`tern_acp_session`), which a restart resumes with `tern acp`.
 	pub acp_session:      Option<String>,
@@ -3063,6 +3066,7 @@ impl From<&PaneState> for pb::PaneState {
 			program:          pane.program.clone(),
 			args:             pane.args.clone(),
 			omp_session_file: pane.omp_session_file.clone(),
+			omp_restore:      pane.omp_restore,
 			acp_session:      pane.acp_session.clone(),
 			cwd:              pane.cwd.clone(),
 			width:            u32::from(pane.width),
@@ -3090,6 +3094,7 @@ impl TryFrom<pb::PaneState> for PaneState {
 			program:          pb.program,
 			args:             pb.args,
 			omp_session_file: pb.omp_session_file,
+			omp_restore:      pb.omp_restore,
 			acp_session:      pb.acp_session,
 			cwd:              pb.cwd,
 			width:            u16_of(pb.width)?,
@@ -4176,6 +4181,7 @@ mod tests {
 			program: String::from("/bin/zsh"),
 			args: vec![String::from("-l"), String::from("-c"), String::from("omp")],
 			omp_session_file: (pane == 2).then(|| String::from("/tmp/a b.jsonl")),
+			omp_restore: pane == 2,
 			acp_session: (pane == 3).then(|| String::from("claude:abc")),
 			cwd: String::from("/tmp"),
 			width: 640,
@@ -4404,12 +4410,14 @@ mod tests {
 
 	#[test]
 	fn a_state_file_of_the_previous_encoding_still_reads() {
-		// That encoding predates plugin panes, ACP chats and tab limits.
+		// That encoding predates plugin panes, ACP chats, tab limits and
+		// `--restore`.
 		let mut state = state();
 		for pane in &mut state.panes {
 			pane.plugin = None;
 			pane.acp_session = None;
 			pane.limits = None;
+			pane.omp_restore = false;
 		}
 		let v7 = V7::state(&state);
 		assert_eq!(State::decode(&v7), Ok(state.clone()));

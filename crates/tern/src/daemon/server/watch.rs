@@ -601,6 +601,7 @@ impl Daemon {
 			wrote_at: Instant::now(),
 			window,
 			handle: None,
+			restores: false,
 			typed: None,
 			plugin: None,
 			inbox: Some(inbox),

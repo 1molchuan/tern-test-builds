@@ -235,16 +235,110 @@ fn system(app: &mut Tern) {
 	let on = !app.session.ephemeral() && crate::firstrun::registered();
 	#[cfg(not(windows))]
 	let on = app.session.settings.desktop_integration;
+	system_switch(app, ctl, label, on, |app, on| {
+		integrate(
+			app,
+			if on {
+				Integration::Install
+			} else {
+				Integration::Remove
+			},
+		);
+		true
+	});
+}
+
+/// A switch in row slot `ctl` for what the system holds rather than a
+/// setting: `on` as read now; a click has `flip` turn it on or off, and
+/// when that says it could not, the switch goes back. Returns the switch.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn system_switch(
+	app: &mut Tern,
+	ctl: NodeId,
+	label: &str,
+	on: bool,
+	flip: fn(&mut Tern, bool) -> bool,
+) -> NodeId {
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<button class="pf-sw" class:on={on} role="switch" aria-checked={on.to_string()} aria-label={label.to_owned()}
-			on:click={|app: &mut Tern, ev: &mut Event| {
+			on:click={move |app: &mut Tern, ev: &mut Event| {
+				let show = |app: &mut Tern, on: bool| {
+					app.ui.toggle_class(ev.current, "on", on);
+					app.ui.set_attr(ev.current, "aria-checked", on.to_string());
+				};
 				let on = !app.ui.has_class(ev.current, "on");
-				app.ui.toggle_class(ev.current, "on", on);
-				app.ui.set_attr(ev.current, "aria-checked", on.to_string());
-				integrate(app, if on { Integration::Install } else { Integration::Remove });
+				show(app, on);
+				if !flip(app, on) {
+					show(app, !on);
+				}
 			}}><i class="knob"/></button>
-	);
+	)
+	.root
+}
+
+/// Sessions › Daemon › Start at login: whether the system runs
+/// [`crate::daemon::LOGIN`] at login, read from the system as the page
+/// builds and changed there as the switch flips ([`start_at_login`]). A
+/// headless session shows it off.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn login(app: &mut Tern, sec: NodeId) {
+	use stencil_platform::AgentError;
+
+	const LABEL: &str = "Start at login";
+	let read = if app.session.ephemeral() {
+		Ok(false)
+	} else {
+		stencil_platform::login_agent_registered(&crate::daemon::LOGIN)
+	};
+	let hint = match &read {
+		Err(AgentError::Unavailable) => {
+			"Needs Tern installed as an app: this build cannot run at login."
+		},
+		Err(AgentError::Disabled) => {
+			"Tern's background items are off in System Settings › General › Login Items & Extensions. \
+			 Turn them on there first."
+		},
+		Ok(_) | Err(AgentError::Failed(_)) => {
+			"The daemon starts when you log in, with no window, and brings back the sessions it kept: \
+			 an agent cut off mid-turn (a crash, a power loss) picks up where it left off."
+		},
+	};
+	if let Err(AgentError::Failed(error)) = &read {
+		tracing::warn!(error = %error, "cannot read whether Tern starts at login");
+	}
+	let ctl = row(app, sec, LABEL, hint);
+	let switch = system_switch(app, ctl, LABEL, matches!(read, Ok(true)), start_at_login);
+	if matches!(read, Err(AgentError::Unavailable | AgentError::Disabled)) {
+		app.ui.set_attr(switch, "disabled", "true");
+	}
+}
+
+/// Has the system start the daemon at login ([`crate::daemon::LOGIN`]) or
+/// stop doing so; whether it did (a toast says why not). A headless session
+/// changes nothing on the system.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn start_at_login(app: &mut Tern, on: bool) -> bool {
+	if app.session.ephemeral() {
+		return true;
+	}
+	let done = if on {
+		stencil_platform::register_login_agent(&crate::daemon::LOGIN)
+	} else {
+		stencil_platform::unregister_login_agent(&crate::daemon::LOGIN)
+	};
+	let Err(error) = done else {
+		tracing::info!(on, "start at login changed");
+		return true;
+	};
+	tracing::warn!(on, error = %error, "cannot change whether Tern starts at login");
+	let title = if on {
+		"Could not start Tern at login"
+	} else {
+		"Could not stop starting Tern at login"
+	};
+	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, title, &error.to_string());
+	false
 }
 
 /// What General › System's switch does: it sets
@@ -529,7 +623,8 @@ fn security(app: &mut Tern) {
 	);
 }
 
-/// Sessions: the daemon, this window's sessions, launch.
+/// Sessions: the daemon (and whether it starts at login), this window's
+/// sessions, launch.
 pub fn sessions(app: &mut Tern) {
 	let sec = section(app, "Daemon");
 	let attached = app.session.attached();
@@ -545,6 +640,8 @@ pub fn sessions(app: &mut Tern) {
 	if !tone.is_empty() {
 		ui.add_class(status, tone);
 	}
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	login(app, sec);
 	if let Some(socket) = crate::daemon::socket_path() {
 		value(
 			app,

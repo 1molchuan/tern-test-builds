@@ -42,11 +42,12 @@ use crate::{
 };
 
 /// The handshake's version (1: JSON messages; 2: protobuf messages; 3:
-/// the service says what it is, and updates over the link).
+/// the service says what it is, and updates over the link; 4: the hello
+/// carries a pairing secret).
 ///
 /// Bumped when a message, a field or a value is added, never a gate: the
 /// server serves a client of any version, skipping what it does not know.
-pub(super) const VERSION: u32 = 3;
+pub(super) const VERSION: u32 = 4;
 /// The largest frame accepted before authentication completes.
 pub(super) const MAX_AUTH_FRAME: usize = 64 << 10;
 /// [`ServerMsg::Denied`]'s reason for every refused authentication,
@@ -76,6 +77,10 @@ pub(super) enum ClientMsg {
 		/// This connection updates the service ([`ClientMsg::Update`]
 		/// follows the acceptance) rather than reaching a session.
 		update:    bool,
+		/// A one-time pairing secret (base64url) from the host's "Connect
+		/// from mobile" code: the host authorizes the first of `keys` before
+		/// challenging it (`super::pair`). `None` on every other connection.
+		pair:      Option<String>,
 	},
 	/// The signature the challenge asked for.
 	Proof {
@@ -170,7 +175,7 @@ impl Msg for ServerMsg {
 impl From<&ClientMsg> for pb::ClientMsg {
 	fn from(msg: &ClientMsg) -> Self {
 		let kind = match msg {
-			ClientMsg::Hello { version, user, tailscale, keys, prior, update } => {
+			ClientMsg::Hello { version, user, tailscale, keys, prior, update, pair } => {
 				client_msg::Kind::Hello(client_msg::Hello {
 					version:   *version,
 					user:      user.clone(),
@@ -178,6 +183,7 @@ impl From<&ClientMsg> for pb::ClientMsg {
 					keys:      keys.clone(),
 					prior:     prior.iter().map(pbd::Hop::from).collect(),
 					update:    *update,
+					pair:      pair.clone(),
 				})
 			},
 			ClientMsg::Proof { signature } => {
@@ -207,6 +213,7 @@ impl TryFrom<pb::ClientMsg> for ClientMsg {
 					.map(Hop::try_from)
 					.collect::<Result<_, _>>()?,
 				update:    m.update,
+				pair:      m.pair,
 			},
 			client_msg::Kind::Proof(m) => Self::Proof { signature: m.signature },
 			client_msg::Kind::Update(m) => Self::Update(m.build.ok_or(DecodeError::Malformed)?.into()),
@@ -463,6 +470,7 @@ mod tests {
 				keys:      vec![String::from("ssh-ed25519 AAAA me")],
 				prior:     vec![Hop::new("me", Method::Local, "", "laptop", "me")],
 				update:    true,
+				pair:      Some(String::from("c2VjcmV0")),
 			},
 			ClientMsg::Proof { signature: String::from("-----BEGIN SSH SIGNATURE-----") },
 			ClientMsg::Update(build()),
@@ -537,11 +545,13 @@ mod tests {
 		write_frame(&mut buf, &old_hello.encode_to_vec())
 			.await
 			.expect("write");
-		let ClientMsg::Hello { update, .. } = read_client(&mut buf.as_slice()).await.expect("read")
+		let ClientMsg::Hello { update, pair, .. } =
+			read_client(&mut buf.as_slice()).await.expect("read")
 		else {
 			panic!("not a hello");
 		};
 		assert!(!update, "an older client never asks for an update");
+		assert_eq!(pair, None, "an older client never pairs");
 		// An older service's acceptance: no service.
 		let old_accepted = pb::ServerMsg {
 			kind: Some(server_msg::Kind::Accepted(server_msg::Accepted {

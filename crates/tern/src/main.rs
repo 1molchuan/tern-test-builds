@@ -16,7 +16,8 @@
 //!   tool, not the network server: on a terminal it points at `tern remote
 //!   serve`); `tern ctl` talks to one.
 //! - `tern daemon [--socket PATH]` runs the session daemon that keeps panes'
-//!   programs alive between windows (windows start it themselves).
+//!   programs alive between windows (windows start it themselves); `tern daemon
+//!   --login` (what Start at login runs) starts it unless it runs.
 //! - `tern remote serve|install|update|login|trust|hosts|discover` is remoting:
 //!   the network service in front of session daemons and its tools
 //!   (`stencil_tern::daemon::remote`).

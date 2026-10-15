@@ -112,6 +112,8 @@ ureq.workspace = true
 # The remote service's host key and access policy: it serves from a Unix
 # host; iOS and Windows are only clients.
 [target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
+# "Connect from mobile": the pairing link as a QR code.
+qrcodegen.workspace = true
 rcgen.workspace = true
 toml.workspace = true
 

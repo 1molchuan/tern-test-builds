@@ -8,7 +8,9 @@
 //! drag to resize (kept in [`Settings::prefs_width`]), double-click for the
 //! default width. The sheet's width and grip are window px; its content
 //! follows the font size (`--tn-zoom`, [`zoom`]), keeping its scroll
-//! position when the size changes under it.
+//! position when the size changes under it. Under the phone shell
+//! ([`super::phone`]) the sheet covers the window as the kit's stack: the
+//! pages as a list, each pushed with a back arrow.
 //!
 //! Pages: General (shell, what new tabs and splits open and
 //! where new tabs start, copy on select, the Files pane, auto-save,
@@ -515,11 +517,25 @@ pub fn has_focus(app: &Tern) -> bool {
 	app.prefs.kit.has_focus(&app.ui)
 }
 
-/// Opens the sheet at `page` (the open page, else General) and focuses its
-/// search field; already open, it switches page and takes focus.
+/// Opens the sheet at `page` (the open page, else General).
+///
+/// It focuses the search field; already open, it switches page and takes
+/// focus. Under the phone shell the stack opens at `page`, else at its list,
+/// and the search field waits for a tap (focusing it would raise the software
+/// keyboard).
 pub fn open(app: &mut Tern, page: Option<Page>) {
 	menus::close(app);
 	palette::close(app);
+	if super::phone::on(app) {
+		app.ui.blur();
+		kit::set_stacked(app, true);
+		match page {
+			Some(page) => kit::show(app, page),
+			None => kit::list(app),
+		}
+		kit::focus(app);
+		return;
+	}
 	let page = page
 		.or_else(|| app.prefs.kit.page())
 		.unwrap_or(Page::General);
@@ -554,6 +570,11 @@ pub fn open_prompt_segments(app: &mut Tern) {
 /// back; no-op while closed.
 pub fn close(app: &mut Tern) {
 	kit::close(app);
+}
+
+/// `.pf`, the sheet's root (the phone shell lays it over the whole window).
+pub const fn root(app: &Tern) -> NodeId {
+	app.prefs.kit.root()
 }
 
 /// Esc: clears the search, else closes the page; `false` while closed.
@@ -669,10 +690,15 @@ fn clamp(app: &mut Tern, want: f32) -> u16 {
 	want.clamp(min, max).round() as u16
 }
 
-/// Sets `--tn-sheet` on `<html>`: the sheet's width while open, else 0
-/// (the stage takes the whole panel again).
+/// Sets `--tn-sheet` on `<html>`: the sheet's width while open beside the
+/// stage, else 0 (the stage takes the whole panel again; the phone shell's
+/// sheet covers the window instead).
 fn sync_width(app: &mut Tern) {
-	let w = if is_open(app) { width(app) } else { 0 };
+	let w = if is_open(app) && !super::phone::on(app) {
+		width(app)
+	} else {
+		0
+	};
 	if app.prefs.width == Some(w) {
 		return;
 	}
@@ -687,6 +713,8 @@ fn sync_width(app: &mut Tern) {
 /// changed elsewhere, then syncs it.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("prefs_sync").entered();
+	let stacked = super::phone::on(app);
+	kit::set_stacked(app, stacked);
 	sync_width(app);
 	let open = is_open(app);
 	// The font size changed: the document's scroll offset (window px)
@@ -774,6 +802,7 @@ pub fn state(app: &Tern) -> Value {
 		None => Value::Null,
 		Some(page) => json!({
 			"page": page.to_string(),
+			"listing": p.kit.listing(),
 			"query": p.kit.query(),
 			"preview": p.preview.and_then(|i| app.session.themes.get(i)).map(|t| t.name.clone()),
 			"prompt_preview": prompt::state(app),

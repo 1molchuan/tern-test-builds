@@ -10,7 +10,10 @@
 //! bundle: a process a window spawned would keep Tern in the Dock as
 //! "Running in Background" once Tern quit (one a window spawned, by an
 //! older build or while the agent was off, moves under the agent when the
-//! window restarts it: [`client::Client::restart_local`]). It exits once
+//! window restarts it: [`client::Client::restart_local`]). With Settings ›
+//! Sessions › Start at login on, the system starts it at login too
+//! ([`LOGIN`]), with no window, so what it kept comes back on its own. It
+//! exits once
 //! no window is attached and no program is left running (seconds later, or
 //! a minute after it started while no window has reached it yet: the
 //! window that started it connects only after its first frame), and works
@@ -59,18 +62,23 @@
 //! The daemon also keeps that structure, every pane's program and
 //! arguments, size, directory, screen and (capped) scrollback, and the omp
 //! session file the omp it runs reported (its agent, or the command its
-//! shell runs), in a state file ([`wire::State`]), written off its loop
-//! (each save appending what changed since the one before) after each
-//! structure change and every few seconds of output, once more when
-//! SIGTERM, SIGHUP or SIGINT (Unix) or a window's
+//! shell runs) with whether that omp understands `--restore` (it set the
+//! user variable `omp_restore`), in a state file ([`wire::State`]), written
+//! off its loop (each save appending what changed since the one before)
+//! after each structure change and every few seconds of output, once more
+//! when SIGTERM, SIGHUP or SIGINT (Unix) or a window's
 //! [`Request::Stop`](wire::Request::Stop) stops it or it idles out (no
 //! window, nothing running). A daemon that starts and finds one left
 //! by a daemon that crashed, was stopped or idled out restarts each pane in its
 //! directory, under its saved screen and scrollback (without the prompt a
 //! shell sat at; omp transcripts as read-only surfaces): an agent pane whose
-//! session file is still there runs its command again with `--resume` that
-//! file, every other pane a login shell, which gets `omp --resume` that
-//! file typed at its first prompt when omp was the command it ran.
+//! session file is still there runs its command again with `--restore`
+//! that file when its omp understands it (omp itself then goes on with the
+//! turn and the subagents the end cut off, with no window needed: a daemon
+//! started at login, [`LOGIN`], restores it before Tern opens), else with
+//! `--resume`; every other pane a login shell, which gets the same flag
+//! (`omp --restore` or `omp --resume` that file) typed at its first prompt
+//! when omp was the command it ran.
 //! It offers each saved structure to the next window of its key, the login
 //! shells marked restored.
 //!
@@ -386,6 +394,19 @@ pub const SOCKET_ENV: &str = "TERN_DAEMON_SOCKET";
 /// ([`stencil_platform::start_agent`]). The `#[app]` declaration bundles it.
 pub const AGENT: Agent = Agent::new("daemon", &["daemon"]);
 
+/// What the system runs at login while Settings › Sessions › Start at login
+/// is on.
+///
+/// [`stencil_platform::register_login_agent`] registers it: launch agent
+/// `so.stencil.tern.login` on macOS, an autostart entry on Linux, a `Run`
+/// value on Windows. `tern daemon --login` starts the daemon the way a
+/// window does (on macOS as [`AGENT`]) unless one answers, then exits: the
+/// daemon restores what it kept with no window open, and an omp cut off
+/// mid-turn goes on
+/// ([Crash recovery](self#crash-recovery)). The `#[app]` declaration
+/// bundles it.
+pub const LOGIN: Agent = Agent::login("login", &["daemon", "--login"]);
+
 /// Where the daemon listens: `$TERN_DAEMON_SOCKET`, else `daemon.sock` in
 /// `$XDG_RUNTIME_DIR/tern` when set, else in the settings directory; on
 /// Windows the pipe `\\.\pipe\tern-%USERNAME%`.
@@ -440,11 +461,13 @@ pub fn private_socket(dir: &std::path::Path) -> PathBuf {
 	dir.join("daemon.sock")
 }
 
-/// `tern daemon [--socket PATH] [--handoff PATH]`: serves until nothing
-/// needs it; `--handoff` names what the image before an upgrade in place
-/// left this one (the daemon passes it to itself).
+/// `tern daemon [--socket PATH] [--handoff PATH] [--login]`: serves until
+/// nothing needs it.
 ///
-/// Exits when no window is attached and no
+/// `--handoff` names what the image before an upgrade in place left this
+/// one (the daemon passes it to itself); `--login` (what [`LOGIN`] runs)
+/// starts the daemon on the socket unless one answers there, and exits.
+/// The daemon exits when no window is attached and no
 /// program runs, when a window asks it to stop, or (on Unix) on
 /// SIGTERM, SIGHUP or SIGINT, which exit with 128 plus the signal after the
 /// state is written.
@@ -453,12 +476,17 @@ pub fn main() -> ExitCode {
 	let mut args = std::env::args().skip(2);
 	let mut socket = None;
 	let mut handoff = None;
+	let mut login = false;
 	while let Some(arg) = args.next() {
 		match arg.as_str() {
 			"--socket" => socket = args.next().map(PathBuf::from),
 			"--handoff" => handoff = args.next().map(PathBuf::from),
+			"--login" => login = true,
 			other => {
-				eprintln!("tern daemon: unknown argument {other}\nusage: tern daemon [--socket PATH]");
+				eprintln!(
+					"tern daemon: unknown argument {other}\nusage: tern daemon [--socket PATH] \
+					 [--login]"
+				);
 				return ExitCode::from(2);
 			},
 		}
@@ -467,6 +495,9 @@ pub fn main() -> ExitCode {
 		eprintln!("tern daemon: no directory for the socket");
 		return ExitCode::FAILURE;
 	};
+	if login {
+		return start_at_login(&socket);
+	}
 	// launchd starts the launch agent in `/`; whatever started it, the
 	// daemon's helpers inherit the home directory.
 	if let Err(error) = std::env::set_current_dir(crate::session::home_dir()) {
@@ -477,6 +508,30 @@ pub fn main() -> ExitCode {
 		Ok(Some(signal)) => ExitCode::from(u8::try_from(128 + signal).unwrap_or(u8::MAX)),
 		Err(error) => {
 			tracing::error!(path = %socket.display(), error = %error, "daemon failed");
+			ExitCode::FAILURE
+		},
+	}
+}
+
+/// `tern daemon --login`: starts this executable's daemon on `socket`
+/// detached ([`client::start_daemon`]) unless one answers there already.
+///
+/// Fails when the executable is unknown or the daemon's process cannot
+/// start.
+#[cfg(not(target_arch = "wasm32"))]
+fn start_at_login(socket: &std::path::Path) -> ExitCode {
+	if transport::connect(socket).is_ok() {
+		tracing::info!(path = %socket.display(), "session daemon already running at login");
+		return ExitCode::SUCCESS;
+	}
+	let started = std::env::current_exe().and_then(|exe| client::start_daemon(&exe, socket));
+	match started {
+		Ok(()) => {
+			tracing::info!(path = %socket.display(), "session daemon started at login");
+			ExitCode::SUCCESS
+		},
+		Err(error) => {
+			tracing::error!(path = %socket.display(), error = %error, "cannot start the session daemon at login");
 			ExitCode::FAILURE
 		},
 	}

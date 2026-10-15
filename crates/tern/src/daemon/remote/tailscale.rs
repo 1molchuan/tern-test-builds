@@ -96,6 +96,21 @@ fn tailnet_ingress(local: IpAddr, ifaces: &[(String, IpAddr)]) -> bool {
 			.any(|(name, ip)| ip.to_canonical() == local && tailscale_interface(name))
 }
 
+/// This host's tailnet IPv4 address (else IPv6) on the Tailscale
+/// interface, when it is on a tailnet: what a "Connect from mobile" code
+/// offers phones that cannot reach the endpoint id.
+#[cfg(all(unix, not(target_os = "ios")))]
+pub(super) fn tailnet_ip() -> Option<IpAddr> {
+	let ifaces = interfaces();
+	let ours = |v4: bool| {
+		ifaces
+			.iter()
+			.map(|(_, ip)| ip.to_canonical())
+			.find(|&ip| ip.is_ipv4() == v4 && tailnet_ingress(ip, &ifaces))
+	};
+	ours(true).or_else(|| ours(false))
+}
+
 /// This host's interface addresses.
 #[cfg(all(unix, not(target_os = "ios")))]
 fn interfaces() -> Vec<(String, IpAddr)> {

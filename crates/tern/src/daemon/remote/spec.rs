@@ -102,6 +102,28 @@ fn base32_id(text: &str) -> Option<[u8; 32]> {
 	(at == 32 && acc == 0).then_some(out)
 }
 
+/// `id` as the 52-character lowercase RFC 4648 base32 endpoint id that
+/// [`base32_id`] reads: shorter than hex, so a "Connect from mobile" code
+/// carries it in fewer QR modules ([`super::pair::Link`]).
+pub(super) fn base32_text(id: &[u8; 32]) -> String {
+	const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+	let mut out = String::with_capacity(52);
+	let (mut acc, mut bits) = (0u32, 0u32);
+	for &byte in id {
+		acc = acc << 8 | u32::from(byte);
+		bits += 8;
+		while bits >= 5 {
+			bits -= 5;
+			out.push(char::from(ALPHABET[usize::try_from(acc >> bits & 31).unwrap_or_default()]));
+		}
+		acc &= (1 << bits) - 1;
+	}
+	if bits > 0 {
+		out.push(char::from(ALPHABET[usize::try_from(acc << (5 - bits) & 31).unwrap_or_default()]));
+	}
+	out
+}
+
 /// Whether `bytes` is an Ed25519 public key (a point on the curve), as an
 /// endpoint id must be.
 #[cfg(not(target_arch = "wasm32"))]

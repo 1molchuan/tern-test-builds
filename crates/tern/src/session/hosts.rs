@@ -493,6 +493,9 @@ impl CloudResume {
 pub(super) enum Attempt {
 	/// A finished handshake.
 	Finished { host: HostId, result: Result<(Client, Welcome), ConnectError> },
+	/// A finished handshake with a "Connect from mobile" code, to the host
+	/// it calls `name`.
+	Paired { host: HostId, result: Result<(Client, Welcome), ConnectError>, name: String },
 	/// The provider is waking the paused machine.
 	#[cfg(not(target_os = "ios"))]
 	Resuming { host: HostId, started: Option<Instant> },
@@ -873,6 +876,115 @@ impl Session {
 		let id = self.register_host(spec, name, Some(Show::Saved))?;
 		self.connect_host(id);
 		Ok(id)
+	}
+
+	/// Pairs with the host a "Connect from mobile" code names (the phone's
+	/// camera opened its `tern://pair` link): pins the host key the link
+	/// names, for its endpoint id and its fallback address (so no
+	/// fingerprint question follows), makes sure this device has a key,
+	/// and connects by endpoint id with the code's secret, then at the
+	/// fallback address if the endpoint id cannot be reached. Once the host
+	/// accepts, it is saved under the link's name and its sessions show; a
+	/// refusal says the code expired or was used. A host already connected
+	/// is just shown. An ephemeral session (automation) only adds the host,
+	/// waiting in [`HostState::Connecting`]: no pins, keys or network.
+	/// Returns its id.
+	///
+	/// # Errors
+	/// When every host slot is taken.
+	pub fn pair_host(&mut self, link: &remote::pair::Link) -> Result<HostId, String> {
+		let spec = link.spec();
+		let address = spec.to_string();
+		let found = self.hosts.iter().find(|h| h.address() == address).map(|h| h.id);
+		if let Some(id) = found
+			&& self.host(id).is_some_and(|h| h.state == HostState::Connected)
+		{
+			self.switch_host(id);
+			self.touch();
+			return Ok(id);
+		}
+		if self.ephemeral {
+			return match found {
+				Some(id) => Ok(id),
+				None => self.register_host(spec, Some(link.name.clone()), Some(Show::Saved)),
+			};
+		}
+		let mut pins = vec![spec.authority()];
+		pins.extend(link.addr_spec().map(|s| s.authority()));
+		if let Some(path) = remote::KnownHosts::default_path() {
+			let known = remote::KnownHosts::at(path);
+			for authority in &pins {
+				if let Err(error) = known.trust(authority, &link.fingerprint) {
+					tracing::warn!(error = %error, "cannot pin the paired host's key");
+				}
+			}
+		}
+		let id = match found {
+			Some(id) => id,
+			None => self.register_host(spec, Some(link.name.clone()), Some(Show::Saved))?,
+		};
+		self.connect_paired(id, link.clone());
+		Ok(id)
+	}
+
+	/// Starts pairing with remote host `id` on a worker thread
+	/// ([`Self::pair_host`]).
+	fn connect_paired(&mut self, id: HostId, link: remote::pair::Link) {
+		tracing::debug!(host = id, "remote pairing requested");
+		let Some(host) = self.host_mut(id) else {
+			return;
+		};
+		let Some(spec) = host.spec.clone() else {
+			return;
+		};
+		host.state = HostState::Connecting;
+		host.settable = false;
+		let tx = self.attempts.tx.clone();
+		let wake = self.wake.clone();
+		let options = remote::Options {
+			window: self.window_key.clone(),
+			pair: Some(link.secret.clone()),
+			..remote::Options::default()
+		};
+		let secrets = stencil_window::secrets();
+		let spawned = std::thread::Builder::new()
+			.name(String::from("tern-pair"))
+			.spawn(move || {
+				let _span = tracing::debug_span!("remote_pair", host = id).entered();
+				// The key the host authorizes: the first one offered.
+				if let Err(error) = crate::device::key(&secrets) {
+					tracing::warn!(error = %error, "no device key to pair with");
+				}
+				let mut result = remote::connect_with(&spec, &options);
+				if matches!(&result, Err(ConnectError::Unreachable(_)))
+					&& let Some(fallback) = link.addr_spec()
+				{
+					tracing::debug!(host = id, "pairing at the tailnet address instead");
+					result = remote::connect_with(&fallback, &options);
+				}
+				let _ = tx.send(Attempt::Paired { host: id, result, name: link.name });
+				if let Some(wake) = wake {
+					wake();
+				}
+			});
+		if let Err(error) = spawned {
+			host_failed(self, id, error.to_string());
+		}
+		self.touch();
+	}
+
+	/// Host `id`, paired with a "Connect from mobile" code, was just
+	/// accepted: it keeps the name `name` the code gave it, its sessions
+	/// show, and a toast says so.
+	fn paired(&mut self, id: HostId, name: &str) {
+		self.rename_host(id, name);
+		self.switch_host(id);
+		self.toasts.push(Toast {
+			level: stencil_kit::ToastLevel::Success,
+			text:  format!("Paired with {name}"),
+			sub:   String::new(),
+			pane:  None,
+		});
 	}
 
 	/// Adds a host at `address` without connecting, waiting in
@@ -1387,8 +1499,9 @@ impl Session {
 		}
 		let changed = !attempts.is_empty();
 		for attempt in attempts {
-			let (host, result) = match attempt {
-				Attempt::Finished { host, result } => (host, result),
+			let (host, result, paired) = match attempt {
+				Attempt::Finished { host, result } => (host, result, None),
+				Attempt::Paired { host, result, name } => (host, result, Some(name)),
 				#[cfg(not(target_os = "ios"))]
 				Attempt::Resuming { host, started } => {
 					if let Some(h) = self.host_mut(host) {
@@ -1446,6 +1559,25 @@ impl Session {
 							pane:  None,
 						});
 					}
+					if let Some(name) = paired {
+						self.paired(host, &name);
+					}
+				},
+				Err(ConnectError::Denied(_)) if paired.is_some() => {
+					tracing::warn!(host, "pairing refused: the code expired or was used");
+					let why = String::from("the pairing code expired or was used");
+					if let Some(h) = self.host_mut(host) {
+						h.state = HostState::Failed(why);
+					}
+					self.toasts.push(Toast {
+						level: stencil_kit::ToastLevel::Error,
+						text:  String::from("This code expired or was already used"),
+						sub:   String::from(
+							"Show a new one on your computer (Connect from mobile in its command \
+							 palette) and scan it again.",
+						),
+						pane:  None,
+					});
 				},
 				Err(ConnectError::UnknownHost { fingerprint }) => {
 					if let Some(h) = self.host_mut(host) {

@@ -116,7 +116,7 @@ pub fn toggle(app: &mut Tern) {
 
 /// Whether focus is in the column (or in rail's and studio's head).
 fn focus_in(app: &Tern) -> bool {
-	let head = matches!(app.session.settings.layout, Layout::Rail | Layout::Studio)
+	let head = matches!(super::shell::layout(app), Some(Layout::Rail | Layout::Studio))
 		.then(|| super::tabbar::bar(app));
 	app.ui.focused().is_some_and(|node| {
 		app.ui

@@ -1,0 +1,8 @@
+# The iPhone app before any host is added: it runs no programs of its own, so in place of a
+# terminal that can't start it shows how to connect a computer (Connect from mobile's code,
+# scanned with the Camera) and a way to add a host by address.
+size 390 844 3
+phone
+phone no-host
+ready
+shot phone-hello

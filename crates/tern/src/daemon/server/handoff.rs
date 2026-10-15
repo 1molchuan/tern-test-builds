@@ -205,10 +205,13 @@ impl Daemon {
 				prompt: saved.prompt,
 				wrote_at: Instant::now(),
 				window: pane.window,
-				handle: saved
-					.acp_session
-					.map(Handle::Acp)
-					.or_else(|| saved.omp_session_file.map(Handle::Omp)),
+				handle: saved.acp_session.map(Handle::Acp).or_else(|| {
+					let restore = saved.omp_restore;
+					saved
+						.omp_session_file
+						.map(|file| Handle::Omp { file, restore })
+				}),
+				restores: saved.omp_restore,
 				typed: None,
 				plugin: None,
 				inbox: None,

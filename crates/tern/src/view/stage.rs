@@ -545,7 +545,7 @@ pub struct Stage {
 	/// Counts focus handoffs, so a finished one leaves a newer one's classes.
 	handoffs: u64,
 	/// The pane a press just focused: its program's composer stays folded
-	/// until the press ends ([`Stage::folded_by_press`]).
+	/// until the press ends ([`typed_in`]).
 	pressed:  Option<u64>,
 }
 
@@ -553,14 +553,6 @@ impl Stage {
 	/// `.tn-stage`, the panes' positioning box.
 	pub const fn root(&self) -> NodeId {
 		self.root
-	}
-
-	/// The focused pane whose program composer stays folded: one a press
-	/// focused, while that press is down. Unfolding grows the composer and
-	/// moves the transcript under the pointer, so the release would land
-	/// beside what was pressed (a block's Copy) and the click would miss it.
-	fn folded_by_press(&self, ui: &stencil_ui::Ui<Tern>) -> Option<u64> {
-		self.pressed.filter(|_| ui.input.pressed().is_some())
 	}
 
 	/// Whether a divider is being dragged (panes follow it live).
@@ -1420,6 +1412,17 @@ fn shown(app: &Tern) -> Option<&Tab> {
 		.or_else(|| app.session.tab())
 }
 
+/// The pane its program's composer shows as typed in: `focus`, unless a
+/// press is just focusing it, or the keyboard of a touch client is down
+/// ([`super::softkeys::may_focus`]). A press keeps the composer folded until
+/// it ends: unfolding grows the composer and moves the transcript under
+/// the pointer, so the release would land beside what was pressed (a
+/// block's Copy) and the click would miss it.
+fn typed_in(app: &Tern, focus: Option<u64>) -> Option<u64> {
+	let pressed = app.stage.pressed.filter(|_| app.ui.input.pressed().is_some());
+	focus.filter(|&id| pressed != Some(id) && super::softkeys::may_focus(app))
+}
+
 /// Syncs panes, layout, dividers, headers, cards and grids with the
 /// session, and gives the focused pane keyboard focus.
 pub fn sync(app: &mut Tern) {
@@ -1430,8 +1433,11 @@ pub fn sync(app: &mut Tern) {
 	app.session.watch_git();
 	let alive: Vec<u64> = app.session.panes.iter().map(|p| p.id).collect();
 	let tab = shown(app).cloned();
+	// The phone shell shows a split tab a pane at a time: the focused one,
+	// as a zoom would (its drawer lists the others).
+	let one = super::phone::on(app);
 	let (rects, dividers) = match &tab {
-		Some(t) if t.zoomed => (vec![(t.focused_leaf(), Rect::FULL)], Vec::new()),
+		Some(t) if t.zoomed || one => (vec![(t.focused_leaf(), Rect::FULL)], Vec::new()),
 		Some(t) => t.root.layout(Rect::FULL),
 		None => (Vec::new(), Vec::new()),
 	};
@@ -1442,7 +1448,7 @@ pub fn sync(app: &mut Tern) {
 	let docked = super::pip::docked(app);
 	let laid = tab.as_ref().map(|t| Laid {
 		tab:      t.id,
-		zoomed:   t.zoomed,
+		zoomed:   t.zoomed || one,
 		panes:    rects.clone(),
 		dividers: dividers
 			.iter()
@@ -1547,7 +1553,7 @@ pub fn sync(app: &mut Tern) {
 		app.ui.toggle_class(root, "lone", lone);
 	}
 	let focus = tab.as_ref().map(|t| t.focus);
-	let folded = app.stage.folded_by_press(&app.ui);
+	let typed = typed_in(app, focus);
 	let places = places_shown(&app.session);
 	let zoomed = tab.as_ref().is_some_and(|t| t.zoomed);
 	hand_off_focus(app, tab.as_ref().map(|t| (t.id, t.focus)), &rects);
@@ -1566,7 +1572,7 @@ pub fn sync(app: &mut Tern) {
 		pointer: settings.pointer_shape.pointer(),
 		..profile::GRID
 	};
-	let studio = app.session.settings.layout == crate::settings::Layout::Studio;
+	let studio = super::shell::layout(app) == Some(crate::settings::Layout::Studio);
 	let tmux_status = app.session.settings.tmux_status;
 	// Whether a tree pane wears its header (Preferences › Panes).
 	let headed = app.session.settings.pane_headers.shows(multi);
@@ -1647,7 +1653,7 @@ pub fn sync(app: &mut Tern) {
 			let caption = pane.label();
 			let me = super::surface::PaneCx {
 				id: view.id,
-				focused: on && folded != Some(view.id),
+				focused: typed == Some(view.id),
 				caption: &caption,
 				place: (!places).then_some(&place),
 				run_code,
@@ -2623,6 +2629,12 @@ pub fn focus_grid(app: &mut Tern) {
 	{
 		return;
 	}
+	// A touch client's keyboard is the user's to raise: its panes take
+	// focus only while the user types (`softkeys`).
+	if !super::softkeys::may_focus(app) {
+		super::softkeys::let_go(app);
+		return;
+	}
 	let Some(id) = app.session.focus_id() else {
 		return;
 	};
@@ -2744,8 +2756,7 @@ pub fn fit(app: &mut Tern) {
 		app.session.stage_size = size;
 	}
 	let visible = shown(app).map_or_default(Tab::visible);
-	let focus = shown(app).map(|t| t.focus);
-	let folded = app.stage.folded_by_press(&app.ui);
+	let typed = typed_in(app, shown(app).map(|t| t.focus));
 	let places = places_shown(&app.session);
 	let shown = super::surface::Cx::of(app, true);
 	let mut asks = Vec::new();
@@ -2764,7 +2775,7 @@ pub fn fit(app: &mut Tern) {
 		let caption = pane.label();
 		let me = super::surface::PaneCx {
 			id: view.id,
-			focused: focus == Some(view.id) && folded != Some(view.id),
+			focused: typed == Some(view.id),
 			caption: &caption,
 			place: place.as_ref(),
 			run_code,
@@ -2808,8 +2819,7 @@ pub fn tick(app: &mut Tern) -> bool {
 		sync(app);
 	}
 	let visible = shown(app).map_or_default(Tab::visible);
-	let focus = shown(app).map(|t| t.focus);
-	let folded = app.stage.folded_by_press(&app.ui);
+	let typed = typed_in(app, shown(app).map(|t| t.focus));
 	let places = places_shown(&app.session);
 	let window = app.session.window_focused;
 	let shown = super::surface::Cx::of(app, true);
@@ -2836,7 +2846,7 @@ pub fn tick(app: &mut Tern) -> bool {
 		let term = session.pane_mut(view.id).and_then(|p| p.term.as_mut());
 		frames |= grid.tick(ui, term, window);
 		if let Some(pane) = session.pane_mut(view.id) {
-			let focused = focus == Some(view.id) && folded != Some(view.id);
+			let focused = typed == Some(view.id);
 			frames |= super::tmux::tick(ui, &mut view.tmux, pane, focused, window, &shown);
 		}
 		// A pane that never had a surface, or whose last one is dropped, has
@@ -2855,7 +2865,7 @@ pub fn tick(app: &mut Tern) -> bool {
 			let caption = pane.label();
 			let me = super::surface::PaneCx {
 				id: view.id,
-				focused: focus == Some(view.id) && folded != Some(view.id),
+				focused: typed == Some(view.id),
 				caption: &caption,
 				place: place.as_ref(),
 				run_code,

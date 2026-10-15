@@ -1,0 +1,897 @@
+/* The phone shell (html.tn-phone, view/phone.rs): Tern on an iPhone. No
+   layout class applies: the window is one card (#tn-ph-win) holding the
+   top bar (#tn-ph-top), which names the tab and where it is, and the pane
+   under it, edge to edge down to the screen's foot (where a chat's
+   composer sits: no bar there). The drawer (#tn-drawer), the sidebar with
+   every session's tabs, lies under the card, which slides off it,
+   shrinking and rounding.
+
+   The window runs under the home indicator (--ph-home, phone.rs
+   set_home): a terminal stops above it, a chat's composer rests partway
+   into it.
+
+   Phone chrome keeps its size whatever the font size: a pinch grows the
+   terminal's text, not the bars a thumb reaches for. While the software
+   keyboard is up (the window short of 520px) the top bar slims, so the
+   terminal keeps its rows. */
+
+#tn-ph-win,
+#tn-drawer,
+#tn-ph-edge {
+	display: none;
+}
+
+html.tn-phone {
+	/* the top bar; the drawer's width, as far as the window slides aside;
+	   how far the home indicator reaches up into the window */
+	--ph-top: 52px;
+	--ph-dw: min(320px, 84vw);
+	--ph-home: 0px;
+
+	#tabbar,
+	#sidebar,
+	#statusline,
+	#tn-band,
+	.tn-pf-grip {
+		display: none;
+	}
+	/* the top bar is where the directory and branch live */
+	.tn-head .tn-cwd,
+	.tn-head .tn-git {
+		display: none;
+	}
+	/* a touch screen has no keys to hint at; the parked panes' pile would
+	   sit on a chat's composer (the drawer lists them) */
+	.kbd,
+	.kbds,
+	.pk-pile {
+		display: none;
+	}
+
+	/* ---------- the pane: edge to edge under the top bar, down to the
+	   keyboard; one shows at a time, so no stripe marks the focused one */
+	#panel {
+		top: var(--ph-top);
+		left: 0;
+		right: 0;
+		bottom: 0;
+	}
+	#panel > .tn-stage {
+		top: 0;
+		right: 0;
+		bottom: 0;
+		left: 0;
+	}
+	.tn-pane {
+		padding: 0;
+	}
+	/* the pane runs under the home indicator, its content stopping above
+	   it; a chat's composer rests partway into it (below) */
+	.tn-body {
+		overflow: hidden;
+		padding-bottom: var(--ph-home);
+		border-radius: 0;
+		background: var(--panel);
+		box-shadow: none;
+	}
+	#panel.ph-chat .tn-body {
+		padding-bottom: 0;
+	}
+	.tn-stage .tn-pane.multi:is(.on, .was) > :is(.tn-head, .tn-body)::before,
+	.tn-pane.multi .tn-grip {
+		display: none;
+	}
+	/* a chat's composer at a phone's type size. At rest it is an island a
+	   thumb finds, inset from the edges; typing (#panel.ph-typing,
+	   softkeys.rs) it spreads nearly to the window's edges, just over the
+	   keyboard, round all around. The dock it sits in drops the terminal's
+	   padding. */
+	.tv-dock {
+		left: 0;
+		right: 0;
+		bottom: 0;
+	}
+	.sf-chat-reader .sf-col[data-role^='omp.editor'] {
+		align-self: stretch;
+		width: auto;
+		max-width: none;
+		margin: 0 8px calc(var(--ph-home) * 0.4 + 6px);
+		padding: 12px 12px 8px 16px;
+		transition:
+			margin 0.38s var(--out),
+			border-radius 0.38s var(--out),
+			padding 0.38s var(--out);
+		.sf-editor {
+			--sf-lh: 24px;
+			font-size: 16px;
+			line-height: 24px;
+		}
+	}
+	#panel.ph-typing .sf-chat-reader .sf-col[data-role^='omp.editor'] {
+		margin: 0 4px 4px;
+		padding: 14px 14px 8px 18px;
+	}
+	.sf-chat-reader.sf-unfocused .sf-col[data-role^='omp.editor'] {
+		min-height: 48px;
+		padding: 8px 12px 8px 18px;
+	}
+	.sf-chat-reader .sf-caption {
+		font-size: 15px;
+	}
+	.tn-div::before {
+		display: none;
+	}
+
+	/* ---------- the top bar */
+	#tn-ph-top {
+		position: fixed;
+		z-index: 30;
+		top: 0;
+		left: 0;
+		right: 0;
+		height: var(--ph-top);
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		padding: 0 6px 0 12px;
+		background: var(--page);
+	}
+	/* the menu button wears the active tab's Deck icon (the glyph while
+	   there is no tab) */
+	.ph-menu {
+		flex: none;
+		width: 38px;
+		height: 38px;
+		margin-right: 2px;
+		border-radius: 999px;
+		color: var(--t1);
+		background: var(--l1);
+		transition: transform 0.3s var(--out);
+		.ico {
+			width: 18px;
+			height: 18px;
+		}
+		.tn-dk {
+			--dk: 26px;
+		}
+		&.decked {
+			background: none;
+			> .ico {
+				display: none;
+			}
+		}
+		&:active {
+			transform: scale(0.94);
+			transition: none;
+		}
+	}
+	.ph-head {
+		flex: 0 1 auto;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 1px;
+		padding: 4px 8px;
+		border-radius: 10px;
+		text-align: left;
+		transition: background 0.3s var(--ease);
+		&:active {
+			background: var(--l1);
+			transition: none;
+		}
+	}
+	.ph-t {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		max-width: 100%;
+		font: 550 15px/20px var(--sans);
+		letter-spacing: -0.014em;
+		color: var(--t1);
+		> .ico {
+			flex: none;
+			width: 11px;
+			height: 11px;
+			color: var(--t3);
+		}
+	}
+	.ph-nm {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	/* where the pane is shows a moment after it changes, then folds away
+	   (phone.rs SUB_MS), the title settling in the middle */
+	.ph-sub {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		max-width: 100%;
+		min-width: 0;
+		max-height: 15px;
+		overflow: hidden;
+		font: 11.5px/15px var(--mono);
+		color: var(--t3);
+		white-space: nowrap;
+		transition:
+			max-height 0.32s var(--out),
+			opacity 0.2s var(--ease);
+	}
+	.ph-head.quiet .ph-sub {
+		max-height: 0;
+		opacity: 0;
+	}
+	.ph-place {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		.dim {
+			color: var(--t4);
+		}
+		.leaf {
+			color: var(--t2);
+		}
+		&[hidden] {
+			display: none;
+		}
+	}
+	.ph-run {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+		color: var(--t2);
+		&[hidden] {
+			display: none;
+		}
+	}
+	.ph-say {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.ph-sp {
+		flex: 1;
+	}
+	.ph-tools {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 2px;
+	}
+	.ph-tools .icon-btn {
+		width: 40px;
+		height: 40px;
+		border-radius: 999px;
+		color: var(--t2);
+		.ico {
+			width: 19px;
+			height: 19px;
+		}
+		&:active {
+			background: var(--l1);
+		}
+	}
+	.ph-tools .tn-ib-pip {
+		top: 4px;
+		right: 3px;
+	}
+
+	/* ---------- the window and the drawer: the drawer lies under the
+	   window's card, which slides off it, shrinking and rounding as it goes
+	   (X's navigation; phone.rs SHRINK, ROUND); the scrim in the card dims
+	   it, and a press on it slides the card back */
+	#tn-ph-win {
+		display: block;
+		position: fixed;
+		z-index: 10;
+		inset: 0;
+		overflow: hidden;
+		background: var(--panel);
+		transform-origin: 0 50%;
+		transition:
+			transform 0.42s var(--out),
+			border-radius 0.42s var(--out),
+			box-shadow 0.42s var(--out);
+	}
+	#tn-ph-scrim {
+		position: fixed;
+		z-index: 35;
+		inset: 0;
+		background: light-dark(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.4));
+		opacity: 0;
+		pointer-events: none;
+		touch-action: none;
+		transition: opacity 0.3s var(--ease);
+	}
+	#tn-ph-edge {
+		display: block;
+		position: fixed;
+		z-index: 35;
+		left: 0;
+		top: var(--ph-top);
+		bottom: 0;
+		width: 16px;
+		touch-action: none;
+	}
+	#tn-drawer {
+		display: flex;
+		position: fixed;
+		z-index: 5;
+		top: 0;
+		bottom: 0;
+		left: 0;
+		width: var(--ph-dw);
+		flex-direction: column;
+		overflow: hidden;
+		background: var(--page);
+		/* a third of the way in, it follows the window out (phone.rs DEPTH) */
+		transform: translateX(calc(var(--ph-dw) * -0.3));
+		touch-action: pan-y;
+		outline: none;
+		transition: transform 0.42s var(--out);
+		/* out of sight and out of reach once the window covered it again
+		   (phone.rs); it keeps its box, so opening slides it from there */
+		&[hidden] {
+			visibility: hidden;
+		}
+	}
+	&.tn-dw {
+		#tn-drawer {
+			transform: none;
+		}
+		#tn-ph-edge {
+			display: none;
+		}
+		#tn-ph-scrim {
+			opacity: 1;
+			pointer-events: auto;
+		}
+		#tn-ph-win {
+			transform: translateX(var(--ph-dw)) scale(0.9);
+			border-radius: 36px;
+			box-shadow:
+				0 0 0 1px var(--l2),
+				-18px 0 48px -10px rgba(0, 0, 0, 0.55);
+		}
+	}
+	/* a finger moves them (inline, phone.rs): no easing behind it */
+	:is(#tn-drawer, #tn-ph-scrim, #tn-ph-win).ph-drag {
+		transition: none;
+	}
+
+	/* who and where you are, then the counts */
+	.dw-me {
+		flex: none;
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 2px;
+		padding: 22px 20px 16px;
+		box-shadow: inset 0 -1px 0 var(--l1);
+	}
+	.dw-av {
+		width: 48px;
+		height: 48px;
+		margin-bottom: 10px;
+		border-radius: 999px;
+		display: grid;
+		place-items: center;
+		font: 550 20px/1 var(--sans);
+		color: #fff;
+		box-shadow:
+			inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+			0 6px 16px -6px rgba(0, 0, 0, 0.45);
+		&.has-img {
+			color: transparent;
+		}
+	}
+	.dw-host {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font: 550 19px/24px var(--sans);
+		letter-spacing: -0.02em;
+		color: var(--t1);
+	}
+	.dw-handle {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		max-width: 100%;
+		font-size: 14px;
+		line-height: 20px;
+		color: var(--t3);
+		&:empty {
+			display: none;
+		}
+	}
+	.dw-user {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.dw-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		flex: none;
+		&::before {
+			content: '';
+			width: 7px;
+			height: 7px;
+			border-radius: 999px;
+			background: var(--t4);
+		}
+		&[data-tone='ok']::before {
+			background: var(--ok);
+		}
+		&[data-tone='wait']::before {
+			background: var(--warn);
+		}
+		&[data-tone='bad'] {
+			color: var(--bad);
+			&::before {
+				background: var(--bad);
+			}
+		}
+	}
+	.dw-counts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 16px;
+		margin-top: 10px;
+		font-size: 14px;
+		color: var(--t3);
+	}
+	.dw-count b {
+		margin-right: 4px;
+		font-weight: 550;
+		color: var(--t1);
+		font-variant-numeric: tabular-nums;
+	}
+
+	/* sessions and destinations: thumb-sized rows */
+	.dw-nav {
+		flex: 1;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+		padding: 6px 0 12px;
+		overflow-y: auto;
+		scrollbar-width: none;
+	}
+	/* every session on the host, the current one first: its head, then its
+	   tabs */
+	.dw-spaces {
+		display: flex;
+		flex-direction: column;
+	}
+	.dw-space {
+		display: flex;
+		flex-direction: column;
+		padding-bottom: 6px;
+	}
+	.dw-sh {
+		display: flex;
+		align-items: center;
+		height: 40px;
+		padding: 0 10px 0 0;
+	}
+	.dw-sn {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 100%;
+		padding: 0 0 0 20px;
+		text-align: left;
+		font-size: 13px;
+		font-weight: 550;
+		color: var(--t3);
+		.lbl {
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.meta {
+			font: 12px var(--mono);
+			color: var(--t4);
+			font-variant-numeric: tabular-nums;
+		}
+	}
+	.dw-space.on .dw-sn {
+		color: var(--t1);
+	}
+	.dw-sadd {
+		flex: none;
+		width: 36px;
+		height: 36px;
+		border-radius: 999px;
+		color: var(--t3);
+		.ico {
+			width: 17px;
+			height: 17px;
+		}
+		&:active {
+			background: var(--l1);
+		}
+	}
+	.dw-tabs {
+		display: flex;
+		flex-direction: column;
+	}
+	.dw-none {
+		padding: 4px 20px 8px 62px;
+		font-size: 14px;
+		color: var(--t4);
+	}
+	/* a tab: its Deck icon (its panes' app icons, wearing their states),
+	   title and directory; the active one marked on its leading edge */
+	.dw-tab {
+		position: relative;
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		min-height: 56px;
+		padding: 6px 16px 6px 20px;
+		text-align: left;
+		transition: background 0.3s var(--ease);
+		.tn-dk {
+			--dk: 28px;
+		}
+		&:active {
+			background: var(--l1);
+			transition: none;
+		}
+		&:focus-visible {
+			outline: none;
+			box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b/45%);
+		}
+		&.on {
+			background: rgb(from var(--accent) r g b/10%);
+			&::before {
+				content: '';
+				position: absolute;
+				left: 0;
+				top: 12px;
+				bottom: 12px;
+				width: 3px;
+				border-radius: 0 2px 2px 0;
+				background: var(--accent);
+			}
+			.dw-tt {
+				font-weight: 550;
+			}
+		}
+	}
+	.dw-dk {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 28px;
+	}
+	.dw-tx {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.dw-tt {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 15px;
+		font-weight: 500;
+		letter-spacing: -0.006em;
+		color: var(--t1);
+	}
+	.dw-sub {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font: 12px/16px var(--mono);
+		color: var(--t3);
+		&:empty {
+			display: none;
+		}
+	}
+	/* a split tab's panes, indented under it: the one with focus marked */
+	.dw-pane {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		height: 40px;
+		padding: 0 16px 0 62px;
+		text-align: left;
+		transition: background 0.3s var(--ease);
+		.dw-dk {
+			width: 20px;
+		}
+		.tn-dk {
+			--dk: 20px;
+		}
+		.dw-tt {
+			font-size: 14px;
+			font-weight: 400;
+			color: var(--t2);
+		}
+		&.on .dw-tt {
+			color: var(--t1);
+			font-weight: 550;
+		}
+		&:active {
+			background: var(--l1);
+			transition: none;
+		}
+	}
+	.dw-row {
+		position: relative;
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 16px;
+		height: 50px;
+		padding: 0 20px;
+		font-size: 16px;
+		font-weight: 500;
+		letter-spacing: -0.006em;
+		color: var(--t1);
+		text-align: left;
+		transition: background 0.3s var(--ease);
+		/* in a tab's icon box, so every row's text lines up */
+		> .ico {
+			flex: none;
+			width: 28px;
+			height: 21px;
+			color: var(--t2);
+		}
+		.lbl {
+			flex: 1;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.meta {
+			flex: none;
+			font: 12.5px var(--mono);
+			color: var(--t3);
+			font-variant-numeric: tabular-nums;
+		}
+		&:active {
+			background: var(--l1);
+			transition: none;
+		}
+		&:focus-visible {
+			outline: none;
+			box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b/45%);
+		}
+	}
+	.dw-new {
+		color: var(--t2);
+		> .ico {
+			color: var(--t3);
+		}
+	}
+	.dw-row[hidden] {
+		display: none;
+	}
+	.dw-sep {
+		flex: none;
+		height: 1px;
+		margin: 8px 20px;
+		background: var(--l1);
+	}
+
+	.dw-foot {
+		flex: none;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 10px 14px 14px 12px;
+		box-shadow: inset 0 1px 0 var(--l1);
+	}
+	.dw-theme {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		height: 36px;
+		padding: 0 14px 0 10px;
+		border-radius: 999px;
+		font-size: 14px;
+		font-weight: 500;
+		color: var(--t2);
+		transition: background 0.3s var(--ease);
+		.ico {
+			width: 18px;
+			height: 18px;
+		}
+		&:active {
+			background: var(--l1);
+			transition: none;
+		}
+	}
+	.dw-ver {
+		font: 11.5px var(--mono);
+		color: var(--t4);
+	}
+
+	/* ---------- settings: the kit's stack over the whole window */
+	body > .pf.sheet {
+		position: fixed;
+		inset: 0;
+		z-index: 85;
+		background: var(--page);
+		box-shadow: none;
+		&.on {
+			animation: phSheetIn 0.38s var(--out);
+		}
+	}
+
+	/* ---------- the palette: a sheet from the bottom, by the thumb and the
+	   keyboard */
+	.tn-cmdk {
+		top: auto;
+		left: 8px;
+		right: 8px;
+		bottom: 8px;
+		width: auto;
+		zoom: 1;
+		transform: none;
+		border-radius: 22px;
+		animation: phSheetUp 0.32s var(--out);
+		.ck-foot {
+			display: none;
+		}
+	}
+	.tn-pl-list {
+		max-height: min(420px, calc(100vh - 160px));
+	}
+}
+/* the keyboard is up: the terminal keeps the rows */
+@media (max-height: 520px) {
+	html.tn-phone {
+		--ph-top: 44px;
+		.ph-sub {
+			display: none;
+		}
+	}
+}
+/* ---------- connect your computer (phone.rs .tn-hello): over a session this
+   device can't run, on any width */
+.tn-hello {
+	position: absolute;
+	inset: 0;
+	/* over the panes and their cards (stage.css), under the settings sheet */
+	z-index: 25;
+	display: grid;
+	place-items: center;
+	padding: 24px;
+	background: var(--page);
+	&[hidden] {
+		display: none;
+	}
+	.hl-card {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 10px;
+		width: 100%;
+		max-width: 360px;
+		text-align: center;
+		animation: phHello 0.45s var(--out);
+	}
+	.hl-mark {
+		display: grid;
+		place-items: center;
+		width: 64px;
+		height: 64px;
+		margin-bottom: 6px;
+		border-radius: 18px;
+		color: #fff;
+		background: var(--accent-fill);
+		box-shadow:
+			inset 0 1px 0 rgba(255, 255, 255, 0.25),
+			0 12px 30px -12px rgb(from var(--accent-fill) r g b/70%);
+		.ico {
+			width: 32px;
+			height: 32px;
+		}
+	}
+	.hl-t {
+		margin: 0;
+		font-size: 24px;
+		line-height: 30px;
+		font-weight: 550;
+		letter-spacing: -0.028em;
+		color: var(--t1);
+		text-wrap: balance;
+	}
+	.hl-lead {
+		margin: 0 0 6px;
+		font-size: 15px;
+		line-height: 22px;
+		color: var(--t3);
+		text-wrap: balance;
+	}
+	.hl-steps {
+		align-self: stretch;
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		margin: 6px 0 14px;
+		padding: 16px;
+		list-style: none;
+		border-radius: 16px;
+		text-align: left;
+		font-size: 15px;
+		line-height: 21px;
+		color: var(--t2);
+		background: var(--l1);
+		li {
+			display: flex;
+			align-items: flex-start;
+			gap: 12px;
+			> span:last-child {
+				flex: 1;
+				min-width: 0;
+			}
+		}
+		b {
+			font-weight: 550;
+			color: var(--t1);
+		}
+	}
+	.hl-n {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		margin-top: -1px;
+		border-radius: 999px;
+		font: 550 13px/1 var(--mono);
+		color: var(--accent-ink);
+		background: rgb(from var(--accent) r g b/14%);
+	}
+	.hl-add {
+		gap: 8px;
+		height: 44px;
+		padding: 0 18px;
+		border-radius: 999px;
+		font-size: 15px;
+		.ico {
+			width: 17px;
+			height: 17px;
+		}
+	}
+}
+@keyframes phHello {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+}
+@keyframes phSheetIn {
+	from {
+		transform: translateX(32px);
+		opacity: 0;
+	}
+}
+@keyframes phSheetUp {
+	from {
+		transform: translateY(24px);
+		opacity: 0;
+	}
+}

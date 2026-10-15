@@ -67,6 +67,10 @@ pub struct Options {
 	/// The window key the window attaches as (empty: the first window):
 	/// the host keeps a structure per window key.
 	pub window:      String,
+	/// A "Connect from mobile" code's one-time secret (base64url), sent in
+	/// the hello until the host first accepts the client: the host then
+	/// authorizes the client's first key ([`super::pair`]).
+	pub pair:        Option<String>,
 }
 
 impl Default for Options {
@@ -76,6 +80,7 @@ impl Default for Options {
 			known_hosts: KnownHosts::default_path().unwrap_or_else(|| PathBuf::from("known_hosts")),
 			timeout:     Duration::from_secs(10),
 			window:      String::new(),
+			pair:        None,
 		}
 	}
 }
@@ -713,6 +718,9 @@ struct Link {
 	rtt:     Arc<AtomicU64>,
 	/// Its logins ask to update the service rather than for a session.
 	update:  bool,
+	/// The pairing secret its hellos carry until a login is accepted
+	/// ([`Options::pair`]): spent then, so reconnects go without it.
+	pair:    Mutex<Option<String>>,
 }
 
 /// How a link reaches its host.
@@ -824,6 +832,7 @@ impl Link {
 			seen: Arc::new(Mutex::new(None)),
 			rtt: Arc::new(AtomicU64::new(0)),
 			update: false,
+			pair: Mutex::new(options.pair.clone()),
 		}
 	}
 
@@ -1180,6 +1189,8 @@ impl Link {
 		let asked = Asked { user: self.spec.user.as_deref(), tailscale, credentials: &credentials };
 		let (identity, service) =
 			authenticate(&conn, &mut send, &mut recv, &asked, &mut hello).await?;
+		// The host took the code: it is spent.
+		self.pair.lock().take();
 		Ok(Login { conn, send, recv, identity, service, greeted: hello.is_none() })
 	}
 
@@ -1222,6 +1233,7 @@ impl Link {
 			keys: credentials.iter().map(Credential::openssh).collect(),
 			prior: Identity::from_env().map_or_default(|i| i.hops),
 			update: self.update,
+			pair: self.pair.lock().clone(),
 		};
 		let (conn, early) = match dialer {
 			Dialer::Direct { endpoint, config } => {

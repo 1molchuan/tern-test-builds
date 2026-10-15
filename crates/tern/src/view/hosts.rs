@@ -474,8 +474,9 @@ fn ago(secs: u64) -> String {
 	}
 }
 
-/// `name`'s initial for an avatar (`?` without a letter or digit).
-fn initial(name: &str) -> String {
+/// `name`'s initial for an avatar (`?` without a letter or digit): the peer
+/// stack's, the host popover's, the phone shell's.
+pub(super) fn initial(name: &str) -> String {
 	name
 		.chars()
 		.find(|c| c.is_alphanumeric())

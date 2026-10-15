@@ -233,9 +233,10 @@ pub fn row(app: &Tern, tab: u64) -> Option<NodeId> {
 		.map(|&(_, node)| node)
 }
 
-/// Whether the vertical list shows.
+/// Whether the vertical list shows: vertical tabs, but never under the phone
+/// shell, whose tabs run along its bottom bar.
 pub fn vertical(app: &Tern) -> bool {
-	app.session.settings.tabs == TabOrientation::Vertical
+	app.session.settings.tabs == TabOrientation::Vertical && !super::phone::on(app)
 }
 
 /// The host heads, in host order: every remote host's (one connecting or

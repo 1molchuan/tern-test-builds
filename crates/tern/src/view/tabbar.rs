@@ -246,11 +246,14 @@ pub struct Tabbar {
 	nums:   bool,
 }
 
-/// The current space's tabs' rows, in tab order; a plugin's
+/// Space `space`'s tabs' rows, in tab order (the tab bar shows the current
+/// space's, the phone's drawer every session's); a plugin's
 /// `tern.chrome.tab_title` titles them where it gives one.
-pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
+pub fn tab_rows(app: &Tern, space: u64) -> Vec<TabRow> {
+	let (s, plugins) = (&app.session, &app.plugins);
+	let layout = super::shell::layout(app);
 	let retitle = plugins.formatters().tab;
-	s.space_tabs(s.space)
+	s.space_tabs(space)
 		.into_iter()
 		.map(|i| {
 			let t = &s.tabs[i];
@@ -261,14 +264,15 @@ pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
 				.then(|| plugins.tab_title(&crate::plugins::TabInput::of(s, t)))
 				.flatten();
 			let title = title.unwrap_or_else(|| {
-				if s.settings.layout == Layout::Studio {
+				if layout == Some(Layout::Studio) {
 					s.tab_caption(t)
 				} else {
 					s.tab_title(t)
 				}
 			});
 			let deck = Deck::of(s, t);
-			let faces = if s.settings.layout.tab_icons() {
+			// The phone's drawer lists tabs by their Deck icons too.
+			let faces = if layout.is_none_or(Layout::tab_icons) {
 				Vec::new()
 			} else {
 				t.blocks()
@@ -316,6 +320,22 @@ pub fn tab_nodes(app: &Tern) -> Vec<(u64, NodeId)> {
 /// The tab buttons' container (the session button mounts before it).
 pub const fn tabs_host(app: &Tern) -> NodeId {
 	app.tabbar.tabs
+}
+
+/// `.tb-in`, the strip the bell ends while the bar holds it (the phone's top
+/// bar takes it meanwhile, [`super::phone`]).
+pub const fn strip(app: &Tern) -> NodeId {
+	app.tabbar.inner
+}
+
+/// The active tab's title as its tab shows it, once the tabs synced.
+pub fn active_title(app: &Tern) -> Option<String> {
+	app.tabbar
+		.shown
+		.as_ref()?
+		.iter()
+		.find(|r| r.on)
+		.map(|r| r.title.clone())
 }
 
 /// Tab `index`'s shortcut (the keymap's: `⌘1` … `⌘9`, `Ctrl+Shift+1` …
@@ -667,7 +687,7 @@ fn strip_key(app: &mut Tern, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
 	if ev.key != Some(Key::Escape)
-		&& let Some(index) = tab_rows(&app.session, &app.plugins)
+		&& let Some(index) = tab_rows(app, app.session.space)
 			.get(at)
 			.map(|r| r.index)
 	{
@@ -681,7 +701,7 @@ fn strip_key(app: &mut Tern, ev: &mut Event) {
 /// Syncs the tabs and the status line.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("tabbar_sync").entered();
-	let rows = tab_rows(&app.session, &app.plugins);
+	let rows = tab_rows(app, app.session.space);
 	if app.tabbar.shown.as_ref() != Some(&rows) {
 		let before = app.tabbar.shown.take();
 		if before.as_ref().is_none_or(|old| old.len() != rows.len()) {
@@ -882,12 +902,12 @@ fn sync_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 /// fill, glides the fill there ([`glide`]).
 fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 	let selected = rows.iter().zip(before).any(|(n, o)| n.on != o.on);
-	let layout = app.session.settings.layout;
+	let pill = pill(app);
 	let from = if selected {
 		end_motion(app);
-		(pill_layout(layout) && !app.ui.reduced_motion)
-			.then(|| spot(app, before))
-			.flatten()
+		pill
+			.filter(|_| !app.ui.reduced_motion)
+			.and_then(|_| spot(app, before))
 	} else {
 		None
 	};
@@ -901,12 +921,13 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 	}
 	// A hidden strip (laid out at no size) has nothing to glide.
 	if let Some(from) = from
+		&& let Some(pill) = pill
 		&& let Some(to) = spot(app, rows)
 		&& from.rect.w > 0.0
 		&& to.rect.w > 0.0
 	{
 		let mut motion = Motion::default();
-		let ms = glide(&mut app.ui, app.tabbar.tabs, layout, &mut motion, from, to);
+		let ms = glide(&mut app.ui, app.tabbar.tabs, pill, &mut motion, from, to);
 		motion.timer = Some(app.ui.after(ms, end_motion));
 		app.tabbar.motion = Some(motion);
 		if !super::stage::lagging(app) {
@@ -1123,10 +1144,23 @@ fn placed(app: &mut Tern, rows: &[TabRow]) -> Vec<(u64, Rect)> {
 		.collect()
 }
 
-/// Whether `layout` draws the active tab as a floating fill (the pill that
-/// glides) rather than a tab joined to the panel.
-const fn pill_layout(layout: Layout) -> bool {
-	matches!(layout, Layout::Float | Layout::Tiles | Layout::Studio)
+/// The shape of the active tab's floating fill (the pill that glides).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pill {
+	/// Corners of 8 px (float, tiles).
+	Rounded,
+	/// A capsule (studio's tab pills, the phone's tab bar).
+	Capsule,
+}
+
+/// How the window draws the active tab's fill: a pill that glides, unless
+/// the tab joins the panel (rail).
+fn pill(app: &Tern) -> Option<Pill> {
+	match super::shell::layout(app) {
+		Some(Layout::Rail) => None,
+		Some(Layout::Float | Layout::Tiles) => Some(Pill::Rounded),
+		Some(Layout::Studio) | None => Some(Pill::Capsule),
+	}
 }
 
 /// The strip's motion after a rebuild from `was` (where the tabs shown
@@ -1197,7 +1231,8 @@ fn animate_tabs(
 			.push(ui.animate(node, fade(1.0, 0.0), timing(ms, OUT, Fill::Forwards)));
 		motion.nodes.push(node);
 	}
-	let layout = app.session.settings.layout;
+	let pill = pill(app);
+	let ui = &mut app.ui;
 	let active = rows
 		.iter()
 		.zip(&now)
@@ -1205,10 +1240,10 @@ fn animate_tabs(
 		.map(|(row, &(_, rect))| (row.id, Spot { rect, color: row.color }));
 	let switched = if let (Some((old, from)), Some((new, to))) = (active_was, active)
 		&& !swap
-		&& pill_layout(layout)
+		&& let Some(pill) = pill
 		&& (old != new || from.rect != to.rect)
 	{
-		span = span.max(glide(ui, host, layout, &mut motion, from, to));
+		span = span.max(glide(ui, host, pill, &mut motion, from, to));
 		old != new
 	} else {
 		false
@@ -1220,7 +1255,7 @@ fn animate_tabs(
 	}
 }
 
-/// Flows the active fill from `from` to `to` as a `.tb-pill` in `host`
+/// Flows the active fill shaped `shape` from `from` to `to` as a `.tb-pill` in `host`
 /// (`.tb-tabs`), laid out over both places and shaped as a liquid body on
 /// its way ([`liquid_frames`]), the tabs' own fill hidden meanwhile
 /// (`.flying`). Its `.tb-fill` layers wear the old tab's color label and
@@ -1231,7 +1266,7 @@ fn animate_tabs(
 fn glide(
 	ui: &mut stencil_ui::Ui<Tern>,
 	host: NodeId,
-	layout: Layout,
+	shape: Pill,
 	motion: &mut Motion,
 	from: Spot,
 	to: Spot,
@@ -1250,10 +1285,9 @@ fn glide(
 			.with(Property::Height, over.h),
 	);
 	ui.add_class(host, "flying");
-	let radius = if layout == Layout::Studio {
-		f64::from(b.h) / 2.0
-	} else {
-		8.0
+	let radius = match shape {
+		Pill::Capsule => f64::from(b.h) / 2.0,
+		Pill::Rounded => 8.0,
 	};
 	let (keys, ms) = liquid_frames(over, (a, b), radius);
 	motion

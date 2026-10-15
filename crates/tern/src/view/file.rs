@@ -662,9 +662,11 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 /// An alternate handler ("Open With"), never the default, for text, source
 /// code, Markdown, images and SVG; folders get "Open in Tern"
 /// ([`open_files`]); and a terminal emulator file managers can start in a
-/// folder (`crate::view::world::boot`'s launch directory).
+/// folder (`crate::view::world::boot`'s launch directory). The `tern:`
+/// scheme carries "Connect from mobile" codes (`tern://pair?…`,
+/// [`super::pair`]).
 pub fn associations() -> stencil_window::Associations {
-	use stencil_window::{FileRole, FileType};
+	use stencil_window::{FileRole, FileType, UrlScheme};
 	let kind = |name: &str, role: FileRole, extensions: &[&str], mime: &[&str]| FileType {
 		name: name.to_owned(),
 		extensions: extensions.iter().map(|&e| e.to_owned()).collect(),
@@ -674,7 +676,10 @@ pub fn associations() -> stencil_window::Associations {
 		icon: None,
 	};
 	stencil_window::Associations {
-		schemes:    Vec::new(),
+		schemes:    vec![UrlScheme {
+			scheme: String::from("tern"),
+			name:   String::from("Tern pairing link"),
+		}],
 		file_types: vec![
 			kind("Plain text", FileRole::Editor, &["txt", "text", "log"], &["text/plain"]),
 			kind("Markdown", FileRole::Editor, &["md", "markdown", "mdown", "mkd"], &[

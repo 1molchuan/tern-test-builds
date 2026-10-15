@@ -31,14 +31,18 @@
 //! variable [`OMP_SESSION_VAR`], still on disk; or a `tern acp` chat's
 //! `<agent>:<session>`, the user variable [`ACP_SESSION_VAR`]) runs again
 //! resuming that session ([`relaunch`]): an omp its command, an ACP chat
-//! `tern acp`.
+//! `tern acp`. An omp that said it understands `--restore` (the user
+//! variable [`OMP_RESTORE_VAR`]) runs with `--restore FILE`, so omp itself
+//! goes on with the turn and the subagents the end cut off; any other with
+//! `--resume FILE`.
 //! Every other pane runs its program as a login shell (with the native
 //! prompt style it had), and the structure the next window's welcome offers
 //! marks it `"restored": true` (its window drops the agent command it
-//! named). A shell that was running an omp gets `omp --resume FILE` typed
-//! at its first prompt ([`typed_reopen`]; an ACP chat `tern acp --resume
-//! AGENT:SESSION`), so that chat comes back in it as if typed again. The
-//! daemon's own saves replace the file from then on.
+//! named). A shell that was running an omp gets the same flag typed at its
+//! first prompt, `omp --restore FILE` or `omp --resume FILE`
+//! ([`typed_reopen`]; an ACP chat `tern acp --resume AGENT:SESSION`), so
+//! that chat comes back in it as if typed again. The daemon's own saves
+//! replace the file from then on.
 //!
 //! The same relaunch starts the pane a chat forks into, with `--fork` in
 //! place of `--resume` ([`Reopen`]).
@@ -79,6 +83,9 @@ const STATE_CAP: usize = 64 << 20;
 const FILE: &str = "daemon.state";
 /// The OSC 1337 user variable omp sets to its session file's absolute path.
 pub(super) const OMP_SESSION_VAR: &str = "omp_session_file";
+/// The OSC 1337 user variable an omp that understands `--restore` sets to
+/// `1` before each [`OMP_SESSION_VAR`] report ([`Reopen::Restore`]).
+pub(super) const OMP_RESTORE_VAR: &str = "omp_restore";
 /// The OSC 1337 user variable `tern acp` sets to its chat's
 /// `<agent>:<session>` ([`acp_session`]).
 pub(super) const ACP_SESSION_VAR: &str = "tern_acp_session";
@@ -89,8 +96,14 @@ const RELAUNCHED: &str = "tern";
 /// The session a chat in a pane reported, which a relaunch reopens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Handle {
-	/// An omp's session file ([`session_file`]).
-	Omp(String),
+	/// An omp's session file.
+	Omp {
+		/// The file ([`session_file`]).
+		file:    String,
+		/// That omp understands `--restore` ([`OMP_RESTORE_VAR`]), which a
+		/// restart reopens it with ([`Handle::reopen`]).
+		restore: bool,
+	},
 	/// A `tern acp` chat's `<agent>:<session>` ([`acp_session`]).
 	Acp(String),
 }
@@ -101,15 +114,24 @@ impl Handle {
 	/// command started it, as the chat may have switched agents since.
 	pub(super) const fn launcher(&self) -> Option<&'static str> {
 		match self {
-			Self::Omp(_) => None,
+			Self::Omp { .. } => None,
 			Self::Acp(_) => Some("tern acp"),
+		}
+	}
+
+	/// How a restart reopens it: [`Reopen::Restore`] for an omp that
+	/// understands it, else [`Reopen::Resume`].
+	pub(super) const fn reopen(&self) -> Reopen {
+		match self {
+			Self::Omp { restore: true, .. } => Reopen::Restore,
+			Self::Omp { restore: false, .. } | Self::Acp(_) => Reopen::Resume,
 		}
 	}
 
 	/// The command a [`typed_reopen`] types in `shell` before its flag.
 	fn typed_prefix(&self, shell: Flavor) -> Cow<'static, str> {
 		match self {
-			Self::Omp(_) => Cow::Borrowed("omp"),
+			Self::Omp { .. } => Cow::Borrowed("omp"),
 			Self::Acp(_) => Cow::Owned(acp_launcher(shell)),
 		}
 	}
@@ -118,7 +140,7 @@ impl Handle {
 	/// an ACP agent keeps its own sessions.
 	pub(super) fn exists(&self) -> bool {
 		match self {
-			Self::Omp(file) => Path::new(file).is_file(),
+			Self::Omp { file, .. } => Path::new(file).is_file(),
 			Self::Acp(_) => true,
 		}
 	}
@@ -126,7 +148,7 @@ impl Handle {
 	/// The session file or `<agent>:<session>`.
 	pub(super) fn text(&self) -> &str {
 		match self {
-			Self::Omp(text) | Self::Acp(text) => text,
+			Self::Omp { file: text, .. } | Self::Acp(text) => text,
 		}
 	}
 
@@ -134,7 +156,7 @@ impl Handle {
 	/// [`acp_session`]), so every quoting a relaunch uses keeps it whole.
 	fn valid(&self) -> bool {
 		match self {
-			Self::Omp(file) => session_file(file).is_some(),
+			Self::Omp { file, .. } => session_file(file).is_some(),
 			Self::Acp(session) => acp_session(session).is_some(),
 		}
 	}
@@ -145,6 +167,10 @@ impl Handle {
 pub(super) enum Reopen {
 	/// `--resume`: it goes on with that session (a restored pane).
 	Resume,
+	/// `--restore`: it goes on with that session and with whatever its last
+	/// process left unfinished (a restored pane whose omp set
+	/// [`OMP_RESTORE_VAR`]).
+	Restore,
 	/// `--fork`: it goes on with a copy of that session under an id of its
 	/// own (the pane an omp forks into: `fork` in [`super::json`]).
 	Fork,
@@ -152,7 +178,7 @@ pub(super) enum Reopen {
 
 impl Reopen {
 	/// Every way, to recognize the relaunches each made.
-	const ALL: [Self; 2] = [Self::Resume, Self::Fork];
+	const ALL: [Self; 3] = [Self::Resume, Self::Restore, Self::Fork];
 
 	/// What a POSIX shell's relaunched agent command gets appended: the
 	/// session file is the shell's first positional parameter, never spliced
@@ -160,6 +186,7 @@ impl Reopen {
 	const fn posix(self) -> &'static str {
 		match self {
 			Self::Resume => " --resume \"$1\"",
+			Self::Restore => " --restore \"$1\"",
 			Self::Fork => " --fork \"$1\"",
 		}
 	}
@@ -169,6 +196,7 @@ impl Reopen {
 	const fn fish(self) -> &'static str {
 		match self {
 			Self::Resume => " --resume \"$argv[2]\"",
+			Self::Restore => " --restore \"$argv[2]\"",
 			Self::Fork => " --fork \"$argv[2]\"",
 		}
 	}
@@ -180,6 +208,7 @@ impl Reopen {
 	const fn powershell(self) -> &'static str {
 		match self {
 			Self::Resume => " --resume '",
+			Self::Restore => " --restore '",
 			Self::Fork => " --fork '",
 		}
 	}
@@ -188,6 +217,7 @@ impl Reopen {
 	pub(super) const fn flag(self) -> &'static str {
 		match self {
 			Self::Resume => "--resume",
+			Self::Restore => "--restore",
 			Self::Fork => "--fork",
 		}
 	}
@@ -417,11 +447,12 @@ pub(super) fn relaunch(
 /// command is the handle's [`Handle::launcher`], else the pane's own; `args`
 /// a login shell's `[FLAGS…, "-c", COMMAND]` become
 /// `[FLAGS…, "-c", COMMAND --resume "$1", "tern", SESSION]` in a POSIX shell
-/// (`"$argv[2]"` in fish; `--fork` to fork it),
+/// (`"$argv[2]"` in fish; `--restore` or `--fork` as `reopen` says),
 /// `[FLAGS…, "-c", "COMMAND --resume 'SESSION'"]` in PowerShell (each quote
 /// in SESSION doubled). `args` may be such a relaunch: its command runs
-/// again, and with no session reported since, it opens its own the way it
-/// did (an ACP chat's when that command is `tern acp`, else an omp's file).
+/// again, without the handoff a [`hand_over`] gave its first start, and
+/// with no session reported since, it opens its own the way it did (an ACP
+/// chat's when that command is `tern acp`, else an omp's file).
 /// `None` (restore a login shell) when `args` run no command or more than
 /// it, or the session is not well formed or (an omp's) not on disk.
 fn relaunch_in(
@@ -454,7 +485,7 @@ fn relaunch_in(
 			reopened = if command == "tern acp" {
 				Handle::Acp(opened)
 			} else {
-				Handle::Omp(opened)
+				Handle::Omp { file: opened, restore: was == Reopen::Restore }
 			};
 			(&reopened, was)
 		},
@@ -484,12 +515,12 @@ fn relaunch_in(
 
 /// What a login shell `program` (its `args` run no command) is typed at its
 /// first prompt to open the chat session `handle` as `reopen` says, quoted
-/// for the shell: `omp --resume 'FILE'` (`tern acp --resume
-/// 'AGENT:SESSION'`) in a restored shell whose saved pane was running that
-/// chat, so it comes back as if typed again; `--fork` in a shell a chat
-/// forks into. `None` when `args` run a command (`-c`: [`relaunch`] runs it
-/// again), the shell is of no known [`Flavor`], or the session is not well
-/// formed or (an omp's) not on disk.
+/// for the shell: `omp --resume 'FILE'` (`omp --restore 'FILE'`, `tern acp
+/// --resume 'AGENT:SESSION'`) in a restored shell whose saved pane was
+/// running that chat, so it comes back as if typed again; `--fork` in a
+/// shell a chat forks into. `None` when `args` run a command (`-c`:
+/// [`relaunch`] runs it again), the shell is of no known [`Flavor`], or the
+/// session is not well formed or (an omp's) not on disk.
 pub(super) fn typed_reopen(
 	program: &str,
 	args: &[String],
@@ -516,7 +547,8 @@ pub(super) fn typed_reopen(
 /// on disk.
 #[cfg(not(target_os = "ios"))]
 pub fn typed_resume(shell: &str, file: &str) -> Option<String> {
-	typed_reopen(shell, &[], Some(&Handle::Omp(file.to_owned())), Reopen::Resume)
+	let handle = Handle::Omp { file: file.to_owned(), restore: false };
+	typed_reopen(shell, &[], Some(&handle), Reopen::Resume)
 }
 
 /// Where the daemon on `socket` keeps its state: `daemon.state` in the
@@ -889,6 +921,7 @@ mod tests {
 			program:          String::from("/bin/sh"),
 			args:             Vec::new(),
 			omp_session_file: None,
+			omp_restore:      false,
 			acp_session:      None,
 			cwd:              String::from("/"),
 			width:            0,
@@ -922,9 +955,16 @@ mod tests {
 		text(&p.history, p.cols)
 	}
 
-	/// An omp's session file `file` as a handle.
+	/// An omp's session file `file` as a handle (an omp that knows no
+	/// `--restore`).
 	fn omp(file: &str) -> Handle {
-		Handle::Omp(file.to_owned())
+		Handle::Omp { file: file.to_owned(), restore: false }
+	}
+
+	/// An omp's session file `file` as the handle of one that understands
+	/// `--restore`.
+	fn restorable(file: &str) -> Handle {
+		Handle::Omp { file: file.to_owned(), restore: true }
 	}
 
 	#[test]
@@ -1176,6 +1216,64 @@ mod tests {
 		assert_eq!(typed("/bin/sh", &login, missing.to_str()), None);
 		assert_eq!(typed("/bin/sh", &login, None), None);
 		assert_eq!(typed("/usr/bin/nu", &login, Some(file)), None);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn an_omp_that_understands_restore_is_relaunched_and_typed_with_it_in_each_shell() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let file = dir.path().join("it's a \"session\" $HOME `x`.jsonl");
+		std::fs::write(&file, b"{}\n").expect("writes");
+		let file = file.to_str().expect("UTF-8");
+		let other = dir.path().join("next.jsonl");
+		std::fs::write(&other, b"{}\n").expect("writes");
+		let other = other.to_str().expect("UTF-8");
+		let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+		// A restart restores only an omp that said it understands it.
+		assert_eq!(restorable(file).reopen(), Reopen::Restore);
+		assert_eq!(omp(file).reopen(), Reopen::Resume);
+		assert_eq!(Handle::Acp(String::from("claude:abc")).reopen(), Reopen::Resume);
+		// The file reaches omp after `--restore` as one argument. Restored
+		// again with no session reported since, it restores that file again;
+		// with one reported since, it opens that one as the caller says.
+		let agent = own(&["-l", "-c", "printf '%s\\n'"]);
+		for shell in ["/bin/sh", "fish"] {
+			let restored =
+				relaunch(shell, &agent, Some(&restorable(file)), Reopen::Restore).expect("relaunches");
+			// Where the shell is installed, omp gets the file whole.
+			if let Ok(out) = std::process::Command::new(shell)
+				.args(&restored[1..])
+				.output()
+			{
+				let out = String::from_utf8(out.stdout).expect("UTF-8");
+				assert_eq!(out, format!("--restore\n{file}\n"), "{shell}");
+			}
+			let resume = |args: &[String], file: Option<&str>| {
+				relaunch(shell, args, file.map(omp).as_ref(), Reopen::Resume)
+			};
+			assert_eq!(resume(&restored, None), Some(restored.clone()), "{shell}");
+			assert_eq!(resume(&restored, Some(other)), resume(&agent, Some(other)), "{shell}");
+		}
+		let ps = own(&["-NoLogo", "-c", "omp"]);
+		let resume = |args: &[String], file: Option<&str>| {
+			relaunch_in(Flavor::PowerShell, args, file.map(omp).as_ref(), Reopen::Resume)
+		};
+		let restored =
+			relaunch_in(Flavor::PowerShell, &ps, Some(&restorable(other)), Reopen::Restore)
+				.expect("relaunches");
+		assert_eq!(restored, own(&["-NoLogo", "-c", &format!("omp --restore '{other}'")]));
+		assert_eq!(resume(&restored, None), Some(restored.clone()));
+		assert_eq!(resume(&restored, Some(file)), resume(&ps, Some(file)));
+		// A shell that ran omp gets `--restore` typed.
+		let line = typed_reopen("/bin/sh", &own(&["-l"]), Some(&restorable(file)), Reopen::Restore)
+			.expect("typed");
+		assert!(line.starts_with("omp --restore '"), "{line}");
+		let out = std::process::Command::new("/bin/sh")
+			.args(["-c", &format!("omp() {{ printf '%s\\n' \"$@\"; }}; {line}")])
+			.output()
+			.expect("runs");
+		let out = String::from_utf8(out.stdout).expect("UTF-8");
+		assert_eq!(out, format!("--restore\n{file}\n"));
 	}
 
 	#[test]

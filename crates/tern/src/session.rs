@@ -346,7 +346,7 @@ impl Pane {
 	/// Whether its program says it is mid-work: working, or blocked on the
 	/// user.
 	pub fn working(&self) -> bool {
-		matches!(self.state(), Some(State::Working | State::Blocked))
+		self.state().is_some_and(State::under_way)
 	}
 
 	/// Whether it works: while the running command reports its status (omp
@@ -3636,7 +3636,7 @@ impl Session {
 					Event::Status(record) => {
 						pane.reports |= record.is_some();
 						let (state, msg) = record.map_or((None, None), |r| (Some(r.state), r.msg));
-						if matches!(state, Some(State::Working | State::Blocked)) {
+						if state.is_some_and(State::under_way) {
 							// The agent took up the prompt handed to it.
 							if pane.agent_prompt.is_none() {
 								pane.agent_pending = false;
