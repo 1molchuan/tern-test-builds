@@ -10,9 +10,11 @@
 //! The first window has the empty key; the others are numbered from 2,
 //! never reusing a key this process opened or the daemon reported, and the
 //! daemon gives a fresh window another when one of another Tern process
-//! shows its key (as it does for a launch while Tern runs: every new window
-//! has sessions of its own). Quitting keeps every window's sessions in the
-//! daemon for the next launch, as does closing the last window, which
+//! shows its key (as it does for a `tern` typed on macOS while Tern runs:
+//! every new window has sessions of its own; on Windows and Linux such a
+//! launch goes to the running Tern, `world::hand_over`). Quitting keeps
+//! every window's sessions in the daemon for the next launch, as does
+//! closing the last window, which
 //! quits the app. Closing a window while others stay open closes it for
 //! good ([`close`]): its programs end and it does not come back. Only the
 //! first window carries the closed-beta gate and the updater. Each window's

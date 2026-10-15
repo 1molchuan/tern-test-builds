@@ -220,8 +220,11 @@ fn window<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	if opts.exit_after_first_frame {
 		crate::perf::exit_when_interactive();
 	}
-	if A::SINGLE_INSTANCE && !stencil_platform::single_instance(&stencil_platform::app_identity().id)
-	{
+	if A::SINGLE_INSTANCE
+		&& !stencil_platform::single_instance(
+			&stencil_platform::app_identity().id,
+			std::env::args().skip(1).collect(),
+		) {
 		// The running instance took this launch (open requests included).
 		return Ok(ExitCode::SUCCESS);
 	}

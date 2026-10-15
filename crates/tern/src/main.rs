@@ -3,8 +3,11 @@
 //! Explorer's address bar or Run) takes the current directory as `DIR`, and
 //! on Linux so does the folder a file manager starts it in; started any
 //! other way the window shows the kept sessions, a fresh one at home.
-//! `tern -e COMMAND [ARGS…]` runs `COMMAND` in that tab. On the generic
-//! runtime (`stencil_window::cli`):
+//! `tern -e COMMAND [ARGS…]` runs `COMMAND` in that tab. On Windows and
+//! Linux a window launch while Tern runs (or starts) goes to that Tern,
+//! which comes to the front and opens what the launch asked for
+//! (`stencil_tern::view::world::hand_over`). On the generic runtime
+//! (`stencil_window::cli`):
 //!
 //! - `tern --control EP [DIR]` also serves the automation endpoint (a socket
 //!   path or a TCP port; 0 = any, printed as
@@ -168,7 +171,19 @@ fn main() -> ExitCode {
 				if stencil_tern::update::superseded() {
 					return ExitCode::SUCCESS;
 				}
-				stencil_tern::update::await_predecessor();
+				let alone = stencil_tern::update::await_predecessor();
+				// A window launch while Tern runs goes to that Tern. A restart
+				// whose predecessor is still quitting runs unclaimed: that one
+				// would take its launch and vanish.
+				#[cfg(any(windows, target_os = "linux"))]
+				if alone
+					&& !command.as_deref().is_some_and(is_command_line)
+					&& stencil_tern::view::world::hand_over()
+				{
+					return ExitCode::SUCCESS;
+				}
+				#[cfg(not(any(windows, target_os = "linux")))]
+				let _ = alone;
 			}
 			#[cfg(unix)]
 			stencil_platform::open_files::raise();
@@ -254,8 +269,9 @@ fn hand_off() -> bool {
 /// Whether `tern COMMAND …` runs on the command line rather than opening a
 /// window: `--version`, [`stencil_tern::daemon`]'s commands and the runtime's
 /// own (`stencil_window::cli::run`: `shot`, `serve`, `ctl`, `register`,
-/// `unregister`, `bundle`, `help`).
-#[cfg(windows)]
+/// `unregister`, `bundle`, `help`). On Windows these borrow the console;
+/// they never go to a running Tern.
+#[cfg(any(windows, target_os = "linux"))]
 fn is_command_line(command: &str) -> bool {
 	matches!(
 		command,

@@ -829,6 +829,12 @@ impl Doc for Tern {
 			SystemEvent::OpenUrl(url) => {
 				#[cfg(not(target_arch = "wasm32"))]
 				if super::pair::open_url(self, url) {
+			// A browser tab never gets one: each page is its own instance.
+			#[cfg(not(target_arch = "wasm32"))]
+			SystemEvent::SecondInstance { args, cwd } => {
+				super::world::second_launch(self, args, cwd);
+				return;
+			},
 					return;
 				}
 				let focus = self.session.focus_id().unwrap_or_default();

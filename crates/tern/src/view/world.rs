@@ -917,48 +917,9 @@ const HELP: stencil_window::Help = stencil_window::Help {
 )]
 pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let headless = mode == Mode::Headless;
-	// `--dir DIR`, which a path argument overrides.
-	let mut dir = None;
-	// `tern DIR`, or `tern FILE`'s directory.
-	let mut target = None;
-	// `tern FILE[:LINE[:COL]]`: its directory, then the file in a tab.
-	let mut file: Option<(PathBuf, Option<u32>, Option<u32>)> = None;
-	// `tern -e COMMAND…` ([`exec_argv`]): the launch's tab runs it.
-	let mut command = None;
-	let mut it = args.iter();
-	while let Some(arg) = it.next() {
-		match arg.as_str() {
-			"--dir" => dir = Some(PathBuf::from(it.next().ok_or("--dir needs a value")?)),
-			flag if let Some(line) = flag.strip_prefix(EXEC_FLAG) => {
-				command = Some(line.to_owned());
-			},
-			flag if flag.starts_with('-') => {},
-			path => {
-				if target.is_none() {
-					let (bare, line, col) = stencil_editor::file::split_position(path);
-					let candidate = PathBuf::from(bare);
-					if std::fs::metadata(&candidate).is_ok_and(|m| m.is_file()) {
-						let parent = candidate
-							.parent()
-							.filter(|p| !p.as_os_str().is_empty())
-							.map_or_else(|| PathBuf::from("."), std::path::Path::to_path_buf);
-						target = Some(parent);
-						file = Some((candidate, line, col));
-					} else {
-						target = Some(PathBuf::from(path));
-					}
-				}
-			},
-		}
-	}
-	// A directory argument asks for a tab there, unlike `--dir` (where
-	// `tern open` starts a fresh session) and `tern FILE`, whose file opens
-	// in a tab of its own.
-	let (dir, asked) = match (target, dir) {
-		(Some(target), _) => (target, file.is_none()),
-		(None, Some(dir)) => (dir, false),
-		(None, None) => launch_dir(headless),
-	};
+	let launch = Launch::parse(args, Path::new(""))?;
+	let (dir, asked) = launch.named_dir().unwrap_or_else(|| launch_dir(headless));
+	let Launch { file, command, .. } = launch;
 	let dir = dunce::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 	// Where this Tern is installed, before an update could rename it.
 	#[cfg(not(target_os = "ios"))]
@@ -1041,15 +1002,8 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if let Some(relocation) = relocation {
 		super::relocate::ask(&mut app, relocation);
 	}
-	if let Some((path, line, col)) = file {
-		let path = dunce::canonicalize(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-		let file = super::file::FileRef::local(path);
-		super::file::open(&mut app, super::file::Open {
-			file,
-			line,
-			col,
-			how: super::file::Where::Tab,
-		});
+	if let Some(file) = file {
+		open_file(&mut app, file)?;
 	}
 	// After an update, the release notes since the version launched before
 	// open as a note once the window settles (`Doc::tick`). Development
@@ -1068,6 +1022,161 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 		super::omp::launch(&mut app);
 	}
 	Ok(app)
+}
+
+/// What a window launch's arguments ask for ([`boot`], and a launch another
+/// Tern process handed over: [`second_launch`]).
+#[derive(Debug, Default)]
+struct Launch {
+	/// `--dir DIR`, which a path argument overrides.
+	dir:     Option<PathBuf>,
+	/// `tern DIR`, or `tern FILE`'s directory.
+	target:  Option<PathBuf>,
+	/// `tern FILE[:LINE[:COL]]`: its directory, then the file in a tab.
+	file:    Option<(PathBuf, Option<u32>, Option<u32>)>,
+	/// `tern -e COMMAND…` ([`exec_argv`]): the launch's tab runs it.
+	command: Option<String>,
+}
+
+impl Launch {
+	/// Reads `args` (after [`exec_argv`]), relative paths from `base` (empty:
+	/// the current directory).
+	fn parse(args: &[String], base: &Path) -> Result<Self, String> {
+		let mut launch = Self::default();
+		let mut it = args.iter();
+		while let Some(arg) = it.next() {
+			match arg.as_str() {
+				"--dir" => {
+					launch.dir = Some(base.join(it.next().ok_or("--dir needs a value")?));
+				},
+				flag if let Some(line) = flag.strip_prefix(EXEC_FLAG) => {
+					launch.command = Some(line.to_owned());
+				},
+				flag if flag.starts_with('-') => {},
+				path => {
+					if launch.target.is_none() {
+						let (bare, line, col) = stencil_editor::file::split_position(path);
+						let candidate = base.join(bare);
+						if std::fs::metadata(&candidate).is_ok_and(|m| m.is_file()) {
+							let parent = candidate
+								.parent()
+								.filter(|p| !p.as_os_str().is_empty())
+								.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+							launch.target = Some(parent);
+							launch.file = Some((candidate, line, col));
+						} else {
+							launch.target = Some(base.join(path));
+						}
+					}
+				},
+			}
+		}
+		Ok(launch)
+	}
+
+	/// The directory the arguments name for the launch's tab, and whether
+	/// they ask for a tab there: a directory argument does, unlike `--dir`
+	/// (where `tern open` starts a fresh session) and `tern FILE`, whose file
+	/// opens in a tab of its own. `None` when they name none.
+	fn named_dir(&self) -> Option<(PathBuf, bool)> {
+		match (&self.target, &self.dir) {
+			(Some(target), _) => Some((target.clone(), self.file.is_none())),
+			(None, Some(dir)) => Some((dir.clone(), false)),
+			(None, None) => None,
+		}
+	}
+}
+
+/// Opens a launch's `tern FILE[:LINE[:COL]]` in a tab of its own.
+fn open_file(
+	app: &mut Tern,
+	(path, line, col): (PathBuf, Option<u32>, Option<u32>),
+) -> Result<(), String> {
+	let path = dunce::canonicalize(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+	let file = super::file::FileRef::local(path);
+	super::file::open(app, super::file::Open { file, line, col, how: super::file::Where::Tab });
+	Ok(())
+}
+
+/// What a launch `hand_over` hands over leads with when a person typed it
+/// ([`typed`]): the Tern taking it opens a tab in its directory, as this
+/// launch's own window would have.
+const TYPED_FLAG: &str = "--typed";
+
+/// Hands this window launch to the Tern already running for this user's
+/// session daemon; whether one took it (this process then exits). Else
+/// this process takes the launches that follow (`second_launch`).
+///
+/// Windows and Linux start the executable for every launch (the Start menu,
+/// the taskbar, desktop launchers, a typed `tern`), so a launch while Tern
+/// starts (on Windows that can take many seconds) or runs would open a
+/// second process and window. macOS needs none: Launch Services hands the
+/// Dock's, Finder's and `open`'s launches to the running Tern, and a `tern`
+/// typed in a shell opens its own window there. Launches for automation
+/// and measurement (`--control`, `--out`, `--exit-after-first-frame`) run on
+/// their own, as do Terns with a daemon of their own (`TERN_DAEMON_SOCKET`).
+#[cfg(any(windows, target_os = "linux"))]
+pub fn hand_over() -> bool {
+	let mut args: Vec<String> = std::env::args().skip(1).collect();
+	let own = exec_argv(args.clone())
+		.iter()
+		.any(|arg| matches!(arg.as_str(), "--control" | "--out" | "--exit-after-first-frame"));
+	if own {
+		return false;
+	}
+	let Some(socket) = crate::daemon::socket_path() else {
+		return false;
+	};
+	if typed() {
+		args.insert(0, TYPED_FLAG.to_owned());
+	}
+	!stencil_platform::single_instance(&instance_id(&socket), args)
+}
+
+/// The single-instance lock of the Terns using the daemon on `socket`
+/// ([`hand_over`]).
+#[cfg(any(windows, target_os = "linux"))]
+fn instance_id(socket: &Path) -> String {
+	let hash = xxhash_rust::xxh3::xxh3_64(socket.as_os_str().as_encoded_bytes());
+	format!("so.stencil.tern-{hash:016x}")
+}
+
+/// A window launch another Tern process handed this one (`hand_over`,
+/// `args` and `cwd` its own): Tern comes to the front and opens the tab, `-e`
+/// command and file it asked for, as [`boot`] would have.
+pub(super) fn second_launch(app: &mut Tern, args: &[String], cwd: &Path) {
+	let (typed, args) = match args.split_first() {
+		Some((first, rest)) if first == TYPED_FLAG => (true, rest),
+		_ => (false, args),
+	};
+	tracing::info!(typed, args = args.len(), "window launch handed over");
+	app.system.activate_app();
+	if let Err(error) = open_launch(app, args, cwd, typed) {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Error,
+			"Couldn't open what Tern was started with",
+			&error,
+		);
+	}
+	app.render();
+}
+
+/// Opens what launch `args` from `cwd` asked for in window `app`
+/// ([`second_launch`]).
+fn open_launch(app: &mut Tern, args: &[String], cwd: &Path, typed: bool) -> Result<(), String> {
+	let launch = Launch::parse(&exec_argv(args.to_vec()), cwd)?;
+	let (dir, asked) = launch
+		.named_dir()
+		.unwrap_or_else(|| here_or_home(Some(cwd.to_path_buf()), typed));
+	if asked || launch.command.is_some() {
+		let dir = dunce::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+		app.session.launch_in(dir, launch.command);
+	}
+	if let Some(file) = launch.file {
+		open_file(app, file)?;
+	}
+	Ok(())
 }
 
 /// The window flag `tern -e COMMAND…` becomes ([`exec_argv`]): `--exec=`
@@ -1102,12 +1211,16 @@ fn exec_argv(args: Vec<String>) -> Vec<String> {
 /// apps in `/`, home, `System32` or the app's own folder.
 fn launch_dir(headless: bool) -> (PathBuf, bool) {
 	let cwd = std::env::current_dir().ok();
-	let home = crate::session::home_dir();
 	if headless {
-		return (cwd.unwrap_or(home), false);
+		return (cwd.unwrap_or_else(crate::session::home_dir), false);
 	}
-	let asked =
-		|cwd: &PathBuf| typed() || (cfg!(target_os = "linux") && file_manager_dir(cwd, &home));
+	here_or_home(cwd, typed())
+}
+
+/// [`launch_dir`] of a window launch in `cwd`, `typed` or not.
+fn here_or_home(cwd: Option<PathBuf>, typed: bool) -> (PathBuf, bool) {
+	let home = crate::session::home_dir();
+	let asked = |cwd: &PathBuf| typed || (cfg!(target_os = "linux") && file_manager_dir(cwd, &home));
 	match cwd.filter(asked) {
 		Some(cwd) => (cwd, true),
 		None => (home, false),
@@ -1357,6 +1470,30 @@ mod tests {
 		for untouched in [&["-e"][..], &["~/src", "-e", "ls"], &["shot", "-e"]] {
 			assert_eq!(exec_argv(strings(untouched)), strings(untouched));
 		}
+	}
+
+	#[test]
+	fn a_handed_over_launch_finds_its_paths_from_its_own_directory() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let cwd = tmp.path();
+		let project = cwd.join("project");
+		std::fs::create_dir(&project).expect("dir");
+		std::fs::write(project.join("notes.txt"), "").expect("file");
+		let parse = |words: &[&str]| Launch::parse(&exec_argv(strings(words)), cwd);
+		let launch = parse(&["project"]).expect("dir");
+		assert_eq!(launch.named_dir(), Some((project.clone(), true)), "a directory asks for a tab");
+		let launch = parse(&["project/notes.txt:3"]).expect("file");
+		assert_eq!(launch.file, Some((project.join("notes.txt"), Some(3), None)));
+		assert_eq!(launch.named_dir(), Some((project.clone(), false)), "the file has its own tab");
+		let launch = parse(&["--dir", "project"]).expect("--dir");
+		assert_eq!(launch.named_dir(), Some((project.clone(), false)));
+		let launch = parse(&["-e", "htop", "-d", "5"]).expect("-e");
+		assert_eq!(launch.command.as_deref(), Some("htop -d 5"));
+		assert_eq!(launch.named_dir(), None);
+		assert!(parse(&["--dir"]).is_err());
+		// A typed `tern` without a directory asks for a tab where it ran.
+		assert_eq!(here_or_home(Some(project.clone()), true), (project, true));
+		assert_eq!(here_or_home(None, true), (crate::session::home_dir(), false));
 	}
 
 	#[test]

@@ -40,18 +40,16 @@ static INBOX: Mutex<Inbox> = Mutex::new(Inbox { pending: Vec::new(), wake: None 
 /// `so.stencil.example`).
 ///
 /// Returns `true` in the primary instance (call it
-/// before [`run`](crate::run)); in a later launch it forwards this process's
-/// arguments and working directory to the primary and returns `false`: exit
+/// before [`run`](crate::run)); in a later launch it forwards `args` (this
+/// process's arguments without the program name, or what the app makes of
+/// them) and its working directory to the primary and returns `false`: exit
 /// then. Always `true` on the web.
 ///
 /// The primary instance receives each forwarded launch as
 /// [`Event::SecondInstance`](crate::Event::SecondInstance) on its key (or
 /// first) window.
-pub fn single_instance(id: &str) -> bool {
-	let launch = Forwarded {
-		args: env::args().skip(1).collect(),
-		cwd:  env::current_dir().unwrap_or_default(),
-	};
+pub fn single_instance(id: &str, args: Vec<String>) -> bool {
+	let launch = Forwarded { args, cwd: env::current_dir().unwrap_or_default() };
 	imp::claim(id, &launch)
 }
 
@@ -144,6 +142,14 @@ mod imp {
 		let Ok(mut stream) = UnixStream::connect(path) else {
 			return false;
 		};
+		// Windows gives the foreground only to the process the user's input
+		// started: this launch lets the primary take it to show the launch.
+		#[cfg(windows)]
+		{
+			use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+			// SAFETY: plain call without pointers.
+			unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+		}
 		#[cfg(target_os = "macos")]
 		let launch = &{
 			let mut launch = launch.clone();

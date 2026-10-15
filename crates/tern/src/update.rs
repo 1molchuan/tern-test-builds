@@ -1761,14 +1761,19 @@ pub fn superseded() -> bool {
 /// of its own). A Tern nobody restarted, or one an older build started
 /// (which names no process), opens at once; one whose predecessor outlives
 /// the wait opens anyway.
-pub fn await_predecessor() {
+///
+/// Returns whether that Tern is gone (or there was none), so this one may
+/// take over its launches (`view::world::hand_over`).
+pub fn await_predecessor() -> bool {
 	let Some(&Some(pid)) = RESTARTED_FROM.get() else {
-		return;
+		return true;
 	};
 	let _span = tracing::debug_span!("update_await_predecessor", pid).entered();
-	if !exited_within(pid, PREDECESSOR_EXIT) {
+	let gone = exited_within(pid, PREDECESSOR_EXIT);
+	if !gone {
 		tracing::warn!(pid, "the Tern this restart replaces is still running");
 	}
+	gone
 }
 
 /// Whether process `pid` is gone within `wait` (a process this one may not
