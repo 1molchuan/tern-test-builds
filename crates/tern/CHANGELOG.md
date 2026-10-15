@@ -15,7 +15,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Added
 
 - **iPhone layout**: swipe from the left edge (or tap the menu button) for every session's tabs, Hosts, Files and Settings; chats get a full-width composer, the keyboard comes up only when you tap where you type, and Settings open as a list of pages
-- **Connect from mobile**: Connect from mobile… in the palette shows a QR code; scan it with your iPhone's camera and the Tern app connects to this computer's sessions, with no addresses to type or keys to copy. Each code works once, for 10 minutes, and if remote access is off the sheet turns it on with one button
+- **Connect from mobile**: Connect from mobile… in the palette shows a QR code; scan it with Scan code in the Tern app on iPhone or Android (or your iPhone's Camera) and the app connects to this computer's sessions, with no addresses to type or keys to copy. Each code works once, for 10 minutes, and if remote access is off the sheet turns it on with one button
 - **Start at login**: Settings › Sessions › Start at login brings up only the session daemon when you log in, with no window, so the sessions it kept come back on their own
 - omp: after a crash, power loss or session daemon restart, an omp that supports it comes back picking up where it left off, its subagents included
 - Settings › Terminal › Scrolling › Three-finger swipes turns off the trackpad swipes for the tab peek, Mission Control and switching tabs (macOS and Linux)
