@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.8.4
+
 ### Added
 
 - **Android app**: the Tern app now runs on Android phones, as on iPhone
