@@ -1430,8 +1430,9 @@ impl Terminal {
 
 	/// Without a Unix pseudoterminal there are no termios signals to send:
 	/// `ConPTY` turns the interrupt character written to it into
-	/// `CTRL_C_EVENT` for the console's processes itself, and a remote
-	/// program's pseudoterminal does its own.
+	/// `CTRL_C_EVENT` for the console's processes itself (which ignore it
+	/// when started with Ctrl+C disabled, as a new process group's are), and
+	/// a remote program's pseudoterminal does its own.
 	#[cfg(not(unix))]
 	#[expect(clippy::unused_self, reason = "the Unix version asks the pseudoterminal")]
 	const fn signal_for_key(&self, _byte: u8) -> bool {

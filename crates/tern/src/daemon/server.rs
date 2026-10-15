@@ -928,6 +928,15 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 		#[cfg(unix)]
 		stop::catch(&notes.poke)?;
 	}
+	// Pane programs inherit whether Ctrl+C is ignored; one a launcher left
+	// ignored would make ConPTY's Ctrl+C stop none of them.
+	#[cfg(windows)]
+	if process {
+		// SAFETY: no handler; FALSE only clears this process's ignore flag.
+		if unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 0) } == 0 {
+			tracing::warn!(error = %io::Error::last_os_error(), "cannot stop ignoring Ctrl+C");
+		}
+	}
 	if let Some(dir) = profile::blob_cache() {
 		thread::Builder::new()
 			.name("tern-daemon-prune".into())

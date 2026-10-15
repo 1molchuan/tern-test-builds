@@ -4586,8 +4586,8 @@ fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 /// parent, and macOS keeps an app that quit while a process it started runs
 /// on in the Dock as "Running in Background". Else, or when the agent does
 /// not start (the user turned Tern's background items off), this process
-/// spawns it detached: its own process group, no stdio, on Windows no
-/// console either.
+/// spawns it detached: no stdio, on Unix its own process group, on Windows
+/// no console.
 ///
 /// # Errors
 /// When the process cannot start.
@@ -4625,10 +4625,10 @@ pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 	{
 		use std::os::windows::process::CommandExt as _;
 
-		use windows_sys::Win32::System::Threading::{
-			CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS,
-		};
-		command.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+		use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, DETACHED_PROCESS};
+		// No new process group: it disables Ctrl+C for the daemon and every
+		// pane program it starts, so ConPTY's Ctrl+C would stop nothing.
+		command.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
 	}
 	command
 		.spawn()
