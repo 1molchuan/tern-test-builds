@@ -1042,6 +1042,20 @@
 	--ask-x: 8px;
 	gap: 10px;
 	padding: var(--ask-t) var(--ask-x) 0;
+	/* a tall ask stays on screen: the question and options scroll, the actions stay. The dock
+	   sizes to its content, so the cap is the window's, not a percentage of the pane. */
+	max-height: 60vh;
+	overflow: hidden;
+	> * {
+		flex-shrink: 0;
+	}
+	> .sf-md[data-role='omp.ask.question'],
+	> .sf-list[data-role='omp.ask.options'] {
+		flex: 0 1 auto;
+		min-height: 3em;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
 	/* the question tabs: quiet pills, the active one filled, an answered one checked */
 	> .sf-row[data-role='omp.ask.head'] {
 		margin: 0;

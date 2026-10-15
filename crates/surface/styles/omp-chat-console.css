@@ -3246,6 +3246,13 @@
 	margin-left: calc(max(0px, (100% - 1040px) / 2) + var(--cn-gut) - 12px);
 	margin-right: 0;
 }
+/* a tall ask still shrinks to the pane: its question and options scroll (omp-panels.css) */
+[data-theme]
+	.sf-chat-console.sf-dock
+	.sf-col[data-role='omp.editor.ask']
+	> :is(.sf-md[data-role='omp.ask.question'], .sf-list[data-role='omp.ask.options']) {
+	flex: 0 1 auto;
+}
 [data-theme]
 	.sf-chat-console.sf-dock
 	.sf-col[data-role='omp.editor.ask']
