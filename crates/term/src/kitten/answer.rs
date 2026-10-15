@@ -520,7 +520,8 @@ pub(crate) mod fixtures {
 		// SAFETY: shm_open reads the name; the descriptor, the mapping and
 		// the writes stay in this function and its `len` bytes.
 		unsafe {
-			let fd = crate::shm::open(cname.as_ptr(), libc::O_CREAT | libc::O_EXCL | libc::O_RDWR, mode);
+			let fd =
+				crate::shm::open(cname.as_ptr(), libc::O_CREAT | libc::O_EXCL | libc::O_RDWR, mode);
 			assert!(fd >= 0, "shm_open {name}: {}", std::io::Error::last_os_error());
 			assert_eq!(libc::ftruncate(fd, libc::off_t::try_from(len).expect("len")), 0);
 			let map = libc::mmap(

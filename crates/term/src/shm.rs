@@ -10,7 +10,11 @@ pub use libc::{shm_open as open, shm_unlink as unlink};
 /// # Safety
 /// None needed; unsafe to match libc's `shm_open`.
 #[cfg(target_os = "android")]
-pub unsafe fn open(_name: *const libc::c_char, _flags: libc::c_int, _mode: libc::mode_t) -> libc::c_int {
+pub unsafe fn open(
+	_name: *const libc::c_char,
+	_flags: libc::c_int,
+	_mode: libc::mode_t,
+) -> libc::c_int {
 	// SAFETY: `__errno` returns the calling thread's errno.
 	unsafe { *libc::__errno() = libc::ENOSYS };
 	-1
