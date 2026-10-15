@@ -2,25 +2,24 @@
 //!
 //! The camera's live picture in a square, read for a "Connect from mobile"
 //! code ([`crate::daemon::remote::pair`]) that pairs with the host it names
-//! ([`super::pair::open_url`]). Opening it mounts it the first time, asks for the camera permission when
-//! the app lacks it, then starts the camera ([`stencil_platform::camera`]).
-//! Each frame is read on the camera's thread ([`read`]); the latest frame's
-//! pixels and the first pairing link found wait in an [`Inbox`] for the
-//! next poll, which writes the pixels into the preview's image in place, or
-//! closes the sheet and pairs. Codes that are not pairing links say so
-//! under the picture. Closing stops the camera.
+//! ([`super::pair::open_url`]). Opening it mounts it the first time, asks for
+//! the camera permission when the app lacks it, then starts the camera
+//! ([`stencil_platform::camera`]). Each frame is read on the camera's thread
+//! ([`read`]); the latest frame's pixels and the first pairing link found wait
+//! in an [`Inbox`] for the next poll, which writes the pixels into the
+//! preview's image in place, or closes the sheet and pairs. Codes that are not
+//! pairing links say so under the picture. Closing stops the camera.
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use parking_lot::Mutex;
-
 use stencil_platform::camera::{self, Camera, CameraError, Frame};
-use stencil_window::Wake;
 use stencil_ui::{
 	Event, ImageKey, Key, NodeId, PaintCx, Painter,
 	gfx::{self, Radii, Rect, Sampling},
 	ui,
 };
+use stencil_window::Wake;
 
 use super::{Tern, stage};
 use crate::daemon::remote::pair::is_pair_link;
@@ -193,7 +192,8 @@ fn read(luma: &[u8], side: usize) -> Option<Read> {
 	if side == 0 || luma.len() < side * side {
 		return None;
 	}
-	let mut image = rqrr::PreparedImage::prepare_from_greyscale(side, side, |x, y| luma[y * side + x]);
+	let mut image =
+		rqrr::PreparedImage::prepare_from_greyscale(side, side, |x, y| luma[y * side + x]);
 	let mut other = false;
 	for grid in image.detect_grids() {
 		match grid.decode() {
@@ -240,7 +240,8 @@ pub fn poll(app: &mut Tern) {
 		}
 	}
 	if other {
-		app.ui.set_text(nodes.hint, "That's not a Tern pairing code");
+		app.ui
+			.set_text(nodes.hint, "That's not a Tern pairing code");
 		app.ui.add_class(nodes.hint, "other");
 		if let Some(timer) = app.scan.other.take() {
 			app.ui.cancel_timer(timer);
@@ -313,14 +314,17 @@ fn sync(app: &mut Tern) {
 		Phase::Asking => "Allow Tern to use the camera to scan the code",
 		Phase::Starting => "Starting the camera…",
 		Phase::Live => "",
-		Phase::Denied => "Tern isn't allowed to use the camera. Turn it on for Tern in Settings, then try again.",
+		Phase::Denied => {
+			"Tern isn't allowed to use the camera. Turn it on for Tern in Settings, then try again."
+		},
 		Phase::Failed(why) => why.as_str(),
 	};
 	app.ui.set_text(n.status, status);
 	app.ui.set_attr(n.status, "hidden", phase == Phase::Live);
 	app.ui.toggle_class(n.feed, "live", phase == Phase::Live);
 	app.ui.set_attr(n.tip, "hidden", phase != Phase::Live);
-	app.ui.toggle_class(n.status, "bad", matches!(phase, Phase::Denied | Phase::Failed(_)));
+	app.ui
+		.toggle_class(n.status, "bad", matches!(phase, Phase::Denied | Phase::Failed(_)));
 	if app.scan.other.is_none() {
 		app.ui.set_text(n.hint, "Hold the code inside the frame");
 		app.ui.remove_class(n.hint, "other");
@@ -386,7 +390,8 @@ fn painter(shown: Rc<RefCell<Option<ImageKey>>>) -> Painter {
 			side,
 			side,
 		);
-		cx.scene.image(rect, Radii::ZERO, image, 1.0, Sampling::Linear);
+		cx.scene
+			.image(rect, Radii::ZERO, image, 1.0, Sampling::Linear);
 	})
 }
 

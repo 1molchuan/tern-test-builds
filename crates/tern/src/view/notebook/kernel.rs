@@ -60,7 +60,8 @@ use crate::{
 /// Whether host `host`'s kernels run in this window's process: this
 /// machine's, in a build that runs processes (not a browser tab or iOS).
 pub const fn runs_here(host: HostId) -> bool {
-	on_this_machine(host) && cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))
+	on_this_machine(host)
+		&& cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))
 }
 
 /// Why block `id`'s cells can't run, as a bar shows it (title, detail):

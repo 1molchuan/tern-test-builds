@@ -56,7 +56,8 @@ pub mod update;
 
 /// Whether this build sets machines up over SSH (not in a browser tab or
 /// on iOS, which have no ssh to run).
-const SETUP: bool = cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")));
+const SETUP: bool =
+	cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")));
 
 /// Gap between the popover and the viewport edge (px).
 const EDGE: f32 = 8.0;

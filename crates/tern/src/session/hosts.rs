@@ -1501,7 +1501,9 @@ impl Session {
 				.map(|shown| Show::At(shown.space, shown.tab));
 			// iOS keeps no local structure naming the session shown: the
 			// first host shows its own saved one.
-			let show = show.or_else(|| (cfg!(any(target_os = "ios", target_os = "android")) && i == 0).then_some(Show::Saved));
+			let show = show.or_else(|| {
+				(cfg!(any(target_os = "ios", target_os = "android")) && i == 0).then_some(Show::Saved)
+			});
 			let id = match self.register_host(spec, name, show) {
 				Ok(id) => id,
 				Err(error) => {

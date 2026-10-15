@@ -6097,8 +6097,11 @@ done
 		};
 		daemon.note(Note::Request(1, Request::Spawn(spawn)));
 		run_until(&mut daemon, &wakeup, &[], |daemon, _| {
-						let screen = daemon.panes[&pane].term.screen();
-			screen.surfaces().iter().any(|s| s.id() == "s1" && s.doc().get("main").is_some())
+			let screen = daemon.panes[&pane].term.screen();
+			screen
+				.surfaces()
+				.iter()
+				.any(|s| s.id() == "s1" && s.doc().get("main").is_some())
 		});
 		let surfaced = |bytes: &Bytes| {
 			let screen = Screen::restore(bytes, Config::default()).expect("restores");

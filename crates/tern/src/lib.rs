@@ -128,3 +128,17 @@ pub fn exe() -> Option<&'static str> {
 	});
 	EXE.as_deref()
 }
+
+/// Tern on Android: the `NativeActivity` loads this library as `libtern.so`
+/// (`tools/android/build.sh`) and calls this on a thread of its own, which
+/// runs Tern's window as `tern` with no arguments does.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+#[expect(
+	clippy::no_mangle_with_rust_abi,
+	reason = "android-activity declares it `extern \"Rust\"`"
+)]
+fn android_main(activity: stencil_platform::android::AndroidApp) {
+	stencil_platform::android::init(activity, c"tern");
+	let _ = view::world::main();
+}

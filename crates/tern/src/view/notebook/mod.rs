@@ -700,7 +700,8 @@ fn sync_view(app: &mut Tern, id: u64) {
 	let runtime = crate::notebook::host::runtime_dir();
 	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 	let runtime = PathBuf::new();
-	let interactive = settings.interactive_html && cfg!(not(any(target_os = "ios", target_os = "android")));
+	let interactive =
+		settings.interactive_html && cfg!(not(any(target_os = "ios", target_os = "android")));
 	let note = kernel::note(app, id);
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.notebook_mut(id) else {
