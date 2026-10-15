@@ -27,9 +27,11 @@ const PORTAL: [&str; 4] =
 /// and removing them.
 static NOTIFICATIONS: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Mutex::default);
 
-/// Starts `program` with `args` detached (reaped by a thread).
+/// Starts `program` with `args` detached (reaped by a thread), without the
+/// CPU renderer's software GL ([`crate::software_gl::scrub`]): what it opens
+/// (a browser, a file manager) draws on the GPU.
 fn spawn(program: &str, args: &[&str]) -> Result<(), HostError> {
-	let mut child = Command::new(program)
+	let mut child = crate::software_gl::scrub(&mut Command::new(program))
 		.args(args)
 		.stdin(Stdio::null())
 		.stdout(Stdio::null())

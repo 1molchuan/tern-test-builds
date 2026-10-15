@@ -150,6 +150,7 @@ mod tests {
 			driver: String::new(),
 			software: cpu,
 			cpu,
+			cpu_missing: false,
 		}
 	}
 

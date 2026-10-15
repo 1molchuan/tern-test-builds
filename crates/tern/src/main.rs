@@ -78,6 +78,16 @@ fn main() -> ExitCode {
 	let command = std::env::args().nth(1);
 	#[cfg(windows)]
 	stencil_tern::crashlog::install(!command.as_deref().is_some_and(is_command_line));
+	// Mesa reads its software switch from the environment, which only a
+	// process without other threads may change: before diagnostics start
+	// their writer thread.
+	#[cfg(target_os = "linux")]
+	{
+		let window = !command.as_deref().is_some_and(is_command_line);
+		let headless = matches!(command.as_deref(), Some("shot" | "serve"));
+		// SAFETY: no other thread runs yet.
+		unsafe { stencil_tern::gpu::prepare_environment(window, headless) };
+	}
 	#[cfg(not(target_arch = "wasm32"))]
 	trace(command.as_deref());
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

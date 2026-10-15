@@ -20,6 +20,7 @@ tracing.workspace = true
 [dev-dependencies]
 quick-xml.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 parking_lot.workspace = true

@@ -268,7 +268,8 @@ const CONTROL: &[(&str, &str)] = &[
 const ENVIRONMENT: &[(&str, &str)] = &[
 	(
 		"STENCIL_GPU=high-performance|low-power|cpu",
-		"adapter preference (default: the system's pick); cpu draws without the GPU (not on macOS)",
+		"adapter preference (default: the system's pick); cpu draws without the GPU (not on macOS; \
+		 on Linux with Mesa's lavapipe or llvmpipe)",
 	),
 	("STENCIL_PERF=1|N", "the GPU adapter, then frame timing reports every 120 (N) frames"),
 	(

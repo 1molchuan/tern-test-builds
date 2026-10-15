@@ -7940,6 +7940,7 @@ dependencies = [
  "stencil-encoding",
  "stencil-gfx",
  "stencil-image",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "wasm-bindgen",

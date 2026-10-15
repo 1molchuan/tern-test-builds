@@ -47,6 +47,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - `tern web serve` on a phone shows the phone layout, keeps the composer above the keyboard without zooming in, and brings the keyboard up when you tap where you type
 - Linux: agents, omp and git installed through Nix profiles (NixOS) are found even when Tern can't read your login shell's PATH
 - Linux: programs that copy to the primary selection with OSC 52 now set it, and long copies no longer land on the clipboard instead
+- Linux: the CPU renderer (Settings › Advanced › Rendering) draws on the CPU with Mesa instead of staying on the graphics card; without Mesa's software renderer, Settings says what to install
 
 ## 0.8.3
 

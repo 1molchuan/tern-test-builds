@@ -39,7 +39,36 @@ pub fn dir() -> Option<PathBuf> {
 pub fn choice() -> GpuChoice {
 	let choice = choice_in(Settings::saved_renderer(), dir().as_deref());
 	tracing::info!(?choice, "renderer");
+	#[cfg(target_os = "linux")]
+	{
+		let set = stencil_platform::software_gl::added();
+		if !set.is_empty() {
+			tracing::info!(?set, "mesa rasterizes gl in software for the cpu renderer");
+		}
+	}
 	choice
+}
+
+/// Readies Mesa's software rasterizer when this process draws on the CPU.
+///
+/// That is a `window` launch whose Renderer setting is CPU, or one that
+/// renders (a window, or a `headless` session) with `STENCIL_GPU=cpu`, which
+/// overrides the setting ([`stencil_platform::software_gl::prepare`]). Every
+/// other process drops what one before it set.
+///
+/// # Safety
+///
+/// No other thread may run: call it first thing in `main`.
+#[cfg(target_os = "linux")]
+pub unsafe fn prepare_environment(window: bool, headless: bool) {
+	let cpu = match GpuChoice::from_env() {
+		Ok(Some(choice)) => (window || headless) && choice == GpuChoice::Cpu,
+		Ok(None) => window && Settings::saved_renderer() == Renderer::Cpu,
+		// The device fails to open over it, saying why.
+		Err(_) => false,
+	};
+	// SAFETY: the caller runs no other thread.
+	unsafe { stencil_platform::software_gl::prepare(cpu) };
 }
 
 /// The device for `renderer`, with `gpu.json` in `dir`.

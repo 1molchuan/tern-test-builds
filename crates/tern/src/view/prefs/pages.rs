@@ -806,9 +806,21 @@ pub fn advanced(app: &mut Tern) {
 	}
 }
 
+/// What "Drawing with" says when the CPU renderer was asked for but the
+/// system has none: what to install on Linux.
+#[cfg(target_os = "linux")]
+const CPU_MISSING_HINT: &str = "The CPU renderer needs Mesa's lavapipe: install \
+                                mesa-vulkan-drivers (Debian, Ubuntu, Fedora) or vulkan-swrast \
+                                (Arch), then restart Tern.";
+/// What "Drawing with" says when the CPU renderer was asked for but the
+/// system has none.
+#[cfg(not(target_os = "linux"))]
+const CPU_MISSING_HINT: &str = "This system has no CPU renderer, so Tern draws on the GPU.";
+
 /// Rendering: what draws the windows from the next start (desktop), the
 /// adapter the window draws with now (warning when it fell back to a CPU
-/// rasterizer) and the GPUs that hung, then anti-aliasing, MSAA, vsync and
+/// rasterizer, or when the CPU renderer asked for is missing) and the GPUs
+/// that hung, then anti-aliasing, MSAA, vsync and
 /// frame queueing ([`settings::Settings::render_options`]), applied from the
 /// next frame. Snapping text to pixels sits with the fonts
 /// ([`super::appearance`]).
@@ -825,7 +837,15 @@ fn rendering(app: &mut Tern) {
 				<div class="pf-status warn">{Icon::Warn}<span>"Software rendering: no usable GPU driver, so every frame is drawn on the CPU"</span></div>
 			);
 		}
-		let (hint, text) = if gpu.cpu {
+		if gpu.cpu_missing {
+			let ui = &mut app.ui;
+			ui!(ui, sec =>
+				<div class="pf-status warn">{Icon::Warn}<span>"CPU renderer unavailable: no software renderer is installed, so Tern draws on the GPU"</span></div>
+			);
+		}
+		let (hint, text) = if gpu.cpu_missing {
+			(CPU_MISSING_HINT, gpu.to_string())
+		} else if gpu.cpu {
 			(
 				"Tern draws on the CPU: glass, blurs and animation cost CPU time.",
 				format!("CPU renderer: {gpu}"),

@@ -275,6 +275,10 @@ mod plist;
 pub mod profile;
 pub mod secrets;
 mod share;
+// The Linux host's CPU renderer setup; its discovery is tested everywhere.
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only its tests run off Linux"))]
+pub mod software_gl;
 mod sound;
 pub mod spelling;
 mod system;

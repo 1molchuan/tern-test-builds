@@ -170,7 +170,10 @@ pub enum GpuChoice {
 	/// none).
 	Integrated,
 	/// The CPU renderer: wgpu's fallback adapter (lavapipe, llvmpipe, WARP).
-	/// Falls back to `Auto`, with a warning, when there is none, as on macOS.
+	/// Falls back to `Auto`, with a warning and [`GpuInfo::cpu_missing`],
+	/// when there is none, as on macOS. On Linux, GL comes up on llvmpipe only
+	/// when Mesa is told to rasterize in software before the process loads
+	/// EGL (`stencil_platform::software_gl`).
 	Cpu,
 }
 
@@ -234,19 +237,23 @@ pub struct Gpu {
 pub struct GpuInfo {
 	/// The adapter's name ("Apple M3 Max", "llvmpipe (LLVM 17.0.6, 256
 	/// bits)").
-	pub name:     String,
+	pub name:        String,
 	/// The graphics API it is driven through ("Metal", "Vulkan", "OpenGL",
 	/// "OpenGL ES", "Direct3D 12", "WebGPU").
-	pub backend:  &'static str,
+	pub backend:     &'static str,
 	/// The driver's name and version, empty when the backend does not say.
-	pub driver:   String,
+	pub driver:      String,
 	/// The adapter rasterizes on the CPU ([`is_software`]): every frame
 	/// costs CPU time and effects such as backdrop blurs are slow.
-	pub software: bool,
+	pub software:    bool,
 	/// The adapter is the CPU renderer by choice ([`GpuChoice::Cpu`], or
 	/// `Auto` avoiding every GPU), not for want of a GPU driver; `software`
 	/// too.
-	pub cpu:      bool,
+	pub cpu:         bool,
+	/// The CPU renderer was asked for ([`GpuChoice::Cpu`]) but the system
+	/// has none (on Linux, neither Mesa's lavapipe nor its llvmpipe), so this
+	/// adapter, the system's pick, draws instead.
+	pub cpu_missing: bool,
 }
 
 impl GpuInfo {
@@ -274,6 +281,7 @@ impl GpuInfo {
 			driver,
 			software: is_software(info.device_type, &info.name),
 			cpu: false,
+			cpu_missing: false,
 		}
 	}
 }
@@ -295,6 +303,9 @@ struct Picked {
 	adapter:     wgpu::Adapter,
 	/// The CPU renderer, deliberately ([`GpuInfo::cpu`]).
 	cpu:         bool,
+	/// The CPU renderer was asked for, but none exists
+	/// ([`GpuInfo::cpu_missing`]).
+	cpu_missing: bool,
 	/// GL took the place of NVK on a Kepler GPU ([`gl_over_nvk_kepler`]).
 	#[cfg(target_os = "linux")]
 	gl_over_nvk: bool,
@@ -339,8 +350,24 @@ async fn pick(
 	};
 	let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends, flags, ..descriptor });
 	let mut found = instance.request_adapter(&options).await;
+	#[cfg(target_os = "linux")]
+	if fallback_cpu
+		&& found.is_err()
+		&& let Some(adapter) = named_software(&instance).await
+	{
+		found = Ok(adapter);
+	}
 	let cpu = fallback_cpu && found.is_ok();
+	let cpu_missing = fallback_cpu && found.is_err();
 	if fallback_cpu && let Err(err) = &found {
+		#[cfg(target_os = "linux")]
+		tracing::warn!(
+			%err,
+			"the cpu renderer is unavailable: no software rasterizer (Mesa's lavapipe or llvmpipe) \
+			 answered; install Mesa's Vulkan drivers (mesa-vulkan-drivers on Debian, Ubuntu and \
+			 Fedora, vulkan-swrast on Arch); drawing on the system's pick"
+		);
+		#[cfg(not(target_os = "linux"))]
 		tracing::warn!(%err, "the cpu renderer is unavailable; drawing on the system's pick");
 		let options = wgpu::RequestAdapterOptions { force_fallback_adapter: false, ..options };
 		found = instance.request_adapter(&options).await;
@@ -399,9 +426,27 @@ async fn pick(
 		instance,
 		adapter,
 		cpu,
+		cpu_missing,
 		#[cfg(target_os = "linux")]
 		gl_over_nvk,
 	})
+}
+
+/// A software adapter of `instance`'s the renderer runs on whose type wgpu
+/// does not report as the CPU's, which its fallback request skips: Mesa's
+/// softpipe over GL, where Mesa was built without llvmpipe.
+#[cfg(target_os = "linux")]
+async fn named_software(instance: &wgpu::Instance) -> Option<wgpu::Adapter> {
+	let adapter = instance
+		.enumerate_adapters(wgpu::Backends::all())
+		.await
+		.into_iter()
+		.find(|adapter| software(adapter) && renderer::runs_on(adapter))?;
+	tracing::info!(
+		adapter = %adapter.get_info().name,
+		"drawing on a software rasterizer of no cpu type"
+	);
+	Some(adapter)
 }
 
 /// Whether a Metal adapter's device is low-power (an Intel Mac's integrated
@@ -647,8 +692,9 @@ impl Gpu {
 	/// machines get their only adapter either way. The browser has no
 	/// environment, so the web always asks for high performance.
 	///
-	/// `Cpu` draws on wgpu's fallback adapter (lavapipe, llvmpipe, WARP);
-	/// macOS has none.
+	/// `Cpu` draws on wgpu's fallback adapter (lavapipe, llvmpipe, WARP), on
+	/// Linux else on a software rasterizer known by name (softpipe); macOS has
+	/// none. Without one the system's pick draws ([`GpuInfo::cpu_missing`]).
 	///
 	/// Otherwise a software adapter (WARP on Windows) is the last resort:
 	/// Windows tries Vulkan and then OpenGL first ([`fallbacks`]). On Linux, a
@@ -756,11 +802,12 @@ impl Gpu {
 			instance,
 			adapter,
 			cpu,
+			cpu_missing,
 			#[cfg(target_os = "linux")]
 			gl_over_nvk,
 		} = pick(descriptor, flags, choice).await?;
 		let raw = adapter.get_info();
-		let info = GpuInfo { cpu, ..GpuInfo::of(&raw) };
+		let info = GpuInfo { cpu, cpu_missing, ..GpuInfo::of(&raw) };
 		tracing::info!(
 			adapter = %info.name,
 			backend = info.backend,
