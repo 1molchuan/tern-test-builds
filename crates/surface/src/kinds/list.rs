@@ -76,7 +76,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		scroll_to_item(cx.ui, &cx.st.nodes, ls, &item, RevealAt::Nearest);
 	}
 	refill(cx, ls);
-	m.fit = Some(FitWhen { always: ls.virt, ..FitWhen::default() });
+	m.fit = Some(ls.fit_when());
 }
 
 /// Scrolls list `node`'s own scroller so `item` shows at `at` (the view
@@ -483,6 +483,12 @@ struct ListState {
 }
 
 impl ListState {
+	/// When the list fits again: a virtual one whenever its rows' window moves.
+	fn fit_when(&self) -> FitWhen {
+		let items = self.dom.filter(|_| self.virt).map(|dom| dom.slot);
+		FitWhen { items, ..FitWhen::default() }
+	}
+
 	/// Re-reads the items `ids` from `doc`; true when anything changed.
 	fn refresh_rows(&mut self, doc: &Document, ids: &[std::sync::Arc<str>]) -> bool {
 		let same =
@@ -718,7 +724,7 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		m.kids = kids;
 	}
 	let ls = m.state::<ListState>();
-	m.fit = Some(FitWhen { always: ls.virt, ..FitWhen::default() });
+	m.fit = Some(ls.fit_when());
 }
 
 /// Builds a list's elements and handlers inside `el`.

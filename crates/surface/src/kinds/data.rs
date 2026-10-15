@@ -254,7 +254,12 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		ui.set_mounted_items(el, range.start, &order);
 		cx.st.track_items(el);
 	}
-	m.fit = Some(FitWhen { resize: true, always: virt, ..FitWhen::default() });
+	m.fit = Some(FitWhen {
+		resize: true,
+		box_size: virt,
+		items: virt.then_some(el),
+		..FitWhen::default()
+	});
 }
 
 // ---------------------------------------------------------------- table
@@ -615,7 +620,7 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	place(ui, body, &order);
 	ui.set_mounted_items(body, range.start, &order);
 	cx.st.track_items(body);
-	m.fit = Some(FitWhen { always: true, ..FitWhen::default() });
+	m.fit = Some(FitWhen { box_size: true, items: Some(body), ..FitWhen::default() });
 }
 
 /// Width from the wire, without allocating styled spans or meter parts.
@@ -1015,7 +1020,7 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 	place(ui, el, &roots);
 	ui.set_mounted_items(el, range.start, &roots);
 	cx.st.track_items(el);
-	m.fit = Some(FitWhen { always: true, ..FitWhen::default() });
+	m.fit = Some(FitWhen { items: Some(el), ..FitWhen::default() });
 }
 
 /// Source paths and disclosure metadata; rich labels/icons are read only on

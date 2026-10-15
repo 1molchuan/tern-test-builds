@@ -83,10 +83,21 @@ enum What {
 	Thoughts(usize),
 }
 
-/// Heads, folds and places the runs of `main` (a sweep that removes every
-/// head and mark when folding is off). Runs after `main`'s blocks are placed
-/// in `region`.
-pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, region: NodeId) {
+/// Heads, folds and places the runs of `main`'s blocks in `region`.
+///
+/// A sweep removes every head and mark when folding is off; runs after
+/// `main`'s blocks are placed. Without `rescan` (only the blocks mounted
+/// changed, not what a run reads of them) the runs drawn stand: their marks
+/// and heads follow the blocks mounted now.
+pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, region: NodeId, rescan: bool) {
+	if !rescan {
+		let st = &*cx.st;
+		for key in st.folds.keys() {
+			apply(cx.ui, st, key);
+			place(cx.ui, st, key, region);
+		}
+		return;
+	}
 	let runs = if cx.env.fold_work {
 		runs(cx.doc(), main)
 	} else {

@@ -49,9 +49,39 @@ pub struct Chain {
 	sum:   Option<NodeId>,
 }
 
-/// Finds, marks and labels the chains among `main`'s blocks (after they are
-/// drawn), and opens or folds every follower with its lead.
-pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
+/// Finds, marks and labels the chains among `main`'s blocks.
+///
+/// Runs after the blocks are drawn, and opens or folds every follower with
+/// its lead. Without `rescan` (only the blocks mounted changed, not what a
+/// chain reads of them) the chains found stand and only take their marks and
+/// labels again.
+pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, rescan: bool) {
+	let mut found: Vec<(String, Chain)> = if rescan {
+		rescan_chains(cx, main)
+	} else {
+		cx.st.thoughts.drain().collect()
+	};
+	for (lead, chain) in &mut found {
+		draw_sum(cx.ui, cx.st, lead, chain);
+	}
+	let doc = cx.doc();
+	let open: Vec<(String, bool)> = found
+		.iter()
+		.map(|(lead, _)| {
+			let open = doc.get(lead).is_some_and(|n| !cx.collapsed(n));
+			(lead.clone(), open)
+		})
+		.collect();
+	cx.st.thoughts.extend(found);
+	for (lead, open) in open {
+		follow(cx.ui, cx.st, &lead, !open);
+	}
+}
+
+/// The chains among `main`'s blocks, found again: the marks of the chains
+/// drawn before that no chain wants any more go, and a lead kept keeps its
+/// drawn label.
+fn rescan_chains<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) -> Vec<(String, Chain)> {
 	let mut found = chains(cx.doc(), main);
 	let old = std::mem::take(&mut cx.st.thoughts);
 	let leads: FxHashSet<&str> = found.iter().map(|(lead, _)| lead.as_str()).collect();
@@ -95,20 +125,8 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 	}
 	for (lead, chain) in &mut found {
 		chain.sum = sums.iter().find(|(l, _)| l == lead).and_then(|(_, s)| *s);
-		draw_sum(cx.ui, cx.st, lead, chain);
 	}
-	let doc = cx.doc();
-	let open: Vec<(String, bool)> = found
-		.iter()
-		.map(|(lead, _)| {
-			let open = doc.get(lead).is_some_and(|n| !cx.collapsed(n));
-			(lead.clone(), open)
-		})
-		.collect();
-	cx.st.thoughts.extend(found);
-	for (lead, open) in open {
-		follow(cx.ui, cx.st, &lead, !open);
-	}
+	found
 }
 
 /// The lead of the chain section `id` follows, whose disclosure opens it;

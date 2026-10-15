@@ -784,7 +784,13 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	s.reflow(ui, dom.lines, width - gutter, cx.env.cell.0, cx.st.line, changed || rewrapped);
 	let window = s.window_wanted(ui, dom.lines);
 	s.sync_rows(ui, dom, window);
-	m.fit = Some(FitWhen { resize: true, scroll: true, always: true, ..FitWhen::default() });
+	m.fit = Some(FitWhen {
+		resize: true,
+		scroll: true,
+		box_size: true,
+		items: Some(dom.lines),
+		..FitWhen::default()
+	});
 	if fresh {
 		hook_more(cx, node.id(), dom.more);
 	}
@@ -872,8 +878,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	}
 	let held = s.hit_line.is_some();
 	// The engine picks the wanted lines after every layout, whatever moved
-	// the block's clip viewport: follow them on every fit pass.
-	m.fit = Some(FitWhen { always: true, ..FitWhen::default() });
+	// the block's clip viewport: follow them whenever they or their extents
+	// move, and the wrap width with the block's box.
+	m.fit =
+		Some(FitWhen { resize: true, box_size: true, items: Some(dom.lines), ..FitWhen::default() });
 	if !held && cx.ui.items_pending(dom.lines) {
 		let now = cx.ui.now;
 		cx.ui.wake_at(now);

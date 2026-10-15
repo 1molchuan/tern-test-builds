@@ -574,6 +574,32 @@ fn consecutive_thoughts_read_as_one_disclosure() {
 }
 
 #[test]
+fn a_thought_chain_scrolled_back_into_the_window_still_reads_as_one() {
+	let mut pane = Pane::new();
+	let mut ops = two_thoughts("omp.thinking");
+	let filler = (0..200)
+		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}));
+	ops[0][4]["c"]
+		.as_array_mut()
+		.expect("main's blocks")
+		.extend(filler);
+	pane.frame(ops);
+	pane.sync_range(0.0, 300.0);
+	let lead = pane.el("a.k0").expect("lead drawn");
+	assert_eq!(pane.shown_head(lead), "Thought for 3s");
+	let height = pane.view.height(&mut pane.app.ui);
+	pane.sync_range(height - 300.0, height);
+	pane.sync_range(height - 300.0, height);
+	assert!(pane.el("a.k0").is_none(), "the chain leaves the window");
+	pane.sync_range(0.0, 300.0);
+	pane.sync();
+	let lead = pane.el("a.k0").expect("lead drawn again");
+	assert_eq!(pane.shown_head(lead), "Thought for 3s", "the lead sums the chain again");
+	let b = pane.el("b").expect("follower's message drawn again");
+	assert!(pane.app.ui.rect(b).h < 0.1, "the folded chain hides the follower's message again");
+}
+
+#[test]
 fn expanded_thoughts_stay_open_flush_and_headless_until_turned_off() {
 	// The height section `id` gives its thought.
 	let shown = |pane: &mut Pane, id: &str| {
@@ -2830,6 +2856,31 @@ fn a_run_of_arrows_keeps_the_caret_x_across_a_short_row() {
 }
 
 #[test]
+fn a_blurred_window_steadies_the_caret_but_keeps_the_composer_open() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "n.ed", "k": "editor", "p": {"text": "", "cursor": 0, "maxLines": 8}},
+		]},
+	]}]]));
+	pane.sync();
+	let dock = pane
+		.app
+		.ui
+		.ancestors(pane.el("n").expect("composer drawn"))
+		.find(|&a| pane.app.ui.has_class(a, "sf-dock"))
+		.expect("the dock region");
+	assert!(!pane.app.ui.has_class(dock, "sf-blurred"));
+	pane.window = false;
+	pane.sync();
+	assert!(pane.app.ui.has_class(dock, "sf-blurred"), "the caret holds steady");
+	assert!(!pane.app.ui.has_class(dock, "sf-unfocused"), "the composer stays unfolded");
+	pane.window = true;
+	pane.sync();
+	assert!(!pane.app.ui.has_class(dock, "sf-blurred"), "refocused, the caret blinks again");
+}
+
+#[test]
 fn the_caption_rides_the_composer_and_follows_its_rebuild() {
 	let mut pane = Pane::new();
 	let composer = |id: &str| {
@@ -2855,31 +2906,6 @@ fn the_caption_rides_the_composer_and_follows_its_rebuild() {
 		ui.children(bar)
 			.iter()
 			.copied()
-#[test]
-fn a_blurred_window_steadies_the_caret_but_keeps_the_composer_open() {
-	let mut pane = Pane::new();
-	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
-		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
-			{"id": "n.ed", "k": "editor", "p": {"text": "", "cursor": 0, "maxLines": 8}},
-		]},
-	]}]]));
-	pane.sync();
-	let dock = pane
-		.app
-		.ui
-		.ancestors(pane.el("n").expect("composer drawn"))
-		.find(|&a| pane.app.ui.has_class(a, "sf-dock"))
-		.expect("the dock region");
-	assert!(!pane.app.ui.has_class(dock, "sf-blurred"));
-	pane.window = false;
-	pane.sync();
-	assert!(pane.app.ui.has_class(dock, "sf-blurred"), "the caret holds steady");
-	assert!(!pane.app.ui.has_class(dock, "sf-unfocused"), "the composer stays unfolded");
-	pane.window = true;
-	pane.sync();
-	assert!(!pane.app.ui.has_class(dock, "sf-blurred"), "refocused, the caret blinks again");
-}
-
 			.find(|&c| ui.has_class(c, "sf-caption"))
 	};
 	let dock = pane
@@ -3442,6 +3468,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		expand_thoughts:   pane.thoughts,
 		chat:              pane.chat,
 		focused:           true,
+		window_focused:    true,
 		caption:           "",
 		place:             Place::default(),
 		native_editing:    true,
@@ -3468,7 +3495,6 @@ fn attached_data_rows(pane: &Pane, class: &str) -> Vec<NodeId> {
 		})
 		.collect()
 }
-		window_focused:    true,
 
 #[test]
 fn cold_nested_transcripts_code_and_markdown_mount_only_visible_content() {

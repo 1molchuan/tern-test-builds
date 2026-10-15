@@ -528,6 +528,11 @@ pub struct FitWhen {
 	pub scroll:   bool,
 	/// On every fit pass (overlays following anchors).
 	pub always:   bool,
+	/// When this engine virtual container the kind mounts rows into wants
+	/// other items than it holds, or its items' extents moved
+	/// ([`stencil_ui::Document::items_revision`]): rows following the clip
+	/// viewport without a fit on every pass.
+	pub items:    Option<NodeId>,
 	/// When the node's own box changed size since the last fit pass (a sheet
 	/// filling the pane that windows rows by its scroller's height: a pane
 	/// growing taller keeps every region's width).
@@ -641,6 +646,9 @@ pub struct Mounted {
 	/// The visible interval last read by a scroll-dependent fitter
 	/// ([`stencil_ui::Document::visible_part`]).
 	sight:        Option<[f32; 2]>,
+	/// Its [`FitWhen::items`] container's items revision when a fit pass
+	/// last took it.
+	items:        Option<ItemsRevision>,
 	/// Whether the pointer handlers of `actions` are attached.
 	handlers:     bool,
 	/// The [`State::pass`] that last drew it.
@@ -812,7 +820,8 @@ pub struct State {
 	actions:            FxHashMap<String, Actions>,
 	/// Fits due in this pass, children before parents.
 	fits:               Vec<String>,
-	/// Nodes whose fit follows width, viewport or every pass.
+	/// Nodes whose fit follows width, viewport, their rows' window or every
+	/// pass.
 	fitters:            FxHashMap<String, FitWhen>,
 	/// Region widths at the last fit.
 	widths:             [f32; 3],
@@ -1676,6 +1685,7 @@ impl View {
 			ui.toggle_class(el, "sf-still", env.reduce_motion);
 			ui.toggle_class(el, "sf-paused", !env.visible);
 			ui.toggle_class(el, "sf-unfocused", !env.focused);
+			ui.toggle_class(el, "sf-blurred", !env.window_focused);
 			ui.toggle_class(el, "sf-h-annotated", !env.sized_headings);
 			ui.toggle_class(el, "sf-thoughts-open", env.expand_thoughts);
 			for chat in Chat::ALL {
@@ -1685,7 +1695,6 @@ impl View {
 		let mut cx = Cx { ui, st, rc: &rc, env, surface };
 		resolve_acts(&mut cx);
 		let reflow = cx.st.force | respace(&mut cx);
-			ui.toggle_class(el, "sf-blurred", !env.window_focused);
 		let doc = surface.doc();
 		let force = cx.st.force;
 		cx.st.pass += 1;
@@ -1869,7 +1878,10 @@ impl View {
 		std::iter::once(&st.regions[0])
 			.chain(&st.tracked)
 			.any(|&c| ui.contains(c) && ui.items_pending(c))
-			|| st.fitters.values().any(|when| when.scroll && when.always)
+			|| st
+				.fitters
+				.values()
+				.any(|when| when.scroll && when.items.is_some())
 	}
 
 	/// Whether raster callbacks still need to land before a headless capture.
@@ -2952,10 +2964,10 @@ fn draw_caption<A: 'static>(ui: &mut Ui<A>, el: NodeId, name: &str, draft: &str)
 /// `main` keeps its [`Blocks`] in step with the document rather than
 /// walking every block: it mounts the blocks the engine wants
 /// ([`mount_main`]), a streaming frame restamps the blocks stamped since the
-/// last, and the work fold and thought chains are taken again only when
-/// what they read of a block ([`decor_sig`]) or the blocks mounted
-/// changed. After a `reflow` (width, spacing or look) the blocks never laid
-/// out are estimated again.
+/// last, and the work fold and thought chains are found again only when
+/// what they read of a block ([`decor_sig`]) changed, marked again when
+/// that or the blocks mounted changed. After a `reflow` (width, spacing or
+/// look) the blocks never laid out are estimated again.
 fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, reflow: bool) -> bool {
 	let Some(node) = cx.doc().get(id) else {
 		if let Some(m) = cx.st.nodes.remove(id) {
@@ -3004,11 +3016,11 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, reflow: bool)
 	m.version = node.version();
 	m.subtree = node.subtree();
 	cx.st.nodes.insert(id.to_owned(), m);
-	// Blocks mounted, unmounted or drawn anew take the marks again.
-	decor |= mounted;
-	if decor {
-		fold::sync(cx, node, el);
-		thoughts::sync(cx, node);
+	// Blocks mounted, unmounted or drawn anew take the marks again; the
+	// runs and chains are found again only when what they read changed.
+	if decor || mounted {
+		fold::sync(cx, node, el, decor);
+		thoughts::sync(cx, node, decor);
 	}
 	stale || mounted
 }
@@ -3424,6 +3436,7 @@ impl Mounted {
 			caret: None,
 			size: [0.0; 2],
 			sight: None,
+			items: None,
 			handlers: false,
 			drawn: 0,
 			state: None,
@@ -4324,7 +4337,16 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 						.get_mut(id)
 						.is_some_and(|m| std::mem::replace(&mut m.sight, sight) != sight)
 				});
-		if boxed || scrolled || (resized && when.resize) || when.always {
+		let windowed = when.items.is_some_and(|c| {
+			let revision = cx.ui.items_revision(c);
+			let moved = cx
+				.st
+				.nodes
+				.get_mut(id)
+				.is_some_and(|m| std::mem::replace(&mut m.items, revision) != revision);
+			moved || cx.ui.items_pending(c)
+		});
+		if boxed || scrolled || windowed || (resized && when.resize) || when.always {
 			due.push(id.clone());
 		}
 	}
