@@ -903,7 +903,14 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 	if missed > 0 {
 		let _ = write!(text, "\nRunning late; missed {missed} scheduled runs.");
 	}
-	let context = tools::context(app, task.pane.or_else(|| app.session.focus_id()));
+	// The heartbeat reads what it checks through tools: a focused block's
+	// screen would land in her conversation as if it were the task's.
+	let target = if matches!(task.when, When::Heartbeat) {
+		None
+	} else {
+		task.pane.or_else(|| app.session.focus_id())
+	};
+	let context = tools::context(app, target);
 	let accepted = match &mut app.carly.brain {
 		Some(brain) => brain.run_task(id, &task.title, &text, &context),
 		None => app.session.ephemeral(),

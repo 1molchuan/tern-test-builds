@@ -805,7 +805,8 @@ pub const fn deadline(wait: &Wait) -> Instant {
 }
 
 /// The context a request carries: the time, where the user is, and the
-/// block they were looking at (`target`) with the end of its screen.
+/// block they were looking at (`target`) with the end of its screen (never
+/// an agent's: its transcript is another conversation).
 pub fn context(app: &mut Tern, target: Option<u64>) -> String {
 	let plugin_context = crate::plugins::carly_context(app);
 	let s = &app.session;
@@ -836,6 +837,16 @@ pub fn context(app: &mut Tern, target: Option<u64>) -> String {
 		return out;
 	};
 	let _ = writeln!(out, "Looking at: {}", describe(app, pane));
+	// An agent's screen is its own conversation; pasted here, its replies
+	// (refusals included) would read as Carly's.
+	if pane.is_agent() {
+		out.push_str(
+			"What it shows: an agent session; its transcript is not shared here (read the block if \
+			 the request needs it)",
+		);
+		out.push_str(&plugin_context);
+		return out.trim_end().to_owned();
+	}
 	let caps = super::super::read::Caps {
 		lines: 15,
 		rows: 8,
@@ -1615,6 +1626,17 @@ mod tests {
 		assert!(text.contains("last `false` exited 1"), "{text}");
 		assert!(text.contains("running `sleep 3600`"), "{text}");
 		assert!(text.contains("← focused"), "{text}");
+	}
+
+	#[test]
+	fn request_context_leaves_out_agent_screens() {
+		let mut app = command_app();
+		let pane = app.session.focus_id().unwrap();
+		app.session.pane_mut(pane).unwrap().running =
+			Some(crate::session::Running { line: "omp".into(), started: Instant::now() });
+		let text = context(&mut app, Some(pane));
+		assert!(text.contains("an agent session; its transcript is not shared"), "{text}");
+		assert!(!text.contains("```"), "{text}");
 	}
 
 	#[test]
