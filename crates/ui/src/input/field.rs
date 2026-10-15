@@ -909,6 +909,13 @@ impl Document {
 		&self.node(node).input.value
 	}
 
+	/// Visual (soft-wrapped) lines textarea `node`'s value takes at its
+	/// current width, its layout brought up to date first; 1 while empty.
+	pub fn textarea_lines(&mut self, node: NodeId) -> usize {
+		self.flush();
+		value_paragraph(self, node).map_or(1, |para| para.lines.len().max(1))
+	}
+
 	/// Sets the value of text field (`<input>` / `<textarea>`) `node` (DOM
 	/// `input.value = …`; a textarea's line breaks are normalized to `\n`):
 	/// the caret moves to the end, composition and undo history are dropped,

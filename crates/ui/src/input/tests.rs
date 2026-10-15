@@ -1362,6 +1362,17 @@ fn textarea_up_down_follow_explicit_lines_and_keep_the_goal_x() {
 }
 
 #[test]
+fn textarea_lines_count_soft_wraps_without_a_frame() {
+	// Each 4-letter word fits the 50px content box alone, two do not.
+	let (mut app, area) = textarea_app("width:50px");
+	assert_eq!(app.ui.textarea_lines(area), 1, "empty shows one line");
+	app.ui.set_input_value(area, "aaaa bbbb cccc");
+	assert_eq!(app.ui.textarea_lines(area), 3, "wrapped before the next update");
+	app.ui.set_input_value(area, "aaaa\n\nbbbb cccc\n");
+	assert_eq!(app.ui.textarea_lines(area), 5, "breaks, wraps and the empty last line");
+}
+
+#[test]
 fn textarea_moves_by_soft_wrapped_lines() {
 	// Each 4-letter word fits the 50px content box alone, two do not.
 	let (mut app, area) = textarea_app("width:50px");
