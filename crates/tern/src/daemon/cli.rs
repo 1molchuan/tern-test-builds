@@ -385,7 +385,12 @@ impl Args {
 				.map(|d| d.to_string_lossy().into_owned())
 		});
 		Launch {
-			command: crate::browse::command_line(&self.command),
+			// Quoted for the shell the block runs in, the configured one.
+			command: match super::state::Flavor::of(&crate::settings::Settings::load().shell_program())
+			{
+				Some(shell) => shell.command_line(&self.command),
+				None => crate::browse::command_line(&self.command),
+			},
 			cwd,
 			keep_open: self.has("--keep-open"),
 		}

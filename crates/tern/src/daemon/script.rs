@@ -690,18 +690,19 @@ impl Script {
 			.iter()
 			.flat_map(|c| [String::from("-c"), c.clone()])
 			.collect();
-		// The daemon user's login shell, as a window starts a block there
-		// (its prompt as the user's settings say).
+		// The shell a window starts a local block in (the daemon is this
+		// host's), its prompt as the user's settings say.
+		let settings = crate::settings::Settings::load();
 		self.client.start(Spawn {
 			pane: id,
 			cwd: cwd.clone(),
-			program: String::new(),
+			program: settings.shell_program(),
 			args,
 			cols: 80,
 			rows: 24,
 			theme: None,
 			keep_open: launch.keep_open,
-			prompt: crate::settings::Settings::load().prompt(),
+			prompt: settings.prompt(),
 			plugin: None,
 			limits,
 		});

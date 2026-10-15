@@ -264,6 +264,51 @@ impl Flavor {
 		}
 	}
 
+	/// `words` as one command line for this shell: a single word as it is
+	/// (`make -j8 | tee log`), several single-quoted where they need it, with
+	/// PowerShell's `& ` before a quoted program (`& 'C:\a b\x.exe' arg`).
+	pub(super) fn command_line(self, words: &[String]) -> Option<String> {
+		let (first, rest) = match words {
+			[] => return None,
+			[one] => return Some(one.clone()),
+			[first, rest @ ..] => (first, rest),
+		};
+		let mut line = String::new();
+		if self.needs_quotes(first) && matches!(self, Self::PowerShell) {
+			line.push_str("& ");
+		}
+		self.word_into(first, &mut line);
+		for word in rest {
+			line.push(' ');
+			self.word_into(word, &mut line);
+		}
+		Some(line)
+	}
+
+	/// Whether `word` must be single-quoted to reach a command as itself.
+	fn needs_quotes(self, word: &str) -> bool {
+		let safe = match self {
+			Self::Posix | Self::Fish => "@%+=:,./_-",
+			// `@`, `%`, `,` and `+` mean something to PowerShell; `\` doesn't.
+			Self::PowerShell => ":./_-\\",
+		};
+		word.is_empty()
+			|| !word
+				.chars()
+				.all(|c| c.is_ascii_alphanumeric() || safe.contains(c))
+	}
+
+	/// Appends `word` to `line`, single-quoted when it [`Self::needs_quotes`].
+	fn word_into(self, word: &str, line: &mut String) {
+		if self.needs_quotes(word) {
+			line.push('\'');
+			self.quote_into(word, line);
+			line.push('\'');
+		} else {
+			line.push_str(word);
+		}
+	}
+
 	/// Appends `text` to `line` as the inside of one of this shell's
 	/// single-quoted words.
 	fn quote_into(self, text: &str, line: &mut String) {
@@ -901,6 +946,34 @@ fn prompt_start(screen: &Screen) -> Option<u16> {
 mod tests {
 	use super::*;
 	use crate::daemon::identity::Identity;
+	fn words(words: &[&str]) -> Vec<String> {
+		words.iter().map(|&w| w.to_owned()).collect()
+	}
+
+	#[test]
+	fn powershell_command_lines_call_a_quoted_program() {
+		let line = |w: &[&str]| Flavor::PowerShell.command_line(&words(w));
+		assert_eq!(
+			line(&[r"C:\Program Files\x\y.exe", "arg"]).as_deref(),
+			Some(r"& 'C:\Program Files\x\y.exe' arg")
+		);
+		assert_eq!(
+			line(&[r"C:\bin\y.exe", "it's", "a,b", r"D:\p"]).as_deref(),
+			Some(r"C:\bin\y.exe 'it''s' 'a,b' D:\p")
+		);
+		assert_eq!(line(&["make -j8 | tee log"]).as_deref(), Some("make -j8 | tee log"));
+		assert_eq!(line(&[]), None);
+	}
+
+	#[test]
+	fn posix_command_lines_quote_as_shlex() {
+		assert_eq!(
+			Flavor::Posix
+				.command_line(&words(&["/a b/x", "it's", ""]))
+				.as_deref(),
+			Some(r"'/a b/x' 'it'\''s' ''")
+		);
+	}
 
 	/// Pane `id` with `lines` numbered lines of scrollback at 80 columns.
 	pub(super) fn pane(id: u64, lines: usize) -> PaneState {
