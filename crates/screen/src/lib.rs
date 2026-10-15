@@ -79,7 +79,8 @@ pub use server::Server;
 
 /// Whether this target can host a screen ([`Server`] and [`source`] exist).
 /// Every target can view one ([`Mirror`]).
-pub const SUPPORTED: bool = cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")));
+pub const SUPPORTED: bool =
+	cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")));
 
 /// Wakes the side that drains a [`Server`]'s events.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
