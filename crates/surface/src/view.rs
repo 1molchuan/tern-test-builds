@@ -246,6 +246,9 @@ pub struct Env<'a> {
 	/// row — the caption, a preview of any unsent draft, and the usage —
 	/// giving its room to the transcript.
 	pub focused:           bool,
+	/// The host window has keyboard focus. Blurred (`.sf-blurred` on the
+	/// regions), carets hold steady and stop waking frames to blink.
+	pub window_focused:    bool,
 	/// What the host calls the program (omp's session name, else its
 	/// command): the folded composer's caption ([`fold`]'s sibling deco,
 	/// `.sf-caption`). Empty: none.
@@ -896,9 +899,9 @@ struct Drawn {
 	doc:     u64,
 	/// Command output (no chat skin, [`is_output`]).
 	output:  bool,
-	/// [`Env::reduce_motion`], [`Env::visible`], [`Env::focused`] and
-	/// [`Env::sized_headings`].
-	flags:   [bool; 4],
+	/// [`Env::reduce_motion`], [`Env::visible`], [`Env::focused`],
+	/// [`Env::window_focused`] and [`Env::sized_headings`].
+	flags:   [bool; 5],
 	/// [`Env::caption`].
 	caption: String,
 	/// [`Env::place`].
@@ -907,8 +910,8 @@ struct Drawn {
 
 impl Drawn {
 	/// [`Drawn::flags`] of `env`.
-	const fn flags(env: &Env<'_>) -> [bool; 4] {
-		[env.reduce_motion, env.visible, env.focused, env.sized_headings]
+	const fn flags(env: &Env<'_>) -> [bool; 5] {
+		[env.reduce_motion, env.visible, env.focused, env.window_focused, env.sized_headings]
 	}
 
 	/// Whether `surface` and `env` are what was drawn.
@@ -925,7 +928,7 @@ impl Drawn {
 		let d = slot.get_or_insert_with(|| Self {
 			doc:     0,
 			output:  false,
-			flags:   [false; 4],
+			flags:   [false; 5],
 			caption: String::new(),
 			place:   Placed::default(),
 		});
@@ -1682,6 +1685,7 @@ impl View {
 		let mut cx = Cx { ui, st, rc: &rc, env, surface };
 		resolve_acts(&mut cx);
 		let reflow = cx.st.force | respace(&mut cx);
+			ui.toggle_class(el, "sf-blurred", !env.window_focused);
 		let doc = surface.doc();
 		let force = cx.st.force;
 		cx.st.pass += 1;

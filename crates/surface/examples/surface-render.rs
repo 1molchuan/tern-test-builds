@@ -368,6 +368,7 @@ fn draw(
 		expand_thoughts: false,
 		chat: Chat::Reader,
 		focused: true,
+		window_focused: true,
 		caption: "",
 		place: Place::default(),
 		native_editing: true,

@@ -45,6 +45,8 @@ struct Pane {
 	thoughts: bool,
 	/// The host pane is its tab's focus.
 	focused:  bool,
+	/// The host window has keyboard focus.
+	window:   bool,
 	/// The host's caption for the composer.
 	caption:  String,
 	/// The directory the host names for the composer bar: its label and
@@ -104,6 +106,7 @@ impl Pane {
 			still: false,
 			thoughts: false,
 			focused: true,
+			window: true,
 			caption: String::new(),
 			place: (String::new(), String::new()),
 			markdown: false,
@@ -201,6 +204,7 @@ impl Pane {
 			expand_thoughts:   self.thoughts,
 			chat:              self.chat,
 			focused:           self.focused,
+			window_focused:    self.window,
 			caption:           &self.caption,
 			place:             Place {
 				label: &self.place.0,
@@ -2851,6 +2855,31 @@ fn the_caption_rides_the_composer_and_follows_its_rebuild() {
 		ui.children(bar)
 			.iter()
 			.copied()
+#[test]
+fn a_blurred_window_steadies_the_caret_but_keeps_the_composer_open() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "n.ed", "k": "editor", "p": {"text": "", "cursor": 0, "maxLines": 8}},
+		]},
+	]}]]));
+	pane.sync();
+	let dock = pane
+		.app
+		.ui
+		.ancestors(pane.el("n").expect("composer drawn"))
+		.find(|&a| pane.app.ui.has_class(a, "sf-dock"))
+		.expect("the dock region");
+	assert!(!pane.app.ui.has_class(dock, "sf-blurred"));
+	pane.window = false;
+	pane.sync();
+	assert!(pane.app.ui.has_class(dock, "sf-blurred"), "the caret holds steady");
+	assert!(!pane.app.ui.has_class(dock, "sf-unfocused"), "the composer stays unfolded");
+	pane.window = true;
+	pane.sync();
+	assert!(!pane.app.ui.has_class(dock, "sf-blurred"), "refocused, the caret blinks again");
+}
+
 			.find(|&c| ui.has_class(c, "sf-caption"))
 	};
 	let dock = pane
@@ -3439,6 +3468,7 @@ fn attached_data_rows(pane: &Pane, class: &str) -> Vec<NodeId> {
 		})
 		.collect()
 }
+		window_focused:    true,
 
 #[test]
 fn cold_nested_transcripts_code_and_markdown_mount_only_visible_content() {

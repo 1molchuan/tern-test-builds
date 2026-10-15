@@ -178,6 +178,9 @@ pub struct Cx {
 	pub plain_links:       bool,
 	/// Command blocks show their native view ("Native command output").
 	pub native_output:     bool,
+	/// The window has keyboard focus: carets blink
+	/// ([`stencil_surface::Env::window_focused`]).
+	pub window_focused:    bool,
 }
 
 impl Cx {
@@ -203,6 +206,7 @@ impl Cx {
 			native_editing: app.session.settings.native_editing,
 			plain_links: app.session.settings.link_click == crate::settings::LinkClick::Click,
 			native_output: app.session.settings.command_lenses,
+			window_focused: app.session.window_focused,
 		}
 	}
 }
@@ -395,6 +399,7 @@ fn env<'a>(
 		expand_thoughts: cx.expand_thoughts,
 		chat: cx.chat,
 		focused: pane.focused,
+		window_focused: cx.window_focused,
 		caption: pane.caption,
 		place: pane
 			.place

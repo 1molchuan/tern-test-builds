@@ -562,6 +562,8 @@
 .sf-paused .sf-input.focused .sf-caret,
 .sf-unfocused .sf-editor.focused .sf-caret,
 .sf-unfocused .sf-input.focused .sf-caret,
+.sf-blurred .sf-editor.focused .sf-caret,
+.sf-blurred .sf-input.focused .sf-caret,
 .sf-still .sf-ov-card,
 .sf-still .sf-ov-dim {
 	animation: none;

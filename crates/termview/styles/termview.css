@@ -320,11 +320,13 @@
 	.sf-unfocused &.caret-fade .sf-editor.focused .sf-caret,
 	&.caret-fade .sf-still .sf-editor.focused .sf-caret,
 	&.caret-fade .sf-paused .sf-editor.focused .sf-caret,
-	&.caret-fade .sf-unfocused .sf-editor.focused .sf-caret {
+	&.caret-fade .sf-unfocused .sf-editor.focused .sf-caret,
+	&.caret-fade .sf-blurred .sf-editor.focused .sf-caret {
 		animation: none;
 	}
 	.sf-caret.tv-gliding {
 		visibility: hidden;
+	.sf-blurred &.caret-fade .sf-editor.focused .sf-caret,
 	}
 }
 @keyframes tv-caret-fade {

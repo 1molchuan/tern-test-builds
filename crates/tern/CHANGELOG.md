@@ -26,7 +26,25 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - iPhone and iPad: the screen no longer looks stretched while the device turns, Tern's window resizes or the keyboard comes up
-- Remote hosts: connecting or reconnecting over a slow link (an iPhone on cellular) no longer gives up while every pane's screen downloads; the host connects at once and each screen fills in as it arrives
+- Remote hosts: connecting or reconnecting over a slow link (an iPhone on cellular, a relayed connection) no longer gives up while a large session downloads; the host connects and each screen fills in as it arrives
+- Windows: Ctrl+C in a pane stops the running program (`ping -t`, scripts, commands in PowerShell or cmd) instead of only clearing the prompt
+- Windows: `tern new tab` and `tern split` use the shell set in Settings, and a quoted program path after `--` (such as `"C:\Program Files\…\app.exe" arg`) runs in PowerShell
+- Windows and Linux: opening Tern again while it starts or runs brings its window forward, with a tab where you asked for one, instead of opening a second window
+- After an update, a session daemon still on the previous version restarts by itself when no program would end; otherwise Tern asks at each launch until it's restarted
+- Remote windows: files dragged or pasted from this computer into a pane or Carly on a remote host are copied there and attached, instead of being refused or pasted as paths the host can't open
+- omp: scrolling up while a response streams no longer pulls the view back down through the message
+- omp: scrolling through a long chat with the trackpad no longer drops frames
+- omp: long questions no longer run off the top of the pane; the question and its options scroll while the buttons stay in view
+- omp: the composer's caret stops blinking, and stops using power, while Tern is in the background
+- Command blocks in native view show the prompt a command waits on (such as brew's `[y/N]`) and their latest lines, so they no longer look stuck; on a block taller than the pane the Native/Raw switch shows at the top of what's visible
+- Rendered Markdown: ⌘F (Ctrl+F on Windows and Linux) finds in the text as shown, marking and stepping through matches, and Use Selection for Find works there too
+- Carly: her heartbeat and your questions no longer pick up what an omp or other agent block on screen shows, such as a refusal
+- Carly: the message box grows as a long message wraps, up to 8 lines, instead of hiding its start
+- macOS: scrolling with two fingers while your palm rests on the trackpad no longer opens the tab peek or switches tabs
+- Graphics memory no longer grows with every tab and window: each window starts smaller, a closed tab frees its memory at once, and background tabs free theirs after half a minute
+- `tern web serve` on a phone shows the phone layout, keeps the composer above the keyboard without zooming in, and brings the keyboard up when you tap where you type
+- Linux: agents, omp and git installed through Nix profiles (NixOS) are found even when Tern can't read your login shell's PATH
+- Linux: programs that copy to the primary selection with OSC 52 now set it, and long copies no longer land on the clipboard instead
 
 ## 0.8.3
 
