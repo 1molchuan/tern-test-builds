@@ -1333,6 +1333,28 @@ mod tests {
 	}
 
 	#[test]
+	fn osc52_chunked_primary_write_keeps_its_target() {
+		let mut screen = Screen::new(10, 2);
+		let data: Vec<u8> = (0..300_000u32).map(|i| b'a' + (i % 26) as u8).collect();
+		let encoded = STANDARD.encode(&data);
+		let mut escape = Vec::with_capacity(encoded.len() + 8);
+		escape.extend_from_slice(b"\x1b]52;p;");
+		escape.extend_from_slice(encoded.as_bytes());
+		escape.push(0x07);
+		feed(&mut screen, &escape);
+		assert_eq!(screen.take_events(), vec![Event::ClipboardWrite {
+			target: ClipboardTarget::PrimarySelection,
+			data:   vec![("text/plain".to_owned(), data)],
+		}]);
+		// With no write in flight, an empty where field means the clipboard.
+		osc(&mut screen, "\x1b]52;;aGk=\x07");
+		assert_eq!(screen.take_events(), vec![Event::ClipboardWrite {
+			target: ClipboardTarget::Clipboard,
+			data:   vec![("text/plain".to_owned(), b"hi".to_vec())],
+		}]);
+	}
+
+	#[test]
 	fn osc5522_reads_and_writes() {
 		let mut screen = Screen::new(10, 2);
 		// A write needs no prompt; its mime type and data live in the

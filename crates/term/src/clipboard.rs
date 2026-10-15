@@ -616,19 +616,23 @@ impl Clipboard {
 			return Vec::new();
 		};
 		let (where_field, data) = split_once(data, b';');
-		let field: &[u8] = if where_field.is_empty() {
-			b"s0"
-		} else {
-			where_field
-		};
 		let mut targets = Vec::new();
 		for target in [ClipboardTarget::Clipboard, ClipboardTarget::PrimarySelection] {
-			if field
-				.iter()
-				.any(|&c| ClipboardTarget::from_osc52_char(c) == Some(target))
-			{
+			// A chunk after the first names no target: it continues the
+			// write in flight rather than starting one on the clipboard.
+			let named = if where_field.is_empty() {
+				self.osc52_writes.contains_key(&target)
+			} else {
+				where_field
+					.iter()
+					.any(|&c| ClipboardTarget::from_osc52_char(c) == Some(target))
+			};
+			if named {
 				targets.push(target);
 			}
+		}
+		if where_field.is_empty() && targets.is_empty() {
+			targets.push(ClipboardTarget::Clipboard);
 		}
 		if data == b"?" {
 			return targets
@@ -1170,7 +1174,7 @@ mod tests {
 	fn osc52_chunked_payload_assembles_then_finishes() {
 		let mut c = clipboard();
 		// Kitty's overflow handling re-prefixes continuation chunks, so they
-		// arrive as `52;;<rest>`: the empty where field means the clipboard.
+		// arrive as `52;;<rest>`: the empty where field continues the write.
 		assert!(c.osc52(b"52;c;aGVs", true).is_empty());
 		let actions = c.osc52(b"52;;bG8=", false);
 		assert_eq!(written(&actions), vec![("text/plain".to_owned(), b"hello".to_vec())]);

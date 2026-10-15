@@ -828,9 +828,12 @@ pub struct Session {
 	pub toasts:            Vec<Toast>,
 	/// Text a program copied (OSC 52) for the view to put on the clipboard.
 	pub clipboard:         Option<String>,
-	/// Text programs asked to copy under [`Permission::Ask`], by pane,
-	/// oldest first, for the view to confirm.
-	pub copy_asks:         Vec<(u64, String)>,
+	/// Text a program copied (OSC 52) for the view to make the primary
+	/// selection (Linux).
+	pub primary:           Option<String>,
+	/// Text programs asked to copy under [`Permission::Ask`], by pane and
+	/// target, oldest first, for the view to confirm.
+	pub copy_asks:         Vec<(u64, ClipboardTarget, String)>,
 	/// [`Settings::notification_filters`], parsed.
 	filters:               NotificationFilters,
 	/// Completion requests and prompt changes for the view, oldest first.
@@ -1033,6 +1036,7 @@ impl Session {
 			},
 			toasts: Vec::new(),
 			clipboard: None,
+			primary: None,
 			copy_asks: Vec::new(),
 			filters: NotificationFilters::default(),
 			completions: Vec::new(),
@@ -3459,6 +3463,7 @@ impl Session {
 		let mut turn_ends = Vec::new();
 		let mut toasts = Vec::new();
 		let mut clipboard = None;
+		let mut primary = None;
 		// Inbox entries: pane, alert, detail (`None`: the pane's label).
 		let mut alerts: Vec<(u64, Alert, Option<String>)> = Vec::new();
 		let held = self.held_hosts();
@@ -3672,16 +3677,26 @@ impl Session {
 							alerts.push((pane.id, alert, msg));
 						}
 					},
-					Event::ClipboardWrite { target: ClipboardTarget::Clipboard, data } => {
+					// Only Linux has a primary selection.
+					Event::ClipboardWrite { target, data }
+						if target == ClipboardTarget::Clipboard || cfg!(target_os = "linux") =>
+					{
 						let text = data
 							.into_iter()
 							.find(|(mime, _)| mime.starts_with("text/plain"))
 							.and_then(|(_, bytes)| String::from_utf8(bytes).ok());
 						// A write already under way when the setting turned
 						// to Never still arrives.
-						match (self.settings.clipboard_write, text) {
-							(Permission::Allow, text @ Some(_)) => clipboard = text,
-							(Permission::Ask, Some(text)) => self.copy_asks.push((pane.id, text)),
+						match (self.settings.clipboard_write, text, target) {
+							(Permission::Allow, text @ Some(_), ClipboardTarget::Clipboard) => {
+								clipboard = text;
+							},
+							(Permission::Allow, text @ Some(_), ClipboardTarget::PrimarySelection) => {
+								primary = text;
+							},
+							(Permission::Ask, Some(text), _) => {
+								self.copy_asks.push((pane.id, target, text));
+							},
 							_ => {},
 						}
 					},
@@ -3785,6 +3800,9 @@ impl Session {
 		}
 		if clipboard.is_some() {
 			self.clipboard = clipboard;
+		}
+		if primary.is_some() {
+			self.primary = primary;
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		if let Some(error) = crate::settings::save_failure() {

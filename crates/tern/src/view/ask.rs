@@ -13,6 +13,7 @@
 //! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
 //! [`Settings::hyperlinks`]: crate::settings::Settings::hyperlinks
 
+use stencil_term::ClipboardTarget;
 use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind};
 
 use super::{Tern, guard};
@@ -38,12 +39,15 @@ pub struct Asks {
 
 /// What a message box asks.
 enum Ask {
-	/// Pane `pane`'s program would put `text` on the clipboard.
+	/// Pane `pane`'s program would put `text` on the clipboard or the
+	/// primary selection (`target`).
 	Copy {
 		/// The pane.
-		pane: u64,
+		pane:   u64,
+		/// Where the text goes.
+		target: ClipboardTarget,
 		/// The text.
-		text: String,
+		text:   String,
 	},
 	/// A hyperlink to `url` opens with `open` (button 0) or copies (1).
 	Link {
@@ -130,7 +134,7 @@ enum Ask {
 /// ([`crate::session::Session::copy_asks`]). A pane with a question open
 /// has its later writes dropped, so what is confirmed is what was shown.
 pub fn sync(app: &mut Tern) {
-	for (pane, text) in std::mem::take(&mut app.session.copy_asks) {
+	for (pane, target, text) in std::mem::take(&mut app.session.copy_asks) {
 		let asking = app
 			.asks
 			.open
@@ -140,17 +144,21 @@ pub fn sync(app: &mut Tern) {
 			continue;
 		}
 		let name = app.session.pane(pane).map_or_default(Pane::label);
+		let what = match target {
+			ClipboardTarget::Clipboard => "clipboard",
+			ClipboardTarget::PrimarySelection => "primary selection",
+		};
 		let id = app.system.message_box(MessageBox {
 			kind:     MessageKind::Warning,
 			title:    Some(String::from("Allow copy?")),
-			message:  format!("{name} wants to replace the clipboard."),
+			message:  format!("{name} wants to replace the {what}."),
 			detail:   Some(preview(&text)),
 			buttons:  vec![String::from("Copy"), String::from("Don't Copy")],
 			default:  1,
 			cancel:   Some(1),
 			checkbox: None,
 		});
-		app.asks.open.push((id, Ask::Copy { pane, text }));
+		app.asks.open.push((id, Ask::Copy { pane, target, text }));
 	}
 }
 
@@ -512,7 +520,12 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 		return true;
 	};
 	match ask {
-		Ask::Copy { text, .. } if button == 0 => app.ui.input.copied = Some(text),
+		Ask::Copy { target: ClipboardTarget::Clipboard, text, .. } if button == 0 => {
+			app.ui.input.copied = Some(text);
+		},
+		Ask::Copy { target: ClipboardTarget::PrimarySelection, text, .. } if button == 0 => {
+			app.ui.input.primary = Some(text);
+		},
 		Ask::Link { open, .. } if button == 0 => open(app),
 		Ask::Link { url, .. } if button == 1 => app.ui.input.copied = Some(url),
 		Ask::Paste { pane, mut choices, flavors } if button < choices.len() => {

@@ -708,6 +708,9 @@ impl Tern {
 
 	/// Pastes `text` into pane `pane` at its cursor (bracketed when its
 	/// program asked; the clipboard's other `flavors` offered to one that
+		if let Some(text) = self.session.primary.take() {
+			self.ui.input.primary = Some(text);
+		}
 	/// reads pastes itself) and brings the pane's view back to the live end,
 	/// as typing does ([`stencil_termview::Grid::show_input`]).
 	pub fn paste_into(&mut self, pane: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
