@@ -1,13 +1,16 @@
 //! Files written onto the daemon's host ([`Request::Put`]): Send to cloud's
-//! bundle, manifest and credentials. One thread takes every client's
+//! bundle, manifest and credentials, and the files a window attaches from
+//! its own machine ([`wire::ATTACHMENTS`]). One thread takes every client's
 //! chunks in order (so a file's pieces land as sent) and keeps disk I/O
 //! off the loop; each chunk is answered through its client's writer as a
 //! listing's batches are.
 
+#[cfg(unix)]
+use std::os::unix::fs::DirBuilderExt as _;
 use std::{
 	fs::{self, OpenOptions},
 	io::{self, Write as _},
-	path::PathBuf,
+	path::{Path, PathBuf},
 	thread,
 };
 
@@ -15,6 +18,7 @@ use bytes::Bytes;
 use crossbeam_channel::Sender;
 
 use super::{Daemon, Reply, expand_home};
+use crate::daemon::wire;
 
 /// One chunk for the writer thread.
 pub(super) struct PutJob {
@@ -94,6 +98,7 @@ impl PutJob {
 		part.push(".part");
 		let part = PathBuf::from(part);
 		let mut file = if self.offset == 0 {
+			attachments(&self.target);
 			if let Some(parent) = self.target.parent()
 				&& !parent.as_os_str().is_empty()
 			{
@@ -122,6 +127,24 @@ impl PutJob {
 			fs::rename(&part, &self.target)?;
 		}
 		Ok(())
+	}
+}
+
+/// Before an attachment's first chunk (`target` in a folder of
+/// [`wire::ATTACHMENTS`]): makes that folder, private to the user, and
+/// removes the attachments over a week old, as pasted images are.
+fn attachments(target: &Path) {
+	let dir = expand_home(wire::ATTACHMENTS);
+	if target.parent().and_then(Path::parent) != Some(dir.as_path()) {
+		return;
+	}
+	let mut builder = fs::DirBuilder::new();
+	builder.recursive(true);
+	#[cfg(unix)]
+	builder.mode(0o700);
+	match builder.create(&dir) {
+		Ok(()) => super::paste::prune(&dir),
+		Err(error) => tracing::warn!(%error, "cannot make the attachments folder"),
 	}
 }
 

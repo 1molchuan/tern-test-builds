@@ -345,8 +345,16 @@ fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipb
 /// program here gets an empty paste it can answer by reading the clipboard
 /// (omp attaches the image); another machine's can't read this clipboard,
 /// so its host gets the image to save there and pastes its path instead
-/// ([`Request::Paste`](crate::daemon::wire::Request::Paste)).
+/// ([`Request::Paste`](crate::daemon::wire::Request::Paste)). Files pasted
+/// into another machine's pane are copied there first and pasted as their
+/// copies' paths ([`super::upload`]).
 fn paste_pane(app: &mut Tern, pane: u64, data: stencil_window::ClipboardData) {
+	#[cfg(not(target_arch = "wasm32"))]
+	if !data.files.is_empty() && !hosts::on_this_machine(hosts::host_of(pane)) {
+		let target = super::upload::Target::Pane { pane, paste: true };
+		super::upload::start(app, hosts::host_of(pane), data.files, target);
+		return;
+	}
 	let text = if data.files.is_empty() {
 		data.text.clone().filter(|t| !t.is_empty())
 	} else {

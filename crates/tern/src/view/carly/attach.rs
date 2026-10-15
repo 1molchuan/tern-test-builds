@@ -9,7 +9,9 @@
 //! question carries the attachments whose tokens it still holds ([`take`]);
 //! shorter text goes into the field as typed. A Carly on another machine
 //! (a browser tab's, an iOS window's) can't reach a file by its path here:
-//! only images go to her, as bytes.
+//! images go to her as bytes, other files are copied to her host first and
+//! attached by their copies' paths there once they arrive
+//! ([`crate::view::upload`]; a browser tab reads no files).
 
 use std::{
 	fmt::Write as _,
@@ -78,33 +80,76 @@ pub fn paste(app: &mut Tern, data: ClipboardData) {
 	let Some(input) = field(app) else {
 		return;
 	};
-	match pasted(data, super::thinks_here(app)) {
+	match pasted(data) {
 		Some(Pasted::Text(text)) => {
 			Ui::handle_input(app, |app| &mut app.ui, InputEvent::Paste(text));
 		},
 		Some(Pasted::Attach(list)) => {
+			let (list, files) = split(list, super::thinks_here(app));
 			for body in list {
 				add(app, input, body);
 			}
+			#[cfg(not(target_arch = "wasm32"))]
+			upload(app, input, files);
+			// A browser tab reads no files by their paths.
+			#[cfg(target_arch = "wasm32")]
+			drop(files);
 		},
 		None => {},
 	}
 }
 
+/// `list` as attached at once, and the files among it to copy to her host
+/// first: none when she runs on this machine (`local`), which reads them by
+/// their paths.
+fn split(list: Vec<Attachment>, local: bool) -> (Vec<Attachment>, Vec<PathBuf>) {
+	if local {
+		return (list, Vec::new());
+	}
+	let mut files = Vec::new();
+	let list = list
+		.into_iter()
+		.filter_map(|body| match body {
+			Attachment::File(path) => {
+				files.push(path);
+				None
+			},
+			body => Some(body),
+		})
+		.collect();
+	(list, files)
+}
+
+/// Copies `files` to her host ([`crate::view::upload`]), attached to field
+/// `input` once there ([`uploaded`]).
+#[cfg(not(target_arch = "wasm32"))]
+fn upload(app: &mut Tern, input: NodeId, files: Vec<PathBuf>) {
+	let home = app
+		.carly
+		.brain
+		.as_ref()
+		.and_then(super::brain::Brain::host)
+		.and_then(super::brain::HostBrain::home);
+	if let Some(host) = home {
+		crate::view::upload::start(app, host, files, crate::view::upload::Target::Carly(input));
+	}
+}
+
+/// Attaches `paths`, files on her host, to field `input` while it is there.
+pub fn uploaded(app: &mut Tern, input: NodeId, paths: &[PathBuf]) {
+	if !app.ui.contains(input) || !app.ui.is_attached(input) {
+		return;
+	}
+	for path in paths {
+		add(app, input, Attachment::File(path.clone()));
+	}
+}
+
 /// What `data` pasted into her field becomes: its files (Finder's copy names
-/// them in its text too; only images unless she runs on this machine,
-/// `local`), else its text, typed up to [`WORDS`] words, else its image;
-/// `None` when it holds none of them.
-fn pasted(data: ClipboardData, local: bool) -> Option<Pasted> {
-	let files: Vec<Attachment> = if local {
-		data.files.into_iter().map(file).collect()
-	} else {
-		data
-			.files
-			.iter()
-			.filter_map(|path| image_file(path).map(Attachment::Image))
-			.collect()
-	};
+/// them in its text too), else its text, typed up to [`WORDS`] words, else
+/// its image; `None` when it holds none of them.
+fn pasted(data: ClipboardData) -> Option<Pasted> {
+	let files: Vec<Attachment> = data.files.into_iter().map(file).collect();
 	if !files.is_empty() {
 		return Some(Pasted::Attach(files));
 	}
@@ -246,10 +291,10 @@ mod tests {
 	#[test]
 	fn text_goes_into_the_field_up_to_ten_words_and_attaches_past_them() {
 		let ten = "one two three four five six seven eight nine ten";
-		assert_eq!(pasted(text(ten), true), Some(Pasted::Text(ten.to_owned())));
+		assert_eq!(pasted(text(ten)), Some(Pasted::Text(ten.to_owned())));
 		let eleven = format!("{ten}\neleven");
 		assert_eq!(
-			pasted(text(&eleven), true),
+			pasted(text(&eleven)),
 			Some(Pasted::Attach(vec![Attachment::Text(eleven.clone())]))
 		);
 	}
@@ -305,26 +350,29 @@ mod tests {
 			files: vec![png, clip.clone()],
 			..ClipboardData::default()
 		};
-		let Some(Pasted::Attach(list)) = pasted(finder.clone(), true) else {
+		let Some(Pasted::Attach(list)) = pasted(finder) else {
 			panic!("files attach");
 		};
 		let image_file = Attachment::Image(Image {
 			mime: String::from("image/png"),
 			data: STANDARD.encode(&bytes),
 		});
-		assert_eq!(list, [image_file.clone(), Attachment::File(clip)]);
+		assert_eq!(list, [image_file.clone(), Attachment::File(clip.clone())]);
 		assert_eq!(kind(&list[1]).0, "video");
-		// A Carly on another machine gets the image's bytes, never a path.
-		assert_eq!(pasted(finder, false), Some(Pasted::Attach(vec![image_file])));
+		// Here she reads every file by its path.
+		assert_eq!(split(list.clone(), true), (list.clone(), Vec::new()));
+		// A Carly on another machine gets the image's bytes at once and the
+		// video once copied to her host, never a path here.
+		assert_eq!(split(list, false), (vec![image_file], vec![clip]));
 
 		let both = ClipboardData { image: Some(image.clone()), ..text("a caption") };
-		assert_eq!(pasted(both, true), Some(Pasted::Text(String::from("a caption"))));
+		assert_eq!(pasted(both), Some(Pasted::Text(String::from("a caption"))));
 		let Some(Pasted::Attach(list)) =
-			pasted(ClipboardData { image: Some(image), ..ClipboardData::default() }, true)
+			pasted(ClipboardData { image: Some(image), ..ClipboardData::default() })
 		else {
 			panic!("an image alone attaches");
 		};
 		assert!(matches!(&list[0], Attachment::Image(i) if i.mime == "image/png"));
-		assert_eq!(pasted(ClipboardData::default(), true), None);
+		assert_eq!(pasted(ClipboardData::default()), None);
 	}
 }

@@ -97,8 +97,11 @@ fn save(png: &[u8]) -> io::Result<PathBuf> {
 	Ok(path)
 }
 
-/// Removes the files in `dir` last written over [`KEEP`] ago.
-fn prune(dir: &Path) {
+/// Removes the files and folders in `dir` last written over [`KEEP`] ago
+/// (pasted images here, attachments in [`wire::ATTACHMENTS`]).
+///
+/// [`wire::ATTACHMENTS`]: crate::daemon::wire::ATTACHMENTS
+pub(super) fn prune(dir: &Path) {
 	let Ok(entries) = fs::read_dir(dir) else {
 		return;
 	};
@@ -109,7 +112,12 @@ fn prune(dir: &Path) {
 			.and_then(|m| m.modified())
 			.is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > KEEP));
 		if stale {
-			let _ = fs::remove_file(entry.path());
+			let path = entry.path();
+			let _ = if entry.file_type().is_ok_and(|t| t.is_dir()) {
+				fs::remove_dir_all(path)
+			} else {
+				fs::remove_file(path)
+			};
 		}
 	}
 }

@@ -143,6 +143,8 @@ pub mod thumbs;
 pub mod tmux;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod update;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod upload;
 pub mod vrows;
 pub mod vtabs;
 pub mod window;
@@ -445,6 +447,10 @@ pub struct Tern {
 	/// The Connect from mobile sheet ([`pair`]).
 	#[cfg(all(unix, not(target_os = "ios")))]
 	pub pair:           pair::Sheet,
+	/// This machine's files on their way to a remote host's pane or Carly
+	/// ([`upload`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub uploads:        upload::Uploads,
 	/// What the git blocks and the Files pane's git tabs share.
 	pub git:            git::Git,
 	/// Carly, the assistant: her pill, last answer and agent.
@@ -567,6 +573,8 @@ impl Tern {
 			cloud_env: cloud_env::Sheet::default(),
 			#[cfg(all(unix, not(target_os = "ios")))]
 			pair: pair::Sheet::default(),
+			#[cfg(not(target_arch = "wasm32"))]
+			uploads: upload::Uploads::default(),
 			git,
 			carly: carly::Carly::default(),
 			#[cfg(not(target_arch = "wasm32"))]
@@ -779,6 +787,8 @@ impl Tern {
 		cloud_env::poll(self);
 		#[cfg(all(unix, not(target_os = "ios")))]
 		pair::poll(self);
+		#[cfg(not(target_arch = "wasm32"))]
+		upload::poll(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		crate::plugins::pending::poll(self);
 		carly::poll(self);

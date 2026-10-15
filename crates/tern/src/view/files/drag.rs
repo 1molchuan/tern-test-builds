@@ -29,8 +29,11 @@
 //! so the program can attach them. While the drag is over the pane,
 //! `panedrag`'s overlay (`.tn-drop`) shows where it lands: the half a
 //! split takes (*Open right*), or the pane's center (*Insert path*, *Open
-//! here*). A drag from another host is refused, the pane showing
-//! `.no-drop` and a `span.tn-nodrop` hint. Drags without files (a pane's
+//! here*). This machine's files onto another host's terminal are copied
+//! there first ([`crate::view::upload`]) and handed over as their copies'
+//! paths. Any other drag from another host is refused (as is one onto a
+//! host whose Tern takes no files), the pane showing `.no-drop` and a
+//! `span.tn-nodrop` hint. Drags without files (a pane's
 //! `tern-pane:`) pass by unanswered for `panedrag`.
 //!
 //! **Onto an editor block**, the same, except that the center opens the
@@ -598,14 +601,41 @@ fn pane_verdict(app: &Tern, pane: u64, ev: &Event) -> Option<Result<(), String>>
 		(None, _) => return None,
 	};
 	let at = hosts::host_of(pane);
-	let local = hosts::on_this_machine(from);
 	if p.page().is_some() {
-		return local.then_some(Ok(()));
+		return hosts::on_this_machine(from).then_some(Ok(()));
 	}
-	if from == at && (local || app.tree.drag.session.is_some()) {
-		return Some(Ok(()));
+	match reach(from, at, app.tree.drag.session.is_some(), p.term.is_some()) {
+		Some(Reach::There) => Some(Ok(())),
+		#[cfg(not(target_arch = "wasm32"))]
+		Some(Reach::Upload) => Some(crate::view::upload::client(app, at).map(drop)),
+		_ => {
+			Some(Err(format!("Files on {} aren't on {}", host_label(app, from), host_label(app, at))))
+		},
 	}
-	Some(Err(format!("Files on {} aren't on {}", host_label(app, from), host_label(app, at))))
+}
+
+/// How dropped files reach a pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+	/// By their paths: they are on the pane's host.
+	There,
+	/// Copied to the pane's host first ([`crate::view::upload`]).
+	Upload,
+}
+
+/// How files on host `from` (`tree`: a Files drag's, else another app's)
+/// reach a pane on host `at` (`term`: a terminal): on its host by their
+/// paths, those of a remote host only from its own tree; this machine's
+/// onto another host's terminal by an upload. `None`: they can't.
+const fn reach(from: HostId, at: HostId, tree: bool, term: bool) -> Option<Reach> {
+	let local = hosts::on_this_machine(from);
+	if from == at && (local || tree) {
+		Some(Reach::There)
+	} else if local && term {
+		Some(Reach::Upload)
+	} else {
+		None
+	}
 }
 
 /// How a hint names `host`.
@@ -801,6 +831,15 @@ fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
 	if p.page().is_some() {
 		let url = file_url(first);
 		app.session.navigate(pane, &url);
+	} else if host != hosts::host_of(pane) {
+		// This machine's files onto another host's terminal (the verdict
+		// lets no other through): their copies there are handed over.
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			use crate::view::upload::{self, Target};
+			upload::start(app, hosts::host_of(pane), paths, Target::Pane { pane, paste: false });
+		}
+		crate::view::stage::drop_ripple(app, pane, ev.x, ev.y);
 	} else if let Some(text) = paths_text(app, pane, &paths) {
 		app.paste_into(pane, &text, Vec::new());
 		crate::view::stage::drop_ripple(app, pane, ev.x, ev.y);
@@ -861,4 +900,29 @@ fn is_folder(host: HostId, path: &Path) -> bool {
 #[cfg(target_arch = "wasm32")]
 const fn is_folder(_: HostId, _: &Path) -> bool {
 	false
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A remote host's slot.
+	const BOX: HostId = 2;
+
+	#[test]
+	fn this_machines_files_reach_another_hosts_terminal_by_upload() {
+		// Finder's files and this machine's Files drag alike.
+		assert_eq!(reach(hosts::LOCAL, BOX, false, true), Some(Reach::Upload));
+		assert_eq!(reach(hosts::LOCAL, BOX, true, true), Some(Reach::Upload));
+		// A remote editor block opens its own host's files only.
+		assert_eq!(reach(hosts::LOCAL, BOX, false, false), None);
+		assert_eq!(reach(hosts::LOCAL, hosts::LOCAL, false, true), Some(Reach::There));
+	}
+
+	#[test]
+	fn a_remote_hosts_files_reach_only_its_own_panes() {
+		assert_eq!(reach(BOX, BOX, true, true), Some(Reach::There));
+		assert_eq!(reach(BOX, 3, true, true), None);
+		assert_eq!(reach(BOX, hosts::LOCAL, true, true), None);
+	}
 }

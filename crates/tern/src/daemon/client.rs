@@ -3115,6 +3115,12 @@ impl Client {
 		self.shared.level.load(Ordering::Relaxed) >= wire::PROCS_LEVEL
 	}
 
+	/// Whether the daemon (as its last welcome said) writes files a window
+	/// sends ([`Client::put`], [`Client::upload`]).
+	pub fn takes_put(&self) -> bool {
+		self.shared.level.load(Ordering::Relaxed) >= wire::PUT
+	}
+
 	/// A session following one of the daemon's profile recordings: it
 	/// starts one ([`ProfileSession::record`]) or follows another window's
 	/// ([`ProfileSession::watch`]); dropping it stops following.

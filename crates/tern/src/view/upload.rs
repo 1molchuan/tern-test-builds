@@ -1,0 +1,384 @@
+//! Files from this machine attached on another host ([`start`]).
+//!
+//! A pane or Carly on a remote host can't read this machine's files by
+//! their paths: each file is copied to the host first, into
+//! [`wire::ATTACHMENTS`] named by its content ([`cache_dir`]: one already
+//! there is reused, as the daemon's pasted images are), on a worker thread
+//! while an info toast shows the bytes sent. Then the copies' paths there
+//! go where the files were dropped or pasted: typed or attached in the
+//! pane ([`super::files::drag::paths_text`]), or as Carly's file
+//! attachments. A host whose Tern predates [`wire::PUT`] takes none
+//! ([`client`]).
+
+use std::{
+	fs,
+	io::{self, Read as _},
+	path::{Path, PathBuf},
+	time::{Duration, Instant},
+};
+
+use crossbeam_channel::{Receiver, Sender};
+use stencil_kit::ToastLevel;
+use stencil_ui::NodeId;
+use xxhash_rust::xxh3::Xxh3;
+
+use super::Tern;
+use crate::{
+	daemon::{
+		client::{Client, Depth},
+		wire,
+	},
+	session::hosts::{self, HostId},
+};
+
+/// How long the host may take to list an attachment's folder.
+const LIST_WAIT: Duration = Duration::from_secs(10);
+/// How often the worker looks at that listing.
+const LIST_POLL: Duration = Duration::from_millis(15);
+
+/// Where the copies' paths go once the files are on the host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+	/// Terminal pane `pane`, as dropped files are handed to it; `paste`:
+	/// through the paste settings, as a paste.
+	Pane {
+		/// The pane.
+		pane:  u64,
+		/// It came as a paste.
+		paste: bool,
+	},
+	/// Carly's field `0`, as file attachments.
+	Carly(NodeId),
+}
+
+/// What the workers report (on [`Tern::uploads`]).
+pub struct Uploads {
+	/// The workers' side.
+	tx: Sender<News>,
+	/// The window's side.
+	rx: Receiver<News>,
+}
+
+impl Default for Uploads {
+	fn default() -> Self {
+		let (tx, rx) = crossbeam_channel::unbounded();
+		Self { tx, rx }
+	}
+}
+
+/// A worker's report.
+enum News {
+	/// `sent` of `total` bytes are on the host.
+	Sent {
+		/// What goes where ("notes.pdf to box").
+		label: String,
+		/// Bytes sent so far.
+		sent:  u64,
+		/// Bytes of every file.
+		total: u64,
+	},
+	/// Every file is there, at `paths`.
+	Done {
+		/// What went where.
+		label:  String,
+		/// Where the paths go.
+		target: Target,
+		/// The copies' absolute paths on the host.
+		paths:  Vec<PathBuf>,
+	},
+	/// A file did not get there.
+	Failed {
+		/// The host's name.
+		host:  String,
+		/// The file's name.
+		name:  String,
+		/// Why.
+		error: String,
+	},
+}
+
+/// A file that did not get to the host, and why.
+struct Failure {
+	/// Its name.
+	name:  String,
+	/// Why.
+	error: String,
+}
+
+impl Failure {
+	/// `error` about the file named `name`.
+	fn new(name: &str, error: impl ToString) -> Self {
+		Self { name: name.to_owned(), error: error.to_string() }
+	}
+}
+
+/// Remote host `host`'s daemon when it takes files from this window; else
+/// why not, as a drop's hint or a toast says it.
+pub fn client(app: &Tern, host: HostId) -> Result<Client, String> {
+	let Some(client) = app.session.files_client(host) else {
+		return Err(format!("{} isn't connected", host_name(app, host)));
+	};
+	if !client.takes_put() {
+		let to = format!("attach files from {}", hosts::THIS_MACHINE);
+		let old = super::hosts::too_old(&host_name(app, host), &to);
+		return Err(format!("{}. {}", old.title, old.detail));
+	}
+	Ok(client)
+}
+
+/// How toasts name host `host`.
+fn host_name(app: &Tern, host: HostId) -> String {
+	app.session
+		.host(host)
+		.map_or_else(|| String::from("the other host"), |h| h.name.clone())
+}
+
+/// Copies `files` (on this machine) to remote host `host` on a worker
+/// thread, then hands the copies' paths to `target`; a host that can't
+/// take them says why in an error toast.
+pub fn start(app: &mut Tern, host: HostId, files: Vec<PathBuf>, target: Target) {
+	if files.is_empty() {
+		return;
+	}
+	let client = match client(app, host) {
+		Ok(client) => client,
+		Err(why) => {
+			let what = format!("Couldn't attach files on {}", host_name(app, host));
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &what, &why);
+			return;
+		},
+	};
+	let host = host_name(app, host);
+	let label = match files.as_slice() {
+		[one] => format!("{} to {host}", name_of(one)),
+		many => format!("{} files to {host}", many.len()),
+	};
+	let (tx, wake) = (app.uploads.tx.clone(), app.session.waker());
+	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &format!("Uploading {label}…"), "");
+	let spawned = std::thread::Builder::new()
+		.name(String::from("tern-upload"))
+		.spawn(move || {
+			let tell = |news: News| {
+				let _ = tx.send(news);
+				if let Some(wake) = &wake {
+					wake();
+				}
+			};
+			let mut last = Instant::now();
+			let sent = send(&client, &files, &mut |sent, total| {
+				// A toast per chunk at most every 100 ms, and the last one.
+				if sent == total || last.elapsed() >= Duration::from_millis(100) {
+					last = Instant::now();
+					tell(News::Sent { label: label.clone(), sent, total });
+				}
+			});
+			tell(match sent {
+				Ok(paths) => News::Done { label, target, paths },
+				Err(Failure { name, error }) => News::Failed { host, name, error },
+			});
+		});
+	if let Err(error) = spawned {
+		tracing::warn!(%error, "cannot start the upload worker");
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			"Couldn't upload the files",
+			&error.to_string(),
+		);
+	}
+}
+
+/// Shows what the workers report, and hands finished uploads' paths to
+/// their targets.
+pub fn poll(app: &mut Tern) {
+	while let Ok(news) = app.uploads.rx.try_recv() {
+		match news {
+			News::Sent { label, sent, total } => {
+				let human = stencil_editor::file::human_size;
+				let sub = format!("{} of {}", human(sent), human(total));
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Info,
+					&format!("Uploading {label}…"),
+					&sub,
+				);
+			},
+			News::Done { label, target, paths } => {
+				stencil_kit::toast(&mut app.ui, &format!("Uploaded {label}"), "");
+				hand(app, target, &paths);
+			},
+			News::Failed { host, name, error } => stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&format!("Couldn't upload {name} to {host}"),
+				&error,
+			),
+		}
+	}
+}
+
+/// Hands `paths` (the copies on the host) to `target`, while it is there.
+fn hand(app: &mut Tern, target: Target, paths: &[PathBuf]) {
+	match target {
+		Target::Pane { pane, paste } => {
+			let Some(text) = super::files::drag::paths_text(app, pane, paths) else {
+				return;
+			};
+			if paste {
+				super::ask::paste(app, pane, &text, Vec::new());
+			} else {
+				app.paste_into(pane, &text, Vec::new());
+			}
+		},
+		Target::Carly(input) => super::carly::attach::uploaded(app, input, paths),
+	}
+	app.render();
+}
+
+/// Copies `files` to [`wire::ATTACHMENTS`] on `client`'s host, each into
+/// its content's folder ([`cache_dir`]; a copy already there is kept),
+/// telling `progress` the bytes sent of all of them; the copies' absolute
+/// paths there.
+fn send(
+	client: &Client,
+	files: &[PathBuf],
+	progress: &mut dyn FnMut(u64, u64),
+) -> Result<Vec<PathBuf>, Failure> {
+	let mut sized = Vec::with_capacity(files.len());
+	let mut total = 0;
+	for path in files {
+		let name = name_of(path);
+		let meta = fs::metadata(path).map_err(|e| Failure::new(&name, e))?;
+		if meta.is_dir() {
+			return Err(Failure::new(&name, "Folders can't be attached"));
+		}
+		total += meta.len();
+		sized.push((path, name, meta.len()));
+	}
+	let mut done = 0;
+	let mut out = Vec::with_capacity(sized.len());
+	for (path, name, size) in sized {
+		let dir = cache_dir(hash_file(path).map_err(|e| Failure::new(&name, e))?);
+		let (root, there) = listed(client, &dir).map_err(|e| Failure::new(&name, e))?;
+		if !there.contains(&name) {
+			let mut file = fs::File::open(path).map_err(|e| Failure::new(&name, e))?;
+			client
+				.upload(&format!("{dir}/{name}"), &mut file, &mut |sent| progress(done + sent, total))
+				.map_err(|e| Failure::new(&name, e))?;
+		}
+		done += size;
+		progress(done, total);
+		out.push(remote_path(&root, &name));
+	}
+	Ok(out)
+}
+
+/// Lists `dir` on `client`'s host and waits for the answer: its absolute
+/// path there and its entries' names (none while it doesn't exist).
+fn listed(client: &Client, dir: &str) -> io::Result<(String, Vec<String>)> {
+	let listing = client.list_dir(dir, Depth::Children { hidden: true }, false);
+	let deadline = Instant::now() + LIST_WAIT;
+	let mut names = Vec::new();
+	loop {
+		let (entries, done) = listing.drain();
+		names.extend(entries.into_iter().map(|e| e.rel));
+		if done {
+			break;
+		}
+		if Instant::now() >= deadline {
+			return Err(io::Error::new(io::ErrorKind::TimedOut, "the host did not answer"));
+		}
+		std::thread::sleep(LIST_POLL);
+	}
+	let root = listing.root().ok_or_else(|| {
+		io::Error::other(
+			listing
+				.error()
+				.unwrap_or_else(|| String::from("the host did not answer")),
+		)
+	})?;
+	Ok((root, names))
+}
+
+/// `path`'s file name, as its copy is called.
+fn name_of(path: &Path) -> String {
+	path
+		.file_name()
+		.map_or_else(|| path.to_string_lossy(), |n| n.to_string_lossy())
+		.into_owned()
+}
+
+/// The folder, `~`-relative on the host, holding the copies of files whose
+/// bytes hash to `hash` (xxh3).
+fn cache_dir(hash: u64) -> String {
+	format!("{}/{hash:016x}", wire::ATTACHMENTS)
+}
+
+/// The xxh3 of the file at `path`'s bytes, read in pieces.
+fn hash_file(path: &Path) -> io::Result<u64> {
+	let mut file = fs::File::open(path)?;
+	let mut hasher = Xxh3::new();
+	let mut buf = vec![0; 1 << 16];
+	loop {
+		match file.read(&mut buf) {
+			Ok(0) => return Ok(hasher.digest()),
+			Ok(n) => hasher.update(&buf[..n]),
+			Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
+			Err(e) => return Err(e),
+		}
+	}
+}
+
+/// File `name` in folder `root` on the host, with the separator its path
+/// uses (a Windows host's may have only `\`).
+fn remote_path(root: &str, name: &str) -> PathBuf {
+	let sep = if root.contains('/') || !root.contains('\\') {
+		'/'
+	} else {
+		'\\'
+	};
+	PathBuf::from(format!("{}{sep}{name}", root.trim_end_matches(sep)))
+}
+
+#[cfg(test)]
+mod tests {
+	use xxhash_rust::xxh3::xxh3_64;
+
+	use super::*;
+
+	#[test]
+	fn a_file_goes_to_the_folder_of_its_bytes_where_the_daemon_prunes() {
+		let dir = tempfile::tempdir().expect("a temporary directory");
+		// Past the read buffer, so the hash spans several pieces.
+		let bytes: Vec<u8> = (0..50_000u32).flat_map(u32::to_le_bytes).collect();
+		let (a, b, c) = (dir.path().join("a.pdf"), dir.path().join("b.pdf"), dir.path().join("c"));
+		fs::write(&a, &bytes).unwrap();
+		fs::write(&b, &bytes).unwrap();
+		fs::write(&c, b"other").unwrap();
+		let hash = |p: &Path| hash_file(p).expect("the file reads");
+		assert_eq!(hash(&a), xxh3_64(&bytes));
+		assert_eq!(cache_dir(hash(&a)), cache_dir(hash(&b)));
+		assert_ne!(cache_dir(hash(&a)), cache_dir(hash(&c)));
+		// The daemon prunes the folders directly in `ATTACHMENTS`.
+		let target = format!("{}/{}", cache_dir(hash(&a)), name_of(&a));
+		let parent = Path::new(&target).parent().and_then(Path::parent);
+		assert_eq!(parent, Some(Path::new(wire::ATTACHMENTS)));
+		assert!(target.ends_with("/a.pdf"));
+	}
+
+	#[test]
+	fn the_copy_is_named_in_its_host_s_separators() {
+		assert_eq!(
+			remote_path("/home/me/.cache/tern/attachments/00ab", "notes.pdf"),
+			PathBuf::from("/home/me/.cache/tern/attachments/00ab/notes.pdf")
+		);
+		assert_eq!(
+			remote_path(r"C:\Users\me\00ab", "a b.pdf"),
+			PathBuf::from(r"C:\Users\me\00ab\a b.pdf")
+		);
+		assert_eq!(
+			remote_path(r"C:\Users\me/.cache/tern/attachments/00ab", "x"),
+			PathBuf::from(r"C:\Users\me/.cache/tern/attachments/00ab/x")
+		);
+	}
+}

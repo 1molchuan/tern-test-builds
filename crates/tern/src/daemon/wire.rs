@@ -188,6 +188,14 @@ pub const LATE_SNAPSHOTS: u32 = 37;
 /// How many bytes one [`Request::Put`] carries at most.
 pub const PUT_CHUNK: usize = 1 << 20;
 
+/// Where windows put files from their own machine attached on the daemon's
+/// host.
+///
+/// [`Request::Put`] writes each as `<xxh3 of its bytes>/<its name>` here (`~`:
+/// the daemon user's home), for a pane or Carly; daemons remove ones older
+/// than a week.
+pub const ATTACHMENTS: &str = "~/.cache/tern/attachments";
+
 /// The largest frame either side accepts (a snapshot of a huge scrollback
 /// fits well within it).
 pub const MAX_FRAME: usize = 256 << 20;

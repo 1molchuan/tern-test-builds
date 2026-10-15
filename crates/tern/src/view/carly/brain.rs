@@ -387,6 +387,11 @@ impl HostBrain {
 		self.held && self.state.lease
 	}
 
+	/// Her host (`None` on iOS until a remote host exists).
+	pub const fn home(&self) -> Option<HostId> {
+		self.home
+	}
+
 	/// Her memory folder on her host, once she opened.
 	pub fn workspace(&self) -> Option<(HostId, &str)> {
 		self.home.zip(self.workspace.as_deref())
