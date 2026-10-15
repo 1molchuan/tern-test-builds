@@ -54,7 +54,8 @@ pub use signal::signal;
 
 /// Whether this target can sample processes ([`Sampler`], [`Monitor`] and
 /// [`signal`] exist).
-pub const SUPPORTED: bool = cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")));
+pub const SUPPORTED: bool =
+	cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")));
 
 /// The most a group of processes could be given on this machine
 /// ([`capacity`]; Tern's tab resource limits).
