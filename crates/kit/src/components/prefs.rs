@@ -5,6 +5,14 @@
 //! (`.pf.sheet`) has a header with the title, search and close, the pages
 //! as an icon tab strip, and the document under it.
 //!
+//! A sheet can be stacked at runtime ([`set_stacked`], a phone): the pages
+//! become a full-screen list (icon, title, headline, chevron) under the
+//! search pill, a row pushes its page over it with a back button in the
+//! header (`.pf.sheet.stack`, `.listing` while the list shows, `.searching`
+//! while results do). [`back`] (and Esc) clears a search, else returns from
+//! a page to the list, else closes; [`list`] opens at the list and [`show`]
+//! pushes a page directly.
+//!
 //! The nav lists the app's pages in [`Group`]s (a group may be off, with the
 //! reason as its rows' title) under a brand line and, optionally, a search
 //! field. The document is an eyebrow (`01 · General`), a headline, a lead,
@@ -44,7 +52,7 @@
 //! | `PgUp` `PgDn`, Home End | previous / next section, first / last stop |
 //! | ⏎ Space | a switch flips, a segmented choice takes its next option, a shortcut row records; otherwise focus enters the stop's first control |
 //! | letters | search (typed into the search field) |
-//! | Esc | clears the search, else closes the page |
+//! | Esc | clears the search, else closes the page (a stacked page: back to the list) |
 //!
 //! Inside a stop, a control's own keys apply (←→ choose a segment, step a
 //! stepper), ↑↓ still move between stops (a text area keeps them) and Esc
@@ -164,7 +172,8 @@ pub enum Form {
 	/// A sheet docked beside the main surface, which stays live (Tern): a
 	/// header with the title, close and search, the pages as an icon tab
 	/// strip (`role=tablist`, each titled), a narrow document whose text
-	/// fields sit under their labels. The app places and sizes `.pf.sheet`.
+	/// fields sit under their labels. The app places and sizes `.pf.sheet`;
+	/// [`set_stacked`] turns it into a phone's list-and-push stack.
 	Sheet,
 }
 
@@ -182,6 +191,17 @@ pub struct Options {
 /// What the document last showed: page, key (as the build left it),
 /// whether it lists search results, revision.
 type Shown<A> = (<A as PrefsApp>::Page, <A as PrefsApp>::Key, bool, u64);
+
+/// What a stacked sheet shows ([`face`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Face {
+	/// The page list.
+	List,
+	/// A page pushed over it.
+	Page,
+	/// Search results.
+	Search,
+}
 
 /// The search results' parts that follow the query, and the query they
 /// show ([`show_matches`]).
@@ -204,8 +224,20 @@ pub struct Prefs<A: PrefsApp> {
 	page:      Option<A::Page>,
 	/// Page or sheet.
 	form:      Form,
+	/// Whether the sheet is stacked ([`set_stacked`]).
+	stacked:   bool,
+	/// Whether a stacked sheet shows its page list rather than the page.
+	listing:   bool,
+	/// What the stacked sheet showed at the last [`sync`] (`None` unstacked).
+	face:      Option<Face>,
+	/// [`Options::title`], what the header says outside a pushed page.
+	title:     &'static str,
 	/// `.pf`, the page root.
 	root:      NodeId,
+	/// The header's title.
+	name:      NodeId,
+	/// The sheet's back button.
+	back:      Option<NodeId>,
 	/// The nav's groups.
 	groups:    NodeId,
 	/// The search field, when the page has one.
@@ -243,7 +275,13 @@ impl<A: PrefsApp> Default for Prefs<A> {
 		Self {
 			page:      None,
 			form:      Form::Page,
+			stacked:   false,
+			listing:   false,
+			face:      None,
+			title:     "",
 			root:      NodeId::default(),
+			name:      NodeId::default(),
+			back:      None,
 			groups:    NodeId::default(),
 			search:    None,
 			scroll:    NodeId::default(),
@@ -281,6 +319,18 @@ impl<A: PrefsApp> Prefs<A> {
 		}
 	}
 
+	/// Whether the sheet is stacked (the app's phone shell reads it to
+	/// route its own back gestures).
+	pub const fn stacked(&self) -> bool {
+		self.stacked
+	}
+
+	/// Whether a stacked sheet shows its page list rather than a page (the
+	/// app's phone shell reads it to label its back affordance).
+	pub const fn listing(&self) -> bool {
+		self.listing
+	}
+
 	/// The search query.
 	pub fn query(&self) -> &str {
 		&self.query
@@ -315,7 +365,7 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 	let r = ui!(ui, parent =>
 		<div class="pf" class:sheet={form == Form::Sheet}>
 			<nav ref=nav class="pf-nav" aria-label={title}>
-				<div ref=brand class="pf-brand"><span class="pf-mark"><i:sliders/></span><span>{title}</span></div>
+				<div ref=brand class="pf-brand"><span class="pf-mark"><i:sliders/></span><span ref=name class="pf-name">{title}</span></div>
 				<div ref=groups class="pf-groups"/>
 			</nav>
 			<div ref=scroll class="pf-scroll">
@@ -333,7 +383,7 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 	focus::roving(ui, r.groups, axis);
 	focus::contain(ui, r.root);
 	ui.on(r.root, EventKind::KeyDown, page_key::<A>);
-	match form {
+	let back_button = match form {
 		Form::Page => {
 			ui!(ui, r.root =>
 				<div class="pf-top">
@@ -341,6 +391,7 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 					<button class="btn sm" on:click={|app: &mut A, _| close(app)}><i:check/>"Done"</button>
 				</div>
 			);
+			None
 		},
 		Form::Sheet => {
 			ui!(ui, r.brand =>
@@ -348,8 +399,17 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 					aria-label={format!("Close {}", title.to_lowercase())}
 					on:click={|app: &mut A, _| close(app)}><i:x/></button>
 			);
+			// Shown only while stacked (CSS): first in the header.
+			let button = ui!(ui, r.brand =>
+				<button class="icon-btn pf-back" aria-label="Back" title="Back  esc"
+					on:click={|app: &mut A, _| back(app)}><i:arrow-left/></button>
+			)
+			.root;
+			let first = ui.children(r.brand).first().copied();
+			ui.insert_before(r.brand, button, first);
+			Some(button)
 		},
-	}
+	};
 	let search = search.then(|| {
 		let s = ui!(ui, r.nav =>
 			<label class="pf-search">
@@ -368,7 +428,10 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 	});
 	let p = app.prefs();
 	p.form = form;
+	p.title = title;
 	p.root = r.root;
+	p.name = r.name;
+	p.back = back_button;
 	p.groups = r.groups;
 	p.search = search;
 	p.scroll = r.scroll;
@@ -376,7 +439,7 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 	p.into = r.doc;
 }
 
-/// The search field's keys: Esc clears a query (else closes the page), ⏎
+/// The search field's keys: Esc clears a query (else goes [`back`]), ⏎
 /// opens the first result's page, ↓ moves to the document's first stop.
 fn search_key<A: PrefsApp>(app: &mut A, ev: &mut Event) {
 	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
@@ -396,7 +459,7 @@ fn search_key<A: PrefsApp>(app: &mut A, ev: &mut Event) {
 		Some(Key::Escape) => {
 			ev.prevent();
 			ev.stop();
-			close(app);
+			back(app);
 		},
 		Some(Key::Enter) => {
 			ev.prevent();
@@ -431,11 +494,13 @@ fn pages<A: PrefsApp>(app: &A) -> Vec<A::Page> {
 		.collect()
 }
 
-/// Shows `page` (clearing a search) and re-renders.
+/// Shows `page` (clearing a search; a stacked sheet pushes it, leaving the
+/// list) and re-renders.
 pub fn show<A: PrefsApp>(app: &mut A, page: A::Page) {
 	app.showing(page);
 	let p = app.prefs();
 	p.page = Some(page);
+	p.listing = false;
 	p.query.clear();
 	if let Some(input) = p.search {
 		app.ui().set_input_value(input, "");
@@ -450,6 +515,7 @@ pub fn close<A: PrefsApp>(app: &mut A) {
 	if app.prefs().page.take().is_none() {
 		return;
 	}
+	app.prefs().listing = false;
 	let ui = app.ui();
 	if ui.focused().is_some_and(|f| within(ui, f, root)) {
 		ui.blur();
@@ -459,18 +525,76 @@ pub fn close<A: PrefsApp>(app: &mut A) {
 	app.closed();
 }
 
-/// Esc while the page shows: clears the search, else closes the page;
-/// `false` while closed.
+/// Esc while the page shows (the app's key handler calls it): goes
+/// [`back`]; `false` while closed.
 pub fn escape<A: PrefsApp>(app: &mut A) -> bool {
 	if !app.prefs().is_open() {
 		return false;
 	}
-	if app.prefs().query.is_empty() {
-		close(app);
-	} else {
-		set_query(app, "");
-	}
+	back(app);
 	true
+}
+
+/// Switches a sheet's stacked presentation (a phone).
+///
+/// The pages show as a list, each page pushed over it with a back button.
+/// The app's shell calls it as its width crosses the phone breakpoint. Sheet
+/// form only (no-op for [`Form::Page`]); applied by the next [`sync`] (it
+/// does not render).
+pub fn set_stacked<A: PrefsApp>(app: &mut A, on: bool) {
+	let p = app.prefs();
+	if p.form == Form::Sheet {
+		p.stacked = on;
+	}
+}
+
+/// Opens the stack at its page list, or goes back to it.
+///
+/// The open page (else the first that can open) stays selected underneath;
+/// a search clears; renders. The app's phone shell calls it to open settings.
+pub fn list<A: PrefsApp>(app: &mut A) {
+	if app.prefs().page.is_none() {
+		let Some(&first) = pages(app).first() else {
+			return;
+		};
+		app.showing(first);
+		app.prefs().page = Some(first);
+	}
+	let p = app.prefs();
+	p.listing = true;
+	p.query.clear();
+	if let Some(input) = p.search {
+		app.ui().set_input_value(input, "");
+	}
+	app.render();
+}
+
+/// The back button (and Esc, [`escape`]): a search clears first; stacked on
+/// a page, back to the list; otherwise closes. No-op while closed.
+pub fn back<A: PrefsApp>(app: &mut A) {
+	let p = app.prefs();
+	if p.page.is_none() {
+		return;
+	}
+	if !p.query.is_empty() {
+		set_query(app, "");
+	} else if p.stacked && !p.listing {
+		p.listing = true;
+		app.render();
+	} else {
+		close(app);
+	}
+}
+
+/// Focuses what the sheet shows, never the search field unless results show.
+///
+/// A stacked sheet's first row on the list, its back button on a page (the
+/// app's phone shell opens settings so: focus in a search field would raise
+/// the software keyboard). No-op while closed.
+pub fn focus<A: PrefsApp>(app: &mut A) {
+	if app.prefs().page.is_some() {
+		refocus(app);
+	}
 }
 
 /// Focuses the search field (⌘F); `false` without one or while closed.
@@ -495,7 +619,8 @@ pub fn set_query<A: PrefsApp>(app: &mut A, query: &str) {
 	app.render();
 }
 
-/// Shows or hides the page and rebuilds it when its structure changed.
+/// Shows or hides the page, applies a stacked sheet's face and rebuilds the
+/// page when its structure changed.
 pub fn sync<A: PrefsApp>(app: &mut A) {
 	let root = app.prefs().root;
 	let Some(page) = app.prefs().page else {
@@ -504,6 +629,48 @@ pub fn sync<A: PrefsApp>(app: &mut A) {
 		return;
 	};
 	app.ui().add_class(root, "on");
+	let moved = face(app, page);
+	rebuild(app, page);
+	// The list, a page or the results took the sheet: focus left on what
+	// just hid moves to what shows (the search field keeps it while shown).
+	let p = app.prefs();
+	let (root, search, face) = (p.root, p.search, p.face);
+	let ui = app.ui();
+	let kept = ui
+		.focused()
+		.filter(|&f| within(ui, f, root))
+		.map(|f| Some(f) == search && face != Some(Face::Page));
+	if moved && kept == Some(false) {
+		refocus(app);
+	}
+}
+
+/// Applies a stacked sheet's face: the root's `stack`, `listing` and
+/// `searching` classes, and the header naming a pushed page (else the
+/// sheet's title). `true` when the face changed since the last [`sync`].
+fn face<A: PrefsApp>(app: &mut A, page: A::Page) -> bool {
+	let p = app.prefs();
+	let face = p.stacked.then_some(if !p.query.is_empty() {
+		Face::Search
+	} else if p.listing {
+		Face::List
+	} else {
+		Face::Page
+	});
+	let moved = std::mem::replace(&mut p.face, face) != face;
+	let title = if face == Some(Face::Page) { page.title() } else { p.title };
+	let (root, name) = (p.root, p.name);
+	let ui = app.ui();
+	ui.toggle_class(root, "stack", face.is_some());
+	ui.toggle_class(root, "listing", face == Some(Face::List));
+	ui.toggle_class(root, "searching", face == Some(Face::Search));
+	ui.set_text(name, title);
+	moved
+}
+
+/// Rebuilds the open `page` (or the search results) when the structure
+/// changed, keeping scroll and focus on the same page.
+fn rebuild<A: PrefsApp>(app: &mut A, page: A::Page) {
 	let key = app.key();
 	let p = app.prefs();
 	let searching = !p.query.is_empty();
@@ -551,18 +718,30 @@ pub fn sync<A: PrefsApp>(app: &mut A) {
 }
 
 /// Puts focus back into the page after a rebuild dropped the focused
-/// control: on the open page's nav row, else the search field.
+/// control: on the open page's nav row, else the search field. A stacked
+/// sheet focuses what shows: the first nav row on the list, the search
+/// field over results, the back button on a page.
 fn refocus<A: PrefsApp>(app: &mut A) {
-	let (groups, search) = (app.prefs().groups, app.prefs().search);
+	let p = app.prefs();
+	let (groups, search, back, face) = (p.groups, p.search, p.back, p.face);
 	let ui = app.ui();
 	// `.pf-groups > .pf-group > .pf-items > .nav-row`
-	let row = ui
+	let rows: Vec<NodeId> = ui
 		.children(groups)
 		.iter()
 		.filter_map(|&g| ui.children(g).last().copied())
 		.flat_map(|items| ui.children(items).to_vec())
-		.find(|&n| ui.has_class(n, "on"));
-	if let Some(target) = row.or(search) {
+		.collect();
+	let target = match face {
+		None => rows
+			.into_iter()
+			.find(|&n| ui.has_class(n, "on"))
+			.or(search),
+		Some(Face::List) => rows.into_iter().find(|&n| !ui.has_class(n, "off")),
+		Some(Face::Search) => search,
+		Some(Face::Page) => back,
+	};
+	if let Some(target) = target {
 		ui.focus(target);
 	}
 }
@@ -917,11 +1096,18 @@ fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 							show(app, p);
 						}
 					}}>
-					{p.icon()}<span class="lbl">{p.title()}</span>
+					{p.icon()}
+					if sheet {
+						<span class="pf-txt"><span class="lbl">{p.title()}</span><span class="pf-sub">{p.headline()}</span></span>
+						<span class="pf-chev" aria-hidden="true"><i:chev-r/></span>
+					} else {
+						<span class="lbl">{p.title()}</span>
+					}
 				</button>
 			)
 			.root;
-			// The sheet's strip shows icons only: the title is the tooltip.
+			// The sheet's strip shows icons only: the title is the tooltip
+			// (stacked, the list spells out the title and headline).
 			if sheet {
 				let title =
 					off.map_or_else(|| p.title().to_owned(), |why| format!("{} · {why}", p.title()));
@@ -1788,8 +1974,8 @@ mod tests {
 		use stencil_ui::{HasUi, InputEvent, Key, Modifiers, NodeId, Ui};
 
 		use super::super::{
-			Form, Group, Options, Page, Prefs, PrefsApp, find, mount, section, segmented, set_query,
-			show, switch,
+			Form, Group, Options, Page, Prefs, PrefsApp, back, find, list, mount, section, segmented,
+			set_query, set_stacked, show, switch,
 		};
 
 		#[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1996,6 +2182,25 @@ mod tests {
 			assert_eq!(at(&app), "row 39", "End: the last result, which the last query showed");
 			key(&mut app, Key::Up);
 			assert_eq!(at(&app), "row 38");
+		}
+
+		#[test]
+		fn a_stacked_sheet_lists_pushes_pages_and_goes_back() {
+			let (mut app, _) = open();
+			set_stacked(&mut app, true);
+			list(&mut app);
+			assert!(app.prefs.stacked() && app.prefs.listing(), "list: the page list");
+			show(&mut app, P::Two);
+			assert!(!app.prefs.listing(), "a row pushes its page");
+			back(&mut app);
+			assert!(app.prefs.listing(), "back from a page: the list");
+			assert_eq!(app.prefs.page(), Some(P::Two), "the page stays selected underneath");
+			set_query(&mut app, "wrap");
+			back(&mut app);
+			assert_eq!(app.prefs.query(), "", "back over results clears the query");
+			assert!(app.prefs.is_open() && app.prefs.listing(), "and only that");
+			back(&mut app);
+			assert!(!app.prefs.is_open(), "back on the list closes");
 		}
 
 		#[test]

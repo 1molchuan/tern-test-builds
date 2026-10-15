@@ -249,6 +249,7 @@
 	}
 }
 .pf-ctl .btn[disabled],
+.pf-ctl .pf-sw[disabled],
 .pf-btns .btn[disabled] {
 	opacity: 0.45;
 	pointer-events: none;
@@ -1096,7 +1097,8 @@
 }
 
 /* sheet (Form::Sheet): docked beside a live surface, which the app sizes and places; a header (title, close, search, the pages
-   as an icon tab strip over a hairline) over a narrow document whose rows wrap their controls under the label when short of room */
+   as an icon tab strip over a hairline) over a narrow document whose rows wrap their controls under the label when short of room;
+   stacked (.stack, a phone): the pages as a full-screen list (.listing), each page pushed over it under a back button (.searching: results) */
 .pf.sheet {
 	flex-direction: column;
 	background: light-dark(var(--raise), var(--panel));
@@ -1140,6 +1142,9 @@
 			height: 13px;
 		}
 	}
+}
+.pf .pf-back {
+	display: none;
 }
 .pf-close {
 	width: 26px;
@@ -1193,7 +1198,8 @@
 		padding: 0;
 		border-radius: 7px;
 		color: var(--t3);
-		.lbl {
+		.pf-txt,
+		.pf-chev {
 			display: none;
 		}
 		.meta {
@@ -1329,5 +1335,255 @@
 	.pf-dl {
 		grid-template-columns: 110px 1fr;
 		padding: 0 14px 12px;
+	}
+}
+
+/* stacked (prefs::set_stacked, a phone): a full-screen column; the header is a back button and the page's name, the list a
+   column of touch rows under the search pill, a page pushed in from the right over it; .listing / .searching say which shows */
+.pf.sheet.stack {
+	box-shadow: none;
+	.pf-nav {
+		gap: 0;
+		padding: 0;
+		box-shadow: none;
+	}
+	.pf-brand {
+		flex: none;
+		height: 52px;
+		gap: 6px;
+		padding: 0 8px;
+	}
+	.pf-mark,
+	.pf-close {
+		display: none;
+	}
+	.pf-back {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 36px;
+		height: 36px;
+		color: var(--t1);
+		.ico {
+			width: 18px;
+			height: 18px;
+		}
+	}
+	.pf-name {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 17px;
+		font-weight: 550;
+		letter-spacing: -0.014em;
+	}
+	.pf-search {
+		display: none;
+		flex: none;
+		height: 40px;
+		margin: 0 16px 8px;
+		padding: 0 14px;
+		border-radius: 999px;
+		background: var(--l1);
+		box-shadow: none;
+		&:focus-within {
+			box-shadow:
+				inset 0 0 0 1px rgb(from var(--accent) r g b/55%),
+				0 0 0 3px rgb(from var(--accent) r g b/13%);
+		}
+		input {
+			font-size: 15px;
+		}
+	}
+	&.listing .pf-search,
+	&.searching .pf-search {
+		display: flex;
+	}
+	/* a page (or results): the list hides, the document pushes in */
+	.pf-groups {
+		display: none;
+	}
+	.pf-scroll {
+		animation: pfPush 0.32s var(--out);
+	}
+	.pf-doc {
+		padding: 6px 16px 48px;
+		&.arrive {
+			animation: none;
+		}
+	}
+	.pf-eyebrow {
+		display: none;
+	}
+	.pf-title {
+		font-size: 22px;
+		line-height: 1.25;
+		font-weight: 550;
+		letter-spacing: -0.02em;
+	}
+	.pf-lead {
+		font-size: 13.5px;
+		line-height: 1.5;
+		color: var(--t3);
+	}
+	.pf-row {
+		min-height: 56px;
+		padding: 12px 16px;
+	}
+	.pf-lbl {
+		.t {
+			font-size: 15px;
+		}
+		.h {
+			font-size: 13px;
+		}
+	}
+	/* the list: the nav takes the height, groups under quiet labels, full-width rows that press but never select */
+	&.listing {
+		.pf-nav {
+			flex: 1;
+			min-height: 0;
+			overflow-y: auto;
+			scrollbar-width: none;
+			padding: 0 0 24px;
+		}
+		.pf-scroll {
+			display: none;
+		}
+		.pf-groups {
+			display: flex;
+			flex-direction: column;
+			flex-wrap: nowrap;
+			align-items: stretch;
+			gap: 0;
+			height: auto;
+			animation: pfPop 0.26s var(--out);
+		}
+		.pf-group {
+			flex-direction: column;
+			align-items: stretch;
+			&:not(:first-child) {
+				margin-left: 0;
+				padding-left: 0;
+				&::before {
+					display: none;
+				}
+			}
+		}
+		.nav-head {
+			display: flex;
+			height: auto;
+			padding: 18px 20px 6px;
+			border-radius: 0;
+			font-size: 13px;
+			color: var(--t3);
+		}
+		.pf-items {
+			flex-direction: column;
+			gap: 0;
+		}
+		.pf-nav .nav-row {
+			width: auto;
+			height: auto;
+			min-height: 60px;
+			justify-content: flex-start;
+			gap: 16px;
+			padding: 10px 16px 10px 20px;
+			border-radius: 0;
+			color: var(--t1);
+			white-space: nowrap;
+			transition:
+				background 0.3s,
+				color 0.15s;
+			> .ico {
+				width: 20px;
+				height: 20px;
+				color: var(--t2);
+			}
+			.pf-txt {
+				display: flex;
+				flex-direction: column;
+				gap: 2px;
+				flex: 1;
+				min-width: 0;
+			}
+			.lbl {
+				flex: none;
+				font-size: 15px;
+				font-weight: 500;
+				overflow: hidden;
+				text-overflow: ellipsis;
+			}
+			.pf-sub {
+				overflow: hidden;
+				text-overflow: ellipsis;
+				font-size: 13px;
+				color: var(--t3);
+			}
+			.pf-chev {
+				order: 1;
+				display: flex;
+				flex: none;
+				color: var(--t4);
+				.ico {
+					width: 14px;
+					height: 14px;
+					color: var(--t4);
+				}
+			}
+			.meta {
+				position: static;
+				flex: none;
+				box-shadow: none;
+			}
+			&:hover {
+				background: var(--l1);
+				transition: none;
+			}
+			&:active {
+				background: var(--l1);
+				transform: none;
+				transition: none;
+			}
+			&.on {
+				background: none;
+				box-shadow: none;
+				color: var(--t1);
+				> .ico {
+					stroke: currentColor;
+					color: var(--t2);
+				}
+				&::after {
+					display: none;
+				}
+				&:hover,
+				&:active {
+					background: var(--l1);
+				}
+			}
+			&.off:hover,
+			&.off:active {
+				background: transparent;
+			}
+			&:focus-visible {
+				box-shadow:
+					inset 0 0 0 1px var(--accent),
+					inset 0 0 0 4px rgb(from var(--accent) r g b/18%);
+			}
+		}
+	}
+}
+@keyframes pfPush {
+	from {
+		opacity: 0;
+		transform: translateX(24px);
+	}
+}
+@keyframes pfPop {
+	from {
+		opacity: 0;
+		transform: translateX(-16px);
 	}
 }
