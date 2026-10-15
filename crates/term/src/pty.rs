@@ -191,6 +191,7 @@ pub struct SpawnOptions<'a> {
 /// have run: zsh and fish at the first prompt, bash, PowerShell and xonsh
 /// after reading the user's files. The shell never passes it on, and it is
 /// never inherited from this process.
+#[cfg(not(target_arch = "wasm32"))]
 pub const PATH_PREPEND_ENV: &str = "TERN_PATH_PREPEND";
 
 /// The far end of a [`Terminal::remote`] terminal: a program running

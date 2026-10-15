@@ -120,6 +120,7 @@ pub mod relocate;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod remoteworld;
 pub mod runs;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod scan;
 pub mod screen;
 #[cfg(not(target_arch = "wasm32"))]
@@ -454,6 +455,7 @@ pub struct Tern {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub uploads:        upload::Uploads,
 	/// The in-app scanner for pairing codes ([`scan`]).
+	#[cfg(not(target_arch = "wasm32"))]
 	pub scan:           scan::Sheet,
 	/// What the git blocks and the Files pane's git tabs share.
 	pub git:            git::Git,
@@ -579,6 +581,7 @@ impl Tern {
 			pair: pair::Sheet::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			uploads: upload::Uploads::default(),
+			#[cfg(not(target_arch = "wasm32"))]
 			scan: scan::Sheet::default(),
 			git,
 			carly: carly::Carly::default(),
@@ -767,6 +770,7 @@ impl Tern {
 		file::poll(self);
 		procs::poll(self);
 		screen::poll(self);
+		#[cfg(not(target_arch = "wasm32"))]
 		scan::poll(self);
 		git::poll(self);
 		sqlite::poll(self);

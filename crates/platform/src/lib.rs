@@ -232,7 +232,6 @@ mod agent;
 #[cfg(target_os = "android")]
 pub mod android;
 mod associations;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod camera;
 pub mod console;
 #[cfg_attr(

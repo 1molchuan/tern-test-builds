@@ -398,7 +398,12 @@ pub fn mount(app: &mut Tern) {
 					<li><span class="hl-n">"1"</span><span>"On your computer, open Tern and choose "<b>"Connect from mobile…"</b>" in the command palette."</span></li>
 					<li><span class="hl-n">"2"</span><span>{step}</span></li>
 				</ol>
-				<button ref=scan class="btn accent hl-add" on:click={|app: &mut Tern, _| super::scan::open(app)}>
+				<button ref=scan class="btn accent hl-add" on:click={|app: &mut Tern, _| {
+					#[cfg(not(target_arch = "wasm32"))]
+					super::scan::open(app);
+					#[cfg(target_arch = "wasm32")]
+					let _ = app;
+				}}>
 					<i:scan-qr/>"Scan code"
 				</button>
 				<button class="btn hl-add" on:click={|app: &mut Tern, _| Command::AddRemoteHost.run(app)}>

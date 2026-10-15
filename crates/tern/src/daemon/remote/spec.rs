@@ -105,6 +105,7 @@ fn base32_id(text: &str) -> Option<[u8; 32]> {
 /// `id` as the 52-character lowercase RFC 4648 base32 endpoint id that
 /// [`base32_id`] reads: shorter than hex, so a "Connect from mobile" code
 /// carries it in fewer QR modules ([`super::pair::Link`]).
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn base32_text(id: &[u8; 32]) -> String {
 	const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 	let mut out = String::with_capacity(52);
