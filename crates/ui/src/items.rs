@@ -591,8 +591,8 @@ pub struct ItemExtent {
 	pub px:      f32,
 	/// The part of `px` after its box (its end margin).
 	pub after:   f32,
-	/// The constraint epoch it was laid out in (0 unless laid out under its
-	/// current content and constraint).
+	/// The constraint epoch it was last laid out in, its content changed
+	/// since or not (0: never laid out): a new one means it rewraps.
 	pub epoch:   u32,
 	/// Its first element while mounted.
 	pub element: Option<NodeId>,
@@ -962,7 +962,7 @@ impl Document {
 				serial: e.serial(index),
 				px: e.extent(index),
 				after: e.after(index),
-				epoch: if e.exact(index) { e.epoch() } else { 0 },
+				epoch: e.laid_out_in(index),
 				element,
 			},
 			Model::Uniform { stride, .. } => {

@@ -426,6 +426,13 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 			.is_some_and(|m| m.epoch == self.epoch && m.stamp == item.stamp)
 	}
 
+	/// The constraint epoch item `index` was last laid out in, whether or
+	/// not its content changed since: what its extent's width wraps to; 0
+	/// when never laid out.
+	pub fn laid_out_in(&self, index: usize) -> u32 {
+		self.items[index].measure.map_or(0, |m| m.epoch)
+	}
+
 	/// Whether every item's extent is exact.
 	pub fn all_exact(&self) -> bool {
 		(0..self.items.len()).all(|i| self.exact(i))
@@ -544,6 +551,8 @@ mod tests {
 		list.sync([(0, 1), (1, 0)], |_, _| 3.0);
 		assert_eq!(list.extent(0), 80.0);
 		assert!(!list.exact(0));
+		assert_eq!(list.laid_out_in(0), 1, "still laid out at the same width");
+		assert_eq!(list.laid_out_in(1), 0, "never laid out");
 		assert!(!list.set_estimate(&0, 3.0), "a measured item ignores estimates");
 		// A new constraint: inexact, same extent.
 		assert!(!list.constrain(100.0, 17.0), "the first constraint invalidates nothing");
@@ -552,8 +561,10 @@ mod tests {
 		assert!(list.constrain(200.0, 17.0));
 		assert_eq!(list.extent(0), 70.0);
 		assert!(!list.exact(0));
+		assert_eq!(list.laid_out_in(0), 1, "not laid out at the new width yet");
 		list.record(&0, 60.0, 0.0);
 		assert!(list.exact(0));
+		assert_eq!(list.laid_out_in(0), 2);
 	}
 
 	#[test]

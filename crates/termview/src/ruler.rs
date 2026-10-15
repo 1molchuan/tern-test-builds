@@ -33,8 +33,8 @@ pub struct Child {
 	/// The part of `px` after its box: its bottom margin and the gap. A
 	/// spot there is the next child's, as the content below it is.
 	pub after:    f32,
-	/// The layout it was measured in (a count the view raises whenever its
-	/// width or look changes); 0: estimated.
+	/// The layout it was last measured in (a count the view raises whenever
+	/// its width or look changes, not when its content does); 0: estimated.
 	pub measured: u32,
 	/// The element that produced this measurement; absent for estimates or
 	/// rulers without DOM anchors. Hosts ignore it once it is unmounted.
@@ -46,7 +46,7 @@ pub struct Child {
 ///
 /// It stays on the same content as the children change height: those
 /// above it carry it along, and its own child's new extent keeps the px
-/// into it when the extent was measured again in the same layout (text
+/// into it while the extent stays measured in the same layout (text
 /// streamed in below the spot, a card opened), or scales them with it
 /// otherwise (an estimate measured, the child rewrapped at a new width).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -224,7 +224,7 @@ mod tests {
 	}
 
 	#[test]
-	fn its_own_child_scales_it_unless_measured_again_in_the_same_layout() {
+	fn its_own_child_scales_it_only_when_estimated_or_rewrapped() {
 		let r = ruler();
 		let on_guess = r.spot(160.0).expect("50 px into the guessed child");
 		let on_measured = r.spot(60.0).expect("50 px into the first child");
@@ -237,6 +237,11 @@ mod tests {
 		let mut grown = r.clone();
 		grown.children[0] = measured(180.0, 1);
 		assert_eq!(grown.y(on_measured), Some(60.0));
+		// Taken again on the grown child as text keeps streaming: still the
+		// same px into it, not a share that slides down the message.
+		let regrown = grown.spot(60.0).expect("50 px into the grown child");
+		grown.children[0] = measured(900.0, 1);
+		assert_eq!(grown.y(regrown), Some(60.0));
 		grown.children[0] = measured(20.0, 1);
 		assert_eq!(grown.y(on_measured), Some(30.0));
 		// Rewrapped at a new width: the same share again.
