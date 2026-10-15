@@ -12,6 +12,17 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **iPhone layout**: swipe from the left edge (or tap the menu button) for every session's tabs, Hosts, Files and Settings; chats get a full-width composer, the keyboard comes up only when you tap where you type, and Settings open as a list of pages
+- **Connect from mobile**: Connect from mobile… in the palette shows a QR code; scan it with your iPhone's camera and the Tern app connects to this computer's sessions, with no addresses to type or keys to copy. Each code works once, for 10 minutes, and if remote access is off the sheet turns it on with one button
+- **Start at login**: Settings › Sessions › Start at login brings up only the session daemon when you log in, with no window, so the sessions it kept come back on their own
+- omp: after a crash, power loss or session daemon restart, an omp that supports it comes back picking up where it left off, its subagents included
+
+### Fixed
+
+- iPhone and iPad: turning the device, resizing Tern's window or bringing up the keyboard no longer shows the screen stretched for half a second before it fits
+
 ## 0.8.3
 
 ### Added

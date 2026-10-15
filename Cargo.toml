@@ -350,6 +350,9 @@ proc-macro2 = "1.0.107"
 prost = "0.14.4"
 prost-build = "0.14.4"
 protox = "0.9.1"
+# stencil-tern: "Connect from mobile" draws its pairing link as a QR code
+# (pure Rust, no dependencies).
+qrcodegen = "1.8.0"
 quote = "1.0.47"
 # stencil-sqlite: Tern's database block (`.sqbpro` project files, XML cell
 # validation and formatting).
