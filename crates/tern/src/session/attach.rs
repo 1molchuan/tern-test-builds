@@ -517,6 +517,36 @@ impl Session {
 		crate::daemon::client::upgrades_in_place(self.daemon_version)
 	}
 
+	/// Whether restarting this machine's attached daemon
+	/// ([`Session::restart_daemon`]) loses nothing as far as it can tell:
+	/// it keeps no other window's sessions and serves no other window, and
+	/// each of this window's panes there has ended, rests at its shell's
+	/// prompt or holds an agent between turns, whose session resumes
+	/// (`rests`). False when the daemon can't say (one before
+	/// [`wire::PROCS_LEVEL`], a question unanswered). Asks the daemon, so it
+	/// blocks while it answers.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn daemon_restart_loses_nothing(&self) -> bool {
+		if !self.attached.reopen.is_empty() || self.daemon_version < wire::PROCS_LEVEL {
+			return false;
+		}
+		let Some(client) = self.host(LOCAL).and_then(|h| h.client.as_ref()) else {
+			return false;
+		};
+		let Ok(inspect) = client.inspect() else {
+			return false;
+		};
+		let conn = client.conn_id();
+		let alone = inspect
+			.clients
+			.iter()
+			.all(|c| c.conn == conn || c.kind == wire::ClientKind::Cli);
+		alone
+			&& inspect.panes.iter().all(|pane| {
+				pane.exited.is_some() || rests(pane, client.process(pane.pane).ok().as_ref())
+			})
+	}
+
 	/// Restarts this machine's attached daemon as this build's
 	/// ([`Client::restart_local`]) and takes its panes' screens afresh: one
 	/// that upgrades in place keeps every program running; an older one's
@@ -1885,6 +1915,38 @@ const fn fits((width, height): (u32, u32)) -> bool {
 	width >= MIN_WINDOW.0 && height >= MIN_WINDOW.1
 }
 
+/// Whether stopping its daemon loses nothing of pane `pane`, whose processes
+/// the daemon reported as `process` (`None`: it could not say). It does
+/// when the program ended, or nothing runs in front of it: a shell started
+/// for its prompt (no command of its own) alone, or an agent between turns
+/// whose session the next daemon resumes. An agent's turn counts only from
+/// daemons that say whether it works (they report how long it was quiet).
+#[cfg(not(target_arch = "wasm32"))]
+fn rests(pane: &wire::PaneInfo, process: Option<&wire::ProcessInfo>) -> bool {
+	use crate::program::Program;
+	if pane.exited.is_some() {
+		return true;
+	}
+	let Some(process) = process else {
+		return false;
+	};
+	let Some(child) = &process.child else {
+		return true;
+	};
+	let Some(front) = &process.foreground else {
+		return false;
+	};
+	if front.pid == child.pid {
+		let name = profile::shell_name(&child.name);
+		let shell =
+			matches!(name.as_str(), "powershell" | "cmd") || Program::named(&name) == Program::Shell;
+		let command = profile::command_flag(&pane.program);
+		return shell && !pane.args.iter().any(|arg| arg == command);
+	}
+	let agent = Program::of_process(&profile::shell_name(&front.name), &front.argv) == Program::Omp;
+	agent && pane.omp_session_file.is_some() && pane.quiet_ms > 0 && !pane.working
+}
+
 /// What the inspection on its way on `rx` answered, if it has; `rx` is
 /// done (`None`) once it answered or its worker gave up.
 fn answer(rx: &mut Option<Receiver<Inspect>>) -> Option<Inspect> {
@@ -2036,6 +2098,77 @@ mod tests {
 		assert!(s.hear_moved(id, String::from("/home/me/repo"), true), "tmux's pane is followed");
 		assert_eq!(s.pane(id).expect("the pane").cwd, PathBuf::from("/home/me/repo"));
 		assert!(!s.hear_moved(id, String::from("/home/me/repo"), true), "unchanged");
+	}
+
+	#[test]
+	fn stopping_the_daemon_spares_only_resting_panes() {
+		use crate::daemon::{
+			identity::Identity,
+			wire::{PaneInfo, Proc, ProcessInfo},
+		};
+
+		let pane = |program: &str, args: &[&str]| PaneInfo {
+			pane:             1,
+			program:          String::from(program),
+			args:             args.iter().map(|a| (*a).to_owned()).collect(),
+			cwd:              String::from("/tmp"),
+			cols:             80,
+			rows:             24,
+			width:            0,
+			height:           0,
+			exited:           None,
+			identity:         Identity::local(),
+			keep_open:        false,
+			title:            String::new(),
+			followed:         false,
+			omp_session_file: None,
+			quiet_ms:         0,
+			working:          false,
+		};
+		let proc = |pid: u32, name: &str| Proc {
+			pid,
+			name: String::from(name),
+			argv: vec![String::from(name)],
+			cwd: None,
+		};
+		let running = |child: &str, front: Option<(u32, &str)>| ProcessInfo {
+			pane:       1,
+			child:      Some(proc(10, child)),
+			group:      front.map(|(pid, _)| pid),
+			foreground: front.map(|(pid, name)| proc(pid, name)),
+		};
+		let zsh = pane("/bin/zsh", &["-l"]);
+		let at_prompt = running("zsh", Some((10, "zsh")));
+		assert!(rests(&zsh, Some(&at_prompt)), "a shell at its prompt");
+		assert!(!rests(&zsh, Some(&running("zsh", Some((11, "cargo"))))), "a command in front");
+		assert!(!rests(&zsh, None), "the daemon could not say");
+		assert!(!rests(&zsh, Some(&running("zsh", None))), "no foreground known");
+		let ended =
+			ProcessInfo { pane: 1, child: None, group: None, foreground: None };
+		assert!(rests(&zsh, Some(&ended)), "its program ended");
+		let pwsh = pane(r"C:\Program Files\PowerShell\7\pwsh.exe", &["-NoLogo"]);
+		assert!(rests(&pwsh, Some(&running("pwsh.exe", Some((10, "pwsh.exe"))))));
+		let powershell = pane("powershell.exe", &["-NoLogo"]);
+		let prompt = running("powershell.exe", Some((10, "powershell.exe")));
+		assert!(rests(&powershell, Some(&prompt)));
+		// `tern -e htop`: the shell became htop, or runs a command of its own.
+		let command = pane("/bin/zsh", &["-l", "-c", "htop"]);
+		assert!(!rests(&command, Some(&running("htop", Some((10, "htop"))))));
+		assert!(!rests(&command, Some(&at_prompt)));
+		// omp between turns resumes; mid-turn, or from a daemon that can't
+		// tell, it would be cut off.
+		let omp_front = running("zsh", Some((11, "omp")));
+		let omp = PaneInfo {
+			omp_session_file: Some(String::from("/s.jsonl")),
+			quiet_ms: 4000,
+			..zsh.clone()
+		};
+		assert!(rests(&omp, Some(&omp_front)));
+		assert!(!rests(&PaneInfo { working: true, ..omp.clone() }, Some(&omp_front)));
+		assert!(!rests(&PaneInfo { quiet_ms: 0, ..omp.clone() }, Some(&omp_front)));
+		assert!(!rests(&PaneInfo { omp_session_file: None, ..omp }, Some(&omp_front)));
+		let exited = PaneInfo { exited: Some(0), ..zsh };
+		assert!(rests(&exited, None), "an ended pane loses nothing");
 	}
 
 	/// A move the feed held when the link dropped is older than the

@@ -64,9 +64,11 @@ const HANDSHAKE: Duration = Duration::from_secs(2);
 const STARTUP: Duration = Duration::from_secs(2);
 /// How long a daemon being replaced gets to stop: after SIGTERM, and again
 /// after SIGKILL, or after `TerminateProcess` ([`Client::replace`]), or
-/// after [`Request::Stop`] ([`Client::restart_local`]).
+/// after [`Request::Stop`] ([`Client::restart_local`]). Longer on Windows,
+/// where a daemon stopping closes each pane's pseudoconsole, which waits for
+/// its console host and the programs in it to end.
 #[cfg(not(target_arch = "wasm32"))]
-const STOP: Duration = Duration::from_secs(2);
+const STOP: Duration = Duration::from_secs(if cfg!(windows) { 10 } else { 2 });
 /// How long a daemon upgrading in place gets to hand everything over and
 /// its new image to take it ([`Client::restart_local`]): every scrollback
 /// goes through a file both ways.

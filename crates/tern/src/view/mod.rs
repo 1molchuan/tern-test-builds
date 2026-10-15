@@ -408,6 +408,10 @@ pub struct Tern {
 	pub daemon_offered: bool,
 	/// The GPUs that stopped responding while windows drew ([`hangs`]).
 	#[cfg(not(target_arch = "wasm32"))]
+	/// The open question whether to restart the outdated daemon
+	/// ([`daemon::offer`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub daemon_restart: Option<stencil_window::DialogId>,
 	pub hangs:          hangs::Hangs,
 	/// The open question whether to move to Applications
 	/// ([`relocate::ask`]).
@@ -548,6 +552,8 @@ impl Tern {
 			whats_new: None,
 			gate: gate::Gate::default(),
 			picture: picture::Picture::default(),
+			daemon_restart: None,
+			#[cfg(not(target_arch = "wasm32"))]
 			windows: windows::Window::default(),
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			clawdi: clawdi::Seen::default(),
