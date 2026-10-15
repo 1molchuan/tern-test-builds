@@ -18,6 +18,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Connect from mobile**: Connect from mobile… in the palette shows a QR code; scan it with your iPhone's camera and the Tern app connects to this computer's sessions, with no addresses to type or keys to copy. Each code works once, for 10 minutes, and if remote access is off the sheet turns it on with one button
 - **Start at login**: Settings › Sessions › Start at login brings up only the session daemon when you log in, with no window, so the sessions it kept come back on their own
 - omp: after a crash, power loss or session daemon restart, an omp that supports it comes back picking up where it left off, its subagents included
+- Settings › Terminal › Scrolling › Three-finger swipes turns off the trackpad swipes for the tab peek, Mission Control and switching tabs (macOS and Linux)
+- Remote hosts: Retry in the host's menu (and the iPhone menu) reconnects at once while a host isn't answering or is reconnecting
 
 ### Changed
 

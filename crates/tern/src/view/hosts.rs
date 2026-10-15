@@ -782,11 +782,13 @@ fn render_popover(app: &mut Tern) {
 	app.hosts.card = Some((next, text));
 	render_others(ui, card, here);
 	let acts = ui!(ui, card => <div class="tn-hp-acts"/>).root;
-	if let HostState::Failed(error) = &state {
-		if !error.is_empty() {
-			ui!(ui, card => <div class="tn-hp-err">{error.clone()}</div>);
-		}
-		#[cfg(not(target_arch = "wasm32"))]
+	if let HostState::Failed(error) = &state
+		&& !error.is_empty()
+	{
+		ui!(ui, card => <div class="tn-hp-err">{error.clone()}</div>);
+	}
+	#[cfg(not(target_arch = "wasm32"))]
+	if state.retryable() {
 		action(ui, acts, Icon::Rewind, "Retry", &[], move |app| {
 			app.session.retry_host(id);
 			app.render();

@@ -88,6 +88,15 @@ impl Conn {
 		}
 	}
 
+	/// How many stream frames the connection has received: a count that
+	/// moves only while the host sends data, not keep-alives.
+	pub(super) fn streamed(&self) -> u64 {
+		match self {
+			Self::Direct(conn) => conn.stats().frame_rx.stream,
+			Self::Iroh(conn) => conn.stats().frame_rx.stream,
+		}
+	}
+
 	/// Fills `output` with TLS keying material for `label` (RFC 5705);
 	/// false before the handshake completed.
 	pub(super) fn export_keying_material(

@@ -980,6 +980,46 @@ fn a_blacked_out_link_says_it_stalled_and_carries_on_on_the_same_connection() {
 }
 
 #[test]
+fn a_stalled_link_the_user_retries_drops_its_connection_and_logs_in_afresh_at_once() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let server = serve(&dir, 0);
+	let relay = udp_relay(server.port);
+	let spec = HostSpec { host: String::from("127.0.0.1"), port: relay.addr.port(), user: None };
+	KnownHosts::at(dir.join("known_hosts"))
+		.trust(&spec.authority(), &server.fingerprint)
+		.expect("pin");
+	// Silence is lost only after a minute: left alone, the link stays
+	// stalled for longer than any wait below.
+	let opts = Options { timeout: Duration::from_secs(60), ..options(&dir, &dir.join("id_me")) };
+	let (client, welcome) = connect_with(&spec, &opts).expect("connects through the relay");
+	let pane = welcome.ids + 1;
+	let mut sh = client.spawn(spawn(pane, &dir, "/bin/sh", &[]), Config::default());
+	sh.write(b"echo \"lit $((1+1))\"\r");
+	wait_for(&mut sh, "the shell answering", |t| t.contains("lit 2"));
+	let _ = client.updates();
+
+	relay.dark.store(true, Ordering::SeqCst);
+	wait_update(&client, "the link stalling", |u| *u == Update::Link(LinkState::Stalled));
+
+	// The user retries: the stalled connection goes and the first attempt
+	// starts at once, which gets through once the network is back.
+	client.reconnect();
+	wait_update(&client, "the first attempt", |u| {
+		matches!(u, Update::Link(LinkState::Reconnecting { attempt: 1, .. }))
+	});
+	relay.dark.store(false, Ordering::SeqCst);
+	wait_update(&client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
+	assert_eq!(server.logged_in(2), 2, "a second login");
+	let mut sh = take(&client, pane, &Config::default());
+	sh.write(b"echo \"back $((3+4))\"\r");
+	wait_for(&mut sh, "the shell on the new connection", |t| t.contains("back 7"));
+	client.kill(pane);
+	client.detach();
+}
+
+#[test]
 fn two_people_on_two_connections_share_one_session_live() {
 	let (_tmp, dir) = scratch();
 	let (me, friend) = (key(&dir.join("id_me")), key(&dir.join("id_friend")));

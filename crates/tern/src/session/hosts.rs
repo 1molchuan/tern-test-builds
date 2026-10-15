@@ -19,8 +19,10 @@
 //! remembered ([`remote::add_host`]) so the next launch reconnects to it
 //! ([`Session::restore_hosts`]). A connected client reconnects by itself;
 //! its [`LinkState`] shows as [`HostState::Stalled`] while the host is
-//! silent, [`HostState::Reconnecting`] once the connection is lost and,
-//! when it gives up, [`HostState::Failed`] with a retry.
+//! silent, [`HostState::Reconnecting`] once the connection is lost (for as
+//! long as it takes) and, when the host refuses for good,
+//! [`HostState::Failed`]; in each the user may retry
+//! ([`Session::retry_host`]).
 //! Reopening an unreachable saved cloud host first asks its recorded provider:
 //! paused machines show [`HostState::Resuming`] while waking, running machines
 //! retry, and discarded machines are forgotten. An attached cloud host does
@@ -209,6 +211,13 @@ impl HostState {
 			Self::Reconnecting { attempt, .. } => format!("Reconnecting (attempt {attempt})…"),
 			Self::Failed(error) => format!("Disconnected: {error}"),
 		}
+	}
+
+	/// Whether the user can have it connect again
+	/// ([`Session::retry_host`]): it failed, or its link is stalled or
+	/// reconnecting.
+	pub const fn retryable(&self) -> bool {
+		matches!(self, Self::Stalled | Self::Reconnecting { .. } | Self::Failed(_))
 	}
 }
 
@@ -1165,13 +1174,20 @@ impl Session {
 		self.connect_host(id);
 	}
 
-	/// Connects to failed host `id` again.
+	/// Connects to host `id` again: a failed one afresh, one whose link is
+	/// stalled or reconnecting on a fresh connection at once
+	/// ([`Client::reconnect`]).
 	pub fn retry_host(&mut self, id: HostId) {
-		if self
-			.host(id)
-			.is_some_and(|h| matches!(h.state, HostState::Failed(_)))
-		{
+		let Some(host) = self.host(id) else {
+			return;
+		};
+		if matches!(host.state, HostState::Failed(_)) {
 			self.connect_host(id);
+		} else if host.state.retryable()
+			&& let Some(client) = &host.client
+		{
+			tracing::debug!(host = id, "remote reconnect requested");
+			client.reconnect();
 		}
 	}
 

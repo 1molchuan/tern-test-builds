@@ -20,7 +20,7 @@ use bytes::Bytes;
 use crossbeam_channel::Sender;
 use noq::{RecvStream, SendStream};
 use parking_lot::Mutex;
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, time::Instant};
 
 use super::{
 	HostSpec, agent,
@@ -61,8 +61,9 @@ pub struct Options {
 	pub auth:        Auth,
 	/// Where pinned host keys live.
 	pub known_hosts: PathBuf,
-	/// How long connecting may take, and how long a silent connection is
-	/// given before it counts as lost.
+	/// How long logging in may take (the welcome then takes as long as
+	/// the host keeps sending it, within limits), and how long a silent
+	/// connection is given before it counts as lost.
 	pub timeout:     Duration,
 	/// The window key the window attaches as (empty: the first window):
 	/// the host keeps a structure per window key.
@@ -377,9 +378,10 @@ pub fn connect(spec: &HostSpec) -> Result<(Client, Welcome), ConnectError> {
 
 /// Connects to `spec`: checks the pin, authenticates, shakes hands.
 ///
-/// Every pane's screen has arrived when this returns. Blocks (call it off
-/// the UI thread); the link then lives on a thread of its own until every
-/// clone of the [`Client`] is gone or detached.
+/// The welcome has arrived when this returns; pane screens stream in
+/// behind it. Blocks (call it off the UI thread); the link then lives on a
+/// thread of its own until every clone of the [`Client`] is gone or
+/// detached.
 ///
 /// # Errors
 /// See [`ConnectError`].
@@ -388,7 +390,8 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 	let link = Link::new(spec, options, &known);
 	let (pinned, seen) = (link.pinned.clone(), Arc::clone(&link.seen));
 	let (tx, rx) = mpsc::unbounded_channel();
-	let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt: Arc::clone(&link.rtt) })));
+	let (retry, retries) = mpsc::unbounded_channel();
+	let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt: Arc::clone(&link.rtt), retry })));
 	let (first_tx, first_rx) = crossbeam_channel::bounded(1);
 	let weak = Arc::downgrade(&shared);
 	std::thread::Builder::new()
@@ -404,7 +407,7 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 					return;
 				},
 			};
-			runtime.block_on(link.run(weak, rx, first_tx));
+			runtime.block_on(link.run(weak, rx, retries, first_tx));
 		})
 		.map_err(ConnectError::unreachable)?;
 	match first_rx.recv() {
@@ -588,9 +591,12 @@ impl Outgoing {
 /// thread (and wait out outages there).
 struct Remote {
 	/// To the link.
-	tx:  mpsc::UnboundedSender<Outgoing>,
+	tx:    mpsc::UnboundedSender<Outgoing>,
 	/// Smoothed RTT in microseconds (0: unknown).
-	rtt: Arc<AtomicU64>,
+	rtt:   Arc<AtomicU64>,
+	/// The user's asks to connect afresh ([`Client::reconnect`]): beside
+	/// the requests, which wait out a stalled write or an outage.
+	retry: mpsc::UnboundedSender<()>,
 }
 
 impl Transport for Remote {
@@ -613,6 +619,10 @@ impl Transport for Remote {
 			0 => None,
 			micros => Some(Duration::from_micros(micros)),
 		}
+	}
+
+	fn reconnect(&self) {
+		let _ = self.retry.send(());
 	}
 }
 
@@ -748,10 +758,98 @@ const TICK: Duration = Duration::from_millis(250);
 /// The least silence after which a connection counts as stalled: three
 /// keep-alive intervals ([`tls::KEEP_ALIVE`]) without a packet.
 const STALL: Duration = Duration::from_secs(3);
-/// The most a reconnect attempt may take: a network that is gone gets a
-/// fresh attempt (and socket) this often rather than once per
+/// The most a reconnect attempt's login may take: a network that is gone
+/// gets a fresh attempt (and socket) this often rather than once per
 /// [`Options::timeout`].
 const RECONNECT_DEADLINE: Duration = Duration::from_secs(4);
+/// The most a handshake may take in all while the host keeps sending its
+/// welcome ([`Watch`]): a link that only trickles gets a fresh attempt
+/// rather than holding this one forever.
+const WELCOME_MOST: Duration = Duration::from_mins(2);
+
+/// A reconnect's attempts: which comes next.
+#[derive(Clone, Copy, Debug, Default)]
+struct Retries {
+	/// Attempts started so far (since the user last asked).
+	started: u32,
+}
+
+impl Retries {
+	/// Starts the next attempt: its number, from 1 (its [`backoff`]).
+	const fn next_attempt(&mut self) -> u32 {
+		self.started += 1;
+		self.started
+	}
+
+	/// The user asked to retry: the next attempt is the first again, with
+	/// no backoff.
+	const fn restart(&mut self) {
+		self.started = 0;
+	}
+}
+
+/// How long a handshake past its login may go on: until the attempt's
+/// deadline, and past it while the host keeps sending (the welcome of a
+/// large session over a slow link), but not once it went quiet for the
+/// stall window nor past [`WELCOME_MOST`] in all.
+#[derive(Clone, Copy, Debug)]
+struct Watch {
+	/// Stream frames received so far ([`Conn::streamed`]).
+	heard: u64,
+	/// When that count last moved (or the login ended).
+	moved: Instant,
+	/// The attempt's own deadline.
+	due:   Instant,
+	/// When it ends however much arrives.
+	most:  Instant,
+}
+
+/// Why a handshake ran out of time ([`Watch::check`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Late {
+	/// Nothing came for this long, past the deadline.
+	Quiet(Duration),
+	/// It was still coming after [`WELCOME_MOST`].
+	Slow,
+}
+
+impl fmt::Display for Late {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Quiet(quiet) => {
+				write!(f, "it went quiet for {:.0} s while sending the session", quiet.as_secs_f32())
+			},
+			Self::Slow => {
+				write!(f, "it was still sending the session after {} s", WELCOME_MOST.as_secs())
+			},
+		}
+	}
+}
+
+impl Watch {
+	/// For an attempt that started at `start` with `deadline`, its login
+	/// ending at `now` with `heard` stream frames received.
+	fn new(heard: u64, start: Instant, deadline: Duration, now: Instant) -> Self {
+		Self { heard, moved: now, due: start + deadline, most: start + WELCOME_MOST }
+	}
+
+	/// Notes that `heard` stream frames have arrived by `now`; `Err` once
+	/// the handshake should end: quiet for `quiet` past its deadline, or
+	/// past [`WELCOME_MOST`].
+	fn check(&mut self, heard: u64, now: Instant, quiet: Duration) -> Result<(), Late> {
+		if heard != self.heard {
+			self.heard = heard;
+			self.moved = now;
+		}
+		if now >= self.most {
+			return Err(Late::Slow);
+		}
+		if now >= self.due && now.duration_since(self.moved) >= quiet {
+			return Err(Late::Quiet(quiet));
+		}
+		Ok(())
+	}
+}
 
 /// Backoff before reconnect attempt `attempt` (from 1): none for the
 /// first, then 250 ms doubling to 2 s, less up to a fifth at random so
@@ -837,12 +935,14 @@ impl Link {
 	}
 
 	/// Connects, reports the first handshake on `first`, then pumps and
-	/// reconnects until the client is gone, detaches or the host refuses.
+	/// reconnects (at once when `retry` hears the user ask) until the
+	/// client is gone, detaches or the host refuses.
 	#[tracing::instrument(level = "debug", skip_all, name = "remote_client")]
 	async fn run(
 		self,
 		shared: Weak<Shared>,
 		mut requests: mpsc::UnboundedReceiver<Outgoing>,
+		mut retry: mpsc::UnboundedReceiver<()>,
 		first: Sender<Result<Welcome, ConnectError>>,
 	) {
 		let dialer = match self.dialer().await {
@@ -865,7 +965,7 @@ impl Link {
 		};
 		loop {
 			let lost = match self
-				.pump(&dialer, &mut session, &shared, &mut requests)
+				.pump(&dialer, &mut session, &shared, &mut requests, &mut retry)
 				.await
 			{
 				Pumped::Lost(why) => {
@@ -887,7 +987,10 @@ impl Link {
 			};
 			state.end_pending("the connection dropped");
 			drop(state);
-			match self.reconnect(&dialer, &shared, &requests, lost).await {
+			match self
+				.reconnect(&dialer, &shared, &requests, &mut retry, lost)
+				.await
+			{
 				Some(next) => session = next,
 				None => return,
 			}
@@ -932,18 +1035,21 @@ impl Link {
 	/// into the connection, which delivers them when the path is back. The
 	/// first packet heard after that makes it [`LinkState::Connected`]
 	/// again — the same connection, so nothing is resynced; a path that
-	/// stays dead ends at the idle timeout and the link reconnects.
+	/// stays dead ends at the idle timeout and the link reconnects, or
+	/// sooner when the user asks (`retry`; an ask while the connection
+	/// answers is dropped).
 	async fn pump(
 		&self,
 		dialer: &Dialer,
 		session: &mut Session,
 		shared: &Weak<Shared>,
 		requests: &mut mpsc::UnboundedReceiver<Outgoing>,
+		retry: &mut mpsc::UnboundedReceiver<()>,
 	) -> Pumped {
 		let mut tick = tokio::time::interval(TICK);
 		tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 		// The datagrams received so far, and when that count last moved.
-		let mut heard = (session.conn.received(), tokio::time::Instant::now());
+		let mut heard = (session.conn.received(), Instant::now());
 		let mut stalled = false;
 		// A frame is with the writer: the next request waits in the queue.
 		let mut writing = false;
@@ -980,6 +1086,11 @@ impl Link {
 					Some(Err(error)) => return Pumped::Lost(error.to_string()),
 					None => return Pumped::Lost(gone()),
 				},
+				Some(()) = retry.recv() => if stalled {
+					tracing::info!("remote link reconnecting as asked");
+					session.conn.close(0, b"bye");
+					return Pumped::Lost(String::from("reconnecting as asked"));
+				},
 				_ = tick.tick() => {
 					let Some(state) = shared.upgrade() else {
 						return Pumped::Done;
@@ -991,7 +1102,7 @@ impl Link {
 					}
 					let received = session.conn.received();
 					if received != heard.0 {
-						heard = (received, tokio::time::Instant::now());
+						heard = (received, Instant::now());
 						if std::mem::take(&mut stalled) {
 							tracing::info!("remote link answering again");
 							state.push(Update::Link(LinkState::Connected));
@@ -1013,16 +1124,20 @@ impl Link {
 
 	/// Tries again with backoff until it works, the host refuses for good
 	/// (`None` after [`LinkState::Failed`] and [`Update::Lost`]), or the
-	/// client is gone. A direct dialer's attempts start from the round trip
-	/// the lost connection measured ([`tls::client_transport`]), so a lost
-	/// handshake packet is sent again within a few round trips rather than
-	/// after a second.
+	/// client is gone. The user asking (`retry`) ends the wait between
+	/// attempts and starts the count over; an attempt in flight goes on (a
+	/// quiet host ends it soon enough), and the next one follows at once. A
+	/// direct dialer's attempts start from the round trip the lost
+	/// connection measured ([`tls::client_transport`]), so a lost handshake
+	/// packet is sent again within a few round trips rather than after a
+	/// second.
 	#[tracing::instrument(level = "debug", skip_all, name = "remote_reconnect")]
 	async fn reconnect(
 		&self,
 		dialer: &Dialer,
 		shared: &Weak<Shared>,
 		requests: &mpsc::UnboundedReceiver<Outgoing>,
+		retry: &mut mpsc::UnboundedReceiver<()>,
 		mut error: String,
 	) -> Option<Session> {
 		let measured = match self.rtt.swap(0, Ordering::Relaxed) {
@@ -1038,14 +1153,23 @@ impl Link {
 			_ => None,
 		};
 		let dialer = tuned.as_ref().unwrap_or(dialer);
-		for attempt in 1.. {
+		let mut retries = Retries::default();
+		loop {
+			// Asked while the last attempt ran: this one is the first again.
+			while retry.try_recv().is_ok() {
+				retries.restart();
+			}
+			let attempt = retries.next_attempt();
 			tracing::debug!(attempt, "reconnecting remote client");
 			{
 				let state = shared.upgrade()?;
 				state.push(Update::Link(LinkState::Reconnecting { attempt, error: error.clone() }));
 				state.wake();
 			}
-			tokio::time::sleep(backoff(attempt)).await;
+			if wait_out(backoff(attempt), retry).await {
+				retries.restart();
+				continue;
+			}
 			if requests.is_closed() || shared.strong_count() == 0 {
 				return None;
 			}
@@ -1088,13 +1212,15 @@ impl Link {
 				Err(failure) => error = failure.to_string(),
 			}
 		}
-		None
 	}
 
 	/// Connects and authenticates (the daemon's hello right behind the
-	/// proof) and reads the welcome, all within `deadline`. Pane snapshots
+	/// proof) within `deadline`, then reads the welcome for as long as the
+	/// host keeps sending ([`Watch`]): a large one over a slow link takes
+	/// what it takes, while a host gone quiet past `deadline` fails the
+	/// attempt, its connection closed so it stops sending. Pane snapshots
 	/// are not waited for: they stream in behind it and [`Self::pump`]
-	/// applies them, so a slow link is connected as soon as it is logged in
+	/// applies them, so a slow link is connected as soon as it is welcomed
 	/// rather than timing out while screens transfer.
 	#[tracing::instrument(level = "debug", skip_all, name = "remote_establish")]
 	async fn establish(
@@ -1103,8 +1229,9 @@ impl Link {
 		shared: &Weak<Shared>,
 		deadline: Duration,
 	) -> Result<(Session, Welcome), ConnectError> {
+		let start = Instant::now();
 		let mut route = None;
-		let attempt = async {
+		let login = async {
 			let hello = Request::Hello {
 				version:  wire::VERSION,
 				identity: None,
@@ -1129,12 +1256,21 @@ impl Link {
 			let replies = receive(&conn, recv);
 			let (frames, written) = write_control(send);
 			let histories = Histories::default();
-			let mut session = Session { conn, frames, written, replies, histories };
-			let welcome = welcome(&mut session, shared).await?;
-			Ok((session, welcome))
+			Ok(Session { conn, frames, written, replies, histories })
 		};
-		let outcome = tokio::time::timeout(deadline, attempt).await;
-		settle(outcome, route.as_ref(), deadline)
+		let outcome = tokio::time::timeout(deadline, login).await;
+		let mut session = settle(outcome, route.as_ref(), deadline)?;
+		let conn = session.conn.clone();
+		let watch = Watch::new(conn.streamed(), start, deadline, Instant::now());
+		let welcomed = watched(watch, &conn, welcome(&mut session, shared)).await;
+		match welcomed {
+			Ok(welcome) => Ok((session, welcome)),
+			Err(error) => {
+				// What the host still sends would only slow the next attempt.
+				conn.close(0, b"bye");
+				Err(error.via(route.as_ref()))
+			},
+		}
 	}
 
 	/// Resolves the host, dials it (noting the way in `route`), checks its
@@ -1324,6 +1460,37 @@ fn settle<T>(
 			}))
 		})
 		.map_err(|error| error.via(route))
+}
+
+/// Runs `work`, a handshake past its login on `conn`, while `watch` lets
+/// it, the host unheard for at most [`stall_after`] the round trip.
+async fn watched<T>(
+	mut watch: Watch,
+	conn: &Conn,
+	work: impl Future<Output = Result<T, ConnectError>> + Send,
+) -> Result<T, ConnectError> {
+	let mut work = std::pin::pin!(work);
+	let mut tick = tokio::time::interval(TICK);
+	tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+	loop {
+		tokio::select! {
+			outcome = &mut work => return outcome,
+			_ = tick.tick() => {
+				let quiet = stall_after(conn.rtt());
+				let checked = watch.check(conn.streamed(), Instant::now(), quiet);
+				checked.map_err(ConnectError::unreachable)?;
+			},
+		}
+	}
+}
+
+/// Waits out `backoff` before a reconnect attempt; true when the user
+/// asked to retry meanwhile (on `retry`), which ends it.
+async fn wait_out(backoff: Duration, retry: &mut mpsc::UnboundedReceiver<()>) -> bool {
+	tokio::select! {
+		() = tokio::time::sleep(backoff) => false,
+		Some(()) = retry.recv() => true,
+	}
 }
 
 /// What [`Link::pump`] ended with.
@@ -1557,7 +1724,8 @@ mod tests {
 	fn git_requests_queued_before_a_drop_never_reach_the_next_connection() {
 		let (tx, mut rx) = mpsc::unbounded_channel();
 		let rtt = Arc::new(AtomicU64::new(0));
-		let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt })));
+		let (retry, _) = mpsc::unbounded_channel();
+		let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt, retry })));
 		shared.welcomed(0, wire::GIT_LEVEL, None);
 		let client = Client::from_shared(Arc::clone(&shared));
 		let engine = client
@@ -1621,5 +1789,97 @@ mod tests {
 			history(2, "b again"),
 			history(1, "a again"),
 		]);
+	}
+
+	/// A welcome trickling in over a slow link goes on long past the
+	/// reconnect's deadline; once the host goes quiet, the attempt ends
+	/// after the stall window, not before.
+	#[test]
+	fn a_slow_welcome_goes_on_while_it_arrives_and_ends_once_the_host_goes_quiet() {
+		let start = Instant::now();
+		let at = |ms: u64| start + Duration::from_millis(ms);
+		// Logged in after 1 s of the 4 s.
+		let mut watch = Watch::new(10, start, RECONNECT_DEADLINE, at(1_000));
+		// A stream frame a second for a minute, checked every tick.
+		let mut heard = 10;
+		for ms in (1_000..61_000).step_by(250) {
+			if ms % 1_000 == 0 {
+				heard += 1;
+			}
+			assert_eq!(watch.check(heard, at(ms), STALL), Ok(()), "at {ms} ms");
+		}
+		// The last frame came at 60 s.
+		assert_eq!(watch.check(heard, at(62_750), STALL), Ok(()));
+		assert_eq!(watch.check(heard, at(63_000), STALL), Err(Late::Quiet(STALL)));
+	}
+
+	/// A host that sends nothing after the login fails the attempt at its
+	/// deadline: quiet longer than the stall window, but the deadline is
+	/// the least a welcome is given.
+	#[test]
+	fn a_host_silent_after_the_login_fails_at_the_deadline() {
+		let start = Instant::now();
+		let at = |ms: u64| start + Duration::from_millis(ms);
+		let mut watch = Watch::new(7, start, RECONNECT_DEADLINE, at(500));
+		assert_eq!(watch.check(7, at(3_750), STALL), Ok(()));
+		assert_eq!(watch.check(7, at(4_000), STALL), Err(Late::Quiet(STALL)));
+	}
+
+	/// A host that never stops trickling still gets a fresh attempt once
+	/// the handshake ran for [`WELCOME_MOST`].
+	#[test]
+	fn a_welcome_that_only_trickles_ends_at_the_cap() {
+		let start = Instant::now();
+		let mut watch = Watch::new(0, start, RECONNECT_DEADLINE, start);
+		let mut elapsed = Duration::ZERO;
+		let late = loop {
+			elapsed += TICK;
+			let heard = u64::try_from(elapsed.as_millis()).expect("millis");
+			if let Err(late) = watch.check(heard, start + elapsed, STALL) {
+				break late;
+			}
+		};
+		assert_eq!((elapsed, late), (WELCOME_MOST, Late::Slow));
+	}
+
+	/// The user's retry starts the count over: after attempts that wait
+	/// seconds apart, the next one is the first again and waits for
+	/// nothing.
+	#[test]
+	fn a_retry_starts_the_attempts_over_without_backoff() {
+		let mut retries = Retries::default();
+		let mut late = 0;
+		for _ in 0..6 {
+			late = retries.next_attempt();
+		}
+		assert!(backoff(late) >= Duration::from_secs(1), "attempt {late} waits");
+		retries.restart();
+		let first = retries.next_attempt();
+		assert_eq!((first, backoff(first)), (1, Duration::ZERO));
+	}
+
+	/// The user's retry, through the client as the host menus ask, ends
+	/// the wait before the next reconnect attempt at once, whatever its
+	/// backoff; unasked, the wait runs its course.
+	#[test]
+	fn a_retry_ends_the_wait_before_the_next_attempt() {
+		let (tx, _) = mpsc::unbounded_channel();
+		let (retry, mut asked) = mpsc::unbounded_channel();
+		let rtt = Arc::new(AtomicU64::new(0));
+		let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt, retry })));
+		let client = Client::from_shared(shared);
+		let runtime = tokio::runtime::Builder::new_current_thread()
+			.enable_time()
+			.build()
+			.expect("runtime");
+		runtime.block_on(async {
+			assert!(!wait_out(Duration::from_millis(10), &mut asked).await);
+			client.reconnect();
+			let long = wait_out(Duration::from_secs(3600), &mut asked);
+			let ended = tokio::time::timeout(Duration::from_secs(30), long)
+				.await
+				.expect("the retry ends the wait");
+			assert!(ended, "the wait ended for the retry");
+		});
 	}
 }

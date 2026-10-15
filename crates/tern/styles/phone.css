@@ -440,6 +440,21 @@ html.tn-phone {
 			}
 		}
 	}
+	/* a thumb-sized target that keeps the line's height */
+	.dw-retry {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		min-height: 36px;
+		margin: -8px 0;
+		padding: 0 10px;
+		border-radius: 999px;
+		font-weight: 550;
+		color: var(--accent-ink);
+		&:active {
+			background: var(--l1);
+		}
+	}
 	.dw-counts {
 		display: flex;
 		flex-wrap: wrap;

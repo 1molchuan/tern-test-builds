@@ -249,6 +249,9 @@ struct Sheet {
 	link:   Option<(&'static str, &'static str, String)>,
 	/// Tabs, sessions and running panes on the host.
 	counts: [usize; 3],
+	/// Whether it offers Retry: a remote host whose link is stalled,
+	/// reconnecting or failed.
+	retry:  bool,
 	/// The host's sessions, the current one first.
 	spaces: Vec<Space>,
 	/// The current session's parked panes.
@@ -697,6 +700,7 @@ fn sheet(app: &Tern) -> Sheet {
 /// Tab `tab`'s panes in reading order, when it is split (none otherwise).
 fn panes_of(s: &crate::session::Session, tab: &crate::session::Tab) -> Vec<PaneItem> {
 	let leaves = tab.root.leaves();
+		retry: host.is_some_and(|h| !h.is_local() && h.state.retryable()),
 	if leaves.len() < 2 {
 		return Vec::new();
 	}
@@ -759,6 +763,16 @@ fn sync_drawer(app: &mut Tern) {
 	}
 	ui.clear_children(d.spaces);
 	for space in &next.spaces {
+	if next.retry {
+		ui!(ui, d.handle =>
+			<button class="dw-retry" title={format!("Reconnect to {}", next.host)}
+				on:click={|app: &mut Tern, _| {
+					#[cfg(not(target_arch = "wasm32"))]
+					app.session.retry_host(app.session.current_host());
+					app.render();
+				}}>"Retry"</button>
+		);
+	}
 		list_space(ui, d.spaces, space);
 	}
 	ui.set_attr(d.parked, "hidden", next.parked == 0);

@@ -334,11 +334,12 @@ pub enum LinkState {
 	/// The connection still stands but the host has not been heard for a
 	/// few seconds (a network change, a dead Wi-Fi); requests queue and go
 	/// out when it answers again, or the link reconnects once the
-	/// connection times out.
+	/// connection times out or the user asks ([`Client::reconnect`]).
 	Stalled,
 	/// The connection dropped; trying again (requests queue meanwhile).
 	Reconnecting {
-		/// Attempts so far, from 1.
+		/// Attempts so far, from 1 (from 1 again once the user asks to
+		/// retry).
 		attempt: u32,
 		/// Why the last one failed.
 		error:   String,
@@ -365,6 +366,10 @@ pub(super) trait Transport: Send + Sync {
 	fn close(&self);
 	/// The smoothed round-trip time to the daemon, over a network.
 	fn rtt(&self) -> Option<Duration>;
+	/// Has a network link that is [`LinkState::Stalled`] or
+	/// [`LinkState::Reconnecting`] try a fresh connection now; nothing for a
+	/// local socket.
+	fn reconnect(&self) {}
 }
 
 /// The local daemon's socket (a named pipe on Windows).
@@ -3036,6 +3041,14 @@ impl Client {
 	/// predictive echo); `None` for the local one.
 	pub fn rtt(&self) -> Option<Duration> {
 		self.shared.transport.rtt()
+	}
+
+	/// Has a network link that is [`LinkState::Stalled`] or
+	/// [`LinkState::Reconnecting`] connect afresh now: a stalled connection
+	/// is dropped, and a reconnect's wait between attempts ends, its count
+	/// starting over. Nothing for a connected link or a local daemon.
+	pub fn reconnect(&self) {
+		self.shared.transport.reconnect();
 	}
 
 	/// Starts listing `path` on the daemon's machine (`~` is its user's

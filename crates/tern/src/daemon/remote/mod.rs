@@ -100,16 +100,27 @@
 //! [`Connected`](super::client::LinkState::Connected) again, with nothing
 //! to resync. A connection unheard for the idle timeout is lost: the client
 //! keeps its window and reconnects — the first attempt at once, then after
-//! 250 ms doubling to 2 s, each attempt given at most 4 s so a dead network
-//! gets fresh attempts often, a direct link's attempts guessing the round
-//! trip it last measured ([`tls::INITIAL_RTT`]) so a lost handshake packet
-//! is sent again after a few round trips rather than a second (resuming
-//! TLS; the handshake's first flight carries its hello as 0-RTT when it
-//! can), re-authenticates, and resyncs from fresh snapshots
+//! 250 ms doubling to 2 s, each attempt's login given at most 4 s so a dead
+//! network gets fresh attempts often, a direct link's attempts guessing the
+//! round trip it last measured ([`tls::INITIAL_RTT`]) so a lost handshake
+//! packet is sent again after a few round trips rather than a second
+//! (resuming TLS; the handshake's first flight carries its hello as 0-RTT
+//! when it can), re-authenticates, and resyncs from fresh snapshots
 //! ([`Update::Resync`](super::client::Update::Resync));
-//! requests made meanwhile are queued. A service stopping (`SIGTERM`: a
-//! restart, an upgrade) closes every connection saying `restarting`, so
-//! windows start reconnecting at once rather than after their idle timeout.
+//! requests made meanwhile are queued. The welcome behind the login (a
+//! connection's first one too) takes as long as the host keeps sending it,
+//! so a large session reaches a slow link: an attempt fails only once no
+//! stream data came for the stall window past its deadline, or after
+//! 2 minutes in all, and its connection is closed so the host stops
+//! sending. Attempts go on until one works (or the host refuses for good),
+//! however long the network is gone, and the window keeps its panes
+//! meanwhile. The user may retry a stalled or reconnecting link
+//! ([`Client::reconnect`](super::client::Client::reconnect)): a stalled
+//! connection is dropped for a fresh one, a wait between attempts ends,
+//! and the count starts over. A service stopping
+//! (`SIGTERM`: a restart, an upgrade) closes every connection saying
+//! `restarting`, so windows start reconnecting at once rather than after
+//! their idle timeout.
 //!
 //! # Authentication
 //!
