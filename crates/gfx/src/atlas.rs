@@ -1,9 +1,13 @@
 //! Glyph atlases: texture-array pages (2048² by default) with shelf packing
-//! and page-granular LRU eviction.
+//! and page-granular LRU eviction. Each array starts small and grows toward
+//! its page count as glyphs fill it ([`Sheet::grow`]).
 
 use rustc_hash::FxHashMap;
 
-use crate::scene::{GlyphKey, GlyphSource};
+use crate::{
+	Gpu,
+	scene::{GlyphKey, GlyphSource},
+};
 
 /// Atlas page edge in texels.
 const PAGE: u32 = 2048;
@@ -93,12 +97,16 @@ impl Page {
 	}
 }
 
-/// One texture array (A8 or RGBA) with its pages.
+/// One texture array (A8 or RGBA) with its pages: as many layers as
+/// `pages`, grown up to `max_pages` when every page is full.
 #[derive(Debug)]
 struct Sheet {
 	texture:   wgpu::Texture,
 	view:      wgpu::TextureView,
+	format:    wgpu::TextureFormat,
 	pages:     Vec<Page>,
+	/// Most layers the array grows to; beyond, full pages are evicted.
+	max_pages: u32,
 	bpp:       u32,
 	edge:      u32,
 	/// Last frame in which a glyph found no room (0: none yet).
@@ -109,34 +117,94 @@ struct Sheet {
 	backoff:   u64,
 }
 
+/// A `layers`-layer `edge`² array texture of `format` and its array view.
+fn array_texture(
+	device: &wgpu::Device,
+	format: wgpu::TextureFormat,
+	edge: u32,
+	layers: u32,
+) -> (wgpu::Texture, wgpu::TextureView) {
+	let texture = device.create_texture(&wgpu::TextureDescriptor {
+		label: Some("glyph atlas"),
+		size: wgpu::Extent3d {
+			width:                 edge,
+			height:                edge,
+			depth_or_array_layers: layers,
+		},
+		mip_level_count: 1,
+		sample_count: 1,
+		dimension: wgpu::TextureDimension::D2,
+		format,
+		usage: wgpu::TextureUsages::TEXTURE_BINDING
+			| wgpu::TextureUsages::COPY_DST
+			| wgpu::TextureUsages::COPY_SRC,
+		view_formats: &[],
+	});
+	let view = texture.create_view(&wgpu::TextureViewDescriptor {
+		dimension: Some(wgpu::TextureViewDimension::D2Array),
+		..Default::default()
+	});
+	(texture, view)
+}
+
 impl Sheet {
+	/// An array of `layers` pages that grows up to `max_pages`.
 	fn new(
 		device: &wgpu::Device,
 		format: wgpu::TextureFormat,
 		edge: u32,
 		layers: u32,
+		max_pages: u32,
 		bpp: u32,
 	) -> Self {
-		let texture = device.create_texture(&wgpu::TextureDescriptor {
-			label: Some("glyph atlas"),
-			size: wgpu::Extent3d {
-				width:                 edge,
-				height:                edge,
-				depth_or_array_layers: layers,
-			},
-			mip_level_count: 1,
-			sample_count: 1,
-			dimension: wgpu::TextureDimension::D2,
-			format,
-			usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-			view_formats: &[],
-		});
-		let view = texture.create_view(&wgpu::TextureViewDescriptor {
-			dimension: Some(wgpu::TextureViewDimension::D2Array),
-			..Default::default()
-		});
+		let (texture, view) = array_texture(device, format, edge, layers);
 		let pages = (0..layers).map(|_| Page::default()).collect();
-		Self { texture, view, pages, bpp, edge, overflow: 0, compacted: 0, backoff: 1 }
+		Self {
+			texture,
+			view,
+			format,
+			pages,
+			max_pages,
+			bpp,
+			edge,
+			overflow: 0,
+			compacted: 0,
+			backoff: 1,
+		}
+	}
+
+	/// Doubles the layers (at most `max_pages`) into a new texture holding
+	/// the old one's pages, copied on the GPU. Its own submission runs after
+	/// the uploads queued so far (they reach the old texture first, then the
+	/// copy) and before the frame's work, which samples the new texture
+	/// once a canvas rebinds it ([`Atlas::textures`]). Returns whether it
+	/// grew.
+	fn grow(&mut self, gpu: &Gpu) -> bool {
+		let old = self.pages.len() as u32;
+		let layers = (old * 2).min(self.max_pages);
+		if layers <= old {
+			return false;
+		}
+		tracing::debug!(from = old, to = layers, format = ?self.format, "growing the glyph atlas");
+		let (texture, view) = array_texture(&gpu.device, self.format, self.edge, layers);
+		let label = Some("glyph atlas growth");
+		let mut encoder = gpu
+			.device
+			.create_command_encoder(&wgpu::CommandEncoderDescriptor { label });
+		encoder.copy_texture_to_texture(
+			self.texture.as_image_copy(),
+			texture.as_image_copy(),
+			wgpu::Extent3d {
+				width:                 self.edge,
+				height:                self.edge,
+				depth_or_array_layers: old,
+			},
+		);
+		gpu.queue.submit([encoder.finish()]);
+		self.texture = texture;
+		self.view = view;
+		self.pages.resize_with(layers as usize, Page::default);
+		true
 	}
 
 	/// Starts `frame`. Right after a frame in which a glyph found no room,
@@ -166,13 +234,28 @@ impl Sheet {
 		true
 	}
 
-	/// Allocates `w x h`, evicting the least recently used page not touched in
-	/// `frame` when full. Returns the slot and the evicted page, if any.
-	fn alloc(&mut self, w: u32, h: u32, frame: u64) -> Option<(u32, u32, u32, Option<u32>)> {
-		for (i, p) in self.pages.iter_mut().enumerate() {
-			if let Some((x, y)) = p.alloc(w, h, self.edge) {
-				p.last_used = frame;
-				return Some((i as u32, x, y, None));
+	/// Allocates `w x h`, growing the array when full ([`Self::grow`]) and,
+	/// once it cannot, evicting the least recently used page not touched in
+	/// `frame`. Returns the slot and the evicted page, if any.
+	fn alloc(
+		&mut self,
+		gpu: &Gpu,
+		w: u32,
+		h: u32,
+		frame: u64,
+	) -> Option<(u32, u32, u32, Option<u32>)> {
+		let mut from = 0;
+		loop {
+			for (i, p) in self.pages.iter_mut().enumerate().skip(from) {
+				if let Some((x, y)) = p.alloc(w, h, self.edge) {
+					p.last_used = frame;
+					return Some((i as u32, x, y, None));
+				}
+			}
+			// Only the new pages can take it.
+			from = self.pages.len();
+			if !self.grow(gpu) {
+				break;
 			}
 		}
 		let (victim, _) = self
@@ -198,6 +281,9 @@ pub struct Atlas {
 	/// Bumped whenever placed glyphs move or vanish (page eviction, clear):
 	/// slots read under one epoch stay valid while it lasts.
 	epoch:    u64,
+	/// Bumped whenever a sheet grows into a new texture: bind groups made
+	/// under an earlier count sample the old textures.
+	textures: u64,
 	/// Glyphs that found no room (every page in use this frame) so far.
 	unplaced: u64,
 }
@@ -231,27 +317,23 @@ impl GlyphSlot {
 }
 
 impl Atlas {
-	/// Creates both texture arrays with `geo`'s page size and counts.
-	pub fn new(device: &wgpu::Device, geo: AtlasGeometry) -> Self {
+	/// Creates both texture arrays with `geo`'s page size, each with its
+	/// first `min_layers` pages; they grow to `geo`'s counts on demand.
+	/// (OpenGL takes a one-layer array for a plain 2D texture, so it needs
+	/// a `min_layers` of 2.)
+	pub fn new(device: &wgpu::Device, geo: AtlasGeometry, min_layers: u32) -> Self {
 		let edge = geo.page.clamp(16, device.limits().max_texture_dimension_2d);
-		let layers = |n: u32| n.clamp(1, device.limits().max_texture_array_layers);
+		let max = |n: u32| n.clamp(1, device.limits().max_texture_array_layers);
+		let sheet = |format, pages: u32, bpp| {
+			let max_pages = max(pages);
+			Sheet::new(device, format, edge, min_layers.clamp(1, max_pages), max_pages, bpp)
+		};
 		Self {
-			mono:     Sheet::new(
-				device,
-				wgpu::TextureFormat::R8Unorm,
-				edge,
-				layers(geo.mono_pages),
-				1,
-			),
-			color:    Sheet::new(
-				device,
-				wgpu::TextureFormat::Rgba8Unorm,
-				edge,
-				layers(geo.color_pages),
-				4,
-			),
+			mono:     sheet(wgpu::TextureFormat::R8Unorm, geo.mono_pages, 1),
+			color:    sheet(wgpu::TextureFormat::Rgba8Unorm, geo.color_pages, 4),
 			glyphs:   FxHashMap::default(),
 			epoch:    0,
+			textures: 0,
 			unplaced: 0,
 		}
 	}
@@ -271,6 +353,12 @@ impl Atlas {
 	/// The current epoch: slots read under an earlier one may be stale.
 	pub const fn epoch(&self) -> u64 {
 		self.epoch
+	}
+
+	/// Counts the sheets' texture replacements: a bind group of the views
+	/// made under another count is stale.
+	pub const fn textures(&self) -> u64 {
+		self.textures
 	}
 
 	/// How many lookups so far found no room for their glyph.
@@ -344,7 +432,7 @@ impl Atlas {
 	/// `None` for inkless glyphs or when every page is in use this frame.
 	pub fn get(
 		&mut self,
-		queue: &wgpu::Queue,
+		gpu: &Gpu,
 		source: &mut dyn GlyphSource,
 		key: GlyphKey,
 		frame: u64,
@@ -379,7 +467,12 @@ impl Atlas {
 			self.glyphs.insert(key.0, None);
 			return None;
 		}
-		let Some((page, x, y, evicted)) = sheet.alloc(w, h, frame) else {
+		let layers = sheet.pages.len();
+		let placed = sheet.alloc(gpu, w, h, frame);
+		if sheet.pages.len() != layers {
+			self.textures += 1;
+		}
+		let Some((page, x, y, evicted)) = placed else {
 			sheet.overflow = frame;
 			if self.unplaced == 0 {
 				tracing::warn!(
@@ -392,7 +485,7 @@ impl Atlas {
 			self.unplaced += 1;
 			return None;
 		};
-		queue.write_texture(
+		gpu.queue.write_texture(
 			wgpu::TexelCopyTextureInfo {
 				texture:   &sheet.texture,
 				mip_level: 0,

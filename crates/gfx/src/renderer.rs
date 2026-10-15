@@ -1188,9 +1188,15 @@ impl Renderer {
 	pub fn with_atlas_geometry(gpu: &Gpu, geometry: AtlasGeometry) -> Self {
 		let device = &gpu.device;
 		let pipes = Pipelines::new(device);
-		let atlas = Atlas::new(device, geometry);
+		let info = gpu.adapter.get_info();
+		let min_layers = if info.backend == wgpu::Backend::Gl {
+			2
+		} else {
+			1
+		};
+		let atlas = Atlas::new(device, geometry, min_layers);
 		let dummy = create_target(device, &pipes.tex_layout, 1, 1);
-		let split = splits_frame_data(&gpu.adapter.get_info());
+		let split = splits_frame_data(&info);
 		if split {
 			tracing::info!("splitting per-frame data into a buffer per binding for this adapter");
 		}
@@ -1400,6 +1406,22 @@ impl Renderer {
 	/// texture stays for a while for [`Self::upload_image`] to reuse.
 	pub fn remove_image(&mut self, id: ImageId) {
 		shared_mut(&mut self.sh).remove_image(id);
+	}
+
+	/// Drops fragment `id`'s canvas now (its source is gone for good) rather
+	/// than keeping it hidden until the retention budget or age drops it; its
+	/// textures go to the free targets other canvases reuse. A later frame
+	/// drawing `id` starts its canvas over. Between frames.
+	pub fn remove_fragment(&mut self, id: FragmentId) {
+		self.fragments.remove(&self.sh, id);
+	}
+
+	/// Drops the canvases of fragments no window frame drew for longer than
+	/// they are kept (wall time: idle windows age them too); returns how long
+	/// until the next one would go, to run this again then (`None`: none is
+	/// left). Window frames do it themselves. Between frames.
+	pub fn trim_fragments(&mut self) -> Option<std::time::Duration> {
+		self.fragments.trim(&self.sh, web_time::Instant::now())
 	}
 
 	/// Renders `scene` at `scale` device px per logical px and presents it,

@@ -4,7 +4,8 @@
 //! encodes what it planned. The window draws the root canvas, every side
 //! render a scratch canvas of its size, and every [`Fragment`] a canvas of its
 //! own ([`Fragments`]), planned only when the fragment changed and kept warm
-//! while no frame draws it, within a byte budget ([`Fragments::end_frame`]).
+//! while no frame draws it, within a byte budget and an age
+//! ([`Fragments::end_frame`]).
 //! Scene traversal (`Canvas::plan`) lives in `plan.rs`.
 //!
 //! Threading. A frame starts with a serial prepass on the caller's thread
@@ -50,11 +51,15 @@
 //! dropped canvas. So free textures move between canvases, and none is
 //! handed to another canvas while an operation of its frame may name it.
 
-use std::sync::{Arc, Weak};
+use std::{
+	sync::{Arc, Weak},
+	time::Duration,
+};
 
 use parking_lot::Mutex;
 use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_color::Rgba;
+use web_time::Instant;
 use wgpu::util::StagingBelt;
 
 use crate::{
@@ -77,12 +82,15 @@ const MAX_DEPTH: usize = 16;
 /// Most resident texel bytes ([`Canvas::resident_bytes`]) the canvases of
 /// fragments the last window frame did not draw keep between them: a pane
 /// switched back to finds its canvas warm. Beyond it the least recently
-/// drawn are dropped ([`Fragments::end_frame`]).
-const RETAIN_BYTES: u64 = 256 << 20;
-/// Window frames a canvas no window frame drew is kept at most (about 30 s
-/// of frames at 120 Hz; frames only count while something draws), so
-/// canvases of fragments gone for good do not hold their targets forever.
-const RETAIN_FRAMES: u64 = 3600;
+/// drawn are dropped ([`Fragments::end_frame`]). Every renderer (window)
+/// has its own, so it stays small: a few hidden panes of a large window.
+const RETAIN_BYTES: u64 = 64 << 20;
+/// Wall time a canvas no window frame drew is kept at most, also while no
+/// frame runs ([`Fragments::trim`]), so hidden tabs and fragments gone for
+/// good do not hold their targets. The tradeoff: a pane shown again after
+/// longer re-renders in full on its first frame back (a few ms), where a
+/// warm canvas would have drawn only what changed.
+const RETAIN_AGE: Duration = Duration::from_secs(30);
 /// Estimated render cost (ms) per scene command of a canvas without a
 /// measured render to go by (never rendered, or redrawing in full).
 #[cfg(not(target_arch = "wasm32"))]
@@ -406,6 +414,9 @@ pub struct Canvas {
 	/// This plan's instances, data and uniforms on the GPU.
 	frame_buf: FrameBuf,
 	main_bind: wgpu::BindGroup,
+	/// The atlas texture count ([`crate::atlas::Atlas::textures`]) the
+	/// glyph views of `main_bind` are of.
+	main_atlas: u64,
 	pub(crate) filter_bind: wgpu::BindGroup,
 	/// Multisampled stand-ins of pass targets (MSAA on).
 	shadows: Vec<Shadow>,
@@ -501,7 +512,7 @@ fn place_glyphs(
 		let unplaced = sh.atlas.unplaced();
 		let mut pages = Some(0);
 		for g in &scene.glyphs[range.clone()] {
-			if let Some(slot) = sh.atlas.get(&gpu.queue, glyphs, g.key, frame) {
+			if let Some(slot) = sh.atlas.get(gpu, glyphs, g.key, frame) {
 				pages = pages.zip(slot.page_set()).map(|(a, b)| a | b);
 			}
 		}
@@ -649,6 +660,7 @@ impl Canvas {
 			sh.split,
 		);
 		let main_bind = make_main_bind(device, sh, &frame_buf);
+		let main_atlas = sh.atlas.textures();
 		let filter_bind = make_filter_bind(device, sh, &frame_buf);
 		Self {
 			frame_target: None,
@@ -681,6 +693,7 @@ impl Canvas {
 			belt: StagingBelt::new(device.clone(), BELT_CHUNK),
 			frame_buf,
 			main_bind,
+			main_atlas,
 			filter_bind,
 			shadows: Vec::new(),
 			msaa_ops: Vec::new(),
@@ -1140,7 +1153,12 @@ impl Canvas {
 		let buf = &mut self.frame_buf;
 		if buf.ensure(device, sizes) {
 			self.main_bind = make_main_bind(device, sh, buf);
+			self.main_atlas = sh.atlas.textures();
 			self.filter_bind = make_filter_bind(device, sh, buf);
+		} else if self.main_atlas != sh.atlas.textures() {
+			// The glyph atlas grew into new textures.
+			self.main_bind = make_main_bind(device, sh, buf);
+			self.main_atlas = sh.atlas.textures();
 		}
 		let globals = &self.globals;
 		// Each pass's globals open a dynamic-offset slot; the rest of the slot
@@ -1601,6 +1619,10 @@ pub struct FragCanvas {
 	generation:        u64,
 	/// Last frame that referenced it.
 	used:              u64,
+	/// When a frame last referenced it.
+	shown:             Instant,
+	/// The last window frame drew it ([`Fragments::end_frame`]).
+	on_screen:         bool,
 	/// Last frame that planned it.
 	planned:           u64,
 	/// What parents read of its last plan (`None` before the first).
@@ -1698,7 +1720,7 @@ type Encoded = (wgpu::CommandBuffer, u32, bool);
 
 /// The canvases of the fragments frames draw, by [`FragmentId`]. Canvases a
 /// window frame did not draw stay, unplanned, within [`RETAIN_BYTES`] and
-/// [`RETAIN_FRAMES`] ([`Self::end_frame`]).
+/// [`RETAIN_AGE`] ([`Self::end_frame`], [`Self::trim`]).
 #[derive(Debug, Default)]
 pub struct Fragments {
 	map:    FxHashMap<FragmentId, FragCanvas>,
@@ -1715,24 +1737,24 @@ pub struct Fragments {
 struct Hidden {
 	/// The fragment the canvas draws.
 	id:    FragmentId,
-	/// Last frame that drew it.
-	used:  u64,
+	/// When a frame last drew it.
+	shown: Instant,
 	/// Its resident texel bytes ([`Canvas::resident_bytes`]).
 	bytes: u64,
 }
 
 /// Orders `hidden` most recently drawn first and returns how many of them
-/// window frame `frame` keeps: the longest such prefix holding at most
-/// `budget` bytes and no canvas undrawn for more than `max_age` frames. The
-/// rest, the least recently drawn, are dropped.
-fn retained(frame: u64, budget: u64, max_age: u64, hidden: &mut [Hidden]) -> usize {
-	hidden.sort_unstable_by(|a, b| b.used.cmp(&a.used).then(b.id.get().cmp(&a.id.get())));
+/// are kept at `now`: the longest such prefix holding at most `budget`
+/// bytes and no canvas undrawn for more than `max_age`. The rest, the least
+/// recently drawn, are dropped.
+fn retained(now: Instant, budget: u64, max_age: Duration, hidden: &mut [Hidden]) -> usize {
+	hidden.sort_unstable_by(|a, b| b.shown.cmp(&a.shown).then(b.id.get().cmp(&a.id.get())));
 	let mut bytes = 0u64;
 	hidden
 		.iter()
 		.position(|h| {
 			bytes = bytes.saturating_add(h.bytes);
-			bytes > budget || frame.saturating_sub(h.used) > max_age
+			bytes > budget || now.saturating_duration_since(h.shown) > max_age
 		})
 		.unwrap_or(hidden.len())
 }
@@ -1824,7 +1846,7 @@ impl FragCanvas {
 
 	/// A canvas never planned, the `born`-th made: its generations start at
 	/// `born << 32`, apart from every earlier canvas's.
-	fn new(device: &wgpu::Device, sh: &Shared, born: u64) -> Self {
+	fn new(device: &wgpu::Device, sh: &Shared, born: u64, now: Instant) -> Self {
 		Self {
 			canvas:     Canvas::new(device, sh),
 			version:    0,
@@ -1837,6 +1859,8 @@ impl FragCanvas {
 			complete:   true,
 			generation: born << 32,
 			used:       0,
+			shown:      now,
+			on_screen:  false,
 			planned:    0,
 			published:  None,
 			next:       None,
@@ -2079,6 +2103,7 @@ impl Fragments {
 		// own canvas's scale.
 		let max = sh.max_dim as f32;
 		let frame = sh.frame;
+		let now = Instant::now();
 		let mut wanted: FxHashMap<FragmentId, f32> = FxHashMap::default();
 		let want = |wanted: &mut FxHashMap<FragmentId, f32>, id: FragmentId, s: f32| {
 			let w = wanted.entry(id).or_insert(0.0);
@@ -2139,9 +2164,10 @@ impl Fragments {
 			let born = &mut self.born;
 			let f = self.map.entry(id).or_insert_with(|| {
 				*born += 1;
-				FragCanvas::new(device, sh, *born)
+				FragCanvas::new(device, sh, *born, now)
 			});
 			f.used = frame;
+			f.shown = now;
 			f.ideal = ideal;
 			let deps = f.image_deps(frag, &sh.images);
 			let own = f.canvas.full_redraw
@@ -2481,10 +2507,9 @@ impl Fragments {
 	/// Ends `frame` for the canvases planned in it and ages the free pool
 	/// targets of the others. With `evict` (a window frame), the canvases no
 	/// reference of the frame drew stay unplanned, their targets and caches
-	/// kept for when they show again, but only the most recently drawn
-	/// within [`RETAIN_BYTES`] and none undrawn for more than
-	/// [`RETAIN_FRAMES`] ([`retained`]): the rest are dropped, their targets
-	/// handed to the renderer-wide recycler.
+	/// kept for when they show again (their multisampled shadows dropped:
+	/// the next plan loads from the target), but only within the budget of
+	/// [`Self::trim`].
 	pub(crate) fn end_frame(&mut self, sh: &Shared, frame: u64, evict: bool) {
 		for f in self.map.values_mut() {
 			if f.planned == frame {
@@ -2492,28 +2517,53 @@ impl Fragments {
 			} else {
 				f.canvas.age_pool(&sh.recycler, frame);
 			}
+			if evict {
+				f.on_screen = f.used == frame;
+				if !f.on_screen {
+					f.canvas.drop_shadows();
+				}
+			}
 		}
-		if !evict {
-			return;
+		if evict {
+			self.trim(sh, Instant::now());
 		}
+	}
+
+	/// Between frames, drops the canvases the last window frame did not draw
+	/// beyond the most recently drawn within [`RETAIN_BYTES`] and
+	/// [`RETAIN_AGE`] at `now` ([`retained`]), their targets handed to the
+	/// renderer-wide recycler. Returns how long until the oldest left
+	/// outlives the age (`None`: none is left).
+	pub(crate) fn trim(&mut self, sh: &Shared, now: Instant) -> Option<Duration> {
 		let Self { map, hidden, .. } = self;
 		hidden.clear();
 		hidden.extend(
 			map.iter()
-				.filter(|(_, f)| f.used != frame)
-				.map(|(&id, f)| Hidden { id, used: f.used, bytes: f.canvas.resident_bytes() }),
+				.filter(|(_, f)| !f.on_screen)
+				.map(|(&id, f)| Hidden { id, shown: f.shown, bytes: f.canvas.resident_bytes() }),
 		);
-		let keep = retained(frame, RETAIN_BYTES, RETAIN_FRAMES, &mut hidden[..]);
+		let keep = retained(now, RETAIN_BYTES, RETAIN_AGE, &mut hidden[..]);
 		for h in &hidden[keep..] {
 			if let Some(mut f) = map.remove(&h.id) {
 				tracing::debug!(
 					id = ?h.id,
 					bytes = h.bytes,
-					unused = frame.saturating_sub(h.used),
+					hidden_s = now.saturating_duration_since(h.shown).as_secs_f64(),
 					"fragment canvas dropped"
 				);
 				f.canvas.recycle_into(&sh.recycler);
 			}
+		}
+		let oldest = hidden[..keep].last()?;
+		Some(RETAIN_AGE.saturating_sub(now.saturating_duration_since(oldest.shown)))
+	}
+
+	/// Between frames, drops fragment `id`'s canvas, its targets handed to
+	/// the renderer-wide recycler.
+	pub(crate) fn remove(&mut self, sh: &Shared, id: FragmentId) {
+		if let Some(mut f) = self.map.remove(&id) {
+			tracing::debug!(?id, bytes = f.canvas.resident_bytes(), "fragment canvas removed");
+			f.canvas.recycle_into(&sh.recycler);
 		}
 	}
 }
@@ -2964,31 +3014,62 @@ mod tests {
 		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1, "a new version replans");
 	}
 
+	/// A hidden canvas ages by wall time, between frames too, and a removed
+	/// fragment's canvas goes at once; drawn again, it starts over.
+	#[test]
+	fn hidden_canvases_age_without_frames_and_removed_ones_go_at_once() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let (kept, removed) = (FragmentId::next(), FragmentId::next());
+		let rect = Rect::new(8.0, 8.0, 40.0, 30.0);
+		let mut both = Scene::new();
+		both.fragment(rect, &fragment(1, kept));
+		both.fragment(Rect::new(8.0, 40.0, 40.0, 20.0), &fragment(1, removed));
+		assert_eq!(frame(&mut renderer, &gpu, &both).canvases, 2);
+		renderer.remove_fragment(removed);
+		assert!(renderer.fragments.get(removed).is_none(), "a removed fragment's canvas goes");
+		assert!(renderer.fragments.get(kept).is_some());
+		frame(&mut renderer, &gpu, &Scene::new());
+		let now = Instant::now();
+		let due = renderer.fragments.trim(&renderer.sh, now);
+		assert!(due.is_some_and(|d| d <= RETAIN_AGE), "a hidden canvas stays for a while");
+		assert!(renderer.fragments.get(kept).is_some());
+		let later = now + RETAIN_AGE + Duration::from_secs(1);
+		assert_eq!(renderer.fragments.trim(&renderer.sh, later), None, "none is left");
+		assert!(renderer.fragments.get(kept).is_none(), "an old hidden canvas goes unframed");
+		let t = frame(&mut renderer, &gpu, &both);
+		assert_eq!(t.canvases, 2, "both draw anew");
+	}
+
 	/// Hidden canvases stay most recently drawn first while they fit the
 	/// byte budget and are young enough; the least recently drawn go first.
 	#[test]
 	fn hidden_canvases_keep_the_most_recently_drawn_within_budget_and_age() {
 		let ids: Vec<FragmentId> = (0..4).map(|_| FragmentId::next()).collect();
-		let h = |i: usize, used: u64, bytes: u64| Hidden { id: ids[i], used, bytes };
+		let start = Instant::now();
+		let at = |s: u64| start + Duration::from_secs(s);
+		let h = |i: usize, shown: u64, bytes: u64| Hidden { id: ids[i], shown: at(shown), bytes };
+		let (now, long) = (at(100), Duration::from_secs(1000));
 		let mut hidden = [h(0, 99, 40), h(1, 90, 40), h(2, 95, 40), h(3, 50, 40)];
-		assert_eq!(retained(100, 100, 1000, &mut hidden), 2, "two fit 100 bytes");
+		assert_eq!(retained(now, 100, long, &mut hidden), 2, "two fit 100 bytes");
 		assert_eq!(
 			hidden.map(|h| h.id),
 			[ids[0], ids[2], ids[1], ids[3]],
 			"most recently drawn first: the least recently drawn are dropped"
 		);
 		let mut hidden = [h(1, 90, 40), h(0, 99, 60)];
-		assert_eq!(retained(100, 100, 1000, &mut hidden), 2, "exactly the budget stays");
+		assert_eq!(retained(now, 100, long, &mut hidden), 2, "exactly the budget stays");
 		let mut hidden = [h(2, 10, 1), h(0, 99, 1), h(1, 90, 1)];
-		assert_eq!(retained(100, 100, 50, &mut hidden), 2, "a canvas undrawn too long goes");
+		let age = Duration::from_secs(50);
+		assert_eq!(retained(now, 100, age, &mut hidden), 2, "a canvas undrawn too long goes");
 		assert_eq!(hidden[2].id, ids[2]);
 		let mut hidden = [h(0, 99, 200), h(1, 98, 1)];
 		assert_eq!(
-			retained(100, 100, 1000, &mut hidden),
+			retained(now, 100, long, &mut hidden),
 			0,
 			"one canvas beyond the budget goes with every older one"
 		);
-		assert_eq!(retained(100, 100, 1000, &mut []), 0);
+		assert_eq!(retained(now, 100, long, &mut []), 0);
 	}
 
 	/// A prepass of the recording the last prepass had keeps its content

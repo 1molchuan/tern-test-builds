@@ -1333,6 +1333,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				sample.web = web;
 				sample.gfx = self.renderer.frame_timings();
 			}
+			// Hidden panes' canvases age by wall time: wake to drop them
+			// even when nothing draws.
+			if let Some(due) = self.renderer.trim_fragments() {
+				host.request_frame_after(due.as_secs_f64());
+			}
 		}
 		// Command buffers that hung since the last frame (the GPU was
 		// reset): the app may move off the device.

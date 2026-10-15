@@ -367,6 +367,9 @@ pub struct PaintState {
 	/// turned on again (the renderer then finds its canvas) and dropped with
 	/// the node.
 	parked: FxHashMap<NodeId, (gfx::FragmentId, u64)>,
+	/// Renderer canvases of fragment roots removed since the last build,
+	/// which drops them ([`gfx::Renderer::remove_fragment`]).
+	removed_fragments: Vec<gfx::FragmentId>,
 	/// Recordings [`crate::Ui::record_fragment_then`] asked the next build
 	/// for, by ticket.
 	pub(crate) fragment_requests: Vec<(u64, NodeId)>,
@@ -491,12 +494,13 @@ impl PaintState {
 	}
 
 	/// Drops a removed node's typed effects, owned image leases and
-	/// fragment state.
+	/// fragment state; the next build drops its renderer canvas.
 	pub(crate) fn remove_effects(&mut self, node: NodeId) {
 		self.effects.remove(&node);
 		self.extensions.remove(node);
-		self.fragments.get_mut().remove(&node);
-		self.parked.remove(&node);
+		let fragment = self.fragments.get_mut().remove(&node).map(|state| state.id);
+		let parked = self.parked.remove(&node).map(|(id, _)| id);
+		self.removed_fragments.extend(fragment.or(parked));
 	}
 
 	/// Whether `node` is a fragment root ([`Document::set_fragment`]).
@@ -1219,6 +1223,10 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	let frame = doc.paint.frame;
 	invalidate(doc, frame);
 	extension::prepare(doc, gpu, renderer);
+	// Closed panes and the like: their canvases go now, not when they age.
+	for id in doc.paint.removed_fragments.drain(..) {
+		renderer.remove_fragment(id);
+	}
 	refresh_fragments(doc, renderer);
 	doc.paint.dirty = false;
 	let built = doc.paint.order.built.get();
