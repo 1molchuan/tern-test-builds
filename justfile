@@ -446,11 +446,32 @@ tern-ios-signed *args:
     grep -E 'Finished `|Tern.app$' "$log"
     codesign --verify --strict target/ios/device/Tern.app && echo signed-ok
 
-# Build a signed release Tern.app and install it on DEVICE (a name or id from `xcrun devicectl list devices`).
+# DEVICE is a name or id from `xcrun devicectl list devices`; without it, the one paired iPhone/iPad.
+# Build a signed release Tern.app (`tern-ios-signed`), install it on DEVICE and launch it.
 [group('ios')]
-tern-ios-install device:
-    tools/ios/build.sh device --release
-    DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" xcrun devicectl device install app --device '{{ device }}' target/ios/device/Tern.app
+tern-ios-run device="": (tern-ios-signed "--release")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+    device='{{ device }}'
+    if [[ -z $device ]]; then
+        json=$(mktemp)
+        trap 'rm -f "$json"' EXIT
+        xcrun devicectl list devices --quiet --json-output "$json"
+        ids=$(jq -r '.result.devices[] | select(.hardwareProperties.reality == "physical"
+            and .hardwareProperties.platform == "iOS" and .connectionProperties.pairingState == "paired")
+            | .hardwareProperties.udid' "$json")
+        if [[ $(grep -c . <<<"$ids") != 1 ]]; then
+            echo "tern-ios-run: pass DEVICE; paired iOS devices: ${ids:-none}" >&2
+            exit 1
+        fi
+        device=$ids
+    fi
+    app=target/ios/device/Tern.app
+    xcrun devicectl device install app --quiet --device "$device" "$app"
+    bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+    xcrun devicectl device process launch --quiet --device "$device" --terminate-existing "$bundle"
+    echo "launched $bundle on $device"
 
 # Build Tern.app for the simulator, install, launch it (args after `--` go to Tern) and screenshot.
 [group('ios')]

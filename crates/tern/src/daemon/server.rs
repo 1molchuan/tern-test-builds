@@ -143,6 +143,9 @@ const FOLLOW_EVERY: Duration = Duration::from_secs(2);
 const PASSWORD_EVERY: Duration = Duration::from_millis(200);
 /// The id block each window gets (see [`Reply::Welcome`]).
 const ID_BLOCK: u64 = 1 << 32;
+/// The snapshot size past which an older network window gets the screen
+/// bare first ([`wire::LATE_SNAPSHOTS`]); a grid alone stays well below.
+const BARE_OVER: usize = 64 << 10;
 /// Most Files tree sessions one client may keep open.
 const MAX_TREES: usize = 8;
 /// Most screen sharing sessions one client may keep open.
@@ -3589,17 +3592,29 @@ impl Daemon {
 			room: crate::limits::this_room(),
 		}];
 		if screens {
+			// An older network window waits for every screen before it
+			// connects: a large one goes bare first, whole after the rest.
+			let bare_first = kind == ClientKind::Remote && version < wire::LATE_SNAPSHOTS;
+			let mut whole = Vec::new();
 			for &(pane, p) in &shown {
 				let screen = p.term.screen();
-				frames.push(Reply::Snapshot {
+				let snapshot = |bytes: Vec<u8>| Reply::Snapshot {
 					pane,
 					cols: screen.cols(),
 					rows: screen.rows(),
 					exited: p.exited,
 					keep_open: p.keep_open,
-					screen: Bytes::from(screen.save()),
-				});
+					screen: Bytes::from(bytes),
+				};
+				let saved = screen.save();
+				if bare_first && saved.len() > BARE_OVER {
+					frames.push(snapshot(screen.save_bare()));
+					whole.push(snapshot(saved));
+				} else {
+					frames.push(snapshot(saved));
+				}
 			}
+			frames.extend(whole);
 			for &(pane, p) in &shown {
 				let screen = p.term.screen();
 				frames.push(Reply::History {
@@ -6015,6 +6030,114 @@ done
 			.and_then(|t| t.props().get("age").and_then(Value::as_f64))
 			.expect("the timer's age");
 		assert!(age >= 400.0, "the timer restarted at {age} ms");
+		daemon.note(Note::Request(1, Request::Kill { pane }));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn an_older_network_window_gets_a_large_screen_bare_first_then_whole() {
+		use stencil_term::{Config, Screen};
+
+		let run = tempfile::tempdir().expect("run dir");
+		let (wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(&run.path().join("daemon.sock"), Store::new(None), notes);
+		let chain = Identity::chain(
+			Vec::new(),
+			Hop::new("SHA256:k", Method::SshKey, "100.64.0.2", "server", "me"),
+		);
+		let hello = |version| Request::Hello {
+			version,
+			identity: Some(chain.clone()),
+			kind: ClientKind::Window,
+			window: String::new(),
+			fresh: false,
+		};
+		let first = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello(wire::VERSION)));
+		daemon.note(Note::Request(1, Request::Surfaces {
+			enabled:       true,
+			dark:          false,
+			reduce_motion: false,
+			lenses:        false,
+			complete:      false,
+			hour12:        false,
+		}));
+		heard(&first);
+		// A surface holding more than a grid ever does (an omp chat).
+		let open = "\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\"}\x1b\\";
+		let text = "x".repeat(BARE_OVER * 2);
+		let frame = format!(
+			"\x1b_tsp;f;{{\"sf\":\"s1\",\"s\":1,\"ops\":[[\"add\",\"main\",\"s1\",null,{{\"id\":\"\
+			 main\",\"k\":\"text\",\"p\":{{\"text\":\"{text}\"}}}}]]}}\x1b\\"
+		);
+		let pane = 5;
+		let spawn = Spawn {
+			pane,
+			cwd: run.path().to_string_lossy().into_owned(),
+			program: String::from("/bin/sh"),
+			args: ["-c", r#"printf '%s%s' "$1" "$2"; sleep 30"#, "sh", open, &frame]
+				.map(String::from)
+				.to_vec(),
+			cols: 80,
+			rows: 24,
+			theme: None,
+			keep_open: false,
+			prompt: None,
+			plugin: None,
+			limits: None,
+		};
+		daemon.note(Note::Request(1, Request::Spawn(spawn)));
+		run_until(&mut daemon, &wakeup, &[], |daemon, _| {
+						let screen = daemon.panes[&pane].term.screen();
+			screen.surfaces().iter().any(|s| s.id() == "s1" && s.doc().get("main").is_some())
+		});
+		let surfaced = |bytes: &Bytes| {
+			let screen = Screen::restore(bytes, Config::default()).expect("restores");
+			screen.surfaces().iter().any(|s| s.id() == "s1")
+		};
+		// What each frame is and how big, for a failure to show.
+		let sizes = |frames: &[Reply]| -> Vec<(&'static str, usize)> {
+			frames
+				.iter()
+				.map(|r| match r {
+					Reply::Snapshot { screen, .. } => ("snapshot", screen.len()),
+					Reply::History { bytes, .. } => ("history", bytes.len()),
+					_ => ("other", 0),
+				})
+				.collect()
+		};
+		// The pane's frames, in the order they go out (one stream per pane).
+		let mine = |replies: Vec<Reply>| -> Vec<Reply> {
+			replies
+				.into_iter()
+				.filter(|r| matches!(r, Reply::Snapshot { pane: p, .. } | Reply::History { pane: p, .. } if *p == pane))
+				.collect()
+		};
+
+		// An older one waits for every screen: it gets this one small first,
+		// then whole, its scrollback behind both.
+		let older = join(&mut daemon, 2);
+		daemon.note(Note::Request(2, hello(wire::LATE_SNAPSHOTS - 1)));
+		let frames = mine(heard(&older));
+		let [
+			Reply::Snapshot { screen: bare, .. },
+			Reply::Snapshot { screen: whole, .. },
+			Reply::History { .. },
+		] = &frames[..]
+		else {
+			panic!("bare, whole, then scrollback: {:?}", sizes(&frames));
+		};
+		assert!(bare.len() < BARE_OVER && !surfaced(bare), "bare: {} B", bare.len());
+		assert!(surfaced(whole), "the whole screen carries the surface");
+
+		// A current one takes screens as they come: only the whole one.
+		let current = join(&mut daemon, 3);
+		daemon.note(Note::Request(3, hello(wire::VERSION)));
+		let frames = mine(heard(&current));
+		let [Reply::Snapshot { screen, .. }, Reply::History { .. }] = &frames[..] else {
+			panic!("one screen, then scrollback: {:?}", sizes(&frames));
+		};
+		assert!(surfaced(screen));
 		daemon.note(Note::Request(1, Request::Kill { pane }));
 	}
 

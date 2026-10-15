@@ -117,7 +117,8 @@ pub enum LinkError {
 /// `tern://pair` in any case, with or without a query.
 pub fn is_pair_link(url: &str) -> bool {
 	let url = url.trim();
-	url.get(..SCHEME.len() + 7).is_some_and(|head| head.eq_ignore_ascii_case("tern://pair"))
+	url.get(..SCHEME.len() + 7)
+		.is_some_and(|head| head.eq_ignore_ascii_case("tern://pair"))
 		&& matches!(url.as_bytes().get(SCHEME.len() + 7), None | Some(b'?' | b'/'))
 }
 
@@ -137,7 +138,9 @@ impl Link {
 		}
 		let parsed = url::Url::parse(url).map_err(|_| LinkError::NotPair)?;
 		if !parsed.scheme().eq_ignore_ascii_case(SCHEME)
-			|| !parsed.host_str().is_some_and(|h| h.eq_ignore_ascii_case("pair"))
+			|| !parsed
+				.host_str()
+				.is_some_and(|h| h.eq_ignore_ascii_case("pair"))
 		{
 			return Err(LinkError::NotPair);
 		}
@@ -310,7 +313,11 @@ fn read(dir: &Path) -> Vec<Entry> {
 		return Vec::new();
 	}
 	let mut text = String::new();
-	if file.take(MAX_OFFERS_FILE).read_to_string(&mut text).is_err() {
+	if file
+		.take(MAX_OFFERS_FILE)
+		.read_to_string(&mut text)
+		.is_err()
+	{
 		return Vec::new();
 	}
 	entries(&text)
@@ -463,8 +470,8 @@ pub(super) fn admit(
 	now: i64,
 	today: &str,
 ) -> Result<(PublicKey, bool), PairError> {
-	let key = PublicKey::from_openssh(key.ok_or(PairError::NoKey)?)
-		.map_err(|_| PairError::Unreadable)?;
+	let key =
+		PublicKey::from_openssh(key.ok_or(PairError::NoKey)?).map_err(|_| PairError::Unreadable)?;
 	if !matches!(key.key(), sshkey::Key::Ed25519(_)) {
 		return Err(PairError::NotEd25519(key.algorithm().to_owned()));
 	}
@@ -626,9 +633,10 @@ mod tests {
 		assert_eq!(Link::parse("https://pair?v=1"), Err(LinkError::NotPair));
 		assert_eq!(Link::parse("tern://open?v=1"), Err(LinkError::NotPair));
 		assert!(!is_pair_link("tern://pairing?v=1"));
-		assert_eq!(Link::parse(&format!("{good}&x={}", "a".repeat(MAX_LINK))), Err(
-			LinkError::TooLong
-		));
+		assert_eq!(
+			Link::parse(&format!("{good}&x={}", "a".repeat(MAX_LINK))),
+			Err(LinkError::TooLong)
+		);
 		assert_eq!(Link::parse(&swap("v=1", "v=2")), Err(LinkError::Version));
 		assert_eq!(Link::parse(&format!("{good}&v=1")), Err(LinkError::Twice(String::from("v"))));
 		assert_eq!(Link::parse(&swap("&user=can", "")), Err(LinkError::Missing("user")));
@@ -662,7 +670,10 @@ mod tests {
 		assert!(!text.contains(&offer.secret));
 		{
 			use std::os::unix::fs::PermissionsExt as _;
-			let mode = std::fs::metadata(dir.path().join(OFFERS)).expect("meta").permissions().mode();
+			let mode = std::fs::metadata(dir.path().join(OFFERS))
+				.expect("meta")
+				.permissions()
+				.mode();
 			assert_eq!(mode & 0o777, 0o600);
 		}
 		let wrong = URL_SAFE_NO_PAD.encode([1; SECRET_LEN]);
@@ -680,8 +691,9 @@ mod tests {
 		revoke(dir.path(), &revoked.id, now).expect("revoke");
 		assert!(!consume(dir.path(), &revoked.secret, now).expect("consume"));
 		// Only a few live at once: the oldest goes.
-		let many: Vec<Offer> =
-			(0..=MAX_OFFERS).map(|_| mint(dir.path(), now).expect("mint")).collect();
+		let many: Vec<Offer> = (0..=MAX_OFFERS)
+			.map(|_| mint(dir.path(), now).expect("mint"))
+			.collect();
 		assert!(!pending(dir.path(), &many[0].id, now));
 		assert!(many[1..].iter().all(|o| pending(dir.path(), &o.id, now)));
 	}
@@ -702,7 +714,13 @@ mod tests {
 		let laptop = crate::sshkey::PrivateKey::ed25519("me@laptop").expect("key");
 		std::fs::write(&path, laptop.public().to_openssh()).expect("write");
 		assert!(authorize(&path, phone.public(), "2026-10-12").expect("append"));
-		assert_eq!(std::fs::read_to_string(&path).expect("read").lines().count(), 2);
+		assert_eq!(
+			std::fs::read_to_string(&path)
+				.expect("read")
+				.lines()
+				.count(),
+			2
+		);
 		// Not Ed25519: refused, at the service too (before the offer is
 		// spent).
 		let mut blob = Vec::new();

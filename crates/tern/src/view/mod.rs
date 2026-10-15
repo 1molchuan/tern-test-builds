@@ -91,12 +91,12 @@ pub mod menus;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod navworld;
 pub mod notebook;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod pair;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod omp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod pair;
 pub mod palette;
 pub mod panedrag;
 pub mod park;
@@ -128,8 +128,8 @@ pub mod sessions;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sessworld;
 pub mod shell;
-pub mod softkeys;
 pub mod sidebar;
+pub mod softkeys;
 pub mod sqlite;
 pub mod stage;
 pub mod surface;

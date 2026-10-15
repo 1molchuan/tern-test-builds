@@ -5,43 +5,40 @@
 //! (`html.tn-phone`, `styles/phone.css`; no `lay-*` class applies meanwhile
 //! and [`super::shell::layout`] is `None`):
 //!
-//! - **The top bar** (`#tn-ph-top`): the menu button, wearing the active
-//!   tab's Deck icon, which opens the drawer; the active tab's title, under
-//!   it for [`SUB_MS`] after it changes where its focused pane is (its
-//!   directory, or the command it runs beside a live dot), a press on them
-//!   opening the tab's menu; Find, Run a command (`/`, the palette), the
-//!   bell (the inbox badge, moved here from `#tabbar`) and New tab. It is
-//!   the status line's home: pane headers leave the directory to it. The
-//!   software keyboard up (the window short of 520 px), it slims to the
-//!   title.
+//! - **The top bar** (`#tn-ph-top`): the menu button, wearing the active tab's
+//!   Deck icon, which opens the drawer; the active tab's title, under it for
+//!   [`SUB_MS`] after it changes where its focused pane is (its directory, or
+//!   the command it runs beside a live dot), a press on them opening the tab's
+//!   menu; Find, Run a command (`/`, the palette), the bell (the inbox badge,
+//!   moved here from `#tabbar`) and New tab. It is the status line's home: pane
+//!   headers leave the directory to it. The software keyboard up (the window
+//!   short of 520 px), it slims to the title.
 //! - **No bar at the bottom**: `#tabbar` hides, and the panes run to the
 //!   window's foot, where a chat's composer sits.
 //! - **The drawer** (`#tn-drawer`), the sidebar, lying under the window
-//!   (`#tn-ph-win`: the top bar, the panes and a scrim, one card), which
-//!   slides aside by the drawer's width to show it, shrinking a little
-//!   ([`SHRINK`]) and rounding its corners ([`ROUND`]) as it goes (X's
-//!   navigation), while the drawer comes from a little behind ([`DEPTH`])
-//!   and the scrim dims the card. It holds who and where you are (the Stencil
-//!   account's picture or the host's initial,
-//!   the host, `@user` there and the connection), the counts (tabs,
-//!   sessions, running), then the host's sessions, each heading its tabs
-//!   (Deck icon, title, directory; the active one marked), a split tab's
-//!   panes under it: a press on a tab shows it, on a pane focuses it, on a
-//!   session's head switches to it, its `+` opens a tab there; a long press
-//!   opens the tab's menu. Then New session, Parked panes (while any are),
-//!   Hosts, Files, Settings, and the appearance switch at its foot. The avatar
-//!   opens it; the scrim, Esc or choosing a row closes it. A finger pulls it
-//!   in from the left edge (`#tn-ph-edge`) and pushes it back out (a
-//!   sideways drag on it or the scrim), following 1:1; let go, it settles by
-//!   how far it is out and how fast it moved ([`FLING`]).
-//! - **One pane at a time**: a split tab shows its focused pane over the
-//!   whole stage, as a zoom would (`stage`); the drawer reaches the others.
-//!   The parked panes' pile, which would cover a chat's composer, hides.
-//! - **Connect your computer** (`.tn-hello`): a device that runs no programs
-//!   of its own (iOS) shows, until a host is added, how to connect one —
-//!   Connect from mobile's code on the computer, scanned with the Camera —
-//!   and a way to add a host by address, in place of a terminal that can't
-//!   start.
+//!   (`#tn-ph-win`: the top bar, the panes and a scrim, one card), which slides
+//!   aside by the drawer's width to show it, shrinking a little ([`SHRINK`])
+//!   and rounding its corners ([`ROUND`]) as it goes (X's navigation), while
+//!   the drawer comes from a little behind ([`DEPTH`]) and the scrim dims the
+//!   card. It holds who and where you are (the Stencil account's picture or the
+//!   host's initial, the host, `@user` there and the connection), the counts
+//!   (tabs, sessions, running), then the host's sessions, each heading its tabs
+//!   (Deck icon, title, directory; the active one marked), a split tab's panes
+//!   under it: a press on a tab shows it, on a pane focuses it, on a session's
+//!   head switches to it, its `+` opens a tab there; a long press opens the
+//!   tab's menu. Then New session, Parked panes (while any are), Hosts, Files,
+//!   Settings, and the appearance switch at its foot. The avatar opens it; the
+//!   scrim, Esc or choosing a row closes it. A finger pulls it in from the left
+//!   edge (`#tn-ph-edge`) and pushes it back out (a sideways drag on it or the
+//!   scrim), following 1:1; let go, it settles by how far it is out and how
+//!   fast it moved ([`FLING`]).
+//! - **One pane at a time**: a split tab shows its focused pane over the whole
+//!   stage, as a zoom would (`stage`); the drawer reaches the others. The
+//!   parked panes' pile, which would cover a chat's composer, hides.
+//! - **Connect your computer** (`.tn-hello`): a device that runs no programs of
+//!   its own (iOS) shows, until a host is added, how to connect one — Connect
+//!   from mobile's code on the computer, scanned with the Camera — and a way to
+//!   add a host by address, in place of a terminal that can't start.
 //! - **Settings** cover the window as a stack
 //!   ([`stencil_kit::prefs::set_stacked`]): the pages as a list, each one
 //!   pushed with a back arrow.
@@ -65,9 +62,7 @@ use super::{
 	Tern,
 	commands::Command,
 	deck::{self, Card, Deck},
-	gate, hosts, inbox, menus, palette,
-	place,
-	prefs, stage,
+	gate, hosts, inbox, menus, palette, place, prefs, stage,
 	tabbar::{self, TabRow},
 };
 use crate::{
@@ -111,42 +106,42 @@ const SLIDE_MS: f64 = 420.0;
 #[derive(Default)]
 pub struct Phone {
 	/// The shell shows (`html.tn-phone`).
-	on:     bool,
+	on:       bool,
 	/// A scenario made this window the phone client (`phone on`).
-	client: bool,
+	client:   bool,
 	/// A scenario made it run no programs of its own (`phone no-host`).
 	hostless: bool,
 	/// How far the home indicator reaches into the window (points), as
 	/// `--ph-home` on `<html>` ([`set_home`]).
-	home:   f64,
+	home:     f64,
 	/// `.tn-hello`, the welcome over a session no host runs.
-	hello:  NodeId,
+	hello:    NodeId,
 	/// Whether it shows.
-	greets: bool,
+	greets:   bool,
 	/// The drawer is open (`html.tn-dw`).
-	open:   bool,
+	open:     bool,
 	/// Bumped as the drawer opens or closes, so a late hide leaves a newer
 	/// state alone.
-	seq:    u32,
+	seq:      u32,
 	/// What had focus before the drawer opened (it gets it back).
-	prev:   Option<NodeId>,
+	prev:     Option<NodeId>,
 	/// A drag moving the drawer.
-	drag:   Option<Drag>,
+	drag:     Option<Drag>,
 	/// A press on the open drawer or the scrim that may become a drag.
-	press:  Option<[f32; 2]>,
+	press:    Option<[f32; 2]>,
 	/// `#tn-ph-win`: the window as one card over the drawer (the top bar,
 	/// `#panel` while the shell shows, the scrim).
-	win:    NodeId,
+	win:      NodeId,
 	/// The top bar's parts.
-	bar:    Bar,
+	bar:      Bar,
 	/// The drawer's parts.
-	drawer: Drawer,
+	drawer:   Drawer,
 	/// What the top bar last showed.
-	topped: Option<Top>,
+	topped:   Option<Top>,
 	/// Hides the top bar's line under the title ([`SUB_MS`]).
-	quiet:  Option<TimerId>,
+	quiet:    Option<TimerId>,
 	/// What the drawer last showed.
-	listed: Option<Sheet>,
+	listed:   Option<Sheet>,
 }
 
 /// The top bar's mounted parts.
@@ -403,15 +398,15 @@ pub fn mount(app: &mut Tern) {
 	app.phone.hello = hello;
 	app.phone.win = win;
 	app.phone.bar = Bar {
-		menu: t.menu,
-		dk: t.dk,
-		head: t.head,
-		name: t.name,
-		run: t.run,
-		say: t.say,
+		menu:  t.menu,
+		dk:    t.dk,
+		head:  t.head,
+		name:  t.name,
+		run:   t.run,
+		say:   t.say,
 		place: t.place,
 		tools: t.tools,
-		add: t.add,
+		add:   t.add,
 	};
 	app.phone.drawer = Drawer {
 		root: d.root,
@@ -474,7 +469,11 @@ pub fn apply(app: &mut Tern) {
 		app.ui.insert_before(win, panel, first);
 	} else {
 		let body = app.ui.body();
-		let band = app.ui.query_all("#tn-band").ok().and_then(|n| n.first().copied());
+		let band = app
+			.ui
+			.query_all("#tn-band")
+			.ok()
+			.and_then(|n| n.first().copied());
 		app.ui.insert_before(body, panel, band);
 	}
 	if let Some(bell) = inbox::badge_button(app) {
@@ -487,11 +486,7 @@ pub fn apply(app: &mut Tern) {
 		}
 	}
 	let sheet = prefs::root(app);
-	let to = if on {
-		app.ui.body()
-	} else {
-		app.stage.root()
-	};
+	let to = if on { app.ui.body() } else { app.stage.root() };
 	app.ui.append(to, sheet);
 }
 
@@ -533,7 +528,8 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
-// ------------------------------------------------------------------ the top bar
+// ------------------------------------------------------------------ the top
+// bar
 
 /// Who the avatars show: you — the signed-in Stencil account, else whom you
 /// act as on the current host, else that host.
@@ -542,7 +538,8 @@ fn who(app: &Tern) -> Who {
 	let host = s.host(s.current_host());
 	let name = gate::signed_in_as(app).map_or_else(
 		|| {
-			host.and_then(|h| h.identity.as_ref())
+			host
+				.and_then(|h| h.identity.as_ref())
 				.map(|i| i.acting().user.clone())
 				.or_else(|| host.map(|h| h.name.clone()))
 				.unwrap_or_default()
@@ -584,7 +581,10 @@ fn sync_top(app: &mut Tern) {
 		return;
 	}
 	let b = app.phone.bar;
-	if was.as_ref().is_none_or(|w| w.deck != top.deck || w.tab != top.tab) {
+	if was
+		.as_ref()
+		.is_none_or(|w| w.deck != top.deck || w.tab != top.tab)
+	{
 		// The same tab's cards slide; another tab's icon just shows.
 		let before = was.as_ref().filter(|w| w.tab == top.tab).map(|w| &w.deck);
 		app.ui.clear_children(b.dk);
@@ -703,7 +703,12 @@ fn panes_of(s: &crate::session::Session, tab: &crate::session::Tab) -> Vec<PaneI
 	leaves
 		.into_iter()
 		.filter_map(|id| s.pane(id))
-		.map(|p| PaneItem { id: p.id, label: p.label(), card: Card::of(p), on: p.id == tab.focus })
+		.map(|p| PaneItem {
+			id:    p.id,
+			label: p.label(),
+			card:  Card::of(p),
+			on:    p.id == tab.focus,
+		})
 		.collect()
 }
 
@@ -724,7 +729,12 @@ fn sync_drawer(app: &mut Tern) {
 	if app.phone.listed.as_ref() == Some(&next) {
 		return;
 	}
-	if app.phone.listed.as_ref().is_none_or(|was| was.who != next.who) {
+	if app
+		.phone
+		.listed
+		.as_ref()
+		.is_none_or(|was| was.who != next.who)
+	{
 		let av = app.phone.drawer.av;
 		paint(app, av, &next.who);
 	}
@@ -753,11 +763,14 @@ fn sync_drawer(app: &mut Tern) {
 	}
 	ui.set_attr(d.parked, "hidden", next.parked == 0);
 	ui.set_text(d.pcount, &next.parked.to_string());
-	ui.set_text(d.hosts, &if next.hosts > 0 {
-		next.hosts.to_string()
-	} else {
-		String::new()
-	});
+	ui.set_text(
+		d.hosts,
+		&if next.hosts > 0 {
+			next.hosts.to_string()
+		} else {
+			String::new()
+		},
+	);
 	let (icon, label) = match next.theme {
 		ThemePref::System => (Icon::Monitor, "System"),
 		ThemePref::Light => (Icon::Sun, "Light"),
@@ -801,7 +814,11 @@ fn list_space(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, space: &Space) {
 	for (row, panes) in &space.tabs {
 		let index = row.index;
 		// A tab named after its directory says it once.
-		let sub = if row.sub == row.title { "" } else { row.sub.as_str() };
+		let sub = if row.sub == row.title {
+			""
+		} else {
+			row.sub.as_str()
+		};
 		let t = ui!(ui, r.tabs =>
 			<button class="dw-tab" class:on={row.on} role="listitem"
 				aria-current={if row.on { "true" } else { "false" }}
@@ -823,8 +840,11 @@ fn list_space(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, space: &Space) {
 		);
 		deck::mount(ui, t.dk, &row.deck, None);
 		tabbar::color(ui, t.root, row.color);
-		let label =
-			if sub.is_empty() { row.title.clone() } else { format!("{}, {sub}", row.title) };
+		let label = if sub.is_empty() {
+			row.title.clone()
+		} else {
+			format!("{}, {sub}", row.title)
+		};
 		ui.set_attr(t.root, "aria-label", label);
 		for pane in panes {
 			let id = pane.id;
@@ -918,7 +938,10 @@ fn set_open(app: &mut Tern, open: bool) {
 		ui.remove_attr(d.root, "hidden");
 		return;
 	}
-	if ui.focused().is_some_and(|f| f == d.root || ui.ancestors(f).any(|a| a == d.root)) {
+	if ui
+		.focused()
+		.is_some_and(|f| f == d.root || ui.ancestors(f).any(|a| a == d.root))
+	{
 		ui.blur();
 	}
 	let seq = app.phone.seq;
@@ -1120,7 +1143,9 @@ pub fn set_home(app: &mut Tern, points: f64) {
 	}
 	app.phone.home = points;
 	let html = app.ui.root();
-	app.ui.style(html).var("--ph-home", format!("{points}px").as_str());
+	app.ui
+		.style(html)
+		.var("--ph-home", format!("{points}px").as_str());
 }
 
 /// The phone shell's world command (see `world`).

@@ -80,8 +80,9 @@
 //! scrollback never delay a screen, output or echo (the client applies a
 //! pane's scrollback once that pane's snapshot is in, whatever order they
 //! came in; a client older than
-//! [`wire::HISTORY_LANE`](super::wire::HISTORY_LANE), whose hello says it does
-//! not, gets scrollback on the pane stream); and one **screen stream** per
+//! [`wire::LATE_SNAPSHOTS`](super::wire::LATE_SNAPSHOTS), which may get a
+//! large screen twice, first without its surfaces, gets scrollback on the
+//! pane stream behind both); and one **screen stream** per
 //! screen sharing session (its `u64` session id, then everything the session
 //! reports), finished when the client closes the session, so frames never delay
 //! output or control replies. The server starts each connection with a 64 KiB

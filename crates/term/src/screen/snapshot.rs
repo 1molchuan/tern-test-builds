@@ -82,6 +82,17 @@ impl Screen {
 		pb::Screen::from(self).encode_to_vec()
 	}
 
+	/// [`Screen::save`] without the TSP surfaces: the grid and every other
+	/// piece of state, small however much a surface holds. A session daemon
+	/// sends it to a network window that waits for every pane's screen
+	/// before it connects, ahead of the full snapshot that replaces it.
+	#[must_use]
+	pub fn save_bare(&self) -> Vec<u8> {
+		let _span =
+			tracing::trace_span!("screen_snapshot_bare", cols = self.cols, rows = self.rows).entered();
+		message(self, false).encode_to_vec()
+	}
+
 	/// A screen from [`Screen::save`] bytes, with `config` (the scrollback
 	/// comes later through [`Screen::restore_history`]).
 	///
@@ -277,62 +288,72 @@ impl Screen {
 
 impl From<&Screen> for pb::Screen {
 	fn from(s: &Screen) -> Self {
-		let (progress, percent) = s.progress().unwrap_or_default();
-		let (status, status_reported, status_mapped) = s.status.save();
-		Self {
-			cols: size_code(s.cols),
-			rows: size_code(s.rows),
-			grid: grid_code(&s.grid),
-			main_stash: s.main_stash.as_ref().map(grid_code),
-			cursor: Some(pb::Cursor::from(&s.cursor)),
-			saved_main: s.saved[0].as_ref().map(pb::SavedCursor::from),
-			saved_alt: s.saved[1].as_ref().map(pb::SavedCursor::from),
-			top: size_code(s.top),
-			bottom: size_code(s.bottom),
-			modes: Some(pb::Modes::from(&s.modes)),
-			tabs: s
-				.tabs
-				.iter()
-				.enumerate()
-				.filter(|(_, t)| **t)
-				.map(|(col, _)| size_code(col))
-				.collect(),
-			g0: charset_code(s.charsets[0]),
-			g1: charset_code(s.charsets[1]),
-			shift: size_code(s.shift),
-			title: s.title.clone(),
-			icon_title: s.icon_title.clone(),
-			cwd: s.cwd.as_ref().map(|cwd| cwd.to_string_lossy().into_owned()),
-			key_flags_main: s.key_flags[0].entries().to_vec(),
-			key_flags_alt: s.key_flags[1].entries().to_vec(),
-			cursor_shape: shape_code(s.cursor_shape),
-			cursor_shape_set: s.cursor_shape_set,
-			last_exit_status: s.last_exit_status,
-			command_running: s.command_running,
-			active_link: s.active_link,
-			link_keys: s.links.keys().map(<[u8]>::to_vec).collect(),
-			surfaces_next: s.surfaces.next,
-			surfaces: s.surfaces_snapshot(),
-			cleared: s.cleared,
-			prompt_input: s
-				.prompt_input
-				.map(|(below, col)| pb::PromptInput { below: size_code(below), col: size_code(col) }),
-			prompt_bar: s.bars.current.as_ref().map(|bar| bar.json().to_owned()),
-			prompt_bar_next: s.bars.next.as_ref().map(|bar| bar.json().to_owned()),
-			prompt_bar_up: s.bars.up,
-			prompt_config: Some(serde_json::to_string(&s.bars.config).unwrap_or_default()),
-			prompt_state_next: s
-				.bars
-				.next_state
-				.as_ref()
-				.and_then(|state| serde_json::to_string(state).ok()),
-			prompt_values: Some(serde_json::to_string(&*s.bars.values).unwrap_or_default()),
-			progress: progress_code(progress),
-			progress_percent: u32::from(percent),
-			status,
-			status_reported,
-			status_mapped,
-		}
+		message(s, true)
+	}
+}
+
+/// `s` as a snapshot message, its surfaces' rebuilding TSP messages only
+/// when `surfaces`.
+fn message(s: &Screen, surfaces: bool) -> pb::Screen {
+	let (progress, percent) = s.progress().unwrap_or_default();
+	let (status, status_reported, status_mapped) = s.status.save();
+	pb::Screen {
+		cols: size_code(s.cols),
+		rows: size_code(s.rows),
+		grid: grid_code(&s.grid),
+		main_stash: s.main_stash.as_ref().map(grid_code),
+		cursor: Some(pb::Cursor::from(&s.cursor)),
+		saved_main: s.saved[0].as_ref().map(pb::SavedCursor::from),
+		saved_alt: s.saved[1].as_ref().map(pb::SavedCursor::from),
+		top: size_code(s.top),
+		bottom: size_code(s.bottom),
+		modes: Some(pb::Modes::from(&s.modes)),
+		tabs: s
+			.tabs
+			.iter()
+			.enumerate()
+			.filter(|(_, t)| **t)
+			.map(|(col, _)| size_code(col))
+			.collect(),
+		g0: charset_code(s.charsets[0]),
+		g1: charset_code(s.charsets[1]),
+		shift: size_code(s.shift),
+		title: s.title.clone(),
+		icon_title: s.icon_title.clone(),
+		cwd: s.cwd.as_ref().map(|cwd| cwd.to_string_lossy().into_owned()),
+		key_flags_main: s.key_flags[0].entries().to_vec(),
+		key_flags_alt: s.key_flags[1].entries().to_vec(),
+		cursor_shape: shape_code(s.cursor_shape),
+		cursor_shape_set: s.cursor_shape_set,
+		last_exit_status: s.last_exit_status,
+		command_running: s.command_running,
+		active_link: s.active_link,
+		link_keys: s.links.keys().map(<[u8]>::to_vec).collect(),
+		surfaces_next: s.surfaces.next,
+		surfaces: if surfaces {
+			s.surfaces_snapshot()
+		} else {
+			Vec::new()
+		},
+		cleared: s.cleared,
+		prompt_input: s
+			.prompt_input
+			.map(|(below, col)| pb::PromptInput { below: size_code(below), col: size_code(col) }),
+		prompt_bar: s.bars.current.as_ref().map(|bar| bar.json().to_owned()),
+		prompt_bar_next: s.bars.next.as_ref().map(|bar| bar.json().to_owned()),
+		prompt_bar_up: s.bars.up,
+		prompt_config: Some(serde_json::to_string(&s.bars.config).unwrap_or_default()),
+		prompt_state_next: s
+			.bars
+			.next_state
+			.as_ref()
+			.and_then(|state| serde_json::to_string(state).ok()),
+		prompt_values: Some(serde_json::to_string(&*s.bars.values).unwrap_or_default()),
+		progress: progress_code(progress),
+		progress_percent: u32::from(percent),
+		status,
+		status_reported,
+		status_mapped,
 	}
 }
 

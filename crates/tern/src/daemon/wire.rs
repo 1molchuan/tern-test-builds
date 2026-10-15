@@ -54,8 +54,8 @@ use crate::{
 /// [`Reply::Welcome`]'s `window`, [`Request::CloseWindow`]. 17: git
 /// sessions ([`Request::Git`], [`Reply::Git`]). 18: a window holds a
 /// pane's [`Reply::History`] until that pane's [`Reply::Snapshot`] came,
-/// so the network service may send it on a stream of its own
-/// ([`HISTORY_LANE`]). 19: [`Reply::PasswordInput`]. 20: the prompt engine
+/// so the network service may send it on a stream of its own. 19:
+/// [`Reply::PasswordInput`]. 20: the prompt engine
 /// ([`Request::PromptConfig`], [`Request::PromptPreview`],
 /// [`Reply::PromptValues`], [`Reply::PromptConfig`]). 21: process
 /// sessions ([`Request::Procs`], [`Reply::Procs`]). 22: canvases
@@ -84,13 +84,15 @@ use crate::{
 /// 36: git sessions read stored files for media viewers
 /// (`stencil_git::worker::Job::Blob`), and a git diff's media sides carry
 /// their bytes ([`GIT_BLOB_LEVEL`]).
+/// 37: a network window connects at the welcome and takes each pane's
+/// [`Reply::Snapshot`] as it comes ([`LATE_SNAPSHOTS`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 36;
+pub const VERSION: u32 = 37;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -171,13 +173,17 @@ pub const IMAGE_LEVEL: u32 = 24;
 /// only those for the blobs its mirrors lack.
 pub const BLOBS_LEVEL: u32 = 25;
 
-/// The first level whose windows hold a pane's scrollback until its
-/// screen came.
+/// The first level whose network windows connect at the [`Reply::Welcome`]
+/// and take each pane's [`Reply::Snapshot`] as it comes.
 ///
-/// The network service gives their [`Reply::History`] a stream of its own
-/// ([`Route::History`]); an older window applies scrollback as it comes,
-/// so its stays on the pane's stream, behind the screen.
-pub const HISTORY_LANE: u32 = 18;
+/// An older one waits for every pane's screen within its connect deadline,
+/// which megabytes of TSP surfaces (an omp chat) overrun on a slow link, so
+/// a session daemon sends it each large screen twice: first without its
+/// surfaces (`Screen::save_bare`), then whole, which replaces it. Its
+/// scrollback rides the pane's stream, behind the whole screen, rather than
+/// a stream of its own ([`Route::History`]), which could bring it before the
+/// replacement and lose it.
+pub const LATE_SNAPSHOTS: u32 = 37;
 
 /// How many bytes one [`Request::Put`] carries at most.
 pub const PUT_CHUNK: usize = 1 << 20;
@@ -1754,7 +1760,7 @@ pub enum Route {
 	Pane(u64),
 	/// A pane's scrollback ([`Reply::History`]): bulk that may run to
 	/// megabytes, so it goes behind the pane's live output rather than in
-	/// front of it — for windows of [`HISTORY_LANE`] on; an older window's
+	/// front of it — for windows of [`LATE_SNAPSHOTS`] on; an older window's
 	/// goes as [`Self::Pane`].
 	History(u64),
 	/// Everything a screen sharing session reports ([`Reply::Screen`]).

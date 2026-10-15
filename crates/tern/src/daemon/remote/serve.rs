@@ -2077,20 +2077,21 @@ struct Lanes {
 	/// dropped rather than opening their stream again (a client never reuses
 	/// a session id).
 	closed:  HashSet<u64>,
-	/// Whether the client holds a pane's scrollback until the pane's screen
-	/// came ([`wire::HISTORY_LANE`]), as its hello said: only then does
-	/// scrollback get a stream of its own.
+	/// Whether the client takes pane screens after the welcome
+	/// ([`wire::LATE_SNAPSHOTS`]), as its hello said: only then does
+	/// scrollback get a stream of its own; an older client's may follow a
+	/// screen sent twice, so it stays behind the second on the pane's stream.
 	history: bool,
 }
 
 impl Lanes {
 	/// Notes the protocol level `version` of the client's hello.
 	const fn greeted(&mut self, version: u32) {
-		self.history = version >= wire::HISTORY_LANE;
+		self.history = version >= wire::LATE_SNAPSHOTS;
 	}
 
 	/// The stream `route` takes to this client: an older client's
-	/// scrollback rides its pane's stream, behind the pane's screen.
+	/// scrollback rides its pane's stream, behind the pane's screens.
 	const fn lane(&self, route: Route) -> Route {
 		match route {
 			Route::History(pane) if !self.history => Route::Pane(pane),
@@ -2444,14 +2445,14 @@ mod tests {
 	}
 
 	#[test]
-	fn only_clients_that_hold_scrollback_get_it_on_a_stream_of_its_own() {
-		// An older window applies scrollback as it comes: it stays behind
-		// its pane's screen, on the pane's stream.
+	fn only_clients_that_take_late_screens_get_scrollback_on_a_stream_of_its_own() {
+		// An older window may get a pane's screen twice: its scrollback
+		// stays behind both, on the pane's stream.
 		let mut lanes = Lanes::default();
 		assert_eq!(lanes.lane(Route::History(3)), Route::Pane(3), "before any hello");
-		lanes.greeted(wire::HISTORY_LANE - 1);
+		lanes.greeted(wire::LATE_SNAPSHOTS - 1);
 		assert_eq!(lanes.lane(Route::History(3)), Route::Pane(3));
-		lanes.greeted(wire::HISTORY_LANE);
+		lanes.greeted(wire::LATE_SNAPSHOTS);
 		assert_eq!(lanes.lane(Route::History(3)), Route::History(3));
 		assert_eq!(lanes.lane(Route::Pane(3)), Route::Pane(3));
 		assert_eq!(lanes.lane(Route::Screen(3)), Route::Screen(3));
@@ -2543,10 +2544,10 @@ mod tests {
 			for (key, policy) in cases {
 				let server = Arc::new(Server {
 					mode:    Mode::User {
-						account:    me.clone(),
+						account: me.clone(),
 						policy,
 						authorized: authorized.clone(),
-						state:      dir.path().to_path_buf(),
+						state: dir.path().to_path_buf(),
 					},
 					host:    String::from("test"),
 					limiter: Mutex::new(Limiter::default()),

@@ -1419,7 +1419,10 @@ fn shown(app: &Tern) -> Option<&Tab> {
 /// the pointer, so the release would land beside what was pressed (a
 /// block's Copy) and the click would miss it.
 fn typed_in(app: &Tern, focus: Option<u64>) -> Option<u64> {
-	let pressed = app.stage.pressed.filter(|_| app.ui.input.pressed().is_some());
+	let pressed = app
+		.stage
+		.pressed
+		.filter(|_| app.ui.input.pressed().is_some());
 	focus.filter(|&id| pressed != Some(id) && super::softkeys::may_focus(app))
 }
 

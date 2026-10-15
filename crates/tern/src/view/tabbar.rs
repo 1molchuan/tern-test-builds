@@ -687,9 +687,7 @@ fn strip_key(app: &mut Tern, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
 	if ev.key != Some(Key::Escape)
-		&& let Some(index) = tab_rows(app, app.session.space)
-			.get(at)
-			.map(|r| r.index)
+		&& let Some(index) = tab_rows(app, app.session.space).get(at).map(|r| r.index)
 	{
 		app.session.select_tab(index);
 		app.render();
@@ -1255,9 +1253,9 @@ fn animate_tabs(
 	}
 }
 
-/// Flows the active fill shaped `shape` from `from` to `to` as a `.tb-pill` in `host`
-/// (`.tb-tabs`), laid out over both places and shaped as a liquid body on
-/// its way ([`liquid_frames`]), the tabs' own fill hidden meanwhile
+/// Flows the active fill shaped `shape` from `from` to `to` as a `.tb-pill` in
+/// `host` (`.tb-tabs`), laid out over both places and shaped as a liquid body
+/// on its way ([`liquid_frames`]), the tabs' own fill hidden meanwhile
 /// (`.flying`). Its `.tb-fill` layers wear the old tab's color label and
 /// the new one's ([`color`]) and crossfade on the leading end's spring, so
 /// it hands back exactly the new tab's fill. Records it in `motion` and

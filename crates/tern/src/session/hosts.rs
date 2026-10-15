@@ -895,9 +895,15 @@ impl Session {
 	pub fn pair_host(&mut self, link: &remote::pair::Link) -> Result<HostId, String> {
 		let spec = link.spec();
 		let address = spec.to_string();
-		let found = self.hosts.iter().find(|h| h.address() == address).map(|h| h.id);
+		let found = self
+			.hosts
+			.iter()
+			.find(|h| h.address() == address)
+			.map(|h| h.id);
 		if let Some(id) = found
-			&& self.host(id).is_some_and(|h| h.state == HostState::Connected)
+			&& self
+				.host(id)
+				.is_some_and(|h| h.state == HostState::Connected)
 		{
 			self.switch_host(id);
 			self.touch();

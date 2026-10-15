@@ -190,7 +190,11 @@ enum Job {
 pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
-	let device = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+	let device = if cfg!(target_os = "macos") {
+		"this Mac"
+	} else {
+		"this computer"
+	};
 	let off_text = format!(
 		"Your iPhone reaches {device} through Tern's remote service, which isn't on. Turn it on to \
 		 let in the devices you pair with a code: they act as you, and nobody else can."
@@ -435,13 +439,7 @@ fn headless_code() -> Code {
 		addr: Some(std::net::SocketAddr::from(([100, 101, 102, 103], 8376))),
 	};
 	let qr = Arc::new(Qr::encode(&link.to_url()).unwrap_or(Qr { size: 0, dark: Vec::new() }));
-	Code {
-		link,
-		offer: String::from("00000000"),
-		expires: HEADLESS_NOW + LIFETIME,
-		dir: None,
-		qr,
-	}
+	Code { link, offer: String::from("00000000"), expires: HEADLESS_NOW + LIFETIME, dir: None, qr }
 }
 
 /// Applies a worker's answer.
@@ -470,7 +468,8 @@ pub fn poll(app: &mut Tern) {
 				Phase::Failed(why.clone())
 			};
 			app.ui.set_text(app.pair.nodes.off_err, &why);
-			app.ui.set_attr(app.pair.nodes.off_err, "hidden", app.pair.phase != Phase::Off);
+			app.ui
+				.set_attr(app.pair.nodes.off_err, "hidden", app.pair.phase != Phase::Off);
 		},
 	}
 	sync(app);
@@ -479,10 +478,8 @@ pub fn poll(app: &mut Tern) {
 /// Shows `code`, its QR code painted, the countdown ticking.
 fn show(app: &mut Tern, code: Code) {
 	let qr = Arc::clone(&code.qr);
-	app.ui.set_painter(
-		app.pair.nodes.qr,
-		Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(cx, &qr))),
-	);
+	app.ui
+		.set_painter(app.pair.nodes.qr, Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(cx, &qr))));
 	app.ui.set_text(app.pair.nodes.host, &code.link.name);
 	app.ui.set_attr(app.pair.nodes.off_err, "hidden", true);
 	app.pair.code = Some(code);
@@ -593,11 +590,15 @@ fn sync(app: &mut Tern) {
 	let off = matches!(phase, Phase::Off | Phase::Allowing);
 	app.ui.set_attr(n.off, "hidden", !off);
 	app.ui.set_attr(n.code, "hidden", off);
-	app.ui.toggle_class(n.allow, "busy", phase == Phase::Allowing);
-	app.ui.set_attr(n.allow, "aria-busy", phase == Phase::Allowing);
+	app.ui
+		.toggle_class(n.allow, "busy", phase == Phase::Allowing);
+	app.ui
+		.set_attr(n.allow, "aria-busy", phase == Phase::Allowing);
 	let shown = app.pair.code.is_some() && matches!(phase, Phase::Showing | Phase::Expired);
-	app.ui.toggle_class(n.card, "busy", matches!(phase, Phase::Preparing | Phase::Failed(_)));
-	app.ui.toggle_class(n.card, "expired", phase == Phase::Expired);
+	app.ui
+		.toggle_class(n.card, "busy", matches!(phase, Phase::Preparing | Phase::Failed(_)));
+	app.ui
+		.toggle_class(n.card, "expired", phase == Phase::Expired);
 	app.ui.toggle_class(n.card, "done", phase == Phase::Paired);
 	app.ui.set_attr(n.qr, "hidden", !shown);
 	let busy = match &phase {
@@ -622,7 +623,8 @@ fn sync(app: &mut Tern) {
 	}
 	let can_renew = matches!(phase, Phase::Showing | Phase::Expired | Phase::Failed(_));
 	app.ui.set_attr(n.renew, "disabled", !can_renew);
-	app.ui.toggle_class(n.renew, "quiet", phase == Phase::Showing);
+	app.ui
+		.toggle_class(n.renew, "quiet", phase == Phase::Showing);
 }
 
 /// The sheet's keys: Esc closes, ↵ allows (remote access off) or makes a

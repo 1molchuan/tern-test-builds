@@ -19,9 +19,14 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Start at login**: Settings › Sessions › Start at login brings up only the session daemon when you log in, with no window, so the sessions it kept come back on their own
 - omp: after a crash, power loss or session daemon restart, an omp that supports it comes back picking up where it left off, its subagents included
 
+### Changed
+
+- Touchscreens: a finger scrolls omp's chat as it does a terminal, and a flick keeps either scrolling after you let go
+
 ### Fixed
 
-- iPhone and iPad: turning the device, resizing Tern's window or bringing up the keyboard no longer shows the screen stretched for half a second before it fits
+- iPhone and iPad: the screen no longer looks stretched while the device turns, Tern's window resizes or the keyboard comes up
+- Remote hosts: connecting or reconnecting over a slow link (an iPhone on cellular) no longer gives up while every pane's screen downloads; the host connects at once and each screen fills in as it arrives
 
 ## 0.8.3
 

@@ -196,11 +196,11 @@ fn scrolled(app: &mut Tern) {
 
 /// Drops focus off a text field (the keyboard's reason to show).
 fn blur_field(app: &mut Tern) {
-	if app
-		.ui
-		.focused()
-		.is_some_and(|f| app.ui.closest(f, "input,textarea,[contenteditable]").is_some())
-	{
+	if app.ui.focused().is_some_and(|f| {
+		app.ui
+			.closest(f, "input,textarea,[contenteditable]")
+			.is_some()
+	}) {
 		app.ui.blur();
 	}
 }
@@ -211,9 +211,7 @@ pub fn key_row(app: &Tern) -> bool {
 	let Some(grid) = app.session.focus_id().and_then(|id| app.stage.grid(id)) else {
 		return false;
 	};
-	grid.focused(&app.ui)
-		&& !chat(&app.ui, grid.root())
-		&& app.ui.children(grid.cover()).is_empty()
+	grid.focused(&app.ui) && !chat(&app.ui, grid.root()) && app.ui.children(grid.cover()).is_empty()
 }
 
 /// Where the keyboard stands (automation state).

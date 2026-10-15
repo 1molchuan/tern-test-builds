@@ -1092,8 +1092,10 @@ impl Link {
 	}
 
 	/// Connects and authenticates (the daemon's hello right behind the
-	/// proof), and applies the welcome and every pane's snapshot before
-	/// returning, all within `deadline`.
+	/// proof) and reads the welcome, all within `deadline`. Pane snapshots
+	/// are not waited for: they stream in behind it and [`Self::pump`]
+	/// applies them, so a slow link is connected as soon as it is logged in
+	/// rather than timing out while screens transfer.
 	#[tracing::instrument(level = "debug", skip_all, name = "remote_establish")]
 	async fn establish(
 		&self,
@@ -1482,19 +1484,18 @@ fn receive(conn: &Conn, mut control: RecvStream) -> mpsc::UnboundedReceiver<Repl
 	rx
 }
 
-/// Waits for the welcome and every pane's snapshot, applying them (and
-/// whatever else arrives meanwhile). Pane streams are not ordered with the
-/// control stream, so a snapshot may come before the welcome; scrollback
+/// Waits for the welcome, applying whatever arrives before it. Pane streams
+/// are not ordered with the control stream, so a snapshot may come before
+/// the welcome; the rest come after and [`Link::pump`] applies them (each
+/// becomes the pane's screen on arrival, a late one included); scrollback
 /// waits for its own pane's snapshot ([`Histories`]).
 async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome, ConnectError> {
 	let closed = || ConnectError::unreachable("the host closed the connection");
-	let mut snapshots = 0;
-	let (welcome, panes) = loop {
+	loop {
 		match session.replies.recv().await.ok_or_else(closed)? {
 			Reply::Welcome {
 				ids,
 				layout,
-				panes,
 				identity,
 				conn,
 				build,
@@ -1502,29 +1503,21 @@ async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome
 				plugins,
 				window,
 				room,
+				panes: _,
 			} => {
 				let state = shared.upgrade().ok_or_else(closed)?;
 				// Each welcome (a reconnect may reach another build) says
 				// what runs there: git sessions and resource ceilings among
 				// the rest.
 				state.welcomed(conn, version, room);
-				let welcome = Welcome { ids, layout, identity, conn, build, version, plugins, window };
-				break (welcome, panes);
+				return Ok(Welcome { ids, layout, identity, conn, build, version, plugins, window });
 			},
 			other => {
-				snapshots += u32::from(matches!(other, Reply::Snapshot { .. }));
 				let state = shared.upgrade().ok_or_else(closed)?;
 				session.histories.pass(other, |r| state.apply(r));
 			},
 		}
-	};
-	while snapshots < panes {
-		let reply = session.replies.recv().await.ok_or_else(closed)?;
-		snapshots += u32::from(matches!(reply, Reply::Snapshot { .. }));
-		let state = shared.upgrade().ok_or_else(closed)?;
-		session.histories.pass(reply, |r| state.apply(r));
 	}
-	Ok(welcome)
 }
 
 #[cfg(all(test, not(target_os = "ios")))]
