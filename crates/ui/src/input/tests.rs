@@ -2872,6 +2872,104 @@ fn a_claimed_swipe_whose_element_is_removed_goes_on_to_its_claimant() {
 	for (dx, phase) in [(-100.0, Changed), (0.0, Ended)] {
 		send(&mut app, fingers(dx, 0.0, phase), Some(s));
 	}
+#[test]
+fn three_touches_while_two_fingers_scroll_are_no_swipe() {
+	use ScrollPhase::{Began, Changed, Ended};
+	let fingers = |dy, phase| InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx: 0.0, dy, phase };
+	// A palm beside two scrolling fingers: the touches' centroid travels far.
+	let (mut app, s, item) = swipe_app(true);
+	for event in [
+		pad(0.0, 6.0, Began, ScrollPhase::None),
+		fingers(0.0, Began),
+		pad(0.0, 30.0, Changed, ScrollPhase::None),
+		fingers(30.0, Changed),
+		pad(0.0, 60.0, Changed, ScrollPhase::None),
+		fingers(60.0, Changed),
+		fingers(0.0, Ended),
+		pad(0.0, 0.0, Ended, ScrollPhase::None),
+	] {
+		send(&mut app, event, Some(item));
+	}
+	assert_eq!(app.log, ["wheel"; 4], "the scroll stays a scroll");
+	assert_eq!(scroll_top(&app, s), 96.0);
+
+	// The scroll starting after three touches landed stops them too.
+	let (mut app, _, item) = swipe_app(true);
+	for event in [
+		fingers(0.0, Began),
+		fingers(20.0, Changed),
+		pad(0.0, 6.0, Began, ScrollPhase::None),
+		fingers(20.0, Changed),
+		fingers(20.0, Changed),
+	] {
+		send(&mut app, event, Some(item));
+	}
+	assert_eq!(app.log, ["wheel"]);
+
+	// Once the scroll ended, or when two fingers only touched down, three
+	// fingers swipe.
+	for before in [pad(0.0, 0.0, Ended, ScrollPhase::None), pad(0.0, 0.0, Began, ScrollPhase::None)]
+	{
+		app.log.clear();
+		send(&mut app, before, Some(item));
+		for (dy, phase) in [(0.0, Began), (30.0, Changed)] {
+			send(&mut app, fingers(dy, phase), Some(item));
+		}
+		assert_eq!(app.log, ["wheel", "Fingers Down Began 0.00", "Fingers Down Changed 0.12"]);
+		send(&mut app, fingers(0.0, Ended), Some(item));
+	}
+}
+
+#[test]
+fn three_fingers_are_judged_after_clear_travel_and_need_progress_to_flick() {
+	use ScrollPhase::{Began, Changed, Ended};
+	let fingers = |dx, dy, phase| InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx, dy, phase };
+	let swipe = |steps: &[(f32, f32, ScrollPhase)]| {
+		let (mut app, _, item) = swipe_app(true);
+		for &(dx, dy, phase) in steps {
+			send(&mut app, fingers(dx, dy, phase), Some(item));
+		}
+		app.log
+	};
+	// A brisk start that barely moved springs back.
+	assert_eq!(swipe(&[(0.0, 0.0, Began), (0.0, 24.0, Changed), (0.0, 0.0, Ended)]), [
+		"Fingers Down Began 0.00",
+		"Fingers Down Changed 0.09",
+		"Fingers Down Canceled 0.09",
+	]);
+	// Judged only after clear travel; a flick on past a tenth commits.
+	assert_eq!(
+		swipe(&[(0.0, 0.0, Began), (0.0, 10.0, Changed), (0.0, 20.0, Changed), (0.0, 0.0, Ended)]),
+		["Fingers Down Began 0.00", "Fingers Down Changed 0.12", "Fingers Down Ended 0.12"]
+	);
+	// Diagonal: no swipe, however far the fingers go on.
+	assert!(swipe(&[(0.0, 0.0, Began), (20.0, 25.0, Changed), (0.0, 100.0, Changed)]).is_empty());
+	// Drifting a little across is still a swipe.
+	assert_eq!(swipe(&[(0.0, 0.0, Began), (5.0, 30.0, Changed)]), [
+		"Fingers Down Began 0.00",
+		"Fingers Down Changed 0.12",
+	]);
+}
+
+#[test]
+fn finger_swipes_off_offers_only_two_finger_swipes() {
+	use ScrollPhase::{Began, Changed, Ended};
+	let (mut app, _, item) = swipe_app(true);
+	app.ui.finger_swipes = false;
+	for (dy, phase) in [(0.0, Began), (100.0, Changed), (100.0, Changed), (0.0, Ended)] {
+		let fingers = InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx: 0.0, dy, phase };
+		send(&mut app, fingers, Some(item));
+	}
+	let discrete =
+		InputEvent::Swipe { x: 1.0, y: 1.0, direction: SwipeDirection::Down };
+	assert!(!send(&mut app, discrete, Some(item)));
+	assert!(app.log.is_empty(), "three fingers do nothing: {:?}", app.log);
+	for (dx, phase) in [(-6.0, Began), (-30.0, Changed)] {
+		send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
+	}
+	assert_eq!(app.log, ["wheel", "wheel", "Scroll Right Began 0.00"]);
+}
+
 	assert_eq!(app.log, [
 		"Fingers Left Began 0.00",
 		"Fingers Left Changed 0.16",

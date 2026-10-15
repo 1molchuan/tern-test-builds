@@ -420,6 +420,18 @@ pub fn terminal(app: &mut Tern) {
 		|s| s.overscroll,
 		|s, v| s.overscroll = v,
 	);
+	// Only macOS and Linux trackpads report three fingers moving.
+	if cfg!(any(target_os = "macos", target_os = "linux")) {
+		switch(
+			app,
+			sec,
+			"Three-finger swipes",
+			"Swipe down with three fingers on the trackpad to peek at tabs, then Mission Control, up \
+			 to go back, left or right to switch tabs. Off, Tern ignores these gestures.",
+			|s| s.three_finger_swipes,
+			|s, v| s.three_finger_swipes = v,
+		);
+	}
 	stepper(
 		app,
 		sec,

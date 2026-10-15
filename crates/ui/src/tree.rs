@@ -768,6 +768,10 @@ pub struct Document {
 	/// (Wayland's `axis_stop`). Off by default: AppKit, Windows and browsers
 	/// supply the momentum themselves.
 	pub kinetic_wheel: bool,
+	/// Whether fingers moving together that never scroll (three on a trackpad,
+	/// two on a touch screen, and discrete three-finger swipes) are offered as
+	/// [`crate::EventKind::Swipe`]s; off, they do nothing. On by default.
+	pub finger_swipes: bool,
 	/// What wheel and trackpad scroll travel is multiplied by before it is
 	/// dispatched (a user's scroll speed): every Wheel event's handlers and
 	/// default scrolling see the scaled delta. 1 by default.
@@ -863,6 +867,7 @@ impl Document {
 			differentiate_without_color: false,
 			rubber_band: true,
 			kinetic_wheel: false,
+			finger_swipes: true,
 			wheel_scale: 1.0,
 			smooth_scroll: false,
 			now: 0.0,

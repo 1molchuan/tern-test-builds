@@ -12,19 +12,23 @@
 //! from the gesture's start in the swipe's direction), and the fingers
 //! lifting ends it `Ended` — navigate — when the progress reached
 //! [`SWIPE_COMMIT`] without a flick back, or the last step flicked on by at
-//! least [`SWIPE_FLICK`]; otherwise `Canceled` (spring back). The momentum
-//! that follows a claimed gesture is swallowed. An unclaimed gesture stays a
-//! scroll to its end.
+//! least [`SWIPE_FLICK`] past [`SWIPE_FLICK_PROGRESS`]; otherwise `Canceled`
+//! (spring back). The momentum that follows a claimed gesture is swallowed.
+//! An unclaimed gesture stays a scroll to its end.
 //!
 //! Three fingers moving together on the trackpad ([`fingers`]) are judged
-//! the same way after [`SWIPE_DECIDE`] of travel, in any of the four
-//! directions and whatever scrolls under them (three fingers never scroll):
-//! the element under the pointer is offered a `Began`, and a claimed swipe
+//! after [`FINGERS_DECIDE`] of travel, in whichever of the four directions
+//! they clearly lean ([`FINGERS_LEAN`]; leaning neither way, they are no
+//! swipe) and whatever scrolls under them (three fingers never scroll): the
+//! element under the pointer is offered a `Began`, and a claimed swipe
 //! reports its travel along its direction as progress and commits or
-//! springs back by the same rules. Discrete swipes (three-finger
-//! `swipeWithEvent:`) are a lone `Ended` with progress 1, except the one
-//! AppKit may send after a claimed three-finger swipe, which is swallowed.
-//! Scroll-made swipes are [`SwipeKind::Scroll`], the others
+//! springs back by the same rules. Travel made while two fingers scroll (a
+//! phased precise scroll gesture that moved and has not ended) does not
+//! count: a palm beside them makes the third touch. Discrete swipes
+//! (three-finger `swipeWithEvent:`) are a lone `Ended` with progress 1,
+//! except the one AppKit may send after a claimed three-finger swipe, which
+//! is swallowed. With [`Document::finger_swipes`] off neither kind is
+//! offered. Scroll-made swipes are [`SwipeKind::Scroll`], the others
 //! [`SwipeKind::Fingers`].
 //!
 //! A claimed swipe of either kind always ends at its claimant, `Ended` or
@@ -54,9 +58,21 @@ pub const SWIPE_DISTANCE: f32 = 256.0;
 /// Progress from which lifting the fingers commits a claimed swipe.
 pub const SWIPE_COMMIT: f32 = 0.5;
 
-/// A last step (CSS px) this fast in the swipe's direction commits it at any
-/// progress; this fast against it cancels it at any progress.
+/// A last step (CSS px) this fast in the swipe's direction commits it from
+/// [`SWIPE_FLICK_PROGRESS`]; this fast against it cancels it at any progress.
 pub const SWIPE_FLICK: f32 = 12.0;
+
+/// Progress a claimed swipe needs before a flick on ([`SWIPE_FLICK`])
+/// commits it: a brisk start alone does not.
+pub const SWIPE_FLICK_PROGRESS: f32 = 0.1;
+
+/// Travel (points) after which three fingers moving together are judged: a
+/// deliberate move, not touches landing or shifting.
+const FINGERS_DECIDE: f32 = 24.0;
+
+/// How many times farther along one axis than across it three fingers must
+/// have traveled to be judged a swipe that way.
+const FINGERS_LEAN: f32 = 2.0;
 
 /// What the current trackpad scroll gesture is to swipes.
 #[derive(Clone, Copy, Debug, Default)]
@@ -95,8 +111,8 @@ pub(super) enum Fingers {
 	/// No three-finger gesture, or one nobody claimed.
 	#[default]
 	Idle,
-	/// Moving, not yet judged: travel so far (finger convention: positive
-	/// right / down).
+	/// Moving, not yet judged: travel since they landed or two fingers last
+	/// scrolled (finger convention: positive right / down).
 	Watching {
 		/// Summed travel.
 		travel: [f32; 2],
@@ -182,9 +198,10 @@ const fn along(direction: SwipeDirection, delta: [f32; 2]) -> f32 {
 
 /// Whether lifting the fingers commits a claimed swipe at progress `now`
 /// whose last step along its direction was `last`: past [`SWIPE_COMMIT`]
-/// without a flick back, or flicked on at any progress.
+/// without a flick back, or flicked on past [`SWIPE_FLICK_PROGRESS`].
 fn commits(now: f32, last: f32) -> bool {
-	last >= SWIPE_FLICK || (now >= SWIPE_COMMIT && last > -SWIPE_FLICK)
+	(last >= SWIPE_FLICK && now >= SWIPE_FLICK_PROGRESS)
+		|| (now >= SWIPE_COMMIT && last > -SWIPE_FLICK)
 }
 
 /// How lifting the fingers ends a claimed two-finger swipe in `direction`
@@ -225,14 +242,29 @@ fn cancel_scroll<A: 'static>(app: &mut A, ui_of: UiOf<A>, state: Track, pos: [f3
 	deliver(app, ui_of, claimant, end)
 }
 
-/// Before `Wheel` dispatch: follows the gesture's phases, and routes the
-/// events of a claimed swipe (reporting its progress and end) and the
-/// momentum after one. A claimed swipe always ends: momentum without the
-/// fingers' end ends it as their lift would have, and a new gesture or a
-/// mouse wheel before its end cancels it. Returns true when the event
-/// belongs to the swipe and is not a scroll.
+/// Whether two fingers scroll on the trackpad after `wheel`, given whether
+/// they did before (`was`): a phased precise gesture that moved (fingers
+/// merely touching down are no scroll) and has not ended.
+const fn scrolling(was: bool, wheel: &Wheel) -> bool {
+	let moved = wheel.delta[0] != 0.0 || wheel.delta[1] != 0.0;
+	wheel.precise
+		&& match wheel.phase {
+			ScrollPhase::Began => moved,
+			ScrollPhase::Changed => was || moved,
+			_ => false,
+		}
+}
+
+/// Before `Wheel` dispatch: follows the gesture's phases (noting whether two
+/// fingers scroll, see [`fingers`]), and routes the events of a claimed
+/// swipe (reporting its progress and end) and the momentum after one. A
+/// claimed swipe always ends: momentum without the fingers' end ends it as
+/// their lift would have, and a new gesture or a mouse wheel before its end
+/// cancels it. Returns true when the event belongs to the swipe and is not
+/// a scroll.
 pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> bool {
 	let doc: &mut Document = ui_of(app);
+	doc.input.two_fingers = scrolling(doc.input.two_fingers, wheel);
 	let mouse = wheel.phase == ScrollPhase::None && wheel.momentum == ScrollPhase::None;
 	if mouse || !wheel.precise {
 		let state = std::mem::replace(&mut doc.input.swipe, Track::Idle);
@@ -314,9 +346,11 @@ fn cancel_fingers<A: 'static>(app: &mut A, ui_of: UiOf<A>, state: Fingers, pos: 
 
 /// The window lost key focus: the gestures under way may end elsewhere, so
 /// a claimed swipe of either kind ends `Canceled` now (a two-finger one's
-/// momentum is swallowed, as after any end). Returns whether a handler ran.
+/// momentum is swallowed, as after any end), and two fingers no longer
+/// count as scrolling. Returns whether a handler ran.
 pub(super) fn blurred<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 	let doc: &mut Document = ui_of(app);
+	doc.input.two_fingers = false;
 	let pos = doc.input.pointer.unwrap_or_default();
 	let scroll = doc.input.swipe;
 	if matches!(scroll, Track::Claimed { .. }) {
@@ -383,7 +417,8 @@ pub(super) fn offer<A: 'static>(
 
 /// A discrete swipe of the fingers in `direction` at `pos` over `hit`: a
 /// lone `Ended` with progress 1 (swallowed right after a claimed
-/// three-finger swipe, which it repeats).
+/// three-finger swipe, which it repeats; ignored with
+/// [`Document::finger_swipes`] off).
 pub(super) fn discrete<A: 'static>(
 	app: &mut A,
 	ui_of: UiOf<A>,
@@ -396,9 +431,27 @@ pub(super) fn discrete<A: 'static>(
 		doc.input.fingers = Fingers::Idle;
 		return true;
 	}
+	if !doc.finger_swipes {
+		return false;
+	}
 	let target = hit.unwrap_or_else(|| doc.root());
 	let mut end = event(SwipeKind::Fingers, target, pos, direction, ScrollPhase::Ended, 1.0);
 	dispatch(app, ui_of, &mut end)
+}
+
+/// The way three fingers that traveled `[x, y]` (finger convention) swipe:
+/// along the axis they traveled [`FINGERS_LEAN`] times as far as across it;
+/// `None` when they lean neither way clearly.
+const fn lean([x, y]: [f32; 2]) -> Option<SwipeDirection> {
+	let sideways = x.abs() >= FINGERS_LEAN * y.abs();
+	let upright = y.abs() >= FINGERS_LEAN * x.abs();
+	match (sideways, upright) {
+		(true, _) if x < 0.0 => Some(SwipeDirection::Left),
+		(true, _) => Some(SwipeDirection::Right),
+		(_, true) if y < 0.0 => Some(SwipeDirection::Up),
+		(_, true) => Some(SwipeDirection::Down),
+		_ => None,
+	}
 }
 
 /// A step of three fingers moving together on the trackpad (`delta`:
@@ -425,19 +478,26 @@ pub(super) fn fingers<A: 'static>(
 			cancel_fingers(app, ui_of, state, pos)
 		},
 		(ScrollPhase::Changed, Fingers::Watching { travel }) => {
-			let travel = [travel[0] + delta[0], travel[1] + delta[1]];
-			if travel[0].hypot(travel[1]) < SWIPE_DECIDE {
+			if !doc.finger_swipes {
+				doc.input.fingers = Fingers::Idle;
+				return false;
+			}
+			// A palm beside two scrolling fingers is the third touch: only
+			// travel made while nothing scrolls counts.
+			let travel = if doc.input.two_fingers {
+				[0.0; 2]
+			} else {
+				[travel[0] + delta[0], travel[1] + delta[1]]
+			};
+			if travel[0].hypot(travel[1]) < FINGERS_DECIDE {
 				doc.input.fingers = Fingers::Watching { travel };
 				return false;
 			}
-			let direction = match (travel[0].abs() >= travel[1].abs(), travel) {
-				(true, [x, _]) if x < 0.0 => SwipeDirection::Left,
-				(true, _) => SwipeDirection::Right,
-				(false, [_, y]) if y < 0.0 => SwipeDirection::Up,
-				(false, _) => SwipeDirection::Down,
+			doc.input.fingers = Fingers::Idle;
+			let Some(direction) = lean(travel) else {
+				return false;
 			};
 			let target = hit.unwrap_or_else(|| doc.root());
-			doc.input.fingers = Fingers::Idle;
 			let mut began = swipe(target, direction, ScrollPhase::Began, 0.0);
 			let ran = dispatch(app, ui_of, &mut began);
 			if !began.is_prevented() {

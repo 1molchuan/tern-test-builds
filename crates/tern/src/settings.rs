@@ -1111,6 +1111,9 @@ pub struct Settings {
 	/// Scrolling rubber-bands past the ends (terminal grids, file blocks,
 	/// editors, lists); off, it stops dead there.
 	pub overscroll:              bool,
+	/// Three fingers swiping on the trackpad open the tab peek and Mission
+	/// Control, switch tabs and dismiss banners; off, Tern ignores them.
+	pub three_finger_swipes:     bool,
 	/// Mouse-wheel and trackpad scroll speed, in percent of the system's
 	/// ([`SCROLL_SPEED_RANGE`]): terminals and native views scroll this much
 	/// for the travel the system reports.
@@ -1580,6 +1583,7 @@ impl Default for Settings {
 			copy_on_select: false,
 			smooth_scroll: true,
 			overscroll: true,
+			three_finger_swipes: true,
 			scroll_speed: 100,
 			cursor: CursorSettings::default(),
 			pointer_shape: PointerShape::default(),

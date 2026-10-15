@@ -633,6 +633,7 @@ impl Tern {
 			.reduce_motion
 			.applies(self.system_motion);
 		self.ui.set_reduced_motion(reduce);
+		self.ui.finger_swipes = self.session.settings.three_finger_swipes;
 		self.apply_text_snap();
 		self.apply_theme();
 		plugins::sync_css(self);

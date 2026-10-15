@@ -108,7 +108,7 @@ pub(crate) use scroll::{align_axis, programmatic_scroller};
 pub(crate) use select::Bounds;
 pub use shortcut::{KeyPress, Shortcut, ShortcutError};
 use smallvec::SmallVec;
-pub use swipe::{SWIPE_COMMIT, SWIPE_DECIDE, SWIPE_DISTANCE, SWIPE_FLICK};
+pub use swipe::{SWIPE_COMMIT, SWIPE_DECIDE, SWIPE_DISTANCE, SWIPE_FLICK, SWIPE_FLICK_PROGRESS};
 pub use tooltip::{TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS, Tooltip};
 pub use touch::{LONG_PRESS_MS, TOUCH_SLOP};
 
@@ -196,7 +196,8 @@ pub enum EventKind {
 	/// ([`InputEvent::FingerSwipe`]) are offered the same way, vertically
 	/// too, whether or not anything scrolls under them (they never scroll).
 	/// Discrete swipes (three-finger `swipeWithEvent:`) arrive as a lone
-	/// `Ended` with progress 1. [`Event::swipe_kind`] says which fingers.
+	/// `Ended` with progress 1. [`Event::swipe_kind`] says which fingers;
+	/// [`Document::finger_swipes`] off, only two-finger ones arrive.
 	Swipe,
 	/// Force click (Force Touch trackpad pressure reached stage 2 while the
 	/// primary button is down; DOM `webkitmouseforcedown`). Preventing it
@@ -1110,6 +1111,9 @@ pub struct InputState {
 	swipe:              swipe::Track,
 	/// The navigation swipe three fingers on the trackpad are making.
 	fingers:            swipe::Fingers,
+	/// Two fingers scroll on the trackpad: a phased precise scroll gesture
+	/// moved and has not ended (three touches meanwhile are no swipe).
+	two_fingers:        bool,
 	/// Touch contacts and what they are doing.
 	touch:              touch::TouchState,
 	/// The selection's endpoints in tree order.
