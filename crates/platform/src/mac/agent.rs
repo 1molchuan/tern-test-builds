@@ -54,6 +54,50 @@ pub fn process(agent: &Agent) -> Result<Option<u32>, AgentError> {
 
 /// See [`crate::start_agent`].
 pub fn start(agent: &Agent) -> Result<(), AgentError> {
+	let label = enable(agent)?;
+	kickstart(&label)
+}
+
+/// See [`crate::register_login_agent`]. launchd starts a `RunAtLoad` job
+/// itself on registration and at each login.
+pub fn register(agent: &Agent) -> Result<(), AgentError> {
+	enable(agent).map(drop)
+}
+
+/// See [`crate::unregister_login_agent`].
+pub fn unregister(agent: &Agent) -> Result<(), AgentError> {
+	let (label, service) = service(agent)?;
+	// SAFETY: a property read on a live service.
+	let status = unsafe { service.status() };
+	if !matches!(status, SMAppServiceStatus::Enabled | SMAppServiceStatus::RequiresApproval) {
+		return Ok(());
+	}
+	// SAFETY: unregistering a live service; failures come back as `NSError`.
+	match unsafe { service.unregisterAndReturnError() } {
+		Ok(()) => {
+			tracing::info!(label, "launch agent unregistered");
+			Ok(())
+		},
+		Err(error) => Err(AgentError::Failed(format!(
+			"cannot unregister launch agent {label}: {}",
+			error.localizedDescription()
+		))),
+	}
+}
+
+/// See [`crate::login_agent_registered`].
+pub fn registered(agent: &Agent) -> Result<bool, AgentError> {
+	let (_, service) = service(agent)?;
+	// SAFETY: a property read on a live service.
+	match unsafe { service.status() } {
+		SMAppServiceStatus::Enabled => Ok(true),
+		SMAppServiceStatus::RequiresApproval => Err(AgentError::Disabled),
+		_ => Ok(false),
+	}
+}
+
+/// Registers `agent` unless it is, and returns its label once enabled.
+fn enable(agent: &Agent) -> Result<String, AgentError> {
 	let (label, service) = service(agent)?;
 	// An agent never registered reads as not found too (macOS 27), not only
 	// as not registered; the bundle carries it, so either way it registers.
@@ -72,7 +116,7 @@ pub fn start(agent: &Agent) -> Result<(), AgentError> {
 		};
 	// SAFETY: as above.
 	match (unsafe { service.status() }, registered) {
-		(SMAppServiceStatus::Enabled, _) => kickstart(&label),
+		(SMAppServiceStatus::Enabled, _) => Ok(label),
 		(SMAppServiceStatus::RequiresApproval, _) => Err(AgentError::Disabled),
 		(_, Err(error)) => Err(AgentError::Failed(format!(
 			"cannot register launch agent {label}: {}",

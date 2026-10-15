@@ -185,6 +185,17 @@ fn configured_bundle_and_agent_contract() {
 }
 
 #[test]
+fn login_agent_runs_at_load() {
+	let mut expected = expected_agent(json!(["example", "daemon", "--login"]));
+	expected["Label"] = json!("so.stencil.example.login");
+	expected["RunAtLoad"] = json!(true);
+	assert_eq!(
+		parse(&agent_plist(&app(), &Agent::login("login", &["daemon", "--login"]), "example")),
+		expected
+	);
+}
+
+#[test]
 fn nested_values_preserve_strings_numbers_and_bytes() {
 	struct Bytes;
 	impl Serialize for Bytes {

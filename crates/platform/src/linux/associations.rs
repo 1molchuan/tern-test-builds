@@ -138,7 +138,7 @@ fn xfce_helper(data: &Path, app: &AppIdentity) -> PathBuf {
 
 /// A value for a desktop entry's `Exec` key: quoted, with the characters
 /// the specification reserves escaped.
-fn quoted(arg: &str) -> String {
+pub(super) fn quoted(arg: &str) -> String {
 	let mut out = String::from("\"");
 	for ch in arg.chars() {
 		if matches!(ch, '"' | '`' | '$' | '\\') {

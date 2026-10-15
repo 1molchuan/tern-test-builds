@@ -263,6 +263,11 @@ pub struct ControllerIvars {
 	stencil:    Retained<StencilView>,
 	/// How far the software keyboard reaches up into the root view.
 	keyboard:   Cell<CGFloat>,
+	/// The app's view runs under the home indicator (the app keeps what a
+	/// finger needs above it, [`StencilViewController::home_indicator`]).
+	under_home: Cell<bool>,
+	/// How far the home indicator's area reaches up into the app's view.
+	home:       Cell<CGFloat>,
 	/// The root view's background (what shows around the app's view).
 	background: Cell<stencil_color::Rgba>,
 }
@@ -352,6 +357,8 @@ impl StencilViewController {
 		let this = Self::alloc(mtm).set_ivars(ControllerIvars {
 			stencil,
 			keyboard: Cell::new(0.0),
+			under_home: Cell::new(false),
+			home: Cell::new(0.0),
 			background: Cell::new(background),
 		});
 		// SAFETY: `initWithNibName:bundle:` with no nib is UIViewController's
@@ -400,13 +407,35 @@ impl StencilViewController {
 		}
 	}
 
-	/// Puts the app's view inside the safe area and above the keyboard.
+	/// Lets the app's view run under the home indicator, down to the
+	/// screen's foot while the keyboard is down, or keeps it above.
+	pub(crate) fn set_under_home_indicator(&self, under: bool) {
+		if self.ivars().under_home.replace(under) != under {
+			self.lay_out();
+		}
+	}
+
+	/// How far the home indicator's area reaches up into the app's view, in
+	/// points: its safe-area inset while the view runs under it with the
+	/// keyboard down, else 0.
+	pub(crate) fn home_indicator(&self) -> f64 {
+		self.ivars().home.get()
+	}
+
+	/// Puts the app's view inside the safe area (down to the screen's foot
+	/// when it runs under the home indicator) and above the keyboard.
 	fn lay_out(&self) {
 		let root = self.root();
 		let bounds = uikit::bounds(&root);
 		// SAFETY: `safeAreaInsets` takes nothing and returns `UIEdgeInsets`.
 		let insets: uikit::UIEdgeInsets = unsafe { msg_send![&*root, safeAreaInsets] };
-		let bottom = insets.bottom.max(self.ivars().keyboard.get());
+		let keyboard = self.ivars().keyboard.get();
+		let (bottom, home) = if self.ivars().under_home.get() {
+			(keyboard, (insets.bottom - keyboard).max(0.0))
+		} else {
+			(insets.bottom.max(keyboard), 0.0)
+		};
+		self.ivars().home.set(home);
 		let frame = uikit::rect(
 			insets.left,
 			insets.top,

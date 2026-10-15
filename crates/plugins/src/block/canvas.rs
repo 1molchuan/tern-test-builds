@@ -7,10 +7,12 @@ use serde_json::{Map, Value, json};
 use stencil_term::surface::Kind;
 use tern_sdk::reconcile::{Doc, Tree};
 
+#[cfg(not(target_os = "ios"))]
 use super::{
 	SURFACE,
 	input::{Decoder, Input},
 };
+#[cfg(not(target_os = "ios"))]
 use crate::host::{Out, Shared};
 
 /// Largest encoded update body, in bytes.
@@ -454,6 +456,7 @@ fn keyed(mut node: Value, key: &str) -> Result<Value, String> {
 
 /// A native canvas pane's link; it has no Lua worker and survives plugin
 /// reloads.
+#[cfg(not(target_os = "ios"))]
 pub struct CanvasLink {
 	pane:    u64,
 	canvas:  Canvas,
@@ -463,6 +466,7 @@ pub struct CanvasLink {
 	shared:  Shared,
 }
 
+#[cfg(not(target_os = "ios"))]
 impl CanvasLink {
 	pub(crate) fn new(pane: u64, saved: Option<&str>, shared: Shared) -> Result<Self, String> {
 		let (canvas, view) = if let Some(saved) = saved {
@@ -480,6 +484,7 @@ impl CanvasLink {
 	}
 }
 
+#[cfg(not(target_os = "ios"))]
 impl std::fmt::Debug for CanvasLink {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("CanvasLink")
@@ -489,6 +494,7 @@ impl std::fmt::Debug for CanvasLink {
 	}
 }
 
+#[cfg(not(target_os = "ios"))]
 impl stencil_term::Link for CanvasLink {
 	fn write(&mut self, bytes: &[u8]) {
 		for input in self.decoder.feed(bytes) {
@@ -547,6 +553,7 @@ impl stencil_term::Link for CanvasLink {
 	}
 }
 
+#[cfg(not(target_os = "ios"))]
 impl Drop for CanvasLink {
 	fn drop(&mut self) {
 		let mut bytes = Vec::new();

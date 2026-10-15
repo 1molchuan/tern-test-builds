@@ -30,6 +30,7 @@ use objc2::{
 	ClassType, DefinedClass, define_class, msg_send,
 	rc::{Allocated, Retained},
 	runtime::{AnyObject, NSObjectProtocol},
+	sel,
 };
 use objc2_foundation::NSObject;
 use objc2_quartz_core::{CALayer, CAMetalLayer};
@@ -79,7 +80,16 @@ impl Default for Drawables {
 impl Drawables {
 	/// Counts `drawable` until its presented handler runs (Core Animation
 	/// showed it); a handler that never runs is covered by [`STALL`].
+	/// Drawables without presented handlers (the iOS Simulator's) are not
+	/// counted: there `nextDrawable` may block as it would without a count.
 	fn track(self: &Arc<Self>, drawable: &AnyObject) {
+		// SAFETY: every drawable is an NSObject, whose `respondsToSelector:`
+		// takes a selector and returns a BOOL.
+		let presents: bool =
+			unsafe { msg_send![drawable, respondsToSelector: sel!(addPresentedHandler:)] };
+		if !presents {
+			return;
+		}
 		{
 			let mut held = self.0.lock();
 			held.queued += 1;

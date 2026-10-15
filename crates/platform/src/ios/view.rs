@@ -121,6 +121,8 @@ pub struct ViewIvars {
 	timer_deadline: Cell<f64>,
 	/// The size and scale last reported through `resized`.
 	reported: Cell<Option<(Size, f64)>>,
+	/// The frame of a size change is running ([`StencilView::notify_resize`]).
+	resizing: Cell<bool>,
 	/// Caret rect of the focused text field; `Some` enables text input.
 	caret: Cell<Option<Rect>>,
 	/// Input methods compose in the focused text field (`set_ime`).
@@ -765,6 +767,7 @@ impl StencilView {
 			timer: RefCell::new(None),
 			timer_deadline: Cell::new(0.0),
 			reported: Cell::new(None),
+			resizing: Cell::new(false),
 			caret: Cell::new(None),
 			ime: Cell::new(true),
 			keyboard: Cell::new(false),
@@ -796,6 +799,12 @@ impl StencilView {
 		// SAFETY: plain property setters; the color is a live `UIColor`.
 		unsafe {
 			let _: () = msg_send![&*view, setMultipleTouchEnabled: true];
+			// Rotation, scene resizes and the keyboard animate the view's
+			// bounds while it already shows the frame drawn at the new size:
+			// that frame stays unscaled, its top centered and clipped to the
+			// in-between bounds, instead of stretched to them.
+			let _: () = msg_send![&*view, setContentMode: uikit::CONTENT_MODE_TOP];
+			let _: () = msg_send![&*view, setClipsToBounds: true];
 			let _: () = msg_send![&*view, setBackgroundColor: &*uikit::color(background)];
 		}
 		view.add_pencil_interaction();
@@ -1603,6 +1612,20 @@ impl StencilView {
 		}
 	}
 
+	/// Whether the frame of a size change is running ([`Self::notify_resize`]).
+	pub(crate) fn resizing(&self) -> bool {
+		self.ivars().resizing.get()
+	}
+
+	/// Presents the frames drawn while `on` inside the Core Animation
+	/// transaction (`presentsWithTransaction`): the drawable of a size change
+	/// shows in the same commit as the view's new bounds, instead of the old
+	/// one stretched to them until a later refresh.
+	fn set_resizing(&self, on: bool) {
+		self.ivars().resizing.set(on);
+		self.metal_layer().setPresentsWithTransaction(on);
+	}
+
 	/// Size or scale changed: `resized` then a synchronous `frame`.
 	fn notify_resize(&self) {
 		let iv = self.ivars();
@@ -1616,10 +1639,12 @@ impl StencilView {
 		}
 		let requested = iv.frame_requested.replace(false);
 		let now = CACurrentMediaTime();
+		self.set_resizing(true);
 		let ran = self.with_client(|app, host| {
 			app.resized(host, size, scale);
 			app.frame(host, FrameTime { now, target: now });
 		});
+		self.set_resizing(false);
 		if ran.is_none() {
 			iv.frame_requested.set(requested);
 			iv.queued.borrow_mut().push(Queued::Resize);

@@ -92,6 +92,13 @@ impl State {
 		}
 	}
 
+	/// Whether a run is under way: working, or blocked on the user partway
+	/// through (an agent mid-turn waiting for an approval or an answer).
+	#[must_use]
+	pub const fn under_way(self) -> bool {
+		matches!(self, Self::Working | Self::Blocked)
+	}
+
 	/// Whether it survives a shell prompt and the program's exit.
 	const fn lasts(self) -> bool {
 		matches!(self, Self::Done | Self::Error)

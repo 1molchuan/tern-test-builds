@@ -100,16 +100,16 @@ const CREATED: &str = "Created";
 
 /// A registry value's type and bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Raw {
+pub(super) struct Raw {
 	/// `REG_*` type.
-	kind:  u32,
+	pub(super) kind:  u32,
 	/// Data.
-	bytes: Vec<u8>,
+	pub(super) bytes: Vec<u8>,
 }
 
 impl Raw {
 	/// A `REG_SZ` of `text` with its NUL.
-	fn sz(text: &str) -> Self {
+	pub(super) fn sz(text: &str) -> Self {
 		let bytes = text
 			.encode_utf16()
 			.chain([0])
@@ -513,7 +513,7 @@ fn refuse_user_choice(scheme: &str) -> Result<(), HostError> {
 }
 
 /// This executable, as a path the shell can launch.
-fn executable() -> Result<PathBuf, HostError> {
+pub(super) fn executable() -> Result<PathBuf, HostError> {
 	let exe = std::env::current_exe().map_err(|error| HostError::Failed(error.to_string()))?;
 	shell_path(&exe)
 }
@@ -570,7 +570,7 @@ fn icon(path: &Path) -> Result<String, HostError> {
 /// `argument` quoted for `CommandLineToArgvW` (and the CRT): in double
 /// quotes, with backslashes doubled before a quote (escaped as `\"`) and
 /// before the closing quote.
-fn quote(argument: &str) -> String {
+pub(super) fn quote(argument: &str) -> String {
 	let mut quoted = String::with_capacity(argument.len() + 2);
 	quoted.push('"');
 	let mut backslashes = 0;
@@ -641,7 +641,7 @@ fn key_exists(path: &str) -> Result<bool, HostError> {
 
 /// Value `name` of `HKCU\<path>` (`None` when it or the key is absent),
 /// strings unexpanded.
-fn read(path: &str, name: &str) -> Result<Option<Raw>, HostError> {
+pub(super) fn read(path: &str, name: &str) -> Result<Option<Raw>, HostError> {
 	let (wide_path, wide_name) = (wide(path), wide(name));
 	let mut bytes: Vec<u8> = Vec::new();
 	loop {
@@ -680,7 +680,7 @@ fn read(path: &str, name: &str) -> Result<Option<Raw>, HostError> {
 }
 
 /// Sets value `name` of `HKCU\<path>` to `value`, creating the key.
-fn write(path: &str, name: &str, value: &Raw) -> Result<(), HostError> {
+pub(super) fn write(path: &str, name: &str, value: &Raw) -> Result<(), HostError> {
 	let (wide_path, wide_name) = (wide(path), wide(name));
 	let size = u32::try_from(value.bytes.len())
 		.map_err(|_| HostError::Failed(format!(r"HKCU\{path}: value too large")))?;
@@ -768,7 +768,7 @@ fn value_names(path: &str) -> Result<Vec<String>, HostError> {
 }
 
 /// Deletes value `name` of `HKCU\<path>` (no-op when absent).
-fn delete_value(path: &str, name: &str) -> Result<(), HostError> {
+pub(super) fn delete_value(path: &str, name: &str) -> Result<(), HostError> {
 	let (wide_path, wide_name) = (wide(path), wide(name));
 	// SAFETY: both strings are NUL-terminated.
 	let result =

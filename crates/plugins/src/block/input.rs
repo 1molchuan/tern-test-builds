@@ -6,11 +6,14 @@
 //! caller's thread and routes through the runtime's [`Router`], so the
 //! worker that serves the block after a reload takes its input.
 
+#[cfg(not(target_os = "ios"))]
 use std::sync::Arc;
 
+#[cfg(not(target_os = "ios"))]
 use parking_lot::Mutex;
 use serde_json::Value;
 
+#[cfg(not(target_os = "ios"))]
 use crate::host::{In, Router};
 
 /// Largest escape sequence held back waiting for its end (a TSP event may
@@ -438,11 +441,13 @@ const fn us_shift(c: char) -> char {
 
 /// Where a block's process exit status is kept: set by the worker, read by
 /// the pane's `Terminal` through [`LuaLink`].
+#[cfg(not(target_os = "ios"))]
 pub(crate) type ExitCell = Arc<Mutex<Option<i32>>>;
 
 /// A plugin block's `stencil_term::Link`: input decoded into keys and
 /// events, resizes, pastes and clears, routed to whichever worker serves the
 /// block's plugin.
+#[cfg(not(target_os = "ios"))]
 pub struct LuaLink {
 	/// The pane.
 	pane:    u64,
@@ -456,6 +461,7 @@ pub struct LuaLink {
 	exit:    ExitCell,
 }
 
+#[cfg(not(target_os = "ios"))]
 impl LuaLink {
 	/// The link of block pane `pane` of `plugin`.
 	pub(crate) fn new(pane: u64, plugin: String, router: Router, exit: ExitCell) -> Self {
@@ -468,6 +474,7 @@ impl LuaLink {
 	}
 }
 
+#[cfg(not(target_os = "ios"))]
 impl std::fmt::Debug for LuaLink {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("LuaLink")
@@ -477,6 +484,7 @@ impl std::fmt::Debug for LuaLink {
 	}
 }
 
+#[cfg(not(target_os = "ios"))]
 impl stencil_term::Link for LuaLink {
 	fn write(&mut self, bytes: &[u8]) {
 		let input = self.decoder.feed(bytes);
@@ -505,6 +513,7 @@ impl stencil_term::Link for LuaLink {
 	}
 }
 
+#[cfg(not(target_os = "ios"))]
 impl Drop for LuaLink {
 	fn drop(&mut self) {
 		if self.router.forget_block(self.pane) {

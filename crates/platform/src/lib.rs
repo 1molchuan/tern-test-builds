@@ -315,7 +315,10 @@ pub use accelerator::{AccelMods, Accelerator, AcceleratorError};
 /// The accessibility tree vocabulary of [`Host::update_accessibility`] and
 /// [`Event::AccessibilityAction`].
 pub use accesskit;
-pub use agent::{Agent, AgentError, agent_process, start_agent};
+pub use agent::{
+	Agent, AgentError, agent_process, login_agent_registered, register_login_agent, start_agent,
+	unregister_login_agent,
+};
 #[cfg(target_os = "linux")]
 pub use associations::is_current as associations_current;
 #[cfg(windows)]

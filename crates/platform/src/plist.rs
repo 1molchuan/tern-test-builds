@@ -44,8 +44,9 @@ pub fn info_plist(
 /// `Contents/Library/LaunchAgents/<label>.plist` in the bundle whose
 /// executable is `executable`.
 ///
-/// launchd runs it on demand only (nothing runs it at load or keeps it
-/// alive): `Contents/MacOS/<executable>` with the agent's arguments, with an
+/// launchd runs it on demand, and at load (on registration and at each
+/// login) for an [`Agent::at_login`] one; nothing keeps it alive. It runs
+/// `Contents/MacOS/<executable>` with the agent's arguments, with an
 /// app's resource limits (`Interactive`: it serves the app's windows) and
 /// leaving what it started running when it exits, as a process the app
 /// spawned would. System Settings lists it under the app.
@@ -59,6 +60,7 @@ pub fn agent_plist(app: &AppIdentity, agent: &Agent, executable: &str) -> String
 		bundles:               [app.id.as_str()],
 		process_type:          "Interactive",
 		abandon_process_group: true,
+		run_at_load:           agent.at_login.then_some(true),
 	})
 	.expect("launch agent metadata uses supported plist types")
 }
@@ -342,4 +344,6 @@ where
 	process_type:          &'static str,
 	#[serde(rename = "AbandonProcessGroup")]
 	abandon_process_group: bool,
+	#[serde(rename = "RunAtLoad", skip_serializing_if = "Option::is_none")]
+	run_at_load:           Option<bool>,
 }

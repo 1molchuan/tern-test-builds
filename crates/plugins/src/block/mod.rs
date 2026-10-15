@@ -15,10 +15,7 @@ pub mod canvas;
 pub mod input;
 
 use serde_json::json;
-use stencil_encoding::{
-	base64::{Engine as _, STANDARD},
-	hex,
-};
+use stencil_encoding::base64::{Engine as _, STANDARD};
 
 /// The block's surface id.
 pub(crate) const SURFACE: &str = "p";
@@ -91,9 +88,10 @@ pub(crate) fn blob(out: &mut Vec<u8>, id: &str, mime: &str, data: &[u8]) {
 }
 
 /// The id of blob `data`: its SHA-256, hex.
+#[cfg(not(target_os = "ios"))]
 pub(crate) fn blob_id(data: &[u8]) -> String {
 	use sha2::Digest as _;
-	hex::encode(&sha2::Sha256::digest(data))
+	stencil_encoding::hex::encode(&sha2::Sha256::digest(data))
 }
 
 /// OSC 2 setting the pane title (control characters dropped).

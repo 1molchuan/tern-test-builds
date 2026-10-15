@@ -111,9 +111,11 @@ impl Host {
 	/// No-op: iOS windows have no material to trade for a blur.
 	pub const fn set_backdrop(&mut self, _backdrop: Backdrop) {}
 
-	/// Always `false`: iOS windows are not resized live by a pointer.
-	pub const fn live_resizing(&self) -> bool {
-		false
+	/// Whether the frame of a size change is drawing: it presents in the
+	/// Core Animation transaction carrying the view's new size (iOS windows
+	/// are not resized live by a pointer).
+	pub fn live_resizing(&self) -> bool {
+		self.view.resizing()
 	}
 
 	/// Always `false`: iOS windows have no full-screen mode of their own.
@@ -173,6 +175,21 @@ impl Host {
 	/// with it). Call with the document's background; cheap when unchanged.
 	pub fn set_background(&mut self, color: stencil_color::Rgba) {
 		self.controller.set_background(color);
+	}
+
+	/// Lets the view run under the home indicator, down to the screen's foot
+	/// while the keyboard is down (`false`, the default: it stops above).
+	/// Running under it, the app keeps what a finger needs out of the
+	/// bottom [`Self::home_indicator`] points. Cheap when unchanged.
+	pub fn set_under_home_indicator(&mut self, under: bool) {
+		self.controller.set_under_home_indicator(under);
+	}
+
+	/// How far the home indicator's area reaches up into the view, in
+	/// points: its safe-area inset while the view runs under it
+	/// ([`Self::set_under_home_indicator`]) with the keyboard down, else 0.
+	pub fn home_indicator(&self) -> f64 {
+		self.controller.home_indicator()
 	}
 
 	/// Plain text on the general pasteboard.
@@ -412,6 +429,10 @@ impl Host {
 	/// No-op: iOS apps cannot quit themselves (the system suspends and ends
 	/// them).
 	pub const fn quit(&mut self) {}
+
+	/// No-op: the app's one window is the system's to close (devtools and
+	/// other window docs call it on every host).
+	pub const fn close(&mut self) {}
 
 	/// Shows `text` as the app icon's badge when it is a number (other
 	/// non-empty text shows 1; `None` or empty removes it). The badge needs

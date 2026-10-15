@@ -132,6 +132,14 @@ impl<'a> Env<'a> {
 			.map(|dir| dir.join(app.to_lowercase()))
 	}
 
+	/// `$XDG_CONFIG_HOME`, else `~/.config`.
+	#[cfg(target_os = "linux")]
+	pub fn config_home(self) -> Option<PathBuf> {
+		self
+			.xdg("XDG_CONFIG_HOME")
+			.or_else(|| self.home().map(|home| home.join(".config")))
+	}
+
 	/// `$XDG_DATA_HOME`, else `~/.local/share`.
 	#[cfg(target_os = "linux")]
 	pub fn data_home(self) -> Option<PathBuf> {

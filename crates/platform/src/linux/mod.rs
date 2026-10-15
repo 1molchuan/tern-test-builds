@@ -30,6 +30,7 @@
 //! shortcuts, sharing, accessibility through AT-SPI) is a documented no-op
 //! or [`HostError::Unsupported`].
 
+pub mod agent;
 pub mod associations;
 mod desktop;
 mod dialog;

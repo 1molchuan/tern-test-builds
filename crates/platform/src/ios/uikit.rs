@@ -91,6 +91,8 @@ pub const WRITING_DIRECTION_LTR: isize = 0;
 pub const STATUS_BAR_DARK_CONTENT: isize = 3;
 /// `UIStatusBarStyleLightContent`: light glyphs on a dark page.
 pub const STATUS_BAR_LIGHT_CONTENT: isize = 1;
+/// `UIViewContentModeTop`.
+pub const CONTENT_MODE_TOP: isize = 5;
 /// `UINotificationFeedbackTypeWarning`.
 pub const FEEDBACK_WARNING: isize = 1;
 
