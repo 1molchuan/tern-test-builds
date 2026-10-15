@@ -5,8 +5,9 @@
 //! command line tools are installed, and an app started from the Dock has
 //! only `/usr/bin:/bin:/usr/sbin:/sbin` on `PATH`, so a git installed
 //! elsewhere (Homebrew, nix) is never tried. [`program`] probes each `git`
-//! on the login shell's `PATH` ([`set_login_path`]) and then this process's
-//! with `git --version`, and runs the first that answers. The answer is
+//! on the login shell's `PATH` ([`set_login_path`]), then this process's and
+//! then the login's fallback (the Nix profiles on Linux) with
+//! `git --version`, and runs the first that answers. The answer is
 //! kept for the life of the process, except "none works" while the login
 //! `PATH` is not known yet: that is probed again on the next call. When none
 //! works, [`program`] says why and nothing runs: a broken git can hang.
@@ -35,8 +36,17 @@ const PROBE_KEEP: usize = 4096;
 /// The executable's file name.
 const EXE: &str = if cfg!(windows) { "git.exe" } else { "git" };
 
-/// Where the login shell's `PATH` comes from (`None` while it is unknown).
-static LOGIN_PATH: OnceLock<fn() -> Option<&'static str>> = OnceLock::new();
+/// Where the login shell's `PATH` comes from ([`set_login_path`]).
+static LOGIN_PATH: OnceLock<LoginPath> = OnceLock::new();
+
+/// The login shell's `PATH` sources.
+#[derive(Clone, Copy)]
+struct LoginPath {
+	/// The login shell's `PATH`, `None` while it is unknown.
+	login:    fn() -> Option<&'static str>,
+	/// The `PATH` a program gets until the login shell answers.
+	fallback: fn() -> &'static str,
+}
 
 /// The settled answer.
 static RESOLVED: OnceLock<Resolved> = OnceLock::new();
@@ -54,11 +64,14 @@ pub enum Resolved {
 	Broken(String),
 }
 
-/// Has [`program`] search the login shell's `PATH` (what `path` returns,
-/// `None` while it is unknown) before this process's. Set once, before the
-/// first git runs; later calls are ignored.
-pub fn set_login_path(path: fn() -> Option<&'static str>) {
-	let _ = LOGIN_PATH.set(path);
+/// Has [`program`] search the login shell's `PATH` first and its fallback last.
+///
+/// `login` returns the login shell's `PATH` (`None` while it is unknown),
+/// searched before this process's; `fallback` the `PATH` a program gets
+/// until the login shell answers, searched after. Set once, before the first
+/// git runs; later calls are ignored.
+pub fn set_login_path(login: fn() -> Option<&'static str>, fallback: fn() -> &'static str) {
+	let _ = LOGIN_PATH.set(LoginPath { login, fallback });
 }
 
 /// The git to run, an absolute path: the first on the search path that
@@ -82,10 +95,16 @@ fn resolved() -> Cow<'static, Resolved> {
 	if let Some(done) = RESOLVED.get() {
 		return Cow::Borrowed(done);
 	}
-	let login = LOGIN_PATH.get().and_then(|path| path());
+	let (login, fallback) = LOGIN_PATH
+		.get()
+		.map_or((None, None), |path| ((path.login)(), Some((path.fallback)())));
 	let process = std::env::var_os("PATH");
 	let cwd = std::env::current_dir().ok();
-	let found = resolve(login.map(OsStr::new), process.as_deref(), cwd.as_deref(), probe);
+	let paths: Vec<&OsStr> = [login.map(OsStr::new), process.as_deref(), fallback.map(OsStr::new)]
+		.into_iter()
+		.flatten()
+		.collect();
+	let found = resolve(&paths, cwd.as_deref(), probe);
 	match &found {
 		Resolved::Found(path) => tracing::debug!(git = %path.display(), "git resolved"),
 		Resolved::Broken(why) => tracing::warn!(why = %why, "no git runs"),
@@ -97,23 +116,19 @@ fn resolved() -> Cow<'static, Resolved> {
 	Cow::Owned(found)
 }
 
-/// The first `git` in `login` then `process` (`PATH` lists) that `runs`;
-/// else why none did. Relative entries are anchored at `cwd` (skipped
-/// without one) and empty ones skipped, so the answer is an absolute path:
-/// git later runs from each repository's directory, where a relative one
-/// names another file.
+/// The first `git` in `paths` (`PATH` lists, in order) that `runs`; else
+/// why none did. Relative entries are anchored at `cwd` (skipped without
+/// one) and empty ones skipped, so the answer is an absolute path: git later
+/// runs from each repository's directory, where a relative one names another
+/// file.
 fn resolve(
-	login: Option<&OsStr>,
-	process: Option<&OsStr>,
+	paths: &[&OsStr],
 	cwd: Option<&Path>,
 	runs: impl Fn(&Path) -> Result<(), String>,
 ) -> Resolved {
 	let mut tried: Vec<PathBuf> = Vec::new();
 	let mut failures = Vec::new();
-	let dirs = [login, process]
-		.into_iter()
-		.flatten()
-		.flat_map(std::env::split_paths);
+	let dirs = paths.iter().flat_map(std::env::split_paths);
 	for dir in dirs {
 		// An empty entry means whatever directory the process happens to be
 		// in: never a git to trust.
@@ -311,24 +326,33 @@ mod tests {
 		let process = path_of(&[&shim]);
 		let login = path_of(&[&shim, &nix]);
 		assert_eq!(
-			resolve(Some(&login), Some(&process), None, runs),
+			resolve(&[&login, &process], None, runs),
 			Resolved::Found(nix.join(EXE)),
 			"the login PATH's next git"
 		);
-		assert_eq!(
-			resolve(None, Some(&path_of(&[&shim, &nix])), None, runs),
-			Resolved::Found(nix.join(EXE))
-		);
+		assert_eq!(resolve(&[&path_of(&[&shim, &nix])], None, runs), Resolved::Found(nix.join(EXE)));
 	}
 
-	/// The login shell's git comes before this process's.
+	/// The login shell's git comes before this process's, and the fallback's
+	/// (a Nix profile) after, found when the others have none.
 	#[test]
-	fn the_login_path_comes_first() {
+	fn the_login_path_comes_first_and_the_fallback_last() {
 		let root = tempfile::tempdir().expect("tmp");
 		let (system, brew) = (bin(root.path(), "usr-bin"), bin(root.path(), "brew-bin"));
-		let found =
-			resolve(Some(&path_of(&[&brew])), Some(&path_of(&[&system])), None, |_: &Path| Ok(()));
-		assert_eq!(found, Resolved::Found(brew.join(EXE)));
+		let nix = bin(root.path(), "nix-profile-bin");
+		let empty = root.path().join("empty");
+		let any = |_: &Path| -> Result<(), String> { Ok(()) };
+		let (login, process, fallback) =
+			(path_of(&[&brew]), path_of(&[&system]), path_of(&[&empty, &nix]));
+		assert_eq!(
+			resolve(&[&login, &process, &fallback], None, any),
+			Resolved::Found(brew.join(EXE))
+		);
+		assert_eq!(resolve(&[&process, &fallback], None, any), Resolved::Found(system.join(EXE)));
+		assert_eq!(
+			resolve(&[&path_of(&[&empty]), &fallback], None, any),
+			Resolved::Found(nix.join(EXE))
+		);
 	}
 
 	/// A relative `PATH` entry is the git under the directory resolution ran
@@ -346,13 +370,10 @@ mod tests {
 			Ok(())
 		};
 		let path = path_of(&[Path::new(""), Path::new("tools")]);
-		assert_eq!(
-			resolve(None, Some(&path), Some(root.path()), runs),
-			Resolved::Found(tools.join(EXE))
-		);
+		assert_eq!(resolve(&[&path], Some(root.path()), runs), Resolved::Found(tools.join(EXE)));
 		assert_eq!(*tried.lock(), [tools.join(EXE)], "only the anchored entry is probed");
 		assert_eq!(
-			resolve(None, Some(&path), None, runs),
+			resolve(&[&path], None, runs),
 			Resolved::Broken(String::from("git is not installed (no git on PATH)")),
 			"no directory to anchor at"
 		);
@@ -366,14 +387,14 @@ mod tests {
 		let empty = root.path().join("empty");
 		let path = path_of(&[&shim, &empty, &shim]);
 		let Resolved::Broken(why) =
-			resolve(Some(&path), Some(&path), None, |_: &Path| Err(String::from("license")))
+			resolve(&[&path, &path], None, |_: &Path| Err(String::from("license")))
 		else {
 			panic!("nothing runs");
 		};
 		assert_eq!(why.matches("license").count(), 1, "{why}");
 		assert!(why.contains(&shim.join(EXE).display().to_string()), "{why}");
 		assert_eq!(
-			resolve(Some(&path_of(&[&empty])), None, None, |_: &Path| Ok(())),
+			resolve(&[&path_of(&[&empty])], None, |_: &Path| Ok(())),
 			Resolved::Broken(String::from("git is not installed (no git on PATH)"))
 		);
 	}
@@ -384,9 +405,10 @@ mod tests {
 	#[test]
 	fn the_probe_runs_git_version() {
 		let cwd = std::env::current_dir().ok();
-		let Resolved::Found(git) =
-			resolve(None, std::env::var_os("PATH").as_deref(), cwd.as_deref(), probe)
-		else {
+		let Some(path) = std::env::var_os("PATH") else {
+			return;
+		};
+		let Resolved::Found(git) = resolve(&[&path], cwd.as_deref(), probe) else {
 			return;
 		};
 		assert_eq!(probe(&git), Ok(()));

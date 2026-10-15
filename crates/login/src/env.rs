@@ -23,7 +23,9 @@
 //! reads the profile but not `.zshrc` and the like, where installers such as
 //! bun's put their directories (entries the profile adds may then come
 //! twice); omp, for one, keeps its data under `$XDG_DATA_HOME/omp` when that
-//! is set. It is asked for once, and again until it answers ([`direct`]).
+//! is set. It is asked for once, and again until it answers ([`direct`]);
+//! until then such a program gets [`fallback_path`], which on Linux puts the
+//! Nix profiles first, where NixOS keeps nearly every program.
 //!
 //! On macOS an app bundle that asks for it ([`App::own_bin`]) has its
 //! bundle's `Contents/MacOS` at the end of its programs' `PATH` ([`own_bin`]),
@@ -50,6 +52,11 @@ use std::{
 /// extend it).
 #[cfg(unix)]
 pub const DEFAULT_PATH: &str = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// Where NixOS links the system's programs, last of the Nix profiles on its
+/// `PATH` ([`nix_dirs`]).
+#[cfg(unix)]
+const NIX_SYSTEM_BIN: &str = "/run/current-system/sw/bin";
 
 /// What an app adds to the environment its programs start from
 /// ([`configure`]); the default adds nothing.
@@ -144,6 +151,11 @@ const CAPTURED_VARS: [&str; 5] =
 /// from whatever its startup files print.
 #[cfg(unix)]
 const MARK: &str = "__stencil_login_env__";
+
+/// Where nearly every Unix system has `env` (a NixOS may not), run by path
+/// so no alias or function stands in ([`env_program`]).
+#[cfg(unix)]
+const USR_BIN_ENV: &str = "/usr/bin/env";
 
 /// An interactive login shell's environment ([`local`]).
 #[cfg(unix)]
@@ -364,8 +376,8 @@ pub fn warm() {
 /// directories an interactive login builds ([`login_vars`]).
 ///
 /// The first ask waits for the login shell, up to [`FIRST_CAPTURE_TIMEOUT`];
-/// so do asks made meanwhile. Until one answers, every later ask gets
-/// [`LOGIN`] at once and has the login shell asked again in the background,
+/// so do asks made meanwhile. Until one answers, every ask gets [`fallback`]
+/// at once and has the login shell asked again in the background,
 /// one at a time, for up to [`RETRY_CAPTURE_TIMEOUT`]. Once one answers, its
 /// `PATH` is kept for the life of the process.
 #[cfg(unix)]
@@ -398,7 +410,112 @@ fn direct() -> &'static [(String, String)] {
 			RETRYING.store(false, Ordering::Release);
 		}
 	}
-	LOGIN.as_slice()
+	fallback()
+}
+
+/// What a program other than an interactive login shell gets until the login
+/// shell answers ([`direct`]): [`LOGIN`] with [`fallback_path`] as `PATH`.
+#[cfg(unix)]
+fn fallback() -> &'static [(String, String)] {
+	/// [`LOGIN`] with its `PATH` replaced; `None` when that changes nothing.
+	static FALLBACK: LazyLock<Option<Vec<(String, String)>>> = LazyLock::new(|| {
+		let get = |key: &str| {
+			LOGIN
+				.iter()
+				.find(|(k, _)| k == key)
+				.map(|(_, v)| v.as_str())
+		};
+		let dirs = if cfg!(target_os = "linux") {
+			nix_dirs(get("HOME"), get("USER"))
+		} else {
+			Vec::new()
+		};
+		let path = path_before_default(&dirs, &|dir: &Path| dir.is_dir());
+		tracing::debug!(path = %path, "fallback PATH until the login shell answers");
+		(get("PATH") != Some(path.as_str())).then(|| {
+			let mut env = LOGIN.clone();
+			set(&mut env, "PATH", path);
+			env
+		})
+	});
+	FALLBACK.as_deref().unwrap_or(LOGIN.as_slice())
+}
+
+/// The `PATH` a program other than an interactive login shell gets until it
+/// answers.
+///
+/// [`DEFAULT_PATH`], after the Nix profiles that exist on Linux
+/// ([`nix_dirs`]): where a caller that cannot wait for [`shell_path`] looks
+/// for programs.
+#[cfg(unix)]
+pub fn fallback_path() -> &'static str {
+	fallback()
+		.iter()
+		.find(|(key, _)| key == "PATH")
+		.map_or(DEFAULT_PATH, |(_, path)| path.as_str())
+}
+
+/// Where Nix puts the programs of the user with `home` and login name `user`,
+/// in the order NixOS has them on `PATH`: the user's own profile, the per-user
+/// profile and the system's.
+#[cfg(unix)]
+pub(crate) fn nix_dirs(home: Option<&str>, user: Option<&str>) -> Vec<PathBuf> {
+	let own = home
+		.filter(|home| !home.is_empty())
+		.map(|home| Path::new(home).join(".nix-profile").join("bin"));
+	let per_user = user
+		.filter(|user| !user.is_empty() && !user.contains('/'))
+		.map(|user| Path::new("/etc/profiles/per-user").join(user).join("bin"));
+	own.into_iter()
+		.chain(per_user)
+		.chain([PathBuf::from(NIX_SYSTEM_BIN)])
+		.collect()
+}
+
+/// [`DEFAULT_PATH`] after those of `dirs` that `exists` says are there, in
+/// their order and each once; a directory already on it, or whose name holds
+/// the separator, is left out.
+#[cfg(unix)]
+fn path_before_default(dirs: &[PathBuf], exists: &dyn Fn(&Path) -> bool) -> String {
+	let mut entries: Vec<&str> = Vec::new();
+	for dir in dirs {
+		let Some(name) = dir.to_str() else {
+			continue;
+		};
+		if name.contains(':')
+			|| entries.contains(&name)
+			|| DEFAULT_PATH.split(':').any(|entry| entry == name)
+			|| !exists(dir)
+		{
+			continue;
+		}
+		entries.push(name);
+	}
+	entries.push(DEFAULT_PATH);
+	entries.join(":")
+}
+
+/// How the script [`login_vars`] runs in `shell` names `env`: by path
+/// ([`USR_BIN_ENV`]) when `usr_bin_env` says it is there, else looked up
+/// on the `PATH` the shell's startup files built, past any alias or function
+/// (`command`, which nu lacks: its `^` runs the external program), or by bare
+/// name in a shell that has neither.
+#[cfg(unix)]
+fn env_program(shell: &str, usr_bin_env: bool) -> &'static str {
+	if usr_bin_env {
+		return USR_BIN_ENV;
+	}
+	let name = Path::new(shell)
+		.file_name()
+		.and_then(|name| name.to_str())
+		.unwrap_or_default();
+	match name {
+		"nu" => "^env",
+		"sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "oksh" | "ash" | "yash" | "fish" => {
+			"command env"
+		},
+		_ => "env",
+	}
 }
 
 /// The environment a program running as `program` with `args` starts from;
@@ -525,9 +642,10 @@ fn login_vars(
 	// One line POSIX shells, fish and nu all run: `;` and single quotes, no
 	// `||` or `$`, and no command that fails (which ends it under `set -e`
 	// and in nu) as a variable the shell lacks is just not printed. `env` by
-	// path so no alias or builtin stands in; `-0` ends each entry with a NUL
-	// so a value keeps its newlines.
-	let script = format!("printf '{MARK}\\n'; /usr/bin/env -0; printf '{MARK}\\n'");
+	// path when it is there, so no alias or builtin stands in; `-0` ends each
+	// entry with a NUL so a value keeps its newlines.
+	let env_program = env_program(shell, executable(Path::new(USR_BIN_ENV)));
+	let script = format!("printf '{MARK}\\n'; {env_program} -0; printf '{MARK}\\n'");
 	let mut command = Command::new(shell);
 	command
 		.args(["-l", "-i", "-c", &script])
@@ -580,12 +698,16 @@ fn login_vars(
 			})
 	});
 	let vars = match reader {
-		Some(Ok(_)) => rx.recv_timeout(timeout).ok().flatten(),
+		Some(Ok(_)) => match rx.recv_timeout(timeout) {
+			Ok(Some(vars)) => Ok(vars),
+			Ok(None) => Err("the shell ended without printing a PATH"),
+			Err(_) => Err("the shell took too long"),
+		},
 		Some(Err(error)) => {
 			tracing::warn!(error = %error, "cannot start login environment reader");
-			None
+			Err("no reader")
 		},
-		None => None,
+		None => Err("no output"),
 	};
 	if let Ok(pid) = libc::pid_t::try_from(child.id()) {
 		// SAFETY: signals the child's own session's process group, which it
@@ -595,13 +717,20 @@ fn login_vars(
 	let _ = child.wait();
 	tracing::debug!(
 		elapsed = ?started.elapsed(),
-		success = vars.is_some(),
+		success = vars.is_ok(),
 		"login environment capture ended"
 	);
-	if vars.is_none() {
-		tracing::warn!("login environment capture failed or timed out");
+	if let Err(reason) = vars {
+		/// Whether a failed capture has been warned about, so retries only
+		/// log at debug.
+		static WARNED: AtomicBool = AtomicBool::new(false);
+		if WARNED.swap(true, Ordering::Relaxed) {
+			tracing::debug!(reason, shell, env_program, ?timeout, "login environment capture failed");
+		} else {
+			tracing::warn!(reason, shell, env_program, ?timeout, "login environment capture failed");
+		}
 	}
-	vars
+	vars.ok()
 }
 
 /// The [`CAPTURED_VARS`] in the environment `env -0` printed after the first
@@ -859,5 +988,74 @@ mod tests {
 		assert_eq!(odd[0].1.as_deref(), Some("/a"), "a mark inside a value closes nothing");
 		assert_eq!(odd[2].1.as_deref(), Some(" /c=\n/d "), "only the framing goes");
 		assert_eq!(mark("no marks at all\n"), None);
+	}
+
+	#[test]
+	fn the_fallback_path_puts_the_nix_profiles_there_first_in_order_once() {
+		let dirs = nix_dirs(Some("/home/me"), Some("me"));
+		assert_eq!(dirs, [
+			PathBuf::from("/home/me/.nix-profile/bin"),
+			PathBuf::from("/etc/profiles/per-user/me/bin"),
+			PathBuf::from("/run/current-system/sw/bin"),
+		]);
+		let all = |_: &Path| true;
+		assert_eq!(
+			path_before_default(&dirs, &all),
+			format!(
+				"/home/me/.nix-profile/bin:/etc/profiles/per-user/me/bin:/run/current-system/sw/bin:\
+				 {DEFAULT_PATH}"
+			)
+		);
+		// A home without a Nix profile, on a system with one.
+		let system = |dir: &Path| !dir.starts_with("/home");
+		assert_eq!(
+			path_before_default(&dirs, &system),
+			format!("/etc/profiles/per-user/me/bin:/run/current-system/sw/bin:{DEFAULT_PATH}")
+		);
+		assert_eq!(path_before_default(&dirs, &|_: &Path| false), DEFAULT_PATH, "not NixOS");
+		// What is on it already, or would split it, comes once at most.
+		let odd = [
+			PathBuf::from("/usr/bin"),
+			PathBuf::from("/run/current-system/sw/bin"),
+			PathBuf::from("/a:b/bin"),
+			PathBuf::from("/run/current-system/sw/bin"),
+		];
+		assert_eq!(
+			path_before_default(&odd, &all),
+			format!("/run/current-system/sw/bin:{DEFAULT_PATH}")
+		);
+		assert_eq!(nix_dirs(None, Some("../x")), [PathBuf::from("/run/current-system/sw/bin")]);
+		assert_eq!(nix_dirs(Some(""), None), [PathBuf::from("/run/current-system/sw/bin")]);
+	}
+
+	#[test]
+	fn env_runs_by_path_else_as_each_shell_finds_the_program() {
+		assert_eq!(env_program("/run/current-system/sw/bin/nu", true), "/usr/bin/env");
+		assert_eq!(env_program("/run/current-system/sw/bin/zsh", false), "command env");
+		assert_eq!(env_program("/run/current-system/sw/bin/bash", false), "command env");
+		assert_eq!(env_program("/usr/bin/fish", false), "command env");
+		assert_eq!(env_program("/home/me/.nix-profile/bin/nu", false), "^env");
+		assert_eq!(env_program("/bin/tcsh", false), "env");
+	}
+
+	#[test]
+	fn without_usr_bin_env_zsh_runs_the_env_on_its_path_past_a_function() {
+		let Some((home, env)) =
+			zsh_home("command-env", &[(".zshrc", "env() { echo shadowed; }\nalias env=false\n")])
+		else {
+			return;
+		};
+		let script =
+			format!("printf '{MARK}\\n'; {} -0; printf '{MARK}\\n'", env_program("/bin/zsh", false));
+		let out = Command::new("/bin/zsh")
+			.args(["-l", "-i", "-c", &script])
+			.env_clear()
+			.envs(env.iter().map(|(key, value)| (key, value)))
+			.current_dir(&home)
+			.stdin(Stdio::null())
+			.output();
+		std::fs::remove_dir_all(&home).unwrap();
+		let vars = marked(&out.expect("zsh runs").stdout).expect("the marked environment");
+		assert!(var(&vars, "PATH").is_some_and(|path| path.contains("/usr/bin")), "{vars:?}");
 	}
 }

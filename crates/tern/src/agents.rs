@@ -23,7 +23,7 @@ use stencil_window::Wake;
 use crate::settings::agents::AgentSettings;
 
 /// How long detection waits for the login shell's `PATH` before it uses
-/// the process's.
+/// the process's and the fallback's ([`with_fallback`]).
 #[cfg(unix)]
 const PATH_WAIT: Duration = Duration::from_secs(3);
 
@@ -303,7 +303,7 @@ impl Agents {
 }
 
 /// The login shell's `PATH`, waited for up to [`PATH_WAIT`], else the
-/// process's.
+/// process's ([`with_fallback`]).
 fn login_path() -> OsString {
 	#[cfg(unix)]
 	{
@@ -319,7 +319,29 @@ fn login_path() -> OsString {
 			thread::sleep(PATH_POLL);
 		}
 	}
-	std::env::var_os("PATH").unwrap_or_default()
+	with_fallback(std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// `process` followed by the directories of the `PATH` a program gets until
+/// the login shell answers (the Nix profiles on Linux) that it lacks: a Tern
+/// started from a desktop launcher may have neither.
+#[cfg(unix)]
+fn with_fallback(process: OsString) -> OsString {
+	let fallback = stencil_login::env::fallback_path();
+	tracing::debug!(fallback, "no login shell PATH for agents; the process's and the fallback");
+	let mut dirs: Vec<_> = std::env::split_paths(&process).collect();
+	for dir in std::env::split_paths(fallback) {
+		if !dirs.contains(&dir) {
+			dirs.push(dir);
+		}
+	}
+	std::env::join_paths(dirs).unwrap_or(process)
+}
+
+/// `process` as is: there is no login shell to fall back from.
+#[cfg(not(unix))]
+const fn with_fallback(process: OsString) -> OsString {
+	process
 }
 
 /// Every agent under `path` (loading the cached registry, fetched again

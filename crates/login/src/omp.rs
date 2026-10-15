@@ -26,9 +26,9 @@ use crate::env;
 /// omp is the first on the login shell's `PATH`, else in its install
 /// directories: `~/.local/bin` from its installer and `~/.bun/bin` from `bun
 /// install -g` (`%LOCALAPPDATA%\omp` and `%USERPROFILE%\.bun\bin` on
-/// Windows). The first omp found is kept for the life of the process; until
-/// one is, every call looks again, and the first waits for the login shell to
-/// report `PATH`.
+/// Windows), and on Linux the Nix profiles (`env::nix_dirs`). The first omp
+/// found is kept for the life of the process; until one is, every call looks
+/// again, and the first waits for the login shell to report `PATH`.
 pub fn command() -> Option<Command> {
 	static FOUND: OnceLock<PathBuf> = OnceLock::new();
 	let env = login_env();
@@ -96,8 +96,22 @@ fn find(env: Option<&[(String, String)]>) -> Option<PathBuf> {
 	search_path(env)
 		.into_iter()
 		.chain(installs.into_iter().flatten())
+		.chain(nix_dirs(env))
 		.map(|dir| dir.join(name))
 		.find(|file| file.is_file())
+}
+
+/// The Nix profiles of the user `env` names (`env::nix_dirs`), on Linux.
+#[cfg(target_os = "linux")]
+fn nix_dirs(env: Option<&[(String, String)]>) -> Vec<PathBuf> {
+	let text = |key: &str| var(env, key).and_then(|value| value.into_string().ok());
+	env::nix_dirs(text("HOME").as_deref(), text("USER").as_deref())
+}
+
+/// None off Linux.
+#[cfg(not(target_os = "linux"))]
+const fn nix_dirs(_env: Option<&[(String, String)]>) -> Vec<PathBuf> {
+	Vec::new()
 }
 
 /// `key` in `env`, or in this process's environment when `env` is `None`.
@@ -157,5 +171,23 @@ mod tests {
 			"{}",
 			String::from_utf8_lossy(&output.stderr)
 		);
+	}
+
+	/// The user's Nix profile, off the fallback `PATH` a failed login shell
+	/// capture leaves.
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn omp_in_the_nix_profile_is_found_off_path() {
+		let home = std::env::temp_dir().join(format!("stencil-omp-nix-{}", std::process::id()));
+		let bin = home.join(".nix-profile").join("bin");
+		std::fs::create_dir_all(&bin).unwrap();
+		std::fs::write(bin.join("omp"), "").unwrap();
+		let env = [
+			(String::from("PATH"), String::from("/nonexistent-stencil-bin")),
+			(String::from("HOME"), home.display().to_string()),
+		];
+		let program = find(Some(&env));
+		std::fs::remove_dir_all(&home).unwrap();
+		assert_eq!(program, Some(bin.join("omp")));
 	}
 }

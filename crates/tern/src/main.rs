@@ -94,9 +94,14 @@ fn main() -> ExitCode {
 	});
 	// Git blocks and pane headers run the first `git` that works, the login
 	// shell's first: an app started from the Dock has only the system's
-	// `PATH`, where `/usr/bin/git` is the Xcode shim.
+	// `PATH`, where `/usr/bin/git` is the Xcode shim. The login's fallback
+	// (the Nix profiles on Linux) comes last, for a login shell that never
+	// answers.
 	#[cfg(all(unix, not(target_os = "ios")))]
-	stencil_vcs::git::program::set_login_path(stencil_login::env::shell_path);
+	stencil_vcs::git::program::set_login_path(
+		stencil_login::env::shell_path,
+		stencil_login::env::fallback_path,
+	);
 	#[cfg(windows)]
 	{
 		let launcher = std::env::var_os(LAUNCHER_ENV);
