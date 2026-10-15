@@ -498,7 +498,7 @@ check-tern-android:
     #!/usr/bin/env bash
     set -euo pipefail
     source tools/android/env.sh
-    cargo check -p stencil-tern-android -p stencil-tern --locked --target aarch64-linux-android
+    cargo check -p stencil-tern --locked --target aarch64-linux-android
 
 # ---------------------------------------------------------------------------
 # Housekeeping
